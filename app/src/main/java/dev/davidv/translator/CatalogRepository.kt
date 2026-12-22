@@ -22,12 +22,54 @@ import android.util.Log
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.longOrNull
 import uniffi.bindings.CatalogHandle
 import uniffi.bindings.MigrationJobRecord
 import uniffi.bindings.PackInstallation
 import java.io.File
 
 private const val BUNDLED_INDEX_ASSET = "index_v7.json"
+
+private const val MIN_CATALOG_FORMAT_VERSION = 6
+
+private class CatalogHeader(
+  val formatVersion: Int,
+  val generatedAt: Long,
+)
+
+private fun catalogHeader(json: String): CatalogHeader? =
+  try {
+    val root = Json.parseToJsonElement(json).jsonObject
+    val formatVersion = root["formatVersion"]?.jsonPrimitive?.intOrNull
+    val generatedAt = root["generatedAt"]?.jsonPrimitive?.longOrNull
+    if (formatVersion == null || generatedAt == null || formatVersion < MIN_CATALOG_FORMAT_VERSION) {
+      null
+    } else {
+      CatalogHeader(formatVersion, generatedAt)
+    }
+  } catch (e: IllegalArgumentException) {
+    // SerializationException and a non-object root both derive from IllegalArgumentException.
+    null
+  }
+
+/**
+ * The index the native session selects from [bundledJson] and [diskJson]: the downloaded copy
+ * when it is valid and at least as new as the bundled one, else the bundled copy. A copy is valid
+ * when its header parses and `formatVersion >= 6`. Never throws; with both copies invalid the
+ * bundled one is returned, whose pack lookups then find nothing.
+ */
+internal fun selectCatalogJson(
+  bundledJson: String,
+  diskJson: String?,
+): String {
+  val disk = diskJson?.let(::catalogHeader) ?: return bundledJson
+  val bundled = catalogHeader(bundledJson) ?: return diskJson
+  return if (disk.generatedAt >= bundled.generatedAt) diskJson else bundledJson
+}
 
 private class CatalogIndex(
   val bundledJson: String,
@@ -74,6 +116,14 @@ class CatalogRepository private constructor(
       // The kokoro ONNX engine is gone (dropped from v5, unloadable under MNN). Its
       // 92 MB core blob is no longer in any pack, so reclaim it directly here.
       File(baseDir, "bin/kokoro/kokoro-v1.0.int8.onnx").delete()
+      return loadIndex(context, filePathManager)
+    }
+
+    private fun loadIndex(
+      context: Context,
+      filePathManager: FilePathManager,
+    ): CatalogIndex {
+      val baseDir = filePathManager.currentBaseDir()
       val bundledJson = context.assets.open(BUNDLED_INDEX_ASSET).bufferedReader().use { it.readText() }
       val diskJson =
         try {
@@ -94,10 +144,11 @@ class CatalogRepository private constructor(
 
   fun refresh() = publishAfter { handle.refresh() }
 
-  /** The catalog index the session reads: the downloaded copy when present, else the bundled one. */
-  fun currentIndexJson(): String =
-    filePathManager.getCatalogFile().takeIf(File::isFile)?.readText()
-      ?: context.assets.open(BUNDLED_INDEX_ASSET).bufferedReader().use { it.readText() }
+  /** The catalog index the session reads, chosen from the bundled and downloaded copies by [selectCatalogJson]. */
+  fun currentIndexJson(): String {
+    val index = loadIndex(context, filePathManager)
+    return selectCatalogJson(index.bundledJson, index.diskJson)
+  }
 
   fun setInferenceThreads(threads: InferenceThreads) =
     handle.setInferenceThreads(

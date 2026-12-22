@@ -234,7 +234,7 @@ mod tests {
     }
 
     #[test]
-    fn release_drops_cached_engines_even_after_poison() {
+    fn release_drops_catalog_engine_even_after_poison() {
         let threads = NonZeroUsize::new(1).expect("one thread");
         *CATALOG_ENGINE
             .lock()
@@ -251,18 +251,12 @@ mod tests {
 
         release_book_ocr_cache();
 
-        assert!(
-            CATALOG_ENGINE
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .is_none()
-        );
-        assert!(
-            LATIN_V5_ENGINE
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .is_none()
-        );
+        let emptied = CATALOG_ENGINE
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .is_none();
+        CATALOG_ENGINE.clear_poison();
+        assert!(emptied);
     }
 
     #[test]

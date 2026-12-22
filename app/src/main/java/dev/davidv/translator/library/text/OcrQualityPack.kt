@@ -1,13 +1,13 @@
 package dev.davidv.translator.library.text
 
 import dev.davidv.translator.CatalogFileEntry
+import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
-import kotlinx.serialization.json.jsonArray
-import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
 import java.io.File
 
@@ -74,21 +74,28 @@ object OcrQualityPack {
     indexJson: String,
     packId: String,
   ): List<PackFile> {
-    val pack = Json.parseToJsonElement(indexJson).jsonObject["packs"]?.jsonObject?.get(packId) as? JsonObject ?: return emptyList()
-    val files = pack["files"]?.jsonArray ?: return emptyList()
+    val files =
+      try {
+        val root = Json.parseToJsonElement(indexJson) as? JsonObject
+        val pack = (root?.get("packs") as? JsonObject)?.get(packId) as? JsonObject
+        pack?.get("files") as? JsonArray ?: return emptyList()
+      } catch (e: SerializationException) {
+        // An unreadable index lists no files, so the quality pack is neither offered nor loaded.
+        return emptyList()
+      }
     return files.mapNotNull { element ->
       val file = element as? JsonObject ?: return@mapNotNull null
       val name = file.string("name") ?: return@mapNotNull null
       val installPath = file.string("installPath") ?: return@mapNotNull null
       val url = file.string("url") ?: return@mapNotNull null
-      val sizeBytes = file["sizeBytes"]?.jsonPrimitive?.longOrNull ?: return@mapNotNull null
+      val sizeBytes = (file["sizeBytes"] as? JsonPrimitive)?.longOrNull ?: return@mapNotNull null
       PackFile(
         entry = CatalogFileEntry(name = name, sizeBytes = sizeBytes, installPath = installPath, url = url),
         role = file.string("role"),
-        priority = file["priority"]?.jsonPrimitive?.intOrNull ?: 0,
+        priority = (file["priority"] as? JsonPrimitive)?.intOrNull ?: 0,
       )
     }
   }
 
-  private fun JsonObject.string(key: String): String? = this[key]?.jsonPrimitive?.contentOrNull
+  private fun JsonObject.string(key: String): String? = (this[key] as? JsonPrimitive)?.contentOrNull
 }

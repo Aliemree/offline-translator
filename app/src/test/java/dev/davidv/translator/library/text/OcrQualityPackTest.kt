@@ -89,6 +89,18 @@ class OcrQualityPackTest {
   }
 
   @Test
+  fun malformedIndexListsNothing() {
+    val base = tmp.newFolder()
+    installRecognizerAndKeys(base)
+    writeFile(base, "ppocr/PP-OCRv6/PP-OCRv6_tiny_det_int8.mnn", 4)
+
+    for (broken in listOf("{not json", "[]", """{"packs":[]}""", """{"packs":{"ocr-ppocr-latin":{"files":{}}}}""")) {
+      assertTrue(OcrQualityPack.files(broken).isEmpty())
+      assertNull(OcrQualityPack.models(broken, base))
+    }
+  }
+
+  @Test
   fun modelsNullWithoutDetector() {
     val base = tmp.newFolder()
     installRecognizerAndKeys(base)

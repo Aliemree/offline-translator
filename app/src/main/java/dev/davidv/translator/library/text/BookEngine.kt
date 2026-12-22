@@ -11,7 +11,8 @@ interface BookEngine {
   /**
    * Layouts of the pages in [indices] (0-based), in the same order.
    *
-   * @throws PageExtractionException when the file cannot be opened or a page cannot be read.
+   * @throws PageExtractionException when an index is negative or out of range, the file cannot
+   *   be opened, or a page cannot be read.
    */
   fun pageLayouts(
     file: File,
@@ -30,7 +31,7 @@ interface BookEngine {
    * line is then read with that recognizer and the catalog OCR engine is never loaded.
    *
    * @throws MissingPackException when the needed OCR models are not installed.
-   * @throws PageExtractionException for any other OCR failure.
+   * @throws PageExtractionException when [bitmap] breaks these preconditions or OCR fails.
    */
   fun ocrLines(
     bitmap: Bitmap,

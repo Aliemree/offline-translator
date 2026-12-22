@@ -22,13 +22,16 @@ class NativeBookEngine(
     file: File,
     indices: List<Int>,
   ): List<RawPageLayout> {
-    require(indices.all { it >= 0 }) { "page indices must be non-negative: $indices" }
+    if (indices.any { it < 0 }) throw PageExtractionException("page indices must be non-negative: $indices")
     return try {
       uniffi.bindings
         .pageLayouts(file.absolutePath, indices.map { it.toUInt() })
         .map { it.toRaw() }
     } catch (e: BookExtractException) {
       throw PageExtractionException(e.describe(), e)
+    } catch (e: IllegalArgumentException) {
+      // Character edges that do not match the line text cannot be placed on the page.
+      throw PageExtractionException("page layout is inconsistent: ${e.message}", e)
     }
   }
 
@@ -39,11 +42,15 @@ class NativeBookEngine(
     languageCode: String?,
     models: OcrModelPaths?,
   ): List<OcrTextLine> {
-    require(!bitmap.isRecycled) { "OCR bitmap is recycled" }
-    require(bitmap.config == Bitmap.Config.ARGB_8888) { "OCR bitmap must be ARGB_8888, was ${bitmap.config}" }
+    if (bitmap.isRecycled) throw PageExtractionException("OCR bitmap is recycled")
+    if (bitmap.config != Bitmap.Config.ARGB_8888) {
+      throw PageExtractionException("OCR bitmap must be ARGB_8888, was ${bitmap.config}")
+    }
     // Page margins are blank, so a transparent corner means the bitmap was not filled white
     // before rendering; the detector would see a black page and return no lines.
-    require(Color.alpha(bitmap.getPixel(0, 0)) == OPAQUE) { "OCR bitmap must be filled opaque white before rendering" }
+    if (Color.alpha(bitmap.getPixel(0, 0)) != OPAQUE) {
+      throw PageExtractionException("OCR bitmap must be filled opaque white before rendering")
+    }
     val address = NativeBitmap.lockPixels(bitmap)
     if (address == 0L) throw PageExtractionException("OCR bitmap could not be locked as tightly packed RGBA")
     return try {
