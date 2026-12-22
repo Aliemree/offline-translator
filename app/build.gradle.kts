@@ -22,7 +22,7 @@ android {
     }
   }
   defaultConfig {
-    applicationId = "dev.davidv.translator"
+    applicationId = "dev.aliemree.okumahane"
     minSdk = 23
     targetSdk = 36
     versionCode = 33
@@ -59,8 +59,23 @@ android {
     }
   }
 
+  // The signing configuration exists only when the keystore is supplied through the environment,
+  // so builds without it (local, F-Droid style) keep producing unsigned release APKs.
+  val keystorePath = providers.environmentVariable("OKUMAHANE_KEYSTORE_PATH").orNull
+  if (keystorePath != null && file(keystorePath).isFile) {
+    signingConfigs {
+      create("okumahane") {
+        storeFile = file(keystorePath)
+        storePassword = providers.environmentVariable("OKUMAHANE_KEYSTORE_PASSWORD").orNull
+        keyAlias = providers.environmentVariable("OKUMAHANE_KEY_ALIAS").orNull
+        keyPassword = providers.environmentVariable("OKUMAHANE_KEY_PASSWORD").orNull
+      }
+    }
+  }
+
   buildTypes {
     release {
+      signingConfig = signingConfigs.findByName("okumahane")
       isMinifyEnabled = true
       isShrinkResources = true
       // The embedded VCS revision would make the APK depend on checkout state (a dirty tree or a
