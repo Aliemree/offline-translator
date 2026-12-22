@@ -1,0 +1,365 @@
+//! OCR text lines for a rendered book page.
+//!
+//! The page arrives as a locked Android bitmap address, so only the pointer
+//! crosses the FFI boundary. Lines are returned in detector order with image
+//! pixel coordinates; reading order and point conversion belong to the caller.
+
+use std::num::NonZeroUsize;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+
+use image::{DynamicImage, RgbaImage};
+use translator::ocr::RecognizedTextLine;
+use translator::ocr_runtime::{recognizer_script_for_language, route_ppocr_predictions};
+use translator::{LanguageCode, PpocrScript};
+use translator_ocr::engine::OcrEngine;
+use translator_ocr::ppocr::{PpocrEngine, PpocrProfile, PpocrRecognizerSpec};
+
+use crate::uniffi_catalog::{CatalogError, CatalogHandle};
+
+/// One recognised text line in image pixels (top-left origin).
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct OcrLine {
+    pub text: String,
+    pub x0: f32,
+    pub y0: f32,
+    pub x1: f32,
+    pub y1: f32,
+    pub confidence: f32,
+}
+
+/// Explicit model files for the PP-OCRv5 Latin recognizer, which reads
+/// Turkish letters more reliably than the catalog's default recognizer.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct LatinV5Models {
+    pub detector_path: String,
+    pub recognizer_path: String,
+    pub keys_path: String,
+}
+
+/// Engine built from explicit Latin v5 files, reused while the same files are
+/// requested so each page does not reload the models.
+static LATIN_V5_ENGINE: Mutex<Option<(LatinV5Models, Arc<PpocrEngine>)>> = Mutex::new(None);
+
+/// Catalog-driven engine; it keeps the last loaded engine warm and reloads
+/// only when the installed OCR packs change.
+static CATALOG_ENGINE: Mutex<Option<OcrEngine>> = Mutex::new(None);
+
+/// Runs detection and recognition on one page bitmap.
+///
+/// `pixels_addr` must point to `width * height * 4` readable bytes of a
+/// locked `ARGB_8888` bitmap (RGBA byte order in memory) that stays locked
+/// for the duration of the call. With `latin_v5`, every line is read with the
+/// Latin v5 recognizer. Without it, the catalog engine reads lines with the
+/// recognizer for `language_code`, or routes each line by script when no
+/// language is given. Blank lines are dropped.
+#[uniffi::export]
+pub fn ocr_page_lines(
+    catalog: Arc<CatalogHandle>,
+    pixels_addr: u64,
+    width: u32,
+    height: u32,
+    language_code: Option<String>,
+    latin_v5: Option<LatinV5Models>,
+) -> Result<Vec<OcrLine>, CatalogError> {
+    if pixels_addr == 0 {
+        return Err(CatalogError::Other {
+            reason: "page bitmap address is null".to_string(),
+        });
+    }
+    let len = (width as usize) * (height as usize) * 4;
+    // SAFETY: the caller guarantees `len` readable bytes at `pixels_addr` for
+    // the duration of this call (a locked bitmap of these dimensions).
+    let bytes = unsafe { std::slice::from_raw_parts(pixels_addr as *const u8, len) }.to_vec();
+    let image = rgba_image(bytes, width, height)?;
+    let threads = catalog.session.cpu_topology().performance_cores();
+
+    let lines = match latin_v5 {
+        Some(models) => {
+            let engine = latin_v5_engine(models, threads)?;
+            let boxes = engine.detect_only_image(&image, PpocrProfile::Still)?;
+            let scripts = vec![PpocrScript::Latin; boxes.len()];
+            engine.recognize_text_in_boxes_image(
+                &image,
+                &boxes,
+                &scripts,
+                PpocrProfile::Still,
+                None,
+            )?
+        }
+        None => {
+            let snapshot = catalog.snapshot();
+            let engine = CATALOG_ENGINE
+                .lock()
+                .expect("catalog OCR engine lock")
+                .get_or_insert_with(|| OcrEngine::new(threads))
+                .engine(&snapshot)?;
+            let boxes = engine.detect_only_image(&image, PpocrProfile::Still)?;
+            let scripts = match language_code {
+                Some(code) => {
+                    let script =
+                        recognizer_script_for_language(&snapshot, &LanguageCode::from(code))?;
+                    vec![script; boxes.len()]
+                }
+                None => {
+                    let predictions = engine.classify_text_boxes_image(&image, &boxes, None)?;
+                    route_ppocr_predictions(&engine, &predictions, &boxes)?
+                }
+            };
+            engine.recognize_text_in_boxes_image(
+                &image,
+                &boxes,
+                &scripts,
+                PpocrProfile::Still,
+                None,
+            )?
+        }
+    };
+    Ok(to_ocr_lines(lines))
+}
+
+fn latin_v5_engine(
+    models: LatinV5Models,
+    threads: NonZeroUsize,
+) -> Result<Arc<PpocrEngine>, CatalogError> {
+    let mut cache = LATIN_V5_ENGINE.lock().expect("latin v5 engine lock");
+    if let Some((cached_models, engine)) = cache.as_ref()
+        && *cached_models == models
+    {
+        return Ok(engine.clone());
+    }
+    for path in [
+        &models.detector_path,
+        &models.recognizer_path,
+        &models.keys_path,
+    ] {
+        if !Path::new(path).is_file() {
+            return Err(CatalogError::MissingAsset {
+                reason: format!("OCR model file missing: {path}"),
+            });
+        }
+    }
+    let spec = PpocrRecognizerSpec {
+        script: PpocrScript::Latin,
+        model_path: PathBuf::from(&models.recognizer_path),
+        keys_path: PathBuf::from(&models.keys_path),
+    };
+    let engine = Arc::new(PpocrEngine::load(
+        Path::new(&models.detector_path),
+        None,
+        None,
+        vec![spec],
+        threads,
+        None,
+    )?);
+    *cache = Some((models, engine.clone()));
+    Ok(engine)
+}
+
+/// Wraps tightly packed RGBA bytes as an image, rejecting buffers whose
+/// length does not match the stated dimensions.
+fn rgba_image(bytes: Vec<u8>, width: u32, height: u32) -> Result<DynamicImage, CatalogError> {
+    let expected = (width as usize) * (height as usize) * 4;
+    if width == 0 || height == 0 || bytes.len() != expected {
+        return Err(CatalogError::Other {
+            reason: format!(
+                "page bitmap {width}x{height} needs {expected} RGBA bytes, got {}",
+                bytes.len()
+            ),
+        });
+    }
+    RgbaImage::from_raw(width, height, bytes)
+        .map(DynamicImage::ImageRgba8)
+        .ok_or_else(|| CatalogError::Other {
+            reason: format!("page bitmap {width}x{height} could not be wrapped"),
+        })
+}
+
+/// Keeps non-blank lines in their input order; the recognizer reports
+/// dropped boxes as empty text so the output stays 1:1 with detection.
+fn to_ocr_lines(lines: Vec<RecognizedTextLine>) -> Vec<OcrLine> {
+    lines
+        .into_iter()
+        .filter(|line| !line.text.trim().is_empty())
+        .map(|line| OcrLine {
+            x0: line.rect.left as f32,
+            y0: line.rect.top as f32,
+            x1: line.rect.right as f32,
+            y1: line.rect.bottom as f32,
+            confidence: line.confidence,
+            text: line.text,
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::book_translate::test_support::{catalog_handle, empty_base_dir};
+    use translator::{OrientedRect, Rect};
+
+    fn line(text: &str, left: u32, top: u32, confidence: f32) -> RecognizedTextLine {
+        let rect = Rect {
+            left,
+            top,
+            right: left + 100,
+            bottom: top + 20,
+        };
+        RecognizedTextLine {
+            rect,
+            oriented_box: OrientedRect::axis_aligned(rect),
+            text: text.to_string(),
+            confidence,
+            source_code: None,
+            firings: Vec::new(),
+            visual_firings: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn rgba_length_mismatch_is_error() {
+        let err = rgba_image(vec![0; 2 * 2 * 4 - 1], 2, 2).expect_err("short buffer");
+        assert!(matches!(err, CatalogError::Other { .. }), "{err:?}");
+        let image = rgba_image(vec![255; 3 * 2 * 4], 3, 2).expect("exact buffer");
+        assert_eq!((image.width(), image.height()), (3, 2));
+    }
+
+    #[test]
+    fn to_ocr_lines_drops_blank_and_keeps_order() {
+        let lines = to_ocr_lines(vec![
+            line("Birinci", 10, 50, 0.9),
+            line("  ", 10, 80, 0.4),
+            line("Üçüncü", 5, 20, 0.75),
+        ]);
+        assert_eq!(lines.len(), 2);
+        assert_eq!(lines[0].text, "Birinci");
+        assert_eq!(
+            (lines[0].x0, lines[0].y0, lines[0].x1, lines[0].y1),
+            (10.0, 50.0, 110.0, 70.0)
+        );
+        assert_eq!(lines[0].confidence, 0.9);
+        assert_eq!(lines[1].text, "Üçüncü");
+        assert_eq!(
+            (lines[1].x0, lines[1].y0, lines[1].x1, lines[1].y1),
+            (5.0, 20.0, 105.0, 40.0)
+        );
+        assert_eq!(lines[1].confidence, 0.75);
+    }
+
+    #[test]
+    fn missing_v5_model_is_missing_asset() {
+        let catalog = catalog_handle(&empty_base_dir());
+        let pixels = [255u8; 4 * 4 * 4];
+        let models = LatinV5Models {
+            detector_path: "/nonexistent/det.mnn".into(),
+            recognizer_path: "/nonexistent/rec.mnn".into(),
+            keys_path: "/nonexistent/keys.txt".into(),
+        };
+        let err = ocr_page_lines(
+            catalog,
+            pixels.as_ptr() as u64,
+            4,
+            4,
+            Some("tr".into()),
+            Some(models),
+        )
+        .expect_err("missing models");
+        assert!(matches!(err, CatalogError::MissingAsset { .. }), "{err:?}");
+    }
+
+    /// Renders a synthetic Turkish line and reads it back with the Latin v5
+    /// recognizer found under `OKUMAHANE_OCR_MODELS`.
+    #[cfg(feature = "pdf")]
+    #[test]
+    #[ignore = "needs local OCR models"]
+    fn latin_v5_reads_rendered_turkish_line() {
+        use crate::test_pdf::{TestPage, write_test_pdf};
+        use mupdf::{Colorspace, Document, Matrix};
+
+        let base = std::path::PathBuf::from(
+            std::env::var("OKUMAHANE_OCR_MODELS").expect("OKUMAHANE_OCR_MODELS"),
+        );
+        let models = LatinV5Models {
+            detector_path: base
+                .join("ppocr/PP-OCRv6/PP-OCRv6_tiny_det_int8.mnn")
+                .to_string_lossy()
+                .into_owned(),
+            recognizer_path: base
+                .join("ppocr/PP-OCRv5/latin_PP-OCRv5_mobile_rec_infer_int8.mnn")
+                .to_string_lossy()
+                .into_owned(),
+            keys_path: base
+                .join("ppocr/PP-OCRv5/latin_PP-OCRv5_keys.txt")
+                .to_string_lossy()
+                .into_owned(),
+        };
+
+        let mut page = TestPage::a4();
+        page.texts.push((72.0, 700.0, 36.0, "Kışın İstanbul"));
+        let path = write_test_pdf(&[page]);
+        let doc = Document::open(path.to_str().unwrap()).expect("open test pdf");
+        let scale = 200.0 / 72.0;
+        let pixmap = doc
+            .load_page(0)
+            .expect("load page")
+            .to_pixmap(
+                &Matrix::new_scale(scale, scale),
+                &Colorspace::device_rgb(),
+                false,
+                false,
+            )
+            .expect("render page");
+        std::fs::remove_file(&path).ok();
+        // An opaque RGB render expanded to RGBA matches a white-filled
+        // ARGB_8888 page bitmap; a transparent render would read as black.
+        let (width, height) = (pixmap.width(), pixmap.height());
+        assert_eq!(pixmap.n(), 3);
+        let stride = pixmap.stride() as usize;
+        let mut pixels = Vec::with_capacity(width as usize * height as usize * 4);
+        for y in 0..height as usize {
+            let row = &pixmap.samples()[y * stride..y * stride + width as usize * 3];
+            for rgb in row.chunks_exact(3) {
+                pixels.extend_from_slice(&[rgb[0], rgb[1], rgb[2], 255]);
+            }
+        }
+
+        let catalog = catalog_handle(&empty_base_dir());
+        let started = std::time::Instant::now();
+        let lines = ocr_page_lines(
+            catalog.clone(),
+            pixels.as_ptr() as u64,
+            width,
+            height,
+            Some("tr".into()),
+            Some(models.clone()),
+        )
+        .expect("ocr");
+        let first = started.elapsed();
+        let started = std::time::Instant::now();
+        let again = ocr_page_lines(
+            catalog,
+            pixels.as_ptr() as u64,
+            width,
+            height,
+            Some("tr".into()),
+            Some(models),
+        )
+        .expect("ocr cached engine");
+        let cached = started.elapsed();
+        let text: Vec<&str> = lines.iter().map(|l| l.text.as_str()).collect();
+        eprintln!(
+            "latin v5 OCR {width}x{height}: first {first:?}, cached {cached:?}, lines {:?}",
+            lines
+                .iter()
+                .map(|l| (l.text.as_str(), l.x0, l.y0, l.x1, l.y1, l.confidence))
+                .collect::<Vec<_>>()
+        );
+        assert_eq!(lines.len(), again.len());
+        // The recognizer reliably reads the lowercase Turkish letters but
+        // drops the dot of a capital `İ` on some renders, so the word is
+        // checked without its first letter.
+        let joined = text.join(" ");
+        assert!(joined.contains("Kışın"), "{text:?}");
+        assert!(joined.contains("stanbul"), "{text:?}");
+    }
+}

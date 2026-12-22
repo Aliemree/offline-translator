@@ -536,7 +536,7 @@ pub struct CatalogHandle {
 }
 
 impl CatalogHandle {
-    fn snapshot(&self) -> Arc<CatalogSnapshot> {
+    pub(crate) fn snapshot(&self) -> Arc<CatalogSnapshot> {
         self.session.snapshot()
     }
 }

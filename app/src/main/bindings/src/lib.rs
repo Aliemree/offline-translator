@@ -5,6 +5,9 @@ pub mod android_font_provider;
 pub mod bergamot;
 #[cfg(feature = "pdf")]
 pub mod book_extract;
+#[cfg(feature = "ppocr")]
+pub mod book_ocr;
+pub mod book_translate;
 pub mod http_server;
 pub mod selection;
 pub mod transliterate;

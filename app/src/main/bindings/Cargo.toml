@@ -24,7 +24,7 @@ transliterate = ["translator/transliterate"]
 image-render = ["translator/image-render"]
 pdf-image-translate = ["translator/pdf-image-translate"]
 doc-align = ["translator/doc-align"]
-ppocr = ["translator/ppocr"]
+ppocr = ["translator/ppocr", "dep:translator-ocr", "dep:image"]
 planar-tracker = ["translator/planar-tracker"]
 http = ["translator/http"]
 
@@ -43,6 +43,8 @@ markup5ever = "0.38"
 # overhead on the 30 fps hot path.
 jni = { version = "0.21", default-features = false }
 mupdf = { git = "https://github.com/DavidVentura/mupdf-rs", default-features = false, optional = true }
+translator-ocr = { git = "https://github.com/DavidVentura/translator-rs.git", optional = true }
+image = { version = "0.25", default-features = false, optional = true }
 
 [dependencies.translator]
 default-features = false
