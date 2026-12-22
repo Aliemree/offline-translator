@@ -11,6 +11,8 @@ import dev.davidv.translator.library.pdf.PdfOpenResult
 import dev.davidv.translator.library.pdf.PdfOpener
 import dev.davidv.translator.library.pdf.PdfPageSize
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -223,6 +225,65 @@ class LibraryRepositoryTest {
       assertTrue(job.isCancelled)
       assertTrue(files().isEmpty())
       assertTrue(repo.observeBooks().first().isEmpty())
+    }
+
+  /** A PDF header, then blocks until released, then ends. */
+  private class GatedStream(
+    val reached: CountDownLatch,
+    val release: CountDownLatch,
+  ) : InputStream() {
+    private var sentHeader = false
+
+    override fun read(): Int = throw UnsupportedOperationException()
+
+    override fun read(
+      b: ByteArray,
+      off: Int,
+      len: Int,
+    ): Int {
+      if (!sentHeader) {
+        sentHeader = true
+        val header = "%PDF-1.4\n".toByteArray()
+        System.arraycopy(header, 0, b, off, header.size)
+        return header.size
+      }
+      reached.countDown()
+      release.await(10, TimeUnit.SECONDS)
+      return -1
+    }
+  }
+
+  @Test
+  fun cleanupOrphansWaitsForRunningImport() =
+    runBlocking {
+      val reached = CountDownLatch(1)
+      val release = CountDownLatch(1)
+      val importJob =
+        async(Dispatchers.Default) {
+          repo.import({ GatedStream(reached, release) }, "Kitap.pdf", null, "Başlıksız")
+        }
+      assertTrue(reached.await(10, TimeUnit.SECONDS))
+      val cleanupJob = launch(Dispatchers.Default) { repo.cleanupOrphans() }
+      // Cleanup must be queued behind the import; give it time to run if it were not.
+      delay(300)
+      assertTrue(cleanupJob.isActive)
+
+      release.countDown()
+      val result = importJob.await()
+      cleanupJob.join()
+
+      val id = (result as ImportResult.Imported).bookId
+      assertTrue(repo.bookFile(repo.book(id)!!).isFile)
+    }
+
+  @Test
+  fun importCreatesMissingBooksDirBeforeSpaceCheck() =
+    runBlocking {
+      booksDir.deleteRecursively()
+
+      val result = import(pdfBytes(), sizeHint = 1024)
+
+      assertTrue(result is ImportResult.Imported)
     }
 
   @Test

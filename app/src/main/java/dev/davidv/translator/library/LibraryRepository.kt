@@ -16,10 +16,13 @@ import dev.davidv.translator.library.pdf.PdfOpener
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileNotFoundException
@@ -44,7 +47,12 @@ class LibraryRepository(
 ) {
   private val bookDao get() = db.bookDao()
 
+  /** Serializes whole imports and orphan cleanup so cleanup never sees an import's uncommitted files. */
+  private val storageLock = Mutex()
+
   /**
+   * Imports run one at a time and never overlap [cleanupOrphans].
+   *
    * Copies the stream into the library, rejecting non-PDFs, encrypted or unreadable files and
    * content that is already present.
    *
@@ -59,71 +67,82 @@ class LibraryRepository(
     fallbackTitle: String,
   ): ImportResult =
     withContext(ioDispatcher) {
-      if (sizeHintBytes != null && booksDir.usableSpace < sizeHintBytes + MIN_FREE_BYTES) {
-        return@withContext ImportResult.InsufficientStorage
-      }
-      booksDir.mkdirs()
-      val id = UUID.randomUUID().toString()
-      val tmp = File(booksDir, "$TMP_PREFIX$id.pdf")
-      val pdf = File(booksDir, "$id.pdf")
-      val cover = File(booksDir, "$id$COVER_SUFFIX")
-      var committed = false
-      try {
-        val sha =
-          when (val copied = copyAndHash(openStream, tmp)) {
-            is Copy.NotPdf -> return@withContext ImportResult.NotPdf
-            is Copy.Done -> copied.sha256
+      storageLock.withLock { importLocked(openStream, displayName, sizeHintBytes, fallbackTitle) }
+    }
+
+  private suspend fun importLocked(
+    openStream: () -> InputStream,
+    displayName: String?,
+    sizeHintBytes: Long?,
+    fallbackTitle: String,
+  ): ImportResult {
+    // usableSpace is 0 for a path that does not exist yet, so the directory is created first.
+    booksDir.mkdirs()
+    if (sizeHintBytes != null && booksDir.usableSpace < sizeHintBytes + MIN_FREE_BYTES) {
+      return ImportResult.InsufficientStorage
+    }
+    val id = UUID.randomUUID().toString()
+    val tmp = File(booksDir, "$TMP_PREFIX$id.pdf")
+    val pdf = File(booksDir, "$id.pdf")
+    val cover = File(booksDir, "$id$COVER_SUFFIX")
+    var committed = false
+    return try {
+      val sha =
+        when (val copied = copyAndHash(openStream, tmp)) {
+          is Copy.NotPdf -> return ImportResult.NotPdf
+          is Copy.Done -> copied.sha256
+        }
+      bookDao.findBySha256(sha)?.let { return ImportResult.AlreadyInLibrary(it.id) }
+
+      var pageCount = 0
+      var hasCover = false
+      when (val opened = opener.open(tmp)) {
+        is PdfOpenResult.PasswordProtected -> return ImportResult.PasswordProtected
+        is PdfOpenResult.Unreadable, is PdfOpenResult.Empty -> return ImportResult.Unreadable
+        is PdfOpenResult.Opened ->
+          opened.document.use { document ->
+            pageCount = document.pageCount
+            hasCover = renderCover(document::renderPage, cover)
           }
-        bookDao.findBySha256(sha)?.let { return@withContext ImportResult.AlreadyInLibrary(it.id) }
+      }
 
-        var pageCount = 0
-        var hasCover = false
-        when (val opened = opener.open(tmp)) {
-          is PdfOpenResult.PasswordProtected -> return@withContext ImportResult.PasswordProtected
-          is PdfOpenResult.Unreadable, is PdfOpenResult.Empty -> return@withContext ImportResult.Unreadable
-          is PdfOpenResult.Opened ->
-            opened.document.use { document ->
-              pageCount = document.pageCount
-              hasCover = renderCover(document::renderPage, cover)
-            }
-        }
-
-        if (!tmp.renameTo(pdf)) throw IOException("Cannot move ${tmp.name} to ${pdf.name}")
-        val book =
-          BookEntity(
-            id = id,
-            title = titleFrom(displayName, fallbackTitle),
-            fileName = pdf.name,
-            sha256 = sha,
-            fileSizeBytes = pdf.length(),
-            pageCount = pageCount,
-            addedAt = clock(),
-            lastOpenedAt = null,
-            coverFileName = if (hasCover) cover.name else null,
-          )
-        try {
-          bookDao.insert(book)
-        } catch (e: SQLiteConstraintException) {
-          // A concurrent import of the same content committed first.
-          bookDao.findBySha256(sha)?.let { return@withContext ImportResult.AlreadyInLibrary(it.id) }
-          throw e
-        }
+      if (!tmp.renameTo(pdf)) throw IOException("Cannot move ${tmp.name} to ${pdf.name}")
+      val book =
+        BookEntity(
+          id = id,
+          title = titleFrom(displayName, fallbackTitle),
+          fileName = pdf.name,
+          sha256 = sha,
+          fileSizeBytes = pdf.length(),
+          pageCount = pageCount,
+          addedAt = clock(),
+          lastOpenedAt = null,
+          coverFileName = if (hasCover) cover.name else null,
+        )
+      try {
+        // A cancelled caller must not abandon an insert that may already have committed.
+        withContext(NonCancellable) { bookDao.insert(book) }
         committed = true
-        ImportResult.Imported(id)
-      } catch (e: CancellationException) {
+      } catch (e: SQLiteConstraintException) {
+        // The same content is already stored; the lock makes this a defensive path only.
+        bookDao.findBySha256(sha)?.let { return ImportResult.AlreadyInLibrary(it.id) }
         throw e
-      } catch (e: IOException) {
-        if (isOutOfSpace(e)) ImportResult.InsufficientStorage else ImportResult.Failed(e)
-      } catch (e: Exception) {
-        ImportResult.Failed(e)
-      } finally {
-        tmp.delete()
-        if (!committed) {
-          pdf.delete()
-          cover.delete()
-        }
+      }
+      ImportResult.Imported(id)
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: IOException) {
+      if (isOutOfSpace(e)) ImportResult.InsufficientStorage else ImportResult.Failed(e)
+    } catch (e: Exception) {
+      ImportResult.Failed(e)
+    } finally {
+      tmp.delete()
+      if (!committed) {
+        pdf.delete()
+        cover.delete()
       }
     }
+  }
 
   /** Reads name and size from the content resolver and imports the document at [uri]. */
   suspend fun importUri(
@@ -217,19 +236,21 @@ class LibraryRepository(
   }
 
   /**
-   * Deletes interrupted-import leftovers and files that no row references. Intended for startup,
-   * before any import is running, because an import's uncommitted files look like orphans.
+   * Deletes interrupted-import leftovers and files that no row references. It holds the same lock
+   * as [import], so it never removes the files of an import that is in progress.
    */
   suspend fun cleanupOrphans() {
-    val books = bookDao.observeAll().first().map { it.book }
-    val referenced = books.flatMap { listOfNotNull(it.fileName, it.coverFileName) }.toSet()
-    withContext(ioDispatcher) {
-      booksDir.listFiles()?.forEach { file ->
-        val name = file.name
-        val orphan =
-          name.startsWith(TMP_PREFIX) ||
-            ((name.endsWith(".pdf") || name.endsWith(COVER_SUFFIX)) && name !in referenced)
-        if (orphan) file.delete()
+    storageLock.withLock {
+      val books = bookDao.observeAll().first().map { it.book }
+      val referenced = books.flatMap { listOfNotNull(it.fileName, it.coverFileName) }.toSet()
+      withContext(ioDispatcher) {
+        booksDir.listFiles()?.forEach { file ->
+          val name = file.name
+          val orphan =
+            name.startsWith(TMP_PREFIX) ||
+              ((name.endsWith(".pdf") || name.endsWith(COVER_SUFFIX)) && name !in referenced)
+          if (orphan) file.delete()
+        }
       }
     }
   }
