@@ -1,0 +1,230 @@
+package dev.davidv.translator.library.reader
+
+import androidx.lifecycle.ProcessLifecycleOwner
+import androidx.lifecycle.SavedStateHandle
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
+import androidx.lifecycle.createSavedStateHandle
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.viewModelScope
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
+import dev.davidv.translator.TranslatorApplication
+import dev.davidv.translator.library.LibraryRepository
+import dev.davidv.translator.library.pdf.PdfDocumentHandle
+import dev.davidv.translator.library.pdf.PdfOpenResult
+import dev.davidv.translator.library.pdf.PdfPageSize
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+
+enum class ReaderError { FileMissingOrUnreadable, PasswordProtected }
+
+sealed interface ReaderUiState {
+  data object Loading : ReaderUiState
+
+  data class Ready(
+    val bookId: String,
+    val title: String,
+    val pageSizes: List<PdfPageSize>,
+    val initialPageIndex: Int,
+    val initialOffsetFraction: Float,
+    val bookmarks: Set<Int>,
+    val nightMode: Boolean,
+  ) : ReaderUiState
+
+  data class Error(
+    val reason: ReaderError,
+  ) : ReaderUiState
+}
+
+/**
+ * Holds one open book: the document handle, the reading position and the page flow.
+ *
+ * [currentPage] is the only source of truth for the page being read. Other components, such as
+ * narration, follow it and move the reader with [requestPage].
+ *
+ * The position is written at most once per [POSITION_DEBOUNCE_MS] burst. [flushPosition] and
+ * [onCleared] write a pending value at once, on [persistScope], so a position recorded while the
+ * screen closes is not lost with the view model's own scope.
+ */
+class ReaderViewModel(
+  private val bookId: String,
+  private val repository: LibraryRepository,
+  private val preferences: ReaderPreferences,
+  private val savedStateHandle: SavedStateHandle,
+  private val persistScope: CoroutineScope = ProcessLifecycleOwner.get().lifecycleScope,
+) : ViewModel() {
+  private val _state = MutableStateFlow<ReaderUiState>(ReaderUiState.Loading)
+  val state: StateFlow<ReaderUiState> = _state.asStateFlow()
+
+  private val _currentPage = MutableStateFlow(savedStateHandle.get<Int>(KEY_PAGE) ?: 0)
+  val currentPage: StateFlow<Int> = _currentPage.asStateFlow()
+
+  // Buffered so a request made before the UI starts collecting is delivered, not dropped.
+  private val requests = Channel<Int>(Channel.BUFFERED)
+  val pageRequests: Flow<Int> = requests.receiveAsFlow()
+
+  /** Set only while [state] is Ready; closed in [onCleared]. */
+  @Volatile
+  var document: PdfDocumentHandle? = null
+    private set
+
+  private val pendingLock = Any()
+  private var pending: Pair<Int, Float>? = null
+  private var debounceJob: Job? = null
+  private val writeMutex = Mutex()
+
+  init {
+    viewModelScope.launch { load() }
+  }
+
+  private suspend fun load() {
+    val book = repository.book(bookId)
+    val opened = repository.open(bookId)
+    if (book == null || opened !is PdfOpenResult.Opened) {
+      val reason =
+        if (opened is PdfOpenResult.PasswordProtected) ReaderError.PasswordProtected else ReaderError.FileMissingOrUnreadable
+      _state.value = ReaderUiState.Error(reason)
+      return
+    }
+    val handle = opened.document
+    try {
+      // A handle that arrives after the screen closed must not stay open.
+      currentCoroutineContext().ensureActive()
+      repository.markOpened(bookId)
+      val stored = repository.position(bookId)
+      val savedPage = savedStateHandle.get<Int>(KEY_PAGE)
+      val savedOffset = savedStateHandle.get<Float>(KEY_OFFSET)
+      val rawPage = savedPage ?: stored?.pageIndex ?: 0
+      val page = rawPage.coerceIn(0, (handle.pageCount - 1).coerceAtLeast(0))
+      val offset = (if (savedPage != null) savedOffset else stored?.pageOffsetFraction) ?: 0f
+      document = handle
+      _currentPage.value = page
+      _state.value =
+        ReaderUiState.Ready(
+          bookId = bookId,
+          title = book.title,
+          pageSizes = handle.pageSizes,
+          initialPageIndex = page,
+          initialOffsetFraction = offset.coerceIn(0f, 1f),
+          bookmarks = emptySet(),
+          nightMode = preferences.nightMode,
+        )
+    } catch (e: Throwable) {
+      if (document !== handle) handle.close()
+      throw e
+    }
+    viewModelScope.launch {
+      repository.observeBookmarks(bookId).collect { rows ->
+        val pages = rows.map { it.pageIndex }.toSet()
+        _state.update { if (it is ReaderUiState.Ready) it.copy(bookmarks = pages) else it }
+      }
+    }
+  }
+
+  /**
+   * Records the visible position. [currentPage] updates at once, the saved-state handle keeps the
+   * latest value for process recreation, and the database write waits for the debounce.
+   */
+  fun onVisiblePositionChanged(
+    pageIndex: Int,
+    offsetFraction: Float,
+  ) {
+    if (document == null) return
+    savedStateHandle[KEY_PAGE] = pageIndex
+    savedStateHandle[KEY_OFFSET] = offsetFraction
+    _currentPage.value = pageIndex
+    synchronized(pendingLock) {
+      pending = pageIndex to offsetFraction
+      debounceJob?.cancel()
+      debounceJob =
+        viewModelScope.launch {
+          delay(POSITION_DEBOUNCE_MS)
+          takePending()?.let { write(it) }
+        }
+    }
+  }
+
+  /** Writes the pending position now and cancels the scheduled write. */
+  fun flushPosition() {
+    val position =
+      synchronized(pendingLock) {
+        debounceJob?.cancel()
+        debounceJob = null
+        takePending()
+      } ?: return
+    persistScope.launch { write(position) }
+  }
+
+  private fun takePending(): Pair<Int, Float>? =
+    synchronized(pendingLock) {
+      val value = pending
+      pending = null
+      value
+    }
+
+  /** The write is not cancellable: a started position update always completes. */
+  private suspend fun write(position: Pair<Int, Float>) {
+    withContext(NonCancellable) {
+      writeMutex.withLock { repository.savePosition(bookId, position.first, position.second) }
+    }
+  }
+
+  /** Asks the reader to scroll to [pageIndex], limited to the pages of the document. */
+  fun requestPage(pageIndex: Int) {
+    val count = document?.pageCount ?: return
+    requests.trySend(pageIndex.coerceIn(0, count - 1))
+  }
+
+  fun toggleBookmark(pageIndex: Int) {
+    if (document == null) return
+    viewModelScope.launch { repository.toggleBookmark(bookId, pageIndex) }
+  }
+
+  fun toggleNightMode() {
+    val enabled = !preferences.nightMode
+    preferences.nightMode = enabled
+    _state.update { if (it is ReaderUiState.Ready) it.copy(nightMode = enabled) else it }
+  }
+
+  /**
+   * The view model's own scope is already cancelled here, so the final write runs on
+   * [persistScope]. The document closes last; the UI that rendered from it is gone by now.
+   */
+  override fun onCleared() {
+    flushPosition()
+    document?.close()
+    document = null
+    requests.close()
+  }
+
+  companion object {
+    const val POSITION_DEBOUNCE_MS = 500L
+    private const val KEY_PAGE = "page"
+    private const val KEY_OFFSET = "offset"
+
+    fun factory(bookId: String): ViewModelProvider.Factory =
+      viewModelFactory {
+        initializer {
+          val app = this[APPLICATION_KEY] as TranslatorApplication
+          ReaderViewModel(bookId, app.library, ReaderPreferences(app), createSavedStateHandle())
+        }
+      }
+  }
+}

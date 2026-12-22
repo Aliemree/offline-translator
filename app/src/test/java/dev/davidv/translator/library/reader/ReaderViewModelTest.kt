@@ -1,0 +1,280 @@
+package dev.davidv.translator.library.reader
+
+import android.content.Context
+import android.graphics.Bitmap
+import androidx.lifecycle.SavedStateHandle
+import androidx.test.core.app.ApplicationProvider
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import dev.davidv.translator.library.LibraryRepository
+import dev.davidv.translator.library.data.BookEntity
+import dev.davidv.translator.library.data.OkumaHaneDatabase
+import dev.davidv.translator.library.pdf.PageRegion
+import dev.davidv.translator.library.pdf.PdfDocumentHandle
+import dev.davidv.translator.library.pdf.PdfOpenResult
+import dev.davidv.translator.library.pdf.PdfOpener
+import dev.davidv.translator.library.pdf.PdfPageSize
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestCoroutineScheduler
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.setMain
+import kotlinx.coroutines.withTimeout
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import org.junit.runner.RunWith
+import org.robolectric.annotation.Config
+import java.io.File
+import java.util.concurrent.atomic.AtomicInteger
+
+private class FakeHandle(
+  override val pageCount: Int = 10,
+) : PdfDocumentHandle {
+  override val pageSizes = List(pageCount) { PdfPageSize(595f, 842f) }
+
+  override suspend fun renderPage(
+    pageIndex: Int,
+    widthPx: Int,
+  ): Bitmap = Bitmap.createBitmap(10, 10, Bitmap.Config.ARGB_8888)
+
+  override suspend fun renderRegion(
+    pageIndex: Int,
+    region: PageRegion,
+    outWidthPx: Int,
+    outHeightPx: Int,
+  ): Bitmap = Bitmap.createBitmap(outWidthPx, outHeightPx, Bitmap.Config.ARGB_8888)
+
+  override fun close() = Unit
+}
+
+/**
+ * The view model runs on a virtual clock: `Dispatchers.Main` and the persist scope share one
+ * [TestCoroutineScheduler], and debounce timing is driven with `advanceTimeBy`.
+ *
+ * Room executes its queries on its own threads, outside virtual time. Assertions that a write
+ * happened therefore poll the real database through [awaitUntil], which alternates
+ * `runCurrent` with a short real sleep and fails after [AWAIT_TIMEOUT_MS], so no test can hang.
+ * Assertions that a write has not happened read the database directly after `runCurrent`: the
+ * save coroutine cannot have started before its virtual deadline, so that read is reliable.
+ */
+@OptIn(ExperimentalCoroutinesApi::class)
+@RunWith(AndroidJUnit4::class)
+@Config(sdk = [34])
+class ReaderViewModelTest {
+  @get:Rule val folder = TemporaryFolder()
+
+  private val scheduler = TestCoroutineScheduler()
+  private val dispatcher = StandardTestDispatcher(scheduler)
+  private val persistScope = CoroutineScope(SupervisorJob() + dispatcher)
+  private val clockCalls = AtomicInteger()
+
+  private lateinit var booksDir: File
+  private lateinit var db: OkumaHaneDatabase
+  private lateinit var repo: LibraryRepository
+  private lateinit var preferences: ReaderPreferences
+  private val bookId = "book-1"
+
+  @Before
+  fun setUp() {
+    Dispatchers.setMain(dispatcher)
+    booksDir = folder.newFolder("books")
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    db = OkumaHaneDatabase.inMemory(context)
+    repo =
+      LibraryRepository(
+        booksDir,
+        db,
+        PdfOpener { PdfOpenResult.Opened(FakeHandle()) },
+        clock = {
+          clockCalls.incrementAndGet()
+          1_234L
+        },
+      )
+    preferences = ReaderPreferences(context)
+    runBlocking { insertBook(bookId, createFile = true) }
+  }
+
+  @After
+  fun tearDown() {
+    db.close()
+    Dispatchers.resetMain()
+  }
+
+  private suspend fun insertBook(
+    id: String,
+    createFile: Boolean,
+  ) {
+    val fileName = "$id.pdf"
+    if (createFile) File(booksDir, fileName).writeBytes("%PDF-1.4".toByteArray())
+    db.bookDao().insert(
+      BookEntity(id, "Başlık", fileName, "sha-$id", 8, 10, 0L, null, null),
+    )
+  }
+
+  private fun newViewModel(handle: SavedStateHandle = SavedStateHandle()) = ReaderViewModel(bookId, repo, preferences, handle, persistScope)
+
+  private fun awaitUntil(condition: () -> Boolean) {
+    val deadline = System.currentTimeMillis() + AWAIT_TIMEOUT_MS
+    while (true) {
+      scheduler.runCurrent()
+      if (condition()) return
+      check(System.currentTimeMillis() < deadline) { "Condition not met within ${AWAIT_TIMEOUT_MS}ms" }
+      Thread.sleep(10)
+    }
+  }
+
+  private fun position() = runBlocking { repo.position(bookId) }
+
+  private fun ready(vm: ReaderViewModel): ReaderUiState.Ready {
+    awaitUntil { vm.state.value !is ReaderUiState.Loading }
+    return vm.state.value as ReaderUiState.Ready
+  }
+
+  @Test
+  fun restoresSavedPositionOnOpen() {
+    runBlocking { repo.savePosition(bookId, 7, 0.4f) }
+    val state = ready(newViewModel())
+    assertEquals(7, state.initialPageIndex)
+    assertEquals(0.4f, state.initialOffsetFraction, 0f)
+  }
+
+  @Test
+  fun newBookStartsAtFirstPage() {
+    val state = ready(newViewModel())
+    assertEquals(0, state.initialPageIndex)
+    assertEquals(0f, state.initialOffsetFraction, 0f)
+  }
+
+  @Test
+  fun positionSavedAfterDebounce() {
+    val vm = newViewModel()
+    ready(vm)
+    vm.onVisiblePositionChanged(3, 0.2f)
+    scheduler.runCurrent()
+
+    scheduler.advanceTimeBy(400)
+    scheduler.runCurrent()
+    assertNull(position())
+
+    scheduler.advanceTimeBy(200)
+    awaitUntil { position() != null }
+    assertEquals(3, position()!!.pageIndex)
+    assertEquals(0.2f, position()!!.pageOffsetFraction, 0f)
+  }
+
+  @Test
+  fun rapidChangesWriteOnlyLast() {
+    val vm = newViewModel()
+    ready(vm)
+    val callsAfterOpen = clockCalls.get()
+    for (i in 0 until 10) {
+      vm.onVisiblePositionChanged(i, i / 10f)
+      scheduler.runCurrent()
+      scheduler.advanceTimeBy(100)
+    }
+    scheduler.advanceTimeBy(300)
+    scheduler.runCurrent()
+    assertNull(position())
+
+    scheduler.advanceTimeBy(200)
+    awaitUntil { position() != null }
+    scheduler.advanceTimeBy(2_000)
+    scheduler.runCurrent()
+
+    assertEquals(9, position()!!.pageIndex)
+    assertEquals(0.9f, position()!!.pageOffsetFraction, 0f)
+    assertEquals("exactly one write", callsAfterOpen + 1, clockCalls.get())
+  }
+
+  @Test
+  fun flushWritesImmediately() {
+    val vm = newViewModel()
+    ready(vm)
+    vm.onVisiblePositionChanged(4, 0.5f)
+    scheduler.runCurrent()
+
+    vm.flushPosition()
+    awaitUntil { position() != null }
+
+    assertEquals(4, position()!!.pageIndex)
+    assertEquals(0.5f, position()!!.pageOffsetFraction, 0f)
+    scheduler.advanceTimeBy(2_000)
+    scheduler.runCurrent()
+    assertEquals(4, position()!!.pageIndex)
+  }
+
+  @Test
+  fun savedStateWinsOverDatabase() {
+    runBlocking { repo.savePosition(bookId, 2, 0f) }
+    val handle = SavedStateHandle(mapOf("page" to 5, "offset" to 0.1f))
+    val state = ready(newViewModel(handle))
+    assertEquals(5, state.initialPageIndex)
+    assertEquals(0.1f, state.initialOffsetFraction, 0f)
+  }
+
+  @Test
+  fun missingFileGivesError() {
+    runBlocking { insertBook("ghost", createFile = false) }
+    val vm = ReaderViewModel("ghost", repo, preferences, SavedStateHandle(), persistScope)
+    awaitUntil { vm.state.value !is ReaderUiState.Loading }
+    assertEquals(ReaderUiState.Error(ReaderError.FileMissingOrUnreadable), vm.state.value)
+    assertNull(vm.document)
+  }
+
+  @Test
+  fun requestPageClampsAndEmits() {
+    val vm = newViewModel()
+    ready(vm)
+    vm.requestPage(999)
+    val emitted = runBlocking { withTimeout(AWAIT_TIMEOUT_MS) { vm.pageRequests.first() } }
+    assertEquals(9, emitted)
+  }
+
+  @Test
+  fun bookmarkToggleReflectedInState() {
+    val vm = newViewModel()
+    ready(vm)
+
+    vm.toggleBookmark(3)
+    awaitUntil { (vm.state.value as? ReaderUiState.Ready)?.bookmarks == setOf(3) }
+
+    vm.toggleBookmark(3)
+    awaitUntil { (vm.state.value as? ReaderUiState.Ready)?.bookmarks?.isEmpty() == true }
+  }
+
+  @Test
+  fun nightModePersistsAcrossInstances() {
+    val vm = newViewModel()
+    assertEquals(false, ready(vm).nightMode)
+
+    vm.toggleNightMode()
+
+    assertTrue((vm.state.value as ReaderUiState.Ready).nightMode)
+    val second = ready(newViewModel())
+    assertTrue(second.nightMode)
+    assertTrue(ReaderPreferences(ApplicationProvider.getApplicationContext()).nightMode)
+  }
+
+  @Test
+  fun openingMarksBookOpened() {
+    ready(newViewModel())
+    val opened = runBlocking { repo.book(bookId)!!.lastOpenedAt }
+    assertNotNull(opened)
+    assertEquals(1_234L, opened)
+  }
+
+  private companion object {
+    const val AWAIT_TIMEOUT_MS = 5_000L
+  }
+}
