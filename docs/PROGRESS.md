@@ -31,13 +31,13 @@ Sıradaki görev M0. Başlangıç commit: fe751ae426035629aab64de5f5065535b9357d
 - Debug APK her CI çalışmasında farklı geçici anahtarla imzalanır → güncelleme kurulumu başarısız, önce kaldırma gerekir (indirilen modeller silinir). Kalıcı test anahtarı GitHub secret olarak eklenmeli.
 - Upstream release APK'sı kuruluysa aynı paket adlı debug APK imza çakışması nedeniyle kurulamaz.
 
-## 2026-12-23 — M1 uygulaması (CI doğrulaması bekliyor)
+## 2026-12-23 — M1 uygulaması (CI doğrulandı; tablet testi bekliyor)
 ### M0 kanıtı
 - CI çalışması: https://github.com/Aliemree/offline-translator/actions/runs/51155784710 (workflow_dispatch, commit 1e75506, M1 öncesi kod). Başarılı.
 - debug-arm64 (assembleFullDebug + birim testleri): 19 dk 11 sn. arm64 release: 24 dk 20 sn. armv7 release: 32 dk 1 sn.
 - Artifact: apk-debug-arm64, apk-arm64, apk-armv7, unit-test-reports.
 - M0 "kurulabilir test APK": CI üretti. Cihaz smoke testi: bekliyor.
-### M1'de eklenenler (`git log --oneline 88d7838..HEAD`) — hepsi "kod tamam, CI bekliyor"
+### M1'de eklenenler (`git log --oneline 88d7838..HEAD`) — kod tamam, CI yeşil (run 51191442530)
 - Kimlik/imza: OkumaHane applicationId, uygulama adı, ortamdan isteğe bağlı release imzası; ekran görüntüsü testleri yeni pakete bağlandı.
 - CI: imzalı release APK, build önbellekleri, lint ve emülatör testleri.
 - Room: kitap, okuma konumu ve yer imi veritabanı.
@@ -49,11 +49,16 @@ Sıradaki görev M0. Başlangıç commit: fe751ae426035629aab64de5f5065535b9357d
 ### İmza
 - Release APK, repo dışındaki `~/OkumaHane-keys` anahtarıyla imzalanır. Kullanıcı bu anahtarı yedeklemeli.
 - Sertifika SHA-256 değeri repo değişkeni `OKUMAHANE_CERT_SHA256` içinde. Anahtar parolası hiçbir yere yazılmaz.
-### CI sonrası doldurulacak
-- Son CI çalışması: (doldurulacak)
-- JVM birim test sayısı: (doldurulacak)
-- Emülatör test sayısı: (doldurulacak)
-- Upstream cihaz testi tabanı: (doldurulacak)
+### CI kanıtı
+- Son yeşil CI: https://github.com/Aliemree/offline-translator/actions/runs/51191442530 (commit 6038c89): release arm64 + armv7 + debug arm64 + emülatör x86_64 derlemeleri başarılı; release APK imza sertifikası `OKUMAHANE_CERT_SHA256` ile eşleşti.
+- JVM birim testleri: 159 test, 0 hata (Robolectric dahil). ktlintCheck, detekt, detektHardcodedStrings temiz.
+- Emülatör (API 34 x86_64) kütüphane kapısı: 42/42 OK; ExampleInstrumentedTest 1/1 OK.
+- Upstream cihaz testi tabanı: 43/54 geçiyor; 11 hata upstream'in depoda olmayan `model.enes.intgemm.alphas.bin` test varlığından (AIDL, sözlük, OCR paylaşım, dil algılama, ekran dışa aktarma testleri). M1 kaynaklı değil.
+- Ara CI hataları ve düzeltmeleri: Robolectric kilit dosyası (`user.home` = `/`) → çalışma alanına yönlendirildi; ktlint ↔ UniFFI üretimi görev sırası; Room şeması iki varyantta yarış → `androidx.room` Gradle eklentisi + şema v1 commit; klavye kitap açılınca açık kalıyordu → kapatılıyor.
+### Yerel emülatör turu (Tab A9 benzeri AVD 1340×800, 4 GB, tr-TR; release ve debug APK; kullanıcının 4 PDF'i — depoya girmedi)
+- Çalışan akışlar: kitaplık, PDF seçici, içe aktarma (Odysseus 340 s ~8 s; İlyada 72 MB taranmış 312 s 5,9 s; Druid 557 s 9,1 s), sahip-parolalı AES-256 ve RC4 şifreli PDF'ler açılıyor, okuyucu kaydırma, sayfaya git (rakam tuş takımı, klavye düzeni değişmiyor), yer imi + listeden atlama, gece modu (piksel ölçümüyle doğrulandı), 2× zoom ve bölge yüksek çözünürlük, döndürme (sayfa korunuyor), zorla kapat/aç sonrası konum (Sayfa 170/340 %50), Türkçe büyük/küçük harf araması (ilyada→İlyada), silme onayı (kayıt + dosyalar siliniyor), Dosyalar → "Şununla aç" → OkumaHane (soğuk başlangıç), Paylaş → seçim penceresi → "Kitaplığa ekle ve oku".
+- Tur sonrası düzeltmeler: etiketli "PDF ekle" düğmeleri, sayfa göstergesi üst çubukta (metni kapatmıyor, TalkBack etiketi korunuyor), klavye kapanması — emülatörde doğrulandı; "Sayfayı sığdır" modu, OkumaHane simgesi, büyük yazıda genişleyen kartlar — kod + inceleme tamam, CI bekliyor.
+- Gözlenen ANR yalnız Mac'te yoğun derleme sırasında (yük 49) oldu; normal yükte tekrarlanmadı.
 ### Kullanıcı kararları (2026-12-23)
 - Türkçe PDF'ler çevrilmez.
 - Klavye düzeni asla zorlanmaz.
