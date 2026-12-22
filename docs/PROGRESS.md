@@ -27,6 +27,36 @@ Sıradaki görev M0. Başlangıç commit: fe751ae426035629aab64de5f5065535b9357d
 | Tarayıcı / okuma modu | browser/*, adblock/* | var |
 | Kitaplık, kalıcı okuma konumu, çift panel okuyucu | — | yok (M1–M4) |
 ### Riskler
-- Ayrı applicationId (yan yana kurulum) için: `res/xml/shortcuts.xml` `targetPackage` sabit; `ExampleInstrumentedTest` paket adını sabit doğrular; `FilePathManager` harici depolamada `Documents/dev.davidv.translator` dizinini upstream ile paylaşır. Değişiklik ayrı karar ister.
+- Ayrı applicationId (yan yana kurulum) için: `res/xml/shortcuts.xml` `targetPackage` sabit; `ExampleInstrumentedTest` paket adını sabit doğrular; `FilePathManager` harici depolamada `Documents/dev.davidv.translator` dizinini upstream ile paylaşır. Çözüldü (2026-12-23): OkumaHane applicationId değişikliği ile giderildi (M1 bölümüne bak).
 - Debug APK her CI çalışmasında farklı geçici anahtarla imzalanır → güncelleme kurulumu başarısız, önce kaldırma gerekir (indirilen modeller silinir). Kalıcı test anahtarı GitHub secret olarak eklenmeli.
 - Upstream release APK'sı kuruluysa aynı paket adlı debug APK imza çakışması nedeniyle kurulamaz.
+
+## 2026-12-23 — M1 uygulaması (CI doğrulaması bekliyor)
+### M0 kanıtı
+- CI çalışması: https://github.com/Aliemree/offline-translator/actions/runs/51155784710 (workflow_dispatch, commit 1e75506, M1 öncesi kod). Başarılı.
+- debug-arm64 (assembleFullDebug + birim testleri): 19 dk 11 sn. arm64 release: 24 dk 20 sn. armv7 release: 32 dk 1 sn.
+- Artifact: apk-debug-arm64, apk-arm64, apk-armv7, unit-test-reports.
+- M0 "kurulabilir test APK": CI üretti. Cihaz smoke testi: bekliyor.
+### M1'de eklenenler (`git log --oneline 88d7838..HEAD`) — hepsi "kod tamam, CI bekliyor"
+- Kimlik/imza: OkumaHane applicationId, uygulama adı, ortamdan isteğe bağlı release imzası; ekran görüntüsü testleri yeni pakete bağlandı.
+- CI: imzalı release APK, build önbellekleri, lint ve emülatör testleri.
+- Room: kitap, okuma konumu ve yer imi veritabanı.
+- PDF erişimi: PdfRenderer tabanlı belge nesnesi, sıralı çizim, beyaz sayfa zemini, iptal desteği.
+- Kitaplık deposu: içe aktarma, tekrar kontrolü, silme, yetim dosya temizliği, boş alan kontrolü.
+- Okuyucu: ViewModel (gecikmeli konum kaydı), sayfa geometrisi, zoom, bitmap önbellek bütçesi, sürekli kaydırma, yer imi, gece modu, vurgu katmanı.
+- Kitaplık ekranı: arama, ilerleme, içe aktarma, silme.
+- Gezinme / dış PDF: kitaplık ve okuyucu rotaları, "Birlikte aç" ve Paylaş seçimi.
+### İmza
+- Release APK, repo dışındaki `~/OkumaHane-keys` anahtarıyla imzalanır. Kullanıcı bu anahtarı yedeklemeli.
+- Sertifika SHA-256 değeri repo değişkeni `OKUMAHANE_CERT_SHA256` içinde. Anahtar parolası hiçbir yere yazılmaz.
+### CI sonrası doldurulacak
+- Son CI çalışması: (doldurulacak)
+- JVM birim test sayısı: (doldurulacak)
+- Emülatör test sayısı: (doldurulacak)
+- Upstream cihaz testi tabanı: (doldurulacak)
+### Kullanıcı kararları (2026-12-23)
+- Türkçe PDF'ler çevrilmez.
+- Klavye düzeni asla zorlanmaz.
+- Ayrıntı: `docs/DECISIONS.md`.
+### Durum
+- Tablet kabul testi: bekliyor (`docs/TEST_PLAN.md`).
