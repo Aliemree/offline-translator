@@ -24,3 +24,4 @@ app/src/main/jniLibs/
 signed/
 __pycache__
 .signing/
+.gradle-home/

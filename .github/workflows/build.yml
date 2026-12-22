@@ -26,14 +26,19 @@ jobs:
           - abi: arm64-v8a
             label: arm64
             tasks: assembleFullRelease assembleNoAccessibilityRelease
+            release: true
           - abi: armeabi-v7a
             label: armv7
             tasks: assembleFullRelease
-          # Release APKs carry no signing config and cannot be installed; the debug build is signed
+            release: true
+          # Release APKs are signed only when the signing secrets exist; the debug build is signed
           # with the container's debug key so it can be sideloaded for device testing.
           - abi: arm64-v8a
             label: debug-arm64
-            tasks: --continue assembleFullDebug testFullDebugUnitTest
+            tasks: --continue assembleFullDebug testFullDebugUnitTest ktlintCheck detekt detektHardcodedStrings
+          - abi: x86_64
+            label: emu-x86_64
+            tasks: assembleFullDebug assembleFullDebugAndroidTest
     steps:
     - name: Checkout code
       uses: actions/checkout@v4
@@ -62,13 +67,94 @@ jobs:
           docker push "$TAG"
         fi
 
-    - name: Build ${{ matrix.label }}
+    - name: Cache Gradle and Rust build outputs
+      uses: actions/cache@v4
+      with:
+        path: |
+          .gradle-home
+          app/src/main/bindings/target
+          app/bindings-bindgen/target
+        key: build-${{ matrix.label }}-${{ hashFiles('**/Cargo.lock', '**/*.gradle.kts', 'gradle/libs.versions.toml') }}
+        restore-keys: |
+          build-${{ matrix.label }}-
+
+    - name: Prepare signing key
+      id: signing
+      if: ${{ matrix.release }}
+      env:
+        KEYSTORE_B64: ${{ secrets.OKUMAHANE_KEYSTORE_B64 }}
       run: |
+        if [ -z "$KEYSTORE_B64" ]; then
+          echo "Signing secrets not available (fork PR?); release APK stays unsigned."
+          echo "signed=false" >> "$GITHUB_OUTPUT"
+        else
+          mkdir -p .signing
+          printf '%s' "$KEYSTORE_B64" | base64 -d > .signing/okumahane.jks
+          chmod 600 .signing/okumahane.jks
+          echo "signed=true" >> "$GITHUB_OUTPUT"
+        fi
+
+    - name: Build ${{ matrix.label }}
+      env:
+        SIGNED: ${{ steps.signing.outputs.signed }}
+        OKUMAHANE_KEYSTORE_PASSWORD: ${{ secrets.OKUMAHANE_KEYSTORE_PASSWORD }}
+        OKUMAHANE_KEY_ALIAS: ${{ secrets.OKUMAHANE_KEY_ALIAS }}
+        OKUMAHANE_KEY_PASSWORD: ${{ secrets.OKUMAHANE_KEY_PASSWORD }}
+      run: |
+        mkdir -p .gradle-home
+        SIGN_ARGS=()
+        if [ "$SIGNED" = "true" ]; then
+          SIGN_ARGS=(
+            -e OKUMAHANE_KEYSTORE_PATH=/build/build/dev.davidv.translator/.signing/okumahane.jks
+            -e OKUMAHANE_KEYSTORE_PASSWORD
+            -e OKUMAHANE_KEY_ALIAS
+            -e OKUMAHANE_KEY_PASSWORD
+          )
+        fi
         docker run --rm \
           -v ${{ github.workspace }}:/build/build/dev.davidv.translator/ \
+          -e GRADLE_USER_HOME=/build/build/dev.davidv.translator/.gradle-home \
+          "${SIGN_ARGS[@]}" \
           --user $(id -u):$(id -g) \
           ${{ steps.img.outputs.tag }} \
           ./gradlew ${{ matrix.tasks }} -PtargetAbi=${{ matrix.abi }}
+
+    - name: Verify release signature
+      if: ${{ matrix.release }}
+      env:
+        SIGNED: ${{ steps.signing.outputs.signed }}
+        EXPECTED_SHA256: ${{ vars.OKUMAHANE_CERT_SHA256 }}
+      run: |
+        if [ "$SIGNED" != "true" ]; then
+          echo "Signature verification skipped: signing secrets are not available."
+          exit 0
+        fi
+        if [ -z "$EXPECTED_SHA256" ]; then
+          echo "Repository variable OKUMAHANE_CERT_SHA256 is not set."
+          exit 1
+        fi
+        shopt -s nullglob
+        apks=(app/build/outputs/apk/*/release/*.apk)
+        if [ ${#apks[@]} -eq 0 ]; then
+          echo "No release APK found."
+          exit 1
+        fi
+        expected=$(echo "$EXPECTED_SHA256" | tr -d ':' | tr 'A-F' 'a-f')
+        for apk in "${apks[@]}"; do
+          echo "== $apk"
+          out=$(docker run --rm \
+            -v ${{ github.workspace }}:/build/build/dev.davidv.translator/ \
+            --entrypoint /opt/android-sdk/build-tools/35.0.0/apksigner \
+            ${{ steps.img.outputs.tag }} \
+            verify --print-certs "/build/build/dev.davidv.translator/$apk") || { echo "$out"; exit 1; }
+          echo "$out"
+          actual=$(echo "$out" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p' | tr -d ':' | tr 'A-F' 'a-f')
+          if [ "$actual" != "$expected" ]; then
+            echo "Certificate mismatch: got '$actual', expected '$expected'"
+            exit 1
+          fi
+        done
+        echo "Signing certificate matches OKUMAHANE_CERT_SHA256."
 
     - name: Upload APK artifacts
       uses: actions/upload-artifact@v4
@@ -77,11 +163,62 @@ jobs:
         path: app/build/outputs/apk/**/*.apk
         retention-days: 30
 
+    - name: Upload emulator APKs
+      if: ${{ matrix.label == 'emu-x86_64' }}
+      uses: actions/upload-artifact@v4
+      with:
+        name: emu-apks
+        path: |
+          app/build/outputs/apk/full/debug/*x86_64*.apk
+          app/build/outputs/apk/androidTest/full/debug/*.apk
+        if-no-files-found: error
+        retention-days: 7
+
     - name: Upload unit test reports
       if: ${{ always() && matrix.label == 'debug-arm64' }}
       uses: actions/upload-artifact@v4
       with:
         name: unit-test-reports
         path: app/build/reports/tests/
+        if-no-files-found: ignore
+        retention-days: 30
+
+  emulator-tests:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+
+    - name: Download emulator APKs
+      uses: actions/download-artifact@v4
+      with:
+        name: emu-apks
+        path: emu-apks
+
+    - name: Enable KVM
+      run: |
+        echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+        sudo udevadm control --reload-rules
+        sudo udevadm trigger --name-match=kvm
+
+    - name: Run instrumentation tests
+      uses: reactivecircus/android-emulator-runner@v2
+      with:
+        api-level: 34
+        arch: x86_64
+        target: google_apis
+        disable-animations: true
+        script: bash .github/scripts/emulator-instrument.sh
+
+    - name: Upload emulator test reports
+      if: ${{ always() }}
+      uses: actions/upload-artifact@v4
+      with:
+        name: emulator-test-reports
+        path: emulator-reports/
         if-no-files-found: ignore
         retention-days: 30
