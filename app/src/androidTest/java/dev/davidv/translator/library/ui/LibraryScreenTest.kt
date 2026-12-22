@@ -5,11 +5,16 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
@@ -90,6 +95,33 @@ class LibraryScreenTest {
 
     composeRule.onNodeWithTag("library-empty").assertIsDisplayed()
     composeRule.onNodeWithText(context.getString(R.string.library_empty)).assertIsDisplayed()
+    composeRule
+      .onNodeWithTag("library-import-empty")
+      .assertIsDisplayed()
+      .assertHasClickAction()
+      .assertIsEnabled()
+      .assertTextContains(context.getString(R.string.library_add_book))
+  }
+
+  @Test
+  fun emptyStateAddButtonDisabledWhileImporting() {
+    var importing by mutableStateOf(false)
+    composeRule.setContent { EmptyLibrary(importing = importing, onAddBook = {}) }
+
+    composeRule.onNodeWithTag("library-import-empty").assertIsEnabled()
+    composeRule.runOnIdle { importing = true }
+    composeRule.onNodeWithTag("library-import-empty").assertIsNotEnabled()
+  }
+
+  @Test
+  fun topBarAddButtonIsLabelled() {
+    show()
+
+    composeRule
+      .onNodeWithTag("library-import")
+      .assertIsDisplayed()
+      .assertIsEnabled()
+      .assertTextContains(context.getString(R.string.library_add_book))
   }
 
   @Test

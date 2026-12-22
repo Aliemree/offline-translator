@@ -11,12 +11,14 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -25,6 +27,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -53,6 +56,8 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -90,7 +95,16 @@ fun LibraryScreen(
   val state by viewModel.state.collectAsStateWithLifecycle()
   val context = LocalContext.current
   val snackbarHost = remember { SnackbarHostState() }
-  val currentOnOpenBook by rememberUpdatedState(onOpenBook)
+  val focusManager = LocalFocusManager.current
+  val keyboard = LocalSoftwareKeyboardController.current
+  // The search field may still hold focus with the keyboard up; leaving it open would cover the
+  // reader and spend the first Back on closing it.
+  val openBook: (String) -> Unit = { id ->
+    focusManager.clearFocus()
+    keyboard?.hide()
+    onOpenBook(id)
+  }
+  val currentOpenBook by rememberUpdatedState(openBook)
   var pendingDelete by rememberSaveable { mutableStateOf<String?>(null) }
   var queryText by rememberSaveable { mutableStateOf(state.query) }
 
@@ -104,7 +118,7 @@ fun LibraryScreen(
   LaunchedEffect(viewModel) {
     viewModel.events.collect { event ->
       when (event) {
-        is LibraryEvent.OpenBook -> currentOnOpenBook(event.bookId)
+        is LibraryEvent.OpenBook -> currentOpenBook(event.bookId)
         // showSnackbar suspends until dismissed; launching keeps later events, such as opening
         // a book, from waiting for it.
         is LibraryEvent.ShowMessage -> launch { snackbarHost.showSnackbar(context.getString(event.messageRes)) }
@@ -122,12 +136,14 @@ fun LibraryScreen(
           }
         },
         actions = {
-          IconButton(
+          TextButton(
             onClick = { picker.launch(arrayOf(PDF_MIME)) },
             enabled = !state.importing,
-            modifier = Modifier.testTag("library-import"),
+            modifier = Modifier.sizeIn(minHeight = MIN_TOUCH_TARGET).testTag("library-import"),
           ) {
-            Icon(painterResource(R.drawable.add_material), contentDescription = stringResource(R.string.library_add_book))
+            Icon(painterResource(R.drawable.add_material), contentDescription = null)
+            Spacer(Modifier.width(8.dp))
+            Text(stringResource(R.string.library_add_book), maxLines = 1)
           }
         },
       )
@@ -154,17 +170,15 @@ fun LibraryScreen(
         }
       }
       if (state.isEmpty) {
-        Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
-          Text(
-            stringResource(R.string.library_empty),
-            textAlign = TextAlign.Center,
-            modifier = Modifier.testTag("library-empty"),
-          )
-        }
+        EmptyLibrary(
+          importing = state.importing,
+          onAddBook = { picker.launch(arrayOf(PDF_MIME)) },
+          modifier = Modifier.fillMaxSize(),
+        )
       } else {
         BookCollection(
           items = state.items,
-          onOpen = onOpenBook,
+          onOpen = openBook,
           onDelete = { pendingDelete = it },
         )
       }
@@ -194,6 +208,34 @@ fun LibraryScreen(
         ) { Text(stringResource(R.string.library_cancel)) }
       },
     )
+  }
+}
+
+/** Empty-library message with a labelled add button, disabled while an import runs. */
+@Composable
+internal fun EmptyLibrary(
+  importing: Boolean,
+  onAddBook: () -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  Box(modifier.padding(24.dp), contentAlignment = Alignment.Center) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+      Text(
+        stringResource(R.string.library_empty),
+        textAlign = TextAlign.Center,
+        modifier = Modifier.testTag("library-empty"),
+      )
+      Spacer(Modifier.height(16.dp))
+      Button(
+        onClick = onAddBook,
+        enabled = !importing,
+        modifier = Modifier.sizeIn(minHeight = MIN_TOUCH_TARGET).testTag("library-import-empty"),
+      ) {
+        Icon(painterResource(R.drawable.add_material), contentDescription = null)
+        Spacer(Modifier.width(8.dp))
+        Text(stringResource(R.string.library_add_book))
+      }
+    }
   }
 }
 

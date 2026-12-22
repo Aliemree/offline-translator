@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
@@ -37,12 +36,10 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
@@ -87,6 +84,11 @@ fun ReaderScreen(
         },
         actions = {
           if (ready != null) {
+            PageIndicator(
+              page = currentPage + 1,
+              pageCount = ready.pageSizes.size,
+              onClick = { showGoTo = true },
+            )
             ReaderActions(
               ready = ready,
               bookmarked = currentPage in ready.bookmarks,
@@ -115,12 +117,6 @@ fun ReaderScreen(
               pageRequests = viewModel.pageRequests,
               onVisiblePositionChanged = viewModel::onVisiblePositionChanged,
               modifier = Modifier.background(if (s.nightMode) NIGHT_BACKGROUND else MaterialTheme.colorScheme.surfaceVariant),
-            )
-            PageIndicator(
-              page = currentPage + 1,
-              pageCount = s.pageSizes.size,
-              onClick = { showGoTo = true },
-              modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 16.dp),
             )
           }
         }
@@ -184,29 +180,18 @@ private fun ReaderActions(
   }
 }
 
-/** One-based "page / count" label; tapping it opens the go-to-page dialog. */
+/**
+ * One-based "page / count" label in the top bar, where it never covers page text; tapping it
+ * opens the go-to-page dialog.
+ */
 @Composable
 private fun PageIndicator(
   page: Int,
   pageCount: Int,
   onClick: () -> Unit,
-  modifier: Modifier = Modifier,
 ) {
-  val shape = RoundedCornerShape(50)
-  Box(
-    modifier =
-      modifier
-        .testTag("reader-page-indicator")
-        .clip(shape)
-        .background(MaterialTheme.colorScheme.inverseSurface.copy(alpha = 0.8f))
-        .clickable(onClickLabel = stringResource(R.string.reader_go_to_page), role = Role.Button, onClick = onClick)
-        .padding(horizontal = 16.dp, vertical = 8.dp),
-  ) {
-    Text(
-      stringResource(R.string.reader_page_indicator, page, pageCount),
-      color = MaterialTheme.colorScheme.inverseOnSurface,
-      style = MaterialTheme.typography.labelLarge,
-    )
+  TextButton(onClick = onClick, modifier = Modifier.testTag("reader-page-indicator")) {
+    Text(stringResource(R.string.reader_page_indicator, page, pageCount), maxLines = 1)
   }
 }
 

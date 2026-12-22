@@ -82,8 +82,11 @@ private data class HighResRequest(
  * screen-resolution render of its visible part once scrolling has been still for
  * [REGION_SETTLE_MS], which keeps text sharp without full-page bitmaps larger than the screen.
  *
- * The list state starts at the saved page and offset and is saveable, so a configuration change
- * restores the list itself and the first reported position is never a spurious (0, 0).
+ * The zoom, list and horizontal scroll states live above the viewport-size guard, so a viewport
+ * that briefly measures zero never resets them. The list is moved to the saved page and offset
+ * once, when the viewport first has a size; the flag recording that is saveable, so a
+ * configuration change restores the list itself instead. Positions are reported only after that
+ * move, so the first reported position is never a spurious (0, 0).
  */
 @Composable
 internal fun ZoomableDocument(
@@ -104,6 +107,10 @@ internal fun ZoomableDocument(
     }
   val gapPx = with(LocalDensity.current) { PAGE_GAP_DP.dp.roundToPx() }
   val onPosition by rememberUpdatedState(onVisiblePositionChanged)
+  var zoom by rememberSaveable { mutableFloatStateOf(MIN_ZOOM) }
+  val listState = rememberSaveable(saver = LazyListState.Saver) { LazyListState(initialPageIndex) }
+  var restored by rememberSaveable { mutableStateOf(false) }
+  val hScroll = rememberScrollState()
 
   BoxWithConstraints(modifier.fillMaxSize().clipToBounds()) {
     val viewportW = constraints.maxWidth
@@ -111,14 +118,7 @@ internal fun ZoomableDocument(
     // Page heights, the initial scroll offset and every render are derived from the viewport, so
     // nothing is composed or rendered until it has a real size.
     if (viewportW <= 0 || viewportH <= 0) return@BoxWithConstraints
-    var zoom by rememberSaveable { mutableFloatStateOf(MIN_ZOOM) }
     val pageWidthPx = (viewportW * zoom).roundToInt()
-    val listState =
-      rememberSaveable(saver = LazyListState.Saver) {
-        val initialHeight = pageHeightPx(pageSizes[initialPageIndex], viewportW.toFloat())
-        LazyListState(initialPageIndex, scrollOffsetFor(initialOffsetFraction, initialHeight))
-      }
-    val hScroll = rememberScrollState()
     var gestureScale by remember { mutableFloatStateOf(1f) }
     var gestureFocus by remember { mutableStateOf(Offset.Zero) }
     var anchor by remember { mutableStateOf<ZoomAnchor?>(null) }
@@ -168,7 +168,16 @@ internal fun ZoomableDocument(
       anchor = null
     }
 
+    // The saved offset is a fraction of the page height, which needs the viewport width.
+    LaunchedEffect(listState) {
+      if (restored) return@LaunchedEffect
+      val initialHeight = pageHeightPx(pageSizes[initialPageIndex], viewportW.toFloat())
+      listState.scrollToItem(initialPageIndex, scrollOffsetFor(initialOffsetFraction, initialHeight))
+      restored = true
+    }
+
     LaunchedEffect(listState, viewportW) {
+      snapshotFlow { restored }.first { it }
       snapshotFlow { listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset }
         .distinctUntilChanged()
         .collect { (index, offset) ->
