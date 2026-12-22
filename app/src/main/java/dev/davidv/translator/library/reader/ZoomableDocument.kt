@@ -146,7 +146,10 @@ internal fun ZoomableDocument(
           index--
           offset += heightAt(index, newWidth) + gapPx
         }
-        anchor = ZoomAnchor(index, offset.coerceAtLeast(0), x.roundToInt().coerceAtLeast(0))
+        // Zooming out can move the anchored position past the new scroll range; the layout clamps
+        // there anyway, so the target is clamped first and the layer translation never overshoots.
+        val maxScrollX = (newWidth - viewportW).coerceAtLeast(0)
+        anchor = ZoomAnchor(index, offset.coerceAtLeast(0), x.roundToInt().coerceIn(0, maxScrollX))
       }
       zoom = new
     }

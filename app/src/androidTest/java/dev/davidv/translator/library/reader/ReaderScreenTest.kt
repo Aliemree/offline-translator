@@ -28,6 +28,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.pinch
+import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.test.swipeUp
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
@@ -242,6 +243,31 @@ class ReaderScreenTest {
   }
 
   @Test
+  fun zoomOutFromRightEdgeKeepsPageAligned() {
+    val id = importBook(List(50) { TestPdfs.A4 })
+    showReader(viewModel(id))
+    composeRule.waitUntil(TIMEOUT_MS) { pageRendered(0) }
+    val viewport = viewportWidth()
+
+    composeRule.onNodeWithTag("reader-document").performTouchInput { doubleClick() }
+    composeRule.waitForIdle()
+    repeat(2) {
+      composeRule.onNodeWithTag("reader-document").performTouchInput { swipeLeft() }
+      composeRule.waitForIdle()
+    }
+    val scrolledLeft = pageLeftInViewport()
+    assertTrue(
+      "Page not scrolled to the right edge: left $scrolledLeft px, viewport $viewport",
+      abs(scrolledLeft + viewport) <= PX_TOLERANCE,
+    )
+
+    composeRule.onNodeWithTag("reader-document").performTouchInput { doubleClick() }
+    composeRule.waitForIdle()
+    val left = pageLeftInViewport()
+    assertTrue("Page shifted after zoom-out: left $left px", abs(left) <= PX_TOLERANCE)
+  }
+
+  @Test
   fun highlightOverlayDrawnInPageCoordinates() {
     val pdf = TestPdfs.uniform(context, 1).also { tempFiles += it }
     val document = runBlocking { (AndroidPdfOpener().open(pdf) as PdfOpenResult.Opened).document }
@@ -374,8 +400,13 @@ class ReaderScreenTest {
       ?.config
       ?.getOrNull(SemanticsProperties.ToggleableState)
 
-  private fun pageNodes(): List<SemanticsNode> =
-    composeRule.onAllNodes(IS_PAGE, useUnmergedTree = true).fetchSemanticsNodes()
+  private fun pageNodes(): List<SemanticsNode> = composeRule.onAllNodes(IS_PAGE, useUnmergedTree = true).fetchSemanticsNodes()
+
+  /** Left edge of the first visible page relative to the viewport, including layer transforms. */
+  private fun pageLeftInViewport(): Float {
+    val document = composeRule.onNodeWithTag("reader-document").fetchSemanticsNode()
+    return firstVisiblePage().positionInRoot.x - document.positionInRoot.x
+  }
 
   private fun SemanticsNode.isRendered(): Boolean = config.getOrNull(PageRenderedKey) == true
 
