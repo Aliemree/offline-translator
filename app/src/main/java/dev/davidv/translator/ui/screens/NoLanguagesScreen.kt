@@ -63,6 +63,7 @@ fun NoLanguagesScreen(
   settingsManager: dev.davidv.translator.SettingsManager,
   onDone: () -> Unit,
   onSettings: () -> Unit,
+  onLibrary: () -> Unit,
   languageStateManager: LanguageStateManager,
   languageMetadataManager: dev.davidv.translator.LanguageMetadataManager,
   downloadManager: DownloadManager,
@@ -70,6 +71,15 @@ fun NoLanguagesScreen(
   val state by languageStateManager.languageState.collectAsState()
   val context = LocalContext.current
   val dimens = AppLayout.dimens
+  // Books are read without any language pack, so the library is reachable before setup.
+  val libraryButton: @Composable () -> Unit = {
+    IconButton(onClick = onLibrary) {
+      Icon(
+        painterResource(id = R.drawable.chrome_reader_mode),
+        contentDescription = stringResource(R.string.library_title),
+      )
+    }
+  }
   val settingsButton: @Composable () -> Unit = {
     IconButton(onClick = onSettings) {
       Icon(
@@ -101,7 +111,10 @@ fun NoLanguagesScreen(
         topBar = {
           TopAppBar(
             title = { Text(stringResource(R.string.nolang_title)) },
-            actions = { settingsButton() },
+            actions = {
+              libraryButton()
+              settingsButton()
+            },
           )
         },
         bottomBar = {
@@ -153,6 +166,7 @@ fun NoLanguagesScreen(
               TextButton(onClick = onDone, enabled = state.hasLanguages) {
                 Text(stringResource(R.string.common_done))
               }
+              libraryButton()
               settingsButton()
             },
             expandedHeight = 40.dp,
@@ -195,6 +209,7 @@ private fun NoLanguagesScreenPreviewContent() {
       settingsManager = settingsManager,
       onDone = {},
       onSettings = {},
+      onLibrary = {},
       downloadManager = downloadManager,
       languageStateManager = LanguageStateManager(scope, catalogRepository),
       languageMetadataManager = LanguageMetadataManager(context, languagesFlow),

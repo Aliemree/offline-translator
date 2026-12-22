@@ -17,6 +17,7 @@
 
 package dev.davidv.translator
 
+import android.content.ContentResolver
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -28,6 +29,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.lifecycle.ViewModelProvider
 import dev.davidv.translator.browser.BrowserActivity
+import dev.davidv.translator.library.isPdfUri
 import dev.davidv.translator.ui.TranslatorViewModel
 import dev.davidv.translator.ui.TranslatorViewModelFactory
 import dev.davidv.translator.ui.screens.StartScreen
@@ -52,6 +54,8 @@ class MainActivity : ComponentActivity() {
   private var launchMode: LaunchMode = LaunchMode.Normal
   private var sharedImageUri: Uri? = null
   private var sharedDocumentUri: Uri? = null
+  private var viewedPdfUri: Uri? = null
+  private var sharedPdfUri: Uri? = null
   private var openLanguageManager: Boolean = false
   private lateinit var viewModel: TranslatorViewModel
 
@@ -81,6 +85,14 @@ class MainActivity : ComponentActivity() {
     // Deliver any shared input now that the ViewModel exists.
     sharedImageUri?.let { viewModel.setSharedImageUri(it) }
     sharedDocumentUri?.let { viewModel.documents.importShared(it) }
+    // A recreated activity sees its launch intent again, but the import or the pending choice
+    // already happened in the view model that survived.
+    if (savedInstanceState == null) {
+      viewedPdfUri?.let { viewModel.importAndOpen(it) }
+      sharedPdfUri?.let { viewModel.offerSharedPdf(it) }
+    }
+    viewedPdfUri = null
+    sharedPdfUri = null
     if (openLanguageManager) {
       viewModel.requestLanguageManager()
       openLanguageManager = false
@@ -123,6 +135,14 @@ class MainActivity : ComponentActivity() {
         viewModel.documents.importShared(it)
         sharedDocumentUri = null
       }
+      viewedPdfUri?.let {
+        viewModel.importAndOpen(it)
+        viewedPdfUri = null
+      }
+      sharedPdfUri?.let {
+        viewModel.offerSharedPdf(it)
+        sharedPdfUri = null
+      }
       if (openLanguageManager) {
         viewModel.requestLanguageManager()
         openLanguageManager = false
@@ -144,8 +164,11 @@ class MainActivity : ComponentActivity() {
             // EXTRA_STREAM carries both shared images (→ crop) and shared documents
             // (→ the document drawer); route by MIME so a pdf/odt/txt/epub doesn't
             // get sent to the image cropper.
+            // A PDF can be read in the library or translated, so the user chooses.
             if (isImageUri(this, payload.uri)) {
               sharedImageUri = payload.uri
+            } else if (isPdfUri(this, payload.uri, intent.type)) {
+              sharedPdfUri = payload.uri
             } else {
               sharedDocumentUri = payload.uri
             }
@@ -155,6 +178,12 @@ class MainActivity : ComponentActivity() {
         }
       }
       Intent.ACTION_VIEW -> {
+        // "Open with" on a local PDF reads it as a book; web URLs keep the browser flow below.
+        val data = intent.data
+        if (data?.scheme == ContentResolver.SCHEME_CONTENT && isPdfUri(this, data, intent.type)) {
+          viewedPdfUri = data
+          return
+        }
         val url = intent.data?.toString()
         if (!url.isNullOrBlank() && isWebUrl(url)) {
           if (isSupportedDocumentUrl(url)) {

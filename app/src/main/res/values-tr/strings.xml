@@ -349,4 +349,7 @@
     <string name="library_error_unreadable">Bu PDF bozuk ya da okunamıyor.</string>
     <string name="library_error_storage">Bu kitabı eklemek için yeterli depolama alanı yok.</string>
     <string name="library_error_failed">Kitap eklenemedi.</string>
+    <string name="share_pdf_title">Bu PDF ile ne yapmak istersiniz?</string>
+    <string name="share_pdf_read">Kitaplığa ekle ve oku</string>
+    <string name="share_pdf_translate">Belgeyi çevir</string>
 </resources>

@@ -387,4 +387,7 @@
     <string name="library_error_unreadable">This PDF is damaged or can\'t be read.</string>
     <string name="library_error_storage">Not enough storage space to add this book.</string>
     <string name="library_error_failed">The book couldn\'t be added.</string>
+    <string name="share_pdf_title">What do you want to do with this PDF?</string>
+    <string name="share_pdf_read">Add to library and read</string>
+    <string name="share_pdf_translate">Translate document</string>
 </resources>

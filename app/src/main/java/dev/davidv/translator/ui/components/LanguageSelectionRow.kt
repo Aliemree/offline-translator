@@ -60,6 +60,7 @@ fun LanguageSelectionRow(
   isAutoSource: Boolean = false,
   detectedInstalled: Language? = null,
   showAutoOption: Boolean = false,
+  onLibrary: (() -> Unit)? = null,
 ) {
   val dimens = AppLayout.dimens
   val titleStyle =
@@ -109,6 +110,15 @@ fun LanguageSelectionRow(
     )
 
     Spacer(modifier = Modifier.weight(1f))
+
+    if (onLibrary != null) {
+      IconButton(onClick = onLibrary, modifier = Modifier.size(dimens.languageRowButtonSize)) {
+        Icon(
+          painterResource(id = R.drawable.chrome_reader_mode),
+          contentDescription = stringResource(R.string.library_title),
+        )
+      }
+    }
 
     if (onSettings != null) {
       IconButton(onClick = onSettings, modifier = Modifier.size(dimens.languageRowButtonSize)) {

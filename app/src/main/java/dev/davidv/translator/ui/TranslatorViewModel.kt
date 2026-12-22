@@ -20,6 +20,7 @@ package dev.davidv.translator.ui
 import android.content.Context
 import android.net.Uri
 import android.util.Log
+import android.widget.Toast
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
@@ -29,9 +30,13 @@ import dev.davidv.translator.FilePathManager
 import dev.davidv.translator.LanguageMetadataManager
 import dev.davidv.translator.LanguageStateManager
 import dev.davidv.translator.LaunchMode
+import dev.davidv.translator.R
 import dev.davidv.translator.SettingsManager
 import dev.davidv.translator.TranslationCoordinator
+import dev.davidv.translator.TranslatorApplication
 import dev.davidv.translator.TranslatorMessage
+import dev.davidv.translator.library.ImportResult
+import dev.davidv.translator.library.ui.messageFor
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -40,6 +45,7 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
 
@@ -53,6 +59,7 @@ class TranslatorViewModel(
   initialText: String,
   initialLaunchMode: LaunchMode,
 ) : ViewModel() {
+  private val applicationContext = appContext.applicationContext
   val languageStateManager = LanguageStateManager(viewModelScope, catalogRepository)
 
   private val eventSink = UiEvents(viewModelScope)
@@ -105,6 +112,16 @@ class TranslatorViewModel(
   private val _languageManagerRequests = Channel<Unit>(Channel.CONFLATED)
   val languageManagerRequests: Flow<Unit> = _languageManagerRequests.receiveAsFlow()
 
+  // Book ids to open in the reader. Buffered so an import that finishes before the UI is
+  // listening still opens its book, exactly once.
+  private val _openBookRequests = Channel<String>(Channel.BUFFERED)
+  val openBookRequests: Flow<String> = _openBookRequests.receiveAsFlow()
+
+  // A shared PDF waiting for the read-or-translate choice. It lives only as long as this
+  // activity's view model, which is also as long as the sender's read grant on the URI lasts.
+  private val _pendingSharedPdf = MutableStateFlow<Uri?>(null)
+  val pendingSharedPdf: StateFlow<Uri?> = _pendingSharedPdf.asStateFlow()
+
   init {
     viewModelScope.launch {
       languageStateManager.fileEvents.collect { event ->
@@ -146,6 +163,38 @@ class TranslatorViewModel(
 
   fun requestLanguageManager() {
     _languageManagerRequests.trySend(Unit)
+  }
+
+  /**
+   * Copies the PDF at [uri] into the library and opens it. A book already in the library opens
+   * at its saved position; every other failure is explained in a toast and opens nothing.
+   */
+  fun importAndOpen(uri: Uri) {
+    viewModelScope.launch {
+      val library = (applicationContext as TranslatorApplication).library
+      val result = library.importUri(applicationContext, uri, applicationContext.getString(R.string.library_untitled))
+      if (result is ImportResult.Failed) Log.w("TranslatorViewModel", "PDF import failed: $uri", result.cause)
+      messageFor(result)?.let { Toast.makeText(applicationContext, applicationContext.getString(it), Toast.LENGTH_LONG).show() }
+      when (result) {
+        is ImportResult.Imported -> _openBookRequests.send(result.bookId)
+        is ImportResult.AlreadyInLibrary -> _openBookRequests.send(result.bookId)
+        else -> Unit
+      }
+    }
+  }
+
+  fun offerSharedPdf(uri: Uri) {
+    _pendingSharedPdf.value = uri
+  }
+
+  /** Reads the pending shared PDF from the library or hands it to the document translation flow. */
+  fun chooseSharedPdfAction(addToLibrary: Boolean) {
+    val uri = _pendingSharedPdf.getAndUpdate { null } ?: return
+    if (addToLibrary) importAndOpen(uri) else documents.importShared(uri)
+  }
+
+  fun dismissSharedPdf() {
+    _pendingSharedPdf.value = null
   }
 
   fun setModalVisible(visible: Boolean) {

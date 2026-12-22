@@ -122,6 +122,7 @@ import kotlin.math.roundToInt
 fun MainScreen(
   // Navigation
   onSettings: () -> Unit,
+  onLibrary: () -> Unit,
   onLiveCamera: () -> Unit,
   // Current state (read-only)
   input: String,
@@ -288,6 +289,8 @@ fun MainScreen(
               } else {
                 { onMessage(TranslatorMessage.ChangeLaunchMode(LaunchMode.Normal)) }
               },
+            // The popup modes keep their compact row; the library opens from the full app.
+            onLibrary = if (launchMode == LaunchMode.Normal) onLibrary else null,
           )
         }
 
@@ -729,6 +732,7 @@ fun PopupMode() {
   WideDialogTheme {
     MainScreen(
       onSettings = { },
+      onLibrary = { },
       onLiveCamera = { },
       input = "Example input",
       output = TranslatedText("Example output", null),
@@ -769,6 +773,7 @@ fun MainScreenPreview() {
   TranslatorTheme {
     MainScreen(
       onSettings = { },
+      onLibrary = { },
       onLiveCamera = { },
       input = "Example input",
       output = TranslatedText("Example output", null),
@@ -810,6 +815,7 @@ fun MainScreenCompactPreview() {
   TranslatorTheme {
     MainScreen(
       onSettings = { },
+      onLibrary = { },
       onLiveCamera = { },
       input = "bonjour le monde comment ça va",
       output = TranslatedText("hello world how are you", null),
@@ -849,6 +855,7 @@ fun PreviewTranslitText() {
   TranslatorTheme {
     MainScreen(
       onSettings = { },
+      onLibrary = { },
       onLiveCamera = { },
       input = "東京",
       output =
@@ -894,6 +901,7 @@ fun PreviewVeryLongText() {
   TranslatorTheme {
     MainScreen(
       onSettings = { },
+      onLibrary = { },
       onLiveCamera = { },
       input = vlong,
       output =
@@ -943,6 +951,7 @@ fun PreviewVeryLongTextImage() {
   TranslatorTheme {
     MainScreen(
       onSettings = { },
+      onLibrary = { },
       onLiveCamera = { },
       input = vlong,
       output =

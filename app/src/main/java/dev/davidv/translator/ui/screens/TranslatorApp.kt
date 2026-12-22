@@ -73,6 +73,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat.startActivity
 import androidx.core.content.FileProvider
+import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
@@ -87,6 +88,10 @@ import dev.davidv.translator.R
 import dev.davidv.translator.ReadonlyPopupSize
 import dev.davidv.translator.SupportKind
 import dev.davidv.translator.encodeVoiceOverride
+import dev.davidv.translator.library.reader.ReaderScreen
+import dev.davidv.translator.library.reader.ReaderViewModel
+import dev.davidv.translator.library.ui.LibraryScreen
+import dev.davidv.translator.library.ui.LibraryViewModel
 import dev.davidv.translator.parseVoiceOverride
 import dev.davidv.translator.ui.DocumentTranslationUiState
 import dev.davidv.translator.ui.MainInput
@@ -478,6 +483,15 @@ fun TranslatorApp(
     )
   }
 
+  val pendingSharedPdf by viewModel.pendingSharedPdf.collectAsState()
+  if (pendingSharedPdf != null) {
+    SharedPdfChoiceDialog(
+      onRead = { viewModel.chooseSharedPdfAction(addToLibrary = true) },
+      onTranslate = { viewModel.chooseSharedPdfAction(addToLibrary = false) },
+      onDismiss = viewModel::dismissSharedPdf,
+    )
+  }
+
   val startDestination =
     remember {
       when (selection) {
@@ -499,6 +513,20 @@ fun TranslatorApp(
       if (entry.destination.route != "language_manager") {
         navController.navigate("language_manager")
       }
+    }
+  }
+
+  LaunchedEffect(Unit) {
+    viewModel.openBookRequests.collect { bookId ->
+      // The NavHost may compose after the request arrives, so navigation waits for its graph.
+      // The book opens above the library, which sits directly on the start screen, so Back from
+      // the reader leads to the library from any screen the request arrived on.
+      navController.currentBackStackEntryFlow.first()
+      navController.navigate("library") {
+        popUpTo(navController.graph.findStartDestination().id)
+        launchSingleTop = true
+      }
+      navController.navigate("reader/$bookId")
     }
   }
 
@@ -652,6 +680,7 @@ fun TranslatorApp(
                 onSettings = {
                   navController.navigate("settings")
                 },
+                onLibrary = { navController.navigate("library") },
                 languageStateManager = viewModel.languageStateManager,
                 languageMetadataManager = viewModel.languageMetadataManager,
                 downloadManager = downloadManager,
@@ -687,6 +716,7 @@ fun TranslatorApp(
                   val image = input as? MainInput.Image
                   MainScreen(
                     onSettings = { navController.navigate("settings") },
+                    onLibrary = { navController.navigate("library") },
                     onLiveCamera = { navController.navigate("live_camera") },
                     input = input.text,
                     inputTransliteration = inputTransliterated,
@@ -828,6 +858,33 @@ fun TranslatorApp(
             composable("how_to_use") {
               HowToUseScreen(onBack = { navController.popBackStack() })
             }
+            composable("library") {
+              LibraryScreen(
+                // The fully qualified call avoids the viewModel parameter of this function.
+                viewModel = androidx.lifecycle.viewmodel.compose.viewModel<LibraryViewModel>(factory = LibraryViewModel.factory()),
+                onOpenBook = { bookId -> navController.navigate("reader/$bookId") },
+                onBack = { navController.popBackStack() },
+              )
+            }
+            composable("reader/{bookId}") { entry ->
+              val bookId = entry.arguments?.getString("bookId") ?: return@composable
+              ReaderScreen(
+                viewModel = androidx.lifecycle.viewmodel.compose.viewModel<ReaderViewModel>(factory = ReaderViewModel.factory(bookId)),
+                onBack = { navController.popBackStack() },
+                onRemoveFromLibrary = {
+                  scope.launch {
+                    val app = context.applicationContext as dev.davidv.translator.TranslatorApplication
+                    app.library.delete(bookId)
+                    // Back may already have left the reader while the delete ran.
+                    if (navController.currentBackStackEntry?.id == entry.id &&
+                      !navController.popBackStack("library", inclusive = false)
+                    ) {
+                      navController.popBackStack()
+                    }
+                  }
+                },
+              )
+            }
             composable("live_camera") {
               val liveSelection = selection
               val liveCatalog by viewModel.languageStateManager.catalog.collectAsState()
@@ -866,6 +923,25 @@ fun TranslatorApp(
       }
     }
   }
+}
+
+/** Lets the user read a shared PDF from the library or translate it as a document. */
+@Composable
+private fun SharedPdfChoiceDialog(
+  onRead: () -> Unit,
+  onTranslate: () -> Unit,
+  onDismiss: () -> Unit,
+) {
+  AlertDialog(
+    onDismissRequest = onDismiss,
+    title = { Text(stringResource(R.string.share_pdf_title)) },
+    confirmButton = {
+      TextButton(onClick = onRead) { Text(stringResource(R.string.share_pdf_read)) }
+    },
+    dismissButton = {
+      TextButton(onClick = onTranslate) { Text(stringResource(R.string.share_pdf_translate)) }
+    },
+  )
 }
 
 enum class StartScreen {

@@ -1,0 +1,285 @@
+package dev.davidv.translator.library
+
+import android.content.Intent
+import android.net.Uri
+import android.os.SystemClock
+import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.core.content.FileProvider
+import androidx.lifecycle.ViewModelProvider
+import androidx.test.core.app.ActivityScenario
+import androidx.test.espresso.Espresso
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import dev.davidv.translator.MainActivity
+import dev.davidv.translator.MainSelection
+import dev.davidv.translator.R
+import dev.davidv.translator.TranslatorApplication
+import dev.davidv.translator.ui.TranslatorViewModel
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import java.io.File
+
+/**
+ * Drives MainActivity with "Open with" and "Share" intents against the app's own library.
+ *
+ * The tests use the real database through [TranslatorApplication.library], so every book is
+ * removed before and after each test. PDFs are generated into a cache directory that the app's
+ * FileProvider serves, which gives the intents real content URIs.
+ */
+@RunWith(AndroidJUnit4::class)
+class LibraryIntentInstrumentedTest {
+  @get:Rule val composeRule = createEmptyComposeRule()
+
+  private val context = InstrumentationRegistry.getInstrumentation().targetContext
+  private val repo get() = (context.applicationContext as TranslatorApplication).library
+  private val shareDir = File(context.cacheDir, "library-intent-test")
+  private val scenarios = mutableListOf<ActivityScenario<MainActivity>>()
+
+  @Before
+  fun setUp() {
+    clearLibrary()
+    shareDir.deleteRecursively()
+    shareDir.mkdirs()
+  }
+
+  @After
+  fun tearDown() {
+    closeAll()
+    clearLibrary()
+    shareDir.deleteRecursively()
+  }
+
+  @Test
+  fun viewIntentImportsAndOpensReader() {
+    launch(viewIntent(pdfUri(pages = 5)))
+
+    waitForText(pageIndicator(1, 5))
+    assertEquals(1, bookCount())
+  }
+
+  @Test
+  fun viewIntentSamePdfTwiceOpensExistingAtSavedPage() {
+    val uri = pdfUri(pages = 5)
+    launch(viewIntent(uri))
+    waitForText(pageIndicator(1, 5))
+    closeAll()
+    val id = runBlocking { repo.observeBooks().first().single().book.id }
+    runBlocking { repo.savePosition(id, 3, 0f) }
+    assertEquals(3, runBlocking { repo.position(id) }?.pageIndex)
+
+    launch(viewIntent(uri))
+
+    waitForText(pageIndicator(4, 5))
+    assertEquals(1, bookCount())
+  }
+
+  @Test
+  fun viewIntentOpensReaderWithoutLanguages() {
+    val scenario = launch(viewIntent(pdfUri(pages = 5)))
+    val viewModel = translatorViewModel(scenario)
+
+    waitForText(pageIndicator(1, 5))
+    assertEquals(1, bookCount())
+    // The gating emulator run starts from a fresh install with no language packs; a device that
+    // has them starts on another screen, which the remaining checks do not describe.
+    assumeTrue(
+      "Language packs are installed on this device",
+      viewModel.translation.selection.value is MainSelection.NoLanguages,
+    )
+
+    // An external book opens above the library, which sits on the start screen.
+    Espresso.pressBack()
+    waitForText(context.getString(R.string.library_title))
+    Espresso.pressBack()
+    waitForText(context.getString(R.string.nolang_title))
+  }
+
+  @Test
+  fun sendPdfShowsChoiceAndReadPathOpensReader() {
+    launch(sendIntent(pdfUri(pages = 3)))
+
+    waitForText(context.getString(R.string.share_pdf_title))
+    composeRule.onNodeWithText(context.getString(R.string.share_pdf_read)).performClick()
+
+    waitForText(pageIndicator(1, 3))
+    assertEquals(1, bookCount())
+  }
+
+  @Test
+  fun sendPdfTranslatePathUsesExistingDocumentFlow() {
+    val scenario = launch(sendIntent(pdfUri(pages = 3)))
+    val viewModel = translatorViewModel(scenario)
+
+    waitForText(context.getString(R.string.share_pdf_title))
+    composeRule.onNodeWithText(context.getString(R.string.share_pdf_translate)).performClick()
+
+    // The document drawer's pending state is the existing flow's input; its sheet itself needs
+    // an installed language pair, so the state is the signal that holds on every device.
+    composeRule.waitUntil(TIMEOUT_MS) { viewModel.documents.pendingDocument.value != null }
+    assertEquals(PDF_NAME, viewModel.documents.pendingDocument.value?.displayName)
+    assertNull(viewModel.pendingSharedPdf.value)
+    composeRule.waitUntil(TIMEOUT_MS) { textCount(context.getString(R.string.share_pdf_title)) == 0 }
+    assertEquals(0, bookCount())
+    scenario.onActivity { viewModel.documents.dismissPending() }
+  }
+
+  @Test
+  fun viewIntentNonPdfIgnoredByLibrary() {
+    val text = File(shareDir, "not-a-book.txt").apply { writeText("Merhaba") }
+    val uri = contentUri(text)
+    val scenario = launch(viewIntent(uri, "text/plain"))
+    val viewModel = translatorViewModel(scenario)
+
+    // The library entry is on both start screens, so it shows the app has composed.
+    composeRule.waitUntil(TIMEOUT_MS) {
+      descriptionCount(context.getString(R.string.library_title)) > 0
+    }
+    SystemClock.sleep(SETTLE_MS)
+    composeRule.waitForIdle()
+
+    assertEquals(0, bookCount())
+    assertEquals(0, tagCount(PAGE_INDICATOR_TAG))
+    assertEquals(0, textCount(context.getString(R.string.share_pdf_title)))
+    assertNull(viewModel.pendingSharedPdf.value)
+    assertNull(viewModel.documents.pendingDocument.value)
+  }
+
+  @Test
+  fun backFromReaderReturnsToLibrary() {
+    val pdf = pdfFile(pages = 2)
+    val imported = runBlocking { repo.importUri(context, contentUri(pdf), "Untitled") }
+    val id = (imported as ImportResult.Imported).bookId
+    launch(Intent(context, MainActivity::class.java).setAction(Intent.ACTION_MAIN))
+
+    composeRule.waitUntil(TIMEOUT_MS) {
+      descriptionCount(context.getString(R.string.library_title)) > 0
+    }
+    composeRule.onNodeWithContentDescription(context.getString(R.string.library_title)).performClick()
+    composeRule.waitUntil(TIMEOUT_MS) { tagCount("library-item-$id") > 0 }
+    composeRule.onNodeWithTag("library-item-$id").performClick()
+    waitForText(pageIndicator(1, 2))
+
+    Espresso.pressBack()
+
+    // The reader leaves with the navigation transition, so both conditions are awaited together.
+    composeRule.waitUntil(TIMEOUT_MS) { tagCount("library-item-$id") > 0 && tagCount(PAGE_INDICATOR_TAG) == 0 }
+  }
+
+  @Test
+  fun manifestDeclaresPdfViewFilter() {
+    val intent = Intent(Intent.ACTION_VIEW).setDataAndType(pdfUri(pages = 1), PDF_MIME)
+
+    @Suppress("DEPRECATION")
+    val matches = context.packageManager.queryIntentActivities(intent, 0)
+
+    assertTrue(
+      "Resolved: ${matches.map { it.activityInfo.name }}",
+      matches.any {
+        it.activityInfo.packageName == context.packageName && it.activityInfo.name == MainActivity::class.java.name
+      },
+    )
+  }
+
+  private fun launch(intent: Intent): ActivityScenario<MainActivity> =
+    ActivityScenario.launch<MainActivity>(intent).also { scenarios += it }
+
+  /**
+   * Closes every activity and waits for the reader's last position write, which runs after the
+   * screen is gone and must finish before the test edits or deletes the book.
+   */
+  private fun closeAll() {
+    scenarios.forEach { it.close() }
+    scenarios.clear()
+    SystemClock.sleep(SETTLE_MS)
+  }
+
+  private fun clearLibrary() =
+    runBlocking {
+      repo.observeBooks().first().forEach { repo.delete(it.book.id) }
+    }
+
+  private fun bookCount(): Int = runBlocking { repo.observeBooks().first().size }
+
+  private fun translatorViewModel(scenario: ActivityScenario<MainActivity>): TranslatorViewModel {
+    var viewModel: TranslatorViewModel? = null
+    // MainActivity created this instance in onCreate; the provider returns it from the store.
+    scenario.onActivity { viewModel = ViewModelProvider(it)[TranslatorViewModel::class.java] }
+    return checkNotNull(viewModel)
+  }
+
+  private fun pdfFile(pages: Int): File {
+    val generated = TestPdfs.uniform(context, pages)
+    val target = File(shareDir, PDF_NAME)
+    generated.copyTo(target, overwrite = true)
+    generated.delete()
+    return target
+  }
+
+  private fun pdfUri(pages: Int): Uri = contentUri(pdfFile(pages))
+
+  private fun contentUri(file: File): Uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+
+  private fun viewIntent(
+    uri: Uri,
+    type: String = PDF_MIME,
+  ): Intent =
+    Intent(context, MainActivity::class.java)
+      .setAction(Intent.ACTION_VIEW)
+      .setDataAndType(uri, type)
+      .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+
+  private fun sendIntent(uri: Uri): Intent =
+    Intent(context, MainActivity::class.java)
+      .setAction(Intent.ACTION_SEND)
+      .setType(PDF_MIME)
+      .putExtra(Intent.EXTRA_STREAM, uri)
+      .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+
+  private fun pageIndicator(
+    page: Int,
+    count: Int,
+  ): String = context.getString(R.string.reader_page_indicator, page, count)
+
+  // fetchSemanticsNodes throws until the activity has a Compose hierarchy; that counts as none.
+  private fun textCount(text: String): Int = countOrZero { composeRule.onAllNodesWithText(text).fetchSemanticsNodes().size }
+
+  private fun tagCount(tag: String): Int = countOrZero { composeRule.onAllNodesWithTag(tag).fetchSemanticsNodes().size }
+
+  private fun descriptionCount(description: String): Int =
+    countOrZero { composeRule.onAllNodesWithContentDescription(description).fetchSemanticsNodes().size }
+
+  private fun countOrZero(count: () -> Int): Int =
+    try {
+      count()
+    } catch (_: IllegalStateException) {
+      0
+    }
+
+  private fun waitForText(text: String) {
+    composeRule.waitUntil(TIMEOUT_MS) { textCount(text) > 0 }
+  }
+
+  private companion object {
+    const val TIMEOUT_MS = 15_000L
+    const val SETTLE_MS = 1_000L
+    const val PDF_MIME = "application/pdf"
+    const val PDF_NAME = "Deneme.pdf"
+    const val PAGE_INDICATOR_TAG = "reader-page-indicator"
+  }
+}
