@@ -367,6 +367,8 @@
     <string name="reader_no_bookmarks">No bookmarks yet</string>
     <string name="reader_bookmark_page">Page %1$d</string>
     <string name="reader_night_mode">Night mode</string>
+    <string name="reader_fit_page">Fit page</string>
+    <string name="reader_fit_width">Fit width</string>
     <string name="reader_error_unreadable">This book file is missing or can\'t be read.</string>
     <string name="reader_error_password">This PDF is password-protected.</string>
     <string name="reader_remove_from_library">Remove from library</string>

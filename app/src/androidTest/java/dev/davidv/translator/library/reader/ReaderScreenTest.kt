@@ -3,6 +3,7 @@ package dev.davidv.translator.library.reader
 import android.os.SystemClock
 import android.util.Log
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.getValue
@@ -11,12 +12,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -31,6 +34,7 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.pinch
 import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.test.swipeUp
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
@@ -87,6 +91,7 @@ class ReaderScreenTest {
     db = OkumaHaneDatabase.inMemory(context)
     repo = LibraryRepository(booksDir, db, AndroidPdfOpener())
     preferences.nightMode = false
+    preferences.fitMode = FitMode.Width
   }
 
   @After
@@ -98,6 +103,7 @@ class ReaderScreenTest {
     booksDir.deleteRecursively()
     tempFiles.forEach { it.delete() }
     preferences.nightMode = false
+    preferences.fitMode = FitMode.Width
   }
 
   @Test
@@ -332,6 +338,42 @@ class ReaderScreenTest {
   }
 
   @Test
+  fun fitPageShowsWholePageCentredAndTogglesBack() {
+    val id = importBook(List(5) { TestPdfs.A4 })
+    val vm = viewModel(id)
+    composeRule.setContent {
+      // Wider than tall on any emulator orientation, like a landscape tablet.
+      val width = LocalConfiguration.current.screenWidthDp.dp
+      MaterialTheme { Box(Modifier.size(width, width / 2)) { ReaderScreen(vm, onBack = {}, onRemoveFromLibrary = {}) } }
+    }
+    composeRule.waitUntil(TIMEOUT_MS) { pageRendered(0) }
+    val document = composeRule.onNodeWithTag("reader-document").fetchSemanticsNode()
+    val viewport = document.size
+    val fitWidthPage = firstPage().size
+    assertTrue("Fit-width page $fitWidthPage already fits viewport $viewport", fitWidthPage.height > viewport.height)
+
+    composeRule
+      .onNodeWithTag("reader-fit")
+      .assertContentDescriptionEquals(context.getString(R.string.reader_fit_page))
+      .performClick()
+    composeRule.waitUntil(TIMEOUT_MS) { pageRendered(0) && firstPage().size.height <= viewport.height }
+
+    val page = firstPage()
+    val left = page.positionInRoot.x - document.positionInRoot.x
+    val expectedLeft = (viewport.width - page.size.width) / 2f
+    assertTrue("Fit-page page is ${page.size}, viewport $viewport", page.size.height <= viewport.height)
+    assertTrue("Page left $left px, centred would be $expectedLeft px", abs(left - expectedLeft) <= PX_TOLERANCE)
+    assertEquals(FitMode.Page, ReaderPreferences(context).fitMode)
+
+    composeRule
+      .onNodeWithTag("reader-fit")
+      .assertContentDescriptionEquals(context.getString(R.string.reader_fit_width))
+      .performClick()
+    composeRule.waitUntil(TIMEOUT_MS) { abs(firstPage().size.width - viewport.width) <= PX_TOLERANCE }
+    assertEquals(FitMode.Width, ReaderPreferences(context).fitMode)
+  }
+
+  @Test
   fun missingFileShowsError() {
     val id = importBook(List(3) { TestPdfs.A4 })
     runBlocking { assertTrue(repo.bookFile(repo.book(id)!!).delete()) }
@@ -437,6 +479,8 @@ class ReaderScreenTest {
   }
 
   private fun firstVisiblePage(): SemanticsNode = pageNodes().filter { it.isOnScreen() }.minBy { it.boundsInRoot.top }
+
+  private fun firstPage(): SemanticsNode = composeRule.onNodeWithTag("page-0", useUnmergedTree = true).fetchSemanticsNode()
 
   private fun viewportWidth(): Int = composeRule.onNodeWithTag("reader-document").fetchSemanticsNode().size.width
 

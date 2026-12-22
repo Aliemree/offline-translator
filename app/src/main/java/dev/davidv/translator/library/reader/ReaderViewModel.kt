@@ -49,6 +49,7 @@ sealed interface ReaderUiState {
     val initialOffsetFraction: Float,
     val bookmarks: Set<Int>,
     val nightMode: Boolean,
+    val fitMode: FitMode,
   ) : ReaderUiState
 
   data class Error(
@@ -145,6 +146,7 @@ class ReaderViewModel(
           initialOffsetFraction = offset.coerceIn(0f, 1f),
           bookmarks = emptySet(),
           nightMode = preferences.nightMode,
+          fitMode = preferences.fitMode,
         )
     } catch (e: Throwable) {
       // The state is not Ready when this runs, so the handle is released here and not left
@@ -232,6 +234,13 @@ class ReaderViewModel(
     val enabled = !preferences.nightMode
     preferences.nightMode = enabled
     _state.update { if (it is ReaderUiState.Ready) it.copy(nightMode = enabled) else it }
+  }
+
+  /** Switches between fit-width and fit-page and remembers the choice for every book. */
+  fun toggleFitMode() {
+    val mode = if (preferences.fitMode == FitMode.Width) FitMode.Page else FitMode.Width
+    preferences.fitMode = mode
+    _state.update { if (it is ReaderUiState.Ready) it.copy(fitMode = mode) else it }
   }
 
   /**

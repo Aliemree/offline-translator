@@ -329,6 +329,8 @@
     <string name="reader_no_bookmarks">Henüz yer imi yok</string>
     <string name="reader_bookmark_page">Sayfa %1$d</string>
     <string name="reader_night_mode">Gece modu</string>
+    <string name="reader_fit_page">Sayfayı sığdır</string>
+    <string name="reader_fit_width">Genişliğe sığdır</string>
     <string name="reader_error_unreadable">Bu kitabın dosyası bulunamadı ya da okunamıyor.</string>
     <string name="reader_error_password">Bu PDF parola korumalı.</string>
     <string name="reader_remove_from_library">Kitaplıktan kaldır</string>

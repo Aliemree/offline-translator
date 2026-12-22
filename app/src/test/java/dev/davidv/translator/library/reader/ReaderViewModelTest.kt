@@ -269,6 +269,23 @@ class ReaderViewModelTest {
   }
 
   @Test
+  fun fitModePersistsAcrossInstances() {
+    val vm = newViewModel()
+    assertEquals(FitMode.Width, ready(vm).fitMode)
+
+    vm.toggleFitMode()
+
+    assertEquals(FitMode.Page, (vm.state.value as ReaderUiState.Ready).fitMode)
+    assertEquals(FitMode.Page, ready(newViewModel()).fitMode)
+    assertEquals(FitMode.Page, ReaderPreferences(ApplicationProvider.getApplicationContext()).fitMode)
+
+    vm.toggleFitMode()
+
+    assertEquals(FitMode.Width, (vm.state.value as ReaderUiState.Ready).fitMode)
+    assertEquals(FitMode.Width, ReaderPreferences(ApplicationProvider.getApplicationContext()).fitMode)
+  }
+
+  @Test
   fun positionWriteForDeletedBookDoesNotThrow() {
     val failure = AtomicReference<Throwable?>(null)
     val writes = SupervisorJob()

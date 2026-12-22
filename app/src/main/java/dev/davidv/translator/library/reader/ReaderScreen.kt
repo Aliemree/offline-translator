@@ -97,6 +97,7 @@ fun ReaderScreen(
               onToggleBookmark = { viewModel.toggleBookmark(currentPage) },
               onShowBookmarks = { showBookmarks = true },
               onToggleNight = viewModel::toggleNightMode,
+              onToggleFit = viewModel::toggleFitMode,
             )
           }
         },
@@ -116,6 +117,7 @@ fun ReaderScreen(
               initialPageIndex = s.initialPageIndex,
               initialOffsetFraction = s.initialOffsetFraction,
               nightMode = s.nightMode,
+              fitMode = s.fitMode,
               pageRequests = viewModel.pageRequests,
               onVisiblePositionChanged = viewModel::onVisiblePositionChanged,
               modifier = Modifier.background(if (s.nightMode) NIGHT_BACKGROUND else MaterialTheme.colorScheme.surfaceVariant),
@@ -159,7 +161,16 @@ private fun ReaderActions(
   onToggleBookmark: () -> Unit,
   onShowBookmarks: () -> Unit,
   onToggleNight: () -> Unit,
+  onToggleFit: () -> Unit,
 ) {
+  // The button names the mode it switches to, so its label always describes what a tap does.
+  val toPage = ready.fitMode == FitMode.Width
+  IconButton(onClick = onToggleFit, modifier = Modifier.testTag("reader-fit")) {
+    Icon(
+      painterResource(if (toPage) R.drawable.fit_page else R.drawable.fit_width),
+      contentDescription = stringResource(if (toPage) R.string.reader_fit_page else R.string.reader_fit_width),
+    )
+  }
   IconToggleButton(
     checked = bookmarked,
     onCheckedChange = { onToggleBookmark() },

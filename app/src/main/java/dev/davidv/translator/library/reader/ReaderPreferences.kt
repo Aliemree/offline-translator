@@ -14,8 +14,14 @@ class ReaderPreferences(
     get() = prefs.getBoolean(KEY_NIGHT_MODE, false)
     set(value) = prefs.edit { putBoolean(KEY_NIGHT_MODE, value) }
 
+  /** How pages are sized at zoom 1. Defaults to [FitMode.Width]; an unknown stored value reads as the default. */
+  var fitMode: FitMode
+    get() = prefs.getString(KEY_FIT_MODE, null)?.let { stored -> FitMode.entries.firstOrNull { it.name == stored } } ?: FitMode.Width
+    set(value) = prefs.edit { putString(KEY_FIT_MODE, value.name) }
+
   private companion object {
     const val PREFS_NAME = "okumahane_reader"
     const val KEY_NIGHT_MODE = "night_mode"
+    const val KEY_FIT_MODE = "fit_mode"
   }
 }

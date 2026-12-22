@@ -5,7 +5,9 @@ import dev.davidv.translator.library.pdf.PdfPageSize
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
+import kotlin.math.roundToInt
 
 class ReaderGeometryTest {
   private val a4 = PdfPageSize(595f, 842f)
@@ -15,6 +17,65 @@ class ReaderGeometryTest {
     assertEquals(1f, clampZoom(0.5f), 0.0001f)
     assertEquals(2f, clampZoom(2f), 0.0001f)
     assertEquals(3f, clampZoom(5f), 0.0001f)
+  }
+
+  @Test
+  fun clampZoomWithCustomMaximum() {
+    assertEquals(7f, clampZoom(10f, 7f), 0.0001f)
+    assertEquals(5f, clampZoom(5f, 7f), 0.0001f)
+    assertEquals(1f, clampZoom(2f, 0.5f), 0.0001f)
+  }
+
+  @Test
+  fun fitWidthUsesViewportWidth() {
+    assertEquals(1340, fitWidthPx(FitMode.Width, a4, 1340, 800))
+  }
+
+  @Test
+  fun fitPageShowsWholePortraitPageInLandscapeViewport() {
+    val width = fitWidthPx(FitMode.Page, a4, 1340, 800)
+    assertEquals(565, width)
+    assertTrue(pageHeightPx(a4, width.toFloat()).roundToInt() <= 800)
+  }
+
+  @Test
+  fun fitPageNeverWiderThanViewport() {
+    val landscape = PdfPageSize(842f, 595f)
+    assertEquals(800, fitWidthPx(FitMode.Page, landscape, 800, 1340))
+  }
+
+  @Test
+  fun fitPageHeightNeverExceedsViewport() {
+    val sizes = listOf(a4, PdfPageSize(842f, 595f), PdfPageSize(612f, 792f), PdfPageSize(300f, 1000f))
+    for (size in sizes) {
+      for (viewportH in 200..1600) {
+        val width = fitWidthPx(FitMode.Page, size, 2000, viewportH)
+        val height = pageHeightPx(size, width.toFloat()).roundToInt()
+        assertTrue("$size at viewport height $viewportH gives $width x $height", height <= viewportH)
+      }
+    }
+  }
+
+  @Test
+  fun maxZoomKeepsWidestPageWithinThreeViewportWidths() {
+    assertEquals(3f, maxZoomFor(1340, 1340), 0.0001f)
+    assertEquals(3f * 1340f / 565f, maxZoomFor(565, 1340), 0.0001f)
+    assertEquals(3f, maxZoomFor(0, 1340), 0.0001f)
+    assertEquals(1f, maxZoomFor(5000, 1000), 0.0001f)
+  }
+
+  @Test
+  fun documentWidthNeverBelowViewport() {
+    assertEquals(1340, documentWidthPx(565, 1f, 1340))
+    assertEquals(1695, documentWidthPx(565, 3f, 1340))
+    assertEquals(2680, documentWidthPx(1340, 2f, 1340))
+  }
+
+  @Test
+  fun centeredLeftMatchesComposeRounding() {
+    assertEquals(388, centeredLeftPx(1340, 565))
+    assertEquals(0, centeredLeftPx(1340, 1340))
+    assertEquals(0, centeredLeftPx(500, 600))
   }
 
   @Test

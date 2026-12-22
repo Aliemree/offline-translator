@@ -26,6 +26,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
@@ -34,6 +35,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerInputScope
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -71,15 +73,21 @@ private data class HighResRequest(
 )
 
 /**
- * Continuous vertical document with whole-document zoom between [MIN_ZOOM] and [MAX_ZOOM].
+ * Continuous vertical document with whole-document zoom.
+ *
+ * [fitMode] sets each page's width at zoom 1: the viewport width, or the width at which the whole
+ * page fits the viewport. The zoom multiplies that width, from 1 up to the zoom at which the
+ * widest page is [MAX_ZOOM] viewport widths wide. Pages narrower than the document are centred.
+ * Changing [fitMode] resets the zoom to 1 and keeps the first visible page at the same fraction
+ * of its height.
  *
  * The [LazyColumn] owns vertical scrolling and composes only the pages near the viewport. A pinch
  * only scales the drawn layer, which costs no layout or rendering per frame; when the fingers
- * lift, the scale becomes the layout zoom (page width = viewport width x zoom, scrolled
+ * lift, the scale becomes the layout zoom (page width = zoom-1 width x zoom, scrolled
  * horizontally) and both scroll positions move so the focus point stays put.
  *
- * Base page bitmaps are rendered at viewport width only. Above 1x, each visible page also gets a
- * screen-resolution render of its visible part once scrolling has been still for
+ * Base page bitmaps are rendered at the zoom-1 page width only. Above 1x, each visible page also
+ * gets a screen-resolution render of its visible part once scrolling has been still for
  * [REGION_SETTLE_MS], which keeps text sharp without full-page bitmaps larger than the screen.
  *
  * The zoom, list and horizontal scroll states live above the viewport-size guard, so a viewport
@@ -95,6 +103,7 @@ internal fun ZoomableDocument(
   initialPageIndex: Int,
   initialOffsetFraction: Float,
   nightMode: Boolean,
+  fitMode: FitMode,
   pageRequests: Flow<Int>,
   onVisiblePositionChanged: (Int, Float) -> Unit,
   modifier: Modifier = Modifier,
@@ -111,6 +120,9 @@ internal fun ZoomableDocument(
   val listState = rememberSaveable(saver = LazyListState.Saver) { LazyListState(initialPageIndex) }
   var restored by rememberSaveable { mutableStateOf(false) }
   val hScroll = rememberScrollState()
+  // The mode the layout uses. It follows [fitMode] once the scroll position for the new mode is
+  // known; after recreation it starts equal to [fitMode], which the saved zoom belongs to.
+  var layoutMode by remember { mutableStateOf(fitMode) }
 
   BoxWithConstraints(modifier.fillMaxSize().clipToBounds()) {
     val viewportW = constraints.maxWidth
@@ -118,16 +130,33 @@ internal fun ZoomableDocument(
     // Page heights, the initial scroll offset and every render are derived from the viewport, so
     // nothing is composed or rendered until it has a real size.
     if (viewportW <= 0 || viewportH <= 0) return@BoxWithConstraints
-    val pageWidthPx = (viewportW * zoom).roundToInt()
+    val widestFitWidth =
+      remember(pageSizes, viewportW, viewportH, layoutMode) {
+        pageSizes.maxOfOrNull { fitWidthPx(layoutMode, it, viewportW, viewportH) } ?: viewportW
+      }
+    val maxZoom = maxZoomFor(widestFitWidth, viewportW)
+    val documentWidth = documentWidthPx(widestFitWidth, zoom, viewportW)
     var gestureScale by remember { mutableFloatStateOf(1f) }
     var gestureFocus by remember { mutableStateOf(Offset.Zero) }
     var anchor by remember { mutableStateOf<ZoomAnchor?>(null) }
     var highRes by remember { mutableStateOf<Map<Int, HighResRequest>>(emptyMap()) }
 
+    fun fitWidthAt(
+      index: Int,
+      mode: FitMode = layoutMode,
+    ): Int = fitWidthPx(mode, pageSizes[index], viewportW, viewportH)
+
+    fun widthAt(
+      index: Int,
+      z: Float = zoom,
+      mode: FitMode = layoutMode,
+    ): Int = (fitWidthAt(index, mode) * z).roundToInt()
+
     fun heightAt(
       index: Int,
-      widthPx: Int,
-    ): Int = pageHeightPx(pageSizes[index], widthPx.toFloat()).roundToInt()
+      z: Float = zoom,
+      mode: FitMode = layoutMode,
+    ): Int = pageHeightPx(pageSizes[index], widthAt(index, z, mode).toFloat()).roundToInt()
 
     fun commitZoom(
       target: Float,
@@ -135,32 +164,43 @@ internal fun ZoomableDocument(
     ) {
       gestureScale = 1f
       val old = zoom
-      val new = clampZoom(target)
+      val new = clampZoom(target, maxZoom)
       if (abs(new - old) < ZOOM_EPSILON) return
       val items = listState.layoutInfo.visibleItemsInfo
       val item = items.lastOrNull { it.offset <= focus.y } ?: items.firstOrNull()
       if (item != null) {
         val (x, y) = zoomAnchoredScroll(old, new, focus.x, focus.y, hScroll.value.toFloat(), -item.offset.toFloat())
         // The anchored offset is relative to the anchor page's top; a negative one starts on an earlier page.
-        val newWidth = (viewportW * new).roundToInt()
         var index = item.index
         var offset = y.roundToInt()
         while (offset < 0 && index > 0) {
           index--
-          offset += heightAt(index, newWidth) + gapPx
+          offset += heightAt(index, new) + gapPx
         }
         // Zooming out can move the anchored position past the new scroll range; the layout clamps
         // there anyway, so the target is clamped first and the layer translation never overshoots.
-        val maxScrollX = (newWidth - viewportW).coerceAtLeast(0)
+        val maxScrollX = (documentWidthPx(widestFitWidth, new, viewportW) - viewportW).coerceAtLeast(0)
         anchor = ZoomAnchor(index, offset.coerceAtLeast(0), x.roundToInt().coerceIn(0, maxScrollX))
       }
       zoom = new
     }
 
-    // Runs after the new zoom is composed and before it is laid out, so the vertical position is
-    // right in the first frame. The horizontal maximum is only known after layout; until then the
-    // layer translation below shows the target position.
-    LaunchedEffect(zoom) {
+    // The first visible page keeps its offset fraction across a mode change; the anchor moves the
+    // list there once the new layout is composed, as after a zoom.
+    LaunchedEffect(fitMode) {
+      if (fitMode == layoutMode) return@LaunchedEffect
+      val index = listState.firstVisibleItemIndex
+      val fraction = pageOffsetFraction(listState.firstVisibleItemScrollOffset, heightAt(index).toFloat())
+      gestureScale = 1f
+      anchor = ZoomAnchor(index, scrollOffsetFor(fraction, heightAt(index, MIN_ZOOM, fitMode).toFloat()), 0)
+      zoom = MIN_ZOOM
+      layoutMode = fitMode
+    }
+
+    // Runs after the new zoom or mode is composed and before it is laid out, so the vertical
+    // position is right in the first frame. The horizontal maximum is only known after layout;
+    // until then the layer translation below shows the target position.
+    LaunchedEffect(zoom, layoutMode) {
       val target = anchor ?: return@LaunchedEffect
       listState.scrollToItem(target.pageIndex, target.offsetPx)
       withTimeoutOrNull(LAYOUT_WAIT_MS) { snapshotFlow { hScroll.maxValue }.first { it >= target.scrollXPx } }
@@ -168,21 +208,20 @@ internal fun ZoomableDocument(
       anchor = null
     }
 
-    // The saved offset is a fraction of the page height, which needs the viewport width.
+    // The saved offset is a fraction of the page height, which needs the viewport size.
     LaunchedEffect(listState) {
       if (restored) return@LaunchedEffect
-      val initialHeight = pageHeightPx(pageSizes[initialPageIndex], viewportW.toFloat())
+      val initialHeight = pageHeightPx(pageSizes[initialPageIndex], widthAt(initialPageIndex).toFloat())
       listState.scrollToItem(initialPageIndex, scrollOffsetFor(initialOffsetFraction, initialHeight))
       restored = true
     }
 
-    LaunchedEffect(listState, viewportW) {
+    LaunchedEffect(listState, viewportW, viewportH) {
       snapshotFlow { restored }.first { it }
       snapshotFlow { listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset }
         .distinctUntilChanged()
         .collect { (index, offset) ->
-          val height = heightAt(index, (viewportW * zoom).roundToInt()).toFloat()
-          onPosition(index, pageOffsetFraction(offset, height))
+          onPosition(index, pageOffsetFraction(offset, heightAt(index).toFloat()))
         }
     }
 
@@ -190,12 +229,12 @@ internal fun ZoomableDocument(
       pageRequests.collect { listState.scrollToItem(it) }
     }
 
-    LaunchedEffect(zoom, viewportW, viewportH) {
+    LaunchedEffect(zoom, viewportW, viewportH, layoutMode, pageSizes) {
       if (zoom <= MIN_ZOOM + ZOOM_EPSILON) {
         highRes = emptyMap()
         return@LaunchedEffect
       }
-      snapshotFlow { visibleHighRes(listState, hScroll, pageWidthPx, viewportW, viewportH) }
+      snapshotFlow { visibleHighRes(listState, hScroll, documentWidth, viewportW, viewportH) { widthAt(it) } }
         .distinctUntilChanged()
         .collectLatest {
           delay(REGION_SETTLE_MS)
@@ -204,7 +243,7 @@ internal fun ZoomableDocument(
     }
 
     // Neighbouring pages are rendered into the cache after the visible ones have been queued.
-    LaunchedEffect(listState, document, viewportW) {
+    LaunchedEffect(listState, document, viewportW, viewportH, layoutMode) {
       snapshotFlow { listState.layoutInfo.visibleItemsInfo.takeIf { it.isNotEmpty() }?.let { it.first().index to it.last().index } }
         .filterNotNull()
         .distinctUntilChanged()
@@ -212,9 +251,10 @@ internal fun ZoomableDocument(
           delay(PREFETCH_DELAY_MS)
           for (page in listOf(last + 1, first - 1)) {
             if (page !in pageSizes.indices) continue
-            val key = PageBitmapKey(page, viewportW)
+            val width = fitWidthAt(page)
+            val key = PageBitmapKey(page, width)
             if (cache.get(key) == null) {
-              val bitmap = renderOrNull { document.renderPage(page, viewportW) } ?: continue
+              val bitmap = renderOrNull { document.renderPage(page, width) } ?: continue
               cache.put(key, bitmap)
             }
           }
@@ -225,15 +265,15 @@ internal fun ZoomableDocument(
       Modifier
         .fillMaxSize()
         .testTag("reader-document")
-        .pointerInput(viewportW, viewportH, pageSizes) {
+        .pointerInput(viewportW, viewportH, pageSizes, layoutMode) {
           detectPinch(
             onScale = { scale, focus ->
-              gestureScale = clampZoom(zoom * scale) / zoom
+              gestureScale = clampZoom(zoom * scale, maxZoom) / zoom
               gestureFocus = focus
             },
             onEnd = { commitZoom(zoom * gestureScale, gestureFocus) },
           )
-        }.pointerInput(viewportW, viewportH, pageSizes) {
+        }.pointerInput(viewportW, viewportH, pageSizes, layoutMode) {
           detectTapGestures(
             onDoubleTap = { focus -> commitZoom(if (zoom > MIN_ZOOM + ZOOM_EPSILON) MIN_ZOOM else DOUBLE_TAP_ZOOM, focus) },
           )
@@ -242,10 +282,16 @@ internal fun ZoomableDocument(
       LazyColumn(
         state = listState,
         verticalArrangement = Arrangement.spacedBy(PAGE_GAP_DP.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
         modifier =
           Modifier
             .fillMaxHeight()
-            .graphicsLayer {
+            // A fixed width keeps the horizontal scroll range stable when pages of different widths
+            // scroll in and out of view.
+            .layout { measurable, constraints ->
+              val placeable = measurable.measure(constraints.copy(minWidth = documentWidth, maxWidth = documentWidth))
+              layout(placeable.width, placeable.height) { placeable.place(0, 0) }
+            }.graphicsLayer {
               scaleX = gestureScale
               scaleY = gestureScale
               if (size.width > 0f && size.height > 0f) {
@@ -260,13 +306,13 @@ internal fun ZoomableDocument(
             document = document,
             pageIndex = index,
             size = pageSizes[index],
-            pageWidthPx = pageWidthPx,
+            pageWidthPx = widthAt(index),
             cache = cache,
             highRes = request?.region,
             highResSizePx = request?.sizePx,
             highlights = emptyList(),
             nightMode = nightMode,
-            baseWidthPx = viewportW,
+            baseWidthPx = fitWidthAt(index),
           )
         }
       }
@@ -274,16 +320,23 @@ internal fun ZoomableDocument(
   }
 }
 
-/** Screen-resolution render requests for the visible part of every visible page. */
+/**
+ * Screen-resolution render requests for the visible part of every visible page. Each page is
+ * centred in a document [documentWidthPx] wide, so its own horizontal scroll is the document's
+ * minus the page's left edge.
+ */
 private fun visibleHighRes(
   listState: LazyListState,
   hScroll: ScrollState,
-  pageWidthPx: Int,
+  documentWidthPx: Int,
   viewportW: Int,
   viewportH: Int,
+  pageWidthAt: (Int) -> Int,
 ): Map<Int, HighResRequest> =
   listState.layoutInfo.visibleItemsInfo
     .mapNotNull { item ->
+      val pageWidthPx = pageWidthAt(item.index)
+      val pageLeftPx = centeredLeftPx(documentWidthPx, pageWidthPx)
       val region =
         visibleRegion(
           pageTopPx = item.offset.toFloat(),
@@ -291,7 +344,7 @@ private fun visibleHighRes(
           pageWidthPx = pageWidthPx.toFloat(),
           viewportWidthPx = viewportW.toFloat(),
           viewportHeightPx = viewportH.toFloat(),
-          horizontalScrollPx = hScroll.value.toFloat(),
+          horizontalScrollPx = (hScroll.value - pageLeftPx).toFloat(),
         ) ?: return@mapNotNull null
       val width = ((region.right - region.left) * pageWidthPx).roundToInt()
       val height = ((region.bottom - region.top) * item.size).roundToInt()

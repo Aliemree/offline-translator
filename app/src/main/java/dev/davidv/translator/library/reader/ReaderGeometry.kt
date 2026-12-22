@@ -3,6 +3,8 @@ package dev.davidv.translator.library.reader
 import androidx.compose.ui.geometry.Rect
 import dev.davidv.translator.library.pdf.PageRegion
 import dev.davidv.translator.library.pdf.PdfPageSize
+import kotlin.math.floor
+import kotlin.math.roundToInt
 
 const val MIN_ZOOM = 1f
 const val MAX_ZOOM = 3f
@@ -20,7 +22,60 @@ data class PdfRect(
   val bottom: Float,
 )
 
-fun clampZoom(z: Float): Float = z.coerceIn(MIN_ZOOM, MAX_ZOOM)
+/** How pages are sized at zoom 1. */
+enum class FitMode {
+  /** Every page is as wide as the viewport. */
+  Width,
+
+  /** Every page is as large as it can be while still fitting the viewport whole. */
+  Page,
+}
+
+/** Keeps [z] between [MIN_ZOOM] and [maxZoom]; a [maxZoom] below [MIN_ZOOM] means no zoom. */
+fun clampZoom(
+  z: Float,
+  maxZoom: Float = MAX_ZOOM,
+): Float = z.coerceIn(MIN_ZOOM, maxZoom.coerceAtLeast(MIN_ZOOM))
+
+/**
+ * Page width in pixels at zoom 1. In [FitMode.Page] the width is rounded down, so the page height
+ * derived from it never exceeds the viewport height, and it never exceeds the viewport width.
+ */
+fun fitWidthPx(
+  mode: FitMode,
+  size: PdfPageSize,
+  viewportWidthPx: Int,
+  viewportHeightPx: Int,
+): Int =
+  when (mode) {
+    FitMode.Width -> viewportWidthPx
+    FitMode.Page -> floor(viewportHeightPx * size.widthPt / size.heightPt).toInt().coerceIn(1, viewportWidthPx.coerceAtLeast(1))
+  }
+
+/**
+ * Largest zoom at which the widest page, [widestFitWidthPx] wide at zoom 1, is at most [MAX_ZOOM]
+ * viewport widths wide. Fit-width pages give exactly [MAX_ZOOM]; smaller fit-page pages give more.
+ */
+fun maxZoomFor(
+  widestFitWidthPx: Int,
+  viewportWidthPx: Int,
+): Float {
+  if (widestFitWidthPx <= 0) return MAX_ZOOM
+  return (MAX_ZOOM * viewportWidthPx / widestFitWidthPx).coerceAtLeast(MIN_ZOOM)
+}
+
+/** Width of the scrollable document: the widest page at [zoom], and never less than the viewport. */
+fun documentWidthPx(
+  widestFitWidthPx: Int,
+  zoom: Float,
+  viewportWidthPx: Int,
+): Int = maxOf(viewportWidthPx, (widestFitWidthPx * zoom).roundToInt())
+
+/** Left edge of a page centred in the document, rounded the same way Compose centres a child. */
+fun centeredLeftPx(
+  documentWidthPx: Int,
+  pageWidthPx: Int,
+): Int = ((documentWidthPx - pageWidthPx) / 2f).roundToInt().coerceAtLeast(0)
 
 /** Height of a page rendered [pageWidthPx] wide; the page aspect ratio is preserved. */
 fun pageHeightPx(
