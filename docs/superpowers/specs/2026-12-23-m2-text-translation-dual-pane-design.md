@@ -73,3 +73,10 @@ Cümle kaybı veya sırası bozuk çeviri; Türkçe kitabı çevirmeye çalışm
 
 ## Uygulayıcıya bırakılanlar
 Süs tespiti eşikleri, kısaltma listesi genişliği, panel oranı, yükleme animasyonu.
+
+## Builder-check kararları (2026-12-23, uygulayıcı kararı)
+1. **v5 Latin tanıyıcı nasıl gelir:** Katalog `ocr-ppocr-latin` paketinde yalnız en yüksek öncelikli dosyayı (v6 tiny rec) kurar. OCR paketi kuruluyken uygulama ayrıca katalog girdisindeki URL ve installPath ile `latin_PP-OCRv5_mobile_rec_infer_int8.mnn` ve anahtar dosyasını indirir ("Türkçe OCR kalite paketi"). `book_ocr.rs`, `PpocrEngine::load` fonksiyonunu açık yollarla çağırır: dedektör v6 tiny (ölçüm bu dedektörle yapıldı), tanıyıcı v5 Latin. Dosyalar yoksa v6 tiny kullanılır ve panelde "OCR kalitesi düşük, kalite paketini indir" notu gösterilir. Bindings crate'ine `translator-ocr` (3f0c4d1) ve `image` doğrudan bağımlılık olarak eklenir.
+2. **Sıralı çeviri:** Yeni ince dışa aktarım `translate_texts_ordered(from, to, texts) -> Result<Vec<String>, CatalogError>`. Uzunluk ve sıra korunur. Boş girdi boş çıktı verir. Çift yoksa `can_translate` hatası açıkça döner. Kotlin tarafı `canTranslate`'i önceden kontrol eder.
+3. **mupdf belge yaşam süresi:** `mupdf::Document` Send değil. `page_layouts(path, indices) -> Vec<PageLayout>` her çağrıda belgeyi açar ve kapatır (sayfa başı 0,2–14 ms ölçüldü). Sonuç Room'a yazılır. Kalıcı açık belge yok, unsafe Send yok.
+4. **Koordinat uyumu:** Kitap açılışında mupdf `bounds()` boyutu ile PdfRenderer `pageSizes` karşılaştırılır. Fark %0,5'i aşarsa kutular PdfRenderer boyutuna ölçeklenir ve loglanır. `/Rotate` veya CropBox içeren sentetik test PDF'i eklenir.
+5. **Resim kapsama:** stext bayraklarına `PRESERVE_IMAGES` eklenir. `char()` None dönen karakterler atlanır, `char_x` dizileri metindeki karakterlerle birebir hizalı tutulur.
