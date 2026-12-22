@@ -11,3 +11,5 @@
 - 2026-12-22 bulgu: Katalogda he→en ve en→tr Firefox modelleri ve İbranice PaddleOCR tanıyıcısı var; he→tr offline pivot ile mümkün. Kalite ölçülmedi.
 - Açık: sayısal gecikme hedefi (M0 cihaz ölçümünden sonra), TTS motoru ve lisansı, kalıcı test imza anahtarı.
 - 2026-12-22 M0: İlk kurulabilir test APK'sı upstream koduna dokunmadan debug imzalı `fullDebug` arm64 olarak CI'da üretilir. Release imzası ve ayrı applicationId sonraki karar.
+- 2026-12-23 kullanıcı kararı: Türkçe PDF'ler de okunacak. Kaynak dil Türkçe ise çeviri yapılmaz (tr→tr yok); kitap doğrudan okunur ve seslendirilir. Dil algılama kitap/sayfa düzeyinde yapılır, kullanıcı elle "Türkçe, çevirme" seçebilir. M2 tasarımına girer.
+- 2026-12-23 kullanıcı kararı: Uygulama kullanıcının klavye düzenini (F veya Q) ve klavye uygulamasını değiştirmez, zorlamaz. Metin alanları yalnız giriş türünü belirtir (ör. sayfa numarası için sayı tuş takımı); düzen seçimi sistemde kalır.

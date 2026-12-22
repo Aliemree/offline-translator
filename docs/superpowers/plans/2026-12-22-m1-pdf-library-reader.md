@@ -11,6 +11,7 @@
 **Spec:** `docs/superpowers/specs/2026-12-22-m1-pdf-library-reader-design.md`
 
 ## Global Constraints
+- Klavye: uygulama kullanıcının klavye düzenini (F/Q) veya klavye uygulamasını değiştirmez; metin alanları yalnız `KeyboardType` belirtir.
 - Offline: yeni ağ izni, ağ çağrısı veya online bağımlılık yok.
 - `minSdk = 23`, `targetSdk = 36`; release lint `NewApi` fatal — API 24+ çağrıları sürüm koşuluyla korunur.
 - `applicationId = "dev.aliemree.okumahane"`, uygulama adı `OkumaHane`; `namespace = "dev.davidv.translator"` ve AIDL/intent action adları değişmez.
