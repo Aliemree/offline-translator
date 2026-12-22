@@ -357,4 +357,17 @@
     <string name="http_server_notif_text">Listening on %1$s:%2$d</string>
     <string name="http_server_notif_error">Failed to start on port %1$d</string>
     <string name="http_server_notif_disable">Disable</string>
+    <string name="reader_page_indicator">%1$d / %2$d</string>
+    <string name="reader_go_to_page">Go to page</string>
+    <string name="reader_go_to_page_hint">Page (1–%1$d)</string>
+    <string name="reader_go">Go</string>
+    <string name="reader_add_bookmark">Add bookmark</string>
+    <string name="reader_remove_bookmark">Remove bookmark</string>
+    <string name="reader_bookmarks">Bookmarks</string>
+    <string name="reader_no_bookmarks">No bookmarks yet</string>
+    <string name="reader_bookmark_page">Page %1$d</string>
+    <string name="reader_night_mode">Night mode</string>
+    <string name="reader_error_unreadable">This book file is missing or can\'t be read.</string>
+    <string name="reader_error_password">This PDF is password-protected.</string>
+    <string name="reader_remove_from_library">Remove from library</string>
 </resources>

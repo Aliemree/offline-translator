@@ -319,4 +319,17 @@
     <string name="http_server_notif_text">%1$s:%2$d adresinde dinleniyor</string>
     <string name="http_server_notif_error">%1$d bağlantı noktasında başlatılamadı</string>
     <string name="http_server_notif_disable">Devre dışı bırak</string>
+    <string name="reader_page_indicator">%1$d / %2$d</string>
+    <string name="reader_go_to_page">Sayfaya git</string>
+    <string name="reader_go_to_page_hint">Sayfa (1–%1$d)</string>
+    <string name="reader_go">Git</string>
+    <string name="reader_add_bookmark">Yer imi ekle</string>
+    <string name="reader_remove_bookmark">Yer imini kaldır</string>
+    <string name="reader_bookmarks">Yer imleri</string>
+    <string name="reader_no_bookmarks">Henüz yer imi yok</string>
+    <string name="reader_bookmark_page">Sayfa %1$d</string>
+    <string name="reader_night_mode">Gece modu</string>
+    <string name="reader_error_unreadable">Bu kitabın dosyası bulunamadı ya da okunamıyor.</string>
+    <string name="reader_error_password">Bu PDF parola korumalı.</string>
+    <string name="reader_remove_from_library">Kitaplıktan kaldır</string>
 </resources>
