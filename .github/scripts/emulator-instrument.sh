@@ -22,10 +22,11 @@ adb install -r "$test_apk" || exit 1
 
 status=0
 
-# Fails unless the output holds the success marker and no failure marker.
+# Fails unless the output reports at least one passing test and holds no failure marker, so a
+# filter that matches nothing cannot pass as `OK (0 tests)`.
 gate() {
   local name="$1" out="$2"
-  if ! grep -q 'OK (' "$out" \
+  if ! grep -qE 'OK \([1-9][0-9]* tests?\)' "$out" \
      || grep -q 'FAILURES!!!' "$out" \
      || grep -q 'INSTRUMENTATION_FAILED' "$out" \
      || grep -q 'Process crashed' "$out"; then
@@ -44,8 +45,9 @@ adb shell am instrument -w -r -e class dev.davidv.translator.ExampleInstrumented
   | tee "$REPORT_DIR/instrument-example.txt"
 gate example "$REPORT_DIR/instrument-example.txt"
 
-# Informational baseline of the full upstream androidTest package; never affects the exit status.
-adb shell am instrument -w -r "$RUNNER" | tee "$REPORT_DIR/instrument-baseline-all.txt" || true
+# Informational baseline of the full upstream androidTest package; never affects the exit status
+# and is bounded so a hung upstream test cannot consume the job's time budget.
+timeout 900 adb shell am instrument -w -r "$RUNNER" | tee "$REPORT_DIR/instrument-baseline-all.txt" || true
 echo "Baseline run finished (informational only)."
 
 exit "$status"

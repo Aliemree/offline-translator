@@ -30,6 +30,7 @@ import dev.davidv.translator.adblock.AdblockManager
 import dev.davidv.translator.library.LibraryRepository
 import dev.davidv.translator.library.data.OkumaHaneDatabase
 import dev.davidv.translator.library.pdf.AndroidPdfOpener
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -127,7 +128,16 @@ class TranslatorApplication : Application() {
     downloadManager = DownloadManager(this, appScope, catalogRepository, filePathManager, settingsManager, adblockManager)
     val booksDir = File(filesDir, "books").apply { mkdirs() }
     library = LibraryRepository(booksDir, OkumaHaneDatabase.get(this), AndroidPdfOpener())
-    appScope.launch { library.cleanupOrphans() }
+    appScope.launch {
+      // Cleanup is best effort; a storage or database error at startup must not crash the app.
+      try {
+        library.cleanupOrphans()
+      } catch (e: CancellationException) {
+        throw e
+      } catch (e: Exception) {
+        Log.w("TranslatorApplication", "Orphan book cleanup failed", e)
+      }
+    }
     appScope.launch {
       downloadManager.state
         .map { foregroundDownloads(it) != null }

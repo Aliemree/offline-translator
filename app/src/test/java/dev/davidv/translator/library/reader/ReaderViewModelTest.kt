@@ -13,6 +13,7 @@ import dev.davidv.translator.library.pdf.PdfDocumentHandle
 import dev.davidv.translator.library.pdf.PdfOpenResult
 import dev.davidv.translator.library.pdf.PdfOpener
 import dev.davidv.translator.library.pdf.PdfPageSize
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -37,6 +38,7 @@ import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
 import java.io.File
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 
 private class FakeHandle(
   override val pageCount: Int = 10,
@@ -264,6 +266,24 @@ class ReaderViewModelTest {
     val second = ready(newViewModel())
     assertTrue(second.nightMode)
     assertTrue(ReaderPreferences(ApplicationProvider.getApplicationContext()).nightMode)
+  }
+
+  @Test
+  fun positionWriteForDeletedBookDoesNotThrow() {
+    val failure = AtomicReference<Throwable?>(null)
+    val writes = SupervisorJob()
+    val scope = CoroutineScope(writes + dispatcher + CoroutineExceptionHandler { _, e -> failure.set(e) })
+    val vm = ReaderViewModel(bookId, repo, preferences, SavedStateHandle(), scope)
+    ready(vm)
+    vm.onVisiblePositionChanged(2, 0.3f)
+    scheduler.runCurrent()
+    runBlocking { repo.delete(bookId) }
+
+    vm.flushPosition()
+    awaitUntil { writes.children.none() }
+
+    assertNull(failure.get())
+    assertNull(position())
   }
 
   @Test

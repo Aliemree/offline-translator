@@ -216,7 +216,7 @@ class LibraryRepository(
   ): Boolean =
     db.withTransaction {
       val dao = db.bookmarkDao()
-      val exists = dao.observe(bookId).first().any { it.pageIndex == pageIndex }
+      val exists = dao.exists(bookId, pageIndex)
       if (exists) {
         dao.remove(bookId, pageIndex)
       } else {

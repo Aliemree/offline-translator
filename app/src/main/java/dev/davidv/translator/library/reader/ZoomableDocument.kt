@@ -108,6 +108,9 @@ internal fun ZoomableDocument(
   BoxWithConstraints(modifier.fillMaxSize().clipToBounds()) {
     val viewportW = constraints.maxWidth
     val viewportH = constraints.maxHeight
+    // Page heights, the initial scroll offset and every render are derived from the viewport, so
+    // nothing is composed or rendered until it has a real size.
+    if (viewportW <= 0 || viewportH <= 0) return@BoxWithConstraints
     var zoom by rememberSaveable { mutableFloatStateOf(MIN_ZOOM) }
     val pageWidthPx = (viewportW * zoom).roundToInt()
     val listState =

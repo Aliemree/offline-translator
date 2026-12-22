@@ -32,6 +32,7 @@ import androidx.compose.ui.unit.dp
 import dev.davidv.translator.library.pdf.PageRegion
 import dev.davidv.translator.library.pdf.PdfDocumentHandle
 import dev.davidv.translator.library.pdf.PdfPageSize
+import kotlinx.coroutines.CancellationException
 import kotlin.math.roundToInt
 
 /** True once the page's base bitmap is available for drawing; tests wait on it. */
@@ -183,12 +184,18 @@ private fun HighlightBox(
 }
 
 /**
- * Null when the document was closed while the render was queued or running. Cancellation is
- * not caught, so a cancelled caller stops instead of continuing with a missing bitmap.
+ * Null when the document was closed while the render was queued or running
+ * ([IllegalStateException]) or the requested size or page is invalid ([IllegalArgumentException]).
+ * [CancellationException] extends [IllegalStateException], so it is rethrown first: a cancelled
+ * caller stops instead of continuing with a missing bitmap.
  */
 internal suspend fun renderOrNull(render: suspend () -> Bitmap): Bitmap? =
   try {
     render()
+  } catch (e: CancellationException) {
+    throw e
   } catch (e: IllegalStateException) {
+    null
+  } catch (e: IllegalArgumentException) {
     null
   }

@@ -16,6 +16,7 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 75
     permissions:
       contents: read
       packages: write
@@ -183,8 +184,20 @@ jobs:
         if-no-files-found: ignore
         retention-days: 30
 
+    - name: Upload Room schemas
+      if: ${{ always() && matrix.label == 'debug-arm64' }}
+      uses: actions/upload-artifact@v4
+      with:
+        name: room-schemas
+        path: app/schemas/
+        if-no-files-found: warn
+        retention-days: 30
+
   emulator-tests:
     needs: build
+    # Runs whenever the emulator APKs could have been produced, so a failing release or
+    # unit-test leg does not hide the device results.
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     permissions:

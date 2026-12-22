@@ -1,5 +1,7 @@
 package dev.davidv.translator.library.reader
 
+import android.database.sqlite.SQLiteException
+import android.util.Log
 import androidx.lifecycle.ProcessLifecycleOwner
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
@@ -15,6 +17,7 @@ import dev.davidv.translator.library.LibraryRepository
 import dev.davidv.translator.library.pdf.PdfDocumentHandle
 import dev.davidv.translator.library.pdf.PdfOpenResult
 import dev.davidv.translator.library.pdf.PdfPageSize
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
@@ -94,10 +97,27 @@ class ReaderViewModel(
     viewModelScope.launch { load() }
   }
 
+  /**
+   * Any failure other than cancellation ends in [ReaderError.FileMissingOrUnreadable] instead of
+   * crashing the screen; [loadDocument] closes a handle it opened before failing.
+   */
   private suspend fun load() {
+    try {
+      loadDocument()
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      Log.w(TAG, "Book could not be opened", e)
+      _state.value = ReaderUiState.Error(ReaderError.FileMissingOrUnreadable)
+    }
+  }
+
+  private suspend fun loadDocument() {
     val book = repository.book(bookId)
     val opened = repository.open(bookId)
     if (book == null || opened !is PdfOpenResult.Opened) {
+      // The row can vanish between the two reads; a document opened for it is not used.
+      if (opened is PdfOpenResult.Opened) opened.document.close()
       val reason =
         if (opened is PdfOpenResult.PasswordProtected) ReaderError.PasswordProtected else ReaderError.FileMissingOrUnreadable
       _state.value = ReaderUiState.Error(reason)
@@ -127,7 +147,10 @@ class ReaderViewModel(
           nightMode = preferences.nightMode,
         )
     } catch (e: Throwable) {
-      if (document !== handle) handle.close()
+      // The state is not Ready when this runs, so the handle is released here and not left
+      // for onCleared.
+      if (document === handle) document = null
+      handle.close()
       throw e
     }
     viewModelScope.launch {
@@ -179,10 +202,18 @@ class ReaderViewModel(
       value
     }
 
-  /** The write is not cancellable: a started position update always completes. */
+  /**
+   * The write is not cancellable: a started position update always completes. A database error,
+   * such as the foreign-key failure when the book was deleted while open, is logged and dropped
+   * because a lost position must not crash the app.
+   */
   private suspend fun write(position: Pair<Int, Float>) {
     withContext(NonCancellable) {
-      writeMutex.withLock { repository.savePosition(bookId, position.first, position.second) }
+      try {
+        writeMutex.withLock { repository.savePosition(bookId, position.first, position.second) }
+      } catch (e: SQLiteException) {
+        Log.w(TAG, "Reading position was not saved", e)
+      }
     }
   }
 
@@ -216,6 +247,7 @@ class ReaderViewModel(
 
   companion object {
     const val POSITION_DEBOUNCE_MS = 500L
+    private const val TAG = "ReaderViewModel"
     private const val KEY_PAGE = "page"
     private const val KEY_OFFSET = "offset"
 

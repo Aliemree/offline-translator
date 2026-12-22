@@ -105,7 +105,15 @@ android {
   }
 
   testOptions {
-    unitTests.isIncludeAndroidResources = true
+    unitTests {
+      isIncludeAndroidResources = true
+      all {
+        // Robolectric fetches its android-all jars into the local Maven repository; the CI
+        // container's home directory is not writable, so the repository lives in the cached
+        // Gradle home inside the workspace.
+        it.systemProperty("maven.repo.local", "$rootDir/.gradle-home/robolectric-m2")
+      }
+    }
   }
 
   lint {

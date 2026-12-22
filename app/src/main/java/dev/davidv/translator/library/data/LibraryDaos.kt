@@ -52,6 +52,12 @@ interface BookmarkDao {
   @Query("SELECT * FROM bookmarks WHERE bookId = :bookId ORDER BY pageIndex ASC")
   fun observe(bookId: String): Flow<List<BookmarkEntity>>
 
+  @Query("SELECT EXISTS(SELECT 1 FROM bookmarks WHERE bookId = :bookId AND pageIndex = :pageIndex)")
+  suspend fun exists(
+    bookId: String,
+    pageIndex: Int,
+  ): Boolean
+
   @Insert(onConflict = OnConflictStrategy.IGNORE)
   suspend fun add(b: BookmarkEntity)
 
