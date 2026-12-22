@@ -33,6 +33,9 @@ Son güncelleme: 2026-12-23 gece. Bu dosya bağlam sıkıştırması veya yeni o
 - İmza anahtarı: `~/OkumaHane-keys/` (kullanıcı yedeklemeli; asla commit/yazdırma). GitHub secret'ları ayarlı.
 - JAVA_HOME: `/Users/ali/Library/Java/JavaVirtualMachines/jdk-17.0.18+8/Contents/Home`.
 
+## Genelleme kuralı (kullanıcı, 2026-12-23)
+- Tek kitaba göre ayar yok; kurallar sayfaya oranlı ve muhafazakâr; emin değilse metni koru. Yerel dayanıklılık seti: `scratchpad/corpus/MANIFEST.md` (kamu malı/açık lisans; depoya girmez). Her metin/OCR/çeviri görevi bu setle de sınanır.
+
 ## Ölçülmüş gerçekler (M2–M4 girdisi)
 - Şifreli ama parolasız PDF'ler (Odysseus, blackmagic) açılıyor ve metin çıkıyor.
 - Okuma sırası pdftotext ile uyumlu; mupdf DEHYPHENATE etkisiz; Odysseus başlıklarında Ġ/ġ/Ģ bozuk eşleme; dipnot üst simgeleri cümle bölüyor; sayfa numarası son blok; cümleler sayfa aşıyor.
