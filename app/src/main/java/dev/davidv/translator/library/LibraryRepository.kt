@@ -1,0 +1,313 @@
+package dev.davidv.translator.library
+
+import android.content.Context
+import android.database.sqlite.SQLiteConstraintException
+import android.graphics.Bitmap
+import android.net.Uri
+import android.provider.OpenableColumns
+import androidx.room.withTransaction
+import dev.davidv.translator.library.data.BookEntity
+import dev.davidv.translator.library.data.BookWithPosition
+import dev.davidv.translator.library.data.BookmarkEntity
+import dev.davidv.translator.library.data.OkumaHaneDatabase
+import dev.davidv.translator.library.data.ReadingPositionEntity
+import dev.davidv.translator.library.pdf.PdfOpenResult
+import dev.davidv.translator.library.pdf.PdfOpener
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.io.FileNotFoundException
+import java.io.IOException
+import java.io.InputStream
+import java.security.DigestInputStream
+import java.security.MessageDigest
+import java.util.UUID
+
+/**
+ * Owns the book files under [booksDir] and their database rows.
+ *
+ * Files are stored as `<id>.pdf` with an optional `<id>_cover.png`. A book row exists only when
+ * its PDF is fully written, so a failed or cancelled import leaves neither files nor rows.
+ */
+class LibraryRepository(
+  private val booksDir: File,
+  private val db: OkumaHaneDatabase,
+  private val opener: PdfOpener,
+  private val clock: () -> Long = System::currentTimeMillis,
+  private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+) {
+  private val bookDao get() = db.bookDao()
+
+  /**
+   * Copies the stream into the library, rejecting non-PDFs, encrypted or unreadable files and
+   * content that is already present.
+   *
+   * The copy loop checks for cancellation between buffers, so cancelling the caller stops the
+   * import within one buffer read of a blocking stream. Every exit path removes the files that
+   * are not referenced by a committed row.
+   */
+  suspend fun import(
+    openStream: () -> InputStream,
+    displayName: String?,
+    sizeHintBytes: Long?,
+    fallbackTitle: String,
+  ): ImportResult =
+    withContext(ioDispatcher) {
+      if (sizeHintBytes != null && booksDir.usableSpace < sizeHintBytes + MIN_FREE_BYTES) {
+        return@withContext ImportResult.InsufficientStorage
+      }
+      booksDir.mkdirs()
+      val id = UUID.randomUUID().toString()
+      val tmp = File(booksDir, "$TMP_PREFIX$id.pdf")
+      val pdf = File(booksDir, "$id.pdf")
+      val cover = File(booksDir, "$id$COVER_SUFFIX")
+      var committed = false
+      try {
+        val sha =
+          when (val copied = copyAndHash(openStream, tmp)) {
+            is Copy.NotPdf -> return@withContext ImportResult.NotPdf
+            is Copy.Done -> copied.sha256
+          }
+        bookDao.findBySha256(sha)?.let { return@withContext ImportResult.AlreadyInLibrary(it.id) }
+
+        var pageCount = 0
+        var hasCover = false
+        when (val opened = opener.open(tmp)) {
+          is PdfOpenResult.PasswordProtected -> return@withContext ImportResult.PasswordProtected
+          is PdfOpenResult.Unreadable, is PdfOpenResult.Empty -> return@withContext ImportResult.Unreadable
+          is PdfOpenResult.Opened ->
+            opened.document.use { document ->
+              pageCount = document.pageCount
+              hasCover = renderCover(document::renderPage, cover)
+            }
+        }
+
+        if (!tmp.renameTo(pdf)) throw IOException("Cannot move ${tmp.name} to ${pdf.name}")
+        val book =
+          BookEntity(
+            id = id,
+            title = titleFrom(displayName, fallbackTitle),
+            fileName = pdf.name,
+            sha256 = sha,
+            fileSizeBytes = pdf.length(),
+            pageCount = pageCount,
+            addedAt = clock(),
+            lastOpenedAt = null,
+            coverFileName = if (hasCover) cover.name else null,
+          )
+        try {
+          bookDao.insert(book)
+        } catch (e: SQLiteConstraintException) {
+          // A concurrent import of the same content committed first.
+          bookDao.findBySha256(sha)?.let { return@withContext ImportResult.AlreadyInLibrary(it.id) }
+          throw e
+        }
+        committed = true
+        ImportResult.Imported(id)
+      } catch (e: CancellationException) {
+        throw e
+      } catch (e: IOException) {
+        if (isOutOfSpace(e)) ImportResult.InsufficientStorage else ImportResult.Failed(e)
+      } catch (e: Exception) {
+        ImportResult.Failed(e)
+      } finally {
+        tmp.delete()
+        if (!committed) {
+          pdf.delete()
+          cover.delete()
+        }
+      }
+    }
+
+  /** Reads name and size from the content resolver and imports the document at [uri]. */
+  suspend fun importUri(
+    context: Context,
+    uri: Uri,
+    fallbackTitle: String,
+  ): ImportResult {
+    val resolver = context.contentResolver
+    var name: String? = null
+    var size: Long? = null
+    withContext(ioDispatcher) {
+      runCatching {
+        resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use { c ->
+          if (c.moveToFirst()) {
+            val nameIndex = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+            val sizeIndex = c.getColumnIndex(OpenableColumns.SIZE)
+            if (nameIndex >= 0 && !c.isNull(nameIndex)) name = c.getString(nameIndex)
+            if (sizeIndex >= 0 && !c.isNull(sizeIndex)) size = c.getLong(sizeIndex).takeIf { it >= 0 }
+          }
+        }
+      }
+    }
+    return import(
+      openStream = { resolver.openInputStream(uri) ?: throw FileNotFoundException(uri.toString()) },
+      displayName = name,
+      sizeHintBytes = size,
+      fallbackTitle = fallbackTitle,
+    )
+  }
+
+  fun observeBooks(): Flow<List<BookWithPosition>> = bookDao.observeAll()
+
+  suspend fun book(id: String): BookEntity? = bookDao.getById(id)
+
+  fun bookFile(book: BookEntity): File = File(booksDir, book.fileName)
+
+  fun coverFile(book: BookEntity): File? = book.coverFileName?.let { File(booksDir, it) }
+
+  /** Opens the book's PDF; an unknown book or a missing file is [PdfOpenResult.Unreadable]. */
+  suspend fun open(bookId: String): PdfOpenResult {
+    val book = bookDao.getById(bookId) ?: return PdfOpenResult.Unreadable
+    val file = bookFile(book)
+    if (!file.isFile) return PdfOpenResult.Unreadable
+    return opener.open(file)
+  }
+
+  suspend fun markOpened(bookId: String) = bookDao.markOpened(bookId, clock())
+
+  /** Stores the page position and keeps any sentence position already saved for the book. */
+  suspend fun savePosition(
+    bookId: String,
+    pageIndex: Int,
+    pageOffsetFraction: Float,
+  ) {
+    db.withTransaction {
+      val segmentId = db.readingPositionDao().get(bookId)?.segmentId
+      db.readingPositionDao().upsert(
+        ReadingPositionEntity(bookId, pageIndex, pageOffsetFraction, segmentId, clock()),
+      )
+    }
+  }
+
+  suspend fun position(bookId: String): ReadingPositionEntity? = db.readingPositionDao().get(bookId)
+
+  fun observeBookmarks(bookId: String): Flow<List<BookmarkEntity>> = db.bookmarkDao().observe(bookId)
+
+  /** Adds the bookmark when absent, removes it otherwise. Returns true when it was added. */
+  suspend fun toggleBookmark(
+    bookId: String,
+    pageIndex: Int,
+  ): Boolean =
+    db.withTransaction {
+      val dao = db.bookmarkDao()
+      val exists = dao.observe(bookId).first().any { it.pageIndex == pageIndex }
+      if (exists) {
+        dao.remove(bookId, pageIndex)
+      } else {
+        dao.add(BookmarkEntity(bookId = bookId, pageIndex = pageIndex, createdAt = clock()))
+      }
+      !exists
+    }
+
+  /** Removes the row first so a failure never leaves a row pointing at deleted files. */
+  suspend fun delete(bookId: String) {
+    val book = bookDao.getById(bookId) ?: return
+    bookDao.deleteById(bookId)
+    withContext(ioDispatcher) {
+      bookFile(book).delete()
+      coverFile(book)?.delete()
+    }
+  }
+
+  /**
+   * Deletes interrupted-import leftovers and files that no row references. Intended for startup,
+   * before any import is running, because an import's uncommitted files look like orphans.
+   */
+  suspend fun cleanupOrphans() {
+    val books = bookDao.observeAll().first().map { it.book }
+    val referenced = books.flatMap { listOfNotNull(it.fileName, it.coverFileName) }.toSet()
+    withContext(ioDispatcher) {
+      booksDir.listFiles()?.forEach { file ->
+        val name = file.name
+        val orphan =
+          name.startsWith(TMP_PREFIX) ||
+            ((name.endsWith(".pdf") || name.endsWith(COVER_SUFFIX)) && name !in referenced)
+        if (orphan) file.delete()
+      }
+    }
+  }
+
+  private sealed interface Copy {
+    data class Done(
+      val sha256: String,
+    ) : Copy
+
+    data object NotPdf : Copy
+  }
+
+  private suspend fun copyAndHash(
+    openStream: () -> InputStream,
+    target: File,
+  ): Copy {
+    val digest = MessageDigest.getInstance("SHA-256")
+    DigestInputStream(openStream(), digest).use { input ->
+      target.outputStream().use { output ->
+        val head = ByteArray(HEAD_BYTES)
+        var headLength = 0
+        while (headLength < head.size) {
+          val n = input.read(head, headLength, head.size - headLength)
+          if (n < 0) break
+          headLength += n
+        }
+        if (!String(head, 0, headLength, Charsets.ISO_8859_1).contains(PDF_MAGIC)) return Copy.NotPdf
+        output.write(head, 0, headLength)
+        val buffer = ByteArray(BUFFER_BYTES)
+        while (true) {
+          currentCoroutineContext().ensureActive()
+          val n = input.read(buffer)
+          if (n < 0) break
+          output.write(buffer, 0, n)
+        }
+      }
+    }
+    return Copy.Done(digest.digest().joinToString("") { "%02x".format(it) })
+  }
+
+  /** Renders page 0 into [target]. A cover failure never fails the import; cancellation does. */
+  private suspend fun renderCover(
+    render: suspend (Int, Int) -> Bitmap,
+    target: File,
+  ): Boolean =
+    try {
+      val bitmap = render(0, COVER_WIDTH_PX)
+      try {
+        target.outputStream().use { check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)) }
+      } finally {
+        bitmap.recycle()
+      }
+      true
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Throwable) {
+      target.delete()
+      false
+    }
+
+  private fun isOutOfSpace(e: IOException): Boolean = e.message?.contains("ENOSPC") == true || booksDir.usableSpace == 0L
+
+  private fun titleFrom(
+    displayName: String?,
+    fallback: String,
+  ): String {
+    val trimmed = displayName?.trim().orEmpty()
+    val withoutExtension = if (trimmed.endsWith(".pdf", ignoreCase = true)) trimmed.dropLast(4) else trimmed
+    return withoutExtension.trim().ifBlank { fallback }
+  }
+
+  private companion object {
+    const val TMP_PREFIX = "tmp_"
+    const val COVER_SUFFIX = "_cover.png"
+    const val PDF_MAGIC = "%PDF-"
+    const val HEAD_BYTES = 1024
+    const val BUFFER_BYTES = 64 * 1024
+    const val COVER_WIDTH_PX = 300
+    const val MIN_FREE_BYTES = 50L * 1024 * 1024
+  }
+}

@@ -1,0 +1,306 @@
+package dev.davidv.translator.library
+
+import android.graphics.Bitmap
+import androidx.test.core.app.ApplicationProvider
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import dev.davidv.translator.library.data.OkumaHaneDatabase
+import dev.davidv.translator.library.data.ReadingPositionEntity
+import dev.davidv.translator.library.pdf.PageRegion
+import dev.davidv.translator.library.pdf.PdfDocumentHandle
+import dev.davidv.translator.library.pdf.PdfOpenResult
+import dev.davidv.translator.library.pdf.PdfOpener
+import dev.davidv.translator.library.pdf.PdfPageSize
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import org.junit.After
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import org.junit.runner.RunWith
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import java.io.ByteArrayInputStream
+import java.io.File
+import java.io.InputStream
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+
+private class FakeHandle : PdfDocumentHandle {
+  override val pageCount = 1
+  override val pageSizes = listOf(PdfPageSize(595f, 842f))
+
+  override suspend fun renderPage(
+    pageIndex: Int,
+    widthPx: Int,
+  ): Bitmap = Bitmap.createBitmap(300, 424, Bitmap.Config.ARGB_8888)
+
+  override suspend fun renderRegion(
+    pageIndex: Int,
+    region: PageRegion,
+    outWidthPx: Int,
+    outHeightPx: Int,
+  ): Bitmap = Bitmap.createBitmap(outWidthPx, outHeightPx, Bitmap.Config.ARGB_8888)
+
+  override fun close() = Unit
+}
+
+private class FakeOpener(
+  var result: () -> PdfOpenResult = { PdfOpenResult.Opened(FakeHandle()) },
+) : PdfOpener {
+  var calls = 0
+
+  override suspend fun open(file: File): PdfOpenResult {
+    calls++
+    return result()
+  }
+}
+
+@RunWith(AndroidJUnit4::class)
+@Config(sdk = [34])
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+class LibraryRepositoryTest {
+  @get:Rule val folder = TemporaryFolder()
+
+  private lateinit var booksDir: File
+  private lateinit var db: OkumaHaneDatabase
+  private lateinit var opener: FakeOpener
+  private lateinit var repo: LibraryRepository
+
+  @Before
+  fun setUp() {
+    booksDir = folder.newFolder("books")
+    db = OkumaHaneDatabase.inMemory(ApplicationProvider.getApplicationContext())
+    opener = FakeOpener()
+    repo = LibraryRepository(booksDir, db, opener, clock = { 1_000L })
+  }
+
+  @After
+  fun tearDown() {
+    db.close()
+  }
+
+  private fun pdfBytes(extra: String = "") = "%PDF-1.4\n$extra\n%%EOF".toByteArray()
+
+  private suspend fun import(
+    bytes: ByteArray,
+    name: String? = "Kitap Adı.PDF",
+    sizeHint: Long? = null,
+  ) = repo.import({ ByteArrayInputStream(bytes) }, name, sizeHint, "Başlıksız")
+
+  private suspend fun importedId(bytes: ByteArray = pdfBytes("a")): String = (import(bytes) as ImportResult.Imported).bookId
+
+  private fun files() = booksDir.listFiles().orEmpty().map { it.name }
+
+  @Test
+  fun importCopiesFileAndInsertsBook() =
+    runBlocking {
+      val bytes = pdfBytes("content")
+      val id = importedId(bytes)
+
+      val book = repo.book(id)!!
+      assertArrayEquals(bytes, repo.bookFile(book).readBytes())
+      assertEquals(1, book.pageCount)
+      assertEquals("Kitap Adı", book.title)
+      assertEquals(bytes.size.toLong(), book.fileSizeBytes)
+      assertNotNull(repo.coverFile(book))
+      assertTrue(repo.coverFile(book)!!.isFile)
+      assertEquals(listOf(id), repo.observeBooks().first().map { it.book.id })
+    }
+
+  @Test
+  fun sameContentDifferentNameIsAlreadyInLibrary() =
+    runBlocking {
+      val bytes = pdfBytes("same")
+      val firstId = importedId(bytes)
+
+      val second = import(bytes, name = "Başka.pdf")
+
+      assertEquals(ImportResult.AlreadyInLibrary(firstId), second)
+      assertEquals(1, files().count { it.endsWith(".pdf") })
+    }
+
+  @Test
+  fun nonPdfRejectedAndTempRemoved() =
+    runBlocking {
+      assertEquals(ImportResult.NotPdf, import("hello".toByteArray()))
+      assertTrue(files().isEmpty())
+    }
+
+  @Test
+  fun passwordProtectedLeavesNoTrace() =
+    runBlocking {
+      opener.result = { PdfOpenResult.PasswordProtected }
+
+      assertEquals(ImportResult.PasswordProtected, import(pdfBytes()))
+      assertTrue(files().isEmpty())
+      assertTrue(repo.observeBooks().first().isEmpty())
+    }
+
+  @Test
+  fun unreadableLeavesNoTrace() =
+    runBlocking {
+      opener.result = { PdfOpenResult.Unreadable }
+
+      assertEquals(ImportResult.Unreadable, import(pdfBytes()))
+      assertTrue(files().isEmpty())
+      assertTrue(repo.observeBooks().first().isEmpty())
+    }
+
+  @Test
+  fun emptyDocumentIsUnreadable() =
+    runBlocking {
+      opener.result = { PdfOpenResult.Empty }
+
+      assertEquals(ImportResult.Unreadable, import(pdfBytes()))
+      assertTrue(files().isEmpty())
+    }
+
+  @Test
+  fun insufficientStorageWhenHintExceedsSpace() =
+    runBlocking {
+      assertEquals(ImportResult.InsufficientStorage, import(pdfBytes(), sizeHint = Long.MAX_VALUE / 2))
+      assertTrue(files().isEmpty())
+    }
+
+  /** Serves [served] bytes of a PDF, then blocks in read() until [release] is counted down. */
+  private class BlockingStream(
+    private val served: Int,
+    val reached: CountDownLatch,
+    val release: CountDownLatch,
+  ) : InputStream() {
+    private var position = 0
+
+    override fun read(): Int = throw UnsupportedOperationException()
+
+    override fun read(
+      b: ByteArray,
+      off: Int,
+      len: Int,
+    ): Int {
+      if (position == 0) {
+        val header = "%PDF-1.4\n".toByteArray()
+        System.arraycopy(header, 0, b, off, header.size)
+        position = header.size
+        return header.size
+      }
+      if (position >= served) {
+        reached.countDown()
+        release.await(10, TimeUnit.SECONDS)
+        java.util.Arrays.fill(b, off, off + len, 0)
+        return len
+      }
+      val n = minOf(len, served - position)
+      java.util.Arrays.fill(b, off, off + n, 0)
+      position += n
+      return n
+    }
+  }
+
+  @Test
+  fun cancelledImportLeavesNoTrace() =
+    runBlocking {
+      val reached = CountDownLatch(1)
+      val release = CountDownLatch(1)
+      val job =
+        launch(Dispatchers.Default) {
+          repo.import({ BlockingStream(1024 * 1024, reached, release) }, "Büyük.pdf", null, "Başlıksız")
+        }
+      assertTrue(reached.await(10, TimeUnit.SECONDS))
+
+      job.cancel()
+      release.countDown()
+      job.join()
+
+      assertTrue(job.isCancelled)
+      assertTrue(files().isEmpty())
+      assertTrue(repo.observeBooks().first().isEmpty())
+    }
+
+  @Test
+  fun blankDisplayNameUsesFallbackTitle() =
+    runBlocking {
+      val id = (import(pdfBytes(), name = null) as ImportResult.Imported).bookId
+
+      assertEquals("Başlıksız", repo.book(id)!!.title)
+    }
+
+  @Test
+  fun deleteRemovesRowAndFiles() =
+    runBlocking {
+      val id = importedId()
+      val book = repo.book(id)!!
+      assertTrue(repo.coverFile(book)!!.isFile)
+
+      repo.delete(id)
+
+      assertNull(repo.book(id))
+      assertFalse(repo.bookFile(book).exists())
+      assertFalse(repo.coverFile(book)!!.exists())
+    }
+
+  @Test
+  fun cleanupOrphansRemovesTempAndUnreferencedFiles() =
+    runBlocking {
+      val id = importedId()
+      val book = repo.book(id)!!
+      File(booksDir, "tmp_x.pdf").writeText("x")
+      File(booksDir, "ghost.pdf").writeText("x")
+      File(booksDir, "ghost_cover.png").writeText("x")
+
+      repo.cleanupOrphans()
+
+      assertEquals(setOf(book.fileName, book.coverFileName), files().toSet())
+    }
+
+  @Test
+  fun savePositionPreservesSegmentId() =
+    runBlocking {
+      val id = importedId()
+      db.readingPositionDao().upsert(ReadingPositionEntity(id, 0, 0f, "p0:s1", 1))
+
+      repo.savePosition(id, 4, 0.25f)
+
+      val position = repo.position(id)!!
+      assertEquals(4, position.pageIndex)
+      assertEquals(0.25f, position.pageOffsetFraction, 0f)
+      assertEquals("p0:s1", position.segmentId)
+    }
+
+  @Test
+  fun toggleBookmarkAddsThenRemoves() =
+    runBlocking {
+      val id = importedId()
+
+      assertTrue(repo.toggleBookmark(id, 3))
+      assertEquals(listOf(3), repo.observeBookmarks(id).first().map { it.pageIndex })
+      assertFalse(repo.toggleBookmark(id, 3))
+      assertTrue(repo.observeBookmarks(id).first().isEmpty())
+    }
+
+  @Test
+  fun openMissingFileIsUnreadable() =
+    runBlocking {
+      val id = importedId()
+      repo.bookFile(repo.book(id)!!).delete()
+      opener.calls = 0
+
+      assertEquals(PdfOpenResult.Unreadable, repo.open(id))
+      assertEquals(0, opener.calls)
+    }
+
+  @Test
+  fun openUnknownBookIsUnreadable() =
+    runBlocking {
+      assertEquals(PdfOpenResult.Unreadable, repo.open("missing"))
+      assertEquals(0, opener.calls)
+    }
+}

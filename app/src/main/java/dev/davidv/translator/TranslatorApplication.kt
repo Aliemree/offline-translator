@@ -27,6 +27,9 @@ import android.os.UserManager
 import android.util.Log
 import androidx.annotation.RequiresApi
 import dev.davidv.translator.adblock.AdblockManager
+import dev.davidv.translator.library.LibraryRepository
+import dev.davidv.translator.library.data.OkumaHaneDatabase
+import dev.davidv.translator.library.pdf.AndroidPdfOpener
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -36,6 +39,7 @@ import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import java.io.File
 
 class TranslatorApplication : Application() {
   lateinit var settingsManager: SettingsManager
@@ -49,6 +53,7 @@ class TranslatorApplication : Application() {
   lateinit var languageDetector: LanguageDetector
   lateinit var translationCoordinator: TranslationCoordinator
   lateinit var adblockManager: AdblockManager
+  lateinit var library: LibraryRepository
   private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
   private var servicesInitialized = false
@@ -120,6 +125,9 @@ class TranslatorApplication : Application() {
       TranslationCoordinator(translationService, speechService, languageDetector, imageProcessor, settingsManager)
     adblockManager = AdblockManager(filePathManager)
     downloadManager = DownloadManager(this, appScope, catalogRepository, filePathManager, settingsManager, adblockManager)
+    val booksDir = File(filesDir, "books").apply { mkdirs() }
+    library = LibraryRepository(booksDir, OkumaHaneDatabase.get(this), AndroidPdfOpener())
+    appScope.launch { library.cleanupOrphans() }
     appScope.launch {
       downloadManager.state
         .map { foregroundDownloads(it) != null }
