@@ -2,9 +2,10 @@ name: Build Android App
 
 on:
   push:
-    branches: [ main, master ]
+    branches: [ main, master, develop ]
   pull_request:
-    branches: [ main, master ]
+    branches: [ main, master, develop ]
+  workflow_dispatch:
 
 jobs:
   build:
@@ -22,6 +23,11 @@ jobs:
           - abi: armeabi-v7a
             label: armv7
             tasks: assembleFullRelease
+          # Release APKs carry no signing config and cannot be installed; the debug build is signed
+          # with the container's debug key so it can be sideloaded for device testing.
+          - abi: arm64-v8a
+            label: debug-arm64
+            tasks: --continue assembleFullDebug testFullDebugUnitTest
     steps:
     - name: Checkout code
       uses: actions/checkout@v4
@@ -63,4 +69,13 @@ jobs:
       with:
         name: apk-${{ matrix.label }}
         path: app/build/outputs/apk/**/*.apk
+        retention-days: 30
+
+    - name: Upload unit test reports
+      if: ${{ always() && matrix.label == 'debug-arm64' }}
+      uses: actions/upload-artifact@v4
+      with:
+        name: unit-test-reports
+        path: app/build/reports/tests/
+        if-no-files-found: ignore
         retention-days: 30
