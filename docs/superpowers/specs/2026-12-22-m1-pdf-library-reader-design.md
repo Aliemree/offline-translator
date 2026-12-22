@@ -3,7 +3,7 @@
 Durum: kullanıcı onayı bekliyor. Tarih: 2026-12-22.
 
 ## Amaç ve neden
-OkumaHane'nin ilk adımı: kullanıcı (asıl okuyucu kullanıcının dayısı) PDF kitaplarını tabletteki uygulamaya ekler, kitaplıktan seçer, sayfa sayfa okur, uygulamayı kapatıp açınca kaldığı sayfadan devam eder. Okuyucu uygulamayı kendisi için gerçek okumada kullanacak; öncelikli kaynak dil İbranice (M2'de he→en→tr offline pivot). Hedef cihaz Samsung Galaxy Tab A9 (SM-X110, Helio G99, 8.7" 1340×800, Android 16, 4 GB RAM varsayımı). Okuyucu bugün PDF'leri WPS Office ile açıyor; okuma deneyimi bu alışkanlığa yakın olmalı. M2'de çeviri, M3–M4'te Türkçe seslendirme bu kitaplık ve okuyucunun üzerine kurulacak.
+OkumaHane'nin ilk adımı: kullanıcı (asıl okuyucu kullanıcının dayısı) PDF kitaplarını tabletteki uygulamaya ekler, kitaplıktan seçer, sayfa sayfa okur, uygulamayı kapatıp açınca kaldığı sayfadan devam eder. Okuyucu uygulamayı kendisi için gerçek okumada kullanacak; tek bir öncelikli kaynak dil yok; desteklenen tüm diller Türkçeye çevrilecek (M2, gerekirse İngilizce üzerinden offline pivot). Hedef cihaz Samsung Galaxy Tab A9 (SM-X110, Helio G99, 8.7" 1340×800, Android 16, 4 GB RAM). Okuyucu bugün PDF'leri WPS Office ile açıyor; okuma deneyimi bu alışkanlığa yakın olmalı. M2'de çeviri, M3–M4'te Türkçe seslendirme bu kitaplık ve okuyucunun üzerine kurulacak.
 
 ## Hedefler
 - PDF içe aktarma (sistem dosya seçici ve "Paylaş/Birlikte aç" ile), uygulama klasörüne kalıcı kopya.
