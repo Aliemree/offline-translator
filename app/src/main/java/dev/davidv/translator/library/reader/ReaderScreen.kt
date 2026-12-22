@@ -40,6 +40,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
@@ -190,7 +192,19 @@ private fun PageIndicator(
   pageCount: Int,
   onClick: () -> Unit,
 ) {
-  TextButton(onClick = onClick, modifier = Modifier.testTag("reader-page-indicator")) {
+  val goToPage = stringResource(R.string.reader_go_to_page)
+  // TextButton offers no click label; this outer action replaces its unlabeled one, so screen
+  // readers announce the page text together with "go to page".
+  TextButton(
+    onClick = onClick,
+    modifier =
+      Modifier.testTag("reader-page-indicator").semantics {
+        onClick(label = goToPage) {
+          onClick()
+          true
+        }
+      },
+  ) {
     Text(stringResource(R.string.reader_page_indicator, page, pageCount), maxLines = 1)
   }
 }

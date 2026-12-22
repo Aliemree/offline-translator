@@ -11,6 +11,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
@@ -121,6 +122,21 @@ class ReaderScreenTest {
 
     Log.i(TAG, "First page drawn after $elapsedMs ms")
     assertTrue("First page took $elapsedMs ms", elapsedMs <= FIRST_PAGE_LIMIT_MS)
+  }
+
+  @Test
+  fun pageIndicatorClickActionIsLabelledGoToPage() {
+    val id = importBook(List(3) { TestPdfs.A4 })
+    showReader(viewModel(id))
+    waitForIndicator("1 / 3")
+
+    val action =
+      composeRule
+        .onNodeWithTag("reader-page-indicator")
+        .fetchSemanticsNode()
+        .config
+        .getOrNull(SemanticsActions.OnClick)
+    assertEquals(context.getString(R.string.reader_go_to_page), action?.label)
   }
 
   @Test
