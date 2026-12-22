@@ -1,0 +1,63 @@
+package dev.davidv.translator.library.data
+
+import androidx.room.Dao
+import androidx.room.Insert
+import androidx.room.OnConflictStrategy
+import androidx.room.Query
+import androidx.room.Transaction
+import androidx.room.Upsert
+import kotlinx.coroutines.flow.Flow
+
+@Dao
+interface BookDao {
+  /**
+   * Recently opened books first, then never-opened books by newest addition. `IS NULL` sorts
+   * unopened rows last because SQLite on API 23 has no `NULLS LAST`.
+   */
+  @Transaction
+  @Query("SELECT * FROM books ORDER BY lastOpenedAt IS NULL, lastOpenedAt DESC, addedAt DESC")
+  fun observeAll(): Flow<List<BookWithPosition>>
+
+  @Query("SELECT * FROM books WHERE id = :id")
+  suspend fun getById(id: String): BookEntity?
+
+  @Query("SELECT * FROM books WHERE sha256 = :sha")
+  suspend fun findBySha256(sha: String): BookEntity?
+
+  /** Fails with a constraint exception when a book with the same SHA-256 already exists. */
+  @Insert
+  suspend fun insert(book: BookEntity)
+
+  @Query("DELETE FROM books WHERE id = :id")
+  suspend fun deleteById(id: String)
+
+  @Query("UPDATE books SET lastOpenedAt = :at WHERE id = :id")
+  suspend fun markOpened(
+    id: String,
+    at: Long,
+  )
+}
+
+@Dao
+interface ReadingPositionDao {
+  @Query("SELECT * FROM reading_positions WHERE bookId = :bookId")
+  suspend fun get(bookId: String): ReadingPositionEntity?
+
+  @Upsert
+  suspend fun upsert(position: ReadingPositionEntity)
+}
+
+@Dao
+interface BookmarkDao {
+  @Query("SELECT * FROM bookmarks WHERE bookId = :bookId ORDER BY pageIndex ASC")
+  fun observe(bookId: String): Flow<List<BookmarkEntity>>
+
+  @Insert(onConflict = OnConflictStrategy.IGNORE)
+  suspend fun add(b: BookmarkEntity)
+
+  @Query("DELETE FROM bookmarks WHERE bookId = :bookId AND pageIndex = :pageIndex")
+  suspend fun remove(
+    bookId: String,
+    pageIndex: Int,
+  )
+}

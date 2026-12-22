@@ -1,0 +1,38 @@
+package dev.davidv.translator.library.data
+
+import android.content.Context
+import androidx.room.Database
+import androidx.room.Room
+import androidx.room.RoomDatabase
+
+@Database(
+  entities = [BookEntity::class, ReadingPositionEntity::class, BookmarkEntity::class],
+  version = 1,
+  exportSchema = true,
+)
+abstract class OkumaHaneDatabase : RoomDatabase() {
+  abstract fun bookDao(): BookDao
+
+  abstract fun readingPositionDao(): ReadingPositionDao
+
+  abstract fun bookmarkDao(): BookmarkDao
+
+  companion object {
+    @Volatile
+    private var instance: OkumaHaneDatabase? = null
+
+    fun get(context: Context): OkumaHaneDatabase =
+      instance ?: synchronized(this) {
+        instance ?: Room
+          .databaseBuilder(context.applicationContext, OkumaHaneDatabase::class.java, "okumahane.db")
+          .build()
+          .also { instance = it }
+      }
+
+    /** A non-persistent database; queries must run off the main thread, as in production. */
+    fun inMemory(context: Context): OkumaHaneDatabase =
+      Room
+        .inMemoryDatabaseBuilder(context.applicationContext, OkumaHaneDatabase::class.java)
+        .build()
+  }
+}

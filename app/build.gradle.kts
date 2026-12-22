@@ -5,6 +5,7 @@ plugins {
   alias(libs.plugins.kotlin.serialization)
   alias(libs.plugins.ktlint)
   alias(libs.plugins.detekt)
+  alias(libs.plugins.ksp)
 }
 
 val abiCodes = mapOf("armeabi-v7a" to 1, "arm64-v8a" to 2, "x86" to 3, "x86_64" to 4)
@@ -103,6 +104,10 @@ android {
     generateLocaleConfig = true
   }
 
+  testOptions {
+    unitTests.isIncludeAndroidResources = true
+  }
+
   lint {
     // Translations are managed in Weblate and land incrementally, so partial
     // locales are expected; completeness is tracked there, not by the build.
@@ -116,6 +121,10 @@ android {
       checkOnly += "NewApi"
     }
   }
+}
+
+ksp {
+  arg("room.schemaLocation", "$projectDir/schemas")
 }
 
 kotlin {
@@ -369,7 +378,15 @@ dependencies {
   implementation(libs.material)
   implementation(libs.androidx.navigation.compose)
   implementation(libs.androidx.exifinterface)
+  implementation(libs.androidx.room.runtime)
+  implementation(libs.androidx.room.ktx)
+  ksp(libs.androidx.room.compiler)
   testImplementation(libs.junit)
+  testImplementation(libs.androidx.junit)
+  testImplementation(libs.androidx.test.core)
+  testImplementation(libs.robolectric)
+  testImplementation(libs.kotlinx.coroutines.test)
+  testImplementation(libs.androidx.room.testing)
   androidTestImplementation(libs.androidx.junit)
   androidTestImplementation(libs.androidx.espresso.core)
   androidTestImplementation(libs.androidx.uiautomator)
