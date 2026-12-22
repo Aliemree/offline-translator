@@ -195,6 +195,26 @@ class LibraryScreenTest {
   }
 
   @Test
+  fun largeFontScaleWidensGridCells() {
+    insertBook("a", "Çok uzun bir kitap adı ki iki satıra sığmayabilir")
+    var densityPx = 0f
+    show { content ->
+      val density = LocalDensity.current
+      densityPx = density.density
+      CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale = 2f)) {
+        Box(Modifier.requiredSize(1005.dp, 600.dp)) { content() }
+      }
+    }
+    composeRule.waitUntil(TIMEOUT_MS) { exists("library-item-a") }
+
+    // At font scale 2 the minimum cell width is 160dp x 1.5; the unscaled 160dp would give 185dp cells here.
+    val card = composeRule.onNodeWithTag("library-item-a").fetchSemanticsNode().boundsInRoot
+    assertTrue("Grid cell is ${card.width / densityPx} dp wide", card.width >= 240f * densityPx)
+    val delete = composeRule.onNodeWithTag("library-delete-a").fetchSemanticsNode().boundsInRoot
+    assertTrue("Delete button $delete is outside the card $card", delete.left >= card.left && delete.right <= card.right)
+  }
+
+  @Test
   fun existingBookOpensWithoutWaitingForSnackbar() {
     val uri = Uri.fromFile(TestPdfs.uniform(context, 1))
     val viewModel = LibraryViewModel(repo, "Untitled")

@@ -75,6 +75,7 @@ import java.io.File
 
 private val GRID_MIN_WIDTH = 600.dp
 private val GRID_CELL_MIN_WIDTH = 160.dp
+private const val GRID_CELL_MAX_FONT_SCALE = 1.5f
 private val MIN_TOUCH_TARGET = 48.dp
 private val LIST_COVER_WIDTH = 56.dp
 private val LIST_COVER_HEIGHT = 80.dp
@@ -245,10 +246,13 @@ private fun BookCollection(
   onOpen: (String) -> Unit,
   onDelete: (String) -> Unit,
 ) {
+  // Larger text needs wider cells, so the title and the delete button keep room on one row; the
+  // growth stops at 1.5x so very large font scales still leave more than one column on tablets.
+  val cellMinWidth = GRID_CELL_MIN_WIDTH * LocalDensity.current.fontScale.coerceIn(1f, GRID_CELL_MAX_FONT_SCALE)
   BoxWithConstraints(Modifier.fillMaxSize()) {
     if (maxWidth >= GRID_MIN_WIDTH) {
       LazyVerticalGrid(
-        columns = GridCells.Adaptive(GRID_CELL_MIN_WIDTH),
+        columns = GridCells.Adaptive(cellMinWidth),
         contentPadding = PaddingValues(16.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -312,6 +316,8 @@ private fun BookTexts(item: LibraryItem) {
   Text(
     stringResource(R.string.library_pages_progress, item.currentPage + 1, item.pageCount, item.progressPercent),
     style = MaterialTheme.typography.bodySmall,
+    maxLines = 2,
+    overflow = TextOverflow.Ellipsis,
   )
 }
 
