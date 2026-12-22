@@ -5,6 +5,7 @@ import android.graphics.Color
 import android.graphics.Matrix
 import android.graphics.pdf.PdfRenderer
 import android.os.ParcelFileDescriptor
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.withContext
@@ -20,25 +21,33 @@ class AndroidPdfOpener : PdfOpener {
   override suspend fun open(file: File): PdfOpenResult {
     var pfd: ParcelFileDescriptor? = null
     var renderer: PdfRenderer? = null
+    var handle: AndroidPdfDocument? = null
     val executor = Executors.newSingleThreadExecutor()
     val dispatcher = executor.asCoroutineDispatcher()
-    var handle: AndroidPdfDocument? = null
+    // Set only once the caller holds the opened document; until then this function owns the resources.
+    var transferred = false
     try {
       // The renderer is created, read and later used on the same single thread.
-      return withContext(dispatcher) {
-        val descriptor = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
-        pfd = descriptor
-        val pdfRenderer = PdfRenderer(descriptor)
-        renderer = pdfRenderer
-        if (pdfRenderer.pageCount == 0) return@withContext PdfOpenResult.Empty
-        val sizes =
-          List(pdfRenderer.pageCount) { index ->
-            pdfRenderer.openPage(index).use { PdfPageSize(it.width.toFloat(), it.height.toFloat()) }
-          }
-        val opened = AndroidPdfDocument(descriptor, pdfRenderer, sizes, executor, dispatcher)
-        handle = opened
-        PdfOpenResult.Opened(opened)
-      }
+      val result =
+        withContext(dispatcher) {
+          val descriptor = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
+          pfd = descriptor
+          val pdfRenderer = PdfRenderer(descriptor)
+          renderer = pdfRenderer
+          if (pdfRenderer.pageCount == 0) return@withContext PdfOpenResult.Empty
+          val sizes =
+            List(pdfRenderer.pageCount) { index ->
+              pdfRenderer.openPage(index).use { PdfPageSize(it.width.toFloat(), it.height.toFloat()) }
+            }
+          val opened = AndroidPdfDocument(descriptor, pdfRenderer, sizes, executor, dispatcher)
+          handle = opened
+          PdfOpenResult.Opened(opened)
+        }
+      if (result is PdfOpenResult.Opened) transferred = true
+      return result
+    } catch (e: CancellationException) {
+      // CancellationException is an IllegalStateException; it must not be reported as Unreadable.
+      throw e
     } catch (e: SecurityException) {
       return PdfOpenResult.PasswordProtected
     } catch (e: IOException) {
@@ -48,11 +57,19 @@ class AndroidPdfOpener : PdfOpener {
     } catch (e: IllegalStateException) {
       return PdfOpenResult.Unreadable
     } finally {
-      // Resources are released here unless a handle took ownership of them.
-      if (handle == null) {
-        runCatching { renderer?.close() }
-        runCatching { pfd?.close() }
-        executor.shutdown()
+      if (!transferred) {
+        // Release on the worker thread, queued behind any open still running after a cancellation,
+        // so the variables are read on the thread that wrote them.
+        executor.execute {
+          val opened = handle
+          if (opened != null) {
+            opened.close()
+          } else {
+            runCatching { renderer?.close() }
+            runCatching { pfd?.close() }
+            executor.shutdown()
+          }
+        }
       }
     }
   }

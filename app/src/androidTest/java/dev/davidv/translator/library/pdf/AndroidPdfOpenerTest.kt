@@ -63,9 +63,10 @@ class AndroidPdfOpenerTest {
     assertEquals(600, bitmap.width)
     assertEquals(849.0, bitmap.height.toDouble(), 1.0)
     assertEquals(Bitmap.Config.ARGB_8888, bitmap.config)
-    // The page is fully covered by content, so the corner must be opaque (never transparent).
-    assertEquals(255, Color.alpha(bitmap.getPixel(0, 0)))
-    assertEquals(255, Color.alpha(bitmap.getPixel(bitmap.width - 1, bitmap.height - 1)))
+    // The margin is never painted by the page, so it only turns white through the bitmap fill.
+    val corner = bitmap.getPixel(0, 0)
+    assertEquals(255, Color.alpha(corner))
+    assertTrue(Color.red(corner) >= 250 && Color.green(corner) >= 250 && Color.blue(corner) >= 250)
   }
 
   @Test
@@ -85,15 +86,20 @@ class AndroidPdfOpenerTest {
     val offsetX = 500
     val offsetY = full.height / 2
     val random = Random(42)
+    val sizeA4 = TestPdfs.A4
+    val cellW = (sizeA4.widthPt - 2 * TestPdfs.MARGIN_PT) / TestPdfs.GRID
+    val cellH = (sizeA4.heightPt - 2 * TestPdfs.MARGIN_PT) / TestPdfs.GRID
     repeat(10) {
-      // Samples stay away from the edges to avoid sub-pixel boundary differences.
-      val x = 10 + random.nextInt(480)
-      val y = 10 + random.nextInt(regionHeight - 20)
-      val a = region.getPixel(x, y)
-      val b = full.getPixel(offsetX + x, offsetY + y)
-      assertTrue("red differs at ($x,$y)", abs(Color.red(a) - Color.red(b)) <= 16)
-      assertTrue("green differs at ($x,$y)", abs(Color.green(a) - Color.green(b)) <= 16)
-      assertTrue("blue differs at ($x,$y)", abs(Color.blue(a) - Color.blue(b)) <= 16)
+      // Cell centers in the bottom-right quadrant stay clear of color boundaries and the margin.
+      val col = 4 + random.nextInt(4)
+      val row = 4 + random.nextInt(4)
+      val fullX = ((TestPdfs.MARGIN_PT + (col + 0.5f) * cellW) * full.width / sizeA4.widthPt).toInt()
+      val fullY = ((TestPdfs.MARGIN_PT + (row + 0.5f) * cellH) * full.height / sizeA4.heightPt).toInt()
+      val a = region.getPixel(fullX - offsetX, fullY - offsetY)
+      val b = full.getPixel(fullX, fullY)
+      assertTrue("red differs at ($fullX,$fullY)", abs(Color.red(a) - Color.red(b)) <= 16)
+      assertTrue("green differs at ($fullX,$fullY)", abs(Color.green(a) - Color.green(b)) <= 16)
+      assertTrue("blue differs at ($fullX,$fullY)", abs(Color.blue(a) - Color.blue(b)) <= 16)
     }
   }
 

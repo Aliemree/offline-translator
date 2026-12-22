@@ -12,7 +12,9 @@ import java.util.UUID
 object TestPdfs {
   val A4 = PdfPageSize(595f, 842f)
 
-  private const val GRID = 8
+  /** Blank border around the grid; it stays unpainted so tests can check the page background. */
+  const val MARGIN_PT = 20f
+  const val GRID = 8
 
   fun uniform(
     context: Context,
@@ -36,9 +38,9 @@ object TestPdfs {
       val height = size.heightPt.toInt()
       val page = document.startPage(PdfDocument.PageInfo.Builder(width, height, index + 1).create())
       val canvas = page.canvas
-      // A colored grid covering the whole page makes pixel comparisons meaningful in any region.
-      val cellW = width.toFloat() / GRID
-      val cellH = height.toFloat() / GRID
+      // A colored grid covering the page inside the margin makes pixel comparisons meaningful in any region.
+      val cellW = (width - 2 * MARGIN_PT) / GRID
+      val cellH = (height - 2 * MARGIN_PT) / GRID
       for (row in 0 until GRID) {
         for (col in 0 until GRID) {
           fill.color =
@@ -47,7 +49,13 @@ object TestPdfs {
               (row * 255 / (GRID - 1)),
               ((row + col + index * 3) * 37) % 256,
             )
-          canvas.drawRect(col * cellW, row * cellH, (col + 1) * cellW, (row + 1) * cellH, fill)
+          canvas.drawRect(
+            MARGIN_PT + col * cellW,
+            MARGIN_PT + row * cellH,
+            MARGIN_PT + (col + 1) * cellW,
+            MARGIN_PT + (row + 1) * cellH,
+            fill,
+          )
         }
       }
       text.textSize = minOf(width, height) / 3f
