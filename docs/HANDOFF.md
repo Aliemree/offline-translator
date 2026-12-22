@@ -61,3 +61,4 @@ Son güncelleme: 2026-12-23 gece. Bu dosya bağlam sıkıştırması veya yeni o
 3. M2: Task 5→14 sırayla; Task 13/14'te corpus + 4 PDF ile emülatörde çift panel/çeviri/OCR doğrulaması.
 4. M3/M4: tasarım (yazılıyor) → builder-check → plan → uygulama (normalleştirici, NarrationController, senkron vurgu, arka plan, otomatik sayfa).
 5. Her adımda PROGRESS/DECISIONS güncelle; sabah kullanıcıya kanıtlı kısa rapor.
+- M2 değişiklik notları: .superpowers/sdd/2026-12-23-m2-text-translation-dual-pane/amendments.md (Görev 6,7,8,10,11 dağıtımlarına eklenmeli).
