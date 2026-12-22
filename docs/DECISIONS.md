@@ -6,5 +6,8 @@
 - 2026-12-22 kullanıcı kararı: Yalnız offline. Online çeviri/ses sağlayıcısı eklenmez.
 - 2026-12-22 kullanıcı kararı: Birincil cihaz 4 GB RAM'li tablet. Düşük gecikme öncelikli; model seçimi ve önceden hazırlama bu RAM sınırına göre yapılır.
 - Öneri (onay bekliyor): paket kimliği `dev.aliemree.okumahane`.
-- Açık: tablet modeli/SoC ve Android sürümü, sayısal gecikme hedefi (M0 cihaz ölçümünden sonra), TTS motoru ve lisansı, kalıcı test imza anahtarı.
+- 2026-12-22 kullanıcı bilgisi: Hedef cihaz Samsung Galaxy Tab A9 Wi-Fi (SM-X110), MediaTek Helio G99, Mali-G57 MC2, 8.7" 1340×800 60 Hz, Android 16 / One UI 8.0. RAM 4 GB varsayılır (4/8 GB sürümü doğrulanmadı).
+- 2026-12-22 kullanıcı kararı: Uygulamayı kullanıcının dayısı kendisi için gerçek okumada kullanacak; öncelikli kaynak dil İbranice (sonra Farsça, Arapça, İngilizce). Bu yüzden kalıcı paket kimliği ve sabit imza M1'e alınır.
+- 2026-12-22 bulgu: Katalogda he→en ve en→tr Firefox modelleri ve İbranice PaddleOCR tanıyıcısı var; he→tr offline pivot ile mümkün. Kalite ölçülmedi.
+- Açık: sayısal gecikme hedefi (M0 cihaz ölçümünden sonra), TTS motoru ve lisansı, kalıcı test imza anahtarı.
 - 2026-12-22 M0: İlk kurulabilir test APK'sı upstream koduna dokunmadan debug imzalı `fullDebug` arm64 olarak CI'da üretilir. Release imzası ve ayrı applicationId sonraki karar.
