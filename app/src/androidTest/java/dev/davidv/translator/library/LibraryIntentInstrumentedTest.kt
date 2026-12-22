@@ -11,6 +11,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
 import androidx.core.content.FileProvider
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.core.app.ActivityScenario
@@ -34,13 +35,16 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.File
+import java.util.UUID
 
 /**
  * Drives MainActivity with "Open with" and "Share" intents against the app's own library.
  *
- * The tests use the real database through [TranslatorApplication.library], so every book is
- * removed before and after each test. PDFs are generated into a cache directory that the app's
- * FileProvider serves, which gives the intents real content URIs.
+ * The tests use the real database through [TranslatorApplication.library], which may hold the
+ * reader's own books on a real device. Each test records the books present before it runs, counts
+ * and deletes only books added after that, and never touches the others. Every generated PDF ends
+ * with a unique comment, so its content never matches an existing book. PDFs are written to a
+ * cache directory that the app's FileProvider serves, which gives the intents real content URIs.
  */
 @RunWith(AndroidJUnit4::class)
 class LibraryIntentInstrumentedTest {
@@ -50,10 +54,12 @@ class LibraryIntentInstrumentedTest {
   private val repo get() = (context.applicationContext as TranslatorApplication).library
   private val shareDir = File(context.cacheDir, "library-intent-test")
   private val scenarios = mutableListOf<ActivityScenario<MainActivity>>()
+  private val pdfName = "Deneme-${UUID.randomUUID().toString().take(8)}.pdf"
+  private var preexistingIds: Set<String> = emptySet()
 
   @Before
   fun setUp() {
-    clearLibrary()
+    preexistingIds = allBookIds()
     shareDir.deleteRecursively()
     shareDir.mkdirs()
   }
@@ -61,7 +67,7 @@ class LibraryIntentInstrumentedTest {
   @After
   fun tearDown() {
     closeAll()
-    clearLibrary()
+    deleteCreatedBooks()
     shareDir.deleteRecursively()
   }
 
@@ -79,7 +85,7 @@ class LibraryIntentInstrumentedTest {
     launch(viewIntent(uri))
     waitForText(pageIndicator(1, 5))
     closeAll()
-    val id = runBlocking { repo.observeBooks().first().single().book.id }
+    val id = createdBookIds().single()
     runBlocking { repo.savePosition(id, 3, 0f) }
     assertEquals(3, runBlocking { repo.position(id) }?.pageIndex)
 
@@ -132,7 +138,7 @@ class LibraryIntentInstrumentedTest {
     // The document drawer's pending state is the existing flow's input; its sheet itself needs
     // an installed language pair, so the state is the signal that holds on every device.
     composeRule.waitUntil(TIMEOUT_MS) { viewModel.documents.pendingDocument.value != null }
-    assertEquals(PDF_NAME, viewModel.documents.pendingDocument.value?.displayName)
+    assertEquals(pdfName, viewModel.documents.pendingDocument.value?.displayName)
     assertNull(viewModel.pendingSharedPdf.value)
     composeRule.waitUntil(TIMEOUT_MS) { textCount(context.getString(R.string.share_pdf_title)) == 0 }
     assertEquals(0, bookCount())
@@ -171,6 +177,9 @@ class LibraryIntentInstrumentedTest {
       descriptionCount(context.getString(R.string.library_title)) > 0
     }
     composeRule.onNodeWithContentDescription(context.getString(R.string.library_title)).performClick()
+    // Other books may fill the list on a real device; the search shows only this test's book.
+    composeRule.waitUntil(TIMEOUT_MS) { tagCount("library-search") > 0 }
+    composeRule.onNodeWithTag("library-search").performTextInput(pdfName.removeSuffix(".pdf"))
     composeRule.waitUntil(TIMEOUT_MS) { tagCount("library-item-$id") > 0 }
     composeRule.onNodeWithTag("library-item-$id").performClick()
     waitForText(pageIndicator(1, 2))
@@ -209,12 +218,17 @@ class LibraryIntentInstrumentedTest {
     SystemClock.sleep(SETTLE_MS)
   }
 
-  private fun clearLibrary() =
+  private fun allBookIds(): Set<String> = runBlocking { repo.observeBooks().first().map { it.book.id }.toSet() }
+
+  private fun createdBookIds(): Set<String> = allBookIds() - preexistingIds
+
+  /** Deletes only the books this test added; books that existed before it are kept. */
+  private fun deleteCreatedBooks() =
     runBlocking {
-      repo.observeBooks().first().forEach { repo.delete(it.book.id) }
+      createdBookIds().forEach { repo.delete(it) }
     }
 
-  private fun bookCount(): Int = runBlocking { repo.observeBooks().first().size }
+  private fun bookCount(): Int = createdBookIds().size
 
   private fun translatorViewModel(scenario: ActivityScenario<MainActivity>): TranslatorViewModel {
     var viewModel: TranslatorViewModel? = null
@@ -225,9 +239,12 @@ class LibraryIntentInstrumentedTest {
 
   private fun pdfFile(pages: Int): File {
     val generated = TestPdfs.uniform(context, pages)
-    val target = File(shareDir, PDF_NAME)
+    val target = File(shareDir, pdfName)
     generated.copyTo(target, overwrite = true)
     generated.delete()
+    // Bytes after %%EOF are ignored by PDF readers but change the SHA-256, so the import never
+    // reports an existing book as a duplicate of this one.
+    target.appendText("\n% ${UUID.randomUUID()}\n")
     return target
   }
 
@@ -279,7 +296,6 @@ class LibraryIntentInstrumentedTest {
     const val TIMEOUT_MS = 15_000L
     const val SETTLE_MS = 1_000L
     const val PDF_MIME = "application/pdf"
-    const val PDF_NAME = "Deneme.pdf"
     const val PAGE_INDICATOR_TAG = "reader-page-indicator"
   }
 }
