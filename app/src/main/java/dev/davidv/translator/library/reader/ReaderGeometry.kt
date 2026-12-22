@@ -3,6 +3,7 @@ package dev.davidv.translator.library.reader
 import androidx.compose.ui.geometry.Rect
 import dev.davidv.translator.library.pdf.PageRegion
 import dev.davidv.translator.library.pdf.PdfPageSize
+import kotlinx.serialization.Serializable
 import kotlin.math.floor
 import kotlin.math.roundToInt
 
@@ -15,6 +16,7 @@ private const val MAX_CACHE_BYTES = 64 * 1024 * 1024
 private const val CACHE_MEMORY_DIVISOR = 6L
 
 /** Rectangle in PDF points with the origin at the top-left corner of the page. */
+@Serializable
 data class PdfRect(
   val left: Float,
   val top: Float,

@@ -122,11 +122,15 @@ class PackInstaller(
     Log.i(TAG, "Staged ${task.packId}:${task.installPath} from ${task.url}")
   }
 
+  // With expectedBytes, progress deltas add up to exactly expectedBytes once the file lands.
   suspend fun downloadFile(
     url: String,
     target: File,
+    expectedBytes: Long = 0L,
+    onProgress: (Long) -> Unit = {},
   ) {
-    download(url, target, DownloadEncoding.IDENTITY, expectedBytes = 0L) {}
+    val reported = download(url, target, DownloadEncoding.IDENTITY, expectedBytes, onProgress)
+    if (expectedBytes > 0) onProgress(max(0L, expectedBytes - reported))
   }
 
   // Returns the bytes reported through onProgress, capped at expectedBytes when it is known.

@@ -47,11 +47,15 @@ pub fn translate_texts_ordered(
 /// inputs are returned as-is because the engine never translates them. Any
 /// other input without a translation is an error rather than a silent gap,
 /// since a missing entry would shift every later sentence onto the wrong
-/// translation.
+/// translation; the error names the engine's `nothing_reason` for diagnosis.
 fn order_by_input(
     inputs: &[String],
     result: MixedTextTranslationResult,
 ) -> Result<Vec<String>, CatalogError> {
+    let nothing_reason = result
+        .nothing_reason
+        .as_ref()
+        .map_or("none", |reason| reason.as_str());
     let by_source: HashMap<String, String> = result
         .translations
         .into_iter()
@@ -68,7 +72,9 @@ fn order_by_input(
                 .get(input)
                 .cloned()
                 .ok_or_else(|| CatalogError::Other {
-                    reason: format!("translation dropped input {i}"),
+                    reason: format!(
+                        "translation dropped input {i} (nothing reason: {nothing_reason})"
+                    ),
                 })
         })
         .collect()
@@ -135,7 +141,7 @@ pub(crate) mod test_support {
 mod tests {
     use super::test_support::{catalog_handle, empty_base_dir};
     use super::*;
-    use translator::routing::TextTranslation;
+    use translator::routing::{NothingReason, TextTranslation};
 
     fn strings(items: &[&str]) -> Vec<String> {
         items.iter().map(|s| s.to_string()).collect()
@@ -181,7 +187,24 @@ mod tests {
         let inputs = strings(&["A.", "B."]);
         let err = order_by_input(&inputs, result(&[("A.", "a")])).expect_err("dropped input");
         match err {
-            CatalogError::Other { reason } => assert_eq!(reason, "translation dropped input 1"),
+            CatalogError::Other { reason } => {
+                assert_eq!(reason, "translation dropped input 1 (nothing reason: none)")
+            }
+            other => panic!("unexpected error {other:?}"),
+        }
+    }
+
+    #[test]
+    fn missing_translation_error_names_nothing_reason() {
+        let inputs = strings(&["A."]);
+        let mut empty = result(&[]);
+        empty.nothing_reason = Some(NothingReason::NoTranslatableText);
+        let err = order_by_input(&inputs, empty).expect_err("dropped input");
+        match err {
+            CatalogError::Other { reason } => assert_eq!(
+                reason,
+                "translation dropped input 0 (nothing reason: NO_TRANSLATABLE_TEXT)"
+            ),
             other => panic!("unexpected error {other:?}"),
         }
     }

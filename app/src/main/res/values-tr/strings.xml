@@ -139,6 +139,7 @@
     <string name="translation_error">Çeviri hatası: %1$s</string>
     <!-- download errors -->
     <string name="download_failed_core">%1$s indirilemedi</string>
+    <string name="download_ocr_quality_pack">Türkçe OCR kalite paketi</string>
     <string name="download_failed_ocr">%1$s görsel metin tanıma indirmesi başarısız oldu</string>
     <string name="download_failed_ocr_batch">Görsel metin tanıma toplu indirmesi başarısız oldu</string>
     <string name="download_failed_translation_batch">Daha kaliteli çeviriler indirilemedi</string>

@@ -6,7 +6,7 @@
 
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use image::{DynamicImage, RgbaImage};
 use translator::ocr::RecognizedTextLine;
@@ -38,7 +38,9 @@ pub struct LatinV5Models {
 }
 
 /// Engine built from explicit Latin v5 files, reused while the same files are
-/// requested so each page does not reload the models.
+/// requested so each page does not reload the models. Both caches tolerate a
+/// poisoned lock: the cached value is either a complete engine or `None`, so a
+/// panic elsewhere never leaves it half-written.
 static LATIN_V5_ENGINE: Mutex<Option<(LatinV5Models, Arc<PpocrEngine>)>> = Mutex::new(None);
 
 /// Catalog-driven engine; it keeps the last loaded engine warm and reloads
@@ -91,7 +93,7 @@ pub fn ocr_page_lines(
             let snapshot = catalog.snapshot();
             let engine = CATALOG_ENGINE
                 .lock()
-                .expect("catalog OCR engine lock")
+                .unwrap_or_else(PoisonError::into_inner)
                 .get_or_insert_with(|| OcrEngine::new(threads))
                 .engine(&snapshot)?;
             let boxes = engine.detect_only_image(&image, PpocrProfile::Still)?;
@@ -118,11 +120,26 @@ pub fn ocr_page_lines(
     Ok(to_ocr_lines(lines))
 }
 
+/// Drops both cached OCR engines so their models leave memory; the next
+/// `ocr_page_lines` call loads them again. A call already running keeps its
+/// own reference to the engine and finishes normally.
+#[uniffi::export]
+pub fn release_book_ocr_cache() {
+    *LATIN_V5_ENGINE
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner) = None;
+    *CATALOG_ENGINE
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner) = None;
+}
+
 fn latin_v5_engine(
     models: LatinV5Models,
     threads: NonZeroUsize,
 ) -> Result<Arc<PpocrEngine>, CatalogError> {
-    let mut cache = LATIN_V5_ENGINE.lock().expect("latin v5 engine lock");
+    let mut cache = LATIN_V5_ENGINE
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
     if let Some((cached_models, engine)) = cache.as_ref()
         && *cached_models == models
     {
@@ -214,6 +231,38 @@ mod tests {
             firings: Vec::new(),
             visual_firings: Vec::new(),
         }
+    }
+
+    #[test]
+    fn release_drops_cached_engines_even_after_poison() {
+        let threads = NonZeroUsize::new(1).expect("one thread");
+        *CATALOG_ENGINE
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some(OcrEngine::new(threads));
+        // A panic while holding the lock poisons it; release must still work.
+        let poisoner = std::thread::spawn(|| {
+            let _guard = CATALOG_ENGINE
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            panic!("poison the catalog engine lock");
+        });
+        assert!(poisoner.join().is_err());
+        assert!(CATALOG_ENGINE.is_poisoned());
+
+        release_book_ocr_cache();
+
+        assert!(
+            CATALOG_ENGINE
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .is_none()
+        );
+        assert!(
+            LATIN_V5_ENGINE
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .is_none()
+        );
     }
 
     #[test]

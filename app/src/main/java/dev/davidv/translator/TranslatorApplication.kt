@@ -19,6 +19,7 @@ package dev.davidv.translator
 
 import android.app.Application
 import android.content.BroadcastReceiver
+import android.content.ComponentCallbacks2
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
@@ -30,6 +31,8 @@ import dev.davidv.translator.adblock.AdblockManager
 import dev.davidv.translator.library.LibraryRepository
 import dev.davidv.translator.library.data.OkumaHaneDatabase
 import dev.davidv.translator.library.pdf.AndroidPdfOpener
+import dev.davidv.translator.library.text.BookEngine
+import dev.davidv.translator.library.text.NativeBookEngine
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -55,6 +58,9 @@ class TranslatorApplication : Application() {
   lateinit var translationCoordinator: TranslationCoordinator
   lateinit var adblockManager: AdblockManager
   lateinit var library: LibraryRepository
+
+  /** Book text engine shared by every reader; it reads the catalog published at call time. */
+  val bookEngine: BookEngine by lazy { NativeBookEngine { catalogRepository.catalog.value } }
   private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
   private var servicesInitialized = false
@@ -73,6 +79,17 @@ class TranslatorApplication : Application() {
     }
 
     initializeServices()
+  }
+
+  // Once the app is in the background its book OCR models are the largest memory it can give
+  // back; they reload on the next OCR page. The release waits for any model load in progress,
+  // so it runs off the main thread.
+  @Suppress("DEPRECATION")
+  override fun onTrimMemory(level: Int) {
+    super.onTrimMemory(level)
+    if (servicesInitialized && level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND) {
+      appScope.launch { bookEngine.releaseOcr() }
+    }
   }
 
   @RequiresApi(Build.VERSION_CODES.N)

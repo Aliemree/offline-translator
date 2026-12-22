@@ -20,6 +20,7 @@ package dev.davidv.translator
 import android.content.Context
 import android.util.Log
 import dev.davidv.translator.adblock.AdblockManager
+import dev.davidv.translator.library.text.OcrQualityPack
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -36,6 +37,8 @@ import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import java.io.File
+import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
 
 private const val TAG = "DownloadManager"
@@ -89,6 +92,7 @@ class DownloadManager(
         is DownloadRequest.Tts ->
           ttsLanguageLocks.getOrPut(request.language.code) { Mutex() }.withLock { install(request, run) }
         DownloadRequest.Catalog -> fetchCatalog(run)
+        DownloadRequest.OcrQuality -> installOcrQuality(run)
         else -> install(request, run)
       }
       Log.i(TAG, "Completed ${request.id}")
@@ -137,7 +141,28 @@ class DownloadManager(
       is DownloadRequest.Support -> catalog.planSupportDownloadByKind(request.kind.wire)
       DownloadRequest.Repair -> catalog.planRepair()
       DownloadRequest.Catalog -> error("The catalog index is fetched, not planned")
+      DownloadRequest.OcrQuality -> error("The OCR quality pack is fetched, not planned")
     }
+
+  // The files come from the catalog entry but are not part of any install plan, so each is
+  // checked against its catalog size here; a short or oversized file is deleted so the OCR
+  // engine never loads it.
+  private suspend fun installOcrQuality(run: Job) {
+    val files = OcrQualityPack.files(catalogRepository.currentIndexJson())
+    if (files.isEmpty()) error("Catalog lists no OCR quality pack files")
+    publish(DownloadId.OcrQuality, run, DownloadStatus.Running(0, files.sumOf { it.sizeBytes }))
+    val baseDir = File(catalogRepository.catalog.value.baseDir)
+    for (file in files) {
+      val target = File(baseDir, file.installPath)
+      installer.downloadFile(file.url, target, file.sizeBytes) { bytes -> addProgress(DownloadId.OcrQuality, run, bytes) }
+      if (target.length() != file.sizeBytes) {
+        val actual = target.length()
+        target.delete()
+        throw IOException("${file.name} is $actual bytes, catalog says ${file.sizeBytes}")
+      }
+    }
+    Log.i(TAG, "Installed OCR quality pack into $baseDir")
+  }
 
   private suspend fun fetchCatalog(run: Job) {
     publish(DownloadId.Catalog, run, DownloadStatus.Running(0, 0))
@@ -163,6 +188,8 @@ class DownloadManager(
           SupportKind.ADBLOCK -> context.getString(R.string.download_failed_adblock)
         }
       DownloadRequest.Repair -> context.getString(R.string.download_failed_repair)
+      DownloadRequest.OcrQuality ->
+        context.getString(R.string.download_failed_core, context.getString(R.string.download_ocr_quality_pack))
       DownloadRequest.Catalog ->
         context.getString(R.string.download_catalog_failed, error.message ?: context.getString(R.string.download_unknown_error))
     }

@@ -45,6 +45,9 @@ sealed interface DownloadId {
 
   data object TtsUpgrade : DownloadId
 
+  /** The Latin v5 OCR recognizer and keys fetched outside the catalog's install plan. */
+  data object OcrQuality : DownloadId
+
   data class Support(
     val kind: SupportKind,
   ) : DownloadId
@@ -93,6 +96,10 @@ sealed interface DownloadRequest {
     val languages: List<Language>,
   ) : DownloadRequest {
     override val id: DownloadId get() = DownloadId.TtsUpgrade
+  }
+
+  data object OcrQuality : DownloadRequest {
+    override val id: DownloadId get() = DownloadId.OcrQuality
   }
 
   data class Support(

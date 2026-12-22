@@ -94,6 +94,11 @@ class CatalogRepository private constructor(
 
   fun refresh() = publishAfter { handle.refresh() }
 
+  /** The catalog index the session reads: the downloaded copy when present, else the bundled one. */
+  fun currentIndexJson(): String =
+    filePathManager.getCatalogFile().takeIf(File::isFile)?.readText()
+      ?: context.assets.open(BUNDLED_INDEX_ASSET).bufferedReader().use { it.readText() }
+
   fun setInferenceThreads(threads: InferenceThreads) =
     handle.setInferenceThreads(
       when (threads) {

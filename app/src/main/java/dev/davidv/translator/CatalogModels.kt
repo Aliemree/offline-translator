@@ -232,6 +232,28 @@ class LanguageCatalog private constructor(
 
   fun ocrEngineReady(): Boolean = handle.ocrEngineReady()
 
+  /** One translation per entry of [texts], in input order, with the source language forced. */
+  @Throws(CatalogException::class)
+  fun translateTextsOrdered(
+    from: String,
+    to: String,
+    texts: List<String>,
+  ): List<String> = uniffi.bindings.translateTextsOrdered(handle, from, to, texts)
+
+  /**
+   * OCR lines of a locked `ARGB_8888` bitmap at [pixelsAddr]; the bitmap must stay locked for the
+   * whole call. With [models], every line is read by the Latin v5 recognizer.
+   */
+  @Throws(CatalogException::class)
+  fun ocrPageLines(
+    pixelsAddr: Long,
+    width: Int,
+    height: Int,
+    languageCode: String?,
+    models: uniffi.bindings.LatinV5Models?,
+  ): List<uniffi.bindings.OcrLine> =
+    uniffi.bindings.ocrPageLines(handle, pixelsAddr.toULong(), width.toUInt(), height.toUInt(), languageCode, models)
+
   fun ttsVoicePickerRegions(languageCode: String): List<TtsVoicePickerRegion> = handle.ttsVoicePickerRegions(languageCode)
 
   fun installedTtsVoicePickerRegions(languageCode: String): List<TtsVoicePickerRegion> = handle.installedTtsVoicePickerRegions(languageCode)

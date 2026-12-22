@@ -1,0 +1,102 @@
+package dev.davidv.translator.library.text
+
+import dev.davidv.translator.library.reader.PdfRect
+import kotlinx.serialization.Serializable
+
+/**
+ * One PDF text line in points (top-left origin). `charX0` and `charX1` hold one entry per UTF-16
+ * unit of [text]: a character outside the BMP repeats its edges for both surrogate units, so
+ * `charX0[i]` is always the left edge of `text[i]`.
+ */
+data class RawLine(
+  val text: String,
+  val x0: Float,
+  val y0: Float,
+  val x1: Float,
+  val y1: Float,
+  val fontSize: Float,
+  val baseline: Float,
+  val charX0: List<Float>,
+  val charX1: List<Float>,
+)
+
+data class RawBlock(
+  val lines: List<RawLine>,
+)
+
+/** Layout of one PDF page as the native extractor reports it, before furniture is classified. */
+data class RawPageLayout(
+  val pageIndex: Int,
+  val widthPt: Float,
+  val heightPt: Float,
+  val imageCoverage: Float,
+  val imagePxPerPt: Float,
+  val blocks: List<RawBlock>,
+)
+
+/** Where the text of a page came from. */
+@Serializable
+enum class PageOrigin { TEXT, OCR, EMPTY }
+
+/** One body or furniture line of a page, in PDF points; char edges follow [RawLine]. */
+@Serializable
+data class TextLine(
+  val text: String,
+  val rect: PdfRect,
+  val fontSize: Float,
+  val baseline: Float,
+  val blockIndex: Int,
+  val charX0: List<Float>,
+  val charX1: List<Float>,
+)
+
+/**
+ * Text of one page. [geometryTrusted] is false when line positions could not be matched to the
+ * rendered page. [ocrModel] names the recognizer for OCR pages: `"latin-v5"` or `"default"`.
+ */
+@Serializable
+data class PageText(
+  val pageIndex: Int,
+  val origin: PageOrigin,
+  val lines: List<TextLine>,
+  val furniture: List<TextLine>,
+  val geometryTrusted: Boolean = true,
+  val ocrModel: String? = null,
+)
+
+/** One OCR line in bitmap pixels (top-left origin). */
+data class OcrTextLine(
+  val text: String,
+  val left: Float,
+  val top: Float,
+  val right: Float,
+  val bottom: Float,
+  val confidence: Float,
+)
+
+/** Absolute paths of the PP-OCRv5 Latin model files. */
+data class OcrModelPaths(
+  val detector: String,
+  val recognizer: String,
+  val keys: String,
+)
+
+enum class MissingPackKind { TRANSLATION, OCR }
+
+/** A model pack needed for the request is not installed; [sourceLanguage] names the language it serves. */
+class MissingPackException(
+  val kind: MissingPackKind,
+  val sourceLanguage: String?,
+) : Exception("missing ${kind.name.lowercase()} pack for ${sourceLanguage ?: "unknown language"}")
+
+/** Page text could not be read, either from the PDF text layer or by OCR. */
+class PageExtractionException(
+  message: String,
+  cause: Throwable? = null,
+) : Exception(message, cause)
+
+/** The translation engine failed for an installed language pair. */
+class TranslationFailedException(
+  message: String,
+  cause: Throwable? = null,
+) : Exception(message, cause)

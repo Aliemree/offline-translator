@@ -158,6 +158,7 @@
 
     <!-- download errors -->
     <string name="download_failed_core">%1$s download failed</string>
+    <string name="download_ocr_quality_pack">Turkish OCR quality pack</string>
     <string name="download_failed_ocr">%1$s text recognition download failed</string>
     <string name="download_failed_ocr_batch">Text recognition batch download failed</string>
     <string name="download_failed_translation_batch">Failed to download better quality translations</string>
