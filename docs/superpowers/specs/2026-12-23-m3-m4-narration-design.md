@@ -165,3 +165,13 @@ Kelime düzeyinde vurgu; ses dosyası dışa aktarma; çevrimiçi ses; ses klonl
 
 ## Uygulayıcıya bırakılanlar
 Yoklama aralığının kesin değeri (40–60 ms), `AudioTrack` tampon boyu, önden hazırlık ayarı, bildirim simgesi, vurgu renk tonu, kısaltma ve birim tablolarının genişliği, parça uzunluğu, Media3 sürümü (en son kararlı, `compileSdk 36` uyumlu).
+
+## Builder-check kararları (2026-12-23, uygulayıcı kararı)
+1. Ağır iş kuyruğu uygulama düzeyinde tek kopya (`BookTextServices`). Öncelikler: 0 anlatım TTS, 1 anlatılan sayfa, 2 görünen sayfa, 3 ön hazırlık. `admit` kapısı var. M2 Görev 8–11 bu şekilde uygulanır.
+2. OCR çizimi için kitap başına referans sayımlı ortak belge tanıtıcısı kullanılır. Okuyucu ve hizmet bu tanıtıcıyı paylaşır.
+3. Sıra sayısı ve Romen rakamı kuralı ("1. Dünya", "XIX. yüzyıl") M2 Görev 6'da uygulanır.
+4. Anlatım sütunları (`voiceName`, `speechSpeed`, `readMode`) Room v2'ye girer, v3 göçü gerekmez.
+5. `NarrationSynth`, `catalog.synthesizeSpeechPcm`'i ses ve hızı açıkça vererek çağırır. `SpeechService` davranışı değişmez.
+6. Ön hazırlık, önde ≤ 30 sn ses kaldığında veya sayfanın son 3 cümlesine gelindiğinde (hangisi önce olursa) başlar. Sayfa geçişinde ses boşluğu bütçesi < 300 ms.
+7. Tek TTS model yuvası kabul edilir. Farklı paket önizlenirse anlatım duraklar.
+8. Vurgu senkron testi CI'da sanal saatli ses çıkışıyla, gerçek AudioTrack ile yerel emülatörde yapılır.
