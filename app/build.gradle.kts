@@ -107,11 +107,18 @@ android {
   testOptions {
     unitTests {
       isIncludeAndroidResources = true
-      all {
-        // Robolectric fetches its android-all jars into the local Maven repository; the CI
-        // container's home directory is not writable, so the repository lives in the cached
-        // Gradle home inside the workspace.
-        it.systemProperty("maven.repo.local", "$rootDir/.gradle-home/robolectric-m2")
+      all { test ->
+        // Robolectric writes its download lock into user.home and fetches its android-all jars
+        // into the local Maven repository. The CI container's home directory is not writable, so
+        // both live in the cached Gradle home inside the workspace.
+        val robolectricHome = File(rootDir, ".gradle-home/robolectric-home")
+        val robolectricRepo = File(robolectricHome, ".m2/repository")
+        test.systemProperty("user.home", robolectricHome.absolutePath)
+        test.systemProperty("maven.repo.local", robolectricRepo.absolutePath)
+        test.doFirst {
+          robolectricHome.mkdirs()
+          robolectricRepo.mkdirs()
+        }
       }
     }
   }
@@ -362,6 +369,12 @@ val generateUniffiBindings =
       "--metadata-no-deps",
     )
   }
+
+// ktlint's source tasks see the generated bindings directory as part of the main source set, so
+// Gradle requires an explicit ordering; the generated files themselves are excluded below.
+tasks.matching { it.name.startsWith("runKtlint") }.configureEach {
+  dependsOn(generateUniffiBindings)
+}
 
 tasks.named("preBuild") {
   dependsOn(bindingsTasks)
