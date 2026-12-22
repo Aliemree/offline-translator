@@ -1,0 +1,130 @@
+package dev.davidv.translator.library.text
+
+import org.junit.Assert.assertEquals
+import org.junit.Test
+
+class OcrLayoutTest {
+  private fun ocr(
+    text: String,
+    left: Float,
+    top: Float,
+    right: Float,
+    bottom: Float = top + 30f,
+  ): OcrTextLine = OcrTextLine(text, left, top, right, bottom, 0.99f)
+
+  private fun column(
+    name: String,
+    left: Float,
+    right: Float,
+    count: Int = 10,
+  ): List<OcrTextLine> = (0 until count).map { ocr("$name$it", left, 100f + it * 40f, right) }
+
+  @Test
+  fun spreadSplitAtGutterLeftThenRight() {
+    val left = column("L", 100f, 700f)
+    val right = column("R", 900f, 1500f)
+    val groups = SpreadSplitter.split((right + left).shuffled(java.util.Random(7)), 1600, 1000, rtl = false)
+    assertEquals(listOf(left, right), groups)
+  }
+
+  @Test
+  fun rtlSpreadReadsRightColumnFirst() {
+    val left = column("L", 100f, 700f)
+    val right = column("R", 900f, 1500f)
+    assertEquals(listOf(right, left), SpreadSplitter.split(left + right, 1600, 1000, rtl = true))
+  }
+
+  @Test
+  fun portraitPageNeverSplit() {
+    val left = column("L", 50f, 450f)
+    val right = column("R", 550f, 950f)
+    val groups = SpreadSplitter.split(left + right, 1000, 1400, rtl = false)
+    assertEquals(1, groups.size)
+    assertEquals(20, groups.single().size)
+  }
+
+  @Test
+  fun singleColumnSpreadNotSplit() {
+    val lines = column("C", 200f, 1400f)
+    assertEquals(listOf(lines), SpreadSplitter.split(lines, 1600, 1000, rtl = false))
+  }
+
+  @Test
+  fun lineCrossingGutterKeepsOneColumn() {
+    val left = column("L", 100f, 700f)
+    val right = column("R", 900f, 1500f)
+    val caption = ocr("Figure caption across both pages", 300f, 900f, 1300f)
+    val groups = SpreadSplitter.split(left + right + caption, 1600, 1000, rtl = false)
+    assertEquals(1, groups.size)
+    assertEquals(21, groups.single().size)
+  }
+
+  @Test
+  fun fewLinesOnOneSideKeepsOneColumn() {
+    val left = column("L", 100f, 700f, count = 12)
+    val label = column("R", 900f, 1100f, count = 2)
+    assertEquals(1, SpreadSplitter.split(left + label, 1600, 1000, rtl = false).size)
+  }
+
+  @Test
+  fun sameRowOrderedByX() {
+    val a = ocr("first", 100f, 100f, 300f)
+    val b = ocr("second", 350f, 104f, 600f)
+    val below = ocr("below", 100f, 160f, 300f)
+    assertEquals(listOf(a, b, below), SpreadSplitter.split(listOf(below, b, a), 1000, 1400, rtl = false).single())
+    assertEquals(listOf(b, a, below), SpreadSplitter.split(listOf(below, a, b), 1000, 1400, rtl = true).single())
+  }
+
+  @Test
+  fun toRawLayoutConvertsPixelsToPoints() {
+    val layout =
+      OcrLayout.toRawLayout(3, listOf(ocr("Merhaba", 200f, 100f, 600f, 140f)), 1190, 1684, 595f, 842f, rtl = false)
+    assertEquals(3, layout.pageIndex)
+    assertEquals(1f, layout.imageCoverage)
+    val line = layout.blocks.single().lines.single()
+    assertEquals(listOf(100f, 50f, 300f, 70f), listOf(line.x0, line.y0, line.x1, line.y1))
+    assertEquals(16f, line.fontSize, 1e-4f)
+    assertEquals(line.text.length, line.charX0.size)
+    assertEquals(line.text.length, line.charX1.size)
+    assertEquals(100f, line.charX0.first())
+    assertEquals(300f, line.charX1.last())
+    assertEquals(line.charX1[0], line.charX0[1], 1e-4f)
+  }
+
+  @Test
+  fun paragraphBreakOnLargeGap() {
+    val first = (0 until 3).map { ocr("Line $it of the first paragraph", 100f, 100f + it * 40f, 700f) }
+    val second = (0 until 3).map { ocr("Line $it of the next paragraph", 100f, 280f + 90f + it * 40f, 700f) }
+    val layout = OcrLayout.toRawLayout(0, first + second, 1000, 1400, 500f, 700f, rtl = false)
+    assertEquals(listOf(3, 3), layout.blocks.map { it.lines.size })
+  }
+
+  @Test
+  fun paragraphBreakOnIndent() {
+    val lines =
+      listOf(
+        ocr("A full line of body text here", 100f, 100f, 700f),
+        ocr("ending line.", 100f, 140f, 400f),
+        ocr("Indented start of the next one", 160f, 180f, 700f),
+        ocr("and its second line of text", 100f, 220f, 700f),
+      )
+    val layout = OcrLayout.toRawLayout(0, lines, 1000, 1400, 500f, 700f, rtl = false)
+    assertEquals(listOf(2, 2), layout.blocks.map { it.lines.size })
+  }
+
+  @Test
+  fun marginNumberDoesNotCutParagraph() {
+    val verses = (0 until 4).map { ocr("Verse line number $it of the poem", 100f, 100f + it * 40f, 700f) }
+    val number = ocr("25", 40f, 140f, 70f)
+    val layout = OcrLayout.toRawLayout(0, verses + number, 1000, 1400, 500f, 700f, rtl = false)
+    assertEquals(1, layout.blocks.size)
+    assertEquals(5, layout.blocks.single().lines.size)
+  }
+
+  @Test
+  fun spreadColumnsBecomeSeparateBlocks() {
+    val layout =
+      OcrLayout.toRawLayout(0, column("L", 100f, 700f) + column("R", 900f, 1500f), 1600, 1000, 800f, 500f, rtl = false)
+    assertEquals(listOf("L0", "R0"), layout.blocks.map { it.lines.first().text })
+  }
+}

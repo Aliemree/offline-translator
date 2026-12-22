@@ -1,0 +1,162 @@
+package dev.davidv.translator.library.text
+
+import dev.davidv.translator.library.reader.PdfRect
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class PageFurnitureTest {
+  private val pageWidth = 600f
+  private val pageHeight = 800f
+
+  private fun line(
+    text: String,
+    x0: Float,
+    y0: Float,
+    x1: Float = x0 + text.length * 6f,
+    fontSize: Float = 12f,
+    y1: Float = y0 + fontSize,
+    baseline: Float = y1 - fontSize * 0.2f,
+  ): RawLine {
+    val step = (x1 - x0) / text.length
+    return RawLine(
+      text = text,
+      x0 = x0,
+      y0 = y0,
+      x1 = x1,
+      y1 = y1,
+      fontSize = fontSize,
+      baseline = baseline,
+      charX0 = List(text.length) { x0 + it * step },
+      charX1 = List(text.length) { x0 + (it + 1) * step },
+    )
+  }
+
+  private fun page(
+    vararg blocks: List<RawLine>,
+    index: Int = 0,
+  ): RawPageLayout =
+    RawPageLayout(
+      pageIndex = index,
+      widthPt = pageWidth,
+      heightPt = pageHeight,
+      imageCoverage = 0f,
+      imagePxPerPt = 0f,
+      blocks = blocks.map { RawBlock(it) },
+    )
+
+  private fun bodyBlock(top: Float = 200f): List<RawLine> =
+    (0 until 5).map { line("Body text line number $it of the page.", 72f, top + it * 16f) }
+
+  private fun classify(
+    page: RawPageLayout,
+    neighbors: List<RawPageLayout> = emptyList(),
+    origin: PageOrigin = PageOrigin.TEXT,
+  ): ClassifiedPage = PageFurniture.classify(page, neighbors, origin, "en")
+
+  @Test
+  fun pageNumberInFooterIsFurniture() {
+    val body = bodyBlock()
+    val result =
+      classify(page(body, listOf(line("- 12 -", 280f, 770f)), listOf(line("xiv", 290f, 755f))))
+    assertEquals(listOf("- 12 -", "xiv"), result.furniture.map { it.text })
+    assertEquals(body.map { it.text }, result.body.map { it.text })
+  }
+
+  @Test
+  fun numberInsideBodyIsNotFurniture() {
+    val result = classify(page(bodyBlock(), listOf(line("12", 290f, 400f))))
+    assertTrue(result.furniture.isEmpty())
+    assertTrue(result.body.any { it.text == "12" })
+  }
+
+  @Test
+  fun shortLastLineInFooterBandIsNotFurniture() {
+    val result = classify(page(bodyBlock(), listOf(line("The end.", 72f, 760f))))
+    assertTrue(result.furniture.isEmpty())
+    assertEquals("The end.", result.body.last().text)
+  }
+
+  @Test
+  fun wordThatLooksRomanIsNotPageNumber() {
+    val result = classify(page(bodyBlock(), listOf(line("dim", 290f, 770f))))
+    assertTrue(result.furniture.isEmpty())
+  }
+
+  @Test
+  fun numberedRunningHeadIsFurniture() {
+    val result = classify(page(listOf(line("134 / TITLE", 60f, 20f)), bodyBlock()))
+    assertEquals(listOf("134 / TITLE"), result.furniture.map { it.text })
+  }
+
+  @Test
+  fun repeatedRunningHeaderIsFurniture() {
+    val head = { n: Int -> listOf(line("BÖLÜM 3 KARANLIK $n", 200f, 20f)) }
+    val current = page(head(41), bodyBlock(), index = 1)
+    val neighbors = listOf(page(head(43), bodyBlock(), index = 2), page(head(45), bodyBlock(), index = 3))
+    assertEquals(listOf("BÖLÜM 3 KARANLIK 41"), classify(current, neighbors).furniture.map { it.text })
+  }
+
+  @Test
+  fun headerSeenOnTooFewPagesStaysBody() {
+    val current = page(listOf(line("BÖLÜM 3 KARANLIK 41", 200f, 20f)), bodyBlock(), index = 1)
+    val oneNeighbor = listOf(page(listOf(line("BÖLÜM 3 KARANLIK 43", 200f, 20f)), bodyBlock(), index = 2))
+    assertTrue(classify(current, oneNeighbor).furniture.isEmpty())
+    val otherHead = listOf(page(listOf(line("Another heading", 200f, 20f)), bodyBlock(), index = 2))
+    assertTrue(classify(current, otherHead + otherHead).furniture.isEmpty())
+  }
+
+  @Test
+  fun footnoteSuperscriptSeparated() {
+    val host = line("Sentence that carries a mark", 72f, 288f, x1 = 300f, baseline = 300f)
+    val mark = line("3", 300f, 288f, x1 = 304f, fontSize = 6f, y1 = 297f, baseline = 296f)
+    val result = classify(page(bodyBlock(), listOf(host), listOf(mark)))
+    assertEquals(listOf("3"), result.furniture.map { it.text })
+    assertTrue(result.body.any { it.text == host.text })
+  }
+
+  @Test
+  fun smallDigitOnSameBaselineIsNotSuperscript() {
+    val host = line("Sentence that carries a mark", 72f, 288f, x1 = 300f, baseline = 300f)
+    val digit = line("3", 300f, 292f, x1 = 304f, fontSize = 6f, y1 = 301f, baseline = 300f)
+    assertTrue(classify(page(bodyBlock(), listOf(host), listOf(digit))).furniture.isEmpty())
+  }
+
+  @Test
+  fun smallCapsAreNotSuperscript() {
+    val host = line("Mr. S", 72f, 288f, x1 = 100f, baseline = 300f)
+    val caps = line("MITH", 100f, 292f, x1 = 130f, fontSize = 8f, y1 = 301f, baseline = 296f)
+    assertTrue(classify(page(bodyBlock(), listOf(host, caps))).furniture.isEmpty())
+  }
+
+  @Test
+  fun ocrMarginVerseNumberIsFurniture() {
+    val column = (0 until 8).map { line("Verse line of the poem $it", 100f, 200f + it * 16f, x1 = 400f) }
+    val margin = line("25", 40f, 248f, x1 = 60f)
+    val inside = line("25", 200f, 400f, x1 = 220f)
+    val result = classify(page(column, listOf(margin), listOf(inside)), origin = PageOrigin.OCR)
+    assertEquals(1, result.furniture.size)
+    assertEquals(PdfRect(40f, 248f, 60f, 260f), result.furniture.single().rect)
+    assertTrue(result.body.any { it.text == "25" && it.rect.left == 200f })
+  }
+
+  @Test
+  fun marginNumberRuleOnlyForOcrPages() {
+    val column = (0 until 8).map { line("Verse line of the poem $it", 100f, 200f + it * 16f, x1 = 400f) }
+    val result = classify(page(column, listOf(line("25", 40f, 248f, x1 = 60f))), origin = PageOrigin.TEXT)
+    assertTrue(result.furniture.isEmpty())
+  }
+
+  @Test
+  fun bodyLinesKeepBlockIndexAndOrder() {
+    val first = bodyBlock(200f)
+    val second = bodyBlock(400f)
+    val result = classify(page(listOf(line("7", 300f, 20f)), first, listOf(line(" \uFFFD ", 72f, 380f)), second))
+    assertEquals(first.map { it.text } + second.map { it.text }, result.body.map { it.text })
+    assertEquals(List(5) { 1 } + List(5) { 3 }, result.body.map { it.blockIndex })
+    assertEquals(listOf(0), result.furniture.map { it.blockIndex })
+    val firstLine = result.body.first()
+    assertEquals(PdfRect(first[0].x0, first[0].y0, first[0].x1, first[0].y1), firstLine.rect)
+    assertEquals(first[0].charX0, firstLine.charX0)
+  }
+}
