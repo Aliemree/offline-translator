@@ -3,9 +3,15 @@ name: Build Android App
 on:
   push:
     branches: [ main, master, develop ]
+    paths-ignore: [ 'docs/**', '**/*.md' ]
   pull_request:
     branches: [ main, master, develop ]
+    paths-ignore: [ 'docs/**', '**/*.md' ]
   workflow_dispatch:
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name != 'workflow_dispatch' }}
 
 jobs:
   build:
