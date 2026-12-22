@@ -1,5 +1,6 @@
 package dev.davidv.translator.library.ui
 
+import android.net.Uri
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.runtime.Composable
@@ -21,6 +22,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import dev.davidv.translator.R
 import dev.davidv.translator.library.LibraryRepository
+import dev.davidv.translator.library.TestPdfs
 import dev.davidv.translator.library.data.BookEntity
 import dev.davidv.translator.library.data.OkumaHaneDatabase
 import dev.davidv.translator.library.data.ReadingPositionEntity
@@ -34,6 +36,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.File
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Drives the library screen against a real repository and an in-memory database.
@@ -159,9 +162,27 @@ class LibraryScreenTest {
     composeRule.onNodeWithTag("library-delete-a").assertIsDisplayed().assertHasClickAction()
   }
 
+  @Test
+  fun existingBookOpensWithoutWaitingForSnackbar() {
+    val uri = Uri.fromFile(TestPdfs.uniform(context, 1))
+    val viewModel = LibraryViewModel(repo, "Untitled")
+    val opened = AtomicInteger()
+    composeRule.setContent { LibraryScreen(viewModel, onOpenBook = { opened.incrementAndGet() }, onBack = {}) }
+
+    composeRule.runOnIdle { viewModel.import(context, uri) }
+    composeRule.waitUntil(TIMEOUT_MS) { opened.get() == 1 }
+    composeRule.waitUntil(TIMEOUT_MS) { !viewModel.state.value.importing }
+    composeRule.runOnIdle { viewModel.import(context, uri) }
+
+    // The default snackbar lasts about four seconds; opening must not wait for it.
+    composeRule.waitUntil(SNACKBAR_FREE_TIMEOUT_MS) { opened.get() == 2 }
+    composeRule.onNodeWithText(context.getString(R.string.library_already_added)).assertIsDisplayed()
+  }
+
   private fun exists(tag: String) = composeRule.onAllNodesWithTag(tag).fetchSemanticsNodes().isNotEmpty()
 
   private companion object {
     const val TIMEOUT_MS = 10_000L
+    const val SNACKBAR_FREE_TIMEOUT_MS = 2_000L
   }
 }

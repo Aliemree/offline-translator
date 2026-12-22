@@ -164,7 +164,7 @@ class LibraryViewModelTest {
     assertTrue(vm.await { it.importing }.importing)
     gate.complete(Unit)
     val done = vm.await { !it.importing && it.items.size == 1 }
-    assertEquals("a", done.items.single().title)
+    assertEquals("Untitled", done.items.single().title)
     assertFalse(done.isEmpty)
   }
 

@@ -64,6 +64,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.davidv.translator.R
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 
@@ -104,7 +105,9 @@ fun LibraryScreen(
     viewModel.events.collect { event ->
       when (event) {
         is LibraryEvent.OpenBook -> currentOnOpenBook(event.bookId)
-        is LibraryEvent.ShowMessage -> snackbarHost.showSnackbar(context.getString(event.messageRes))
+        // showSnackbar suspends until dismissed; launching keeps later events, such as opening
+        // a book, from waiting for it.
+        is LibraryEvent.ShowMessage -> launch { snackbarHost.showSnackbar(context.getString(event.messageRes)) }
       }
     }
   }
