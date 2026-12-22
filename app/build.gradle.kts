@@ -6,6 +6,7 @@ plugins {
   alias(libs.plugins.ktlint)
   alias(libs.plugins.detekt)
   alias(libs.plugins.ksp)
+  alias(libs.plugins.androidx.room)
 }
 
 val abiCodes = mapOf("armeabi-v7a" to 1, "arm64-v8a" to 2, "x86" to 3, "x86_64" to 4)
@@ -138,8 +139,8 @@ android {
   }
 }
 
-ksp {
-  arg("room.schemaLocation", "$projectDir/schemas")
+room {
+  schemaDirectory("$projectDir/schemas")
 }
 
 kotlin {
