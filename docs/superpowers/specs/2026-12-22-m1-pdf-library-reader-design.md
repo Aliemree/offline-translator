@@ -77,6 +77,13 @@ Kullanıcı 1. yolu onayladı ("geliştir bakalım").
 - 300 sayfalık PDF içe aktarma (kopya + doğrulama + kapak) ≤ 10 sn.
 - Okuyucuda Java heap ≤ 256 MB; 300+ sayfada OOM yok.
 
+## Sonraki aşamalara hazırlık (M1'de kurulur, M2–M4'te doldurulur)
+Kullanıcı kararı: okuma takibi (seslendirilen cümlenin iki panelde vurgulanması, otomatik sayfa geçişi, kaldığı cümleden devam) gerçek kullanımda aktif çalışacak. M1 yapısı bunu engellememeli:
+- Sayfa bileşeni, sayfa görüntüsünün üstüne PDF nokta koordinatında verilen kutuları çizen bir katman (overlay) kabul eder. M1'de boş; M4'te aktif cümle kutusu buradan çizilir. Koordinat dönüşümü (PDF noktası → ekran, zoom/kaydırma dahil) M1'de test edilir.
+- `ReadingPosition` alanlarına null olabilen `segmentId` eklenir; M1 yalnız sayfa/kaydırma yazar, M4 cümle konumunu yazar. Şema değişikliği gerekmez.
+- Okuyucu durumu tek bir ViewModel'de "geçerli sayfa" akışı olarak tutulur; M4'te seslendirme bu akışı sürerek otomatik sayfa geçişi yapar (kullanıcı kaydırması ile çakışma kuralı M4'te).
+- M2 için kayıt: vurgu kutuları sayfa üzerindeki metin koordinatlarını gerektirir. `PdfRenderer` bunu vermez; dijital PDF'te MuPDF (translator-rs üzerinden yeni UniFFI dışa aktarımı), taranmış sayfada mevcut PaddleOCR kutuları kaynak olacak. Bu seçim M2 tasarımında yapılır.
+
 ## Test
 - Unit: repository (içe aktarma, tekrar engelleme, silme), konum kaydetme mantığı, önbellek boyut hesabı.
 - Room: DAO ve migration testleri (instrumentation).
