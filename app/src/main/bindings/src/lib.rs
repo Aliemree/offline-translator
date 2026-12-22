@@ -3,10 +3,15 @@ uniffi::setup_scaffolding!();
 pub mod adblock;
 pub mod android_font_provider;
 pub mod bergamot;
+#[cfg(feature = "pdf")]
+pub mod book_extract;
 pub mod http_server;
 pub mod selection;
 pub mod transliterate;
 pub mod uniffi_catalog;
+
+#[cfg(test)]
+mod test_pdf;
 
 #[cfg(all(feature = "planar-tracker", target_os = "android"))]
 mod live_pipeline_jni;

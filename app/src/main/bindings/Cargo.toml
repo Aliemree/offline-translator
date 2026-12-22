@@ -17,7 +17,7 @@ dictionary = ["translator/dictionary"]
 gpu = ["translator/gpu"]
 mucab = ["translator/mucab"]
 tts = ["translator/tts"]
-pdf = ["translator/pdf"]
+pdf = ["translator/pdf", "dep:mupdf"]
 odt = ["translator/odt"]
 epub = ["translator/epub"]
 transliterate = ["translator/transliterate"]
@@ -42,6 +42,7 @@ markup5ever = "0.38"
 # tracker-result `jlong`, avoiding uniffi's per-call marshalling
 # overhead on the 30 fps hot path.
 jni = { version = "0.21", default-features = false }
+mupdf = { git = "https://github.com/DavidVentura/mupdf-rs", default-features = false, optional = true }
 
 [dependencies.translator]
 default-features = false

@@ -224,6 +224,7 @@ dependencies = [
  "jni",
  "log",
  "markup5ever",
+ "mupdf",
  "serde_json",
  "thiserror 2.0.20",
  "translator",

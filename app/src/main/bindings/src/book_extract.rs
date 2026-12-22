@@ -1,0 +1,342 @@
+//! Per-page text layout of a PDF for the book reader.
+//!
+//! Every coordinate is in PDF points with a top-left origin relative to the
+//! visible page (the page bounds after CropBox and `/Rotate` are applied), so
+//! the reader can map text positions onto a rendered page bitmap directly.
+
+use mupdf::text_page::{TextBlockType, TextLine, TextPageFlags};
+use mupdf::{Document, Page, Rect};
+
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct LayoutLine {
+    pub text: String,
+    pub x0: f32,
+    pub y0: f32,
+    pub x1: f32,
+    pub y1: f32,
+    /// Median glyph size of the line, in points.
+    pub font_size: f32,
+    /// Median glyph baseline, in points from the top of the page.
+    pub baseline: f32,
+    /// Left edge of each character of `text`; one entry per `char`.
+    pub char_x0: Vec<f32>,
+    /// Right edge of each character of `text`; one entry per `char`.
+    pub char_x1: Vec<f32>,
+}
+
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct LayoutBlock {
+    pub lines: Vec<LayoutLine>,
+}
+
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct PageLayout {
+    pub page_index: u32,
+    pub width_pt: f32,
+    pub height_pt: f32,
+    /// Share of the page area covered by images, in `[0, 1]`.
+    pub image_coverage: f32,
+    /// Pixels per point of the largest image on the page; 0 without images.
+    pub image_px_per_pt: f32,
+    pub blocks: Vec<LayoutBlock>,
+}
+
+#[derive(Debug, thiserror::Error, uniffi::Error)]
+pub enum BookExtractError {
+    #[error("{reason}")]
+    Open { reason: String },
+    #[error("password required")]
+    NeedsPassword,
+    #[error("page {index}: {reason}")]
+    Page { index: u32, reason: String },
+}
+
+/// Returns the layout of each page in `indices`, in the same order.
+///
+/// The document is opened and closed within this call because
+/// `mupdf::Document` cannot be shared across threads.
+#[uniffi::export]
+pub fn page_layouts(path: String, indices: Vec<u32>) -> Result<Vec<PageLayout>, BookExtractError> {
+    let open_error = |e: mupdf::Error| BookExtractError::Open {
+        reason: e.to_string(),
+    };
+    let doc = Document::open(path.as_str()).map_err(open_error)?;
+    if doc.needs_password().map_err(open_error)? {
+        return Err(BookExtractError::NeedsPassword);
+    }
+    let page_count = doc.page_count().map_err(open_error)?;
+    indices
+        .into_iter()
+        .map(|index| {
+            let page_error = |reason: String| BookExtractError::Page { index, reason };
+            let page_no = i32::try_from(index)
+                .ok()
+                .filter(|&n| n < page_count)
+                .ok_or_else(|| page_error(format!("out of range, page count is {page_count}")))?;
+            let page = doc
+                .load_page(page_no)
+                .map_err(|e| page_error(e.to_string()))?;
+            page_layout(&page, index).map_err(|e| page_error(e.to_string()))
+        })
+        .collect()
+}
+
+fn page_layout(page: &Page, page_index: u32) -> Result<PageLayout, mupdf::Error> {
+    let bounds = page.bounds()?;
+    let width_pt = bounds.x1 - bounds.x0;
+    let height_pt = bounds.y1 - bounds.y0;
+    let flags = TextPageFlags::PRESERVE_LIGATURES
+        | TextPageFlags::PRESERVE_WHITESPACE
+        | TextPageFlags::ACCURATE_BBOXES
+        | TextPageFlags::PRESERVE_IMAGES;
+    let text_page = page.to_text_page(flags)?;
+
+    let mut blocks = Vec::new();
+    let mut image_area = 0.0f32;
+    let mut largest_image: Option<(f32, f32)> = None; // (area, px per pt)
+    for block in text_page.blocks() {
+        match block.r#type() {
+            TextBlockType::Text => {
+                let lines: Vec<LayoutLine> = block
+                    .lines()
+                    .filter_map(|line| layout_line(&line, &bounds))
+                    .collect();
+                if !lines.is_empty() {
+                    blocks.push(LayoutBlock { lines });
+                }
+            }
+            TextBlockType::Image => {
+                let r = block.bounds();
+                let clipped_w = (r.x1.min(bounds.x1) - r.x0.max(bounds.x0)).max(0.0);
+                let clipped_h = (r.y1.min(bounds.y1) - r.y0.max(bounds.y0)).max(0.0);
+                image_area += clipped_w * clipped_h;
+                let area = (r.x1 - r.x0) * (r.y1 - r.y0);
+                let block_w = r.x1 - r.x0;
+                if let Some(image) = block.image()
+                    && block_w > 0.0
+                    && largest_image.is_none_or(|(a, _)| area > a)
+                {
+                    largest_image = Some((area, image.width() as f32 / block_w));
+                }
+            }
+            _ => {}
+        }
+    }
+
+    let page_area = width_pt * height_pt;
+    let image_coverage = if page_area > 0.0 {
+        (image_area / page_area).min(1.0)
+    } else {
+        0.0
+    };
+    Ok(PageLayout {
+        page_index,
+        width_pt,
+        height_pt,
+        image_coverage,
+        image_px_per_pt: largest_image.map_or(0.0, |(_, ratio)| ratio),
+        blocks,
+    })
+}
+
+/// Converts one text line; returns `None` for lines with no visible text.
+fn layout_line(line: &TextLine, bounds: &Rect) -> Option<LayoutLine> {
+    let (ox, oy) = (bounds.x0, bounds.y0);
+    let mut text = String::new();
+    let mut char_x0 = Vec::new();
+    let mut char_x1 = Vec::new();
+    let mut sizes = Vec::new();
+    let mut baselines = Vec::new();
+    for ch in line.chars() {
+        // Characters without a Unicode mapping are left out of both the
+        // text and the position arrays so the two stay index-aligned.
+        let Some(c) = ch.char() else { continue };
+        let q = ch.quad();
+        let xs = [q.ul.x, q.ur.x, q.ll.x, q.lr.x];
+        text.push(c);
+        char_x0.push(xs.iter().copied().fold(f32::INFINITY, f32::min) - ox);
+        char_x1.push(xs.iter().copied().fold(f32::NEG_INFINITY, f32::max) - ox);
+        sizes.push(ch.size());
+        baselines.push(ch.origin().y - oy);
+    }
+    if text.trim().is_empty() {
+        return None;
+    }
+    let r = line.bounds();
+    Some(LayoutLine {
+        text,
+        x0: r.x0 - ox,
+        y0: r.y0 - oy,
+        x1: r.x1 - ox,
+        y1: r.y1 - oy,
+        font_size: median(&mut sizes),
+        baseline: median(&mut baselines),
+        char_x0,
+        char_x1,
+    })
+}
+
+fn median(values: &mut [f32]) -> f32 {
+    values.sort_by(f32::total_cmp);
+    let mid = values.len() / 2;
+    if values.len() % 2 == 0 {
+        (values[mid - 1] + values[mid]) / 2.0
+    } else {
+        values[mid]
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_pdf::{TestPage, write_test_pdf};
+
+    fn layouts(pages: &[TestPage], indices: Vec<u32>) -> Vec<PageLayout> {
+        let path = write_test_pdf(pages);
+        let result = page_layouts(path.to_string_lossy().into_owned(), indices);
+        std::fs::remove_file(&path).ok();
+        result.expect("page_layouts")
+    }
+
+    fn single_line(page: &PageLayout) -> &LayoutLine {
+        let lines: Vec<&LayoutLine> = page.blocks.iter().flat_map(|b| &b.lines).collect();
+        assert_eq!(lines.len(), 1, "expected one line, got {lines:?}");
+        lines[0]
+    }
+
+    fn a4_with(text: &'static str) -> TestPage {
+        TestPage {
+            texts: vec![(72.0, 700.0, 12.0, text)],
+            ..TestPage::a4()
+        }
+    }
+
+    fn close(actual: f32, expected: f32, tolerance: f32) -> bool {
+        (actual - expected).abs() <= tolerance
+    }
+
+    #[test]
+    fn extracts_turkish_glyph_names() {
+        let pages = layouts(&[a4_with("Kışın İstanbul'da güneş.")], vec![0]);
+        assert_eq!(single_line(&pages[0]).text, "Kışın İstanbul'da güneş.");
+    }
+
+    #[test]
+    fn char_x_arrays_align_with_scalars() {
+        let pages = layouts(&[a4_with("Şöyle çığlık Ğ ü")], vec![0]);
+        let line = single_line(&pages[0]);
+        let n = line.text.chars().count();
+        assert_eq!(line.char_x0.len(), n);
+        assert_eq!(line.char_x1.len(), n);
+        assert!(
+            line.char_x0.windows(2).all(|w| w[0] <= w[1]),
+            "char_x0 must be non-decreasing: {:?}",
+            line.char_x0
+        );
+        for (a, b) in line.char_x0.iter().zip(&line.char_x1) {
+            for x in [*a, *b] {
+                assert!(
+                    x >= line.x0 - 0.5 && x <= line.x1 + 0.5,
+                    "{x} outside [{}, {}]",
+                    line.x0,
+                    line.x1
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn coordinates_are_top_left_points() {
+        let pages = layouts(&[a4_with("Merhaba dünya")], vec![0]);
+        let line = single_line(&pages[0]);
+        assert!(line.y0 < 142.0 && 142.0 < line.y1, "{line:?}");
+        assert!(close(line.x0, 72.0, 1.0), "{line:?}");
+    }
+
+    #[test]
+    fn font_size_and_baseline_reported() {
+        let pages = layouts(&[a4_with("Merhaba dünya")], vec![0]);
+        let line = single_line(&pages[0]);
+        assert!(close(line.font_size, 12.0, 0.5), "{line:?}");
+        assert!(close(line.baseline, 142.0, 1.0), "{line:?}");
+    }
+
+    #[test]
+    fn cropbox_origin_is_subtracted() {
+        let page = TestPage {
+            media: [0.0, 0.0, 600.0, 800.0],
+            crop: Some([50.0, 50.0, 550.0, 750.0]),
+            texts: vec![(100.0, 400.0, 12.0, "Kenar")],
+            ..TestPage::a4()
+        };
+        let pages = layouts(&[page], vec![0]);
+        assert!(close(pages[0].width_pt, 500.0, 0.01), "{:?}", pages[0]);
+        assert!(close(pages[0].height_pt, 700.0, 0.01), "{:?}", pages[0]);
+        assert!(
+            close(single_line(&pages[0]).x0, 50.0, 1.0),
+            "{:?}",
+            pages[0]
+        );
+    }
+
+    #[test]
+    fn rotated_page_reports_rotated_size() {
+        let page = TestPage {
+            rotate: 90,
+            ..a4_with("Yan")
+        };
+        let pages = layouts(&[page], vec![0]);
+        assert!(close(pages[0].width_pt, 842.0, 1.0), "{:?}", pages[0]);
+        assert!(close(pages[0].height_pt, 595.0, 1.0), "{:?}", pages[0]);
+    }
+
+    #[test]
+    fn image_coverage_and_resolution() {
+        let page = TestPage {
+            media: [0.0, 0.0, 500.0, 500.0],
+            image: Some((1000, 1000, [50.0, 50.0, 450.0, 450.0])),
+            ..TestPage::a4()
+        };
+        let pages = layouts(&[page], vec![0]);
+        assert!(close(pages[0].image_coverage, 0.64, 0.02), "{:?}", pages[0]);
+        assert!(close(pages[0].image_px_per_pt, 2.5, 0.05), "{:?}", pages[0]);
+        assert!(pages[0].blocks.is_empty(), "{:?}", pages[0]);
+    }
+
+    #[test]
+    fn empty_page_has_no_blocks() {
+        let pages = layouts(&[TestPage::a4()], vec![0]);
+        assert!(pages[0].blocks.is_empty());
+        assert_eq!(pages[0].image_coverage, 0.0);
+    }
+
+    #[test]
+    fn returns_requested_pages_in_order() {
+        let pages = layouts(&[a4_with("Bir"), a4_with("İki"), a4_with("üç")], vec![2, 0]);
+        let order: Vec<u32> = pages.iter().map(|p| p.page_index).collect();
+        assert_eq!(order, vec![2, 0]);
+        assert_eq!(single_line(&pages[0]).text, "üç");
+        assert_eq!(single_line(&pages[1]).text, "Bir");
+    }
+
+    #[test]
+    fn invalid_index_is_page_error() {
+        let path = write_test_pdf(&[TestPage::a4()]);
+        let result = page_layouts(path.to_string_lossy().into_owned(), vec![5]);
+        std::fs::remove_file(&path).ok();
+        assert!(
+            matches!(result, Err(BookExtractError::Page { index: 5, .. })),
+            "{result:?}"
+        );
+    }
+
+    #[test]
+    fn missing_file_is_open_error() {
+        let path = std::env::temp_dir().join("bindings-test-does-not-exist.pdf");
+        let result = page_layouts(path.to_string_lossy().into_owned(), vec![0]);
+        assert!(
+            matches!(result, Err(BookExtractError::Open { .. })),
+            "{result:?}"
+        );
+    }
+}
