@@ -169,7 +169,17 @@ internal fun ZoomableDocument(
       val items = listState.layoutInfo.visibleItemsInfo
       val item = items.lastOrNull { it.offset <= focus.y } ?: items.firstOrNull()
       if (item != null) {
-        val (x, y) = zoomAnchoredScroll(old, new, focus.x, focus.y, hScroll.value.toFloat(), -item.offset.toFloat())
+        val (_, y) = zoomAnchoredScroll(old, new, focus.x, focus.y, hScroll.value.toFloat(), -item.offset.toFloat())
+        val x =
+          centredZoomScrollX(
+            scrollX = hScroll.value.toFloat(),
+            focusX = focus.x,
+            oldDocumentWidthPx = documentWidthPx(widestFitWidth, old, viewportW),
+            oldPageWidthPx = widthAt(item.index, old),
+            newDocumentWidthPx = documentWidthPx(widestFitWidth, new, viewportW),
+            newPageWidthPx = widthAt(item.index, new),
+            viewportWidthPx = viewportW,
+          )
         // The anchored offset is relative to the anchor page's top; a negative one starts on an earlier page.
         var index = item.index
         var offset = y.roundToInt()
@@ -177,10 +187,9 @@ internal fun ZoomableDocument(
           index--
           offset += heightAt(index, new) + gapPx
         }
-        // Zooming out can move the anchored position past the new scroll range; the layout clamps
-        // there anyway, so the target is clamped first and the layer translation never overshoots.
-        val maxScrollX = (documentWidthPx(widestFitWidth, new, viewportW) - viewportW).coerceAtLeast(0)
-        anchor = ZoomAnchor(index, offset.coerceAtLeast(0), x.roundToInt().coerceIn(0, maxScrollX))
+        // The horizontal target is already clamped to the new scroll range, so the layer
+        // translation never overshoots where the layout ends up.
+        anchor = ZoomAnchor(index, offset.coerceAtLeast(0), x.roundToInt())
       }
       zoom = new
     }
@@ -216,9 +225,12 @@ internal fun ZoomableDocument(
       restored = true
     }
 
+    // While a zoom or mode anchor is pending the list still holds the old layout's offset, so
+    // nothing is reported until the anchored position is in place.
     LaunchedEffect(listState, viewportW, viewportH) {
       snapshotFlow { restored }.first { it }
-      snapshotFlow { listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset }
+      snapshotFlow { if (anchor != null) null else listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset }
+        .filterNotNull()
         .distinctUntilChanged()
         .collect { (index, offset) ->
           onPosition(index, pageOffsetFraction(offset, heightAt(index).toFloat()))

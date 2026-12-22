@@ -126,6 +126,43 @@ class ReaderGeometryTest {
   }
 
   @Test
+  fun centredZoomMatchesUniformAnchorForFitWidth() {
+    val x = centredZoomScrollX(0f, 500f, 1000, 1000, 2000, 2000, 1000)
+    val (expected, _) = zoomAnchoredScroll(1f, 2f, 500f, 400f, 0f, 0f)
+    assertEquals(expected, x, 0.5f)
+  }
+
+  @Test
+  fun centredZoomCannotScrollWhileDocumentFitsViewport() {
+    // Fit-page A4 in 1340x800 is 565 px wide at left 388; at 2x it is 1130 px, still inside the viewport.
+    assertEquals(0f, centredZoomScrollX(0f, 500f, 1340, 565, 1340, 1130, 1340), 0.5f)
+  }
+
+  @Test
+  fun centredZoomKeepsPageCentreUnderFocus() {
+    val focusX = 388f + 565f / 2f
+    val x = centredZoomScrollX(0f, focusX, 1340, 565, 1695, 1695, 1340)
+    assertEquals(177f, x, 2f)
+    val focusOnScreen = centeredLeftPx(1695, 1695) + (focusX - 388f) * 3f - x
+    assertEquals(focusX, focusOnScreen, 2f)
+  }
+
+  @Test
+  fun centredZoomKeepsOffCentreFocusFixed() {
+    // 1x to 3x around x = 700, which is 312 px into the page; the focus stays at screen x 700.
+    val x = centredZoomScrollX(0f, 700f, 1340, 565, 1695, 1695, 1340)
+    assertEquals(236f, x, 2f)
+    assertEquals(700f, 312f * 3f - x, 2f)
+  }
+
+  @Test
+  fun centredZoomFromTwoToThree() {
+    // At 2x the page is 1130 px wide at left 105; x = 600 is 495 px into it, 742.5 px at 3x.
+    val x = centredZoomScrollX(0f, 600f, 1340, 1130, 1695, 1695, 1340)
+    assertEquals(142.5f, x, 2f)
+  }
+
+  @Test
   fun cacheBudgetBounds() {
     val mib = 1024 * 1024
     assertEquals(16 * mib, pageCacheBudgetBytes(64))

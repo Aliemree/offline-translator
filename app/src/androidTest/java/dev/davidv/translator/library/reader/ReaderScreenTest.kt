@@ -374,6 +374,33 @@ class ReaderScreenTest {
   }
 
   @Test
+  fun fitPageRestoresSavedPositionAndToggleKeepsPage() {
+    preferences.fitMode = FitMode.Page
+    val id = importBook(List(50) { TestPdfs.A4 })
+    runBlocking { repo.savePosition(id, 20, 0.5f) }
+    val vm = viewModel(id)
+
+    showReader(vm)
+
+    waitForIndicator("21 / 50")
+    composeRule.waitUntil(TIMEOUT_MS) { pageRendered(20) }
+    assertEquals("page-20", firstVisiblePage().config.getOrNull(SemanticsProperties.TestTag))
+
+    composeRule.onNodeWithTag("reader-fit").performClick()
+    composeRule.waitUntil(TIMEOUT_MS) { preferences.fitMode == FitMode.Width && pageRendered(20) }
+    composeRule.waitForIdle()
+    assertEquals("page-20", firstVisiblePage().config.getOrNull(SemanticsProperties.TestTag))
+    waitForIndicator("21 / 50")
+    composeRule.runOnIdle { assertEquals(20, vm.currentPage.value) }
+
+    composeRule.onNodeWithTag("reader-fit").performClick()
+    composeRule.waitUntil(TIMEOUT_MS) { preferences.fitMode == FitMode.Page && pageRendered(20) }
+    composeRule.waitForIdle()
+    assertEquals("page-20", firstVisiblePage().config.getOrNull(SemanticsProperties.TestTag))
+    composeRule.runOnIdle { assertEquals(20, vm.currentPage.value) }
+  }
+
+  @Test
   fun missingFileShowsError() {
     val id = importBook(List(3) { TestPdfs.A4 })
     runBlocking { assertTrue(repo.bookFile(repo.book(id)!!).delete()) }

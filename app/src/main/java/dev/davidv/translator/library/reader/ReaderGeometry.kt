@@ -148,6 +148,27 @@ fun zoomAnchoredScroll(
   return Pair((scrollX + focusX) * ratio - focusX, (scrollY + focusY) * ratio - focusY)
 }
 
+/**
+ * Horizontal scroll after a zoom that keeps the page point under [focusX] fixed on screen, for a
+ * page centred in its document. The point is anchored in page coordinates because a centred
+ * page's left edge does not scale with the zoom. The result is clamped to the new scroll range.
+ */
+fun centredZoomScrollX(
+  scrollX: Float,
+  focusX: Float,
+  oldDocumentWidthPx: Int,
+  oldPageWidthPx: Int,
+  newDocumentWidthPx: Int,
+  newPageWidthPx: Int,
+  viewportWidthPx: Int,
+): Float {
+  if (oldPageWidthPx <= 0) return 0f
+  val pointOnPage = scrollX + focusX - centeredLeftPx(oldDocumentWidthPx, oldPageWidthPx)
+  val ratio = newPageWidthPx.toFloat() / oldPageWidthPx
+  val target = centeredLeftPx(newDocumentWidthPx, newPageWidthPx) + pointOnPage * ratio - focusX
+  return target.coerceIn(0f, (newDocumentWidthPx - viewportWidthPx).coerceAtLeast(0).toFloat())
+}
+
 /** One sixth of the app memory class, kept between 16 MiB and 64 MiB. */
 fun pageCacheBudgetBytes(memoryClassMb: Int): Int {
   val bytes = memoryClassMb.toLong() * 1024L * 1024L / CACHE_MEMORY_DIVISOR
