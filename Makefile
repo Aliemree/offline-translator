@@ -23,7 +23,7 @@ screenshots:
 	adb shell am instrument -w \
 	  -e package dev.davidv.translator.uiexport \
 	  -e additionalTestOutputDir /sdcard/Download/ui-export-out \
-	  dev.davidv.translator.test/androidx.test.runner.AndroidJUnitRunner
+	  dev.aliemree.okumahane.test/androidx.test.runner.AndroidJUnitRunner
 	rm -rf ui-export && adb pull /sdcard/Download/ui-export-out/ui-export ./ui-export
 	python3 tools/i18n_viewer.py ui-export/*.svg
 	python3 scripts/render_svg_sections.py
