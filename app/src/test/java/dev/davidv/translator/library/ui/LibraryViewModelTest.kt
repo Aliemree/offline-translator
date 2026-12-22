@@ -1,0 +1,227 @@
+package dev.davidv.translator.library.ui
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.net.Uri
+import androidx.test.core.app.ApplicationProvider
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import dev.davidv.translator.R
+import dev.davidv.translator.library.ImportResult
+import dev.davidv.translator.library.LibraryRepository
+import dev.davidv.translator.library.data.BookEntity
+import dev.davidv.translator.library.data.OkumaHaneDatabase
+import dev.davidv.translator.library.data.ReadingPositionEntity
+import dev.davidv.translator.library.pdf.PageRegion
+import dev.davidv.translator.library.pdf.PdfDocumentHandle
+import dev.davidv.translator.library.pdf.PdfOpenResult
+import dev.davidv.translator.library.pdf.PdfOpener
+import dev.davidv.translator.library.pdf.PdfPageSize
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.take
+import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.setMain
+import kotlinx.coroutines.withTimeout
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import org.junit.runner.RunWith
+import org.robolectric.annotation.Config
+import java.io.File
+
+private class StubHandle : PdfDocumentHandle {
+  override val pageCount = 3
+  override val pageSizes = List(pageCount) { PdfPageSize(595f, 842f) }
+
+  override suspend fun renderPage(
+    pageIndex: Int,
+    widthPx: Int,
+  ): Bitmap = Bitmap.createBitmap(4, 4, Bitmap.Config.ARGB_8888)
+
+  override suspend fun renderRegion(
+    pageIndex: Int,
+    region: PageRegion,
+    outWidthPx: Int,
+    outHeightPx: Int,
+  ): Bitmap = Bitmap.createBitmap(outWidthPx, outHeightPx, Bitmap.Config.ARGB_8888)
+
+  override fun close() = Unit
+}
+
+/**
+ * Room delivers on its own threads, so assertions wait on the state flow with a timeout instead of
+ * assuming an emission has happened. Imports go through a real repository with a stub PDF opener.
+ */
+@OptIn(ExperimentalCoroutinesApi::class)
+@RunWith(AndroidJUnit4::class)
+@Config(sdk = [34])
+class LibraryViewModelTest {
+  @get:Rule val folder = TemporaryFolder()
+
+  private lateinit var context: Context
+  private lateinit var booksDir: File
+  private lateinit var db: OkumaHaneDatabase
+  private var openerGate: CompletableDeferred<Unit>? = null
+  private lateinit var repo: LibraryRepository
+
+  @Before
+  fun setUp() {
+    Dispatchers.setMain(UnconfinedTestDispatcher())
+    context = ApplicationProvider.getApplicationContext()
+    booksDir = folder.newFolder("books")
+    db = OkumaHaneDatabase.inMemory(context)
+    repo =
+      LibraryRepository(
+        booksDir,
+        db,
+        PdfOpener {
+          openerGate?.await()
+          PdfOpenResult.Opened(StubHandle())
+        },
+      )
+  }
+
+  @After
+  fun tearDown() {
+    db.close()
+    Dispatchers.resetMain()
+  }
+
+  private fun newViewModel() = LibraryViewModel(repo, "Untitled")
+
+  private fun insertBook(
+    id: String,
+    title: String,
+    pageCount: Int = 100,
+    page: Int? = null,
+  ) = runBlocking {
+    db.bookDao().insert(BookEntity(id, title, "$id.pdf", "sha-$id", 1, pageCount, 0L, null, null))
+    if (page != null) db.readingPositionDao().upsert(ReadingPositionEntity(id, page, 0f, null, 0L))
+  }
+
+  private fun LibraryViewModel.await(condition: (LibraryUiState) -> Boolean): LibraryUiState =
+    runBlocking { withTimeout(TIMEOUT_MS) { state.first(condition) } }
+
+  private fun pdfUri(
+    name: String,
+    content: String = "%PDF-1.4 $name",
+  ): Uri = Uri.fromFile(folder.newFile(name).apply { writeText(content) })
+
+  @Test
+  fun progressPercentComputed() {
+    insertBook("a", "Kitap", pageCount = 100, page = 49)
+    insertBook("b", "Yeni", pageCount = 100)
+
+    val items = newViewModel().await { it.items.size == 2 }.items.associateBy { it.id }
+
+    assertEquals(50, items.getValue("a").progressPercent)
+    assertEquals(0, items.getValue("b").progressPercent)
+  }
+
+  @Test
+  fun progressPercentHandlesEmptyAndOverrun() {
+    assertEquals(0, LibraryViewModel.progressPercent(0, 0))
+    assertEquals(100, LibraryViewModel.progressPercent(500, 10))
+    assertEquals(0, LibraryViewModel.progressPercent(-5, 10))
+  }
+
+  @Test
+  fun turkishCaseInsensitiveSearch() {
+    insertBook("a", "IŞIK ÇAĞI")
+    insertBook("b", "İSTANBUL")
+    insertBook("c", "Başka")
+    val vm = newViewModel()
+    vm.await { it.items.size == 3 }
+
+    vm.setQuery("ışık")
+    assertEquals(listOf("a"), vm.await { it.query == "ışık" }.items.map { it.id })
+
+    vm.setQuery(" istanbul ")
+    assertEquals(listOf("b"), vm.await { it.query == " istanbul " }.items.map { it.id })
+
+    vm.setQuery("")
+    assertEquals(3, vm.await { it.query.isEmpty() }.items.size)
+  }
+
+  @Test
+  fun importingFlagWhileRunning() {
+    val gate = CompletableDeferred<Unit>().also { openerGate = it }
+    val vm = newViewModel()
+
+    vm.import(context, pdfUri("a.pdf"))
+
+    assertTrue(vm.await { it.importing }.importing)
+    gate.complete(Unit)
+    val done = vm.await { !it.importing && it.items.size == 1 }
+    assertEquals("a", done.items.single().title)
+    assertFalse(done.isEmpty)
+  }
+
+  @Test
+  fun alreadyInLibraryOpensAndMessages() =
+    runBlocking {
+      val vm = newViewModel()
+      val uri = pdfUri("a.pdf")
+      vm.import(context, uri)
+      val first = withTimeout(TIMEOUT_MS) { vm.events.first() }
+      assertTrue(first is LibraryEvent.OpenBook)
+      val bookId = (first as LibraryEvent.OpenBook).bookId
+      vm.await { !it.importing && it.items.size == 1 }
+
+      vm.import(context, uri)
+
+      val events = withTimeout(TIMEOUT_MS) { vm.events.take(2).toList() }
+      assertEquals(LibraryEvent.ShowMessage(R.string.library_already_added), events[0])
+      assertEquals(LibraryEvent.OpenBook(bookId), events[1])
+    }
+
+  @Test
+  fun errorResultsMapToMessages() {
+    assertNull(messageFor(ImportResult.Imported("x")))
+    assertEquals(R.string.library_already_added, messageFor(ImportResult.AlreadyInLibrary("x")))
+    assertEquals(R.string.library_error_not_pdf, messageFor(ImportResult.NotPdf))
+    assertEquals(R.string.library_error_password, messageFor(ImportResult.PasswordProtected))
+    assertEquals(R.string.library_error_unreadable, messageFor(ImportResult.Unreadable))
+    assertEquals(R.string.library_error_storage, messageFor(ImportResult.InsufficientStorage))
+    assertEquals(R.string.library_error_failed, messageFor(ImportResult.Failed(RuntimeException())))
+  }
+
+  @Test
+  fun notPdfImportShowsMessageWithoutOpening() =
+    runBlocking {
+      val vm = newViewModel()
+
+      vm.import(context, pdfUri("note.txt", content = "plain text"))
+
+      val event = withTimeout(TIMEOUT_MS) { vm.events.first() }
+      assertEquals(LibraryEvent.ShowMessage(R.string.library_error_not_pdf), event)
+      assertTrue(vm.await { !it.importing }.items.isEmpty())
+    }
+
+  @Test
+  fun deleteRemovesItem() {
+    insertBook("a", "Bir")
+    insertBook("b", "İki")
+    val vm = newViewModel()
+    vm.await { it.items.size == 2 }
+
+    vm.delete("a")
+
+    assertEquals(listOf("b"), vm.await { it.items.size == 1 }.items.map { it.id })
+  }
+
+  private companion object {
+    const val TIMEOUT_MS = 10_000L
+  }
+}

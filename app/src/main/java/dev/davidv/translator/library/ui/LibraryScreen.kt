@@ -1,0 +1,326 @@
+package dev.davidv.translator.library.ui
+
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Card
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.davidv.translator.R
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.io.File
+
+private val GRID_MIN_WIDTH = 600.dp
+private val GRID_CELL_MIN_WIDTH = 160.dp
+private val MIN_TOUCH_TARGET = 48.dp
+private val LIST_COVER_WIDTH = 56.dp
+private val LIST_COVER_HEIGHT = 80.dp
+private val GRID_COVER_HEIGHT = 200.dp
+private const val PDF_MIME = "application/pdf"
+
+/**
+ * Lists the library's books as a grid on wide windows and a list on narrow ones, with search,
+ * reading progress, PDF import and delete behind a confirmation.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun LibraryScreen(
+  viewModel: LibraryViewModel,
+  onOpenBook: (String) -> Unit,
+  onBack: () -> Unit,
+) {
+  val state by viewModel.state.collectAsStateWithLifecycle()
+  val context = LocalContext.current
+  val snackbarHost = remember { SnackbarHostState() }
+  val currentOnOpenBook by rememberUpdatedState(onOpenBook)
+  var pendingDelete by rememberSaveable { mutableStateOf<String?>(null) }
+  var queryText by rememberSaveable { mutableStateOf(state.query) }
+
+  // A cancelled picker returns null and must change nothing. The file is copied into the
+  // library, so no persistable URI permission is taken.
+  val picker =
+    rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+      if (uri != null) viewModel.import(context, uri)
+    }
+
+  LaunchedEffect(viewModel) {
+    viewModel.events.collect { event ->
+      when (event) {
+        is LibraryEvent.OpenBook -> currentOnOpenBook(event.bookId)
+        is LibraryEvent.ShowMessage -> snackbarHost.showSnackbar(context.getString(event.messageRes))
+      }
+    }
+  }
+
+  Scaffold(
+    topBar = {
+      TopAppBar(
+        title = { Text(stringResource(R.string.library_title), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+        navigationIcon = {
+          IconButton(onClick = onBack) {
+            Icon(painterResource(R.drawable.arrow_back), contentDescription = stringResource(R.string.a11y_back))
+          }
+        },
+        actions = {
+          IconButton(
+            onClick = { picker.launch(arrayOf(PDF_MIME)) },
+            enabled = !state.importing,
+            modifier = Modifier.testTag("library-import"),
+          ) {
+            Icon(painterResource(R.drawable.add_material), contentDescription = stringResource(R.string.library_add_book))
+          }
+        },
+      )
+    },
+    snackbarHost = { SnackbarHost(snackbarHost) },
+  ) { padding ->
+    Column(Modifier.fillMaxSize().padding(padding)) {
+      OutlinedTextField(
+        value = queryText,
+        onValueChange = {
+          queryText = it
+          viewModel.setQuery(it)
+        },
+        placeholder = { Text(stringResource(R.string.library_search_hint)) },
+        singleLine = true,
+        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+        keyboardActions = KeyboardActions(onSearch = { viewModel.setQuery(queryText) }),
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp).testTag("library-search"),
+      )
+      if (state.importing) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp).testTag("library-importing")) {
+          Text(stringResource(R.string.library_importing), style = MaterialTheme.typography.bodyMedium)
+          LinearProgressIndicator(Modifier.fillMaxWidth().padding(vertical = 8.dp))
+        }
+      }
+      if (state.isEmpty) {
+        Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
+          Text(
+            stringResource(R.string.library_empty),
+            textAlign = TextAlign.Center,
+            modifier = Modifier.testTag("library-empty"),
+          )
+        }
+      } else {
+        BookCollection(
+          items = state.items,
+          onOpen = onOpenBook,
+          onDelete = { pendingDelete = it },
+        )
+      }
+    }
+  }
+
+  val target = state.items.firstOrNull { it.id == pendingDelete }
+  if (pendingDelete != null && target == null) pendingDelete = null
+  if (target != null) {
+    AlertDialog(
+      onDismissRequest = { pendingDelete = null },
+      title = { Text(stringResource(R.string.library_delete_title)) },
+      text = { Text(stringResource(R.string.library_delete_message, target.title)) },
+      confirmButton = {
+        TextButton(
+          onClick = {
+            viewModel.delete(target.id)
+            pendingDelete = null
+          },
+          modifier = Modifier.sizeIn(minHeight = MIN_TOUCH_TARGET).testTag("library-delete-confirm"),
+        ) { Text(stringResource(R.string.library_delete)) }
+      },
+      dismissButton = {
+        TextButton(
+          onClick = { pendingDelete = null },
+          modifier = Modifier.sizeIn(minHeight = MIN_TOUCH_TARGET).testTag("library-delete-cancel"),
+        ) { Text(stringResource(R.string.library_cancel)) }
+      },
+    )
+  }
+}
+
+@Composable
+private fun BookCollection(
+  items: List<LibraryItem>,
+  onOpen: (String) -> Unit,
+  onDelete: (String) -> Unit,
+) {
+  BoxWithConstraints(Modifier.fillMaxSize()) {
+    if (maxWidth >= GRID_MIN_WIDTH) {
+      LazyVerticalGrid(
+        columns = GridCells.Adaptive(GRID_CELL_MIN_WIDTH),
+        contentPadding = PaddingValues(16.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+        modifier = Modifier.fillMaxSize(),
+      ) {
+        items(items, key = { it.id }) { item ->
+          GridCard(item, onClick = { onOpen(item.id) }, onDelete = { onDelete(item.id) })
+        }
+      }
+    } else {
+      LazyColumn(
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = Modifier.fillMaxSize(),
+      ) {
+        items(items, key = { it.id }) { item ->
+          ListCard(item, onClick = { onOpen(item.id) }, onDelete = { onDelete(item.id) })
+        }
+      }
+    }
+  }
+}
+
+@Composable
+private fun ListCard(
+  item: LibraryItem,
+  onClick: () -> Unit,
+  onDelete: () -> Unit,
+) {
+  Card(onClick = onClick, modifier = Modifier.fillMaxWidth().testTag("library-item-${item.id}")) {
+    Row(Modifier.padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
+      Cover(item.coverFile, Modifier.size(LIST_COVER_WIDTH, LIST_COVER_HEIGHT))
+      Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+        BookTexts(item)
+      }
+      DeleteButton(item.id, onDelete)
+    }
+  }
+}
+
+@Composable
+private fun GridCard(
+  item: LibraryItem,
+  onClick: () -> Unit,
+  onDelete: () -> Unit,
+) {
+  Card(onClick = onClick, modifier = Modifier.fillMaxWidth().testTag("library-item-${item.id}")) {
+    Column(Modifier.padding(8.dp)) {
+      Cover(item.coverFile, Modifier.fillMaxWidth().height(GRID_COVER_HEIGHT))
+      Row(verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) { BookTexts(item) }
+        DeleteButton(item.id, onDelete)
+      }
+    }
+  }
+}
+
+@Composable
+private fun BookTexts(item: LibraryItem) {
+  Text(item.title, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+  Text(
+    stringResource(R.string.library_pages_progress, item.currentPage + 1, item.pageCount, item.progressPercent),
+    style = MaterialTheme.typography.bodySmall,
+  )
+}
+
+@Composable
+private fun DeleteButton(
+  id: String,
+  onDelete: () -> Unit,
+) {
+  IconButton(
+    onClick = onDelete,
+    modifier = Modifier.sizeIn(minWidth = MIN_TOUCH_TARGET, minHeight = MIN_TOUCH_TARGET).testTag("library-delete-$id"),
+  ) {
+    Icon(painterResource(R.drawable.delete), contentDescription = stringResource(R.string.library_delete))
+  }
+}
+
+/**
+ * Shows the cover, or a placeholder icon when there is none or it cannot be decoded.
+ *
+ * Decoding runs on [Dispatchers.IO] and is keyed on the file's path and modification time, so a
+ * replaced cover reloads. Each visible item holds its own bitmap; items that scroll away drop it,
+ * which bounds memory without a shared cache. The bitmap is decoded no wider than twice the
+ * available width in pixels.
+ */
+@Composable
+private fun Cover(
+  file: File?,
+  modifier: Modifier,
+) {
+  BoxWithConstraints(modifier, contentAlignment = Alignment.Center) {
+    val density = LocalDensity.current
+    val targetWidthPx = with(density) { (if (maxWidth == Dp.Infinity) LIST_COVER_WIDTH else maxWidth).roundToPx() }
+    val bitmap by produceState<Bitmap?>(null, file?.path, file?.lastModified(), targetWidthPx) {
+      value = file?.let { withContext(Dispatchers.IO) { decodeCover(it, targetWidthPx) } }
+    }
+    val decoded = bitmap
+    if (decoded != null) {
+      Image(decoded.asImageBitmap(), contentDescription = null, contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize())
+    } else {
+      Icon(painterResource(R.drawable.chrome_reader_mode), contentDescription = null, modifier = Modifier.size(32.dp))
+    }
+  }
+}
+
+/** Decodes [file] with a power-of-two sample size so the result is at most twice [targetWidthPx] wide. */
+internal fun decodeCover(
+  file: File,
+  targetWidthPx: Int,
+): Bitmap? {
+  if (!file.isFile) return null
+  val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+  BitmapFactory.decodeFile(file.path, bounds)
+  if (bounds.outWidth <= 0) return null
+  var sample = 1
+  while (bounds.outWidth / sample > targetWidthPx * 2) sample *= 2
+  return BitmapFactory.decodeFile(file.path, BitmapFactory.Options().apply { inSampleSize = sample })
+}

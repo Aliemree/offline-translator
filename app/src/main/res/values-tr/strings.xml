@@ -332,4 +332,21 @@
     <string name="reader_error_unreadable">Bu kitabın dosyası bulunamadı ya da okunamıyor.</string>
     <string name="reader_error_password">Bu PDF parola korumalı.</string>
     <string name="reader_remove_from_library">Kitaplıktan kaldır</string>
+    <string name="library_title">Kitaplık</string>
+    <string name="library_add_book">PDF ekle</string>
+    <string name="library_search_hint">Kitaplarda ara</string>
+    <string name="library_empty">Henüz kitap yok. Eklemek için \"PDF ekle\"ye dokunun.</string>
+    <string name="library_importing">Kitap ekleniyor…</string>
+    <string name="library_pages_progress">Sayfa %1$d / %2$d · %%%3$d</string>
+    <string name="library_delete">Sil</string>
+    <string name="library_delete_title">Kitap silinsin mi?</string>
+    <string name="library_delete_message">\"%1$s\" ve okuma konumu ile yer imleri bu cihazdan silinecek.</string>
+    <string name="library_cancel">Vazgeç</string>
+    <string name="library_untitled">Adsız kitap</string>
+    <string name="library_already_added">Bu kitap zaten kitaplığınızda.</string>
+    <string name="library_error_not_pdf">Bu dosya PDF değil.</string>
+    <string name="library_error_password">Parola korumalı PDF\'ler henüz eklenemiyor.</string>
+    <string name="library_error_unreadable">Bu PDF bozuk ya da okunamıyor.</string>
+    <string name="library_error_storage">Bu kitabı eklemek için yeterli depolama alanı yok.</string>
+    <string name="library_error_failed">Kitap eklenemedi.</string>
 </resources>

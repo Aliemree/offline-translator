@@ -370,4 +370,21 @@
     <string name="reader_error_unreadable">This book file is missing or can\'t be read.</string>
     <string name="reader_error_password">This PDF is password-protected.</string>
     <string name="reader_remove_from_library">Remove from library</string>
+    <string name="library_title">Library</string>
+    <string name="library_add_book">Add PDF</string>
+    <string name="library_search_hint">Search books</string>
+    <string name="library_empty">No books yet. Tap \"Add PDF\" to add one.</string>
+    <string name="library_importing">Adding book…</string>
+    <string name="library_pages_progress">Page %1$d of %2$d · %3$d%%</string>
+    <string name="library_delete">Delete</string>
+    <string name="library_delete_title">Delete book?</string>
+    <string name="library_delete_message">\"%1$s\" and its reading position and bookmarks will be deleted from this device.</string>
+    <string name="library_cancel">Cancel</string>
+    <string name="library_untitled">Untitled book</string>
+    <string name="library_already_added">This book is already in your library.</string>
+    <string name="library_error_not_pdf">This file is not a PDF.</string>
+    <string name="library_error_password">Password-protected PDFs can\'t be added yet.</string>
+    <string name="library_error_unreadable">This PDF is damaged or can\'t be read.</string>
+    <string name="library_error_storage">Not enough storage space to add this book.</string>
+    <string name="library_error_failed">The book couldn\'t be added.</string>
 </resources>

@@ -1,0 +1,167 @@
+package dev.davidv.translator.library.ui
+
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.requiredSize
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.test.assertHasClickAction
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import dev.davidv.translator.R
+import dev.davidv.translator.library.LibraryRepository
+import dev.davidv.translator.library.data.BookEntity
+import dev.davidv.translator.library.data.OkumaHaneDatabase
+import dev.davidv.translator.library.data.ReadingPositionEntity
+import dev.davidv.translator.library.pdf.AndroidPdfOpener
+import kotlinx.coroutines.runBlocking
+import org.junit.After
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import java.io.File
+import java.util.UUID
+
+/**
+ * Drives the library screen against a real repository and an in-memory database.
+ *
+ * The compose-ui-test version bundled with the Compose BOM in use has no
+ * `DeviceConfigurationOverride`, so a width is forced with a fixed-size container and a font
+ * scale with a replaced [LocalDensity].
+ */
+@RunWith(AndroidJUnit4::class)
+class LibraryScreenTest {
+  @get:Rule val composeRule = createComposeRule()
+
+  private val context = InstrumentationRegistry.getInstrumentation().targetContext
+  private lateinit var booksDir: File
+  private lateinit var db: OkumaHaneDatabase
+  private lateinit var repo: LibraryRepository
+
+  @Before
+  fun setUp() {
+    booksDir = File(context.cacheDir, "books-${UUID.randomUUID()}")
+    db = OkumaHaneDatabase.inMemory(context)
+    repo = LibraryRepository(booksDir, db, AndroidPdfOpener())
+  }
+
+  @After
+  fun tearDown() {
+    db.close()
+    booksDir.deleteRecursively()
+  }
+
+  private fun insertBook(
+    id: String,
+    title: String,
+    pageCount: Int = 100,
+    page: Int? = null,
+  ) = runBlocking {
+    db.bookDao().insert(BookEntity(id, title, "$id.pdf", "sha-$id", 1, pageCount, 0L, null, null))
+    if (page != null) db.readingPositionDao().upsert(ReadingPositionEntity(id, page, 0f, null, 0L))
+  }
+
+  private fun show(wrap: @Composable (@Composable () -> Unit) -> Unit = { it() }) {
+    val viewModel = LibraryViewModel(repo, "Untitled")
+    composeRule.setContent {
+      wrap { LibraryScreen(viewModel, onOpenBook = {}, onBack = {}) }
+    }
+  }
+
+  @Test
+  fun emptyStateShown() {
+    show()
+
+    composeRule.onNodeWithTag("library-empty").assertIsDisplayed()
+    composeRule.onNodeWithText(context.getString(R.string.library_empty)).assertIsDisplayed()
+  }
+
+  @Test
+  fun itemsShowTitleAndProgress() {
+    insertBook("a", "Sefiller", pageCount = 100, page = 49)
+
+    show()
+
+    composeRule.waitUntil(TIMEOUT_MS) { exists("library-item-a") }
+    composeRule.onNodeWithText("Sefiller").assertIsDisplayed()
+    composeRule.onNodeWithText(context.getString(R.string.library_pages_progress, 50, 100, 50)).assertIsDisplayed()
+  }
+
+  @Test
+  fun searchFilters() {
+    insertBook("a", "IŞIK ÇAĞI")
+    insertBook("b", "Beyaz Diş")
+    show()
+    composeRule.waitUntil(TIMEOUT_MS) { exists("library-item-a") && exists("library-item-b") }
+
+    composeRule.onNodeWithTag("library-search").performTextInput("ışık")
+
+    composeRule.waitUntil(TIMEOUT_MS) { !exists("library-item-b") }
+    composeRule.onNodeWithTag("library-item-a").assertIsDisplayed()
+  }
+
+  @Test
+  fun deleteRequiresConfirmation() {
+    insertBook("a", "Sefiller")
+    show()
+    composeRule.waitUntil(TIMEOUT_MS) { exists("library-item-a") }
+
+    composeRule.onNodeWithTag("library-delete-a").performClick()
+    composeRule.onNodeWithText(context.getString(R.string.library_delete_message, "Sefiller")).assertIsDisplayed()
+    composeRule.onNodeWithTag("library-delete-cancel").performClick()
+    composeRule.onNodeWithTag("library-item-a").assertIsDisplayed()
+
+    composeRule.onNodeWithTag("library-delete-a").performClick()
+    composeRule.onNodeWithTag("library-delete-confirm").performClick()
+    composeRule.waitUntil(TIMEOUT_MS) { !exists("library-item-a") }
+    assertTrue(runBlocking { repo.book("a") } == null)
+  }
+
+  @Test
+  fun tabletWidthUsesGrid() {
+    insertBook("a", "Bir")
+    insertBook("b", "İki")
+    insertBook("c", "Üç")
+    show { content -> Box(Modifier.requiredSize(1005.dp, 600.dp)) { content() } }
+    composeRule.waitUntil(TIMEOUT_MS) { exists("library-item-a") && exists("library-item-b") }
+
+    val tops =
+      listOf("a", "b", "c").map {
+        composeRule.onNodeWithTag("library-item-$it").fetchSemanticsNode().positionInRoot.y
+      }
+
+    assertTrue("Expected two items on one row: $tops", tops.groupingBy { it }.eachCount().values.any { it >= 2 })
+  }
+
+  @Test
+  fun largeFontScaleKeepsActionsReachable() {
+    insertBook("a", "Çok uzun bir kitap adı ki iki satıra sığmayabilir")
+    show { content ->
+      val density = LocalDensity.current
+      CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale = 2f)) { content() }
+    }
+    composeRule.waitUntil(TIMEOUT_MS) { exists("library-item-a") }
+
+    composeRule.onNodeWithTag("library-import").assertIsDisplayed().assertHasClickAction().assertIsEnabled()
+    composeRule.onNodeWithTag("library-delete-a").assertIsDisplayed().assertHasClickAction()
+  }
+
+  private fun exists(tag: String) = composeRule.onAllNodesWithTag(tag).fetchSemanticsNodes().isNotEmpty()
+
+  private companion object {
+    const val TIMEOUT_MS = 10_000L
+  }
+}
