@@ -13,6 +13,8 @@ Son güncelleme: 2026-12-23 gece. Bu dosya bağlam sıkıştırması veya yeni o
 - M1 (kitaplık + okuyucu): kod tamam, develop'ta. CI run 51178047482: release imzası doğrulandı (sertifika SHA-256 repo değişkeni `OKUMAHANE_CERT_SHA256` ile eşleşti), emülatör kapısı 38/39, Robolectric ve ktlint kurulum hataları → düzeltildi (bc24f08, fd73424, 8dad32d), CI run 51185892175 sonucu bekleniyor/izlenmeli.
 - Yerel emülatör turu (release APK, tr-TR): 13 akış çalışıyor (bkz. PROGRESS). Açık UI maddeleri: UX-2 "sayfayı sığdır" seçeneği, UI-4 OkumaHane simgesi, UI-5 2× yazı boyunda kart sıkışması.
 - M2 tasarımı: `docs/superpowers/specs/2026-12-23-m2-text-translation-dual-pane-design.md` (yazıldı; builder-check → plan → subagent uygulama sırası).
+- M2 planı: `docs/superpowers/plans/2026-12-23-m2-text-translation-dual-pane.md` (14 görev). Defter: `.superpowers/sdd/2026-12-23-m2-text-translation-dual-pane/progress.md`. Task 1 başladı.
+- M1 ek düzeltmeleri: Room eklentisi + şema (6038c89), UI dalgası 2 (sayfayı sığdır, simge, büyük yazı kartları) sürüyor.
 - M3/M4: tasarım yazılacak (araştırma notları hazır).
 
 ## Süreç (superpowers)
