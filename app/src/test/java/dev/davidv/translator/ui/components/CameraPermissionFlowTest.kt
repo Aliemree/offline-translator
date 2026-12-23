@@ -91,4 +91,61 @@ class CameraPermissionFlowTest {
 
     assertFalse(readCameraPermissionUi(app) == CameraPermissionUi.RATIONALE)
   }
+
+  @Test
+  fun oneTimeGrantThenRevokedAsksAgain() {
+    deny(rationale = false)
+    markCameraPermissionAsked(activity)
+    shadowOf(app).grantPermissions(Manifest.permission.CAMERA)
+    assertEquals(CameraPermissionUi.GRANTED, readCameraPermissionUi(activity))
+
+    // "Only this time" lapses: the system can ask again and reports no rationale.
+    deny(rationale = false)
+
+    assertEquals(CameraPermissionUi.REQUEST, readCameraPermissionUi(activity))
+  }
+
+  @Test
+  fun dismissedDialogKeepsRequestAvailableAndDoesNotJumpToSettings() {
+    deny(rationale = false)
+
+    val toSettings = cameraPermissionResult(activity, granted = false, elapsedMs = 2_000, fromUserTap = true)
+
+    assertFalse(toSettings)
+    val ui = readCameraPermissionUi(activity)
+    assertEquals(CameraPermissionUi.SETTINGS_ONLY, ui)
+    assertTrue(CameraGateAction.ALLOW in cameraGateActions(ui))
+  }
+
+  @Test
+  fun immediateDenialAfterTapOpensSettings() {
+    deny(rationale = false)
+    markCameraPermissionAsked(activity)
+
+    assertTrue(cameraPermissionResult(activity, granted = false, elapsedMs = 40, fromUserTap = true))
+  }
+
+  @Test
+  fun immediateDenialOfTheAutomaticRequestStaysOnScreen() {
+    deny(rationale = false)
+
+    assertFalse(cameraPermissionResult(activity, granted = false, elapsedMs = 40, fromUserTap = false))
+    assertEquals(CameraPermissionUi.SETTINGS_ONLY, readCameraPermissionUi(activity))
+  }
+
+  @Test
+  fun denialWhileTheSystemStillAsksNeverOpensSettings() {
+    deny(rationale = true)
+
+    assertFalse(cameraPermissionResult(activity, granted = false, elapsedMs = 40, fromUserTap = true))
+    assertEquals(CameraPermissionUi.RATIONALE, readCameraPermissionUi(activity))
+  }
+
+  @Test
+  fun grantResultShowsContent() {
+    shadowOf(app).grantPermissions(Manifest.permission.CAMERA)
+
+    assertFalse(cameraPermissionResult(activity, granted = true, elapsedMs = 40, fromUserTap = true))
+    assertEquals(CameraPermissionUi.GRANTED, readCameraPermissionUi(activity))
+  }
 }

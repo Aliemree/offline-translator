@@ -27,16 +27,46 @@ sealed interface StripResult {
   ) : StripResult
 }
 
-enum class RejectReason { UNREADABLE, UNSUPPORTED, EMPTY }
+enum class RejectReason { UNREADABLE, UNSUPPORTED, EMPTY, TOO_LARGE }
+
+/** Sample size (power of two) that decodes a [width]×[height] image to a long side of at least [maxLongSide] but under twice that. */
+internal fun sampleSizeFor(
+  width: Int,
+  height: Int,
+  maxLongSide: Int,
+): Int {
+  val longSide = maxOf(width, height)
+  var sample = 1
+  while (longSide / (sample * 2) >= maxLongSide) sample *= 2
+  return sample
+}
+
+/** [width]×[height] scaled down, keeping the aspect ratio, so the long side is at most [maxLongSide]. */
+internal fun cappedSize(
+  width: Int,
+  height: Int,
+  maxLongSide: Int,
+): Pair<Int, Int> {
+  val longSide = maxOf(width, height)
+  if (longSide <= maxLongSide) return width to height
+  val scale = maxLongSide.toDouble() / longSide
+  return maxOf(1, Math.round(width * scale).toInt()) to maxOf(1, Math.round(height * scale).toInt())
+}
 
 /**
- * Turns a picked or captured image into a metadata-free, upright JPEG page. Every output carries
- * no EXIF, GPS, XMP, IPTC or comment data:
- * - JPEG with orientation 1: metadata segments are cut out losslessly ([JpegSegments.stripMetadata]).
- * - JPEG with another orientation: decoded, rotated or mirrored into upright pixels, re-encoded at
- *   quality [JPEG_QUALITY].
+ * Turns a picked or captured image into a metadata-free, upright JPEG page whose long side is at
+ * most [maxLongSide]. Every output carries no EXIF, GPS, XMP, ICC, MPF, IPTC or comment data:
+ * - 8-bit gray or YCbCr JPEG with orientation 1 within the size limit: metadata segments are cut
+ *   out losslessly ([JpegSegments.stripMetadata]).
+ * - Any other JPEG (another orientation, larger than the limit, CMYK, RGB-coded, 12-bit, lossless
+ *   or arithmetic-coded): decoded, made upright and re-encoded at quality [JPEG_QUALITY], so
+ *   later stages always get a baseline 8-bit YCbCr page.
  * - PNG, WebP and (API 28+) HEIC/HEIF: decoded, made upright, transparency flattened onto white,
  *   encoded as JPEG at quality [JPEG_QUALITY].
+ *
+ * Large images are subsampled while decoding and scaled to the limit, so a 50 MP photo needs about
+ * twice the limit's pixel memory, not the full photo's. Sources over [maxSourceBytes] are
+ * rejected as [RejectReason.TOO_LARGE] before they are fully copied.
  *
  * The source is first copied into a [TempFileJanitor] file that is deleted before returning. The
  * page is written to `target.part`, synced to disk and then renamed to `target`, so a crash never
@@ -44,6 +74,8 @@ enum class RejectReason { UNREADABLE, UNSUPPORTED, EMPTY }
  */
 class MetadataStripper(
   private val janitor: TempFileJanitor,
+  private val maxLongSide: Int = MAX_LONG_SIDE,
+  private val maxSourceBytes: Long = MAX_SOURCE_BYTES,
 ) {
   /**
    * Imports the image that [open] serves; [mimeType] is the provider's claim and only decides
@@ -60,13 +92,14 @@ class MetadataStripper(
     try {
       val copied =
         try {
-          open().use { input -> FileOutputStream(spool).use { input.copyTo(it) } }
+          open().use { input -> FileOutputStream(spool).use { copyCapped(input, it) } }
         } catch (e: IOException) {
           return StripResult.Rejected(RejectReason.UNREADABLE)
         } catch (e: SecurityException) {
           return StripResult.Rejected(RejectReason.UNREADABLE)
         }
       if (copied == 0L) return StripResult.Rejected(RejectReason.EMPTY)
+      if (copied > maxSourceBytes) return StripResult.Rejected(RejectReason.TOO_LARGE)
       return importFile(spool, mimeType, target)
     } finally {
       spool.delete()
@@ -82,10 +115,31 @@ class MetadataStripper(
     target: File,
   ): StripResult =
     try {
-      if (capture.length() == 0L) StripResult.Rejected(RejectReason.EMPTY) else importFile(capture, "image/jpeg", target)
+      val size = capture.length()
+      when {
+        size == 0L -> StripResult.Rejected(RejectReason.EMPTY)
+        size > maxSourceBytes -> StripResult.Rejected(RejectReason.TOO_LARGE)
+        else -> importFile(capture, "image/jpeg", target)
+      }
     } finally {
       capture.delete()
     }
+
+  /** Copies [input] to [output] and stops one byte past [maxSourceBytes]; returns the bytes copied. */
+  private fun copyCapped(
+    input: InputStream,
+    output: FileOutputStream,
+  ): Long {
+    val buffer = ByteArray(COPY_BUFFER)
+    var total = 0L
+    while (total <= maxSourceBytes) {
+      val read = input.read(buffer)
+      if (read < 0) break
+      output.write(buffer, 0, read)
+      total += read
+    }
+    return total
+  }
 
   private fun importFile(
     source: File,
@@ -94,22 +148,27 @@ class MetadataStripper(
   ): StripResult {
     val header = ByteArray(HEADER_BYTES)
     val headerSize = source.inputStream().use { readFully(it, header) }
-    return when (sniff(header, headerSize)) {
-      Format.JPEG -> importJpeg(source, target)
-      Format.PNG, Format.WEBP -> reencode(source, target, exifOrientation(source))
-      Format.HEIF ->
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-          writeUpright(decodeWithImageDecoder(source) ?: return StripResult.Rejected(RejectReason.UNREADABLE), 1, target)
-        } else {
-          StripResult.Rejected(RejectReason.UNSUPPORTED)
-        }
-      Format.OTHER_IMAGE -> StripResult.Rejected(RejectReason.UNSUPPORTED)
-      Format.UNKNOWN ->
-        if (mimeType == null || mimeType.lowercase() in DECODABLE_MIME_TYPES) {
-          StripResult.Rejected(RejectReason.UNREADABLE)
-        } else {
-          StripResult.Rejected(RejectReason.UNSUPPORTED)
-        }
+    return try {
+      when (sniff(header, headerSize)) {
+        Format.JPEG -> importJpeg(source, target)
+        Format.PNG, Format.WEBP -> reencode(source, target, exifOrientation(source))
+        Format.HEIF ->
+          if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            writeUpright(decodeWithImageDecoder(source) ?: return StripResult.Rejected(RejectReason.UNREADABLE), 1, target)
+          } else {
+            StripResult.Rejected(RejectReason.UNSUPPORTED)
+          }
+        Format.OTHER_IMAGE -> StripResult.Rejected(RejectReason.UNSUPPORTED)
+        Format.UNKNOWN ->
+          if (mimeType == null || mimeType.lowercase() in DECODABLE_MIME_TYPES) {
+            StripResult.Rejected(RejectReason.UNREADABLE)
+          } else {
+            StripResult.Rejected(RejectReason.UNSUPPORTED)
+          }
+      }
+    } catch (e: OutOfMemoryError) {
+      // Reading, stripping or encoding a page must never take the app down; the page is skipped.
+      StripResult.Rejected(RejectReason.UNREADABLE)
     }
   }
 
@@ -118,14 +177,14 @@ class MetadataStripper(
     target: File,
   ): StripResult {
     val bytes = source.readBytes()
-    val orientation =
+    val lossless =
       try {
-        JpegSegments.orientation(bytes)
+        JpegSegments.orientation(bytes) == 1 && JpegSegments.isPlainFrame(bytes)
       } catch (e: IllegalArgumentException) {
         // Framing the segment parser rejects may still decode; such a file is re-encoded upright.
         return reencode(source, target, exifOrientation(source))
       }
-    if (orientation != 1) return reencode(source, target, orientation)
+    if (!lossless) return reencode(source, target, exifOrientation(source, bytes))
     val stripped =
       try {
         JpegSegments.stripMetadata(bytes)
@@ -135,6 +194,7 @@ class MetadataStripper(
     val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
     BitmapFactory.decodeByteArray(stripped, 0, stripped.size, bounds)
     if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return StripResult.Rejected(RejectReason.UNREADABLE)
+    if (maxOf(bounds.outWidth, bounds.outHeight) > maxLongSide) return reencode(source, target, 1)
     writeAtomically(target) { it.write(stripped) }
     return StripResult.Written(bounds.outWidth, bounds.outHeight)
   }
@@ -144,12 +204,11 @@ class MetadataStripper(
     target: File,
     orientation: Int,
   ): StripResult {
-    val decoded =
-      try {
-        BitmapFactory.decodeFile(source.path)
-      } catch (e: OutOfMemoryError) {
-        null
-      } ?: return StripResult.Rejected(RejectReason.UNREADABLE)
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeFile(source.path, bounds)
+    if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return StripResult.Rejected(RejectReason.UNREADABLE)
+    val options = BitmapFactory.Options().apply { inSampleSize = sampleSizeFor(bounds.outWidth, bounds.outHeight, maxLongSide) }
+    val decoded = BitmapFactory.decodeFile(source.path, options) ?: return StripResult.Rejected(RejectReason.UNREADABLE)
     return writeUpright(decoded, orientation, target)
   }
 
@@ -160,7 +219,7 @@ class MetadataStripper(
   ): StripResult {
     val page =
       try {
-        upright(decoded, orientation).let { flattenOnWhite(it) }
+        flattenOnWhite(upright(decoded, orientation))
       } catch (e: OutOfMemoryError) {
         decoded.recycle()
         return StripResult.Rejected(RejectReason.UNREADABLE)
@@ -179,17 +238,27 @@ class MetadataStripper(
   private fun decodeWithImageDecoder(source: File): Bitmap? =
     try {
       // ImageDecoder applies the HEIF orientation itself, so the result is already upright.
-      ImageDecoder.decodeBitmap(ImageDecoder.createSource(source)) { decoder, _, _ ->
+      ImageDecoder.decodeBitmap(ImageDecoder.createSource(source)) { decoder, info, _ ->
         decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+        val (width, height) = cappedSize(info.size.width, info.size.height, maxLongSide)
+        if (width != info.size.width || height != info.size.height) decoder.setTargetSize(width, height)
       }
     } catch (e: IOException) {
       null
-    } catch (e: OutOfMemoryError) {
-      null
     }
 
-  private fun exifOrientation(source: File): Int =
-    try {
+  private fun exifOrientation(
+    source: File,
+    jpeg: ByteArray? = null,
+  ): Int {
+    if (jpeg != null) {
+      try {
+        return JpegSegments.orientation(jpeg)
+      } catch (_: IllegalArgumentException) {
+        // Falls through to ExifInterface, which tolerates more framing errors.
+      }
+    }
+    return try {
       ExifInterface(source.path)
         .getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)
         .takeIf { it in 1..8 } ?: 1
@@ -198,8 +267,12 @@ class MetadataStripper(
     } catch (e: RuntimeException) {
       1
     }
+  }
 
-  /** Returns an upright copy of [bitmap] for EXIF [orientation] (1–8), recycling [bitmap] when a copy is made. */
+  /**
+   * Returns an upright copy of [bitmap] for EXIF [orientation] (1–8), scaled so its long side is
+   * at most [maxLongSide]; [bitmap] is recycled when a copy is made.
+   */
   private fun upright(
     bitmap: Bitmap,
     orientation: Int,
@@ -221,8 +294,14 @@ class MetadataStripper(
           postScale(-1f, 1f)
         }
       8 -> matrix.setRotate(-90f)
-      else -> return bitmap
+      else -> Unit
     }
+    val longSide = maxOf(bitmap.width, bitmap.height)
+    if (longSide > maxLongSide) {
+      val scale = maxLongSide.toFloat() / longSide
+      matrix.postScale(scale, scale)
+    }
+    if (matrix.isIdentity) return bitmap
     val rotated = Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true)
     if (rotated !== bitmap) bitmap.recycle()
     return rotated
@@ -296,6 +375,13 @@ class MetadataStripper(
 
   companion object {
     const val JPEG_QUALITY = 92
+
+    /** Long side of an imported page; above the 3508 px processing size so cropping keeps detail. */
+    const val MAX_LONG_SIDE = 4000
+
+    /** Largest source file accepted; bigger files are rejected before they fill the cache. */
+    const val MAX_SOURCE_BYTES = 80L * 1024 * 1024
+    private const val COPY_BUFFER = 64 * 1024
     private const val HEADER_BYTES = 16
     private val HEIF_BRANDS = listOf("heic", "heix", "heim", "heis", "hevc", "hevx", "mif1", "msf1")
     private val DECODABLE_MIME_TYPES = setOf("image/jpeg", "image/jpg", "image/png", "image/webp", "image/heic", "image/heif")

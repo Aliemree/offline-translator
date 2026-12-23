@@ -308,6 +308,8 @@ class TranslatorApplication :
       try {
         val swept = tempFiles.sweep()
         if (swept > 0) Log.i("TranslatorApplication", "Removed $swept stale temp files")
+      } catch (e: CancellationException) {
+        throw e
       } catch (e: Exception) {
         Log.w("TranslatorApplication", "Temp file sweep failed: ${e.javaClass.simpleName}")
       }

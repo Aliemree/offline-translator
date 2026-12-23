@@ -15,18 +15,28 @@ object JpegSegments {
   private const val APP1 = 0xE1
   private const val APP14 = 0xEE
   private const val APP15 = 0xEF
+  private const val JFIF_PAYLOAD = 14
   private const val COM = 0xFE
   private const val TAG_ORIENTATION = 0x0112
   private val EXIF_HEADER = byteArrayOf(0x45, 0x78, 0x69, 0x66, 0, 0)
   private val ADOBE_HEADER = byteArrayOf(0x41, 0x64, 0x6F, 0x62, 0x65)
+  private val JFIF_HEADER = byteArrayOf(0x4A, 0x46, 0x49, 0x46, 0)
+
+  // Baseline, extended sequential and progressive Huffman frames.
+  private val HUFFMAN_DCT_FRAMES = setOf(0xC0, 0xC1, 0xC2)
+
+  // Every other start-of-frame code: lossless, hierarchical and arithmetic-coded frames.
+  private val OTHER_FRAMES = setOf(0xC3, 0xC5, 0xC6, 0xC7, 0xC9, 0xCA, 0xCB, 0xCD, 0xCE, 0xCF)
 
   /**
-   * Returns [jpeg] without its APP1–APP15 and COM segments (EXIF, GPS, XMP, ICC, IPTC, maker
+   * Returns [jpeg] without its APP1–APP15 and COM segments (EXIF, GPS, XMP, ICC, MPF, IPTC, maker
    * notes, comments) and without any bytes after the end-of-image marker, where phones append
-   * extra images and vendor trailers that carry their own metadata. APP0 (JFIF), the tables, the
-   * frame header and the scan data are kept byte for byte. The one APP14 segment kept is Adobe's
-   * fixed 12-byte colour-transform flag: it holds no personal data, and without it CMYK and
-   * RGB-coded JPEGs decode with wrong colours.
+   * extra images and vendor trailers that carry their own metadata. Only the first JFIF APP0 is
+   * kept, with its embedded thumbnail removed; other APP0 segments (JFXX thumbnails) are dropped.
+   * The tables, the frame header and the scan data are kept byte for byte.
+   *
+   * Dropping APP14 loses Adobe's colour-transform flag, so the result decodes correctly only for
+   * frames [isPlainFrame] accepts; other files must be re-encoded instead.
    *
    * @throws IllegalArgumentException if [jpeg] is not a structurally valid JPEG.
    */
@@ -35,6 +45,7 @@ object JpegSegments {
     val out = ByteArrayOutputStream(jpeg.size)
     out.write(jpeg, 0, 2)
     var pos = 2
+    var jfifWritten = false
     while (true) {
       val (marker, markerStart) = nextMarker(jpeg, pos)
       if (marker == EOI) {
@@ -47,7 +58,20 @@ object JpegSegments {
         continue
       }
       val end = segmentEnd(jpeg, markerStart)
-      if (!isMetadata(jpeg, marker, markerStart, end)) out.write(jpeg, markerStart, end - markerStart)
+      if (marker == APP0) {
+        if (!jfifWritten && end - markerStart >= 4 + JFIF_PAYLOAD && startsWith(jpeg, markerStart + 4, end, JFIF_HEADER)) {
+          // JFIF header without its thumbnail: thumbnail width and height set to 0, pixels cut.
+          val header = jpeg.copyOfRange(markerStart, markerStart + 4 + JFIF_PAYLOAD)
+          header[2] = 0
+          header[3] = (JFIF_PAYLOAD + 2).toByte()
+          header[4 + 12] = 0
+          header[4 + 13] = 0
+          out.write(header)
+          jfifWritten = true
+        }
+      } else if (!isMetadata(marker)) {
+        out.write(jpeg, markerStart, end - markerStart)
+      }
       pos = end
       if (marker == SOS) {
         val scanEnd = entropyEnd(jpeg, pos)
@@ -134,19 +158,50 @@ object JpegSegments {
     return jpeg.size
   }
 
-  private fun isMetadata(
-    jpeg: ByteArray,
-    marker: Int,
-    start: Int,
-    end: Int,
-  ): Boolean =
-    when (marker) {
-      COM -> true
-      APP14 -> !(end - start == 16 && startsWith(jpeg, start + 4, end, ADOBE_HEADER))
-      in APP1..APP15 -> true
-      APP0 -> false
-      else -> false
+  private fun isMetadata(marker: Int): Boolean = marker == COM || marker in APP1..APP15
+
+  /**
+   * True when [jpeg] has an 8-bit Huffman-coded baseline, extended or progressive frame with one
+   * (gray) or three YCbCr components. Such files decode the same with or without their APPn
+   * segments, so [stripMetadata] is lossless for them; CMYK, RGB-coded, 12-bit, lossless and
+   * arithmetic-coded files are not.
+   *
+   * @throws IllegalArgumentException if [jpeg] is not a structurally valid JPEG.
+   */
+  fun isPlainFrame(jpeg: ByteArray): Boolean {
+    requireSoi(jpeg)
+    var adobeTransform = -1
+    var pos = 2
+    while (true) {
+      val (marker, markerStart) = nextMarker(jpeg, pos)
+      if (marker == EOI || marker == SOS) return false
+      if (marker == TEM || marker in 0xD0..0xD7) {
+        pos = markerStart + 2
+        continue
+      }
+      val end = segmentEnd(jpeg, markerStart)
+      if (marker == APP14 && end - markerStart >= 16 && startsWith(jpeg, markerStart + 4, end, ADOBE_HEADER)) {
+        adobeTransform = u8(jpeg, markerStart + 15)
+      }
+      if (marker in OTHER_FRAMES) return false
+      if (marker in HUFFMAN_DCT_FRAMES) {
+        val body = markerStart + 4
+        if (end - body < 6) return false
+        val precision = u8(jpeg, body)
+        val components = u8(jpeg, body + 5)
+        if (precision != 8 || end - body < 6 + components * 3) return false
+        return when (components) {
+          1 -> true
+          3 -> {
+            val rgbIds = u8(jpeg, body + 6) == 'R'.code && u8(jpeg, body + 9) == 'G'.code && u8(jpeg, body + 12) == 'B'.code
+            adobeTransform != 0 && !rgbIds
+          }
+          else -> false
+        }
+      }
+      pos = end
     }
+  }
 
   private fun startsWith(
     b: ByteArray,

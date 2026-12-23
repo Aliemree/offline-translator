@@ -41,13 +41,75 @@ class JpegSegmentsTest {
   }
 
   @Test
-  fun adobeColorTransformSegmentIsKept() {
-    val adobe = segment(0xEE, "Adobe".toByteArray(Charsets.US_ASCII) + byteArrayOf(0, 100, 0, 0, 0, 0, 2))
-    val input = byteArrayOf(0xFF.toByte(), 0xD8.toByte()) + adobe + tablesScanAndEnd()
+  fun xmpIccAndMpfSegmentsRemoved() {
+    val xmp =
+      segment(
+        0xE1,
+        "http://ns.adobe.com/xap/1.0/\u0000<x:xmpmeta><exif:GPSLatitude>41,24N</exif:GPSLatitude></x:xmpmeta>".toByteArray(
+          Charsets.US_ASCII,
+        ),
+      )
+    val icc =
+      segment(
+        0xE2,
+        "ICC_PROFILE\u0000".toByteArray(Charsets.US_ASCII) + byteArrayOf(1, 1) + "Vendor Display Profile".toByteArray(Charsets.US_ASCII),
+      )
+    val mpf = segment(0xE2, "MPF\u0000".toByteArray(Charsets.US_ASCII) + "MM".toByteArray(Charsets.US_ASCII) + ByteArray(12))
+    val input = SOI + segment(0xE0, JFIF) + xmp + icc + mpf + tablesScanAndEnd()
 
     val out = JpegSegments.stripMetadata(input)
 
-    assertArrayEquals(input, out)
+    for (needle in listOf("xmpmeta", "GPSLatitude", "ICC_PROFILE", "Vendor", "MPF")) {
+      assertFalse("$needle left in output", out.contains(needle.toByteArray(Charsets.US_ASCII)))
+    }
+    assertArrayEquals(SOI + segment(0xE0, JFIF) + tablesScanAndEnd(), out)
+  }
+
+  @Test
+  fun onlyFirstJfifKeptAndItsThumbnailDropped() {
+    val thumbnail = ByteArray(2 * 1 * 3) { 0x77 }
+    val jfifWithThumb =
+      JFIF.copyOf().also {
+        it[12] = 2
+        it[13] = 1
+      } + thumbnail
+    val jfxx = segment(0xE0, "JFXX\u0000".toByteArray(Charsets.US_ASCII) + byteArrayOf(0x13, 2, 1) + thumbnail)
+    val secondJfif = segment(0xE0, JFIF)
+    val input = SOI + segment(0xE0, jfifWithThumb) + jfxx + secondJfif + tablesScanAndEnd()
+
+    val out = JpegSegments.stripMetadata(input)
+
+    assertArrayEquals(SOI + segment(0xE0, JFIF) + tablesScanAndEnd(), out)
+  }
+
+  @Test
+  fun adobeSegmentRemoved() {
+    val adobe = segment(0xEE, "Adobe".toByteArray(Charsets.US_ASCII) + byteArrayOf(0, 100, 0, 0, 0, 0, 1))
+    val out = JpegSegments.stripMetadata(SOI + adobe + tablesScanAndEnd())
+
+    assertArrayEquals(SOI + tablesScanAndEnd(), out)
+  }
+
+  @Test
+  fun plainFramesAreEightBitHuffmanGrayOrYcc() {
+    assertTrue(JpegSegments.isPlainFrame(jpeg()))
+    assertTrue(JpegSegments.isPlainFrame(SOI + tablesScanAndEnd(sof = 0xC2)))
+    assertTrue(JpegSegments.isPlainFrame(SOI + tablesScanAndEnd(sof = 0xC1)))
+    assertTrue(JpegSegments.isPlainFrame(SOI + tablesScanAndEnd(components = 3)))
+    val adobeYcc = segment(0xEE, "Adobe".toByteArray(Charsets.US_ASCII) + byteArrayOf(0, 100, 0, 0, 0, 0, 1))
+    assertTrue(JpegSegments.isPlainFrame(SOI + adobeYcc + tablesScanAndEnd(components = 3)))
+  }
+
+  @Test
+  fun cmykArithmeticTwelveBitAndRgbFramesAreNotPlain() {
+    assertFalse("CMYK", JpegSegments.isPlainFrame(SOI + tablesScanAndEnd(components = 4)))
+    assertFalse("arithmetic", JpegSegments.isPlainFrame(SOI + tablesScanAndEnd(sof = 0xC9)))
+    assertFalse("lossless", JpegSegments.isPlainFrame(SOI + tablesScanAndEnd(sof = 0xC3)))
+    assertFalse("12-bit", JpegSegments.isPlainFrame(SOI + tablesScanAndEnd(sof = 0xC1, precision = 12)))
+    val adobeRgb = segment(0xEE, "Adobe".toByteArray(Charsets.US_ASCII) + byteArrayOf(0, 100, 0, 0, 0, 0, 0))
+    assertFalse("Adobe RGB", JpegSegments.isPlainFrame(SOI + adobeRgb + tablesScanAndEnd(components = 3)))
+    assertFalse("RGB ids", JpegSegments.isPlainFrame(SOI + tablesScanAndEnd(components = 3, ids = byteArrayOf(82, 71, 66))))
+    assertFalse("no frame", JpegSegments.isPlainFrame(SOI + segment(0xE0, JFIF) + byteArrayOf(0xFF.toByte(), 0xD9.toByte())))
   }
 
   @Test
@@ -62,7 +124,7 @@ class JpegSegmentsTest {
 
   @Test
   fun orientationIsOneWithoutExif() {
-    val bare = byteArrayOf(0xFF.toByte(), 0xD8.toByte()) + segment(0xE0, JFIF) + tablesScanAndEnd()
+    val bare = SOI + segment(0xE0, JFIF) + tablesScanAndEnd()
 
     assertEquals(1, JpegSegments.orientation(bare))
     assertEquals(1, JpegSegments.orientation(JpegSegments.stripMetadata(jpeg())))
@@ -110,6 +172,7 @@ class JpegSegmentsTest {
   }
 
   companion object {
+    private val SOI = byteArrayOf(0xFF.toByte(), 0xD8.toByte())
     private val JFIF = byteArrayOf('J'.code.toByte(), 'F'.code.toByte(), 'I'.code.toByte(), 'F'.code.toByte(), 0, 1, 1, 0, 0, 1, 0, 1, 0, 0)
 
     // 41/1, 24/1, 3000/100 written as big-endian rationals.
@@ -203,15 +266,27 @@ class JpegSegmentsTest {
     }
 
     /** DQT, SOF0, DHT, SOS, entropy-coded bytes (with a stuffed 0xFF and a restart marker) and EOI. */
-    private fun tablesScanAndEnd(): ByteArray {
+    private fun tablesScanAndEnd(
+      sof: Int = 0xC0,
+      precision: Int = 8,
+      components: Int = 1,
+      ids: ByteArray = ByteArray(components) { (it + 1).toByte() },
+    ): ByteArray {
       val dqt = segment(0xDB, byteArrayOf(0) + ByteArray(64) { 1 })
-      val sof = segment(0xC0, byteArrayOf(8, 0, 8, 0, 8, 1, 1, 0x11, 0))
+      val componentSpecs =
+        ByteArray(components * 3).also {
+          for (c in 0 until components) {
+            it[c * 3] = ids[c]
+            it[c * 3 + 1] = 0x11
+          }
+        }
+      val frame = segment(sof, byteArrayOf(precision.toByte(), 0, 8, 0, 8, components.toByte()) + componentSpecs)
       val dhtDc = segment(0xC4, byteArrayOf(0x00, 1) + ByteArray(15) + byteArrayOf(0))
       val dhtAc = segment(0xC4, byteArrayOf(0x10, 1) + ByteArray(15) + byteArrayOf(0))
       val sos = segment(0xDA, byteArrayOf(1, 1, 0, 0, 63, 0))
       val entropy = byteArrayOf(0x12, 0xFF.toByte(), 0x00, 0x34, 0xFF.toByte(), 0xD0.toByte(), 0x56)
       val eoi = byteArrayOf(0xFF.toByte(), 0xD9.toByte())
-      return dqt + sof + dhtDc + dhtAc + sos + entropy + eoi
+      return dqt + frame + dhtDc + dhtAc + sos + entropy + eoi
     }
 
     fun jpeg(

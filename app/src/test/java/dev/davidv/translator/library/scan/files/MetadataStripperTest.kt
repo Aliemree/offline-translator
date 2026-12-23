@@ -2,7 +2,9 @@ package dev.davidv.translator.library.scan.files
 
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Paint
 import androidx.exifinterface.media.ExifInterface
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.davidv.translator.storage.TempFileJanitor
@@ -215,6 +217,89 @@ class MetadataStripperTest {
         )
       }
     }
+  }
+
+  @Test
+  fun largeImagesAreScaledToTheLongSideLimit() {
+    val small = MetadataStripper(TempFileJanitor(tempRoot), maxLongSide = 100)
+    val rotated = tagged(encode(twoTone(400, 240), Bitmap.CompressFormat.JPEG, "big6.jpg"), ExifInterface.ORIENTATION_ROTATE_90)
+    val upright = tagged(encode(twoTone(400, 240), Bitmap.CompressFormat.JPEG, "big1.jpg"), ExifInterface.ORIENTATION_NORMAL)
+
+    val a = File(outDir, "a.jpg")
+    assertEquals(StripResult.Written(60, 100), small.importImage({ rotated.inputStream() }, "image/jpeg", a))
+    assertNoMetadata(a)
+    assertRedTopBlueBottom(BitmapFactory.decodeFile(a.path))
+
+    val b = File(outDir, "b.jpg")
+    assertEquals(StripResult.Written(100, 60), small.importImage({ upright.inputStream() }, "image/jpeg", b))
+    assertNoMetadata(b)
+    val decoded = BitmapFactory.decodeFile(b.path)
+    assertEquals(100, decoded.width)
+    assertEquals(60, decoded.height)
+  }
+
+  @Test
+  fun fiftyMegapixelOrientation6PhotoImports() {
+    val bitmap = Bitmap.createBitmap(8160, 6120, Bitmap.Config.ARGB_8888)
+    Canvas(bitmap).apply {
+      drawColor(Color.BLUE)
+      drawRect(0f, 0f, 4080f, 6120f, Paint().apply { color = Color.RED })
+    }
+    val source = tagged(encode(bitmap, Bitmap.CompressFormat.JPEG, "50mp.jpg"), ExifInterface.ORIENTATION_ROTATE_90)
+    bitmap.recycle()
+    val target = File(outDir, "page.jpg")
+
+    val result = import(source, "image/jpeg", target)
+
+    assertEquals(StripResult.Written(3000, 4000), result)
+    assertNoMetadata(target)
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeFile(target.path, bounds)
+    assertEquals(3000, bounds.outWidth)
+    assertEquals(4000, bounds.outHeight)
+  }
+
+  @Test
+  fun scanBudgetArithmetic() {
+    assertEquals(2, sampleSizeFor(8160, 6120, 4000))
+    assertEquals(4000 to 3000, cappedSize(4080, 3060, 4000))
+    assertEquals(1, sampleSizeFor(4000, 3000, 4000))
+    assertEquals(4000 to 3000, cappedSize(4000, 3000, 4000))
+    assertEquals(4, sampleSizeFor(16000, 1000, 4000))
+    assertEquals(4000 to 250, cappedSize(16000, 1000, 4000))
+  }
+
+  @Test
+  fun sourceOverTheByteLimitRejectedAsTooLarge() {
+    val capped = MetadataStripper(TempFileJanitor(tempRoot), maxSourceBytes = 1_000)
+    var served = 0L
+    val endless =
+      object : InputStream() {
+        override fun read(): Int {
+          served++
+          return 0x55
+        }
+      }
+
+    val result = capped.importImage({ endless }, "image/jpeg", File(outDir, "page.jpg"))
+
+    assertEquals(StripResult.Rejected(RejectReason.TOO_LARGE), result)
+    assertTrue("read $served bytes", served < 1_000_000)
+    assertEquals(emptyList<String>(), leftovers())
+  }
+
+  @Test
+  fun nonPlainJpegIsReencodedNotCopied() {
+    // Adobe APP14 with transform 0 marks the components as RGB, which stripping would lose.
+    val plain = encode(twoTone(100, 60), Bitmap.CompressFormat.JPEG, "plain.jpg").readBytes()
+    val adobe = byteArrayOf(0xFF.toByte(), 0xEE.toByte(), 0, 14) + "Adobe".toByteArray(Charsets.US_ASCII) + byteArrayOf(0, 100, 0, 0, 0, 0, 0)
+    val source = File(tmp.root, "adobe.jpg").apply { writeBytes(plain.copyOfRange(0, 2) + adobe + plain.copyOfRange(2, plain.size)) }
+    val target = File(outDir, "page.jpg")
+
+    assertEquals(StripResult.Written(100, 60), import(source, "image/jpeg", target))
+    val out = target.readBytes()
+    assertFalse(out.indexOf("Adobe".toByteArray(Charsets.US_ASCII)) >= 0)
+    assertFalse(scanData(source.readBytes()).contentEquals(scanData(out)))
   }
 
   @Test

@@ -25,4 +25,12 @@ class CameraPermissionDecisionTest {
       )
     }
   }
+
+  @Test
+  fun allowStaysAvailableInEveryDeniedState() {
+    assertEquals(listOf(CameraGateAction.ALLOW), cameraGateActions(CameraPermissionUi.REQUEST))
+    assertEquals(listOf(CameraGateAction.ALLOW, CameraGateAction.OPEN_SETTINGS), cameraGateActions(CameraPermissionUi.RATIONALE))
+    assertEquals(listOf(CameraGateAction.ALLOW, CameraGateAction.OPEN_SETTINGS), cameraGateActions(CameraPermissionUi.SETTINGS_ONLY))
+    assertEquals(emptyList<CameraGateAction>(), cameraGateActions(CameraPermissionUi.GRANTED))
+  }
 }

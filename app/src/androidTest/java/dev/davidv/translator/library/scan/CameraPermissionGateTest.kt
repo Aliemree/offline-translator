@@ -71,8 +71,14 @@ class CameraPermissionGateTest {
     compose.waitForIdle()
 
     compose.onNodeWithText(rationale).performScrollTo().assertIsDisplayed()
-    compose.onNodeWithText(allow).assertDoesNotExist()
+    compose.onNodeWithText(allow).performScrollTo().assertIsDisplayed().assertHeightIsAtLeast(48.dp)
     compose.onNodeWithText(settings).performScrollTo().assertIsDisplayed()
+
+    ui = CameraPermissionUi.REQUEST
+    compose.waitForIdle()
+
+    compose.onNodeWithText(allow).performScrollTo().assertIsDisplayed()
+    compose.onNodeWithText(settings).assertDoesNotExist()
     compose.onNodeWithTag("camera").assertDoesNotExist()
   }
 

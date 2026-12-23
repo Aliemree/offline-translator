@@ -8,6 +8,7 @@ import android.content.ContextWrapper
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.SystemClock
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -29,6 +30,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -54,7 +56,11 @@ enum class CameraPermissionUi {
   /** Denied, and the system will still show its dialog: explanation, "Allow" and "Open settings". */
   RATIONALE,
 
-  /** Denied and the system no longer asks: explanation and "Open settings" only. */
+  /**
+   * Asked before and no rationale: either denied for good or the dialog was dismissed, which
+   * Android reports the same way. Explanation, "Allow" and "Open settings"; "Allow" goes on to
+   * Settings only when the system denies without showing its dialog.
+   */
   SETTINGS_ONLY,
 
   /** Granted: the gated content. */
@@ -77,15 +83,52 @@ fun cameraPermissionUi(
     else -> CameraPermissionUi.REQUEST
   }
 
+/** Buttons the gate offers besides the gallery. */
+enum class CameraGateAction { ALLOW, OPEN_SETTINGS }
+
+fun cameraGateActions(ui: CameraPermissionUi): List<CameraGateAction> =
+  when (ui) {
+    CameraPermissionUi.GRANTED -> emptyList()
+    CameraPermissionUi.REQUEST -> listOf(CameraGateAction.ALLOW)
+    CameraPermissionUi.RATIONALE, CameraPermissionUi.SETTINGS_ONLY -> listOf(CameraGateAction.ALLOW, CameraGateAction.OPEN_SETTINGS)
+  }
+
+/** A denial faster than this came from the system without a dialog: the permission is denied for good. */
+internal const val IMMEDIATE_DENIAL_MS = 500L
+
 internal const val CAMERA_PERMISSION_PREFS = "camera_permission"
 private const val KEY_ASKED = "asked"
 
-/** Reads the camera permission state; without an activity in [context] no rationale can be shown. */
+/**
+ * Reads the camera permission state; without an activity in [context] no rationale can be shown.
+ * Seeing the permission granted clears the "asked" flag: a one-time or later revoked grant lets
+ * the system ask again, so it must not be mistaken for a permanent denial.
+ */
 internal fun readCameraPermissionUi(context: Context): CameraPermissionUi {
   val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+  val prefs = context.getSharedPreferences(CAMERA_PERMISSION_PREFS, Context.MODE_PRIVATE)
+  if (granted) {
+    if (prefs.getBoolean(KEY_ASKED, false)) prefs.edit().remove(KEY_ASKED).apply()
+    return CameraPermissionUi.GRANTED
+  }
   val rationale = context.findActivity()?.let { ActivityCompat.shouldShowRequestPermissionRationale(it, Manifest.permission.CAMERA) } ?: false
-  val asked = context.getSharedPreferences(CAMERA_PERMISSION_PREFS, Context.MODE_PRIVATE).getBoolean(KEY_ASKED, false)
-  return cameraPermissionUi(granted, rationale, asked)
+  return cameraPermissionUi(false, rationale, prefs.getBoolean(KEY_ASKED, false))
+}
+
+/**
+ * Records the answer to a camera request launched [elapsedMs] ago. Returns true when the user
+ * tapped "Allow" ([fromUserTap]) and the system denied at once without a dialog and without a
+ * rationale: only Settings can grant the permission then.
+ */
+internal fun cameraPermissionResult(
+  context: Context,
+  granted: Boolean,
+  elapsedMs: Long,
+  fromUserTap: Boolean,
+): Boolean {
+  markCameraPermissionAsked(context)
+  if (granted || !fromUserTap || elapsedMs >= IMMEDIATE_DENIAL_MS) return false
+  return readCameraPermissionUi(context) == CameraPermissionUi.SETTINGS_ONLY
 }
 
 /** Records that the system camera dialog has been answered once, so a later silent denial means "permanent". */
@@ -107,9 +150,10 @@ private tailrec fun Context.findActivity(): Activity? =
 
 /**
  * Shows [content] only while the camera permission is granted. The permission is requested the
- * first time the gate is shown, never earlier. Otherwise [rationale] is shown with "Allow" while
- * the system can still ask, and "Open settings"; [onGallery], when given, stays available in every
- * denied state so pages can still be added without the camera. The state is read again whenever
+ * first time the gate is shown, never earlier. Otherwise [rationale] is shown with "Allow" and,
+ * once asked, "Open settings"; "Allow" opens Settings itself only when the system denies without a
+ * dialog. [onGallery], when given, stays available in every denied state so pages can still be
+ * added without the camera. The state is read again whenever
  * the screen resumes, so a permission granted in system settings takes effect on return.
  */
 @Composable
@@ -121,11 +165,27 @@ fun CameraPermissionGate(
 ) {
   val context = LocalContext.current
   var ui by remember { mutableStateOf(readCameraPermissionUi(context)) }
+  val openSettings = {
+    try {
+      context.startActivity(appSettingsIntent(context))
+    } catch (_: ActivityNotFoundException) {
+      // Some builds ship without the per-app settings page; the explanation stays on screen.
+    }
+  }
+  var launchedAt by remember { mutableLongStateOf(0L) }
+  var launchedByTap by remember { mutableStateOf(false) }
   val launcher =
-    rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
-      markCameraPermissionAsked(context)
+    rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+      val elapsed = SystemClock.elapsedRealtime() - launchedAt
+      if (cameraPermissionResult(context, granted, elapsed, launchedByTap)) openSettings()
       ui = readCameraPermissionUi(context)
     }
+
+  fun request(byTap: Boolean) {
+    launchedAt = SystemClock.elapsedRealtime()
+    launchedByTap = byTap
+    launcher.launch(Manifest.permission.CAMERA)
+  }
   val lifecycleOwner = LocalLifecycleOwner.current
   DisposableEffect(lifecycleOwner) {
     val observer =
@@ -140,20 +200,14 @@ fun CameraPermissionGate(
   LaunchedEffect(Unit) {
     if (ui == CameraPermissionUi.REQUEST && !requested) {
       requested = true
-      launcher.launch(Manifest.permission.CAMERA)
+      request(byTap = false)
     }
   }
   CameraPermissionGateContent(
     ui = ui,
     rationale = rationale,
-    onAllow = { launcher.launch(Manifest.permission.CAMERA) },
-    onOpenSettings = {
-      try {
-        context.startActivity(appSettingsIntent(context))
-      } catch (_: ActivityNotFoundException) {
-        // Some builds ship without the per-app settings page; the explanation stays on screen.
-      }
-    },
+    onAllow = { request(byTap = true) },
+    onOpenSettings = openSettings,
     onGallery = onGallery,
     modifier = modifier,
     content = content,
@@ -194,12 +248,13 @@ internal fun CameraPermissionGateContent(
         modifier = Modifier.padding(bottom = 4.dp),
       )
       val buttonModifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-      if (ui != CameraPermissionUi.SETTINGS_ONLY) {
+      val actions = cameraGateActions(ui)
+      if (CameraGateAction.ALLOW in actions) {
         Button(onClick = onAllow, modifier = buttonModifier) {
           Text(stringResource(R.string.camera_permission_allow), textAlign = TextAlign.Center)
         }
       }
-      if (ui != CameraPermissionUi.REQUEST) {
+      if (CameraGateAction.OPEN_SETTINGS in actions) {
         OutlinedButton(onClick = onOpenSettings, modifier = buttonModifier) {
           Text(stringResource(R.string.camera_open_settings), textAlign = TextAlign.Center)
         }
