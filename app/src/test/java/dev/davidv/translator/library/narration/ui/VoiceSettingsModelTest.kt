@@ -72,6 +72,7 @@ class VoiceSettingsModelTest {
   private val player = FakePlayer()
   private var pauseGate: CompletableDeferred<Unit>? = null
   private var narrationPauses = true
+  private var enqueueAccepted = true
   private val cleared = mutableListOf<String>()
   private val packs = mutableMapOf("tr" to "tts-piper-tr", "en" to "tts-piper-en")
   private val downloadStates = MutableStateFlow<Map<VoicePackKey, VoicePackDownload>>(emptyMap())
@@ -109,7 +110,10 @@ class VoiceSettingsModelTest {
       defaultVoicePack = { packs[it] },
       voicePackSize = { 63_000_000L },
       languageName = { if (it == "en") "English" else it },
-      downloadVoice = { lang, pack -> downloads += lang to pack },
+      downloadVoice = { lang, pack ->
+        downloads += lang to pack
+        enqueueAccepted
+      },
       changes = changes,
       downloads = downloadStates,
     )
@@ -304,6 +308,31 @@ class VoiceSettingsModelTest {
       assertNull(model.state.value.originalVoiceDownload)
       assertTrue(model.state.value.originalAvailable)
     }
+
+  @Test
+  fun refusedEnqueueShowsFailureWithRetry() =
+    runTest {
+      language = BookLanguage("en", translate = true)
+      enqueueAccepted = false
+      val model = model()
+
+      model.download(model.state.value.originalVoiceDownload!!)
+
+      val offer = model.state.value.originalVoiceDownload!!
+      assertEquals(VoicePackDownload.Failed, offer.download)
+      assertTrue(offer.startable)
+      enqueueAccepted = true
+      model.download(offer)
+      assertEquals(VoicePackDownload.Running(0), model.state.value.originalVoiceDownload?.download)
+    }
+
+  @Test
+  fun previewPausesThroughTheSessionOnlyWhenAResumeCanBePending() {
+    assertTrue(previewPausesThroughSession(bookBound = true, playing = true, serviceRunning = false))
+    assertTrue(previewPausesThroughSession(bookBound = true, playing = false, serviceRunning = true))
+    assertFalse(previewPausesThroughSession(bookBound = true, playing = false, serviceRunning = false))
+    assertFalse(previewPausesThroughSession(bookBound = false, playing = false, serviceRunning = true))
+  }
 
   @Test
   fun languageWithoutAPackCannotBeDownloaded() =

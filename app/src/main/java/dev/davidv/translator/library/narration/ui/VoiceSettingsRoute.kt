@@ -23,6 +23,7 @@ import dev.davidv.translator.library.data.OkumaHaneDatabase
 import dev.davidv.translator.library.narration.NarrationStatus
 import dev.davidv.translator.library.narration.ReadMode
 import dev.davidv.translator.library.narration.media.NarrationRemote
+import dev.davidv.translator.library.narration.media.NarrationService
 import dev.davidv.translator.library.narration.text.TurkishSpeechNormalizer
 import dev.davidv.translator.library.text.LanguageCodes
 import dev.davidv.translator.library.text.MissingPackException
@@ -152,7 +153,14 @@ private class AppVoiceSettings(
               // With a book bound the pause always goes through the media session, also when
               // narration is paused already: a pause after a transient focus loss still has a
               // resume pending, and only a user pause there cancels it.
-              if (session.state.value.bookId != null && !remote.pause()) session.pause()
+              val current = session.state.value
+              val throughSession =
+                previewPausesThroughSession(
+                  bookBound = current.bookId != null,
+                  playing = current.snapshot.status in PLAYING,
+                  serviceRunning = NarrationService.running,
+                )
+              if (throughSession && !remote.pause()) session.pause()
               withTimeoutOrNull(PAUSE_WAIT_MS) { session.state.first { it.snapshot.status !in PLAYING } } != null
             },
             synthesize = { text, language, voice, speed -> app.narrationSynth().synthesize(text, language, voice, speed) },
@@ -169,7 +177,9 @@ private class AppVoiceSettings(
             voicePackSize = { catalog().sizeBytesForFeature(it, Feature.TTS) },
             languageName = { code -> catalog().languageByCode(code)?.localizedName() ?: code },
             downloadVoice = { code, packId ->
-              catalog().languageByCode(code)?.let { app.downloadManager.enqueue(DownloadRequest.Tts(it, packId)) }
+              val language = catalog().languageByCode(code)
+              if (language != null) app.downloadManager.enqueue(DownloadRequest.Tts(language, packId))
+              language != null
             },
             changes = app.catalogRepository.catalog.drop(1).map { },
             downloads = app.downloadManager.state.map(::voicePackDownloads),

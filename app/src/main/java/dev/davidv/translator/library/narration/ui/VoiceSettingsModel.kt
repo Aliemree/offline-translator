@@ -120,6 +120,18 @@ data class VoiceSheetState(
   val loading: Boolean = false,
 )
 
+/**
+ * Whether a preview pauses narration through the media session first. That pause cancels a
+ * resume left pending by a transient focus loss, which can exist only while narration plays or
+ * the narration service runs. Otherwise nothing is paused, so a stopped service is not started
+ * and a dismissed notification does not come back.
+ */
+fun previewPausesThroughSession(
+  bookBound: Boolean,
+  playing: Boolean,
+  serviceRunning: Boolean,
+): Boolean = bookBound && (playing || serviceRunning)
+
 /** Plays a voice preview; one preview at a time. */
 interface VoicePreviewPlayer {
   /** Plays [audio] in order, replacing any preview; [onFinished] runs once when it ends, fails or is stopped. */
@@ -161,7 +173,8 @@ class VoiceSettingsPorts(
   val defaultVoicePack: (language: String) -> String?,
   val voicePackSize: (language: String) -> Long,
   val languageName: (language: String) -> String,
-  val downloadVoice: (language: String, packId: String) -> Unit,
+  /** Enqueues the download of [packId]; false when it could not be enqueued. */
+  val downloadVoice: (language: String, packId: String) -> Boolean,
   val changes: Flow<Unit> = emptyFlow(),
   val downloads: Flow<Map<VoicePackKey, VoicePackDownload>> = emptyFlow(),
 )
@@ -290,8 +303,10 @@ class VoiceSettingsModel(
     val live = listOfNotNull(current.spokenVoiceDownload, current.originalVoiceDownload).first { it.language == offer.language }
     val packId = live.packId ?: return
     if (!live.startable) return
-    ports.downloadVoice(live.language, packId)
-    downloads = downloads + (VoicePackKey(live.language, packId) to VoicePackDownload.Running(0))
+    // Shown as running only once the download manager took it; otherwise as failed, with a retry.
+    val started = ports.downloadVoice(live.language, packId)
+    val shown = if (started) VoicePackDownload.Running(0) else VoicePackDownload.Failed
+    downloads = downloads + (VoicePackKey(live.language, packId) to shown)
     mutableState.value = withDownloads(mutableState.value)
   }
 

@@ -358,7 +358,7 @@ class VoiceSettingsSheetTest {
             defaultVoicePack = { null },
             voicePackSize = { 0L },
             languageName = { it },
-            downloadVoice = { _, _ -> },
+            downloadVoice = { _, _ -> true },
           ),
         scope = scope,
       )

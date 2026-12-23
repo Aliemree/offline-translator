@@ -65,6 +65,7 @@ class NarrationService : MediaSessionService() {
 
   override fun onCreate() {
     super.onCreate()
+    running = true
     host = (application as? NarrationHostProvider)?.narrationHost()
       ?: testHost
       ?: error("The application does not provide narration")
@@ -101,6 +102,7 @@ class NarrationService : MediaSessionService() {
   }
 
   override fun onDestroy() {
+    running = false
     handler.removeCallbacks(idleStop)
     scope.cancel()
     session?.run {
@@ -245,6 +247,11 @@ class NarrationService : MediaSessionService() {
   companion object {
     /** How long the service stays without narration playing before it stops itself. */
     const val IDLE_TIMEOUT_MS = 10 * 60 * 1000L
+
+    /** True from the service's creation to its destruction in this process. */
+    @Volatile
+    var running: Boolean = false
+      private set
 
     /** The narration host used when the application does not provide one; for Robolectric tests. */
     @VisibleForTesting
