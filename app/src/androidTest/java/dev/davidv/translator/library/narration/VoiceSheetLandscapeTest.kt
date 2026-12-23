@@ -2,7 +2,9 @@ package dev.davidv.translator.library.narration
 
 import android.content.pm.ActivityInfo
 import android.content.res.Configuration
+import android.os.Build
 import android.os.SystemClock
+import android.view.inspector.WindowInspector
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.layout.boundsInRoot
@@ -129,7 +131,7 @@ class VoiceSheetLandscapeTest {
     val bars = systemBars()
     val sheet = boundsOf("voice-sheet")
     val last = boundsOf("voice-book-only")
-    println("VoiceSheetLandscapeTest root=$root bars=$bars sheet=$sheet last=$last")
+    println("VoiceSheetLandscapeTest root=$root bars=$bars sheet=$sheet last=$last windows=${windowInsetsReport()}")
     assertTrue("sheet window $root is not landscape", root.width > root.height)
     assertTrue("sheet $sheet runs under the status bar ($bars)", sheet.top >= bars.top - 1f)
     assertTrue("sheet $sheet leaves window $root", sheet.bottom <= root.height + 1f)
@@ -155,6 +157,21 @@ class VoiceSheetLandscapeTest {
       .layoutInfo.coordinates
       .findRootCoordinates()
       .size
+
+  // Every window of the app with its screen position and status bar inset, for a failure report.
+  private fun windowInsetsReport(): String {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return "n/a"
+    var report = ""
+    InstrumentationRegistry.getInstrumentation().runOnMainSync {
+      report =
+        WindowInspector.getGlobalWindowViews().joinToString { view ->
+          val location = IntArray(2).also(view::getLocationOnScreen)
+          val top = ViewCompat.getRootWindowInsets(view)?.getInsets(WindowInsetsCompat.Type.statusBars())?.top
+          "${view.javaClass.simpleName}@${location[0]},${location[1]} ${view.width}x${view.height} statusTop=$top"
+        }
+    }
+    return report
+  }
 
   private fun windowSize(): IntSize {
     var size = IntSize.Zero
