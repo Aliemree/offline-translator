@@ -27,6 +27,21 @@ sealed interface MainSelection {
     val targets: TargetTabs,
   ) : MainSelection {
     val target: Language get() = targets.active
+
+    fun remembered(): LanguagePairMemory = LanguagePairMemory(source.code, target.code)
+  }
+}
+
+/** The main screen's last picked pair, by language code, restored when the app starts again. */
+data class LanguagePairMemory(
+  val sourceCode: String,
+  val targetCode: String,
+) {
+  companion object {
+    fun parse(
+      sourceCode: String?,
+      targetCode: String?,
+    ): LanguagePairMemory? = if (sourceCode == null || targetCode == null) null else LanguagePairMemory(sourceCode, targetCode)
   }
 }
 
@@ -40,6 +55,7 @@ class MainSelectionRules(
 
   fun initial(): MainSelection {
     if (!availability.hasLanguages) return MainSelection.NoLanguages
+    remembered()?.let { return it }
     val targets = availability.targetLanguages()
     val defaultTarget = targets.firstOrNull { it.code == settings.defaultTargetLanguageCode }
     val candidates = listOfNotNull(defaultTarget) + targets.filter { it.isEnglish } + targets
@@ -94,6 +110,18 @@ class MainSelectionRules(
     val kept = targets.tabs.filter { it != source && canTranslate(source, it) }
     if (kept.isEmpty()) return alternateTarget(source)?.let(TargetTabs::of)
     return (targets.tabs - kept.toSet()).fold(targets, TargetTabs::remove)
+  }
+
+  // The last picked target while it is still installed as a target. Its source follows a fixed
+  // configured source first, then the remembered one, then any source that reaches the target.
+  private fun remembered(): MainSelection.Ready? {
+    val memory = settings.lastMainPair ?: return null
+    val target = availability.targetLanguages().firstOrNull { it.code == memory.targetCode } ?: return null
+    val rememberedSource =
+      sources.firstOrNull { it.code == memory.sourceCode && it != target && canTranslate(it, target) }
+    val source =
+      (if (settings.defaultSource is StoredSource.Fixed) null else rememberedSource) ?: sourceFor(target) ?: return null
+    return MainSelection.Ready(source, TargetTabs.of(target))
   }
 
   private fun sourceFor(target: Language): Language? {

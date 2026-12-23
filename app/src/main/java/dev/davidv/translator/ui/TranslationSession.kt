@@ -359,6 +359,7 @@ class TranslationSession(
     if (targets == selection.targets) return
     val next = selection.copy(targets = targets)
     _selection.value = next
+    rememberPair(next)
     if (next.target != selection.target) {
       _output.value = null
       retranslate(next)
@@ -381,8 +382,16 @@ class TranslationSession(
 
   private fun select(next: MainSelection.Ready) {
     _selection.value = next
+    rememberPair(next)
     _output.value = null
     retranslate(next)
+  }
+
+  // Only pairs the user picked are stored; a pair the catalog forced after a deletion is not, so
+  // the picked one comes back once its language is installed again.
+  private fun rememberPair(selection: MainSelection.Ready) {
+    val pair = selection.remembered()
+    settingsManager.update { it.copy(lastMainPair = pair) }
   }
 
   private fun resetInput(next: MainInput) {

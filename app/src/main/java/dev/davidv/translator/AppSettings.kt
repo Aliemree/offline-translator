@@ -38,7 +38,9 @@ enum class HttpServerBindMode(
 }
 
 data class AppSettings(
-  val defaultTargetLanguageCode: String = "en",
+  // Turkish is the reading language of this app; a language that is not installed falls back to
+  // English in every selection rule.
+  val defaultTargetLanguageCode: String = "tr",
   val defaultSource: StoredSource = StoredSource.Auto,
   val catalogIndexUrl: String = Constants.DEFAULT_CATALOG_INDEX_URL,
   val backgroundMode: BackgroundMode = BackgroundMode.AUTO_DETECT,
@@ -55,6 +57,7 @@ data class AppSettings(
   val readonlyPopupSize: ReadonlyPopupSize = ReadonlyPopupSize.DEFAULT,
   val mainInputSplit: InputSplit = InputSplit.DEFAULT,
   val overlayLanguages: OverlayLanguageMemory? = null,
+  val lastMainPair: LanguagePairMemory? = null,
   val addSpacesForJapaneseTransliteration: Boolean = true,
   val ttsPlaybackSpeed: Float = 1.0f,
   val ttsPlaybackSpeedOverrides: Map<String, Float> = emptyMap(),

@@ -98,6 +98,8 @@ class SettingsManager(
       ) ?: defaults.readonlyPopupSize
     val overlayLanguages =
       OverlayLanguageMemory.parse(prefs.getString("overlay_source_language", null), prefs.getString("overlay_target_language", null))
+    val lastMainPair =
+      LanguagePairMemory.parse(prefs.getString("main_source_language", null), prefs.getString("main_target_language", null))
     val mainInputSplit =
       InputSplit.parse(prefs.getFloat("main_input_split", defaults.mainInputSplit.fraction))
         ?: defaults.mainInputSplit
@@ -180,6 +182,7 @@ class SettingsManager(
       readonlyPopupSize = readonlyPopupSize,
       mainInputSplit = mainInputSplit,
       overlayLanguages = overlayLanguages,
+      lastMainPair = lastMainPair,
       addSpacesForJapaneseTransliteration = addSpacesForJapaneseTransliteration,
       ttsPlaybackSpeed = ttsPlaybackSpeed,
       ttsPlaybackSpeedOverrides = ttsPlaybackSpeedOverrides,
@@ -269,6 +272,16 @@ class SettingsManager(
         } else {
           putString("overlay_source_language", overlayLanguages.source.encoded)
           putString("overlay_target_language", overlayLanguages.targetCode)
+        }
+      }
+      if (newSettings.lastMainPair != currentSettings.lastMainPair) {
+        val pair = newSettings.lastMainPair
+        if (pair == null) {
+          remove("main_source_language")
+          remove("main_target_language")
+        } else {
+          putString("main_source_language", pair.sourceCode)
+          putString("main_target_language", pair.targetCode)
         }
       }
       if (newSettings.mainInputSplit != currentSettings.mainInputSplit) {

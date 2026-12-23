@@ -29,7 +29,8 @@ class MainSelectionRulesTest {
   private val fr = lang("fr")
   private val de = lang("de")
   private val be = lang("be")
-  private val all = listOf(de, en, es, fr, be)
+  private val tr = lang("tr")
+  private val all = listOf(de, en, es, fr, be, tr)
 
   // Installed en↔X directions; X→Y pivots through English like the native catalog.
   private fun availability(directions: Set<Pair<Language, Language>>): LanguageAvailabilityState {
@@ -235,6 +236,52 @@ class MainSelectionRulesTest {
     val settings = AppSettings(defaultTargetLanguageCode = "en", defaultSource = StoredSource.Fixed("en"))
     val usable = usableDefaults(settings, availability(both(es)))
     assertEquals(StoredSource.Auto, usable.defaultSource)
+  }
+
+  @Test
+  fun `with nothing chosen the target is turkish when it is installed`() {
+    assertEquals(ready(de, tr), rules(both(de, tr)).initial())
+  }
+
+  @Test
+  fun `the first catalog publish restores the last picked pair`() {
+    val settings = AppSettings(lastMainPair = LanguagePairMemory(sourceCode = "fr", targetCode = "es"))
+    assertEquals(ready(fr, es), rules(both(de, es, fr), settings).reconciled(MainSelection.NoLanguages))
+  }
+
+  @Test
+  fun `the last picked pair wins over the configured target`() {
+    val settings = AppSettings(defaultTargetLanguageCode = "de", lastMainPair = LanguagePairMemory("en", "tr"))
+    assertEquals(ready(en, tr), rules(both(de, tr), settings).initial())
+  }
+
+  @Test
+  fun `a configured fixed source wins over the remembered source`() {
+    val settings = AppSettings(defaultSource = StoredSource.Fixed("es"), lastMainPair = LanguagePairMemory("fr", "tr"))
+    assertEquals(ready(es, tr), rules(both(es, fr, tr), settings).initial())
+  }
+
+  @Test
+  fun `a remembered source that is gone keeps the remembered target`() {
+    val settings = AppSettings(lastMainPair = LanguagePairMemory("fr", "es"))
+    assertEquals(ready(de, es), rules(both(de, es), settings).initial())
+  }
+
+  @Test
+  fun `a remembered target that is gone falls back to the defaults`() {
+    val settings = AppSettings(lastMainPair = LanguagePairMemory("de", "fr"))
+    assertEquals(ready(de, tr), rules(both(de, tr), settings).initial())
+  }
+
+  @Test
+  fun `a remembered source installed only as a target keeps the remembered target`() {
+    val settings = AppSettings(lastMainPair = LanguagePairMemory("be", "en"))
+    assertEquals(ready(es, en), rules(setOf(en to be, es to en), settings).initial())
+  }
+
+  @Test
+  fun `a selection is remembered by its source and active target`() {
+    assertEquals(LanguagePairMemory("fr", "es"), ready(fr, es, en).remembered())
   }
 
   @Test
