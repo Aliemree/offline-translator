@@ -121,9 +121,10 @@ class NarrationErrorActions(
  *
  * Above them: the [chip] that brings the reader back to the narrated sentence, "Read from this
  * sentence" when [canReadFromSelection], the error that stopped narration with its actions
- * ([errorActions]), a note when the book language is unknown, and a note line for pages and
- * sentences that were passed over. While a missing voice downloads ([voiceDownload]) its
- * progress replaces the download button; a failed download offers to try again.
+ * ([errorActions]), a note when the book language is unknown or still being worked out, and a
+ * note line for pages and sentences that were passed over. While a missing voice downloads
+ * ([voiceDownload]) its progress replaces the download button; a failed download offers to try
+ * again.
  *
  * The bar is at most [maxHeight] tall: the controls always show in full and the lines above them
  * scroll, so a phone at a large font keeps most of its height for the book.
@@ -204,7 +205,19 @@ private fun BarLines(
     }
   }
   ErrorLine(state, errorActions, voiceDownload)
+  if (state.resolvingLanguage) LanguageLine()
   NoteLine(state.snapshot)
+}
+
+/** Says that narration waits while the book's language is worked out from its pages. */
+@Composable
+private fun LanguageLine() {
+  Text(
+    stringResource(R.string.narration_resolving_language),
+    style = MaterialTheme.typography.bodySmall,
+    color = MaterialTheme.colorScheme.onSurfaceVariant,
+    modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 2.dp).testTag("narration-resolving-language"),
+  )
 }
 
 @Composable

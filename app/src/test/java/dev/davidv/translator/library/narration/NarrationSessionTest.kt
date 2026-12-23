@@ -28,6 +28,7 @@ import dev.davidv.translator.library.text.RawLine
 import dev.davidv.translator.library.text.RawPageLayout
 import dev.davidv.translator.library.translate.HeavyWorkQueue
 import dev.davidv.translator.parseVoiceOverride
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
@@ -187,27 +188,30 @@ class NarrationSessionTest {
     charX1 = List(text.length) { 72f + (it + 1) * 6f },
   )
 
-  private fun session(preferences: NarrationPreferences = prefs) =
-    NarrationSession(
-      bookText = bookText,
-      library = library,
-      settingsDao = db.bookSettingsDao(),
-      resolveVoice = { language, override, speed ->
-        resolveCalls += Triple(language, override, speed)
-        // As the speech service: without a book voice, the global voice of the language.
-        val voice = override ?: parseVoiceOverride(settings.ttsVoiceOverrides[language])
-        ResolvedVoice(language, voice?.packId, voice?.voiceName, speed ?: 1f)
-      },
-      hasVoice = { it in voices },
-      voiceInstalled = { language, voice -> language == "tr" && voice.packId == TR_PACK },
-      updateSettings = { update -> settings = update(settings) },
-      synth = { recordingSynth },
-      sinkFactory = { AudioSinkFactory { rate -> VirtualClockAudioSink(rate, rate * 5, clock) } },
-      prefs = preferences,
-      scope = sessionScope,
-      nowMs = System::currentTimeMillis,
-      engineConfig = EngineConfig(pollMs = POLL_MS),
-    )
+  private fun session(
+    preferences: NarrationPreferences = prefs,
+    engineDispatcher: () -> CoroutineDispatcher = NarrationEngine::confinedDispatcher,
+  ) = NarrationSession(
+    bookText = bookText,
+    library = library,
+    settingsDao = db.bookSettingsDao(),
+    resolveVoice = { language, override, speed ->
+      resolveCalls += Triple(language, override, speed)
+      // As the speech service: without a book voice, the global voice of the language.
+      val voice = override ?: parseVoiceOverride(settings.ttsVoiceOverrides[language])
+      ResolvedVoice(language, voice?.packId, voice?.voiceName, speed ?: 1f)
+    },
+    hasVoice = { it in voices },
+    voiceInstalled = { language, voice -> language == "tr" && voice.packId == TR_PACK },
+    updateSettings = { update -> settings = update(settings) },
+    synth = { recordingSynth },
+    sinkFactory = { AudioSinkFactory { rate -> VirtualClockAudioSink(rate, rate * 5, clock) } },
+    prefs = preferences,
+    scope = sessionScope,
+    nowMs = System::currentTimeMillis,
+    engineDispatcher = engineDispatcher,
+    engineConfig = EngineConfig(pollMs = POLL_MS),
+  )
 
   private fun addBook(
     id: String,
@@ -722,6 +726,47 @@ class NarrationSessionTest {
     assertEquals(NarrationStatus.IDLE, session.status())
     assertTrue("spoken ${synth.calls}", synth.calls.isEmpty())
     awaitUntil({ "session jobs ${sessionJobs()}, before $jobs" }) { sessionJobs() == jobs }
+  }
+
+  @Test
+  fun languageDetectionIsShownWhileTheStartWaitsForIt() {
+    addBook("b1", null)
+    val session = session()
+    val (release, start) = session.startHeldAtLanguage("b1")
+
+    assertTrue("state ${session.state.value}", session.state.value.resolvingLanguage)
+    release.countDown()
+    assertTrue(runBlocking { start.await() })
+    assertFalse(session.state.value.resolvingLanguage)
+    session.playUntil("p0:s0")
+    assertFalse(session.state.value.resolvingLanguage)
+  }
+
+  @Test
+  fun storedLanguageIsNeverShownAsDetected() {
+    addBook("b1", "tr")
+    val session = session()
+    val shown = AtomicBoolean(false)
+    val watch = scope.launch(Dispatchers.Unconfined) { session.state.collect { if (it.resolvingLanguage) shown.set(true) } }
+
+    assertTrue(runBlocking { session.startBook("b1") })
+    session.playUntil("p0:s0")
+
+    watch.cancel()
+    assertFalse(shown.get())
+  }
+
+  @Test
+  fun unknownLanguageEndsTheDetectionState() {
+    addBook("b1", null)
+    engine.detect = { null }
+    val session = session()
+
+    assertFalse(runBlocking { session.startBook("b1") })
+
+    assertFalse(session.state.value.resolvingLanguage)
+    assertNull(session.state.value.voiceLanguage)
+    assertEquals(NarrationStatus.IDLE, session.status())
   }
 
   @Test

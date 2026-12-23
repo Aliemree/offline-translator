@@ -7,6 +7,7 @@ import dev.davidv.translator.library.data.BookSettingsDao
 import dev.davidv.translator.library.data.BookSettingsEntity
 import dev.davidv.translator.library.data.OkumaHaneDatabase
 import dev.davidv.translator.library.reader.PdfRect
+import dev.davidv.translator.library.text.FailureReason
 import dev.davidv.translator.library.text.MissingPackException
 import dev.davidv.translator.library.text.MissingPackKind
 import dev.davidv.translator.library.text.PageExtractionException
@@ -429,6 +430,18 @@ class BookLanguageResolverTest {
       } catch (e: MissingPackException) {
         assertEquals(MissingPackKind.OCR, e.kind)
       }
+      assertNull(dao.get(BOOK))
+    }
+
+  @Test
+  fun scannedBookWhoseOcrFailsStopsAfterTheFrontScan() =
+    runTest {
+      insertBook(100)
+      for (i in 0 until 100) pages[i] = Fails(PageExtractionException("OCR failed", reason = FailureReason.OCR_FAILED))
+
+      assertEquals(BookLanguage(null, false), resolver().resolve(BOOK, 100))
+      // Pages that needed OCR mark the book as scanned even when OCR could not read them.
+      assertEquals(listOf(0, 1, 20, 33, 50), pageCalls.map { it.first })
       assertNull(dao.get(BOOK))
     }
 

@@ -62,6 +62,8 @@ sealed interface SleepChoice {
  * What the app-wide narration shows. [bookId] is null when no book is bound. [voiceLanguage] is
  * null while the book language is unknown; the reader then asks the user for it. [chapters] is
  * true when the book has a usable table of contents, so "end of chapter" can be offered.
+ * [resolvingLanguage] is true while a start waits for the language of a book that has none
+ * stored, which it works out from the book's pages.
  */
 data class NarrationUiState(
   val bookId: String? = null,
@@ -69,6 +71,7 @@ data class NarrationUiState(
   val readMode: ReadMode = ReadMode.TRANSLATION,
   val voiceLanguage: String? = null,
   val chapters: Boolean = false,
+  val resolvingLanguage: Boolean = false,
   val snapshot: NarrationSnapshot = NarrationSnapshot(),
 )
 
@@ -526,7 +529,16 @@ class NarrationSession(
       publish(token) { NarrationUiState() }
       return false
     }
-    publish(token) { NarrationUiState(book.id, book.title, snapshot = NarrationSnapshot(status = NarrationStatus.PREPARING)) }
+    // A book without a stored language is sampled first, which can take a while on a scanned book.
+    val detecting = settingsDao.get(book.id)?.sourceLanguage.isNullOrBlank()
+    publish(token) {
+      NarrationUiState(
+        book.id,
+        book.title,
+        resolvingLanguage = detecting,
+        snapshot = NarrationSnapshot(status = NarrationStatus.PREPARING),
+      )
+    }
     val resolution = resolve(book)
     if (resolution !is Resolution.Ready) {
       publish(token) { resolution.state }

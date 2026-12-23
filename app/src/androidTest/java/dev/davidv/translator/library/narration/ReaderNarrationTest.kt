@@ -447,6 +447,16 @@ class ReaderNarrationTest {
   }
 
   @Test
+  fun languageDetectionIsShownOnTheBar() {
+    bar(NarrationUiState(bookId = "b", resolvingLanguage = true, snapshot = NarrationSnapshot(status = NarrationStatus.PREPARING)))
+
+    rule
+      .onNodeWithTag("narration-resolving-language")
+      .assertIsDisplayed()
+      .assert(hasText(context.getString(R.string.narration_resolving_language)))
+  }
+
+  @Test
   fun otherBookShowsNoNarrationHighlight() {
     val bookA = importBook()
     val bookB = importBook()

@@ -3,6 +3,7 @@ package dev.davidv.translator.library.translate
 import android.util.Log
 import dev.davidv.translator.library.data.BookSettingsDao
 import dev.davidv.translator.library.data.BookSettingsEntity
+import dev.davidv.translator.library.text.FailureReason
 import dev.davidv.translator.library.text.LanguageCodes
 import dev.davidv.translator.library.text.MissingPackException
 import dev.davidv.translator.library.text.PageExtractionException
@@ -37,8 +38,9 @@ data class BookLanguage(
  * when any page was detected as Turkish. Codes are kept in the form of [catalog]; a language the
  * catalog does not list counts as undetected.
  *
- * Front pages that need OCR while none has a text layer mark a scanned book; the front scan then
- * stops, so OCR runs on a handful of pages only. [pageText] should read pages at
+ * Front pages that need OCR while none has a text layer mark a scanned book, whether OCR reads
+ * them or not (no OCR pack, a script OCR cannot read); the front scan then stops, so OCR runs on a
+ * handful of pages only. [pageText] should read pages at
  * [HeavyWorkQueue.PRIORITY_PREFETCH], so sampling never delays the page on screen.
  */
 class BookLanguageResolver(
@@ -109,10 +111,10 @@ class BookLanguageResolver(
     var scannedPages = 0
     for (index in 0 until minOf(FRONT_PAGES, pageCount)) {
       if (front.done()) break
-      val missingBefore = sampler.missingPages
+      val unreadScansBefore = sampler.unreadScans
       val page = sampler.read(index)
       when {
-        page == null -> if (sampler.missingPages > missingBefore) scannedPages++
+        page == null -> if (sampler.unreadScans > unreadScansBefore) scannedPages++
         page.origin == PageOrigin.TEXT -> textPages++
         page.origin == PageOrigin.OCR -> scannedPages++
       }
@@ -149,7 +151,9 @@ class BookLanguageResolver(
       private set
     var missingPack: MissingPackException? = null
       private set
-    var missingPages = 0
+
+    // Pages that needed OCR and could not be read: no OCR pack, or OCR found no readable text.
+    var unreadScans = 0
       private set
 
     /** The page, or null when it cannot be read; such a page is skipped. */
@@ -159,9 +163,10 @@ class BookLanguageResolver(
         pageText(index, null)
       } catch (e: MissingPackException) {
         missingPack = e
-        missingPages++
+        unreadScans++
         null
       } catch (e: PageExtractionException) {
+        if (e.reason == FailureReason.OCR_FAILED) unreadScans++
         Log.w(TAG, "Page $index skipped for language detection", e)
         null
       }
