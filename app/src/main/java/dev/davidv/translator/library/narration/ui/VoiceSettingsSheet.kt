@@ -311,17 +311,9 @@ private fun SpeedControl(
     StepButton(R.drawable.remove_material, stringResource(R.string.voice_speed_slower), enabled && speed > MIN_SPEED) {
       onSpeed(speed - SPEED_STEP)
     }
-    // The slider fixes its own height below 48 dp; the box gives the touch row its full height
-    // and carries the slider's merged semantics.
+    // The slider fixes its own height below 48 dp; the box gives its touch row the full height.
     Box(
-      modifier =
-        Modifier
-          .weight(1f)
-          .heightIn(min = 48.dp)
-          .semantics(mergeDescendants = true) {
-            contentDescription = label
-            stateDescription = stateText
-          }.testTag("voice-speed"),
+      modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("voice-speed-row"),
       contentAlignment = Alignment.Center,
     ) {
       Slider(
@@ -331,7 +323,13 @@ private fun SpeedControl(
         enabled = enabled,
         valueRange = MIN_SPEED..MAX_SPEED,
         steps = SPEED_STEPS,
-        modifier = Modifier.fillMaxWidth(),
+        modifier =
+          Modifier
+            .fillMaxWidth()
+            .semantics {
+              contentDescription = label
+              stateDescription = stateText
+            }.testTag("voice-speed"),
       )
     }
     StepButton(R.drawable.add_material, stringResource(R.string.voice_speed_faster), enabled && speed < MAX_SPEED) {

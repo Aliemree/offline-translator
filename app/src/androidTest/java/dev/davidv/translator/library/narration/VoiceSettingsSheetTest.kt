@@ -293,7 +293,8 @@ class VoiceSettingsSheetTest {
         .assertHasClickAction()
         .assertHeightIsAtLeast(48.dp)
     }
-    composeRule.onNodeWithTag("voice-speed").performScrollTo().assertIsDisplayed().assertHeightIsAtLeast(48.dp)
+    composeRule.onNodeWithTag("voice-speed").performScrollTo().assertIsDisplayed()
+    composeRule.onNodeWithTag("voice-speed-row").assertIsDisplayed().assertHeightIsAtLeast(48.dp)
     composeRule.onNodeWithTag("voice-license", useUnmergedTree = true).performScrollTo().assertIsDisplayed()
   }
 
