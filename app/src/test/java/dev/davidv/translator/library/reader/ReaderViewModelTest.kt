@@ -42,6 +42,8 @@ import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
 import java.io.File
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 
@@ -87,6 +89,10 @@ class ReaderViewModelTest {
   private val persistScope = CoroutineScope(SupervisorJob() + dispatcher)
   private val clockCalls = AtomicInteger()
 
+  // When set, the repository clock (read inside the position-write transaction) waits for it, so
+  // a test can observe a write while it is still in flight.
+  @Volatile private var clockGate: CountDownLatch? = null
+
   private lateinit var booksDir: File
   private lateinit var db: OkumaHaneDatabase
   private lateinit var repo: LibraryRepository
@@ -111,6 +117,7 @@ class ReaderViewModelTest {
           PdfOpenResult.Opened(FakeHandle(onClose = { closes.incrementAndGet() }))
         },
         clock = {
+          clockGate?.await(AWAIT_TIMEOUT_MS, TimeUnit.MILLISECONDS)
           clockCalls.incrementAndGet()
           1_234L
         },
@@ -408,11 +415,17 @@ class ReaderViewModelTest {
     vm.onVisiblePositionChanged(6, 0.25f)
     scheduler.runCurrent()
 
+    // Holds the write inside its transaction, so it is still a child of the persist scope when
+    // checked; Room's own threads would otherwise finish it at an unpredictable moment.
+    val gate = CountDownLatch(1)
+    clockGate = gate
     scheduler.advanceTimeBy(ReaderViewModel.POSITION_DEBOUNCE_MS + 1)
     scheduler.runCurrent()
     assertTrue("the debounced write must run on the persist scope", writes.children.any())
 
     store.clear()
+    assertTrue("clearing the view model must not cancel the write", writes.children.any())
+    gate.countDown()
     awaitUntil { writes.children.none() }
 
     assertEquals(6, position()!!.pageIndex)
