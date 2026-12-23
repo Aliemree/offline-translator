@@ -418,4 +418,8 @@
     <string name="pane_segment_actions">Kopyala veya paylaş</string>
     <string name="pane_loading_ocr">Sayfa okunuyor (OCR)…</string>
     <string name="pane_language_failed">Kitabın dili belirlenemedi.</string>
+    <string name="narration_notification_page">Sayfa %1$d</string>
+    <string name="narration_previous_page">Önceki sayfa</string>
+    <string name="narration_next_page">Sonraki sayfa</string>
+    <string name="narration_channel_name">Seslendirme</string>
 </resources>

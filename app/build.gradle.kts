@@ -402,6 +402,8 @@ dependencies {
   implementation(libs.androidx.exifinterface)
   implementation(libs.androidx.room.runtime)
   implementation(libs.androidx.room.ktx)
+  implementation(libs.androidx.media3.session)
+  implementation(libs.androidx.media3.common)
   ksp(libs.androidx.room.compiler)
   testImplementation(libs.junit)
   testImplementation(libs.androidx.junit)

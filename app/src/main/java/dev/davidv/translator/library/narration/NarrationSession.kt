@@ -103,6 +103,12 @@ interface NarrationHost {
   fun setSpeed(speed: Float)
 
   fun setSleepTimer(choice: SleepChoice?)
+
+  /**
+   * The book narrated last and where it resumes, or null when there is none or it was deleted;
+   * reads storage, so it suspends.
+   */
+  suspend fun lastBook(): Pair<String, NarrationStart>?
 }
 
 /**
@@ -381,7 +387,7 @@ class NarrationSession(
    * The book narrated last and where it resumes, or null when there is none or it was deleted. A
    * book whose narration reached its end resumes from its beginning.
    */
-  suspend fun lastBook(): Pair<String, NarrationStart>? {
+  override suspend fun lastBook(): Pair<String, NarrationStart>? {
     val bookId = prefs.lastBookId ?: return null
     if (library.book(bookId) == null) return null
     return bookId to startPoint(bookId)

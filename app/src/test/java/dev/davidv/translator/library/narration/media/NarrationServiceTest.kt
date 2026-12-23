@@ -1,0 +1,185 @@
+package dev.davidv.translator.library.narration.media
+
+import android.os.Bundle
+import android.os.Looper
+import androidx.media3.session.CommandButton
+import androidx.media3.session.MediaSession
+import androidx.media3.session.SessionCommand
+import androidx.media3.session.SessionResult
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import dev.davidv.translator.library.narration.NarrationStart
+import dev.davidv.translator.library.narration.NarrationStatus
+import dev.davidv.translator.library.narration.SleepChoice
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.android.controller.ServiceController
+import org.robolectric.annotation.Config
+import java.util.concurrent.TimeUnit
+
+@RunWith(AndroidJUnit4::class)
+@Config(sdk = [34])
+class NarrationServiceTest {
+  private val host = FakeNarrationHost()
+  private lateinit var controller: ServiceController<NarrationService>
+  private lateinit var service: NarrationService
+
+  @Before
+  fun setUp() {
+    NarrationService.testHost = host
+    host.select("b1", "Kitap")
+    controller = Robolectric.buildService(NarrationService::class.java).create()
+    service = controller.get()
+    idle()
+  }
+
+  @After
+  fun tearDown() {
+    controller.destroy()
+    NarrationService.testHost = null
+  }
+
+  private fun idle() {
+    shadowOf(Looper.getMainLooper()).idle()
+  }
+
+  private fun session(): MediaSession = checkNotNull(service.mediaSession)
+
+  private fun controllerInfo(trusted: Boolean = true): MediaSession.ControllerInfo =
+    MediaSession.ControllerInfo.createTestOnlyControllerInfo(
+      service.packageName,
+      0,
+      0,
+      0,
+      0,
+      trusted,
+      Bundle.EMPTY,
+      true,
+    )
+
+  private fun send(
+    action: String,
+    args: Bundle = Bundle.EMPTY,
+  ): SessionResult {
+    val future = service.sessionCallback.onCustomCommand(session(), controllerInfo(), SessionCommand(action, Bundle.EMPTY), args)
+    idle()
+    return future.get()
+  }
+
+  @Test
+  fun sessionHasPageButtonsAndCustomCommands() {
+    val buttons = session().mediaButtonPreferences
+    assertEquals(listOf(NarrationCommands.PREVIOUS_PAGE, NarrationCommands.NEXT_PAGE), buttons.map { it.sessionCommand?.customAction })
+    assertEquals(CommandButton.SLOT_BACK_SECONDARY, buttons[0].slots[0])
+    assertEquals(CommandButton.SLOT_FORWARD_SECONDARY, buttons[1].slots[0])
+    assertEquals("Previous page", buttons[0].displayName.toString())
+    assertEquals("Next page", buttons[1].displayName.toString())
+
+    val trusted = service.sessionCallback.onConnect(session(), controllerInfo(trusted = true))
+    assertTrue(trusted.isAccepted)
+    for (command in NarrationCommands.all) assertTrue(command.customAction, trusted.availableSessionCommands.contains(command))
+
+    val other = service.sessionCallback.onConnect(session(), controllerInfo(trusted = false))
+    assertTrue(other.availableSessionCommands.contains(NarrationCommands.nextPage))
+    assertFalse(other.availableSessionCommands.contains(NarrationCommands.start))
+  }
+
+  @Test
+  fun customCommandsReachHost() {
+    assertEquals(SessionResult.RESULT_SUCCESS, send(NarrationCommands.NEXT_PAGE).resultCode)
+    assertEquals(SessionResult.RESULT_SUCCESS, send(NarrationCommands.PREVIOUS_PAGE).resultCode)
+    val at = NarrationStart(5, "p5:s1")
+    assertEquals(SessionResult.RESULT_SUCCESS, send(NarrationCommands.START, NarrationCommands.startArgs("b2", at)).resultCode)
+    assertEquals(
+      SessionResult.RESULT_SUCCESS,
+      send(NarrationCommands.SLEEP, NarrationCommands.sleepArgs(SleepChoice.Minutes(30))).resultCode,
+    )
+    assertEquals(SessionResult.RESULT_SUCCESS, send(NarrationCommands.SLEEP, NarrationCommands.sleepArgs(null)).resultCode)
+    assertEquals(SessionResult.RESULT_SUCCESS, send(NarrationCommands.SEEK, NarrationCommands.seekArgs(NarrationStart(2, null))).resultCode)
+
+    assertEquals(
+      listOf(
+        "nextPage",
+        "previousPage",
+        "startBook:b2:$at",
+        "sleep:${SleepChoice.Minutes(30)}",
+        "sleep:null",
+        "seekTo:${NarrationStart(2, null)}",
+      ),
+      host.calls,
+    )
+  }
+
+  @Test
+  fun badArgumentsAreRejected() {
+    assertTrue(send(NarrationCommands.START).resultCode < 0)
+    val badSleep = Bundle().apply { putString(NarrationCommands.KEY_SLEEP_KIND, NarrationCommands.SLEEP_MINUTES) }
+    badSleep.putInt(NarrationCommands.KEY_SLEEP_MINUTES, 7)
+    assertTrue(send(NarrationCommands.SLEEP, badSleep).resultCode < 0)
+    assertTrue(host.calls.isEmpty())
+  }
+
+  @Test
+  fun idleTimeoutStopsService() {
+    shadowOf(Looper.getMainLooper()).idleFor(NarrationService.IDLE_TIMEOUT_MS - 1_000, TimeUnit.MILLISECONDS)
+    assertFalse(shadowOf(service).isStoppedBySelf)
+
+    shadowOf(Looper.getMainLooper()).idleFor(2_000, TimeUnit.MILLISECONDS)
+    assertTrue(shadowOf(service).isStoppedBySelf)
+  }
+
+  @Test
+  fun playingKeepsServiceRunning() {
+    host.setStatus(NarrationStatus.PLAYING)
+    idle()
+    shadowOf(Looper.getMainLooper()).idleFor(NarrationService.IDLE_TIMEOUT_MS * 2, TimeUnit.MILLISECONDS)
+    assertFalse(shadowOf(service).isStoppedBySelf)
+  }
+
+  @Test
+  fun playbackResumptionReturnsLastBook() {
+    val at = NarrationStart(3, "p3:s2")
+    host.lastBook = "b1" to at
+
+    val future = service.sessionCallback.onPlaybackResumption(session(), controllerInfo(), true)
+    idle()
+    val resumed = future.get()
+
+    assertEquals(1, resumed.mediaItems.size)
+    assertEquals("b1", resumed.mediaItems[0].mediaId)
+    val extras = checkNotNull(resumed.mediaItems[0].requestMetadata.extras)
+    assertEquals(at, NarrationCommands.readSeek(extras))
+  }
+
+  @Test
+  fun playbackResumptionFailsWithoutBook() {
+    val future = service.sessionCallback.onPlaybackResumption(session(), controllerInfo(), true)
+    idle()
+    assertTrue(future.isDone)
+    assertTrue(runCatching { future.get() }.isFailure)
+  }
+
+  @Test
+  fun resumptionStartsLastBookAtSavedSentence() {
+    val at = NarrationStart(3, "p3:s2")
+    host.lastBook = "b1" to at
+    val future = service.sessionCallback.onPlaybackResumption(session(), controllerInfo(), true)
+    idle()
+    val resumed = future.get()
+
+    // What Media3 does with the result on a headset play.
+    val player = session().player
+    player.setMediaItems(resumed.mediaItems, resumed.startIndex, resumed.startPositionMs)
+    player.prepare()
+    player.play()
+    idle()
+
+    assertEquals(listOf("startBook:b1:$at"), host.calls)
+  }
+}

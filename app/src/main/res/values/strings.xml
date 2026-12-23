@@ -456,4 +456,8 @@
     <string name="pane_segment_actions">Copy or share</string>
     <string name="pane_loading_ocr">Reading the scanned page (OCR)…</string>
     <string name="pane_language_failed">The book\'s language couldn\'t be worked out.</string>
+    <string name="narration_notification_page">Page %1$d</string>
+    <string name="narration_previous_page">Previous page</string>
+    <string name="narration_next_page">Next page</string>
+    <string name="narration_channel_name">Narration</string>
 </resources>
