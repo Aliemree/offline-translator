@@ -27,6 +27,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -51,6 +53,9 @@ import kotlinx.coroutines.withContext
  * Every state is changed on the main thread. The language is resolved by the application
  * services, so leaving the screen never throws away a detection in progress. When it takes longer than [languageTimeoutMs] the pane offers the
  * language choice and still applies a result that arrives later.
+ *
+ * A missing pack is downloaded from the pane through [packs], only after the user confirms the
+ * offer ([packDownload]); a pack the catalog cannot plan opens the language manager instead.
  */
 class BookTextViewModel(
   private val bookId: String,
@@ -65,6 +70,7 @@ class BookTextViewModel(
   private val markOcrPromptDone: () -> Unit,
   private val savedStateHandle: SavedStateHandle,
   private val packChanges: Flow<Unit> = emptyFlow(),
+  private val packs: PanePacks = PanePacks.None,
   private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
   private val languageTimeoutMs: Long = LANGUAGE_TIMEOUT_MS,
 ) : ViewModel() {
@@ -108,13 +114,17 @@ class BookTextViewModel(
   // Whether the quality pack is installed, read once per session and again after a pack change.
   private var qualityInstalled: Boolean? = null
 
-  private val ocrInstallRequests = Channel<Unit>(Channel.CONFLATED)
+  private val languageManagerRequests = Channel<Unit>(Channel.CONFLATED)
 
   /**
-   * Asks the screen to open the place where the OCR pack is installed (the language manager);
-   * emitted by [downloadOcrPack] while no OCR engine is installed.
+   * Asks the screen to open the language manager; emitted when a missing pack cannot be offered
+   * from the pane, such as the OCR pack of a book whose language is not known yet.
    */
-  val openOcrInstaller: Flow<Unit> = ocrInstallRequests.receiveAsFlow()
+  val openLanguageManager: Flow<Unit> = languageManagerRequests.receiveAsFlow()
+
+  private val _packDownload = MutableStateFlow<PackDownload>(PackDownload.Idle)
+  val packDownload: StateFlow<PackDownload> = _packDownload.asStateFlow()
+  private var packJob: Job? = null
 
   // Pages whose line positions do not match the rendered page; their boxes are never highlighted.
   private val untrustedPages = HashSet<Int>()
@@ -209,22 +219,54 @@ class BookTextViewModel(
   }
 
   /**
-   * Gets OCR for this book: without an OCR engine the screen is asked to open the OCR installer
-   * ([openOcrInstaller]); with one, the quality pack is fetched when the book's language benefits
-   * from it. A page that still reports a missing OCR pack opens the installer too, since only the
-   * language manager can install it; otherwise the page is prepared again.
+   * Gets OCR for this book: without an OCR engine the OCR pack of the book's language is offered
+   * ([packDownload]); with one, the quality pack is fetched when the book's language benefits
+   * from it. A page that still reports a missing OCR pack gets the OCR pack offered too; otherwise
+   * the page is prepared again.
    */
   fun downloadOcrPack() {
     viewModelScope.launch {
-      // A missing OCR pack that is not only the quality pack is installed in the language manager.
-      val missingOcr = (_pane.value as? PaneState.MissingPack)?.kind == MissingPackKind.OCR
+      val missing = _pane.value as? PaneState.MissingPack
+      val missingOcr = missing?.kind == MissingPackKind.OCR
+      val code = language?.code ?: missing?.sourceLanguage
       when {
-        !withContext(ioDispatcher) { ocrEngineReady() } -> ocrInstallRequests.trySend(Unit)
+        !withContext(ioDispatcher) { ocrEngineReady() } -> offerPacks(MissingPackKind.OCR, code)
         needsQualityPack(language?.code) -> enqueueOcrQualityPack()
-        missingOcr -> ocrInstallRequests.trySend(Unit)
+        missingOcr -> offerPacks(MissingPackKind.OCR, code)
         else -> retry()
       }
     }
+  }
+
+  /** Offers the translation pack(s) the shown page is missing; see [packDownload]. */
+  fun downloadTranslationPack() {
+    val missing = _pane.value as? PaneState.MissingPack ?: return
+    viewModelScope.launch { offerPacks(MissingPackKind.TRANSLATION, missing.sourceLanguage ?: language?.code) }
+  }
+
+  /** Starts the download the user confirmed. */
+  fun confirmPackDownload() {
+    val offer = (_packDownload.value as? PackDownload.Confirm)?.offer ?: return
+    startPackDownload(offer)
+  }
+
+  /** Starts a failed download again. */
+  fun retryPackDownload() {
+    val offer = (_packDownload.value as? PackDownload.Failed)?.offer ?: return
+    startPackDownload(offer)
+  }
+
+  /** Closes the confirmation or the failure without downloading. */
+  fun dismissPackDownload() {
+    if (_packDownload.value !is PackDownload.Running) _packDownload.value = PackDownload.Idle
+  }
+
+  /** Stops a running download; the packs it already installed stay. */
+  fun cancelPackDownload() {
+    val running = _packDownload.value as? PackDownload.Running ?: return
+    packJob?.cancel()
+    packs.cancel(running.offer)
+    _packDownload.value = PackDownload.Idle
   }
 
   /** Hides the OCR suggestion for good for this book. */
@@ -234,6 +276,42 @@ class BookTextViewModel(
       ocrPromptHandled = true
       markOcrPromptDone()
     }
+  }
+
+  /**
+   * Asks before downloading what [kind] still needs for a book in [code]. Without a language or a
+   * catalog pack the language manager opens; with everything installed the page is tried again.
+   */
+  private suspend fun offerPacks(
+    kind: MissingPackKind,
+    code: String?,
+  ) {
+    if (_packDownload.value is PackDownload.Running) return
+    val offer = code?.let { withContext(ioDispatcher) { packs.offer(kind, it) } }
+    when {
+      offer == null -> languageManagerRequests.trySend(Unit)
+      offer.parts.isEmpty() -> retry()
+      else -> _packDownload.value = PackDownload.Confirm(offer)
+    }
+  }
+
+  /**
+   * Downloads [offer] and follows it until it ends. A finished download leaves the pane to the
+   * pack change it causes, which prepares the page again.
+   */
+  private fun startPackDownload(offer: PackOffer) {
+    packJob?.cancel()
+    packs.start(offer)
+    _packDownload.value = PackDownload.Running(offer, 0)
+    packJob =
+      viewModelScope.launch {
+        val end =
+          packs
+            .progress(offer)
+            .onEach { if (it is PackProgress.Running) _packDownload.value = PackDownload.Running(offer, percent(it.fraction)) }
+            .first { it !is PackProgress.Running }
+        _packDownload.value = if (end == PackProgress.Failed) PackDownload.Failed(offer) else PackDownload.Idle
+      }
   }
 
   private fun movePane(pageIndex: Int) {
@@ -520,6 +598,11 @@ class BookTextViewModel(
     internal const val KEY_READER_PAGE = "readerPage"
   }
 }
+
+/** [fraction] as a whole percentage from 0 to 100. */
+internal fun percent(fraction: Float): Int = (fraction * PERCENT).toInt().coerceIn(0, PERCENT)
+
+private const val PERCENT = 100
 
 /** What the reader tells the user about [e]; its message stays in the log. */
 internal fun failureReason(e: Exception): FailureReason =

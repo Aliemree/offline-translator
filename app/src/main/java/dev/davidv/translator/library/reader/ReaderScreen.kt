@@ -90,8 +90,9 @@ private val COMPACT_TOP_BAR_WIDTH = 600.dp
  * [textViewModel] supplies the pane's view model once the book is open, starting on the page the
  * reader opens on; a null result shows the page alone, without the pane or the view selector. The pane follows the reader's page, a tap on
  * a sentence highlights it on the page and scrolls the page to it, and "Sync" moves the reader to
- * the pane's page. Night mode darkens only the page. [onOpenLanguageManager] opens the place where
- * translation and OCR packs are installed; [languages] are the catalog languages offered as the
+ * the pane's page. Night mode darkens only the page. The pane downloads a missing translation or
+ * OCR pack itself after the user confirms; [onOpenLanguageManager] opens the place where every
+ * pack is installed, for packs the pane cannot offer; [languages] are the catalog languages offered as the
  * book's language.
  */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -131,7 +132,7 @@ fun ReaderScreen(
   if (text != null) {
     val openLanguageManager by rememberUpdatedState(onOpenLanguageManager)
     LaunchedEffect(text, viewModel) { viewModel.currentPage.collect { text.onReaderPage(it) } }
-    LaunchedEffect(text) { text.openOcrInstaller.collect { openLanguageManager() } }
+    LaunchedEffect(text) { text.openLanguageManager.collect { openLanguageManager() } }
   }
 
   BoxWithConstraints {
@@ -287,6 +288,7 @@ private fun ReaderPane(
   val pane by text.pane.collectAsStateWithLifecycle()
   val panePage by text.panePage.collectAsStateWithLifecycle()
   val ocrPrompt by text.ocrPrompt.collectAsStateWithLifecycle()
+  val packDownload by text.packDownload.collectAsStateWithLifecycle()
   val languageName = remember(languages) { catalogLanguageName(languages) }
   TranslationPane(
     state = pane,
@@ -298,7 +300,7 @@ private fun ReaderPane(
     onShowPage = text::showPanePage,
     onSync = onSync,
     onRetry = text::retry,
-    onDownloadPack = onOpenLanguageManager,
+    onDownloadPack = text::downloadTranslationPack,
     onDownloadOcrPack = text::downloadOcrPack,
     onDownloadQualityPack = text::downloadOcrQualityPack,
     onChooseLanguage = onChooseLanguage,
@@ -306,6 +308,20 @@ private fun ReaderPane(
     showOcrPrompt = ocrPrompt,
     onDismissOcrPrompt = text::dismissOcrPrompt,
     languageName = languageName,
+    packDownload = packDownload,
+    packActions =
+      remember(text, onOpenLanguageManager) {
+        PackDownloadActions(
+          onConfirm = text::confirmPackDownload,
+          onDismiss = text::dismissPackDownload,
+          onCancel = text::cancelPackDownload,
+          onRetry = text::retryPackDownload,
+          onOpenLanguageManager = {
+            text.dismissPackDownload()
+            onOpenLanguageManager()
+          },
+        )
+      },
   )
 }
 

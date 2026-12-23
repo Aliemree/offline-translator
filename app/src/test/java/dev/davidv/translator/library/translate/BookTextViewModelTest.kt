@@ -26,7 +26,9 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -67,6 +69,31 @@ class BookTextViewModelTest {
   private var qualityEnqueued = 0
   private val packChanges = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
   private val promptDone = HashSet<String>()
+  private val packs = FakePacks()
+
+  /** Offers what [offers] lists and reports [progress] for every started offer. */
+  private class FakePacks : PanePacks {
+    val offers = HashMap<Pair<MissingPackKind, String>, PackOffer>()
+    val started: MutableList<PackOffer> = Collections.synchronizedList(mutableListOf())
+    val cancelled: MutableList<PackOffer> = Collections.synchronizedList(mutableListOf())
+    val progress = MutableStateFlow<PackProgress>(PackProgress.Running(0f))
+
+    override fun offer(
+      kind: MissingPackKind,
+      sourceLanguage: String,
+    ): PackOffer? = offers[kind to sourceLanguage]
+
+    override fun start(offer: PackOffer) {
+      progress.value = PackProgress.Running(0f)
+      started += offer
+    }
+
+    override fun cancel(offer: PackOffer) {
+      cancelled += offer
+    }
+
+    override fun progress(offer: PackOffer): Flow<PackProgress> = progress
+  }
 
   private inner class FakeAccess : BookTextAccess {
     val pages = HashMap<Int, PageText>()
@@ -181,6 +208,7 @@ class BookTextViewModelTest {
             markOcrPromptDone = { promptDone += BOOK },
             savedStateHandle = saved,
             packChanges = packChanges,
+            packs = packs,
             ioDispatcher = Dispatchers.IO,
             languageTimeoutMs = LANGUAGE_TIMEOUT,
           ) as T
@@ -789,7 +817,7 @@ class BookTextViewModelTest {
     vm.awaitReady(0)
 
     vm.downloadOcrPack()
-    awaitUntil { runBlocking { withTimeoutOrNull(POLL_MS) { vm.openOcrInstaller.first() } } != null }
+    awaitUntil { runBlocking { withTimeoutOrNull(POLL_MS) { vm.openLanguageManager.first() } } != null }
     assertEquals(0, qualityEnqueued)
 
     ocrEngineReady = true
@@ -805,7 +833,7 @@ class BookTextViewModelTest {
     vm.awaitPane(PaneState.MissingPack(0, MissingPackKind.OCR, "en"))
 
     vm.downloadOcrPack()
-    awaitUntil { runBlocking { withTimeoutOrNull(POLL_MS) { vm.openOcrInstaller.first() } } != null }
+    awaitUntil { runBlocking { withTimeoutOrNull(POLL_MS) { vm.openLanguageManager.first() } } != null }
     assertEquals(0, qualityEnqueued)
   }
 
@@ -819,6 +847,155 @@ class BookTextViewModelTest {
 
     vm.downloadOcrPack()
     awaitUntil { qualityEnqueued == 1 }
+  }
+
+  @Test
+  fun missingPairAsksBeforeDownloadingTheOnePackItNeeds() {
+    book()
+    engine.pairs = emptySet()
+    val offer = PackOffer(MissingPackKind.TRANSLATION, "en", listOf(PackPart("tr", 50_000_000)))
+    packs.offers[MissingPackKind.TRANSLATION to "en"] = offer
+    val vm = viewModel()
+    vm.awaitPane(PaneState.MissingPack(0, MissingPackKind.TRANSLATION, "en"))
+
+    vm.downloadTranslationPack()
+    awaitUntil { vm.packDownload.value == PackDownload.Confirm(offer) }
+    assertTrue(packs.started.isEmpty())
+
+    vm.dismissPackDownload()
+    assertEquals(PackDownload.Idle, vm.packDownload.value)
+    assertTrue(packs.started.isEmpty())
+  }
+
+  @Test
+  fun pivotPairOffersBothMissingPacksInOneDownload() {
+    book()
+    access.detected = BookLanguage("de", true)
+    val offer = PackOffer(MissingPackKind.TRANSLATION, "de", listOf(PackPart("de", 45_000_000), PackPart("tr", 50_000_000)))
+    packs.offers[MissingPackKind.TRANSLATION to "de"] = offer
+    val vm = viewModel()
+    vm.awaitPane(PaneState.MissingPack(0, MissingPackKind.TRANSLATION, "de"))
+
+    vm.downloadTranslationPack()
+    awaitUntil { vm.packDownload.value is PackDownload.Confirm }
+    assertEquals(95_000_000L, (vm.packDownload.value as PackDownload.Confirm).offer.sizeBytes)
+
+    vm.confirmPackDownload()
+    assertEquals(listOf(offer), packs.started)
+  }
+
+  @Test
+  fun installedPacksTryThePageAgainWithoutAsking() {
+    book()
+    engine.pairs = emptySet()
+    packs.offers[MissingPackKind.TRANSLATION to "en"] = PackOffer(MissingPackKind.TRANSLATION, "en", emptyList())
+    val vm = viewModel()
+    vm.awaitPane(PaneState.MissingPack(0, MissingPackKind.TRANSLATION, "en"))
+
+    engine.pairs = setOf("en" to "tr")
+    vm.downloadTranslationPack()
+    vm.awaitReady(0)
+    assertEquals(PackDownload.Idle, vm.packDownload.value)
+    assertTrue(packs.started.isEmpty())
+  }
+
+  @Test
+  fun packWithoutCatalogOfferOpensTheLanguageManager() {
+    book()
+    engine.pairs = emptySet()
+    val vm = viewModel()
+    vm.awaitPane(PaneState.MissingPack(0, MissingPackKind.TRANSLATION, "en"))
+
+    vm.downloadTranslationPack()
+    awaitUntil { runBlocking { withTimeoutOrNull(POLL_MS) { vm.openLanguageManager.first() } } != null }
+    assertEquals(PackDownload.Idle, vm.packDownload.value)
+  }
+
+  @Test
+  fun confirmedDownloadShowsProgressAndThePaneTriesAgainWhenItEnds() {
+    book()
+    engine.pairs = emptySet()
+    val offer = PackOffer(MissingPackKind.TRANSLATION, "en", listOf(PackPart("tr", 50_000_000)))
+    packs.offers[MissingPackKind.TRANSLATION to "en"] = offer
+    val vm = viewModel()
+    vm.awaitPane(PaneState.MissingPack(0, MissingPackKind.TRANSLATION, "en"))
+    vm.downloadTranslationPack()
+    awaitUntil { vm.packDownload.value is PackDownload.Confirm }
+
+    vm.confirmPackDownload()
+    awaitUntil { vm.packDownload.value == PackDownload.Running(offer, 0) }
+    packs.progress.value = PackProgress.Running(0.42f)
+    awaitUntil { vm.packDownload.value == PackDownload.Running(offer, 42) }
+
+    engine.pairs = setOf("en" to "tr")
+    packs.progress.value = PackProgress.Finished
+    packChanges.tryEmit(Unit)
+    awaitUntil { vm.packDownload.value == PackDownload.Idle }
+    assertEquals(listOf("tr:Page 0 one.", "tr:Page 0 two."), vm.awaitReady(0).segments.map { it.translation })
+  }
+
+  @Test
+  fun failedDownloadOffersRetryAndCancelStopsIt() {
+    book()
+    engine.pairs = emptySet()
+    val offer = PackOffer(MissingPackKind.TRANSLATION, "en", listOf(PackPart("tr", 50_000_000)))
+    packs.offers[MissingPackKind.TRANSLATION to "en"] = offer
+    val vm = viewModel()
+    vm.awaitPane(PaneState.MissingPack(0, MissingPackKind.TRANSLATION, "en"))
+    vm.downloadTranslationPack()
+    awaitUntil { vm.packDownload.value is PackDownload.Confirm }
+    vm.confirmPackDownload()
+
+    packs.progress.value = PackProgress.Failed
+    awaitUntil { vm.packDownload.value == PackDownload.Failed(offer) }
+    assertTrue(vm.pane.value is PaneState.MissingPack)
+
+    vm.retryPackDownload()
+    awaitUntil { vm.packDownload.value == PackDownload.Running(offer, 0) }
+    assertEquals(2, packs.started.size)
+
+    vm.cancelPackDownload()
+    assertEquals(listOf(offer), packs.cancelled)
+    assertEquals(PackDownload.Idle, vm.packDownload.value)
+  }
+
+  @Test
+  fun missingOcrPackOfAKnownLanguageIsOfferedDirectly() {
+    book()
+    access.pageFailure = { if (it == 0) MissingPackException(MissingPackKind.OCR, "en") else null }
+    val offer = PackOffer(MissingPackKind.OCR, "en", listOf(PackPart("en", 12_000_000)))
+    packs.offers[MissingPackKind.OCR to "en"] = offer
+    val vm = viewModel()
+    vm.awaitPane(PaneState.MissingPack(0, MissingPackKind.OCR, "en"))
+
+    vm.downloadOcrPack()
+    awaitUntil { vm.packDownload.value == PackDownload.Confirm(offer) }
+    assertEquals(0, qualityEnqueued)
+  }
+
+  @Test
+  fun missingOcrPackOfAnUnknownLanguageOpensTheLanguageManager() {
+    book()
+    access.languageFailure = MissingPackException(MissingPackKind.OCR, null)
+    ocrEngineReady = false
+    packs.offers[MissingPackKind.OCR to "en"] = PackOffer(MissingPackKind.OCR, "en", listOf(PackPart("en", 1)))
+    val vm = viewModel()
+    vm.awaitPane(PaneState.MissingPack(0, MissingPackKind.OCR, null))
+
+    vm.downloadOcrPack()
+    awaitUntil { runBlocking { withTimeoutOrNull(POLL_MS) { vm.openLanguageManager.first() } } != null }
+    assertEquals(PackDownload.Idle, vm.packDownload.value)
+  }
+
+  @Test
+  fun translationNeedsThePacksOfTheLanguagesThatLackTheirEnglishModel() {
+    val none = { _: String -> false }
+    val all = { _: String -> true }
+    assertEquals(listOf("tr"), missingTranslationLanguages("en", none, none))
+    assertEquals(listOf("de", "tr"), missingTranslationLanguages("de", none, none))
+    assertEquals(listOf("tr"), missingTranslationLanguages("de", all, none))
+    assertEquals(listOf("de"), missingTranslationLanguages("de", none, all))
+    assertEquals(emptyList<String>(), missingTranslationLanguages("de", all, all))
   }
 
   @Test

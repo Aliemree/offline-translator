@@ -42,6 +42,9 @@ import dev.davidv.translator.library.text.FailureReason
 import dev.davidv.translator.library.text.MissingPackKind
 import dev.davidv.translator.library.translate.FailedStep
 import dev.davidv.translator.library.translate.LoadingStage
+import dev.davidv.translator.library.translate.PackDownload
+import dev.davidv.translator.library.translate.PackOffer
+import dev.davidv.translator.library.translate.PackPart
 import dev.davidv.translator.library.translate.PaneSegment
 import dev.davidv.translator.library.translate.PaneState
 import dev.davidv.translator.library.translate.TranslationStatus
@@ -70,6 +73,11 @@ class TranslationPaneTest {
     var qualityDownloads = 0
     var languageChoices = 0
     var promptDismissals = 0
+    var packConfirms = 0
+    var packDismissals = 0
+    var packCancels = 0
+    var packRetries = 0
+    var languageManagerOpens = 0
   }
 
   private class FakeClipboard : ClipboardManager {
@@ -103,6 +111,7 @@ class TranslationPaneTest {
     selectedId: String? = null,
     showOcrPrompt: Boolean = false,
     clipboard: ClipboardManager = FakeClipboard(),
+    packDownload: PackDownload = PackDownload.Idle,
   ): Calls {
     val calls = Calls()
     rule.setContent {
@@ -125,6 +134,15 @@ class TranslationPaneTest {
             showOcrPrompt = showOcrPrompt,
             onDismissOcrPrompt = { calls.promptDismissals++ },
             languageName = { if (it == "en") "English" else it },
+            packDownload = packDownload,
+            packActions =
+              PackDownloadActions(
+                onConfirm = { calls.packConfirms++ },
+                onDismiss = { calls.packDismissals++ },
+                onCancel = { calls.packCancels++ },
+                onRetry = { calls.packRetries++ },
+                onOpenLanguageManager = { calls.languageManagerOpens++ },
+              ),
           )
         }
       }
@@ -171,6 +189,57 @@ class TranslationPaneTest {
     assertEquals(1, calls.packDownloads)
     rule.onNodeWithTag("pane-retry").performClick()
     assertEquals(1, calls.retries)
+  }
+
+  @Test
+  fun packDialogNamesThePairAndSizeAndConfirmsOrDismisses() {
+    val offer = PackOffer(MissingPackKind.TRANSLATION, "en", listOf(PackPart("tr", 50L * 1000 * 1000)))
+    val calls = show(PaneState.MissingPack(0, MissingPackKind.TRANSLATION, "en"), packDownload = PackDownload.Confirm(offer))
+
+    val size = android.text.format.Formatter.formatShortFileSize(context, offer.sizeBytes)
+    rule.onNodeWithText(context.getString(R.string.pane_pack_confirm_translation, "English", size)).assertIsDisplayed()
+    rule
+      .onNodeWithTag("pane-pack-confirm")
+      .assertHeightIsAtLeast(48.dp)
+      .performClick()
+    assertEquals(1, calls.packConfirms)
+    rule.onNodeWithTag("pane-pack-dismiss").performClick()
+    assertEquals(1, calls.packDismissals)
+  }
+
+  @Test
+  fun packDialogListsBothPacksOfAPivotPair() {
+    val offer = PackOffer(MissingPackKind.TRANSLATION, "de", listOf(PackPart("de", 1_000_000), PackPart("tr", 1_000_000)))
+    show(PaneState.MissingPack(0, MissingPackKind.TRANSLATION, "de"), packDownload = PackDownload.Confirm(offer))
+
+    rule.onNodeWithText(context.getString(R.string.pane_pack_confirm_parts, "de, tr")).assertIsDisplayed()
+  }
+
+  @Test
+  fun runningPackDownloadShowsPercentAndCancels() {
+    val offer = PackOffer(MissingPackKind.TRANSLATION, "en", listOf(PackPart("tr", 1_000_000)))
+    val calls = show(PaneState.MissingPack(0, MissingPackKind.TRANSLATION, "en"), packDownload = PackDownload.Running(offer, 42))
+
+    rule.onNodeWithText(context.getString(R.string.pane_pack_downloading, 42)).assertIsDisplayed()
+    rule.onNodeWithTag("pane-pack-progress").assertIsDisplayed()
+    rule.onNodeWithTag("pane-download-pack").assertDoesNotExist()
+    rule
+      .onNodeWithTag("pane-pack-cancel")
+      .assertHeightIsAtLeast(48.dp)
+      .performClick()
+    assertEquals(1, calls.packCancels)
+  }
+
+  @Test
+  fun failedPackDownloadOffersRetryAndTheLanguageManager() {
+    val offer = PackOffer(MissingPackKind.OCR, "en", listOf(PackPart("en", 1_000_000)))
+    val calls = show(PaneState.MissingPack(0, MissingPackKind.OCR, "en"), packDownload = PackDownload.Failed(offer))
+
+    rule.onNodeWithText(context.getString(R.string.pane_pack_failed)).assertIsDisplayed()
+    rule.onNodeWithTag("pane-pack-retry").performClick()
+    assertEquals(1, calls.packRetries)
+    rule.onNodeWithTag("pane-open-language-manager").performClick()
+    assertEquals(1, calls.languageManagerOpens)
   }
 
   @Test

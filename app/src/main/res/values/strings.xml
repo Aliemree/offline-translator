@@ -409,6 +409,16 @@
     <string name="pane_missing_translation_cached">Translations saved earlier show again once the pack is installed.</string>
     <string name="pane_missing_ocr_pack">This page is scanned. Install the text recognition (OCR) pack to read it.</string>
     <string name="pane_download_pack">Download pack</string>
+    <string name="pane_pack_confirm_translation">Download the %1$s → Turkish translation pack? (%2$s)</string>
+    <string name="pane_pack_confirm_ocr">Download the %1$s text recognition (OCR) pack? (%2$s)</string>
+    <string name="pane_pack_confirm_parts">The translation goes through English. Packs to download: %1$s.</string>
+    <string name="pane_pack_confirm_network">Needs an internet connection. After that the pack works offline.</string>
+    <string name="pane_pack_download">Download</string>
+    <string name="pane_pack_not_now">Cancel</string>
+    <string name="pane_pack_downloading">Downloading the pack: %1$d%%</string>
+    <string name="pane_pack_cancel">Cancel download</string>
+    <string name="pane_pack_failed">The pack could not be downloaded. Check the internet connection and try again.</string>
+    <string name="pane_open_language_manager">Open language manager</string>
     <string name="pane_translation_failed">Translation failed: %1$s</string>
     <string name="pane_page_text_failed">Page text couldn\'t be read: %1$s</string>
     <string name="pane_failure_file_unreadable">the PDF file can\'t be read.</string>

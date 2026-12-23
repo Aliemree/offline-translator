@@ -71,6 +71,27 @@ sealed interface PaneState {
   data object LanguageUnknown : PaneState
 }
 
+/**
+ * The pane's own pack download: [Confirm] asks before anything is downloaded, [Running] shows
+ * [Running.percent] of the offer's bytes, and [Failed] offers to try again.
+ */
+sealed interface PackDownload {
+  data object Idle : PackDownload
+
+  data class Confirm(
+    val offer: PackOffer,
+  ) : PackDownload
+
+  data class Running(
+    val offer: PackOffer,
+    val percent: Int,
+  ) : PackDownload
+
+  data class Failed(
+    val offer: PackOffer,
+  ) : PackDownload
+}
+
 /** Highlight boxes of the selected sentence, only on pages whose text geometry is trusted. */
 data class SegmentSelection(
   val segmentId: String,

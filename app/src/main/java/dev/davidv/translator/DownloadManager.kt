@@ -136,6 +136,7 @@ class DownloadManager(
       is DownloadRequest.Dictionary -> catalog.planDownload(request.language.code, Feature.DICTIONARY)
       is DownloadRequest.Tts -> catalog.planDownload(request.language.code, Feature.TTS, request.packId)
       is DownloadRequest.OcrUpgrade -> catalog.planOcrEngineUpgrades(request.languages.map { it.code }, request.engine)
+      is DownloadRequest.Ocr -> catalog.planOcrEngineDownload(request.language.code, request.engine)
       is DownloadRequest.TranslationUpgrade -> catalog.planTranslationUpgrades(request.languages.map { it.code })
       is DownloadRequest.TtsUpgrade -> catalog.planTtsUpgrades(request.languages.map { it.code })
       is DownloadRequest.Support -> catalog.planSupportDownloadByKind(request.kind.wire)
@@ -187,6 +188,7 @@ class DownloadManager(
       is DownloadRequest.Dictionary -> context.getString(R.string.download_failed_dictionary, request.language.displayName)
       is DownloadRequest.Tts -> context.getString(R.string.download_failed_tts, request.language.displayName)
       is DownloadRequest.OcrUpgrade -> context.getString(R.string.download_failed_ocr_batch)
+      is DownloadRequest.Ocr -> context.getString(R.string.download_failed_ocr, request.language.displayName)
       is DownloadRequest.TranslationUpgrade -> context.getString(R.string.download_failed_translation_batch)
       is DownloadRequest.TtsUpgrade -> context.getString(R.string.download_failed_tts_batch)
       is DownloadRequest.Support ->

@@ -41,6 +41,12 @@ sealed interface DownloadId {
     val engine: String,
   ) : DownloadId
 
+  /** The OCR pack of [language] for [engine], with the packs it depends on. */
+  data class Ocr(
+    val language: Language,
+    val engine: String,
+  ) : DownloadId
+
   data object TranslationUpgrade : DownloadId
 
   data object TtsUpgrade : DownloadId
@@ -84,6 +90,13 @@ sealed interface DownloadRequest {
     val engine: String,
   ) : DownloadRequest {
     override val id: DownloadId get() = DownloadId.OcrUpgrade(engine)
+  }
+
+  data class Ocr(
+    val language: Language,
+    val engine: String,
+  ) : DownloadRequest {
+    override val id: DownloadId get() = DownloadId.Ocr(language, engine)
   }
 
   data class TranslationUpgrade(

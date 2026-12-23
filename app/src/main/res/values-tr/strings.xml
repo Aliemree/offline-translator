@@ -371,6 +371,16 @@
     <string name="pane_missing_translation_cached">Daha önce kaydedilen çeviriler paket yüklenince yeniden görünür.</string>
     <string name="pane_missing_ocr_pack">Bu sayfa taranmış. Okumak için metin tanıma (OCR) paketini yükleyin.</string>
     <string name="pane_download_pack">Paketi indir</string>
+    <string name="pane_pack_confirm_translation">%1$s → Türkçe çeviri paketi indirilsin mi? (%2$s)</string>
+    <string name="pane_pack_confirm_ocr">%1$s metin tanıma (OCR) paketi indirilsin mi? (%2$s)</string>
+    <string name="pane_pack_confirm_parts">Çeviri İngilizce üzerinden yapılır. İndirilecek paketler: %1$s.</string>
+    <string name="pane_pack_confirm_network">İnternet bağlantısı gerekir. Sonra paket çevrimdışı çalışır.</string>
+    <string name="pane_pack_download">İndir</string>
+    <string name="pane_pack_not_now">Vazgeç</string>
+    <string name="pane_pack_downloading">Paket indiriliyor: %%%1$d</string>
+    <string name="pane_pack_cancel">İndirmeyi iptal et</string>
+    <string name="pane_pack_failed">Paket indirilemedi. İnternet bağlantısını kontrol edip yeniden deneyin.</string>
+    <string name="pane_open_language_manager">Dil yöneticisini aç</string>
     <string name="pane_translation_failed">Çeviri başarısız: %1$s</string>
     <string name="pane_page_text_failed">Sayfa metni okunamadı: %1$s</string>
     <string name="pane_failure_file_unreadable">PDF dosyası okunamıyor.</string>

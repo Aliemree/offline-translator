@@ -21,8 +21,8 @@ import kotlinx.coroutines.flow.runningFold
  * Factory of the pane view model of [bookId] with [pageCount] pages; the pane starts on
  * [initialPage], the page the reader opens on. Page text, translation and
  * language come from the application's shared [dev.davidv.translator.library.BookTextServices];
- * the quality pack is fetched through the download manager, whose finished downloads tell the
- * view model that installed packs changed.
+ * the quality pack and the packs the pane offers are fetched through the download manager, whose
+ * finished downloads tell the view model that installed packs changed.
  */
 fun BookTextViewModel.Companion.factory(
   bookId: String,
@@ -46,6 +46,7 @@ fun BookTextViewModel.Companion.factory(
         markOcrPromptDone = { preferences.markOcrPromptDone(bookId) },
         savedStateHandle = createSavedStateHandle(),
         packChanges = finishedDownloads(app.downloadManager.state),
+        packs = CatalogPanePacks({ app.catalogRepository.catalog.value }, app.downloadManager),
       )
     }
   }

@@ -4,6 +4,7 @@ import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.os.Build
+import android.text.format.Formatter
 import android.widget.Toast
 import androidx.annotation.StringRes
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -27,6 +28,7 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -71,6 +73,8 @@ import dev.davidv.translator.library.text.FailureReason
 import dev.davidv.translator.library.text.MissingPackKind
 import dev.davidv.translator.library.translate.FailedStep
 import dev.davidv.translator.library.translate.LoadingStage
+import dev.davidv.translator.library.translate.PackDownload
+import dev.davidv.translator.library.translate.PackOffer
 import dev.davidv.translator.library.translate.PaneSegment
 import dev.davidv.translator.library.translate.PaneState
 import dev.davidv.translator.library.translate.TARGET_LANGUAGE_CODE
@@ -103,7 +107,9 @@ private fun Modifier.touchTarget(): Modifier = sizeIn(minWidth = MIN_TOUCH_TARGE
  *
  * [onDownloadPack] gets the missing translation pack. [onDownloadOcrPack] gets OCR: the OCR pack
  * for a scanned page or the once-per-book suggestion ([showOcrPrompt]), see
- * [dev.davidv.translator.library.translate.BookTextViewModel.downloadOcrPack].
+ * [dev.davidv.translator.library.translate.BookTextViewModel.downloadOcrPack]. Both lead to
+ * [packDownload]: a confirmation naming the packs and their size, then the download's progress
+ * with a cancel, or its failure with a retry and the language manager; [packActions] answer them.
  */
 @Composable
 fun TranslationPane(
@@ -124,8 +130,21 @@ fun TranslationPane(
   showOcrPrompt: Boolean = false,
   onDismissOcrPrompt: () -> Unit = {},
   languageName: (String) -> String = ::defaultLanguageName,
+  packDownload: PackDownload = PackDownload.Idle,
+  packActions: PackDownloadActions = PackDownloadActions(),
 ) {
+  if (packDownload is PackDownload.Confirm) {
+    PackDownloadDialog(packDownload.offer, languageName, packActions)
+  }
   Column(modifier.fillMaxSize()) {
+    // A download started from the OCR suggestion is followed here; a missing-pack page shows it in place.
+    if (state !is PaneState.MissingPack && (packDownload is PackDownload.Running || packDownload is PackDownload.Failed)) {
+      Surface(color = MaterialTheme.colorScheme.secondaryContainer, modifier = Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+          PackDownloadStatus(packDownload, packActions)
+        }
+      }
+    }
     if (showOcrPrompt) {
       OcrPrompt(
         onDownload = {
@@ -147,6 +166,8 @@ fun TranslationPane(
         onDownloadQualityPack,
         onChooseLanguage,
         languageName,
+        packDownload,
+        packActions,
       )
     }
     HorizontalDivider()
@@ -166,6 +187,8 @@ private fun PaneContent(
   onDownloadQualityPack: () -> Unit,
   onChooseLanguage: () -> Unit,
   languageName: (String) -> String,
+  packDownload: PackDownload,
+  packActions: PackDownloadActions,
 ) {
   when (state) {
     is PaneState.Loading ->
@@ -214,12 +237,18 @@ private fun PaneContent(
         } else {
           NoticeText(stringResource(R.string.pane_missing_ocr_pack))
         }
-        val download = if (state.kind == MissingPackKind.OCR) onDownloadOcrPack else onDownloadPack
-        OutlinedButton(onClick = download, modifier = Modifier.testTag("pane-download-pack").touchTarget()) {
-          Text(stringResource(R.string.pane_download_pack))
+        if (packDownload is PackDownload.Running || packDownload is PackDownload.Failed) {
+          PackDownloadStatus(packDownload, packActions)
+        } else {
+          val download = if (state.kind == MissingPackKind.OCR) onDownloadOcrPack else onDownloadPack
+          OutlinedButton(onClick = download, modifier = Modifier.testTag("pane-download-pack").touchTarget()) {
+            Text(stringResource(R.string.pane_download_pack))
+          }
+          // After a pack is installed elsewhere the page is prepared again from here.
+          TextButton(onClick = onRetry, modifier = Modifier.testTag("pane-retry").touchTarget()) {
+            Text(stringResource(R.string.pane_retry))
+          }
         }
-        // After the pack is installed the page is prepared again from here.
-        TextButton(onClick = onRetry, modifier = Modifier.testTag("pane-retry").touchTarget()) { Text(stringResource(R.string.pane_retry)) }
       }
     is PaneState.Failed ->
       Column(Modifier.fillMaxSize()) {
@@ -254,6 +283,91 @@ private fun PaneContent(
       }
   }
 }
+
+/** What the pane's pack download controls do; see [TranslationPane]. */
+class PackDownloadActions(
+  val onConfirm: () -> Unit = {},
+  val onDismiss: () -> Unit = {},
+  val onCancel: () -> Unit = {},
+  val onRetry: () -> Unit = {},
+  val onOpenLanguageManager: () -> Unit = {},
+)
+
+/**
+ * Asks before a download: the language pair or the OCR language with the total size, and for a
+ * pair that needs more than one pack, the packs it downloads. Nothing is downloaded on dismiss.
+ */
+@Composable
+private fun PackDownloadDialog(
+  offer: PackOffer,
+  languageName: (String) -> String,
+  actions: PackDownloadActions,
+) {
+  val context = LocalContext.current
+  val size = Formatter.formatShortFileSize(context, offer.sizeBytes)
+  val source = languageName(offer.sourceLanguage)
+  val title =
+    when (offer.kind) {
+      MissingPackKind.TRANSLATION -> stringResource(R.string.pane_pack_confirm_translation, source, size)
+      MissingPackKind.OCR -> stringResource(R.string.pane_pack_confirm_ocr, source, size)
+    }
+  AlertDialog(
+    onDismissRequest = actions.onDismiss,
+    modifier = Modifier.testTag("pane-pack-dialog"),
+    title = { Text(title) },
+    text = {
+      Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (offer.parts.size > 1) {
+          val names = offer.parts.joinToString(", ") { languageName(it.language) }
+          Text(stringResource(R.string.pane_pack_confirm_parts, names))
+        }
+        Text(stringResource(R.string.pane_pack_confirm_network))
+      }
+    },
+    confirmButton = {
+      TextButton(onClick = actions.onConfirm, modifier = Modifier.testTag("pane-pack-confirm").touchTarget()) {
+        Text(stringResource(R.string.pane_pack_download))
+      }
+    },
+    dismissButton = {
+      TextButton(onClick = actions.onDismiss, modifier = Modifier.testTag("pane-pack-dismiss").touchTarget()) {
+        Text(stringResource(R.string.pane_pack_not_now))
+      }
+    },
+  )
+}
+
+/** A running download's percentage and cancel, or a failed download's retry and the language manager. */
+@Composable
+private fun PackDownloadStatus(
+  download: PackDownload,
+  actions: PackDownloadActions,
+) {
+  when (download) {
+    is PackDownload.Running -> {
+      NoticeText(stringResource(R.string.pane_pack_downloading, download.percent))
+      LinearProgressIndicator(
+        progress = { download.percent / FULL_PERCENT },
+        modifier = Modifier.fillMaxWidth().testTag("pane-pack-progress"),
+      )
+      OutlinedButton(onClick = actions.onCancel, modifier = Modifier.testTag("pane-pack-cancel").touchTarget()) {
+        Text(stringResource(R.string.pane_pack_cancel))
+      }
+    }
+    is PackDownload.Failed -> {
+      NoticeText(stringResource(R.string.pane_pack_failed))
+      Button(onClick = actions.onRetry, modifier = Modifier.testTag("pane-pack-retry").touchTarget()) {
+        Text(stringResource(R.string.pane_retry))
+      }
+      TextButton(onClick = actions.onOpenLanguageManager, modifier = Modifier.testTag("pane-open-language-manager").touchTarget()) {
+        Text(stringResource(R.string.pane_open_language_manager))
+      }
+    }
+    else -> Unit
+  }
+}
+
+private const val FULL_PERCENT = 100f
 
 /** The localized text of a failure reason, shown after the failed step. */
 @StringRes
