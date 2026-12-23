@@ -22,6 +22,7 @@ import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -33,6 +34,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.pinch
@@ -167,6 +169,20 @@ class ReaderScreenTest {
     composeRule.onNodeWithTag("reader-goto-confirm").assertIsNotEnabled()
     composeRule.onNodeWithTag("reader-goto").performTextReplacement("51")
     composeRule.onNodeWithTag("reader-goto-confirm").assertIsNotEnabled()
+  }
+
+  @Test
+  fun goToPageSubmitsFromTheKeyboard() {
+    val id = importBook(List(20) { TestPdfs.A4 })
+    showReader(viewModel(id))
+    waitForIndicator("1 / 20")
+
+    composeRule.onNodeWithTag("reader-page-indicator").performClick()
+    composeRule.onNodeWithTag("reader-goto-confirm").assertHeightIsAtLeast(48.dp)
+    composeRule.onNodeWithTag("reader-goto-cancel").assertHeightIsAtLeast(48.dp)
+    composeRule.onNodeWithTag("reader-goto").performTextReplacement("12")
+    composeRule.onNodeWithTag("reader-goto").performImeAction()
+    waitForIndicator("12 / 20")
   }
 
   @Test
