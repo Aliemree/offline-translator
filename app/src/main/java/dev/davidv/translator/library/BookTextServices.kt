@@ -10,10 +10,14 @@ import dev.davidv.translator.library.pdf.SharedDocuments
 import dev.davidv.translator.library.text.BookEngine
 import dev.davidv.translator.library.text.OcrModelPaths
 import dev.davidv.translator.library.text.PageExtractionException
+import dev.davidv.translator.library.text.PageText
 import dev.davidv.translator.library.text.PageTextSource
+import dev.davidv.translator.library.text.Segment
 import dev.davidv.translator.library.translate.BookLanguage
 import dev.davidv.translator.library.translate.BookLanguageResolver
+import dev.davidv.translator.library.translate.BookTextAccess
 import dev.davidv.translator.library.translate.HeavyWorkQueue
+import dev.davidv.translator.library.translate.TranslatedSegment
 import dev.davidv.translator.library.translate.TranslationRepository
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
@@ -106,6 +110,29 @@ class BookTextServices(
     languageResolver(bookId).setChoice(bookId, code, translate)
     languages.remove(bookId)
   }
+
+  /** The text work of [bookId] for one screen, backed by the shared per-book services. */
+  fun access(bookId: String): BookTextAccess =
+    object : BookTextAccess {
+      override suspend fun pageText(
+        pageIndex: Int,
+        language: String?,
+        priority: Int,
+      ): PageText = pageTextSource(bookId).pageText(pageIndex, language, priority)
+
+      override suspend fun translations(
+        segments: List<Segment>,
+        sourceLanguage: String,
+        priority: Int,
+      ): List<TranslatedSegment> = translationRepository(bookId).translations(bookId, segments, sourceLanguage, priority)
+
+      override suspend fun language(): BookLanguage = bookLanguage(bookId)
+
+      override suspend fun setLanguage(
+        code: String,
+        translate: Boolean,
+      ) = setBookLanguage(bookId, code, translate)
+    }
 
   private fun languageResolver(bookId: String): BookLanguageResolver =
     BookLanguageResolver(

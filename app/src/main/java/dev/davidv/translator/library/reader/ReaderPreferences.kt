@@ -19,9 +19,19 @@ class ReaderPreferences(
     get() = prefs.getString(KEY_FIT_MODE, null)?.let { stored -> FitMode.entries.firstOrNull { it.name == stored } } ?: FitMode.Width
     set(value) = prefs.edit { putString(KEY_FIT_MODE, value.name) }
 
+  /** Whether the "OCR would read this book better" suggestion was already handled for [bookId]. */
+  fun ocrPromptDone(bookId: String): Boolean = bookId in prefs.getStringSet(KEY_OCR_PROMPT_DONE, null).orEmpty()
+
+  fun markOcrPromptDone(bookId: String) {
+    // The returned set must not be modified, so a copy is stored.
+    val done = prefs.getStringSet(KEY_OCR_PROMPT_DONE, null).orEmpty() + bookId
+    prefs.edit { putStringSet(KEY_OCR_PROMPT_DONE, done) }
+  }
+
   private companion object {
     const val PREFS_NAME = "okumahane_reader"
     const val KEY_NIGHT_MODE = "night_mode"
     const val KEY_FIT_MODE = "fit_mode"
+    const val KEY_OCR_PROMPT_DONE = "ocr_prompt_done"
   }
 }

@@ -1,0 +1,455 @@
+package dev.davidv.translator.library.translate
+
+import android.database.sqlite.SQLiteException
+import android.util.Log
+import androidx.lifecycle.SavedStateHandle
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import dev.davidv.translator.library.data.BookSettingsDao
+import dev.davidv.translator.library.data.BookSettingsEntity
+import dev.davidv.translator.library.text.LanguageCodes
+import dev.davidv.translator.library.text.MissingPackException
+import dev.davidv.translator.library.text.MissingPackKind
+import dev.davidv.translator.library.text.OcrQualityPack
+import dev.davidv.translator.library.text.PageOrigin
+import dev.davidv.translator.library.text.PageText
+import dev.davidv.translator.library.text.Segmenter
+import dev.davidv.translator.library.text.TranslationFailedException
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.util.Locale
+
+/**
+ * Text and translation state of the pane for one book.
+ *
+ * The pane shows [panePage]. It follows the reader through [onReaderPage] and can be moved on its
+ * own with [showPanePage]. Each move replaces the plan: the visible page is prepared at
+ * [HeavyWorkQueue.PRIORITY_VISIBLE_PAGE], then the next [PREFETCH_PAGES] pages at
+ * [HeavyWorkQueue.PRIORITY_PREFETCH], and the jobs of the previous plan are cancelled. [pane]
+ * only ever carries a result for the page it shows, so a late result of an earlier page never
+ * replaces the current one.
+ *
+ * A page is segmented from the window `max(0, p - 2)..p + 1`, so a sentence gets the same id and
+ * text from the windows of both pages it crosses. Pages are read in the order p, p + 1, p - 1,
+ * p - 2, so OCR for the visible page is queued first. Only body text is segmented; a book that is
+ * not translated never reaches the translator.
+ *
+ * Every state is changed on the main thread; segmentation runs on [computeDispatcher]. The
+ * language is resolved by the application services, so leaving the screen never throws away a
+ * detection in progress. When it takes longer than [languageTimeoutMs] the pane offers the
+ * language choice and still applies a result that arrives later.
+ */
+class BookTextViewModel(
+  private val bookId: String,
+  private val pageCount: Int,
+  private val text: BookTextAccess,
+  private val settingsDao: BookSettingsDao,
+  private val enqueueOcrQualityPack: () -> Unit,
+  private val ocrQualityInstalled: () -> Boolean,
+  private val ocrPromptDone: () -> Boolean,
+  private val markOcrPromptDone: () -> Unit,
+  private val savedStateHandle: SavedStateHandle,
+  private val computeDispatcher: CoroutineDispatcher = Dispatchers.Default,
+  private val languageTimeoutMs: Long = LANGUAGE_TIMEOUT_MS,
+) : ViewModel() {
+  /** Why the language phase stopped without a usable language. */
+  private sealed interface LanguageProblem {
+    data object Unknown : LanguageProblem
+
+    data object MissingOcr : LanguageProblem
+
+    data class Error(
+      val message: String,
+    ) : LanguageProblem
+  }
+
+  private val _panePage = MutableStateFlow(clampPage(savedStateHandle.get<Int>(KEY_PANE_PAGE) ?: 0))
+  val panePage: StateFlow<Int> = _panePage.asStateFlow()
+
+  private val _pane = MutableStateFlow<PaneState>(PaneState.Loading(_panePage.value, LoadingStage.LANGUAGE))
+  val pane: StateFlow<PaneState> = _pane.asStateFlow()
+
+  private val _settings = MutableStateFlow<BookTextSettings?>(null)
+  val settings: StateFlow<BookTextSettings?> = _settings.asStateFlow()
+
+  private val _selection = MutableStateFlow<SegmentSelection?>(null)
+  val selection: StateFlow<SegmentSelection?> = _selection.asStateFlow()
+
+  private val _ocrPrompt = MutableStateFlow(false)
+
+  /** True once a page was read from a short text layer where OCR would read more; see [dismissOcrPrompt]. */
+  val ocrPrompt: StateFlow<Boolean> = _ocrPrompt.asStateFlow()
+
+  private var selectedId: String? = savedStateHandle.get<String>(KEY_SELECTED)
+  private var language: BookLanguage? = null
+  private var languageProblem: LanguageProblem? = null
+  private var languageJob: Job? = null
+  private var planJob: Job? = null
+  private var ocrPromptHandled = false
+
+  // Pages whose line positions do not match the rendered page; their boxes are never highlighted.
+  private val untrustedPages = HashSet<Int>()
+
+  // Finished results of recently prepared pages, so paging back and forth shows them at once.
+  private val cache =
+    object : LinkedHashMap<Int, PaneState>(CACHE_PAGES, LOAD_FACTOR, true) {
+      override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Int, PaneState>): Boolean = size > CACHE_PAGES
+    }
+
+  init {
+    resolveLanguage()
+  }
+
+  /** The reader shows [pageIndex]; the pane moves there and the plan is made again. */
+  fun onReaderPage(pageIndex: Int) {
+    movePane(pageIndex)
+  }
+
+  /** Moves only the pane, within the book's pages; the reader stays where it is. */
+  fun showPanePage(pageIndex: Int) {
+    movePane(pageIndex)
+  }
+
+  fun select(segmentId: String) {
+    selectedId = segmentId
+    savedStateHandle[KEY_SELECTED] = segmentId
+    updateSelection()
+  }
+
+  fun clearSelection() {
+    selectedId = null
+    savedStateHandle.remove<String>(KEY_SELECTED)
+    updateSelection()
+  }
+
+  /** Shows [mode] at once and stores it for the book; a failed write only loses the memory of it. */
+  fun setViewMode(mode: ViewMode) {
+    _settings.value = (_settings.value ?: BookTextSettings(null, false, mode)).copy(viewMode = mode)
+    viewModelScope.launch {
+      try {
+        val current = settingsDao.get(bookId)
+        settingsDao.upsert(
+          // A new row leaves the language unset, so detection can still store it.
+          current?.copy(viewMode = mode.name) ?: BookSettingsEntity(bookId, null, translate = false, viewMode = mode.name),
+        )
+      } catch (e: SQLiteException) {
+        Log.w(TAG, "View mode was not saved", e)
+      }
+    }
+  }
+
+  /**
+   * Stores the user's language choice ("Turkish, do not translate" is `("tr", false)`) and prepares
+   * the pane again under it; every page result kept for the old language is dropped.
+   */
+  fun setSourceLanguage(
+    code: String,
+    translate: Boolean,
+  ) {
+    resolveLanguage { text.setLanguage(code, translate) }
+  }
+
+  /** Prepares the shown page again, or resolves the language again when that failed. */
+  fun retry() {
+    if (language?.code == null) {
+      resolveLanguage()
+    } else {
+      cache.remove(_panePage.value)
+      replan()
+    }
+  }
+
+  fun downloadOcrQualityPack() {
+    enqueueOcrQualityPack()
+  }
+
+  /** Hides the OCR suggestion for good for this book. */
+  fun dismissOcrPrompt() {
+    _ocrPrompt.value = false
+    if (!ocrPromptHandled) {
+      ocrPromptHandled = true
+      markOcrPromptDone()
+    }
+  }
+
+  private fun movePane(pageIndex: Int) {
+    val page = clampPage(pageIndex)
+    if (page == _panePage.value) return
+    _panePage.value = page
+    savedStateHandle[KEY_PANE_PAGE] = page
+    replan()
+  }
+
+  /**
+   * Resolves the book's language after [before] (the user's choice, if any) and then prepares the
+   * pane. Results of the earlier language are dropped first.
+   */
+  private fun resolveLanguage(before: suspend () -> Unit = {}) {
+    languageJob?.cancel()
+    planJob?.cancel()
+    language = null
+    languageProblem = null
+    cache.clear()
+    untrustedPages.clear()
+    showCurrent()
+    languageJob =
+      viewModelScope.launch {
+        val timeout =
+          launch {
+            delay(languageTimeoutMs)
+            languageProblem = LanguageProblem.Unknown
+            showCurrent()
+          }
+        val resolved =
+          try {
+            before()
+            text.language()
+          } catch (e: CancellationException) {
+            throw e
+          } catch (e: MissingPackException) {
+            languageProblem = LanguageProblem.MissingOcr
+            null
+          } catch (e: Exception) {
+            Log.w(TAG, "Book language could not be resolved", e)
+            languageProblem = LanguageProblem.Error(e.message ?: e.javaClass.simpleName)
+            null
+          } finally {
+            timeout.cancel()
+          }
+        if (resolved != null) applyLanguage(resolved) else showCurrent()
+      }
+  }
+
+  private suspend fun applyLanguage(resolved: BookLanguage) {
+    val stored =
+      try {
+        settingsDao.get(bookId)?.viewMode?.let { name -> ViewMode.entries.firstOrNull { it.name == name } }
+      } catch (e: SQLiteException) {
+        Log.w(TAG, "Book settings could not be read", e)
+        null
+      }
+    // An unknown language keeps the pane on screen, where the language is chosen.
+    val defaultMode = if (resolved.code != null && !resolved.translate) ViewMode.ORIGINAL else ViewMode.BOTH
+    _settings.value = BookTextSettings(resolved.code, resolved.translate, stored ?: defaultMode)
+    language = resolved
+    languageProblem = if (resolved.code == null) LanguageProblem.Unknown else null
+    replan()
+  }
+
+  /** Shows what is known about the pane page now: a problem, a kept result or a loading state. */
+  private fun showCurrent() {
+    val page = _panePage.value
+    val state =
+      if (language?.code == null) {
+        when (val problem = languageProblem) {
+          null -> PaneState.Loading(page, LoadingStage.LANGUAGE)
+          LanguageProblem.Unknown -> PaneState.LanguageUnknown
+          LanguageProblem.MissingOcr -> PaneState.MissingPack(page, MissingPackKind.OCR, null)
+          is LanguageProblem.Error -> PaneState.Failed(page, problem.message, emptyList())
+        }
+      } else {
+        cache[page] ?: PaneState.Loading(page, LoadingStage.PAGE_TEXT)
+      }
+    _pane.value = state
+    updateSelection()
+  }
+
+  private fun replan() {
+    planJob?.cancel()
+    showCurrent()
+    val book = language ?: return
+    val code = book.code ?: return
+    val page = _panePage.value
+    planJob =
+      viewModelScope.launch {
+        if (cache[page] == null && !prepare(page, code, book.translate, HeavyWorkQueue.PRIORITY_VISIBLE_PAGE)) return@launch
+        for (next in page + 1..minOf(page + PREFETCH_PAGES, pageCount - 1)) {
+          if (cache[next] == null && !prepare(next, code, book.translate, HeavyWorkQueue.PRIORITY_PREFETCH)) return@launch
+        }
+      }
+  }
+
+  /**
+   * Prepares page [page] and keeps a finished result. Returns false when a pack is missing, as
+   * every other page would need it too.
+   */
+  private suspend fun prepare(
+    page: Int,
+    code: String,
+    translate: Boolean,
+    priority: Int,
+  ): Boolean {
+    val window =
+      try {
+        window(page, code, priority)
+      } catch (e: CancellationException) {
+        throw e
+      } catch (e: MissingPackException) {
+        publish(PaneState.MissingPack(page, e.kind, code))
+        return false
+      } catch (e: Exception) {
+        Log.w(TAG, "Text of page $page could not be read", e)
+        publish(PaneState.Failed(page, e.message ?: e.javaClass.simpleName, emptyList()))
+        return true
+      }
+    window.forEach { pageText ->
+      if (pageText.geometryTrusted) untrustedPages.remove(pageText.pageIndex) else untrustedPages.add(pageText.pageIndex)
+      if (pageText.ocrRecommended) suggestOcr()
+    }
+    val visible = window.first { it.pageIndex == page }
+    val segments =
+      if (visible.origin == PageOrigin.EMPTY) {
+        emptyList()
+      } else {
+        withContext(computeDispatcher) { Segmenter.paneSegments(window, page, locale(code)) }
+      }
+    if (segments.isEmpty()) {
+      finish(page, PaneState.EmptyPage(page))
+      return true
+    }
+    val qualityLow =
+      visible.origin == PageOrigin.OCR &&
+        LanguageCodes.primary(code) in OcrQualityPack.LANGUAGES &&
+        !withContext(computeDispatcher) { ocrQualityInstalled() }
+    val sources = segments.map { PaneSegment(it.id, it.text, null, it.paragraphIndex, it.pageSpans) }
+    if (!translate) {
+      finish(page, PaneState.Ready(page, sources, translating = false, ocrQualityLow = qualityLow))
+      return true
+    }
+    publish(PaneState.Ready(page, sources, translating = true, ocrQualityLow = qualityLow))
+    val translated =
+      try {
+        text.translations(segments, code, priority)
+      } catch (e: CancellationException) {
+        throw e
+      } catch (e: MissingPackException) {
+        publish(PaneState.MissingPack(page, e.kind, code))
+        return false
+      } catch (e: TranslationFailedException) {
+        publish(PaneState.Failed(page, e.message ?: e.javaClass.simpleName, sources))
+        return true
+      } catch (e: Exception) {
+        Log.w(TAG, "Page $page could not be translated", e)
+        publish(PaneState.Failed(page, e.message ?: e.javaClass.simpleName, sources))
+        return true
+      }
+    val result =
+      sources.zip(translated) { source, translation ->
+        val failed = translation.status == TranslationStatus.FAILED
+        source.copy(translation = if (failed) null else translation.text, status = translation.status)
+      }
+    finish(page, PaneState.Ready(page, result, translating = false, ocrQualityLow = qualityLow))
+    return true
+  }
+
+  /**
+   * Pages `max(0, page - 2)..page + 1` read in the order page, page + 1, page - 1, page - 2. A
+   * neighbour that cannot be read counts as an empty page; only the page itself must be readable.
+   */
+  private suspend fun window(
+    page: Int,
+    code: String,
+    priority: Int,
+  ): List<PageText> {
+    val first = maxOf(0, page - 2)
+    val last = minOf(page + 1, pageCount - 1)
+    val texts = HashMap<Int, PageText>()
+    for (index in listOf(page, page + 1, page - 1, page - 2)) {
+      if (index !in first..last) continue
+      texts[index] =
+        if (index == page) {
+          text.pageText(index, code, priority)
+        } else {
+          try {
+            text.pageText(index, code, priority)
+          } catch (e: CancellationException) {
+            throw e
+          } catch (e: Exception) {
+            PageText(index, PageOrigin.EMPTY, emptyList(), emptyList())
+          }
+        }
+    }
+    return (first..last).map { texts.getValue(it) }
+  }
+
+  private fun finish(
+    page: Int,
+    state: PaneState,
+  ) {
+    cache[page] = state
+    publish(state)
+  }
+
+  /** Shows [state] only when it belongs to the page the pane shows now. */
+  private fun publish(state: PaneState) {
+    if (state.pageIndex() != _panePage.value) return
+    _pane.value = state
+    updateSelection()
+  }
+
+  private fun suggestOcr() {
+    if (ocrPromptHandled || _ocrPrompt.value) return
+    if (ocrPromptDone()) {
+      ocrPromptHandled = true
+      return
+    }
+    _ocrPrompt.value = true
+  }
+
+  private fun updateSelection() {
+    val id = selectedId
+    val segment =
+      id?.let { wanted ->
+        when (val state = _pane.value) {
+          is PaneState.Ready -> state.segments
+          is PaneState.Failed -> state.segments
+          else -> emptyList()
+        }.firstOrNull { it.id == wanted }
+      }
+    _selection.value =
+      segment?.let {
+        val rects =
+          it.pageSpans
+            .filter { span -> span.pageIndex !in untrustedPages && span.rects.isNotEmpty() }
+            .associate { span -> span.pageIndex to span.rects }
+        SegmentSelection(it.id, rects)
+      }
+  }
+
+  private fun clampPage(pageIndex: Int): Int = pageIndex.coerceIn(0, (pageCount - 1).coerceAtLeast(0))
+
+  private fun locale(code: String): Locale = Locale.forLanguageTag(LanguageCodes.primary(code))
+
+  companion object {
+    /** Pages after the visible one that are prepared ahead. */
+    const val PREFETCH_PAGES = 2
+
+    /** How long the pane waits for language detection before it offers the choice. */
+    const val LANGUAGE_TIMEOUT_MS = 20_000L
+
+    private const val CACHE_PAGES = 8
+    private const val LOAD_FACTOR = 0.75f
+    private const val TAG = "BookTextViewModel"
+    internal const val KEY_PANE_PAGE = "panePage"
+    internal const val KEY_SELECTED = "selected"
+  }
+}
+
+/** The page a pane state belongs to; [PaneState.LanguageUnknown] belongs to every page. */
+internal fun PaneState.pageIndex(): Int? =
+  when (this) {
+    is PaneState.Loading -> pageIndex
+    is PaneState.Ready -> pageIndex
+    is PaneState.MissingPack -> pageIndex
+    is PaneState.Failed -> pageIndex
+    is PaneState.EmptyPage -> pageIndex
+    PaneState.LanguageUnknown -> null
+  }

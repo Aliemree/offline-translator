@@ -1,0 +1,513 @@
+package dev.davidv.translator.library.reader
+
+import android.content.ActivityNotFoundException
+import android.content.Context
+import android.content.Intent
+import android.os.Build
+import android.widget.Toast
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDirection
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.dp
+import dev.davidv.translator.Language
+import dev.davidv.translator.R
+import dev.davidv.translator.library.text.MissingPackKind
+import dev.davidv.translator.library.translate.FailedStep
+import dev.davidv.translator.library.translate.LoadingStage
+import dev.davidv.translator.library.translate.PaneSegment
+import dev.davidv.translator.library.translate.PaneState
+import dev.davidv.translator.library.translate.TARGET_LANGUAGE_CODE
+import dev.davidv.translator.library.translate.TranslationStatus
+import dev.davidv.translator.localizedName
+import java.util.Locale
+
+private val PARAGRAPH_GAP = 12.dp
+private val SENTENCE_GAP = 2.dp
+
+/**
+ * The text pane: the sentences of [panePage] with their Turkish translations, or what stands in
+ * their way (loading, a missing pack, an error, an empty page, an unknown language).
+ *
+ * A translation is drawn left to right; the source below it, small and faded, follows the
+ * direction of its own text, so Hebrew or Arabic sources read right to left. A book that is not
+ * translated shows its text alone. A tap selects a sentence; a long press offers copy (source,
+ * newline, translation) and share. "Sync" appears while the pane shows another page than the
+ * reader ([readerPage]). [languageName] names a catalog code for the missing-pack message.
+ */
+@Composable
+fun TranslationPane(
+  state: PaneState,
+  panePage: Int,
+  readerPage: Int,
+  pageCount: Int,
+  selectedId: String?,
+  onSelect: (String) -> Unit,
+  onShowPage: (Int) -> Unit,
+  onSync: () -> Unit,
+  onRetry: () -> Unit,
+  onDownloadPack: () -> Unit,
+  onDownloadQualityPack: () -> Unit,
+  onChooseLanguage: () -> Unit,
+  modifier: Modifier = Modifier,
+  showOcrPrompt: Boolean = false,
+  onDismissOcrPrompt: () -> Unit = {},
+  languageName: (String) -> String = ::defaultLanguageName,
+) {
+  Column(modifier.fillMaxSize()) {
+    if (showOcrPrompt) {
+      OcrPrompt(
+        onDownload = {
+          onDownloadPack()
+          onDismissOcrPrompt()
+        },
+        onDismiss = onDismissOcrPrompt,
+      )
+    }
+    Box(Modifier.weight(1f).fillMaxWidth()) {
+      PaneContent(state, panePage, selectedId, onSelect, onRetry, onDownloadPack, onDownloadQualityPack, onChooseLanguage, languageName)
+    }
+    HorizontalDivider()
+    PaneNavigation(panePage, readerPage, pageCount, onShowPage, onSync)
+  }
+}
+
+@Composable
+private fun PaneContent(
+  state: PaneState,
+  panePage: Int,
+  selectedId: String?,
+  onSelect: (String) -> Unit,
+  onRetry: () -> Unit,
+  onDownloadPack: () -> Unit,
+  onDownloadQualityPack: () -> Unit,
+  onChooseLanguage: () -> Unit,
+  languageName: (String) -> String,
+) {
+  when (state) {
+    is PaneState.Loading ->
+      Notice(Modifier.testTag("pane-loading")) {
+        CircularProgressIndicator()
+        val message = if (state.stage == LoadingStage.LANGUAGE) R.string.pane_loading_language else R.string.pane_loading_text
+        NoticeText(stringResource(message))
+        if (state.stage == LoadingStage.LANGUAGE) {
+          // Detection can take long on a scanned book; the choice is offered while it runs.
+          OutlinedButton(onClick = onChooseLanguage, modifier = Modifier.testTag("pane-choose-language")) {
+            Text(stringResource(R.string.pane_choose_language))
+          }
+        }
+      }
+    is PaneState.Ready ->
+      Column(Modifier.fillMaxSize()) {
+        if (state.ocrQualityLow) {
+          Banner(stringResource(R.string.pane_ocr_low_quality), Modifier.testTag("pane-ocr-quality")) {
+            TextButton(onClick = onDownloadQualityPack, modifier = Modifier.testTag("pane-download-quality")) {
+              Text(stringResource(R.string.pane_download_quality_pack))
+            }
+          }
+        }
+        if (state.translating) {
+          LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+          Text(
+            stringResource(R.string.pane_loading_translation),
+            style = MaterialTheme.typography.labelMedium,
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp).testTag("pane-translating"),
+          )
+        }
+        SegmentList(state.segments, panePage, selectedId, onSelect, Modifier.weight(1f).testTag("pane-ready"))
+      }
+    is PaneState.MissingPack ->
+      Notice(Modifier.testTag("pane-missing-pack")) {
+        if (state.kind == MissingPackKind.TRANSLATION) {
+          val name = state.sourceLanguage?.let(languageName).orEmpty()
+          NoticeText(stringResource(R.string.pane_missing_translation_pack, name))
+          NoticeText(stringResource(R.string.pane_missing_translation_cached), secondary = true)
+        } else {
+          NoticeText(stringResource(R.string.pane_missing_ocr_pack))
+        }
+        OutlinedButton(onClick = onDownloadPack, modifier = Modifier.testTag("pane-download-pack")) {
+          Text(stringResource(R.string.pane_download_pack))
+        }
+        // After the pack is installed the page is prepared again from here.
+        TextButton(onClick = onRetry, modifier = Modifier.testTag("pane-retry")) { Text(stringResource(R.string.pane_retry)) }
+      }
+    is PaneState.Failed ->
+      Column(Modifier.fillMaxSize()) {
+        val message =
+          if (state.step == FailedStep.TRANSLATION) R.string.pane_translation_failed else R.string.pane_page_text_failed
+        Banner(stringResource(message, state.message), Modifier.testTag("pane-error")) {
+          TextButton(onClick = onRetry, modifier = Modifier.testTag("pane-retry")) { Text(stringResource(R.string.pane_retry)) }
+        }
+        if (state.segments.isNotEmpty()) {
+          SegmentList(state.segments, panePage, selectedId, onSelect, Modifier.weight(1f))
+        }
+      }
+    is PaneState.EmptyPage ->
+      Notice(Modifier.testTag("pane-empty")) { NoticeText(stringResource(R.string.pane_empty_page)) }
+    PaneState.LanguageUnknown ->
+      Notice(Modifier.testTag("pane-language-unknown")) {
+        NoticeText(stringResource(R.string.pane_language_unknown))
+        OutlinedButton(onClick = onChooseLanguage, modifier = Modifier.testTag("pane-choose-language")) {
+          Text(stringResource(R.string.pane_choose_language))
+        }
+      }
+  }
+}
+
+/** The sentences of one page; the list starts at the top whenever the page changes. */
+@Composable
+private fun SegmentList(
+  segments: List<PaneSegment>,
+  page: Int,
+  selectedId: String?,
+  onSelect: (String) -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  key(page) {
+    val listState = rememberLazyListState()
+    LazyColumn(modifier.fillMaxWidth(), state = listState) {
+      itemsIndexed(segments, key = { _, segment -> segment.id }) { index, segment ->
+        val previous = segments.getOrNull(index - 1)
+        // A new paragraph within this page result gets a wider gap; the index is only compared
+        // with its neighbour here, never used as a key.
+        val gap = if (previous != null && previous.paragraphIndex != segment.paragraphIndex) PARAGRAPH_GAP else SENTENCE_GAP
+        SegmentItem(segment, isSelected = segment.id == selectedId, onSelect = onSelect, modifier = Modifier.padding(top = gap))
+      }
+    }
+  }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun SegmentItem(
+  segment: PaneSegment,
+  isSelected: Boolean,
+  onSelect: (String) -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  var menu by remember { mutableStateOf(false) }
+  val context = LocalContext.current
+  val clipboard = LocalClipboardManager.current
+  val background = if (isSelected) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent
+  val content = if (isSelected) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurface
+  val faded = if (isSelected) content else MaterialTheme.colorScheme.onSurfaceVariant
+  Box(modifier) {
+    Column(
+      Modifier
+        .fillMaxWidth()
+        .padding(horizontal = 8.dp)
+        .background(background, RoundedCornerShape(8.dp))
+        .combinedClickable(
+          onClickLabel = stringResource(R.string.pane_show_on_page),
+          onLongClickLabel = stringResource(R.string.pane_segment_actions),
+          onLongClick = { menu = true },
+          onClick = { onSelect(segment.id) },
+        ).semantics { selected = isSelected }
+        .heightIn(min = 48.dp)
+        .padding(horizontal = 8.dp, vertical = 6.dp)
+        .testTag("pane-segment-${segment.id}"),
+    ) {
+      val translation = segment.translation
+      if (translation != null) {
+        Text(
+          translation,
+          color = content,
+          style = MaterialTheme.typography.bodyLarge.copy(textDirection = TextDirection.Ltr),
+          modifier = Modifier.testTag("pane-translation-${segment.id}"),
+        )
+        if (segment.status == TranslationStatus.SUSPECT) {
+          Note(stringResource(R.string.pane_segment_suspect), MaterialTheme.colorScheme.tertiary)
+        }
+        Text(
+          segment.source,
+          color = faded,
+          style = MaterialTheme.typography.bodyMedium.copy(textDirection = TextDirection.Content),
+          modifier = Modifier.padding(top = 2.dp).testTag("pane-source-${segment.id}"),
+        )
+      } else {
+        Text(
+          segment.source,
+          color = content,
+          style = MaterialTheme.typography.bodyLarge.copy(textDirection = TextDirection.Content),
+          modifier = Modifier.testTag("pane-source-${segment.id}"),
+        )
+        if (segment.status == TranslationStatus.FAILED) {
+          Note(stringResource(R.string.pane_segment_failed), MaterialTheme.colorScheme.error)
+        }
+      }
+    }
+    DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+      DropdownMenuItem(
+        text = { Text(stringResource(R.string.pane_copy)) },
+        onClick = {
+          menu = false
+          clipboard.setText(AnnotatedString(segment.shareText()))
+          // Android 13 and later confirm a copy themselves.
+          if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+            Toast.makeText(context, R.string.pane_copied, Toast.LENGTH_SHORT).show()
+          }
+        },
+        modifier = Modifier.testTag("pane-copy"),
+      )
+      DropdownMenuItem(
+        text = { Text(stringResource(R.string.pane_share)) },
+        onClick = {
+          menu = false
+          share(context, segment.shareText())
+        },
+        modifier = Modifier.testTag("pane-share"),
+      )
+    }
+  }
+}
+
+/** Source, a newline and the translation; the source alone when there is no translation. */
+internal fun PaneSegment.shareText(): String = translation?.let { "$source\n$it" } ?: source
+
+private fun share(
+  context: Context,
+  text: String,
+) {
+  val send =
+    Intent(Intent.ACTION_SEND).apply {
+      type = "text/plain"
+      putExtra(Intent.EXTRA_TEXT, text)
+    }
+  try {
+    context.startActivity(Intent.createChooser(send, null))
+  } catch (e: ActivityNotFoundException) {
+    // No app can receive text; sharing is simply unavailable.
+  }
+}
+
+/** Previous and next page of the pane, its page label and, while it differs from the reader, "Sync". */
+@Composable
+private fun PaneNavigation(
+  panePage: Int,
+  readerPage: Int,
+  pageCount: Int,
+  onShowPage: (Int) -> Unit,
+  onSync: () -> Unit,
+) {
+  // The chevron points to the right in left-to-right layouts; "previous" is its mirror image.
+  val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+  Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+    IconButton(onClick = { onShowPage(panePage - 1) }, enabled = panePage > 0, modifier = Modifier.testTag("pane-prev")) {
+      Icon(
+        painterResource(R.drawable.chevron_right),
+        contentDescription = stringResource(R.string.pane_previous_page),
+        modifier = Modifier.scale(scaleX = if (rtl) 1f else -1f, scaleY = 1f),
+      )
+    }
+    Text(
+      stringResource(R.string.pane_page_label, panePage + 1),
+      modifier = Modifier.weight(1f),
+      textAlign = TextAlign.Center,
+      maxLines = 1,
+      overflow = TextOverflow.Ellipsis,
+    )
+    if (panePage != readerPage) {
+      TextButton(onClick = onSync, modifier = Modifier.testTag("pane-sync")) { Text(stringResource(R.string.pane_sync), maxLines = 1) }
+    }
+    IconButton(
+      onClick = { onShowPage(panePage + 1) },
+      enabled = panePage < pageCount - 1,
+      modifier = Modifier.testTag("pane-next"),
+    ) {
+      Icon(
+        painterResource(R.drawable.chevron_right),
+        contentDescription = stringResource(R.string.pane_next_page),
+        modifier = Modifier.scale(scaleX = if (rtl) -1f else 1f, scaleY = 1f),
+      )
+    }
+  }
+}
+
+/** Suggests the OCR pack once per book when a page was read from a short text layer only. */
+@Composable
+private fun OcrPrompt(
+  onDownload: () -> Unit,
+  onDismiss: () -> Unit,
+) {
+  Banner(stringResource(R.string.pane_ocr_recommended), Modifier.testTag("pane-ocr-prompt")) {
+    TextButton(onClick = onDismiss, modifier = Modifier.testTag("pane-ocr-prompt-dismiss")) {
+      Text(stringResource(R.string.common_close))
+    }
+    TextButton(onClick = onDownload, modifier = Modifier.testTag("pane-ocr-prompt-download")) {
+      Text(stringResource(R.string.pane_download_pack))
+    }
+  }
+}
+
+/** A message with its actions below it, so long text and large fonts never push a button away. */
+@Composable
+private fun Banner(
+  message: String,
+  modifier: Modifier = Modifier,
+  actions: @Composable () -> Unit,
+) {
+  Surface(color = MaterialTheme.colorScheme.secondaryContainer, modifier = modifier.fillMaxWidth()) {
+    Column(Modifier.padding(start = 16.dp, end = 8.dp, top = 8.dp)) {
+      Text(message, style = MaterialTheme.typography.bodyMedium)
+      Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) { actions() }
+    }
+  }
+}
+
+/** Centered message and actions; it scrolls when large fonts make it taller than the pane. */
+@Composable
+private fun Notice(
+  modifier: Modifier = Modifier,
+  content: @Composable () -> Unit,
+) {
+  BoxWithConstraints(modifier.fillMaxSize()) {
+    Column(
+      Modifier
+        .verticalScroll(rememberScrollState())
+        .fillMaxWidth()
+        .heightIn(min = maxHeight)
+        .padding(24.dp),
+      verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically),
+      horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+      content()
+    }
+  }
+}
+
+@Composable
+private fun NoticeText(
+  text: String,
+  secondary: Boolean = false,
+) {
+  Text(
+    text,
+    style = if (secondary) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.bodyLarge,
+    color = if (secondary) MaterialTheme.colorScheme.onSurfaceVariant else Color.Unspecified,
+    textAlign = TextAlign.Center,
+  )
+}
+
+@Composable
+private fun Note(
+  text: String,
+  color: Color,
+) {
+  Text(text, color = color, style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(top = 2.dp))
+}
+
+/**
+ * Lets the user name the book's language: "Turkish, don't translate" first, then the catalog
+ * languages sorted by their localized names. [onChoose] receives a catalog code and whether to
+ * translate.
+ */
+@Composable
+fun BookLanguageDialog(
+  languages: List<Language>,
+  onChoose: (code: String, translate: Boolean) -> Unit,
+  onDismiss: () -> Unit,
+) {
+  val locale = Locale.getDefault()
+  val sorted =
+    remember(languages, locale) {
+      languages.filter { it.code != TARGET_LANGUAGE_CODE }.sortedBy { it.localizedName(locale).lowercase(locale) }
+    }
+  AlertDialog(
+    onDismissRequest = onDismiss,
+    title = { Text(stringResource(R.string.pane_choose_language)) },
+    text = {
+      LazyColumn(Modifier.testTag("source-language-list")) {
+        item {
+          LanguageRow(
+            stringResource(R.string.pane_language_turkish_no_translate),
+            Modifier.testTag("source-language-no-translate"),
+          ) { onChoose(TARGET_LANGUAGE_CODE, false) }
+        }
+        itemsIndexed(sorted, key = { _, language -> language.code }) { _, language ->
+          LanguageRow(language.localizedName(locale), Modifier.testTag("source-language-${language.code}")) {
+            onChoose(language.code, true)
+          }
+        }
+      }
+    },
+    confirmButton = {},
+    dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.common_cancel)) } },
+  )
+}
+
+@Composable
+private fun LanguageRow(
+  name: String,
+  modifier: Modifier = Modifier,
+  onClick: () -> Unit,
+) {
+  Text(
+    name,
+    style = MaterialTheme.typography.bodyLarge,
+    modifier =
+      modifier
+        .fillMaxWidth()
+        .clickable(onClick = onClick)
+        .heightIn(min = 48.dp)
+        .padding(vertical = 12.dp),
+  )
+}
+
+/** Display name of a catalog code in the current locale, for callers without the catalog at hand. */
+private fun defaultLanguageName(code: String): String {
+  val tag = code.replace('_', '-')
+  val locale = Locale.getDefault()
+  val name = Locale.forLanguageTag(tag).getDisplayName(locale)
+  return if (name.isBlank()) code else name.replaceFirstChar { it.titlecase(locale) }
+}

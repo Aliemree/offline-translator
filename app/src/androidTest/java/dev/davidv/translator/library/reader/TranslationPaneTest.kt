@@ -1,0 +1,346 @@
+package dev.davidv.translator.library.reader
+
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.ClipboardManager
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.assertHeightIsAtLeast
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertWidthIsAtLeast
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.longClick
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.style.ResolvedTextDirection
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import dev.davidv.translator.R
+import dev.davidv.translator.library.text.MissingPackKind
+import dev.davidv.translator.library.translate.LoadingStage
+import dev.davidv.translator.library.translate.PaneSegment
+import dev.davidv.translator.library.translate.PaneState
+import dev.davidv.translator.library.translate.TranslationStatus
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+
+@RunWith(AndroidJUnit4::class)
+class TranslationPaneTest {
+  @get:Rule
+  val rule = createComposeRule()
+
+  private val context = InstrumentationRegistry.getInstrumentation().targetContext
+
+  private class Calls {
+    val selected = mutableListOf<String>()
+    val shownPages = mutableListOf<Int>()
+    var syncs = 0
+    var retries = 0
+    var packDownloads = 0
+    var qualityDownloads = 0
+    var languageChoices = 0
+    var promptDismissals = 0
+  }
+
+  private class FakeClipboard : ClipboardManager {
+    var text: AnnotatedString? = null
+
+    override fun getText(): AnnotatedString? = text
+
+    override fun setText(annotatedString: AnnotatedString) {
+      text = annotatedString
+    }
+  }
+
+  private fun segment(
+    index: Int,
+    source: String,
+    translation: String? = "tr: $source",
+    paragraph: Int = 0,
+    status: TranslationStatus? = TranslationStatus.TRANSLATED,
+  ) = PaneSegment("p0:s$index", source, translation, paragraph, emptyList(), status)
+
+  private fun ready(vararg segments: PaneSegment) = PaneState.Ready(0, segments.toList(), translating = false, ocrQualityLow = false)
+
+  private fun show(
+    state: PaneState,
+    panePage: Int = 0,
+    readerPage: Int = panePage,
+    pageCount: Int = 10,
+    selectedId: String? = null,
+    showOcrPrompt: Boolean = false,
+    clipboard: ClipboardManager = FakeClipboard(),
+  ): Calls {
+    val calls = Calls()
+    rule.setContent {
+      MaterialTheme {
+        CompositionLocalProvider(LocalClipboardManager provides clipboard) {
+          TranslationPane(
+            state = state,
+            panePage = panePage,
+            readerPage = readerPage,
+            pageCount = pageCount,
+            selectedId = selectedId,
+            onSelect = { calls.selected += it },
+            onShowPage = { calls.shownPages += it },
+            onSync = { calls.syncs++ },
+            onRetry = { calls.retries++ },
+            onDownloadPack = { calls.packDownloads++ },
+            onDownloadQualityPack = { calls.qualityDownloads++ },
+            onChooseLanguage = { calls.languageChoices++ },
+            showOcrPrompt = showOcrPrompt,
+            onDismissOcrPrompt = { calls.promptDismissals++ },
+            languageName = { if (it == "en") "English" else it },
+          )
+        }
+      }
+    }
+    return calls
+  }
+
+  private fun textLayout(tag: String): TextLayoutResult {
+    val node = rule.onNodeWithTag(tag, useUnmergedTree = true).fetchSemanticsNode()
+    val results = mutableListOf<TextLayoutResult>()
+    node.config.getOrNull(SemanticsActions.GetTextLayoutResult)?.action?.invoke(results)
+    return results.single()
+  }
+
+  @Test
+  fun readyShowsSegmentsInOrder() {
+    show(ready(segment(0, "First."), segment(1, "Second."), segment(2, "Third.", paragraph = 1)))
+
+    rule.onNodeWithTag("pane-ready").assertIsDisplayed()
+    val tops =
+      (0..2).map { rule.onNodeWithTag("pane-segment-p0:s$it").fetchSemanticsNode().boundsInRoot.top }
+    assertEquals(tops.sorted(), tops)
+    assertTrue(tops.distinct().size == 3)
+    rule.onNodeWithText("tr: Second.").assertIsDisplayed()
+    rule.onNodeWithText("Second.").assertIsDisplayed()
+  }
+
+  @Test
+  fun tapSelectsSegment() {
+    val calls = show(ready(segment(0, "First."), segment(1, "Second.")))
+
+    rule.onNodeWithTag("pane-segment-p0:s1").performClick()
+    assertEquals(listOf("p0:s1"), calls.selected)
+  }
+
+  @Test
+  fun missingPackButtonInvokesCallback() {
+    val calls = show(PaneState.MissingPack(0, MissingPackKind.TRANSLATION, "en"))
+
+    rule.onNodeWithTag("pane-missing-pack").assertIsDisplayed()
+    rule.onNodeWithText(context.getString(R.string.pane_missing_translation_pack, "English")).assertIsDisplayed()
+    rule.onNodeWithText(context.getString(R.string.pane_missing_translation_cached)).assertIsDisplayed()
+    rule.onNodeWithTag("pane-download-pack").performClick()
+    assertEquals(1, calls.packDownloads)
+    rule.onNodeWithTag("pane-retry").performClick()
+    assertEquals(1, calls.retries)
+  }
+
+  @Test
+  fun missingOcrPackExplainsScannedPage() {
+    show(PaneState.MissingPack(0, MissingPackKind.OCR, null))
+
+    rule.onNodeWithText(context.getString(R.string.pane_missing_ocr_pack)).assertIsDisplayed()
+    rule.onNodeWithTag("pane-download-pack").assertIsDisplayed()
+  }
+
+  @Test
+  fun errorShowsMessageAndRetry() {
+    val calls = show(PaneState.Failed(0, "engine stopped", listOf(segment(0, "Original.", translation = null, status = null))))
+
+    rule.onNodeWithTag("pane-error").assertIsDisplayed()
+    rule.onNodeWithText(context.getString(R.string.pane_translation_failed, "engine stopped")).assertIsDisplayed()
+    rule.onNodeWithText("Original.").assertIsDisplayed()
+    rule.onNodeWithTag("pane-retry").performClick()
+    assertEquals(1, calls.retries)
+  }
+
+  @Test
+  fun pageTextErrorUsesItsOwnMessage() {
+    show(PaneState.Failed(0, "broken", emptyList()))
+
+    rule.onNodeWithText(context.getString(R.string.pane_page_text_failed, "broken")).assertIsDisplayed()
+  }
+
+  @Test
+  fun failedAndSuspectSegmentsAreMarked() {
+    show(
+      ready(
+        segment(0, "Born in 1975.", translation = "Doğdu.", status = TranslationStatus.SUSPECT),
+        segment(1, "Untranslatable.", translation = null, status = TranslationStatus.FAILED),
+      ),
+    )
+
+    rule.onNodeWithText(context.getString(R.string.pane_segment_suspect)).assertIsDisplayed()
+    rule.onNodeWithText("Born in 1975.").assertIsDisplayed()
+    rule.onNodeWithText(context.getString(R.string.pane_segment_failed)).assertIsDisplayed()
+    rule.onNodeWithText("Untranslatable.").assertIsDisplayed()
+  }
+
+  @Test
+  fun loadingLanguageOffersChoice() {
+    val calls = show(PaneState.Loading(0, LoadingStage.LANGUAGE))
+    rule.onNodeWithTag("pane-loading").assertIsDisplayed()
+    rule.onNodeWithText(context.getString(R.string.pane_loading_language)).assertIsDisplayed()
+    rule.onNodeWithTag("pane-choose-language").performClick()
+    assertEquals(1, calls.languageChoices)
+  }
+
+  @Test
+  fun unknownLanguageAsksForIt() {
+    val calls = show(PaneState.LanguageUnknown)
+
+    rule.onNodeWithTag("pane-language-unknown").assertIsDisplayed()
+    rule.onNodeWithTag("pane-choose-language").performClick()
+    assertEquals(1, calls.languageChoices)
+  }
+
+  @Test
+  fun emptyPageIsExplained() {
+    show(PaneState.EmptyPage(0))
+    rule.onNodeWithTag("pane-empty").assertIsDisplayed()
+  }
+
+  @Test
+  fun ocrQualityBannerDownloadsQualityPack() {
+    val calls = show(PaneState.Ready(0, listOf(segment(0, "Metin.", null, status = null)), translating = false, ocrQualityLow = true))
+
+    rule.onNodeWithTag("pane-ocr-quality").assertIsDisplayed()
+    rule.onNodeWithTag("pane-download-quality").performClick()
+    assertEquals(1, calls.qualityDownloads)
+  }
+
+  @Test
+  fun ocrPromptDownloadsAndIsDismissed() {
+    val calls = show(ready(segment(0, "Text.")), showOcrPrompt = true)
+
+    rule.onNodeWithText(context.getString(R.string.pane_ocr_recommended)).assertIsDisplayed()
+    rule.onNodeWithTag("pane-ocr-prompt-download").performClick()
+    assertEquals(1, calls.packDownloads)
+    assertEquals(1, calls.promptDismissals)
+  }
+
+  @Test
+  fun syncVisibleOnlyWhenPagesDiffer() {
+    var readerPage by mutableIntStateOf(2)
+    var syncs = 0
+    rule.setContent {
+      MaterialTheme {
+        TranslationPane(
+          state = PaneState.EmptyPage(2),
+          panePage = 2,
+          readerPage = readerPage,
+          pageCount = 10,
+          selectedId = null,
+          onSelect = {},
+          onShowPage = {},
+          onSync = { syncs++ },
+          onRetry = {},
+          onDownloadPack = {},
+          onDownloadQualityPack = {},
+          onChooseLanguage = {},
+        )
+      }
+    }
+    rule.onNodeWithTag("pane-sync").assertDoesNotExist()
+
+    readerPage = 5
+    rule.onNodeWithTag("pane-sync").assertIsDisplayed().performClick()
+    assertEquals(1, syncs)
+  }
+
+  @Test
+  fun previousAndNextMoveThePaneWithinTheBook() {
+    val calls = show(PaneState.EmptyPage(0), panePage = 0, pageCount = 2)
+
+    rule.onNodeWithTag("pane-prev").assertIsNotEnabled()
+    rule.onNodeWithTag("pane-next").assertIsEnabled().performClick()
+    assertEquals(listOf(1), calls.shownPages)
+    rule.onNodeWithText(context.getString(R.string.pane_page_label, 1)).assertIsDisplayed()
+  }
+
+  @Test
+  fun longPressCopiesSourceAndTranslation() {
+    val clipboard = FakeClipboard()
+    show(ready(segment(0, "Hello world.", translation = "Merhaba dünya.")), clipboard = clipboard)
+
+    rule.onNodeWithTag("pane-segment-p0:s0").performTouchInput { longClick() }
+    rule.onNodeWithTag("pane-copy").assertIsDisplayed().performClick()
+    assertEquals("Hello world.\nMerhaba dünya.", clipboard.text?.text)
+    rule.onNodeWithTag("pane-copy").assertDoesNotExist()
+  }
+
+  @Test
+  fun rtlSourceUsesContentDirection() {
+    show(ready(segment(0, "שלום עולם.", translation = "Merhaba dünya.")))
+
+    assertEquals(ResolvedTextDirection.Rtl, textLayout("pane-source-p0:s0").getParagraphDirection(0))
+    assertEquals(ResolvedTextDirection.Ltr, textLayout("pane-translation-p0:s0").getParagraphDirection(0))
+  }
+
+  @Test
+  fun largeFontKeepsButtonsReachable() {
+    var syncs = 0
+    val shown = mutableListOf<Int>()
+    rule.setContent {
+      val density = LocalDensity.current
+      CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale = 2f)) {
+        MaterialTheme {
+          Box(Modifier.size(width = 320.dp, height = 480.dp)) {
+            TranslationPane(
+              state = PaneState.MissingPack(3, MissingPackKind.TRANSLATION, "en"),
+              panePage = 3,
+              readerPage = 7,
+              pageCount = 10,
+              selectedId = null,
+              onSelect = {},
+              onShowPage = { shown += it },
+              onSync = { syncs++ },
+              onRetry = {},
+              onDownloadPack = {},
+              onDownloadQualityPack = {},
+              onChooseLanguage = {},
+            )
+          }
+        }
+      }
+    }
+    // The notice scrolls when the large text does not fit.
+    rule.onNodeWithTag("pane-download-pack").performScrollTo()
+    for (tag in listOf("pane-prev", "pane-next", "pane-sync", "pane-download-pack")) {
+      rule
+        .onNodeWithTag(tag)
+        .assertIsDisplayed()
+        .assertHeightIsAtLeast(48.dp)
+        .assertWidthIsAtLeast(48.dp)
+    }
+    rule.onNodeWithTag("pane-sync").performClick()
+    rule.onNodeWithTag("pane-prev").performClick()
+    rule.onNodeWithTag("pane-next").performClick()
+    assertEquals(1, syncs)
+    assertEquals(listOf(2, 4), shown)
+  }
+}

@@ -1,0 +1,522 @@
+package dev.davidv.translator.library.translate
+
+import androidx.lifecycle.SavedStateHandle
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.ViewModelStore
+import androidx.test.core.app.ApplicationProvider
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import dev.davidv.translator.library.data.BookEntity
+import dev.davidv.translator.library.data.OkumaHaneDatabase
+import dev.davidv.translator.library.reader.PdfRect
+import dev.davidv.translator.library.text.FakeBookEngine
+import dev.davidv.translator.library.text.MissingPackException
+import dev.davidv.translator.library.text.MissingPackKind
+import dev.davidv.translator.library.text.PageExtractionException
+import dev.davidv.translator.library.text.PageOrigin
+import dev.davidv.translator.library.text.PageText
+import dev.davidv.translator.library.text.Segment
+import dev.davidv.translator.library.text.TextLine
+import dev.davidv.translator.library.text.TranslationFailedException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestCoroutineScheduler
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.setMain
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.annotation.Config
+import java.util.Collections
+
+/**
+ * The view model runs on a virtual main dispatcher, so the language timeout only fires when a
+ * test advances time. Page text and translation work runs on real threads (Room, the heavy work
+ * queue), so results are awaited with [awaitUntil], which alternates `runCurrent` with a short
+ * real sleep and fails after [AWAIT_TIMEOUT_MS].
+ */
+@OptIn(ExperimentalCoroutinesApi::class)
+@RunWith(AndroidJUnit4::class)
+@Config(sdk = [34])
+class BookTextViewModelTest {
+  private val scheduler = TestCoroutineScheduler()
+  private lateinit var db: OkumaHaneDatabase
+  private lateinit var engine: FakeBookEngine
+  private lateinit var repository: TranslationRepository
+  private lateinit var access: FakeAccess
+  private val stores = mutableListOf<ViewModelStore>()
+  private var qualityInstalled = false
+  private val promptDone = HashSet<String>()
+
+  private inner class FakeAccess : BookTextAccess {
+    val pages = HashMap<Int, PageText>()
+    val pageCalls: MutableList<Pair<Int, Int>> = Collections.synchronizedList(mutableListOf())
+    var pageFailure: (Int) -> Exception? = { null }
+    var detected = BookLanguage("en", true)
+    var languageGate: CompletableDeferred<Unit>? = null
+    var languageFailure: Exception? = null
+
+    override suspend fun pageText(
+      pageIndex: Int,
+      language: String?,
+      priority: Int,
+    ): PageText {
+      pageCalls += pageIndex to priority
+      pageFailure(pageIndex)?.let { throw it }
+      return pages[pageIndex] ?: PageText(pageIndex, PageOrigin.EMPTY, emptyList(), emptyList())
+    }
+
+    override suspend fun translations(
+      segments: List<Segment>,
+      sourceLanguage: String,
+      priority: Int,
+    ): List<TranslatedSegment> = repository.translations(BOOK, segments, sourceLanguage, priority)
+
+    override suspend fun language(): BookLanguage {
+      languageGate?.await()
+      languageFailure?.let { throw it }
+      val row = db.bookSettingsDao().get(BOOK)
+      return if (row?.sourceLanguage != null) BookLanguage(row.sourceLanguage, row.translate) else detected
+    }
+
+    override suspend fun setLanguage(
+      code: String,
+      translate: Boolean,
+    ) {
+      BookLanguageResolver(db.bookSettingsDao(), { _, _ -> error("not sampled") }, { null }, { CATALOG })
+        .setChoice(BOOK, code, translate)
+    }
+  }
+
+  @Before
+  fun setUp() {
+    Dispatchers.setMain(StandardTestDispatcher(scheduler))
+    db = OkumaHaneDatabase.inMemory(ApplicationProvider.getApplicationContext())
+    engine = FakeBookEngine().apply { pairs = setOf("en" to "tr") }
+    repository = TranslationRepository(db.segmentTranslationDao(), engine, HeavyWorkQueue(Dispatchers.IO), Dispatchers.IO)
+    access = FakeAccess()
+    runBlocking { db.bookDao().insert(BookEntity(BOOK, "Kitap", "$BOOK.pdf", "sha", 1, PAGES, 0, null, null)) }
+  }
+
+  @After
+  fun tearDown() {
+    engine.translationGate?.complete(Unit)
+    access.languageGate?.complete(Unit)
+    stores.forEach { it.clear() }
+    Dispatchers.resetMain()
+    db.close()
+  }
+
+  private fun viewModel(saved: SavedStateHandle = SavedStateHandle()): BookTextViewModel {
+    val store = ViewModelStore().also { stores += it }
+    val factory =
+      object : ViewModelProvider.Factory {
+        @Suppress("UNCHECKED_CAST")
+        override fun <T : ViewModel> create(modelClass: Class<T>): T =
+          BookTextViewModel(
+            bookId = BOOK,
+            pageCount = PAGES,
+            text = access,
+            settingsDao = db.bookSettingsDao(),
+            enqueueOcrQualityPack = {},
+            ocrQualityInstalled = { qualityInstalled },
+            ocrPromptDone = { BOOK in promptDone },
+            markOcrPromptDone = { promptDone += BOOK },
+            savedStateHandle = saved,
+            computeDispatcher = Dispatchers.Default,
+            languageTimeoutMs = LANGUAGE_TIMEOUT,
+          ) as T
+      }
+    return ViewModelProvider(store, factory)[BookTextViewModel::class.java]
+  }
+
+  private fun awaitUntil(condition: () -> Boolean) {
+    val deadline = System.currentTimeMillis() + AWAIT_TIMEOUT_MS
+    while (true) {
+      scheduler.runCurrent()
+      if (condition()) return
+      check(System.currentTimeMillis() < deadline) { "condition not met in time" }
+      Thread.sleep(POLL_MS)
+    }
+  }
+
+  private fun BookTextViewModel.awaitReady(page: Int): PaneState.Ready {
+    awaitUntil { (pane.value as? PaneState.Ready)?.let { it.pageIndex == page && !it.translating } == true }
+    return pane.value as PaneState.Ready
+  }
+
+  private fun BookTextViewModel.awaitPane(expected: PaneState) {
+    awaitUntil { pane.value == expected }
+  }
+
+  /** A line of [text] in row [row], 6 pt per character. */
+  private fun line(
+    text: String,
+    row: Int,
+  ): TextLine {
+    val top = 72f + row * 20f
+    val x0 = text.indices.map { 72f + it * 6f }
+    return TextLine(text, PdfRect(72f, top, 72f + text.length * 6f, top + 12f), 10f, top + 10f, 0, x0, x0.map { it + 6f })
+  }
+
+  /** A one-paragraph page of [lines]. */
+  private fun page(
+    index: Int,
+    vararg lines: String,
+    origin: PageOrigin = PageOrigin.TEXT,
+    trusted: Boolean = true,
+    ocrRecommended: Boolean = false,
+  ) = PageText(
+    index,
+    origin,
+    lines.mapIndexed { row, text -> line(text, row) },
+    emptyList(),
+    geometryTrusted = trusted,
+    ocrRecommended = ocrRecommended,
+  )
+
+  /** Pages 0 until [count], each with two sentences of its own. */
+  private fun book(count: Int = PAGES) {
+    for (i in 0 until count) access.pages[i] = page(i, "Page $i one. Page $i two.")
+  }
+
+  @Test
+  fun readyWithTranslationsForVisiblePage() {
+    book()
+    val vm = viewModel()
+
+    val ready = vm.awaitReady(0)
+    assertEquals(listOf("p0:s0", "p0:s1"), ready.segments.map { it.id })
+    assertEquals(listOf("Page 0 one.", "Page 0 two."), ready.segments.map { it.source })
+    assertEquals(listOf("tr:Page 0 one.", "tr:Page 0 two."), ready.segments.map { it.translation })
+    assertTrue(ready.segments.all { it.status == TranslationStatus.TRANSLATED })
+    assertFalse(ready.ocrQualityLow)
+    assertEquals(BookTextSettings("en", true, ViewMode.BOTH), vm.settings.value)
+  }
+
+  @Test
+  fun visiblePageIsReadFirstAtVisiblePriority() {
+    book()
+    val vm = viewModel()
+    vm.showPanePage(5)
+    vm.awaitReady(5)
+
+    val visible = access.pageCalls.filter { it.second == HeavyWorkQueue.PRIORITY_VISIBLE_PAGE }.map { it.first }
+    assertEquals(listOf(5, 6, 4, 3), visible.takeLast(4))
+  }
+
+  @Test
+  fun turkishBookNeverCallsTranslation() {
+    book()
+    access.detected = BookLanguage("tr", false)
+    val vm = viewModel()
+
+    val ready = vm.awaitReady(0)
+    assertTrue(ready.segments.all { it.translation == null && it.status == null })
+    // The prefetch of page 2 reads its window up to page 3.
+    awaitUntil { access.pageCalls.any { it == 3 to HeavyWorkQueue.PRIORITY_PREFETCH } }
+    assertTrue(engine.translateCalls.isEmpty())
+    assertEquals(ViewMode.ORIGINAL, vm.settings.value?.viewMode)
+  }
+
+  @Test
+  fun prefetchesNextTwoPagesAfterVisible() {
+    book()
+    val vm = viewModel()
+    vm.awaitReady(0)
+
+    awaitUntil { engine.translateCalls.size == 3 }
+    assertEquals(listOf("Page 0 one.", "Page 0 two."), engine.translateCalls[0])
+    assertEquals(listOf("Page 1 one.", "Page 1 two."), engine.translateCalls[1])
+    assertEquals(listOf("Page 2 one.", "Page 2 two."), engine.translateCalls[2])
+    awaitUntil { runBlocking { db.segmentTranslationDao().find(BOOK, 2, "en>tr", engine.version).size == 2 } }
+    assertTrue(access.pageCalls.contains(3 to HeavyWorkQueue.PRIORITY_PREFETCH))
+
+    // A prefetched page is shown without another engine call.
+    vm.showPanePage(1)
+    assertEquals(listOf("tr:Page 1 one.", "tr:Page 1 two."), vm.awaitReady(1).segments.map { it.translation })
+    assertEquals(3, engine.translateCalls.size)
+  }
+
+  @Test
+  fun rapidPageChangesShowOnlyCurrentPage() {
+    book()
+    engine.translationGate = CompletableDeferred()
+    val vm = viewModel()
+    val seen = Collections.synchronizedList(mutableListOf<Pair<PaneState, Int>>())
+    val collector = CoroutineScope(Dispatchers.Unconfined)
+    collector.launch { vm.pane.collect { seen += it to vm.panePage.value } }
+    awaitUntil { engine.translateCalls.size == 1 }
+
+    for (page in 1..19) {
+      vm.onReaderPage(page)
+      scheduler.runCurrent()
+    }
+    engine.translationGate?.complete(Unit)
+
+    val ready = vm.awaitReady(19)
+    assertEquals(listOf("tr:Page 19 one.", "tr:Page 19 two."), ready.segments.map { it.translation })
+    // The prefetched pages 20 and 21 finish later and must not replace page 19.
+    awaitUntil { engine.translateCalls.any { "Page 21 one." in it } && engine.translationGate?.isCompleted == true }
+    awaitUntil { runBlocking { db.segmentTranslationDao().find(BOOK, 21, "en>tr", engine.version).isNotEmpty() } }
+    scheduler.runCurrent()
+    assertEquals(ready, vm.pane.value)
+    collector.cancel()
+    val wrong = seen.filter { (state, page) -> state.pageIndex() != null && state.pageIndex() != page }
+    assertTrue("emitted for another page: $wrong", wrong.isEmpty())
+    assertEquals(19, vm.panePage.value)
+  }
+
+  @Test
+  fun missingPairShowsMissingPack() {
+    book()
+    engine.pairs = emptySet()
+    val vm = viewModel()
+
+    vm.awaitPane(PaneState.MissingPack(0, MissingPackKind.TRANSLATION, "en"))
+    assertTrue(engine.translateCalls.isEmpty())
+  }
+
+  @Test
+  fun missingOcrShowsMissingPack() {
+    book()
+    access.pageFailure = { if (it == 0) MissingPackException(MissingPackKind.OCR, "en") else null }
+    val vm = viewModel()
+
+    vm.awaitPane(PaneState.MissingPack(0, MissingPackKind.OCR, "en"))
+  }
+
+  @Test
+  fun scannedBookWithoutOcrShowsMissingPackWhileLanguageIsUnknown() {
+    book()
+    access.languageFailure = MissingPackException(MissingPackKind.OCR, null)
+    val vm = viewModel()
+
+    vm.awaitPane(PaneState.MissingPack(0, MissingPackKind.OCR, null))
+  }
+
+  @Test
+  fun translationErrorShowsOriginals() {
+    book()
+    engine.failTranslationWith = TranslationFailedException("engine stopped")
+    val vm = viewModel()
+
+    awaitUntil { vm.pane.value is PaneState.Failed }
+    val failed = vm.pane.value as PaneState.Failed
+    assertEquals(0, failed.pageIndex)
+    assertEquals(FailedStep.TRANSLATION, failed.step)
+    assertEquals(listOf("Page 0 one.", "Page 0 two."), failed.segments.map { it.source })
+    assertTrue(failed.segments.all { it.translation == null })
+  }
+
+  @Test
+  fun failedSegmentShowsOriginalAndSuspectKeepsTranslation() {
+    access.pages[0] = page(0, "Born in 1975. Bad one.")
+    engine.translate = { if (it == "Bad one.") throw TranslationFailedException("bad") else "tr:${it.replace("1975", "")}" }
+    val vm = viewModel()
+
+    val segments = vm.awaitReady(0).segments
+    assertEquals(TranslationStatus.SUSPECT, segments[0].status)
+    assertEquals("tr:Born in .", segments[0].translation)
+    assertEquals(TranslationStatus.FAILED, segments[1].status)
+    assertNull(segments[1].translation)
+    assertEquals("Bad one.", segments[1].source)
+  }
+
+  @Test
+  fun pageTextErrorShowsMessage() {
+    book()
+    access.pageFailure = { if (it == 0) PageExtractionException("broken page") else null }
+    val vm = viewModel()
+
+    vm.awaitPane(PaneState.Failed(0, "broken page", emptyList()))
+    assertEquals(FailedStep.PAGE_TEXT, (vm.pane.value as PaneState.Failed).step)
+  }
+
+  @Test
+  fun emptyPageState() {
+    book()
+    access.pages.remove(0)
+    val vm = viewModel()
+
+    vm.awaitPane(PaneState.EmptyPage(0))
+  }
+
+  @Test
+  fun unknownLanguageState() {
+    book()
+    access.detected = BookLanguage(null, false)
+    val vm = viewModel()
+
+    vm.awaitPane(PaneState.LanguageUnknown)
+    assertEquals(BookTextSettings(null, false, ViewMode.BOTH), vm.settings.value)
+    assertTrue(access.pageCalls.isEmpty())
+  }
+
+  @Test
+  fun slowDetectionOffersChoiceAndStillAppliesLateResult() {
+    book()
+    access.languageGate = CompletableDeferred()
+    val vm = viewModel()
+    awaitUntil { vm.pane.value == PaneState.Loading(0, LoadingStage.LANGUAGE) }
+
+    scheduler.advanceTimeBy(LANGUAGE_TIMEOUT + 1)
+    scheduler.runCurrent()
+    assertEquals(PaneState.LanguageUnknown, vm.pane.value)
+
+    access.languageGate?.complete(Unit)
+    vm.awaitReady(0)
+  }
+
+  @Test
+  fun panePageIndependentUntilReaderMoves() {
+    book()
+    val vm = viewModel()
+    vm.showPanePage(5)
+    assertEquals(5, vm.panePage.value)
+    vm.awaitReady(5)
+
+    vm.onReaderPage(2)
+    assertEquals(2, vm.panePage.value)
+    vm.awaitReady(2)
+
+    vm.showPanePage(99)
+    assertEquals(PAGES - 1, vm.panePage.value)
+    vm.showPanePage(-3)
+    assertEquals(0, vm.panePage.value)
+  }
+
+  @Test
+  fun selectionCarriesRectsOfAllSpans() {
+    access.pages[0] = page(0, "Start here. The story goes on")
+    access.pages[1] = page(1, "and ends here. Second.")
+    access.pages[2] = page(2, "Another one starts")
+    access.pages[3] = page(3, "and finishes. End.", trusted = false)
+    val vm = viewModel()
+    vm.awaitReady(0)
+
+    vm.select("p0:s1")
+    val selection = vm.selection.value!!
+    assertEquals("p0:s1", selection.segmentId)
+    assertEquals(setOf(0, 1), selection.rectsByPage.keys)
+    assertTrue(selection.rectsByPage.values.all { it.isNotEmpty() })
+
+    vm.showPanePage(2)
+    vm.awaitReady(2)
+    vm.select("p2:s0")
+    assertEquals(setOf(2), vm.selection.value!!.rectsByPage.keys)
+
+    vm.clearSelection()
+    assertNull(vm.selection.value)
+  }
+
+  @Test
+  fun crossPageSegmentHasTheSameKeyFromBothWindows() {
+    access.pages[0] = page(0, "Start here. The story goes on")
+    access.pages[1] = page(1, "and ends here. Second.")
+    access.pages[2] = page(2, "Third page.")
+    val vm = viewModel()
+    val onZero = vm.awaitReady(0).segments.single { it.id == "p0:s1" }
+
+    vm.showPanePage(1)
+    val onOne = vm.awaitReady(1).segments.first()
+    // paragraphIndex depends on the window and is not compared.
+    assertEquals(onZero.copy(paragraphIndex = 0), onOne.copy(paragraphIndex = 0))
+    assertEquals("The story goes on and ends here.", onOne.source)
+    assertEquals(1, engine.translateCalls.flatten().count { it == onOne.source })
+  }
+
+  @Test
+  fun sourceLanguageChoicePersistsAndRecomputes() {
+    book()
+    val vm = viewModel()
+    vm.awaitReady(0)
+
+    vm.setSourceLanguage("tr", false)
+    awaitUntil { (vm.pane.value as? PaneState.Ready)?.segments?.all { it.translation == null } == true }
+    val ready = vm.pane.value as PaneState.Ready
+    assertFalse(ready.translating)
+    val row = runBlocking { db.bookSettingsDao().get(BOOK) }!!
+    assertEquals("tr", row.sourceLanguage)
+    assertFalse(row.translate)
+    assertEquals(BookTextSettings("tr", false, ViewMode.ORIGINAL), vm.settings.value)
+  }
+
+  @Test
+  fun viewModeIsStoredForTheBook() {
+    book()
+    val vm = viewModel()
+    vm.awaitReady(0)
+
+    vm.setViewMode(ViewMode.PANE)
+    assertEquals(ViewMode.PANE, vm.settings.value?.viewMode)
+    awaitUntil { runBlocking { db.bookSettingsDao().get(BOOK) }?.viewMode == "PANE" }
+
+    val again = viewModel()
+    again.awaitReady(0)
+    assertEquals(ViewMode.PANE, again.settings.value?.viewMode)
+  }
+
+  @Test
+  fun ocrQualityLowWhenTurkishScanWithoutPack() {
+    access.detected = BookLanguage("tr", false)
+    access.pages[0] = page(0, "Taranmış bir sayfa.", origin = PageOrigin.OCR)
+    access.pages[1] = page(1, "Metin katmanlı sayfa.")
+    val vm = viewModel()
+    assertTrue(vm.awaitReady(0).ocrQualityLow)
+    vm.showPanePage(1)
+    assertFalse(vm.awaitReady(1).ocrQualityLow)
+
+    qualityInstalled = true
+    val withPack = viewModel()
+    assertFalse(withPack.awaitReady(0).ocrQualityLow)
+  }
+
+  @Test
+  fun ocrSuggestionIsShownOncePerBook() {
+    book()
+    access.pages[1] = page(1, "Short layer.", ocrRecommended = true)
+    val vm = viewModel()
+    vm.awaitReady(0)
+    assertTrue(vm.ocrPrompt.value)
+
+    vm.dismissOcrPrompt()
+    assertFalse(vm.ocrPrompt.value)
+    assertEquals(setOf(BOOK), promptDone)
+
+    val again = viewModel()
+    again.awaitReady(0)
+    assertFalse(again.ocrPrompt.value)
+  }
+
+  @Test
+  fun panePageAndSelectionRestoredFromSavedState() {
+    book()
+    val vm = viewModel(SavedStateHandle(mapOf("panePage" to 3, "selected" to "p3:s1")))
+    assertEquals(3, vm.panePage.value)
+
+    vm.awaitReady(3)
+    assertEquals("p3:s1", vm.selection.value?.segmentId)
+    assertEquals(setOf(3), vm.selection.value?.rectsByPage?.keys)
+  }
+
+  private companion object {
+    const val BOOK = "book-1"
+    const val PAGES = 30
+    const val LANGUAGE_TIMEOUT = 1_000L
+    const val AWAIT_TIMEOUT_MS = 5_000L
+    const val POLL_MS = 5L
+    val CATALOG = setOf("en", "tr", "he")
+  }
+}

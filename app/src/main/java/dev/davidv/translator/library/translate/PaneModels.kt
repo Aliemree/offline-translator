@@ -1,0 +1,78 @@
+package dev.davidv.translator.library.translate
+
+import dev.davidv.translator.library.reader.PdfRect
+import dev.davidv.translator.library.text.MissingPackKind
+import dev.davidv.translator.library.text.PageSpan
+
+/** Which panels the reader shows: the PDF page, the text pane, or both side by side. */
+enum class ViewMode { ORIGINAL, PANE, BOTH }
+
+/** What the pane waits for: the book's language, or the text of the page. */
+enum class LoadingStage { LANGUAGE, PAGE_TEXT }
+
+/** Which step of preparing a page failed. */
+enum class FailedStep { PAGE_TEXT, TRANSLATION }
+
+/**
+ * One sentence of the pane. [translation] is null while it is being translated, for a book that
+ * is not translated, and when [status] is [TranslationStatus.FAILED]; the pane then shows
+ * [source]. [paragraphIndex] only orders paragraphs within one page result and is never a key.
+ */
+data class PaneSegment(
+  val id: String,
+  val source: String,
+  val translation: String?,
+  val paragraphIndex: Int,
+  val pageSpans: List<PageSpan>,
+  val status: TranslationStatus? = null,
+)
+
+sealed interface PaneState {
+  data class Loading(
+    val pageIndex: Int,
+    val stage: LoadingStage,
+  ) : PaneState
+
+  /** [translating] is true while the translations of [segments] are still being made. */
+  data class Ready(
+    val pageIndex: Int,
+    val segments: List<PaneSegment>,
+    val translating: Boolean,
+    val ocrQualityLow: Boolean,
+  ) : PaneState
+
+  /** [sourceLanguage] is the catalog code of the book's language when it is known. */
+  data class MissingPack(
+    val pageIndex: Int,
+    val kind: MissingPackKind,
+    val sourceLanguage: String?,
+  ) : PaneState
+
+  /** [segments] holds the untranslated sentences when only the translation failed. */
+  data class Failed(
+    val pageIndex: Int,
+    val message: String,
+    val segments: List<PaneSegment>,
+    val step: FailedStep = if (segments.isEmpty()) FailedStep.PAGE_TEXT else FailedStep.TRANSLATION,
+  ) : PaneState
+
+  data class EmptyPage(
+    val pageIndex: Int,
+  ) : PaneState
+
+  /** The book's language could not be detected; the user has to choose it. */
+  data object LanguageUnknown : PaneState
+}
+
+/** Highlight boxes of the selected sentence, only on pages whose text geometry is trusted. */
+data class SegmentSelection(
+  val segmentId: String,
+  val rectsByPage: Map<Int, List<PdfRect>>,
+)
+
+/** [sourceLanguage] is a catalog code, or null while the language is unknown. */
+data class BookTextSettings(
+  val sourceLanguage: String?,
+  val translate: Boolean,
+  val viewMode: ViewMode,
+)
