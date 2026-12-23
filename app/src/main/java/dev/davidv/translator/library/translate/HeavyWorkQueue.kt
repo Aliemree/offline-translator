@@ -76,6 +76,9 @@ class HeavyWorkQueue(
     }
   }
 
+  /** True while no job runs or waits, for example before freeing memory that jobs may need. */
+  fun isIdle(): Boolean = synchronized(lock) { !running && waiting.isEmpty() }
+
   /** Number of jobs waiting for a turn, for tests and diagnostics. */
   fun waitingCount(): Int = synchronized(lock) { waiting.size }
 

@@ -39,6 +39,12 @@ import kotlinx.coroutines.withContext
 
 enum class ReaderError { FileMissingOrUnreadable, PasswordProtected }
 
+/** A scroll to [pageIndex] the page panel has not applied yet; [id] tells repeated requests apart. */
+data class PageRequest(
+  val pageIndex: Int,
+  val id: Long,
+)
+
 sealed interface ReaderUiState {
   data object Loading : ReaderUiState
 
@@ -83,9 +89,14 @@ class ReaderViewModel(
   private val _currentPage = MutableStateFlow(savedStateHandle.get<Int>(KEY_PAGE) ?: 0)
   val currentPage: StateFlow<Int> = _currentPage.asStateFlow()
 
-  // Buffered so a request made before the UI starts collecting is delivered, not dropped.
-  private val requests = Channel<Int>(Channel.BUFFERED)
-  val pageRequests: Flow<Int> = requests.receiveAsFlow()
+  private val _pageRequest = MutableStateFlow<PageRequest?>(null)
+
+  /**
+   * The latest page request not yet applied by the page panel, or null. Only the latest one is
+   * kept, so a panel that is hidden while several requests are made scrolls once when it returns.
+   */
+  val pageRequest: StateFlow<PageRequest?> = _pageRequest.asStateFlow()
+  private var requestCount = 0L
 
   private val focuses = Channel<FocusTarget>(Channel.BUFFERED)
 
@@ -227,10 +238,21 @@ class ReaderViewModel(
     }
   }
 
-  /** Asks the reader to scroll to [pageIndex], limited to the pages of the document. */
+  /**
+   * Moves the reader to [pageIndex], limited to the pages of the document. [currentPage] and the
+   * saved position change at once, even while the page panel is hidden; the panel scrolls there
+   * when it applies [pageRequest].
+   */
   fun requestPage(pageIndex: Int) {
     val count = document?.pageCount ?: return
-    requests.trySend(pageIndex.coerceIn(0, count - 1))
+    val page = pageIndex.coerceIn(0, count - 1)
+    onVisiblePositionChanged(page, 0f)
+    _pageRequest.value = PageRequest(page, ++requestCount)
+  }
+
+  /** The page panel scrolled to [request]; a newer request made meanwhile stays pending. */
+  fun onPageRequestApplied(request: PageRequest) {
+    _pageRequest.compareAndSet(request, null)
   }
 
   /** Asks the reader to scroll [target] into view; its page is limited to the pages of the document. */
@@ -265,7 +287,6 @@ class ReaderViewModel(
     flushPosition()
     document?.close()
     document = null
-    requests.close()
     focuses.close()
   }
 

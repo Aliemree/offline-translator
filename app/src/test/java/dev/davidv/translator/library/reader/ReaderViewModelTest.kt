@@ -22,7 +22,6 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.take
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
@@ -272,8 +271,27 @@ class ReaderViewModelTest {
     val vm = newViewModel()
     ready(vm)
     vm.requestPage(999)
-    val emitted = runBlocking { withTimeout(AWAIT_TIMEOUT_MS) { vm.pageRequests.first() } }
-    assertEquals(9, emitted)
+    assertEquals(9, vm.pageRequest.value?.pageIndex)
+  }
+
+  @Test
+  fun requestPageMovesCurrentPageAndKeepsOnlyTheLatestScroll() {
+    val vm = newViewModel()
+    ready(vm)
+    vm.requestPage(3)
+    val first = vm.pageRequest.value!!
+    vm.requestPage(5)
+    val latest = vm.pageRequest.value!!
+
+    assertEquals(5, vm.currentPage.value)
+    assertEquals(5, latest.pageIndex)
+    vm.onPageRequestApplied(first)
+    assertEquals(latest, vm.pageRequest.value)
+    vm.onPageRequestApplied(latest)
+    assertNull(vm.pageRequest.value)
+    scheduler.runCurrent()
+    scheduler.advanceTimeBy(ReaderViewModel.POSITION_DEBOUNCE_MS + 1)
+    awaitUntil { position()?.pageIndex == 5 }
   }
 
   @Test

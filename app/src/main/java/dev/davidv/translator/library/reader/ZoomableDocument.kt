@@ -97,6 +97,10 @@ private data class HighResRequest(
  * configuration change restores the list itself instead. Positions are reported only after that
  * move, so the first reported position is never a spurious (0, 0).
  *
+ * [pageRequest] is scrolled to once the list is in place and then reported with
+ * [onPageRequestApplied]; while one is pending no position is reported, so the list position
+ * left from before (for example while the document was hidden) never overrides the request.
+ *
  * [highlights] are boxes in PDF points per page index. Each target from [focusRequests] that is
  * not already wholly on screen is scrolled to a third of the way down the viewport and centred
  * horizontally at the current zoom (see [focusScroll]).
@@ -109,7 +113,8 @@ internal fun ZoomableDocument(
   initialOffsetFraction: Float,
   nightMode: Boolean,
   fitMode: FitMode,
-  pageRequests: Flow<Int>,
+  pageRequest: PageRequest?,
+  onPageRequestApplied: (PageRequest) -> Unit,
   onVisiblePositionChanged: (Int, Float) -> Unit,
   modifier: Modifier = Modifier,
   highlights: Map<Int, List<PdfRect>> = emptyMap(),
@@ -123,6 +128,8 @@ internal fun ZoomableDocument(
     }
   val gapPx = with(LocalDensity.current) { PAGE_GAP_DP.dp.roundToPx() }
   val onPosition by rememberUpdatedState(onVisiblePositionChanged)
+  val onRequestApplied by rememberUpdatedState(onPageRequestApplied)
+  val pendingRequest by rememberUpdatedState(pageRequest)
   var zoom by rememberSaveable { mutableFloatStateOf(MIN_ZOOM) }
   val listState = rememberSaveable(saver = LazyListState.Saver) { LazyListState(initialPageIndex) }
   var restored by rememberSaveable { mutableStateOf(false) }
@@ -236,7 +243,9 @@ internal fun ZoomableDocument(
     // nothing is reported until the anchored position is in place.
     LaunchedEffect(listState, viewportW, viewportH) {
       snapshotFlow { restored }.first { it }
-      snapshotFlow { if (anchor != null) null else listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset }
+      snapshotFlow {
+        if (anchor != null || pendingRequest != null) null else listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset
+      }
         .filterNotNull()
         .distinctUntilChanged()
         .collect { (index, offset) ->
@@ -244,12 +253,16 @@ internal fun ZoomableDocument(
         }
     }
 
-    LaunchedEffect(listState, pageRequests) {
-      pageRequests.collect { listState.scrollToItem(it) }
+    LaunchedEffect(listState, pageRequest, restored) {
+      val request = pageRequest ?: return@LaunchedEffect
+      if (!restored) return@LaunchedEffect
+      listState.scrollToItem(request.pageIndex)
+      onRequestApplied(request)
     }
 
     // Restarted with the zoom and layout, so the page width and document width it uses are current.
     LaunchedEffect(listState, focusRequests, viewportW, viewportH, zoom, layoutMode, documentWidth) {
+      snapshotFlow { restored }.first { it }
       focusRequests.collect { target ->
         val page = target.pageIndex
         if (page !in pageSizes.indices) return@collect

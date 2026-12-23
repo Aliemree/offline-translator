@@ -215,4 +215,25 @@ class ReaderGeometryTest {
     assertFalse(splitsSideBySide(839f, 1000f))
     assertFalse(splitsSideBySide(700f, 700f))
   }
+
+  @Test
+  fun focusTargetPrefersThePanePage() {
+    val before = PdfRect(50f, 780f, 300f, 800f)
+    val after = PdfRect(50f, 60f, 200f, 80f)
+    assertEquals(FocusTarget(4, after), focusTarget(mapOf(3 to listOf(before), 4 to listOf(after)), panePage = 4))
+  }
+
+  @Test
+  fun focusTargetFallsBackToTheEarliestPage() {
+    val first = PdfRect(50f, 780f, 300f, 800f)
+    val second = PdfRect(50f, 60f, 200f, 80f)
+    assertEquals(FocusTarget(3, first), focusTarget(mapOf(4 to listOf(second), 3 to listOf(first)), panePage = 7))
+    assertEquals(FocusTarget(3, first), focusTarget(mapOf(3 to listOf(first), 4 to emptyList()), panePage = 4))
+  }
+
+  @Test
+  fun focusTargetIsNullWithoutBoxes() {
+    assertNull(focusTarget(emptyMap(), panePage = 0))
+    assertNull(focusTarget(mapOf(2 to emptyList()), panePage = 2))
+  }
 }

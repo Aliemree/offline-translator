@@ -342,6 +342,7 @@
     <string name="reader_view_both">İkisi</string>
     <string name="reader_source_language">Kitap dili</string>
     <string name="reader_source_turkish_no_translate">Türkçe, çevirme</string>
+    <string name="reader_more_actions">Diğer seçenekler</string>
     <string name="library_title">Kitaplık</string>
     <string name="library_add_book">PDF ekle</string>
     <string name="library_search_hint">Kitaplarda ara</string>

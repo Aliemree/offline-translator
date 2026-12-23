@@ -11,14 +11,16 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
-import androidx.compose.ui.test.DeviceConfigurationOverride
-import androidx.compose.ui.test.ExperimentalTestApi
-import androidx.compose.ui.test.ForcedSize
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.SavedStateHandle
@@ -48,6 +50,7 @@ import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -60,10 +63,9 @@ import kotlin.math.abs
 /**
  * The reader with its text pane, against a real repository, an in-memory database, generated
  * text PDFs and the real page text pipeline. Translation is scripted ([ScriptedBookEngine]), so
- * no translation model is needed. Window sizes are forced, so the layout does not depend on the
- * test device.
+ * no translation model is needed. Window sizes are forced with [ForcedSize], so the layout does
+ * not depend on the test device.
  */
-@OptIn(ExperimentalTestApi::class)
 @RunWith(AndroidJUnit4::class)
 class ReaderLayoutTest {
   @get:Rule val rule = createAndroidComposeRule<ComponentActivity>()
@@ -228,8 +230,9 @@ class ReaderLayoutTest {
     val id = importBook()
     val reader = readerViewModel(id)
     val text = textViewModel(id)
-    setActivityContent(reader, text)
+    setActivityContent(reader, text, LANDSCAPE)
     waitForTag("pane-segment-p0:s0")
+    rule.onNodeWithTag("reader-layout-row").assertExists()
 
     rule.onNodeWithTag("pane-next").performClick()
     waitForTag("pane-translation-p1:s0")
@@ -237,9 +240,11 @@ class ReaderLayoutTest {
     waitForTag("highlight-1-0", unmerged = true)
     val calls = settledTranslateCalls()
 
+    // Recreated with the other orientation, as a rotation does.
     rule.activityRule.scenario.recreate()
-    setActivityContent(reader, text)
+    setActivityContent(reader, text, PORTRAIT)
 
+    waitForTag("reader-layout-column")
     waitForTag("highlight-1-0", unmerged = true)
     waitForText(context.getString(R.string.pane_page_label, 2))
     assertEquals(1, text.panePage.value)
@@ -262,6 +267,104 @@ class ReaderLayoutTest {
     rule.runOnIdle { assertTrue(opened) }
   }
 
+  @Test
+  fun scannedBookWithoutOcrShowsThePane() {
+    val id = importFile(TestPdfs.scannedPage(context, SCANNED_TEXT), language = null)
+    var opened = false
+    val reader = readerViewModel(id)
+    val text = textViewModel(id, pageCount = 1)
+    rule.setContent { Reader(reader, LANDSCAPE, onOpenLanguageManager = { opened = true }, textViewModel = { _, _ -> text }) }
+
+    // Without OCR the language cannot be read from the page; the pane offers the pack or the choice.
+    waitUntil { nodes("pane-download-pack").isNotEmpty() || nodes("pane-choose-language").isNotEmpty() }
+    rule.onNodeWithTag("reader-pane").assertIsDisplayed()
+    if (nodes("pane-download-pack").isNotEmpty()) {
+      rule.onNodeWithTag("pane-download-pack").performClick()
+      waitUntil { opened }
+    }
+  }
+
+  @Test
+  fun pageActionsWorkInTextOnlyMode() {
+    val id = importBook()
+    show(readerViewModel(id), textViewModel(id), LANDSCAPE)
+    waitForTag("pane-segment-p0:s0")
+    chooseMode(ViewMode.PANE)
+    waitForNoTag("reader-original")
+
+    rule.onNodeWithTag("pane-next").performClick()
+    waitForText(context.getString(R.string.pane_page_label, 2))
+    rule.onNodeWithTag("pane-sync").performClick()
+    waitForIndicator(2)
+
+    rule.onNodeWithTag("reader-page-indicator").performClick()
+    rule.onNodeWithTag("reader-goto").performTextReplacement("5")
+    rule.onNodeWithTag("reader-goto-confirm").performClick()
+    waitForIndicator(5)
+    waitForText(context.getString(R.string.pane_page_label, 5))
+
+    // The page panel scrolls to the latest request once it is shown again.
+    chooseMode(ViewMode.BOTH)
+    waitForTag("page-4", unmerged = true)
+    rule.onNodeWithTag("page-4", useUnmergedTree = true).assertIsDisplayed()
+    waitForIndicator(5)
+  }
+
+  @Test
+  fun tapOnSentenceFromThePreviousPageKeepsThePanePage() {
+    val id = importBook(CROSS_PAGE_TEXTS)
+    show(readerViewModel(id), textViewModel(id), LANDSCAPE)
+    waitForTag("pane-segment-p0:s0")
+    repeat(2) { rule.onNodeWithTag("pane-next").performClick() }
+    waitForText(context.getString(R.string.pane_page_label, 3))
+    waitUntil { textNodes(CROSS_PAGE_END).isNotEmpty() }
+
+    rule.onAllNodes(hasText(CROSS_PAGE_END, substring = true))[0].performClick()
+
+    waitForTag("highlight-2-0", unmerged = true)
+    waitForTag("highlight-1-0", unmerged = true)
+    waitForIndicator(3)
+    rule.waitForIdle()
+    assertEquals(3, readerPaneLabelPage())
+  }
+
+  @Test
+  fun turkishBookOpensWithThePageAndOffersText() {
+    val id = importBook(language = "tr")
+    val text = textViewModel(id)
+    show(readerViewModel(id), text, LANDSCAPE)
+    waitUntil { text.settings.value != null }
+    rule.waitForIdle()
+    rule.onNodeWithTag("reader-pane").assertDoesNotExist()
+    rule.onNodeWithTag("reader-original").assertIsDisplayed()
+
+    rule.onNodeWithTag("reader-view-mode").performClick()
+    waitForTag("view-mode-PANE")
+    rule.onNodeWithTag("view-mode-PANE").assert(hasText(context.getString(R.string.reader_view_text)))
+  }
+
+  @Test
+  fun compactTopBarKeepsMainActionsApart() {
+    val id = importBook()
+    show(readerViewModel(id), textViewModel(id), PHONE)
+    waitForIndicator(1)
+
+    val back = rule.onNode(hasContentDescription(context.getString(R.string.a11y_back)))
+    val actions =
+      listOf(back) + listOf("reader-page-indicator", "reader-view-mode", "reader-bookmark", "reader-overflow").map { rule.onNodeWithTag(it) }
+    actions.forEach { it.assertIsDisplayed().assertHasClickAction() }
+    val boxes = actions.map { it.fetchSemanticsNode().boundsInRoot }
+    for (i in boxes.indices) {
+      for (j in i + 1 until boxes.size) {
+        assertFalse("top bar actions ${boxes[i]} and ${boxes[j]} overlap", boxes[i].overlaps(boxes[j]))
+      }
+    }
+
+    rule.onNodeWithTag("reader-overflow").performClick()
+    waitForTag("reader-night")
+    listOf("reader-bookmarks", "reader-fit", "reader-night").forEach { rule.onNodeWithTag(it).assertIsDisplayed() }
+  }
+
   @Composable
   private fun Reader(
     reader: ReaderViewModel,
@@ -269,7 +372,7 @@ class ReaderLayoutTest {
     onOpenLanguageManager: () -> Unit = {},
     textViewModel: @Composable (String, Int) -> BookTextViewModel?,
   ) {
-    DeviceConfigurationOverride(DeviceConfigurationOverride.ForcedSize(size)) {
+    ForcedSize(size) {
       MaterialTheme {
         ReaderScreen(
           reader,
@@ -294,9 +397,10 @@ class ReaderLayoutTest {
   private fun setActivityContent(
     reader: ReaderViewModel,
     text: BookTextViewModel,
+    size: DpSize,
   ) {
     rule.activityRule.scenario.onActivity { activity ->
-      activity.setContent { Reader(reader, LANDSCAPE, textViewModel = { _, _ -> text }) }
+      activity.setContent { Reader(reader, size, textViewModel = { _, _ -> text }) }
     }
   }
 
@@ -306,13 +410,26 @@ class ReaderLayoutTest {
     rule.onNodeWithTag("view-mode-${mode.name}").performClick()
   }
 
-  /** A book of [PAGE_TEXTS] whose language is stored as English, so no detection runs. */
-  private fun importBook(): String =
+  /**
+   * A book of [pages] whose language is stored as [language] (translated unless Turkish), so no
+   * detection runs. Without [language] the book's language is detected.
+   */
+  private fun importBook(
+    pages: List<String> = PAGE_TEXTS,
+    language: String? = "en",
+  ): String = importFile(TestPdfs.textPages(context, pages), language)
+
+  private fun importFile(
+    pdf: File,
+    language: String?,
+  ): String =
     runBlocking {
-      val pdf = TestPdfs.textPages(context, PAGE_TEXTS).also { tempFiles += it }
+      tempFiles += pdf
       val result = repo.import({ pdf.inputStream() }, "Kitap.pdf", pdf.length(), "Başlıksız")
       val id = (result as ImportResult.Imported).bookId
-      db.bookSettingsDao().upsert(BookSettingsEntity(id, "en", translate = true, viewMode = null))
+      if (language != null) {
+        db.bookSettingsDao().upsert(BookSettingsEntity(id, language, translate = language != "tr", viewMode = null))
+      }
       id
     }
 
@@ -324,11 +441,12 @@ class ReaderLayoutTest {
   private fun textViewModel(
     bookId: String,
     store: ViewModelStore = ViewModelStore().also { stores += it },
+    pageCount: Int = PAGE_TEXTS.size,
   ): BookTextViewModel =
     provide(store) {
       BookTextViewModel(
         bookId = bookId,
-        pageCount = PAGE_TEXTS.size,
+        pageCount = pageCount,
         text = services.access(bookId),
         settingsDao = db.bookSettingsDao(),
         enqueueOcrQualityPack = {},
@@ -395,6 +513,14 @@ class ReaderLayoutTest {
         .isNotEmpty()
     }
 
+  private fun textNodes(text: String) = rule.onAllNodes(hasText(text, substring = true)).fetchSemanticsNodes()
+
+  /** The page number in the pane's "Page N" label, read back from its text. */
+  private fun readerPaneLabelPage(): Int? =
+    (1..PAGE_TEXTS.size).firstOrNull { page ->
+      rule.onAllNodes(hasText(context.getString(R.string.pane_page_label, page))).fetchSemanticsNodes().isNotEmpty()
+    }
+
   private fun bounds(
     tag: String,
     unmerged: Boolean = false,
@@ -420,6 +546,12 @@ class ReaderLayoutTest {
     const val PX_TOLERANCE = 2f
     val LANDSCAPE = DpSize(1005.dp, 628.dp)
     val PORTRAIT = DpSize(600.dp, 960.dp)
+    val PHONE = DpSize(360.dp, 640.dp)
+
+    const val SCANNED_TEXT = "The harbour was quiet before dawn. Fishermen checked their nets in silence."
+
+    /** The end of the sentence that starts on page 2 and ends on page 3. */
+    const val CROSS_PAGE_END = "slowly toward the shelter of the valley"
 
     /** Six pages of distinct sentences, so no line repeats as a running head. */
     val PAGE_TEXTS =
@@ -437,5 +569,14 @@ class ReaderLayoutTest {
         "Spring returned with bright green fields. Farmers planted wheat along the eastern road.\n\n" +
           "Bees moved between the apple blossoms.",
       )
+
+    /** Like [PAGE_TEXTS], but a sentence runs from the end of page 2 onto page 3. */
+    val CROSS_PAGE_TEXTS =
+      PAGE_TEXTS.toMutableList().apply {
+        this[1] = "Morning light reached the market square. Traders opened their wooden stalls.\n\n" +
+          "The baker sold warm bread to early visitors while the shepherds from the north walked"
+        this[2] = "$CROSS_PAGE_END. Rain began to fall over the northern hills.\n\n" +
+          "The river rose slowly through the afternoon."
+      }
   }
 }

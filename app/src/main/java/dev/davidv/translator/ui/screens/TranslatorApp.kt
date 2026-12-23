@@ -875,7 +875,7 @@ fun TranslatorApp(
                 onBack = { navController.popBackStack() },
                 onOpenLanguageManager = { navController.navigate("language_manager") },
                 languages = readerCatalog.languageList,
-                onStopReading = app::releaseBookOcr,
+                onStopReading = app::releaseBookOcrWhenIdle,
                 onRemoveFromLibrary = {
                   scope.launch {
                     app.library.delete(bookId)

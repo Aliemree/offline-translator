@@ -90,12 +90,18 @@ class TranslatorApplication : Application() {
   @Suppress("DEPRECATION")
   override fun onTrimMemory(level: Int) {
     super.onTrimMemory(level)
-    if (level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND) releaseBookOcr()
+    if (servicesInitialized && level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND) {
+      appScope.launch { bookEngine.releaseOcr() }
+    }
   }
 
-  /** Frees the book OCR models off the main thread, for example when the reader leaves the screen. */
-  fun releaseBookOcr() {
-    if (servicesInitialized) appScope.launch { bookEngine.releaseOcr() }
+  /**
+   * Frees the book OCR models off the main thread when the reader stops, unless book text work is
+   * queued or running: that work may need OCR again at once, and reloading the models costs more
+   * than keeping them. [onTrimMemory] still frees them once the app is in the background.
+   */
+  fun releaseBookOcrWhenIdle() {
+    if (servicesInitialized && bookText.heavyWork.isIdle()) appScope.launch { bookEngine.releaseOcr() }
   }
 
   @RequiresApi(Build.VERSION_CODES.N)

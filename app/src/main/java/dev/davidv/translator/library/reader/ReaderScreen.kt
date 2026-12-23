@@ -1,8 +1,12 @@
 package dev.davidv.translator.library.reader
 
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -43,12 +47,16 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.semantics.toggleableState
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
@@ -62,16 +70,22 @@ import dev.davidv.translator.R
 import dev.davidv.translator.library.translate.BookTextViewModel
 import dev.davidv.translator.library.translate.SegmentSelection
 import dev.davidv.translator.library.translate.ViewMode
+import dev.davidv.translator.library.translate.effectiveViewMode
 import dev.davidv.translator.library.translate.factory
 
 private const val MAX_PAGE_DIGITS = 6
 private val NIGHT_BACKGROUND = Color(0xFF101010)
 
+/** Below this width the top bar keeps only the main actions and moves the rest into a menu. */
+private val COMPACT_TOP_BAR_WIDTH = 600.dp
+
 /**
  * Reader for one book: the zoomable document beside or above the text pane ([ReaderLayout]), page
  * indicator, view selector with the book language choice, go-to-page dialog, bookmarks and night
  * mode. The position is flushed when the screen stops, so leaving the app never loses it, and
- * [onStopReading] runs then too, so the app can give back memory held for the book.
+ * [onStopReading] runs then too (not for a configuration change such as rotation), so the app
+ * can give back memory held for the book. Below [COMPACT_TOP_BAR_WIDTH] the bookmark list, fit
+ * mode and night mode move into an overflow menu, so the top bar fits a phone.
  *
  * [textViewModel] supplies the pane's view model once the book is open; a null result shows the
  * page alone, without the pane or the view selector. The pane follows the reader's page, a tap on
@@ -103,108 +117,115 @@ fun ReaderScreen(
   var showBookmarks by rememberSaveable { mutableStateOf(false) }
   var showLanguages by rememberSaveable { mutableStateOf(false) }
   val stopReading by rememberUpdatedState(onStopReading)
+  val activity = LocalContext.current.findActivity()
   LifecycleEventEffect(Lifecycle.Event.ON_STOP) {
     viewModel.flushPosition()
-    stopReading()
+    if (activity?.isChangingConfigurations != true) stopReading()
   }
   val ready = state as? ReaderUiState.Ready
   val text = ready?.let { textViewModel(it.bookId, it.pageSizes.size) }
   val settings = text?.settings?.collectAsStateWithLifecycle()?.value
-  // Until the book's language is known the page is shown alone, as a book that is not translated
-  // opens; the pane joins as soon as the stored or detected setting arrives.
-  val mode = if (text == null) ViewMode.ORIGINAL else settings?.viewMode ?: ViewMode.ORIGINAL
+  val paneState = text?.pane?.collectAsStateWithLifecycle()?.value
+  val mode = if (text == null || paneState == null) ViewMode.ORIGINAL else effectiveViewMode(settings, paneState)
+  val pageRequest by viewModel.pageRequest.collectAsStateWithLifecycle()
   if (text != null) {
     val openLanguageManager by rememberUpdatedState(onOpenLanguageManager)
     LaunchedEffect(text, viewModel) { viewModel.currentPage.collect { text.onReaderPage(it) } }
     LaunchedEffect(text) { text.openOcrInstaller.collect { openLanguageManager() } }
   }
 
-  Scaffold(
-    topBar = {
-      TopAppBar(
-        title = {
-          if (ready != null) Text(ready.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        },
-        navigationIcon = {
-          IconButton(onClick = onBack) {
-            Icon(painterResource(R.drawable.arrow_back), contentDescription = stringResource(R.string.a11y_back))
-          }
-        },
-        actions = {
-          if (ready != null) {
-            PageIndicator(
-              page = currentPage + 1,
-              pageCount = ready.pageSizes.size,
-              onClick = { showGoTo = true },
-            )
-            if (text != null) {
-              ViewModeMenu(
-                mode = mode,
-                translate = settings?.translate ?: true,
-                onSelect = text::setViewMode,
-                onChooseLanguage = { showLanguages = true },
+  BoxWithConstraints {
+    val compact = maxWidth < COMPACT_TOP_BAR_WIDTH
+    Scaffold(
+      topBar = {
+        TopAppBar(
+          title = {
+            if (ready != null) Text(ready.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
+          },
+          navigationIcon = {
+            IconButton(onClick = onBack) {
+              Icon(painterResource(R.drawable.arrow_back), contentDescription = stringResource(R.string.a11y_back))
+            }
+          },
+          actions = {
+            if (ready != null) {
+              PageIndicator(
+                page = currentPage + 1,
+                pageCount = ready.pageSizes.size,
+                onClick = { showGoTo = true },
+              )
+              if (text != null) {
+                ViewModeMenu(
+                  mode = mode,
+                  translate = settings?.translate ?: true,
+                  onSelect = text::setViewMode,
+                  onChooseLanguage = { showLanguages = true },
+                )
+              }
+              ReaderActions(
+                ready = ready,
+                compact = compact,
+                bookmarked = currentPage in ready.bookmarks,
+                onToggleBookmark = { viewModel.toggleBookmark(currentPage) },
+                onShowBookmarks = { showBookmarks = true },
+                onToggleNight = viewModel::toggleNightMode,
+                onToggleFit = viewModel::toggleFitMode,
               )
             }
-            ReaderActions(
-              ready = ready,
-              bookmarked = currentPage in ready.bookmarks,
-              onToggleBookmark = { viewModel.toggleBookmark(currentPage) },
-              onShowBookmarks = { showBookmarks = true },
-              onToggleNight = viewModel::toggleNightMode,
-              onToggleFit = viewModel::toggleFitMode,
-            )
-          }
-        },
-      )
-    },
-  ) { padding ->
-    Box(Modifier.fillMaxSize().padding(padding)) {
-      when (val s = state) {
-        is ReaderUiState.Loading -> CircularProgressIndicator(Modifier.align(Alignment.Center))
-        is ReaderUiState.Error -> ReaderErrorView(s.reason, onRemoveFromLibrary, Modifier.align(Alignment.Center))
-        is ReaderUiState.Ready -> {
-          val document = viewModel.document
-          if (document != null) {
-            val selection = text?.selection?.collectAsStateWithLifecycle()?.value
-            ReaderLayout(
-              mode = mode,
-              original = { originalModifier ->
-                ZoomableDocument(
-                  document = document,
-                  pageSizes = s.pageSizes,
-                  initialPageIndex = s.initialPageIndex,
-                  initialOffsetFraction = s.initialOffsetFraction,
-                  nightMode = s.nightMode,
-                  fitMode = s.fitMode,
-                  pageRequests = viewModel.pageRequests,
-                  onVisiblePositionChanged = viewModel::onVisiblePositionChanged,
-                  modifier =
-                    originalModifier.background(if (s.nightMode) NIGHT_BACKGROUND else MaterialTheme.colorScheme.surfaceVariant),
-                  highlights = selection?.rectsByPage.orEmpty(),
-                  focusRequests = viewModel.focusRequests,
-                )
-              },
-              pane = { paneModifier ->
-                if (text != null) {
-                  ReaderPane(
-                    text = text,
-                    readerPage = currentPage,
-                    pageCount = s.pageSizes.size,
-                    selection = selection,
-                    languages = languages,
-                    onSelect = { id ->
-                      text.select(id)
-                      // The page is scrolled only while it is on screen beside the pane.
-                      if (mode == ViewMode.BOTH) firstBox(text.selection.value)?.let(viewModel::requestFocus)
-                    },
-                    onSync = { viewModel.requestPage(text.panePage.value) },
-                    onOpenLanguageManager = onOpenLanguageManager,
-                    onChooseLanguage = { showLanguages = true },
-                    modifier = paneModifier,
+          },
+        )
+      },
+    ) { padding ->
+      Box(Modifier.fillMaxSize().padding(padding)) {
+        when (val s = state) {
+          is ReaderUiState.Loading -> CircularProgressIndicator(Modifier.align(Alignment.Center))
+          is ReaderUiState.Error -> ReaderErrorView(s.reason, onRemoveFromLibrary, Modifier.align(Alignment.Center))
+          is ReaderUiState.Ready -> {
+            val document = viewModel.document
+            if (document != null) {
+              val selection = text?.selection?.collectAsStateWithLifecycle()?.value
+              ReaderLayout(
+                mode = mode,
+                original = { originalModifier ->
+                  ZoomableDocument(
+                    document = document,
+                    pageSizes = s.pageSizes,
+                    initialPageIndex = s.initialPageIndex,
+                    initialOffsetFraction = s.initialOffsetFraction,
+                    nightMode = s.nightMode,
+                    fitMode = s.fitMode,
+                    pageRequest = pageRequest,
+                    onPageRequestApplied = viewModel::onPageRequestApplied,
+                    onVisiblePositionChanged = viewModel::onVisiblePositionChanged,
+                    modifier =
+                      originalModifier.background(if (s.nightMode) NIGHT_BACKGROUND else MaterialTheme.colorScheme.surfaceVariant),
+                    highlights = selection?.rectsByPage.orEmpty(),
+                    focusRequests = viewModel.focusRequests,
                   )
-                }
-              },
-            )
+                },
+                pane = { paneModifier ->
+                  if (text != null) {
+                    ReaderPane(
+                      text = text,
+                      readerPage = currentPage,
+                      pageCount = s.pageSizes.size,
+                      selection = selection,
+                      languages = languages,
+                      onSelect = { id ->
+                        text.select(id)
+                        // The page is scrolled only while it is on screen beside the pane.
+                        val boxes = text.selection.value?.rectsByPage.orEmpty()
+                        if (mode == ViewMode.BOTH) focusTarget(boxes, text.panePage.value)?.let(viewModel::requestFocus)
+                      },
+                      onSync = { viewModel.requestPage(text.panePage.value) },
+                      onOpenLanguageManager = onOpenLanguageManager,
+                      onChooseLanguage = { showLanguages = true },
+                      modifier = paneModifier,
+                    )
+                  }
+                },
+              )
+            }
           }
         }
       }
@@ -286,11 +307,12 @@ private fun ReaderPane(
   )
 }
 
-/** First box of [selection] on its earliest page, or null when it has none to show. */
-private fun firstBox(selection: SegmentSelection?): FocusTarget? {
-  val (page, rects) = selection?.rectsByPage?.entries?.minByOrNull { it.key } ?: return null
-  return rects.firstOrNull()?.let { FocusTarget(page, it) }
-}
+private tailrec fun Context.findActivity(): Activity? =
+  when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
+  }
 
 /**
  * Chooses the panels ([ViewMode]) and opens the book language choice. The text-only mode is named
@@ -304,20 +326,18 @@ private fun ViewModeMenu(
   onChooseLanguage: () -> Unit,
 ) {
   var open by remember { mutableStateOf(false) }
+  val current = stringResource(viewModeLabel(mode, translate))
   Box {
-    IconButton(onClick = { open = true }, modifier = Modifier.testTag("reader-view-mode")) {
+    IconButton(
+      onClick = { open = true },
+      modifier = Modifier.testTag("reader-view-mode").semantics { stateDescription = current },
+    ) {
       Icon(painterResource(R.drawable.compare), contentDescription = stringResource(R.string.reader_view_mode))
     }
     DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
       for (option in ViewMode.entries) {
-        val label =
-          when (option) {
-            ViewMode.ORIGINAL -> R.string.reader_view_original
-            ViewMode.PANE -> if (translate) R.string.reader_view_translation else R.string.reader_view_text
-            ViewMode.BOTH -> R.string.reader_view_both
-          }
         DropdownMenuItem(
-          text = { Text(stringResource(label)) },
+          text = { Text(stringResource(viewModeLabel(option, translate))) },
           onClick = {
             open = false
             onSelect(option)
@@ -342,22 +362,38 @@ private fun ViewModeMenu(
   }
 }
 
+private fun viewModeLabel(
+  mode: ViewMode,
+  translate: Boolean,
+): Int =
+  when (mode) {
+    ViewMode.ORIGINAL -> R.string.reader_view_original
+    ViewMode.PANE -> if (translate) R.string.reader_view_translation else R.string.reader_view_text
+    ViewMode.BOTH -> R.string.reader_view_both
+  }
+
+/**
+ * Fit mode, bookmark, bookmark list and night mode. When [compact], only the bookmark toggle
+ * stays in the bar; the others are items of an overflow menu with the same test tags.
+ */
 @Composable
 private fun ReaderActions(
   ready: ReaderUiState.Ready,
+  compact: Boolean,
   bookmarked: Boolean,
   onToggleBookmark: () -> Unit,
   onShowBookmarks: () -> Unit,
   onToggleNight: () -> Unit,
   onToggleFit: () -> Unit,
 ) {
-  // The button names the mode it switches to, so its label always describes what a tap does.
+  // The fit control names the mode it switches to, so its label always describes what a tap does.
   val toPage = ready.fitMode == FitMode.Width
-  IconButton(onClick = onToggleFit, modifier = Modifier.testTag("reader-fit")) {
-    Icon(
-      painterResource(if (toPage) R.drawable.fit_page else R.drawable.fit_width),
-      contentDescription = stringResource(if (toPage) R.string.reader_fit_page else R.string.reader_fit_width),
-    )
+  val fitIcon = if (toPage) R.drawable.fit_page else R.drawable.fit_width
+  val fitLabel = stringResource(if (toPage) R.string.reader_fit_page else R.string.reader_fit_width)
+  if (!compact) {
+    IconButton(onClick = onToggleFit, modifier = Modifier.testTag("reader-fit")) {
+      Icon(painterResource(fitIcon), contentDescription = fitLabel)
+    }
   }
   IconToggleButton(
     checked = bookmarked,
@@ -369,15 +405,59 @@ private fun ReaderActions(
       contentDescription = stringResource(if (bookmarked) R.string.reader_remove_bookmark else R.string.reader_add_bookmark),
     )
   }
-  IconButton(onClick = onShowBookmarks, modifier = Modifier.testTag("reader-bookmarks")) {
-    Icon(painterResource(R.drawable.list), contentDescription = stringResource(R.string.reader_bookmarks))
+  if (!compact) {
+    IconButton(onClick = onShowBookmarks, modifier = Modifier.testTag("reader-bookmarks")) {
+      Icon(painterResource(R.drawable.list), contentDescription = stringResource(R.string.reader_bookmarks))
+    }
+    IconToggleButton(
+      checked = ready.nightMode,
+      onCheckedChange = { onToggleNight() },
+      modifier = Modifier.testTag("reader-night"),
+    ) {
+      Icon(painterResource(R.drawable.dark_mode), contentDescription = stringResource(R.string.reader_night_mode))
+    }
+    return
   }
-  IconToggleButton(
-    checked = ready.nightMode,
-    onCheckedChange = { onToggleNight() },
-    modifier = Modifier.testTag("reader-night"),
-  ) {
-    Icon(painterResource(R.drawable.dark_mode), contentDescription = stringResource(R.string.reader_night_mode))
+  var open by remember { mutableStateOf(false) }
+  Box {
+    IconButton(onClick = { open = true }, modifier = Modifier.testTag("reader-overflow")) {
+      Icon(painterResource(R.drawable.more_vert), contentDescription = stringResource(R.string.reader_more_actions))
+    }
+    DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+      DropdownMenuItem(
+        text = { Text(stringResource(R.string.reader_bookmarks)) },
+        onClick = {
+          open = false
+          onShowBookmarks()
+        },
+        leadingIcon = { Icon(painterResource(R.drawable.list), contentDescription = null) },
+        modifier = Modifier.testTag("reader-bookmarks"),
+      )
+      DropdownMenuItem(
+        text = { Text(fitLabel) },
+        onClick = {
+          open = false
+          onToggleFit()
+        },
+        leadingIcon = { Icon(painterResource(fitIcon), contentDescription = null) },
+        modifier = Modifier.testTag("reader-fit"),
+      )
+      DropdownMenuItem(
+        text = { Text(stringResource(R.string.reader_night_mode)) },
+        onClick = {
+          open = false
+          onToggleNight()
+        },
+        leadingIcon = { Icon(painterResource(R.drawable.dark_mode), contentDescription = null) },
+        trailingIcon = {
+          if (ready.nightMode) Icon(painterResource(R.drawable.check), contentDescription = null)
+        },
+        modifier =
+          Modifier.testTag("reader-night").semantics {
+            toggleableState = ToggleableState(ready.nightMode)
+          },
+      )
+    }
   }
 }
 

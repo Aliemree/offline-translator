@@ -380,6 +380,7 @@
     <string name="reader_view_both">Both</string>
     <string name="reader_source_language">Book language</string>
     <string name="reader_source_turkish_no_translate">Turkish, don\'t translate</string>
+    <string name="reader_more_actions">More options</string>
     <string name="library_title">Library</string>
     <string name="library_add_book">Add PDF</string>
     <string name="library_search_hint">Search books</string>

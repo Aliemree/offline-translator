@@ -79,3 +79,20 @@ data class BookTextSettings(
   val translate: Boolean,
   val viewMode: ViewMode,
 )
+
+/**
+ * The panels to show. The stored or default setting decides once it is known. Before that the
+ * page is shown alone while the language is still being worked out, and both panels as soon as
+ * the language step needs the user (unknown language, missing OCR pack, failure), so the pane
+ * that offers the choice or the download is on screen.
+ */
+fun effectiveViewMode(
+  settings: BookTextSettings?,
+  pane: PaneState,
+): ViewMode {
+  if (settings != null) return settings.viewMode
+  return when (pane) {
+    is PaneState.LanguageUnknown, is PaneState.MissingPack, is PaneState.Failed -> ViewMode.BOTH
+    else -> ViewMode.ORIGINAL
+  }
+}

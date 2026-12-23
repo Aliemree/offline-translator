@@ -20,11 +20,14 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.test.SemanticsMatcher
-import androidx.compose.ui.test.assertContentDescriptionEquals
+import androidx.compose.ui.test.SemanticsNodeInteraction
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.doubleClick
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -40,6 +43,7 @@ import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.ViewModelStore
+import androidx.test.espresso.Espresso
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import dev.davidv.translator.R
@@ -57,7 +61,6 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -183,7 +186,7 @@ class ReaderScreenTest {
     waitForIndicator("1 / 50")
     composeRule.waitUntil(TIMEOUT_MS) { toggleState("reader-bookmark") == ToggleableState.Off }
 
-    composeRule.onNodeWithTag("reader-bookmarks").performClick()
+    action("reader-bookmarks").performClick()
     composeRule.onNodeWithTag("reader-bookmarks-list").assertIsDisplayed()
     composeRule.onNodeWithText(context.getString(R.string.reader_bookmark_page, 11)).performClick()
     waitForIndicator("11 / 50")
@@ -328,15 +331,15 @@ class ReaderScreenTest {
     val id = importBook(List(5) { TestPdfs.A4 })
     showReader(viewModel(id))
     composeRule.waitUntil(TIMEOUT_MS) { pageRendered(0) }
-    assertEquals(ToggleableState.Off, toggleState("reader-night"))
+    assertEquals(ToggleableState.Off, actionToggleState("reader-night"))
 
-    composeRule.onNodeWithTag("reader-night").performClick()
-    composeRule.waitUntil(TIMEOUT_MS) { toggleState("reader-night") == ToggleableState.On }
-    assertTrue(ReaderPreferences(context).nightMode)
+    action("reader-night").performClick()
+    composeRule.waitUntil(TIMEOUT_MS) { ReaderPreferences(context).nightMode }
+    assertEquals(ToggleableState.On, actionToggleState("reader-night"))
 
-    composeRule.onNodeWithTag("reader-night").performClick()
-    composeRule.waitUntil(TIMEOUT_MS) { toggleState("reader-night") == ToggleableState.Off }
-    assertFalse(ReaderPreferences(context).nightMode)
+    action("reader-night").performClick()
+    composeRule.waitUntil(TIMEOUT_MS) { !ReaderPreferences(context).nightMode }
+    assertEquals(ToggleableState.Off, actionToggleState("reader-night"))
   }
 
   @Test
@@ -354,9 +357,8 @@ class ReaderScreenTest {
     val fitWidthPage = firstPage().size
     assertTrue("Fit-width page $fitWidthPage already fits viewport $viewport", fitWidthPage.height > viewport.height)
 
-    composeRule
-      .onNodeWithTag("reader-fit")
-      .assertContentDescriptionEquals(context.getString(R.string.reader_fit_page))
+    action("reader-fit")
+      .assert(isLabelled(context.getString(R.string.reader_fit_page)))
       .performClick()
     composeRule.waitUntil(TIMEOUT_MS) { pageRendered(0) && firstPage().size.height <= viewport.height }
 
@@ -367,9 +369,8 @@ class ReaderScreenTest {
     assertTrue("Page left $left px, centred would be $expectedLeft px", abs(left - expectedLeft) <= PX_TOLERANCE)
     assertEquals(FitMode.Page, ReaderPreferences(context).fitMode)
 
-    composeRule
-      .onNodeWithTag("reader-fit")
-      .assertContentDescriptionEquals(context.getString(R.string.reader_fit_width))
+    action("reader-fit")
+      .assert(isLabelled(context.getString(R.string.reader_fit_width)))
       .performClick()
     composeRule.waitUntil(TIMEOUT_MS) { abs(firstPage().size.width - viewport.width) <= PX_TOLERANCE }
     assertEquals(FitMode.Width, ReaderPreferences(context).fitMode)
@@ -388,14 +389,14 @@ class ReaderScreenTest {
     composeRule.waitUntil(TIMEOUT_MS) { pageRendered(20) }
     assertEquals("page-20", firstVisiblePage().config.getOrNull(SemanticsProperties.TestTag))
 
-    composeRule.onNodeWithTag("reader-fit").performClick()
+    action("reader-fit").performClick()
     composeRule.waitUntil(TIMEOUT_MS) { preferences.fitMode == FitMode.Width && pageRendered(20) }
     composeRule.waitForIdle()
     assertEquals("page-20", firstVisiblePage().config.getOrNull(SemanticsProperties.TestTag))
     waitForIndicator("21 / 50")
     composeRule.runOnIdle { assertEquals(20, vm.currentPage.value) }
 
-    composeRule.onNodeWithTag("reader-fit").performClick()
+    action("reader-fit").performClick()
     composeRule.waitUntil(TIMEOUT_MS) { preferences.fitMode == FitMode.Page && pageRendered(20) }
     composeRule.waitForIdle()
     assertEquals("page-20", firstVisiblePage().config.getOrNull(SemanticsProperties.TestTag))
@@ -490,6 +491,36 @@ class ReaderScreenTest {
       ?.config
       ?.getOrNull(SemanticsProperties.Text)
       ?.joinToString("") { it.text }
+
+  private fun hasTag(tag: String): Boolean =
+    composeRule.onAllNodes(SemanticsMatcher.expectValue(SemanticsProperties.TestTag, tag)).fetchSemanticsNodes().isNotEmpty()
+
+  /**
+   * The top-bar action [tag]. On a compact top bar it is an item of the overflow menu, which is
+   * opened first.
+   */
+  private fun action(tag: String): SemanticsNodeInteraction {
+    if (!hasTag(tag) && hasTag("reader-overflow")) {
+      composeRule.onNodeWithTag("reader-overflow").performClick()
+      composeRule.waitUntil(TIMEOUT_MS) { hasTag(tag) }
+    }
+    return composeRule.onNodeWithTag(tag)
+  }
+
+  /** Toggle state of the top-bar action [tag]; an overflow menu opened to read it is closed again. */
+  private fun actionToggleState(tag: String): ToggleableState? {
+    val opened = !hasTag(tag)
+    action(tag)
+    val state = toggleState(tag)
+    if (opened) {
+      Espresso.pressBack()
+      composeRule.waitUntil(TIMEOUT_MS) { !hasTag(tag) }
+    }
+    return state
+  }
+
+  /** A button labelled by its icon description or a menu item labelled by its text. */
+  private fun isLabelled(label: String): SemanticsMatcher = hasContentDescription(label) or hasText(label)
 
   private fun toggleState(tag: String): ToggleableState? =
     composeRule

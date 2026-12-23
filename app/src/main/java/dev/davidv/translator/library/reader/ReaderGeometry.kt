@@ -189,6 +189,22 @@ data class FocusTarget(
   val rect: PdfRect,
 )
 
+/**
+ * The box to scroll to for a sentence with boxes [rectsByPage]: its first box on [panePage] when
+ * it has one there, so a sentence that starts on the previous page does not move the reader back
+ * a page; otherwise its first box on its earliest page. Null when it has no box.
+ */
+fun focusTarget(
+  rectsByPage: Map<Int, List<PdfRect>>,
+  panePage: Int,
+): FocusTarget? {
+  rectsByPage[panePage]?.firstOrNull()?.let { return FocusTarget(panePage, it) }
+  return rectsByPage.entries
+    .filter { it.value.isNotEmpty() }
+    .minByOrNull { it.key }
+    ?.let { FocusTarget(it.key, it.value.first()) }
+}
+
 /** Scroll that shows a box: the offset into its page item and the horizontal scroll of the page. */
 data class FocusScroll(
   val itemOffsetPx: Int,

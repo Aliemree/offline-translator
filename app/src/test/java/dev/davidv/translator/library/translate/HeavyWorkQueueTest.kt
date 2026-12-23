@@ -43,6 +43,23 @@ class HeavyWorkQueueTest {
     }
 
   @Test
+  fun idleOnlyWithoutRunningOrWaitingJobs() =
+    runTest {
+      val queue = newQueue()
+      assertTrue(queue.isIdle())
+      val gate = CompletableDeferred<Unit>()
+      val first = launch { queue.run(priority = 2) { gate.await() } }
+      val second = launch { queue.run(priority = 3) { } }
+      runCurrent()
+      assertFalse(queue.isIdle())
+      gate.complete(Unit)
+      advanceUntilIdle()
+      first.join()
+      second.join()
+      assertTrue(queue.isIdle())
+    }
+
+  @Test
   fun lowerPriorityValueRunsFirst() =
     runTest {
       val queue = newQueue()
