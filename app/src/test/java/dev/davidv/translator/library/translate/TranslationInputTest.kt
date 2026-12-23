@@ -81,6 +81,32 @@ class TranslationInputTest {
   }
 
   @Test
+  fun namesCopiedFromTheSourceKeepTheirCapitalsAtAnyPosition() {
+    assertEquals("BAYAN WILLIAMS", TranslationInput.fromEngine("MRS. WILLIAMS", "Bayan Williams"))
+    assertEquals("BAYAN WILLIAMS VE BEN", TranslationInput.fromEngine("MRS. WILLIAMS AND I", "Bayan Williams Ve Ben"))
+    assertEquals("BEN VE DAVID", TranslationInput.fromEngine("I AND DAVID", "Ben Ve David"))
+    assertEquals("DAVID İLE BULUŞMAK", TranslationInput.fromEngine("MEETING DAVID", "David ile buluşmak"))
+    assertEquals("DAVID NE GÖRDÜK", TranslationInput.fromEngine("WHAT DAVID SAW", "David Ne Gördük"))
+    assertEquals("DAVID İLE PARIS'TE", TranslationInput.fromEngine("MIT DAVID IN PARIS", "David Ile Paris'te"))
+    assertEquals("MONTE-CRISTO KONTU", TranslationInput.fromEngine("LE COMTE DE MONTE-CRISTO", "Monte-Cristo Kontu"))
+  }
+
+  @Test
+  fun turkishWordsSpelledLikeASourceWordTakeTurkishCapitalsEvenFirst() {
+    assertEquals("FİLM VE RADYO", TranslationInput.fromEngine("FILM AND RADIO", "Film Ve Radyo"))
+    assertEquals("FİLM SANATTIR", TranslationInput.fromEngine("FILM IS ART", "Film Sanattır"))
+  }
+
+  @Test
+  fun wordCapitalWithADotlessIIsReadAsTheDottedTurkishCapital() {
+    assertEquals(
+      "HENRY JEKYLL'İN DAVAYLA İLK İFADESİ",
+      TranslationInput.fromEngine("HENRY JEKYLL'S FULL STATEMENT OF THE CASE", "Henry Jekyll'in Davayla Ilk Ifadesi"),
+    )
+    assertEquals("ILIK IRMAK IŞIĞI", TranslationInput.fromEngine("THE WARM RIVER LIGHT", "Ilık Irmak Işığı"))
+  }
+
+  @Test
   fun arabicVowelSignsAndTatweelAreRemovedForTheEngine() {
     assertEquals("ذهب الولد إلى المدرسة صباحا.", TranslationInput.forEngine("ذَهَبَ الوَلَدُ إِلَى المَدْرَسَةِ صَبَاحًا.", "ar"))
     assertEquals("کتاب خود را به مدرسه بردم.", TranslationInput.forEngine("کِتابِ خود را به مَدرِسه بُردَم.", "fa"))

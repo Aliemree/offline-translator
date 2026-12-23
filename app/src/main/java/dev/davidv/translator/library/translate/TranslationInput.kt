@@ -30,12 +30,38 @@ internal object TranslationInput {
   /** Apostrophes that set a Turkish suffix off a name or a number ("Jekyll'in", "4'te"). */
   private const val APOSTROPHES = "'’"
 
+  /** Turkish front vowels; a native word that starts with "ı" has none of them. */
+  private const val FRONT_VOWELS = "eiöü"
+
   /**
    * Readings of a number that are also common Turkish words: "bir" (a), "yedi" (ate), "bin" (get
    * on), "altı" (under it), "yüz" (face, swim), "on" (front), "yetmiş" (reached). Only their
    * ordinal form ("birinci", "yedinci") shows that a number was read.
    */
   private val AMBIGUOUS_READINGS = setOf("bir", "yedi", "bin", "altı", "yüz", "on", "yetmiş")
+
+  /**
+   * Turkish words with an "i" that European languages spell the same way. When the engine
+   * copies one of them from a heading ("FILM" → "Film"), it is the Turkish word and takes the
+   * dotted capital ("FİLM"); every other copied word in capitals is taken for a name.
+   */
+  private val TURKISH_LOOKALIKES =
+    setOf(
+      "film", "kilo", "mini", "limit", "pilot", "final", "liberal", "minimal", "nominal", "radikal",
+      "kritik", "politik", "klinik", "panik", "mimik", "tenis", "kilim", "vitamin", "dinamit",
+      "titan", "virus", "bin", "mit", "tip", "it", "in", "is", "il", "pist", "kit", "bit", "sim",
+    )
+
+  /**
+   * Starts of Turkish words that begin with a dotless "ı" and have only back vowels after it
+   * ("ılık", "ırmak", "ışık", "ıslak", "ısı"). A word capital "I" before any other start is
+   * the dotted "İ" ("Ilk" is "İlk").
+   */
+  private val DOTLESS_STARTS =
+    listOf(
+      "ılı", "ılg", "ırm", "ırk", "ırak", "ırgat", "ırz", "ışı", "ısl", "ısı", "ısr", "ıss",
+      "ıstır", "ıstak", "ızg", "ızd", "ıhla", "ıspanak", "ısparta", "ıtır", "ıkın",
+    )
 
   private val spaces = Regex(" {2,}")
   private val romanNumerals = Regex("^[IVXLCDM]+$")
@@ -75,11 +101,13 @@ internal object TranslationInput {
 
   /**
    * The engine's [translated] text of [text], in capitals when [text] is written in capitals. A
-   * word the engine copied from [text] is put back as it is written there, so "Louis XIV" comes
-   * back as "LOUIS XIV"; every other word follows Turkish rules ("hikayesi" is "HİKAYESİ"). A word
-   * counts as copied when its letters are a word of [text] and it is a Roman numeral or reads as a
-   * name (see [isName]). A suffix after an apostrophe ("Jekyll'in") and an ordinary word spelled
-   * like a source word ("Film", "in") thus take Turkish capitals ("JEKYLL'İN", "FİLM").
+   * word the engine copied from [text] with a capital is put back as it is written there, so
+   * "Louis XIV" comes back as "LOUIS XIV" and "Bayan Williams" as "BAYAN WILLIAMS"; every other
+   * word follows Turkish rules ("hikayesi" is "HİKAYESİ"). Roman numerals count as copied in any
+   * case. A suffix after an apostrophe ("Jekyll'in"), a copied word the engine writes in
+   * lowercase, and a Turkish word spelled like a source word ([TURKISH_LOOKALIKES]: "Film")
+   * take Turkish capitals ("JEKYLL'İN", "FİLM"). A word capital "I" the engine writes for the
+   * dotted "İ" ("Ilk") is read as "İ" (see [dottedCapital]).
    */
   fun fromEngine(
     text: String,
@@ -87,19 +115,15 @@ internal object TranslationInput {
   ): String {
     if (!isCapitalized(text)) return translated
     val sourceWords = letterRun.findAll(text).mapTo(HashSet()) { it.value }
-    val sourceFirst = letterRun.find(text)?.value
-    val words = letterRun.findAll(translated).filterNot { follows(translated, it.range.first) }.toList()
-    val copied = words.map { match -> match.value.uppercase(Locale.ROOT).takeIf { it in sourceWords } }
-    val capitalized = words.indices.map { copied[it] != null && words[it].value.first().isUpperCase() }
-    val titleCase = words.size > 1 && words.all { it.value.first().isUpperCase() }
     val kept = HashSet<IntRange>()
-    for (i in words.indices) {
-      val source = copied[i] ?: continue
-      val firstInBoth = i == 0 && source == sourceFirst
-      if (isRomanNumeral(source) || (capitalized[i] && (firstInBoth || isName(i, words, capitalized, translated, titleCase)))) kept += words[i].range
+    for (word in letterRun.findAll(translated)) {
+      if (follows(translated, word.range.first)) continue
+      val source = word.value.uppercase(Locale.ROOT).takeIf { it in sourceWords } ?: continue
+      val name = word.value.first().isUpperCase() && word.value.lowercase(turkish) !in TURKISH_LOOKALIKES
+      if (isRomanNumeral(source) || name) kept += word.range
     }
     return letterRun.replace(translated) { match ->
-      if (match.range in kept) match.value.uppercase(Locale.ROOT) else match.value.uppercase(turkish)
+      if (match.range in kept) match.value.uppercase(Locale.ROOT) else dottedCapital(match.value).uppercase(turkish)
     }
   }
 
@@ -110,35 +134,16 @@ internal object TranslationInput {
   ): Boolean = index > 0 && text[index - 1] in APOSTROPHES
 
   /**
-   * True when the capitalized source word [i] of [words] reads as a name. Inside a sentence the
-   * engine writes in lowercase, a capital marks a name. The first word, and every word of a
-   * translation the engine gave in word capitals ([titleCase]: "Radyo Ve Film"), has a capital
-   * anyway; such a word counts as a name only when a Turkish suffix follows it ("Smith'i") or a
-   * capitalized source word stands next to it ("Phileas Fogg", "Louis XIV").
+   * [word] with a leading word capital "I" turned into "İ" unless the word reads as one that
+   * starts with a dotless "ı": its other vowels are all back vowels and it starts like a word of
+   * [DOTLESS_STARTS]. The engine writes word capitals with the ASCII "I" ("Ilk Ifadesi"), which
+   * Turkish rules would keep dotless.
    */
-  private fun isName(
-    i: Int,
-    words: List<MatchResult>,
-    capitalized: List<Boolean>,
-    translated: String,
-    titleCase: Boolean,
-  ): Boolean {
-    if (i > 0 && !titleCase) return true
-    val end = words[i].range.last + 1
-    if (end < translated.length && translated[end] in APOSTROPHES) return true
-    val before = i > 0 && capitalized[i - 1] && adjacent(translated, words[i - 1], words[i])
-    val after = i + 1 < words.size && capitalized[i + 1] && adjacent(translated, words[i], words[i + 1])
-    return before || after
-  }
-
-  /** True when only spaces, or an abbreviation dot and spaces ("Mr. Smith"), separate two words. */
-  private fun adjacent(
-    text: String,
-    first: MatchResult,
-    second: MatchResult,
-  ): Boolean {
-    val between = text.substring(first.range.last + 1, second.range.first)
-    return between.isNotEmpty() && between.trimStart('.').isBlank()
+  private fun dottedCapital(word: String): String {
+    if (word.length < 2 || word[0] != 'I' || !word[1].isLowerCase()) return word
+    val dotless = word.lowercase(turkish)
+    val frontVowel = dotless.drop(1).any { it in FRONT_VOWELS }
+    return if (!frontVowel && DOTLESS_STARTS.any { dotless.startsWith(it) }) word else "İ" + word.substring(1)
   }
 
   /**
