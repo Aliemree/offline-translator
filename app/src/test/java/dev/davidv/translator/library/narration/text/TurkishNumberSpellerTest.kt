@@ -73,6 +73,17 @@ class TurkishNumberSpellerTest {
     assertEquals("bininci", o(1000))
     assertEquals("bin dokuz yüz yirmi üçüncü", o(1923))
     assertEquals("bir milyonuncu", o(1_000_000))
+    val forms =
+      mapOf(
+        1L to "birinci", 2L to "ikinci", 3L to "üçüncü", 4L to "dördüncü", 5L to "beşinci", 6L to "altıncı",
+        7L to "yedinci", 8L to "sekizinci", 9L to "dokuzuncu", 10L to "onuncu", 20L to "yirminci",
+        30L to "otuzuncu", 40L to "kırkıncı", 50L to "ellinci", 60L to "altmışıncı", 70L to "yetmişinci",
+        80L to "sekseninci", 90L to "doksanıncı", 100L to "yüzüncü", 1000L to "bininci",
+        1_000_000L to "bir milyonuncu", 1_000_000_000L to "bir milyarıncı",
+        1_000_000_000_000L to "bir trilyonuncu", TurkishNumberSpeller.MAX to "bir katrilyonuncu", 0L to "sıfırıncı",
+      )
+    assertEquals(25, forms.size)
+    for ((n, expected) in forms) assertEquals(expected, o(n))
     expectIae { o(-1) }
     expectIae { o(TurkishNumberSpeller.MAX + 1) }
   }
@@ -126,6 +137,9 @@ class TurkishNumberSpellerTest {
   fun digitsRejectsNonDigits() {
     assertEquals("bir iki üç", TurkishNumberSpeller.digits("123"))
     expectIae { TurkishNumberSpeller.digits("1a") }
+    expectIae { TurkishNumberSpeller.decimal("", "5") }
+    expectIae { TurkishNumberSpeller.decimal("3", "") }
+    expectIae { TurkishNumberSpeller.decimal("3", "5x") }
   }
 
   @Test

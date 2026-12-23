@@ -94,6 +94,8 @@ object TurkishNumberSpeller {
     fractionDigits: String,
     separatorWord: String = "virgül",
   ): String {
+    require(integerDigits.isNotEmpty() && integerDigits.all { it in '0'..'9' }) { "not a digit string: $integerDigits" }
+    require(fractionDigits.isNotEmpty() && fractionDigits.all { it in '0'..'9' }) { "not a digit string: $fractionDigits" }
     val integer = integerPart(integerDigits)
     val trimmed = fractionDigits.trimStart('0')
     val zeros = fractionDigits.length - trimmed.length
