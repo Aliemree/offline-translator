@@ -8,16 +8,18 @@ import dev.davidv.translator.library.data.PageTextEntity
 import dev.davidv.translator.library.pdf.PdfPageSize
 import dev.davidv.translator.library.reader.PdfRect
 import dev.davidv.translator.library.translate.HeavyWorkQueue
+import dev.davidv.translator.library.translate.WorkPriority
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import java.io.File
 import java.util.Locale
-import java.util.concurrent.ConcurrentHashMap
 
 /** A page whose body has fewer letters than this is not trusted to carry the page's text. */
 const val MIN_BODY_LETTERS = 20
@@ -45,15 +47,25 @@ class PageTextSource(
   private val ocrModels: () -> OcrModelPaths?,
   private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) {
-  // One extraction per page at a time; a second caller waits and then reads the cached result,
-  // so a page is never read by OCR twice in parallel.
-  private val pageLocks = ConcurrentHashMap<Int, Mutex>()
+  private class Extraction(
+    val language: String?,
+    val priority: WorkPriority,
+  ) {
+    val result = CompletableDeferred<PageText>()
+  }
+
+  // One extraction per page at a time. A later caller for the same page awaits the running one
+  // and boosts its queued OCR job to its own priority, so the visible page is never served at the
+  // priority of the prefetch that started first.
+  private val lock = Any()
+  private val inFlight = HashMap<Int, Extraction>()
 
   /**
    * Text of page [pageIndex]. [bookLanguage] may be a full tag ("tr-TR"); only its primary
    * subtag is used. [priority] is the [HeavyWorkQueue] priority of an OCR job for this page.
    *
-   * @throws MissingPackException when the page needs OCR and no OCR engine is installed.
+   * @throws MissingPackException when the page needs OCR, has no text layer to fall back on and
+   *   no OCR engine is installed.
    * @throws PageExtractionException when the page cannot be read.
    */
   suspend fun pageText(
@@ -65,26 +77,86 @@ class PageTextSource(
       throw PageExtractionException("page $pageIndex is out of range 0..${rendererSizes.lastIndex}")
     }
     val language = primaryLanguageSubtag(bookLanguage)
-    return pageLocks.getOrPut(pageIndex) { Mutex() }.withLock {
-      cached(pageIndex, language) ?: extract(pageIndex, language, priority).also { store(it, language) }
+    while (true) {
+      val (extraction, owner) =
+        synchronized(lock) {
+          val running = inFlight[pageIndex]
+          if (running != null) {
+            running.priority.boost(priority)
+            running to false
+          } else {
+            Extraction(language, WorkPriority(priority)).also { inFlight[pageIndex] = it } to true
+          }
+        }
+      if (owner) return runExtraction(pageIndex, extraction)
+      // A result for another language is not reused (a request without a language accepts any);
+      // the loop then extracts again under the cache rules.
+      val reusable = extraction.language == language || language == null
+      try {
+        val text = extraction.result.await()
+        if (reusable) return text
+      } catch (e: CancellationException) {
+        // The owner was cancelled (its page left the screen); this caller takes over.
+        currentCoroutineContext().ensureActive()
+      } catch (e: Exception) {
+        if (reusable) throw e
+      }
     }
   }
 
+  private suspend fun runExtraction(
+    pageIndex: Int,
+    extraction: Extraction,
+  ): PageText {
+    try {
+      val language = extraction.language
+      val text =
+        cached(pageIndex, language)
+          ?: extract(pageIndex, language, extraction.priority).let { (page, base) ->
+            store(page, version(base, language))
+            page
+          }
+      extraction.result.complete(text)
+      return text
+    } catch (e: Throwable) {
+      extraction.result.completeExceptionally(e)
+      throw e
+    } finally {
+      synchronized(lock) { if (inFlight[pageIndex] === extraction) inFlight.remove(pageIndex) }
+    }
+  }
+
+  /**
+   * A cached row is used when its extractor is current and its language variant fits: a request
+   * without a language accepts any variant, so the row is upgraded only once the language is
+   * known. A Latin v5 OCR row stays valid when the quality pack is removed later; a default OCR
+   * row is redone once the pack is installed; a text row kept because OCR was missing is redone
+   * once OCR is installed.
+   */
   private suspend fun cached(
     pageIndex: Int,
     language: String?,
   ): PageText? {
     val row = dao.get(bookId, pageIndex) ?: return null
-    val expected =
-      when (row.origin) {
-        PageOrigin.TEXT.name -> version(TEXT_VERSION, language)
-        PageOrigin.EMPTY.name -> version(EMPTY_VERSION, language)
-        PageOrigin.OCR.name -> version(ocrVersion(ocrModelsFor(language)), language)
-        else -> return null
+    val base = row.extractorVersion.substringBefore(VARIANT_SEPARATOR)
+    val variantFits = language == null || row.extractorVersion == version(base, language)
+    val current =
+      when (base) {
+        TEXT_VERSION, EMPTY_VERSION, OCR_LATIN_V5_VERSION -> true
+        TEXT_WITHOUT_OCR_VERSION -> !withContext(ioDispatcher) { engine.ocrReady() }
+        OCR_DEFAULT_VERSION -> ocrModelsFor(language) == null
+        else -> false
       }
-    if (row.extractorVersion != expected) return null
-    return try {
-      json.decodeFromString(PageText.serializer(), row.json).takeIf { it.pageIndex == pageIndex }
+    if (!variantFits || !current) return null
+    return decode(row.json, pageIndex)
+  }
+
+  private fun decode(
+    rowJson: String,
+    pageIndex: Int,
+  ): PageText? =
+    try {
+      json.decodeFromString(PageText.serializer(), rowJson).takeIf { it.pageIndex == pageIndex }
     } catch (e: SerializationException) {
       // An unreadable row is extracted again and overwritten.
       Log.w(TAG, "Cached text of page $pageIndex is unreadable", e)
@@ -93,13 +165,13 @@ class PageTextSource(
       Log.w(TAG, "Cached text of page $pageIndex is unreadable", e)
       null
     }
-  }
 
+  /** The page text and the base extractor version it is cached under. */
   private suspend fun extract(
     pageIndex: Int,
     language: String?,
-    priority: Int,
-  ): PageText {
+    priority: WorkPriority,
+  ): Pair<PageText, String> {
     // Two pages on each side let running heads that alternate between left and right pages
     // repeat on three pages.
     val indices = (pageIndex - NEIGHBOR_PAGES..pageIndex + NEIGHBOR_PAGES).filter { it in rendererSizes.indices }
@@ -109,15 +181,27 @@ class PageTextSource(
         ?: throw PageExtractionException("page $pageIndex is missing from the extracted layouts")
     val neighbors = layouts.filter { it !== page }
     val classified = PageFurniture.classify(page, neighbors, PageOrigin.TEXT, language)
-    val letters = classified.body.sumOf { line -> line.text.count(Char::isLetter) }
-    return when {
-      letters >= MIN_BODY_LETTERS -> textPage(pageIndex, page, classified, PageOrigin.TEXT)
-      page.imageCoverage >= SCANNED_IMAGE_COVERAGE -> ocrPage(pageIndex, page, neighbors, language, priority)
-      // A short text page without a page image, such as a chapter title, keeps its text.
-      letters > 0 -> textPage(pageIndex, page, classified, PageOrigin.TEXT)
-      // Lines without letters ("* * *", a lone year) stay visible but are not read or translated.
-      else -> textPage(pageIndex, page, ClassifiedPage(emptyList(), classified.furniture + classified.body), PageOrigin.EMPTY)
+    val letters = classified.body.letterCount()
+    val text by lazy { textPage(pageIndex, page, classified, PageOrigin.TEXT) }
+    if (letters >= MIN_BODY_LETTERS) return text to TEXT_VERSION
+    if (page.imageCoverage >= SCANNED_IMAGE_COVERAGE) {
+      if (!withContext(ioDispatcher) { engine.ocrReady() }) {
+        // A short text layer on an image (a cover title, a figure caption) is kept rather than
+        // lost; it is read by OCR once OCR is installed.
+        if (letters > 0) return text to TEXT_WITHOUT_OCR_VERSION
+        throw MissingPackException(MissingPackKind.OCR, language)
+      }
+      val ocr = ocrPage(pageIndex, page, neighbors, language, priority)
+      // OCR that reads less than the text layer (a figure with a typeset caption) loses text.
+      if (letters > 0 && ocr.lines.letterCount() < letters) return text to TEXT_VERSION
+      val base = if (ocr.ocrModel == OCR_MODEL_LATIN_V5) OCR_LATIN_V5_VERSION else OCR_DEFAULT_VERSION
+      return ocr to base
     }
+    // A short text page without a page image, such as a chapter title, keeps its text.
+    if (letters > 0) return text to TEXT_VERSION
+    // Lines without letters ("* * *", a lone year) stay visible but are not read or translated.
+    val empty = ClassifiedPage(emptyList(), classified.furniture + classified.body)
+    return textPage(pageIndex, page, empty, PageOrigin.EMPTY) to EMPTY_VERSION
   }
 
   private fun textPage(
@@ -148,9 +232,8 @@ class PageTextSource(
     page: RawPageLayout,
     neighbors: List<RawPageLayout>,
     language: String?,
-    priority: Int,
+    priority: WorkPriority,
   ): PageText {
-    if (!withContext(ioDispatcher) { engine.ocrReady() }) throw MissingPackException(MissingPackKind.OCR, language)
     val models = ocrModelsFor(language)
     val renderer = rendererSizes[pageIndex]
     val size = PageGeometry.ocrRenderSize(renderer, page.imagePxPerPt)
@@ -188,21 +271,15 @@ class PageTextSource(
   /** A failed write only costs a later re-extraction, so it is logged and the text is returned. */
   private suspend fun store(
     page: PageText,
-    language: String?,
+    extractorVersion: String,
   ) {
-    val base =
-      when (page.origin) {
-        PageOrigin.TEXT -> TEXT_VERSION
-        PageOrigin.EMPTY -> EMPTY_VERSION
-        PageOrigin.OCR -> if (page.ocrModel == OCR_MODEL_LATIN_V5) OCR_LATIN_V5_VERSION else OCR_DEFAULT_VERSION
-      }
     val row =
       PageTextEntity(
         bookId = bookId,
         pageIndex = page.pageIndex,
         origin = page.origin.name,
         json = json.encodeToString(PageText.serializer(), page),
-        extractorVersion = version(base, language),
+        extractorVersion = extractorVersion,
       )
     try {
       dao.upsert(row)
@@ -220,6 +297,9 @@ class PageTextSource(
     const val OCR_LATIN_V5_VERSION = "ocr-1-latin-v5"
     const val OCR_DEFAULT_VERSION = "ocr-1-default"
     const val EMPTY_VERSION = "empty-1"
+
+    /** A short text layer on a page image, kept because no OCR engine was installed. */
+    const val TEXT_WITHOUT_OCR_VERSION = "text-1-no-ocr"
     const val OCR_MODEL_LATIN_V5 = "latin-v5"
     const val OCR_MODEL_DEFAULT = "default"
 
@@ -228,8 +308,6 @@ class PageTextSource(
     private val IDENTITY = PageTransform(1f, 1f)
     private val json = Json { ignoreUnknownKeys = true }
 
-    private fun ocrVersion(models: OcrModelPaths?): String = if (models != null) OCR_LATIN_V5_VERSION else OCR_DEFAULT_VERSION
-
     /**
      * [TextNormalizer] repairs broken glyphs only for Turkish, so a page cleaned for Turkish is
      * cached apart from the same page cleaned without a language.
@@ -237,11 +315,14 @@ class PageTextSource(
     internal fun version(
       base: String,
       language: String?,
-    ): String = if (language == TURKISH) "$base+$TURKISH" else base
+    ): String = if (language == TURKISH) "$base$VARIANT_SEPARATOR$TURKISH" else base
 
     private const val TURKISH = "tr"
+    private const val VARIANT_SEPARATOR = '+'
   }
 }
+
+private fun List<TextLine>.letterCount(): Int = sumOf { line -> line.text.count(Char::isLetter) }
 
 /** "tr-TR", "TR" and "tr_TR" become "tr"; a blank or missing tag becomes null. */
 internal fun primaryLanguageSubtag(tag: String?): String? =

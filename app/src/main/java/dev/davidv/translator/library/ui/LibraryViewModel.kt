@@ -62,6 +62,7 @@ sealed interface LibraryEvent {
 class LibraryViewModel(
   private val repository: LibraryRepository,
   private val fallbackTitle: String,
+  private val onDeleted: suspend (bookId: String) -> Unit = {},
 ) : ViewModel() {
   private val query = MutableStateFlow("")
   private val importing = MutableStateFlow(false)
@@ -110,7 +111,10 @@ class LibraryViewModel(
   }
 
   fun delete(id: String) {
-    viewModelScope.launch { repository.delete(id) }
+    viewModelScope.launch {
+      repository.delete(id)
+      onDeleted(id)
+    }
   }
 
   private fun toItem(entry: BookWithPosition): LibraryItem {
@@ -142,7 +146,7 @@ class LibraryViewModel(
       viewModelFactory {
         initializer {
           val app = this[APPLICATION_KEY] as TranslatorApplication
-          LibraryViewModel(app.library, app.getString(R.string.library_untitled))
+          LibraryViewModel(app.library, app.getString(R.string.library_untitled), app.bookText::evict)
         }
       }
   }

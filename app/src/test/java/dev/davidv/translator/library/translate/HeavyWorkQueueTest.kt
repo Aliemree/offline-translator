@@ -165,4 +165,27 @@ class HeavyWorkQueueTest {
       assertFalse(gatedRan)
       gated.cancel()
     }
+
+  @Test
+  fun boostedJobMovesAheadOfItsOldPriority() =
+    runTest {
+      val queue = newQueue()
+      val gate = CompletableDeferred<Unit>()
+      val order = mutableListOf<String>()
+      launch { queue.run(priority = 2) { gate.await() } }
+      runCurrent()
+      launch { queue.run(priority = 3) { order.add("other prefetch") } }
+      launch { queue.run(priority = 2) { order.add("visible") } }
+      val prefetch = WorkPriority(3)
+      launch { queue.run(prefetch) { order.add("boosted prefetch") } }
+      runCurrent()
+      assertEquals(3, queue.waitingCount())
+
+      prefetch.boost(1)
+      prefetch.boost(3)
+      assertEquals(1, prefetch.current)
+      gate.complete(Unit)
+      advanceUntilIdle()
+      assertEquals(listOf("boosted prefetch", "visible", "other prefetch"), order)
+    }
 }

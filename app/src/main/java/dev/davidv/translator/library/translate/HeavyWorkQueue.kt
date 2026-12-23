@@ -5,6 +5,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Runs memory-heavy work (OCR, translation, speech synthesis) one block at a time, so two large
@@ -14,6 +15,10 @@ import kotlinx.coroutines.withContext
  * within a priority. A job also needs its `admit` gate to return true when it is picked; a job
  * whose gate is closed keeps its place and is skipped. Gates are evaluated again whenever a job
  * is queued or finishes and on [reevaluate].
+ *
+ * A job queued with a [WorkPriority] can be boosted while it waits, so a request that needs the
+ * same result sooner (the visible page after its prefetch was queued) moves the queued job ahead
+ * instead of waiting behind every job of the lower priority.
  *
  * Priorities: [PRIORITY_NARRATION] and [PRIORITY_NARRATED_PAGE] are reserved for narration,
  * [PRIORITY_VISIBLE_PAGE] serves the page on screen and [PRIORITY_PREFETCH] the pages after it.
@@ -26,7 +31,7 @@ class HeavyWorkQueue(
   private val dispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) {
   private class Ticket(
-    val priority: Int,
+    val priority: WorkPriority,
     val order: Long,
     val admit: () -> Boolean,
   ) {
@@ -44,6 +49,13 @@ class HeavyWorkQueue(
    */
   suspend fun <T> run(
     priority: Int,
+    admit: () -> Boolean = { true },
+    block: suspend () -> T,
+  ): T = run(WorkPriority(priority), admit, block)
+
+  /** As [run] with a fixed priority; [priority] is read each time the next job is picked. */
+  suspend fun <T> run(
+    priority: WorkPriority,
     admit: () -> Boolean = { true },
     block: suspend () -> T,
   ): T {
@@ -64,6 +76,9 @@ class HeavyWorkQueue(
     }
   }
 
+  /** Number of jobs waiting for a turn, for tests and diagnostics. */
+  fun waitingCount(): Int = synchronized(lock) { waiting.size }
+
   /** Re-evaluates the gates of waiting jobs; call it when the condition behind a gate changes. */
   fun reevaluate() = startNext()
 
@@ -79,7 +94,7 @@ class HeavyWorkQueue(
         val ticket =
           waiting
             .filter { it.admit() }
-            .minWithOrNull(compareBy<Ticket>({ it.priority }, { it.order }))
+            .minWithOrNull(compareBy<Ticket>({ it.priority.current }, { it.order }))
             ?: return
         waiting.remove(ticket)
         running = true
@@ -93,5 +108,18 @@ class HeavyWorkQueue(
     const val PRIORITY_NARRATED_PAGE = 1
     const val PRIORITY_VISIBLE_PAGE = 2
     const val PRIORITY_PREFETCH = 3
+  }
+}
+
+/** Priority of one queued job; [boost] only ever moves it ahead (to a smaller value). */
+class WorkPriority(
+  initial: Int,
+) {
+  private val value = AtomicInteger(initial)
+
+  val current: Int get() = value.get()
+
+  fun boost(priority: Int) {
+    value.getAndUpdate { minOf(it, priority) }
   }
 }

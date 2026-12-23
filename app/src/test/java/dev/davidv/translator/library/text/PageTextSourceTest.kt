@@ -9,15 +9,17 @@ import dev.davidv.translator.library.data.PageTextDao
 import dev.davidv.translator.library.pdf.PdfPageSize
 import dev.davidv.translator.library.translate.HeavyWorkQueue
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
@@ -27,6 +29,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
 import java.io.File
+import java.util.Collections
 import kotlin.math.roundToInt
 
 @RunWith(AndroidJUnit4::class)
@@ -291,7 +294,28 @@ class PageTextSourceTest {
     assertTrue(pageText(source, 0, language = null).lines.single().text.startsWith("ĠSTANBUL"))
     assertTrue(pageText(source, 0, language = "tr").lines.single().text.startsWith("İSTANBUL"))
     pageText(source, 0, language = "tr")
+    // A request without a language reuses the Turkish row instead of extracting again.
+    assertTrue(pageText(source, 0, language = null).lines.single().text.startsWith("İSTANBUL"))
     assertEquals(2, engine.layoutCalls.size)
+  }
+
+  private suspend fun awaitWaiting(count: Int) =
+    withTimeout(AWAIT_MS) {
+      while (queue.waitingCount() < count) delay(5)
+    }
+
+  /** Occupies the queue until the returned gate completes. */
+  private suspend fun CoroutineScope.blockQueue(): CompletableDeferred<Unit> {
+    val gate = CompletableDeferred<Unit>()
+    val started = CompletableDeferred<Unit>()
+    launch(Dispatchers.Default) {
+      queue.run(HeavyWorkQueue.PRIORITY_VISIBLE_PAGE) {
+        started.complete(Unit)
+        gate.await()
+      }
+    }
+    withTimeout(AWAIT_MS) { started.await() }
+    return gate
   }
 
   @Test
@@ -299,19 +323,101 @@ class PageTextSourceTest {
     runBlocking {
       scannedBook()
       val source = source()
-      val gate = CompletableDeferred<Unit>()
-      launch(Dispatchers.Default) { queue.run(HeavyWorkQueue.PRIORITY_NARRATION) { gate.await() } }
-      delay(50)
+      val gate = blockQueue()
       val page = async(Dispatchers.Default) { source.pageText(0, "tr", HeavyWorkQueue.PRIORITY_VISIBLE_PAGE) }
-      delay(200)
+      awaitWaiting(1)
       assertTrue(engine.ocrCalls.isEmpty())
       gate.complete(Unit)
-      assertNotNull(page.await())
+      assertEquals(PageOrigin.OCR, page.await().origin)
       assertEquals(1, engine.ocrCalls.size)
     }
 
+  @Test
+  fun visibleRequestBoostsQueuedPrefetch() =
+    runBlocking {
+      scannedBook()
+      val order = Collections.synchronizedList(mutableListOf<String>())
+      engine.ocrResult = {
+        order += "page OCR"
+        ocrLines()
+      }
+      val source = source()
+      val gate = blockQueue()
+      launch(Dispatchers.Default) { queue.run(HeavyWorkQueue.PRIORITY_PREFETCH) { order += "other prefetch" } }
+      awaitWaiting(1)
+      val prefetch = async(Dispatchers.Default) { source.pageText(0, "tr", HeavyWorkQueue.PRIORITY_PREFETCH) }
+      awaitWaiting(2)
+      // Undispatched: the request registers (and boosts) before this test continues.
+      val visible = async(start = CoroutineStart.UNDISPATCHED) { source.pageText(0, "tr", HeavyWorkQueue.PRIORITY_VISIBLE_PAGE) }
+
+      gate.complete(Unit)
+      assertEquals(prefetch.await(), visible.await())
+      awaitWaiting(0)
+      withTimeout(AWAIT_MS) { while (order.size < 2) delay(5) }
+      assertEquals(listOf("page OCR", "other prefetch"), order)
+      assertEquals(1, engine.ocrCalls.size)
+    }
+
+  @Test
+  fun cancelledOwnerHandsExtractionToWaiter() =
+    runBlocking {
+      scannedBook()
+      val source = source()
+      val gate = blockQueue()
+      val prefetch = launch(Dispatchers.Default) { source.pageText(0, "tr", HeavyWorkQueue.PRIORITY_PREFETCH) }
+      awaitWaiting(1)
+      val visible = async(start = CoroutineStart.UNDISPATCHED) { source.pageText(0, "tr", HeavyWorkQueue.PRIORITY_VISIBLE_PAGE) }
+      prefetch.cancel()
+      gate.complete(Unit)
+      assertEquals(PageOrigin.OCR, visible.await().origin)
+      assertEquals(1, engine.ocrCalls.size)
+    }
+
+  @Test
+  fun coverWithShortTitleKeepsTextWithoutOcr() {
+    engine.layouts[0] = layout(0, listOf(line("KİTAP ADI")), imageCoverage = 0.95f, imagePxPerPt = 300f / 72f)
+    engine.ocrReady = false
+    engine.ocrResult = { ocrLines() }
+    val source = source(listOf(A4))
+
+    val page = pageText(source, 0)
+    assertEquals(PageOrigin.TEXT, page.origin)
+    assertEquals("KİTAP ADI", page.lines.single().text)
+
+    engine.ocrReady = true
+    assertEquals(PageOrigin.OCR, pageText(source, 0).origin)
+    assertEquals(1, engine.ocrCalls.size)
+  }
+
+  @Test
+  fun figureCaptionKeptWhenOcrReadsLess() {
+    engine.layouts[0] = layout(0, listOf(line("Şekil 3: Troya surları")), imageCoverage = 0.8f, imagePxPerPt = 300f / 72f)
+    engine.ocrResult = { listOf(OcrTextLine("Tr0ya", 200f, 800f, 400f, 850f, 0.4f)) }
+    val source = source(listOf(A4))
+
+    val page = pageText(source, 0)
+    assertEquals(PageOrigin.TEXT, page.origin)
+    assertEquals("Şekil 3: Troya surları", page.lines.single().text)
+    assertEquals(1, engine.ocrCalls.size)
+
+    pageText(source, 0)
+    assertEquals(1, engine.ocrCalls.size)
+  }
+
+  @Test
+  fun latinV5RowKeptWhenPackRemoved() {
+    scannedBook()
+    models = latinV5
+    val source = source()
+    pageText(source, 0)
+    models = null
+    assertEquals("latin-v5", pageText(source, 0).ocrModel)
+    assertEquals(1, engine.ocrCalls.size)
+  }
+
   private companion object {
     const val BOOK = "book-1"
+    const val AWAIT_MS = 5_000L
     val A4 = PdfPageSize(595f, 842f)
   }
 }

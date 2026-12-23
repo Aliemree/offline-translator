@@ -158,6 +158,7 @@ class TranslatorApplication : Application() {
         ocrModels = {
           OcrQualityPack.models(catalogRepository.currentIndexJson(), File(catalogRepository.catalog.value.baseDir))
         },
+        scope = appScope,
       )
     appScope.launch {
       // Cleanup is best effort; a storage or database error at startup must not crash the app.
