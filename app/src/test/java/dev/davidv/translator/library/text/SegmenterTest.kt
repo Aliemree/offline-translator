@@ -663,4 +663,26 @@ class SegmenterTest {
       )
     assertEquals("* * * Sabah oldu ve herkes kalkıp gitti.", segments[1])
   }
+
+  @Test
+  fun sentencesThatShareARowShareTheirParagraph() {
+    val lines =
+      listOf(
+        placed("Dedi ve önden yürüdü. Konuk da onun ardından", 0, 0f, left = 15f),
+        placed("geldi. Avluya varınca mızrağı duvara dayadı ve", 0, 12f),
+        placed("oturdu.", 0, 24f, right = 60f),
+        placed("Akşam olunca herkes içeri girdi.", 1, 36f, left = 15f, right = 220f),
+      )
+    val segments = Segmenter.paneSegments(listOf(PageText(0, PageOrigin.TEXT, lines, emptyList())), 0, tr)
+    assertEquals(
+      listOf(
+        "Dedi ve önden yürüdü.",
+        "Konuk da onun ardından geldi.",
+        "Avluya varınca mızrağı duvara dayadı ve oturdu.",
+        "Akşam olunca herkes içeri girdi.",
+      ),
+      segments.map { it.text },
+    )
+    assertEquals(listOf(0, 0, 0, 1), segments.map { it.paragraphIndex })
+  }
 }

@@ -82,8 +82,20 @@ import dev.davidv.translator.library.translate.TranslationStatus
 import dev.davidv.translator.localizedName
 import java.util.Locale
 
-private val PARAGRAPH_GAP = 12.dp
-private val SENTENCE_GAP = 2.dp
+/**
+ * Space between two paragraphs. Sentences of one paragraph touch, so the only gap inside a
+ * paragraph is the vertical padding of its sentence rows.
+ */
+private val PARAGRAPH_GAP = 16.dp
+
+/**
+ * Extra space between two translated sentences of one paragraph, so each translation stays
+ * visibly paired with the faded source below it.
+ */
+private val PAIR_GAP = 6.dp
+
+/** Vertical padding of a sentence row, which also frames its selection highlight. */
+private val SENTENCE_PADDING = 4.dp
 
 /** Smallest touch target of a pane control. */
 private val MIN_TOUCH_TARGET = 48.dp
@@ -394,9 +406,15 @@ private fun SegmentList(
     LazyColumn(modifier.fillMaxWidth(), state = listState) {
       itemsIndexed(segments, key = { _, segment -> segment.id }) { index, segment ->
         val previous = segments.getOrNull(index - 1)
-        // A new paragraph within this page result gets a wider gap; the index is only compared
-        // with its neighbour here, never used as a key.
-        val gap = if (previous != null && previous.paragraphIndex != segment.paragraphIndex) PARAGRAPH_GAP else SENTENCE_GAP
+        // A new paragraph within this page result gets a gap; the index is only compared with its
+        // neighbour here, never used as a key.
+        val gap =
+          when {
+            previous == null -> 0.dp
+            previous.paragraphIndex != segment.paragraphIndex -> PARAGRAPH_GAP
+            previous.translation != null || segment.translation != null -> PAIR_GAP
+            else -> 0.dp
+          }
         SegmentItem(segment, isSelected = segment.id == selectedId, onSelect = onSelect, modifier = Modifier.padding(top = gap))
       }
     }
@@ -429,8 +447,11 @@ private fun SegmentItem(
           onLongClick = { menu = true },
           onClick = { onSelect(segment.id) },
         ).semantics { selected = isSelected }
-        .heightIn(min = 48.dp)
-        .padding(horizontal = 8.dp, vertical = 6.dp)
+        // No minimum height: a one-line sentence padded to 48 dp would open a gap wider than a
+        // paragraph break. The rows of a paragraph touch and span the pane, so every tap there
+        // lands on one of them; where no other row lies, Compose extends the hit area of a row
+        // to the 48 dp minimum touch target.
+        .padding(horizontal = 8.dp, vertical = SENTENCE_PADDING)
         .testTag("pane-segment-${segment.id}"),
     ) {
       val translation = segment.translation

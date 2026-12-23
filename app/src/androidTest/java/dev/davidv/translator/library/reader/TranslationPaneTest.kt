@@ -171,6 +171,28 @@ class TranslationPaneTest {
   }
 
   @Test
+  fun sentencesOfOneParagraphAreEvenlySpacedAndCloserThanParagraphs() {
+    val long = "Uzun cümle " + List(40) { "kelime" }.joinToString(" ") + "."
+    show(
+      ready(
+        segment(0, "Bir.", translation = null, status = null),
+        segment(1, "İki.", translation = null, status = null),
+        segment(2, long, translation = null, status = null),
+        segment(3, "Üç.", translation = null, status = null),
+        segment(4, "Yeni paragraf.", translation = null, paragraph = 1, status = null),
+      ),
+    )
+
+    val box = { i: Int -> rule.onNodeWithTag("pane-source-p0:s$i", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot }
+    assertTrue("the long sentence wraps", box(2).height > 1.5f * box(0).height)
+    val afterOneLine = box(1).top - box(0).bottom
+    val afterWrapped = box(3).top - box(2).bottom
+    val betweenParagraphs = box(4).top - box(3).bottom
+    assertEquals(afterWrapped, afterOneLine, 1f)
+    assertTrue("paragraph gap $betweenParagraphs > sentence gap $afterOneLine", betweenParagraphs > afterOneLine + 1f)
+  }
+
+  @Test
   fun tapSelectsSegment() {
     val calls = show(ready(segment(0, "First."), segment(1, "Second.")))
 
