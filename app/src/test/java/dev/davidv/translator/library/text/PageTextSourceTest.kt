@@ -6,6 +6,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.davidv.translator.library.data.BookEntity
 import dev.davidv.translator.library.data.OkumaHaneDatabase
 import dev.davidv.translator.library.data.PageTextDao
+import dev.davidv.translator.library.data.PageTextEntity
 import dev.davidv.translator.library.pdf.PdfPageSize
 import dev.davidv.translator.library.translate.HeavyWorkQueue
 import kotlinx.coroutines.CompletableDeferred
@@ -19,6 +20,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import kotlinx.serialization.json.Json
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -279,6 +281,48 @@ class PageTextSourceTest {
 
     pageText(source, 0)
     assertEquals(2, engine.ocrCalls.size)
+  }
+
+  @Test
+  fun everyCacheVersionCarriesTheNormalizerRevision() {
+    val revision = PageTextSource.NORMALIZER_REVISION.toString()
+    val versions =
+      listOf(
+        PageTextSource.TEXT_VERSION,
+        PageTextSource.TEXT_WITHOUT_OCR_VERSION,
+        PageTextSource.EMPTY_VERSION,
+        PageTextSource.OCR_DEFAULT_VERSION,
+        PageTextSource.OCR_LATIN_V5_VERSION,
+      )
+    assertTrue(versions.toString(), versions.all { version -> version.split('-').contains(revision) })
+    assertEquals(versions.size, versions.toSet().size)
+  }
+
+  @Test
+  fun pagesCachedByAnEarlierNormalizerAreExtractedAgain() {
+    scannedBook()
+    // Page 0: the previous revision. Page 1: the first OCR rows, versioned apart from the normalizer.
+    val versions = listOf("ocr-${PageTextSource.NORMALIZER_REVISION - 1}-latin-v5+tr", "ocr-1-latin-v5+tr")
+    runBlocking {
+      versions.forEachIndexed { page, version ->
+        val stale = PageText(page, PageOrigin.OCR, emptyList(), emptyList(), ocrModel = "latin-v5")
+        dao.upsert(PageTextEntity(BOOK, page, "OCR", Json.encodeToString(PageText.serializer(), stale), version))
+      }
+    }
+
+    val source = source()
+    for (page in versions.indices) {
+      assertEquals("Akhilleus'un öfkesini söyle tanrıça,", pageText(source, page).lines.first().text)
+    }
+    assertEquals(versions.size, engine.ocrCalls.size)
+  }
+
+  @Test
+  fun scriptTaggedAzerbaijaniUsesLatinV5() {
+    scannedBook()
+    models = latinV5
+    pageText(source(), 0, language = "az-Latn")
+    assertEquals(latinV5, engine.ocrCalls.last().second)
   }
 
   @Test

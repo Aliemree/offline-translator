@@ -55,6 +55,22 @@ class PageFurnitureTest {
   ): ClassifiedPage = PageFurniture.classify(page, neighbors, origin, "en")
 
   @Test
+  fun lineDirectionFollowsTheMajorityOfThePage() {
+    // A Hebrew page whose third line has more Latin than Hebrew letters; lines are stored in
+    // visual order, left to right.
+    val hebrew = "\u05DD\u05D5\u05DC\u05E9 \u05DD\u05DC\u05D5\u05E2 \u05E8\u05E4\u05E1 \u05D4\u05D6"
+    val mixed = "\u05E8\u05DB\u05DE\u05E0 Harry Potter \u05E8\u05E4\u05E1\u05D4"
+    val result =
+      PageFurniture.classify(
+        page(listOf(line(hebrew, 72f, 200f), line(hebrew, 72f, 216f), line(mixed, 72f, 232f))),
+        emptyList(),
+        PageOrigin.TEXT,
+        "he",
+      )
+    assertEquals("\u05D4\u05E1\u05E4\u05E8 Harry Potter \u05E0\u05DE\u05DB\u05E8", result.body[2].text)
+  }
+
+  @Test
   fun pageNumberInFooterIsFurniture() {
     val body = bodyBlock()
     val result =

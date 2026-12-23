@@ -60,16 +60,22 @@ object TextNormalizer {
   /**
    * Returns the cleaned line, or null when nothing but whitespace or unreadable glyphs remains.
    * The line rectangle is kept as extracted; only the text and its per-unit edges change.
+   *
+   * [rightToLeftPage] is the paragraph direction of the page the line is on (see [isRtl] over the
+   * page's lines). Every line holding a right-to-left character is put into logical order under
+   * that direction, so a Hebrew word in a Latin-heavy line of a Hebrew page and a Hebrew word quoted
+   * on an English page both read correctly. Without it the line's own majority decides.
    */
   fun normalizeLine(
     line: RawLine,
     bookLanguage: String?,
+    rightToLeftPage: Boolean? = null,
   ): RawLine? {
     require(line.charX0.size == line.text.length && line.charX1.size == line.text.length) {
       "char edges must have one entry per UTF-16 unit"
     }
     var units = line.text.indices.map { Glyph(line.text[it], line.charX0[it], line.charX1[it]) }
-    units = toLogicalOrder(units, line.fontSize)
+    units = toLogicalOrder(units, line.fontSize, rightToLeftPage)
     units = dropInvisible(units)
     val repairTurkish = bookLanguage == "tr"
     units =
@@ -130,35 +136,42 @@ object TextNormalizer {
   }
 
   /**
-   * Puts a right-to-left line into logical order from its glyph positions, so the result does not
-   * depend on the order the PDF stores the glyphs in: visual order, logical order, or bidi runs
-   * that are each logical but stored from left to right. Clusters are first laid out as seen on the
+   * Puts a line holding right-to-left characters into logical order from its glyph positions, so
+   * the result does not depend on the order the PDF stores the glyphs in: visual order, logical
+   * order, or bidi runs that are each logical but stored from left to right. A line without a
+   * right-to-left character is left as it is. Clusters are first laid out as seen on the
    * page (a stable sort by centre, so clusters at the same place keep their stored order). Two
    * clusters that are neighbours on the page, with no whitespace between them and at least
    * [MISSING_SPACE_EM] font sizes apart, get a space that covers the gap, because writers that store
    * bidi runs separately often leave out the space glyph at a run boundary.
    *
-   * The embedding levels of the page order come from [Bidi] with a right-to-left paragraph, so
-   * numbers and left-to-right words are grouped as the Unicode bidi algorithm groups them: "1,000"
-   * and "12:30" are one number, "Windows 10, 11" is one left-to-right run, while "12, 14" between
-   * right-to-left words are two numbers in right-to-left order. Undoing the display reordering
-   * (reversing every run at level k or higher, for k from 1 up) then gives the logical order.
+   * On a left-to-right page a space is only added next to a right-to-left cluster, so Latin text
+   * with loose letter spacing keeps its words.
+   *
+   * The embedding levels of the page order come from [Bidi] with the page's paragraph direction
+   * ([rightToLeftPage], else the line's majority), so numbers and left-to-right words are grouped
+   * as the Unicode bidi algorithm groups them: "1,000" and "12:30" are one number, "Windows 10,
+   * 11" is one left-to-right run, while "12, 14" between right-to-left words are two numbers in
+   * right-to-left order. Undoing the display reordering (reversing every run at level k or higher,
+   * for k from 1 up) then gives the logical order.
    */
   private fun toLogicalOrder(
     units: List<Glyph>,
     fontSize: Float,
+    rightToLeftPage: Boolean?,
   ): List<Glyph> {
     val text = String(CharArray(units.size) { units[it].char })
-    if (!isRtl(text)) return units
+    if (!hasRtl(text)) return units
+    val paragraphRtl = rightToLeftPage ?: isRtl(text)
     val rightToLeft = clusters(units).sortedByDescending { cluster -> (cluster.minOf { it.x0 } + cluster.maxOf { it.x1 }) / 2 }
-    val visual = withMissingSpaces(rightToLeft, fontSize).asReversed()
+    val visual = withMissingSpaces(rightToLeft, fontSize, anywhere = paragraphRtl).asReversed()
     val visualText = StringBuilder()
     val starts = IntArray(visual.size)
     visual.forEachIndexed { i, cluster ->
       starts[i] = visualText.length
       cluster.forEach { visualText.append(it.char) }
     }
-    val bidi = Bidi(visualText.toString(), Bidi.DIRECTION_RIGHT_TO_LEFT)
+    val bidi = Bidi(visualText.toString(), if (paragraphRtl) Bidi.DIRECTION_RIGHT_TO_LEFT else Bidi.DIRECTION_LEFT_TO_RIGHT)
     val clusters = visual.toMutableList()
     val levels = MutableList(visual.size) { bidi.getLevelAt(starts[it]) }
     val maxLevel = levels.maxOrNull() ?: return clusters.flatten()
@@ -179,15 +192,18 @@ object TextNormalizer {
     return clusters.flatten()
   }
 
+  /** [anywhere] false limits added spaces to gaps beside a right-to-left cluster. */
   private fun withMissingSpaces(
     clusters: List<List<Glyph>>,
     fontSize: Float,
+    anywhere: Boolean,
   ): List<List<Glyph>> {
     if (fontSize <= 0f) return clusters
     val result = ArrayList<List<Glyph>>(clusters.size)
     for (cluster in clusters) {
       val previous = result.lastOrNull()
-      if (previous != null && mayMissSpace(result, cluster)) {
+      val beside = anywhere || (previous != null && (isRtlCluster(previous) || isRtlCluster(cluster)))
+      if (previous != null && beside && mayMissSpace(result, cluster)) {
         val gapStart = minOf(previous.maxOf { it.x1 }, cluster.maxOf { it.x1 })
         val gapEnd = maxOf(previous.minOf { it.x0 }, cluster.minOf { it.x0 })
         if (gapEnd - gapStart >= MISSING_SPACE_EM * fontSize) result.add(listOf(Glyph(' ', gapStart, gapEnd)))
@@ -216,6 +232,25 @@ object TextNormalizer {
     if (isCombiningMark(codePointAt(result.last(), 0)) || isCombiningMark(codePointAt(next, 0))) return false
     if (previous in HYPHENS) return result.size >= 2 && result[result.size - 2].first().char.isWhitespace()
     return true
+  }
+
+  private fun isRtlCluster(cluster: List<Glyph>): Boolean = isRtlCodePoint(codePointAt(cluster, 0))
+
+  private fun isRtlCodePoint(codePoint: Int): Boolean =
+    when (Character.getDirectionality(codePoint)) {
+      Character.DIRECTIONALITY_RIGHT_TO_LEFT, Character.DIRECTIONALITY_RIGHT_TO_LEFT_ARABIC -> true
+      else -> false
+    }
+
+  /** True when [text] holds at least one strongly right-to-left character. */
+  private fun hasRtl(text: String): Boolean {
+    var i = 0
+    while (i < text.length) {
+      val codePoint = text.codePointAt(i)
+      if (isRtlCodePoint(codePoint)) return true
+      i += Character.charCount(codePoint)
+    }
+    return false
   }
 
   /**

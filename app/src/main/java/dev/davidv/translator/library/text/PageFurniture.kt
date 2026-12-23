@@ -92,15 +92,22 @@ object PageFurniture {
     return ClassifiedPage(body, furniture)
   }
 
+  /**
+   * Normalized lines of [page]. The paragraph direction is decided once per page, by the majority
+   * of strongly directional characters over all its lines, so a line with few right-to-left
+   * letters is still ordered as part of a right-to-left page and the reverse.
+   */
   private fun normalizedEntries(
     page: RawPageLayout,
     bookLanguage: String?,
-  ): List<Entry> =
-    page.blocks.flatMapIndexed { blockIndex, block ->
+  ): List<Entry> {
+    val rightToLeft = TextNormalizer.isRtl(page.blocks.joinToString(" ") { block -> block.lines.joinToString(" ") { it.text } })
+    return page.blocks.flatMapIndexed { blockIndex, block ->
       block.lines.mapNotNull { raw ->
-        TextNormalizer.normalizeLine(raw, bookLanguage)?.let { Entry(blockIndex, it) }
+        TextNormalizer.normalizeLine(raw, bookLanguage, rightToLeft)?.let { Entry(blockIndex, it) }
       }
     }
+  }
 
   private fun inBand(
     line: RawLine,

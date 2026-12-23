@@ -161,6 +161,35 @@ class TextNormalizerTest {
   }
 
   @Test
+  fun latinHeavyLineOfARightToLeftPageIsReorderedUnderThePageDirection() {
+    // "הספר Harry Potter נמכר" as drawn on a Hebrew page, stored left to right in visual order.
+    val visual = "\u05E8\u05DB\u05DE\u05E0 Harry Potter \u05E8\u05E4\u05E1\u05D4"
+    val result = TextNormalizer.normalizeLine(line(visual), "he", rightToLeftPage = true)!!
+    assertEquals("\u05D4\u05E1\u05E4\u05E8 Harry Potter \u05E0\u05DE\u05DB\u05E8", result.text)
+    assertEquals(result.text.length, result.charX0.size)
+    // The first logical letter is the rightmost glyph.
+    assertEquals(210f, result.charX0.first())
+  }
+
+  @Test
+  fun hebrewWordQuotedOnAnEnglishPageReadsInLogicalOrder() {
+    // "The word שלום means peace" drawn left to right, the Hebrew word stored as drawn.
+    val visual = "The word \u05DD\u05D5\u05DC\u05E9 means peace"
+    val expected = "The word \u05E9\u05DC\u05D5\u05DD means peace"
+    assertEquals(expected, TextNormalizer.normalizeLine(line(visual), "en", rightToLeftPage = false)!!.text)
+    // Without the page direction the line's own majority, left to right, gives the same result.
+    assertEquals(expected, TextNormalizer.normalizeLine(line(visual), "en")!!.text)
+  }
+
+  @Test
+  fun looseLatinLetterSpacingOnAnEnglishPageGetsNoSpaces() {
+    // Letters 0.5 em apart beside a Hebrew word: only the gap next to the Hebrew word may be a space.
+    val visual = "word \u05D0\u05D1"
+    val x0 = listOf(0f, 16f, 32f, 48f, 64f, 80f, 90f)
+    assertEquals("word \u05D1\u05D0", TextNormalizer.normalizeLine(line(visual, x0), "en", rightToLeftPage = false)!!.text)
+  }
+
+  @Test
   fun leftToRightLineKeepsItsStoredOrder() {
     // A raised footnote mark stored after its word but placed further left stays where it is.
     val text = "word2 next"

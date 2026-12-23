@@ -381,18 +381,28 @@ class PageTextSource(
     }
   }
 
-  /** The Latin v5 recognizer is used for the languages it was measured on, when installed. */
+  /**
+   * The Latin v5 recognizer is used for the languages it was measured on, when installed; a
+   * regional tag counts as its language, as in the pane's quality hint.
+   */
   private suspend fun ocrModelsFor(language: String?): OcrModelPaths? =
-    if (language in OcrQualityPack.LANGUAGES) withContext(ioDispatcher) { ocrModels() } else null
+    if (language != null && LanguageCodes.primary(language) in OcrQualityPack.LANGUAGES) withContext(ioDispatcher) { ocrModels() } else null
 
   companion object {
-    const val TEXT_VERSION = "text-2"
-    const val OCR_LATIN_V5_VERSION = "ocr-1-latin-v5"
-    const val OCR_DEFAULT_VERSION = "ocr-1-default"
-    const val EMPTY_VERSION = "empty-1"
+    /**
+     * Revision of the line cleanup and classification ([TextNormalizer], [PageFurniture]) that
+     * every cached page went through. Each cache version below is derived from it, so a change to
+     * how lines are cleaned re-extracts text-layer and OCR pages alike.
+     */
+    const val NORMALIZER_REVISION = 3
+
+    const val TEXT_VERSION = "text-$NORMALIZER_REVISION"
+    const val OCR_LATIN_V5_VERSION = "ocr-$NORMALIZER_REVISION-latin-v5"
+    const val OCR_DEFAULT_VERSION = "ocr-$NORMALIZER_REVISION-default"
+    const val EMPTY_VERSION = "empty-$NORMALIZER_REVISION"
 
     /** A short text layer on a page image, kept because no OCR engine was installed. */
-    const val TEXT_WITHOUT_OCR_VERSION = "text-2-no-ocr"
+    const val TEXT_WITHOUT_OCR_VERSION = "text-$NORMALIZER_REVISION-no-ocr"
     const val OCR_MODEL_LATIN_V5 = "latin-v5"
     const val OCR_MODEL_DEFAULT = "default"
 
