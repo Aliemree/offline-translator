@@ -31,6 +31,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
+import java.util.concurrent.CopyOnWriteArrayList
 
 /**
  * Application-wide book text services. The reader and background work share one [heavyWork]
@@ -71,6 +72,8 @@ class BookTextServices(
   // find each other's queued jobs.
   private val translationLock = Any()
   private val translations = HashMap<String, TranslationRepository>()
+
+  private val languageListeners = CopyOnWriteArrayList<suspend (bookId: String) -> Unit>()
 
   init {
     // Every delete path (library list, reader) goes through the repository, so a deleted book
@@ -136,8 +139,18 @@ class BookTextServices(
   }
 
   /**
-   * Stores the user's language choice for [bookId]; see [BookLanguageResolver.setChoice]. The
-   * write runs in the application scope, so a caller that leaves meanwhile never loses it.
+   * Calls [listener] after every [setBookLanguage], so work that reads the book in its language
+   * (narration) follows the user's choice. A listener that fails is logged; the choice stays
+   * stored.
+   */
+  fun addLanguageListener(listener: suspend (bookId: String) -> Unit) {
+    languageListeners += listener
+  }
+
+  /**
+   * Stores the user's language choice for [bookId]; see [BookLanguageResolver.setChoice], then
+   * tells the language listeners. Both run in the application scope, so a caller that leaves
+   * meanwhile never loses the choice or its effect.
    */
   suspend fun setBookLanguage(
     bookId: String,
@@ -148,6 +161,15 @@ class BookTextServices(
       .async {
         languageResolver(bookId).setChoice(bookId, code, translate)
         languages.remove(bookId)
+        for (listener in languageListeners) {
+          try {
+            listener(bookId)
+          } catch (e: CancellationException) {
+            throw e
+          } catch (e: Exception) {
+            Log.w(TAG, "A language listener of book $bookId failed", e)
+          }
+        }
       }.await()
   }
 

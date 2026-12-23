@@ -9,6 +9,7 @@ En az bir gerçek Android telefon (ARM64), bir tablet; eski/düşük RAM'li dest
 - Orijinal/Türkçe segment eşleştirme: 1:1, çoklu, farklı cümle sayısı, sağdan sola. Cümleye dokunup okut; vurgu gerçekten duyulan segmentle eşleşir (sentez başlangıcıyla değil). Scroll ve sayfa bitişi, otomatik geçiş kapalı ve açık.
 - TTS: doğal Türkçeyi ana dili Türkçe olan kişilerle roman, bilim, sayı/tarih/kısaltma/isim örnekleriyle değerlendir. TTS paket kurulumu, hız ve ses değişimi; başlangıç gecikmesi, real-time factor, RAM/ısı/batarya, hata/iptal; kaliteyi objektif test ve dinleme ile belgele.
 - Ekran kapalı, kulaklık, audio focus, telefon görüşmesi, bildirim kontrolleri; yeniden açınca doğru cümle.
+- Bluetooth kulaklık (Tab A9): vurgu ile duyulan ses arasındaki farkı ölç. `HEAD_POSITION` A2DP gecikmesini saymaz; `TIMESTAMP` kipiyle karşılaştır ve sonucu PROGRESS'e yaz.
 - Kamera: hareket/ışık/odak, dondurma, izin reddi, arka plan/ön plan, OCR metin paylaşma, uçak modu, model eksikliği.
 - UI: 360dp telefon ve geniş tablet, yön değişimi, büyük yazı, TalkBack, kontrast, hedef dil ve RTL.
 - Online tercihe bağlı, varsayılan kapalı; offline modda izinsiz belge çıkışı yok; sırlar loglarda yok.

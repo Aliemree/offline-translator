@@ -313,6 +313,45 @@ class NarrationPlayerTest {
   }
 
   @Test
+  fun startRefusedWithoutAStateChangeGivesFocusBack() {
+    host.startRefused = true
+    player.start("b2", null)
+    idle()
+
+    assertEquals(listOf("startBook:b2:null"), host.calls)
+    assertNotNull(shadowOf(audioManager).lastAbandonedAudioFocusRequest)
+  }
+
+  @Test
+  fun recordedBookRefusedWithoutAStateChangeGivesFocusBack() {
+    host.startRefused = true
+    player.setMediaItem(MediaItem.Builder().setMediaId("b2").build())
+    player.play()
+    idle()
+
+    assertEquals(listOf("startBook:b2:null"), host.calls)
+    assertNotNull(shadowOf(audioManager).lastAbandonedAudioFocusRequest)
+  }
+
+  @Test
+  fun playBlockedAfterTheCheckGivesFocusBack() {
+    host.blockedOnPlay = true
+    player.play()
+    idle()
+
+    assertEquals(listOf("play"), host.calls)
+    assertNotNull(shadowOf(audioManager).lastAbandonedAudioFocusRequest)
+  }
+
+  @Test
+  fun acceptedStartKeepsFocus() {
+    player.start("b2", null)
+    idle()
+
+    assertNull(shadowOf(audioManager).lastAbandonedAudioFocusRequest)
+  }
+
+  @Test
   fun pauseDropsRecordedBook() {
     host.setStatus(NarrationStatus.PLAYING)
     idle()

@@ -25,6 +25,12 @@ class FakeNarrationHost : NarrationHost {
   /** When set, a start fails the way a book without an installed voice does. */
   var startFails = false
 
+  /** When set, a start is refused without any change of state, as for a book deleted meanwhile. */
+  var startRefused = false
+
+  /** When set, a play finds playback blocked after the caller checked it and changes nothing. */
+  var blockedOnPlay = false
+
   override val playbackBlocked: Boolean get() = blocked
 
   fun select(
@@ -50,16 +56,21 @@ class FakeNarrationHost : NarrationHost {
   override suspend fun startBook(
     bookId: String,
     at: NarrationStart?,
-  ) {
+  ): Boolean {
     calls += "startBook:$bookId:$at"
     if (startFails) {
       select(bookId, "", NarrationStatus.ERROR)
       setStatus(NarrationStatus.ERROR, NarrationError.NoVoice("tr"))
     }
+    return !startFails && !startRefused
   }
 
   override fun play() {
     calls += "play"
+    if (blockedOnPlay) {
+      blocked = true
+      return
+    }
     setStatus(NarrationStatus.PLAYING)
   }
 

@@ -27,11 +27,14 @@ import dev.davidv.translator.library.text.RawBlock
 import dev.davidv.translator.library.text.RawLine
 import dev.davidv.translator.library.text.RawPageLayout
 import dev.davidv.translator.library.translate.HeavyWorkQueue
+import dev.davidv.translator.parseVoiceOverride
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -51,6 +54,8 @@ import org.robolectric.annotation.Config
 import java.io.File
 import java.lang.reflect.Proxy
 import java.util.Collections
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -86,6 +91,18 @@ class NarrationSessionTest {
   private val sessionScope = CoroutineScope(SupervisorJob() + Dispatchers.Default + handler)
   private val synth = FakeNarrationSynth(framesFor = { _, _ -> (ITEM_MS * SAMPLE_RATE / 1000).toInt() })
   private val clock = StepClock()
+
+  // The voice of every synthesis call, in call order.
+  private val spokenVoices: MutableList<NarrationVoice> = Collections.synchronizedList(mutableListOf())
+  private val recordingSynth =
+    object : NarrationSynth {
+      override suspend fun synthesize(
+        text: String,
+        language: String,
+        voice: NarrationVoice,
+        speed: Float,
+      ) = synth.synthesize(text, language, voice, speed).also { spokenVoices += voice }
+    }
   private var voices = setOf("tr")
   private var settings = AppSettings()
   private val resolveCalls: MutableList<Triple<String, VoiceOverride?, Float?>> = Collections.synchronizedList(mutableListOf())
@@ -177,12 +194,14 @@ class NarrationSessionTest {
       settingsDao = db.bookSettingsDao(),
       resolveVoice = { language, override, speed ->
         resolveCalls += Triple(language, override, speed)
-        ResolvedVoice(language, override?.packId, override?.voiceName, speed ?: 1f)
+        // As the speech service: without a book voice, the global voice of the language.
+        val voice = override ?: parseVoiceOverride(settings.ttsVoiceOverrides[language])
+        ResolvedVoice(language, voice?.packId, voice?.voiceName, speed ?: 1f)
       },
       hasVoice = { it in voices },
       voiceInstalled = { language, voice -> language == "tr" && voice.packId == TR_PACK },
       updateSettings = { update -> settings = update(settings) },
-      synth = { synth },
+      synth = { recordingSynth },
       sinkFactory = { AudioSinkFactory { rate -> VirtualClockAudioSink(rate, rate * 5, clock) } },
       prefs = preferences,
       scope = sessionScope,
@@ -616,6 +635,143 @@ class NarrationSessionTest {
     session.play()
     session.awaitStatus(NarrationStatus.PLAYING)
     assertEquals("p0:s1", session.active())
+  }
+
+  /**
+   * Starts [id], a book of unknown language, in the background with its language detection held
+   * until the returned latch is released; returns once the start shows the book as preparing.
+   */
+  private fun NarrationSession.startHeldAtLanguage(id: String): Pair<CountDownLatch, Deferred<Boolean>> {
+    val release = CountDownLatch(1)
+    engine.detect = {
+      release.await(AWAIT_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+      "tr"
+    }
+    val start = scope.async { startBook(id) }
+    awaitUntil({ "preparing $id, state ${state.value}" }) {
+      state.value.bookId == id && status() == NarrationStatus.PREPARING
+    }
+    return release to start
+  }
+
+  @Test
+  fun pauseWhileTheFirstStartResolvesTheLanguageKeepsNarrationSilent() {
+    addBook("b1", null)
+    val session = session()
+    val (release, start) = session.startHeldAtLanguage("b1")
+
+    session.pause()
+    release.countDown()
+    assertTrue(runBlocking { start.await() })
+    Thread.sleep(GATE_WAIT_MS)
+
+    assertEquals("b1", session.state.value.bookId)
+    assertEquals("tr", session.state.value.voiceLanguage)
+    val silent = setOf(NarrationStatus.IDLE, NarrationStatus.PAUSED)
+    assertTrue("state ${session.state.value.snapshot}", session.status() in silent)
+    assertTrue("spoken ${synth.calls}", synth.calls.isEmpty())
+
+    session.play()
+    session.playUntil("p0:s0")
+    assertEquals(NarrationStatus.PLAYING, session.status())
+  }
+
+  @Test
+  fun playAfterAPauseDuringTheStartLetsTheStartPlay() {
+    addBook("b1", null)
+    val session = session()
+    val (release, start) = session.startHeldAtLanguage("b1")
+
+    session.pause()
+    session.play()
+    release.countDown()
+    assertTrue(runBlocking { start.await() })
+
+    session.playUntil("p0:s0")
+    assertEquals(NarrationStatus.PLAYING, session.status())
+  }
+
+  @Test
+  fun stopWhileTheFirstStartResolvesTheLanguageStartsNothing() {
+    addBook("b1", null)
+    val session = session()
+    val jobs = sessionJobs()
+    val (release, start) = session.startHeldAtLanguage("b1")
+
+    session.stop()
+    release.countDown()
+    runBlocking { start.await() }
+    Thread.sleep(GATE_WAIT_MS)
+
+    assertEquals(NarrationStatus.IDLE, session.status())
+    assertTrue("spoken ${synth.calls}", synth.calls.isEmpty())
+    awaitUntil({ "session jobs ${sessionJobs()}, before $jobs" }) { sessionJobs() == jobs }
+  }
+
+  @Test
+  fun startBookReportsWhetherNarrationWillPlay() {
+    addBook("b1", "tr")
+    addBook("b2", null)
+    val session = session()
+
+    assertTrue(runBlocking { session.startBook("b1") })
+    assertTrue("already playing", runBlocking { session.startBook("b1") })
+    assertFalse("unknown language", runBlocking { session.startBook("b2") })
+    assertFalse("no such book", runBlocking { session.startBook("missing") })
+    session.setPlaybackBlocked(true)
+    assertFalse("blocked", runBlocking { session.startBook("b1") })
+  }
+
+  @Test
+  fun languageChoiceReachesTheRunningNarration() {
+    addBook("b1", "en")
+    val session = session()
+    runBlocking { session.startBook("b1") }
+    session.playUntil("p0:s1")
+    val before = synth.calls.size
+    assertTrue("spoken ${synth.calls}", synth.calls.all { it.first.startsWith("tr:") })
+
+    // The book was Turkish all along: the user reads it as Turkish without translation.
+    runBlocking { bookText.setBookLanguage("b1", "tr", translate = false) }
+
+    session.stepUntil({ "an untranslated sentence after the choice, spoken ${synth.calls}" }) {
+      synth.calls.drop(before).any { it.first.startsWith("Bu sayfa") }
+    }
+    assertEquals("tr", session.state.value.voiceLanguage)
+  }
+
+  @Test
+  fun deletedGlobalVoiceFallsBackToTheLanguageDefault() {
+    settings = AppSettings().withNarrationVoice("tr", VoiceOverride("deleted-pack", "eski"), 1f)
+    addBook("b1", "tr")
+    val session = session()
+    runBlocking { session.startBook("b1") }
+
+    session.playUntil("p0:s0")
+    assertEquals(NarrationVoice(null, null), spokenVoices.first())
+  }
+
+  @Test
+  fun withheldVoicesAreNeverSpoken() {
+    settings = AppSettings().withNarrationVoice("tr", VoiceOverride(TR_PACK, "fettah"), 1f)
+    addBook("b1", "tr", voiceName = "$TR_PACK|fahrettin")
+    val session = session()
+    runBlocking { session.startBook("b1") }
+
+    session.playUntil("p0:s0")
+    assertNull(resolveCalls.last().second)
+    assertEquals(NarrationVoice(null, null), spokenVoices.first())
+  }
+
+  @Test
+  fun installedGlobalVoiceIsSpoken() {
+    settings = AppSettings().withNarrationVoice("tr", VoiceOverride(TR_PACK, "fatma"), 1f)
+    addBook("b1", "tr")
+    val session = session()
+    runBlocking { session.startBook("b1") }
+
+    session.playUntil("p0:s0")
+    assertEquals(NarrationVoice(TR_PACK, "fatma"), spokenVoices.first())
   }
 
   private companion object {

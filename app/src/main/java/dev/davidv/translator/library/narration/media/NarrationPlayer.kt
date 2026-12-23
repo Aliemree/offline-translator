@@ -99,8 +99,19 @@ class NarrationPlayer(
   ): NarrationRequestResult {
     playRefusal()?.let { return it }
     pendingStart = null
-    scope.launch { host.startBook(bookId, at) }
+    launchStart(bookId, at)
     return NarrationRequestResult.ACCEPTED
+  }
+
+  /**
+   * Starts [bookId] for a play that was granted focus. A start that narration refuses without a
+   * state change (playback blocked meanwhile, the book deleted) gives the focus back.
+   */
+  private fun launchStart(
+    bookId: String,
+    at: NarrationStart?,
+  ) {
+    scope.launch { if (!host.startBook(bookId, at)) coordinator.onPlaybackImpossible() }
   }
 
   /**
@@ -260,9 +271,11 @@ class NarrationPlayer(
     if (host.playbackBlocked || !coordinator.onUserPlay()) return
     if (pending != null) {
       pendingStart = null
-      scope.launch { host.startBook(pending.bookId, pending.at) }
+      launchStart(pending.bookId, pending.at)
     } else {
       host.play()
+      // Blocked between the check and the play: narration ignored it, so focus goes back.
+      if (host.playbackBlocked) coordinator.onPlaybackImpossible()
     }
   }
 
