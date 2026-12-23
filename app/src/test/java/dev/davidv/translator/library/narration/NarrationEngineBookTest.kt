@@ -419,6 +419,99 @@ class NarrationEngineBookTest {
       assertTrue("longest silence ${rig.sinks.single().longestStarvedMs} ms", rig.sinks.single().longestStarvedMs < 300)
     }
 
+  @Test
+  fun previousPageAcrossFailingPagesKeepsReading() =
+    runTest {
+      val rig = Rig(this, List(5) { List(3) { 2000L } })
+      rig.pages.failures = (1..3).associateWith { TranslationFailedException("no sentence translated") }
+      rig.engine.start(NarrationStart(4, null))
+      advanceTimeBy(500)
+      runCurrent()
+      rig.engine.previousPage()
+      advanceTimeBy(500)
+      runCurrent()
+
+      assertEquals(NarrationStatus.PLAYING, rig.engine.state.value.status)
+      assertNull(rig.engine.state.value.error)
+      assertEquals(id(0, 0), rig.active())
+    }
+
+  @Test
+  fun backwardWithNoReadablePageKeepsPosition() =
+    runTest {
+      val rig = Rig(this, List(5) { List(3) { 2000L } })
+      rig.pages.failures = (0..3).associateWith { TranslationFailedException("no sentence translated") }
+      rig.engine.start(NarrationStart(4, null))
+      advanceTimeBy(2500)
+      runCurrent()
+      assertEquals(id(1, 4), rig.active())
+
+      rig.engine.previousPage()
+      advanceTimeBy(300)
+      runCurrent()
+      assertEquals(NarrationStatus.PLAYING, rig.engine.state.value.status)
+      assertEquals(id(1, 4), rig.active())
+      assertEquals(0, rig.sinks.single().flushes)
+
+      rig.engine.seekTo(NarrationStart(4, null))
+      advanceTimeBy(300)
+      runCurrent()
+      rig.engine.previousSentence()
+      advanceTimeBy(300)
+      runCurrent()
+      assertEquals(NarrationStatus.PLAYING, rig.engine.state.value.status)
+      assertNull(rig.engine.state.value.error)
+      assertEquals(id(0, 4), rig.active())
+    }
+
+  @Test
+  fun sleepLimitHoldsAcrossSampleRateChange() =
+    runTest {
+      val rig = Rig(this, List(2) { List(2) { 1000L } })
+      rig.tagging.rates = mapOf(text(0, 1) to 16_000)
+      rig.engine.start(NarrationStart(0, null))
+      advanceTimeBy(300)
+      runCurrent()
+      rig.engine.setSleepTimer(SleepTimer.EndOfPage)
+      advanceTimeBy(4000)
+      runCurrent()
+
+      assertEquals(NarrationStatus.PAUSED, rig.engine.state.value.status)
+      assertEquals(id(0, 1), rig.engine.state.value.seekTarget?.segmentId)
+      assertEquals(listOf(id(0), id(1)), rig.changes.map { it.id })
+      val rateChanged = rig.sinks[1]
+      assertEquals(16_000, rateChanged.sampleRate)
+      assertEquals("paused when the 16 kHz output drained", rateChanged.written, rateChanged.pausedHeads.last())
+      assertTrue("no frame of page 1 played", rig.sinks.drop(2).all { it.lastHead == 0L })
+    }
+
+  @Test
+  fun sleepLimitHoldsAfterOutputRebuild() =
+    runTest {
+      val rig = Rig(this, listOf(List(5) { 2000L }))
+      var failed = false
+      rig.sinkWrap = { sink ->
+        object : AudioSink by sink {
+          override fun headFrames(): Long {
+            if (!failed && testScheduler.currentTime >= 3200) {
+              failed = true
+              throw IllegalStateException("dead track")
+            }
+            return sink.headFrames()
+          }
+        }
+      }
+      rig.engine.setSleepTimer(SleepTimer.AtTime(3000))
+      rig.engine.start(NarrationStart(0, null))
+      advanceTimeBy(9000)
+      runCurrent()
+
+      assertEquals(NarrationStatus.PAUSED, rig.engine.state.value.status)
+      assertEquals(2, rig.sinks.size)
+      assertFalse("item 2 heard", rig.changes.any { it.id == id(2) })
+      assertEquals(id(2), rig.positions.last())
+    }
+
   private class Change(
     val id: String,
     val frame: Long,
@@ -446,6 +539,8 @@ class NarrationEngineBookTest {
     val statuses = ArrayList<NarrationStatus>()
     val pollFrames = POLL_MS * RATE / 1000
     val pages: BookPages = source("", pageDurations)
+    val tagging = TaggingSynth(synth, tags, queue)
+    var sinkWrap: (RecordingSink) -> AudioSink = { it }
     val engine: NarrationEngine
 
     init {
@@ -453,11 +548,13 @@ class NarrationEngineBookTest {
         NarrationEngine(
           scope = test.backgroundScope,
           dispatcher = StandardTestDispatcher(test.testScheduler),
-          synth = TaggingSynth(synth, tags, queue),
+          synth = tagging,
           sinkFactory = { rate ->
-            RecordingSink(VirtualClockAudioSink(rate, rate / 2, VirtualClock { test.testScheduler.currentTime })) {
-              test.testScheduler.currentTime
-            }.also { sinks += it }
+            val sink =
+              RecordingSink(VirtualClockAudioSink(rate, rate / 2, VirtualClock { test.testScheduler.currentTime })) {
+                test.testScheduler.currentTime
+              }.also { sinks += it }
+            sinkWrap(sink)
           },
           pages = pages,
           voice = NarrationVoice(null, null),
@@ -545,6 +642,9 @@ class NarrationEngineBookTest {
     private val tags: Map<String, Short>,
     private val queue: HeavyWorkQueue?,
   ) : NarrationSynth {
+    /** Output sample rate per text; others keep the inner rate. The duration is kept. */
+    var rates: Map<String, Int> = emptyMap()
+
     override suspend fun synthesize(
       text: String,
       language: String,
@@ -558,7 +658,11 @@ class NarrationEngineBookTest {
           queue.run(HeavyWorkQueue.PRIORITY_NARRATION) { inner.synthesize(text, language, voice, speed) }
         }
       val tag = tags.getValue(text)
-      return audio.map { PcmAudio(it.sampleRate, ShortArray(it.pcmSamples.size) { tag }) }
+      val rate = rates[text]
+      return audio.map { pcm ->
+        val size = if (rate == null) pcm.pcmSamples.size else (pcm.pcmSamples.size.toLong() * rate / pcm.sampleRate).toInt()
+        PcmAudio(rate ?: pcm.sampleRate, ShortArray(size) { tag })
+      }
     }
   }
 

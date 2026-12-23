@@ -386,9 +386,9 @@ class NarrationEngine(
           if (page >= pages.pageCount) null else firstItemFrom(page)?.let { Target.Seek(script[it]) }
         }
         Navigation.PreviousPage -> {
+          // Without a readable earlier page the position is kept.
           val page = base?.pageIndex ?: firstLoadedPage
-          val index = lastItemBefore(page) ?: firstItemFrom(0)
-          index?.let { Target.Seek(script[firstIndexOfPage(script[it].pageIndex)]) }
+          lastItemBefore(page)?.let { Target.Seek(script[firstIndexOfPage(script[it].pageIndex)]) }
         }
         Navigation.Source -> resolveSource(base)
       }
@@ -439,7 +439,10 @@ class NarrationEngine(
     }
   }
 
-  /** Index of the last item on the nearest earlier page that has items, or null when none has. */
+  /**
+   * Index of the last item on the nearest earlier page that has items, or null when none has.
+   * Earlier pages that fail are passed over and never stop narration.
+   */
   private suspend fun lastItemBefore(page: Int): Int? {
     for (earlier in page - 1 downTo 0) {
       if (earlier in firstLoadedPage..lastLoadedPage) {
@@ -447,7 +450,7 @@ class NarrationEngine(
         if (index >= 0) return index
         continue
       }
-      val loaded = loadPage(earlier)
+      val loaded = loadPage(earlier, backward = true)
       if (loaded is PageScript.Items && loaded.items.isNotEmpty()) {
         rebuildAt(earlier, loaded)
         return script.size - 1
@@ -474,19 +477,23 @@ class NarrationEngine(
 
   /**
    * The narration of [pageIndex]. A page that fails is passed over as a page without items and
-   * noted; the [MAX_FAILED_PAGES]th failure in a row is thrown as a [PageFailure].
+   * noted; the [MAX_FAILED_PAGES]th failure in a row in reading order is thrown as a [PageFailure].
+   * A [backward] lookup (previous sentence or page) never counts toward that limit, so moving back
+   * over unreadable pages does not stop narration.
    */
-  private suspend fun loadPage(pageIndex: Int): PageScript {
+  private suspend fun loadPage(
+    pageIndex: Int,
+    backward: Boolean = false,
+  ): PageScript {
     try {
       val loaded = pages.page(pageIndex, HeavyWorkQueue.PRIORITY_NARRATED_PAGE)
-      consecutivePageFailures = 0
+      if (!backward) consecutivePageFailures = 0
       return loaded
     } catch (e: CancellationException) {
       throw e
     } catch (e: Exception) {
       val failure = PageFailure(pageIndex, e)
-      consecutivePageFailures++
-      if (consecutivePageFailures >= MAX_FAILED_PAGES) throw failure
+      if (!backward && ++consecutivePageFailures >= MAX_FAILED_PAGES) throw failure
       addNote(NarrationNote.PageSkipped(pageIndex, pageError(failure)))
       return PageScript.Items(pageIndex, emptyList(), emptyList())
     }
