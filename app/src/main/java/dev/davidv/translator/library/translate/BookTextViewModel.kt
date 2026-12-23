@@ -241,6 +241,17 @@ class BookTextViewModel(
     }
   }
 
+  /**
+   * Offers the [kind] pack for a book in [sourceLanguage] (the book's language when null),
+   * whatever the pane shows; narration asks for it when a page it reads needs that pack.
+   */
+  fun downloadPack(
+    kind: MissingPackKind,
+    sourceLanguage: String?,
+  ) {
+    viewModelScope.launch { offerPacks(kind, sourceLanguage ?: language?.code) }
+  }
+
   /** Offers the translation pack(s) the shown page is missing; see [packDownload]. */
   fun downloadTranslationPack() {
     val missing = _pane.value as? PaneState.MissingPack ?: return

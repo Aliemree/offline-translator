@@ -6,9 +6,12 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -17,6 +20,7 @@ import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -40,6 +44,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.toggleableState
 import androidx.compose.ui.state.ToggleableState
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.davidv.translator.R
 import dev.davidv.translator.library.narration.NarrationError
@@ -56,6 +61,8 @@ import java.util.Locale
 private val MIN_TOUCH_TARGET = 48.dp
 
 private val PROGRESS_SIZE = 40.dp
+
+private const val FULL_PERCENT = 100f
 
 private fun Modifier.touchTarget(): Modifier = sizeIn(minWidth = MIN_TOUCH_TARGET, minHeight = MIN_TOUCH_TARGET)
 
@@ -91,7 +98,11 @@ class NarrationErrorActions(
  * Above them: the [chip] that brings the reader back to the narrated sentence, "Read from this
  * sentence" when [canReadFromSelection], the error that stopped narration with its actions
  * ([errorActions]), a note when the book language is unknown, and a note line for pages and
- * sentences that were passed over.
+ * sentences that were passed over. While a missing voice downloads ([voiceDownload]) its
+ * progress replaces the download button; a failed download offers to try again.
+ *
+ * The bar is at most [maxHeight] tall: the controls always show in full and the lines above them
+ * scroll, so a phone at a large font keeps most of its height for the book.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -114,26 +125,15 @@ fun NarrationBar(
   onReadFromSelection: () -> Unit,
   modifier: Modifier = Modifier,
   errorActions: NarrationErrorActions = NarrationErrorActions(),
+  voiceDownload: VoicePackDownload? = null,
+  maxHeight: Dp = Dp.Unspecified,
 ) {
   val snapshot = state.snapshot
   Surface(tonalElevation = 3.dp, modifier = modifier.fillMaxWidth().testTag("narration-bar")) {
-    Column(Modifier.padding(horizontal = 8.dp, vertical = 4.dp)) {
-      if (chip != null || canReadFromSelection) {
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-          if (chip != null) {
-            FilledTonalButton(onClick = onChip, modifier = Modifier.touchTarget().testTag("narration-chip")) {
-              Text(stringResource(if (chip == FollowChip.FOLLOW) R.string.narration_follow else R.string.narration_go_to_page))
-            }
-          }
-          if (canReadFromSelection) {
-            OutlinedButton(onClick = onReadFromSelection, modifier = Modifier.touchTarget().testTag("narration-read-here")) {
-              Text(stringResource(R.string.narration_read_here))
-            }
-          }
-        }
+    Column(Modifier.heightIn(max = maxHeight).padding(horizontal = 8.dp, vertical = 4.dp)) {
+      Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
+        BarLines(state, chip, canReadFromSelection, onChip, onReadFromSelection, errorActions, voiceDownload)
       }
-      ErrorLine(state, errorActions)
-      NoteLine(snapshot)
       FlowRow(
         horizontalArrangement = Arrangement.Center,
         verticalArrangement = Arrangement.Center,
@@ -150,6 +150,36 @@ fun NarrationBar(
       }
     }
   }
+}
+
+/** The lines above the controls: chip and "read from here", the error and the notes. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun BarLines(
+  state: NarrationUiState,
+  chip: FollowChip?,
+  canReadFromSelection: Boolean,
+  onChip: () -> Unit,
+  onReadFromSelection: () -> Unit,
+  errorActions: NarrationErrorActions,
+  voiceDownload: VoicePackDownload?,
+) {
+  if (chip != null || canReadFromSelection) {
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+      if (chip != null) {
+        FilledTonalButton(onClick = onChip, modifier = Modifier.touchTarget().testTag("narration-chip")) {
+          Text(stringResource(if (chip == FollowChip.FOLLOW) R.string.narration_follow else R.string.narration_go_to_page))
+        }
+      }
+      if (canReadFromSelection) {
+        OutlinedButton(onClick = onReadFromSelection, modifier = Modifier.touchTarget().testTag("narration-read-here")) {
+          Text(stringResource(R.string.narration_read_here))
+        }
+      }
+    }
+  }
+  ErrorLine(state, errorActions, voiceDownload)
+  NoteLine(state.snapshot)
 }
 
 @Composable
@@ -295,6 +325,7 @@ private fun SleepMenu(
 private fun ErrorLine(
   state: NarrationUiState,
   actions: NarrationErrorActions,
+  voiceDownload: VoicePackDownload?,
 ) {
   val snapshot = state.snapshot
   val error = snapshot.error
@@ -325,7 +356,7 @@ private fun ErrorLine(
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
       when (error) {
         null -> ActionButton(R.string.reader_source_language, "narration-choose-language", actions.onChooseLanguage)
-        is NarrationError.NoVoice -> ActionButton(R.string.missing_voice_download, "narration-download-voice", actions.onDownloadVoice)
+        is NarrationError.NoVoice -> VoiceDownloadAction(voiceDownload, actions.onDownloadVoice)
         is NarrationError.MissingPack -> ActionButton(R.string.pane_download_pack, "narration-download-pack", actions.onDownloadPack)
         is NarrationError.TranslationFailed -> {
           ActionButton(R.string.narration_retry, "narration-retry", actions.onRetry)
@@ -334,6 +365,23 @@ private fun ErrorLine(
         else -> ActionButton(R.string.narration_retry, "narration-retry", actions.onRetry)
       }
     }
+  }
+}
+
+/** The missing voice's download: its progress while it runs, else a button to start or retry it. */
+@Composable
+private fun VoiceDownloadAction(
+  download: VoicePackDownload?,
+  onDownload: () -> Unit,
+) {
+  when (download) {
+    is VoicePackDownload.Running ->
+      Column(Modifier.fillMaxWidth().padding(horizontal = 8.dp).testTag("narration-voice-progress")) {
+        Text(stringResource(R.string.voice_downloading, download.percent), style = MaterialTheme.typography.bodyMedium)
+        LinearProgressIndicator(progress = { download.percent / FULL_PERCENT }, modifier = Modifier.fillMaxWidth())
+      }
+    VoicePackDownload.Failed -> ActionButton(R.string.voice_download_failed, "narration-download-voice-retry", onDownload)
+    null -> ActionButton(R.string.missing_voice_download, "narration-download-voice", onDownload)
   }
 }
 

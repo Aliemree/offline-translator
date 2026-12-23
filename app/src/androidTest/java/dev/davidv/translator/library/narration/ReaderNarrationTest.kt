@@ -2,13 +2,21 @@ package dev.davidv.translator.library.narration
 
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
@@ -16,13 +24,18 @@ import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertWidthIsAtLeast
+import androidx.compose.ui.test.filterToOne
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
-import androidx.compose.ui.test.swipeUp
+import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.SavedStateHandle
@@ -43,23 +56,37 @@ import dev.davidv.translator.library.narration.testing.PollSteppedClock
 import dev.davidv.translator.library.narration.testing.VirtualClockAudioSink
 import dev.davidv.translator.library.narration.ui.NarrationBar
 import dev.davidv.translator.library.narration.ui.NarrationErrorActions
+import dev.davidv.translator.library.narration.ui.ReaderNarration
+import dev.davidv.translator.library.narration.ui.VoicePackDownload
 import dev.davidv.translator.library.narration.ui.rememberReaderNarration
 import dev.davidv.translator.library.reader.FitMode
+import dev.davidv.translator.library.reader.FollowChip
 import dev.davidv.translator.library.reader.ForcedSize
 import dev.davidv.translator.library.reader.NarrationActiveKey
 import dev.davidv.translator.library.reader.PaneSentenceRanges
+import dev.davidv.translator.library.reader.ReaderNarrationPorts
 import dev.davidv.translator.library.reader.ReaderPreferences
 import dev.davidv.translator.library.reader.ReaderScreen
 import dev.davidv.translator.library.reader.ReaderViewModel
+import dev.davidv.translator.library.reader.ReaderVoiceOffer
 import dev.davidv.translator.library.reader.TranslationPane
 import dev.davidv.translator.library.reader.clickFlowSentence
 import dev.davidv.translator.library.reader.flowSentences
+import dev.davidv.translator.library.text.MissingPackKind
 import dev.davidv.translator.library.translate.BookTextViewModel
+import dev.davidv.translator.library.translate.PackOffer
+import dev.davidv.translator.library.translate.PackPart
+import dev.davidv.translator.library.translate.PackProgress
+import dev.davidv.translator.library.translate.PanePacks
 import dev.davidv.translator.library.translate.PaneSegment
 import dev.davidv.translator.library.translate.PaneState
+import dev.davidv.translator.library.translate.ViewMode
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -90,12 +117,23 @@ class ReaderNarrationTest {
   private val tempFiles = mutableListOf<File>()
   private lateinit var session: NarrationSession
 
+  /** Sentences for which this is true last [LONG_SECONDS], so a test can rely on one being heard. */
+  @Volatile private var longSentence: (String) -> Boolean = { false }
+  private val synth =
+    FakeNarrationSynth(framesFor = { text, speed ->
+      val seconds = if (longSentence(text)) LONG_SECONDS.toDouble() else 0.4 + 0.02 * text.length
+      (seconds * SAMPLE_RATE / speed).toInt()
+    })
+
+  /** The reader's narration when a test replaces parts of it; the app's otherwise. */
+  private var ports: ReaderNarrationPorts? = null
+
   @Before
   fun setUp() {
     app.narrationHost()
     session = app.narration
     session.stop()
-    app.narrationSynthOverride = FakeNarrationSynth()
+    app.narrationSynthOverride = synth
     app.narrationSinkOverride = AudioSinkFactory { rate -> VirtualClockAudioSink(rate, rate * SINK_SECONDS, PollSteppedClock(POLL_MS)) }
     app.narrationHasVoiceOverride = { true }
     NarrationPreferences(context).autoPageTurn = true
@@ -107,6 +145,7 @@ class ReaderNarrationTest {
 
   @After
   fun tearDown() {
+    (ports as? FakeVoicePorts)?.release()
     session.stop()
     app.narrationSynthOverride = null
     app.narrationSinkOverride = null
@@ -124,8 +163,24 @@ class ReaderNarrationTest {
     play()
     waitUntil { heard(book) != null }
 
-    waitForTag("highlight-0-0", unmerged = true)
+    waitForTag("narration-highlight-0-0", unmerged = true)
     waitUntil { narratedPaneNodes(active = true).isNotEmpty() }
+  }
+
+  @Test
+  fun selectionWhileNarratingShowsBothBoxes() {
+    longSentence = { it.startsWith(FIRST_SENTENCE) }
+    val book = importBook()
+    show(book)
+    play()
+    waitUntil { heard(book) != null }
+    waitForTag("narration-highlight-0-0", unmerged = true)
+
+    rule.clickFlowSentence(flowIds()[2])
+
+    waitForTag("highlight-0-0", unmerged = true)
+    assertTrue(nodes("narration-highlight-0-0", unmerged = true).isNotEmpty())
+    waitForTag("narration-chip")
   }
 
   @Test
@@ -134,15 +189,15 @@ class ReaderNarrationTest {
     val (reader, text) = show(book)
     val crossing = sentenceStartingWith(CROSSING_START)
 
+    // The crossing sentence lasts a minute, so it is still heard while both pages are checked.
+    longSentence = { it.startsWith(CROSSING_START) }
+
     readFrom(crossing)
     waitUntil { heard(book)?.segmentId == crossing }
-    // Paused, the sentence stays narrated while both pages are checked.
-    rule.onNodeWithTag("narration-play").performClick()
-    waitUntil { session.state.value.snapshot.status == NarrationStatus.PAUSED }
 
-    waitForTag("highlight-0-0", unmerged = true)
+    waitForTag("narration-highlight-0-0", unmerged = true)
     reader.requestPage(1)
-    waitForTag("highlight-1-0", unmerged = true)
+    waitForTag("narration-highlight-1-0", unmerged = true)
     text.showPanePage(0)
     waitUntil { narratedPaneIds().contains(crossing) }
     text.showPanePage(1)
@@ -164,22 +219,60 @@ class ReaderNarrationTest {
 
   @Test
   fun userScrollStopsFollowAndChipResumes() {
+    // Narration reaches page 2 and stays on its first sentence for a minute.
+    longSentence = { it.startsWith(PAGE_TWO_START) }
     val book = importBook()
     val (reader, _) = show(book)
-    readFrom(sentenceStartingWith(LAST_FULL_START))
+    readFrom(sentenceStartingWith(CROSSING_START))
     waitUntil { heard(book) != null }
 
-    rule.onNodeWithTag("reader-original").performTouchInput { swipeUp() }
+    // A drag back up keeps the reader on page 1.
+    rule.onNodeWithTag("reader-original").performTouchInput { swipeDown() }
     waitForTag("narration-chip")
     rule.onNodeWithTag("narration-chip").assert(hasText(context.getString(R.string.narration_follow)))
-    val page = settledPage(reader)
 
-    waitUntil { (heard(book)?.pageIndex ?: 0) >= 1 && heard(book)?.pageIndex != page }
-    rule.waitForIdle()
-    assertEquals("following stopped, so the page must not turn by itself", page, reader.currentPage.value)
+    waitUntil { heard(book)?.pageIndex == 1 }
+    val page = settledPage(reader)
+    assertEquals("following stopped, so the page must not turn by itself", 0, page)
 
     rule.onNodeWithTag("narration-chip").performClick()
-    waitUntil { reader.currentPage.value == heard(book)?.pageIndex }
+    waitUntil { reader.currentPage.value == 1 }
+  }
+
+  @Test
+  fun screenReaderScrollStopsFollow() {
+    longSentence = { true }
+    val book = importBook()
+    show(book)
+    play()
+    waitUntil { heard(book) != null }
+    rule.waitForIdle()
+    assertTrue("following must not stop by itself", nodes("narration-chip").isEmpty())
+
+    rule
+      .onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsActions.ScrollBy))
+      .filterToOne(hasAnyAncestor(SemanticsMatcher.expectValue(SemanticsProperties.TestTag, "reader-document")))
+      .performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, SCROLL_PX) }
+
+    waitForTag("narration-chip")
+  }
+
+  @Test
+  fun pausedNarrationOfTheBookDoesNotMoveTheReader() {
+    longSentence = { it.startsWith(PAGE_TWO_START) }
+    val book = importBook()
+    runBlocking { session.startBook(book, NarrationStart(1, null)) }
+    waitUntil { heard(book)?.pageIndex == 1 }
+    session.pause()
+    waitUntil { session.state.value.snapshot.status == NarrationStatus.PAUSED }
+
+    val (reader, _) = show(book)
+
+    waitForTag("narration-chip")
+    rule.waitForIdle()
+    assertEquals(0, reader.currentPage.value)
+    rule.onNodeWithTag("narration-chip").performClick()
+    waitUntil { reader.currentPage.value == 1 }
   }
 
   @Test
@@ -235,20 +328,32 @@ class ReaderNarrationTest {
   }
 
   @Test
-  fun missingVoiceShowsDownloadDialog() {
-    app.narrationHasVoiceOverride = { false }
+  fun missingVoiceDownloadsWithProgressRetryAndStartsOnceInstalled() {
+    var installed = false
+    app.narrationHasVoiceOverride = { installed }
+    val voice = FakeVoicePorts(ReaderNarration(app)) { installed }
+    ports = voice
     val book = importBook()
     show(book)
 
     play()
-
     waitUntil { session.state.value.snapshot.error is NarrationError.NoVoice }
-    if (app.catalogRepository.catalog.value.defaultTtsPackIdForLanguage("tr") != null) {
-      waitForTag("missing-voice-dialog")
-    } else {
-      // Without a pack in the catalog nothing can be downloaded; the bar names the problem.
-      waitForTag("narration-error")
-    }
+    waitForTag("missing-voice-dialog")
+    rule.onNodeWithTag("missing-voice-download").performClick()
+    assertEquals(1, voice.enqueued)
+
+    voice.download.value = VoicePackDownload.Running(30)
+    waitForTag("narration-voice-progress")
+    voice.download.value = VoicePackDownload.Failed
+    waitForTag("narration-download-voice-retry")
+    rule.onNodeWithTag("narration-download-voice-retry").performClick()
+    assertEquals(2, voice.enqueued)
+    voice.download.value = VoicePackDownload.Running(80)
+    waitForTag("narration-voice-progress")
+
+    installed = true
+    voice.download.value = null
+    waitUntil { heard(book) != null }
   }
 
   @Test
@@ -280,9 +385,96 @@ class ReaderNarrationTest {
   }
 
   @Test
+  fun narrationBarLeavesMostOfAPhoneToTheBookAtLargeFont() {
+    val snapshot =
+      NarrationSnapshot(
+        status = NarrationStatus.ERROR,
+        error = NarrationError.TranslationFailed(2),
+        notes = listOf(NarrationNote.NoTextPages(3, 9), NarrationNote.PageSkipped(2, NarrationError.TranslationFailed(2))),
+        skipped = listOf(SkippedSegment("p3:s0", 3, SkipReason.SYNTHESIS)),
+      )
+    rule.setContent {
+      ForcedSize(PHONE) {
+        val density = LocalDensity.current
+        CompositionLocalProvider(LocalDensity provides Density(density.density, 2f)) {
+          MaterialTheme {
+            BoxWithConstraints {
+              val barMax = maxHeight * BAR_SHARE
+              Column(Modifier.fillMaxSize()) {
+                Box(Modifier.weight(1f).fillMaxWidth().testTag("book-area"))
+                BarFor(
+                  NarrationUiState(bookId = "b", voiceLanguage = "tr", snapshot = snapshot),
+                  chip = FollowChip.FOLLOW,
+                  maxHeight = barMax,
+                )
+              }
+            }
+          }
+        }
+      }
+    }
+
+    rule.onNodeWithTag("book-area").assertHeightIsAtLeast(PHONE.height / 2)
+    rule.onNodeWithTag("narration-play").assertIsDisplayed()
+    rule.onNodeWithTag("narration-next-sentence").assertIsDisplayed()
+  }
+
+  @Test
+  fun paneScrollFromAScreenReaderStopsFollowButFollowingDoesNot() {
+    var userScrolls = 0
+    val sentences = (0 until PANE_SENTENCES).map { paneSegment(it, "Cümle $it, okunan sayfanın uzun bir satırı.") }
+    var narrated by mutableStateOf("p0:s0")
+    rule.setContent {
+      MaterialTheme {
+        TranslationPane(
+          state = PaneState.Ready(0, sentences, translating = false, ocrQualityLow = false),
+          panePage = 0,
+          readerPage = 0,
+          pageCount = 1,
+          selectedId = null,
+          onSelect = {},
+          onShowPage = {},
+          onSync = {},
+          onRetry = {},
+          onDownloadPack = {},
+          onDownloadOcrPack = {},
+          onDownloadQualityPack = {},
+          onChooseLanguage = {},
+          narratedId = narrated,
+          follow = true,
+          onUserScroll = { userScrolls++ },
+        )
+      }
+    }
+
+    // Following the narrated sentence far down scrolls the pane by itself.
+    narrated = "p0:s${PANE_SENTENCES - 1}"
+    waitUntil { narratedPaneNodes(active = true).any { it.boundsInRoot.height > 0f } }
+    rule.waitForIdle()
+    assertEquals(0, userScrolls)
+
+    rule
+      .onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsActions.ScrollBy))
+      .onFirst()
+      .performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, -SCROLL_PX) }
+    waitUntil { userScrolls > 0 }
+  }
+
+  @Test
+  fun missingPackIsOfferedWithoutChangingThePanels() {
+    val book = importBook(viewMode = ViewMode.ORIGINAL)
+    val offer = PackOffer(MissingPackKind.TRANSLATION, "en", listOf(PackPart("tr", PACK_BYTES)))
+    val (_, text) = show(book, packs = OfferingPacks(offer))
+
+    text.downloadPack(MissingPackKind.TRANSLATION, "en")
+
+    waitForTag("pane-pack-dialog")
+    val stored = runBlocking { OkumaHaneDatabase.get(context).bookSettingsDao().get(book)?.viewMode }
+    assertEquals(ViewMode.ORIGINAL.name, stored)
+  }
+
+  @Test
   fun turkishBookPlaysOriginal() {
-    val synth = FakeNarrationSynth()
-    app.narrationSynthOverride = synth
     val book = importBook()
     show(book)
 
@@ -362,29 +554,36 @@ class ReaderNarrationTest {
     state: NarrationUiState,
     onChooseLanguage: () -> Unit = {},
   ) {
-    rule.setContent {
-      MaterialTheme {
-        NarrationBar(
-          state = state,
-          chip = null,
-          canReadFromSelection = false,
-          chaptersAvailable = false,
-          autoPageTurn = true,
-          onAutoPageTurn = {},
-          onPlayPause = {},
-          onPreviousSentence = {},
-          onNextSentence = {},
-          onPreviousPage = {},
-          onNextPage = {},
-          onSpeed = {},
-          onVoiceMenu = {},
-          onSleep = {},
-          onChip = {},
-          onReadFromSelection = {},
-          errorActions = NarrationErrorActions(onChooseLanguage = onChooseLanguage),
-        )
-      }
-    }
+    rule.setContent { MaterialTheme { BarFor(state, onChooseLanguage = onChooseLanguage) } }
+  }
+
+  @Composable
+  private fun BarFor(
+    state: NarrationUiState,
+    chip: FollowChip? = null,
+    maxHeight: Dp = Dp.Unspecified,
+    onChooseLanguage: () -> Unit = {},
+  ) {
+    NarrationBar(
+      state = state,
+      chip = chip,
+      canReadFromSelection = chip != null,
+      chaptersAvailable = false,
+      autoPageTurn = true,
+      onAutoPageTurn = {},
+      onPlayPause = {},
+      onPreviousSentence = {},
+      onNextSentence = {},
+      onPreviousPage = {},
+      onNextPage = {},
+      onSpeed = {},
+      onVoiceMenu = {},
+      onSleep = {},
+      onChip = {},
+      onReadFromSelection = {},
+      errorActions = NarrationErrorActions(onChooseLanguage = onChooseLanguage),
+      maxHeight = maxHeight,
+    )
   }
 
   private fun paneSegment(
@@ -435,7 +634,7 @@ class ReaderNarrationTest {
   private fun highlightNodes() =
     rule
       .onAllNodes(
-        SemanticsMatcher("highlight box") { it.config.getOrNull(SemanticsProperties.TestTag)?.startsWith("highlight-") == true },
+        SemanticsMatcher("narration box") { it.config.getOrNull(SemanticsProperties.TestTag)?.startsWith("narration-highlight-") == true },
         useUnmergedTree = true,
       ).fetchSemanticsNodes()
 
@@ -450,13 +649,13 @@ class ReaderNarrationTest {
       node.config.getOrNull(PaneSentenceRanges)?.map { it.first }.orEmpty()
     }
 
-  private fun importBook(): String =
+  private fun importBook(viewMode: ViewMode? = null): String =
     runBlocking {
       val pdf = TestPdfs.textPages(context, PAGES).also { tempFiles += it }
       val result = app.library.import({ pdf.inputStream() }, "Kitap.pdf", pdf.length(), "Başlıksız")
       val id = (result as ImportResult.Imported).bookId
       books += id
-      OkumaHaneDatabase.get(context).bookSettingsDao().upsert(BookSettingsEntity(id, "tr", translate = false, viewMode = null))
+      OkumaHaneDatabase.get(context).bookSettingsDao().upsert(BookSettingsEntity(id, "tr", translate = false, viewMode = viewMode?.name))
       id
     }
 
@@ -464,9 +663,10 @@ class ReaderNarrationTest {
     bookId: String,
     size: DpSize = LANDSCAPE,
     fontScale: Float? = null,
+    packs: PanePacks = PanePacks.None,
   ): Pair<ReaderViewModel, BookTextViewModel> {
     val reader = readerViewModel(bookId)
-    val text = textViewModel(bookId)
+    val text = textViewModel(bookId, packs)
     rule.setContent { Reader(reader, text, size, fontScale) }
     return reader to text
   }
@@ -496,7 +696,7 @@ class ReaderNarrationTest {
             onBack = {},
             onRemoveFromLibrary = {},
             onOpenLanguageManager = {},
-            narration = rememberReaderNarration(),
+            narration = ports ?: rememberReaderNarration(),
             textViewModel = { _, _, _ -> text },
           )
         }
@@ -507,7 +707,10 @@ class ReaderNarrationTest {
   private fun readerViewModel(bookId: String): ReaderViewModel =
     provide { ReaderViewModel(bookId, app.library, app.bookText.documents, ReaderPreferences(context), SavedStateHandle(), persistScope) }
 
-  private fun textViewModel(bookId: String): BookTextViewModel =
+  private fun textViewModel(
+    bookId: String,
+    packs: PanePacks,
+  ): BookTextViewModel =
     provide {
       BookTextViewModel(
         bookId = bookId,
@@ -520,8 +723,51 @@ class ReaderNarrationTest {
         ocrPromptDone = { true },
         markOcrPromptDone = {},
         savedStateHandle = SavedStateHandle(),
+        packs = packs,
       )
     }
+
+  /** Offers [offer] for every pack request and starts nothing. */
+  private class OfferingPacks(
+    private val offer: PackOffer,
+  ) : PanePacks {
+    override fun offer(
+      kind: MissingPackKind,
+      sourceLanguage: String,
+    ): PackOffer = offer
+
+    override fun start(offer: PackOffer) = Unit
+
+    override fun cancel(offer: PackOffer) = Unit
+
+    override fun progress(offer: PackOffer): Flow<PackProgress> = emptyFlow()
+  }
+
+  /**
+   * The app's narration with a voice pack that is always offered and a download the test drives
+   * through [download]; [installed] says whether the voice is there.
+   */
+  private class FakeVoicePorts(
+    private val base: ReaderNarration,
+    private val installed: () -> Boolean,
+  ) : ReaderNarrationPorts by base {
+    val download = MutableStateFlow<VoicePackDownload?>(null)
+
+    @Volatile var enqueued = 0
+
+    override suspend fun voiceOffer(language: String) = ReaderVoiceOffer(language, "Türkçe", "fake-pack", PACK_BYTES, null)
+
+    override fun download(offer: ReaderVoiceOffer): Boolean {
+      enqueued++
+      return true
+    }
+
+    override fun downloads(offer: ReaderVoiceOffer): Flow<VoicePackDownload?> = download
+
+    override suspend fun hasVoice(language: String) = installed()
+
+    fun release() = base.release()
+  }
 
   private inline fun <reified T : ViewModel> provide(crossinline build: () -> T): T {
     val factory =
@@ -552,6 +798,14 @@ class ReaderNarrationTest {
     const val POLL_MS = 50L
     const val SINK_SECONDS = 10
     const val SETTLE_MS = 500L
+    const val SAMPLE_RATE = 22050
+    const val LONG_SECONDS = 60
+    const val SCROLL_PX = 300f
+    const val PANE_SENTENCES = 60
+    const val PACK_BYTES = 1_000_000L
+
+    /** Share of the window the reader gives the narration bar at most. */
+    const val BAR_SHARE = 0.35f
     val LANDSCAPE = DpSize(1005.dp, 628.dp)
     val PHONE = DpSize(400.dp, 800.dp)
     val PLAYING = setOf(NarrationStatus.PLAYING, NarrationStatus.BUFFERING, NarrationStatus.PREPARING)
@@ -559,6 +813,7 @@ class ReaderNarrationTest {
     const val FIRST_SENTENCE = "Sabah erkenden liman sessizdi."
     const val LAST_FULL_START = "Yaşlı deniz feneri"
     const val CROSSING_START = "Martılar"
+    const val PAGE_TWO_START = "Pazar"
     val PAGES =
       listOf(
         "Sabah erkenden liman sessizdi. Balıkçılar ağlarını sessizce topladı.\n\n" +

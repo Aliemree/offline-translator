@@ -203,7 +203,7 @@ private class AppVoiceSettings(
 }
 
 /** The voice pack downloads among [all] downloads; a queued download counts as running at 0 %. */
-private fun voicePackDownloads(all: Map<DownloadId, DownloadStatus>): Map<VoicePackKey, VoicePackDownload> {
+internal fun voicePackDownloads(all: Map<DownloadId, DownloadStatus>): Map<VoicePackKey, VoicePackDownload> {
   val result = HashMap<VoicePackKey, VoicePackDownload>()
   for ((id, status) in all) {
     if (id !is DownloadId.Tts) continue

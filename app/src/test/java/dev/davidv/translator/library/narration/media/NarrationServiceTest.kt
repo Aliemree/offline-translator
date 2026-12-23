@@ -188,4 +188,29 @@ class NarrationServiceTest {
 
     assertEquals(listOf("startBook:b1:$at"), host.calls)
   }
+
+  @Test
+  fun sentenceCommandsReachHost() {
+    assertEquals(SessionResult.RESULT_SUCCESS, send(NarrationCommands.NEXT_SENTENCE).resultCode)
+    assertEquals(SessionResult.RESULT_SUCCESS, send(NarrationCommands.PREVIOUS_SENTENCE).resultCode)
+
+    assertEquals(listOf("nextSentence", "previousSentence"), host.calls)
+    assertTrue(NarrationCommands.all.contains(NarrationCommands.nextSentence))
+    assertFalse(NarrationCommands.pageCommands.contains(NarrationCommands.nextSentence))
+  }
+
+  @Test
+  fun refusedStartTellsWhy() {
+    host.setStatus(NarrationStatus.IDLE)
+    idle()
+    host.blocked = true
+    val blocked = send(NarrationCommands.START, NarrationCommands.startArgs("b2", null)).resultCode
+    assertEquals(NarrationRequestResult.BLOCKED, NarrationCommands.requestResult(blocked))
+    val seek = send(NarrationCommands.SEEK, NarrationCommands.seekArgs(NarrationStart(1, null))).resultCode
+    assertEquals(NarrationRequestResult.BLOCKED, NarrationCommands.requestResult(seek))
+
+    assertEquals(NarrationRequestResult.ACCEPTED, NarrationCommands.requestResult(SessionResult.RESULT_SUCCESS))
+    assertEquals(NarrationRequestResult.FAILED, NarrationCommands.requestResult(-3))
+    assertTrue(host.calls.isEmpty())
+  }
 }

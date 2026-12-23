@@ -850,6 +850,20 @@ class BookTextViewModelTest {
   }
 
   @Test
+  fun packAskedForByNarrationIsOfferedWhatTheViewShows() {
+    book()
+    val offer = PackOffer(MissingPackKind.TRANSLATION, "en", listOf(PackPart("tr", 50_000_000)))
+    packs.offers[MissingPackKind.TRANSLATION to "en"] = offer
+    val vm = viewModel()
+    vm.setViewMode(ViewMode.ORIGINAL)
+
+    vm.downloadPack(MissingPackKind.TRANSLATION, "en")
+
+    awaitUntil { vm.packDownload.value == PackDownload.Confirm(offer) }
+    assertEquals(ViewMode.ORIGINAL, vm.settings.value?.viewMode)
+  }
+
+  @Test
   fun missingPairAsksBeforeDownloadingTheOnePackItNeeds() {
     book()
     engine.pairs = emptySet()

@@ -55,23 +55,29 @@ class NarrationRemote(
       }
     }
 
-  /** Starts [bookId] at [at], or where it stopped when null; returns whether the session accepted it. */
+  /** Starts [bookId] at [at], or where it stopped when null; returns what the session did with it. */
   suspend fun start(
     bookId: String,
     at: NarrationStart?,
-  ): Boolean = send(NarrationCommands.start, NarrationCommands.startArgs(bookId, at))
+  ): NarrationRequestResult = send(NarrationCommands.start, NarrationCommands.startArgs(bookId, at))
 
-  /** Moves narration to [at]; returns whether the session accepted it. */
-  suspend fun seek(at: NarrationStart): Boolean = send(NarrationCommands.seek, NarrationCommands.seekArgs(at))
+  /** Moves narration to [at]; returns what the session did with it. */
+  suspend fun seek(at: NarrationStart): NarrationRequestResult = send(NarrationCommands.seek, NarrationCommands.seekArgs(at))
 
   /** Sets the sleep timer, null turns it off; returns whether the session accepted it. */
-  suspend fun sleep(choice: SleepChoice?): Boolean = send(NarrationCommands.sleep, NarrationCommands.sleepArgs(choice))
+  suspend fun sleep(choice: SleepChoice?): Boolean = accepted(NarrationCommands.sleep, NarrationCommands.sleepArgs(choice))
 
   /** Returns whether the session accepted the request. */
-  suspend fun previousPage(): Boolean = send(NarrationCommands.previousPage, Bundle.EMPTY)
+  suspend fun previousPage(): Boolean = accepted(NarrationCommands.previousPage, Bundle.EMPTY)
 
   /** Returns whether the session accepted the request. */
-  suspend fun nextPage(): Boolean = send(NarrationCommands.nextPage, Bundle.EMPTY)
+  suspend fun nextPage(): Boolean = accepted(NarrationCommands.nextPage, Bundle.EMPTY)
+
+  /** Returns whether the session accepted the request. */
+  suspend fun previousSentence(): Boolean = accepted(NarrationCommands.previousSentence, Bundle.EMPTY)
+
+  /** Returns whether the session accepted the request. */
+  suspend fun nextSentence(): Boolean = accepted(NarrationCommands.nextSentence, Bundle.EMPTY)
 
   /**
    * Pauses narration through the media session, the way a pause from the notification does, so
@@ -100,14 +106,19 @@ class NarrationRemote(
       .Builder(appContext, SessionToken(appContext, ComponentName(appContext, NarrationService::class.java)))
       .buildAsync()
 
+  private suspend fun accepted(
+    command: SessionCommand,
+    args: Bundle,
+  ): Boolean = send(command, args) == NarrationRequestResult.ACCEPTED
+
   /**
-   * Sends [command]; true only when the session ran it. A connection failure or a rejected
-   * command is logged and reported as false, so callers can tell the user nothing happened.
+   * Sends [command] and reports what the session did with it. A connection failure is logged and
+   * reported as [NarrationRequestResult.FAILED], so callers can tell the user nothing happened.
    */
   private suspend fun send(
     command: SessionCommand,
     args: Bundle,
-  ): Boolean {
+  ): NarrationRequestResult {
     val result =
       try {
         controller().sendCustomCommand(command, args).await()
@@ -115,12 +126,12 @@ class NarrationRemote(
         throw e
       } catch (e: Exception) {
         Log.w(TAG, "Narration command ${command.customAction} was not delivered", e)
-        return false
+        return NarrationRequestResult.FAILED
       }
     if (result.resultCode != SessionResult.RESULT_SUCCESS) {
       Log.w(TAG, "Narration command ${command.customAction} failed with ${result.resultCode}")
     }
-    return result.resultCode == SessionResult.RESULT_SUCCESS
+    return NarrationCommands.requestResult(result.resultCode)
   }
 
   /**

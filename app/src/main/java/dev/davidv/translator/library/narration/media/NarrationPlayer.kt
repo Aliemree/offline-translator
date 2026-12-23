@@ -92,14 +92,15 @@ class NarrationPlayer(
     }
   }
 
-  /** Starts [bookId] at [at] (its saved place when null) as a user's play. */
+  /** Starts [bookId] at [at] (its saved place when null) as a user's play; returns whether it was let through. */
   fun start(
     bookId: String,
     at: NarrationStart?,
-  ) {
-    if (host.playbackBlocked || !coordinator.onUserPlay()) return
+  ): NarrationRequestResult {
+    playRefusal()?.let { return it }
     pendingStart = null
     scope.launch { host.startBook(bookId, at) }
+    return NarrationRequestResult.ACCEPTED
   }
 
   /**
@@ -107,12 +108,24 @@ class NarrationPlayer(
    * playback, which is a user's play and needs focus; while playback is blocked such a move is
    * ignored by narration, so no focus is taken.
    */
-  fun seek(at: NarrationStart) {
+  fun seek(at: NarrationStart): NarrationRequestResult {
     val status = host.state.value.snapshot.status
     val moves = status == NarrationStatus.PAUSED || status in ACTIVE_STATUSES
-    if (!moves && (host.playbackBlocked || !coordinator.onUserPlay())) return
+    if (!moves) playRefusal()?.let { return it }
     host.seekTo(at)
+    return NarrationRequestResult.ACCEPTED
   }
+
+  /**
+   * Why a user's play cannot start now, or null when it may: playback is blocked (no focus is
+   * taken then, which would silence other apps for nothing) or focus was refused.
+   */
+  private fun playRefusal(): NarrationRequestResult? =
+    when {
+      host.playbackBlocked -> NarrationRequestResult.BLOCKED
+      !coordinator.onUserPlay() -> NarrationRequestResult.NO_FOCUS
+      else -> null
+    }
 
   /** Applies a focus change: a loss pauses, a regain after a transient loss plays on. */
   fun onFocusAction(action: FocusAction) {

@@ -107,6 +107,7 @@ import dev.davidv.translator.library.translate.PaneState
 import dev.davidv.translator.library.translate.TARGET_LANGUAGE_CODE
 import dev.davidv.translator.library.translate.TranslationStatus
 import dev.davidv.translator.localizedName
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import java.util.Locale
@@ -201,6 +202,7 @@ fun TranslationPane(
   onUserScroll: () -> Unit = {},
 ) {
   val userScroll by rememberUpdatedState(onUserScroll)
+  val ownScrolls = remember { OwnScrolls() }
   if (packDownload is PackDownload.Confirm) {
     PackDownloadDialog(packDownload.offer, languageName, packActions)
   }
@@ -239,6 +241,7 @@ fun TranslationPane(
         highlightedSegmentId,
         pairs,
         PaneNarration(narratedId, narrationPreparing, follow),
+        PaneScrolls(ownScrolls) { userScroll() },
       )
     }
     HorizontalDivider()
@@ -263,8 +266,9 @@ private fun PaneContent(
   highlightedId: String?,
   pairs: Boolean,
   narration: PaneNarration,
+  scrolls: PaneScrolls,
 ) {
-  val list = SentenceListActions(selectedId, highlightedId, pairs, onSelect, onRetry, narration)
+  val list = SentenceListActions(selectedId, highlightedId, pairs, onSelect, onRetry, narration, scrolls)
   when (state) {
     is PaneState.Loading ->
       Notice(Modifier.testTag("pane-loading")) {
@@ -374,7 +378,7 @@ class PackDownloadActions(
  * downloaded on dismiss.
  */
 @Composable
-private fun PackDownloadDialog(
+internal fun PackDownloadDialog(
   offer: PackOffer,
   languageName: (String) -> String,
   actions: PackDownloadActions,
@@ -417,7 +421,7 @@ private fun PackDownloadDialog(
 
 /** A running download's percentage and cancel, or a failed download's retry and the language manager. */
 @Composable
-private fun PackDownloadStatus(
+internal fun PackDownloadStatus(
   download: PackDownload,
   actions: PackDownloadActions,
 ) {
@@ -483,7 +487,17 @@ private class SentenceListActions(
   val pairs: Boolean,
   val onSelect: (String) -> Unit,
   val onRetry: () -> Unit,
-  val narration: PaneNarration = PaneNarration(null, preparing = false, follow = false),
+  val narration: PaneNarration,
+  val scrolls: PaneScrolls,
+)
+
+/**
+ * The scrolls of the sentence list: the pane's own ([own]) and the report of any other one
+ * ([onUserScroll]), from a finger, a screen reader's scroll action, a mouse wheel or a keyboard.
+ */
+private class PaneScrolls(
+  val own: OwnScrolls,
+  val onUserScroll: () -> Unit,
 )
 
 /**
@@ -509,8 +523,13 @@ private fun SegmentList(
     LaunchedEffect(scrollId, items) {
       val index = scrollId?.let { items.indexOfSegment(it) } ?: -1
       if (index >= 0 && listState.layoutInfo.visibleItemsInfo.none { it.index == index }) {
-        listState.animateScrollToItem(index)
+        actions.scrolls.own.run { listState.animateScrollToItem(index) }
       }
+    }
+    LaunchedEffect(listState) {
+      snapshotFlow { listState.isScrollInProgress && actions.scrolls.own.idle }
+        .distinctUntilChanged()
+        .collect { if (it) actions.scrolls.onUserScroll() }
     }
     LazyColumn(modifier.fillMaxWidth(), state = listState) {
       itemsIndexed(items, key = { _, item -> item.key }) { index, item ->
@@ -606,7 +625,7 @@ private fun FlowingParagraph(
     val range = flow.ranges[index]
     val top = result.getLineTop(result.getLineForOffset(range.first))
     val bottom = result.getLineBottom(result.getLineForOffset(range.last))
-    requester.bringIntoView(Rect(0f, top, result.size.width.toFloat(), bottom))
+    actions.scrolls.own.run { requester.bringIntoView(Rect(0f, top, result.size.width.toFloat(), bottom)) }
   }
   LaunchedEffect(actions.highlightedId) { bringSentenceIntoView(actions.highlightedId) }
   // Once per narrated sentence while following, and again when following resumes.
@@ -703,9 +722,11 @@ private fun SegmentRow(
   val narration = actions.narration
   val isNarrated = segment.id == narration.id
   val isHeard = isNarrated && !narration.preparing
-  LaunchedEffect(isHighlighted) { if (isHighlighted) requester.bringIntoView() }
+  LaunchedEffect(isHighlighted) { if (isHighlighted) actions.scrolls.own.run { requester.bringIntoView() } }
   // Once per narrated sentence while following, and again when following resumes.
-  LaunchedEffect(isNarrated && narration.follow) { if (isNarrated && narration.follow) requester.bringIntoView() }
+  LaunchedEffect(isNarrated && narration.follow) {
+    if (isNarrated && narration.follow) actions.scrolls.own.run { requester.bringIntoView() }
+  }
   val colors = MaterialTheme.colorScheme
   val background =
     when {

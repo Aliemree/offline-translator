@@ -40,6 +40,10 @@ val PageRenderedKey = SemanticsPropertyKey<Boolean>("PageRendered")
 
 private val HIGHLIGHT_COLOR = Color(0xFF1E88E5)
 private const val HIGHLIGHT_FILL_ALPHA = 0.15f
+
+/** Narration's color, apart from the selection's blue, so both can be on a page at once. */
+private val NARRATION_COLOR = Color(0xFFF57C00)
+private const val NARRATION_FILL_ALPHA = 0.25f
 private val NIGHT_PLACEHOLDER = Color(0xFF202020)
 
 /** Inverts RGB and keeps alpha, so a white page becomes black with light text. */
@@ -64,8 +68,9 @@ private class RegionBitmap(
  * [highResSizePx] (screen resolution) and drawn over the base bitmap at the same page position;
  * the previous region stays visible until the new one is ready.
  *
- * [highlights] are boxes in PDF points drawn in page-local pixels above the bitmaps; night mode
- * inverts only the bitmaps, so highlight colours stay as given.
+ * [highlights] (the selection) and [narrationHighlights] (the sentence being read, in its own
+ * color, tagged `narration-highlight-*`) are boxes in PDF points drawn in page-local pixels above
+ * the bitmaps; night mode inverts only the bitmaps, so highlight colours stay as given.
  *
  * Rendering runs in effects keyed by what it depends on, so a page that leaves composition
  * cancels its pending work. A document closed under a running render yields no bitmap.
@@ -83,6 +88,7 @@ fun PdfPageView(
   nightMode: Boolean,
   baseWidthPx: Int = pageWidthPx,
   modifier: Modifier = Modifier,
+  narrationHighlights: List<PdfRect> = emptyList(),
 ) {
   val key = PageBitmapKey(pageIndex, baseWidthPx)
   var base by remember(document, key) { mutableStateOf(cache.get(key)) }
@@ -131,6 +137,14 @@ fun PdfPageView(
           region?.let { drawRegion(it, filter) }
         },
   ) {
+    narrationHighlights.forEachIndexed { i, rect ->
+      HighlightBox(
+        pdfRectToPagePx(rect, size, pageWidthPx.toFloat()),
+        "narration-highlight-$pageIndex-$i",
+        NARRATION_COLOR,
+        NARRATION_FILL_ALPHA,
+      )
+    }
     highlights.forEachIndexed { i, rect ->
       HighlightBox(pdfRectToPagePx(rect, size, pageWidthPx.toFloat()), "highlight-$pageIndex-$i")
     }
@@ -164,6 +178,8 @@ private fun DrawScope.drawRegion(
 private fun HighlightBox(
   rectPx: Rect,
   tag: String,
+  color: Color = HIGHLIGHT_COLOR,
+  fillAlpha: Float = HIGHLIGHT_FILL_ALPHA,
 ) {
   val left = rectPx.left.roundToInt()
   val top = rectPx.top.roundToInt()
@@ -178,8 +194,8 @@ private fun HighlightBox(
           val placeable = measurable.measure(Constraints.fixed(width, height))
           layout(width, height) { placeable.place(0, 0) }
         }.testTag(tag)
-        .background(HIGHLIGHT_COLOR.copy(alpha = HIGHLIGHT_FILL_ALPHA))
-        .border(2.dp, HIGHLIGHT_COLOR),
+        .background(color.copy(alpha = fillAlpha))
+        .border(2.dp, color),
   )
 }
 

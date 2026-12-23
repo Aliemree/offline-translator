@@ -480,4 +480,6 @@
     <string name="narration_command_failed">Seslendirme yanıt vermedi. Yeniden deneyin.</string>
     <string name="narration_voice_settings">Ses ayarları</string>
     <string name="narration_sleep_on">Uyku zamanlayıcısı açık</string>
+    <string name="narration_blocked">Kamera açıkken sesli okuma başlatılamaz.</string>
+    <string name="narration_no_focus">Ses odağı alınamadı. Başka bir uygulama ses çalıyor olabilir.</string>
 </resources>

@@ -20,12 +20,14 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
@@ -105,8 +107,12 @@ private data class HighResRequest(
  * not already wholly on screen is scrolled to a third of the way down the viewport and centred
  * horizontally at the current zoom (see [focusScroll]).
  *
+ * [narrationHighlights] are the narrated sentence's boxes, drawn in their own color.
+ *
  * [onUserScroll] runs when the user moves the document: a finger drag, a pinch or a double-tap
- * zoom. Scrolls the document makes itself (restoring, page requests, focus targets) never call it.
+ * zoom, and any scroll the document did not start itself, such as a screen reader's scroll
+ * action, a mouse wheel or a keyboard. Scrolls the document makes itself (restoring, zoom and
+ * mode anchors, page requests, focus targets) are marked while they run and never call it.
  */
 @Composable
 internal fun ZoomableDocument(
@@ -123,6 +129,7 @@ internal fun ZoomableDocument(
   highlights: Map<Int, List<PdfRect>> = emptyMap(),
   focusRequests: Flow<FocusTarget> = emptyFlow(),
   onUserScroll: () -> Unit = {},
+  narrationHighlights: Map<Int, List<PdfRect>> = emptyMap(),
 ) {
   val context = LocalContext.current
   val cache =
@@ -135,6 +142,7 @@ internal fun ZoomableDocument(
   val onRequestApplied by rememberUpdatedState(onPageRequestApplied)
   val pendingRequest by rememberUpdatedState(pageRequest)
   val userScroll by rememberUpdatedState(onUserScroll)
+  val ownScrolls = remember { OwnScrolls() }
   var zoom by rememberSaveable { mutableFloatStateOf(MIN_ZOOM) }
   val listState = rememberSaveable(saver = LazyListState.Saver) { LazyListState(initialPageIndex) }
   var restored by rememberSaveable { mutableStateOf(false) }
@@ -230,9 +238,9 @@ internal fun ZoomableDocument(
     // until then the layer translation below shows the target position.
     LaunchedEffect(zoom, layoutMode) {
       val target = anchor ?: return@LaunchedEffect
-      listState.scrollToItem(target.pageIndex, target.offsetPx)
+      ownScrolls.run { listState.scrollToItem(target.pageIndex, target.offsetPx) }
       withTimeoutOrNull(LAYOUT_WAIT_MS) { snapshotFlow { hScroll.maxValue }.first { it >= target.scrollXPx } }
-      hScroll.scrollTo(target.scrollXPx)
+      ownScrolls.run { hScroll.scrollTo(target.scrollXPx) }
       anchor = null
     }
 
@@ -240,7 +248,7 @@ internal fun ZoomableDocument(
     LaunchedEffect(listState) {
       if (restored) return@LaunchedEffect
       val initialHeight = pageHeightPx(pageSizes[initialPageIndex], widthAt(initialPageIndex).toFloat())
-      listState.scrollToItem(initialPageIndex, scrollOffsetFor(initialOffsetFraction, initialHeight))
+      ownScrolls.run { listState.scrollToItem(initialPageIndex, scrollOffsetFor(initialOffsetFraction, initialHeight)) }
       restored = true
     }
 
@@ -261,7 +269,7 @@ internal fun ZoomableDocument(
     LaunchedEffect(listState, pageRequest, restored) {
       val request = pageRequest ?: return@LaunchedEffect
       if (!restored) return@LaunchedEffect
-      listState.scrollToItem(request.pageIndex)
+      ownScrolls.run { listState.scrollToItem(request.pageIndex) }
       onRequestApplied(request)
     }
 
@@ -287,9 +295,18 @@ internal fun ZoomableDocument(
             )
         if (visible) return@collect
         val scroll = focusScroll(target.rect, pageSizes[page], pageWidth.toFloat(), viewportW.toFloat(), viewportH.toFloat())
-        listState.scrollToItem(page, scroll.itemOffsetPx)
-        hScroll.scrollTo((centeredLeftPx(documentWidth, pageWidth) + scroll.horizontalPx).coerceIn(0, hScroll.maxValue))
+        ownScrolls.run {
+          listState.scrollToItem(page, scroll.itemOffsetPx)
+          hScroll.scrollTo((centeredLeftPx(documentWidth, pageWidth) + scroll.horizontalPx).coerceIn(0, hScroll.maxValue))
+        }
       }
+    }
+
+    // A scroll in progress that the document did not start is the user's, whatever its input.
+    LaunchedEffect(listState, hScroll) {
+      snapshotFlow { (listState.isScrollInProgress || hScroll.isScrollInProgress) && ownScrolls.idle }
+        .distinctUntilChanged()
+        .collect { if (it) userScroll() }
     }
 
     LaunchedEffect(zoom, viewportW, viewportH, layoutMode, pageSizes) {
@@ -378,6 +395,7 @@ internal fun ZoomableDocument(
             highRes = request?.region,
             highResSizePx = request?.sizePx,
             highlights = highlights[index].orEmpty(),
+            narrationHighlights = narrationHighlights[index].orEmpty(),
             nightMode = nightMode,
             baseWidthPx = fitWidthAt(index),
           )
@@ -417,6 +435,31 @@ private fun visibleHighRes(
       val height = ((region.bottom - region.top) * item.size).roundToInt()
       if (width <= 0 || height <= 0) null else item.index to HighResRequest(region, IntSize(width, height))
     }.toMap()
+
+/**
+ * Counts the scrolls a component starts itself, so a scroll observed while none runs is known to
+ * come from the user. The count drops one frame after a scroll ends, so an observer reading the
+ * scroll state and the count together never sees the end of an own scroll as a user's.
+ */
+internal class OwnScrolls {
+  private var running by mutableIntStateOf(0)
+
+  val idle: Boolean get() = running == 0
+
+  suspend fun <T> run(scroll: suspend () -> T): T {
+    running++
+    try {
+      return scroll()
+    } finally {
+      // A cancelled caller gets no frame; the count still drops.
+      try {
+        withFrameNanos { }
+      } finally {
+        running--
+      }
+    }
+  }
+}
 
 /**
  * Calls [onDrag] once per gesture in which a finger moves farther than the touch slop or a second

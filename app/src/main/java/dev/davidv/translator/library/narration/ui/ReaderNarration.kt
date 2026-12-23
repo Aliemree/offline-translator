@@ -1,10 +1,10 @@
 package dev.davidv.translator.library.narration.ui
 
-import android.content.Context
+import android.app.Application
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewmodel.compose.viewModel
 import dev.davidv.translator.DownloadRequest
 import dev.davidv.translator.Feature
 import dev.davidv.translator.TranslatorApplication
@@ -14,32 +14,27 @@ import dev.davidv.translator.library.narration.NarrationUiState
 import dev.davidv.translator.library.narration.ReadMode
 import dev.davidv.translator.library.narration.SleepChoice
 import dev.davidv.translator.library.narration.media.NarrationRemote
+import dev.davidv.translator.library.narration.media.NarrationRequestResult
+import dev.davidv.translator.library.reader.ReaderNarrationPorts
+import dev.davidv.translator.library.reader.ReaderVoiceOffer
 import dev.davidv.translator.localizedName
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.map
-
-/** A voice pack the reader can offer for [language]: pack [packId] of [sizeBytes] under [licenseRes]. */
-data class ReaderVoiceOffer(
-  val language: String,
-  val languageName: String,
-  val packId: String,
-  val sizeBytes: Long,
-  val licenseRes: Int?,
-)
+import kotlinx.coroutines.withContext
 
 /**
- * The application's narration as the reader uses it. Starting, pausing, page moves and the sleep
- * timer go through the media session ([NarrationRemote]), so the service starts and its
- * notification shows; every such call returns whether the session accepted it. Sentence moves go
- * to the session directly: they only act on narration that is already bound.
+ * The application's narration as the reader uses it. Every request that moves or starts
+ * narration goes through the media session ([NarrationRemote]), so the service starts, audio
+ * focus is taken and the notification shows. Voice packs come from the catalog and download
+ * through the app's download manager.
  */
 class ReaderNarration(
-  context: Context,
-) {
-  private val app = context.applicationContext as TranslatorApplication
+  private val app: TranslatorApplication,
+) : ReaderNarrationPorts {
   private val remote = NarrationRemote(app)
   private val prefs = NarrationPreferences(app)
 
@@ -50,76 +45,87 @@ class ReaderNarration(
       app.narration
     }
 
-  val state: StateFlow<NarrationUiState> = session.state
+  override val state: StateFlow<NarrationUiState> = session.state
 
-  /** Whether the reader turns pages with narration; stored on the device. */
-  var autoPageTurn: Boolean
+  override var autoPageTurn: Boolean
     get() = prefs.autoPageTurn
     set(value) {
       prefs.autoPageTurn = value
     }
 
-  suspend fun start(
+  override suspend fun start(
     bookId: String,
     at: NarrationStart?,
-  ): Boolean = remote.start(bookId, at)
+  ): NarrationRequestResult = remote.start(bookId, at)
 
-  suspend fun pause(): Boolean = remote.pause()
+  override suspend fun pause(): Boolean = remote.pause()
 
-  fun nextSentence() = session.nextSentence()
+  override suspend fun previousSentence(): Boolean = remote.previousSentence()
 
-  fun previousSentence() = session.previousSentence()
+  override suspend fun nextSentence(): Boolean = remote.nextSentence()
 
-  suspend fun nextPage(): Boolean = remote.nextPage()
+  override suspend fun previousPage(): Boolean = remote.previousPage()
 
-  suspend fun previousPage(): Boolean = remote.previousPage()
+  override suspend fun nextPage(): Boolean = remote.nextPage()
 
-  suspend fun sleep(choice: SleepChoice?): Boolean = remote.sleep(choice)
+  override suspend fun sleep(choice: SleepChoice?): Boolean = remote.sleep(choice)
 
-  suspend fun setReadMode(
+  override suspend fun setReadMode(
     bookId: String,
     mode: ReadMode,
   ) = session.setReadMode(bookId, mode)
 
-  /** The default voice pack of [language], or null when the catalog has none. */
-  fun voiceOffer(language: String): ReaderVoiceOffer? {
-    val catalog = app.catalogRepository.catalog.value
-    val packId = catalog.defaultTtsPackIdForLanguage(language) ?: return null
-    return ReaderVoiceOffer(
-      language = language,
-      languageName = voiceLanguageName(language),
-      packId = packId,
-      sizeBytes = catalog.sizeBytesForFeature(language, Feature.TTS),
-      licenseRes = VoiceTraits.licenseRes(packId),
-    )
-  }
+  // The catalog lookups call into native code, so they run off the main thread.
+  override suspend fun voiceOffer(language: String): ReaderVoiceOffer? =
+    withContext(Dispatchers.IO) {
+      val catalog = app.catalogRepository.catalog.value
+      val packId = catalog.defaultTtsPackIdForLanguage(language) ?: return@withContext null
+      ReaderVoiceOffer(
+        language = language,
+        languageName = catalog.languageByCode(language)?.localizedName() ?: language,
+        packId = packId,
+        sizeBytes = catalog.sizeBytesForFeature(language, Feature.TTS),
+        licenseRes = VoiceTraits.licenseRes(packId),
+      )
+    }
 
-  /** The name of language [code] in the app's language, or the code when the catalog does not know it. */
-  fun voiceLanguageName(code: String): String = app.catalogRepository.catalog.value.languageByCode(code)?.localizedName() ?: code
+  override suspend fun voiceLanguageName(language: String): String =
+    app.catalogRepository.catalog.value
+      .languageByCode(language)
+      ?.localizedName() ?: language
 
-  /** Queues the download of [offer]; false when the catalog does not know its language. */
-  fun download(offer: ReaderVoiceOffer): Boolean {
+  override fun download(offer: ReaderVoiceOffer): Boolean {
     val language = app.catalogRepository.catalog.value.languageByCode(offer.language) ?: return false
     app.downloadManager.enqueue(DownloadRequest.Tts(language, offer.packId))
     return true
   }
 
-  /** Returns once a voice for [language] is installed. */
-  suspend fun awaitVoice(language: String) {
-    app.catalogRepository.catalog
-      .map { app.narrationHasVoice(language) }
-      .flowOn(Dispatchers.IO)
-      .first { it }
-  }
+  override fun downloads(offer: ReaderVoiceOffer): Flow<VoicePackDownload?> =
+    app.downloadManager.state
+      .map { voicePackDownloads(it)[VoicePackKey(offer.language, offer.packId)] }
+      .distinctUntilChanged()
+
+  override suspend fun hasVoice(language: String): Boolean = withContext(Dispatchers.IO) { app.narrationHasVoice(language) }
+
+  override val voiceChanges: Flow<Unit> = app.catalogRepository.catalog.drop(1).map { }
 
   fun release() = remote.release()
 }
 
-/** The reader's narration for this composition; its session connection is released when it leaves. */
+/** Keeps one [ReaderNarration] across configuration changes and disconnects it when the screen goes. */
+private class ReaderNarrationHolder(
+  application: Application,
+) : ViewModel() {
+  val narration = ReaderNarration(application as TranslatorApplication)
+
+  override fun onCleared() {
+    narration.release()
+  }
+}
+
+/** The reader's narration, kept across rotation by the screen's view model store. */
 @Composable
-fun rememberReaderNarration(): ReaderNarration {
-  val context = LocalContext.current
-  val narration = remember { ReaderNarration(context) }
-  DisposableEffect(narration) { onDispose { narration.release() } }
-  return narration
+fun rememberReaderNarration(): ReaderNarrationPorts {
+  val application = LocalContext.current.applicationContext as Application
+  return viewModel(key = "reader-narration") { ReaderNarrationHolder(application) }.narration
 }

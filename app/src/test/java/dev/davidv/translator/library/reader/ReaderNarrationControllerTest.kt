@@ -1,0 +1,384 @@
+package dev.davidv.translator.library.reader
+
+import dev.davidv.translator.library.narration.NarrationError
+import dev.davidv.translator.library.narration.NarrationSnapshot
+import dev.davidv.translator.library.narration.NarrationStart
+import dev.davidv.translator.library.narration.NarrationStatus
+import dev.davidv.translator.library.narration.NarrationUiState
+import dev.davidv.translator.library.narration.ReadMode
+import dev.davidv.translator.library.narration.SleepChoice
+import dev.davidv.translator.library.narration.media.NarrationRequestResult
+import dev.davidv.translator.library.narration.ui.VoicePackDownload
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class ReaderNarrationControllerTest {
+  private class FakePorts : ReaderNarrationPorts {
+    val mutableState = MutableStateFlow(NarrationUiState())
+    override val state: StateFlow<NarrationUiState> = mutableState
+    override var autoPageTurn = true
+    val calls = mutableListOf<String>()
+    var startResult = NarrationRequestResult.ACCEPTED
+    var commandResult = true
+    var offer: ReaderVoiceOffer? = OFFER
+    var downloadAccepted = true
+    val downloadState = MutableStateFlow<VoicePackDownload?>(null)
+    var voiceInstalled = false
+    val changes = MutableSharedFlow<Unit>(extraBufferCapacity = 4)
+
+    /** Applied to the state when a start is accepted, as the session would. */
+    var onStart: (String, NarrationStart?) -> Unit = { _, _ -> }
+
+    override suspend fun start(
+      bookId: String,
+      at: NarrationStart?,
+    ): NarrationRequestResult {
+      calls += "start:$bookId:$at"
+      if (startResult == NarrationRequestResult.ACCEPTED) onStart(bookId, at)
+      return startResult
+    }
+
+    override suspend fun pause() = record("pause")
+
+    override suspend fun previousSentence() = record("previousSentence")
+
+    override suspend fun nextSentence() = record("nextSentence")
+
+    override suspend fun previousPage() = record("previousPage")
+
+    override suspend fun nextPage() = record("nextPage")
+
+    override suspend fun sleep(choice: SleepChoice?) = record("sleep:$choice")
+
+    override suspend fun setReadMode(
+      bookId: String,
+      mode: ReadMode,
+    ) {
+      calls += "readMode:$bookId:$mode"
+    }
+
+    override suspend fun voiceOffer(language: String) = offer?.takeIf { it.language == language }
+
+    override suspend fun voiceLanguageName(language: String) = "Türkçe"
+
+    override fun download(offer: ReaderVoiceOffer): Boolean {
+      calls += "download:${offer.packId}"
+      return downloadAccepted
+    }
+
+    override fun downloads(offer: ReaderVoiceOffer): Flow<VoicePackDownload?> = downloadState
+
+    override suspend fun hasVoice(language: String) = voiceInstalled
+
+    override val voiceChanges: Flow<Unit> = changes
+
+    private fun record(call: String): Boolean {
+      calls += call
+      return commandResult
+    }
+  }
+
+  private val ports = FakePorts()
+
+  // Not a child of the test, so its endless collectors do not keep the test running, and on the
+  // test scheduler, so advanceUntilIdle runs its work.
+  private var scope: CoroutineScope? = null
+
+  @After
+  fun tearDown() {
+    scope?.cancel()
+  }
+
+  private fun TestScope.work(): CoroutineScope =
+    scope ?: CoroutineScope(StandardTestDispatcher(testScheduler) + SupervisorJob()).also {
+      scope = it
+    }
+
+  private fun TestScope.controller(): ReaderNarrationController {
+    val controller = ReaderNarrationController(BOOK, ports, work(), stateWaitMs = 1_000, installWaitMs = 5_000)
+    runCurrent()
+    return controller
+  }
+
+  private fun TestScope.messages(controller: ReaderNarrationController): List<ReaderNarrationMessage> {
+    val received = mutableListOf<ReaderNarrationMessage>()
+    work().launch { controller.messages.collect { received += it } }
+    runCurrent()
+    return received
+  }
+
+  private fun bound(
+    status: NarrationStatus,
+    error: NarrationError? = null,
+    voiceLanguage: String? = "tr",
+  ) {
+    ports.mutableState.value =
+      NarrationUiState(bookId = BOOK, voiceLanguage = voiceLanguage, snapshot = NarrationSnapshot(status = status, error = error))
+  }
+
+  @Test
+  fun sentenceMovesOfAnotherBookStartThisBookOnTheReaderPage() =
+    runTest {
+      ports.mutableState.value = NarrationUiState(bookId = "other", snapshot = NarrationSnapshot(status = NarrationStatus.PLAYING))
+      val controller = controller()
+
+      controller.previousSentence(readerPage = 4)
+      controller.nextSentence(readerPage = 4)
+      advanceUntilIdle()
+
+      assertEquals(listOf("start:$BOOK:${NarrationStart(4, null)}", "start:$BOOK:${NarrationStart(4, null)}"), ports.calls)
+    }
+
+  @Test
+  fun sentenceAndPageMovesOfThisBookGoThroughTheSession() =
+    runTest {
+      bound(NarrationStatus.PAUSED)
+      val controller = controller()
+
+      controller.previousSentence(readerPage = 4)
+      controller.nextSentence(readerPage = 4)
+      controller.previousPage(readerPage = 4, pageCount = 9)
+      controller.nextPage(readerPage = 4, pageCount = 9)
+      advanceUntilIdle()
+
+      assertEquals(listOf("previousSentence", "nextSentence", "previousPage", "nextPage"), ports.calls)
+    }
+
+  @Test
+  fun pageMovesOfAnotherBookStartOnTheNeighbouringPage() =
+    runTest {
+      val controller = controller()
+
+      controller.previousPage(readerPage = 0, pageCount = 3)
+      controller.nextPage(readerPage = 2, pageCount = 3)
+      advanceUntilIdle()
+
+      assertEquals(listOf("start:$BOOK:${NarrationStart(0, null)}", "start:$BOOK:${NarrationStart(2, null)}"), ports.calls)
+    }
+
+  @Test
+  fun refusedRequestsSayWhy() =
+    runTest {
+      val controller = controller()
+      val received = messages(controller)
+
+      ports.startResult = NarrationRequestResult.BLOCKED
+      controller.playPause()
+      advanceUntilIdle()
+      ports.startResult = NarrationRequestResult.NO_FOCUS
+      controller.start(null)
+      advanceUntilIdle()
+      ports.startResult = NarrationRequestResult.FAILED
+      controller.start(null)
+      advanceUntilIdle()
+      bound(NarrationStatus.PLAYING)
+      ports.commandResult = false
+      controller.nextSentence(readerPage = 0)
+      advanceUntilIdle()
+
+      assertEquals(
+        listOf(
+          ReaderNarrationMessage.Blocked,
+          ReaderNarrationMessage.NoFocus,
+          ReaderNarrationMessage.CommandFailed,
+          ReaderNarrationMessage.CommandFailed,
+        ),
+        received,
+      )
+    }
+
+  @Test
+  fun playPausesRunningNarrationOfThisBook() =
+    runTest {
+      bound(NarrationStatus.PLAYING)
+      val controller = controller()
+
+      controller.playPause()
+      advanceUntilIdle()
+
+      assertEquals(listOf("pause"), ports.calls)
+    }
+
+  @Test
+  fun unknownLanguageAsksForIt() =
+    runTest {
+      ports.onStart = { _, _ -> bound(NarrationStatus.IDLE, voiceLanguage = null) }
+      val controller = controller()
+      var asked = 0
+      work().launch { controller.askLanguage.collect { asked++ } }
+      runCurrent()
+
+      controller.playPause()
+      advanceUntilIdle()
+
+      assertEquals(1, asked)
+    }
+
+  @Test
+  fun missingVoiceOffersItsPack() =
+    runTest {
+      val controller = controller()
+
+      bound(NarrationStatus.ERROR, NarrationError.NoVoice("tr"))
+      advanceUntilIdle()
+
+      assertEquals(OFFER, controller.voice.value?.offer)
+      assertTrue(controller.voice.value!!.dialog)
+    }
+
+  @Test
+  fun installedVoiceStartsAgainAtTheSamePlace() =
+    runTest {
+      val at = NarrationStart(3, "p3:s2")
+      ports.onStart = { _, _ -> bound(NarrationStatus.ERROR, NarrationError.NoVoice("tr")) }
+      val controller = controller()
+      controller.start(at)
+      advanceUntilIdle()
+
+      controller.downloadVoice()
+      ports.downloadState.value = VoicePackDownload.Running(40)
+      runCurrent()
+      assertEquals(VoicePackDownload.Running(40), controller.voice.value?.download)
+      assertFalse(controller.voice.value!!.dialog)
+
+      ports.onStart = { _, _ -> bound(NarrationStatus.PLAYING) }
+      ports.voiceInstalled = true
+      ports.downloadState.value = null
+      advanceUntilIdle()
+
+      assertEquals(listOf("start:$BOOK:$at", "download:dfki", "start:$BOOK:$at"), ports.calls)
+      assertNull(controller.voice.value)
+    }
+
+  @Test
+  fun failedDownloadCanBeStartedAgain() =
+    runTest {
+      bound(NarrationStatus.ERROR, NarrationError.NoVoice("tr"))
+      val controller = controller()
+      advanceUntilIdle()
+
+      controller.downloadVoice()
+      ports.downloadState.value = VoicePackDownload.Running(10)
+      runCurrent()
+      ports.downloadState.value = VoicePackDownload.Failed
+      advanceUntilIdle()
+      assertEquals(VoicePackDownload.Failed, controller.voice.value?.download)
+
+      // The bar's action retries a failed download at once.
+      ports.downloadState.value = null
+      controller.onVoiceAction()
+      ports.downloadState.value = VoicePackDownload.Running(5)
+      runCurrent()
+
+      assertEquals(listOf("download:dfki", "download:dfki"), ports.calls)
+      assertEquals(VoicePackDownload.Running(5), controller.voice.value?.download)
+    }
+
+  @Test
+  fun cancelledDownloadLetsTheUserDownloadAgain() =
+    runTest {
+      bound(NarrationStatus.ERROR, NarrationError.NoVoice("tr"))
+      val controller = controller()
+      advanceUntilIdle()
+
+      controller.downloadVoice()
+      ports.downloadState.value = VoicePackDownload.Running(10)
+      runCurrent()
+      ports.downloadState.value = null
+      advanceUntilIdle()
+
+      assertNull(controller.voice.value?.download)
+      assertEquals(listOf("download:dfki"), ports.calls)
+      controller.onVoiceAction()
+      assertTrue(controller.voice.value!!.dialog)
+    }
+
+  @Test
+  fun refusedEnqueueShowsAFailedDownload() =
+    runTest {
+      bound(NarrationStatus.ERROR, NarrationError.NoVoice("tr"))
+      ports.downloadAccepted = false
+      val controller = controller()
+      advanceUntilIdle()
+
+      controller.downloadVoice()
+      advanceUntilIdle()
+
+      assertEquals(VoicePackDownload.Failed, controller.voice.value?.download)
+    }
+
+  @Test
+  fun dismissedDialogOpensAgainFromTheBar() =
+    runTest {
+      bound(NarrationStatus.ERROR, NarrationError.NoVoice("tr"))
+      val controller = controller()
+      advanceUntilIdle()
+
+      controller.dismissVoiceDialog()
+      assertFalse(controller.voice.value!!.dialog)
+      controller.onVoiceAction()
+
+      assertTrue(controller.voice.value!!.dialog)
+    }
+
+  @Test
+  fun languageWithoutPackSaysSo() =
+    runTest {
+      ports.offer = null
+      bound(NarrationStatus.ERROR, NarrationError.NoVoice("tr"))
+      val controller = controller()
+      val received = messages(controller)
+      advanceUntilIdle()
+
+      assertFalse(controller.voice.value!!.dialog)
+      controller.onVoiceAction()
+      advanceUntilIdle()
+
+      assertEquals(listOf(ReaderNarrationMessage.NoVoicePack("Türkçe")), received)
+    }
+
+  @Test
+  fun retryAndReadOriginalStartAtTheFailedPage() =
+    runTest {
+      bound(NarrationStatus.ERROR, NarrationError.TranslationFailed(6))
+      val controller = controller()
+
+      controller.retry()
+      advanceUntilIdle()
+      controller.readOriginal()
+      advanceUntilIdle()
+
+      assertEquals(
+        listOf(
+          "start:$BOOK:${NarrationStart(6, null)}",
+          "readMode:$BOOK:${ReadMode.ORIGINAL}",
+          "start:$BOOK:${NarrationStart(6, null)}",
+        ),
+        ports.calls,
+      )
+    }
+
+  private companion object {
+    const val BOOK = "b1"
+    val OFFER = ReaderVoiceOffer(language = "tr", languageName = "Türkçe", packId = "dfki", sizeBytes = 60_000_000, licenseRes = null)
+  }
+}

@@ -107,30 +107,41 @@ class FollowControllerTest {
   }
 
   @Test
-  fun narrationBoxesReplaceTheSelectionOnEveryPageTheyCover() {
+  fun narrationBoxesCoverEveryPageOfTheSentence() {
     val rectA = PdfRect(1f, 1f, 2f, 2f)
     val rectB = PdfRect(3f, 3f, 4f, 4f)
-    val selection = mapOf(0 to listOf(PdfRect(9f, 9f, 10f, 10f)))
     val crossing = item("p0:s3", 0, listOf(PageSpan(0, listOf(rectA)), PageSpan(1, listOf(rectB))))
 
-    assertEquals(mapOf(0 to listOf(rectA), 1 to listOf(rectB)), readerHighlights(NarratedSentence(crossing, false), selection))
-    assertEquals(selection, readerHighlights(null, selection))
+    assertEquals(mapOf(0 to listOf(rectA), 1 to listOf(rectB)), narrationBoxes(NarratedSentence(crossing, false)))
+    assertEquals(emptyMap<Int, List<PdfRect>>(), narrationBoxes(null))
   }
 
   @Test
-  fun sentenceWithoutTrustedBoxesKeepsTheSelection() {
-    val selection = mapOf(0 to listOf(PdfRect(9f, 9f, 10f, 10f)))
+  fun sentenceWithoutTrustedBoxesHasNoBox() {
     val untrusted = item("p0:s3", 0, listOf(PageSpan(0, emptyList())))
 
-    assertEquals(selection, readerHighlights(NarratedSentence(untrusted, false), selection))
+    assertEquals(emptyMap<Int, List<PdfRect>>(), narrationBoxes(NarratedSentence(untrusted, false)))
   }
 
   @Test
   fun preparingSentenceDrawsNoBoxOnThePage() {
-    val selection = mapOf(0 to listOf(PdfRect(9f, 9f, 10f, 10f)))
     val target = item("p1:s0", 1, listOf(PageSpan(1, listOf(PdfRect(1f, 1f, 2f, 2f)))))
 
-    assertEquals(selection, readerHighlights(NarratedSentence(target, preparing = true), selection))
+    assertEquals(emptyMap<Int, List<PdfRect>>(), narrationBoxes(NarratedSentence(target, preparing = true)))
+  }
+
+  @Test
+  fun openingABookFollowsOnlyNarrationThatIsRunning() {
+    fun state(
+      book: String,
+      status: NarrationStatus,
+    ) = NarrationUiState(bookId = book, snapshot = NarrationSnapshot(status = status, active = item("p5:s0", 5)))
+
+    assertFalse(initialFollowing(state("a", NarrationStatus.PAUSED), "a"))
+    assertTrue(initialFollowing(state("a", NarrationStatus.PLAYING), "a"))
+    assertTrue(initialFollowing(state("a", NarrationStatus.PREPARING), "a"))
+    assertTrue(initialFollowing(state("b", NarrationStatus.PAUSED), "a"))
+    assertTrue(initialFollowing(null, "a"))
   }
 
   private fun item(

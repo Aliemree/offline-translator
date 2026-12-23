@@ -96,17 +96,26 @@ private val SHOWN_STATUSES =
   setOf(NarrationStatus.PREPARING, NarrationStatus.PLAYING, NarrationStatus.BUFFERING, NarrationStatus.PAUSED)
 
 /**
- * The boxes the page shows: the narrated sentence's boxes on every page it covers when it has
- * any, else the [selection]. A sentence on a page whose geometry is not trusted has no boxes, so
- * the selection stays; so does a sentence still [NarratedSentence.preparing], because a box on
- * the page reads as the sentence being heard.
+ * The boxes of the narrated sentence on every page it covers, drawn apart from the selection. A
+ * sentence on a page whose geometry is not trusted has none, and so has a sentence still
+ * [NarratedSentence.preparing], because a box on the page reads as the sentence being heard.
  */
-fun readerHighlights(
-  narrated: NarratedSentence?,
-  selection: Map<Int, List<PdfRect>>,
-): Map<Int, List<PdfRect>> {
-  if (narrated == null || narrated.preparing) return selection
-  val boxes = narrated.item.spans.filter { it.rects.isNotEmpty() }
-  if (boxes.isEmpty()) return selection
-  return boxes.groupBy({ it.pageIndex }, { it.rects }).mapValues { (_, rects) -> rects.flatten() }
+fun narrationBoxes(narrated: NarratedSentence?): Map<Int, List<PdfRect>> {
+  if (narrated == null || narrated.preparing) return emptyMap()
+  return narrated.item.spans
+    .filter { it.rects.isNotEmpty() }
+    .groupBy({ it.pageIndex }, { it.rects })
+    .mapValues { (_, rects) -> rects.flatten() }
 }
+
+/**
+ * Whether a reader opened on [bookId] starts following narration: not while this book's
+ * narration is paused, so opening the book never moves away from the page it opens on; the
+ * user's play or "Takip et" starts following then.
+ */
+fun initialFollowing(
+  state: NarrationUiState?,
+  bookId: String,
+): Boolean = state?.bookId != bookId || state.snapshot.status !in PAUSED_STATUSES
+
+private val PAUSED_STATUSES = setOf(NarrationStatus.PAUSED)

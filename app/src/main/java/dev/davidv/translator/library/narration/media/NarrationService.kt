@@ -170,35 +170,21 @@ class NarrationService : MediaSessionService() {
       customCommand: SessionCommand,
       args: Bundle,
     ): ListenableFuture<SessionResult> {
-      val handled =
+      val accepted = NarrationRequestResult.ACCEPTED
+      val outcome: NarrationRequestResult? =
         when (customCommand.customAction) {
-          NarrationCommands.PREVIOUS_PAGE -> {
-            host.previousPage()
-            true
-          }
-          NarrationCommands.NEXT_PAGE -> {
-            host.nextPage()
-            true
-          }
-          NarrationCommands.START ->
-            NarrationCommands.readStart(args)?.let {
-              player.start(it.bookId, it.at)
-              true
-            } ?: false
-          NarrationCommands.SEEK ->
-            NarrationCommands.readSeek(args)?.let {
-              player.seek(it)
-              true
-            } ?: false
-          NarrationCommands.SLEEP ->
-            NarrationCommands.readSleep(args)?.let {
-              host.setSleepTimer(it.choice)
-              true
-            } ?: false
+          NarrationCommands.PREVIOUS_PAGE -> accepted.also { host.previousPage() }
+          NarrationCommands.NEXT_PAGE -> accepted.also { host.nextPage() }
+          NarrationCommands.PREVIOUS_SENTENCE -> accepted.also { host.previousSentence() }
+          NarrationCommands.NEXT_SENTENCE -> accepted.also { host.nextSentence() }
+          NarrationCommands.START -> NarrationCommands.readStart(args)?.let { player.start(it.bookId, it.at) }
+          NarrationCommands.SEEK -> NarrationCommands.readSeek(args)?.let { player.seek(it) }
+          NarrationCommands.SLEEP -> NarrationCommands.readSleep(args)?.let { accepted.also { _ -> host.setSleepTimer(it.choice) } }
           else -> return Futures.immediateFuture(SessionResult(SessionError.ERROR_NOT_SUPPORTED))
         }
-      val result = if (handled) SessionResult(SessionResult.RESULT_SUCCESS) else SessionResult(SessionError.ERROR_BAD_VALUE)
-      return Futures.immediateFuture(result)
+      // A refused start or seek tells the sender why, so the reader can say so.
+      val code = outcome?.let(NarrationCommands::resultCode) ?: SessionError.ERROR_BAD_VALUE
+      return Futures.immediateFuture(SessionResult(code))
     }
 
     /**

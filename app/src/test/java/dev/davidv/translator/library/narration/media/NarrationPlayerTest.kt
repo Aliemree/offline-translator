@@ -347,4 +347,32 @@ class NarrationPlayerTest {
     idle()
     assertEquals(listOf("startBook:b2:null"), host.calls)
   }
+
+  @Test
+  fun startReportsWhyItWasRefused() {
+    host.blocked = true
+    assertEquals(NarrationRequestResult.BLOCKED, player.start("b2", null))
+    host.blocked = false
+
+    shadowOf(audioManager).setNextFocusRequestResponse(AudioManager.AUDIOFOCUS_REQUEST_FAILED)
+    assertEquals(NarrationRequestResult.NO_FOCUS, player.start("b2", null))
+
+    shadowOf(audioManager).setNextFocusRequestResponse(AudioManager.AUDIOFOCUS_REQUEST_GRANTED)
+    assertEquals(NarrationRequestResult.ACCEPTED, player.start("b2", null))
+  }
+
+  @Test
+  fun seekThatWouldStartReportsWhyItWasRefused() {
+    host.setStatus(NarrationStatus.IDLE)
+    idle()
+    host.blocked = true
+    assertEquals(NarrationRequestResult.BLOCKED, player.seek(NarrationStart(1, null)))
+    host.blocked = false
+    shadowOf(audioManager).setNextFocusRequestResponse(AudioManager.AUDIOFOCUS_REQUEST_FAILED)
+    assertEquals(NarrationRequestResult.NO_FOCUS, player.seek(NarrationStart(1, null)))
+
+    host.setStatus(NarrationStatus.PAUSED)
+    idle()
+    assertEquals(NarrationRequestResult.ACCEPTED, player.seek(NarrationStart(1, null)))
+  }
 }
