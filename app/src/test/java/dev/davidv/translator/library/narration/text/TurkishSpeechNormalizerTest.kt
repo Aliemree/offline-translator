@@ -277,9 +277,12 @@ class TurkishSpeechNormalizerTest {
       "a<b>c" to "a b c",
       "Dedi ki: “evet” — sonra «hayır»." to "Dedi ki: evet, sonra hayır.",
       "— Evet, dedi." to "Evet, dedi.",
-      "Ankara–İstanbul yolu" to "Ankara, İstanbul yolu",
+      "Ankara–İstanbul yolu" to "Ankara–İstanbul yolu",
+      "Ankara – İstanbul yolu" to "Ankara, İstanbul yolu",
       "Madde • bir [not]" to "Madde bir not",
-      "§ 12 ve ¶ 3" to "on iki ve üç",
+      "§ 12 ve ¶ 3" to "madde on iki ve paragraf üç",
+      "bu § ile" to "bu madde ile",
+      "§a" to "a",
       "Not™ ve Marka® ©" to "Not ve Marka",
       "↑ yukarı → sağ" to "yukarı sağ",
       "‘evet’ dedi, Ankara’da kaldı." to "evet dedi, Ankara’da kaldı.",
@@ -290,6 +293,19 @@ class TurkishSpeechNormalizerTest {
       "20 °C ölçüldü." to "yirmi santigrat derece ölçüldü.",
       "“1923’te” dedi" to "bin dokuz yüz yirmi üçte dedi",
       "Bkz. «s. 45»" to "Bakınız sayfa kırk beş",
+      "1914 – 1918 savaşı" to "bin dokuz yüz on dörtten bin dokuz yüz on sekize savaşı",
+      "s. 12 – 15" to "sayfa on ikiden on beşe",
+      "12—15" to "on ikiden on beşe",
+      "5 ≤ 7 ve 9≥2" to "beş küçük eşit yedi ve dokuz büyük eşit iki",
+      "a ≤ b" to "a b",
+      "≈ 5 km" to "yaklaşık beş kilometre",
+      "1½ saat ve ½ ekmek" to "bir buçuk saat ve yarım ekmek",
+      "√9" to "karekök dokuz",
+      "bitti[1] ve sonra" to "bitti ve sonra",
+      "bitti[1][2] ve" to "bitti ve",
+      "Böyle dedi.[2]" to "Böyle dedi.",
+      "Böyle dedi [3]." to "Böyle dedi.",
+      "[1] Kaynak kitap" to "bir Kaynak kitap",
     )
 
   private val allCases =
@@ -302,6 +318,7 @@ class TurkishSpeechNormalizerTest {
       "I °C0 12 II. ₺ 3,5", "1 XIX. 3,5 yüzyıl \$I ", "Ekim  'de XIX. 05", "0 XIX. 2 1", "X s.  0Ali'üV: ",
       "Sultan No.    1.250M.Ö.Bölüm ", "XIX. %5", "II. -5 kişi", "XIX. ISBN 975-08", "I. ve 5. Ordu",
       "XIX. 5'te", "XIX. 5. madde", "XIX. 1990'larda", "XIX. 2'nci", "II. -5", "Skor 3 -1 oldu",
+      "Skor 3 – 1 oldu", "12 —", "¶ 4. madde", "22/11 – 115", "1918 – 1914", "dedi—12 kişi",
     )
 
   /** Letter runs a table expansion may replace: abbreviation pieces, units, currency codes. */
@@ -438,7 +455,7 @@ class TurkishSpeechNormalizerTest {
     val alphabet =
       "0123456789012345678901234567890123456789...,,,%₺$€£''--––//::      " +
         "aeıioöuüçğşAEIİOÖUÜÇĞŞTLCDMVXkmsgdbyNrv°" +
-        "×÷<>±“”«»‘’—–•§©[]ßØŁĐÆŒ\u00A0"
+        "×÷<>±“”«»‘’—–•§¶©[]ßØŁĐÆŒ≤≥≈½√\u00A0"
     val steps: List<(String) -> String> =
       listOf(
         TurkishSpeechNormalizer::operators,

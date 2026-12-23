@@ -19,6 +19,8 @@
 use std::borrow::Cow;
 use std::io;
 use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Mutex, PoisonError};
 
 /// File name eSpeak-ng opens for its English fallback inside `espeak-ng-data`.
 const ENGLISH_DICTIONARY_NAME: &str = "en_dict";
@@ -29,23 +31,63 @@ const ENGLISH_DICTIONARY_NAME: &str = "en_dict";
 /// data is GPL-3.0-or-later, as is this application.
 const ENGLISH_DICTIONARY: &[u8] = include_bytes!("espeak/en_dict");
 
-/// Makes sure `espeak_data_dir` (an `espeak-ng-data` directory) holds an English
-/// dictionary. An existing `en_dict`, for example from an installed English voice, is
-/// left as it is. The file is written under a temporary name and renamed, so a
-/// concurrent reader sees either no dictionary or the complete one.
+/// Serialises the check and the write, so concurrent first calls in this process neither race
+/// on the staging file nor see a dictionary that another thread is still writing.
+static WRITE_LOCK: Mutex<()> = Mutex::new(());
+
+/// Distinguishes staging files of calls that cannot share the lock (other processes).
+static STAGING_SEQUENCE: AtomicU64 = AtomicU64::new(0);
+
+/// eSpeak-ng's dictionary hash table size, the first word of every `*_dict` file.
+const HASH_TABLE_SIZE: u32 = 1024;
+
+/// Makes sure `espeak_data_dir` (an `espeak-ng-data` directory) holds a usable English
+/// dictionary. An existing `en_dict` that passes eSpeak-ng's own header checks, for example from
+/// an installed English voice, is left as it is; a damaged one is replaced. The file is written
+/// under a name unique to this call and renamed into place, so a reader sees either the old file
+/// or the complete new one, and the result is checked again after the rename.
 pub(crate) fn ensure_english_dictionary(espeak_data_dir: &Path) -> io::Result<()> {
+    let _guard = WRITE_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
     let target = espeak_data_dir.join(ENGLISH_DICTIONARY_NAME);
-    if target.is_file() {
+    if is_usable_dictionary(&target) {
         return Ok(());
     }
     let staging = espeak_data_dir.join(format!(
-        ".{ENGLISH_DICTIONARY_NAME}.{}.tmp",
-        std::process::id()
+        ".{ENGLISH_DICTIONARY_NAME}.{}.{}.tmp",
+        std::process::id(),
+        STAGING_SEQUENCE.fetch_add(1, Ordering::Relaxed)
     ));
-    std::fs::write(&staging, ENGLISH_DICTIONARY)?;
-    std::fs::rename(&staging, &target).inspect_err(|_| {
+    let written = std::fs::write(&staging, ENGLISH_DICTIONARY)
+        .and_then(|()| std::fs::rename(&staging, &target));
+    if let Err(err) = written {
         let _ = std::fs::remove_file(&staging);
-    })
+        return Err(err);
+    }
+    if is_usable_dictionary(&target) {
+        Ok(())
+    } else {
+        Err(io::Error::other(format!(
+            "{} is incomplete after writing",
+            target.display()
+        )))
+    }
+}
+
+/// The checks eSpeak-ng's `LoadDictionary` makes before it builds the hash table: the file is
+/// longer than the table plus two header words, starts with the table size, and its rules
+/// offset lies inside the file.
+fn is_usable_dictionary(path: &Path) -> bool {
+    let Ok(bytes) = std::fs::read(path) else {
+        return false;
+    };
+    let word = |index: usize| {
+        bytes
+            .get(index * 4..index * 4 + 4)
+            .map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+    };
+    bytes.len() > HASH_TABLE_SIZE as usize + 8
+        && word(0) == Some(HASH_TABLE_SIZE)
+        && word(1).is_some_and(|rules| rules > 0 && (rules as usize) < bytes.len())
 }
 
 /// Telugu letters, spelled through the Telugu dictionary whatever the voice.
@@ -82,7 +124,7 @@ mod tests {
     fn bundled_dictionary_has_the_espeak_header() {
         // eSpeak-ng rejects a dictionary whose first word is not its hash table size (1024).
         assert_eq!(ENGLISH_DICTIONARY.len(), 168_204);
-        assert_eq!(&ENGLISH_DICTIONARY[..4], &1024u32.to_le_bytes());
+        assert_eq!(&ENGLISH_DICTIONARY[..4], &HASH_TABLE_SIZE.to_le_bytes());
     }
 
     #[test]
@@ -101,9 +143,27 @@ mod tests {
     #[test]
     fn installed_dictionary_is_kept() {
         let dir = scratch_dir("installed");
-        std::fs::write(dir.join("en_dict"), b"installed").unwrap();
+        // A structurally valid dictionary that differs from the bundled one.
+        let mut installed = HASH_TABLE_SIZE.to_le_bytes().to_vec();
+        installed.extend_from_slice(&1040u32.to_le_bytes());
+        installed.resize(1100, 0);
+        std::fs::write(dir.join("en_dict"), &installed).unwrap();
         ensure_english_dictionary(&dir).unwrap();
-        assert_eq!(std::fs::read(dir.join("en_dict")).unwrap(), b"installed");
+        assert_eq!(std::fs::read(dir.join("en_dict")).unwrap(), installed);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn failed_write_leaves_no_staging_file() {
+        let dir = scratch_dir("failed");
+        // A non-empty directory where the file belongs makes the rename fail.
+        std::fs::create_dir_all(dir.join("en_dict/occupied")).unwrap();
+        assert!(ensure_english_dictionary(&dir).is_err());
+        let names: Vec<_> = std::fs::read_dir(&dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        assert_eq!(names, vec![std::ffi::OsString::from("en_dict")]);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -111,6 +171,52 @@ mod tests {
     fn missing_directory_is_an_error() {
         let dir = scratch_dir("absent").join("espeak-ng-data");
         assert!(ensure_english_dictionary(&dir).is_err());
+    }
+
+    #[test]
+    fn concurrent_first_calls_all_succeed_with_the_complete_dictionary() {
+        const THREADS: usize = 6;
+        const ROUNDS: usize = 150;
+        for round in 0..ROUNDS {
+            let dir = scratch_dir(&format!("race-{round}"));
+            let start = std::sync::Arc::new(std::sync::Barrier::new(THREADS));
+            let workers: Vec<_> = (0..THREADS)
+                .map(|_| {
+                    let dir = dir.clone();
+                    let start = start.clone();
+                    std::thread::spawn(move || {
+                        start.wait();
+                        let result = ensure_english_dictionary(&dir);
+                        // A caller that got Ok must see the whole file, never a partial one.
+                        let seen = std::fs::read(dir.join("en_dict")).unwrap_or_default();
+                        (
+                            result.map_err(|err| err.to_string()),
+                            seen == ENGLISH_DICTIONARY,
+                        )
+                    })
+                })
+                .collect();
+            for worker in workers {
+                let (result, complete) = worker.join().unwrap();
+                assert_eq!(result, Ok(()), "round {round}");
+                assert!(complete, "round {round}: en_dict incomplete after Ok");
+            }
+            let leftovers = std::fs::read_dir(&dir).unwrap().count();
+            assert_eq!(leftovers, 1, "round {round}: staging files left behind");
+            std::fs::remove_dir_all(&dir).unwrap();
+        }
+    }
+
+    #[test]
+    fn damaged_dictionary_is_replaced() {
+        let dir = scratch_dir("damaged");
+        std::fs::write(dir.join("en_dict"), &ENGLISH_DICTIONARY[..100]).unwrap();
+        ensure_english_dictionary(&dir).unwrap();
+        assert_eq!(
+            std::fs::read(dir.join("en_dict")).unwrap(),
+            ENGLISH_DICTIONARY
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
