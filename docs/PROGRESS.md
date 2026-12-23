@@ -65,3 +65,8 @@ Sıradaki görev M0. Başlangıç commit: fe751ae426035629aab64de5f5065535b9357d
 - Ayrıntı: `docs/DECISIONS.md`.
 ### Durum
 - Tablet kabul testi: bekliyor (`docs/TEST_PLAN.md`).
+
+## 2026-12-23 — M2 son inceleme düzeltme turu (kod tamam; CI ve cihaz testi bekliyor)
+- Düzeltilen bulgular: katalog dizini önbelleği, gizli panelde ağır iş yok, bitmiş çeviri toplusunun korunması, yerelleştirilmiş hata nedenleri, kitapların yedekten çıkarılması, sayfa yönüne göre RTL sırası, tek normalleştirici revizyonu (4), silmede tek boşaltma yeri, bölme hatasında çökme yok, satır içi dipnot işaretleri, OCR indirme düğmesi, sayfa boru hattının `BookTextServices`e taşınması, bağlı harflerin açılması, iki kararsız cihaz testi.
+- Yerel kanıt: Rust `book_extract` testleri ve tüm crate testleri Mac'te geçti; saf Kotlin testleri (metin, sayfa kaynağı, çeviri deposu, panel view modeli, boru hattı, dil çözücü, önbellekler, yedek kuralları) yerel kotlinc + JUnit ile geçti. Ayrıntı: `.superpowers/sdd/2026-12-23-m2-text-translation-dual-pane/final-fix-report.md`.
+- Bekliyor: Robolectric/Room/Compose testleri ve emülatör kapısı CI'da; tablet kabul testi.
