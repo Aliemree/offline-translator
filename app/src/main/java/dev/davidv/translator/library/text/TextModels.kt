@@ -58,7 +58,9 @@ data class TextLine(
  * Text of one page. [geometryTrusted] is false when line positions could not be matched to the
  * rendered page. [ocrModel] names the recognizer for OCR pages: `"latin-v5"` or `"default"`.
  * [ocrRecommended] is true when the page is mostly image and its text came from a short text
- * layer only because no OCR engine was installed; OCR would likely read more.
+ * layer only because no OCR engine was installed; OCR would likely read more. [textDamaged] is
+ * true when the text layer's font maps many glyphs to no letter (see
+ * [TextNormalizer.hasDamagedGlyphs]), so letters and spaces are missing from the text.
  */
 @Serializable
 data class PageText(
@@ -69,6 +71,7 @@ data class PageText(
   val geometryTrusted: Boolean = true,
   val ocrModel: String? = null,
   val ocrRecommended: Boolean = false,
+  val textDamaged: Boolean = false,
 )
 
 /** One OCR line in bitmap pixels (top-left origin). */

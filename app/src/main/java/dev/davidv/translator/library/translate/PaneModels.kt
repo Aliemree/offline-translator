@@ -37,12 +37,17 @@ sealed interface PaneState {
     val stage: LoadingStage,
   ) : PaneState
 
-  /** [translating] is true while the translations of [segments] are still being made. */
+  /**
+   * [translating] is true while the translations of [segments] are still being made.
+   * [textDamaged] is true when the page's PDF font loses letters (see
+   * [dev.davidv.translator.library.text.PageText.textDamaged]).
+   */
   data class Ready(
     val pageIndex: Int,
     val segments: List<PaneSegment>,
     val translating: Boolean,
     val ocrQualityLow: Boolean,
+    val textDamaged: Boolean = false,
   ) : PaneState
 
   /** [sourceLanguage] is the catalog code of the book's language when it is known. */

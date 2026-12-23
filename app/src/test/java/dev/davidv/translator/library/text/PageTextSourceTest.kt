@@ -583,4 +583,15 @@ class PageTextSourceTest {
     const val AWAIT_MS = 5_000L
     val A4 = PdfPageSize(595f, 842f)
   }
+
+  @Test
+  fun pageWhoseFontLosesLettersIsMarkedDamaged() {
+    // A broken font map turns "j" into U+FFFD: "skończonej uroczystości".
+    val damaged = "skończone\uFFFDuroczystości, ponieważ zakładniczki nie można było uważa\uFFFD"
+    engine.layouts[0] = layout(0, List(6) { line(damaged, y = 100f + it * 14f) })
+    engine.layouts[1] = layout(1, listOf(line("Bu sayfa okunacak kadar uzun bir metin taşıyor.\uFFFD")))
+    val source = source(List(2) { A4 })
+    assertTrue(pageText(source, 0, "pl").textDamaged)
+    assertFalse(pageText(source, 1, "pl").textDamaged)
+  }
 }

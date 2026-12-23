@@ -297,6 +297,9 @@ private fun PaneContent(
             }
           }
         }
+        if (state.textDamaged) {
+          Banner(stringResource(R.string.pane_text_damaged), Modifier.testTag("pane-text-damaged"))
+        }
         if (state.translating) {
           LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
           Text(
@@ -931,17 +934,20 @@ private fun OcrPrompt(
   }
 }
 
-/** A message with its actions below it, so long text and large fonts never push a button away. */
+/**
+ * A message with its actions below it, so long text and large fonts never push a button away. A
+ * banner without [actions] is a note only.
+ */
 @Composable
 private fun Banner(
   message: String,
   modifier: Modifier = Modifier,
-  actions: @Composable () -> Unit,
+  actions: (@Composable () -> Unit)? = null,
 ) {
   Surface(color = MaterialTheme.colorScheme.secondaryContainer, modifier = modifier.fillMaxWidth()) {
-    Column(Modifier.padding(start = 16.dp, end = 8.dp, top = 8.dp)) {
+    Column(Modifier.padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = if (actions == null) 8.dp else 0.dp)) {
       Text(message, style = MaterialTheme.typography.bodyMedium)
-      Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) { actions() }
+      if (actions != null) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) { actions() }
     }
   }
 }

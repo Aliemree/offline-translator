@@ -450,6 +450,7 @@
     <string name="pane_retry">Retry</string>
     <string name="pane_ocr_low_quality">OCR quality is low. Download the quality pack for better text.</string>
     <string name="pane_download_quality_pack">Download quality pack</string>
+    <string name="pane_text_damaged">The text of this page may be damaged: the PDF\'s font leaves out some letters, so the source and its translation can have gaps.</string>
     <string name="pane_ocr_recommended">This book reads better with the OCR pack installed.</string>
     <string name="pane_language_unknown">The book\'s language couldn\'t be detected.</string>
     <string name="pane_choose_language">Choose language</string>

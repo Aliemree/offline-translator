@@ -359,4 +359,14 @@ class TextNormalizerTest {
     val raw = RawLine(text, 20f, 0f, 40f, 12f, 12f, 10f, x0, x1)
     assertEquals("\u05E9\u05B5\u05C1\u05DD", TextNormalizer.normalizeLine(raw, "he", rightToLeftPage = true)!!.text)
   }
+
+  @Test
+  fun damagedGlyphsNeedTenAndOnePercentOfLetters() {
+    val word = "uroczystości "
+    assertTrue(TextNormalizer.hasDamagedGlyphs(listOf((word + "\uFFFD").repeat(10))))
+    assertTrue(TextNormalizer.hasDamagedGlyphs(listOf((word + "\uF769").repeat(10))))
+    // One replaced ornament on a full page, as in a sound book, is no damage.
+    assertFalse(TextNormalizer.hasDamagedGlyphs(listOf(word.repeat(100) + "\uFFFD")))
+    assertFalse(TextNormalizer.hasDamagedGlyphs(listOf(word.repeat(200) + "\uFFFD".repeat(10))))
+  }
 }

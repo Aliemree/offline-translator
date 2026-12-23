@@ -478,9 +478,10 @@ class BookTextViewModel(
       return true
     }
     val qualityLow = prepared.origin == PageOrigin.OCR && needsQualityPack(code)
+    val damaged = prepared.window.any { it.pageIndex == page && it.textDamaged }
     val sources = segments.map { PaneSegment(it.id, it.text, null, it.paragraphIndex, it.pageSpans) }
     if (!translate) {
-      finish(page, PaneState.Ready(page, sources, translating = false, ocrQualityLow = qualityLow))
+      finish(page, PaneState.Ready(page, sources, translating = false, ocrQualityLow = qualityLow, textDamaged = damaged))
       return true
     }
     // Translations already cached are shown at once; only the rest waits for the engine.
@@ -489,7 +490,7 @@ class BookTextViewModel(
       try {
         text.translatedPageSegments(segments, code, priority) { cached ->
           val partial = sources.zip(cached) { source, translation -> translation?.let { merge(source, it) } ?: source }
-          publish(PaneState.Ready(page, partial, translating = true, ocrQualityLow = qualityLow))
+          publish(PaneState.Ready(page, partial, translating = true, ocrQualityLow = qualityLow, textDamaged = damaged))
         }
       } catch (e: CancellationException) {
         throw e
@@ -501,7 +502,7 @@ class BookTextViewModel(
         publish(PaneState.Failed(page, failureReason(e), sources))
         return true
       }
-    finish(page, PaneState.Ready(page, merge(sources, translated), translating = false, ocrQualityLow = qualityLow))
+    finish(page, PaneState.Ready(page, merge(sources, translated), translating = false, ocrQualityLow = qualityLow, textDamaged = damaged))
     return true
   }
 

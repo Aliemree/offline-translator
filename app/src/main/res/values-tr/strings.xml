@@ -412,6 +412,7 @@
     <string name="pane_retry">Yeniden dene</string>
     <string name="pane_ocr_low_quality">OCR kalitesi düşük. Daha iyi metin için kalite paketini indirin.</string>
     <string name="pane_download_quality_pack">Kalite paketini indir</string>
+    <string name="pane_text_damaged">Bu sayfanın metni bozuk olabilir: PDF\'teki yazı tipi bazı harfleri vermiyor, bu yüzden metinde ve çevirisinde eksikler olabilir.</string>
     <string name="pane_ocr_recommended">OCR paketi kurulursa daha iyi okunur.</string>
     <string name="pane_language_unknown">Kitabın dili algılanamadı.</string>
     <string name="pane_choose_language">Dil seç</string>

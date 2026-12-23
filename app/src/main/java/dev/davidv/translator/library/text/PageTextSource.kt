@@ -315,6 +315,7 @@ class PageTextSource(
       lines = classified.body.map { it.scaled(scale) },
       furniture = classified.furniture.map { it.scaled(scale) },
       geometryTrusted = transform != null,
+      textDamaged = TextNormalizer.hasDamagedGlyphs(page.blocks.flatMap { block -> block.lines.map { it.text } }),
     )
   }
 

@@ -1108,4 +1108,11 @@ class BookTextViewModelTest {
     const val DRAIN_ROUNDS = 40
     val CATALOG = setOf("en", "tr", "he")
   }
+
+  @Test
+  fun pageWithDamagedTextIsShownWithItsNote() {
+    access.pages[0] = page(0, "Born in a town. Bad one.").copy(textDamaged = true)
+    val vm = viewModel()
+    assertTrue(vm.awaitReady(0).textDamaged)
+  }
 }

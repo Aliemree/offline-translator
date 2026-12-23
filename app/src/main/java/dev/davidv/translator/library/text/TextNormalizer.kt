@@ -40,6 +40,12 @@ object TextNormalizer {
 
   private const val BRACKETS = "()[]{}"
 
+  /** The Basic Multilingual Plane's private use area. */
+  private val PRIVATE_USE = 0xE000..0xF8FF
+
+  private const val DAMAGED_MIN_GLYPHS = 10
+  private const val DAMAGED_MIN_SHARE = 0.01f
+
   /** CJK symbols and punctuation, such as 。 、 「 」. */
   private val CJK_PUNCTUATION = 0x3000..0x303F
 
@@ -348,6 +354,27 @@ object TextNormalizer {
       -> true
       else -> false
     }
+  }
+
+  /**
+   * True when the raw extracted [texts] of a page hold at least [DAMAGED_MIN_GLYPHS] glyphs that
+   * the PDF's font maps to no letter (U+FFFD, or the private use area, where broken font maps put
+   * letters such as small capitals and ligatures), and these make up at least [DAMAGED_MIN_SHARE]
+   * of the letters. Such a page silently loses letters and spaces ("skończone�uroczystości"),
+   * while a single unmapped ornament on a sound page does not count.
+   */
+  fun hasDamagedGlyphs(texts: List<String>): Boolean {
+    var damaged = 0
+    var letters = 0
+    for (text in texts) {
+      for (c in text) {
+        when {
+          c == REPLACEMENT_CHARACTER || c.code in PRIVATE_USE -> damaged++
+          c.isLetter() -> letters++
+        }
+      }
+    }
+    return damaged >= DAMAGED_MIN_GLYPHS && damaged >= DAMAGED_MIN_SHARE * letters
   }
 
   /** True when at least half of the strongly directional characters are right-to-left. */
