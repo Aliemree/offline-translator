@@ -73,15 +73,43 @@ object Segmenter {
 
   private val deAbbreviations = setOf("Nr.", "bzw.", "ca.", "z.B.", "usw.", "S.")
 
-  private val frAbbreviations = setOf("M.", "Mme.", "Mlle.", "p.", "etc.")
+  private val frAbbreviations = setOf("M.", "MM.", "Mme.", "Mlle.", "p.", "etc.")
 
-  /** Abbreviations per language; every language also uses the English list for citations. */
+  private val esAbbreviations = setOf("Sr.", "Sra.", "Srta.", "D.", "Dña.", "Ud.", "Uds.", "pág.")
+
+  private val itAbbreviations = setOf("Sig.", "Sigg.", "Sig.ra", "Dott.", "Prof.ssa", "pag.")
+
+  private val ptAbbreviations = setOf("Sr.", "Sra.", "Srs.", "D.", "Exmo.", "Exma.", "pág.")
+
+  private val nlAbbreviations = setOf("dhr.", "mevr.", "mej.", "jhr.", "mr.", "blz.", "bijv.")
+
+  private val plAbbreviations = setOf("ks.", "św.", "ul.", "tzw.", "np.", "itd.", "r.")
+
+  private val ruAbbreviations = setOf("г.", "гг.", "т.е.", "т.д.", "т.п.", "им.", "ул.", "стр.", "см.")
+
+  /** Greek: κ. (κύριος, Mr.) and κα. (κυρία, Mrs.) are lowercase, so the initial rule misses them. */
+  private val elAbbreviations = setOf("κ.", "κα.", "κκ.", "π.χ.", "δηλ.", "αρ.", "σελ.")
+
+  /**
+   * Abbreviations per language; every language also uses the English list for citations. They
+   * are matched without regard to case, so a heading in capitals ("SEARCH FOR MR. HYDE") keeps
+   * its abbreviations too.
+   */
   private val abbreviationsByLanguage =
     mapOf(
       "tr" to trAbbreviations + enAbbreviations,
       "de" to deAbbreviations + enAbbreviations,
       "fr" to frAbbreviations + enAbbreviations,
-    )
+      "es" to esAbbreviations + enAbbreviations,
+      "it" to itAbbreviations + enAbbreviations,
+      "pt" to ptAbbreviations + enAbbreviations,
+      "nl" to nlAbbreviations + enAbbreviations,
+      "pl" to plAbbreviations + enAbbreviations,
+      "ru" to ruAbbreviations + enAbbreviations,
+      "el" to elAbbreviations + enAbbreviations,
+    ).mapValues { (language, list) -> list.mapTo(HashSet()) { it.lowercase(Locale.forLanguageTag(language)) } }
+
+  private val defaultAbbreviations = enAbbreviations.mapTo(HashSet()) { it.lowercase(Locale.ROOT) }
 
   /** Languages whose OCR may read a sentence-initial "İ" as "i". */
   private val dottedCapitalILanguages = setOf("tr", "az")
@@ -675,16 +703,15 @@ object Segmenter {
     val word = token.dropLast(1)
     if (word.isEmpty()) return false
     val language = locale.language
-    val abbreviations = abbreviationsByLanguage[language] ?: enAbbreviations
-    if (token == "No.") return text[next].isDigit()
-    if (token in abbreviations || decapitalized(token) in abbreviations) return true
+    val abbreviations = abbreviationsByLanguage[language] ?: defaultAbbreviations
+    val lower = token.lowercase(locale)
+    if (lower == "no.") return text[next].isDigit()
+    if (lower in abbreviations) return true
     if (word.codePointCount(0, word.length) == 1 && Character.isUpperCase(word.codePointAt(0))) return true
     if (dottedInitials.matches(token)) return true
     val ordinal = digitsOnly.matches(word) || romanNumeral.matches(word)
     return ordinal && language in ordinalPeriodLanguages && Character.isLetter(text.codePointAt(next))
   }
-
-  private fun decapitalized(token: String): String = token.replaceFirstChar { it.lowercase() }
 
   private fun trimmed(
     paragraph: Paragraph,

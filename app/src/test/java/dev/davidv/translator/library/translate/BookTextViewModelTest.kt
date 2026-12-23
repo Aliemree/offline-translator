@@ -451,7 +451,8 @@ class BookTextViewModelTest {
   @Test
   fun failedSegmentShowsOriginalAndSuspectKeepsTranslation() {
     access.pages[0] = page(0, "Born in 1975. Bad one.")
-    engine.translate = { if (it == "Bad one.") throw TranslationFailedException("bad") else "tr:${it.replace("1975", "")}" }
+    // The number is lost on the first try and, as the placeholder "[1]", on the second.
+    engine.translate = { if (it == "Bad one.") throw TranslationFailedException("bad") else "tr:${it.replace("1975", "").replace(" [1]", "")}" }
     val vm = viewModel()
 
     val segments = vm.awaitReady(0).segments

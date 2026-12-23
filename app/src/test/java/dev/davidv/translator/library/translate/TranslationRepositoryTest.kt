@@ -297,16 +297,45 @@ class TranslationRepositoryTest {
   @Test
   fun lostNumbersAreFlaggedNotDropped() =
     runBlocking {
-      engine.translate = { it.replace("1975", "").replace("(2a)", "") }
+      // The number is lost again on the second try, where it is the placeholder "[1]".
+      engine.translate = { it.replace("1975", "").replace("(2a)", "").replace("[1]", "") }
       val result = translate(segments("In 1975 it ended.", "See note (2a).", "Book II° (1) is short.", "No numbers."))
       assertEquals(
         listOf(TranslationStatus.SUSPECT, TranslationStatus.SUSPECT, TranslationStatus.TRANSLATED, TranslationStatus.TRANSLATED),
         result.map { it.status },
       )
       assertEquals("In  it ended.", result[0].text)
+      assertEquals(listOf("In [1] it ended.", "See note ([1]a)."), engine.translateCalls[1])
       // The flag is worked out again for a cached row.
       assertEquals(result, translate(segments("In 1975 it ended.", "See note (2a).", "Book II° (1) is short.", "No numbers.")))
-      assertEquals(1, engine.translateCalls.size)
+      assertEquals(2, engine.translateCalls.size)
+    }
+
+  @Test
+  fun changedNumbersAreTranslatedAgainBehindPlaceholders() =
+    runBlocking {
+      engine.pairs = setOf("de" to "tr")
+      // The first try garbles the date; the second sees placeholders and keeps them.
+      engine.translate = { text ->
+        when (text) {
+          "Am 4. Mai 1771" -> "4'te 17 Mayıs 2017"
+          "Am [1]. Mai [2]" -> "[1]'de. Mayıs [2]"
+          else -> "tr:$text"
+        }
+      }
+      val result = translate(segments("Am 4. Mai 1771", "Ohne Zahl."), source = "de")
+      assertEquals(listOf("4'te. Mayıs 1771", "tr:Ohne Zahl."), result.texts())
+      assertEquals(listOf(TranslationStatus.TRANSLATED, TranslationStatus.TRANSLATED), result.map { it.status })
+      assertEquals(listOf(listOf("Am 4. Mai 1771", "Ohne Zahl."), listOf("Am [1]. Mai [2]")), engine.translateCalls)
+    }
+
+  @Test
+  fun capitalizedHeadingIsTranslatedInSentenceCaseAndShownInCapitals() =
+    runBlocking {
+      engine.translate = { if (it == "Story of the door") "Kapının hikayesi" else "tr:$it" }
+      val result = translate(segments("STORY OF THE DOOR"))
+      assertEquals(listOf("KAPININ HİKAYESİ"), result.texts())
+      assertEquals(listOf(listOf("Story of the door")), engine.translateCalls)
     }
 
   @Test
@@ -328,7 +357,8 @@ class TranslationRepositoryTest {
   @Test
   fun changedNumbersAreFlagged() =
     runBlocking {
-      engine.translate = { it.replace("10000", "1000") }
+      // The second try, behind placeholders, changes the number again.
+      engine.translate = { it.replace("10000", "1000").replace("[1] coins", "1000 coins") }
       val result = translate(segments("It cost 10000 coins.", "At 3:00 they left."))
       assertEquals(listOf(TranslationStatus.SUSPECT, TranslationStatus.TRANSLATED), result.map { it.status })
     }

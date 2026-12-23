@@ -805,4 +805,22 @@ class SegmenterTest {
     assertEquals(listOf("「見せて下さい。 」", "「よろしく賴むよ。 」"), segments.map { it.text })
     assertEquals(listOf(0, 1), segments.map { it.paragraphIndex })
   }
+
+  @Test
+  fun abbreviationsInCapitalsDoNotSplit() {
+    assertEquals(listOf("SEARCH FOR MR. HYDE"), texts(listOf("SEARCH FOR MR. HYDE"), locale = en))
+    assertEquals(listOf("INCIDENT OF DR. LANYON"), texts(listOf("INCIDENT OF DR. LANYON"), locale = en))
+  }
+
+  @Test
+  fun languageAbbreviationsDoNotSplit() {
+    assertEquals(
+      listOf("Μετά το πρόγευμα η κ. Μαλβίνα έφυγε.", "Ήταν αργά."),
+      texts(listOf("Μετά το πρόγευμα η κ. Μαλβίνα έφυγε. Ήταν αργά."), locale = Locale.forLanguageTag("el")),
+    )
+    assertEquals(
+      listOf("La Sra. Doña Pepa llegó.", "Era tarde."),
+      texts(listOf("La Sra. Doña Pepa llegó. Era tarde."), locale = Locale.forLanguageTag("es")),
+    )
+  }
 }

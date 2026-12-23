@@ -226,6 +226,7 @@ class TranslationRepository(
     val texts = todo.map { segments[it].text }
     try {
       put(todo, texts, translateChecked(source, texts.map { TranslationInput.forEngine(it, source) }), results)
+      retryNumbers(source, todo.filter { results[it]?.status == TranslationStatus.SUSPECT }, segments, results)
       return null
     } catch (e: TranslationFailedException) {
       if (todo.size == 1) {
@@ -238,6 +239,35 @@ class TranslationRepository(
     val first = translateSplitting(source, todo.subList(0, half), segments, results)
     val second = translateSplitting(source, todo.subList(half, todo.size), segments, results)
     return first ?: second
+  }
+
+  /**
+   * Translates [suspect] segments, whose translation changed or lost a number, once more with
+   * every number replaced by a placeholder (see [TranslationInput.protectNumbers]). A segment
+   * takes the new translation only when every placeholder came back once and no digit was added;
+   * otherwise, or when the engine fails, it keeps its first translation and stays suspect.
+   */
+  private fun retryNumbers(
+    source: String,
+    suspect: List<Int>,
+    segments: List<Segment>,
+    results: Array<TranslatedSegment?>,
+  ) {
+    if (suspect.isEmpty()) return
+    val protected = suspect.map { TranslationInput.protectNumbers(TranslationInput.forEngine(segments[it].text, source)) }
+    val translated =
+      try {
+        translateChecked(source, protected.map { it.text })
+      } catch (e: TranslationFailedException) {
+        Log.w(TAG, "Number retry of ${suspect.size} segments failed", e)
+        return
+      }
+    suspect.forEachIndexed { n, i ->
+      val restored = TranslationInput.restoreNumbers(translated[n], protected[n]) ?: return@forEachIndexed
+      val original = segments[i].text
+      val text = tidyTranslation(withoutAddedDash(original, TranslationInput.fromEngine(original, restored)))
+      if (status(original, text) == TranslationStatus.TRANSLATED) results[i] = TranslatedSegment(text, TranslationStatus.TRANSLATED)
+    }
   }
 
   private fun translateChecked(
@@ -258,7 +288,7 @@ class TranslationRepository(
     results: Array<TranslatedSegment?>,
   ) {
     indices.forEachIndexed { n, i ->
-      val text = tidyTranslation(withoutAddedDash(texts[n], translated[n]))
+      val text = tidyTranslation(withoutAddedDash(texts[n], TranslationInput.fromEngine(texts[n], translated[n])))
       results[i] = TranslatedSegment(text, status(texts[n], text))
     }
   }
