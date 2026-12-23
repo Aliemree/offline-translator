@@ -1,13 +1,14 @@
-<?xml version="1.0" encoding="utf-8"?><!--
-   Sample backup rules file; uncomment and customize as necessary.
-   See https://developer.android.com/guide/topics/data/autobackup
-   for details.
-   Note: This file is ignored for devices older that API 31
-   See https://developer.android.com/about/versions/12/backup-restore
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+   Auto Backup rules for Android 11 (API 30) and earlier; Android 12 and later read
+   data_extraction_rules.xml. Imported books and their database (page text, translations, reading
+   positions) are personal content and are never backed up. Everything else keeps the platform
+   default.
 -->
 <full-backup-content>
-    <!--
-   <include domain="sharedpref" path="."/>
-   <exclude domain="sharedpref" path="device.xml"/>
--->
+    <exclude domain="database" path="okumahane.db" />
+    <exclude domain="database" path="okumahane.db-wal" />
+    <exclude domain="database" path="okumahane.db-shm" />
+    <exclude domain="database" path="okumahane.db-journal" />
+    <exclude domain="file" path="books/" />
 </full-backup-content>
