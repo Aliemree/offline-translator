@@ -3,7 +3,8 @@
 //! One page goes through a fixed order of stages: decode (long side capped),
 //! perspective warp by the page quad, quarter turns, fine deskew, illumination
 //! normalization, denoise, brightness/contrast/sharpness, CLAHE (colour and
-//! gray) and Sauvola binarization (black and white). The order follows the
+//! gray) and Sauvola binarization followed by isolated-speck removal (black
+//! and white). The order follows the
 //! dependency between stages: contrast equalization and thresholding must see
 //! a page whose lighting is already flat.
 //!
@@ -38,8 +39,10 @@ pub const MAX_LONG_SIDE: u32 = 3508;
 pub(crate) const DEFAULT_CLAHE_CLIP: f32 = 4.0;
 /// CLAHE tile grid per side.
 pub(crate) const DEFAULT_CLAHE_TILES: u32 = 8;
-/// Sauvola sensitivity `k` in `T = m · (1 + k · (s / R − 1))`.
-pub(crate) const DEFAULT_SAUVOLA_K: f32 = 0.25;
+/// Sauvola sensitivity `k` in `T = m · (1 + k · (s / R − 1))`. 0.15 keeps
+/// light pencil (about 40 levels below the paper) while clean paper with
+/// sensor noise stays white.
+pub(crate) const DEFAULT_SAUVOLA_K: f32 = 0.15;
 /// Smallest Sauvola window; larger pages use 1/40 of the short side.
 pub(crate) const DEFAULT_SAUVOLA_WINDOW_MIN: u32 = 31;
 /// Output rows per Sauvola strip.
@@ -57,11 +60,36 @@ const GUIDED_EPS: f32 = 100.0;
 const GUIDED_STRIP_ROWS: u32 = 32;
 const DESKEW_MAX_DEGREES: f32 = 3.0;
 const DESKEW_STEP_DEGREES: f32 = 0.25;
+/// The best deskew angle must beat 0° by this projection score ratio; text
+/// lines skewed by one step already score about 1.4×, while textures without
+/// lines stay within a few percent.
+const DESKEW_MIN_GAIN: f64 = 1.10;
 /// Rows between cancellation polls inside per-row loops.
 const CANCEL_POLL_ROWS: u32 = 64;
 /// Lower bound of the estimated background, so dark regions are not
 /// amplified into noise by the division.
 const MIN_BACKGROUND: f32 = 8.0;
+/// Box blur radius, in quarter-scale pixels, applied after the background
+/// closing; small so the background follows soft shadow edges.
+const ILLUMINATION_BLUR_RADIUS: usize = 2;
+/// Percentile of the quarter-scale background taken as the page paper level.
+const PAPER_PERCENTILE: f32 = 0.95;
+/// Background darker than this fraction of the paper level is not treated as
+/// shadow: such regions are pictures and keep their tone.
+const ILLUMINATION_NONE_RATIO: f32 = 0.30;
+/// Background at or above this fraction of the paper level is fully
+/// flattened; between the two ratios the correction fades out.
+const ILLUMINATION_FULL_RATIO: f32 = 0.38;
+/// CLAHE leaves luma at or above `paper − CLAHE_PAPER_MARGIN` unchanged, where
+/// `paper` is the 75th luma percentile, and fades the full mapping in over
+/// `CLAHE_PAPER_RAMP` levels below it.
+const CLAHE_PAPER_MARGIN: i32 = 12;
+const CLAHE_PAPER_RAMP: f32 = 64.0;
+/// Black components up to this many pixels are specks when isolated.
+pub(crate) const SPECK_MAX_AREA: usize = 9;
+/// A speck is isolated when no other black pixel lies within this many
+/// pixels of its bounding box; dots of i, ç, ş and Arabic letters are closer.
+pub(crate) const SPECK_ISOLATION: u32 = 12;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
 pub enum ColorMode {
@@ -228,7 +256,8 @@ fn run_pipeline(
         let binary = skew_binary_quarter(&data, w, h, ch);
         let angle = estimate_skew_degrees(&binary);
         if angle.abs() >= DESKEW_STEP_DEGREES / 2.0 {
-            data = rotate_small_raw(&data, w, h, ch, angle);
+            let paper = estimate_paper_color(&data, w, h, ch);
+            data = rotate_small_raw(&data, w, h, ch, angle, &paper[..ch]);
             deskew_degrees = angle;
         }
     }
@@ -240,11 +269,7 @@ fn run_pipeline(
     mark(Stage::Illumination)?;
 
     if request.params.denoise {
-        data = if mode == ColorMode::BlackWhite {
-            median3_raw(&data, w, h, cancel)?
-        } else {
-            guided_denoise(&data, w, h, ch, GUIDED_RADIUS, GUIDED_EPS, cancel)?
-        };
+        data = guided_denoise(&data, w, h, ch, GUIDED_RADIUS, GUIDED_EPS, cancel)?;
     }
     mark(Stage::Denoise)?;
 
@@ -270,6 +295,7 @@ fn run_pipeline(
             ch,
             DEFAULT_CLAHE_CLIP,
             DEFAULT_CLAHE_TILES,
+            true,
             cancel,
         )?;
     }
@@ -286,6 +312,9 @@ fn run_pipeline(
             cancel,
         )?
         .into_raw();
+        if request.params.denoise {
+            remove_isolated_specks(&mut data, w, h, SPECK_MAX_AREA, SPECK_ISOLATION, cancel)?;
+        }
         PageEncoding::Bilevel
     } else {
         PageEncoding::Jpeg
@@ -523,6 +552,7 @@ pub(crate) fn estimate_skew_degrees(binary_quarter: &GrayImage) -> f32 {
     let mut hist = vec![0u64; bins];
     let steps = (DESKEW_MAX_DEGREES / DESKEW_STEP_DEGREES).round() as i32;
     let mut best = (0.0f32, 0u64);
+    let mut level_score = 0u64;
     for i in 0..=(2 * steps) {
         // 0, +1, -1, +2, -2, …: smaller corrections are tried first and win ties.
         let k = if i % 2 == 1 { (i + 1) / 2 } else { -(i / 2) };
@@ -535,9 +565,15 @@ pub(crate) fn estimate_skew_degrees(binary_quarter: &GrayImage) -> f32 {
             hist[bin] += 1;
         }
         let score: u64 = hist.iter().map(|c| c * c).sum();
+        if i == 0 {
+            level_score = score;
+        }
         if score > best.1 {
             best = (angle, score);
         }
+    }
+    if (best.1 as f64) < level_score as f64 * DESKEW_MIN_GAIN {
+        return 0.0;
     }
     best.0
 }
@@ -550,15 +586,18 @@ pub(crate) fn rotate_small<P: Pixel<Subpixel = u8>>(
     degrees: f32,
 ) -> ImageBuffer<P, Vec<u8>> {
     let (w, h) = img.dimensions();
-    let data = rotate_small_raw(img.as_raw(), w, h, P::CHANNEL_COUNT as usize, degrees);
+    let ch = P::CHANNEL_COUNT as usize;
+    let data = rotate_small_raw(img.as_raw(), w, h, ch, degrees, &[255u8; 4][..ch]);
     ImageBuffer::from_raw(w, h, data).expect("rotation keeps the buffer size")
 }
 
-fn rotate_small_raw(src: &[u8], w: u32, h: u32, ch: usize, degrees: f32) -> Vec<u8> {
+/// `rotate_small` on an interleaved buffer; corners the rotation uncovers
+/// get `fill` (one value per channel), normally the page's paper colour.
+fn rotate_small_raw(src: &[u8], w: u32, h: u32, ch: usize, degrees: f32, fill: &[u8]) -> Vec<u8> {
     let (wu, hu) = (w as usize, h as usize);
     let (sin, cos) = degrees.to_radians().sin_cos();
     let (cx, cy) = (w as f32 / 2.0, h as f32 / 2.0);
-    let mut out = vec![255u8; wu * hu * ch];
+    let mut out: Vec<u8> = fill.iter().copied().cycle().take(wu * hu * ch).collect();
     for v in 0..hu {
         let dy = v as f32 + 0.5 - cy;
         for u in 0..wu {
@@ -583,6 +622,42 @@ fn rotate_small_raw(src: &[u8], w: u32, h: u32, ch: usize, degrees: f32) -> Vec<
     out
 }
 
+/// Paper colour of a page: per channel, the 90th percentile of every fourth
+/// pixel of every fourth row. Text and pictures cover far less than 90 % of
+/// a page, so the percentile lands on paper. Gray input fills only index 0.
+pub(crate) fn estimate_paper_color(data: &[u8], w: u32, h: u32, ch: usize) -> [u8; 3] {
+    let (wu, hu) = (w as usize, h as usize);
+    let mut hist = [[0u32; 256]; 3];
+    let mut n = 0u32;
+    for y in (0..hu).step_by(4) {
+        for x in (0..wu).step_by(4) {
+            let i = (y * wu + x) * ch;
+            for c in 0..ch {
+                hist[c][data[i + c] as usize] += 1;
+            }
+            n += 1;
+        }
+    }
+    let mut paper = [255u8; 3];
+    for c in 0..ch {
+        paper[c] = percentile_of(&hist[c], n, 0.90);
+    }
+    paper
+}
+
+/// Smallest value whose cumulative count reaches `q · n`.
+fn percentile_of(hist: &[u32; 256], n: u32, q: f32) -> u8 {
+    let target = ((n as f64) * q as f64).ceil().max(1.0) as u64;
+    let mut cum = 0u64;
+    for (v, &c) in hist.iter().enumerate() {
+        cum += c as u64;
+        if cum >= target {
+            return v as u8;
+        }
+    }
+    255
+}
+
 #[cfg(test)]
 pub(crate) fn normalize_illumination_gray(
     img: &mut GrayImage,
@@ -603,8 +678,10 @@ pub(crate) fn normalize_illumination_rgb(
 
 /// Divides each channel by its estimated paper background, so the paper
 /// becomes white and soft shadows vanish: `out = I / bg × 255`. The
-/// background is a quarter-scale maximum filter (removes text) followed by a
-/// box blur, upsampled bilinearly per row.
+/// background is a quarter-scale morphological closing (maximum, then
+/// minimum with the same radius) followed by a small box blur, upsampled
+/// bilinearly per row. Regions much darker than the paper level are treated
+/// as pictures and keep their tone (see `effective_background`).
 fn normalize_illumination_raw(
     data: &mut [u8],
     w: u32,
@@ -616,12 +693,25 @@ fn normalize_illumination_raw(
     let qh = h.div_ceil(4).max(1);
     let small = downscale_area(data, w, h, ch, qw, qh);
     let (qw_us, qh_us) = (qw as usize, qh as usize);
-    let max_radius = (qw.max(qh) / 64).clamp(3, 32) as usize;
+    let radius = (qw.max(qh) / 64).clamp(3, 32) as usize;
     let mut planes: Vec<Vec<f32>> = Vec::with_capacity(ch);
     for c in 0..ch {
         let plane: Vec<u8> = small.iter().skip(c).step_by(ch).copied().collect();
-        let maxed = max_filter(&plane, qw_us, qh_us, max_radius);
-        planes.push(box_blur(&maxed, qw_us, qh_us, 2 * max_radius));
+        // Closing: the maximum removes text, the minimum with the same radius
+        // pulls the result back to the edges of shadows and pictures.
+        let maxed = max_filter(&plane, qw_us, qh_us, radius);
+        let closed = min_filter(&maxed, qw_us, qh_us, radius);
+        let mut bg = box_blur(&closed, qw_us, qh_us, ILLUMINATION_BLUR_RADIUS);
+        let mut hist = [0u32; 256];
+        for &v in &bg {
+            hist[v.round().clamp(0.0, 255.0) as usize] += 1;
+        }
+        let paper =
+            (percentile_of(&hist, bg.len() as u32, PAPER_PERCENTILE) as f32).max(MIN_BACKGROUND);
+        for v in &mut bg {
+            *v = effective_background(*v, paper);
+        }
+        planes.push(bg);
     }
     drop(small);
     cancel.check()?;
@@ -651,6 +741,23 @@ fn normalize_illumination_raw(
     Ok(())
 }
 
+/// Divisor for one background sample. Shadows (background at least
+/// `ILLUMINATION_FULL_RATIO` of the paper level) divide by the background,
+/// which turns shaded paper white. Much darker regions are pictures: they
+/// divide by the paper level, which keeps their tone. In between, the
+/// divisor moves linearly from one to the other.
+fn effective_background(bg: f32, paper: f32) -> f32 {
+    let ratio = bg / paper;
+    let full = if ratio >= ILLUMINATION_FULL_RATIO {
+        1.0
+    } else if ratio <= ILLUMINATION_NONE_RATIO {
+        0.0
+    } else {
+        (ratio - ILLUMINATION_NONE_RATIO) / (ILLUMINATION_FULL_RATIO - ILLUMINATION_NONE_RATIO)
+    };
+    (full * bg + (1.0 - full) * paper).max(MIN_BACKGROUND)
+}
+
 /// Two neighbouring sample indices and the weight of the second for a
 /// continuous coordinate clamped to `[0, n − 1]`.
 fn bilinear_tap(pos: f32, n: usize) -> (usize, usize, f32) {
@@ -662,21 +769,29 @@ fn bilinear_tap(pos: f32, n: usize) -> (usize, usize, f32) {
 
 /// Separable maximum over a `(2r + 1)²` window clipped at the borders.
 fn max_filter(src: &[u8], w: usize, h: usize, r: usize) -> Vec<u8> {
+    rank_filter(src, w, h, r, true)
+}
+
+/// Separable minimum over a `(2r + 1)²` window clipped at the borders.
+fn min_filter(src: &[u8], w: usize, h: usize, r: usize) -> Vec<u8> {
+    rank_filter(src, w, h, r, false)
+}
+
+fn rank_filter(src: &[u8], w: usize, h: usize, r: usize, max: bool) -> Vec<u8> {
+    let pick = |a: u8, b: u8| if max { a.max(b) } else { a.min(b) };
     let mut tmp = vec![0u8; w * h];
     for y in 0..h {
         let row = &src[y * w..(y + 1) * w];
         for x in 0..w {
-            tmp[y * w + x] = *row[x.saturating_sub(r)..(x + r + 1).min(w)]
-                .iter()
-                .max()
-                .unwrap_or(&0);
+            let window = &row[x.saturating_sub(r)..(x + r + 1).min(w)];
+            tmp[y * w + x] = window.iter().copied().reduce(pick).unwrap_or(0);
         }
     }
     let mut out = vec![0u8; w * h];
     for y in 0..h {
         let (ya, yb) = (y.saturating_sub(r), (y + r + 1).min(h));
         for x in 0..w {
-            out[y * w + x] = (ya..yb).map(|yy| tmp[yy * w + x]).max().unwrap_or(0);
+            out[y * w + x] = (ya..yb).map(|yy| tmp[yy * w + x]).reduce(pick).unwrap_or(0);
         }
     }
     out
@@ -709,36 +824,101 @@ fn box_blur(src: &[u8], w: usize, h: usize, r: usize) -> Vec<f32> {
     out
 }
 
-#[cfg(test)]
-pub(crate) fn median3(img: &GrayImage, cancel: &CancelToken) -> Result<GrayImage, ScanError> {
-    let (w, h) = img.dimensions();
-    let data = median3_raw(img.as_raw(), w, h, cancel)?;
-    GrayImage::from_raw(w, h, data).ok_or_else(|| ScanError::invalid("buffer size mismatch"))
-}
-
-/// 3×3 median with replicated borders; removes isolated salt-and-pepper
-/// specks while keeping strokes at least two pixels wide.
-fn median3_raw(src: &[u8], w: u32, h: u32, cancel: &CancelToken) -> Result<Vec<u8>, ScanError> {
+/// Removes isolated specks from a bilevel page (black 0, white 255).
+///
+/// A speck is an 8-connected black component of at most `max_area` pixels
+/// with no other black pixel within `isolation` pixels of its bounding box.
+/// Small marks close to other ink (dots of i, ç, ş, Arabic letters, full
+/// stops) are kept, as is every larger component. Returns the number of
+/// components removed.
+///
+/// Components are explored with a search capped at `max_area + 1` pixels.
+/// Pixels of larger components are marked as they are met, so every black
+/// pixel is explored a bounded number of times and no label image exists.
+pub(crate) fn remove_isolated_specks(
+    data: &mut [u8],
+    w: u32,
+    h: u32,
+    max_area: usize,
+    isolation: u32,
+    cancel: &CancelToken,
+) -> Result<usize, ScanError> {
+    // Black pixels already handled and kept; restored to 0 at the end.
+    const KEPT: u8 = 1;
+    // Pixels of the component being examined.
+    const CURRENT: u8 = 2;
     let (wu, hu) = (w as usize, h as usize);
-    let mut out = vec![0u8; wu * hu];
-    for y in 0..hu {
-        if y as u32 % CANCEL_POLL_ROWS == 0 {
+    let iso = isolation as usize;
+    let mut comp: Vec<usize> = Vec::with_capacity(max_area + 1);
+    let mut removed = 0usize;
+    for start in 0..wu * hu {
+        if start % (wu * CANCEL_POLL_ROWS as usize) == 0 {
             cancel.check()?;
         }
-        let rows = [y.saturating_sub(1), y, (y + 1).min(hu - 1)];
-        for x in 0..wu {
-            let cols = [x.saturating_sub(1), x, (x + 1).min(wu - 1)];
-            let mut v = [0u8; 9];
-            for (i, &yy) in rows.iter().enumerate() {
-                for (j, &xx) in cols.iter().enumerate() {
-                    v[i * 3 + j] = src[yy * wu + xx];
+        if data[start] != 0 {
+            continue;
+        }
+        comp.clear();
+        comp.push(start);
+        data[start] = CURRENT;
+        let mut large = false;
+        let mut next = 0;
+        'search: while next < comp.len() {
+            let (x, y) = (comp[next] % wu, comp[next] / wu);
+            next += 1;
+            for ny in y.saturating_sub(1)..=(y + 1).min(hu - 1) {
+                for nx in x.saturating_sub(1)..=(x + 1).min(wu - 1) {
+                    let i = ny * wu + nx;
+                    match data[i] {
+                        0 => {
+                            if comp.len() > max_area {
+                                large = true;
+                                break 'search;
+                            }
+                            data[i] = CURRENT;
+                            comp.push(i);
+                        }
+                        KEPT => {
+                            large = true;
+                            break 'search;
+                        }
+                        _ => {}
+                    }
                 }
             }
-            v.sort_unstable();
-            out[y * wu + x] = v[4];
+        }
+        if large || comp.len() > max_area {
+            for &i in &comp {
+                data[i] = KEPT;
+            }
+            continue;
+        }
+        let (mut x0, mut y0, mut x1, mut y1) = (usize::MAX, usize::MAX, 0, 0);
+        for &i in &comp {
+            let (x, y) = (i % wu, i / wu);
+            x0 = x0.min(x);
+            y0 = y0.min(y);
+            x1 = x1.max(x);
+            y1 = y1.max(y);
+        }
+        let near_ink = (y0.saturating_sub(iso)..=(y1 + iso).min(hu - 1)).any(|yy| {
+            let row = &data[yy * wu..(yy + 1) * wu];
+            row[x0.saturating_sub(iso)..=(x1 + iso).min(wu - 1)]
+                .iter()
+                .any(|&v| v == 0 || v == KEPT)
+        });
+        let value = if near_ink { KEPT } else { 255 };
+        removed += (!near_ink) as usize;
+        for &i in &comp {
+            data[i] = value;
         }
     }
-    Ok(out)
+    for v in data.iter_mut() {
+        if *v == KEPT {
+            *v = 0;
+        }
+    }
+    Ok(removed)
 }
 
 /// Self-guided box filter (He et al.) per channel: `q = mean(a)·I + mean(b)`
@@ -956,18 +1136,28 @@ pub(crate) fn clahe_gray(
     img: &mut GrayImage,
     clip_limit: f32,
     tiles: u32,
+    protect_paper: bool,
     cancel: &CancelToken,
 ) -> Result<(), ScanError> {
     let (w, h) = img.dimensions();
-    clahe_raw(img, w, h, 1, clip_limit, tiles, cancel)
+    clahe_raw(img, w, h, 1, clip_limit, tiles, protect_paper, cancel)
 }
 
 /// Contrast-limited adaptive histogram equalization of the luma. Tile
 /// histograms are clipped at `clip_limit` times the mean bin height and the
 /// excess is spread over all bins; mappings of the four nearest tiles are
-/// interpolated bilinearly. Colour pixels receive the luma change on every
-/// channel, which keeps the BT.601 chroma differences. A tile with a single
-/// gray level maps to itself, so flat areas are left unchanged.
+/// interpolated bilinearly. A tile with a single gray level maps to itself,
+/// so flat areas are left unchanged.
+///
+/// With `protect_paper`, the paper level is the 75th luma percentile minus
+/// `CLAHE_PAPER_MARGIN`: luma at or above it is unchanged, and the mapping
+/// fades in over `CLAHE_PAPER_RAMP` levels below it. Clean paper keeps its
+/// flat white instead of having its sensor noise stretched; ink and pictures
+/// get the full mapping.
+///
+/// Colour pixels are scaled by the luma gain `new / old`, capped so no channel
+/// clips, which keeps hue and saturation.
+#[allow(clippy::too_many_arguments)]
 fn clahe_raw(
     data: &mut [u8],
     w: u32,
@@ -975,6 +1165,7 @@ fn clahe_raw(
     ch: usize,
     clip_limit: f32,
     tiles: u32,
+    protect_paper: bool,
     cancel: &CancelToken,
 ) -> Result<(), ScanError> {
     if tiles == 0 || w < tiles || h < tiles {
@@ -994,14 +1185,24 @@ fn clahe_raw(
     };
 
     let mut hist = vec![0u32; ntx * nty * 256];
+    let mut global = [0u32; 256];
     for y in 0..hu {
         let ty = y / th;
         for x in 0..wu {
             let l = pixel_luma(&data[(y * wu + x) * ch..]);
             hist[(ty * ntx + x / tw) * 256 + l as usize] += 1;
+            global[l as usize] += 1;
         }
     }
     cancel.check()?;
+
+    let mut weight = [1f32; 256];
+    if protect_paper {
+        let paper = percentile_of(&global, (wu * hu) as u32, 0.75) as i32 - CLAHE_PAPER_MARGIN;
+        for (l, wt) in weight.iter_mut().enumerate() {
+            *wt = ((paper - l as i32) as f32 / CLAHE_PAPER_RAMP).clamp(0.0, 1.0);
+        }
+    }
 
     let mut luts = vec![0u8; ntx * nty * 256];
     for (tile, lut) in luts.chunks_exact_mut(256).enumerate() {
@@ -1045,16 +1246,25 @@ fn clahe_raw(
         for (x, &(tx0, tx1, ax)) in columns.iter().enumerate() {
             let i = (y * wu + x) * ch;
             let l = pixel_luma(&data[i..]) as usize;
+            if weight[l] == 0.0 {
+                continue;
+            }
             let at = |ty: usize, tx: usize| luts[(ty * ntx + tx) * 256 + l] as f32;
             let top = at(ty0, tx0) * (1.0 - ax) + at(ty0, tx1) * ax;
             let bottom = at(ty1, tx0) * (1.0 - ax) + at(ty1, tx1) * ax;
-            let mapped = (top * (1.0 - ay) + bottom * ay).round();
+            let mapped = top * (1.0 - ay) + bottom * ay;
+            let target = l as f32 + weight[l] * (mapped - l as f32);
             if ch == 1 {
-                data[i] = mapped as u8;
+                data[i] = target.round().clamp(0.0, 255.0) as u8;
+            } else if l == 0 {
+                let v = target.round().clamp(0.0, 255.0) as u8;
+                data[i..i + ch].fill(v);
             } else {
-                let delta = mapped - l as f32;
-                for v in &mut data[i..i + ch] {
-                    *v = (*v as f32 + delta).clamp(0.0, 255.0) as u8;
+                let px = &mut data[i..i + ch];
+                let top_channel = *px.iter().max().unwrap_or(&1) as f32;
+                let gain = (target / l as f32).min(255.0 / top_channel);
+                for v in px.iter_mut() {
+                    *v = (*v as f32 * gain).round().clamp(0.0, 255.0) as u8;
                 }
             }
         }
@@ -1499,14 +1709,28 @@ mod tests {
     fn clahe_raises_low_contrast() {
         let mut rng = Rng(11);
         let mut img = GrayImage::from_fn(512, 512, |_, _| Luma([110 + rng.below(31) as u8]));
-        clahe_gray(&mut img, DEFAULT_CLAHE_CLIP, DEFAULT_CLAHE_TILES, &never()).unwrap();
+        clahe_gray(
+            &mut img,
+            DEFAULT_CLAHE_CLIP,
+            DEFAULT_CLAHE_TILES,
+            false,
+            &never(),
+        )
+        .unwrap();
         let min = img.pixels().map(|p| p[0]).min().unwrap();
         let max = img.pixels().map(|p| p[0]).max().unwrap();
         assert!(max - min >= 120, "range {min}..{max}");
 
         for value in [0u8, 30, 128, 250, 255] {
             let mut flat = GrayImage::from_pixel(300, 200, Luma([value]));
-            clahe_gray(&mut flat, DEFAULT_CLAHE_CLIP, DEFAULT_CLAHE_TILES, &never()).unwrap();
+            clahe_gray(
+                &mut flat,
+                DEFAULT_CLAHE_CLIP,
+                DEFAULT_CLAHE_TILES,
+                false,
+                &never(),
+            )
+            .unwrap();
             for p in flat.pixels() {
                 assert!(
                     (p[0] as i32 - value as i32).abs() <= 1,
@@ -1597,19 +1821,113 @@ mod tests {
     }
 
     #[test]
-    fn median_removes_salt_and_pepper() {
-        let (w, h) = (400u32, 300u32);
-        let mut rng = Rng(9);
-        let img = GrayImage::from_fn(w, h, |_, _| match rng.below(40) {
-            0 => Luma([0]),
-            1 => Luma([255]),
-            _ => Luma([128]),
+    fn speck_filter_keeps_dots_near_letters() {
+        let (w, h) = (200u32, 120u32);
+        let mut img = vec![255u8; (w * h) as usize];
+        let mut fill = |x0: u32, y0: u32, x1: u32, y1: u32| {
+            for y in y0..y1 {
+                for x in x0..x1 {
+                    img[(y * w + x) as usize] = 0;
+                }
+            }
+        };
+        fill(50, 40, 53, 70); // stem
+        fill(51, 33, 53, 35); // dot above the stem (i)
+        fill(51, 74, 53, 76); // dot below the stem (cedilla)
+        fill(100, 60, 140, 63); // horizontal stroke
+        fill(115, 54, 117, 56); // two dots above it
+        fill(120, 54, 122, 56);
+        fill(20, 100, 21, 101); // isolated specks
+        fill(170, 20, 172, 22);
+        fill(160, 100, 163, 102);
+        fill(20, 10, 25, 15); // isolated 5x5 mark, larger than a speck
+        let before = img.clone();
+        let removed =
+            remove_isolated_specks(&mut img, w, h, SPECK_MAX_AREA, SPECK_ISOLATION, &never())
+                .unwrap();
+        let black = |x: u32, y: u32| img[(y * w + x) as usize] == 0;
+        assert_eq!(removed, 3, "removed {removed} components");
+        for (x, y) in [(20, 100), (170, 20), (161, 100)] {
+            assert!(!black(x, y), "speck at ({x}, {y}) survived");
+        }
+        for (x, y) in [
+            (51, 33),
+            (51, 74),
+            (115, 54),
+            (120, 54),
+            (51, 50),
+            (110, 61),
+            (22, 12),
+        ] {
+            assert!(black(x, y), "mark at ({x}, {y}) was removed");
+        }
+        let changed = img.iter().zip(&before).filter(|(a, b)| a != b).count();
+        assert_eq!(changed, 1 + 4 + 6);
+    }
+
+    #[test]
+    fn deskew_fills_corners_with_paper_colour() {
+        let (w, h) = (600u32, 800u32);
+        let page = text_page(w, h, 27);
+        let mut data = Vec::with_capacity((w * h * 3) as usize);
+        for p in page.pixels() {
+            if p[0] < 128 {
+                data.extend_from_slice(&[40, 35, 30]);
+            } else {
+                data.extend_from_slice(&[240, 230, 200]);
+            }
+        }
+        let paper = estimate_paper_color(&data, w, h, 3);
+        for (c, want) in [240u8, 230, 200].into_iter().enumerate() {
+            assert!(paper[c].abs_diff(want) <= 2, "paper {paper:?}");
+        }
+        let rotated = rotate_small_raw(&data, w, h, 3, 2.0, &paper);
+        assert_eq!(&rotated[..3], &paper[..]);
+        let last = rotated.len() - 3;
+        assert_eq!(&rotated[last..], &paper[..]);
+    }
+
+    #[test]
+    fn clahe_keeps_clean_paper_white() {
+        let mut rng = Rng(28);
+        let mut img = GrayImage::from_fn(512, 512, |_, _| {
+            if rng.below(100) < 6 {
+                Luma([30])
+            } else {
+                Luma([(250 + rng.below(5) as i32 - 2) as u8])
+            }
         });
-        let noisy = img.pixels().filter(|p| p[0] != 128).count();
-        let out = median3(&img, &never()).unwrap();
-        let left = out.pixels().filter(|p| p[0] != 128).count();
-        assert!(noisy > 2000, "only {noisy} impulses");
-        assert!(left * 200 < (w * h) as usize, "{left} impulses survived");
+        let paper_std = |img: &GrayImage| {
+            let v: Vec<f64> = img
+                .pixels()
+                .filter(|p| p[0] > 200)
+                .map(|p| p[0] as f64)
+                .collect();
+            let mean = v.iter().sum::<f64>() / v.len() as f64;
+            let var = v.iter().map(|x| (x - mean) * (x - mean)).sum::<f64>() / v.len() as f64;
+            (mean, var.sqrt())
+        };
+        let (_, std_in) = paper_std(&img);
+        clahe_gray(
+            &mut img,
+            DEFAULT_CLAHE_CLIP,
+            DEFAULT_CLAHE_TILES,
+            true,
+            &never(),
+        )
+        .unwrap();
+        let (mean, std) = paper_std(&img);
+        assert!(
+            mean >= 245.0 && std <= std_in + 0.5,
+            "paper {mean:.1} std {std:.2} (in {std_in:.2})"
+        );
+        let text_max = img
+            .pixels()
+            .filter(|p| p[0] <= 200)
+            .map(|p| p[0])
+            .max()
+            .unwrap();
+        assert!(text_max <= 45, "text lightened to {text_max}");
     }
 
     #[test]
@@ -1920,5 +2238,239 @@ mod tests {
             println!("{mode:?} total={}ms:{line}", start.elapsed().as_millis());
         }
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A4 gray page at 300 dpi: paper 225, groups of 1 px text strokes every
+    /// 60 rows, a hand shadow that halves the light left of column 1200 with
+    /// a logistic edge of scale `edge`, and Gaussian-like noise.
+    fn shadowed_page(edge: f32, seed: u64) -> GrayImage {
+        let (w, h) = (2480u32, 3508u32);
+        let mut rng = Rng(seed);
+        GrayImage::from_fn(w, h, |x, y| {
+            let shade = 0.5 + 0.5 / (1.0 + (-(x as f32 - 1200.0) / edge).exp());
+            let in_text = (100..h - 100).contains(&y)
+                && (y - 100) % 60 < 20
+                && (y - 100) % 5 == 0
+                && (150..w - 150).contains(&x);
+            let base = if in_text { 40.0 } else { 225.0 };
+            let noise = (rng.below(7) + rng.below(7)) as f32 - 6.0;
+            Luma([(base * shade + noise).round().clamp(0.0, 255.0) as u8])
+        })
+    }
+
+    #[test]
+    fn illumination_keeps_paper_white_at_soft_shadow_edges() {
+        for edge in [30.0f32, 60.0] {
+            let mut img = shadowed_page(edge, 21);
+            normalize_illumination_gray(&mut img, &never()).unwrap();
+            // Paper bands between text groups: rows 125..155 of every 60-row period.
+            let mut worst = (255.0f64, 0u32, 0u32);
+            let mut y0 = 100u32;
+            while y0 + 60 < 3408 {
+                for x in 150..2330u32 {
+                    let mean = (y0 + 25..y0 + 55)
+                        .map(|y| img.get_pixel(x, y)[0] as f64)
+                        .sum::<f64>()
+                        / 30.0;
+                    if mean < worst.0 {
+                        worst = (mean, x, y0);
+                    }
+                }
+                y0 += 600;
+            }
+            assert!(
+                worst.0 >= 240.0,
+                "edge {edge}: paper mean {:.1} at x {} band {}",
+                worst.0,
+                worst.1,
+                worst.2
+            );
+        }
+    }
+
+    #[test]
+    fn illumination_keeps_dark_photo() {
+        let (w, h) = (2480u32, 3508u32);
+        let mut rng = Rng(22);
+        let mut img = GrayImage::from_fn(w, h, |x, y| {
+            let photo = (800..1400).contains(&x) && (2400..3000).contains(&y);
+            let base = if photo { 70.0 } else { 225.0 };
+            let noise = (rng.below(7) + rng.below(7)) as f32 - 6.0;
+            Luma([(base + noise).round() as u8])
+        });
+        normalize_illumination_gray(&mut img, &never()).unwrap();
+        let mut sum = 0.0f64;
+        for y in 2400..3000 {
+            for x in 800..1400 {
+                sum += img.get_pixel(x, y)[0] as f64;
+            }
+        }
+        let mean = sum / 360_000.0;
+        assert!(mean <= 120.0, "photo mean became {mean:.1}");
+        let paper = img.get_pixel(1600, 2700)[0];
+        assert!(paper >= 240, "paper next to the photo is {paper}");
+    }
+
+    #[test]
+    fn sauvola_keeps_light_pencil() {
+        let (w, h) = (900u32, 600u32);
+        let mut rng = Rng(23);
+        let mut stroke = vec![false; (w * h) as usize];
+        let mut img =
+            GrayImage::from_fn(w, h, |_, _| Luma([(250 + rng.below(5) as i32 - 2) as u8]));
+        for (i, v) in [195u8, 200, 205, 210].into_iter().enumerate() {
+            let y0 = 100.0 + i as f32 * 120.0;
+            for x in 100..800u32 {
+                let y = (y0 + 20.0 * (x as f32 / 40.0).sin()) as u32;
+                for yy in y..y + 3 {
+                    img.put_pixel(x, yy, Luma([v]));
+                    stroke[(yy * w + x) as usize] = true;
+                }
+            }
+        }
+        let window = sauvola_window(2480, 3508);
+        let out = sauvola(&img, window, DEFAULT_SAUVOLA_K, 64, &never()).unwrap();
+        let (mut kept, mut total, mut paper_black) = (0u32, 0u32, 0u32);
+        for (i, p) in out.pixels().enumerate() {
+            if stroke[i] {
+                total += 1;
+                kept += (p[0] == 0) as u32;
+            } else {
+                paper_black += (p[0] == 0) as u32;
+            }
+        }
+        assert!(
+            kept as f64 >= 0.95 * total as f64,
+            "pencil kept {kept}/{total}"
+        );
+        assert_eq!(paper_black, 0, "paper turned black");
+    }
+
+    #[test]
+    fn skew_ignores_text_free_texture() {
+        // Quarter-scale binary inputs without text lines: random dots and
+        // random blobs. Neither has a dominant line direction.
+        let (w, h) = (620u32, 877u32);
+        for seed in 0..6u64 {
+            let mut rng = Rng(seed + 100);
+            let mut dots = GrayImage::from_pixel(w, h, Luma([255]));
+            for _ in 0..20_000 {
+                let (x, y) = (rng.below(w as u64) as u32, rng.below(h as u64) as u32);
+                dots.put_pixel(x, y, Luma([0]));
+            }
+            assert_eq!(estimate_skew_degrees(&dots), 0.0, "dots seed {seed}");
+
+            let mut blobs = GrayImage::from_pixel(w, h, Luma([255]));
+            for _ in 0..400 {
+                let (cx, cy) = (rng.below(w as u64) as i64, rng.below(h as u64) as i64);
+                for _ in 0..50 {
+                    let dx = (rng.below(9) + rng.below(9)) as i64 - 8;
+                    let dy = (rng.below(9) + rng.below(9)) as i64 - 8;
+                    let (x, y) = (cx + dx, cy + dy);
+                    if x >= 0 && y >= 0 && x < w as i64 && y < h as i64 {
+                        blobs.put_pixel(x as u32, y as u32, Luma([0]));
+                    }
+                }
+            }
+            assert_eq!(estimate_skew_degrees(&blobs), 0.0, "blobs seed {seed}");
+        }
+    }
+
+    #[test]
+    fn clean_page_paper_stays_white_in_color_and_gray() {
+        let dir = test_dir("clean");
+        let input = dir.join("orig.jpg");
+        let (w, h) = (1240u32, 1754u32);
+        let page = text_page(w, h, 24);
+        let mut rng = Rng(25);
+        let rgb = RgbImage::from_fn(w, h, |x, y| {
+            if page.get_pixel(x, y)[0] < 128 {
+                Rgb([30, 30, 30])
+            } else {
+                let n = rng.below(5) as i32 - 2;
+                Rgb([(232 + n) as u8, (228 + n) as u8, (218 + n) as u8])
+            }
+        });
+        write_jpeg(&input, &rgb);
+        let text: Vec<u8> = page
+            .pixels()
+            .map(|p| if p[0] < 128 { 255 } else { 0 })
+            .collect();
+        let near_text = max_filter(&text, w as usize, h as usize, 6);
+
+        for mode in [ColorMode::Color, ColorMode::Gray] {
+            let output = dir.join(format!("{mode:?}.jpg"));
+            let mut params = default_params();
+            params.deskew = false;
+            process_page(
+                ProcessRequest {
+                    original_path: input.to_string_lossy().into_owned(),
+                    quad: full_quad(w, h),
+                    rotation_quarters: 0,
+                    mode,
+                    params,
+                    output_path: output.to_string_lossy().into_owned(),
+                },
+                never(),
+            )
+            .unwrap();
+            let out = image::open(&output).unwrap().into_rgb8();
+            for c in 0..3 {
+                let (mut sum, mut sum2, mut n) = (0.0f64, 0.0f64, 0.0f64);
+                for (x, y, p) in out.enumerate_pixels() {
+                    let border = x < 8 || y < 8 || x >= w - 8 || y >= h - 8;
+                    if border || near_text[(y * w + x) as usize] != 0 {
+                        continue;
+                    }
+                    let v = p[c] as f64;
+                    sum += v;
+                    sum2 += v * v;
+                    n += 1.0;
+                }
+                let mean = sum / n;
+                let std = (sum2 / n - mean * mean).max(0.0).sqrt();
+                assert!(
+                    mean >= 245.0 && std <= 3.0,
+                    "{mode:?} channel {c}: paper mean {mean:.1} std {std:.2}"
+                );
+            }
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn color_clahe_preserves_hue() {
+        let (w, h) = (512u32, 512u32);
+        let mut rng = Rng(26);
+        let mut data = Vec::with_capacity((w * h * 3) as usize);
+        for _ in 0..w * h {
+            let v = 110.0 + rng.below(31) as f32;
+            data.extend_from_slice(&[v as u8, (v * 0.6) as u8, (v * 0.3) as u8]);
+        }
+        clahe_raw(
+            &mut data,
+            w,
+            h,
+            3,
+            DEFAULT_CLAHE_CLIP,
+            DEFAULT_CLAHE_TILES,
+            false,
+            &never(),
+        )
+        .unwrap();
+        let mut checked = 0;
+        for p in data.chunks_exact(3) {
+            let r = p[0] as f32;
+            if !(60.0..=250.0).contains(&r) {
+                continue;
+            }
+            checked += 1;
+            let (gr, br) = (p[1] as f32 / r, p[2] as f32 / r);
+            assert!(
+                (gr - 0.6).abs() <= 0.05 && (br - 0.3).abs() <= 0.05,
+                "pixel {p:?} changed hue"
+            );
+        }
+        assert!(checked > 10_000, "only {checked} pixels checked");
     }
 }
