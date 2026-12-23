@@ -152,9 +152,18 @@ class TranslatorApplication :
     if (::narration.isInitialized) narration.pause()
   }
 
+  // Blocks requested before narration exists; applied when it is created.
+  private var pendingNarrationBlocks = 0
+
   /** Keeps book narration paused while [blocked]; see [NarrationSession.setPlaybackBlocked]. */
   fun setNarrationBlocked(blocked: Boolean) {
-    if (::narration.isInitialized) narration.setPlaybackBlocked(blocked)
+    synchronized(this) {
+      if (!::narration.isInitialized) {
+        pendingNarrationBlocks = if (blocked) pendingNarrationBlocks + 1 else maxOf(0, pendingNarrationBlocks - 1)
+        return
+      }
+    }
+    narration.setPlaybackBlocked(blocked)
   }
 
   private fun memoryLow(): Boolean {
@@ -229,7 +238,7 @@ class TranslatorApplication :
         catalogLanguages = { catalogRepository.catalog.value.languageList.mapTo(HashSet()) { it.code } },
         scope = appScope,
       )
-    narration =
+    val session =
       NarrationSession(
         bookText = bookText,
         library = library,
@@ -255,6 +264,12 @@ class TranslatorApplication :
         prefs = NarrationPreferences(this),
         scope = appScope,
       )
+    // Published together with the blocks requested before it existed, so none is lost or doubled.
+    synchronized(this) {
+      repeat(pendingNarrationBlocks) { session.setPlaybackBlocked(true) }
+      pendingNarrationBlocks = 0
+      narration = session
+    }
     appScope.launch {
       // Cleanup is best effort; a storage or database error at startup must not crash the app.
       try {

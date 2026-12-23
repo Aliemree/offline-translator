@@ -461,6 +461,36 @@ class NarrationSessionTest {
   }
 
   @Test
+  fun startAtAChosenSentenceAfterTheEndClearsTheRestart() {
+    addBook("b1", "tr", pages = 1)
+    val session = session()
+    runBlocking { session.startBook("b1") }
+    session.stepUntil({ "end of book" }) { session.status() == NarrationStatus.ENDED }
+    assertNotNull(prefs.finished)
+    session.stop()
+
+    runBlocking { session.startBook("b1", NarrationStart(0, "p0:s1")) }
+
+    assertNull(prefs.finished)
+    session.stepUntil({ "chosen sentence" }) { session.active() != null }
+    assertEquals("p0:s1", session.active())
+  }
+
+  @Test
+  fun seekWhileBlockedNeverRestartsAFinishedBook() {
+    addBook("b1", "tr", pages = 1)
+    val session = session()
+    runBlocking { session.startBook("b1") }
+    session.stepUntil({ "end of book" }) { session.status() == NarrationStatus.ENDED }
+
+    session.setPlaybackBlocked(true)
+    session.seekTo(NarrationStart(0, "p0:s0"))
+    Thread.sleep(GATE_WAIT_MS)
+
+    assertEquals(NarrationStatus.ENDED, session.status())
+  }
+
+  @Test
   fun bookDeletedWhileNarratingStopsCleanly() {
     addBook("b1", "tr")
     val session = session()

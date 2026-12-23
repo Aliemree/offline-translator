@@ -214,6 +214,8 @@ class NarrationSession(
     changeLock.withLock {
       try {
         val current = synchronized(lock) { if (generation == token) bound else return }
+        // A start at a chosen sentence replaces "heard again from the beginning".
+        if (at != null && at != BOOK_START && prefs.finished?.bookId == bookId) prefs.finished = null
         if (current?.bookId == bookId) {
           resume(current, at)
           return
@@ -282,13 +284,18 @@ class NarrationSession(
    * narration stays paused at the new place.
    */
   override fun seekTo(at: NarrationStart) {
-    val (binding, bookId) = synchronized(lock) { bound to mutableState.value.bookId }
-    val blocked = synchronized(lock) { blockers > 0 }
+    val (binding, bookId, blocked) = synchronized(lock) { Triple(bound, mutableState.value.bookId, blockers > 0) }
+    val status = binding?.engine?.state?.value?.status
     when {
-      binding != null && binding.engine.state.value.status != NarrationStatus.IDLE -> binding.engine.seekTo(at)
+      binding != null && (status == NarrationStatus.PAUSED || status in ACTIVE) -> {
+        binding.engine.seekTo(at)
+        pauseIfBlocked(binding.engine)
+      }
+      // A seek from a stopped, ended or failed narration starts playback, which a block forbids.
       blocked -> Unit
       binding == null -> if (bookId != null) launchStart(bookId, at)
-      else -> binding.engine.start(at)
+      status == NarrationStatus.IDLE -> binding.engine.start(at)
+      else -> binding.engine.seekTo(at)
     }
   }
 
