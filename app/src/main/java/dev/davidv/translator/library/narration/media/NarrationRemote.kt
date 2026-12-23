@@ -73,6 +73,22 @@ class NarrationRemote(
   /** Returns whether the session accepted the request. */
   suspend fun nextPage(): Boolean = send(NarrationCommands.nextPage, Bundle.EMPTY)
 
+  /**
+   * Pauses narration through the media session, the way a pause from the notification does, so
+   * audio focus is given back and no resume is left pending. Returns false when the session could
+   * not be reached.
+   */
+  suspend fun pause(): Boolean =
+    try {
+      withContext(Dispatchers.Main.immediate) { controller().pause() }
+      true
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      Log.w(TAG, "Narration pause was not delivered", e)
+      false
+    }
+
   /** Disconnects from the service; a later call connects again. */
   fun release() {
     connecting?.let(MediaController::releaseFuture)

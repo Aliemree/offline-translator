@@ -393,6 +393,34 @@ class NarrationSessionTest {
   }
 
   @Test
+  fun voiceAndReadModeOfAnotherBookLeaveTheSelectedBook() {
+    voices = setOf("tr", "en")
+    addBook("b1", "tr")
+    addBook("b2", "en")
+    val session = session()
+    runBlocking { session.startBook("b1") }
+    resolveCalls.clear()
+
+    runBlocking { session.setVoice("b2", "tr", VoiceOverride(TR_PACK, "ayse"), 1.2f, bookOnly = true) }
+    runBlocking { session.setReadMode("b2", ReadMode.ORIGINAL) }
+
+    val other = runBlocking { db.bookSettingsDao().get("b2") }!!
+    assertEquals("$TR_PACK|ayse", other.voiceName)
+    assertEquals(1.2f, other.speechSpeed)
+    assertEquals("ORIGINAL", other.readMode)
+    val selected = runBlocking { db.bookSettingsDao().get("b1") }!!
+    assertNull(selected.voiceName)
+    assertEquals("b1", session.state.value.bookId)
+    assertEquals("tr", session.state.value.voiceLanguage)
+    assertEquals(AppSettings(), settings)
+
+    // A global change made for a book without a binding still reaches the selected book.
+    runBlocking { session.setVoice(null, "tr", VoiceOverride(TR_PACK, "fatma"), 0.8f, bookOnly = false) }
+    assertEquals("$TR_PACK|fatma", settings.ttsVoiceOverrides["tr"])
+    assertEquals(Triple("tr", null, null), resolveCalls.last())
+  }
+
+  @Test
   fun startingOtherBookStopsFirst() {
     addBook("b1", "tr")
     addBook("b2", "tr")

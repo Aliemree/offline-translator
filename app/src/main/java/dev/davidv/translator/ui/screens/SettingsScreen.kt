@@ -37,6 +37,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
@@ -65,6 +66,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -96,6 +98,7 @@ import dev.davidv.translator.accessibilityOverlay.setAccessibilityServiceOffered
 import dev.davidv.translator.inFlightProgress
 import dev.davidv.translator.labelRes
 import dev.davidv.translator.languageNameComparator
+import dev.davidv.translator.library.narration.ui.VoiceSettingsRoute
 import dev.davidv.translator.localizedName
 import dev.davidv.translator.singleScript
 import dev.davidv.translator.ui.components.AppCard
@@ -407,6 +410,7 @@ fun SettingsScreen(
 ) {
   val context = LocalContext.current
   var showPermissionDialog by remember { mutableStateOf(false) }
+  var showNarrationSettings by rememberSaveable { mutableStateOf(false) }
   val accessibilityServiceShipped = BuildConfig.HAS_ACCESSIBILITY_SERVICE && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
   var accessibilityServiceOffered by remember { mutableStateOf(accessibilityServiceShipped && isAccessibilityServiceOffered(context)) }
 
@@ -695,6 +699,23 @@ fun SettingsScreen(
               onCheckedChange = { enabled ->
                 onSettingsChange { it.copy(ttsReadUrlsAndHashtags = enabled) }
               },
+            )
+          }
+
+          // Book narration voice and speed for every book without a choice of its own.
+          Row(
+            modifier =
+              Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .clickable { showNarrationSettings = true }
+                .testTag("settings-narration"),
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            Text(
+              text = stringResource(R.string.settings_narration),
+              style = MaterialTheme.typography.bodyMedium,
+              color = MaterialTheme.colorScheme.onSurface,
             )
           }
         }
@@ -1414,6 +1435,10 @@ fun SettingsScreen(
         }
       },
     )
+  }
+
+  if (showNarrationSettings) {
+    VoiceSettingsRoute(bookId = null, onDismiss = { showNarrationSettings = false })
   }
 }
 

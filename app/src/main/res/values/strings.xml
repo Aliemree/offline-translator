@@ -461,4 +461,23 @@
     <string name="narration_next_page">Next page</string>
     <string name="narration_channel_name">Narration</string>
     <string name="narration_error">Narration stopped because of an error</string>
+    <string name="voice_settings_title">Voice</string>
+    <string name="voice_preview">Listen</string>
+    <string name="voice_speed">Speed: %1$s×</string>
+    <string name="voice_speed_slower">Slower</string>
+    <string name="voice_speed_faster">Faster</string>
+    <string name="voice_book_only">Only for this book</string>
+    <string name="voice_gender_female">Female voice</string>
+    <string name="voice_gender_male">Male voice</string>
+    <string name="voice_license_dfki">CC BY-NC-SA 4.0 — personal, non-commercial use</string>
+    <string name="voice_preview_sample_tr" translatable="false" formatted="false">Dr. Ayşe, 29 Ekim 1923\'te II. kitabın %75\'ini okudu.</string>
+    <string name="narration_source_translation">Read translation</string>
+    <string name="narration_source_original">Read original</string>
+    <string name="narration_source_no_voice">No voice for this language — download</string>
+    <string name="narration_source_translation_off">Translation is off for this book — change the book language</string>
+    <string name="narration_language_unknown">The book\'s language is not known — choose it</string>
+    <string name="missing_voice_title">Voice pack needed</string>
+    <string name="missing_voice_body">Download the %1$s voice pack (%2$s)?</string>
+    <string name="missing_voice_download">Download</string>
+    <string name="settings_narration">Narration</string>
 </resources>

@@ -144,6 +144,20 @@ class TranslatorApplication :
   }
 
   /**
+   * The speech synthesizer of book narration and of voice previews. Synthesis runs as a
+   * narration job in [BookTextServices.heavyWork], so a preview never loads a speech model next to
+   * a running OCR or translation model.
+   */
+  fun narrationSynth(): NarrationSynth =
+    narrationSynthOverride ?: CatalogNarrationSynth(
+      catalog = { LanguageCatalogSpeech(catalogRepository.catalog.value) },
+      queue = bookText.heavyWork,
+      readUrlsAndHashtags = { settingsManager.settings.value.ttsReadUrlsAndHashtags },
+      memoryLow = ::memoryLow,
+      releaseOcr = { bookEngine.releaseOcr() },
+    )
+
+  /**
    * Pauses book narration before other speech or camera OCR starts. They load their own speech
    * or OCR models next to narration's, and on 4 GB devices the two would compete for memory and
    * for the single speech model the catalog keeps loaded. Does nothing before services start.
@@ -251,15 +265,7 @@ class TranslatorApplication :
           }
         },
         updateSettings = settingsManager::update,
-        synth = {
-          narrationSynthOverride ?: CatalogNarrationSynth(
-            catalog = { LanguageCatalogSpeech(catalogRepository.catalog.value) },
-            queue = bookText.heavyWork,
-            readUrlsAndHashtags = { settingsManager.settings.value.ttsReadUrlsAndHashtags },
-            memoryLow = ::memoryLow,
-            releaseOcr = { bookEngine.releaseOcr() },
-          )
-        },
+        synth = ::narrationSynth,
         sinkFactory = { narrationSinkOverride ?: AudioSinkFactory { AudioTrackSink(it) } },
         prefs = NarrationPreferences(this),
         scope = appScope,

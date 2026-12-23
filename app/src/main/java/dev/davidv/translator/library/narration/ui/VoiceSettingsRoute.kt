@@ -1,0 +1,203 @@
+package dev.davidv.translator.library.narration.ui
+
+import android.content.Context
+import android.media.AudioManager
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalContext
+import dev.davidv.translator.DownloadRequest
+import dev.davidv.translator.Feature
+import dev.davidv.translator.PcmAudio
+import dev.davidv.translator.PcmAudioPlayer
+import dev.davidv.translator.R
+import dev.davidv.translator.TranslatorApplication
+import dev.davidv.translator.library.data.OkumaHaneDatabase
+import dev.davidv.translator.library.narration.NarrationStatus
+import dev.davidv.translator.library.narration.ReadMode
+import dev.davidv.translator.library.narration.media.NarrationRemote
+import dev.davidv.translator.library.narration.text.TurkishSpeechNormalizer
+import dev.davidv.translator.library.text.LanguageCodes
+import dev.davidv.translator.library.text.MissingPackException
+import dev.davidv.translator.library.text.PageExtractionException
+import dev.davidv.translator.library.translate.TARGET_LANGUAGE_CODE
+import dev.davidv.translator.localizedName
+import dev.davidv.translator.parseVoiceOverride
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.asFlow
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.withTimeoutOrNull
+import java.util.Locale
+
+/**
+ * The voice settings sheet of book [bookId], or the app-wide one when it is null, with the voice
+ * download confirmation. [onChooseLanguage] opens the book's language choice.
+ */
+@Composable
+fun VoiceSettingsRoute(
+  bookId: String?,
+  onDismiss: () -> Unit,
+  onChooseLanguage: () -> Unit = {},
+) {
+  val context = LocalContext.current
+  val settings = remember(bookId) { AppVoiceSettings(context, bookId) }
+  DisposableEffect(settings) { onDispose { settings.close() } }
+  val model = settings.model
+  val state by model.state.collectAsState()
+  var confirmDownload by rememberSaveable(bookId) { mutableStateOf(false) }
+  VoiceSettingsSheet(
+    state = state,
+    onSelect = model::select,
+    onSpeed = model::setSpeed,
+    onBookOnly = model::setBookOnly,
+    onReadMode = model::setReadMode,
+    onPreview = model::preview,
+    onDownloadSourceVoice = { if (state.missingVoice != null) confirmDownload = true },
+    onDismiss = onDismiss,
+    onChooseLanguage = onChooseLanguage,
+  )
+  val offer = state.missingVoice
+  if (confirmDownload && offer != null) {
+    MissingVoiceDialog(
+      languageName = offer.languageName,
+      sizeBytes = offer.sizeBytes,
+      licenseRes = offer.licenseRes,
+      onDownload = {
+        confirmDownload = false
+        model.downloadMissingVoice()
+      },
+      onDismiss = { confirmDownload = false },
+    )
+  }
+}
+
+/**
+ * A [VoiceSettingsModel] over the application's narration, speech catalog and downloads.
+ *
+ * Its scope is not cancelled on [close], so a change made just before the sheet closes is still
+ * stored; nothing else runs in it after [close].
+ */
+private class AppVoiceSettings(
+  context: Context,
+  bookId: String?,
+) {
+  private val app = context.applicationContext as TranslatorApplication
+  private val remote = NarrationRemote(app)
+  private val player = PcmPreviewPlayer(app.getSystemService(Context.AUDIO_SERVICE) as AudioManager)
+  private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+
+  val model: VoiceSettingsModel
+
+  init {
+    app.narrationHost()
+    val session = app.narration
+    val catalog = { app.catalogRepository.catalog.value }
+    val settingsDao = OkumaHaneDatabase.get(app).bookSettingsDao()
+    val sample = app.getString(R.string.voice_preview_sample_tr)
+    model =
+      VoiceSettingsModel(
+        bookId = bookId,
+        ports =
+          VoiceSettingsPorts(
+            bookLanguage = { id ->
+              try {
+                app.bookText.bookLanguage(id)
+              } catch (e: MissingPackException) {
+                null
+              } catch (e: PageExtractionException) {
+                null
+              }
+            },
+            bookVoice = { id ->
+              val row = settingsDao.get(id)
+              BookVoiceSettings(
+                readMode = ReadMode.entries.firstOrNull { it.name == row?.readMode } ?: ReadMode.TRANSLATION,
+                voice = parseVoiceOverride(row?.voiceName),
+                speed = row?.speechSpeed,
+              )
+            },
+            installedVoices = { language ->
+              catalog().installedTtsVoices(language).flatMap { pack ->
+                pack.voices.map { VoiceOptionSource(pack.packId, it.name, it.displayName) }
+              }
+            },
+            hasVoice = { catalog().hasTtsVoices(it) },
+            resolveVoice = app.speechService::resolveVoice,
+            setVoice = session::setVoice,
+            setReadMode = session::setReadMode,
+            pauseNarration = {
+              if (session.state.value.snapshot.status in PLAYING) {
+                // Through the media session, so the pause gives focus back and leaves no resume
+                // pending when the preview takes focus.
+                if (!remote.pause()) session.pause()
+                withTimeoutOrNull(PAUSE_WAIT_MS) { session.state.first { it.snapshot.status !in PLAYING } }
+              }
+            },
+            synthesize = { text, language, voice, speed -> app.narrationSynth().synthesize(text, language, voice, speed) },
+            previewText = { language ->
+              if (LanguageCodes.primary(language) == TARGET_LANGUAGE_CODE) {
+                TurkishSpeechNormalizer.normalize(sample)
+              } else {
+                // A voice of another language says its language's name in that language.
+                catalog().languageByCode(language)?.localizedName(Locale.forLanguageTag(language)) ?: language
+              }
+            },
+            player = player,
+            defaultVoicePack = { catalog().defaultTtsPackIdForLanguage(it) },
+            voicePackSize = { catalog().sizeBytesForFeature(it, Feature.TTS) },
+            languageName = { code -> catalog().languageByCode(code)?.localizedName() ?: code },
+            downloadVoice = { code, packId ->
+              catalog().languageByCode(code)?.let { app.downloadManager.enqueue(DownloadRequest.Tts(it, packId)) }
+            },
+            changes = app.catalogRepository.catalog.drop(1).map { },
+          ),
+        scope = scope,
+      )
+  }
+
+  fun close() {
+    model.close()
+    player.release()
+    remote.release()
+  }
+
+  private companion object {
+    val PLAYING = setOf(NarrationStatus.PLAYING, NarrationStatus.BUFFERING, NarrationStatus.PREPARING)
+
+    // Narration pauses within one engine poll; the preview does not wait longer than this for it.
+    const val PAUSE_WAIT_MS = 2_000L
+  }
+}
+
+/** Plays previews with the app's [PcmAudioPlayer], one player per preview. */
+private class PcmPreviewPlayer(
+  private val audioManager: AudioManager,
+) : VoicePreviewPlayer {
+  private var current: PcmAudioPlayer? = null
+
+  override fun play(
+    audio: List<PcmAudio>,
+    onFinished: () -> Unit,
+  ) {
+    stop()
+    val player = PcmAudioPlayer(audioManager) { playing -> if (!playing) onFinished() }
+    current = player
+    player.play(audio.asFlow(), onError = { onFinished() })
+  }
+
+  override fun stop() {
+    current?.release()
+    current = null
+  }
+
+  fun release() = stop()
+}

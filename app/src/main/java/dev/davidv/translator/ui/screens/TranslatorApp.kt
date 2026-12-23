@@ -93,6 +93,7 @@ import dev.davidv.translator.library.reader.ReaderViewModel
 import dev.davidv.translator.library.ui.LibraryScreen
 import dev.davidv.translator.library.ui.LibraryViewModel
 import dev.davidv.translator.parseVoiceOverride
+import dev.davidv.translator.quantizePlaybackSpeed
 import dev.davidv.translator.ui.DocumentTranslationUiState
 import dev.davidv.translator.ui.MainInput
 import dev.davidv.translator.ui.SpeechTarget
@@ -113,7 +114,6 @@ import java.io.FileOutputStream
 import java.io.IOException
 import java.text.SimpleDateFormat
 import java.util.Date
-import kotlin.math.roundToInt
 
 private fun defaultVoiceNameForLanguage(packs: List<uniffi.translator_core.InstalledTtsPack>): String? =
   packs.firstOrNull()?.voices?.firstOrNull()?.name
@@ -127,8 +127,6 @@ private data class PendingDocumentSave(
   val path: String,
   val mimeType: String,
 )
-
-private fun quantizePlaybackSpeed(speed: Float): Float = ((speed.coerceIn(0.5f, 2.0f) * 10.0f).roundToInt() / 10.0f)
 
 private fun ttsPlaybackSpeedFor(
   settings: AppSettings,

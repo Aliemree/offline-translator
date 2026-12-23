@@ -358,6 +358,17 @@ class NarrationSession(
    */
   suspend fun setReadMode(mode: ReadMode) {
     val bookId = mutableState.value.bookId ?: return
+    setReadMode(bookId, mode)
+  }
+
+  /**
+   * Stores [mode] for [bookId]. When [bookId] is the selected book, the change applies as in
+   * [setReadMode]; any other book reads it when it is started.
+   */
+  suspend fun setReadMode(
+    bookId: String,
+    mode: ReadMode,
+  ) {
     settingsDao.insertIfAbsent(BookSettingsEntity(bookId, null, translate = false, viewMode = null))
     settingsDao.setReadMode(bookId, mode.name)
     refresh(bookId)
@@ -376,7 +387,22 @@ class NarrationSession(
   ) {
     val selected = mutableState.value
     val language = selected.voiceLanguage ?: return
-    val bookId = selected.bookId
+    setVoice(selected.bookId, language, override, speed, bookOnly)
+  }
+
+  /**
+   * Stores [override] (null for the language default) and [speed] as the [language] voice: for
+   * [bookId] only when [bookOnly], else in the global speech settings, which [bookId] then follows
+   * again. A global change with no book only changes the settings. The selected book switches to
+   * the result after the sentence being heard, when the change reaches it.
+   */
+  suspend fun setVoice(
+    bookId: String?,
+    language: String,
+    override: VoiceOverride?,
+    speed: Float,
+    bookOnly: Boolean,
+  ) {
     val clamped = speed.coerceIn(MIN_SPEED, MAX_SPEED)
     if (bookOnly) {
       if (bookId == null) return
@@ -387,6 +413,9 @@ class NarrationSession(
       if (bookId != null) settingsDao.setNarrationVoice(bookId, null, null)
     }
     if (bookId != null) refresh(bookId)
+    // The selected book follows a global change unless it has its own voice; refresh re-reads it.
+    val selected = mutableState.value.bookId
+    if (!bookOnly && selected != null && selected != bookId) refresh(selected)
   }
 
   /**

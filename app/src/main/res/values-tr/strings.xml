@@ -423,4 +423,22 @@
     <string name="narration_next_page">Sonraki sayfa</string>
     <string name="narration_channel_name">Seslendirme</string>
     <string name="narration_error">Seslendirme bir hata nedeniyle durdu</string>
+    <string name="voice_settings_title">Ses</string>
+    <string name="voice_preview">Dinle</string>
+    <string name="voice_speed">Hız: %1$s×</string>
+    <string name="voice_speed_slower">Yavaşlat</string>
+    <string name="voice_speed_faster">Hızlandır</string>
+    <string name="voice_book_only">Yalnız bu kitap için</string>
+    <string name="voice_gender_female">Kadın sesi</string>
+    <string name="voice_gender_male">Erkek sesi</string>
+    <string name="voice_license_dfki">CC BY-NC-SA 4.0 — kişisel, ticari olmayan kullanım</string>
+    <string name="narration_source_translation">Çeviriyi oku</string>
+    <string name="narration_source_original">Orijinali oku</string>
+    <string name="narration_source_no_voice">Bu dil için ses yok — indir</string>
+    <string name="narration_source_translation_off">Bu kitapta çeviri kapalı — kitap dilini değiştir</string>
+    <string name="narration_language_unknown">Kitabın dili bilinmiyor — seç</string>
+    <string name="missing_voice_title">Ses paketi gerekli</string>
+    <string name="missing_voice_body">%1$s ses paketi (%2$s) indirilsin mi?</string>
+    <string name="missing_voice_download">İndir</string>
+    <string name="settings_narration">Seslendirme</string>
 </resources>
