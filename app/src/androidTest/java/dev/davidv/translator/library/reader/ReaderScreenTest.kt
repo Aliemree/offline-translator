@@ -351,6 +351,8 @@ class ReaderScreenTest {
       val width = LocalConfiguration.current.screenWidthDp.dp
       MaterialTheme { Box(Modifier.size(width, width / 2)) { PageOnlyReader(vm) } }
     }
+    // Opening the document and rendering its first page are awaited separately, so a timeout names the step.
+    waitForIndicator("1 / 5")
     composeRule.waitUntil(TIMEOUT_MS) { pageRendered(0) }
     val document = composeRule.onNodeWithTag("reader-document").fetchSemanticsNode()
     val viewport = document.size

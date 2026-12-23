@@ -235,7 +235,8 @@ class ReaderLayoutTest {
     rule.onNodeWithTag("reader-layout-row").assertExists()
 
     rule.onNodeWithTag("pane-next").performClick()
-    waitForTag("pane-translation-p1:s0")
+    // The translation text is merged into its clickable sentence, so it is looked up unmerged.
+    waitForTag("pane-translation-p1:s0", unmerged = true)
     rule.onNodeWithTag("pane-segment-p1:s0").performClick()
     waitForTag("highlight-1-0", unmerged = true)
     val calls = settledTranslateCalls()
@@ -313,7 +314,8 @@ class ReaderLayoutTest {
   @Test
   fun tapOnSentenceFromThePreviousPageKeepsThePanePage() {
     val id = importBook(CROSS_PAGE_TEXTS)
-    show(readerViewModel(id), textViewModel(id), LANDSCAPE)
+    val text = textViewModel(id)
+    show(readerViewModel(id), text, LANDSCAPE)
     waitForTag("pane-segment-p0:s0")
     repeat(2) { rule.onNodeWithTag("pane-next").performClick() }
     waitForText(context.getString(R.string.pane_page_label, 3))
@@ -322,10 +324,14 @@ class ReaderLayoutTest {
     rule.onAllNodes(hasText(CROSS_PAGE_END, substring = true))[0].performClick()
 
     waitForTag("highlight-2-0", unmerged = true)
-    waitForTag("highlight-1-0", unmerged = true)
     waitForIndicator(3)
     rule.waitForIdle()
     assertEquals(3, readerPaneLabelPage())
+    // Both parts of the sentence are selected. The page is scrolled to the part on the pane page;
+    // the part on the page before is drawn whenever that page is on screen.
+    val selection = text.selection.value
+    assertEquals("p2:s0", selection?.segmentId)
+    assertEquals(setOf(1, 2), selection?.rectsByPage?.filterValues { it.isNotEmpty() }?.keys)
   }
 
   @Test
@@ -333,8 +339,11 @@ class ReaderLayoutTest {
     val id = importBook(language = "tr")
     val text = textViewModel(id)
     show(readerViewModel(id), text, LANDSCAPE)
+    // The page panel exists once the document is open; the book settings are read separately.
+    waitForIndicator(1)
     waitUntil { text.settings.value != null }
     rule.waitForIdle()
+    assertEquals(ViewMode.ORIGINAL, text.settings.value?.viewMode)
     rule.onNodeWithTag("reader-pane").assertDoesNotExist()
     rule.onNodeWithTag("reader-original").assertIsDisplayed()
 
