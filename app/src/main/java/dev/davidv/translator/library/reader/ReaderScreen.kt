@@ -204,7 +204,10 @@ fun ReaderScreen(
       narrationController.requestExit()
     }
     if (exitPrompt) {
+      val exitRemember by narrationController.exitRemember.collectAsStateWithLifecycle()
       NarrationExitDialog(
+        remember = exitRemember,
+        onRememberChange = narrationController::setExitRemember,
         onContinue = narrationController::leaveAndContinue,
         onStop = narrationController::leaveAndStop,
         onStay = narrationController::stayInBook,

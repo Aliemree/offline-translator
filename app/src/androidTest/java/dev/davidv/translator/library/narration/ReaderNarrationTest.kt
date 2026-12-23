@@ -848,9 +848,8 @@ class ReaderNarrationTest {
     assertEquals(NarrationExitChoice.STOP, NarrationPreferences(context).exitChoice)
     waitUntil { session.state.value.snapshot.status == NarrationStatus.PAUSED }
 
-    // Played again, the next leave pauses and closes without asking.
-    play()
-    waitUntil { session.state.value.snapshot.status in PLAYING }
+    // The next book opened and played: leaving pauses and closes without asking.
+    reopenPlaying()
     systemBack()
     waitUntil { backs == 2 }
     assertTrue(nodes("narration-exit-dialog").isEmpty())
@@ -858,12 +857,80 @@ class ReaderNarrationTest {
 
     // "Keep playing" stored: leaving closes the reader and narration goes on.
     NarrationPreferences(context).exitChoice = NarrationExitChoice.CONTINUE
-    play()
-    waitUntil { session.state.value.snapshot.status in PLAYING }
+    reopenPlaying()
     topBarBack()
     waitUntil { backs == 3 }
     assertTrue(nodes("narration-exit-dialog").isEmpty())
     assertTrue(session.state.value.snapshot.status in PLAYING)
+  }
+
+  @Test
+  fun rotationKeepsTheOpenPromptAndItsBox() {
+    longSentence = { true }
+    val book = importBook()
+    val (reader, text) = show(book, size = PHONE)
+    play()
+    waitUntil { heard(book) != null && session.state.value.snapshot.status in PLAYING }
+    systemBack()
+    waitForTag("narration-exit-dialog")
+    rule.onNodeWithTag("narration-exit-remember").performClick()
+
+    rule.activityRule.scenario.recreate()
+    setActivityContent(reader, text, LANDSCAPE)
+
+    waitForTag("narration-exit-dialog")
+    rule
+      .onNodeWithTag("narration-exit-remember")
+      .assert(SemanticsMatcher.expectValue(SemanticsProperties.ToggleableState, ToggleableState.On))
+    assertEquals(0, backs)
+    rule.onNodeWithTag("narration-exit-stop").performClick()
+    waitUntil { backs == 1 }
+    assertEquals(NarrationExitChoice.STOP, NarrationPreferences(context).exitChoice)
+    waitUntil { session.state.value.snapshot.status == NarrationStatus.PAUSED }
+  }
+
+  @Test
+  fun promptClosesWhenNarrationIsPausedElsewhere() {
+    longSentence = { true }
+    playingBook()
+    systemBack()
+    waitForTag("narration-exit-dialog")
+
+    // As from the notification or a headset button.
+    session.pause()
+
+    waitUntil { nodes("narration-exit-dialog").isEmpty() }
+    assertEquals(0, backs)
+  }
+
+  @Test
+  fun backIsInterceptedOnlyWhileThisBookPlays() {
+    longSentence = { true }
+    val book = importBook()
+    show(book, size = PHONE)
+    waitForTag("narration-play")
+    assertEquals(false, backIntercepted())
+
+    play()
+    waitUntil { heard(book) != null && session.state.value.snapshot.status in PLAYING }
+    assertEquals(true, backIntercepted())
+
+    rule.onNodeWithTag("narration-play").performClick()
+    waitUntil { session.state.value.snapshot.status == NarrationStatus.PAUSED }
+    assertEquals(false, backIntercepted())
+  }
+
+  @Test
+  fun quickRepeatedBackClosesTheReaderOnce() {
+    val book = importBook()
+    show(book, size = PHONE)
+    waitForTag("narration-play")
+
+    topBarBack()
+    topBarBack()
+    rule.waitForIdle()
+
+    assertEquals(1, backs)
   }
 
   @Test
@@ -903,6 +970,22 @@ class ReaderNarrationTest {
     play()
     waitUntil { heard(book) != null && session.state.value.snapshot.status in PLAYING }
     return book
+  }
+
+  /** Opens another new book in the same activity and plays it until a sentence is heard. */
+  private fun reopenPlaying() {
+    val book = importBook()
+    setActivityContent(readerViewModel(book), textViewModel(book, PanePacks.None), PHONE)
+    play()
+    waitUntil { heard(book) != null && session.state.value.snapshot.status in PLAYING }
+  }
+
+  /** Whether a Back press would go to the reader instead of closing the activity. */
+  private fun backIntercepted(): Boolean {
+    rule.waitForIdle()
+    var enabled = false
+    rule.activityRule.scenario.onActivity { enabled = it.onBackPressedDispatcher.hasEnabledCallbacks() }
+    return enabled
   }
 
   /** Presses Back once the reader shows the latest narration state, as a user could at the earliest. */

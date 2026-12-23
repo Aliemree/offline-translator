@@ -13,6 +13,7 @@ import dev.davidv.translator.library.narration.ui.VoicePackDownload
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -42,6 +43,9 @@ class ReaderNarrationControllerTest {
     val calls = mutableListOf<String>()
     var startResult = NarrationRequestResult.ACCEPTED
     var commandResult = true
+
+    /** While true, a pause never gets an answer from the session. */
+    var pauseHangs = false
     var offer: ReaderVoiceOffer? = OFFER
     var downloadAccepted = true
     val downloadState = MutableStateFlow<VoicePackDownload?>(null)
@@ -63,7 +67,10 @@ class ReaderNarrationControllerTest {
       return startResult
     }
 
-    override suspend fun pause() = record("pause")
+    override suspend fun pause(): Boolean {
+      if (pauseHangs) awaitCancellation()
+      return record("pause")
+    }
 
     override suspend fun savedStart(bookId: String) = saved
 
@@ -123,7 +130,15 @@ class ReaderNarrationControllerTest {
 
   private fun TestScope.controller(): ReaderNarrationController {
     val controller =
-      ReaderNarrationController(BOOK, ports, work(), stateWaitMs = 1_000, installWaitMs = 5_000, appearWaitMs = APPEAR_WAIT_MS)
+      ReaderNarrationController(
+        BOOK,
+        ports,
+        work(),
+        stateWaitMs = 1_000,
+        installWaitMs = 5_000,
+        appearWaitMs = APPEAR_WAIT_MS,
+        pauseWaitMs = PAUSE_WAIT_MS,
+      )
     runCurrent()
     return controller
   }
@@ -613,30 +628,135 @@ class ReaderNarrationControllerTest {
   fun rememberedAnswersAreStoredAndUsedNextTime() =
     runTest {
       bound(NarrationStatus.PLAYING)
-      val controller = controller()
-      val left = exits(controller)
-
-      controller.requestExit()
-      controller.leaveAndContinue(remember = true)
+      val first = controller()
+      val firstLeft = exits(first)
+      first.requestExit()
+      first.leaveAndContinue(remember = true)
       advanceUntilIdle()
       assertEquals(NarrationExitChoice.CONTINUE, ports.exitChoice)
+      assertEquals(1, firstLeft.size)
 
-      controller.requestExit()
+      // The book opened again: the stored answer applies without asking.
+      val second = controller()
+      val secondLeft = exits(second)
+      second.requestExit()
       advanceUntilIdle()
-      assertFalse(controller.exitPrompt.value)
-      assertEquals(2, left.size)
+      assertFalse(second.exitPrompt.value)
+      assertEquals(1, secondLeft.size)
       assertEquals(emptyList<String>(), ports.calls)
 
-      controller.leaveAndStop(remember = true)
+      ports.exitChoice = NarrationExitChoice.ASK
+      val third = controller()
+      exits(third)
+      third.requestExit()
+      assertTrue(third.exitPrompt.value)
+      third.leaveAndStop(remember = true)
       advanceUntilIdle()
       assertEquals(NarrationExitChoice.STOP, ports.exitChoice)
       ports.calls.clear()
 
-      controller.requestExit()
+      val fourth = controller()
+      val fourthLeft = exits(fourth)
+      fourth.requestExit()
       advanceUntilIdle()
-      assertFalse(controller.exitPrompt.value)
+      assertFalse(fourth.exitPrompt.value)
       assertEquals(listOf("pause"), ports.calls)
-      assertEquals(4, left.size)
+      assertEquals(1, fourthLeft.size)
+    }
+
+  @Test
+  fun everyExitPathClosesTheReaderOnce() =
+    runTest {
+      ports.mutableState.value = NarrationUiState()
+      val idle = controller()
+      val idleLeft = exits(idle)
+      idle.requestExit()
+      idle.requestExit()
+      advanceUntilIdle()
+      assertEquals(1, idleLeft.size)
+
+      bound(NarrationStatus.PLAYING)
+      val playing = controller()
+      val playingLeft = exits(playing)
+      playing.requestExit()
+      playing.leaveAndContinue(remember = false)
+      playing.leaveAndContinue(remember = false)
+      playing.leaveAndStop(remember = false)
+      playing.requestExit()
+      advanceUntilIdle()
+      assertEquals(1, playingLeft.size)
+      assertEquals(emptyList<String>(), ports.calls)
+      assertFalse(playing.exitPrompt.value)
+    }
+
+  @Test
+  fun pauseWithoutAnswerKeepsTheReaderAndCanBeTriedAgain() =
+    runTest {
+      bound(NarrationStatus.PLAYING)
+      ports.pauseHangs = true
+      val controller = controller()
+      val left = exits(controller)
+      val received = messages(controller)
+
+      controller.requestExit()
+      controller.leaveAndStop(remember = true)
+      advanceTimeBy(PAUSE_WAIT_MS - 1)
+      runCurrent()
+      assertEquals(emptyList<ReaderNarrationMessage>(), received)
+      advanceTimeBy(2)
+      runCurrent()
+
+      assertEquals(listOf(ReaderNarrationMessage.CommandFailed), received)
+      assertEquals(0, left.size)
+      assertEquals(NarrationExitChoice.ASK, ports.exitChoice)
+
+      ports.pauseHangs = false
+      controller.requestExit()
+      assertTrue(controller.exitPrompt.value)
+      controller.leaveAndStop(remember = false)
+      advanceUntilIdle()
+      assertEquals(1, left.size)
+    }
+
+  @Test
+  fun rememberBoxStartsClearedEachTimeThePromptOpens() =
+    runTest {
+      bound(NarrationStatus.PLAYING)
+      val controller = controller()
+      controller.requestExit()
+      assertFalse(controller.exitRemember.value)
+
+      controller.setExitRemember(true)
+      assertTrue(controller.exitRemember.value)
+      controller.stayInBook()
+      controller.requestExit()
+
+      assertTrue(controller.exitPrompt.value)
+      assertFalse(controller.exitRemember.value)
+    }
+
+  @Test
+  fun promptClosesWhenNarrationStopsPlaying() =
+    runTest {
+      for (after in listOf(
+        NarrationUiState(bookId = BOOK, snapshot = NarrationSnapshot(status = NarrationStatus.PAUSED)),
+        NarrationUiState(bookId = "other", snapshot = NarrationSnapshot(status = NarrationStatus.PLAYING)),
+        NarrationUiState(),
+      )) {
+        bound(NarrationStatus.PLAYING)
+        val controller = controller()
+        val left = exits(controller)
+        controller.requestExit()
+        assertTrue(controller.exitPrompt.value)
+
+        ports.mutableState.value = after
+        runCurrent()
+
+        assertFalse("$after", controller.exitPrompt.value)
+        assertEquals("$after", 0, left.size)
+        scope?.cancel()
+        scope = null
+      }
     }
 
   @Test
@@ -664,6 +784,7 @@ class ReaderNarrationControllerTest {
   private companion object {
     const val BOOK = "b1"
     const val APPEAR_WAIT_MS = 10_000L
+    const val PAUSE_WAIT_MS = 3_000L
     val OFFER = ReaderVoiceOffer(language = "tr", languageName = "Türkçe", packId = "dfki", sizeBytes = 60_000_000, licenseRes = null)
   }
 }

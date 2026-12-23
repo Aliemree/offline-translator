@@ -17,10 +17,6 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -32,16 +28,18 @@ import dev.davidv.translator.R
 /**
  * Asks what leaving the reader does to the narration being heard: go on in the background
  * ([onContinue]), pause and leave ([onStop]) or stay in the book ([onStay], also on dismiss). The
- * "do not ask again" box is passed with the first two answers; staying never stores anything.
+ * "do not ask again" box ([remember], changed through [onRememberChange]) is passed with the first
+ * two answers; staying never stores anything.
  * The content scrolls, so it fits a phone held sideways at a large font.
  */
 @Composable
 fun NarrationExitDialog(
+  remember: Boolean,
+  onRememberChange: (Boolean) -> Unit,
   onContinue: (remember: Boolean) -> Unit,
   onStop: (remember: Boolean) -> Unit,
   onStay: () -> Unit,
 ) {
-  var remember by rememberSaveable { mutableStateOf(false) }
   AlertDialog(
     onDismissRequest = onStay,
     modifier = Modifier.testTag("narration-exit-dialog"),
@@ -54,7 +52,7 @@ fun NarrationExitDialog(
             Modifier
               .fillMaxWidth()
               .heightIn(min = 48.dp)
-              .toggleable(value = remember, role = Role.Checkbox, onValueChange = { remember = it })
+              .toggleable(value = remember, role = Role.Checkbox, onValueChange = onRememberChange)
               .testTag("narration-exit-remember"),
           verticalAlignment = Alignment.CenterVertically,
         ) {

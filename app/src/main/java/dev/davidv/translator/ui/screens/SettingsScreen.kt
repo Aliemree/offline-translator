@@ -1449,7 +1449,7 @@ fun SettingsScreen(
 /** What leaving a book being narrated does: ask, keep playing or stop; stored with the narration preferences. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun NarrationExitSetting() {
+internal fun NarrationExitSetting() {
   val context = LocalContext.current
   val prefs = remember(context) { NarrationPreferences(context) }
   var choice by remember { mutableStateOf(prefs.exitChoice) }

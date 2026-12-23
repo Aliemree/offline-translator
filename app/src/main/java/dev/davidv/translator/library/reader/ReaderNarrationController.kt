@@ -133,7 +133,9 @@ data class ReaderVoiceUi(
  *
  * Leaving the reader ([requestExit]) while this book is heard follows the stored
  * [NarrationExitChoice]: it asks ([exitPrompt]), lets narration go on, or pauses it first. In
- * every other case the reader closes at once. [exits] emits when the reader may close.
+ * every other case the reader closes at once. [exits] emits when the reader may close, at most
+ * once for the life of the controller, so taps that arrive together close the reader once. The
+ * prompt closes by itself when narration of this book stops playing while it is open.
  */
 class ReaderNarrationController(
   private val bookId: String,
@@ -142,6 +144,7 @@ class ReaderNarrationController(
   private val stateWaitMs: Long = STATE_WAIT_MS,
   private val installWaitMs: Long = INSTALL_WAIT_MS,
   private val appearWaitMs: Long = APPEAR_WAIT_MS,
+  private val pauseWaitMs: Long = PAUSE_WAIT_MS,
 ) {
   private val mutableVoice = MutableStateFlow<ReaderVoiceUi?>(null)
 
@@ -159,13 +162,19 @@ class ReaderNarrationController(
   /** True while the reader asks what leaving does to narration. */
   val exitPrompt: StateFlow<Boolean> = mutableExitPrompt.asStateFlow()
 
+  private val mutableExitRemember = MutableStateFlow(false)
+
+  /** The prompt's "do not ask again" box; held here so it survives rotation with the prompt. */
+  val exitRemember: StateFlow<Boolean> = mutableExitRemember.asStateFlow()
+
   // Buffered, so a close asked during a configuration change is delivered to the next screen.
   private val exitChannel = Channel<Unit>(Channel.BUFFERED)
 
-  /** Emits once for each time the reader may close. */
+  /** Emits once, when the reader may close. */
   val exits: Flow<Unit> = exitChannel.receiveAsFlow()
 
   private var stopping: Job? = null
+  private var left = false
   private var lastStart: NarrationStart? = null
   private var dismissed: String? = null
   private var watch: Job? = null
@@ -176,6 +185,13 @@ class ReaderNarrationController(
         .map { state -> (state.takeIf { it.bookId == bookId }?.snapshot?.error as? NarrationError.NoVoice)?.language }
         .distinctUntilChanged()
         .collect { language -> onMissingVoice(language) }
+    }
+    // The question no longer applies once narration of this book stops playing.
+    scope.launch {
+      ports.state
+        .map { narratingHere(it, bookId) }
+        .distinctUntilChanged()
+        .collect { narrating -> if (!narrating) mutableExitPrompt.value = false }
     }
   }
 
@@ -205,13 +221,16 @@ class ReaderNarrationController(
    * Otherwise the reader closes at once.
    */
   fun requestExit() {
-    if (stopping?.isActive == true) return
+    if (left || stopping?.isActive == true) return
     if (!narratingHere(ports.state.value, bookId)) {
       leave()
       return
     }
     when (ports.exitChoice) {
-      NarrationExitChoice.ASK -> mutableExitPrompt.value = true
+      NarrationExitChoice.ASK -> {
+        mutableExitRemember.value = false
+        mutableExitPrompt.value = true
+      }
       NarrationExitChoice.CONTINUE -> leave()
       NarrationExitChoice.STOP -> leaveAndStop(remember = false)
     }
@@ -219,6 +238,7 @@ class ReaderNarrationController(
 
   /** Closes the reader with narration going on; [remember] stores this as the answer from now on. */
   fun leaveAndContinue(remember: Boolean) {
+    if (left) return
     if (remember) ports.exitChoice = NarrationExitChoice.CONTINUE
     mutableExitPrompt.value = false
     leave()
@@ -227,21 +247,30 @@ class ReaderNarrationController(
   /**
    * Pauses narration through the session, which keeps the sentence as the reading position, then
    * closes the reader; [remember] stores this as the answer from now on. A pause the session
-   * refuses keeps the reader open, stores nothing and is reported in [messages]. Requests to leave
-   * while the pause is pending are ignored, so the reader closes once.
+   * refuses or does not answer within pauseWaitMs keeps the reader open, stores nothing and is
+   * reported in [messages]; leaving can then be tried again. Requests to leave while the pause is
+   * pending are ignored, so the reader closes once.
    */
   fun leaveAndStop(remember: Boolean) {
     mutableExitPrompt.value = false
-    if (stopping?.isActive == true) return
+    if (left || stopping?.isActive == true) return
     stopping =
       scope.launch {
-        if (!ports.pause()) {
-          mutableMessages.emit(ReaderNarrationMessage.CommandFailed)
-          return@launch
+        try {
+          if (withTimeoutOrNull(pauseWaitMs) { ports.pause() } != true) {
+            mutableMessages.emit(ReaderNarrationMessage.CommandFailed)
+            return@launch
+          }
+          if (remember) ports.exitChoice = NarrationExitChoice.STOP
+          leave()
+        } finally {
+          stopping = null
         }
-        if (remember) ports.exitChoice = NarrationExitChoice.STOP
-        leave()
       }
+  }
+
+  fun setExitRemember(value: Boolean) {
+    mutableExitRemember.value = value
   }
 
   /** Closes the prompt; the reader stays open and narration goes on. */
@@ -250,6 +279,8 @@ class ReaderNarrationController(
   }
 
   private fun leave() {
+    if (left) return
+    left = true
     exitChannel.trySend(Unit)
   }
 
@@ -448,6 +479,9 @@ class ReaderNarrationController(
 
     /** How long a queued download may take to appear in the download list. */
     const val APPEAR_WAIT_MS = 10_000L
+
+    /** How long stopping before leaving waits for the session to take the pause. */
+    const val PAUSE_WAIT_MS = 3_000L
     const val MESSAGE_BUFFER = 8
   }
 }
