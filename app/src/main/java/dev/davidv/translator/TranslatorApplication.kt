@@ -90,9 +90,12 @@ class TranslatorApplication : Application() {
   @Suppress("DEPRECATION")
   override fun onTrimMemory(level: Int) {
     super.onTrimMemory(level)
-    if (servicesInitialized && level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND) {
-      appScope.launch { bookEngine.releaseOcr() }
-    }
+    if (level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND) releaseBookOcr()
+  }
+
+  /** Frees the book OCR models off the main thread, for example when the reader leaves the screen. */
+  fun releaseBookOcr() {
+    if (servicesInitialized) appScope.launch { bookEngine.releaseOcr() }
   }
 
   @RequiresApi(Build.VERSION_CODES.N)

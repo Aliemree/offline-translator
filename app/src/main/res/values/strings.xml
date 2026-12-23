@@ -373,6 +373,13 @@
     <string name="reader_error_unreadable">This book file is missing or can\'t be read.</string>
     <string name="reader_error_password">This PDF is password-protected.</string>
     <string name="reader_remove_from_library">Remove from library</string>
+    <string name="reader_view_mode">View</string>
+    <string name="reader_view_original">Original</string>
+    <string name="reader_view_translation">Translation</string>
+    <string name="reader_view_text">Text</string>
+    <string name="reader_view_both">Both</string>
+    <string name="reader_source_language">Book language</string>
+    <string name="reader_source_turkish_no_translate">Turkish, don\'t translate</string>
     <string name="library_title">Library</string>
     <string name="library_add_book">Add PDF</string>
     <string name="library_search_hint">Search books</string>
@@ -409,7 +416,6 @@
     <string name="pane_ocr_recommended">This book reads better with the OCR pack installed.</string>
     <string name="pane_language_unknown">The book\'s language couldn\'t be detected.</string>
     <string name="pane_choose_language">Choose language</string>
-    <string name="pane_language_turkish_no_translate">Turkish — don\'t translate</string>
     <string name="pane_sync">Sync</string>
     <string name="pane_previous_page">Previous page</string>
     <string name="pane_next_page">Next page</string>

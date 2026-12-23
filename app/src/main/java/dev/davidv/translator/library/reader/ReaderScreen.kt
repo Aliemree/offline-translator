@@ -16,7 +16,10 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconToggleButton
@@ -30,8 +33,11 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -41,6 +47,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -50,14 +57,28 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.davidv.translator.Language
 import dev.davidv.translator.R
+import dev.davidv.translator.library.translate.BookTextViewModel
+import dev.davidv.translator.library.translate.SegmentSelection
+import dev.davidv.translator.library.translate.ViewMode
+import dev.davidv.translator.library.translate.factory
 
 private const val MAX_PAGE_DIGITS = 6
 private val NIGHT_BACKGROUND = Color(0xFF101010)
 
 /**
- * Reader for one book: the zoomable document, page indicator, go-to-page dialog, bookmarks and
- * night mode. The position is flushed when the screen stops, so leaving the app never loses it.
+ * Reader for one book: the zoomable document beside or above the text pane ([ReaderLayout]), page
+ * indicator, view selector with the book language choice, go-to-page dialog, bookmarks and night
+ * mode. The position is flushed when the screen stops, so leaving the app never loses it, and
+ * [onStopReading] runs then too, so the app can give back memory held for the book.
+ *
+ * [textViewModel] supplies the pane's view model once the book is open; a null result shows the
+ * page alone, without the pane or the view selector. The pane follows the reader's page, a tap on
+ * a sentence highlights it on the page and scrolls the page to it, and "Sync" moves the reader to
+ * the pane's page. Night mode darkens only the page. [onOpenLanguageManager] opens the place where
+ * translation and OCR packs are installed; [languages] are the catalog languages offered as the
+ * book's language.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -65,13 +86,38 @@ fun ReaderScreen(
   viewModel: ReaderViewModel,
   onBack: () -> Unit,
   onRemoveFromLibrary: () -> Unit,
+  onOpenLanguageManager: () -> Unit,
+  languages: List<Language> = emptyList(),
+  onStopReading: () -> Unit = {},
+  textViewModel: @Composable (bookId: String, pageCount: Int) -> BookTextViewModel? = { bookId, pageCount ->
+    // Qualified because the viewModel parameter hides the function of the same name.
+    androidx.lifecycle.viewmodel.compose.viewModel<BookTextViewModel>(
+      key = "text-$bookId",
+      factory = BookTextViewModel.factory(bookId, pageCount),
+    )
+  },
 ) {
   val state by viewModel.state.collectAsStateWithLifecycle()
   val currentPage by viewModel.currentPage.collectAsStateWithLifecycle()
   var showGoTo by rememberSaveable { mutableStateOf(false) }
   var showBookmarks by rememberSaveable { mutableStateOf(false) }
-  LifecycleEventEffect(Lifecycle.Event.ON_STOP) { viewModel.flushPosition() }
+  var showLanguages by rememberSaveable { mutableStateOf(false) }
+  val stopReading by rememberUpdatedState(onStopReading)
+  LifecycleEventEffect(Lifecycle.Event.ON_STOP) {
+    viewModel.flushPosition()
+    stopReading()
+  }
   val ready = state as? ReaderUiState.Ready
+  val text = ready?.let { textViewModel(it.bookId, it.pageSizes.size) }
+  val settings = text?.settings?.collectAsStateWithLifecycle()?.value
+  // Until the book's language is known the page is shown alone, as a book that is not translated
+  // opens; the pane joins as soon as the stored or detected setting arrives.
+  val mode = if (text == null) ViewMode.ORIGINAL else settings?.viewMode ?: ViewMode.ORIGINAL
+  if (text != null) {
+    val openLanguageManager by rememberUpdatedState(onOpenLanguageManager)
+    LaunchedEffect(text, viewModel) { viewModel.currentPage.collect { text.onReaderPage(it) } }
+    LaunchedEffect(text) { text.openOcrInstaller.collect { openLanguageManager() } }
+  }
 
   Scaffold(
     topBar = {
@@ -91,6 +137,14 @@ fun ReaderScreen(
               pageCount = ready.pageSizes.size,
               onClick = { showGoTo = true },
             )
+            if (text != null) {
+              ViewModeMenu(
+                mode = mode,
+                translate = settings?.translate ?: true,
+                onSelect = text::setViewMode,
+                onChooseLanguage = { showLanguages = true },
+              )
+            }
             ReaderActions(
               ready = ready,
               bookmarked = currentPage in ready.bookmarks,
@@ -111,16 +165,45 @@ fun ReaderScreen(
         is ReaderUiState.Ready -> {
           val document = viewModel.document
           if (document != null) {
-            ZoomableDocument(
-              document = document,
-              pageSizes = s.pageSizes,
-              initialPageIndex = s.initialPageIndex,
-              initialOffsetFraction = s.initialOffsetFraction,
-              nightMode = s.nightMode,
-              fitMode = s.fitMode,
-              pageRequests = viewModel.pageRequests,
-              onVisiblePositionChanged = viewModel::onVisiblePositionChanged,
-              modifier = Modifier.background(if (s.nightMode) NIGHT_BACKGROUND else MaterialTheme.colorScheme.surfaceVariant),
+            val selection = text?.selection?.collectAsStateWithLifecycle()?.value
+            ReaderLayout(
+              mode = mode,
+              original = { originalModifier ->
+                ZoomableDocument(
+                  document = document,
+                  pageSizes = s.pageSizes,
+                  initialPageIndex = s.initialPageIndex,
+                  initialOffsetFraction = s.initialOffsetFraction,
+                  nightMode = s.nightMode,
+                  fitMode = s.fitMode,
+                  pageRequests = viewModel.pageRequests,
+                  onVisiblePositionChanged = viewModel::onVisiblePositionChanged,
+                  modifier =
+                    originalModifier.background(if (s.nightMode) NIGHT_BACKGROUND else MaterialTheme.colorScheme.surfaceVariant),
+                  highlights = selection?.rectsByPage.orEmpty(),
+                  focusRequests = viewModel.focusRequests,
+                )
+              },
+              pane = { paneModifier ->
+                if (text != null) {
+                  ReaderPane(
+                    text = text,
+                    readerPage = currentPage,
+                    pageCount = s.pageSizes.size,
+                    selection = selection,
+                    languages = languages,
+                    onSelect = { id ->
+                      text.select(id)
+                      // The page is scrolled only while it is on screen beside the pane.
+                      if (mode == ViewMode.BOTH) firstBox(text.selection.value)?.let(viewModel::requestFocus)
+                    },
+                    onSync = { viewModel.requestPage(text.panePage.value) },
+                    onOpenLanguageManager = onOpenLanguageManager,
+                    onChooseLanguage = { showLanguages = true },
+                    modifier = paneModifier,
+                  )
+                }
+              },
             )
           }
         }
@@ -138,6 +221,16 @@ fun ReaderScreen(
       onDismiss = { showGoTo = false },
     )
   }
+  if (text != null && showLanguages) {
+    BookLanguageDialog(
+      languages = languages,
+      onChoose = { code, translate ->
+        text.setSourceLanguage(code, translate)
+        showLanguages = false
+      },
+      onDismiss = { showLanguages = false },
+    )
+  }
   if (ready != null && showBookmarks) {
     ModalBottomSheet(
       onDismissRequest = { showBookmarks = false },
@@ -149,6 +242,101 @@ fun ReaderScreen(
           viewModel.requestPage(page)
           showBookmarks = false
         },
+      )
+    }
+  }
+}
+
+/** The text pane of [text], following the reader page [readerPage]. */
+@Composable
+private fun ReaderPane(
+  text: BookTextViewModel,
+  readerPage: Int,
+  pageCount: Int,
+  selection: SegmentSelection?,
+  languages: List<Language>,
+  onSelect: (String) -> Unit,
+  onSync: () -> Unit,
+  onOpenLanguageManager: () -> Unit,
+  onChooseLanguage: () -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  val pane by text.pane.collectAsStateWithLifecycle()
+  val panePage by text.panePage.collectAsStateWithLifecycle()
+  val ocrPrompt by text.ocrPrompt.collectAsStateWithLifecycle()
+  val languageName = remember(languages) { catalogLanguageName(languages) }
+  TranslationPane(
+    state = pane,
+    panePage = panePage,
+    readerPage = readerPage,
+    pageCount = pageCount,
+    selectedId = selection?.segmentId,
+    onSelect = onSelect,
+    onShowPage = text::showPanePage,
+    onSync = onSync,
+    onRetry = text::retry,
+    onDownloadPack = onOpenLanguageManager,
+    onDownloadOcrPack = text::downloadOcrPack,
+    onDownloadQualityPack = text::downloadOcrQualityPack,
+    onChooseLanguage = onChooseLanguage,
+    modifier = modifier,
+    showOcrPrompt = ocrPrompt,
+    onDismissOcrPrompt = text::dismissOcrPrompt,
+    languageName = languageName,
+  )
+}
+
+/** First box of [selection] on its earliest page, or null when it has none to show. */
+private fun firstBox(selection: SegmentSelection?): FocusTarget? {
+  val (page, rects) = selection?.rectsByPage?.entries?.minByOrNull { it.key } ?: return null
+  return rects.firstOrNull()?.let { FocusTarget(page, it) }
+}
+
+/**
+ * Chooses the panels ([ViewMode]) and opens the book language choice. The text-only mode is named
+ * "Text" for a book that is not translated and "Translation" otherwise.
+ */
+@Composable
+private fun ViewModeMenu(
+  mode: ViewMode,
+  translate: Boolean,
+  onSelect: (ViewMode) -> Unit,
+  onChooseLanguage: () -> Unit,
+) {
+  var open by remember { mutableStateOf(false) }
+  Box {
+    IconButton(onClick = { open = true }, modifier = Modifier.testTag("reader-view-mode")) {
+      Icon(painterResource(R.drawable.compare), contentDescription = stringResource(R.string.reader_view_mode))
+    }
+    DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+      for (option in ViewMode.entries) {
+        val label =
+          when (option) {
+            ViewMode.ORIGINAL -> R.string.reader_view_original
+            ViewMode.PANE -> if (translate) R.string.reader_view_translation else R.string.reader_view_text
+            ViewMode.BOTH -> R.string.reader_view_both
+          }
+        DropdownMenuItem(
+          text = { Text(stringResource(label)) },
+          onClick = {
+            open = false
+            onSelect(option)
+          },
+          leadingIcon = {
+            // An empty slot keeps the labels aligned whichever mode is chosen.
+            if (option == mode) Icon(painterResource(R.drawable.check), contentDescription = null)
+          },
+          modifier = Modifier.testTag("view-mode-${option.name}").semantics { selected = option == mode },
+        )
+      }
+      HorizontalDivider()
+      DropdownMenuItem(
+        text = { Text(stringResource(R.string.reader_source_language)) },
+        onClick = {
+          open = false
+          onChooseLanguage()
+        },
+        modifier = Modifier.testTag("reader-source-language"),
       )
     }
   }

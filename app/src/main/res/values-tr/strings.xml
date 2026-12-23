@@ -335,6 +335,13 @@
     <string name="reader_error_unreadable">Bu kitabın dosyası bulunamadı ya da okunamıyor.</string>
     <string name="reader_error_password">Bu PDF parola korumalı.</string>
     <string name="reader_remove_from_library">Kitaplıktan kaldır</string>
+    <string name="reader_view_mode">Görünüm</string>
+    <string name="reader_view_original">Orijinal</string>
+    <string name="reader_view_translation">Çeviri</string>
+    <string name="reader_view_text">Metin</string>
+    <string name="reader_view_both">İkisi</string>
+    <string name="reader_source_language">Kitap dili</string>
+    <string name="reader_source_turkish_no_translate">Türkçe, çevirme</string>
     <string name="library_title">Kitaplık</string>
     <string name="library_add_book">PDF ekle</string>
     <string name="library_search_hint">Kitaplarda ara</string>
@@ -371,7 +378,6 @@
     <string name="pane_ocr_recommended">OCR paketi kurulursa daha iyi okunur.</string>
     <string name="pane_language_unknown">Kitabın dili algılanamadı.</string>
     <string name="pane_choose_language">Dil seç</string>
-    <string name="pane_language_turkish_no_translate">Türkçe — çevirme</string>
     <string name="pane_sync">Eşitle</string>
     <string name="pane_previous_page">Önceki sayfa</string>
     <string name="pane_next_page">Sonraki sayfa</string>

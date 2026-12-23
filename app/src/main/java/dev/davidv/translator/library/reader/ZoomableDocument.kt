@@ -48,6 +48,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeoutOrNull
@@ -95,6 +96,10 @@ private data class HighResRequest(
  * once, when the viewport first has a size; the flag recording that is saveable, so a
  * configuration change restores the list itself instead. Positions are reported only after that
  * move, so the first reported position is never a spurious (0, 0).
+ *
+ * [highlights] are boxes in PDF points per page index. Each target from [focusRequests] that is
+ * not already wholly on screen is scrolled to a third of the way down the viewport and centred
+ * horizontally at the current zoom (see [focusScroll]).
  */
 @Composable
 internal fun ZoomableDocument(
@@ -107,6 +112,8 @@ internal fun ZoomableDocument(
   pageRequests: Flow<Int>,
   onVisiblePositionChanged: (Int, Float) -> Unit,
   modifier: Modifier = Modifier,
+  highlights: Map<Int, List<PdfRect>> = emptyMap(),
+  focusRequests: Flow<FocusTarget> = emptyFlow(),
 ) {
   val context = LocalContext.current
   val cache =
@@ -241,6 +248,32 @@ internal fun ZoomableDocument(
       pageRequests.collect { listState.scrollToItem(it) }
     }
 
+    // Restarted with the zoom and layout, so the page width and document width it uses are current.
+    LaunchedEffect(listState, focusRequests, viewportW, viewportH, zoom, layoutMode, documentWidth) {
+      focusRequests.collect { target ->
+        val page = target.pageIndex
+        if (page !in pageSizes.indices) return@collect
+        val pageWidth = widthAt(page)
+        val pageLeft = centeredLeftPx(documentWidth, pageWidth) - hScroll.value
+        val item = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == page }
+        val visible =
+          item != null &&
+            rectInViewport(
+              target.rect,
+              pageSizes[page],
+              pageWidth.toFloat(),
+              item.offset.toFloat(),
+              pageLeft.toFloat(),
+              viewportW.toFloat(),
+              viewportH.toFloat(),
+            )
+        if (visible) return@collect
+        val scroll = focusScroll(target.rect, pageSizes[page], pageWidth.toFloat(), viewportW.toFloat(), viewportH.toFloat())
+        listState.scrollToItem(page, scroll.itemOffsetPx)
+        hScroll.scrollTo((centeredLeftPx(documentWidth, pageWidth) + scroll.horizontalPx).coerceIn(0, hScroll.maxValue))
+      }
+    }
+
     LaunchedEffect(zoom, viewportW, viewportH, layoutMode, pageSizes) {
       if (zoom <= MIN_ZOOM + ZOOM_EPSILON) {
         highRes = emptyMap()
@@ -322,7 +355,7 @@ internal fun ZoomableDocument(
             cache = cache,
             highRes = request?.region,
             highResSizePx = request?.sizePx,
-            highlights = emptyList(),
+            highlights = highlights[index].orEmpty(),
             nightMode = nightMode,
             baseWidthPx = fitWidthAt(index),
           )

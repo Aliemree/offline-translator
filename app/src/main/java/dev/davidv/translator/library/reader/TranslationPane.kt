@@ -504,7 +504,7 @@ fun BookLanguageDialog(
       LazyColumn(Modifier.testTag("source-language-list")) {
         item {
           LanguageRow(
-            stringResource(R.string.pane_language_turkish_no_translate),
+            stringResource(R.string.reader_source_turkish_no_translate),
             Modifier.testTag("source-language-no-translate"),
           ) { onChoose(TARGET_LANGUAGE_CODE, false) }
         }

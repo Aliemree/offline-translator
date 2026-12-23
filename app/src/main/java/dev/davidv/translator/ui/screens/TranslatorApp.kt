@@ -868,12 +868,16 @@ fun TranslatorApp(
             }
             composable("reader/{bookId}") { entry ->
               val bookId = entry.arguments?.getString("bookId") ?: return@composable
+              val readerCatalog by viewModel.languageStateManager.catalog.collectAsState()
+              val app = context.applicationContext as dev.davidv.translator.TranslatorApplication
               ReaderScreen(
                 viewModel = androidx.lifecycle.viewmodel.compose.viewModel<ReaderViewModel>(factory = ReaderViewModel.factory(bookId)),
                 onBack = { navController.popBackStack() },
+                onOpenLanguageManager = { navController.navigate("language_manager") },
+                languages = readerCatalog.languageList,
+                onStopReading = app::releaseBookOcr,
                 onRemoveFromLibrary = {
                   scope.launch {
-                    val app = context.applicationContext as dev.davidv.translator.TranslatorApplication
                     app.library.delete(bookId)
                     // Back may already have left the reader while the delete ran.
                     if (navController.currentBackStackEntry?.id == entry.id &&

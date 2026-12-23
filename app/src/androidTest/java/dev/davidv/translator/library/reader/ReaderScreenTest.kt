@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.setValue
@@ -212,7 +213,7 @@ class ReaderScreenTest {
     val id = importBook(List(50) { TestPdfs.A4 })
     val vm = viewModel(id)
     val restoration = StateRestorationTester(composeRule)
-    restoration.setContent { MaterialTheme { ReaderScreen(vm, onBack = {}, onRemoveFromLibrary = {}) } }
+    restoration.setContent { MaterialTheme { PageOnlyReader(vm) } }
     waitForIndicator("1 / 50")
 
     composeRule.runOnIdle { vm.requestPage(30) }
@@ -345,7 +346,7 @@ class ReaderScreenTest {
     composeRule.setContent {
       // Wider than tall on any emulator orientation, like a landscape tablet.
       val width = LocalConfiguration.current.screenWidthDp.dp
-      MaterialTheme { Box(Modifier.size(width, width / 2)) { ReaderScreen(vm, onBack = {}, onRemoveFromLibrary = {}) } }
+      MaterialTheme { Box(Modifier.size(width, width / 2)) { PageOnlyReader(vm) } }
     }
     composeRule.waitUntil(TIMEOUT_MS) { pageRendered(0) }
     val document = composeRule.onNodeWithTag("reader-document").fetchSemanticsNode()
@@ -462,7 +463,19 @@ class ReaderScreenTest {
     vm: ReaderViewModel,
     onRemove: () -> Unit = {},
   ) {
-    composeRule.setContent { MaterialTheme { ReaderScreen(vm, onBack = {}, onRemoveFromLibrary = onRemove) } }
+    composeRule.setContent { MaterialTheme { PageOnlyReader(vm, onRemove) } }
+  }
+
+  /**
+   * The reader without the text pane, so these tests measure the page panel alone; the pane and
+   * the panel layout are covered by ReaderLayoutTest.
+   */
+  @Composable
+  private fun PageOnlyReader(
+    vm: ReaderViewModel,
+    onRemove: () -> Unit = {},
+  ) {
+    ReaderScreen(vm, onBack = {}, onRemoveFromLibrary = onRemove, onOpenLanguageManager = {}, textViewModel = { _, _ -> null })
   }
 
   private fun waitForIndicator(expected: String) {
