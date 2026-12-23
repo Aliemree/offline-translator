@@ -33,6 +33,7 @@ object PageFurniture {
   private const val COLUMN_LOW_PERCENTILE = 0.1f
   private const val COLUMN_HIGH_PERCENTILE = 0.9f
   private const val MARGIN_RUN_MIN_LINES = 2
+  private const val MARGIN_RUN_MAX_DENSITY_DIVISOR = 3
 
   private const val DASHES = "\\s\\-–—"
   private const val ROMAN =
@@ -201,7 +202,8 @@ object PageFurniture {
   /**
    * Number-only lines outside the core of their nearest column count as margin numbers only in a
    * run: at least two in one vertical strip (x centers within one median line height) whose values
-   * increase down the page. A lone number, such as a year under a poem or a table cell, stays body.
+   * increase down the page, and sparse beside its column. A lone number, such as a year under a
+   * poem or a table cell, and a dense run, such as table-of-contents page numbers, stay body.
    */
   private fun marginNumbers(lines: List<RawLine>): Set<RawLine> {
     val columns = columnSpans(lines)
@@ -216,24 +218,53 @@ object PageFurniture {
           .filter { abs(it.centerX() - candidate.centerX()) <= stripWidth }
           .sortedBy { it.centerY() }
       val values = strip.map { it.text.toInt() }
-      if (strip.size >= MARGIN_RUN_MIN_LINES && values.zipWithNext().all { (a, b) -> b > a }) result.addAll(strip)
+      val increasing = values.zipWithNext().all { (a, b) -> b > a }
+      if (strip.size >= MARGIN_RUN_MIN_LINES && increasing && isSparse(strip, lines, columns)) result.addAll(strip)
     }
     return result
+  }
+
+  /**
+   * Verse and line numbers mark only some rows of their column; table-of-contents and table
+   * numbers sit on almost every row. A run is sparse when it has at most one number per three
+   * text lines of the adjacent column within the run's vertical range.
+   */
+  private fun isSparse(
+    strip: List<RawLine>,
+    lines: List<RawLine>,
+    columns: List<ColumnSpan>,
+  ): Boolean {
+    val column = nearestColumn(strip.first(), columns)
+    val top = strip.minOf { it.y0 }
+    val bottom = strip.maxOf { it.y1 }
+    val textRows =
+      lines.count {
+        !marginNumber.matches(it.text) &&
+          it.centerX() in column.left..column.right &&
+          it.centerY() in top..bottom
+      }
+    return strip.size * MARGIN_RUN_MAX_DENSITY_DIVISOR <= textRows
+  }
+
+  private fun nearestColumn(
+    line: RawLine,
+    columns: List<ColumnSpan>,
+  ): ColumnSpan {
+    val center = line.centerX()
+    return columns.minBy { span ->
+      when {
+        center < span.left -> span.left - center
+        center > span.right -> center - span.right
+        else -> 0f
+      }
+    }
   }
 
   private fun outsideColumnCore(
     line: RawLine,
     columns: List<ColumnSpan>,
   ): Boolean {
-    val center = line.centerX()
-    val column =
-      columns.minBy { span ->
-        when {
-          center < span.left -> span.left - center
-          center > span.right -> center - span.right
-          else -> 0f
-        }
-      }
+    val column = nearestColumn(line, columns)
     return line.x1 <= column.coreLeft || line.x0 >= column.coreRight
   }
 

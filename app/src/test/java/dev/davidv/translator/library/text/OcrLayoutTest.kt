@@ -139,6 +139,30 @@ class OcrLayoutTest {
   }
 
   @Test
+  fun sectionNumberAfterGapIsItsOwnBlock() {
+    val first = (0 until 5).map { ocr("P1-$it line of the first paragraph", 100f, 100f + it * 40f, 700f) }
+    val number = ocr("2", 390f, 400f, 410f)
+    val second = (0 until 3).map { ocr("P2-$it line of the next paragraph", 100f, 540f + it * 40f, 700f) }
+    val layout = OcrLayout.toRawLayout(0, first + number + second, 1000, 1400, 500f, 700f, rtl = false)
+    assertEquals(
+      listOf(first.map { it.text }, listOf("2"), second.map { it.text }),
+      layout.blocks.map { b -> b.lines.map { it.text } },
+    )
+  }
+
+  @Test
+  fun poemYearAfterGapIsItsOwnBlock() {
+    val poem = (0 until 6).map { ocr("V$it verse of the first poem", 100f, 100f + it * 40f, 600f) }
+    val year = ocr("1820", 500f, 420f, 580f)
+    val next = (0 until 3).map { ocr("N$it verse of the next poem", 100f, 560f + it * 40f, 600f) }
+    val layout = OcrLayout.toRawLayout(0, poem + year + next, 1000, 1400, 500f, 700f, rtl = false)
+    assertEquals(
+      listOf(poem.map { it.text }, listOf("1820"), next.map { it.text }),
+      layout.blocks.map { b -> b.lines.map { it.text } },
+    )
+  }
+
+  @Test
   fun marginNumberDoesNotCutParagraph() {
     val verses = (0 until 4).map { ocr("Verse line number $it of the poem", 100f, 100f + it * 40f, 700f) }
     val number = ocr("25", 40f, 140f, 70f)

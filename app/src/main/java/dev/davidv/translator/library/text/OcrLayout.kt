@@ -110,8 +110,9 @@ object OcrLayout {
    * than 1.5 median line heights, and at a line indented more than 1.5 median character widths
    * past the previous line's start, and at a line separated from the previous one by a horizontal
    * gap wider than two median character widths, so side-by-side parts of an unsplit page never
-   * share a block. A number-only line (a margin verse or line number) never starts a block and is
-   * never the reference for the next line, so it does not cut the paragraph it sits beside. Character
+   * share a block. A number-only line (a margin verse or line number) starts a block only after a
+   * vertical gap, never through indent or horizontal distance, and is never the reference for the
+   * next line, so it does not cut the paragraph it sits beside. Character
    * edges are spread evenly over the line, since OCR reports no per-character boxes. One scale,
    * `widthPt / imageWidthPx`, maps both axes.
    */
@@ -135,7 +136,13 @@ object OcrLayout {
       for (line in column) {
         val prev = previous
         val isNumber = numberOnly.matches(line.text.trim())
-        if (prev != null && !isNumber && startsParagraph(prev, line, lineHeight, charWidth, rtl)) {
+        val breaks =
+          prev != null &&
+            (
+              isVerticalBreak(prev, line, lineHeight) ||
+                (!isNumber && isHorizontalBreak(prev, line, charWidth, rtl))
+            )
+        if (breaks) {
           blocks.add(RawBlock(current))
           current = mutableListOf()
         }
@@ -154,19 +161,21 @@ object OcrLayout {
     )
   }
 
-  private fun startsParagraph(
+  private fun isVerticalBreak(
     previous: OcrTextLine,
     line: OcrTextLine,
     lineHeight: Float,
+  ): Boolean = line.top - previous.bottom > PARAGRAPH_GAP_RATIO * lineHeight
+
+  private fun isHorizontalBreak(
+    previous: OcrTextLine,
+    line: OcrTextLine,
     charWidth: Float,
     rtl: Boolean,
   ): Boolean {
-    val gap = line.top - previous.bottom
     val indent = if (rtl) previous.right - line.right else line.left - previous.left
     val apart = maxOf(line.left - previous.right, previous.left - line.right)
-    return gap > PARAGRAPH_GAP_RATIO * lineHeight ||
-      indent > PARAGRAPH_INDENT_RATIO * charWidth ||
-      apart > SEPARATE_PART_CHAR_WIDTHS * charWidth
+    return indent > PARAGRAPH_INDENT_RATIO * charWidth || apart > SEPARATE_PART_CHAR_WIDTHS * charWidth
   }
 
   private fun OcrTextLine.toRawLine(scale: Float): RawLine {

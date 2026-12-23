@@ -192,6 +192,17 @@ class PageFurnitureTest {
   }
 
   @Test
+  fun ocrTableOfContentsPageNumbersStayBody() {
+    val pages = listOf(1, 9, 27, 48, 61, 80)
+    val rows =
+      pages.flatMapIndexed { i, n ->
+        val top = 200f + i * 20f
+        listOf(line("Chapter title number $i", 100f, top, x1 = 400f), line("$n", 450f, top, x1 = 470f))
+      }
+    assertTrue(classify(page(rows), origin = PageOrigin.OCR).furniture.isEmpty())
+  }
+
+  @Test
   fun marginNumberRuleOnlyForOcrPages() {
     val numbers = listOf(line("5", 44f, 264f, x1 = 52f), line("10", 40f, 344f, x1 = 56f))
     val result = classify(page(verseColumn(), numbers), origin = PageOrigin.TEXT)
