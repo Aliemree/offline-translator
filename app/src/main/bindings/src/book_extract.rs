@@ -22,6 +22,12 @@ pub struct LayoutLine {
     pub char_x0: Vec<f32>,
     /// Right edge of each character of `text`; one entry per `char`.
     pub char_x1: Vec<f32>,
+    /// Glyph size of each character of `text`, in points; one entry per `char`.
+    /// A raised reference mark ("word²") is smaller than the line's `font_size`.
+    pub char_size: Vec<f32>,
+    /// Baseline of each character of `text`, in points from the top of the page;
+    /// one entry per `char`. A raised mark sits above the line's `baseline`.
+    pub char_baseline: Vec<f32>,
 }
 
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
@@ -169,10 +175,12 @@ fn layout_line(line: &TextLine, bounds: &Rect) -> Option<LayoutLine> {
         y0: r.y0 - oy,
         x1: r.x1 - ox,
         y1: r.y1 - oy,
-        font_size: median(&mut sizes),
-        baseline: median(&mut baselines),
+        font_size: median(&mut sizes.clone()),
+        baseline: median(&mut baselines.clone()),
         char_x0,
         char_x1,
+        char_size: sizes,
+        char_baseline: baselines,
     })
 }
 
@@ -243,6 +251,52 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn per_char_size_and_baseline_align_with_scalars() {
+        let pages = layouts(&[a4_with("Kışın İstanbul")], vec![0]);
+        let line = single_line(&pages[0]);
+        let n = line.text.chars().count();
+        assert_eq!(line.char_size.len(), n);
+        assert_eq!(line.char_baseline.len(), n);
+        assert!(
+            line.char_size.iter().all(|s| close(*s, 12.0, 0.5)),
+            "{line:?}"
+        );
+        assert!(
+            line.char_baseline.iter().all(|b| close(*b, 142.0, 1.0)),
+            "{line:?}"
+        );
+    }
+
+    #[test]
+    fn raised_footnote_mark_reports_its_own_size_and_baseline() {
+        // "guild" at 12 pt with a 7 pt "2" raised 4 pt, drawn right after the word.
+        let page = TestPage {
+            texts: vec![
+                (72.0, 700.0, 12.0, "guild"),
+                (98.7, 704.0, 7.0, "2"),
+                (103.0, 700.0, 12.0, " rules"),
+            ],
+            ..TestPage::a4()
+        };
+        let pages = layouts(&[page], vec![0]);
+        let lines: Vec<&LayoutLine> = pages[0].blocks.iter().flat_map(|b| &b.lines).collect();
+        let line = lines
+            .iter()
+            .find(|l| l.text.contains('2'))
+            .unwrap_or_else(|| panic!("no line holds the mark: {lines:?}"));
+        let mark = line.text.chars().position(|c| c == '2').unwrap();
+        let first = line.text.chars().position(|c| c == 'g').unwrap();
+        assert!(close(line.char_size[mark], 7.0, 0.5), "{line:?}");
+        assert!(close(line.char_size[first], 12.0, 0.5), "{line:?}");
+        assert!(
+            line.char_baseline[first] - line.char_baseline[mark] >= 3.0,
+            "{line:?}"
+        );
+        // The line median still describes the body text.
+        assert!(close(line.font_size, 12.0, 0.5), "{line:?}");
     }
 
     #[test]

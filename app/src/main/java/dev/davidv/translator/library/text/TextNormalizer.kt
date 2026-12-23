@@ -16,8 +16,9 @@ enum class LineJoin {
 }
 
 /**
- * Text cleanup for extracted PDF and OCR lines. Every step keeps `charX0[i]`/`charX1[i]` attached
- * to the UTF-16 unit `text[i]`, so highlight boxes still match the cleaned text.
+ * Text cleanup for extracted PDF and OCR lines. Every step keeps `charX0[i]`/`charX1[i]` (and the
+ * per-glyph size and baseline, when the line has them) attached to the UTF-16 unit `text[i]`, so
+ * highlight boxes still match the cleaned text.
  */
 object TextNormalizer {
   private const val SOFT_HYPHEN = '\u00AD'
@@ -51,10 +52,24 @@ object TextNormalizer {
       '″' to '"',
     )
 
+  /** Typographic ligatures and the letters they stand for, so translation and speech see words. */
+  private val ligatures =
+    mapOf(
+      '\uFB00' to "ff",
+      '\uFB01' to "fi",
+      '\uFB02' to "fl",
+      '\uFB03' to "ffi",
+      '\uFB04' to "ffl",
+      '\uFB05' to "st",
+      '\uFB06' to "st",
+    )
+
   private data class Glyph(
     val char: Char,
     val x0: Float,
     val x1: Float,
+    val size: Float,
+    val baseline: Float,
   )
 
   /**
@@ -74,9 +89,23 @@ object TextNormalizer {
     require(line.charX0.size == line.text.length && line.charX1.size == line.text.length) {
       "char edges must have one entry per UTF-16 unit"
     }
-    var units = line.text.indices.map { Glyph(line.text[it], line.charX0[it], line.charX1[it]) }
-    units = toLogicalOrder(units, line.fontSize, rightToLeftPage)
+    val metrics = line.charSize.isNotEmpty() || line.charBaseline.isNotEmpty()
+    require(!metrics || (line.charSize.size == line.text.length && line.charBaseline.size == line.text.length)) {
+      "glyph sizes and baselines must have one entry per UTF-16 unit"
+    }
+    var units =
+      line.text.indices.map {
+        Glyph(
+          char = line.text[it],
+          x0 = line.charX0[it],
+          x1 = line.charX1[it],
+          size = if (metrics) line.charSize[it] else line.fontSize,
+          baseline = if (metrics) line.charBaseline[it] else line.baseline,
+        )
+      }
+    units = toLogicalOrder(units, line, rightToLeftPage)
     units = dropInvisible(units)
+    units = expandLigatures(units)
     val repairTurkish = bookLanguage == "tr"
     units =
       units.map { unit ->
@@ -90,7 +119,24 @@ object TextNormalizer {
       text = String(CharArray(units.size) { units[it].char }),
       charX0 = units.map { it.x0 },
       charX1 = units.map { it.x1 },
+      charSize = if (metrics) units.map { it.size } else emptyList(),
+      charBaseline = if (metrics) units.map { it.baseline } else emptyList(),
     )
+  }
+
+  /**
+   * Replaces each ligature glyph ("ﬁ") by its letters ("fi"), dividing the glyph's width evenly
+   * among them, so every letter keeps a box of its own.
+   */
+  private fun expandLigatures(units: List<Glyph>): List<Glyph> {
+    if (units.none { it.char in ligatures }) return units
+    return units.flatMap { unit ->
+      val letters = ligatures[unit.char] ?: return@flatMap listOf(unit)
+      val step = (unit.x1 - unit.x0) / letters.length
+      letters.mapIndexed { i, letter ->
+        unit.copy(char = letter, x0 = unit.x0 + i * step, x1 = if (i == letters.lastIndex) unit.x1 else unit.x0 + (i + 1) * step)
+      }
+    }
   }
 
   /**
@@ -157,14 +203,14 @@ object TextNormalizer {
    */
   private fun toLogicalOrder(
     units: List<Glyph>,
-    fontSize: Float,
+    line: RawLine,
     rightToLeftPage: Boolean?,
   ): List<Glyph> {
     val text = String(CharArray(units.size) { units[it].char })
     if (!hasRtl(text)) return units
     val paragraphRtl = rightToLeftPage ?: isRtl(text)
     val rightToLeft = clusters(units).sortedByDescending { cluster -> (cluster.minOf { it.x0 } + cluster.maxOf { it.x1 }) / 2 }
-    val visual = withMissingSpaces(rightToLeft, fontSize, anywhere = paragraphRtl).asReversed()
+    val visual = withMissingSpaces(rightToLeft, line, anywhere = paragraphRtl).asReversed()
     val visualText = StringBuilder()
     val starts = IntArray(visual.size)
     visual.forEachIndexed { i, cluster ->
@@ -195,9 +241,10 @@ object TextNormalizer {
   /** [anywhere] false limits added spaces to gaps beside a right-to-left cluster. */
   private fun withMissingSpaces(
     clusters: List<List<Glyph>>,
-    fontSize: Float,
+    line: RawLine,
     anywhere: Boolean,
   ): List<List<Glyph>> {
+    val fontSize = line.fontSize
     if (fontSize <= 0f) return clusters
     val result = ArrayList<List<Glyph>>(clusters.size)
     for (cluster in clusters) {
@@ -206,7 +253,7 @@ object TextNormalizer {
       if (previous != null && beside && mayMissSpace(result, cluster)) {
         val gapStart = minOf(previous.maxOf { it.x1 }, cluster.maxOf { it.x1 })
         val gapEnd = maxOf(previous.minOf { it.x0 }, cluster.minOf { it.x0 })
-        if (gapEnd - gapStart >= MISSING_SPACE_EM * fontSize) result.add(listOf(Glyph(' ', gapStart, gapEnd)))
+        if (gapEnd - gapStart >= MISSING_SPACE_EM * fontSize) result.add(listOf(Glyph(' ', gapStart, gapEnd, fontSize, line.baseline)))
       }
       result.add(cluster)
     }
@@ -277,7 +324,7 @@ object TextNormalizer {
         else -> {
           val x0 = cluster.minOf { it.x0 }
           val x1 = cluster.maxOf { it.x1 }
-          composed.map { Glyph(it, x0, x1) }
+          composed.map { Glyph(it, x0, x1, cluster[0].size, cluster[0].baseline) }
         }
       }
     }

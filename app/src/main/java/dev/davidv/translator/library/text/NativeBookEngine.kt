@@ -134,7 +134,7 @@ private fun BookExtractException.describe(): String =
     is BookExtractException.Page -> "page $index could not be read: $reason"
   }
 
-/** Maps the native layout, widening per-character edges from Unicode scalars to UTF-16 units. */
+/** Maps the native layout, widening per-character values from Unicode scalars to UTF-16 units. */
 internal fun PageLayout.toRaw(): RawPageLayout =
   RawPageLayout(
     pageIndex = pageIndex.toInt(),
@@ -156,6 +156,8 @@ internal fun PageLayout.toRaw(): RawPageLayout =
               baseline = line.baseline,
               charX0 = expandScalarPositions(line.text, line.charX0),
               charX1 = expandScalarPositions(line.text, line.charX1),
+              charSize = expandScalarPositions(line.text, line.charSize),
+              charBaseline = expandScalarPositions(line.text, line.charBaseline),
             )
           },
         )

@@ -190,6 +190,41 @@ class TextNormalizerTest {
   }
 
   @Test
+  fun ligaturesBecomeLettersThatShareTheGlyphBox() {
+    val result = normalize(line("The \uFB01rst"), "en")
+    assertEquals("The first", result.text)
+    assertEquals(listOf(0f, 10f, 20f, 30f, 40f, 45f, 50f, 60f, 70f), result.charX0)
+    assertEquals(listOf(10f, 20f, 30f, 40f, 45f, 50f, 60f, 70f, 80f), result.charX1)
+    assertEquals("office staff flow", normalize(line("o\uFB03ce sta\uFB00 \uFB02ow"), "en").text)
+    assertEquals("affluent first", normalize(line("a\uFB04uent \uFB01rst"), "en").text)
+  }
+
+  @Test
+  fun glyphSizesAndBaselinesStayWithTheirCharacters() {
+    // "ş" stored as s + combining cedilla, a ligature, and a small raised "2" at the end.
+    val text = "s\u0327ehir \uFB01l2"
+    val raw =
+      line(text).copy(
+        charSize = List(text.length) { if (it == text.lastIndex) 7f else 12f },
+        charBaseline = List(text.length) { if (it == text.lastIndex) 6f else 10f },
+      )
+    val result = normalize(raw, "tr")
+    assertEquals("şehir fil2", result.text)
+    assertEquals(result.text.length, result.charSize.size)
+    assertEquals(result.text.length, result.charBaseline.size)
+    assertEquals(7f, result.charSize.last())
+    assertEquals(6f, result.charBaseline.last())
+    assertTrue(result.charSize.dropLast(1).all { it == 12f })
+  }
+
+  @Test
+  fun lineWithoutGlyphMetricsKeepsNone() {
+    val result = normalize(line("abc"))
+    assertTrue(result.charSize.isEmpty())
+    assertTrue(result.charBaseline.isEmpty())
+  }
+
+  @Test
   fun leftToRightLineKeepsItsStoredOrder() {
     // A raised footnote mark stored after its word but placed further left stays where it is.
     val text = "word2 next"

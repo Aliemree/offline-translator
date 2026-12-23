@@ -6,7 +6,9 @@ import kotlinx.serialization.Serializable
 /**
  * One PDF text line in points (top-left origin). `charX0` and `charX1` hold one entry per UTF-16
  * unit of [text]: a character outside the BMP repeats its edges for both surrogate units, so
- * `charX0[i]` is always the left edge of `text[i]`.
+ * `charX0[i]` is always the left edge of `text[i]`. [charSize] and [charBaseline] follow the same
+ * rule for each glyph's size and baseline; they are empty when the source has no per-glyph
+ * metrics (OCR), so a raised reference mark can only be told apart on a text layer.
  */
 data class RawLine(
   val text: String,
@@ -18,6 +20,8 @@ data class RawLine(
   val baseline: Float,
   val charX0: List<Float>,
   val charX1: List<Float>,
+  val charSize: List<Float> = emptyList(),
+  val charBaseline: List<Float> = emptyList(),
 )
 
 data class RawBlock(

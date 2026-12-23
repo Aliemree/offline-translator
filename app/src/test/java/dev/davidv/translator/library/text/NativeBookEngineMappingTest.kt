@@ -46,6 +46,8 @@ class NativeBookEngineMappingTest {
                     baseline = 30f,
                     charX0 = listOf(10f, 20f, 30f),
                     charX1 = listOf(20f, 30f, 40f),
+                    charSize = listOf(11f, 11f, 6f),
+                    charBaseline = listOf(30f, 30f, 26f),
                   ),
                 ),
             ),
@@ -62,6 +64,8 @@ class NativeBookEngineMappingTest {
                     baseline = 50f,
                     charX0 = listOf(10f, 17f, 24f),
                     charX1 = listOf(17f, 24f, 30f),
+                    charSize = listOf(10f, 10f, 10f),
+                    charBaseline = listOf(50f, 50f, 50f),
                   ),
                 ),
             ),
@@ -88,12 +92,16 @@ class NativeBookEngineMappingTest {
         baseline = 30f,
         charX0 = listOf(10f, 20f, 30f, 30f),
         charX1 = listOf(20f, 30f, 40f, 40f),
+        charSize = listOf(11f, 11f, 6f, 6f),
+        charBaseline = listOf(30f, 30f, 26f, 26f),
       ),
       first,
     )
     for (line in raw.blocks.flatMap { it.lines }) {
       assertEquals(line.text.length, line.charX0.size)
       assertEquals(line.text.length, line.charX1.size)
+      assertEquals(line.text.length, line.charSize.size)
+      assertEquals(line.text.length, line.charBaseline.size)
     }
     assertEquals("Son", raw.blocks[1].lines.single().text)
     assertEquals(listOf(10f, 17f, 24f), raw.blocks[1].lines.single().charX0)

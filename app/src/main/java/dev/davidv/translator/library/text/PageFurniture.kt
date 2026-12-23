@@ -12,8 +12,8 @@ data class ClassifiedPage(
 )
 
 /**
- * Separates page furniture (page numbers, running heads, footnote reference marks and OCR margin
- * numbers) from body text. Every rule needs positive evidence measured on the page itself; a line
+ * Separates page furniture (page numbers, running heads, footnote reference marks, whether on a
+ * line of their own or raised inside a line, and OCR margin numbers) from body text. Every rule needs positive evidence measured on the page itself; a line
  * that no rule claims stays body text, so an unusual page loses no content.
  */
 object PageFurniture {
@@ -28,6 +28,15 @@ object PageFurniture {
   private const val SUPERSCRIPT_SIZE_RATIO = 0.7f
   private const val SUPERSCRIPT_RAISE_RATIO = 0.25f
   private const val SUPERSCRIPT_MAX_LENGTH = 4
+
+  /** Largest glyph size, as a share of the line's size, of a reference mark inside a line. */
+  private const val INLINE_MARK_SIZE_RATIO = 0.75f
+
+  /** Smallest raise of a reference mark's baseline above the line's, as a share of the line's size. */
+  private const val INLINE_MARK_RAISE_RATIO = 0.2f
+
+  /** Reference mark characters besides digits. */
+  private const val INLINE_MARKS = "*†‡¹²³⁰⁴⁵⁶⁷⁸⁹"
 
   private const val COLUMN_LINE_MIN_LENGTH = 10
   private const val COLUMN_LOW_PERCENTILE = 0.1f
@@ -87,9 +96,85 @@ object PageFurniture {
         (inBand(line, page.heightPt) && isBandFurniture(line, neighborHeads)) ||
           isSuperscript(line, entries, medianFont) ||
           line in marginNumbers
-      (if (isFurniture) furniture else body).add(entry.toTextLine())
+      if (isFurniture) {
+        furniture.add(entry.toTextLine())
+        continue
+      }
+      val (text, marks) = withoutInlineMarks(line)
+      text?.let { body.add(Entry(entry.blockIndex, it).toTextLine()) }
+      marks.forEach { furniture.add(Entry(entry.blockIndex, it).toTextLine()) }
     }
     return ClassifiedPage(body, furniture)
+  }
+
+  /**
+   * Splits raised reference marks out of [line] ("guild²", set as a small raised "2"): runs of
+   * digits or of `* † ‡ ¹ ² ³` whose glyphs are smaller than [INLINE_MARK_SIZE_RATIO] of the
+   * line's size and whose baseline is raised by at least [INLINE_MARK_RAISE_RATIO] of it. A run
+   * right after a digit is an exponent ("10³") and stays. Returns the line without the marks
+   * (one of two spaces around a mark goes too; every other character keeps its edges), or null
+   * when nothing else is left, and each mark as a line of its own. A line without per-glyph
+   * metrics (OCR) is returned as it is.
+   */
+  private fun withoutInlineMarks(line: RawLine): Pair<RawLine?, List<RawLine>> {
+    val text = line.text
+    val n = text.length
+    if (line.charSize.size != n || line.charBaseline.size != n || line.fontSize <= 0f) return line to emptyList()
+    val isMark =
+      BooleanArray(n) { i ->
+        (text[i].isDigit() || text[i] in INLINE_MARKS) &&
+          line.charSize[i] < INLINE_MARK_SIZE_RATIO * line.fontSize &&
+          line.baseline - line.charBaseline[i] >= INLINE_MARK_RAISE_RATIO * line.fontSize
+      }
+    if (isMark.none { it }) return line to emptyList()
+    val drop = BooleanArray(n)
+    val marks = mutableListOf<RawLine>()
+    var start = 0
+    while (start < n) {
+      if (!isMark[start]) {
+        start++
+        continue
+      }
+      var end = start
+      while (end < n && isMark[end]) end++
+      if (start == 0 || !text[start - 1].isDigit()) {
+        for (i in start until end) drop[i] = true
+        if (start > 0 && end < n && text[start - 1].isWhitespace() && text[end].isWhitespace()) drop[end] = true
+        marks.add(line.slice((start until end).toList()))
+      }
+      start = end
+    }
+    if (marks.isEmpty()) return line to emptyList()
+    val kept = (0 until n).filter { !drop[it] }
+    // The line keeps its own rectangle and metrics; only its characters change.
+    val sliced = line.slice(kept)
+    val rest =
+      line.copy(
+        text = sliced.text,
+        charX0 = sliced.charX0,
+        charX1 = sliced.charX1,
+        charSize = sliced.charSize,
+        charBaseline = sliced.charBaseline,
+      )
+    return (if (rest.text.isBlank()) null else rest) to marks
+  }
+
+  /** The characters [indices] of this line with their own edges, sizes and baselines. */
+  private fun RawLine.slice(indices: List<Int>): RawLine {
+    val sizes = indices.map { charSize[it] }
+    return RawLine(
+      text = String(CharArray(indices.size) { text[indices[it]] }),
+      x0 = indices.minOfOrNull { charX0[it] } ?: x0,
+      y0 = y0,
+      x1 = indices.maxOfOrNull { charX1[it] } ?: x1,
+      y1 = y1,
+      fontSize = median(sizes),
+      baseline = median(indices.map { charBaseline[it] }),
+      charX0 = indices.map { charX0[it] },
+      charX1 = indices.map { charX1[it] },
+      charSize = sizes,
+      charBaseline = indices.map { charBaseline[it] },
+    )
   }
 
   /**

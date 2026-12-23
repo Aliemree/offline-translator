@@ -70,6 +70,57 @@ class PageFurnitureTest {
     assertEquals("\u05D4\u05E1\u05E4\u05E8 Harry Potter \u05E0\u05DE\u05DB\u05E8", result.body[2].text)
   }
 
+  /**
+   * A 12 pt body line whose characters at [marks] are set as reference marks: 7 pt glyphs raised
+   * by [raise] points.
+   */
+  private fun markedLine(
+    text: String,
+    marks: Set<Int>,
+    y0: Float = 300f,
+    raise: Float = 4f,
+    markSize: Float = 7f,
+  ): RawLine {
+    val plain = line(text, 72f, y0)
+    return plain.copy(
+      charSize = text.indices.map { if (it in marks) markSize else 12f },
+      charBaseline = text.indices.map { if (it in marks) plain.baseline - raise else plain.baseline },
+    )
+  }
+
+  private fun bodyWith(vararg lines: RawLine): ClassifiedPage = classify(page(bodyBlock(), lines.toList()))
+
+  @Test
+  fun raisedMarkInsideALineLeavesTheTextAndBecomesFurniture() {
+    val text = "the guild2 met at dawn"
+    val result = bodyWith(markedLine(text, setOf(9)))
+    val line = result.body.last()
+    assertEquals("the guild met at dawn", line.text)
+    // Every remaining character keeps its own edges.
+    val source = markedLine(text, setOf(9))
+    assertEquals(source.charX0.filterIndexed { i, _ -> i != 9 }, line.charX0)
+    val mark = result.furniture.single()
+    assertEquals("2", mark.text)
+    assertEquals(source.charX0[9], mark.rect.left)
+  }
+
+  @Test
+  fun markBetweenSpacesTakesOneSpaceWithIt() {
+    assertEquals("word next line", bodyWith(markedLine("word 13 next line", setOf(5, 6))).body.last().text)
+    assertEquals("end. Next", bodyWith(markedLine("end.\u2020 Next", setOf(4))).body.last().text)
+  }
+
+  @Test
+  fun exponentNormalDigitsAndSmallCapitalDigitsStay() {
+    val exponent = bodyWith(markedLine("an area of 10\u00B3 square metres", setOf(13)))
+    assertEquals("an area of 10\u00B3 square metres", exponent.body.last().text)
+    val plain = bodyWith(markedLine("chapter 2 begins here", emptySet()))
+    assertEquals("chapter 2 begins here", plain.body.last().text)
+    val notRaised = bodyWith(markedLine("year 1914 in small digits", (5..8).toSet(), raise = 0f))
+    assertEquals("year 1914 in small digits", notRaised.body.last().text)
+    assertEquals(listOf(exponent, plain, notRaised).map { it.furniture.size }, listOf(0, 0, 0))
+  }
+
   @Test
   fun pageNumberInFooterIsFurniture() {
     val body = bodyBlock()
