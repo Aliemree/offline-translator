@@ -82,3 +82,9 @@ Sıradaki görev M0. Başlangıç commit: fe751ae426035629aab64de5f5065535b9357d
 - Glif durumu bağlamdan (b1c5856, NORMALIZER_REVISION 6): TextNormalizer + Segmenter 81/81 yerel.
 - UI-7 tur hataları: b8b547d, b5779b5, 2957606, b572c61, a3c30a4, 757dbfe, 0e93476, fcf1079 (paragraf akışı, Türkçe simge açıklamaları, paket boyut satırı, klavyede sayfaya git, 48 dp düğmeler, vurgu kaydırma). Yerel: PaneParagraphsTest 9/9, Segmenter + Normalizer 82. androidTest'ler yalnız CI'da — bekliyor.
 - Bekliyor: CI derlemesi (Compose kodu Mac'te derlenmedi); emülatörde klavye penceresi, bağlantı üstünde uzun basma, TalkBack; Tab A9 cihaz testi.
+
+## 2026-12-23 — M3/M4 D1: anlatımda yerel çökme (kod tamam; cihaz doğrulaması CI APK'sı bekliyor)
+- Kök neden: eSpeak-ng, sesin kendi sözlüğünde olmayan bir karakteri veya harfi İngilizce sözlükle okumaya çalışır. `en_dict` yoksa ilklenmemiş tabloyu okur ve SIGSEGV verir. Cihazda yalnız `tr_dict` var. Çeviri metnindeki `“ ” — « » •` ve `Ø Ł Đ` gibi harfler bunu tetikler. Eşzamanlılık değil. Kanıt: üç tombstone, Mac'te `MallocScribble` ile birebir tekrar, tüm BMP taraması. Ayrıntı: `.superpowers/sdd/2026-12-23-m3-m4-narration/d1-report.md`.
+- Düzeltme: `bindings/src/espeak_data.rs` katalogdaki `en_dict` dosyasını (bayt bayt aynı) sesin `espeak-ng-data` klasörüne yazar. `te_dict` yoksa Telugu harflerini çıkarır. `plan_speech_chunks` ve `synthesize_speech_pcm` önce bunu çalıştırır.
+- Mac testleri: 45 geçti, 3 yok sayıldı. Son korumayla tüm BMP taraması (tr/de/ru/hi): 0 çökme. Uçtan uca test: düzeltmesiz SIGSEGV, düzeltmeyle 3/3 geçti.
+- Bekliyor: CI APK ile emulator-5554'te blackmagic çeviri modu ve İlyada s.67 anlatımı.

@@ -8,6 +8,8 @@ pub mod book_extract;
 #[cfg(feature = "ppocr")]
 pub mod book_ocr;
 pub mod book_translate;
+#[cfg(feature = "tts")]
+mod espeak_data;
 pub mod http_server;
 pub mod selection;
 pub mod transliterate;

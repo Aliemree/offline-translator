@@ -539,6 +539,46 @@ impl CatalogHandle {
     pub(crate) fn snapshot(&self) -> Arc<CatalogSnapshot> {
         self.session.snapshot()
     }
+
+    /// Prepares `text` and the eSpeak-ng data of the voice that `language_code` and
+    /// `pack_id` select before eSpeak-ng phonemizes it: when that voice phonemizes with
+    /// eSpeak-ng, its `espeak-ng-data` directory gets the English dictionary that
+    /// eSpeak-ng's fallback lookups read, and letters whose dictionary is missing are
+    /// removed (see [`crate::espeak_data`]). Fails rather than letting eSpeak-ng run
+    /// without the English dictionary.
+    #[cfg(feature = "tts")]
+    fn prepare_espeak<'a>(
+        &self,
+        language_code: &str,
+        pack_id: Option<&str>,
+        text: &'a str,
+    ) -> Result<std::borrow::Cow<'a, str>, CatalogError> {
+        let snapshot = self.snapshot();
+        let uses_espeak = translator::catalog::resolve_tts_voice_files_for_pack(
+            &snapshot,
+            &translator::LanguageCode::from(language_code),
+            pack_id,
+        )
+        .is_some_and(|files| files.engine.phonemizes_with_espeak());
+        let espeak_data_dir = std::path::Path::new(&snapshot.base_dir)
+            .join("bin")
+            .join("espeak-ng-data");
+        if !uses_espeak || !espeak_data_dir.is_dir() {
+            return Ok(std::borrow::Cow::Borrowed(text));
+        }
+        crate::espeak_data::ensure_english_dictionary(&espeak_data_dir).map_err(|err| {
+            CatalogError::Other {
+                reason: format!(
+                    "eSpeak English dictionary could not be written to {}: {err}",
+                    espeak_data_dir.display()
+                ),
+            }
+        })?;
+        Ok(crate::espeak_data::without_unreadable_letters(
+            text,
+            &espeak_data_dir,
+        ))
+    }
 }
 
 #[uniffi::export]
@@ -1137,6 +1177,7 @@ impl CatalogHandle {
     ) -> Result<Vec<translator::SpeechChunk>, CatalogError> {
         #[cfg(feature = "tts")]
         {
+            let text = self.prepare_espeak(&language_code, pack_id.as_deref(), &text)?;
             return self
                 .session
                 .plan_speech_chunks(&language_code, &text, pack_id.as_deref(), urls_and_hashtags)
@@ -1163,6 +1204,7 @@ impl CatalogHandle {
     ) -> Result<translator::PcmAudio, CatalogError> {
         #[cfg(feature = "tts")]
         {
+            let text = self.prepare_espeak(&language_code, pack_id.as_deref(), &text)?;
             return self
                 .session
                 .synthesize_pcm(
@@ -1498,5 +1540,142 @@ impl From<ScreenRegion> for translator::live_screen::NormRect {
 impl CatalogHandle {
     pub(crate) fn session_arc(&self) -> Arc<translator::TranslatorSession> {
         Arc::clone(&self.session)
+    }
+}
+
+#[cfg(all(test, feature = "tts"))]
+mod speech_tests {
+    use std::path::{Path, PathBuf};
+
+    use crate::book_translate::test_support::catalog_handle;
+
+    const TURKISH_VOICE: &str = "tts-piper-tr-tr-dfki-medium";
+
+    fn bundled_catalog() -> serde_json::Value {
+        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../assets/index_v7.json");
+        serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
+    }
+
+    /// Writes an empty placeholder for every file of `pack_id` and its dependencies (the
+    /// install marker for an extracted archive), so the catalog reports the pack
+    /// installed without real model data.
+    fn install_placeholders(base: &Path, catalog: &serde_json::Value, pack_id: &str) {
+        let pack = &catalog["packs"][pack_id];
+        for file in pack["files"].as_array().unwrap() {
+            let (path, contents) = match file["installMarkerPath"].as_str() {
+                Some(marker) => (
+                    marker,
+                    format!("{{\"version\":{}}}", file["installMarkerVersion"]),
+                ),
+                None => (file["installPath"].as_str().unwrap(), String::new()),
+            };
+            let path = base.join(path);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, contents).unwrap();
+        }
+        for dependency in pack["dependsOn"].as_array().unwrap() {
+            install_placeholders(base, catalog, dependency.as_str().unwrap());
+        }
+    }
+
+    fn scratch_base(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("speech-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn espeak_voice_gets_the_english_dictionary_before_phonemizing() {
+        let base = scratch_base("espeak-voice");
+        install_placeholders(&base, &bundled_catalog(), TURKISH_VOICE);
+        let en_dict = base.join("bin/espeak-ng-data/en_dict");
+        assert!(!en_dict.exists());
+        let catalog = catalog_handle(base.to_str().unwrap());
+
+        // The placeholder model cannot load, so both calls fail after the preparation.
+        let _ = catalog.plan_speech_chunks(
+            "tr".into(),
+            "Merhaba.".into(),
+            None,
+            translator::UrlsAndHashtags::Read,
+        );
+        assert_eq!(std::fs::metadata(&en_dict).unwrap().len(), 168_204);
+
+        std::fs::remove_file(&en_dict).unwrap();
+        let _ = catalog.synthesize_speech_pcm(
+            "tr".into(),
+            "Merhaba.".into(),
+            1.0,
+            None,
+            false,
+            Some(TURKISH_VOICE.into()),
+        );
+        assert!(en_dict.is_file());
+        std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[test]
+    fn language_without_an_espeak_voice_leaves_the_data_untouched() {
+        let base = scratch_base("no-voice");
+        install_placeholders(&base, &bundled_catalog(), "tts-espeak-dict-tr");
+        let catalog = catalog_handle(base.to_str().unwrap());
+        let _ = catalog.plan_speech_chunks(
+            "tr".into(),
+            "Merhaba.".into(),
+            None,
+            translator::UrlsAndHashtags::Read,
+        );
+        assert!(!base.join("bin/espeak-ng-data/en_dict").exists());
+        std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    fn copy_tree(from: &Path, to: &Path) {
+        std::fs::create_dir_all(to).unwrap();
+        for entry in std::fs::read_dir(from).unwrap() {
+            let entry = entry.unwrap();
+            let target = to.join(entry.file_name());
+            if entry.file_type().unwrap().is_dir() {
+                copy_tree(&entry.path(), &target);
+            } else {
+                std::fs::copy(entry.path(), target).unwrap();
+            }
+        }
+    }
+
+    /// Needs an installed eSpeak-ng voice for `OKUMAHANE_TTS_LANG` (default `tr`) under
+    /// `OKUMAHANE_TTS_DIR` without `bin/espeak-ng-data/en_dict`; the directory is copied
+    /// and left unchanged. Without the English dictionary eSpeak-ng's fallback reads an
+    /// uninitialised table, which crashes only when fresh allocations are not zero, so
+    /// run with `MallocScribble=1` (macOS) or `MALLOC_PERTURB_=170` (glibc).
+    #[test]
+    #[ignore = "needs a local eSpeak-ng voice"]
+    fn speech_planning_survives_letters_and_symbols_named_only_in_english() {
+        let source = PathBuf::from(std::env::var("OKUMAHANE_TTS_DIR").expect("OKUMAHANE_TTS_DIR"));
+        let language = std::env::var("OKUMAHANE_TTS_LANG").unwrap_or_else(|_| "tr".into());
+        assert!(
+            !source.join("bin/espeak-ng-data/en_dict").exists(),
+            "the test needs a voice directory without en_dict"
+        );
+        let base = scratch_base("local-voice");
+        copy_tree(&source.join("bin"), &base.join("bin"));
+        let catalog = catalog_handle(base.to_str().unwrap());
+        for text in [
+            "“Evet” dedi — sonra «hayır» diye ekledi…",
+            "Đoković, Øresund, Łódź, Straße, Æsir ve Œuvre.",
+            "Telugu yazısı: \u{0C24}\u{0C46}\u{0C32}\u{0C41}\u{0C17}\u{0C41}.",
+            "a>b <c> [d] {e} f|g • h × ½ m² ﬁnal 10µs † № ± ≥ √ → ★ ■ \u{FFFD}",
+        ] {
+            let chunks = catalog
+                .plan_speech_chunks(
+                    language.clone(),
+                    text.to_string(),
+                    None,
+                    translator::UrlsAndHashtags::Read,
+                )
+                .expect("plan speech chunks");
+            assert!(!chunks.is_empty(), "no speech planned for {text:?}");
+        }
+        std::fs::remove_dir_all(&base).unwrap();
     }
 }
