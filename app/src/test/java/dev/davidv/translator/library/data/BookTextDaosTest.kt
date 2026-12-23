@@ -1,0 +1,98 @@
+package dev.davidv.translator.library.data
+
+import androidx.test.core.app.ApplicationProvider
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.test.runTest
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.annotation.Config
+
+@RunWith(AndroidJUnit4::class)
+@Config(sdk = [34])
+class BookTextDaosTest {
+  private lateinit var db: OkumaHaneDatabase
+
+  @Before
+  fun setUp() {
+    db = OkumaHaneDatabase.inMemory(ApplicationProvider.getApplicationContext())
+  }
+
+  @After
+  fun tearDown() {
+    db.close()
+  }
+
+  private suspend fun insertBook(id: String = "A") {
+    db.bookDao().insert(
+      BookEntity(id, "Title", "$id.pdf", "sha-$id", 1024, 10, 0, null, null),
+    )
+  }
+
+  private fun translation(
+    segmentIndex: Int = 0,
+    modelVersion: String = "v1",
+    text: String = "merhaba",
+  ) = SegmentTranslationEntity("A", 0, segmentIndex, "h$segmentIndex", "en>tr", modelVersion, text)
+
+  @Test
+  fun settingsUpsertAndObserve() =
+    runTest {
+      insertBook()
+      val dao = db.bookSettingsDao()
+      assertNull(dao.observe("A").first())
+
+      val first = BookSettingsEntity("A", "en", true, "DUAL")
+      dao.upsert(first)
+      assertEquals(first, dao.observe("A").first())
+      assertEquals("TRANSLATION", dao.get("A")?.readMode)
+
+      val second = first.copy(translate = false, voiceName = "v", speechSpeed = 1.25f, readMode = "ORIGINAL")
+      dao.upsert(second)
+      assertEquals(second, dao.observe("A").first())
+    }
+
+  @Test
+  fun pageTextRoundTrip() =
+    runTest {
+      insertBook()
+      val page = PageTextEntity("A", 3, "TEXT_LAYER", "{\"segments\":[]}", "1")
+      assertNull(db.pageTextDao().get("A", 3))
+
+      db.pageTextDao().upsert(page)
+
+      assertEquals(page, db.pageTextDao().get("A", 3))
+      assertNull(db.pageTextDao().get("A", 4))
+    }
+
+  @Test
+  fun translationsFoundOnlyForSamePairAndModel() =
+    runTest {
+      insertBook()
+      db.segmentTranslationDao().upsertAll(listOf(translation(0), translation(1)))
+
+      assertEquals(2, db.segmentTranslationDao().find("A", 0, "en>tr", "v1").size)
+      assertTrue(db.segmentTranslationDao().find("A", 0, "en>tr", "v2").isEmpty())
+      assertTrue(db.segmentTranslationDao().find("A", 0, "de>tr", "v1").isEmpty())
+    }
+
+  @Test
+  fun deletingBookCascadesTextTables() =
+    runTest {
+      insertBook()
+      db.bookSettingsDao().upsert(BookSettingsEntity("A", null, true, null))
+      db.pageTextDao().upsert(PageTextEntity("A", 0, "TEXT_LAYER", "{}", "1"))
+      db.segmentTranslationDao().upsertAll(listOf(translation()))
+
+      db.bookDao().deleteById("A")
+
+      assertNull(db.bookSettingsDao().get("A"))
+      assertNull(db.pageTextDao().get("A", 0))
+      assertTrue(db.segmentTranslationDao().find("A", 0, "en>tr", "v1").isEmpty())
+    }
+}

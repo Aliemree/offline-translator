@@ -1,13 +1,22 @@
 package dev.davidv.translator.library.data
 
 import android.content.Context
+import androidx.room.AutoMigration
 import androidx.room.Database
 import androidx.room.Room
 import androidx.room.RoomDatabase
 
 @Database(
-  entities = [BookEntity::class, ReadingPositionEntity::class, BookmarkEntity::class],
-  version = 1,
+  entities = [
+    BookEntity::class,
+    ReadingPositionEntity::class,
+    BookmarkEntity::class,
+    BookSettingsEntity::class,
+    PageTextEntity::class,
+    SegmentTranslationEntity::class,
+  ],
+  version = 2,
+  autoMigrations = [AutoMigration(from = 1, to = 2)],
   exportSchema = true,
 )
 abstract class OkumaHaneDatabase : RoomDatabase() {
@@ -16,6 +25,12 @@ abstract class OkumaHaneDatabase : RoomDatabase() {
   abstract fun readingPositionDao(): ReadingPositionDao
 
   abstract fun bookmarkDao(): BookmarkDao
+
+  abstract fun bookSettingsDao(): BookSettingsDao
+
+  abstract fun pageTextDao(): PageTextDao
+
+  abstract fun segmentTranslationDao(): SegmentTranslationDao
 
   companion object {
     @Volatile
