@@ -79,13 +79,13 @@ fun JapaneseOcrModeToggle(
 ) {
   val (iconRes, description) =
     when (readingOrder) {
-      null -> R.drawable.text_rotation_auto to "Japanese OCR auto mode"
-      ReadingOrder.TOP_TO_BOTTOM_RIGHT_TO_LEFT -> R.drawable.text_rotate_vertical to "Japanese OCR vertical mode"
-      ReadingOrder.LEFT_TO_RIGHT -> R.drawable.text_rotation_none to "Japanese OCR horizontal mode"
+      null -> R.drawable.text_rotation_auto to R.string.a11y_japanese_ocr_auto
+      ReadingOrder.TOP_TO_BOTTOM_RIGHT_TO_LEFT -> R.drawable.text_rotate_vertical to R.string.a11y_japanese_ocr_vertical
+      ReadingOrder.LEFT_TO_RIGHT -> R.drawable.text_rotation_none to R.string.a11y_japanese_ocr_horizontal
     }
   ActionPillButton(
     iconRes = iconRes,
-    contentDescription = description,
+    contentDescription = stringResource(description),
     showBackdrop = true,
     onClick = { onMessage(TranslatorMessage.ToggleJapaneseOcrMode) },
   )

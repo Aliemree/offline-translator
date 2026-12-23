@@ -276,12 +276,9 @@ fun MainScreen(
             showAutoOption = !settings.disableCLD,
             drawable =
               if (launchMode == LaunchMode.Normal) {
-                Pair("Settings", R.drawable.settings)
+                Pair(stringResource(R.string.a11y_settings), R.drawable.settings)
               } else {
-                Pair(
-                  "Expand",
-                  R.drawable.open_in_full,
-                )
+                Pair(stringResource(R.string.a11y_expand), R.drawable.open_in_full)
               },
             onSettings =
               if (launchMode == LaunchMode.Normal) {

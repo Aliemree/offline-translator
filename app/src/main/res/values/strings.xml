@@ -332,6 +332,16 @@
     <string name="a11y_live_overlay_off">Live overlay off</string>
     <string name="a11y_collapse">Collapse</string>
     <string name="a11y_expand">Expand</string>
+    <string name="a11y_reader_mode">Reader mode</string>
+    <string name="a11y_exit_reader_mode">Exit reader mode</string>
+    <string name="a11y_download_voice">Download voice</string>
+    <string name="a11y_delete_voice">Delete voice</string>
+    <string name="a11y_play_sample">Play sample</string>
+    <string name="a11y_stop_sample">Stop sample</string>
+    <string name="a11y_manage_voices">Manage voices</string>
+    <string name="a11y_japanese_ocr_auto">Japanese OCR: automatic direction</string>
+    <string name="a11y_japanese_ocr_vertical">Japanese OCR: vertical</string>
+    <string name="a11y_japanese_ocr_horizontal">Japanese OCR: horizontal</string>
     <string name="a11y_delete">Delete</string>
     <string name="a11y_favorite_remove">Remove from favorites</string>
     <string name="a11y_favorite_add">Add to favorites</string>

@@ -294,6 +294,16 @@
     <string name="a11y_live_overlay_off">Canlı katman kapalı</string>
     <string name="a11y_collapse">Daralt</string>
     <string name="a11y_expand">Genişlet</string>
+    <string name="a11y_reader_mode">Okuma modu</string>
+    <string name="a11y_exit_reader_mode">Okuma modundan çık</string>
+    <string name="a11y_download_voice">Sesi indir</string>
+    <string name="a11y_delete_voice">Sesi sil</string>
+    <string name="a11y_play_sample">Örneği çal</string>
+    <string name="a11y_stop_sample">Örneği durdur</string>
+    <string name="a11y_manage_voices">Sesleri yönet</string>
+    <string name="a11y_japanese_ocr_auto">Japonca OCR: otomatik yön</string>
+    <string name="a11y_japanese_ocr_vertical">Japonca OCR: dikey</string>
+    <string name="a11y_japanese_ocr_horizontal">Japonca OCR: yatay</string>
     <string name="a11y_delete">Sil</string>
     <string name="a11y_favorite_remove">Favorilerden kaldır</string>
     <string name="a11y_favorite_add">Favorilere ekle</string>

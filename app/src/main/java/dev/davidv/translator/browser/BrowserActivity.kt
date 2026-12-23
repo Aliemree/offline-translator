@@ -304,7 +304,7 @@ private fun BrowserScreen(
             showAutoOption = !settings.disableCLD,
             drawable =
               Pair(
-                if (readerActive) "Exit reader mode" else "Reader mode",
+                stringResource(if (readerActive) R.string.a11y_exit_reader_mode else R.string.a11y_reader_mode),
                 R.drawable.chrome_reader_mode,
               ),
             onSettings =

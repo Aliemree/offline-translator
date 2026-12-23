@@ -496,7 +496,7 @@ private fun VoiceRow(
         tint = iconTint,
       )
       val actionIcon = if (isInstalled) R.drawable.delete else R.drawable.download
-      val actionDescription = if (isInstalled) "Delete voice" else "Download voice"
+      val actionDescription = stringResource(if (isInstalled) R.string.a11y_delete_voice else R.string.a11y_download_voice)
       when (downloadStatus) {
         is VoiceRowStatus.Active -> {
           Box(
@@ -568,7 +568,7 @@ private fun SampleButton(
       )
     } else {
       val iconRes = if (isPlaying) R.drawable.stop else R.drawable.volume_up
-      val description = if (isPlaying) "Stop sample" else "Play sample"
+      val description = stringResource(if (isPlaying) R.string.a11y_stop_sample else R.string.a11y_play_sample)
       Icon(
         painter = painterResource(id = iconRes),
         contentDescription = description,
@@ -613,7 +613,7 @@ private data class LanguageFeatureRow(
   val onInstalledAction: () -> Unit,
   val onCancel: () -> Unit,
   @androidx.annotation.DrawableRes val installedIconRes: Int = R.drawable.delete,
-  val installedDescription: String = "Delete",
+  @androidx.annotation.StringRes val installedDescriptionRes: Int = R.string.a11y_delete,
   val actionTag: String? = null,
 )
 
@@ -1274,7 +1274,7 @@ private fun buildFeatureRows(
         onInstalledAction = onDownloadTts,
         onCancel = onCancelTts,
         installedIconRes = R.drawable.settings,
-        installedDescription = "Manage voices",
+        installedDescriptionRes = R.string.a11y_manage_voices,
         actionTag = "export-trigger:voice",
       )
   }
@@ -1315,7 +1315,7 @@ private fun FeatureRow(featureRow: LanguageFeatureRow) {
       onInstalledAction = featureRow.onInstalledAction,
       onCancel = featureRow.onCancel,
       installedIconRes = featureRow.installedIconRes,
-      installedDescription = featureRow.installedDescription,
+      installedDescription = stringResource(featureRow.installedDescriptionRes),
       actionTag = featureRow.actionTag,
     )
   }

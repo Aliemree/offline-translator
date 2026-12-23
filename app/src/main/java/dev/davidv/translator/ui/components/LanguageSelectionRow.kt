@@ -176,7 +176,7 @@ fun LanguageSelectionRowPreview() {
       languageMetadata = mapOf(previewLanguage("es", "Spanish") to LanguageMetadata(favorite = true)),
       onMessage = {},
       onSettings = {},
-      drawable = Pair("Settings", R.drawable.settings),
+      drawable = Pair(stringResource(R.string.a11y_settings), R.drawable.settings),
     )
   }
 }
@@ -220,7 +220,7 @@ fun LanguageSelectionRowDarkPreview() {
       languageMetadata = mapOf(previewLanguage("fr", "French") to LanguageMetadata(favorite = true)),
       onMessage = {},
       onSettings = {},
-      drawable = Pair("Settings", R.drawable.settings),
+      drawable = Pair(stringResource(R.string.a11y_settings), R.drawable.settings),
     )
   }
 }
