@@ -76,3 +76,9 @@ Sıradaki görev M0. Başlangıç commit: fe751ae426035629aab64de5f5065535b9357d
 - Başlık satırı altındaki paragrafın ilk cümlesine katılmaz; kendi cümlesidir.
 - Yerel kanıt: `TextNormalizerTest` + `SegmenterTest` 77/77, `PageFurnitureTest` + `OcrLayoutTest` 40/40 (kotlinc + JUnit); ktlint 0 hata. Gerçek kitaplar ve dayanıklılık seti üzerinde karşılaştırma: `.superpowers/sdd/2026-12-23-m2-text-translation-dual-pane/tour-fix-report.md`.
 - Bekliyor: CI ve emülatörde Odysseus sayfa 56 kontrolü.
+
+## 2026-12-23 — M2 panelden paket indirme ve emülatör turu düzeltmeleri (kod tamam; CI bekliyor)
+- UI-6 panelden doğrudan paket indirme: 7c80857, da07da0. CI 51256727035 tamamen yeşil (4 derleme, emülatör kütüphane 97/97, örnek 1/1). Emülatör turu (yerel, release APK): Odysseus s.56/59/120/250 başlık ve ş/Ş doğru, çeviri yok; Almanca kitapta onay penceresi "(51 MB)", ilerleme, otomatik çeviri; Fransızca kitapta iptal → yeniden dene → indirme → çeviri. FATAL/ANR yok.
+- Glif durumu bağlamdan (b1c5856, NORMALIZER_REVISION 6): TextNormalizer + Segmenter 81/81 yerel.
+- UI-7 tur hataları: b8b547d, b5779b5, 2957606, b572c61, a3c30a4, 757dbfe, 0e93476, fcf1079 (paragraf akışı, Türkçe simge açıklamaları, paket boyut satırı, klavyede sayfaya git, 48 dp düğmeler, vurgu kaydırma). Yerel: PaneParagraphsTest 9/9, Segmenter + Normalizer 82. androidTest'ler yalnız CI'da — bekliyor.
+- Bekliyor: CI derlemesi (Compose kodu Mac'te derlenmedi); emülatörde klavye penceresi, bağlantı üstünde uzun basma, TalkBack; Tab A9 cihaz testi.
