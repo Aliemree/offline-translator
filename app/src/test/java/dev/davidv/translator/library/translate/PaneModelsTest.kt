@@ -1,5 +1,6 @@
 package dev.davidv.translator.library.translate
 
+import dev.davidv.translator.library.text.FailureReason
 import dev.davidv.translator.library.text.MissingPackKind
 import org.junit.Assert.assertEquals
 import org.junit.Test
@@ -21,6 +22,6 @@ class PaneModelsTest {
   fun bothPanelsWhenTheLanguageStepNeedsTheUser() {
     assertEquals(ViewMode.BOTH, effectiveViewMode(null, PaneState.LanguageUnknown))
     assertEquals(ViewMode.BOTH, effectiveViewMode(null, PaneState.MissingPack(0, MissingPackKind.OCR, null)))
-    assertEquals(ViewMode.BOTH, effectiveViewMode(null, PaneState.Failed(0, "", emptyList(), FailedStep.LANGUAGE)))
+    assertEquals(ViewMode.BOTH, effectiveViewMode(null, PaneState.Failed(0, FailureReason.INTERNAL, emptyList(), FailedStep.LANGUAGE)))
   }
 }

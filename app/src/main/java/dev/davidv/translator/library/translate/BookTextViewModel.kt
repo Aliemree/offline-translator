@@ -7,10 +7,12 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dev.davidv.translator.library.data.BookSettingsDao
 import dev.davidv.translator.library.data.BookSettingsEntity
+import dev.davidv.translator.library.text.FailureReason
 import dev.davidv.translator.library.text.LanguageCodes
 import dev.davidv.translator.library.text.MissingPackException
 import dev.davidv.translator.library.text.MissingPackKind
 import dev.davidv.translator.library.text.OcrQualityPack
+import dev.davidv.translator.library.text.PageExtractionException
 import dev.davidv.translator.library.text.PageOrigin
 import dev.davidv.translator.library.text.PageStage
 import dev.davidv.translator.library.text.PageText
@@ -298,7 +300,7 @@ class BookTextViewModel(
           null -> PaneState.Loading(page, LoadingStage.LANGUAGE)
           LanguageProblem.Unknown -> PaneState.LanguageUnknown
           LanguageProblem.MissingOcr -> PaneState.MissingPack(page, MissingPackKind.OCR, null)
-          LanguageProblem.Error -> PaneState.Failed(page, "", emptyList(), FailedStep.LANGUAGE)
+          LanguageProblem.Error -> PaneState.Failed(page, FailureReason.INTERNAL, emptyList(), FailedStep.LANGUAGE)
         }
       } else {
         cache[page] ?: PaneState.Loading(page, LoadingStage.PAGE_TEXT)
@@ -342,7 +344,7 @@ class BookTextViewModel(
         return false
       } catch (e: Exception) {
         Log.w(TAG, "Text of page $page could not be read", e)
-        publish(PaneState.Failed(page, e.message ?: e.javaClass.simpleName, emptyList()))
+        publish(PaneState.Failed(page, failureReason(e), emptyList()))
         return true
       }
     window.forEach { pageText ->
@@ -351,10 +353,19 @@ class BookTextViewModel(
     }
     val visible = window.first { it.pageIndex == page }
     val segments =
-      if (visible.origin == PageOrigin.EMPTY) {
-        emptyList()
-      } else {
-        withContext(computeDispatcher) { Segmenter.paneSegments(window, page, locale(code)) }
+      try {
+        if (visible.origin == PageOrigin.EMPTY) {
+          emptyList()
+        } else {
+          withContext(computeDispatcher) { Segmenter.paneSegments(window, page, locale(code)) }
+        }
+      } catch (e: CancellationException) {
+        throw e
+      } catch (e: Exception) {
+        // A page the segmenter cannot handle fails on its own; the reader and other pages go on.
+        Log.w(TAG, "Page $page could not be split into sentences", e)
+        publish(PaneState.Failed(page, FailureReason.INTERNAL, emptyList()))
+        return true
       }
     if (segments.isEmpty()) {
       finish(page, PaneState.EmptyPage(page))
@@ -377,7 +388,7 @@ class BookTextViewModel(
         Log.w(TAG, "Cached translations of page $page could not be read", e)
         List(segments.size) { null }
       }
-    check(cached.size == sources.size) { "cached translations do not match the page's sentences" }
+    if (cached.size != sources.size) return internalFailure(page, sources, "cached translations do not match the page's sentences")
     if (cached.all { it != null }) {
       finish(page, PaneState.Ready(page, merge(sources, cached.map { checkNotNull(it) }), translating = false, ocrQualityLow = qualityLow))
       return true
@@ -393,16 +404,24 @@ class BookTextViewModel(
       } catch (e: MissingPackException) {
         publish(PaneState.MissingPack(page, e.kind, code))
         return false
-      } catch (e: TranslationFailedException) {
-        publish(PaneState.Failed(page, e.message ?: e.javaClass.simpleName, sources))
-        return true
       } catch (e: Exception) {
         Log.w(TAG, "Page $page could not be translated", e)
-        publish(PaneState.Failed(page, e.message ?: e.javaClass.simpleName, sources))
+        publish(PaneState.Failed(page, failureReason(e), sources))
         return true
       }
-    check(translated.size == sources.size) { "translations do not match the page's sentences" }
+    if (translated.size != sources.size) return internalFailure(page, sources, "translations do not match the page's sentences")
     finish(page, PaneState.Ready(page, merge(sources, translated), translating = false, ocrQualityLow = qualityLow))
+    return true
+  }
+
+  /** Logs [problem] and shows the page's sentences untranslated with an internal failure. */
+  private fun internalFailure(
+    page: Int,
+    sources: List<PaneSegment>,
+    problem: String,
+  ): Boolean {
+    Log.w(TAG, "Page $page: $problem")
+    publish(PaneState.Failed(page, FailureReason.INTERNAL, sources))
     return true
   }
 
@@ -560,6 +579,14 @@ class BookTextViewModel(
     internal const val KEY_READER_PAGE = "readerPage"
   }
 }
+
+/** What the reader tells the user about [e]; its message stays in the log. */
+internal fun failureReason(e: Exception): FailureReason =
+  when (e) {
+    is PageExtractionException -> e.reason
+    is TranslationFailedException -> FailureReason.TRANSLATION_FAILED
+    else -> FailureReason.INTERNAL
+  }
 
 /** The page a pane state belongs to; [PaneState.LanguageUnknown] belongs to every page. */
 internal fun PaneState.pageIndex(): Int? =

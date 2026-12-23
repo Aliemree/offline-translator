@@ -92,10 +92,20 @@ class MissingPackException(
   val sourceLanguage: String?,
 ) : Exception("missing ${kind.name.lowercase()} pack for ${sourceLanguage ?: "unknown language"}")
 
-/** Page text could not be read, either from the PDF text layer or by OCR. */
+/**
+ * Why a page's text or translation could not be made, as the reader names it to the user. The
+ * exception text stays in the log only, so no English message or book text reaches the screen.
+ */
+enum class FailureReason { FILE_UNREADABLE, PASSWORD, OCR_FAILED, TRANSLATION_FAILED, INTERNAL }
+
+/**
+ * Page text could not be read, either from the PDF text layer or by OCR; [reason] is what the
+ * reader shows. [message] is for the log and never holds book text.
+ */
 class PageExtractionException(
   message: String,
   cause: Throwable? = null,
+  val reason: FailureReason = FailureReason.FILE_UNREADABLE,
 ) : Exception(message, cause)
 
 /** The translation engine failed for an installed language pair. */

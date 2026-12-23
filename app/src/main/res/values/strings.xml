@@ -411,6 +411,11 @@
     <string name="pane_download_pack">Download pack</string>
     <string name="pane_translation_failed">Translation failed: %1$s</string>
     <string name="pane_page_text_failed">Page text couldn\'t be read: %1$s</string>
+    <string name="pane_failure_file_unreadable">the PDF file can\'t be read.</string>
+    <string name="pane_failure_password">the PDF is password protected.</string>
+    <string name="pane_failure_ocr">text recognition (OCR) failed.</string>
+    <string name="pane_failure_translation">the translation engine stopped.</string>
+    <string name="pane_failure_internal">an unexpected error occurred.</string>
     <string name="pane_retry">Retry</string>
     <string name="pane_ocr_low_quality">OCR quality is low. Download the quality pack for better text.</string>
     <string name="pane_download_quality_pack">Download quality pack</string>

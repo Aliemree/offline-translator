@@ -1,6 +1,7 @@
 package dev.davidv.translator.library.translate
 
 import dev.davidv.translator.library.reader.PdfRect
+import dev.davidv.translator.library.text.FailureReason
 import dev.davidv.translator.library.text.MissingPackKind
 import dev.davidv.translator.library.text.PageSpan
 
@@ -13,7 +14,7 @@ enum class ViewMode { ORIGINAL, PANE, BOTH }
  */
 enum class LoadingStage { LANGUAGE, PAGE_TEXT, OCR, TRANSLATION }
 
-/** Which step failed; a [LANGUAGE] failure has no message for the user, only the log. */
+/** Which step failed; a [LANGUAGE] failure names no reason to the user, only the log does. */
 enum class FailedStep { LANGUAGE, PAGE_TEXT, TRANSLATION }
 
 /**
@@ -51,10 +52,13 @@ sealed interface PaneState {
     val sourceLanguage: String?,
   ) : PaneState
 
-  /** [segments] holds the untranslated sentences when only the translation failed. */
+  /**
+   * [segments] holds the untranslated sentences when only the translation failed. [reason] is
+   * shown in the user's language; the exception itself is only logged.
+   */
   data class Failed(
     val pageIndex: Int,
-    val message: String,
+    val reason: FailureReason,
     val segments: List<PaneSegment>,
     val step: FailedStep = if (segments.isEmpty()) FailedStep.PAGE_TEXT else FailedStep.TRANSLATION,
   ) : PaneState

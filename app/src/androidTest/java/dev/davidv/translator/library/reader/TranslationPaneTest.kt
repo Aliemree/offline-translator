@@ -35,6 +35,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import dev.davidv.translator.Language
 import dev.davidv.translator.R
 import dev.davidv.translator.Script
+import dev.davidv.translator.library.text.FailureReason
 import dev.davidv.translator.library.text.MissingPackKind
 import dev.davidv.translator.library.translate.FailedStep
 import dev.davidv.translator.library.translate.LoadingStage
@@ -188,7 +189,7 @@ class TranslationPaneTest {
 
   @Test
   fun languageFailureIsLocalizedAndOffersChoice() {
-    val calls = show(PaneState.Failed(0, "", emptyList(), FailedStep.LANGUAGE))
+    val calls = show(PaneState.Failed(0, FailureReason.INTERNAL, emptyList(), FailedStep.LANGUAGE))
 
     rule.onNodeWithText(context.getString(R.string.pane_language_failed)).assertIsDisplayed()
     rule.onNodeWithTag("pane-choose-language").performClick()
@@ -206,21 +207,24 @@ class TranslationPaneTest {
   }
 
   @Test
-  fun errorShowsMessageAndRetry() {
-    val calls = show(PaneState.Failed(0, "engine stopped", listOf(segment(0, "Original.", translation = null, status = null))))
+  fun errorShowsLocalizedReasonAndRetry() {
+    val calls =
+      show(PaneState.Failed(0, FailureReason.TRANSLATION_FAILED, listOf(segment(0, "Original.", translation = null, status = null))))
 
     rule.onNodeWithTag("pane-error").assertIsDisplayed()
-    rule.onNodeWithText(context.getString(R.string.pane_translation_failed, "engine stopped")).assertIsDisplayed()
+    val reason = context.getString(R.string.pane_failure_translation)
+    rule.onNodeWithText(context.getString(R.string.pane_translation_failed, reason)).assertIsDisplayed()
     rule.onNodeWithText("Original.").assertIsDisplayed()
     rule.onNodeWithTag("pane-retry").performClick()
     assertEquals(1, calls.retries)
   }
 
   @Test
-  fun pageTextErrorUsesItsOwnMessage() {
-    show(PaneState.Failed(0, "broken", emptyList()))
+  fun pageTextErrorNamesItsReason() {
+    show(PaneState.Failed(0, FailureReason.PASSWORD, emptyList()))
 
-    rule.onNodeWithText(context.getString(R.string.pane_page_text_failed, "broken")).assertIsDisplayed()
+    val reason = context.getString(R.string.pane_failure_password)
+    rule.onNodeWithText(context.getString(R.string.pane_page_text_failed, reason)).assertIsDisplayed()
   }
 
   @Test

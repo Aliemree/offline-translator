@@ -373,6 +373,11 @@
     <string name="pane_download_pack">Paketi indir</string>
     <string name="pane_translation_failed">Çeviri başarısız: %1$s</string>
     <string name="pane_page_text_failed">Sayfa metni okunamadı: %1$s</string>
+    <string name="pane_failure_file_unreadable">PDF dosyası okunamıyor.</string>
+    <string name="pane_failure_password">PDF parola korumalı.</string>
+    <string name="pane_failure_ocr">metin tanıma (OCR) başarısız oldu.</string>
+    <string name="pane_failure_translation">çeviri motoru durdu.</string>
+    <string name="pane_failure_internal">beklenmeyen bir hata oluştu.</string>
     <string name="pane_retry">Yeniden dene</string>
     <string name="pane_ocr_low_quality">OCR kalitesi düşük. Daha iyi metin için kalite paketini indirin.</string>
     <string name="pane_download_quality_pack">Kalite paketini indir</string>

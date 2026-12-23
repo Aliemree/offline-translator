@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.widget.Toast
+import androidx.annotation.StringRes
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -64,6 +65,7 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import dev.davidv.translator.Language
 import dev.davidv.translator.R
+import dev.davidv.translator.library.text.FailureReason
 import dev.davidv.translator.library.text.MissingPackKind
 import dev.davidv.translator.library.translate.FailedStep
 import dev.davidv.translator.library.translate.LoadingStage
@@ -222,8 +224,8 @@ private fun PaneContent(
         val message =
           when (state.step) {
             FailedStep.LANGUAGE -> stringResource(R.string.pane_language_failed)
-            FailedStep.PAGE_TEXT -> stringResource(R.string.pane_page_text_failed, state.message)
-            FailedStep.TRANSLATION -> stringResource(R.string.pane_translation_failed, state.message)
+            FailedStep.PAGE_TEXT -> stringResource(R.string.pane_page_text_failed, stringResource(failureReasonText(state.reason)))
+            FailedStep.TRANSLATION -> stringResource(R.string.pane_translation_failed, stringResource(failureReasonText(state.reason)))
           }
         Banner(message, Modifier.testTag("pane-error")) {
           if (state.step == FailedStep.LANGUAGE) {
@@ -250,6 +252,17 @@ private fun PaneContent(
       }
   }
 }
+
+/** The localized text of a failure reason, shown after the failed step. */
+@StringRes
+internal fun failureReasonText(reason: FailureReason): Int =
+  when (reason) {
+    FailureReason.FILE_UNREADABLE -> R.string.pane_failure_file_unreadable
+    FailureReason.PASSWORD -> R.string.pane_failure_password
+    FailureReason.OCR_FAILED -> R.string.pane_failure_ocr
+    FailureReason.TRANSLATION_FAILED -> R.string.pane_failure_translation
+    FailureReason.INTERNAL -> R.string.pane_failure_internal
+  }
 
 /** The sentences of one page; the list starts at the top whenever the page changes. */
 @Composable

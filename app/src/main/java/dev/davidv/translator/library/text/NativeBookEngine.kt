@@ -37,7 +37,8 @@ class NativeBookEngine(
         .pageLayouts(file.absolutePath, indices.map { it.toUInt() })
         .map { it.toRaw() }
     } catch (e: BookExtractException) {
-      throw PageExtractionException(e.describe(), e)
+      val reason = if (e is BookExtractException.NeedsPassword) FailureReason.PASSWORD else FailureReason.FILE_UNREADABLE
+      throw PageExtractionException(e.describe(), e, reason)
     } catch (e: IllegalArgumentException) {
       // Character edges that do not match the line text cannot be placed on the page.
       throw PageExtractionException("page layout is inconsistent: ${e.message}", e)
@@ -51,17 +52,17 @@ class NativeBookEngine(
     languageCode: String?,
     models: OcrModelPaths?,
   ): List<OcrTextLine> {
-    if (bitmap.isRecycled) throw PageExtractionException("OCR bitmap is recycled")
+    if (bitmap.isRecycled) throw ocrFailure("OCR bitmap is recycled")
     if (bitmap.config != Bitmap.Config.ARGB_8888) {
-      throw PageExtractionException("OCR bitmap must be ARGB_8888, was ${bitmap.config}")
+      throw ocrFailure("OCR bitmap must be ARGB_8888, was ${bitmap.config}")
     }
     // Page margins are blank, so a transparent corner means the bitmap was not filled white
     // before rendering; the detector would see a black page and return no lines.
     if (Color.alpha(bitmap.getPixel(0, 0)) != OPAQUE) {
-      throw PageExtractionException("OCR bitmap must be filled opaque white before rendering")
+      throw ocrFailure("OCR bitmap must be filled opaque white before rendering")
     }
     val address = NativeBitmap.lockPixels(bitmap)
-    if (address == 0L) throw PageExtractionException("OCR bitmap could not be locked as tightly packed RGBA")
+    if (address == 0L) throw ocrFailure("OCR bitmap could not be locked as tightly packed RGBA")
     return try {
       catalog()
         .ocrPageLines(address, bitmap.width, bitmap.height, languageCode, models?.toUniffi())
@@ -69,7 +70,7 @@ class NativeBookEngine(
     } catch (e: CatalogException.MissingAsset) {
       throw MissingPackException(MissingPackKind.OCR, languageCode).apply { initCause(e) }
     } catch (e: Exception) {
-      throw PageExtractionException("OCR failed: ${e.message}", e)
+      throw ocrFailure("OCR failed: ${e.message}", e)
     } finally {
       NativeBitmap.unlockPixels(bitmap)
     }
@@ -116,6 +117,11 @@ class NativeBookEngine(
 
   private companion object {
     const val OPAQUE = 0xFF
+
+    fun ocrFailure(
+      message: String,
+      cause: Throwable? = null,
+    ) = PageExtractionException(message, cause, FailureReason.OCR_FAILED)
   }
 }
 
@@ -164,8 +170,9 @@ internal fun expandScalarPositions(
   text: String,
   scalar: List<Float>,
 ): List<Float> {
+  // The message names only the counts: it reaches the log, and the line is book text.
   require(text.codePointCount(0, text.length) == scalar.size) {
-    "expected one position per code point of \"$text\", got ${scalar.size}"
+    "expected one position per code point (${text.codePointCount(0, text.length)}), got ${scalar.size}"
   }
   val result = ArrayList<Float>(text.length)
   var offset = 0

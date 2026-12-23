@@ -10,6 +10,7 @@ import dev.davidv.translator.library.data.BookEntity
 import dev.davidv.translator.library.data.BookSettingsEntity
 import dev.davidv.translator.library.data.OkumaHaneDatabase
 import dev.davidv.translator.library.reader.PdfRect
+import dev.davidv.translator.library.text.FailureReason
 import dev.davidv.translator.library.text.FakeBookEngine
 import dev.davidv.translator.library.text.MissingPackException
 import dev.davidv.translator.library.text.MissingPackKind
@@ -348,6 +349,7 @@ class BookTextViewModelTest {
     val failed = vm.pane.value as PaneState.Failed
     assertEquals(0, failed.pageIndex)
     assertEquals(FailedStep.TRANSLATION, failed.step)
+    assertEquals(FailureReason.TRANSLATION_FAILED, failed.reason)
     assertEquals(listOf("Page 0 one.", "Page 0 two."), failed.segments.map { it.source })
     assertTrue(failed.segments.all { it.translation == null })
   }
@@ -367,13 +369,28 @@ class BookTextViewModelTest {
   }
 
   @Test
-  fun pageTextErrorShowsMessage() {
+  fun pageTextErrorShowsItsReasonWithoutExceptionText() {
     book()
-    access.pageFailure = { if (it == 0) PageExtractionException("broken page") else null }
+    access.pageFailure = { if (it == 0) PageExtractionException("PDF is password protected", reason = FailureReason.PASSWORD) else null }
     val vm = viewModel()
 
-    vm.awaitPane(PaneState.Failed(0, "broken page", emptyList()))
+    vm.awaitPane(PaneState.Failed(0, FailureReason.PASSWORD, emptyList()))
     assertEquals(FailedStep.PAGE_TEXT, (vm.pane.value as PaneState.Failed).step)
+  }
+
+  @Test
+  fun pageTheSegmenterCannotSplitFailsAloneWithAnInternalReason() {
+    book()
+    // Character edges that do not cover the text make the segmenter throw.
+    access.pages[5] = page(5, "Page 5 one.").let { it.copy(lines = it.lines.map { line -> line.copy(charX0 = emptyList()) }) }
+    val vm = viewModel()
+    vm.awaitReady(0)
+
+    vm.showPanePage(5)
+    vm.awaitPane(PaneState.Failed(5, FailureReason.INTERNAL, emptyList()))
+
+    vm.showPanePage(10)
+    vm.awaitReady(10)
   }
 
   @Test
@@ -690,7 +707,7 @@ class BookTextViewModelTest {
     access.languageFailure = IllegalStateException("database is locked")
     val vm = viewModel()
 
-    vm.awaitPane(PaneState.Failed(0, "", emptyList(), FailedStep.LANGUAGE))
+    vm.awaitPane(PaneState.Failed(0, FailureReason.INTERNAL, emptyList(), FailedStep.LANGUAGE))
   }
 
   @Test
