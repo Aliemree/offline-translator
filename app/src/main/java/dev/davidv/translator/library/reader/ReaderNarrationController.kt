@@ -255,28 +255,28 @@ class ReaderNarrationController(
   }
 
   private suspend fun follow(offer: ReaderVoiceOffer) {
-    // A queued download that never shows up in the download list has failed; it can be retried.
-    val appeared =
+    // The download list may still hold the failure of the previous attempt, and the new download
+    // may enter it only after the enqueue returns. So the download counts as started once it
+    // runs (a queued one counts as running) and as ended only after that. One that never runs
+    // within appearWaitMs has failed and can be retried.
+    val started =
       withTimeoutOrNull(appearWaitMs) {
-        ports.downloads(offer).first { it != null || ports.hasVoice(offer.language) }
+        ports.downloads(offer).first { it is VoicePackDownload.Running || ports.hasVoice(offer.language) }
         true
       } ?: false
-    if (!appeared) {
+    if (!started) {
       updateDownload(offer.language, VoicePackDownload.Failed)
       return
     }
-    var seen = false
-    // The download may enter the download list only after the enqueue returns, so its absence
-    // means "ended" only once it was seen or the voice is already there.
     val end =
-      ports
-        .downloads(offer)
-        .onEach { status ->
-          if (status is VoicePackDownload.Running) {
-            seen = true
-            updateDownload(offer.language, status)
-          }
-        }.first { it == VoicePackDownload.Failed || (it == null && (seen || ports.hasVoice(offer.language))) }
+      if (ports.hasVoice(offer.language)) {
+        null
+      } else {
+        ports
+          .downloads(offer)
+          .onEach { status -> if (status is VoicePackDownload.Running) updateDownload(offer.language, status) }
+          .first { it !is VoicePackDownload.Running }
+      }
     if (end == VoicePackDownload.Failed) {
       updateDownload(offer.language, VoicePackDownload.Failed)
       return

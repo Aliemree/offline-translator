@@ -97,6 +97,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.File
+import java.util.UUID
 
 /**
  * The reader with the app's real narration session, media session and page text pipeline on a
@@ -145,7 +146,8 @@ class ReaderNarrationTest {
 
   @After
   fun tearDown() {
-    (ports as? FakeVoicePorts)?.release()
+    // The media controller lives on the main thread.
+    (ports as? FakeVoicePorts)?.let { InstrumentationRegistry.getInstrumentation().runOnMainSync(it::release) }
     session.stop()
     app.narrationSynthOverride = null
     app.narrationSinkOverride = null
@@ -266,7 +268,8 @@ class ReaderNarrationTest {
     session.pause()
     waitUntil { session.state.value.snapshot.status == NarrationStatus.PAUSED }
 
-    val (reader, _) = show(book)
+    // Narration saved page 2 as the reading position; the reader is opened on page 1 instead.
+    val (reader, _) = show(book, openAt = 0)
 
     waitForTag("narration-chip")
     rule.waitForIdle()
@@ -649,13 +652,19 @@ class ReaderNarrationTest {
       node.config.getOrNull(PaneSentenceRanges)?.map { it.first }.orEmpty()
     }
 
-  private fun importBook(viewMode: ViewMode? = null): String =
+  /**
+   * Imports the test book with both panels shown (an untranslated book shows the page alone by
+   * default). Each import gets its own last line, so a second book is not the same file as the
+   * first and the library does not refuse it as already there.
+   */
+  private fun importBook(viewMode: ViewMode = ViewMode.BOTH): String =
     runBlocking {
-      val pdf = TestPdfs.textPages(context, PAGES).also { tempFiles += it }
+      val pages = PAGES.dropLast(1) + (PAGES.last() + "\n\nKitap ${UUID.randomUUID().toString().take(8)}.")
+      val pdf = TestPdfs.textPages(context, pages).also { tempFiles += it }
       val result = app.library.import({ pdf.inputStream() }, "Kitap.pdf", pdf.length(), "Başlıksız")
       val id = (result as ImportResult.Imported).bookId
       books += id
-      OkumaHaneDatabase.get(context).bookSettingsDao().upsert(BookSettingsEntity(id, "tr", translate = false, viewMode = viewMode?.name))
+      OkumaHaneDatabase.get(context).bookSettingsDao().upsert(BookSettingsEntity(id, "tr", translate = false, viewMode = viewMode.name))
       id
     }
 
@@ -664,8 +673,9 @@ class ReaderNarrationTest {
     size: DpSize = LANDSCAPE,
     fontScale: Float? = null,
     packs: PanePacks = PanePacks.None,
+    openAt: Int? = null,
   ): Pair<ReaderViewModel, BookTextViewModel> {
-    val reader = readerViewModel(bookId)
+    val reader = readerViewModel(bookId, openAt)
     val text = textViewModel(bookId, packs)
     rule.setContent { Reader(reader, text, size, fontScale) }
     return reader to text
@@ -704,8 +714,14 @@ class ReaderNarrationTest {
     }
   }
 
-  private fun readerViewModel(bookId: String): ReaderViewModel =
-    provide { ReaderViewModel(bookId, app.library, app.bookText.documents, ReaderPreferences(context), SavedStateHandle(), persistScope) }
+  /** The reader of [bookId], opened on page [openAt] when given, else where the book was left. */
+  private fun readerViewModel(
+    bookId: String,
+    openAt: Int? = null,
+  ): ReaderViewModel {
+    val saved = if (openAt == null) SavedStateHandle() else SavedStateHandle(mapOf("page" to openAt, "offset" to 0f))
+    return provide { ReaderViewModel(bookId, app.library, app.bookText.documents, ReaderPreferences(context), saved, persistScope) }
+  }
 
   private fun textViewModel(
     bookId: String,

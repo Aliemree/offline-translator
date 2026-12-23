@@ -296,6 +296,28 @@ class ReaderNarrationControllerTest {
     }
 
   @Test
+  fun failureLeftFromTheLastAttemptDoesNotEndTheRetry() =
+    runTest {
+      bound(NarrationStatus.ERROR, NarrationError.NoVoice("tr"))
+      val controller = controller()
+      advanceUntilIdle()
+      controller.downloadVoice()
+      ports.downloadState.value = VoicePackDownload.Running(10)
+      runCurrent()
+      ports.downloadState.value = VoicePackDownload.Failed
+      advanceUntilIdle()
+
+      // The download list still reports the old failure when the retry is queued.
+      controller.onVoiceAction()
+      runCurrent()
+      assertEquals(VoicePackDownload.Running(0), controller.voice.value?.download)
+      ports.downloadState.value = VoicePackDownload.Running(80)
+      runCurrent()
+
+      assertEquals(VoicePackDownload.Running(80), controller.voice.value?.download)
+    }
+
+  @Test
   fun cancelledDownloadLetsTheUserDownloadAgain() =
     runTest {
       bound(NarrationStatus.ERROR, NarrationError.NoVoice("tr"))
