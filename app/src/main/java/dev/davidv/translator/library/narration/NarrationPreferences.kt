@@ -1,6 +1,7 @@
 package dev.davidv.translator.library.narration
 
 import android.content.Context
+import android.content.SharedPreferences
 
 /**
  * Narration choices kept on the device across sessions, apart from the per-book settings in the
@@ -8,9 +9,9 @@ import android.content.Context
  * resuming playback from a headset or the lock screen after the app was closed).
  */
 class NarrationPreferences(
-  context: Context,
+  private val prefs: SharedPreferences,
 ) {
-  private val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+  constructor(context: Context) : this(context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE))
 
   /** True when the reader follows narration to the page being read; on by default. */
   var autoPageTurn: Boolean
@@ -28,9 +29,34 @@ class NarrationPreferences(
       editor.apply()
     }
 
+  /** Narration of [bookId] reached the end of the book; [segmentId] is the last sentence heard. */
+  data class Finished(
+    val bookId: String,
+    val segmentId: String,
+  )
+
+  /** The book whose narration last reached its end, or null; such a book is heard again from its start. */
+  var finished: Finished?
+    get() {
+      val bookId = prefs.getString(KEY_FINISHED_BOOK, null) ?: return null
+      val segmentId = prefs.getString(KEY_FINISHED_SEGMENT, null) ?: return null
+      return Finished(bookId, segmentId)
+    }
+    set(value) {
+      val editor = prefs.edit()
+      if (value == null) {
+        editor.remove(KEY_FINISHED_BOOK).remove(KEY_FINISHED_SEGMENT)
+      } else {
+        editor.putString(KEY_FINISHED_BOOK, value.bookId).putString(KEY_FINISHED_SEGMENT, value.segmentId)
+      }
+      editor.apply()
+    }
+
   private companion object {
     const val PREFS_NAME = "okumahane_narration"
     const val KEY_AUTO_PAGE_TURN = "auto_page_turn"
     const val KEY_LAST_BOOK = "last_book_id"
+    const val KEY_FINISHED_BOOK = "finished_book_id"
+    const val KEY_FINISHED_SEGMENT = "finished_segment_id"
   }
 }

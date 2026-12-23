@@ -1,5 +1,7 @@
 package dev.davidv.translator.library.narration
 
+import android.content.Context
+import android.content.SharedPreferences
 import android.graphics.Bitmap
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -13,7 +15,7 @@ import dev.davidv.translator.library.data.BookSettingsEntity
 import dev.davidv.translator.library.data.OkumaHaneDatabase
 import dev.davidv.translator.library.narration.audio.AudioSinkFactory
 import dev.davidv.translator.library.narration.testing.FakeNarrationSynth
-import dev.davidv.translator.library.narration.testing.PollSteppedClock
+import dev.davidv.translator.library.narration.testing.VirtualClock
 import dev.davidv.translator.library.narration.testing.VirtualClockAudioSink
 import dev.davidv.translator.library.pdf.PageRegion
 import dev.davidv.translator.library.pdf.PdfDocumentHandle
@@ -28,6 +30,7 @@ import dev.davidv.translator.library.translate.HeavyWorkQueue
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
@@ -35,6 +38,7 @@ import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -45,16 +49,23 @@ import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
 import java.io.File
+import java.lang.reflect.Proxy
 import java.util.Collections
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * [NarrationSession] over the real library, book text services and database, with scripted page
- * layouts ([FakeBookEngine]), a synthesizer of known length ([FakeNarrationSynth]) and an output
- * on a virtual clock that plays [PLAY_SPEEDUP] times faster than real time. Engines run on real
- * threads, so results are awaited with [awaitUntil].
+ * layouts ([FakeBookEngine]) and a synthesizer of known length ([FakeNarrationSynth]).
  *
- * Every page holds three sentences `p{page}:s0..2`; each sentence lasts [ITEM_MS] of audio.
+ * Playback is driven by the test: the output plays against [StepClock], which moves only when
+ * [step] advances it, and [step] returns once the engine has polled the new time twice. The
+ * session copies the engine state within the same poll, so after a step the state shows exactly
+ * the sentence at that time and no sentence can be passed over unseen. Engines and the database
+ * still run on real threads; [awaitUntil] waits for conditions that stay true once reached.
+ *
+ * Every page holds three sentences `p{page}:s0..2`; each sentence lasts [ITEM_MS] of audio, three
+ * steps of [STEP_MS].
  */
 @RunWith(AndroidJUnit4::class)
 @Config(sdk = [34])
@@ -68,12 +79,27 @@ class NarrationSessionTest {
   private lateinit var prefs: NarrationPreferences
   private val engine = FakeBookEngine().apply { pairs = setOf("en" to "tr") }
   private val failures: MutableList<Throwable> = Collections.synchronizedList(mutableListOf())
-  private val scope =
-    CoroutineScope(SupervisorJob() + Dispatchers.Default + CoroutineExceptionHandler { _, e -> failures += e })
+  private val handler = CoroutineExceptionHandler { _, e -> failures += e }
+  private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default + handler)
+
+  // The session gets a scope of its own, so the jobs it leaves running can be counted.
+  private val sessionScope = CoroutineScope(SupervisorJob() + Dispatchers.Default + handler)
   private val synth = FakeNarrationSynth(framesFor = { _, _ -> (ITEM_MS * SAMPLE_RATE / 1000).toInt() })
+  private val clock = StepClock()
   private var voices = setOf("tr")
   private var settings = AppSettings()
   private val resolveCalls: MutableList<Triple<String, VoiceOverride?, Float?>> = Collections.synchronizedList(mutableListOf())
+
+  /** A clock that moves only when the test advances [now]; [reads] counts the engine's head polls. */
+  private class StepClock : VirtualClock {
+    @Volatile var now = 0L
+    val reads = AtomicInteger()
+
+    override fun nowMs(): Long {
+      reads.incrementAndGet()
+      return now
+    }
+  }
 
   private class FakeHandle(
     override val pageCount: Int,
@@ -115,7 +141,7 @@ class NarrationSessionTest {
         catalogLanguages = { setOf("tr", "en") },
         scope = scope,
       )
-    prefs = NarrationPreferences(ApplicationProvider.getApplicationContext())
+    prefs = NarrationPreferences(ApplicationProvider.getApplicationContext<Context>())
     for (page in 0 until PAGES) {
       val lines = (0 until 3).map { line("Bu sayfa $page içindeki $it numaralı cümle okunuyor.", 300f + 30f * it) }
       engine.layouts[page] = RawPageLayout(page, 595f, 842f, imageCoverage = 0f, imagePxPerPt = 0f, blocks = listOf(RawBlock(lines)))
@@ -124,6 +150,7 @@ class NarrationSessionTest {
 
   @After
   fun tearDown() {
+    sessionScope.cancel()
     scope.cancel()
     db.close()
   }
@@ -143,7 +170,7 @@ class NarrationSessionTest {
     charX1 = List(text.length) { 72f + (it + 1) * 6f },
   )
 
-  private fun session() =
+  private fun session(preferences: NarrationPreferences = prefs) =
     NarrationSession(
       bookText = bookText,
       library = library,
@@ -156,10 +183,11 @@ class NarrationSessionTest {
       voiceInstalled = { language, voice -> language == "tr" && voice.packId == TR_PACK },
       updateSettings = { update -> settings = update(settings) },
       synth = { synth },
-      sinkFactory = { AudioSinkFactory { rate -> VirtualClockAudioSink(rate, rate * 5, PollSteppedClock(POLL_MS * PLAY_SPEEDUP)) } },
-      prefs = prefs,
-      scope = scope,
+      sinkFactory = { AudioSinkFactory { rate -> VirtualClockAudioSink(rate, rate * 5, clock) } },
+      prefs = preferences,
+      scope = sessionScope,
       nowMs = System::currentTimeMillis,
+      engineConfig = EngineConfig(pollMs = POLL_MS),
     )
 
   private fun addBook(
@@ -168,9 +196,10 @@ class NarrationSessionTest {
     readMode: ReadMode = ReadMode.TRANSLATION,
     voiceName: String? = null,
     speed: Float? = null,
+    pages: Int = PAGES,
   ) = runBlocking {
     File(booksDir, "$id.pdf").writeText("%PDF-1.4\n%%EOF")
-    db.bookDao().insert(BookEntity(id, "Kitap $id", "$id.pdf", "sha-$id", 1, PAGES, 0, null, null))
+    db.bookDao().insert(BookEntity(id, "Kitap $id", "$id.pdf", "sha-$id", 1, pages, 0, null, null))
     db.bookSettingsDao().upsert(
       BookSettingsEntity(id, language, language != null && language != "tr", null, voiceName, speed, readMode.name),
     )
@@ -187,13 +216,44 @@ class NarrationSessionTest {
     }
   }
 
-  private fun NarrationSession.awaitActive(segmentId: String) =
-    awaitUntil({ "waiting for $segmentId, state ${state.value.snapshot}" }) { state.value.snapshot.active?.segmentId == segmentId }
+  private fun NarrationSession.status() = state.value.snapshot.status
+
+  private fun NarrationSession.active() = state.value.snapshot.active?.segmentId
+
+  private fun NarrationSession.outputRunning() = status() == NarrationStatus.PLAYING || status() == NarrationStatus.BUFFERING
+
+  /** Advances playback by [STEP_MS] and returns once the engine has polled the new time twice. */
+  private fun NarrationSession.step() {
+    val reads = clock.reads.get()
+    clock.now += STEP_MS
+    awaitUntil({ "engine poll after step, state ${state.value.snapshot}" }) { clock.reads.get() >= reads + 2 || !outputRunning() }
+  }
+
+  /** Steps playback until [condition] holds; waits without stepping while the output is not running. */
+  private fun NarrationSession.stepUntil(
+    message: () -> String,
+    condition: () -> Boolean,
+  ) {
+    val deadline = System.currentTimeMillis() + AWAIT_TIMEOUT_MS
+    while (!condition()) {
+      if (System.currentTimeMillis() > deadline) throw AssertionError("Timed out: ${message()}, state ${state.value.snapshot}")
+      if (outputRunning()) step() else Thread.sleep(AWAIT_POLL_MS)
+    }
+  }
+
+  private fun NarrationSession.playUntil(segmentId: String) = stepUntil({ "waiting for $segmentId" }) { active() == segmentId }
 
   private fun NarrationSession.awaitStatus(status: NarrationStatus) =
-    awaitUntil({ "waiting for $status, state ${state.value}" }) { state.value.snapshot.status == status }
+    awaitUntil({ "waiting for $status, state ${state.value}" }) { status() == status }
 
   private fun savedPosition(id: String) = runBlocking { db.readingPositionDao().get(id) }
+
+  private fun awaitSaved(
+    id: String,
+    segmentId: String,
+  ) = awaitUntil({ "position ${savedPosition(id)}, expected $segmentId" }) { savedPosition(id)?.segmentId == segmentId }
+
+  private fun sessionJobs() = sessionScope.coroutineContext[Job]!!.children.count()
 
   @Test
   fun turkishBookNarratesSourceWithTurkishVoice() {
@@ -201,13 +261,13 @@ class NarrationSessionTest {
     val session = session()
     runBlocking { session.startBook("b1") }
 
-    session.awaitStatus(NarrationStatus.PLAYING)
-    session.awaitActive("p0:s0")
+    session.playUntil("p0:s0")
+    assertEquals(NarrationStatus.PLAYING, session.status())
     assertEquals("tr", session.state.value.voiceLanguage)
     assertEquals("Kitap b1", session.state.value.bookTitle)
     assertTrue("translations ${engine.translateCalls}", engine.translateCalls.isEmpty())
     assertTrue("spoken ${synth.calls}", synth.calls.first().first.startsWith("Bu sayfa"))
-    assertTrue(failures.isEmpty())
+    assertTrue("failures $failures", failures.isEmpty())
   }
 
   @Test
@@ -216,10 +276,10 @@ class NarrationSessionTest {
     val session = session()
     runBlocking { session.startBook("b1") }
 
-    session.awaitActive("p0:s0")
+    session.playUntil("p0:s0")
     assertEquals(ReadMode.TRANSLATION, session.state.value.readMode)
     assertEquals("tr", session.state.value.voiceLanguage)
-    assertEquals(NarrationStatus.PLAYING, session.state.value.snapshot.status)
+    assertEquals(NarrationStatus.PLAYING, session.status())
     assertFalse(engine.translateCalls.isEmpty())
   }
 
@@ -244,7 +304,7 @@ class NarrationSessionTest {
     runBlocking { session.startBook("b1") }
 
     assertEquals(NarrationError.NoVoice("tr"), session.state.value.snapshot.error)
-    assertEquals(NarrationStatus.ERROR, session.state.value.snapshot.status)
+    assertEquals(NarrationStatus.ERROR, session.status())
     assertTrue(synth.calls.isEmpty())
   }
 
@@ -268,18 +328,12 @@ class NarrationSessionTest {
     val session = session()
     runBlocking { session.startBook("b1") }
 
-    for (segment in listOf("p0:s0", "p0:s1", "p0:s2")) {
-      session.awaitActive(segment)
-      awaitUntil({ "position ${savedPosition("b1")} while $segment plays" }) {
-        val saved = savedPosition("b1")
-        saved?.segmentId == segment || saved?.segmentId == session.state.value.snapshot.active?.segmentId
-      }
+    for (segment in listOf("p0:s0", "p0:s1", "p0:s2", "p1:s0")) {
+      session.playUntil(segment)
+      // Playback does not move until the next step, so the newest write is this sentence.
+      awaitSaved("b1", segment)
+      assertEquals(segmentPage(segment), savedPosition("b1")!!.pageIndex)
     }
-    session.pause()
-    session.awaitStatus(NarrationStatus.PAUSED)
-    val active = session.state.value.snapshot.active!!
-    awaitUntil({ "position ${savedPosition("b1")}, active $active" }) { savedPosition("b1")?.segmentId == active.segmentId }
-    assertEquals(active.pageIndex, savedPosition("b1")!!.pageIndex)
     assertEquals("b1", prefs.lastBookId)
   }
 
@@ -288,20 +342,17 @@ class NarrationSessionTest {
     addBook("b1", "tr")
     val first = session()
     runBlocking { first.startBook("b1") }
-    first.awaitActive("p1:s1")
+    first.playUntil("p1:s1")
     first.pause()
     first.awaitStatus(NarrationStatus.PAUSED)
-    val saved = first.state.value.snapshot.active!!.segmentId
-    awaitUntil({ "position ${savedPosition("b1")}" }) { savedPosition("b1")?.segmentId == saved }
+    awaitSaved("b1", "p1:s1")
     first.stop()
 
     val second = session()
-    assertEquals("b1" to NarrationStart(segmentPage(saved)!!, saved), runBlocking { second.lastBook() })
-    val heard = Collections.synchronizedList(mutableListOf<String>())
-    scope.launch { second.state.collect { state -> state.snapshot.active?.let { heard += it.segmentId } } }
+    assertEquals("b1" to NarrationStart(1, "p1:s1"), runBlocking { second.lastBook() })
     runBlocking { second.startBook("b1") }
-    awaitUntil({ "heard $heard" }) { heard.isNotEmpty() }
-    assertEquals(saved, heard.first())
+    second.stepUntil({ "first sentence of the second session" }) { second.active() != null }
+    assertEquals("p1:s1", second.active())
   }
 
   @Test
@@ -347,18 +398,66 @@ class NarrationSessionTest {
     addBook("b2", "tr")
     val session = session()
     runBlocking { session.startBook("b1") }
-    session.awaitActive("p0:s1")
+    session.playUntil("p0:s1")
+    awaitSaved("b1", "p0:s1")
 
     runBlocking { session.startBook("b2") }
-    session.awaitActive("p0:s0")
+    session.playUntil("p0:s0")
     assertEquals("b2", session.state.value.bookId)
-    // A write queued just before the switch may still land; nothing may follow it.
-    Thread.sleep(GATE_WAIT_MS)
-    val first = savedPosition("b1")
-    Thread.sleep(3 * ITEM_MS / PLAY_SPEEDUP)
-    assertEquals(first, savedPosition("b1"))
-    assertEquals(NarrationStatus.PLAYING, session.state.value.snapshot.status)
+    session.playUntil("p0:s2")
+    assertEquals("p0:s1", savedPosition("b1")!!.segmentId)
+    assertEquals(NarrationStatus.PLAYING, session.status())
     assertNotNull(savedPosition("b2"))
+  }
+
+  @Test
+  fun startingTheSameBookAgainNeitherRestartsNorJumps() {
+    addBook("b1", "tr")
+    val session = session()
+    runBlocking { session.startBook("b1") }
+    session.playUntil("p0:s1")
+
+    runBlocking { session.startBook("b1") }
+    assertEquals(NarrationStatus.PLAYING, session.status())
+    assertEquals("p0:s1", session.active())
+
+    session.pause()
+    session.awaitStatus(NarrationStatus.PAUSED)
+    runBlocking { session.startBook("b1") }
+    session.awaitStatus(NarrationStatus.PLAYING)
+    assertEquals("p0:s1", session.active())
+    session.playUntil("p0:s2")
+    val texts = synth.calls.map { it.first }
+    assertEquals("synthesized again: $texts", texts.distinct(), texts)
+  }
+
+  @Test
+  fun playAfterTheEndRestartsTheBook() {
+    addBook("b1", "tr", pages = 1)
+    val session = session()
+    runBlocking { session.startBook("b1") }
+    session.stepUntil({ "end of book" }) { session.status() == NarrationStatus.ENDED }
+    awaitSaved("b1", "p0:s2")
+    assertEquals("b1" to NarrationStart(0, null), runBlocking { session.lastBook() })
+
+    session.play()
+    session.awaitStatus(NarrationStatus.PLAYING)
+    session.playUntil("p0:s0")
+  }
+
+  @Test
+  fun startAfterTheEndAndAStopRestartsTheBook() {
+    addBook("b1", "tr", pages = 1)
+    val first = session()
+    runBlocking { first.startBook("b1") }
+    first.stepUntil({ "end of book" }) { first.status() == NarrationStatus.ENDED }
+    awaitSaved("b1", "p0:s2")
+    first.stop()
+
+    val second = session()
+    runBlocking { second.startBook("b1") }
+    second.stepUntil({ "first sentence after the end" }) { second.active() != null }
+    assertEquals("p0:s0", second.active())
   }
 
   @Test
@@ -366,12 +465,13 @@ class NarrationSessionTest {
     addBook("b1", "tr")
     val session = session()
     runBlocking { session.startBook("b1") }
-    session.awaitActive("p0:s1")
+    session.playUntil("p0:s1")
 
     runBlocking { library.delete("b1") }
     assertNull(session.state.value.bookId)
-    assertEquals(NarrationStatus.IDLE, session.state.value.snapshot.status)
-    Thread.sleep(3 * ITEM_MS / PLAY_SPEEDUP)
+    assertEquals(NarrationStatus.IDLE, session.status())
+    clock.now += 10 * ITEM_MS
+    Thread.sleep(GATE_WAIT_MS)
     assertNull(session.state.value.bookId)
     assertNull(savedPosition("b1"))
     assertNull(prefs.lastBookId)
@@ -382,7 +482,7 @@ class NarrationSessionTest {
   @Test
   fun workGateAttachedWhilePlaying() {
     addBook("b1", "tr")
-    // Synthesis stays slower than playback, so ready audio stays low and the worker stays busy.
+    // Synthesis never finishes, so ready audio stays at zero and the worker stays busy.
     synth.delayMs = { 60_000 }
     val session = session()
     runBlocking { session.startBook("b1") }
@@ -395,18 +495,63 @@ class NarrationSessionTest {
 
     session.stop()
     awaitUntil({ "prefetch after stop" }) { ran.get() }
-    assertEquals(NarrationStatus.IDLE, session.state.value.snapshot.status)
+    assertEquals(NarrationStatus.IDLE, session.status())
+  }
+
+  @Test
+  fun failedBindLeavesNothingRunning() {
+    addBook("b1", "tr")
+    val real = ApplicationProvider.getApplicationContext<Context>().getSharedPreferences("failing", Context.MODE_PRIVATE)
+    val failing =
+      Proxy.newProxyInstance(SharedPreferences::class.java.classLoader, arrayOf(SharedPreferences::class.java)) { _, method, args ->
+        if (method.name == "edit") throw IllegalStateException("storage unavailable")
+        method.invoke(real, *(args ?: emptyArray()))
+      } as SharedPreferences
+    val session = session(NarrationPreferences(failing))
+    val jobs = sessionJobs()
+
+    runBlocking { session.startBook("b1") }
+
+    assertEquals(NarrationStatus.ERROR, session.status())
+    awaitUntil({ "session jobs ${sessionJobs()}, before $jobs" }) { sessionJobs() == jobs }
+    val ran = AtomicBoolean(false)
+    scope.launch { bookText.heavyWork.run(HeavyWorkQueue.PRIORITY_PREFETCH) { ran.set(true) } }
+    awaitUntil({ "prefetch after failed start" }) { ran.get() }
+    assertTrue("spoken ${synth.calls}", synth.calls.isEmpty())
+  }
+
+  @Test
+  fun blockedPlaybackStaysPausedUntilReleased() {
+    addBook("b1", "tr")
+    addBook("b2", "tr")
+    val session = session()
+    runBlocking { session.startBook("b1") }
+    session.playUntil("p0:s1")
+
+    session.setPlaybackBlocked(true)
+    session.awaitStatus(NarrationStatus.PAUSED)
+    session.play()
+    runBlocking { session.startBook("b2") }
+    Thread.sleep(GATE_WAIT_MS)
+    assertEquals(NarrationStatus.PAUSED, session.status())
+    assertEquals("b1", session.state.value.bookId)
+    assertNotEquals(NarrationStatus.PLAYING, session.status())
+
+    session.setPlaybackBlocked(false)
+    session.play()
+    session.awaitStatus(NarrationStatus.PLAYING)
+    assertEquals("p0:s1", session.active())
   }
 
   private companion object {
     const val PAGES = 4
     const val SAMPLE_RATE = 22_050
     const val ITEM_MS = 600L
-    const val POLL_MS = 50L
-    const val PLAY_SPEEDUP = 4L
+    const val STEP_MS = 200L
+    const val POLL_MS = 10L
     const val TR_PACK = "tr-pack"
-    const val AWAIT_TIMEOUT_MS = 10_000L
-    const val AWAIT_POLL_MS = 10L
+    const val AWAIT_TIMEOUT_MS = 20_000L
+    const val AWAIT_POLL_MS = 5L
     const val GATE_WAIT_MS = 300L
   }
 }

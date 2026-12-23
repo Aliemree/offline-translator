@@ -152,6 +152,11 @@ class TranslatorApplication :
     if (::narration.isInitialized) narration.pause()
   }
 
+  /** Keeps book narration paused while [blocked]; see [NarrationSession.setPlaybackBlocked]. */
+  fun setNarrationBlocked(blocked: Boolean) {
+    if (::narration.isInitialized) narration.setPlaybackBlocked(blocked)
+  }
+
   private fun memoryLow(): Boolean {
     val info = ActivityManager.MemoryInfo()
     getSystemService(ActivityManager::class.java).getMemoryInfo(info)

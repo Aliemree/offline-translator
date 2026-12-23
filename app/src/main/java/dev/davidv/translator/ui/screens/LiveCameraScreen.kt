@@ -436,10 +436,12 @@ private fun CameraSurface(
     // from under the GL thread mid-frame.
     remember(catalog.planarHandle()) { LivePlanarOcrEngine(catalog.planarHandle(), workerScope) }
 
-  // Live OCR loads its models next to book narration's speech model; narration pauses so the two
-  // do not compete for memory and CPU while the camera runs.
-  LaunchedEffect(Unit) {
-    (context.applicationContext as? dev.davidv.translator.TranslatorApplication)?.pauseNarration()
+  // Live OCR loads its models next to book narration's speech model; narration stays paused while
+  // the camera runs, even when a headset button asks to play, so the two never compete for memory.
+  DisposableEffect(Unit) {
+    val app = context.applicationContext as? dev.davidv.translator.TranslatorApplication
+    app?.setNarrationBlocked(true)
+    onDispose { app?.setNarrationBlocked(false) }
   }
   var previewSizePx by remember { mutableStateOf(androidx.compose.ui.unit.IntSize.Zero) }
 

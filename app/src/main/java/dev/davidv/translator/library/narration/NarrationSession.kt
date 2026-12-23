@@ -189,6 +189,9 @@ class NarrationSession(
   // Advanced by every start, stop and deletion; a book change in progress gives up once it moves.
   private var generation = 0
 
+  // Callers that keep narration paused (see setPlaybackBlocked); playback starts only at 0.
+  private var blockers = 0
+
   // Book changes (start, read mode, voice) run one at a time.
   private val changeLock = Mutex()
 
@@ -203,12 +206,16 @@ class NarrationSession(
     bookId: String,
     at: NarrationStart?,
   ) {
-    val token = synchronized(lock) { ++generation }
+    val token =
+      synchronized(lock) {
+        if (blockers > 0) return
+        ++generation
+      }
     changeLock.withLock {
       try {
         val current = synchronized(lock) { if (generation == token) bound else return }
         if (current?.bookId == bookId) {
-          current.engine.start(at ?: resumePoint(library.position(bookId)))
+          resume(current, at)
           return
         }
         detach(token)?.release()
@@ -223,13 +230,16 @@ class NarrationSession(
   }
 
   override fun play() {
-    val (binding, bookId) = synchronized(lock) { bound to mutableState.value.bookId }
+    val (binding, bookId) = synchronized(lock) { if (blockers > 0) return else bound to mutableState.value.bookId }
     val status = binding?.engine?.state?.value?.status
     when {
       binding != null && status == NarrationStatus.PAUSED -> binding.engine.play()
       status in ACTIVE -> Unit
-      // Stopped, ended or failed: start again from the saved sentence.
-      bookId != null -> launchStart(bookId, null)
+      bookId == null -> Unit
+      // A finished book is heard again from its beginning.
+      status == NarrationStatus.ENDED -> launchStart(bookId, BOOK_START)
+      // Stopped or failed: start again from the saved sentence.
+      else -> launchStart(bookId, null)
     }
   }
 
@@ -267,14 +277,34 @@ class NarrationSession(
     current()?.engine?.previousPage()
   }
 
-  /** Moves narration to [at]; with no engine bound, starts the selected book there. */
+  /**
+   * Moves narration to [at]; with no engine bound, starts the selected book there. A paused
+   * narration stays paused at the new place.
+   */
   override fun seekTo(at: NarrationStart) {
     val (binding, bookId) = synchronized(lock) { bound to mutableState.value.bookId }
+    val blocked = synchronized(lock) { blockers > 0 }
     when {
+      binding != null && binding.engine.state.value.status != NarrationStatus.IDLE -> binding.engine.seekTo(at)
+      blocked -> Unit
       binding == null -> if (bookId != null) launchStart(bookId, at)
-      binding.engine.state.value.status == NarrationStatus.IDLE -> binding.engine.start(at)
-      else -> binding.engine.seekTo(at)
+      else -> binding.engine.start(at)
     }
+  }
+
+  /**
+   * While [blocked], narration is paused and nothing starts it: play, start and seek requests
+   * that would start playback are ignored. Used while another feature loads its own models (the
+   * live camera), so a headset button cannot start narration next to them. Calls nest: playback
+   * is allowed again after as many `false` calls as `true` calls.
+   */
+  fun setPlaybackBlocked(blocked: Boolean) {
+    val binding =
+      synchronized(lock) {
+        blockers = if (blocked) blockers + 1 else maxOf(0, blockers - 1)
+        bound
+      }
+    if (blocked) binding?.engine?.pause()
   }
 
   /** Changes the speed of the running narration only; [setVoice] stores a speed. */
@@ -340,11 +370,43 @@ class NarrationSession(
     if (bookId != null) refresh(bookId)
   }
 
-  /** The book narrated last and where it resumes, or null when there is none or it was deleted. */
+  /**
+   * The book narrated last and where it resumes, or null when there is none or it was deleted. A
+   * book whose narration reached its end resumes from its beginning.
+   */
   suspend fun lastBook(): Pair<String, NarrationStart>? {
     val bookId = prefs.lastBookId ?: return null
     if (library.book(bookId) == null) return null
-    return bookId to resumePoint(library.position(bookId))
+    return bookId to startPoint(bookId)
+  }
+
+  /**
+   * Where [bookId] resumes: its beginning when narration last ended there and the saved sentence
+   * is still the last one heard, else the saved position.
+   */
+  private suspend fun startPoint(bookId: String): NarrationStart {
+    val saved = library.position(bookId)
+    val finished = prefs.finished
+    if (finished != null && finished.bookId == bookId && finished.segmentId == saved?.segmentId) return BOOK_START
+    return resumePoint(saved)
+  }
+
+  /**
+   * Starts the bound book again: at [at] when given; otherwise a paused narration plays on, an
+   * active one is left as it is, and a stopped, ended or failed one starts from [startPoint].
+   */
+  private suspend fun resume(
+    binding: Binding,
+    at: NarrationStart?,
+  ) {
+    val engine = binding.engine
+    when {
+      at != null -> engine.start(at)
+      engine.state.value.status == NarrationStatus.PAUSED -> engine.play()
+      engine.state.value.status in ACTIVE -> Unit
+      else -> engine.start(startPoint(binding.bookId))
+    }
+    pauseIfBlocked(engine)
   }
 
   private fun current(): Binding? = synchronized(lock) { bound }
@@ -373,7 +435,7 @@ class NarrationSession(
       return
     }
     val chapters = chapterIndex(bookId)
-    val start = at ?: resumePoint(library.position(bookId))
+    val start = at ?: startPoint(bookId)
     // The book may have been deleted while its language was resolved.
     if (library.book(bookId) == null) {
       publish(token) { NarrationUiState() }
@@ -397,6 +459,21 @@ class NarrationSession(
         onPosition = { page, segmentId -> positions.post(bookId, page, segmentId) },
       )
     val binding = Binding(bookId, book.pageCount, engine, resolution.source, chapters, job)
+    // Everything that can fail is set up before the binding is published, so a failure leaves no
+    // engine, gate or state collector behind.
+    try {
+      val playing =
+        engine.state
+          .map { it.status in ACTIVE }
+          .stateIn(bindingScope, SharingStarted.Eagerly, engine.state.value.status in ACTIVE)
+      NarrationWorkGate(bookText.heavyWork).attach(bindingScope, playing, engine.readyAudioMs, engine.lookaheadFull)
+      // Unconfined, so the state follows the engine within the same update and no change is lost.
+      bindingScope.launch(Dispatchers.Unconfined) { mirror(binding) }
+      prefs.lastBookId = bookId
+    } catch (e: Exception) {
+      binding.release()
+      throw e
+    }
     val accepted =
       synchronized(lock) {
         if (generation != token) {
@@ -411,20 +488,30 @@ class NarrationSession(
       binding.release()
       return
     }
-    val playing =
-      engine.state
-        .map { it.status in ACTIVE }
-        .stateIn(bindingScope, SharingStarted.Eagerly, engine.state.value.status in ACTIVE)
-    NarrationWorkGate(bookText.heavyWork).attach(bindingScope, playing, engine.readyAudioMs, engine.lookaheadFull)
-    bindingScope.launch {
-      engine.state.collect { snapshot ->
-        synchronized(lock) {
-          if (bound === binding) mutableState.value = mutableState.value.copy(snapshot = snapshot)
-        }
-      }
-    }
-    prefs.lastBookId = bookId
     engine.start(start)
+    pauseIfBlocked(engine)
+  }
+
+  /** Pauses [engine] again when playback was blocked while a start was already under way. */
+  private fun pauseIfBlocked(engine: NarrationEngine) {
+    if (synchronized(lock) { blockers > 0 }) engine.pause()
+  }
+
+  /**
+   * Copies the engine state of [binding] into the session state while it is bound, and records the
+   * last sentence heard when narration reaches the end of the book.
+   */
+  private suspend fun mirror(binding: Binding) {
+    var previous: NarrationStatus? = null
+    binding.engine.state.collect { snapshot ->
+      synchronized(lock) {
+        if (bound === binding) mutableState.value = mutableState.value.copy(snapshot = snapshot)
+      }
+      if (snapshot.status == NarrationStatus.ENDED && previous != NarrationStatus.ENDED) {
+        snapshot.active?.let { prefs.finished = NarrationPreferences.Finished(binding.bookId, it.segmentId) }
+      }
+      previous = snapshot.status
+    }
   }
 
   /** Re-reads the read mode and voice of [bookId] and applies them to the state and a running engine. */
@@ -520,6 +607,7 @@ class NarrationSession(
     }
     released?.release()
     if (prefs.lastBookId == bookId) prefs.lastBookId = null
+    if (prefs.finished?.bookId == bookId) prefs.finished = null
   }
 
   private companion object {
@@ -528,6 +616,7 @@ class NarrationSession(
     const val MAX_SPEED = 2.0f
     const val MILLIS_PER_MINUTE = 60_000L
     val ACTIVE = setOf(NarrationStatus.PLAYING, NarrationStatus.BUFFERING, NarrationStatus.PREPARING)
+    val BOOK_START = NarrationStart(0, null)
 
     fun errorSnapshot(error: NarrationError) = NarrationSnapshot(status = NarrationStatus.ERROR, error = error)
 

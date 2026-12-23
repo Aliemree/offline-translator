@@ -219,8 +219,9 @@ class LibraryRepository(
   }
 
   /**
-   * Stores [segmentId] on [pageIndex] as the narration position of [bookId] in one transaction,
-   * keeping the reader's page offset. Nothing is written once the book is no longer in the
+   * Stores [segmentId] on [pageIndex] as the narration position of [bookId] in one transaction.
+   * The reader's offset within the page is kept while the page stays the same and reset to the
+   * top of the page when narration moves to another page. Nothing is written once the book is no longer in the
    * library, so a deleted book never gets a position back. A database error is logged, not
    * thrown: losing one position must not stop narration.
    */
@@ -232,7 +233,7 @@ class LibraryRepository(
     try {
       db.withTransaction {
         if (bookDao.getById(bookId) != null) {
-          val offset = db.readingPositionDao().get(bookId)?.pageOffsetFraction ?: 0f
+          val offset = db.readingPositionDao().get(bookId)?.takeIf { it.pageIndex == pageIndex }?.pageOffsetFraction ?: 0f
           db.readingPositionDao().upsert(ReadingPositionEntity(bookId, pageIndex, offset, segmentId, clock()))
         }
       }

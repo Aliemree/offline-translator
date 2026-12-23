@@ -357,6 +357,30 @@ class LibraryRepositoryTest {
     }
 
   @Test
+  fun narrationPositionKeepsOffsetOnlyOnTheSamePage() =
+    runBlocking {
+      val id = importedId()
+      repo.savePosition(id, 3, 0.4f)
+
+      repo.saveNarrationPosition(id, 3, "p3:s1")
+      assertEquals(ReadingPositionEntity(id, 3, 0.4f, "p3:s1", 1_000L), repo.position(id))
+
+      repo.saveNarrationPosition(id, 4, "p4:s0")
+      assertEquals(ReadingPositionEntity(id, 4, 0f, "p4:s0", 1_000L), repo.position(id))
+    }
+
+  @Test
+  fun narrationPositionOfDeletedBookIsNotWritten() =
+    runBlocking {
+      val id = importedId()
+      repo.delete(id)
+
+      repo.saveNarrationPosition(id, 0, "p0:s0")
+
+      assertNull(repo.position(id))
+    }
+
+  @Test
   fun toggleBookmarkAddsThenRemoves() =
     runBlocking {
       val id = importedId()
