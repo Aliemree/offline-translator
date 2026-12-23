@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -75,6 +76,15 @@ import java.util.Locale
 
 private val PARAGRAPH_GAP = 12.dp
 private val SENTENCE_GAP = 2.dp
+
+/** Smallest touch target of a pane control. */
+private val MIN_TOUCH_TARGET = 48.dp
+
+/**
+ * Lays a Material button out at least [MIN_TOUCH_TARGET] in both directions. Material buttons draw
+ * a 40 dp body and only widen their touch area, so without this the control itself is 40 dp.
+ */
+private fun Modifier.touchTarget(): Modifier = sizeIn(minWidth = MIN_TOUCH_TARGET, minHeight = MIN_TOUCH_TARGET)
 
 /**
  * The text pane: the sentences of [panePage] with their Turkish translations, or what stands in
@@ -167,7 +177,7 @@ private fun PaneContent(
         NoticeText(stringResource(message))
         if (state.stage == LoadingStage.LANGUAGE) {
           // Detection can take long on a scanned book; the choice is offered while it runs.
-          OutlinedButton(onClick = onChooseLanguage, modifier = Modifier.testTag("pane-choose-language")) {
+          OutlinedButton(onClick = onChooseLanguage, modifier = Modifier.testTag("pane-choose-language").touchTarget()) {
             Text(stringResource(R.string.pane_choose_language))
           }
         }
@@ -176,7 +186,7 @@ private fun PaneContent(
       Column(Modifier.fillMaxSize()) {
         if (state.ocrQualityLow) {
           Banner(stringResource(R.string.pane_ocr_low_quality), Modifier.testTag("pane-ocr-quality")) {
-            TextButton(onClick = onDownloadQualityPack, modifier = Modifier.testTag("pane-download-quality")) {
+            TextButton(onClick = onDownloadQualityPack, modifier = Modifier.testTag("pane-download-quality").touchTarget()) {
               Text(stringResource(R.string.pane_download_quality_pack))
             }
           }
@@ -201,11 +211,11 @@ private fun PaneContent(
           NoticeText(stringResource(R.string.pane_missing_ocr_pack))
         }
         val download = if (state.kind == MissingPackKind.OCR) onDownloadOcrPack else onDownloadPack
-        OutlinedButton(onClick = download, modifier = Modifier.testTag("pane-download-pack")) {
+        OutlinedButton(onClick = download, modifier = Modifier.testTag("pane-download-pack").touchTarget()) {
           Text(stringResource(R.string.pane_download_pack))
         }
         // After the pack is installed the page is prepared again from here.
-        TextButton(onClick = onRetry, modifier = Modifier.testTag("pane-retry")) { Text(stringResource(R.string.pane_retry)) }
+        TextButton(onClick = onRetry, modifier = Modifier.testTag("pane-retry").touchTarget()) { Text(stringResource(R.string.pane_retry)) }
       }
     is PaneState.Failed ->
       Column(Modifier.fillMaxSize()) {
@@ -217,11 +227,13 @@ private fun PaneContent(
           }
         Banner(message, Modifier.testTag("pane-error")) {
           if (state.step == FailedStep.LANGUAGE) {
-            TextButton(onClick = onChooseLanguage, modifier = Modifier.testTag("pane-choose-language")) {
+            TextButton(onClick = onChooseLanguage, modifier = Modifier.testTag("pane-choose-language").touchTarget()) {
               Text(stringResource(R.string.pane_choose_language))
             }
           }
-          TextButton(onClick = onRetry, modifier = Modifier.testTag("pane-retry")) { Text(stringResource(R.string.pane_retry)) }
+          TextButton(onClick = onRetry, modifier = Modifier.testTag("pane-retry").touchTarget()) {
+            Text(stringResource(R.string.pane_retry))
+          }
         }
         if (state.segments.isNotEmpty()) {
           SegmentList(state.segments, panePage, selectedId, onSelect, Modifier.weight(1f))
@@ -232,7 +244,7 @@ private fun PaneContent(
     PaneState.LanguageUnknown ->
       Notice(Modifier.testTag("pane-language-unknown")) {
         NoticeText(stringResource(R.string.pane_language_unknown))
-        OutlinedButton(onClick = onChooseLanguage, modifier = Modifier.testTag("pane-choose-language")) {
+        OutlinedButton(onClick = onChooseLanguage, modifier = Modifier.testTag("pane-choose-language").touchTarget()) {
           Text(stringResource(R.string.pane_choose_language))
         }
       }
@@ -377,7 +389,7 @@ private fun PaneNavigation(
   // The chevron points to the right in left-to-right layouts; "previous" is its mirror image.
   val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
   Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-    IconButton(onClick = { onShowPage(panePage - 1) }, enabled = panePage > 0, modifier = Modifier.testTag("pane-prev")) {
+    IconButton(onClick = { onShowPage(panePage - 1) }, enabled = panePage > 0, modifier = Modifier.testTag("pane-prev").touchTarget()) {
       Icon(
         painterResource(R.drawable.chevron_right),
         contentDescription = stringResource(R.string.pane_previous_page),
@@ -392,12 +404,14 @@ private fun PaneNavigation(
       overflow = TextOverflow.Ellipsis,
     )
     if (panePage != readerPage) {
-      TextButton(onClick = onSync, modifier = Modifier.testTag("pane-sync")) { Text(stringResource(R.string.pane_sync), maxLines = 1) }
+      TextButton(onClick = onSync, modifier = Modifier.testTag("pane-sync").touchTarget()) {
+        Text(stringResource(R.string.pane_sync), maxLines = 1)
+      }
     }
     IconButton(
       onClick = { onShowPage(panePage + 1) },
       enabled = panePage < pageCount - 1,
-      modifier = Modifier.testTag("pane-next"),
+      modifier = Modifier.testTag("pane-next").touchTarget(),
     ) {
       Icon(
         painterResource(R.drawable.chevron_right),
@@ -415,10 +429,10 @@ private fun OcrPrompt(
   onDismiss: () -> Unit,
 ) {
   Banner(stringResource(R.string.pane_ocr_recommended), Modifier.testTag("pane-ocr-prompt")) {
-    TextButton(onClick = onDismiss, modifier = Modifier.testTag("pane-ocr-prompt-dismiss")) {
+    TextButton(onClick = onDismiss, modifier = Modifier.testTag("pane-ocr-prompt-dismiss").touchTarget()) {
       Text(stringResource(R.string.common_close))
     }
-    TextButton(onClick = onDownload, modifier = Modifier.testTag("pane-ocr-prompt-download")) {
+    TextButton(onClick = onDownload, modifier = Modifier.testTag("pane-ocr-prompt-download").touchTarget()) {
       Text(stringResource(R.string.pane_download_pack))
     }
   }
@@ -516,7 +530,7 @@ fun BookLanguageDialog(
       }
     },
     confirmButton = {},
-    dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.common_cancel)) } },
+    dismissButton = { TextButton(onClick = onDismiss, modifier = Modifier.touchTarget()) { Text(stringResource(R.string.common_cancel)) } },
   )
 }
 
