@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.media.AudioManager
+import androidx.core.content.ContextCompat
 
 /**
  * Pauses narration when audio is about to move to the phone speaker, such as when headphones
@@ -32,8 +33,12 @@ class BecomingNoisyReceiver(
   fun setActive(playing: Boolean) {
     if (playing == registered) return
     if (playing) {
-      // A protected system broadcast: no other app can send it, so no export flag is needed.
-      context.registerReceiver(receiver, IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY))
+      ContextCompat.registerReceiver(
+        context,
+        receiver,
+        IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY),
+        ContextCompat.RECEIVER_NOT_EXPORTED,
+      )
     } else {
       context.unregisterReceiver(receiver)
     }
