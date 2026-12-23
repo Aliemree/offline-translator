@@ -36,7 +36,22 @@ object PageFurniture {
   private const val INLINE_MARK_RAISE_RATIO = 0.2f
 
   /** Reference mark characters besides digits. */
-  private const val INLINE_MARKS = "*†‡¹²³⁰⁴⁵⁶⁷⁸⁹"
+  private const val INLINE_MARKS = "*†‡§¹²³⁰⁴⁵⁶⁷⁸⁹"
+
+  /** Marks that stand alone as a reference, without a number. */
+  private const val SYMBOL_MARKS = "*†‡§"
+
+  /** Superscript digits, in value order 0..9. */
+  private const val SUPERSCRIPT_DIGITS = "⁰¹²³⁴⁵⁶⁷⁸⁹"
+
+  /** Shortest word a reference mark may follow; shorter ones are units, symbols or variables. */
+  private const val MARK_HOST_MIN_LETTERS = 3
+
+  private const val MARK_MAX_VALUE = 999
+
+  /** Units and formula symbols whose raised number is an exponent ("m²", "x²"), never a mark. */
+  private val exponentHosts =
+    setOf("m", "cm", "mm", "km", "g", "kg", "s", "ms", "ft", "in", "yd", "mi", "l", "ml", "x", "y", "z", "a", "b", "n")
 
   private const val COLUMN_LINE_MIN_LENGTH = 10
   private const val COLUMN_LOW_PERCENTILE = 0.1f
@@ -109,12 +124,14 @@ object PageFurniture {
 
   /**
    * Splits raised reference marks out of [line] ("guild²", set as a small raised "2"): runs of
-   * digits or of `* † ‡ ¹ ² ³` whose glyphs are smaller than [INLINE_MARK_SIZE_RATIO] of the
+   * digits or of `* † ‡ § ¹ ² ³` whose glyphs are smaller than [INLINE_MARK_SIZE_RATIO] of the
    * line's size and whose baseline is raised by at least [INLINE_MARK_RAISE_RATIO] of it. A run
-   * right after a digit is an exponent ("10³") and stays. Returns the line without the marks
-   * (one of two spaces around a mark goes too; every other character keeps its edges), or null
-   * when nothing else is left, and each mark as a line of its own. A line without per-glyph
-   * metrics (OCR) is returned as it is.
+   * is removed only when it ends a word (whitespace, punctuation or the line end follows), the
+   * word has at least [MARK_HOST_MIN_LETTERS] letters and is not a unit or formula symbol, and
+   * the run is a number 1–999 or a single `* † ‡ §`. Anything else, such as "m²", "x²" or "km2",
+   * stays in the text. Returns the line without the marks (every other character keeps its
+   * edges), or null when nothing else is left, and each removed mark as a line of its own. A
+   * line without per-glyph metrics (OCR) is returned as it is.
    */
   private fun withoutInlineMarks(line: RawLine): Pair<RawLine?, List<RawLine>> {
     val text = line.text
@@ -137,9 +154,8 @@ object PageFurniture {
       }
       var end = start
       while (end < n && isMark[end]) end++
-      if (start == 0 || !text[start - 1].isDigit()) {
+      if (isReferenceMark(text, start, end)) {
         for (i in start until end) drop[i] = true
-        if (start > 0 && end < n && text[start - 1].isWhitespace() && text[end].isWhitespace()) drop[end] = true
         marks.add(line.slice((start until end).toList()))
       }
       start = end
@@ -157,6 +173,24 @@ object PageFurniture {
         charBaseline = sliced.charBaseline,
       )
     return (if (rest.text.isBlank()) null else rest) to marks
+  }
+
+  /** Whether the raised run `text[start until end]` is a reference mark; see [withoutInlineMarks]. */
+  private fun isReferenceMark(
+    text: String,
+    start: Int,
+    end: Int,
+  ): Boolean {
+    if (end < text.length && text[end].isLetterOrDigit()) return false
+    var wordStart = start
+    while (wordStart > 0 && text[wordStart - 1].isLetter()) wordStart--
+    val word = text.substring(wordStart, start)
+    if (word.length < MARK_HOST_MIN_LETTERS || word.lowercase(Locale.ROOT) in exponentHosts) return false
+    val run = text.substring(start, end)
+    if (run.length == 1 && run[0] in SYMBOL_MARKS) return true
+    val digits = run.map { c -> SUPERSCRIPT_DIGITS.indexOf(c).takeIf { it >= 0 } ?: c.digitToIntOrNull() ?: return false }
+    if (digits.size > MARK_MAX_VALUE.toString().length) return false
+    return digits.fold(0) { value, digit -> value * 10 + digit } in 1..MARK_MAX_VALUE
   }
 
   /** The characters [indices] of this line with their own edges, sizes and baselines. */

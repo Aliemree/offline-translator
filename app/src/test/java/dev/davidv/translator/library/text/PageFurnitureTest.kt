@@ -104,21 +104,29 @@ class PageFurnitureTest {
     assertEquals(source.charX0[9], mark.rect.left)
   }
 
+  /** Body text of a line whose characters matching [mark] are small raised marks. */
+  private fun bodyOf(
+    text: String,
+    mark: (Char) -> Boolean,
+  ): String = bodyWith(markedLine(text, text.indices.filter { mark(text[it]) }.toSet())).body.last().text
+
   @Test
-  fun markBetweenSpacesTakesOneSpaceWithIt() {
-    assertEquals("word next line", bodyWith(markedLine("word 13 next line", setOf(5, 6))).body.last().text)
-    assertEquals("end. Next", bodyWith(markedLine("end.\u2020 Next", setOf(4))).body.last().text)
+  fun referenceMarksAfterWordsLeaveTheText() {
+    assertEquals("the guild was here", bodyOf("the guild\u00B2 was here") { it == '\u00B2' })
+    assertEquals("see note.", bodyOf("see note\u00B3.") { it == '\u00B3' })
+    assertEquals("as the record says", bodyOf("as the record\u2020 says") { it == '\u2020' })
   }
 
   @Test
-  fun exponentNormalDigitsAndSmallCapitalDigitsStay() {
-    val exponent = bodyWith(markedLine("an area of 10\u00B3 square metres", setOf(13)))
-    assertEquals("an area of 10\u00B3 square metres", exponent.body.last().text)
-    val plain = bodyWith(markedLine("chapter 2 begins here", emptySet()))
-    assertEquals("chapter 2 begins here", plain.body.last().text)
-    val notRaised = bodyWith(markedLine("year 1914 in small digits", (5..8).toSet(), raise = 0f))
-    assertEquals("year 1914 in small digits", notRaised.body.last().text)
-    assertEquals(listOf(exponent, plain, notRaised).map { it.furniture.size }, listOf(0, 0, 0))
+  fun unitExponentsAndFormulaPowersStay() {
+    assertEquals("area of 20 m\u00B2.", bodyOf("area of 20 m\u00B2.") { it == '\u00B2' })
+    assertEquals("x\u00B2 + y\u00B2", bodyOf("x\u00B2 + y\u00B2") { it == '\u00B2' })
+    assertEquals("km2 per hour", bodyOf("km2 per hour") { it == '2' })
+    assertEquals("rate s\u207B\u00B9 here", bodyOf("rate s\u207B\u00B9 here") { it == '\u00B9' })
+    // A mark that does not end a word, or a number out of range, stays too.
+    assertEquals("word 13 next line", bodyOf("word 13 next line") { it.isDigit() })
+    assertEquals("guild0 met", bodyOf("guild0 met") { it == '0' })
+    assertEquals("guild2a met", bodyOf("guild2a met") { it == '2' })
   }
 
   @Test
