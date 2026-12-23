@@ -1,5 +1,6 @@
 package dev.davidv.translator.library.text
 
+import java.text.Bidi
 import java.text.Normalizer
 
 /** How the end of one line meets the start of the next when lines are joined into running text. */
@@ -131,13 +132,17 @@ object TextNormalizer {
   /**
    * Puts a right-to-left line into logical order from its glyph positions, so the result does not
    * depend on the order the PDF stores the glyphs in: visual order, logical order, or bidi runs
-   * that are each logical but stored from left to right. Clusters are read from right to left by
-   * their centres (a stable sort, so clusters at the same place keep their stored order); each
-   * left-to-right or numeric run, with the neutrals inside it, is then turned back so it reads in
-   * its own direction. Before that, two clusters that are neighbours on the page, with no
-   * whitespace between them and at least [MISSING_SPACE_EM] font sizes apart, get a space that
-   * covers the gap, because writers that store bidi runs separately often leave out the space glyph
-   * at a run boundary.
+   * that are each logical but stored from left to right. Clusters are first laid out as seen on the
+   * page (a stable sort by centre, so clusters at the same place keep their stored order). Two
+   * clusters that are neighbours on the page, with no whitespace between them and at least
+   * [MISSING_SPACE_EM] font sizes apart, get a space that covers the gap, because writers that store
+   * bidi runs separately often leave out the space glyph at a run boundary.
+   *
+   * The embedding levels of the page order come from [Bidi] with a right-to-left paragraph, so
+   * numbers and left-to-right words are grouped as the Unicode bidi algorithm groups them: "1,000"
+   * and "12:30" are one number, "Windows 10, 11" is one left-to-right run, while "12, 14" between
+   * right-to-left words are two numbers in right-to-left order. Undoing the display reordering
+   * (reversing every run at level k or higher, for k from 1 up) then gives the logical order.
    */
   private fun toLogicalOrder(
     units: List<Glyph>,
@@ -145,22 +150,31 @@ object TextNormalizer {
   ): List<Glyph> {
     val text = String(CharArray(units.size) { units[it].char })
     if (!isRtl(text)) return units
-    val byPosition = clusters(units).sortedByDescending { cluster -> (cluster.minOf { it.x0 } + cluster.maxOf { it.x1 }) / 2 }
-    val clusters = withMissingSpaces(byPosition, fontSize).toMutableList()
-    var i = 0
-    while (i < clusters.size) {
-      if (!isLeftToRightOrDigit(clusters[i])) {
-        i++
-        continue
+    val rightToLeft = clusters(units).sortedByDescending { cluster -> (cluster.minOf { it.x0 } + cluster.maxOf { it.x1 }) / 2 }
+    val visual = withMissingSpaces(rightToLeft, fontSize).asReversed()
+    val visualText = StringBuilder()
+    val starts = IntArray(visual.size)
+    visual.forEachIndexed { i, cluster ->
+      starts[i] = visualText.length
+      cluster.forEach { visualText.append(it.char) }
+    }
+    val bidi = Bidi(visualText.toString(), Bidi.DIRECTION_RIGHT_TO_LEFT)
+    val clusters = visual.toMutableList()
+    val levels = MutableList(visual.size) { bidi.getLevelAt(starts[it]) }
+    val maxLevel = levels.maxOrNull() ?: return clusters.flatten()
+    for (level in 1..maxLevel) {
+      var i = 0
+      while (i < clusters.size) {
+        if (levels[i] < level) {
+          i++
+          continue
+        }
+        var end = i + 1
+        while (end < clusters.size && levels[end] >= level) end++
+        clusters.subList(i, end).reverse()
+        levels.subList(i, end).reverse()
+        i = end
       }
-      var runEnd = i
-      var j = i + 1
-      while (j < clusters.size && !isRightToLeft(clusters[j])) {
-        if (isLeftToRightOrDigit(clusters[j])) runEnd = j
-        j++
-      }
-      clusters.subList(i, runEnd + 1).reverse()
-      i = j
     }
     return clusters.flatten()
   }
@@ -266,23 +280,6 @@ object TextNormalizer {
   private fun isCombiningMark(codePoint: Int): Boolean =
     when (Character.getType(codePoint).toByte()) {
       Character.NON_SPACING_MARK, Character.COMBINING_SPACING_MARK, Character.ENCLOSING_MARK -> true
-      else -> false
-    }
-
-  private fun clusterDirectionality(cluster: List<Glyph>): Byte = Character.getDirectionality(codePointAt(cluster, 0))
-
-  private fun isRightToLeft(cluster: List<Glyph>): Boolean =
-    when (clusterDirectionality(cluster)) {
-      Character.DIRECTIONALITY_RIGHT_TO_LEFT, Character.DIRECTIONALITY_RIGHT_TO_LEFT_ARABIC -> true
-      else -> false
-    }
-
-  private fun isLeftToRightOrDigit(cluster: List<Glyph>): Boolean =
-    when (clusterDirectionality(cluster)) {
-      Character.DIRECTIONALITY_LEFT_TO_RIGHT,
-      Character.DIRECTIONALITY_EUROPEAN_NUMBER,
-      Character.DIRECTIONALITY_ARABIC_NUMBER,
-      -> true
       else -> false
     }
 }

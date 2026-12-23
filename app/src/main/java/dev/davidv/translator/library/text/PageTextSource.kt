@@ -383,13 +383,13 @@ class PageTextSource(
     if (language in OcrQualityPack.LANGUAGES) withContext(ioDispatcher) { ocrModels() } else null
 
   companion object {
-    const val TEXT_VERSION = "text-1"
+    const val TEXT_VERSION = "text-2"
     const val OCR_LATIN_V5_VERSION = "ocr-1-latin-v5"
     const val OCR_DEFAULT_VERSION = "ocr-1-default"
     const val EMPTY_VERSION = "empty-1"
 
     /** A short text layer on a page image, kept because no OCR engine was installed. */
-    const val TEXT_WITHOUT_OCR_VERSION = "text-1-no-ocr"
+    const val TEXT_WITHOUT_OCR_VERSION = "text-2-no-ocr"
     const val OCR_MODEL_LATIN_V5 = "latin-v5"
     const val OCR_MODEL_DEFAULT = "default"
 

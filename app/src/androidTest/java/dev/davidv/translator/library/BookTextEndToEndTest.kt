@@ -202,7 +202,7 @@ class BookTextEndToEndTest {
     waitForTag("pane-source-p0:s0", unmerged = true)
     assertEquals(listOf("שלום עולם.", "זה ספר בדיקה."), texts("pane-source-"))
     assertRightToLeft("pane-source-p0:s0")
-    assertTrue(engine.translateCalls.isEmpty())
+    assertTrue(translatedBatches().isEmpty())
 
     // The first sentence is the right half of the line on the page.
     chooseMode(ViewMode.BOTH)
@@ -249,7 +249,8 @@ class BookTextEndToEndTest {
     assertEquals(listOf("Kışın İstanbul'da güneş erken batar.", "Çocuklar okuldan döner."), texts("pane-source-"))
     assertTrue(nodesWithTagPrefix("pane-translation-").isEmpty())
     settle()
-    assertTrue("a Turkish book must never reach the translator: ${engine.translateCalls}", engine.translateCalls.isEmpty())
+    val batches = translatedBatches()
+    assertTrue("a Turkish book must never reach the translator: $batches", batches.isEmpty())
   }
 
   @Test
@@ -263,7 +264,7 @@ class BookTextEndToEndTest {
     waitForText(context.getString(R.string.pane_missing_ocr_pack))
     rule.onNodeWithTag("pane-download-pack").performClick()
     waitUntil { opened }
-    assertTrue(engine.translateCalls.isEmpty())
+    assertTrue(translatedBatches().isEmpty())
   }
 
   @Test
@@ -359,9 +360,10 @@ class BookTextEndToEndTest {
     assertEquals(listOf(RUNNING_BODIES[3]), texts("pane-source-"))
     // A page number alone is furniture on every page, including the first and last ones.
     settle()
+    val batches = translatedBatches()
     assertTrue(
-      "no page number may reach the translator: ${engine.translateCalls}",
-      engine.translateCalls.flatten().none { it.isNotBlank() && it.trim().all(Char::isDigit) },
+      "no page number may reach the translator: $batches",
+      batches.flatten().none { it.isNotBlank() && it.trim().all(Char::isDigit) },
     )
   }
 
@@ -570,6 +572,9 @@ class BookTextEndToEndTest {
       throw AssertionError("pane translations were ${texts("pane-translation-")}, expected $expected", e)
     }
   }
+
+  /** A copy of the translated batches, taken under the list's lock. */
+  private fun translatedBatches(): List<List<String>> = synchronized(engine.translateCalls) { engine.translateCalls.toList() }
 
   /** Waits until the translator has not been called for [SETTLE_MS]. */
   private fun settle() {

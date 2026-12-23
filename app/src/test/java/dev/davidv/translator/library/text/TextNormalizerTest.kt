@@ -119,15 +119,45 @@ class TextNormalizerTest {
   }
 
   @Test
-  fun noSpaceBeforePunctuationNextToBracketsOrMarks() {
+  fun noMissingSpaceBeforePunctuationOrBesideBrackets() {
     // Every gap below is 0.8 em, but none of them stands for a missing space.
     val comma = "\u05D0\u05D1,"
     assertEquals(comma, normalize(line(comma, listOf(40f, 30f, 10f)), "he").text)
     val bracket = "\u05D0\u05D1[12]"
     assertEquals(bracket, normalize(line(bracket, listOf(80f, 70f, 50f, 30f, 40f, 10f)), "he").text)
-    // A vowel mark stored before its letter forms a cluster of its own and is read last.
+  }
+
+  @Test
+  fun vowelMarkStoredBeforeItsLetterIsReadLastWithoutSpace() {
+    // The mark forms a cluster of its own, 0.8 em left of the letters; it gets no space.
     val mark = "\u05B8\u05D0\u05D1"
     assertEquals("\u05D0\u05D1\u05B8", normalize(line(mark, listOf(10f, 40f, 30f)), "he").text)
+  }
+
+  @Test
+  fun numbersAndLatinRunsFollowTheBidiAlgorithmInEveryStorageOrder() {
+    // Positions are the visual slots the Unicode bidi algorithm gives each logical character.
+    val cases =
+      listOf(
+        "עמודים 12, 14" to listOf(120f, 110f, 100f, 90f, 80f, 70f, 60f, 40f, 50f, 30f, 20f, 0f, 10f),
+        "בשנים 1948 - 1950" to listOf(160f, 150f, 140f, 130f, 120f, 110f, 70f, 80f, 90f, 100f, 60f, 50f, 40f, 0f, 10f, 20f, 30f),
+        "ביקר ב Paris 2024 בקיץ" to
+          listOf(210f, 200f, 190f, 180f, 170f, 160f, 150f, 50f, 60f, 70f, 80f, 90f, 100f, 110f, 120f, 130f, 140f, 40f, 30f, 20f, 10f, 0f),
+        "גרסה Windows 10, 11 תומכת" to
+          listOf(
+            240f, 230f, 220f, 210f, 200f, 60f, 70f, 80f, 90f, 100f, 110f, 120f, 130f, 140f, 150f, 160f, 170f, 180f, 190f, 50f, 40f, 30f,
+            20f, 10f, 0f,
+          ),
+        "ثمن 1,000 دينار" to listOf(140f, 130f, 120f, 110f, 60f, 70f, 80f, 90f, 100f, 50f, 40f, 30f, 20f, 10f, 0f),
+        "الساعة 12:30 مساء" to listOf(160f, 150f, 140f, 130f, 120f, 110f, 100f, 50f, 60f, 70f, 80f, 90f, 40f, 30f, 20f, 10f, 0f),
+      )
+    for ((logical, x0) in cases) {
+      val language = if (logical.any { it in '\u0600'..'\u06FF' }) "ar" else "he"
+      assertEquals("stored in logical order", logical, normalize(line(logical, x0), language).text)
+      val visualOrder = logical.indices.sortedBy { x0[it] }
+      val visual = String(CharArray(logical.length) { logical[visualOrder[it]] })
+      assertEquals("stored in visual order", logical, normalize(line(visual, visualOrder.map { x0[it] }), language).text)
+    }
   }
 
   @Test
