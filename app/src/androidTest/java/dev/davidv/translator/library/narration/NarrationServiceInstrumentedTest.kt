@@ -1,5 +1,6 @@
 package dev.davidv.translator.library.narration
 
+import android.content.Intent
 import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioTrack
@@ -30,6 +31,7 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
+import org.junit.Assume.assumeTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -92,6 +94,7 @@ class NarrationServiceInstrumentedTest {
 
   @After
   fun tearDown() {
+    NarrationService.foregroundTimeoutOverrideMs = null
     session.stop()
     instrumentation.runOnMainSync { remote.release() }
     scenario.close()
@@ -134,6 +137,9 @@ class NarrationServiceInstrumentedTest {
     start(book)
 
     SilentPlayback().use {
+      // The system sends media keys to the session of the app it saw play audio last; an emulator
+      // without an audio device may never report the silent track as playing.
+      assumeTrue("the system routes media keys to narration", awaitMediaButtonSession())
       device.executeShellCommand("input keyevent KEYCODE_MEDIA_PAUSE")
       waitUntil { status() == NarrationStatus.PAUSED }
 
@@ -148,6 +154,9 @@ class NarrationServiceInstrumentedTest {
 
   @Test
   fun serviceIsForegroundMediaPlaybackWhilePlaying() {
+    // A fresh service with a one-second foreground grace after a pause, so the test sees it end.
+    NarrationService.foregroundTimeoutOverrideMs = FOREGROUND_GRACE_MS
+    stopService()
     val book = importBook()
     start(book)
 
@@ -162,7 +171,16 @@ class NarrationServiceInstrumentedTest {
     onController { it.pause() }
     waitUntil { status() == NarrationStatus.PAUSED }
     waitUntil { serviceRecord()?.foreground == false }
+    assertTrue("the service keeps running after the grace", serviceRecord() != null)
     assertEquals("the session stays bound to the book", book, session.state.value.bookId)
+  }
+
+  /** Stops the narration service so the next start creates it again with the current overrides. */
+  private fun stopService() {
+    instrumentation.runOnMainSync { remote.release() }
+    context.stopService(Intent(context, NarrationService::class.java))
+    waitUntil { !NarrationService.running }
+    remote = NarrationRemote(context)
   }
 
   @Test
@@ -208,6 +226,17 @@ class NarrationServiceInstrumentedTest {
   private fun start(book: String) {
     assertEquals(NarrationRequestResult.ACCEPTED, runBlocking { remote.start(book, NarrationStart(0, null)) })
     waitUntil { status() == NarrationStatus.PLAYING && heardIndex() != null }
+  }
+
+  /** Whether the system names this app's session as the receiver of media keys within a few seconds. */
+  private fun awaitMediaButtonSession(): Boolean {
+    val deadline = System.currentTimeMillis() + ROUTING_TIMEOUT_MS
+    while (System.currentTimeMillis() < deadline) {
+      val line = device.executeShellCommand("dumpsys media_session").lineSequence().firstOrNull { "Media button session is" in it }
+      if (line != null && context.packageName in line) return true
+      Thread.sleep(WAIT_STEP_MS)
+    }
+    return false
   }
 
   /** The narration service as `dumpsys` lists it, or null when it is not running. */
@@ -294,6 +323,8 @@ class NarrationServiceInstrumentedTest {
     const val TIMEOUT_MS = 20_000L
     const val WAIT_STEP_MS = 10L
     const val PAUSE_HOLD_MS = 1_000L
+    const val FOREGROUND_GRACE_MS = 1_000L
+    const val ROUTING_TIMEOUT_MS = 5_000L
     const val LONG_SENTENCE_SECONDS = 4.0
     const val FAST = 1.5f
     const val HEX = 16

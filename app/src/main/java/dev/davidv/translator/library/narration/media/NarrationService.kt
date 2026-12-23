@@ -79,10 +79,9 @@ class NarrationService : MediaSessionService() {
         errorMessage = { getString(R.string.narration_error) },
       )
     player.addListener(playbackListener)
-    // Narration leaves the foreground as soon as it stops playing; Media3 would otherwise keep a
-    // paused service in the foreground for ten minutes. A play from the notification or a media
-    // button brings it back, since both are user actions the system lets start a foreground service.
-    setForegroundServiceTimeoutMs(0)
+    // A paused service stays in the foreground for Media3's default grace, so a play from a headset,
+    // the notification or the lock screen can resume while the app is in the background.
+    foregroundTimeoutOverrideMs?.let(::setForegroundServiceTimeoutMs)
     setMediaNotificationProvider(
       DefaultMediaNotificationProvider
         .Builder(this)
@@ -248,5 +247,10 @@ class NarrationService : MediaSessionService() {
     @VisibleForTesting
     @Volatile
     var testHost: NarrationHost? = null
+
+    /** Replaces the foreground grace after a pause for services created after it is set; for instrumented tests. */
+    @VisibleForTesting
+    @Volatile
+    var foregroundTimeoutOverrideMs: Long? = null
   }
 }
