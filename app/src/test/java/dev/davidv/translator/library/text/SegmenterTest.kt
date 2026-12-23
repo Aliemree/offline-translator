@@ -421,4 +421,203 @@ class SegmenterTest {
     val empty = PageText(0, PageOrigin.EMPTY, emptyList(), emptyList())
     assertTrue(Segmenter.paneSegments(listOf(empty), 0, tr).isEmpty())
   }
+
+  /**
+   * A line of a 300 pt wide column whose text spans [left] to [right], with its baseline at
+   * [top] + [fontSize]; lines of one paragraph are 12 pt apart.
+   */
+  private fun placed(
+    text: String,
+    blockIndex: Int,
+    top: Float,
+    left: Float = 0f,
+    right: Float = 300f,
+    fontSize: Float = 10f,
+  ): TextLine {
+    val step = (right - left) / text.length
+    val x0 = text.indices.map { left + it * step }
+    return TextLine(
+      text = text,
+      rect = PdfRect(left, top, right, top + fontSize),
+      fontSize = fontSize,
+      baseline = top + fontSize,
+      blockIndex = blockIndex,
+      charX0 = x0,
+      charX1 = x0.map { it + step },
+    )
+  }
+
+  private fun placedTexts(vararg lines: TextLine): List<String> =
+    Segmenter.paneSegments(listOf(PageText(0, PageOrigin.TEXT, lines.toList(), emptyList())), 0, tr).map { it.text }
+
+  /** Two body lines above the tested lines give the page its usual font size and line pitch. */
+  private val bodyAbove =
+    arrayOf(
+      placed("Önceki paragrafın ilk satırı burada başlar ve sürer", 0, 0f, left = 15f),
+      placed("bitirir.", 0, 12f, right = 60f),
+    )
+
+  @Test
+  fun centeredCapitalHeadingInTheBlockOfItsParagraphIsItsOwnSegment() {
+    val segments =
+      placedTexts(
+        *bodyAbove,
+        placed("KÖY MECLİSİNDE", 1, 40f, left = 100f, right = 200f),
+        placed("Akşam olunca bütün komşular, tarladan ve bağdan", 1, 60f, left = 15f),
+        placed("dönüp meydana toplanmışlardı.", 1, 72f, right = 180f),
+      )
+    assertEquals(
+      listOf(
+        "Önceki paragrafın ilk satırı burada başlar ve sürer bitirir.",
+        "KÖY MECLİSİNDE",
+        "Akşam olunca bütün komşular, tarladan ve bağdan dönüp meydana toplanmışlardı.",
+      ),
+      segments,
+    )
+  }
+
+  @Test
+  fun largerTypeHeadingBeforeAGapIsItsOwnSegment() {
+    val segments =
+      placedTexts(
+        *bodyAbove,
+        placed("Birinci Bölüm", 1, 40f, right = 90f, fontSize = 14f),
+        placed("Sabah erkenden yola çıktılar ve akşama kadar", 1, 70f),
+        placed("yürüdüler.", 1, 82f, right = 70f),
+      )
+    assertEquals("Birinci Bölüm", segments[1])
+    assertEquals("Sabah erkenden yola çıktılar ve akşama kadar yürüdüler.", segments[2])
+  }
+
+  @Test
+  fun capitalWordsInsideABodyParagraphDoNotEndIt() {
+    val segments =
+      placedTexts(
+        *bodyAbove,
+        placed("Toplantıya NATO ve AB temsilcileri de katıldı ve", 1, 40f, left = 15f),
+        placed("TBMM BAŞKANI", 1, 52f, right = 100f),
+        placed("Sonra herkes gitti.", 1, 64f, left = 15f, right = 150f),
+      )
+    assertEquals("Toplantıya NATO ve AB temsilcileri de katıldı ve TBMM BAŞKANI Sonra herkes gitti.", segments[1])
+  }
+
+  @Test
+  fun shortLastLineOfAParagraphIsNotAHeading() {
+    val segments =
+      placedTexts(
+        *bodyAbove,
+        placed("Kapı açıldı, içeri giren adam selam verdi ve", 1, 40f, left = 15f),
+        placed("oturdu", 1, 52f, right = 40f),
+        placed("Kimse ses çıkarmadı.", 1, 64f, left = 15f, right = 150f),
+      )
+    assertEquals("Kapı açıldı, içeri giren adam selam verdi ve oturdu Kimse ses çıkarmadı.", segments[1])
+  }
+
+  @Test
+  fun centeredVerseIsNotSplitIntoHeadings() {
+    val segments =
+      placedTexts(
+        *bodyAbove,
+        placed("Anlat bana, dostum, o uzun yolculuğu", 1, 40f, left = 60f, right = 240f),
+        placed("ki denizleri aşıp eve döndün.", 1, 52f, left = 80f, right = 220f),
+      )
+    assertEquals("Anlat bana, dostum, o uzun yolculuğu ki denizleri aşıp eve döndün.", segments[1])
+  }
+
+  @Test
+  fun headingReportedAsSeveralLinesOnOneRowIsOneSegment() {
+    val segments =
+      placedTexts(
+        *bodyAbove,
+        placed("ÖĞRETMENİN", 1, 40f, left = 90f, right = 160f),
+        placed("SÖZLERİ", 1, 40f, left = 165f, right = 210f),
+        placed("Ders bitip zil çalınca çocuklar sıralardan kalkıp", 1, 60f, left = 15f),
+        placed("dağıldı.", 1, 72f, right = 60f),
+      )
+    assertEquals("ÖĞRETMENİN SÖZLERİ", segments[1])
+    assertEquals("Ders bitip zil çalınca çocuklar sıralardan kalkıp dağıldı.", segments[2])
+  }
+
+  @Test
+  fun wordsOfOneRowReportedAsLinesAreNotHeadings() {
+    val segments =
+      placedTexts(
+        *bodyAbove,
+        placed("Rüyalar...", 1, 40f, right = 60f),
+        placed("Uzak", 1, 40f, left = 130f, right = 170f),
+        placed("Ülkelerdeki", 1, 40f, left = 175f, right = 255f),
+        placed("rüyalar.", 1, 40f, left = 260f, right = 300f),
+        placed("Gece boyunca görülen rüyalar hep oradaydı.", 1, 52f),
+      )
+    assertEquals(
+      listOf("Rüyalar...", "Uzak Ülkelerdeki rüyalar.", "Gece boyunca görülen rüyalar hep oradaydı."),
+      segments.drop(1),
+    )
+  }
+
+  @Test
+  fun centeredLineThatStartsInLowercaseContinuesTheLineBefore() {
+    val segments =
+      placedTexts(
+        placed("Bu ad, ÖRNEK Yayınevi şirketinin", 0, 0f, left = 40f, right = 260f),
+        placed("kayıtlı markasıdır", 1, 24f, left = 100f, right = 200f),
+        placed("ÖRNEK KİTAP", 2, 60f, left = 110f, right = 190f),
+      )
+    assertEquals(listOf("Bu ad, ÖRNEK Yayınevi şirketinin kayıtlı markasıdır", "ÖRNEK KİTAP"), segments)
+  }
+
+  @Test
+  fun capitalReferenceListAfterASentenceIsNotAHeading() {
+    val segments =
+      placedTexts(
+        *bodyAbove,
+        placed("She reaches whatever goals she may set for herself.", 1, 40f),
+        placed("(#4A, #4C, #7B, #19)", 1, 52f, right = 120f),
+        placed("A second method is simpler and more direct.", 1, 64f, left = 15f),
+      )
+    assertEquals(
+      listOf("She reaches whatever goals she may set for herself. (#4A, #4C, #7B, #19) A second method is simpler and more direct."),
+      segments.drop(1),
+    )
+  }
+
+  @Test
+  fun headingWrappedOntoASecondRowIsOneSegment() {
+    val segments =
+      placedTexts(
+        *bodyAbove,
+        placed("3. HAYAT HİKÂYELERİ VE SEÇME YAZI", 1, 40f, left = 40f, right = 260f),
+        placed("DERGİLERİ", 1, 52f, left = 115f, right = 185f),
+        placed("Bu kitabın önceki cildindeki eserlerden başka şunlara", 1, 64f, left = 15f),
+        placed("da bakıldı.", 1, 76f, right = 80f),
+      )
+    assertEquals("3. HAYAT HİKÂYELERİ VE SEÇME YAZI DERGİLERİ", segments[1])
+    assertEquals("Bu kitabın önceki cildindeki eserlerden başka şunlara da bakıldı.", segments[2])
+  }
+
+  @Test
+  fun largerLabelBesideBodyTextOnOneRowDoesNotEndTheSentence() {
+    val segments =
+      placedTexts(
+        placed("Thanks", 0, 0f, right = 100f, fontSize = 12f),
+        placed("The Survey Office of the", 0, 1f, left = 150f, right = 300f, fontSize = 9f),
+        placed("City Library thanks him for", 0, 11f, left = 165f, right = 300f, fontSize = 9f),
+        placed("twenty years of service.", 0, 21f, left = 150f, right = 280f, fontSize = 9f),
+      )
+    assertEquals(
+      listOf("Thanks The Survey Office of the City Library thanks him for twenty years of service."),
+      segments,
+    )
+  }
+
+  @Test
+  fun lineEndingInAHyphenIsNotAHeading() {
+    val segments =
+      placedTexts(
+        *bodyAbove,
+        placed("Kasabada elçiyle yapılan görüşmeyi bıraktığımız ye-", 1, 40f, fontSize = 12f),
+        placed("[1] Kâtip Efendinin defterinde bulunan mektup, no. 146.", 1, 50f, left = 15f, fontSize = 9f),
+      )
+    assertEquals("Kasabada elçiyle yapılan görüşmeyi bıraktığımız ye- [1] Kâtip Efendinin defterinde bulunan mektup, no. 146.", segments[1])
+  }
 }

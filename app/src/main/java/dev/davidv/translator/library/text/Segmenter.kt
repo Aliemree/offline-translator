@@ -3,6 +3,7 @@ package dev.davidv.translator.library.text
 import dev.davidv.translator.library.reader.PdfRect
 import java.text.BreakIterator
 import java.util.Locale
+import kotlin.math.abs
 
 /** Highlight boxes of one sentence on one page, in PDF points. */
 data class PageSpan(
@@ -89,10 +90,48 @@ object Segmenter {
   private val ocrDottedI = Regex("[.!?]\\si")
   private val numberedContinuation = Regex("^\\d+(,|\\s?\\))")
 
+  /** Characters after which a line goes on into the next one and so is never a heading. */
+  private const val NON_HEADING_ENDINGS = "$BLOCK_TERMINALS,;-‐‑"
+
+  /** Font size, as a multiple of the page median, from which a line is set in larger type. */
+  private const val HEADING_SIZE_RATIO = 1.15f
+
+  /** Fewest uppercase letters of a capitalized heading, so "AB" or "I" alone do not count. */
+  private const val HEADING_MIN_CAPITALS = 3
+
+  /** Largest difference of the side margins of a centered line, as a share of its width. */
+  private const val CENTERED_MARGIN_SHARE = 0.1f
+
+  /** A centered line is narrower than this share of its column, so a full body line never is. */
+  private const val CENTERED_MAX_WIDTH_SHARE = 0.7f
+
+  /** Baseline distance, in median line pitches, from which two lines are set apart by a gap. */
+  private const val GAP_PITCHES = 1.5f
+
+  /** Most rows one heading may wrap onto. */
+  private const val MAX_HEADING_ROWS = 3
+
+  /** Largest size difference, as a share of the first row's size, of the rows of one heading. */
+  private const val SAME_SIZE_SHARE = 0.05f
+
+  /** Baseline distance, in font sizes, below which two lines of one block lie on one row. */
+  private const val SAME_ROW_EM = 0.5f
+
+  /** Line pitch, in font sizes, assumed on a page without two lines of one block. */
+  private const val DEFAULT_PITCH_EM = 1.2f
+
+  /** First-line indent of a paragraph, in median font sizes. */
+  private const val MIN_INDENT_EM = 0.8f
+
+  /**
+   * Consecutive body lines of one page that form one block. A [heading] block holds one heading,
+   * which never shares a paragraph with the lines around it.
+   */
   private data class Block(
     val slot: Int,
     val lines: List<TextLine>,
     val firstLine: Int,
+    val heading: Boolean = false,
   )
 
   /** Paragraph text with the source position of every character; inserted spaces map to -1. */
@@ -216,19 +255,193 @@ object Segmenter {
     return paragraphs.flatMap { (paragraph, _) -> sentencesOf(paragraph, locale, pages) }
   }
 
-  /** Consecutive body lines with the same block index form one block. */
+  /**
+   * Consecutive body lines with the same block index form one block, except that a heading (see
+   * [headingRows]) is a block of its own: extractors often put a heading in the block of the
+   * paragraph below it.
+   */
   private fun blocksOf(pages: List<PageText>): List<Block> {
     val blocks = mutableListOf<Block>()
     pages.forEachIndexed { slot, page ->
+      val heading = headingRows(page.lines)
       var start = 0
       while (start < page.lines.size) {
         var end = start + 1
-        while (end < page.lines.size && page.lines[end].blockIndex == page.lines[start].blockIndex) end++
-        blocks.add(Block(slot, page.lines.subList(start, end), start))
+        if (heading[start] >= 0) {
+          while (end < page.lines.size && heading[end] == heading[start]) end++
+        } else {
+          while (end < page.lines.size && page.lines[end].blockIndex == page.lines[start].blockIndex && heading[end] < 0) end++
+        }
+        blocks.add(Block(slot, page.lines.subList(start, end), start, heading[start] >= 0))
         start = end
       }
     }
     return blocks
+  }
+
+  /**
+   * Lines [first] to [last] of one block that share a baseline: an extractor may report the words
+   * of one visual line as separate lines. [text] joins them with spaces; [fontSize] is the
+   * smallest size among them, so a row counts as larger type only when all of it is.
+   */
+  private class Row(
+    val first: Int,
+    val last: Int,
+    val text: String,
+    val left: Float,
+    val right: Float,
+    val fontSize: Float,
+    val baseline: Float,
+  )
+
+  /**
+   * For every line of a page, the index of the first row of the heading it belongs to, or -1. A
+   * heading has no punctuation that carries the text on and does not start like a continuation;
+   * it opens a new part of the page (it starts its block, follows terminal punctuation or follows
+   * a gap); and it is set apart from body text: it is in capitals (see [isCapitalized]), set in
+   * larger type, or centered in its column. A heading in capitals or larger type may wrap onto up
+   * to [MAX_HEADING_ROWS] rows of the same style and size. The row after the heading must then
+   * start a new paragraph by a gap or an indent and must not start like a continuation. Every
+   * condition is needed, so a capitalized word or a short last line inside a paragraph never ends
+   * it; when in doubt the lines stay joined.
+   */
+  private fun headingRows(lines: List<TextLine>): IntArray {
+    val heading = IntArray(lines.size) { -1 }
+    if (lines.size < 2) return heading
+    val font = median(lines.map { it.fontSize })
+    if (font <= 0f) return heading
+    val pitches =
+      (1 until lines.size)
+        .filter { lines[it].blockIndex == lines[it - 1].blockIndex }
+        .map { lines[it].baseline - lines[it - 1].baseline }
+        .filter { it >= SAME_ROW_EM * font }
+    val pitch = if (pitches.isEmpty()) DEFAULT_PITCH_EM * font else median(pitches)
+    val gap = GAP_PITCHES * pitch
+    val rows = rowsOf(lines, SAME_ROW_EM * font)
+    val page = lines.minOf { it.rect.left } to lines.maxOf { it.rect.right }
+    // The column of a row is spanned by the other lines of its block, or by the page when the
+    // block holds nothing else.
+    val column = { row: Row ->
+      val others = lines.indices.filter { lines[it].blockIndex == lines[row.first].blockIndex && it !in row.first..row.last }
+      if (others.isEmpty()) page else others.minOf { lines[it].rect.left } to others.maxOf { lines[it].rect.right }
+    }
+    val rightToLeft = TextNormalizer.isRtl(lines.joinToString(" ") { it.text })
+    val sameBlock = { above: Row, below: Row -> lines[above.last].blockIndex == lines[below.first].blockIndex }
+    val styled = { row: Row -> isCapitalized(row.text) || row.fontSize >= HEADING_SIZE_RATIO * font }
+    // True when [row] is followed by [next] without anything that carries the text on.
+    val ends = { row: Row, next: Row ->
+      !endsWithTerminal(row.text, NON_HEADING_ENDINGS) &&
+        !startsAsContinuation(next.text) &&
+        TextNormalizer.joinKind(row.text, next.text) == LineJoin.SPACE
+    }
+    var r = 0
+    while (r < rows.lastIndex) {
+      val row = rows[r]
+      val previous = rows.getOrNull(r - 1)
+      val opens =
+        previous == null ||
+          !sameBlock(previous, row) ||
+          endsWithTerminal(previous.text, BLOCK_TERMINALS) ||
+          row.baseline - previous.baseline >= gap
+      val setApart = styled(row) || isCentered(row, column(row))
+      if (!opens || startsAsContinuation(row.text) || !setApart) {
+        r++
+        continue
+      }
+      // A heading in capitals or larger type may wrap onto rows of the same style and size.
+      var end = r
+      while (
+        styled(row) &&
+        end - r + 1 < MAX_HEADING_ROWS &&
+        end + 2 <= rows.lastIndex &&
+        sameBlock(rows[end], rows[end + 1]) &&
+        rows[end + 1].baseline - rows[end].baseline < gap &&
+        styled(rows[end + 1]) &&
+        abs(rows[end + 1].fontSize - row.fontSize) <= SAME_SIZE_SHARE * row.fontSize &&
+        ends(rows[end], rows[end + 1])
+      ) {
+        end++
+      }
+      val last = rows[end]
+      val next = rows[end + 1]
+      val nextColumn = column(next)
+      val indent = if (rightToLeft) nextColumn.second - next.right else next.left - nextColumn.first
+      val indented = indent >= MIN_INDENT_EM * font && !isCentered(next, nextColumn)
+      if (!ends(last, next) || (next.baseline - last.baseline < gap && !indented)) {
+        r++
+        continue
+      }
+      for (i in row.first..last.last) heading[i] = r
+      r = end + 1
+    }
+    return heading
+  }
+
+  /** Groups consecutive lines of one block whose baselines differ by less than [sameRow]. */
+  private fun rowsOf(
+    lines: List<TextLine>,
+    sameRow: Float,
+  ): List<Row> {
+    val rows = mutableListOf<Row>()
+    var first = 0
+    while (first < lines.size) {
+      var last = first
+      while (
+        last + 1 < lines.size &&
+        lines[last + 1].blockIndex == lines[first].blockIndex &&
+        abs(lines[last + 1].baseline - lines[first].baseline) < sameRow
+      ) {
+        last++
+      }
+      val members = lines.subList(first, last + 1)
+      rows.add(
+        Row(
+          first = first,
+          last = last,
+          text = members.joinToString(" ") { it.text.trim() },
+          left = members.minOf { it.rect.left },
+          right = members.maxOf { it.rect.right },
+          fontSize = members.minOf { it.fontSize },
+          baseline = members.first().baseline,
+        ),
+      )
+      first = last + 1
+    }
+    return rows
+  }
+
+  /**
+   * True when every cased letter of [text] is a capital, there are at least
+   * [HEADING_MIN_CAPITALS] of them, and letters make up at least half of the visible characters,
+   * so a list of references such as "(#6D, #6K)" is not taken for a heading.
+   */
+  private fun isCapitalized(text: String): Boolean {
+    var capitals = 0
+    var letters = 0
+    var visible = 0
+    var i = 0
+    while (i < text.length) {
+      val codePoint = text.codePointAt(i)
+      if (Character.isLowerCase(codePoint)) return false
+      if (Character.isUpperCase(codePoint)) capitals++
+      if (Character.isLetter(codePoint)) letters++
+      if (!Character.isWhitespace(codePoint)) visible++
+      i += Character.charCount(codePoint)
+    }
+    return capitals >= HEADING_MIN_CAPITALS && 2 * letters >= visible
+  }
+
+  /** True when [row] is clearly narrower than its column and its side margins are about equal. */
+  private fun isCentered(
+    row: Row,
+    column: Pair<Float, Float>,
+  ): Boolean {
+    val width = row.right - row.left
+    val columnWidth = column.second - column.first
+    if (width <= 0f || width >= CENTERED_MAX_WIDTH_SHARE * columnWidth) return false
+    val leftMargin = row.left - column.first
+    val rightMargin = column.second - row.right
+    return abs(leftMargin - rightMargin) <= CENTERED_MARGIN_SHARE * width
   }
 
   /** Groups blocks into paragraphs and builds each paragraph's text and character map. */
@@ -258,8 +471,9 @@ object Segmenter {
   }
 
   /**
-   * A block continues into the next one, on the same page or on the following page, when it lacks
-   * terminal punctuation and the next block starts with a lowercase letter, "N," or "N)".
+   * A block continues into the next one, on the same page or on the following page, when neither
+   * is a heading, it lacks terminal punctuation and the next block starts with a lowercase letter,
+   * "N," or "N)".
    */
   private fun continues(
     previous: Block,
@@ -270,6 +484,7 @@ object Segmenter {
       if (next.slot != previous.slot + 1 || pages[next.slot].pageIndex != pages[previous.slot].pageIndex + 1) return false
       if (next.firstLine != 0 || previous.firstLine + previous.lines.size != pages[previous.slot].lines.size) return false
     }
+    if (previous.heading || next.heading) return false
     return !endsWithTerminal(previous.lines.last().text, BLOCK_TERMINALS) && startsAsContinuation(next.lines.first().text)
   }
 
