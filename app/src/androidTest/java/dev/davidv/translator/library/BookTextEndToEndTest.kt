@@ -429,7 +429,7 @@ class BookTextEndToEndTest {
             onBack = {},
             onRemoveFromLibrary = {},
             onOpenLanguageManager = onOpenLanguageManager,
-            textViewModel = { _, _ -> text },
+            textViewModel = { _, _, _ -> text },
           )
         }
       }

@@ -18,7 +18,8 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.runningFold
 
 /**
- * Factory of the pane view model of [bookId] with [pageCount] pages. Page text, translation and
+ * Factory of the pane view model of [bookId] with [pageCount] pages; the pane starts on
+ * [initialPage], the page the reader opens on. Page text, translation and
  * language come from the application's shared [dev.davidv.translator.library.BookTextServices];
  * the quality pack is fetched through the download manager, whose finished downloads tell the
  * view model that installed packs changed.
@@ -26,6 +27,7 @@ import kotlinx.coroutines.flow.runningFold
 fun BookTextViewModel.Companion.factory(
   bookId: String,
   pageCount: Int,
+  initialPage: Int = 0,
 ): ViewModelProvider.Factory =
   viewModelFactory {
     initializer {
@@ -34,6 +36,7 @@ fun BookTextViewModel.Companion.factory(
       BookTextViewModel(
         bookId = bookId,
         pageCount = pageCount,
+        initialPage = initialPage,
         text = app.bookText.access(bookId),
         settingsDao = OkumaHaneDatabase.get(app).bookSettingsDao(),
         enqueueOcrQualityPack = { app.downloadManager.enqueue(DownloadRequest.OcrQuality) },

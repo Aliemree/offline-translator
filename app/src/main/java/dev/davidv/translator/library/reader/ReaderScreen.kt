@@ -87,8 +87,8 @@ private val COMPACT_TOP_BAR_WIDTH = 600.dp
  * can give back memory held for the book. Below [COMPACT_TOP_BAR_WIDTH] the bookmark list, fit
  * mode and night mode move into an overflow menu, so the top bar fits a phone.
  *
- * [textViewModel] supplies the pane's view model once the book is open; a null result shows the
- * page alone, without the pane or the view selector. The pane follows the reader's page, a tap on
+ * [textViewModel] supplies the pane's view model once the book is open, starting on the page the
+ * reader opens on; a null result shows the page alone, without the pane or the view selector. The pane follows the reader's page, a tap on
  * a sentence highlights it on the page and scrolls the page to it, and "Sync" moves the reader to
  * the pane's page. Night mode darkens only the page. [onOpenLanguageManager] opens the place where
  * translation and OCR packs are installed; [languages] are the catalog languages offered as the
@@ -103,11 +103,11 @@ fun ReaderScreen(
   onOpenLanguageManager: () -> Unit,
   languages: List<Language> = emptyList(),
   onStopReading: () -> Unit = {},
-  textViewModel: @Composable (bookId: String, pageCount: Int) -> BookTextViewModel? = { bookId, pageCount ->
+  textViewModel: @Composable (bookId: String, pageCount: Int, initialPage: Int) -> BookTextViewModel? = { bookId, pageCount, initialPage ->
     // Qualified because the viewModel parameter hides the function of the same name.
     androidx.lifecycle.viewmodel.compose.viewModel<BookTextViewModel>(
       key = "text-$bookId",
-      factory = BookTextViewModel.factory(bookId, pageCount),
+      factory = BookTextViewModel.factory(bookId, pageCount, initialPage),
     )
   },
 ) {
@@ -123,7 +123,7 @@ fun ReaderScreen(
     if (activity?.isChangingConfigurations != true) stopReading()
   }
   val ready = state as? ReaderUiState.Ready
-  val text = ready?.let { textViewModel(it.bookId, it.pageSizes.size) }
+  val text = ready?.let { textViewModel(it.bookId, it.pageSizes.size, it.initialPageIndex) }
   val settings = text?.settings?.collectAsStateWithLifecycle()?.value
   val paneState = text?.pane?.collectAsStateWithLifecycle()?.value
   val mode = if (text == null || paneState == null) ViewMode.ORIGINAL else effectiveViewMode(settings, paneState)

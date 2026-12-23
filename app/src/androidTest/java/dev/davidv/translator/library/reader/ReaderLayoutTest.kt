@@ -155,7 +155,7 @@ class ReaderLayoutTest {
     val id = importBook()
     var text by mutableStateOf(textViewModel(id))
     val reader = readerViewModel(id)
-    rule.setContent { Reader(reader, LANDSCAPE, textViewModel = { _, _ -> text }) }
+    rule.setContent { Reader(reader, LANDSCAPE, textViewModel = { _, _, _ -> text }) }
     waitForTag("reader-pane")
 
     chooseMode(ViewMode.ORIGINAL)
@@ -261,7 +261,7 @@ class ReaderLayoutTest {
     var opened = false
     val reader = readerViewModel(id)
     val text = textViewModel(id)
-    rule.setContent { Reader(reader, LANDSCAPE, onOpenLanguageManager = { opened = true }, textViewModel = { _, _ -> text }) }
+    rule.setContent { Reader(reader, LANDSCAPE, onOpenLanguageManager = { opened = true }, textViewModel = { _, _, _ -> text }) }
 
     waitForTag("pane-download-pack")
     rule.onNodeWithTag("pane-download-pack").performClick()
@@ -274,7 +274,7 @@ class ReaderLayoutTest {
     var opened = false
     val reader = readerViewModel(id)
     val text = textViewModel(id, pageCount = 1)
-    rule.setContent { Reader(reader, LANDSCAPE, onOpenLanguageManager = { opened = true }, textViewModel = { _, _ -> text }) }
+    rule.setContent { Reader(reader, LANDSCAPE, onOpenLanguageManager = { opened = true }, textViewModel = { _, _, _ -> text }) }
 
     // Without OCR the language cannot be read from the page; the pane offers the pack or the choice.
     waitUntil { nodes("pane-download-pack").isNotEmpty() || nodes("pane-choose-language").isNotEmpty() }
@@ -389,7 +389,7 @@ class ReaderLayoutTest {
     reader: ReaderViewModel,
     size: DpSize,
     onOpenLanguageManager: () -> Unit = {},
-    textViewModel: @Composable (String, Int) -> BookTextViewModel?,
+    textViewModel: @Composable (String, Int, Int) -> BookTextViewModel?,
   ) {
     ForcedSize(size) {
       MaterialTheme {
@@ -409,7 +409,7 @@ class ReaderLayoutTest {
     text: BookTextViewModel,
     size: DpSize,
   ) {
-    rule.setContent { Reader(reader, size, textViewModel = { _, _ -> text }) }
+    rule.setContent { Reader(reader, size, textViewModel = { _, _, _ -> text }) }
   }
 
   /** Sets the content on the current activity directly, so it can be set again after a recreation. */
@@ -419,7 +419,7 @@ class ReaderLayoutTest {
     size: DpSize,
   ) {
     rule.activityRule.scenario.onActivity { activity ->
-      activity.setContent { Reader(reader, size, textViewModel = { _, _ -> text }) }
+      activity.setContent { Reader(reader, size, textViewModel = { _, _, _ -> text }) }
     }
   }
 

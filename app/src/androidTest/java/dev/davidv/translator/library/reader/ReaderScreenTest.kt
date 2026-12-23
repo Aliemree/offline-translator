@@ -478,7 +478,7 @@ class ReaderScreenTest {
     vm: ReaderViewModel,
     onRemove: () -> Unit = {},
   ) {
-    ReaderScreen(vm, onBack = {}, onRemoveFromLibrary = onRemove, onOpenLanguageManager = {}, textViewModel = { _, _ -> null })
+    ReaderScreen(vm, onBack = {}, onRemoveFromLibrary = onRemove, onOpenLanguageManager = {}, textViewModel = { _, _, _ -> null })
   }
 
   private fun waitForIndicator(expected: String) {

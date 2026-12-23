@@ -34,8 +34,11 @@ import kotlinx.coroutines.withContext
 /**
  * Text and translation state of the pane for one book.
  *
- * The pane shows [panePage]. It follows the reader through [onReaderPage] and can be moved on its
- * own with [showPanePage]. Each move replaces the plan: the visible page is prepared at
+ * The pane shows [panePage], which starts on the reader's [initialPage]. It follows the reader
+ * through [onReaderPage] and can be moved on its own with [showPanePage]. Pages are prepared only
+ * while the pane is on screen ([effectiveViewMode] is not [ViewMode.ORIGINAL]): with the page
+ * shown alone no page text, OCR or translation work is queued, while the book's language is still
+ * resolved. Each move replaces the plan: the visible page is prepared at
  * [HeavyWorkQueue.PRIORITY_VISIBLE_PAGE], then the next [PREFETCH_PAGES] pages at
  * [HeavyWorkQueue.PRIORITY_PREFETCH], and the jobs of the previous plan are cancelled. [pane]
  * only ever carries a result for the page it shows, so a late result of an earlier page never
@@ -52,6 +55,7 @@ import kotlinx.coroutines.withContext
 class BookTextViewModel(
   private val bookId: String,
   private val pageCount: Int,
+  private val initialPage: Int = 0,
   private val text: BookTextAccess,
   private val settingsDao: BookSettingsDao,
   private val enqueueOcrQualityPack: () -> Unit,
@@ -73,7 +77,7 @@ class BookTextViewModel(
     data object Error : LanguageProblem
   }
 
-  private val _panePage = MutableStateFlow(clampPage(savedStateHandle.get<Int>(KEY_PANE_PAGE) ?: 0))
+  private val _panePage = MutableStateFlow(clampPage(savedStateHandle.get<Int>(KEY_PANE_PAGE) ?: initialPage))
   val panePage: StateFlow<Int> = _panePage.asStateFlow()
 
   private val _pane = MutableStateFlow<PaneState>(PaneState.Loading(_panePage.value, LoadingStage.LANGUAGE))
@@ -156,9 +160,17 @@ class BookTextViewModel(
     updateSelection()
   }
 
-  /** Shows [mode] at once and stores it for the book; a failed write only loses the memory of it. */
+  /**
+   * Shows [mode] at once and stores it for the book; a failed write only loses the memory of it.
+   * Hiding the pane stops its page work; showing it again prepares the pane page.
+   */
   fun setViewMode(mode: ViewMode) {
+    val wasShown = paneShown()
     _settings.value = (_settings.value ?: BookTextSettings(null, false, mode)).copy(viewMode = mode)
+    when {
+      !paneShown() -> planJob?.cancel()
+      !wasShown -> replan()
+    }
     viewModelScope.launch {
       try {
         // Only the view mode column is written, so a language stored meanwhile is kept; a new
@@ -199,13 +211,17 @@ class BookTextViewModel(
   /**
    * Gets OCR for this book: without an OCR engine the screen is asked to open the OCR installer
    * ([openOcrInstaller]); with one, the quality pack is fetched when the book's language benefits
-   * from it, and otherwise the page is prepared again.
+   * from it. A page that still reports a missing OCR pack opens the installer too, since only the
+   * language manager can install it; otherwise the page is prepared again.
    */
   fun downloadOcrPack() {
     viewModelScope.launch {
+      // A missing OCR pack that is not only the quality pack is installed in the language manager.
+      val missingOcr = (_pane.value as? PaneState.MissingPack)?.kind == MissingPackKind.OCR
       when {
         !withContext(ioDispatcher) { ocrEngineReady() } -> ocrInstallRequests.trySend(Unit)
         needsQualityPack(language?.code) -> enqueueOcrQualityPack()
+        missingOcr -> ocrInstallRequests.trySend(Unit)
         else -> retry()
       }
     }
@@ -306,6 +322,7 @@ class BookTextViewModel(
   private fun replan() {
     planJob?.cancel()
     showCurrent()
+    if (!paneShown()) return
     val book = language ?: return
     val code = book.code ?: return
     val page = _panePage.value
@@ -482,6 +499,9 @@ class BookTextViewModel(
         SegmentSelection(it.id, rects)
       }
   }
+
+  /** Whether the pane is on screen, so its pages are worth preparing. */
+  private fun paneShown(): Boolean = effectiveViewMode(_settings.value, _pane.value) != ViewMode.ORIGINAL
 
   private fun clampPage(pageIndex: Int): Int = pageIndex.coerceIn(0, (pageCount - 1).coerceAtLeast(0))
 

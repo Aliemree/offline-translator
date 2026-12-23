@@ -159,7 +159,10 @@ class BookTextViewModelTest {
     db.close()
   }
 
-  private fun viewModel(saved: SavedStateHandle = SavedStateHandle()): BookTextViewModel {
+  private fun viewModel(
+    saved: SavedStateHandle = SavedStateHandle(),
+    initialPage: Int = 0,
+  ): BookTextViewModel {
     val store = ViewModelStore().also { stores += it }
     val factory =
       object : ViewModelProvider.Factory {
@@ -168,6 +171,7 @@ class BookTextViewModelTest {
           BookTextViewModel(
             bookId = BOOK,
             pageCount = PAGES,
+            initialPage = initialPage,
             text = access,
             settingsDao = db.bookSettingsDao(),
             enqueueOcrQualityPack = { qualityEnqueued++ },
@@ -201,6 +205,19 @@ class BookTextViewModelTest {
 
   private fun BookTextViewModel.awaitPane(expected: PaneState) {
     awaitUntil { pane.value == expected }
+  }
+
+  /** Stores the pane beside the page for the book, so a Turkish book's pane is on screen too. */
+  private fun storePaneShown() {
+    runBlocking { db.bookSettingsDao().upsert(BookSettingsEntity(BOOK, null, false, viewMode = ViewMode.BOTH.name)) }
+  }
+
+  /** Lets queued main-thread work and real-thread work run for a while. */
+  private fun settle() {
+    repeat(DRAIN_ROUNDS) {
+      scheduler.runCurrent()
+      Thread.sleep(POLL_MS)
+    }
   }
 
   /** A line of [text] in row [row], 6 pt per character. */
@@ -264,13 +281,53 @@ class BookTextViewModelTest {
     book()
     access.detected = BookLanguage("tr", false)
     val vm = viewModel()
+    awaitUntil { vm.settings.value != null }
+    assertEquals(ViewMode.ORIGINAL, vm.settings.value?.viewMode)
 
+    vm.setViewMode(ViewMode.PANE)
     val ready = vm.awaitReady(0)
     assertTrue(ready.segments.all { it.translation == null && it.status == null })
     // The prefetch of page 2 reads its window up to page 3.
     awaitUntil { access.pageCalls.any { it == 3 to HeavyWorkQueue.PRIORITY_PREFETCH } }
     assertTrue(engine.translateCalls.isEmpty())
-    assertEquals(ViewMode.ORIGINAL, vm.settings.value?.viewMode)
+  }
+
+  @Test
+  fun hiddenPaneQueuesNoPageWorkUntilItIsShown() {
+    book()
+    access.ocrPage = 0
+    runBlocking { db.bookSettingsDao().upsert(BookSettingsEntity(BOOK, null, false, viewMode = ViewMode.ORIGINAL.name)) }
+    val vm = viewModel()
+    awaitUntil { vm.settings.value != null }
+    vm.onReaderPage(3)
+    settle()
+    assertEquals(BookTextSettings("en", true, ViewMode.ORIGINAL), vm.settings.value)
+    assertTrue("hidden pane read ${access.pageCalls}", access.pageCalls.isEmpty())
+    assertTrue(engine.translateCalls.isEmpty())
+
+    vm.setViewMode(ViewMode.BOTH)
+    vm.awaitReady(3)
+    assertEquals(3 to HeavyWorkQueue.PRIORITY_VISIBLE_PAGE, access.pageCalls.first())
+
+    // Hiding it again stops the plan; moving the reader then queues nothing.
+    vm.setViewMode(ViewMode.ORIGINAL)
+    settle()
+    val calls = access.pageCalls.size
+    vm.onReaderPage(12)
+    settle()
+    assertEquals(calls, access.pageCalls.size)
+  }
+
+  @Test
+  fun paneStartsOnTheReadersInitialPage() {
+    book()
+    val vm = viewModel(initialPage = 7)
+    assertEquals(7, vm.panePage.value)
+
+    vm.awaitReady(7)
+    vm.onReaderPage(7)
+    assertEquals(7, vm.panePage.value)
+    assertTrue(access.pageCalls.none { it == 0 to HeavyWorkQueue.PRIORITY_VISIBLE_PAGE })
   }
 
   @Test
@@ -588,6 +645,7 @@ class BookTextViewModelTest {
     book()
     val vm = viewModel()
     vm.awaitReady(0)
+    vm.setViewMode(ViewMode.BOTH)
 
     vm.setSourceLanguage("tr", false)
     awaitUntil { (vm.pane.value as? PaneState.Ready)?.segments?.all { it.translation == null } == true }
@@ -596,7 +654,7 @@ class BookTextViewModelTest {
     val row = runBlocking { db.bookSettingsDao().get(BOOK) }!!
     assertEquals("tr", row.sourceLanguage)
     assertFalse(row.translate)
-    assertEquals(BookTextSettings("tr", false, ViewMode.ORIGINAL), vm.settings.value)
+    assertEquals(BookTextSettings("tr", false, ViewMode.BOTH), vm.settings.value)
   }
 
   @Test
@@ -616,6 +674,7 @@ class BookTextViewModelTest {
 
   @Test
   fun ocrQualityLowWhenTurkishScanWithoutPack() {
+    storePaneShown()
     access.detected = BookLanguage("tr", false)
     access.pages[0] = page(0, "Taranmış bir sayfa.", origin = PageOrigin.OCR)
     access.pages[1] = page(1, "Metin katmanlı sayfa.")
@@ -722,6 +781,7 @@ class BookTextViewModelTest {
 
   @Test
   fun ocrDownloadOpensInstallerWithoutEngineAndFetchesQualityPackWithIt() {
+    storePaneShown()
     access.detected = BookLanguage("tr", false)
     access.pages[0] = page(0, "Taranmış bir sayfa.", origin = PageOrigin.OCR)
     ocrEngineReady = false
@@ -738,7 +798,32 @@ class BookTextViewModelTest {
   }
 
   @Test
+  fun missingOcrPackOpensTheInstallerEvenWithAnOcrEngine() {
+    book()
+    access.pageFailure = { if (it == 0) MissingPackException(MissingPackKind.OCR, "en") else null }
+    val vm = viewModel()
+    vm.awaitPane(PaneState.MissingPack(0, MissingPackKind.OCR, "en"))
+
+    vm.downloadOcrPack()
+    awaitUntil { runBlocking { withTimeoutOrNull(POLL_MS) { vm.openOcrInstaller.first() } } != null }
+    assertEquals(0, qualityEnqueued)
+  }
+
+  @Test
+  fun missingOcrPackOfATurkishBookFetchesTheQualityPackWhenTheEngineIsThere() {
+    storePaneShown()
+    access.detected = BookLanguage("tr", false)
+    access.pageFailure = { if (it == 0) MissingPackException(MissingPackKind.OCR, "tr") else null }
+    val vm = viewModel()
+    vm.awaitPane(PaneState.MissingPack(0, MissingPackKind.OCR, "tr"))
+
+    vm.downloadOcrPack()
+    awaitUntil { qualityEnqueued == 1 }
+  }
+
+  @Test
   fun installedQualityPackClearsTheHint() {
+    storePaneShown()
     access.detected = BookLanguage("tr", false)
     access.pages[0] = page(0, "Taranmış bir sayfa.", origin = PageOrigin.OCR)
     val vm = viewModel()
