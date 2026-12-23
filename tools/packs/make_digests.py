@@ -60,8 +60,11 @@ def digest(url, size, cache):
     if cache:
         cached = os.path.join(cache, hashlib.sha256(url.encode()).hexdigest()[:24])
         if os.path.exists(cached) and os.path.getsize(cached) == size:
+            sha = hashlib.sha256()
             with open(cached, "rb") as f:
-                return hashlib.sha256(f.read()).hexdigest()
+                for block in iter(lambda: f.read(CHUNK), b""):
+                    sha.update(block)
+            return sha.hexdigest()
     if not url.startswith("https://"):
         raise SystemExit(f"refusing non-HTTPS URL {url}")
     request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})

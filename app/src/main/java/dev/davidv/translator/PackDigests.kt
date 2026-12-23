@@ -1,6 +1,7 @@
 package dev.davidv.translator
 
 import android.content.res.AssetManager
+import android.util.Log
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
@@ -8,6 +9,7 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.long
 import java.io.IOException
 
+private const val TAG = "PackDigests"
 private val SHA256_HEX = Regex("^[0-9a-f]{64}$")
 
 /**
@@ -52,7 +54,20 @@ class PackDigests(
       return PackDigests(entries)
     }
 
-    fun load(assets: AssetManager): PackDigests = parse(assets.open(ASSET_NAME).bufferedReader().use { it.readText() })
+    /** Reads the bundled table; see [loadOrEmpty] for what happens when it is missing or corrupt. */
+    fun load(assets: AssetManager): PackDigests = loadOrEmpty { assets.open(ASSET_NAME).bufferedReader().use { it.readText() } }
+
+    /**
+     * An unreadable table yields an empty one, so every pack still installs after its catalog size
+     * check and is logged as unverified; a broken asset must not stop downloads or the app.
+     */
+    fun loadOrEmpty(read: () -> String): PackDigests =
+      try {
+        parse(read())
+      } catch (e: Exception) {
+        Log.e(TAG, "Pack digest table unreadable; downloads stay unverified", e)
+        PackDigests(emptyMap())
+      }
   }
 }
 

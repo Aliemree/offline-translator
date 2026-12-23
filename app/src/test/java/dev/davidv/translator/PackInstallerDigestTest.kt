@@ -16,6 +16,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowLog
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.FileNotFoundException
 import java.io.IOException
 import java.security.MessageDigest
 import java.util.zip.GZIPOutputStream
@@ -161,5 +162,62 @@ class PackInstallerDigestTest {
     } catch (_: PackDigestMismatchException) {
     }
     assertFalse(target.exists())
+  }
+
+  @Test
+  fun missingTableLoadsAsEmpty() {
+    ShadowLog.clear()
+    val table = PackDigests.loadOrEmpty { throw FileNotFoundException(PackDigests.ASSET_NAME) }
+    assertEquals(DigestCheck.Unlisted, checkDigest("https://example.invalid/a.bin", 1, "0".repeat(64), table))
+    assertTrue(ShadowLog.getLogsForTag("PackDigests").any { it.type == Log.ERROR })
+  }
+
+  @Test
+  fun corruptTableLoadsAsEmpty() {
+    val url = "https://example.invalid/a.bin"
+    val broken =
+      listOf(
+        "{not json",
+        """{"version":1,"files":[{"url":"$url","sizeBytes":1,"sha256":"xyz"}]}""",
+        """{"version":2,"files":[]}""",
+      )
+    for (text in broken) {
+      val table = PackDigests.loadOrEmpty { text }
+      assertEquals(text, null, table.expected(url, 1))
+    }
+  }
+
+  @Test
+  fun tableLoadsOnFirstDownloadNotAtConstruction() {
+    var loads = 0
+    val downloader =
+      PackDownloader {
+        loads++
+        PackDigests(emptyMap())
+      }
+    assertEquals(0, loads)
+    val url = source(payload)
+    runBlocking {
+      downloader.downloadFile(url, target(), payload.size.toLong())
+      downloader.downloadFile(url, File(tmp.root, "second.bin"), payload.size.toLong())
+    }
+    assertEquals(1, loads)
+  }
+
+  @Test
+  fun unreadableTableStillInstallsWithSizeCheck() {
+    ShadowLog.clear()
+    val downloader = PackDownloader { PackDigests.loadOrEmpty { throw FileNotFoundException(PackDigests.ASSET_NAME) } }
+    val url = source(payload)
+    val target = target()
+    runBlocking { downloader.downloadFile(url, target, payload.size.toLong()) }
+    assertArrayEquals(payload, target.readBytes())
+    assertTrue(ShadowLog.getLogsForTag("PackDownloader").any { it.type == Log.WARN && "doğrulanmadı" in it.msg })
+    try {
+      runBlocking { downloader.downloadFile(url, File(tmp.root, "short.bin"), payload.size + 1L) }
+      fail("a size mismatch must not install")
+    } catch (e: IOException) {
+      assertFalse(e is PackDigestMismatchException)
+    }
   }
 }

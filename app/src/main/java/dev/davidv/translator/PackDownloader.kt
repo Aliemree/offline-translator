@@ -48,8 +48,13 @@ internal fun ensureDirectory(dir: File) {
  * A failed check leaves neither the temporary file nor a new target behind, so a retry starts clean.
  */
 class PackDownloader(
-  private val digests: PackDigests,
+  digestSource: () -> PackDigests,
 ) {
+  // Read on the first download rather than at construction, keeping asset I/O off app start.
+  private val digests by lazy(digestSource)
+
+  constructor(digests: PackDigests) : this({ digests })
+
   // With expectedBytes, progress deltas add up to exactly expectedBytes once the file lands.
   suspend fun downloadFile(
     url: String,

@@ -38,7 +38,7 @@ private const val TAG = "PackInstaller"
 // The catalog session owns staging and commit; this only fetches bytes into the targets it hands out.
 class PackInstaller(
   private val catalogRepository: CatalogRepository,
-  digests: PackDigests,
+  digests: () -> PackDigests,
 ) {
   val downloader = PackDownloader(digests)
 
