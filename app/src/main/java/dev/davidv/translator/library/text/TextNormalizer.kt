@@ -37,7 +37,11 @@ object TextNormalizer {
 
   private const val BRACKETS = "()[]{}"
 
-  /** Glyphs that broken Turkish font encodings emit in place of İ, ş and Ş. */
+  /**
+   * Glyphs that broken Turkish font encodings emit in place of İ, ş and Ş. The mapped letter is
+   * right, but its case is not: fonts differ in which glyph stands for the capital, so the case is
+   * taken from the word (see [repairTurkishGlyphs]) and the glyph's own case is only a fallback.
+   */
   private val turkishGlyphRepair = mapOf('Ġ' to 'İ', 'ġ' to 'ş', 'Ģ' to 'Ş')
 
   /** Typographic quotes folded to ASCII; guillemets are kept because they mark speech in Turkish. */
@@ -109,12 +113,8 @@ object TextNormalizer {
     units = toLogicalOrder(units, line, rightToLeftPage)
     units = dropInvisible(units)
     units = expandLigatures(units)
-    val repairTurkish = bookLanguage == "tr"
-    units =
-      units.map { unit ->
-        val repaired = if (repairTurkish) turkishGlyphRepair[unit.char] ?: unit.char else unit.char
-        unit.copy(char = quoteFolding[repaired] ?: repaired)
-      }
+    if (bookLanguage == "tr") units = repairTurkishGlyphs(units)
+    units = units.map { unit -> unit.copy(char = quoteFolding[unit.char] ?: unit.char) }
     units = composeNfc(units)
     units = units.dropWhile { it.char.isWhitespace() }.dropLastWhile { it.char.isWhitespace() }
     if (units.isEmpty()) return null
@@ -126,6 +126,43 @@ object TextNormalizer {
       charBaseline = if (metrics) units.map { it.baseline } else emptyList(),
     )
   }
+
+  /**
+   * Replaces every broken Turkish glyph by its letter in the case of the word it is in. The other
+   * cased letters of the word decide, leaving out the other broken glyphs and, for a glyph inside
+   * the word, the word's first letter (a capital that starts a lowercase word says nothing about
+   * the rest): all uppercase gives a capital ("ġAN" is "ŞAN", "DERNEĞĠNDE" is "DERNEĞİNDE"); all
+   * lowercase gives a small letter inside the word ("anlaĢılıyor" is "anlaşılıyor"), while a
+   * word-initial glyph before lowercase letters keeps the glyph's own case ("Ġthaka" is
+   * "İthaka"). A word that decides nothing (no such letters, or mixed case) keeps the glyph's own
+   * case.
+   */
+  private fun repairTurkishGlyphs(units: List<Glyph>): List<Glyph> {
+    if (units.none { it.char in turkishGlyphRepair }) return units
+    return units.mapIndexed { i, unit ->
+      val letter = turkishGlyphRepair[unit.char] ?: return@mapIndexed unit
+      var start = i
+      while (start > 0 && isWordUnit(units[start - 1].char)) start--
+      var end = i + 1
+      while (end < units.size && isWordUnit(units[end].char)) end++
+      val deciding =
+        (start until end)
+          .filter { it != i && (i == start || it != start) && units[it].char !in turkishGlyphRepair }
+          .map { units[it].char }
+          .filter { it.isUpperCase() || it.isLowerCase() }
+      val char =
+        when {
+          deciding.isEmpty() -> letter
+          deciding.all { it.isUpperCase() } -> letter.uppercaseChar()
+          i != start && deciding.all { it.isLowerCase() } -> letter.lowercaseChar()
+          else -> letter
+        }
+      unit.copy(char = char)
+    }
+  }
+
+  /** A letter or a combining mark, so a decomposed letter does not end its word. */
+  private fun isWordUnit(char: Char): Boolean = char.isLetter() || isCombiningMark(char.code)
 
   /**
    * Replaces each ligature glyph ("ﬁ") by its letters ("fi"), dividing the glyph's width evenly

@@ -62,6 +62,25 @@ class TextNormalizerTest {
   }
 
   @Test
+  fun repairedTurkishGlyphTakesTheCaseOfItsWord() {
+    assertEquals("ŞAN: I", normalize(line("ġAN: I")).text)
+    assertEquals("TANRILAR DERNEĞİNDE", normalize(line("TANRILAR DERNEĞĠNDE")).text)
+    assertEquals("GİRİŞİ", normalize(line("GĠRĠġĠ")).text)
+    assertEquals("anlaşılıyor", normalize(line("anlaĢılıyor")).text)
+    assertEquals("Başka", normalize(line("BaĢka")).text)
+    assertEquals("İthaka", normalize(line("Ġthaka")).text)
+    assertEquals("İN", normalize(line("ĠN")).text)
+  }
+
+  @Test
+  fun repairedTurkishGlyphKeepsItsSourceCaseWhenTheWordDoesNotDecide() {
+    // A lone glyph, a capital followed by the glyph, and mixed case give no reliable case.
+    assertEquals("ş", normalize(line("ġ")).text)
+    assertEquals("Aş", normalize(line("Aġ")).text)
+    assertEquals("ŞeKER", normalize(line("ĢeKER")).text)
+  }
+
+  @Test
   fun quotesUnified() {
     assertEquals("\"Evet\" dedi, 'hayır'.", normalize(line("“Evet” dedi, ‘hayır’.")).text)
     assertEquals("«Söz»", normalize(line("«Söz»")).text)
