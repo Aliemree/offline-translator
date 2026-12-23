@@ -69,7 +69,14 @@ class NarrationService : MediaSessionService() {
       ?: testHost
       ?: error("The application does not provide narration")
     handler = Handler(mainLooper)
-    player = NarrationPlayer.create(this, mainLooper, host) { page -> getString(R.string.narration_notification_page, page) }
+    player =
+      NarrationPlayer.create(
+        this,
+        mainLooper,
+        host,
+        pageLabel = { page -> getString(R.string.narration_notification_page, page) },
+        errorMessage = { getString(R.string.narration_error) },
+      )
     player.addListener(playbackListener)
     setMediaNotificationProvider(
       DefaultMediaNotificationProvider
@@ -90,7 +97,7 @@ class NarrationService : MediaSessionService() {
   override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = session
 
   override fun onTaskRemoved(rootIntent: Intent?) {
-    if (!isPlaybackOngoing) pauseAllPlayersAndStopSelf()
+    if (stopsOnTaskRemoved(isPlaybackOngoing, player.playWhenReady)) pauseAllPlayersAndStopSelf()
   }
 
   override fun onDestroy() {

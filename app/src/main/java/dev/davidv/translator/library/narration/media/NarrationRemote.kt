@@ -12,6 +12,7 @@ import androidx.media3.session.SessionToken
 import com.google.common.util.concurrent.ListenableFuture
 import dev.davidv.translator.library.narration.NarrationStart
 import dev.davidv.translator.library.narration.SleepChoice
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
@@ -33,14 +34,19 @@ class NarrationRemote(
   private val appContext = context.applicationContext
   private var connecting: ListenableFuture<MediaController>? = null
 
-  /** The connected controller; connects first when needed. A failed connection is retried on the next call. */
+  /**
+   * The connected controller; connects first when needed. A controller that lost its connection
+   * (for example after the service stopped) is released and replaced, and a failed connection is
+   * retried on the next call.
+   */
   suspend fun controller(): MediaController =
     withContext(Dispatchers.Main.immediate) {
-      val future =
-        connecting ?: MediaController
-          .Builder(appContext, SessionToken(appContext, ComponentName(appContext, NarrationService::class.java)))
-          .buildAsync()
-          .also { connecting = it }
+      val cached = connecting
+      if (cached != null && cached.isDone) {
+        val connected = runCatching { cached.get() }.getOrNull()?.isConnected == true
+        if (!connected) release()
+      }
+      val future = connecting ?: connect().also { connecting = it }
       try {
         future.await()
       } catch (e: Exception) {
@@ -49,30 +55,23 @@ class NarrationRemote(
       }
     }
 
-  /** Starts [bookId] at [at], or where it stopped when null. */
+  /** Starts [bookId] at [at], or where it stopped when null; returns whether the session accepted it. */
   suspend fun start(
     bookId: String,
     at: NarrationStart?,
-  ) {
-    send(NarrationCommands.start, NarrationCommands.startArgs(bookId, at))
-  }
+  ): Boolean = send(NarrationCommands.start, NarrationCommands.startArgs(bookId, at))
 
-  suspend fun seek(at: NarrationStart) {
-    send(NarrationCommands.seek, NarrationCommands.seekArgs(at))
-  }
+  /** Moves narration to [at]; returns whether the session accepted it. */
+  suspend fun seek(at: NarrationStart): Boolean = send(NarrationCommands.seek, NarrationCommands.seekArgs(at))
 
-  /** Sets the sleep timer; null turns it off. */
-  suspend fun sleep(choice: SleepChoice?) {
-    send(NarrationCommands.sleep, NarrationCommands.sleepArgs(choice))
-  }
+  /** Sets the sleep timer, null turns it off; returns whether the session accepted it. */
+  suspend fun sleep(choice: SleepChoice?): Boolean = send(NarrationCommands.sleep, NarrationCommands.sleepArgs(choice))
 
-  suspend fun previousPage() {
-    send(NarrationCommands.previousPage, Bundle.EMPTY)
-  }
+  /** Returns whether the session accepted the request. */
+  suspend fun previousPage(): Boolean = send(NarrationCommands.previousPage, Bundle.EMPTY)
 
-  suspend fun nextPage() {
-    send(NarrationCommands.nextPage, Bundle.EMPTY)
-  }
+  /** Returns whether the session accepted the request. */
+  suspend fun nextPage(): Boolean = send(NarrationCommands.nextPage, Bundle.EMPTY)
 
   /** Disconnects from the service; a later call connects again. */
   fun release() {
@@ -80,14 +79,32 @@ class NarrationRemote(
     connecting = null
   }
 
+  private fun connect(): ListenableFuture<MediaController> =
+    MediaController
+      .Builder(appContext, SessionToken(appContext, ComponentName(appContext, NarrationService::class.java)))
+      .buildAsync()
+
+  /**
+   * Sends [command]; true only when the session ran it. A connection failure or a rejected
+   * command is logged and reported as false, so callers can tell the user nothing happened.
+   */
   private suspend fun send(
     command: SessionCommand,
     args: Bundle,
-  ) {
-    val result = controller().sendCustomCommand(command, args).await()
+  ): Boolean {
+    val result =
+      try {
+        controller().sendCustomCommand(command, args).await()
+      } catch (e: CancellationException) {
+        throw e
+      } catch (e: Exception) {
+        Log.w(TAG, "Narration command ${command.customAction} was not delivered", e)
+        return false
+      }
     if (result.resultCode != SessionResult.RESULT_SUCCESS) {
       Log.w(TAG, "Narration command ${command.customAction} failed with ${result.resultCode}")
     }
+    return result.resultCode == SessionResult.RESULT_SUCCESS
   }
 
   /**

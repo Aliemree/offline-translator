@@ -75,6 +75,9 @@ data class NarrationUiState(
 interface NarrationHost {
   val state: StateFlow<NarrationUiState>
 
+  /** True while something keeps narration paused, so play and start requests are ignored. */
+  val playbackBlocked: Boolean
+
   /**
    * Narrates [bookId] from [at], or from its saved position when null, stopping any other book
    * first.
@@ -197,6 +200,9 @@ class NarrationSession(
 
   // Callers that keep narration paused (see setPlaybackBlocked); playback starts only at 0.
   private var blockers = 0
+
+  override val playbackBlocked: Boolean
+    get() = synchronized(lock) { blockers > 0 }
 
   // Book changes (start, read mode, voice) run one at a time.
   private val changeLock = Mutex()

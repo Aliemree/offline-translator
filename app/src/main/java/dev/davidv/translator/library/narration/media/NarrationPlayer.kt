@@ -35,7 +35,8 @@ import kotlinx.coroutines.launch
  * screen and headset buttons control [host].
  *
  * The player has one media item while a book is selected: the book (media id = book id) with its
- * title and the page being read ([pageLabel] of the 1-based page number). Its duration is unknown
+ * title and the page being read ([pageLabel] of the 1-based page number). A narration error is
+ * reported with [errorMessage]. Its duration is unknown
  * and it is not seekable, because narration moves by sentence and page, not by time. Next and
  * previous move one sentence; the playback speed is the session speed in 0.5–2×.
  *
@@ -51,6 +52,7 @@ class NarrationPlayer(
   looper: Looper,
   private val host: NarrationHost,
   private val pageLabel: (Int) -> String,
+  private val errorMessage: () -> String,
   private val focus: NarrationAudioFocus,
   private val policy: FocusPolicy,
   private val noisy: BecomingNoisyReceiver,
@@ -68,15 +70,23 @@ class NarrationPlayer(
   // A book from setMediaItems, started by the next play request.
   private var pendingStart: NarrationCommands.StartRequest? = null
 
-  // PlaybackException has identity equality; the same narration error keeps one instance, so
-  // controllers are told about an error once.
+  // PlaybackException has identity equality; one stretch of the same narration error keeps one
+  // instance, so controllers are told about it once, and the next error after a recovery again.
   private var shownError: NarrationError? = null
   private var shownException: PlaybackException? = null
 
   init {
+    var shownBook = host.state.value.bookId
     scope.launch {
       host.state.collect { state ->
-        coordinator.onActiveChanged(state.snapshot.status in ACTIVE_STATUSES)
+        // A recorded book belongs to the narration it was set on; another book replaces it.
+        if (state.bookId != shownBook) {
+          shownBook = state.bookId
+          pendingStart = null
+        }
+        val status = state.snapshot.status
+        coordinator.onActiveChanged(status in ACTIVE_STATUSES)
+        if (state.bookId == null || status == NarrationStatus.ERROR) coordinator.onPlaybackImpossible()
         invalidateState()
       }
     }
@@ -87,19 +97,20 @@ class NarrationPlayer(
     bookId: String,
     at: NarrationStart?,
   ) {
-    if (!coordinator.onUserPlay()) return
+    if (host.playbackBlocked || !coordinator.onUserPlay()) return
     pendingStart = null
     scope.launch { host.startBook(bookId, at) }
   }
 
   /**
    * Moves narration to [at]. Paused or playing narration only moves; otherwise the move starts
-   * playback, which is a user's play and needs focus.
+   * playback, which is a user's play and needs focus; while playback is blocked such a move is
+   * ignored by narration, so no focus is taken.
    */
   fun seek(at: NarrationStart) {
     val status = host.state.value.snapshot.status
     val moves = status == NarrationStatus.PAUSED || status in ACTIVE_STATUSES
-    if (!moves && !coordinator.onUserPlay()) return
+    if (!moves && (host.playbackBlocked || !coordinator.onUserPlay())) return
     host.seekTo(at)
   }
 
@@ -130,7 +141,12 @@ class NarrationPlayer(
         .setPlaybackState(mapping.playbackState)
         .setPlayWhenReady(mapping.playWhenReady, Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST)
         .setPlaybackParameters(PlaybackParameters(snapshot.speed))
-    if (mapping.error) builder.setPlayerError(exceptionFor(snapshot.error))
+    if (mapping.error) {
+      builder.setPlayerError(exceptionFor(snapshot.error))
+    } else {
+      shownError = null
+      shownException = null
+    }
     if (bookId != null) builder.setPlaylist(listOf(itemData(bookId, ui)))
     return builder.build()
   }
@@ -214,7 +230,8 @@ class NarrationPlayer(
   private fun userPlay() {
     val pending = pendingStart
     if (pending == null && host.state.value.bookId == null) return
-    if (!coordinator.onUserPlay()) return
+    // A blocked narration ignores the play; taking focus would silence other apps for nothing.
+    if (host.playbackBlocked || !coordinator.onUserPlay()) return
     if (pending != null) {
       pendingStart = null
       scope.launch { host.startBook(pending.bookId, pending.at) }
@@ -224,6 +241,7 @@ class NarrationPlayer(
   }
 
   private fun userPause() {
+    pendingStart = null
     coordinator.onUserPause()
     host.pause()
   }
@@ -257,7 +275,7 @@ class NarrationPlayer(
   private fun exceptionFor(error: NarrationError?): PlaybackException {
     val shown = shownException
     if (shown != null && error == shownError) return shown
-    return PlaybackException(null, null, PlaybackException.ERROR_CODE_UNSPECIFIED).also {
+    return PlaybackException(errorMessage(), null, PlaybackException.ERROR_CODE_UNSPECIFIED).also {
       shownError = error
       shownException = it
     }
@@ -298,6 +316,7 @@ class NarrationPlayer(
       looper: Looper,
       host: NarrationHost,
       pageLabel: (Int) -> String,
+      errorMessage: () -> String,
     ): NarrationPlayer {
       val app = context.applicationContext
       val policy = FocusPolicy()
@@ -311,7 +330,7 @@ class NarrationPlayer(
           onAction = { action -> player?.onFocusAction(action) },
         )
       val noisy = BecomingNoisyReceiver(app) { player?.onNoisy() }
-      return NarrationPlayer(looper, host, pageLabel, focus, policy, noisy).also { player = it }
+      return NarrationPlayer(looper, host, pageLabel, errorMessage, focus, policy, noisy).also { player = it }
     }
   }
 }

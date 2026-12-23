@@ -151,6 +151,28 @@ class NarrationPlaybackRulesTest {
   }
 
   @Test
+  fun failedStartGivesFocusBack() {
+    val rig = Rig()
+    rig.coordinator.onUserPlay()
+    rig.coordinator.onPlaybackImpossible()
+    assertEquals(1, rig.abandons)
+
+    // Once audio played, a later error is handled as a pause, not as a failed start.
+    rig.coordinator.onUserPlay()
+    rig.status(active = true)
+    rig.coordinator.onPlaybackImpossible()
+    assertEquals(1, rig.abandons)
+  }
+
+  @Test
+  fun taskRemovalStopsUnlessPlaying() {
+    assertTrue(stopsOnTaskRemoved(playbackOngoing = false, playWhenReady = false))
+    assertTrue(stopsOnTaskRemoved(playbackOngoing = false, playWhenReady = true))
+    assertTrue(stopsOnTaskRemoved(playbackOngoing = true, playWhenReady = false))
+    assertFalse(stopsOnTaskRemoved(playbackOngoing = true, playWhenReady = true))
+  }
+
+  @Test
   fun noisyReceiverOnlyWhileActive() {
     val rig = Rig()
     rig.status(active = true)

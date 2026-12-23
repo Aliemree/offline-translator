@@ -17,7 +17,9 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -36,7 +38,7 @@ class NarrationPlayerTest {
   @Before
   fun setUp() {
     host.select("b1", "Kitap")
-    player = NarrationPlayer.create(app, Looper.getMainLooper(), host) { "Sayfa $it" }
+    player = NarrationPlayer.create(app, Looper.getMainLooper(), host, { "Sayfa $it" }, { "Hata" })
     idle()
   }
 
@@ -94,7 +96,7 @@ class NarrationPlayerTest {
   @Test
   fun noBookMeansNoMediaItem() {
     val empty = FakeNarrationHost()
-    val idlePlayer = NarrationPlayer.create(app, Looper.getMainLooper(), empty) { "Sayfa $it" }
+    val idlePlayer = NarrationPlayer.create(app, Looper.getMainLooper(), empty, { "Sayfa $it" }, { "Hata" })
     idle()
 
     assertTrue(idlePlayer.currentTimeline.isEmpty)
@@ -269,6 +271,68 @@ class NarrationPlayerTest {
     player.play()
     idle()
     assertEquals(listOf("startBook:b2:$at"), host.calls)
+  }
+
+  @Test
+  fun errorIsReportedWithMessageOncePerOccurrence() {
+    host.setStatus(NarrationStatus.ERROR, NarrationError.AudioOutputFailed)
+    idle()
+    val first = checkNotNull(player.playerError)
+    assertEquals("Hata", first.message)
+    host.setActivePage(2)
+    idle()
+    assertSame(first, player.playerError)
+
+    host.setStatus(NarrationStatus.PAUSED)
+    idle()
+    assertNull(player.playerError)
+    host.setStatus(NarrationStatus.ERROR, NarrationError.AudioOutputFailed)
+    idle()
+    assertNotSame(first, checkNotNull(player.playerError))
+  }
+
+  @Test
+  fun blockedPlayTakesNoFocus() {
+    host.blocked = true
+    player.play()
+    player.start("b2", null)
+    idle()
+
+    assertNull(shadowOf(audioManager).lastAudioFocusRequest)
+    assertTrue(host.calls.isEmpty())
+  }
+
+  @Test
+  fun failedStartGivesFocusBack() {
+    host.startFails = true
+    player.start("b2", null)
+    idle()
+
+    assertEquals(listOf("startBook:b2:null"), host.calls)
+    assertNotNull(shadowOf(audioManager).lastAbandonedAudioFocusRequest)
+  }
+
+  @Test
+  fun pauseDropsRecordedBook() {
+    host.setStatus(NarrationStatus.PLAYING)
+    idle()
+    player.setMediaItem(MediaItem.Builder().setMediaId("b2").build())
+    player.pause()
+    player.play()
+    idle()
+
+    assertEquals(listOf("pause", "play"), host.calls)
+  }
+
+  @Test
+  fun anotherBookDropsRecordedBook() {
+    player.setMediaItem(MediaItem.Builder().setMediaId("b2").build())
+    host.select("b3", "Diğer")
+    idle()
+    player.play()
+    idle()
+
+    assertEquals(listOf("play"), host.calls)
   }
 
   @Test

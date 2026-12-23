@@ -422,4 +422,5 @@
     <string name="narration_previous_page">Önceki sayfa</string>
     <string name="narration_next_page">Sonraki sayfa</string>
     <string name="narration_channel_name">Seslendirme</string>
+    <string name="narration_error">Seslendirme bir hata nedeniyle durdu</string>
 </resources>

@@ -143,6 +143,12 @@ class NarrationServiceTest {
   }
 
   @Test
+  fun taskRemovedWhilePausedStopsService() {
+    service.onTaskRemoved(null)
+    assertTrue(shadowOf(service).isStoppedBySelf)
+  }
+
+  @Test
   fun playbackResumptionReturnsLastBook() {
     val at = NarrationStart(3, "p3:s2")
     host.lastBook = "b1" to at

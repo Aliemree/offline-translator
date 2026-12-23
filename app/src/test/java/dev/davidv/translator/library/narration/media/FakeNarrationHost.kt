@@ -20,6 +20,12 @@ class FakeNarrationHost : NarrationHost {
 
   val calls = mutableListOf<String>()
   var lastBook: Pair<String, NarrationStart>? = null
+  var blocked = false
+
+  /** When set, a start fails the way a book without an installed voice does. */
+  var startFails = false
+
+  override val playbackBlocked: Boolean get() = blocked
 
   fun select(
     bookId: String,
@@ -46,6 +52,10 @@ class FakeNarrationHost : NarrationHost {
     at: NarrationStart?,
   ) {
     calls += "startBook:$bookId:$at"
+    if (startFails) {
+      select(bookId, "", NarrationStatus.ERROR)
+      setStatus(NarrationStatus.ERROR, NarrationError.NoVoice("tr"))
+    }
   }
 
   override fun play() {
