@@ -584,24 +584,28 @@ class NarrationSession(
       binding.release()
       throw e
     }
-    val accepted =
+    // Null when a newer start, stop or deletion replaced this one; else whether the book plays.
+    val plays =
       synchronized(lock) {
-        if (generation != token) {
-          false
-        } else {
-          bound = binding
-          mutableState.value = resolution.state.copy(chapters = chapters?.available == true, snapshot = engine.state.value)
-          true
-        }
+        if (generation != token) return@synchronized null
+        bound = binding
+        // The book stays bound and idle after a pause during the start; the next play starts it.
+        // Otherwise it shows as preparing until the engine takes the start, so the state never
+        // passes through idle on its way to playing, which would read as a stop and give back the
+        // audio focus the play took.
+        val plays = !(startingToken == token && pauseRequested)
+        val snapshot = engine.state.value.let { if (plays) it.copy(status = NarrationStatus.PREPARING) else it }
+        mutableState.value = resolution.state.copy(chapters = chapters?.available == true, snapshot = snapshot)
+        plays
       }
-    if (!accepted) {
-      binding.release()
-      return true
+    when (plays) {
+      null -> binding.release()
+      true -> {
+        engine.start(start)
+        pauseIfHeld(engine, token)
+      }
+      false -> Unit
     }
-    // The book stays bound and idle after a pause during the start; the next play starts it.
-    if (pausedDuringStart(token)) return true
-    engine.start(start)
-    pauseIfHeld(engine, token)
     return true
   }
 

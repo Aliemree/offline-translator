@@ -88,6 +88,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -98,6 +99,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.File
+import java.util.Collections
 import java.util.UUID
 
 /**
@@ -444,6 +446,33 @@ class ReaderNarrationTest {
     assertTrue(session.state.value.snapshot.status in PLAYING)
     assertNotEquals("narration must not restart from the first sentence", first, heard(book)?.segmentId)
     waitUntil { highlightNodes().isNotEmpty() }
+  }
+
+  @Test
+  fun firstPlayAfterOpeningStartsReading() {
+    val bookA = importBook()
+    val bookB = importBook()
+    // Another book was heard and paused before this one is opened.
+    runBlocking { session.startBook(bookA) }
+    waitUntil { heard(bookA) != null }
+    session.pause()
+    waitUntil { session.state.value.snapshot.status == NarrationStatus.PAUSED }
+    show(bookB)
+    waitForTag("narration-bar")
+    val statuses = Collections.synchronizedList(mutableListOf<NarrationStatus>())
+    val watch =
+      persistScope.launch(Dispatchers.Unconfined) {
+        session.state.collect { if (it.bookId == bookB) statuses += it.snapshot.status }
+      }
+
+    play()
+    waitUntil { heard(bookB) != null && session.state.value.snapshot.status == NarrationStatus.PLAYING }
+    Thread.sleep(SETTLE_MS)
+
+    watch.cancel()
+    val seen = statuses.toList()
+    assertTrue("statuses $seen", session.state.value.bookId == bookB && session.state.value.snapshot.status in PLAYING)
+    assertTrue("statuses $seen", seen.none { it == NarrationStatus.PAUSED || it == NarrationStatus.IDLE })
   }
 
   @Test

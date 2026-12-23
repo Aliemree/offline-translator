@@ -35,6 +35,7 @@ import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
@@ -56,6 +57,7 @@ import java.io.File
 import java.lang.reflect.Proxy
 import java.util.Collections
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
@@ -726,6 +728,34 @@ class NarrationSessionTest {
     assertEquals(NarrationStatus.IDLE, session.status())
     assertTrue("spoken ${synth.calls}", synth.calls.isEmpty())
     awaitUntil({ "session jobs ${sessionJobs()}, before $jobs" }) { sessionJobs() == jobs }
+  }
+
+  @Test
+  fun startedBookShowsPreparingUntilItsEngineRuns() {
+    addBook("b1", "tr")
+    // The engine's thread is held, so the start is published before the engine takes it.
+    val engineThread = Executors.newSingleThreadExecutor()
+    val held = CountDownLatch(1)
+    engineThread.execute { held.await(AWAIT_TIMEOUT_MS, TimeUnit.MILLISECONDS) }
+    val session = session(engineDispatcher = { engineThread.asCoroutineDispatcher() })
+    val statuses = Collections.synchronizedList(mutableListOf<NarrationStatus>())
+    val watch =
+      scope.launch(Dispatchers.Unconfined) {
+        session.state.collect { if (it.bookId == "b1") statuses += it.snapshot.status }
+      }
+
+    try {
+      assertTrue(runBlocking { session.startBook("b1") })
+      assertEquals(NarrationStatus.PREPARING, session.status())
+    } finally {
+      held.countDown()
+    }
+    session.playUntil("p0:s0")
+
+    watch.cancel()
+    engineThread.shutdown()
+    val beforePlaying = statuses.takeWhile { it != NarrationStatus.PLAYING }
+    assertFalse("statuses $statuses", NarrationStatus.IDLE in beforePlaying)
   }
 
   @Test
