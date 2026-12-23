@@ -15,12 +15,17 @@ import java.io.File
 /**
  * [BookEngine] backed by the native bindings and the live catalog session. [indexJson] returns
  * the catalog index the session reads; it locates the installed files of a translation pair.
+ * [revision] changes whenever the catalog is published or pack files change (see
+ * [dev.davidv.translator.CatalogRepository.revision]); model versions are kept per pair until it
+ * changes, so cached translations are looked up without reading pack files on every request.
  */
 class NativeBookEngine(
   private val catalog: () -> LanguageCatalog,
   private val indexJson: () -> String,
+  revision: () -> Long,
 ) : BookEngine {
   private val languageRuntime = NativeLanguageRuntime()
+  private val modelVersions = RevisionCache<Pair<String, String>, String>(revision)
 
   override fun pageLayouts(
     file: File,
@@ -105,7 +110,7 @@ class NativeBookEngine(
   override fun modelVersion(
     from: String,
     to: String,
-  ): String = TranslationPackVersion.of(indexJson(), File(catalog().baseDir), from, to)
+  ): String = modelVersions.get(from to to) { TranslationPackVersion.of(indexJson(), File(catalog().baseDir), from, to) }
 
   override fun releaseOcr() = releaseBookOcrCache()
 

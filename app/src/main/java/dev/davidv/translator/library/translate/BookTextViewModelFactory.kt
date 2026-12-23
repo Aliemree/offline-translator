@@ -11,13 +11,11 @@ import dev.davidv.translator.DownloadStatus
 import dev.davidv.translator.TranslatorApplication
 import dev.davidv.translator.library.data.OkumaHaneDatabase
 import dev.davidv.translator.library.reader.ReaderPreferences
-import dev.davidv.translator.library.text.OcrQualityPack
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.runningFold
-import java.io.File
 
 /**
  * Factory of the pane view model of [bookId] with [pageCount] pages. Page text, translation and
@@ -33,14 +31,13 @@ fun BookTextViewModel.Companion.factory(
     initializer {
       val app = this[APPLICATION_KEY] as TranslatorApplication
       val preferences = ReaderPreferences(app)
-      val catalog = app.catalogRepository
       BookTextViewModel(
         bookId = bookId,
         pageCount = pageCount,
         text = app.bookText.access(bookId),
         settingsDao = OkumaHaneDatabase.get(app).bookSettingsDao(),
         enqueueOcrQualityPack = { app.downloadManager.enqueue(DownloadRequest.OcrQuality) },
-        ocrQualityInstalled = { OcrQualityPack.models(catalog.currentIndexJson(), File(catalog.catalog.value.baseDir)) != null },
+        ocrQualityInstalled = { app.ocrQualityModels() != null },
         ocrEngineReady = { app.bookEngine.ocrReady() },
         ocrPromptDone = { preferences.ocrPromptDone(bookId) },
         markOcrPromptDone = { preferences.markOcrPromptDone(bookId) },

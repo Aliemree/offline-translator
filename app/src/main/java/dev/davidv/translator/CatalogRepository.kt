@@ -31,6 +31,7 @@ import uniffi.bindings.CatalogHandle
 import uniffi.bindings.MigrationJobRecord
 import uniffi.bindings.PackInstallation
 import java.io.File
+import java.util.concurrent.atomic.AtomicLong
 
 private const val BUNDLED_INDEX_ASSET = "index_v7.json"
 
@@ -90,6 +91,23 @@ class CatalogRepository private constructor(
   private val published = MutableStateFlow(LanguageCatalog.of(handle))
   val catalog: StateFlow<LanguageCatalog> = published.asStateFlow()
 
+  private val revisionCounter = AtomicLong()
+
+  /**
+   * Changes whenever the catalog is published or pack files change outside a catalog install
+   * ([markFilesChanged]); values derived from the index or from installed files are cached
+   * against it.
+   */
+  val revision: Long get() = revisionCounter.get()
+
+  private val indexCache =
+    CatalogIndexCache(
+      readBundled = { context.assets.open(BUNDLED_INDEX_ASSET).bufferedReader().use { it.readText() } },
+      diskFile = { filePathManager.getCatalogFile() },
+      select = ::selectCatalogJson,
+      readDisk = ::readDiskIndex,
+    )
+
   companion object {
     fun open(
       context: Context,
@@ -125,15 +143,17 @@ class CatalogRepository private constructor(
     ): CatalogIndex {
       val baseDir = filePathManager.currentBaseDir()
       val bundledJson = context.assets.open(BUNDLED_INDEX_ASSET).bufferedReader().use { it.readText() }
-      val diskJson =
-        try {
-          filePathManager.getCatalogFile().takeIf(File::exists)?.readText()
-        } catch (e: Exception) {
-          Log.w("CatalogRepository", "Error reading cached catalog index", e)
-          null
-        }
+      val diskJson = readDiskIndex(filePathManager.getCatalogFile())
       return CatalogIndex(bundledJson, diskJson, baseDir.absolutePath)
     }
+
+    private fun readDiskIndex(file: File): String? =
+      try {
+        file.takeIf(File::exists)?.readText()
+      } catch (e: Exception) {
+        Log.w("CatalogRepository", "Error reading cached catalog index", e)
+        null
+      }
   }
 
   fun reloadIndex() =
@@ -144,10 +164,16 @@ class CatalogRepository private constructor(
 
   fun refresh() = publishAfter { handle.refresh() }
 
-  /** The catalog index the session reads, chosen from the bundled and downloaded copies by [selectCatalogJson]. */
-  fun currentIndexJson(): String {
-    val index = loadIndex(context, filePathManager)
-    return selectCatalogJson(index.bundledJson, index.diskJson)
+  /**
+   * The catalog index the session reads, chosen from the bundled and downloaded copies by
+   * [selectCatalogJson]. It is read and parsed again only after the downloaded copy or the
+   * [revision] changed.
+   */
+  fun currentIndexJson(): String = indexCache.json(revision)
+
+  /** Pack files were written or removed without a catalog install, such as the OCR quality pack. */
+  fun markFilesChanged() {
+    revisionCounter.incrementAndGet()
   }
 
   fun setInferenceThreads(threads: InferenceThreads) =
@@ -171,6 +197,7 @@ class CatalogRepository private constructor(
   private inline fun publishAfter(change: () -> Unit) {
     synchronized(lock) {
       change()
+      revisionCounter.incrementAndGet()
       published.value = LanguageCatalog.of(handle)
     }
   }

@@ -34,7 +34,9 @@ import dev.davidv.translator.library.data.OkumaHaneDatabase
 import dev.davidv.translator.library.pdf.AndroidPdfOpener
 import dev.davidv.translator.library.text.BookEngine
 import dev.davidv.translator.library.text.NativeBookEngine
+import dev.davidv.translator.library.text.OcrModelPaths
 import dev.davidv.translator.library.text.OcrQualityPack
+import dev.davidv.translator.library.text.RevisionCache
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -63,7 +65,17 @@ class TranslatorApplication : Application() {
   lateinit var bookText: BookTextServices
 
   /** Book text engine shared by every reader; it reads the catalog published at call time. */
-  val bookEngine: BookEngine by lazy { NativeBookEngine({ catalogRepository.catalog.value }, { catalogRepository.currentIndexJson() }) }
+  val bookEngine: BookEngine by lazy {
+    NativeBookEngine({ catalogRepository.catalog.value }, { catalogRepository.currentIndexJson() }, { catalogRepository.revision })
+  }
+
+  // Looked up again only after a catalog publish or a pack file change.
+  private val qualityModels by lazy { RevisionCache<Unit, OcrModelPaths?> { catalogRepository.revision } }
+
+  /** Files of the installed OCR quality pack, or null when it is not installed; see [OcrQualityPack.models]. */
+  fun ocrQualityModels(): OcrModelPaths? =
+    qualityModels.get(Unit) { OcrQualityPack.models(catalogRepository.currentIndexJson(), File(catalogRepository.catalog.value.baseDir)) }
+
   private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
   private var servicesInitialized = false
@@ -158,7 +170,7 @@ class TranslatorApplication : Application() {
     val booksDir = File(filesDir, "books").apply { mkdirs() }
     val database = OkumaHaneDatabase.get(this)
     library = LibraryRepository(booksDir, database, AndroidPdfOpener())
-    // The quality pack can be installed while the app runs, so its files are looked up per call.
+    // The quality pack can be installed while the app runs; its lookup follows the catalog revision.
     bookText =
       BookTextServices(
         library = library,
@@ -166,9 +178,7 @@ class TranslatorApplication : Application() {
         pageTextDao = database.pageTextDao(),
         bookSettingsDao = database.bookSettingsDao(),
         segmentTranslationDao = database.segmentTranslationDao(),
-        ocrModels = {
-          OcrQualityPack.models(catalogRepository.currentIndexJson(), File(catalogRepository.catalog.value.baseDir))
-        },
+        ocrModels = ::ocrQualityModels,
         catalogLanguages = { catalogRepository.catalog.value.languageList.mapTo(HashSet()) { it.code } },
         scope = appScope,
       )

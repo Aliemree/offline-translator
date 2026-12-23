@@ -61,7 +61,12 @@ class PageGeometryInstrumentedTest {
   @Test
   fun boxesLandOnRenderedText() {
     val app = context.applicationContext as TranslatorApplication
-    val engine = NativeBookEngine({ app.catalogRepository.catalog.value }, { app.catalogRepository.currentIndexJson() })
+    val engine =
+      NativeBookEngine(
+        { app.catalogRepository.catalog.value },
+        { app.catalogRepository.currentIndexJson() },
+        { app.catalogRepository.revision },
+      )
     val layouts = engine.pageLayouts(file, document.pageSizes.indices.toList())
     for (layout in layouts) {
       val page = layout.pageIndex

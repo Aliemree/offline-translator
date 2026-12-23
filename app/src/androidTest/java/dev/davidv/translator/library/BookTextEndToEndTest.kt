@@ -102,7 +102,12 @@ class BookTextEndToEndTest {
     booksDir = File(context.cacheDir, "books-${UUID.randomUUID()}")
     db = OkumaHaneDatabase.inMemory(context)
     repo = LibraryRepository(booksDir, db, AndroidPdfOpener())
-    nativeEngine = NativeBookEngine({ app.catalogRepository.catalog.value }, { app.catalogRepository.currentIndexJson() })
+    nativeEngine =
+      NativeBookEngine(
+        { app.catalogRepository.catalog.value },
+        { app.catalogRepository.currentIndexJson() },
+        { app.catalogRepository.revision },
+      )
     engine = ScriptedBookEngine(nativeEngine, pairs = setOf("en" to "tr", "he" to "tr"))
     services =
       BookTextServices(

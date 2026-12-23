@@ -152,14 +152,20 @@ class DownloadManager(
     if (files.isEmpty()) error("Catalog lists no OCR quality pack files")
     publish(DownloadId.OcrQuality, run, DownloadStatus.Running(0, files.sumOf { it.sizeBytes }))
     val baseDir = File(catalogRepository.catalog.value.baseDir)
-    for (file in files) {
-      val target = File(baseDir, file.installPath)
-      installer.downloadFile(file.url, target, file.sizeBytes) { bytes -> addProgress(DownloadId.OcrQuality, run, bytes) }
-      if (target.length() != file.sizeBytes) {
-        val actual = target.length()
-        target.delete()
-        throw IOException("${file.name} is $actual bytes, catalog says ${file.sizeBytes}")
+    try {
+      for (file in files) {
+        val target = File(baseDir, file.installPath)
+        installer.downloadFile(file.url, target, file.sizeBytes) { bytes -> addProgress(DownloadId.OcrQuality, run, bytes) }
+        if (target.length() != file.sizeBytes) {
+          val actual = target.length()
+          target.delete()
+          throw IOException("${file.name} is $actual bytes, catalog says ${file.sizeBytes}")
+        }
       }
+    } finally {
+      // Files were written or removed either way; lookups cached against the catalog revision
+      // see them on their next call.
+      catalogRepository.markFilesChanged()
     }
     Log.i(TAG, "Installed OCR quality pack into $baseDir")
   }

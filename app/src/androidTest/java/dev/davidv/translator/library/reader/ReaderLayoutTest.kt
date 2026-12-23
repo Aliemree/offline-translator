@@ -93,7 +93,7 @@ class ReaderLayoutTest {
     val app = context.applicationContext as TranslatorApplication
     engine =
       ScriptedBookEngine(
-        NativeBookEngine({ app.catalogRepository.catalog.value }, { app.catalogRepository.currentIndexJson() }),
+        NativeBookEngine({ app.catalogRepository.catalog.value }, { app.catalogRepository.currentIndexJson() }, { app.catalogRepository.revision }),
         pairs = setOf("en" to "tr"),
       )
     services =
