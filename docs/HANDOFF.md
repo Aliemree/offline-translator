@@ -49,9 +49,10 @@ Son güncelleme: 2026-12-23 gece. Bu dosya bağlam sıkıştırması veya yeni o
 - M1: tamamen yeşil CI (51191442530, 51195710432). Emülatörde doğrulandı: etiketli PDF ekle, üst çubuk sayfa göstergesi, klavye kapanması, OkumaHane simgesi, "Sayfayı sığdır".
 - M2 (plan 14 görev, `docs/superpowers/plans/2026-12-23-m2-text-translation-dual-pane.md`, defter `.superpowers/sdd/2026-12-23-m2-text-translation-dual-pane/progress.md`):
   - Tamam + incelendi: Task 1 (4aca9ae), Task 2 (13eecd2), Task 3 (730e359..ac9ce05), Task 4 (3bc0528).
-  - Task 5 (süsler/üst simge/sütun) uygulayıcıda; kullanıcı genelleme kuralı ona iletildi (negatif testler).
+  - Task 5 tamam (3df016c..5450fc0). Task 6 (Segmenter, A3 dahil) uygulayıcıda.
   - CI 51200128484 (Task 3 Kotlin) izleniyor; sonuç defterde yoksa `gh run view 51200128484` ile bak.
-- Paralel arka plan işleri (bitince sonucu işle): kamu malı PDF seti → `scratchpad/corpus/MANIFEST.md`; M3+M4 tasarımı → `docs/superpowers/specs/2026-12-23-m3-m4-narration-design.md`.
+- Kamu malı PDF seti hazır: `scratchpad/corpus/MANIFEST.md` (22 PDF). M3+M4 tasarımı + builder-check kararları: `docs/superpowers/specs/2026-12-23-m3-m4-narration-design.md`. M2 değişiklik notları: `.superpowers/sdd/2026-12-23-m2-text-translation-dual-pane/amendments.md`.
+- Ağ kuralı: alt ajan istekleri düz User-Agent; kullanıcı e-postası asla gönderilmez (bir kez sızdı, kullanıcıya bildirildi).
 - Çalışma düzeni (bozma): her görev = brief (`scripts/task-brief`) → uygulayıcı alt ajan (opus/sonnet, arka planda) → review-package → incelemeci → gerekirse düzeltme turu + kısa yeniden inceleme → defter satırı → sonraki görev. Uygulayıcılar paralel çalışmaz; belge/araştırma işleri paralel olabilir. Saf Kotlin mantığı Mac'te kotlinc+JUnit ile yerelde koşulur (task-4-report.md'deki komut); Rust `scratchpad/engine-test/mac-check.sh` ile; Android/Gradle yalnız CI.
 - Push: görev/dalga bitince develop'a; CI koşarken push etme (concurrency eskiyi iptal eder). Her yeşil CI sonrası APK'yı yerel emülatöre kur ve ekran ekran doğrula (shot.sh / ui.py); kullanıcının 4 PDF'i + corpus.
 
