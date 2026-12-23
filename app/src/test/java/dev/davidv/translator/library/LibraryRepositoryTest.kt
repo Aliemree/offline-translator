@@ -119,6 +119,19 @@ class LibraryRepositoryTest {
     }
 
   @Test
+  fun observeBookFollowsTheRowAndEndsAsNullAfterDelete() =
+    runBlocking {
+      val id = importedId()
+      assertEquals(0, repo.observeBook(id).first()!!.textRevision)
+
+      db.bookDao().replaceFile(id, "sha-new", 10, 2)
+      assertEquals(1, repo.observeBook(id).first()!!.textRevision)
+
+      repo.delete(id)
+      assertNull(repo.observeBook(id).first())
+    }
+
+  @Test
   fun sameContentDifferentNameIsAlreadyInLibrary() =
     runBlocking {
       val bytes = pdfBytes("same")

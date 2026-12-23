@@ -1,5 +1,6 @@
 package dev.davidv.translator.library.data
 
+import androidx.room.ColumnInfo
 import androidx.room.Embedded
 import androidx.room.Entity
 import androidx.room.ForeignKey
@@ -7,7 +8,13 @@ import androidx.room.Index
 import androidx.room.PrimaryKey
 import androidx.room.Relation
 
-/** A library book. Only the file name is stored; the file lives under `filesDir/books/`. */
+/**
+ * A library book. Only the file name is stored; the file lives under `filesDir/books/`.
+ *
+ * [origin] is a [BookOrigin.dbValue] and [originMeta] holds origin-specific JSON (null for
+ * imported books). [textRevision] grows each time the book's file is replaced in place, so
+ * anything cached from the old file (open documents, page text, translations) can tell it is stale.
+ */
 @Entity(
   tableName = "books",
   indices = [Index(value = ["sha256"], unique = true)],
@@ -22,7 +29,25 @@ data class BookEntity(
   val addedAt: Long,
   val lastOpenedAt: Long?,
   val coverFileName: String?,
+  @ColumnInfo(defaultValue = "'imported'") val origin: String = BookOrigin.IMPORTED.dbValue,
+  val originMeta: String? = null,
+  @ColumnInfo(defaultValue = "0") val textRevision: Int = 0,
 )
+
+/** Where a library book came from; stored in [BookEntity.origin]. */
+enum class BookOrigin(
+  val dbValue: String,
+) {
+  IMPORTED("imported"),
+  SCAN("scan"),
+  HANDWRITING("handwriting"),
+  ;
+
+  companion object {
+    /** An unknown value, such as one written by a newer app version, reads as [IMPORTED]. */
+    fun of(value: String): BookOrigin = entries.firstOrNull { it.dbValue == value } ?: IMPORTED
+  }
+}
 
 /**
  * The last reading position of a book, shared by the reader and narration. [pageIndex] and

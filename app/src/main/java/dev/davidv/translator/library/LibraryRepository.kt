@@ -190,6 +190,12 @@ class LibraryRepository(
 
   suspend fun book(id: String): BookEntity? = bookDao.getById(id)
 
+  /**
+   * The book's row as it changes, null once the book is deleted. A new `textRevision` means the
+   * file was replaced in place and anything opened or cached from the old file is stale.
+   */
+  fun observeBook(id: String): Flow<BookEntity?> = bookDao.observeById(id)
+
   fun bookFile(book: BookEntity): File = File(booksDir, book.fileName)
 
   fun coverFile(book: BookEntity): File? = book.coverFileName?.let { File(booksDir, it) }

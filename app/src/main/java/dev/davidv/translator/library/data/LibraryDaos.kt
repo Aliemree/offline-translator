@@ -21,6 +21,9 @@ interface BookDao {
   @Query("SELECT * FROM books WHERE id = :id")
   suspend fun getById(id: String): BookEntity?
 
+  @Query("SELECT * FROM books WHERE id = :id")
+  fun observeById(id: String): Flow<BookEntity?>
+
   @Query("SELECT * FROM books WHERE sha256 = :sha")
   suspend fun findBySha256(sha: String): BookEntity?
 
@@ -36,6 +39,30 @@ interface BookDao {
     id: String,
     at: Long,
   )
+
+  /** Sets where the book came from; [origin] is a [BookOrigin.dbValue]. */
+  @Query("UPDATE books SET origin = :origin, originMeta = :meta WHERE id = :id")
+  suspend fun setOrigin(
+    id: String,
+    origin: String,
+    meta: String?,
+  )
+
+  /**
+   * Records that the book's file was replaced in place by one with [sha256], [size] bytes and
+   * [pageCount] pages, and increments `textRevision` so caches of the old file are dropped. The
+   * file name and every other column are kept. Returns the number of rows changed.
+   */
+  @Query(
+    "UPDATE books SET sha256 = :sha256, fileSizeBytes = :size, pageCount = :pageCount, " +
+      "textRevision = textRevision + 1 WHERE id = :id",
+  )
+  suspend fun replaceFile(
+    id: String,
+    sha256: String,
+    size: Long,
+    pageCount: Int,
+  ): Int
 }
 
 @Dao
