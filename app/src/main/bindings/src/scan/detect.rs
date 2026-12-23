@@ -670,7 +670,8 @@ fn best_quad(edges: &EdgeMap, lines: &[Line]) -> Option<QuadCandidate> {
     // The strongest outline is not always the page: on a page that fills
     // the frame, a printed table, box or figure is the strongest rectangle.
     // A candidate with two or more sides drawn on the paper (printed lines,
-    // or figure edges with printed paper outside) is not the page.
+    // text block outlines, or figure edges inside a printed page) is not
+    // the page.
     candidates.sort_by(|a, b| b.score.total_cmp(&a.score));
     candidates
         .into_iter()
@@ -684,18 +685,23 @@ fn best_quad(edges: &EdgeMap, lines: &[Line]) -> Option<QuadCandidate> {
 /// Candidates, strongest first, that are checked for paper on their outer
 /// side before the detector gives up.
 const MAX_CHECKED_CANDIDATES: usize = 400;
-/// Distances, in pixels of the classic copy, across a quad side: where the
-/// side itself is looked for (the darkest sample), and where its inner and
-/// outer surroundings are sampled (the brightest sample, so text crossing
-/// the probe does not darken it).
-const SIDE_CORE_OFFSETS: [f64; 5] = [-1.5, -0.75, 0.0, 0.75, 1.5];
-const SIDE_FLANK_OFFSETS: [f64; 4] = [2.5, 3.5, 4.5, 5.5];
+/// Distances, in pixels of the classic copy, across a quad side at which
+/// the surface on each side is sampled. The brightest sample stands for
+/// the surface, so text or a figure crossing the band does not darken it,
+/// and the band reaches past a text line into the paper beyond.
+const SURFACE_OFFSETS: [f64; 15] = [
+    2.5, 4.0, 5.5, 7.0, 8.5, 10.0, 11.5, 13.0, 14.5, 16.0, 17.5, 19.0, 20.5, 22.0, 23.5,
+];
 /// Log-intensity units (about 0.83 per grey level near paper white) by
-/// which a printed line is darker than the paper on both of its sides.
-const DRAWN_LINE_DEPTH: f32 = 20.0;
-/// Log-intensity units by which the inside of a quad is darker than its
-/// outside along a side that bounds a printed figure.
-const DARKER_INSIDE: f32 = 8.0;
+/// which the surfaces on the two sides of a page edge differ at least.
+/// Sides with less difference have the same paper on both sides.
+const SURFACE_STEP: f32 = 8.0;
+/// Log-intensity units by which a printed stroke or line is darker than
+/// the paper around it.
+const STROKE_DEPTH: f32 = 20.0;
+/// Distances across a quad side, in pixels of the classic copy, at which
+/// a printed line along the side is looked for (the darkest sample).
+const SIDE_CORE_OFFSETS: [f64; 5] = [-1.5, -0.75, 0.0, 0.75, 1.5];
 /// Distances outside a quad side, in pixels of the classic copy, of the
 /// band searched for printed text: wide enough to span a text line and the
 /// gap before the next one.
@@ -707,19 +713,20 @@ const OUTER_BAND_OFFSETS: [f64; 25] = [
 const OUTER_BAND_MIN_SAMPLES: usize = 13;
 /// Share of a side's positions whose outer band crosses a printed stroke
 /// for the outside of that side to count as printed paper.
-const PRINTED_OUTSIDE_SHARE: f64 = 0.15;
+const PRINTED_OUTSIDE_SHARE: f64 = 0.05;
 
-/// Counts the visible sides of `corners` that are drawn on paper rather
-/// than cut out of the scene. A printed rule or box line is a dark line
-/// with paper on both sides. A figure's edge is a step whose inside is the
-/// darker side; such sides count once a side of the quad other than a
-/// printed line has printed text in the band beyond it, which places the
-/// quad inside a printed page. A page edge is a step in either direction
-/// to a surface without print, so a cream or shadowed page on a whiter
-/// desk is not mistaken for a figure. Each side is sampled along its
-/// middle 80 %, and the side, its inner and its outer surroundings are
-/// compared by their medians. Sides with too few samples inside the photo
-/// are not counted.
+/// Counts the visible sides of `corners` that are drawn on a printed page
+/// rather than cut out of the scene. A page edge separates the paper from
+/// another surface. A printed rule or box line is a dark line with the
+/// same paper on both sides, and always counts. The other sides count only
+/// when the quad has printed text in the band beyond at least one of its
+/// sides, which places it inside a printed page: then a side with the same
+/// paper on both sides (the outline of a block of text) and a side whose
+/// inside is darker (a figure) are drawn on the page. Without print around
+/// it, a quad with a darker inside is a cream, grey or shadowed page on a
+/// brighter surface. Each side is sampled along its middle 80 % and
+/// compared by medians. Sides with too few samples inside the photo are
+/// not counted.
 fn paper_outside_sides(edges: &EdgeMap, corners: &[(f64, f64); 4]) -> usize {
     let (w, h) = (edges.w as f64, edges.h as f64);
     let at = |x: f64, y: f64| -> Option<f32> {
@@ -733,7 +740,8 @@ fn paper_outside_sides(edges: &EdgeMap, corners: &[(f64, f64); 4]) -> usize {
         v.sort_by(f32::total_cmp);
         v[v.len() / 2]
     };
-    let (mut drawn, mut darker_inside, mut printed_outside) = (0, 0, false);
+    let (mut printed_lines, mut same_paper, mut darker_inside) = (0, 0, 0);
+    let mut printed_outside = false;
     for k in 0..4 {
         let (p, q) = (corners[k], corners[(k + 1) % 4]);
         let len = ((q.0 - p.0).powi(2) + (q.1 - p.1).powi(2)).sqrt();
@@ -752,17 +760,17 @@ fn paper_outside_sides(edges: &EdgeMap, corners: &[(f64, f64); 4]) -> usize {
             let t = 0.1 + 0.8 * s as f64 / steps.max(1) as f64;
             let (bx, by) = (p.0 + t * (q.0 - p.0), p.1 + t * (q.1 - p.1));
             let sample = |o: f64| at(bx + o * n.0, by + o * n.1);
-            let line = SIDE_CORE_OFFSETS
-                .iter()
-                .filter_map(|&o| sample(o))
-                .reduce(f32::min);
-            let flank = |sign: f64| {
-                SIDE_FLANK_OFFSETS
+            let surface = |sign: f64| {
+                SURFACE_OFFSETS
                     .iter()
                     .filter_map(|&o| sample(sign * o))
                     .reduce(f32::max)
             };
-            if let (Some(c), Some(i), Some(o)) = (line, flank(1.0), flank(-1.0)) {
+            let line = SIDE_CORE_OFFSETS
+                .iter()
+                .filter_map(|&o| sample(o))
+                .reduce(f32::min);
+            if let (Some(c), Some(i), Some(o)) = (line, surface(1.0), surface(-1.0)) {
                 core.push(c);
                 inner.push(i);
                 outer.push(o);
@@ -778,28 +786,30 @@ fn paper_outside_sides(edges: &EdgeMap, corners: &[(f64, f64); 4]) -> usize {
                 }
             }
         }
-        if core.len() < 10 {
+        printed_outside |=
+            band_seen >= 10 && band_printed as f64 >= PRINTED_OUTSIDE_SHARE * band_seen as f64;
+        if inner.len() < 10 {
             continue;
         }
         let (c, i, o) = (median(&mut core), median(&mut inner), median(&mut outer));
-        if i.min(o) - c >= DRAWN_LINE_DEPTH {
-            drawn += 1;
-        } else {
-            if o - i >= DARKER_INSIDE {
-                darker_inside += 1;
+        if (o - i).abs() < SURFACE_STEP {
+            if i.min(o) - c >= STROKE_DEPTH {
+                printed_lines += 1;
+            } else {
+                same_paper += 1;
             }
-            printed_outside |=
-                band_seen >= 10 && band_printed as f64 >= PRINTED_OUTSIDE_SHARE * band_seen as f64;
+        } else if o - i >= SURFACE_STEP {
+            darker_inside += 1;
         }
     }
     if printed_outside {
-        drawn + darker_inside
+        printed_lines + same_paper + darker_inside
     } else {
-        drawn
+        printed_lines
     }
 }
 
-/// True when the profile dips by at least `DRAWN_LINE_DEPTH` below
+/// True when the profile dips by at least `STROKE_DEPTH` below
 /// brighter samples on both sides: a printed stroke crossed by the
 /// profile, as opposed to a flat surface or a single brightness step.
 fn has_stroke(profile: &[f32]) -> bool {
@@ -812,7 +822,7 @@ fn has_stroke(profile: &[f32]) -> bool {
     for k in (0..n - 1).rev() {
         after[k] = after[k + 1].max(profile[k + 1]);
     }
-    (1..n - 1).any(|k| before[k].min(after[k]) - profile[k] >= DRAWN_LINE_DEPTH)
+    (1..n - 1).any(|k| before[k].min(after[k]) - profile[k] >= STROKE_DEPTH)
 }
 
 /// Sides in polygon order: `sides[0]` and `sides[2]` are opposite, as are
@@ -1165,8 +1175,12 @@ mod tests {
     fn page_filling_the_frame_is_not_cropped_to_a_printed_box() {
         let dir = test_dir("tight-frame");
         let mut failures = Vec::new();
-        for seed in 1..=16u64 {
-            let (w, h) = SynthCategory::TightFrame.photo_dims();
+        let small = SynthCategory::TightFrame.photo_dims();
+        let phone = SynthCategory::TightFrame.phone_dims();
+        let runs = (1..=16u64)
+            .map(|seed| (seed, small))
+            .chain([(32, phone), (33, phone)]);
+        for (seed, (w, h)) in runs {
             let p = synth_scan_photo_as(SynthCategory::TightFrame, seed, w, h);
             let found =
                 detect_page_quad(None, save(&dir, &format!("{seed}.jpg"), &p.rgb), false).unwrap();
