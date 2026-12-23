@@ -30,28 +30,18 @@ import uniffi.translator.DownloadEncoding
 import uniffi.translator.StageTarget
 import java.io.File
 import java.io.IOException
-import java.io.InputStream
-import java.net.URL
-import java.util.zip.GZIPInputStream
 import java.util.zip.ZipInputStream
 import kotlin.math.max
 
 private const val TAG = "PackInstaller"
-private const val COPY_BUFFER_BYTES = 16 * 1024
-private const val MIN_PROGRESS_STEP_BYTES = 128L * 1024
-
-// Parallel downloads create shared staging parents at the same moment, and File.mkdirs on Android 6
-// gives up when another thread wins that race, leaving the leaf uncreated.
-private fun ensureDirectory(dir: File) {
-  if (dir.isDirectory) return
-  dir.parentFile?.let(::ensureDirectory)
-  if (!dir.mkdir() && !dir.isDirectory) throw IOException("Failed to create directory $dir")
-}
 
 // The catalog session owns staging and commit; this only fetches bytes into the targets it hands out.
 class PackInstaller(
   private val catalogRepository: CatalogRepository,
+  digests: PackDigests,
 ) {
+  val downloader = PackDownloader(digests)
+
   // Plans can share files (every TTS voice depends on the espeak pack). Each file is fetched by
   // the first in-flight run that needs it; later runs wait for that run to finish and then find
   // it installed. Waits only ever point at earlier runs, so they can't form a cycle.
@@ -109,10 +99,11 @@ class PackInstaller(
     }
     val reported =
       when (val target = withContext(Dispatchers.IO) { installation.stageTarget(task) }) {
-        is StageTarget.File -> download(task.url, File(target.path), target.encoding, expected, onProgress)
+        is StageTarget.File ->
+          downloader.download(task.url, File(target.path), target.encoding == DownloadEncoding.GZIP, expected, onProgress)
         is StageTarget.Zip -> {
           val archive = File(target.archivePath)
-          val reported = download(task.url, archive, DownloadEncoding.IDENTITY, expected, onProgress)
+          val reported = downloader.download(task.url, archive, gunzip = false, expectedBytes = expected, onProgress = onProgress)
           unzip(archive, File(target.unpackDir))
           reported
         }
@@ -128,49 +119,7 @@ class PackInstaller(
     target: File,
     expectedBytes: Long = 0L,
     onProgress: (Long) -> Unit = {},
-  ) {
-    val reported = download(url, target, DownloadEncoding.IDENTITY, expectedBytes, onProgress)
-    if (expectedBytes > 0) onProgress(max(0L, expectedBytes - reported))
-  }
-
-  // Returns the bytes reported through onProgress, capped at expectedBytes when it is known.
-  private suspend fun download(
-    url: String,
-    target: File,
-    encoding: DownloadEncoding,
-    expectedBytes: Long,
-    onProgress: (Long) -> Unit,
-  ): Long =
-    withContext(Dispatchers.IO) {
-      target.parentFile?.let(::ensureDirectory)
-      val tempFile = File(target.parentFile, "${target.name}.tmp")
-      try {
-        val connection = URL(url).openConnection()
-        val progress = ProgressReporter(expectedBytes, onProgress)
-        connection.getInputStream().use { raw ->
-          val counted = CountingInputStream(raw, progress::advance)
-          val decoded = if (encoding == DownloadEncoding.GZIP) GZIPInputStream(counted) else counted
-          decoded.use { input ->
-            tempFile.outputStream().use { output ->
-              val buffer = ByteArray(COPY_BUFFER_BYTES)
-              while (true) {
-                ensureActive()
-                val read = input.read(buffer)
-                if (read == -1) break
-                output.write(buffer, 0, read)
-              }
-            }
-          }
-        }
-        progress.flush()
-        if (!tempFile.renameTo(target)) {
-          throw IOException("Failed to move $tempFile to $target")
-        }
-        progress.reported
-      } finally {
-        tempFile.delete()
-      }
-    }
+  ) = downloader.downloadFile(url, target, expectedBytes, onProgress)
 
   // ZipInputStream takes entry names as given, so a name like ../x would land outside unpackDir.
   private suspend fun unzip(
@@ -196,49 +145,4 @@ class PackInstaller(
       }
     }
   }
-}
-
-private class ProgressReporter(
-  private val expectedBytes: Long,
-  private val onProgress: (Long) -> Unit,
-) {
-  private val step = max(MIN_PROGRESS_STEP_BYTES, expectedBytes / 20)
-  private var read = 0L
-  var reported = 0L
-    private set
-
-  fun advance(bytes: Int) {
-    read += bytes
-    if (read - reported > step) flush()
-  }
-
-  fun flush() {
-    val target = if (expectedBytes > 0) minOf(read, expectedBytes) else read
-    if (target <= reported) return
-    onProgress(target - reported)
-    reported = target
-  }
-}
-
-private class CountingInputStream(
-  private val inputStream: InputStream,
-  private val onRead: (Int) -> Unit,
-) : InputStream() {
-  override fun read(): Int {
-    val byte = inputStream.read()
-    if (byte != -1) onRead(1)
-    return byte
-  }
-
-  override fun read(
-    b: ByteArray,
-    off: Int,
-    len: Int,
-  ): Int {
-    val bytesRead = inputStream.read(b, off, len)
-    if (bytesRead > 0) onRead(bytesRead)
-    return bytesRead
-  }
-
-  override fun close() = inputStream.close()
 }

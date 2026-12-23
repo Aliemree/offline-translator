@@ -51,7 +51,7 @@ class DownloadManager(
   private val settingsManager: SettingsManager,
   private val adblockManager: AdblockManager,
 ) {
-  private val installer = PackInstaller(catalogRepository)
+  private val installer = PackInstaller(catalogRepository, PackDigests.load(context.assets))
 
   // Guards runs and every state write. A run may only touch its id while it is still the Job
   // registered there, so a cancelled or superseded run can neither publish nor remove a newer one.
@@ -100,7 +100,10 @@ class DownloadManager(
       throw e
     } catch (e: Exception) {
       Log.e(TAG, "Failed ${request.id}", e)
-      fail(request.id, run, failureMessage(request, e))
+      val message = failureMessage(request, e)
+      // A digest mismatch deletes the download; saying so tells the user a retry is worthwhile.
+      val shown = if (e is PackDigestMismatchException) context.getString(R.string.download_failed_integrity, message) else message
+      fail(request.id, run, shown)
     } finally {
       synchronized(lock) {
         if (runs[request.id] === run) {

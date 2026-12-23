@@ -167,6 +167,7 @@
     <string name="download_failed_tts">%1$s voice download failed</string>
     <string name="download_failed_adblock">Adblock download failed</string>
     <string name="download_failed_repair">Repair download failed</string>
+    <string name="download_failed_integrity">%1$s. The downloaded file failed its integrity check and was deleted; try again.</string>
     <string name="download_catalog_unavailable">Catalog unavailable</string>
     <string name="download_catalog_save_failed">Failed to save catalog</string>
     <string name="download_unknown_error">Unknown error</string>

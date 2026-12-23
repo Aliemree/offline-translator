@@ -147,6 +147,7 @@
     <string name="download_failed_tts">%1$s ses indirmesi başarısız oldu</string>
     <string name="download_failed_adblock">Reklam engelleyici indirmesi başarısız oldu</string>
     <string name="download_failed_repair">Onarım indirmesi başarısız oldu</string>
+    <string name="download_failed_integrity">%1$s. İndirilen dosya bütünlük denetiminden geçmedi ve silindi; yeniden deneyin.</string>
     <string name="download_catalog_unavailable">Katalog kullanılamıyor</string>
     <string name="download_catalog_save_failed">Katalog kaydedilemedi</string>
     <string name="download_unknown_error">Bilinmeyen hata</string>

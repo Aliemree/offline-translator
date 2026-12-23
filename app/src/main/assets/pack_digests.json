@@ -1,0 +1,210 @@
+{
+  "version": 1,
+  "files": [
+    {
+      "url": "https://offline-translator.davidv.dev/dictionaries/1/en.dict",
+      "sizeBytes": 22748995,
+      "sha256": "658052453856a267eac976bf4e3019a9501116d8a54962945a31ba9d72a0a054"
+    },
+    {
+      "url": "https://offline-translator.davidv.dev/dictionaries/1/tr.dict",
+      "sizeBytes": 4279915,
+      "sha256": "c759202df8d4e4d5e09d827682ce7e82c1facf9ec6cc95d4f390c1a6846f6cdc"
+    },
+    {
+      "url": "https://offline-translator.davidv.dev/ocr/1/PP-OCRv5/PP-OCRv5_mobile_det_int8.mnn",
+      "sizeBytes": 1324660,
+      "sha256": "bc4179b6d230be6a4c1ef9270266dc35e391635bbbb4f94a5bc7e4f4c77fd9a7"
+    },
+    {
+      "url": "https://offline-translator.davidv.dev/ocr/1/PP-OCRv5/PP-OCRv5_mobile_rec_int8.mnn",
+      "sizeBytes": 4506088,
+      "sha256": "1fac1c68e6a19f86db2fa5928e125cb935e150dcadb4a536dc78ed2b134a651d"
+    },
+    {
+      "url": "https://offline-translator.davidv.dev/ocr/1/PP-OCRv5/PULC_int8.mnn",
+      "sizeBytes": 1799836,
+      "sha256": "432e70d58713ad05c8abd122f0a0e79571d4cb5991d25d8382c0f8ba73400ec1"
+    },
+    {
+      "url": "https://offline-translator.davidv.dev/ocr/1/PP-OCRv5/arabic_PP-OCRv5_keys.txt",
+      "sizeBytes": 2369,
+      "sha256": "7f92f7dbb9b75a4787a83bfb4f6d14a8ab515525130c9d40a9036f61cf6999e9"
+    },
+    {
+      "url": "https://offline-translator.davidv.dev/ocr/1/PP-OCRv5/arabic_PP-OCRv5_mobile_rec_infer_int8.mnn",
+      "sizeBytes": 2178136,
+      "sha256": "fd451c5a370671be1cd4f8cbbf863c767ad640a36ff174960ad7bd4fcf5c1de3"
+    },
+    {
+      "url": "https://offline-translator.davidv.dev/ocr/1/PP-OCRv5/cj_PP-OCRv5_keys.txt",
+      "sizeBytes": 74012,
+      "sha256": "d1979e9f794c464c0d2e0b70a7fe14dd978e9dc644c0e71f14158cdf8342af1b"
+    },
+    {
+      "url": "https://offline-translator.davidv.dev/ocr/1/PP-OCRv5/latin_PP-OCRv5_keys.txt",
+      "sizeBytes": 2616,
+      "sha256": "ccbcc45730b3fbbd9050c5bc74db6a99067141ef1035e3d14889a84a6b9b1aff"
+    },
+    {
+      "url": "https://offline-translator.davidv.dev/ocr/1/PP-OCRv5/latin_PP-OCRv5_mobile_rec_infer_int8.mnn",
+      "sizeBytes": 2189884,
+      "sha256": "2ca40d83a486d63704f209f1c896762105a83374269d157658ffb7a98fc3b98e"
+    },
+    {
+      "url": "https://offline-translator.davidv.dev/ocr/1/PP-OCRv5/textline_ori_x0_25_wq8.mnn",
+      "sizeBytes": 309284,
+      "sha256": "8db98011bcb081a34feebe3c4b13ea9f1194576984668877eb37320bd45fc4e0"
+    },
+    {
+      "url": "https://offline-translator.davidv.dev/ocr/1/PP-OCRv6/PP-OCRv6_small_keys.txt",
+      "sizeBytes": 74947,
+      "sha256": "b5f2bfe2bdd9448429e3e82b51c789775d9b42f2403d082b00662eb77e401c5d"
+    },
+    {
+      "url": "https://offline-translator.davidv.dev/ocr/1/PP-OCRv6/PP-OCRv6_small_rec_int8.mnn",
+      "sizeBytes": 5691768,
+      "sha256": "7843e97cfcfcec6e39732938c6cef98a1f0dc1461594be43a7a3e2842df18e89"
+    },
+    {
+      "url": "https://offline-translator.davidv.dev/ocr/1/PP-OCRv6/PP-OCRv6_tiny_det_half_int8.mnn",
+      "sizeBytes": 543128,
+      "sha256": "b3badb6e6b3cd5be0618e836a293e93bbc59387cacd3b8000bac72fa7302e6da"
+    },
+    {
+      "url": "https://offline-translator.davidv.dev/ocr/1/PP-OCRv6/PP-OCRv6_tiny_det_int8.mnn",
+      "sizeBytes": 543176,
+      "sha256": "99eb967e9e48d0c41b85ef010fb6a39a36154308a55e66397b6940211a549cc7"
+    },
+    {
+      "url": "https://offline-translator.davidv.dev/ocr/1/PP-OCRv6/PP-OCRv6_tiny_keys.txt",
+      "sizeBytes": 27156,
+      "sha256": "c5cbe34ef40c29c4df07ed012bf96569cb69a2d2a01a07027e9f13cb832bd9cd"
+    },
+    {
+      "url": "https://offline-translator.davidv.dev/ocr/1/PP-OCRv6/PP-OCRv6_tiny_rec_int8.mnn",
+      "sizeBytes": 1262568,
+      "sha256": "28755f12bd13d00c1308d5b95bb995428857078b31984d971c1e4c0e5c921646"
+    },
+    {
+      "url": "https://offline-translator.davidv.dev/ocr/1/PP-OCRv6/ink_bold_int8.mnn",
+      "sizeBytes": 1973784,
+      "sha256": "15e4b56ccb341ad8f3e7e897248a8bbcac09b28cf1ce7ecfc946c4830d225a15"
+    },
+    {
+      "url": "https://offline-translator.davidv.dev/ocr/1/PP-OCRv6/ink_bold_line_int8.mnn",
+      "sizeBytes": 1980300,
+      "sha256": "4aad22394bc69f972ce8252d433f6a32393c100b8472adc4a93f338a581c28b9"
+    },
+    {
+      "url": "https://offline-translator.davidv.dev/ocr/1/PP-OCRv6/ink_color_int8.mnn",
+      "sizeBytes": 1980972,
+      "sha256": "a720a47def397c00b6c35fc28e21aa22ca2626a6da7d79f0f5f749bdabd3d52f"
+    },
+    {
+      "url": "https://offline-translator.davidv.dev/support/1/docaligner_lcnet050.mnn",
+      "sizeBytes": 1760380,
+      "sha256": "cc77f30588a72c5a60c17bb7e2152cd649b8cb5b46c12fe53e0f9c9ee0e0e5ca"
+    },
+    {
+      "url": "https://offline-translator.davidv.dev/translation/1/models/de-en/retrain_hr2_WZOW24i4QJmIib61LeHfwg/exported/lex.50.50.deen.s2t.bin.gz",
+      "sizeBytes": 2626658,
+      "sha256": "231e9caf62e0e867775d5f4c1f4cfae21e37c70d9bf2bd628fa468aeeb2ba869"
+    },
+    {
+      "url": "https://offline-translator.davidv.dev/translation/1/models/de-en/retrain_hr2_WZOW24i4QJmIib61LeHfwg/exported/model.deen.intgemm.alphas.bin.gz",
+      "sizeBytes": 22403755,
+      "sha256": "38b245bcfc23f6d61fd98a187436ea1320a38f41896df411b103df3e83f51681"
+    },
+    {
+      "url": "https://offline-translator.davidv.dev/translation/1/models/de-en/retrain_hr2_WZOW24i4QJmIib61LeHfwg/exported/vocab.deen.spm.gz",
+      "sizeBytes": 413879,
+      "sha256": "88dcd7fdbf20dc60837ce837244d0d55b20f7079f2cbd2ba8e63530632028310"
+    },
+    {
+      "url": "https://offline-translator.davidv.dev/translation/1/models/en-tr/spring-2024_LiFGeNrEQpKdNlziG2qP_A/exported/lex.50.50.entr.s2t.bin.gz",
+      "sizeBytes": 1546258,
+      "sha256": "cf74d4edec0b51affd30a43e6bd2c2274bf4ce7fd54c24fd293db2c5c4bf043d"
+    },
+    {
+      "url": "https://offline-translator.davidv.dev/translation/1/models/en-tr/spring-2024_LiFGeNrEQpKdNlziG2qP_A/exported/model.entr.intgemm.alphas.bin.gz",
+      "sizeBytes": 13159314,
+      "sha256": "52d10136b1a4804879989aa9ee146e83ced75aa0ce2d371b4e582473ed6b9020"
+    },
+    {
+      "url": "https://offline-translator.davidv.dev/translation/1/models/en-tr/spring-2024_LiFGeNrEQpKdNlziG2qP_A/exported/vocab.entr.spm.gz",
+      "sizeBytes": 395473,
+      "sha256": "01e55973e65a34c5efbdce3968857d4e53998b4bef131c5125a19f8e44d8f87c"
+    },
+    {
+      "url": "https://offline-translator.davidv.dev/translation/1/models/es-en/retrain_hr_HbNjJ60BTwmVTbhfFxuduA/exported/lex.50.50.esen.s2t.bin.gz",
+      "sizeBytes": 2543246,
+      "sha256": "3d7856bfa3b12804bdc80f12fd828fd9062c462113ab73fbf87c5c3b68420813"
+    },
+    {
+      "url": "https://offline-translator.davidv.dev/translation/1/models/es-en/retrain_hr_HbNjJ60BTwmVTbhfFxuduA/exported/model.esen.intgemm.alphas.bin.gz",
+      "sizeBytes": 23288494,
+      "sha256": "54247f1e057180bca1d404dfd5c12836f65bc96cef7af98e59e55acb8bd093b1"
+    },
+    {
+      "url": "https://offline-translator.davidv.dev/translation/1/models/es-en/retrain_hr_HbNjJ60BTwmVTbhfFxuduA/exported/vocab.esen.spm.gz",
+      "sizeBytes": 409312,
+      "sha256": "1658b529b8858cf2e1e8cef2c4e2d69654d77b5f714ac52205864b336dfeb3ee"
+    },
+    {
+      "url": "https://offline-translator.davidv.dev/translation/1/models/fr-en/retrain_hr_EFgIftH_RrCyzl5gjemVNg/exported/lex.50.50.fren.s2t.bin.gz",
+      "sizeBytes": 2649934,
+      "sha256": "395aa7767220e1bcfc085f2b2787ff98005d0075e55451f1e0832885e3d9642a"
+    },
+    {
+      "url": "https://offline-translator.davidv.dev/translation/1/models/fr-en/retrain_hr_EFgIftH_RrCyzl5gjemVNg/exported/model.fren.intgemm.alphas.bin.gz",
+      "sizeBytes": 23175075,
+      "sha256": "06b1eeedd3944260d00a393d12ec7192490c5b7c930b97212faf4d5f5c90a2ee"
+    },
+    {
+      "url": "https://offline-translator.davidv.dev/translation/1/models/fr-en/retrain_hr_EFgIftH_RrCyzl5gjemVNg/exported/vocab.fren.spm.gz",
+      "sizeBytes": 409706,
+      "sha256": "8d15b219ffd32327b4cabf0d94a05a4fecb8923a4f386badbcbe5e86ede453a7"
+    },
+    {
+      "url": "https://offline-translator.davidv.dev/translation/1/models/tr-en/statmt_xxxxxxxxRxSxxxxxxxxxxA/exported/lex.50.50.tren.s2t.bin.gz",
+      "sizeBytes": 2470683,
+      "sha256": "e06304247fc4dfd55fcab21bfc9656a28f81fcf8efb2ccb0a5796b296bfeac1b"
+    },
+    {
+      "url": "https://offline-translator.davidv.dev/translation/1/models/tr-en/statmt_xxxxxxxxRxSxxxxxxxxxxA/exported/model.tren.intgemm.alphas.bin.gz",
+      "sizeBytes": 12362908,
+      "sha256": "0939c2d12325a2f80a92d3c3ddaf718510837d03ee59303aa963b179368ec68a"
+    },
+    {
+      "url": "https://offline-translator.davidv.dev/translation/1/models/tr-en/statmt_xxxxxxxxRxSxxxxxxxxxxA/exported/vocab.tren.spm.gz",
+      "sizeBytes": 409060,
+      "sha256": "dfa22c3d15a6bdfb7765edc9e42c77daff8597a9ebe088fe886094ff0baeaef1"
+    },
+    {
+      "url": "https://offline-translator.davidv.dev/tts/1/espeak-ng-data.zip",
+      "sizeBytes": 425969,
+      "sha256": "de38648d0e4145896ecd58251464e8c67139cc3d2c87a4d946cb1d4e3779a56f"
+    },
+    {
+      "url": "https://offline-translator.davidv.dev/tts/1/espeak-ng-data/en_dict",
+      "sizeBytes": 168204,
+      "sha256": "1053f74a34af38abb6fbd64b7838dacbc655a687c48ce1bb663d364a127b05de"
+    },
+    {
+      "url": "https://offline-translator.davidv.dev/tts/1/espeak-ng-data/tr_dict",
+      "sizeBytes": 46793,
+      "sha256": "311b0557059f2dab5ee2faabb51361f5033368f0e2a54c4bdfe45e730674f26e"
+    },
+    {
+      "url": "https://offline-translator.davidv.dev/tts/1/tr/tr_TR/dfki/medium/tr_TR-dfki-medium.mnn",
+      "sizeBytes": 16864416,
+      "sha256": "60d50d2e8a777a039e4348c60bc3cee975d556ff077c151ec12a183bc255507b"
+    },
+    {
+      "url": "https://offline-translator.davidv.dev/tts/1/tr/tr_TR/dfki/medium/tr_TR-dfki-medium.onnx.json",
+      "sizeBytes": 4960,
+      "sha256": "13ebd7810f1b61b5027583cf3131a0a233b6ea81c38f2200ebc4ff41c3cca039"
+    }
+  ]
+}
