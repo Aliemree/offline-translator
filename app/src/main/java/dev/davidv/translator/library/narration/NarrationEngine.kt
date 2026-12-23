@@ -61,7 +61,8 @@ class NarrationEngine(
   private val config: EngineConfig = EngineConfig(),
   private val onPosition: (pageIndex: Int, segmentId: String) -> Unit = { _, _ -> },
 ) {
-  private val engineScope = CoroutineScope(scope.coroutineContext + SupervisorJob(scope.coroutineContext[Job]) + dispatcher)
+  private val engineJob = SupervisorJob(scope.coroutineContext[Job])
+  private val engineScope = CoroutineScope(scope.coroutineContext + engineJob + dispatcher)
 
   private val mutableState = MutableStateFlow(NarrationSnapshot(speed = speed))
   val state: StateFlow<NarrationSnapshot> = mutableState.asStateFlow()
@@ -116,11 +117,19 @@ class NarrationEngine(
 
   private val navigations = ArrayDeque<Navigation>()
   private var navigationJob: Job? = null
-  private var seekTarget: NarrationItem? = null
+  private var seekTarget: NarrationItem?
+    get() = mutableState.value.seekTarget
+    set(value) {
+      if (mutableState.value.seekTarget != value) mutableState.value = mutableState.value.copy(seekTarget = value)
+    }
+  private var outputRebuilt = false
   private var resynthesisPending = false
 
   init {
     engineScope.launch { writerLoop() }
+    // When the parent scope is cancelled before release(), no engine coroutine runs any more, so
+    // the output is released here; AudioSink.release is idempotent.
+    engineJob.invokeOnCompletion { sink?.let(::releaseQuietly) }
   }
 
   /** Starts narration at [at], replacing whatever was playing, and plays once audio is ready. */
@@ -137,7 +146,7 @@ class NarrationEngine(
       if (status() != NarrationStatus.PAUSED) return@post
       wantPlay = true
       setStatus(NarrationStatus.PREPARING)
-      startPlaybackIfWanted()
+      guardOutput { startPlaybackIfWanted() }
       finishIfIdle()
       wake(writerWake)
     }
@@ -577,7 +586,10 @@ class NarrationEngine(
           addSkipped(SkippedSegment(item.segmentId, item.pageIndex, SkipReason.SYNTHESIS))
           consecutiveFailures++
           if (consecutiveFailures >= config.maxConsecutiveFailures) {
-            fail(NarrationError.RepeatedSynthesisFailure)
+            // Audio synthesized before the failures still plays; the poller stops when it ends.
+            pendingError = NarrationError.RepeatedSynthesisFailure
+            synthDone = true
+            finishIfIdle()
             return
           }
         }
@@ -654,34 +666,42 @@ class NarrationEngine(
   /** Writes queued PCM until the sink is full or nothing is left. */
   private fun writeAvailable(): WriteResult {
     try {
-      while (true) {
-        val current = writing ?: takeNext() ?: return if (ready.isEmpty()) WriteResult.IDLE else WriteResult.BLOCKED
-        val output = sink ?: return WriteResult.BLOCKED
-        val chunk = current.prepared.chunks[current.chunk]
-        val length = minOf(sliceFrames(output.sampleRate), chunk.size - current.offset)
-        val accepted = output.write(chunk, current.offset, length)
-        if (accepted <= 0) return WriteResult.BLOCKED
-        if (current.written == 0L) {
-          // The mark is the frame index of the item's first sample, recorded before any later write.
-          val item = current.prepared.item
-          timeline.mark(item.segmentId, writtenFrame)
-          marked[item.segmentId] = item
-        }
-        current.offset += accepted
-        current.written += accepted
-        writtenFrame += accepted
-        if (current.offset == chunk.size) {
-          current.chunk++
-          current.offset = 0
-          if (current.chunk == current.prepared.chunks.size) {
-            writing = null
-            lastWritten = current.prepared.item
-          }
-        }
-        startPlaybackIfWanted()
-      }
+      return writeQueued()
+    } catch (e: Exception) {
+      onOutputFailure()
+      return WriteResult.IDLE
     } finally {
       refreshReadyAudio()
+    }
+  }
+
+  /** @throws Exception from the sink or its factory, which [writeAvailable] turns into a rebuild. */
+  private fun writeQueued(): WriteResult {
+    while (true) {
+      val current = writing ?: takeNext() ?: return if (ready.isEmpty()) WriteResult.IDLE else WriteResult.BLOCKED
+      val output = sink ?: return WriteResult.BLOCKED
+      val chunk = current.prepared.chunks[current.chunk]
+      val length = minOf(sliceFrames(output.sampleRate), chunk.size - current.offset)
+      val accepted = output.write(chunk, current.offset, length)
+      if (accepted <= 0) return WriteResult.BLOCKED
+      if (current.written == 0L) {
+        // The mark is the frame index of the item's first sample, recorded before any later write.
+        val item = current.prepared.item
+        timeline.mark(item.segmentId, writtenFrame)
+        marked[item.segmentId] = item
+      }
+      current.offset += accepted
+      current.written += accepted
+      writtenFrame += accepted
+      if (current.offset == chunk.size) {
+        current.chunk++
+        current.offset = 0
+        if (current.chunk == current.prepared.chunks.size) {
+          writing = null
+          lastWritten = current.prepared.item
+        }
+      }
+      startPlaybackIfWanted()
     }
   }
 
@@ -734,19 +754,71 @@ class NarrationEngine(
       }
   }
 
+  /** Stops the poller and pauses the sink; a sink that fails to pause is dropped. */
   private fun pauseSink() {
     pollerJob?.cancel()
     pollerJob = null
     if (sinkPlaying) {
-      sink?.pause()
       sinkPlaying = false
+      try {
+        sink?.pause()
+      } catch (e: Exception) {
+        discardSink()
+      }
     }
   }
 
   private fun releaseSink() {
     pauseSink()
-    sink?.release()
+    discardSink()
+  }
+
+  /** Forgets the sink after releasing it; the writer opens a new one for the next item. */
+  private fun discardSink() {
+    pollerJob?.cancel()
+    pollerJob = null
+    sinkPlaying = false
+    sink?.let(::releaseQuietly)
     sink = null
+  }
+
+  /** Release of an output that may already be dead; its failure leaves nothing to clean up. */
+  private fun releaseQuietly(output: AudioSink) {
+    try {
+      output.release()
+    } catch (e: Exception) {
+      return
+    }
+  }
+
+  /** Runs [block], which uses the sink, and rebuilds the sink when it throws. */
+  private inline fun guardOutput(block: () -> Unit) {
+    try {
+      block()
+    } catch (e: Exception) {
+      onOutputFailure()
+    }
+  }
+
+  /**
+   * The sink threw, as a dead track does after a route change. The sink is dropped and reading
+   * restarts at the start of the sentence being prepared or heard, on a new sink opened by the
+   * writer. A second failure before the new sink has played any audio stops narration.
+   */
+  private fun onOutputFailure() {
+    discardSink()
+    if (outputRebuilt) {
+      fail(NarrationError.AudioOutputFailed)
+      return
+    }
+    outputRebuilt = true
+    val restart = seekTarget ?: mutableState.value.active ?: writing?.prepared?.item ?: ready.firstOrNull()?.item ?: lastWritten
+    val index = restart?.let { scriptIndex[it.segmentId] }
+    if (index == null) {
+      fail(NarrationError.AudioOutputFailed)
+      return
+    }
+    seek(index)
   }
 
   /** Empties the sink for a new start position; the head is read back while the sink is paused. */
@@ -754,15 +826,26 @@ class NarrationEngine(
     pauseSink()
     val output = sink ?: return
     if (writtenFrame > epochBase) {
-      output.flush()
-      startEpoch(output.headFrames())
+      try {
+        output.flush()
+        startEpoch(output.headFrames())
+      } catch (e: Exception) {
+        discardSink()
+      }
     }
   }
 
   private fun poll() {
     val output = sink ?: return
-    val head = output.headFrames()
+    val head =
+      try {
+        output.headFrames()
+      } catch (e: Exception) {
+        onOutputFailure()
+        return
+      }
     lastHead = head
+    if (head > epochBase) outputRebuilt = false
     val id = timeline.segmentAt(head)
     if (id != null && (id != mutableState.value.active?.segmentId || activeEpoch != timeline.epoch)) {
       marked[id]?.let { item ->
@@ -836,7 +919,7 @@ class NarrationEngine(
 
   /** Ends at once when nothing is left to play and the sink is not playing. */
   private fun finishIfIdle() {
-    if (!sinkPlaying && writing == null && ready.isEmpty() && lastHead >= writtenFrame && wantPlay) finish()
+    if (synthDone && !sinkPlaying && writing == null && ready.isEmpty() && lastHead >= writtenFrame && wantPlay) finish()
   }
 
   /** Everything has played: end, or stop with the error that ended reading. */
@@ -886,6 +969,7 @@ class NarrationEngine(
     synthDone = false
     pendingError = null
     consecutiveFailures = 0
+    outputRebuilt = false
     wantPlay = false
     refreshReadyAudio()
   }

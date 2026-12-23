@@ -5,7 +5,9 @@ import dev.davidv.translator.library.narration.audio.AudioSink
 import dev.davidv.translator.library.narration.testing.FakeNarrationSynth
 import dev.davidv.translator.library.narration.testing.VirtualClock
 import dev.davidv.translator.library.narration.testing.VirtualClockAudioSink
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
@@ -364,12 +366,18 @@ class NarrationEnginePlaybackTest {
       rig.engine.start(NarrationStart(0, null))
       advanceTimeBy(500)
       runCurrent()
+      assertEquals(NarrationStatus.PLAYING, rig.engine.state.value.status)
+      advanceTimeBy(1000)
+      runCurrent()
       val state = rig.engine.state.value
       assertEquals(NarrationStatus.ERROR, state.status)
       assertEquals(NarrationError.RepeatedSynthesisFailure, state.error)
+      assertEquals(listOf(id(0)), rig.changes.map { it.id })
       val sink = rig.sinks.single()
       assertFalse(sink.playing)
+      assertEquals(rig.frames(0, 0, 1f), sink.written)
       val head = sink.headFrames()
+      assertEquals(sink.written, head)
       advanceTimeBy(3000)
       runCurrent()
       assertEquals(head, sink.headFrames())
@@ -518,6 +526,171 @@ class NarrationEnginePlaybackTest {
       assertTrue(rig.sinks.single().released)
     }
 
+  @Test
+  fun pauseAndPlayWhilePreparingKeepsReading() =
+    runTest {
+      val rig = Rig(this, listOf(List(3) { 1000L }))
+      rig.synth.delayMs = { if (it == text(0, 0)) 2000L else 0L }
+      rig.engine.start(NarrationStart(0, null))
+      advanceTimeBy(100)
+      rig.engine.pause()
+      runCurrent()
+      rig.engine.play()
+      runCurrent()
+      assertEquals(NarrationStatus.PREPARING, rig.engine.state.value.status)
+      advanceTimeBy(5000)
+      runCurrent()
+      assertEquals((0..2).map { id(it) }, rig.changes.map { it.id })
+      assertEquals(NarrationStatus.ENDED, rig.engine.state.value.status)
+
+      val seeking = Rig(this, listOf(List(6) { 1000L }))
+      seeking.engine.start(NarrationStart(0, null))
+      advanceTimeBy(500)
+      runCurrent()
+      seeking.synth.delayMs = { if (it == text(0, 4)) 2000L else 0L }
+      seeking.engine.seekTo(NarrationStart(0, id(4)))
+      advanceTimeBy(100)
+      seeking.engine.pause()
+      runCurrent()
+      seeking.engine.play()
+      runCurrent()
+      assertEquals(NarrationStatus.PREPARING, seeking.engine.state.value.status)
+      advanceTimeBy(5000)
+      runCurrent()
+      assertEquals(listOf(0, 4, 5).map { id(it) }, seeking.changes.map { it.id })
+      assertEquals(NarrationStatus.ENDED, seeking.engine.state.value.status)
+    }
+
+  @Test
+  fun seekTargetIsExposedWhilePreparing() =
+    runTest {
+      val rig = Rig(this, listOf(List(6) { 1000L }))
+      rig.synth.delayMs = { if (it == text(0, 0)) 200L else 0L }
+      rig.engine.start(NarrationStart(0, null))
+      runCurrent()
+      assertEquals(NarrationStatus.PREPARING, rig.engine.state.value.status)
+      assertEquals(id(0), rig.engine.state.value.seekTarget?.segmentId)
+      advanceTimeBy(500)
+      runCurrent()
+      assertNull(rig.engine.state.value.seekTarget)
+
+      rig.synth.delayMs = { if (it == text(0, 4)) 1000L else 0L }
+      rig.engine.seekTo(NarrationStart(0, id(4)))
+      advanceTimeBy(300)
+      runCurrent()
+      val preparing = rig.engine.state.value
+      assertEquals(NarrationStatus.PREPARING, preparing.status)
+      assertEquals(id(0), preparing.active?.segmentId)
+      assertEquals(id(4), preparing.seekTarget?.segmentId)
+
+      advanceTimeBy(1000)
+      runCurrent()
+      assertEquals(id(4), rig.engine.state.value.active?.segmentId)
+      assertNull(rig.engine.state.value.seekTarget)
+    }
+
+  @Test
+  fun sinkFailureRebuildsOnceAndContinues() =
+    runTest {
+      val rig = Rig(this, listOf(List(4) { 1000L }))
+      rig.sinkWrap = { index, sink -> if (index == 0) FailingSink(sink, failWriteAt = 1800L * RATE / 1000) else sink }
+      rig.engine.start(NarrationStart(0, null))
+      advanceTimeBy(1500)
+      runCurrent()
+      assertEquals(2, rig.sinks.size)
+      assertTrue(rig.sinks[0].released)
+      assertEquals(2.toShort(), rig.sinks[1].tagsAfterFlush(0).first())
+      advanceTimeBy(5000)
+      runCurrent()
+      assertEquals(NarrationStatus.ENDED, rig.engine.state.value.status)
+      assertNull(rig.engine.state.value.error)
+      assertEquals((0..3).map { id(it) }, rig.changes.map { it.id })
+    }
+
+  @Test
+  fun sinkHeadFailureRebuildsOnceAndContinues() =
+    runTest {
+      val rig = Rig(this, listOf(List(4) { 1000L }))
+      rig.sinkWrap = { index, sink -> if (index == 0) FailingSink(sink, failHeadRead = 30) else sink }
+      rig.engine.start(NarrationStart(0, null))
+      advanceTimeBy(8000)
+      runCurrent()
+      assertEquals(2, rig.sinks.size)
+      assertEquals(NarrationStatus.ENDED, rig.engine.state.value.status)
+      assertEquals((0..3).map { id(it) }, rig.changes.map { it.id })
+    }
+
+  @Test
+  fun sinkFailingAgainStopsWithOutputError() =
+    runTest {
+      val rig = Rig(this, listOf(List(4) { 1000L }))
+      rig.sinkWrap = { index, sink -> if (index == 0) FailingSink(sink, failWriteAt = 0) else error("no output") }
+      rig.engine.start(NarrationStart(0, null))
+      advanceTimeBy(500)
+      runCurrent()
+      val state = rig.engine.state.value
+      assertEquals(NarrationStatus.ERROR, state.status)
+      assertEquals(NarrationError.AudioOutputFailed, state.error)
+      assertTrue(rig.sinks[0].released)
+      advanceTimeBy(3000)
+      runCurrent()
+      assertEquals(NarrationStatus.ERROR, rig.engine.state.value.status)
+
+      val always = Rig(this, listOf(List(4) { 1000L }))
+      always.sinkWrap = { _, sink -> FailingSink(sink, failWriteAt = 0) }
+      always.engine.start(NarrationStart(0, null))
+      advanceTimeBy(500)
+      runCurrent()
+      assertEquals(NarrationError.AudioOutputFailed, always.engine.state.value.error)
+      assertEquals(2, always.sinks.size)
+      assertFalse(always.sinks.any { it.playing })
+    }
+
+  @Test
+  fun sinkIsReleasedWhenParentScopeIsCancelled() =
+    runTest {
+      val parent = Job(backgroundScope.coroutineContext[Job])
+      val rig = Rig(this, listOf(List(3) { 1000L }), parent = CoroutineScope(backgroundScope.coroutineContext + parent))
+      rig.engine.start(NarrationStart(0, null))
+      advanceTimeBy(500)
+      runCurrent()
+      parent.cancel()
+      runCurrent()
+      assertTrue(rig.sinks.single().released)
+    }
+
+  private class FailingSink(
+    private val inner: AudioSink,
+    private val failWriteAt: Long? = null,
+    private val failHeadRead: Int? = null,
+  ) : AudioSink {
+    private var written = 0L
+    private var headReads = 0
+    override val sampleRate: Int get() = inner.sampleRate
+
+    override fun write(
+      pcm: ShortArray,
+      offset: Int,
+      length: Int,
+    ): Int {
+      if (failWriteAt != null && written + length > failWriteAt) throw IllegalStateException("AudioTrack write failed: -6")
+      return inner.write(pcm, offset, length).also { written += it }
+    }
+
+    override fun play() = inner.play()
+
+    override fun pause() = inner.pause()
+
+    override fun flush() = inner.flush()
+
+    override fun headFrames(): Long {
+      if (++headReads == failHeadRead) throw IllegalStateException("dead track")
+      return inner.headFrames()
+    }
+
+    override fun release() = inner.release()
+  }
+
   private class Change(
     val id: String,
     val frame: Long,
@@ -534,7 +707,9 @@ class NarrationEnginePlaybackTest {
     private val test: TestScope,
     pageDurations: List<List<Long>>,
     resetHeadOnFlush: Boolean = true,
+    parent: CoroutineScope = test.backgroundScope,
   ) {
+    var sinkWrap: (index: Int, sink: RecordingSink) -> AudioSink = { _, sink -> sink }
     val durations = HashMap<String, Long>()
     val synth = FakeNarrationSynth(RATE) { t, s -> (durations.getValue(t) * RATE / 1000 / s).toInt() }
     val tagging = TaggingSynth(synth) { test.testScheduler.currentTime }
@@ -558,14 +733,16 @@ class NarrationEnginePlaybackTest {
       pages = ListPages(pageItems)
       engine =
         NarrationEngine(
-          scope = test.backgroundScope,
+          scope = parent,
           dispatcher = StandardTestDispatcher(test.testScheduler),
           synth = tagging,
           sinkFactory = { rate ->
-            RecordingSink(
-              VirtualClockAudioSink(rate, rate / 2, VirtualClock { test.testScheduler.currentTime }, resetHeadOnFlush),
-            ) { test.testScheduler.currentTime }
-              .also { sinks += it }
+            val sink =
+              RecordingSink(
+                VirtualClockAudioSink(rate, rate / 2, VirtualClock { test.testScheduler.currentTime }, resetHeadOnFlush),
+              ) { test.testScheduler.currentTime }
+            sinks += sink
+            sinkWrap(sinks.size - 1, sink)
           },
           pages = this.pages,
           voice = NarrationVoice(null, null),

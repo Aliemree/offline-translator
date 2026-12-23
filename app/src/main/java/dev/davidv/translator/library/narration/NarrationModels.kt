@@ -163,6 +163,9 @@ sealed interface NarrationError {
 
   /** Several sentences in a row could not be synthesized. */
   data object RepeatedSynthesisFailure : NarrationError
+
+  /** The audio output failed again after it was rebuilt, for example after a route change. */
+  data object AudioOutputFailed : NarrationError
 }
 
 /** Information shown next to narration that does not stop it. */
@@ -193,11 +196,16 @@ sealed interface SleepTimer {
 /**
  * What narration is doing. [active] is the sentence being heard, derived only from the output's
  * playback head; [activeObservedFrame] is the head frame at the poll that first saw it.
+ *
+ * [seekTarget] is the sentence narration is preparing after a start, seek or skip; it is null once
+ * the head reaches it. While it is set, [active] still names the last sentence heard, so a UI that
+ * wants to follow the user's jump at once shows [seekTarget] as being prepared rather than [active].
  */
 data class NarrationSnapshot(
   val status: NarrationStatus = NarrationStatus.IDLE,
   val active: NarrationItem? = null,
   val activeObservedFrame: Long? = null,
+  val seekTarget: NarrationItem? = null,
   val skipped: List<SkippedSegment> = emptyList(),
   val notes: List<NarrationNote> = emptyList(),
   val speed: Float = 1f,
