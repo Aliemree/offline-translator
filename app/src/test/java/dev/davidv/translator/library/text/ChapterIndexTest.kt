@@ -80,6 +80,14 @@ class ChapterIndexTest {
   }
 
   @Test
+  fun pagesOutsideTheBookHaveNoChapter() {
+    val index = ChapterIndex(listOf(entry("A", 0, 0), entry("B", 3, 0)), pageCount = 6)
+    assertNull(index.lastPageOfChapter(-1))
+    assertNull(index.lastPageOfChapter(6))
+    assertEquals(5, index.lastPageOfChapter(5))
+  }
+
+  @Test
   fun outlineIsReadFromTheEngine() {
     val engine = FakeBookEngine().apply { outline = listOf(entry("A", 0, 0), entry("B", 2, 0)) }
     val index = ChapterIndex.read(engine, File("book.pdf"), pageCount = 4)
@@ -93,8 +101,19 @@ class ChapterIndexTest {
       FakeBookEngine().apply {
         failOutlineWith = PageExtractionException("outline could not be read", RuntimeException("panic"))
       }
-    val index = ChapterIndex.read(engine, File("book.pdf"), pageCount = 4)
+    val failures = mutableListOf<PageExtractionException>()
+    val index = ChapterIndex.read(engine, File("book.pdf"), pageCount = 4) { failures += it }
     assertFalse(index.available)
     assertNull(index.lastPageOfChapter(0))
+    assertEquals(listOf(engine.failOutlineWith), failures)
+  }
+
+  @Test
+  fun readableOutlineReportsNoFailure() {
+    val engine = FakeBookEngine()
+    var failed = false
+    val index = ChapterIndex.read(engine, File("book.pdf"), pageCount = 4) { failed = true }
+    assertFalse(index.available)
+    assertFalse(failed)
   }
 }

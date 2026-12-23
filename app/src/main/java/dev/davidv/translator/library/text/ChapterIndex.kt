@@ -28,10 +28,10 @@ class ChapterIndex(
   /**
    * Last page of the chapter that holds [pageIndex]: the page before the next chapter start, or
    * the last page of the book. Pages before the first chapter end before it. Null when
-   * chapters are not [available].
+   * chapters are not [available] or [pageIndex] is not a page of the book.
    */
   fun lastPageOfChapter(pageIndex: Int): Int? {
-    if (!available) return null
+    if (!available || pageIndex !in 0 until pageCount) return null
     val next = starts.firstOrNull { it > pageIndex } ?: return pageCount - 1
     return next - 1
   }
@@ -40,15 +40,19 @@ class ChapterIndex(
     /**
      * Chapters of [file] from [engine]'s outline. An outline that cannot be read gives a book
      * without chapters: a missing table of contents never stops the book from being read.
+     * [onFailure] receives the read error, so a failed outline can be told apart from a book
+     * that has none.
      */
     fun read(
       engine: BookEngine,
       file: File,
       pageCount: Int,
+      onFailure: (PageExtractionException) -> Unit = {},
     ): ChapterIndex =
       try {
         ChapterIndex(engine.outline(file), pageCount)
       } catch (e: PageExtractionException) {
+        onFailure(e)
         ChapterIndex(emptyList(), pageCount)
       }
 

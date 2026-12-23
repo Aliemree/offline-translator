@@ -1,5 +1,6 @@
 package dev.davidv.translator.library
 
+import android.util.Log
 import dev.davidv.translator.library.data.BookSettingsDao
 import dev.davidv.translator.library.data.PageTextDao
 import dev.davidv.translator.library.data.SegmentTranslationDao
@@ -101,7 +102,9 @@ class BookTextServices(
     chapters.get(bookId) {
       val book = library.book(bookId) ?: throw PageExtractionException("book $bookId is not in the library")
       val file = library.bookFile(book)
-      withContext(ioDispatcher) { ChapterIndex.read(engine, file, book.pageCount) }
+      withContext(ioDispatcher) {
+        ChapterIndex.read(engine, file, book.pageCount) { Log.w(TAG, "Outline of book $bookId could not be read", it) }
+      }
     }
 
   /**
@@ -254,4 +257,8 @@ class BookTextServices(
     } catch (e: DocumentUnavailableException) {
       throw PageExtractionException(e.message ?: "book $bookId could not be opened", e)
     }
+
+  private companion object {
+    const val TAG = "BookTextServices"
+  }
 }
