@@ -183,6 +183,11 @@ class TranslatorViewModel(
     }
   }
 
+  /** Opens the reader of [bookId], a book already in the library. */
+  fun openBook(bookId: String) {
+    _openBookRequests.trySend(bookId)
+  }
+
   fun offerSharedPdf(uri: Uri) {
     _pendingSharedPdf.value = uri
   }

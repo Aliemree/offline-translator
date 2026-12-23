@@ -40,6 +40,9 @@ class MainActivity : ComponentActivity() {
   companion object {
     const val EXTRA_OPEN_LANGUAGE_MANAGER = "dev.davidv.translator.OPEN_LANGUAGE_MANAGER"
 
+    // Sent by the narration notification: the id of the narrated book, whose reader opens.
+    const val EXTRA_OPEN_BOOK = "dev.aliemree.okumahane.OPEN_BOOK"
+
     // Sent by the launcher's "Camera" shortcut (res/xml/shortcuts.xml).
     const val ACTION_OPEN_LIVE_CAMERA = "dev.davidv.translator.OPEN_LIVE_CAMERA"
   }
@@ -57,6 +60,7 @@ class MainActivity : ComponentActivity() {
   private var viewedPdfUri: Uri? = null
   private var sharedPdfUri: Uri? = null
   private var openLanguageManager: Boolean = false
+  private var bookToOpen: String? = null
   private lateinit var viewModel: TranslatorViewModel
 
   override fun onCreate(savedInstanceState: Bundle?) {
@@ -90,9 +94,11 @@ class MainActivity : ComponentActivity() {
     if (savedInstanceState == null) {
       viewedPdfUri?.let { viewModel.importAndOpen(it) }
       sharedPdfUri?.let { viewModel.offerSharedPdf(it) }
+      bookToOpen?.let { viewModel.openBook(it) }
     }
     viewedPdfUri = null
     sharedPdfUri = null
+    bookToOpen = null
     if (openLanguageManager) {
       viewModel.requestLanguageManager()
       openLanguageManager = false
@@ -143,6 +149,10 @@ class MainActivity : ComponentActivity() {
         viewModel.offerSharedPdf(it)
         sharedPdfUri = null
       }
+      bookToOpen?.let {
+        viewModel.openBook(it)
+        bookToOpen = null
+      }
       if (openLanguageManager) {
         viewModel.requestLanguageManager()
         openLanguageManager = false
@@ -153,6 +163,7 @@ class MainActivity : ComponentActivity() {
   private fun handleIntent(intent: Intent?) {
     Log.d("MainActivity", "Got intent $intent")
     openLanguageManager = intent?.getBooleanExtra(EXTRA_OPEN_LANGUAGE_MANAGER, false) == true
+    bookToOpen = intent?.getStringExtra(EXTRA_OPEN_BOOK)
     when (intent?.action) {
       Intent.ACTION_SEND -> {
         when (val payload = parseSendIntent(intent)) {

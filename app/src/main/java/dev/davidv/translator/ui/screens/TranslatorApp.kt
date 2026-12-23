@@ -520,7 +520,10 @@ fun TranslatorApp(
       // The NavHost may compose after the request arrives, so navigation waits for its graph.
       // The book opens above the library, which sits directly on the start screen, so Back from
       // the reader leads to the library from any screen the request arrived on.
-      navController.currentBackStackEntryFlow.first()
+      val current = navController.currentBackStackEntryFlow.first()
+      // The reader of this book is already open (for example the narration notification was
+      // tapped while reading it); opening it again would only lose its state.
+      if (current.destination.route == "reader/{bookId}" && current.arguments?.getString("bookId") == bookId) return@collect
       navController.navigate("library") {
         popUpTo(navController.graph.findStartDestination().id)
         launchSingleTop = true

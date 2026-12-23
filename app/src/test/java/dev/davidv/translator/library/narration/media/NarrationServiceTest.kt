@@ -1,12 +1,21 @@
 package dev.davidv.translator.library.narration.media
 
+import android.app.PendingIntent
+import android.content.Context
 import android.os.Bundle
 import android.os.Looper
+import androidx.annotation.OptIn
+import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
 import androidx.media3.session.CommandButton
+import androidx.media3.session.DefaultMediaNotificationProvider
 import androidx.media3.session.MediaSession
 import androidx.media3.session.SessionCommand
 import androidx.media3.session.SessionResult
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.google.common.collect.ImmutableList
+import dev.davidv.translator.MainActivity
+import dev.davidv.translator.R
 import dev.davidv.translator.library.narration.NarrationStart
 import dev.davidv.translator.library.narration.NarrationStatus
 import dev.davidv.translator.library.narration.SleepChoice
@@ -74,7 +83,7 @@ class NarrationServiceTest {
 
   @Test
   fun sessionHasPageButtonsAndCustomCommands() {
-    val buttons = session().mediaButtonPreferences
+    val buttons = session().mediaButtonPreferences.filter { it.sessionCommand != null }
     assertEquals(listOf(NarrationCommands.PREVIOUS_PAGE, NarrationCommands.NEXT_PAGE), buttons.map { it.sessionCommand?.customAction })
     assertEquals(CommandButton.SLOT_BACK_SECONDARY, buttons[0].slots[0])
     assertEquals(CommandButton.SLOT_FORWARD_SECONDARY, buttons[1].slots[0])
@@ -88,6 +97,48 @@ class NarrationServiceTest {
     val other = service.sessionCallback.onConnect(session(), controllerInfo(trusted = false))
     assertTrue(other.availableSessionCommands.contains(NarrationCommands.nextPage))
     assertFalse(other.availableSessionCommands.contains(NarrationCommands.start))
+  }
+
+  @Test
+  @Config(qualifiers = "tr")
+  fun notificationButtonsNameSentencesAndPagesInTurkish() {
+    val buttons = session().mediaButtonPreferences
+    val previousSentence = buttons.single { it.playerCommand == Player.COMMAND_SEEK_TO_PREVIOUS }
+    val nextSentence = buttons.single { it.playerCommand == Player.COMMAND_SEEK_TO_NEXT }
+    val previousPage = buttons.single { it.sessionCommand?.customAction == NarrationCommands.PREVIOUS_PAGE }
+    val nextPage = buttons.single { it.sessionCommand?.customAction == NarrationCommands.NEXT_PAGE }
+    assertEquals("Önceki cümle", previousSentence.displayName.toString())
+    assertEquals(CommandButton.SLOT_BACK, previousSentence.slots[0])
+    assertEquals("Sonraki cümle", nextSentence.displayName.toString())
+    assertEquals(CommandButton.SLOT_FORWARD, nextSentence.slots[0])
+    assertEquals("Önceki sayfa", previousPage.displayName.toString())
+    assertEquals(R.drawable.chevron_left, previousPage.iconResId)
+    assertEquals("Sonraki sayfa", nextPage.displayName.toString())
+    assertEquals(R.drawable.chevron_right, nextPage.iconResId)
+
+    // The notification shows these, in this order, instead of Media3's "previous/next item".
+    val shown = ButtonsOf(service).buttons(session(), session().player.availableCommands, session().mediaButtonPreferences)
+    assertEquals(
+      listOf("Önceki cümle", "Duraklat", "Sonraki cümle", "Önceki sayfa", "Sonraki sayfa"),
+      shown.map { it.displayName.toString() },
+    )
+  }
+
+  @Test
+  fun tappingTheNotificationOpensTheReaderOfTheNarratedBook() {
+    fun openedBook(): String? {
+      val activity = checkNotNull(session().sessionActivity) { "no session activity" }
+      val intent = shadowOf(activity).savedIntent
+      assertTrue(shadowOf(activity).isActivity)
+      assertTrue("not immutable", shadowOf(activity).flags and PendingIntent.FLAG_IMMUTABLE != 0)
+      assertEquals(MainActivity::class.java.name, intent.component?.className)
+      return intent.getStringExtra(MainActivity.EXTRA_OPEN_BOOK)
+    }
+
+    assertEquals("b1", openedBook())
+    host.select("b2", "Başka")
+    idle()
+    assertEquals("b2", openedBook())
   }
 
   @Test
@@ -230,4 +281,16 @@ class NarrationServiceTest {
     }
     assertTrue(host.calls.isEmpty())
   }
+}
+
+/** Exposes the buttons Media3's notification provider shows for a session. */
+@OptIn(UnstableApi::class)
+private class ButtonsOf(
+  context: Context,
+) : DefaultMediaNotificationProvider(context) {
+  fun buttons(
+    session: MediaSession,
+    commands: Player.Commands,
+    preferences: ImmutableList<CommandButton>,
+  ): List<CommandButton> = getMediaButtons(session, commands, preferences, true)
 }

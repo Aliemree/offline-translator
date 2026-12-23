@@ -1,5 +1,6 @@
 package dev.davidv.translator.library.narration.media
 
+import android.app.PendingIntent
 import android.content.Intent
 import android.os.Bundle
 import android.os.Handler
@@ -19,6 +20,7 @@ import androidx.media3.session.SessionResult
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import com.google.common.util.concurrent.SettableFuture
+import dev.davidv.translator.MainActivity
 import dev.davidv.translator.R
 import dev.davidv.translator.library.narration.NarrationHost
 import dev.davidv.translator.library.narration.NarrationHostProvider
@@ -27,6 +29,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 /**
@@ -34,9 +38,10 @@ import kotlinx.coroutines.launch
  * notification and is controlled from the lock screen, headsets and other media controllers.
  *
  * The notification shows the book title and page with play/pause, previous/next sentence and
- * previous/next page. Media3 puts the service in the foreground only while narration plays, which
- * only a user's play starts. A headset play while the process is not running resumes the last
- * narrated book at its saved sentence ([MediaSession.Callback.onPlaybackResumption]).
+ * previous/next page; tapping it opens the reader of the narrated book. Media3 puts the service in
+ * the foreground only while narration plays, which only a user's play starts. A headset play while
+ * the process is not running resumes the last narrated book at its saved sentence
+ * ([MediaSession.Callback.onPlaybackResumption]).
  *
  * The service stops itself when narration has not played for [IDLE_TIMEOUT_MS], and when the app's
  * task is removed while narration is not playing. The narration itself belongs to the application
@@ -93,8 +98,15 @@ class NarrationService : MediaSessionService() {
       MediaSession
         .Builder(this, player)
         .setCallback(callback)
-        .setMediaButtonPreferences(pageButtons())
+        .setMediaButtonPreferences(mediaButtons())
+        .setSessionActivity(sessionActivity(host.state.value.bookId))
         .build()
+    scope.launch {
+      host.state
+        .map { it.bookId }
+        .distinctUntilChanged()
+        .collect { bookId -> session?.setSessionActivity(sessionActivity(bookId)) }
+    }
     scheduleIdleStop()
   }
 
@@ -129,21 +141,53 @@ class NarrationService : MediaSessionService() {
     if (!playing) handler.postDelayed(idleStop, IDLE_TIMEOUT_MS)
   }
 
-  private fun pageButtons(): List<CommandButton> =
+  /**
+   * The notification's buttons beside play/pause: the previous/next item buttons are named as the
+   * sentence moves they are (Media3 would call them "previous item"), and the page buttons use the
+   * reader's page icons so they do not look like seeking within the audio.
+   */
+  private fun mediaButtons(): List<CommandButton> =
     listOf(
       CommandButton
-        .Builder(CommandButton.ICON_SKIP_BACK)
+        .Builder(CommandButton.ICON_PREVIOUS)
+        .setPlayerCommand(Player.COMMAND_SEEK_TO_PREVIOUS)
+        .setDisplayName(getString(R.string.narration_prev_sentence))
+        .setSlots(CommandButton.SLOT_BACK)
+        .build(),
+      CommandButton
+        .Builder(CommandButton.ICON_NEXT)
+        .setPlayerCommand(Player.COMMAND_SEEK_TO_NEXT)
+        .setDisplayName(getString(R.string.narration_next_sentence))
+        .setSlots(CommandButton.SLOT_FORWARD)
+        .build(),
+      CommandButton
+        .Builder(CommandButton.ICON_UNDEFINED)
+        .setCustomIconResId(R.drawable.chevron_left)
         .setSessionCommand(NarrationCommands.previousPage)
         .setDisplayName(getString(R.string.narration_previous_page))
         .setSlots(CommandButton.SLOT_BACK_SECONDARY, CommandButton.SLOT_OVERFLOW)
         .build(),
       CommandButton
-        .Builder(CommandButton.ICON_SKIP_FORWARD)
+        .Builder(CommandButton.ICON_UNDEFINED)
+        .setCustomIconResId(R.drawable.chevron_right)
         .setSessionCommand(NarrationCommands.nextPage)
         .setDisplayName(getString(R.string.narration_next_page))
         .setSlots(CommandButton.SLOT_FORWARD_SECONDARY, CommandButton.SLOT_OVERFLOW)
         .build(),
     )
+
+  /**
+   * Opens the app on the reader of [bookId], the narrated book, when the notification or the
+   * lock screen card is tapped; without a book it opens the app. An activity already running
+   * receives it as a new intent instead of being recreated.
+   */
+  private fun sessionActivity(bookId: String?): PendingIntent {
+    val intent =
+      Intent(this, MainActivity::class.java)
+        .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+        .apply { if (bookId != null) putExtra(MainActivity.EXTRA_OPEN_BOOK, bookId) }
+    return PendingIntent.getActivity(this, 0, intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+  }
 
   private inner class SessionCallback : MediaSession.Callback {
     /**
