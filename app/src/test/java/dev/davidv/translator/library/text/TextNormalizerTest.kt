@@ -57,7 +57,7 @@ class TextNormalizerTest {
   @Test
   fun turkishGlyphRepairOnlyForTurkishBooks() {
     val raw = line("ĠSTANBUL ġiir Ģeker")
-    assertEquals("İSTANBUL şiir Şeker", normalize(raw, "tr").text)
+    assertEquals("İSTANBUL şiir şeker", normalize(raw, "tr").text)
     assertEquals("ĠSTANBUL ġiir Ģeker", normalize(raw, "en").text)
   }
 
@@ -70,6 +70,36 @@ class TextNormalizerTest {
     assertEquals("Başka", normalize(line("BaĢka")).text)
     assertEquals("İthaka", normalize(line("Ġthaka")).text)
     assertEquals("İN", normalize(line("ĠN")).text)
+  }
+
+  @Test
+  fun wordStartingWithARepairedGlyphTakesItsCaseFromTheLine() {
+    assertEquals("bir şimdi dedi", normalize(line("bir Ģimdi dedi")).text)
+    assertEquals("bir şimdi dedi", normalize(line("bir ġimdi dedi")).text)
+    assertEquals("Geldi. Şimdi gitti.", normalize(line("Geldi. ġimdi gitti.")).text)
+    assertEquals("Geldi.\" Şimdi", normalize(line("Geldi.\" Ģimdi")).text)
+    // A capital İ never needs to be lowercased: fonts emit a broken glyph only for the capital.
+    assertEquals("bir İthaka gemisi", normalize(line("bir Ġthaka gemisi")).text)
+  }
+
+  @Test
+  fun lineStartUsesThePageEvidenceAndOtherwiseTheGlyph() {
+    val page = TextNormalizer.turkishGlyphCases(listOf("ġAN: I", "anlaĢılıyor", "BaĢka"))
+    assertEquals(mapOf('ġ' to true, 'Ģ' to false), page)
+    assertEquals("şu adam", TextNormalizer.normalizeLine(line("Ģu adam"), "tr", turkishGlyphCases = page)!!.text)
+    assertEquals("Şimdi", TextNormalizer.normalizeLine(line("ġimdi"), "tr", turkishGlyphCases = page)!!.text)
+    assertEquals("Şu adam", normalize(line("Ģu adam")).text)
+    assertEquals("şimdi", normalize(line("ġimdi")).text)
+    // A quote or dash before the word decides nothing on its own.
+    assertEquals("dedi: «şu", TextNormalizer.normalizeLine(line("dedi: «Ģu"), "tr", turkishGlyphCases = page)!!.text)
+  }
+
+  @Test
+  fun lineAfterAWordSplitByAHyphenContinuesThatWord() {
+    assertTrue(TextNormalizer.endsWithWordHyphen("anla-"))
+    assertFalse(TextNormalizer.endsWithWordHyphen("1914 -"))
+    assertEquals("şılıyor", TextNormalizer.normalizeLine(line("Ģılıyor"), "tr", continuesWord = true)!!.text)
+    assertEquals("ŞILIYOR", TextNormalizer.normalizeLine(line("ĢILIYOR"), "tr", continuesWord = true)!!.text)
   }
 
   @Test

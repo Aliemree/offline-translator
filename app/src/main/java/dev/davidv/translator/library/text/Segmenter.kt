@@ -321,8 +321,9 @@ object Segmenter {
     val page = lines.minOf { it.rect.left } to lines.maxOf { it.rect.right }
     // The column of a row is spanned by the other lines of its block, or by the page when the
     // block holds nothing else.
+    val blockLines = lines.indices.groupBy { lines[it].blockIndex }
     val column = { row: Row ->
-      val others = lines.indices.filter { lines[it].blockIndex == lines[row.first].blockIndex && it !in row.first..row.last }
+      val others = blockLines.getValue(lines[row.first].blockIndex).filter { it !in row.first..row.last }
       if (others.isEmpty()) page else others.minOf { lines[it].rect.left } to others.maxOf { lines[it].rect.right }
     }
     val rightToLeft = TextNormalizer.isRtl(lines.joinToString(" ") { it.text })
@@ -343,7 +344,8 @@ object Segmenter {
           !sameBlock(previous, row) ||
           endsWithTerminal(previous.text, BLOCK_TERMINALS) ||
           row.baseline - previous.baseline >= gap
-      val setApart = styled(row) || isCentered(row, column(row))
+      // A row without letters or digits (an ornament such as "* * *", a rule) is never a heading.
+      val setApart = row.text.any { it.isLetterOrDigit() } && (styled(row) || isCentered(row, column(row)))
       if (!opens || startsAsContinuation(row.text) || !setApart) {
         r++
         continue

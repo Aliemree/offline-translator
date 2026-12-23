@@ -40,9 +40,16 @@ object TextNormalizer {
   /**
    * Glyphs that broken Turkish font encodings emit in place of İ, ş and Ş. The mapped letter is
    * right, but its case is not: fonts differ in which glyph stands for the capital, so the case is
-   * taken from the word (see [repairTurkishGlyphs]) and the glyph's own case is only a fallback.
+   * decided from the text around it (see [repairTurkishGlyphs]) and the glyph's own case is only a
+   * fallback.
    */
   private val turkishGlyphRepair = mapOf('Ġ' to 'İ', 'ġ' to 'ş', 'Ģ' to 'Ş')
+
+  /** Punctuation that ends a sentence, so the word after it starts with a capital. */
+  private const val SENTENCE_ENDS = ".!?…"
+
+  /** Opening quotes, brackets, dashes and colons, after which either case may follow. */
+  private const val CASE_OPENERS = "\"'«‹“‘„‚([{-‐‑–—:"
 
   /** Typographic quotes folded to ASCII; guillemets are kept because they mark speech in Turkish. */
   private val quoteFolding =
@@ -87,11 +94,17 @@ object TextNormalizer {
    * page's lines). Every line holding a right-to-left character is put into logical order under
    * that direction, so a Hebrew word in a Latin-heavy line of a Hebrew page and a Hebrew word quoted
    * on an English page both read correctly. Without it the line's own majority decides.
+   *
+   * [turkishGlyphCases] is the page's evidence for broken Turkish glyphs (see
+   * [turkishGlyphCases]); [continuesWord] is true when the line before ends in a word split by a
+   * hyphen, so the first word of this line is the rest of that word.
    */
   fun normalizeLine(
     line: RawLine,
     bookLanguage: String?,
     rightToLeftPage: Boolean? = null,
+    turkishGlyphCases: Map<Char, Boolean> = emptyMap(),
+    continuesWord: Boolean = false,
   ): RawLine? {
     require(line.charX0.size == line.text.length && line.charX1.size == line.text.length) {
       "char edges must have one entry per UTF-16 unit"
@@ -113,7 +126,7 @@ object TextNormalizer {
     units = toLogicalOrder(units, line, rightToLeftPage)
     units = dropInvisible(units)
     units = expandLigatures(units)
-    if (bookLanguage == "tr") units = repairTurkishGlyphs(units)
+    if (bookLanguage == "tr") units = repairTurkishGlyphs(units, turkishGlyphCases, continuesWord)
     units = units.map { unit -> unit.copy(char = quoteFolding[unit.char] ?: unit.char) }
     units = composeNfc(units)
     units = units.dropWhile { it.char.isWhitespace() }.dropLastWhile { it.char.isWhitespace() }
@@ -128,36 +141,134 @@ object TextNormalizer {
   }
 
   /**
-   * Replaces every broken Turkish glyph by its letter in the case of the word it is in. The other
-   * cased letters of the word decide, leaving out the other broken glyphs and, for a glyph inside
-   * the word, the word's first letter (a capital that starts a lowercase word says nothing about
-   * the rest): all uppercase gives a capital ("ġAN" is "ŞAN", "DERNEĞĠNDE" is "DERNEĞİNDE"); all
-   * lowercase gives a small letter inside the word ("anlaĢılıyor" is "anlaşılıyor"), while a
-   * word-initial glyph before lowercase letters keeps the glyph's own case ("Ġthaka" is
-   * "İthaka"). A word that decides nothing (no such letters, or mixed case) keeps the glyph's own
-   * case.
+   * Replaces every broken Turkish glyph by its letter. Its case is decided, in this order, by:
+   * 1. its word: the other cased letters (leaving out other broken glyphs and, for a glyph inside a
+   *    word, the word's first letter) all uppercase give a capital ("ġAN" is "ŞAN"); all lowercase
+   *    give a small letter inside a word ("anlaĢılıyor" is "anlaşılıyor"). The first word of a
+   *    line that [continuesWord] counts as the inside of a word.
+   * 2. for ş/Ş starting a word, the line before it: a sentence end gives a capital, an earlier
+   *    word without one gives a small letter ("bir Ģimdi" is "bir şimdi"); a quote, dash or the
+   *    start of the line decides nothing. İ is not decided this way, because a font needs a
+   *    broken glyph only for the capital (the small letter is the ASCII "i").
+   * 3. the page: [cases] says in which case the page uses each glyph (see [turkishGlyphCases]).
+   * 4. the glyph's own case.
    */
-  private fun repairTurkishGlyphs(units: List<Glyph>): List<Glyph> {
+  private fun repairTurkishGlyphs(
+    units: List<Glyph>,
+    cases: Map<Char, Boolean>,
+    continuesWord: Boolean,
+  ): List<Glyph> {
     if (units.none { it.char in turkishGlyphRepair }) return units
+    val text = String(CharArray(units.size) { units[it].char })
+    val firstContent = text.indexOfFirst { !it.isWhitespace() }
     return units.mapIndexed { i, unit ->
       val letter = turkishGlyphRepair[unit.char] ?: return@mapIndexed unit
-      var start = i
-      while (start > 0 && isWordUnit(units[start - 1].char)) start--
-      var end = i + 1
-      while (end < units.size && isWordUnit(units[end].char)) end++
-      val deciding =
-        (start until end)
-          .filter { it != i && (i == start || it != start) && units[it].char !in turkishGlyphRepair }
-          .map { units[it].char }
-          .filter { it.isUpperCase() || it.isLowerCase() }
+      val start = wordStart(text, i)
+      val continued = continuesWord && start == firstContent
+      val upper =
+        caseFromWord(text, i, continued)
+          ?: (if (i == start && !continued && letter != 'İ') caseFromLine(text, start) else null)
+          ?: cases[unit.char]
       val char =
-        when {
-          deciding.isEmpty() -> letter
-          deciding.all { it.isUpperCase() } -> letter.uppercaseChar()
-          i != start && deciding.all { it.isLowerCase() } -> letter.lowercaseChar()
-          else -> letter
+        when (upper) {
+          true -> letter.uppercaseChar()
+          false -> letter.lowercaseChar()
+          null -> letter
         }
       unit.copy(char = char)
+    }
+  }
+
+  /**
+   * In which case the lines of one page use each broken Turkish glyph, from the glyphs whose word
+   * decides it (step 1 of [repairTurkishGlyphs]): true for capitals, false for small letters. A
+   * glyph seen in both cases, or in none, is left out.
+   */
+  fun turkishGlyphCases(texts: List<String>): Map<Char, Boolean> {
+    val upper = HashMap<Char, Int>()
+    val lower = HashMap<Char, Int>()
+    for (text in texts) {
+      for (i in text.indices) {
+        val glyph = text[i]
+        if (glyph !in turkishGlyphRepair) continue
+        when (caseFromWord(text, i, continued = false)) {
+          true -> upper[glyph] = (upper[glyph] ?: 0) + 1
+          false -> lower[glyph] = (lower[glyph] ?: 0) + 1
+          null -> Unit
+        }
+      }
+    }
+    val cases = HashMap<Char, Boolean>()
+    for (glyph in turkishGlyphRepair.keys) {
+      val capitals = upper[glyph] ?: 0
+      val smalls = lower[glyph] ?: 0
+      if (capitals > 0 && smalls == 0) cases[glyph] = true
+      if (smalls > 0 && capitals == 0) cases[glyph] = false
+    }
+    return cases
+  }
+
+  /** True when [text] ends in a letter followed by a hyphen that splits a word across lines. */
+  fun endsWithWordHyphen(text: String): Boolean {
+    val trimmed = text.trimEnd()
+    if (trimmed.length < 2 || (trimmed.last() !in LINE_END_HYPHENS && trimmed.last() != SOFT_HYPHEN)) return false
+    return Character.isLetter(trimmed.codePointBefore(trimmed.length - 1))
+  }
+
+  private fun wordStart(
+    text: String,
+    index: Int,
+  ): Int {
+    var start = index
+    while (start > 0 && isWordUnit(text[start - 1])) start--
+    return start
+  }
+
+  /** Case of the glyph at [index] from the other letters of its word, or null when they do not decide. */
+  private fun caseFromWord(
+    text: String,
+    index: Int,
+    continued: Boolean,
+  ): Boolean? {
+    val start = wordStart(text, index)
+    var end = index + 1
+    while (end < text.length && isWordUnit(text[end])) end++
+    val initial = index == start && !continued
+    val deciding =
+      (start until end)
+        .filter { it != index && (initial || continued || it != start) && text[it] !in turkishGlyphRepair }
+        .map { text[it] }
+        .filter { it.isUpperCase() || it.isLowerCase() }
+    return when {
+      deciding.isEmpty() -> null
+      deciding.all { it.isUpperCase() } -> true
+      !initial && deciding.all { it.isLowerCase() } -> false
+      else -> null
+    }
+  }
+
+  /**
+   * Case of a word starting at [start] from what comes before it on the line: a capital after a
+   * sentence end, a small letter after an earlier word, nothing after a quote or dash or at the
+   * start of the line.
+   */
+  private fun caseFromLine(
+    text: String,
+    start: Int,
+  ): Boolean? {
+    var k = start - 1
+    var sentenceEnd = false
+    var opener = false
+    while (k >= 0 && !text[k].isLetterOrDigit()) {
+      if (text[k] in SENTENCE_ENDS) sentenceEnd = true
+      if (text[k] in CASE_OPENERS) opener = true
+      k--
+    }
+    return when {
+      k < 0 -> null
+      sentenceEnd -> true
+      opener -> null
+      else -> false
     }
   }
 

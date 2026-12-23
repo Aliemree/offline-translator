@@ -236,9 +236,11 @@ class SegmenterTest {
       listOf(
         "ev", "adam", "iki", "kuş", "Ali", "Sonra", "yürüdü", "Dr.", "vb.", "3.", "XIX.", "durdu.", "geldi!",
         "ne?", "bitti.", "istanbul", "Kimse", "ve", "yol", "dedi:", "(geldi.)", "\"Gel!\"", "12,", "ev-",
+        "BÖLÜM", "KÖY MECLİSİ", "* * *",
       )
     val random = Random(20261223)
     var mismatches = 0
+    var headings = 0
     repeat(500) {
       val pageCount = random.nextInt(3, 8)
       val pages =
@@ -251,9 +253,11 @@ class SegmenterTest {
               }
             }
           val origin = if (random.nextBoolean()) PageOrigin.OCR else PageOrigin.TEXT
-          pageText(pageIndex, *blocks.toTypedArray()).copy(origin = origin)
+          val page = if (random.nextBoolean()) styledPage(pageIndex, blocks, random) else pageText(pageIndex, *blocks.toTypedArray())
+          page.copy(origin = origin)
         }
       val whole = Segmenter.bookSegments(pages, tr)
+      headings += whole.count { it.text == "BÖLÜM" || it.text == "KÖY MECLİSİ" }
       for (p in pages.indices) {
         val window = pages.filter { it.pageIndex in maxOf(0, p - 2)..p + 1 }
         val pane = Segmenter.paneSegments(window, p, tr)
@@ -262,6 +266,33 @@ class SegmenterTest {
       }
     }
     assertEquals(0, mismatches)
+    assertTrue("the heading rule must be exercised", headings > 0)
+  }
+
+  /**
+   * A page whose lines vary in indent, centering, type size and spacing, so that some of them
+   * are taken for headings.
+   */
+  private fun styledPage(
+    pageIndex: Int,
+    blocks: List<List<String>>,
+    random: Random,
+  ): PageText {
+    var top = 0f
+    val lines =
+      blocks.flatMapIndexed { blockIndex, block ->
+        block.map { text ->
+          top += if (random.nextInt(4) == 0) 30f else 12f
+          val fontSize = if (random.nextInt(5) == 0) 13f else 10f
+          val width = minOf(300f, text.length * 6f)
+          when (random.nextInt(4)) {
+            0 -> placed(text, blockIndex, top, (300f - width) / 2, (300f + width) / 2, fontSize)
+            1 -> placed(text, blockIndex, top, 15f, 300f, fontSize)
+            else -> placed(text, blockIndex, top, 0f, width, fontSize)
+          }
+        }
+      }
+    return PageText(pageIndex, PageOrigin.TEXT, lines, emptyList())
   }
 
   @Test
@@ -619,5 +650,17 @@ class SegmenterTest {
         placed("[1] Kâtip Efendinin defterinde bulunan mektup, no. 146.", 1, 50f, left = 15f, fontSize = 9f),
       )
     assertEquals("Kasabada elçiyle yapılan görüşmeyi bıraktığımız ye- [1] Kâtip Efendinin defterinde bulunan mektup, no. 146.", segments[1])
+  }
+
+  @Test
+  fun ornamentRowIsNotAHeading() {
+    val segments =
+      placedTexts(
+        *bodyAbove,
+        placed("* * *", 1, 40f, left = 130f, right = 170f),
+        placed("Sabah oldu ve herkes kalkıp", 1, 60f, left = 15f),
+        placed("gitti.", 1, 72f, right = 50f),
+      )
+    assertEquals("* * * Sabah oldu ve herkes kalkıp gitti.", segments[1])
   }
 }

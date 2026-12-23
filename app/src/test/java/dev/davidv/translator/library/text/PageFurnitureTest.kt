@@ -296,4 +296,18 @@ class PageFurnitureTest {
     assertEquals(PdfRect(first[0].x0, first[0].y0, first[0].x1, first[0].y1), firstLine.rect)
     assertEquals(first[0].charX0, firstLine.charX0)
   }
+
+  @Test
+  fun brokenTurkishGlyphsLearnTheirCaseFromThePageAndContinueSplitWords() {
+    val turkish =
+      page(
+        listOf(
+          line("ġAN: I", 72f, 100f),
+          line("Ģu adamlar baĢka köye vardı ve anla-", 72f, 200f),
+          line("Ģılıyor ki herkes gitmiş.", 72f, 216f),
+        ),
+      )
+    val body = PageFurniture.classify(turkish, emptyList(), PageOrigin.TEXT, "tr").body.map { it.text }
+    assertEquals(listOf("ŞAN: I", "şu adamlar başka köye vardı ve anla-", "şılıyor ki herkes gitmiş."), body)
+  }
 }

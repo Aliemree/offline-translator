@@ -214,16 +214,21 @@ object PageFurniture {
   /**
    * Normalized lines of [page]. The paragraph direction is decided once per page, by the majority
    * of strongly directional characters over all its lines, so a line with few right-to-left
-   * letters is still ordered as part of a right-to-left page and the reverse.
+   * letters is still ordered as part of a right-to-left page and the reverse. The case of broken
+   * Turkish glyphs is learned once per page too, and a line after one that ends in a split word
+   * continues that word.
    */
   private fun normalizedEntries(
     page: RawPageLayout,
     bookLanguage: String?,
   ): List<Entry> {
     val rightToLeft = TextNormalizer.isRtl(page.blocks.joinToString(" ") { block -> block.lines.joinToString(" ") { it.text } })
+    val texts = page.blocks.flatMap { block -> block.lines.map { it.text } }
+    val glyphCases = if (bookLanguage == "tr") TextNormalizer.turkishGlyphCases(texts) else emptyMap()
     return page.blocks.flatMapIndexed { blockIndex, block ->
-      block.lines.mapNotNull { raw ->
-        TextNormalizer.normalizeLine(raw, bookLanguage, rightToLeft)?.let { Entry(blockIndex, it) }
+      block.lines.mapIndexedNotNull { i, raw ->
+        val continuesWord = i > 0 && TextNormalizer.endsWithWordHyphen(block.lines[i - 1].text)
+        TextNormalizer.normalizeLine(raw, bookLanguage, rightToLeft, glyphCases, continuesWord)?.let { Entry(blockIndex, it) }
       }
     }
   }
