@@ -36,13 +36,38 @@ class TranslationInputTest {
   }
 
   @Test
-  fun capitalizedHeadingsGoToTheEngineInSentenceCaseAndComeBackInCapitals() {
-    assertEquals("Story of the door", TranslationInput.forEngine("STORY OF THE DOOR", "en"))
-    assertEquals("Search for mr. hyde", TranslationInput.forEngine("SEARCH FOR MR. HYDE", "en"))
-    // German nouns keep their capital.
+  fun capitalizedHeadingsGoToTheEngineWithWordCapitalsAndComeBackInCapitals() {
+    assertEquals("Story Of The Door", TranslationInput.forEngine("STORY OF THE DOOR", "en"))
+    assertEquals("Search For Mr. Hyde", TranslationInput.forEngine("SEARCH FOR MR. HYDE", "en"))
     assertEquals("Erstes Buch", TranslationInput.forEngine("ERSTES BUCH", "de"))
-    assertEquals("KAPININ HİKAYESİ", TranslationInput.fromEngine("STORY OF THE DOOR", "Kapının hikayesi"))
+    assertEquals("KAPININ HİKAYESİ", TranslationInput.fromEngine("STORY OF THE DOOR", "Kapının Hikayesi"))
     assertEquals("Kapının hikayesi", TranslationInput.fromEngine("Story of the door", "Kapının hikayesi"))
+  }
+
+  @Test
+  fun romanNumeralsInitialsAndNamesKeepTheirCapitals() {
+    assertEquals("Chapter IV", TranslationInput.forEngine("CHAPTER IV", "en"))
+    assertEquals("Book I", TranslationInput.forEngine("BOOK I", "en"))
+    assertEquals("Part II.", TranslationInput.forEngine("PART II.", "en"))
+    assertEquals("Louis XIV Et Moi", TranslationInput.forEngine("LOUIS XIV ET MOI", "fr"))
+    assertEquals("XXXVII Dans Lequel Phileas Fogg", TranslationInput.forEngine("XXXVII DANS LEQUEL PHILEAS FOGG", "fr"))
+    assertEquals("Βιβλιοπωλειον Γεωργιου I. Βασιλειου", TranslationInput.forEngine("ΒΙΒΛΙΟΠΩΛΕΙΟΝ ΓΕΩΡΓΙΟΥ I. ΒΑΣΙΛΕΙΟΥ", "el"))
+    // A two-letter word with L, C, D or M is a word, not a numeral.
+    assertEquals("Storia Di Un Burattino", TranslationInput.forEngine("STORIA DI UN BURATTINO", "it"))
+    assertEquals("BÖLÜM IV", TranslationInput.fromEngine("CHAPTER IV", "Bölüm IV"))
+    assertEquals("BÖLÜM IV", TranslationInput.fromEngine("CHAPTER IV", "Bölüm iv"))
+    assertEquals("LOUIS XIV VE BEN", TranslationInput.fromEngine("LOUIS XIV ET MOI", "Louis XIV ve ben"))
+    assertEquals("BAYAN WILLIAMS'IN", TranslationInput.fromEngine("MRS. WILLIAMS", "Bayan Williams'ın"))
+  }
+
+  @Test
+  fun arabicVowelSignsAndTatweelAreRemovedForTheEngine() {
+    assertEquals("ذهب الولد إلى المدرسة صباحا.", TranslationInput.forEngine("ذَهَبَ الوَلَدُ إِلَى المَدْرَسَةِ صَبَاحًا.", "ar"))
+    assertEquals("کتاب خود را به مدرسه بردم.", TranslationInput.forEngine("کِتابِ خود را به مَدرِسه بُردَم.", "fa"))
+    assertEquals("ولكن شتان ما بيننا", TranslationInput.forEngine("ولكن شتـان مـا بـينـنـا", "ar"))
+    // Hamza above may spell a letter and stays.
+    assertEquals("\u0647\u0654", TranslationInput.forEngine("\u0647\u0654", "fa"))
+    assertNotEquals("صَبَاحًا", TranslationInput.cacheText("صَبَاحًا", "ar"))
   }
 
   @Test
@@ -104,8 +129,43 @@ class TranslationInputTest {
   }
 
   @Test
-  fun cacheTextChangesForNumbersAndCapitals() {
-    assertNotEquals("In 1975.", TranslationInput.cacheText("In 1975.", "en"))
+  fun cacheTextChangesForCapitalsButNotForNumbers() {
+    assertEquals("In 1975.", TranslationInput.cacheText("In 1975.", "en"))
     assertNotEquals("THE END", TranslationInput.cacheText("THE END", "en"))
+  }
+
+  @Test
+  fun suffixAfterAThousandsGroupFollowsBinOrMilyon() {
+    val cases =
+      listOf(
+        Triple("2.000", "e", "e"),
+        Triple("10,000", "de", "de"),
+        Triple("10.000", "da", "de"),
+        Triple("1.000.000", "i", "u"),
+        Triple("2.500", "de", "de"),
+        Triple("1.234", "e", "e"),
+        Triple("12:30", "da", "da"),
+        Triple("3,14", "e", "e"),
+      )
+    for ((number, suffix, expected) in cases) {
+      assertEquals("$number'$suffix", expected, TurkishNumberSuffix.fitted(number, suffix))
+    }
+  }
+
+  @Test
+  fun restoredNumbersComeBackInAsciiDigits() {
+    val protected = TranslationInput.protectNumbers("في سنة ١٢٣٤ وأقمنا بها ٣ أيام و١٬٢٣٤٫٥ درهم")
+    assertEquals(listOf("١٢٣٤", "٣", "١٬٢٣٤٫٥"), protected.numbers)
+    assertEquals("1234 yılında 3 gün ve 1.234,5 dirhem", TranslationInput.restoreNumbers("[1] yılında [2] gün ve [3] dirhem", protected))
+  }
+
+  @Test
+  fun numbersWrittenAsTurkishWordsAreRecognized() {
+    assertTrue(TranslationInput.missingNumbersAreWords("وأقمنا بها ٣ أيام", "ve orada üç gün kaldık."))
+    assertTrue(TranslationInput.missingNumbersAreWords("Am 10. Mai", "Mayısın onuncu günü"))
+    assertTrue(TranslationInput.missingNumbersAreWords("He was 1975 years", "Bin dokuz yüz yetmiş beş yaşındaydı"))
+    assertFalse(TranslationInput.missingNumbersAreWords("Am 4. Mai 1771", "17 Mayıs 2017'de"))
+    assertFalse(TranslationInput.missingNumbersAreWords("Took 10 of them", "Onları aldı."))
+    assertFalse(TranslationInput.missingNumbersAreWords("In 1975.", "1975'te."))
   }
 }

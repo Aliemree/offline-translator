@@ -11,15 +11,30 @@ internal object TranslationInput {
   /** Hebrew points and cantillation marks; maqaf, paseq, sof pasuq and nun hafukha are punctuation and stay. */
   private val HEBREW_MARKS = 0x0591..0x05C7
 
+  /**
+   * Arabic-script vowel signs (harakat, tanween, shadda, sukun, superscript alef) and Quranic
+   * annotation marks. Hamza above and below (U+0654, U+0655) are left out: they may spell a letter.
+   */
+  private val ARABIC_MARKS = listOf(0x0610..0x061A, 0x064B..0x0653, 0x0656..0x065F, 0x0670..0x0670, 0x06D6..0x06ED)
+
+  /** Tatweel, the Arabic stretching stroke ("شتـان"), which only lengthens a word on the page. */
+  private const val TATWEEL = '\u0640'
+
+  /** Arabic thousands and decimal separators, written as "." and "," in Turkish. */
+  private const val ARABIC_THOUSANDS = '\u066C'
+  private const val ARABIC_DECIMAL = '\u066B'
+
   /** Fewest capitals of a segment written in capitals, so "OK" or "I" alone are left as they are. */
   private const val MIN_CAPITALS = 3
 
   private val spaces = Regex(" {2,}")
   private val romanNumerals = Regex("^[IVXLCDM]+$")
+  private val wellFormedRoman = Regex("^(?=[IVXLCDM])M{0,3}(CM|CD|D?C{0,3})(XC|XL|L?X{0,3})(IX|IV|V?I{0,3})$")
+  private val letterRun = Regex("\\p{L}+")
   private val turkish = Locale.forLanguageTag("tr")
 
-  /** A number: digits of any script, with inner separators ("1,000", "12:30", "3.14"). */
-  private val number = Regex("\\p{Nd}+(?:[.,:'’]\\p{Nd}+)*")
+  /** A number: digits of any script, with inner separators ("1,000", "12:30", "3.14", "١٬٢٣٤٫٥"). */
+  private val number = Regex("\\p{Nd}+(?:[.,:'’\\u066B\\u066C]\\p{Nd}+)*")
   private val placeholder = Regex("\\[(\\d+)]")
   private val digit = Regex("\\p{Nd}")
 
@@ -28,10 +43,13 @@ internal object TranslationInput {
    * - Hebrew loses its vowel points and cantillation marks: the models are trained on unpointed
    *   text, and a point that the PDF stored apart from its letter otherwise reaches the
    *   translation as a stray mark.
-   * - A segment written in capitals (see [isCapitalized]) is given in sentence case, or with each
-   *   word capitalized in German, where nouns keep their capital: the models read capitals as
-   *   unknown words ("STORY OF THE DOOR" came out as nonsense). [fromEngine] puts the
-   *   translation back into capitals.
+   * - Arabic-script text loses its vowel signs ([ARABIC_MARKS]) and tatweel, for the same
+   *   reason: vocalized input ("ذَهَبَ الوَلَدُ إِلَى المَدْرَسَةِ") comes out as nonsense.
+   * - A segment written in capitals (see [isCapitalized]) is given with each word capitalized:
+   *   the models read capitals as unknown words ("STORY OF THE DOOR" came out as nonsense), and
+   *   word capitals keep names ("PHILEAS FOGG") and German nouns recognizable. Roman numerals stay
+   *   in capitals ("CHAPTER IV" is "Chapter IV"). [fromEngine] puts the translation back into
+   *   capitals.
    */
   fun forEngine(
     text: String,
@@ -40,29 +58,44 @@ internal object TranslationInput {
     val language = LanguageCodes.canonical(sourceLanguage)?.let(LanguageCodes::primary) ?: return text
     var input = text
     if (language == HEBREW && input.any(::isHebrewMark)) input = input.filterNot(::isHebrewMark).replace(spaces, " ").trim()
+    if (input.any(::isArabicMark)) input = input.filterNot(::isArabicMark).replace(spaces, " ").trim()
     if (isCapitalized(input)) input = decapitalized(input, language)
     return input
   }
 
-  /** The engine's [translated] text of [text], in capitals when [text] is written in capitals. */
+  /**
+   * The engine's [translated] text of [text], in capitals when [text] is written in capitals. A
+   * word the engine copied from [text] (a name, a Roman numeral) is put back as it is written
+   * there, so "Louis XIV" comes back as "LOUIS XIV"; every other word follows Turkish rules
+   * ("hikayesi" is "HİKAYESİ").
+   */
   fun fromEngine(
     text: String,
     translated: String,
-  ): String = if (isCapitalized(text)) translated.uppercase(turkish) else translated
+  ): String {
+    if (!isCapitalized(text)) return translated
+    val sourceWords = letterRun.findAll(text).mapTo(HashSet()) { it.value }
+    return letterRun.replace(translated) { match ->
+      val copied = match.value.uppercase(Locale.ROOT)
+      if (copied in sourceWords) copied else match.value.uppercase(turkish)
+    }
+  }
 
   /**
    * The text a cached translation of [text] is keyed by: the text itself when no input rule
-   * applies to it, else the text together with [INPUT_REVISION] and the engine input. A segment
-   * with a number counts as changed, because its translation may go through [protectNumbers].
-   * A change to these rules thus translates the affected segments again instead of serving an
-   * old translation.
+   * applies to it, else the text together with [INPUT_REVISION] and the engine input. A change to
+   * these rules thus translates the affected segments again instead of serving an old
+   * translation, while a segment the rules leave alone keeps its cached translation. A segment
+   * with a number keeps its key too: a translation cached before [protectNumbers] stays as it was
+   * (flagged when a number was lost), so an update does not translate every numeric segment of
+   * every book again.
    */
   fun cacheText(
     text: String,
     sourceLanguage: String,
   ): String {
     val input = forEngine(text, sourceLanguage)
-    return if (input == text && !digit.containsMatchIn(text)) text else "$text$KEY_SEPARATOR$INPUT_REVISION$KEY_SEPARATOR$input"
+    return if (input == text) text else "$text$KEY_SEPARATOR$INPUT_REVISION$KEY_SEPARATOR$input"
   }
 
   /**
@@ -87,14 +120,28 @@ internal object TranslationInput {
     return !text.split(' ').filter { it.isNotBlank() }.all { word -> romanNumerals.matches(word.trim { !it.isLetter() }) }
   }
 
+  /**
+   * [text] with each word capitalized and the rest of it in lowercase, except Roman numerals,
+   * which stay in capitals (see [isRomanNumeral]).
+   */
   private fun decapitalized(
     text: String,
     language: String,
   ): String {
     val locale = Locale.forLanguageTag(language)
-    val lower = text.lowercase(locale)
-    if (language == GERMAN) return lower.split(' ').joinToString(" ") { word -> capitalizedFirstLetter(word, locale) }
-    return capitalizedFirstLetter(lower, locale)
+    return text.split(' ').joinToString(" ") { word ->
+      if (isRomanNumeral(word.trim { !it.isLetter() })) word else capitalizedFirstLetter(word.lowercase(locale), locale)
+    }
+  }
+
+  /**
+   * True for a well-formed Roman numeral made of I, V and X only ("IV", "XIV", "II") or of at
+   * least three letters ("XLII", "MCM"). A two-letter word with L, C, D or M ("DI", "MI", "LI")
+   * is more often a word than a numeral.
+   */
+  private fun isRomanNumeral(word: String): Boolean {
+    if (!wellFormedRoman.matches(word)) return false
+    return word.all { it in "IVX" } || word.length >= MIN_ROMAN_LETTERS
   }
 
   private fun capitalizedFirstLetter(
@@ -129,8 +176,10 @@ internal object TranslationInput {
 
   /**
    * [translated] with the placeholders of [protected] replaced by their numbers, or null unless
-   * every placeholder appears exactly once and no other digit was added. A Turkish suffix written
-   * after a restored number ("[1]'de") is fitted to how that number is read ("4'te").
+   * every placeholder appears exactly once and no other digit was added. A number comes back in
+   * ASCII digits, as the Turkish text around it is written ("١٢٣٤" is "1234", "١٬٢٣٤٫٥" is
+   * "1.234,5"). A Turkish suffix written after a restored number ("[1]'de") is fitted to how that
+   * number is read ("4'te").
    */
   fun restoreNumbers(
     translated: String,
@@ -143,7 +192,7 @@ internal object TranslationInput {
     var last = 0
     for (match in placeholder.findAll(translated)) {
       out.append(translated, last, match.range.first)
-      val value = protected.numbers[match.groupValues[1].toInt() - 1]
+      val value = inTurkishDigits(protected.numbers[match.groupValues[1].toInt() - 1])
       out.append(value)
       last = match.range.last + 1
       val suffix = suffixAfter(translated, last)
@@ -154,6 +203,46 @@ internal object TranslationInput {
     }
     out.append(translated, last, translated.length)
     return out.toString()
+  }
+
+  /** [number] in ASCII digits, with Arabic separators as Turkish writes them. */
+  private fun inTurkishDigits(number: String): String =
+    buildString {
+      for (c in number) {
+        append(
+          when {
+            c == ARABIC_THOUSANDS -> '.'
+            c == ARABIC_DECIMAL -> ','
+            c.isDigit() -> '0' + c.digitToInt()
+            else -> c
+          },
+        )
+      }
+    }
+
+  /**
+   * True when every number of [text] that [translated] lacks in digits is written there as a
+   * Turkish number word ("3" as "üç gün", "10" as "onuncu"): the engine read the number right,
+   * and a second try behind placeholders would only make the sentence worse.
+   */
+  fun missingNumbersAreWords(
+    text: String,
+    translated: String,
+  ): Boolean {
+    val written = number.findAll(translated).mapTo(HashSet()) { inTurkishDigits(it.value) }
+    val missing = number.findAll(text).map { it.value }.filter { inTurkishDigits(it) !in written }.toList()
+    if (missing.isEmpty()) return false
+    val words = translated.lowercase(turkish)
+    return missing.all { value ->
+      val spoken = numericValue(value)?.let(TurkishNumberSuffix::spoken) ?: return@all false
+      Regex("(?<!\\p{L})${Regex.escape(spoken)}(?:[ıiuü]?nc[ıiuü])?(?!\\p{L})").containsMatchIn(words)
+    }
+  }
+
+  /** The value of a plain number of up to [MAX_WORD_NUMBER_DIGITS] digits in any script, or null for any other number. */
+  private fun numericValue(number: String): Long? {
+    if (number.length > MAX_WORD_NUMBER_DIGITS || !number.all { it.isDigit() }) return null
+    return number.fold(0L) { acc, c -> acc * 10 + c.digitToInt() }
   }
 
   /** The lowercase letters of a suffix written after an apostrophe at [from], or null. */
@@ -169,12 +258,17 @@ internal object TranslationInput {
 
   private fun isHebrewMark(c: Char): Boolean = c.code in HEBREW_MARKS && Character.getType(c) == Character.NON_SPACING_MARK.toInt()
 
+  private fun isArabicMark(c: Char): Boolean = c == TATWEEL || ARABIC_MARKS.any { c.code in it }
+
   private const val HEBREW = "he"
-  private const val GERMAN = "de"
   private const val KEY_SEPARATOR = '\u0000'
+  private const val MIN_ROMAN_LETTERS = 3
+
+  /** Longest number, in digits, that a translation may write out in words. */
+  private const val MAX_WORD_NUMBER_DIGITS = 6
 
   /** Revision of the input rules above; part of [cacheText]. */
-  private const val INPUT_REVISION = 1
+  private const val INPUT_REVISION = 2
 }
 
 /**
@@ -262,13 +356,30 @@ internal object TurkishNumberSuffix {
     return suffix
   }
 
-  /** The last word of [number] read in Turkish, or null when it cannot be worked out. */
+  /**
+   * The last word of [number] read in Turkish, or null when it cannot be worked out. Groups of
+   * exactly three digits after ".", "," or an apostrophe are thousands ("2.000" is "iki bin",
+   * "1.000.000" is "bir milyon"). A time ("12:30") and a decimal part of another length ("3,14")
+   * end in the reading of their last group that is not zero.
+   */
   private fun lastWord(number: String): String? {
+    if (':' !in number && number.contains(thousandsGrouped)) {
+      val digits = number.filter { it.isDigit() }
+      if (digits.length > MAX_DIGITS) return null
+      return lastWordOf(digits.fold(0L) { acc, c -> acc * 10 + c.digitToInt() })
+    }
     val groups = number.split('.', ',', ':', '\'', '’').filter { it.isNotEmpty() }
     val group = groups.lastOrNull { group -> group.any { it.digitToInt() != 0 } } ?: return if (groups.isEmpty()) null else "sıfır"
     if (group.length > MAX_DIGITS) return null
-    val value = group.fold(0L) { acc, c -> acc * 10 + c.digitToInt() }
-    return when {
+    return lastWordOf(group.fold(0L) { acc, c -> acc * 10 + c.digitToInt() })
+  }
+
+  /** A number whose groups after the first are all exactly three digits long ("2.000", "10,000", "1'234'567"). */
+  private val thousandsGrouped = Regex("^\\d{1,3}(?:[.,'’]\\d{3})+$")
+
+  private fun lastWordOf(value: Long): String =
+    when {
+      value == 0L -> "sıfır"
       value % 10 != 0L -> units[(value % 10).toInt()]
       value % 100 != 0L -> tens[((value / 10) % 10).toInt()]
       value % 1_000 != 0L -> "yüz"
@@ -276,5 +387,29 @@ internal object TurkishNumberSuffix {
       value % 1_000_000_000 != 0L -> "milyon"
       else -> "milyar"
     }
+
+  /**
+   * [value] (0 to 999 999) read in Turkish, in lowercase words: 3 is "üç", 1975 is "bin dokuz yüz
+   * yetmiş beş", 2000 is "iki bin".
+   */
+  fun spoken(value: Long): String? {
+    if (value !in 0 until 1_000_000) return null
+    if (value == 0L) return "sıfır"
+    val words = mutableListOf<String>()
+    val thousands = (value / 1_000).toInt()
+    if (thousands > 1) words += belowThousand(thousands)
+    if (thousands >= 1) words += "bin"
+    words += belowThousand((value % 1_000).toInt())
+    return words.joinToString(" ")
+  }
+
+  private fun belowThousand(value: Int): List<String> {
+    val words = mutableListOf<String>()
+    val hundreds = value / 100
+    if (hundreds > 1) words += units[hundreds]
+    if (hundreds >= 1) words += "yüz"
+    if ((value / 10) % 10 > 0) words += tens[(value / 10) % 10]
+    if (value % 10 > 0) words += units[value % 10]
+    return words
   }
 }

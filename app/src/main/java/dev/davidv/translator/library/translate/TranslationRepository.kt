@@ -245,7 +245,9 @@ class TranslationRepository(
    * Translates [suspect] segments, whose translation changed or lost a number, once more with
    * every number replaced by a placeholder (see [TranslationInput.protectNumbers]). A segment
    * takes the new translation only when every placeholder came back once and no digit was added;
-   * otherwise, or when the engine fails, it keeps its first translation and stays suspect.
+   * otherwise, or when the engine fails, it keeps its first translation and stays suspect. A
+   * segment whose first translation wrote each lost number as a Turkish word ("3" as "üç") is not
+   * tried again: that translation is right, and the placeholder one is often clumsier.
    */
   private fun retryNumbers(
     source: String,
@@ -253,16 +255,17 @@ class TranslationRepository(
     segments: List<Segment>,
     results: Array<TranslatedSegment?>,
   ) {
-    if (suspect.isEmpty()) return
-    val protected = suspect.map { TranslationInput.protectNumbers(TranslationInput.forEngine(segments[it].text, source)) }
+    val retried = suspect.filterNot { i -> TranslationInput.missingNumbersAreWords(segments[i].text, results[i]?.text.orEmpty()) }
+    if (retried.isEmpty()) return
+    val protected = retried.map { TranslationInput.protectNumbers(TranslationInput.forEngine(segments[it].text, source)) }
     val translated =
       try {
         translateChecked(source, protected.map { it.text })
       } catch (e: TranslationFailedException) {
-        Log.w(TAG, "Number retry of ${suspect.size} segments failed", e)
+        Log.w(TAG, "Number retry of ${retried.size} segments failed", e)
         return
       }
-    suspect.forEachIndexed { n, i ->
+    retried.forEachIndexed { n, i ->
       val restored = TranslationInput.restoreNumbers(translated[n], protected[n]) ?: return@forEachIndexed
       val original = segments[i].text
       val text = tidyTranslation(withoutAddedDash(original, TranslationInput.fromEngine(original, restored)))

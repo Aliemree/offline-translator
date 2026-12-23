@@ -330,12 +330,35 @@ class TranslationRepositoryTest {
     }
 
   @Test
-  fun capitalizedHeadingIsTranslatedInSentenceCaseAndShownInCapitals() =
+  fun capitalizedHeadingIsTranslatedWithWordCapitalsAndShownInCapitals() =
     runBlocking {
-      engine.translate = { if (it == "Story of the door") "Kapının hikayesi" else "tr:$it" }
+      engine.translate = { if (it == "Story Of The Door") "Kapının Hikayesi" else "tr:$it" }
       val result = translate(segments("STORY OF THE DOOR"))
       assertEquals(listOf("KAPININ HİKAYESİ"), result.texts())
-      assertEquals(listOf(listOf("Story of the door")), engine.translateCalls)
+      assertEquals(listOf(listOf("Story Of The Door")), engine.translateCalls)
+    }
+
+  @Test
+  fun numberWrittenAsATurkishWordKeepsTheFirstTranslation() =
+    runBlocking {
+      engine.pairs = setOf("ar" to "tr")
+      val source = "وصلنا إلى مدينة البصرة في سنة ١٢٣٤ وأقمنا بها ٣ أيام."
+      engine.translate = { if (it == source) "1234 yılında Basra'ya vardık ve üç gün kaldık." else "Bir yıl içinde [1] geldik [2] günler." }
+      val result = translate(segments(source), source = "ar")
+      assertEquals(listOf("1234 yılında Basra'ya vardık ve üç gün kaldık."), result.texts())
+      assertEquals(listOf(TranslationStatus.SUSPECT), result.map { it.status })
+      assertEquals(1, engine.translateCalls.size)
+    }
+
+  @Test
+  fun numbersRestoredAfterARetryAreWrittenInAsciiDigits() =
+    runBlocking {
+      engine.pairs = setOf("ar" to "tr")
+      val source = "وصلنا في سنة ١٢٣٤."
+      engine.translate = { if (it == source) "Bir yılda vardık." else "[1] yılında vardık." }
+      val result = translate(segments(source), source = "ar")
+      assertEquals(listOf("1234 yılında vardık."), result.texts())
+      assertEquals(listOf(TranslationStatus.TRANSLATED), result.map { it.status })
     }
 
   @Test
