@@ -74,6 +74,7 @@ data class Dimens(
   val assetRowIndent: Dp,
   val assetStatusClusterWidth: Dp,
   val assetStatusIndicatorSpacing: Dp,
+  /** Size of an icon button in a language row; never below the 48 dp minimum touch target. */
   val assetRowButtonSize: Dp,
 )
 
@@ -100,7 +101,7 @@ private val RegularDimens =
     assetRowIndent = 28.dp,
     assetStatusClusterWidth = 60.dp,
     assetStatusIndicatorSpacing = 8.dp,
-    assetRowButtonSize = 32.dp,
+    assetRowButtonSize = 48.dp,
   )
 
 private val CompactDimens =
@@ -126,7 +127,7 @@ private val CompactDimens =
     assetRowIndent = 8.dp,
     assetStatusClusterWidth = 56.dp,
     assetStatusIndicatorSpacing = 2.dp,
-    assetRowButtonSize = 28.dp,
+    assetRowButtonSize = 48.dp,
   )
 
 val LocalLayoutDensity = staticCompositionLocalOf { LayoutDensity.Regular }

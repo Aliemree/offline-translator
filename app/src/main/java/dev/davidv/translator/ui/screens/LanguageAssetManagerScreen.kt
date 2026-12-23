@@ -118,6 +118,9 @@ import kotlin.math.roundToInt
 private const val ROW_EXPAND_ANIMATION_MS = 140
 private const val PPOCR_ENGINE = "ppocr"
 
+/** Smallest size of a control on this screen, so every icon button is a full touch target. */
+private val MIN_TOUCH_TARGET = 48.dp
+
 private fun languageTtsDownloads(
   downloads: Map<DownloadId, DownloadStatus>,
   language: Language,
@@ -288,7 +291,7 @@ private fun VoicePickerDialog(
           }
           FilledTonalIconButton(
             onClick = onDismiss,
-            modifier = Modifier.size(36.dp),
+            modifier = Modifier.size(MIN_TOUCH_TARGET),
             colors =
               IconButtonDefaults.filledTonalIconButtonColors(
                 containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
@@ -500,7 +503,7 @@ private fun VoiceRow(
       when (downloadStatus) {
         is VoiceRowStatus.Active -> {
           Box(
-            modifier = Modifier.size(40.dp),
+            modifier = Modifier.size(MIN_TOUCH_TARGET),
             contentAlignment = Alignment.Center,
           ) {
             CircularProgressIndicator(
@@ -513,7 +516,7 @@ private fun VoiceRow(
         }
         VoiceRowStatus.Queued -> {
           Box(
-            modifier = Modifier.size(40.dp),
+            modifier = Modifier.size(MIN_TOUCH_TARGET),
             contentAlignment = Alignment.Center,
           ) {
             CircularProgressIndicator(
@@ -526,7 +529,7 @@ private fun VoiceRow(
         VoiceRowStatus.Idle -> {
           IconButton(
             onClick = onAction,
-            modifier = Modifier.size(40.dp),
+            modifier = Modifier.size(MIN_TOUCH_TARGET),
           ) {
             Icon(
               painter = painterResource(id = actionIcon),
@@ -548,7 +551,7 @@ private fun SampleButton(
   player: SamplePlayer,
   tint: Color = LocalContentColor.current,
 ) {
-  val size = 40.dp
+  val size = MIN_TOUCH_TARGET
   if (sampleUrl == null) {
     Spacer(modifier = Modifier.size(size))
     return
@@ -1117,14 +1120,12 @@ private fun LanguageAssetCard(
       // The whole row already toggles, so a tiny screen drops the chevron and
       // only indents the name to keep it off the edge.
       when (AppLayout.density) {
+        // The chevron only shows the state; the row is the touch target and carries the label.
         LayoutDensity.Regular ->
-          IconButton(
-            onClick = onToggleExpanded,
-            modifier = Modifier.size(28.dp),
-          ) {
+          Box(Modifier.size(28.dp), contentAlignment = Alignment.Center) {
             Icon(
               painter = painterResource(id = if (expanded) R.drawable.expandless else R.drawable.expandmore),
-              contentDescription = expandLabel,
+              contentDescription = null,
               modifier = Modifier.size(18.dp),
             )
           }
@@ -1480,7 +1481,7 @@ private fun ProgressIconButton(
 ) {
   Box(
     contentAlignment = Alignment.Center,
-    modifier = Modifier.size(32.dp),
+    modifier = Modifier.size(MIN_TOUCH_TARGET),
   ) {
     val animatedProgress by animateFloatAsState(
       targetValue = progress,
@@ -1495,7 +1496,7 @@ private fun ProgressIconButton(
     )
     IconButton(
       onClick = onClick,
-      modifier = Modifier.size(28.dp),
+      modifier = Modifier.size(MIN_TOUCH_TARGET),
     ) {
       Icon(
         painter = painterResource(id = R.drawable.cancel),
