@@ -291,6 +291,10 @@
     <string name="a11y_help">Help</string>
     <string name="a11y_rotate_90">Rotate 90 degrees</string>
     <string name="a11y_switch_rectangular_crop">Switch to rectangular crop</string>
+    <string name="a11y_quad_corner_top_left">Top-left corner</string>
+    <string name="a11y_quad_corner_top_right">Top-right corner</string>
+    <string name="a11y_quad_corner_bottom_right">Bottom-right corner</string>
+    <string name="a11y_quad_corner_bottom_left">Bottom-left corner</string>
     <string name="a11y_detect_document_corners">Detect document corners</string>
     <string name="a11y_cancel_download">Cancel Download</string>
     <string name="a11y_delete_language">Delete Language</string>

@@ -9,12 +9,16 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.net.Uri
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.test.assertContentDescriptionEquals
+import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertWidthIsAtLeast
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -147,8 +151,30 @@ class DocAlignRegressionTest {
     val expectedH = IMAGE_H
     val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
     BitmapFactory.decodeFile(output.path, options)
-    assertEquals("bounds=$bounds scale=$scale pad=$pad", expectedW.toDouble(), options.outWidth.toDouble(), 2.0)
+    assertEquals(expectedW.toDouble(), options.outWidth.toDouble(), 2.0)
     assertEquals(expectedH.toDouble(), options.outHeight.toDouble(), 2.0)
+  }
+
+  @Test
+  fun cornerHandlesExposeLabelsAndMinimumTouchTargets() {
+    assumeFullImageStart()
+    launch()
+    awaitEditorReady()
+
+    val labels =
+      listOf(
+        R.string.a11y_quad_corner_top_left,
+        R.string.a11y_quad_corner_top_right,
+        R.string.a11y_quad_corner_bottom_right,
+        R.string.a11y_quad_corner_bottom_left,
+      ).map { context.getString(it) }
+    labels.forEachIndexed { index, label ->
+      compose
+        .onNodeWithTag("quad-corner-$index")
+        .assertContentDescriptionEquals(label)
+        .assertWidthIsAtLeast(48.dp)
+        .assertHeightIsAtLeast(48.dp)
+    }
   }
 
   @Test

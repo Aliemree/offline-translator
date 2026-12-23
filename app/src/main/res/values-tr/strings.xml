@@ -253,6 +253,10 @@
     <string name="a11y_help">Yardım</string>
     <string name="a11y_rotate_90">90 derece döndür</string>
     <string name="a11y_switch_rectangular_crop">Dikdörtgen kırpmaya geç</string>
+    <string name="a11y_quad_corner_top_left">Sol üst köşe</string>
+    <string name="a11y_quad_corner_top_right">Sağ üst köşe</string>
+    <string name="a11y_quad_corner_bottom_right">Sağ alt köşe</string>
+    <string name="a11y_quad_corner_bottom_left">Sol alt köşe</string>
     <string name="a11y_detect_document_corners">Belge köşelerini algıla</string>
     <string name="a11y_cancel_download">İndirmeyi iptal et</string>
     <string name="a11y_delete_language">Dili sil</string>
