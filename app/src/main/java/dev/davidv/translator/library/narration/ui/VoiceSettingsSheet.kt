@@ -5,12 +5,19 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
@@ -84,7 +91,14 @@ fun VoiceSettingsSheet(
   onStopPreview: () -> Unit = {},
 ) {
   val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-  ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState, modifier = Modifier.testTag("voice-sheet")) {
+  // The sheet is its own edge-to-edge window and would otherwise grow under the status bar in a
+  // short landscape window; the padding keeps it below the status bar and any top cutout, and the
+  // content's own insets keep the last control above the navigation bar.
+  ModalBottomSheet(
+    onDismissRequest = onDismiss,
+    sheetState = sheetState,
+    modifier = Modifier.windowInsetsPadding(SheetTopInsets).testTag("voice-sheet"),
+  ) {
     Column(
       modifier =
         Modifier
@@ -374,6 +388,9 @@ private fun genderText(gender: VoiceGender): Int =
     VoiceGender.FEMALE -> R.string.voice_gender_female
     VoiceGender.MALE -> R.string.voice_gender_male
   }
+
+private val SheetTopInsets: WindowInsets
+  @Composable get() = WindowInsets.statusBars.union(WindowInsets.displayCutout).only(WindowInsetsSides.Top)
 
 private val ROW_HEIGHT = 56.dp
 private const val DISABLED_ALPHA = 0.38f
