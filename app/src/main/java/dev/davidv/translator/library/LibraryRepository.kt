@@ -15,6 +15,7 @@ import dev.davidv.translator.library.data.OkumaHaneDatabase
 import dev.davidv.translator.library.data.ReadingPositionEntity
 import dev.davidv.translator.library.pdf.PdfOpenResult
 import dev.davidv.translator.library.pdf.PdfOpener
+import dev.davidv.translator.library.scan.session.ScanFiles
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
@@ -296,6 +297,8 @@ class LibraryRepository(
     withContext(NonCancellable + ioDispatcher) {
       bookFile(book).delete()
       coverFile(book)?.delete()
+      // Originals kept from a scan belong to the book and go with it.
+      File(booksDir, book.id + ScanFiles.ORIGINALS_SUFFIX).deleteRecursively()
       deleteListeners.forEach { it(bookId) }
     }
   }
@@ -387,14 +390,16 @@ class LibraryRepository(
     return withoutExtension.trim().ifBlank { fallback }
   }
 
-  private companion object {
-    const val TAG = "LibraryRepository"
-    const val TMP_PREFIX = "tmp_"
-    const val COVER_SUFFIX = "_cover.png"
-    const val PDF_MAGIC = "%PDF-"
-    const val HEAD_BYTES = 1024
-    const val BUFFER_BYTES = 64 * 1024
-    const val COVER_WIDTH_PX = 300
-    const val MIN_FREE_BYTES = 50L * 1024 * 1024
+  companion object {
+    private const val TAG = "LibraryRepository"
+    private const val TMP_PREFIX = "tmp_"
+    private const val COVER_SUFFIX = "_cover.png"
+    private const val PDF_MAGIC = "%PDF-"
+    private const val HEAD_BYTES = 1024
+    private const val BUFFER_BYTES = 64 * 1024
+    private const val COVER_WIDTH_PX = 300
+
+    /** Storage left free after any write the app plans, so the system and other apps keep working. */
+    internal const val MIN_FREE_BYTES = 50L * 1024 * 1024
   }
 }

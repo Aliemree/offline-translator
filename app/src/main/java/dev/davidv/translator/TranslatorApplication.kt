@@ -49,6 +49,10 @@ import dev.davidv.translator.library.narration.NarrationSynth
 import dev.davidv.translator.library.narration.audio.AudioSinkFactory
 import dev.davidv.translator.library.narration.audio.AudioTrackSink
 import dev.davidv.translator.library.pdf.AndroidPdfOpener
+import dev.davidv.translator.library.scan.engine.NativeScanEngine
+import dev.davidv.translator.library.scan.engine.ScanEngine
+import dev.davidv.translator.library.scan.files.MetadataStripper
+import dev.davidv.translator.library.scan.session.ScanRepository
 import dev.davidv.translator.library.text.BookEngine
 import dev.davidv.translator.library.text.NativeBookEngine
 import dev.davidv.translator.library.text.OcrModelPaths
@@ -84,6 +88,17 @@ class TranslatorApplication :
   lateinit var library: LibraryRepository
   lateinit var bookText: BookTextServices
   lateinit var narration: NarrationSession
+  lateinit var scanRepository: ScanRepository
+
+  /** Replaces the native scan engine for calls made after it is set; for instrumented tests. */
+  @VisibleForTesting
+  var scanEngineOverride: ScanEngine? = null
+
+  private val nativeScanEngine: ScanEngine by lazy { NativeScanEngine { catalogRepository.catalog.value } }
+
+  /** Page detection, processing and PDF writing of the scanner; reads the catalog published at call time. */
+  val scanEngine: ScanEngine
+    get() = scanEngineOverride ?: nativeScanEngine
 
   /** Replaces the speech synthesizer of narration started after it is set; for instrumented tests. */
   @VisibleForTesting
@@ -286,6 +301,8 @@ class TranslatorApplication :
     val booksDir = File(filesDir, "books").apply { mkdirs() }
     val database = OkumaHaneDatabase.get(this)
     library = LibraryRepository(booksDir, database, AndroidPdfOpener())
+    // Scan sessions are working copies; they stay out of backups like other device-local caches.
+    scanRepository = ScanRepository(database, File(noBackupFilesDir, "scan"), booksDir, MetadataStripper(tempFiles))
     // The quality pack can be installed while the app runs; its lookup follows the catalog revision.
     bookText =
       BookTextServices(
@@ -330,6 +347,18 @@ class TranslatorApplication :
         throw e
       } catch (e: Exception) {
         Log.w("TranslatorApplication", "Orphan book cleanup failed", e)
+      }
+    }
+    appScope.launch {
+      // Repair runs before cleanup, so a session caught mid-export is a draft again before its
+      // files are checked. Best effort: a storage or database error must not crash startup.
+      try {
+        scanRepository.recoverInterrupted()
+        scanRepository.cleanupOrphans()
+      } catch (e: CancellationException) {
+        throw e
+      } catch (e: Exception) {
+        Log.w("TranslatorApplication", "Scan session recovery failed: ${e.javaClass.simpleName}")
       }
     }
     appScope.launch(Dispatchers.IO) {

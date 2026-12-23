@@ -422,6 +422,16 @@ class LanguageCatalog private constructor(
     minFontSizePx: Float,
   ): uniffi.translator_render.RenderedOverlay = uniffi.bindings.renderTranslatedOverlay(plan, targetLanguage.code, minFontSizePx)
 
+  /**
+   * Page outline of the image file at [imagePath] for the scanner. With [useModel] the installed
+   * document-detection model runs first; otherwise, or when it finds no page, the classic detector.
+   */
+  @Throws(uniffi.bindings.ScanException::class)
+  fun detectPageQuad(
+    imagePath: String,
+    useModel: Boolean,
+  ): uniffi.bindings.QuadDetection = uniffi.bindings.detectPageQuad(handle, imagePath, useModel)
+
   @Throws(CatalogException::class)
   fun detectDocumentQuad(bitmap: Bitmap): uniffi.translator_align.DocumentDetection? =
     handle.detectDocumentQuad(rgbaBytes(bitmap), bitmap.width.toUInt(), bitmap.height.toUInt())

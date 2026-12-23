@@ -346,6 +346,20 @@ class LibraryRepositoryTest {
     }
 
   @Test
+  fun deleteRemovesTheBooksKeptScanOriginals() =
+    runBlocking {
+      val id = importedId()
+      val kept = File(booksDir, "${id}_orig").apply { mkdirs() }
+      File(kept, "orig_a.jpg").writeBytes(byteArrayOf(1))
+      val otherBook = File(booksDir, "other_orig").apply { mkdirs() }
+
+      repo.delete(id)
+
+      assertFalse(kept.exists())
+      assertTrue(otherBook.isDirectory)
+    }
+
+  @Test
   fun deleteTellsEveryListenerAfterTheBookIsGone() =
     runBlocking {
       val id = importedId()

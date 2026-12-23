@@ -23,6 +23,17 @@ interface ScanSessionDao {
   @Query("SELECT * FROM scan_sessions WHERE state != 'DONE' ORDER BY updatedAt DESC")
   fun observeDrafts(): Flow<List<ScanSessionEntity>>
 
+  /** Every session, drafts and finished ones alike. */
+  @Query("SELECT * FROM scan_sessions")
+  suspend fun all(): List<ScanSessionEntity>
+
+  /** Marks the session as changed at [now], so the draft list shows it first. */
+  @Query("UPDATE scan_sessions SET updatedAt = :now WHERE id = :id")
+  suspend fun touch(
+    id: String,
+    now: Long,
+  )
+
   /** The session exported to [bookId], or null when the book did not come from a scan. */
   @Query("SELECT * FROM scan_sessions WHERE bookId = :bookId ORDER BY updatedAt DESC LIMIT 1")
   suspend fun byBook(bookId: String): ScanSessionEntity?
@@ -54,6 +65,9 @@ abstract class ScanPageDao {
 
   @Update
   abstract suspend fun update(page: ScanPageEntity)
+
+  @Query("SELECT * FROM scan_pages WHERE id = :id")
+  abstract suspend fun get(id: String): ScanPageEntity?
 
   @Query("SELECT * FROM scan_pages WHERE sessionId = :sessionId ORDER BY position")
   abstract suspend fun pages(sessionId: String): List<ScanPageEntity>
