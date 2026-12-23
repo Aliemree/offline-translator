@@ -2,6 +2,7 @@ package dev.davidv.translator.library.text
 
 import java.text.Bidi
 import java.text.Normalizer
+import kotlin.math.abs
 
 /** How the end of one line meets the start of the next when lines are joined into running text. */
 enum class LineJoin {
@@ -42,6 +43,9 @@ object TextNormalizer {
 
   /** The Basic Multilingual Plane's private use area. */
   private val PRIVATE_USE = 0xE000..0xF8FF
+
+  /** Largest width, in font sizes, of a glyph that counts as drawn with zero width. */
+  private const val ZERO_WIDTH_EM = 0.02f
 
   private const val DAMAGED_MIN_GLYPHS = 10
   private const val DAMAGED_MIN_SHARE = 0.01f
@@ -358,18 +362,20 @@ object TextNormalizer {
 
   /**
    * True when the raw extracted [texts] of a page hold at least [DAMAGED_MIN_GLYPHS] glyphs that
-   * the PDF's font maps to no letter (U+FFFD, or the private use area, where broken font maps put
-   * letters such as small capitals and ligatures), and these make up at least [DAMAGED_MIN_SHARE]
-   * of the letters. Such a page silently loses letters and spaces ("skończone�uroczystości"),
-   * while a single unmapped ornament on a sound page does not count.
+   * the PDF's font maps to no letter, and these make up at least [DAMAGED_MIN_SHARE] of the
+   * letters. Such a glyph is U+FFFD, or a private use character inside a word (beside a letter),
+   * where broken font maps put letters such as small capitals and ligatures. Such a page silently
+   * loses letters and spaces ("skończone�uroczystości"), while a single unmapped ornament, or
+   * Symbol and Wingdings bullets that stand apart from the words, do not count.
    */
   fun hasDamagedGlyphs(texts: List<String>): Boolean {
     var damaged = 0
     var letters = 0
     for (text in texts) {
-      for (c in text) {
+      text.forEachIndexed { i, c ->
+        val inWord = text.getOrNull(i - 1)?.isLetter() == true || text.getOrNull(i + 1)?.isLetter() == true
         when {
-          c == REPLACEMENT_CHARACTER || c.code in PRIVATE_USE -> damaged++
+          c == REPLACEMENT_CHARACTER || (c.code in PRIVATE_USE && inWord) -> damaged++
           c.isLetter() -> letters++
         }
       }
@@ -424,7 +430,7 @@ object TextNormalizer {
     val text = String(CharArray(units.size) { units[it].char })
     if (!hasRtl(text)) return units
     val paragraphRtl = rightToLeftPage ?: isRtl(text)
-    val ordered = clusters(marksToTheirLetters(units))
+    val ordered = clusters(marksToTheirLetters(zeroWidthLettersAfterTheirPartner(units)))
     val rightToLeft = ordered.sortedByDescending { cluster -> (cluster.minOf { it.x0 } + cluster.maxOf { it.x1 }) / 2 }
     val visual = withMissingSpaces(rightToLeft, line, anywhere = paragraphRtl).asReversed()
     val visualText = StringBuilder()
@@ -486,6 +492,41 @@ object TextNormalizer {
         i = letterEnd
       } else {
         result.addAll(run)
+        i = end
+      }
+    }
+    return result
+  }
+
+  /**
+   * Moves each run of zero-width right-to-left letters that the PDF stores before the letter it
+   * forms a ligature with to after that letter. Some writers store the second letter of a
+   * ligature (the alef of لا, the meem of لم) first, with zero width at the start-side edge (the
+   * right edge) of the first letter, which carries the glyph; ordered by position it would come
+   * out first ("ال" for "لا", "إال" for "إلا"). A run moves only when the letter after it is a
+   * right-to-left letter with a width of its own whose right edge is where the run sits. The run
+   * then takes that letter's left edge as its position, so it follows the letter on the page too.
+   */
+  private fun zeroWidthLettersAfterTheirPartner(units: List<Glyph>): List<Glyph> {
+    val zeroWidth = { glyph: Glyph -> glyph.x1 - glyph.x0 <= ZERO_WIDTH_EM * glyph.size }
+    val rtlLetter = { glyph: Glyph -> Character.isLetter(glyph.char) && isRtlCodePoint(glyph.char.code) }
+    val result = ArrayList<Glyph>(units.size)
+    var i = 0
+    while (i < units.size) {
+      if (!rtlLetter(units[i]) || !zeroWidth(units[i])) {
+        result.add(units[i])
+        i++
+        continue
+      }
+      var end = i
+      while (end < units.size && rtlLetter(units[end]) && zeroWidth(units[end]) && abs(units[end].x0 - units[i].x0) <= ZERO_WIDTH_EM * units[i].size) end++
+      val partner = units.getOrNull(end)
+      if (partner != null && rtlLetter(partner) && !zeroWidth(partner) && abs(partner.x1 - units[i].x0) <= ZERO_WIDTH_EM * partner.size) {
+        result.add(partner)
+        units.subList(i, end).forEach { result.add(it.copy(x0 = partner.x0, x1 = partner.x0)) }
+        i = end + 1
+      } else {
+        result.addAll(units.subList(i, end))
         i = end
       }
     }

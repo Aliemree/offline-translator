@@ -364,9 +364,51 @@ class TextNormalizerTest {
   fun damagedGlyphsNeedTenAndOnePercentOfLetters() {
     val word = "uroczystości "
     assertTrue(TextNormalizer.hasDamagedGlyphs(listOf((word + "\uFFFD").repeat(10))))
-    assertTrue(TextNormalizer.hasDamagedGlyphs(listOf((word + "\uF769").repeat(10))))
+    assertTrue(TextNormalizer.hasDamagedGlyphs(listOf(("\uF769" + word).repeat(10))))
     // One replaced ornament on a full page, as in a sound book, is no damage.
     assertFalse(TextNormalizer.hasDamagedGlyphs(listOf(word.repeat(100) + "\uFFFD")))
     assertFalse(TextNormalizer.hasDamagedGlyphs(listOf(word.repeat(200) + "\uFFFD".repeat(10))))
+  }
+
+  @Test
+  fun zeroWidthLigatureLetterStoredFirstFollowsItsPartner() {
+    // "عند إلا" and "الملوك" as a Chrome PDF stores them: the second letter of the lam-alef and
+    // lam-meem ligatures comes first, with zero width at the right edge of the lam that carries
+    // the glyph. Edges are taken from an Arabic Sindbad print.
+    val illa = "\u0020\u0625\u0627\u0644\u0020\u0639\u0646\u062F"
+    val illaX0 = listOf(207.13f, 203.92f, 203.91f, 198.14f, 194.71f, 189.57f, 186.31f, 181.83f)
+    val illaX1 = listOf(210.56f, 207.13f, 203.91f, 203.91f, 198.14f, 194.71f, 189.58f, 186.31f)
+    val first =
+      TextNormalizer.normalizeLine(
+        RawLine(illa, 181.83f, 0f, 210.56f, 12f, 10.99f, 10f, illaX0, illaX1),
+        "ar",
+        rightToLeftPage = true,
+      )!!
+    assertEquals("\u0625\u0644\u0627 \u0639\u0646\u062F", first.text)
+    val kings = "\u0627\u0645\u0644\u0644\u0648\u0643"
+    val kingsX0 = listOf(175.18f, 175.18f, 171.08f, 168.52f, 164.23f, 159.04f)
+    val kingsX1 = listOf(178.39f, 175.18f, 175.18f, 171.08f, 168.52f, 165.03f)
+    val second =
+      TextNormalizer.normalizeLine(
+        RawLine(kings, 159.04f, 0f, 178.39f, 12f, 10.99f, 10f, kingsX0, kingsX1),
+        "ar",
+        rightToLeftPage = true,
+      )!!
+    assertEquals("\u0627\u0644\u0645\u0644\u0648\u0643", second.text)
+  }
+
+  @Test
+  fun zeroWidthLetterStoredAfterItsPartnerStays() {
+    // "لا" stored in logical order: the lam carries the glyph, the alef follows with zero width.
+    val text = "\u0644\u0627"
+    val raw = RawLine(text, 198.14f, 0f, 203.91f, 12f, 10.99f, 10f, listOf(198.14f, 198.14f), listOf(203.91f, 198.14f))
+    assertEquals(text, TextNormalizer.normalizeLine(raw, "ar", rightToLeftPage = true)!!.text)
+  }
+
+  @Test
+  fun bulletsFromSymbolFontsAreNoDamage() {
+    val item = "\uF0B7 Madde metni burada yer alır ve devam eder.\n"
+    assertFalse(TextNormalizer.hasDamagedGlyphs(listOf(item.repeat(30))))
+    assertFalse(TextNormalizer.hasDamagedGlyphs(List(20) { "\uF0A7 Bir iki üç dört beş altı yedi sekiz dokuz on" }))
   }
 }

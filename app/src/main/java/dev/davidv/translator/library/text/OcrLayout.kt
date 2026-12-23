@@ -114,14 +114,26 @@ object OcrLayout {
   /** Smallest gap between two text lines, in median line heights, that holds a picture. */
   private const val PICTURE_MIN_LINES = 6f
 
+  /**
+   * Height ratio below which a line counts as set in other type for a block break. OCR boxes of
+   * one paragraph vary by up to a quarter (a line without ascenders, a short tail line), so only a
+   * much smaller line, such as a caption, qualifies.
+   */
+  private const val OTHER_TYPE_RATIO = 0.6f
+
+  /** Largest width of a line in other type, as a share of the wider line; a full body line never is. */
+  private const val OTHER_TYPE_MAX_WIDTH_SHARE = 0.7f
+
+  private const val SENTENCE_ENDS = ".!?…:;。！？"
+
   private const val NOISE_MAX_LETTERS = 3
   private const val NOISE_MAX_WORDS = 2
   private const val NOISE_MAX_CONFIDENCE = 0.9f
 
   /**
    * Builds blocks column by column, after leaving out what the recognizer read from inside a
-   * picture (see [pictureNoise]). A new block starts at each column, at a line set clearly
-   * smaller or larger than the one before, after a vertical gap wider than 1.5 median line heights, and at a line indented more than 1.5 median character widths
+   * picture (see [pictureNoise]). A new block starts at each column, at a line in other type (see
+   * [isSizeBreak]), after a vertical gap wider than 1.5 median line heights, and at a line indented more than 1.5 median character widths
    * past the previous line's start, and at a line separated from the previous one by a horizontal
    * gap wider than two median character widths, so side-by-side parts of an unsplit page never
    * share a block. A number-only line (a margin verse or line number) starts a block only after a
@@ -181,10 +193,11 @@ object OcrLayout {
   /**
    * Lines the recognizer read from inside a picture rather than from the text: set smaller than
    * [SMALL_LINE_RATIO] of the median line height, lying in a vertical hole of at least
-   * [PICTURE_MIN_LINES] line heights between two lines of normal size, and with no word in them
-   * (fewer than [NOISE_MAX_LETTERS] letters) or a short, unsure reading (at most
-   * [NOISE_MAX_WORDS] words below [NOISE_MAX_CONFIDENCE]). Hatching read as "5" or "Cacn" goes;
-   * a caption sentence, a sign or a signature read with confidence stays. A picture at the top or
+   * [PICTURE_MIN_LINES] line heights between two lines of normal size, and with no letter in
+   * them or a short, unsure reading (fewer than [NOISE_MAX_LETTERS] letters or at most
+   * [NOISE_MAX_WORDS] words, below [NOISE_MAX_CONFIDENCE]). Hatching read as "5" or "Cacn" goes;
+   * a caption sentence, a sign, a signature or a short line such as "— Oh!" read with confidence
+   * stays. A picture at the top or
    * the bottom of a page has no text on one side and keeps all its lines.
    */
   private fun pictureNoise(lines: List<OcrTextLine>): Set<OcrTextLine> {
@@ -208,12 +221,16 @@ object OcrLayout {
   private fun isNoise(line: OcrTextLine): Boolean {
     val letters = line.text.count { it.isLetter() }
     val words = line.text.split(' ').count { it.isNotBlank() }
-    return letters < NOISE_MAX_LETTERS || (words <= NOISE_MAX_WORDS && line.confidence < NOISE_MAX_CONFIDENCE)
+    if (letters == 0) return true
+    return (letters < NOISE_MAX_LETTERS || words <= NOISE_MAX_WORDS) && line.confidence < NOISE_MAX_CONFIDENCE
   }
 
   /**
-   * True when one of two consecutive lines is set clearly smaller than the other (a caption or a
-   * note beside body text), so the two never share a block.
+   * True when one of two consecutive lines is set in other type (a caption or a note beside body
+   * text), so the two never share a block. It needs all of: a box less than [OTHER_TYPE_RATIO] as
+   * tall as the other, the smaller line narrower than [OTHER_TYPE_MAX_WIDTH_SHARE] of the other,
+   * and nothing that carries the text on: [previous] does not end in a hyphen, and it ends a
+   * sentence or [line] does not start in lowercase. When in doubt the lines stay in one block.
    */
   private fun isSizeBreak(
     previous: OcrTextLine,
@@ -221,7 +238,13 @@ object OcrLayout {
   ): Boolean {
     val a = previous.bottom - previous.top
     val b = line.bottom - line.top
-    return minOf(a, b) < SMALL_LINE_RATIO * maxOf(a, b)
+    if (minOf(a, b) >= OTHER_TYPE_RATIO * maxOf(a, b)) return false
+    val (smaller, larger) = if (a < b) previous to line else line to previous
+    if (smaller.right - smaller.left >= OTHER_TYPE_MAX_WIDTH_SHARE * (larger.right - larger.left)) return false
+    val end = previous.text.trimEnd()
+    if (end.isEmpty() || end.last() in "-‐‑") return false
+    val start = line.text.trimStart().firstOrNull { it.isLetter() } ?: return true
+    return end.trimEnd { it in "\"'»”’)]" }.lastOrNull()?.let { it in SENTENCE_ENDS } == true || !start.isLowerCase()
   }
 
   private fun isVerticalBreak(

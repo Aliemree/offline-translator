@@ -218,10 +218,33 @@ class OcrLayoutTest {
   }
 
   @Test
-  fun lineInSmallerTypeStartsABlock() {
-    val body = ocr("Allora la bocca smesse di ridere, ma cacciò", 100f, 100f, 1400f, 170f)
-    val caption = ocr("in capo per sè e la messe", 100f, 180f, 800f, 226f)
+  fun captionInMuchSmallerTypeStartsABlock() {
+    val body = ocr("Allora la bocca smesse di ridere, ma cacciò fuori la lingua.", 100f, 100f, 1400f, 170f)
+    val caption = ocr("Il gatto e la volpe", 500f, 180f, 900f, 218f)
     val layout = OcrLayout.toRawLayout(0, listOf(body, caption), 1500, 2600, 400f, 693f, rtl = false)
     assertEquals(2, layout.blocks.size)
+  }
+
+  /** Box heights measured on scanned Turkish and Italian pages: one paragraph, uneven boxes. */
+  @Test
+  fun bodyLinesOfUnevenBoxHeightShareABlock() {
+    val pairs =
+      listOf(
+        ocr("istihlâl addedil-", 100f, 100f, 1400f, 163f) to ocr("miştir. Hammer bunu yazar.", 100f, 170f, 700f, 220f),
+        ocr("müverrihleri bu muharebe-", 100f, 100f, 1400f, 157f) to ocr("den hiç bahsetmezler.", 100f, 165f, 600f, 208f),
+        ocr("yaşayabilmek için taaddi-", 100f, 100f, 1400f, 172f) to ocr("yata ihtiyaçtan dolayı idi ki", 100f, 180f, 1400f, 237f),
+        ocr("— Smetti di ridere, ti ripeto! — urlò con voce", 100f, 100f, 1400f, 174f) to ocr("minacciosa.", 100f, 180f, 400f, 237f),
+        ocr("Lo zio gli disse che", 100f, 100f, 1400f, 174f) to ocr("non era vero.", 100f, 180f, 400f, 222f),
+      )
+    for ((first, second) in pairs) {
+      val layout = OcrLayout.toRawLayout(0, listOf(first, second), 1500, 2600, 400f, 693f, rtl = false)
+      assertEquals(first.text, 1, layout.blocks.size)
+    }
+  }
+
+  @Test
+  fun shortConfidentLineInAPictureStays() {
+    val layout = pictureLayout(OcrTextLine("— Oh!", 600f, 1200f, 700f, 1240f, 0.97f))
+    assertEquals(9, layout.texts().size)
   }
 }

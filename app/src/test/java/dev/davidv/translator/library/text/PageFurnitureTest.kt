@@ -368,4 +368,84 @@ class PageFurnitureTest {
     assertEquals(9, result.furniture.size)
     assertEquals(3, result.body.size)
   }
+
+  @Test
+  fun eTextPageMarkersAreFurniture() {
+    val gutenberg = line("[Pg 1]", 352f, 300f, fontSize = 8.9f)
+    val margin = line("[7]", 364f, 360f, fontSize = 7.1f)
+    val result = classify(page(bodyBlock(), listOf(gutenberg), listOf(margin)))
+    assertEquals(listOf("[Pg 1]", "[7]"), result.furniture.map { it.text })
+    assertEquals(5, result.body.size)
+  }
+
+  @Test
+  fun pageMarkerWrappedOntoTwoLinesIsFurniture() {
+    val opening = line("[Pg", 367f, 300f, fontSize = 8.9f)
+    val closing = line("10]", 366f, 321f, fontSize = 8.9f)
+    val result = classify(page(bodyBlock(), listOf(opening), listOf(closing)))
+    assertEquals(listOf("[Pg", "10]"), result.furniture.map { it.text })
+    assertEquals(5, result.body.size)
+    // The other half on the next page.
+    val alone = classify(page(bodyBlock(), listOf(line("[Pg", 367f, 300f, fontSize = 8.9f))))
+    assertEquals(listOf("[Pg"), alone.furniture.map { it.text })
+  }
+
+  @Test
+  fun wikisourcePageMarkerOnAHebrewPageIsFurniture() {
+    // Stored in logical order, each character drawn to the left of the one before.
+    val rtl = { l: RawLine -> l.copy(charX0 = l.charX0.reversed(), charX1 = l.charX1.reversed()) }
+    val body =
+      (0 until 4).map {
+        rtl(line("\u05D5\u05D0\u05DB\u05D5\u05E0\u05DF \u05DE\u05D1\u05D8 \u05D7\u05D3 \u05DB\u05DC\u05D4\u05D1", 72f, 200f + it * 16f))
+      }
+    val marker = rtl(line("[\u05E2\u05DE' 4]", 352f, 300f, fontSize = 9.2f))
+    val result = PageFurniture.classify(page(body, listOf(marker)), emptyList(), PageOrigin.TEXT, "he")
+    assertEquals(listOf("[\u05E2\u05DE' 4]"), result.furniture.map { it.text })
+    assertEquals(4, result.body.size)
+  }
+
+  @Test
+  fun pageMarkerInsideALineLeavesTheText() {
+    val running = line("and so it ended [Pg 13] the next morning.", 72f, 300f)
+    val result = classify(page(bodyBlock(), listOf(running)))
+    assertEquals("and so it ended the next morning.", result.body.last().text)
+    assertEquals(listOf("[Pg 13]"), result.furniture.map { it.text })
+    val kept = result.body.last()
+    assertEquals(kept.text.length, kept.charX0.size)
+    assertEquals(running.charX0["and so it ended [Pg 13] ".length], kept.charX0["and so it ended ".length])
+  }
+
+  @Test
+  fun bracketedNumberInBodyTypeAndReferencesStayBody() {
+    val numbered = line("[3]", 72f, 300f)
+    val reference = line("as Smith shows [7] and others [p. 7 ff.] argue", 72f, 320f)
+    val result = classify(page(bodyBlock(), listOf(numbered), listOf(reference)))
+    assertTrue(result.furniture.isEmpty())
+  }
+
+  @Test
+  fun lineOfOnlyCombiningMarksIsFurniture() {
+    val arabic = "\u0648\u0635\u0631\u062A \u0644\u0627 \u0623\u0633\u062A\u0637\u064A\u0639"
+    val result =
+      PageFurniture.classify(
+        page(listOf(line(arabic, 72f, 200f), line(arabic, 72f, 216f), line("\u064B", 54f, 240f, x1 = 54f + 0.01f))),
+        emptyList(),
+        PageOrigin.TEXT,
+        "ar",
+      )
+    assertEquals(listOf("\u064B"), result.furniture.map { it.text })
+    assertEquals(2, result.body.size)
+  }
+
+  @Test
+  fun sectionNumberWithADotStaysBodyOnOcrPages() {
+    for (text in listOf("3.", "12.")) {
+      val result = classify(page(listOf(line(text, 280f, 20f)), bodyBlock()), origin = PageOrigin.OCR)
+      assertEquals(text, listOf(text), result.body.take(1).map { it.text })
+    }
+    for (text in listOf(".16.", "— 16.", "—16l")) {
+      val result = classify(page(listOf(line(text, 280f, 20f)), bodyBlock()), origin = PageOrigin.OCR)
+      assertEquals(text, listOf(text), result.furniture.map { it.text })
+    }
+  }
 }

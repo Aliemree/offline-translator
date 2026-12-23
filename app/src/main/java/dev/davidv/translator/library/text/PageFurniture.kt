@@ -13,7 +13,8 @@ data class ClassifiedPage(
 
 /**
  * Separates page furniture (page numbers, running heads, footnote reference marks, whether on a
- * line of their own or raised inside a line, ruby glosses and OCR margin numbers) from body text. Every rule needs positive evidence measured on the page itself; a line
+ * line of their own or raised inside a line, ruby glosses, e-text page markers such as "[Pg 12]",
+ * stray lines of combining marks and OCR margin numbers) from body text. Every rule needs positive evidence measured on the page itself; a line
  * that no rule claims stays body text, so an unusual page loses no content.
  */
 object PageFurniture {
@@ -86,6 +87,31 @@ object PageFurniture {
 
   private const val MAX_PAGE_NUMBER_DIGITS = 4
 
+  private const val DOTS = ".·"
+
+  /**
+   * Page labels that e-texts put in brackets where a printed page began: "[Pg 12]" (Project
+   * Gutenberg), "[עמ' 4]" (Wikisource), "[p. 7]", "[S. 7]", "[стр. 7]", "[pág. 7]", "[sayfa 7]".
+   */
+  private const val PAGE_LABEL =
+    "(?:[Pp]g|[Pp]age|[Pp]p?|S|Seite|[Ss]tr|[Сс]тр|[Сс]|עמ['׳’]?|עמוד|ص|صفحة|[Pp][aá]g|[Bb]lz|[Ss]ayfa|[Ss]f)\\.?"
+
+  /** A page marker with a label, alone or inside a line, with the space before it. */
+  private val labeledPageMarker = Regex("\\s?[\\[\\]]\\s*$PAGE_LABEL\\s*(?:\\d{1,4}|$ROMAN)\\s*[\\[\\]]")
+
+  /**
+   * A bracketed number alone on a line ("[7]", "[xiv]"), or one half of a labeled marker whose
+   * other half wrapped onto the next page ("[Pg", "10]").
+   */
+  private val bracketedNumber =
+    Regex("^[\\[\\]]\\s*(?:\\d{1,4}|$ROMAN)\\s*[\\[\\]]$|^[\\[\\]]\\s*$PAGE_LABEL$|^(?:\\d{1,4}|$ROMAN)\\s*[\\[\\]]$")
+
+  /** Longest text of the two halves of a page marker wrapped onto two lines. */
+  private const val MAX_WRAPPED_MARKER_LENGTH = 16
+
+  /** Largest font of a bracketed number line, as a share of the page median, to count as a page marker. */
+  private const val PAGE_MARKER_SIZE_RATIO = 0.9f
+
   private val superscriptMark = Regex("^[\\d*†‡]+$")
   private val marginNumber = Regex("^\\d{1,4}$")
   private val digits = Regex("\\d")
@@ -122,12 +148,17 @@ object PageFurniture {
     val medianFont = median(entries.map { it.line.fontSize })
     val marginNumbers = if (origin == PageOrigin.OCR) marginNumbers(entries.map { it.line }) else emptySet()
 
+    val wrappedMarkers = wrappedPageMarkers(entries)
+
     val body = mutableListOf<TextLine>()
     val furniture = mutableListOf<TextLine>()
-    for (entry in entries) {
+    for ((index, entry) in entries.withIndex()) {
       val line = entry.line
       val isFurniture =
         (inBand(line, page.heightPt) && isBandFurniture(line, neighborHeads, origin)) ||
+          index in wrappedMarkers ||
+          isPageMarker(line, medianFont) ||
+          isMarksOnly(line.text) ||
           isSuperscript(line, entries, medianFont) ||
           isRuby(line, entries) ||
           line in marginNumbers
@@ -135,11 +166,85 @@ object PageFurniture {
         furniture.add(entry.toTextLine())
         continue
       }
-      val (text, marks) = withoutInlineMarks(line)
+      val (unmarked, pageMarkers) = withoutPageMarkers(line)
+      pageMarkers.forEach { furniture.add(Entry(entry.blockIndex, it).toTextLine()) }
+      val (text, marks) = unmarked?.let(::withoutInlineMarks) ?: (null to emptyList())
       text?.let { body.add(Entry(entry.blockIndex, it).toTextLine()) }
       marks.forEach { furniture.add(Entry(entry.blockIndex, it).toTextLine()) }
     }
     return ClassifiedPage(body, furniture)
+  }
+
+  /**
+   * True when [line] is an e-text page marker alone: a labeled one ("[Pg 12]", "[עמ' 4]"), or a
+   * bracketed number ("[7]") or half a wrapped marker ("[Pg") set in smaller type than the page's
+   * text, as margin page numbers are.
+   */
+  private fun isPageMarker(
+    line: RawLine,
+    medianFont: Float,
+  ): Boolean {
+    val text = line.text.trim()
+    if (labeledPageMarker.matchEntire(text) != null) return true
+    return bracketedNumber.matches(text) && line.fontSize < PAGE_MARKER_SIZE_RATIO * medianFont
+  }
+
+  /** Indices of consecutive line pairs that together form one labeled page marker wrapped in two ("[Pg" and "10]"). */
+  private fun wrappedPageMarkers(entries: List<Entry>): Set<Int> {
+    val result = mutableSetOf<Int>()
+    for (i in 0 until entries.lastIndex) {
+      val first = entries[i].line.text.trim()
+      val second = entries[i + 1].line.text.trim()
+      if (first.length + second.length > MAX_WRAPPED_MARKER_LENGTH) continue
+      if (labeledPageMarker.matchEntire("$first $second") != null && labeledPageMarker.matchEntire(first) == null) {
+        result += i
+        result += i + 1
+      }
+    }
+    return result
+  }
+
+  /** True when [text] holds combining marks and nothing else: a stray mark the PDF set on a line of its own. */
+  private fun isMarksOnly(text: String): Boolean {
+    if (text.isBlank()) return false
+    return text.all { it.isWhitespace() || Character.getType(it).toByte() == Character.NON_SPACING_MARK }
+  }
+
+  /**
+   * Splits labeled page markers ("[Pg 13]") out of the running text of [line], together with the
+   * space before each. Returns the rest of the line (every other character keeps its edges), or
+   * null when nothing else is left, and each marker as a line of its own.
+   */
+  private fun withoutPageMarkers(line: RawLine): Pair<RawLine?, List<RawLine>> {
+    val found = labeledPageMarker.findAll(line.text).toList()
+    if (found.isEmpty()) return line to emptyList()
+    val drop = BooleanArray(line.text.length)
+    found.forEach { match -> match.range.forEach { drop[it] = true } }
+    val markers = found.map { match -> line.pick(match.range.dropWhile { line.text[it].isWhitespace() }) }
+    val kept = line.pick(line.text.indices.filter { !drop[it] })
+    val rest =
+      line.copy(
+        text = kept.text,
+        charX0 = kept.charX0,
+        charX1 = kept.charX1,
+        charSize = kept.charSize,
+        charBaseline = kept.charBaseline,
+      )
+    return (if (rest.text.isBlank()) null else rest) to markers
+  }
+
+  /** The characters [indices] of this line with their own edges, and their sizes and baselines when the line has them. */
+  private fun RawLine.pick(indices: List<Int>): RawLine {
+    if (charSize.size == text.length && charBaseline.size == text.length && indices.isNotEmpty()) return slice(indices)
+    return copy(
+      text = String(CharArray(indices.size) { text[indices[it]] }),
+      x0 = indices.minOfOrNull { charX0[it] } ?: x0,
+      x1 = indices.maxOfOrNull { charX1[it] } ?: x1,
+      charX0 = indices.map { charX0[it] },
+      charX1 = indices.map { charX1[it] },
+      charSize = emptyList(),
+      charBaseline = emptyList(),
+    )
   }
 
   /**
@@ -283,12 +388,17 @@ object PageFurniture {
   /**
    * A page number as OCR may read it: a number of up to four digits set between dashes, dots or
    * spaces, where a dash or digit may come out as one of `l I | !` ("— 16 —" read as "—16l").
-   * At least one real digit is needed, so a short word such as "Il" is never taken.
+   * At least one real digit is needed, so a short word such as "Il" is never taken. Dots count
+   * only on both sides (".16.") or beside a dash, so a section or stanza number such as "3." stays.
    */
   private fun isOcrPageNumber(text: String): Boolean {
     val match = ocrPageNumber.matchEntire(text) ?: return false
-    val core = match.groupValues[1]
-    return core.count(Char::isDigit) in 1..MAX_PAGE_NUMBER_DIGITS
+    val core = match.groups[1] ?: return false
+    if (core.value.count(Char::isDigit) !in 1..MAX_PAGE_NUMBER_DIGITS) return false
+    val before = text.substring(0, core.range.first)
+    val after = text.substring(core.range.last + 1)
+    val dashed = (before + after).any { it in "-–—" }
+    return dashed || before.any { it in DOTS } == after.any { it in DOTS }
   }
 
   /** Page-independent form of a short line: digits removed, lowercase, whitespace collapsed. */
