@@ -179,13 +179,19 @@ class NarrationService : MediaSessionService() {
   /**
    * Opens the app on the reader of [bookId], the narrated book, when the notification or the
    * lock screen card is tapped; without a book it opens the app. An activity already running
-   * receives it as a new intent instead of being recreated.
+   * receives it as a new intent instead of being recreated. Each book has its own intent data, so
+   * the pending intent of one book is never the one updated for another.
    */
   private fun sessionActivity(bookId: String?): PendingIntent {
     val intent =
       Intent(this, MainActivity::class.java)
         .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-        .apply { if (bookId != null) putExtra(MainActivity.EXTRA_OPEN_BOOK, bookId) }
+        .apply {
+          if (bookId != null) {
+            data = MainActivity.bookUri(bookId)
+            putExtra(MainActivity.EXTRA_OPEN_BOOK, bookId)
+          }
+        }
     return PendingIntent.getActivity(this, 0, intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
   }
 

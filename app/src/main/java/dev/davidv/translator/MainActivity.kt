@@ -43,6 +43,24 @@ class MainActivity : ComponentActivity() {
     // Sent by the narration notification: the id of the narrated book, whose reader opens.
     const val EXTRA_OPEN_BOOK = "dev.aliemree.okumahane.OPEN_BOOK"
 
+    /** Data that makes the notification's intent for [bookId] distinct from any other book's. */
+    fun bookUri(bookId: String): Uri =
+      Uri
+        .Builder()
+        .scheme("okumahane")
+        .authority("book")
+        .appendPath(bookId)
+        .build()
+
+    /**
+     * The book whose reader [intent] asks to open, or null. A launch from recents replays the
+     * task's first intent, which must not open the book again.
+     */
+    fun bookToOpen(intent: Intent?): String? {
+      if (intent == null || intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return null
+      return intent.getStringExtra(EXTRA_OPEN_BOOK)
+    }
+
     // Sent by the launcher's "Camera" shortcut (res/xml/shortcuts.xml).
     const val ACTION_OPEN_LIVE_CAMERA = "dev.davidv.translator.OPEN_LIVE_CAMERA"
   }
@@ -163,7 +181,9 @@ class MainActivity : ComponentActivity() {
   private fun handleIntent(intent: Intent?) {
     Log.d("MainActivity", "Got intent $intent")
     openLanguageManager = intent?.getBooleanExtra(EXTRA_OPEN_LANGUAGE_MANAGER, false) == true
-    bookToOpen = intent?.getStringExtra(EXTRA_OPEN_BOOK)
+    bookToOpen = bookToOpen(intent)
+    // Consumed once: a later recreation from this intent does not open the book again.
+    intent?.removeExtra(EXTRA_OPEN_BOOK)
     when (intent?.action) {
       Intent.ACTION_SEND -> {
         when (val payload = parseSendIntent(intent)) {

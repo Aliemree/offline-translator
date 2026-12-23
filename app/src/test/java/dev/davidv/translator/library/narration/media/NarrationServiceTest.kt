@@ -22,6 +22,7 @@ import dev.davidv.translator.library.narration.SleepChoice
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -136,9 +137,17 @@ class NarrationServiceTest {
     }
 
     assertEquals("b1", openedBook())
+    val first = checkNotNull(session().sessionActivity)
     host.select("b2", "Başka")
     idle()
     assertEquals("b2", openedBook())
+    val second = checkNotNull(session().sessionActivity)
+
+    // One pending intent per book: the second book's intent did not overwrite the first's.
+    assertNotEquals(first, second)
+    assertFalse(shadowOf(first).savedIntent.filterEquals(shadowOf(second).savedIntent))
+    assertEquals("b1", shadowOf(first).savedIntent.getStringExtra(MainActivity.EXTRA_OPEN_BOOK))
+    assertEquals(MainActivity.bookUri("b2"), shadowOf(second).savedIntent.data)
   }
 
   @Test

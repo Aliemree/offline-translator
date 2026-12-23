@@ -327,6 +327,28 @@ class NarrationEngineBookTest {
     }
 
   @Test
+  fun endOfPageSetAfterASleepStopReadsTheHeldPage() =
+    runTest {
+      val rig = Rig(this, List(3) { List(3) { 1000L } })
+      rig.engine.start(NarrationStart(0, null))
+      advanceTimeBy(500)
+      runCurrent()
+      rig.engine.setSleepTimer(SleepTimer.EndOfPage)
+      advanceTimeBy(6000)
+      runCurrent()
+      rig.assertSleptBefore(id(0, 1), rig.frames(0, 0..2))
+
+      // The next page to hear is the held one: a new timer ends there, not at once.
+      rig.engine.setSleepTimer(SleepTimer.EndOfPage)
+      rig.engine.play()
+      advanceTimeBy(6000)
+      runCurrent()
+
+      assertEquals(listOf(id(0), id(1), id(2), id(0, 1), id(1, 1), id(2, 1)), rig.changes.map { it.id })
+      rig.assertSleptBefore(id(0, 2), rig.frames(0, 0..2) + rig.frames(1, 0..2))
+    }
+
+  @Test
   fun endOfPageTakesThePageOfANewStart() =
     runTest {
       val rig = Rig(this, List(4) { List(2) { 1000L } })
