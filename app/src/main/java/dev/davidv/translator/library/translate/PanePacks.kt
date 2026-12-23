@@ -85,4 +85,50 @@ internal fun missingTranslationLanguages(
     if (!hasFromEnglish(TARGET_LANGUAGE_CODE)) add(TARGET_LANGUAGE_CODE)
   }
 
+/** Where one part of a started offer stands in the download manager. */
+internal sealed interface PartState {
+  /** Enqueued, no bytes yet. */
+  data object Waiting : PartState
+
+  data class Running(
+    val done: Long,
+    val total: Long,
+  ) : PartState
+
+  data object Failed : PartState
+
+  /** Left the download manager without failing, so it is installed. */
+  data object Done : PartState
+}
+
+/**
+ * The progress of an offer from the state of each of its parts. A failed part fails the offer
+ * first; an offer without parts has nothing that could finish, so it fails too. A done part counts
+ * its full size and a waiting part none; the fraction is of the parts' planned sizes.
+ */
+internal fun aggregateProgress(parts: List<Pair<PackPart, PartState>>): PackProgress {
+  if (parts.isEmpty()) return PackProgress.Failed
+  if (parts.any { (_, state) -> state == PartState.Failed }) return PackProgress.Failed
+  if (parts.all { (_, state) -> state == PartState.Done }) return PackProgress.Finished
+  val total = parts.sumOf { (part, _) -> part.sizeBytes }
+  val done =
+    parts.sumOf { (part, state) ->
+      when (state) {
+        is PartState.Running -> state.done
+        PartState.Done -> part.sizeBytes
+        else -> 0L
+      }
+    }
+  return PackProgress.Running(if (total > 0) (done.toFloat() / total).coerceIn(0f, 1f) else 0f)
+}
+
+/**
+ * The bytes each plan adds, given each plan's files as (install path, size) in download order. A
+ * file several plans share is downloaded once, by the first, so later plans do not count it.
+ */
+internal fun distinctPartSizes(plans: List<List<Pair<String, Long>>>): List<Long> {
+  val seen = HashSet<String>()
+  return plans.map { files -> files.filter { (path, _) -> seen.add(path) }.sumOf { (_, size) -> size } }
+}
+
 internal const val ENGLISH_CODE = "en"

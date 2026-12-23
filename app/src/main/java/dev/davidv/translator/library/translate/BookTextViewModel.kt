@@ -126,6 +126,9 @@ class BookTextViewModel(
   val packDownload: StateFlow<PackDownload> = _packDownload.asStateFlow()
   private var packJob: Job? = null
 
+  // The pack kind whose empty offer already prepared the page again; cleared by a page result.
+  private var emptyOfferRetried: MissingPackKind? = null
+
   // Pages whose line positions do not match the rendered page; their boxes are never highlighted.
   private val untrustedPages = HashSet<Int>()
 
@@ -288,29 +291,54 @@ class BookTextViewModel(
   ) {
     if (_packDownload.value is PackDownload.Running) return
     val offer = code?.let { withContext(ioDispatcher) { packs.offer(kind, it) } }
+    // Nothing to download while the page still misses the pack a second time means the catalog
+    // and the engine disagree; only the language manager can sort that out.
+    val nothingHelped = offer != null && offer.parts.isEmpty() && emptyOfferRetried == kind
     when {
-      offer == null -> languageManagerRequests.trySend(Unit)
-      offer.parts.isEmpty() -> retry()
+      offer == null || nothingHelped -> {
+        emptyOfferRetried = null
+        languageManagerRequests.trySend(Unit)
+      }
+      offer.parts.isEmpty() -> {
+        emptyOfferRetried = kind
+        retry()
+      }
       else -> _packDownload.value = PackDownload.Confirm(offer)
     }
   }
 
   /**
-   * Downloads [offer] and follows it until it ends. A finished download leaves the pane to the
-   * pack change it causes, which prepares the page again.
+   * Downloads the parts of [offer] one after the other, each only once the one before it is
+   * installed, and follows them until the last ends or one fails. The percentage is of the whole
+   * offer. A finished download leaves the pane to the pack change it causes, which prepares the
+   * page again.
    */
   private fun startPackDownload(offer: PackOffer) {
     packJob?.cancel()
-    packs.start(offer)
     _packDownload.value = PackDownload.Running(offer, 0)
     packJob =
       viewModelScope.launch {
-        val end =
-          packs
-            .progress(offer)
-            .onEach { if (it is PackProgress.Running) _packDownload.value = PackDownload.Running(offer, percent(it.fraction)) }
-            .first { it !is PackProgress.Running }
-        _packDownload.value = if (end == PackProgress.Failed) PackDownload.Failed(offer) else PackDownload.Idle
+        val total = offer.sizeBytes
+        var installed = 0L
+        for (part in offer.parts) {
+          val single = offer.copy(parts = listOf(part))
+          packs.start(single)
+          val end =
+            packs
+              .progress(single)
+              .onEach {
+                if (it is PackProgress.Running) {
+                  val done = installed + (it.fraction * part.sizeBytes).toLong()
+                  _packDownload.value = PackDownload.Running(offer, percent(if (total > 0) done.toFloat() / total else 0f))
+                }
+              }.first { it !is PackProgress.Running }
+          if (end == PackProgress.Failed) {
+            _packDownload.value = PackDownload.Failed(offer)
+            return@launch
+          }
+          installed += part.sizeBytes
+        }
+        _packDownload.value = PackDownload.Idle
       }
   }
 
@@ -525,6 +553,7 @@ class BookTextViewModel(
     state: PaneState,
   ) {
     cache[page] = state
+    emptyOfferRetried = null
     publish(state)
   }
 

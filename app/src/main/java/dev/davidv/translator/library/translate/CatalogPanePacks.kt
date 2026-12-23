@@ -41,32 +41,26 @@ class CatalogPanePacks(
     requests(offer).forEach { (_, request) -> downloads.cancel(request.id) }
   }
 
+  /** A part that left the manager's state is installed; with no request at all the offer fails. */
   override fun progress(offer: PackOffer): Flow<PackProgress> {
     val parts = requests(offer).map { (part, request) -> part to request.id }
-    val total = parts.sumOf { (part, _) -> part.sizeBytes }
     return downloads.state
-      .map { state ->
-        val statuses = parts.map { (part, id) -> part to state[id] }
-        when {
-          statuses.any { (_, status) -> status is DownloadStatus.Failed } -> PackProgress.Failed
-          statuses.all { (_, status) -> status == null } -> PackProgress.Finished
-          else -> {
-            // A part that left the state is installed; a queued part has no bytes yet.
-            val done =
-              statuses.sumOf { (part, status) ->
-                when (status) {
-                  is DownloadStatus.Running -> status.done
-                  null -> part.sizeBytes
-                  else -> 0L
-                }
-              }
-            PackProgress.Running(if (total > 0) (done.toFloat() / total).coerceIn(0f, 1f) else 0f)
-          }
-        }
-      }.distinctUntilChanged()
+      .map { state -> aggregateProgress(parts.map { (part, id) -> part to partState(state[id]) }) }
+      .distinctUntilChanged()
   }
 
-  /** One language pack per language the pair lacks; null when the catalog cannot supply one. */
+  private fun partState(status: DownloadStatus?): PartState =
+    when (status) {
+      null -> PartState.Done
+      DownloadStatus.Queued -> PartState.Waiting
+      is DownloadStatus.Running -> PartState.Running(status.done, status.total)
+      is DownloadStatus.Failed -> PartState.Failed
+    }
+
+  /**
+   * One language pack per language the pair lacks; null when the catalog cannot supply one. A file
+   * both packs list is counted only in the first, which downloads it.
+   */
   private fun translationParts(
     catalog: LanguageCatalog,
     source: String,
@@ -78,11 +72,13 @@ class CatalogPanePacks(
         hasToEnglish = { availability(it)?.hasToEnglish == true },
         hasFromEnglish = { availability(it)?.hasFromEnglish == true },
       )
-    return missing.map { code ->
-      val plan = catalog.planDownload(code, Feature.CORE)
-      if (plan == null || plan.tasks.isEmpty()) return null
-      PackPart(code, plan.totalSize.toLong())
-    }
+    val plans =
+      missing.map { code ->
+        val plan = catalog.planDownload(code, Feature.CORE)
+        if (plan == null || plan.tasks.isEmpty()) return null
+        plan.tasks.map { it.installPath to it.sizeBytes.toLong() }
+      }
+    return missing.zip(distinctPartSizes(plans)) { code, size -> PackPart(code, size) }
   }
 
   /** The OCR pack of [code], or no part when it is installed; null when the catalog has none. */

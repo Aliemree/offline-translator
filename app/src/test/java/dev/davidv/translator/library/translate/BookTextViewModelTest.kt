@@ -881,7 +881,53 @@ class BookTextViewModelTest {
     assertEquals(95_000_000L, (vm.packDownload.value as PackDownload.Confirm).offer.sizeBytes)
 
     vm.confirmPackDownload()
-    assertEquals(listOf(offer), packs.started)
+    val first = offer.copy(parts = listOf(PackPart("de", 45_000_000)))
+    val second = offer.copy(parts = listOf(PackPart("tr", 50_000_000)))
+    awaitUntil { packs.started.toList() == listOf(first) }
+    packs.progress.value = PackProgress.Running(0.5f)
+    awaitUntil { vm.packDownload.value == PackDownload.Running(offer, 23) }
+    settle()
+    assertEquals(listOf(first), packs.started.toList())
+
+    packs.progress.value = PackProgress.Finished
+    awaitUntil { packs.started.toList() == listOf(first, second) }
+    awaitUntil { vm.packDownload.value == PackDownload.Running(offer, 47) }
+    packs.progress.value = PackProgress.Finished
+    awaitUntil { vm.packDownload.value == PackDownload.Idle }
+  }
+
+  @Test
+  fun aSecondTapWithNothingToDownloadOpensTheLanguageManager() {
+    book()
+    engine.pairs = emptySet()
+    packs.offers[MissingPackKind.TRANSLATION to "en"] = PackOffer(MissingPackKind.TRANSLATION, "en", emptyList())
+    val vm = viewModel()
+    vm.awaitPane(PaneState.MissingPack(0, MissingPackKind.TRANSLATION, "en"))
+
+    vm.downloadTranslationPack()
+    settle()
+    vm.awaitPane(PaneState.MissingPack(0, MissingPackKind.TRANSLATION, "en"))
+    assertNull(runBlocking { withTimeoutOrNull(POLL_MS) { vm.openLanguageManager.first() } })
+
+    vm.downloadTranslationPack()
+    awaitUntil { runBlocking { withTimeoutOrNull(POLL_MS) { vm.openLanguageManager.first() } } != null }
+  }
+
+  @Test
+  fun anEmptyOcrPlanOnASecondTapOpensTheLanguageManager() {
+    book()
+    access.pageFailure = { if (it == 0) MissingPackException(MissingPackKind.OCR, "en") else null }
+    packs.offers[MissingPackKind.OCR to "en"] = PackOffer(MissingPackKind.OCR, "en", emptyList())
+    val vm = viewModel()
+    vm.awaitPane(PaneState.MissingPack(0, MissingPackKind.OCR, "en"))
+
+    vm.downloadOcrPack()
+    settle()
+    vm.awaitPane(PaneState.MissingPack(0, MissingPackKind.OCR, "en"))
+    assertNull(runBlocking { withTimeoutOrNull(POLL_MS) { vm.openLanguageManager.first() } })
+
+    vm.downloadOcrPack()
+    awaitUntil { runBlocking { withTimeoutOrNull(POLL_MS) { vm.openLanguageManager.first() } } != null }
   }
 
   @Test
@@ -923,7 +969,7 @@ class BookTextViewModelTest {
     awaitUntil { vm.packDownload.value is PackDownload.Confirm }
 
     vm.confirmPackDownload()
-    awaitUntil { vm.packDownload.value == PackDownload.Running(offer, 0) }
+    awaitUntil { vm.packDownload.value == PackDownload.Running(offer, 0) && packs.started.size == 1 }
     packs.progress.value = PackProgress.Running(0.42f)
     awaitUntil { vm.packDownload.value == PackDownload.Running(offer, 42) }
 
@@ -945,14 +991,14 @@ class BookTextViewModelTest {
     vm.downloadTranslationPack()
     awaitUntil { vm.packDownload.value is PackDownload.Confirm }
     vm.confirmPackDownload()
+    awaitUntil { packs.started.size == 1 }
 
     packs.progress.value = PackProgress.Failed
     awaitUntil { vm.packDownload.value == PackDownload.Failed(offer) }
     assertTrue(vm.pane.value is PaneState.MissingPack)
 
     vm.retryPackDownload()
-    awaitUntil { vm.packDownload.value == PackDownload.Running(offer, 0) }
-    assertEquals(2, packs.started.size)
+    awaitUntil { vm.packDownload.value == PackDownload.Running(offer, 0) && packs.started.size == 2 }
 
     vm.cancelPackDownload()
     assertEquals(listOf(offer), packs.cancelled)
