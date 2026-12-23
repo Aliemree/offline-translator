@@ -11,7 +11,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
+import dev.davidv.translator.DownloadId
 import dev.davidv.translator.DownloadRequest
+import dev.davidv.translator.DownloadStatus
 import dev.davidv.translator.Feature
 import dev.davidv.translator.PcmAudio
 import dev.davidv.translator.PcmAudioPlayer
@@ -53,7 +55,16 @@ fun VoiceSettingsRoute(
   DisposableEffect(settings) { onDispose { settings.close() } }
   val model = settings.model
   val state by model.state.collectAsState()
-  var confirmDownload by rememberSaveable(bookId) { mutableStateOf(false) }
+  // The language whose voice download waits for confirmation.
+  var confirming by rememberSaveable(bookId) { mutableStateOf<String?>(null) }
+  // A first download asks first; a retry after a failure starts at once.
+  val request: (VoiceDownloadOffer?) -> Unit = { offer ->
+    when {
+      offer == null || !offer.startable -> Unit
+      offer.download is VoicePackDownload.Failed -> model.download(offer)
+      else -> confirming = offer.language
+    }
+  }
   VoiceSettingsSheet(
     state = state,
     onSelect = model::select,
@@ -61,21 +72,23 @@ fun VoiceSettingsRoute(
     onBookOnly = model::setBookOnly,
     onReadMode = model::setReadMode,
     onPreview = model::preview,
-    onDownloadSourceVoice = { if (state.missingVoice != null) confirmDownload = true },
+    onDownloadSourceVoice = { request(state.originalVoiceDownload) },
     onDismiss = onDismiss,
     onChooseLanguage = onChooseLanguage,
+    onDownloadVoice = { request(state.spokenVoiceDownload) },
+    onStopPreview = model::stopPreview,
   )
-  val offer = state.missingVoice
-  if (confirmDownload && offer != null) {
+  val offer = listOfNotNull(state.spokenVoiceDownload, state.originalVoiceDownload).firstOrNull { it.language == confirming }
+  if (offer != null) {
     MissingVoiceDialog(
       languageName = offer.languageName,
       sizeBytes = offer.sizeBytes,
       licenseRes = offer.licenseRes,
       onDownload = {
-        confirmDownload = false
-        model.downloadMissingVoice()
+        confirming = null
+        model.download(offer)
       },
-      onDismiss = { confirmDownload = false },
+      onDismiss = { confirming = null },
     )
   }
 }
@@ -133,14 +146,14 @@ private class AppVoiceSettings(
             hasVoice = { catalog().hasTtsVoices(it) },
             resolveVoice = app.speechService::resolveVoice,
             setVoice = session::setVoice,
+            clearBookVoice = session::clearBookVoice,
             setReadMode = session::setReadMode,
             pauseNarration = {
-              if (session.state.value.snapshot.status in PLAYING) {
-                // Through the media session, so the pause gives focus back and leaves no resume
-                // pending when the preview takes focus.
-                if (!remote.pause()) session.pause()
-                withTimeoutOrNull(PAUSE_WAIT_MS) { session.state.first { it.snapshot.status !in PLAYING } }
-              }
+              // With a book bound the pause always goes through the media session, also when
+              // narration is paused already: a pause after a transient focus loss still has a
+              // resume pending, and only a user pause there cancels it.
+              if (session.state.value.bookId != null && !remote.pause()) session.pause()
+              withTimeoutOrNull(PAUSE_WAIT_MS) { session.state.first { it.snapshot.status !in PLAYING } } != null
             },
             synthesize = { text, language, voice, speed -> app.narrationSynth().synthesize(text, language, voice, speed) },
             previewText = { language ->
@@ -159,6 +172,7 @@ private class AppVoiceSettings(
               catalog().languageByCode(code)?.let { app.downloadManager.enqueue(DownloadRequest.Tts(it, packId)) }
             },
             changes = app.catalogRepository.catalog.drop(1).map { },
+            downloads = app.downloadManager.state.map(::voicePackDownloads),
           ),
         scope = scope,
       )
@@ -177,6 +191,23 @@ private class AppVoiceSettings(
     const val PAUSE_WAIT_MS = 2_000L
   }
 }
+
+/** The voice pack downloads among [all] downloads; a queued download counts as running at 0 %. */
+private fun voicePackDownloads(all: Map<DownloadId, DownloadStatus>): Map<VoicePackKey, VoicePackDownload> {
+  val result = HashMap<VoicePackKey, VoicePackDownload>()
+  for ((id, status) in all) {
+    if (id !is DownloadId.Tts) continue
+    result[VoicePackKey(id.language.code, id.packId)] =
+      when (status) {
+        DownloadStatus.Queued -> VoicePackDownload.Running(0)
+        is DownloadStatus.Running -> VoicePackDownload.Running((status.fraction * FULL_PERCENT).toInt())
+        is DownloadStatus.Failed -> VoicePackDownload.Failed
+      }
+  }
+  return result
+}
+
+private const val FULL_PERCENT = 100
 
 /** Plays previews with the app's [PcmAudioPlayer], one player per preview. */
 private class PcmPreviewPlayer(

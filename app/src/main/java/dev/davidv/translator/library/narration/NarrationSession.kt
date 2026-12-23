@@ -419,6 +419,15 @@ class NarrationSession(
   }
 
   /**
+   * Removes [bookId]'s own voice and speed, so it follows the global speech settings again; the
+   * global settings are not changed. Applies like [setVoice] when [bookId] is the selected book.
+   */
+  suspend fun clearBookVoice(bookId: String) {
+    settingsDao.setNarrationVoice(bookId, null, null)
+    refresh(bookId)
+  }
+
+  /**
    * The book narrated last and where it resumes, or null when there is none or it was deleted. A
    * book whose narration reached its end resumes from its beginning.
    */

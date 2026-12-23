@@ -421,6 +421,23 @@ class NarrationSessionTest {
   }
 
   @Test
+  fun clearBookVoiceFollowsGlobalAndKeepsIt() {
+    addBook("b1", "tr", voiceName = "$TR_PACK|ayse", speed = 1.3f)
+    settings = AppSettings().withNarrationVoice("tr", VoiceOverride(TR_PACK, "fatma"), 0.8f)
+    val before = settings
+    val session = session()
+    runBlocking { session.startBook("b1") }
+
+    runBlocking { session.clearBookVoice("b1") }
+
+    val row = runBlocking { db.bookSettingsDao().get("b1") }!!
+    assertNull(row.voiceName)
+    assertNull(row.speechSpeed)
+    assertEquals(before, settings)
+    assertEquals(Triple("tr", null, null), resolveCalls.last())
+  }
+
+  @Test
   fun startingOtherBookStopsFirst() {
     addBook("b1", "tr")
     addBook("b2", "tr")

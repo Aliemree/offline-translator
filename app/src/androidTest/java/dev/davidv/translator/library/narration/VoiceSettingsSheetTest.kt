@@ -10,6 +10,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
@@ -34,9 +37,11 @@ import dev.davidv.translator.R
 import dev.davidv.translator.ResolvedVoice
 import dev.davidv.translator.library.narration.ui.BookVoiceSettings
 import dev.davidv.translator.library.narration.ui.MissingVoiceDialog
+import dev.davidv.translator.library.narration.ui.PreviewNote
 import dev.davidv.translator.library.narration.ui.VoiceDownloadOffer
 import dev.davidv.translator.library.narration.ui.VoiceOptionSource
 import dev.davidv.translator.library.narration.ui.VoiceOptionUi
+import dev.davidv.translator.library.narration.ui.VoicePackDownload
 import dev.davidv.translator.library.narration.ui.VoicePreviewPlayer
 import dev.davidv.translator.library.narration.ui.VoiceSettingsModel
 import dev.davidv.translator.library.narration.ui.VoiceSettingsPorts
@@ -53,6 +58,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import java.text.NumberFormat
 import java.util.Collections
 
 @RunWith(AndroidJUnit4::class)
@@ -72,7 +78,8 @@ class VoiceSettingsSheetTest {
   private fun state(
     readMode: ReadMode? = ReadMode.TRANSLATION,
     originalAvailable: Boolean = true,
-    missingVoice: VoiceDownloadOffer? = null,
+    originalVoiceDownload: VoiceDownloadOffer? = null,
+    spokenVoiceDownload: VoiceDownloadOffer? = null,
   ) = VoiceSheetState(
     bookId = "b1",
     voices = listOf(dfki),
@@ -83,7 +90,8 @@ class VoiceSettingsSheetTest {
     originalAvailable = originalAvailable,
     sourceLanguage = "en",
     previewing = false,
-    missingVoice = missingVoice,
+    originalVoiceDownload = originalVoiceDownload,
+    spokenVoiceDownload = spokenVoiceDownload,
   )
 
   private fun showSheet(
@@ -107,8 +115,10 @@ class VoiceSettingsSheetTest {
           },
           onReadMode = { calls += "mode $it" },
           onPreview = { calls += "preview" },
-          onDownloadSourceVoice = { calls += "download" },
+          onDownloadSourceVoice = { calls += "download original" },
           onDismiss = {},
+          onDownloadVoice = { calls += "download spoken" },
+          onStopPreview = { calls += "stop" },
         )
       }
       if (fontScale == null) {
@@ -133,7 +143,12 @@ class VoiceSettingsSheetTest {
       .assertTextContains(context.getString(R.string.voice_license_dfki))
     composeRule.onNodeWithTag("read-mode-TRANSLATION").assertIsSelected()
 
-    composeRule.onNodeWithTag("voice-speed").performScrollTo().performSemanticsAction(SemanticsActions.SetProgress) { it(1.5f) }
+    val shown = NumberFormat.getNumberInstance().apply { minimumFractionDigits = 1 }.format(1.2f)
+    composeRule
+      .onNodeWithTag("voice-speed")
+      .performScrollTo()
+      .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, context.getString(R.string.voice_speed_state, shown)))
+      .performSemanticsAction(SemanticsActions.SetProgress) { it(1.5f) }
     composeRule.onNodeWithTag("voice-book-only").performScrollTo().assertIsOff().performClick().assertIsOn()
     composeRule.onNodeWithTag("voice-preview").performScrollTo().performClick()
     composeRule.onNodeWithTag("read-mode-ORIGINAL").performScrollTo().performClick()
@@ -150,12 +165,96 @@ class VoiceSettingsSheetTest {
   @Test
   fun originalOptionWithoutVoiceOpensDownload() {
     val calls = mutableListOf<String>()
-    showSheet(state(originalAvailable = false, missingVoice = OFFER), calls = calls)
+    showSheet(state(originalAvailable = false, originalVoiceDownload = OFFER), calls = calls)
 
-    composeRule.onNodeWithTag("voice-download").performScrollTo().assertIsDisplayed()
+    composeRule.onNodeWithTag("voice-download-original").performScrollTo().assertIsDisplayed()
     composeRule.onNodeWithTag("read-mode-ORIGINAL").performScrollTo().assertIsEnabled().performClick()
 
-    composeRule.runOnIdle { assertEquals(listOf("download"), calls) }
+    composeRule.runOnIdle { assertEquals(listOf("download original"), calls) }
+  }
+
+  @Test
+  fun eachMissingVoiceHasItsOwnDownload() {
+    val calls = mutableListOf<String>()
+    val turkish = VoiceDownloadOffer("tr", "Türkçe", "tts-piper-tr-tr-dfki-medium", 60_000_000L, R.string.voice_license_dfki)
+    showSheet(
+      state(
+        originalAvailable = false,
+        originalVoiceDownload = OFFER,
+        spokenVoiceDownload = turkish,
+      ).copy(voices = emptyList(), selected = null),
+      calls = calls,
+    )
+
+    composeRule.onNodeWithTag("voice-download-original").performScrollTo().performClick()
+    composeRule.onNodeWithTag("voice-download").performScrollTo().performClick()
+
+    composeRule.runOnIdle { assertEquals(listOf("download original", "download spoken"), calls) }
+  }
+
+  @Test
+  fun runningDownloadShowsProgressAndCannotStartAgain() {
+    val calls = mutableListOf<String>()
+    val running = OFFER.copy(download = VoicePackDownload.Running(45))
+    showSheet(state(originalAvailable = false, originalVoiceDownload = running), calls = calls)
+
+    composeRule
+      .onNodeWithTag("voice-download-original", useUnmergedTree = true)
+      .performScrollTo()
+      .assertIsNotEnabled()
+      .assertTextContains(context.getString(R.string.voice_downloading, 45))
+    composeRule.onNodeWithTag("read-mode-ORIGINAL").assertIsNotEnabled()
+  }
+
+  @Test
+  fun failedDownloadOffersRetry() {
+    val calls = mutableListOf<String>()
+    showSheet(state(originalAvailable = false, originalVoiceDownload = OFFER.copy(download = VoicePackDownload.Failed)), calls = calls)
+
+    composeRule.onNodeWithTag("voice-download-original-retry").performScrollTo().performClick()
+
+    composeRule.runOnIdle { assertEquals(listOf("download original"), calls) }
+  }
+
+  @Test
+  fun languageWithoutPackDisablesOriginal() {
+    val calls = mutableListOf<String>()
+    showSheet(state(originalAvailable = false, originalVoiceDownload = OFFER.copy(packId = null)), calls = calls)
+
+    composeRule.onNodeWithTag("read-mode-ORIGINAL").assertIsNotEnabled()
+    composeRule
+      .onNodeWithTag("voice-download-original-unavailable")
+      .performScrollTo()
+      .assertTextContains(context.getString(R.string.voice_no_pack, "English"))
+    composeRule.runOnIdle { assertTrue(calls.isEmpty()) }
+  }
+
+  @Test
+  fun previewShowsStopAndItsNote() {
+    val calls = mutableListOf<String>()
+    showSheet(state().copy(previewing = true, previewPreparing = true), calls = calls)
+
+    composeRule.onNodeWithTag("voice-preview-preparing", useUnmergedTree = true).assertExists()
+    composeRule.onNodeWithTag("voice-preview-stop").performScrollTo().performClick()
+    composeRule.runOnIdle { assertEquals(listOf("stop"), calls) }
+  }
+
+  @Test
+  fun narrationThatKeepsPlayingIsReported() {
+    showSheet(state().copy(previewNote = PreviewNote.NARRATION_BUSY))
+
+    composeRule
+      .onNodeWithTag("voice-preview-note")
+      .performScrollTo()
+      .assertTextContains(context.getString(R.string.voice_preview_busy))
+  }
+
+  @Test
+  fun loadingShowsProgress() {
+    showSheet(state().copy(loading = true))
+
+    composeRule.onNodeWithTag("voice-loading").assertIsDisplayed()
+    assertTrue(composeRule.onAllNodesWithTag("voice-option-dfki").fetchSemanticsNodes().isEmpty())
   }
 
   @Test
@@ -177,12 +276,12 @@ class VoiceSettingsSheetTest {
 
   @Test
   fun largeFontKeepsControlsReachable() {
-    showSheet(state(originalAvailable = false, missingVoice = OFFER), fontScale = 2f)
+    showSheet(state(originalAvailable = false, originalVoiceDownload = OFFER), fontScale = 2f)
 
     for (tag in listOf(
       "read-mode-TRANSLATION",
       "read-mode-ORIGINAL",
-      "voice-download",
+      "voice-download-original",
       "voice-option-dfki",
       "voice-preview",
       "voice-book-only",
@@ -234,8 +333,12 @@ class VoiceSettingsSheetTest {
             hasVoice = { true },
             resolveVoice = { language, override, speed -> ResolvedVoice(language, override?.packId, override?.voiceName, speed ?: 1f) },
             setVoice = { _, _, _, _, _ -> },
+            clearBookVoice = {},
             setReadMode = { _, _ -> },
-            pauseNarration = { calls += "pause" },
+            pauseNarration = {
+              calls += "pause"
+              true
+            },
             synthesize = { _, _, _, _ ->
               calls += "synthesize"
               listOf(PcmAudio(22_050, ShortArray(1)))

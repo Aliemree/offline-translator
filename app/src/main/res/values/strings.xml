@@ -480,4 +480,12 @@
     <string name="missing_voice_body">Download the %1$s voice pack (%2$s)?</string>
     <string name="missing_voice_download">Download</string>
     <string name="settings_narration">Narration</string>
+    <string name="voice_preview_stop">Stop</string>
+    <string name="voice_preview_busy">Narration didn\'t pause, so the preview wasn\'t played.</string>
+    <string name="voice_preview_failed">The preview couldn\'t be played.</string>
+    <string name="voice_speed_label">Speed</string>
+    <string name="voice_downloading">Downloading… %1$d%%</string>
+    <string name="voice_download_failed">Download failed — try again</string>
+    <string name="voice_no_pack">No voice pack is available for %1$s</string>
+    <string name="voice_speed_state">%1$s×</string>
 </resources>

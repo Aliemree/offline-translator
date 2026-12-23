@@ -9,6 +9,7 @@ import dev.davidv.translator.library.translate.BookLanguage
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
@@ -70,6 +71,10 @@ class VoiceSettingsModelTest {
   private val changes = MutableSharedFlow<Unit>()
   private val player = FakePlayer()
   private var pauseGate: CompletableDeferred<Unit>? = null
+  private var narrationPauses = true
+  private val cleared = mutableListOf<String>()
+  private val packs = mutableMapOf("tr" to "tts-piper-tr", "en" to "tts-piper-en")
+  private val downloadStates = MutableStateFlow<Map<VoicePackKey, VoicePackDownload>>(emptyMap())
 
   private fun ports() =
     VoiceSettingsPorts(
@@ -82,6 +87,10 @@ class VoiceSettingsModelTest {
         ResolvedVoice(lang, voice?.packId, voice?.voiceName, speed ?: globalSpeed)
       },
       setVoice = { bookId, lang, voice, speed, bookOnly -> writes += VoiceWrite(bookId, lang, voice, speed, bookOnly) },
+      clearBookVoice = { bookId ->
+        cleared += bookId
+        bookVoice = bookVoice.copy(voice = null, speed = null)
+      },
       setReadMode = { bookId, mode ->
         modeWrites += bookId to mode
         bookVoice = bookVoice.copy(readMode = mode)
@@ -89,6 +98,7 @@ class VoiceSettingsModelTest {
       pauseNarration = {
         calls += "pause"
         pauseGate?.await()
+        narrationPauses
       },
       synthesize = { text, lang, voice, speed ->
         calls += "synthesize $text $lang ${voice.voiceName} $speed"
@@ -96,11 +106,12 @@ class VoiceSettingsModelTest {
       },
       previewText = { "örnek-$it" },
       player = player,
-      defaultVoicePack = { "tts-piper-$it" },
+      defaultVoicePack = { packs[it] },
       voicePackSize = { 63_000_000L },
       languageName = { if (it == "en") "English" else it },
       downloadVoice = { lang, pack -> downloads += lang to pack },
       changes = changes,
+      downloads = downloadStates,
     )
 
   private fun TestScope.model(bookId: String? = "b1"): VoiceSettingsModel {
@@ -169,6 +180,23 @@ class VoiceSettingsModelTest {
     }
 
   @Test
+  fun bookOnlyOffRevertsToGlobalWithoutChangingIt() =
+    runTest {
+      globalSpeed = 0.9f
+      bookVoice = BookVoiceSettings(ReadMode.TRANSLATION, VoiceOverride(DFKI_PACK, "dfki"), 1.4f)
+      val model = model()
+
+      model.setBookOnly(false)
+      runCurrent()
+
+      assertEquals(listOf("b1"), cleared)
+      // The global voice and speed are left as they are.
+      assertTrue(writes.toString(), writes.isEmpty())
+      assertFalse(model.state.value.bookOnly)
+      assertEquals(0.9f, model.state.value.speed)
+    }
+
+  @Test
   fun globalWritesSettingsManager() =
     runTest {
       globalSpeed = 0.9f
@@ -226,13 +254,15 @@ class VoiceSettingsModelTest {
       val state = model.state.value
       assertEquals(ReadMode.TRANSLATION, state.readMode)
       assertFalse(state.originalAvailable)
-      assertEquals(VoiceDownloadOffer("en", "English", "tts-piper-en", 63_000_000L, null), state.missingVoice)
+      val offer = VoiceDownloadOffer("en", "English", "tts-piper-en", 63_000_000L, null)
+      assertEquals(offer, state.originalVoiceDownload)
+      assertNull(state.spokenVoiceDownload)
 
       model.setReadMode(ReadMode.ORIGINAL)
       runCurrent()
       assertTrue(modeWrites.isEmpty())
 
-      model.downloadMissingVoice()
+      model.download(offer)
       assertEquals(listOf("en" to "tts-piper-en"), downloads)
 
       // The installed voice reaches the sheet with the next catalog change.
@@ -240,7 +270,85 @@ class VoiceSettingsModelTest {
       changes.emit(Unit)
       runCurrent()
       assertTrue(model.state.value.originalAvailable)
-      assertNull(model.state.value.missingVoice)
+      assertNull(model.state.value.originalVoiceDownload)
+    }
+
+  @Test
+  fun freshInstallOffersEachVoiceForItsOwnControl() =
+    runTest {
+      language = BookLanguage("en", translate = true)
+      voices.clear()
+      val model = model()
+
+      val state = model.state.value
+      assertEquals("tr", state.spokenVoiceDownload?.language)
+      assertEquals("tts-piper-tr", state.spokenVoiceDownload?.packId)
+      assertEquals("en", state.originalVoiceDownload?.language)
+      assertEquals("tts-piper-en", state.originalVoiceDownload?.packId)
+
+      // "Read original" downloads the English voice, never the Turkish one.
+      model.download(state.originalVoiceDownload!!)
+      model.download(state.spokenVoiceDownload!!)
+      assertEquals(listOf("en" to "tts-piper-en", "tr" to "tts-piper-tr"), downloads)
+    }
+
+  @Test
+  fun englishVoiceInstalledLeavesOnlyTheTurkishVoiceToDownload() =
+    runTest {
+      language = BookLanguage("en", translate = true)
+      voices.clear()
+      voices["en"] = listOf(VoiceOptionSource("tts-piper-en-us-amy-medium", "amy", "Amy"))
+      val model = model()
+
+      assertEquals("tr", model.state.value.spokenVoiceDownload?.language)
+      assertNull(model.state.value.originalVoiceDownload)
+      assertTrue(model.state.value.originalAvailable)
+    }
+
+  @Test
+  fun languageWithoutAPackCannotBeDownloaded() =
+    runTest {
+      language = BookLanguage("en", translate = true)
+      packs.remove("en")
+      val model = model()
+
+      val offer = model.state.value.originalVoiceDownload!!
+      assertNull(offer.packId)
+      assertFalse(offer.startable)
+      model.download(offer)
+      assertTrue(downloads.isEmpty())
+    }
+
+  @Test
+  fun downloadProgressFailureRetryAndInstall() =
+    runTest {
+      language = BookLanguage("en", translate = true)
+      val model = model()
+      val offer = model.state.value.originalVoiceDownload!!
+      val key = VoicePackKey("en", "tts-piper-en")
+
+      model.download(offer)
+      assertEquals(VoicePackDownload.Running(0), model.state.value.originalVoiceDownload?.download)
+      downloadStates.value = mapOf(key to VoicePackDownload.Running(40))
+      runCurrent()
+      assertEquals(VoicePackDownload.Running(40), model.state.value.originalVoiceDownload?.download)
+      // A running download is not started twice.
+      model.download(model.state.value.originalVoiceDownload!!)
+      assertEquals(1, downloads.size)
+
+      downloadStates.value = mapOf(key to VoicePackDownload.Failed)
+      runCurrent()
+      assertEquals(VoicePackDownload.Failed, model.state.value.originalVoiceDownload?.download)
+      model.download(model.state.value.originalVoiceDownload!!)
+      assertEquals(2, downloads.size)
+
+      downloadStates.value = mapOf(key to VoicePackDownload.Running(90))
+      runCurrent()
+      voices["en"] = listOf(VoiceOptionSource("tts-piper-en-us-amy-medium", "amy", "Amy"))
+      downloadStates.value = emptyMap()
+      runCurrent()
+      assertTrue(model.state.value.originalAvailable)
+      assertNull(model.state.value.originalVoiceDownload)
     }
 
   @Test
@@ -253,7 +361,8 @@ class VoiceSettingsModelTest {
       assertEquals(ReadMode.ORIGINAL, state.readMode)
       assertFalse(state.translationAvailable)
       assertTrue(state.voices.isEmpty())
-      assertEquals("en", state.missingVoice?.language)
+      assertEquals("en", state.spokenVoiceDownload?.language)
+      assertNull(state.originalVoiceDownload)
 
       model.setReadMode(ReadMode.TRANSLATION)
       runCurrent()
@@ -290,15 +399,45 @@ class VoiceSettingsModelTest {
       // Synthesis waits until narration has paused.
       assertEquals(listOf("pause"), calls)
       assertTrue(model.state.value.previewing)
+      assertTrue(model.state.value.previewPreparing)
 
       gate.complete(Unit)
       runCurrent()
       assertEquals(listOf("pause", "synthesize örnek-tr tr dfki 1.5"), calls)
       assertNotNull(player.played)
       assertTrue(model.state.value.previewing)
+      assertFalse(model.state.value.previewPreparing)
 
       player.finish()
       assertFalse(model.state.value.previewing)
+    }
+
+  @Test
+  fun previewIsNotPlayedWhileNarrationKeepsPlaying() =
+    runTest {
+      narrationPauses = false
+      val model = model()
+
+      model.preview()
+      runCurrent()
+
+      assertEquals(listOf("pause"), calls)
+      assertNull(player.played)
+      assertFalse(model.state.value.previewing)
+      assertEquals(PreviewNote.NARRATION_BUSY, model.state.value.previewNote)
+    }
+
+  @Test
+  fun failedSynthesisEndsThePreviewWithANote() =
+    runTest {
+      val model = VoiceSettingsModel("b1", ports().let { failing(it) }, backgroundScope, StandardTestDispatcher(testScheduler))
+      runCurrent()
+
+      model.preview()
+      runCurrent()
+
+      assertFalse(model.state.value.previewing)
+      assertEquals(PreviewNote.FAILED, model.state.value.previewNote)
     }
 
   @Test
@@ -347,6 +486,26 @@ class VoiceSettingsModelTest {
 
       assertEquals(listOf("pause", "synthesize örnek-en en amy 1.0"), calls)
     }
+
+  private fun failing(ports: VoiceSettingsPorts) =
+    VoiceSettingsPorts(
+      bookLanguage = ports.bookLanguage,
+      bookVoice = ports.bookVoice,
+      installedVoices = ports.installedVoices,
+      hasVoice = ports.hasVoice,
+      resolveVoice = ports.resolveVoice,
+      setVoice = ports.setVoice,
+      clearBookVoice = ports.clearBookVoice,
+      setReadMode = ports.setReadMode,
+      pauseNarration = ports.pauseNarration,
+      synthesize = { _, _, _, _ -> throw IllegalStateException("no model") },
+      previewText = ports.previewText,
+      player = ports.player,
+      defaultVoicePack = ports.defaultVoicePack,
+      voicePackSize = ports.voicePackSize,
+      languageName = ports.languageName,
+      downloadVoice = ports.downloadVoice,
+    )
 
   private companion object {
     const val DFKI_PACK = "tts-piper-tr-tr-dfki-medium"

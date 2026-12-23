@@ -18,7 +18,9 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
@@ -29,31 +31,41 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
 import dev.davidv.translator.R
 import dev.davidv.translator.library.narration.ReadMode
+import dev.davidv.translator.quantizePlaybackSpeed
 import java.text.NumberFormat
 
 /**
  * The narration voice settings: the source a foreign book is read from, the voice with its
  * licence note, a preview, the speed and, for a book, whether the choice is the book's own.
  *
- * A reading that needs a missing voice stays tappable and asks for its download through
- * [onDownloadSourceVoice]; a book read untranslated or of unknown language links to its language
- * choice through [onChooseLanguage]. The content scrolls, so every control stays reachable at
- * large font sizes and in landscape.
+ * A missing voice is offered next to the control that needs it: the original-language voice under
+ * "Read original" ([onDownloadSourceVoice]) and the voice of the language being read above the
+ * voice list ([onDownloadVoice]). A download in progress shows its percentage; a failed one offers
+ * a retry through the same callback; a language without any pack says so and offers nothing. A
+ * book read untranslated or of unknown language links to its language choice through
+ * [onChooseLanguage]. The content scrolls, so every control stays reachable at large font sizes
+ * and in landscape.
  *
  * The speed is a slider with a step button on each side: the speech speed control of the
  * translator screen has buttons smaller than a 48 dp touch target, and a slider alone is hard to
- * set to one exact step.
+ * set to one exact step. The slider shows its value while dragged and reports it through
+ * [onSpeed] only when released.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -67,90 +79,135 @@ fun VoiceSettingsSheet(
   onDownloadSourceVoice: () -> Unit,
   onDismiss: () -> Unit,
   onChooseLanguage: () -> Unit = {},
+  onDownloadVoice: () -> Unit = {},
+  onStopPreview: () -> Unit = {},
 ) {
   val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
   ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState, modifier = Modifier.testTag("voice-sheet")) {
-    VoiceSettingsContent(state, onSelect, onSpeed, onBookOnly, onReadMode, onPreview, onDownloadSourceVoice, onChooseLanguage)
+    Column(
+      modifier =
+        Modifier
+          .fillMaxWidth()
+          .verticalScroll(rememberScrollState())
+          .padding(horizontal = 24.dp)
+          .padding(bottom = 24.dp),
+      verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+      Text(stringResource(R.string.voice_settings_title), style = MaterialTheme.typography.headlineSmall)
+      if (state.loading) {
+        CircularProgressIndicator(modifier = Modifier.padding(16.dp).testTag("voice-loading"))
+      } else {
+        SourceSection(state, onReadMode, onDownloadSourceVoice, onChooseLanguage)
+        state.spokenVoiceDownload?.let { DownloadLine(it, "voice-download", onDownloadVoice) }
+        if (state.voices.isNotEmpty()) {
+          VoiceSection(state, onSelect, onSpeed, onBookOnly, onPreview, onStopPreview)
+        }
+      }
+    }
   }
 }
 
 @Composable
-internal fun VoiceSettingsContent(
+private fun SourceSection(
+  state: VoiceSheetState,
+  onReadMode: (ReadMode) -> Unit,
+  onDownloadSourceVoice: () -> Unit,
+  onChooseLanguage: () -> Unit,
+) {
+  if (state.languageUnknown) {
+    LinkButton(stringResource(R.string.narration_language_unknown), "voice-choose-language", enabled = true, onChooseLanguage)
+  }
+  val mode = state.readMode ?: return
+  val originalOffer = state.originalVoiceDownload
+  Column(Modifier.selectableGroup()) {
+    ChoiceRow(
+      label = stringResource(R.string.narration_source_translation),
+      selected = mode == ReadMode.TRANSLATION,
+      enabled = state.translationAvailable,
+      tag = "read-mode-TRANSLATION",
+      onClick = { onReadMode(ReadMode.TRANSLATION) },
+    )
+    // Without a voice of the book's language the original offers that voice, when there is one.
+    ChoiceRow(
+      label = stringResource(R.string.narration_source_original),
+      selected = mode == ReadMode.ORIGINAL,
+      enabled = state.originalAvailable || mode == ReadMode.ORIGINAL || originalOffer?.startable == true,
+      tag = "read-mode-ORIGINAL",
+      onClick = {
+        when {
+          state.originalAvailable -> onReadMode(ReadMode.ORIGINAL)
+          originalOffer?.startable == true -> onDownloadSourceVoice()
+        }
+      },
+    )
+  }
+  originalOffer?.let { DownloadLine(it, "voice-download-original", onDownloadSourceVoice) }
+  if (!state.translationAvailable) {
+    LinkButton(stringResource(R.string.narration_source_translation_off), "voice-translation-off", enabled = true, onChooseLanguage)
+  }
+}
+
+/** The download state of [offer]: a download link, its progress, a retry, or that no pack exists. */
+@Composable
+private fun DownloadLine(
+  offer: VoiceDownloadOffer,
+  tag: String,
+  onDownload: () -> Unit,
+) {
+  val download = offer.download
+  when {
+    offer.packId == null ->
+      Text(
+        stringResource(R.string.voice_no_pack, offer.languageName),
+        style = MaterialTheme.typography.bodyMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.testTag("$tag-unavailable"),
+      )
+    download is VoicePackDownload.Running ->
+      Column(Modifier.fillMaxWidth().testTag("$tag-progress"), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        LinkButton(stringResource(R.string.voice_downloading, download.percent), tag, enabled = false, onDownload)
+        LinearProgressIndicator(progress = { download.percent / FULL_PERCENT }, modifier = Modifier.fillMaxWidth())
+      }
+    download is VoicePackDownload.Failed ->
+      LinkButton(stringResource(R.string.voice_download_failed), "$tag-retry", enabled = true, onDownload)
+    else -> LinkButton(stringResource(R.string.narration_source_no_voice), tag, enabled = true, onDownload)
+  }
+}
+
+@Composable
+private fun VoiceSection(
   state: VoiceSheetState,
   onSelect: (VoiceOptionUi) -> Unit,
   onSpeed: (Float) -> Unit,
   onBookOnly: (Boolean) -> Unit,
-  onReadMode: (ReadMode) -> Unit,
   onPreview: () -> Unit,
-  onDownloadSourceVoice: () -> Unit,
-  onChooseLanguage: () -> Unit,
+  onStopPreview: () -> Unit,
 ) {
-  Column(
-    modifier =
-      Modifier
-        .fillMaxWidth()
-        .verticalScroll(rememberScrollState())
-        .padding(horizontal = 24.dp)
-        .padding(bottom = 24.dp),
-    verticalArrangement = Arrangement.spacedBy(8.dp),
-  ) {
-    Text(stringResource(R.string.voice_settings_title), style = MaterialTheme.typography.headlineSmall)
-    if (state.languageUnknown) {
-      LinkButton(R.string.narration_language_unknown, "voice-choose-language", onChooseLanguage)
+  HorizontalDivider()
+  Column(Modifier.selectableGroup()) {
+    state.voices.forEach { option ->
+      ChoiceRow(
+        label = option.displayName,
+        detail = option.gender?.let { stringResource(genderText(it)) },
+        selected = option == state.selected,
+        enabled = true,
+        tag = "voice-option-${option.voiceName}",
+        onClick = { onSelect(option) },
+      )
     }
-    state.readMode?.let { mode ->
-      Column(Modifier.selectableGroup()) {
-        ChoiceRow(
-          label = stringResource(R.string.narration_source_translation),
-          selected = mode == ReadMode.TRANSLATION,
-          enabled = state.translationAvailable,
-          tag = "read-mode-TRANSLATION",
-          onClick = { onReadMode(ReadMode.TRANSLATION) },
-        )
-        // Without a voice of the book's language the original stays tappable and offers the voice.
-        ChoiceRow(
-          label = stringResource(R.string.narration_source_original),
-          selected = mode == ReadMode.ORIGINAL,
-          enabled = true,
-          tag = "read-mode-ORIGINAL",
-          onClick = { if (state.originalAvailable) onReadMode(ReadMode.ORIGINAL) else onDownloadSourceVoice() },
-        )
-      }
-      if (!state.translationAvailable) {
-        LinkButton(R.string.narration_source_translation_off, "voice-translation-off", onChooseLanguage)
-      }
-    }
-    if (state.missingVoice != null) {
-      LinkButton(R.string.narration_source_no_voice, "voice-download", onDownloadSourceVoice)
-    }
-    if (state.voices.isNotEmpty()) {
-      HorizontalDivider()
-      Column(Modifier.selectableGroup()) {
-        state.voices.forEach { option ->
-          ChoiceRow(
-            label = option.displayName,
-            detail = option.gender?.let { stringResource(genderText(it)) },
-            selected = option == state.selected,
-            enabled = true,
-            tag = "voice-option-${option.voiceName}",
-            onClick = { onSelect(option) },
-          )
-        }
-      }
-      state.selected?.licenseRes?.let { license ->
-        Text(
-          stringResource(license),
-          style = MaterialTheme.typography.bodySmall,
-          color = MaterialTheme.colorScheme.onSurfaceVariant,
-          modifier = Modifier.testTag("voice-license"),
-        )
-      }
-      PreviewButton(state, onPreview)
-      SpeedControl(state.speed, enabled = state.selected != null, onSpeed = onSpeed)
-      if (state.bookId != null) {
-        BookOnlyRow(state.bookOnly, onBookOnly)
-      }
-    }
+  }
+  state.selected?.licenseRes?.let { license ->
+    Text(
+      stringResource(license),
+      style = MaterialTheme.typography.bodySmall,
+      color = MaterialTheme.colorScheme.onSurfaceVariant,
+      modifier = Modifier.testTag("voice-license"),
+    )
+  }
+  PreviewControls(state, onPreview, onStopPreview)
+  SpeedControl(state.speed, enabled = state.selected != null, onSpeed = onSpeed)
+  if (state.bookId != null) {
+    BookOnlyRow(state.bookOnly, onBookOnly)
   }
 }
 
@@ -186,30 +243,52 @@ private fun ChoiceRow(
 
 @Composable
 private fun LinkButton(
-  textRes: Int,
+  text: String,
   tag: String,
+  enabled: Boolean,
   onClick: () -> Unit,
 ) {
-  TextButton(onClick = onClick, modifier = Modifier.heightIn(min = 48.dp).testTag(tag)) {
-    Text(stringResource(textRes))
+  TextButton(onClick = onClick, enabled = enabled, modifier = Modifier.heightIn(min = 48.dp).testTag(tag)) {
+    Text(text)
   }
 }
 
+/** Listen, or while a preview runs, Stop with a spinner until its audio starts; and why a preview was not heard. */
 @Composable
-private fun PreviewButton(
+private fun PreviewControls(
   state: VoiceSheetState,
   onPreview: () -> Unit,
+  onStopPreview: () -> Unit,
 ) {
-  OutlinedButton(
-    onClick = onPreview,
-    enabled = state.selected != null,
-    modifier = Modifier.heightIn(min = 48.dp).testTag("voice-preview"),
-  ) {
-    if (state.previewing) {
-      CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
-      Spacer(Modifier.width(8.dp))
+  if (state.previewing) {
+    OutlinedButton(onClick = onStopPreview, modifier = Modifier.heightIn(min = 48.dp).testTag("voice-preview-stop")) {
+      if (state.previewPreparing) {
+        CircularProgressIndicator(modifier = Modifier.size(18.dp).testTag("voice-preview-preparing"), strokeWidth = 2.dp)
+        Spacer(Modifier.width(8.dp))
+      }
+      Text(stringResource(R.string.voice_preview_stop))
     }
-    Text(stringResource(R.string.voice_preview))
+  } else {
+    OutlinedButton(
+      onClick = onPreview,
+      enabled = state.selected != null,
+      modifier = Modifier.heightIn(min = 48.dp).testTag("voice-preview"),
+    ) {
+      Text(stringResource(R.string.voice_preview))
+    }
+  }
+  state.previewNote?.let { note ->
+    val text =
+      when (note) {
+        PreviewNote.NARRATION_BUSY -> R.string.voice_preview_busy
+        PreviewNote.FAILED -> R.string.voice_preview_failed
+      }
+    Text(
+      stringResource(text),
+      style = MaterialTheme.typography.bodyMedium,
+      color = MaterialTheme.colorScheme.error,
+      modifier = Modifier.testTag("voice-preview-note"),
+    )
   }
 }
 
@@ -220,32 +299,48 @@ private fun SpeedControl(
   onSpeed: (Float) -> Unit,
 ) {
   val format = remember { NumberFormat.getNumberInstance().apply { minimumFractionDigits = 1 } }
-  Text(stringResource(R.string.voice_speed, format.format(speed)), style = MaterialTheme.typography.bodyLarge)
-  val slower = stringResource(R.string.voice_speed_slower)
-  val faster = stringResource(R.string.voice_speed_faster)
+  // The value under the finger while dragging; the stored speed replaces it once it changes.
+  var dragged by remember(speed) { mutableFloatStateOf(speed) }
+  val shown = format.format(dragged)
+  val label = stringResource(R.string.voice_speed_label)
+  val valueText = stringResource(R.string.voice_speed, shown)
+  val stateText = stringResource(R.string.voice_speed_state, shown)
+  Text(valueText, style = MaterialTheme.typography.bodyLarge)
   Row(verticalAlignment = Alignment.CenterVertically) {
-    IconButton(
-      onClick = { onSpeed(speed - SPEED_STEP) },
-      enabled = enabled && speed > MIN_SPEED,
-      modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp).semantics { contentDescription = slower },
-    ) {
-      Text(MINUS_SIGN, style = MaterialTheme.typography.titleLarge)
+    StepButton(R.drawable.remove_material, stringResource(R.string.voice_speed_slower), enabled && speed > MIN_SPEED) {
+      onSpeed(speed - SPEED_STEP)
     }
     Slider(
-      value = speed,
-      onValueChange = onSpeed,
+      value = dragged,
+      onValueChange = { dragged = quantizePlaybackSpeed(it) },
+      onValueChangeFinished = { onSpeed(dragged) },
       enabled = enabled,
       valueRange = MIN_SPEED..MAX_SPEED,
       steps = SPEED_STEPS,
-      modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("voice-speed"),
+      modifier =
+        Modifier
+          .weight(1f)
+          .heightIn(min = 48.dp)
+          .semantics {
+            contentDescription = label
+            stateDescription = stateText
+          }.testTag("voice-speed"),
     )
-    IconButton(
-      onClick = { onSpeed(speed + SPEED_STEP) },
-      enabled = enabled && speed < MAX_SPEED,
-      modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp).semantics { contentDescription = faster },
-    ) {
-      Text(PLUS_SIGN, style = MaterialTheme.typography.titleLarge)
+    StepButton(R.drawable.add_material, stringResource(R.string.voice_speed_faster), enabled && speed < MAX_SPEED) {
+      onSpeed(speed + SPEED_STEP)
     }
+  }
+}
+
+@Composable
+private fun StepButton(
+  iconRes: Int,
+  description: String,
+  enabled: Boolean,
+  onClick: () -> Unit,
+) {
+  IconButton(onClick = onClick, enabled = enabled, modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)) {
+    Icon(painter = painterResource(iconRes), contentDescription = description)
   }
 }
 
@@ -279,8 +374,7 @@ private const val DISABLED_ALPHA = 0.38f
 private const val MIN_SPEED = 0.5f
 private const val MAX_SPEED = 2.0f
 private const val SPEED_STEP = 0.1f
+private const val FULL_PERCENT = 100f
 
 // 0.5 to 2.0 in steps of 0.1 has 14 values between the ends.
 private const val SPEED_STEPS = 14
-private const val MINUS_SIGN = "−"
-private const val PLUS_SIGN = "+"

@@ -441,4 +441,12 @@
     <string name="missing_voice_body">%1$s ses paketi (%2$s) indirilsin mi?</string>
     <string name="missing_voice_download">İndir</string>
     <string name="settings_narration">Seslendirme</string>
+    <string name="voice_preview_stop">Durdur</string>
+    <string name="voice_preview_busy">Seslendirme durmadı, önizleme çalınmadı.</string>
+    <string name="voice_preview_failed">Önizleme çalınamadı.</string>
+    <string name="voice_speed_label">Hız</string>
+    <string name="voice_downloading">İndiriliyor… %%%1$d</string>
+    <string name="voice_download_failed">İndirilemedi — yeniden dene</string>
+    <string name="voice_no_pack">%1$s için ses paketi yok</string>
+    <string name="voice_speed_state">%1$s×</string>
 </resources>
