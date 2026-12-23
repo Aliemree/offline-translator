@@ -35,6 +35,15 @@ class AudioClockTest {
   }
 
   @Test
+  fun lateResetLagsByFramesPlayedBeforeItWasSeen() {
+    val counter = WrappingFrameCounter()
+    // Rebased on a stale reading; the device restarts at 0 and has played 400 frames when read.
+    counter.reset(30_000)
+    assertEquals(30_000L, counter.update(400))
+    assertEquals(30_500L, counter.update(900))
+  }
+
+  @Test
   fun timestampExtrapolates() {
     assertEquals(88_200L, timestampHeadFrames(2_000_000_000L, 44_100L, 1_000_000_000L, 44_100))
   }

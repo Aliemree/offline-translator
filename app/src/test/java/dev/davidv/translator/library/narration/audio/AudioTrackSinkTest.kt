@@ -3,9 +3,11 @@ package dev.davidv.translator.library.narration.audio
 import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioManager
+import android.media.AudioTimestamp
 import android.media.AudioTrack
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
@@ -27,6 +29,8 @@ class AudioTrackSinkTest {
     var rawHead = 0
     var headAfterFlush = 0
     var playing = false
+    var timestampFrame: Long? = null
+    var timestampNanos = 0L
 
     override fun write(
       audioData: ShortArray,
@@ -39,6 +43,13 @@ class AudioTrackSinkTest {
     }
 
     override fun getPlaybackHeadPosition(): Int = rawHead
+
+    override fun getTimestamp(timestamp: AudioTimestamp): Boolean {
+      val frame = timestampFrame ?: return false
+      timestamp.framePosition = frame
+      timestamp.nanoTime = timestampNanos
+      return true
+    }
 
     override fun getPlayState(): Int = if (playing) PLAYSTATE_PLAYING else PLAYSTATE_PAUSED
 
@@ -68,7 +79,7 @@ class AudioTrackSinkTest {
       track.release()
     }
     // Half a second of 16-bit mono PCM is the floor; the platform minimum may raise it.
-    assertEquals(true, narrationBufferBytes(22_050) >= 22_050)
+    assertTrue(narrationBufferBytes(22_050) >= 22_050)
   }
 
   @Test
@@ -94,7 +105,7 @@ class AudioTrackSinkTest {
     assertEquals(0L, sink.headFrames())
     track.rawHead = 500
     assertEquals(500L, sink.headFrames())
-    assertEquals(true, track.playing)
+    assertTrue(track.playing)
 
     track.rawHead = 7_000
     sink.headFrames()
@@ -112,6 +123,42 @@ class AudioTrackSinkTest {
     assertEquals(2_147_483_647L, sink.headFrames())
     track.rawHead = Int.MIN_VALUE + 10
     assertEquals(2_147_483_658L, sink.headFrames())
+    sink.release()
+  }
+
+  @Test
+  fun timestampClockHoldsBoundsAndIgnoresStaleTimestamps() {
+    val ms = 1_000_000L
+    var now = 1_000 * ms
+    val track = RecordingAudioTrack(22_050)
+    val sink = AudioTrackSink(22_050, PlaybackClockKind.TIMESTAMP, track) { now }
+    sink.write(ShortArray(10_000), 0, 10_000)
+    sink.play()
+
+    // No timestamp yet: the position leads the audio by the output latency, so the head holds.
+    track.rawHead = 3_000
+    now = 1_300 * ms
+    assertEquals(0L, sink.headFrames())
+
+    // Frame 1000 presented at 1.2 s is frame 3205 at 1.3 s, below the 5000 position.
+    track.rawHead = 5_000
+    track.timestampFrame = 1_000
+    track.timestampNanos = 1_200 * ms
+    assertEquals(3_205L, sink.headFrames())
+
+    // Starved output: the timestamp freezes and the position bounds the extrapolation.
+    now = 2_000 * ms
+    assertEquals(5_000L, sink.headFrames())
+
+    // The timestamp from before the flush is ignored, until the grace period ends.
+    track.headAfterFlush = 0
+    sink.flush()
+    track.rawHead = 400
+    now = 2_100 * ms
+    assertEquals(0L, sink.headFrames())
+    track.rawHead = 9_000
+    now = 2_700 * ms
+    assertEquals(9_000L, sink.headFrames())
     sink.release()
   }
 }

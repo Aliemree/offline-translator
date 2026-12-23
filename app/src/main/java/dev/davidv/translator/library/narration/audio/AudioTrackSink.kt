@@ -53,9 +53,9 @@ internal fun buildNarrationAudioTrack(sampleRate: Int): AudioTrack {
  * [AudioSink] over one streaming [AudioTrack] that lives for the whole narration session.
  *
  * The head is `playbackHeadPosition` widened past 32 bits by [WrappingFrameCounter]. With
- * [PlaybackClockKind.TIMESTAMP] the head is the platform timestamp extrapolated to now while
- * playing, bounded by the frames written and never moving backwards; it falls back to the head
- * position while paused or before the platform has a timestamp. PCM stays in memory.
+ * [PlaybackClockKind.TIMESTAMP] the head comes from [TimestampHeadEstimator]: the platform
+ * timestamp extrapolated to now, bounded by the position head, held while paused or while no fresh
+ * timestamp exists for up to its grace period. PCM stays in memory.
  */
 class AudioTrackSink
   @VisibleForTesting
@@ -63,6 +63,7 @@ class AudioTrackSink
     override val sampleRate: Int,
     private val clock: PlaybackClockKind,
     private val track: AudioTrack,
+    private val nanoTime: () -> Long = System::nanoTime,
   ) : AudioSink {
     constructor(
       sampleRate: Int,
@@ -70,11 +71,9 @@ class AudioTrackSink
     ) : this(sampleRate, clock, buildNarrationAudioTrack(sampleRate))
 
     private val headCounter = WrappingFrameCounter()
-    private val timestampCounter = WrappingFrameCounter()
+    private val estimator = TimestampHeadEstimator(sampleRate)
     private val timestamp = AudioTimestamp()
-    private var writeEnd = 0L
     private var lastHead = 0L
-    private var rebaseNanos = 0L
     private var released = false
 
     init {
@@ -94,13 +93,15 @@ class AudioTrackSink
       if (released || length == 0) return 0
       val written = track.write(pcm, offset, length, AudioTrack.WRITE_NON_BLOCKING)
       check(written >= 0) { "AudioTrack write failed: $written" }
-      writeEnd += written
       return written
     }
 
     @Synchronized
     override fun play() {
-      if (!released) track.play()
+      if (released) return
+      val wasPlaying = track.playState == AudioTrack.PLAYSTATE_PLAYING
+      track.play()
+      if (!wasPlaying) estimator.resume(nanoTime())
     }
 
     @Synchronized
@@ -122,10 +123,11 @@ class AudioTrackSink
     @Synchronized
     override fun headFrames(): Long {
       if (released) return lastHead
-      val position = headCounter.update(track.playbackHeadPosition)
+      val raw = track.playbackHeadPosition
+      val position = headCounter.update(raw)
       val head =
-        if (clock == PlaybackClockKind.TIMESTAMP && track.playState == AudioTrack.PLAYSTATE_PLAYING) {
-          timestampHead() ?: position
+        if (clock == PlaybackClockKind.TIMESTAMP) {
+          timestampHead(raw, position)
         } else {
           position
         }
@@ -144,19 +146,22 @@ class AudioTrackSink
     private fun rebase() {
       val raw = track.playbackHeadPosition
       headCounter.reset(raw)
-      timestampCounter.reset(raw)
       lastHead = headCounter.update(raw)
-      writeEnd = lastHead
-      rebaseNanos = System.nanoTime()
+      estimator.restart(lastHead, nanoTime())
     }
 
-    private fun timestampHead(): Long? {
-      // A timestamp taken before the last flush belongs to the discarded frames.
-      if (!track.getTimestamp(timestamp) || timestamp.nanoTime < rebaseNanos) return null
-      // The platform reports the timestamp frame as an unsigned 32-bit value in a long.
-      val frame = timestampCounter.update(timestamp.framePosition.toInt())
-      val extrapolated = timestampHeadFrames(System.nanoTime(), frame, timestamp.nanoTime, sampleRate)
-      return minOf(extrapolated, writeEnd)
+    private fun timestampHead(
+      rawPosition: Int,
+      position: Long,
+    ): Long {
+      val playing = track.playState == AudioTrack.PLAYSTATE_PLAYING
+      val frame =
+        if (playing && track.getTimestamp(timestamp)) {
+          widenTimestampFrame(position, rawPosition, timestamp.framePosition)
+        } else {
+          null
+        }
+      return estimator.headFrames(nanoTime(), playing, position, frame, timestamp.nanoTime)
     }
   }
 

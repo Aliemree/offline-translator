@@ -25,7 +25,9 @@ class PollSteppedClock(
  *
  * While playing, the head is `min(written, headAtStart + (now - playStart) × rate / 1000)`. The
  * clock is read only inside [headFrames]: a play start takes effect at the next head read, and
- * [pause] freezes the head at its last read value. When the head reaches the written frames the
+ * [pause] freezes the head at its last read value. A test that needs playback to start at the
+ * moment of [play] reads [headFrames] right after it; reading the clock in [play] would advance a
+ * [PollSteppedClock] outside a poll. When the head reaches the written frames the
  * output is starved and resumes from there once more frames arrive, as a streaming track does.
  * Capacity is measured against the last read head. [writes] keeps a copy of every accepted write in
  * order; it lives only in memory.
