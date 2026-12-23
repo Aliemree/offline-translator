@@ -26,6 +26,9 @@ object TurkishSpeechNormalizer {
   private const val AMOUNT = """$BEFORE_NOT_RANGE($NUM)(?:[-–]($NUM))?$AFTER_NOT_RANGE"""
 
   private val multiSpace = Regex("""\s{2,}""")
+
+  // Context rules look one space ahead ("s. 45"); collapsing first keeps the second pass equal.
+  private val horizontalSpace = Regex("""[ \t]{2,}""")
   private val plainDigits = Regex("""\d+""")
   private val groupedDigits = Regex("""\d{1,3}(?:\.\d{3})+""")
   private val liraWithKurus = Regex("""(\d{1,3}(?:\.\d{3})+|\d+),(\d{2})""")
@@ -35,6 +38,7 @@ object TurkishSpeechNormalizer {
     listOf(
       ::abbreviations,
       ::romanNumerals,
+      ::codesAndSigns,
       ::datesAndTimes,
       ::currencyPercentUnits,
       ::suffixedNumbers,
@@ -45,7 +49,7 @@ object TurkishSpeechNormalizer {
 
   fun normalize(sentence: String): String {
     if (sentence.isEmpty()) return sentence
-    var text = sentence
+    var text = horizontalSpace.replace(sentence, " ")
     for (step in steps) {
       // A rule that fails on unexpected input leaves the text as the previous rule produced it.
       text =
@@ -169,6 +173,34 @@ object TurkishSpeechNormalizer {
       "çariçe", "halife", "prens", "prenses", "dük", "kont", "louis", "henry",
     )
 
+  /**
+   * Generic phrases that make a single I, V or X followed by "." an ordinal ("I. Dünya Savaşı",
+   * "V. Ordu"). Each entry lists word prefixes that must start the following words, so that
+   * inflected forms ("Savaşları", "Kitabı") match.
+   */
+  private val ordinalPhrases =
+    listOf(
+      listOf("dünya", "savaş"), listOf("meşrutiyet"), listOf("ordu"), listOf("kolordu"), listOf("tümen"),
+      listOf("dönem"), listOf("kısım"), listOf("kısm"), listOf("kitap"), listOf("kitab"), listOf("cilt"),
+      listOf("cild"), listOf("bölüm"), listOf("perde"), listOf("sınıf"), listOf("derece"), listOf("haçlı"),
+    )
+
+  /**
+   * Word starts that the later number rules produce. A numeral followed by such a word is not
+   * converted, because the same numeral before the digits ("XIX. 12") is not converted either.
+   */
+  private val numberWordStarts =
+    listOf(
+      "sıfır", "bir", "iki", "üç", "dört", "dörd", "beş", "altı", "yedi", "sekiz", "dokuz", "on",
+      "yirmi", "otuz", "kırk", "elli", "altmış", "yetmiş", "seksen", "doksan", "yüz", "bin",
+      "milyon", "milyar", "trilyon", "katrilyon", "eksi",
+    )
+
+  /** A list separator (", ", " ve ", " ile ", ", ve ") followed by the next numeral of the list. */
+  private val romanListNext = Regex("""(?:,\s*(?:(?:ve|ile)\s+)?|\s+(?:ve|ile)\s+)([IVXLCDM]+)(?![\p{L}\p{N}])""")
+  private val digitListNext = Regex("""(?:,\s*(?:(?:ve|ile)\s+)?|\s+(?:ve|ile)\s+)(\d+(?:\.\d{3})*)\.(?=,?\s)""")
+  private const val MAX_LIST_ITEMS = 12
+
   internal fun romanNumerals(s: String): String = rewrite(s, romanToken) { m -> romanEdit(s, m) }
 
   private fun romanEdit(
@@ -185,7 +217,32 @@ object TurkishSpeechNormalizer {
       val suffix = suffixAt(s, end) ?: return Edit(end, spoken)
       return Edit(suffix.range.last + 1, TurkishNumberSpeller.withSuffix(spoken, suffix.groupValues[1]))
     }
+    val capital = romanOrdinalCase(s, token, end, previous, 0) ?: return null
+    val spoken = TurkishNumberSpeller.ordinal(value.toLong())
+    return Edit(if (s.getOrNull(end) == '.') end + 1 else end, if (capital) capitalize(spoken) else spoken)
+  }
+
+  /**
+   * Null when the numeral [token] ending at [end] is not an ordinal; otherwise whether its ordinal
+   * starts with a capital. A numeral followed by a list separator and another numeral ("I. ve II.
+   * Dünya Savaşları") takes the decision of the last numeral in the list.
+   */
+  private fun romanOrdinalCase(
+    s: String,
+    token: String,
+    end: Int,
+    previous: String?,
+    depth: Int,
+  ): Boolean? {
+    if (token.length == 1 && token[0] !in "IVX") return null
     val dot = s.getOrNull(end) == '.'
+    if (dot && depth < MAX_LIST_ITEMS && end + 1 < s.length) {
+      val next = romanListNext.matchAt(s, end + 1)
+      if (next != null && romanValue(next.groupValues[1]) != null) {
+        val nextEnd = next.groups[1]!!.range.last + 1
+        return romanOrdinalCase(s, next.groupValues[1], nextEnd, null, depth + 1)
+      }
+    }
     var p = if (dot) end + 1 else end
     val spaceStart = p
     while (p < s.length && s[p].isWhitespace()) p++
@@ -200,12 +257,28 @@ object TurkishSpeechNormalizer {
         ordinalContextWords.any { lower.startsWith(it) } -> true
         lower == "yy" && s.getOrNull(p) == '.' -> true
         !dot -> false
+        numberWordStarts.any { lower.startsWith(it) } -> false
         token.length > 1 -> true
+        followsPhrase(s, wordStart) -> true
         else -> previous in rulerTitles && word[0].isUpperCase()
       }
-    if (!ordinal) return null
-    val spoken = TurkishNumberSpeller.ordinal(value.toLong())
-    return Edit(if (dot) end + 1 else end, if (word[0].isUpperCase()) capitalize(spoken) else spoken)
+    return if (ordinal) word[0].isUpperCase() else null
+  }
+
+  private fun followsPhrase(
+    s: String,
+    index: Int,
+  ): Boolean {
+    val words = ArrayList<String>()
+    var p = index
+    while (words.size < 2) {
+      val word = nextWord(s, p) ?: break
+      words.add(word.lowercase(tr))
+      p = s.indexOf(word, p) + word.length
+    }
+    return ordinalPhrases.any { phrase ->
+      phrase.size <= words.size && phrase.indices.all { words[it].startsWith(phrase[it]) }
+    }
   }
 
   private fun romanValue(token: String): Int? {
@@ -232,6 +305,37 @@ object TurkishSpeechNormalizer {
   private val date = Regex("""$TOKEN_START(\d{1,2})([./])(\d{1,2})\2(\d{4})$SUFFIX$TOKEN_END""")
   private val clock = Regex("""$TOKEN_START(\d{1,2}):(\d{2})$SUFFIX$TOKEN_END""")
   private val dottedClock = Regex("""(?<!\p{L})((?i:saat)\s+)(\d{1,2})\.(\d{2})$SUFFIX$TOKEN_END""")
+
+  private val isbn = Regex("""(?<![\p{L}\p{N}])(ISBN(?:-1[03])?:?\s*)(\d(?:-?[\dX])*)(?![\p{L}\p{N}]|-[\p{L}\p{N}])""")
+  private val minusSign = Regex("""(?<![^\s(\[])[-−](?=\d)""")
+  private val signedNumber = Regex("""($NUM)$AFTER_NOT_RANGE""")
+  private const val ISBN_MIN_DIGITS = 10
+  private const val ISBN_MAX_DIGITS = 13
+
+  /**
+   * Reads ISBN digits one by one (hyphens kept) and a leading minus sign as "eksi". A minus counts
+   * as a sign only at the start of the text or after a space or opening bracket, so ranges
+   * ("1914-1918") and hyphenated codes keep their dash.
+   */
+  internal fun codesAndSigns(s: String): String {
+    val withIsbn =
+      rewrite(s, isbn) { m ->
+        val code = m.groupValues[2]
+        if (code.count { it.isDigit() || it == 'X' } !in ISBN_MIN_DIGITS..ISBN_MAX_DIGITS) return@rewrite null
+        val spoken =
+          code.split('-').joinToString("-") { group ->
+            group.map { if (it == 'X') "X" else TurkishNumberSpeller.digits(it.toString()) }.joinToString(" ")
+          }
+        Edit(m.range.last + 1, m.groupValues[1] + spoken)
+      }
+    return rewrite(withIsbn, minusSign) { m ->
+      val number = signedNumber.matchAt(withIsbn, m.range.last + 1) ?: return@rewrite null
+      if (TurkishNumberSpeller.numeral(number.groupValues[1]) == null || inRejectedGroup(withIsbn, number)) {
+        return@rewrite null
+      }
+      Edit(m.range.last + 1, "eksi ")
+    }
+  }
 
   internal fun datesAndTimes(s: String): String {
     val withDates =
@@ -276,6 +380,7 @@ object TurkishSpeechNormalizer {
   private val currencyBefore = Regex("""(?<![\p{L}\p{N}])([₺\x24€£])\s?$AMOUNT$SUFFIX""")
   private val currencyAfter = Regex("""$AMOUNT(\s?)(TL|[₺\x24€£])(?![\p{L}\p{N}])$SUFFIX""")
   private val percent = Regex("""(?<!\p{N})%\s?$AMOUNT$SUFFIX""")
+  private val percentAfter = Regex("""$AMOUNT%(?!\p{N})$SUFFIX""")
   private val unitWords =
     linkedMapOf(
       "°C" to "santigrat derece", "°" to "derece", "km" to "kilometre", "cm" to "santimetre",
@@ -316,19 +421,26 @@ object TurkishSpeechNormalizer {
         val amount = amountWords(postfixed, m.groupValues[1], m.groups[2]?.value, m.range.last + 1, null)
         amount?.let { Edit(m.range.last + 1, "yüzde " + withOptionalSuffix(it, suffix)) }
       }
-    return rewrite(percents, unit) { m ->
+    val percentsAfter =
+      rewrite(percents, percentAfter) { m ->
+        val suffix = m.groups[3]?.value
+        if ((suffix != null && m.groups[2] != null) || inRejectedGroup(percents, m)) return@rewrite null
+        val amount = amountWords(percents, m.groupValues[1], m.groups[2]?.value, m.range.last + 1, null)
+        amount?.let { Edit(m.range.last + 1, "yüzde " + withOptionalSuffix(it, suffix)) }
+      }
+    return rewrite(percentsAfter, unit) { m ->
       val key = m.groupValues[4]
       if (key[0].isLetter() && m.groupValues[3].isEmpty()) return@rewrite null
-      if (inRejectedGroup(percents, m)) return@rewrite null
+      if (inRejectedGroup(percentsAfter, m)) return@rewrite null
       // "1° Kanije" is a list marker (primo), not an angle: a bare degree sign before a
       // capitalised word is left as written.
-      if (key == "°" && m.groups[5] == null && capitalWordAhead.matchesAt(percents, m.range.last + 1)) return@rewrite null
+      if (key == "°" && m.groups[5] == null && capitalWordAhead.matchesAt(percentsAfter, m.range.last + 1)) return@rewrite null
       var end = m.range.last + 1
       val suffix = m.groups[5]?.value
-      val amount = amountWords(percents, m.groupValues[1], m.groups[2]?.value, end, null) ?: return@rewrite null
+      val amount = amountWords(percentsAfter, m.groupValues[1], m.groups[2]?.value, end, null) ?: return@rewrite null
       val name = unitWords.getValue(key)
       // A dot after a unit that the sentence continues past in lowercase is the unit's own dot.
-      if (suffix == null && percents.getOrNull(end) == '.' && lowercaseWordAhead.matchesAt(percents, end + 1)) end++
+      if (suffix == null && percentsAfter.getOrNull(end) == '.' && lowercaseWordAhead.matchesAt(percentsAfter, end + 1)) end++
       Edit(end, amount + " " + (if (suffix != null) name + suffix else name))
     }
   }
@@ -360,7 +472,7 @@ object TurkishSpeechNormalizer {
   // ---- Suffixed numbers, ordinals, ranges, remaining numbers ----------------------------------
 
   private val suffixedNumber = Regex("""$BEFORE_NOT_RANGE($NUM)$AFTER['’](\p{L}+)""")
-  private val ordinalNumber = Regex("""$BEFORE($NUM)\.(?=\s+\p{L})""")
+  private val ordinalNumber = Regex("""$BEFORE($NUM)\.(?=,?\s)""")
   private val rangePattern = Regex("""$BEFORE_NOT_RANGE($NUM)[-–]($NUM)$AFTER_NOT_RANGE$SUFFIX""")
   private val number = Regex("""$BEFORE($NUM)$AFTER$SUFFIX""")
   private val rangeJoinWords = setOf("arası", "arasında", "yılları", "yıllarında")
@@ -375,16 +487,36 @@ object TurkishSpeechNormalizer {
 
   internal fun ordinals(s: String): String =
     rewrite(s, ordinalNumber) { m ->
-      val token = m.groupValues[1]
       if (inRejectedGroup(s, m)) return@rewrite null
-      val value = integerValue(token) ?: return@rewrite null
-      val next = nextWord(s, m.range.last + 1) ?: return@rewrite null
-      val capital = next[0].isUpperCase()
-      // A long number before a capitalised word is more likely a year ending the previous clause.
-      if (token.count { it.isDigit() } >= 3 && capital) return@rewrite null
+      val value = integerValue(m.groupValues[1]) ?: return@rewrite null
+      val capital = digitOrdinalCase(s, m.groupValues[1], m.range.last + 1, 0) ?: return@rewrite null
       val spoken = TurkishNumberSpeller.ordinal(value)
       Edit(m.range.last + 1, if (capital) capitalize(spoken) else spoken)
     }
+
+  /**
+   * Null when "N." ending at [dotEnd] is not an ordinal; otherwise whether it starts with a capital.
+   * In a list ("1., 2. ve 3. maddeler") every item takes the decision of the last one.
+   */
+  private fun digitOrdinalCase(
+    s: String,
+    token: String,
+    dotEnd: Int,
+    depth: Int,
+  ): Boolean? {
+    if (integerValue(token) == null) return null
+    if (depth < MAX_LIST_ITEMS && dotEnd < s.length) {
+      digitListNext.matchAt(s, dotEnd)?.let { next ->
+        return digitOrdinalCase(s, next.groupValues[1], next.range.last + 1, depth + 1)
+      }
+    }
+    if (s.getOrNull(dotEnd)?.isWhitespace() != true) return null
+    val next = nextWord(s, dotEnd) ?: return null
+    val capital = next[0].isUpperCase()
+    // A long number before a capitalised word is more likely a year ending the previous clause.
+    if (token.count { it.isDigit() } >= 3 && capital) return null
+    return capital
+  }
 
   internal fun ranges(s: String): String =
     rewrite(s, rangePattern) { m ->

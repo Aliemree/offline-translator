@@ -68,6 +68,20 @@ class TurkishSpeechNormalizerTest {
       "III. cilt" to "üçüncü cilt",
       "L. Tolstoy" to "L. Tolstoy",
       "Bölüm C" to "Bölüm C",
+      "I. ve II. Dünya Savaşları" to "Birinci ve İkinci Dünya Savaşları",
+      "I. Dünya Savaşı başladı." to "Birinci Dünya Savaşı başladı.",
+      "I. Meşrutiyet" to "Birinci Meşrutiyet",
+      "V. Ordu" to "Beşinci Ordu",
+      "X. Kolordu" to "Onuncu Kolordu",
+      "I. Kitap" to "Birinci Kitap",
+      "I. Perde" to "Birinci Perde",
+      "V. sınıf" to "beşinci sınıf",
+      "I. derece" to "birinci derece",
+      "I. Haçlı Seferi" to "Birinci Haçlı Seferi",
+      "I., II. ve III. Ordu" to "Birinci, İkinci ve Üçüncü Ordu",
+      "V. Dünya" to "V. Dünya",
+      "I. Ali" to "I. Ali",
+      "XIX. 12" to "XIX. on iki",
     )
 
   private val dateTimeCases =
@@ -128,6 +142,11 @@ class TurkishSpeechNormalizerTest {
       "TL kuru" to "TL kuru",
       "1° Kanije ordugâhı" to "bir° Kanije ordugâhı",
       "açı 108°." to "açı yüz sekiz derece.",
+      "25% indirim" to "yüzde yirmi beş indirim",
+      "12,5%" to "yüzde on iki virgül beş",
+      "25%'i" to "yüzde yirmi beşi",
+      "-5 derece" to "eksi beş derece",
+      "-5 °C" to "eksi beş santigrat derece",
     )
 
   private val suffixedCases =
@@ -165,6 +184,8 @@ class TurkishSpeechNormalizerTest {
       "1. sınıf" to "birinci sınıf",
       "Olay 1923. Sonra" to "Olay bin dokuz yüz yirmi üç. Sonra",
       "Toplam 5." to "Toplam beş.",
+      "1., 2. ve 3. maddeler" to "birinci, ikinci ve üçüncü maddeler",
+      "1. ve 2. Dünya Savaşları" to "Birinci ve İkinci Dünya Savaşları",
     )
 
   private val rangeCases =
@@ -205,6 +226,16 @@ class TurkishSpeechNormalizerTest {
       "007" to "sıfır sıfır yedi",
       "22/11-115" to "22/11-115",
       "Luka 24:36-43" to "Luka 24:36-43",
+      "ISBN 9789750719387" to "ISBN dokuz yedi sekiz dokuz yedi beş sıfır yedi bir dokuz üç sekiz yedi",
+      "ISBN: 3-89423-097-5" to "ISBN: üç-sekiz dokuz dört iki üç-sıfır dokuz yedi-beş",
+      "ISBN-13: 978-975-07-1938-7" to "ISBN-13: dokuz yedi sekiz-dokuz yedi beş-sıfır yedi-bir dokuz üç sekiz-yedi",
+      "ISBN 0-306-40615-X" to "ISBN sıfır-üç sıfır altı-dört sıfır altı bir beş-X",
+      "(-3,5)" to "(eksi üç virgül beş)",
+      "Ali -5 aldı" to "Ali eksi beş aldı",
+      "5 - 3" to "beş - üç",
+      "a-5" to "a-5",
+      "No.  5" to "numara beş",
+      "s.  45" to "sayfa kırk beş",
     )
 
   private val compositeCases =
@@ -233,6 +264,13 @@ class TurkishSpeechNormalizerTest {
   private val allCases =
     abbreviationCases + romanCases + dateTimeCases + currencyPercentUnitCases + suffixedCases +
       ordinalCases + rangeCases + remainingCases + compositeCases
+
+  /** Inputs whose first pass once left a rewritable token behind. */
+  private val idempotenceProbes =
+    listOf(
+      "I °C0 12 II. ₺ 3,5", "1 XIX. 3,5 yüzyıl \$I ", "Ekim  'de XIX. 05", "0 XIX. 2 1", "X s.  0Ali'üV: ",
+      "Sultan No.    1.250M.Ö.Bölüm ", "XIX. %5", "II. -5 kişi", "XIX. ISBN 975-08", "I. ve 5. Ordu",
+    )
 
   /** Letter runs a table expansion may replace: abbreviation pieces, units, currency codes. */
   private val expandedRuns =
@@ -308,7 +346,7 @@ class TurkishSpeechNormalizerTest {
   @Test
   fun idempotentOnAllCases() {
     val failures =
-      allCases.mapNotNull { (input, _) ->
+      (allCases.map { it.first } + idempotenceProbes).mapNotNull { input ->
         val once = TurkishSpeechNormalizer.normalize(input)
         val twice = TurkishSpeechNormalizer.normalize(once)
         if (once == twice) null else "\"$input\": \"$once\" -> \"$twice\""
@@ -319,7 +357,7 @@ class TurkishSpeechNormalizerTest {
   @Test
   fun noLetterWordLost() {
     val failures =
-      allCases.mapNotNull { (input, _) ->
+      (allCases.map { it.first } + idempotenceProbes).mapNotNull { input ->
         val output = TurkishSpeechNormalizer.normalize(input)
         lostRun(input, output)?.let { "\"$input\" -> \"$output\" lost \"$it\"" }
       }
@@ -332,6 +370,7 @@ class TurkishSpeechNormalizerTest {
       listOf(
         TurkishSpeechNormalizer::abbreviations,
         TurkishSpeechNormalizer::romanNumerals,
+        TurkishSpeechNormalizer::codesAndSigns,
         TurkishSpeechNormalizer::datesAndTimes,
         TurkishSpeechNormalizer::currencyPercentUnits,
         TurkishSpeechNormalizer::suffixedNumbers,
@@ -340,7 +379,7 @@ class TurkishSpeechNormalizerTest {
         TurkishSpeechNormalizer::remainingNumbers,
       )
     for ((input, expected) in allCases) {
-      val chained = steps.fold(input) { text, step -> step(text) }
+      val chained = steps.fold(Regex("[ \t]{2,}").replace(input, " ")) { text, step -> step(text) }
       assertEquals(input, expected, Regex("""\s{2,}""").replace(chained, " "))
     }
   }
@@ -354,6 +393,7 @@ class TurkishSpeechNormalizerTest {
       listOf(
         TurkishSpeechNormalizer::abbreviations,
         TurkishSpeechNormalizer::romanNumerals,
+        TurkishSpeechNormalizer::codesAndSigns,
         TurkishSpeechNormalizer::datesAndTimes,
         TurkishSpeechNormalizer::currencyPercentUnits,
         TurkishSpeechNormalizer::suffixedNumbers,
