@@ -560,7 +560,8 @@ object Segmenter {
     text: String,
     terminals: String,
   ): Boolean {
-    val core = text.trimEnd().trimEnd { it in CLOSERS }
+    // A closer may be set apart from the terminal by a space ("。 」").
+    val core = text.trimEnd().trimEnd { it in CLOSERS || it.isWhitespace() }
     return core.isNotEmpty() && core.last() in terminals
   }
 

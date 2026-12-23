@@ -91,7 +91,7 @@ class TranslationRepository(
     }
     val pair = "$source>$TARGET_LANGUAGE_CODE"
     val version = withContext(ioDispatcher) { engine.modelVersion(source, TARGET_LANGUAGE_CODE) }
-    val keys = segments.map { Key(it.pageIndex, it.index, sourceHash(it.text)) }
+    val keys = keysOf(segments, source)
     val results = arrayOfNulls<TranslatedSegment>(segments.size)
     segments.forEachIndexed { i, segment ->
       if (segment.text.isBlank()) results[i] = TranslatedSegment(segment.text, TranslationStatus.TRANSLATED)
@@ -148,13 +148,19 @@ class TranslationRepository(
     if (source == null || LanguageCodes.primary(source) == TARGET_LANGUAGE_CODE || segments.isEmpty()) return results.toList()
     if (!withContext(ioDispatcher) { engine.canTranslate(source, TARGET_LANGUAGE_CODE) }) return results.toList()
     val version = withContext(ioDispatcher) { engine.modelVersion(source, TARGET_LANGUAGE_CODE) }
-    val keys = segments.map { Key(it.pageIndex, it.index, sourceHash(it.text)) }
+    val keys = keysOf(segments, source)
     segments.forEachIndexed { i, segment ->
       if (segment.text.isBlank()) results[i] = TranslatedSegment(segment.text, TranslationStatus.TRANSLATED)
     }
     fillFromCache(bookId, "$source>$TARGET_LANGUAGE_CODE", version, segments, keys, results, segments.indices.toList())
     return results.toList()
   }
+
+  /** Cache keys of [segments]; the hash covers the engine input too (see [TranslationInput.cacheText]). */
+  private fun keysOf(
+    segments: List<Segment>,
+    source: String,
+  ): List<Key> = segments.map { Key(it.pageIndex, it.index, sourceHash(TranslationInput.cacheText(it.text, source))) }
 
   /** Forgets the queued jobs of a request, so later requests no longer boost them. */
   private fun unregister(
@@ -219,7 +225,7 @@ class TranslationRepository(
     currentCoroutineContext().ensureActive()
     val texts = todo.map { segments[it].text }
     try {
-      put(todo, texts, translateChecked(source, texts), results)
+      put(todo, texts, translateChecked(source, texts.map { TranslationInput.forEngine(it, source) }), results)
       return null
     } catch (e: TranslationFailedException) {
       if (todo.size == 1) {

@@ -448,4 +448,16 @@ class TranslationRepositoryTest {
   private companion object {
     const val BOOK = "book-1"
   }
+
+  @Test
+  fun hebrewPointsAreNotSentToTheEngine() =
+    runBlocking {
+      engine.pairs = setOf("he" to "tr")
+      val result = translate(segments("שֵׁם", "עמד"), source = "he")
+      assertEquals(listOf(listOf("שם", "עמד")), engine.translateCalls)
+      assertEquals(listOf("tr:שם", "tr:עמד"), result.texts())
+      // Cached under the pointed text, so the next request does not call the engine.
+      assertEquals(result, translate(segments("שֵׁם", "עמד"), source = "he"))
+      assertEquals(1, engine.translateCalls.size)
+    }
 }

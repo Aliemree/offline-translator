@@ -310,4 +310,36 @@ class PageFurnitureTest {
     val body = PageFurniture.classify(turkish, emptyList(), PageOrigin.TEXT, "tr").body.map { it.text }
     assertEquals(listOf("ŞAN: I", "şu adamlar başka köye vardı ve anla-", "şılıyor ki herkes gitmiş."), body)
   }
+
+  /** Japanese body lines with a ruby gloss set in half-size kana just above a word of the first. */
+  private fun rubyPage(gloss: String): RawPageLayout {
+    val body = (0 until 4).map { line("お伴しますから其の時ゆつくり見せて下さい", 72f, 200f + it * 21f, fontSize = 10.6f) }
+    val ruby = line(gloss, 150f, 192f, x1 = 156f, fontSize = 5.3f, y1 = 197.3f, baseline = 196.5f)
+    return page(body.take(1), listOf(ruby), body.drop(1))
+  }
+
+  @Test
+  fun rubyGlossAboveABodyLineIsFurniture() {
+    for (gloss in listOf("い", "おかみ", "はう〴〵", "\uFE45")) {
+      val result = PageFurniture.classify(rubyPage(gloss), emptyList(), PageOrigin.TEXT, "ja")
+      assertEquals(listOf(gloss), result.furniture.map { it.text })
+      assertEquals(4, result.body.size)
+    }
+  }
+
+  @Test
+  fun smallKanjiOrLatinLineIsNotRuby() {
+    for (text in listOf("注", "note")) {
+      val result = PageFurniture.classify(rubyPage(text), emptyList(), PageOrigin.TEXT, "ja")
+      assertTrue(result.furniture.isEmpty())
+    }
+  }
+
+  @Test
+  fun smallKanaFarFromAnyBodyLineIsNotRuby() {
+    val body = (0 until 4).map { line("お伴しますから其の時ゆつくり見せて下さい", 72f, 200f + it * 21f, fontSize = 10.6f) }
+    val note = line("おかみ", 72f, 400f, x1 = 90f, fontSize = 5.3f, y1 = 405.3f, baseline = 404.5f)
+    val result = PageFurniture.classify(page(body, listOf(note)), emptyList(), PageOrigin.TEXT, "ja")
+    assertTrue(result.furniture.isEmpty())
+  }
 }

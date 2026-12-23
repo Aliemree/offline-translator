@@ -792,4 +792,17 @@ class SegmenterTest {
       texts(listOf("「今晩はようこそ。 」と女將は言つた。吉岡は立つた。"), locale = Locale.JAPANESE),
     )
   }
+
+  @Test
+  fun closingBracketAfterSpaceEndsTheBlock() {
+    val page =
+      caselessPage(
+        0,
+        columnLine("「見せて下さい。 」", 0, 0f, rtl = false),
+        columnLine("「よろしく賴むよ。 」", 1, 1f, rtl = false),
+      )
+    val segments = Segmenter.paneSegments(listOf(page), 0, Locale.JAPANESE)
+    assertEquals(listOf("「見せて下さい。 」", "「よろしく賴むよ。 」"), segments.map { it.text })
+    assertEquals(listOf(0, 1), segments.map { it.paragraphIndex })
+  }
 }

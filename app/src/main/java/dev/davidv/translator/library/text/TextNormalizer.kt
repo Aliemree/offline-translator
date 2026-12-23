@@ -397,7 +397,8 @@ object TextNormalizer {
     val text = String(CharArray(units.size) { units[it].char })
     if (!hasRtl(text)) return units
     val paragraphRtl = rightToLeftPage ?: isRtl(text)
-    val rightToLeft = clusters(units).sortedByDescending { cluster -> (cluster.minOf { it.x0 } + cluster.maxOf { it.x1 }) / 2 }
+    val ordered = clusters(marksToTheirLetters(units))
+    val rightToLeft = ordered.sortedByDescending { cluster -> (cluster.minOf { it.x0 } + cluster.maxOf { it.x1 }) / 2 }
     val visual = withMissingSpaces(rightToLeft, line, anywhere = paragraphRtl).asReversed()
     val visualText = StringBuilder()
     val starts = IntArray(visual.size)
@@ -424,6 +425,44 @@ object TextNormalizer {
       }
     }
     return clusters.flatten()
+  }
+
+  /**
+   * Moves each run of combining marks that the PDF stores before its letter to after that letter.
+   * Some writers store a Hebrew or Arabic mark first, give it the advance width and draw the
+   * letter with zero width inside it; grouped in stored order, the marks would join the unit
+   * before them, often a space, and leak into the next word. A run moves only when the letter
+   * after it lies inside the run's horizontal span and the unit before it does not, so marks
+   * stored after their letter stay where they are.
+   */
+  private fun marksToTheirLetters(units: List<Glyph>): List<Glyph> {
+    if (units.none { isCombiningMark(it.char.code) }) return units
+    val result = ArrayList<Glyph>(units.size)
+    var i = 0
+    while (i < units.size) {
+      if (!isCombiningMark(units[i].char.code)) {
+        result.add(units[i])
+        i++
+        continue
+      }
+      var end = i
+      while (end < units.size && isCombiningMark(units[end].char.code)) end++
+      val run = units.subList(i, end)
+      val spanLeft = run.minOf { it.x0 }
+      val spanRight = run.maxOf { it.x1 }
+      val inside = { glyph: Glyph -> (glyph.x0 + glyph.x1) / 2f in spanLeft..spanRight }
+      val before = result.lastOrNull()
+      if (end < units.size && Character.isLetter(codePointAt(units, end)) && inside(units[end]) && (before == null || !inside(before))) {
+        val letterEnd = end + codePointLength(units, end)
+        result.addAll(units.subList(end, letterEnd))
+        result.addAll(run)
+        i = letterEnd
+      } else {
+        result.addAll(run)
+        i = end
+      }
+    }
+    return result
   }
 
   /** [anywhere] false limits added spaces to gaps beside a right-to-left cluster. */

@@ -335,4 +335,28 @@ class TextNormalizerTest {
     assertFalse(TextNormalizer.isRtl("abc def \u05E9"))
     assertFalse(TextNormalizer.isRtl("123 ..."))
   }
+
+  @Test
+  fun hebrewMarksStoredBeforeTheirLetterJoinThatLetter() {
+    // "בודה שֵׁם," as a Chrome PDF stores it: each mark comes before its letter and carries the
+    // advance width, while the letter itself has zero width at the mark's place. NFC puts the
+    // marks in canonical order (tsere before the shin dot).
+    val text = "\u05D1\u05D5\u05D3\u05D4 \u05C1\u05B5\u05E9\u05DD ,"
+    val x0 = listOf(308.4f, 305.1f, 300.0f, 294.3f, 290.0f, 266.7f, 259.1f, 260.7f, 253.5f, 250.8f, 247.0f)
+    val x1 = listOf(313.4f, 308.3f, 305.1f, 300.0f, 294.3f, 266.7f, 266.7f, 260.7f, 259.1f, 253.5f, 250.8f)
+    val raw = RawLine(text, 247f, 0f, 313.4f, 12f, 11f, 10f, x0, x1)
+    val result = TextNormalizer.normalizeLine(raw, "he", rightToLeftPage = true)!!
+    assertEquals("\u05D1\u05D5\u05D3\u05D4 \u05E9\u05B5\u05C1\u05DD ,", result.text)
+  }
+
+  @Test
+  fun hebrewMarksAfterTheirLetterStayThere() {
+    // "שֵׁם" stored in logical order, each mark after its letter and drawn over it. NFC puts the
+    // marks in canonical order (tsere before the shin dot).
+    val text = "\u05E9\u05B5\u05C1\u05DD"
+    val x0 = listOf(30f, 31f, 38f, 20f)
+    val x1 = listOf(40f, 31f, 38f, 30f)
+    val raw = RawLine(text, 20f, 0f, 40f, 12f, 12f, 10f, x0, x1)
+    assertEquals("\u05E9\u05B5\u05C1\u05DD", TextNormalizer.normalizeLine(raw, "he", rightToLeftPage = true)!!.text)
+  }
 }

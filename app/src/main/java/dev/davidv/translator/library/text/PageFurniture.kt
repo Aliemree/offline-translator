@@ -13,7 +13,7 @@ data class ClassifiedPage(
 
 /**
  * Separates page furniture (page numbers, running heads, footnote reference marks, whether on a
- * line of their own or raised inside a line, and OCR margin numbers) from body text. Every rule needs positive evidence measured on the page itself; a line
+ * line of their own or raised inside a line, ruby glosses and OCR margin numbers) from body text. Every rule needs positive evidence measured on the page itself; a line
  * that no rule claims stays body text, so an unusual page loses no content.
  */
 object PageFurniture {
@@ -52,6 +52,20 @@ object PageFurniture {
   /** Units and formula symbols whose raised number is an exponent ("m²", "x²"), never a mark. */
   private val exponentHosts =
     setOf("m", "cm", "mm", "km", "g", "kg", "s", "ms", "ft", "in", "yd", "mi", "l", "ml", "x", "y", "z", "a", "b", "n")
+
+  /** Largest font of a ruby gloss, as a share of the page's median font size. */
+  private const val RUBY_SIZE_RATIO = 0.6f
+
+  /** Largest distance of a ruby gloss's baseline above its host line's, in host font sizes. */
+  private const val RUBY_MAX_DROP_EM = 1.5f
+
+  private const val PROLONGED_SOUND_MARK = 0x30FC
+
+  /** Vertical kana repeat marks 〱〲〳〴〵, which Unicode assigns to no single script. */
+  private val KANA_REPEAT_MARKS = 0x3031..0x3035
+
+  /** Sesame dots ﹅ ﹆ set beside words for emphasis. */
+  private val SESAME_DOTS = 0xFE45..0xFE46
 
   private const val COLUMN_LINE_MIN_LENGTH = 10
   private const val COLUMN_LOW_PERCENTILE = 0.1f
@@ -110,6 +124,7 @@ object PageFurniture {
       val isFurniture =
         (inBand(line, page.heightPt) && isBandFurniture(line, neighborHeads)) ||
           isSuperscript(line, entries, medianFont) ||
+          isRuby(line, entries, medianFont) ||
           line in marginNumbers
       if (isFurniture) {
         furniture.add(entry.toTextLine())
@@ -292,6 +307,45 @@ object PageFurniture {
         line.y0 < host.y1 &&
         host.baseline - line.baseline >= minRaise &&
         maxOf(line.x0 - host.x1, host.x0 - line.x1) <= medianFont
+    }
+  }
+
+  /**
+   * A ruby gloss (furigana) is a reading set in small kana above a word of a body line. It needs
+   * all of: a font at most [RUBY_SIZE_RATIO] of the median, only kana, bopomofo, kana repeat or
+   * emphasis marks, and a host line of normal size below it whose top it touches (its baseline at
+   * most [RUBY_MAX_DROP_EM] host font sizes above the host's) and whose width holds its centre. A
+   * small line of kanji or Latin letters, or one standing apart from the text, stays body text.
+   */
+  private fun isRuby(
+    line: RawLine,
+    entries: List<Entry>,
+    medianFont: Float,
+  ): Boolean {
+    if (line.fontSize > RUBY_SIZE_RATIO * medianFont || line.text.isBlank()) return false
+    var i = 0
+    while (i < line.text.length) {
+      val codePoint = line.text.codePointAt(i)
+      if (!Character.isWhitespace(codePoint) && !isRubyCharacter(codePoint)) return false
+      i += Character.charCount(codePoint)
+    }
+    val center = line.centerX()
+    return entries.any { other ->
+      val host = other.line
+      val drop = host.baseline - line.baseline
+      host !== line &&
+        host.fontSize >= SUPERSCRIPT_SIZE_RATIO * medianFont &&
+        center in host.x0..host.x1 &&
+        drop > 0f &&
+        drop <= RUBY_MAX_DROP_EM * host.fontSize
+    }
+  }
+
+  private fun isRubyCharacter(codePoint: Int): Boolean {
+    if (codePoint == PROLONGED_SOUND_MARK || codePoint in KANA_REPEAT_MARKS || codePoint in SESAME_DOTS) return true
+    return when (Character.UnicodeScript.of(codePoint)) {
+      Character.UnicodeScript.HIRAGANA, Character.UnicodeScript.KATAKANA, Character.UnicodeScript.BOPOMOFO -> true
+      else -> false
     }
   }
 
