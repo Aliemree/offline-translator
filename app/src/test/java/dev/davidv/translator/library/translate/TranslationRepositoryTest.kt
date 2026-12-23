@@ -281,6 +281,20 @@ class TranslationRepositoryTest {
     }
 
   @Test
+  fun straySpacesAroundQuotesAreRemovedFromFreshAndCachedTranslations() =
+    runBlocking {
+      engine.translate = { "“ tr:$it ”" }
+      val fresh = translate(segments("Yes ."))
+      assertEquals(listOf("“tr:Yes .”"), fresh.texts())
+      assertEquals(listOf("“tr:Yes .”"), rows().map { it.text })
+      // A row stored by an earlier version still holds the spaces; it is cleaned when read.
+      val old = rows().single()
+      dao.replaceSegments(BOOK, 0, "en>tr", 0, listOf(old.copy(text = "açılacak. ”")))
+      assertEquals(listOf("açılacak.”"), translate(segments("Yes .")).texts())
+      assertEquals(1, engine.translateCalls.size)
+    }
+
+  @Test
   fun lostNumbersAreFlaggedNotDropped() =
     runBlocking {
       engine.translate = { it.replace("1975", "").replace("(2a)", "") }

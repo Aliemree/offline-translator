@@ -197,7 +197,9 @@ class TranslationRepository(
       val rows = dao.find(bookId, page, pair, version).associateBy { it.segmentIndex to it.sourceHash }
       for (i in onPage) {
         val row = rows[keys[i].segmentIndex to keys[i].hash] ?: continue
-        results[i] = TranslatedSegment(row.text, status(segments[i].text, row.text))
+        // Rows cached before the cleanup existed may still hold stray spaces.
+        val text = tidyTranslation(row.text)
+        results[i] = TranslatedSegment(text, status(segments[i].text, text))
       }
     }
   }
@@ -250,7 +252,7 @@ class TranslationRepository(
     results: Array<TranslatedSegment?>,
   ) {
     indices.forEachIndexed { n, i ->
-      val text = withoutAddedDash(texts[n], translated[n])
+      val text = tidyTranslation(withoutAddedDash(texts[n], translated[n]))
       results[i] = TranslatedSegment(text, status(texts[n], text))
     }
   }
