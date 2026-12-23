@@ -2,6 +2,21 @@
 
 Son güncelleme: 2026-12-23. Bu dosya bağlam sıkıştırması veya yeni oturum sonrası işin kaldığı yerden sürmesi içindir. Önce bunu, sonra `docs/PROGRESS.md` ve `docs/DECISIONS.md`'yi oku.
 
+## ANLIK DURUM — 2026-12-24 (compact öncesi, EN GÜNCEL; yukarıdakilerden önce bunu oku)
+- Ultracode AÇIK (kullanıcı): her önemli iş Workflow ile (uygula → 2–3 mercekli inceleme → düzeltme → doğrulama).
+- Push YOK: kullanıcı kuralı — milestone bitince TEK push, sonra tek tek kontrol, düzeltme, tekrar push. Son push: a49eb7d (CI 51397352725 kırmızıydı; nedeni bda51fe ile çözüldü, push bekliyor).
+- Aktif defter: `.superpowers/sdd/2026-12-23-scanner-handwriting/progress.md` (tüm Ruling: satırları, emülatör kuralları, kullanıcı kararları). M3/M4 defteri: `.superpowers/sdd/2026-12-23-m3-m4-narration/progress.md`.
+- Çalışan/bekleyen iş akışları (session dizini .../subagents/workflows/): 
+  - wf_aa277729-a37 — TE Task 6 incelemesi → yerel NDK Rust derleme kurulumu (`scratchpad/te/build-local-rust.sh`) → TE Task 7–20 sırayla (uygula→2 mercek inceleme→≤3 düzeltme turu→gerçek kullanıcı turu). Takılırsa `resumeFromRunId` ile devam.
+  - wf_f03e83e9-d16 — R2–R7 çok dilli düzeltmelerin incelemesi/düzeltmesi.
+  - wf_8bddc079-7b0 — R1 bellek yöneticisinin incelemesi/düzeltmesi (TTS okuma sürerken asla atılmaz kuralı).
+- Biten (yerel commit, push yok): TE Task 1–5 (+6 inceleniyor), CI çökme düzeltmesi bda51fe, R1 bellek (1492→935 MB tepe), R2–R7 (ar/he/fa/ja bölünme, RTL hizalama, furigana/niqqud, sayı/başlık koruma, OCR süsleri, bozuk font uyarısı), çıkış uyarısı (a49eb7d'de pushlandı).
+- Planlar: TE `docs/superpowers/plans/2026-12-23-scanner-handwriting.md` (20 görev); Osmanlıca spec `docs/superpowers/specs/2026-12-24-ottoman-design.md` + plan `docs/superpowers/plans/2026-12-24-ottoman.md` (22 görev); M5–M7 plan `docs/superpowers/plans/2026-12-24-m5-m7-finish.md` (22 görev). Eleştiri düzeltmeleri 91340b5.
+- Sıra: TE bitir → tek push + CI + ekran ekran tur (emülatör, gerçek kullanıcı gibi; ~/OkumaHane-ekranlar/) → düzelt → Osmanlıca (Workflow) → M5–M7 (Workflow; açılış ekranı + İçindekiler + AIDL kapatma + ekstraları Gelişmiş'e gizleme + kullanım kılavuzu PDF + teslim raporu) → ek Türkçe sesler (kullanıcı dinler) en son.
+- Kullanıcı kararları: Osmanlıca→günümüz = sözlük+sadeleştirme; Osmanlıca doğruluk doğrulayıcısı yok (ajan, "insan doğrulaması yok" etiketi); Vikisözlük CC-BY-SA ok; ilk katman Latin harfli; paketler fork GitHub Release (yüklemeden ÖNCE sor); HTR değerlendirme yalnız sentetik; tasarım bana devredildi (ui-ux-pro-max + adaptive-ui skill'leri); AIDL kapalı; ekstralar gizli.
+- Emülatörler: 5554 = kullanıcının tabA9 (izin vermedikçe dokunma), 5556 = t14, 5558 = t15; her kurulum/test `scratchpad/emu-lock.sh <serial> <cmd>`. Bilgisayar yükünü izle (kullanıcı emülatör kullanırken tek ağır iş).
+- Açık riskler: Rust tarafı bellek (oturum sıfırlama, OCR algılama boyutu) yerel NDK derlemesi gelince; DocAligner ağırlık lisansı doğrulanmadı → klasik köşe bulucu üretimde; çeviri kalitesi ar/he/fa/ja 1–2/5.
+
 ## Kullanıcının istediği (özet)
 - Dayısı için Galaxy Tab A9 (SM-X110, 4 GB, Android 16, 1340×800) üzerinde offline PDF kitap okuyucu: kitaplık, okuyucu, yabancı kitapları Türkçeye çevirme, sol orijinal / sağ çeviri paneli, doğal Türkçe seslendirme, ses ile cümle vurgusu kaymadan senkron, arka planda okuma, kaldığı yerden devam. Türkçe kitaplar çevrilmez. Tüm diller eşit. Klavye düzeni (F/Q) asla zorlanmaz.
 - "Eksiksiz, sağlam, test edilmiş" — her özellik CI + emülatör ekran kontrolüyle doğrulanır; kanıtsız "tamam" yok.
