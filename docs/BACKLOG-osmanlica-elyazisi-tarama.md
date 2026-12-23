@@ -38,3 +38,6 @@ Skill ve alt ajanlar; AGENTS/CLAUDE/belgeler; araştırma → risk → aşamalı
 Testler: matbu/taranmış/el yazısı Osmanlıca; farklı kişilerin Türkçe el yazısı; okunaklı/zor yazı; Türkçe karakterler; eğik/gölgeli/düşük kalite foto; çok sayfa; büyük PDF; dijital/görüntü/hibrit PDF; tanıma başarısızken görüntü PDF; internetsiz çalışma; model indirme/silme; seslendirme ve vurgu; kaldığı yer; ekran uyumu. CER/WER, boyut, süre, kaynak ölçümü. Cihazda doğrulanmayan özellik "çalışıyor" diye raporlanmaz.
 Teslim raporu: özellikler, teknolojiler/modeller, kaynak/boyut/lisans, çevrimdışı/çevrimiçi özellikler, performans/doğruluk, testler, güvenlik değerlendirmesi, sınırlamalar, cihaz testleri, APK kurulum adımları.
 Hedef: demo değil; günlük kullanımda güvenilir, çevrimdışı, ücretsiz, açık kaynaklı, güvenli, sürdürülebilir uygulama.
+
+## Ek (kullanıcı, 2026-12-23): Ek Türkçe ses seçenekleri — en sonda
+Şu an tek uygun ses `tr_TR-dfki-medium` (CC BY-NC-SA). Adaylar (araştırma notu): Okur v1.0 (CC-BY-4.0, ~23 MB), Zerre (Apache-2.0), Supertonic 3 (piper-rs'te MNN motoru var). fahrettin/fettah/Kikiri lisans nedeniyle kullanılmaz. En sonda: lisans + kalite dinleme + cihazda hız ölçümü, sonra ses ayarlarında seçenek olarak eklenir.
