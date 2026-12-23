@@ -306,8 +306,9 @@ class PackDownloadActions(
 )
 
 /**
- * Asks before a download: the language pair or the OCR language with the total size, and for a
- * pair that needs more than one pack, the packs it downloads. Nothing is downloaded on dismiss.
+ * Asks before a download: the language pair or the OCR language in the title, the total size
+ * below it, and for a pair that needs more than one pack, the packs it downloads. Nothing is
+ * downloaded on dismiss.
  */
 @Composable
 private fun PackDownloadDialog(
@@ -320,8 +321,8 @@ private fun PackDownloadDialog(
   val source = languageName(offer.sourceLanguage)
   val title =
     when (offer.kind) {
-      MissingPackKind.TRANSLATION -> stringResource(R.string.pane_pack_confirm_translation, source, size)
-      MissingPackKind.OCR -> stringResource(R.string.pane_pack_confirm_ocr, source, size)
+      MissingPackKind.TRANSLATION -> stringResource(R.string.pane_pack_confirm_translation, source)
+      MissingPackKind.OCR -> stringResource(R.string.pane_pack_confirm_ocr, source)
     }
   AlertDialog(
     onDismissRequest = actions.onDismiss,
@@ -329,6 +330,8 @@ private fun PackDownloadDialog(
     title = { Text(title) },
     text = {
       Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        // The size has a line of its own, so a wrapped title never leaves it alone on a line.
+        Text(stringResource(R.string.pane_pack_confirm_size, size), modifier = Modifier.testTag("pane-pack-size"))
         if (offer.parts.size > 1) {
           val names = offer.parts.joinToString(", ") { languageName(it.language) }
           Text(stringResource(R.string.pane_pack_confirm_parts, names))

@@ -219,7 +219,9 @@ class TranslationPaneTest {
     val calls = show(PaneState.MissingPack(0, MissingPackKind.TRANSLATION, "en"), packDownload = PackDownload.Confirm(offer))
 
     val size = android.text.format.Formatter.formatShortFileSize(context, offer.sizeBytes)
-    rule.onNodeWithText(context.getString(R.string.pane_pack_confirm_translation, "English", size)).assertIsDisplayed()
+    rule.onNodeWithText(context.getString(R.string.pane_pack_confirm_translation, "English")).assertIsDisplayed()
+    rule.onNodeWithTag("pane-pack-size").assertIsDisplayed()
+    rule.onNodeWithText(context.getString(R.string.pane_pack_confirm_size, size)).assertIsDisplayed()
     rule
       .onNodeWithTag("pane-pack-confirm")
       .assertHeightIsAtLeast(48.dp)

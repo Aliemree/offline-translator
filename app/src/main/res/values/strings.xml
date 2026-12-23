@@ -419,8 +419,9 @@
     <string name="pane_missing_translation_cached">Translations saved earlier show again once the pack is installed.</string>
     <string name="pane_missing_ocr_pack">This page is scanned. Install the text recognition (OCR) pack to read it.</string>
     <string name="pane_download_pack">Download pack</string>
-    <string name="pane_pack_confirm_translation">Download the %1$s → Turkish translation pack? (%2$s)</string>
-    <string name="pane_pack_confirm_ocr">Download the %1$s text recognition (OCR) pack? (%2$s)</string>
+    <string name="pane_pack_confirm_translation">Download the %1$s → Turkish translation\u00A0pack?</string>
+    <string name="pane_pack_confirm_ocr">Download the %1$s text recognition (OCR)\u00A0pack?</string>
+    <string name="pane_pack_confirm_size">Download size: %1$s</string>
     <string name="pane_pack_confirm_parts">The translation goes through English. Packs to download: %1$s.</string>
     <string name="pane_pack_confirm_network">Needs an internet connection. After that the pack works offline.</string>
     <string name="pane_pack_download">Download</string>
