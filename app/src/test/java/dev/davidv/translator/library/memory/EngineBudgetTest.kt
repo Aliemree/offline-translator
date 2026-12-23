@@ -35,20 +35,20 @@ class EngineBudgetTest {
   fun anEngineInUseIsNeverFreed() {
     val plan =
       EngineBudget.toRelease(
-        OCR,
-        loaded = setOf(TRANSLATION, SPEECH),
-        releasable = setOf(OCR, TRANSLATION),
+        TRANSLATION,
+        loaded = setOf(OCR, SPEECH),
+        releasable = setOf(SPEECH),
         nativeBytes = 1200 * MIB,
         budgetBytes = 930 * MIB,
       )
-    assertEquals(listOf(TRANSLATION), plan)
+    assertEquals(listOf(SPEECH), plan)
   }
 
   @Test
   fun anEngineThatIsNotLoadedIsNotFreed() {
     val plan =
       EngineBudget.toRelease(
-        SPEECH,
+        OCR,
         loaded = setOf(TRANSLATION),
         releasable = all,
         nativeBytes = 900 * MIB,
@@ -69,13 +69,68 @@ class EngineBudgetTest {
   }
 
   @Test
+  fun freeingTranslationCountsTheVoiceItDropsAsFreed() {
+    // OCR of the next page with a pair and a voice loaded: the translation release also drops
+    // the voice, so OCR fits without a separate voice release.
+    val plan =
+      EngineBudget.toRelease(OCR, loaded = setOf(TRANSLATION, SPEECH), releasable = all, nativeBytes = 900 * MIB, budgetBytes = 930 * MIB)
+    assertEquals(listOf(TRANSLATION, SPEECH), plan)
+  }
+
+  @Test
+  fun translationIsNotFreedWhileTheVoiceItWouldDropIsInUse() {
+    val plan =
+      EngineBudget.toRelease(
+        OCR,
+        loaded = setOf(TRANSLATION, SPEECH),
+        releasable = setOf(OCR, TRANSLATION),
+        nativeBytes = 1200 * MIB,
+        budgetBytes = 930 * MIB,
+      )
+    assertEquals(emptyList<HeavyEngine>(), plan)
+  }
+
+  @Test
+  fun translationIsNotFreedToMakeRoomForTheVoiceItWouldDrop() {
+    val plan =
+      EngineBudget.toRelease(
+        SPEECH,
+        loaded = setOf(OCR, TRANSLATION),
+        releasable = all,
+        nativeBytes = 900 * MIB,
+        budgetBytes = 930 * MIB,
+      )
+    assertEquals(listOf(OCR), plan)
+  }
+
+  private fun models(vararg names: String) = names.map { it.split("-").let { (a, b) -> TranslationModel(a, b) } }
+
+  @Test
   fun translationBudgetKeepsOnlyThePairAndThePivot() {
     val budget = TranslationModelBudget()
     assertEquals(emptyList<String>(), budget.use("ar", "tr"))
     assertEquals(listOf("ar"), budget.use("pl", "tr"))
     assertEquals(listOf("pl"), budget.use("en", "tr"))
-    assertEquals(listOf("tr", "en"), budget.loadedLanguages())
+    assertEquals(models("en-tr"), budget.loadedModels())
     assertEquals(emptyList<String>(), budget.use("en", "tr"))
+  }
+
+  @Test
+  fun aPairSharingALanguageEvictsTheModelOfTheOldDirection() {
+    val budget = TranslationModelBudget()
+    budget.use("en", "tr")
+    assertEquals(listOf("tr"), budget.use("tr", "de"))
+    assertEquals(models("tr-en", "en-de"), budget.loadedModels())
+  }
+
+  @Test
+  fun aStaleModelSharingALanguageWithALoadedNeededModelStaysTracked() {
+    val budget = TranslationModelBudget()
+    budget.use("tr", "en")
+    budget.add("en", "tr")
+    // en->tr is needed and loaded; tr->en can only go by evicting tr, which would drop en->tr.
+    assertEquals(emptyList<String>(), budget.use("en", "tr"))
+    assertEquals(models("tr-en", "en-tr"), budget.loadedModels())
   }
 
   @Test
@@ -84,12 +139,12 @@ class EngineBudgetTest {
     val books = listOf("de", "fr", "it", "es", "pt", "nl", "pl", "ru", "el", "ar", "he", "fa", "ja")
     for (language in books) {
       budget.use(language, "tr")
-      assertEquals(listOf(language, "tr"), budget.loadedLanguages().sortedBy { it != language })
+      assertEquals(budget.modelsFor(language, "tr"), budget.loadedModels().sortedBy { it.from != language })
     }
   }
 
   @Test
-  fun releaseAllHandsBackEveryLanguageOnce() {
+  fun releaseAllHandsBackEveryLanguageButThePivotOnce() {
     val budget = TranslationModelBudget()
     budget.use("ar", "tr")
     assertEquals(listOf("ar", "tr"), budget.releaseAll())

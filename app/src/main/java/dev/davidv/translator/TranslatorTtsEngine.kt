@@ -27,6 +27,7 @@ import android.speech.tts.TextToSpeech
 import android.speech.tts.TextToSpeechService
 import android.speech.tts.Voice
 import android.util.Log
+import dev.davidv.translator.library.memory.speaking
 import java.util.Locale
 
 private sealed interface SpeechStep {
@@ -185,13 +186,14 @@ class TranslatorTtsService : TextToSpeechService() {
     callback: SynthesisCallback,
   ) {
     val catalog = catalog()
+    val governor = (application as TranslatorApplication).engineGovernor
     val readUrlsAndHashtags = (application as TranslatorApplication).settingsManager.settings.value.ttsReadUrlsAndHashtags
     val steps =
       segments.flatMap { segment ->
         when (segment) {
           is SystemTtsSegment.Text ->
-            catalog
-              .planSpeechChunks(voice.languageCode, segment.text, voice.packId, readUrlsAndHashtags)
+            governor
+              .speaking { catalog.planSpeechChunks(voice.languageCode, segment.text, voice.packId, readUrlsAndHashtags) }
               .flatMap { chunk -> listOfNotNull(SpeechStep.Speak(chunk), chunk.pauseAfterMs?.let { SpeechStep.Silence(it) }) }
           is SystemTtsSegment.Pause -> listOf(SpeechStep.Silence(segment.durationMs))
         }
@@ -216,14 +218,16 @@ class TranslatorTtsService : TextToSpeechService() {
         }
         is SpeechStep.Speak -> {
           val audio =
-            catalog.synthesizeSpeechPcm(
-              languageCode = voice.languageCode,
-              text = step.chunk.content,
-              speechSpeed = speechSpeed,
-              voiceName = voice.speakerName,
-              isPhonemes = step.chunk.isPhonemes,
-              packId = voice.packId,
-            )
+            governor.speaking {
+              catalog.synthesizeSpeechPcm(
+                languageCode = voice.languageCode,
+                text = step.chunk.content,
+                speechSpeed = speechSpeed,
+                voiceName = voice.speakerName,
+                isPhonemes = step.chunk.isPhonemes,
+                packId = voice.packId,
+              )
+            }
 
           if (sampleRate == null) {
             callback.start(audio.sampleRate, AudioFormat.ENCODING_PCM_16BIT, 1)

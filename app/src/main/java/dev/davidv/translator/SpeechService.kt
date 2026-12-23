@@ -18,6 +18,8 @@
 package dev.davidv.translator
 
 import android.util.Log
+import dev.davidv.translator.library.memory.EngineMemoryGovernor
+import dev.davidv.translator.library.memory.speaking
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -28,6 +30,7 @@ import kotlinx.coroutines.withContext
 class SpeechService(
   private val settingsManager: SettingsManager,
   private val catalogRepository: CatalogRepository,
+  private val governor: EngineMemoryGovernor? = null,
 ) {
   suspend fun synthesizeSpeech(
     language: Language,
@@ -54,12 +57,14 @@ class SpeechService(
       )
       val chunkRequests =
         try {
-          catalog.planSpeechChunks(
-            languageCode = language.code,
-            text = text,
-            packId = selectedPackId,
-            readUrlsAndHashtags = settings.ttsReadUrlsAndHashtags,
-          )
+          governor.speaking {
+            catalog.planSpeechChunks(
+              languageCode = language.code,
+              text = text,
+              packId = selectedPackId,
+              readUrlsAndHashtags = settings.ttsReadUrlsAndHashtags,
+            )
+          }
         } catch (e: uniffi.bindings.CatalogException) {
           Log.e("SpeechService", "planSpeechChunks failed lang=${language.code} pack=$selectedPackId", e)
           return@withContext SpeechSynthesisResult.Error(
@@ -80,14 +85,16 @@ class SpeechService(
             )
             val pcmAudio =
               try {
-                catalog.synthesizeSpeechPcm(
-                  languageCode = language.code,
-                  text = chunkRequest.content,
-                  speechSpeed = boundedSpeechSpeed,
-                  voiceName = selectedVoiceName,
-                  isPhonemes = chunkRequest.isPhonemes,
-                  packId = selectedPackId,
-                )
+                governor.speaking {
+                  catalog.synthesizeSpeechPcm(
+                    languageCode = language.code,
+                    text = chunkRequest.content,
+                    speechSpeed = boundedSpeechSpeed,
+                    voiceName = selectedVoiceName,
+                    isPhonemes = chunkRequest.isPhonemes,
+                    packId = selectedPackId,
+                  )
+                }
               } catch (e: uniffi.bindings.CatalogException) {
                 Log.e("SpeechService", "synthesizeSpeechPcm failed lang=${language.code} pack=$selectedPackId", e)
                 throw IllegalStateException(

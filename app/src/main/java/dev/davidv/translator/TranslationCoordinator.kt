@@ -20,6 +20,8 @@ package dev.davidv.translator
 import android.graphics.Bitmap
 import android.net.Uri
 import android.util.Log
+import dev.davidv.translator.library.memory.EngineMemoryGovernor
+import dev.davidv.translator.library.memory.translating
 import dev.davidv.translator.ui.components.ImageWordSelection
 import dev.davidv.translator.ui.components.WordLayer
 import kotlinx.coroutines.Dispatchers
@@ -36,6 +38,7 @@ class TranslationCoordinator(
   private val languageDetector: LanguageDetector,
   private val imageProcessor: ImageProcessor,
   private val settingsManager: SettingsManager,
+  private val governor: EngineMemoryGovernor? = null,
 ) {
   suspend fun preloadModel(
     from: Language,
@@ -189,16 +192,18 @@ class TranslationCoordinator(
 
         val recognized =
           try {
-            catalog.ocrImagePlan(
-              ocrImage,
-              maxImageSize,
-              sourceSelection,
-              to,
-              minConfidence,
-              source.readingOrder,
-              backgroundMode,
-              detection,
-            )
+            governor.translating((source as? OverlaySource.Fixed)?.language?.code, to.code) {
+              catalog.ocrImagePlan(
+                ocrImage,
+                maxImageSize,
+                sourceSelection,
+                to,
+                minConfidence,
+                source.readingOrder,
+                backgroundMode,
+                detection,
+              )
+            }
           } catch (e: uniffi.bindings.CatalogException.MissingAsset) {
             Log.d("OCR", "ocr failed: ${e.message}")
             val missingDetected =
@@ -295,14 +300,16 @@ class TranslationCoordinator(
           }
           val res =
             try {
-              catalog.ocrImageRetranslateInto(
-                ocrImage,
-                cachedPlan,
-                from,
-                to,
-                MIN_OVERLAY_FONT_SIZE_PX,
-                dstAddr,
-              )
+              governor.translating(from.code, to.code) {
+                catalog.ocrImageRetranslateInto(
+                  ocrImage,
+                  cachedPlan,
+                  from,
+                  to,
+                  MIN_OVERLAY_FONT_SIZE_PX,
+                  dstAddr,
+                )
+              }
             } catch (e: uniffi.bindings.CatalogException) {
               Log.d("OCR", "retranslateInto failed: ${e.message}")
               NativeBitmap.unlockPixels(output)
@@ -324,7 +331,7 @@ class TranslationCoordinator(
 
         val plan =
           try {
-            catalog.retranslateImagePlan(cachedPlan, from, to)
+            governor.translating(from.code, to.code) { catalog.retranslateImagePlan(cachedPlan, from, to) }
           } catch (e: uniffi.bindings.CatalogException) {
             Log.d("OCR", "retranslateImagePlan failed: ${e.message}")
             return@withContext null

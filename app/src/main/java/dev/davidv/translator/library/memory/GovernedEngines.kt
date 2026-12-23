@@ -51,6 +51,19 @@ private inline fun <T> timed(
 
 private const val TAG = "GovernedEngines"
 
+/**
+ * Runs [block] as a translation from [from] into [to] through this governor, or directly without
+ * one. A null [from] means the source is detected per text, so no models are evicted first.
+ */
+inline fun <T> EngineMemoryGovernor?.translating(
+  from: String?,
+  to: String,
+  block: () -> T,
+): T = if (this == null) block() else useTranslation(from, to, block)
+
+/** Runs [block] as a speech call through this governor, or directly without one. */
+inline fun <T> EngineMemoryGovernor?.speaking(block: () -> T): T = if (this == null) block() else use(HeavyEngine.SPEECH, block)
+
 /** [SpeechCatalog] whose planning and synthesis run through [governor], since both load the voice. */
 class GovernedSpeechCatalog(
   private val delegate: SpeechCatalog,

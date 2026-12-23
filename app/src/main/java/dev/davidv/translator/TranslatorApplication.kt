@@ -38,6 +38,8 @@ import dev.davidv.translator.library.memory.EngineMemoryGovernor
 import dev.davidv.translator.library.memory.EngineReleaser
 import dev.davidv.translator.library.memory.GovernedBookEngine
 import dev.davidv.translator.library.memory.GovernedSpeechCatalog
+import dev.davidv.translator.library.memory.HeavyEngine
+import dev.davidv.translator.library.memory.TranslationModelBudget
 import dev.davidv.translator.library.memory.TranslationWorkers
 import dev.davidv.translator.library.narration.CatalogNarrationSynth
 import dev.davidv.translator.library.narration.LanguageCatalogSpeech
@@ -45,6 +47,7 @@ import dev.davidv.translator.library.narration.NarrationHost
 import dev.davidv.translator.library.narration.NarrationHostProvider
 import dev.davidv.translator.library.narration.NarrationPreferences
 import dev.davidv.translator.library.narration.NarrationSession
+import dev.davidv.translator.library.narration.NarrationStatus
 import dev.davidv.translator.library.narration.NarrationSynth
 import dev.davidv.translator.library.narration.audio.AudioSinkFactory
 import dev.davidv.translator.library.narration.audio.AudioTrackSink
@@ -139,6 +142,16 @@ class TranslatorApplication :
 
           override fun releaseTranslationLanguage(languageCode: String) =
             catalogRepository.catalog.value.releaseTranslationModels(languageCode)
+
+          // Every model involves a language other than the English pivot, so evicting each of
+          // those languages drops them all.
+          override fun releaseAllTranslationModels() {
+            val catalog = catalogRepository.catalog.value
+            catalog.languageList
+              .map { it.code }
+              .filter { it != TranslationModelBudget.PIVOT }
+              .forEach(catalog::releaseTranslationModels)
+          }
         },
       scope = appScope,
       budgetBytes = EngineBudget.budgetBytes(totalMemBytes()),
@@ -292,10 +305,10 @@ class TranslatorApplication :
     languageMetadataManager = LanguageMetadataManager(this, languagesFlow)
     imageProcessor = ImageProcessor(this, catalogRepository)
     translationService = TranslationService(settingsManager, filePathManager, catalogRepository, engineGovernor)
-    speechService = SpeechService(settingsManager, catalogRepository)
+    speechService = SpeechService(settingsManager, catalogRepository, engineGovernor)
     languageDetector = LanguageDetector { code -> catalogRepository.catalog.value.languageByCode(code) }
     translationCoordinator =
-      TranslationCoordinator(translationService, speechService, languageDetector, imageProcessor, settingsManager)
+      TranslationCoordinator(translationService, speechService, languageDetector, imageProcessor, settingsManager, engineGovernor)
     adblockManager = AdblockManager(filePathManager)
     downloadManager = DownloadManager(this, appScope, catalogRepository, filePathManager, settingsManager, adblockManager)
     val booksDir = File(filesDir, "books").apply { mkdirs() }
@@ -333,6 +346,12 @@ class TranslatorApplication :
         prefs = NarrationPreferences(this),
         scope = appScope,
       )
+    // The voice stays loaded while narration plays or is about to; once it pauses or stops, the
+    // voice is freed after its idle time.
+    engineGovernor.holdWhile(
+      HeavyEngine.SPEECH,
+      session.state.map { it.snapshot.status in NARRATION_KEEPS_VOICE }.distinctUntilChanged(),
+    )
     // Published together with the blocks requested before it existed, so none is lost or doubled.
     synchronized(this) {
       repeat(pendingNarrationBlocks) { session.setPlaybackBlocked(true) }
@@ -381,3 +400,6 @@ class TranslatorApplication :
     }
   }
 }
+
+// Narration states in which the next sentence is about to be synthesized.
+private val NARRATION_KEEPS_VOICE = setOf(NarrationStatus.PLAYING, NarrationStatus.BUFFERING, NarrationStatus.PREPARING)
