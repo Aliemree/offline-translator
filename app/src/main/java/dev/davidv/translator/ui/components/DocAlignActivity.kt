@@ -69,6 +69,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.IntOffset
@@ -257,7 +258,12 @@ private fun DocAlignScreen(
   Box(modifier = Modifier.fillMaxSize().background(Color.Black).safeDrawingPadding()) {
     Column(modifier = Modifier.fillMaxSize()) {
       Box(
-        modifier = Modifier.fillMaxWidth().weight(1f).padding(horizontal = 24.dp, vertical = 24.dp),
+        modifier =
+          Modifier
+            .fillMaxWidth()
+            .weight(1f)
+            .testTag("docalign-editor")
+            .padding(horizontal = 24.dp, vertical = 24.dp),
         contentAlignment = Alignment.Center,
       ) {
         val bmp = imageBmp
@@ -350,7 +356,7 @@ private fun DocAlignScreen(
           tint = Color.White,
         )
       }
-      IconButton(onClick = onSwitchToRect) {
+      IconButton(onClick = onSwitchToRect, modifier = Modifier.testTag("docalign-switch-rect")) {
         Icon(
           painter = painterResource(id = R.drawable.activity_zone),
           contentDescription = stringResource(R.string.a11y_switch_rectangular_crop),
