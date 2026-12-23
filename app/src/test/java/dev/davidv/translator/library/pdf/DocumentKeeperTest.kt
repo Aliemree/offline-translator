@@ -8,6 +8,7 @@ import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
 
@@ -36,8 +37,10 @@ class DocumentKeeperTest {
   }
 
   private val handles = mutableListOf<CountingHandle>()
+  private val slowOpen = CompletableDeferred<Unit>()
   private val documents =
     SharedDocuments { bookId ->
+      if (bookId == "slow") slowOpen.await()
       if (bookId == "missing") PdfOpenResult.Unreadable else PdfOpenResult.Opened(CountingHandle().also { handles += it })
     }
 
@@ -120,5 +123,23 @@ class DocumentKeeperTest {
         // The book has no document to keep.
       }
       keeper.use("book") { it.pageCount }
+    }
+
+  @Test
+  fun slowOpenOfOneBookDoesNotDelayAnother() =
+    runTest {
+      val keeper = DocumentKeeper(documents, backgroundScope, idleMillis = 1_000)
+      val slow = launch { keeper.use("slow") { it.pageCount } }
+      runCurrent()
+      var fastDone = false
+      launch {
+        keeper.use("fast") { it.pageCount }
+        fastDone = true
+      }
+      runCurrent()
+      assertTrue(fastDone)
+      slowOpen.complete(Unit)
+      slow.join()
+      assertEquals(2, documents.openCount())
     }
 }

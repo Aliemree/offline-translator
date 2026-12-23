@@ -38,22 +38,7 @@ class DocumentKeeper(
     bookId: String,
     block: suspend (PdfDocumentHandle) -> T,
   ): T {
-    val entry =
-      lock.withLock {
-        val existing = kept[bookId]
-        if (existing != null) {
-          existing.closer?.cancel()
-          existing.closer = null
-          existing.users++
-          existing
-        } else {
-          val opened = documents.acquire(bookId) as? PdfOpenResult.Opened ?: throw DocumentUnavailableException(bookId)
-          Kept(opened.document).also {
-            it.users = 1
-            kept[bookId] = it
-          }
-        }
-      }
+    val entry = reuse(bookId) ?: keepNew(bookId)
     try {
       return block(entry.lease)
     } finally {
@@ -64,6 +49,42 @@ class DocumentKeeper(
         }
       }
     }
+  }
+
+  private suspend fun reuse(bookId: String): Kept? =
+    lock.withLock {
+      kept[bookId]?.also {
+        it.closer?.cancel()
+        it.closer = null
+        it.users++
+      }
+    }
+
+  /**
+   * Opens the book outside the keeper lock, so a slow open of one book never delays another.
+   * When another caller kept the same book meanwhile, that entry is used and this lease released.
+   */
+  private suspend fun keepNew(bookId: String): Kept {
+    val opened = documents.acquire(bookId) as? PdfOpenResult.Opened ?: throw DocumentUnavailableException(bookId)
+    // Not cancellable: the new lease must end up either kept or closed.
+    val (entry, duplicate) =
+      withContext(NonCancellable) {
+        lock.withLock {
+          val existing = kept[bookId]
+          if (existing != null) {
+            existing.closer?.cancel()
+            existing.closer = null
+            existing.users++
+            existing to opened.document
+          } else {
+            val created = Kept(opened.document).apply { users = 1 }
+            kept[bookId] = created
+            created to null
+          }
+        }
+      }
+    duplicate?.close()
+    return entry
   }
 
   /** Releases the book's kept lease now; a render that already started still completes. */

@@ -105,6 +105,7 @@ class PageGeometryInstrumentedTest {
         queue = HeavyWorkQueue(),
         render = { index, width -> document.renderPage(index, width) },
         ocrModels = { null },
+        scope = this,
       ).pageText(page, "en", HeavyWorkQueue.PRIORITY_VISIBLE_PAGE)
     }
 

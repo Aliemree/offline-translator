@@ -10,7 +10,6 @@ import dev.davidv.translator.library.text.OcrModelPaths
 import dev.davidv.translator.library.text.PageExtractionException
 import dev.davidv.translator.library.text.PageTextSource
 import dev.davidv.translator.library.translate.HeavyWorkQueue
-import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 
 /**
@@ -23,7 +22,7 @@ class BookTextServices(
   private val engine: BookEngine,
   private val pageTextDao: PageTextDao,
   private val ocrModels: () -> OcrModelPaths?,
-  scope: CoroutineScope,
+  private val scope: CoroutineScope,
   val heavyWork: HeavyWorkQueue = HeavyWorkQueue(),
 ) {
   val documents = SharedDocuments(library::open)
@@ -31,8 +30,9 @@ class BookTextServices(
   // Background renders reuse one lease per book and release it after a short idle time.
   private val keeper = DocumentKeeper(documents, scope)
 
-  private val lock = Any()
-  private val sources = HashMap<String, CompletableDeferred<PageTextSource>>()
+  // Sources are created in the application scope: a caller that leaves while the book opens
+  // never cancels the setup other callers wait for.
+  private val sources = SharedResults<String, PageTextSource>(scope)
 
   /**
    * The page text source of [bookId]. Books are set up independently: opening one book to read
@@ -40,26 +40,11 @@ class BookTextServices(
    *
    * @throws PageExtractionException when the book is unknown or its PDF cannot be opened.
    */
-  suspend fun pageTextSource(bookId: String): PageTextSource {
-    val (source, owner) =
-      synchronized(lock) {
-        sources[bookId]?.let { it to false }
-          ?: CompletableDeferred<PageTextSource>().also { sources[bookId] = it }.let { it to true }
-      }
-    if (!owner) return source.await()
-    try {
-      return create(bookId).also { source.complete(it) }
-    } catch (e: Throwable) {
-      // A failed or cancelled setup is not kept; the next call tries again.
-      synchronized(lock) { if (sources[bookId] === source) sources.remove(bookId) }
-      source.completeExceptionally(e)
-      throw e
-    }
-  }
+  suspend fun pageTextSource(bookId: String): PageTextSource = sources.get(bookId) { create(bookId) }
 
   /** Forgets [bookId]'s page text source and releases its kept document; call when it is deleted. */
   suspend fun evict(bookId: String) {
-    synchronized(lock) { sources.remove(bookId) }?.cancel()
+    sources.remove(bookId)
     keeper.evict(bookId)
   }
 
@@ -75,6 +60,7 @@ class BookTextServices(
       queue = heavyWork,
       render = { page, widthPx -> withDocument(bookId) { it.renderPage(page, widthPx) } },
       ocrModels = ocrModels,
+      scope = scope,
     )
   }
 

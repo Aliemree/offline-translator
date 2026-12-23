@@ -12,7 +12,9 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -21,7 +23,6 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
-import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Before
@@ -39,6 +40,7 @@ class PageTextSourceTest {
   private lateinit var dao: PageTextDao
   private val engine = FakeBookEngine()
   private val queue = HeavyWorkQueue()
+  private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
   private val renderWidths = mutableListOf<Int>()
   private var models: OcrModelPaths? = null
   private val latinV5 = OcrModelPaths("/det.mnn", "/rec.mnn", "/keys.txt")
@@ -52,6 +54,7 @@ class PageTextSourceTest {
 
   @After
   fun tearDown() {
+    scope.cancel()
     db.close()
   }
 
@@ -70,6 +73,7 @@ class PageTextSourceTest {
         Bitmap.createBitmap(width, (width * size.heightPt / size.widthPt).roundToInt(), Bitmap.Config.ARGB_8888)
       },
       ocrModels = { models },
+      scope = scope,
     )
 
   /** A line of [text] at ([x], [y]) in points, 6 pt per character and 12 pt high. */
@@ -283,7 +287,9 @@ class PageTextSourceTest {
       pageText(source(), 0)
       fail("expected PageExtractionException")
     } catch (e: PageExtractionException) {
-      assertSame(failure, e)
+      // Coroutines may rethrow a copy with the original as cause when stack traces are recovered.
+      assertTrue(e === failure || e.cause === failure)
+      assertEquals(failure.message, e.message)
     }
   }
 
@@ -413,6 +419,85 @@ class PageTextSourceTest {
     models = null
     assertEquals("latin-v5", pageText(source, 0).ocrModel)
     assertEquals(1, engine.ocrCalls.size)
+  }
+
+  @Test
+  fun ownerCancelledDuringOcrStillStoresAndServesWaiter() =
+    runBlocking {
+      scannedBook()
+      val ocrStarted = CompletableDeferred<Unit>()
+      val release = CompletableDeferred<Unit>()
+      engine.ocrResult = {
+        ocrStarted.complete(Unit)
+        runBlocking { release.await() }
+        ocrLines()
+      }
+      val source = source()
+      val owner = launch(Dispatchers.Default) { source.pageText(0, "tr", HeavyWorkQueue.PRIORITY_PREFETCH) }
+      withTimeout(AWAIT_MS) { ocrStarted.await() }
+      val waiter = async(start = CoroutineStart.UNDISPATCHED) { source.pageText(0, "tr", HeavyWorkQueue.PRIORITY_VISIBLE_PAGE) }
+      owner.cancel()
+      release.complete(Unit)
+
+      assertEquals(PageOrigin.OCR, waiter.await().origin)
+      assertEquals(1, engine.ocrCalls.size)
+      assertEquals(PageOrigin.OCR, pageText(source(), 0).origin)
+      assertEquals(1, engine.ocrCalls.size)
+    }
+
+  @Test
+  fun ocrStartedForLeftCallerStillStored() =
+    runBlocking {
+      scannedBook()
+      val ocrStarted = CompletableDeferred<Unit>()
+      val release = CompletableDeferred<Unit>()
+      engine.ocrResult = {
+        ocrStarted.complete(Unit)
+        runBlocking { release.await() }
+        ocrLines()
+      }
+      val source = source()
+      val owner = launch(Dispatchers.Default) { source.pageText(0, "tr", HeavyWorkQueue.PRIORITY_PREFETCH) }
+      withTimeout(AWAIT_MS) { ocrStarted.await() }
+      owner.cancel()
+      release.complete(Unit)
+      withTimeout(AWAIT_MS) { while (dao.get(BOOK, 0) == null) delay(5) }
+
+      assertEquals(PageOrigin.OCR, pageText(source, 0).origin)
+      assertEquals(1, engine.ocrCalls.size)
+    }
+
+  @Test
+  fun pageLeftByEveryCallerBeforeOcrNeverRuns() =
+    runBlocking {
+      scannedBook()
+      val source = source()
+      val gate = blockQueue()
+      val prefetch = launch(Dispatchers.Default) { source.pageText(0, "tr", HeavyWorkQueue.PRIORITY_PREFETCH) }
+      awaitWaiting(1)
+      prefetch.cancel()
+      prefetch.join()
+      withTimeout(AWAIT_MS) { while (queue.waitingCount() > 0) delay(5) }
+      gate.complete(Unit)
+      delay(50)
+      assertTrue(engine.ocrCalls.isEmpty())
+      assertTrue(renderWidths.isEmpty())
+    }
+
+  @Test
+  fun watermarkWithoutOcrPackIsFlagged() {
+    scannedBook(pageText = "TASLAK")
+    engine.ocrReady = false
+    val page = pageText(source(), 0)
+    assertEquals(PageOrigin.TEXT, page.origin)
+    assertEquals("TASLAK", page.lines.single().text)
+    assertTrue(page.ocrRecommended)
+  }
+
+  @Test
+  fun textPageIsNotFlagged() {
+    textBook()
+    assertFalse(pageText(source(), 0).ocrRecommended)
   }
 
   private companion object {

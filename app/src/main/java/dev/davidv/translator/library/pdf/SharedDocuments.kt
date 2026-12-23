@@ -24,13 +24,15 @@ class SharedDocuments(
   private val lock = Any()
   private val entries = HashMap<String, Entry>()
 
-  // Serializes opening, so two callers asking for the same closed book open it once.
-  private val opening = Mutex()
+  // Serializes opening per book, so two callers asking for the same closed book open it once
+  // while other books open independently.
+  private val opening = HashMap<String, Mutex>()
 
   /** The book's document as a new lease, or the reason it could not be opened. */
   suspend fun acquire(bookId: String): PdfOpenResult {
     leaseExisting(bookId)?.let { return PdfOpenResult.Opened(it) }
-    return opening.withLock {
+    val bookLock = synchronized(lock) { opening.getOrPut(bookId) { Mutex() } }
+    return bookLock.withLock {
       leaseExisting(bookId)?.let { return@withLock PdfOpenResult.Opened(it) }
       when (val result = open(bookId)) {
         is PdfOpenResult.Opened -> {

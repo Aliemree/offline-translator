@@ -10,9 +10,12 @@ import dev.davidv.translator.library.reader.PdfRect
 import dev.davidv.translator.library.translate.HeavyWorkQueue
 import dev.davidv.translator.library.translate.WorkPriority
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
@@ -34,7 +37,8 @@ const val SCANNED_IMAGE_COVERAGE = 0.5f
  *
  * Text-layer boxes are scaled to the renderer's page size ([rendererSizes]) so they land on the
  * drawn page; OCR boxes are measured on a rendered bitmap and already match it. OCR runs through
- * [queue], so it never overlaps other heavy work.
+ * [queue], so it never overlaps other heavy work. Extractions run in [scope] (an application-wide
+ * supervisor scope), so finished work is stored even when the caller that asked for it is gone.
  */
 class PageTextSource(
   private val bookId: String,
@@ -45,13 +49,22 @@ class PageTextSource(
   private val queue: HeavyWorkQueue,
   private val render: suspend (pageIndex: Int, widthPx: Int) -> Bitmap,
   private val ocrModels: () -> OcrModelPaths?,
+  private val scope: CoroutineScope,
   private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) {
+  /**
+   * One shared extraction of a page. It runs in [scope], not in a caller, so a caller that leaves
+   * never throws away finished OCR: once the OCR block has [started] the extraction always ends
+   * and stores its result. Only when every caller has left before that point is it [abandoned].
+   */
   private class Extraction(
     val language: String?,
     val priority: WorkPriority,
   ) {
-    val result = CompletableDeferred<PageText>()
+    var callers = 0
+    var started = false
+    var abandoned = false
+    lateinit var job: Deferred<PageText>
   }
 
   // One extraction per page at a time. A later caller for the same page awaits the running one
@@ -78,30 +91,64 @@ class PageTextSource(
     }
     val language = primaryLanguageSubtag(bookLanguage)
     while (true) {
-      val (extraction, owner) =
-        synchronized(lock) {
-          val running = inFlight[pageIndex]
-          if (running != null) {
-            running.priority.boost(priority)
-            running to false
-          } else {
-            Extraction(language, WorkPriority(priority)).also { inFlight[pageIndex] = it } to true
-          }
-        }
-      if (owner) return runExtraction(pageIndex, extraction)
-      // A result for another language is not reused (a request without a language accepts any);
-      // the loop then extracts again under the cache rules.
-      val reusable = extraction.language == language || language == null
+      val (extraction, reusable) = join(pageIndex, language, priority)
       try {
-        val text = extraction.result.await()
+        val text = extraction.job.await()
         if (reusable) return text
       } catch (e: CancellationException) {
-        // The owner was cancelled (its page left the screen); this caller takes over.
+        // The extraction was abandoned by callers that left; a caller still here starts again.
         currentCoroutineContext().ensureActive()
       } catch (e: Exception) {
         if (reusable) throw e
+      } finally {
+        leave(pageIndex, extraction)
       }
     }
+  }
+
+  /**
+   * Joins the page's running extraction or starts one. A result for another language variant is
+   * not reused (a request without a language accepts any): such a caller only waits for it to end,
+   * does not boost it, and then extracts again under the cache rules.
+   */
+  private fun join(
+    pageIndex: Int,
+    language: String?,
+    priority: Int,
+  ): Pair<Extraction, Boolean> {
+    val created: Extraction
+    synchronized(lock) {
+      val running = inFlight[pageIndex]
+      if (running != null) {
+        val reusable = running.language == language || language == null
+        if (reusable) running.priority.boost(priority)
+        running.callers++
+        return running to reusable
+      }
+      created = Extraction(language, WorkPriority(priority))
+      created.callers = 1
+      created.job = scope.async(start = CoroutineStart.LAZY) { runExtraction(pageIndex, created) }
+      inFlight[pageIndex] = created
+    }
+    created.job.start()
+    return created to true
+  }
+
+  private fun leave(
+    pageIndex: Int,
+    extraction: Extraction,
+  ) {
+    val abandon =
+      synchronized(lock) {
+        extraction.callers--
+        val abandon = extraction.callers == 0 && !extraction.started && extraction.job.isActive
+        if (abandon) {
+          extraction.abandoned = true
+          if (inFlight[pageIndex] === extraction) inFlight.remove(pageIndex)
+        }
+        abandon
+      }
+    if (abandon) extraction.job.cancel()
   }
 
   private suspend fun runExtraction(
@@ -110,19 +157,23 @@ class PageTextSource(
   ): PageText {
     try {
       val language = extraction.language
-      val text =
-        cached(pageIndex, language)
-          ?: extract(pageIndex, language, extraction.priority).let { (page, base) ->
-            store(page, version(base, language))
-            page
-          }
-      extraction.result.complete(text)
-      return text
-    } catch (e: Throwable) {
-      extraction.result.completeExceptionally(e)
-      throw e
+      return cached(pageIndex, language)
+        ?: extract(pageIndex, language, extraction).let { (page, base) ->
+          store(page, version(base, language))
+          page
+        }
     } finally {
+      // Removed before the result is published, so a caller that sees the result and asks again
+      // reads the cache instead of joining a finished extraction.
       synchronized(lock) { if (inFlight[pageIndex] === extraction) inFlight.remove(pageIndex) }
+    }
+  }
+
+  /** Marks the OCR block as started, unless every caller has already left. */
+  private fun markStarted(extraction: Extraction) {
+    synchronized(lock) {
+      if (extraction.abandoned) throw CancellationException("every caller of the page left")
+      extraction.started = true
     }
   }
 
@@ -170,7 +221,7 @@ class PageTextSource(
   private suspend fun extract(
     pageIndex: Int,
     language: String?,
-    priority: WorkPriority,
+    extraction: Extraction,
   ): Pair<PageText, String> {
     // Two pages on each side let running heads that alternate between left and right pages
     // repeat on three pages.
@@ -186,12 +237,13 @@ class PageTextSource(
     if (letters >= MIN_BODY_LETTERS) return text to TEXT_VERSION
     if (page.imageCoverage >= SCANNED_IMAGE_COVERAGE) {
       if (!withContext(ioDispatcher) { engine.ocrReady() }) {
-        // A short text layer on an image (a cover title, a figure caption) is kept rather than
-        // lost; it is read by OCR once OCR is installed.
-        if (letters > 0) return text to TEXT_WITHOUT_OCR_VERSION
+        // A short text layer on an image (a cover title, a watermark on a scan) is kept rather
+        // than lost and flagged, so the reader can suggest the OCR pack; it is read by OCR once
+        // OCR is installed.
+        if (letters > 0) return text.copy(ocrRecommended = true) to TEXT_WITHOUT_OCR_VERSION
         throw MissingPackException(MissingPackKind.OCR, language)
       }
-      val ocr = ocrPage(pageIndex, page, neighbors, language, priority)
+      val ocr = ocrPage(pageIndex, page, neighbors, language, extraction)
       // OCR that reads less than the text layer (a figure with a typeset caption) loses text.
       if (letters > 0 && ocr.lines.letterCount() < letters) return text to TEXT_VERSION
       val base = if (ocr.ocrModel == OCR_MODEL_LATIN_V5) OCR_LATIN_V5_VERSION else OCR_DEFAULT_VERSION
@@ -232,13 +284,14 @@ class PageTextSource(
     page: RawPageLayout,
     neighbors: List<RawPageLayout>,
     language: String?,
-    priority: WorkPriority,
+    extraction: Extraction,
   ): PageText {
     val models = ocrModelsFor(language)
     val renderer = rendererSizes[pageIndex]
     val size = PageGeometry.ocrRenderSize(renderer, page.imagePxPerPt)
     val (lines, bitmapSize) =
-      queue.run(priority) {
+      queue.run(extraction.priority) {
+        markStarted(extraction)
         val bitmap = render(pageIndex, size.width)
         try {
           engine.ocrLines(bitmap, language, models) to PixelSize(bitmap.width, bitmap.height)
