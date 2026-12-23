@@ -147,3 +147,9 @@ Kaynak: `.superpowers/sdd/2026-12-23-m3-m4-narration/` (defter, görev raporlar�
 ### Bekleyen
 - Tablet kabul testi: bekliyor (`docs/TEST_PLAN.md` → "M3/M4 Galaxy Tab A9 kontrol listesi").
 - Katalog bakımı: `tr_TR-dfki-medium` kaydı yayındakinden farklı; değişiklik yapılmadı (`docs/DECISIONS.md`).
+
+## 2026-12-24 — R2–R7 çok dilli metin: inceleme düzeltmeleri (kod tamam; masaüstü korpus ve birim test kanıtı; cihaz testi bekliyor)
+- Commitler: 71e7bf8 (bölütleme), b03a6b3 (Arapça bağlı harf sırası, e-metin sayfa işaretleri, OCR blokları), 5121f3f (çeviri girdisi ve sayı yeniden denemesi).
+- Birim testler: `testFullDebugUnitTest detektHardcodedStrings` 1150/1150, BUILD SUCCESSFUL. ktlint 0, minSdk API taraması boş.
+- Korpus (önce → sonra): ja_udekurabe 2615 → 2327 bölüt (bitmemiş 454 → 179); Sindbad bağlı harf ters sırası 906 → 0; tek başına "」" bölütü 13 → 0; OCR it 687 → 571, tr 334 → 311 bölüt. Pencere kimlikleri kitap kimlikleriyle aynı (ar, he, fa, ja, en, el, it, OCR).
+- Bekleyen: kayıtlı `segmentId` eski bölütlemeden kalırsa başka cümleye düşebilir (göç yok); RTL sayı ve ayna parantez sırası (eski kusur) düzeltilmedi.
