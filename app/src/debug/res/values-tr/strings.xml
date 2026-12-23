@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Debug builds only: labels of the narration benchmark screen. -->
+<resources>
+  <string name="bench_title">Sesli okuma ölçümü</string>
+  <string name="bench_run">Yeniden ölç</string>
+  <string name="bench_running">Ölçülüyor…</string>
+  <string name="bench_no_voice">Kurulu Türkçe ses yok.</string>
+  <string name="bench_error">Ölçüm yapılamadı: %1$s</string>
+  <string name="bench_none">–</string>
+  <string name="bench_model_load">Model yükleme: %1$d ms</string>
+  <string name="bench_ttfa">TTFA (kısa cümle): %1$d ms</string>
+  <string name="bench_rtf">RTF: %1$s</string>
+  <string name="bench_pss">PSS farkı: %1$d KB</string>
+  <string name="bench_thermal">Isı durumu: %1$s</string>
+  <string name="bench_page_gap">Sayfa geçişi boşluğu: %1$s ms</string>
+  <string name="bench_device">Cihaz: %1$s %2$s, API %3$d</string>
+</resources>

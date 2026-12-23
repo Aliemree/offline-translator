@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Debug builds only: labels of the narration benchmark screen. -->
+<resources>
+  <string name="bench_title">Narration benchmark</string>
+  <string name="bench_run">Measure again</string>
+  <string name="bench_running">Measuring…</string>
+  <string name="bench_no_voice">No Turkish voice is installed.</string>
+  <string name="bench_error">Benchmark did not run: %1$s</string>
+  <string name="bench_none">–</string>
+  <string name="bench_model_load">Model load: %1$d ms</string>
+  <string name="bench_ttfa">TTFA (short sentence): %1$d ms</string>
+  <string name="bench_rtf">RTF: %1$s</string>
+  <string name="bench_pss">PSS change: %1$d KB</string>
+  <string name="bench_thermal">Thermal status: %1$s</string>
+  <string name="bench_page_gap">Page transition gap: %1$s ms</string>
+  <string name="bench_device">Device: %1$s %2$s, API %3$d</string>
+</resources>
