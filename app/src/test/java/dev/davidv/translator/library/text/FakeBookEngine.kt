@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.runBlocking
 import java.io.File
+import java.util.Collections
 
 /**
  * Scripted [BookEngine] for JVM tests. Layouts, OCR lines, language detection and translations
@@ -32,7 +33,7 @@ class FakeBookEngine : BookEngine {
   val layoutCalls: MutableList<List<Int>> = mutableListOf()
   val ocrCalls: MutableList<Pair<String?, OcrModelPaths?>> = mutableListOf()
   val ocrBitmapSizes: MutableList<Pair<Int, Int>> = mutableListOf()
-  val translateCalls: MutableList<List<String>> = mutableListOf()
+  val translateCalls: MutableList<List<String>> = Collections.synchronizedList(mutableListOf())
 
   /** Page index the next [ocrLines] call reads; [ocrResult] receives it. */
   var ocrPage: Int = 0

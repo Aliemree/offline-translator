@@ -12,6 +12,7 @@ import dev.davidv.translator.library.text.MissingPackException
 import dev.davidv.translator.library.text.MissingPackKind
 import dev.davidv.translator.library.text.OcrQualityPack
 import dev.davidv.translator.library.text.PageOrigin
+import dev.davidv.translator.library.text.PageStage
 import dev.davidv.translator.library.text.PageText
 import dev.davidv.translator.library.text.Segmenter
 import dev.davidv.translator.library.text.TranslationFailedException
@@ -19,10 +20,14 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.Locale
@@ -54,10 +59,13 @@ class BookTextViewModel(
   private val settingsDao: BookSettingsDao,
   private val enqueueOcrQualityPack: () -> Unit,
   private val ocrQualityInstalled: () -> Boolean,
+  private val ocrEngineReady: () -> Boolean,
   private val ocrPromptDone: () -> Boolean,
   private val markOcrPromptDone: () -> Unit,
   private val savedStateHandle: SavedStateHandle,
+  private val packChanges: Flow<Unit> = emptyFlow(),
   private val computeDispatcher: CoroutineDispatcher = Dispatchers.Default,
+  private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
   private val languageTimeoutMs: Long = LANGUAGE_TIMEOUT_MS,
 ) : ViewModel() {
   /** Why the language phase stopped without a usable language. */
@@ -66,9 +74,7 @@ class BookTextViewModel(
 
     data object MissingOcr : LanguageProblem
 
-    data class Error(
-      val message: String,
-    ) : LanguageProblem
+    data object Error : LanguageProblem
   }
 
   private val _panePage = MutableStateFlow(clampPage(savedStateHandle.get<Int>(KEY_PANE_PAGE) ?: 0))
@@ -95,6 +101,17 @@ class BookTextViewModel(
   private var planJob: Job? = null
   private var ocrPromptHandled = false
 
+  // Whether the quality pack is installed, read once per session and again after a pack change.
+  private var qualityInstalled: Boolean? = null
+
+  private val ocrInstallRequests = Channel<Unit>(Channel.CONFLATED)
+
+  /**
+   * Asks the screen to open the place where the OCR pack is installed (the language manager);
+   * emitted by [downloadOcrPack] while no OCR engine is installed.
+   */
+  val openOcrInstaller: Flow<Unit> = ocrInstallRequests.receiveAsFlow()
+
   // Pages whose line positions do not match the rendered page; their boxes are never highlighted.
   private val untrustedPages = HashSet<Int>()
 
@@ -106,6 +123,7 @@ class BookTextViewModel(
 
   init {
     resolveLanguage()
+    viewModelScope.launch { packChanges.collect { onPacksChanged() } }
   }
 
   /** The reader shows [pageIndex]; the pane moves there and the plan is made again. */
@@ -135,11 +153,10 @@ class BookTextViewModel(
     _settings.value = (_settings.value ?: BookTextSettings(null, false, mode)).copy(viewMode = mode)
     viewModelScope.launch {
       try {
-        val current = settingsDao.get(bookId)
-        settingsDao.upsert(
-          // A new row leaves the language unset, so detection can still store it.
-          current?.copy(viewMode = mode.name) ?: BookSettingsEntity(bookId, null, translate = false, viewMode = mode.name),
-        )
+        // Only the view mode column is written, so a language stored meanwhile is kept; a new
+        // row leaves the language unset for detection.
+        settingsDao.insertIfAbsent(BookSettingsEntity(bookId, null, translate = false, viewMode = mode.name))
+        settingsDao.setViewMode(bookId, mode.name)
       } catch (e: SQLiteException) {
         Log.w(TAG, "View mode was not saved", e)
       }
@@ -169,6 +186,21 @@ class BookTextViewModel(
 
   fun downloadOcrQualityPack() {
     enqueueOcrQualityPack()
+  }
+
+  /**
+   * Gets OCR for this book: without an OCR engine the screen is asked to open the OCR installer
+   * ([openOcrInstaller]); with one, the quality pack is fetched when the book's language benefits
+   * from it, and otherwise the page is prepared again.
+   */
+  fun downloadOcrPack() {
+    viewModelScope.launch {
+      when {
+        !withContext(ioDispatcher) { ocrEngineReady() } -> ocrInstallRequests.trySend(Unit)
+        needsQualityPack(language?.code) -> enqueueOcrQualityPack()
+        else -> retry()
+      }
+    }
   }
 
   /** Hides the OCR suggestion for good for this book. */
@@ -219,7 +251,7 @@ class BookTextViewModel(
             null
           } catch (e: Exception) {
             Log.w(TAG, "Book language could not be resolved", e)
-            languageProblem = LanguageProblem.Error(e.message ?: e.javaClass.simpleName)
+            languageProblem = LanguageProblem.Error
             null
           } finally {
             timeout.cancel()
@@ -249,11 +281,11 @@ class BookTextViewModel(
     val page = _panePage.value
     val state =
       if (language?.code == null) {
-        when (val problem = languageProblem) {
+        when (languageProblem) {
           null -> PaneState.Loading(page, LoadingStage.LANGUAGE)
           LanguageProblem.Unknown -> PaneState.LanguageUnknown
           LanguageProblem.MissingOcr -> PaneState.MissingPack(page, MissingPackKind.OCR, null)
-          is LanguageProblem.Error -> PaneState.Failed(page, problem.message, emptyList())
+          LanguageProblem.Error -> PaneState.Failed(page, "", emptyList(), FailedStep.LANGUAGE)
         }
       } else {
         cache[page] ?: PaneState.Loading(page, LoadingStage.PAGE_TEXT)
@@ -289,7 +321,7 @@ class BookTextViewModel(
   ): Boolean {
     val window =
       try {
-        window(page, code, priority)
+        window(page, code, priority) { stage -> if (stage == PageStage.OCR) showStage(page, LoadingStage.OCR) }
       } catch (e: CancellationException) {
         throw e
       } catch (e: MissingPackException) {
@@ -315,16 +347,31 @@ class BookTextViewModel(
       finish(page, PaneState.EmptyPage(page))
       return true
     }
-    val qualityLow =
-      visible.origin == PageOrigin.OCR &&
-        LanguageCodes.primary(code) in OcrQualityPack.LANGUAGES &&
-        !withContext(computeDispatcher) { ocrQualityInstalled() }
+    val qualityLow = visible.origin == PageOrigin.OCR && needsQualityPack(code)
     val sources = segments.map { PaneSegment(it.id, it.text, null, it.paragraphIndex, it.pageSpans) }
     if (!translate) {
       finish(page, PaneState.Ready(page, sources, translating = false, ocrQualityLow = qualityLow))
       return true
     }
-    publish(PaneState.Ready(page, sources, translating = true, ocrQualityLow = qualityLow))
+    // Translations already cached are shown at once; only the rest waits for the engine.
+    publish(PaneState.Loading(page, LoadingStage.TRANSLATION))
+    val cached =
+      try {
+        text.cachedTranslations(segments, code)
+      } catch (e: CancellationException) {
+        throw e
+      } catch (e: Exception) {
+        Log.w(TAG, "Cached translations of page $page could not be read", e)
+        List(segments.size) { null }
+      }
+    check(cached.size == sources.size) { "cached translations do not match the page's sentences" }
+    if (cached.all { it != null }) {
+      finish(page, PaneState.Ready(page, merge(sources, cached.map { checkNotNull(it) }), translating = false, ocrQualityLow = qualityLow))
+      return true
+    }
+    val partial =
+      sources.zip(cached) { source, translation -> translation?.let { merge(source, it) } ?: source }
+    publish(PaneState.Ready(page, partial, translating = true, ocrQualityLow = qualityLow))
     val translated =
       try {
         text.translations(segments, code, priority)
@@ -341,13 +388,53 @@ class BookTextViewModel(
         publish(PaneState.Failed(page, e.message ?: e.javaClass.simpleName, sources))
         return true
       }
-    val result =
-      sources.zip(translated) { source, translation ->
-        val failed = translation.status == TranslationStatus.FAILED
-        source.copy(translation = if (failed) null else translation.text, status = translation.status)
-      }
-    finish(page, PaneState.Ready(page, result, translating = false, ocrQualityLow = qualityLow))
+    check(translated.size == sources.size) { "translations do not match the page's sentences" }
+    finish(page, PaneState.Ready(page, merge(sources, translated), translating = false, ocrQualityLow = qualityLow))
     return true
+  }
+
+  private fun merge(
+    sources: List<PaneSegment>,
+    translations: List<TranslatedSegment>,
+  ): List<PaneSegment> = sources.zip(translations) { source, translation -> merge(source, translation) }
+
+  /** A failed sentence keeps no translation, so the pane shows its source with a note. */
+  private fun merge(
+    source: PaneSegment,
+    translation: TranslatedSegment,
+  ): PaneSegment {
+    val failed = translation.status == TranslationStatus.FAILED
+    return source.copy(translation = if (failed) null else translation.text, status = translation.status)
+  }
+
+  /** Shows a loading [stage] of [page] while the pane still waits for that page's text. */
+  private fun showStage(
+    page: Int,
+    stage: LoadingStage,
+  ) {
+    // Called on the extraction's thread; the state is changed on the main thread.
+    viewModelScope.launch {
+      if (_pane.value == PaneState.Loading(page, LoadingStage.PAGE_TEXT)) publish(PaneState.Loading(page, stage))
+    }
+  }
+
+  /** Whether an OCR page of a book in [code] would read better with the quality pack. */
+  private suspend fun needsQualityPack(code: String?): Boolean {
+    if (code == null || LanguageCodes.primary(code) !in OcrQualityPack.LANGUAGES) return false
+    val installed = qualityInstalled ?: withContext(ioDispatcher) { ocrQualityInstalled() }.also { qualityInstalled = it }
+    return !installed
+  }
+
+  /**
+   * A pack was installed or removed: the quality pack is looked up again, and pages kept with the
+   * quality hint are prepared again so the hint disappears once the pack is there.
+   */
+  private fun onPacksChanged() {
+    qualityInstalled = null
+    val stale = cache.filterValues { it is PaneState.Ready && it.ocrQualityLow }.keys
+    if (stale.isEmpty()) return
+    stale.forEach { cache.remove(it) }
+    if (_panePage.value in stale) replan()
   }
 
   /**
@@ -358,6 +445,7 @@ class BookTextViewModel(
     page: Int,
     code: String,
     priority: Int,
+    onStage: (PageStage) -> Unit,
   ): List<PageText> {
     val first = maxOf(0, page - 2)
     val last = minOf(page + 1, pageCount - 1)
@@ -366,7 +454,7 @@ class BookTextViewModel(
       if (index !in first..last) continue
       texts[index] =
         if (index == page) {
-          text.pageText(index, code, priority)
+          text.pageText(index, code, priority, onStage)
         } else {
           try {
             text.pageText(index, code, priority)

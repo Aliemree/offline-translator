@@ -169,6 +169,40 @@ class PageTextSourceTest {
   }
 
   @Test
+  fun ocrStageIsReportedToEveryWaiterOnlyForScannedPages() {
+    scannedBook()
+    textBook(1)
+    val source = source()
+    val gate = CompletableDeferred<Unit>()
+    val stages = Collections.synchronizedList(mutableListOf<Pair<String, PageStage>>())
+    runBlocking {
+      // Holds the queue so the OCR job of page 1 waits and both callers join it.
+      val holding = CompletableDeferred<Unit>()
+      val holder =
+        launch(Dispatchers.Default) {
+          queue.run(HeavyWorkQueue.PRIORITY_NARRATION) {
+            holding.complete(Unit)
+            gate.await()
+          }
+        }
+      holding.await()
+      engine.layouts[1] = layout(1, emptyList(), imageCoverage = 0.9f, imagePxPerPt = 300f / 72f)
+      val first = async(Dispatchers.Default) { source.pageText(1, "tr", HeavyWorkQueue.PRIORITY_VISIBLE_PAGE) { stages += "first" to it } }
+      withTimeout(5_000) { while (stages.isEmpty()) delay(5) }
+      val second = async(Dispatchers.Default) { source.pageText(1, "tr", HeavyWorkQueue.PRIORITY_PREFETCH) { stages += "second" to it } }
+      withTimeout(5_000) { while (stages.size < 2) delay(5) }
+      gate.complete(Unit)
+      holder.join()
+      assertEquals(first.await(), second.await())
+    }
+    assertEquals(listOf("first" to PageStage.OCR, "second" to PageStage.OCR), stages.toList())
+
+    val textStages = mutableListOf<PageStage>()
+    runBlocking { source.pageText(0, "tr", HeavyWorkQueue.PRIORITY_VISIBLE_PAGE) { textStages += it } }
+    assertTrue(textStages.isEmpty())
+  }
+
+  @Test
   fun blankPageIsEmptyAndSkipsOcr() {
     engine.layouts[0] = layout(0, emptyList(), imageCoverage = 0.1f)
     engine.layouts[1] = layout(1, emptyList())

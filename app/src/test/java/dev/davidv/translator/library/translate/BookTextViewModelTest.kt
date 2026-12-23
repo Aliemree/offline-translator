@@ -7,6 +7,7 @@ import androidx.lifecycle.ViewModelStore
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.davidv.translator.library.data.BookEntity
+import dev.davidv.translator.library.data.BookSettingsEntity
 import dev.davidv.translator.library.data.OkumaHaneDatabase
 import dev.davidv.translator.library.reader.PdfRect
 import dev.davidv.translator.library.text.FakeBookEngine
@@ -14,6 +15,7 @@ import dev.davidv.translator.library.text.MissingPackException
 import dev.davidv.translator.library.text.MissingPackKind
 import dev.davidv.translator.library.text.PageExtractionException
 import dev.davidv.translator.library.text.PageOrigin
+import dev.davidv.translator.library.text.PageStage
 import dev.davidv.translator.library.text.PageText
 import dev.davidv.translator.library.text.Segment
 import dev.davidv.translator.library.text.TextLine
@@ -23,12 +25,15 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestCoroutineScheduler
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
+import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -57,6 +62,9 @@ class BookTextViewModelTest {
   private lateinit var access: FakeAccess
   private val stores = mutableListOf<ViewModelStore>()
   private var qualityInstalled = false
+  private var ocrEngineReady = true
+  private var qualityEnqueued = 0
+  private val packChanges = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
   private val promptDone = HashSet<String>()
 
   private inner class FakeAccess : BookTextAccess {
@@ -67,15 +75,29 @@ class BookTextViewModelTest {
     var languageGate: CompletableDeferred<Unit>? = null
     var languageFailure: Exception? = null
 
+    /** When set, reading page [ocrPage] reports the OCR stage and waits for this gate. */
+    var ocrGate: CompletableDeferred<Unit>? = null
+    var ocrPage = -1
+
     override suspend fun pageText(
       pageIndex: Int,
       language: String?,
       priority: Int,
+      onStage: (PageStage) -> Unit,
     ): PageText {
       pageCalls += pageIndex to priority
       pageFailure(pageIndex)?.let { throw it }
+      if (pageIndex == ocrPage) {
+        onStage(PageStage.OCR)
+        ocrGate?.await()
+      }
       return pages[pageIndex] ?: PageText(pageIndex, PageOrigin.EMPTY, emptyList(), emptyList())
     }
+
+    override suspend fun cachedTranslations(
+      segments: List<Segment>,
+      sourceLanguage: String,
+    ): List<TranslatedSegment?> = repository.cached(BOOK, segments, sourceLanguage)
 
     override suspend fun translations(
       segments: List<Segment>,
@@ -113,7 +135,14 @@ class BookTextViewModelTest {
   fun tearDown() {
     engine.translationGate?.complete(Unit)
     access.languageGate?.complete(Unit)
+    access.ocrGate?.complete(Unit)
     stores.forEach { it.clear() }
+    // Cancelled work finishing on real threads still resumes on the main dispatcher; it is
+    // drained before the dispatcher is reset.
+    repeat(DRAIN_ROUNDS) {
+      scheduler.runCurrent()
+      Thread.sleep(POLL_MS)
+    }
     Dispatchers.resetMain()
     db.close()
   }
@@ -129,12 +158,15 @@ class BookTextViewModelTest {
             pageCount = PAGES,
             text = access,
             settingsDao = db.bookSettingsDao(),
-            enqueueOcrQualityPack = {},
+            enqueueOcrQualityPack = { qualityEnqueued++ },
             ocrQualityInstalled = { qualityInstalled },
+            ocrEngineReady = { ocrEngineReady },
             ocrPromptDone = { BOOK in promptDone },
             markOcrPromptDone = { promptDone += BOOK },
             savedStateHandle = saved,
+            packChanges = packChanges,
             computeDispatcher = Dispatchers.Default,
+            ioDispatcher = Dispatchers.IO,
             languageTimeoutMs = LANGUAGE_TIMEOUT,
           ) as T
       }
@@ -511,12 +543,117 @@ class BookTextViewModelTest {
     assertEquals(setOf(3), vm.selection.value?.rectsByPage?.keys)
   }
 
+  @Test
+  fun missingPairThenInstalledPairRetryShowsReady() {
+    book()
+    engine.pairs = emptySet()
+    val vm = viewModel()
+    vm.awaitPane(PaneState.MissingPack(0, MissingPackKind.TRANSLATION, "en"))
+
+    engine.pairs = setOf("en" to "tr")
+    vm.retry()
+    assertEquals(listOf("tr:Page 0 one.", "tr:Page 0 two."), vm.awaitReady(0).segments.map { it.translation })
+  }
+
+  @Test
+  fun scannedPageShowsOcrStageWhileItIsRead() {
+    book()
+    access.ocrPage = 0
+    access.ocrGate = CompletableDeferred()
+    val vm = viewModel()
+
+    vm.awaitPane(PaneState.Loading(0, LoadingStage.OCR))
+    access.ocrGate?.complete(Unit)
+    vm.awaitReady(0)
+  }
+
+  @Test
+  fun cachedTranslationsAreShownWithoutTheSourceOnlyState() {
+    book()
+    viewModel().awaitReady(0)
+    awaitUntil { engine.translateCalls.size == 3 }
+
+    val seen = Collections.synchronizedList(mutableListOf<PaneState>())
+    val vm = viewModel()
+    val collector = CoroutineScope(Dispatchers.Unconfined)
+    collector.launch { vm.pane.collect { seen += it } }
+    vm.awaitReady(0)
+    collector.cancel()
+    assertTrue(seen.none { it is PaneState.Ready && it.translating })
+    assertTrue(seen.none { it is PaneState.Ready && it.segments.any { segment -> segment.translation == null } })
+    assertEquals(3, engine.translateCalls.size)
+  }
+
+  @Test
+  fun partlyCachedPageShowsCachedTranslationsWhileTheRestIsTranslated() {
+    access.pages[0] = page(0, "Old one. New one.")
+    runBlocking { repository.translations(BOOK, listOf(Segment("p0:s0", 0, 0, "Old one.", 0, emptyList())), "en", 2) }
+    engine.translationGate = CompletableDeferred()
+    val vm = viewModel()
+
+    awaitUntil { (vm.pane.value as? PaneState.Ready)?.translating == true }
+    assertEquals(listOf("tr:Old one.", null), (vm.pane.value as PaneState.Ready).segments.map { it.translation })
+    engine.translationGate?.complete(Unit)
+    assertEquals(listOf("tr:Old one.", "tr:New one."), vm.awaitReady(0).segments.map { it.translation })
+  }
+
+  @Test
+  fun languageErrorShowsLocalizedFailureWithoutExceptionText() {
+    book()
+    access.languageFailure = IllegalStateException("database is locked")
+    val vm = viewModel()
+
+    vm.awaitPane(PaneState.Failed(0, "", emptyList(), FailedStep.LANGUAGE))
+  }
+
+  @Test
+  fun ocrDownloadOpensInstallerWithoutEngineAndFetchesQualityPackWithIt() {
+    access.detected = BookLanguage("tr", false)
+    access.pages[0] = page(0, "Taranmış bir sayfa.", origin = PageOrigin.OCR)
+    ocrEngineReady = false
+    val vm = viewModel()
+    vm.awaitReady(0)
+
+    vm.downloadOcrPack()
+    awaitUntil { runBlocking { withTimeoutOrNull(POLL_MS) { vm.openOcrInstaller.first() } } != null }
+    assertEquals(0, qualityEnqueued)
+
+    ocrEngineReady = true
+    vm.downloadOcrPack()
+    awaitUntil { qualityEnqueued == 1 }
+  }
+
+  @Test
+  fun installedQualityPackClearsTheHint() {
+    access.detected = BookLanguage("tr", false)
+    access.pages[0] = page(0, "Taranmış bir sayfa.", origin = PageOrigin.OCR)
+    val vm = viewModel()
+    assertTrue(vm.awaitReady(0).ocrQualityLow)
+
+    qualityInstalled = true
+    packChanges.tryEmit(Unit)
+    awaitUntil { (vm.pane.value as? PaneState.Ready)?.ocrQualityLow == false }
+  }
+
+  @Test
+  fun viewModeWriteKeepsALanguageStoredMeanwhile() {
+    book()
+    val vm = viewModel()
+    vm.awaitReady(0)
+    runBlocking { db.bookSettingsDao().upsert(BookSettingsEntity(BOOK, "de", true, viewMode = null)) }
+
+    vm.setViewMode(ViewMode.ORIGINAL)
+    awaitUntil { runBlocking { db.bookSettingsDao().get(BOOK) }?.viewMode == "ORIGINAL" }
+    assertEquals("de", runBlocking { db.bookSettingsDao().get(BOOK) }?.sourceLanguage)
+  }
+
   private companion object {
     const val BOOK = "book-1"
     const val PAGES = 30
     const val LANGUAGE_TIMEOUT = 1_000L
     const val AWAIT_TIMEOUT_MS = 5_000L
     const val POLL_MS = 5L
+    const val DRAIN_ROUNDS = 40
     val CATALOG = setOf("en", "tr", "he")
   }
 }

@@ -23,6 +23,9 @@ import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import java.io.File
 
+/** A long step of a page extraction that callers may show while they wait. */
+enum class PageStage { OCR, }
+
 /** A page whose body has fewer letters than this is not trusted to carry the page's text. */
 const val MIN_BODY_LETTERS = 20
 
@@ -63,6 +66,8 @@ class PageTextSource(
     var callers = 0
     var started = false
     var abandoned = false
+    var stage: PageStage? = null
+    val listeners = ArrayList<(PageStage) -> Unit>()
     lateinit var job: Deferred<PageText>
   }
 
@@ -79,11 +84,17 @@ class PageTextSource(
    * @throws MissingPackException when the page needs OCR, has no text layer to fall back on and
    *   no OCR engine is installed.
    * @throws PageExtractionException when the page cannot be read.
+   *
+   * [onStage] hears the stages of the extraction this caller waits for, also one shared with
+   * other callers: [PageStage.OCR] once the page is known to need OCR (queued or running). It is
+   * called on the extraction's thread and must be fast; a stage reached before this caller joined
+   * is reported at once.
    */
   suspend fun pageText(
     pageIndex: Int,
     bookLanguage: String?,
     priority: Int,
+    onStage: (PageStage) -> Unit = {},
   ): PageText {
     if (pageIndex !in rendererSizes.indices) {
       throw PageExtractionException("page $pageIndex is out of range 0..${rendererSizes.lastIndex}")
@@ -91,6 +102,7 @@ class PageTextSource(
     val language = pageLanguage(bookLanguage)
     while (true) {
       val (extraction, reusable) = join(pageIndex, language, priority)
+      if (reusable) listen(extraction, onStage)
       try {
         val text = extraction.job.await()
         if (reusable) return text
@@ -100,9 +112,34 @@ class PageTextSource(
       } catch (e: Exception) {
         if (reusable) throw e
       } finally {
+        if (reusable) synchronized(lock) { extraction.listeners.remove(onStage) }
         leave(pageIndex, extraction)
       }
     }
+  }
+
+  private fun listen(
+    extraction: Extraction,
+    onStage: (PageStage) -> Unit,
+  ) {
+    val reached =
+      synchronized(lock) {
+        extraction.listeners.add(onStage)
+        extraction.stage
+      }
+    reached?.let(onStage)
+  }
+
+  private fun reportStage(
+    extraction: Extraction,
+    stage: PageStage,
+  ) {
+    val listeners =
+      synchronized(lock) {
+        extraction.stage = stage
+        extraction.listeners.toList()
+      }
+    listeners.forEach { it(stage) }
   }
 
   /**
@@ -285,6 +322,7 @@ class PageTextSource(
     language: String?,
     extraction: Extraction,
   ): PageText {
+    reportStage(extraction, PageStage.OCR)
     val models = ocrModelsFor(language)
     val renderer = rendererSizes[pageIndex]
     val size = PageGeometry.ocrRenderSize(renderer, page.imagePxPerPt)

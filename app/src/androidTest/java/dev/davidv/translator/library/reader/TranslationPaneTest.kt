@@ -32,12 +32,17 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import dev.davidv.translator.Language
 import dev.davidv.translator.R
+import dev.davidv.translator.Script
 import dev.davidv.translator.library.text.MissingPackKind
+import dev.davidv.translator.library.translate.FailedStep
 import dev.davidv.translator.library.translate.LoadingStage
 import dev.davidv.translator.library.translate.PaneSegment
 import dev.davidv.translator.library.translate.PaneState
 import dev.davidv.translator.library.translate.TranslationStatus
+import dev.davidv.translator.localizedName
+import dev.davidv.translator.singleScript
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -57,6 +62,7 @@ class TranslationPaneTest {
     var syncs = 0
     var retries = 0
     var packDownloads = 0
+    var ocrDownloads = 0
     var qualityDownloads = 0
     var languageChoices = 0
     var promptDismissals = 0
@@ -106,6 +112,7 @@ class TranslationPaneTest {
             onSync = { calls.syncs++ },
             onRetry = { calls.retries++ },
             onDownloadPack = { calls.packDownloads++ },
+            onDownloadOcrPack = { calls.ocrDownloads++ },
             onDownloadQualityPack = { calls.qualityDownloads++ },
             onChooseLanguage = { calls.languageChoices++ },
             showOcrPrompt = showOcrPrompt,
@@ -160,11 +167,39 @@ class TranslationPaneTest {
   }
 
   @Test
-  fun missingOcrPackExplainsScannedPage() {
-    show(PaneState.MissingPack(0, MissingPackKind.OCR, null))
+  fun missingOcrPackExplainsScannedPageAndAsksForOcr() {
+    val calls = show(PaneState.MissingPack(0, MissingPackKind.OCR, null))
 
     rule.onNodeWithText(context.getString(R.string.pane_missing_ocr_pack)).assertIsDisplayed()
-    rule.onNodeWithTag("pane-download-pack").assertIsDisplayed()
+    rule.onNodeWithTag("pane-download-pack").performClick()
+    assertEquals(1, calls.ocrDownloads)
+    assertEquals(0, calls.packDownloads)
+  }
+
+  @Test
+  fun scannedPageShowsOcrStage() {
+    show(PaneState.Loading(0, LoadingStage.OCR))
+
+    rule.onNodeWithText(context.getString(R.string.pane_loading_ocr)).assertIsDisplayed()
+  }
+
+  @Test
+  fun languageFailureIsLocalizedAndOffersChoice() {
+    val calls = show(PaneState.Failed(0, "", emptyList(), FailedStep.LANGUAGE))
+
+    rule.onNodeWithText(context.getString(R.string.pane_language_failed)).assertIsDisplayed()
+    rule.onNodeWithTag("pane-choose-language").performClick()
+    rule.onNodeWithTag("pane-retry").performClick()
+    assertEquals(1, calls.languageChoices)
+    assertEquals(1, calls.retries)
+  }
+
+  @Test
+  fun catalogNamesComeFromTheCatalog() {
+    val english = Language("en", "English", "EN", Script.LATIN, singleScript(Script.LATIN), "en")
+    val name = catalogLanguageName(listOf(english))
+    assertEquals(english.localizedName(), name("en"))
+    assertTrue(name("xx_unknown").isNotBlank())
   }
 
   @Test
@@ -239,7 +274,8 @@ class TranslationPaneTest {
 
     rule.onNodeWithText(context.getString(R.string.pane_ocr_recommended)).assertIsDisplayed()
     rule.onNodeWithTag("pane-ocr-prompt-download").performClick()
-    assertEquals(1, calls.packDownloads)
+    assertEquals(1, calls.ocrDownloads)
+    assertEquals(0, calls.packDownloads)
     assertEquals(1, calls.promptDismissals)
   }
 
@@ -260,6 +296,7 @@ class TranslationPaneTest {
           onSync = { syncs++ },
           onRetry = {},
           onDownloadPack = {},
+          onDownloadOcrPack = {},
           onDownloadQualityPack = {},
           onChooseLanguage = {},
         )
@@ -321,6 +358,7 @@ class TranslationPaneTest {
               onSync = { syncs++ },
               onRetry = {},
               onDownloadPack = {},
+              onDownloadOcrPack = {},
               onDownloadQualityPack = {},
               onChooseLanguage = {},
             )

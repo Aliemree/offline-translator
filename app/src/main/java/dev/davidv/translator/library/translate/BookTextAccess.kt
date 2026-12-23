@@ -1,5 +1,6 @@
 package dev.davidv.translator.library.translate
 
+import dev.davidv.translator.library.text.PageStage
 import dev.davidv.translator.library.text.PageText
 import dev.davidv.translator.library.text.Segment
 
@@ -14,7 +15,14 @@ interface BookTextAccess {
     pageIndex: Int,
     language: String?,
     priority: Int,
+    onStage: (PageStage) -> Unit = {},
   ): PageText
+
+  /** See [TranslationRepository.cached]. */
+  suspend fun cachedTranslations(
+    segments: List<Segment>,
+    sourceLanguage: String,
+  ): List<TranslatedSegment?>
 
   /** See [TranslationRepository.translations]. */
   suspend fun translations(

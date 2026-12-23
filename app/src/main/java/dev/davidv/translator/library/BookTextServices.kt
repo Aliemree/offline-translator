@@ -10,6 +10,7 @@ import dev.davidv.translator.library.pdf.SharedDocuments
 import dev.davidv.translator.library.text.BookEngine
 import dev.davidv.translator.library.text.OcrModelPaths
 import dev.davidv.translator.library.text.PageExtractionException
+import dev.davidv.translator.library.text.PageStage
 import dev.davidv.translator.library.text.PageText
 import dev.davidv.translator.library.text.PageTextSource
 import dev.davidv.translator.library.text.Segment
@@ -23,6 +24,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
@@ -101,14 +103,20 @@ class BookTextServices(
     }
   }
 
-  /** Stores the user's language choice for [bookId]; see [BookLanguageResolver.setChoice]. */
+  /**
+   * Stores the user's language choice for [bookId]; see [BookLanguageResolver.setChoice]. The
+   * write runs in the application scope, so a caller that leaves meanwhile never loses it.
+   */
   suspend fun setBookLanguage(
     bookId: String,
     code: String,
     translate: Boolean,
   ) {
-    languageResolver(bookId).setChoice(bookId, code, translate)
-    languages.remove(bookId)
+    scope
+      .async {
+        languageResolver(bookId).setChoice(bookId, code, translate)
+        languages.remove(bookId)
+      }.await()
   }
 
   /** The text work of [bookId] for one screen, backed by the shared per-book services. */
@@ -118,7 +126,13 @@ class BookTextServices(
         pageIndex: Int,
         language: String?,
         priority: Int,
-      ): PageText = pageTextSource(bookId).pageText(pageIndex, language, priority)
+        onStage: (PageStage) -> Unit,
+      ): PageText = pageTextSource(bookId).pageText(pageIndex, language, priority, onStage)
+
+      override suspend fun cachedTranslations(
+        segments: List<Segment>,
+        sourceLanguage: String,
+      ): List<TranslatedSegment?> = translationRepository(bookId).cached(bookId, segments, sourceLanguage)
 
       override suspend fun translations(
         segments: List<Segment>,

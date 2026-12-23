@@ -128,6 +128,29 @@ class TranslationRepository(
     return results.map { checkNotNull(it) }
   }
 
+  /**
+   * The cached translations of [segments], in the same order, without calling the engine; null
+   * for a segment that has none. All null when the pair is not installed, because the cache is
+   * keyed by the installed model version. Blank segments come back as they are.
+   */
+  suspend fun cached(
+    bookId: String,
+    segments: List<Segment>,
+    sourceLanguage: String,
+  ): List<TranslatedSegment?> {
+    val source = LanguageCodes.canonical(sourceLanguage)
+    val results = arrayOfNulls<TranslatedSegment>(segments.size)
+    if (source == null || LanguageCodes.primary(source) == TARGET_LANGUAGE_CODE || segments.isEmpty()) return results.toList()
+    if (!withContext(ioDispatcher) { engine.canTranslate(source, TARGET_LANGUAGE_CODE) }) return results.toList()
+    val version = withContext(ioDispatcher) { engine.modelVersion(source, TARGET_LANGUAGE_CODE) }
+    val keys = segments.map { Key(it.pageIndex, it.index, sourceHash(it.text)) }
+    segments.forEachIndexed { i, segment ->
+      if (segment.text.isBlank()) results[i] = TranslatedSegment(segment.text, TranslationStatus.TRANSLATED)
+    }
+    fillFromCache(bookId, "$source>$TARGET_LANGUAGE_CODE", version, segments, keys, results, segments.indices.toList())
+    return results.toList()
+  }
+
   /** Forgets the queued jobs of a request, so later requests no longer boost them. */
   private fun unregister(
     pages: Set<Int>,

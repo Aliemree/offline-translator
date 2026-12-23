@@ -84,7 +84,12 @@ private val SENTENCE_GAP = 2.dp
  * direction of its own text, so Hebrew or Arabic sources read right to left. A book that is not
  * translated shows its text alone. A tap selects a sentence; a long press offers copy (source,
  * newline, translation) and share. "Sync" appears while the pane shows another page than the
- * reader ([readerPage]). [languageName] names a catalog code for the missing-pack message.
+ * reader ([readerPage]). [languageName] names a catalog code for the missing-pack message; pass
+ * [catalogLanguageName] of the catalog's languages.
+ *
+ * [onDownloadPack] gets the missing translation pack. [onDownloadOcrPack] gets OCR: the OCR pack
+ * for a scanned page or the once-per-book suggestion ([showOcrPrompt]), see
+ * [dev.davidv.translator.library.translate.BookTextViewModel.downloadOcrPack].
  */
 @Composable
 fun TranslationPane(
@@ -98,6 +103,7 @@ fun TranslationPane(
   onSync: () -> Unit,
   onRetry: () -> Unit,
   onDownloadPack: () -> Unit,
+  onDownloadOcrPack: () -> Unit,
   onDownloadQualityPack: () -> Unit,
   onChooseLanguage: () -> Unit,
   modifier: Modifier = Modifier,
@@ -109,14 +115,25 @@ fun TranslationPane(
     if (showOcrPrompt) {
       OcrPrompt(
         onDownload = {
-          onDownloadPack()
+          onDownloadOcrPack()
           onDismissOcrPrompt()
         },
         onDismiss = onDismissOcrPrompt,
       )
     }
     Box(Modifier.weight(1f).fillMaxWidth()) {
-      PaneContent(state, panePage, selectedId, onSelect, onRetry, onDownloadPack, onDownloadQualityPack, onChooseLanguage, languageName)
+      PaneContent(
+        state,
+        panePage,
+        selectedId,
+        onSelect,
+        onRetry,
+        onDownloadPack,
+        onDownloadOcrPack,
+        onDownloadQualityPack,
+        onChooseLanguage,
+        languageName,
+      )
     }
     HorizontalDivider()
     PaneNavigation(panePage, readerPage, pageCount, onShowPage, onSync)
@@ -131,6 +148,7 @@ private fun PaneContent(
   onSelect: (String) -> Unit,
   onRetry: () -> Unit,
   onDownloadPack: () -> Unit,
+  onDownloadOcrPack: () -> Unit,
   onDownloadQualityPack: () -> Unit,
   onChooseLanguage: () -> Unit,
   languageName: (String) -> String,
@@ -139,7 +157,13 @@ private fun PaneContent(
     is PaneState.Loading ->
       Notice(Modifier.testTag("pane-loading")) {
         CircularProgressIndicator()
-        val message = if (state.stage == LoadingStage.LANGUAGE) R.string.pane_loading_language else R.string.pane_loading_text
+        val message =
+          when (state.stage) {
+            LoadingStage.LANGUAGE -> R.string.pane_loading_language
+            LoadingStage.PAGE_TEXT -> R.string.pane_loading_text
+            LoadingStage.OCR -> R.string.pane_loading_ocr
+            LoadingStage.TRANSLATION -> R.string.pane_loading_translation
+          }
         NoticeText(stringResource(message))
         if (state.stage == LoadingStage.LANGUAGE) {
           // Detection can take long on a scanned book; the choice is offered while it runs.
@@ -176,7 +200,8 @@ private fun PaneContent(
         } else {
           NoticeText(stringResource(R.string.pane_missing_ocr_pack))
         }
-        OutlinedButton(onClick = onDownloadPack, modifier = Modifier.testTag("pane-download-pack")) {
+        val download = if (state.kind == MissingPackKind.OCR) onDownloadOcrPack else onDownloadPack
+        OutlinedButton(onClick = download, modifier = Modifier.testTag("pane-download-pack")) {
           Text(stringResource(R.string.pane_download_pack))
         }
         // After the pack is installed the page is prepared again from here.
@@ -185,8 +210,17 @@ private fun PaneContent(
     is PaneState.Failed ->
       Column(Modifier.fillMaxSize()) {
         val message =
-          if (state.step == FailedStep.TRANSLATION) R.string.pane_translation_failed else R.string.pane_page_text_failed
-        Banner(stringResource(message, state.message), Modifier.testTag("pane-error")) {
+          when (state.step) {
+            FailedStep.LANGUAGE -> stringResource(R.string.pane_language_failed)
+            FailedStep.PAGE_TEXT -> stringResource(R.string.pane_page_text_failed, state.message)
+            FailedStep.TRANSLATION -> stringResource(R.string.pane_translation_failed, state.message)
+          }
+        Banner(message, Modifier.testTag("pane-error")) {
+          if (state.step == FailedStep.LANGUAGE) {
+            TextButton(onClick = onChooseLanguage, modifier = Modifier.testTag("pane-choose-language")) {
+              Text(stringResource(R.string.pane_choose_language))
+            }
+          }
           TextButton(onClick = onRetry, modifier = Modifier.testTag("pane-retry")) { Text(stringResource(R.string.pane_retry)) }
         }
         if (state.segments.isNotEmpty()) {
@@ -504,7 +538,16 @@ private fun LanguageRow(
   )
 }
 
-/** Display name of a catalog code in the current locale, for callers without the catalog at hand. */
+/**
+ * Names a catalog code with the catalog's localized language name ([localizedName]); a code the
+ * catalog does not list falls back to the platform's display name.
+ */
+fun catalogLanguageName(languages: List<Language>): (String) -> String {
+  val byCode = languages.associateBy { it.code }
+  return { code -> byCode[code]?.localizedName() ?: defaultLanguageName(code) }
+}
+
+/** Display name of a catalog code from the platform locale data; the fallback of [catalogLanguageName]. */
 private fun defaultLanguageName(code: String): String {
   val tag = code.replace('_', '-')
   val locale = Locale.getDefault()

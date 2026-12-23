@@ -7,11 +7,14 @@ import dev.davidv.translator.library.text.PageSpan
 /** Which panels the reader shows: the PDF page, the text pane, or both side by side. */
 enum class ViewMode { ORIGINAL, PANE, BOTH }
 
-/** What the pane waits for: the book's language, or the text of the page. */
-enum class LoadingStage { LANGUAGE, PAGE_TEXT }
+/**
+ * What the pane waits for: the book's language, the page's text, OCR of a scanned page, or the
+ * cached translations of the page. Translation by the engine shows as `Ready(translating = true)`.
+ */
+enum class LoadingStage { LANGUAGE, PAGE_TEXT, OCR, TRANSLATION }
 
-/** Which step of preparing a page failed. */
-enum class FailedStep { PAGE_TEXT, TRANSLATION }
+/** Which step failed; a [LANGUAGE] failure has no message for the user, only the log. */
+enum class FailedStep { LANGUAGE, PAGE_TEXT, TRANSLATION }
 
 /**
  * One sentence of the pane. [translation] is null while it is being translated, for a book that

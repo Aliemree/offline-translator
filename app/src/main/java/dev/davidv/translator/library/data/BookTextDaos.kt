@@ -23,6 +23,13 @@ interface BookSettingsDao {
   @Insert(onConflict = OnConflictStrategy.IGNORE)
   suspend fun insertIfAbsent(settings: BookSettingsEntity): Long
 
+  /** Sets only the view mode of [bookId]'s row; returns the number of rows changed. */
+  @Query("UPDATE book_settings SET viewMode = :viewMode WHERE bookId = :bookId")
+  suspend fun setViewMode(
+    bookId: String,
+    viewMode: String,
+  ): Int
+
   /**
    * Sets a detected language only while the book has none, so a choice the user made meanwhile is
    * never overwritten. Returns the number of rows changed.

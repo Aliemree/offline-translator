@@ -5,17 +5,25 @@ import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.AP
 import androidx.lifecycle.createSavedStateHandle
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import dev.davidv.translator.DownloadId
 import dev.davidv.translator.DownloadRequest
+import dev.davidv.translator.DownloadStatus
 import dev.davidv.translator.TranslatorApplication
 import dev.davidv.translator.library.data.OkumaHaneDatabase
 import dev.davidv.translator.library.reader.ReaderPreferences
 import dev.davidv.translator.library.text.OcrQualityPack
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.runningFold
 import java.io.File
 
 /**
  * Factory of the pane view model of [bookId] with [pageCount] pages. Page text, translation and
  * language come from the application's shared [dev.davidv.translator.library.BookTextServices];
- * the quality pack is fetched through the download manager.
+ * the quality pack is fetched through the download manager, whose finished downloads tell the
+ * view model that installed packs changed.
  */
 fun BookTextViewModel.Companion.factory(
   bookId: String,
@@ -33,9 +41,20 @@ fun BookTextViewModel.Companion.factory(
         settingsDao = OkumaHaneDatabase.get(app).bookSettingsDao(),
         enqueueOcrQualityPack = { app.downloadManager.enqueue(DownloadRequest.OcrQuality) },
         ocrQualityInstalled = { OcrQualityPack.models(catalog.currentIndexJson(), File(catalog.catalog.value.baseDir)) != null },
+        ocrEngineReady = { app.bookEngine.ocrReady() },
         ocrPromptDone = { preferences.ocrPromptDone(bookId) },
         markOcrPromptDone = { preferences.markOcrPromptDone(bookId) },
         savedStateHandle = createSavedStateHandle(),
+        packChanges = finishedDownloads(app.downloadManager.state),
       )
     }
   }
+
+/** Emits whenever a download leaves [state], that is once it has finished, failed or been cancelled. */
+internal fun finishedDownloads(state: Flow<Map<DownloadId, DownloadStatus>>): Flow<Unit> =
+  state
+    .map { it.keys }
+    .distinctUntilChanged()
+    .runningFold(emptySet<DownloadId>() to emptySet<DownloadId>()) { (_, previous), now -> previous to now }
+    .filter { (previous, now) -> (previous - now).isNotEmpty() }
+    .map { }

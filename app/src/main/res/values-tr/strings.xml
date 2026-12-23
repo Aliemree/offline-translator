@@ -383,4 +383,6 @@
     <string name="pane_segment_suspect">Sayılar asıl metinden farklı olabilir.</string>
     <string name="pane_show_on_page">Sayfada göster</string>
     <string name="pane_segment_actions">Kopyala veya paylaş</string>
+    <string name="pane_loading_ocr">Sayfa okunuyor (OCR)…</string>
+    <string name="pane_language_failed">Kitabın dili belirlenemedi.</string>
 </resources>
