@@ -597,6 +597,8 @@ object TurkishSpeechNormalizer {
   private val approximately = Regex("""\s?≈\s?""")
   private val halfAfterNumber = Regex("""(?<=\d)½""")
   private val half = Regex("""\s?½\s?""")
+  private val quarterAfterNumber = Regex("""(?<=\d)([¼¾])""")
+  private val quarter = Regex("""\s?([¼¾])\s?""")
   private val rootBeforeNumber = Regex("""√\s?(?=\d)""")
 
   // § and ¶ are read before a number ("§ 12") or as a word of their own; elsewhere symbols drops them.
@@ -606,7 +608,8 @@ object TurkishSpeechNormalizer {
   /**
    * Reads mathematical signs and the section and paragraph signs as Turkish words where their
    * meaning is certain: ×, ÷, <, >, ≤ and ≥ between two numbers; ± ("artı eksi") and ≈
-   * ("yaklaşık") anywhere; ½ as "buçuk" after a number and "yarım" elsewhere; √ before a number
+   * ("yaklaşık") anywhere; ½ as "buçuk" after a number and "yarım" elsewhere; ¼ and ¾ as "tam
+   * dörtte bir/üç" after a number and "çeyrek"/"üç çeyrek" elsewhere; √ before a number
    * ("karekök"); § ("madde") and ¶ ("paragraf") before a number or standing alone. eSpeak-ng's
    * Turkish dictionary has no name for most of these, so it says nothing or reads them in
    * English. Runs before the number rules so the digits are still visible.
@@ -617,6 +620,8 @@ object TurkishSpeechNormalizer {
     text = approximately.replace(text, " yaklaşık ")
     text = halfAfterNumber.replace(text, " buçuk")
     text = half.replace(text, " yarım ")
+    text = quarterAfterNumber.replace(text) { if (it.value == "¼") " tam dörtte bir" else " tam dörtte üç" }
+    text = quarter.replace(text) { if (it.groupValues[1] == "¼") " çeyrek " else " üç çeyrek " }
     text = rootBeforeNumber.replace(text, "karekök ")
     text = sectionSign.replace(text) { sectionWords.getValue(it.value[0]) + " " }
     return if (text == s) s else text.trim()

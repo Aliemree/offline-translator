@@ -300,6 +300,8 @@ class TurkishSpeechNormalizerTest {
       "a ≤ b" to "a b",
       "≈ 5 km" to "yaklaşık beş kilometre",
       "1½ saat ve ½ ekmek" to "bir buçuk saat ve yarım ekmek",
+      "2¼ yıl ve ¼ ekmek" to "iki tam dörtte bir yıl ve çeyrek ekmek",
+      "3¾ ve ¾ saat" to "üç tam dörtte üç ve üç çeyrek saat",
       "√9" to "karekök dokuz",
       "bitti[1] ve sonra" to "bitti ve sonra",
       "bitti[1][2] ve" to "bitti ve",
@@ -455,7 +457,7 @@ class TurkishSpeechNormalizerTest {
     val alphabet =
       "0123456789012345678901234567890123456789...,,,%₺$€£''--––//::      " +
         "aeıioöuüçğşAEIİOÖUÜÇĞŞTLCDMVXkmsgdbyNrv°" +
-        "×÷<>±“”«»‘’—–•§¶©[]ßØŁĐÆŒ≤≥≈½√\u00A0"
+        "×÷<>±“”«»‘’—–•§¶©[]ßØŁĐÆŒ≤≥≈½¼¾√\u00A0"
     val steps: List<(String) -> String> =
       listOf(
         TurkishSpeechNormalizer::operators,
