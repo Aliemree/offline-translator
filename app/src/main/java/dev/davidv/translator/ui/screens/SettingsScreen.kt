@@ -98,6 +98,8 @@ import dev.davidv.translator.accessibilityOverlay.setAccessibilityServiceOffered
 import dev.davidv.translator.inFlightProgress
 import dev.davidv.translator.labelRes
 import dev.davidv.translator.languageNameComparator
+import dev.davidv.translator.library.narration.NarrationExitChoice
+import dev.davidv.translator.library.narration.NarrationPreferences
 import dev.davidv.translator.library.narration.ui.VoiceSettingsRoute
 import dev.davidv.translator.localizedName
 import dev.davidv.translator.singleScript
@@ -718,6 +720,8 @@ fun SettingsScreen(
               color = MaterialTheme.colorScheme.onSurface,
             )
           }
+
+          NarrationExitSetting()
         }
       }
 
@@ -1441,6 +1445,59 @@ fun SettingsScreen(
     VoiceSettingsRoute(bookId = null, onDismiss = { showNarrationSettings = false })
   }
 }
+
+/** What leaving a book being narrated does: ask, keep playing or stop; stored with the narration preferences. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun NarrationExitSetting() {
+  val context = LocalContext.current
+  val prefs = remember(context) { NarrationPreferences(context) }
+  var choice by remember { mutableStateOf(prefs.exitChoice) }
+  var expanded by remember { mutableStateOf(false) }
+  Text(
+    text = stringResource(R.string.settings_narration_exit),
+    style = MaterialTheme.typography.bodyMedium,
+    color = MaterialTheme.colorScheme.onSurface,
+  )
+  ExposedDropdownMenuBox(
+    expanded = expanded,
+    onExpandedChange = { expanded = it },
+    modifier = Modifier.fillMaxWidth(),
+  ) {
+    OutlinedTextField(
+      value = stringResource(choice.labelRes()),
+      onValueChange = {},
+      readOnly = true,
+      trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded) },
+      modifier =
+        Modifier
+          .menuAnchor(MenuAnchorType.PrimaryNotEditable)
+          .fillMaxWidth()
+          .testTag("settings-narration-exit"),
+      colors = ExposedDropdownMenuDefaults.outlinedTextFieldColors(),
+    )
+    ExposedDropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+      NarrationExitChoice.entries.forEach { option ->
+        DropdownMenuItem(
+          text = { Text(stringResource(option.labelRes())) },
+          onClick = {
+            prefs.exitChoice = option
+            choice = option
+            expanded = false
+          },
+          modifier = Modifier.testTag("settings-narration-exit-${option.name}"),
+        )
+      }
+    }
+  }
+}
+
+private fun NarrationExitChoice.labelRes(): Int =
+  when (this) {
+    NarrationExitChoice.ASK -> R.string.settings_narration_exit_ask
+    NarrationExitChoice.CONTINUE -> R.string.settings_narration_exit_continue
+    NarrationExitChoice.STOP -> R.string.settings_narration_exit_stop
+  }
 
 @Composable
 private fun AboutCard(

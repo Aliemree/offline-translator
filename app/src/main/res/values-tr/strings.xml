@@ -479,6 +479,16 @@
     <string name="narration_error_missing_pack">Okumaya devam etmek için bir paket gerekiyor.</string>
     <string name="narration_error_audio">Seslendirme durdu: ses çıkışı çalışmadı.</string>
     <string name="narration_command_failed">Seslendirme yanıt vermedi. Yeniden deneyin.</string>
+    <string name="narration_exit_title">Sesli okuma sürüyor</string>
+    <string name="narration_exit_body">Kitaptan çıkınca sesli okuma ne olsun?</string>
+    <string name="narration_exit_continue">Arka planda devam et</string>
+    <string name="narration_exit_stop">Durdur ve çık</string>
+    <string name="narration_exit_stay">Kitapta kal</string>
+    <string name="narration_exit_remember">Bir daha sorma</string>
+    <string name="settings_narration_exit">Kitaptan çıkınca sesli okuma</string>
+    <string name="settings_narration_exit_ask">Sor</string>
+    <string name="settings_narration_exit_continue">Devam et</string>
+    <string name="settings_narration_exit_stop">Durdur</string>
     <string name="narration_voice_settings">Ses ayarları</string>
     <string name="narration_sleep_left">Uyku: %1$d dk</string>
     <string name="narration_sleep_left_page">Uyku: sayfa sonunda</string>

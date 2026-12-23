@@ -19,6 +19,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertHeightIsAtLeast
@@ -31,7 +32,9 @@ import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
@@ -131,6 +134,9 @@ class ReaderNarrationTest {
       (seconds * SAMPLE_RATE / speed).toInt()
     })
 
+  /** How many times the reader asked to close. */
+  @Volatile private var backs = 0
+
   /** The reader's narration when a test replaces parts of it; the app's otherwise. */
   private var ports: ReaderNarrationPorts? = null
 
@@ -142,7 +148,10 @@ class ReaderNarrationTest {
     app.narrationSynthOverride = synth
     app.narrationSinkOverride = AudioSinkFactory { rate -> VirtualClockAudioSink(rate, rate * SINK_SECONDS, PollSteppedClock(POLL_MS)) }
     app.narrationHasVoiceOverride = { true }
-    NarrationPreferences(context).autoPageTurn = true
+    NarrationPreferences(context).apply {
+      autoPageTurn = true
+      exitChoice = NarrationExitChoice.ASK
+    }
     ReaderPreferences(context).apply {
       nightMode = false
       fitMode = FitMode.Width
@@ -157,6 +166,7 @@ class ReaderNarrationTest {
     app.narrationSynthOverride = null
     app.narrationSinkOverride = null
     app.narrationHasVoiceOverride = null
+    NarrationPreferences(context).exitChoice = NarrationExitChoice.ASK
     stores.forEach { it.clear() }
     runBlocking { books.forEach { app.library.delete(it) } }
     tempFiles.forEach { it.delete() }
@@ -770,6 +780,141 @@ class ReaderNarrationTest {
     rule.onNodeWithTag("narration-play").assertIsDisplayed()
   }
 
+  @Test
+  fun systemBackWhilePlayingAsksAndContinueKeepsNarrationPlaying() {
+    longSentence = { true }
+    val book = playingBook()
+
+    systemBack()
+    waitForTag("narration-exit-dialog")
+    rule.onNodeWithText(context.getString(R.string.narration_exit_title)).assertIsDisplayed()
+    for (tag in listOf("narration-exit-continue", "narration-exit-stop", "narration-exit-stay", "narration-exit-remember")) {
+      rule.onNodeWithTag(tag).assertHeightIsAtLeast(48.dp)
+    }
+    assertEquals(0, backs)
+
+    rule.onNodeWithTag("narration-exit-continue").performClick()
+
+    waitUntil { backs == 1 }
+    waitUntil { nodes("narration-exit-dialog").isEmpty() }
+    assertTrue(session.state.value.bookId == book && session.state.value.snapshot.status in PLAYING)
+    assertEquals(NarrationExitChoice.ASK, NarrationPreferences(context).exitChoice)
+  }
+
+  @Test
+  fun backArrowWhilePlayingAsksAndStopPausesAtTheHeardSentence() {
+    longSentence = { true }
+    val book = playingBook()
+    val heardId = heard(book)!!.segmentId
+
+    topBarBack()
+    waitForTag("narration-exit-dialog")
+    rule.onNodeWithTag("narration-exit-stop").performClick()
+
+    waitUntil { backs == 1 }
+    // The session takes the pause before the reader closes and applies it a moment later.
+    waitUntil { session.state.value.snapshot.status == NarrationStatus.PAUSED }
+    waitUntil { runBlocking { app.library.position(book) }?.segmentId == heardId }
+    assertEquals(NarrationExitChoice.ASK, NarrationPreferences(context).exitChoice)
+  }
+
+  @Test
+  fun stayKeepsTheReaderAndNarration() {
+    longSentence = { true }
+    val book = playingBook()
+
+    systemBack()
+    waitForTag("narration-exit-dialog")
+    rule.onNodeWithTag("narration-exit-stay").performClick()
+
+    waitUntil { nodes("narration-exit-dialog").isEmpty() }
+    rule.waitForIdle()
+    assertEquals(0, backs)
+    assertTrue(session.state.value.bookId == book && session.state.value.snapshot.status in PLAYING)
+  }
+
+  @Test
+  fun dontAskAgainIsRemembered() {
+    longSentence = { true }
+    playingBook()
+
+    systemBack()
+    waitForTag("narration-exit-dialog")
+    rule.onNodeWithTag("narration-exit-remember").performClick()
+    val checked = SemanticsMatcher.expectValue(SemanticsProperties.ToggleableState, ToggleableState.On)
+    rule.onNodeWithTag("narration-exit-remember").assert(checked)
+    rule.onNodeWithTag("narration-exit-stop").performClick()
+    waitUntil { backs == 1 }
+    assertEquals(NarrationExitChoice.STOP, NarrationPreferences(context).exitChoice)
+    waitUntil { session.state.value.snapshot.status == NarrationStatus.PAUSED }
+
+    // Played again, the next leave pauses and closes without asking.
+    play()
+    waitUntil { session.state.value.snapshot.status in PLAYING }
+    systemBack()
+    waitUntil { backs == 2 }
+    assertTrue(nodes("narration-exit-dialog").isEmpty())
+    waitUntil { session.state.value.snapshot.status == NarrationStatus.PAUSED }
+
+    // "Keep playing" stored: leaving closes the reader and narration goes on.
+    NarrationPreferences(context).exitChoice = NarrationExitChoice.CONTINUE
+    play()
+    waitUntil { session.state.value.snapshot.status in PLAYING }
+    topBarBack()
+    waitUntil { backs == 3 }
+    assertTrue(nodes("narration-exit-dialog").isEmpty())
+    assertTrue(session.state.value.snapshot.status in PLAYING)
+  }
+
+  @Test
+  fun pausedNarrationLeavesWithoutAsking() {
+    longSentence = { true }
+    playingBook()
+    rule.onNodeWithTag("narration-play").performClick()
+    waitUntil { session.state.value.snapshot.status == NarrationStatus.PAUSED }
+
+    topBarBack()
+
+    waitUntil { backs == 1 }
+    rule.waitForIdle()
+    assertTrue(nodes("narration-exit-dialog").isEmpty())
+  }
+
+  @Test
+  fun anotherBooksNarrationLeavesWithoutAsking() {
+    longSentence = { true }
+    val other = importBook()
+    runBlocking { session.startBook(other, NarrationStart(0, null)) }
+    waitUntil { heard(other) != null && session.state.value.snapshot.status in PLAYING }
+    show(importBook())
+
+    topBarBack()
+
+    waitUntil { backs == 1 }
+    rule.waitForIdle()
+    assertTrue(nodes("narration-exit-dialog").isEmpty())
+    assertTrue(session.state.value.snapshot.status in PLAYING)
+  }
+
+  /** Opens a new book in the reader on a phone held upright and plays it until a sentence is heard. */
+  private fun playingBook(): String {
+    val book = importBook()
+    show(book, size = PHONE)
+    play()
+    waitUntil { heard(book) != null && session.state.value.snapshot.status in PLAYING }
+    return book
+  }
+
+  /** Presses Back once the reader shows the latest narration state, as a user could at the earliest. */
+  private fun systemBack() {
+    rule.waitForIdle()
+    rule.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+  }
+
+  private fun topBarBack() {
+    rule.onNodeWithContentDescription(context.getString(R.string.a11y_back)).performClick()
+  }
+
   private fun bar(
     state: NarrationUiState,
     onChooseLanguage: () -> Unit = {},
@@ -922,7 +1067,7 @@ class ReaderNarrationTest {
         MaterialTheme {
           ReaderScreen(
             reader,
-            onBack = {},
+            onBack = { backs++ },
             onRemoveFromLibrary = {},
             onOpenLanguageManager = {},
             narration = ports ?: rememberReaderNarration(),

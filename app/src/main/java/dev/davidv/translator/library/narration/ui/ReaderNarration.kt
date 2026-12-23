@@ -8,6 +8,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import dev.davidv.translator.DownloadRequest
 import dev.davidv.translator.Feature
 import dev.davidv.translator.TranslatorApplication
+import dev.davidv.translator.library.narration.NarrationExitChoice
 import dev.davidv.translator.library.narration.NarrationPreferences
 import dev.davidv.translator.library.narration.NarrationStart
 import dev.davidv.translator.library.narration.NarrationUiState
@@ -52,6 +53,12 @@ class ReaderNarration(
     get() = prefs.autoPageTurn
     set(value) {
       prefs.autoPageTurn = value
+    }
+
+  override var exitChoice: NarrationExitChoice
+    get() = prefs.exitChoice
+    set(value) {
+      prefs.exitChoice = value
     }
 
   override suspend fun start(

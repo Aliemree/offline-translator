@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.ContextWrapper
 import android.view.Window
 import android.view.WindowManager
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -80,6 +81,7 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.davidv.translator.Language
 import dev.davidv.translator.R
+import dev.davidv.translator.library.narration.ui.NarrationExitDialog
 import dev.davidv.translator.library.translate.BookTextViewModel
 import dev.davidv.translator.library.translate.PackDownload
 import dev.davidv.translator.library.translate.SegmentSelection
@@ -124,6 +126,11 @@ private val COMPACT_TOP_BAR_WIDTH = 600.dp
  * automatic page turning is on, and scrolls both panels to it. A drag, zoom or page change of the
  * user's own stops following until the bar's chip resumes it. Only narration of this book is
  * shown; another book's narration leaves this reader alone. Following survives rotation.
+ *
+ * Leaving through system Back or the top bar's back arrow while this book is heard goes through
+ * [ReaderNarrationController.requestExit]: depending on the stored choice the reader asks first,
+ * lets narration go on, or pauses it, and calls [onBack] once it may close. Leaving the app with
+ * Home or recents does not pass here; narration goes on in the background.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -188,6 +195,23 @@ fun ReaderScreen(
         ?.let(viewModel::requestFocus)
     }
   }
+  val narrationController = if (ready != null && narration != null) rememberReaderNarrationController(ready.bookId, narration) else null
+  val back by rememberUpdatedState(onBack)
+  if (narrationController != null) {
+    LaunchedEffect(narrationController) { narrationController.exits.collect { back() } }
+    val exitPrompt by narrationController.exitPrompt.collectAsStateWithLifecycle()
+    BackHandler(enabled = ready != null && narrationState != null && narratingHere(narrationState, ready.bookId)) {
+      narrationController.requestExit()
+    }
+    if (exitPrompt) {
+      NarrationExitDialog(
+        onContinue = narrationController::leaveAndContinue,
+        onStop = narrationController::leaveAndStop,
+        onStay = narrationController::stayInBook,
+      )
+    }
+  }
+  val leave = { if (narrationController != null) narrationController.requestExit() else onBack() }
   val chip = narrated?.let { follow.decide(it.item.pageIndex, currentPage).chip }
   val narrationHighlights = remember(narrated) { narrationBoxes(narrated) }
   val userInteraction = follow::onUserInteraction
@@ -203,13 +227,13 @@ fun ReaderScreen(
     Scaffold(
       snackbarHost = { SnackbarHost(snackbar) },
       bottomBar = {
-        if (ready != null && narration != null && narrationState != null) {
+        if (ready != null && narrationController != null && narrationState != null) {
           Column {
             // The text pane shows a pack download itself; with the page alone it is shown here,
             // so the panels the user chose stay as they are.
             if (text != null && mode == ViewMode.ORIGINAL) PackDownloadPanel(text, languages, onOpenLanguageManager)
             ReaderNarrationControls(
-              narration = narration,
+              controller = narrationController,
               state = narrationState,
               bookId = ready.bookId,
               follow = follow,
@@ -217,7 +241,7 @@ fun ReaderScreen(
               autoPageTurn = autoPageTurn,
               onAutoPageTurn = { value ->
                 autoPageTurn = value
-                narration.autoPageTurn = value
+                narration?.autoPageTurn = value
                 follow.setAutoPageTurn(value)
               },
               readerPage = currentPage,
@@ -246,7 +270,7 @@ fun ReaderScreen(
             if (ready != null) Text(ready.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
           },
           navigationIcon = {
-            IconButton(onClick = onBack) {
+            IconButton(onClick = leave) {
               Icon(painterResource(R.drawable.arrow_back), contentDescription = stringResource(R.string.a11y_back))
             }
           },

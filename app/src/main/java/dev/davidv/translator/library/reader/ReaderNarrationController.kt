@@ -1,6 +1,7 @@
 package dev.davidv.translator.library.reader
 
 import dev.davidv.translator.library.narration.NarrationError
+import dev.davidv.translator.library.narration.NarrationExitChoice
 import dev.davidv.translator.library.narration.NarrationStart
 import dev.davidv.translator.library.narration.NarrationStatus
 import dev.davidv.translator.library.narration.NarrationUiState
@@ -10,6 +11,7 @@ import dev.davidv.translator.library.narration.media.NarrationRequestResult
 import dev.davidv.translator.library.narration.ui.VoicePackDownload
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -21,6 +23,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -43,6 +46,9 @@ interface ReaderNarrationPorts {
 
   /** Whether the reader turns pages with narration; stored on the device. */
   var autoPageTurn: Boolean
+
+  /** What leaving the reader of the book being narrated does; stored on the device. */
+  var exitChoice: NarrationExitChoice
 
   suspend fun start(
     bookId: String,
@@ -124,6 +130,10 @@ data class ReaderVoiceUi(
  * installed narration starts again where the last start asked. A failed or cancelled download
  * can be started again from the bar. A start that leaves the book without a known language asks
  * for it ([askLanguage]). Refused requests are reported in [messages].
+ *
+ * Leaving the reader ([requestExit]) while this book is heard follows the stored
+ * [NarrationExitChoice]: it asks ([exitPrompt]), lets narration go on, or pauses it first. In
+ * every other case the reader closes at once. [exits] emits when the reader may close.
  */
 class ReaderNarrationController(
   private val bookId: String,
@@ -144,6 +154,18 @@ class ReaderNarrationController(
   private val mutableAskLanguage = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
   val askLanguage: SharedFlow<Unit> = mutableAskLanguage.asSharedFlow()
 
+  private val mutableExitPrompt = MutableStateFlow(false)
+
+  /** True while the reader asks what leaving does to narration. */
+  val exitPrompt: StateFlow<Boolean> = mutableExitPrompt.asStateFlow()
+
+  // Buffered, so a close asked during a configuration change is delivered to the next screen.
+  private val exitChannel = Channel<Unit>(Channel.BUFFERED)
+
+  /** Emits once for each time the reader may close. */
+  val exits: Flow<Unit> = exitChannel.receiveAsFlow()
+
+  private var stopping: Job? = null
   private var lastStart: NarrationStart? = null
   private var dismissed: String? = null
   private var watch: Job? = null
@@ -167,7 +189,7 @@ class ReaderNarrationController(
    */
   fun playPause(readerPage: Int) {
     when {
-      bound && ports.state.value.snapshot.status in RUNNING -> send { ports.pause() }
+      narratingHere(ports.state.value, bookId) -> send { ports.pause() }
       bound -> start(null)
       else ->
         scope.launch {
@@ -175,6 +197,60 @@ class ReaderNarrationController(
           start(if (saved.pageIndex == readerPage) null else NarrationStart(readerPage, null))
         }
     }
+  }
+
+  /**
+   * The user leaves the reader. While this book is heard the stored choice decides: the prompt
+   * opens, the reader closes with narration going on, or narration is paused before it closes.
+   * Otherwise the reader closes at once.
+   */
+  fun requestExit() {
+    if (stopping?.isActive == true) return
+    if (!narratingHere(ports.state.value, bookId)) {
+      leave()
+      return
+    }
+    when (ports.exitChoice) {
+      NarrationExitChoice.ASK -> mutableExitPrompt.value = true
+      NarrationExitChoice.CONTINUE -> leave()
+      NarrationExitChoice.STOP -> leaveAndStop(remember = false)
+    }
+  }
+
+  /** Closes the reader with narration going on; [remember] stores this as the answer from now on. */
+  fun leaveAndContinue(remember: Boolean) {
+    if (remember) ports.exitChoice = NarrationExitChoice.CONTINUE
+    mutableExitPrompt.value = false
+    leave()
+  }
+
+  /**
+   * Pauses narration through the session, which keeps the sentence as the reading position, then
+   * closes the reader; [remember] stores this as the answer from now on. A pause the session
+   * refuses keeps the reader open, stores nothing and is reported in [messages]. Requests to leave
+   * while the pause is pending are ignored, so the reader closes once.
+   */
+  fun leaveAndStop(remember: Boolean) {
+    mutableExitPrompt.value = false
+    if (stopping?.isActive == true) return
+    stopping =
+      scope.launch {
+        if (!ports.pause()) {
+          mutableMessages.emit(ReaderNarrationMessage.CommandFailed)
+          return@launch
+        }
+        if (remember) ports.exitChoice = NarrationExitChoice.STOP
+        leave()
+      }
+  }
+
+  /** Closes the prompt; the reader stays open and narration goes on. */
+  fun stayInBook() {
+    mutableExitPrompt.value = false
+  }
+
+  private fun leave() {
+    exitChannel.trySend(Unit)
   }
 
   /** Starts this book at [at], or where it stopped when null. */
@@ -364,8 +440,6 @@ class ReaderNarrationController(
   private fun lastPage(pageCount: Int) = (pageCount - 1).coerceAtLeast(0)
 
   private companion object {
-    val RUNNING = setOf(NarrationStatus.PLAYING, NarrationStatus.BUFFERING, NarrationStatus.PREPARING)
-
     /** How long a start waits for the session to name the book before it checks the book language. */
     const val STATE_WAIT_MS = 2_000L
 
@@ -377,3 +451,11 @@ class ReaderNarrationController(
     const val MESSAGE_BUFFER = 8
   }
 }
+
+private val RUNNING = setOf(NarrationStatus.PLAYING, NarrationStatus.BUFFERING, NarrationStatus.PREPARING)
+
+/** True while [state] is narration of [bookId] that plays or is about to. */
+internal fun narratingHere(
+  state: NarrationUiState,
+  bookId: String,
+): Boolean = state.bookId == bookId && state.snapshot.status in RUNNING

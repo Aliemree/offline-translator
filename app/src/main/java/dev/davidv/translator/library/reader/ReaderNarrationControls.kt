@@ -36,6 +36,13 @@ private class ReaderNarrationControllerHolder(
   val controller = ReaderNarrationController(bookId, narration, viewModelScope)
 }
 
+/** The [ReaderNarrationController] of the reader of [bookId], kept across configuration changes. */
+@Composable
+internal fun rememberReaderNarrationController(
+  bookId: String,
+  narration: ReaderNarrationPorts,
+): ReaderNarrationController = viewModel(key = "reader-narration-$bookId") { ReaderNarrationControllerHolder(bookId, narration) }.controller
+
 /**
  * The narration bar of the reader of [bookId] with what it opens: the voice settings, the missing
  * voice download (narration starts again at the same place once the voice is installed) and the
@@ -43,14 +50,14 @@ private class ReaderNarrationControllerHolder(
  *
  * [state] is the app-wide narration; while it narrates another book (or none) the bar shows this
  * book as stopped: play starts this book at the reader's page, the page buttons turn the reader
- * ([onTurnPage]) without audio and the sentence buttons are disabled. What the bar asks goes to a
- * [ReaderNarrationController] kept across rotation; its messages appear in [snackbar]. Every
+ * ([onTurnPage]) without audio and the sentence buttons are disabled. What the bar asks goes to
+ * [controller], kept across rotation; its messages appear in [snackbar]. Every
  * request that moves narration makes the reader follow it again ([follow]). A missing pack is
  * offered through [text]'s own download, without changing the panels the user chose.
  */
 @Composable
 internal fun ReaderNarrationControls(
-  narration: ReaderNarrationPorts,
+  controller: ReaderNarrationController,
   state: NarrationUiState,
   bookId: String,
   follow: FollowController,
@@ -69,8 +76,6 @@ internal fun ReaderNarrationControls(
   onTurnPage: (Int) -> Unit,
 ) {
   val context = LocalContext.current
-  val controller =
-    viewModel(key = "reader-narration-$bookId") { ReaderNarrationControllerHolder(bookId, narration) }.controller
   val voice by controller.voice.collectAsStateWithLifecycle()
   val chooseLanguage by rememberUpdatedState(onChooseLanguage)
   var showVoice by rememberSaveable(bookId) { mutableStateOf(false) }

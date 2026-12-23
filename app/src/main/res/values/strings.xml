@@ -518,6 +518,16 @@
     <string name="narration_error_missing_pack">A pack is needed to read on.</string>
     <string name="narration_error_audio">Narration stopped: the sound output failed.</string>
     <string name="narration_command_failed">Narration didn\'t respond. Try again.</string>
+    <string name="narration_exit_title">Narration is playing</string>
+    <string name="narration_exit_body">What should narration do when you leave the book?</string>
+    <string name="narration_exit_continue">Keep playing in background</string>
+    <string name="narration_exit_stop">Stop and leave</string>
+    <string name="narration_exit_stay">Stay in book</string>
+    <string name="narration_exit_remember">Don\'t ask again</string>
+    <string name="settings_narration_exit">Narration when leaving a book</string>
+    <string name="settings_narration_exit_ask">Ask</string>
+    <string name="settings_narration_exit_continue">Keep playing</string>
+    <string name="settings_narration_exit_stop">Stop</string>
     <string name="narration_voice_settings">Voice settings</string>
     <string name="narration_sleep_left">Sleep: %1$d min</string>
     <string name="narration_sleep_left_page">Sleep: at end of page</string>
