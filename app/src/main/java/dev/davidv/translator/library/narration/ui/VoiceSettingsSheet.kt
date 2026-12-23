@@ -1,6 +1,7 @@
 package dev.davidv.translator.library.narration.ui
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -310,22 +311,29 @@ private fun SpeedControl(
     StepButton(R.drawable.remove_material, stringResource(R.string.voice_speed_slower), enabled && speed > MIN_SPEED) {
       onSpeed(speed - SPEED_STEP)
     }
-    Slider(
-      value = dragged,
-      onValueChange = { dragged = quantizePlaybackSpeed(it) },
-      onValueChangeFinished = { onSpeed(dragged) },
-      enabled = enabled,
-      valueRange = MIN_SPEED..MAX_SPEED,
-      steps = SPEED_STEPS,
+    // The slider fixes its own height below 48 dp; the box gives the touch row its full height
+    // and carries the slider's merged semantics.
+    Box(
       modifier =
         Modifier
           .weight(1f)
           .heightIn(min = 48.dp)
-          .semantics {
+          .semantics(mergeDescendants = true) {
             contentDescription = label
             stateDescription = stateText
           }.testTag("voice-speed"),
-    )
+      contentAlignment = Alignment.Center,
+    ) {
+      Slider(
+        value = dragged,
+        onValueChange = { dragged = quantizePlaybackSpeed(it) },
+        onValueChangeFinished = { onSpeed(dragged) },
+        enabled = enabled,
+        valueRange = MIN_SPEED..MAX_SPEED,
+        steps = SPEED_STEPS,
+        modifier = Modifier.fillMaxWidth(),
+      )
+    }
     StepButton(R.drawable.add_material, stringResource(R.string.voice_speed_faster), enabled && speed < MAX_SPEED) {
       onSpeed(speed + SPEED_STEP)
     }

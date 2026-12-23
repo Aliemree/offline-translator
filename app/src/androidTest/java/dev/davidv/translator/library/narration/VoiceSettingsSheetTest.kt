@@ -199,7 +199,7 @@ class VoiceSettingsSheetTest {
     showSheet(state(originalAvailable = false, originalVoiceDownload = running), calls = calls)
 
     composeRule
-      .onNodeWithTag("voice-download-original", useUnmergedTree = true)
+      .onNodeWithTag("voice-download-original")
       .performScrollTo()
       .assertIsNotEnabled()
       .assertTextContains(context.getString(R.string.voice_downloading, 45))
