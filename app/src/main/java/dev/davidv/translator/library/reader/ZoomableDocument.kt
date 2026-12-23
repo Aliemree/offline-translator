@@ -104,6 +104,9 @@ private data class HighResRequest(
  * [highlights] are boxes in PDF points per page index. Each target from [focusRequests] that is
  * not already wholly on screen is scrolled to a third of the way down the viewport and centred
  * horizontally at the current zoom (see [focusScroll]).
+ *
+ * [onUserScroll] runs when the user moves the document: a finger drag, a pinch or a double-tap
+ * zoom. Scrolls the document makes itself (restoring, page requests, focus targets) never call it.
  */
 @Composable
 internal fun ZoomableDocument(
@@ -119,6 +122,7 @@ internal fun ZoomableDocument(
   modifier: Modifier = Modifier,
   highlights: Map<Int, List<PdfRect>> = emptyMap(),
   focusRequests: Flow<FocusTarget> = emptyFlow(),
+  onUserScroll: () -> Unit = {},
 ) {
   val context = LocalContext.current
   val cache =
@@ -130,6 +134,7 @@ internal fun ZoomableDocument(
   val onPosition by rememberUpdatedState(onVisiblePositionChanged)
   val onRequestApplied by rememberUpdatedState(onPageRequestApplied)
   val pendingRequest by rememberUpdatedState(pageRequest)
+  val userScroll by rememberUpdatedState(onUserScroll)
   var zoom by rememberSaveable { mutableFloatStateOf(MIN_ZOOM) }
   val listState = rememberSaveable(saver = LazyListState.Saver) { LazyListState(initialPageIndex) }
   var restored by rememberSaveable { mutableStateOf(false) }
@@ -323,6 +328,7 @@ internal fun ZoomableDocument(
       Modifier
         .fillMaxSize()
         .testTag("reader-document")
+        .onUserDrag { userScroll() }
         .pointerInput(viewportW, viewportH, pageSizes, layoutMode) {
           detectPinch(
             onScale = { scale, focus ->
@@ -333,7 +339,10 @@ internal fun ZoomableDocument(
           )
         }.pointerInput(viewportW, viewportH, pageSizes, layoutMode) {
           detectTapGestures(
-            onDoubleTap = { focus -> commitZoom(if (zoom > MIN_ZOOM + ZOOM_EPSILON) MIN_ZOOM else DOUBLE_TAP_ZOOM, focus) },
+            onDoubleTap = { focus ->
+              userScroll()
+              commitZoom(if (zoom > MIN_ZOOM + ZOOM_EPSILON) MIN_ZOOM else DOUBLE_TAP_ZOOM, focus)
+            },
           )
         }.horizontalScroll(hScroll),
     ) {
@@ -408,6 +417,29 @@ private fun visibleHighRes(
       val height = ((region.bottom - region.top) * item.size).roundToInt()
       if (width <= 0 || height <= 0) null else item.index to HighResRequest(region, IntSize(width, height))
     }.toMap()
+
+/**
+ * Calls [onDrag] once per gesture in which a finger moves farther than the touch slop or a second
+ * finger comes down, which is how a user scroll, fling or pinch starts. It watches the initial
+ * pass and consumes nothing, so the scrolling and zooming below it work as before; taps and long
+ * presses do not call it.
+ */
+internal fun Modifier.onUserDrag(onDrag: () -> Unit): Modifier =
+  pointerInput(Unit) {
+    awaitEachGesture {
+      val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+      val slop = viewConfiguration.touchSlop
+      while (true) {
+        val event = awaitPointerEvent(PointerEventPass.Initial)
+        val change = event.changes.firstOrNull { it.id == down.id } ?: break
+        if (!change.pressed) break
+        if (event.changes.count { it.pressed } >= 2 || (change.position - down.position).getDistance() > slop) {
+          onDrag()
+          break
+        }
+      }
+    }
+  }
 
 /**
  * Reports two-finger scaling relative to the gesture start and the end of the gesture.

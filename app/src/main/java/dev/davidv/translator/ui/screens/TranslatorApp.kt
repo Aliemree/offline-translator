@@ -88,6 +88,7 @@ import dev.davidv.translator.R
 import dev.davidv.translator.ReadonlyPopupSize
 import dev.davidv.translator.SupportKind
 import dev.davidv.translator.encodeVoiceOverride
+import dev.davidv.translator.library.narration.ui.rememberReaderNarration
 import dev.davidv.translator.library.reader.ReaderScreen
 import dev.davidv.translator.library.reader.ReaderViewModel
 import dev.davidv.translator.library.ui.LibraryScreen
@@ -874,6 +875,7 @@ fun TranslatorApp(
                 onOpenLanguageManager = { navController.navigate("language_manager") },
                 languages = readerCatalog.languageList,
                 onStopReading = app::releaseBookOcrWhenIdle,
+                narration = rememberReaderNarration(),
                 onRemoveFromLibrary = {
                   scope.launch {
                     app.library.delete(bookId)

@@ -35,16 +35,20 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -74,14 +78,20 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.davidv.translator.Language
 import dev.davidv.translator.R
+import dev.davidv.translator.library.narration.ui.ReaderNarration
 import dev.davidv.translator.library.translate.BookTextViewModel
 import dev.davidv.translator.library.translate.SegmentSelection
 import dev.davidv.translator.library.translate.ViewMode
 import dev.davidv.translator.library.translate.effectiveViewMode
 import dev.davidv.translator.library.translate.factory
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
 
 private const val MAX_PAGE_DIGITS = 6
 private val NIGHT_BACKGROUND = Color(0xFF101010)
+
+/** How long a narration page turn waits for the page panel to apply it before focusing the sentence. */
+private const val PAGE_TURN_WAIT_MS = 1_000L
 
 /** Below this width the top bar keeps only the main actions and moves the rest into a menu. */
 private val COMPACT_TOP_BAR_WIDTH = 600.dp
@@ -101,6 +111,14 @@ private val COMPACT_TOP_BAR_WIDTH = 600.dp
  * OCR pack itself after the user confirms; [onOpenLanguageManager] opens the place where every
  * pack is installed, for packs the pane cannot offer; [languages] are the catalog languages offered as the
  * book's language.
+ *
+ * With [narration], a narration bar sits under the panels. The sentence being heard is marked on
+ * the page (on every page it covers, in front of the selection) and in the pane; a sentence
+ * narration is still preparing is marked only in the pane, in a pending style. The reader follows
+ * narration ([FollowController]): it turns to the page where the narrated sentence starts when
+ * automatic page turning is on, and scrolls both panels to it. A drag, zoom or page change of the
+ * user's own stops following until the bar's chip resumes it. Only narration of this book is
+ * shown; another book's narration leaves this reader alone. Following survives rotation.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -111,6 +129,7 @@ fun ReaderScreen(
   onOpenLanguageManager: () -> Unit,
   languages: List<Language> = emptyList(),
   onStopReading: () -> Unit = {},
+  narration: ReaderNarration? = null,
   textViewModel: @Composable (bookId: String, pageCount: Int, initialPage: Int) -> BookTextViewModel? = { bookId, pageCount, initialPage ->
     // Qualified because the viewModel parameter hides the function of the same name.
     androidx.lifecycle.viewmodel.compose.viewModel<BookTextViewModel>(
@@ -136,6 +155,31 @@ fun ReaderScreen(
   val paneState = text?.pane?.collectAsStateWithLifecycle()?.value
   val mode = if (text == null || paneState == null) ViewMode.ORIGINAL else effectiveViewMode(settings, paneState)
   val pageRequest by viewModel.pageRequest.collectAsStateWithLifecycle()
+  val narrationState = narration?.state?.collectAsStateWithLifecycle()?.value
+  val narrated = if (ready != null && narrationState != null) narratedSentence(narrationState, ready.bookId) else null
+  var autoPageTurn by remember(narration) { mutableStateOf(narration?.autoPageTurn ?: true) }
+  val follow = rememberSaveable(saver = followSaver(autoPageTurn)) { FollowController(autoPageTurn) }
+  SideEffect { follow.setAutoPageTurn(autoPageTurn) }
+  val following by follow.following.collectAsStateWithLifecycle()
+  val snackbar = remember { SnackbarHostState() }
+  val narratedId = narrated?.item?.segmentId
+  // Runs for every newly narrated sentence, when following resumes and when page turning is
+  // switched on. A page turn is applied before the box is focused, so the focus scroll is not
+  // undone by the page request scrolling to the page top.
+  LaunchedEffect(narratedId, following, autoPageTurn, mode, ready != null) {
+    val item = narrated?.item ?: return@LaunchedEffect
+    val decision = follow.decide(item.pageIndex, viewModel.currentPage.value)
+    decision.turnToPage?.let { page ->
+      viewModel.requestPage(page)
+      withTimeoutOrNull(PAGE_TURN_WAIT_MS) { viewModel.pageRequest.first { it == null } }
+    }
+    if (decision.scrollToActive && mode != ViewMode.PANE) {
+      focusTarget(readerHighlights(NarratedSentence(item, preparing = false), emptyMap()), viewModel.currentPage.value)
+        ?.let(viewModel::requestFocus)
+    }
+  }
+  val chip = narrated?.let { follow.decide(it.item.pageIndex, currentPage).chip }
+  val userInteraction = follow::onUserInteraction
   if (text != null) {
     val openLanguageManager by rememberUpdatedState(onOpenLanguageManager)
     LaunchedEffect(text, viewModel) { viewModel.currentPage.collect { text.onReaderPage(it) } }
@@ -145,6 +189,39 @@ fun ReaderScreen(
   BoxWithConstraints {
     val compact = maxWidth < COMPACT_TOP_BAR_WIDTH
     Scaffold(
+      snackbarHost = { SnackbarHost(snackbar) },
+      bottomBar = {
+        if (ready != null && narration != null && narrationState != null) {
+          ReaderNarrationControls(
+            narration = narration,
+            state = narrationState,
+            bookId = ready.bookId,
+            follow = follow,
+            chip = chip,
+            autoPageTurn = autoPageTurn,
+            onAutoPageTurn = { value ->
+              autoPageTurn = value
+              narration.autoPageTurn = value
+              follow.setAutoPageTurn(value)
+            },
+            readerPage = currentPage,
+            pageCount = ready.pageSizes.size,
+            selection = text?.selection?.collectAsStateWithLifecycle()?.value,
+            text = text,
+            mode = mode,
+            snackbar = snackbar,
+            onChip = {
+              when (chip) {
+                FollowChip.FOLLOW -> follow.resume()
+                FollowChip.GO_TO_NARRATED_PAGE -> narrated?.let { viewModel.requestPage(it.item.pageIndex) }
+                null -> Unit
+              }
+            },
+            onChooseLanguage = { if (text != null) showLanguages = true },
+            onOpenLanguageManager = onOpenLanguageManager,
+          )
+        }
+      },
       topBar = {
         TopAppBar(
           title = {
@@ -207,8 +284,9 @@ fun ReaderScreen(
                     onVisiblePositionChanged = viewModel::onVisiblePositionChanged,
                     modifier =
                       originalModifier.background(if (s.nightMode) NIGHT_BACKGROUND else MaterialTheme.colorScheme.surfaceVariant),
-                    highlights = selection?.rectsByPage.orEmpty(),
+                    highlights = readerHighlights(narrated, selection?.rectsByPage.orEmpty()),
                     focusRequests = viewModel.focusRequests,
+                    onUserScroll = userInteraction,
                   )
                 },
                 pane = { paneModifier ->
@@ -220,18 +298,26 @@ fun ReaderScreen(
                       selection = selection,
                       languages = languages,
                       onSelect = { id ->
+                        // A chosen sentence stays in view; following would move it away.
+                        userInteraction()
                         text.select(id)
                         // The page is scrolled only while it is on screen beside the pane.
                         val boxes = text.selection.value?.rectsByPage.orEmpty()
                         if (mode == ViewMode.BOTH) focusTarget(boxes, text.panePage.value)?.let(viewModel::requestFocus)
                       },
-                      onSync = { viewModel.requestPage(text.panePage.value) },
+                      onSync = {
+                        userInteraction()
+                        viewModel.requestPage(text.panePage.value)
+                      },
                       onOpenLanguageManager = onOpenLanguageManager,
                       onChooseLanguage = { showLanguages = true },
                       // Beside the page ("İkisi") a translation stands over its source; alone, the
                       // pane reads like a book.
                       pairs = mode == ViewMode.BOTH,
                       modifier = paneModifier,
+                      narrated = narrated,
+                      follow = following,
+                      onUserInteraction = userInteraction,
                     )
                   }
                 },
@@ -247,6 +333,7 @@ fun ReaderScreen(
     GoToPageDialog(
       pageCount = ready.pageSizes.size,
       onGo = { page ->
+        userInteraction()
         viewModel.requestPage(page - 1)
         showGoTo = false
       },
@@ -273,6 +360,7 @@ fun ReaderScreen(
       BookmarkList(
         bookmarks = ready.bookmarks,
         onSelect = { page ->
+          userInteraction()
           viewModel.requestPage(page)
           showBookmarks = false
         },
@@ -295,6 +383,9 @@ private fun ReaderPane(
   onChooseLanguage: () -> Unit,
   pairs: Boolean,
   modifier: Modifier = Modifier,
+  narrated: NarratedSentence? = null,
+  follow: Boolean = false,
+  onUserInteraction: () -> Unit = {},
 ) {
   val pane by text.pane.collectAsStateWithLifecycle()
   val panePage by text.panePage.collectAsStateWithLifecycle()
@@ -306,6 +397,7 @@ private fun ReaderPane(
     GoToPageDialog(
       pageCount = pageCount,
       onGo = { page ->
+        onUserInteraction()
         text.showPanePage(page - 1)
         showGoTo = false
       },
@@ -319,7 +411,10 @@ private fun ReaderPane(
     pageCount = pageCount,
     selectedId = selection?.segmentId,
     onSelect = onSelect,
-    onShowPage = text::showPanePage,
+    onShowPage = { page ->
+      onUserInteraction()
+      text.showPanePage(page)
+    },
     onPageLabelClick = { showGoTo = true },
     onSync = onSync,
     onRetry = text::retry,
@@ -333,6 +428,10 @@ private fun ReaderPane(
     languageName = languageName,
     packDownload = packDownload,
     pairs = pairs,
+    narratedId = narrated?.item?.segmentId,
+    narrationPreparing = narrated?.preparing ?: false,
+    follow = follow,
+    onUserScroll = onUserInteraction,
     packActions =
       remember(text, onOpenLanguageManager) {
         PackDownloadActions(
@@ -348,6 +447,10 @@ private fun ReaderPane(
       },
   )
 }
+
+/** Keeps whether the reader follows narration across recreation; page turning is read again from its setting. */
+private fun followSaver(autoPageTurn: Boolean): Saver<FollowController, Boolean> =
+  Saver(save = { it.following.value }, restore = { FollowController(autoPageTurn, following = it) })
 
 private tailrec fun Context.findActivity(): Activity? =
   when (this) {

@@ -86,6 +86,14 @@ class TranslatorApplication :
   @VisibleForTesting
   var narrationSinkOverride: AudioSinkFactory? = null
 
+  /** Replaces the check for an installed narration voice; for instrumented tests. */
+  @VisibleForTesting
+  var narrationHasVoiceOverride: ((language: String) -> Boolean)? = null
+
+  /** Whether a speech voice for [language] is installed, so narration can read in it. */
+  fun narrationHasVoice(language: String): Boolean =
+    narrationHasVoiceOverride?.invoke(language) ?: catalogRepository.catalog.value.hasTtsVoices(language)
+
   /** Book text engine shared by every reader; it reads the catalog published at call time. */
   val bookEngine: BookEngine by lazy {
     NativeBookEngine({ catalogRepository.catalog.value }, { catalogRepository.currentIndexJson() }, { catalogRepository.revision })
@@ -258,7 +266,7 @@ class TranslatorApplication :
         library = library,
         settingsDao = database.bookSettingsDao(),
         resolveVoice = speechService::resolveVoice,
-        hasVoice = { catalogRepository.catalog.value.hasTtsVoices(it) },
+        hasVoice = ::narrationHasVoice,
         voiceInstalled = { language, voice ->
           catalogRepository.catalog.value.installedTtsVoices(language).any { pack ->
             (voice.packId == null || pack.packId == voice.packId) && pack.voices.any { it.name == voice.voiceName }

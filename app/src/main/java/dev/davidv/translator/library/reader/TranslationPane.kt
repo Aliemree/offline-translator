@@ -36,6 +36,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
@@ -122,6 +123,19 @@ private val PAIR_GAP = 6.dp
 /** Vertical padding of a paragraph or a sentence row; a row's padding frames its selection. */
 private val SENTENCE_PADDING = 4.dp
 
+/** Opacity of the narration color behind a sentence narration is still preparing. */
+private const val PENDING_NARRATION_ALPHA = 0.35f
+
+/**
+ * A sentence narration was sent to but does not speak yet: a faint narration color with an
+ * underline, so it never looks like the sentence being heard.
+ */
+private fun pendingNarrationStyle(colors: ColorScheme): SpanStyle =
+  SpanStyle(
+    background = colors.tertiaryContainer.copy(alpha = PENDING_NARRATION_ALPHA),
+    textDecoration = TextDecoration.Underline,
+  )
+
 /** Smallest touch target of a pane control. */
 private val MIN_TOUCH_TARGET = 48.dp
 
@@ -142,10 +156,14 @@ private fun Modifier.touchTarget(): Modifier = sizeIn(minWidth = MIN_TOUCH_TARGE
  * translation of each sentence, or its source while it is translating (faded) or when it failed
  * (marked). A tap anywhere in a paragraph selects the nearest sentence; a long press offers copy
  * (source, newline, translation), share, and for a failed sentence a retry. [highlightedSegmentId]
- * marks one sentence in its own color, apart from the selection, and scrolls it into view;
- * narration uses it for the sentence being read. "Sync" appears while the pane shows another page
- * than the reader ([readerPage]). [languageName] names a catalog code for the missing-pack message; pass
- * [catalogLanguageName] of the catalog's languages.
+ * marks one sentence in its own color, apart from the selection, and scrolls it into view.
+ * [narratedId] marks the sentence narration is reading in the same color, or, while
+ * [narrationPreparing], in a fainter pending style that does not look spoken; its item carries
+ * [NarrationActiveKey]. It is scrolled into view only while [follow] is true, once per sentence
+ * and again when following resumes. [onUserScroll] runs when the user drags the sentences.
+ * "Sync" appears while the pane shows another page than the reader ([readerPage]).
+ * [languageName] names a catalog code for the missing-pack message; pass [catalogLanguageName] of
+ * the catalog's languages.
  *
  * [onDownloadPack] gets the missing translation pack. [onDownloadOcrPack] gets OCR: the OCR pack
  * for a scanned page or the once-per-book suggestion ([showOcrPrompt]), see
@@ -177,7 +195,12 @@ fun TranslationPane(
   highlightedSegmentId: String? = null,
   pairs: Boolean = true,
   onPageLabelClick: (() -> Unit)? = null,
+  narratedId: String? = null,
+  narrationPreparing: Boolean = false,
+  follow: Boolean = false,
+  onUserScroll: () -> Unit = {},
 ) {
+  val userScroll by rememberUpdatedState(onUserScroll)
   if (packDownload is PackDownload.Confirm) {
     PackDownloadDialog(packDownload.offer, languageName, packActions)
   }
@@ -199,7 +222,7 @@ fun TranslationPane(
         onDismiss = onDismissOcrPrompt,
       )
     }
-    Box(Modifier.weight(1f).fillMaxWidth()) {
+    Box(Modifier.weight(1f).fillMaxWidth().onUserDrag { userScroll() }) {
       PaneContent(
         state,
         panePage,
@@ -215,6 +238,7 @@ fun TranslationPane(
         packActions,
         highlightedSegmentId,
         pairs,
+        PaneNarration(narratedId, narrationPreparing, follow),
       )
     }
     HorizontalDivider()
@@ -238,8 +262,9 @@ private fun PaneContent(
   packActions: PackDownloadActions,
   highlightedId: String?,
   pairs: Boolean,
+  narration: PaneNarration,
 ) {
-  val list = SentenceListActions(selectedId, highlightedId, pairs, onSelect, onRetry)
+  val list = SentenceListActions(selectedId, highlightedId, pairs, onSelect, onRetry, narration)
   when (state) {
     is PaneState.Loading ->
       Notice(Modifier.testTag("pane-loading")) {
@@ -433,6 +458,24 @@ internal fun failureReasonText(reason: FailureReason): Int =
     FailureReason.INTERNAL -> R.string.pane_failure_internal
   }
 
+/** The sentence narration marks in the pane; see [TranslationPane]. */
+private data class PaneNarration(
+  val id: String?,
+  val preparing: Boolean,
+  val follow: Boolean,
+) {
+  /** The narrated sentence when the pane should bring it into view, else null. */
+  val scrollId: String? get() = id?.takeIf { follow }
+}
+
+/**
+ * On the pane item that holds the sentence narration marks: true while the sentence is being
+ * heard, false while narration is still preparing it.
+ */
+val NarrationActiveKey = SemanticsPropertyKey<Boolean>("NarrationActive")
+
+private var SemanticsPropertyReceiver.narrationActive by NarrationActiveKey
+
 /** What the sentences of the pane list show and do; see [TranslationPane]. */
 private class SentenceListActions(
   val selectedId: String?,
@@ -440,6 +483,7 @@ private class SentenceListActions(
   val pairs: Boolean,
   val onSelect: (String) -> Unit,
   val onRetry: () -> Unit,
+  val narration: PaneNarration = PaneNarration(null, preparing = false, follow = false),
 )
 
 /**
@@ -460,8 +504,10 @@ private fun SegmentList(
     val listState = rememberLazyListState()
     val items = remember(segments, translating, actions.pairs) { paneItems(segments, translating, actions.pairs) }
     val highlightedId = actions.highlightedId
-    LaunchedEffect(highlightedId, items) {
-      val index = highlightedId?.let { items.indexOfSegment(it) } ?: -1
+    // The narrated sentence is followed only while the reader follows narration.
+    val scrollId = highlightedId ?: actions.narration.scrollId
+    LaunchedEffect(scrollId, items) {
+      val index = scrollId?.let { items.indexOfSegment(it) } ?: -1
       if (index >= 0 && listState.layoutInfo.visibleItemsInfo.none { it.index == index }) {
         listState.animateScrollToItem(index)
       }
@@ -524,6 +570,8 @@ private fun FlowingParagraph(
   val failedStyle = SpanStyle(color = colors.error, textDecoration = TextDecoration.Underline)
   val selectedStyle = SpanStyle(color = colors.onSecondaryContainer, background = colors.secondaryContainer)
   val highlightedStyle = SpanStyle(color = colors.onTertiaryContainer, background = colors.tertiaryContainer)
+  val narration = actions.narration
+  val narratedStyle = if (narration.preparing) pendingNarrationStyle(colors) else highlightedStyle
   val onSelect by rememberUpdatedState(actions.onSelect)
   val text =
     buildAnnotatedString {
@@ -536,6 +584,7 @@ private fun FlowingParagraph(
             else -> null
           }
         if (segment.id == actions.selectedId) style = style?.merge(selectedStyle) ?: selectedStyle
+        if (segment.id == narration.id) style = style?.merge(narratedStyle) ?: narratedStyle
         if (segment.id == actions.highlightedId) style = style?.merge(highlightedStyle) ?: highlightedStyle
         val link =
           LinkAnnotation.Clickable(
@@ -547,17 +596,21 @@ private fun FlowingParagraph(
       }
     }
   val requester = remember { BringIntoViewRequester() }
+
   // Runs once per highlighted sentence, not on every relayout: a tap restyles the paragraph, and
   // the view must then stay where the reader has scrolled it.
-  LaunchedEffect(actions.highlightedId) {
-    val highlighted = segments.indexOfFirst { it.id == actions.highlightedId }
-    if (highlighted < 0) return@LaunchedEffect
+  suspend fun bringSentenceIntoView(id: String?) {
+    val index = segments.indexOfFirst { it.id == id }
+    if (index < 0) return
     val result = snapshotFlow { layout }.filterNotNull().first()
-    val range = flow.ranges[highlighted]
+    val range = flow.ranges[index]
     val top = result.getLineTop(result.getLineForOffset(range.first))
     val bottom = result.getLineBottom(result.getLineForOffset(range.last))
     requester.bringIntoView(Rect(0f, top, result.size.width.toFloat(), bottom))
   }
+  LaunchedEffect(actions.highlightedId) { bringSentenceIntoView(actions.highlightedId) }
+  // Once per narrated sentence while following, and again when following resumes.
+  LaunchedEffect(narration.scrollId) { bringSentenceIntoView(narration.scrollId) }
   val actionsLabel = stringResource(R.string.pane_segment_actions)
   val sentenceAt = { position: Offset -> layout?.let { segments[flow.segmentAt(it.getOffsetForPosition(position))] } }
   Box(modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = SENTENCE_PADDING)) {
@@ -575,6 +628,7 @@ private fun FlowingParagraph(
             .semantics {
               paneSentenceRanges = segments.mapIndexed { index, segment -> segment.id to flow.ranges[index] }
               selected = segments.any { it.id == actions.selectedId }
+              if (segments.any { it.id == narration.id }) narrationActive = !narration.preparing
               customActions =
                 listOf(
                   CustomAccessibilityAction(actionsLabel) {
@@ -646,21 +700,27 @@ private fun SegmentRow(
 ) {
   var menu by remember { mutableStateOf(false) }
   val requester = remember { BringIntoViewRequester() }
+  val narration = actions.narration
+  val isNarrated = segment.id == narration.id
+  val isHeard = isNarrated && !narration.preparing
   LaunchedEffect(isHighlighted) { if (isHighlighted) requester.bringIntoView() }
+  // Once per narrated sentence while following, and again when following resumes.
+  LaunchedEffect(isNarrated && narration.follow) { if (isNarrated && narration.follow) requester.bringIntoView() }
   val colors = MaterialTheme.colorScheme
   val background =
     when {
-      isHighlighted -> colors.tertiaryContainer
+      isHighlighted || isHeard -> colors.tertiaryContainer
+      isNarrated -> colors.tertiaryContainer.copy(alpha = PENDING_NARRATION_ALPHA)
       isSelected -> colors.secondaryContainer
       else -> Color.Transparent
     }
   val content =
     when {
-      isHighlighted -> colors.onTertiaryContainer
+      isHighlighted || isHeard -> colors.onTertiaryContainer
       isSelected -> colors.onSecondaryContainer
       else -> colors.onSurface
     }
-  val faded = if (isSelected || isHighlighted) content else colors.onSurfaceVariant
+  val faded = if (isSelected || isHighlighted || isHeard) content else colors.onSurfaceVariant
   Box(modifier.bringIntoViewRequester(requester)) {
     Column(
       Modifier
@@ -672,8 +732,10 @@ private fun SegmentRow(
           onLongClickLabel = stringResource(R.string.pane_segment_actions),
           onLongClick = { menu = true },
           onClick = { actions.onSelect(segment.id) },
-        ).semantics { selected = isSelected }
-        .heightIn(min = MIN_TOUCH_TARGET)
+        ).semantics {
+          selected = isSelected
+          if (isNarrated) narrationActive = !narration.preparing
+        }.heightIn(min = MIN_TOUCH_TARGET)
         .padding(horizontal = 8.dp, vertical = SENTENCE_PADDING)
         .testTag("pane-segment-${segment.id}"),
     ) {
