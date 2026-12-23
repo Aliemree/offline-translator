@@ -206,7 +206,11 @@ class LibraryIntentInstrumentedTest {
     }
     assertTrue("The keyboard stayed open after the book opened", keyboardHidden)
 
-    Espresso.pressBack()
+    // Back goes to the activity's back dispatcher, where the system key lands once no keyboard
+    // window is up. A key event could still reach the input method's own back callback, which
+    // outlives the reported hide while its hide animation runs on a slow emulator, and would
+    // only finish hiding the keyboard.
+    scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
 
     // The reader leaves with the navigation transition, so both conditions are awaited together.
     composeRule.waitUntil(TIMEOUT_MS) { tagCount("library-item-$id") > 0 && tagCount(PAGE_INDICATOR_TAG) == 0 }

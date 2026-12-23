@@ -10,7 +10,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
@@ -38,6 +37,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -49,6 +49,8 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.toggleableState
 import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.constrainHeight
+import androidx.compose.ui.unit.constrainWidth
 import androidx.compose.ui.unit.dp
 import dev.davidv.translator.R
 import dev.davidv.translator.library.narration.NarrationError
@@ -62,6 +64,7 @@ import dev.davidv.translator.library.reader.FollowChip
 import dev.davidv.translator.library.reader.failureReasonText
 import kotlinx.coroutines.delay
 import java.util.Locale
+import kotlin.math.ceil
 
 /** Smallest touch target of a bar control. */
 private val MIN_TOUCH_TARGET = 48.dp
@@ -70,7 +73,22 @@ private val PROGRESS_SIZE = 40.dp
 
 private const val FULL_PERCENT = 100f
 
-private fun Modifier.touchTarget(): Modifier = sizeIn(minWidth = MIN_TOUCH_TARGET, minHeight = MIN_TOUCH_TARGET)
+/**
+ * At least [MIN_TOUCH_TARGET] wide and tall at any density: the minimum is rounded up to whole
+ * pixels, where a plain size minimum rounds to the nearest pixel and can end below 48 dp.
+ */
+private fun Modifier.touchTarget(): Modifier =
+  layout { measurable, constraints ->
+    val min = ceil(MIN_TOUCH_TARGET.toPx()).toInt()
+    val placeable =
+      measurable.measure(
+        constraints.copy(
+          minWidth = constraints.constrainWidth(maxOf(constraints.minWidth, min)),
+          minHeight = constraints.constrainHeight(maxOf(constraints.minHeight, min)),
+        ),
+      )
+    layout(placeable.width, placeable.height) { placeable.place(0, 0) }
+  }
 
 /** Statuses in which the play control pauses. */
 private val RUNNING = setOf(NarrationStatus.PLAYING, NarrationStatus.BUFFERING, NarrationStatus.PREPARING)
