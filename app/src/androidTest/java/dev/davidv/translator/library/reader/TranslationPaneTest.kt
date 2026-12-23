@@ -662,6 +662,56 @@ class TranslationPaneTest {
     assertEquals(ResolvedTextDirection.Ltr, textLayout("pane-translation-p0:s0").getParagraphDirection(0))
   }
 
+  /** Distance from the start or end edge of a row at which a line counts as aligned to it. */
+  private val alignSlack = 4.dp
+
+  @Test
+  fun oneLineRtlSourceSitsAtTheRightEdgeAndTurkishAtTheLeft() {
+    show(
+      ready(
+        segment(0, "שלום עולם.", translation = "Merhaba dünya."),
+        segment(1, "مرحبا.", translation = null, status = null),
+      ),
+    )
+    val slack = with(rule.density) { alignSlack.toPx() }
+    // The Turkish translation starts at the row's inner left edge; the row's padding is the same on both sides.
+    val firstRow = rule.onNodeWithTag("pane-segment-p0:s0").fetchSemanticsNode().boundsInRoot
+    val translation = rule.onNodeWithTag("pane-translation-p0:s0", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+    val padding = translation.left - firstRow.left
+    assertTrue(textLayout("pane-translation-p0:s0").getLineLeft(0) <= slack)
+    for (id in listOf("p0:s0", "p0:s1")) {
+      val row = rule.onNodeWithTag("pane-segment-$id").fetchSemanticsNode().boundsInRoot
+      val source = rule.onNodeWithTag("pane-source-$id", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+      val layout = textLayout("pane-source-$id")
+      // The source box spans the row to its inner right edge, and the line ends at the box's right edge.
+      assertTrue("source box of $id ends at ${source.right}, row at ${row.right}", row.right - source.right <= padding + 1f)
+      val lineEnd = layout.getLineRight(0)
+      assertTrue("line of $id ends at $lineEnd of ${layout.size.width}", layout.size.width - lineEnd <= slack)
+    }
+  }
+
+  @Test
+  fun oneLineRtlParagraphFlowsFromTheRightEdge() {
+    show(ready(segment(0, "שלום עולם.", translation = null, status = null)), pairs = false)
+    val tag = "pane-paragraph-p0:s0"
+    val layout = textLayout(tag)
+    assertTrue(layout.size.width - layout.getLineRight(0) <= with(rule.density) { alignSlack.toPx() })
+  }
+
+  @Test
+  fun damagedPageTextShowsItsNote() {
+    show(PaneState.Ready(0, listOf(segment(0, "skończoneuroczystości.")), translating = false, ocrQualityLow = false, textDamaged = true))
+    rule.onNodeWithTag("pane-text-damaged").assertIsDisplayed()
+    rule.onNodeWithText(context.getString(R.string.pane_text_damaged)).assertIsDisplayed()
+    rule.onNodeWithTag("pane-segment-p0:s0").assertIsDisplayed()
+  }
+
+  @Test
+  fun soundPageTextHasNoDamageNote() {
+    show(ready(segment(0, "First.")))
+    rule.onNodeWithTag("pane-text-damaged").assertDoesNotExist()
+  }
+
   @Test
   fun largeFontKeepsButtonsReachable() {
     var syncs = 0

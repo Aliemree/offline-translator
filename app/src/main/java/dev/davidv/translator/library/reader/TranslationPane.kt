@@ -706,7 +706,9 @@ private suspend fun AwaitPointerEventScope.awaitReleaseOrSlop(
 
 /**
  * One sentence of "İkisi": its translation over its faded source. A sentence still waiting for
- * its translation ([isPending]) shows its source faded. The row has a 48 dp minimum height; a pair
+ * its translation ([isPending]) shows its source faded. The source spans the row, so a
+ * right-to-left source starts at the row's right edge even when it fits on one line; the Turkish
+ * translation stays left to right. The row has a 48 dp minimum height; a pair
  * is taller than that anyway, so the floor adds no space between pairs. A highlighted row is
  * brought into view.
  */
@@ -778,14 +780,14 @@ private fun SegmentRow(
           segment.source,
           color = faded,
           style = MaterialTheme.typography.bodyMedium.copy(textDirection = TextDirection.Content),
-          modifier = Modifier.padding(top = 2.dp).testTag("pane-source-${segment.id}"),
+          modifier = Modifier.fillMaxWidth().padding(top = 2.dp).testTag("pane-source-${segment.id}"),
         )
       } else {
         Text(
           segment.source,
           color = if (isPending) faded else content,
           style = MaterialTheme.typography.bodyLarge.copy(textDirection = TextDirection.Content),
-          modifier = Modifier.testTag("pane-source-${segment.id}"),
+          modifier = Modifier.fillMaxWidth().testTag("pane-source-${segment.id}"),
         )
         if (segment.status == TranslationStatus.FAILED) {
           Note(stringResource(R.string.pane_segment_failed), colors.error)
