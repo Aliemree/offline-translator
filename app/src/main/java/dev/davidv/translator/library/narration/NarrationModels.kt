@@ -1,6 +1,8 @@
 package dev.davidv.translator.library.narration
 
+import dev.davidv.translator.library.text.FailureReason
 import dev.davidv.translator.library.text.LanguageCodes
+import dev.davidv.translator.library.text.MissingPackKind
 import dev.davidv.translator.library.text.PageSpan
 import dev.davidv.translator.library.translate.BookLanguage
 import dev.davidv.translator.library.translate.TARGET_LANGUAGE_CODE
@@ -131,3 +133,90 @@ fun segmentPage(segmentId: String): Int? =
     ?.groupValues
     ?.get(1)
     ?.toIntOrNull()
+
+/** Where the narration engine is in its life cycle. */
+enum class NarrationStatus { IDLE, PREPARING, PLAYING, BUFFERING, PAUSED, ENDED, ERROR }
+
+/** Why narration stopped with [NarrationStatus.ERROR]. */
+sealed interface NarrationError {
+  /** No speech voice is installed for [language]. */
+  data class NoVoice(
+    val language: String,
+  ) : NarrationError
+
+  /** A page needs a model pack that is not installed. */
+  data class MissingPack(
+    val kind: MissingPackKind,
+    val sourceLanguage: String?,
+  ) : NarrationError
+
+  /** No sentence of page [pageIndex] could be translated. */
+  data class TranslationFailed(
+    val pageIndex: Int,
+  ) : NarrationError
+
+  /** Page [pageIndex] could not be read. */
+  data class PageUnreadable(
+    val pageIndex: Int,
+    val reason: FailureReason,
+  ) : NarrationError
+
+  /** Several sentences in a row could not be synthesized. */
+  data object RepeatedSynthesisFailure : NarrationError
+}
+
+/** Information shown next to narration that does not stop it. */
+sealed interface NarrationNote {
+  /** Pages [first] to [last] have no text to read and were passed over. */
+  data class NoTextPages(
+    val first: Int,
+    val last: Int,
+  ) : NarrationNote
+}
+
+/** When narration pauses by itself. */
+sealed interface SleepTimer {
+  /** After the sentence being heard at [deadlineMs] ends. */
+  data class AtTime(
+    val deadlineMs: Long,
+  ) : SleepTimer
+
+  /** After the last sentence of the page being read when the timer was set. */
+  data object EndOfPage : SleepTimer
+
+  /** After the last sentence that starts on or before [lastPage]. */
+  data class EndOfChapter(
+    val lastPage: Int,
+  ) : SleepTimer
+}
+
+/**
+ * What narration is doing. [active] is the sentence being heard, derived only from the output's
+ * playback head; [activeObservedFrame] is the head frame at the poll that first saw it.
+ */
+data class NarrationSnapshot(
+  val status: NarrationStatus = NarrationStatus.IDLE,
+  val active: NarrationItem? = null,
+  val activeObservedFrame: Long? = null,
+  val skipped: List<SkippedSegment> = emptyList(),
+  val notes: List<NarrationNote> = emptyList(),
+  val speed: Float = 1f,
+  val sleep: SleepTimer? = null,
+  val error: NarrationError? = null,
+)
+
+/**
+ * Timing of [NarrationEngine]: the head is polled every [pollMs] and PCM is written in [sliceMs]
+ * slices. Synthesis runs ahead of the writer by at most [maxAheadItems] items and [maxAheadMs] of
+ * audio. [prefetchAheadMs] and [prefetchLastItems] decide when the next page is prepared, and
+ * [maxConsecutiveFailures] failed sentences in a row stop narration.
+ */
+data class EngineConfig(
+  val pollMs: Long = 50,
+  val sliceMs: Long = 100,
+  val maxAheadItems: Int = 3,
+  val maxAheadMs: Long = 60_000,
+  val prefetchAheadMs: Long = 30_000,
+  val prefetchLastItems: Int = 3,
+  val maxConsecutiveFailures: Int = 3,
+)
