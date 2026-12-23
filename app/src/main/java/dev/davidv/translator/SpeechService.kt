@@ -44,17 +44,10 @@ class SpeechService(
       }
 
       val settings = settingsManager.settings.value
-      val parsed = parseVoiceOverride(settings.ttsVoiceOverrides[language.code])
-      val selectedVoiceName = parsed?.voiceName
-      val selectedPackId = parsed?.packId
-      val speechSpeedVoiceName =
-        selectedVoiceName
-          ?: catalog.availableTtsVoices(language.code).firstOrNull()?.name
-      val speechSpeed =
-        speechSpeedVoiceName
-          ?.let { voiceName -> settings.ttsPlaybackSpeedOverrides["${language.code}:$voiceName"] }
-          ?: settings.ttsPlaybackSpeed
-      val boundedSpeechSpeed = speechSpeed.coerceIn(0.5f, 2.0f)
+      val voice = settings.speechVoice(language.code, catalog)
+      val selectedVoiceName = voice.voiceName
+      val selectedPackId = voice.packId
+      val boundedSpeechSpeed = voice.speed
       Log.d(
         "SpeechService",
         "Using TTS pack=$selectedPackId voice=$selectedVoiceName speed=$boundedSpeechSpeed lang=${language.code}",
@@ -122,6 +115,19 @@ class SpeechService(
       )
     }
 
+  /**
+   * The pack, voice and speed [synthesizeSpeech] would use for [languageCode], with the book's
+   * [override] voice and [speedOverride] taking the place of the global settings when given.
+   */
+  suspend fun resolveVoice(
+    languageCode: String,
+    override: VoiceOverride? = null,
+    speedOverride: Float? = null,
+  ): ResolvedVoice =
+    withContext(Dispatchers.IO) {
+      settingsManager.settings.value.speechVoice(languageCode, catalogRepository.catalog.value, override, speedOverride)
+    }
+
   suspend fun availableTtsVoices(language: Language): List<TtsVoiceOption> =
     withContext(Dispatchers.IO) {
       val catalog = catalogRepository.catalog.value
@@ -133,6 +139,56 @@ class SpeechService(
       val catalog = catalogRepository.catalog.value
       catalog.installedTtsVoices(language.code)
     }
+}
+
+private fun AppSettings.speechVoice(
+  languageCode: String,
+  catalog: LanguageCatalog,
+  override: VoiceOverride? = null,
+  speedOverride: Float? = null,
+): ResolvedVoice =
+  resolveSpeechVoice(
+    voiceOverrides = ttsVoiceOverrides,
+    speedOverrides = ttsPlaybackSpeedOverrides,
+    defaultSpeed = ttsPlaybackSpeed,
+    languageCode = languageCode,
+    firstAvailableVoice = { catalog.availableTtsVoices(languageCode).firstOrNull()?.name },
+    override = override,
+    speedOverride = speedOverride,
+  )
+
+/** Speech settings for one language: [packId] and [voiceName] are null for the language default. */
+data class ResolvedVoice(
+  val language: String,
+  val packId: String?,
+  val voiceName: String?,
+  val speed: Float,
+)
+
+/**
+ * Resolves the voice and speed for [languageCode]. The voice is [override], else the stored
+ * override in [voiceOverrides]. The speed is [speedOverride], else the per-voice speed in
+ * [speedOverrides] (key `"$languageCode:$voiceName"`, where the voice defaults to
+ * [firstAvailableVoice]), else [defaultSpeed], clamped to 0.5–2.0. [firstAvailableVoice] is read
+ * only when neither a voice nor [speedOverride] is given, because listing voices queries the
+ * native catalog.
+ */
+internal fun resolveSpeechVoice(
+  voiceOverrides: Map<String, String>,
+  speedOverrides: Map<String, Float>,
+  defaultSpeed: Float,
+  languageCode: String,
+  firstAvailableVoice: () -> String?,
+  override: VoiceOverride? = null,
+  speedOverride: Float? = null,
+): ResolvedVoice {
+  val selected = override ?: parseVoiceOverride(voiceOverrides[languageCode])
+  val speed =
+    speedOverride
+      ?: (selected?.voiceName ?: firstAvailableVoice())
+        ?.let { voiceName -> speedOverrides["$languageCode:$voiceName"] }
+      ?: defaultSpeed
+  return ResolvedVoice(languageCode, selected?.packId, selected?.voiceName, speed.coerceIn(0.5f, 2.0f))
 }
 
 data class VoiceOverride(
