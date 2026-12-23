@@ -2,6 +2,7 @@ package dev.davidv.translator.library.text
 
 import dev.davidv.translator.library.reader.PdfRect
 import java.util.Locale
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /** Lines of one page split into reading content and page furniture, each in source block order. */
@@ -31,6 +32,7 @@ object PageFurniture {
   private const val COLUMN_LINE_MIN_LENGTH = 10
   private const val COLUMN_LOW_PERCENTILE = 0.1f
   private const val COLUMN_HIGH_PERCENTILE = 0.9f
+  private const val MARGIN_RUN_MIN_LINES = 2
 
   private const val DASHES = "\\s\\-–—"
   private const val ROMAN =
@@ -40,19 +42,25 @@ object PageFurniture {
   /** A page number alone: "12", "- 12 -", "xiv". */
   private val pageNumber = Regex("^[$DASHES]*(\\d{1,4}|$ROMAN)[$DASHES]*$")
 
-  /** A page number joined to a short title by a separator: "134 / TITLE" or "TITLE | 135". */
-  private val numberedHead = Regex("^(\\d{1,4}\\s*[/|·•]\\s*\\S.*|.*\\S\\s*[/|·•]\\s*\\d{1,4})$")
-
   private val superscriptMark = Regex("^[\\d*†‡]+$")
   private val marginNumber = Regex("^\\d{1,4}$")
   private val digits = Regex("\\d")
   private val spaces = Regex("\\s+")
+
+  private data class BandHead(
+    val key: String,
+    val centerY: Float,
+  )
 
   private data class Entry(
     val blockIndex: Int,
     val line: RawLine,
   )
 
+  /**
+   * Classifies the lines of [page]. [neighbors] should be the pages up to two before and after it,
+   * so running heads that alternate between left and right pages are still seen on three pages.
+   */
   fun classify(
     page: RawPageLayout,
     neighbors: List<RawPageLayout>,
@@ -61,24 +69,23 @@ object PageFurniture {
   ): ClassifiedPage {
     val entries = normalizedEntries(page, bookLanguage)
     if (entries.isEmpty()) return ClassifiedPage(emptyList(), emptyList())
-    val neighborHeadKeys =
+    val neighborHeads =
       neighbors.map { neighbor ->
         normalizedEntries(neighbor, bookLanguage)
           .filter { inBand(it.line, neighbor.heightPt) }
-          .mapNotNull { runningHeadKey(it.line.text) }
-          .toSet()
+          .mapNotNull { entry -> runningHeadKey(entry.line.text)?.let { BandHead(it, entry.line.centerY()) } }
       }
     val medianFont = median(entries.map { it.line.fontSize })
-    val columns = if (origin == PageOrigin.OCR) columnSpans(entries.map { it.line }) else emptyList()
+    val marginNumbers = if (origin == PageOrigin.OCR) marginNumbers(entries.map { it.line }) else emptySet()
 
     val body = mutableListOf<TextLine>()
     val furniture = mutableListOf<TextLine>()
     for (entry in entries) {
       val line = entry.line
       val isFurniture =
-        (inBand(line, page.heightPt) && isBandFurniture(line.text, neighborHeadKeys)) ||
+        (inBand(line, page.heightPt) && isBandFurniture(line, neighborHeads)) ||
           isSuperscript(line, entries, medianFont) ||
-          (origin == PageOrigin.OCR && isMarginNumber(line, columns))
+          line in marginNumbers
       (if (isFurniture) furniture else body).add(entry.toTextLine())
     }
     return ClassifiedPage(body, furniture)
@@ -98,18 +105,25 @@ object PageFurniture {
     line: RawLine,
     pageHeight: Float,
   ): Boolean {
-    val center = (line.y0 + line.y1) / 2f
+    val center = line.centerY()
     return center < pageHeight * BAND_FRACTION || center > pageHeight * (1f - BAND_FRACTION)
   }
 
+  /**
+   * A band line is furniture when it is a page number alone, or when its number-free form sits at
+   * the same height, within one line height, in the band of enough neighbor pages.
+   */
   private fun isBandFurniture(
-    text: String,
-    neighborHeadKeys: List<Set<String>>,
+    line: RawLine,
+    neighborHeads: List<List<BandHead>>,
   ): Boolean {
-    if (pageNumber.matches(text)) return true
-    if (text.length <= RUNNING_HEAD_MAX_LENGTH && numberedHead.matches(text)) return true
-    val key = runningHeadKey(text) ?: return false
-    return neighborHeadKeys.count { key in it } >= RUNNING_HEAD_MIN_NEIGHBORS
+    if (pageNumber.matches(line.text)) return true
+    val key = runningHeadKey(line.text) ?: return false
+    val tolerance = line.y1 - line.y0
+    val center = line.centerY()
+    return neighborHeads.count { heads ->
+      heads.any { it.key == key && abs(it.centerY - center) <= tolerance }
+    } >= RUNNING_HEAD_MIN_NEIGHBORS
   }
 
   /** Page-independent form of a short line: digits removed, lowercase, whitespace collapsed. */
@@ -125,8 +139,10 @@ object PageFurniture {
   }
 
   /**
-   * A reference mark needs all three signs: a small font, a mark-only text, and a baseline raised
-   * above a vertically overlapping line. Small capitals and same-baseline digits fail the last test.
+   * A reference mark needs all of: a small font, a mark-only text, and a host line of normal size
+   * that overlaps it vertically, has a baseline lower by at least a quarter of the median font
+   * size, and touches it horizontally (inside the host or at most one median font size away).
+   * Small capitals, same-baseline digits and small numbers in another column fail.
    */
   private fun isSuperscript(
     line: RawLine,
@@ -142,7 +158,8 @@ object PageFurniture {
         host.fontSize >= SUPERSCRIPT_SIZE_RATIO * medianFont &&
         host.y0 < line.y1 &&
         line.y0 < host.y1 &&
-        host.baseline - line.baseline >= minRaise
+        host.baseline - line.baseline >= minRaise &&
+        maxOf(line.x0 - host.x1, host.x0 - line.x1) <= medianFont
     }
   }
 
@@ -181,12 +198,34 @@ object PageFurniture {
     }
   }
 
-  private fun isMarginNumber(
+  /**
+   * Number-only lines outside the core of their nearest column count as margin numbers only in a
+   * run: at least two in one vertical strip (x centers within one median line height) whose values
+   * increase down the page. A lone number, such as a year under a poem or a table cell, stays body.
+   */
+  private fun marginNumbers(lines: List<RawLine>): Set<RawLine> {
+    val columns = columnSpans(lines)
+    if (columns.isEmpty()) return emptySet()
+    val candidates = lines.filter { marginNumber.matches(it.text) && outsideColumnCore(it, columns) }
+    val stripWidth = median(lines.map { it.y1 - it.y0 })
+    val result = mutableSetOf<RawLine>()
+    for (candidate in candidates) {
+      if (candidate in result) continue
+      val strip =
+        candidates
+          .filter { abs(it.centerX() - candidate.centerX()) <= stripWidth }
+          .sortedBy { it.centerY() }
+      val values = strip.map { it.text.toInt() }
+      if (strip.size >= MARGIN_RUN_MIN_LINES && values.zipWithNext().all { (a, b) -> b > a }) result.addAll(strip)
+    }
+    return result
+  }
+
+  private fun outsideColumnCore(
     line: RawLine,
     columns: List<ColumnSpan>,
   ): Boolean {
-    if (columns.isEmpty() || !marginNumber.matches(line.text)) return false
-    val center = (line.x0 + line.x1) / 2f
+    val center = line.centerX()
     val column =
       columns.minBy { span ->
         when {
@@ -197,6 +236,10 @@ object PageFurniture {
       }
     return line.x1 <= column.coreLeft || line.x0 >= column.coreRight
   }
+
+  private fun RawLine.centerX(): Float = (x0 + x1) / 2f
+
+  private fun RawLine.centerY(): Float = (y0 + y1) / 2f
 
   private fun Entry.toTextLine(): TextLine =
     TextLine(

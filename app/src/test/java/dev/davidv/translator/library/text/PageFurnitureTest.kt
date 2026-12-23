@@ -84,9 +84,36 @@ class PageFurnitureTest {
   }
 
   @Test
-  fun numberedRunningHeadIsFurniture() {
-    val result = classify(page(listOf(line("134 / TITLE", 60f, 20f)), bodyBlock()))
-    assertEquals(listOf("134 / TITLE"), result.furniture.map { it.text })
+  fun numberedRunningHeadRepeatedOnNeighborsIsFurniture() {
+    val head = { n: Int -> listOf(line("$n / TITLE", 60f, 20f)) }
+    val neighbors = listOf(page(head(136), bodyBlock(), index = 2), page(head(138), bodyBlock(), index = 3))
+    assertEquals(listOf("134 / TITLE"), classify(page(head(134), bodyBlock()), neighbors).furniture.map { it.text })
+  }
+
+  @Test
+  fun fractionsDatesAndTableRowsInBandStayBody() {
+    val result =
+      classify(
+        page(
+          listOf(line("1/2 cup flour and sugar", 72f, 20f)),
+          bodyBlock(),
+          listOf(line("on the ratio 3/4", 72f, 750f)),
+          listOf(line("5/12", 72f, 770f)),
+          listOf(line("Total | 135", 300f, 770f)),
+        ),
+      )
+    assertTrue(result.furniture.isEmpty())
+  }
+
+  @Test
+  fun titleAtDifferentHeightOnNeighborsIsNotRunningHead() {
+    val current = page(listOf(line("Sonnet 18", 200f, 20f)), bodyBlock(), index = 1)
+    val neighbors =
+      listOf(
+        page(listOf(line("Sonnet 19", 200f, 45f)), bodyBlock(), index = 2),
+        page(listOf(line("Sonnet 20", 200f, 4f)), bodyBlock(), index = 3),
+      )
+    assertTrue(classify(current, neighbors).furniture.isEmpty())
   }
 
   @Test
@@ -130,20 +157,44 @@ class PageFurnitureTest {
   }
 
   @Test
+  fun distantSmallNumberIsNotSuperscript() {
+    val host = line("Column one line of text", 72f, 288f, x1 = 280f, baseline = 300f)
+    val far = line("42", 450f, 288f, x1 = 460f, fontSize = 7f, y1 = 297f, baseline = 296f)
+    assertTrue(classify(page(bodyBlock(), listOf(host), listOf(far))).furniture.isEmpty())
+  }
+
+  private fun verseColumn(): List<RawLine> = (0 until 12).map { line("Verse line of the poem $it", 100f, 200f + it * 16f, x1 = 400f) }
+
+  @Test
   fun ocrMarginVerseNumberIsFurniture() {
-    val column = (0 until 8).map { line("Verse line of the poem $it", 100f, 200f + it * 16f, x1 = 400f) }
-    val margin = line("25", 40f, 248f, x1 = 60f)
-    val inside = line("25", 200f, 400f, x1 = 220f)
-    val result = classify(page(column, listOf(margin), listOf(inside)), origin = PageOrigin.OCR)
-    assertEquals(1, result.furniture.size)
-    assertEquals(PdfRect(40f, 248f, 60f, 260f), result.furniture.single().rect)
+    val five = line("5", 44f, 264f, x1 = 52f)
+    val ten = line("10", 40f, 344f, x1 = 56f)
+    val inside = line("25", 200f, 500f, x1 = 220f)
+    val result = classify(page(verseColumn(), listOf(five), listOf(ten), listOf(inside)), origin = PageOrigin.OCR)
+    assertEquals(listOf("5", "10"), result.furniture.map { it.text })
+    assertEquals(PdfRect(44f, 264f, 52f, 276f), result.furniture.first().rect)
     assertTrue(result.body.any { it.text == "25" && it.rect.left == 200f })
   }
 
   @Test
+  fun isolatedOcrMarginNumberStaysBody() {
+    val year = line("1820", 410f, 400f, x1 = 440f)
+    val single = line("25", 40f, 248f, x1 = 60f)
+    val result = classify(page(verseColumn(), listOf(single), listOf(year)), origin = PageOrigin.OCR)
+    assertTrue(result.furniture.isEmpty())
+  }
+
+  @Test
+  fun ocrTableCellsOutsideColumnStayBody() {
+    val cells = listOf(line("45", 440f, 216f, x1 = 460f), line("7", 448f, 232f, x1 = 456f), line("12", 440f, 248f, x1 = 460f))
+    val result = classify(page(verseColumn(), cells), origin = PageOrigin.OCR)
+    assertTrue(result.furniture.isEmpty())
+  }
+
+  @Test
   fun marginNumberRuleOnlyForOcrPages() {
-    val column = (0 until 8).map { line("Verse line of the poem $it", 100f, 200f + it * 16f, x1 = 400f) }
-    val result = classify(page(column, listOf(line("25", 40f, 248f, x1 = 60f))), origin = PageOrigin.TEXT)
+    val numbers = listOf(line("5", 44f, 264f, x1 = 52f), line("10", 40f, 344f, x1 = 56f))
+    val result = classify(page(verseColumn(), numbers), origin = PageOrigin.TEXT)
     assertTrue(result.furniture.isEmpty())
   }
 

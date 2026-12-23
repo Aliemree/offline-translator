@@ -17,7 +17,8 @@ class OcrLayoutTest {
     left: Float,
     right: Float,
     count: Int = 10,
-  ): List<OcrTextLine> = (0 until count).map { ocr("$name$it", left, 100f + it * 40f, right) }
+    top: Float = 100f,
+  ): List<OcrTextLine> = (0 until count).map { ocr("$name$it line of running text here", left, top + it * 40f, right) }
 
   @Test
   fun spreadSplitAtGutterLeftThenRight() {
@@ -35,12 +36,17 @@ class OcrLayoutTest {
   }
 
   @Test
-  fun portraitPageNeverSplit() {
+  fun portraitTwoColumnPageReadsLeftThenRight() {
     val left = column("L", 50f, 450f)
     val right = column("R", 550f, 950f)
-    val groups = SpreadSplitter.split(left + right, 1000, 1400, rtl = false)
-    assertEquals(1, groups.size)
-    assertEquals(20, groups.single().size)
+    assertEquals(listOf(left, right), SpreadSplitter.split(right + left, 1000, 1400, rtl = false))
+  }
+
+  @Test
+  fun narrowGapKeepsOneColumn() {
+    val left = column("L", 100f, 795f)
+    val right = column("R", 805f, 1500f)
+    assertEquals(1, SpreadSplitter.split(left + right, 1600, 1000, rtl = false).size)
   }
 
   @Test
@@ -50,13 +56,18 @@ class OcrLayoutTest {
   }
 
   @Test
-  fun lineCrossingGutterKeepsOneColumn() {
+  fun captionAcrossGutterKeepsColumnOrder() {
     val left = column("L", 100f, 700f)
     val right = column("R", 900f, 1500f)
-    val caption = ocr("Figure caption across both pages", 300f, 900f, 1300f)
-    val groups = SpreadSplitter.split(left + right + caption, 1600, 1000, rtl = false)
-    assertEquals(1, groups.size)
-    assertEquals(21, groups.single().size)
+    val caption = ocr("Figure caption across both pages", 300f, 900f, 1330f)
+    assertEquals(listOf(left, right + caption), SpreadSplitter.split(left + right + caption, 1600, 1000, rtl = false))
+  }
+
+  @Test
+  fun shortChapterEndPageBesideFullPageSplits() {
+    val left = column("L", 100f, 700f, count = 40, top = 20f)
+    val right = column("R", 900f, 1500f, count = 4, top = 20f)
+    assertEquals(listOf(left, right), SpreadSplitter.split(right + left, 1600, 2000, rtl = false))
   }
 
   @Test
@@ -64,6 +75,21 @@ class OcrLayoutTest {
     val left = column("L", 100f, 700f, count = 12)
     val label = column("R", 900f, 1100f, count = 2)
     assertEquals(1, SpreadSplitter.split(left + label, 1600, 1000, rtl = false).size)
+  }
+
+  @Test
+  fun unsplitPageKeepsFarApartPartsInSeparateBlocks() {
+    val left = column("L", 100f, 700f, count = 6)
+    val right = listOf(ocr("R1 side note text here", 900f, 140f, 1400f), ocr("R2 side note text here", 900f, 180f, 1400f))
+    val layout = OcrLayout.toRawLayout(0, left + right, 1600, 1000, 800f, 500f, rtl = false)
+    for (block in layout.blocks) {
+      val sides = block.lines.map { it.text.first() }.toSet()
+      assertEquals(1, sides.size)
+    }
+    assertEquals(
+      listOf("L0", "L1", "R1", "L2", "R2", "L3", "L4", "L5"),
+      layout.blocks.flatMap { b -> b.lines.map { it.text.take(2) } },
+    )
   }
 
   @Test
@@ -125,6 +151,6 @@ class OcrLayoutTest {
   fun spreadColumnsBecomeSeparateBlocks() {
     val layout =
       OcrLayout.toRawLayout(0, column("L", 100f, 700f) + column("R", 900f, 1500f), 1600, 1000, 800f, 500f, rtl = false)
-    assertEquals(listOf("L0", "R0"), layout.blocks.map { it.lines.first().text })
+    assertEquals(listOf("L0", "R0"), layout.blocks.map { it.lines.first().text.take(2) })
   }
 }

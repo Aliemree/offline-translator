@@ -3,28 +3,34 @@ package dev.davidv.translator.library.text
 import kotlin.math.abs
 
 /**
- * Splits OCR lines of a two-page spread scan at the binding gutter. A split happens only when the
- * evidence is clear: the image is landscape, a vertical line near the middle crosses no text, and
- * both sides hold a substantial share of the lines. Anything else is read as one column.
+ * Splits OCR lines into two columns at a clear vertical white gap near the middle of the image:
+ * a two-page spread scan or a two-column page, in any orientation. A split needs all of: a
+ * vertical line in the middle fifth crossed by at most `max(1, 5%)` of the lines, an empty band
+ * around it at least two median character widths wide, and at least three lines on each side.
+ * Anything else is read as one column.
  */
 object SpreadSplitter {
-  private const val MIN_SPREAD_ASPECT = 1.2f
   private const val GUTTER_FIRST_PERCENT = 40
   private const val GUTTER_LAST_PERCENT = 60
+  private const val MAX_CROSSING_SHARE = 0.05f
   private const val MIN_SIDE_LINES = 3
-  private const val MIN_SIDE_SHARE = 0.25f
+  private const val MIN_GAP_CHAR_WIDTHS = 2f
   private const val SAME_ROW_HEIGHT_RATIO = 0.5f
 
-  /** Returns one or two columns, in reading order, each with its lines in reading order. */
+  /**
+   * Returns one or two columns, in reading order, each with its lines in reading order. Lines
+   * that cross the gutter join the side holding their center. The image height is not used:
+   * columns are found from the white gap alone.
+   */
   fun split(
     lines: List<OcrTextLine>,
     imageWidthPx: Int,
-    imageHeightPx: Int,
+    @Suppress("UNUSED_PARAMETER") imageHeightPx: Int,
     rtl: Boolean,
   ): List<List<OcrTextLine>> {
     if (lines.isEmpty()) return emptyList()
-    val gutter = findGutter(lines, imageWidthPx, imageHeightPx) ?: return listOf(readingOrder(lines, rtl))
-    val (left, right) = lines.partition { (it.left + it.right) / 2f < gutter }
+    val gutter = findGutter(lines, imageWidthPx) ?: return listOf(readingOrder(lines, rtl))
+    val (left, right) = lines.partition { it.centerX() < gutter }
     val columns = listOf(readingOrder(left, rtl), readingOrder(right, rtl))
     return if (rtl) columns.reversed() else columns
   }
@@ -32,19 +38,31 @@ object SpreadSplitter {
   private fun findGutter(
     lines: List<OcrTextLine>,
     width: Int,
-    height: Int,
   ): Float? {
-    if (height <= 0 || width.toFloat() / height < MIN_SPREAD_ASPECT) return null
-    val minSide = maxOf(MIN_SIDE_LINES, (lines.size * MIN_SIDE_SHARE).toInt())
+    if (width <= 0) return null
+    val maxCrossing = maxOf(1, (lines.size * MAX_CROSSING_SHARE).toInt())
+    val minGap = MIN_GAP_CHAR_WIDTHS * medianCharWidth(lines)
     val centerPercent = (GUTTER_FIRST_PERCENT + GUTTER_LAST_PERCENT) / 2
     return (GUTTER_FIRST_PERCENT..GUTTER_LAST_PERCENT)
-      .sortedBy { abs(it - centerPercent) }
       .map { width * it / 100f }
-      .firstOrNull { x ->
-        lines.none { it.left < x && x < it.right } &&
-          lines.count { (it.left + it.right) / 2f < x } >= minSide &&
-          lines.count { (it.left + it.right) / 2f >= x } >= minSide
-      }
+      .map { x -> x to lines.count { it.left < x && x < it.right } }
+      .filter { (_, crossing) -> crossing <= maxCrossing }
+      .sortedWith(compareBy({ it.second }, { abs(it.first - width * centerPercent / 100f) }))
+      .map { it.first }
+      .firstOrNull { x -> isClearGutter(lines, x, minGap) }
+  }
+
+  private fun isClearGutter(
+    lines: List<OcrTextLine>,
+    x: Float,
+    minGap: Float,
+  ): Boolean {
+    val clear = lines.filterNot { it.left < x && x < it.right }
+    val gapLeft = clear.filter { it.right <= x }.maxOfOrNull { it.right } ?: return false
+    val gapRight = clear.filter { it.left >= x }.minOfOrNull { it.left } ?: return false
+    return gapRight - gapLeft >= minGap &&
+      lines.count { it.centerX() < x } >= MIN_SIDE_LINES &&
+      lines.count { it.centerX() >= x } >= MIN_SIDE_LINES
   }
 
   /**
@@ -71,20 +89,29 @@ object SpreadSplitter {
   }
 
   private fun OcrTextLine.centerY(): Float = (top + bottom) / 2f
+
+  private fun OcrTextLine.centerX(): Float = (left + right) / 2f
 }
+
+/** Median width of one character over lines with text; OCR gives one box per line. */
+internal fun medianCharWidth(lines: List<OcrTextLine>): Float =
+  median(lines.filter { it.text.isNotEmpty() }.map { (it.right - it.left) / it.text.length })
 
 /** Converts OCR lines in bitmap pixels into a [RawPageLayout] in PDF points. */
 object OcrLayout {
   private const val FONT_SIZE_RATIO = 0.8f
   private const val PARAGRAPH_GAP_RATIO = 1.5f
   private const val PARAGRAPH_INDENT_RATIO = 1.5f
+  private const val SEPARATE_PART_CHAR_WIDTHS = 2f
   private val numberOnly = Regex("^\\d{1,4}$")
 
   /**
    * Builds blocks column by column. A new block starts at each column, after a vertical gap wider
    * than 1.5 median line heights, and at a line indented more than 1.5 median character widths
-   * past the previous line's start. A number-only line (a margin verse or line number) is never
-   * the reference for the next line, so it does not cut the paragraph it sits beside. Character
+   * past the previous line's start, and at a line separated from the previous one by a horizontal
+   * gap wider than two median character widths, so side-by-side parts of an unsplit page never
+   * share a block. A number-only line (a margin verse or line number) never starts a block and is
+   * never the reference for the next line, so it does not cut the paragraph it sits beside. Character
    * edges are spread evenly over the line, since OCR reports no per-character boxes. One scale,
    * `widthPt / imageWidthPx`, maps both axes.
    */
@@ -100,19 +127,20 @@ object OcrLayout {
     val scale = if (imageWidthPx > 0) pageWidthPt / imageWidthPx else 0f
     val usable = lines.filter { it.text.isNotBlank() && it.right > it.left && it.bottom > it.top }
     val lineHeight = median(usable.map { it.bottom - it.top })
-    val charWidth = median(usable.map { (it.right - it.left) / it.text.length })
+    val charWidth = medianCharWidth(usable)
     val blocks = mutableListOf<RawBlock>()
     for (column in SpreadSplitter.split(usable, imageWidthPx, imageHeightPx, rtl)) {
       var current = mutableListOf<RawLine>()
       var previous: OcrTextLine? = null
       for (line in column) {
         val prev = previous
-        if (prev != null && startsParagraph(prev, line, lineHeight, charWidth, rtl)) {
+        val isNumber = numberOnly.matches(line.text.trim())
+        if (prev != null && !isNumber && startsParagraph(prev, line, lineHeight, charWidth, rtl)) {
           blocks.add(RawBlock(current))
           current = mutableListOf()
         }
         current.add(line.toRawLine(scale))
-        if (!numberOnly.matches(line.text.trim())) previous = line
+        if (!isNumber) previous = line
       }
       if (current.isNotEmpty()) blocks.add(RawBlock(current))
     }
@@ -135,7 +163,10 @@ object OcrLayout {
   ): Boolean {
     val gap = line.top - previous.bottom
     val indent = if (rtl) previous.right - line.right else line.left - previous.left
-    return gap > PARAGRAPH_GAP_RATIO * lineHeight || indent > PARAGRAPH_INDENT_RATIO * charWidth
+    val apart = maxOf(line.left - previous.right, previous.left - line.right)
+    return gap > PARAGRAPH_GAP_RATIO * lineHeight ||
+      indent > PARAGRAPH_INDENT_RATIO * charWidth ||
+      apart > SEPARATE_PART_CHAR_WIDTHS * charWidth
   }
 
   private fun OcrTextLine.toRawLine(scale: Float): RawLine {
