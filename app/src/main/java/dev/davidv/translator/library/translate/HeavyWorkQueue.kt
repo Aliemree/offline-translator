@@ -120,6 +120,10 @@ class WorkPriority(
   val current: Int get() = value.get()
 
   fun boost(priority: Int) {
-    value.getAndUpdate { minOf(it, priority) }
+    // compareAndSet loop: AtomicInteger.getAndUpdate needs API 24, minSdk is 23.
+    while (true) {
+      val old = value.get()
+      if (priority >= old || value.compareAndSet(old, priority)) return
+    }
   }
 }
