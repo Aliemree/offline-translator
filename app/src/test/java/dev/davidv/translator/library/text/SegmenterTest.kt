@@ -107,12 +107,12 @@ class SegmenterTest {
   }
 
   @Test
-  fun arabicOrdinalDoesNotSplit() {
+  fun digitOrdinalDoesNotSplit() {
     assertEquals(listOf("1. Dünya Savaşı bitti.", "Sonra barış geldi."), texts(listOf("1. Dünya Savaşı bitti. Sonra barış geldi.")))
   }
 
   @Test
-  fun arabicOrdinalBeforeLowercaseDoesNotSplit() {
+  fun digitOrdinalBeforeLowercaseDoesNotSplit() {
     assertEquals(listOf("Kitabın 3. bölüm başlığı kısa."), texts(listOf("Kitabın 3. bölüm başlığı kısa.")))
   }
 
@@ -246,6 +246,108 @@ class SegmenterTest {
     assertEquals(line.charX0.last(), rect.left)
     assertEquals(line.charX1[6], rect.right)
     assertTrue(rect.left < rect.right)
+  }
+
+  /** Every sentence returned by two panes carries the same id in both. */
+  private fun assertSharedIdsAgree(pages: List<PageText>) {
+    val first = pages.minOf { it.pageIndex }
+    val last = pages.maxOf { it.pageIndex }
+    val panes =
+      (first..last).associateWith { p ->
+        Segmenter.paneSegments(pages.filter { it.pageIndex in p - 2..p + 1 }, p, tr)
+      }
+    val idByText = mutableMapOf<String, String>()
+    for ((_, segments) in panes) {
+      for (segment in segments) {
+        val known = idByText.getOrPut(segment.text) { segment.id }
+        assertEquals("id of \"${segment.text}\"", known, segment.id)
+      }
+    }
+  }
+
+  @Test
+  fun idsStableWhenContextGuessIsWrong() {
+    val pages =
+      listOf(
+        pageText(0, listOf("Başta.")),
+        pageText(1, listOf("Bitti.")),
+        pageText(2, listOf("iki adam yürüdü ve")),
+        pageText(3, listOf("durdu. Sonra bir kuş")),
+        pageText(4, listOf("uçtu. Son.")),
+      )
+    val onThree = Segmenter.paneSegments(pages.subList(1, 5), 3, tr)
+    val onFour = Segmenter.paneSegments(pages.subList(2, 5), 4, tr)
+    val inThree = onThree.single { it.text == "Sonra bir kuş uçtu." }
+    val inFour = onFour.single { it.text == "Sonra bir kuş uçtu." }
+    assertEquals(inThree.id, inFour.id)
+    assertSharedIdsAgree(pages)
+  }
+
+  @Test
+  fun idsStableWhenContextGuessIsRight() {
+    val pages =
+      listOf(
+        pageText(0, listOf("Başta.")),
+        pageText(1, listOf("Yaşlı iki")),
+        pageText(2, listOf("adam yürüdü. Sonra")),
+        pageText(3, listOf("durdular. Sonra bir kuş")),
+        pageText(4, listOf("uçtu. Son.")),
+      )
+    assertSharedIdsAgree(pages)
+  }
+
+  @Test(expected = IllegalArgumentException::class)
+  fun windowWithoutPreviousPageIsRejected() {
+    Segmenter.paneSegments(listOf(pageText(3, listOf("Metin.")), pageText(4, listOf("Son."))), 3, tr)
+  }
+
+  @Test
+  fun hyphenatedWordAcrossPageBreakJoined() {
+    val segments = Segmenter.paneSegments(listOf(pageText(0, listOf("büyük ev-")), pageText(1, listOf("lerde oturdu."))), 0, tr)
+    assertEquals(listOf("büyük evlerde oturdu."), segments.map { it.text })
+    assertEquals(listOf(0, 1), segments.single().pageSpans.map { it.pageIndex })
+  }
+
+  private fun ocrTexts(
+    text: String,
+    origin: PageOrigin,
+  ): List<String> {
+    val page = pageText(0, listOf(text)).copy(origin = origin)
+    return Segmenter.paneSegments(listOf(page), 0, tr).map { it.text }
+  }
+
+  @Test
+  fun ocrLowercaseDottedIStartsSentence() {
+    assertEquals(
+      listOf("Adam eve gitti.", "istanbul'a sonra vardı.", "iki gün kaldı."),
+      ocrTexts("Adam eve gitti. istanbul'a sonra vardı. iki gün kaldı.", PageOrigin.OCR),
+    )
+  }
+
+  @Test
+  fun textLayerLowercaseIStillMerges() {
+    assertEquals(
+      listOf("Adam eve gitti. istanbul'a sonra vardı. iki gün kaldı."),
+      ocrTexts("Adam eve gitti. istanbul'a sonra vardı. iki gün kaldı.", PageOrigin.TEXT),
+    )
+  }
+
+  @Test
+  fun ocrAbbreviationOrEllipsisBeforeIStillMerges() {
+    assertEquals(listOf("Ahmet vb. iki kişi geldi."), ocrTexts("Ahmet vb. iki kişi geldi.", PageOrigin.OCR))
+    assertEquals(listOf("Bekledi... iki gün geçti."), ocrTexts("Bekledi... iki gün geçti.", PageOrigin.OCR))
+  }
+
+  @Test
+  fun germanAndFrenchAbbreviationsDoNotSplit() {
+    assertEquals(
+      listOf("Er kam z.B. am Montag, bzw. Nr. 5 Uhr.", "Dann ging er."),
+      texts(listOf("Er kam z.B. am Montag, bzw. Nr. 5 Uhr. Dann ging er."), locale = Locale.GERMAN),
+    )
+    assertEquals(
+      listOf("Elle vit Mme. Dupont et Mlle. Durand.", "Puis elle partit."),
+      texts(listOf("Elle vit Mme. Dupont et Mlle. Durand. Puis elle partit."), locale = Locale.FRENCH),
+    )
   }
 
   @Test

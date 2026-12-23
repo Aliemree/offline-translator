@@ -61,6 +61,21 @@ object Segmenter {
       "Fig.", "Vol.", "No.", "p.", "pp.",
     )
 
+  private val deAbbreviations = setOf("Nr.", "bzw.", "ca.", "z.B.", "usw.", "S.")
+
+  private val frAbbreviations = setOf("M.", "Mme.", "Mlle.", "p.", "etc.")
+
+  /** Abbreviations per language; every language also uses the English list for citations. */
+  private val abbreviationsByLanguage =
+    mapOf(
+      "tr" to trAbbreviations + enAbbreviations,
+      "de" to deAbbreviations + enAbbreviations,
+      "fr" to frAbbreviations + enAbbreviations,
+    )
+
+  /** Languages whose OCR may read a sentence-initial "İ" as "i". */
+  private val dottedCapitalILanguages = setOf("tr", "az")
+
   /** Languages that mark ordinals with a period after the number ("1. Dünya", "XIX. yüzyıl"). */
   private val ordinalPeriodLanguages =
     setOf(
@@ -71,6 +86,7 @@ object Segmenter {
   private val digitsOnly = Regex("^\\d+$")
   private val dottedInitials = Regex("^(\\p{L}\\.){2,}$")
   private val romanNumeral = Regex("^(?=[IVXLCDM])M{0,3}(CM|CD|D?C{0,3})(XC|XL|L?X{0,3})(IX|IV|V?I{0,3})$")
+  private val ocrDottedI = Regex("[.!?]\\si")
   private val numberedContinuation = Regex("^\\d+(,|\\s?\\))")
 
   private data class Block(
@@ -116,7 +132,9 @@ object Segmenter {
 
   /**
    * Returns the sentences that have a box on [pageIndex], in reading order. [window] holds
-   * consecutive pages from `pageIndex - 2` to `pageIndex + 1`, fewer at the ends of the book.
+   * consecutive pages from `pageIndex - 2` to `pageIndex + 1`, fewer at the ends of the book; it
+   * must include `pageIndex - 1` when `pageIndex > 0`, because the ids of sentences that cross
+   * into [pageIndex] are counted on that page.
    */
   fun paneSegments(
     window: List<PageText>,
@@ -124,6 +142,7 @@ object Segmenter {
     locale: Locale,
   ): List<Segment> {
     val pages = window.sortedBy { it.pageIndex }
+    require(pageIndex == 0 || pages.any { it.pageIndex == pageIndex - 1 }) { "window must include page ${pageIndex - 1}" }
     if (pages.none { it.pageIndex == pageIndex }) return emptyList()
     val blocks = blocksOf(pages)
     val paragraphs = paragraphsOf(pages, blocks)
@@ -142,8 +161,8 @@ object Segmenter {
       paragraphs.first().first.continuesContext = true
     }
 
-    var sentences = paragraphs.flatMap { (paragraph, _) -> sentencesOf(paragraph, locale) }
-    sentences = capAtTwoPages(sentences, pages.size, firstContinues)
+    var sentences = paragraphs.flatMap { (paragraph, _) -> sentencesOf(paragraph, locale, pages) }
+    sentences = capAtTwoPages(sentences, pages, firstContinues)
 
     val counters = IntArray(pages.size)
     val result = mutableListOf<Segment>()
@@ -240,15 +259,26 @@ object Segmenter {
   private fun sentencesOf(
     paragraph: Paragraph,
     locale: Locale,
+    pages: List<PageText>,
   ): List<Sentence> {
     val text = paragraph.text.toString()
     val iterator = BreakIterator.getSentenceInstance(locale)
     iterator.setText(text)
-    val cuts = mutableListOf(0)
+    val candidates = sortedSetOf<Int>()
     var boundary = iterator.next()
     while (boundary != BreakIterator.DONE && boundary < text.length) {
-      keptBoundary(text, boundary, locale)?.let { if (it > cuts.last() && it < text.length) cuts.add(it) }
+      candidates.add(boundary)
       boundary = iterator.next()
+    }
+    val ocr = { i: Int -> paragraph.slot[i] >= 0 && pages[paragraph.slot[i]].origin == PageOrigin.OCR }
+    // BreakIterator never proposes a boundary before a lowercase word, so OCR "i" starts are
+    // offered here and pass through the same checks.
+    if (locale.language in dottedCapitalILanguages) {
+      ocrDottedI.findAll(text).forEach { candidates.add(it.range.last) }
+    }
+    val cuts = mutableListOf(0)
+    for (candidate in candidates) {
+      keptBoundary(text, candidate, locale, ocr)?.let { if (it > cuts.last() && it < text.length) cuts.add(it) }
     }
     cuts.add(text.length)
     return cuts.zipWithNext().mapNotNull { (from, to) -> trimmed(paragraph, from, to) }
@@ -262,6 +292,7 @@ object Segmenter {
     text: String,
     candidate: Int,
     locale: Locale,
+    isOcr: (Int) -> Boolean,
   ): Int? {
     var end = candidate
     while (end > 0 && text[end - 1].isWhitespace()) end--
@@ -272,9 +303,27 @@ object Segmenter {
     val core = text.substring(0, end).trimEnd { it in CLOSERS }
     if (core.isEmpty() || core.last() !in SENTENCE_TERMINALS) return null
     if (next == end && core.last() !in SPACELESS_TERMINALS) return null
-    if (startsWithLowercase(text, next)) return null
-    if (core.last() == '.' && end == core.length && isNonFinalPeriod(lastToken(core), text, next, locale)) return null
+    val nonFinalPeriod = core.last() == '.' && end == core.length && isNonFinalPeriod(lastToken(core), text, next, locale)
+    if (nonFinalPeriod) return null
+    if (startsWithLowercase(text, next) && !isOcrDottedCapitalI(text, core, end, next, locale, isOcr)) return null
     return next
+  }
+
+  /**
+   * Turkish OCR often reads a sentence-initial "İ" as "i". A lowercase "i" right after a single
+   * ". ! ?" and a space therefore still starts a sentence on an OCR page; the text is not changed.
+   */
+  private fun isOcrDottedCapitalI(
+    text: String,
+    core: String,
+    end: Int,
+    next: Int,
+    locale: Locale,
+    isOcr: (Int) -> Boolean,
+  ): Boolean {
+    if (locale.language !in dottedCapitalILanguages || !isOcr(next) || text[next] != 'i') return false
+    if (end != core.length || next == end || core.last() !in ".!?") return false
+    return core.length < 2 || core[core.length - 2] != '.'
   }
 
   private fun startsWithLowercase(
@@ -298,7 +347,7 @@ object Segmenter {
     val word = token.dropLast(1)
     if (word.isEmpty()) return false
     val language = locale.language
-    val abbreviations = if (language == "tr") trAbbreviations + enAbbreviations else enAbbreviations
+    val abbreviations = abbreviationsByLanguage[language] ?: enAbbreviations
     if (token == "No.") return text[next].isDigit()
     if (token in abbreviations || decapitalized(token) in abbreviations) return true
     if (word.codePointCount(0, word.length) == 1 && Character.isUpperCase(word.codePointAt(0))) return true
@@ -324,15 +373,23 @@ object Segmenter {
   /**
    * Splits a sentence at the first character of a page when the page before it has no sentence
    * start of its own, so no sentence covers more than two pages. Whether a page has a start
-   * depends on that page alone, which keeps ids stable between windows.
+   * depends on that page alone, never on the page before it, which keeps ids stable between
+   * windows: a start at the very top of the page counts only on the first page of the book or when
+   * the page does not open like a continuation.
    */
   private fun capAtTwoPages(
     sentences: List<Sentence>,
-    slotCount: Int,
+    pages: List<PageText>,
     firstContinues: BooleanArray,
   ): List<Sentence> {
-    val hasStart = BooleanArray(slotCount)
-    sentences.filterNot { it.isLeadingFragment }.forEach { hasStart[it.startSlot] = true }
+    val hasStart = BooleanArray(pages.size)
+    for (sentence in sentences) {
+      val slot = sentence.startSlot
+      val p = sentence.paragraph
+      val atPageTop = p.line[sentence.start] == 0 && p.char[sentence.start] == 0
+      val page = pages[slot]
+      if (!atPageTop || page.pageIndex == 0 || !startsAsContinuation(page.lines.first().text)) hasStart[slot] = true
+    }
     return sentences.flatMap { sentence ->
       val parts = mutableListOf<Sentence>()
       var from = sentence.start
