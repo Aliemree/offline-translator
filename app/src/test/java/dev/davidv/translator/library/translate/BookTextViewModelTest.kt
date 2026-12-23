@@ -430,6 +430,50 @@ class BookTextViewModelTest {
   }
 
   @Test
+  fun repeatedReaderPageKeepsThePaneWhereTheUserMovedIt() {
+    book()
+    val saved = SavedStateHandle()
+    val vm = viewModel(saved)
+    vm.onReaderPage(3)
+    vm.showPanePage(4)
+
+    vm.onReaderPage(3)
+    assertEquals(4, vm.panePage.value)
+
+    // A screen recreated over the same state reports the reader page it already reported.
+    val recreated = viewModel(saved)
+    recreated.onReaderPage(3)
+    assertEquals(4, recreated.panePage.value)
+
+    vm.onReaderPage(5)
+    assertEquals(5, vm.panePage.value)
+  }
+
+  @Test
+  fun installedTranslationPackPreparesTheMissingPackPageAgain() {
+    book()
+    engine.pairs = emptySet()
+    val vm = viewModel()
+    vm.awaitPane(PaneState.MissingPack(0, MissingPackKind.TRANSLATION, "en"))
+
+    engine.pairs = setOf("en" to "tr")
+    packChanges.tryEmit(Unit)
+    assertEquals(listOf("tr:Page 0 one.", "tr:Page 0 two."), vm.awaitReady(0).segments.map { it.translation })
+  }
+
+  @Test
+  fun installedOcrPackResolvesTheLanguageAgain() {
+    book()
+    access.languageFailure = MissingPackException(MissingPackKind.OCR, null)
+    val vm = viewModel()
+    vm.awaitPane(PaneState.MissingPack(0, MissingPackKind.OCR, null))
+
+    access.languageFailure = null
+    packChanges.tryEmit(Unit)
+    vm.awaitReady(0)
+  }
+
+  @Test
   fun selectionCarriesRectsOfAllSpans() {
     access.pages[0] = page(0, "Start here. The story goes on")
     access.pages[1] = page(1, "and ends here. Second.")

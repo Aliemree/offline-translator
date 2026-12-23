@@ -87,6 +87,11 @@ class ReaderViewModel(
   private val requests = Channel<Int>(Channel.BUFFERED)
   val pageRequests: Flow<Int> = requests.receiveAsFlow()
 
+  private val focuses = Channel<FocusTarget>(Channel.BUFFERED)
+
+  /** Boxes the reader should scroll into view, such as the first box of a sentence chosen in the pane. */
+  val focusRequests: Flow<FocusTarget> = focuses.receiveAsFlow()
+
   /** Set only while [state] is Ready; the lease is released in [onCleared]. */
   @Volatile
   var document: PdfDocumentHandle? = null
@@ -228,6 +233,12 @@ class ReaderViewModel(
     requests.trySend(pageIndex.coerceIn(0, count - 1))
   }
 
+  /** Asks the reader to scroll [target] into view; its page is limited to the pages of the document. */
+  fun requestFocus(target: FocusTarget) {
+    val count = document?.pageCount ?: return
+    focuses.trySend(target.copy(pageIndex = target.pageIndex.coerceIn(0, count - 1)))
+  }
+
   fun toggleBookmark(pageIndex: Int) {
     if (document == null) return
     viewModelScope.launch { repository.toggleBookmark(bookId, pageIndex) }
@@ -255,6 +266,7 @@ class ReaderViewModel(
     document?.close()
     document = null
     requests.close()
+    focuses.close()
   }
 
   companion object {

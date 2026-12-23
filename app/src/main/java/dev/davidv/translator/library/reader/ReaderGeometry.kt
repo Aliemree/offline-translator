@@ -171,6 +171,69 @@ fun centredZoomScrollX(
   return target.coerceIn(0f, (newDocumentWidthPx - viewportWidthPx).coerceAtLeast(0).toFloat())
 }
 
+/** Width at or above which the reader shows the page and the text pane side by side. */
+const val SIDE_BY_SIDE_MIN_WIDTH_DP = 840f
+
+/**
+ * Whether the page and the text pane sit side by side rather than stacked: on a wide window, or
+ * on any window wider than tall, where stacking would leave each panel only a strip.
+ */
+fun splitsSideBySide(
+  widthDp: Float,
+  heightDp: Float,
+): Boolean = widthDp >= SIDE_BY_SIDE_MIN_WIDTH_DP || widthDp > heightDp
+
+/** A box on one page that the reader should bring into view. */
+data class FocusTarget(
+  val pageIndex: Int,
+  val rect: PdfRect,
+)
+
+/** Scroll that shows a box: the offset into its page item and the horizontal scroll of the page. */
+data class FocusScroll(
+  val itemOffsetPx: Int,
+  val horizontalPx: Int,
+)
+
+/**
+ * Scroll that puts [rect] a third of the way down the viewport and centres it horizontally, on a
+ * page laid out [pageWidthPx] wide. The vertical offset is never negative; the horizontal scroll
+ * stays inside the page, so a page as wide as the viewport is never scrolled sideways.
+ */
+fun focusScroll(
+  rect: PdfRect,
+  size: PdfPageSize,
+  pageWidthPx: Float,
+  viewportWidthPx: Float,
+  viewportHeightPx: Float,
+): FocusScroll {
+  val scale = pageWidthPx / size.widthPt
+  val offset = (rect.top * scale - viewportHeightPx / 3f).roundToInt().coerceAtLeast(0)
+  val maxHorizontal = (pageWidthPx - viewportWidthPx).roundToInt().coerceAtLeast(0)
+  val horizontal = (rect.left * scale - (viewportWidthPx - (rect.right - rect.left) * scale) / 2f).roundToInt()
+  return FocusScroll(offset, horizontal.coerceIn(0, maxHorizontal))
+}
+
+/**
+ * Whether [rect] lies wholly inside the viewport for a page [pageWidthPx] wide whose top-left
+ * corner is at ([pageLeftPx], [pageTopPx]) relative to the viewport.
+ */
+fun rectInViewport(
+  rect: PdfRect,
+  size: PdfPageSize,
+  pageWidthPx: Float,
+  pageTopPx: Float,
+  pageLeftPx: Float,
+  viewportWidthPx: Float,
+  viewportHeightPx: Float,
+): Boolean {
+  val scale = pageWidthPx / size.widthPt
+  return pageLeftPx + rect.left * scale >= 0f &&
+    pageTopPx + rect.top * scale >= 0f &&
+    pageLeftPx + rect.right * scale <= viewportWidthPx &&
+    pageTopPx + rect.bottom * scale <= viewportHeightPx
+}
+
 /** One sixth of the app memory class, kept between 16 MiB and 64 MiB. */
 fun pageCacheBudgetBytes(memoryClassMb: Int): Int {
   val bytes = memoryClassMb.toLong() * 1024L * 1024L / CACHE_MEMORY_DIVISOR

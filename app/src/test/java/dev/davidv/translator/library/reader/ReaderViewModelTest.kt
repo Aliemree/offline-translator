@@ -23,6 +23,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.take
+import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestCoroutineScheduler
@@ -252,6 +254,17 @@ class ReaderViewModelTest {
     awaitUntil { vm.state.value !is ReaderUiState.Loading }
     assertEquals(ReaderUiState.Error(ReaderError.FileMissingOrUnreadable), vm.state.value)
     assertNull(vm.document)
+  }
+
+  @Test
+  fun requestFocusClampsPageAndEmits() {
+    val vm = newViewModel()
+    ready(vm)
+    val rect = PdfRect(10f, 20f, 30f, 40f)
+    vm.requestFocus(FocusTarget(999, rect))
+    vm.requestFocus(FocusTarget(-4, rect))
+    val emitted = runBlocking { withTimeout(AWAIT_TIMEOUT_MS) { vm.focusRequests.take(2).toList() } }
+    assertEquals(listOf(FocusTarget(9, rect), FocusTarget(0, rect)), emitted)
   }
 
   @Test

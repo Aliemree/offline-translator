@@ -126,8 +126,14 @@ class BookTextViewModel(
     viewModelScope.launch { packChanges.collect { onPacksChanged() } }
   }
 
-  /** The reader shows [pageIndex]; the pane moves there and the plan is made again. */
+  /**
+   * The reader shows [pageIndex]; the pane moves there and the plan is made again. A repeated
+   * report of the same reader page, such as the one a recreated screen sends, leaves the pane on
+   * the page the user moved it to.
+   */
   fun onReaderPage(pageIndex: Int) {
+    if (savedStateHandle.get<Int>(KEY_READER_PAGE) == pageIndex) return
+    savedStateHandle[KEY_READER_PAGE] = pageIndex
     movePane(pageIndex)
   }
 
@@ -426,11 +432,13 @@ class BookTextViewModel(
   }
 
   /**
-   * A pack was installed or removed: the quality pack is looked up again, and pages kept with the
-   * quality hint are prepared again so the hint disappears once the pack is there.
+   * A pack was installed or removed: a pane waiting for a missing pack tries again, the quality
+   * pack is looked up again, and pages kept with the quality hint are prepared again so the hint
+   * disappears once the pack is there.
    */
   private fun onPacksChanged() {
     qualityInstalled = null
+    if (_pane.value is PaneState.MissingPack) retry()
     val stale = cache.filterValues { it is PaneState.Ready && it.ocrQualityLow }.keys
     if (stale.isEmpty()) return
     stale.forEach { cache.remove(it) }
@@ -528,6 +536,7 @@ class BookTextViewModel(
     private const val TAG = "BookTextViewModel"
     internal const val KEY_PANE_PAGE = "panePage"
     internal const val KEY_SELECTED = "selected"
+    internal const val KEY_READER_PAGE = "readerPage"
   }
 }
 

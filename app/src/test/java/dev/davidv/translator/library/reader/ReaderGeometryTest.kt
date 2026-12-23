@@ -3,6 +3,7 @@ package dev.davidv.translator.library.reader
 import dev.davidv.translator.library.pdf.PageRegion
 import dev.davidv.translator.library.pdf.PdfPageSize
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -168,5 +169,50 @@ class ReaderGeometryTest {
     assertEquals(16 * mib, pageCacheBudgetBytes(64))
     assertEquals(44_739_242, pageCacheBudgetBytes(256))
     assertEquals(64 * mib, pageCacheBudgetBytes(1024))
+  }
+
+  @Test
+  fun focusScrollCentersRect() {
+    // 4 px per point: the rect top sits a third down the viewport and its middle at the centre.
+    val scroll = focusScroll(PdfRect(297.5f, 421f, 397.5f, 441f), a4, 2380f, 1190f, 800f)
+    assertEquals(FocusScroll(1417, 795), scroll)
+  }
+
+  @Test
+  fun focusScrollClampsAtPageStart() {
+    val scroll = focusScroll(PdfRect(5f, 10f, 40f, 20f), a4, 2380f, 1190f, 800f)
+    assertEquals(0, scroll.itemOffsetPx)
+    assertTrue("horizontal ${scroll.horizontalPx}", scroll.horizontalPx >= 0)
+  }
+
+  @Test
+  fun focusScrollClampsAtPageRightEdge() {
+    val scroll = focusScroll(PdfRect(560f, 400f, 590f, 420f), a4, 2380f, 1190f, 800f)
+    assertEquals(1190, scroll.horizontalPx)
+  }
+
+  @Test
+  fun focusScrollNeverScrollsSidewaysAtFitWidth() {
+    val scroll = focusScroll(PdfRect(400f, 400f, 590f, 420f), a4, 1190f, 1190f, 800f)
+    assertEquals(0, scroll.horizontalPx)
+  }
+
+  @Test
+  fun rectInViewportNeedsTheWholeRect() {
+    // 2 px per point; the page top is 100 px above the viewport and its left edge at 0.
+    val rect = PdfRect(10f, 100f, 100f, 120f)
+    assertTrue(rectInViewport(rect, a4, 1190f, -100f, 0f, 1190f, 800f))
+    assertFalse(rectInViewport(rect, a4, 1190f, -250f, 0f, 1190f, 800f))
+    assertFalse(rectInViewport(rect, a4, 1190f, 600f, 0f, 1190f, 800f))
+    assertFalse(rectInViewport(rect, a4, 1190f, -100f, -100f, 1190f, 800f))
+  }
+
+  @Test
+  fun sideBySideFromWideOrLandscapeViewports() {
+    assertTrue(splitsSideBySide(1005f, 628f))
+    assertTrue(splitsSideBySide(840f, 1200f))
+    assertFalse(splitsSideBySide(600f, 960f))
+    assertFalse(splitsSideBySide(839f, 1000f))
+    assertFalse(splitsSideBySide(700f, 700f))
   }
 }
