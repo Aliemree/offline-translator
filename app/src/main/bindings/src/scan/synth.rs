@@ -19,8 +19,10 @@ use translator::doc_align::{DocumentPoint, DocumentQuad};
 
 use crate::test_pdf::{TestPage, write_test_pdf};
 
-/// Scene family of a synthetic photo; the seed picks it round-robin so any
-/// run of eight consecutive seeds covers every family once.
+/// Scene family of a synthetic photo. The seed picks one of the eight
+/// families in `ROTATION` round-robin, so any run of eight consecutive seeds
+/// covers each of them once; `TightFrame` photos are requested explicitly
+/// with `synth_scan_photo_as`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum SynthCategory {
     /// Page on a wooden table with grain and straight plank seams.
@@ -39,10 +41,15 @@ pub enum SynthCategory {
     BookSpread,
     /// Strong in-plane rotation.
     Rotated,
+    /// The page fills the frame: every page side lies at or beyond the photo
+    /// border, and the page carries a ruled table, a boxed note or a figure
+    /// covering a fifth or more of the photo.
+    TightFrame,
 }
 
 impl SynthCategory {
-    pub const ALL: [SynthCategory; 8] = [
+    /// Families picked by `of_seed`.
+    pub const ROTATION: [SynthCategory; 8] = [
         SynthCategory::Wood,
         SynthCategory::WhiteTable,
         SynthCategory::Clutter,
@@ -53,8 +60,21 @@ impl SynthCategory {
         SynthCategory::Rotated,
     ];
 
+    /// Every family, for reports.
+    pub const ALL: [SynthCategory; 9] = [
+        SynthCategory::Wood,
+        SynthCategory::WhiteTable,
+        SynthCategory::Clutter,
+        SynthCategory::Hand,
+        SynthCategory::Partial,
+        SynthCategory::Curled,
+        SynthCategory::BookSpread,
+        SynthCategory::Rotated,
+        SynthCategory::TightFrame,
+    ];
+
     pub fn of_seed(seed: u64) -> Self {
-        Self::ALL[(seed % Self::ALL.len() as u64) as usize]
+        Self::ROTATION[(seed % Self::ROTATION.len() as u64) as usize]
     }
 
     pub fn name(self) -> &'static str {
@@ -67,6 +87,7 @@ impl SynthCategory {
             SynthCategory::Curled => "curled",
             SynthCategory::BookSpread => "book_spread",
             SynthCategory::Rotated => "rotated",
+            SynthCategory::TightFrame => "tight_frame",
         }
     }
 
@@ -118,9 +139,14 @@ pub struct SynthPhoto {
     pub shadowed: bool,
 }
 
-/// Generates the photo for `seed` at `w × h` pixels.
+/// Generates the photo for `seed` at `w × h` pixels, in the family the seed
+/// selects.
 pub fn synth_scan_photo(seed: u64, w: u32, h: u32) -> SynthPhoto {
-    let category = SynthCategory::of_seed(seed);
+    synth_scan_photo_as(SynthCategory::of_seed(seed), seed, w, h)
+}
+
+/// Generates the photo for `seed` at `w × h` pixels in `category`.
+pub fn synth_scan_photo_as(category: SynthCategory, seed: u64, w: u32, h: u32) -> SynthPhoto {
     let mut rng = Rng::new(seed ^ 0x5CA9_0000_0000_0001);
     let (wf, hf) = (w as f32, h as f32);
 
@@ -133,7 +159,12 @@ pub fn synth_scan_photo(seed: u64, w: u32, h: u32) -> SynthPhoto {
     } else {
         rng.range(0.62, 0.68)
     };
-    let corners = place_page(&mut rng, category, wf, hf, page_aspect);
+    let tight = category == SynthCategory::TightFrame;
+    let corners = if tight {
+        place_tight_page(&mut rng, wf, hf, page_aspect)
+    } else {
+        place_page(&mut rng, category, wf, hf, page_aspect)
+    };
     // Geometry below is continuous (pixel (x, y) covers [x, x + 1)); the
     // truth is reported in pixel-index coordinates.
     let truth = DocumentQuad::from_corners(corners.map(|(x, y)| DocumentPoint {
@@ -145,7 +176,10 @@ pub fn synth_scan_photo(seed: u64, w: u32, h: u32) -> SynthPhoto {
     let side = |a: (f32, f32), b: (f32, f32)| ((a.0 - b.0).powi(2) + (a.1 - b.1).powi(2)).sqrt();
     let projected_h = side(corners[0], corners[3]).max(side(corners[1], corners[2]));
     let clean_h = projected_h.clamp(500.0, 3600.0).round() as u32;
-    let (clean, text) = render_clean(&mut rng, clean_h, page_aspect, spread);
+    let (mut clean, text) = render_clean(&mut rng, clean_h, page_aspect, spread);
+    if tight {
+        add_page_structures(&mut rng, &mut clean);
+    }
     let (cw, ch) = (clean.width() as f32, clean.height() as f32);
 
     let to_page = homography(
@@ -302,6 +336,42 @@ pub fn corner_error(truth: &DocumentQuad, found: &DocumentQuad) -> f32 {
         .fold(f32::INFINITY, f32::min)
 }
 
+/// Share of the page part visible in a `w × h` photo that lies inside
+/// `found`, sampled on a 200 × 200 grid of pixel centres. 1.0 means the
+/// detected quad loses nothing of the page that the photo shows.
+pub fn kept_fraction(truth: &DocumentQuad, found: &DocumentQuad, w: u32, h: u32) -> f32 {
+    let inside = |q: &DocumentQuad, x: f32, y: f32| {
+        let c = q.corners();
+        let mut sign = 0.0f32;
+        for k in 0..4 {
+            let (a, b) = (c[k], c[(k + 1) % 4]);
+            let cross = (b.x - a.x) * (y - a.y) - (b.y - a.y) * (x - a.x);
+            if cross != 0.0 {
+                if sign != 0.0 && cross.signum() != sign {
+                    return false;
+                }
+                sign = cross.signum();
+            }
+        }
+        true
+    };
+    let (mut visible, mut kept) = (0u32, 0u32);
+    for j in 0..200 {
+        for i in 0..200 {
+            let x = (i as f32 + 0.5) / 200.0 * w as f32 - 0.5;
+            let y = (j as f32 + 0.5) / 200.0 * h as f32 - 0.5;
+            if inside(truth, x, y) {
+                visible += 1;
+                kept += inside(found, x, y) as u32;
+            }
+        }
+    }
+    if visible == 0 {
+        return 1.0;
+    }
+    kept as f32 / visible as f32
+}
+
 // ---------------------------------------------------------------------------
 // Page placement
 
@@ -375,6 +445,119 @@ fn place_page(
     }
 }
 
+/// Corners of a page that fills the frame: the page is a little wider than
+/// the photo, slightly rotated and keystoned, and every photo corner lies
+/// inside the page at least 0.3 % of the frame from its outline, so no page
+/// side is visible.
+fn place_tight_page(rng: &mut Rng, w: f32, h: f32, aspect: f32) -> [(f32, f32); 4] {
+    let rotation = rng.range(-2.5, 2.5).to_radians();
+    let keystone = rng.range(0.0, 0.03);
+    let overflow = rng.range(1.005, 1.08);
+    let mut pw = (w * overflow).max(h * overflow * aspect);
+    let (c, s) = (rotation.cos(), rotation.sin());
+    let margin = 0.003 * w.min(h);
+    let frame = [(0.0, 0.0), (w, 0.0), (w, h), (0.0, h)];
+    loop {
+        let ph = pw / aspect;
+        let kx = keystone * pw;
+        let local = [
+            (-pw / 2.0 + kx, -ph / 2.0),
+            (pw / 2.0 - kx, -ph / 2.0),
+            (pw / 2.0, ph / 2.0),
+            (-pw / 2.0, ph / 2.0),
+        ];
+        let rel = local.map(|(lx, ly)| (lx * c - ly * s, lx * s + ly * c));
+        for _ in 0..50 {
+            let cx = w / 2.0 + rng.range(-0.04, 0.04) * w;
+            let cy = h / 2.0 + rng.range(-0.04, 0.04) * h;
+            let pts = rel.map(|r| (cx + r.0, cy + r.1));
+            if frame.iter().all(|&p| inside_by(&pts, p, margin)) {
+                return pts;
+            }
+        }
+        pw *= 1.02;
+    }
+}
+
+/// True when `p` lies inside the convex polygon `poly` at least `margin`
+/// from every side.
+fn inside_by(poly: &[(f32, f32); 4], p: (f32, f32), margin: f32) -> bool {
+    let cx = poly.iter().map(|q| q.0).sum::<f32>() / 4.0;
+    let cy = poly.iter().map(|q| q.1).sum::<f32>() / 4.0;
+    (0..4).all(|k| {
+        let (a, b) = (poly[k], poly[(k + 1) % 4]);
+        let len = ((b.0 - a.0).powi(2) + (b.1 - a.1).powi(2)).sqrt();
+        let dist = |q: (f32, f32)| ((b.0 - a.0) * (q.1 - a.1) - (b.1 - a.1) * (q.0 - a.0)) / len;
+        dist(p) * dist((cx, cy)).signum() >= margin
+    })
+}
+
+/// Draws one or two large page structures over the clean render: a ruled
+/// table with grid lines and cell entries, a box drawn around running text,
+/// or a halftone-like figure. Each covers 22–45 % of the page, so it is a
+/// strong rectangle well above the detector's minimum page area.
+fn add_page_structures(rng: &mut Rng, clean: &mut GrayImage) {
+    let (cw, ch) = (clean.width() as f32, clean.height() as f32);
+    let count = if rng.chance(0.3) { 2 } else { 1 };
+    let line = (0.003 * ch).max(1.5);
+    for _ in 0..count {
+        let area = rng.range(0.22, 0.45);
+        let bw = rng.range(0.55, 0.85) * cw;
+        let bh = (area * cw * ch / bw).min(0.8 * ch);
+        let x0 = rng.range(0.05 * cw, (0.95 * cw - bw).max(0.05 * cw));
+        let y0 = rng.range(0.05 * ch, (0.95 * ch - bh).max(0.05 * ch));
+        let (x1, y1) = (x0 + bw, y0 + bh);
+        match rng.below(3) {
+            0 => {
+                // Ruled table: blank cells, grid lines, short entries.
+                fill_rect(clean, x0, y0, x1, y1, 255);
+                let cols = 2 + rng.below(3) as usize;
+                let row_h = rng.range(0.035, 0.06) * ch;
+                let rows = ((bh / row_h) as usize).max(2);
+                for r in 1..rows {
+                    let y = y0 + r as f32 * bh / rows as f32;
+                    fill_rect(clean, x0, y, x1, y + 0.6 * line, 40);
+                }
+                for c in 1..cols {
+                    let x = x0 + c as f32 * bw / cols as f32;
+                    fill_rect(clean, x, y0, x + 0.6 * line, y1, 40);
+                }
+                let (cell_w, cell_h) = (bw / cols as f32, bh / rows as f32);
+                for r in 0..rows {
+                    for c in 0..cols {
+                        let ex = x0 + c as f32 * cell_w + 0.15 * cell_w;
+                        let ey = y0 + r as f32 * cell_h + 0.35 * cell_h;
+                        let len = rng.range(0.3, 0.7) * cell_w;
+                        fill_rect(clean, ex, ey, ex + len, ey + 0.3 * cell_h, 60);
+                    }
+                }
+                draw_box(clean, (x0, y0, x1, y1), line);
+            }
+            1 => {
+                // A box drawn around the running text.
+                draw_box(clean, (x0, y0, x1, y1), line);
+            }
+            _ => {
+                // Figure: smooth mid-tone shading with fine texture.
+                let (fx, fy) = (rng.range(0.004, 0.012), rng.range(0.004, 0.012));
+                let (xa, xb) = (x0 as u32, (x1 as u32).min(cw as u32));
+                let (ya, yb) = (y0 as u32, (y1 as u32).min(ch as u32));
+                for y in ya..yb {
+                    for x in xa..xb {
+                        let v = 120.0
+                            + 55.0 * ((x as f32 * fx).sin() * (y as f32 * fy).cos())
+                            + 15.0 * ((x as f32 * 0.21).sin() * (y as f32 * 0.17).sin());
+                        clean.put_pixel(x, y, Luma([v.clamp(0.0, 255.0) as u8]));
+                    }
+                }
+                if rng.chance(0.5) {
+                    draw_box(clean, (x0, y0, x1, y1), line);
+                }
+            }
+        }
+    }
+}
+
 /// Centre for a page that leaves the frame with one or two corners while
 /// every side stays at least 40 % visible, so all four corners can still be
 /// found by extending the visible sides.
@@ -415,6 +598,25 @@ fn partial_center(rng: &mut Rng, rel: &[(f32, f32)], w: f32, h: f32) -> Option<(
 
 // ---------------------------------------------------------------------------
 // Clean page
+
+fn fill_rect(img: &mut GrayImage, xa: f32, ya: f32, xb: f32, yb: f32, v: u8) {
+    let (w, h) = (img.width() as f32, img.height() as f32);
+    let (xa, xb) = (xa.clamp(0.0, w) as u32, xb.clamp(0.0, w) as u32);
+    let (ya, yb) = (ya.clamp(0.0, h) as u32, yb.clamp(0.0, h) as u32);
+    for y in ya..yb {
+        for x in xa..xb {
+            img.put_pixel(x, y, Luma([v]));
+        }
+    }
+}
+
+/// Dark rectangle outline `line` pixels wide.
+fn draw_box(img: &mut GrayImage, (x0, y0, x1, y1): (f32, f32, f32, f32), line: f32) {
+    fill_rect(img, x0, y0, x1, y0 + line, 20);
+    fill_rect(img, x0, y1 - line, x1, y1, 20);
+    fill_rect(img, x0, y0, x0 + line, y1, 20);
+    fill_rect(img, x1 - line, y0, x1, y1, 20);
+}
 
 const SENTENCES: [&str; 16] = [
     "Kışın ilk karı düştüğünde köyün çocukları tepeye koşar, kızaklarını çekerdi.",

@@ -195,12 +195,15 @@ jobs:
 
   rust-host:
     # Host-side Rust checks: scan unit tests and the synthetic scan-quality set,
-    # gated on the corner-detection targets.
+    # gated on the corner-detection targets. Runs after `build`, which pulls or
+    # builds and pushes the image, so the two jobs never push the same tag.
+    needs: build
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 75
     permissions:
       contents: read
-      packages: write
+      packages: read
     steps:
     - name: Checkout code
       uses: actions/checkout@v4
@@ -224,19 +227,12 @@ jobs:
       run: |
         TAG=${{ steps.img.outputs.tag }}
         if ! docker pull "$TAG" 2>/dev/null; then
-          echo "Image missing, building..."
+          # `build` failed before pushing; build locally without pushing.
           docker build -t "$TAG" .
-          docker push "$TAG"
         fi
 
-    - name: Cache host Rust build outputs
-      uses: actions/cache@v4
-      with:
-        path: app/src/main/bindings/target/host
-        key: rust-host-${{ hashFiles('app/src/main/bindings/Cargo.lock') }}
-        restore-keys: |
-          rust-host-
-
+    # No cache of the host target directory: it holds several GB of native
+    # builds (MNN, MuPDF, slimt) and would evict the Gradle and NDK caches.
     - name: Scan tests and synthetic scan set
       run: |
         docker run --rm \
@@ -249,7 +245,7 @@ jobs:
             # Default features: several ungated modules need more than `scan`.
             cargo test --manifest-path "$M" --lib scan::
             cargo run --manifest-path "$M" --features scan-eval \
-              --example scan_eval -- --count 40 --seed 7 --out eval-data/scan --assert-targets
+              --example scan_eval -- --count 40 --seed 7 --tight 8 --out eval-data/scan --assert-targets
           '
 
     - name: Upload scan evaluation report

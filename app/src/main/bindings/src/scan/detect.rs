@@ -2,7 +2,7 @@
 //!
 //! `detect_page_quad` tries, in order: the DocAligner model (only when the
 //! caller asks for it and its pack is installed), the classic edge detector,
-//! and a fixed 5 % inset. The classic detector is the default path: it needs
+//! and the whole photo. The classic detector is the default path: it needs
 //! no model and runs on a copy whose long side is at most 640 px.
 //!
 //! Coordinates follow the page warp and the DocAligner model: pixel-index
@@ -17,15 +17,13 @@ use translator::doc_align::{DocumentPoint, DocumentQuad};
 use translator::doc_align_refine::{QuadQuality, refine_quad_with_quality};
 
 use super::ScanError;
-use super::enhance::{decode_capped, downscale_area};
+use super::enhance::{decode_capped_sized, downscale_area};
 use crate::uniffi_catalog::CatalogHandle;
 
 /// Long side of the copy every detector looks at.
 pub const DETECT_LONG_SIDE: u32 = 1024;
 /// Long side of the copy the classic detector works on.
 const CLASSIC_LONG_SIDE: u32 = 640;
-/// Fraction of each side the fallback quad is moved inwards.
-const INSET_FRACTION: f32 = 0.05;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
 pub enum QuadSource {
@@ -33,7 +31,8 @@ pub enum QuadSource {
     Model,
     /// Classic edge and line detector.
     Classic,
-    /// Nothing was found; the quad is the image inset by 5 %.
+    /// No page outline was found; the quad is the whole photo, so nothing
+    /// is cropped until the user moves the corners.
     Fallback,
 }
 
@@ -43,7 +42,13 @@ pub struct QuadDetection {
     pub quad: DocumentQuad,
     pub source: QuadSource,
     /// Edge support of the quad as graded by `refine_quad_with_quality`;
-    /// always `Bad` for `Fallback`.
+    /// always `Bad` for `Fallback`. For `Classic` the grade says that image
+    /// edges run along every side, not that the quad is the page: a sheet
+    /// under the page or a line next to a curled corner can give a wrong
+    /// quad graded `Good`. A quad with a side that has paper-like brightness
+    /// on its outer side (a printed box, a table or a figure on a page that
+    /// fills the frame) is never graded better than `Weak`. Callers show
+    /// the quad to the user for every capture and never accept it unseen.
     pub quality: QuadQuality,
 }
 
@@ -59,15 +64,22 @@ pub fn detect_page_quad(
     use_model: bool,
 ) -> Result<QuadDetection, ScanError> {
     crate::init_logging();
-    let (rgb, ratio) = decode_capped(Path::new(&image_path), DETECT_LONG_SIDE)?;
+    let (rgb, ratio, (full_w, full_h)) =
+        decode_capped_sized(Path::new(&image_path), DETECT_LONG_SIDE)?;
     let (w, h) = rgb.dimensions();
     let model = catalog.as_deref().filter(|_| use_model);
     let detection = detect_rgb(rgb.as_raw(), w, h, model);
+    // The fallback is built on the full image so its corners are exactly
+    // the outermost pixels, free of the rounding of the capped copy.
+    if detection.source == QuadSource::Fallback {
+        return Ok(fallback(full_w, full_h));
+    }
     Ok(scale_detection(detection, ratio))
 }
 
 /// Classic detector on an RGBA frame, for the live camera preview. A buffer
-/// whose length does not match `width × height × 4` yields the fallback quad.
+/// whose length does not match `width × height × 4`, or a frame too small to
+/// hold a page, yields the fallback quad.
 #[uniffi::export]
 pub fn detect_quad_rgba(rgba: Vec<u8>, width: u32, height: u32) -> QuadDetection {
     let n = width as usize * height as usize;
@@ -82,7 +94,7 @@ pub fn detect_quad_rgba(rgba: Vec<u8>, width: u32, height: u32) -> QuadDetection
     classic_detection(&gray).unwrap_or_else(|| fallback(width, height))
 }
 
-/// Model, then classic, then inset on an RGB buffer.
+/// Model, then classic, then the whole frame on an RGB buffer.
 fn detect_rgb(rgb: &[u8], w: u32, h: u32, model: Option<&CatalogHandle>) -> QuadDetection {
     if let Some(catalog) = model {
         let mut rgba = Vec::with_capacity(rgb.len() / 3 * 4);
@@ -131,22 +143,24 @@ fn classic_detection(gray: &GrayImage) -> Option<QuadDetection> {
 
 fn fallback(w: u32, h: u32) -> QuadDetection {
     QuadDetection {
-        quad: inset_quad(w, h),
+        quad: frame_quad(w, h),
         source: QuadSource::Fallback,
         quality: QuadQuality::Bad,
     }
 }
 
-/// The image rectangle moved 5 % of each side inwards.
-pub(crate) fn inset_quad(w: u32, h: u32) -> DocumentQuad {
-    let (w, h) = (w as f32, h as f32);
-    let (x0, x1) = (w * INSET_FRACTION, w * (1.0 - INSET_FRACTION));
-    let (y0, y1) = (h * INSET_FRACTION, h * (1.0 - INSET_FRACTION));
+/// The whole image: its outermost pixel centres in pixel-index
+/// coordinates, so every corner lies inside `[0, w-1] x [0, h-1]`. A page
+/// that fills the frame shows no outline, and any inset would cut off text
+/// running close to the photo border, so the fallback keeps everything and
+/// leaves the crop to the user.
+pub(crate) fn frame_quad(w: u32, h: u32) -> DocumentQuad {
+    let (x1, y1) = (w.saturating_sub(1) as f32, h.saturating_sub(1) as f32);
     DocumentQuad::from_corners([
-        DocumentPoint { x: x0, y: y0 },
-        DocumentPoint { x: x1, y: y0 },
+        DocumentPoint { x: 0.0, y: 0.0 },
+        DocumentPoint { x: x1, y: 0.0 },
         DocumentPoint { x: x1, y: y1 },
-        DocumentPoint { x: x0, y: y1 },
+        DocumentPoint { x: 0.0, y: y1 },
     ])
 }
 
@@ -154,7 +168,8 @@ pub(crate) fn inset_quad(w: u32, h: u32) -> DocumentQuad {
 /// corners clockwise from the one nearest the origin, and a
 /// confidence in `[0, 1]` (the share of the quad's visible outline that lies
 /// on image edges). `None` when no quad covering at least 20 % of the image
-/// has edge support graded better than `Bad`.
+/// has edge support graded better than `Bad` and fewer than two sides drawn
+/// on the paper (printed lines or figure edges).
 #[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn classic_quad(gray: &GrayImage) -> Option<(DocumentQuad, f32)> {
     classic_detect(gray).map(|found| (found.quad, found.score))
@@ -182,15 +197,23 @@ fn classic_detect(gray: &GrayImage) -> Option<ClassicFound> {
         gray.clone()
     };
     let (sw, sh) = small.dimensions();
+    // A very elongated frame shrinks to a few pixels across, too thin for
+    // the gradient and edge windows and for any page.
+    if sw < 16 || sh < 16 {
+        return None;
+    }
     let edges = EdgeMap::new(&small);
     let lines = hough_lines(&edges);
     let best = best_quad(&edges, &lines)?;
     let corners = best.corners.map(|c| (c.0 as f32, c.1 as f32));
     let refined = refine_sides(&edges, &corners, &best.lines).unwrap_or(corners);
 
-    let quality = grade(&edges, &refined);
+    let mut quality = grade(&edges, &refined);
     if quality == QuadQuality::Bad {
         return None;
+    }
+    if best.paper_sides > 0 && quality == QuadQuality::Good {
+        quality = QuadQuality::Weak;
     }
     let (fx, fy) = (w as f32 / sw as f32, h as f32 / sh as f32);
     let quad = DocumentQuad::from_corners(order_clockwise(refined).map(|(x, y)| DocumentPoint {
@@ -273,7 +296,7 @@ impl EdgeMap {
         // paper or table, so the median tracks sensor and texture noise.
         let mut sorted: Vec<f32> = mag.iter().copied().step_by(7).collect();
         sorted.sort_by(f32::total_cmp);
-        let median = sorted[sorted.len() / 2];
+        let median = sorted.get(sorted.len() / 2).copied().unwrap_or(0.0);
         let threshold = (2.5 * median).max(6.0);
         let mut edge = vec![false; w * h];
         for y in 2..h - 2 {
@@ -601,6 +624,8 @@ struct QuadCandidate {
     lines: [(f64, f64); 4],
     score: f64,
     confidence: f32,
+    /// Visible sides with paper-like brightness on their outer side.
+    paper_sides: usize,
 }
 
 /// Scores every quad formed by two lines of each orientation family and
@@ -642,9 +667,152 @@ fn best_quad(edges: &EdgeMap, lines: &[Line]) -> Option<QuadCandidate> {
             }
         }
     }
+    // The strongest outline is not always the page: on a page that fills
+    // the frame, a printed table, box or figure is the strongest rectangle.
+    // A candidate with two or more sides drawn on the paper (printed lines,
+    // or figure edges with printed paper outside) is not the page.
+    candidates.sort_by(|a, b| b.score.total_cmp(&a.score));
     candidates
         .into_iter()
-        .max_by(|a, b| a.score.total_cmp(&b.score))
+        .take(MAX_CHECKED_CANDIDATES)
+        .find_map(|mut c| {
+            c.paper_sides = paper_outside_sides(edges, &c.corners);
+            (c.paper_sides < 2).then_some(c)
+        })
+}
+
+/// Candidates, strongest first, that are checked for paper on their outer
+/// side before the detector gives up.
+const MAX_CHECKED_CANDIDATES: usize = 400;
+/// Distances, in pixels of the classic copy, across a quad side: where the
+/// side itself is looked for (the darkest sample), and where its inner and
+/// outer surroundings are sampled (the brightest sample, so text crossing
+/// the probe does not darken it).
+const SIDE_CORE_OFFSETS: [f64; 5] = [-1.5, -0.75, 0.0, 0.75, 1.5];
+const SIDE_FLANK_OFFSETS: [f64; 4] = [2.5, 3.5, 4.5, 5.5];
+/// Log-intensity units (about 0.83 per grey level near paper white) by
+/// which a printed line is darker than the paper on both of its sides.
+const DRAWN_LINE_DEPTH: f32 = 20.0;
+/// Log-intensity units by which the inside of a quad is darker than its
+/// outside along a side that bounds a printed figure.
+const DARKER_INSIDE: f32 = 8.0;
+/// Distances outside a quad side, in pixels of the classic copy, of the
+/// band searched for printed text: wide enough to span a text line and the
+/// gap before the next one.
+const OUTER_BAND_OFFSETS: [f64; 25] = [
+    6.5, 8.0, 9.5, 11.0, 12.5, 14.0, 15.5, 17.0, 18.5, 20.0, 21.5, 23.0, 24.5, 26.0, 27.5, 29.0,
+    30.5, 32.0, 33.5, 35.0, 36.5, 38.0, 39.5, 41.0, 42.5,
+];
+/// Shortest part of the band, in samples, that must lie inside the photo.
+const OUTER_BAND_MIN_SAMPLES: usize = 13;
+/// Share of a side's positions whose outer band crosses a printed stroke
+/// for the outside of that side to count as printed paper.
+const PRINTED_OUTSIDE_SHARE: f64 = 0.15;
+
+/// Counts the visible sides of `corners` that are drawn on paper rather
+/// than cut out of the scene. A printed rule or box line is a dark line
+/// with paper on both sides. A figure's edge is a step whose inside is the
+/// darker side; such sides count once a side of the quad other than a
+/// printed line has printed text in the band beyond it, which places the
+/// quad inside a printed page. A page edge is a step in either direction
+/// to a surface without print, so a cream or shadowed page on a whiter
+/// desk is not mistaken for a figure. Each side is sampled along its
+/// middle 80 %, and the side, its inner and its outer surroundings are
+/// compared by their medians. Sides with too few samples inside the photo
+/// are not counted.
+fn paper_outside_sides(edges: &EdgeMap, corners: &[(f64, f64); 4]) -> usize {
+    let (w, h) = (edges.w as f64, edges.h as f64);
+    let at = |x: f64, y: f64| -> Option<f32> {
+        let (xi, yi) = (x.round(), y.round());
+        (xi >= 0.0 && yi >= 0.0 && xi < w && yi < h)
+            .then(|| edges.smooth[yi as usize * edges.w + xi as usize])
+    };
+    let cx = corners.iter().map(|c| c.0).sum::<f64>() / 4.0;
+    let cy = corners.iter().map(|c| c.1).sum::<f64>() / 4.0;
+    let median = |v: &mut Vec<f32>| {
+        v.sort_by(f32::total_cmp);
+        v[v.len() / 2]
+    };
+    let (mut drawn, mut darker_inside, mut printed_outside) = (0, 0, false);
+    for k in 0..4 {
+        let (p, q) = (corners[k], corners[(k + 1) % 4]);
+        let len = ((q.0 - p.0).powi(2) + (q.1 - p.1).powi(2)).sqrt();
+        if len < 1.0 {
+            continue;
+        }
+        let mut n = (-(q.1 - p.1) / len, (q.0 - p.0) / len);
+        let mid = ((p.0 + q.0) / 2.0, (p.1 + q.1) / 2.0);
+        if n.0 * (cx - mid.0) + n.1 * (cy - mid.1) < 0.0 {
+            n = (-n.0, -n.1);
+        }
+        let (mut core, mut inner, mut outer) = (Vec::new(), Vec::new(), Vec::new());
+        let (mut band_seen, mut band_printed) = (0usize, 0usize);
+        let steps = (len / 2.0) as usize;
+        for s in 0..steps {
+            let t = 0.1 + 0.8 * s as f64 / steps.max(1) as f64;
+            let (bx, by) = (p.0 + t * (q.0 - p.0), p.1 + t * (q.1 - p.1));
+            let sample = |o: f64| at(bx + o * n.0, by + o * n.1);
+            let line = SIDE_CORE_OFFSETS
+                .iter()
+                .filter_map(|&o| sample(o))
+                .reduce(f32::min);
+            let flank = |sign: f64| {
+                SIDE_FLANK_OFFSETS
+                    .iter()
+                    .filter_map(|&o| sample(sign * o))
+                    .reduce(f32::max)
+            };
+            if let (Some(c), Some(i), Some(o)) = (line, flank(1.0), flank(-1.0)) {
+                core.push(c);
+                inner.push(i);
+                outer.push(o);
+            }
+            let band: Vec<f32> = OUTER_BAND_OFFSETS
+                .iter()
+                .map_while(|&o| sample(-o))
+                .collect();
+            if band.len() >= OUTER_BAND_MIN_SAMPLES {
+                band_seen += 1;
+                if has_stroke(&band) {
+                    band_printed += 1;
+                }
+            }
+        }
+        if core.len() < 10 {
+            continue;
+        }
+        let (c, i, o) = (median(&mut core), median(&mut inner), median(&mut outer));
+        if i.min(o) - c >= DRAWN_LINE_DEPTH {
+            drawn += 1;
+        } else {
+            if o - i >= DARKER_INSIDE {
+                darker_inside += 1;
+            }
+            printed_outside |=
+                band_seen >= 10 && band_printed as f64 >= PRINTED_OUTSIDE_SHARE * band_seen as f64;
+        }
+    }
+    if printed_outside {
+        drawn + darker_inside
+    } else {
+        drawn
+    }
+}
+
+/// True when the profile dips by at least `DRAWN_LINE_DEPTH` below
+/// brighter samples on both sides: a printed stroke crossed by the
+/// profile, as opposed to a flat surface or a single brightness step.
+fn has_stroke(profile: &[f32]) -> bool {
+    let n = profile.len();
+    let mut before = vec![f32::MIN; n];
+    let mut after = vec![f32::MIN; n];
+    for k in 1..n {
+        before[k] = before[k - 1].max(profile[k - 1]);
+    }
+    for k in (0..n - 1).rev() {
+        after[k] = after[k + 1].max(profile[k + 1]);
+    }
+    (1..n - 1).any(|k| before[k].min(after[k]) - profile[k] >= DRAWN_LINE_DEPTH)
 }
 
 /// Sides in polygon order: `sides[0]` and `sides[2]` are opposite, as are
@@ -710,6 +878,7 @@ fn score_quad(sides: &[&Line; 4], w: f64, h: f64) -> Option<QuadCandidate> {
         lines: sides.map(|l| (l.theta, l.rho)),
         score,
         confidence: (sup_total / vis_total.max(1.0)) as f32,
+        paper_sides: 0,
     })
 }
 
@@ -857,7 +1026,8 @@ fn luma(r: u8, g: u8, b: u8) -> u8 {
 mod tests {
     use super::*;
     use crate::scan::synth::{
-        SynthCategory, SynthPhoto, char_error_rate, corner_error, f_measure, synth_scan_photo,
+        SynthCategory, SynthPhoto, char_error_rate, corner_error, f_measure, kept_fraction,
+        synth_scan_photo, synth_scan_photo_as,
     };
     use crate::scan::{CancelToken, ColorMode, FilterParams, ProcessRequest, process_page};
     use std::path::PathBuf;
@@ -932,12 +1102,12 @@ mod tests {
         );
         assert!(
             fallbacks <= 2,
-            "{fallbacks} photos fell back to the inset quad"
+            "{fallbacks} photos fell back to the whole frame"
         );
     }
 
     #[test]
-    fn no_document_falls_back_to_inset() {
+    fn no_document_falls_back_to_the_whole_frame() {
         // Fine random texture without any straight page edge.
         let (w, h) = (900u32, 1200u32);
         let mut state = 0x1234_5678u32;
@@ -954,13 +1124,196 @@ mod tests {
         let found = detect_page_quad(None, save(&dir, "plain.jpg", &img), false).unwrap();
         assert_eq!(found.source, QuadSource::Fallback);
         assert_eq!(found.quality, QuadQuality::Bad);
+        // The outermost pixels of the photo: nothing is cropped by default.
         let c = found.quad.corners();
-        let expect = [(45.0, 60.0), (855.0, 60.0), (855.0, 1140.0), (45.0, 1140.0)];
+        let expect = [(0.0, 0.0), (899.0, 0.0), (899.0, 1199.0), (0.0, 1199.0)];
         for (p, (ex, ey)) in c.iter().zip(expect) {
-            assert!((p.x - ex).abs() < 1.0 && (p.y - ey).abs() < 1.0, "{c:?}");
+            assert!((p.x - ex).abs() < 0.01 && (p.y - ey).abs() < 0.01, "{c:?}");
         }
         let live = detect_quad_rgba(vec![0; 10], 4, 4);
         assert_eq!(live.source, QuadSource::Fallback);
+    }
+
+    #[test]
+    fn extreme_aspect_frames_fall_back_without_panicking() {
+        for (w, h) in [
+            (16u32, 8000u32),
+            (8000, 16),
+            (16, 4000),
+            (20, 20),
+            (7000, 40),
+        ] {
+            let rgba: Vec<u8> = (0..w * h)
+                .flat_map(|i| {
+                    let v = ((i % w) * 7 + (i / w) * 3) as u8;
+                    [v, v, v, 255]
+                })
+                .collect();
+            let found = detect_quad_rgba(rgba, w, h);
+            assert_eq!(found.source, QuadSource::Fallback, "{w}x{h}");
+        }
+        let dir = test_dir("extreme-aspect");
+        let img = image::RgbImage::from_fn(7000, 16, |x, _| image::Rgb([(x % 251) as u8; 3]));
+        let found = detect_page_quad(None, save(&dir, "strip.jpg", &img), false).unwrap();
+        assert_eq!(found.source, QuadSource::Fallback);
+    }
+
+    /// A page that fills the frame shows no page outline, only rectangles
+    /// printed on the page. The detector must not crop the page to one of
+    /// them: the returned quad keeps the whole visible page.
+    #[test]
+    fn page_filling_the_frame_is_not_cropped_to_a_printed_box() {
+        let dir = test_dir("tight-frame");
+        let mut failures = Vec::new();
+        for seed in 1..=16u64 {
+            let (w, h) = SynthCategory::TightFrame.photo_dims();
+            let p = synth_scan_photo_as(SynthCategory::TightFrame, seed, w, h);
+            let found =
+                detect_page_quad(None, save(&dir, &format!("{seed}.jpg"), &p.rgb), false).unwrap();
+            let kept = kept_fraction(&p.truth, &found.quad, w, h);
+            eprintln!(
+                "seed {seed}: kept {:.1}% {:?} {:?}",
+                kept * 100.0,
+                found.source,
+                found.quality
+            );
+            if kept < 0.98 {
+                failures.push((seed, kept, found.source, found.quality));
+            }
+        }
+
+        // Ruled box on a page of text lines, paper on both sides of it.
+        let (w, h) = (900u32, 1200u32);
+        let mut img = image::RgbImage::from_pixel(w, h, image::Rgb([232, 230, 225]));
+        for y in (60..1150).step_by(28) {
+            for yy in y..y + 10 {
+                for x in 50..850 {
+                    if (x / 7) % 5 != 0 {
+                        img.put_pixel(x, yy, image::Rgb([40, 40, 40]));
+                    }
+                }
+            }
+        }
+        for y in 400..1003 {
+            for x in 200..703 {
+                let edge = !(203..700).contains(&x) || !(403..1000).contains(&y);
+                let v = if edge { 20 } else { 232 };
+                img.put_pixel(x, y, image::Rgb([v, v, v]));
+            }
+        }
+        let frame = DocumentQuad::from_corners([
+            DocumentPoint { x: -0.5, y: -0.5 },
+            DocumentPoint { x: 899.5, y: -0.5 },
+            DocumentPoint {
+                x: 899.5,
+                y: 1199.5,
+            },
+            DocumentPoint { x: -0.5, y: 1199.5 },
+        ]);
+        let found = detect_page_quad(None, save(&dir, "ruled-box.jpg", &img), false).unwrap();
+        let kept = kept_fraction(&frame, &found.quad, w, h);
+        eprintln!(
+            "ruled box: kept {:.1}% {:?} {:?}",
+            kept * 100.0,
+            found.source,
+            found.quality
+        );
+        if kept < 0.98 {
+            failures.push((0, kept, found.source, found.quality));
+        }
+        assert!(
+            failures.is_empty(),
+            "cropped pages (seed, kept, source, quality): {failures:?}"
+        );
+    }
+
+    /// Page photographed on a surface brighter than its paper, with the
+    /// true corners in pixel-index coordinates.
+    fn page_on_brighter_surface(
+        surface: [u8; 3],
+        paper: [u8; 3],
+        page_shadow: i32,
+    ) -> (image::RgbImage, [(f32, f32); 4]) {
+        let (w, h) = (1200u32, 1600u32);
+        let (wf, hf) = (w as f32, h as f32);
+        let c = [
+            (0.18 * wf, 0.12 * hf),
+            (0.84 * wf, 0.15 * hf),
+            (0.80 * wf, 0.88 * hf),
+            (0.15 * wf, 0.85 * hf),
+        ];
+        let inside = |x: f32, y: f32| {
+            (0..4).all(|k| {
+                let (p, q) = (c[k], c[(k + 1) % 4]);
+                (q.0 - p.0) * (y - p.1) - (q.1 - p.1) * (x - p.0) >= 0.0
+            })
+        };
+        let mut state = 99u32;
+        let img = image::RgbImage::from_fn(w, h, |x, y| {
+            state ^= state << 13;
+            state ^= state >> 17;
+            state ^= state << 5;
+            let noise = (state % 7) as i32 - 3;
+            let (xf, yf) = (x as f32, y as f32);
+            let v = if inside(xf, yf) {
+                let text = (yf - 0.2 * hf) as i32 % 30 < 9
+                    && yf > 0.2 * hf
+                    && xf > 0.25 * wf
+                    && xf < 0.75 * wf
+                    && (x / 6) % 4 != 0;
+                if text {
+                    [40; 3]
+                } else {
+                    paper.map(|p| (p as i32 - page_shadow + noise).clamp(0, 255) as u8)
+                }
+            } else {
+                surface.map(|p| (p as i32 + noise).clamp(0, 255) as u8)
+            };
+            image::Rgb(v)
+        });
+        (image::imageops::blur(&img, 1.0), c)
+    }
+
+    /// A page edge is a brightness step in either direction: a cream,
+    /// shadowed or grey page on a whiter surface is still found.
+    #[test]
+    fn page_on_a_brighter_surface_is_found() {
+        let dir = test_dir("bright-surface");
+        let cases = [
+            ("cream-on-white", [238u8, 238, 236], [214u8, 204, 180], 0),
+            (
+                "white-in-shadow-on-white",
+                [236, 236, 234],
+                [236, 234, 230],
+                25,
+            ),
+            ("grey-on-white-sheet", [245, 245, 245], [205, 205, 200], 0),
+            ("white-on-wood", [110, 80, 50], [236, 234, 230], 0),
+        ];
+        let mut failures = Vec::new();
+        for (name, surface, paper, shadow) in cases {
+            let (img, truth) = page_on_brighter_surface(surface, paper, shadow);
+            let found =
+                detect_page_quad(None, save(&dir, &format!("{name}.jpg"), &img), false).unwrap();
+            let corners = found.quad.corners();
+            let worst = truth
+                .iter()
+                .map(|t| {
+                    corners
+                        .iter()
+                        .map(|c| ((c.x - t.0).powi(2) + (c.y - t.1).powi(2)).sqrt())
+                        .fold(f32::MAX, f32::min)
+                })
+                .fold(0f32, f32::max);
+            eprintln!(
+                "{name}: {:?} {:?} worst corner {worst:.1} px",
+                found.source, found.quality
+            );
+            if found.source != QuadSource::Classic || worst > 8.0 {
+                failures.push((name, found.source, worst));
+            }
+        }
+        assert!(failures.is_empty(), "missed pages: {failures:?}");
     }
 
     #[test]
@@ -1108,14 +1461,9 @@ mod tests {
         assert!(worst >= 0.80, "lowest F-measure {worst:.3} in {scores:?}");
     }
 
-    /// Reads synthetic photos with the Latin v5 recognizer found under
-    /// `OKUMAHANE_OCR_MODELS`, once as photographed and once after detection
-    /// and gray processing, and compares character error rates. The photos
-    /// are 1200 × 1600, a page shot from some distance, where perspective and
-    /// small text make the raw photo hard to read.
-    #[test]
-    #[ignore = "needs local OCR models"]
-    fn printed_ocr_cer_drops_after_processing() {
+    /// Reads an RGB page with the Latin v5 recognizer found under
+    /// `OKUMAHANE_OCR_MODELS`; lines are joined top to bottom.
+    fn latin_reader() -> impl Fn(&image::RgbImage) -> String {
         use crate::book_ocr::{LatinV5Models, ocr_page_lines};
         let base =
             PathBuf::from(std::env::var("OKUMAHANE_OCR_MODELS").expect("OKUMAHANE_OCR_MODELS"));
@@ -1136,7 +1484,7 @@ mod tests {
         let catalog = crate::book_translate::test_support::catalog_handle(
             &crate::book_translate::test_support::empty_base_dir(),
         );
-        let read = |img: &image::RgbImage| -> String {
+        move |img: &image::RgbImage| -> String {
             let rgba: Vec<u8> = img.pixels().flat_map(|q| [q[0], q[1], q[2], 255]).collect();
             let mut lines = ocr_page_lines(
                 catalog.clone(),
@@ -1153,7 +1501,97 @@ mod tests {
                 .map(|l| l.text.as_str())
                 .collect::<Vec<_>>()
                 .join("\n")
+        }
+    }
+
+    /// Share of the Turkish letters with marks (ç, ğ, ı, ö, ş, ü, any case)
+    /// in `truth` that `found` also contains, counted per letter.
+    fn diacritic_recall(truth: &str, found: &str) -> (usize, usize) {
+        let count = |s: &str, c: char| {
+            s.chars()
+                .flat_map(char::to_lowercase)
+                .filter(|&x| x == c)
+                .count()
         };
+        let (mut kept, mut total) = (0, 0);
+        for c in ['ç', 'ğ', 'ı', 'ö', 'ş', 'ü'] {
+            let t = count(truth, c);
+            kept += t.min(count(found, c));
+            total += t;
+        }
+        (kept, total)
+    }
+
+    /// Black-and-white output must keep the small marks of Turkish letters
+    /// (the breve of ğ, the cedillas of ş and ç, the dots of ö and ü) that
+    /// lie a few pixels from a letter's stem: losing them turns ğ into g and
+    /// ş into s in the recognized text. Flat phone-resolution photos are
+    /// processed with the true quad in Gray and in Black and White and read
+    /// with the Latin v5 recognizer; B&W must keep nearly every marked
+    /// letter that Gray keeps. The photos are 3000 × 4000; on a page much
+    /// smaller in the photo (about 100 dpi) B&W fills in small letters as a
+    /// whole and Gray is the readable mode.
+    #[test]
+    #[ignore = "needs local OCR models"]
+    fn bw_keeps_turkish_letter_marks_for_ocr() {
+        let read = latin_reader();
+        let dir = test_dir("ocr-marks");
+        let (mut gray_kept, mut bw_kept, mut total) = (0, 0, 0);
+        let mut pages = 0;
+        let mut seed = 0u64;
+        while pages < 4 {
+            seed += 1;
+            let category = SynthCategory::of_seed(seed);
+            if !category.flat_and_whole() {
+                continue;
+            }
+            pages += 1;
+            let (w, h) = category.phone_dims();
+            let p = synth_scan_photo(seed, w, h);
+            let mut kept = [0usize; 2];
+            for (k, mode) in [ColorMode::Gray, ColorMode::BlackWhite]
+                .into_iter()
+                .enumerate()
+            {
+                let out = process(&p, &p.truth, mode, &dir, &format!("{seed}-{mode:?}"));
+                let text = read(&image::DynamicImage::ImageLuma8(out).into_rgb8());
+                let (got, all) = diacritic_recall(&p.text, &text);
+                kept[k] = got;
+                if k == 0 {
+                    total += all;
+                }
+            }
+            eprintln!(
+                "seed {seed} {}: marked letters gray {} bw {} of {}",
+                category.name(),
+                kept[0],
+                kept[1],
+                diacritic_recall(&p.text, &p.text).1
+            );
+            gray_kept += kept[0];
+            bw_kept += kept[1];
+        }
+        let (gray, bw) = (
+            gray_kept as f64 / total as f64,
+            bw_kept as f64 / total as f64,
+        );
+        eprintln!("marked-letter recall gray {gray:.3} bw {bw:.3} ({total} letters)");
+        assert!(bw >= 0.95, "B&W keeps {bw:.3} of marked letters");
+        assert!(bw >= gray - 0.02, "B&W {bw:.3} below Gray {gray:.3}");
+    }
+
+    /// Reads synthetic photos with the Latin v5 recognizer found under
+    /// `OKUMAHANE_OCR_MODELS`, once as photographed and once after detection
+    /// and gray processing, and compares character error rates. The photos
+    /// are 1200 × 1600, a page shot from some distance, where perspective and
+    /// small text make the raw photo hard to read. The assertion is on the
+    /// total: on photos the recognizer already reads well, gray processing
+    /// (CLAHE and sharpening) raises the error rate slightly, and at phone
+    /// resolution both rates are near zero; the per-page rates are printed.
+    #[test]
+    #[ignore = "needs local OCR models"]
+    fn printed_ocr_cer_drops_after_processing() {
+        let read = latin_reader();
         let dir = test_dir("ocr-cer");
         let (mut raw_total, mut processed_total) = (0.0, 0.0);
         let seeds = [1u64, 2, 3, 9, 10, 11];

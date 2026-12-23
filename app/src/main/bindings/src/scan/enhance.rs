@@ -364,6 +364,15 @@ fn image_error(err: ImageError) -> ScanError {
 /// the pixels match the coordinates the user saw. Downscaling is an area
 /// average computed one output row at a time.
 pub(crate) fn decode_capped(path: &Path, max_long: u32) -> Result<(RgbImage, f32), ScanError> {
+    decode_capped_sized(path, max_long).map(|(image, ratio, _)| (image, ratio))
+}
+
+/// [`decode_capped`] that also returns the upright size of the original
+/// image, before capping.
+pub(crate) fn decode_capped_sized(
+    path: &Path,
+    max_long: u32,
+) -> Result<(RgbImage, f32, (u32, u32)), ScanError> {
     let reader = ImageReader::open(path)
         .map_err(ScanError::io)?
         .with_guessed_format()
@@ -379,7 +388,7 @@ pub(crate) fn decode_capped(path: &Path, max_long: u32) -> Result<(RgbImage, f32
     }
     let long = w.max(h);
     if long <= max_long {
-        return Ok((rgb, 1.0));
+        return Ok((rgb, 1.0, (w, h)));
     }
     let ratio = max_long as f64 / long as f64;
     let (dw, dh) = if w >= h {
@@ -391,7 +400,7 @@ pub(crate) fn decode_capped(path: &Path, max_long: u32) -> Result<(RgbImage, f32
     drop(rgb);
     let out = RgbImage::from_raw(dw, dh, small)
         .ok_or_else(|| ScanError::invalid("buffer size mismatch"))?;
-    Ok((out, ratio as f32))
+    Ok((out, ratio as f32, (w, h)))
 }
 
 /// Area-average resize of an interleaved 8-bit buffer. Each output row is
@@ -1460,24 +1469,43 @@ pub(crate) fn sauvola(
     GrayImage::from_raw(w, h, out).ok_or_else(|| ScanError::invalid("buffer size mismatch"))
 }
 
-/// Radius of the neighbourhood that finds a stroke's ink and paper levels.
+/// Radius of the neighbourhood that finds a stroke's ink and paper levels:
+/// wide enough to reach paper past the blurred rim of a stroke and of a
+/// thin line drawn beside it.
 pub(crate) fn stroke_radius(window: u32) -> usize {
-    (window / 16).clamp(2, 4) as usize
+    (window / 16 + 1).clamp(3, 5) as usize
 }
 
 /// Smallest ink-to-paper difference, in grey levels, at which a pixel's
 /// neighbourhood counts as a stroke edge.
 const STROKE_EDGE_CONTRAST: u8 = 40;
 
+/// Smallest amount, summed over the four neighbours, by which a pixel must
+/// be darker than its neighbours to count as a dip of its own. Above the
+/// pixel noise of a processed page, below the dip of a light stroke beside
+/// print.
+const STROKE_DIP_MIN: i32 = 6;
+
 /// Turns ink pixels white when they are lighter than the midpoint between
 /// the darkest and lightest value within `radius`, wherever that range is at
-/// least `STROKE_EDGE_CONTRAST`. Sauvola's threshold sits close to the local
+/// least `STROKE_EDGE_CONTRAST`, one of its eight neighbours is at or below
+/// that midpoint (the pixel is the first one past the crossing), and the
+/// pixel is not darker than its four neighbours by more than
+/// `STROKE_DIP_MIN` in sum. Sauvola's threshold sits close to the local
 /// mean, so it counts the blurred rim of a dark stroke as ink and thickens
 /// print; the midpoint is where a blurred step edge crosses its true
-/// position. The cap only removes ink: paper never turns black, a stroke's
-/// core (its own minimum) stays black, and flat dark areas (range below the
-/// contrast limit) keep Sauvola's result. Only ink pixels are visited, and
-/// no buffer is allocated.
+/// position, and on the light side of that crossing the profile curves
+/// down towards the paper level. A separate lighter stroke next to the
+/// print (pencil, ballpoint) is a dip of its own: darker than its
+/// neighbours, so it keeps Sauvola's result even when the print is its
+/// darkest neighbour. The cap only removes ink: paper never turns black, a
+/// stroke's core stays black, and flat dark areas (range below the
+/// contrast limit) keep Sauvola's result.
+///
+/// The neighbourhood minimum and maximum are separable: running row
+/// extremes (van Herk / Gil-Werman, constant cost per pixel) are kept for
+/// the `2 · radius + 1` rows around the current one, and only ink pixels
+/// combine them vertically. Extra memory is `2 · (2 · radius + 1)` rows.
 pub(crate) fn cap_at_stroke_midpoint(
     gray: &[u8],
     binary: &mut [u8],
@@ -1487,30 +1515,128 @@ pub(crate) fn cap_at_stroke_midpoint(
     cancel: &CancelToken,
 ) -> Result<(), ScanError> {
     let (w, h) = (w as usize, h as usize);
+    if w == 0 || h == 0 {
+        return Ok(());
+    }
+    let k = 2 * radius + 1;
+    let mut row_lo = vec![0u8; k * w];
+    let mut row_hi = vec![0u8; k * w];
+    let mut extremes = RunningExtremes::new(w, radius);
+    let mut filled = 0usize;
     for y in 0..h {
         if y % CANCEL_POLL_ROWS as usize == 0 {
             cancel.check()?;
         }
-        let (ya, yb) = (y.saturating_sub(radius), (y + radius + 1).min(h));
+        let last = (y + radius).min(h - 1);
+        while filled <= last {
+            let slot = (filled % k) * w;
+            extremes.run(
+                &gray[filled * w..(filled + 1) * w],
+                &mut row_lo[slot..slot + w],
+                &mut row_hi[slot..slot + w],
+            );
+            filled += 1;
+        }
+        let (ya, yb) = (y.saturating_sub(radius), last + 1);
         for x in 0..w {
             let i = y * w + x;
             if binary[i] != 0 {
                 continue;
             }
-            let (xa, xb) = (x.saturating_sub(radius), (x + radius + 1).min(w));
             let (mut lo, mut hi) = (u8::MAX, u8::MIN);
             for yy in ya..yb {
-                for &v in &gray[yy * w + xa..yy * w + xb] {
-                    lo = lo.min(v);
-                    hi = hi.max(v);
-                }
+                let slot = (yy % k) * w + x;
+                lo = lo.min(row_lo[slot]);
+                hi = hi.max(row_hi[slot]);
             }
-            if hi - lo >= STROKE_EDGE_CONTRAST && 2 * gray[i] as u16 > lo as u16 + hi as u16 {
+            let v = gray[i];
+            if hi - lo < STROKE_EDGE_CONTRAST || 2 * v as u16 <= lo as u16 + hi as u16 {
+                continue;
+            }
+            if x == 0 || y == 0 || x + 1 == w || y + 1 == h {
+                continue;
+            }
+            let near = [gray[i - 1], gray[i + 1], gray[i - w], gray[i + w]];
+            let mid2 = lo as u16 + hi as u16;
+            let diagonal = [
+                gray[i - w - 1],
+                gray[i - w + 1],
+                gray[i + w - 1],
+                gray[i + w + 1],
+            ];
+            let beside_core = near
+                .iter()
+                .chain(&diagonal)
+                .any(|&n| 2 * (n as u16) <= mid2);
+            let around: i32 = near.iter().map(|&n| n as i32).sum();
+            // Only the first pixel past the midpoint crossing is rim; a dip of
+            // its own is a separate light stroke.
+            if beside_core && around - 4 * v as i32 <= STROKE_DIP_MIN {
                 binary[i] = 255;
             }
         }
     }
     Ok(())
+}
+
+/// Running minimum and maximum over `2 · radius + 1` samples of a row, with
+/// the window clipped at the row ends (van Herk / Gil-Werman: block prefix
+/// and suffix extremes, three comparisons per sample and extreme).
+struct RunningExtremes {
+    radius: usize,
+    prefix_lo: Vec<u8>,
+    suffix_lo: Vec<u8>,
+    prefix_hi: Vec<u8>,
+    suffix_hi: Vec<u8>,
+}
+
+impl RunningExtremes {
+    fn new(width: usize, radius: usize) -> Self {
+        let k = 2 * radius + 1;
+        let padded = (width + 2 * radius).div_ceil(k) * k;
+        Self {
+            radius,
+            prefix_lo: vec![0; padded],
+            suffix_lo: vec![0; padded],
+            prefix_hi: vec![0; padded],
+            suffix_hi: vec![0; padded],
+        }
+    }
+
+    fn run(&mut self, row: &[u8], lo: &mut [u8], hi: &mut [u8]) {
+        let r = self.radius;
+        let k = 2 * r + 1;
+        let n = self.prefix_lo.len();
+        // Padded sample j is row[j − r]; padding never wins (255 for the
+        // minimum, 0 for the maximum).
+        let at = |j: usize| -> Option<u8> { j.checked_sub(r).and_then(|x| row.get(x).copied()) };
+        for j in 0..n {
+            let (vl, vh) = at(j).map_or((u8::MAX, u8::MIN), |v| (v, v));
+            if j % k == 0 {
+                self.prefix_lo[j] = vl;
+                self.prefix_hi[j] = vh;
+            } else {
+                self.prefix_lo[j] = self.prefix_lo[j - 1].min(vl);
+                self.prefix_hi[j] = self.prefix_hi[j - 1].max(vh);
+            }
+        }
+        for j in (0..n).rev() {
+            let (vl, vh) = at(j).map_or((u8::MAX, u8::MIN), |v| (v, v));
+            if j % k == k - 1 {
+                self.suffix_lo[j] = vl;
+                self.suffix_hi[j] = vh;
+            } else {
+                self.suffix_lo[j] = self.suffix_lo[j + 1].min(vl);
+                self.suffix_hi[j] = self.suffix_hi[j + 1].max(vh);
+            }
+        }
+        // Output x covers padded samples x ..= x + 2r.
+        for x in 0..row.len() {
+            let e = x + 2 * r;
+            lo[x] = self.suffix_lo[x].min(self.prefix_lo[e]);
+            hi[x] = self.suffix_hi[x].max(self.prefix_hi[e]);
+        }
+    }
 }
 
 /// Sauvola over one integral of the whole image; reference for the strip path.
@@ -2649,6 +2775,94 @@ mod tests {
             ink(&pencil) as f64 >= 0.9 * pencil_area as f64,
             "pencil lost: {} of {pencil_area}",
             ink(&pencil)
+        );
+    }
+
+    #[test]
+    fn running_extremes_match_brute_force() {
+        let mut state = 7u32;
+        for (width, radius) in [(1usize, 2usize), (5, 4), (9, 4), (37, 2), (64, 3)] {
+            let row: Vec<u8> = (0..width)
+                .map(|_| {
+                    state = state.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+                    (state >> 16) as u8
+                })
+                .collect();
+            let mut ext = RunningExtremes::new(width, radius);
+            let (mut lo, mut hi) = (vec![0u8; width], vec![0u8; width]);
+            ext.run(&row, &mut lo, &mut hi);
+            for x in 0..width {
+                let win = &row[x.saturating_sub(radius)..(x + radius + 1).min(width)];
+                assert_eq!(
+                    lo[x],
+                    *win.iter().min().unwrap(),
+                    "min w{width} r{radius} x{x}"
+                );
+                assert_eq!(
+                    hi[x],
+                    *win.iter().max().unwrap(),
+                    "max w{width} r{radius} x{x}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn stroke_cap_keeps_light_strokes_beside_print() {
+        // A pencil or ballpoint stroke 1–3 px from a dark printed bar, as a
+        // correction or underline touching the print. Its darkest
+        // neighbour is the print, not the stroke itself, so a cap that took
+        // the print as the stroke's ink level would erase it. The cap may
+        // not remove what Sauvola keeps here. A 1 px stroke 1 px from the
+        // print is no longer separate after the blur: it counts as kept
+        // when its row has ink on the stroke or in the gap, joined to the
+        // print.
+        let window = sauvola_window(2480, 3508);
+        let mut report = Vec::new();
+        let mut lost = Vec::new();
+        for (light, thick) in [(170u8, 2u32), (150, 2), (120, 2), (110, 1), (130, 1)] {
+            for gap in [1u32, 2, 3] {
+                let (w, h) = (200u32, 120u32);
+                let mut img = GrayImage::from_pixel(w, h, Luma([238]));
+                for y in 20..100 {
+                    for x in 60..65 {
+                        img.put_pixel(x, y, Luma([35]));
+                    }
+                    for x in 65 + gap..65 + gap + thick {
+                        img.put_pixel(x, y, Luma([light]));
+                    }
+                }
+                let img = image::imageops::blur(&img, 1.3);
+                let from = if thick == 1 && gap == 1 { 65 } else { 65 + gap };
+                let rows_kept = |o: &[u8]| {
+                    (20..100u32)
+                        .filter(|&y| (from..65 + gap + thick).any(|x| o[(y * w + x) as usize] == 0))
+                        .count()
+                };
+                let mut out = sauvola(&img, window, DEFAULT_SAUVOLA_K, 64, &never())
+                    .unwrap()
+                    .into_raw();
+                let plain = rows_kept(&out);
+                cap_at_stroke_midpoint(
+                    img.as_raw(),
+                    &mut out,
+                    w,
+                    h,
+                    stroke_radius(window),
+                    &never(),
+                )
+                .unwrap();
+                let capped = rows_kept(&out);
+                report.push(format!("{light}/{thick}px gap {gap}: {plain} -> {capped}"));
+                if (capped as f64) < 0.9 * plain as f64 {
+                    lost.push((light, thick, gap, plain, capped));
+                }
+            }
+        }
+        eprintln!("{}", report.join("\n"));
+        assert!(
+            lost.is_empty(),
+            "strokes erased (light, px, gap, sauvola rows, capped rows): {lost:?}"
         );
     }
 
