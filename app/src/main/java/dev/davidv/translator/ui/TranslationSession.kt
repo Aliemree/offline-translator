@@ -272,7 +272,7 @@ class TranslationSession(
   }
 
   fun setDefaultTarget(language: Language) {
-    settingsManager.update { it.copy(defaultTargetLanguageCode = language.code) }
+    settingsManager.update { it.copy(defaultTargetLanguageCode = language.code, defaultTargetChosen = true) }
     when (val selection = _selection.value) {
       // Settings is reachable before any pair is installed; the saved default is what the
       // first selection starts from once one is.

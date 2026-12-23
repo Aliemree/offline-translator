@@ -49,6 +49,8 @@ class SettingsManager(
     val defaults = AppSettings()
 
     val defaultTargetLanguageCode = prefs.getString("default_target_language", null) ?: defaults.defaultTargetLanguageCode
+    // A target stored before the flag existed was written by a user choice or kept as one.
+    val defaultTargetChosen = prefs.getBoolean("default_target_chosen", prefs.contains("default_target_language"))
     val defaultSource = prefs.getString("default_source_language", null)?.let(StoredSource::parse) ?: defaults.defaultSource
 
     val catalogIndexUrl =
@@ -166,6 +168,7 @@ class SettingsManager(
 
     return AppSettings(
       defaultTargetLanguageCode = defaultTargetLanguageCode,
+      defaultTargetChosen = defaultTargetChosen,
       defaultSource = defaultSource,
       catalogIndexUrl = catalogIndexUrl,
       backgroundMode = backgroundMode,
@@ -219,8 +222,11 @@ class SettingsManager(
     newSettings: AppSettings,
   ) {
     prefs.edit().apply {
-      if (newSettings.defaultTargetLanguageCode != currentSettings.defaultTargetLanguageCode) {
+      if (newSettings.defaultTargetLanguageCode != currentSettings.defaultTargetLanguageCode ||
+        newSettings.defaultTargetChosen != currentSettings.defaultTargetChosen
+      ) {
         putString("default_target_language", newSettings.defaultTargetLanguageCode)
+        putBoolean("default_target_chosen", newSettings.defaultTargetChosen)
       }
       if (newSettings.defaultSource != currentSettings.defaultSource) {
         putString("default_source_language", newSettings.defaultSource.encoded)

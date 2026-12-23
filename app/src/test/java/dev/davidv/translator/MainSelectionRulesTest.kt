@@ -285,6 +285,37 @@ class MainSelectionRulesTest {
   }
 
   @Test
+  fun `an automatic english fallback becomes turkish once turkish is installed`() {
+    val fallback = usableDefaults(AppSettings(), availability(both(de)))
+    assertEquals("en", fallback.defaultTargetLanguageCode)
+    assertEquals(false, fallback.defaultTargetChosen)
+    assertEquals("tr", usableDefaults(fallback, availability(both(de, tr))).defaultTargetLanguageCode)
+  }
+
+  @Test
+  fun `an explicitly chosen target never changes while it is installed`() {
+    val settings = AppSettings(defaultTargetLanguageCode = "en", defaultTargetChosen = true)
+    assertEquals(settings, usableDefaults(settings, availability(both(de, tr))))
+  }
+
+  @Test
+  fun `a chosen target that is deleted falls back and may become turkish later`() {
+    val settings = AppSettings(defaultTargetLanguageCode = "es", defaultTargetChosen = true)
+    val fallback = usableDefaults(settings, availability(both(de)))
+    assertEquals("en", fallback.defaultTargetLanguageCode)
+    assertEquals(false, fallback.defaultTargetChosen)
+    assertEquals("tr", usableDefaults(fallback, availability(both(de, tr))).defaultTargetLanguageCode)
+  }
+
+  @Test
+  fun `a stored target that is not installed resolves to an installed one`() {
+    assertEquals("en", usableTargetCode("tr", availability(both(de))))
+    assertEquals("tr", usableTargetCode("tr", availability(both(de, tr))))
+    assertEquals("es", usableTargetCode("tr", availability(setOf(en to es))))
+    assertEquals("tr", usableTargetCode("tr", availability(emptySet())))
+  }
+
+  @Test
   fun `default source survives storage`() {
     listOf(StoredSource.Auto, StoredSource.Fixed("fr")).forEach { source ->
       assertEquals(source, StoredSource.parse(source.encoded))

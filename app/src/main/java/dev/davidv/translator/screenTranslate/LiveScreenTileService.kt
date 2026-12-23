@@ -22,8 +22,10 @@ import android.os.Build
 import android.service.quicksettings.TileService
 import android.widget.Toast
 import androidx.annotation.RequiresApi
+import dev.davidv.translator.LanguageAvailabilityState
 import dev.davidv.translator.R
 import dev.davidv.translator.TranslatorApplication
+import dev.davidv.translator.usableTargetCode
 
 /**
  *  Quick Settings tile that starts live screen translation with the user's
@@ -48,7 +50,11 @@ class LiveScreenTileService : TileService() {
       ScreenCaptureRequestActivity.intent(
         this,
         sourceCode = sourceCode,
-        targetCode = settings.defaultTargetLanguageCode,
+        targetCode =
+          usableTargetCode(
+            settings.defaultTargetLanguageCode,
+            LanguageAvailabilityState.of(app.catalogRepository.catalog.value),
+          ),
         isAutoSource = false,
       )
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {

@@ -146,7 +146,8 @@ class AidlTranslationService : Service() {
         callback.onTranslationError(err)
         return@launch
       }
-      val to = toLanguage ?: catalog.languageByCode(settingsManager.settings.value.defaultTargetLanguageCode)
+      val defaultTarget = usableTargetCode(settingsManager.settings.value.defaultTargetLanguageCode, LanguageAvailabilityState.of(catalog))
+      val to = toLanguage ?: catalog.languageByCode(defaultTarget)
       if (to == null) {
         val err =
           TranslationError().apply {

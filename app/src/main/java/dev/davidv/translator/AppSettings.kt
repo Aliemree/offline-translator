@@ -37,10 +37,15 @@ enum class HttpServerBindMode(
   ALL_INTERFACES(R.string.settings_http_server_bind_all),
 }
 
+// Turkish is the reading language of this app; a language that is not installed falls back to
+// English in every selection rule.
+const val DEFAULT_TARGET_LANGUAGE_CODE = "tr"
+
 data class AppSettings(
-  // Turkish is the reading language of this app; a language that is not installed falls back to
-  // English in every selection rule.
-  val defaultTargetLanguageCode: String = "tr",
+  val defaultTargetLanguageCode: String = DEFAULT_TARGET_LANGUAGE_CODE,
+  // True once the user picked the default target in Settings; an automatic fallback leaves it
+  // false so the target can still move to Turkish when that is installed later.
+  val defaultTargetChosen: Boolean = false,
   val defaultSource: StoredSource = StoredSource.Auto,
   val catalogIndexUrl: String = Constants.DEFAULT_CATALOG_INDEX_URL,
   val backgroundMode: BackgroundMode = BackgroundMode.AUTO_DETECT,

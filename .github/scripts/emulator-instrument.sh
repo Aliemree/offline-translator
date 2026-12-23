@@ -22,6 +22,13 @@ adb install -r "$test_apk" || exit 1
 
 status=0
 
+# Some tests resize the display to model other devices and reset it themselves; a crashed run
+# could leave it resized, so it is reset after every run. A failed reset never fails the gate.
+reset_display() {
+  adb shell wm size reset || true
+  adb shell wm density reset || true
+}
+
 # Fails unless the output reports at least one passing test and holds no failure marker, so a
 # filter that matches nothing cannot pass as `OK (0 tests)`.
 gate() {
@@ -40,18 +47,21 @@ gate() {
 adb logcat -c
 adb shell am instrument -w -r -e package dev.davidv.translator.library "$RUNNER" \
   | tee "$REPORT_DIR/instrument-library.txt"
+reset_display
 adb logcat -d > "$REPORT_DIR/logcat-library.txt" || true
 gate library "$REPORT_DIR/instrument-library.txt"
 
 adb logcat -c
 adb shell am instrument -w -r -e class dev.davidv.translator.ExampleInstrumentedTest "$RUNNER" \
   | tee "$REPORT_DIR/instrument-example.txt"
+reset_display
 adb logcat -d > "$REPORT_DIR/logcat-example.txt" || true
 gate example "$REPORT_DIR/instrument-example.txt"
 
 # Informational baseline of the full upstream androidTest package; never affects the exit status
 # and is bounded so a hung upstream test cannot consume the job's time budget.
 timeout 900 adb shell am instrument -w -r "$RUNNER" | tee "$REPORT_DIR/instrument-baseline-all.txt" || true
+reset_display
 echo "Baseline run finished (informational only)."
 
 exit "$status"

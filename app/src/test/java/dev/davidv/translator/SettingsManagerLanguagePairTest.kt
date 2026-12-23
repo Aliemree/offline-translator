@@ -33,6 +33,24 @@ class SettingsManagerLanguagePairTest {
   }
 
   @Test
+  fun `whether the default target was chosen survives a restart`() {
+    SettingsManager(context).update { it.copy(defaultTargetLanguageCode = "en", defaultTargetChosen = false) }
+    assertEquals(false, SettingsManager(context).settings.value.defaultTargetChosen)
+
+    SettingsManager(context).update { it.copy(defaultTargetLanguageCode = "es", defaultTargetChosen = true) }
+    assertEquals(true, SettingsManager(context).settings.value.defaultTargetChosen)
+  }
+
+  @Test
+  fun `a stored target without the chosen flag counts as chosen`() {
+    context.getSharedPreferences("app_settings", Context.MODE_PRIVATE).edit().putString("default_target_language", "en").commit()
+
+    val settings = SettingsManager(context).settings.value
+    assertEquals("en", settings.defaultTargetLanguageCode)
+    assertEquals(true, settings.defaultTargetChosen)
+  }
+
+  @Test
   fun `a stored default target survives the turkish default`() {
     SettingsManager(context).update { it.copy(defaultTargetLanguageCode = "en") }
 

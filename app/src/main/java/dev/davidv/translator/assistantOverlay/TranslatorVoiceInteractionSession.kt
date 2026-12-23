@@ -39,6 +39,7 @@ import dev.davidv.translator.ui.components.DetectedRegions
 import dev.davidv.translator.ui.components.SelectionSurface
 import dev.davidv.translator.ui.components.SelectionSurfaceState
 import dev.davidv.translator.ui.components.WindowComposeHost
+import dev.davidv.translator.usableTargetCode
 import dev.davidv.translator.wordSelection
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -584,7 +585,12 @@ class TranslatorVoiceInteractionSession(
     }
     runCatching {
       context.startActivity(
-        ScreenCaptureRequestActivity.intent(context, sourceCode, settings.defaultTargetLanguageCode, isAutoSource = false),
+        ScreenCaptureRequestActivity.intent(
+          context,
+          sourceCode,
+          usableTargetCode(settings.defaultTargetLanguageCode, LanguageAvailabilityState.of(catalogRepository.catalog.value)),
+          isAutoSource = false,
+        ),
       )
     }.onFailure { Log.w(tag, "failed to launch live screen translate", it) }
     hide()

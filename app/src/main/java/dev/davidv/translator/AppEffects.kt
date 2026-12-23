@@ -173,15 +173,28 @@ internal fun usableDefaults(
 ): AppSettings {
   val targets = availability.targetLanguages().map { it.code }
   val sources = availability.sourceLanguages().map { it.code }
+  checkNotNull(targets.firstOrNull()) { "installed languages offer no target" }
+  // A user's choice stays while it is installed; an automatic one follows the app default.
+  val chosen = settings.defaultTargetChosen && settings.defaultTargetLanguageCode in targets
   val target =
-    settings.defaultTargetLanguageCode.takeIf { it in targets }
-      ?: "en".takeIf { it in targets }
-      ?: checkNotNull(targets.firstOrNull()) { "installed languages offer no target" }
+    if (chosen) settings.defaultTargetLanguageCode else usableTargetCode(DEFAULT_TARGET_LANGUAGE_CODE, availability)
   // English pivots every pair, so any source other than the target reaches it.
   val source =
     when (val chosen = settings.defaultSource) {
       StoredSource.Auto -> chosen
       is StoredSource.Fixed -> chosen.takeIf { it.code in sources && it.code != target } ?: StoredSource.Auto
     }
-  return settings.copy(defaultTargetLanguageCode = target, defaultSource = source)
+  return settings.copy(defaultTargetLanguageCode = target, defaultTargetChosen = chosen, defaultSource = source)
+}
+
+/**
+ * [code] when it is installed as a target, else English, else the first installed target. With no
+ * target installed nothing can translate, and [code] is returned unchanged.
+ */
+fun usableTargetCode(
+  code: String,
+  availability: LanguageAvailabilityState,
+): String {
+  val targets = availability.targetLanguages().map { it.code }
+  return code.takeIf { it in targets } ?: "en".takeIf { it in targets } ?: targets.firstOrNull() ?: code
 }
