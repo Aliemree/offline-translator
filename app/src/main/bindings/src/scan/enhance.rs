@@ -3,8 +3,8 @@
 //! One page goes through a fixed order of stages: decode (long side capped),
 //! perspective warp by the page quad, quarter turns, fine deskew, illumination
 //! normalization, denoise, brightness/contrast/sharpness, CLAHE (colour and
-//! gray) and Sauvola binarization followed by isolated-speck removal (black
-//! and white). The order follows the
+//! gray) and Sauvola binarization followed by a stroke-width cap and
+//! isolated-speck removal (black and white). The order follows the
 //! dependency between stages: contrast equalization and thresholding must see
 //! a page whose lighting is already flat.
 //!
@@ -309,14 +309,24 @@ fn run_pipeline(
     let encoding = if mode == ColorMode::BlackWhite {
         let gray = GrayImage::from_raw(w, h, data)
             .ok_or_else(|| ScanError::invalid("buffer size mismatch"))?;
-        data = sauvola(
+        let window = sauvola_window(w, h);
+        let mut binary = sauvola(
             &gray,
-            sauvola_window(w, h),
+            window,
             DEFAULT_SAUVOLA_K,
             DEFAULT_SAUVOLA_STRIP_ROWS,
             cancel,
         )?
         .into_raw();
+        cap_at_stroke_midpoint(
+            gray.as_raw(),
+            &mut binary,
+            w,
+            h,
+            stroke_radius(window),
+            cancel,
+        )?;
+        data = binary;
         if request.params.denoise {
             remove_isolated_specks(&mut data, w, h, SPECK_MAX_AREA, SPECK_ISOLATION, cancel)?;
         }
@@ -387,7 +397,7 @@ pub(crate) fn decode_capped(path: &Path, max_long: u32) -> Result<(RgbImage, f32
 /// Area-average resize of an interleaved 8-bit buffer. Each output row is
 /// accumulated from the source rows it covers, so the only float buffers are
 /// two rows wide.
-fn downscale_area(src: &[u8], sw: u32, sh: u32, ch: usize, dw: u32, dh: u32) -> Vec<u8> {
+pub(crate) fn downscale_area(src: &[u8], sw: u32, sh: u32, ch: usize, dw: u32, dh: u32) -> Vec<u8> {
     let (sw, sh, dw, dh) = (sw as usize, sh as usize, dw as usize, dh as usize);
     let fx = sw as f64 / dw as f64;
     let fy = sh as f64 / dh as f64;
@@ -1448,6 +1458,59 @@ pub(crate) fn sauvola(
         y0 = y1;
     }
     GrayImage::from_raw(w, h, out).ok_or_else(|| ScanError::invalid("buffer size mismatch"))
+}
+
+/// Radius of the neighbourhood that finds a stroke's ink and paper levels.
+pub(crate) fn stroke_radius(window: u32) -> usize {
+    (window / 16).clamp(2, 4) as usize
+}
+
+/// Smallest ink-to-paper difference, in grey levels, at which a pixel's
+/// neighbourhood counts as a stroke edge.
+const STROKE_EDGE_CONTRAST: u8 = 40;
+
+/// Turns ink pixels white when they are lighter than the midpoint between
+/// the darkest and lightest value within `radius`, wherever that range is at
+/// least `STROKE_EDGE_CONTRAST`. Sauvola's threshold sits close to the local
+/// mean, so it counts the blurred rim of a dark stroke as ink and thickens
+/// print; the midpoint is where a blurred step edge crosses its true
+/// position. The cap only removes ink: paper never turns black, a stroke's
+/// core (its own minimum) stays black, and flat dark areas (range below the
+/// contrast limit) keep Sauvola's result. Only ink pixels are visited, and
+/// no buffer is allocated.
+pub(crate) fn cap_at_stroke_midpoint(
+    gray: &[u8],
+    binary: &mut [u8],
+    w: u32,
+    h: u32,
+    radius: usize,
+    cancel: &CancelToken,
+) -> Result<(), ScanError> {
+    let (w, h) = (w as usize, h as usize);
+    for y in 0..h {
+        if y % CANCEL_POLL_ROWS as usize == 0 {
+            cancel.check()?;
+        }
+        let (ya, yb) = (y.saturating_sub(radius), (y + radius + 1).min(h));
+        for x in 0..w {
+            let i = y * w + x;
+            if binary[i] != 0 {
+                continue;
+            }
+            let (xa, xb) = (x.saturating_sub(radius), (x + radius + 1).min(w));
+            let (mut lo, mut hi) = (u8::MAX, u8::MIN);
+            for yy in ya..yb {
+                for &v in &gray[yy * w + xa..yy * w + xb] {
+                    lo = lo.min(v);
+                    hi = hi.max(v);
+                }
+            }
+            if hi - lo >= STROKE_EDGE_CONTRAST && 2 * gray[i] as u16 > lo as u16 + hi as u16 {
+                binary[i] = 255;
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Sauvola over one integral of the whole image; reference for the strip path.
@@ -2526,6 +2589,67 @@ mod tests {
             "pencil kept {kept}/{total}"
         );
         assert_eq!(paper_black, 0, "paper turned black");
+    }
+
+    #[test]
+    fn stroke_cap_keeps_blurred_print_at_printed_width() {
+        // Dark 4 px bars on paper, blurred like a phone photo: Sauvola alone
+        // counts the blurred rim as ink (about 1.5 times the printed area);
+        // the midpoint cap must bring the ink area back to the printed area
+        // without dropping a bar or the pencil line drawn beside them.
+        let (w, h) = (800u32, 300u32);
+        let mut printed = vec![false; (w * h) as usize];
+        let mut pencil = vec![false; (w * h) as usize];
+        let mut img = GrayImage::from_pixel(w, h, Luma([238]));
+        for x0 in (40..560).step_by(24) {
+            for y in 40..260 {
+                for x in x0..x0 + 4 {
+                    img.put_pixel(x, y, Luma([35]));
+                    printed[(y * w + x) as usize] = true;
+                }
+            }
+        }
+        for y in 40..260 {
+            for x in 680..683 {
+                img.put_pixel(x, y, Luma([170]));
+                pencil[(y * w + x) as usize] = true;
+            }
+        }
+        let img = image::imageops::blur(&img, 1.3);
+        let window = sauvola_window(2480, 3508);
+        let mut out = sauvola(&img, window, DEFAULT_SAUVOLA_K, 64, &never())
+            .unwrap()
+            .into_raw();
+        cap_at_stroke_midpoint(
+            img.as_raw(),
+            &mut out,
+            w,
+            h,
+            stroke_radius(window),
+            &never(),
+        )
+        .unwrap();
+        let ink = |mask: &[bool]| {
+            out.iter()
+                .zip(mask)
+                .filter(|(v, m)| **m && **v == 0)
+                .count()
+        };
+        let printed_area = printed.iter().filter(|m| **m).count();
+        let ink_left = out
+            .iter()
+            .enumerate()
+            .filter(|(i, v)| (*i as u32 % w) < 600 && **v == 0)
+            .count();
+        let ratio = ink_left as f64 / printed_area as f64;
+        assert!((0.9..=1.15).contains(&ratio), "ink/printed area {ratio:.2}");
+        assert!(ink(&printed) as f64 >= 0.9 * printed_area as f64);
+        let pencil_area = pencil.iter().filter(|m| **m).count();
+        assert!(
+            ink(&pencil) as f64 >= 0.9 * pencil_area as f64,
+            "pencil lost: {} of {pencil_area}",
+            ink(&pencil)
+        );
     }
 
     #[test]

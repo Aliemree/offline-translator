@@ -193,6 +193,74 @@ jobs:
         if-no-files-found: warn
         retention-days: 30
 
+  rust-host:
+    # Host-side Rust checks: scan unit tests and the synthetic scan-quality set,
+    # gated on the corner-detection targets.
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      packages: write
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+      with:
+        submodules: 'recursive'
+
+    - name: Compute image tag
+      id: img
+      run: |
+        OWNER=$(echo "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')
+        echo "tag=ghcr.io/$OWNER/translator-build:$(sha256sum Dockerfile | cut -c1-12)" >> $GITHUB_OUTPUT
+
+    - name: Log in to GHCR
+      uses: docker/login-action@v3
+      with:
+        registry: ghcr.io
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
+
+    - name: Pull or build image
+      run: |
+        TAG=${{ steps.img.outputs.tag }}
+        if ! docker pull "$TAG" 2>/dev/null; then
+          echo "Image missing, building..."
+          docker build -t "$TAG" .
+          docker push "$TAG"
+        fi
+
+    - name: Cache host Rust build outputs
+      uses: actions/cache@v4
+      with:
+        path: app/src/main/bindings/target/host
+        key: rust-host-${{ hashFiles('app/src/main/bindings/Cargo.lock') }}
+        restore-keys: |
+          rust-host-
+
+    - name: Scan tests and synthetic scan set
+      run: |
+        docker run --rm \
+          -v ${{ github.workspace }}:/build/build/dev.davidv.translator/ \
+          -e CARGO_TARGET_DIR=/build/build/dev.davidv.translator/app/src/main/bindings/target/host \
+          --user $(id -u):$(id -g) \
+          ${{ steps.img.outputs.tag }} \
+          bash -euo pipefail -c '
+            M=app/src/main/bindings/Cargo.toml
+            # Default features: several ungated modules need more than `scan`.
+            cargo test --manifest-path "$M" --lib scan::
+            cargo run --manifest-path "$M" --features scan-eval \
+              --example scan_eval -- --count 40 --seed 7 --out eval-data/scan --assert-targets
+          '
+
+    - name: Upload scan evaluation report
+      if: ${{ always() }}
+      uses: actions/upload-artifact@v4
+      with:
+        name: scan-eval-report
+        path: eval-data/scan/report.json
+        if-no-files-found: ignore
+        retention-days: 30
+
   emulator-tests:
     needs: build
     # Runs whenever the emulator APKs could have been produced, so a failing release or

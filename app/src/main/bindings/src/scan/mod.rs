@@ -1,4 +1,5 @@
-//! Document scanning: page processing, shared error and cancellation types.
+//! Document scanning: page corner detection, page processing, shared error
+//! and cancellation types.
 //!
 //! Everything here runs on the device. Inputs are files the app already holds
 //! and outputs are files next to them; nothing is sent over a network.
@@ -6,8 +7,12 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+pub mod detect;
 pub mod enhance;
+#[cfg(any(test, feature = "scan-eval"))]
+pub mod synth;
 
+pub use detect::{QuadDetection, QuadSource, detect_page_quad, detect_quad_rgba};
 pub use enhance::{
     ColorMode, FilterParams, MAX_LONG_SIDE, PageEncoding, ProcessRequest, ProcessedPageInfo,
     process_page,

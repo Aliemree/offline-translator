@@ -25,3 +25,5 @@ signed/
 __pycache__
 .signing/
 .gradle-home/
+# Evaluation outputs (synthetic and public-domain data only); never committed.
+eval-data/

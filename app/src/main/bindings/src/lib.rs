@@ -17,7 +17,10 @@ pub mod selection;
 pub mod transliterate;
 pub mod uniffi_catalog;
 
-#[cfg(test)]
+// The synthetic scan set renders its pages from these PDFs, so the writer is
+// also built for the `scan-eval` example.
+#[cfg(any(test, feature = "scan-eval"))]
+#[cfg_attr(not(test), allow(dead_code))]
 mod test_pdf;
 
 #[cfg(all(feature = "planar-tracker", target_os = "android"))]

@@ -28,6 +28,12 @@ ppocr = ["translator/ppocr", "dep:translator-ocr", "dep:image"]
 planar-tracker = ["translator/planar-tracker"]
 http = ["translator/http"]
 scan = ["pdf", "ppocr", "doc-align", "dep:lopdf", "dep:fax", "dep:fst"]
+# Synthetic scan-quality set and the `scan_eval` example; never shipped.
+scan-eval = ["scan"]
+
+[[example]]
+name = "scan_eval"
+required-features = ["scan-eval"]
 
 [dependencies]
 adblock = { version = "0.12.2", default-features = false, features = ["full-regex-handling", "embedded-domain-resolver"] }
