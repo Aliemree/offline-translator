@@ -16,7 +16,7 @@ class PaneParagraphsTest {
 
   @Test
   fun untranslatedParagraphsFlowAsOneItemEach() {
-    val items = paneItems(listOf(segment(0, 0), segment(1, 0), segment(2, 0), segment(3, 1)), translating = false)
+    val items = paneItems(listOf(segment(0, 0), segment(1, 0), segment(2, 0), segment(3, 1)), translating = false, pairs = true)
 
     assertEquals(listOf(listOf("p0:s0", "p0:s1", "p0:s2"), listOf("p0:s3")), items.map { item -> item.segments.map { it.id } })
     assertEquals(listOf(true, true), items.map { it.flowing })
@@ -29,6 +29,7 @@ class PaneParagraphsTest {
       paneItems(
         listOf(segment(0, 0, "Bir."), segment(1, 0, "İki."), segment(2, 1, "Üç.")),
         translating = false,
+        pairs = true,
       )
 
     assertEquals(listOf("p0:s0", "p0:s1", "p0:s2"), items.map { it.key })
@@ -42,6 +43,7 @@ class PaneParagraphsTest {
       paneItems(
         listOf(segment(0, 0, "Bir.", TranslationStatus.SUSPECT), segment(1, 0, status = TranslationStatus.FAILED)),
         translating = false,
+        pairs = true,
       )
 
     assertEquals(listOf(false, false), items.map { it.flowing })
@@ -49,14 +51,14 @@ class PaneParagraphsTest {
 
   @Test
   fun pendingSentencesStayRowsSoTheirTranslationsFillInPlace() {
-    val items = paneItems(listOf(segment(0, 0), segment(1, 0)), translating = true)
+    val items = paneItems(listOf(segment(0, 0), segment(1, 0)), translating = true, pairs = true)
 
     assertEquals(listOf(false, false), items.map { it.flowing })
   }
 
   @Test
   fun failedParagraphFlows() {
-    val items = paneItems(listOf(segment(0, 0, status = TranslationStatus.FAILED)), translating = false)
+    val items = paneItems(listOf(segment(0, 0, status = TranslationStatus.FAILED)), translating = false, pairs = true)
 
     assertEquals(listOf(true), items.map { it.flowing })
   }
@@ -77,10 +79,32 @@ class PaneParagraphsTest {
 
   @Test
   fun indexOfSegmentFindsTheItemThatHoldsIt() {
-    val items = paneItems(listOf(segment(0, 0), segment(1, 0), segment(2, 1, "Üç.")), translating = false)
+    val items = paneItems(listOf(segment(0, 0), segment(1, 0), segment(2, 1, "Üç.")), translating = false, pairs = true)
 
     assertEquals(0, items.indexOfSegment("p0:s1"))
     assertEquals(1, items.indexOfSegment("p0:s2"))
     assertEquals(-1, items.indexOfSegment("p9:s0"))
+  }
+
+  @Test
+  fun withoutPairsEveryParagraphFlowsEvenWhileTranslating() {
+    val segments =
+      listOf(
+        segment(0, 0, "Bir."),
+        segment(1, 0),
+        segment(2, 0, status = TranslationStatus.FAILED),
+        segment(3, 1, "Dört."),
+      )
+    val items = paneItems(segments, translating = true, pairs = false)
+
+    assertEquals(listOf(listOf("p0:s0", "p0:s1", "p0:s2"), listOf("p0:s3")), items.map { item -> item.segments.map { it.id } })
+    assertEquals(listOf(true, true), items.map { it.flowing })
+  }
+
+  @Test
+  fun flowTextShowsTheTranslationAndFallsBackToTheSource() {
+    val flow = flowText(listOf(segment(0, 0, "Merhaba.", source = "Hello."), segment(1, 0, source = "World.")))
+
+    assertEquals("Merhaba. World.", flow.text)
   }
 }

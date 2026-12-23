@@ -226,6 +226,9 @@ fun ReaderScreen(
                       onSync = { viewModel.requestPage(text.panePage.value) },
                       onOpenLanguageManager = onOpenLanguageManager,
                       onChooseLanguage = { showLanguages = true },
+                      // Beside the page ("İkisi") a translation stands over its source; alone, the
+                      // pane reads like a book.
+                      pairs = mode == ViewMode.BOTH,
                       modifier = paneModifier,
                     )
                   }
@@ -288,6 +291,7 @@ private fun ReaderPane(
   onSync: () -> Unit,
   onOpenLanguageManager: () -> Unit,
   onChooseLanguage: () -> Unit,
+  pairs: Boolean,
   modifier: Modifier = Modifier,
 ) {
   val pane by text.pane.collectAsStateWithLifecycle()
@@ -314,6 +318,7 @@ private fun ReaderPane(
     onDismissOcrPrompt = text::dismissOcrPrompt,
     languageName = languageName,
     packDownload = packDownload,
+    pairs = pairs,
     packActions =
       remember(text, onOpenLanguageManager) {
         PackDownloadActions(

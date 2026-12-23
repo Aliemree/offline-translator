@@ -9,6 +9,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.ClipboardManager
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -23,6 +24,7 @@ import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertWidthIsAtLeast
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onNodeWithTag
@@ -118,6 +120,7 @@ class TranslationPaneTest {
     clipboard: ClipboardManager = FakeClipboard(),
     packDownload: PackDownload = PackDownload.Idle,
     highlightedSegmentId: String? = null,
+    pairs: Boolean = true,
   ): Calls {
     val calls = Calls()
     rule.setContent {
@@ -150,6 +153,7 @@ class TranslationPaneTest {
                 onOpenLanguageManager = { calls.languageManagerOpens++ },
               ),
             highlightedSegmentId = highlightedSegmentId,
+            pairs = pairs,
           )
         }
       }
@@ -243,6 +247,68 @@ class TranslationPaneTest {
     rule.onNodeWithTag("pane-copy").assertIsDisplayed().performClick()
     assertEquals("İkinci cümle de burada.", clipboard.copied?.text)
     assertTrue("a long press does not also select: ${calls.selected}", calls.selected.isEmpty())
+  }
+
+  @Test
+  fun translationViewFlowsTranslationsAndTapSelects() {
+    val calls = show(ready(segment(0, "Hello there."), segment(1, "Good night.")), pairs = false)
+
+    assertEquals(listOf("tr: Hello there.", "tr: Good night."), rule.flowSentences().map { it.text })
+    rule.onNodeWithTag("pane-segment-p0:s0").assertDoesNotExist()
+    rule.clickFlowSentence("p0:s1")
+    assertEquals(listOf("p0:s1"), calls.selected)
+  }
+
+  @Test
+  fun sentencesStillTranslatingFlowInlineAndFaded() {
+    val segments = listOf(segment(0, "Hello there."), untranslated(1, "Good night."))
+    show(PaneState.Ready(0, segments, translating = true, ocrQualityLow = false), pairs = false)
+
+    assertEquals(listOf("tr: Hello there.", "Good night."), rule.flowSentences().map { it.text })
+    rule.onNodeWithTag("pane-segment-p0:s1").assertDoesNotExist()
+    val styles = linkStyles(rule.flowSentence("p0:s1"))
+    assertEquals(null, styles["p0:s0"])
+    assertTrue("pending sentence is faded", styles["p0:s1"]?.color?.let { it != Color.Unspecified } == true)
+  }
+
+  @Test
+  fun failedSentenceOffersRetryFromItsMenu() {
+    val calls =
+      show(
+        ready(segment(0, "Hello there."), untranslated(1, "Untranslatable.", status = TranslationStatus.FAILED)),
+        pairs = false,
+      )
+
+    rule.onNodeWithText(context.getString(R.string.pane_segment_failed)).assertIsDisplayed()
+    rule.longClickFlowSentence("p0:s1")
+    rule.onNodeWithTag("pane-sentence-retry").assertIsDisplayed().performClick()
+    assertEquals(1, calls.retries)
+    rule.onNodeWithTag("pane-sentence-retry").assertDoesNotExist()
+  }
+
+  @Test
+  fun tapPastTheEndOfALineSelectsTheSentenceThere() {
+    val calls = show(ready(untranslated(0, "Bir."), untranslated(1, "İki.")))
+
+    val sentence = rule.flowSentence("p0:s1")
+    val layout = sentence.layout()
+    val line = layout.getLineForOffset(sentence.range.first)
+    val position = Offset(layout.size.width - 4f, (layout.getLineTop(line) + layout.getLineBottom(line)) / 2)
+    rule.onNodeWithTag("pane-paragraph-p0:s0", useUnmergedTree = true).performTouchInput { click(position) }
+    assertEquals(listOf("p0:s1"), calls.selected)
+  }
+
+  @Test
+  fun highlightInALongParagraphScrollsItsLineIntoView() {
+    val sentences = (0 until 80).map { untranslated(it, "Uzun paragrafın $it. cümlesi burada sürer ve biter.") }
+    show(PaneState.Ready(0, sentences, translating = false, ocrQualityLow = false), highlightedSegmentId = "p0:s79")
+
+    rule.waitForIdle()
+    val sentence = rule.flowSentence("p0:s79")
+    val layout = sentence.layout()
+    val lineTop = sentence.node.positionInRoot.y + layout.getLineTop(layout.getLineForOffset(sentence.range.first))
+    val pane = rule.onNodeWithTag("pane-ready").fetchSemanticsNode().boundsInRoot
+    assertTrue("line top $lineTop must lie in the pane $pane", lineTop >= pane.top - 1f && lineTop < pane.bottom)
   }
 
   /** Span style of every sentence link of the paragraph that holds [sentence], by segment id. */

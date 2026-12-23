@@ -12,6 +12,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -25,6 +26,8 @@ import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -56,6 +59,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.AwaitPointerEventScope
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -127,14 +131,16 @@ private fun Modifier.touchTarget(): Modifier = sizeIn(minWidth = MIN_TOUCH_TARGE
  * The text pane: the sentences of [panePage] with their Turkish translations, or what stands in
  * their way (loading, a missing pack, an error, an empty page, an unknown language).
  *
- * A translation is drawn left to right; the source below it, small and faded, follows the
- * direction of its own text, so Hebrew or Arabic sources read right to left. Translated sentences
- * are rows of such pairs. Text without translations (a book that is not translated, or a page
- * whose translation failed) flows as paragraphs, each sentence a link. A tap selects a sentence;
- * a long press offers copy (source, newline, translation) and share. [highlightedSegmentId] marks
- * one sentence in its own color, apart from the selection, and scrolls the list to it when it is
- * off screen; narration uses it for the sentence being read. "Sync" appears while the pane shows another page than the
- * reader ([readerPage]). [languageName] names a catalog code for the missing-pack message; pass
+ * With [pairs] ("İkisi") every translated sentence is a row: its translation, drawn left to
+ * right, over its source, small and faded, in the direction of its own text, so Hebrew or Arabic
+ * sources read right to left. Without [pairs] ("Metin" or "Çeviri"), and for text that has no
+ * translations at all, each paragraph flows as one text whose sentences are links: the
+ * translation of each sentence, or its source while it is translating (faded) or when it failed
+ * (marked). A tap anywhere in a paragraph selects the nearest sentence; a long press offers copy
+ * (source, newline, translation), share, and for a failed sentence a retry. [highlightedSegmentId]
+ * marks one sentence in its own color, apart from the selection, and scrolls it into view;
+ * narration uses it for the sentence being read. "Sync" appears while the pane shows another page
+ * than the reader ([readerPage]). [languageName] names a catalog code for the missing-pack message; pass
  * [catalogLanguageName] of the catalog's languages.
  *
  * [onDownloadPack] gets the missing translation pack. [onDownloadOcrPack] gets OCR: the OCR pack
@@ -165,6 +171,7 @@ fun TranslationPane(
   packDownload: PackDownload = PackDownload.Idle,
   packActions: PackDownloadActions = PackDownloadActions(),
   highlightedSegmentId: String? = null,
+  pairs: Boolean = true,
 ) {
   if (packDownload is PackDownload.Confirm) {
     PackDownloadDialog(packDownload.offer, languageName, packActions)
@@ -202,6 +209,7 @@ fun TranslationPane(
         packDownload,
         packActions,
         highlightedSegmentId,
+        pairs,
       )
     }
     HorizontalDivider()
@@ -224,7 +232,9 @@ private fun PaneContent(
   packDownload: PackDownload,
   packActions: PackDownloadActions,
   highlightedId: String?,
+  pairs: Boolean,
 ) {
+  val list = SentenceListActions(selectedId, highlightedId, pairs, onSelect, onRetry)
   when (state) {
     is PaneState.Loading ->
       Notice(Modifier.testTag("pane-loading")) {
@@ -261,15 +271,7 @@ private fun PaneContent(
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp).testTag("pane-translating"),
           )
         }
-        SegmentList(
-          state.segments,
-          state.translating,
-          panePage,
-          selectedId,
-          highlightedId,
-          onSelect,
-          Modifier.weight(1f).testTag("pane-ready"),
-        )
+        SegmentList(state.segments, state.translating, panePage, list, Modifier.weight(1f).testTag("pane-ready"))
       }
     is PaneState.MissingPack ->
       Notice(Modifier.testTag("pane-missing-pack")) {
@@ -312,7 +314,7 @@ private fun PaneContent(
           }
         }
         if (state.segments.isNotEmpty()) {
-          SegmentList(state.segments, translating = false, panePage, selectedId, highlightedId, onSelect, Modifier.weight(1f))
+          SegmentList(state.segments, translating = false, panePage, list, Modifier.weight(1f))
         }
       }
     is PaneState.EmptyPage ->
@@ -426,24 +428,33 @@ internal fun failureReasonText(reason: FailureReason): Int =
     FailureReason.INTERNAL -> R.string.pane_failure_internal
   }
 
+/** What the sentences of the pane list show and do; see [TranslationPane]. */
+private class SentenceListActions(
+  val selectedId: String?,
+  val highlightedId: String?,
+  val pairs: Boolean,
+  val onSelect: (String) -> Unit,
+  val onRetry: () -> Unit,
+)
+
 /**
- * The sentences of one page; the list starts at the top whenever the page changes. Each paragraph
- * without translations is one flowing text (see [paneItems]); translated sentences are rows. When
- * [highlightedId] changes to a sentence that is not on screen, the list scrolls to its item.
+ * The sentences of one page; the list starts at the top whenever the page changes. Paragraphs
+ * flow or split into rows as [paneItems] decides. When the highlighted sentence is in an item that
+ * is not on screen, the list scrolls to that item; the item then brings the sentence's own lines
+ * into view.
  */
 @Composable
 private fun SegmentList(
   segments: List<PaneSegment>,
   translating: Boolean,
   page: Int,
-  selectedId: String?,
-  highlightedId: String?,
-  onSelect: (String) -> Unit,
+  actions: SentenceListActions,
   modifier: Modifier = Modifier,
 ) {
   key(page) {
     val listState = rememberLazyListState()
-    val items = remember(segments, translating) { paneItems(segments, translating) }
+    val items = remember(segments, translating, actions.pairs) { paneItems(segments, translating, actions.pairs) }
+    val highlightedId = actions.highlightedId
     LaunchedEffect(highlightedId, items) {
       val index = highlightedId?.let { items.indexOfSegment(it) } ?: -1
       if (index >= 0 && listState.layoutInfo.visibleItemsInfo.none { it.index == index }) {
@@ -459,15 +470,15 @@ private fun SegmentList(
             else -> PAIR_GAP
           }
         if (item.flowing) {
-          FlowingParagraph(item.segments, selectedId, highlightedId, onSelect, Modifier.padding(top = gap))
+          FlowingParagraph(item.segments, translating, actions, Modifier.padding(top = gap))
         } else {
           val segment = item.segments.single()
           SegmentRow(
             segment,
-            isSelected = segment.id == selectedId,
+            isSelected = segment.id == actions.selectedId,
             isHighlighted = segment.id == highlightedId,
             isPending = translating && segment.translation == null && segment.status == null,
-            onSelect = onSelect,
+            actions = actions,
             modifier = Modifier.padding(top = gap),
           )
         }
@@ -482,45 +493,67 @@ internal val PaneSentenceRanges = SemanticsPropertyKey<List<Pair<String, IntRang
 private var SemanticsPropertyReceiver.paneSentenceRanges by PaneSentenceRanges
 
 /**
- * One paragraph as a single text, so its sentences run on like the lines of a book. Every
- * sentence is a link: a tap selects it, and screen readers can move from sentence to sentence. The
- * whole paragraph is the touch target. A long press opens copy and share for the sentence under
- * the finger; screen readers reach the same menu through a custom action of the paragraph, for its
- * selected sentence or else its first one. A failed sentence is underlined in the error color.
+ * One paragraph as a single text, so its sentences run on like the lines of a book (see
+ * [flowText] for what each sentence shows). The whole paragraph is the touch target: a tap selects
+ * the sentence at that point, and a tap between sentences or past the end of a line selects the
+ * sentence that character belongs to. Every sentence is also a link, so screen readers can move
+ * from sentence to sentence and activate one. A long press opens the sentence menu for the
+ * sentence under the finger; screen readers reach it through a custom action of the paragraph, for
+ * its selected sentence or else its first one. A sentence still translating is faded and a failed
+ * one is underlined in the error color, with one note under the paragraph. When the highlighted
+ * sentence is here, its lines are brought into view.
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun FlowingParagraph(
   segments: List<PaneSegment>,
-  selectedId: String?,
-  highlightedId: String?,
-  onSelect: (String) -> Unit,
+  translating: Boolean,
+  actions: SentenceListActions,
   modifier: Modifier = Modifier,
 ) {
   var menuFor by remember { mutableStateOf<PaneSegment?>(null) }
   var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
   val flow = remember(segments) { flowText(segments) }
   val colors = MaterialTheme.colorScheme
+  val pendingStyle = SpanStyle(color = colors.onSurfaceVariant)
   val failedStyle = SpanStyle(color = colors.error, textDecoration = TextDecoration.Underline)
   val selectedStyle = SpanStyle(color = colors.onSecondaryContainer, background = colors.secondaryContainer)
   val highlightedStyle = SpanStyle(color = colors.onTertiaryContainer, background = colors.tertiaryContainer)
-  val currentOnSelect by rememberUpdatedState(onSelect)
+  val onSelect by rememberUpdatedState(actions.onSelect)
   val text =
     buildAnnotatedString {
       append(flow.text)
       segments.forEachIndexed { index, segment ->
-        var style: SpanStyle? = if (segment.status == TranslationStatus.FAILED) failedStyle else null
-        if (segment.id == selectedId) style = style?.merge(selectedStyle) ?: selectedStyle
-        if (segment.id == highlightedId) style = style?.merge(highlightedStyle) ?: highlightedStyle
+        var style: SpanStyle? =
+          when {
+            segment.status == TranslationStatus.FAILED -> failedStyle
+            translating && segment.translation == null -> pendingStyle
+            else -> null
+          }
+        if (segment.id == actions.selectedId) style = style?.merge(selectedStyle) ?: selectedStyle
+        if (segment.id == actions.highlightedId) style = style?.merge(highlightedStyle) ?: highlightedStyle
         val link =
           LinkAnnotation.Clickable(
             tag = segment.id,
             styles = style?.let { TextLinkStyles(style = it) },
-            linkInteractionListener = { currentOnSelect(segment.id) },
+            linkInteractionListener = { onSelect(segment.id) },
           )
         addLink(link, flow.ranges[index].first, flow.ranges[index].last + 1)
       }
     }
+  val requester = remember { BringIntoViewRequester() }
+  val highlighted = segments.indexOfFirst { it.id == actions.highlightedId }
+  LaunchedEffect(highlighted, layout) {
+    val result = layout
+    if (highlighted >= 0 && result != null && highlighted < flow.ranges.size) {
+      val range = flow.ranges[highlighted]
+      val top = result.getLineTop(result.getLineForOffset(range.first))
+      val bottom = result.getLineBottom(result.getLineForOffset(range.last))
+      requester.bringIntoView(Rect(0f, top, result.size.width.toFloat(), bottom))
+    }
+  }
   val actionsLabel = stringResource(R.string.pane_segment_actions)
+  val sentenceAt = { position: Offset -> layout?.let { segments[flow.segmentAt(it.getOffsetForPosition(position))] } }
   Box(modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = SENTENCE_PADDING)) {
     Column {
       Text(
@@ -531,34 +564,38 @@ private fun FlowingParagraph(
         modifier =
           Modifier
             .fillMaxWidth()
+            .bringIntoViewRequester(requester)
             .testTag("pane-paragraph-${segments.first().id}")
             .semantics {
               paneSentenceRanges = segments.mapIndexed { index, segment -> segment.id to flow.ranges[index] }
+              selected = segments.any { it.id == actions.selectedId }
               customActions =
                 listOf(
                   CustomAccessibilityAction(actionsLabel) {
-                    menuFor = segments.firstOrNull { it.id == selectedId } ?: segments.first()
+                    menuFor = segments.firstOrNull { it.id == actions.selectedId } ?: segments.first()
                     true
                   },
                 )
             }.pointerInput(flow) {
-              detectLongPressBeforeLinks { position ->
-                layout?.let { menuFor = segments[flow.segmentAt(it.getOffsetForPosition(position))] }
-              }
+              detectLongPressBeforeLinks { position -> sentenceAt(position)?.let { menuFor = it } }
+            }.pointerInput(flow) {
+              // Taps on a sentence's characters reach its link first, which consumes them; this
+              // takes the rest, such as the space between two sentences or the end of a line.
+              detectTapGestures { position -> sentenceAt(position)?.let { onSelect(it.id) } }
             },
       )
       if (segments.any { it.status == TranslationStatus.FAILED }) {
         Note(stringResource(R.string.pane_segment_failed), colors.error)
       }
     }
-    menuFor?.let { segment -> SegmentMenu(segment, onDismiss = { menuFor = null }) }
+    menuFor?.let { segment -> SegmentMenu(segment, actions.onRetry, onDismiss = { menuFor = null }) }
   }
 }
 
 /**
  * Calls [onLongPress] when a finger rests without moving past the touch slop for the long-press
  * timeout. It watches the initial pass, so it sees the press before the sentence links do, and it
- * consumes the rest of a long press so the link under the finger does not also take it as a tap.
+ * consumes the rest of a long press so neither a link nor the paragraph also takes it as a tap.
  */
 private suspend fun PointerInputScope.detectLongPressBeforeLinks(onLongPress: (Offset) -> Unit) {
   awaitEachGesture {
@@ -586,9 +623,10 @@ private suspend fun AwaitPointerEventScope.awaitReleaseOrSlop(
 }
 
 /**
- * One translated sentence: its translation over its faded source. A sentence still waiting for
+ * One sentence of "İkisi": its translation over its faded source. A sentence still waiting for
  * its translation ([isPending]) shows its source faded. The row has a 48 dp minimum height; a pair
- * is taller than that anyway, so the floor adds no space between pairs.
+ * is taller than that anyway, so the floor adds no space between pairs. A highlighted row is
+ * brought into view.
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -597,10 +635,12 @@ private fun SegmentRow(
   isSelected: Boolean,
   isHighlighted: Boolean,
   isPending: Boolean,
-  onSelect: (String) -> Unit,
+  actions: SentenceListActions,
   modifier: Modifier = Modifier,
 ) {
   var menu by remember { mutableStateOf(false) }
+  val requester = remember { BringIntoViewRequester() }
+  LaunchedEffect(isHighlighted) { if (isHighlighted) requester.bringIntoView() }
   val colors = MaterialTheme.colorScheme
   val background =
     when {
@@ -615,7 +655,7 @@ private fun SegmentRow(
       else -> colors.onSurface
     }
   val faded = if (isSelected || isHighlighted) content else colors.onSurfaceVariant
-  Box(modifier) {
+  Box(modifier.bringIntoViewRequester(requester)) {
     Column(
       Modifier
         .fillMaxWidth()
@@ -625,7 +665,7 @@ private fun SegmentRow(
           onClickLabel = stringResource(R.string.pane_show_on_page),
           onLongClickLabel = stringResource(R.string.pane_segment_actions),
           onLongClick = { menu = true },
-          onClick = { onSelect(segment.id) },
+          onClick = { actions.onSelect(segment.id) },
         ).semantics { selected = isSelected }
         .heightIn(min = MIN_TOUCH_TARGET)
         .padding(horizontal = 8.dp, vertical = SENTENCE_PADDING)
@@ -660,14 +700,18 @@ private fun SegmentRow(
         }
       }
     }
-    if (menu) SegmentMenu(segment, onDismiss = { menu = false })
+    if (menu) SegmentMenu(segment, actions.onRetry, onDismiss = { menu = false })
   }
 }
 
-/** Copy (source, newline, translation) and share of one sentence. */
+/**
+ * Copy (source, newline, translation) and share of one sentence, and for a failed sentence a
+ * retry, which prepares the page again.
+ */
 @Composable
 private fun SegmentMenu(
   segment: PaneSegment,
+  onRetry: () -> Unit,
   onDismiss: () -> Unit,
 ) {
   val context = LocalContext.current
@@ -693,6 +737,16 @@ private fun SegmentMenu(
       },
       modifier = Modifier.testTag("pane-share"),
     )
+    if (segment.status == TranslationStatus.FAILED) {
+      DropdownMenuItem(
+        text = { Text(stringResource(R.string.pane_retry)) },
+        onClick = {
+          onDismiss()
+          onRetry()
+        },
+        modifier = Modifier.testTag("pane-sentence-retry"),
+      )
+    }
   }
 }
 
