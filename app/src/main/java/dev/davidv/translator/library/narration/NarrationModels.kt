@@ -185,9 +185,13 @@ sealed interface NarrationNote {
 
 /** When narration pauses by itself. */
 sealed interface SleepTimer {
-  /** After the sentence being heard at [deadlineMs] ends. */
+  /**
+   * After the sentence being heard at [deadlineMs] ends. [minutes] is the choice that set it, kept
+   * so the timer can be shown as that choice; null when it was set otherwise.
+   */
   data class AtTime(
     val deadlineMs: Long,
+    val minutes: Int? = null,
   ) : SleepTimer
 
   /** After the last sentence of the page being read when the timer was set. */

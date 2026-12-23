@@ -54,6 +54,7 @@ import dev.davidv.translator.library.narration.audio.AudioSinkFactory
 import dev.davidv.translator.library.narration.testing.FakeNarrationSynth
 import dev.davidv.translator.library.narration.testing.PollSteppedClock
 import dev.davidv.translator.library.narration.testing.VirtualClockAudioSink
+import dev.davidv.translator.library.narration.ui.MissingVoiceDialog
 import dev.davidv.translator.library.narration.ui.NarrationBar
 import dev.davidv.translator.library.narration.ui.NarrationErrorActions
 import dev.davidv.translator.library.narration.ui.ReaderNarration
@@ -280,8 +281,10 @@ class ReaderNarrationTest {
 
   @Test
   fun readFromSelectedSentence() {
+    // Narration stays on the chosen sentence, so no page turn clears the selection meanwhile.
+    longSentence = { true }
     val book = importBook()
-    show(book)
+    val (_, text) = show(book)
     val third = flowIds()[2]
 
     rule.clickFlowSentence(third)
@@ -290,6 +293,140 @@ class ReaderNarrationTest {
 
     waitUntil { heard(book) != null }
     assertEquals(third, heard(book)?.segmentId)
+    // The offer has done its job: it leaves with the selection.
+    waitUntil { nodes("narration-read-here").isEmpty() }
+    assertEquals(null, text.selection.value)
+  }
+
+  @Test
+  fun readHereOfferLeavesWhenTheSelectionIsCleared() {
+    val book = importBook()
+    val (_, text) = show(book)
+
+    rule.clickFlowSentence(flowIds()[1])
+    waitForTag("narration-read-here")
+    rule.runOnIdle { text.clearSelection() }
+
+    waitUntil { nodes("narration-read-here").isEmpty() }
+  }
+
+  @Test
+  fun moveWhilePausedKeepsTheBoxOnTheNewSentence() {
+    longSentence = { true }
+    val book = importBook()
+    show(book)
+    val ids = flowIds()
+    readFrom(ids[2])
+    waitUntil { heard(book)?.segmentId == ids[2] }
+    rule.onNodeWithTag("narration-play").performClick()
+    waitUntil { session.state.value.snapshot.status == NarrationStatus.PAUSED }
+
+    rule.onNodeWithTag("narration-prev-sentence").performClick()
+
+    waitUntil { session.state.value.snapshot.seekTarget?.segmentId == ids[1] }
+    assertEquals(NarrationStatus.PAUSED, session.state.value.snapshot.status)
+    waitForTag("narration-highlight-0-0", unmerged = true)
+    rule.waitForIdle()
+    assertTrue("the moved-to sentence lost its box while paused", highlightNodes().isNotEmpty())
+    assertTrue(narratedPaneIds().contains(ids[1]))
+  }
+
+  @Test
+  fun endOfPageSleepStaysOnTheLastSentenceHeard() {
+    // The first sentence lasts a minute, so the timer is set while page 1 is read; the next
+    // sentence button then lets the rest of the page play.
+    longSentence = { it.startsWith(FIRST_SENTENCE) }
+    val book = importBook()
+    val (reader, _) = show(book)
+    val crossing = sentenceStartingWith(CROSSING_START)
+    play()
+    waitUntil { heard(book) != null }
+    rule.onNodeWithTag("narration-sleep").performClick()
+    waitForTag("sleep-page")
+    rule.onNodeWithTag("sleep-page").performClick()
+    waitForText(context.getString(R.string.narration_sleep_left_page))
+    rule.onNodeWithTag("narration-next-sentence").performClick()
+
+    waitUntil { session.state.value.snapshot.status == NarrationStatus.PAUSED }
+
+    assertEquals("${session.state.value.snapshot}", crossing, heard(book)?.segmentId)
+    assertEquals("the reader must stay on the page heard last", 0, settledPage(reader))
+    assertTrue(highlightNodes().isNotEmpty())
+    assertTrue(narratedPaneIds().contains(crossing))
+    assertTrue("held sentence shown: ${narratedPaneIds()}", narratedPaneIds().none { it.startsWith("p1:") })
+    // The timer has run out: the bar no longer shows it.
+    waitUntil { nodes("narration-sleep-status", unmerged = true).isEmpty() }
+  }
+
+  @Test
+  fun sleepTimerShowsMinutesLeftAndMarksItsChoice() {
+    val now = 1_000_000L
+    val snapshot =
+      NarrationSnapshot(status = NarrationStatus.PLAYING, sleep = SleepTimer.AtTime(now + 12 * 60_000L - 1_000, minutes = 15))
+    rule.setContent { MaterialTheme { BarFor(NarrationUiState(bookId = "b", voiceLanguage = "tr", snapshot = snapshot), nowMs = { now }) } }
+
+    waitForText(context.getString(R.string.narration_sleep_left, 12))
+    rule.onNodeWithTag("narration-sleep").performClick()
+    waitForTag("sleep-15-check", unmerged = true)
+    assertTrue(nodes("sleep-off-check", unmerged = true).isEmpty())
+    assertTrue(nodes("sleep-30-check", unmerged = true).isEmpty())
+  }
+
+  @Test
+  fun sleepMenuMarksOffWithoutTimer() {
+    bar(NarrationUiState(bookId = "b", voiceLanguage = "tr", snapshot = NarrationSnapshot(status = NarrationStatus.PLAYING)))
+
+    assertTrue(nodes("narration-sleep-status", unmerged = true).isEmpty())
+    rule.onNodeWithTag("narration-sleep").performClick()
+    waitForTag("sleep-off-check", unmerged = true)
+    assertTrue(nodes("sleep-page-check", unmerged = true).isEmpty())
+  }
+
+  @Test
+  fun errorLineIsOneLineInLandscapeWithFullTouchTargets() {
+    for (state in listOf(
+      NarrationUiState(bookId = "b", voiceLanguage = null),
+      NarrationUiState(
+        bookId = "b",
+        voiceLanguage = "he",
+        snapshot = NarrationSnapshot(status = NarrationStatus.ERROR, error = NarrationError.MissingPack(MissingPackKind.TRANSLATION, "he")),
+      ),
+    )) {
+      rule.activityRule.scenario.onActivity { activity ->
+        activity.setContent { ForcedSize(LANDSCAPE) { MaterialTheme { BarFor(state) } } }
+      }
+      val (messageTag, actionTag) =
+        if (state.voiceLanguage == null) "narration-language" to "narration-choose-language" else "narration-error" to "narration-download-pack"
+      waitForTag(actionTag)
+      rule
+        .onNodeWithTag(actionTag)
+        .assertIsDisplayed()
+        .assertHeightIsAtLeast(48.dp)
+        .assertWidthIsAtLeast(48.dp)
+      val message = rule.onNodeWithTag(messageTag).fetchSemanticsNode().boundsInRoot
+      val action = rule.onNodeWithTag(actionTag).fetchSemanticsNode().boundsInRoot
+      assertTrue("$actionTag wrapped under the message: $message / $action", action.top < message.bottom && message.top < action.bottom)
+    }
+  }
+
+  @Test
+  fun missingVoiceDialogButtonsAreFullTouchTargets() {
+    rule.setContent {
+      MaterialTheme {
+        MissingVoiceDialog(
+          languageName = "İngilizce",
+          sizeBytes = PACK_BYTES,
+          licenseRes = null,
+          onDownload = {},
+          onDismiss = {},
+        )
+      }
+    }
+
+    for (tag in listOf("missing-voice-download", "missing-voice-dismiss")) {
+      waitForTag(tag)
+      rule.onNodeWithTag(tag).assertHeightIsAtLeast(48.dp).assertWidthIsAtLeast(48.dp)
+    }
   }
 
   @Test
@@ -566,6 +703,7 @@ class ReaderNarrationTest {
     chip: FollowChip? = null,
     maxHeight: Dp = Dp.Unspecified,
     onChooseLanguage: () -> Unit = {},
+    nowMs: () -> Long = { 0L },
   ) {
     NarrationBar(
       state = state,
@@ -586,6 +724,7 @@ class ReaderNarrationTest {
       onReadFromSelection = {},
       errorActions = NarrationErrorActions(onChooseLanguage = onChooseLanguage),
       maxHeight = maxHeight,
+      nowMs = nowMs,
     )
   }
 

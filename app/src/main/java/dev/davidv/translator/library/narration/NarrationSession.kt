@@ -374,7 +374,7 @@ class NarrationSession(
     val timer =
       when (choice) {
         null -> null
-        is SleepChoice.Minutes -> SleepTimer.AtTime(nowMs() + choice.minutes * MILLIS_PER_MINUTE)
+        is SleepChoice.Minutes -> SleepTimer.AtTime(nowMs() + choice.minutes * MILLIS_PER_MINUTE, choice.minutes)
         SleepChoice.EndOfPage -> SleepTimer.EndOfPage
         SleepChoice.EndOfChapter -> {
           val snapshot = binding.engine.state.value

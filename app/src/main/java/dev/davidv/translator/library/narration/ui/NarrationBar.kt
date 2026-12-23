@@ -1,5 +1,6 @@
 package dev.davidv.translator.library.narration.ui
 
+import android.os.SystemClock
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -29,7 +30,9 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -40,6 +43,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.toggleableState
@@ -53,8 +57,10 @@ import dev.davidv.translator.library.narration.NarrationSnapshot
 import dev.davidv.translator.library.narration.NarrationStatus
 import dev.davidv.translator.library.narration.NarrationUiState
 import dev.davidv.translator.library.narration.SleepChoice
+import dev.davidv.translator.library.narration.SleepTimer
 import dev.davidv.translator.library.reader.FollowChip
 import dev.davidv.translator.library.reader.failureReasonText
+import kotlinx.coroutines.delay
 import java.util.Locale
 
 /** Smallest touch target of a bar control. */
@@ -127,6 +133,7 @@ fun NarrationBar(
   errorActions: NarrationErrorActions = NarrationErrorActions(),
   voiceDownload: VoicePackDownload? = null,
   maxHeight: Dp = Dp.Unspecified,
+  nowMs: () -> Long = SystemClock::elapsedRealtime,
 ) {
   val snapshot = state.snapshot
   Surface(tonalElevation = 3.dp, modifier = modifier.fillMaxWidth().testTag("narration-bar")) {
@@ -146,7 +153,7 @@ fun NarrationBar(
         BarIcon(R.drawable.chevron_right, R.string.narration_next_page, "narration-next-page", onNextPage)
         SpeedButton(snapshot.speed, onSpeed)
         VoiceMenu(autoPageTurn, onAutoPageTurn, onVoiceMenu)
-        SleepMenu(snapshot.sleep != null, chaptersAvailable, onSleep)
+        SleepMenu(snapshot.sleep, chaptersAvailable, onSleep, nowMs)
       }
     }
   }
@@ -263,25 +270,50 @@ private fun VoiceMenu(
   }
 }
 
+/**
+ * The sleep timer control. While a timer runs it shows what it waits for ("Uyku: 12 dk", redrawn
+ * each minute from [nowMs], the clock of the timer's deadline) and the menu marks the choice that
+ * set it; "Off" is marked while none runs.
+ */
 @Composable
 private fun SleepMenu(
-  active: Boolean,
+  timer: SleepTimer?,
   chaptersAvailable: Boolean,
   onSleep: (SleepChoice?) -> Unit,
+  nowMs: () -> Long,
 ) {
   var open by remember { mutableStateOf(false) }
-  val on = stringResource(R.string.narration_sleep_on)
+  var now by remember { mutableLongStateOf(nowMs()) }
+  LaunchedEffect(timer) {
+    now = nowMs()
+    if (timer !is SleepTimer.AtTime) return@LaunchedEffect
+    while (true) {
+      delay(untilNextMinuteChange(timer.deadlineMs, now))
+      now = nowMs()
+    }
+  }
+  val status =
+    when (val shown = sleepStatus(timer, now)) {
+      null -> null
+      is SleepStatus.MinutesLeft -> stringResource(R.string.narration_sleep_left, shown.minutes)
+      SleepStatus.EndOfPage -> stringResource(R.string.narration_sleep_left_page)
+      SleepStatus.EndOfChapter -> stringResource(R.string.narration_sleep_left_chapter)
+    }
+  val selected = sleepSelection(timer)
   val off = stringResource(R.string.narration_sleep_off)
   Box {
-    IconButton(
+    TextButton(
       onClick = { open = true },
-      modifier = Modifier.touchTarget().testTag("narration-sleep").semantics { stateDescription = if (active) on else off },
+      modifier = Modifier.touchTarget().testTag("narration-sleep").semantics { stateDescription = status ?: off },
     ) {
       Icon(
         painterResource(R.drawable.bedtime),
         contentDescription = stringResource(R.string.narration_sleep),
-        tint = if (active) MaterialTheme.colorScheme.primary else LocalContentColor.current,
+        tint = if (status != null) MaterialTheme.colorScheme.primary else LocalContentColor.current,
       )
+      if (status != null) {
+        Text(status, modifier = Modifier.padding(start = 4.dp).testTag("narration-sleep-status"))
+      }
     }
     DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
       val choose = { choice: SleepChoice? ->
@@ -289,31 +321,39 @@ private fun SleepMenu(
         onSleep(choice)
       }
       for (minutes in SleepChoice.Minutes.CHOICES) {
-        DropdownMenuItem(
-          text = { Text(stringResource(R.string.narration_sleep_minutes, minutes)) },
-          onClick = { choose(SleepChoice.Minutes(minutes)) },
-          modifier = Modifier.testTag("sleep-$minutes"),
-        )
+        SleepItem(stringResource(R.string.narration_sleep_minutes, minutes), selected == SleepChoice.Minutes(minutes), "sleep-$minutes") {
+          choose(SleepChoice.Minutes(minutes))
+        }
       }
-      DropdownMenuItem(
-        text = { Text(stringResource(R.string.narration_sleep_page)) },
-        onClick = { choose(SleepChoice.EndOfPage) },
-        modifier = Modifier.testTag("sleep-page"),
-      )
+      SleepItem(stringResource(R.string.narration_sleep_page), selected == SleepChoice.EndOfPage, "sleep-page") {
+        choose(SleepChoice.EndOfPage)
+      }
       if (chaptersAvailable) {
-        DropdownMenuItem(
-          text = { Text(stringResource(R.string.narration_sleep_chapter)) },
-          onClick = { choose(SleepChoice.EndOfChapter) },
-          modifier = Modifier.testTag("sleep-chapter"),
-        )
+        SleepItem(stringResource(R.string.narration_sleep_chapter), selected == SleepChoice.EndOfChapter, "sleep-chapter") {
+          choose(SleepChoice.EndOfChapter)
+        }
       }
-      DropdownMenuItem(
-        text = { Text(off) },
-        onClick = { choose(null) },
-        modifier = Modifier.testTag("sleep-off"),
-      )
+      SleepItem(off, timer == null, "sleep-off") { choose(null) }
     }
   }
+}
+
+/** One sleep menu choice; the [selected] one carries a check mark and is announced as selected. */
+@Composable
+private fun SleepItem(
+  label: String,
+  selected: Boolean,
+  tag: String,
+  onClick: () -> Unit,
+) {
+  DropdownMenuItem(
+    text = { Text(label) },
+    onClick = onClick,
+    trailingIcon = {
+      if (selected) Icon(painterResource(R.drawable.check_plain), contentDescription = null, modifier = Modifier.testTag("$tag-check"))
+    },
+    modifier = Modifier.testTag(tag).semantics { this.selected = selected },
+  )
 }
 
 /**
@@ -342,28 +382,33 @@ private fun ErrorLine(
       NarrationError.RepeatedSynthesisFailure -> stringResource(R.string.narration_error_repeated)
       NarrationError.AudioOutputFailed -> stringResource(R.string.narration_error_audio)
     }
-  Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+  // The message and its actions share one line when they fit, so a wide screen in landscape keeps
+  // its height for the book; on a narrow screen the actions wrap under the message.
+  FlowRow(
+    horizontalArrangement = Arrangement.spacedBy(8.dp),
+    modifier = Modifier.fillMaxWidth().testTag("narration-error-line"),
+  ) {
     Text(
       message,
       color = MaterialTheme.colorScheme.error,
       style = MaterialTheme.typography.bodyMedium,
       modifier =
         Modifier
+          .align(Alignment.CenterVertically)
           .padding(horizontal = 8.dp)
           .testTag(if (error == null) "narration-language" else "narration-error")
           .semantics { liveRegion = LiveRegionMode.Polite },
     )
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-      when (error) {
-        null -> ActionButton(R.string.reader_source_language, "narration-choose-language", actions.onChooseLanguage)
-        is NarrationError.NoVoice -> VoiceDownloadAction(voiceDownload, actions.onDownloadVoice)
-        is NarrationError.MissingPack -> ActionButton(R.string.pane_download_pack, "narration-download-pack", actions.onDownloadPack)
-        is NarrationError.TranslationFailed -> {
-          ActionButton(R.string.narration_retry, "narration-retry", actions.onRetry)
-          ActionButton(R.string.narration_source_original, "narration-read-original", actions.onReadOriginal)
-        }
-        else -> ActionButton(R.string.narration_retry, "narration-retry", actions.onRetry)
+    val action = Modifier.align(Alignment.CenterVertically)
+    when (error) {
+      null -> ActionButton(R.string.reader_source_language, "narration-choose-language", actions.onChooseLanguage, action)
+      is NarrationError.NoVoice -> VoiceDownloadAction(voiceDownload, actions.onDownloadVoice, action)
+      is NarrationError.MissingPack -> ActionButton(R.string.pane_download_pack, "narration-download-pack", actions.onDownloadPack, action)
+      is NarrationError.TranslationFailed -> {
+        ActionButton(R.string.narration_retry, "narration-retry", actions.onRetry, action)
+        ActionButton(R.string.narration_source_original, "narration-read-original", actions.onReadOriginal, action)
       }
+      else -> ActionButton(R.string.narration_retry, "narration-retry", actions.onRetry, action)
     }
   }
 }
@@ -373,15 +418,16 @@ private fun ErrorLine(
 private fun VoiceDownloadAction(
   download: VoicePackDownload?,
   onDownload: () -> Unit,
+  modifier: Modifier = Modifier,
 ) {
   when (download) {
     is VoicePackDownload.Running ->
-      Column(Modifier.fillMaxWidth().padding(horizontal = 8.dp).testTag("narration-voice-progress")) {
+      Column(modifier.fillMaxWidth().padding(horizontal = 8.dp).testTag("narration-voice-progress")) {
         Text(stringResource(R.string.voice_downloading, download.percent), style = MaterialTheme.typography.bodyMedium)
         LinearProgressIndicator(progress = { download.percent / FULL_PERCENT }, modifier = Modifier.fillMaxWidth())
       }
-    VoicePackDownload.Failed -> ActionButton(R.string.voice_download_failed, "narration-download-voice-retry", onDownload)
-    null -> ActionButton(R.string.missing_voice_download, "narration-download-voice", onDownload)
+    VoicePackDownload.Failed -> ActionButton(R.string.voice_download_failed, "narration-download-voice-retry", onDownload, modifier)
+    null -> ActionButton(R.string.missing_voice_download, "narration-download-voice", onDownload, modifier)
   }
 }
 
@@ -390,8 +436,9 @@ private fun ActionButton(
   label: Int,
   tag: String,
   onClick: () -> Unit,
+  modifier: Modifier = Modifier,
 ) {
-  TextButton(onClick = onClick, modifier = Modifier.touchTarget().testTag(tag)) { Text(stringResource(label)) }
+  TextButton(onClick = onClick, modifier = modifier.touchTarget().testTag(tag)) { Text(stringResource(label)) }
 }
 
 /** The pages passed over and the count of sentences that could not be read, on one line. */

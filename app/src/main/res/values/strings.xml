@@ -518,7 +518,9 @@
     <string name="narration_error_audio">Narration stopped: the sound output failed.</string>
     <string name="narration_command_failed">Narration didn\'t respond. Try again.</string>
     <string name="narration_voice_settings">Voice settings</string>
-    <string name="narration_sleep_on">Sleep timer on</string>
+    <string name="narration_sleep_left">Sleep: %1$d min</string>
+    <string name="narration_sleep_left_page">Sleep: at end of page</string>
+    <string name="narration_sleep_left_chapter">Sleep: at end of chapter</string>
     <string name="narration_blocked">Narration can\'t start while the camera is open.</string>
     <string name="narration_no_focus">Couldn\'t get the audio. Another app may be playing sound.</string>
 </resources>

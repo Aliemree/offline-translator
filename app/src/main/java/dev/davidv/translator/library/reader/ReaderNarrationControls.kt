@@ -132,7 +132,13 @@ internal fun ReaderNarrationControls(
     onVoiceMenu = { showVoice = true },
     onSleep = controller::sleep,
     onChip = onChip,
-    onReadFromSelection = { readFrom?.let { at -> moving { controller.start(at) } } },
+    onReadFromSelection = {
+      readFrom?.let { at ->
+        moving { controller.start(at) }
+        // The sentence is now narrated and marked as such; the selection and its offer have done their job.
+        text?.clearSelection()
+      }
+    },
     modifier = Modifier.navigationBarsPadding(),
     voiceDownload = voice?.download,
     maxHeight = maxHeight,

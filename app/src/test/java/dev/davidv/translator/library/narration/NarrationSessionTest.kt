@@ -290,6 +290,22 @@ class NarrationSessionTest {
   }
 
   @Test
+  fun sleepTimerInMinutesKeepsTheChoiceAndItsDeadline() {
+    addBook("b1", "tr")
+    val session = session()
+    runBlocking { session.startBook("b1") }
+    session.playUntil("p0:s0")
+
+    val before = System.currentTimeMillis()
+    session.setSleepTimer(SleepChoice.Minutes(15))
+    awaitUntil({ "sleep ${session.state.value.snapshot.sleep}" }) { session.state.value.snapshot.sleep != null }
+
+    val timer = session.state.value.snapshot.sleep as SleepTimer.AtTime
+    assertEquals(15, timer.minutes)
+    assertTrue("deadline ${timer.deadlineMs}", timer.deadlineMs in before + 15 * 60_000L..System.currentTimeMillis() + 15 * 60_000L)
+  }
+
+  @Test
   fun foreignBookDefaultsToTranslation() {
     addBook("b1", "en")
     val session = session()
