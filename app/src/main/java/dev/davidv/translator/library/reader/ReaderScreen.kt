@@ -41,7 +41,6 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -530,7 +529,7 @@ private fun GoToPageDialog(
     title = { Text(stringResource(R.string.reader_go_to_page)) },
     text = {
       val window = (LocalView.current.parent as? DialogWindowProvider)?.window
-      SideEffect { window?.let(::resizeAboveKeyboard) }
+      LaunchedEffect(window) { window?.let(::resizeAboveKeyboard) }
       OutlinedTextField(
         value = text,
         onValueChange = { value -> text = value.filter(Char::isDigit).take(MAX_PAGE_DIGITS) },

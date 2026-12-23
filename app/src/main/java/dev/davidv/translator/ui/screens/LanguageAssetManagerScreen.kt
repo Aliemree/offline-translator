@@ -64,6 +64,7 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -289,9 +290,10 @@ private fun VoicePickerDialog(
               fontWeight = FontWeight.SemiBold,
             )
           }
+          // A 36 dp button inside a 48 dp touch target.
           FilledTonalIconButton(
             onClick = onDismiss,
-            modifier = Modifier.size(MIN_TOUCH_TARGET),
+            modifier = Modifier.minimumInteractiveComponentSize().size(36.dp),
             colors =
               IconButtonDefaults.filledTonalIconButtonColors(
                 containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
@@ -596,7 +598,7 @@ private fun FavoriteButton(
         onEvent(FavoriteEvent.Star(language))
       }
     },
-    modifier = Modifier.size(AppLayout.dimens.assetRowButtonSize),
+    modifier = Modifier.size(MIN_TOUCH_TARGET),
   ) {
     Icon(
       painter = painterResource(id = if (isFavorite) R.drawable.star_filled else R.drawable.star),
@@ -1401,7 +1403,7 @@ private fun AggregateActionButton(
 
   IconButton(
     onClick = if (isInstalled) onDelete else onDownload,
-    modifier = Modifier.size(AppLayout.dimens.assetRowButtonSize),
+    modifier = Modifier.size(MIN_TOUCH_TARGET),
   ) {
     Icon(
       painter =
@@ -1449,7 +1451,7 @@ private fun FeatureActionButton(
     onClick = if (isInstalled) onInstalledAction else onDownload,
     modifier =
       Modifier
-        .size(AppLayout.dimens.assetRowButtonSize)
+        .size(MIN_TOUCH_TARGET)
         .then(if (actionTag != null) Modifier.testTag(actionTag) else Modifier),
   ) {
     Icon(
