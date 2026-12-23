@@ -53,8 +53,20 @@ object Segmenter {
    */
   private const val SPACED_CLOSERS = ")]}」』）》〉】〕"
 
-  /** Japanese particles that carry a quoted sentence on into the sentence around it (「…。」と言った). */
-  private val japaneseQuoteParticles = listOf("と", "って", "とか", "など", "なんて")
+  /** Japanese particles that carry a quoted sentence on into the sentence around it (「…。」って). */
+  private val japaneseQuoteParticles = listOf("って", "とか", "など", "なんて")
+
+  /**
+   * Kana after と that make it the start of a word which opens a new sentence (ところが, ともかく,
+   * とうとう, とにかく, とても, ときどき, とりあえず) rather than the quotative particle of
+   * 「…」と言った or 「…」と女將は言つた.
+   */
+  private const val QUOTATIVE_TO = "と"
+  private const val NOT_QUOTATIVE_AFTER_TO = "こもうにてきり"
+
+  /** Greek question marks: the semicolon and its own code point, which ends a question in Greek. */
+  private const val GREEK_QUESTION_MARKS = ";\u037E"
+  private val greekQuestion = Regex("[$GREEK_QUESTION_MARKS](?=\\s)")
 
   /** Opening quotes, brackets and dashes that may precede the first word of a sentence. */
   private const val OPENERS = "\"'«([{“‘‹¿¡「『（《〈【〔-–—"
@@ -83,17 +95,20 @@ object Segmenter {
 
   private val nlAbbreviations = setOf("dhr.", "mevr.", "mej.", "jhr.", "mr.", "blz.", "bijv.")
 
-  private val plAbbreviations = setOf("ks.", "św.", "ul.", "tzw.", "np.", "itd.", "r.")
+  private val plAbbreviations = setOf("ks.", "św.", "ul.", "tzw.", "np.", "itd.")
 
-  private val ruAbbreviations = setOf("г.", "гг.", "т.е.", "т.д.", "т.п.", "им.", "ул.", "стр.", "см.")
+  private val ruAbbreviations = setOf("т.е.", "т.д.", "т.п.", "ул.", "стр.", "см.")
 
   /** Greek: κ. (κύριος, Mr.) and κα. (κυρία, Mrs.) are lowercase, so the initial rule misses them. */
   private val elAbbreviations = setOf("κ.", "κα.", "κκ.", "π.χ.", "δηλ.", "αρ.", "σελ.")
 
   /**
-   * Abbreviations per language; every language also uses the English list for citations. They
-   * are matched without regard to case, so a heading in capitals ("SEARCH FOR MR. HYDE") keeps
-   * its abbreviations too.
+   * Abbreviations per language; every language also uses the English list for citations. A token
+   * matches as written or with its first letter lowered (a sentence-initial "Bkz."). A token in
+   * capitals ("MR." in "SEARCH FOR MR. HYDE") also matches in lowercase; a lowercase word is never
+   * matched against a capitalized abbreviation, so "a fig." or "du vol." still end a sentence.
+   * Abbreviations that are also common words or that often end a sentence ("им.", the year marks
+   * "г." and "r.") are left out: when in doubt the sentence ends.
    */
   private val abbreviationsByLanguage =
     mapOf(
@@ -107,9 +122,13 @@ object Segmenter {
       "pl" to plAbbreviations + enAbbreviations,
       "ru" to ruAbbreviations + enAbbreviations,
       "el" to elAbbreviations + enAbbreviations,
-    ).mapValues { (language, list) -> list.mapTo(HashSet()) { it.lowercase(Locale.forLanguageTag(language)) } }
+    )
 
-  private val defaultAbbreviations = enAbbreviations.mapTo(HashSet()) { it.lowercase(Locale.ROOT) }
+  /** [abbreviationsByLanguage] in lowercase, for tokens written in capitals. */
+  private val lowercaseAbbreviationsByLanguage =
+    abbreviationsByLanguage.mapValues { (language, list) -> list.mapTo(HashSet()) { it.lowercase(Locale.forLanguageTag(language)) } }
+
+  private val lowercaseEnAbbreviations = enAbbreviations.mapTo(HashSet()) { it.lowercase(Locale.ROOT) }
 
   /** Languages whose OCR may read a sentence-initial "İ" as "i". */
   private val dottedCapitalILanguages = setOf("tr", "az")
@@ -120,6 +139,8 @@ object Segmenter {
       "tr", "de", "da", "nb", "nn", "no", "fi", "is", "fo", "et", "lv", "lt", "cs", "sk", "sl", "hr",
       "sr", "bs", "hu", "pl",
     )
+
+  private const val GREEK = "el"
 
   private val digitsOnly = Regex("^\\d+$")
   private val dottedInitials = Regex("^(\\p{L}\\.){2,}$")
@@ -162,6 +183,13 @@ object Segmenter {
    * beside body text) and never continue into each other.
    */
   private const val OTHER_SIZE_RATIO = 0.8f
+
+  /**
+   * Largest distance of a line's end from the end side of its page's text, as a share of the
+   * text width, for the line to count as running on: a wrapped line reaches about to the margin
+   * (ragged right-to-left lines stop up to a tenth short), a heading or a title line does not.
+   */
+  private const val LINE_END_SHARE = 0.25f
 
   /** First-line indent of a paragraph, in median font sizes. */
   private const val MIN_INDENT_EM = 0.8f
@@ -497,8 +525,10 @@ object Segmenter {
   ): List<Pair<Paragraph, List<Block>>> {
     val groups = mutableListOf<MutableList<Block>>()
     for (block in blocks) {
-      val previous = groups.lastOrNull()?.last()
-      val joins = previous != null && (previous.slot == block.slot || !cutAfter[previous.slot]) && continues(previous, block, pages)
+      val group = groups.lastOrNull()
+      val previous = group?.last()
+      val joins =
+        previous != null && (previous.slot == block.slot || !cutAfter[previous.slot]) && continues(previous, tailOf(group), block, pages)
       if (joins) groups.last().add(block) else groups.add(mutableListOf(block))
     }
     return groups.mapIndexed { index, members ->
@@ -516,16 +546,39 @@ object Segmenter {
   }
 
   /**
+   * The text that ends a paragraph group: its last line, together with the lines before it when
+   * the last ones hold only closers (a 」 wrapped onto a line of its own).
+   */
+  private fun tailOf(group: List<Block>): String {
+    val lines = group.flatMap { it.lines }
+    var i = lines.lastIndex
+    var tail = lines[i].text
+    while (i > 0 && tail.all { it in CLOSERS || it.isWhitespace() }) {
+      i--
+      tail = lines[i].text + tail
+    }
+    return tail
+  }
+
+  /**
    * A block continues into the next one, on the same page or on the following page, when neither
-   * is a heading, both are set in type of about the same size, it lacks terminal punctuation and
-   * the next block starts with a lowercase letter, "N," or "N)". Scripts without letter case (Arabic, Hebrew, Persian, Chinese, Japanese and the
-   * like) cannot show a continuation by case, and extractors often give every line or two of their
-   * paragraphs a block of its own; such a next block continues when it starts with a caseless
-   * letter, is not indented on its start side and, on the same page, follows the block without a
-   * gap of a blank line.
+   * is a heading, it lacks terminal punctuation ([previousEnd] is the text that ends its paragraph
+   * group) and the next block starts with a lowercase letter, "N," or "N)". A next block that
+   * starts with a closing bracket (a 」 wrapped onto a line of its own) always continues. On a
+   * text page, two blocks of letters set in clearly different type sizes never continue; OCR box
+   * heights vary too much from line to line to show type size.
+   *
+   * Scripts without letter case (Arabic, Hebrew, Persian, Chinese, Japanese and the like) cannot
+   * show a continuation by case, and extractors often give every line or two of their paragraphs
+   * a block of its own; such a next block continues only when it starts with a caseless letter,
+   * is set in the same type size, is not indented on its start side, the block before it ends with
+   * a line that reaches the end side of the text as a wrapped line does (see [LINE_END_SHARE]) and,
+   * on the same page, follows that block without a gap of a blank line. A heading, a note in
+   * smaller type or a title line thus stays apart from the body text after it.
    */
   private fun continues(
     previous: Block,
+    previousEnd: String,
     next: Block,
     pages: List<PageText>,
   ): Boolean {
@@ -534,15 +587,36 @@ object Segmenter {
       if (next.firstLine != 0 || previous.firstLine + previous.lines.size != pages[previous.slot].lines.size) return false
     }
     if (previous.heading || next.heading) return false
-    if (endsWithTerminal(previous.lines.last().text, BLOCK_TERMINALS)) return false
-    val size = previous.lines.last().fontSize to next.lines.first().fontSize
-    if (minOf(size.first, size.second) < OTHER_SIZE_RATIO * maxOf(size.first, size.second)) return false
     val first = next.lines.first()
+    val last = previous.lines.last()
+    if (startsWithSpacedCloser(first.text)) return true
+    if (endsWithTerminal(previousEnd, BLOCK_TERMINALS)) return false
+    val ocr = pages[previous.slot].origin == PageOrigin.OCR || pages[next.slot].origin == PageOrigin.OCR
+    val sizes = minOf(last.fontSize, first.fontSize) to maxOf(last.fontSize, first.fontSize)
+    val lettered = last.text.any { it.isLetter() } && first.text.any { it.isLetter() }
+    if (!ocr && lettered && sizes.first < OTHER_SIZE_RATIO * sizes.second) return false
     if (startsAsContinuation(first.text)) return true
     if (!startsCaseless(first.text) || isIndented(first, pages[next.slot].lines)) return false
+    if (sizes.second - sizes.first > SAME_SIZE_SHARE * sizes.second) return false
+    if (!reachesLineEnd(last, pages[previous.slot].lines)) return false
     if (previous.slot != next.slot) return true
-    val last = previous.lines.last()
     return first.baseline > last.baseline && first.baseline - last.baseline < GAP_PITCHES * linePitch(pages[next.slot].lines)
+  }
+
+  private fun startsWithSpacedCloser(text: String): Boolean = text.trimStart().firstOrNull()?.let { it in SPACED_CLOSERS } == true
+
+  /**
+   * True when [line] ends within [LINE_END_SHARE] of the text width from the end side of the body
+   * text of its page: the left edge on a right-to-left page, the right edge otherwise.
+   */
+  private fun reachesLineEnd(
+    line: TextLine,
+    lines: List<TextLine>,
+  ): Boolean {
+    val left = lines.minOf { it.rect.left }
+    val right = lines.maxOf { it.rect.right }
+    val rest = if (TextNormalizer.isRtl(line.text)) line.rect.left - left else right - line.rect.right
+    return rest <= LINE_END_SHARE * (right - left)
   }
 
   /**
@@ -622,6 +696,9 @@ object Segmenter {
     if (locale.language in dottedCapitalILanguages) {
       ocrDottedI.findAll(text).forEach { candidates.add(it.range.last) }
     }
+    if (locale.language == GREEK) {
+      greekQuestion.findAll(text).forEach { candidates.add(it.range.last + 1) }
+    }
     val cuts = mutableListOf(0)
     for (candidate in candidates) {
       keptBoundary(text, candidate, locale, ocr)?.let { if (it > cuts.last() && it < text.length) cuts.add(it) }
@@ -646,7 +723,9 @@ object Segmenter {
     var next = end
     while (next < text.length && text[next].isWhitespace()) next++
     val core = text.substring(0, end).trimEnd { it in CLOSERS }
-    if (core.isEmpty() || core.last() !in SENTENCE_TERMINALS) return null
+    if (core.isEmpty()) return null
+    val greekQuestionMark = locale.language == GREEK && core.last() in GREEK_QUESTION_MARKS
+    if (core.last() !in SENTENCE_TERMINALS && !greekQuestionMark) return null
     // A closing bracket set apart from the terminal by a space ("。 」") still closes this sentence.
     while (next < text.length && text[next] in SPACED_CLOSERS) {
       end = next + 1
@@ -657,6 +736,8 @@ object Segmenter {
     if (next >= text.length) return null
     if (end > core.length && continuesQuote(text, next, locale)) return null
     if (next == end && core.last() !in SPACELESS_TERMINALS) return null
+    // A Greek ";" ends a question only before a capital or an opening quote or dash.
+    if (greekQuestionMark && !Character.isUpperCase(text.codePointAt(next)) && text[next] !in OPENERS) return null
     val nonFinalPeriod = core.last() == '.' && end == core.length && isNonFinalPeriod(lastToken(core), text, next, locale)
     if (nonFinalPeriod) return null
     if (startsWithLowercase(text, next) && !isOcrDottedCapitalI(text, core, end, next, locale, isOcr)) return null
@@ -665,13 +746,19 @@ object Segmenter {
 
   /**
    * True when the text at [next], right after a closing bracket, carries the quoted sentence on
-   * into the sentence around it: in Japanese a quotative particle such as と or って.
+   * into the sentence around it: in Japanese a quotative particle such as って, or と unless it
+   * starts a word that opens a sentence (see [NOT_QUOTATIVE_AFTER_TO]).
    */
   private fun continuesQuote(
     text: String,
     next: Int,
     locale: Locale,
-  ): Boolean = locale.language == "ja" && japaneseQuoteParticles.any { text.startsWith(it, next) }
+  ): Boolean {
+    if (locale.language != "ja") return false
+    if (japaneseQuoteParticles.any { text.startsWith(it, next) }) return true
+    val after = next + QUOTATIVE_TO.length
+    return text.startsWith(QUOTATIVE_TO, next) && (after >= text.length || text[after] !in NOT_QUOTATIVE_AFTER_TO)
+  }
 
   /**
    * Turkish OCR often reads a sentence-initial "İ" as "i". A lowercase "i" right after a single
@@ -711,15 +798,18 @@ object Segmenter {
     val word = token.dropLast(1)
     if (word.isEmpty()) return false
     val language = locale.language
-    val abbreviations = abbreviationsByLanguage[language] ?: defaultAbbreviations
-    val lower = token.lowercase(locale)
-    if (lower == "no.") return text[next].isDigit()
-    if (lower in abbreviations) return true
+    val abbreviations = abbreviationsByLanguage[language] ?: enAbbreviations
+    if (token == "No." || token == "NO.") return text[next].isDigit()
+    if (token in abbreviations || decapitalized(token) in abbreviations) return true
+    val inCapitals = token.any(Char::isLetter) && token.none(Char::isLowerCase)
+    if (inCapitals && token.lowercase(locale) in (lowercaseAbbreviationsByLanguage[language] ?: lowercaseEnAbbreviations)) return true
     if (word.codePointCount(0, word.length) == 1 && Character.isUpperCase(word.codePointAt(0))) return true
     if (dottedInitials.matches(token)) return true
     val ordinal = digitsOnly.matches(word) || romanNumeral.matches(word)
     return ordinal && language in ordinalPeriodLanguages && Character.isLetter(text.codePointAt(next))
   }
+
+  private fun decapitalized(token: String): String = token.replaceFirstChar { it.lowercase() }
 
   private fun trimmed(
     paragraph: Paragraph,

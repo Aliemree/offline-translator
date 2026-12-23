@@ -730,7 +730,7 @@ class SegmenterTest {
       caselessPage(
         0,
         columnLine("עמדתי ואתן להן", 0, 0f, rtl = true),
-        columnLine("לעבור על פני", 0, 1f, rtl = true),
+        columnLine("לעבור על פני השערים", 0, 1f, rtl = true),
         columnLine("כל זה מוזר היה בעיני", 1, 2f, rtl = true),
         columnLine("הנה תאבדי את ספרך", 2, 3.6f, rtl = true),
       )
@@ -738,13 +738,13 @@ class SegmenterTest {
       caselessPage(
         0,
         columnLine("עמדתי ואתן להן", 0, 0f, rtl = true),
-        columnLine("לעבור על פני", 0, 1f, rtl = true),
+        columnLine("לעבור על פני השערים", 0, 1f, rtl = true),
         columnLine("כל זה מוזר היה בעיני", 1, 2f, rtl = true),
         columnLine("הנה תאבדי את ספרך", 2, 3f, rtl = true, indent = 30f),
       )
     for (page in listOf(gap, indented)) {
       val segments = Segmenter.paneSegments(listOf(page), 0, Locale.forLanguageTag("he"))
-      assertEquals(listOf("עמדתי ואתן להן לעבור על פני כל זה מוזר היה בעיני", "הנה תאבדי את ספרך"), segments.map { it.text })
+      assertEquals(listOf("עמדתי ואתן להן לעבור על פני השערים כל זה מוזר היה בעיני", "הנה תאבדי את ספרך"), segments.map { it.text })
       assertEquals(listOf(0, 1), segments.map { it.paragraphIndex })
     }
   }
@@ -831,4 +831,109 @@ class SegmenterTest {
     val segments = Segmenter.paneSegments(listOf(PageText(0, PageOrigin.TEXT, listOf(body, caption), emptyList())), 0, Locale.ITALIAN)
     assertEquals(listOf("Più lo ritagliava e lo scorciva", "impertinente diventava lungo"), segments.map { it.text })
   }
+
+  @Test
+  fun lowercaseWordsThatLookLikeAbbreviationsEndASentence() {
+    assertEquals(listOf("He ate a fig.", "Then he left."), texts(listOf("He ate a fig. Then he left."), locale = en))
+    assertEquals(
+      listOf("Il parlait du vol.", "Point d'armes dans la maison."),
+      texts(listOf("Il parlait du vol. Point d'armes dans la maison."), locale = Locale.FRENCH),
+    )
+    assertEquals(
+      listOf("Невольное волнение овладело им.", "Карета подъехала и остановилась."),
+      texts(listOf("Невольное волнение овладело им. Карета подъехала и остановилась."), locale = Locale.forLanguageTag("ru")),
+    )
+    assertEquals(listOf("Tek geçimleri av.", "Kışın da çalışırlar."), texts(listOf("Tek geçimleri av. Kışın da çalışırlar.")))
+    assertEquals(listOf("See Fig. 3 and Vol. 2 for details."), texts(listOf("See Fig. 3 and Vol. 2 for details."), locale = en))
+  }
+
+  @Test
+  fun japaneseSentenceOpeningWithToAfterAQuoteStartsANewSentence() {
+    val ja = Locale.JAPANESE
+    assertEquals(listOf("「もう帰る。」", "ところが彼は残った。"), texts(listOf("「もう帰る。」ところが彼は残った。"), locale = ja))
+    assertEquals(listOf("「寒いね。」", "とても寒い朝だった。"), texts(listOf("「寒いね。」とても寒い朝だった。"), locale = ja))
+    assertEquals(listOf("「寒いね。」と言った。"), texts(listOf("「寒いね。」と言った。"), locale = ja))
+  }
+
+  @Test
+  fun greekQuestionMarkEndsASentenceBeforeACapital() {
+    val el = Locale.forLanguageTag("el")
+    assertEquals(listOf("Τι θέλεις;", "Δεν ξέρω."), texts(listOf("Τι θέλεις; Δεν ξέρω."), locale = el))
+    assertEquals(
+      listOf("«Διατί η κυρία σου δεν φαίνεται;", "Διατί κρύπτεται;", "Μήπως είναι άσχημη;»"),
+      texts(listOf("«Διατί η κυρία σου δεν φαίνεται; Διατί κρύπτεται; Μήπως είναι άσχημη;»"), locale = el),
+    )
+    assertEquals(listOf("Τι θέλεις; είπε εκείνος."), texts(listOf("Τι θέλεις; είπε εκείνος."), locale = el))
+    assertEquals(listOf("Wait; Then go."), texts(listOf("Wait; Then go."), locale = en))
+  }
+
+  @Test
+  fun closerWrappedOntoALineOfItsOwnClosesTheSentenceBefore() {
+    val page =
+      caselessPage(
+        0,
+        columnLine("兎に角惜しい藝人でしたな。", 0, 0f, rtl = false),
+        columnLine("」", 1, 1f, rtl = false),
+        columnLine("「もう四五年壽命があつたらと思ひます。」", 2, 2f, rtl = false),
+      )
+    val segments = Segmenter.paneSegments(listOf(page), 0, Locale.JAPANESE)
+    assertEquals(listOf("兎に角惜しい藝人でしたな。」", "「もう四五年壽命があつたらと思ひます。」"), segments.map { it.text })
+  }
+
+  @Test
+  fun caselessHeadingNoteOrTitleLineDoesNotRunIntoTheBody() {
+    // A heading that does not reach the end of the line (ja), a short title line (fa, he).
+    val ja =
+      caselessPage(
+        0,
+        columnLine("はしがき", 0, 0f, rtl = false),
+        columnLine("おのれ志いまだ定らざりし頃より書きためし", 1, 1f, rtl = false),
+        columnLine("文の中より選びて一巻となしぬ。", 1, 2f, rtl = false),
+      )
+    assertEquals(listOf("はしがき", "おのれ志いまだ定らざりし頃より書きためし文の中より選びて一巻となしぬ。"), segmentTexts(ja, "ja"))
+    val fa =
+      caselessPage(
+        0,
+        columnLine("بوف کور", 0, 0f, rtl = true),
+        columnLine("از تالیفات صادق هدایت که در سال", 1, 1f, rtl = true),
+      )
+    assertEquals(listOf("بوف کور", "از تالیفات صادق هدایت که در سال"), segmentTexts(fa, "fa"))
+    val he =
+      caselessPage(
+        0,
+        columnLine("כל הספר בדף אחד", 0, 0f, rtl = true),
+        columnLine("פרקי הספר: א | ב | ג | ד | ה | ו | ז", 1, 1f, rtl = true),
+      )
+    assertEquals(listOf("כל הספר בדף אחד", "פרקי הספר: א | ב | ג | ד | ה | ו | ז"), segmentTexts(he, "he"))
+    // A note in smaller type before body text of the same width (zh).
+    val zh =
+      caselessPage(
+        0,
+        columnLine("参阅维基百科中的中国哲学老庄思想", 0, 0f, rtl = false).copy(fontSize = 9.8f),
+        columnLine("道德經的版本包括很多種類和注釋", 1, 1f, rtl = false),
+      )
+    assertEquals(listOf("参阅维基百科中的中国哲学老庄思想", "道德經的版本包括很多種類和注釋"), segmentTexts(zh, "zh"))
+  }
+
+  @Test
+  fun numberMarkerInSmallerTypeStaysWithTheTextAfterIt() {
+    val body = line("Detto fatto, prese l'ascia.", 0, 0)
+    val marker = line("[7]", 1, 1).copy(fontSize = 7f)
+    val next = line("andare la prima asciata.", 2, 2)
+    val segments = Segmenter.paneSegments(listOf(PageText(0, PageOrigin.TEXT, listOf(body, marker, next), emptyList())), 0, Locale.ITALIAN)
+    assertEquals(listOf("Detto fatto, prese l'ascia.", "[7] andare la prima asciata."), segments.map { it.text })
+  }
+
+  @Test
+  fun ocrLinesOfUnevenHeightStillContinue() {
+    val full = line("istihlâl addedil-", 0, 0).copy(fontSize = 63f * 0.8f)
+    val tail = line("miştir. Sonra gitti.", 1, 1).copy(fontSize = 50f * 0.8f)
+    val page = PageText(0, PageOrigin.OCR, listOf(full, tail), emptyList())
+    assertEquals(listOf("istihlâl addedilmiştir.", "Sonra gitti."), Segmenter.paneSegments(listOf(page), 0, tr).map { it.text })
+  }
+
+  private fun segmentTexts(
+    page: PageText,
+    language: String,
+  ): List<String> = Segmenter.paneSegments(listOf(page), 0, Locale.forLanguageTag(language)).map { it.text }
 }
