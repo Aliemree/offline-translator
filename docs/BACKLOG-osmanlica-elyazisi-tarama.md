@@ -1,6 +1,6 @@
 # Bekleyen büyük iş: Osmanlıca, Türkçe el yazısı ve akıllı tarama
 
-Durum: kullanıcı 2026-12-23'te istedi; "önce kalan işleri bitir, bunu sonra yaparız" dedi. Başlanmadı.
+Durum: kullanıcı 2026-12-23 akşamı "tam istediğim bu, buna göre kur" dedi; araştırma başladı (Osmanlıca, Türkçe el yazısı, tarama+PDF).
 
 Başlarken: superpowers:brainstorming → araştırma → tasarım → builder-check → plan → alt ajanlı uygulama. Üç bağımsız ama uyumlu modül.
 
