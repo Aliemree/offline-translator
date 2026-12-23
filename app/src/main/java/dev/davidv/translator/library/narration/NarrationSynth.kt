@@ -27,8 +27,10 @@ class NarrationSynthException(
 interface NarrationSynth {
   /**
    * Returns every audio chunk of [text] in playback order, including the silence chunks the
-   * speech planner places between chunks. All chunks share one sample rate. Throws
-   * [NarrationSynthException] on failure; cancellation propagates unchanged.
+   * speech planner places between chunks. All chunks share one sample rate. Returns an empty list
+   * when the text has nothing to speak (for example only a link while links are skipped); that
+   * is not a failure, and the item is passed over silently. Throws [NarrationSynthException] on
+   * failure; cancellation propagates unchanged.
    */
   suspend fun synthesize(
     text: String,
@@ -70,7 +72,9 @@ interface SpeechCatalog {
  * The text is planned once on [dispatcher]. Each planned chunk is synthesized as its own
  * [HeavyWorkQueue.PRIORITY_NARRATION] job, so OCR or translation can run between two chunks of a
  * long sentence but never during synthesis. When [memoryLow] is true at the start of a chunk job,
- * [releaseOcr] runs inside that job first; no OCR job can be running then.
+ * [releaseOcr] runs inside that job first; no OCR job can be running then. An exception from
+ * the catalog or from [readUrlsAndHashtags], [memoryLow] or [releaseOcr] becomes
+ * [NarrationSynthException.Kind.FAILED].
  */
 class CatalogNarrationSynth(
   private val catalog: () -> SpeechCatalog,
@@ -94,31 +98,23 @@ class CatalogNarrationSynth(
         }
         port { speech.planSpeechChunks(language, text, voice.packId, readUrlsAndHashtags()) }
       }
-    if (chunks.isEmpty()) {
-      throw NarrationSynthException(NarrationSynthException.Kind.FAILED, "Nothing to speak in a $language narration item")
-    }
+    if (chunks.isEmpty()) return emptyList()
     val audio = ArrayList<PcmAudio>(chunks.size * 2)
     for (chunk in chunks) {
       val pcm =
         queue.run(HeavyWorkQueue.PRIORITY_NARRATION) {
-          if (memoryLow()) releaseOcr()
           port {
+            if (memoryLow()) releaseOcr()
             speech.synthesizeSpeechPcm(language, chunk.content, speed, voice.voiceName, chunk.isPhonemes, voice.packId)
           }
         }
-      if (audio.isNotEmpty() && pcm.sampleRate != audio[0].sampleRate) {
-        throw NarrationSynthException(
-          NarrationSynthException.Kind.FAILED,
-          "Speech chunks of one item came at ${audio[0].sampleRate} Hz and ${pcm.sampleRate} Hz",
-        )
-      }
       audio += pcm
       chunk.pauseAfterMs?.let { audio += PcmAudio.silence(pcm.sampleRate, it) }
     }
     return audio
   }
 
-  /** Runs a catalog call, reporting any failure other than cancellation as [NarrationSynthException.Kind.FAILED]. */
+  /** Runs a catalog or host call, reporting any failure other than cancellation as [NarrationSynthException.Kind.FAILED]. */
   private inline fun <T> port(call: () -> T): T =
     try {
       call()

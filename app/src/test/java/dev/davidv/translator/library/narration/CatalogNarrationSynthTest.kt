@@ -32,7 +32,6 @@ class CatalogNarrationSynthTest {
   private class FakeSpeechCatalog(
     var hasVoice: Boolean = true,
     var chunks: List<SpeechChunkPlan> = listOf(SpeechChunkPlan("a", isPhonemes = false, pauseAfterMs = null)),
-    var sampleRate: (String) -> Int = { 22050 },
     var planError: Exception? = null,
     var synthError: Exception? = null,
     val onSynthesize: (String) -> Unit = {},
@@ -64,7 +63,7 @@ class CatalogNarrationSynthTest {
       syntheses += Synthesis(languageCode, text, speechSpeed, voiceName, isPhonemes, packId)
       onSynthesize(text)
       synthError?.let { throw it }
-      return PcmAudio(sampleRate(text), ShortArray(100) { 1 })
+      return PcmAudio(22050, ShortArray(100) { 1 })
     }
   }
 
@@ -172,21 +171,47 @@ class CatalogNarrationSynthTest {
     }
 
   @Test
-  fun emptyPlanIsFailed() =
+  fun emptyPlanIsNothingToSpeak() =
     runTest {
+      val queue = HeavyWorkQueue(StandardTestDispatcher(testScheduler))
       val catalog = FakeSpeechCatalog(chunks = emptyList())
-      expectFailure(NarrationSynthException.Kind.FAILED) {
-        synthFor(catalog).synthesize("...", "tr", NarrationVoice(null, null), 1f)
-      }
+
+      val audio = synthFor(catalog, queue).synthesize("https://example.org", "tr", NarrationVoice(null, null), 1f)
+
+      assertTrue(audio.isEmpty())
+      assertTrue(catalog.syntheses.isEmpty())
+      assertTrue(queue.isIdle())
     }
 
   @Test
-  fun mixedSampleRatesFail() =
+  fun hostCallbackErrorIsFailed() =
     runTest {
-      val catalog = FakeSpeechCatalog(chunks = listOf(chunk("a"), chunk("b")), sampleRate = { if (it == "a") 22050 else 16000 })
-      expectFailure(NarrationSynthException.Kind.FAILED) {
-        synthFor(catalog).synthesize("a b", "tr", NarrationVoice(null, null), 1f)
-      }
+      val queue = HeavyWorkQueue(StandardTestDispatcher(testScheduler))
+      val catalog = FakeSpeechCatalog()
+      val broken = IllegalStateException("host")
+
+      val releaseFails =
+        expectFailure(NarrationSynthException.Kind.FAILED) {
+          synthFor(catalog, queue, memoryLow = { true }, releaseOcr = { throw broken })
+            .synthesize("a", "tr", NarrationVoice(null, null), 1f)
+        }
+      assertTrue(releaseFails.cause === broken)
+      assertTrue(queue.isIdle())
+
+      val memoryFails =
+        expectFailure(NarrationSynthException.Kind.FAILED) {
+          synthFor(catalog, queue, memoryLow = { throw broken }).synthesize("a", "tr", NarrationVoice(null, null), 1f)
+        }
+      assertTrue(memoryFails.cause === broken)
+
+      val readUrlsFails =
+        expectFailure(NarrationSynthException.Kind.FAILED) {
+          CatalogNarrationSynth({ catalog }, queue, { throw broken }, { false }, {}, StandardTestDispatcher(testScheduler))
+            .synthesize("a", "tr", NarrationVoice(null, null), 1f)
+        }
+      assertTrue(readUrlsFails.cause === broken)
+      assertTrue(catalog.syntheses.isEmpty())
+      assertTrue(queue.isIdle())
     }
 
   @Test
@@ -257,6 +282,31 @@ class CatalogNarrationSynthTest {
       assertTrue(job.isCancelled)
       assertTrue(failure is kotlinx.coroutines.CancellationException)
       assertTrue(catalog.syntheses.isEmpty())
+      assertTrue(queue.isIdle())
+    }
+
+  @Test
+  fun cancellationDuringSynthesisPropagates() =
+    runTest {
+      val queue = HeavyWorkQueue(StandardTestDispatcher(testScheduler))
+      lateinit var job: kotlinx.coroutines.Job
+      val catalog = FakeSpeechCatalog(chunks = listOf(chunk("a"), chunk("b"))) { job.cancel() }
+      var failure: Throwable? = null
+      job =
+        launch {
+          try {
+            synthFor(catalog, queue).synthesize("a b", "tr", NarrationVoice(null, null), 1f)
+          } catch (e: Throwable) {
+            failure = e
+            throw e
+          }
+        }
+      runCurrent()
+
+      assertTrue(job.isCancelled)
+      assertTrue(failure is kotlinx.coroutines.CancellationException)
+      assertFalse(failure is NarrationSynthException)
+      assertEquals(listOf("a"), catalog.syntheses.map { it.text })
       assertTrue(queue.isIdle())
     }
 }

@@ -11,7 +11,8 @@ import kotlin.math.sin
 /**
  * A [NarrationSynth] with known output length and no native code.
  *
- * Each call returns `framesFor(text, speed)` frames (at least one) split into
+ * Each call returns `framesFor(text, speed)` frames (by default 0.4 s plus 20 ms per character at
+ * [sampleRate], divided by the speed; at least one) split into
  * `chunksPerItem(text)` chunks, as a tone whose frequency changes with the call order, so tests
  * can tell consecutive items apart in written PCM. [delayMs] suspends with `delay` before the
  * result, which is virtual time under `runTest`. [failWhen] makes the call throw
@@ -20,7 +21,7 @@ import kotlin.math.sin
  */
 class FakeNarrationSynth(
   val sampleRate: Int = 22050,
-  private val framesFor: (text: String, speed: Float) -> Int = { t, s -> ((0.4 + 0.02 * t.length) * 22050 / s).toInt() },
+  private val framesFor: (text: String, speed: Float) -> Int = { t, s -> ((0.4 + 0.02 * t.length) * sampleRate / s).toInt() },
 ) : NarrationSynth {
   var chunksPerItem: (String) -> Int = { 1 }
   var delayMs: (String) -> Long = { 0 }
