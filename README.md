@@ -170,3 +170,13 @@ bash sign-apk.sh keystore.jks keystorepass pass alias
 ```
 
 will sign the APKs built by `build.sh` and place the signed copies in `signed/translator-{arm64,armv7}-${version}.apk`
+
+## Bundled third-party data
+
+- `app/src/main/bindings/src/espeak/en_dict`: the English pronunciation dictionary of
+  [eSpeak NG](https://github.com/espeak-ng/espeak-ng) 1.52.0.1, compiled from its `dictsource/en_*`
+  files (the copy vendored by [piper-rs](https://github.com/DavidVentura/piper-rs) at
+  `5f9ee7d`). It is byte-identical to the catalog's `tts-espeak-dict-en` download (SHA-256
+  `1053f74a34af38abb6fbd64b7838dacbc655a687c48ce1bb663d364a127b05de`). Copyright eSpeak NG
+  contributors; licensed under the GNU General Public License v3.0 or later, the same license as
+  this application. It is bundled because eSpeak NG reads its English dictionary for every voice.

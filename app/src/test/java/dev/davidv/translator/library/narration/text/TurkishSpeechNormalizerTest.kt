@@ -268,9 +268,33 @@ class TurkishSpeechNormalizerTest {
       "Ali  ve   Veli" to "Ali ve Veli",
     )
 
+  private val symbolCases =
+    listOf(
+      "3×4" to "üç çarpı dört",
+      "8 ÷ 2" to "sekiz bölü iki",
+      "5±1" to "beş artı eksi bir",
+      "3<5 ve 7 > 2" to "üç küçüktür beş ve yedi büyüktür iki",
+      "a<b>c" to "a b c",
+      "Dedi ki: “evet” — sonra «hayır»." to "Dedi ki: evet, sonra hayır.",
+      "— Evet, dedi." to "Evet, dedi.",
+      "Ankara–İstanbul yolu" to "Ankara, İstanbul yolu",
+      "Madde • bir [not]" to "Madde bir not",
+      "§ 12 ve ¶ 3" to "on iki ve üç",
+      "Not™ ve Marka® ©" to "Not ve Marka",
+      "↑ yukarı → sağ" to "yukarı sağ",
+      "‘evet’ dedi, Ankara’da kaldı." to "evet dedi, Ankara’da kaldı.",
+      "Straße ve Æsir" to "Strasse ve Aesir",
+      "Øresund, Łódź, Đoković, Œuvre" to "Öresund, Lódź, Doković, Oeuvre",
+      "Sayfa\u00A045" to "Sayfa kırk beş",
+      "1914–1918 savaşı" to "bin dokuz yüz on dörtten bin dokuz yüz on sekize savaşı",
+      "20 °C ölçüldü." to "yirmi santigrat derece ölçüldü.",
+      "“1923’te” dedi" to "bin dokuz yüz yirmi üçte dedi",
+      "Bkz. «s. 45»" to "Bakınız sayfa kırk beş",
+    )
+
   private val allCases =
     abbreviationCases + romanCases + dateTimeCases + currencyPercentUnitCases + suffixedCases +
-      ordinalCases + rangeCases + remainingCases + compositeCases
+      ordinalCases + rangeCases + remainingCases + compositeCases + symbolCases
 
   /** Inputs whose first pass once left a rewritable token behind. */
   private val idempotenceProbes =
@@ -300,17 +324,29 @@ class TurkishSpeechNormalizerTest {
     if (failures.isNotEmpty()) fail(failures.joinToString("\n"))
   }
 
+  /** Letters outside Turkish that the normalizer spells with their closest Latin letters. */
+  private val foreignLetters =
+    mapOf(
+      'ß' to "ss", 'Æ' to "Ae", 'æ' to "ae", 'Ø' to "Ö", 'ø' to "ö", 'Œ' to "Oe", 'œ' to "oe",
+      'Ł' to "L", 'ł' to "l", 'Đ' to "D", 'đ' to "d",
+    )
+
+  private fun transliterated(s: String): String = buildString { for (c in s) append(foreignLetters[c] ?: c) }
+
   private fun letterRuns(s: String): List<String> = Regex("""\p{L}+""").findAll(s).map { it.value }.toList()
 
   private fun isExpandable(run: String): Boolean = run in expandedRuns || (run.isNotEmpty() && strictRoman.matches(run))
 
-  /** Returns null when every non-table letter run of [input] appears in [output] in the same order. */
+  /**
+   * Returns null when every non-table letter run of [input], with foreign letters spelled as the
+   * normalizer spells them, appears in [output] in the same order.
+   */
   private fun lostRun(
     input: String,
     output: String,
   ): String? {
     var from = 0
-    for (run in letterRuns(input)) {
+    for (run in letterRuns(transliterated(input))) {
       if (isExpandable(run)) continue
       val at = output.indexOf(run, from)
       if (at < 0) return run
@@ -352,6 +388,9 @@ class TurkishSpeechNormalizerTest {
   fun composite() = check(compositeCases)
 
   @Test
+  fun symbolsAndForeignLetters() = check(symbolCases)
+
+  @Test
   fun idempotentOnAllCases() {
     val failures =
       (allCases.map { it.first } + idempotenceProbes).mapNotNull { input ->
@@ -376,6 +415,8 @@ class TurkishSpeechNormalizerTest {
   fun stepsKeepOrderAndEachStepIsTotal() {
     val steps: List<(String) -> String> =
       listOf(
+        TurkishSpeechNormalizer::operators,
+        TurkishSpeechNormalizer::symbols,
         TurkishSpeechNormalizer::abbreviations,
         TurkishSpeechNormalizer::romanNumerals,
         TurkishSpeechNormalizer::codesAndSigns,
@@ -396,9 +437,12 @@ class TurkishSpeechNormalizerTest {
   fun neverThrows() {
     val alphabet =
       "0123456789012345678901234567890123456789...,,,%₺$€£''--––//::      " +
-        "aeıioöuüçğşAEIİOÖUÜÇĞŞTLCDMVXkmsgdbyNrv°"
+        "aeıioöuüçğşAEIİOÖUÜÇĞŞTLCDMVXkmsgdbyNrv°" +
+        "×÷<>±“”«»‘’—–•§©[]ßØŁĐÆŒ\u00A0"
     val steps: List<(String) -> String> =
       listOf(
+        TurkishSpeechNormalizer::operators,
+        TurkishSpeechNormalizer::symbols,
         TurkishSpeechNormalizer::abbreviations,
         TurkishSpeechNormalizer::romanNumerals,
         TurkishSpeechNormalizer::codesAndSigns,
@@ -414,7 +458,11 @@ class TurkishSpeechNormalizerTest {
       val length = random.nextInt(40)
       val input = buildString { repeat(length) { append(alphabet[random.nextInt(alphabet.length)]) } }
       try {
-        for (step in steps) assertTrue(input.isEmpty() || step(input).isNotEmpty())
+        // Every step but symbols (index 1) keeps some text; symbols may empty a text of marks alone.
+        for ((index, step) in steps.withIndex()) {
+          val output = step(input)
+          if (index != 1) assertTrue(input.isEmpty() || output.isNotEmpty())
+        }
         val output = TurkishSpeechNormalizer.normalize(input)
         lostRun(input, output)?.let { fail("\"$input\" -> \"$output\" lost \"$it\"") }
       } catch (e: RuntimeException) {

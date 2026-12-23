@@ -4,12 +4,14 @@ import java.util.Locale
 
 /**
  * Rewrites one Turkish sentence so a speech voice reads abbreviations, Roman numerals, dates,
- * times, currency, percentages, units and numbers as words.
+ * times, currency, percentages, units and numbers as words, and never names a typographic mark or
+ * a foreign letter in English.
  *
  * Every rule fires only in an unambiguous context; text no rule is sure about is returned as it
  * was. Letter words are never removed: only digits, symbols and table entries (abbreviations,
- * units, currency codes, Roman numerals) are replaced. The output contains no rewritable token, so
- * normalising twice gives the same text.
+ * units, currency codes, Roman numerals) are replaced, and letters outside Turkish become their
+ * closest Latin spelling. The output contains no rewritable token, so normalising twice gives the
+ * same text.
  */
 object TurkishSpeechNormalizer {
   private val tr = Locale("tr")
@@ -36,6 +38,8 @@ object TurkishSpeechNormalizer {
 
   private val steps: List<(String) -> String> =
     listOf(
+      ::operators,
+      ::symbols,
       ::abbreviations,
       ::romanNumerals,
       ::codesAndSigns,
@@ -576,6 +580,69 @@ object TurkishSpeechNormalizer {
     if (plain.length > 16) return null
     return plain.toLongOrNull()?.takeIf { it <= TurkishNumberSpeller.MAX }
   }
+
+  // ---- Operators and symbols ------------------------------------------------------------------
+
+  private val operatorBetweenNumbers = Regex("""(?<=\d)\s?([×÷<>])\s?(?=\d)""")
+  private val operatorWords = mapOf('×' to "çarpı", '÷' to "bölü", '<' to "küçüktür", '>' to "büyüktür")
+  private val plusMinus = Regex("""\s?±\s?""")
+
+  /**
+   * Reads ×, ÷, < and > between two numbers as Turkish operator words and ± anywhere as "artı
+   * eksi". eSpeak-ng's Turkish dictionary has no name for these signs, so it says nothing for ×
+   * and ÷ and reads <, > and ± in English. Runs before the number rules so the digits are still
+   * visible.
+   */
+  internal fun operators(s: String): String {
+    val between = operatorBetweenNumbers.replace(s) { " " + operatorWords.getValue(it.groupValues[1][0]) + " " }
+    return plusMinus.replace(between, " artı eksi ")
+  }
+
+  /** Letters outside the Turkish alphabet that eSpeak-ng names letter by letter in English. */
+  private val foreignLetters =
+    mapOf(
+      'ß' to "ss", 'Æ' to "Ae", 'æ' to "ae", 'Ø' to "Ö", 'ø' to "ö", 'Œ' to "Oe", 'œ' to "oe",
+      'Ł' to "L", 'ł' to "l", 'Đ' to "D", 'đ' to "d",
+    )
+
+  /**
+   * Marks a Turkish voice cannot read: quotes, guillemets, brackets, bullets, section, paragraph
+   * and trademark signs, arrows, and the operator signs [operators] did not read. eSpeak-ng either
+   * stays silent on them or names them in English.
+   */
+  private val silentMarks = Regex("""[“”„‟«»‹›‘\[\]{}•·‣◦▪§¶©®™←→↑↓↔⇐⇒⇑⇓×÷<>]""")
+
+  /** A closing ’ that is not an apostrophe before a suffix ("Ankara’da" and "1923’te" keep theirs). */
+  private val strayRightQuote = Regex("""’(?!\p{L})|(?<![\p{L}\p{N}])’""")
+  private val unusualSpace = Regex("""[\u00A0\u2007\u202F\u2000-\u200A]""")
+
+  // An en dash between digits is a range or reference the number rules kept on purpose.
+  private val dash = Regex("""\s*(?:[—―]|(?<!\d)–|–(?!\d))\s*""")
+  private const val PAUSE_NEIGHBOURS = ",.;:!?…()"
+
+  /**
+   * Removes the marks in [silentMarks], turns dashes into a comma pause and writes foreign letters
+   * with their closest Latin spelling, so a Turkish voice never says an English symbol or letter
+   * name. A dash at either end of the text or next to other punctuation becomes a space, so no
+   * comma doubles an existing pause. Runs right after [operators] and before every other rule, so
+   * those rules see the text without the marks and one pass reaches the final form.
+   */
+  internal fun symbols(s: String): String {
+    val letters = buildString(s.length) { for (c in s) append(foreignLetters[c] ?: c) }
+    val spaced = unusualSpace.replace(letters, " ")
+    val marked = silentMarks.replace(strayRightQuote.replace(spaced, " "), " ")
+    val text =
+      dash.replace(marked) { m ->
+        val before = marked.substring(0, m.range.first).trimEnd().lastOrNull()
+        val after = marked.substring(m.range.last + 1).trimStart().firstOrNull()
+        if (before == null || after == null || before in PAUSE_NEIGHBOURS || after in PAUSE_NEIGHBOURS) " " else ", "
+      }
+    if (text == spaced) return text
+    // A removed mark leaves a space; it must not stand before punctuation or at either end.
+    return spaceBeforePunctuation.replace(text, "").trim()
+  }
+
+  private val spaceBeforePunctuation = Regex("""\s+(?=[,.;:!?…])""")
 
   // ---- Shared helpers -------------------------------------------------------------------------
 
