@@ -94,8 +94,11 @@ class NarrationServiceInstrumentedTest {
 
   @After
   fun tearDown() {
+    val shortGrace = NarrationService.foregroundTimeoutOverrideMs != null
     NarrationService.foregroundTimeoutOverrideMs = null
     session.stop()
+    // A service created with the short grace is stopped, so the next test gets the default one.
+    if (shortGrace) stopService()
     instrumentation.runOnMainSync { remote.release() }
     scenario.close()
     app.narrationSynthOverride = null

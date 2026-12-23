@@ -250,7 +250,8 @@ class NarrationBenchActivity : ComponentActivity() {
 
   /**
    * Counts the wall-clock time the output has nothing left to play while it is playing: from a head
-   * read that finds every written frame played until the next write.
+   * read that finds every written frame played until the next write. The engine calls it from its
+   * own dispatcher; its state is guarded anyway, so a read from another thread sees a consistent count.
    */
   private class StarvationMeter(
     private val inner: AudioSink,
@@ -261,10 +262,11 @@ class NarrationBenchActivity : ComponentActivity() {
 
     /** Total milliseconds the output ran dry so far, the current dry spell included. */
     val starvedMs: Long
-      get() = closedMs + (dryFromMs?.let { SystemClock.elapsedRealtime() - it } ?: 0L)
+      @Synchronized get() = closedMs + (dryFromMs?.let { SystemClock.elapsedRealtime() - it } ?: 0L)
 
     private var closedMs = 0L
 
+    @Synchronized
     override fun write(
       pcm: ShortArray,
       offset: Int,
@@ -278,28 +280,33 @@ class NarrationBenchActivity : ComponentActivity() {
       return count
     }
 
+    @Synchronized
     override fun play() {
       inner.play()
       playing = true
     }
 
+    @Synchronized
     override fun pause() {
       inner.pause()
       playing = false
       endDrySpell()
     }
 
+    @Synchronized
     override fun flush() {
       inner.flush()
       endDrySpell()
     }
 
+    @Synchronized
     override fun headFrames(): Long {
       val head = inner.headFrames()
       if (playing && head >= written && dryFromMs == null) dryFromMs = SystemClock.elapsedRealtime()
       return head
     }
 
+    @Synchronized
     private fun endDrySpell() {
       dryFromMs?.let { closedMs += SystemClock.elapsedRealtime() - it }
       dryFromMs = null
