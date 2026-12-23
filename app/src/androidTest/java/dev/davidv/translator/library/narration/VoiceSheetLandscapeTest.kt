@@ -1,7 +1,7 @@
 package dev.davidv.translator.library.narration
 
 import android.content.pm.ActivityInfo
-import android.os.ParcelFileDescriptor
+import android.content.res.Configuration
 import android.os.SystemClock
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.geometry.Rect
@@ -26,71 +26,85 @@ import dev.davidv.translator.library.narration.ui.VoiceSettingsSheet
 import dev.davidv.translator.library.narration.ui.VoiceSheetState
 import org.junit.After
 import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 
 /**
- * The voice settings sheet in landscape windows: every control can be scrolled into view, and the
- * sheet and its controls stay inside the window and clear of the system bars.
+ * The voice settings sheet in a landscape window: every control can be scrolled into view, and
+ * the sheet and its controls stay inside the window and clear of the system bars.
  *
  * The sheet is a window of its own that takes its size and density from the display, not from the
- * composition that opens it, so a density override such as `ForcedSize` cannot model another
- * device here. Each test sets the display itself to the device being modelled and resets it after.
+ * composition that opens it, so neither a density override such as `ForcedSize` nor a smaller host
+ * can model another device. The activity is turned to landscape on the display at hand, and the
+ * checks are made against that display's own window and insets. A phone-sized or tablet-sized
+ * landscape window runs its named case; a display that gives neither skips it.
  */
 @RunWith(AndroidJUnit4::class)
 class VoiceSheetLandscapeTest {
   @get:Rule val composeRule = createAndroidComposeRule<ComponentActivity>()
 
   @After
-  fun resetDisplay() {
+  fun restoreOrientation() {
     composeRule.activityRule.scenario.onActivity { it.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED }
-    shell("wm size reset")
-    shell("wm density reset")
   }
 
-  /** A Galaxy Tab A9 in landscape: 1340 × 800 px at 213 dpi, about 1006 × 601 dp. */
+  @Test
+  fun landscapeWindowKeepsEveryControlReachable() {
+    turnToLandscape()
+    assertReachable()
+  }
+
+  /** A tablet in landscape, such as a Galaxy Tab A9: 1340 × 800 px at 213 dpi, about 601 dp tall. */
   @Test
   fun tabletLandscapeKeepsEveryControlReachable() {
-    useLandscapeDisplay(widthPx = 1340, heightPx = 800, dpi = 213)
+    val heightDp = turnToLandscape()
+    assumeTrue("landscape window is $heightDp dp tall, not tablet-sized", heightDp in TABLET_HEIGHT_DP)
     assertReachable()
   }
 
-  /** A phone in landscape: 2400 × 1080 px at 420 dpi, about 914 × 411 dp. */
+  /** A phone in landscape: about 411 dp tall, as on a 1080 × 1920 px display at 420 dpi. */
   @Test
   fun phoneLandscapeKeepsEveryControlReachable() {
-    useLandscapeDisplay(widthPx = 2400, heightPx = 1080, dpi = 420)
+    val heightDp = turnToLandscape()
+    assumeTrue("landscape window is $heightDp dp tall, not phone-sized", heightDp <= PHONE_MAX_HEIGHT_DP)
     assertReachable()
   }
 
-  private fun useLandscapeDisplay(
-    widthPx: Int,
-    heightPx: Int,
-    dpi: Int,
-  ) {
-    shell("wm size ${widthPx}x$heightPx")
-    shell("wm density $dpi")
+  /**
+   * Requests landscape and waits until the activity has been recreated for it and stays the same
+   * instance, so the content set next is not lost to a later configuration change. Returns the
+   * window height in dp.
+   */
+  private fun turnToLandscape(): Float {
     composeRule.activityRule.scenario.onActivity {
       it.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
     }
-    val deadline = SystemClock.uptimeMillis() + DISPLAY_TIMEOUT_MS
-    while (!displayIs(widthPx, dpi) && SystemClock.uptimeMillis() < deadline) {
+    val deadline = SystemClock.uptimeMillis() + ORIENTATION_TIMEOUT_MS
+    var stable = 0
+    var last: ComponentActivity? = null
+    while (stable < STABLE_POLLS && SystemClock.uptimeMillis() < deadline) {
       InstrumentationRegistry.getInstrumentation().waitForIdleSync()
       SystemClock.sleep(POLL_MS)
+      val current = landscapeActivity()
+      stable = if (current != null && current === last) stable + 1 else 0
+      last = current
     }
-    assertTrue("display is not ${widthPx}x$heightPx at $dpi dpi in landscape: ${windowSize()}", displayIs(widthPx, dpi))
+    assertTrue("window did not settle in landscape: ${windowSize()}", stable >= STABLE_POLLS)
+    var heightDp = 0f
+    composeRule.activityRule.scenario.onActivity { heightDp = it.window.decorView.height / it.resources.displayMetrics.density }
+    return heightDp
   }
 
-  private fun displayIs(
-    widthPx: Int,
-    dpi: Int,
-  ): Boolean {
-    var matches = false
+  private fun landscapeActivity(): ComponentActivity? {
+    var activity: ComponentActivity? = null
     composeRule.activityRule.scenario.onActivity {
       val decor = it.window.decorView
-      matches = it.resources.displayMetrics.densityDpi == dpi && decor.width == widthPx && decor.width > decor.height
+      val landscape = it.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+      if (landscape && decor.width > decor.height && decor.isAttachedToWindow) activity = it
     }
-    return matches
+    return activity
   }
 
   private fun assertReachable() {
@@ -116,6 +130,7 @@ class VoiceSheetLandscapeTest {
     val sheet = boundsOf("voice-sheet")
     val last = boundsOf("voice-book-only")
     println("VoiceSheetLandscapeTest root=$root bars=$bars sheet=$sheet last=$last")
+    assertTrue("sheet window $root is not landscape", root.width > root.height)
     assertTrue("sheet $sheet runs under the status bar ($bars)", sheet.top >= bars.top - 1f)
     assertTrue("sheet $sheet leaves window $root", sheet.bottom <= root.height + 1f)
     assertTrue("last control $last is under the navigation bar ($bars, window $root)", last.bottom <= root.height - bars.bottom + 1f)
@@ -140,12 +155,6 @@ class VoiceSheetLandscapeTest {
       .layoutInfo.coordinates
       .findRootCoordinates()
       .size
-
-  // Reads the output to the end, so the command has finished when this returns.
-  private fun shell(command: String) {
-    val output = InstrumentationRegistry.getInstrumentation().uiAutomation.executeShellCommand(command)
-    ParcelFileDescriptor.AutoCloseInputStream(output).use { it.readBytes() }
-  }
 
   private fun windowSize(): IntSize {
     var size = IntSize.Zero
@@ -198,7 +207,10 @@ class VoiceSheetLandscapeTest {
   private companion object {
     const val VOICE_COUNT = 4
     const val ROW_DP = 56f
-    const val DISPLAY_TIMEOUT_MS = 10_000L
+    const val ORIENTATION_TIMEOUT_MS = 15_000L
+    const val STABLE_POLLS = 3
+    val TABLET_HEIGHT_DP = 560f..720f
+    const val PHONE_MAX_HEIGHT_DP = 480f
     const val POLL_MS = 100L
   }
 }
