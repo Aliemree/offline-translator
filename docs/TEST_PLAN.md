@@ -40,3 +40,50 @@ Unit/integration ve ilgili instrumentation testleri + CI sonucu + manuel kabul k
 - [ ] Mevcut kamera çevirisi regresyonu — bekliyor
 - [ ] Mevcut belge çevirisi regresyonu — bekliyor
 - [ ] Sonraki CI sürümü veri silmeden güncelleme olarak kurulur — bekliyor
+
+## M2 Galaxy Tab A9 kontrol listesi (SM-X110, Android 16, 4 GB)
+Emülatör turları (yerel) ve CI bu listenin yerine geçmez.
+- [ ] En az iki kaynak dilde (ör. en, he/ar) kitap açılır; dil algılanır — bekliyor
+- [ ] Çeviri paketi panelden indirilir (onay boyutu görünür, ilerleme, iptal ve yeniden dene) — bekliyor
+- [ ] Uçak modunda sayfa çevirisi (Metin, Çeviri, İkisi görünümü) — bekliyor
+- [ ] Cümleye dokununca sayfada doğru kutu; uzun basınca kopyala — bekliyor
+- [ ] Türkçe kitapta çeviri yok, metin temiz bölünmüş — bekliyor
+- [ ] Taranmış kitapta OCR; kalite paketi önerisi ve kurulumu — bekliyor
+- [ ] Şifreli PDF ve RTL kitap (okuma sırası, sağdan sola panel) — bekliyor
+- [ ] Yan yana (yatay) ve alt alta (portre) düzen; döndürmede sayfa korunur — bekliyor
+- [ ] Sayfaya git (sayı tuş takımı; klavye düzeni değişmez) — bekliyor
+- [ ] Büyük yazı ve 360 dp telefon düzeni; TalkBack ile cümle gezintisi — bekliyor
+- [ ] 4 GB cihazda çeviri sırasında bellek ve ısı (`dumpsys meminfo`) — bekliyor
+
+## M3/M4 Galaxy Tab A9 kontrol listesi (SM-X110, Android 16, 4 GB)
+Her madde bekliyor. Emülatör sonuçları cihaz kanıtı değildir. Sonuçlar `docs/PROGRESS.md`'ye yazılır.
+### Ses kalitesi
+- [ ] Ana dili Türkçe en az 5 kişiyle dinleme (roman, bilim, sayı, tarih, kısaltma, isim); normalleştirici örnek listesi (Roma rakamı, aralık, para, simge, ½ ¼ ¾, dipnot) kayda geçer — bekliyor
+- [ ] Duraklama doğallığı (virgül, nokta, paragraf, tire) — bekliyor
+### Senkron
+- [ ] Vurgu-ses uyumu, hoparlör: kayma görünür değil — bekliyor
+- [ ] Vurgu-ses uyumu, Bluetooth kulaklık: `HEAD_POSITION` ile `TIMESTAMP` karşılaştır; fark > 150 ms ise varsayılan `TIMESTAMP` olur — bekliyor
+### Ölçüm (`NarrationBenchActivity`, `NarrationRealAudioTest -e localAudio true`)
+- [ ] TTFA ≤ 400 ms — bekliyor
+- [ ] RTF (gerçek zamanlı çarpan) — bekliyor
+- [ ] PSS, anlatım ve çeviri birlikte çalışırken (`dumpsys meminfo`) — bekliyor
+- [ ] Sayfa geçişi boşluğu < 300 ms (gerçek kitap) — bekliyor
+- [ ] `NarrationBenchActivity` ölçümü ve `NarrationRealAudioTest` cihazda koşar — bekliyor
+### Dayanıklılık
+- [ ] 30 dk kesintisiz okuma: ısı ve pil tüketimi — bekliyor
+- [ ] 60 dk uyku zamanlayıcısı: durur, kalan süre ve işaret doğru — bekliyor
+### Arka plan ve kesintiler
+- [ ] Kilit ekranı kontrolleri — bekliyor
+- [ ] Bildirim kontrolleri; bildirime dokununca anlatılan kitap açılır — bekliyor
+- [ ] Bluetooth düğmeleri (oynat/duraklat, sonraki/önceki cümle) — bekliyor
+- [ ] Sesli arama kesintisi ve sonrası devam — bekliyor
+- [ ] Kulaklık çıkarınca duraklar — bekliyor
+- [ ] Süreç öldürülünce aynı cümleden devam (uygulamayı ve süreci öldür, oynat) — bekliyor
+- [ ] Bildirimi kaydırıp atma: duraklatılmışken bildirim kalkar, çalarken kalır — bekliyor
+- [ ] Önizleme, odak kaybıyla duraklamış anlatımı duraklatılmış tutar — bekliyor
+### Kamera ve bellek
+- [ ] Anlatım sırasında kamera ve fotoğraf OCR (4 GB): `dumpsys meminfo` tepe değeri ve uygulama sağlığı — bekliyor
+### Kitap çeşitleri ve ekran
+- [ ] RTL kitap anlatımı — bekliyor
+- [ ] Taranmış kitap anlatımı (OCR kutuları, sayfa boşluğu) — bekliyor
+- [ ] Büyük yazı, telefon düzeni (anlatım çubuğu ekranın %35'ini aşmaz, denetimler görünür) — bekliyor

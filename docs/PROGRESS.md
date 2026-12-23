@@ -90,3 +90,60 @@ Sıradaki görev M0. Başlangıç commit: fe751ae426035629aab64de5f5065535b9357d
 - Türkçe anlatımda İngilizce simge adı yok: `TurkishSpeechNormalizer` iki adım kazandı. `operators`: sayılar arasında × ÷ < > → çarpı, bölü, küçüktür, büyüktür; ± → artı eksi. `symbols`: tırnak, köşeli ayraç, madde imi, § ¶ © ® ™, ok ve kalan işlemler kaldırılır; tire virgül duraklaması olur; ß Æ Ø Œ Ł Đ en yakın Latin harfine döner. Ölçüm (Mac, tr sesi): önce `< > ± ↑ ↓` ve tek başına yabancı harfler İngilizce okunuyordu, × ÷ sessizdi; sonra hepsi Türkçe ya da sessiz. Yerel testler 25/25. Derlem 25767 cümle: 0 istisna, 0 harf kaybı, 0 idempotans ihlali.
 - İnceleme düzeltmeleri: `en_dict` yazımı süreç içinde kilitli; geçici dosya adı çağrıya özel; dosya yazıldıktan sonra doğrulanır; hata olursa geçici dosya silinir. Rust eşzamanlılık testi (6 iş parçacığı × 150 tur) 5 kez koştu: 0 hata, eksik dosya yok. Rust testleri 50 geçti, 3 yok sayıldı. Normalizer: sayılar arası tire aralık olarak okunur; § ¶ ≤ ≥ ≈ √ ½ Türkçe okunur; dipnot "[1]" kaldırılır. Yerel testler 25/25. Derlem 25767 cümle: 0 istisna, 0 harf kaybı, 0 idempotans ihlali.
 - Bekliyor: CI APK ile emulator-5554'te blackmagic çeviri modu ve İlyada s.67 anlatımı.
+
+## 2026-12-23 — M2 Task 14: yerel emülatör turları (UI-6/7/8)
+- CI https://github.com/Aliemree/offline-translator/actions/runs/51245667879 (M2 son düzeltme dalgası): 4 derleme + emülatör kütüphane 93/93 + örnek 1/1 yeşil. Upstream tabanı 94/105 (aynı 11 upstream varlık hatası).
+- Tur 1 (release APK, emülatör tabA9 AVD, tr-TR): İngilizce kitap → dil algılandı, paket yok bildirimi, "Paketi indir" → dil yöneticisi → en→tr 50 MB → panel kendi yeniden denedi → gerçek offline çeviri, cümleye dokunma sayfada kutu çiziyor. Druid (tr) çevrilmedi. İlyada (taranmış) OCR v6 → v5 kalite paketi. Odysseus s.56: glif büyük/küçük harf ve başlık birleşme hataları bulundu → düzeltildi (NORMALIZER_REVISION 6).
+- UI-6 panelden doğrudan paket indirme: CI https://github.com/Aliemree/offline-translator/actions/runs/51256727035 tamamen yeşil (emülatör kütüphane 97/97). Tur: Almanca kitapta onay "(51 MB)", ilerleme, otomatik çeviri; Fransızca kitapta iptal → yeniden dene → indirme → çeviri.
+- UI-7 paragraf akışı ve UI-8 metin düzeltmeleri (boşluk ve tırnak düzeni): CI https://github.com/Aliemree/offline-translator/actions/runs/51267490625 tamamen yeşil (emülatör kütüphane 110/110). Tur 9/9 geçti (akan panel, dokunma ve boşluk seçimi, uzun basma kopyalama, Çeviri akışı, portre, sayfaya git ve klavye, Ayarlar açıklaması, paket boyut satırı, FATAL/ANR yok). Küçük bulgular UI-8'de kapandı.
+- Cihaz testi: bekliyor (Tab A9 M2 listesi: `docs/TEST_PLAN.md`).
+
+## 2026-12-23 — M3/M4 anlatım, senkron vurgu, arka plan oynatma (kod tamam; yalnız emülatör kanıtı; cihaz testi bekliyor)
+Kaynak: `.superpowers/sdd/2026-12-23-m3-m4-narration/` (defter, görev raporları).
+### CI çalışmaları
+| Run | Commit | Sonuç |
+|---|---|---|
+| [51256727035](https://github.com/Aliemree/offline-translator/actions/runs/51256727035) | da07da0 | tüm işler yeşil; emülatör 97/97 |
+| [51267490625](https://github.com/Aliemree/offline-translator/actions/runs/51267490625) | 36934c8 | tüm işler yeşil; emülatör 110/110 |
+| [51274253086](https://github.com/Aliemree/offline-translator/actions/runs/51274253086) | 1668a14 | 4 derleme yeşil; 2 birim test kırmızı (UI-8 boşluk beklentisi); emülatör 112/112 |
+| [51279215333](https://github.com/Aliemree/offline-translator/actions/runs/51279215333) | 17c8c7f | tüm işler yeşil; emülatör 112/112 |
+| [51287276475](https://github.com/Aliemree/offline-translator/actions/runs/51287276475) | 37144fa | 1 birim test kırmızı (`NarrationResumeTest`, düz JVM'de `Log.w`); emülatör 112/112 |
+| [51292706954](https://github.com/Aliemree/offline-translator/actions/runs/51292706954) | 5c552ce | tüm işler yeşil (Media3 1.11.2 release derlemesi dahil); emülatör 112/112 |
+| [51299827260](https://github.com/Aliemree/offline-translator/actions/runs/51299827260) | ff59860 | emülatör kırmızı: 2 `VoiceSettingsSheetTest` |
+| [51305090889](https://github.com/Aliemree/offline-translator/actions/runs/51305090889) | 2df496d | emülatör kırmızı: 7 `ReaderNarrationTest` + 1 `VoiceSettingsSheetTest` |
+| [51314694381](https://github.com/Aliemree/offline-translator/actions/runs/51314694381) | 32fb5ed | tüm işler yeşil; emülatör 146/146 |
+| [51322145646](https://github.com/Aliemree/offline-translator/actions/runs/51322145646) | ab2f43a | tüm M3/M4 görevleri + son inceleme düzeltmeleri: 4 derleme, birim, emülatör 155/155, örnek 1/1 yeşil |
+| [51344911560](https://github.com/Aliemree/offline-translator/actions/runs/51344911560) | eb9fcf1 | yeni push ile iptal edildi |
+| [51346770374](https://github.com/Aliemree/offline-translator/actions/runs/51346770374) | 8b73d6e | derleme + birim yeşil; emülatör 2 hata (`ReaderNarrationTest.errorLine…` 47,1 dp, `LibraryIntentInstrumentedTest.backFromReaderReturnsToLibrary`) |
+- CI [51354892766](https://github.com/Aliemree/offline-translator/actions/runs/51354892766) (bde4c6f, yukarıdaki iki hatanın düzeltmesi): sonuç bekleniyor.
+- Kırmızı çalışmaların hepsi düzeltme commit'iyle kapandı; test silinmedi, atlanmadı, tolerans genişletilmedi (CI `-no-audio` emülatöründe medya tuşu testi `assumeTrue` ile atlanır; yerelde koşar).
+### Test sayıları
+- JVM birim testleri (`testFullDebugUnitTest`): son 908, 0 hata. Seyir: 880 → 892 → 904 → 908.
+- Emülatör kütüphane kapısı (`dev.davidv.translator.library`): en son yeşil 155/155 (ab2f43a). bde4c6f sonrası sayı run 51354892766'da.
+- Yerel emülatör (arm64, AVD `t14`): `library.narration` 50/50, `library.reader` 68/68 (düzeltme sonrası).
+- Robolectric (CI): `AudioTrackSinkTest`, `NarrationSessionTest`, `NarrationServiceTest`, `NarrationPlayerTest`, odak testleri yeşil.
+### Konuşma normalleştirici (`TurkishSpeechNormalizer`)
+- Tablo durumları: 184 (Task 2) + sonraki turlarda eklenenler; `idempotentOnAllCases`, `noLetterWordLost`, `neverThrows` (5000 rastgele metin).
+- Kamu malı dayanıklılık seti: 25767 cümle, 0 istisna, 0 harf kaybı, 0 idempotence ihlali. Gözden geçirici sondajı: 200000 metin, 0 idempotence ihlali.
+### Senkron ölçümü (`NarrationSyncInstrumentedTest`)
+- Her vurgu değişimi `B_k ≤ activeObservedFrame < B_k + yoklama` (yoklama 1103 kare).
+- En büyük `activeObservedFrame − B_k`: CI sanal saat: sınır içinde (testin kendisi kapı); yerel sanal 882 / 955 / 0 kare. Yerel gerçek saat (`NarrationRealAudioTest`, emülatör): en çok 1469 kare ≈ 67 ms (sınır 2 yoklama).
+- Mutasyon: okuma `head + 2205` kaydırılınca 3 senkron testi de kırılır.
+- Sayfa geçişi boşluğu: 0 ms (sentetik sayfalar).
+### Ölçüm (emülatör arm64 API 35, ev sahibi CPU; cihaz DEĞİL)
+- Model yükleme 2095 ms; TTFA 41 ms; RTF 0,040; PSS +114 MB (+116769 KB); ısıl durum 0; sayfa boşluğu 0 ms.
+- Tab A9 değerleri: bekliyor.
+### Emülatör anlatım turu (release APK run 51322145646, emulator-5554)
+- Geçti: Druid oynatma ve iki panel vurgusu, otomatik sayfa, "Takip et", "Bu cümleden oku", duraklat/devam/sonraki cümle/sayfa, bildirim ve oturum kartı, süreç öldürülünce aynı cümleden devam, `KEYCODE_MEDIA_PLAY` ile süreç yokken başlatma, ilerlerken kaydırıp çıkarma (oynarken kalır, duraklatılmışken bildirim kalkar). Dil bilinmeyen ve paket eksik kitaplarda hata çubuğu, çökme yok.
+- Kısmi: uyku zamanlayıcısı, çeviri modu, taranmış kitap. Denenmedi: boş sayfalı PDF, portre.
+- Bulgular ve düzeltmeler:
+  - D1 (engelleyici, yerel SIGSEGV): 4aa78b3, eb9fcf1, e93e434, 8b73d6e.
+  - D2 sayfa sonunda uyku imleci, D4 duraklatılmışken kutu: ed0d1b8.
+  - D3 bildirim açılmıyor, D8 bildirim simgeleri ve adları: e5e145f, 3acf375.
+  - D5 uyku göstergesi, D6 "Bu cümleden oku" önerisi, D7 hata satırı: 9dfe6ae.
+  - D9 ses sayfası yatay ekranda alta kadar uzuyor: düzeltilmedi, cihazda bakılacak. D10 çevirmen ana ekranı dil çifti: anlatımla ilgisiz, düzeltilmedi.
+- D1 kök neden: eSpeak-ng bilinmeyen karakter için İngilizce sözlüğe düşer; cihazda `en_dict` yok → ilklenmemiş tablo → SIGSEGV. Düzeltme: `en_dict` gömülü ve eksikse yazılıyor.
+- Tur düzeltmeleri sonrası (D2–D8 + D1) yeniden tur: bekliyor (CI 51354892766 APK'sı).
+### Bekleyen
+- Tablet kabul testi: bekliyor (`docs/TEST_PLAN.md` → "M3/M4 Galaxy Tab A9 kontrol listesi").
+- Katalog bakımı: `tr_TR-dfki-medium` kaydı yayındakinden farklı; değişiklik yapılmadı (`docs/DECISIONS.md`).
