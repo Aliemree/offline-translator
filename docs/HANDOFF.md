@@ -49,7 +49,8 @@ Son güncelleme: 2026-12-23 gece. Bu dosya bağlam sıkıştırması veya yeni o
 - M1: tamamen yeşil CI (51191442530, 51195710432). Emülatörde doğrulandı: etiketli PDF ekle, üst çubuk sayfa göstergesi, klavye kapanması, OkumaHane simgesi, "Sayfayı sığdır".
 - M2 (plan 14 görev, `docs/superpowers/plans/2026-12-23-m2-text-translation-dual-pane.md`, defter `.superpowers/sdd/2026-12-23-m2-text-translation-dual-pane/progress.md`):
   - Tamam + incelendi: Task 1 (4aca9ae), Task 2 (13eecd2), Task 3 (730e359..ac9ce05), Task 4 (3bc0528).
-  - Task 5 tamam (3df016c..5450fc0). Task 6 (Segmenter, A3 dahil) uygulayıcıda.
+  - Task 5–10 tamam ve incelendi (son: c14e308). Task 11 (BookTextViewModel + TranslationPane) uygulayıcıda. Sonra Task 12 (çift panel), 13 (uçtan uca), 14 (CI + gerçek kitap turu).
+  - Defterdeki 'minor (deferred, HIGH ...)' satırları M2 final incelemesinde ele alınmalı (ör. çeviri sürümü için 495 KB JSON'un her istekte okunması).
   - CI 51200128484 (Task 3 Kotlin) izleniyor; sonuç defterde yoksa `gh run view 51200128484` ile bak.
 - Kamu malı PDF seti hazır: `scratchpad/corpus/MANIFEST.md` (22 PDF). M3+M4 tasarımı + builder-check kararları: `docs/superpowers/specs/2026-12-23-m3-m4-narration-design.md`. M2 değişiklik notları: `.superpowers/sdd/2026-12-23-m2-text-translation-dual-pane/amendments.md`.
 - Ağ kuralı: alt ajan istekleri düz User-Agent; kullanıcı e-postası asla gönderilmez (bir kez sızdı, kullanıcıya bildirildi).
