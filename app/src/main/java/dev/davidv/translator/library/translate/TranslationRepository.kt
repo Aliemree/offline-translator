@@ -12,6 +12,7 @@ import dev.davidv.translator.library.text.Segment
 import dev.davidv.translator.library.text.TranslationFailedException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
@@ -110,10 +111,14 @@ class TranslationRepository(
             fillFromCache(bookId, pair, version, segments, keys, results, batch)
             val todo = batch.filter { results[it] == null }
             if (todo.isNotEmpty()) {
-              val error = translateSplitting(source, todo, segments, results)
-              if (firstError == null) firstError = error
-              currentCoroutineContext().ensureActive()
-              store(bookId, pair, version, todo, keys, results, lastIndices)
+              try {
+                val error = translateSplitting(source, todo, segments, results)
+                if (firstError == null) firstError = error
+              } finally {
+                // A caller that leaves while the engine runs (the reader moved to another page)
+                // still keeps what the engine finished; batches not started yet are dropped.
+                withContext(NonCancellable) { store(bookId, pair, version, todo, keys, results, lastIndices) }
+              }
             }
           }
         }
@@ -252,8 +257,8 @@ class TranslationRepository(
 
   /**
    * Replaces the rows of the translated segments and the stale rows of their pages (see
-   * [SegmentTranslationDao.replaceSegments]); failed segments are not stored, so they are tried
-   * again later. [lastIndices] holds the last segment index of each page in the request: the
+   * [SegmentTranslationDao.replaceSegments]); failed segments and segments the engine did not
+   * reach are not stored, so they are tried again later. [lastIndices] holds the last segment index of each page in the request: the
    * segments a caller passes for a page always include the page's last sentence. A failed write
    * (the book was deleted meanwhile) only costs a later re-translation, so it is logged and the
    * translations are still returned.
@@ -267,7 +272,8 @@ class TranslationRepository(
     results: Array<TranslatedSegment?>,
     lastIndices: Map<Int, Int>,
   ) {
-    val done = todo.filter { results[it]?.status != TranslationStatus.FAILED }
+    val done = todo.filter { i -> results[i].let { it != null && it.status != TranslationStatus.FAILED } }
+    if (done.isEmpty()) return
     try {
       for ((page, onPage) in done.groupBy { keys[it].pageIndex }) {
         val rows =

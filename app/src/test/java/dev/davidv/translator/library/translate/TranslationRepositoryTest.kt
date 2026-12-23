@@ -376,16 +376,21 @@ class TranslationRepositoryTest {
     }
 
   @Test
-  fun cancelledCallerLeavesNoPartialCache() =
+  fun batchFinishedAfterThePageChangedIsCached() =
     runBlocking {
       val gate = CompletableDeferred<Unit>()
       engine.translationGate = gate
-      val caller = launch(Dispatchers.Default) { translate(segments("One.", "Two.")) }
+      val input = segments("One.", "Two.")
+      val caller = launch(Dispatchers.Default) { translate(input) }
       waitUntil { engine.translateCalls.size == 1 }
       caller.cancel()
       gate.complete(Unit)
       caller.join()
-      assertTrue(rows().isEmpty())
+      assertEquals(listOf("tr:One.", "tr:Two."), rows().map { it.text })
+
+      // Coming back to the page finds the batch without another engine call.
+      assertEquals(listOf("tr:One.", "tr:Two."), translate(input).texts())
+      assertEquals(1, engine.translateCalls.size)
     }
 
   @Test
@@ -400,7 +405,7 @@ class TranslationRepositoryTest {
       gate.complete(Unit)
       caller.join()
       assertEquals(1, engine.translateCalls.size)
-      assertTrue(rows().isEmpty())
+      assertEquals(TranslationRepository.MAX_BATCH_SEGMENTS, rows().size)
       assertEquals(0, queue.waitingCount())
     }
 
