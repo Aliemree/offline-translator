@@ -5,6 +5,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.util.Locale
+import kotlin.random.Random
 
 class SegmenterTest {
   private val tr = Locale.forLanguageTag("tr")
@@ -167,19 +168,20 @@ class SegmenterTest {
 
   @Test
   fun sentenceCrossingPageHasTwoSpans() {
+    val p1 = pageText(1, listOf("Başlangıç."))
     val p2 = pageText(2, listOf("Önce sessizlik vardı."))
     val p3 = pageText(3, listOf("Gece oldu."), listOf("Yaşlı adam köprüye"))
     val p4 = pageText(4, listOf("yürüdü. Kimse yoktu."))
     val p5 = pageText(5, listOf("Son."))
 
-    val onThree = Segmenter.paneSegments(listOf(p2, p3, p4), 3, tr)
+    val onThree = Segmenter.paneSegments(listOf(p1, p2, p3, p4), 3, tr)
     val crossing = onThree.last()
     assertEquals("p3:s1", crossing.id)
     assertEquals("Yaşlı adam köprüye yürüdü.", crossing.text)
     assertEquals(listOf(3, 4), crossing.pageSpans.map { it.pageIndex })
 
     val onFour = Segmenter.paneSegments(listOf(p2, p3, p4, p5), 4, tr)
-    assertEquals(crossing, onFour.first())
+    assertEquals(crossing.copy(paragraphIndex = 0), onFour.first().copy(paragraphIndex = 0))
     assertEquals("p4:s0", onFour[1].id)
     assertEquals("Kimse yoktu.", onFour[1].text)
     assertEquals(2, onFour.size)
@@ -187,15 +189,79 @@ class SegmenterTest {
 
   @Test
   fun idsStableAcrossWindows() {
-    val p0 = pageText(0, listOf("Başlangıç burada. İkinci cümle"))
-    val p1 = pageText(1, listOf("devam eder. Sonra bir cümle daha"))
-    val p2 = pageText(2, listOf("geldi. Burada üç. Ve dört."))
-    val p3 = pageText(3, listOf("Son sayfa."))
-    val narrow = Segmenter.paneSegments(listOf(p1, p2, p3), 2, tr)
-    val wide = Segmenter.paneSegments(listOf(p0, p1, p2, p3), 2, tr)
-    assertEquals(listOf("p1:s0", "p2:s0", "p2:s1"), narrow.map { it.id })
-    assertEquals(narrow.map { it.id }, wide.map { it.id })
-    assertEquals(narrow.map { it.text }, wide.map { it.text })
+    val pages =
+      listOf(
+        pageText(0, listOf("Başlangıç burada. İkinci cümle")),
+        pageText(1, listOf("devam eder. Sonra bir cümle")),
+        pageText(2, listOf("daha geldi. Ve bir tane")),
+        pageText(3, listOf("geldi. Burada üç. Ve dört.")),
+        pageText(4, listOf("Son sayfa.")),
+      )
+    val standard = Segmenter.paneSegments(pages.subList(1, 5), 3, tr)
+    val atBookEnd = Segmenter.paneSegments(pages.subList(1, 4), 3, tr)
+    val whole = Segmenter.bookSegments(pages, tr).filter { s -> s.pageSpans.any { it.pageIndex == 3 } }
+    assertEquals(listOf("p2:s0", "p3:s0", "p3:s1"), standard.map { it.id })
+    assertEquals(standard.map { it.id to it.text }, atBookEnd.map { it.id to it.text })
+    assertEquals(standard.map { it.id to it.text }, whole.map { it.id to it.text })
+  }
+
+  @Test
+  fun leadingSpaceOnTopLineKeepsIds() {
+    val pages =
+      listOf(
+        pageText(0, listOf("Başta biri")),
+        pageText(1, listOf("  dedi ki adam")),
+        pageText(2, listOf("yürüdü. Sonra bir kuş")),
+        pageText(3, listOf("uçtu. Son.")),
+        pageText(4, listOf("Kapanış.")),
+      )
+    val pane = Segmenter.paneSegments(pages.subList(1, 5), 3, tr)
+    val whole = Segmenter.bookSegments(pages, tr).filter { s -> s.pageSpans.any { it.pageIndex == 3 } }
+    assertEquals(whole.map { it.id to it.text }, pane.map { it.id to it.text })
+  }
+
+  @Test(expected = IllegalArgumentException::class)
+  fun windowStartingAtPreviousPageIsRejected() {
+    val pages = (1..4).map { pageText(it, listOf("Metin $it.")) }
+    Segmenter.paneSegments(pages.subList(1, 4), 3, tr)
+  }
+
+  /**
+   * For random books, the standard window of every page returns exactly the sentences, ids, texts
+   * and boxes that a whole-book segmentation gives for that page.
+   */
+  @Test
+  fun standardWindowMatchesWholeBook() {
+    val words =
+      listOf(
+        "ev", "adam", "iki", "kuş", "Ali", "Sonra", "yürüdü", "Dr.", "vb.", "3.", "XIX.", "durdu.", "geldi!",
+        "ne?", "bitti.", "istanbul", "Kimse", "ve", "yol", "dedi:", "(geldi.)", "\"Gel!\"", "12,", "ev-",
+      )
+    val random = Random(20261223)
+    var mismatches = 0
+    repeat(500) {
+      val pageCount = random.nextInt(3, 8)
+      val pages =
+        (0 until pageCount).map { pageIndex ->
+          val blocks =
+            List(random.nextInt(1, 4)) {
+              List(random.nextInt(1, 3)) {
+                val lead = if (random.nextInt(5) == 0) "  " else ""
+                lead + List(random.nextInt(1, 6)) { words[random.nextInt(words.size)] }.joinToString(" ")
+              }
+            }
+          val origin = if (random.nextBoolean()) PageOrigin.OCR else PageOrigin.TEXT
+          pageText(pageIndex, *blocks.toTypedArray()).copy(origin = origin)
+        }
+      val whole = Segmenter.bookSegments(pages, tr)
+      for (p in pages.indices) {
+        val window = pages.filter { it.pageIndex in maxOf(0, p - 2)..p + 1 }
+        val pane = Segmenter.paneSegments(window, p, tr)
+        val expected = whole.filter { s -> s.pageSpans.any { it.pageIndex == p } }
+        if (pane.map { Triple(it.id, it.text, it.pageSpans) } != expected.map { Triple(it.id, it.text, it.pageSpans) }) mismatches++
+      }
+    }
+    assertEquals(0, mismatches)
   }
 
   @Test

@@ -131,10 +131,11 @@ object Segmenter {
   }
 
   /**
-   * Returns the sentences that have a box on [pageIndex], in reading order. [window] holds
-   * consecutive pages from `pageIndex - 2` to `pageIndex + 1`, fewer at the ends of the book; it
-   * must include `pageIndex - 1` when `pageIndex > 0`, because the ids of sentences that cross
-   * into [pageIndex] are counted on that page.
+   * Returns the sentences that have a box on [pageIndex], in reading order. [window] holds the
+   * consecutive pages from `max(0, pageIndex - 2)` to `pageIndex + 1` (the last one may be missing
+   * at the end of the book). Two pages before [pageIndex] are needed because a sentence that
+   * crosses into [pageIndex] is counted on the page before it, and that page's count depends on
+   * whether its own first block continues the page before it.
    */
   fun paneSegments(
     window: List<PageText>,
@@ -142,27 +143,35 @@ object Segmenter {
     locale: Locale,
   ): List<Segment> {
     val pages = window.sortedBy { it.pageIndex }
-    require(pageIndex == 0 || pages.any { it.pageIndex == pageIndex - 1 }) { "window must include page ${pageIndex - 1}" }
+    require(pages.isNotEmpty() && pages.first().pageIndex == maxOf(0, pageIndex - 2)) {
+      "window must start at page ${maxOf(0, pageIndex - 2)}"
+    }
+    require(pages.zipWithNext().all { (a, b) -> b.pageIndex == a.pageIndex + 1 }) { "window pages must be consecutive" }
     if (pages.none { it.pageIndex == pageIndex }) return emptyList()
-    val blocks = blocksOf(pages)
-    val paragraphs = paragraphsOf(pages, blocks)
-    val firstContinues = BooleanArray(pages.size)
-    for ((_, members) in paragraphs) {
-      members.drop(1).filter { it.firstLine == 0 }.forEach { firstContinues[it.slot] = true }
-    }
-    // The page before the window is unseen, so the first window page is taken to continue it when
-    // its first block starts like a continuation. The opening sentence that this guess removes
-    // from the first page never reaches [pageIndex], because a sentence covers at most two pages
-    // and is cut at the start of a page whose predecessor has no sentence start.
-    val contextFirst = pages.first().pageIndex in 1 until pageIndex
-    val head = paragraphs.firstOrNull()?.second?.first()
-    if (contextFirst && head != null && head.slot == 0 && startsAsContinuation(head.lines.first().text)) {
-      firstContinues[0] = true
-      paragraphs.first().first.continuesContext = true
-    }
+    return segment(pages, locale).filter { segment -> segment.pageSpans.any { it.pageIndex == pageIndex } }
+  }
 
-    var sentences = paragraphs.flatMap { (paragraph, _) -> sentencesOf(paragraph, locale, pages) }
-    sentences = capAtTwoPages(sentences, pages, firstContinues)
+  /** Every sentence of a whole book given as consecutive pages from page 0, in reading order. */
+  internal fun bookSegments(
+    pages: List<PageText>,
+    locale: Locale,
+  ): List<Segment> {
+    require(pages.isEmpty() || pages.first().pageIndex == 0) { "book must start at page 0" }
+    require(pages.zipWithNext().all { (a, b) -> b.pageIndex == a.pageIndex + 1 }) { "book pages must be consecutive" }
+    return segment(pages, locale)
+  }
+
+  /** Numbered sentences of consecutive [pages]; a first page after page 0 is context only. */
+  private fun segment(
+    pages: List<PageText>,
+    locale: Locale,
+  ): List<Segment> {
+    val blocks = blocksOf(pages)
+    // A sentence covers at most two pages: a page with no sentence start of its own does not
+    // continue into the next page. Whether a page has a start depends on that page alone.
+    val uncut = sentencesOf(pages, blocks, BooleanArray(pages.size), locale)
+    val hasStart = pagesWithStart(uncut, pages)
+    val sentences = sentencesOf(pages, blocks, BooleanArray(pages.size) { !hasStart[it] }, locale)
 
     val counters = IntArray(pages.size)
     val result = mutableListOf<Segment>()
@@ -171,7 +180,6 @@ object Segmenter {
       val slot = sentence.startSlot
       val index = counters[slot]++
       val spans = spansOf(sentence, pages)
-      if (spans.none { it.pageIndex == pageIndex }) continue
       val startPage = pages[slot].pageIndex
       result.add(
         Segment(
@@ -185,6 +193,27 @@ object Segmenter {
       )
     }
     return result
+  }
+
+  /**
+   * Sentences of consecutive [pages] in reading order. No paragraph continues from a page whose
+   * [cutAfter] flag is set into the next page.
+   */
+  private fun sentencesOf(
+    pages: List<PageText>,
+    blocks: List<Block>,
+    cutAfter: BooleanArray,
+    locale: Locale,
+  ): List<Sentence> {
+    val paragraphs = paragraphsOf(pages, blocks, cutAfter)
+    // The page before the window is unseen, so the first window page is taken to continue it when
+    // its first block starts like a continuation. Only the ids of that first page depend on this
+    // guess, and they are never served, because its sentences end on it or on the next page.
+    val head = paragraphs.firstOrNull()
+    if (head != null && pages.first().pageIndex > 0 && head.second.first().slot == 0) {
+      head.first.continuesContext = startsAsContinuation(head.second.first().lines.first().text)
+    }
+    return paragraphs.flatMap { (paragraph, _) -> sentencesOf(paragraph, locale, pages) }
   }
 
   /** Consecutive body lines with the same block index form one block. */
@@ -206,19 +235,22 @@ object Segmenter {
   private fun paragraphsOf(
     pages: List<PageText>,
     blocks: List<Block>,
+    cutAfter: BooleanArray,
   ): List<Pair<Paragraph, List<Block>>> {
     val groups = mutableListOf<MutableList<Block>>()
     for (block in blocks) {
       val previous = groups.lastOrNull()?.last()
-      if (previous != null && continues(previous, block, pages)) groups.last().add(block) else groups.add(mutableListOf(block))
+      val joins = previous != null && (previous.slot == block.slot || !cutAfter[previous.slot]) && continues(previous, block, pages)
+      if (joins) groups.last().add(block) else groups.add(mutableListOf(block))
     }
     return groups.mapIndexed { index, members ->
       val paragraph = Paragraph(index)
       val lines = members.flatMap { block -> block.lines.indices.map { Triple(block.slot, block.firstLine + it, block.lines[it]) } }
       lines.forEachIndexed { i, (slot, lineIndex, line) ->
         val join = lines.getOrNull(i + 1)?.let { TextNormalizer.joinKind(line.text, it.third.text) }
-        val length = if (join == LineJoin.DROP_HYPHEN) line.text.trimEnd().length - 1 else line.text.length
-        for (c in 0 until length) paragraph.append(line.text[c], slot, lineIndex, c)
+        val first = line.text.indexOfFirst { !it.isWhitespace() }.coerceAtLeast(0)
+        val end = line.text.trimEnd().length - if (join == LineJoin.DROP_HYPHEN) 1 else 0
+        for (c in first until end) paragraph.append(line.text[c], slot, lineIndex, c)
         if (join == LineJoin.SPACE) paragraph.append(' ', -1, -1, -1)
       }
       paragraph to members
@@ -371,42 +403,25 @@ object Segmenter {
   }
 
   /**
-   * Splits a sentence at the first character of a page when the page before it has no sentence
-   * start of its own, so no sentence covers more than two pages. Whether a page has a start
-   * depends on that page alone, never on the page before it, which keeps ids stable between
-   * windows: a start at the very top of the page counts only on the first page of the book or when
-   * the page does not open like a continuation.
+   * Marks the pages that hold a sentence start of their own. A start at the very top of a page
+   * counts only on the first page of the book or when the page does not open like a continuation,
+   * so the result never depends on the page before.
    */
-  private fun capAtTwoPages(
+  private fun pagesWithStart(
     sentences: List<Sentence>,
     pages: List<PageText>,
-    firstContinues: BooleanArray,
-  ): List<Sentence> {
+  ): BooleanArray {
     val hasStart = BooleanArray(pages.size)
     for (sentence in sentences) {
       val slot = sentence.startSlot
       val p = sentence.paragraph
-      val atPageTop = p.line[sentence.start] == 0 && p.char[sentence.start] == 0
+      val atPageTop =
+        p.line[sentence.start] == 0 &&
+          (0 until sentence.start).none { p.slot[it] == slot && p.line[it] == 0 && !p.text[it].isWhitespace() }
       val page = pages[slot]
       if (!atPageTop || page.pageIndex == 0 || !startsAsContinuation(page.lines.first().text)) hasStart[slot] = true
     }
-    return sentences.flatMap { sentence ->
-      val parts = mutableListOf<Sentence>()
-      var from = sentence.start
-      val map = sentence.paragraph.slot
-      var previousSlot = map[sentence.start]
-      for (i in sentence.start + 1 until sentence.end) {
-        val slot = map[i]
-        if (slot < 0) continue
-        if (slot == previousSlot + 1 && !hasStart[previousSlot] && firstContinues[slot]) {
-          trimmed(sentence.paragraph, from, i)?.let { parts.add(it) }
-          from = i
-        }
-        previousSlot = slot
-      }
-      trimmed(sentence.paragraph, from, sentence.end)?.let { parts.add(it) }
-      parts
-    }
+    return hasStart
   }
 
   /** One box per run of characters on the same line; min/max edges cover right-to-left lines. */
