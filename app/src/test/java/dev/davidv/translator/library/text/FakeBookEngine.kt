@@ -17,6 +17,9 @@ class FakeBookEngine : BookEngine {
   var translate: (String) -> String = { "tr:$it" }
   var detect: (String) -> String? = { null }
   var failTranslationWith: Exception? = null
+
+  /** Applied to the list of translations before [translateOrdered] returns it. */
+  var transformTranslations: (List<String>) -> List<String> = { it }
   var failLayoutsWith: Exception? = null
   var version: String = "v1"
 
@@ -71,7 +74,7 @@ class FakeBookEngine : BookEngine {
     translationGate?.let { gate -> runBlocking { gate.await() } }
     failTranslationWith?.let { throw it }
     if ((from to to) !in pairs) throw MissingPackException(MissingPackKind.TRANSLATION, from)
-    return texts.map { if (it.isBlank()) it else translate(it) }
+    return transformTranslations(texts.map { if (it.isBlank()) it else translate(it) })
   }
 
   override fun modelVersion(): String = version

@@ -156,6 +156,7 @@ class TranslatorApplication : Application() {
         engine = bookEngine,
         pageTextDao = database.pageTextDao(),
         bookSettingsDao = database.bookSettingsDao(),
+        segmentTranslationDao = database.segmentTranslationDao(),
         ocrModels = {
           OcrQualityPack.models(catalogRepository.currentIndexJson(), File(catalogRepository.catalog.value.baseDir))
         },

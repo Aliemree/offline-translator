@@ -1,0 +1,349 @@
+package dev.davidv.translator.library.translate
+
+import androidx.test.core.app.ApplicationProvider
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import dev.davidv.translator.library.data.BookEntity
+import dev.davidv.translator.library.data.OkumaHaneDatabase
+import dev.davidv.translator.library.data.SegmentTranslationDao
+import dev.davidv.translator.library.data.SegmentTranslationEntity
+import dev.davidv.translator.library.text.FakeBookEngine
+import dev.davidv.translator.library.text.MissingPackException
+import dev.davidv.translator.library.text.MissingPackKind
+import dev.davidv.translator.library.text.Segment
+import dev.davidv.translator.library.text.TranslationFailedException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.annotation.Config
+
+@RunWith(AndroidJUnit4::class)
+@Config(sdk = [34])
+class TranslationRepositoryTest {
+  private lateinit var db: OkumaHaneDatabase
+  private lateinit var dao: SegmentTranslationDao
+  private lateinit var engine: FakeBookEngine
+  private lateinit var queue: HeavyWorkQueue
+  private lateinit var repository: TranslationRepository
+
+  @Before
+  fun setUp() {
+    db = OkumaHaneDatabase.inMemory(ApplicationProvider.getApplicationContext())
+    dao = db.segmentTranslationDao()
+    engine = FakeBookEngine().apply { pairs = setOf("en" to "tr") }
+    queue = HeavyWorkQueue(Dispatchers.IO)
+    repository = TranslationRepository(dao, engine, queue, Dispatchers.IO)
+    runBlocking { db.bookDao().insert(BookEntity(BOOK, "Title", "$BOOK.pdf", "sha-$BOOK", 1024, 10, 0, null, null)) }
+  }
+
+  @After
+  fun tearDown() {
+    db.close()
+  }
+
+  private fun segment(
+    index: Int,
+    text: String,
+    page: Int = 0,
+  ) = Segment("p$page:s$index", page, index, text, 0, emptyList())
+
+  private fun segments(vararg texts: String): List<Segment> = texts.mapIndexed { index, text -> segment(index, text) }
+
+  private suspend fun translate(
+    segments: List<Segment>,
+    source: String = "en",
+    priority: Int = HeavyWorkQueue.PRIORITY_VISIBLE_PAGE,
+  ): List<TranslatedSegment> = repository.translations(BOOK, segments, source, priority)
+
+  private fun List<TranslatedSegment>.texts() = map { it.text }
+
+  private suspend fun rows(page: Int = 0): List<SegmentTranslationEntity> = dao.find(BOOK, page, "en>tr", engine.version)
+
+  private suspend fun waitUntil(condition: () -> Boolean) {
+    withTimeout(5_000) { while (!condition()) delay(5) }
+  }
+
+  @Test
+  fun translatesInOrderAndCaches() =
+    runBlocking {
+      val input = segments("One.", "Two.", "Three.")
+      val first = translate(input)
+      assertEquals(listOf("tr:One.", "tr:Two.", "tr:Three."), first.texts())
+      assertTrue(first.all { it.status == TranslationStatus.TRANSLATED })
+      assertEquals(1, engine.translateCalls.size)
+
+      val second = translate(input)
+      assertEquals(first, second)
+      assertEquals(1, engine.translateCalls.size)
+      assertEquals(3, rows().size)
+    }
+
+  @Test
+  fun duplicateSentencesKeepOrderAndCount() =
+    runBlocking {
+      val result = translate(segments("Yes.", "No.", "Yes."))
+      assertEquals(3, result.size)
+      assertEquals(result[0], result[2])
+      assertEquals("tr:No.", result[1].text)
+      assertEquals(listOf("Yes.", "No.", "Yes."), engine.translateCalls.single())
+    }
+
+  @Test
+  fun onlyMissingSegmentsSentToEngine() =
+    runBlocking {
+      translate(listOf(segment(1, "Two.")))
+      engine.translateCalls.clear()
+
+      val result = translate(segments("One.", "Two.", "Three."))
+      assertEquals(listOf("tr:One.", "tr:Two.", "tr:Three."), result.texts())
+      assertEquals(listOf("One.", "Three."), engine.translateCalls.single())
+    }
+
+  @Test
+  fun changedSourceTextInvalidatesEntry() =
+    runBlocking {
+      translate(listOf(segment(0, "Old text.")))
+      val result = translate(listOf(segment(0, "New text.")))
+      assertEquals("tr:New text.", result.single().text)
+      assertEquals(2, engine.translateCalls.size)
+      // The row of the old text is removed when the segment is translated again.
+      assertEquals(listOf(sourceHash("New text.")), rows().map { it.sourceHash })
+    }
+
+  @Test
+  fun modelVersionChangeInvalidatesCache() =
+    runBlocking {
+      translate(segments("One."))
+      engine.version = "v2"
+      engine.translate = { "new:$it" }
+      assertEquals("new:One.", translate(segments("One.")).single().text)
+      assertEquals(2, engine.translateCalls.size)
+      assertTrue(dao.find(BOOK, 0, "en>tr", "v1").isEmpty())
+    }
+
+  @Test
+  fun cacheIsKeyedByPageAndSegmentIndex() =
+    runBlocking {
+      val input = listOf(segment(4, "Same.", page = 1), segment(0, "Same.", page = 2))
+      translate(input)
+      engine.translateCalls.clear()
+      assertEquals(listOf("tr:Same.", "tr:Same."), translate(input).texts())
+      assertTrue(engine.translateCalls.isEmpty())
+      assertEquals(4, rows(page = 1).single().segmentIndex)
+      assertEquals(0, rows(page = 2).single().segmentIndex)
+    }
+
+  @Test
+  fun missingPairThrowsWithoutCallingEngine() =
+    runBlocking {
+      try {
+        translate(segments("Hallo."), source = "de")
+        fail("expected MissingPackException")
+      } catch (e: MissingPackException) {
+        assertEquals(MissingPackKind.TRANSLATION, e.kind)
+        assertEquals("de", e.sourceLanguage)
+      }
+      assertTrue(engine.translateCalls.isEmpty())
+    }
+
+  @Test
+  fun turkishSourceIsRejectedWithoutCallingEngine() =
+    runBlocking {
+      for (source in listOf("tr", "tr-TR")) {
+        try {
+          translate(segments("Merhaba."), source = source)
+          fail("expected IllegalArgumentException for $source")
+        } catch (e: IllegalArgumentException) {
+          // A Turkish book is shown as it is.
+        }
+      }
+      assertTrue(engine.translateCalls.isEmpty())
+    }
+
+  @Test
+  fun lengthMismatchFails() =
+    runBlocking {
+      engine.transformTranslations = { it.dropLast(1) }
+      try {
+        translate(segments("One.", "Two.", "Three."))
+        fail("expected TranslationFailedException")
+      } catch (e: TranslationFailedException) {
+        // No sentence could be paired with its translation.
+      }
+      assertTrue(rows().isEmpty())
+    }
+
+  @Test
+  fun engineErrorPropagates() =
+    runBlocking {
+      engine.failTranslationWith = TranslationFailedException("x")
+      try {
+        translate(segments("One.", "Two."))
+        fail("expected TranslationFailedException")
+      } catch (e: TranslationFailedException) {
+        assertEquals("x", e.message)
+      }
+    }
+
+  @Test
+  fun failingSegmentIsMarkedAndTheOthersAreTranslated() =
+    runBlocking {
+      engine.translate = { if (it == "Bad.") throw TranslationFailedException("unroutable") else "tr:$it" }
+      val result = translate(segments("One.", "Bad.", "Three."))
+      assertEquals(listOf("tr:One.", "Bad.", "tr:Three."), result.texts())
+      assertEquals(
+        listOf(TranslationStatus.TRANSLATED, TranslationStatus.FAILED, TranslationStatus.TRANSLATED),
+        result.map { it.status },
+      )
+      // A failed segment is not cached, so it is tried again next time.
+      assertEquals(listOf(0, 2), rows().map { it.segmentIndex })
+    }
+
+  @Test
+  fun missingPackDuringTranslationPropagates() =
+    runBlocking {
+      engine.failTranslationWith = MissingPackException(MissingPackKind.TRANSLATION, "en")
+      try {
+        translate(segments("One."))
+        fail("expected MissingPackException")
+      } catch (e: MissingPackException) {
+        assertEquals(1, engine.translateCalls.size)
+      }
+    }
+
+  @Test
+  fun addedLeadingDashIsRemoved() =
+    runBlocking {
+      engine.translate = { "- tr:$it" }
+      val result = translate(segments("Yes.", "- No.", "— Maybe."))
+      assertEquals(listOf("tr:Yes.", "- tr:- No.", "- tr:— Maybe."), result.texts())
+    }
+
+  @Test
+  fun lostNumbersAreFlaggedNotDropped() =
+    runBlocking {
+      engine.translate = { it.replace("1975", "").replace("(2a)", "") }
+      val result = translate(segments("In 1975 it ended.", "See note (2a).", "Book II° (1) is short.", "No numbers."))
+      assertEquals(
+        listOf(TranslationStatus.SUSPECT, TranslationStatus.SUSPECT, TranslationStatus.TRANSLATED, TranslationStatus.TRANSLATED),
+        result.map { it.status },
+      )
+      assertEquals("In  it ended.", result[0].text)
+      // The flag is worked out again for a cached row.
+      assertEquals(result, translate(segments("In 1975 it ended.", "See note (2a).", "Book II° (1) is short.", "No numbers.")))
+      assertEquals(1, engine.translateCalls.size)
+    }
+
+  @Test
+  fun numbersWrittenWithOtherSeparatorsAreKept() =
+    runBlocking {
+      engine.translate = { it.replace("1,000", "1.000") }
+      assertEquals(TranslationStatus.TRANSLATED, translate(segments("It cost 1,000 coins.")).single().status)
+    }
+
+  @Test
+  fun blankSegmentsAreNotSent() =
+    runBlocking {
+      val result = translate(segments("One.", "  "))
+      assertEquals(listOf("tr:One.", "  "), result.texts())
+      assertEquals(listOf("One."), engine.translateCalls.single())
+    }
+
+  @Test
+  fun largePagesAreTranslatedInBoundedBatches() =
+    runBlocking {
+      val many = (0 until 90).map { segment(it, "Sentence $it.") }
+      val result = translate(many)
+      assertEquals(many.map { "tr:${it.text}" }, result.texts())
+      assertTrue(engine.translateCalls.all { it.size <= TranslationRepository.MAX_BATCH_SEGMENTS })
+      assertEquals(90, engine.translateCalls.sumOf { it.size })
+
+      engine.translateCalls.clear()
+      val long = (0 until 4).map { segment(it, "x".repeat(2_500)) }
+      translate(long.map { it.copy(pageIndex = 1) })
+      val oversized = engine.translateCalls.filter { it.size > 1 && it.sumOf(String::length) > TranslationRepository.MAX_BATCH_CHARS }
+      assertTrue(oversized.isEmpty())
+      assertEquals(4, engine.translateCalls.sumOf { it.size })
+    }
+
+  @Test
+  fun visibleRequestBoostsQueuedPrefetchOfTheSamePage() =
+    runBlocking {
+      val busy = CompletableDeferred<Unit>()
+      val started = CompletableDeferred<Unit>()
+      launch(Dispatchers.Default) {
+        queue.run(HeavyWorkQueue.PRIORITY_VISIBLE_PAGE) {
+          started.complete(Unit)
+          busy.await()
+        }
+      }
+      started.await()
+      val page = segments("One.", "Two.")
+      val prefetch = async(Dispatchers.Default) { translate(page, priority = HeavyWorkQueue.PRIORITY_PREFETCH) }
+      waitUntil { queue.waitingCount() == 1 }
+      var translatedBeforeOther = false
+      val other =
+        launch(Dispatchers.Default) {
+          queue.run(HeavyWorkQueue.PRIORITY_VISIBLE_PAGE) { translatedBeforeOther = engine.translateCalls.size == 1 }
+        }
+      waitUntil { queue.waitingCount() == 2 }
+      val visible = async(Dispatchers.Default) { translate(page) }
+      waitUntil { queue.waitingCount() == 3 }
+
+      busy.complete(Unit)
+      assertEquals(prefetch.await(), visible.await())
+      other.join()
+      assertTrue(translatedBeforeOther)
+      assertEquals(1, engine.translateCalls.size)
+    }
+
+  @Test
+  fun cancelledCallerLeavesNoPartialCache() =
+    runBlocking {
+      val gate = CompletableDeferred<Unit>()
+      engine.translationGate = gate
+      val caller = launch(Dispatchers.Default) { translate(segments("One.", "Two.")) }
+      waitUntil { engine.translateCalls.size == 1 }
+      caller.cancel()
+      gate.complete(Unit)
+      caller.join()
+      assertTrue(rows().isEmpty())
+    }
+
+  @Test
+  fun bookDeletedDuringTranslationDoesNotCrash() =
+    runBlocking {
+      val gate = CompletableDeferred<Unit>()
+      engine.translationGate = gate
+      val result = async(Dispatchers.Default) { translate(segments("One.", "Two.")) }
+      waitUntil { engine.translateCalls.size == 1 }
+      db.bookDao().deleteById(BOOK)
+      gate.complete(Unit)
+      assertEquals(listOf("tr:One.", "tr:Two."), result.await().texts())
+      assertTrue(rows().isEmpty())
+    }
+
+  @Test
+  fun sourceHashIsSixteenHexCharacters() {
+    val hash = sourceHash("Yes.")
+    assertEquals(16, hash.length)
+    assertTrue(hash.all { it in "0123456789abcdef" })
+    assertEquals(hash, sourceHash("Yes."))
+    assertFalse(hash == sourceHash("Yes"))
+  }
+
+  private companion object {
+    const val BOOK = "book-1"
+  }
+}

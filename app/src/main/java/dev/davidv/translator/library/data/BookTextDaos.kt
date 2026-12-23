@@ -64,4 +64,19 @@ interface SegmentTranslationDao {
 
   @Upsert
   suspend fun upsertAll(rows: List<SegmentTranslationEntity>)
+
+  /**
+   * Deletes every cached translation of the given segments of one page for [pair], whatever its
+   * source hash or model version, so a re-translated segment leaves no stale row behind.
+   */
+  @Query(
+    "DELETE FROM segment_translations WHERE bookId = :bookId AND pageIndex = :pageIndex " +
+      "AND pair = :pair AND segmentIndex IN (:segmentIndices)",
+  )
+  suspend fun deleteSegments(
+    bookId: String,
+    pageIndex: Int,
+    pair: String,
+    segmentIndices: List<Int>,
+  ): Int
 }

@@ -97,6 +97,21 @@ class BookTextDaosTest {
     }
 
   @Test
+  fun deleteSegmentsRemovesEveryVersionOfTheGivenSegmentsOnly() =
+    runTest {
+      insertBook()
+      val dao = db.segmentTranslationDao()
+      dao.upsertAll(listOf(translation(0), translation(0, modelVersion = "v0"), translation(1)))
+      dao.upsertAll(listOf(translation(0).copy(pair = "de>tr")))
+
+      assertEquals(2, dao.deleteSegments("A", 0, "en>tr", listOf(0)))
+
+      assertEquals(listOf(1), dao.find("A", 0, "en>tr", "v1").map { it.segmentIndex })
+      assertTrue(dao.find("A", 0, "en>tr", "v0").isEmpty())
+      assertEquals(1, dao.find("A", 0, "de>tr", "v1").size)
+    }
+
+  @Test
   fun deletingBookCascadesTextTables() =
     runTest {
       insertBook()

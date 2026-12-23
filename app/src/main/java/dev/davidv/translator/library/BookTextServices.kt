@@ -2,6 +2,7 @@ package dev.davidv.translator.library
 
 import dev.davidv.translator.library.data.BookSettingsDao
 import dev.davidv.translator.library.data.PageTextDao
+import dev.davidv.translator.library.data.SegmentTranslationDao
 import dev.davidv.translator.library.pdf.DocumentKeeper
 import dev.davidv.translator.library.pdf.DocumentUnavailableException
 import dev.davidv.translator.library.pdf.PdfDocumentHandle
@@ -13,6 +14,7 @@ import dev.davidv.translator.library.text.PageTextSource
 import dev.davidv.translator.library.translate.BookLanguage
 import dev.davidv.translator.library.translate.BookLanguageResolver
 import dev.davidv.translator.library.translate.HeavyWorkQueue
+import dev.davidv.translator.library.translate.TranslationRepository
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -23,14 +25,16 @@ import kotlinx.coroutines.withContext
 
 /**
  * Application-wide book text services. The reader and background work share one [heavyWork]
- * queue, one open document per book ([documents]) and one [PageTextSource] per book, so no
- * screen builds its own and two heavy jobs never run together.
+ * queue, one open document per book ([documents]) and one [PageTextSource] and
+ * [TranslationRepository] per book, so no screen builds its own and two heavy jobs never run
+ * together.
  */
 class BookTextServices(
   private val library: LibraryRepository,
   private val engine: BookEngine,
   private val pageTextDao: PageTextDao,
   private val bookSettingsDao: BookSettingsDao,
+  private val segmentTranslationDao: SegmentTranslationDao,
   private val ocrModels: () -> OcrModelPaths?,
   private val catalogLanguages: () -> Set<String>,
   private val scope: CoroutineScope,
@@ -50,6 +54,17 @@ class BookTextServices(
   // kept for the session, so a book the detector cannot decide is not sampled again on every
   // open; a failure (no OCR pack) is not kept.
   private val languages = SharedResults<String, BookLanguage>(scope)
+
+  // One repository per book, so requests for the same page from the reader and from prefetch
+  // find each other's queued jobs.
+  private val translationLock = Any()
+  private val translations = HashMap<String, TranslationRepository>()
+
+  /** The translation repository of [bookId]; its calls run through [heavyWork]. */
+  fun translationRepository(bookId: String): TranslationRepository =
+    synchronized(translationLock) {
+      translations.getOrPut(bookId) { TranslationRepository(segmentTranslationDao, engine, heavyWork, ioDispatcher) }
+    }
 
   /**
    * The page text source of [bookId]. Books are set up independently: opening one book to read
@@ -101,10 +116,11 @@ class BookTextServices(
     )
 
   /**
-   * Forgets [bookId]'s page text source and remembered language and releases its kept document;
-   * call when it is deleted.
+   * Forgets [bookId]'s page text source, translation repository and remembered language and
+   * releases its kept document; call when it is deleted.
    */
   suspend fun evict(bookId: String) {
+    synchronized(translationLock) { translations.remove(bookId) }
     sources.remove(bookId)
     languages.remove(bookId)
     keeper.evict(bookId)
