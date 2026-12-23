@@ -457,7 +457,7 @@ class BookTextViewModelTest {
 
     val segments = vm.awaitReady(0).segments
     assertEquals(TranslationStatus.SUSPECT, segments[0].status)
-    assertEquals("tr:Born in .", segments[0].translation)
+    assertEquals("tr:Born in.", segments[0].translation)
     assertEquals(TranslationStatus.FAILED, segments[1].status)
     assertNull(segments[1].translation)
     assertEquals("Bad one.", segments[1].source)

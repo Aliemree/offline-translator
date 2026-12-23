@@ -285,8 +285,8 @@ class TranslationRepositoryTest {
     runBlocking {
       engine.translate = { "“ tr:$it ”" }
       val fresh = translate(segments("Yes ."))
-      assertEquals(listOf("“tr:Yes .”"), fresh.texts())
-      assertEquals(listOf("“tr:Yes .”"), rows().map { it.text })
+      assertEquals(listOf("“tr:Yes.”"), fresh.texts())
+      assertEquals(listOf("“tr:Yes.”"), rows().map { it.text })
       // A row stored by an earlier version still holds the spaces; it is cleaned when read.
       val old = rows().single()
       dao.replaceSegments(BOOK, 0, "en>tr", 0, listOf(old.copy(text = "açılacak. ”")))
