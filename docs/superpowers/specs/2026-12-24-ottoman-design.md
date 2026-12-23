@@ -1,6 +1,6 @@
 # Osmanlıca modülü: tasarım
 
-Durum: taslak, kullanıcı onayı bekliyor (2026-12-24). Kısa ad: **OS** kilometre taşı.
+Durum: taslak, kullanıcı onayı bekliyor (2026-12-24). Builder check sonrası güncellendi; kararlar bölüm 19'da. Kısa ad: **OS** kilometre taşı.
 Kaynaklar: `docs/BACKLOG-osmanlica-elyazisi-tarama.md` (§1, §4–§10), Osmanlıca teknoloji araştırma notu (2026-12-23, ajan çalışma alanı), tarama ve el yazısı tasarımı (`2026-12-23-scanner-handwriting-design.md`) ve planı, kaynak kod (develop, a8dabab).
 
 Bağlayıcı kullanıcı kararları:
@@ -73,28 +73,32 @@ Neden: Osmanlıca metin bugün çoğu okur için kapalıdır. Çevrimiçi araçl
 - Rust değişikliği yalnız `app/src/main/bindings` içinde. translator-rs fork'lanmaz.
 - Upstream katalog (`index_v7.json`, upstream sunucusundan güncellenir) değiştirilmez. `ota` ve Osmanlıca paketleri uygulamaya ait listede durur. Tarama planındaki "OkumaHane paketleri" deseni kullanılır (`TurkishWordListPack`).
 - APK büyümesi: ABI başına ≤ 150 KB (Rust motoru + kurallar + algılama ipuçları + arayüz). Sözlük ve modeller pakettir.
-- Paket bütünlüğü: her dosya `pack_digests.json` ile SHA-256 doğrulanır (tarama T0).
+- Paket bütünlüğü: her paket tek zip dosyasıdır. Zip, `pack_digests.json` içinde URL + boyut + SHA-256 ile doğrulanır (mevcut `PackDigests`). Zip içindeki her dosyanın özeti `manifest.json`'da durur ve açıldıktan sonra denetlenir (bölüm 19.6).
 - Tek ağır iş kuyruğu (`HeavyWorkQueue`) ve tek TTS yuvası kuralı korunur.
-- Room şeması bugün v3 (tarama). Osmanlıca v3→v4 elle göç ekler.
+- Room şeması bugün v3 (tarama). Osmanlıca tek bir elle göç ekler. Sürüm numarası birleştirme anındaki sıradaki numaradır (bölüm 19.8).
 
-## 6. Kod gerçekleri (develop, doğrulandı)
+## 6. Kod gerçekleri (develop)
+
+Not: "Planlandı" diye işaretli satırlar develop'ta henüz yoktur. Tarama planının görevleridir (bölüm 19.7).
 
 | Alan | Durum | Sonuç |
 |---|---|---|
 | Arapça OCR paketi | `index_v7.json`: `ocr-ppocr-arabic` = `arabic_PP-OCRv5_mobile_rec_infer_int8.mnn` (2.178.136 B) + `arabic_PP-OCRv5_keys.txt` (2.369 B). `ar` ve `fa` bu pakete bağlı. Anahtar kümesi ڭ, پ, چ, ژ, گ, ۋ dahil tüm Osmanlıca harfleri kapsar (araştırma notu). | Yeni karakter kümesi gerekmez. İnce ayarlı model aynı anahtar dosyasıyla çalışır. |
 | OCR girişi | `book_ocr.rs::ocr_page_lines(…, language_code)` dili `recognizer_script_for_language` ile katalogdan çözer. `latin_v5_engine` katalog dışı model yolu ile motor kurar. | `ota` katalogda yok. Osmanlıca için `latin_v5_engine` benzeri bir `ota_engine(models)` kurulur (`PpocrScript::Arabic`). |
-| Harf güveni | Tarama planı (Task 14): `detect_only_image` + `dewarp_strips` + `recognize_strip_firings` → `StripChar { ch, score, at }`. Satır kapısı yok. | Osmanlıca tanıyıcı bu yolu kullanır: kelime güveni elde edilir. |
+| Harf güveni | **Planlandı.** Tarama planı (Task 14): `detect_only_image` + `dewarp_strips` + `recognize_strip_firings` → `StripChar { ch, score, at }`. Satır kapısı yok. | Osmanlıca tanıyıcı bu yolu kullanır: kelime güveni elde edilir. |
 | PDF metni | `book_extract.rs`: `PRESERVE_LIGATURES | PRESERVE_WHITESPACE | ACCURATE_BBOXES | PRESERVE_IMAGES`. Arapça katlama yok. MuPDF 1.28 RTL koşularını mantıksal sıraya çevirir (araştırma, kaynak satırı). | Katlama ve kalite kapısı Kotlin metin hattında eklenir. |
 | Metin temizleme | `TextNormalizer`: `java.text.Bidi` ile mantıksal sıra, RTL kümelerde eksik boşluk sezgisi, `expandLigatures` (harf kenarlarını korur). | Lam-elif ve sunum biçimi katlaması aynı kenar koruma kuralıyla eklenir. |
 | Dil kodu | `LanguageCodes.canonical/toCatalog`: katalog biçimi. | `ota` olduğu gibi geçer. Uygulamaya ait dil kümesi katalog kümesine eklenir. |
 | Kitap dili | `BookLanguageResolver(detect, catalog)`: ön ve gövde sayfaları oylar. CLD2 Osmanlıcayı bilmez (fa/ar/ur der). | `detect` sarmalanır: Arap harfli sonuçta Osmanlıca sınıflandırıcı çalışır. |
 | Panel | `TranslationPane`: özgün metin `TextDirection.Content` ile, çeviri `TextDirection.Ltr` ile çizilir. `ViewMode { ORIGINAL, PANE, BOTH }`. | RTL içerik zaten doğru yönde. Panele katman seçici eklenir. |
 | Anlatım | `NarrationSourceResolver.resolve(language, readMode)`: `ReadMode { TRANSLATION, ORIGINAL }`. Türkçe değilse ve çeviri açıksa Türkçeye çevirip okur. `NarrationItem.spans` kaynak cümlenin kutularıdır. | `ota` için yeni dal: metin Osmanlıca katmanlarından gelir, ses `tr`. Vurgu kaynak cümlenin kutularını kullanır. |
-| Katalog | Uygulama katalogu `offline-translator.davidv.dev/index_v7.json`'dan günceller. Paketlerde özet yok; T0 `pack_digests.json` ekler. | Osmanlıca paketleri uygulamaya ait listede, fork Release'te, özet tablosunda. |
-| Room v3 | `books(origin, originMeta, textRevision)`, `book_settings(sourceLanguage, translate, viewMode, voiceName, speechSpeed, readMode)`, `page_texts`, `segment_translations(…, pair, modelVersion)`, `scan_sessions`, `scan_pages`, `user_words`, `corrections`. | v4: Osmanlıca düzeltme ve kullanıcı sözlüğü tabloları, `book_settings.layer`. |
-| Tarayıcı | `PageRecognizer { id, version, availability(), recognize() }`; `RecognizedPage` satırlarında `direction` (LTR/RTL) ve `script`; görünmez katmanda RTL kelime görsel sırayla yazılır, T2'de Arapça gidiş-dönüş testi var. | Osmanlıca üçüncü tanıyıcı olarak takılır. Hat, depolama ve PDF yazıcı değişmez. |
+| Katalog | Uygulama katalogu `offline-translator.davidv.dev/index_v7.json`'dan günceller. `PackDigests` (develop'ta var): `assets/pack_digests.json`, URL ile anahtarlı, boyut + SHA-256. `PackInstaller` zip açar ve dışarı kaçan girdiyi reddeder. | Osmanlıca paketleri uygulamaya ait listede, fork Release'te, özet tablosunda. |
+| Room v3 | `books(origin, originMeta, textRevision)`, `book_settings(sourceLanguage, translate, viewMode, voiceName, speechSpeed, readMode)`, `page_texts`, `segment_translations(…, pair, modelVersion)`, `scan_sessions`, `scan_pages`, `user_words`, `corrections`. | Sıradaki sürüm: Osmanlıca düzeltme ve kullanıcı sözlüğü tabloları, `book_settings.otaLayer` ve `trustTextLayer`. |
+| Tarayıcı | **Planlandı** (tarama Task 12, 13, 18). `PageRecognizer { id, version, availability(), recognize() }`; `RecognizedPage` satırlarında `direction` (LTR/RTL) ve `script`; görünmez katmanda RTL kelime görsel sırayla yazılır, T2'de Arapça gidiş-dönüş testi var. | Osmanlıca üçüncü tanıyıcı olarak takılır. Hat, depolama ve PDF yazıcı değişmez. |
 
-Doğrulanacak (kodda görülmedi): `bidi_reorder_rtl_line` (translator-core `ocr.rs`) public mi; algılayıcının `unclip` oranı dışarıdan ayarlanabilir mi; mevcut MNN derlemesinde LLM modülü var mı. Her biri ilgili aşamanın ilk adımıdır. Public değilse küçük bir eşdeğer bindings içinde yazılır.
+translator-rs `3f0c4d1` durumu: `dewarp_strips`, `recognize_strip_firings` ve `detect_only_image` public. `bidi_reorder_rtl_line` private (`translator-core/src/ocr.rs:625`). `reverse_visual_to_logical` `pub(crate)` (`ppocr.rs:1450`). Upstream RTL satırda harf konumlarını atar (`ppocr.rs:1368–1378`). Bu yüzden mantıksal sıra ve kelime kutusu bindings içinde yazılır (bölüm 19.7).
+
+Doğrulanacak: algılayıcının `unclip` oranı dışarıdan ayarlanabilir mi; mevcut MNN derlemesinde LLM modülü var mı. Her biri ilgili aşamanın ilk adımıdır.
 
 ## 7. Yaklaşımlar
 
@@ -150,7 +154,7 @@ Katman 2 ve 3 deterministiktir ve hızlıdır (sayfa başı < 20 ms, tahmin). Bu
   3. **Küçük n-gram modeli** (paket içinde, < 0,5 MB, 1–4 harf n-gram Naive Bayes): kural sezgisi kararsız kaldığında çalışır.
 - Bağlantı: `BookLanguageResolver`'a verilen `detect` sarmalanır: CLD2 `fa`/`ar`/`ur` derse veya metin Arap harfliyse sonuç Osmanlıca algılayıcıya sorulur. Mevcut oylama kuralları (ön + gövde, çoğunluk) aynen geçerlidir.
 - Kısa satırda algılama güvenilmez. Bu yüzden kitap düzeyinde karar verilir. Kullanıcı "Kaynak dil" seçiminden "Osmanlıca"yı elle seçebilir; seçim `book_settings.sourceLanguage` içinde saklanır (mevcut).
-- Bölüm düzeyi: Osmanlıca kitap içindeki Arapça/Farsça alıntı cümleleri aynı sınıflandırıcıyla işaretlenir (`quote = AR | FA`). Bu cümleler aktarılmaz; panelde "Arapça alıntı — aktarılmadı" notu ile orijinal gösterilir.
+- Bölüm düzeyi: Osmanlıca kitap içindeki Arapça/Farsça alıntı cümleleri aynı sınıflandırıcıyla işaretlenir (`quote = AR | FA`). Bu cümleler aktarılmaz; panelde "Arapça alıntı — aktarılmadı" notu ile orijinal gösterilir. Kural, paketsiz çalışma ve karışık cümle: bölüm 19.10.
 - Tarayıcıda çekilen Osmanlıca oturumda dil girişte seçildiği için algılama gerekmez.
 
 ### 8.2 Dijital Osmanlıca PDF
@@ -160,14 +164,14 @@ Katman 2 ve 3 deterministiktir ve hızlıdır (sayfa başı < 20 ms, tahmin). Bu
    - Arap bloğu harf payı ≥ %70,
    - Özel kullanım alanı (PUA) ve U+FFFD payı ≤ %2,
    - Sözlük paketi kuruluysa sözlük isabet oranı ≥ %40.
-   - Geçemezse sayfa "metin katmanı güvenilmez" sayılır ve OCR'a gider. Panelde not çıkar: "Bu sayfanın metin katmanı bozuk. Sayfa görüntüden okundu." Kullanıcı "Metin katmanını kullan" ile geri dönebilir; seçim kitap için saklanır (`book_settings.layer` JSON içinde `trustTextLayer`).
+   - Geçemezse sayfa "metin katmanı güvenilmez" sayılır ve OCR'a gider. Panelde not çıkar: "Bu sayfanın metin katmanı bozuk. Sayfa görüntüden okundu." Kullanıcı "Metin katmanını kullan" ile geri dönebilir; seçim kitap için saklanır (`book_settings.trustTextLayer`).
 4. Kütüphane PDF'lerindeki görünmez OCR katmanı (Internet Archive vb.) aynı kapıdan geçer. Kullanıcı her sayfada "Yeniden tanı" diyebilir.
 5. Karışık satırlar (Osmanlıca + Latin/Fransızca): `java.text.Bidi` yolu bugün de çalışır; regresyon testi eklenir.
 6. Kapı eşikleri O0 ölçümünde ayarlanır. `page_texts.extractorVersion` artırılır; eski önbellek geçersiz olur.
 
 ### 8.3 Matbu Nesih OCR
 - **Tanıyıcı**: `OttomanPrintedRecognizer` (Kotlin) → `ota/ocr.rs::recognize_ottoman_page(models, image, options, cancel)`.
-- Hat: `detect_only_image(Still)` → kutular dikeyde %15 genişletilir (nokta, hareke ve ی/ن kuyrukları kırpılmasın) → `dewarp_strips` → satır başına `recognize_strip_firings(PpocrScript::Arabic)` → görsel sıradan mantıksal sıraya çevrim → kelimeler boşluktan bölünür.
+- Hat: `detect_only_image(Still)` → kutular dikeyde %15 genişletilir (nokta, hareke ve ی/ن kuyrukları kırpılmasın) → `dewarp_strips` → satır başına `recognize_strip_firings(PpocrScript::Arabic)` → görsel sıradan mantıksal sıraya çevrim → kelimeler boşluktan bölünür. Kelime kutusu ve kelime güveni görsel sıradaki `at` konumlarından üretilir (bölüm 19.7).
 - Model seçimi:
   1. İnce ayarlı `okumahane-ota-rec` paketi kuruluysa o.
   2. Değilse upstream `ocr-ppocr-arabic` paketi (2,18 MB; özet tablosuna eklenir).
@@ -194,7 +198,7 @@ OtaToken {
 Candidate { text, score, stem?, suffixes?, lexId? }
 ```
 
-**Adımlar** (Rust `ota/translit.rs`):
+**Adımlar** (Rust `ota/translit.rs`). Puanlama, "fark küçük" eşiği ve düzey kuralları bölüm 19.4'tedir:
 1. **Anahtar normalleştirme** (yalnız arama için; görünen metin değişmez): `ك`/`ک` → `ک`; `ي`/`ى`/`ی` → `ی`; harekeler ve tatvil (ـ) silinir; ZWNJ/ZWJ silinir; Fars rakamları ↔ Arap rakamları tek biçime.
 2. **Kullanıcı sözlüğü**: biçim `ota_user_lexicon` içindeyse o seçilir (`USER`, OK).
 3. **Tam kelime sözlükte**: adaylar sıklık sırasıyla (`LEXICON`). Tek aday → OK. Birden çok aday ve fark küçük → CHECK, seçenekler görünür.
@@ -208,7 +212,7 @@ Candidate { text, score, stem?, suffixes?, lexId? }
 **Hedef yazım**: sade Latin (ç ş ğ ı ö ü). Anlamı değiştiren yerde düzeltme işareti (kâtib, hâl, âlem). Akademik biçim sözlükte ayrı alan olarak saklanır; v1'de gösterilmez.
 
 ### 8.5 Sözlük paketi: biçim, kaynak, lisans, üretim
-**Paket** `okumahane-ota-lex-v1` (tahmin 4–10 MB, sıkıştırılmış):
+**Paket** `okumahane-ota-lex-v1` (tahmin 4–10 MB, tek zip `ota_lex_v1.zip`). Dosya biçimleri ve sürüm kuralı bölüm 19.5'tedir:
 ```
 ota_lex_v1/
   manifest.json      sürüm, kaynak listesi + lisans + commit/özet, üretim tarihi, kayıt sayıları
@@ -216,7 +220,7 @@ ota_lex_v1/
   records.bin        kayıt dizisi (uzunluk önekli, küçük ikili):
                      latin[] (sade), latinScholarly?, origin(AR|FA|TR|MIX), harmony(KALIN|İNCE|?),
                      pos?, freq (u16), modern[] (sadeleştirme karşılıkları), gloss (kısa anlam),
-                     sourceIds[] (manifest'teki kaynak sırası)
+                     sourceIds[] (manifest'teki kaynak sırası), bayraklar (güvenli değiştirme, doğrulanmadı)
   suffixes.tsv       ek tablosu: Arap yazımı, Latin biçimleri, uyum sınıfı, sıra kısıtı
   phrases.fst        kalıplaşmış tamlama ve deyimler → kayıt
   langid.bin         1–4 harf n-gram modeli (ota/fa/ar/ur)
@@ -239,7 +243,7 @@ Okuma: `fst` kütüphanesi (tarama planı E2'de bindings'e girer). Dosya bir kez
 
 Kullanılmaz: Kubbealtı ve diğer ticari sözlükler, osmanlica.com, OTC/HisTR/OTA-BOUN (CC BY-NC-ND), tüm `enesyila` NC verileri, Kotek37 setleri (yanlış yön, NC/lisanssız).
 
-**Üretim** (`tools/ota/`, Mac/CI, çıktı depoya girmez, pakete girer):
+**Üretim** (`tools/ota/`, Mac/CI, çıktı depoya girmez, pakete girer). Kaynak sırası, yedek yol ve zaman sınırı bölüm 19.1'dedir:
 1. Kamu malı sözlük taramaları indirilir (kaynak URL ve SHA-256 manifest'e yazılır).
 2. Sayfalar kendi OCR'ımızla okunur: Arap harfli sütun Osmanlıca tanıyıcı ile, Latin/İngilizce sütun Latin v5 ile. Madde ayrıştırıcı baş kelime, okunuş ve anlamı ayırır.
 3. Elle doğrulama: rastgele %5 örnek gözle kontrol edilir; madde hata oranı manifest'e yazılır. Doğrulanmamış madde `freq` düşük ve "doğrulanmadı" bitiyle girer.
@@ -291,7 +295,7 @@ Gerçekçi not: Kamu malı sözlüklerin OCR'ı ve ayrıştırılması bu modül
 - Bağlantı: düzeltme kaydı (sayfa, karakter başlangıcı, kaynak kelime) taşır. Sayfa yeniden tanınırsa yalnız kaynak kelimesi hâlâ aynı olan düzeltmeler uygulanır. Uygulanamayanların sayısı gösterilir: "3 düzeltme yeni metne uymadı."
 
 ### 8.8 Kamera ve galeri (tarayıcı ek yeri)
-- Tarayıcı girişinde "Belge / El yazısı" seçiminin yanında "Dil: Türkçe / Osmanlıca" seçimi. Seçim oturumda saklanır (`scan_sessions.language`, v4 göçünde eklenir; varsayılan `tr`).
+- Tarayıcı girişinde "Belge / El yazısı" seçiminin yanında "Dil: Türkçe / Osmanlıca" seçimi. Seçim oturumda saklanır (`scan_sessions.language`, Osmanlıca göçünde eklenir; varsayılan `tr`).
 - Osmanlıca + Belge → `OttomanPrintedRecognizer` (`id = "ottoman-print"`).
 - Osmanlıca + El yazısı → Rika paketi kuruluysa `OttomanRikaRecognizer` (`id = "ottoman-rika-exp"`); değilse `Unsupported`. Sayfa Görüntü PDF olur, kullanıcıya "Rika tanıma deneysel ve kurulu değil" denir, elle yazım alanı sunulur.
 - Sayfa işleme hattı aynıdır (yazıdan bağımsız).
@@ -303,7 +307,7 @@ Gerçekçi not: Kamu malı sözlüklerin OCR'ı ve ayrıştırılması bu modül
 - Aday: Azra-1-Mini-0.8B (Apache-2.0, Qwen3.5 tabanı; bildirilen karakter doğruluğu ≈ %67, CER ≈ %33). MNN int4'e çevrilir (≈ 0,55–0,65 GB, tahmin).
 - Önkoşul (O6 başı): mevcut MNN derlemesinde LLM modülü var mı; yoksa eklenmesinin APK ve lisans bedeli. Bedel kabul edilemezse Rika "desteklenmiyor" kalır ve bu belgeye yazılır.
 - Açılış: Ayarlar > Osmanlıca > "Rika el yazısı (deneysel)". Açıklama: boyut, bellek, yavaşlık, doğruluk. Kullanıcı açık onay verir. Sonra paket iner.
-- Yetenek kapısı: toplam RAM ≥ 3,5 GB ve iş başında boş bellek ≥ 1,5 GB. Değilse "Bu cihazda bellek yetmez" der, çalışmaz.
+- Yetenek kapısı: toplam RAM ≥ 3,5 GB ve iş başında boş bellek ≥ (O6'da ölçülen tepe + 300 MB). Değilse "Bu cihazda bellek yetmez" der, çalışmaz (bölüm 19.9).
 - Çalışma: önce OCR motor önbellekleri bırakılır (`release_book_ocr_cache`), anlatım duraklatılır. Satır kesme mevcut el yazısı satır düzeltme kuralıyla. Satır başı 3–8 sn (tahmin), sayfa 1,5–4 dk. İlerleme ve iptal var.
 - Çıktı: her satır CHECK; model güveni yoksa kelime güveni yoktur. Panel üstünde kalıcı not: "Deneysel el yazısı tanıma. Metin büyük olasılıkla hatalı. Görüntü ile karşılaştırın."
 - Görüntü ile yan yana inceleme ekranı (tarama E1) zorunlu adımdır; incelenmemiş Rika sayfası Hibrit PDF'te "doğrulanmadı" notu taşır.
@@ -336,16 +340,17 @@ Her Rust modülü host testleriyle tek başına sınanır. Kotlin tarafı JVM te
 
 ## 9. Veri modeli
 
-Room v3 → v4 elle göç (`Migration(3, 4)`) + `MigrationTestHelper` testi:
+Room elle göç (`Migration(N, N+1)`, bugün N = 3) + `MigrationTestHelper` testi. Göç O1'de eklenir; tüm Osmanlıca şema tek göçtedir (bölüm 19.8):
 
 ```
-ALTER TABLE book_settings ADD COLUMN layer TEXT          -- null | "ORIG" | "LATN" | "MODERN" | JSON ayarlar
+ALTER TABLE book_settings ADD COLUMN otaLayer TEXT                           -- null | ORIG | LATN | MODERN
+ALTER TABLE book_settings ADD COLUMN trustTextLayer INTEGER NOT NULL DEFAULT 0  -- 1 = kalite kapısını atla
 ALTER TABLE scan_sessions ADD COLUMN language TEXT NOT NULL DEFAULT 'tr'   -- tr | ota
 CREATE TABLE ota_fixes (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   bookId TEXT NOT NULL, pageIndex INTEGER NOT NULL,
   charStart INTEGER NOT NULL,      -- sayfa metninde UTF-16 konum
-  layer TEXT NOT NULL,             -- ORIG | LATN | MODERN
+  layer TEXT NOT NULL,             -- ORIG | LATN | MODERN | QUOTE_OFF
   source TEXT NOT NULL,            -- düzeltilen kelime (bağlantı denetimi için)
   corrected TEXT NOT NULL,
   updatedAt INTEGER NOT NULL,
@@ -359,7 +364,7 @@ CREATE TABLE ota_user_lexicon (
 ```
 
 - Katman 2 ve 3 saklanmaz (deterministik). Bellek önbelleği anahtarı: (bookId, pageIndex, textRevision, lexicon sürümü, düzeltme sürümü).
-- `page_texts.json` geriye uyumlu yeni alanlar: `wordLevels` (OCR kelime güveni), `gate` (kalite kapısı sonucu). Eski satırlar okunmaya devam eder.
+- `page_texts.json` (mevcut JSON sütunu) geriye uyumlu yeni alanlar: `wordLevels` (OCR kelime güveni), `gate` (kalite kapısı sonucu). Yeni sütun yok. Eski satırlar okunmaya devam eder.
 - `ota_fixes` ve `ota_user_lexicon` yedek dışıdır (tarama `user_words`/`corrections` ile aynı kural). Ayarlar > Osmanlıca > "Düzeltmeleri sil".
 - Kitap silinince `ota_fixes` satırları kademeli silinir.
 - Paket dosyaları: `filesDir/okumahane/ota/<paket>/`. Bellek önbelleği `onTrimMemory`'de boşalır.
@@ -469,9 +474,9 @@ Normalleştirme (ölçümden önce, iki tarafa aynı): kef/ye birleştirme, hare
 |---|---|---|---|
 | S1 Sentetik matbu | Kamu malı Osmanlıca metin (ör. 1928 öncesi basılı eserlerin sözlükten doğrulanmış satırları) OFL Nesih yazı tipleriyle (Amiri, Noto Naskh Arabic, Scheherazade New) çizilir; kâğıt dokusu, bulanıklık, eğim, mürekkep taşması | OFL + kamu malı | Depoda üretici betik; çıktı depoda değil. CI'da 50 satırlık duman testi |
 | S2 Akis test bölümü | 8.037 matbu Nesih satırı (1870–1928), Latin harfli doğru metin | Apache-2.0 | Uçtan uca (görüntü → Latin) CER/WER |
-| S3 Kamu malı sayfalar | LoC / Internet Archive'dan 30–50 matbu sayfa; doğru metin S5 sözlükleri ve elle doğrulama ile | Kamu malı görüntü | Gerçek baskı CER. Doğru metin kalitesi açık soru 1'e bağlı |
+| S3 Kamu malı sayfalar | LoC (`amedhamid2` ve diğer koleksiyonlar) / Internet Archive'dan 30–50 matbu sayfa. Seçim kuralı ve öğe kimlikleri bölüm 19.3. Doğru metin açık soru 1'e göre hazırlanır | Kamu malı görüntü | Gerçek baskı CER. Etiket: "doğrulayıcılı" veya "doğrulayıcısız" |
 | S4 OpenITI MAKHZAN Osmanlıca satırları, OttomanNLP matbu sayfalar | Arap harfli doğru metin | CC-BY-NC-SA / CC-BY-NC | **Yalnız yerel ölçüm**. Eğitimde ve pakette yok |
-| S5 Aktarım test seti | 300–500 cümle: kamu malı Arap harfli metin + bizim Latin aktarımımız, sözlüklerle doğrulanmış | Kamu malı + bizim | Aktarım CER/WER |
+| S5 Aktarım test seti | S5a: sözlük üretiminden ayrılmış 2.000 Redhouse maddesi (bağımsız okunuş). S5b: 300–500 cümle; Latin doğru metni yalnız doğrulayıcı varsa (açık soru 1). Ayrıntı bölüm 19.2 | Kamu malı | Aktarım CER/WER. S5a kapıdır; S5b raporlanır |
 | S6 Sentetik Rika | Aref Ruqaa (OFL) yazı tipi ile çizilmiş satırlar | OFL | Yalnız Rika duman testi. İyimserdir; gerçek el yazısını temsil etmez |
 | S7 CHURRO Osmanlıca alt kümesi | 236 yazma sayfa (Nesih el yazısı) | CC-BY-4.0 | Yalnız bilgi amaçlı: "desteklenmiyor" kararının kanıtı |
 
@@ -482,15 +487,15 @@ Normalleştirme (ölçümden önce, iki tarafa aynı): kef/ye birleştirme, hare
 | Ölçü | Set | Kapı / hedef |
 |---|---|---|
 | Arapça v5 sıfır atış CER | S1, S2 (uçtan uca), S3, S4 | Hedef yok. Taban çizgisi olarak ölçülür ve raporlanır |
-| İnce ayarlı `ota-rec` CER | S3 temiz baskı | ≤ %8 **ve** tabana göre ≥ %30 göreli iyileşme. Geçmezse paket gönderilmez |
+| İnce ayarlı `ota-rec` CER | S3 temiz baskı + S2 uçtan uca | S2 uçtan uca CER'de tabana göre ≥ %30 göreli iyileşme **ve** S3'te ≤ %8. S3 doğrulayıcısızsa sonuç "doğrulayıcısız" etiketiyle yazılır. Geçmezse paket gönderilmez (bölüm 19.3) |
 | İnce ayarlı `ota-rec` CER | S4 (görülmemiş dizgi) | Raporlanır. Beklenti %10–20. Kapı değil |
 | Kelime güven kalibrasyonu | S1 + S3 | İşaretsiz kelimelerin ≥ %95'i doğru |
-| Aktarım CER / WER (Arap doğru metinden) | S5 | v1 hedefi CER ≤ %8, WER ≤ %30 (katlamalı). Kapı: GUESS oranı ve hatalı OK oranı raporlanır; hatalı OK ≤ %5 |
+| Aktarım CER / WER (Arap doğru metinden) | S5a (kapı), S5b (rapor) | S5a: hatalı OK ≤ %5; kelime CER hedefi ≤ %8 (katlamalı). GUESS ve CHECK oranı raporlanır. S5b varsa WER ≤ %30 hedefi raporlanır |
 | Uçtan uca CER (görüntü → Latin) | S2 | Raporlanır. Kapı değil |
 | Algılama doğruluğu (ota/fa/ar/ur) | Paragraf düzeyi: Vikipedi fa/ar/ur + S1/S3 Osmanlıca | ≥ %95 paragraf; tek satır sonucu ayrıca raporlanır |
 | Kalite kapısı | 10+ dijital Osmanlıca PDF (kamu malı, kütüphane OCR katmanlı ve sentetik bozuk ToUnicode) | Bozuk sayfaların ≥ %90'ı OCR'a gider; sağlam sayfaların ≤ %5'i gereksiz OCR'a gider |
 | Sadeleştirme kontrolü | Rastgele 200 değiştirilmiş kelime (5 farklı kitap) | Kaynak sözlüğe göre doğru karşılık ≥ %90. Yanlışlar listelenir |
-| Rika (deneysel) | S6 | Yalnız raporlanır. Arayüz her durumda "deneysel" der |
+| Rika (deneysel) | S6 | Yalnız raporlanır. Arayüz her durumda "deneysel" der. Bellek kapısı ve O6 kabulü: bölüm 19.9 |
 
 Dürüstlük kuralları:
 - Sentetik sette ölçülen CER iyimserdir. Raporda bu cümle her zaman yer alır.
@@ -575,17 +580,17 @@ Tüm aşamalar tek kilometre taşıdır (OS). Push yalnız OS sonunda yapılır.
 
 | Aşama | İçerik | Bağımlılık | Kabul |
 |---|---|---|---|
-| **O0 Ölçüm** | `ota_eval` aracı; S1 üretici; Arapça v5 taban ölçümü (S1, S2, S3, S4); MuPDF ile dijital Osmanlıca PDF denemesi; doğrulanacak üç kod sorusu (bidi, unclip, MNN-LLM) | Tarama T2 (strip yolu) | Taban tablosu DECISIONS'ta |
-| **O1 Dil ve orijinal katman** | `ota` kodu; algılayıcı (kural); kaynak dil seçimi; Arapça katlama; kalite kapısı; Osmanlıca tanıyıcı (Arapça v5, harf güveni); `page_texts` yeni alanları; panel Orijinal katmanı ve işaretler; Segmenter Osmanlıca kuralı (seyrek noktalamada satır sonu ve en çok 40 kelime ile bölme) | O0 | Dijital ve taranmış sentetik kitap panelde doğru RTL; işaretler görünür |
-| **O2 Latin harfli katman** | Sözlük üretim araçları; `okumahane-ota-lex-v1` (ilk sürüm); `ota/translit.rs`; katman seçici; seçenekler; düzeltme; Room v4; n-gram algılayıcı | O1 | S5 aktarım sonuçları raporlandı; düzeltme kalıcı |
+| **O0 Ölçüm** | `ota_eval` aracı; S1 üretici; S3 sayfa seçimi ve öğe kimlikleri; Arapça v5 taban ölçümü (S1, S2, S3, S4); MuPDF ile dijital Osmanlıca PDF denemesi; sözlük kaynak denetimi (bölüm 19.1 adım 0); doğrulanacak iki kod sorusu (unclip, MNN-LLM) | Tarama Task 12–14 develop'ta | Taban tablosu DECISIONS'ta |
+| **O1 Dil ve orijinal katman** | `ota` kodu; algılayıcı (kural); kaynak dil seçimi; Arapça katlama; kalite kapısı; Osmanlıca tanıyıcı (Arapça v5, harf güveni); `page_texts` yeni alanları; panel Orijinal katmanı ve işaretler; Segmenter Osmanlıca kuralı (seyrek noktalamada satır sonu ve en çok 40 kelime ile bölme); Room göçü; alıntı işareti (kural) | O0 | Dijital ve taranmış sentetik kitap panelde doğru RTL; işaretler görünür |
+| **O2 Latin harfli katman** | Sözlük üretim araçları; `okumahane-ota-lex-v1` (ilk sürüm, zaman sınırlı); `ota/translit.rs`; katman seçici; seçenekler; düzeltme; n-gram algılayıcı | O1 | S5a kapısı (hatalı OK ≤ %5); madde sayısı ve kapsama yazıldı; düzeltme kalıcı |
 | **O3 Günümüz Türkçesi + ses** | `ota/simplify.rs`; anlam kartı; alt alta görünüm; anlatım dalı; vurgu; Ayarlar > Osmanlıca | O2 | 200 kelime kontrolü; anlatım + vurgu turu |
-| **O4 Tarayıcı entegrasyonu** | Dil seçimi; `OttomanPrintedRecognizer` tarayıcıda; Hibrit PDF RTL katman; inceleme ekranında Osmanlıca öneriler | O1, Tarama E1 | Çek → PDF → kitaplık → panel turu |
+| **O4 Tarayıcı entegrasyonu** | Dil seçimi; `OttomanPrintedRecognizer` tarayıcıda; Hibrit PDF RTL katman; inceleme ekranında Osmanlıca öneriler | O1, Tarama E1 (Task 12, 13, 16, 17) | Çek → PDF → kitaplık → panel turu |
 | **O5 İnce ayarlı tanıyıcı** | Eğitim (kendi makine / ücretsiz GPU): Kraken CC0 sözde etiket + S1 sentetik + Akis; Paddle → ONNX → MNN int8; kapı (bölüm 11.3) | O0 | Kapı geçti → paket; geçmedi → Arapça v5 kalır, sonuç yazılır |
-| **O6 Rika (deneysel)** | MNN-LLM fizibilitesi; dönüşüm; yetenek kapısı; deneysel akış | O4 | Fizibilite yoksa "desteklenmiyor" kararı da geçerli sonuçtur |
+| **O6 Rika (deneysel)** | MNN-LLM fizibilitesi; dönüşüm; yetenek kapısı; deneysel akış | O4 | Bölüm 19.9. Fizibilite yoksa veya Tab A9'da kapı geçmezse "desteklenmiyor" kararı da geçerli sonuçtur |
 
 Yayın: O2 (sözlük), O5 (tanıyıcı) ve O6 (Rika) paketleri fork GitHub Release'e yüklenir. **Her ilk yüklemeden önce** kullanıcıya dosya adı, boyut, SHA-256, kaynaklar ve lisans gösterilir; açık onay beklenir. Onay yoksa paket "yayın bekliyor" kalır, uygulama paketsiz yolla çalışır.
 
-Tahmini süre (önceki özetle uyumlu): 12–16 saat ajan çalışması; sözlük üretimi (O2) ve eğitim (O5) en belirsiz kalemlerdir.
+Tahmini süre: 12–16 saat ajan çalışması. Bu tahmin sözlük işinin zaman sınırına (bölüm 19.1) dayanır. Sözlük OCR'ı ve elle doğrulama tam yapılırsa süre aşılır. Sözlük üretimi (O2) ve eğitim (O5) en belirsiz kalemlerdir.
 
 ## 16. Riskler
 
@@ -610,6 +615,155 @@ Tahmini süre (önceki özetle uyumlu): 12–16 saat ajan çalışması; sözlü
 
 ## 18. Kullanıcıya açık sorular
 
-1. **Gerçek baskı doğru metni.** Kamu malı 30–50 Osmanlıca sayfanın doğru metnini kim doğrulayacak? Seçenekler: (a) siz veya Osmanlıca okuyan bir tanıdığınız kısa bir kontrol yapar; (b) yalnız sözlük destekli ajan kontrolü yapılır ve sonuç "doğrulayıcısız" diye etiketlenir. (b) seçilirse gerçek baskı CER'i zayıf kanıt sayılır.
+1. **Gerçek baskı doğru metni.** Kamu malı 30–50 Osmanlıca sayfanın doğru metnini kim doğrulayacak? Seçenekler: (a) siz veya Osmanlıca okuyan bir tanıdığınız kısa bir kontrol yapar; (b) yalnız sözlük destekli ajan kontrolü yapılır ve sonuç "doğrulayıcısız" diye etiketlenir. (b) seçilirse gerçek baskı CER'i zayıf kanıt sayılır. Bu cevap üç şeyi belirler: S3 etiketi, S5b cümle setinin kurulup kurulmayacağı ve O5 kapısının ikinci koşulunun gücü (bölüm 19.2, 19.3).
 2. **Vikisözlük (CC-BY-SA) verisi.** Sözlük paketine Vikisözlük Osmanlıca maddeleri girsin mi? Girerse paket CC-BY-SA olur (atıf + aynı lisans). Girmezse yalnız kamu malı ve Apache/CC-BY kaynaklar kalır; kapsama daha düşük olur.
 3. **Varsayılan katman.** Panel ilk açılışta hangi katmanı göstersin: Günümüz Türkçesi (okuması kolay, taslak) mı, Latin harfli (daha güvenilir) mi? Önerim: Latin harfli; Günümüz tek dokunuşta.
+
+## 19. Builder-check kararları
+
+Builder check on soru sordu. Her soru üç gruptan birine girdi:
+- **Projede cevaplı:** cevap kod veya planlardan alındı.
+- **(benim kararım):** küçük teknik karar. Kullanıcı değiştirebilir.
+- **Kullanıcıya:** bölüm 18'de durur. Cevap uydurulmadı.
+
+### 19.1 Sözlük çiftlerinin kaynağı (benim kararım)
+Sorun: Arap yazımı ↔ Latin okunuş çiftinin tek gerçek kaynağı Redhouse 1890. Taraması kendi OCR'ımızla okunur. O2 sırasında bu OCR zayıftır (sıfır atış, tahmini CER %10–25).
+
+Kaynak sırası:
+0. **Kaynak denetimi (O0).** `Ottoman2Turkish_dictionary` indirilir ve incelenir. Arap harfli biçim içeriyor mu, lisans dosyası ne diyor? Sonuç DECISIONS'a yazılır. Arap biçim yoksa bu kaynak yalnız anlam ve sadeleştirme için kullanılır; `forms.fst` anahtarı vermez.
+1. **Redhouse 1890.** O0'da somut tarama seçilir: Internet Archive veya HathiTrust öğe kimliği, kullanım koşulu, sayfa aralığı ve SHA-256 `tools/ota/sources.json` dosyasına yazılır. Kimlik bu belgede uydurulmaz.
+   - Latin okunuş ve İngilizce anlam sütunu Latin v5 ile okunur. Bu sütun güvenilirdir.
+   - Arap harfli baş kelime Osmanlıca tanıyıcı ile okunur. Kelime güveni OK olan madde "doğrulanmış aday" olur. CHECK olan madde "doğrulanmadı" bayrağıyla girer.
+   - Elle kontrol: rastgele %5 örnek. Kabul: madde hata oranı ≤ %10. Aşılırsa Redhouse maddeleri hepsi "doğrulanmadı" bayrağıyla girer ve sonuç DECISIONS'a yazılır.
+2. **Yedek yol: LATOC → kural tabanlı Arap yazımı.** LATOC (CC-BY-4.0) Latin kelimeleri TurkicNLP (Apache-2.0) ile Arap harfine çevrilir. Bu yazım yaklaşıktır. Bu yolla gelen çift her zaman "doğrulanmadı" bayrağı taşır. Tek başına OK düzeyi veremez (bölüm 19.4).
+   - TurkicNLP üçüncü taraf koddur. Önce incelenir, sabit commit ile yalnız geliştirme makinesinde çalışır. Uygulamaya girmez. Lisans ve commit manifest'e yazılır.
+   - Redhouse çifti ile çakışırsa Redhouse önce gelir.
+3. **Zaman sınırı.** O2 sözlük üretimi için en çok 4 saat ajan çalışması ayrılır. Sınırda ne çıktıysa o sürüm gönderilir.
+   - Madde sayısı için alt sınır yoktur. 20 bin bir hedeftir, kapı değildir.
+   - Gerçek sayılar yazılır: madde sayısı, doğrulanmış pay, S5a kapsama oranı.
+   - Kapsama düşükse daha çok kelime GUESS ve CHECK olur. Arayüz bunu zaten dürüstçe gösterir. Kapı yalnız hatalı OK oranıdır.
+
+### 19.2 Aktarım doğru metninin bağımsızlığı (benim kararım)
+Sorun: "bizim aktarımımız, sözlükle doğrulanmış" doğru metni döngüseldir. Kendi çıktımızı kendi çıktımızla ölçer.
+
+Karar:
+- **S5a (kapı):** Redhouse'tan, sözlük üretimine **girmeyen** 2.000 madde ayrılır. Seçim sabit tohumla rastgeledir. Yalnız baş kelimesi OK okunmuş maddeler alınır. Doğru metin Redhouse'un kendi okunuşudur (sade Latin'e mekanik çevrilmiş). Bu, bizim aktarımımızdan bağımsızdır.
+  - Ölçülen: hatalı OK oranı (kapı ≤ %5), kelime CER, GUESS ve CHECK oranı.
+  - Ayrılan maddeler pakete hiç girmez. Böylece sözlük kendini ezberden ölçmez; MORPH ve RULE yolu sınanır.
+- **S2 (bağımsız, uçtan uca):** Akis Latin doğru metni görüntü → Latin hattını ölçer. Arap doğru metni yoktur. Raporlanır.
+- **S5b (cümle):** Yalnız açık soru 1 "(a) doğrulayıcı" seçilirse kurulur. Doğrulayıcı Latin metni kendisi yazar veya düzeltir. Seçilmezse S5b kurulmaz. Kendi çıktımız yalnız regresyon seti olur; doğruluk sayısı olarak raporlanmaz.
+- Latin baskısı kamu malı olan eserler aday olarak taranır. Türkiye'de telif yazarın ölümünden 70 yıl sonra biter; modern Latin baskılar genelde telifli. Uygun eser bulunursa S5b'ye eklenir, bulunmazsa bu not DECISIONS'a yazılır.
+
+### 19.3 S3 sayfa seti ve O5 kapısı (benim kararım)
+- Seçim kuralı (O0): LoC `amedhamid2` ve Internet Archive'dan 30–50 sayfa. En az 5 farklı eser. Basım yılı 1870–1928. Temiz matbu Nesih. Tablo, harita ve hat levhası yok. Her eserden en çok 10 sayfa.
+- Öğe kimlikleri, sayfa numaraları ve SHA-256 `eval-data/ota/s3/manifest.json` dosyasına yazılır. Manifest depoya girer; görüntüler girmez. Kimlikler bu belgede uydurulmaz.
+- Doğru metin açık soru 1'e bağlıdır. Doğrulayıcı yoksa: ajan, sözlük ve OCR adaylarıyla taslak hazırlar. Set "doğrulayıcısız" etiketi alır.
+- O5 kapısı iki koşuldur:
+  1. S2 uçtan uca CER'de tabana göre ≥ %30 göreli iyileşme. Akis doğru metni bağımsızdır. Aktarım aynı sürümde sabit tutulur.
+  2. S3'te CER ≤ %8. Set doğrulayıcısızsa sonuç bu etiketle yazılır ve zayıf kanıt sayılır.
+- Akis test bölümü eğitime girmez.
+
+### 19.4 Puanlama ve düzey kuralı (benim kararım)
+**Sıklık.** LATOC sayımı Latin biçim başınadır. Kayıtta `freq = min(65535, round(1000 × ln(1 + sayım)))`. Bir Latin biçim birden çok Arap biçime karşılık geliyorsa her Arap biçimin kaydı aynı sayımı alır. Bölme yapılmaz. Gerekçe: sıralama yalnız aynı Arap biçimin adayları arasında yapılır; eşyazımlı Latin biçimler bu sıralamayı etkilemez.
+
+**Aday puanı** (0–1, aynı belirtecin adayları arasında):
+- Sözlük adayı: `pay = freq_i / Σ freq`. Tüm `freq` sıfırsa adaylar eşit pay alır.
+- Kaynak önceliği puanla karışmaz. Önce gelen katman kazanır: USER → kalıplaşmış tamlama → LEXICON → MORPH → RULE. Alt katman yalnız üst katman aday üretmezse çalışır.
+- İzafet adayı ("-ı/-i" ekli) puanı × 0,6. Tamlama eşleşmesi varsa bu ceza uygulanmaz.
+
+**Düzey:**
+| Durum | Düzey |
+|---|---|
+| USER | OK |
+| LEXICON, tek aday veya en iyi pay ≥ 0,75 | OK |
+| LEXICON, en iyi pay < 0,75 ("fark küçük") | CHECK |
+| Seçilen kayıt "doğrulanmadı" bayraklı | en iyi CHECK |
+| MORPH, kök OK düzeyinde, tek ek çözümlemesi | OK |
+| MORPH, birden çok çözümleme veya kök CHECK | CHECK |
+| İzafet eki eklenmiş | CHECK |
+| RULE | GUESS |
+| OCR düzeyi CHECK | en iyi CHECK |
+
+MORPH sıralaması: en uzun kök önce, sonra daha az ek, sonra kök sıklığı.
+
+**İzafet tespiti:** yalnız iki kelimenin ikisi de sözlükte ve kökeni AR, FA veya MIX ise. Sözlükte olmayan kelimede köken bilinmez; izafet adayı üretilmez.
+
+**RULE yolu:**
+- Kalın/ince: kelimede ق ص ض ط ظ غ خ varsa kalın; yoksa ince. ح ve ع tek başına karar vermez.
+- Yazılmayan ünlü: iki ünsüz arasında ünlü harfi (ا و ی ه) yoksa uyumlu dar olmayan ünlü (a/e) konur.
+- Adaylar: (1) a/e ile, (2) ı/i ile, (3) و ve ی için ikinci okunuş (o/u, ı/i). En çok 4 aday. Tümü GUESS.
+
+### 19.5 Paket dosya biçimleri (benim kararım)
+Ortak kurallar:
+- Tüm tamsayılar little-endian. Metin UTF-8. Metin önekli: `u16` bayt uzunluğu + baytlar.
+- Diziler: `u8` öğe sayısı + öğeler (en çok 255).
+- `manifest.json` alanı `formatVersion: "1.0"`. Okuyucu ana sürümü bilmiyorsa paketi açmaz: "Bu sözlük sürümü desteklenmiyor. Uygulamayı güncelleyin." Ara sürüm yalnız kayıt sonuna alan ekler; eski okuyucu bu alanları atlar.
+
+**`records.bin`:**
+```
+başlık:  magic "OTAR" (4 B) · u16 ana sürüm · u16 ara sürüm · u32 kayıt sayısı
+dizin:   u32[kayıt sayısı]  her kaydın dosya içi bayt konumu
+kayıt:   u16 kayıt uzunluğu (bu alan hariç)
+         u8  bayraklar: bit0 güvenli değiştirme · bit1 doğrulanmadı · bit2 akademik okunuş var · bit3 pos var
+         u8  köken: 0 bilinmiyor · 1 AR · 2 FA · 3 TR · 4 MIX
+         u8  uyum: 0 bilinmiyor · 1 KALIN · 2 İNCE
+         u16 freq
+         dizi<metin> latin
+         metin latinScholarly   (bit2 varsa)
+         u8 pos                 (bit3 varsa)
+         dizi<metin> modern     (en çok 3)
+         metin gloss
+         dizi<u8> sourceIds
+```
+**`forms.fst` ve `phrases.fst`:** değer `u64 = (ilk kayıt sırası << 8) | kayıt sayısı`. Aynı anahtarın kayıtları `records.bin` içinde ardışıktır. Kayıt sayısı 1–255.
+
+**`suffixes.tsv`:** UTF-8, sekmeyle ayrılmış, başlık satırlı. Sütunlar: `arabic` · `latin` (virgülle; ör. `lar,ler`) · `harmony` (`A2` = a/e, `I4` = ı/i/u/ü, `NONE`) · `slot` (1 çoğul, 2 iyelik, 3 hâl, 4 ek-fiil/bildirme, 5 soru) · `after` (izin verilen önceki slotlar, virgülle; boşsa yalnız kökten sonra). Sıra kısıtı: bir ek yalnız `after` listesindeki slottan sonra gelebilir.
+
+**`langid.bin`:** magic "OTAI" · u16 ana sürüm · u16 ara sürüm · u8 sınıf sayısı (4: ota, fa, ar, ur) · sınıf başına `f32` önsel log olasılık · 1–4 harf n-gram FNV-1a ile 2^16 kovaya karıştırılır · kova başına sınıf başına `i8` nicelenmiş log olasılık (ölçek manifest'te). Boyut ≈ 256 KB.
+
+Ayrıştırıcı her uzunluğu dosya sınırına karşı denetler. Bulanık test bu sözleşmeye göre yazılır.
+
+### 19.6 Paket teslimi ve özetler (projede cevaplı + benim kararım)
+Projede cevaplı: `PackDigests` URL ile anahtarlıdır, boyut + SHA-256 tutar ve APK varlığındadır. `PackInstaller` zip açar ve dışarı kaçan girdiyi reddeder. Tarama Task 18 aynı yayın desenini kullanır.
+
+Karar:
+- Her Osmanlıca paket tek zip dosyasıdır (`ota_lex_v1.zip`, `ota_rec_v1.zip`, `ota_rika_v1.zip`).
+- Zip'in özeti `pack_digests.json` içindedir. Zip içindeki dosyaların özetleri `manifest.json` içindedir. Açılıştan sonra denetlenir; uyuşmazlıkta paket silinir.
+- Sıra: paket yerelde üretilir → özet hesaplanır → kullanıcıya gösterilir → onay → Release'e yükleme → geri indirip özet karşılaştırma → `pack_digests.json` girdisi ve `OttomanPacks` URL'si eklenir.
+- Onay yoksa APK bu paketin girdisini taşımaz. `OttomanPacks` paketi "yayın bekliyor" gösterir; İndir düğmesi yoktur. Uygulama paketsiz yolla çalışır.
+- Sonuç: v1'de paket güncellemesi APK sürümüne bağlıdır. Yeni paket yeni APK ile gelir. Bu kabul edilir; ayrı imzalı katalog ileride ayrı karar olur.
+
+### 19.7 Tarayıcı ek yerleri ve RTL sıra (projede cevaplı + benim kararım)
+Projede cevaplı: `PageRecognizer`, `RecognizedPage`, `TurkishWordListPack` ve şerit tabanlı tanıma yolu develop'ta henüz yok. Bunlar tarama planının Task 12, 13, 14 ve 18 görevleridir. Kullanıcının sırası tarama → Osmanlıca olduğu için O0 bu görevler bittikten sonra başlar. Bölüm 6 buna göre düzeltildi.
+
+Karar (RTL satır):
+- `bidi_reorder_rtl_line` private ve `reverse_visual_to_logical` `pub(crate)`. Upstream'e dokunulmaz. Eşdeğeri `ota/ocr.rs` içinde yazılır.
+- `recognize_strip_firings` çıktısı görsel sırada kalır. Her `StripChar` kendi `at` konumunu korur.
+- Kelimeler görsel sırada boşluk harfinden bölünür.
+- Kelime kutusu: kelimenin en küçük ve en büyük `at` değeri arası, iki yanda yarım harf genişliği pay (satır medyan harf aralığının yarısı). Dikeyde şerit yüksekliği.
+- Kelime güveni: kelimedeki en düşük harf puanı (bölüm 8.3).
+- Mantıksal sıra: kelime dizisi ters çevrilir, her kelimenin harfleri ters çevrilir. Avrupa ve Arap-Hint rakam koşuları kendi içinde soldan sağa kalır. Harf ↔ kutu eşlemesi bizim dizinimizle tutulur; 1:1 hiza bozulmaz.
+- Test: rakam koşulu RTL satır, tek harfli kelime, boş şerit.
+
+### 19.8 Room sürümü ve alanlar (benim kararım)
+- Sürüm numarası birleştirme anında atanır. Osmanlıca göçü, develop'taki son sürümün bir fazlasıdır. O1 başında `OkumaHaneDatabase.version` okunur. Başka bir iş (R1–R7, M5–M7) önce şema değiştirmişse numara kayar. Göç testi zinciri baştan sona (1 → son) çalışır.
+- Tüm Osmanlıca şema tek göçtedir ve O1'de eklenir; kalite kapısı ayarı O1'de gerekir.
+- `book_settings.layer` ikiye ayrıldı: `otaLayer` (metin enum) ve `trustTextLayer` (0/1). JSON yok.
+- `wordLevels` ve `gate` mevcut `page_texts.json` JSON sütunu içindedir. Yeni sütun yok. Eski satırda alan yoksa "bilinmiyor" sayılır.
+
+### 19.9 Rika bellek kapısı ve O6 kabulü (benim kararım)
+- Sabit "≥ 1,5 GB boş" eşiği kaldırıldı. Kapı: iş başında boş bellek ≥ ölçülen tepe + 300 MB. Tepe O6'da ölçülür ve pakete yazılır.
+- O6 kabulü için yeterli ölçüm:
+  1. Host: S6 üzerinde CER, satır süresi ve tepe bellek.
+  2. Emülatör 5554 (tabA9, 4 GB yapılandırma): sayfa başında boş bellek, tepe PSS, kapının geçip geçmediği. Uygulama, anlatım ve OCR önbellekleri bırakılmış durumda.
+  3. Gerçek Tab A9: "bekliyor" olarak yazılır.
+- Emülatörde kapı geçmezse sonuç "Tab A9'da desteklenmiyor" olur. Bu geçerli bir O6 sonucudur. Arayüz bu cihazda Rika seçeneğini açıklamasıyla gösterir ama paketi indirtmez.
+
+### 19.10 Ayet, beyit ve alıntı işareti (benim kararım)
+- Paket yokken de çalışır. Kural sezgisi (bölüm 8.1) yeterlidir. `langid.bin` varsa kararsız cümlede o çalışır.
+- Ek ipucu: harflerin ≥ %30'u harekeliyse cümle Arapça alıntı (çoğunlukla ayet) sayılır.
+- Cümle alıntı sayılır: en az 3 kelime ve kelimelerin ≥ %60'ı AR veya FA ipucu taşır.
+- Karışık cümle (eşiğin altında) alıntı sayılmaz. Tümü aktarılır. Tanınmayan Arapça kelime RULE ile GUESS olur. Metin kaybolmaz.
+- Metin hiçbir zaman silinmez. Alıntı cümle üç katmanda da orijinaliyle görünür ve not taşır.
+- Kullanıcı uzun basışla "Alıntı değil" der. Kayıt `ota_fixes(layer = QUOTE_OFF)`. Cümle aktarılır ve okunur.
+- Test: ayet içeren sentetik paragraf, Farsça beyit, %50 karışık cümle, paketsiz durum.
