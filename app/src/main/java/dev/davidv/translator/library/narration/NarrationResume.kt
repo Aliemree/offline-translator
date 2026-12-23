@@ -32,11 +32,15 @@ fun resumePoint(position: ReadingPositionEntity?): NarrationStart {
  *
  * Only the newest position of each book is kept while a write runs: a later sentence always
  * replaces an earlier one that has not been written yet, and writes never complete out of order.
- * Each write runs to its end even when [scope] is cancelled meanwhile. A failed write is logged
- * and the writer goes on with the next position.
+ * Each write runs to its end even when [scope] is cancelled meanwhile. A failed write is passed
+ * to [onFailure] and the writer goes on with the next position; a failure of [onFailure] itself
+ * is ignored, so reporting can never stop the writer.
  */
 class NarrationPositionWriter(
   scope: CoroutineScope,
+  private val onFailure: (bookId: String, error: Exception) -> Unit = { bookId, error ->
+    Log.w(TAG, "Narration position of book $bookId was not saved", error)
+  },
   private val save: suspend (bookId: String, pageIndex: Int, segmentId: String) -> Unit,
 ) {
   private class Pending(
@@ -84,8 +88,19 @@ class NarrationPositionWriter(
       } catch (e: CancellationException) {
         throw e
       } catch (e: Exception) {
-        Log.w(TAG, "Narration position of book $bookId was not saved", e)
+        report(bookId, e)
       }
+    }
+  }
+
+  private fun report(
+    bookId: String,
+    error: Exception,
+  ) {
+    try {
+      onFailure(bookId, error)
+    } catch (ignored: Exception) {
+      // Nothing is left to report to; the next position must still be written.
     }
   }
 
