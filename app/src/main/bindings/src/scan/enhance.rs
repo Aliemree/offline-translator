@@ -74,12 +74,17 @@ const MIN_BACKGROUND: f32 = 8.0;
 const ILLUMINATION_BLUR_RADIUS: usize = 2;
 /// Percentile of the quarter-scale background taken as the page paper level.
 const PAPER_PERCENTILE: f32 = 0.95;
-/// Background darker than this fraction of the paper level is not treated as
-/// shadow: such regions are pictures and keep their tone.
-const ILLUMINATION_NONE_RATIO: f32 = 0.30;
-/// Background at or above this fraction of the paper level is fully
-/// flattened; between the two ratios the correction fades out.
-const ILLUMINATION_FULL_RATIO: f32 = 0.38;
+/// Background below this fraction of the paper level (in any channel) is a
+/// dark region: a shadow or a picture.
+const DARK_REGION_RATIO: f32 = 0.92;
+/// A dark-region boundary pixel is sharp when the background changes by at
+/// least this fraction of the paper level within its 3×3 quarter-scale
+/// neighbourhood. Shadow penumbras of 30 px or wider stay below 0.1; printed
+/// pictures, even light skin tones, exceed 0.3.
+const PICTURE_EDGE_JUMP: f32 = 0.2;
+/// Shadows are divided by at least this fraction of the paper level, which
+/// bounds the gain in very dark corners.
+const SHADOW_MIN_RATIO: f32 = 0.25;
 /// CLAHE leaves luma at or above `paper − CLAHE_PAPER_MARGIN` unchanged, where
 /// `paper` is the 75th luma percentile, and fades the full mapping in over
 /// `CLAHE_PAPER_RAMP` levels below it.
@@ -680,8 +685,9 @@ pub(crate) fn normalize_illumination_rgb(
 /// becomes white and soft shadows vanish: `out = I / bg × 255`. The
 /// background is a quarter-scale morphological closing (maximum, then
 /// minimum with the same radius) followed by a small box blur, upsampled
-/// bilinearly per row. Regions much darker than the paper level are treated
-/// as pictures and keep their tone (see `effective_background`).
+/// bilinearly per row. Dark regions with sharp outlines are pictures (see
+/// `picture_mask`): they are divided by the paper level only, so they keep
+/// their tone and hue while the paper around them turns white.
 fn normalize_illumination_raw(
     data: &mut [u8],
     w: u32,
@@ -694,26 +700,50 @@ fn normalize_illumination_raw(
     let small = downscale_area(data, w, h, ch, qw, qh);
     let (qw_us, qh_us) = (qw as usize, qh as usize);
     let radius = (qw.max(qh) / 64).clamp(3, 32) as usize;
-    let mut planes: Vec<Vec<f32>> = Vec::with_capacity(ch);
+    let mut closed_planes: Vec<Vec<u8>> = Vec::with_capacity(ch);
+    let mut papers: Vec<f32> = Vec::with_capacity(ch);
     for c in 0..ch {
         let plane: Vec<u8> = small.iter().skip(c).step_by(ch).copied().collect();
         // Closing: the maximum removes text, the minimum with the same radius
         // pulls the result back to the edges of shadows and pictures.
         let maxed = max_filter(&plane, qw_us, qh_us, radius);
         let closed = min_filter(&maxed, qw_us, qh_us, radius);
-        let mut bg = box_blur(&closed, qw_us, qh_us, ILLUMINATION_BLUR_RADIUS);
         let mut hist = [0u32; 256];
-        for &v in &bg {
-            hist[v.round().clamp(0.0, 255.0) as usize] += 1;
+        for &v in &closed {
+            hist[v as usize] += 1;
         }
-        let paper =
-            (percentile_of(&hist, bg.len() as u32, PAPER_PERCENTILE) as f32).max(MIN_BACKGROUND);
-        for v in &mut bg {
-            *v = effective_background(*v, paper);
+        let paper = (percentile_of(&hist, closed.len() as u32, PAPER_PERCENTILE) as f32)
+            .max(MIN_BACKGROUND);
+        closed_planes.push(closed);
+        papers.push(paper);
+    }
+    drop(small);
+    cancel.check()?;
+
+    // Darkness relative to the paper, taken from the darkest channel so a
+    // coloured picture counts as dark even when one channel is near paper.
+    let ratio: Vec<f32> = (0..qw_us * qh_us)
+        .map(|i| {
+            (0..ch)
+                .map(|c| closed_planes[c][i] as f32 / papers[c])
+                .fold(f32::INFINITY, f32::min)
+        })
+        .collect();
+    let picture = picture_mask(&ratio, qw_us, qh_us);
+    drop(ratio);
+    let mut planes: Vec<Vec<f32>> = Vec::with_capacity(ch);
+    for (closed, &paper) in closed_planes.iter().zip(&papers) {
+        let mut bg = box_blur(closed, qw_us, qh_us, ILLUMINATION_BLUR_RADIUS);
+        for (v, &is_picture) in bg.iter_mut().zip(&picture) {
+            *v = if is_picture {
+                paper
+            } else {
+                v.max(SHADOW_MIN_RATIO * paper).max(MIN_BACKGROUND)
+            };
         }
         planes.push(bg);
     }
-    drop(small);
+    drop(closed_planes);
     cancel.check()?;
 
     let (wu, hu) = (w as usize, h as usize);
@@ -741,21 +771,68 @@ fn normalize_illumination_raw(
     Ok(())
 }
 
-/// Divisor for one background sample. Shadows (background at least
-/// `ILLUMINATION_FULL_RATIO` of the paper level) divide by the background,
-/// which turns shaded paper white. Much darker regions are pictures: they
-/// divide by the paper level, which keeps their tone. In between, the
-/// divisor moves linearly from one to the other.
-fn effective_background(bg: f32, paper: f32) -> f32 {
-    let ratio = bg / paper;
-    let full = if ratio >= ILLUMINATION_FULL_RATIO {
-        1.0
-    } else if ratio <= ILLUMINATION_NONE_RATIO {
-        0.0
-    } else {
-        (ratio - ILLUMINATION_NONE_RATIO) / (ILLUMINATION_FULL_RATIO - ILLUMINATION_NONE_RATIO)
-    };
-    (full * bg + (1.0 - full) * paper).max(MIN_BACKGROUND)
+/// Marks quarter-scale pixels that belong to pictures rather than shadows.
+///
+/// Dark regions (4-connected pixels with `ratio < DARK_REGION_RATIO`) are
+/// told apart by their outline: a shadow's penumbra changes the background
+/// slowly, while a printed picture starts with a step. A region is a picture
+/// when at least half of its boundary pixels are sharp
+/// (`PICTURE_EDGE_JUMP`). Image borders are not boundaries, so a shadow that
+/// runs off the page is still a shadow. A shadow that overlaps a picture
+/// forms one region and is judged by its outer outline.
+fn picture_mask(ratio: &[f32], w: usize, h: usize) -> Vec<bool> {
+    let dark = |i: usize| ratio[i] < DARK_REGION_RATIO;
+    let mut seen = vec![false; w * h];
+    let mut picture = vec![false; w * h];
+    let mut region: Vec<usize> = Vec::new();
+    for start in 0..w * h {
+        if seen[start] || !dark(start) {
+            continue;
+        }
+        region.clear();
+        region.push(start);
+        seen[start] = true;
+        let (mut boundary, mut sharp) = (0usize, 0usize);
+        let mut next = 0;
+        while next < region.len() {
+            let i = region[next];
+            next += 1;
+            let (x, y) = (i % w, i / w);
+            let mut on_boundary = false;
+            let neighbours = [
+                (x > 0).then(|| i - 1),
+                (x + 1 < w).then(|| i + 1),
+                (y > 0).then(|| i - w),
+                (y + 1 < h).then(|| i + w),
+            ];
+            for n in neighbours.into_iter().flatten() {
+                if !dark(n) {
+                    on_boundary = true;
+                } else if !seen[n] {
+                    seen[n] = true;
+                    region.push(n);
+                }
+            }
+            if on_boundary {
+                boundary += 1;
+                let (mut lo, mut hi) = (f32::INFINITY, f32::NEG_INFINITY);
+                for yy in y.saturating_sub(1)..=(y + 1).min(h - 1) {
+                    for xx in x.saturating_sub(1)..=(x + 1).min(w - 1) {
+                        let v = ratio[yy * w + xx];
+                        lo = lo.min(v);
+                        hi = hi.max(v);
+                    }
+                }
+                sharp += (hi - lo >= PICTURE_EDGE_JUMP) as usize;
+            }
+        }
+        if boundary > 0 && 2 * sharp >= boundary {
+            for &i in &region {
+                picture[i] = true;
+            }
+        }
+    }
+    picture
 }
 
 /// Two neighbouring sample indices and the weight of the second for a
@@ -2260,7 +2337,10 @@ mod tests {
 
     #[test]
     fn illumination_keeps_paper_white_at_soft_shadow_edges() {
-        for edge in [30.0f32, 60.0] {
+        // Edge widths are 10–90 % transition widths; a logistic of scale s
+        // spans 4.39 s between those levels.
+        for width in [30.0f32, 60.0, 90.0] {
+            let edge = width / 4.39;
             let mut img = shadowed_page(edge, 21);
             normalize_illumination_gray(&mut img, &never()).unwrap();
             // Paper bands between text groups: rows 125..155 of every 60-row period.
@@ -2280,12 +2360,114 @@ mod tests {
             }
             assert!(
                 worst.0 >= 240.0,
-                "edge {edge}: paper mean {:.1} at x {} band {}",
+                "edge width {width}: paper mean {:.1} at x {} band {}",
                 worst.0,
                 worst.1,
                 worst.2
             );
         }
+    }
+
+    /// Smooth texture with zero mean and unit standard deviation: bilinear
+    /// interpolation of a seeded random grid with 24 px cells.
+    fn texture(w: u32, h: u32, seed: u64) -> Vec<f32> {
+        let cell = 24usize;
+        let (gw, gh) = (w as usize / cell + 2, h as usize / cell + 2);
+        let mut rng = Rng(seed);
+        let grid: Vec<f32> = (0..gw * gh)
+            .map(|_| rng.below(1001) as f32 / 1000.0 - 0.5)
+            .collect();
+        let mut out = Vec::with_capacity((w * h) as usize);
+        for y in 0..h as usize {
+            let (gy, fy) = (y / cell, (y % cell) as f32 / cell as f32);
+            for x in 0..w as usize {
+                let (gx, fx) = (x / cell, (x % cell) as f32 / cell as f32);
+                let g = |xx: usize, yy: usize| grid[yy * gw + xx];
+                let top = g(gx, gy) * (1.0 - fx) + g(gx + 1, gy) * fx;
+                let bottom = g(gx, gy + 1) * (1.0 - fx) + g(gx + 1, gy + 1) * fx;
+                out.push(top * (1.0 - fy) + bottom * fy);
+            }
+        }
+        let mean = out.iter().sum::<f32>() / out.len() as f32;
+        let var = out.iter().map(|v| (v - mean) * (v - mean)).sum::<f32>() / out.len() as f32;
+        let sd = var.sqrt();
+        out.iter_mut().for_each(|v| *v = (*v - mean) / sd);
+        out
+    }
+
+    /// A4 page, paper 225 with noise, one 600×600 picture at (800, 2400)
+    /// given per picture pixel by `picture`.
+    fn page_with_picture(seed: u64, picture: impl Fn(usize) -> [f32; 3]) -> RgbImage {
+        let mut rng = Rng(seed);
+        RgbImage::from_fn(2480, 3508, |x, y| {
+            let noise = (rng.below(7) + rng.below(7)) as f32 - 6.0;
+            let base = if (800..1400).contains(&x) && (2400..3000).contains(&y) {
+                picture(((y - 2400) * 600 + (x - 800)) as usize)
+            } else {
+                [225.0; 3]
+            };
+            Rgb(base.map(|v| (v + noise).round().clamp(0.0, 255.0) as u8))
+        })
+    }
+
+    fn picture_mean(img: &RgbImage, c: usize) -> f64 {
+        let mut sum = 0.0f64;
+        for y in 2400..3000 {
+            for x in 800..1400 {
+                sum += img.get_pixel(x, y)[c] as f64;
+            }
+        }
+        sum / 360_000.0
+    }
+
+    #[test]
+    fn illumination_keeps_textured_and_flat_pictures() {
+        // Pictures keep their tone: the output mean stays within 25 levels of
+        // the input mean rescaled by the paper level (225 -> 255).
+        for (seed, mean, sd) in [
+            (31u64, 70.0f32, 15.0f32),
+            (32, 110.0, 20.0),
+            (33, 110.0, 0.0),
+        ] {
+            let tex = texture(600, 600, seed);
+            let page = page_with_picture(seed, |i| [mean + sd * tex[i]; 3]);
+            let mut gray = GrayImage::from_fn(2480, 3508, |x, y| Luma([page.get_pixel(x, y)[0]]));
+            normalize_illumination_gray(&mut gray, &never()).unwrap();
+            let out = RgbImage::from_fn(2480, 3508, |x, y| {
+                let v = gray.get_pixel(x, y)[0];
+                Rgb([v, v, v])
+            });
+            let got = picture_mean(&out, 0);
+            let want = mean as f64 * 255.0 / 225.0;
+            assert!(
+                (got - want).abs() <= 25.0,
+                "picture mean {mean} sd {sd}: got {got:.1}, want {want:.1}"
+            );
+            let paper = gray.get_pixel(1600, 2700)[0];
+            assert!(paper >= 240, "paper next to the picture is {paper}");
+        }
+    }
+
+    #[test]
+    fn illumination_keeps_skin_tone_picture() {
+        let tex = texture(600, 600, 34);
+        let skin = [200.0f32, 150.0, 120.0];
+        let mut img = page_with_picture(34, |i| skin.map(|v| v + 8.0 * tex[i]));
+        normalize_illumination_rgb(&mut img, &never()).unwrap();
+        let means: Vec<f64> = (0..3).map(|c| picture_mean(&img, c)).collect();
+        for c in 0..3 {
+            let want = skin[c] as f64 * 255.0 / 225.0;
+            assert!(
+                (means[c] - want).abs() <= 25.0,
+                "channel {c}: got {:.1}, want {want:.1}",
+                means[c]
+            );
+        }
+        let (gr, br) = (means[1] / means[0], means[2] / means[0]);
+        assert!(
+            (gr - 0.75).abs() <= 0.05 && (br - 0.6).abs() <= 0.05,
+            "hue changed: {means:?}"
+        );
     }
 
     #[test]
