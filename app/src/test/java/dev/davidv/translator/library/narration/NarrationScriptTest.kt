@@ -6,6 +6,7 @@ import dev.davidv.translator.library.text.PageSpan
 import dev.davidv.translator.library.text.PageStage
 import dev.davidv.translator.library.text.PageText
 import dev.davidv.translator.library.text.Segment
+import dev.davidv.translator.library.text.TranslationFailedException
 import dev.davidv.translator.library.translate.BookLanguage
 import dev.davidv.translator.library.translate.BookTextAccess
 import dev.davidv.translator.library.translate.PageSegments
@@ -75,9 +76,9 @@ class NarrationScriptTest {
     return script as PageScript.Items
   }
 
-  private val turkish = NarrationSourceResolver.resolve(BookLanguage("tr", false), ReadMode.TRANSLATION)
-  private val englishTranslated = NarrationSourceResolver.resolve(BookLanguage("en", true), ReadMode.TRANSLATION)
-  private val englishOriginal = NarrationSourceResolver.resolve(BookLanguage("en", true), ReadMode.ORIGINAL)
+  private val turkish = NarrationSourceResolver.resolve(BookLanguage("tr", false), ReadMode.TRANSLATION)!!
+  private val englishTranslated = NarrationSourceResolver.resolve(BookLanguage("en", true), ReadMode.TRANSLATION)!!
+  private val englishOriginal = NarrationSourceResolver.resolve(BookLanguage("en", true), ReadMode.ORIGINAL)!!
 
   @Test
   fun turkishBookReadsSourceNormalizedWithoutTranslation() =
@@ -222,11 +223,100 @@ class NarrationScriptTest {
       NarrationSourceResolver.resolve(BookLanguage("he", true), ReadMode.ORIGINAL),
     )
 
-    val untranslated = NarrationSourceResolver.resolve(BookLanguage("en", false), ReadMode.TRANSLATION)
+    val untranslated = NarrationSourceResolver.resolve(BookLanguage("en", false), ReadMode.TRANSLATION)!!
     assertFalse(untranslated.translate)
     assertEquals("en", untranslated.voiceLanguage)
     assertFalse(untranslated.normalize)
   }
+
+  @Test
+  fun unknownLanguageResolvesToNull() {
+    assertNull(NarrationSourceResolver.resolve(BookLanguage(null, false), ReadMode.TRANSLATION))
+    assertNull(NarrationSourceResolver.resolve(BookLanguage(null, true), ReadMode.ORIGINAL))
+  }
+
+  @Test
+  fun turkishBookIsNeverTranslated() =
+    runBlocking {
+      // A Turkish/Azerbaijani vote is stored as "tr"; even a stale translate flag or a regional tag
+      // must not send a Turkish book to the translator.
+      for (language in listOf(BookLanguage("tr", true), BookLanguage("tr_tr", true), BookLanguage("tr", false))) {
+        for (mode in ReadMode.values()) {
+          val source = NarrationSourceResolver.resolve(language, mode)!!
+          assertFalse("$language $mode", source.translate)
+          assertEquals("tr", source.voiceLanguage)
+          val access = FakeAccess(mapOf(0 to listOf(segment(0, 0, "Bir cümle."))))
+          items(NarrationScript(access, pageCount = 1, source = source).page(0, priority = 0))
+          assertEquals(0, access.translationCalls.size)
+        }
+      }
+    }
+
+  @Test
+  fun everyTranslationFailingSkipsEverySentence() =
+    runBlocking {
+      val access =
+        FakeAccess(
+          mapOf(2 to listOf(segment(2, 0, "One."), segment(2, 1, "Two."))),
+          translate = { TranslatedSegment(it.text, TranslationStatus.FAILED) },
+        )
+      val page = items(NarrationScript(access, pageCount = 9, source = englishTranslated).page(2, priority = 0))
+
+      assertTrue(page.items.isEmpty())
+      assertEquals(
+        listOf(SkippedSegment("p2:s0", 2, SkipReason.TRANSLATION), SkippedSegment("p2:s1", 2, SkipReason.TRANSLATION)),
+        page.skipped,
+      )
+    }
+
+  @Test
+  fun unspeakableTranslationOfSpeakableSourceIsSkipped() =
+    runBlocking {
+      val access =
+        FakeAccess(
+          mapOf(2 to listOf(segment(2, 0, "Words here."), segment(2, 1, "More words."), segment(2, 2, "* * *"))),
+          translate = {
+            when (it.index) {
+              0 -> TranslatedSegment("  ", TranslationStatus.TRANSLATED)
+              1 -> TranslatedSegment("...", TranslationStatus.TRANSLATED)
+              else -> TranslatedSegment("* * *", TranslationStatus.TRANSLATED)
+            }
+          },
+        )
+      val page = items(NarrationScript(access, pageCount = 9, source = englishTranslated).page(2, priority = 0))
+
+      assertTrue(page.items.isEmpty())
+      assertEquals(
+        listOf(SkippedSegment("p2:s0", 2, SkipReason.TRANSLATION), SkippedSegment("p2:s1", 2, SkipReason.TRANSLATION)),
+        page.skipped,
+      )
+    }
+
+  @Test(expected = TranslationFailedException::class)
+  fun translationCountMismatchIsTranslationFailure() {
+    runBlocking {
+      val access =
+        object : BookTextAccess by FakeAccess(mapOf(2 to listOf(segment(2, 0, "One."), segment(2, 1, "Two.")))) {
+          override suspend fun translatedPageSegments(
+            segments: List<Segment>,
+            languageCode: String,
+            priority: Int,
+            onCached: (List<TranslatedSegment?>) -> Unit,
+          ): List<TranslatedSegment> = listOf(TranslatedSegment("Bir.", TranslationStatus.TRANSLATED))
+        }
+      NarrationScript(access, pageCount = 9, source = englishTranslated).page(2, priority = 0)
+    }
+  }
+
+  @Test
+  fun untrustedStartPageGeometryGivesNoSpans() =
+    runBlocking {
+      val access = FakeAccess(mapOf(4 to listOf(segment(4, 0, "Only on four."))), untrustedPages = setOf(4))
+      val item = items(NarrationScript(access, pageCount = 9, source = englishOriginal).page(4, priority = 0)).items.single()
+
+      assertTrue(item.spans.isEmpty())
+      assertEquals("Only on four.", item.spokenText)
+    }
 
   @Test
   fun segmentPageParses() {

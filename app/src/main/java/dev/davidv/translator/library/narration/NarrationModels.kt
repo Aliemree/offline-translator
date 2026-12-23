@@ -29,14 +29,14 @@ object NarrationSourceResolver {
    * ([BookLanguage.translate]); otherwise its original text is read with a voice of its own
    * language, so narration never translates a book the reader shows untranslated.
    *
-   * @throws IllegalArgumentException when [BookLanguage.code] is null; the caller asks the user for
-   *   the book language before narration starts.
+   * Returns null while the book language is not known (for example a scanned book not detected
+   * yet); the caller then asks the user for it.
    */
   fun resolve(
     language: BookLanguage,
     readMode: ReadMode,
-  ): NarrationSource {
-    val code = requireNotNull(language.code) { "book language is not known" }
+  ): NarrationSource? {
+    val code = language.code ?: return null
     if (LanguageCodes.primary(code) == TARGET_LANGUAGE_CODE) {
       return NarrationSource(code, TARGET_LANGUAGE_CODE, translate = false, normalize = true)
     }
@@ -51,7 +51,9 @@ object NarrationSourceResolver {
 /**
  * One sentence as narration speaks it. [segmentId], [pageIndex] and [index] are those of the
  * source [dev.davidv.translator.library.text.Segment], so the pane and the saved reading position
- * name the same sentence. [spans] holds highlight boxes only on pages whose geometry is trusted.
+ * name the same sentence. [index] is `Segment.index`, not a position in [PageScript.Items.items];
+ * use [segmentId] for identity. [spans] holds highlight boxes only on pages whose geometry is
+ * trusted.
  */
 data class NarrationItem(
   val segmentId: String,
@@ -102,7 +104,7 @@ interface NarrationPages {
    *   translation needs a pack that is not installed.
    * @throws dev.davidv.translator.library.text.PageExtractionException when the page cannot be read.
    * @throws dev.davidv.translator.library.text.TranslationFailedException when no sentence of the
-   *   page could be translated.
+   *   page could be translated, or the translations do not match the page's sentences.
    */
   suspend fun page(
     pageIndex: Int,

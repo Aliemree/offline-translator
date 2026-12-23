@@ -2,6 +2,7 @@ package dev.davidv.translator.library.narration
 
 import dev.davidv.translator.library.narration.text.TurkishSpeechNormalizer
 import dev.davidv.translator.library.text.Segment
+import dev.davidv.translator.library.text.TranslationFailedException
 import dev.davidv.translator.library.translate.BookTextAccess
 import dev.davidv.translator.library.translate.TranslationStatus
 
@@ -10,9 +11,10 @@ import dev.davidv.translator.library.translate.TranslationStatus
  * same id, text and translation as the one the pane shows.
  *
  * A sentence that crosses a page break is spoken once, on the page it starts on. In translation
- * mode only those sentences are translated; a sentence the engine could not translate is
- * skipped with [SkipReason.TRANSLATION] instead of being spoken in the source language, and a
- * suspect translation is spoken. A sentence without a letter or digit (a scene break such as
+ * mode only those sentences are translated; a sentence the engine could not translate, or whose
+ * translation has no letter or digit although its source has one, is skipped with
+ * [SkipReason.TRANSLATION] instead of being spoken in the source language, and a suspect
+ * translation is spoken. A source sentence without a letter or digit (a scene break such as
  * `* * *`) is not spoken and not reported.
  */
 class NarrationScript(
@@ -33,30 +35,30 @@ class NarrationScript(
     val trustedPages = page.window.filter { it.geometryTrusted }.mapTo(HashSet()) { it.pageIndex }
     val items = ArrayList<NarrationItem>(own.size)
     val skipped = ArrayList<SkippedSegment>()
+    // A null text marks a sentence the engine could not translate.
     val texts: List<String?> =
       if (source.translate) {
         val translations = text.translatedPageSegments(own, source.bookLanguage, priority)
-        check(translations.size == own.size) { "got ${translations.size} translations for ${own.size} segments" }
-        translations.mapIndexed { i, translation ->
-          if (translation.status == TranslationStatus.FAILED) {
-            skipped += SkippedSegment(own[i].id, own[i].pageIndex, SkipReason.TRANSLATION)
-            null
-          } else {
-            translation.text
-          }
+        if (translations.size != own.size) {
+          throw TranslationFailedException("got ${translations.size} translations for ${own.size} segments")
         }
+        translations.map { if (it.status == TranslationStatus.FAILED) null else it.text }
       } else {
         own.map { it.text }
       }
     own.forEachIndexed { i, segment ->
-      val written = texts[i] ?: return@forEachIndexed
-      val spoken = if (source.normalize) normalize(written) else written
-      if (spoken.any { it.isLetterOrDigit() }) {
+      val written = texts[i]
+      val spoken = written?.let { if (source.normalize) normalize(it) else it }
+      if (spoken != null && isSpeakable(spoken)) {
         items += item(segment, spoken, trustedPages)
+      } else if (written == null || (source.translate && isSpeakable(segment.text))) {
+        skipped += SkippedSegment(segment.id, segment.pageIndex, SkipReason.TRANSLATION)
       }
     }
     return PageScript.Items(pageIndex, items, skipped)
   }
+
+  private fun isSpeakable(text: String) = text.any { it.isLetterOrDigit() }
 
   private fun item(
     segment: Segment,
