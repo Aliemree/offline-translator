@@ -18,6 +18,8 @@
 package dev.davidv.translator
 
 import android.util.Log
+import dev.davidv.translator.library.memory.EngineMemoryGovernor
+import dev.davidv.translator.library.memory.HeavyEngine
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import uniffi.bindings.CatalogException
@@ -27,6 +29,7 @@ class TranslationService(
   private val settingsManager: SettingsManager,
   private val filePathManager: FilePathManager,
   private val catalogRepository: CatalogRepository,
+  private val governor: EngineMemoryGovernor? = null,
 ) {
   private val transliterateBinding = TransliterateBinding()
 
@@ -38,7 +41,7 @@ class TranslationService(
     if (from == to) return@withContext
 
     val catalog = catalogRepository.catalog.value
-    catalog.warmTranslationModels(from, to)
+    translating(from.code, to.code) { catalog.warmTranslationModels(from, to) }
   }
 
   suspend fun translateHtmlFragments(
@@ -61,7 +64,9 @@ class TranslationService(
       val catalog = catalogRepository.catalog.value
 
       val result =
-        catalog.translateMixedTexts(inputs, forcedSourceLanguage, targetLanguage, availableLanguages)
+        translating(forcedSourceLanguage?.code, targetLanguage.code) {
+          catalog.translateMixedTexts(inputs, forcedSourceLanguage, targetLanguage, availableLanguages)
+        }
 
       val nothingReason = result.nothingReason
       if (nothingReason != null && result.translations.isEmpty()) {
@@ -84,7 +89,7 @@ class TranslationService(
       val catalog = catalogRepository.catalog.value
       val withAlternatives =
         try {
-          catalog.translateTextWithAlternatives(from, to, text)
+          translating(from.code, to.code) { catalog.translateTextWithAlternatives(from, to, text) }
         } catch (e: CatalogException.MissingAsset) {
           return@withContext TranslationResult.Error("Language pair ${from.code} -> ${to.code} not installed")
         } catch (e: CatalogException.Other) {
@@ -119,7 +124,7 @@ class TranslationService(
       val catalog = catalogRepository.catalog.value
       val steered =
         try {
-          catalog.steer(from, to, source, forcedPrefix)
+          translating(from.code, to.code) { catalog.steer(from, to, source, forcedPrefix) }
         } catch (e: CatalogException.MissingAsset) {
           return@withContext TranslationResult.Error("Language pair ${from.code} -> ${to.code} not installed")
         } catch (e: CatalogException.Other) {
@@ -161,7 +166,9 @@ class TranslationService(
       val catalog = catalogRepository.catalog.value
       try {
         Result.success(
-          catalog.translateDocumentPath(inputPath, outputPath, from, to, pdfImages, txtLayout, onProgress, isCancelled),
+          translating(from.code, to.code) {
+            catalog.translateDocumentPath(inputPath, outputPath, from, to, pdfImages, txtLayout, onProgress, isCancelled)
+          },
         )
       } catch (e: CatalogException.MissingAsset) {
         Result.failure(IllegalStateException("Language pair ${from.code} -> ${to.code} not installed", e))
@@ -173,6 +180,19 @@ class TranslationService(
         Result.failure(IllegalStateException("Document translation failed: ${e.message}", e))
       }
     }
+
+  /**
+   * Runs [block] as a translation through [governor], which keeps only the models of the pair
+   * [from]→[to] loaded; with an unknown [from] (detected per text) no models are evicted.
+   */
+  private inline fun <T> translating(
+    from: String?,
+    to: String,
+    block: () -> T,
+  ): T {
+    val governor = governor ?: return block()
+    return if (from != null) governor.useTranslation(from, to, block) else governor.use(HeavyEngine.TRANSLATION, block)
+  }
 
   fun transliterate(
     text: String,

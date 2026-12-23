@@ -20,11 +20,11 @@ package dev.davidv.translator
 import android.app.ActivityManager
 import android.app.Application
 import android.content.BroadcastReceiver
-import android.content.ComponentCallbacks2
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.os.Build
+import android.os.Debug
 import android.os.UserManager
 import android.util.Log
 import androidx.annotation.RequiresApi
@@ -33,6 +33,12 @@ import dev.davidv.translator.adblock.AdblockManager
 import dev.davidv.translator.library.BookTextServices
 import dev.davidv.translator.library.LibraryRepository
 import dev.davidv.translator.library.data.OkumaHaneDatabase
+import dev.davidv.translator.library.memory.EngineBudget
+import dev.davidv.translator.library.memory.EngineMemoryGovernor
+import dev.davidv.translator.library.memory.EngineReleaser
+import dev.davidv.translator.library.memory.GovernedBookEngine
+import dev.davidv.translator.library.memory.GovernedSpeechCatalog
+import dev.davidv.translator.library.memory.TranslationWorkers
 import dev.davidv.translator.library.narration.CatalogNarrationSynth
 import dev.davidv.translator.library.narration.LanguageCatalogSpeech
 import dev.davidv.translator.library.narration.NarrationHost
@@ -100,10 +106,33 @@ class TranslatorApplication :
       .installedTtsVoices(language)
       .isNotEmpty()
 
-  /** Book text engine shared by every reader; it reads the catalog published at call time. */
-  val bookEngine: BookEngine by lazy {
+  private val nativeBookEngine: NativeBookEngine by lazy {
     NativeBookEngine({ catalogRepository.catalog.value }, { catalogRepository.currentIndexJson() }, { catalogRepository.revision })
   }
+
+  /**
+   * Keeps the native OCR, translation and speech engines within a native memory budget of a
+   * quarter of the device RAM; see [EngineMemoryGovernor].
+   */
+  val engineGovernor: EngineMemoryGovernor by lazy {
+    EngineMemoryGovernor(
+      releaser =
+        object : EngineReleaser {
+          override fun releaseOcr() = nativeBookEngine.releaseOcr()
+
+          override fun releaseSpeech() = catalogRepository.catalog.value.releaseSpeechModel()
+
+          override fun releaseTranslationLanguage(languageCode: String) =
+            catalogRepository.catalog.value.releaseTranslationModels(languageCode)
+        },
+      scope = appScope,
+      budgetBytes = EngineBudget.budgetBytes(totalMemBytes()),
+      nativeBytes = Debug::getNativeHeapAllocatedSize,
+    )
+  }
+
+  /** Book text engine shared by every reader; it reads the catalog published at call time. */
+  val bookEngine: BookEngine by lazy { GovernedBookEngine(nativeBookEngine, engineGovernor) }
 
   // Looked up again only after a catalog publish or a pack file change.
   private val qualityModels by lazy { RevisionCache<Unit, OcrModelPaths?> { catalogRepository.revision } }
@@ -135,25 +164,24 @@ class TranslatorApplication :
     initializeServices()
   }
 
-  // Once the app is in the background its book OCR models are the largest memory it can give
-  // back; they reload on the next OCR page. The release waits for any model load in progress,
-  // so it runs off the main thread.
-  @Suppress("DEPRECATION")
+  // Engines that are not running are freed off the main thread, since a release waits for any
+  // native call of that engine in progress; they load again on next use.
   override fun onTrimMemory(level: Int) {
     super.onTrimMemory(level)
-    if (servicesInitialized && level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND) {
-      appScope.launch { bookEngine.releaseOcr() }
-    }
+    if (servicesInitialized) engineGovernor.onTrimMemory(level)
   }
 
   /**
    * Frees the book OCR models off the main thread when the reader stops, unless book text work is
    * queued or running: that work may need OCR again at once, and reloading the models costs more
-   * than keeping them. [onTrimMemory] still frees them once the app is in the background.
+   * than keeping them. The governor's idle timeout frees them otherwise.
    */
   fun releaseBookOcrWhenIdle() {
     if (servicesInitialized && bookText.heavyWork.isIdle()) appScope.launch { bookEngine.releaseOcr() }
   }
+
+  private fun totalMemBytes(): Long =
+    ActivityManager.MemoryInfo().also { getSystemService(ActivityManager::class.java).getMemoryInfo(it) }.totalMem
 
   override fun narrationHost(): NarrationHost {
     ensureServicesInitialized()
@@ -167,7 +195,7 @@ class TranslatorApplication :
    */
   fun narrationSynth(): NarrationSynth =
     narrationSynthOverride ?: CatalogNarrationSynth(
-      catalog = { LanguageCatalogSpeech(catalogRepository.catalog.value) },
+      catalog = { GovernedSpeechCatalog(LanguageCatalogSpeech(catalogRepository.catalog.value), engineGovernor) },
       queue = bookText.heavyWork,
       readUrlsAndHashtags = { settingsManager.settings.value.ttsReadUrlsAndHashtags },
       memoryLow = ::memoryLow,
@@ -238,6 +266,7 @@ class TranslatorApplication :
 
     settingsManager = SettingsManager(this)
     filePathManager = FilePathManager(this, settingsManager.settings)
+    TranslationWorkers.limitFor(totalMemBytes())
     catalogRepository = CatalogRepository.open(this, filePathManager)
     launchAppEffects(appScope, this, settingsManager, catalogRepository)
 
@@ -247,7 +276,7 @@ class TranslatorApplication :
         .stateIn(appScope, SharingStarted.Eagerly, catalogRepository.catalog.value.languageList)
     languageMetadataManager = LanguageMetadataManager(this, languagesFlow)
     imageProcessor = ImageProcessor(this, catalogRepository)
-    translationService = TranslationService(settingsManager, filePathManager, catalogRepository)
+    translationService = TranslationService(settingsManager, filePathManager, catalogRepository, engineGovernor)
     speechService = SpeechService(settingsManager, catalogRepository)
     languageDetector = LanguageDetector { code -> catalogRepository.catalog.value.languageByCode(code) }
     translationCoordinator =

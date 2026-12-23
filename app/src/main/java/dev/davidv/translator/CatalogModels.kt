@@ -122,6 +122,9 @@ class LanguageCatalog private constructor(
   private val availabilityByCode: Map<String, LangAvailability>,
 ) {
   companion object {
+    // Never the id of a catalog pack, so planning its removal plans nothing.
+    private const val NO_PACK_ID = ""
+
     fun of(handle: CatalogHandle): LanguageCatalog {
       val rows = handle.languageRows()
       val languageRows =
@@ -499,6 +502,25 @@ class LanguageCatalog private constructor(
   ): DeletePlan = handle.prepareDeleteSupersededTts(languageCode, selectedPackId)
 
   fun prepareDeleteTtsPack(packId: String): DeletePlan = handle.prepareDeleteTtsPack(packId)
+
+  /**
+   * Frees the loaded speech voice; the next synthesis loads it again. Planning the removal of a
+   * pack drops the session's voice before anything is deleted, and a pack id that names no
+   * installed pack plans nothing, so no file is touched and the returned plan is discarded.
+   */
+  fun releaseSpeechModel() {
+    handle.prepareDeleteTtsPack(NO_PACK_ID)
+  }
+
+  /**
+   * Frees every translation model that translates from or into [languageCode]; the next
+   * translation loads what it needs again. Planning the removal of a language evicts its models
+   * (and drops the loaded voice and the language's dictionary) before anything is deleted; the
+   * plan is discarded, so no file is touched.
+   */
+  fun releaseTranslationModels(languageCode: String) {
+    handle.prepareDelete(languageCode, Feature.CORE)
+  }
 
   fun defaultTtsPackIdForLanguage(languageCode: String): String? = handle.defaultTtsPackId(languageCode)
 
