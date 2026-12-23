@@ -1,5 +1,5 @@
-//! Document scanning: page corner detection, page processing, shared error
-//! and cancellation types.
+//! Document scanning: page corner detection, page processing, PDF export,
+//! shared error and cancellation types.
 //!
 //! Everything here runs on the device. Inputs are files the app already holds
 //! and outputs are files next to them; nothing is sent over a network.
@@ -9,6 +9,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 pub mod detect;
 pub mod enhance;
+pub(crate) mod g4;
+pub mod pdf_writer;
 #[cfg(any(test, feature = "scan-eval"))]
 pub mod synth;
 
@@ -16,6 +18,10 @@ pub use detect::{QuadDetection, QuadSource, detect_page_quad, detect_quad_rgba};
 pub use enhance::{
     ColorMode, FilterParams, MAX_LONG_SIDE, PageEncoding, ProcessRequest, ProcessedPageInfo,
     process_page,
+};
+pub use pdf_writer::{
+    PageWriteResult, PdfMeta, PdfPageInput, PdfPageMode, PdfWriteSummary, QualityPreset,
+    ScanPdfWriter, estimate_page_bytes, verify_scan_pdf,
 };
 
 /// Cooperative cancellation flag shared between the caller and a running scan

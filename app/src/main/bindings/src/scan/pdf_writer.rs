@@ -1,0 +1,1314 @@
+//! Streaming PDF writer for scanned pages.
+//!
+//! Pages are encoded one at a time and written straight to
+//! `output_path + ".part"`; only object offsets and page object ids stay in
+//! memory, so a long document costs about one page of memory. `finish` writes
+//! the page tree, the document information, the cross-reference table and the
+//! trailer, syncs the file and renames it into place.
+//!
+//! Colour and gray pages are JPEG-encoded once for the chosen preset and
+//! embedded unchanged with `/DCTDecode`. Bilevel pages are CCITT G4 at
+//! 300 dpi. Processed pages count as 300 dpi, so the page size depends only
+//! on the processed pixels, never on the preset.
+//!
+//! The document information holds only the producer, the creation date, the
+//! title, an optional subject and the origin. Nothing from the source
+//! images (EXIF, GPS, XMP, file names) reaches the file.
+
+use std::fmt::Write as _;
+use std::fs::File;
+use std::io::{self, BufWriter, Write};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, MutexGuard};
+
+use image::codecs::jpeg::JpegEncoder;
+use image::{DynamicImage, ExtendedColorType, GrayImage, ImageEncoder, ImageReader, Limits};
+
+use super::enhance::{MAX_LONG_SIDE, part_path};
+use super::g4::encode_g4;
+use super::{CancelToken, PageEncoding, ScanError};
+
+/// Resolution the processed pages are taken to have.
+const PROCESSED_DPI: u32 = 300;
+/// Decoder allocation ceiling for one processed page (RGB 2480 × 3508 is
+/// about 26 MB).
+const DECODE_ALLOC_LIMIT: u64 = 96 * 1024 * 1024;
+const SINK_BUFFER: usize = 256 * 1024;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum QualityPreset {
+    Small,
+    Balanced,
+    High,
+}
+
+impl QualityPreset {
+    /// Resolution and JPEG quality for colour and gray pages. Bilevel pages
+    /// are always G4 at 300 dpi.
+    fn jpeg_dpi_quality(self) -> (u32, u8) {
+        match self {
+            QualityPreset::Small => (150, 60),
+            QualityPreset::Balanced => (200, 75),
+            QualityPreset::High => (300, 85),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum PdfPageMode {
+    Image,
+    Hybrid,
+    Text,
+}
+
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct PdfMeta {
+    pub title: String,
+    pub created_at_epoch_s: i64,
+    /// `scan` or `handwriting`.
+    pub origin: String,
+    pub subject: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct PdfPageInput {
+    pub processed_path: String,
+    pub encoding: PageEncoding,
+    pub mode: PdfPageMode,
+    pub verified: bool,
+    pub recognizer: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct PageWriteResult {
+    pub pdf_pages: u32,
+    pub bytes: u64,
+    pub searchable: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct PdfWriteSummary {
+    pub page_count: u32,
+    pub bytes: u64,
+    pub searchable_pages: u32,
+}
+
+/// Byte sink under the PDF stream. `sync` flushes buffers and makes the
+/// written bytes durable.
+pub(crate) trait PdfSink: Write + Send {
+    fn sync(&mut self) -> io::Result<()>;
+}
+
+impl PdfSink for BufWriter<File> {
+    fn sync(&mut self) -> io::Result<()> {
+        self.flush()?;
+        self.get_ref().sync_all()
+    }
+}
+
+/// Sequential PDF object writer. Object ids start at 1; the only state kept
+/// is the byte offset of every object and the current position.
+pub(crate) struct PdfStream<W: Write> {
+    w: W,
+    /// `offsets[id - 1]`; 0 marks an id that was reserved but never written.
+    offsets: Vec<u64>,
+    pos: u64,
+}
+
+impl<W: Write> PdfStream<W> {
+    pub(crate) fn new(w: W) -> io::Result<Self> {
+        let mut stream = Self {
+            w,
+            offsets: Vec::new(),
+            pos: 0,
+        };
+        // The binary comment marks the file as binary for transfer tools.
+        stream.put(b"%PDF-1.7\n%\xE2\xE3\xCF\xD3\n")?;
+        Ok(stream)
+    }
+
+    pub(crate) fn reserve(&mut self) -> u32 {
+        self.offsets.push(0);
+        self.offsets.len() as u32
+    }
+
+    pub(crate) fn position(&self) -> u64 {
+        self.pos
+    }
+
+    pub(crate) fn object(&mut self, id: u32, body: &[u8]) -> io::Result<()> {
+        self.begin(id)?;
+        self.put(body)?;
+        self.put(b"\nendobj\n")
+    }
+
+    /// Writes a stream object; `dict` holds the dictionary entries without
+    /// `/Length`, which is added here.
+    pub(crate) fn stream(&mut self, id: u32, dict: &str, data: &[u8]) -> io::Result<()> {
+        self.begin(id)?;
+        self.put(format!("<<{dict} /Length {}>>\nstream\n", data.len()).as_bytes())?;
+        self.put(data)?;
+        self.put(b"\nendstream\nendobj\n")
+    }
+
+    /// Writes the cross-reference table and the trailer, flushes and returns
+    /// the sink.
+    pub(crate) fn finish(mut self, root: u32, info: u32) -> io::Result<W> {
+        let xref = self.pos;
+        let mut table = String::with_capacity(40 + 20 * self.offsets.len());
+        let _ = write!(
+            table,
+            "xref\n0 {}\n0000000000 65535 f \n",
+            self.offsets.len() + 1
+        );
+        for &offset in &self.offsets {
+            if offset == 0 {
+                table.push_str("0000000000 00000 f \n");
+            } else {
+                let _ = writeln!(table, "{offset:010} 00000 n ");
+            }
+        }
+        let _ = write!(
+            table,
+            "trailer\n<< /Size {} /Root {root} 0 R /Info {info} 0 R >>\nstartxref\n{xref}\n%%EOF\n",
+            self.offsets.len() + 1
+        );
+        self.put(table.as_bytes())?;
+        self.w.flush()?;
+        Ok(self.w)
+    }
+
+    fn begin(&mut self, id: u32) -> io::Result<()> {
+        let slot = self
+            .offsets
+            .get_mut(id.wrapping_sub(1) as usize)
+            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "unreserved object id"))?;
+        *slot = self.pos;
+        self.put(format!("{id} 0 obj\n").as_bytes())
+    }
+
+    fn put(&mut self, bytes: &[u8]) -> io::Result<()> {
+        self.w.write_all(bytes)?;
+        self.pos += bytes.len() as u64;
+        Ok(())
+    }
+}
+
+/// An open export: the stream into the `.part` file and the ids needed by
+/// `finish`.
+struct Session {
+    stream: PdfStream<Box<dyn PdfSink>>,
+    part: PathBuf,
+    output: PathBuf,
+    meta: PdfMeta,
+    preset: QualityPreset,
+    catalog_id: u32,
+    pages_id: u32,
+    page_ids: Vec<u32>,
+}
+
+/// Writes a scanned document page by page. Dropping the writer before
+/// `finish` removes the partial file.
+#[derive(uniffi::Object)]
+pub struct ScanPdfWriter {
+    state: Mutex<Option<Session>>,
+}
+
+impl std::fmt::Debug for ScanPdfWriter {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ScanPdfWriter").finish_non_exhaustive()
+    }
+}
+
+#[uniffi::export]
+impl ScanPdfWriter {
+    /// Opens `output_path + ".part"` and writes the file header.
+    #[uniffi::constructor]
+    pub fn create(
+        output_path: String,
+        meta: PdfMeta,
+        preset: QualityPreset,
+    ) -> Result<Arc<Self>, ScanError> {
+        Self::create_with_sink(output_path, meta, preset, |file| Box::new(file))
+    }
+
+    /// Encodes one page and appends it. A cancelled or rejected page leaves
+    /// the document unchanged; an I/O failure closes the writer and removes
+    /// the partial file.
+    pub fn add_page(
+        &self,
+        page: PdfPageInput,
+        cancel: Arc<CancelToken>,
+    ) -> Result<PageWriteResult, ScanError> {
+        let mut state = self.lock();
+        let session = state
+            .as_mut()
+            .ok_or_else(|| ScanError::invalid("writer is closed"))?;
+        if page.mode != PdfPageMode::Image {
+            return Err(ScanError::invalid("only image pages are supported"));
+        }
+        let encoded = encode_page(
+            Path::new(&page.processed_path),
+            page.encoding,
+            session.preset,
+            &cancel,
+        )?;
+        cancel.check()?;
+        match write_image_page(session, &encoded, &page) {
+            Ok(bytes) => Ok(PageWriteResult {
+                pdf_pages: 1,
+                bytes,
+                searchable: false,
+            }),
+            Err(err) => {
+                discard(state.take());
+                Err(ScanError::io(err))
+            }
+        }
+    }
+
+    /// Completes the document and renames the partial file to the output
+    /// path. The writer is closed afterwards, whatever the outcome, except
+    /// when no page was added.
+    pub fn finish(&self) -> Result<PdfWriteSummary, ScanError> {
+        let mut state = self.lock();
+        match state.as_ref() {
+            None => return Err(ScanError::invalid("writer is closed")),
+            Some(session) if session.page_ids.is_empty() => {
+                return Err(ScanError::invalid("document has no pages"));
+            }
+            Some(_) => {}
+        }
+        let session = state.take().expect("checked above");
+        let part = session.part.clone();
+        let result = finish_session(session);
+        if result.is_err() {
+            let _ = std::fs::remove_file(&part);
+        }
+        result
+    }
+
+    /// Closes the writer and removes the partial file. Safe to call at any
+    /// time, also after `finish`.
+    pub fn abort(&self) {
+        discard(self.lock().take());
+    }
+}
+
+impl ScanPdfWriter {
+    /// [`ScanPdfWriter::create`] with a caller-chosen wrapper around the
+    /// buffered file, used by tests to inject write failures.
+    pub(crate) fn create_with_sink(
+        output_path: String,
+        meta: PdfMeta,
+        preset: QualityPreset,
+        wrap: impl FnOnce(BufWriter<File>) -> Box<dyn PdfSink>,
+    ) -> Result<Arc<Self>, ScanError> {
+        if meta.origin != "scan" && meta.origin != "handwriting" {
+            return Err(ScanError::invalid("unknown origin"));
+        }
+        let output = PathBuf::from(output_path);
+        let part = part_path(&output);
+        let file = File::create(&part).map_err(ScanError::io)?;
+        let sink = wrap(BufWriter::with_capacity(SINK_BUFFER, file));
+        let mut stream = match PdfStream::new(sink) {
+            Ok(stream) => stream,
+            Err(err) => {
+                let _ = std::fs::remove_file(&part);
+                return Err(ScanError::io(err));
+            }
+        };
+        let catalog_id = stream.reserve();
+        let pages_id = stream.reserve();
+        Ok(Arc::new(Self {
+            state: Mutex::new(Some(Session {
+                stream,
+                part,
+                output,
+                meta,
+                preset,
+                catalog_id,
+                pages_id,
+                page_ids: Vec::new(),
+            })),
+        }))
+    }
+
+    fn lock(&self) -> MutexGuard<'_, Option<Session>> {
+        self.state.lock().unwrap_or_else(|e| e.into_inner())
+    }
+}
+
+impl Drop for ScanPdfWriter {
+    fn drop(&mut self) {
+        discard(self.lock().take());
+    }
+}
+
+/// Closes the sink and removes the partial file of an unfinished session.
+fn discard(session: Option<Session>) {
+    if let Some(session) = session {
+        let Session { stream, part, .. } = session;
+        drop(stream);
+        let _ = std::fs::remove_file(part);
+    }
+}
+
+fn finish_session(mut session: Session) -> Result<PdfWriteSummary, ScanError> {
+    let io = ScanError::io;
+    let mut kids = String::with_capacity(session.page_ids.len() * 10);
+    for id in &session.page_ids {
+        let _ = write!(kids, "{id} 0 R ");
+    }
+    let count = session.page_ids.len() as u32;
+    let pages = format!(
+        "<< /Type /Pages /Kids [{}] /Count {count} >>",
+        kids.trim_end()
+    );
+    session
+        .stream
+        .object(session.pages_id, pages.as_bytes())
+        .map_err(io)?;
+    let catalog = format!("<< /Type /Catalog /Pages {} 0 R >>", session.pages_id);
+    session
+        .stream
+        .object(session.catalog_id, catalog.as_bytes())
+        .map_err(io)?;
+    let info_id = session.stream.reserve();
+    session
+        .stream
+        .object(info_id, info_dictionary(&session.meta).as_bytes())
+        .map_err(io)?;
+    let catalog_id = session.catalog_id;
+    let mut sink = session.stream.finish(catalog_id, info_id).map_err(io)?;
+    sink.sync().map_err(io)?;
+    drop(sink);
+    let bytes = std::fs::metadata(&session.part).map_err(io)?.len();
+    std::fs::rename(&session.part, &session.output).map_err(io)?;
+    Ok(PdfWriteSummary {
+        page_count: count,
+        bytes,
+        searchable_pages: 0,
+    })
+}
+
+/// One page image ready for embedding.
+pub(crate) struct EncodedPage {
+    /// Pixel size of the embedded image.
+    width: u32,
+    height: u32,
+    /// Page size in points, from the processed pixels at 300 dpi.
+    media_w: f64,
+    media_h: f64,
+    kind: ImageKind,
+    pub(crate) data: Vec<u8>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ImageKind {
+    JpegGray,
+    JpegRgb,
+    G4,
+}
+
+/// Encodes a processed page with the preset. The returned bytes are exactly
+/// what the PDF embeds.
+pub(crate) fn encode_page(
+    path: &Path,
+    encoding: PageEncoding,
+    preset: QualityPreset,
+    cancel: &CancelToken,
+) -> Result<EncodedPage, ScanError> {
+    cancel.check()?;
+    let image = decode_processed(path)?;
+    cancel.check()?;
+    let (w, h) = (image.width(), image.height());
+    let media_w = points(w);
+    let media_h = points(h);
+    match encoding {
+        PageEncoding::Bilevel => {
+            let gray = into_gray(image);
+            let data = encode_g4(&gray);
+            Ok(EncodedPage {
+                width: w,
+                height: h,
+                media_w,
+                media_h,
+                kind: ImageKind::G4,
+                data,
+            })
+        }
+        PageEncoding::Jpeg => {
+            let (dpi, quality) = preset.jpeg_dpi_quality();
+            let tw = scaled(w, dpi);
+            let th = scaled(h, dpi);
+            let (kind, raw, color) = match image {
+                DynamicImage::ImageLuma8(gray) => (
+                    ImageKind::JpegGray,
+                    downscale(gray, tw, th).into_raw(),
+                    ExtendedColorType::L8,
+                ),
+                other => {
+                    let rgb = other.into_rgb8();
+                    let rgb = if (tw, th) == rgb.dimensions() {
+                        rgb
+                    } else {
+                        image::imageops::thumbnail(&rgb, tw, th)
+                    };
+                    (ImageKind::JpegRgb, rgb.into_raw(), ExtendedColorType::Rgb8)
+                }
+            };
+            cancel.check()?;
+            let mut data = Vec::new();
+            JpegEncoder::new_with_quality(&mut data, quality)
+                .write_image(&raw, tw, th, color)
+                .map_err(|_| ScanError::invalid("page cannot be encoded"))?;
+            Ok(EncodedPage {
+                width: tw,
+                height: th,
+                media_w,
+                media_h,
+                kind,
+                data,
+            })
+        }
+    }
+}
+
+fn downscale(gray: GrayImage, tw: u32, th: u32) -> GrayImage {
+    if (tw, th) == gray.dimensions() {
+        gray
+    } else {
+        // Area averaging: no intermediate float buffer, unlike `resize`.
+        image::imageops::thumbnail(&gray, tw, th)
+    }
+}
+
+fn into_gray(image: DynamicImage) -> GrayImage {
+    match image {
+        DynamicImage::ImageLuma8(gray) => gray,
+        other => other.into_luma8(),
+    }
+}
+
+fn scaled(px: u32, dpi: u32) -> u32 {
+    ((px as u64 * dpi as u64 + PROCESSED_DPI as u64 / 2) / PROCESSED_DPI as u64).max(1) as u32
+}
+
+fn points(px: u32) -> f64 {
+    px as f64 * 72.0 / PROCESSED_DPI as f64
+}
+
+fn decode_processed(path: &Path) -> Result<DynamicImage, ScanError> {
+    let mut reader = ImageReader::open(path)
+        .map_err(ScanError::io)?
+        .with_guessed_format()
+        .map_err(ScanError::io)?;
+    let mut limits = Limits::default();
+    limits.max_image_width = Some(MAX_LONG_SIDE);
+    limits.max_image_height = Some(MAX_LONG_SIDE);
+    limits.max_alloc = Some(DECODE_ALLOC_LIMIT);
+    reader.limits(limits);
+    reader.decode().map_err(|err| match err {
+        image::ImageError::IoError(e) => ScanError::io(e),
+        image::ImageError::Limits(_) => ScanError::invalid("page exceeds decoder limits"),
+        _ => ScanError::invalid("page cannot be decoded"),
+    })
+}
+
+/// Writes the image, content and page objects of one page and returns the
+/// number of bytes written.
+fn write_image_page(
+    session: &mut Session,
+    page: &EncodedPage,
+    input: &PdfPageInput,
+) -> io::Result<u64> {
+    let start = session.stream.position();
+    let image_id = session.stream.reserve();
+    let content_id = session.stream.reserve();
+    let page_id = session.stream.reserve();
+
+    let image_dict = match page.kind {
+        ImageKind::JpegGray | ImageKind::JpegRgb => format!(
+            " /Type /XObject /Subtype /Image /Width {} /Height {} /ColorSpace {} \
+             /BitsPerComponent 8 /Filter /DCTDecode",
+            page.width,
+            page.height,
+            if page.kind == ImageKind::JpegGray {
+                "/DeviceGray"
+            } else {
+                "/DeviceRGB"
+            }
+        ),
+        ImageKind::G4 => format!(
+            " /Type /XObject /Subtype /Image /Width {w} /Height {h} /ColorSpace /DeviceGray \
+             /BitsPerComponent 1 /Filter /CCITTFaxDecode \
+             /DecodeParms << /K -1 /Columns {w} /Rows {h} /BlackIs1 false >>",
+            w = page.width,
+            h = page.height
+        ),
+    };
+    session.stream.stream(image_id, &image_dict, &page.data)?;
+
+    let (mw, mh) = (num(page.media_w), num(page.media_h));
+    let content = format!("q {mw} 0 0 {mh} 0 0 cm /Im0 Do Q");
+    session.stream.stream(content_id, "", content.as_bytes())?;
+
+    let mut dict = format!(
+        "<< /Type /Page /Parent {} 0 R /MediaBox [0 0 {mw} {mh}] \
+         /Resources << /XObject << /Im0 {image_id} 0 R >> >> /Contents {content_id} 0 R \
+         /OkumaHaneMode /Image /OkumaHaneVerified {}",
+        session.pages_id, input.verified
+    );
+    if let Some(recognizer) = &input.recognizer {
+        let _ = write!(dict, " /OkumaHaneRecognizer {}", text_string(recognizer));
+    }
+    dict.push_str(" >>");
+    session.stream.object(page_id, dict.as_bytes())?;
+    session.page_ids.push(page_id);
+    Ok(session.stream.position() - start)
+}
+
+fn info_dictionary(meta: &PdfMeta) -> String {
+    let mut info = format!(
+        "<< /Producer (OkumaHane) /CreationDate ({}) /Title {}",
+        pdf_date(meta.created_at_epoch_s),
+        text_string(&meta.title)
+    );
+    if let Some(subject) = &meta.subject {
+        let _ = write!(info, " /Subject {}", text_string(subject));
+    }
+    let _ = write!(info, " /OkumaHaneOrigin {} >>", text_string(&meta.origin));
+    info
+}
+
+/// A PDF text string as UTF-16BE with a byte order mark, hex-encoded, so
+/// any Unicode text survives unchanged.
+fn text_string(text: &str) -> String {
+    let mut out = String::with_capacity(6 + text.len() * 4);
+    out.push_str("<FEFF");
+    for unit in text.encode_utf16() {
+        let _ = write!(out, "{unit:04X}");
+    }
+    out.push('>');
+    out
+}
+
+/// `D:YYYYMMDDHHmmSSZ` in UTC.
+fn pdf_date(epoch_s: i64) -> String {
+    let days = epoch_s.div_euclid(86_400);
+    let secs = epoch_s.rem_euclid(86_400);
+    let (y, m, d) = civil_from_days(days);
+    format!(
+        "D:{y:04}{m:02}{d:02}{:02}{:02}{:02}Z",
+        secs / 3600,
+        secs % 3600 / 60,
+        secs % 60
+    )
+}
+
+/// Proleptic Gregorian date of a day count since 1970-01-01.
+fn civil_from_days(days: i64) -> (i64, u32, u32) {
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = (doy - (153 * mp + 2) / 5 + 1) as u32;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
+    let y = yoe + era * 400 + i64::from(m <= 2);
+    (y, m, d)
+}
+
+/// A number with at most four decimals and no trailing zeros.
+fn num(v: f64) -> String {
+    let s = format!("{v:.4}");
+    let s = s.trim_end_matches('0').trim_end_matches('.');
+    if s.is_empty() || s == "-" {
+        "0".to_string()
+    } else {
+        s.to_string()
+    }
+}
+
+/// Size in bytes of the page image the PDF would embed for this preset.
+#[uniffi::export]
+pub fn estimate_page_bytes(
+    processed_path: String,
+    encoding: PageEncoding,
+    preset: QualityPreset,
+) -> Result<u64, ScanError> {
+    let cancel = CancelToken::default();
+    let page = encode_page(Path::new(&processed_path), encoding, preset, &cancel)?;
+    Ok(page.data.len() as u64)
+}
+
+/// Opens the PDF with MuPDF, checks the page count and renders the first
+/// page at 72 dpi; a first page of one flat colour is rejected.
+#[uniffi::export]
+pub fn verify_scan_pdf(path: String, expected_pages: u32) -> Result<(), ScanError> {
+    use mupdf::{Colorspace, Document, Matrix};
+
+    let pdf = |reason: &str| ScanError::Pdf {
+        reason: reason.to_string(),
+    };
+    if expected_pages == 0 {
+        return Err(ScanError::invalid("expected page count is zero"));
+    }
+    let doc = Document::open(path.as_str()).map_err(|_| pdf("cannot open"))?;
+    let count = doc.page_count().map_err(|_| pdf("cannot count pages"))?;
+    if count < 0 || count as u32 != expected_pages {
+        return Err(ScanError::Pdf {
+            reason: format!("page count {count}, expected {expected_pages}"),
+        });
+    }
+    let pixmap = doc
+        .load_page(0)
+        .and_then(|page| {
+            page.to_pixmap(&Matrix::IDENTITY, &Colorspace::device_gray(), false, false)
+        })
+        .map_err(|_| pdf("cannot render first page"))?;
+    let (w, h) = (pixmap.width() as usize, pixmap.height() as usize);
+    let stride = pixmap.stride() as usize;
+    let samples = pixmap.samples();
+    let first = samples.first().copied();
+    let flat = (0..h).all(|y| {
+        samples[y * stride..y * stride + w]
+            .iter()
+            .all(|&v| Some(v) == first)
+    });
+    if w == 0 || h == 0 || flat {
+        return Err(pdf("first page is blank"));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::scan::g4::tests::synthetic_bilevel;
+    use crate::scan::g4::{decode_g4, encode_g4};
+    use image::codecs::png::PngEncoder;
+    use image::{Luma, Rgb, RgbImage};
+    use mupdf::{Colorspace, Document, Matrix, MetadataName};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    fn temp_dir(tag: &str) -> PathBuf {
+        static N: AtomicUsize = AtomicUsize::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "okumahane-pdfw-{tag}-{}-{}",
+            std::process::id(),
+            N.fetch_add(1, Ordering::Relaxed)
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn meta(title: &str) -> PdfMeta {
+        PdfMeta {
+            title: title.to_string(),
+            created_at_epoch_s: 1_798_034_700,
+            origin: "scan".to_string(),
+            subject: None,
+        }
+    }
+
+    fn page(path: &Path, encoding: PageEncoding) -> PdfPageInput {
+        PdfPageInput {
+            processed_path: path.to_string_lossy().into_owned(),
+            encoding,
+            mode: PdfPageMode::Image,
+            verified: false,
+            recognizer: None,
+        }
+    }
+
+    fn token() -> Arc<CancelToken> {
+        CancelToken::new()
+    }
+
+    /// A gray page with dark text-like bars on light paper.
+    fn gray_page(w: u32, h: u32) -> GrayImage {
+        let bilevel = synthetic_bilevel(w, h);
+        GrayImage::from_fn(w, h, |x, y| {
+            if bilevel.get_pixel(x, y)[0] == 0 {
+                Luma([40])
+            } else {
+                Luma([228 - ((x + y) % 9) as u8])
+            }
+        })
+    }
+
+    fn write_jpeg_gray(path: &Path, img: &GrayImage) {
+        let mut out = Vec::new();
+        JpegEncoder::new_with_quality(&mut out, 92)
+            .write_image(
+                img.as_raw(),
+                img.width(),
+                img.height(),
+                ExtendedColorType::L8,
+            )
+            .unwrap();
+        std::fs::write(path, out).unwrap();
+    }
+
+    fn write_jpeg_rgb(path: &Path, img: &RgbImage) {
+        let mut out = Vec::new();
+        JpegEncoder::new_with_quality(&mut out, 92)
+            .write_image(
+                img.as_raw(),
+                img.width(),
+                img.height(),
+                ExtendedColorType::Rgb8,
+            )
+            .unwrap();
+        std::fs::write(path, out).unwrap();
+    }
+
+    fn write_png_gray(path: &Path, img: &GrayImage) {
+        let mut out = Vec::new();
+        PngEncoder::new(&mut out)
+            .write_image(
+                img.as_raw(),
+                img.width(),
+                img.height(),
+                ExtendedColorType::L8,
+            )
+            .unwrap();
+        std::fs::write(path, out).unwrap();
+    }
+
+    fn render_gray(path: &Path, page_no: i32, dpi: f32) -> GrayImage {
+        let doc = Document::open(path.to_str().unwrap()).unwrap();
+        let scale = dpi / 72.0;
+        let pixmap = doc
+            .load_page(page_no)
+            .unwrap()
+            .to_pixmap(
+                &Matrix::new_scale(scale, scale),
+                &Colorspace::device_gray(),
+                false,
+                false,
+            )
+            .unwrap();
+        let (w, h) = (pixmap.width(), pixmap.height());
+        let stride = pixmap.stride() as usize;
+        let samples = pixmap.samples();
+        GrayImage::from_fn(w, h, |x, y| {
+            Luma([samples[y as usize * stride + x as usize]])
+        })
+    }
+
+    fn find(haystack: &[u8], needle: &[u8], from: usize) -> Option<usize> {
+        haystack[from..]
+            .windows(needle.len())
+            .position(|w| w == needle)
+            .map(|p| p + from)
+    }
+
+    /// Returns the data of the first stream whose dictionary contains
+    /// `marker`.
+    fn stream_with(pdf: &[u8], marker: &[u8]) -> Vec<u8> {
+        let at = find(pdf, marker, 0).expect("marker present");
+        let len_at = find(pdf, b"/Length ", at).unwrap() + 8;
+        let len_end = find(pdf, b">>", len_at).unwrap();
+        let len: usize = std::str::from_utf8(&pdf[len_at..len_end])
+            .unwrap()
+            .trim()
+            .parse()
+            .unwrap();
+        let data = find(pdf, b"stream\n", len_end).unwrap() + 7;
+        pdf[data..data + len].to_vec()
+    }
+
+    #[test]
+    fn g4_round_trip_with_fax_and_mupdf() {
+        let x = synthetic_bilevel(2480, 3508);
+        assert!(decode_g4(&encode_g4(&x), 2480, 3508) == x);
+
+        let dir = temp_dir("g4");
+        let src = dir.join("page.png");
+        write_png_gray(&src, &x);
+        let out = dir.join("out.pdf");
+        let writer = ScanPdfWriter::create(
+            out.to_string_lossy().into_owned(),
+            meta("G4"),
+            QualityPreset::Balanced,
+        )
+        .unwrap();
+        writer
+            .add_page(page(&src, PageEncoding::Bilevel), token())
+            .unwrap();
+        writer.finish().unwrap();
+        let rendered = render_gray(&out, 0, 300.0);
+        assert_eq!(rendered.dimensions(), (2480, 3508));
+        let mismatched = rendered
+            .pixels()
+            .zip(x.pixels())
+            .filter(|(a, b)| a[0] != b[0])
+            .count();
+        assert_eq!(mismatched, 0, "MuPDF render differs from the page");
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn jpeg_embedded_as_is() {
+        let dir = temp_dir("dct");
+        let src = dir.join("page.jpg");
+        write_jpeg_gray(&src, &gray_page(1240, 1754));
+        let out = dir.join("out.pdf");
+        for preset in [
+            QualityPreset::Small,
+            QualityPreset::Balanced,
+            QualityPreset::High,
+        ] {
+            let writer =
+                ScanPdfWriter::create(out.to_string_lossy().into_owned(), meta("DCT"), preset)
+                    .unwrap();
+            writer
+                .add_page(page(&src, PageEncoding::Jpeg), token())
+                .unwrap();
+            writer.finish().unwrap();
+            let pdf = std::fs::read(&out).unwrap();
+            let embedded = stream_with(&pdf, b"/DCTDecode");
+            let expected = encode_page(&src, PageEncoding::Jpeg, preset, &CancelToken::default())
+                .unwrap()
+                .data;
+            assert_eq!(
+                estimate_page_bytes(
+                    src.to_string_lossy().into_owned(),
+                    PageEncoding::Jpeg,
+                    preset
+                )
+                .unwrap(),
+                embedded.len() as u64
+            );
+            assert!(embedded == expected, "{preset:?}: stream re-encoded");
+            assert_eq!(&embedded[..2], &[0xFF, 0xD8]);
+        }
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn preset_sets_embedded_resolution() {
+        let dir = temp_dir("dpi");
+        let src = dir.join("page.jpg");
+        write_jpeg_gray(&src, &gray_page(1200, 1800));
+        for (preset, w, h) in [
+            (QualityPreset::Small, 600, 900),
+            (QualityPreset::Balanced, 800, 1200),
+            (QualityPreset::High, 1200, 1800),
+        ] {
+            let page =
+                encode_page(&src, PageEncoding::Jpeg, preset, &CancelToken::default()).unwrap();
+            assert_eq!((page.width, page.height), (w, h), "{preset:?}");
+            assert_eq!(page.kind, ImageKind::JpegGray);
+        }
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn mediabox_from_processed_pixels() {
+        let dir = temp_dir("media");
+        let src = dir.join("page.jpg");
+        write_jpeg_gray(&src, &gray_page(2480, 3508));
+        let bw = dir.join("page.png");
+        write_png_gray(&bw, &synthetic_bilevel(2480, 3508));
+        for preset in [
+            QualityPreset::Small,
+            QualityPreset::Balanced,
+            QualityPreset::High,
+        ] {
+            let out = dir.join("out.pdf");
+            let writer =
+                ScanPdfWriter::create(out.to_string_lossy().into_owned(), meta("Media"), preset)
+                    .unwrap();
+            writer
+                .add_page(page(&src, PageEncoding::Jpeg), token())
+                .unwrap();
+            writer
+                .add_page(page(&bw, PageEncoding::Bilevel), token())
+                .unwrap();
+            writer.finish().unwrap();
+            let doc = Document::open(out.to_str().unwrap()).unwrap();
+            for n in 0..2 {
+                let b = doc.load_page(n).unwrap().bounds().unwrap();
+                assert!(b.x0.abs() < 0.01 && b.y0.abs() < 0.01, "{preset:?}");
+                assert!((b.x1 - 595.2).abs() < 0.01, "{preset:?} width {}", b.x1);
+                assert!((b.y1 - 841.92).abs() < 0.01, "{preset:?} height {}", b.y1);
+            }
+            let pdf = std::fs::read(&out).unwrap();
+            assert!(find(&pdf, b"/MediaBox [0 0 595.2 841.92]", 0).is_some());
+        }
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn three_pages_open_in_mupdf_and_verify() {
+        let dir = temp_dir("three");
+        let gray = dir.join("gray.jpg");
+        write_jpeg_gray(&gray, &gray_page(1240, 1754));
+        let color = dir.join("color.jpg");
+        let g = gray_page(1240, 1754);
+        write_jpeg_rgb(
+            &color,
+            &RgbImage::from_fn(1240, 1754, |x, y| {
+                let v = g.get_pixel(x, y)[0];
+                Rgb([v, v.saturating_sub(20), v / 2 + 60])
+            }),
+        );
+        let bw = dir.join("bw.png");
+        write_png_gray(&bw, &synthetic_bilevel(1240, 1754));
+        let out = dir.join("out.pdf");
+        let writer = ScanPdfWriter::create(
+            out.to_string_lossy().into_owned(),
+            meta("Üç sayfa"),
+            QualityPreset::Balanced,
+        )
+        .unwrap();
+        let mut sum = 0;
+        for (path, enc) in [
+            (&gray, PageEncoding::Jpeg),
+            (&color, PageEncoding::Jpeg),
+            (&bw, PageEncoding::Bilevel),
+        ] {
+            let r = writer.add_page(page(path, enc), token()).unwrap();
+            assert_eq!(r.pdf_pages, 1);
+            assert!(!r.searchable);
+            assert!(r.bytes > 0);
+            sum += r.bytes;
+        }
+        let summary = writer.finish().unwrap();
+        assert_eq!(summary.page_count, 3);
+        assert_eq!(summary.searchable_pages, 0);
+        assert_eq!(summary.bytes, std::fs::metadata(&out).unwrap().len());
+        assert!(summary.bytes > sum);
+        assert!(!part_path(&out).exists());
+        let path = out.to_string_lossy().into_owned();
+        verify_scan_pdf(path.clone(), 3).unwrap();
+        assert!(matches!(
+            verify_scan_pdf(path, 4),
+            Err(ScanError::Pdf { .. })
+        ));
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn verify_rejects_blank_first_page() {
+        let dir = temp_dir("blank");
+        let src = dir.join("white.png");
+        write_png_gray(&src, &GrayImage::from_pixel(300, 400, Luma([255])));
+        let out = dir.join("out.pdf");
+        let writer = ScanPdfWriter::create(
+            out.to_string_lossy().into_owned(),
+            meta("Boş"),
+            QualityPreset::Balanced,
+        )
+        .unwrap();
+        writer
+            .add_page(page(&src, PageEncoding::Bilevel), token())
+            .unwrap();
+        writer.finish().unwrap();
+        assert!(matches!(
+            verify_scan_pdf(out.to_string_lossy().into_owned(), 1),
+            Err(ScanError::Pdf { .. })
+        ));
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    /// Inserts an APP1 Exif segment with camera and GPS tags after SOI.
+    fn with_exif(jpeg: Vec<u8>) -> Vec<u8> {
+        let payload = b"Exif\0\0MM\0*\0\0\0\x08Make=Phone Model=X GPSLatitude=41.0 XMP";
+        let len = (payload.len() + 2) as u16;
+        let mut out = Vec::with_capacity(jpeg.len() + payload.len() + 4);
+        out.extend_from_slice(&jpeg[..2]);
+        out.extend_from_slice(&[0xFF, 0xE1]);
+        out.extend_from_slice(&len.to_be_bytes());
+        out.extend_from_slice(payload);
+        out.extend_from_slice(&jpeg[2..]);
+        out
+    }
+
+    #[test]
+    fn metadata_has_no_forbidden_fields() {
+        let dir = temp_dir("meta").join("gizlidizin");
+        std::fs::create_dir_all(&dir).unwrap();
+        let src = dir.join("orig_1.jpg");
+        write_jpeg_gray(&src, &gray_page(400, 560));
+        let tagged = with_exif(std::fs::read(&src).unwrap());
+        std::fs::write(&src, tagged).unwrap();
+        assert!(ImageReader::open(&src).unwrap().decode().is_ok());
+
+        let out = dir.join("out.pdf");
+        let title = "Tarama 23 Ara 2026 14.05 — Çğış";
+        let mut m = meta(title);
+        m.subject = Some("Taranmış belge".to_string());
+        let writer =
+            ScanPdfWriter::create(out.to_string_lossy().into_owned(), m, QualityPreset::High)
+                .unwrap();
+        let mut input = page(&src, PageEncoding::Jpeg);
+        input.verified = true;
+        input.recognizer = Some("latin-v5".to_string());
+        writer.add_page(input, token()).unwrap();
+        writer.finish().unwrap();
+
+        let pdf = std::fs::read(&out).unwrap();
+        for forbidden in [
+            &b"gizlidizin"[..],
+            b"orig_1",
+            b"Exif",
+            b"GPS",
+            b"Make",
+            b"Model",
+            b"/Author",
+            b"XMP",
+        ] {
+            assert!(
+                find(&pdf, forbidden, 0).is_none(),
+                "{}",
+                String::from_utf8_lossy(forbidden)
+            );
+        }
+        for required in [
+            &b"/Producer (OkumaHane)"[..],
+            b"/CreationDate (D:20261223140500Z)",
+            b"/OkumaHaneOrigin",
+            b"/OkumaHaneMode /Image",
+            b"/OkumaHaneVerified true",
+            b"/OkumaHaneRecognizer",
+        ] {
+            assert!(
+                find(&pdf, required, 0).is_some(),
+                "{}",
+                String::from_utf8_lossy(required)
+            );
+        }
+        let doc = Document::open(out.to_str().unwrap()).unwrap();
+        assert_eq!(doc.metadata(MetadataName::Title).unwrap(), title);
+        assert_eq!(
+            doc.metadata(MetadataName::Subject).unwrap(),
+            "Taranmış belge"
+        );
+        assert_eq!(doc.metadata(MetadataName::Producer).unwrap(), "OkumaHane");
+        std::fs::remove_dir_all(dir.parent().unwrap()).ok();
+    }
+
+    #[test]
+    fn pdf_date_is_utc() {
+        assert_eq!(pdf_date(0), "D:19700101000000Z");
+        assert_eq!(pdf_date(1_798_034_700), "D:20261223140500Z");
+        assert_eq!(pdf_date(951_782_400), "D:20000229000000Z");
+        assert_eq!(pdf_date(-1), "D:19691231235959Z");
+    }
+
+    #[test]
+    fn abort_and_drop_remove_part() {
+        let dir = temp_dir("abort");
+        let src = dir.join("bw.png");
+        write_png_gray(&src, &synthetic_bilevel(400, 560));
+        let out = dir.join("out.pdf");
+        let part = part_path(&out);
+
+        let writer = ScanPdfWriter::create(
+            out.to_string_lossy().into_owned(),
+            meta("A"),
+            QualityPreset::Small,
+        )
+        .unwrap();
+        writer
+            .add_page(page(&src, PageEncoding::Bilevel), token())
+            .unwrap();
+        assert!(part.exists());
+        writer.abort();
+        assert!(!part.exists());
+        assert!(!out.exists());
+        writer.abort();
+        assert!(matches!(
+            writer.add_page(page(&src, PageEncoding::Bilevel), token()),
+            Err(ScanError::InvalidInput { .. })
+        ));
+        assert!(matches!(
+            writer.finish(),
+            Err(ScanError::InvalidInput { .. })
+        ));
+
+        let writer = ScanPdfWriter::create(
+            out.to_string_lossy().into_owned(),
+            meta("B"),
+            QualityPreset::Small,
+        )
+        .unwrap();
+        writer
+            .add_page(page(&src, PageEncoding::Bilevel), token())
+            .unwrap();
+        assert!(part.exists());
+        drop(writer);
+        assert!(!part.exists());
+        assert!(!out.exists());
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn cancelled_add_page_keeps_writer_abortable() {
+        let dir = temp_dir("cancel");
+        let src = dir.join("bw.png");
+        write_png_gray(&src, &synthetic_bilevel(400, 560));
+        let out = dir.join("out.pdf");
+        let part = part_path(&out);
+        let writer = ScanPdfWriter::create(
+            out.to_string_lossy().into_owned(),
+            meta("C"),
+            QualityPreset::Balanced,
+        )
+        .unwrap();
+        let cancelled = token();
+        cancelled.cancel();
+        assert!(matches!(
+            writer.add_page(page(&src, PageEncoding::Bilevel), cancelled),
+            Err(ScanError::Cancelled)
+        ));
+        assert!(part.exists());
+        writer.abort();
+        assert!(!part.exists());
+
+        // A cancelled page leaves the document intact: later pages still
+        // produce a valid file.
+        let writer = ScanPdfWriter::create(
+            out.to_string_lossy().into_owned(),
+            meta("D"),
+            QualityPreset::Balanced,
+        )
+        .unwrap();
+        let cancelled = token();
+        cancelled.cancel();
+        assert!(
+            writer
+                .add_page(page(&src, PageEncoding::Bilevel), cancelled)
+                .is_err()
+        );
+        writer
+            .add_page(page(&src, PageEncoding::Bilevel), token())
+            .unwrap();
+        assert_eq!(writer.finish().unwrap().page_count, 1);
+        verify_scan_pdf(out.to_string_lossy().into_owned(), 1).unwrap();
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn non_image_modes_and_empty_documents_are_rejected() {
+        let dir = temp_dir("modes");
+        let src = dir.join("bw.png");
+        write_png_gray(&src, &synthetic_bilevel(200, 280));
+        let out = dir.join("out.pdf");
+        let writer = ScanPdfWriter::create(
+            out.to_string_lossy().into_owned(),
+            meta("M"),
+            QualityPreset::Balanced,
+        )
+        .unwrap();
+        for mode in [PdfPageMode::Hybrid, PdfPageMode::Text] {
+            let mut input = page(&src, PageEncoding::Bilevel);
+            input.mode = mode;
+            assert!(matches!(
+                writer.add_page(input, token()),
+                Err(ScanError::InvalidInput { .. })
+            ));
+        }
+        assert!(matches!(
+            writer.finish(),
+            Err(ScanError::InvalidInput { .. })
+        ));
+        assert!(part_path(&out).exists());
+        writer.abort();
+        let mut bad = meta("O");
+        bad.origin = "camera".to_string();
+        assert!(matches!(
+            ScanPdfWriter::create(
+                out.to_string_lossy().into_owned(),
+                bad,
+                QualityPreset::Balanced
+            ),
+            Err(ScanError::InvalidInput { .. })
+        ));
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    /// Fails every write once `limit` bytes have passed through.
+    struct FailAfter {
+        inner: BufWriter<File>,
+        left: usize,
+    }
+
+    impl Write for FailAfter {
+        fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+            if buf.len() > self.left {
+                return Err(io::Error::new(io::ErrorKind::StorageFull, "disk full"));
+            }
+            self.left -= buf.len();
+            self.inner.write(buf)
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            self.inner.flush()
+        }
+    }
+
+    impl PdfSink for FailAfter {
+        fn sync(&mut self) -> io::Result<()> {
+            self.inner.sync()
+        }
+    }
+
+    #[test]
+    fn writer_io_error_removes_part() {
+        let dir = temp_dir("io");
+        let src = dir.join("gray.jpg");
+        write_jpeg_gray(&src, &gray_page(600, 840));
+        let out = dir.join("out.pdf");
+        let part = part_path(&out);
+        let writer = ScanPdfWriter::create_with_sink(
+            out.to_string_lossy().into_owned(),
+            meta("IO"),
+            QualityPreset::Balanced,
+            |inner| Box::new(FailAfter { inner, left: 4096 }),
+        )
+        .unwrap();
+        assert!(part.exists());
+        assert!(matches!(
+            writer.add_page(page(&src, PageEncoding::Jpeg), token()),
+            Err(ScanError::Io { .. })
+        ));
+        assert!(!part.exists());
+        assert!(!out.exists());
+        assert!(matches!(
+            writer.finish(),
+            Err(ScanError::InvalidInput { .. })
+        ));
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn stream_records_offsets() {
+        let mut s = PdfStream::new(Vec::new()).unwrap();
+        let a = s.reserve();
+        let b = s.reserve();
+        s.object(b, b"<< >>").unwrap();
+        s.object(a, b"<< /Type /Catalog >>").unwrap();
+        let header = 15;
+        let bytes = s.finish(a, b).unwrap();
+        let text = String::from_utf8_lossy(&bytes);
+        assert!(text.starts_with("%PDF-1.7\n"));
+        assert!(text.contains(&format!("{header:010} 00000 n \n")));
+        assert!(text.ends_with("%%EOF\n"));
+        assert!(PdfStream::new(Vec::new()).unwrap().object(9, b"").is_err());
+    }
+
+    #[test]
+    fn numbers_have_no_trailing_zeros() {
+        assert_eq!(num(595.2), "595.2");
+        assert_eq!(num(841.92), "841.92");
+        assert_eq!(num(72.0), "72");
+        assert_eq!(num(points(2480)), "595.2");
+    }
+}
