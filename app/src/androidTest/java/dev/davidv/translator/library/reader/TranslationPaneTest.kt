@@ -69,12 +69,15 @@ class TranslationPaneTest {
   }
 
   private class FakeClipboard : ClipboardManager {
-    var text: AnnotatedString? = null
+    private var clip: AnnotatedString? = null
 
-    override fun getText(): AnnotatedString? = text
+    /** The last text put on the clipboard. */
+    val copied: AnnotatedString? get() = clip
+
+    override fun getText(): AnnotatedString? = clip
 
     override fun setText(annotatedString: AnnotatedString) {
-      text = annotatedString
+      clip = annotatedString
     }
   }
 
@@ -326,7 +329,7 @@ class TranslationPaneTest {
 
     rule.onNodeWithTag("pane-segment-p0:s0").performTouchInput { longClick() }
     rule.onNodeWithTag("pane-copy").assertIsDisplayed().performClick()
-    assertEquals("Hello world.\nMerhaba dünya.", clipboard.text?.text)
+    assertEquals("Hello world.\nMerhaba dünya.", clipboard.copied?.text)
     rule.onNodeWithTag("pane-copy").assertDoesNotExist()
   }
 
