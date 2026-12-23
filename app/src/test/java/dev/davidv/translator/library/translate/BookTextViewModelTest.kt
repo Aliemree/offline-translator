@@ -498,6 +498,49 @@ class BookTextViewModelTest {
   }
 
   @Test
+  fun crossPageSelectionStaysWhenItsOtherPageIsShown() {
+    access.pages[2] = page(2, "Second page.")
+    access.pages[3] = page(3, "Start here. The story goes on")
+    access.pages[4] = page(4, "and ends here. Fourth.")
+    access.pages[5] = page(5, "Fifth page.")
+    val saved = SavedStateHandle()
+    val vm = viewModel(saved)
+    vm.showPanePage(4)
+    vm.awaitReady(4)
+    vm.select("p3:s1")
+    val selected = vm.selection.value
+    assertEquals(setOf(3, 4), selected?.rectsByPage?.keys)
+
+    // Page 3 is not prepared yet; the sentence stays selected while it is.
+    vm.showPanePage(3)
+    assertTrue(vm.pane.value is PaneState.Loading)
+    assertEquals(selected, vm.selection.value)
+
+    vm.awaitReady(3)
+    assertEquals(selected, vm.selection.value)
+    assertEquals("p3:s1", saved.get<String>("selected"))
+  }
+
+  @Test
+  fun selectionIsClearedWhenTheShownPageDoesNotHoldIt() {
+    book()
+    val saved = SavedStateHandle()
+    val vm = viewModel(saved)
+    vm.awaitReady(0)
+    vm.select("p0:s0")
+
+    vm.showPanePage(3)
+    vm.awaitReady(3)
+    assertNull(vm.selection.value)
+    assertNull(saved.get<String>("selected"))
+
+    // Coming back does not bring an earlier selection back.
+    vm.showPanePage(0)
+    vm.awaitReady(0)
+    assertNull(vm.selection.value)
+  }
+
+  @Test
   fun crossPageSegmentHasTheSameKeyFromBothWindows() {
     access.pages[0] = page(0, "Start here. The story goes on")
     access.pages[1] = page(1, "and ends here. Second.")

@@ -314,8 +314,9 @@ class ReaderLayoutTest {
   @Test
   fun tapOnSentenceFromThePreviousPageKeepsThePanePage() {
     val id = importBook(CROSS_PAGE_TEXTS)
+    val reader = readerViewModel(id)
     val text = textViewModel(id)
-    show(readerViewModel(id), text, LANDSCAPE)
+    show(reader, text, LANDSCAPE)
     waitForTag("pane-segment-p0:s0")
     repeat(2) { rule.onNodeWithTag("pane-next").performClick() }
     waitForText(context.getString(R.string.pane_page_label, 3))
@@ -327,11 +328,20 @@ class ReaderLayoutTest {
     waitForIndicator(3)
     rule.waitForIdle()
     assertEquals(3, readerPaneLabelPage())
-    // Both parts of the sentence are selected. The page is scrolled to the part on the pane page;
-    // the part on the page before is drawn whenever that page is on screen.
+    // Both parts of the sentence are selected; its id names page 2, where it starts. The page is
+    // scrolled to the part on the pane page.
     val selection = text.selection.value
-    assertEquals("p2:s0", selection?.segmentId)
+    assertTrue("selected ${selection?.segmentId}", selection?.segmentId?.startsWith("p1:") == true)
     assertEquals(setOf(1, 2), selection?.rectsByPage?.filterValues { it.isNotEmpty() }?.keys)
+
+    // Going back to page 2 moves the pane there too; the sentence is on both pages, so it stays
+    // selected and its first part is drawn.
+    rule.runOnIdle { reader.requestPage(1) }
+    waitForIndicator(2)
+    waitForText(context.getString(R.string.pane_page_label, 2))
+    waitForTag("highlight-1-0", unmerged = true)
+    rule.onNodeWithTag("highlight-1-0", useUnmergedTree = true).assertIsDisplayed()
+    assertEquals(selection?.segmentId, text.selection.value?.segmentId)
   }
 
   @Test

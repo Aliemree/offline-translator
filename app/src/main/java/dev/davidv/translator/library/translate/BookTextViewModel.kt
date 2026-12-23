@@ -95,6 +95,10 @@ class BookTextViewModel(
   val ocrPrompt: StateFlow<Boolean> = _ocrPrompt.asStateFlow()
 
   private var selectedId: String? = savedStateHandle.get<String>(KEY_SELECTED)
+
+  // Set when the pane moves to another page with a sentence selected: the selection is kept while
+  // that page is prepared and cleared once its sentences are known and do not include it.
+  private var selectionOnOtherPage = false
   private var language: BookLanguage? = null
   private var languageProblem: LanguageProblem? = null
   private var languageJob: Job? = null
@@ -144,12 +148,14 @@ class BookTextViewModel(
 
   fun select(segmentId: String) {
     selectedId = segmentId
+    selectionOnOtherPage = false
     savedStateHandle[KEY_SELECTED] = segmentId
     updateSelection()
   }
 
   fun clearSelection() {
     selectedId = null
+    selectionOnOtherPage = false
     savedStateHandle.remove<String>(KEY_SELECTED)
     updateSelection()
   }
@@ -223,6 +229,7 @@ class BookTextViewModel(
     if (page == _panePage.value) return
     _panePage.value = page
     savedStateHandle[KEY_PANE_PAGE] = page
+    if (selectedId != null) selectionOnOtherPage = true
     replan()
   }
 
@@ -500,16 +507,30 @@ class BookTextViewModel(
     _ocrPrompt.value = true
   }
 
+  /**
+   * Derives the selection from the pane. After a page change, a sentence that also lies on the new
+   * page (one that crosses the page break) stays selected; any other selection is cleared once the
+   * new page's sentences are known. While the page is still loading, the selection is left as it is.
+   */
   private fun updateSelection() {
     val id = selectedId
+    val state = _pane.value
+    if (selectionOnOtherPage && state is PaneState.Loading) return
     val segment =
       id?.let { wanted ->
-        when (val state = _pane.value) {
+        when (state) {
           is PaneState.Ready -> state.segments
           is PaneState.Failed -> state.segments
           else -> emptyList()
         }.firstOrNull { it.id == wanted }
       }
+    if (selectionOnOtherPage) {
+      selectionOnOtherPage = false
+      if (segment == null) {
+        selectedId = null
+        savedStateHandle.remove<String>(KEY_SELECTED)
+      }
+    }
     _selection.value =
       segment?.let {
         val rects =
