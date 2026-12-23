@@ -48,6 +48,17 @@ import kotlinx.coroutines.sync.withLock
  * target, so only the last one is synthesized and the sink is flushed only when it holds audio.
  * Speed, voice and source changes discard PCM that has not started playing and synthesize it again;
  * the item being written ends as it was synthesized.
+ *
+ * Reading continues from page to page. The page after the last loaded one is requested at
+ * [HeavyWorkQueue.PRIORITY_NARRATED_PAGE] while the current page still has audio to play: once the
+ * sentence being heard is one of the page's last [EngineConfig.prefetchLastItems] or the audio
+ * left on the page is at most [EngineConfig.prefetchAheadMs]. The audio left counts the PCM not yet
+ * played plus an estimate for the page's sentences not yet synthesized, so a page start does not
+ * trigger the request merely because little audio is synthesized yet.
+ *
+ * A [SleepTimer] pauses at the end of a sentence: the poll that sees the head inside the first
+ * sentence past the timer's limit pauses and empties the output, so at most one poll of that
+ * sentence is heard, and play resumes at that sentence's start.
  */
 class NarrationEngine(
   scope: CoroutineScope,
@@ -75,8 +86,8 @@ class NarrationEngine(
   private val mutableLookaheadFull = MutableStateFlow(false)
 
   /**
-   * True while the synthesis worker is idle because nothing more needs preparing: its lookahead
-   * limits are reached or the book has no further items.
+   * True while the synthesis worker is idle because nothing more needs preparing now: its lookahead
+   * limits are reached, it waits for the next page, or the book has no further items.
    */
   val lookaheadFull: StateFlow<Boolean> = mutableLookaheadFull.asStateFlow()
 
@@ -126,6 +137,12 @@ class NarrationEngine(
   private val rebuildTimes = ArrayDeque<Long>()
   private var resynthesisPending = false
 
+  private var prefetchJob: Job? = null
+  private var prefetchError: NarrationError? = null
+  private var measuredMs = 0L
+  private var measuredChars = 0L
+  private var sleepLimit: SleepLimit? = null
+
   init {
     engineScope.launch { writerLoop() }
     // When the parent scope is cancelled before release(), no engine coroutine runs any more, so
@@ -137,6 +154,8 @@ class NarrationEngine(
   fun start(at: NarrationStart) =
     post {
       clearAll()
+      // An end-of-page timer applies to the page this start reads; it is taken at the first poll.
+      if (mutableState.value.sleep == SleepTimer.EndOfPage) sleepLimit = null
       mutableState.value = NarrationSnapshot(status = NarrationStatus.PREPARING, speed = speed, sleep = mutableState.value.sleep)
       wantPlay = true
       navigate(Navigation.To(at))
@@ -197,6 +216,7 @@ class NarrationEngine(
     post {
       if (speed == this.speed) return@post
       this.speed = speed
+      resetSpeechRate()
       mutableState.value = mutableState.value.copy(speed = speed)
       resynthesizeAhead()
     }
@@ -205,6 +225,7 @@ class NarrationEngine(
     post {
       if (voice == this.voice) return@post
       this.voice = voice
+      resetSpeechRate()
       resynthesizeAhead()
     }
 
@@ -222,9 +243,19 @@ class NarrationEngine(
       navigate(Navigation.Source)
     }
 
+  /**
+   * Pauses narration at the end of a sentence chosen by [timer], or never when null.
+   * [SleepTimer.EndOfPage] takes the page being read now.
+   */
   fun setSleepTimer(timer: SleepTimer?) =
     post {
       mutableState.value = mutableState.value.copy(sleep = timer)
+      sleepLimit =
+        when (timer) {
+          SleepTimer.EndOfPage -> (seekTarget ?: mutableState.value.active)?.let { SleepLimit(it.pageIndex, Int.MAX_VALUE) }
+          is SleepTimer.EndOfChapter -> SleepLimit(timer.lastPage, Int.MAX_VALUE)
+          is SleepTimer.AtTime, null -> null
+        }
     }
 
   private fun post(block: () -> Unit) {
@@ -291,6 +322,7 @@ class NarrationEngine(
    */
   private suspend fun runNavigations() {
     stopSynth()
+    cancelPrefetch()
     var target: Target? = null
     var index: Int? = null
     try {
@@ -548,30 +580,31 @@ class NarrationEngine(
         synthWake.receive()
         continue
       }
-      mutableLookaheadFull.value = false
       if (nextToSynth >= script.size) {
-        val more =
-          try {
-            pageLock.withLock { if (gen == generation) appendNextPage() else return }
-          } catch (e: CancellationException) {
-            throw e
-          } catch (e: PageFailure) {
-            if (gen == generation) {
-              pendingError = pageError(e)
-              synthDone = true
-              finishIfIdle()
-            }
+        if (prefetchJob?.isActive != true) {
+          prefetchError?.let { error ->
+            // The page after the script could not be read: what was synthesized plays, then narration stops.
+            pendingError = error
+            synthDone = true
+            mutableLookaheadFull.value = true
+            finishIfIdle()
             return
           }
-        if (gen != generation) return
-        if (!more) {
-          synthDone = true
-          mutableLookaheadFull.value = true
-          finishIfIdle()
-          return
+          if (lastLoadedPage + 1 >= pages.pageCount) {
+            synthDone = true
+            mutableLookaheadFull.value = true
+            finishIfIdle()
+            return
+          }
+          // With nothing left to play the next page is needed now, whatever the prefetch rule says.
+          checkPrefetch(force = drained())
         }
+        // Idle until the next page is appended or the prefetch rule fires on a later poll.
+        mutableLookaheadFull.value = true
+        synthWake.receive()
         continue
       }
+      mutableLookaheadFull.value = false
       val index = nextToSynth
       val item = script[index]
       val outcome = synthesize(item)
@@ -580,6 +613,8 @@ class NarrationEngine(
       when (outcome) {
         is Outcome.Audio -> {
           consecutiveFailures = 0
+          measuredMs += outcome.chunks.sumOf { it.size.toLong() } * MILLIS_PER_SECOND / outcome.sampleRate
+          measuredChars += item.spokenText.length
           ready.addLast(Prepared(item, index, outcome.chunks, outcome.sampleRate))
           refreshReadyAudio()
           wake(writerWake)
@@ -868,6 +903,7 @@ class NarrationEngine(
         onPosition(item.pageIndex, item.segmentId)
       }
     }
+    if (id != null && sleepIfDue(id)) return
     val drained = head >= writtenFrame && writing == null && ready.isEmpty()
     if (drained && synthDone) {
       finish()
@@ -879,6 +915,7 @@ class NarrationEngine(
       setStatus(NarrationStatus.PLAYING)
     }
     refreshReadyAudio()
+    checkPrefetch(force = false)
     wake(synthWake)
   }
 
@@ -907,6 +944,8 @@ class NarrationEngine(
     synthDone = false
     pendingError = null
     seekTarget = script[index]
+    // A time limit names the sentence heard when the deadline passed; after a jump it is taken again.
+    if (mutableState.value.sleep is SleepTimer.AtTime) sleepLimit = null
     if (wantPlay) setStatus(NarrationStatus.PREPARING)
     refreshReadyAudio()
     startSynth()
@@ -940,6 +979,7 @@ class NarrationEngine(
     pauseSink()
     wantPlay = false
     stopSynth()
+    cancelPrefetch()
     mutableLookaheadFull.value = true
     val error = pendingError
     mutableState.value =
@@ -964,6 +1004,7 @@ class NarrationEngine(
     navigationJob?.cancel()
     navigationJob = null
     stopSynth()
+    cancelPrefetch()
     pauseSink()
     wantPlay = false
     mutableState.value = mutableState.value.copy(status = NarrationStatus.ERROR, error = error)
@@ -974,6 +1015,7 @@ class NarrationEngine(
     navigationJob?.cancel()
     navigationJob = null
     stopSynth()
+    cancelPrefetch()
     flushOutput()
     ready.clear()
     writing = null
@@ -986,6 +1028,114 @@ class NarrationEngine(
     rebuildTimes.clear()
     wantPlay = false
     refreshReadyAudio()
+  }
+
+  // Prefetch
+
+  /** Nothing is left to play: no prepared PCM and the head has reached the written frames. */
+  private fun drained(): Boolean = ready.isEmpty() && writing == null && lastHead >= writtenFrame
+
+  /** Requests the page after the loaded ones when [force] is true or the prefetch rule fires. */
+  private fun checkPrefetch(force: Boolean) {
+    if (prefetchJob?.isActive == true || prefetchError != null || navigationJob?.isActive == true) return
+    val status = status()
+    if (status == NarrationStatus.IDLE || status == NarrationStatus.ENDED || status == NarrationStatus.ERROR) return
+    if (lastLoadedPage + 1 >= pages.pageCount) return
+    if (!force && !prefetchDue()) return
+    prefetchJob = engineScope.launch { prefetch() }
+  }
+
+  /**
+   * True when the sentence being heard (or prepared after a jump) is on the last page that has
+   * items and that page is nearly done: the sentence is one of its last
+   * [EngineConfig.prefetchLastItems], or at most [EngineConfig.prefetchAheadMs] of its audio is left.
+   */
+  private fun prefetchDue(): Boolean {
+    val reference = seekTarget ?: mutableState.value.active ?: return false
+    val start = scriptIndex[reference.segmentId] ?: return false
+    if (reference.pageIndex < script.last().pageIndex) return false
+    var left = 0
+    var unsynthesizedMs = 0L
+    for (index in start until script.size) {
+      val item = script[index]
+      if (item.pageIndex != reference.pageIndex) break
+      left++
+      if (index >= nextToSynth) unsynthesizedMs += estimatedMs(item)
+    }
+    if (left <= config.prefetchLastItems) return true
+    // Synthesized PCM not yet played all belongs to this page, since no later page is loaded.
+    return mutableReadyAudioMs.value + unsynthesizedMs <= config.prefetchAheadMs
+  }
+
+  /** Spoken length of [item] from the rate measured for the current voice and speed. */
+  private fun estimatedMs(item: NarrationItem): Long {
+    val perChar = if (measuredChars > 0) measuredMs.toDouble() / measuredChars else DEFAULT_MS_PER_CHAR / speed
+    return (item.spokenText.length * perChar).toLong()
+  }
+
+  private fun resetSpeechRate() {
+    measuredMs = 0
+    measuredChars = 0
+  }
+
+  /**
+   * Appends pages until one has items or the book ends. A page failure is kept and reported by
+   * the synthesis worker once everything before it is synthesized.
+   */
+  private suspend fun prefetch() {
+    try {
+      pageLock.withLock {
+        val size = script.size
+        appendUntil { script.size > size }
+      }
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: PageFailure) {
+      prefetchError = pageError(e)
+    }
+    wake(synthWake)
+  }
+
+  private fun cancelPrefetch() {
+    prefetchJob?.cancel()
+    prefetchJob = null
+    prefetchError = null
+  }
+
+  // Sleep timer
+
+  /** Reading position after which a sleep timer pauses: page [pageIndex], segment index [index]. */
+  private data class SleepLimit(
+    val pageIndex: Int,
+    val index: Int,
+  )
+
+  /**
+   * Pauses before sentence [headId] when it lies past the sleep timer's limit; true when it paused.
+   * A time limit is taken at the first poll after the deadline, from the sentence then heard.
+   */
+  private fun sleepIfDue(headId: String): Boolean {
+    val timer = mutableState.value.sleep ?: return false
+    val item = marked[headId] ?: return false
+    val limit =
+      sleepLimit ?: when (timer) {
+        is SleepTimer.AtTime -> if (nowMs() >= timer.deadlineMs) SleepLimit(item.pageIndex, item.index) else null
+        SleepTimer.EndOfPage -> SleepLimit(item.pageIndex, Int.MAX_VALUE)
+        is SleepTimer.EndOfChapter -> SleepLimit(timer.lastPage, Int.MAX_VALUE)
+      }
+    sleepLimit = limit
+    if (limit == null) return false
+    val past = item.pageIndex > limit.pageIndex || (item.pageIndex == limit.pageIndex && item.index > limit.index)
+    if (!past) return false
+    val index = scriptIndex[item.segmentId] ?: return false
+    // The output is emptied and refilled from the sentence's start, so play does not resume mid-sentence.
+    wantPlay = false
+    sleepLimit = null
+    mutableState.value = mutableState.value.copy(sleep = null)
+    seek(index)
+    setStatus(NarrationStatus.PAUSED)
+    onPosition(item.pageIndex, item.segmentId)
+    return true
   }
 
   private fun pageError(failure: PageFailure): NarrationError =
@@ -1004,6 +1154,9 @@ class NarrationEngine(
     private const val MILLIS_PER_SECOND = 1_000L
     private const val MAX_OUTPUT_REBUILDS = 3
     private const val OUTPUT_REBUILD_WINDOW_MS = 30_000L
+
+    /** Spoken milliseconds per character at speed 1 before the current voice has been measured. */
+    private const val DEFAULT_MS_PER_CHAR = 60.0
 
     /** A dispatcher that runs one engine task at a time on the default pool. */
     @OptIn(ExperimentalCoroutinesApi::class)

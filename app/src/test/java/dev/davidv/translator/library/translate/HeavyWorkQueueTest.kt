@@ -205,4 +205,61 @@ class HeavyWorkQueueTest {
       advanceUntilIdle()
       assertEquals(listOf("boosted prefetch", "visible", "other prefetch"), order)
     }
+
+  @Test
+  fun admissionPolicyHoldsLowPriorityJobs() =
+    runTest {
+      val queue = newQueue()
+      val order = mutableListOf<Int>()
+      queue.setAdmission { it < 2 }
+      launch { queue.run(priority = 3) { order.add(3) } }
+      launch { queue.run(priority = 1) { order.add(1) } }
+      advanceUntilIdle()
+      assertEquals(listOf(1), order)
+      assertEquals(1, queue.waitingCount())
+
+      queue.setAdmission { true }
+      advanceUntilIdle()
+      assertEquals(listOf(1, 3), order)
+    }
+
+  @Test
+  fun policyClearedReleasesWaitingJobs() =
+    runTest {
+      val queue = newQueue()
+      val order = mutableListOf<Int>()
+      queue.setAdmission { false }
+      launch { queue.run(priority = 2) { order.add(2) } }
+      launch { queue.run(priority = 3) { order.add(3) } }
+      advanceUntilIdle()
+      assertTrue(order.isEmpty())
+
+      queue.setAdmission(null)
+      advanceUntilIdle()
+      assertEquals(listOf(2, 3), order)
+    }
+
+  @Test
+  fun policyComposesWithTicketAdmit() =
+    runTest {
+      val queue = newQueue()
+      var policyOpen = true
+      var ticketOpen = false
+      var ran = false
+      queue.setAdmission { policyOpen }
+      launch { queue.run(priority = 2, admit = { ticketOpen }) { ran = true } }
+      advanceUntilIdle()
+      assertFalse("ticket gate closed", ran)
+
+      policyOpen = false
+      ticketOpen = true
+      queue.reevaluate()
+      advanceUntilIdle()
+      assertFalse("policy closed", ran)
+
+      policyOpen = true
+      queue.reevaluate()
+      advanceUntilIdle()
+      assertTrue(ran)
+    }
 }

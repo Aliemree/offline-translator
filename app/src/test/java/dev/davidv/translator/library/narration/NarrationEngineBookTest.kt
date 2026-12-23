@@ -1,0 +1,587 @@
+package dev.davidv.translator.library.narration
+
+import dev.davidv.translator.PcmAudio
+import dev.davidv.translator.library.narration.audio.AudioSink
+import dev.davidv.translator.library.narration.testing.FakeNarrationSynth
+import dev.davidv.translator.library.narration.testing.VirtualClock
+import dev.davidv.translator.library.narration.testing.VirtualClockAudioSink
+import dev.davidv.translator.library.text.FailureReason
+import dev.davidv.translator.library.text.MissingPackException
+import dev.davidv.translator.library.text.MissingPackKind
+import dev.davidv.translator.library.text.PageExtractionException
+import dev.davidv.translator.library.text.TranslationFailedException
+import dev.davidv.translator.library.translate.HeavyWorkQueue
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/**
+ * Narration across the pages of a book through [NarrationEngine] against a virtual-clock output.
+ *
+ * Every sample of item k on page p carries the value `k + 1 + 100 p`, so the item heard at any head
+ * frame can be read back from the PCM the output received. Item k of page p is `p{p}:s{k}`.
+ */
+@OptIn(ExperimentalCoroutinesApi::class)
+class NarrationEngineBookTest {
+  @Test
+  fun readsAcrossPagesWithoutUnderrun() =
+    runTest {
+      val rig = Rig(this, List(3) { List(4) { 3000L } })
+      rig.pages.delayMs = (0..2).associateWith { 2000L }
+      rig.engine.start(NarrationStart(0, null))
+      advanceTimeBy(2000L + 12 * 3000L + 1000L)
+      runCurrent()
+
+      val expected = (0..2).flatMap { page -> (0..3).map { id(it, page) } }
+      assertEquals(expected, rig.changes.map { it.id })
+      assertFalse("statuses ${rig.statuses}", NarrationStatus.BUFFERING in rig.statuses)
+      assertEquals(NarrationStatus.ENDED, rig.engine.state.value.status)
+      val sink = rig.sinks.single()
+      assertEquals(0, sink.flushes)
+      assertTrue("longest silence ${sink.longestStarvedMs} ms", sink.longestStarvedMs < 300)
+      for (page in 1..2) {
+        val change = rig.changes.single { it.id == id(0, page) }
+        val boundary = page * rig.frames(page - 1, 0..3)
+        assertTrue("page $page heard at ${change.frame}, boundary $boundary", change.frame in boundary until boundary + rig.pollFrames)
+      }
+    }
+
+  @Test
+  fun prefetchStartsInLastThreeItems() =
+    runTest {
+      val rig = Rig(this, listOf(List(8) { 12_000L }, List(2) { 1000L }))
+      rig.engine.start(NarrationStart(0, null))
+      advanceTimeBy(8 * 12_000L + 3000L)
+      runCurrent()
+
+      val call = rig.pages.calls.first { it.page == 1 }
+      assertEquals(HeavyWorkQueue.PRIORITY_NARRATED_PAGE, call.priority)
+      assertEquals(id(5), call.active)
+      assertTrue("ready audio ${call.readyMs} ms", call.readyMs > 30_000)
+      assertEquals(listOf(id(0, 1), id(1, 1)), rig.changes.takeLast(2).map { it.id })
+    }
+
+  @Test
+  fun prefetchStartsWhenReadyAudioLow() =
+    runTest {
+      val rig = Rig(this, listOf(List(10) { 4000L }, List(1) { 1000L }))
+      rig.engine.start(NarrationStart(0, null))
+      advanceTimeBy(10 * 4000L + 2000L)
+      runCurrent()
+
+      val call = rig.pages.calls.first { it.page == 1 }
+      // Page audio left drops to 30 s two seconds into item 2 (8 × 4 s − 2 s); item 7 is the third-last.
+      assertEquals(id(2), call.active)
+      assertTrue("requested at ${call.timeMs}", call.timeMs in 10_000L..10_000L + 2 * POLL_MS)
+      assertEquals(NarrationStatus.ENDED, rig.engine.state.value.status)
+    }
+
+  @Test
+  fun consecutiveEmptyPagesGiveOneNote() =
+    runTest {
+      val rig = Rig(this, listOf(List(2) { 1000L }, List(2) { 1000L }, null, null, null, List(2) { 1000L }, emptyList(), List(1) { 1000L }))
+      rig.engine.start(NarrationStart(1, null))
+      advanceTimeBy(10_000)
+      runCurrent()
+
+      assertEquals(listOf(id(0, 1), id(1, 1), id(0, 5), id(1, 5), id(0, 7)), rig.changes.map { it.id })
+      assertEquals(listOf(NarrationNote.NoTextPages(2, 4)), rig.engine.state.value.notes)
+      assertEquals(NarrationStatus.ENDED, rig.engine.state.value.status)
+    }
+
+  @Test
+  fun startsFromSavedSegmentOrPageStart() =
+    runTest {
+      val saved = Rig(this, List(5) { List(4) { 1000L } })
+      saved.engine.start(NarrationStart(3, "p3:s2"))
+      advanceTimeBy(500)
+      runCurrent()
+      assertEquals(id(2, 3), saved.changes.first().id)
+      saved.engine.stop()
+
+      val stale = Rig(this, List(5) { List(4) { 1000L } })
+      stale.engine.start(NarrationStart(3, "p3:s99"))
+      advanceTimeBy(500)
+      runCurrent()
+      assertEquals(id(0, 3), stale.changes.first().id)
+    }
+
+  @Test
+  fun nextAndPreviousPageJump() =
+    runTest {
+      val rig = Rig(this, List(3) { List(4) { 2000L } })
+      rig.engine.start(NarrationStart(0, null))
+      advanceTimeBy(1000)
+      runCurrent()
+      assertEquals(id(0, 0), rig.active())
+
+      rig.engine.nextPage()
+      advanceTimeBy(300)
+      runCurrent()
+      assertEquals(id(0, 1), rig.active())
+      val sink = rig.sinks.single()
+      assertEquals(1, sink.flushes)
+      assertEquals(tag(0, 1), sink.tagsAfterFlush(1).first())
+
+      advanceTimeBy(2500)
+      runCurrent()
+      assertEquals(id(1, 1), rig.active())
+      rig.engine.previousPage()
+      advanceTimeBy(300)
+      runCurrent()
+      assertEquals(id(0, 0), rig.active())
+      assertEquals(2, sink.flushes)
+      assertEquals(tag(0, 0), sink.tagsAfterFlush(2).first())
+    }
+
+  @Test
+  fun translationFailureStopsAfterCurrentAudio() =
+    runTest {
+      val rig = Rig(this, listOf(List(3) { 1000L }, List(3) { 1000L }))
+      rig.pages.failures = mapOf(1 to TranslationFailedException("no sentence translated"))
+      rig.assertStopsAfterPageZero(NarrationError.TranslationFailed(1))
+    }
+
+  @Test
+  fun missingPackStopsWithMissingPack() =
+    runTest {
+      val rig = Rig(this, listOf(List(3) { 1000L }, List(3) { 1000L }))
+      rig.pages.failures = mapOf(1 to MissingPackException(MissingPackKind.TRANSLATION, "en"))
+      rig.assertStopsAfterPageZero(NarrationError.MissingPack(MissingPackKind.TRANSLATION, "en"))
+    }
+
+  @Test
+  fun unreadablePageStopsWithReason() =
+    runTest {
+      val rig = Rig(this, listOf(List(3) { 1000L }, List(3) { 1000L }))
+      rig.pages.failures = mapOf(1 to PageExtractionException("ocr failed", reason = FailureReason.OCR_FAILED))
+      rig.assertStopsAfterPageZero(NarrationError.PageUnreadable(1, FailureReason.OCR_FAILED))
+    }
+
+  @Test
+  fun endOfBookEnds() =
+    runTest {
+      val rig = Rig(this, List(2) { List(2) { 1000L } })
+      rig.engine.start(NarrationStart(0, null))
+      advanceTimeBy(5000)
+      runCurrent()
+
+      assertEquals(NarrationStatus.ENDED, rig.engine.state.value.status)
+      assertEquals(listOf(id(0), id(1), id(0, 1), id(1, 1)), rig.changes.map { it.id })
+      assertFalse(rig.sinks.single().playing)
+      assertTrue(rig.engine.lookaheadFull.value)
+      assertEquals(listOf(0, 1), rig.pages.calls.map { it.page })
+    }
+
+  @Test
+  fun sleepTimerStopsAtSentenceEnd() =
+    runTest {
+      val rig = Rig(this, listOf(List(5) { 2000L }))
+      rig.engine.setSleepTimer(SleepTimer.AtTime(5000))
+      rig.engine.start(NarrationStart(0, null))
+      advanceTimeBy(9000)
+      runCurrent()
+
+      val sink = rig.sinks.single()
+      val boundary = rig.frames(0, 0..2)
+      val stoppedAt = sink.pausedHeads.single()
+      assertTrue("stopped at $stoppedAt, boundary $boundary", stoppedAt in boundary..boundary + rig.pollFrames)
+      val state = rig.engine.state.value
+      assertEquals(NarrationStatus.PAUSED, state.status)
+      assertNull(state.sleep)
+      assertEquals(id(3), rig.positions.last())
+
+      rig.engine.play()
+      advanceTimeBy(500)
+      runCurrent()
+      assertEquals(tag(3), sink.tagsAfterFlush(1).first())
+      assertEquals(id(3), rig.active())
+      assertEquals(NarrationStatus.PLAYING, rig.engine.state.value.status)
+    }
+
+  @Test
+  fun sleepEndOfPageAndEndOfChapter() =
+    runTest {
+      val page = Rig(this, List(3) { List(3) { 1000L } })
+      page.engine.start(NarrationStart(0, null))
+      advanceTimeBy(500)
+      runCurrent()
+      page.engine.setSleepTimer(SleepTimer.EndOfPage)
+      advanceTimeBy(6000)
+      runCurrent()
+      page.assertSleptBefore(id(0, 1), page.frames(0, 0..2))
+      page.engine.stop()
+
+      val chapter = Rig(this, List(4) { List(3) { 1000L } })
+      chapter.engine.setSleepTimer(SleepTimer.EndOfChapter(1))
+      chapter.engine.start(NarrationStart(0, null))
+      advanceTimeBy(9000)
+      runCurrent()
+      chapter.assertSleptBefore(id(0, 2), chapter.frames(0, 0..2) + chapter.frames(1, 0..2))
+    }
+
+  @Test
+  fun endOfPageTakesThePageOfANewStart() =
+    runTest {
+      val rig = Rig(this, List(4) { List(2) { 1000L } })
+      rig.engine.start(NarrationStart(0, null))
+      advanceTimeBy(500)
+      runCurrent()
+      rig.engine.setSleepTimer(SleepTimer.EndOfPage)
+      rig.engine.stop()
+      rig.engine.start(NarrationStart(2, null))
+      advanceTimeBy(4000)
+      runCurrent()
+
+      assertEquals(listOf(id(0), id(0, 2), id(1, 2), id(0, 3)), rig.changes.map { it.id })
+      rig.assertSleptBefore(id(0, 3), rig.frames(2, 0..1))
+    }
+
+  @Test
+  fun sourceChangeContinuesWithNextItemOfNewSource() =
+    runTest {
+      val rig = Rig(this, List(2) { List(4) { 2000L } })
+      rig.engine.start(NarrationStart(0, null))
+      advanceTimeBy(3000)
+      runCurrent()
+      assertEquals(id(1), rig.active())
+
+      rig.engine.setPages(rig.source("alt", List(2) { List(5) { 1500L } }))
+      advanceTimeBy(1500)
+      runCurrent()
+      val next = rig.engine.state.value.active!!
+      assertEquals(id(2), next.segmentId)
+      assertEquals(text(0, 2, "alt"), next.spokenText)
+      assertEquals(0, rig.sinks.single().flushes)
+      val boundary = rig.frames(0, 0..1)
+      val change = rig.changes.last()
+      assertTrue("new source heard at ${change.frame}", change.frame in boundary until boundary + rig.pollFrames)
+    }
+
+  @Test
+  fun positionReportedOnEveryItemChangeAndPause() =
+    runTest {
+      val rig = Rig(this, List(2) { List(3) { 1000L } })
+      rig.engine.start(NarrationStart(0, null))
+      advanceTimeBy(2500)
+      runCurrent()
+      rig.engine.pause()
+      runCurrent()
+      assertEquals(listOf(id(0), id(1), id(2), id(2)), rig.positions)
+
+      rig.engine.play()
+      advanceTimeBy(5000)
+      runCurrent()
+      assertEquals(listOf(id(0), id(1), id(2), id(2), id(0, 1), id(1, 1), id(2, 1)), rig.positions)
+    }
+
+  @Test
+  fun visiblePageIsNotStarvedByContinuousNarration() =
+    runTest {
+      val queue = HeavyWorkQueue(StandardTestDispatcher(testScheduler))
+      val rig = Rig(this, List(4) { List(6) { 2000L } }, queue = queue)
+      rig.synth.delayMs = { 300L }
+      val playing =
+        rig.engine.state
+          .map { it.status == NarrationStatus.PLAYING || it.status == NarrationStatus.BUFFERING || it.status == NarrationStatus.PREPARING }
+          .stateIn(backgroundScope, SharingStarted.Eagerly, false)
+      NarrationWorkGate(queue).attach(backgroundScope, playing, rig.engine.readyAudioMs, rig.engine.lookaheadFull)
+      rig.engine.start(NarrationStart(0, null))
+      advanceTimeBy(3000)
+      runCurrent()
+      assertEquals(NarrationStatus.PLAYING, rig.engine.state.value.status)
+
+      // The visible page asks for one 800 ms job after another while narration keeps reading.
+      val started = ArrayList<Long>()
+      val visible =
+        backgroundScope.launch {
+          repeat(10) {
+            val asked = testScheduler.currentTime
+            queue.run(HeavyWorkQueue.PRIORITY_VISIBLE_PAGE) {
+              started += testScheduler.currentTime - asked
+              delay(800)
+            }
+          }
+        }
+      advanceTimeBy(48_000)
+      runCurrent()
+
+      assertTrue("visible jobs done: ${started.size}", visible.isCompleted)
+      assertTrue("waits $started", started.all { it <= 3000 })
+      assertFalse("statuses ${rig.statuses}", NarrationStatus.BUFFERING in rig.statuses)
+      assertTrue("longest silence ${rig.sinks.single().longestStarvedMs} ms", rig.sinks.single().longestStarvedMs < 300)
+      assertEquals(24, rig.changes.size)
+      assertEquals(NarrationStatus.ENDED, rig.engine.state.value.status)
+    }
+
+  private class Change(
+    val id: String,
+    val frame: Long,
+  )
+
+  private class PageCall(
+    val page: Int,
+    val priority: Int,
+    val timeMs: Long,
+    val active: String?,
+    val readyMs: Long,
+  )
+
+  private inner class Rig(
+    private val test: TestScope,
+    pageDurations: List<List<Long>?>,
+    private val queue: HeavyWorkQueue? = null,
+  ) {
+    val durations = HashMap<String, Long>()
+    val tags = HashMap<String, Short>()
+    val synth = FakeNarrationSynth(RATE) { t, s -> (durations.getValue(t) * RATE / 1000 / s).toInt() }
+    val sinks = ArrayList<RecordingSink>()
+    val positions = ArrayList<String>()
+    val changes = ArrayList<Change>()
+    val statuses = ArrayList<NarrationStatus>()
+    val pollFrames = POLL_MS * RATE / 1000
+    val pages: BookPages = source("", pageDurations)
+    val engine: NarrationEngine
+
+    init {
+      engine =
+        NarrationEngine(
+          scope = test.backgroundScope,
+          dispatcher = StandardTestDispatcher(test.testScheduler),
+          synth = TaggingSynth(synth, tags, queue),
+          sinkFactory = { rate ->
+            RecordingSink(VirtualClockAudioSink(rate, rate / 2, VirtualClock { test.testScheduler.currentTime })) {
+              test.testScheduler.currentTime
+            }.also { sinks += it }
+          },
+          pages = pages,
+          voice = NarrationVoice(null, null),
+          speed = 1f,
+          nowMs = { test.testScheduler.currentTime },
+          config = EngineConfig(pollMs = POLL_MS),
+          onPosition = { _, id -> onPosition(id) },
+        )
+      test.backgroundScope.launch(UnconfinedTestDispatcher(test.testScheduler)) {
+        engine.state.collect { if (statuses.lastOrNull() != it.status) statuses += it.status }
+      }
+    }
+
+    /** A page source whose items speak `"$prefix page p sentence k"`; null pages have no text. */
+    fun source(
+      prefix: String,
+      pageDurations: List<List<Long>?>,
+    ): BookPages {
+      val scripts =
+        pageDurations.mapIndexed { page, list ->
+          if (list == null) {
+            PageScript.NoText(page)
+          } else {
+            val items =
+              list.mapIndexed { k, ms ->
+                val spoken = text(page, k, prefix)
+                durations[spoken] = ms
+                tags[spoken] = tag(k, page)
+                NarrationItem(id(k, page), page, k, spoken, "tr", emptyList())
+              }
+            PageScript.Items(page, items, emptyList())
+          }
+        }
+      return BookPages(scripts, queue) { page, priority ->
+        PageCall(page, priority, test.testScheduler.currentTime, engine.state.value.active?.segmentId, engine.readyAudioMs.value)
+      }
+    }
+
+    private fun onPosition(id: String) {
+      positions += id
+      val state = engine.state.value
+      if (state.status != NarrationStatus.PAUSED && changes.lastOrNull()?.id != id) {
+        changes += Change(id, state.activeObservedFrame!!)
+      }
+    }
+
+    fun active(): String? = engine.state.value.active?.segmentId
+
+    fun frames(
+      page: Int,
+      range: IntRange,
+    ): Long = range.sumOf { (durations.getValue(text(page, it)) * RATE / 1000).toInt().toLong() }
+
+    fun assertStopsAfterPageZero(error: NarrationError) {
+      engine.start(NarrationStart(0, null))
+      test.advanceTimeBy(5000)
+      test.runCurrent()
+      val state = engine.state.value
+      assertEquals(NarrationStatus.ERROR, state.status)
+      assertEquals(error, state.error)
+      assertEquals(listOf(id(0), id(1), id(2)), changes.map { it.id })
+      val sink = sinks.single()
+      assertEquals("all written audio played", sink.written, sink.lastHead)
+      assertEquals(frames(0, 0..2), sink.written)
+    }
+
+    fun assertSleptBefore(
+      next: String,
+      boundary: Long,
+    ) {
+      val state = engine.state.value
+      assertEquals(NarrationStatus.PAUSED, state.status)
+      assertNull(state.sleep)
+      assertEquals(next, positions.last())
+      val stoppedAt = sinks.last().pausedHeads.single()
+      assertTrue("stopped at $stoppedAt, boundary $boundary", stoppedAt in boundary..boundary + pollFrames)
+    }
+  }
+
+  /** Replaces every sample with the item's tag; runs synthesis on [queue] when one is given. */
+  private class TaggingSynth(
+    private val inner: NarrationSynth,
+    private val tags: Map<String, Short>,
+    private val queue: HeavyWorkQueue?,
+  ) : NarrationSynth {
+    override suspend fun synthesize(
+      text: String,
+      language: String,
+      voice: NarrationVoice,
+      speed: Float,
+    ): List<PcmAudio> {
+      val audio =
+        if (queue == null) {
+          inner.synthesize(text, language, voice, speed)
+        } else {
+          queue.run(HeavyWorkQueue.PRIORITY_NARRATION) { inner.synthesize(text, language, voice, speed) }
+        }
+      val tag = tags.getValue(text)
+      return audio.map { PcmAudio(it.sampleRate, ShortArray(it.pcmSamples.size) { tag }) }
+    }
+  }
+
+  private class BookPages(
+    private val scripts: List<PageScript>,
+    private val queue: HeavyWorkQueue?,
+    private val describe: (page: Int, priority: Int) -> PageCall,
+  ) : NarrationPages {
+    var delayMs: Map<Int, Long> = emptyMap()
+    var failures: Map<Int, Exception> = emptyMap()
+    val calls = ArrayList<PageCall>()
+    override val pageCount: Int get() = scripts.size
+
+    override suspend fun page(
+      pageIndex: Int,
+      priority: Int,
+    ): PageScript {
+      calls += describe(pageIndex, priority)
+      val load: suspend () -> PageScript = {
+        delayMs[pageIndex]?.let { delay(it) }
+        failures[pageIndex]?.let { throw it }
+        scripts[pageIndex]
+      }
+      return if (queue == null) load() else queue.run(priority) { load() }
+    }
+  }
+
+  /** Records what the engine does to the output, and how long the output ran out of audio while playing. */
+  private class RecordingSink(
+    private val inner: AudioSink,
+    private val now: () -> Long,
+  ) : AudioSink {
+    override val sampleRate: Int get() = inner.sampleRate
+    var playing = false
+    var flushes = 0
+    var written = 0L
+    var lastHead = 0L
+    var longestStarvedMs = 0L
+    val pausedHeads = ArrayList<Long>()
+    private val tagLog = ArrayList<Pair<Int, Short>>()
+    private var starvedSince: Long? = null
+
+    override fun write(
+      pcm: ShortArray,
+      offset: Int,
+      length: Int,
+    ): Int {
+      val accepted = inner.write(pcm, offset, length)
+      for (i in offset until offset + accepted) {
+        if (tagLog.lastOrNull() != (flushes to pcm[i])) tagLog += flushes to pcm[i]
+      }
+      written += accepted
+      return accepted
+    }
+
+    override fun play() {
+      inner.play()
+      playing = true
+    }
+
+    override fun pause() {
+      endStarvation()
+      inner.pause()
+      if (playing) pausedHeads += lastHead
+      playing = false
+    }
+
+    override fun flush() {
+      check(!playing) { "flush while playing" }
+      inner.flush()
+      flushes++
+      written = inner.headFrames()
+      lastHead = written
+    }
+
+    override fun headFrames(): Long {
+      val head = inner.headFrames()
+      if (playing) {
+        lastHead = head
+        if (head >= written) {
+          if (starvedSince == null) starvedSince = now()
+        } else {
+          endStarvation()
+        }
+      }
+      return head
+    }
+
+    private fun endStarvation() {
+      starvedSince?.let { longestStarvedMs = maxOf(longestStarvedMs, now() - it) }
+      starvedSince = null
+    }
+
+    override fun release() = inner.release()
+
+    fun tagsAfterFlush(flush: Int): List<Short> = tagLog.filter { it.first >= flush }.map { it.second }
+  }
+
+  private companion object {
+    const val RATE = 22050
+    const val POLL_MS = 50L
+
+    fun text(
+      page: Int,
+      k: Int,
+      prefix: String = "",
+    ) = "${prefix}page $page sentence $k"
+
+    fun id(
+      k: Int,
+      page: Int = 0,
+    ) = "p$page:s$k"
+
+    fun tag(
+      k: Int,
+      page: Int = 0,
+    ): Short = (k + 1 + page * 100).toShort()
+  }
+}
