@@ -685,4 +685,111 @@ class SegmenterTest {
     )
     assertEquals(listOf(0, 0, 0, 1), segments.map { it.paragraphIndex })
   }
+
+  /**
+   * A line of 10 pt characters on a 12 pt baseline grid ([row] steps of 20 pt), set against a
+   * column edge at x = 400: right-aligned for right-to-left text, left-aligned at 0 otherwise.
+   * [indent] moves its start side into the column.
+   */
+  private fun columnLine(
+    text: String,
+    blockIndex: Int,
+    row: Float,
+    rtl: Boolean,
+    indent: Float = 0f,
+  ): TextLine {
+    val width = text.length * 10f
+    val left = if (rtl) 400f - indent - width else indent
+    val x0 = text.indices.map { if (rtl) left + width - (it + 1) * 10f else left + it * 10f }
+    val top = row * 20f
+    return TextLine(text, PdfRect(left, top, left + width, top + 12f), 12f, top + 10f, blockIndex, x0, x0.map { it + 10f })
+  }
+
+  private fun caselessPage(
+    pageIndex: Int,
+    vararg lines: TextLine,
+  ): PageText = PageText(pageIndex, PageOrigin.TEXT, lines.toList(), emptyList())
+
+  @Test
+  fun caselessBlocksWithoutGapFormOneSentence() {
+    val page =
+      caselessPage(
+        0,
+        columnLine("وقد كساني كسوة", 0, 0f, rtl = true),
+        columnLine("مليحة فاخرة.", 1, 1f, rtl = true),
+        columnLine("وأنا كلما اشق", 2, 2f, rtl = true),
+        columnLine("على جانب البحر.", 3, 3f, rtl = true),
+      )
+    val segments = Segmenter.paneSegments(listOf(page), 0, Locale.forLanguageTag("ar"))
+    assertEquals(listOf("وقد كساني كسوة مليحة فاخرة.", "وأنا كلما اشق على جانب البحر."), segments.map { it.text })
+  }
+
+  @Test
+  fun caselessBlockAfterGapOrIndentStartsParagraph() {
+    val gap =
+      caselessPage(
+        0,
+        columnLine("עמדתי ואתן להן", 0, 0f, rtl = true),
+        columnLine("לעבור על פני", 0, 1f, rtl = true),
+        columnLine("כל זה מוזר היה בעיני", 1, 2f, rtl = true),
+        columnLine("הנה תאבדי את ספרך", 2, 3.6f, rtl = true),
+      )
+    val indented =
+      caselessPage(
+        0,
+        columnLine("עמדתי ואתן להן", 0, 0f, rtl = true),
+        columnLine("לעבור על פני", 0, 1f, rtl = true),
+        columnLine("כל זה מוזר היה בעיני", 1, 2f, rtl = true),
+        columnLine("הנה תאבדי את ספרך", 2, 3f, rtl = true, indent = 30f),
+      )
+    for (page in listOf(gap, indented)) {
+      val segments = Segmenter.paneSegments(listOf(page), 0, Locale.forLanguageTag("he"))
+      assertEquals(listOf("עמדתי ואתן להן לעבור על פני כל זה מוזר היה בעיני", "הנה תאבדי את ספרך"), segments.map { it.text })
+      assertEquals(listOf(0, 1), segments.map { it.paragraphIndex })
+    }
+  }
+
+  @Test
+  fun caselessSentenceCrossesPageWithStableIds() {
+    val he = Locale.forLanguageTag("he")
+    val pages =
+      listOf(
+        caselessPage(0, columnLine("התחלה.", 0, 0f, rtl = true)),
+        caselessPage(1, columnLine("שם. הוא הלך אל", 0, 0f, rtl = true)),
+        caselessPage(2, columnLine("הבית. ואז ישב", 0, 0f, rtl = true)),
+        caselessPage(3, columnLine("ליד החלון. סוף.", 0, 0f, rtl = true)),
+        caselessPage(4, columnLine("עוד.", 0, 0f, rtl = true)),
+      )
+    val onTwo = Segmenter.paneSegments(pages.subList(0, 4), 2, he)
+    assertEquals(listOf("הוא הלך אל הבית.", "ואז ישב ליד החלון."), onTwo.map { it.text })
+    assertEquals(listOf(1, 2), onTwo.first().pageSpans.map { it.pageIndex })
+    val onThree = Segmenter.paneSegments(pages.subList(1, 5), 3, he)
+    assertEquals(onTwo.last().id, onThree.first { it.text == "ואז ישב ליד החלון." }.id)
+    assertEquals(onTwo.last().pageSpans.map { it.pageIndex }, listOf(2, 3))
+  }
+
+  @Test
+  fun japaneseLinesJoinWithoutSpace() {
+    val ja = Locale.JAPANESE
+    val page =
+      caselessPage(
+        0,
+        columnLine("お伴しますから其の時", 0, 0f, rtl = false),
+        columnLine("ゆつくり見せて下さい。", 1, 1f, rtl = false),
+      )
+    assertEquals(listOf("お伴しますから其の時ゆつくり見せて下さい。"), Segmenter.paneSegments(listOf(page), 0, ja).map { it.text })
+  }
+
+  @Test
+  fun closingBracketAfterSpaceStaysWithItsSentence() {
+    assertEquals(listOf("「よろしく賴むよ。 」", "「次だ。 」"), texts(listOf("「よろしく賴むよ。 」「次だ。 」"), locale = Locale.JAPANESE))
+  }
+
+  @Test
+  fun japaneseQuotativeParticleContinuesTheSentence() {
+    assertEquals(
+      listOf("「今晩はようこそ。 」と女將は言つた。", "吉岡は立つた。"),
+      texts(listOf("「今晩はようこそ。 」と女將は言つた。吉岡は立つた。"), locale = Locale.JAPANESE),
+    )
+  }
 }

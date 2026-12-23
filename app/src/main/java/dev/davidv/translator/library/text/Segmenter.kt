@@ -47,6 +47,15 @@ object Segmenter {
   /** Closing quotes and brackets that belong to the sentence they follow. */
   private const val CLOSERS = "\"'»)]}”’›」』）》〉】〕"
 
+  /**
+   * Closers that only ever close, so one that follows a terminal after a space still belongs to
+   * the sentence before it. Straight quotes and „“ ” are left out: they open as well in some languages.
+   */
+  private const val SPACED_CLOSERS = ")]}」』）》〉】〕"
+
+  /** Japanese particles that carry a quoted sentence on into the sentence around it (「…。」と言った). */
+  private val japaneseQuoteParticles = listOf("と", "って", "とか", "など", "なんて")
+
   /** Opening quotes, brackets and dashes that may precede the first word of a sentence. */
   private const val OPENERS = "\"'«([{“‘‹¿¡「『（《〈【〔-–—"
 
@@ -250,7 +259,7 @@ object Segmenter {
     // guess, and they are never served, because its sentences end on it or on the next page.
     val head = paragraphs.firstOrNull()
     if (head != null && pages.first().pageIndex > 0 && head.second.first().slot == 0) {
-      head.first.continuesContext = startsAsContinuation(head.second.first().lines.first().text)
+      head.first.continuesContext = mayContinue(head.second.first().lines.first().text)
     }
     return paragraphs.flatMap { (paragraph, _) -> sentencesOf(paragraph, locale, pages) }
   }
@@ -333,7 +342,7 @@ object Segmenter {
     val ends = { row: Row, next: Row ->
       !endsWithTerminal(row.text, NON_HEADING_ENDINGS) &&
         !startsAsContinuation(next.text) &&
-        TextNormalizer.joinKind(row.text, next.text) == LineJoin.SPACE
+        TextNormalizer.joinKind(row.text, next.text).let { it == LineJoin.SPACE || it == LineJoin.NONE }
     }
     var r = 0
     while (r < rows.lastIndex) {
@@ -475,7 +484,11 @@ object Segmenter {
   /**
    * A block continues into the next one, on the same page or on the following page, when neither
    * is a heading, it lacks terminal punctuation and the next block starts with a lowercase letter,
-   * "N," or "N)".
+   * "N," or "N)". Scripts without letter case (Arabic, Hebrew, Persian, Chinese, Japanese and the
+   * like) cannot show a continuation by case, and extractors often give every line or two of their
+   * paragraphs a block of its own; such a next block continues when it starts with a caseless
+   * letter, is not indented on its start side and, on the same page, follows the block without a
+   * gap of a blank line.
    */
   private fun continues(
     previous: Block,
@@ -487,13 +500,60 @@ object Segmenter {
       if (next.firstLine != 0 || previous.firstLine + previous.lines.size != pages[previous.slot].lines.size) return false
     }
     if (previous.heading || next.heading) return false
-    return !endsWithTerminal(previous.lines.last().text, BLOCK_TERMINALS) && startsAsContinuation(next.lines.first().text)
+    if (endsWithTerminal(previous.lines.last().text, BLOCK_TERMINALS)) return false
+    val first = next.lines.first()
+    if (startsAsContinuation(first.text)) return true
+    if (!startsCaseless(first.text) || isIndented(first, pages[next.slot].lines)) return false
+    if (previous.slot != next.slot) return true
+    val last = previous.lines.last()
+    return first.baseline > last.baseline && first.baseline - last.baseline < GAP_PITCHES * linePitch(pages[next.slot].lines)
   }
+
+  /**
+   * True when [text] may continue a sentence from the page before: it starts with a lowercase
+   * letter, "N," or "N)", or with a letter of a script without case, which shows no sentence start.
+   */
+  private fun mayContinue(text: String): Boolean = startsAsContinuation(text) || startsCaseless(text)
 
   private fun startsAsContinuation(text: String): Boolean {
     val trimmed = text.trimStart()
     if (trimmed.isEmpty()) return false
     return Character.isLowerCase(trimmed.codePointAt(0)) || numberedContinuation.containsMatchIn(trimmed)
+  }
+
+  /** True when the first letter of [text], after opening quotes and dashes, has no letter case. */
+  private fun startsCaseless(text: String): Boolean {
+    var i = 0
+    while (i < text.length && (text[i].isWhitespace() || text[i] in OPENERS)) i++
+    if (i >= text.length) return false
+    val codePoint = text.codePointAt(i)
+    return Character.isLetter(codePoint) &&
+      !Character.isUpperCase(codePoint) &&
+      !Character.isLowerCase(codePoint) &&
+      !Character.isTitleCase(codePoint)
+  }
+
+  /**
+   * True when [line] starts at least [MIN_INDENT_EM] font sizes in from the start side of the
+   * body text of its page: the right edge on a right-to-left page, the left edge otherwise.
+   */
+  private fun isIndented(
+    line: TextLine,
+    lines: List<TextLine>,
+  ): Boolean {
+    val rightToLeft = TextNormalizer.isRtl(line.text)
+    val indent = if (rightToLeft) lines.maxOf { it.rect.right } - line.rect.right else line.rect.left - lines.minOf { it.rect.left }
+    return indent >= MIN_INDENT_EM * line.fontSize
+  }
+
+  /**
+   * Typical baseline distance of consecutive lines of a page: the median of the distances of at
+   * least [SAME_ROW_EM] font sizes, or [DEFAULT_PITCH_EM] font sizes when there are none.
+   */
+  private fun linePitch(lines: List<TextLine>): Float {
+    val font = median(lines.map { it.fontSize })
+    val pitches = (1 until lines.size).map { lines[it].baseline - lines[it - 1].baseline }.filter { it >= SAME_ROW_EM * font }
+    return if (pitches.isEmpty()) DEFAULT_PITCH_EM * font else median(pitches)
   }
 
   private fun endsWithTerminal(
@@ -548,15 +608,33 @@ object Segmenter {
     while (end < text.length && text[end] in CLOSERS) end++
     var next = end
     while (next < text.length && text[next].isWhitespace()) next++
-    if (next >= text.length) return null
     val core = text.substring(0, end).trimEnd { it in CLOSERS }
     if (core.isEmpty() || core.last() !in SENTENCE_TERMINALS) return null
+    // A closing bracket set apart from the terminal by a space ("。 」") still closes this sentence.
+    while (next < text.length && text[next] in SPACED_CLOSERS) {
+      end = next + 1
+      while (end < text.length && text[end] in CLOSERS) end++
+      next = end
+      while (next < text.length && text[next].isWhitespace()) next++
+    }
+    if (next >= text.length) return null
+    if (end > core.length && continuesQuote(text, next, locale)) return null
     if (next == end && core.last() !in SPACELESS_TERMINALS) return null
     val nonFinalPeriod = core.last() == '.' && end == core.length && isNonFinalPeriod(lastToken(core), text, next, locale)
     if (nonFinalPeriod) return null
     if (startsWithLowercase(text, next) && !isOcrDottedCapitalI(text, core, end, next, locale, isOcr)) return null
     return next
   }
+
+  /**
+   * True when the text at [next], right after a closing bracket, carries the quoted sentence on
+   * into the sentence around it: in Japanese a quotative particle such as と or って.
+   */
+  private fun continuesQuote(
+    text: String,
+    next: Int,
+    locale: Locale,
+  ): Boolean = locale.language == "ja" && japaneseQuoteParticles.any { text.startsWith(it, next) }
 
   /**
    * Turkish OCR often reads a sentence-initial "İ" as "i". A lowercase "i" right after a single
@@ -636,7 +714,7 @@ object Segmenter {
         p.line[sentence.start] == 0 &&
           (0 until sentence.start).none { p.slot[it] == slot && p.line[it] == 0 && !p.text[it].isWhitespace() }
       val page = pages[slot]
-      if (!atPageTop || page.pageIndex == 0 || !startsAsContinuation(page.lines.first().text)) hasStart[slot] = true
+      if (!atPageTop || page.pageIndex == 0 || !mayContinue(page.lines.first().text)) hasStart[slot] = true
     }
     return hasStart
   }

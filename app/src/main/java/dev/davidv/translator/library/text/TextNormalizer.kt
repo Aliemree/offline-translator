@@ -13,6 +13,9 @@ enum class LineJoin {
 
   /** Join with one space. */
   SPACE,
+
+  /** Join without a space: both sides are in a script written without spaces between words. */
+  NONE,
 }
 
 /**
@@ -36,6 +39,15 @@ object TextNormalizer {
   private const val LINE_END_HYPHENS = "-\u2010\u2011"
 
   private const val BRACKETS = "()[]{}"
+
+  /** CJK symbols and punctuation, such as 。 、 「 」. */
+  private val CJK_PUNCTUATION = 0x3000..0x303F
+
+  /** Full-width and half-width forms, such as ！ ？ （ ）. */
+  private val FULL_WIDTH_FORMS = 0xFF00..0xFFEF
+
+  /** The katakana-hiragana prolonged sound mark ー, which Unicode assigns to no single script. */
+  private const val PROLONGED_SOUND_MARK = 0x30FC
 
   /**
    * Glyphs that broken Turkish font encodings emit in place of İ, ş and Ş. The mapped letter is
@@ -293,7 +305,9 @@ object TextNormalizer {
   /**
    * Decides how [previous] continues into [next]. A hyphen (ASCII, U+2010 or U+2011) before a
    * lowercase letter splits a word; a hyphen before an uppercase letter or digit belongs to a compound ("Uta-Napiştim") or a
-   * range ("1914-1918"); a hyphen after a space is a dash and never joins.
+   * range ("1914-1918"); a hyphen after a space is a dash and never joins. A line that ends and a
+   * line that starts in a script written without spaces (Chinese, Japanese, Thai and the like, or
+   * their full-width punctuation) join without a space, since a space there is not in the text.
    */
   fun joinKind(
     previous: String,
@@ -302,6 +316,9 @@ object TextNormalizer {
     val prev = previous.trimEnd()
     val following = next.trimStart()
     if (prev.endsWith(SOFT_HYPHEN)) return LineJoin.DROP_HYPHEN
+    if (prev.isNotEmpty() && following.isNotEmpty() && isSpaceless(prev.codePointBefore(prev.length)) && isSpaceless(following.codePointAt(0))) {
+      return LineJoin.NONE
+    }
     if (prev.length < 2 || prev.last() !in LINE_END_HYPHENS || following.isEmpty()) return LineJoin.SPACE
     val beforeHyphen = prev.codePointBefore(prev.length - 1)
     val first = following.codePointAt(0)
@@ -310,6 +327,26 @@ object TextNormalizer {
       Character.isLetterOrDigit(beforeHyphen) &&
         (Character.isUpperCase(first) || Character.isDigit(first)) -> LineJoin.KEEP_HYPHEN
       else -> LineJoin.SPACE
+    }
+  }
+
+  /**
+   * True for a character of a script written without spaces between words, or for the ideographic
+   * and full-width punctuation used with them. Hangul is left out: Korean puts spaces between words.
+   */
+  fun isSpaceless(codePoint: Int): Boolean {
+    if (codePoint in CJK_PUNCTUATION || codePoint in FULL_WIDTH_FORMS || codePoint == PROLONGED_SOUND_MARK) return true
+    return when (Character.UnicodeScript.of(codePoint)) {
+      Character.UnicodeScript.HAN,
+      Character.UnicodeScript.HIRAGANA,
+      Character.UnicodeScript.KATAKANA,
+      Character.UnicodeScript.BOPOMOFO,
+      Character.UnicodeScript.THAI,
+      Character.UnicodeScript.LAO,
+      Character.UnicodeScript.KHMER,
+      Character.UnicodeScript.MYANMAR,
+      -> true
+      else -> false
     }
   }
 

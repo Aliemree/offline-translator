@@ -314,6 +314,10 @@ class TextNormalizerTest {
     assertEquals(LineJoin.SPACE, TextNormalizer.joinKind("son.", "Yeni"))
     assertEquals(LineJoin.KEEP_HYPHEN, TextNormalizer.joinKind("Uta-", "Napiştim"))
     assertEquals(LineJoin.DROP_HYPHEN, TextNormalizer.joinKind("İstan-", "bul'a"))
+    assertEquals(LineJoin.NONE, TextNormalizer.joinKind("其の時", "ゆつくり"))
+    assertEquals(LineJoin.NONE, TextNormalizer.joinKind("だか", "ら。」"))
+    assertEquals(LineJoin.SPACE, TextNormalizer.joinKind("서울에", "갔다"))
+    assertEquals(LineJoin.SPACE, TextNormalizer.joinKind("其の時", "Tokyo"))
   }
 
   @Test
