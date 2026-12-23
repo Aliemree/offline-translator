@@ -129,7 +129,9 @@ class BookTextEndToEndTest {
 
   @After
   fun tearDown() {
-    stores.forEach { it.clear() }
+    // The stores are cleared on the main thread, where the view models hand their writes to
+    // persistScope, so every position write is a child of persistJob before it is joined.
+    InstrumentationRegistry.getInstrumentation().runOnMainSync { stores.forEach { it.clear() } }
     // Position writes and background text work finish before the database closes.
     runBlocking {
       persistJob.children.forEach { it.join() }

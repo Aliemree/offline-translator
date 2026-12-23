@@ -105,8 +105,9 @@ class ReaderScreenTest {
 
   @After
   fun tearDown() {
-    // The final position write runs on persistScope and must finish before the database closes.
-    store.clear()
+    // Every position write runs on persistScope and must finish before the database closes. The
+    // store is cleared on the main thread, where the view model hands its writes to persistScope.
+    InstrumentationRegistry.getInstrumentation().runOnMainSync { store.clear() }
     runBlocking { persistJob.children.forEach { it.join() } }
     db.close()
     booksDir.deleteRecursively()

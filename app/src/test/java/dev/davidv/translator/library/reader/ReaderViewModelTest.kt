@@ -388,6 +388,37 @@ class ReaderViewModelTest {
     assertEquals(0, documents.openCount())
   }
 
+  /**
+   * The owner of the persist scope closes the database once that scope's writes are joined, so a
+   * debounced write must belong to that scope and not to the view model's own scope.
+   */
+  @Test
+  fun debouncedWriteBelongsToPersistScopeAndOutlivesTheViewModel() {
+    val writes = SupervisorJob()
+    val scope = CoroutineScope(writes + dispatcher)
+    val store = ViewModelStore()
+    val factory =
+      object : ViewModelProvider.Factory {
+        @Suppress("UNCHECKED_CAST")
+        override fun <T : ViewModel> create(modelClass: Class<T>): T =
+          ReaderViewModel(bookId, repo, documents, preferences, SavedStateHandle(), scope) as T
+      }
+    val vm = ViewModelProvider(store, factory)[ReaderViewModel::class.java]
+    ready(vm)
+    vm.onVisiblePositionChanged(6, 0.25f)
+    scheduler.runCurrent()
+
+    scheduler.advanceTimeBy(ReaderViewModel.POSITION_DEBOUNCE_MS + 1)
+    scheduler.runCurrent()
+    assertTrue("the debounced write must run on the persist scope", writes.children.any())
+
+    store.clear()
+    awaitUntil { writes.children.none() }
+
+    assertEquals(6, position()!!.pageIndex)
+    assertEquals(0.25f, position()!!.pageOffsetFraction, 0f)
+  }
+
   private companion object {
     const val AWAIT_TIMEOUT_MS = 5_000L
   }

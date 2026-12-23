@@ -72,8 +72,9 @@ sealed interface ReaderUiState {
  * narration, follow it and move the reader with [requestPage].
  *
  * The position is written at most once per [POSITION_DEBOUNCE_MS] burst. [flushPosition] and
- * [onCleared] write a pending value at once, on [persistScope], so a position recorded while the
- * screen closes is not lost with the view model's own scope.
+ * [onCleared] write a pending value at once. Every write, debounced or not, runs on
+ * [persistScope]: a position recorded while the screen closes is not lost with the view model's
+ * own scope, and the owner of the database can join that scope before closing it.
  */
 class ReaderViewModel(
   private val bookId: String,
@@ -200,7 +201,7 @@ class ReaderViewModel(
       debounceJob =
         viewModelScope.launch {
           delay(POSITION_DEBOUNCE_MS)
-          takePending()?.let { write(it) }
+          takePending()?.let { persistScope.launch { write(it) } }
         }
     }
   }
