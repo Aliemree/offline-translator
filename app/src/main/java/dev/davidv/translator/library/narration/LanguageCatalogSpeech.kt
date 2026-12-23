@@ -12,7 +12,8 @@ import uniffi.bindings.CatalogException
 class LanguageCatalogSpeech(
   private val catalog: LanguageCatalog,
 ) : SpeechCatalog {
-  override fun hasTtsVoices(languageCode: String): Boolean = catalog.hasTtsVoices(languageCode)
+  // The catalog's own hasTtsVoices is true when a voice pack is offered, installed or not.
+  override fun hasTtsVoices(languageCode: String): Boolean = catalog.installedTtsVoices(languageCode).isNotEmpty()
 
   override fun planSpeechChunks(
     languageCode: String,

@@ -121,7 +121,8 @@ class NarrationRemote(
   ): NarrationRequestResult {
     val result =
       try {
-        controller().sendCustomCommand(command, args).await()
+        // The controller accepts calls only on the main thread; callers may be on any thread.
+        withContext(Dispatchers.Main.immediate) { controller().sendCustomCommand(command, args) }.await()
       } catch (e: CancellationException) {
         throw e
       } catch (e: Exception) {

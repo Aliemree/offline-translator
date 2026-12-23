@@ -90,9 +90,14 @@ class TranslatorApplication :
   @VisibleForTesting
   var narrationHasVoiceOverride: ((language: String) -> Boolean)? = null
 
-  /** Whether a speech voice for [language] is installed, so narration can read in it. */
+  /**
+   * Whether a speech voice for [language] is installed, so narration can read in it. The catalog's
+   * `hasTtsVoices` only says that a voice pack is offered for the language.
+   */
   fun narrationHasVoice(language: String): Boolean =
-    narrationHasVoiceOverride?.invoke(language) ?: catalogRepository.catalog.value.hasTtsVoices(language)
+    narrationHasVoiceOverride?.invoke(language) ?: catalogRepository.catalog.value
+      .installedTtsVoices(language)
+      .isNotEmpty()
 
   /** Book text engine shared by every reader; it reads the catalog published at call time. */
   val bookEngine: BookEngine by lazy {

@@ -144,7 +144,7 @@ private class AppVoiceSettings(
                 pack.voices.map { VoiceOptionSource(pack.packId, it.name, it.displayName) }
               }
             },
-            hasVoice = { catalog().hasTtsVoices(it) },
+            hasVoice = { catalog().installedTtsVoices(it).isNotEmpty() },
             resolveVoice = app.speechService::resolveVoice,
             setVoice = session::setVoice,
             clearBookVoice = session::clearBookVoice,

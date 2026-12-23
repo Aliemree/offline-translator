@@ -79,6 +79,10 @@ class NarrationService : MediaSessionService() {
         errorMessage = { getString(R.string.narration_error) },
       )
     player.addListener(playbackListener)
+    // Narration leaves the foreground as soon as it stops playing; Media3 would otherwise keep a
+    // paused service in the foreground for ten minutes. A play from the notification or a media
+    // button brings it back, since both are user actions the system lets start a foreground service.
+    setForegroundServiceTimeoutMs(0)
     setMediaNotificationProvider(
       DefaultMediaNotificationProvider
         .Builder(this)

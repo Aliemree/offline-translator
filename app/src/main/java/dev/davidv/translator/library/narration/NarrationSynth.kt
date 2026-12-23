@@ -46,6 +46,7 @@ interface NarrationSynth {
  * [NarrationSynthException] passes through [CatalogNarrationSynth] unchanged.
  */
 interface SpeechCatalog {
+  /** Whether a voice for [languageCode] is installed. */
   fun hasTtsVoices(languageCode: String): Boolean
 
   fun planSpeechChunks(
