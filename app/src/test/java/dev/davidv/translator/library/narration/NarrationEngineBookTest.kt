@@ -149,27 +149,53 @@ class NarrationEngineBookTest {
     }
 
   @Test
-  fun translationFailureStopsAfterCurrentAudio() =
+  fun failedPagesAreSkippedWithANote() =
     runTest {
-      val rig = Rig(this, listOf(List(3) { 1000L }, List(3) { 1000L }))
-      rig.pages.failures = mapOf(1 to TranslationFailedException("no sentence translated"))
-      rig.assertStopsAfterPageZero(NarrationError.TranslationFailed(1))
+      val rig = Rig(this, List(5) { List(2) { 1000L } })
+      rig.pages.failures =
+        mapOf(
+          1 to TranslationFailedException("no sentence translated"),
+          3 to PageExtractionException("ocr failed", reason = FailureReason.OCR_FAILED),
+        )
+      rig.engine.start(NarrationStart(0, null))
+      advanceTimeBy(8000)
+      runCurrent()
+
+      assertEquals(listOf(id(0), id(1), id(0, 2), id(1, 2), id(0, 4), id(1, 4)), rig.changes.map { it.id })
+      val expected =
+        listOf(
+          NarrationNote.PageSkipped(1, NarrationError.TranslationFailed(1)),
+          NarrationNote.PageSkipped(3, NarrationError.PageUnreadable(3, FailureReason.OCR_FAILED)),
+        )
+      assertEquals(expected, rig.engine.state.value.notes)
+      assertEquals(NarrationStatus.ENDED, rig.engine.state.value.status)
+      assertTrue("longest silence ${rig.sinks.single().longestStarvedMs} ms", rig.sinks.single().longestStarvedMs < 300)
     }
 
   @Test
-  fun missingPackStopsWithMissingPack() =
+  fun threeFailedPagesInARowStopAfterCurrentAudio() =
     runTest {
-      val rig = Rig(this, listOf(List(3) { 1000L }, List(3) { 1000L }))
-      rig.pages.failures = mapOf(1 to MissingPackException(MissingPackKind.TRANSLATION, "en"))
+      val rig = Rig(this, List(5) { List(3) { 1000L } })
+      rig.pages.failures = (1..3).associateWith { TranslationFailedException("no sentence translated") }
+      rig.assertStopsAfterPageZero(NarrationError.TranslationFailed(3))
+      val skipped = (1..2).map { NarrationNote.PageSkipped(it, NarrationError.TranslationFailed(it)) }
+      assertEquals(skipped, rig.engine.state.value.notes)
+    }
+
+  @Test
+  fun missingPackOnThreePagesStopsWithMissingPack() =
+    runTest {
+      val rig = Rig(this, List(5) { List(3) { 1000L } })
+      rig.pages.failures = (1..4).associateWith { MissingPackException(MissingPackKind.TRANSLATION, "en") }
       rig.assertStopsAfterPageZero(NarrationError.MissingPack(MissingPackKind.TRANSLATION, "en"))
     }
 
   @Test
-  fun unreadablePageStopsWithReason() =
+  fun unreadablePagesStopWithReason() =
     runTest {
-      val rig = Rig(this, listOf(List(3) { 1000L }, List(3) { 1000L }))
-      rig.pages.failures = mapOf(1 to PageExtractionException("ocr failed", reason = FailureReason.OCR_FAILED))
-      rig.assertStopsAfterPageZero(NarrationError.PageUnreadable(1, FailureReason.OCR_FAILED))
+      val rig = Rig(this, List(4) { List(3) { 1000L } })
+      rig.pages.failures = (1..3).associateWith { PageExtractionException("ocr failed", reason = FailureReason.OCR_FAILED) }
+      rig.assertStopsAfterPageZero(NarrationError.PageUnreadable(3, FailureReason.OCR_FAILED))
     }
 
   @Test
@@ -197,20 +223,51 @@ class NarrationEngineBookTest {
       runCurrent()
 
       val sink = rig.sinks.single()
-      val boundary = rig.frames(0, 0..2)
-      val stoppedAt = sink.pausedHeads.single()
-      assertTrue("stopped at $stoppedAt, boundary $boundary", stoppedAt in boundary..boundary + rig.pollFrames)
-      val state = rig.engine.state.value
-      assertEquals(NarrationStatus.PAUSED, state.status)
-      assertNull(state.sleep)
-      assertEquals(id(3), rig.positions.last())
+      rig.assertSleptBefore(id(3), rig.frames(0, 0..2))
+      assertEquals("nothing of the next sentence was played", rig.frames(0, 0..2), sink.lastHead)
+      assertEquals(id(2), rig.active())
+      assertEquals(1, rig.positions.count { it == id(3) })
 
       rig.engine.play()
       advanceTimeBy(500)
       runCurrent()
-      assertEquals(tag(3), sink.tagsAfterFlush(1).first())
+      assertEquals(0, sink.flushes)
+      assertEquals(listOf(tag(0), tag(1), tag(2), tag(3)), sink.tagsAfterFlush(0))
       assertEquals(id(3), rig.active())
       assertEquals(NarrationStatus.PLAYING, rig.engine.state.value.status)
+    }
+
+  @Test
+  fun endOfPageFollowsANavigation() =
+    runTest {
+      val rig = Rig(this, List(3) { List(3) { 2000L } })
+      rig.engine.start(NarrationStart(0, null))
+      advanceTimeBy(500)
+      runCurrent()
+      rig.engine.setSleepTimer(SleepTimer.EndOfPage)
+      rig.engine.nextPage()
+      advanceTimeBy(8000)
+      runCurrent()
+
+      assertEquals(listOf(id(0), id(0, 1), id(1, 1), id(2, 1)), rig.changes.map { it.id })
+      rig.assertSleptBefore(id(0, 2), rig.frames(1, 0..2))
+    }
+
+  @Test
+  fun endOfChapterIsDroppedWhenJumpingPastIt() =
+    runTest {
+      val rig = Rig(this, List(4) { List(2) { 1000L } })
+      rig.engine.setSleepTimer(SleepTimer.EndOfChapter(0))
+      rig.engine.start(NarrationStart(0, null))
+      advanceTimeBy(500)
+      runCurrent()
+      rig.engine.seekTo(NarrationStart(2, null))
+      advanceTimeBy(5000)
+      runCurrent()
+
+      assertNull(rig.engine.state.value.sleep)
+      assertEquals(listOf(id(0), id(0, 2), id(1, 2), id(0, 3), id(1, 3)), rig.changes.map { it.id })
+      assertEquals(NarrationStatus.ENDED, rig.engine.state.value.status)
     }
 
   @Test
@@ -247,7 +304,7 @@ class NarrationEngineBookTest {
       advanceTimeBy(4000)
       runCurrent()
 
-      assertEquals(listOf(id(0), id(0, 2), id(1, 2), id(0, 3)), rig.changes.map { it.id })
+      assertEquals(listOf(id(0), id(0, 2), id(1, 2)), rig.changes.map { it.id })
       rig.assertSleptBefore(id(0, 3), rig.frames(2, 0..1))
     }
 
@@ -326,6 +383,40 @@ class NarrationEngineBookTest {
       assertTrue("longest silence ${rig.sinks.single().longestStarvedMs} ms", rig.sinks.single().longestStarvedMs < 300)
       assertEquals(24, rig.changes.size)
       assertEquals(NarrationStatus.ENDED, rig.engine.state.value.status)
+    }
+
+  @Test
+  fun nextPageLoadDoesNotStarveSynthesis() =
+    runTest {
+      val queue = HeavyWorkQueue(StandardTestDispatcher(testScheduler))
+      val rig = Rig(this, List(3) { List(10) { 3000L } }, queue = queue)
+      rig.synth.delayMs = { 300L }
+      // A translated or scanned page holds the single queue slot for 12 s.
+      rig.pages.delayMs = (1..2).associateWith { 12_000L }
+      rig.engine.start(NarrationStart(0, null))
+      advanceTimeBy(100_000)
+      runCurrent()
+
+      assertEquals(30, rig.changes.size)
+      assertFalse("statuses ${rig.statuses}", NarrationStatus.BUFFERING in rig.statuses)
+      assertTrue("longest silence ${rig.sinks.single().longestStarvedMs} ms", rig.sinks.single().longestStarvedMs < 300)
+      assertEquals(NarrationStatus.ENDED, rig.engine.state.value.status)
+    }
+
+  @Test
+  fun shortPageDoesNotDelayTheNextPage() =
+    runTest {
+      val queue = HeavyWorkQueue(StandardTestDispatcher(testScheduler))
+      val rig = Rig(this, listOf(List(8) { 3000L }, List(1) { 2000L }, List(4) { 3000L }), queue = queue)
+      rig.synth.delayMs = { 300L }
+      rig.pages.delayMs = mapOf(2 to 5000L)
+      rig.engine.start(NarrationStart(0, null))
+      advanceTimeBy(45_000)
+      runCurrent()
+
+      assertEquals(13, rig.changes.size)
+      assertFalse("statuses ${rig.statuses}", NarrationStatus.BUFFERING in rig.statuses)
+      assertTrue("longest silence ${rig.sinks.single().longestStarvedMs} ms", rig.sinks.single().longestStarvedMs < 300)
     }
 
   private class Change(
@@ -433,6 +524,7 @@ class NarrationEngineBookTest {
       assertEquals(frames(0, 0..2), sink.written)
     }
 
+    /** Paused by the sleep timer when the output drained at [boundary], before any frame of [next] played. */
     fun assertSleptBefore(
       next: String,
       boundary: Long,
@@ -441,8 +533,9 @@ class NarrationEngineBookTest {
       assertEquals(NarrationStatus.PAUSED, state.status)
       assertNull(state.sleep)
       assertEquals(next, positions.last())
-      val stoppedAt = sinks.last().pausedHeads.single()
-      assertTrue("stopped at $stoppedAt, boundary $boundary", stoppedAt in boundary..boundary + pollFrames)
+      assertEquals(next, state.seekTarget?.segmentId)
+      assertFalse("$next was highlighted", changes.any { it.id == next })
+      assertEquals(boundary, sinks.last().pausedHeads.last())
     }
   }
 

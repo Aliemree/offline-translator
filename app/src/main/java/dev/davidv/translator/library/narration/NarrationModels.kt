@@ -175,6 +175,12 @@ sealed interface NarrationNote {
     val first: Int,
     val last: Int,
   ) : NarrationNote
+
+  /** Page [pageIndex] could not be read or translated and was passed over; [reason] says why. */
+  data class PageSkipped(
+    val pageIndex: Int,
+    val reason: NarrationError,
+  ) : NarrationNote
 }
 
 /** When narration pauses by itself. */
@@ -217,7 +223,9 @@ data class NarrationSnapshot(
  * Timing of [NarrationEngine]: the head is polled every [pollMs] and PCM is written in [sliceMs]
  * slices. Synthesis runs ahead of the writer by at most [maxAheadItems] items and [maxAheadMs] of
  * audio. [prefetchAheadMs] and [prefetchLastItems] decide when the next page is prepared, and
- * [maxConsecutiveFailures] failed sentences in a row stop narration.
+ * [maxConsecutiveFailures] failed sentences in a row stop narration. [maxAheadMs] also bounds the
+ * PCM held while the rest of the loaded pages is synthesized before the next page loads: 60 s of
+ * 16-bit mono audio is about 2.6 MB at 22.05 kHz.
  */
 data class EngineConfig(
   val pollMs: Long = 50,

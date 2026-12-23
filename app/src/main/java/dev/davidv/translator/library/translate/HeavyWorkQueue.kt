@@ -97,6 +97,12 @@ class HeavyWorkQueue(
     reevaluate()
   }
 
+  /** Removes [policy] when it is still the one set, so a policy set later by another owner stays. */
+  fun clearAdmission(policy: (priority: Int) -> Boolean) {
+    synchronized(lock) { if (admission === policy) admission = null }
+    reevaluate()
+  }
+
   private fun finish() {
     synchronized(lock) { running = false }
     startNext()

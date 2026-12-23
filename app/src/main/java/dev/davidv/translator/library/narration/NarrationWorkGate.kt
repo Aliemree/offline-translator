@@ -22,8 +22,9 @@ class NarrationWorkGate(
   private val thresholdMs: Long = 10_000,
 ) {
   /**
-   * Applies the gate to [queue] until the returned job is cancelled, which removes it. The queue
-   * re-evaluates waiting jobs whenever one of the inputs crosses its limit.
+   * Applies the gate to [queue] until the returned job is cancelled, which removes it unless another
+   * policy has replaced it meanwhile. The queue re-evaluates waiting jobs whenever one of the
+   * inputs crosses its limit.
    */
   fun attach(
     scope: CoroutineScope,
@@ -31,16 +32,17 @@ class NarrationWorkGate(
     readyAudioMs: StateFlow<Long>,
     lookaheadFull: StateFlow<Boolean>,
   ): Job {
-    queue.setAdmission { priority ->
+    val policy = { priority: Int ->
       priority <= HeavyWorkQueue.PRIORITY_NARRATED_PAGE || !playing.value || readyAudioMs.value >= thresholdMs || lookaheadFull.value
     }
+    queue.setAdmission(policy)
     val job =
       scope.launch {
         combine(playing, readyAudioMs, lookaheadFull) { isPlaying, ready, full -> Triple(isPlaying, ready >= thresholdMs, full) }
           .distinctUntilChanged()
           .collect { queue.reevaluate() }
       }
-    job.invokeOnCompletion { queue.setAdmission(null) }
+    job.invokeOnCompletion { queue.clearAdmission(policy) }
     return job
   }
 }

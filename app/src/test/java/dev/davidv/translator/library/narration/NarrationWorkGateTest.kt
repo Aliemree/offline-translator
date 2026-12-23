@@ -106,6 +106,25 @@ class NarrationWorkGateTest {
     }
 
   @Test
+  fun detachKeepsTheNewerGatesPolicy() =
+    runTest {
+      val queue = newQueue()
+      val first = attach(queue, Inputs())
+      val second = Inputs()
+      attach(queue, second)
+      first.cancel()
+      var ran = false
+      val visible = launch { queue.run(HeavyWorkQueue.PRIORITY_VISIBLE_PAGE) { ran = true } }
+      runCurrent()
+      assertEquals(false, ran)
+
+      second.playing.value = false
+      runCurrent()
+      assertTrue(ran)
+      visible.join()
+    }
+
+  @Test
   fun detachClearsPolicy() =
     runTest {
       val queue = newQueue()

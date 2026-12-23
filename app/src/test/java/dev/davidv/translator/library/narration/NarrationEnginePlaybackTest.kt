@@ -284,7 +284,8 @@ class NarrationEnginePlaybackTest {
   @Test
   fun skipsDuringPageLoadAccumulate() =
     runTest {
-      val rig = Rig(this, listOf(List(2) { 2000L }, List(4) { 1000L }, List(4) { 1000L }))
+      // Page 0 is long enough that page 2 is not prefetched before the jump, so the jump loads it.
+      val rig = Rig(this, listOf(List(2) { 20_000L }, List(4) { 1000L }, List(4) { 1000L }))
       rig.pages.delayMs = mapOf(2 to 300L)
       rig.engine.start(NarrationStart(0, null))
       advanceTimeBy(500)
