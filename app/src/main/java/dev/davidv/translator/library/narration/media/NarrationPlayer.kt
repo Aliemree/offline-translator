@@ -117,6 +117,19 @@ class NarrationPlayer(
   }
 
   /**
+   * Runs a sentence or page move ([action]). A move of playing or paused narration only moves; a
+   * move of ended or failed narration starts playback again, so it is a user's play and needs
+   * focus and no block, like [seek].
+   */
+  fun move(action: () -> Unit): NarrationRequestResult {
+    val status = host.state.value.snapshot.status
+    val moves = status == NarrationStatus.PAUSED || status in ACTIVE_STATUSES
+    if (!moves) playRefusal()?.let { return it }
+    action()
+    return NarrationRequestResult.ACCEPTED
+  }
+
+  /**
    * Why a user's play cannot start now, or null when it may: playback is blocked (no focus is
    * taken then, which would silence other apps for nothing) or focus was refused.
    */

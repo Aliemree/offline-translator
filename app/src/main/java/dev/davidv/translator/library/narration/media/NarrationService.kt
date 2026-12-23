@@ -173,10 +173,11 @@ class NarrationService : MediaSessionService() {
       val accepted = NarrationRequestResult.ACCEPTED
       val outcome: NarrationRequestResult? =
         when (customCommand.customAction) {
-          NarrationCommands.PREVIOUS_PAGE -> accepted.also { host.previousPage() }
-          NarrationCommands.NEXT_PAGE -> accepted.also { host.nextPage() }
-          NarrationCommands.PREVIOUS_SENTENCE -> accepted.also { host.previousSentence() }
-          NarrationCommands.NEXT_SENTENCE -> accepted.also { host.nextSentence() }
+          // A move of ended or failed narration plays again, so it passes the player's checks.
+          NarrationCommands.PREVIOUS_PAGE -> player.move(host::previousPage)
+          NarrationCommands.NEXT_PAGE -> player.move(host::nextPage)
+          NarrationCommands.PREVIOUS_SENTENCE -> player.move(host::previousSentence)
+          NarrationCommands.NEXT_SENTENCE -> player.move(host::nextSentence)
           NarrationCommands.START -> NarrationCommands.readStart(args)?.let { player.start(it.bookId, it.at) }
           NarrationCommands.SEEK -> NarrationCommands.readSeek(args)?.let { player.seek(it) }
           NarrationCommands.SLEEP -> NarrationCommands.readSleep(args)?.let { accepted.also { _ -> host.setSleepTimer(it.choice) } }

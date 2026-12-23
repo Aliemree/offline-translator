@@ -213,4 +213,21 @@ class NarrationServiceTest {
     assertEquals(NarrationRequestResult.FAILED, NarrationCommands.requestResult(-3))
     assertTrue(host.calls.isEmpty())
   }
+
+  @Test
+  fun movesThatWouldRestartPlaybackAreRefusedWhileBlocked() {
+    host.setStatus(NarrationStatus.ERROR)
+    idle()
+    host.blocked = true
+
+    for (action in listOf(
+      NarrationCommands.NEXT_SENTENCE,
+      NarrationCommands.PREVIOUS_SENTENCE,
+      NarrationCommands.NEXT_PAGE,
+      NarrationCommands.PREVIOUS_PAGE,
+    )) {
+      assertEquals(action, NarrationRequestResult.BLOCKED, NarrationCommands.requestResult(send(action).resultCode))
+    }
+    assertTrue(host.calls.isEmpty())
+  }
 }

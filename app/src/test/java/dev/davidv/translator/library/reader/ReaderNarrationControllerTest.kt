@@ -20,6 +20,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -114,7 +115,8 @@ class ReaderNarrationControllerTest {
     }
 
   private fun TestScope.controller(): ReaderNarrationController {
-    val controller = ReaderNarrationController(BOOK, ports, work(), stateWaitMs = 1_000, installWaitMs = 5_000)
+    val controller =
+      ReaderNarrationController(BOOK, ports, work(), stateWaitMs = 1_000, installWaitMs = 5_000, appearWaitMs = APPEAR_WAIT_MS)
     runCurrent()
     return controller
   }
@@ -313,6 +315,25 @@ class ReaderNarrationControllerTest {
     }
 
   @Test
+  fun queuedDownloadThatNeverAppearsFails() =
+    runTest {
+      bound(NarrationStatus.ERROR, NarrationError.NoVoice("tr"))
+      val controller = controller()
+      advanceUntilIdle()
+
+      controller.downloadVoice()
+      advanceTimeBy(APPEAR_WAIT_MS - 1)
+      runCurrent()
+      assertEquals(VoicePackDownload.Running(0), controller.voice.value?.download)
+      advanceTimeBy(2)
+      runCurrent()
+
+      assertEquals(VoicePackDownload.Failed, controller.voice.value?.download)
+      controller.onVoiceAction()
+      assertEquals(listOf("download:dfki", "download:dfki"), ports.calls)
+    }
+
+  @Test
   fun refusedEnqueueShowsAFailedDownload() =
     runTest {
       bound(NarrationStatus.ERROR, NarrationError.NoVoice("tr"))
@@ -379,6 +400,7 @@ class ReaderNarrationControllerTest {
 
   private companion object {
     const val BOOK = "b1"
+    const val APPEAR_WAIT_MS = 10_000L
     val OFFER = ReaderVoiceOffer(language = "tr", languageName = "Türkçe", packId = "dfki", sizeBytes = 60_000_000, licenseRes = null)
   }
 }

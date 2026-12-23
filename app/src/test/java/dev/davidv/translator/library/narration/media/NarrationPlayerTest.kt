@@ -375,4 +375,32 @@ class NarrationPlayerTest {
     idle()
     assertEquals(NarrationRequestResult.ACCEPTED, player.seek(NarrationStart(1, null)))
   }
+
+  @Test
+  fun moveThatWouldStartPlaybackNeedsFocusAndNoBlock() {
+    host.setStatus(NarrationStatus.ENDED)
+    idle()
+    host.blocked = true
+    assertEquals(NarrationRequestResult.BLOCKED, player.move(host::nextSentence))
+    host.blocked = false
+    shadowOf(audioManager).setNextFocusRequestResponse(AudioManager.AUDIOFOCUS_REQUEST_FAILED)
+    assertEquals(NarrationRequestResult.NO_FOCUS, player.move(host::nextPage))
+    assertTrue(host.calls.isEmpty())
+
+    shadowOf(audioManager).setNextFocusRequestResponse(AudioManager.AUDIOFOCUS_REQUEST_GRANTED)
+    assertEquals(NarrationRequestResult.ACCEPTED, player.move(host::nextSentence))
+    assertEquals(listOf("nextSentence"), host.calls)
+  }
+
+  @Test
+  fun moveOfPausedNarrationOnlyMoves() {
+    host.setStatus(NarrationStatus.PAUSED)
+    idle()
+    host.blocked = true
+
+    assertEquals(NarrationRequestResult.ACCEPTED, player.move(host::previousSentence))
+
+    assertNull(shadowOf(audioManager).lastAudioFocusRequest)
+    assertEquals(listOf("previousSentence"), host.calls)
+  }
 }

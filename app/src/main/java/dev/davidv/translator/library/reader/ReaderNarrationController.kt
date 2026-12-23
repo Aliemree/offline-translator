@@ -128,6 +128,7 @@ class ReaderNarrationController(
   private val scope: CoroutineScope,
   private val stateWaitMs: Long = STATE_WAIT_MS,
   private val installWaitMs: Long = INSTALL_WAIT_MS,
+  private val appearWaitMs: Long = APPEAR_WAIT_MS,
 ) {
   private val mutableVoice = MutableStateFlow<ReaderVoiceUi?>(null)
 
@@ -254,6 +255,16 @@ class ReaderNarrationController(
   }
 
   private suspend fun follow(offer: ReaderVoiceOffer) {
+    // A queued download that never shows up in the download list has failed; it can be retried.
+    val appeared =
+      withTimeoutOrNull(appearWaitMs) {
+        ports.downloads(offer).first { it != null || ports.hasVoice(offer.language) }
+        true
+      } ?: false
+    if (!appeared) {
+      updateDownload(offer.language, VoicePackDownload.Failed)
+      return
+    }
     var seen = false
     // The download may enter the download list only after the enqueue returns, so its absence
     // means "ended" only once it was seen or the voice is already there.
@@ -332,6 +343,9 @@ class ReaderNarrationController(
 
     /** How long a finished download waits for the catalog to list the new voice. */
     const val INSTALL_WAIT_MS = 10_000L
+
+    /** How long a queued download may take to appear in the download list. */
+    const val APPEAR_WAIT_MS = 10_000L
     const val MESSAGE_BUFFER = 8
   }
 }
