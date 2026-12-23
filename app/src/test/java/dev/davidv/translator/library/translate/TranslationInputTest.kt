@@ -61,6 +61,26 @@ class TranslationInputTest {
   }
 
   @Test
+  fun turkishSuffixesAndWordsTakeTurkishCapitalsEvenWhenTheSourceHasTheSameLetters() {
+    assertEquals(
+      "DR. JEKYLL'İN EVİNDE BİR GECE",
+      TranslationInput.fromEngine("A NIGHT IN DR. JEKYLL'S HOUSE", "Dr. Jekyll'in evinde bir gece"),
+    )
+    assertEquals("NEDEN SMITH'İ ÖLDÜRDÜM", TranslationInput.fromEngine("WHY I KILLED SMITH", "Neden Smith'i öldürdüm"))
+    assertEquals("FİLM", TranslationInput.fromEngine("THE FILM", "Film"))
+    assertEquals("YENİ BİR FİLM", TranslationInput.fromEngine("A NEW FILM", "Yeni bir film"))
+    assertEquals("PHILEAS FOGG'UN İÇİNDE OLDUĞU", TranslationInput.fromEngine("IN WHICH PHILEAS FOGG IS", "Phileas Fogg'un içinde olduğu"))
+    assertEquals("SMITH'İ KİM ÖLDÜRDÜ", TranslationInput.fromEngine("WHO KILLED SMITH", "Smith'i kim öldürdü"))
+    // The engine often answers a heading in word capitals; a capital there marks no name.
+    assertEquals("RADYO VE FİLM", TranslationInput.fromEngine("THE RADIO AND THE FILM", "Radyo Ve Film"))
+    assertEquals("MR. SMITH'İN FİLMİ", TranslationInput.fromEngine("THE FILM OF MR. SMITH", "Mr. Smith'in Filmi"))
+    assertEquals(
+      "DR. JEKYLL'İN EVİNDE BİR GECE",
+      TranslationInput.fromEngine("A NIGHT IN DR. JEKYLL'S HOUSE", "Dr. Jekyll'in Evinde Bir Gece"),
+    )
+  }
+
+  @Test
   fun arabicVowelSignsAndTatweelAreRemovedForTheEngine() {
     assertEquals("ذهب الولد إلى المدرسة صباحا.", TranslationInput.forEngine("ذَهَبَ الوَلَدُ إِلَى المَدْرَسَةِ صَبَاحًا.", "ar"))
     assertEquals("کتاب خود را به مدرسه بردم.", TranslationInput.forEngine("کِتابِ خود را به مَدرِسه بُردَم.", "fa"))
@@ -167,5 +187,17 @@ class TranslationInputTest {
     assertFalse(TranslationInput.missingNumbersAreWords("Am 4. Mai 1771", "17 Mayıs 2017'de"))
     assertFalse(TranslationInput.missingNumbersAreWords("Took 10 of them", "Onları aldı."))
     assertFalse(TranslationInput.missingNumbersAreWords("In 1975.", "1975'te."))
+  }
+
+  @Test
+  fun numberWordsThatAreAlsoOrdinaryWordsAreNoProofTheNumberSurvived() {
+    assertFalse(TranslationInput.missingNumbersAreWords("Chapter 1: A Strange Man", "Bölüm: Garip Bir Adam"))
+    assertFalse(TranslationInput.missingNumbersAreWords("On 7 May he ate the bread.", "Mayıs ayında ekmeği yedi."))
+    assertFalse(TranslationInput.missingNumbersAreWords("He paid 1000 francs and rode away.", "Frank ödedi ve atına bin dedi."))
+    assertFalse(TranslationInput.missingNumbersAreWords("He saw 100 faces.", "Yüz yüz gördü."))
+    assertFalse(TranslationInput.missingNumbersAreWords("Took 10 of them", "On tanesini aldı."))
+    assertTrue(TranslationInput.missingNumbersAreWords("Chapter 1", "Birinci bölüm"))
+    assertTrue(TranslationInput.missingNumbersAreWords("Day 7", "Yedinci gün"))
+    assertTrue(TranslationInput.missingNumbersAreWords("He was 12.", "On iki yaşındaydı."))
   }
 }

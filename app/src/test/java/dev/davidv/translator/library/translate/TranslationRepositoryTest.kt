@@ -351,6 +351,28 @@ class TranslationRepositoryTest {
     }
 
   @Test
+  fun numberLostBehindAnOrdinaryWordIsTriedAgainBehindAPlaceholder() =
+    runBlocking {
+      val source = "Chapter 1: A Strange Man"
+      engine.translate = { if (it == source) "Bölüm: Garip Bir Adam" else "Bölüm [1]: Garip Bir Adam" }
+      val result = translate(segments(source))
+      assertEquals(listOf("Bölüm 1: Garip Bir Adam"), result.texts())
+      assertEquals(listOf(TranslationStatus.TRANSLATED), result.map { it.status })
+      assertEquals(listOf(listOf(source), listOf("Chapter [1]: A Strange Man")), engine.translateCalls)
+    }
+
+  @Test
+  fun retryThatLosesThePlaceholderKeepsTheFirstTranslation() =
+    runBlocking {
+      val source = "On 7 May he ate the bread."
+      engine.translate = { if (it == source) "Mayıs ayında ekmeği yedi." else "Mayıs ayında ekmek yedi." }
+      val result = translate(segments(source))
+      assertEquals(listOf("Mayıs ayında ekmeği yedi."), result.texts())
+      assertEquals(listOf(TranslationStatus.SUSPECT), result.map { it.status })
+      assertEquals(2, engine.translateCalls.size)
+    }
+
+  @Test
   fun numbersRestoredAfterARetryAreWrittenInAsciiDigits() =
     runBlocking {
       engine.pairs = setOf("ar" to "tr")

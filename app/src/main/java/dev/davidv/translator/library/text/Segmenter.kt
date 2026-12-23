@@ -571,7 +571,8 @@ object Segmenter {
    * Scripts without letter case (Arabic, Hebrew, Persian, Chinese, Japanese and the like) cannot
    * show a continuation by case, and extractors often give every line or two of their paragraphs
    * a block of its own; such a next block continues only when it starts with a caseless letter,
-   * is set in the same type size, is not indented on its start side, the block before it ends with
+   * is set in the same type size (not checked on OCR pages, whose box heights vary with the
+   * letters of each line), is not indented on its start side, the block before it ends with
    * a line that reaches the end side of the text as a wrapped line does (see [LINE_END_SHARE]) and,
    * on the same page, follows that block without a gap of a blank line. A heading, a note in
    * smaller type or a title line thus stays apart from the body text after it.
@@ -597,7 +598,7 @@ object Segmenter {
     if (!ocr && lettered && sizes.first < OTHER_SIZE_RATIO * sizes.second) return false
     if (startsAsContinuation(first.text)) return true
     if (!startsCaseless(first.text) || isIndented(first, pages[next.slot].lines)) return false
-    if (sizes.second - sizes.first > SAME_SIZE_SHARE * sizes.second) return false
+    if (!ocr && sizes.second - sizes.first > SAME_SIZE_SHARE * sizes.second) return false
     if (!reachesLineEnd(last, pages[previous.slot].lines)) return false
     if (previous.slot != next.slot) return true
     return first.baseline > last.baseline && first.baseline - last.baseline < GAP_PITCHES * linePitch(pages[next.slot].lines)

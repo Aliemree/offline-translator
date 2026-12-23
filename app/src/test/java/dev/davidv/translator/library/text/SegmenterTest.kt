@@ -769,6 +769,17 @@ class SegmenterTest {
   }
 
   @Test
+  fun caselessOcrSentenceCrossesPageDespiteUnevenBoxHeights() {
+    val ar = Locale.forLanguageTag("ar")
+    val pages =
+      listOf(
+        PageText(0, PageOrigin.OCR, listOf(columnLine("وقد كساني كسوة", 0, 0f, rtl = true).copy(fontSize = 50f)), emptyList()),
+        PageText(1, PageOrigin.OCR, listOf(columnLine("مليحة فاخرة.", 0, 0f, rtl = true).copy(fontSize = 44f)), emptyList()),
+      )
+    assertEquals(listOf("وقد كساني كسوة مليحة فاخرة."), Segmenter.paneSegments(pages, 1, ar).map { it.text })
+  }
+
+  @Test
   fun japaneseLinesJoinWithoutSpace() {
     val ja = Locale.JAPANESE
     val page =

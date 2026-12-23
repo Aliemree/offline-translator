@@ -27,6 +27,16 @@ internal object TranslationInput {
   /** Fewest capitals of a segment written in capitals, so "OK" or "I" alone are left as they are. */
   private const val MIN_CAPITALS = 3
 
+  /** Apostrophes that set a Turkish suffix off a name or a number ("Jekyll'in", "4'te"). */
+  private const val APOSTROPHES = "'’"
+
+  /**
+   * Readings of a number that are also common Turkish words: "bir" (a), "yedi" (ate), "bin" (get
+   * on), "altı" (under it), "yüz" (face, swim), "on" (front), "yetmiş" (reached). Only their
+   * ordinal form ("birinci", "yedinci") shows that a number was read.
+   */
+  private val AMBIGUOUS_READINGS = setOf("bir", "yedi", "bin", "altı", "yüz", "on", "yetmiş")
+
   private val spaces = Regex(" {2,}")
   private val romanNumerals = Regex("^[IVXLCDM]+$")
   private val wellFormedRoman = Regex("^(?=[IVXLCDM])M{0,3}(CM|CD|D?C{0,3})(XC|XL|L?X{0,3})(IX|IV|V?I{0,3})$")
@@ -65,9 +75,11 @@ internal object TranslationInput {
 
   /**
    * The engine's [translated] text of [text], in capitals when [text] is written in capitals. A
-   * word the engine copied from [text] (a name, a Roman numeral) is put back as it is written
-   * there, so "Louis XIV" comes back as "LOUIS XIV"; every other word follows Turkish rules
-   * ("hikayesi" is "HİKAYESİ").
+   * word the engine copied from [text] is put back as it is written there, so "Louis XIV" comes
+   * back as "LOUIS XIV"; every other word follows Turkish rules ("hikayesi" is "HİKAYESİ"). A word
+   * counts as copied when its letters are a word of [text] and it is a Roman numeral or reads as a
+   * name (see [isName]). A suffix after an apostrophe ("Jekyll'in") and an ordinary word spelled
+   * like a source word ("Film", "in") thus take Turkish capitals ("JEKYLL'İN", "FİLM").
    */
   fun fromEngine(
     text: String,
@@ -75,10 +87,58 @@ internal object TranslationInput {
   ): String {
     if (!isCapitalized(text)) return translated
     val sourceWords = letterRun.findAll(text).mapTo(HashSet()) { it.value }
-    return letterRun.replace(translated) { match ->
-      val copied = match.value.uppercase(Locale.ROOT)
-      if (copied in sourceWords) copied else match.value.uppercase(turkish)
+    val sourceFirst = letterRun.find(text)?.value
+    val words = letterRun.findAll(translated).filterNot { follows(translated, it.range.first) }.toList()
+    val copied = words.map { match -> match.value.uppercase(Locale.ROOT).takeIf { it in sourceWords } }
+    val capitalized = words.indices.map { copied[it] != null && words[it].value.first().isUpperCase() }
+    val titleCase = words.size > 1 && words.all { it.value.first().isUpperCase() }
+    val kept = HashSet<IntRange>()
+    for (i in words.indices) {
+      val source = copied[i] ?: continue
+      val firstInBoth = i == 0 && source == sourceFirst
+      if (isRomanNumeral(source) || (capitalized[i] && (firstInBoth || isName(i, words, capitalized, translated, titleCase)))) kept += words[i].range
     }
+    return letterRun.replace(translated) { match ->
+      if (match.range in kept) match.value.uppercase(Locale.ROOT) else match.value.uppercase(turkish)
+    }
+  }
+
+  /** True when the letter at [index] of [text] comes right after an apostrophe, as a Turkish suffix does. */
+  private fun follows(
+    text: String,
+    index: Int,
+  ): Boolean = index > 0 && text[index - 1] in APOSTROPHES
+
+  /**
+   * True when the capitalized source word [i] of [words] reads as a name. Inside a sentence the
+   * engine writes in lowercase, a capital marks a name. The first word, and every word of a
+   * translation the engine gave in word capitals ([titleCase]: "Radyo Ve Film"), has a capital
+   * anyway; such a word counts as a name only when a Turkish suffix follows it ("Smith'i") or a
+   * capitalized source word stands next to it ("Phileas Fogg", "Louis XIV").
+   */
+  private fun isName(
+    i: Int,
+    words: List<MatchResult>,
+    capitalized: List<Boolean>,
+    translated: String,
+    titleCase: Boolean,
+  ): Boolean {
+    if (i > 0 && !titleCase) return true
+    val end = words[i].range.last + 1
+    if (end < translated.length && translated[end] in APOSTROPHES) return true
+    val before = i > 0 && capitalized[i - 1] && adjacent(translated, words[i - 1], words[i])
+    val after = i + 1 < words.size && capitalized[i + 1] && adjacent(translated, words[i], words[i + 1])
+    return before || after
+  }
+
+  /** True when only spaces, or an abbreviation dot and spaces ("Mr. Smith"), separate two words. */
+  private fun adjacent(
+    text: String,
+    first: MatchResult,
+    second: MatchResult,
+  ): Boolean {
+    val between = text.substring(first.range.last + 1, second.range.first)
+    return between.isNotEmpty() && between.trimStart('.').isBlank()
   }
 
   /**
@@ -223,7 +283,9 @@ internal object TranslationInput {
   /**
    * True when every number of [text] that [translated] lacks in digits is written there as a
    * Turkish number word ("3" as "üç gün", "10" as "onuncu"): the engine read the number right,
-   * and a second try behind placeholders would only make the sentence worse.
+   * and a second try behind placeholders would only make the sentence worse. A reading that is
+   * also an ordinary word ([AMBIGUOUS_READINGS]: "bir adam", "ekmeği yedi") counts only in its
+   * ordinal form, since the plain word does not show that the number survived.
    */
   fun missingNumbersAreWords(
     text: String,
@@ -235,7 +297,8 @@ internal object TranslationInput {
     val words = translated.lowercase(turkish)
     return missing.all { value ->
       val spoken = numericValue(value)?.let(TurkishNumberSuffix::spoken) ?: return@all false
-      Regex("(?<!\\p{L})${Regex.escape(spoken)}(?:[ıiuü]?nc[ıiuü])?(?!\\p{L})").containsMatchIn(words)
+      val ordinal = if (spoken in AMBIGUOUS_READINGS) "[ıiuü]?nc[ıiuü]" else "(?:[ıiuü]?nc[ıiuü])?"
+      Regex("(?<!\\p{L})${Regex.escape(spoken)}$ordinal(?!\\p{L})").containsMatchIn(words)
     }
   }
 
