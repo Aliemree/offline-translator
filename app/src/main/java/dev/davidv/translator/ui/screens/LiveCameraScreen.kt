@@ -435,6 +435,12 @@ private fun CameraSurface(
     // a new catalog over the same session, and rebuilding would swap the native pipeline out
     // from under the GL thread mid-frame.
     remember(catalog.planarHandle()) { LivePlanarOcrEngine(catalog.planarHandle(), workerScope) }
+
+  // Live OCR loads its models next to book narration's speech model; narration pauses so the two
+  // do not compete for memory and CPU while the camera runs.
+  LaunchedEffect(Unit) {
+    (context.applicationContext as? dev.davidv.translator.TranslatorApplication)?.pauseNarration()
+  }
   var previewSizePx by remember { mutableStateOf(androidx.compose.ui.unit.IntSize.Zero) }
 
   DisposableEffect(Unit) {

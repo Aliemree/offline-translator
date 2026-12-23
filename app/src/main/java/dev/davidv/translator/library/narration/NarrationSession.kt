@@ -1,0 +1,559 @@
+package dev.davidv.translator.library.narration
+
+import android.os.SystemClock
+import android.util.Log
+import dev.davidv.translator.AppSettings
+import dev.davidv.translator.ResolvedVoice
+import dev.davidv.translator.VoiceOverride
+import dev.davidv.translator.encodeVoiceOverride
+import dev.davidv.translator.library.BookTextServices
+import dev.davidv.translator.library.LibraryRepository
+import dev.davidv.translator.library.data.BookEntity
+import dev.davidv.translator.library.data.BookSettingsDao
+import dev.davidv.translator.library.data.BookSettingsEntity
+import dev.davidv.translator.library.narration.audio.AudioSinkFactory
+import dev.davidv.translator.library.text.ChapterIndex
+import dev.davidv.translator.library.text.FailureReason
+import dev.davidv.translator.library.text.MissingPackException
+import dev.davidv.translator.library.text.MissingPackKind
+import dev.davidv.translator.library.text.PageExtractionException
+import dev.davidv.translator.parseVoiceOverride
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+
+/** When narration pauses by itself, as the user picks it. */
+sealed interface SleepChoice {
+  /** After [minutes] minutes, at the end of the sentence being heard then; one of [CHOICES]. */
+  data class Minutes(
+    val minutes: Int,
+  ) : SleepChoice {
+    init {
+      require(minutes in CHOICES) { "Sleep timer of $minutes minutes is not offered" }
+    }
+
+    companion object {
+      val CHOICES = listOf(15, 30, 45, 60)
+    }
+  }
+
+  /** After the last sentence of the page being read. */
+  data object EndOfPage : SleepChoice
+
+  /** After the last sentence of the chapter being read; offered only when the book has chapters. */
+  data object EndOfChapter : SleepChoice
+}
+
+/**
+ * What the app-wide narration shows. [bookId] is null when no book is bound. [voiceLanguage] is
+ * null while the book language is unknown; the reader then asks the user for it. [chapters] is
+ * true when the book has a usable table of contents, so "end of chapter" can be offered.
+ */
+data class NarrationUiState(
+  val bookId: String? = null,
+  val bookTitle: String? = null,
+  val readMode: ReadMode = ReadMode.TRANSLATION,
+  val voiceLanguage: String? = null,
+  val chapters: Boolean = false,
+  val snapshot: NarrationSnapshot = NarrationSnapshot(),
+)
+
+/** The narration controls the media service, the reader and the voice settings use. */
+interface NarrationHost {
+  val state: StateFlow<NarrationUiState>
+
+  /**
+   * Narrates [bookId] from [at], or from its saved position when null, stopping any other book
+   * first.
+   */
+  suspend fun startBook(
+    bookId: String,
+    at: NarrationStart? = null,
+  )
+
+  fun play()
+
+  fun pause()
+
+  fun stop()
+
+  fun nextSentence()
+
+  fun previousSentence()
+
+  fun nextPage()
+
+  fun previousPage()
+
+  fun seekTo(at: NarrationStart)
+
+  fun setSpeed(speed: Float)
+
+  fun setSleepTimer(choice: SleepChoice?)
+}
+
+/**
+ * Gives components that run without a screen, such as the media service, the app's narration
+ * host. An interface rather than the application class, so tests can provide their own host.
+ */
+interface NarrationHostProvider {
+  /** The app-wide narration host, with application services initialized first when needed. */
+  fun narrationHost(): NarrationHost
+}
+
+/**
+ * The app's single narration: binds one book at a time to a [NarrationEngine], applies the book's
+ * read mode and voice, saves the narrated sentence as the book's reading position and resumes from
+ * it.
+ *
+ * A book is read in its own language or as a Turkish translation ([NarrationSourceResolver]).
+ * Its voice is the book's own choice when that voice is installed for the voice language
+ * ([voiceInstalled]), else the global speech setting; its speed is the book's own, else the
+ * global one ([resolveVoice]). Without an installed voice ([hasVoice]) no engine is built and the
+ * state reports [NarrationError.NoVoice].
+ *
+ * Every sentence change is queued at once to a [NarrationPositionWriter], which stores only the
+ * newest sentence and never blocks the engine. While an engine is bound, a [NarrationWorkGate]
+ * keeps page work in [BookTextServices.heavyWork] from cutting the audio; it is removed when the
+ * engine is stopped. Deleting the narrated book stops its narration and clears the state.
+ *
+ * Calls from different threads are safe: book changes run one at a time, and a [stop] or a
+ * newer [startBook] cancels a start still in progress.
+ */
+class NarrationSession(
+  private val bookText: BookTextServices,
+  private val library: LibraryRepository,
+  private val settingsDao: BookSettingsDao,
+  private val resolveVoice: suspend (language: String, override: VoiceOverride?, speed: Float?) -> ResolvedVoice,
+  private val hasVoice: (language: String) -> Boolean,
+  private val voiceInstalled: (language: String, voice: VoiceOverride) -> Boolean,
+  private val updateSettings: ((AppSettings) -> AppSettings) -> Unit,
+  private val synth: () -> NarrationSynth,
+  private val sinkFactory: () -> AudioSinkFactory,
+  private val prefs: NarrationPreferences,
+  private val scope: CoroutineScope,
+  private val nowMs: () -> Long = SystemClock::elapsedRealtime,
+  private val engineDispatcher: () -> CoroutineDispatcher = NarrationEngine::confinedDispatcher,
+  private val engineConfig: EngineConfig = EngineConfig(),
+  private val catalogDispatcher: CoroutineDispatcher = Dispatchers.IO,
+) : NarrationHost {
+  private class Binding(
+    val bookId: String,
+    val pageCount: Int,
+    val engine: NarrationEngine,
+    var source: NarrationSource,
+    val chapters: ChapterIndex?,
+    val job: Job,
+  ) {
+    fun release() {
+      engine.release()
+      job.cancel()
+    }
+  }
+
+  private sealed interface Resolution {
+    val state: NarrationUiState
+
+    /** Narration cannot run; [state] says why, or has no voice language while the language is unknown. */
+    data class Blocked(
+      override val state: NarrationUiState,
+    ) : Resolution
+
+    data class Ready(
+      override val state: NarrationUiState,
+      val source: NarrationSource,
+      val voice: ResolvedVoice,
+    ) : Resolution
+  }
+
+  private val mutableState = MutableStateFlow(NarrationUiState())
+  override val state: StateFlow<NarrationUiState> = mutableState.asStateFlow()
+
+  // Guards bound, generation and state writes, so a stopped or replaced binding never publishes.
+  private val lock = Any()
+  private var bound: Binding? = null
+
+  // Advanced by every start, stop and deletion; a book change in progress gives up once it moves.
+  private var generation = 0
+
+  // Book changes (start, read mode, voice) run one at a time.
+  private val changeLock = Mutex()
+
+  private val positions =
+    NarrationPositionWriter(scope) { bookId, page, segmentId -> library.saveNarrationPosition(bookId, page, segmentId) }
+
+  init {
+    library.addDeleteListener(::onBookDeleted)
+  }
+
+  override suspend fun startBook(
+    bookId: String,
+    at: NarrationStart?,
+  ) {
+    val token = synchronized(lock) { ++generation }
+    changeLock.withLock {
+      try {
+        val current = synchronized(lock) { if (generation == token) bound else return }
+        if (current?.bookId == bookId) {
+          current.engine.start(at ?: resumePoint(library.position(bookId)))
+          return
+        }
+        detach(token)?.release()
+        bind(bookId, at, token)
+      } catch (e: CancellationException) {
+        throw e
+      } catch (e: Exception) {
+        Log.w(TAG, "Narration of book $bookId could not start", e)
+        publish(token) { it.copy(snapshot = errorSnapshot(NarrationError.PageUnreadable(0, FailureReason.INTERNAL))) }
+      }
+    }
+  }
+
+  override fun play() {
+    val (binding, bookId) = synchronized(lock) { bound to mutableState.value.bookId }
+    val status = binding?.engine?.state?.value?.status
+    when {
+      binding != null && status == NarrationStatus.PAUSED -> binding.engine.play()
+      status in ACTIVE -> Unit
+      // Stopped, ended or failed: start again from the saved sentence.
+      bookId != null -> launchStart(bookId, null)
+    }
+  }
+
+  override fun pause() {
+    current()?.engine?.pause()
+  }
+
+  /** Stops narration and releases the engine and its output; the book stays selected. */
+  override fun stop() {
+    val released =
+      synchronized(lock) {
+        generation++
+        val binding = bound
+        bound = null
+        val speed = mutableState.value.snapshot.speed
+        mutableState.value = mutableState.value.copy(snapshot = NarrationSnapshot(speed = speed))
+        binding
+      }
+    released?.release()
+  }
+
+  override fun nextSentence() {
+    current()?.engine?.nextSentence()
+  }
+
+  override fun previousSentence() {
+    current()?.engine?.previousSentence()
+  }
+
+  override fun nextPage() {
+    current()?.engine?.nextPage()
+  }
+
+  override fun previousPage() {
+    current()?.engine?.previousPage()
+  }
+
+  /** Moves narration to [at]; with no engine bound, starts the selected book there. */
+  override fun seekTo(at: NarrationStart) {
+    val (binding, bookId) = synchronized(lock) { bound to mutableState.value.bookId }
+    when {
+      binding == null -> if (bookId != null) launchStart(bookId, at)
+      binding.engine.state.value.status == NarrationStatus.IDLE -> binding.engine.start(at)
+      else -> binding.engine.seekTo(at)
+    }
+  }
+
+  /** Changes the speed of the running narration only; [setVoice] stores a speed. */
+  override fun setSpeed(speed: Float) {
+    current()?.engine?.setSpeed(speed.coerceIn(MIN_SPEED, MAX_SPEED))
+  }
+
+  /**
+   * Sets the sleep timer of the running narration. [SleepChoice.EndOfChapter] ends at the last
+   * page of the chapter being read and is ignored when the book has no chapters.
+   */
+  override fun setSleepTimer(choice: SleepChoice?) {
+    val binding = current() ?: return
+    val timer =
+      when (choice) {
+        null -> null
+        is SleepChoice.Minutes -> SleepTimer.AtTime(nowMs() + choice.minutes * MILLIS_PER_MINUTE)
+        SleepChoice.EndOfPage -> SleepTimer.EndOfPage
+        SleepChoice.EndOfChapter -> {
+          val snapshot = binding.engine.state.value
+          val page = (snapshot.seekTarget ?: snapshot.active)?.pageIndex ?: return
+          SleepTimer.EndOfChapter(binding.chapters?.lastPageOfChapter(page) ?: return)
+        }
+      }
+    binding.engine.setSleepTimer(timer)
+  }
+
+  /**
+   * Stores [mode] for the selected book and applies it: a running narration continues in the new
+   * source after the sentence being heard, or stops with [NarrationError.NoVoice] when the new
+   * voice language has no voice.
+   */
+  suspend fun setReadMode(mode: ReadMode) {
+    val bookId = mutableState.value.bookId ?: return
+    settingsDao.insertIfAbsent(BookSettingsEntity(bookId, null, translate = false, viewMode = null))
+    settingsDao.setReadMode(bookId, mode.name)
+    refresh(bookId)
+  }
+
+  /**
+   * Stores [override] (null for the language default) and [speed] for the voice language of the
+   * selected book: for that book only when [bookOnly], else in the global speech settings, which
+   * the book then follows. A running narration switches to the result after the sentence being
+   * written.
+   */
+  suspend fun setVoice(
+    override: VoiceOverride?,
+    speed: Float,
+    bookOnly: Boolean,
+  ) {
+    val selected = mutableState.value
+    val language = selected.voiceLanguage ?: return
+    val bookId = selected.bookId
+    val clamped = speed.coerceIn(MIN_SPEED, MAX_SPEED)
+    if (bookOnly) {
+      if (bookId == null) return
+      settingsDao.insertIfAbsent(BookSettingsEntity(bookId, null, translate = false, viewMode = null))
+      settingsDao.setNarrationVoice(bookId, override?.let(::encode), clamped)
+    } else {
+      updateSettings { it.withNarrationVoice(language, override, clamped) }
+      if (bookId != null) settingsDao.setNarrationVoice(bookId, null, null)
+    }
+    if (bookId != null) refresh(bookId)
+  }
+
+  /** The book narrated last and where it resumes, or null when there is none or it was deleted. */
+  suspend fun lastBook(): Pair<String, NarrationStart>? {
+    val bookId = prefs.lastBookId ?: return null
+    if (library.book(bookId) == null) return null
+    return bookId to resumePoint(library.position(bookId))
+  }
+
+  private fun current(): Binding? = synchronized(lock) { bound }
+
+  private fun launchStart(
+    bookId: String,
+    at: NarrationStart?,
+  ) {
+    scope.launch { startBook(bookId, at) }
+  }
+
+  private suspend fun bind(
+    bookId: String,
+    at: NarrationStart?,
+    token: Int,
+  ) {
+    val book = library.book(bookId)
+    if (book == null) {
+      publish(token) { NarrationUiState() }
+      return
+    }
+    publish(token) { NarrationUiState(book.id, book.title, snapshot = NarrationSnapshot(status = NarrationStatus.PREPARING)) }
+    val resolution = resolve(book)
+    if (resolution !is Resolution.Ready) {
+      publish(token) { resolution.state }
+      return
+    }
+    val chapters = chapterIndex(bookId)
+    val start = at ?: resumePoint(library.position(bookId))
+    // The book may have been deleted while its language was resolved.
+    if (library.book(bookId) == null) {
+      publish(token) { NarrationUiState() }
+      return
+    }
+
+    val job = SupervisorJob(scope.coroutineContext[Job])
+    val bindingScope = CoroutineScope(scope.coroutineContext + job)
+    val voice = resolution.voice
+    val engine =
+      NarrationEngine(
+        scope = scope,
+        dispatcher = engineDispatcher(),
+        synth = synth(),
+        sinkFactory = sinkFactory(),
+        pages = NarrationScript(bookText.access(bookId), book.pageCount, resolution.source),
+        voice = NarrationVoice(voice.packId, voice.voiceName),
+        speed = voice.speed,
+        nowMs = nowMs,
+        config = engineConfig,
+        onPosition = { page, segmentId -> positions.post(bookId, page, segmentId) },
+      )
+    val binding = Binding(bookId, book.pageCount, engine, resolution.source, chapters, job)
+    val accepted =
+      synchronized(lock) {
+        if (generation != token) {
+          false
+        } else {
+          bound = binding
+          mutableState.value = resolution.state.copy(chapters = chapters?.available == true, snapshot = engine.state.value)
+          true
+        }
+      }
+    if (!accepted) {
+      binding.release()
+      return
+    }
+    val playing =
+      engine.state
+        .map { it.status in ACTIVE }
+        .stateIn(bindingScope, SharingStarted.Eagerly, engine.state.value.status in ACTIVE)
+    NarrationWorkGate(bookText.heavyWork).attach(bindingScope, playing, engine.readyAudioMs, engine.lookaheadFull)
+    bindingScope.launch {
+      engine.state.collect { snapshot ->
+        synchronized(lock) {
+          if (bound === binding) mutableState.value = mutableState.value.copy(snapshot = snapshot)
+        }
+      }
+    }
+    prefs.lastBookId = bookId
+    engine.start(start)
+  }
+
+  /** Re-reads the read mode and voice of [bookId] and applies them to the state and a running engine. */
+  private suspend fun refresh(bookId: String) {
+    val token = synchronized(lock) { generation }
+    changeLock.withLock {
+      val book = library.book(bookId) ?: return
+      val resolution = resolve(book)
+      val binding = synchronized(lock) { bound?.takeIf { it.bookId == bookId && generation == token } }
+      when {
+        binding == null -> publish(token) { if (it.bookId == bookId) resolution.state.copy(chapters = it.chapters) else it }
+        resolution !is Resolution.Ready -> {
+          detach(token)?.release()
+          publish(token) { resolution.state.copy(chapters = it.chapters) }
+        }
+        else -> {
+          if (resolution.source != binding.source) {
+            binding.source = resolution.source
+            binding.engine.setPages(NarrationScript(bookText.access(bookId), binding.pageCount, resolution.source))
+          }
+          binding.engine.setVoice(NarrationVoice(resolution.voice.packId, resolution.voice.voiceName))
+          binding.engine.setSpeed(resolution.voice.speed)
+          publish(token) { it.copy(readMode = resolution.state.readMode, voiceLanguage = resolution.state.voiceLanguage) }
+        }
+      }
+    }
+  }
+
+  /** How [book] is narrated now, or why it cannot be. */
+  private suspend fun resolve(book: BookEntity): Resolution {
+    val base = NarrationUiState(bookId = book.id, bookTitle = book.title)
+    val language =
+      try {
+        bookText.bookLanguage(book.id)
+      } catch (e: MissingPackException) {
+        return Resolution.Blocked(base.copy(snapshot = errorSnapshot(NarrationError.MissingPack(MissingPackKind.OCR, null))))
+      } catch (e: PageExtractionException) {
+        return Resolution.Blocked(base.copy(snapshot = errorSnapshot(NarrationError.PageUnreadable(0, e.reason))))
+      }
+    val settings = settingsDao.get(book.id)
+    val readMode = parseReadMode(settings?.readMode)
+    val withMode = base.copy(readMode = readMode)
+    val source = NarrationSourceResolver.resolve(language, readMode) ?: return Resolution.Blocked(withMode)
+    val state = withMode.copy(voiceLanguage = source.voiceLanguage)
+    val voiceLanguage = source.voiceLanguage
+    if (!withContext(catalogDispatcher) { hasVoice(voiceLanguage) }) {
+      return Resolution.Blocked(state.copy(snapshot = errorSnapshot(NarrationError.NoVoice(voiceLanguage))))
+    }
+    val bookVoice =
+      parseVoiceOverride(settings?.voiceName)?.let { voice ->
+        voice.takeIf { withContext(catalogDispatcher) { voiceInstalled(voiceLanguage, voice) } }
+      }
+    val voice = resolveVoice(voiceLanguage, bookVoice, settings?.speechSpeed)
+    return Resolution.Ready(state.copy(snapshot = NarrationSnapshot(speed = voice.speed)), source, voice)
+  }
+
+  private suspend fun chapterIndex(bookId: String): ChapterIndex? =
+    try {
+      bookText.chapterIndex(bookId)
+    } catch (e: PageExtractionException) {
+      null
+    }
+
+  /** Takes the binding unless a newer start, stop or deletion came after [token]. */
+  private fun detach(token: Int): Binding? =
+    synchronized(lock) {
+      if (generation != token) return null
+      val binding = bound
+      bound = null
+      binding
+    }
+
+  /** Replaces the state unless a newer start, stop or deletion came after [token]. */
+  private inline fun publish(
+    token: Int,
+    update: (NarrationUiState) -> NarrationUiState,
+  ) {
+    synchronized(lock) {
+      if (generation == token) mutableState.value = update(mutableState.value)
+    }
+  }
+
+  private suspend fun onBookDeleted(bookId: String) {
+    positions.forget(bookId)
+    var released: Binding? = null
+    synchronized(lock) {
+      if (mutableState.value.bookId == bookId || bound?.bookId == bookId) {
+        generation++
+        released = bound
+        bound = null
+        mutableState.value = NarrationUiState()
+      }
+    }
+    released?.release()
+    if (prefs.lastBookId == bookId) prefs.lastBookId = null
+  }
+
+  private companion object {
+    const val TAG = "NarrationSession"
+    const val MIN_SPEED = 0.5f
+    const val MAX_SPEED = 2.0f
+    const val MILLIS_PER_MINUTE = 60_000L
+    val ACTIVE = setOf(NarrationStatus.PLAYING, NarrationStatus.BUFFERING, NarrationStatus.PREPARING)
+
+    fun errorSnapshot(error: NarrationError) = NarrationSnapshot(status = NarrationStatus.ERROR, error = error)
+
+    fun parseReadMode(stored: String?): ReadMode = runCatching { ReadMode.valueOf(stored.orEmpty()) }.getOrNull() ?: ReadMode.TRANSLATION
+
+    fun encode(voice: VoiceOverride): String = voice.packId?.let { encodeVoiceOverride(it, voice.voiceName) } ?: voice.voiceName
+  }
+}
+
+/**
+ * These settings with [voice] (null for the language default) and [speed] as the global speech
+ * choice for [language], in the keys the speech service reads: the voice in
+ * [AppSettings.ttsVoiceOverrides] and the speed under `"$language:$voiceName"`. Without a voice
+ * the speed becomes the default speed, as in the translator screen.
+ */
+internal fun AppSettings.withNarrationVoice(
+  language: String,
+  voice: VoiceOverride?,
+  speed: Float,
+): AppSettings =
+  if (voice == null) {
+    copy(ttsVoiceOverrides = ttsVoiceOverrides - language, ttsPlaybackSpeed = speed)
+  } else {
+    val encoded = voice.packId?.let { encodeVoiceOverride(it, voice.voiceName) } ?: voice.voiceName
+    copy(
+      ttsVoiceOverrides = ttsVoiceOverrides + (language to encoded),
+      ttsPlaybackSpeedOverrides = ttsPlaybackSpeedOverrides + ("$language:${voice.voiceName}" to speed),
+    )
+  }

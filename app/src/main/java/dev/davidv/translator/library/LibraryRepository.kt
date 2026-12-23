@@ -2,9 +2,11 @@ package dev.davidv.translator.library
 
 import android.content.Context
 import android.database.sqlite.SQLiteConstraintException
+import android.database.sqlite.SQLiteException
 import android.graphics.Bitmap
 import android.net.Uri
 import android.provider.OpenableColumns
+import android.util.Log
 import androidx.room.withTransaction
 import dev.davidv.translator.library.data.BookEntity
 import dev.davidv.translator.library.data.BookWithPosition
@@ -216,6 +218,29 @@ class LibraryRepository(
     }
   }
 
+  /**
+   * Stores [segmentId] on [pageIndex] as the narration position of [bookId] in one transaction,
+   * keeping the reader's page offset. Nothing is written once the book is no longer in the
+   * library, so a deleted book never gets a position back. A database error is logged, not
+   * thrown: losing one position must not stop narration.
+   */
+  suspend fun saveNarrationPosition(
+    bookId: String,
+    pageIndex: Int,
+    segmentId: String,
+  ) {
+    try {
+      db.withTransaction {
+        if (bookDao.getById(bookId) != null) {
+          val offset = db.readingPositionDao().get(bookId)?.pageOffsetFraction ?: 0f
+          db.readingPositionDao().upsert(ReadingPositionEntity(bookId, pageIndex, offset, segmentId, clock()))
+        }
+      }
+    } catch (e: SQLiteException) {
+      Log.w(TAG, "Narration position of book $bookId was not saved", e)
+    }
+  }
+
   suspend fun position(bookId: String): ReadingPositionEntity? = db.readingPositionDao().get(bookId)
 
   fun observeBookmarks(bookId: String): Flow<List<BookmarkEntity>> = db.bookmarkDao().observe(bookId)
@@ -338,6 +363,7 @@ class LibraryRepository(
   }
 
   private companion object {
+    const val TAG = "LibraryRepository"
     const val TMP_PREFIX = "tmp_"
     const val COVER_SUFFIX = "_cover.png"
     const val PDF_MAGIC = "%PDF-"

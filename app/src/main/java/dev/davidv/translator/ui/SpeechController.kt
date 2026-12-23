@@ -27,6 +27,7 @@ import dev.davidv.translator.R
 import dev.davidv.translator.SpeechError
 import dev.davidv.translator.SpeechSynthesisResult
 import dev.davidv.translator.TranslationCoordinator
+import dev.davidv.translator.TranslatorApplication
 import dev.davidv.translator.localizedName
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -105,6 +106,8 @@ class SpeechController(
     language: Language,
     target: SpeechTarget,
   ) {
+    // The speak button and book narration share the catalog's single speech model slot.
+    (appContext.applicationContext as? TranslatorApplication)?.pauseNarration()
     speechJob?.cancel()
     audioPlayer.stop()
     _speech.value = SpeechState.Loading(target)

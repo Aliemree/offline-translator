@@ -25,8 +25,10 @@ data class BookEntity(
 )
 
 /**
- * The last reading position of a book. [segmentId] is reserved for sentence-level positions and
- * stays null while positions are page-granular.
+ * The last reading position of a book, shared by the reader and narration. [pageIndex] and
+ * [pageOffsetFraction] are where the reader or narration last was. [segmentId] is the last
+ * sentence narration reached, in `p{page}:s{index}` form; the reader keeps it when it saves a
+ * page position, so narration resumes at that sentence. It is null until the book is narrated.
  */
 @Entity(
   tableName = "reading_positions",

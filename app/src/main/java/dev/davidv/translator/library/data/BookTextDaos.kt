@@ -31,6 +31,25 @@ interface BookSettingsDao {
   ): Int
 
   /**
+   * Sets only the narration voice ([voiceName] in `packId|voice` form, see
+   * `encodeVoiceOverride`) and speed of [bookId]'s row; null follows the global speech settings.
+   * Returns the number of rows changed, 0 when the book has no row yet.
+   */
+  @Query("UPDATE book_settings SET voiceName = :voiceName, speechSpeed = :speed WHERE bookId = :bookId")
+  suspend fun setNarrationVoice(
+    bookId: String,
+    voiceName: String?,
+    speed: Float?,
+  ): Int
+
+  /** Sets only the narration read mode of [bookId]'s row; returns the number of rows changed. */
+  @Query("UPDATE book_settings SET readMode = :mode WHERE bookId = :bookId")
+  suspend fun setReadMode(
+    bookId: String,
+    mode: String,
+  ): Int
+
+  /**
    * Sets a detected language only while the book has none, so a choice the user made meanwhile is
    * never overwritten. Returns the number of rows changed.
    */

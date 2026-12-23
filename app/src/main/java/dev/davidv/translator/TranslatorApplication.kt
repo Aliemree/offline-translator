@@ -17,6 +17,7 @@
 
 package dev.davidv.translator
 
+import android.app.ActivityManager
 import android.app.Application
 import android.content.BroadcastReceiver
 import android.content.ComponentCallbacks2
@@ -27,10 +28,20 @@ import android.os.Build
 import android.os.UserManager
 import android.util.Log
 import androidx.annotation.RequiresApi
+import androidx.annotation.VisibleForTesting
 import dev.davidv.translator.adblock.AdblockManager
 import dev.davidv.translator.library.BookTextServices
 import dev.davidv.translator.library.LibraryRepository
 import dev.davidv.translator.library.data.OkumaHaneDatabase
+import dev.davidv.translator.library.narration.CatalogNarrationSynth
+import dev.davidv.translator.library.narration.LanguageCatalogSpeech
+import dev.davidv.translator.library.narration.NarrationHost
+import dev.davidv.translator.library.narration.NarrationHostProvider
+import dev.davidv.translator.library.narration.NarrationPreferences
+import dev.davidv.translator.library.narration.NarrationSession
+import dev.davidv.translator.library.narration.NarrationSynth
+import dev.davidv.translator.library.narration.audio.AudioSinkFactory
+import dev.davidv.translator.library.narration.audio.AudioTrackSink
 import dev.davidv.translator.library.pdf.AndroidPdfOpener
 import dev.davidv.translator.library.text.BookEngine
 import dev.davidv.translator.library.text.NativeBookEngine
@@ -49,7 +60,9 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.io.File
 
-class TranslatorApplication : Application() {
+class TranslatorApplication :
+  Application(),
+  NarrationHostProvider {
   lateinit var settingsManager: SettingsManager
   lateinit var languageMetadataManager: LanguageMetadataManager
   lateinit var filePathManager: FilePathManager
@@ -63,6 +76,15 @@ class TranslatorApplication : Application() {
   lateinit var adblockManager: AdblockManager
   lateinit var library: LibraryRepository
   lateinit var bookText: BookTextServices
+  lateinit var narration: NarrationSession
+
+  /** Replaces the speech synthesizer of narration started after it is set; for instrumented tests. */
+  @VisibleForTesting
+  var narrationSynthOverride: NarrationSynth? = null
+
+  /** Replaces the audio output of narration started after it is set; for instrumented tests. */
+  @VisibleForTesting
+  var narrationSinkOverride: AudioSinkFactory? = null
 
   /** Book text engine shared by every reader; it reads the catalog published at call time. */
   val bookEngine: BookEngine by lazy {
@@ -114,6 +136,26 @@ class TranslatorApplication : Application() {
    */
   fun releaseBookOcrWhenIdle() {
     if (servicesInitialized && bookText.heavyWork.isIdle()) appScope.launch { bookEngine.releaseOcr() }
+  }
+
+  override fun narrationHost(): NarrationHost {
+    ensureServicesInitialized()
+    return narration
+  }
+
+  /**
+   * Pauses book narration before other speech or camera OCR starts. They load their own speech
+   * or OCR models next to narration's, and on 4 GB devices the two would compete for memory and
+   * for the single speech model the catalog keeps loaded. Does nothing before services start.
+   */
+  fun pauseNarration() {
+    if (::narration.isInitialized) narration.pause()
+  }
+
+  private fun memoryLow(): Boolean {
+    val info = ActivityManager.MemoryInfo()
+    getSystemService(ActivityManager::class.java).getMemoryInfo(info)
+    return info.lowMemory
   }
 
   @RequiresApi(Build.VERSION_CODES.N)
@@ -180,6 +222,32 @@ class TranslatorApplication : Application() {
         segmentTranslationDao = database.segmentTranslationDao(),
         ocrModels = ::ocrQualityModels,
         catalogLanguages = { catalogRepository.catalog.value.languageList.mapTo(HashSet()) { it.code } },
+        scope = appScope,
+      )
+    narration =
+      NarrationSession(
+        bookText = bookText,
+        library = library,
+        settingsDao = database.bookSettingsDao(),
+        resolveVoice = speechService::resolveVoice,
+        hasVoice = { catalogRepository.catalog.value.hasTtsVoices(it) },
+        voiceInstalled = { language, voice ->
+          catalogRepository.catalog.value.installedTtsVoices(language).any { pack ->
+            (voice.packId == null || pack.packId == voice.packId) && pack.voices.any { it.name == voice.voiceName }
+          }
+        },
+        updateSettings = settingsManager::update,
+        synth = {
+          narrationSynthOverride ?: CatalogNarrationSynth(
+            catalog = { LanguageCatalogSpeech(catalogRepository.catalog.value) },
+            queue = bookText.heavyWork,
+            readUrlsAndHashtags = { settingsManager.settings.value.ttsReadUrlsAndHashtags },
+            memoryLow = ::memoryLow,
+            releaseOcr = { bookEngine.releaseOcr() },
+          )
+        },
+        sinkFactory = { narrationSinkOverride ?: AudioSinkFactory { AudioTrackSink(it) } },
+        prefs = NarrationPreferences(this),
         scope = appScope,
       )
     appScope.launch {
