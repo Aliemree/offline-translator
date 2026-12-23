@@ -647,6 +647,48 @@ class NarrationEnginePlaybackTest {
     }
 
   @Test
+  fun pauseFailureRebuildsAndResumesFromSentenceStart() =
+    runTest {
+      val rig = Rig(this, listOf(List(3) { 3000L }))
+      rig.sinkWrap = { index, sink -> if (index == 0) FailingSink(sink, failPause = true) else sink }
+      rig.engine.start(NarrationStart(0, null))
+      advanceTimeBy(1000)
+      runCurrent()
+      rig.engine.pause()
+      advanceTimeBy(2000)
+      runCurrent()
+      assertEquals(NarrationStatus.PAUSED, rig.engine.state.value.status)
+      assertEquals(2, rig.sinks.size)
+      assertFalse(rig.sinks[1].playing)
+
+      rig.engine.play()
+      advanceTimeBy(500)
+      runCurrent()
+      assertEquals(NarrationStatus.PLAYING, rig.engine.state.value.status)
+      assertEquals(1.toShort(), rig.sinks[1].tagsAfterFlush(0).first())
+      assertEquals(id(0), rig.engine.state.value.active?.segmentId)
+      advanceTimeBy(10_000)
+      runCurrent()
+      assertEquals(NarrationStatus.ENDED, rig.engine.state.value.status)
+      assertEquals((0..2).map { id(it) }, rig.changes.map { it.id })
+    }
+
+  @Test
+  fun outputThatKeepsDyingStopsAfterBoundedRebuilds() =
+    runTest {
+      val rig = Rig(this, listOf(List(4) { 3000L }))
+      rig.sinkWrap = { _, sink -> FailingSink(sink, failWriteAt = 800L * RATE / 1000) }
+      rig.engine.start(NarrationStart(0, null))
+      advanceTimeBy(10_000)
+      runCurrent()
+      val state = rig.engine.state.value
+      assertEquals(NarrationStatus.ERROR, state.status)
+      assertEquals(NarrationError.AudioOutputFailed, state.error)
+      assertEquals(4, rig.sinks.size)
+      assertTrue(rig.sinks.all { it.released })
+    }
+
+  @Test
   fun sinkIsReleasedWhenParentScopeIsCancelled() =
     runTest {
       val parent = Job(backgroundScope.coroutineContext[Job])
@@ -663,6 +705,7 @@ class NarrationEnginePlaybackTest {
     private val inner: AudioSink,
     private val failWriteAt: Long? = null,
     private val failHeadRead: Int? = null,
+    private val failPause: Boolean = false,
   ) : AudioSink {
     private var written = 0L
     private var headReads = 0
@@ -679,7 +722,10 @@ class NarrationEnginePlaybackTest {
 
     override fun play() = inner.play()
 
-    override fun pause() = inner.pause()
+    override fun pause() {
+      if (failPause) throw IllegalStateException("pause on a dead track")
+      inner.pause()
+    }
 
     override fun flush() = inner.flush()
 

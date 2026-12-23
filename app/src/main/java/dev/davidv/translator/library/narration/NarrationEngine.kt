@@ -123,6 +123,7 @@ class NarrationEngine(
       if (mutableState.value.seekTarget != value) mutableState.value = mutableState.value.copy(seekTarget = value)
     }
   private var outputRebuilt = false
+  private val rebuildTimes = ArrayDeque<Long>()
   private var resynthesisPending = false
 
   init {
@@ -157,9 +158,11 @@ class NarrationEngine(
       val status = status()
       if (status != NarrationStatus.PLAYING && status != NarrationStatus.BUFFERING && status != NarrationStatus.PREPARING) return@post
       wantPlay = false
-      pauseSink()
+      val paused = pauseSink()
       setStatus(NarrationStatus.PAUSED)
       mutableState.value.active?.let { onPosition(it.pageIndex, it.segmentId) }
+      // A dead output is rebuilt while paused; play() then resumes at the start of the sentence.
+      if (!paused) onOutputFailure()
     }
 
   /** Stops narration and releases the output. */
@@ -754,8 +757,11 @@ class NarrationEngine(
       }
   }
 
-  /** Stops the poller and pauses the sink; a sink that fails to pause is dropped. */
-  private fun pauseSink() {
+  /**
+   * Stops the poller and pauses the sink. A sink that fails to pause is dropped and false is
+   * returned; callers that keep reading rebuild it through [onOutputFailure].
+   */
+  private fun pauseSink(): Boolean {
     pollerJob?.cancel()
     pollerJob = null
     if (sinkPlaying) {
@@ -764,8 +770,10 @@ class NarrationEngine(
         sink?.pause()
       } catch (e: Exception) {
         discardSink()
+        return false
       }
     }
+    return true
   }
 
   private fun releaseSink() {
@@ -803,14 +811,19 @@ class NarrationEngine(
   /**
    * The sink threw, as a dead track does after a route change. The sink is dropped and reading
    * restarts at the start of the sentence being prepared or heard, on a new sink opened by the
-   * writer. A second failure before the new sink has played any audio stops narration.
+   * writer. Narration stops when the new sink fails before it has played any audio, or when
+   * [MAX_OUTPUT_REBUILDS] rebuilds happened within [OUTPUT_REBUILD_WINDOW_MS], so an output that
+   * keeps dying does not loop.
    */
   private fun onOutputFailure() {
     discardSink()
-    if (outputRebuilt) {
+    val now = nowMs()
+    while (rebuildTimes.isNotEmpty() && now - rebuildTimes.first() >= OUTPUT_REBUILD_WINDOW_MS) rebuildTimes.removeFirst()
+    if (outputRebuilt || rebuildTimes.size >= MAX_OUTPUT_REBUILDS) {
       fail(NarrationError.AudioOutputFailed)
       return
     }
+    rebuildTimes.addLast(now)
     outputRebuilt = true
     val restart = seekTarget ?: mutableState.value.active ?: writing?.prepared?.item ?: ready.firstOrNull()?.item ?: lastWritten
     val index = restart?.let { scriptIndex[it.segmentId] }
@@ -970,6 +983,7 @@ class NarrationEngine(
     pendingError = null
     consecutiveFailures = 0
     outputRebuilt = false
+    rebuildTimes.clear()
     wantPlay = false
     refreshReadyAudio()
   }
@@ -988,6 +1002,8 @@ class NarrationEngine(
 
   companion object {
     private const val MILLIS_PER_SECOND = 1_000L
+    private const val MAX_OUTPUT_REBUILDS = 3
+    private const val OUTPUT_REBUILD_WINDOW_MS = 30_000L
 
     /** A dispatcher that runs one engine task at a time on the default pool. */
     @OptIn(ExperimentalCoroutinesApi::class)
