@@ -38,6 +38,8 @@ import dev.davidv.translator.library.reader.ReaderPreferences
 import dev.davidv.translator.library.reader.ReaderScreen
 import dev.davidv.translator.library.reader.ReaderViewModel
 import dev.davidv.translator.library.reader.catalogLanguageName
+import dev.davidv.translator.library.reader.clickFlowSentence
+import dev.davidv.translator.library.reader.flowSentences
 import dev.davidv.translator.library.text.NativeBookEngine
 import dev.davidv.translator.library.text.OcrModelPaths
 import dev.davidv.translator.library.text.OcrQualityPack
@@ -205,15 +207,16 @@ class BookTextEndToEndTest {
     waitForTag("view-mode-PANE")
     rule.onNodeWithTag("view-mode-PANE").assert(hasText(context.getString(R.string.reader_view_text))).performClick()
 
-    waitForTag("pane-source-p0:s0", unmerged = true)
-    assertEquals(listOf("שלום עולם.", "זה ספר בדיקה."), texts("pane-source-"))
-    assertRightToLeft("pane-source-p0:s0")
+    // Without translations the sentences flow as one paragraph text.
+    waitUntil { rule.flowSentences().isNotEmpty() }
+    assertEquals(listOf("שלום עולם.", "זה ספר בדיקה."), rule.flowSentences().map { it.text })
+    assertRightToLeft("pane-paragraph-p0:s0")
     assertTrue(translatedBatches().isEmpty())
 
     // The first sentence is the right half of the line on the page.
     chooseMode(ViewMode.BOTH)
-    waitForTag("pane-segment-p0:s0")
-    rule.onNodeWithTag("pane-segment-p0:s0").performClick()
+    waitUntil { rule.flowSentences().any { it.id == "p0:s0" } }
+    rule.clickFlowSentence("p0:s0")
     waitForTag("highlight-0-0", unmerged = true)
     val box = boxInPage("highlight-0-0", "page-0")
     assertFirstLine(box)
@@ -254,8 +257,8 @@ class BookTextEndToEndTest {
     waitForTag("view-mode-PANE")
     rule.onNodeWithTag("view-mode-PANE").assert(hasText(context.getString(R.string.reader_view_text))).performClick()
 
-    waitForTag("pane-source-p0:s0", unmerged = true)
-    assertEquals(listOf("Kışın İstanbul'da güneş erken batar.", "Çocuklar okuldan döner."), texts("pane-source-"))
+    waitUntil { rule.flowSentences().isNotEmpty() }
+    assertEquals(listOf("Kışın İstanbul'da güneş erken batar.", "Çocuklar okuldan döner."), rule.flowSentences().map { it.text })
     assertTrue(nodesWithTagPrefix("pane-translation-").isEmpty())
     settle()
     val batches = translatedBatches()

@@ -10,6 +10,8 @@ import androidx.annotation.StringRes
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -43,26 +45,44 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.scale
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.AwaitPointerEventScope
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerInputChange
+import androidx.compose.ui.input.pointer.PointerInputScope
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsPropertyKey
+import androidx.compose.ui.semantics.SemanticsPropertyReceiver
+import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.LinkAnnotation
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.TextLinkStyles
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
@@ -82,10 +102,7 @@ import dev.davidv.translator.library.translate.TranslationStatus
 import dev.davidv.translator.localizedName
 import java.util.Locale
 
-/**
- * Space between two paragraphs. Sentences of one paragraph touch, so the only gap inside a
- * paragraph is the vertical padding of its sentence rows.
- */
+/** Space between two paragraphs, added to the vertical padding of the items around it. */
 private val PARAGRAPH_GAP = 16.dp
 
 /**
@@ -94,7 +111,7 @@ private val PARAGRAPH_GAP = 16.dp
  */
 private val PAIR_GAP = 6.dp
 
-/** Vertical padding of a sentence row, which also frames its selection highlight. */
+/** Vertical padding of a paragraph or a sentence row; a row's padding frames its selection. */
 private val SENTENCE_PADDING = 4.dp
 
 /** Smallest touch target of a pane control. */
@@ -111,9 +128,12 @@ private fun Modifier.touchTarget(): Modifier = sizeIn(minWidth = MIN_TOUCH_TARGE
  * their way (loading, a missing pack, an error, an empty page, an unknown language).
  *
  * A translation is drawn left to right; the source below it, small and faded, follows the
- * direction of its own text, so Hebrew or Arabic sources read right to left. A book that is not
- * translated shows its text alone. A tap selects a sentence; a long press offers copy (source,
- * newline, translation) and share. "Sync" appears while the pane shows another page than the
+ * direction of its own text, so Hebrew or Arabic sources read right to left. Translated sentences
+ * are rows of such pairs. Text without translations (a book that is not translated, or a page
+ * whose translation failed) flows as paragraphs, each sentence a link. A tap selects a sentence;
+ * a long press offers copy (source, newline, translation) and share. [highlightedSegmentId] marks
+ * one sentence in its own color, apart from the selection, and scrolls the list to it when it is
+ * off screen; narration uses it for the sentence being read. "Sync" appears while the pane shows another page than the
  * reader ([readerPage]). [languageName] names a catalog code for the missing-pack message; pass
  * [catalogLanguageName] of the catalog's languages.
  *
@@ -144,6 +164,7 @@ fun TranslationPane(
   languageName: (String) -> String = ::defaultLanguageName,
   packDownload: PackDownload = PackDownload.Idle,
   packActions: PackDownloadActions = PackDownloadActions(),
+  highlightedSegmentId: String? = null,
 ) {
   if (packDownload is PackDownload.Confirm) {
     PackDownloadDialog(packDownload.offer, languageName, packActions)
@@ -180,6 +201,7 @@ fun TranslationPane(
         languageName,
         packDownload,
         packActions,
+        highlightedSegmentId,
       )
     }
     HorizontalDivider()
@@ -201,6 +223,7 @@ private fun PaneContent(
   languageName: (String) -> String,
   packDownload: PackDownload,
   packActions: PackDownloadActions,
+  highlightedId: String?,
 ) {
   when (state) {
     is PaneState.Loading ->
@@ -238,7 +261,15 @@ private fun PaneContent(
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp).testTag("pane-translating"),
           )
         }
-        SegmentList(state.segments, panePage, selectedId, onSelect, Modifier.weight(1f).testTag("pane-ready"))
+        SegmentList(
+          state.segments,
+          state.translating,
+          panePage,
+          selectedId,
+          highlightedId,
+          onSelect,
+          Modifier.weight(1f).testTag("pane-ready"),
+        )
       }
     is PaneState.MissingPack ->
       Notice(Modifier.testTag("pane-missing-pack")) {
@@ -281,7 +312,7 @@ private fun PaneContent(
           }
         }
         if (state.segments.isNotEmpty()) {
-          SegmentList(state.segments, panePage, selectedId, onSelect, Modifier.weight(1f))
+          SegmentList(state.segments, translating = false, panePage, selectedId, highlightedId, onSelect, Modifier.weight(1f))
         }
       }
     is PaneState.EmptyPage ->
@@ -395,49 +426,195 @@ internal fun failureReasonText(reason: FailureReason): Int =
     FailureReason.INTERNAL -> R.string.pane_failure_internal
   }
 
-/** The sentences of one page; the list starts at the top whenever the page changes. */
+/**
+ * The sentences of one page; the list starts at the top whenever the page changes. Each paragraph
+ * without translations is one flowing text (see [paneItems]); translated sentences are rows. When
+ * [highlightedId] changes to a sentence that is not on screen, the list scrolls to its item.
+ */
 @Composable
 private fun SegmentList(
   segments: List<PaneSegment>,
+  translating: Boolean,
   page: Int,
   selectedId: String?,
+  highlightedId: String?,
   onSelect: (String) -> Unit,
   modifier: Modifier = Modifier,
 ) {
   key(page) {
     val listState = rememberLazyListState()
+    val items = remember(segments, translating) { paneItems(segments, translating) }
+    LaunchedEffect(highlightedId, items) {
+      val index = highlightedId?.let { items.indexOfSegment(it) } ?: -1
+      if (index >= 0 && listState.layoutInfo.visibleItemsInfo.none { it.index == index }) {
+        listState.animateScrollToItem(index)
+      }
+    }
     LazyColumn(modifier.fillMaxWidth(), state = listState) {
-      itemsIndexed(segments, key = { _, segment -> segment.id }) { index, segment ->
-        val previous = segments.getOrNull(index - 1)
-        // A new paragraph within this page result gets a gap; the index is only compared with its
-        // neighbour here, never used as a key.
+      itemsIndexed(items, key = { _, item -> item.key }) { index, item ->
         val gap =
           when {
-            previous == null -> 0.dp
-            previous.paragraphIndex != segment.paragraphIndex -> PARAGRAPH_GAP
-            previous.translation != null || segment.translation != null -> PAIR_GAP
-            else -> 0.dp
+            index == 0 -> 0.dp
+            item.startsParagraph -> PARAGRAPH_GAP
+            else -> PAIR_GAP
           }
-        SegmentItem(segment, isSelected = segment.id == selectedId, onSelect = onSelect, modifier = Modifier.padding(top = gap))
+        if (item.flowing) {
+          FlowingParagraph(item.segments, selectedId, highlightedId, onSelect, Modifier.padding(top = gap))
+        } else {
+          val segment = item.segments.single()
+          SegmentRow(
+            segment,
+            isSelected = segment.id == selectedId,
+            isHighlighted = segment.id == highlightedId,
+            isPending = translating && segment.translation == null && segment.status == null,
+            onSelect = onSelect,
+            modifier = Modifier.padding(top = gap),
+          )
+        }
       }
     }
   }
 }
 
+/** Character ranges of the sentences of a flowing paragraph, by segment id, for tests. */
+internal val PaneSentenceRanges = SemanticsPropertyKey<List<Pair<String, IntRange>>>("PaneSentenceRanges")
+
+private var SemanticsPropertyReceiver.paneSentenceRanges by PaneSentenceRanges
+
+/**
+ * One paragraph as a single text, so its sentences run on like the lines of a book. Every
+ * sentence is a link: a tap selects it, and screen readers can move from sentence to sentence. The
+ * whole paragraph is the touch target. A long press opens copy and share for the sentence under
+ * the finger; screen readers reach the same menu through a custom action of the paragraph, for its
+ * selected sentence or else its first one. A failed sentence is underlined in the error color.
+ */
+@Composable
+private fun FlowingParagraph(
+  segments: List<PaneSegment>,
+  selectedId: String?,
+  highlightedId: String?,
+  onSelect: (String) -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  var menuFor by remember { mutableStateOf<PaneSegment?>(null) }
+  var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
+  val flow = remember(segments) { flowText(segments) }
+  val colors = MaterialTheme.colorScheme
+  val failedStyle = SpanStyle(color = colors.error, textDecoration = TextDecoration.Underline)
+  val selectedStyle = SpanStyle(color = colors.onSecondaryContainer, background = colors.secondaryContainer)
+  val highlightedStyle = SpanStyle(color = colors.onTertiaryContainer, background = colors.tertiaryContainer)
+  val currentOnSelect by rememberUpdatedState(onSelect)
+  val text =
+    buildAnnotatedString {
+      append(flow.text)
+      segments.forEachIndexed { index, segment ->
+        var style: SpanStyle? = if (segment.status == TranslationStatus.FAILED) failedStyle else null
+        if (segment.id == selectedId) style = style?.merge(selectedStyle) ?: selectedStyle
+        if (segment.id == highlightedId) style = style?.merge(highlightedStyle) ?: highlightedStyle
+        val link =
+          LinkAnnotation.Clickable(
+            tag = segment.id,
+            styles = style?.let { TextLinkStyles(style = it) },
+            linkInteractionListener = { currentOnSelect(segment.id) },
+          )
+        addLink(link, flow.ranges[index].first, flow.ranges[index].last + 1)
+      }
+    }
+  val actionsLabel = stringResource(R.string.pane_segment_actions)
+  Box(modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = SENTENCE_PADDING)) {
+    Column {
+      Text(
+        text,
+        color = colors.onSurface,
+        style = MaterialTheme.typography.bodyLarge.copy(textDirection = TextDirection.Content),
+        onTextLayout = { layout = it },
+        modifier =
+          Modifier
+            .fillMaxWidth()
+            .testTag("pane-paragraph-${segments.first().id}")
+            .semantics {
+              paneSentenceRanges = segments.mapIndexed { index, segment -> segment.id to flow.ranges[index] }
+              customActions =
+                listOf(
+                  CustomAccessibilityAction(actionsLabel) {
+                    menuFor = segments.firstOrNull { it.id == selectedId } ?: segments.first()
+                    true
+                  },
+                )
+            }.pointerInput(flow) {
+              detectLongPressBeforeLinks { position ->
+                layout?.let { menuFor = segments[flow.segmentAt(it.getOffsetForPosition(position))] }
+              }
+            },
+      )
+      if (segments.any { it.status == TranslationStatus.FAILED }) {
+        Note(stringResource(R.string.pane_segment_failed), colors.error)
+      }
+    }
+    menuFor?.let { segment -> SegmentMenu(segment, onDismiss = { menuFor = null }) }
+  }
+}
+
+/**
+ * Calls [onLongPress] when a finger rests without moving past the touch slop for the long-press
+ * timeout. It watches the initial pass, so it sees the press before the sentence links do, and it
+ * consumes the rest of a long press so the link under the finger does not also take it as a tap.
+ */
+private suspend fun PointerInputScope.detectLongPressBeforeLinks(onLongPress: (Offset) -> Unit) {
+  awaitEachGesture {
+    val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+    val ended = withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) { awaitReleaseOrSlop(down, viewConfiguration.touchSlop) }
+    if (ended == null) {
+      onLongPress(down.position)
+      do {
+        val event = awaitPointerEvent(PointerEventPass.Initial)
+        event.changes.forEach { it.consume() }
+      } while (event.changes.any { it.pressed })
+    }
+  }
+}
+
+/** Returns once the pointer of [down] is lifted, cancelled or moved farther than [slop]. */
+private suspend fun AwaitPointerEventScope.awaitReleaseOrSlop(
+  down: PointerInputChange,
+  slop: Float,
+): Boolean {
+  while (true) {
+    val change = awaitPointerEvent(PointerEventPass.Initial).changes.firstOrNull { it.id == down.id } ?: return true
+    if (!change.pressed || change.isConsumed || (change.position - down.position).getDistance() > slop) return true
+  }
+}
+
+/**
+ * One translated sentence: its translation over its faded source. A sentence still waiting for
+ * its translation ([isPending]) shows its source faded. The row has a 48 dp minimum height; a pair
+ * is taller than that anyway, so the floor adds no space between pairs.
+ */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun SegmentItem(
+private fun SegmentRow(
   segment: PaneSegment,
   isSelected: Boolean,
+  isHighlighted: Boolean,
+  isPending: Boolean,
   onSelect: (String) -> Unit,
   modifier: Modifier = Modifier,
 ) {
   var menu by remember { mutableStateOf(false) }
-  val context = LocalContext.current
-  val clipboard = LocalClipboardManager.current
-  val background = if (isSelected) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent
-  val content = if (isSelected) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurface
-  val faded = if (isSelected) content else MaterialTheme.colorScheme.onSurfaceVariant
+  val colors = MaterialTheme.colorScheme
+  val background =
+    when {
+      isHighlighted -> colors.tertiaryContainer
+      isSelected -> colors.secondaryContainer
+      else -> Color.Transparent
+    }
+  val content =
+    when {
+      isHighlighted -> colors.onTertiaryContainer
+      isSelected -> colors.onSecondaryContainer
+      else -> colors.onSurface
+    }
+  val faded = if (isSelected || isHighlighted) content else colors.onSurfaceVariant
   Box(modifier) {
     Column(
       Modifier
@@ -450,10 +627,7 @@ private fun SegmentItem(
           onLongClick = { menu = true },
           onClick = { onSelect(segment.id) },
         ).semantics { selected = isSelected }
-        // No minimum height: a one-line sentence padded to 48 dp would open a gap wider than a
-        // paragraph break. The rows of a paragraph touch and span the pane, so every tap there
-        // lands on one of them; where no other row lies, Compose extends the hit area of a row
-        // to the 48 dp minimum touch target.
+        .heightIn(min = MIN_TOUCH_TARGET)
         .padding(horizontal = 8.dp, vertical = SENTENCE_PADDING)
         .testTag("pane-segment-${segment.id}"),
     ) {
@@ -466,7 +640,7 @@ private fun SegmentItem(
           modifier = Modifier.testTag("pane-translation-${segment.id}"),
         )
         if (segment.status == TranslationStatus.SUSPECT) {
-          Note(stringResource(R.string.pane_segment_suspect), MaterialTheme.colorScheme.tertiary)
+          Note(stringResource(R.string.pane_segment_suspect), colors.tertiary)
         }
         Text(
           segment.source,
@@ -477,37 +651,48 @@ private fun SegmentItem(
       } else {
         Text(
           segment.source,
-          color = content,
+          color = if (isPending) faded else content,
           style = MaterialTheme.typography.bodyLarge.copy(textDirection = TextDirection.Content),
           modifier = Modifier.testTag("pane-source-${segment.id}"),
         )
         if (segment.status == TranslationStatus.FAILED) {
-          Note(stringResource(R.string.pane_segment_failed), MaterialTheme.colorScheme.error)
+          Note(stringResource(R.string.pane_segment_failed), colors.error)
         }
       }
     }
-    DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-      DropdownMenuItem(
-        text = { Text(stringResource(R.string.pane_copy)) },
-        onClick = {
-          menu = false
-          clipboard.setText(AnnotatedString(segment.shareText()))
-          // Android 13 and later confirm a copy themselves.
-          if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
-            Toast.makeText(context, R.string.pane_copied, Toast.LENGTH_SHORT).show()
-          }
-        },
-        modifier = Modifier.testTag("pane-copy"),
-      )
-      DropdownMenuItem(
-        text = { Text(stringResource(R.string.pane_share)) },
-        onClick = {
-          menu = false
-          share(context, segment.shareText())
-        },
-        modifier = Modifier.testTag("pane-share"),
-      )
-    }
+    if (menu) SegmentMenu(segment, onDismiss = { menu = false })
+  }
+}
+
+/** Copy (source, newline, translation) and share of one sentence. */
+@Composable
+private fun SegmentMenu(
+  segment: PaneSegment,
+  onDismiss: () -> Unit,
+) {
+  val context = LocalContext.current
+  val clipboard = LocalClipboardManager.current
+  DropdownMenu(expanded = true, onDismissRequest = onDismiss) {
+    DropdownMenuItem(
+      text = { Text(stringResource(R.string.pane_copy)) },
+      onClick = {
+        onDismiss()
+        clipboard.setText(AnnotatedString(segment.shareText()))
+        // Android 13 and later confirm a copy themselves.
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+          Toast.makeText(context, R.string.pane_copied, Toast.LENGTH_SHORT).show()
+        }
+      },
+      modifier = Modifier.testTag("pane-copy"),
+    )
+    DropdownMenuItem(
+      text = { Text(stringResource(R.string.pane_share)) },
+      onClick = {
+        onDismiss()
+        share(context, segment.shareText())
+      },
+      modifier = Modifier.testTag("pane-share"),
+    )
   }
 }
 

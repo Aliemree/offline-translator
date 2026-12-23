@@ -9,10 +9,12 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.ClipboardManager
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
@@ -29,8 +31,11 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.LinkAnnotation
+import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.style.ResolvedTextDirection
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -112,6 +117,7 @@ class TranslationPaneTest {
     showOcrPrompt: Boolean = false,
     clipboard: ClipboardManager = FakeClipboard(),
     packDownload: PackDownload = PackDownload.Idle,
+    highlightedSegmentId: String? = null,
   ): Calls {
     val calls = Calls()
     rule.setContent {
@@ -143,6 +149,7 @@ class TranslationPaneTest {
                 onRetry = { calls.packRetries++ },
                 onOpenLanguageManager = { calls.languageManagerOpens++ },
               ),
+            highlightedSegmentId = highlightedSegmentId,
           )
         }
       }
@@ -170,26 +177,81 @@ class TranslationPaneTest {
     rule.onNodeWithText("Second.").assertIsDisplayed()
   }
 
+  private fun untranslated(
+    index: Int,
+    source: String,
+    paragraph: Int = 0,
+    status: TranslationStatus? = null,
+  ) = segment(index, source, translation = null, paragraph = paragraph, status = status)
+
   @Test
-  fun sentencesOfOneParagraphAreEvenlySpacedAndCloserThanParagraphs() {
-    val long = "Uzun cümle " + List(40) { "kelime" }.joinToString(" ") + "."
+  fun untranslatedParagraphFlowsAsOneText() {
+    show(ready(untranslated(0, "Bir."), untranslated(1, "İki."), untranslated(2, "Yeni paragraf.", paragraph = 1)))
+
+    val sentences = rule.flowSentences()
+    assertEquals(listOf("p0:s0", "p0:s1", "p0:s2"), sentences.map { it.id })
+    assertEquals(listOf("Bir.", "İki.", "Yeni paragraf."), sentences.map { it.text })
+    // The two sentences of the first paragraph are one text and share its first line.
+    assertEquals(sentences[0].node.id, sentences[1].node.id)
+    assertEquals(0, sentences[1].layout().getLineForOffset(sentences[1].range.first))
+    rule.onNodeWithTag("pane-segment-p0:s0").assertDoesNotExist()
+
+    val gap = sentences[2].node.boundsInRoot.top - sentences[0].node.boundsInRoot.bottom
+    val paragraphGap = with(rule.density) { 16.dp.toPx() }
+    assertTrue("paragraph gap $gap must be at least $paragraphGap px", gap >= paragraphGap - 1f)
+  }
+
+  @Test
+  fun tapOnAFlowingSentenceSelectsIt() {
+    val calls = show(ready(untranslated(0, "Birinci cümle burada."), untranslated(1, "İkinci cümle de burada.")))
+
+    rule.clickFlowSentence("p0:s1")
+    assertEquals(listOf("p0:s1"), calls.selected)
+    rule.clickFlowSentence("p0:s0")
+    assertEquals(listOf("p0:s1", "p0:s0"), calls.selected)
+  }
+
+  @Test
+  fun selectedAndFailedFlowingSentencesAreStyled() {
     show(
-      ready(
-        segment(0, "Bir.", translation = null, status = null),
-        segment(1, "İki.", translation = null, status = null),
-        segment(2, long, translation = null, status = null),
-        segment(3, "Üç.", translation = null, status = null),
-        segment(4, "Yeni paragraf.", translation = null, paragraph = 1, status = null),
-      ),
+      ready(untranslated(0, "Seçili cümle."), untranslated(1, "Çevrilemeyen cümle.", status = TranslationStatus.FAILED)),
+      selectedId = "p0:s0",
     )
 
-    val box = { i: Int -> rule.onNodeWithTag("pane-source-p0:s$i", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot }
-    assertTrue("the long sentence wraps", box(2).height > 1.5f * box(0).height)
-    val afterOneLine = box(1).top - box(0).bottom
-    val afterWrapped = box(3).top - box(2).bottom
-    val betweenParagraphs = box(4).top - box(3).bottom
-    assertEquals(afterWrapped, afterOneLine, 1f)
-    assertTrue("paragraph gap $betweenParagraphs > sentence gap $afterOneLine", betweenParagraphs > afterOneLine + 1f)
+    rule.onNodeWithText(context.getString(R.string.pane_segment_failed)).assertIsDisplayed()
+    val styles = linkStyles(rule.flowSentence("p0:s0"))
+    assertEquals(TextDecoration.Underline, styles["p0:s1"]?.textDecoration)
+    assertTrue("selected sentence has a background", styles["p0:s0"]?.background?.let { it != Color.Unspecified } == true)
+  }
+
+  @Test
+  fun highlightedSentenceIsStyledAndScrolledIntoView() {
+    val paragraphs = (0 until 40).map { untranslated(it, "Paragraf $it burada başlar ve biter.", paragraph = it) }
+    show(PaneState.Ready(0, paragraphs, translating = false, ocrQualityLow = false), highlightedSegmentId = "p0:s39")
+
+    rule.waitUntil(SCROLL_TIMEOUT_MS) { rule.flowSentences().any { it.id == "p0:s39" } }
+    val sentence = rule.flowSentence("p0:s39")
+    assertTrue("highlighted sentence has a background", linkStyles(sentence)["p0:s39"]?.background?.let { it != Color.Unspecified } == true)
+  }
+
+  @Test
+  fun longPressOnAFlowingSentenceCopiesIt() {
+    val clipboard = FakeClipboard()
+    val calls = show(ready(untranslated(0, "Birinci cümle burada."), untranslated(1, "İkinci cümle de burada.")), clipboard = clipboard)
+
+    rule.longClickFlowSentence("p0:s1")
+    rule.onNodeWithTag("pane-copy").assertIsDisplayed().performClick()
+    assertEquals("İkinci cümle de burada.", clipboard.copied?.text)
+    assertTrue("a long press does not also select: ${calls.selected}", calls.selected.isEmpty())
+  }
+
+  /** Span style of every sentence link of the paragraph that holds [sentence], by segment id. */
+  private fun linkStyles(sentence: FlowSentence): Map<String, SpanStyle?> {
+    val text = sentence.node.config[SemanticsProperties.Text].single()
+    return text.getLinkAnnotations(0, text.length).associate { range ->
+      val link = range.item as LinkAnnotation.Clickable
+      link.tag to link.styles?.style
+    }
   }
 
   @Test
@@ -509,5 +571,9 @@ class TranslationPaneTest {
     rule.onNodeWithTag("pane-next").performClick()
     assertEquals(1, syncs)
     assertEquals(listOf(2, 4), shown)
+  }
+
+  private companion object {
+    const val SCROLL_TIMEOUT_MS = 5_000L
   }
 }
