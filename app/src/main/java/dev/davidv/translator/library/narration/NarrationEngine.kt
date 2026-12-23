@@ -386,9 +386,10 @@ class NarrationEngine(
           if (page >= pages.pageCount) null else firstItemFrom(page)?.let { Target.Seek(script[it]) }
         }
         Navigation.PreviousPage -> {
-          // Without a readable earlier page the position is kept.
+          // Without a readable earlier page the current page starts again, as in a media player.
           val page = base?.pageIndex ?: firstLoadedPage
-          lastItemBefore(page)?.let { Target.Seek(script[firstIndexOfPage(script[it].pageIndex)]) }
+          val index = lastItemBefore(page) ?: firstItemFrom(page)
+          index?.let { Target.Seek(script[firstIndexOfPage(script[it].pageIndex)]) }
         }
         Navigation.Source -> resolveSource(base)
       }

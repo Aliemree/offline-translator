@@ -437,7 +437,7 @@ class NarrationEngineBookTest {
     }
 
   @Test
-  fun backwardWithNoReadablePageKeepsPosition() =
+  fun backwardWithNoReadablePageRestartsCurrentPage() =
     runTest {
       val rig = Rig(this, List(5) { List(3) { 2000L } })
       rig.pages.failures = (0..3).associateWith { TranslationFailedException("no sentence translated") }
@@ -450,8 +450,10 @@ class NarrationEngineBookTest {
       advanceTimeBy(300)
       runCurrent()
       assertEquals(NarrationStatus.PLAYING, rig.engine.state.value.status)
-      assertEquals(id(1, 4), rig.active())
-      assertEquals(0, rig.sinks.single().flushes)
+      assertNull(rig.engine.state.value.error)
+      assertEquals(id(0, 4), rig.active())
+      assertEquals(1, rig.sinks.single().flushes)
+      assertEquals(tag(0, 4), rig.sinks.single().tagsAfterFlush(1).first())
 
       rig.engine.seekTo(NarrationStart(4, null))
       advanceTimeBy(300)
