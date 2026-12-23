@@ -13,6 +13,8 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import androidx.core.content.FileProvider
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.core.app.ActivityScenario
 import androidx.test.espresso.Espresso
@@ -171,7 +173,7 @@ class LibraryIntentInstrumentedTest {
     val pdf = pdfFile(pages = 2)
     val imported = runBlocking { repo.importUri(context, contentUri(pdf), "Untitled") }
     val id = (imported as ImportResult.Imported).bookId
-    launch(Intent(context, MainActivity::class.java).setAction(Intent.ACTION_MAIN))
+    val scenario = launch(Intent(context, MainActivity::class.java).setAction(Intent.ACTION_MAIN))
 
     composeRule.waitUntil(TIMEOUT_MS) {
       descriptionCount(context.getString(R.string.library_title)) > 0
@@ -183,6 +185,16 @@ class LibraryIntentInstrumentedTest {
     composeRule.waitUntil(TIMEOUT_MS) { tagCount("library-item-$id") > 0 }
     composeRule.onNodeWithTag("library-item-$id").performClick()
     waitForText(pageIndicator(1, 2))
+
+    // Opening a book must close the keyboard; Back while it is still hiding would only dismiss it.
+    var keyboardHidden = false
+    runCatching {
+      composeRule.waitUntil(KEYBOARD_HIDE_TIMEOUT_MS) {
+        keyboardHidden = !isKeyboardVisible(scenario)
+        keyboardHidden
+      }
+    }
+    assertTrue("The keyboard stayed open after the book opened", keyboardHidden)
 
     Espresso.pressBack()
 
@@ -203,6 +215,14 @@ class LibraryIntentInstrumentedTest {
         it.activityInfo.packageName == context.packageName && it.activityInfo.name == MainActivity::class.java.name
       },
     )
+  }
+
+  private fun isKeyboardVisible(scenario: ActivityScenario<MainActivity>): Boolean {
+    var visible = false
+    scenario.onActivity {
+      visible = ViewCompat.getRootWindowInsets(it.window.decorView)?.isVisible(WindowInsetsCompat.Type.ime()) == true
+    }
+    return visible
   }
 
   private fun launch(intent: Intent): ActivityScenario<MainActivity> =
@@ -294,6 +314,7 @@ class LibraryIntentInstrumentedTest {
 
   private companion object {
     const val TIMEOUT_MS = 15_000L
+    const val KEYBOARD_HIDE_TIMEOUT_MS = 5_000L
     const val SETTLE_MS = 1_000L
     const val PDF_MIME = "application/pdf"
     const val PAGE_INDICATOR_TAG = "reader-page-indicator"

@@ -37,12 +37,16 @@ gate() {
   fi
 }
 
+adb logcat -c
 adb shell am instrument -w -r -e package dev.davidv.translator.library "$RUNNER" \
   | tee "$REPORT_DIR/instrument-library.txt"
+adb logcat -d > "$REPORT_DIR/logcat-library.txt" || true
 gate library "$REPORT_DIR/instrument-library.txt"
 
+adb logcat -c
 adb shell am instrument -w -r -e class dev.davidv.translator.ExampleInstrumentedTest "$RUNNER" \
   | tee "$REPORT_DIR/instrument-example.txt"
+adb logcat -d > "$REPORT_DIR/logcat-example.txt" || true
 gate example "$REPORT_DIR/instrument-example.txt"
 
 # Informational baseline of the full upstream androidTest package; never affects the exit status
