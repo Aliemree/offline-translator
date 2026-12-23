@@ -3,6 +3,9 @@ package dev.davidv.translator.library.reader
 import android.content.Context
 import android.graphics.Bitmap
 import androidx.lifecycle.SavedStateHandle
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.ViewModelStore
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.davidv.translator.library.LibraryRepository
@@ -13,6 +16,7 @@ import dev.davidv.translator.library.pdf.PdfDocumentHandle
 import dev.davidv.translator.library.pdf.PdfOpenResult
 import dev.davidv.translator.library.pdf.PdfOpener
 import dev.davidv.translator.library.pdf.PdfPageSize
+import dev.davidv.translator.library.pdf.SharedDocuments
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -42,6 +46,7 @@ import java.util.concurrent.atomic.AtomicReference
 
 private class FakeHandle(
   override val pageCount: Int = 10,
+  private val onClose: () -> Unit = {},
 ) : PdfDocumentHandle {
   override val pageSizes = List(pageCount) { PdfPageSize(595f, 842f) }
 
@@ -57,7 +62,7 @@ private class FakeHandle(
     outHeightPx: Int,
   ): Bitmap = Bitmap.createBitmap(outWidthPx, outHeightPx, Bitmap.Config.ARGB_8888)
 
-  override fun close() = Unit
+  override fun close() = onClose()
 }
 
 /**
@@ -84,6 +89,9 @@ class ReaderViewModelTest {
   private lateinit var booksDir: File
   private lateinit var db: OkumaHaneDatabase
   private lateinit var repo: LibraryRepository
+  private lateinit var documents: SharedDocuments
+  private val opens = AtomicInteger()
+  private val closes = AtomicInteger()
   private lateinit var preferences: ReaderPreferences
   private val bookId = "book-1"
 
@@ -97,12 +105,16 @@ class ReaderViewModelTest {
       LibraryRepository(
         booksDir,
         db,
-        PdfOpener { PdfOpenResult.Opened(FakeHandle()) },
+        PdfOpener {
+          opens.incrementAndGet()
+          PdfOpenResult.Opened(FakeHandle(onClose = { closes.incrementAndGet() }))
+        },
         clock = {
           clockCalls.incrementAndGet()
           1_234L
         },
       )
+    documents = SharedDocuments(repo::open)
     preferences = ReaderPreferences(context)
     runBlocking { insertBook(bookId, createFile = true) }
   }
@@ -124,7 +136,15 @@ class ReaderViewModelTest {
     )
   }
 
-  private fun newViewModel(handle: SavedStateHandle = SavedStateHandle()) = ReaderViewModel(bookId, repo, preferences, handle, persistScope)
+  private fun newViewModel(handle: SavedStateHandle = SavedStateHandle()) =
+    ReaderViewModel(
+      bookId,
+      repo,
+      documents,
+      preferences,
+      handle,
+      persistScope,
+    )
 
   private fun awaitUntil(condition: () -> Boolean) {
     val deadline = System.currentTimeMillis() + AWAIT_TIMEOUT_MS
@@ -228,7 +248,7 @@ class ReaderViewModelTest {
   @Test
   fun missingFileGivesError() {
     runBlocking { insertBook("ghost", createFile = false) }
-    val vm = ReaderViewModel("ghost", repo, preferences, SavedStateHandle(), persistScope)
+    val vm = ReaderViewModel("ghost", repo, documents, preferences, SavedStateHandle(), persistScope)
     awaitUntil { vm.state.value !is ReaderUiState.Loading }
     assertEquals(ReaderUiState.Error(ReaderError.FileMissingOrUnreadable), vm.state.value)
     assertNull(vm.document)
@@ -290,7 +310,7 @@ class ReaderViewModelTest {
     val failure = AtomicReference<Throwable?>(null)
     val writes = SupervisorJob()
     val scope = CoroutineScope(writes + dispatcher + CoroutineExceptionHandler { _, e -> failure.set(e) })
-    val vm = ReaderViewModel(bookId, repo, preferences, SavedStateHandle(), scope)
+    val vm = ReaderViewModel(bookId, repo, documents, preferences, SavedStateHandle(), scope)
     ready(vm)
     vm.onVisiblePositionChanged(2, 0.3f)
     scheduler.runCurrent()
@@ -309,6 +329,32 @@ class ReaderViewModelTest {
     val opened = runBlocking { repo.book(bookId)!!.lastOpenedAt }
     assertNotNull(opened)
     assertEquals(1_234L, opened)
+  }
+
+  @Test
+  fun readerSharesDocumentWithBackgroundWork() {
+    ready(newViewModel())
+    val lease = runBlocking { (documents.acquire(bookId) as PdfOpenResult.Opened).document }
+    assertEquals(1, opens.get())
+    lease.close()
+    assertEquals("the reader still holds the document", 0, closes.get())
+  }
+
+  @Test
+  fun clearedReaderReleasesDocument() {
+    val store = ViewModelStore()
+    val factory =
+      object : ViewModelProvider.Factory {
+        @Suppress("UNCHECKED_CAST")
+        override fun <T : ViewModel> create(modelClass: Class<T>): T = newViewModel() as T
+      }
+    ready(ViewModelProvider(store, factory)[ReaderViewModel::class.java])
+    assertEquals(1, documents.openCount())
+
+    store.clear()
+
+    assertEquals(1, closes.get())
+    assertEquals(0, documents.openCount())
   }
 
   private companion object {

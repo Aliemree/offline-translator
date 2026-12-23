@@ -49,6 +49,7 @@ import dev.davidv.translator.library.data.OkumaHaneDatabase
 import dev.davidv.translator.library.pdf.AndroidPdfOpener
 import dev.davidv.translator.library.pdf.PdfOpenResult
 import dev.davidv.translator.library.pdf.PdfPageSize
+import dev.davidv.translator.library.pdf.SharedDocuments
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -452,7 +453,7 @@ class ReaderScreenTest {
       object : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T =
-          ReaderViewModel(bookId, repo, preferences, SavedStateHandle(), persistScope) as T
+          ReaderViewModel(bookId, repo, SharedDocuments(repo::open), preferences, SavedStateHandle(), persistScope) as T
       }
     return ViewModelProvider(store, factory)[ReaderViewModel::class.java]
   }

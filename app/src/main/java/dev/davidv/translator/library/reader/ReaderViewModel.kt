@@ -17,6 +17,7 @@ import dev.davidv.translator.library.LibraryRepository
 import dev.davidv.translator.library.pdf.PdfDocumentHandle
 import dev.davidv.translator.library.pdf.PdfOpenResult
 import dev.davidv.translator.library.pdf.PdfPageSize
+import dev.davidv.translator.library.pdf.SharedDocuments
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -58,7 +59,8 @@ sealed interface ReaderUiState {
 }
 
 /**
- * Holds one open book: the document handle, the reading position and the page flow.
+ * Holds one open book: a lease on the book's shared document, the reading position and the page
+ * flow. Background text work renders from the same document through [documents].
  *
  * [currentPage] is the only source of truth for the page being read. Other components, such as
  * narration, follow it and move the reader with [requestPage].
@@ -70,6 +72,7 @@ sealed interface ReaderUiState {
 class ReaderViewModel(
   private val bookId: String,
   private val repository: LibraryRepository,
+  private val documents: SharedDocuments,
   private val preferences: ReaderPreferences,
   private val savedStateHandle: SavedStateHandle,
   private val persistScope: CoroutineScope = ProcessLifecycleOwner.get().lifecycleScope,
@@ -84,7 +87,7 @@ class ReaderViewModel(
   private val requests = Channel<Int>(Channel.BUFFERED)
   val pageRequests: Flow<Int> = requests.receiveAsFlow()
 
-  /** Set only while [state] is Ready; closed in [onCleared]. */
+  /** Set only while [state] is Ready; the lease is released in [onCleared]. */
   @Volatile
   var document: PdfDocumentHandle? = null
     private set
@@ -100,7 +103,7 @@ class ReaderViewModel(
 
   /**
    * Any failure other than cancellation ends in [ReaderError.FileMissingOrUnreadable] instead of
-   * crashing the screen; [loadDocument] closes a handle it opened before failing.
+   * crashing the screen; [loadDocument] releases a lease it took before failing.
    */
   private suspend fun load() {
     try {
@@ -115,9 +118,9 @@ class ReaderViewModel(
 
   private suspend fun loadDocument() {
     val book = repository.book(bookId)
-    val opened = repository.open(bookId)
+    val opened = documents.acquire(bookId)
     if (book == null || opened !is PdfOpenResult.Opened) {
-      // The row can vanish between the two reads; a document opened for it is not used.
+      // The row can vanish between the two reads; a lease taken for it is released.
       if (opened is PdfOpenResult.Opened) opened.document.close()
       val reason =
         if (opened is PdfOpenResult.PasswordProtected) ReaderError.PasswordProtected else ReaderError.FileMissingOrUnreadable
@@ -149,7 +152,7 @@ class ReaderViewModel(
           fitMode = preferences.fitMode,
         )
     } catch (e: Throwable) {
-      // The state is not Ready when this runs, so the handle is released here and not left
+      // The state is not Ready when this runs, so the lease is released here and not left
       // for onCleared.
       if (document === handle) document = null
       handle.close()
@@ -245,7 +248,7 @@ class ReaderViewModel(
 
   /**
    * The view model's own scope is already cancelled here, so the final write runs on
-   * [persistScope]. The document closes last; the UI that rendered from it is gone by now.
+   * [persistScope]. The lease is released last; the UI that rendered from it is gone by now.
    */
   override fun onCleared() {
     flushPosition()
@@ -264,7 +267,7 @@ class ReaderViewModel(
       viewModelFactory {
         initializer {
           val app = this[APPLICATION_KEY] as TranslatorApplication
-          ReaderViewModel(bookId, app.library, ReaderPreferences(app), createSavedStateHandle())
+          ReaderViewModel(bookId, app.library, app.bookText.documents, ReaderPreferences(app), createSavedStateHandle())
         }
       }
   }

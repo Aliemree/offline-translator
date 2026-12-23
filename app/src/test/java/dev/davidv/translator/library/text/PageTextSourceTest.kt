@@ -1,0 +1,317 @@
+package dev.davidv.translator.library.text
+
+import android.graphics.Bitmap
+import androidx.test.core.app.ApplicationProvider
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import dev.davidv.translator.library.data.BookEntity
+import dev.davidv.translator.library.data.OkumaHaneDatabase
+import dev.davidv.translator.library.data.PageTextDao
+import dev.davidv.translator.library.pdf.PdfPageSize
+import dev.davidv.translator.library.translate.HeavyWorkQueue
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.annotation.Config
+import java.io.File
+import kotlin.math.roundToInt
+
+@RunWith(AndroidJUnit4::class)
+@Config(sdk = [34])
+class PageTextSourceTest {
+  private lateinit var db: OkumaHaneDatabase
+  private lateinit var dao: PageTextDao
+  private val engine = FakeBookEngine()
+  private val queue = HeavyWorkQueue()
+  private val renderWidths = mutableListOf<Int>()
+  private var models: OcrModelPaths? = null
+  private val latinV5 = OcrModelPaths("/det.mnn", "/rec.mnn", "/keys.txt")
+
+  @Before
+  fun setUp() {
+    db = OkumaHaneDatabase.inMemory(ApplicationProvider.getApplicationContext())
+    runBlocking { db.bookDao().insert(BookEntity(BOOK, "Kitap", "$BOOK.pdf", "sha", 1, 5, 0, null, null)) }
+    dao = db.pageTextDao()
+  }
+
+  @After
+  fun tearDown() {
+    db.close()
+  }
+
+  private fun source(sizes: List<PdfPageSize> = List(5) { A4 }) =
+    PageTextSource(
+      bookId = BOOK,
+      bookFile = File("$BOOK.pdf"),
+      rendererSizes = sizes,
+      engine = engine,
+      dao = dao,
+      queue = queue,
+      render = { page, width ->
+        renderWidths += width
+        engine.ocrPage = page
+        val size = sizes[page]
+        Bitmap.createBitmap(width, (width * size.heightPt / size.widthPt).roundToInt(), Bitmap.Config.ARGB_8888)
+      },
+      ocrModels = { models },
+    )
+
+  /** A line of [text] at ([x], [y]) in points, 6 pt per character and 12 pt high. */
+  private fun line(
+    text: String,
+    x: Float = 72f,
+    y: Float = 300f,
+  ): RawLine =
+    RawLine(
+      text = text,
+      x0 = x,
+      y0 = y,
+      x1 = x + text.length * 6f,
+      y1 = y + 12f,
+      fontSize = 10f,
+      baseline = y + 10f,
+      charX0 = List(text.length) { x + it * 6f },
+      charX1 = List(text.length) { x + (it + 1) * 6f },
+    )
+
+  private fun layout(
+    index: Int,
+    lines: List<RawLine>,
+    imageCoverage: Float = 0f,
+    widthPt: Float = A4.widthPt,
+    heightPt: Float = A4.heightPt,
+    imagePxPerPt: Float = 0f,
+  ) = RawPageLayout(index, widthPt, heightPt, imageCoverage, imagePxPerPt, listOf(RawBlock(lines)))
+
+  private fun textBook(pages: Int = 5) {
+    for (i in 0 until pages) {
+      engine.layouts[i] = layout(i, listOf(line("Bu sayfa $i, okunacak kadar uzun bir metin taşıyor.")))
+    }
+  }
+
+  private fun ocrLines() =
+    listOf(
+      OcrTextLine("Akhilleus'un öfkesini söyle tanrıça,", 200f, 800f, 1400f, 850f, 0.98f),
+      OcrTextLine("Akhalara sayısız acılar getiren öfkeyi.", 200f, 870f, 1450f, 920f, 0.97f),
+    )
+
+  private fun scannedBook(pageText: String = "") {
+    for (i in 0 until 5) {
+      val lines = if (pageText.isEmpty()) emptyList() else listOf(line(pageText))
+      engine.layouts[i] = layout(i, lines, imageCoverage = 0.9f, imagePxPerPt = 300f / 72f)
+    }
+    engine.ocrResult = { ocrLines() }
+  }
+
+  private fun pageText(
+    source: PageTextSource,
+    page: Int,
+    language: String? = "tr",
+  ): PageText = runBlocking { source.pageText(page, language, HeavyWorkQueue.PRIORITY_VISIBLE_PAGE) }
+
+  @Test
+  fun textPageExtractedAndCached() {
+    textBook()
+    val source = source()
+
+    val first = pageText(source, 1)
+    assertEquals(PageOrigin.TEXT, first.origin)
+    assertEquals("Bu sayfa 1, okunacak kadar uzun bir metin taşıyor.", first.lines.single().text)
+    assertEquals(listOf(listOf(0, 1, 2, 3)), engine.layoutCalls)
+
+    val second = pageText(source, 1)
+    assertEquals(first, second)
+    assertEquals(1, engine.layoutCalls.size)
+    assertTrue(engine.ocrCalls.isEmpty())
+  }
+
+  @Test
+  fun cacheSurvivesNewSourceInstance() {
+    textBook()
+    val first = pageText(source(), 2)
+    val second = pageText(source(), 2)
+    assertEquals(first, second)
+    assertEquals(1, engine.layoutCalls.size)
+  }
+
+  @Test
+  fun watermarkOnlyScannedPageUsesOcr() {
+    scannedBook(pageText = "TASLAK")
+    val page = pageText(source(), 0)
+    assertEquals(PageOrigin.OCR, page.origin)
+    assertEquals(1, engine.ocrCalls.size)
+    assertEquals(
+      listOf("Akhilleus'un öfkesini söyle tanrıça,", "Akhalara sayısız acılar getiren öfkeyi."),
+      page.lines.map { it.text },
+    )
+    // OCR pixels map to renderer points: 200 px of a 1837 px wide bitmap of a 595 pt page.
+    assertEquals(200f * 595f / renderWidths.single(), page.lines.first().rect.left, 0.01f)
+  }
+
+  @Test
+  fun blankPageIsEmptyAndSkipsOcr() {
+    engine.layouts[0] = layout(0, emptyList(), imageCoverage = 0.1f)
+    engine.layouts[1] = layout(1, emptyList())
+    val page = pageText(source(List(2) { A4 }), 0)
+    assertEquals(PageOrigin.EMPTY, page.origin)
+    assertTrue(page.lines.isEmpty())
+    assertTrue(engine.ocrCalls.isEmpty())
+    assertTrue(renderWidths.isEmpty())
+  }
+
+  @Test
+  fun shortTextPageWithoutImageKeepsItsText() {
+    engine.layouts[0] = layout(0, listOf(line("BİRİNCİ BÖLÜM")))
+    engine.layouts[1] = layout(1, emptyList())
+    val page = pageText(source(List(2) { A4 }), 0)
+    assertEquals(PageOrigin.TEXT, page.origin)
+    assertEquals("BİRİNCİ BÖLÜM", page.lines.single().text)
+    assertTrue(engine.ocrCalls.isEmpty())
+  }
+
+  @Test
+  fun pageNumberOnlyPageIsEmptyButKeepsFurniture() {
+    engine.layouts[0] = layout(0, listOf(line("12", x = 290f, y = 800f)))
+    engine.layouts[1] = layout(1, emptyList())
+    val page = pageText(source(List(2) { A4 }), 0)
+    assertEquals(PageOrigin.EMPTY, page.origin)
+    assertTrue(page.lines.isEmpty())
+    assertEquals(listOf("12"), page.furniture.map { it.text })
+  }
+
+  @Test
+  fun scannedPageWithoutOcrPackThrowsMissing() {
+    scannedBook()
+    engine.ocrReady = false
+    try {
+      pageText(source(), 0, language = "tr-TR")
+      fail("expected MissingPackException")
+    } catch (e: MissingPackException) {
+      assertEquals(MissingPackKind.OCR, e.kind)
+      assertEquals("tr", e.sourceLanguage)
+    }
+    assertTrue(renderWidths.isEmpty())
+  }
+
+  @Test
+  fun turkishScanUsesLatinV5WhenInstalled() {
+    scannedBook()
+    models = latinV5
+    val page = pageText(source(), 0, language = "tr")
+    assertEquals(latinV5, engine.ocrCalls.last().second)
+    assertEquals("tr", engine.ocrCalls.last().first)
+    assertEquals("latin-v5", page.ocrModel)
+  }
+
+  @Test
+  fun nonTurkishScanUsesDefaultRecognizer() {
+    scannedBook()
+    models = latinV5
+    val page = pageText(source(), 0, language = "en")
+    assertNull(engine.ocrCalls.last().second)
+    assertEquals("default", page.ocrModel)
+  }
+
+  @Test
+  fun cachedDefaultOcrRedoneWhenQualityPackArrives() {
+    scannedBook()
+    val source = source()
+    assertEquals("default", pageText(source, 0).ocrModel)
+    assertEquals(1, engine.ocrCalls.size)
+
+    models = latinV5
+    assertEquals("latin-v5", pageText(source, 0).ocrModel)
+    assertEquals(2, engine.ocrCalls.size)
+
+    pageText(source, 0)
+    assertEquals(2, engine.ocrCalls.size)
+  }
+
+  @Test
+  fun ocrRenderWidthCapped() {
+    val huge = PdfPageSize(2384f, 3370f)
+    engine.layouts[0] = layout(0, emptyList(), imageCoverage = 1f, widthPt = 2384f, heightPt = 3370f, imagePxPerPt = 300f / 72f)
+    engine.ocrResult = { emptyList() }
+    pageText(source(listOf(huge)), 0)
+    val width = renderWidths.single()
+    assertTrue("width $width", width <= 1840)
+    val (bitmapWidth, bitmapHeight) = engine.ocrBitmapSizes.single()
+    assertEquals(width, bitmapWidth)
+    assertTrue("long edge ${maxOf(bitmapWidth, bitmapHeight)}", maxOf(bitmapWidth, bitmapHeight) <= 2600)
+  }
+
+  @Test
+  fun mismatchedRendererSizeScalesRects() {
+    engine.layouts[0] = layout(0, listOf(line("Ölçeklenen satırın kutusu sayfaya oturur.", x = 100f, y = 200f)), widthPt = 500f, heightPt = 700f)
+    engine.layouts[1] = layout(1, listOf(line("Yan yatmış sayfanın kutuları güvenilmez.")), widthPt = 842f, heightPt = 595f)
+    val source = source(List(2) { A4 })
+
+    val scaled = pageText(source, 0)
+    assertTrue(scaled.geometryTrusted)
+    val rect = scaled.lines.single().rect
+    assertEquals(100f * 1.19f, rect.left, 0.01f)
+    assertEquals(200f * 842f / 700f, rect.top, 0.01f)
+    assertEquals(100f * 1.19f, scaled.lines.single().charX0.first(), 0.01f)
+
+    val rotated = pageText(source, 1)
+    assertFalse(rotated.geometryTrusted)
+    assertEquals(PageOrigin.TEXT, rotated.origin)
+  }
+
+  @Test
+  fun extractionErrorSurfaces() {
+    textBook()
+    val failure = PageExtractionException("page 0 could not be read")
+    engine.failLayoutsWith = failure
+    try {
+      pageText(source(), 0)
+      fail("expected PageExtractionException")
+    } catch (e: PageExtractionException) {
+      assertSame(failure, e)
+    }
+  }
+
+  @Test
+  fun turkishTextCachedApartFromUnknownLanguage() {
+    engine.layouts[0] = layout(0, listOf(line("ĠSTANBUL'da bir akşam, kıyıda uzun uzun yürüdük.")))
+    val source = source(listOf(A4))
+    assertTrue(pageText(source, 0, language = null).lines.single().text.startsWith("ĠSTANBUL"))
+    assertTrue(pageText(source, 0, language = "tr").lines.single().text.startsWith("İSTANBUL"))
+    pageText(source, 0, language = "tr")
+    assertEquals(2, engine.layoutCalls.size)
+  }
+
+  @Test
+  fun ocrWaitsForHeavyWorkQueue() =
+    runBlocking {
+      scannedBook()
+      val source = source()
+      val gate = CompletableDeferred<Unit>()
+      launch(Dispatchers.Default) { queue.run(HeavyWorkQueue.PRIORITY_NARRATION) { gate.await() } }
+      delay(50)
+      val page = async(Dispatchers.Default) { source.pageText(0, "tr", HeavyWorkQueue.PRIORITY_VISIBLE_PAGE) }
+      delay(200)
+      assertTrue(engine.ocrCalls.isEmpty())
+      gate.complete(Unit)
+      assertNotNull(page.await())
+      assertEquals(1, engine.ocrCalls.size)
+    }
+
+  private companion object {
+    const val BOOK = "book-1"
+    val A4 = PdfPageSize(595f, 842f)
+  }
+}

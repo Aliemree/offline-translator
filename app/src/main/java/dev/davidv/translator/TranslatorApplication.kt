@@ -28,11 +28,13 @@ import android.os.UserManager
 import android.util.Log
 import androidx.annotation.RequiresApi
 import dev.davidv.translator.adblock.AdblockManager
+import dev.davidv.translator.library.BookTextServices
 import dev.davidv.translator.library.LibraryRepository
 import dev.davidv.translator.library.data.OkumaHaneDatabase
 import dev.davidv.translator.library.pdf.AndroidPdfOpener
 import dev.davidv.translator.library.text.BookEngine
 import dev.davidv.translator.library.text.NativeBookEngine
+import dev.davidv.translator.library.text.OcrQualityPack
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -58,6 +60,7 @@ class TranslatorApplication : Application() {
   lateinit var translationCoordinator: TranslationCoordinator
   lateinit var adblockManager: AdblockManager
   lateinit var library: LibraryRepository
+  lateinit var bookText: BookTextServices
 
   /** Book text engine shared by every reader; it reads the catalog published at call time. */
   val bookEngine: BookEngine by lazy { NativeBookEngine { catalogRepository.catalog.value } }
@@ -144,7 +147,18 @@ class TranslatorApplication : Application() {
     adblockManager = AdblockManager(filePathManager)
     downloadManager = DownloadManager(this, appScope, catalogRepository, filePathManager, settingsManager, adblockManager)
     val booksDir = File(filesDir, "books").apply { mkdirs() }
-    library = LibraryRepository(booksDir, OkumaHaneDatabase.get(this), AndroidPdfOpener())
+    val database = OkumaHaneDatabase.get(this)
+    library = LibraryRepository(booksDir, database, AndroidPdfOpener())
+    // The quality pack can be installed while the app runs, so its files are looked up per call.
+    bookText =
+      BookTextServices(
+        library = library,
+        engine = bookEngine,
+        pageTextDao = database.pageTextDao(),
+        ocrModels = {
+          OcrQualityPack.models(catalogRepository.currentIndexJson(), File(catalogRepository.catalog.value.baseDir))
+        },
+      )
     appScope.launch {
       // Cleanup is best effort; a storage or database error at startup must not crash the app.
       try {

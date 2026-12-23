@@ -1,0 +1,103 @@
+package dev.davidv.translator.library.pdf
+
+import android.graphics.Bitmap
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import java.util.concurrent.atomic.AtomicBoolean
+
+/**
+ * One open document per book, shared by the reader and background text work, so a book is never
+ * held by two platform renderers at once.
+ *
+ * [acquire] returns a lease that behaves like the document. Closing the lease is the release: the
+ * document itself closes when its last lease closes, and the next [acquire] opens it again.
+ */
+class SharedDocuments(
+  private val open: suspend (bookId: String) -> PdfOpenResult,
+) {
+  private class Entry(
+    val document: PdfDocumentHandle,
+  ) {
+    var leases = 0
+  }
+
+  private val lock = Any()
+  private val entries = HashMap<String, Entry>()
+
+  // Serializes opening, so two callers asking for the same closed book open it once.
+  private val opening = Mutex()
+
+  /** The book's document as a new lease, or the reason it could not be opened. */
+  suspend fun acquire(bookId: String): PdfOpenResult {
+    leaseExisting(bookId)?.let { return PdfOpenResult.Opened(it) }
+    return opening.withLock {
+      leaseExisting(bookId)?.let { return@withLock PdfOpenResult.Opened(it) }
+      when (val result = open(bookId)) {
+        is PdfOpenResult.Opened -> {
+          val entry = Entry(result.document).apply { leases = 1 }
+          synchronized(lock) { entries[bookId] = entry }
+          PdfOpenResult.Opened(Lease(bookId, entry))
+        }
+        else -> result
+      }
+    }
+  }
+
+  /** Number of books with an open document. */
+  fun openCount(): Int = synchronized(lock) { entries.size }
+
+  private fun leaseExisting(bookId: String): Lease? =
+    synchronized(lock) {
+      val entry = entries[bookId] ?: return null
+      entry.leases++
+      Lease(bookId, entry)
+    }
+
+  private fun release(
+    bookId: String,
+    entry: Entry,
+  ) {
+    val last =
+      synchronized(lock) {
+        entry.leases--
+        val done = entry.leases == 0
+        if (done && entries[bookId] === entry) entries.remove(bookId)
+        done
+      }
+    if (last) entry.document.close()
+  }
+
+  /** A share of an open document; [close] releases this share exactly once. */
+  private inner class Lease(
+    private val bookId: String,
+    private val entry: Entry,
+  ) : PdfDocumentHandle {
+    private val closed = AtomicBoolean(false)
+
+    override val pageCount: Int get() = entry.document.pageCount
+
+    override val pageSizes: List<PdfPageSize> get() = entry.document.pageSizes
+
+    override suspend fun renderPage(
+      pageIndex: Int,
+      widthPx: Int,
+    ): Bitmap {
+      check(!closed.get()) { "Document is closed" }
+      return entry.document.renderPage(pageIndex, widthPx)
+    }
+
+    override suspend fun renderRegion(
+      pageIndex: Int,
+      region: PageRegion,
+      outWidthPx: Int,
+      outHeightPx: Int,
+    ): Bitmap {
+      check(!closed.get()) { "Document is closed" }
+      return entry.document.renderRegion(pageIndex, region, outWidthPx, outHeightPx)
+    }
+
+    override fun close() {
+      if (closed.compareAndSet(false, true)) release(bookId, entry)
+    }
+  }
+}

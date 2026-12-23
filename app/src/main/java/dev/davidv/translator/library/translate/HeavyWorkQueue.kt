@@ -1,0 +1,97 @@
+package dev.davidv.translator.library.translate
+
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+/**
+ * Runs memory-heavy work (OCR, translation, speech synthesis) one block at a time, so two large
+ * models are never active together on a 4 GB device.
+ *
+ * Waiting jobs start in order of [run]'s `priority` (smaller first), first come first served
+ * within a priority. A job also needs its `admit` gate to return true when it is picked; a job
+ * whose gate is closed keeps its place and is skipped. Gates are evaluated again whenever a job
+ * is queued or finishes and on [reevaluate].
+ *
+ * Priorities: [PRIORITY_NARRATION] and [PRIORITY_NARRATED_PAGE] are reserved for narration,
+ * [PRIORITY_VISIBLE_PAGE] serves the page on screen and [PRIORITY_PREFETCH] the pages after it.
+ *
+ * The block runs in the caller's coroutine on [dispatcher]. Cancelling the caller removes a job
+ * that has not started; a started block is cancelled and the next job starts only after it has
+ * returned, so blocks never overlap even when the native call inside ignores cancellation.
+ */
+class HeavyWorkQueue(
+  private val dispatcher: CoroutineDispatcher = Dispatchers.IO,
+) {
+  private class Ticket(
+    val priority: Int,
+    val order: Long,
+    val admit: () -> Boolean,
+  ) {
+    val start = CompletableDeferred<Unit>()
+  }
+
+  private val lock = Any()
+  private val waiting = mutableListOf<Ticket>()
+  private var running = false
+  private var nextOrder = 0L
+
+  /**
+   * Waits for a turn, then runs [block] and returns its result or rethrows its exception.
+   * [admit] must be fast and must not throw; it is called while the queue is locked.
+   */
+  suspend fun <T> run(
+    priority: Int,
+    admit: () -> Boolean = { true },
+    block: suspend () -> T,
+  ): T {
+    val ticket = synchronized(lock) { Ticket(priority, nextOrder++, admit).also { waiting.add(it) } }
+    startNext()
+    try {
+      ticket.start.await()
+    } catch (e: CancellationException) {
+      val wasWaiting = synchronized(lock) { waiting.remove(ticket) }
+      // The turn arrived together with the cancellation; it is handed to the next job.
+      if (!wasWaiting) finish()
+      throw e
+    }
+    try {
+      return withContext(dispatcher) { block() }
+    } finally {
+      finish()
+    }
+  }
+
+  /** Re-evaluates the gates of waiting jobs; call it when the condition behind a gate changes. */
+  fun reevaluate() = startNext()
+
+  private fun finish() {
+    synchronized(lock) { running = false }
+    startNext()
+  }
+
+  private fun startNext() {
+    val next =
+      synchronized(lock) {
+        if (running) return
+        val ticket =
+          waiting
+            .filter { it.admit() }
+            .minWithOrNull(compareBy<Ticket>({ it.priority }, { it.order }))
+            ?: return
+        waiting.remove(ticket)
+        running = true
+        ticket
+      }
+    next.start.complete(Unit)
+  }
+
+  companion object {
+    const val PRIORITY_NARRATION = 0
+    const val PRIORITY_NARRATED_PAGE = 1
+    const val PRIORITY_VISIBLE_PAGE = 2
+    const val PRIORITY_PREFETCH = 3
+  }
+}
