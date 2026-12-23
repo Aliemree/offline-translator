@@ -1,34 +1,28 @@
 package dev.davidv.translator.library.translate
 
 import dev.davidv.translator.library.text.PageStage
-import dev.davidv.translator.library.text.PageText
 import dev.davidv.translator.library.text.Segment
 
 /**
  * The text work of one book as the pane needs it. The application implementation
- * ([dev.davidv.translator.library.BookTextServices.access]) hands out the shared per-book page text source, translation
- * repository and language, so a screen never builds its own.
+ * ([dev.davidv.translator.library.BookTextServices.access]) hands out the shared per-book page
+ * pipeline and language, so a screen never builds its own.
  */
 interface BookTextAccess {
-  /** See [dev.davidv.translator.library.text.PageTextSource.pageText]. */
-  suspend fun pageText(
+  /** See [PagePipeline.pageSegments]. */
+  suspend fun pageSegments(
     pageIndex: Int,
-    language: String?,
+    languageCode: String,
     priority: Int,
     onStage: (PageStage) -> Unit = {},
-  ): PageText
+  ): PageSegments
 
-  /** See [TranslationRepository.cached]. */
-  suspend fun cachedTranslations(
+  /** See [PagePipeline.translatedPageSegments]. */
+  suspend fun translatedPageSegments(
     segments: List<Segment>,
-    sourceLanguage: String,
-  ): List<TranslatedSegment?>
-
-  /** See [TranslationRepository.translations]. */
-  suspend fun translations(
-    segments: List<Segment>,
-    sourceLanguage: String,
+    languageCode: String,
     priority: Int,
+    onCached: (List<TranslatedSegment?>) -> Unit = {},
   ): List<TranslatedSegment>
 
   /** See [dev.davidv.translator.library.BookTextServices.bookLanguage]. */

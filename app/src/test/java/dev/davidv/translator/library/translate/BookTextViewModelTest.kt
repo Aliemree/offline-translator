@@ -80,7 +80,29 @@ class BookTextViewModelTest {
     var ocrGate: CompletableDeferred<Unit>? = null
     var ocrPage = -1
 
-    override suspend fun pageText(
+    private val pipeline =
+      PagePipeline(
+        pageCount = PAGES,
+        pageText = { page, language, priority, onStage -> readPage(page, language, priority, onStage) },
+        cachedTranslations = { segments, language -> repository.cached(BOOK, segments, language) },
+        translations = { segments, language, priority -> repository.translations(BOOK, segments, language, priority) },
+      )
+
+    override suspend fun pageSegments(
+      pageIndex: Int,
+      languageCode: String,
+      priority: Int,
+      onStage: (PageStage) -> Unit,
+    ): PageSegments = pipeline.pageSegments(pageIndex, languageCode, priority, onStage)
+
+    override suspend fun translatedPageSegments(
+      segments: List<Segment>,
+      languageCode: String,
+      priority: Int,
+      onCached: (List<TranslatedSegment?>) -> Unit,
+    ): List<TranslatedSegment> = pipeline.translatedPageSegments(segments, languageCode, priority, onCached)
+
+    private suspend fun readPage(
       pageIndex: Int,
       language: String?,
       priority: Int,
@@ -94,17 +116,6 @@ class BookTextViewModelTest {
       }
       return pages[pageIndex] ?: PageText(pageIndex, PageOrigin.EMPTY, emptyList(), emptyList())
     }
-
-    override suspend fun cachedTranslations(
-      segments: List<Segment>,
-      sourceLanguage: String,
-    ): List<TranslatedSegment?> = repository.cached(BOOK, segments, sourceLanguage)
-
-    override suspend fun translations(
-      segments: List<Segment>,
-      sourceLanguage: String,
-      priority: Int,
-    ): List<TranslatedSegment> = repository.translations(BOOK, segments, sourceLanguage, priority)
 
     override suspend fun language(): BookLanguage {
       languageGate?.await()
@@ -166,7 +177,6 @@ class BookTextViewModelTest {
             markOcrPromptDone = { promptDone += BOOK },
             savedStateHandle = saved,
             packChanges = packChanges,
-            computeDispatcher = Dispatchers.Default,
             ioDispatcher = Dispatchers.IO,
             languageTimeoutMs = LANGUAGE_TIMEOUT,
           ) as T

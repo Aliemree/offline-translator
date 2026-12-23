@@ -15,8 +15,6 @@ import dev.davidv.translator.library.text.OcrQualityPack
 import dev.davidv.translator.library.text.PageExtractionException
 import dev.davidv.translator.library.text.PageOrigin
 import dev.davidv.translator.library.text.PageStage
-import dev.davidv.translator.library.text.PageText
-import dev.davidv.translator.library.text.Segmenter
 import dev.davidv.translator.library.text.TranslationFailedException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
@@ -32,7 +30,6 @@ import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.util.Locale
 
 /**
  * Text and translation state of the pane for one book.
@@ -44,14 +41,12 @@ import java.util.Locale
  * only ever carries a result for the page it shows, so a late result of an earlier page never
  * replaces the current one.
  *
- * A page is segmented from the window `max(0, p - 2)..p + 1`, so a sentence gets the same id and
- * text from the windows of both pages it crosses. Pages are read in the order p, p + 1, p - 1,
- * p - 2, so OCR for the visible page is queued first. Only body text is segmented; a book that is
- * not translated never reaches the translator.
+ * Pages are read, segmented and translated by the book's shared [PagePipeline] through [text], so
+ * the pane shows the same sentences as every other reader of the book; a book that is not
+ * translated never reaches the translator.
  *
- * Every state is changed on the main thread; segmentation runs on [computeDispatcher]. The
- * language is resolved by the application services, so leaving the screen never throws away a
- * detection in progress. When it takes longer than [languageTimeoutMs] the pane offers the
+ * Every state is changed on the main thread. The language is resolved by the application
+ * services, so leaving the screen never throws away a detection in progress. When it takes longer than [languageTimeoutMs] the pane offers the
  * language choice and still applies a result that arrives later.
  */
 class BookTextViewModel(
@@ -66,7 +61,6 @@ class BookTextViewModel(
   private val markOcrPromptDone: () -> Unit,
   private val savedStateHandle: SavedStateHandle,
   private val packChanges: Flow<Unit> = emptyFlow(),
-  private val computeDispatcher: CoroutineDispatcher = Dispatchers.Default,
   private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
   private val languageTimeoutMs: Long = LANGUAGE_TIMEOUT_MS,
 ) : ViewModel() {
@@ -334,44 +328,30 @@ class BookTextViewModel(
     translate: Boolean,
     priority: Int,
   ): Boolean {
-    val window =
+    val prepared =
       try {
-        window(page, code, priority) { stage -> if (stage == PageStage.OCR) showStage(page, LoadingStage.OCR) }
+        text.pageSegments(page, code, priority) { stage -> if (stage == PageStage.OCR) showStage(page, LoadingStage.OCR) }
       } catch (e: CancellationException) {
         throw e
       } catch (e: MissingPackException) {
         publish(PaneState.MissingPack(page, e.kind, code))
         return false
       } catch (e: Exception) {
-        Log.w(TAG, "Text of page $page could not be read", e)
+        // A page that cannot be read or split into sentences fails on its own; other pages go on.
+        Log.w(TAG, "Text of page $page could not be prepared", e)
         publish(PaneState.Failed(page, failureReason(e), emptyList()))
         return true
       }
-    window.forEach { pageText ->
+    prepared.window.forEach { pageText ->
       if (pageText.geometryTrusted) untrustedPages.remove(pageText.pageIndex) else untrustedPages.add(pageText.pageIndex)
       if (pageText.ocrRecommended) suggestOcr()
     }
-    val visible = window.first { it.pageIndex == page }
-    val segments =
-      try {
-        if (visible.origin == PageOrigin.EMPTY) {
-          emptyList()
-        } else {
-          withContext(computeDispatcher) { Segmenter.paneSegments(window, page, locale(code)) }
-        }
-      } catch (e: CancellationException) {
-        throw e
-      } catch (e: Exception) {
-        // A page the segmenter cannot handle fails on its own; the reader and other pages go on.
-        Log.w(TAG, "Page $page could not be split into sentences", e)
-        publish(PaneState.Failed(page, FailureReason.INTERNAL, emptyList()))
-        return true
-      }
+    val segments = prepared.segments
     if (segments.isEmpty()) {
       finish(page, PaneState.EmptyPage(page))
       return true
     }
-    val qualityLow = visible.origin == PageOrigin.OCR && needsQualityPack(code)
+    val qualityLow = prepared.origin == PageOrigin.OCR && needsQualityPack(code)
     val sources = segments.map { PaneSegment(it.id, it.text, null, it.paragraphIndex, it.pageSpans) }
     if (!translate) {
       finish(page, PaneState.Ready(page, sources, translating = false, ocrQualityLow = qualityLow))
@@ -379,26 +359,12 @@ class BookTextViewModel(
     }
     // Translations already cached are shown at once; only the rest waits for the engine.
     publish(PaneState.Loading(page, LoadingStage.TRANSLATION))
-    val cached =
-      try {
-        text.cachedTranslations(segments, code)
-      } catch (e: CancellationException) {
-        throw e
-      } catch (e: Exception) {
-        Log.w(TAG, "Cached translations of page $page could not be read", e)
-        List(segments.size) { null }
-      }
-    if (cached.size != sources.size) return internalFailure(page, sources, "cached translations do not match the page's sentences")
-    if (cached.all { it != null }) {
-      finish(page, PaneState.Ready(page, merge(sources, cached.map { checkNotNull(it) }), translating = false, ocrQualityLow = qualityLow))
-      return true
-    }
-    val partial =
-      sources.zip(cached) { source, translation -> translation?.let { merge(source, it) } ?: source }
-    publish(PaneState.Ready(page, partial, translating = true, ocrQualityLow = qualityLow))
     val translated =
       try {
-        text.translations(segments, code, priority)
+        text.translatedPageSegments(segments, code, priority) { cached ->
+          val partial = sources.zip(cached) { source, translation -> translation?.let { merge(source, it) } ?: source }
+          publish(PaneState.Ready(page, partial, translating = true, ocrQualityLow = qualityLow))
+        }
       } catch (e: CancellationException) {
         throw e
       } catch (e: MissingPackException) {
@@ -409,19 +375,7 @@ class BookTextViewModel(
         publish(PaneState.Failed(page, failureReason(e), sources))
         return true
       }
-    if (translated.size != sources.size) return internalFailure(page, sources, "translations do not match the page's sentences")
     finish(page, PaneState.Ready(page, merge(sources, translated), translating = false, ocrQualityLow = qualityLow))
-    return true
-  }
-
-  /** Logs [problem] and shows the page's sentences untranslated with an internal failure. */
-  private fun internalFailure(
-    page: Int,
-    sources: List<PaneSegment>,
-    problem: String,
-  ): Boolean {
-    Log.w(TAG, "Page $page: $problem")
-    publish(PaneState.Failed(page, FailureReason.INTERNAL, sources))
     return true
   }
 
@@ -469,37 +423,6 @@ class BookTextViewModel(
     if (stale.isEmpty()) return
     stale.forEach { cache.remove(it) }
     if (_panePage.value in stale) replan()
-  }
-
-  /**
-   * Pages `max(0, page - 2)..page + 1` read in the order page, page + 1, page - 1, page - 2. A
-   * neighbour that cannot be read counts as an empty page; only the page itself must be readable.
-   */
-  private suspend fun window(
-    page: Int,
-    code: String,
-    priority: Int,
-    onStage: (PageStage) -> Unit,
-  ): List<PageText> {
-    val first = maxOf(0, page - 2)
-    val last = minOf(page + 1, pageCount - 1)
-    val texts = HashMap<Int, PageText>()
-    for (index in listOf(page, page + 1, page - 1, page - 2)) {
-      if (index !in first..last) continue
-      texts[index] =
-        if (index == page) {
-          text.pageText(index, code, priority, onStage)
-        } else {
-          try {
-            text.pageText(index, code, priority)
-          } catch (e: CancellationException) {
-            throw e
-          } catch (e: Exception) {
-            PageText(index, PageOrigin.EMPTY, emptyList(), emptyList())
-          }
-        }
-    }
-    return (first..last).map { texts.getValue(it) }
   }
 
   private fun finish(
@@ -561,8 +484,6 @@ class BookTextViewModel(
   }
 
   private fun clampPage(pageIndex: Int): Int = pageIndex.coerceIn(0, (pageCount - 1).coerceAtLeast(0))
-
-  private fun locale(code: String): Locale = Locale.forLanguageTag(LanguageCodes.primary(code))
 
   companion object {
     /** Pages after the visible one that are prepared ahead. */

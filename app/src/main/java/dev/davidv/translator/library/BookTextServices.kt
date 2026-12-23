@@ -11,13 +11,14 @@ import dev.davidv.translator.library.text.BookEngine
 import dev.davidv.translator.library.text.OcrModelPaths
 import dev.davidv.translator.library.text.PageExtractionException
 import dev.davidv.translator.library.text.PageStage
-import dev.davidv.translator.library.text.PageText
 import dev.davidv.translator.library.text.PageTextSource
 import dev.davidv.translator.library.text.Segment
 import dev.davidv.translator.library.translate.BookLanguage
 import dev.davidv.translator.library.translate.BookLanguageResolver
 import dev.davidv.translator.library.translate.BookTextAccess
 import dev.davidv.translator.library.translate.HeavyWorkQueue
+import dev.davidv.translator.library.translate.PagePipeline
+import dev.davidv.translator.library.translate.PageSegments
 import dev.davidv.translator.library.translate.TranslatedSegment
 import dev.davidv.translator.library.translate.TranslationRepository
 import kotlinx.coroutines.CancellationException
@@ -119,26 +120,46 @@ class BookTextServices(
       }.await()
   }
 
+  /**
+   * The body sentences of page [pageIndex] of [bookId], segmented as every reader of the book
+   * sees them; see [PagePipeline.pageSegments]. Pages are read at [priority].
+   */
+  suspend fun pageSegments(
+    bookId: String,
+    pageIndex: Int,
+    languageCode: String,
+    priority: Int,
+    onStage: (PageStage) -> Unit = {},
+  ): PageSegments = pipeline(bookId).pageSegments(pageIndex, languageCode, priority, onStage)
+
+  /**
+   * Turkish translations of [segments] of [bookId], cached ones first; see
+   * [PagePipeline.translatedPageSegments].
+   */
+  suspend fun translatedPageSegments(
+    bookId: String,
+    segments: List<Segment>,
+    languageCode: String,
+    priority: Int,
+    onCached: (List<TranslatedSegment?>) -> Unit = {},
+  ): List<TranslatedSegment> = pipeline(bookId).translatedPageSegments(segments, languageCode, priority, onCached)
+
   /** The text work of [bookId] for one screen, backed by the shared per-book services. */
   fun access(bookId: String): BookTextAccess =
     object : BookTextAccess {
-      override suspend fun pageText(
+      override suspend fun pageSegments(
         pageIndex: Int,
-        language: String?,
+        languageCode: String,
         priority: Int,
         onStage: (PageStage) -> Unit,
-      ): PageText = pageTextSource(bookId).pageText(pageIndex, language, priority, onStage)
+      ): PageSegments = pageSegments(bookId, pageIndex, languageCode, priority, onStage)
 
-      override suspend fun cachedTranslations(
+      override suspend fun translatedPageSegments(
         segments: List<Segment>,
-        sourceLanguage: String,
-      ): List<TranslatedSegment?> = translationRepository(bookId).cached(bookId, segments, sourceLanguage)
-
-      override suspend fun translations(
-        segments: List<Segment>,
-        sourceLanguage: String,
+        languageCode: String,
         priority: Int,
-      ): List<TranslatedSegment> = translationRepository(bookId).translations(bookId, segments, sourceLanguage, priority)
+        onCached: (List<TranslatedSegment?>) -> Unit,
+      ): List<TranslatedSegment> = translatedPageSegments(bookId, segments, languageCode, priority, onCached)
 
       override suspend fun language(): BookLanguage = bookLanguage(bookId)
 
@@ -147,6 +168,18 @@ class BookTextServices(
         translate: Boolean,
       ) = setBookLanguage(bookId, code, translate)
     }
+
+  /** The page pipeline of [bookId] over its shared page text source and translation repository. */
+  private suspend fun pipeline(bookId: String): PagePipeline {
+    val source = pageTextSource(bookId)
+    val repository = translationRepository(bookId)
+    return PagePipeline(
+      pageCount = source.pageCount,
+      pageText = source::pageText,
+      cachedTranslations = { segments, language -> repository.cached(bookId, segments, language) },
+      translations = { segments, language, priority -> repository.translations(bookId, segments, language, priority) },
+    )
+  }
 
   private fun languageResolver(bookId: String): BookLanguageResolver =
     BookLanguageResolver(

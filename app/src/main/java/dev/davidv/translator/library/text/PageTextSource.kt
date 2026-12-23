@@ -77,6 +77,9 @@ class PageTextSource(
   private val lock = Any()
   private val inFlight = HashMap<Int, Extraction>()
 
+  /** Number of pages of the book, as the renderer counts them. */
+  val pageCount: Int get() = rendererSizes.size
+
   /**
    * Text of page [pageIndex]. [bookLanguage] may be any tag ("tr-TR", "zh-Hant"); it is used in
    * catalog form, see [pageLanguage]. [priority] is the [HeavyWorkQueue] priority of an OCR job for this page.
