@@ -48,6 +48,7 @@ import dev.davidv.translator.library.text.NativeBookEngine
 import dev.davidv.translator.library.text.OcrModelPaths
 import dev.davidv.translator.library.text.OcrQualityPack
 import dev.davidv.translator.library.text.RevisionCache
+import dev.davidv.translator.storage.TempFileJanitor
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -110,6 +111,9 @@ class TranslatorApplication :
   /** Files of the installed OCR quality pack, or null when it is not installed; see [OcrQualityPack.models]. */
   fun ocrQualityModels(): OcrModelPaths? =
     qualityModels.get(Unit) { OcrQualityPack.models(catalogRepository.currentIndexJson(), File(catalogRepository.catalog.value.baseDir)) }
+
+  /** App-private scratch files under `cacheDir/okumahane-tmp`; leftovers are swept at startup. */
+  val tempFiles: TempFileJanitor by lazy { TempFileJanitor(File(cacheDir, "okumahane-tmp")) }
 
   private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
@@ -297,6 +301,15 @@ class TranslatorApplication :
         throw e
       } catch (e: Exception) {
         Log.w("TranslatorApplication", "Orphan book cleanup failed", e)
+      }
+    }
+    appScope.launch(Dispatchers.IO) {
+      // Best effort: a storage error must not crash startup; only the count is logged.
+      try {
+        val swept = tempFiles.sweep()
+        if (swept > 0) Log.i("TranslatorApplication", "Removed $swept stale temp files")
+      } catch (e: Exception) {
+        Log.w("TranslatorApplication", "Temp file sweep failed: ${e.javaClass.simpleName}")
       }
     }
     appScope.launch {

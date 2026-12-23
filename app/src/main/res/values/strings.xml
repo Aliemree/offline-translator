@@ -128,6 +128,10 @@
 
     <!-- camera / browser / screen translate -->
     <string name="camera_permission_rationale">Camera permission is needed for live translate.</string>
+    <string name="scan_camera_permission_rationale">The camera is used only to photograph pages. Photos stay on this device.</string>
+    <string name="camera_permission_allow">Allow</string>
+    <string name="camera_open_settings">Open settings</string>
+    <string name="scan_pick_from_gallery">Pick from gallery</string>
     <string name="camera_need_ocr_models">You need to download the text-recognition models for this language</string>
     <string name="browser_page_language_missing">This page is in %1$s, which isn\'t installed</string>
     <string name="browser_no_source_language">No source language available. Install one from the main screen first, or set a default source language in settings.</string>

@@ -113,6 +113,10 @@
     <string name="dict_also_as">Şöyle de:</string>
     <!-- camera / browser / screen translate -->
     <string name="camera_permission_rationale">Canlı çeviri için kamera izni gerekiyor.</string>
+    <string name="scan_camera_permission_rationale">Kamera yalnız sayfa çekmek için kullanılır. Fotoğraflar bu cihazda kalır.</string>
+    <string name="camera_permission_allow">İzin ver</string>
+    <string name="camera_open_settings">Ayarları aç</string>
+    <string name="scan_pick_from_gallery">Galeriden seç</string>
     <string name="camera_need_ocr_models">Bu dil için görsellerdeki metni tanıma modellerini indirmen gerekiyor</string>
     <string name="browser_page_language_missing">Bu sayfa %1$s dilinde ve bu dil yüklü değil</string>
     <string name="browser_no_source_language">Kullanılabilir kaynak dil yok. Önce ana ekrandan birini yükle ya da ayarlardan varsayılan bir kaynak dil belirle.</string>
