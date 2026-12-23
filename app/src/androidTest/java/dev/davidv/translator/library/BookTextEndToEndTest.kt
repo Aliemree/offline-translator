@@ -12,6 +12,7 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
@@ -241,8 +242,11 @@ class BookTextEndToEndTest {
   fun turkishBookDefaultsToOriginalAndNeverTranslates() {
     val id = importPdf(TestPdfs.textPages(context, listOf(TURKISH)), "tr")
     val text = show(id, pageCount = 1)
+    // The book settings are read apart from the document; the page panel is laid out once the
+    // document is open and the window's first frame is drawn, which can come later.
+    waitForTag("reader-page-indicator")
     waitUntil { text.settings.value != null }
-    rule.waitForIdle()
+    waitUntil { rule.onNodeWithTag("reader-original").isDisplayed() }
     rule.onNodeWithTag("reader-pane").assertDoesNotExist()
     rule.onNodeWithTag("reader-original").assertIsDisplayed()
 

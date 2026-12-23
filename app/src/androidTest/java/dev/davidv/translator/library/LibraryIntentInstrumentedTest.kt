@@ -1,8 +1,11 @@
 package dev.davidv.translator.library
 
+import android.accessibilityservice.AccessibilityServiceInfo
+import android.app.UiAutomation
 import android.content.Intent
 import android.net.Uri
 import android.os.SystemClock
+import android.view.accessibility.AccessibilityWindowInfo
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -58,6 +61,13 @@ class LibraryIntentInstrumentedTest {
   private val scenarios = mutableListOf<ActivityScenario<MainActivity>>()
   private val pdfName = "Deneme-${UUID.randomUUID().toString().take(8)}.pdf"
   private var preexistingIds: Set<String> = emptySet()
+
+  /** UI automation that lists every window on screen, the keyboard's included. */
+  private val automation: UiAutomation by lazy {
+    InstrumentationRegistry.getInstrumentation().uiAutomation.apply {
+      serviceInfo = serviceInfo.apply { flags = flags or AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS }
+    }
+  }
 
   @Before
   fun setUp() {
@@ -217,12 +227,17 @@ class LibraryIntentInstrumentedTest {
     )
   }
 
+  /**
+   * Whether the keyboard is on screen. The window insets report it hidden as soon as the hide is
+   * requested, while the keyboard window still animates out and still takes Back; so the
+   * keyboard also counts as visible while an input method window is listed.
+   */
   private fun isKeyboardVisible(scenario: ActivityScenario<MainActivity>): Boolean {
     var visible = false
     scenario.onActivity {
       visible = ViewCompat.getRootWindowInsets(it.window.decorView)?.isVisible(WindowInsetsCompat.Type.ime()) == true
     }
-    return visible
+    return visible || automation.windows.any { it.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD }
   }
 
   private fun launch(intent: Intent): ActivityScenario<MainActivity> =
