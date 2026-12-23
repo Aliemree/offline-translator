@@ -8,6 +8,7 @@ import dev.davidv.translator.library.pdf.DocumentUnavailableException
 import dev.davidv.translator.library.pdf.PdfDocumentHandle
 import dev.davidv.translator.library.pdf.SharedDocuments
 import dev.davidv.translator.library.text.BookEngine
+import dev.davidv.translator.library.text.ChapterIndex
 import dev.davidv.translator.library.text.OcrModelPaths
 import dev.davidv.translator.library.text.PageExtractionException
 import dev.davidv.translator.library.text.PageStage
@@ -62,6 +63,9 @@ class BookTextServices(
   // open; a failure (no OCR pack) is not kept.
   private val languages = SharedResults<String, BookLanguage>(scope)
 
+  // Chapter boundaries are read once per book; the outline of a stored file never changes.
+  private val chapters = SharedResults<String, ChapterIndex>(scope)
+
   // One repository per book, so requests for the same page from the reader and from prefetch
   // find each other's queued jobs.
   private val translationLock = Any()
@@ -86,6 +90,19 @@ class BookTextServices(
    * @throws PageExtractionException when the book is unknown or its PDF cannot be opened.
    */
   suspend fun pageTextSource(bookId: String): PageTextSource = sources.get(bookId) { create(bookId) }
+
+  /**
+   * Chapter boundaries of [bookId] from its table of contents, read once per book on the IO
+   * dispatcher. A book whose outline cannot be read has no chapters.
+   *
+   * @throws PageExtractionException when the book is not in the library.
+   */
+  suspend fun chapterIndex(bookId: String): ChapterIndex =
+    chapters.get(bookId) {
+      val book = library.book(bookId) ?: throw PageExtractionException("book $bookId is not in the library")
+      val file = library.bookFile(book)
+      withContext(ioDispatcher) { ChapterIndex.read(engine, file, book.pageCount) }
+    }
 
   /**
    * The source language of [bookId], see [BookLanguageResolver]. Pages are sampled at prefetch
@@ -201,13 +218,14 @@ class BookTextServices(
     )
 
   /**
-   * Forgets [bookId]'s page text source, translation repository and remembered language and
-   * releases its kept document; runs after [LibraryRepository.delete].
+   * Forgets [bookId]'s page text source, translation repository, remembered language and chapter
+   * boundaries and releases its kept document; runs after [LibraryRepository.delete].
    */
   suspend fun evict(bookId: String) {
     synchronized(translationLock) { translations.remove(bookId) }
     sources.remove(bookId)
     languages.remove(bookId)
+    chapters.remove(bookId)
     keeper.evict(bookId)
   }
 

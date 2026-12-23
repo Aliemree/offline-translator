@@ -19,6 +19,14 @@ interface BookEngine {
     indices: List<Int>,
   ): List<RawPageLayout>
 
+  /**
+   * Table of contents of [file], flattened in reading order. Entries that do not point at a page
+   * of the file are left out.
+   *
+   * @throws PageExtractionException when the file cannot be opened or its outline cannot be read.
+   */
+  fun outline(file: File): List<BookOutlineEntry>
+
   /** Whether an OCR detector and recognizer are installed. */
   fun ocrReady(): Boolean
 

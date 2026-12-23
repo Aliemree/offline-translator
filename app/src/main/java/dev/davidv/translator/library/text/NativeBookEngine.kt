@@ -45,6 +45,20 @@ class NativeBookEngine(
     }
   }
 
+  override fun outline(file: File): List<BookOutlineEntry> =
+    try {
+      uniffi.bindings
+        .bookOutline(file.absolutePath)
+        .map { BookOutlineEntry(it.title, it.pageIndex.toInt(), it.depth.toInt()) }
+    } catch (e: BookExtractException) {
+      val reason = if (e is BookExtractException.NeedsPassword) FailureReason.PASSWORD else FailureReason.FILE_UNREADABLE
+      throw PageExtractionException(e.describe(), e, reason)
+    } catch (e: Exception) {
+      // A native panic reaches Kotlin as uniffi's InternalException; a broken outline must not
+      // escape as anything but an unreadable file.
+      throw PageExtractionException("PDF outline could not be read: ${e.message}", e)
+    }
+
   override fun ocrReady(): Boolean = catalog().ocrEngineReady()
 
   override fun ocrLines(

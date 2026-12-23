@@ -2,6 +2,7 @@ package dev.davidv.translator.library
 
 import android.graphics.Bitmap
 import dev.davidv.translator.library.text.BookEngine
+import dev.davidv.translator.library.text.BookOutlineEntry
 import dev.davidv.translator.library.text.MissingPackException
 import dev.davidv.translator.library.text.MissingPackKind
 import dev.davidv.translator.library.text.OcrModelPaths
@@ -28,6 +29,8 @@ class ScriptedBookEngine(
     file: File,
     indices: List<Int>,
   ): List<RawPageLayout> = real.pageLayouts(file, indices)
+
+  override fun outline(file: File): List<BookOutlineEntry> = real.outline(file)
 
   override fun ocrReady(): Boolean = ocrReadyValue
 

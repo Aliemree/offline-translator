@@ -22,6 +22,11 @@ class FakeBookEngine : BookEngine {
   /** Applied to the list of translations before [translateOrdered] returns it. */
   var transformTranslations: (List<String>) -> List<String> = { it }
   var failLayoutsWith: Exception? = null
+
+  /** What [outline] returns, unless [failOutlineWith] is set. */
+  var outline: List<BookOutlineEntry> = emptyList()
+  var failOutlineWith: Exception? = null
+  val outlineCalls: MutableList<File> = mutableListOf()
   var version: String = "v1"
 
   /** Model version per pair; a pair without an entry uses [version]. */
@@ -47,6 +52,12 @@ class FakeBookEngine : BookEngine {
     return indices.map { index ->
       layouts[index] ?: throw PageExtractionException("page $index is out of range")
     }
+  }
+
+  override fun outline(file: File): List<BookOutlineEntry> {
+    outlineCalls += file
+    failOutlineWith?.let { throw it }
+    return outline
   }
 
   override fun ocrReady(): Boolean = ocrReady

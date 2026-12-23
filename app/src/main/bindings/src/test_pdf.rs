@@ -68,6 +68,82 @@ fn encode_text(text: &str) -> String {
     hex
 }
 
+/// Emits the outline root `root` and one item object per `outline` entry,
+/// linked through `/Parent`, `/First`/`/Last` and `/Prev`/`/Next`.
+fn write_outline(
+    w: &mut Writer,
+    root: usize,
+    items: &[usize],
+    outline: &[(&'static str, u32, u32)],
+    page_nums: &[(usize, usize, Option<usize>)],
+) {
+    // Parent of each entry as an index into `outline`; `None` is the root.
+    let mut parents: Vec<Option<usize>> = Vec::with_capacity(outline.len());
+    for (i, &(_, _, depth)) in outline.iter().enumerate() {
+        let parent = (depth > 0).then(|| {
+            (0..i)
+                .rev()
+                .find(|&j| outline[j].2 + 1 == depth)
+                .unwrap_or_else(|| panic!("outline entry {i} at depth {depth} has no parent"))
+        });
+        parents.push(parent);
+    }
+    let children = |parent: Option<usize>| -> Vec<usize> {
+        (0..outline.len())
+            .filter(|&i| parents[i] == parent)
+            .collect()
+    };
+    let descendants = |i: usize| -> usize {
+        (i + 1..outline.len())
+            .take_while(|&j| outline[j].2 > outline[i].2)
+            .count()
+    };
+
+    let top = children(None);
+    w.object(
+        root,
+        format!(
+            "<< /Type /Outlines /First {} 0 R /Last {} 0 R /Count {} >>",
+            items[top[0]],
+            items[*top.last().unwrap()],
+            outline.len()
+        )
+        .as_bytes(),
+    );
+    for (i, &(title, page, _)) in outline.iter().enumerate() {
+        let parent_obj = parents[i].map_or(root, |p| items[p]);
+        let target = match page_nums.get(page as usize) {
+            Some((page_obj, _, _)) => format!("{page_obj} 0 R"),
+            None => page.to_string(),
+        };
+        let mut dict = format!(
+            "<< /Title <{}> /Parent {parent_obj} 0 R /Dest [{target} /XYZ null null null]",
+            utf16_hex(title)
+        );
+        let siblings = children(parents[i]);
+        let at = siblings.iter().position(|&s| s == i).unwrap();
+        if at > 0 {
+            write!(dict, " /Prev {} 0 R", items[siblings[at - 1]]).unwrap();
+        }
+        if let Some(&next) = siblings.get(at + 1) {
+            write!(dict, " /Next {} 0 R", items[next]).unwrap();
+        }
+        let kids = children(Some(i));
+        if let (Some(&first), Some(&last)) = (kids.first(), kids.last()) {
+            write!(
+                dict,
+                " /First {} 0 R /Last {} 0 R /Count {}",
+                items[first],
+                items[last],
+                descendants(i)
+            )
+            .unwrap();
+        }
+        dict.push_str(" >>");
+        w.object(items[i], dict.as_bytes());
+    }
+}
+
 fn rect(r: [f32; 4]) -> String {
     format!("[{} {} {} {}]", r[0], r[1], r[2], r[3])
 }
@@ -103,6 +179,31 @@ impl Writer {
 /// Writes `pages` to a uniquely named file under the system temp directory
 /// and returns its path. The caller owns the file.
 pub(crate) fn write_test_pdf(pages: &[TestPage]) -> PathBuf {
+    write_pdf(pages, &[])
+}
+
+/// Like [`write_test_pdf`], with a document outline. `outline` lists
+/// `(title, page index, depth)` in reading (pre-)order; an entry's parent is
+/// the nearest earlier entry one level shallower. Titles are written as
+/// UTF-16BE so any Unicode title round-trips. An entry whose page index is
+/// not a page of the file names that page by number instead of by object;
+/// MuPDF then cannot load the outline at all.
+pub(crate) fn write_test_pdf_with_outline(
+    pages: &[TestPage],
+    outline: &[(&'static str, u32, u32)],
+) -> PathBuf {
+    write_pdf(pages, outline)
+}
+
+fn utf16_hex(text: &str) -> String {
+    let mut hex = String::from("FEFF");
+    for unit in text.encode_utf16() {
+        write!(hex, "{unit:04X}").unwrap();
+    }
+    hex
+}
+
+fn write_pdf(pages: &[TestPage], outline: &[(&'static str, u32, u32)]) -> PathBuf {
     let mut w = Writer {
         out: b"%PDF-1.4\n%\xE2\xE3\xCF\xD3\n".to_vec(),
         offsets: Vec::new(),
@@ -119,11 +220,22 @@ pub(crate) fn write_test_pdf(pages: &[TestPage]) -> PathBuf {
             (page, content, image)
         })
         .collect();
+    let outline_root = (!outline.is_empty()).then(|| w.reserve());
+    let items: Vec<usize> = outline.iter().map(|_| w.reserve()).collect();
 
-    w.object(
-        catalog,
-        format!("<< /Type /Catalog /Pages {pages_obj} 0 R >>").as_bytes(),
-    );
+    match outline_root {
+        Some(root) => w.object(
+            catalog,
+            format!("<< /Type /Catalog /Pages {pages_obj} 0 R /Outlines {root} 0 R >>").as_bytes(),
+        ),
+        None => w.object(
+            catalog,
+            format!("<< /Type /Catalog /Pages {pages_obj} 0 R >>").as_bytes(),
+        ),
+    }
+    if let Some(root) = outline_root {
+        write_outline(&mut w, root, &items, outline, &page_nums);
+    }
     let kids: Vec<String> = page_nums
         .iter()
         .map(|(p, _, _)| format!("{p} 0 R"))

@@ -4,6 +4,9 @@
 //! visible page (the page bounds after CropBox and `/Rotate` are applied), so
 //! the reader can map text positions onto a rendered page bitmap directly.
 
+use std::panic::{AssertUnwindSafe, catch_unwind};
+
+use mupdf::outline::Outline;
 use mupdf::text_page::{TextBlockType, TextLine, TextPageFlags};
 use mupdf::{Document, Page, Rect};
 
@@ -85,6 +88,55 @@ pub fn page_layouts(path: String, indices: Vec<u32>) -> Result<Vec<PageLayout>, 
             page_layout(&page, index).map_err(|e| page_error(e.to_string()))
         })
         .collect()
+}
+
+/// One table-of-contents entry that points at a page of the document.
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct OutlineEntry {
+    pub title: String,
+    /// 0-based page the entry opens.
+    pub page_index: u32,
+    /// Nesting level; top-level entries are 0.
+    pub depth: u32,
+}
+
+/// Returns the document outline flattened in reading (pre-)order.
+///
+/// Entries without an internal destination (no target, or an external link)
+/// and entries pointing outside the document are left out; their children
+/// keep their own depth. A document whose outline cannot be walked yields
+/// no entries: `mupdf` panics on some malformed links, and a missing table
+/// of contents must never stop the book from opening.
+#[uniffi::export]
+pub fn book_outline(path: String) -> Result<Vec<OutlineEntry>, BookExtractError> {
+    let open_error = |e: mupdf::Error| BookExtractError::Open {
+        reason: e.to_string(),
+    };
+    let doc = Document::open(path.as_str()).map_err(open_error)?;
+    if doc.needs_password().map_err(open_error)? {
+        return Err(BookExtractError::NeedsPassword);
+    }
+    let page_count = u32::try_from(doc.page_count().map_err(open_error)?).unwrap_or(0);
+    let outlines = match catch_unwind(AssertUnwindSafe(|| doc.outlines())) {
+        Ok(Ok(outlines)) => outlines,
+        Ok(Err(_)) | Err(_) => return Ok(Vec::new()),
+    };
+    let mut entries = Vec::new();
+    flatten_outline(&outlines, 0, page_count, &mut entries);
+    Ok(entries)
+}
+
+fn flatten_outline(items: &[Outline], depth: u32, page_count: u32, out: &mut Vec<OutlineEntry>) {
+    for item in items {
+        if let Some(dest) = item.dest.filter(|d| d.loc.page_number < page_count) {
+            out.push(OutlineEntry {
+                title: item.title.clone(),
+                page_index: dest.loc.page_number,
+                depth,
+            });
+        }
+        flatten_outline(&item.down, depth + 1, page_count, out);
+    }
 }
 
 fn page_layout(page: &Page, page_index: u32) -> Result<PageLayout, mupdf::Error> {
@@ -197,7 +249,7 @@ fn median(values: &mut [f32]) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_pdf::{TestPage, write_test_pdf};
+    use crate::test_pdf::{TestPage, write_test_pdf, write_test_pdf_with_outline};
 
     fn layouts(pages: &[TestPage], indices: Vec<u32>) -> Vec<PageLayout> {
         let path = write_test_pdf(pages);
@@ -388,6 +440,100 @@ mod tests {
     fn missing_file_is_open_error() {
         let path = std::env::temp_dir().join("bindings-test-does-not-exist.pdf");
         let result = page_layouts(path.to_string_lossy().into_owned(), vec![0]);
+        assert!(
+            matches!(result, Err(BookExtractError::Open { .. })),
+            "{result:?}"
+        );
+    }
+
+    fn outline_of(pages: usize, outline: &[(&'static str, u32, u32)]) -> Vec<(String, u32, u32)> {
+        let pages: Vec<TestPage> = (0..pages).map(|_| TestPage::a4()).collect();
+        let path = write_test_pdf_with_outline(&pages, outline);
+        let result = book_outline(path.to_string_lossy().into_owned());
+        std::fs::remove_file(&path).ok();
+        result
+            .expect("book_outline")
+            .into_iter()
+            .map(|e| (e.title, e.page_index, e.depth))
+            .collect()
+    }
+
+    fn owned(entries: &[(&str, u32, u32)]) -> Vec<(String, u32, u32)> {
+        entries
+            .iter()
+            .map(|&(t, p, d)| (t.to_string(), p, d))
+            .collect()
+    }
+
+    #[test]
+    fn outline_flattens_in_order_with_depth() {
+        let outline = [("Bir", 0, 0), ("Alt", 1, 1), ("İki", 2, 0)];
+        assert_eq!(outline_of(3, &outline), owned(&outline));
+    }
+
+    #[test]
+    fn no_outline_is_empty() {
+        assert!(outline_of(2, &[]).is_empty());
+    }
+
+    fn entry(title: &str, page: u32, down: Vec<Outline>) -> Outline {
+        use mupdf::document::Location;
+        use mupdf::link::LinkDestination;
+        Outline {
+            title: title.to_string(),
+            uri: Some(format!("#page={}", page + 1)),
+            dest: Some(LinkDestination {
+                loc: Location {
+                    chapter: 0,
+                    page_in_chapter: page,
+                    page_number: page,
+                },
+                kind: mupdf::DestinationKind::Fit,
+            }),
+            down,
+        }
+    }
+
+    #[test]
+    fn out_of_range_entry_dropped() {
+        // A dropped entry's children keep their own depth.
+        let tree = vec![
+            entry("Bir", 0, vec![]),
+            entry("Kayıp", 9, vec![entry("Alt", 1, vec![])]),
+            entry("İki", 1, vec![]),
+        ];
+        let mut out = Vec::new();
+        flatten_outline(&tree, 0, 2, &mut out);
+        let flat: Vec<(String, u32, u32)> = out
+            .into_iter()
+            .map(|e| (e.title, e.page_index, e.depth))
+            .collect();
+        assert_eq!(flat, owned(&[("Bir", 0, 0), ("Alt", 1, 1), ("İki", 1, 0)]));
+    }
+
+    #[test]
+    fn entry_without_destination_dropped() {
+        let mut external = entry("Web", 0, vec![entry("Alt", 1, vec![])]);
+        external.dest = None;
+        let mut out = Vec::new();
+        flatten_outline(&[external], 0, 2, &mut out);
+        let flat: Vec<(String, u32, u32)> = out
+            .into_iter()
+            .map(|e| (e.title, e.page_index, e.depth))
+            .collect();
+        assert_eq!(flat, owned(&[("Alt", 1, 1)]));
+    }
+
+    #[test]
+    fn unloadable_outline_is_empty() {
+        // MuPDF refuses an outline that names a page past the end of the file.
+        assert!(outline_of(2, &[("Bir", 0, 0), ("Kayıp", 9, 0)]).is_empty());
+    }
+
+    #[test]
+    fn outline_missing_file_is_open_error() {
+        let path = std::env::temp_dir().join("bindings-test-outline-does-not-exist.pdf");
+        let result = book_outline(path.to_string_lossy().into_owned());
         assert!(
             matches!(result, Err(BookExtractError::Open { .. })),
             "{result:?}"
