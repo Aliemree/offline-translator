@@ -250,6 +250,8 @@ fun ReaderScreen(
         showLanguages = false
       },
       onDismiss = { showLanguages = false },
+      currentLanguage = settings?.sourceLanguage,
+      currentTranslate = settings?.translate ?: true,
     )
   }
   if (ready != null && showBookmarks) {

@@ -268,6 +268,15 @@ class TextNormalizerTest {
   }
 
   @Test
+  fun unicodeHyphensJoinLikeTheAsciiHyphen() {
+    for (hyphen in listOf('\u2010', '\u2011')) {
+      assertEquals(LineJoin.DROP_HYPHEN, TextNormalizer.joinKind("büyük ev$hyphen", "lerde"))
+      assertEquals(LineJoin.KEEP_HYPHEN, TextNormalizer.joinKind("1914$hyphen", "1918"))
+      assertEquals(LineJoin.SPACE, TextNormalizer.joinKind("sayfa $hyphen", "devam"))
+    }
+  }
+
+  @Test
   fun rtlDetection() {
     assertTrue(TextNormalizer.isRtl("\u05E9\u05DC\u05D5\u05DD abc"))
     assertFalse(TextNormalizer.isRtl("abc def \u05E9"))

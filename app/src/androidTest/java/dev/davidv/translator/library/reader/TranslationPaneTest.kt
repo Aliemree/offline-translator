@@ -6,6 +6,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.ClipboardManager
@@ -17,6 +18,8 @@ import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsNotSelected
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertWidthIsAtLeast
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.longClick
@@ -196,6 +199,32 @@ class TranslationPaneTest {
     rule.onNodeWithTag("pane-retry").performClick()
     assertEquals(1, calls.languageChoices)
     assertEquals(1, calls.retries)
+  }
+
+  @Test
+  fun languageDialogMarksTheBooksCurrentChoice() {
+    val english = Language("en", "English", "EN", Script.LATIN, singleScript(Script.LATIN), "en")
+    val german = Language("de", "German", "DE", Script.LATIN, singleScript(Script.LATIN), "de")
+    var current by mutableStateOf<Pair<String, Boolean>>("en" to true)
+    rule.setContent {
+      MaterialTheme {
+        BookLanguageDialog(
+          languages = listOf(english, german),
+          onChoose = { _, _ -> },
+          onDismiss = {},
+          currentLanguage = current.first,
+          currentTranslate = current.second,
+        )
+      }
+    }
+
+    rule.onNodeWithTag("source-language-en").assertIsSelected()
+    rule.onNodeWithTag("source-language-de").assertIsNotSelected()
+    rule.onNodeWithTag("source-language-no-translate").assertIsNotSelected()
+
+    current = "tr" to false
+    rule.onNodeWithTag("source-language-no-translate").assertIsSelected()
+    rule.onNodeWithTag("source-language-en").assertIsNotSelected()
   }
 
   @Test

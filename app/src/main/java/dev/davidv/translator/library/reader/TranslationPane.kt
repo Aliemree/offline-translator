@@ -8,7 +8,6 @@ import android.widget.Toast
 import androidx.annotation.StringRes
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -24,6 +23,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
@@ -36,6 +36,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -55,6 +56,7 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
@@ -511,13 +513,15 @@ private fun Note(
 /**
  * Lets the user name the book's language: "Turkish, don't translate" first, then the catalog
  * languages sorted by their localized names. [onChoose] receives a catalog code and whether to
- * translate.
+ * translate. The book's current choice ([currentLanguage], [currentTranslate]) is shown selected.
  */
 @Composable
 fun BookLanguageDialog(
   languages: List<Language>,
   onChoose: (code: String, translate: Boolean) -> Unit,
   onDismiss: () -> Unit,
+  currentLanguage: String? = null,
+  currentTranslate: Boolean = true,
 ) {
   val locale = Locale.getDefault()
   val sorted =
@@ -532,11 +536,16 @@ fun BookLanguageDialog(
         item {
           LanguageRow(
             stringResource(R.string.reader_source_turkish_no_translate),
+            selected = currentLanguage == TARGET_LANGUAGE_CODE && !currentTranslate,
             Modifier.testTag("source-language-no-translate"),
           ) { onChoose(TARGET_LANGUAGE_CODE, false) }
         }
         itemsIndexed(sorted, key = { _, language -> language.code }) { _, language ->
-          LanguageRow(language.localizedName(locale), Modifier.testTag("source-language-${language.code}")) {
+          LanguageRow(
+            language.localizedName(locale),
+            selected = language.code == currentLanguage,
+            Modifier.testTag("source-language-${language.code}"),
+          ) {
             onChoose(language.code, true)
           }
         }
@@ -547,22 +556,25 @@ fun BookLanguageDialog(
   )
 }
 
+/** One choice of [BookLanguageDialog]; a radio mark shows the [selected] one. */
 @Composable
 private fun LanguageRow(
   name: String,
+  selected: Boolean,
   modifier: Modifier = Modifier,
   onClick: () -> Unit,
 ) {
-  Text(
-    name,
-    style = MaterialTheme.typography.bodyLarge,
+  Row(
     modifier =
       modifier
         .fillMaxWidth()
-        .clickable(onClick = onClick)
-        .heightIn(min = 48.dp)
-        .padding(vertical = 12.dp),
-  )
+        .selectable(selected = selected, onClick = onClick, role = Role.RadioButton)
+        .heightIn(min = 48.dp),
+    verticalAlignment = Alignment.CenterVertically,
+  ) {
+    RadioButton(selected = selected, onClick = null)
+    Text(name, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.padding(start = 8.dp, top = 12.dp, bottom = 12.dp))
+  }
 }
 
 /**

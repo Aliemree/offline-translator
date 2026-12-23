@@ -31,6 +31,7 @@ import java.io.InputStream
 import java.security.DigestInputStream
 import java.security.MessageDigest
 import java.util.UUID
+import java.util.concurrent.CopyOnWriteArrayList
 
 /**
  * Owns the book files under [booksDir] and their database rows.
@@ -49,6 +50,16 @@ class LibraryRepository(
 
   /** Serializes whole imports and orphan cleanup so cleanup never sees an import's uncommitted files. */
   private val storageLock = Mutex()
+
+  private val deleteListeners = CopyOnWriteArrayList<suspend (bookId: String) -> Unit>()
+
+  /**
+   * Calls [listener] after every [delete], whichever screen asked for it, so state kept for the
+   * book elsewhere (open documents, page text, translations) is dropped in one place.
+   */
+  fun addDeleteListener(listener: suspend (bookId: String) -> Unit) {
+    deleteListeners += listener
+  }
 
   /**
    * Imports run one at a time and never overlap [cleanupOrphans].
@@ -225,13 +236,17 @@ class LibraryRepository(
       !exists
     }
 
-  /** Removes the row first so a failure never leaves a row pointing at deleted files. */
+  /**
+   * Removes the row first so a failure never leaves a row pointing at deleted files, then tells
+   * the delete listeners. Once the row is gone the listeners run even when the caller leaves.
+   */
   suspend fun delete(bookId: String) {
     val book = bookDao.getById(bookId) ?: return
     bookDao.deleteById(bookId)
-    withContext(ioDispatcher) {
+    withContext(NonCancellable + ioDispatcher) {
       bookFile(book).delete()
       coverFile(book)?.delete()
+      deleteListeners.forEach { it(bookId) }
     }
   }
 

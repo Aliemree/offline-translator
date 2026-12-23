@@ -309,6 +309,26 @@ class LibraryRepositoryTest {
     }
 
   @Test
+  fun deleteTellsEveryListenerAfterTheBookIsGone() =
+    runBlocking {
+      val id = importedId()
+      val book = repo.book(id)!!
+      val seen = mutableListOf<String>()
+      repo.addDeleteListener { deleted ->
+        // A listener sees the book already removed, so nothing it drops is recreated from it.
+        assertNull(repo.book(deleted))
+        assertFalse(repo.bookFile(book).exists())
+        seen += "first:$deleted"
+      }
+      repo.addDeleteListener { deleted -> seen += "second:$deleted" }
+
+      repo.delete(id)
+      repo.delete("not-a-book")
+
+      assertEquals(listOf("first:$id", "second:$id"), seen)
+    }
+
+  @Test
   fun cleanupOrphansRemovesTempAndUnreferencedFiles() =
     runBlocking {
       val id = importedId()

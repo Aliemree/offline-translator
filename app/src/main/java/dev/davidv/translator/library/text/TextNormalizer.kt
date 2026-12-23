@@ -32,6 +32,9 @@ object TextNormalizer {
 
   private const val HYPHENS = "-‐‑־"
 
+  /** Hyphens that may end a line before a word or a compound continues on the next one. */
+  private const val LINE_END_HYPHENS = "-\u2010\u2011"
+
   private const val BRACKETS = "()[]{}"
 
   /** Glyphs that broken Turkish font encodings emit in place of İ, ş and Ş. */
@@ -140,8 +143,8 @@ object TextNormalizer {
   }
 
   /**
-   * Decides how [previous] continues into [next]. A hyphen before a lowercase letter splits a
-   * word; a hyphen before an uppercase letter or digit belongs to a compound ("Uta-Napiştim") or a
+   * Decides how [previous] continues into [next]. A hyphen (ASCII, U+2010 or U+2011) before a
+   * lowercase letter splits a word; a hyphen before an uppercase letter or digit belongs to a compound ("Uta-Napiştim") or a
    * range ("1914-1918"); a hyphen after a space is a dash and never joins.
    */
   fun joinKind(
@@ -151,7 +154,7 @@ object TextNormalizer {
     val prev = previous.trimEnd()
     val following = next.trimStart()
     if (prev.endsWith(SOFT_HYPHEN)) return LineJoin.DROP_HYPHEN
-    if (prev.length < 2 || prev.last() != '-' || following.isEmpty()) return LineJoin.SPACE
+    if (prev.length < 2 || prev.last() !in LINE_END_HYPHENS || following.isEmpty()) return LineJoin.SPACE
     val beforeHyphen = prev.codePointBefore(prev.length - 1)
     val first = following.codePointAt(0)
     return when {

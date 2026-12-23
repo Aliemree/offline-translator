@@ -67,6 +67,12 @@ class BookTextServices(
   private val translationLock = Any()
   private val translations = HashMap<String, TranslationRepository>()
 
+  init {
+    // Every delete path (library list, reader) goes through the repository, so a deleted book
+    // never keeps its page text source, translations, language or open document here.
+    library.addDeleteListener(::evict)
+  }
+
   /** The translation repository of [bookId]; its calls run through [heavyWork]. */
   fun translationRepository(bookId: String): TranslationRepository =
     synchronized(translationLock) {
@@ -92,10 +98,15 @@ class BookTextServices(
   suspend fun bookLanguage(bookId: String): BookLanguage {
     while (true) {
       try {
-        return languages.get(bookId) {
-          val book = library.book(bookId) ?: throw PageExtractionException("book $bookId is not in the library")
-          languageResolver(bookId).resolve(bookId, book.pageCount)
-        }
+        val resolved =
+          languages.get(bookId) {
+            val book = library.book(bookId) ?: throw PageExtractionException("book $bookId is not in the library")
+            languageResolver(bookId).resolve(bookId, book.pageCount)
+          }
+        // With no catalog languages yet (the catalog is still loading) every detection is left
+        // out, so an unknown result then says nothing about the book and is not kept.
+        if (resolved.code == null && catalogLanguages().isEmpty()) languages.remove(bookId)
+        return resolved
       } catch (e: CancellationException) {
         // A choice stored while the book was being resolved drops the running resolution; a
         // caller that is still active asks again and reads the choice.
@@ -191,7 +202,7 @@ class BookTextServices(
 
   /**
    * Forgets [bookId]'s page text source, translation repository and remembered language and
-   * releases its kept document; call when it is deleted.
+   * releases its kept document; runs after [LibraryRepository.delete].
    */
   suspend fun evict(bookId: String) {
     synchronized(translationLock) { translations.remove(bookId) }
