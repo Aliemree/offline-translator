@@ -51,6 +51,9 @@ interface ReaderNarrationPorts {
 
   suspend fun pause(): Boolean
 
+  /** Where narration of [bookId] resumes: the sentence saved with its reading position. */
+  suspend fun savedStart(bookId: String): NarrationStart
+
   suspend fun previousSentence(): Boolean
 
   suspend fun nextSentence(): Boolean
@@ -115,8 +118,8 @@ data class ReaderVoiceUi(
  * What the reader of [bookId] asks of narration. Holds what must outlive a screen rotation: the
  * place of the last start, the missing voice and its download.
  *
- * Moves while narration reads another book (or none) start this book: sentence moves at the
- * reader's page, page moves at the page before or after it. A missing voice opens its download
+ * While narration reads another book (or none), page moves turn only the reader, sentence moves
+ * do nothing and play starts this book at the reader's page. A missing voice opens its download
  * confirmation once per failure; a confirmed download is followed, and once the voice is
  * installed narration starts again where the last start asked. A failed or cancelled download
  * can be started again from the bar. A start that leaves the book without a known language asks
@@ -157,8 +160,21 @@ class ReaderNarrationController(
   /** True while narration reads this book. */
   val bound: Boolean get() = ports.state.value.bookId == bookId
 
-  fun playPause() {
-    if (bound && ports.state.value.snapshot.status in RUNNING) send { ports.pause() } else start(null)
+  /**
+   * Pauses running narration of this book and plays it on otherwise. While this book is not
+   * narrated, play starts at [readerPage]: at the saved sentence when it is on that page, else at
+   * the page's first sentence.
+   */
+  fun playPause(readerPage: Int) {
+    when {
+      bound && ports.state.value.snapshot.status in RUNNING -> send { ports.pause() }
+      bound -> start(null)
+      else ->
+        scope.launch {
+          val saved = ports.savedStart(bookId)
+          start(if (saved.pageIndex == readerPage) null else NarrationStart(readerPage, null))
+        }
+    }
   }
 
   /** Starts this book at [at], or where it stopped when null. */
@@ -179,26 +195,38 @@ class ReaderNarrationController(
     }
   }
 
-  fun previousSentence(readerPage: Int) {
-    if (bound) send { ports.previousSentence() } else start(NarrationStart(readerPage, null))
+  /** Moves narration of this book one sentence back; does nothing while it is not narrated. */
+  fun previousSentence() {
+    if (bound) send { ports.previousSentence() }
   }
 
-  fun nextSentence(readerPage: Int) {
-    if (bound) send { ports.nextSentence() } else start(NarrationStart(readerPage, null))
+  /** Moves narration of this book one sentence on; does nothing while it is not narrated. */
+  fun nextSentence() {
+    if (bound) send { ports.nextSentence() }
   }
 
+  /**
+   * Moves narration of this book one page back; while it is not narrated, only the reader turns
+   * to the page before [readerPage] through [turnReader], with no audio.
+   */
   fun previousPage(
     readerPage: Int,
     pageCount: Int,
+    turnReader: (Int) -> Unit,
   ) {
-    if (bound) send { ports.previousPage() } else start(NarrationStart((readerPage - 1).coerceIn(0, lastPage(pageCount)), null))
+    if (bound) send { ports.previousPage() } else turnReader((readerPage - 1).coerceIn(0, lastPage(pageCount)))
   }
 
+  /**
+   * Moves narration of this book one page on; while it is not narrated, only the reader turns to
+   * the page after [readerPage] through [turnReader], with no audio.
+   */
   fun nextPage(
     readerPage: Int,
     pageCount: Int,
+    turnReader: (Int) -> Unit,
   ) {
-    if (bound) send { ports.nextPage() } else start(NarrationStart((readerPage + 1).coerceIn(0, lastPage(pageCount)), null))
+    if (bound) send { ports.nextPage() } else turnReader((readerPage + 1).coerceIn(0, lastPage(pageCount)))
   }
 
   fun sleep(choice: SleepChoice?) = send { ports.sleep(choice) }

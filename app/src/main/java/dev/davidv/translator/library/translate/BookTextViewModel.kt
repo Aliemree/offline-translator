@@ -21,7 +21,6 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -51,8 +50,8 @@ import kotlinx.coroutines.withContext
  * translated never reaches the translator.
  *
  * Every state is changed on the main thread. The language is resolved by the application
- * services, so leaving the screen never throws away a detection in progress. When it takes longer than [languageTimeoutMs] the pane offers the
- * language choice and still applies a result that arrives later.
+ * services, so leaving the screen never throws away a detection in progress. While it runs the
+ * pane says so and offers the language choice; "unknown" is shown only when detection ends so.
  *
  * A missing pack is downloaded from the pane through [packs], only after the user confirms the
  * offer ([packDownload]); a pack the catalog cannot plan opens the language manager instead.
@@ -72,7 +71,6 @@ class BookTextViewModel(
   private val packChanges: Flow<Unit> = emptyFlow(),
   private val packs: PanePacks = PanePacks.None,
   private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
-  private val languageTimeoutMs: Long = LANGUAGE_TIMEOUT_MS,
 ) : ViewModel() {
   /** Why the language phase stopped without a usable language. */
   private sealed interface LanguageProblem {
@@ -374,14 +372,10 @@ class BookTextViewModel(
     cache.clear()
     untrustedPages.clear()
     showCurrent()
+    // The pane says the language is being worked out, with the choice offered, until the
+    // resolver answers; an unknown language is shown only once detection has ended.
     languageJob =
       viewModelScope.launch {
-        val timeout =
-          launch {
-            delay(languageTimeoutMs)
-            languageProblem = LanguageProblem.Unknown
-            showCurrent()
-          }
         val resolved =
           try {
             before()
@@ -395,8 +389,6 @@ class BookTextViewModel(
             Log.w(TAG, "Book language could not be resolved", e)
             languageProblem = LanguageProblem.Error
             null
-          } finally {
-            timeout.cancel()
           }
         if (resolved != null) applyLanguage(resolved) else showCurrent()
       }
@@ -628,7 +620,6 @@ class BookTextViewModel(
     const val PREFETCH_PAGES = 2
 
     /** How long the pane waits for language detection before it offers the choice. */
-    const val LANGUAGE_TIMEOUT_MS = 20_000L
 
     private const val CACHE_PAGES = 8
     private const val LOAD_FACTOR = 0.75f

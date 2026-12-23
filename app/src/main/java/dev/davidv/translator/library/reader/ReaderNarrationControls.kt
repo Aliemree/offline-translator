@@ -41,8 +41,9 @@ private class ReaderNarrationControllerHolder(
  * voice download (narration starts again at the same place once the voice is installed) and the
  * book language choice ([onChooseLanguage]) when narration cannot tell the language.
  *
- * [state] is the app-wide narration; while it narrates another book the bar shows this book as
- * stopped, and its controls start this book. What the bar asks goes to a
+ * [state] is the app-wide narration; while it narrates another book (or none) the bar shows this
+ * book as stopped: play starts this book at the reader's page, the page buttons turn the reader
+ * ([onTurnPage]) without audio and the sentence buttons are disabled. What the bar asks goes to a
  * [ReaderNarrationController] kept across rotation; its messages appear in [snackbar]. Every
  * request that moves narration makes the reader follow it again ([follow]). A missing pack is
  * offered through [text]'s own download, without changing the panels the user chose.
@@ -65,6 +66,7 @@ internal fun ReaderNarrationControls(
   onChip: () -> Unit,
   onChooseLanguage: () -> Unit,
   onOpenLanguageManager: () -> Unit,
+  onTurnPage: (Int) -> Unit,
 ) {
   val context = LocalContext.current
   val controller =
@@ -115,6 +117,9 @@ internal fun ReaderNarrationControls(
     follow.resume()
     request()
   }
+
+  // A page move turns only the reader while this book is not narrated; then nothing is followed.
+  fun pageMove(request: () -> Unit) = if (bound) moving(request) else request()
   val readFrom = selection?.segmentId?.let { id -> segmentPage(id)?.let { NarrationStart(it, id) } }
   NarrationBar(
     state = shown,
@@ -123,11 +128,11 @@ internal fun ReaderNarrationControls(
     chaptersAvailable = bound && state.chapters,
     autoPageTurn = autoPageTurn,
     onAutoPageTurn = onAutoPageTurn,
-    onPlayPause = { moving(controller::playPause) },
-    onPreviousSentence = { moving { controller.previousSentence(readerPage) } },
-    onNextSentence = { moving { controller.nextSentence(readerPage) } },
-    onPreviousPage = { moving { controller.previousPage(readerPage, pageCount) } },
-    onNextPage = { moving { controller.nextPage(readerPage, pageCount) } },
+    onPlayPause = { moving { controller.playPause(readerPage) } },
+    onPreviousSentence = { moving(controller::previousSentence) },
+    onNextSentence = { moving(controller::nextSentence) },
+    onPreviousPage = { pageMove { controller.previousPage(readerPage, pageCount, onTurnPage) } },
+    onNextPage = { pageMove { controller.nextPage(readerPage, pageCount, onTurnPage) } },
     onSpeed = { showVoice = true },
     onVoiceMenu = { showVoice = true },
     onSleep = controller::sleep,
@@ -142,6 +147,7 @@ internal fun ReaderNarrationControls(
     modifier = Modifier.navigationBarsPadding(),
     voiceDownload = voice?.download,
     maxHeight = maxHeight,
+    sentenceControlsEnabled = bound,
     errorActions =
       NarrationErrorActions(
         onRetry = { moving(controller::retry) },

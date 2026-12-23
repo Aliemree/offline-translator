@@ -374,7 +374,7 @@
     <string name="share_pdf_read">Kitaplığa ekle ve oku</string>
     <string name="share_pdf_translate">Belgeyi çevir</string>
     <string name="pane_loading_text">Sayfa metni hazırlanıyor…</string>
-    <string name="pane_loading_language">Dil belirleniyor…</string>
+    <string name="pane_loading_language">Kitap dili belirleniyor…</string>
     <string name="pane_loading_translation">Çevriliyor…</string>
     <string name="pane_empty_page">Bu sayfada metin yok.</string>
     <string name="pane_missing_translation_pack">%1$s → Türkçe çeviri paketi yüklü değil.</string>

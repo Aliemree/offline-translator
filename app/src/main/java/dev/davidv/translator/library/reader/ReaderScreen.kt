@@ -235,6 +235,7 @@ fun ReaderScreen(
               },
               onChooseLanguage = { if (text != null) showLanguages = true },
               onOpenLanguageManager = onOpenLanguageManager,
+              onTurnPage = viewModel::requestPage,
             )
           }
         }

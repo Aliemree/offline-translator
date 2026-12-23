@@ -210,7 +210,6 @@ class BookTextViewModelTest {
             packChanges = packChanges,
             packs = packs,
             ioDispatcher = Dispatchers.IO,
-            languageTimeoutMs = LANGUAGE_TIMEOUT,
           ) as T
       }
     return ViewModelProvider(store, factory)[BookTextViewModel::class.java]
@@ -509,18 +508,34 @@ class BookTextViewModelTest {
   }
 
   @Test
-  fun slowDetectionOffersChoiceAndStillAppliesLateResult() {
+  fun slowDetectionStaysDetectingUntilTheResultArrives() {
     book()
     access.languageGate = CompletableDeferred()
     val vm = viewModel()
     awaitUntil { vm.pane.value == PaneState.Loading(0, LoadingStage.LANGUAGE) }
 
-    scheduler.advanceTimeBy(LANGUAGE_TIMEOUT + 1)
+    scheduler.advanceTimeBy(SLOW_DETECTION_MS)
     scheduler.runCurrent()
-    assertEquals(PaneState.LanguageUnknown, vm.pane.value)
+    assertEquals(PaneState.Loading(0, LoadingStage.LANGUAGE), vm.pane.value)
 
     access.languageGate?.complete(Unit)
     vm.awaitReady(0)
+  }
+
+  @Test
+  fun slowUnknownLanguageIsShownOnlyWhenDetectionEnds() {
+    book()
+    access.detected = BookLanguage(null, false)
+    access.languageGate = CompletableDeferred()
+    val vm = viewModel()
+    awaitUntil { vm.pane.value == PaneState.Loading(0, LoadingStage.LANGUAGE) }
+
+    scheduler.advanceTimeBy(SLOW_DETECTION_MS)
+    scheduler.runCurrent()
+    assertEquals(PaneState.Loading(0, LoadingStage.LANGUAGE), vm.pane.value)
+
+    access.languageGate?.complete(Unit)
+    vm.awaitPane(PaneState.LanguageUnknown)
   }
 
   @Test
@@ -1086,7 +1101,7 @@ class BookTextViewModelTest {
   private companion object {
     const val BOOK = "book-1"
     const val PAGES = 30
-    const val LANGUAGE_TIMEOUT = 1_000L
+    const val SLOW_DETECTION_MS = 60_000L
     const val AWAIT_TIMEOUT_MS = 5_000L
     const val POLL_MS = 5L
     const val DRAIN_ROUNDS = 40

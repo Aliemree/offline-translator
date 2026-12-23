@@ -23,6 +23,8 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertWidthIsAtLeast
 import androidx.compose.ui.test.filterToOne
 import androidx.compose.ui.test.hasAnyAncestor
@@ -473,6 +475,45 @@ class ReaderNarrationTest {
     val seen = statuses.toList()
     assertTrue("statuses $seen", session.state.value.bookId == bookB && session.state.value.snapshot.status in PLAYING)
     assertTrue("statuses $seen", seen.none { it == NarrationStatus.PAUSED || it == NarrationStatus.IDLE })
+  }
+
+  @Test
+  fun pageButtonsTurnOnlyTheReaderWhileTheBookIsNotNarrated() {
+    val bookA = importBook()
+    val bookB = importBook()
+    runBlocking { session.startBook(bookA) }
+    waitUntil { heard(bookA) != null }
+    session.pause()
+    waitUntil { session.state.value.snapshot.status == NarrationStatus.PAUSED }
+    val (reader, _) = show(bookB, openAt = 0)
+    waitForTag("narration-bar")
+
+    rule.onNodeWithTag("narration-prev-sentence").assertIsNotEnabled()
+    rule.onNodeWithTag("narration-next-sentence").assertIsNotEnabled()
+    rule.onNodeWithTag("narration-next-page").performClick()
+
+    waitUntil { reader.currentPage.value == 1 }
+    rule.onNodeWithTag("narration-prev-page").performClick()
+    waitUntil { reader.currentPage.value == 0 }
+    Thread.sleep(SETTLE_MS)
+    assertEquals(bookA, session.state.value.bookId)
+    assertEquals(NarrationStatus.PAUSED, session.state.value.snapshot.status)
+  }
+
+  @Test
+  fun playStartsAtTheReaderPageWhileTheBookIsNotNarrated() {
+    val book = importBook()
+    val (reader, _) = show(book, openAt = 0)
+    waitForTag("narration-bar")
+    rule.onNodeWithTag("narration-next-page").performClick()
+    waitUntil { reader.currentPage.value == 1 }
+    assertNotEquals(book, session.state.value.bookId)
+
+    play()
+
+    waitUntil { heard(book) != null }
+    assertEquals(1, heard(book)?.pageIndex)
+    rule.onNodeWithTag("narration-next-sentence").assertIsEnabled()
   }
 
   @Test

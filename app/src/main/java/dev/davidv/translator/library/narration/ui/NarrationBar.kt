@@ -119,6 +119,9 @@ class NarrationErrorActions(
  * when the screen is narrow or the font large; the five movement controls come first, so play
  * and next sentence stay on the first line of a phone.
  *
+ * The sentence controls are disabled when [sentenceControlsEnabled] is false (the book is not
+ * narrated, so there is no sentence to move from).
+ *
  * Above them: the [chip] that brings the reader back to the narrated sentence, "Read from this
  * sentence" when [canReadFromSelection], the error that stopped narration with its actions
  * ([errorActions]), a note when the book language is unknown or still being worked out, and a
@@ -153,6 +156,7 @@ fun NarrationBar(
   voiceDownload: VoicePackDownload? = null,
   maxHeight: Dp = Dp.Unspecified,
   nowMs: () -> Long = SystemClock::elapsedRealtime,
+  sentenceControlsEnabled: Boolean = true,
 ) {
   val snapshot = state.snapshot
   Surface(tonalElevation = 3.dp, modifier = modifier.fillMaxWidth().testTag("narration-bar")) {
@@ -165,11 +169,12 @@ fun NarrationBar(
         verticalArrangement = Arrangement.Center,
         modifier = Modifier.fillMaxWidth(),
       ) {
-        BarIcon(R.drawable.chevron_left, R.string.narration_previous_page, "narration-prev-page", onPreviousPage)
-        BarIcon(R.drawable.skip_previous, R.string.narration_prev_sentence, "narration-prev-sentence", onPreviousSentence)
+        BarIcon(R.drawable.chevron_left, R.string.narration_previous_page, "narration-prev-page", onClick = onPreviousPage)
+        val sentences = sentenceControlsEnabled
+        BarIcon(R.drawable.skip_previous, R.string.narration_prev_sentence, "narration-prev-sentence", sentences, onPreviousSentence)
         PlayButton(snapshot, onPlayPause)
-        BarIcon(R.drawable.skip_next, R.string.narration_next_sentence, "narration-next-sentence", onNextSentence)
-        BarIcon(R.drawable.chevron_right, R.string.narration_next_page, "narration-next-page", onNextPage)
+        BarIcon(R.drawable.skip_next, R.string.narration_next_sentence, "narration-next-sentence", sentences, onNextSentence)
+        BarIcon(R.drawable.chevron_right, R.string.narration_next_page, "narration-next-page", onClick = onNextPage)
         SpeedButton(snapshot.speed, onSpeed)
         VoiceMenu(autoPageTurn, onAutoPageTurn, onVoiceMenu)
         SleepMenu(snapshot.sleep, chaptersAvailable, onSleep, nowMs)
@@ -250,9 +255,10 @@ private fun BarIcon(
   icon: Int,
   label: Int,
   tag: String,
+  enabled: Boolean = true,
   onClick: () -> Unit,
 ) {
-  IconButton(onClick = onClick, modifier = Modifier.touchTarget().testTag(tag)) {
+  IconButton(onClick = onClick, enabled = enabled, modifier = Modifier.touchTarget().testTag(tag)) {
     Icon(painterResource(icon), contentDescription = stringResource(label))
   }
 }

@@ -46,6 +46,9 @@ class ReaderNarrationControllerTest {
     var voiceInstalled = false
     val changes = MutableSharedFlow<Unit>(extraBufferCapacity = 4)
 
+    /** Where narration of the book resumes, as the session reads it from the saved position. */
+    var saved = NarrationStart(0, null)
+
     /** Applied to the state when a start is accepted, as the session would. */
     var onStart: (String, NarrationStart?) -> Unit = { _, _ -> }
 
@@ -59,6 +62,8 @@ class ReaderNarrationControllerTest {
     }
 
     override suspend fun pause() = record("pause")
+
+    override suspend fun savedStart(bookId: String) = saved
 
     override suspend fun previousSentence() = record("previousSentence")
 
@@ -138,16 +143,16 @@ class ReaderNarrationControllerTest {
   }
 
   @Test
-  fun sentenceMovesOfAnotherBookStartThisBookOnTheReaderPage() =
+  fun sentenceMovesDoNothingWhileThisBookIsNotNarrated() =
     runTest {
       ports.mutableState.value = NarrationUiState(bookId = "other", snapshot = NarrationSnapshot(status = NarrationStatus.PLAYING))
       val controller = controller()
 
-      controller.previousSentence(readerPage = 4)
-      controller.nextSentence(readerPage = 4)
+      controller.previousSentence()
+      controller.nextSentence()
       advanceUntilIdle()
 
-      assertEquals(listOf("start:$BOOK:${NarrationStart(4, null)}", "start:$BOOK:${NarrationStart(4, null)}"), ports.calls)
+      assertEquals(emptyList<String>(), ports.calls)
     }
 
   @Test
@@ -155,26 +160,70 @@ class ReaderNarrationControllerTest {
     runTest {
       bound(NarrationStatus.PAUSED)
       val controller = controller()
+      val turned = mutableListOf<Int>()
 
-      controller.previousSentence(readerPage = 4)
-      controller.nextSentence(readerPage = 4)
-      controller.previousPage(readerPage = 4, pageCount = 9)
-      controller.nextPage(readerPage = 4, pageCount = 9)
+      controller.previousSentence()
+      controller.nextSentence()
+      controller.previousPage(readerPage = 4, pageCount = 9) { turned += it }
+      controller.nextPage(readerPage = 4, pageCount = 9) { turned += it }
       advanceUntilIdle()
 
       assertEquals(listOf("previousSentence", "nextSentence", "previousPage", "nextPage"), ports.calls)
+      assertEquals(emptyList<Int>(), turned)
     }
 
   @Test
-  fun pageMovesOfAnotherBookStartOnTheNeighbouringPage() =
+  fun pageMovesWhileNotNarratedTurnOnlyTheReader() =
     runTest {
+      ports.mutableState.value = NarrationUiState(bookId = "other", snapshot = NarrationSnapshot(status = NarrationStatus.PAUSED))
       val controller = controller()
+      val turned = mutableListOf<Int>()
 
-      controller.previousPage(readerPage = 0, pageCount = 3)
-      controller.nextPage(readerPage = 2, pageCount = 3)
+      controller.previousPage(readerPage = 0, pageCount = 3) { turned += it }
+      controller.previousPage(readerPage = 1, pageCount = 3) { turned += it }
+      controller.nextPage(readerPage = 1, pageCount = 3) { turned += it }
+      controller.nextPage(readerPage = 2, pageCount = 3) { turned += it }
       advanceUntilIdle()
 
-      assertEquals(listOf("start:$BOOK:${NarrationStart(0, null)}", "start:$BOOK:${NarrationStart(2, null)}"), ports.calls)
+      assertEquals(listOf(0, 0, 2, 2), turned)
+      assertEquals(emptyList<String>(), ports.calls)
+    }
+
+  @Test
+  fun playWhileNotNarratedStartsAtTheReaderPage() =
+    runTest {
+      ports.saved = NarrationStart(7, "p7:s2")
+      val controller = controller()
+
+      controller.playPause(readerPage = 3)
+      advanceUntilIdle()
+
+      assertEquals(listOf("start:$BOOK:${NarrationStart(3, null)}"), ports.calls)
+    }
+
+  @Test
+  fun playWhileNotNarratedResumesTheSavedSentenceOnTheReaderPage() =
+    runTest {
+      ports.saved = NarrationStart(3, "p3:s2")
+      val controller = controller()
+
+      controller.playPause(readerPage = 3)
+      advanceUntilIdle()
+
+      assertEquals(listOf("start:$BOOK:null"), ports.calls)
+    }
+
+  @Test
+  fun playOfPausedNarrationOfThisBookResumesIt() =
+    runTest {
+      ports.saved = NarrationStart(7, "p7:s2")
+      bound(NarrationStatus.PAUSED)
+      val controller = controller()
+
+      controller.playPause(readerPage = 3)
+      advanceUntilIdle()
+
+      assertEquals(listOf("start:$BOOK:null"), ports.calls)
     }
 
   @Test
@@ -184,7 +233,7 @@ class ReaderNarrationControllerTest {
       val received = messages(controller)
 
       ports.startResult = NarrationRequestResult.BLOCKED
-      controller.playPause()
+      controller.playPause(readerPage = 0)
       advanceUntilIdle()
       ports.startResult = NarrationRequestResult.NO_FOCUS
       controller.start(null)
@@ -194,7 +243,7 @@ class ReaderNarrationControllerTest {
       advanceUntilIdle()
       bound(NarrationStatus.PLAYING)
       ports.commandResult = false
-      controller.nextSentence(readerPage = 0)
+      controller.nextSentence()
       advanceUntilIdle()
 
       assertEquals(
@@ -214,7 +263,7 @@ class ReaderNarrationControllerTest {
       bound(NarrationStatus.PLAYING)
       val controller = controller()
 
-      controller.playPause()
+      controller.playPause(readerPage = 0)
       advanceUntilIdle()
 
       assertEquals(listOf("pause"), ports.calls)
@@ -229,7 +278,7 @@ class ReaderNarrationControllerTest {
       work().launch { controller.askLanguage.collect { asked++ } }
       runCurrent()
 
-      controller.playPause()
+      controller.playPause(readerPage = 0)
       advanceUntilIdle()
 
       assertEquals(1, asked)

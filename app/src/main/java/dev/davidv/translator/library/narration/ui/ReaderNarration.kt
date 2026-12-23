@@ -15,6 +15,7 @@ import dev.davidv.translator.library.narration.ReadMode
 import dev.davidv.translator.library.narration.SleepChoice
 import dev.davidv.translator.library.narration.media.NarrationRemote
 import dev.davidv.translator.library.narration.media.NarrationRequestResult
+import dev.davidv.translator.library.narration.resumePoint
 import dev.davidv.translator.library.reader.ReaderNarrationPorts
 import dev.davidv.translator.library.reader.ReaderVoiceOffer
 import dev.davidv.translator.localizedName
@@ -59,6 +60,8 @@ class ReaderNarration(
   ): NarrationRequestResult = remote.start(bookId, at)
 
   override suspend fun pause(): Boolean = remote.pause()
+
+  override suspend fun savedStart(bookId: String): NarrationStart = resumePoint(app.library.position(bookId))
 
   override suspend fun previousSentence(): Boolean = remote.previousSentence()
 
