@@ -23,6 +23,9 @@ class FakeBookEngine : BookEngine {
   var failLayoutsWith: Exception? = null
   var version: String = "v1"
 
+  /** Model version per pair; a pair without an entry uses [version]. */
+  val versions: MutableMap<Pair<String, String>, String> = mutableMapOf()
+
   /** When set, [translateOrdered] blocks until it completes. */
   var translationGate: CompletableDeferred<Unit>? = null
 
@@ -77,7 +80,10 @@ class FakeBookEngine : BookEngine {
     return transformTranslations(texts.map { if (it.isBlank()) it else translate(it) })
   }
 
-  override fun modelVersion(): String = version
+  override fun modelVersion(
+    from: String,
+    to: String,
+  ): String = versions[from to to] ?: version
 
   override fun releaseOcr() = Unit
 }

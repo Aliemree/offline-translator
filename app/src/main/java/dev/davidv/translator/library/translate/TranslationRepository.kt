@@ -41,8 +41,10 @@ data class TranslatedSegment(
  * Missing segments are translated with the book's source language forced (automatic detection
  * drops short sentences) through [queue], at most [MAX_BATCH_SEGMENTS] segments or
  * [MAX_BATCH_CHARS] characters per engine call, so translation never runs beside OCR and a long
- * page does not hold the queue against the page on screen. When a batch fails, its segments are
- * translated one by one and only the ones that still fail are marked [TranslationStatus.FAILED].
+ * page does not hold the queue against the page on screen. When a batch fails it is split in
+ * halves until the failing segments are isolated; only those are marked
+ * [TranslationStatus.FAILED]. Cached rows are keyed by the model version of the book's pair, so
+ * a change to an unrelated pack keeps them.
  *
  * A request for pages that already wait in the queue moves those jobs up to its priority; the
  * later request then finds their translations in the cache instead of translating again.
@@ -87,7 +89,7 @@ class TranslationRepository(
       throw MissingPackException(MissingPackKind.TRANSLATION, source)
     }
     val pair = "$source>$TARGET_LANGUAGE_CODE"
-    val version = withContext(ioDispatcher) { engine.modelVersion() }
+    val version = withContext(ioDispatcher) { engine.modelVersion(source, TARGET_LANGUAGE_CODE) }
     val keys = segments.map { Key(it.pageIndex, it.index, sourceHash(it.text)) }
     val results = arrayOfNulls<TranslatedSegment>(segments.size)
     segments.forEachIndexed { i, segment ->
@@ -96,6 +98,7 @@ class TranslationRepository(
     fillFromCache(bookId, pair, version, segments, keys, results, segments.indices.toList())
 
     val missing = segments.indices.filter { results[it] == null }
+    val lastIndices = keys.groupBy { it.pageIndex }.mapValues { (_, onPage) -> onPage.maxOf { it.segmentIndex } }
     var firstError: TranslationFailedException? = null
     if (missing.isNotEmpty()) {
       val pages = missing.map { keys[it].pageIndex }.toSet()
@@ -107,10 +110,10 @@ class TranslationRepository(
             fillFromCache(bookId, pair, version, segments, keys, results, batch)
             val todo = batch.filter { results[it] == null }
             if (todo.isNotEmpty()) {
-              val error = translateBatch(source, todo, segments, results)
+              val error = translateSplitting(source, todo, segments, results)
               if (firstError == null) firstError = error
               currentCoroutineContext().ensureActive()
-              store(bookId, pair, version, todo, keys, results)
+              store(bookId, pair, version, todo, keys, results, lastIndices)
             }
           }
         }
@@ -118,8 +121,10 @@ class TranslationRepository(
         unregister(pages, workPriority)
       }
     }
+    // Blank segments are returned as they are and do not count as translated.
     val error = firstError
-    if (error != null && results.all { it == null || it.status == TranslationStatus.FAILED }) throw error
+    val anyTranslated = segments.indices.any { i -> segments[i].text.isNotBlank() && results[i]?.status != TranslationStatus.FAILED }
+    if (error != null && !anyTranslated) throw error
     return results.map { checkNotNull(it) }
   }
 
@@ -170,37 +175,33 @@ class TranslationRepository(
   }
 
   /**
-   * Translates [todo] into [results]. A failed batch is retried one segment at a time; a segment
-   * that still fails keeps its source text. Returns the first segment failure, or null.
+   * Translates [todo] into [results]. A failed call is split in halves and each half is tried
+   * again, so one unroutable segment costs about two calls per halving instead of one call per
+   * segment; a single segment that still fails keeps its source text. Returns the first segment
+   * failure, or null. Stops early when the caller is cancelled.
    */
-  private fun translateBatch(
+  private suspend fun translateSplitting(
     source: String,
     todo: List<Int>,
     segments: List<Segment>,
     results: Array<TranslatedSegment?>,
   ): TranslationFailedException? {
+    currentCoroutineContext().ensureActive()
     val texts = todo.map { segments[it].text }
     try {
       put(todo, texts, translateChecked(source, texts), results)
       return null
     } catch (e: TranslationFailedException) {
       if (todo.size == 1) {
+        Log.w(TAG, "Segment ${segments[todo[0]].id} could not be translated", e)
         results[todo[0]] = TranslatedSegment(texts[0], TranslationStatus.FAILED)
         return e
       }
-      Log.w(TAG, "Batch of ${todo.size} segments failed; translating them one by one", e)
     }
-    var firstError: TranslationFailedException? = null
-    todo.forEachIndexed { n, i ->
-      try {
-        put(listOf(i), listOf(texts[n]), translateChecked(source, listOf(texts[n])), results)
-      } catch (e: TranslationFailedException) {
-        Log.w(TAG, "Segment ${segments[i].id} could not be translated", e)
-        results[i] = TranslatedSegment(texts[n], TranslationStatus.FAILED)
-        if (firstError == null) firstError = e
-      }
-    }
-    return firstError
+    val half = todo.size / 2
+    val first = translateSplitting(source, todo.subList(0, half), segments, results)
+    val second = translateSplitting(source, todo.subList(half, todo.size), segments, results)
+    return first ?: second
   }
 
   private fun translateChecked(
@@ -227,9 +228,12 @@ class TranslationRepository(
   }
 
   /**
-   * Replaces the rows of the translated segments; failed segments are not stored, so they are
-   * tried again later. A failed write (the book was deleted meanwhile) only costs a later
-   * re-translation, so it is logged and the translations are still returned.
+   * Replaces the rows of the translated segments and the stale rows of their pages (see
+   * [SegmentTranslationDao.replaceSegments]); failed segments are not stored, so they are tried
+   * again later. [lastIndices] holds the last segment index of each page in the request: the
+   * segments a caller passes for a page always include the page's last sentence. A failed write
+   * (the book was deleted meanwhile) only costs a later re-translation, so it is logged and the
+   * translations are still returned.
    */
   private suspend fun store(
     bookId: String,
@@ -238,19 +242,18 @@ class TranslationRepository(
     todo: List<Int>,
     keys: List<Key>,
     results: Array<TranslatedSegment?>,
+    lastIndices: Map<Int, Int>,
   ) {
     val done = todo.filter { results[it]?.status != TranslationStatus.FAILED }
-    if (done.isEmpty()) return
     try {
       for ((page, onPage) in done.groupBy { keys[it].pageIndex }) {
-        dao.deleteSegments(bookId, page, pair, onPage.map { keys[it].segmentIndex })
+        val rows =
+          onPage.map { i ->
+            val key = keys[i]
+            SegmentTranslationEntity(bookId, key.pageIndex, key.segmentIndex, key.hash, pair, version, checkNotNull(results[i]).text)
+          }
+        dao.replaceSegments(bookId, page, pair, lastIndices.getValue(page), rows)
       }
-      dao.upsertAll(
-        done.map { i ->
-          val key = keys[i]
-          SegmentTranslationEntity(bookId, key.pageIndex, key.segmentIndex, key.hash, pair, version, checkNotNull(results[i]).text)
-        },
-      )
     } catch (e: SQLiteException) {
       Log.w(TAG, "Translations of book $bookId were not cached", e)
     }
@@ -260,7 +263,6 @@ class TranslationRepository(
     const val MAX_BATCH_SEGMENTS = 40
     const val MAX_BATCH_CHARS = 6000
     private const val TAG = "TranslationRepository"
-    private const val DASHES = "-–—"
 
     /**
      * Splits [indices] into runs of at most [MAX_BATCH_SEGMENTS] segments and [MAX_BATCH_CHARS]
@@ -292,15 +294,19 @@ class TranslationRepository(
       source: String,
       translated: String,
     ): String {
-      if (source.trimStart().firstOrNull()?.let { it in DASHES } == true) return translated
+      if (source.trimStart().firstOrNull()?.let(::isDash) == true) return translated
       val trimmed = translated.trimStart()
-      return if (trimmed.length >= 2 && trimmed[0] in DASHES && trimmed[1] == ' ') trimmed.substring(2).trimStart() else translated
+      return if (trimmed.length >= 2 && isDash(trimmed[0]) && trimmed[1] == ' ') trimmed.substring(2).trimStart() else translated
     }
+
+    /** Any Unicode dash, the horizontal bar used for dialogue, or the minus sign. */
+    private fun isDash(c: Char): Boolean = Character.getType(c) == Character.DASH_PUNCTUATION.toInt() || c == '\u2015' || c == '\u2212'
 
     /**
      * [TranslationStatus.SUSPECT] when a digit run of [source] (a year, a note marker) does not
-     * appear in [translated]. Digits are compared by value, so other digit scripts match, and runs
-     * are compared whole, so "1,000" and "1.000" agree.
+     * appear in [translated]. Digits are compared by value, so other digit scripts match; a
+     * separator between a digit and a following group of exactly three digits is removed and
+     * leading zeros are dropped, so "10000" and "10.000" agree, and so do "3:00" and "03.00".
      */
     internal fun status(
       source: String,
@@ -313,19 +319,16 @@ class TranslationRepository(
     }
 
     private fun digitRuns(text: String): Set<String> {
-      val runs = HashSet<String>()
-      val run = StringBuilder()
-      for (c in text) {
-        if (c.isDigit()) {
-          run.append(Character.forDigit(c.digitToInt(), RADIX))
-        } else if (run.isNotEmpty()) {
-          runs += run.toString()
-          run.setLength(0)
-        }
-      }
-      if (run.isNotEmpty()) runs += run.toString()
-      return runs
+      val ascii = StringBuilder(text.length)
+      for (c in text) ascii.append(if (c.isDigit()) Character.forDigit(c.digitToInt(), RADIX) else c)
+      val joined = groupSeparator.replace(ascii, "")
+      return digitRun.findAll(joined).mapTo(HashSet()) { it.value.trimStart('0').ifEmpty { "0" } }
     }
+
+    private val digitRun = Regex("[0-9]+")
+
+    // Thousands separators: period, comma, apostrophes and spaces, before a group of three digits.
+    private val groupSeparator = Regex("(?<=[0-9])[.,'’ \u00A0\u202F\u2009](?=[0-9]{3}(?![0-9]))")
 
     private const val RADIX = 10
   }

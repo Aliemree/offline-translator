@@ -63,7 +63,7 @@ class TranslatorApplication : Application() {
   lateinit var bookText: BookTextServices
 
   /** Book text engine shared by every reader; it reads the catalog published at call time. */
-  val bookEngine: BookEngine by lazy { NativeBookEngine { catalogRepository.catalog.value } }
+  val bookEngine: BookEngine by lazy { NativeBookEngine({ catalogRepository.catalog.value }, { catalogRepository.currentIndexJson() }) }
   private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
   private var servicesInitialized = false

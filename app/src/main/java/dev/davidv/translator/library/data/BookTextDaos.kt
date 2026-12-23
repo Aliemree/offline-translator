@@ -4,6 +4,7 @@ import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
+import androidx.room.Transaction
 import androidx.room.Upsert
 import kotlinx.coroutines.flow.Flow
 
@@ -49,13 +50,17 @@ interface PageTextDao {
   suspend fun upsert(page: PageTextEntity)
 }
 
+/**
+ * An abstract class rather than an interface so that [replaceSegments] can run as one Room
+ * transaction.
+ */
 @Dao
-interface SegmentTranslationDao {
+abstract class SegmentTranslationDao {
   @Query(
     "SELECT * FROM segment_translations WHERE bookId = :bookId AND pageIndex = :pageIndex " +
       "AND pair = :pair AND modelVersion = :modelVersion ORDER BY segmentIndex",
   )
-  suspend fun find(
+  abstract suspend fun find(
     bookId: String,
     pageIndex: Int,
     pair: String,
@@ -63,20 +68,40 @@ interface SegmentTranslationDao {
   ): List<SegmentTranslationEntity>
 
   @Upsert
-  suspend fun upsertAll(rows: List<SegmentTranslationEntity>)
+  abstract suspend fun upsertAll(rows: List<SegmentTranslationEntity>)
 
   /**
-   * Deletes every cached translation of the given segments of one page for [pair], whatever its
-   * source hash or model version, so a re-translated segment leaves no stale row behind.
+   * Deletes the rows of one page that can no longer be read: rows of another pair, rows of a
+   * segment after [lastSegmentIndex], and every row of [segmentIndices] whatever its source hash
+   * or model version.
    */
   @Query(
     "DELETE FROM segment_translations WHERE bookId = :bookId AND pageIndex = :pageIndex " +
-      "AND pair = :pair AND segmentIndex IN (:segmentIndices)",
+      "AND (pair != :pair OR segmentIndex > :lastSegmentIndex OR segmentIndex IN (:segmentIndices))",
   )
-  suspend fun deleteSegments(
+  protected abstract suspend fun deleteStale(
     bookId: String,
     pageIndex: Int,
     pair: String,
+    lastSegmentIndex: Int,
     segmentIndices: List<Int>,
   ): Int
+
+  /**
+   * Stores [rows] for page [pageIndex] in place of the page's stale rows (see [deleteStale]), in
+   * one transaction: when a write fails nothing is deleted. [lastSegmentIndex] is the index of
+   * the page's last sentence. Every row must belong to [bookId], [pageIndex] and [pair].
+   */
+  @Transaction
+  open suspend fun replaceSegments(
+    bookId: String,
+    pageIndex: Int,
+    pair: String,
+    lastSegmentIndex: Int,
+    rows: List<SegmentTranslationEntity>,
+  ) {
+    require(rows.all { it.bookId == bookId && it.pageIndex == pageIndex && it.pair == pair })
+    deleteStale(bookId, pageIndex, pair, lastSegmentIndex, rows.map { it.segmentIndex })
+    upsertAll(rows)
+  }
 }

@@ -133,6 +133,32 @@ class TranslationRepositoryTest {
     }
 
   @Test
+  fun unrelatedPackChangeKeepsCache() =
+    runBlocking {
+      translate(segments("One."))
+      engine.versions["de" to "tr"] = "de-v2"
+      engine.versions["fr" to "en"] = "fr-v2"
+      translate(segments("One."))
+      assertEquals(1, engine.translateCalls.size)
+
+      engine.versions["en" to "tr"] = "en-v2"
+      translate(segments("One."))
+      assertEquals(2, engine.translateCalls.size)
+    }
+
+  @Test
+  fun retranslatingAPageDropsRowsOfAnotherPairAndOfRemovedSentences() =
+    runBlocking {
+      engine.pairs = setOf("en" to "tr", "de" to "tr")
+      translate(segments("Hallo.", "Welt."), source = "de")
+      translate(segments("One.", "Two.", "Three."))
+      // The page now ends after two sentences, and the second one changed.
+      translate(segments("One.", "Second."))
+      assertEquals(listOf(0, 1), rows().map { it.segmentIndex })
+      assertTrue(dao.find(BOOK, 0, "de>tr", engine.version).isEmpty())
+    }
+
+  @Test
   fun cacheIsKeyedByPageAndSegmentIndex() =
     runBlocking {
       val input = listOf(segment(4, "Same.", page = 1), segment(0, "Same.", page = 2))
@@ -211,6 +237,30 @@ class TranslationRepositoryTest {
     }
 
   @Test
+  fun failingBatchIsSplitInHalves() =
+    runBlocking {
+      engine.translate = { if (it == "Bad 5.") throw TranslationFailedException("unroutable") else "tr:$it" }
+      val input = (0 until 16).map { segment(it, if (it == 5) "Bad 5." else "Good $it.") }
+      val result = translate(input)
+      assertEquals(TranslationStatus.FAILED, result[5].status)
+      assertEquals(15, result.count { it.status == TranslationStatus.TRANSLATED })
+      // 16 -> 8 -> 4 -> 2 -> 1: one call for the batch and two per halving.
+      assertEquals(9, engine.translateCalls.size)
+    }
+
+  @Test
+  fun blankSegmentsDoNotCountAsTranslated() =
+    runBlocking {
+      engine.failTranslationWith = TranslationFailedException("x")
+      try {
+        translate(segments("One.", " "))
+        fail("expected TranslationFailedException")
+      } catch (e: TranslationFailedException) {
+        assertEquals("x", e.message)
+      }
+    }
+
+  @Test
   fun missingPackDuringTranslationPropagates() =
     runBlocking {
       engine.failTranslationWith = MissingPackException(MissingPackKind.TRANSLATION, "en")
@@ -226,8 +276,8 @@ class TranslationRepositoryTest {
   fun addedLeadingDashIsRemoved() =
     runBlocking {
       engine.translate = { "- tr:$it" }
-      val result = translate(segments("Yes.", "- No.", "— Maybe."))
-      assertEquals(listOf("tr:Yes.", "- tr:- No.", "- tr:— Maybe."), result.texts())
+      val result = translate(segments("Yes.", "- No.", "— Maybe.", "\u2015 Who?", "\u2212 Minus."))
+      assertEquals(listOf("tr:Yes.", "- tr:- No.", "- tr:— Maybe.", "- tr:\u2015 Who?", "- tr:\u2212 Minus."), result.texts())
     }
 
   @Test
@@ -248,8 +298,25 @@ class TranslationRepositoryTest {
   @Test
   fun numbersWrittenWithOtherSeparatorsAreKept() =
     runBlocking {
-      engine.translate = { it.replace("1,000", "1.000") }
-      assertEquals(TranslationStatus.TRANSLATED, translate(segments("It cost 1,000 coins.")).single().status)
+      val written =
+        mapOf(
+          "It cost 1,000 coins." to "1.000 altın.",
+          "It cost 10000 coins." to "10.000 altın.",
+          "At 3:00 they left." to "03.00'te gittiler.",
+          "In ١٩٧٥ it ended." to "1975'te bitti.",
+          "In 1975 it ended." to "١٩٧٥ yılında bitti.",
+        )
+      engine.translate = { written.getValue(it) }
+      val result = translate(segments(*written.keys.toTypedArray()))
+      assertEquals(List(written.size) { TranslationStatus.TRANSLATED }, result.map { it.status })
+    }
+
+  @Test
+  fun changedNumbersAreFlagged() =
+    runBlocking {
+      engine.translate = { it.replace("10000", "1000") }
+      val result = translate(segments("It cost 10000 coins.", "At 3:00 they left."))
+      assertEquals(listOf(TranslationStatus.SUSPECT, TranslationStatus.TRANSLATED), result.map { it.status })
     }
 
   @Test
@@ -319,6 +386,22 @@ class TranslationRepositoryTest {
       gate.complete(Unit)
       caller.join()
       assertTrue(rows().isEmpty())
+    }
+
+  @Test
+  fun cancelledCallerStopsBeforeTheNextBatch() =
+    runBlocking {
+      val gate = CompletableDeferred<Unit>()
+      engine.translationGate = gate
+      val many = (0 until TranslationRepository.MAX_BATCH_SEGMENTS + 5).map { segment(it, "Sentence $it.") }
+      val caller = launch(Dispatchers.Default) { translate(many) }
+      waitUntil { engine.translateCalls.size == 1 }
+      caller.cancel()
+      gate.complete(Unit)
+      caller.join()
+      assertEquals(1, engine.translateCalls.size)
+      assertTrue(rows().isEmpty())
+      assertEquals(0, queue.waitingCount())
     }
 
   @Test

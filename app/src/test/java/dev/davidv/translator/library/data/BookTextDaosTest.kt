@@ -97,18 +97,34 @@ class BookTextDaosTest {
     }
 
   @Test
-  fun deleteSegmentsRemovesEveryVersionOfTheGivenSegmentsOnly() =
+  fun replaceSegmentsDropsStaleRowsOfThePage() =
     runTest {
       insertBook()
       val dao = db.segmentTranslationDao()
-      dao.upsertAll(listOf(translation(0), translation(0, modelVersion = "v0"), translation(1)))
-      dao.upsertAll(listOf(translation(0).copy(pair = "de>tr")))
+      dao.upsertAll(listOf(translation(0), translation(0, modelVersion = "v0"), translation(1), translation(3)))
+      dao.upsertAll(listOf(translation(1).copy(pair = "de>tr"), translation(0).copy(pageIndex = 1)))
 
-      assertEquals(2, dao.deleteSegments("A", 0, "en>tr", listOf(0)))
+      dao.replaceSegments("A", 0, "en>tr", 2, listOf(translation(0, text = "yeni")))
 
-      assertEquals(listOf(1), dao.find("A", 0, "en>tr", "v1").map { it.segmentIndex })
+      assertEquals(listOf(0 to "yeni", 1 to "merhaba"), dao.find("A", 0, "en>tr", "v1").map { it.segmentIndex to it.text })
       assertTrue(dao.find("A", 0, "en>tr", "v0").isEmpty())
-      assertEquals(1, dao.find("A", 0, "de>tr", "v1").size)
+      assertTrue(dao.find("A", 0, "de>tr", "v1").isEmpty())
+      assertEquals(1, dao.find("A", 1, "en>tr", "v1").size)
+    }
+
+  @Test
+  fun failedReplaceKeepsTheOldRows() =
+    runTest {
+      insertBook()
+      val dao = db.segmentTranslationDao()
+      dao.upsertAll(listOf(translation(0)))
+      val orphan = translation(1).copy(bookId = "missing")
+      try {
+        dao.replaceSegments("A", 0, "en>tr", 1, listOf(translation(0, text = "yeni"), orphan))
+      } catch (e: IllegalArgumentException) {
+        // Rows of another book are rejected before anything is deleted.
+      }
+      assertEquals(listOf("merhaba"), dao.find("A", 0, "en>tr", "v1").map { it.text })
     }
 
   @Test

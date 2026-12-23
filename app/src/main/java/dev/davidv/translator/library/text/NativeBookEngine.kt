@@ -12,9 +12,13 @@ import uniffi.bindings.PageLayout
 import uniffi.bindings.releaseBookOcrCache
 import java.io.File
 
-/** [BookEngine] backed by the native bindings and the live catalog session. */
+/**
+ * [BookEngine] backed by the native bindings and the live catalog session. [indexJson] returns
+ * the catalog index the session reads; it locates the installed files of a translation pair.
+ */
 class NativeBookEngine(
   private val catalog: () -> LanguageCatalog,
+  private val indexJson: () -> String,
 ) : BookEngine {
   private val languageRuntime = NativeLanguageRuntime()
 
@@ -98,7 +102,10 @@ class NativeBookEngine(
     return translated
   }
 
-  override fun modelVersion(): String = catalog().generatedAt.toString()
+  override fun modelVersion(
+    from: String,
+    to: String,
+  ): String = TranslationPackVersion.of(indexJson(), File(catalog().baseDir), from, to)
 
   override fun releaseOcr() = releaseBookOcrCache()
 

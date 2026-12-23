@@ -59,8 +59,14 @@ interface BookEngine {
     texts: List<String>,
   ): List<String>
 
-  /** Version of the installed models; cached results from another version are stale. */
-  fun modelVersion(): String
+  /**
+   * Identity of the installed model files that translate [from] into [to]; a translation cached
+   * under another identity is stale. It changes only when a pack used for this pair changes.
+   */
+  fun modelVersion(
+    from: String,
+    to: String,
+  ): String
 
   /** Frees the cached OCR engines; the next [ocrLines] call loads them again. */
   fun releaseOcr()
