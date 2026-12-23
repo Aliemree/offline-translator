@@ -342,4 +342,30 @@ class PageFurnitureTest {
     val result = PageFurniture.classify(page(body, listOf(note)), emptyList(), PageOrigin.TEXT, "ja")
     assertTrue(result.furniture.isEmpty())
   }
+
+  @Test
+  fun ocrPageNumberReadWithLookalikeLettersIsFurniture() {
+    val number = line("—16l", 280f, 20f)
+    val ocr = classify(page(listOf(number), bodyBlock()), origin = PageOrigin.OCR)
+    assertEquals(listOf("—16l"), ocr.furniture.map { it.text })
+    val text = classify(page(listOf(number), bodyBlock()))
+    assertTrue(text.furniture.isEmpty())
+    val word = classify(page(listOf(line("Il", 280f, 20f)), bodyBlock()), origin = PageOrigin.OCR)
+    assertTrue(word.furniture.isEmpty())
+  }
+
+  @Test
+  fun pageWithMoreGlossesThanBodyLinesStillDropsThem() {
+    val body = (0 until 3).map { line("お伴しますから其の時ゆつくり見せて下さい", 72f, 200f + it * 21f, fontSize = 10.6f) }
+    val glosses =
+      body.flatMap { host ->
+        (0 until 3).map { i ->
+          val left = 100f + i * 40f
+          line("たつ", left, host.y0 - 8f, x1 = left + 10f, fontSize = 5.3f, y1 = host.y0 - 2.7f, baseline = host.y0 - 3.5f)
+        }
+      }
+    val result = PageFurniture.classify(page(glosses, body), emptyList(), PageOrigin.TEXT, "ja")
+    assertEquals(9, result.furniture.size)
+    assertEquals(3, result.body.size)
+  }
 }

@@ -823,4 +823,12 @@ class SegmenterTest {
       texts(listOf("La Sra. Doña Pepa llegó. Era tarde."), locale = Locale.forLanguageTag("es")),
     )
   }
+
+  @Test
+  fun blockInSmallerTypeDoesNotContinueBodyText() {
+    val body = line("Più lo ritagliava e lo scorciva", 0, 0)
+    val caption = line("impertinente diventava lungo", 1, 1).copy(fontSize = 8f)
+    val segments = Segmenter.paneSegments(listOf(PageText(0, PageOrigin.TEXT, listOf(body, caption), emptyList())), 0, Locale.ITALIAN)
+    assertEquals(listOf("Più lo ritagliava e lo scorciva", "impertinente diventava lungo"), segments.map { it.text })
+  }
 }

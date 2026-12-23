@@ -105,9 +105,23 @@ object OcrLayout {
   private const val SEPARATE_PART_CHAR_WIDTHS = 2f
   private val numberOnly = Regex("^\\d{1,4}$")
 
+  /** A page with fewer lines has no text to frame a picture. */
+  private const val MIN_PAGE_LINES = 3
+
+  /** Height, as a share of the median line height, below which an OCR line is set in small type. */
+  private const val SMALL_LINE_RATIO = 0.8f
+
+  /** Smallest gap between two text lines, in median line heights, that holds a picture. */
+  private const val PICTURE_MIN_LINES = 6f
+
+  private const val NOISE_MAX_LETTERS = 3
+  private const val NOISE_MAX_WORDS = 2
+  private const val NOISE_MAX_CONFIDENCE = 0.9f
+
   /**
-   * Builds blocks column by column. A new block starts at each column, after a vertical gap wider
-   * than 1.5 median line heights, and at a line indented more than 1.5 median character widths
+   * Builds blocks column by column, after leaving out what the recognizer read from inside a
+   * picture (see [pictureNoise]). A new block starts at each column, at a line set clearly
+   * smaller or larger than the one before, after a vertical gap wider than 1.5 median line heights, and at a line indented more than 1.5 median character widths
    * past the previous line's start, and at a line separated from the previous one by a horizontal
    * gap wider than two median character widths, so side-by-side parts of an unsplit page never
    * share a block. A number-only line (a margin verse or line number) starts a block only after a
@@ -126,7 +140,9 @@ object OcrLayout {
     rtl: Boolean,
   ): RawPageLayout {
     val scale = if (imageWidthPx > 0) pageWidthPt / imageWidthPx else 0f
-    val usable = lines.filter { it.text.isNotBlank() && it.right > it.left && it.bottom > it.top }
+    val readable = lines.filter { it.text.isNotBlank() && it.right > it.left && it.bottom > it.top }
+    val noise = pictureNoise(readable)
+    val usable = readable.filter { it !in noise }
     val lineHeight = median(usable.map { it.bottom - it.top })
     val charWidth = medianCharWidth(usable)
     val blocks = mutableListOf<RawBlock>()
@@ -140,7 +156,8 @@ object OcrLayout {
           prev != null &&
             (
               isVerticalBreak(prev, line, lineHeight) ||
-                (!isNumber && isHorizontalBreak(prev, line, charWidth, rtl))
+                (!isNumber && isHorizontalBreak(prev, line, charWidth, rtl)) ||
+                (!isNumber && isSizeBreak(prev, line))
             )
         if (breaks) {
           blocks.add(RawBlock(current))
@@ -159,6 +176,52 @@ object OcrLayout {
       imagePxPerPt = if (pageWidthPt > 0f) imageWidthPx / pageWidthPt else 0f,
       blocks = blocks,
     )
+  }
+
+  /**
+   * Lines the recognizer read from inside a picture rather than from the text: set smaller than
+   * [SMALL_LINE_RATIO] of the median line height, lying in a vertical hole of at least
+   * [PICTURE_MIN_LINES] line heights between two lines of normal size, and with no word in them
+   * (fewer than [NOISE_MAX_LETTERS] letters) or a short, unsure reading (at most
+   * [NOISE_MAX_WORDS] words below [NOISE_MAX_CONFIDENCE]). Hatching read as "5" or "Cacn" goes;
+   * a caption sentence, a sign or a signature read with confidence stays. A picture at the top or
+   * the bottom of a page has no text on one side and keeps all its lines.
+   */
+  private fun pictureNoise(lines: List<OcrTextLine>): Set<OcrTextLine> {
+    if (lines.size < MIN_PAGE_LINES) return emptySet()
+    val lineHeight = median(lines.map { it.bottom - it.top })
+    val small = { line: OcrTextLine -> line.bottom - line.top < SMALL_LINE_RATIO * lineHeight }
+    val normal = lines.filterNot(small).sortedBy { it.top }
+    val holes =
+      normal
+        .zipWithNext()
+        .filter { (above, below) -> below.top - above.bottom >= PICTURE_MIN_LINES * lineHeight }
+        .map { (above, below) -> above.bottom..below.top }
+    if (holes.isEmpty()) return emptySet()
+    return lines
+      .filter { line ->
+        val center = (line.top + line.bottom) / 2f
+        small(line) && holes.any { center in it } && isNoise(line)
+      }.toSet()
+  }
+
+  private fun isNoise(line: OcrTextLine): Boolean {
+    val letters = line.text.count { it.isLetter() }
+    val words = line.text.split(' ').count { it.isNotBlank() }
+    return letters < NOISE_MAX_LETTERS || (words <= NOISE_MAX_WORDS && line.confidence < NOISE_MAX_CONFIDENCE)
+  }
+
+  /**
+   * True when one of two consecutive lines is set clearly smaller than the other (a caption or a
+   * note beside body text), so the two never share a block.
+   */
+  private fun isSizeBreak(
+    previous: OcrTextLine,
+    line: OcrTextLine,
+  ): Boolean {
+    val a = previous.bottom - previous.top
+    val b = line.bottom - line.top
+    return minOf(a, b) < SMALL_LINE_RATIO * maxOf(a, b)
   }
 
   private fun isVerticalBreak(

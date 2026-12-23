@@ -53,7 +53,7 @@ object PageFurniture {
   private val exponentHosts =
     setOf("m", "cm", "mm", "km", "g", "kg", "s", "ms", "ft", "in", "yd", "mi", "l", "ml", "x", "y", "z", "a", "b", "n")
 
-  /** Largest font of a ruby gloss, as a share of the page's median font size. */
+  /** Largest font of a ruby gloss, as a share of its host line's font size. */
   private const val RUBY_SIZE_RATIO = 0.6f
 
   /** Largest distance of a ruby gloss's baseline above its host line's, in host font sizes. */
@@ -80,6 +80,11 @@ object PageFurniture {
 
   /** A page number alone: "12", "- 12 -", "xiv". */
   private val pageNumber = Regex("^[$DASHES]*(\\d{1,4}|$ROMAN)[$DASHES]*$")
+
+  /** A page number in OCR text, see [isOcrPageNumber]; group 1 holds the digits and look-alikes. */
+  private val ocrPageNumber = Regex("^[$DASHES.·]*([\\dlI|!]{1,5})[$DASHES.·]*$")
+
+  private const val MAX_PAGE_NUMBER_DIGITS = 4
 
   private val superscriptMark = Regex("^[\\d*†‡]+$")
   private val marginNumber = Regex("^\\d{1,4}$")
@@ -122,9 +127,9 @@ object PageFurniture {
     for (entry in entries) {
       val line = entry.line
       val isFurniture =
-        (inBand(line, page.heightPt) && isBandFurniture(line, neighborHeads)) ||
+        (inBand(line, page.heightPt) && isBandFurniture(line, neighborHeads, origin)) ||
           isSuperscript(line, entries, medianFont) ||
-          isRuby(line, entries, medianFont) ||
+          isRuby(line, entries) ||
           line in marginNumbers
       if (isFurniture) {
         furniture.add(entry.toTextLine())
@@ -263,14 +268,27 @@ object PageFurniture {
   private fun isBandFurniture(
     line: RawLine,
     neighborHeads: List<List<BandHead>>,
+    origin: PageOrigin,
   ): Boolean {
     if (pageNumber.matches(line.text)) return true
+    if (origin == PageOrigin.OCR && isOcrPageNumber(line.text)) return true
     val key = runningHeadKey(line.text) ?: return false
     val tolerance = line.y1 - line.y0
     val center = line.centerY()
     return neighborHeads.count { heads ->
       heads.any { it.key == key && abs(it.centerY - center) <= tolerance }
     } >= RUNNING_HEAD_MIN_NEIGHBORS
+  }
+
+  /**
+   * A page number as OCR may read it: a number of up to four digits set between dashes, dots or
+   * spaces, where a dash or digit may come out as one of `l I | !` ("— 16 —" read as "—16l").
+   * At least one real digit is needed, so a short word such as "Il" is never taken.
+   */
+  private fun isOcrPageNumber(text: String): Boolean {
+    val match = ocrPageNumber.matchEntire(text) ?: return false
+    val core = match.groupValues[1]
+    return core.count(Char::isDigit) in 1..MAX_PAGE_NUMBER_DIGITS
   }
 
   /** Page-independent form of a short line: digits removed, lowercase, whitespace collapsed. */
@@ -312,17 +330,18 @@ object PageFurniture {
 
   /**
    * A ruby gloss (furigana) is a reading set in small kana above a word of a body line. It needs
-   * all of: a font at most [RUBY_SIZE_RATIO] of the median, only kana, bopomofo, kana repeat or
-   * emphasis marks, and a host line of normal size below it whose top it touches (its baseline at
-   * most [RUBY_MAX_DROP_EM] host font sizes above the host's) and whose width holds its centre. A
-   * small line of kanji or Latin letters, or one standing apart from the text, stays body text.
+   * all of: only kana, bopomofo, kana repeat or emphasis marks, and a host line below it whose
+   * font is at least 1 / [RUBY_SIZE_RATIO] times its own, whose top it touches (its baseline at
+   * most [RUBY_MAX_DROP_EM] host font sizes above the host's) and whose width holds its centre.
+   * The host is compared, not the page median, because a page dense with glosses may have more
+   * gloss lines than body lines. A small line of kanji or Latin letters, or one standing apart
+   * from the text, stays body text.
    */
   private fun isRuby(
     line: RawLine,
     entries: List<Entry>,
-    medianFont: Float,
   ): Boolean {
-    if (line.fontSize > RUBY_SIZE_RATIO * medianFont || line.text.isBlank()) return false
+    if (line.fontSize <= 0f || line.text.isBlank()) return false
     var i = 0
     while (i < line.text.length) {
       val codePoint = line.text.codePointAt(i)
@@ -334,7 +353,7 @@ object PageFurniture {
       val host = other.line
       val drop = host.baseline - line.baseline
       host !== line &&
-        host.fontSize >= SUPERSCRIPT_SIZE_RATIO * medianFont &&
+        line.fontSize <= RUBY_SIZE_RATIO * host.fontSize &&
         center in host.x0..host.x1 &&
         drop > 0f &&
         drop <= RUBY_MAX_DROP_EM * host.fontSize

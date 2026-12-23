@@ -157,6 +157,12 @@ object Segmenter {
   /** Line pitch, in font sizes, assumed on a page without two lines of one block. */
   private const val DEFAULT_PITCH_EM = 1.2f
 
+  /**
+   * Font size ratio below which two blocks are set in different type (a caption or a footnote
+   * beside body text) and never continue into each other.
+   */
+  private const val OTHER_SIZE_RATIO = 0.8f
+
   /** First-line indent of a paragraph, in median font sizes. */
   private const val MIN_INDENT_EM = 0.8f
 
@@ -511,8 +517,8 @@ object Segmenter {
 
   /**
    * A block continues into the next one, on the same page or on the following page, when neither
-   * is a heading, it lacks terminal punctuation and the next block starts with a lowercase letter,
-   * "N," or "N)". Scripts without letter case (Arabic, Hebrew, Persian, Chinese, Japanese and the
+   * is a heading, both are set in type of about the same size, it lacks terminal punctuation and
+   * the next block starts with a lowercase letter, "N," or "N)". Scripts without letter case (Arabic, Hebrew, Persian, Chinese, Japanese and the
    * like) cannot show a continuation by case, and extractors often give every line or two of their
    * paragraphs a block of its own; such a next block continues when it starts with a caseless
    * letter, is not indented on its start side and, on the same page, follows the block without a
@@ -529,6 +535,8 @@ object Segmenter {
     }
     if (previous.heading || next.heading) return false
     if (endsWithTerminal(previous.lines.last().text, BLOCK_TERMINALS)) return false
+    val size = previous.lines.last().fontSize to next.lines.first().fontSize
+    if (minOf(size.first, size.second) < OTHER_SIZE_RATIO * maxOf(size.first, size.second)) return false
     val first = next.lines.first()
     if (startsAsContinuation(first.text)) return true
     if (!startsCaseless(first.text) || isIndented(first, pages[next.slot].lines)) return false

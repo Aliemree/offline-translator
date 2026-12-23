@@ -177,4 +177,51 @@ class OcrLayoutTest {
       OcrLayout.toRawLayout(0, column("L", 100f, 700f) + column("R", 900f, 1500f), 1600, 1000, 800f, 500f, rtl = false)
     assertEquals(listOf("L0", "R0"), layout.blocks.map { it.lines.first().text.take(2) })
   }
+
+  /**
+   * A scanned page: four text lines, a picture 12 line heights tall, four more lines. [inPicture]
+   * are lines read from inside the picture, set in smaller type.
+   */
+  private fun pictureLayout(vararg inPicture: OcrTextLine): RawPageLayout {
+    val above = (0 until 4).map { ocr("Quando ebbe trovato il nome al suo burattino,", 100f, 100f + it * 80f, 1400f, 170f + it * 80f) }
+    val below = (0 until 4).map { ocr("Più lo ritagliava e lo scorciva, e più quel naso", 100f, 1300f + it * 80f, 1400f, 1370f + it * 80f) }
+    return OcrLayout.toRawLayout(0, above + inPicture.toList() + below, 1500, 2600, 400f, 693f, rtl = false)
+  }
+
+  private fun RawPageLayout.texts(): List<String> = blocks.flatMap { block -> block.lines.map { it.text } }
+
+  @Test
+  fun letterFragmentsReadFromAPictureAreDropped() {
+    val layout =
+      pictureLayout(
+        OcrTextLine("5", 480f, 1200f, 520f, 1224f, 0.9f),
+        OcrTextLine("Cacn", 760f, 1210f, 830f, 1234f, 0.59f),
+        OcrTextLine("Parlo chicstri-", 330f, 1140f, 550f, 1194f, 0.85f),
+      )
+    assertEquals(8, layout.texts().size)
+  }
+
+  @Test
+  fun wordsAndCaptionsInAPictureStay() {
+    val caption = OcrTextLine("E Pinocchio, invece di rendergli la parrucca, se la messe", 230f, 1150f, 1220f, 1197f, 1f)
+    val label = OcrTextLine("BONCINI", 870f, 1200f, 960f, 1239f, 0.99f)
+    val layout = pictureLayout(caption, label)
+    assertEquals(10, layout.texts().size)
+  }
+
+  @Test
+  fun smallFragmentsBetweenCloseLinesStay() {
+    val lines = (0 until 8).map { ocr("riga di testo normale numero $it del libro", 100f, 100f + it * 70f, 1400f, 160f + it * 70f) }
+    val note = OcrTextLine("t", 700f, 640f, 712f, 660f, 0.5f)
+    val layout = OcrLayout.toRawLayout(0, lines + note, 1500, 2600, 400f, 693f, rtl = false)
+    assertEquals(9, layout.texts().size)
+  }
+
+  @Test
+  fun lineInSmallerTypeStartsABlock() {
+    val body = ocr("Allora la bocca smesse di ridere, ma cacciò", 100f, 100f, 1400f, 170f)
+    val caption = ocr("in capo per sè e la messe", 100f, 180f, 800f, 226f)
+    val layout = OcrLayout.toRawLayout(0, listOf(body, caption), 1500, 2600, 400f, 693f, rtl = false)
+    assertEquals(2, layout.blocks.size)
+  }
 }
