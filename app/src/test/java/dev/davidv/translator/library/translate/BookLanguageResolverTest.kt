@@ -1,0 +1,331 @@
+package dev.davidv.translator.library.translate
+
+import androidx.test.core.app.ApplicationProvider
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import dev.davidv.translator.library.data.BookEntity
+import dev.davidv.translator.library.data.BookSettingsDao
+import dev.davidv.translator.library.data.BookSettingsEntity
+import dev.davidv.translator.library.data.OkumaHaneDatabase
+import dev.davidv.translator.library.reader.PdfRect
+import dev.davidv.translator.library.text.MissingPackException
+import dev.davidv.translator.library.text.MissingPackKind
+import dev.davidv.translator.library.text.PageExtractionException
+import dev.davidv.translator.library.text.PageOrigin
+import dev.davidv.translator.library.text.PageText
+import dev.davidv.translator.library.text.TextLine
+import kotlinx.coroutines.test.runTest
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.annotation.Config
+
+@RunWith(AndroidJUnit4::class)
+@Config(sdk = [34])
+class BookLanguageResolverTest {
+  private lateinit var db: OkumaHaneDatabase
+  private lateinit var dao: BookSettingsDao
+
+  /** Page index to what the page holds; a missing page is empty. */
+  private val pages = HashMap<Int, FakePage>()
+  private val pageCalls = mutableListOf<Pair<Int, String?>>()
+  private val detectCalls = mutableListOf<String>()
+
+  private sealed interface FakePage
+
+  /** A page whose body has [letters] letters and is detected as [language] (null: undetectable). */
+  private data class Body(
+    val origin: PageOrigin,
+    val language: String?,
+    val letters: Int,
+  ) : FakePage
+
+  private data class Fails(
+    val error: Exception,
+  ) : FakePage
+
+  @Before
+  fun setUp() {
+    db = OkumaHaneDatabase.inMemory(ApplicationProvider.getApplicationContext())
+    dao = db.bookSettingsDao()
+  }
+
+  @After
+  fun tearDown() {
+    db.close()
+  }
+
+  private suspend fun insertBook(pageCount: Int) {
+    db.bookDao().insert(BookEntity(BOOK, "Title", "$BOOK.pdf", "sha-$BOOK", 1024, pageCount, 0, null, null))
+  }
+
+  private fun text(
+    index: Int,
+    language: String?,
+    letters: Int = 200,
+  ) {
+    pages[index] = Body(PageOrigin.TEXT, language, letters)
+  }
+
+  private fun ocr(
+    index: Int,
+    language: String?,
+    letters: Int = 200,
+  ) {
+    pages[index] = Body(PageOrigin.OCR, language, letters)
+  }
+
+  private fun line(text: String) = TextLine(text, PdfRect(0f, 0f, 1f, 1f), 10f, 1f, 0, emptyList(), emptyList())
+
+  private fun resolver() =
+    BookLanguageResolver(
+      dao = dao,
+      pageText = { index, language ->
+        pageCalls += index to language
+        when (val page = pages[index]) {
+          null -> PageText(index, PageOrigin.EMPTY, emptyList(), emptyList())
+          is Fails -> throw page.error
+          is Body -> {
+            // The language travels in a tag that the fake detector reads; its two letters are
+            // added to the page's letters.
+            val tag = page.language ?: "?"
+            val half = page.letters / 2
+            val lines = listOf(line("<$tag> " + "a".repeat(half)), line("b".repeat(page.letters - half)))
+            PageText(index, page.origin, lines, listOf(line("Running head with letters")))
+          }
+        }
+      },
+      detect = { text ->
+        detectCalls += text
+        text.substringAfter('<').substringBefore('>').takeIf { it != "?" }
+      },
+    )
+
+  @Test
+  fun majorityOfSampledTextPages() =
+    runTest {
+      insertBook(15)
+      for (i in 0 until 15) text(i, "tr")
+      text(1, "en")
+      text(3, "en")
+      text(5, null)
+
+      assertEquals(BookLanguage("tr", false), resolver().resolve(BOOK, 15))
+      assertEquals(15, detectCalls.size)
+      assertEquals(BookSettingsEntity(BOOK, "tr", false, null), dao.get(BOOK))
+    }
+
+  @Test
+  fun englishBookTranslates() =
+    runTest {
+      insertBook(20)
+      for (i in 0 until 20) text(i, "en")
+
+      assertEquals(BookLanguage("en", true), resolver().resolve(BOOK, 20))
+      assertEquals(BookSettingsEntity(BOOK, "en", true, null), dao.get(BOOK))
+    }
+
+  @Test
+  fun detectedRegionTagIsReducedToPrimarySubtag() =
+    runTest {
+      insertBook(20)
+      for (i in 0 until 20) text(i, "tr-TR")
+
+      assertEquals(BookLanguage("tr", false), resolver().resolve(BOOK, 20))
+    }
+
+  @Test
+  fun samplesAtMostFifteenTextPages() =
+    runTest {
+      insertBook(100)
+      // Alternating languages never agree, so sampling runs to its cap.
+      for (i in 0 until 100) text(i, if (i % 2 == 0) "tr" else "en")
+
+      resolver().resolve(BOOK, 100)
+
+      assertEquals(15, detectCalls.size)
+      assertEquals((0 until 15).toList(), pageCalls.map { it.first })
+    }
+
+  @Test
+  fun stopsEarlyWhenSampledPagesAgree() =
+    runTest {
+      insertBook(100)
+      for (i in 0 until 100) text(i, "tr")
+
+      assertEquals(BookLanguage("tr", false), resolver().resolve(BOOK, 100))
+      assertEquals(8, detectCalls.size)
+    }
+
+  @Test
+  fun shortPagesSkipped() =
+    runTest {
+      insertBook(13)
+      for (i in 0 until 10) text(i, "en", letters = 40)
+      for (i in 10 until 13) text(i, "tr", letters = 60)
+
+      assertEquals(BookLanguage("tr", false), resolver().resolve(BOOK, 13))
+      assertEquals(3, detectCalls.size)
+    }
+
+  @Test
+  fun textPagesAreSampledOnlyWithinTheFirstFortyPages() =
+    runTest {
+      insertBook(100)
+      for (i in 40 until 100) text(i, "en")
+      text(45, "de")
+
+      resolver().resolve(BOOK, 100)
+
+      // The first 40 pages hold no text, so only the fixed fallback pages are read beyond them.
+      assertEquals((0 until 40).toList() + listOf(50), pageCalls.map { it.first }.distinct())
+    }
+
+  @Test
+  fun longPagesWeighMoreThanShortOnes() =
+    runTest {
+      insertBook(15)
+      for (i in 0 until 9) text(i, "tr", letters = 300)
+      for (i in 9 until 15) text(i, "en", letters = 60)
+
+      // 9 of 15 pages is no clear majority by count; by letters Turkish holds 88 %.
+      assertEquals(BookLanguage("tr", false), resolver().resolve(BOOK, 15))
+    }
+
+  @Test
+  fun noClearMajorityIsUnknown() =
+    runTest {
+      insertBook(15)
+      for (i in 0 until 15) text(i, if (i % 2 == 0) "he" else "en")
+
+      assertEquals(BookLanguage(null, false), resolver().resolve(BOOK, 15))
+      assertNull(dao.get(BOOK))
+    }
+
+  @Test
+  fun storedChoiceWins() =
+    runTest {
+      insertBook(20)
+      for (i in 0 until 20) text(i, "tr")
+      val resolver = resolver()
+      resolver.setChoice(BOOK, "de", true)
+
+      assertEquals(BookLanguage("de", true), resolver.resolve(BOOK, 20))
+      assertTrue(detectCalls.isEmpty())
+      assertTrue(pageCalls.isEmpty())
+    }
+
+  @Test
+  fun turkishIsNeverTranslated() =
+    runTest {
+      insertBook(20)
+      val resolver = resolver()
+      resolver.setChoice(BOOK, "TR", true)
+
+      assertEquals(BookLanguage("tr", false), resolver.resolve(BOOK, 20))
+      assertEquals("tr", dao.get(BOOK)?.sourceLanguage)
+      assertEquals(false, dao.get(BOOK)?.translate)
+    }
+
+  @Test
+  fun scannedBookSamplesOcrPages() =
+    runTest {
+      insertBook(100)
+      for (i in 0 until 100) ocr(i, "en")
+
+      assertEquals(BookLanguage("en", true), resolver().resolve(BOOK, 100))
+      val indices = pageCalls.map { it.first }
+      assertTrue(indices.containsAll(listOf(20, 33, 50)))
+      // Two OCR pages at the front mark the book as scanned; only the fixed samples follow.
+      assertEquals(listOf(0, 1, 20, 33, 50), indices)
+      assertTrue(pageCalls.all { it.second == null })
+    }
+
+  @Test
+  fun scannedCoverDoesNotStopTextSampling() =
+    runTest {
+      insertBook(30)
+      ocr(0, "en")
+      for (i in 1 until 30) text(i, "tr")
+
+      assertEquals(BookLanguage("tr", false), resolver().resolve(BOOK, 30))
+    }
+
+  @Test
+  fun missingOcrOnCoverDoesNotStopTextSampling() =
+    runTest {
+      insertBook(30)
+      pages[0] = Fails(MissingPackException(MissingPackKind.OCR, null))
+      for (i in 1 until 30) text(i, "tr")
+
+      assertEquals(BookLanguage("tr", false), resolver().resolve(BOOK, 30))
+    }
+
+  @Test
+  fun scannedBookWithoutOcrPackPropagatesMissingPack() =
+    runTest {
+      insertBook(100)
+      for (i in 0 until 100) pages[i] = Fails(MissingPackException(MissingPackKind.OCR, null))
+
+      try {
+        resolver().resolve(BOOK, 100)
+        fail("expected MissingPackException")
+      } catch (e: MissingPackException) {
+        assertEquals(MissingPackKind.OCR, e.kind)
+      }
+      assertNull(dao.get(BOOK))
+    }
+
+  @Test
+  fun unreadablePageIsSkipped() =
+    runTest {
+      insertBook(20)
+      pages[0] = Fails(PageExtractionException("broken"))
+      for (i in 1 until 20) text(i, "en")
+
+      assertEquals(BookLanguage("en", true), resolver().resolve(BOOK, 20))
+    }
+
+  @Test
+  fun undetectableBookNotStored() =
+    runTest {
+      insertBook(20)
+      for (i in 0 until 20) text(i, null)
+
+      assertEquals(BookLanguage(null, false), resolver().resolve(BOOK, 20))
+      assertNull(dao.get(BOOK))
+    }
+
+  @Test
+  fun detectionKeepsExistingSettings() =
+    runTest {
+      insertBook(20)
+      dao.upsert(BookSettingsEntity(BOOK, null, false, "DUAL", voiceName = "v", speechSpeed = 1.5f))
+      for (i in 0 until 20) text(i, "en")
+
+      assertEquals(BookLanguage("en", true), resolver().resolve(BOOK, 20))
+      assertEquals(BookSettingsEntity(BOOK, "en", true, "DUAL", voiceName = "v", speechSpeed = 1.5f), dao.get(BOOK))
+    }
+
+  @Test
+  fun setChoiceKeepsViewMode() =
+    runTest {
+      insertBook(20)
+      dao.upsert(BookSettingsEntity(BOOK, "en", true, "DUAL", voiceName = "v", speechSpeed = 1.25f, readMode = "ORIGINAL"))
+
+      resolver().setChoice(BOOK, "tr", false)
+
+      assertEquals(
+        BookSettingsEntity(BOOK, "tr", false, "DUAL", voiceName = "v", speechSpeed = 1.25f, readMode = "ORIGINAL"),
+        dao.get(BOOK),
+      )
+    }
+
+  private companion object {
+    const val BOOK = "A"
+  }
+}

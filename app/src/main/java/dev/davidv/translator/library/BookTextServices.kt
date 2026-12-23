@@ -1,5 +1,6 @@
 package dev.davidv.translator.library
 
+import dev.davidv.translator.library.data.BookSettingsDao
 import dev.davidv.translator.library.data.PageTextDao
 import dev.davidv.translator.library.pdf.DocumentKeeper
 import dev.davidv.translator.library.pdf.DocumentUnavailableException
@@ -9,8 +10,12 @@ import dev.davidv.translator.library.text.BookEngine
 import dev.davidv.translator.library.text.OcrModelPaths
 import dev.davidv.translator.library.text.PageExtractionException
 import dev.davidv.translator.library.text.PageTextSource
+import dev.davidv.translator.library.translate.BookLanguageResolver
 import dev.davidv.translator.library.translate.HeavyWorkQueue
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /**
  * Application-wide book text services. The reader and background work share one [heavyWork]
@@ -21,9 +26,11 @@ class BookTextServices(
   private val library: LibraryRepository,
   private val engine: BookEngine,
   private val pageTextDao: PageTextDao,
+  private val bookSettingsDao: BookSettingsDao,
   private val ocrModels: () -> OcrModelPaths?,
   private val scope: CoroutineScope,
   val heavyWork: HeavyWorkQueue = HeavyWorkQueue(),
+  private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) {
   val documents = SharedDocuments(library::open)
 
@@ -41,6 +48,17 @@ class BookTextServices(
    * @throws PageExtractionException when the book is unknown or its PDF cannot be opened.
    */
   suspend fun pageTextSource(bookId: String): PageTextSource = sources.get(bookId) { create(bookId) }
+
+  /**
+   * The language resolver of [bookId]. It samples pages at prefetch priority, so working out a
+   * book's language never delays the page on screen.
+   */
+  fun languageResolver(bookId: String): BookLanguageResolver =
+    BookLanguageResolver(
+      dao = bookSettingsDao,
+      pageText = { page, language -> pageTextSource(bookId).pageText(page, language, HeavyWorkQueue.PRIORITY_PREFETCH) },
+      detect = { text -> withContext(ioDispatcher) { engine.detectLanguage(text) } },
+    )
 
   /** Forgets [bookId]'s page text source and releases its kept document; call when it is deleted. */
   suspend fun evict(bookId: String) {
