@@ -292,6 +292,41 @@ class NarrationEngineBookTest {
     }
 
   @Test
+  fun sentenceHeldBySleepIsNoLongerHeldAfterAMoveOrOncePlayed() =
+    runTest {
+      val rig = Rig(this, List(3) { List(3) { 1000L } })
+      rig.engine.start(NarrationStart(0, null))
+      advanceTimeBy(500)
+      runCurrent()
+      rig.engine.setSleepTimer(SleepTimer.EndOfPage)
+      advanceTimeBy(6000)
+      runCurrent()
+      rig.assertSleptBefore(id(0, 1), rig.frames(0, 0..2))
+
+      rig.engine.previousSentence()
+      advanceTimeBy(200)
+      runCurrent()
+      val moved = rig.engine.state.value
+      assertEquals(NarrationStatus.PAUSED, moved.status)
+      assertEquals(id(2), moved.seekTarget?.segmentId)
+      assertFalse(moved.sleepHeld)
+
+      rig.engine.nextSentence()
+      advanceTimeBy(200)
+      runCurrent()
+      assertEquals(id(0, 1), rig.engine.state.value.seekTarget?.segmentId)
+      assertFalse(rig.engine.state.value.sleepHeld)
+
+      rig.engine.play()
+      advanceTimeBy(500)
+      runCurrent()
+      val playing = rig.engine.state.value
+      assertEquals(id(0, 1), playing.active?.segmentId)
+      assertNull(playing.seekTarget)
+      assertFalse(playing.sleepHeld)
+    }
+
+  @Test
   fun endOfPageTakesThePageOfANewStart() =
     runTest {
       val rig = Rig(this, List(4) { List(2) { 1000L } })
@@ -633,6 +668,7 @@ class NarrationEngineBookTest {
       assertNull(state.sleep)
       assertEquals(next, positions.last())
       assertEquals(next, state.seekTarget?.segmentId)
+      assertTrue("$next not marked as held by the sleep timer", state.sleepHeld)
       assertFalse("$next was highlighted", changes.any { it.id == next })
       assertEquals(boundary, sinks.last().pausedHeads.last())
     }

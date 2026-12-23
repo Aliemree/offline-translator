@@ -53,6 +53,15 @@ class FakeNarrationHost : NarrationHost {
     mutable.value = mutable.value.copy(snapshot = mutable.value.snapshot.copy(active = item))
   }
 
+  /** Pauses as a sleep timer does before the first sentence of [page], which was not heard. */
+  fun holdBySleep(page: Int) {
+    val item = NarrationItem("p$page:s0", page, 0, "", "tr", emptyList())
+    mutable.value =
+      mutable.value.copy(
+        snapshot = mutable.value.snapshot.copy(status = NarrationStatus.PAUSED, seekTarget = item, sleepHeld = true),
+      )
+  }
+
   override suspend fun startBook(
     bookId: String,
     at: NarrationStart?,

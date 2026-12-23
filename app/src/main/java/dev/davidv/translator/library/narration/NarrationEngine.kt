@@ -138,7 +138,9 @@ class NarrationEngine(
   private var seekTarget: NarrationItem?
     get() = mutableState.value.seekTarget
     set(value) {
-      if (mutableState.value.seekTarget != value) mutableState.value = mutableState.value.copy(seekTarget = value)
+      val state = mutableState.value
+      // Any new target, even the held sentence itself, is the user's or the head's, not the timer's.
+      if (state.seekTarget != value || state.sleepHeld) mutableState.value = state.copy(seekTarget = value, sleepHeld = false)
     }
   private var outputRebuilt = false
   private val rebuildTimes = ArrayDeque<Long>()
@@ -1165,7 +1167,7 @@ class NarrationEngine(
     wantPlay = false
     sleepPage = null
     // The highlight stays on the last sentence heard; play resumes with the held one.
-    mutableState.value = mutableState.value.copy(status = NarrationStatus.PAUSED, sleep = null, seekTarget = next)
+    mutableState.value = mutableState.value.copy(status = NarrationStatus.PAUSED, sleep = null, seekTarget = next, sleepHeld = true)
     onPosition(next.pageIndex, next.segmentId)
     return true
   }

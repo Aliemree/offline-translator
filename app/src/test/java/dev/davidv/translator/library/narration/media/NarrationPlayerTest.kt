@@ -94,6 +94,15 @@ class NarrationPlayerTest {
   }
 
   @Test
+  fun pageOfASentenceHeldBySleepIsNotShown() {
+    host.setActivePage(3)
+    host.holdBySleep(4)
+    idle()
+
+    assertEquals("Sayfa 4", player.mediaMetadata.artist.toString())
+  }
+
+  @Test
   fun noBookMeansNoMediaItem() {
     val empty = FakeNarrationHost()
     val idlePlayer = NarrationPlayer.create(app, Looper.getMainLooper(), empty, { "Sayfa $it" }, { "Hata" })

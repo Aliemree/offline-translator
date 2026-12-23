@@ -107,6 +107,38 @@ class FollowControllerTest {
   }
 
   @Test
+  fun sentenceHeldBySleepTimerShowsTheLastHeardInstead() {
+    val heard = item("p0:s2", 0, listOf(PageSpan(0, listOf(PdfRect(1f, 1f, 2f, 2f)))))
+    val state =
+      NarrationUiState(
+        bookId = "a",
+        snapshot = NarrationSnapshot(status = NarrationStatus.PAUSED, active = heard, seekTarget = item("p1:s0", 1), sleepHeld = true),
+      )
+
+    val shown = narratedSentence(state, "a")
+
+    assertEquals("p0:s2", shown?.item?.segmentId)
+    assertFalse(shown!!.preparing)
+    assertEquals(setOf(0), narrationBoxes(shown).keys)
+  }
+
+  @Test
+  fun moveWhilePausedIsShownAsTheSentenceWithItsBox() {
+    val target = item("p0:s1", 0, listOf(PageSpan(0, listOf(PdfRect(1f, 1f, 2f, 2f)))))
+    val state =
+      NarrationUiState(
+        bookId = "a",
+        snapshot = NarrationSnapshot(status = NarrationStatus.PAUSED, active = item("p0:s2", 0), seekTarget = target),
+      )
+
+    val shown = narratedSentence(state, "a")
+
+    assertEquals("p0:s1", shown?.item?.segmentId)
+    assertFalse(shown!!.preparing)
+    assertEquals(mapOf(0 to listOf(PdfRect(1f, 1f, 2f, 2f))), narrationBoxes(shown))
+  }
+
+  @Test
   fun narrationBoxesCoverEveryPageOfTheSentence() {
     val rectA = PdfRect(1f, 1f, 2f, 2f)
     val rectB = PdfRect(3f, 3f, 4f, 4f)

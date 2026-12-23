@@ -79,7 +79,9 @@ data class NarratedSentence(
 /**
  * The sentence narration marks in the reader of [bookId], or null when narration belongs to
  * another book or is not running or paused. A pending start, seek or skip shows its target as
- * preparing instead of the last sentence heard.
+ * preparing instead of the last sentence heard. While paused, a move's target is where play
+ * resumes and nothing plays meanwhile, so it is shown as the sentence, with its box. A sentence the
+ * sleep timer held back was never heard: the last sentence heard stays marked, on its own page.
  */
 fun narratedSentence(
   state: NarrationUiState,
@@ -88,7 +90,8 @@ fun narratedSentence(
   if (state.bookId != bookId) return null
   val snapshot = state.snapshot
   if (snapshot.status !in SHOWN_STATUSES) return null
-  snapshot.seekTarget?.let { return NarratedSentence(it, preparing = true) }
+  val target = snapshot.seekTarget?.takeUnless { snapshot.sleepHeld && snapshot.active != null }
+  target?.let { return NarratedSentence(it, preparing = snapshot.status != NarrationStatus.PAUSED) }
   return snapshot.active?.let { NarratedSentence(it, preparing = false) }
 }
 

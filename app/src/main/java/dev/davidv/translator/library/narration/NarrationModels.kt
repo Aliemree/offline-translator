@@ -206,12 +206,17 @@ sealed interface SleepTimer {
  * [seekTarget] is the sentence narration is preparing after a start, seek or skip; it is null once
  * the head reaches it. While it is set, [active] still names the last sentence heard, so a UI that
  * wants to follow the user's jump at once shows [seekTarget] as being prepared rather than [active].
+ *
+ * [sleepHeld] is true while [seekTarget] is the sentence a sleep timer held back: narration paused
+ * before any of it was heard and resumes there, so a UI keeps showing [active], the last sentence
+ * heard. Any move or the head reaching a sentence clears it.
  */
 data class NarrationSnapshot(
   val status: NarrationStatus = NarrationStatus.IDLE,
   val active: NarrationItem? = null,
   val activeObservedFrame: Long? = null,
   val seekTarget: NarrationItem? = null,
+  val sleepHeld: Boolean = false,
   val skipped: List<SkippedSegment> = emptyList(),
   val notes: List<NarrationNote> = emptyList(),
   val speed: Float = 1f,

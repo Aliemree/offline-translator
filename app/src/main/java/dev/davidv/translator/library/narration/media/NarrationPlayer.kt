@@ -290,7 +290,9 @@ class NarrationPlayer(
     ui: NarrationUiState,
   ): MediaItemData {
     val snapshot = ui.snapshot
-    val page = (snapshot.seekTarget ?: snapshot.active)?.pageIndex
+    // A sentence the sleep timer held back was not heard; the page shown is the one heard last.
+    val target = snapshot.seekTarget?.takeUnless { snapshot.sleepHeld && snapshot.active != null }
+    val page = (target ?: snapshot.active)?.pageIndex
     val metadata =
       MediaMetadata
         .Builder()
