@@ -21,7 +21,7 @@ pub use enhance::{
 };
 pub use pdf_writer::{
     PageWriteResult, PdfMeta, PdfPageInput, PdfPageMode, PdfWriteSummary, QualityPreset,
-    ScanPdfWriter, estimate_page_bytes, verify_scan_pdf,
+    ScanPdfWriter, estimate_page_bytes, sweep_stale_parts, verify_scan_pdf,
 };
 
 /// Cooperative cancellation flag shared between the caller and a running scan

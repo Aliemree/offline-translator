@@ -4,7 +4,10 @@
 //! `output_path + ".part"`; only object offsets and page object ids stay in
 //! memory, so a long document costs about one page of memory. `finish` writes
 //! the page tree, the document information, the cross-reference table and the
-//! trailer, syncs the file and renames it into place.
+//! trailer, syncs the file and moves it into place. An existing file at the
+//! output path is never replaced, and only one writer at a time may own a
+//! partial file. Partial files left by a killed process are removed with
+//! [`sweep_stale_parts`].
 //!
 //! Colour and gray pages are JPEG-encoded once for the chosen preset and
 //! embedded unchanged with `/DCTDecode`. Bilevel pages are CCITT G4 at
@@ -15,11 +18,12 @@
 //! title, an optional subject and the origin. Nothing from the source
 //! images (EXIF, GPS, XMP, file names) reaches the file.
 
+use std::collections::HashSet;
 use std::fmt::Write as _;
-use std::fs::File;
+use std::fs::{File, OpenOptions};
 use std::io::{self, BufWriter, Write};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
 use image::codecs::jpeg::JpegEncoder;
 use image::{DynamicImage, ExtendedColorType, GrayImage, ImageEncoder, ImageReader, Limits};
@@ -34,6 +38,17 @@ const PROCESSED_DPI: u32 = 300;
 /// about 26 MB).
 const DECODE_ALLOC_LIMIT: u64 = 96 * 1024 * 1024;
 const SINK_BUFFER: usize = 256 * 1024;
+/// Suffix of the partial file next to a PDF being written.
+const PART_SUFFIX: &str = ".pdf.part";
+
+/// Partial files owned by open writers in this process, by canonical path;
+/// the sweep leaves them alone.
+fn live_parts() -> MutexGuard<'static, HashSet<PathBuf>> {
+    static LIVE: OnceLock<Mutex<HashSet<PathBuf>>> = OnceLock::new();
+    LIVE.get_or_init(Default::default)
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
 pub enum QualityPreset {
@@ -199,6 +214,8 @@ impl<W: Write> PdfStream<W> {
 struct Session {
     stream: PdfStream<Box<dyn PdfSink>>,
     part: PathBuf,
+    /// Canonical form of `part`, registered in [`live_parts`].
+    live_key: PathBuf,
     output: PathBuf,
     meta: PdfMeta,
     preset: QualityPreset,
@@ -209,6 +226,11 @@ struct Session {
 
 /// Writes a scanned document page by page. Dropping the writer before
 /// `finish` removes the partial file.
+///
+/// Pages are encoded without holding the writer's lock, so `abort` and
+/// `finish` return promptly while another thread encodes a page; a page
+/// whose encoding ends after `abort` is refused. Pages appear in the order
+/// their `add_page` calls complete, so callers add pages one at a time.
 #[derive(uniffi::Object)]
 pub struct ScanPdfWriter {
     state: Mutex<Option<Session>>,
@@ -222,7 +244,9 @@ impl std::fmt::Debug for ScanPdfWriter {
 
 #[uniffi::export]
 impl ScanPdfWriter {
-    /// Opens `output_path + ".part"` and writes the file header.
+    /// Creates `output_path + ".part"` and writes the file header. Fails with
+    /// `InvalidInput` when the output file already exists or another writer
+    /// (or a killed export) holds the partial file.
     #[uniffi::constructor]
     pub fn create(
         output_path: String,
@@ -240,9 +264,10 @@ impl ScanPdfWriter {
         page: PdfPageInput,
         cancel: Arc<CancelToken>,
     ) -> Result<PageWriteResult, ScanError> {
-        let mut state = self.lock();
-        let session = state
-            .as_mut()
+        let preset = self
+            .lock()
+            .as_ref()
+            .map(|session| session.preset)
             .ok_or_else(|| ScanError::invalid("writer is closed"))?;
         if page.mode != PdfPageMode::Image {
             return Err(ScanError::invalid("only image pages are supported"));
@@ -250,10 +275,14 @@ impl ScanPdfWriter {
         let encoded = encode_page(
             Path::new(&page.processed_path),
             page.encoding,
-            session.preset,
+            preset,
             &cancel,
         )?;
         cancel.check()?;
+        let mut state = self.lock();
+        let session = state
+            .as_mut()
+            .ok_or_else(|| ScanError::invalid("writer is closed"))?;
         match write_image_page(session, &encoded, &page) {
             Ok(bytes) => Ok(PageWriteResult {
                 pdf_pages: 1,
@@ -267,9 +296,10 @@ impl ScanPdfWriter {
         }
     }
 
-    /// Completes the document and renames the partial file to the output
-    /// path. The writer is closed afterwards, whatever the outcome, except
-    /// when no page was added.
+    /// Completes the document and moves the partial file to the output path.
+    /// The writer is closed afterwards, whatever the outcome, except when no
+    /// page was added. A file that appeared at the output path meanwhile is
+    /// kept and the export fails with `InvalidInput`.
     pub fn finish(&self) -> Result<PdfWriteSummary, ScanError> {
         let mut state = self.lock();
         match state.as_ref() {
@@ -281,10 +311,12 @@ impl ScanPdfWriter {
         }
         let session = state.take().expect("checked above");
         let part = session.part.clone();
+        let live_key = session.live_key.clone();
         let result = finish_session(session);
         if result.is_err() {
             let _ = std::fs::remove_file(&part);
         }
+        live_parts().remove(&live_key);
         result
     }
 
@@ -308,13 +340,25 @@ impl ScanPdfWriter {
             return Err(ScanError::invalid("unknown origin"));
         }
         let output = PathBuf::from(output_path);
+        if output.exists() {
+            return Err(ScanError::invalid("output file already exists"));
+        }
         let part = part_path(&output);
-        let file = File::create(&part).map_err(ScanError::io)?;
+        let file = match OpenOptions::new().write(true).create_new(true).open(&part) {
+            Ok(file) => file,
+            Err(err) if err.kind() == io::ErrorKind::AlreadyExists => {
+                return Err(ScanError::invalid("partial file already exists"));
+            }
+            Err(err) => return Err(ScanError::io(err)),
+        };
+        let live_key = std::fs::canonicalize(&part).unwrap_or_else(|_| part.clone());
+        live_parts().insert(live_key.clone());
         let sink = wrap(BufWriter::with_capacity(SINK_BUFFER, file));
         let mut stream = match PdfStream::new(sink) {
             Ok(stream) => stream,
             Err(err) => {
                 let _ = std::fs::remove_file(&part);
+                live_parts().remove(&live_key);
                 return Err(ScanError::io(err));
             }
         };
@@ -324,6 +368,7 @@ impl ScanPdfWriter {
             state: Mutex::new(Some(Session {
                 stream,
                 part,
+                live_key,
                 output,
                 meta,
                 preset,
@@ -348,9 +393,15 @@ impl Drop for ScanPdfWriter {
 /// Closes the sink and removes the partial file of an unfinished session.
 fn discard(session: Option<Session>) {
     if let Some(session) = session {
-        let Session { stream, part, .. } = session;
+        let Session {
+            stream,
+            part,
+            live_key,
+            ..
+        } = session;
         drop(stream);
-        let _ = std::fs::remove_file(part);
+        let _ = std::fs::remove_file(&part);
+        live_parts().remove(&live_key);
     }
 }
 
@@ -384,12 +435,46 @@ fn finish_session(mut session: Session) -> Result<PdfWriteSummary, ScanError> {
     sink.sync().map_err(io)?;
     drop(sink);
     let bytes = std::fs::metadata(&session.part).map_err(io)?.len();
-    std::fs::rename(&session.part, &session.output).map_err(io)?;
+    move_into_place(&session.part, &session.output)?;
     Ok(PdfWriteSummary {
         page_count: count,
         bytes,
         searchable_pages: 0,
     })
+}
+
+/// Moves the finished partial file to the output path without replacing an
+/// existing file, then syncs the directory so the new name survives a power
+/// loss.
+fn move_into_place(part: &Path, output: &Path) -> Result<(), ScanError> {
+    let exists = || ScanError::invalid("output file already exists");
+    // A hard link fails atomically when the target exists. Storage without
+    // hard links falls back to an existence check and a rename.
+    match std::fs::hard_link(part, output) {
+        Ok(()) => {
+            let _ = std::fs::remove_file(part);
+        }
+        Err(err) if err.kind() == io::ErrorKind::AlreadyExists => return Err(exists()),
+        Err(_) => {
+            if output.exists() {
+                return Err(exists());
+            }
+            std::fs::rename(part, output).map_err(ScanError::io)?;
+        }
+    }
+    if let Some(dir) = output.parent() {
+        let dir = if dir.as_os_str().is_empty() {
+            Path::new(".")
+        } else {
+            dir
+        };
+        // Directory sync is not available on every platform; the file
+        // itself is already durable.
+        if let Ok(handle) = File::open(dir) {
+            let _ = handle.sync_all();
+        }
+    }
+    Ok(())
 }
 
 /// One page image ready for embedding.
@@ -428,7 +513,7 @@ pub(crate) fn encode_page(
     match encoding {
         PageEncoding::Bilevel => {
             let gray = into_gray(image);
-            let data = encode_g4(&gray);
+            let data = encode_g4(&gray)?;
             Ok(EncodedPage {
                 width: w,
                 height: h,
@@ -443,9 +528,12 @@ pub(crate) fn encode_page(
             let tw = scaled(w, dpi);
             let th = scaled(h, dpi);
             let (kind, raw, color) = match image {
-                DynamicImage::ImageLuma8(gray) => (
+                gray @ (DynamicImage::ImageLuma8(_)
+                | DynamicImage::ImageLumaA8(_)
+                | DynamicImage::ImageLuma16(_)
+                | DynamicImage::ImageLumaA16(_)) => (
                     ImageKind::JpegGray,
-                    downscale(gray, tw, th).into_raw(),
+                    downscale(into_gray(gray), tw, th).into_raw(),
                     ExtendedColorType::L8,
                 ),
                 other => {
@@ -632,6 +720,33 @@ fn num(v: f64) -> String {
     }
 }
 
+/// Removes the `*.pdf.part` files in `dir` that no open writer of this
+/// process owns, such as those left when the process was killed during an
+/// export. Returns how many files were removed; a missing directory counts
+/// as empty.
+#[uniffi::export]
+pub fn sweep_stale_parts(dir: String) -> Result<u32, ScanError> {
+    let entries = match std::fs::read_dir(&dir) {
+        Ok(entries) => entries,
+        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(0),
+        Err(err) => return Err(ScanError::io(err)),
+    };
+    let live = live_parts();
+    let mut removed = 0;
+    for entry in entries.flatten() {
+        let path = std::fs::canonicalize(entry.path()).unwrap_or_else(|_| entry.path());
+        let is_part = path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .is_some_and(|name| name.ends_with(PART_SUFFIX));
+        let is_file = entry.file_type().is_ok_and(|t| t.is_file());
+        if is_part && is_file && !live.contains(&path) && std::fs::remove_file(&path).is_ok() {
+            removed += 1;
+        }
+    }
+    Ok(removed)
+}
+
 /// Size in bytes of the page image the PDF would embed for this preset.
 #[uniffi::export]
 pub fn estimate_page_bytes(
@@ -644,8 +759,10 @@ pub fn estimate_page_bytes(
     Ok(page.data.len() as u64)
 }
 
-/// Opens the PDF with MuPDF, checks the page count and renders the first
-/// page at 72 dpi; a first page of one flat colour is rejected.
+/// Opens the PDF with MuPDF, checks the page count and that every page
+/// loads, then renders pages at 72 dpi in order until one is not of a single
+/// flat colour. Blank pages are valid content (an empty flyleaf), so only a
+/// document whose pages all render flat is rejected.
 #[uniffi::export]
 pub fn verify_scan_pdf(path: String, expected_pages: u32) -> Result<(), ScanError> {
     use mupdf::{Colorspace, Document, Matrix};
@@ -663,25 +780,39 @@ pub fn verify_scan_pdf(path: String, expected_pages: u32) -> Result<(), ScanErro
             reason: format!("page count {count}, expected {expected_pages}"),
         });
     }
-    let pixmap = doc
-        .load_page(0)
-        .and_then(|page| {
-            page.to_pixmap(&Matrix::IDENTITY, &Colorspace::device_gray(), false, false)
-        })
-        .map_err(|_| pdf("cannot render first page"))?;
+    let mut pages = Vec::with_capacity(count as usize);
+    for index in 0..count {
+        let page = doc.load_page(index).map_err(|_| ScanError::Pdf {
+            reason: format!("cannot load page {}", index + 1),
+        })?;
+        pages.push(page);
+    }
+    for (index, page) in pages.iter().enumerate() {
+        let pixmap = page
+            .to_pixmap(&Matrix::IDENTITY, &Colorspace::device_gray(), false, false)
+            .map_err(|_| ScanError::Pdf {
+                reason: format!("cannot render page {}", index + 1),
+            })?;
+        if !is_flat(&pixmap) {
+            return Ok(());
+        }
+    }
+    Err(pdf("every page is blank"))
+}
+
+/// True when the pixmap is empty or every sample has the same value.
+fn is_flat(pixmap: &mupdf::Pixmap) -> bool {
     let (w, h) = (pixmap.width() as usize, pixmap.height() as usize);
     let stride = pixmap.stride() as usize;
     let samples = pixmap.samples();
     let first = samples.first().copied();
-    let flat = (0..h).all(|y| {
-        samples[y * stride..y * stride + w]
-            .iter()
-            .all(|&v| Some(v) == first)
-    });
-    if w == 0 || h == 0 || flat {
-        return Err(pdf("first page is blank"));
-    }
-    Ok(())
+    w == 0
+        || h == 0
+        || (0..h).all(|y| {
+            samples[y * stride..y * stride + w]
+                .iter()
+                .all(|&v| Some(v) == first)
+        })
 }
 
 #[cfg(test)]
@@ -825,7 +956,7 @@ mod tests {
     #[test]
     fn g4_round_trip_with_fax_and_mupdf() {
         let x = synthetic_bilevel(2480, 3508);
-        assert!(decode_g4(&encode_g4(&x), 2480, 3508) == x);
+        assert!(decode_g4(&encode_g4(&x).unwrap(), 2480, 3508) == x);
 
         let dir = temp_dir("g4");
         let src = dir.join("page.png");
@@ -857,12 +988,12 @@ mod tests {
         let dir = temp_dir("dct");
         let src = dir.join("page.jpg");
         write_jpeg_gray(&src, &gray_page(1240, 1754));
-        let out = dir.join("out.pdf");
         for preset in [
             QualityPreset::Small,
             QualityPreset::Balanced,
             QualityPreset::High,
         ] {
+            let out = dir.join(format!("{preset:?}.pdf"));
             let writer =
                 ScanPdfWriter::create(out.to_string_lossy().into_owned(), meta("DCT"), preset)
                     .unwrap();
@@ -920,7 +1051,7 @@ mod tests {
             QualityPreset::Balanced,
             QualityPreset::High,
         ] {
-            let out = dir.join("out.pdf");
+            let out = dir.join(format!("{preset:?}.pdf"));
             let writer =
                 ScanPdfWriter::create(out.to_string_lossy().into_owned(), meta("Media"), preset)
                     .unwrap();
@@ -994,26 +1125,240 @@ mod tests {
         std::fs::remove_dir_all(dir).ok();
     }
 
+    fn write_png_gray_alpha(path: &Path, img: &GrayImage) {
+        let raw: Vec<u8> = img.as_raw().iter().flat_map(|&v| [v, 255]).collect();
+        let mut out = Vec::new();
+        PngEncoder::new(&mut out)
+            .write_image(&raw, img.width(), img.height(), ExtendedColorType::La8)
+            .unwrap();
+        std::fs::write(path, out).unwrap();
+    }
+
+    fn write_png_gray16(path: &Path, img: &GrayImage) {
+        let raw: Vec<u8> = img
+            .as_raw()
+            .iter()
+            .flat_map(|&v| (u16::from(v) * 257).to_be_bytes())
+            .collect();
+        let mut out = Vec::new();
+        PngEncoder::new(&mut out)
+            .write_image(&raw, img.width(), img.height(), ExtendedColorType::L16)
+            .unwrap();
+        std::fs::write(path, out).unwrap();
+    }
+
+    fn write_pages(out: &Path, pages: &[PdfPageInput]) {
+        let writer = ScanPdfWriter::create(
+            out.to_string_lossy().into_owned(),
+            meta("Sayfalar"),
+            QualityPreset::Balanced,
+        )
+        .unwrap();
+        for input in pages {
+            writer.add_page(input.clone(), token()).unwrap();
+        }
+        writer.finish().unwrap();
+    }
+
     #[test]
-    fn verify_rejects_blank_first_page() {
+    fn verify_accepts_blank_first_page() {
+        let dir = temp_dir("blank-first");
+        let white = dir.join("white.png");
+        write_png_gray(&white, &GrayImage::from_pixel(300, 400, Luma([255])));
+        let text = dir.join("text.png");
+        write_png_gray(&text, &synthetic_bilevel(300, 400));
+        let out = dir.join("out.pdf");
+        write_pages(
+            &out,
+            &[
+                page(&white, PageEncoding::Bilevel),
+                page(&white, PageEncoding::Bilevel),
+                page(&text, PageEncoding::Bilevel),
+            ],
+        );
+        verify_scan_pdf(out.to_string_lossy().into_owned(), 3).unwrap();
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn verify_rejects_document_with_only_blank_pages() {
         let dir = temp_dir("blank");
         let src = dir.join("white.png");
         write_png_gray(&src, &GrayImage::from_pixel(300, 400, Luma([255])));
         let out = dir.join("out.pdf");
-        let writer = ScanPdfWriter::create(
-            out.to_string_lossy().into_owned(),
-            meta("Boş"),
-            QualityPreset::Balanced,
-        )
-        .unwrap();
+        write_pages(
+            &out,
+            &[
+                page(&src, PageEncoding::Bilevel),
+                page(&src, PageEncoding::Bilevel),
+            ],
+        );
+        assert!(matches!(
+            verify_scan_pdf(out.to_string_lossy().into_owned(), 2),
+            Err(ScanError::Pdf { .. })
+        ));
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn gray_pages_with_alpha_or_16_bits_embed_as_gray() {
+        let dir = temp_dir("gray-variants");
+        let img = gray_page(600, 840);
+        let la = dir.join("la.png");
+        write_png_gray_alpha(&la, &img);
+        let l16 = dir.join("l16.png");
+        write_png_gray16(&l16, &img);
+        let cancel = CancelToken::default();
+        for src in [&la, &l16] {
+            let encoded =
+                encode_page(src, PageEncoding::Jpeg, QualityPreset::Balanced, &cancel).unwrap();
+            assert_eq!(encoded.kind, ImageKind::JpegGray);
+        }
+        let out = dir.join("out.pdf");
+        write_pages(
+            &out,
+            &[
+                page(&la, PageEncoding::Jpeg),
+                page(&l16, PageEncoding::Jpeg),
+            ],
+        );
+        let bytes = std::fs::read(&out).unwrap();
+        assert!(find(&bytes, b"/DeviceRGB", 0).is_none());
+        verify_scan_pdf(out.to_string_lossy().into_owned(), 2).unwrap();
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn second_writer_for_the_same_path_is_rejected() {
+        let dir = temp_dir("twice");
+        let src = dir.join("bw.png");
+        write_png_gray(&src, &synthetic_bilevel(400, 560));
+        let out = dir.join("out.pdf");
+        let path = out.to_string_lossy().into_owned();
+        let first = ScanPdfWriter::create(path.clone(), meta("1"), QualityPreset::Small).unwrap();
+        first
+            .add_page(page(&src, PageEncoding::Bilevel), token())
+            .unwrap();
+        let second = ScanPdfWriter::create(path.clone(), meta("2"), QualityPreset::Small);
+        assert!(matches!(second, Err(ScanError::InvalidInput { .. })));
+        drop(second);
+        assert!(part_path(&out).exists());
+        first
+            .add_page(page(&src, PageEncoding::Bilevel), token())
+            .unwrap();
+        assert_eq!(first.finish().unwrap().page_count, 2);
+        verify_scan_pdf(path, 2).unwrap();
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn existing_output_is_never_replaced() {
+        let dir = temp_dir("exists");
+        let src = dir.join("bw.png");
+        write_png_gray(&src, &synthetic_bilevel(400, 560));
+        let out = dir.join("out.pdf");
+        let path = out.to_string_lossy().into_owned();
+        std::fs::write(&out, b"earlier export").unwrap();
+        assert!(matches!(
+            ScanPdfWriter::create(path.clone(), meta("A"), QualityPreset::Small),
+            Err(ScanError::InvalidInput { .. })
+        ));
+        assert!(!part_path(&out).exists());
+        std::fs::remove_file(&out).unwrap();
+
+        // A file that appears at the output path while the export runs is
+        // kept, and the export fails instead of replacing it.
+        let writer = ScanPdfWriter::create(path.clone(), meta("B"), QualityPreset::Small).unwrap();
         writer
             .add_page(page(&src, PageEncoding::Bilevel), token())
             .unwrap();
-        writer.finish().unwrap();
+        std::fs::write(&out, b"earlier export").unwrap();
         assert!(matches!(
-            verify_scan_pdf(out.to_string_lossy().into_owned(), 1),
-            Err(ScanError::Pdf { .. })
+            writer.finish(),
+            Err(ScanError::InvalidInput { .. })
         ));
+        assert_eq!(std::fs::read(&out).unwrap(), b"earlier export");
+        assert!(!part_path(&out).exists());
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn sweep_removes_only_parts_of_dead_exports() {
+        let dir = temp_dir("sweep");
+        let src = dir.join("bw.png");
+        write_png_gray(&src, &synthetic_bilevel(400, 560));
+        let stale = dir.join("old.pdf.part");
+        std::fs::write(&stale, b"%PDF-1.7 partial").unwrap();
+        let other = dir.join("notes.part");
+        std::fs::write(&other, b"not a pdf part").unwrap();
+        let live_out = dir.join("live.pdf");
+        let live = ScanPdfWriter::create(
+            live_out.to_string_lossy().into_owned(),
+            meta("L"),
+            QualityPreset::Small,
+        )
+        .unwrap();
+        live.add_page(page(&src, PageEncoding::Bilevel), token())
+            .unwrap();
+
+        let removed = sweep_stale_parts(dir.to_string_lossy().into_owned()).unwrap();
+        assert_eq!(removed, 1);
+        assert!(!stale.exists());
+        assert!(other.exists());
+        assert!(src.exists());
+        assert!(part_path(&live_out).exists());
+        assert_eq!(live.finish().unwrap().page_count, 1);
+        assert!(matches!(
+            sweep_stale_parts(dir.join("missing").to_string_lossy().into_owned()),
+            Ok(0)
+        ));
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn abort_does_not_wait_for_a_page_being_encoded() {
+        let dir = temp_dir("abort-busy");
+        let src = dir.join("gray.png");
+        write_png_gray(&src, &gray_page(2480, 3508));
+        let started = std::time::Instant::now();
+        estimate_page_bytes(
+            src.to_string_lossy().into_owned(),
+            PageEncoding::Jpeg,
+            QualityPreset::High,
+        )
+        .unwrap();
+        let encode_time = started.elapsed();
+
+        let out = dir.join("out.pdf");
+        let writer = ScanPdfWriter::create(
+            out.to_string_lossy().into_owned(),
+            meta("Busy"),
+            QualityPreset::High,
+        )
+        .unwrap();
+        let worker = {
+            let writer = Arc::clone(&writer);
+            let input = page(&src, PageEncoding::Jpeg);
+            std::thread::spawn(move || writer.add_page(input, token()))
+        };
+        std::thread::sleep(encode_time / 4);
+        let abort_started = std::time::Instant::now();
+        writer.abort();
+        let abort_time = abort_started.elapsed();
+        let result = worker.join().unwrap();
+
+        // The abort lands while the page is being encoded: it returns at
+        // once, the page is refused and nothing remains on disk.
+        assert!(
+            matches!(result, Err(ScanError::InvalidInput { .. })),
+            "{result:?}"
+        );
+        assert!(
+            abort_time < encode_time / 2,
+            "abort took {abort_time:?}, encoding takes {encode_time:?}"
+        );
+        assert!(!part_path(&out).exists());
+        assert!(!out.exists());
         std::fs::remove_dir_all(dir).ok();
     }
 

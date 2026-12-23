@@ -5,18 +5,22 @@ use fax::encoder::Encoder;
 use fax::{Color, VecWriter};
 use image::GrayImage;
 
+use super::ScanError;
+use super::enhance::MAX_LONG_SIDE;
+
+// The coder counts columns in 16 bits; processed pages never exceed it.
+const _: () = assert!(MAX_LONG_SIDE <= u16::MAX as u32);
+
 /// Pixels darker than this are black; bilevel pages hold only 0 and 255.
 const BLACK_BELOW: u8 = 128;
 
 /// Encodes a bilevel page as a G4 bit stream ending with EOFB. Values below
-/// 128 are black, all others white.
-///
-/// The page width must fit the coder's 16-bit column count; processed pages
-/// are at most 3508 px on a side.
-pub(crate) fn encode_g4(bilevel: &GrayImage) -> Vec<u8> {
+/// 128 are black, all others white. A page wider than the coder's 16-bit
+/// column count is rejected with `InvalidInput`.
+pub(crate) fn encode_g4(bilevel: &GrayImage) -> Result<Vec<u8>, ScanError> {
     let (w, h) = bilevel.dimensions();
-    debug_assert!(w <= u16::MAX as u32, "page wider than the G4 column limit");
-    let width = w as u16;
+    let width =
+        u16::try_from(w).map_err(|_| ScanError::invalid("page wider than the G4 column limit"))?;
     let mut encoder = Encoder::new(VecWriter::new());
     for y in 0..h {
         let row = &bilevel.as_raw()[(y * w) as usize..((y + 1) * w) as usize];
@@ -31,7 +35,7 @@ pub(crate) fn encode_g4(bilevel: &GrayImage) -> Vec<u8> {
         let Ok(()) = encoder.encode_line(pels, width);
     }
     let Ok(writer) = encoder.finish();
-    writer.finish()
+    Ok(writer.finish())
 }
 
 /// Decodes a G4 bit stream into a page of 0 (black) and 255 (white).
@@ -102,12 +106,21 @@ pub(crate) mod tests {
     #[test]
     fn g4_round_trip_with_fax() {
         let page = synthetic_bilevel(2480, 3508);
-        let coded = encode_g4(&page);
+        let coded = encode_g4(&page).unwrap();
         assert!(
             coded.len() < page.as_raw().len() / 8,
             "G4 must compress the page"
         );
         assert!(decode_g4(&coded, 2480, 3508) == page);
+    }
+
+    #[test]
+    fn page_wider_than_the_column_limit_is_rejected() {
+        let page = GrayImage::from_pixel(u16::MAX as u32 + 1, 1, Luma([255]));
+        assert!(matches!(
+            encode_g4(&page),
+            Err(ScanError::InvalidInput { .. })
+        ));
     }
 
     #[test]
@@ -117,6 +130,6 @@ pub(crate) mod tests {
             page.put_pixel(x, 2, Luma([0]));
         }
         page.put_pixel(96, 4, Luma([0]));
-        assert!(decode_g4(&encode_g4(&page), 97, 5) == page);
+        assert!(decode_g4(&encode_g4(&page).unwrap(), 97, 5) == page);
     }
 }
