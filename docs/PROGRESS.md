@@ -70,3 +70,9 @@ Sıradaki görev M0. Başlangıç commit: fe751ae426035629aab64de5f5065535b9357d
 - Düzeltilen bulgular: katalog dizini önbelleği, gizli panelde ağır iş yok, bitmiş çeviri toplusunun korunması, yerelleştirilmiş hata nedenleri, kitapların yedekten çıkarılması, sayfa yönüne göre RTL sırası, tek normalleştirici revizyonu (4), silmede tek boşaltma yeri, bölme hatasında çökme yok, satır içi dipnot işaretleri, OCR indirme düğmesi, sayfa boru hattının `BookTextServices`e taşınması, bağlı harflerin açılması, iki kararsız cihaz testi.
 - Yerel kanıt: Rust `book_extract` testleri ve tüm crate testleri Mac'te geçti; saf Kotlin testleri (metin, sayfa kaynağı, çeviri deposu, panel view modeli, boru hattı, dil çözücü, önbellekler, yedek kuralları) yerel kotlinc + JUnit ile geçti. Ayrıntı: `.superpowers/sdd/2026-12-23-m2-text-translation-dual-pane/final-fix-report.md`.
 - Bekliyor: Robolectric/Room/Compose testleri ve emülatör kapısı CI'da; tablet kabul testi.
+
+## 2026-12-23 — M2 emülatör turu hata düzeltmeleri (kod tamam; CI ve cihaz testi bekliyor)
+- Bozuk Türkçe glif onarımı harfin büyük/küçük durumunu kelimeden alır ("ġAN" → "ŞAN"). `NORMALIZER_REVISION` 5 oldu.
+- Başlık satırı altındaki paragrafın ilk cümlesine katılmaz; kendi cümlesidir.
+- Yerel kanıt: `TextNormalizerTest` + `SegmenterTest` 77/77, `PageFurnitureTest` + `OcrLayoutTest` 40/40 (kotlinc + JUnit); ktlint 0 hata. Gerçek kitaplar ve dayanıklılık seti üzerinde karşılaştırma: `.superpowers/sdd/2026-12-23-m2-text-translation-dual-pane/tour-fix-report.md`.
+- Bekliyor: CI ve emülatörde Odysseus sayfa 56 kontrolü.
