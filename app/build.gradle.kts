@@ -180,7 +180,12 @@ fun cargoEncodedRustflags(abi: String): String {
       "x86_64" -> "x86_64-android"
       else -> error("Unknown abi $abi")
     }
-  val rtLib = "$ndk/toolchains/llvm/prebuilt/linux-x86_64/lib/clang/19/lib/linux/libclang_rt.builtins-$rtArch.a"
+  // The NDK ships one prebuilt toolchain per host (linux-x86_64, darwin-x86_64, windows-x86_64);
+  // pick the one present so the same build runs on CI and on a developer machine.
+  val prebuiltHost =
+    File(ndk, "toolchains/llvm/prebuilt").listFiles()?.singleOrNull { it.isDirectory }?.name
+      ?: "linux-x86_64"
+  val rtLib = "$ndk/toolchains/llvm/prebuilt/$prebuiltHost/lib/clang/19/lib/linux/libclang_rt.builtins-$rtArch.a"
   return listOf(
     "--remap-path-prefix=${rootProject.projectDir.absolutePath}=.",
     "--remap-path-prefix=/home/vagrant/.cargo=/",
