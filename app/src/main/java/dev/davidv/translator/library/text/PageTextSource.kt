@@ -22,7 +22,6 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import java.io.File
-import java.util.Locale
 
 /** A page whose body has fewer letters than this is not trusted to carry the page's text. */
 const val MIN_BODY_LETTERS = 20
@@ -74,8 +73,8 @@ class PageTextSource(
   private val inFlight = HashMap<Int, Extraction>()
 
   /**
-   * Text of page [pageIndex]. [bookLanguage] may be a full tag ("tr-TR"); only its primary
-   * subtag is used. [priority] is the [HeavyWorkQueue] priority of an OCR job for this page.
+   * Text of page [pageIndex]. [bookLanguage] may be any tag ("tr-TR", "zh-Hant"); it is used in
+   * catalog form, see [pageLanguage]. [priority] is the [HeavyWorkQueue] priority of an OCR job for this page.
    *
    * @throws MissingPackException when the page needs OCR, has no text layer to fall back on and
    *   no OCR engine is installed.
@@ -89,7 +88,7 @@ class PageTextSource(
     if (pageIndex !in rendererSizes.indices) {
       throw PageExtractionException("page $pageIndex is out of range 0..${rendererSizes.lastIndex}")
     }
-    val language = primaryLanguageSubtag(bookLanguage)
+    val language = pageLanguage(bookLanguage)
     while (true) {
       val (extraction, reusable) = join(pageIndex, language, priority)
       try {
@@ -377,14 +376,12 @@ class PageTextSource(
 
 private fun List<TextLine>.letterCount(): Int = sumOf { line -> line.text.count(Char::isLetter) }
 
-/** "tr-TR", "TR" and "tr_TR" become "tr"; a blank or missing tag becomes null. */
-internal fun primaryLanguageSubtag(tag: String?): String? =
-  tag
-    ?.trim()
-    ?.substringBefore('-')
-    ?.substringBefore('_')
-    ?.lowercase(Locale.ROOT)
-    ?.takeIf { it.isNotEmpty() }
+/**
+ * [tag] in catalog form ("zh-Hant" gives "zh_hant"); any Turkish tag ("tr-TR") becomes "tr", the
+ * code the Turkish text repairs and the Turkish cache variant are keyed on. Blank becomes null.
+ */
+internal fun pageLanguage(tag: String?): String? =
+  LanguageCodes.canonical(tag)?.let { code -> if (LanguageCodes.primary(code) == "tr") "tr" else code }
 
 private fun TextLine.scaled(transform: PageTransform): TextLine {
   if (transform.scaleX == 1f && transform.scaleY == 1f) return this

@@ -159,6 +159,7 @@ class TranslatorApplication : Application() {
         ocrModels = {
           OcrQualityPack.models(catalogRepository.currentIndexJson(), File(catalogRepository.catalog.value.baseDir))
         },
+        catalogLanguages = { catalogRepository.catalog.value.languageList.mapTo(HashSet()) { it.code } },
         scope = appScope,
       )
     appScope.launch {

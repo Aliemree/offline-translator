@@ -41,6 +41,21 @@ class BookTextDaosTest {
   ) = SegmentTranslationEntity("A", 0, segmentIndex, "h$segmentIndex", "en>tr", modelVersion, text)
 
   @Test
+  fun detectedLanguageNeverOverwritesAChoice() =
+    runTest {
+      insertBook()
+      val dao = db.bookSettingsDao()
+      assertEquals(0, dao.setLanguageIfUnset("A", "en", true))
+      assertTrue(dao.insertIfAbsent(BookSettingsEntity("A", null, false, "DUAL")) != -1L)
+      assertEquals(-1L, dao.insertIfAbsent(BookSettingsEntity("A", "de", true, null)))
+
+      assertEquals(1, dao.setLanguageIfUnset("A", "en", true))
+      assertEquals(BookSettingsEntity("A", "en", true, "DUAL"), dao.get("A"))
+      assertEquals(0, dao.setLanguageIfUnset("A", "fr", true))
+      assertEquals("en", dao.get("A")?.sourceLanguage)
+    }
+
+  @Test
   fun settingsUpsertAndObserve() =
     runTest {
       insertBook()

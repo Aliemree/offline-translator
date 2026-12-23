@@ -10,11 +10,15 @@ import dev.davidv.translator.library.text.BookEngine
 import dev.davidv.translator.library.text.OcrModelPaths
 import dev.davidv.translator.library.text.PageExtractionException
 import dev.davidv.translator.library.text.PageTextSource
+import dev.davidv.translator.library.translate.BookLanguage
 import dev.davidv.translator.library.translate.BookLanguageResolver
 import dev.davidv.translator.library.translate.HeavyWorkQueue
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 
 /**
@@ -28,6 +32,7 @@ class BookTextServices(
   private val pageTextDao: PageTextDao,
   private val bookSettingsDao: BookSettingsDao,
   private val ocrModels: () -> OcrModelPaths?,
+  private val catalogLanguages: () -> Set<String>,
   private val scope: CoroutineScope,
   val heavyWork: HeavyWorkQueue = HeavyWorkQueue(),
   private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
@@ -41,6 +46,11 @@ class BookTextServices(
   // never cancels the setup other callers wait for.
   private val sources = SharedResults<String, PageTextSource>(scope)
 
+  // One language resolution per book at a time. Its result, an unknown language included, is
+  // kept for the session, so a book the detector cannot decide is not sampled again on every
+  // open; a failure (no OCR pack) is not kept.
+  private val languages = SharedResults<String, BookLanguage>(scope)
+
   /**
    * The page text source of [bookId]. Books are set up independently: opening one book to read
    * its page sizes never delays another.
@@ -50,19 +60,53 @@ class BookTextServices(
   suspend fun pageTextSource(bookId: String): PageTextSource = sources.get(bookId) { create(bookId) }
 
   /**
-   * The language resolver of [bookId]. It samples pages at prefetch priority, so working out a
-   * book's language never delays the page on screen.
+   * The source language of [bookId], see [BookLanguageResolver]. Pages are sampled at prefetch
+   * priority, so working out a book's language never delays the page on screen.
+   *
+   * @throws dev.davidv.translator.library.text.MissingPackException when the book needs OCR to be
+   *   read and no OCR engine is installed.
+   * @throws PageExtractionException when the book is not in the library.
    */
-  fun languageResolver(bookId: String): BookLanguageResolver =
+  suspend fun bookLanguage(bookId: String): BookLanguage {
+    while (true) {
+      try {
+        return languages.get(bookId) {
+          val book = library.book(bookId) ?: throw PageExtractionException("book $bookId is not in the library")
+          languageResolver(bookId).resolve(bookId, book.pageCount)
+        }
+      } catch (e: CancellationException) {
+        // A choice stored while the book was being resolved drops the running resolution; a
+        // caller that is still active asks again and reads the choice.
+        currentCoroutineContext().ensureActive()
+      }
+    }
+  }
+
+  /** Stores the user's language choice for [bookId]; see [BookLanguageResolver.setChoice]. */
+  suspend fun setBookLanguage(
+    bookId: String,
+    code: String,
+    translate: Boolean,
+  ) {
+    languageResolver(bookId).setChoice(bookId, code, translate)
+    languages.remove(bookId)
+  }
+
+  private fun languageResolver(bookId: String): BookLanguageResolver =
     BookLanguageResolver(
       dao = bookSettingsDao,
       pageText = { page, language -> pageTextSource(bookId).pageText(page, language, HeavyWorkQueue.PRIORITY_PREFETCH) },
       detect = { text -> withContext(ioDispatcher) { engine.detectLanguage(text) } },
+      catalog = catalogLanguages,
     )
 
-  /** Forgets [bookId]'s page text source and releases its kept document; call when it is deleted. */
+  /**
+   * Forgets [bookId]'s page text source and remembered language and releases its kept document;
+   * call when it is deleted.
+   */
   suspend fun evict(bookId: String) {
     sources.remove(bookId)
+    languages.remove(bookId)
     keeper.evict(bookId)
   }
 

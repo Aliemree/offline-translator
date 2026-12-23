@@ -3,18 +3,18 @@ package dev.davidv.translator.library.translate
 import android.util.Log
 import dev.davidv.translator.library.data.BookSettingsDao
 import dev.davidv.translator.library.data.BookSettingsEntity
+import dev.davidv.translator.library.text.LanguageCodes
 import dev.davidv.translator.library.text.MissingPackException
 import dev.davidv.translator.library.text.PageExtractionException
 import dev.davidv.translator.library.text.PageOrigin
 import dev.davidv.translator.library.text.PageText
-import dev.davidv.translator.library.text.primaryLanguageSubtag
 
 /** Every book is translated into Turkish; a Turkish book is never sent to the translator. */
 const val TARGET_LANGUAGE_CODE = "tr"
 
 /**
- * Source language of a book as a primary subtag ("tr", "en"), or null when it is not known and the
- * user has to choose it. [translate] is never true for a Turkish book.
+ * Source language of a book as a catalog code ("tr", "en", "zh_hant"), or null when it is not
+ * known and the user has to choose it. [translate] is never true for a Turkish book.
  */
 data class BookLanguage(
   val code: String?,
@@ -22,26 +22,34 @@ data class BookLanguage(
 )
 
 /**
- * Decides the source language of a whole book once and keeps it in `book_settings`.
+ * Decides the source language of a whole book and keeps it in `book_settings`.
  *
- * A stored language (detected earlier or chosen by the user) always wins. Otherwise pages are
- * sampled: the first [MAX_SAMPLED_PAGES] pages with enough text among the first [FRONT_PAGES],
- * then, for a book without a text layer, the fixed pages at 1/5, 1/3 and 1/2 of the book, so a
- * scanned book is read by OCR on a handful of pages only. Each sampled page votes with its letter
- * count, so a short caption or index page counts less than a page of prose. A language wins only
- * with at least [MIN_MAJORITY_SHARE] of the voted letters; a mixed book without a clear majority,
- * or a book with nothing detectable, stays unknown and nothing is stored, so the user decides.
+ * A stored language (detected earlier or chosen by the user) always wins. Otherwise two groups of
+ * pages vote: the front (the first [MAX_SAMPLED_PAGES] pages with enough text among the first
+ * [FRONT_PAGES]) and the body (the pages at 1/5, 1/3 and 1/2 of the book). Each page votes with
+ * its letter count, so a short caption or index page counts less than a page of prose. A language
+ * wins a group with at least [MIN_MAJORITY_SHARE] of its letters, and the book only when both
+ * groups that voted agree: a preface in another language never decides the book. A mixed book, a
+ * disagreement or a book with nothing detectable stays unknown and nothing is stored, so the user
+ * decides.
  *
- * [pageText] should read pages at [HeavyWorkQueue.PRIORITY_PREFETCH], so sampling never delays
- * the page on screen. Pages are read one at a time.
+ * Turkish text is often detected as Azerbaijani, so the two vote together; the result is Turkish
+ * when any page was detected as Turkish. Codes are kept in the form of [catalog]; a language the
+ * catalog does not list counts as undetected.
+ *
+ * Front pages that need OCR while none has a text layer mark a scanned book; the front scan then
+ * stops, so OCR runs on a handful of pages only. [pageText] should read pages at
+ * [HeavyWorkQueue.PRIORITY_PREFETCH], so sampling never delays the page on screen.
  */
 class BookLanguageResolver(
   private val dao: BookSettingsDao,
   private val pageText: suspend (pageIndex: Int, language: String?) -> PageText,
   private val detect: suspend (text: String) -> String?,
+  private val catalog: () -> Set<String>,
 ) {
   /**
-   * The book's language, detected and stored on first use.
+   * The book's language. A detection is stored only when it rests on at least
+   * [MIN_STORED_PAGES] pages or [MIN_STORED_LETTERS] letters; a weaker one is returned only.
    *
    * @throws MissingPackException when no sampled page could be read because the book needs OCR
    *   and no OCR engine is installed.
@@ -51,16 +59,17 @@ class BookLanguageResolver(
     pageCount: Int,
   ): BookLanguage {
     stored(dao.get(bookId))?.let { return it }
-    val code = detectBookLanguage(pageCount) ?: return BookLanguage(null, false)
-    // A choice the user made while pages were being sampled is kept.
-    val current = dao.get(bookId)
-    stored(current)?.let { return it }
+    val detection = detectBookLanguage(pageCount)
+    val code = detection.code ?: return stored(dao.get(bookId)) ?: BookLanguage(null, false)
     val language = BookLanguage(code, code != TARGET_LANGUAGE_CODE)
-    dao.upsert(
-      current?.copy(sourceLanguage = code, translate = language.translate)
-        ?: BookSettingsEntity(bookId, code, language.translate, viewMode = null),
-    )
-    return language
+    if (detection.pages >= MIN_STORED_PAGES || detection.letters >= MIN_STORED_LETTERS) {
+      // Written only while the book has no language, so a choice the user made while pages
+      // were sampled is kept.
+      if (dao.insertIfAbsent(BookSettingsEntity(bookId, code, language.translate, viewMode = null)) == -1L) {
+        dao.setLanguageIfUnset(bookId, code, language.translate)
+      }
+    }
+    return stored(dao.get(bookId)) ?: language
   }
 
   /** Stores the user's choice; "Turkish, do not translate" is `("tr", false)`. Other settings are kept. */
@@ -69,7 +78,7 @@ class BookLanguageResolver(
     code: String,
     translate: Boolean,
   ) {
-    val language = requireNotNull(primaryLanguageSubtag(code)) { "blank language code" }
+    val language = requireNotNull(catalogCode(code)) { "blank language code" }
     val doTranslate = translate && language != TARGET_LANGUAGE_CODE
     val current = dao.get(bookId)
     dao.upsert(
@@ -78,48 +87,64 @@ class BookLanguageResolver(
     )
   }
 
+  /** [tag] as a catalog code; a tag the catalog does not list is kept in catalog form. */
+  private fun catalogCode(tag: String?): String? = LanguageCodes.toCatalog(tag, catalog()) ?: LanguageCodes.canonical(tag)
+
   private fun stored(settings: BookSettingsEntity?): BookLanguage? {
-    val code = primaryLanguageSubtag(settings?.sourceLanguage) ?: return null
+    val code = catalogCode(settings?.sourceLanguage) ?: return null
     return BookLanguage(code, settings?.translate == true && code != TARGET_LANGUAGE_CODE)
   }
 
-  private suspend fun detectBookLanguage(pageCount: Int): String? {
-    val votes = Votes()
+  private class Detection(
+    val code: String?,
+    val pages: Int,
+    val letters: Long,
+  )
+
+  private suspend fun detectBookLanguage(pageCount: Int): Detection {
+    val sampler = Sampler(catalog())
+    val front = Votes()
+    val body = Votes()
     var textPages = 0
     var scannedPages = 0
-    var scanned = false
     for (index in 0 until minOf(FRONT_PAGES, pageCount)) {
-      if (votes.done()) break
-      val missingBefore = votes.missingPages
-      val page = votes.read(index)
+      if (front.done()) break
+      val missingBefore = sampler.missingPages
+      val page = sampler.read(index)
       when {
-        page == null -> if (votes.missingPages > missingBefore) scannedPages++
+        page == null -> if (sampler.missingPages > missingBefore) scannedPages++
         page.origin == PageOrigin.TEXT -> textPages++
         page.origin == PageOrigin.OCR -> scannedPages++
       }
-      if (page != null) votes.add(page)
-      // Front pages that need OCR while none has a text layer mark a scanned book; reading on
-      // would run OCR on every front page, so only the fixed samples below are read.
-      if (textPages == 0 && scannedPages >= SCANNED_FRONT_PAGES) {
-        scanned = true
-        break
-      }
+      if (page != null) sampler.vote(page, front)
+      if (textPages == 0 && scannedPages >= SCANNED_FRONT_PAGES) break
     }
-    if (scanned || votes.isEmpty()) {
-      for (index in listOf(pageCount / 5, pageCount / 3, pageCount / 2).distinct()) {
-        if (votes.done()) break
-        if (index !in 0 until pageCount || index in votes.sampled) continue
-        votes.read(index)?.let { votes.add(it) }
-      }
+    for (index in listOf(pageCount / 5, pageCount / 3, pageCount / 2).distinct()) {
+      if (index !in 0 until pageCount || index in sampler.sampled) continue
+      sampler.read(index)?.let { sampler.vote(it, body) }
     }
-    if (votes.detections == 0) votes.missingPack?.let { throw it }
-    return votes.winner()
+    if (sampler.detections == 0) sampler.missingPack?.let { throw it }
+
+    val group =
+      when {
+        front.isEmpty() -> body.winner()
+        body.isEmpty() -> front.winner()
+        else -> front.winner()?.takeIf { it == body.winner() }
+      }
+    val code =
+      when (group) {
+        null -> null
+        TURKIC_GROUP -> if (front.turkishPages + body.turkishPages > 0) TARGET_LANGUAGE_CODE else AZERBAIJANI
+        else -> group
+      }
+    return Detection(code, front.pages + body.pages, front.letters + body.letters)
   }
 
-  private inner class Votes {
+  /** Reads pages for the votes and remembers which were read and why some could not be. */
+  private inner class Sampler(
+    private val catalog: Set<String>,
+  ) {
     val sampled = HashSet<Int>()
-    private val weights = LinkedHashMap<String, Long>()
-    private val counts = HashMap<String, Int>()
     var detections = 0
       private set
     var missingPack: MissingPackException? = null
@@ -142,28 +167,57 @@ class BookLanguageResolver(
       }
     }
 
-    suspend fun add(page: PageText) {
+    suspend fun vote(
+      page: PageText,
+      votes: Votes,
+    ) {
       if (page.origin == PageOrigin.EMPTY) return
       val letters = page.lines.sumOf { line -> line.text.count(Char::isLetter) }
       if (letters < MIN_PAGE_LETTERS) return
       detections++
-      val language = primaryLanguageSubtag(detect(page.lines.joinToString("\n") { it.text })) ?: return
-      weights[language] = (weights[language] ?: 0L) + minOf(letters, MAX_PAGE_WEIGHT)
-      counts[language] = (counts[language] ?: 0) + 1
+      votes.detections++
+      val language = LanguageCodes.toCatalog(detect(page.lines.joinToString("\n") { it.text }), catalog) ?: return
+      votes.add(language, letters)
+    }
+  }
+
+  /** Letter-weighted votes of one group of pages; Turkish and Azerbaijani share [TURKIC_GROUP]. */
+  private class Votes {
+    private val weights = LinkedHashMap<String, Long>()
+    private val counts = HashMap<String, Int>()
+    var detections = 0
+    var pages = 0
+      private set
+    var letters = 0L
+      private set
+    var turkishPages = 0
+      private set
+
+    fun add(
+      language: String,
+      pageLetters: Int,
+    ) {
+      val group = if (language == TARGET_LANGUAGE_CODE || language == AZERBAIJANI) TURKIC_GROUP else language
+      val weight = minOf(pageLetters, MAX_PAGE_WEIGHT).toLong()
+      weights[group] = (weights[group] ?: 0L) + weight
+      counts[group] = (counts[group] ?: 0) + 1
+      pages++
+      letters += weight
+      if (language == TARGET_LANGUAGE_CODE) turkishPages++
     }
 
     fun isEmpty(): Boolean = weights.isEmpty()
 
     /**
-     * Sampling ends at the cap, or once [EARLY_STOP_VOTES] pages agree and none disagrees: the
-     * remaining samples could then no longer outvote them by count.
+     * The front scan ends at the cap, or once [EARLY_STOP_VOTES] pages agree and none disagrees:
+     * the remaining front samples could then no longer outvote them by count.
      */
     fun done(): Boolean = detections >= MAX_SAMPLED_PAGES || (counts.size == 1 && counts.values.first() >= EARLY_STOP_VOTES)
 
     fun winner(): String? {
       val total = weights.values.sum()
-      val (language, weight) = weights.maxByOrNull { it.value } ?: return null
-      return language.takeIf { weight >= total * MIN_MAJORITY_SHARE }
+      val (group, weight) = weights.maxByOrNull { it.value } ?: return null
+      return group.takeIf { weight >= total * MIN_MAJORITY_SHARE }
     }
   }
 
@@ -171,7 +225,7 @@ class BookLanguageResolver(
     /** Text pages are looked for only among the first pages, which every book reaches quickly. */
     const val FRONT_PAGES = 40
 
-    /** At most this many pages are run through the detector. */
+    /** At most this many front pages are run through the detector. */
     const val MAX_SAMPLED_PAGES = 15
 
     /** A page with fewer body letters is too short to say which language it is in. */
@@ -180,15 +234,21 @@ class BookLanguageResolver(
     /** One page never weighs more than this many letters, so a single dense page cannot decide. */
     const val MAX_PAGE_WEIGHT = 2000
 
-    /** Share of the voted letters the winning language needs; below it the book stays unknown. */
+    /** Share of a group's voted letters the winning language needs; below it the group has none. */
     const val MIN_MAJORITY_SHARE = 2.0 / 3.0
 
-    /** Agreeing pages after which sampling stops: a majority of [MAX_SAMPLED_PAGES]. */
+    /** Agreeing front pages after which the front scan stops: a majority of [MAX_SAMPLED_PAGES]. */
     const val EARLY_STOP_VOTES = MAX_SAMPLED_PAGES / 2 + 1
 
     /** Front pages that need OCR, with no text page among them, after which a book counts as scanned. */
     const val SCANNED_FRONT_PAGES = 2
 
+    /** A detection resting on fewer voting pages and fewer letters is returned but not stored. */
+    const val MIN_STORED_PAGES = 2
+    const val MIN_STORED_LETTERS = 300L
+
+    private const val AZERBAIJANI = "az"
+    private const val TURKIC_GROUP = "tr+az"
     private const val TAG = "BookLanguageResolver"
   }
 }

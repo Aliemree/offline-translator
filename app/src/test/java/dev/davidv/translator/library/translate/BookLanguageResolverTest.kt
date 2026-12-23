@@ -34,6 +34,7 @@ class BookLanguageResolverTest {
   private val pages = HashMap<Int, FakePage>()
   private val pageCalls = mutableListOf<Pair<Int, String?>>()
   private val detectCalls = mutableListOf<String>()
+  private var onDetect: suspend () -> Unit = {}
 
   private sealed interface FakePage
 
@@ -101,8 +102,10 @@ class BookLanguageResolverTest {
       },
       detect = { text ->
         detectCalls += text
+        onDetect()
         text.substringAfter('<').substringBefore('>').takeIf { it != "?" }
       },
+      catalog = { CATALOG },
     )
 
   @Test
@@ -147,8 +150,9 @@ class BookLanguageResolverTest {
 
       resolver().resolve(BOOK, 100)
 
-      assertEquals(15, detectCalls.size)
-      assertEquals((0 until 15).toList(), pageCalls.map { it.first })
+      // 15 front pages, then the body pages at 1/5, 1/3 and 1/2.
+      assertEquals(18, detectCalls.size)
+      assertEquals((0 until 15).toList() + listOf(20, 33, 50), pageCalls.map { it.first })
     }
 
   @Test
@@ -158,7 +162,155 @@ class BookLanguageResolverTest {
       for (i in 0 until 100) text(i, "tr")
 
       assertEquals(BookLanguage("tr", false), resolver().resolve(BOOK, 100))
-      assertEquals(8, detectCalls.size)
+      // 8 agreeing front pages, then the 3 body pages.
+      assertEquals(8 + 3, detectCalls.size)
+    }
+
+  @Test
+  fun foreignFrontMatterDoesNotDecideTheBook() =
+    runTest {
+      insertBook(100)
+      for (i in 0 until 100) text(i, if (i < 10) "en" else "tr")
+
+      val language = resolver().resolve(BOOK, 100)
+
+      assertTrue(language == BookLanguage("tr", false) || language == BookLanguage(null, false))
+      assertTrue(dao.get(BOOK)?.sourceLanguage != "en")
+    }
+
+  @Test
+  fun turkishIntroductionDoesNotHideAForeignBody() =
+    runTest {
+      insertBook(100)
+      for (i in 0 until 100) text(i, if (i < 10) "tr" else "he")
+
+      val language = resolver().resolve(BOOK, 100)
+
+      assertTrue(language == BookLanguage("he", true) || language == BookLanguage(null, false))
+      assertTrue(dao.get(BOOK)?.sourceLanguage != "tr")
+    }
+
+  @Test
+  fun catalogScriptVariantIsKept() =
+    runTest {
+      insertBook(20)
+      for (i in 0 until 20) text(i, "zh-Hant")
+
+      assertEquals(BookLanguage("zh_hant", true), resolver().resolve(BOOK, 20))
+      assertEquals("zh_hant", dao.get(BOOK)?.sourceLanguage)
+    }
+
+  @Test
+  fun catalogCodesAreUsedAsTheyAre() =
+    runTest {
+      insertBook(20)
+      for (i in 0 until 20) text(i, "zh_hant")
+
+      assertEquals(BookLanguage("zh_hant", true), resolver().resolve(BOOK, 20))
+    }
+
+  @Test
+  fun retiredHebrewCodeIsRenamed() =
+    runTest {
+      insertBook(20)
+      for (i in 0 until 20) text(i, "iw")
+
+      assertEquals(BookLanguage("he", true), resolver().resolve(BOOK, 20))
+    }
+
+  @Test
+  fun brazilianPortugueseIsPortuguese() =
+    runTest {
+      insertBook(20)
+      for (i in 0 until 20) text(i, "pt-BR")
+
+      assertEquals(BookLanguage("pt", true), resolver().resolve(BOOK, 20))
+    }
+
+  @Test
+  fun languageOutsideTheCatalogIsUnknown() =
+    runTest {
+      insertBook(20)
+      for (i in 0 until 20) text(i, "xx")
+
+      assertEquals(BookLanguage(null, false), resolver().resolve(BOOK, 20))
+      assertNull(dao.get(BOOK))
+    }
+
+  @Test
+  fun turkishReadAsAzerbaijaniIsTurkish() =
+    runTest {
+      insertBook(15)
+      for (i in 0 until 15) text(i, if (i % 3 == 0) "tr" else "az")
+
+      assertEquals(BookLanguage("tr", false), resolver().resolve(BOOK, 15))
+    }
+
+  @Test
+  fun azerbaijaniBookTranslates() =
+    runTest {
+      insertBook(15)
+      for (i in 0 until 15) text(i, "az")
+
+      assertEquals(BookLanguage("az", true), resolver().resolve(BOOK, 15))
+    }
+
+  @Test
+  fun choiceDuringSamplingIsKept() =
+    runTest {
+      insertBook(20)
+      for (i in 0 until 20) text(i, "en")
+      val resolver = resolver()
+      var chosen = false
+      onDetect = {
+        if (!chosen) {
+          chosen = true
+          resolver.setChoice(BOOK, "de", true)
+        }
+      }
+
+      assertEquals(BookLanguage("de", true), resolver.resolve(BOOK, 20))
+      assertEquals("de", dao.get(BOOK)?.sourceLanguage)
+    }
+
+  @Test
+  fun emptyBookIsUnknown() =
+    runTest {
+      insertBook(0)
+
+      assertEquals(BookLanguage(null, false), resolver().resolve(BOOK, 0))
+      assertTrue(pageCalls.isEmpty())
+    }
+
+  @Test
+  fun singleShortPageIsReturnedButNotStored() =
+    runTest {
+      insertBook(1)
+      text(0, "en")
+
+      assertEquals(BookLanguage("en", true), resolver().resolve(BOOK, 1))
+      assertNull(dao.get(BOOK))
+    }
+
+  @Test
+  fun singleLongPageIsStored() =
+    runTest {
+      insertBook(1)
+      text(0, "en", letters = 400)
+
+      assertEquals(BookLanguage("en", true), resolver().resolve(BOOK, 1))
+      assertEquals("en", dao.get(BOOK)?.sourceLanguage)
+    }
+
+  @Test
+  fun twoPagesAreStored() =
+    runTest {
+      insertBook(2)
+      text(0, "en")
+      text(1, "en")
+
+      assertEquals(BookLanguage("en", true), resolver().resolve(BOOK, 2))
+      assertEquals("en", dao.get(BOOK)?.sourceLanguage)
     }
 
   @Test
@@ -327,5 +479,6 @@ class BookLanguageResolverTest {
 
   private companion object {
     const val BOOK = "A"
+    val CATALOG = setOf("tr", "az", "en", "de", "he", "pt", "zh", "zh_hant")
   }
 }

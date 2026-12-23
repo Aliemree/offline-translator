@@ -1,6 +1,8 @@
 package dev.davidv.translator.library.data
 
 import androidx.room.Dao
+import androidx.room.Insert
+import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Upsert
 import kotlinx.coroutines.flow.Flow
@@ -15,6 +17,24 @@ interface BookSettingsDao {
 
   @Upsert
   suspend fun upsert(settings: BookSettingsEntity)
+
+  /** Inserts [settings] unless the book already has a row; returns -1 when it had one. */
+  @Insert(onConflict = OnConflictStrategy.IGNORE)
+  suspend fun insertIfAbsent(settings: BookSettingsEntity): Long
+
+  /**
+   * Sets a detected language only while the book has none, so a choice the user made meanwhile is
+   * never overwritten. Returns the number of rows changed.
+   */
+  @Query(
+    "UPDATE book_settings SET sourceLanguage = :language, translate = :translate " +
+      "WHERE bookId = :bookId AND sourceLanguage IS NULL",
+  )
+  suspend fun setLanguageIfUnset(
+    bookId: String,
+    language: String,
+    translate: Boolean,
+  ): Int
 }
 
 @Dao
