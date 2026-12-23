@@ -1,0 +1,241 @@
+package dev.davidv.translator.library.narration
+
+import dev.davidv.translator.library.reader.PdfRect
+import dev.davidv.translator.library.text.PageOrigin
+import dev.davidv.translator.library.text.PageSpan
+import dev.davidv.translator.library.text.PageStage
+import dev.davidv.translator.library.text.PageText
+import dev.davidv.translator.library.text.Segment
+import dev.davidv.translator.library.translate.BookLanguage
+import dev.davidv.translator.library.translate.BookTextAccess
+import dev.davidv.translator.library.translate.PageSegments
+import dev.davidv.translator.library.translate.TranslatedSegment
+import dev.davidv.translator.library.translate.TranslationStatus
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class NarrationScriptTest {
+  private class FakeAccess(
+    private val segments: Map<Int, List<Segment>>,
+    private val untrustedPages: Set<Int> = emptySet(),
+    private val translate: (Segment) -> TranslatedSegment = { TranslatedSegment("çeviri ${it.id}", TranslationStatus.TRANSLATED) },
+  ) : BookTextAccess {
+    val pageCalls = mutableListOf<Triple<Int, String, Int>>()
+    val translationCalls = mutableListOf<Pair<List<String>, String>>()
+
+    override suspend fun pageSegments(
+      pageIndex: Int,
+      languageCode: String,
+      priority: Int,
+      onStage: (PageStage) -> Unit,
+    ): PageSegments {
+      pageCalls += Triple(pageIndex, languageCode, priority)
+      val window =
+        (maxOf(0, pageIndex - 2)..pageIndex + 1).map {
+          PageText(it, PageOrigin.TEXT, emptyList(), emptyList(), geometryTrusted = it !in untrustedPages)
+        }
+      val pageSegments = segments[pageIndex].orEmpty()
+      val origin = if (pageSegments.isEmpty()) PageOrigin.EMPTY else PageOrigin.TEXT
+      return PageSegments(pageIndex, origin, pageSegments, window)
+    }
+
+    override suspend fun translatedPageSegments(
+      segments: List<Segment>,
+      languageCode: String,
+      priority: Int,
+      onCached: (List<TranslatedSegment?>) -> Unit,
+    ): List<TranslatedSegment> {
+      translationCalls += segments.map { it.id } to languageCode
+      return segments.map(translate)
+    }
+
+    override suspend fun language(): BookLanguage = error("not used")
+
+    override suspend fun setLanguage(
+      code: String,
+      translate: Boolean,
+    ) = error("not used")
+  }
+
+  private fun rect(page: Int) = PdfRect(10f * page, 10f, 10f * page + 5f, 20f)
+
+  private fun segment(
+    page: Int,
+    index: Int,
+    text: String,
+    spanPages: List<Int> = listOf(page),
+  ) = Segment("p$page:s$index", page, index, text, 0, spanPages.map { PageSpan(it, listOf(rect(it))) })
+
+  private fun items(script: PageScript): PageScript.Items {
+    assertTrue("expected Items, got $script", script is PageScript.Items)
+    return script as PageScript.Items
+  }
+
+  private val turkish = NarrationSourceResolver.resolve(BookLanguage("tr", false), ReadMode.TRANSLATION)
+  private val englishTranslated = NarrationSourceResolver.resolve(BookLanguage("en", true), ReadMode.TRANSLATION)
+  private val englishOriginal = NarrationSourceResolver.resolve(BookLanguage("en", true), ReadMode.ORIGINAL)
+
+  @Test
+  fun turkishBookReadsSourceNormalizedWithoutTranslation() =
+    runBlocking {
+      val access = FakeAccess(mapOf(0 to listOf(segment(0, 0, "1923'te geldi."))))
+      val script = NarrationScript(access, pageCount = 3, source = turkish)
+
+      val item = items(script.page(0, priority = 7)).items.single()
+
+      assertEquals("bin dokuz yüz yirmi üçte geldi.", item.spokenText)
+      assertEquals("tr", item.language)
+      assertEquals("p0:s0", item.segmentId)
+      assertEquals(0, item.pageIndex)
+      assertEquals(0, item.index)
+      assertEquals(listOf(Triple(0, "tr", 7)), access.pageCalls)
+      assertEquals(0, access.translationCalls.size)
+      assertEquals(3, script.pageCount)
+    }
+
+  @Test
+  fun foreignTranslationModeReadsTurkishTranslation() =
+    runBlocking {
+      val access =
+        FakeAccess(
+          mapOf(4 to listOf(segment(3, 7, "Before.", listOf(3, 4)), segment(4, 0, "It is 14:30."))),
+          translate = { TranslatedSegment("Saat 14:30.", TranslationStatus.TRANSLATED) },
+        )
+      val script = NarrationScript(access, pageCount = 9, source = englishTranslated)
+
+      val item = items(script.page(4, priority = 2)).items.single()
+
+      assertEquals("Saat on dört otuz.", item.spokenText)
+      assertEquals("tr", item.language)
+      assertEquals(listOf(listOf("p4:s0") to "en"), access.translationCalls)
+    }
+
+  @Test
+  fun foreignOriginalModeReadsSourceWithSourceVoice() =
+    runBlocking {
+      val access = FakeAccess(mapOf(1 to listOf(segment(1, 0, "It is 14:30."))))
+      val script = NarrationScript(access, pageCount = 3, source = englishOriginal)
+
+      val item = items(script.page(1, priority = 0)).items.single()
+
+      assertEquals("It is 14:30.", item.spokenText)
+      assertEquals("en", item.language)
+      assertEquals(0, access.translationCalls.size)
+    }
+
+  @Test
+  fun crossPageSentenceBelongsToStartPage() =
+    runBlocking {
+      val access = FakeAccess(mapOf(4 to listOf(segment(3, 7, "Begins on three.", listOf(3, 4)), segment(4, 0, "Own sentence."))))
+      val script = NarrationScript(access, pageCount = 9, source = englishOriginal)
+
+      val page = items(script.page(4, priority = 0))
+
+      assertEquals(listOf("p4:s0"), page.items.map { it.segmentId })
+      assertTrue(page.skipped.isEmpty())
+    }
+
+  @Test
+  fun continuationOnlyPageIsEmptyItemsNotNoText() =
+    runBlocking {
+      val access = FakeAccess(mapOf(4 to listOf(segment(3, 7, "Begins on three.", listOf(3, 4)))))
+      val script = NarrationScript(access, pageCount = 9, source = englishTranslated)
+
+      assertEquals(PageScript.Items(4, emptyList(), emptyList()), script.page(4, priority = 0))
+      assertEquals(0, access.translationCalls.size)
+    }
+
+  @Test
+  fun emptyPageIsNoText() =
+    runBlocking {
+      val script = NarrationScript(FakeAccess(emptyMap()), pageCount = 9, source = englishTranslated)
+
+      assertEquals(PageScript.NoText(2), script.page(2, priority = 0))
+    }
+
+  @Test
+  fun failedTranslationIsSkippedSuspectIsRead() =
+    runBlocking {
+      val access =
+        FakeAccess(
+          mapOf(5 to listOf(segment(5, 0, "First."), segment(5, 1, "Second."))),
+          translate = {
+            if (it.index == 0) {
+              TranslatedSegment("First.", TranslationStatus.FAILED)
+            } else {
+              TranslatedSegment("İkinci.", TranslationStatus.SUSPECT)
+            }
+          },
+        )
+      val script = NarrationScript(access, pageCount = 9, source = englishTranslated)
+
+      val page = items(script.page(5, priority = 0))
+
+      assertEquals(listOf("p5:s1"), page.items.map { it.segmentId })
+      assertEquals("İkinci.", page.items.single().spokenText)
+      assertEquals(listOf(SkippedSegment("p5:s0", 5, SkipReason.TRANSLATION)), page.skipped)
+    }
+
+  @Test
+  fun punctuationOnlySegmentDropped() =
+    runBlocking {
+      val access = FakeAccess(mapOf(0 to listOf(segment(0, 0, "* * *"), segment(0, 1, "Bir."))))
+      val script = NarrationScript(access, pageCount = 1, source = turkish)
+
+      val page = items(script.page(0, priority = 0))
+
+      assertEquals(listOf("p0:s1"), page.items.map { it.segmentId })
+      assertTrue(page.skipped.isEmpty())
+    }
+
+  @Test
+  fun untrustedGeometrySpansDropped() =
+    runBlocking {
+      val access =
+        FakeAccess(
+          mapOf(4 to listOf(segment(4, 0, "Crosses into five.", listOf(4, 5)))),
+          untrustedPages = setOf(5),
+        )
+      val script = NarrationScript(access, pageCount = 9, source = englishOriginal)
+
+      val item = items(script.page(4, priority = 0)).items.single()
+
+      assertEquals(listOf(PageSpan(4, listOf(rect(4)))), item.spans)
+    }
+
+  @Test
+  fun resolverTable() {
+    val tr = NarrationSourceResolver.resolve(BookLanguage("tr", false), ReadMode.ORIGINAL)
+    assertEquals(NarrationSource("tr", "tr", translate = false, normalize = true), tr)
+    assertEquals(tr, NarrationSourceResolver.resolve(BookLanguage("tr", false), ReadMode.TRANSLATION))
+
+    assertEquals(
+      NarrationSource("en", "tr", translate = true, normalize = true),
+      NarrationSourceResolver.resolve(BookLanguage("en", true), ReadMode.TRANSLATION),
+    )
+    assertEquals(
+      NarrationSource("he", "he", translate = false, normalize = false),
+      NarrationSourceResolver.resolve(BookLanguage("he", true), ReadMode.ORIGINAL),
+    )
+
+    val untranslated = NarrationSourceResolver.resolve(BookLanguage("en", false), ReadMode.TRANSLATION)
+    assertFalse(untranslated.translate)
+    assertEquals("en", untranslated.voiceLanguage)
+    assertFalse(untranslated.normalize)
+  }
+
+  @Test
+  fun segmentPageParses() {
+    assertEquals(12, segmentPage("p12:s3"))
+    assertEquals(0, segmentPage("p0:s0"))
+    assertNull(segmentPage("x"))
+    assertNull(segmentPage("p:s1"))
+    assertNull(segmentPage("p3:s"))
+    assertNull(segmentPage("p-1:s0"))
+    assertNull(segmentPage("p1:s2:s3"))
+  }
+}
