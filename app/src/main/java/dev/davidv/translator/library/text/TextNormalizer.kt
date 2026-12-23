@@ -22,6 +22,16 @@ object TextNormalizer {
   private const val SOFT_HYPHEN = '\u00AD'
   private const val REPLACEMENT_CHARACTER = '\uFFFD'
 
+  /** Smallest gap, in font sizes, between two right-to-left clusters that stands for a missing space. */
+  private const val MISSING_SPACE_EM = 0.15f
+
+  /** Punctuation written directly after the preceding word, without a space. */
+  private const val ATTACHED_PUNCTUATION = ".,;:!?…،؛؟"
+
+  private const val HYPHENS = "-‐‑־"
+
+  private const val BRACKETS = "()[]{}"
+
   /** Glyphs that broken Turkish font encodings emit in place of İ, ş and Ş. */
   private val turkishGlyphRepair = mapOf('Ġ' to 'İ', 'ġ' to 'ş', 'Ģ' to 'Ş')
 
@@ -58,7 +68,7 @@ object TextNormalizer {
       "char edges must have one entry per UTF-16 unit"
     }
     var units = line.text.indices.map { Glyph(line.text[it], line.charX0[it], line.charX1[it]) }
-    units = toLogicalOrder(units)
+    units = toLogicalOrder(units, line.fontSize)
     units = dropInvisible(units)
     val repairTurkish = bookLanguage == "tr"
     units =
@@ -119,15 +129,24 @@ object TextNormalizer {
   }
 
   /**
-   * A right-to-left line whose glyph edges never move left is stored in visual order. Reversing it
-   * by cluster gives logical order; each left-to-right or numeric run, with the neutrals inside
-   * it, is then reversed back so it reads in its own direction.
+   * Puts a right-to-left line into logical order from its glyph positions, so the result does not
+   * depend on the order the PDF stores the glyphs in: visual order, logical order, or bidi runs
+   * that are each logical but stored from left to right. Clusters are read from right to left by
+   * their centres (a stable sort, so clusters at the same place keep their stored order); each
+   * left-to-right or numeric run, with the neutrals inside it, is then turned back so it reads in
+   * its own direction. Before that, two clusters that are neighbours on the page, with no
+   * whitespace between them and at least [MISSING_SPACE_EM] font sizes apart, get a space that
+   * covers the gap, because writers that store bidi runs separately often leave out the space glyph
+   * at a run boundary.
    */
-  private fun toLogicalOrder(units: List<Glyph>): List<Glyph> {
+  private fun toLogicalOrder(
+    units: List<Glyph>,
+    fontSize: Float,
+  ): List<Glyph> {
     val text = String(CharArray(units.size) { units[it].char })
     if (!isRtl(text)) return units
-    if (units.zipWithNext().any { (a, b) -> b.x0 < a.x0 }) return units
-    val clusters = clusters(units).asReversed().toMutableList()
+    val byPosition = clusters(units).sortedByDescending { cluster -> (cluster.minOf { it.x0 } + cluster.maxOf { it.x1 }) / 2 }
+    val clusters = withMissingSpaces(byPosition, fontSize).toMutableList()
     var i = 0
     while (i < clusters.size) {
       if (!isLeftToRightOrDigit(clusters[i])) {
@@ -144,6 +163,45 @@ object TextNormalizer {
       i = j
     }
     return clusters.flatten()
+  }
+
+  private fun withMissingSpaces(
+    clusters: List<List<Glyph>>,
+    fontSize: Float,
+  ): List<List<Glyph>> {
+    if (fontSize <= 0f) return clusters
+    val result = ArrayList<List<Glyph>>(clusters.size)
+    for (cluster in clusters) {
+      val previous = result.lastOrNull()
+      if (previous != null && mayMissSpace(result, cluster)) {
+        val gapStart = minOf(previous.maxOf { it.x1 }, cluster.maxOf { it.x1 })
+        val gapEnd = maxOf(previous.minOf { it.x0 }, cluster.minOf { it.x0 })
+        if (gapEnd - gapStart >= MISSING_SPACE_EM * fontSize) result.add(listOf(Glyph(' ', gapStart, gapEnd)))
+      }
+      result.add(cluster)
+    }
+    return result
+  }
+
+  /**
+   * A space may be missing before [next], the cluster to the left of the last one in [result],
+   * unless either side is whitespace, a bracket or a detached combining mark, [next] is
+   * punctuation that attaches to the word before it, or the last cluster is a hyphen attached to
+   * the word before it ("ב-25" stays as it is; "סעיף 1 - כינון" gets a space on both sides).
+   */
+  private fun mayMissSpace(
+    result: List<List<Glyph>>,
+    next: List<Glyph>,
+  ): Boolean {
+    val previous = result.last().first().char
+    val following = next.first().char
+    if (previous.isWhitespace() || following.isWhitespace() || following in ATTACHED_PUNCTUATION) return false
+    // Brackets may be stored mirrored in right-to-left text, so neither side of one gets a space.
+    if (previous in BRACKETS || following in BRACKETS) return false
+    // A mark the PDF stores apart from its letter forms a cluster of its own; it is never a word.
+    if (isCombiningMark(codePointAt(result.last(), 0)) || isCombiningMark(codePointAt(next, 0))) return false
+    if (previous in HYPHENS) return result.size >= 2 && result[result.size - 2].first().char.isWhitespace()
+    return true
   }
 
   /**

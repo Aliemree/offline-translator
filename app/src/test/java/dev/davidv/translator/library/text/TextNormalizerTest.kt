@@ -93,6 +93,54 @@ class TextNormalizerTest {
   }
 
   @Test
+  fun rtlRunsStoredLeftToRightAreReadFromTheirPositions() {
+    // "שלום עולם. זה ספר." as the Android PDF writer stores it: each bidi run in logical order, the
+    // runs from left to right: "." | "זה ספר" | " ." | "שלום עולם".
+    val stored = ".\u05D6\u05D4 \u05E1\u05E4\u05E8 .\u05E9\u05DC\u05D5\u05DD \u05E2\u05D5\u05DC\u05DD"
+    val x0 = listOf(0f, 60f, 50f, 40f, 30f, 20f, 10f, 70f, 80f, 170f, 160f, 150f, 140f, 130f, 120f, 110f, 100f, 90f)
+    val result = normalize(line(stored, x0), "he")
+    assertEquals("\u05E9\u05DC\u05D5\u05DD \u05E2\u05D5\u05DC\u05DD. \u05D6\u05D4 \u05E1\u05E4\u05E8.", result.text)
+    assertEquals(listOf(170f, 160f, 150f, 140f, 130f, 120f, 110f, 100f, 90f, 80f, 70f, 60f, 50f, 40f, 30f, 20f, 10f, 0f), result.charX0)
+  }
+
+  @Test
+  fun missingSpaceAtARunBoundaryIsRestored() {
+    // "בשנת 1948 נוסד" stored without the space glyphs around the number; the gaps are 0.5 em.
+    val stored = "\u05D1\u05E9\u05E0\u05EA1948\u05E0\u05D5\u05E1\u05D3"
+    val x0 = listOf(130f, 120f, 110f, 100f, 50f, 60f, 70f, 80f, 30f, 20f, 10f, 0f)
+    val result = normalize(line(stored, x0), "he")
+    assertEquals("\u05D1\u05E9\u05E0\u05EA 1948 \u05E0\u05D5\u05E1\u05D3", result.text)
+    assertEquals(result.text.length, result.charX0.size)
+    // The inserted spaces cover the gaps: 90..100 before the number, 40..50 after it.
+    assertEquals(90f, result.charX0[4])
+    assertEquals(100f, result.charX1[4])
+    assertEquals(40f, result.charX0[9])
+    assertEquals(50f, result.charX1[9])
+  }
+
+  @Test
+  fun noSpaceBeforePunctuationNextToBracketsOrMarks() {
+    // Every gap below is 0.8 em, but none of them stands for a missing space.
+    val comma = "\u05D0\u05D1,"
+    assertEquals(comma, normalize(line(comma, listOf(40f, 30f, 10f)), "he").text)
+    val bracket = "\u05D0\u05D1[12]"
+    assertEquals(bracket, normalize(line(bracket, listOf(80f, 70f, 50f, 30f, 40f, 10f)), "he").text)
+    // A vowel mark stored before its letter forms a cluster of its own and is read last.
+    val mark = "\u05B8\u05D0\u05D1"
+    assertEquals("\u05D0\u05D1\u05B8", normalize(line(mark, listOf(10f, 40f, 30f)), "he").text)
+  }
+
+  @Test
+  fun leftToRightLineKeepsItsStoredOrder() {
+    // A raised footnote mark stored after its word but placed further left stays where it is.
+    val text = "word2 next"
+    val x0 = listOf(0f, 10f, 20f, 30f, 5f, 50f, 60f, 70f, 80f, 90f)
+    val result = normalize(line(text, x0), "en")
+    assertEquals(text, result.text)
+    assertEquals(x0, result.charX0)
+  }
+
+  @Test
   fun surrogatePairsStayIntactWhenReversed() {
     val visual = "\uD835\uDC00 \u05DD\u05D5\u05DC\u05E9"
     val x0 = listOf(0f, 0f, 10f, 20f, 30f, 40f, 50f)
