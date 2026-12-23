@@ -25,12 +25,14 @@ import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.doubleClick
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -169,6 +171,22 @@ class ReaderScreenTest {
     composeRule.onNodeWithTag("reader-goto-confirm").assertIsNotEnabled()
     composeRule.onNodeWithTag("reader-goto").performTextReplacement("51")
     composeRule.onNodeWithTag("reader-goto-confirm").assertIsNotEnabled()
+  }
+
+  @Test
+  fun goToPageFieldIsFocusedWhenTheDialogOpens() {
+    val id = importBook(List(20) { TestPdfs.A4 })
+    showReader(viewModel(id))
+    waitForIndicator("1 / 20")
+
+    composeRule.onNodeWithTag("reader-page-indicator").performClick()
+    composeRule.waitUntil(5_000) {
+      composeRule.onAllNodesWithTag("reader-goto").fetchSemanticsNodes().isNotEmpty()
+    }
+    composeRule.waitUntil(5_000) {
+      composeRule.onNodeWithTag("reader-goto").fetchSemanticsNode().config.getOrNull(SemanticsProperties.Focused) == true
+    }
+    composeRule.onNodeWithTag("reader-goto").assertIsFocused()
   }
 
   @Test

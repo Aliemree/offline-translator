@@ -17,6 +17,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
@@ -75,6 +76,7 @@ class TranslationPaneTest {
     val selected = mutableListOf<String>()
     val shownPages = mutableListOf<Int>()
     var syncs = 0
+    var labelClicks = 0
     var retries = 0
     var packDownloads = 0
     var ocrDownloads = 0
@@ -155,6 +157,7 @@ class TranslationPaneTest {
               ),
             highlightedSegmentId = highlightedSegmentId,
             pairs = pairs,
+            onPageLabelClick = { calls.labelClicks++ },
           )
         }
       }
@@ -587,6 +590,7 @@ class TranslationPaneTest {
   fun syncVisibleOnlyWhenPagesDiffer() {
     var readerPage by mutableIntStateOf(2)
     var syncs = 0
+    var labelClicks = 0
     rule.setContent {
       MaterialTheme {
         TranslationPane(
@@ -624,6 +628,22 @@ class TranslationPaneTest {
   }
 
   @Test
+  fun pageLabelOpensGoToPageAndKeepsTouchTarget() {
+    val calls = show(PaneState.EmptyPage(0), panePage = 2, pageCount = 10)
+
+    rule.onNodeWithTag("pane-page-label").assertHeightIsAtLeast(48.dp).assertHasClickAction().performClick()
+    assertEquals(1, calls.labelClicks)
+    val label =
+      rule
+        .onNodeWithTag("pane-page-label")
+        .fetchSemanticsNode()
+        .config
+        .getOrNull(SemanticsActions.OnClick)
+        ?.label
+    assertEquals(context.getString(R.string.reader_go_to_page), label)
+  }
+
+  @Test
   fun longPressCopiesSourceAndTranslation() {
     val clipboard = FakeClipboard()
     show(ready(segment(0, "Hello world.", translation = "Merhaba dünya.")), clipboard = clipboard)
@@ -645,6 +665,7 @@ class TranslationPaneTest {
   @Test
   fun largeFontKeepsButtonsReachable() {
     var syncs = 0
+    var labelClicks = 0
     val shown = mutableListOf<Int>()
     rule.setContent {
       val density = LocalDensity.current

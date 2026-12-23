@@ -9,6 +9,7 @@ import android.widget.Toast
 import androidx.annotation.StringRes
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -175,6 +176,7 @@ fun TranslationPane(
   packActions: PackDownloadActions = PackDownloadActions(),
   highlightedSegmentId: String? = null,
   pairs: Boolean = true,
+  onPageLabelClick: (() -> Unit)? = null,
 ) {
   if (packDownload is PackDownload.Confirm) {
     PackDownloadDialog(packDownload.offer, languageName, packActions)
@@ -216,7 +218,7 @@ fun TranslationPane(
       )
     }
     HorizontalDivider()
-    PaneNavigation(panePage, readerPage, pageCount, onShowPage, onSync)
+    PaneNavigation(panePage, readerPage, pageCount, onShowPage, onSync, onPageLabelClick)
   }
 }
 
@@ -781,6 +783,7 @@ private fun PaneNavigation(
   pageCount: Int,
   onShowPage: (Int) -> Unit,
   onSync: () -> Unit,
+  onPageLabelClick: (() -> Unit)?,
 ) {
   // The chevron points to the right in left-to-right layouts; "previous" is its mirror image.
   val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
@@ -792,13 +795,24 @@ private fun PaneNavigation(
         modifier = Modifier.scale(scaleX = if (rtl) 1f else -1f, scaleY = 1f),
       )
     }
-    Text(
-      stringResource(R.string.pane_page_label, panePage + 1),
-      modifier = Modifier.weight(1f),
-      textAlign = TextAlign.Center,
-      maxLines = 1,
-      overflow = TextOverflow.Ellipsis,
-    )
+    val label = stringResource(R.string.pane_page_label, panePage + 1)
+    val goToPage = stringResource(R.string.reader_go_to_page)
+    Box(
+      modifier =
+        Modifier
+          .weight(1f)
+          .touchTarget()
+          .then(
+            if (onPageLabelClick == null) {
+              Modifier
+            } else {
+              Modifier.clickable(onClickLabel = goToPage, role = Role.Button, onClick = onPageLabelClick).testTag("pane-page-label")
+            },
+          ),
+      contentAlignment = Alignment.Center,
+    ) {
+      Text(label, textAlign = TextAlign.Center, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
     if (panePage != readerPage) {
       TextButton(onClick = onSync, modifier = Modifier.testTag("pane-sync").touchTarget()) {
         Text(stringResource(R.string.pane_sync), maxLines = 1)

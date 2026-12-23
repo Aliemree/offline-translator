@@ -49,6 +49,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
@@ -299,6 +301,17 @@ private fun ReaderPane(
   val ocrPrompt by text.ocrPrompt.collectAsStateWithLifecycle()
   val packDownload by text.packDownload.collectAsStateWithLifecycle()
   val languageName = remember(languages) { catalogLanguageName(languages) }
+  var showGoTo by rememberSaveable { mutableStateOf(false) }
+  if (showGoTo) {
+    GoToPageDialog(
+      pageCount = pageCount,
+      onGo = { page ->
+        text.showPanePage(page - 1)
+        showGoTo = false
+      },
+      onDismiss = { showGoTo = false },
+    )
+  }
   TranslationPane(
     state = pane,
     panePage = panePage,
@@ -307,6 +320,7 @@ private fun ReaderPane(
     selectedId = selection?.segmentId,
     onSelect = onSelect,
     onShowPage = text::showPanePage,
+    onPageLabelClick = { showGoTo = true },
     onSync = onSync,
     onRetry = text::retry,
     onDownloadPack = text::downloadTranslationPack,
@@ -528,6 +542,7 @@ private fun GoToPageDialog(
   onDismiss: () -> Unit,
 ) {
   var text by rememberSaveable { mutableStateOf("") }
+  val focus = remember { FocusRequester() }
   val page = text.toIntOrNull()?.takeIf { it in 1..pageCount }
   AlertDialog(
     onDismissRequest = onDismiss,
@@ -535,6 +550,8 @@ private fun GoToPageDialog(
     text = {
       val window = (LocalView.current.parent as? DialogWindowProvider)?.window
       LaunchedEffect(window) { window?.let(::resizeAboveKeyboard) }
+      // Focus on open brings up the number keyboard without an extra tap.
+      LaunchedEffect(focus) { focus.requestFocus() }
       OutlinedTextField(
         value = text,
         onValueChange = { value -> text = value.filter(Char::isDigit).take(MAX_PAGE_DIGITS) },
@@ -542,7 +559,7 @@ private fun GoToPageDialog(
         singleLine = true,
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Go),
         keyboardActions = KeyboardActions(onGo = { page?.let(onGo) }, onDone = { page?.let(onGo) }),
-        modifier = Modifier.fillMaxWidth().testTag("reader-goto"),
+        modifier = Modifier.fillMaxWidth().focusRequester(focus).testTag("reader-goto"),
       )
     },
     confirmButton = {
