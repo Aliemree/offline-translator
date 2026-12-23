@@ -239,7 +239,7 @@ Okuma: `fst` kütüphanesi (tarama planı E2'de bindings'e girer). Dosya bir kez
 | Ahmed Vefik Paşa, *Lehçe-i Osmânî* (1876) | Türkçe kökenli kelimeler | Kamu malı | Türkçe kök ve uyum bilgisi | Tarama kaynağı doğrulanacak |
 | Kendi kurallarımız (ek tablosu, harf tablosu) | — | GPL-3.0 (bizim) | — | — |
 | `Anadilorg/Anadil_Ottoman_Wordlist` | Kelime listesi | Belirsiz | Lisans netleşene kadar kullanılmaz | — |
-| Vikisözlük Osmanlıca maddeleri | Yazım + okunuş | CC-BY-SA | Kullanıcı kararına bağlı (açık soru 2) | Kullanılmıyor |
+| Vikisözlük Osmanlıca maddeleri | Yazım + okunuş | CC-BY-SA | Arap yazım ↔ okunuş çiftleri (Redhouse'tan sonra) | Kullanılır (kullanıcı kararı, bölüm 19.11); sözlük paketi CC-BY-SA + atıf |
 
 Kullanılmaz: Kubbealtı ve diğer ticari sözlükler, osmanlica.com, OTC/HisTR/OTA-BOUN (CC BY-NC-ND), tüm `enesyila` NC verileri, Kotek37 setleri (yanlış yön, NC/lisanssız).
 
@@ -474,9 +474,9 @@ Normalleştirme (ölçümden önce, iki tarafa aynı): kef/ye birleştirme, hare
 |---|---|---|---|
 | S1 Sentetik matbu | Kamu malı Osmanlıca metin (ör. 1928 öncesi basılı eserlerin sözlükten doğrulanmış satırları) OFL Nesih yazı tipleriyle (Amiri, Noto Naskh Arabic, Scheherazade New) çizilir; kâğıt dokusu, bulanıklık, eğim, mürekkep taşması | OFL + kamu malı | Depoda üretici betik; çıktı depoda değil. CI'da 50 satırlık duman testi |
 | S2 Akis test bölümü | 8.037 matbu Nesih satırı (1870–1928), Latin harfli doğru metin | Apache-2.0 | Uçtan uca (görüntü → Latin) CER/WER |
-| S3 Kamu malı sayfalar | LoC (`amedhamid2` ve diğer koleksiyonlar) / Internet Archive'dan 30–50 matbu sayfa. Seçim kuralı ve öğe kimlikleri bölüm 19.3. Doğru metin açık soru 1'e göre hazırlanır | Kamu malı görüntü | Gerçek baskı CER. Etiket: "doğrulayıcılı" veya "doğrulayıcısız" |
+| S3 Kamu malı sayfalar | LoC (`amedhamid2` ve diğer koleksiyonlar) / Internet Archive'dan 30–50 matbu sayfa. Seçim kuralı ve öğe kimlikleri bölüm 19.3. Doğru metni ajanlar sözlüklerden ve Latin harfli kamu malı baskılardan kurar (bölüm 19.11) | Kamu malı görüntü | Gerçek baskı CER. Etiket: "insan doğrulaması yok" (zayıf kanıt) |
 | S4 OpenITI MAKHZAN Osmanlıca satırları, OttomanNLP matbu sayfalar | Arap harfli doğru metin | CC-BY-NC-SA / CC-BY-NC | **Yalnız yerel ölçüm**. Eğitimde ve pakette yok |
-| S5 Aktarım test seti | S5a: sözlük üretiminden ayrılmış 2.000 Redhouse maddesi (bağımsız okunuş). S5b: 300–500 cümle; Latin doğru metni yalnız doğrulayıcı varsa (açık soru 1). Ayrıntı bölüm 19.2 | Kamu malı | Aktarım CER/WER. S5a kapıdır; S5b raporlanır |
+| S5 Aktarım test seti | S5a: sözlük üretiminden ayrılmış 2.000 Redhouse maddesi (bağımsız okunuş). S5b: kurulmaz (insan doğrulayıcı yok, bölüm 19.11); ileride doğrulayıcı çıkarsa 300–500 cümle. Ayrıntı bölüm 19.2 | Kamu malı | Aktarım CER/WER. S5a kapıdır; S5b raporlanır |
 | S6 Sentetik Rika | Aref Ruqaa (OFL) yazı tipi ile çizilmiş satırlar | OFL | Yalnız Rika duman testi. İyimserdir; gerçek el yazısını temsil etmez |
 | S7 CHURRO Osmanlıca alt kümesi | 236 yazma sayfa (Nesih el yazısı) | CC-BY-4.0 | Yalnız bilgi amaçlı: "desteklenmiyor" kararının kanıtı |
 
@@ -487,7 +487,7 @@ Normalleştirme (ölçümden önce, iki tarafa aynı): kef/ye birleştirme, hare
 | Ölçü | Set | Kapı / hedef |
 |---|---|---|
 | Arapça v5 sıfır atış CER | S1, S2 (uçtan uca), S3, S4 | Hedef yok. Taban çizgisi olarak ölçülür ve raporlanır |
-| İnce ayarlı `ota-rec` CER | S3 temiz baskı + S2 uçtan uca | S2 uçtan uca CER'de tabana göre ≥ %30 göreli iyileşme **ve** S3'te ≤ %8. S3 doğrulayıcısızsa sonuç "doğrulayıcısız" etiketiyle yazılır. Geçmezse paket gönderilmez (bölüm 19.3) |
+| İnce ayarlı `ota-rec` CER | S3 temiz baskı + S2 uçtan uca | S2 uçtan uca CER'de tabana göre ≥ %30 göreli iyileşme **ve** S3'te ≤ %8. S3 sonucu "insan doğrulaması yok" etiketiyle yazılır. Geçmezse paket gönderilmez (bölüm 19.3) |
 | İnce ayarlı `ota-rec` CER | S4 (görülmemiş dizgi) | Raporlanır. Beklenti %10–20. Kapı değil |
 | Kelime güven kalibrasyonu | S1 + S3 | İşaretsiz kelimelerin ≥ %95'i doğru |
 | Aktarım CER / WER (Arap doğru metinden) | S5a (kapı), S5b (rapor) | S5a: hatalı OK ≤ %5; kelime CER hedefi ≤ %8 (katlamalı). GUESS ve CHECK oranı raporlanır. S5b varsa WER ≤ %30 hedefi raporlanır |
@@ -615,6 +615,8 @@ Tahmini süre: 12–16 saat ajan çalışması. Bu tahmin sözlük işinin zaman
 
 ## 18. Kullanıcıya açık sorular
 
+Üç soru da cevaplandı; cevaplar bölüm 19.11'dedir.
+
 1. **Gerçek baskı doğru metni.** Kamu malı 30–50 Osmanlıca sayfanın doğru metnini kim doğrulayacak? Seçenekler: (a) siz veya Osmanlıca okuyan bir tanıdığınız kısa bir kontrol yapar; (b) yalnız sözlük destekli ajan kontrolü yapılır ve sonuç "doğrulayıcısız" diye etiketlenir. (b) seçilirse gerçek baskı CER'i zayıf kanıt sayılır. Bu cevap üç şeyi belirler: S3 etiketi, S5b cümle setinin kurulup kurulmayacağı ve O5 kapısının ikinci koşulunun gücü (bölüm 19.2, 19.3).
 2. **Vikisözlük (CC-BY-SA) verisi.** Sözlük paketine Vikisözlük Osmanlıca maddeleri girsin mi? Girerse paket CC-BY-SA olur (atıf + aynı lisans). Girmezse yalnız kamu malı ve Apache/CC-BY kaynaklar kalır; kapsama daha düşük olur.
 3. **Varsayılan katman.** Panel ilk açılışta hangi katmanı göstersin: Günümüz Türkçesi (okuması kolay, taslak) mı, Latin harfli (daha güvenilir) mi? Önerim: Latin harfli; Günümüz tek dokunuşta.
@@ -651,16 +653,16 @@ Karar:
   - Ölçülen: hatalı OK oranı (kapı ≤ %5), kelime CER, GUESS ve CHECK oranı.
   - Ayrılan maddeler pakete hiç girmez. Böylece sözlük kendini ezberden ölçmez; MORPH ve RULE yolu sınanır.
 - **S2 (bağımsız, uçtan uca):** Akis Latin doğru metni görüntü → Latin hattını ölçer. Arap doğru metni yoktur. Raporlanır.
-- **S5b (cümle):** Yalnız açık soru 1 "(a) doğrulayıcı" seçilirse kurulur. Doğrulayıcı Latin metni kendisi yazar veya düzeltir. Seçilmezse S5b kurulmaz. Kendi çıktımız yalnız regresyon seti olur; doğruluk sayısı olarak raporlanmaz.
+- **S5b (cümle):** Kullanıcı cevabı: insan doğrulayıcı yok (bölüm 19.11). S5b kurulmaz. İleride bir doğrulayıcı çıkarsa kurulur; doğrulayıcı Latin metni kendisi yazar veya düzeltir. Kendi çıktımız yalnız regresyon seti olur; doğruluk sayısı olarak raporlanmaz.
 - Latin baskısı kamu malı olan eserler aday olarak taranır. Türkiye'de telif yazarın ölümünden 70 yıl sonra biter; modern Latin baskılar genelde telifli. Uygun eser bulunursa S5b'ye eklenir, bulunmazsa bu not DECISIONS'a yazılır.
 
 ### 19.3 S3 sayfa seti ve O5 kapısı (benim kararım)
 - Seçim kuralı (O0): LoC `amedhamid2` ve Internet Archive'dan 30–50 sayfa. En az 5 farklı eser. Basım yılı 1870–1928. Temiz matbu Nesih. Tablo, harita ve hat levhası yok. Her eserden en çok 10 sayfa.
 - Öğe kimlikleri, sayfa numaraları ve SHA-256 `eval-data/ota/s3/manifest.json` dosyasına yazılır. Manifest depoya girer; görüntüler girmez. Kimlikler bu belgede uydurulmaz.
-- Doğru metin açık soru 1'e bağlıdır. Doğrulayıcı yoksa: ajan, sözlük ve OCR adaylarıyla taslak hazırlar. Set "doğrulayıcısız" etiketi alır.
+- Doğru metin (kullanıcı cevabı, bölüm 19.11): insan doğrulayıcı yok. Ajanlar doğru metni sözlüklerden (Redhouse, Kâmûs-ı Türkî, Vikisözlük) ve aynı eserin Latin harfli kamu malı baskılarından kurar; OCR adayı yalnız başlangıç taslağıdır. Set "insan doğrulaması yok" etiketi alır.
 - O5 kapısı iki koşuldur:
   1. S2 uçtan uca CER'de tabana göre ≥ %30 göreli iyileşme. Akis doğru metni bağımsızdır. Aktarım aynı sürümde sabit tutulur.
-  2. S3'te CER ≤ %8. Set doğrulayıcısızsa sonuç bu etiketle yazılır ve zayıf kanıt sayılır.
+  2. S3'te CER ≤ %8. Sonuç "insan doğrulaması yok" etiketiyle yazılır ve zayıf kanıt sayılır.
 - Akis test bölümü eğitime girmez.
 
 ### 19.4 Puanlama ve düzey kuralı (benim kararım)
@@ -767,3 +769,8 @@ Karar (RTL satır):
 - Metin hiçbir zaman silinmez. Alıntı cümle üç katmanda da orijinaliyle görünür ve not taşır.
 - Kullanıcı uzun basışla "Alıntı değil" der. Kayıt `ota_fixes(layer = QUOTE_OFF)`. Cümle aktarılır ve okunur.
 - Test: ayet içeren sentetik paragraf, Farsça beyit, %50 karışık cümle, paketsiz durum.
+
+### 19.11 Kullanıcı cevapları (bölüm 18)
+1. **Gerçek baskı doğru metni:** İnsan doğrulayıcı yok. S3 doğru metnini ajanlar sözlüklerden ve Latin harfli kamu malı baskılardan kurar. Her S3 sayısı "insan doğrulaması yok" etiketi taşır ve zayıf kanıt sayılır. S5b kurulmaz; ileride doğrulayıcı çıkarsa kurulur. Doğrulayıcı dalı (seçenek a) kaldırıldı.
+2. **Vikisözlük:** Vikisözlük (CC-BY-SA) Osmanlıca maddeleri sözlük paketine girebilir. Girdiğinde paket CC-BY-SA olur: atıf metni paket `manifest.json`'da, Release notunda ve Lisanslar envanterinde yer alır. Kaynak önceliği Redhouse > Vikisözlük > yedek çift. S5a anahtarları Vikisözlük'ten de çıkarılır.
+3. **İlk katman:** Panel ilk açılışta Latin harfli katmanı gösterir. Arayüz tasarımı kullanıcı tarafından ajana bırakıldı; bu ajanın tasarım kararıdır. Günümüz Türkçesi tek dokunuşta.
