@@ -186,15 +186,27 @@ object TurkishSpeechNormalizer {
     )
 
   /**
-   * Word starts that the later number rules produce. A numeral followed by such a word is not
-   * converted, because the same numeral before the digits ("XIX. 12") is not converted either.
+   * Words the later number rules produce: a number word ("on", "eksi") alone or with a case,
+   * plural or ordinal ending ("beşte", "onu", "ikinci", "doksanlarda"). A numeral followed by such
+   * a word is not converted, because the same numeral before the digits ("XIX. 12") is not
+   * converted either. Other words that merely start like a number ("Birlik", "Onur") still count.
    */
-  private val numberWordStarts =
-    listOf(
+  private val numberWords =
+    setOf(
       "sıfır", "bir", "iki", "üç", "dört", "dörd", "beş", "altı", "yedi", "sekiz", "dokuz", "on",
       "yirmi", "otuz", "kırk", "elli", "altmış", "yetmiş", "seksen", "doksan", "yüz", "bin",
-      "milyon", "milyar", "trilyon", "katrilyon", "eksi",
+      "milyon", "milyar", "trilyon", "katrilyon",
     )
+  private val numberWordEnding =
+    Regex(
+      "(?:y?[ıiuü]|y?[ae]|n?[ıiuü]n|[dt][ae]|[dt][ae]n|[dt][ae]ki|n[ae]|n[dt][ae]|n[dt][ae]n|" +
+        "s[ıiuü]|s[ıiuü]n[ae]|y?l[ae]|l[ıiuü]|n?[ıiuü]?nc[ıiuü]|" +
+        "l[ae]r(?:[ıiuü]|[ıiuü]n|[dt][ae]|[dt][ae]n|[dt][ae]ki|[ae])?)?",
+    )
+
+  private fun isNumberWord(lower: String): Boolean =
+    lower == "eksi" ||
+      numberWords.any { lower.startsWith(it) && numberWordEnding.matches(lower.substring(it.length)) }
 
   /** A list separator (", ", " ve ", " ile ", ", ve ") followed by the next numeral of the list. */
   private val romanListNext = Regex("""(?:,\s*(?:(?:ve|ile)\s+)?|\s+(?:ve|ile)\s+)([IVXLCDM]+)(?![\p{L}\p{N}])""")
@@ -257,7 +269,7 @@ object TurkishSpeechNormalizer {
         ordinalContextWords.any { lower.startsWith(it) } -> true
         lower == "yy" && s.getOrNull(p) == '.' -> true
         !dot -> false
-        numberWordStarts.any { lower.startsWith(it) } -> false
+        isNumberWord(lower) -> false
         token.length > 1 -> true
         followsPhrase(s, wordStart) -> true
         else -> previous in rulerTitles && word[0].isUpperCase()
@@ -307,15 +319,15 @@ object TurkishSpeechNormalizer {
   private val dottedClock = Regex("""(?<!\p{L})((?i:saat)\s+)(\d{1,2})\.(\d{2})$SUFFIX$TOKEN_END""")
 
   private val isbn = Regex("""(?<![\p{L}\p{N}])(ISBN(?:-1[03])?:?\s*)(\d(?:-?[\dX])*)(?![\p{L}\p{N}]|-[\p{L}\p{N}])""")
-  private val minusSign = Regex("""(?<![^\s(\[])[-−](?=\d)""")
+  private val minusSign = Regex("""(?<![^\s(\[])(?<!\d\s)[-−](?=\d)""")
   private val signedNumber = Regex("""($NUM)$AFTER_NOT_RANGE""")
   private const val ISBN_MIN_DIGITS = 10
   private const val ISBN_MAX_DIGITS = 13
 
   /**
    * Reads ISBN digits one by one (hyphens kept) and a leading minus sign as "eksi". A minus counts
-   * as a sign only at the start of the text or after a space or opening bracket, so ranges
-   * ("1914-1918") and hyphenated codes keep their dash.
+   * as a sign only at the start of the text or after a space or opening bracket that does not
+   * follow a digit, so ranges ("1914-1918", "1914 -1918"), scores ("3 -1") and codes keep their dash.
    */
   internal fun codesAndSigns(s: String): String {
     val withIsbn =
@@ -473,7 +485,9 @@ object TurkishSpeechNormalizer {
 
   private val suffixedNumber = Regex("""$BEFORE_NOT_RANGE($NUM)$AFTER['’](\p{L}+)""")
   private val ordinalNumber = Regex("""$BEFORE($NUM)\.(?=,?\s)""")
-  private val rangePattern = Regex("""$BEFORE_NOT_RANGE($NUM)[-–]($NUM)$AFTER_NOT_RANGE$SUFFIX""")
+
+  // "1914 -1918": a dash written with a space before it but not after still joins two numbers.
+  private val rangePattern = Regex("""$BEFORE_NOT_RANGE($NUM) ?[-–]($NUM)$AFTER_NOT_RANGE$SUFFIX""")
   private val number = Regex("""$BEFORE($NUM)$AFTER$SUFFIX""")
   private val rangeJoinWords = setOf("arası", "arasında", "yılları", "yıllarında")
 

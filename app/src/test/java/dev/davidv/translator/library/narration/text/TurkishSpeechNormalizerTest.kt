@@ -82,6 +82,10 @@ class TurkishSpeechNormalizerTest {
       "V. Dünya" to "V. Dünya",
       "I. Ali" to "I. Ali",
       "XIX. 12" to "XIX. on iki",
+      "II. Birlik" to "İkinci Birlik",
+      "II. Binbaşı" to "İkinci Binbaşı",
+      "II. Yüzbaşı Ali" to "İkinci Yüzbaşı Ali",
+      "II. Onur" to "İkinci Onur",
     )
 
   private val dateTimeCases =
@@ -204,6 +208,9 @@ class TurkishSpeechNormalizerTest {
       "1914-1918'de" to "bin dokuz yüz on dört-bin dokuz yüz on sekizde",
       "2-3 kez" to "ikiden üçe kez",
       "1.000-2.000 kişi" to "binden iki bine kişi",
+      "1914 -1918" to "bin dokuz yüz on dörtten bin dokuz yüz on sekize",
+      "1914 -1918 yılları" to "bin dokuz yüz on dört ile bin dokuz yüz on sekiz yılları",
+      "Skor 3 -1" to "Skor üç -bir",
     )
 
   private val remainingCases =
@@ -270,6 +277,7 @@ class TurkishSpeechNormalizerTest {
     listOf(
       "I °C0 12 II. ₺ 3,5", "1 XIX. 3,5 yüzyıl \$I ", "Ekim  'de XIX. 05", "0 XIX. 2 1", "X s.  0Ali'üV: ",
       "Sultan No.    1.250M.Ö.Bölüm ", "XIX. %5", "II. -5 kişi", "XIX. ISBN 975-08", "I. ve 5. Ordu",
+      "XIX. 5'te", "XIX. 5. madde", "XIX. 1990'larda", "XIX. 2'nci", "II. -5", "Skor 3 -1 oldu",
     )
 
   /** Letter runs a table expansion may replace: abbreviation pieces, units, currency codes. */
