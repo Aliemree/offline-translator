@@ -12,7 +12,7 @@ name = "bindings"
 path = "src/lib.rs"
 
 [features]
-default = ["dictionary", "mucab", "tts", "pdf", "odt", "epub", "transliterate", "image-render", "pdf-image-translate", "doc-align", "ppocr", "planar-tracker", "gpu", "http"]
+default = ["dictionary", "mucab", "tts", "pdf", "odt", "epub", "transliterate", "image-render", "pdf-image-translate", "doc-align", "ppocr", "planar-tracker", "gpu", "http", "scan"]
 dictionary = ["translator/dictionary"]
 gpu = ["translator/gpu"]
 mucab = ["translator/mucab"]
@@ -27,6 +27,7 @@ doc-align = ["translator/doc-align"]
 ppocr = ["translator/ppocr", "dep:translator-ocr", "dep:image"]
 planar-tracker = ["translator/planar-tracker"]
 http = ["translator/http"]
+scan = ["pdf", "ppocr", "doc-align", "dep:lopdf", "dep:fax", "dep:fst"]
 
 [dependencies]
 adblock = { version = "0.12.2", default-features = false, features = ["full-regex-handling", "embedded-domain-resolver"] }
@@ -44,7 +45,11 @@ markup5ever = "0.38"
 jni = { version = "0.21", default-features = false }
 mupdf = { git = "https://github.com/DavidVentura/mupdf-rs", default-features = false, optional = true }
 translator-ocr = { git = "https://github.com/DavidVentura/translator-rs.git", optional = true }
-image = { version = "0.25", default-features = false, optional = true }
+image = { version = "0.25", default-features = false, features = ["jpeg", "png"], optional = true }
+lopdf = { version = "0.40", default-features = false, optional = true }
+fax = { version = "0.2", optional = true }
+fst = { version = "0.4", optional = true }
+serde = { version = "1", features = ["derive"] }
 
 [dependencies.translator]
 default-features = false

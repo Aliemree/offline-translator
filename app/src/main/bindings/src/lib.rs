@@ -11,6 +11,8 @@ pub mod book_translate;
 #[cfg(feature = "tts")]
 mod espeak_data;
 pub mod http_server;
+#[cfg(feature = "scan")]
+pub mod scan;
 pub mod selection;
 pub mod transliterate;
 pub mod uniffi_catalog;

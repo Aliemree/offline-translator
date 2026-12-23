@@ -1,0 +1,79 @@
+//! Document scanning: page processing, shared error and cancellation types.
+//!
+//! Everything here runs on the device. Inputs are files the app already holds
+//! and outputs are files next to them; nothing is sent over a network.
+
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+pub mod enhance;
+
+pub use enhance::{
+    ColorMode, FilterParams, MAX_LONG_SIDE, PageEncoding, ProcessRequest, ProcessedPageInfo,
+    process_page,
+};
+
+/// Cooperative cancellation flag shared between the caller and a running scan
+/// operation. Long operations poll it between stages and inside their row
+/// loops, so a cancel takes effect within one stage's row batch.
+#[derive(Debug, Default, uniffi::Object)]
+pub struct CancelToken {
+    cancelled: AtomicBool,
+}
+
+#[uniffi::export]
+impl CancelToken {
+    #[uniffi::constructor]
+    pub fn new() -> Arc<Self> {
+        Arc::new(Self::default())
+    }
+
+    pub fn cancel(&self) {
+        self.cancelled.store(true, Ordering::Release);
+    }
+
+    pub fn is_cancelled(&self) -> bool {
+        self.cancelled.load(Ordering::Acquire)
+    }
+}
+
+impl CancelToken {
+    /// Returns `Err(ScanError::Cancelled)` once the token has been cancelled.
+    pub(crate) fn check(&self) -> Result<(), ScanError> {
+        if self.is_cancelled() {
+            Err(ScanError::Cancelled)
+        } else {
+            Ok(())
+        }
+    }
+}
+
+/// Errors shared by all scan entry points. Reasons carry error kinds and
+/// sizes only, never document text or file names.
+#[derive(Debug, thiserror::Error, uniffi::Error)]
+pub enum ScanError {
+    #[error("cancelled")]
+    Cancelled,
+    #[error("io: {reason}")]
+    Io { reason: String },
+    #[error("invalid input: {reason}")]
+    InvalidInput { reason: String },
+    #[error("model: {reason}")]
+    Model { reason: String },
+    #[error("pdf: {reason}")]
+    Pdf { reason: String },
+}
+
+impl ScanError {
+    pub(crate) fn io(err: std::io::Error) -> Self {
+        ScanError::Io {
+            reason: err.kind().to_string(),
+        }
+    }
+
+    pub(crate) fn invalid(reason: impl Into<String>) -> Self {
+        ScanError::InvalidInput {
+            reason: reason.into(),
+        }
+    }
+}
