@@ -74,6 +74,10 @@ interface PageTextDao {
 
   @Upsert
   suspend fun upsert(page: PageTextEntity)
+
+  /** Deletes every stored page text of [bookId]; returns the number of rows deleted. */
+  @Query("DELETE FROM page_texts WHERE bookId = :bookId")
+  suspend fun deleteForBook(bookId: String): Int
 }
 
 /**

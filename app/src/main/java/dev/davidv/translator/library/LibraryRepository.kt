@@ -192,9 +192,27 @@ class LibraryRepository(
 
   /**
    * The book's row as it changes, null once the book is deleted. A new `textRevision` means the
-   * file was replaced in place and anything opened or cached from the old file is stale.
+   * file was replaced in place and a reader of the old file should reopen it.
    */
   fun observeBook(id: String): Flow<BookEntity?> = bookDao.observeById(id)
+
+  /**
+   * Records an in-place replacement of [bookId]'s file ([sha256], [size] bytes, [pageCount]
+   * pages) and deletes the book's stored page text in one transaction, so text extracted from the
+   * old file is never read against the new `textRevision`. Reading positions and bookmarks are
+   * kept. Returns false when the book does not exist; nothing is changed then.
+   */
+  suspend fun replaceFileClearingText(
+    bookId: String,
+    sha256: String,
+    size: Long,
+    pageCount: Int,
+  ): Boolean =
+    db.withTransaction {
+      val replaced = bookDao.replaceFile(bookId, sha256, size, pageCount) == 1
+      if (replaced) db.pageTextDao().deleteForBook(bookId)
+      replaced
+    }
 
   fun bookFile(book: BookEntity): File = File(booksDir, book.fileName)
 

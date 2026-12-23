@@ -163,7 +163,27 @@ class OkumaHaneMigrationTest {
       assertEquals(2, it.getInt(0))
       assertEquals("p2:s1", it.getString(1))
     }
-    assertEquals(1, count(migrated, "bookmarks"))
+    migrated.query("SELECT id, bookId, pageIndex, createdAt FROM bookmarks").use {
+      assertTrue(it.moveToFirst())
+      assertEquals(1, it.getLong(0))
+      assertEquals("b1", it.getString(1))
+      assertEquals(4, it.getInt(2))
+      assertEquals(7, it.getLong(3))
+      assertFalse(it.moveToNext())
+    }
+    assertEquals(0, count(migrated, "book_settings"))
+    migrated.execSQL("INSERT INTO book_settings (bookId, sourceLanguage, translate, viewMode) VALUES ('b1', 'en', 1, NULL)")
+    val settingsQuery =
+      "SELECT sourceLanguage, translate, viewMode, voiceName, speechSpeed, readMode FROM book_settings WHERE bookId = 'b1'"
+    migrated.query(settingsQuery).use {
+      assertTrue(it.moveToFirst())
+      assertEquals("en", it.getString(0))
+      assertEquals(1, it.getInt(1))
+      assertTrue(it.isNull(2))
+      assertTrue(it.isNull(3))
+      assertTrue(it.isNull(4))
+      assertEquals("TRANSLATION", it.getString(5))
+    }
     migrated.close()
   }
 

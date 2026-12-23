@@ -163,11 +163,13 @@ class ScanDaoTest {
       dao.insert(session("e2", state = "EXPORTING"))
       dao.insert(session("d", state = "DONE"))
 
-      assertEquals(2, dao.resetExporting())
+      assertEquals(2, dao.resetExporting(now = 77))
 
       assertEquals("DRAFT", dao.get("e1")!!.state)
+      assertEquals(77, dao.get("e1")!!.updatedAt)
       assertEquals("DRAFT", dao.get("e2")!!.state)
       assertEquals("DONE", dao.get("d")!!.state)
+      assertEquals(0, dao.get("d")!!.updatedAt)
     }
 
   @Test

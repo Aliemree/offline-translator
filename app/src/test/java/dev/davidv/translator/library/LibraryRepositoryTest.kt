@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.davidv.translator.library.data.OkumaHaneDatabase
+import dev.davidv.translator.library.data.PageTextEntity
 import dev.davidv.translator.library.data.ReadingPositionEntity
 import dev.davidv.translator.library.pdf.PageRegion
 import dev.davidv.translator.library.pdf.PdfDocumentHandle
@@ -129,6 +130,29 @@ class LibraryRepositoryTest {
 
       repo.delete(id)
       assertNull(repo.observeBook(id).first())
+    }
+
+  @Test
+  fun replaceFileClearingTextBumpsRevisionAndDropsOnlyThatBooksPageText() =
+    runBlocking {
+      val id = importedId(pdfBytes("a"))
+      val other = importedId(pdfBytes("b"))
+      db.pageTextDao().upsert(PageTextEntity(id, 0, "TEXT_LAYER", "{}", "1"))
+      db.pageTextDao().upsert(PageTextEntity(id, 1, "OCR", "{}", "1"))
+      db.pageTextDao().upsert(PageTextEntity(other, 0, "TEXT_LAYER", "{}", "1"))
+      repo.savePosition(id, 1, 0.5f)
+
+      assertTrue(repo.replaceFileClearingText(id, "sha-new", 10, 2))
+
+      val book = repo.book(id)!!
+      assertEquals(1, book.textRevision)
+      assertEquals("sha-new", book.sha256)
+      assertEquals(2, book.pageCount)
+      assertNull(db.pageTextDao().get(id, 0))
+      assertNull(db.pageTextDao().get(id, 1))
+      assertNotNull(db.pageTextDao().get(other, 0))
+      assertEquals(1, repo.position(id)!!.pageIndex)
+      assertFalse(repo.replaceFileClearingText("missing", "sha-x", 1, 1))
     }
 
   @Test

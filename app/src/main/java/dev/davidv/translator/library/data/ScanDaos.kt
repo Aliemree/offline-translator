@@ -35,11 +35,11 @@ interface ScanSessionDao {
   )
 
   /**
-   * Returns sessions left in `EXPORTING` by a process that died mid-export to `DRAFT`, so they can
-   * be exported again. Returns the number of sessions changed.
+   * Returns sessions left in `EXPORTING` by a process that died mid-export to `DRAFT` at [now], so
+   * they can be exported again. Returns the number of sessions changed.
    */
-  @Query("UPDATE scan_sessions SET state = 'DRAFT' WHERE state = 'EXPORTING'")
-  suspend fun resetExporting(): Int
+  @Query("UPDATE scan_sessions SET state = 'DRAFT', updatedAt = :now WHERE state = 'EXPORTING'")
+  suspend fun resetExporting(now: Long): Int
 
   /** Deletes the session; its pages go with it. */
   @Query("DELETE FROM scan_sessions WHERE id = :id")

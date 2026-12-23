@@ -12,8 +12,9 @@ import androidx.room.Relation
  * A library book. Only the file name is stored; the file lives under `filesDir/books/`.
  *
  * [origin] is a [BookOrigin.dbValue] and [originMeta] holds origin-specific JSON (null for
- * imported books). [textRevision] grows each time the book's file is replaced in place, so
- * anything cached from the old file (open documents, page text, translations) can tell it is stale.
+ * imported books). [textRevision] grows each time the book's file is replaced in place through
+ * [BookDao.replaceFile], so a reader or cache holding data from the old file can notice the
+ * change.
  */
 @Entity(
   tableName = "books",

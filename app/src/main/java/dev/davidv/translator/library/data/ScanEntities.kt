@@ -10,8 +10,8 @@ import androidx.room.PrimaryKey
  * `EXPORTING` or `DONE`, and [preset] is the PDF quality `SMALL`, `BALANCED` or `HIGH`.
  *
  * [bookId] is the library book the scan was exported to, null until the first export. It is the
- * only link from a scan to its book: exporting a session that already has a book updates that
- * book instead of adding another. Deleting the book deletes the session and its pages.
+ * only link from a scan to its book, so a later export or rewrite of the session can find the
+ * existing book. Deleting the book deletes the session and its pages.
  */
 @Entity(
   tableName = "scan_sessions",
