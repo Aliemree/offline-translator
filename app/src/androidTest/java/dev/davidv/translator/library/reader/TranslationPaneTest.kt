@@ -32,6 +32,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
@@ -309,6 +310,52 @@ class TranslationPaneTest {
     val lineTop = sentence.node.positionInRoot.y + layout.getLineTop(layout.getLineForOffset(sentence.range.first))
     val pane = rule.onNodeWithTag("pane-ready").fetchSemanticsNode().boundsInRoot
     assertTrue("line top $lineTop must lie in the pane $pane", lineTop >= pane.top - 1f && lineTop < pane.bottom)
+  }
+
+  @Test
+  fun tapAfterScrollingAwayDoesNotPullTheViewBackToTheHighlight() {
+    val sentences = (0 until 80).map { untranslated(it, "Uzun paragrafın $it. cümlesi burada sürer ve biter.") }
+    var selected by mutableStateOf<String?>(null)
+    rule.setContent {
+      MaterialTheme {
+        TranslationPane(
+          state = PaneState.Ready(0, sentences, translating = false, ocrQualityLow = false),
+          panePage = 0,
+          readerPage = 0,
+          pageCount = 1,
+          selectedId = selected,
+          onSelect = { selected = it },
+          onShowPage = {},
+          onSync = {},
+          onRetry = {},
+          onDownloadPack = {},
+          onDownloadOcrPack = {},
+          onDownloadQualityPack = {},
+          onChooseLanguage = {},
+          highlightedSegmentId = "p0:s79",
+        )
+      }
+    }
+    rule.waitForIdle()
+    val pane = rule.onNodeWithTag("pane-ready").fetchSemanticsNode().boundsInRoot
+    assertTrue("the highlight is first brought into view", lineTopInRoot("p0:s79") in pane.top - 1f..pane.bottom)
+
+    repeat(4) { rule.onNodeWithTag("pane-ready").performTouchInput { swipeDown() } }
+    rule.waitForIdle()
+    assertTrue("the reader scrolled away from the highlight", lineTopInRoot("p0:s79") > pane.bottom)
+
+    val visible = rule.flowSentences().first { lineTopInRoot(it.id) in pane.top + 8f..pane.bottom - 80f }
+    rule.clickFlowSentence(visible.id)
+    rule.waitForIdle()
+    assertEquals(visible.id, selected)
+    assertTrue("a tap must not scroll back to the highlight", lineTopInRoot("p0:s79") > pane.bottom)
+  }
+
+  /** Top of the first line of the flowing sentence [id], in root coordinates, even off screen. */
+  private fun lineTopInRoot(id: String): Float {
+    val sentence = rule.flowSentence(id)
+    val layout = sentence.layout()
+    return sentence.node.positionInRoot.y + layout.getLineTop(layout.getLineForOffset(sentence.range.first))
   }
 
   /** Span style of every sentence link of the paragraph that holds [sentence], by segment id. */

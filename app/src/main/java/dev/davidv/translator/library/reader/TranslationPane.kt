@@ -55,6 +55,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.scale
@@ -104,6 +105,8 @@ import dev.davidv.translator.library.translate.PaneState
 import dev.davidv.translator.library.translate.TARGET_LANGUAGE_CODE
 import dev.davidv.translator.library.translate.TranslationStatus
 import dev.davidv.translator.localizedName
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
 import java.util.Locale
 
 /** Space between two paragraphs, added to the vertical padding of the items around it. */
@@ -542,15 +545,16 @@ private fun FlowingParagraph(
       }
     }
   val requester = remember { BringIntoViewRequester() }
-  val highlighted = segments.indexOfFirst { it.id == actions.highlightedId }
-  LaunchedEffect(highlighted, layout) {
-    val result = layout
-    if (highlighted >= 0 && result != null && highlighted < flow.ranges.size) {
-      val range = flow.ranges[highlighted]
-      val top = result.getLineTop(result.getLineForOffset(range.first))
-      val bottom = result.getLineBottom(result.getLineForOffset(range.last))
-      requester.bringIntoView(Rect(0f, top, result.size.width.toFloat(), bottom))
-    }
+  // Runs once per highlighted sentence, not on every relayout: a tap restyles the paragraph, and
+  // the view must then stay where the reader has scrolled it.
+  LaunchedEffect(actions.highlightedId) {
+    val highlighted = segments.indexOfFirst { it.id == actions.highlightedId }
+    if (highlighted < 0) return@LaunchedEffect
+    val result = snapshotFlow { layout }.filterNotNull().first()
+    val range = flow.ranges[highlighted]
+    val top = result.getLineTop(result.getLineForOffset(range.first))
+    val bottom = result.getLineBottom(result.getLineForOffset(range.last))
+    requester.bringIntoView(Rect(0f, top, result.size.width.toFloat(), bottom))
   }
   val actionsLabel = stringResource(R.string.pane_segment_actions)
   val sentenceAt = { position: Offset -> layout?.let { segments[flow.segmentAt(it.getOffsetForPosition(position))] } }
