@@ -8,14 +8,30 @@ import android.graphics.Paint
 import android.graphics.RectF
 import android.graphics.pdf.PdfDocument
 import android.text.Layout
+import android.text.SpannableStringBuilder
+import android.text.Spanned
 import android.text.StaticLayout
 import android.text.TextPaint
+import android.text.style.RelativeSizeSpan
+import android.text.style.SuperscriptSpan
 import dev.davidv.translator.library.pdf.PdfPageSize
 import java.io.File
 import java.util.UUID
 
 /** Generates PDFs with the platform [PdfDocument] so tests need no binary fixtures. */
 object TestPdfs {
+  /**
+   * Text wrapped at [widthPt] and drawn with its top-left corner at ([leftPt], [topPt]) in points
+   * from the top-left of the page. [text] may carry spans, such as the one [superscript] makes.
+   */
+  data class TextBox(
+    val text: CharSequence,
+    val leftPt: Float,
+    val topPt: Float,
+    val widthPt: Float,
+    val sizePt: Float = 16f,
+  )
+
   val A4 = PdfPageSize(595f, 842f)
 
   /** Margin around the text of [textPages] and [scannedPage]. */
@@ -24,6 +40,7 @@ object TestPdfs {
   private const val SCAN_DPI = 150f
   private const val POINTS_PER_INCH = 72f
   private const val SCAN_TEXT_SIZE_PT = 16f
+  private const val FOOTNOTE_MARK_SCALE = 0.6f
 
   /** Blank border around the grid; it stays unpainted so tests can check the page background. */
   const val MARGIN_PT = 20f
@@ -99,6 +116,35 @@ object TestPdfs {
     return write(context, document)
   }
 
+  /** One page per entry of [pages], each holding its [TextBox]es in drawing order. */
+  fun boxPages(
+    context: Context,
+    pages: List<List<TextBox>>,
+    size: PdfPageSize = A4,
+  ): File {
+    val document = PdfDocument()
+    pages.forEachIndexed { index, boxes ->
+      val page = document.startPage(PdfDocument.PageInfo.Builder(size.widthPt.toInt(), size.heightPt.toInt(), index + 1).create())
+      for (box in boxes) drawText(page.canvas, box.text, textPaint(box.sizePt), box.widthPt, box.leftPt, box.topPt)
+      document.finishPage(page)
+    }
+    return write(context, document)
+  }
+
+  /** [before], then [mark] raised and at 60 % size like a footnote reference, then [after]. */
+  fun superscript(
+    before: String,
+    mark: String,
+    after: String,
+  ): CharSequence =
+    SpannableStringBuilder(before).apply {
+      val start = length
+      append(mark)
+      setSpan(SuperscriptSpan(), start, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+      setSpan(RelativeSizeSpan(FOOTNOTE_MARK_SCALE), start, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+      append(after)
+    }
+
   /**
    * A single page whose [text] exists only as pixels: it is drawn into a white bitmap at 150 dpi
    * that covers the whole page. The PDF has no text layer, like a scanned page.
@@ -131,9 +177,11 @@ object TestPdfs {
 
   private fun drawText(
     canvas: Canvas,
-    text: String,
+    text: CharSequence,
     paint: TextPaint,
     widthPt: Float,
+    leftPt: Float = TEXT_MARGIN_PT,
+    topPt: Float = TEXT_MARGIN_PT,
   ) {
     val layout =
       StaticLayout.Builder
@@ -141,7 +189,7 @@ object TestPdfs {
         .setAlignment(Layout.Alignment.ALIGN_NORMAL)
         .build()
     canvas.save()
-    canvas.translate(TEXT_MARGIN_PT, TEXT_MARGIN_PT)
+    canvas.translate(leftPt, topPt)
     layout.draw(canvas)
     canvas.restore()
   }
