@@ -105,16 +105,18 @@ class MainActivity : ComponentActivity() {
         ),
       )[TranslatorViewModel::class.java]
 
-    // Deliver any shared input now that the ViewModel exists.
-    sharedImageUri?.let { viewModel.setSharedImageUri(it) }
-    sharedDocumentUri?.let { viewModel.documents.importShared(it) }
-    // A recreated activity sees its launch intent again, but the import or the pending choice
-    // already happened in the view model that survived.
+    // Deliver any shared input now that the ViewModel exists. A recreated activity (rotation, the
+    // camera's portrait lock) sees its launch intent again, but the crop, the import or the
+    // pending choice already happened in the view model that survived.
     if (savedInstanceState == null) {
+      sharedImageUri?.let { viewModel.setSharedImageUri(it) }
+      sharedDocumentUri?.let { viewModel.documents.importShared(it) }
       viewedPdfUri?.let { viewModel.importAndOpen(it) }
       sharedPdfUri?.let { viewModel.offerSharedPdf(it) }
       bookToOpen?.let { viewModel.openBook(it) }
     }
+    sharedImageUri = null
+    sharedDocumentUri = null
     viewedPdfUri = null
     sharedPdfUri = null
     bookToOpen = null

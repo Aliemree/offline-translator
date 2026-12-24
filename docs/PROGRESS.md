@@ -333,3 +333,16 @@ Kaynak: `.superpowers/sdd/2026-12-23-m3-m4-narration/` (defter, görev raporlar�
   - Sentetik satır testi (`#[ignore]`, iki S1 satırı, yerel): şerit CER 0,026 ve 0,200 (kitap OCR'ı 0,026 ve 0,200); tanınan kutuların kapsadığı doğru kelimelerle IoU ortalaması 0,774 ve 0,648; doğru kelime başına en iyi IoU ortalaması 0,660 ve 0,570 (boşluk kaçırınca birleşen kelimeler düşük).
 - Ölçülmedi: S4 (NC set indirilmedi), S2. Tab A9 süre ve bellek ölçümü bekliyor.
 - Bekliyor: sözlük isabeti (±0,10) ve dil modeli eklenmeden eşik kalibrasyonu (Task 13/14/18); tarama Task 14 gelince yerel `word_level`/satır onarımı ortak koda bağlanır (Task 9).
+
+## 2026-12-25 — M5–M7 Task 3 düzeltme turu 1: kamera çıkışı, kayıt hatası, paylaşılan görüntü (birim + emülatör kanıtı; Tab A9 bekliyor)
+- İzin reddedilen kamera ekranında etiketli "Geri" düğmesi (en az 48 dp). Kamera kısayoldan açıldıysa Geri uygulamadan çıkar, çeviri ekranından açıldıysa oraya döner.
+- Fotoğraf kaydedilemezse "Fotoğraf kaydedilemedi. Depolama dolu olabilir." uyarısı; yarım dosya silinir.
+- Kırpma sonrası yalnız kameranın kendi fotoğrafı silinir (ayrı mesaj `setCapturedImage`); dış paylaşım uygulamanın kendi dosyasını sildiremez.
+- Paylaşılan görüntü/belge yalnız ilk `onCreate`'te teslim edilir; döndürme ve dikey kilit aynı görüntüyü yeniden kırpmaya göndermez.
+- Paylaşım kopyası 1 saat korunur; kamera fotoğrafı çeviri ekranından çıkınca silinir. Çevrilen belgeler 24 saatlik açılış süpürmesine girer (DECISIONS).
+- Kamera alt sırası: yan düğmeler 48 dp'yi korur, etiket kalan yerde kırılır. Anlatım notu metni netleşti.
+- Testler (Mac, Robolectric): yeni `ScratchFilesTest` 4 + `LiveCameraControlsTest` 6; eski davranış taklidiyle kırmızı 7/10 → yeşil. Tüm birim paketi 1499/1499.
+- Enstrümantasyon (emulator-5560, emülatör, cihaz değil): `CameraFlowInstrumentedTest` 6/6, `CameraCaptureScratchInstrumentedTest` 2/2 (`captureFileDeletedAfterLeavingResult` artık yeşil; eski MainActivity ile `sharedImageCroppedOnceAcrossRecreation` kırmızı), `FileShareInstrumentedTest` 3/3, `ImageOcrTranslateInstrumentedTest` 1/1 (CER 0,028, sentetik, emülatör). Toplam 12/12.
+- Kök neden: kırmızı yakalama testi model iyileştirmesi değil, Compose test kuralıydı. Kural, uygulamanın efektlerini yalnız test Compose'u beklerken çalıştırır; MainActivity "Optimizing models" ekranında kalıyordu.
+- Tur (`~/OkumaHane-ekranlar/m5-m7/03-kamera/duzeltme-1/`, tablet yatay + telefon dikey, yazı 1,3 ve 2,0): ret ekranında Geri, Geri ile çeviri ekranına dönüş, yazılamaz geçici klasörle kayıt hatası uyarısı, başarılı yakalama → kırpma → iptal (fotoğraf ve kırpma çıktısı silindi), yazı 2,0'da alt sıra.
+- Bekliyor: gerçek dolu depolama ve TalkBack duyurusu, gerçek kamera, Tab A9.

@@ -15,6 +15,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -63,7 +64,7 @@ internal class AppCameraSessionPorts(
  */
 @Composable
 fun rememberCameraSession(ports: CameraSessionPorts?): MutableState<Boolean> {
-  val noteVisible = rememberSaveable { androidx.compose.runtime.mutableStateOf(false) }
+  val noteVisible = rememberSaveable { mutableStateOf(false) }
   DisposableEffect(ports) {
     if (ports?.narrationPlaying() == true) noteVisible.value = true
     ports?.setNarrationBlocked(true)

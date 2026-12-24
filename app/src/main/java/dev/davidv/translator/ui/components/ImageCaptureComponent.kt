@@ -46,7 +46,7 @@ import dev.davidv.translator.copyDocumentUriToCache
 import dev.davidv.translator.displayNameForUri
 import dev.davidv.translator.isImageUri
 import dev.davidv.translator.sizeBytesForUri
-import dev.davidv.translator.storage.isScratchUri
+import dev.davidv.translator.storage.isCameraCaptureUri
 import dev.davidv.translator.storage.scratchFiles
 import dev.davidv.translator.storage.scratchUri
 import kotlinx.coroutines.Dispatchers
@@ -65,6 +65,27 @@ private val filePickerMimeTypes =
     "application/x-subrip",
     "text/x-subrip",
   )
+
+/**
+ * An image waiting for the crop. [cameraCapture] is set only by the live camera's own capture
+ * path: the photo is then the app's scratch file and is deleted when its crop ends. An image that
+ * arrives through a share intent is never deleted, even when its URI names an app scratch file.
+ */
+data class IncomingImage(
+  val uri: Uri,
+  val cameraCapture: Boolean,
+)
+
+/**
+ * The image to delete once its crop ends, or null to keep it. Only a photo from the live camera's
+ * own capture qualifies. Images from share intents belong to their sender, and a share intent that
+ * names one of this app's own scratch files (a share copy, a document being translated) must not
+ * be able to make the app delete it.
+ */
+internal fun deletableCropSource(
+  context: Context,
+  incoming: IncomingImage,
+): Uri? = incoming.uri.takeIf { incoming.cameraCapture && isCameraCaptureUri(context, it) }
 
 internal data class PendingImageImport(
   val sourceUri: Uri?,
@@ -145,7 +166,7 @@ fun rememberImageSourceActions(
   onMessage: (TranslatorMessage) -> Unit,
   from: dev.davidv.translator.Language,
   to: dev.davidv.translator.Language,
-  pendingSharedImage: Flow<Uri>? = null,
+  pendingSharedImage: Flow<IncomingImage>? = null,
 ): ImageSourceActions {
   val context = LocalContext.current
   val scope = rememberCoroutineScope()
@@ -261,11 +282,10 @@ fun rememberImageSourceActions(
 
   if (pendingSharedImage != null) {
     LaunchedEffect(pendingSharedImage) {
-      pendingSharedImage.collect { uri ->
+      pendingSharedImage.collect { incoming ->
+        val uri = incoming.uri
         val cropOutputUri = createTemporaryImageUri(context, "cropped_image")
-        // A camera photo is the app's own scratch file: it is deleted once the crop ends either
-        // way. Images shared by other apps belong to them and are never deleted.
-        val ownScratch = uri.takeIf { isScratchUri(context, it) }
+        val ownScratch = deletableCropSource(context, incoming)
         pendingImport.value = PendingImageImport(sourceUri = ownScratch, cropOutputUri = cropOutputUri)
         Log.d("SharedImage", "Launching crop for shared URI: $uri")
         launchCrop(uri, cropOutputUri)

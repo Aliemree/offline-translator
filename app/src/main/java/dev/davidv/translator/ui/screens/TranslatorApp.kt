@@ -686,8 +686,8 @@ fun TranslatorApp(
             }
 
             composable("main") {
-              // Leaving the translator deletes its share copies and camera photos; a rotation
-              // recreates the screen and keeps them.
+              // Leaving the translator deletes its camera photos and the share copies older than
+              // an hour; a rotation recreates the screen and keeps them.
               DisposableEffect(Unit) {
                 onDispose {
                   if ((context as? Activity)?.isChangingConfigurations != true) deleteTranslatorScratch(context)
@@ -1060,8 +1060,8 @@ fun TranslatorApp(
                   onClose = {
                     if (!navController.popBackStack("main", inclusive = false)) onClose()
                   },
-                  onImageCaptured = { uri ->
-                    viewModel.setSharedImageUri(uri)
+                  onImageReady = { uri, cameraCapture ->
+                    if (cameraCapture) viewModel.setCapturedImage(uri) else viewModel.setSharedImageUri(uri)
                     if (!navController.popBackStack("main", inclusive = false)) {
                       navController.navigate("main") {
                         popUpTo("live_camera") { inclusive = true }

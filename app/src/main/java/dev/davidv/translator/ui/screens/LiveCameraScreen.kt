@@ -167,6 +167,42 @@ private val DEBUG_SHOW_TRACKER_STATUS: Boolean = dev.davidv.translator.BuildConf
 internal fun newCameraCaptureFile(context: Context): File = scratchFiles(context).newFile(CAMERA_CAPTURE_PREFIX, ".jpg")
 
 /**
+ * Takes one "Freeze and translate" photo into a new scratch file. When no file can be made (full
+ * storage) or the camera fails to save, the partial file is deleted and the user is told with a
+ * toast, which TalkBack also reads; [onFailed] then re-enables the button.
+ */
+internal fun runCameraCapture(
+  context: Context,
+  newFile: () -> File,
+  takePicture: (file: File, onSaved: () -> Unit, onFailed: (Exception) -> Unit) -> Unit,
+  onCaptured: (File) -> Unit,
+  onFailed: () -> Unit,
+) {
+  fun fail(
+    message: String,
+    error: Exception,
+    file: File?,
+  ) {
+    Log.e(TAG, message, error)
+    file?.delete()
+    Toast.makeText(context, context.getString(R.string.camera_capture_failed), Toast.LENGTH_LONG).show()
+    onFailed()
+  }
+  val outputFile =
+    try {
+      newFile()
+    } catch (e: java.io.IOException) {
+      fail("No scratch file for the capture", e, null)
+      return
+    }
+  takePicture(
+    outputFile,
+    { onCaptured(outputFile) },
+    { error -> fail("Image capture failed", error, outputFile) },
+  )
+}
+
+/**
  * Holds the activity in portrait while composed. A recreation keeps the lock: on a display that
  * cannot rotate, the lock itself recreates the activity, and unlocking then would recreate it
  * again without end. Leaving the screen for good gives the orientation back.
@@ -198,9 +234,8 @@ fun LiveCameraScreen(
   liveOverlayDefaultEnabled: Boolean,
   catalog: dev.davidv.translator.LanguageCatalog,
   onClose: () -> Unit,
-  onImageCaptured: (Uri) -> Unit,
+  onImageReady: (uri: Uri, cameraCapture: Boolean) -> Unit,
 ) {
-  val context = LocalContext.current
   BackHandler { onClose() }
 
   LockPortraitWhileShown()
@@ -208,13 +243,14 @@ fun LiveCameraScreen(
   // Without the camera an image from the gallery takes the same crop-and-translate path.
   val pickImage =
     rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
-      if (uri != null) onImageCaptured(uri)
+      if (uri != null) onImageReady(uri, false)
     }
 
   CameraPermissionGate(
     rationale = stringResource(R.string.camera_permission_rationale),
     modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background),
     onGallery = { pickImage.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
+    onBack = onClose,
   ) {
     Box(
       modifier =
@@ -234,7 +270,7 @@ fun LiveCameraScreen(
         liveOverlayDefaultEnabled = liveOverlayDefaultEnabled,
         catalog = catalog,
         onClose = onClose,
-        onImageCaptured = onImageCaptured,
+        onImageCaptured = { uri -> onImageReady(uri, true) },
       )
     }
   }
@@ -801,31 +837,26 @@ private fun CameraSurface(
       onCapture = {
         if (isCapturing) return@CameraBottomControls
         isCapturing = true
-        val outputFile =
-          try {
-            newCameraCaptureFile(context)
-          } catch (e: java.io.IOException) {
-            Log.e(TAG, "No scratch file for the capture", e)
-            isCapturing = false
-            return@CameraBottomControls
-          }
-        val outputOptions = ImageCapture.OutputFileOptions.Builder(outputFile).build()
-        imageCapture.takePicture(
-          outputOptions,
-          mainExecutor,
-          object : ImageCapture.OnImageSavedCallback {
-            override fun onImageSaved(results: ImageCapture.OutputFileResults) {
-              val uri = scratchUri(context, outputFile)
-              isCapturing = false
-              onImageCaptured(uri)
-            }
+        runCameraCapture(
+          context = context,
+          newFile = { newCameraCaptureFile(context) },
+          takePicture = { outputFile, onSaved, onFailed ->
+            val outputOptions = ImageCapture.OutputFileOptions.Builder(outputFile).build()
+            imageCapture.takePicture(
+              outputOptions,
+              mainExecutor,
+              object : ImageCapture.OnImageSavedCallback {
+                override fun onImageSaved(results: ImageCapture.OutputFileResults) = onSaved()
 
-            override fun onError(exception: ImageCaptureException) {
-              Log.e(TAG, "Image capture failed", exception)
-              outputFile.delete()
-              isCapturing = false
-            }
+                override fun onError(exception: ImageCaptureException) = onFailed(exception)
+              },
+            )
           },
+          onCaptured = { outputFile ->
+            isCapturing = false
+            onImageCaptured(scratchUri(context, outputFile))
+          },
+          onFailed = { isCapturing = false },
         )
       },
       modifier =
@@ -947,10 +978,14 @@ internal fun CameraBottomControls(
       Spacer(modifier = Modifier.size(48.dp))
     }
 
+    // The side buttons are measured first and keep their 48 dp; the label wraps inside what is left,
+    // so a long label at a large font size cannot squeeze the live-overlay button off the row.
     val captureLabel = stringResource(R.string.camera_freeze_translate)
     Column(
       modifier =
         Modifier
+          .weight(1f, fill = false)
+          .padding(horizontal = 8.dp)
           .testTag(CAMERA_CAPTURE_TAG)
           .clip(RoundedCornerShape(16.dp))
           .clickable(enabled = !isCapturing, role = Role.Button, onClick = onCapture)

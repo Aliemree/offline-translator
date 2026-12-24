@@ -38,6 +38,7 @@ import dev.davidv.translator.TranslatorApplication
 import dev.davidv.translator.TranslatorMessage
 import dev.davidv.translator.library.ImportResult
 import dev.davidv.translator.library.ui.messageFor
+import dev.davidv.translator.ui.components.IncomingImage
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -107,8 +108,8 @@ class TranslatorViewModel(
 
   // Each image reaches the crop once, also when it arrives before the translator screen listens;
   // returning to the screen later must not crop the same, possibly deleted, image again.
-  private val _pendingSharedImage = Channel<Uri>(Channel.BUFFERED)
-  val pendingSharedImage: Flow<Uri> = _pendingSharedImage.receiveAsFlow()
+  private val _pendingSharedImage = Channel<IncomingImage>(Channel.BUFFERED)
+  val pendingSharedImage: Flow<IncomingImage> = _pendingSharedImage.receiveAsFlow()
 
   // Deep link from the system TTS settings ("install voice data"). Conflated so a
   // request raised before the UI is listening is still delivered, exactly once.
@@ -160,8 +161,14 @@ class TranslatorViewModel(
     }
   }
 
+  /** An image from another app or the gallery; it belongs to its sender and is never deleted. */
   fun setSharedImageUri(uri: Uri) {
-    _pendingSharedImage.trySend(uri)
+    _pendingSharedImage.trySend(IncomingImage(uri, cameraCapture = false))
+  }
+
+  /** A photo the live camera just saved in the scratch directory; it is deleted once its crop ends. */
+  fun setCapturedImage(uri: Uri) {
+    _pendingSharedImage.trySend(IncomingImage(uri, cameraCapture = true))
   }
 
   fun requestLanguageManager() {

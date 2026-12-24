@@ -2,7 +2,6 @@ package dev.davidv.translator
 
 import android.content.Context
 import android.content.Intent
-import android.net.Uri
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.Box
@@ -28,25 +27,15 @@ import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
-import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
-import androidx.test.runner.lifecycle.Stage
 import androidx.test.uiautomator.By
 import androidx.test.uiautomator.UiDevice
 import androidx.test.uiautomator.Until
-import dev.davidv.translator.storage.CAMERA_CAPTURE_PREFIX
-import dev.davidv.translator.storage.deleteTranslatorScratch
-import dev.davidv.translator.storage.scratchDir
-import dev.davidv.translator.storage.scratchUri
-import dev.davidv.translator.ui.components.AppCropActivity
 import dev.davidv.translator.ui.components.CameraPermissionGateContent
 import dev.davidv.translator.ui.components.CameraPermissionUi
-import dev.davidv.translator.ui.components.DocAlignActivity
 import dev.davidv.translator.ui.screens.CAMERA_CAPTURE_TAG
 import dev.davidv.translator.ui.screens.CameraBottomControls
-import dev.davidv.translator.ui.screens.newCameraCaptureFile
 import org.junit.After
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -86,6 +75,7 @@ class CameraFlowInstrumentedTest {
   private val settings = context.getString(R.string.camera_open_settings)
   private val gallery = context.getString(R.string.scan_pick_from_gallery)
   private val freeze = context.getString(R.string.camera_freeze_translate)
+  private val back = context.getString(R.string.a11y_back)
 
   private fun showGate(
     ui: CameraPermissionUi,
@@ -125,6 +115,22 @@ class CameraFlowInstrumentedTest {
     compose.onNodeWithText(settings).performScrollTo().assertIsDisplayed().assertHasClickAction().performClick()
     compose.onNodeWithTag("camera").assertDoesNotExist()
     assertTrue(settingsOpened)
+  }
+
+  @Test
+  fun deniedGateOffersABackButton() {
+    var backs = 0
+    setContent {
+      MaterialTheme {
+        CameraPermissionGateContent(CameraPermissionUi.SETTINGS_ONLY, rationale, onAllow = {
+        }, onOpenSettings = {}, onGallery = {}, onBack = { backs++ }) {
+          Box(Modifier.testTag("camera"))
+        }
+      }
+    }
+
+    compose.onNodeWithText(back).assertIsDisplayed().assertHeightIsAtLeast(48.dp).performClick()
+    assertEquals(1, backs)
   }
 
   @Test
@@ -191,57 +197,6 @@ class CameraFlowInstrumentedTest {
     assertEquals(1, captures)
     // Without a flash unit no light button is offered.
     compose.onNodeWithContentDescription(context.getString(R.string.a11y_torch_off)).assertDoesNotExist()
-  }
-
-  @Test
-  fun captureFileDeletedAfterLeavingResult() {
-    // The translator screen needs one installed pair. Copying the test models again would make
-    // the app optimize them first, so a device that already has a pair keeps it.
-    val dataDir = FilePathManager(context, SettingsManager(context).settings).getDataDir()
-    if (dataDir.listFiles().orEmpty().none { it.name.startsWith("model.") }) TestUtils.setupLanguagesForApp()
-    deleteTranslatorScratch(context)
-    // A photo as "Freeze and translate" leaves it: an app scratch file shared through the provider.
-    val capture = newCameraCaptureFile(context)
-    instrumentation.context.assets.open("example.png").use { input -> capture.outputStream().use { input.copyTo(it) } }
-    val uri: Uri = scratchUri(context, capture)
-    assertTrue(capture.name.startsWith(CAMERA_CAPTURE_PREFIX))
-
-    // The capture reaches the translator the way a shared image does: through the crop.
-    val send =
-      Intent(context, MainActivity::class.java)
-        .setAction(Intent.ACTION_SEND)
-        .setType("image/png")
-        .putExtra(Intent.EXTRA_STREAM, uri)
-        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
-    ActivityScenario.launch<MainActivity>(send).use {
-      // The crop screen opens on the photo; leaving it either way ends the photo's use.
-      awaitResumed(AppCropActivity::class.java, DocAlignActivity::class.java)
-      device.pressBack()
-      device.waitForIdle()
-      val deadline = System.currentTimeMillis() + 10_000
-      while (capture.exists() && System.currentTimeMillis() < deadline) Thread.sleep(200)
-      assertFalse("camera photo deleted after its crop and result", capture.exists())
-      assertTrue(scratchDir(context).listFiles().orEmpty().none { it.name.startsWith(CAMERA_CAPTURE_PREFIX) })
-    }
-  }
-
-  // Generous: freshly copied test models are optimized before the translator opens, which takes
-  // minutes on a loaded emulator.
-  private fun awaitResumed(vararg activities: Class<*>) {
-    val deadline = System.currentTimeMillis() + 300_000
-    while (System.currentTimeMillis() < deadline) {
-      var resumed = false
-      instrumentation.runOnMainSync {
-        resumed =
-          ActivityLifecycleMonitorRegistry
-            .getInstance()
-            .getActivitiesInStage(Stage.RESUMED)
-            .any { resumedActivity -> activities.any { it.isInstance(resumedActivity) } }
-      }
-      if (resumed) return
-      Thread.sleep(200)
-    }
-    throw AssertionError("none of ${activities.map { it.simpleName }} opened")
   }
 
   private companion object {

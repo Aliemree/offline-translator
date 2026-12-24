@@ -166,7 +166,7 @@ fun MainScreen(
   onSpeakInput: (String, Language) -> Unit = { _, _ -> },
   onSpeakOutput: (String, Language) -> Unit = { _, _ -> },
   launchMode: LaunchMode,
-  pendingSharedImage: Flow<android.net.Uri>? = null,
+  pendingSharedImage: Flow<dev.davidv.translator.ui.components.IncomingImage>? = null,
   isAutoSource: Boolean = false,
 ) {
   var showFullScreenImage by remember { mutableStateOf(false) }

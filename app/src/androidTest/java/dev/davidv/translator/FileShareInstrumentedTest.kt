@@ -12,8 +12,10 @@ import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.filters.SdkSuppress
 import androidx.test.platform.app.InstrumentationRegistry
+import dev.davidv.translator.storage.SHARED_IMAGE_KEEP_MS
 import dev.davidv.translator.storage.SHARED_IMAGE_PREFIX
 import dev.davidv.translator.storage.scratchDir
+import dev.davidv.translator.ui.screens.newCameraCaptureFile
 import dev.davidv.translator.ui.screens.openDocumentPath
 import dev.davidv.translator.ui.screens.saveImage
 import dev.davidv.translator.ui.screens.shareImageUri
@@ -30,7 +32,8 @@ import java.io.File
 
 /**
  * Files the translator hands to other apps leave through the app's FileProvider with a readable
- * content URI and a read grant, and the shared copies are deleted once the translator is left.
+ * content URI and a read grant; leaving the translator deletes its camera photos and the share
+ * copies older than an hour.
  * Outgoing activity starts are intercepted, so no viewer or share target needs to be installed.
  */
 @RunWith(AndroidJUnit4::class)
@@ -121,18 +124,24 @@ class FileShareInstrumentedTest {
   @Test
   fun scratchFilesSweptAfterLeaving() {
     val bitmap = Bitmap.createBitmap(64, 64, Bitmap.Config.ARGB_8888)
-    lateinit var shared: Uri
+    lateinit var fresh: File
+    lateinit var old: File
+    lateinit var photo: File
     launchMain().use {
-      shared = requireNotNull(runBlocking { saveImage(bitmap, context) })
-      assertTrue(scratchDir(context).listFiles().orEmpty().any { it.name == shared.lastPathSegment })
+      val shared = requireNotNull(runBlocking { saveImage(bitmap, context) })
+      fresh = File(scratchDir(context), requireNotNull(shared.lastPathSegment))
+      assertTrue(fresh.exists())
+      old = File(scratchDir(context), "${SHARED_IMAGE_PREFIX}old.jpg").apply { writeText("x") }
+      old.setLastModified(System.currentTimeMillis() - SHARED_IMAGE_KEEP_MS - 60_000)
+      photo = newCameraCaptureFile(context).apply { writeText("x") }
     }
-    // Closing the activity leaves the translator for good: its share copies go with it.
+    // Closing the activity leaves the translator for good: camera photos go at once, share
+    // copies once a receiving app has had an hour to read them.
     val deadline = System.currentTimeMillis() + 5_000
-    while (System.currentTimeMillis() < deadline &&
-      scratchDir(context).listFiles().orEmpty().any { it.name.startsWith(SHARED_IMAGE_PREFIX) }
-    ) {
-      Thread.sleep(100)
-    }
-    assertFalse(scratchDir(context).listFiles().orEmpty().any { it.name.startsWith(SHARED_IMAGE_PREFIX) })
+    while (System.currentTimeMillis() < deadline && (photo.exists() || old.exists())) Thread.sleep(100)
+    assertFalse("camera photo deleted on leaving", photo.exists())
+    assertFalse("share copy older than an hour deleted on leaving", old.exists())
+    assertTrue("a fresh share copy stays for a receiving app that reads it late", fresh.exists())
+    fresh.delete()
   }
 }

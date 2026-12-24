@@ -65,10 +65,9 @@ class ImageOcrTranslateInstrumentedTest {
   fun sharedTurkishImageIsRecognizedAndTranslated() {
     val catalog = app.catalogRepository.catalog.value
     val english = requireNotNull(catalog.languageByCode("en")) { "English is not in the catalog" }
-    assertTrue(
-      "Turkish translation and OCR packs must be installed for this test",
-      catalog.installedOcrEngines("tr").isNotEmpty(),
-    )
+    val turkish = requireNotNull(catalog.languageByCode("tr")) { "Turkish is not in the catalog" }
+    assertTrue("a Turkish OCR pack must be installed for this test", catalog.installedOcrEngines("tr").isNotEmpty())
+    assertTrue("the Turkish to English translation pair must be installed for this test", catalog.canTranslate(turkish, english))
 
     val result =
       runBlocking {

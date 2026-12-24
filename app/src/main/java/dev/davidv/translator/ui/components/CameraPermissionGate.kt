@@ -15,17 +15,22 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -38,6 +43,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -153,7 +159,9 @@ private tailrec fun Context.findActivity(): Activity? =
  * first time the gate is shown, never earlier. Otherwise [rationale] is shown with "Allow" and,
  * once asked, "Open settings"; "Allow" opens Settings itself only when the system denies without a
  * dialog. [onGallery], when given, stays available in every denied state so pages can still be
- * added without the camera. The state is read again whenever
+ * added without the camera. [onBack], when given, adds a labelled "Back" button to every denied
+ * state, so a screen that has no other controls before the permission is granted is never a dead
+ * end without the system back gesture. The state is read again whenever
  * the screen resumes, so a permission granted in system settings takes effect on return.
  */
 @Composable
@@ -161,6 +169,7 @@ fun CameraPermissionGate(
   rationale: String,
   modifier: Modifier = Modifier,
   onGallery: (() -> Unit)? = null,
+  onBack: (() -> Unit)? = null,
   content: @Composable () -> Unit,
 ) {
   val context = LocalContext.current
@@ -209,6 +218,7 @@ fun CameraPermissionGate(
     onAllow = { request(byTap = true) },
     onOpenSettings = openSettings,
     onGallery = onGallery,
+    onBack = onBack,
     modifier = modifier,
     content = content,
   )
@@ -223,6 +233,7 @@ internal fun CameraPermissionGateContent(
   onOpenSettings: () -> Unit,
   onGallery: (() -> Unit)?,
   modifier: Modifier = Modifier,
+  onBack: (() -> Unit)? = null,
   content: @Composable () -> Unit,
 ) {
   if (ui == CameraPermissionUi.GRANTED) {
@@ -230,13 +241,29 @@ internal fun CameraPermissionGateContent(
     return
   }
   Box(modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+    if (onBack != null) {
+      TextButton(
+        onClick = onBack,
+        modifier =
+          Modifier
+            .align(Alignment.TopStart)
+            .statusBarsPadding()
+            .padding(8.dp)
+            .heightIn(min = 48.dp),
+      ) {
+        Icon(painter = painterResource(R.drawable.arrow_back), contentDescription = null)
+        Spacer(Modifier.width(8.dp))
+        Text(stringResource(R.string.a11y_back), style = MaterialTheme.typography.titleMedium)
+      }
+    }
     Column(
       modifier =
         Modifier
           .widthIn(max = 600.dp)
           .fillMaxWidth()
           .verticalScroll(rememberScrollState())
-          .padding(24.dp),
+          // Below the back button, so a long explanation at a large font size never runs under it.
+          .padding(start = 24.dp, end = 24.dp, bottom = 24.dp, top = if (onBack != null) 72.dp else 24.dp),
       verticalArrangement = Arrangement.spacedBy(12.dp),
       horizontalAlignment = Alignment.CenterHorizontally,
     ) {
