@@ -642,6 +642,14 @@
     <string name="scan_mode_summary">%1$d Hibrit · %2$d Görüntü</string>
     <string name="scan_need_ocr_pack">Metin tanıma için paket indir</string>
     <string name="scan_need_ocr_pack_note">Metin tanıma kurulu değil. Kurulana kadar sayfalar yalnız resim olarak kaydedilir.</string>
+    <string name="scan_pack_failed">İndirme tamamlanamadı. İnternet bağlantınızı kontrol edip tekrar deneyin.</string>
+    <string name="scan_pack_retry">Tekrar dene</string>
+    <string name="scan_pack_not_listed">Paket indirme listesinde yok. Dil yöneticisini açıp listeyi yenileyin, sonra tekrar deneyin.</string>
+    <string name="scan_quality_pack_note">Türkçe metin için daha iyi bir paket var. ı, ş ve ğ harflerini daha doğru okur. Kitaplıktaki taranmış kitaplar açıldığında yeniden okunur.</string>
+    <string name="scan_quality_pack_download">Daha iyi paketi indir</string>
+    <string name="scan_handwriting_no_recognition">El yazısı tanıma henüz yok. Sayfalar resim olarak kaydedilir.</string>
+    <string name="scan_export_cancelling">Durduruluyor…</string>
+    <string name="scan_export_cancelling_hint">Önce işlenen sayfa bitiyor. Bu, yarım dakika kadar sürebilir.</string>
     <string name="scan_export_notification">PDF yapılıyor</string>
     <string name="scan_cancel">İptal</string>
     <string name="scan_export_channel">Taramalardan PDF yapma</string>

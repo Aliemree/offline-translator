@@ -9,11 +9,11 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use image::{DynamicImage, RgbaImage};
-use translator::ocr::RecognizedTextLine;
+use translator::ocr::{DetectedTextBox, RecognizedTextLine};
 use translator::ocr_runtime::{recognizer_script_for_language, route_ppocr_predictions};
 use translator::{LanguageCode, PpocrScript};
 use translator_ocr::engine::OcrEngine;
-use translator_ocr::ppocr::{PpocrEngine, PpocrProfile, PpocrRecognizerSpec};
+use translator_ocr::ppocr::{PpocrEngine, PpocrProfile, PpocrRecognizerSpec, PpocrScriptClass};
 
 use crate::uniffi_catalog::{CatalogError, CatalogHandle};
 
@@ -51,10 +51,12 @@ static CATALOG_ENGINE: Mutex<Option<OcrEngine>> = Mutex::new(None);
 ///
 /// `pixels_addr` must point to `width * height * 4` readable bytes of a
 /// locked `ARGB_8888` bitmap (RGBA byte order in memory) that stays locked
-/// for the duration of the call. With `latin_v5`, every line is read with the
-/// Latin v5 recognizer. Without it, the catalog engine reads lines with the
-/// recognizer for `language_code`, or routes each line by script when no
-/// language is given. Blank lines are dropped.
+/// for the duration of the call. With `latin_v5` and a language, every line is
+/// read with the Latin v5 recognizer; without a language, Latin lines are and
+/// lines of other scripts go to the catalog engine (see `recognize_lines`).
+/// Without `latin_v5`, the catalog engine reads lines with the recognizer for
+/// `language_code`, or routes each line by script when no language is given.
+/// Blank lines are dropped.
 #[uniffi::export]
 pub fn ocr_page_lines(
     catalog: Arc<CatalogHandle>,
@@ -81,8 +83,12 @@ pub fn ocr_page_lines(
 /// Detects and recognises the text lines of one page image in a single pass,
 /// with the recognizer script used for each line (1:1 with the lines).
 ///
-/// With `latin_v5`, every line is read with the Latin v5 recognizer. Without
-/// it, the catalog engine reads lines with the recognizer for
+/// With `latin_v5` and a language, every line is read with the Latin v5
+/// recognizer. With `latin_v5` and no language, the catalog engine's script
+/// classifier routes each line: Latin lines are read with Latin v5, lines of
+/// another installed script with the catalog engine, and lines of a script
+/// with no installed recognizer are left unread (`latin_v5_line_routes`).
+/// Without `latin_v5`, the catalog engine reads lines with the recognizer for
 /// `language_code`, or routes each line by script when no language is given.
 /// Dropped boxes come back as lines with empty text.
 ///
@@ -125,26 +131,29 @@ fn recognize_engine_lines(
     let threads = catalog.session().cpu_topology().performance_cores();
     match latin_v5 {
         Some(models) => {
-            let engine = latin_v5_engine(models, threads)?;
-            let boxes = engine.detect_only_image(image, PpocrProfile::Still)?;
+            let latin = latin_v5_engine(models, threads)?;
+            let boxes = latin.detect_only_image(image, PpocrProfile::Still)?;
             check()?;
-            let scripts = vec![PpocrScript::Latin; boxes.len()];
-            let lines = engine.recognize_text_in_boxes_image(
-                image,
-                &boxes,
-                &scripts,
-                PpocrProfile::Still,
-                None,
-            )?;
-            Ok((lines, scripts))
+            // A given language is a Latin one: the Latin v5 files are passed only for the
+            // quality pack's languages. Without one the page may hold other scripts, which the
+            // catalog engine classifies and reads; the Latin v5 recognizer reads Latin lines only.
+            let (routes, other) = match language_code {
+                Some(_) => (vec![Some(PpocrScript::Latin); boxes.len()], None),
+                None => {
+                    let other = catalog_engine(catalog, threads).ok();
+                    let routes = match &other {
+                        Some(engine) => latin_v5_page_routes(engine, image, &boxes),
+                        None => vec![Some(PpocrScript::Latin); boxes.len()],
+                    };
+                    (routes, other)
+                }
+            };
+            check()?;
+            recognize_routed(&latin, other.as_deref(), image, &boxes, &routes, &check)
         }
         None => {
             let snapshot = catalog.snapshot();
-            let engine = CATALOG_ENGINE
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .get_or_insert_with(|| OcrEngine::new(threads))
-                .engine(&snapshot)?;
+            let engine = catalog_engine(catalog, threads)?;
             let boxes = engine.detect_only_image(image, PpocrProfile::Still)?;
             check()?;
             let scripts = match language_code {
@@ -180,6 +189,159 @@ fn recognize_engine_lines(
             )?;
             Ok((lines, scripts))
         }
+    }
+}
+
+/// The catalog's OCR engine, loaded once and kept warm until the installed
+/// OCR packs change.
+fn catalog_engine(
+    catalog: &CatalogHandle,
+    threads: NonZeroUsize,
+) -> Result<Arc<PpocrEngine>, CatalogError> {
+    let snapshot = catalog.snapshot();
+    Ok(CATALOG_ENGINE
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .get_or_insert_with(|| OcrEngine::new(threads))
+        .engine(&snapshot)?)
+}
+
+/// The recognizer script of each detected strip of a page read with the
+/// Latin v5 recognizer and no known language, `None` for a strip left unread.
+///
+/// The catalog engine's script classifier labels the strips and its router
+/// picks an installed recognizer for each. When the classifier is missing or
+/// fails, every strip is Latin, as before classification existed.
+fn latin_v5_page_routes(
+    catalog_engine: &PpocrEngine,
+    image: &DynamicImage,
+    boxes: &[DetectedTextBox],
+) -> Vec<Option<PpocrScript>> {
+    let all_latin = || vec![Some(PpocrScript::Latin); boxes.len()];
+    let Ok(predictions) = catalog_engine.classify_text_boxes_image(image, boxes, None) else {
+        return all_latin();
+    };
+    let classes: Vec<Option<PpocrScriptClass>> =
+        predictions.iter().map(|p| p.map(|p| p.class)).collect();
+    // A router error means no strip got an installed recognizer's label; the
+    // classes still tell which strips are not Latin.
+    let routed = route_ppocr_predictions(catalog_engine, &predictions, boxes)
+        .unwrap_or_else(|_| vec![PpocrScript::Latin; boxes.len()]);
+    latin_v5_line_routes(&classes, &routed)
+}
+
+/// Keeps the Latin recognizer away from text it cannot read.
+///
+/// The script classifier labels some Turkish lines as Cyrillic (measured on a
+/// printed Turkish page: two of seven lines at 85–89 %), so a Cyrillic label
+/// is not trusted on a page read with the Latin v5 recognizer: such a strip
+/// is read as Latin. Any other foreign label is: a strip with one but routed
+/// to Latin (no recognizer for its script is installed) is left unread. On a
+/// page where at least half of the classified strips carry a trusted foreign
+/// label, an unclassified strip routed to Latin is left unread too: reading it
+/// as Latin gives letters that are not on the page. Every other strip keeps
+/// its route.
+pub(crate) fn latin_v5_line_routes(
+    classes: &[Option<PpocrScriptClass>],
+    routed: &[PpocrScript],
+) -> Vec<Option<PpocrScript>> {
+    let foreign_class =
+        |c: PpocrScriptClass| !matches!(c, PpocrScriptClass::Latin | PpocrScriptClass::Cyrillic);
+    let classified = classes.iter().filter(|c| c.is_some()).count();
+    let foreign = classes
+        .iter()
+        .filter(|c| c.is_some_and(foreign_class))
+        .count();
+    let foreign_page = classified > 0 && foreign * 2 >= classified;
+    classes
+        .iter()
+        .zip(routed)
+        .map(|(class, &script)| {
+            let script = match script {
+                PpocrScript::Cyrillic | PpocrScript::Eslav => PpocrScript::Latin,
+                other => other,
+            };
+            let unreadable = script == PpocrScript::Latin
+                && match class {
+                    Some(class) => foreign_class(*class),
+                    None => foreign_page,
+                };
+            (!unreadable).then_some(script)
+        })
+        .collect()
+}
+
+/// Recognises each strip with the engine of its route: Latin strips with the
+/// Latin v5 recognizer, other scripts with the catalog engine. A strip without
+/// a route, or of another script when the catalog engine is not loaded, comes
+/// back as an empty line, so the output stays 1:1 with `boxes`.
+fn recognize_routed(
+    latin: &PpocrEngine,
+    other: Option<&PpocrEngine>,
+    image: &DynamicImage,
+    boxes: &[DetectedTextBox],
+    routes: &[Option<PpocrScript>],
+    check: &dyn Fn() -> Result<(), CatalogError>,
+) -> Result<(Vec<RecognizedTextLine>, Vec<PpocrScript>), CatalogError> {
+    let mut lines: Vec<RecognizedTextLine> = boxes.iter().map(empty_line).collect();
+    let scripts: Vec<PpocrScript> = routes
+        .iter()
+        .map(|route| route.unwrap_or(PpocrScript::Latin))
+        .collect();
+    let latin_strips: Vec<usize> = (0..boxes.len())
+        .filter(|&i| routes[i] == Some(PpocrScript::Latin))
+        .collect();
+    recognize_strips(latin, image, boxes, &scripts, &latin_strips, &mut lines)?;
+    if let Some(other) = other {
+        let other_strips: Vec<usize> = (0..boxes.len())
+            .filter(|&i| routes[i].is_some_and(|s| s != PpocrScript::Latin))
+            .collect();
+        if !other_strips.is_empty() {
+            check()?;
+            recognize_strips(other, image, boxes, &scripts, &other_strips, &mut lines)?;
+        }
+    }
+    Ok((lines, scripts))
+}
+
+/// Recognises the strips at `indices` with `engine` and stores each line at
+/// its strip's place in `lines`.
+fn recognize_strips(
+    engine: &PpocrEngine,
+    image: &DynamicImage,
+    boxes: &[DetectedTextBox],
+    scripts: &[PpocrScript],
+    indices: &[usize],
+    lines: &mut [RecognizedTextLine],
+) -> Result<(), CatalogError> {
+    if indices.is_empty() {
+        return Ok(());
+    }
+    let picked: Vec<DetectedTextBox> = indices.iter().map(|&i| boxes[i].clone()).collect();
+    let picked_scripts: Vec<PpocrScript> = indices.iter().map(|&i| scripts[i]).collect();
+    let read = engine.recognize_text_in_boxes_image(
+        image,
+        &picked,
+        &picked_scripts,
+        PpocrProfile::Still,
+        None,
+    )?;
+    for (&i, line) in indices.iter().zip(read) {
+        lines[i] = line;
+    }
+    Ok(())
+}
+
+/// The line of a strip left unread: the strip's box with no text.
+fn empty_line(strip: &DetectedTextBox) -> RecognizedTextLine {
+    RecognizedTextLine {
+        rect: strip.rect,
+        oriented_box: strip.oriented_box.clone(),
+        text: String::new(),
+        confidence: 0.0,
+        source_code: None,
+        firings: Vec::new(),
+        visual_firings: Vec::new(),
     }
 }
 
@@ -392,6 +554,92 @@ mod tests {
         assert_eq!(restore_eastern_digit_runs("سنه 1326"), "سنه 1326");
         assert_eq!(restore_eastern_digit_runs("ماده ٣."), "ماده ٣.");
         assert_eq!(restore_eastern_digit_runs(""), "");
+    }
+
+    #[test]
+    fn latin_v5_leaves_strips_of_a_script_without_recognizer_unread() {
+        use PpocrScriptClass as C;
+        // An Arabic page with only the Latin recognizer installed: the router
+        // sends every strip to Latin, none may be read with it.
+        let classes = [Some(C::Arabic), Some(C::Arabic), None, Some(C::Arabic)];
+        let routed = [PpocrScript::Latin; 4];
+        assert_eq!(latin_v5_line_routes(&classes, &routed), vec![None; 4]);
+    }
+
+    #[test]
+    fn latin_v5_reads_latin_strips_and_routes_installed_scripts() {
+        use PpocrScriptClass as C;
+        let classes = [Some(C::Latin), Some(C::Arabic), None, Some(C::Latin)];
+        let routed = [
+            PpocrScript::Latin,
+            PpocrScript::Arabic,
+            PpocrScript::Latin,
+            PpocrScript::Latin,
+        ];
+        assert_eq!(
+            latin_v5_line_routes(&classes, &routed),
+            vec![
+                Some(PpocrScript::Latin),
+                Some(PpocrScript::Arabic),
+                Some(PpocrScript::Latin),
+                Some(PpocrScript::Latin),
+            ]
+        );
+    }
+
+    #[test]
+    fn latin_v5_drops_a_latin_misread_on_a_mostly_foreign_page() {
+        use PpocrScriptClass as C;
+        // Classes as measured on a printed Ottoman page with only the Latin
+        // recognizer installed: the unclassified strips are not read as Latin.
+        let classes = [
+            None,
+            Some(C::Arabic),
+            Some(C::Arabic),
+            None,
+            Some(C::Latin),
+            Some(C::Arabic),
+        ];
+        let routed = [PpocrScript::Latin; 6];
+        assert_eq!(
+            latin_v5_line_routes(&classes, &routed),
+            vec![None, None, None, None, Some(PpocrScript::Latin), None]
+        );
+    }
+
+    #[test]
+    fn latin_v5_reads_turkish_lines_labelled_cyrillic() {
+        use PpocrScriptClass as C;
+        // Classes as measured on a printed Turkish page; with a Cyrillic
+        // recognizer installed the router would send two lines to it.
+        let classes = [
+            None,
+            Some(C::Cyrillic),
+            Some(C::Cyrillic),
+            None,
+            Some(C::Latin),
+        ];
+        let routed = [
+            PpocrScript::Latin,
+            PpocrScript::Cyrillic,
+            PpocrScript::Eslav,
+            PpocrScript::Latin,
+            PpocrScript::Latin,
+        ];
+        assert_eq!(
+            latin_v5_line_routes(&classes, &routed),
+            vec![Some(PpocrScript::Latin); 5]
+        );
+    }
+
+    #[test]
+    fn latin_v5_reads_an_unclassified_latin_page() {
+        let classes = [None, None];
+        let routed = [PpocrScript::Latin; 2];
+        assert_eq!(
+            latin_v5_line_routes(&classes, &routed),
+            vec![Some(PpocrScript::Latin); 2]
+        );
     }
 
     #[test]

@@ -98,6 +98,9 @@ class ScanRepository(
 
   suspend fun pages(sessionId: String): List<ScanPageEntity> = pageDao.pages(sessionId)
 
+  /** The stored row of page [pageId], null when it does not exist. */
+  suspend fun page(pageId: String): ScanPageEntity? = pageDao.get(pageId)
+
   /**
    * Adds a camera capture as the last page. [write] receives a scratch file in the session
    * directory and must leave the complete image in it (CameraX writes there directly). The image

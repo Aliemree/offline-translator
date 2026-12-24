@@ -39,8 +39,11 @@ const val SCANNED_IMAGE_COVERAGE = 0.5f
  * reused while their extractor version is current.
  *
  * With [textLayerAuthoritative] (a book the app wrote from a scan) the text layer is the app's own
- * recognition: any letters in it are the page's text, however few, and the page is not read by OCR
- * again. A page without letters (an Image page of such a book) is still read by OCR.
+ * recognition: any word of two or more letters in it makes it the page's text, however short, and
+ * the page is not read by OCR again. A page without such a word (an Image page of such a book, or
+ * a stray mark read as one letter) is still read by OCR. A page whose layer [catalogTextLayer]
+ * says the catalog recognizer read is read by OCR again once the Latin v5 recognizer reads the
+ * page's language, and that OCR replaces the layer, cached text included.
  *
  * Text-layer boxes are scaled to the renderer's page size ([rendererSizes]) so they land on the
  * drawn page; OCR boxes are measured on a rendered bitmap and already match it. OCR runs through
@@ -59,6 +62,7 @@ class PageTextSource(
   private val scope: CoroutineScope,
   private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
   private val textLayerAuthoritative: Boolean = false,
+  private val catalogTextLayer: (pageIndex: Int) -> Boolean = { false },
 ) {
   /**
    * One shared extraction of a page. It runs in [scope], not in a caller, so a caller that leaves
@@ -238,7 +242,8 @@ class PageTextSource(
     val variantFits = language == null || row.extractorVersion == version(base, language)
     val current =
       when (base) {
-        TEXT_VERSION, EMPTY_VERSION, OCR_LATIN_V5_VERSION -> true
+        TEXT_VERSION -> !readsAgain(pageIndex, language)
+        EMPTY_VERSION, OCR_LATIN_V5_VERSION -> true
         TEXT_WITHOUT_OCR_VERSION -> !withContext(ioDispatcher) { engine.ocrReady() }
         OCR_DEFAULT_VERSION -> ocrModelsFor(language) == null
         else -> false
@@ -279,7 +284,11 @@ class PageTextSource(
     val classified = PageFurniture.classify(page, neighbors, PageOrigin.TEXT, language)
     val letters = classified.body.letterCount()
     val text by lazy { textPage(pageIndex, page, classified, PageOrigin.TEXT) }
-    if (letters >= MIN_BODY_LETTERS || (textLayerAuthoritative && letters > 0)) return text to TEXT_VERSION
+    if (page.imageCoverage >= SCANNED_IMAGE_COVERAGE && readsAgain(pageIndex, language) && withContext(ioDispatcher) { engine.ocrReady() }) {
+      val ocr = ocrPage(pageIndex, page, neighbors, language, extraction)
+      if (ocr.lines.letterCount() > 0) return ocr to OCR_LATIN_V5_VERSION
+    }
+    if (letters >= MIN_BODY_LETTERS || (textLayerAuthoritative && classified.body.hasWord())) return text to TEXT_VERSION
     if (page.imageCoverage >= SCANNED_IMAGE_COVERAGE) {
       if (!withContext(ioDispatcher) { engine.ocrReady() }) {
         // A short text layer on an image (a cover title, a watermark on a scan) is kept rather
@@ -389,6 +398,15 @@ class PageTextSource(
   }
 
   /**
+   * True when the text layer of [pageIndex] was read by the catalog recognizer and the Latin v5
+   * recognizer now reads [language]: the page is then read by OCR again.
+   */
+  private suspend fun readsAgain(
+    pageIndex: Int,
+    language: String?,
+  ): Boolean = catalogTextLayer(pageIndex) && ocrModelsFor(language) != null
+
+  /**
    * The Latin v5 recognizer is used for the languages it was measured on, when installed; a
    * regional tag counts as its language, as in the pane's quality hint.
    */
@@ -433,6 +451,12 @@ class PageTextSource(
 }
 
 private fun List<TextLine>.letterCount(): Int = sumOf { line -> line.text.count(Char::isLetter) }
+
+/** True when a line holds a word of at least two letters, not only stray marks or single letters. */
+private fun List<TextLine>.hasWord(): Boolean =
+  any { line -> line.text.split(WORD_GAP).any { word -> word.count(Char::isLetter) >= 2 } }
+
+private val WORD_GAP = Regex("""\s+""")
 
 /**
  * [tag] in catalog form ("zh-Hant" gives "zh_hant"); any Turkish tag ("tr-TR") becomes "tr", the

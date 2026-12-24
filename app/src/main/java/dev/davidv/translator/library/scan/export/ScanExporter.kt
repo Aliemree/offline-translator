@@ -77,10 +77,14 @@ import java.util.concurrent.atomic.AtomicBoolean
  *
  * Each page that may carry text (not an Image page) is recognized by the recognizer of the
  * session's kind ([recognizers]) unless it already has a recognition of its current processed
- * image, and [PdfModeRule] picks its PDF mode from the result. The words are stored next to the
+ * image by that recognizer's current version, and [PdfModeRule] picks its PDF mode from the
+ * result. The words are stored next to the
  * page (`rec_<page>_v<version>.json`, [RecognizedPageJson]) and handed to the writer for a Hybrid
  * page's invisible text layer. A page whose recognition fails, finds no text or needs a missing
  * pack is written as an image and counted in [ExportResult.unsearchablePages]; the export goes on.
+ * The book's origin data records the recognizer version of every page with a text layer
+ * ([PdfPageMeta.recognizerVersion]); its document-level [ScanOriginMeta.recognizerVersion] names
+ * the first such page's.
  *
  * Processing, recognition, page encoding and the check run one at a time on [heavy] at
  * [HeavyWorkQueue.PRIORITY_VISIBLE_PAGE], so the export never runs next to page OCR or
@@ -237,10 +241,12 @@ class ScanExporter(
           written +=
             PdfPageMeta(
               scanPage = index,
-              mode = decision.mode.name,
+              // A page that got no text layer is a picture, whatever mode was asked for it.
+              mode = if (result.searchable) decision.mode.name else PdfPageMode.IMAGE.name,
               verified = review == ReviewState.REVIEWED,
               flagged = recognized?.let(PdfModeRule::flaggedWords) ?: 0,
               appendedOriginal = false,
+              recognizerVersion = layer?.recognizerVersion?.takeIf { result.searchable },
             )
         }
         heavy.run(WorkPriority(HeavyWorkQueue.PRIORITY_VISIBLE_PAGE)) { pdf.finish() }
@@ -285,10 +291,12 @@ class ScanExporter(
 
     /**
      * The recognition of [page]'s current processed image: the stored one when it was read from
-     * this image, else a new one from [recognizer], which is stored with the page. Without a
-     * recognizer, or when it needs a pack, the page has none; a recognizer error is recorded as
-     * [RecognitionStatus.FAILED] and the export goes on. Cancelling the export cancels the
-     * recognition.
+     * this image by [recognizer] at its current [PageRecognizer.version], else a new one from
+     * [recognizer], which is stored with the page under the recognizer's id and version. A stored
+     * result (words or no text) of another recognizer or version is kept only while [recognizer]
+     * cannot run or when the user reviewed the page. Without a recognizer, or when it needs a pack,
+     * the page has none; a recognizer error is recorded as [RecognitionStatus.FAILED] and the
+     * export goes on. Cancelling the export cancels the recognition.
      */
     private suspend fun recognition(
       page: ScanPageEntity,
@@ -300,17 +308,27 @@ class ScanExporter(
     ): Recognition {
       val name = ScanFiles.recognitionName(page.id, page.processedVersion)
       val file = File(files.sessionDir(session.id), name)
-      if (page.recognitionName == name) {
-        when (page.recognitionStatus) {
-          RecognitionStatus.NO_TEXT.name -> return Recognition(page, null, RecognitionStatus.NO_TEXT)
-          RecognitionStatus.DONE.name -> stored(file)?.let { return Recognition(page, it, RecognitionStatus.DONE) }
+      val storedStatus = RecognitionStatus.entries.firstOrNull { it.name == page.recognitionStatus }
+      val earlier =
+        if (page.recognitionName == name && (storedStatus == RecognitionStatus.DONE || storedStatus == RecognitionStatus.NO_TEXT)) {
+          stored(file)
+        } else {
+          null
+        }
+      val availability = recognizer?.availability()
+      if (earlier != null && storedStatus != null) {
+        // A result of another recognizer or model is read again once that one can run; a page
+        // the user reviewed keeps its words, and so does every page while no recognizer can run.
+        val current = recognizer != null && earlier.recognizerId == recognizer.id && earlier.recognizerVersion == recognizer.version
+        if (current || availability != Availability.Ready || page.reviewState == ReviewState.REVIEWED.name) {
+          return Recognition(page, earlier.takeIf { storedStatus == RecognitionStatus.DONE }, storedStatus)
         }
       }
       if (recognizer == null) return Recognition(page, null, RecognitionStatus.NONE)
-      when (recognizer.availability()) {
+      when (availability) {
         Availability.Ready -> Unit
         is Availability.NeedsPack -> return Recognition(record(page, null, RecognitionStatus.NO_PACK), null, RecognitionStatus.NO_PACK)
-        Availability.Unsupported -> return Recognition(page, null, RecognitionStatus.NONE)
+        Availability.Unsupported, null -> return Recognition(page, null, RecognitionStatus.NONE)
       }
       collector.emit(ExportProgress.Page(index, total, ExportStage.RECOGNIZING))
       val image = files.processed(session.id, page.processedName!!)
@@ -319,7 +337,7 @@ class ScanExporter(
           heavy.run(WorkPriority(HeavyWorkQueue.PRIORITY_VISIBLE_PAGE)) {
             val (width, height) = imageSize(image)
             stoppable(cancel) { recognizer.recognize(ProcessedPage(page.id, image.path, width, height, index), cancel) }
-          }
+          }.copy(recognizerId = recognizer.id, recognizerVersion = recognizer.version)
         } catch (e: CancellationException) {
           throw e
         } catch (e: Exception) {
@@ -340,7 +358,7 @@ class ScanExporter(
       status: RecognitionStatus,
     ): ScanPageEntity {
       repo.setRecognition(page, name, status)
-      return repo.pages(session.id).firstOrNull { it.id == page.id } ?: page
+      return repo.page(page.id) ?: page
     }
 
     /** The recognition in [file], or null when it is missing or unreadable (it is then made again). */
@@ -432,13 +450,13 @@ class ScanExporter(
       total: Int,
       collector: FlowCollector<ExportProgress>,
     ): ScanPageEntity? {
-      var current = repo.pages(session.id).firstOrNull { it.id == page.id } ?: return null
+      var current = repo.page(page.id) ?: return null
       if (current.processedName != null && files.processed(session.id, current.processedName!!).isFile) return current
       collector.emit(ExportProgress.Page(index, total, ExportStage.PROCESSING))
       if (current.quadJson == null) {
         when (val found = outlines.findAndStore(current)) {
           is OutlineResult.Stored -> current = found.page
-          OutlineResult.Skipped -> current = repo.pages(session.id).firstOrNull { it.id == page.id } ?: return null
+          OutlineResult.Skipped -> current = repo.page(page.id) ?: return null
           OutlineResult.Unreadable -> return null
         }
       }
@@ -457,7 +475,7 @@ class ScanExporter(
           repo.setProcessed(row, name)
         }
       }
-      val stored = repo.pages(session.id).firstOrNull { it.id == page.id } ?: return null
+      val stored = repo.page(page.id) ?: return null
       val processed = stored.processedName ?: return null
       return stored.takeIf { files.processed(session.id, processed).isFile }
     }

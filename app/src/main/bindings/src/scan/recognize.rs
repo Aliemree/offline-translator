@@ -28,9 +28,12 @@ pub const PRINTED_RECOGNIZER_ID: &str = "printed-ppocr";
 
 /// Recognises the printed text of a processed page.
 ///
-/// With `latin_v5`, every line is read with the Latin v5 recognizer;
-/// otherwise the catalog recognizer for `language_code` is used, or each line
-/// is routed by script when no language is given. Printed words carry the
+/// With `latin_v5`, Latin lines are read with the Latin v5 recognizer and,
+/// when no language is given, lines of other scripts with the catalog engine
+/// or not at all when no recognizer reads their script
+/// (`book_ocr::recognize_lines`); without it the catalog recognizer for
+/// `language_code` is used, or each line is routed by script when no language
+/// is given. Printed words carry the
 /// confidence of their line and the level `Ok`: the recognizer reports no
 /// per-word confidence.
 #[uniffi::export]
@@ -406,6 +409,89 @@ mod tests {
             scan_error(CatalogError::Cancelled),
             ScanError::Cancelled
         ));
+    }
+
+    /// Reads a real Arabic-script page and a real Turkish page with the Latin v5
+    /// recognizer and no language, with a catalog whose only recognizer is
+    /// Latin (`OKUMAHANE_CATALOG_PACKS`, the installed pack directory):
+    /// the Arabic-script page gives almost no Latin letters and the Turkish
+    /// page keeps its words. `OKUMAHANE_ARABIC_PAGE` and
+    /// `OKUMAHANE_TURKISH_PAGE` are the processed page images.
+    #[test]
+    #[ignore = "needs local OCR models and page images"]
+    fn latin_v5_without_language_leaves_arabic_script_unread() {
+        use crate::book_translate::test_support::catalog_handle;
+
+        let env = |key: &str| std::env::var(key).unwrap_or_else(|_| panic!("{key}"));
+        let base = std::path::PathBuf::from(env("OKUMAHANE_OCR_MODELS"));
+        let path_of = |rel: &str| base.join(rel).to_string_lossy().into_owned();
+        let models = LatinV5Models {
+            detector_path: path_of("ppocr/PP-OCRv6/PP-OCRv6_tiny_det_int8.mnn"),
+            recognizer_path: path_of("ppocr/PP-OCRv5/latin_PP-OCRv5_mobile_rec_infer_int8.mnn"),
+            keys_path: path_of("ppocr/PP-OCRv5/latin_PP-OCRv5_keys.txt"),
+        };
+        let catalog = catalog_handle(&env("OKUMAHANE_CATALOG_PACKS"));
+        let read_as = |page: String, language: Option<String>| {
+            let started = std::time::Instant::now();
+            let read = recognize_printed_page(
+                catalog.clone(),
+                page,
+                language,
+                Some(models.clone()),
+                CancelToken::new(),
+            )
+            .expect("recognize");
+            let text: Vec<String> = read
+                .lines
+                .iter()
+                .map(|l| {
+                    l.words
+                        .iter()
+                        .map(|w| w.text.as_str())
+                        .collect::<Vec<_>>()
+                        .join(" ")
+                })
+                .collect();
+            (text, started.elapsed())
+        };
+        let read = |page: String| read_as(page, None);
+        let ascii_letters = |lines: &[String]| -> usize {
+            lines
+                .iter()
+                .map(|l| l.chars().filter(char::is_ascii_alphabetic).count())
+                .sum()
+        };
+
+        let (arabic, arabic_time) = read(env("OKUMAHANE_ARABIC_PAGE"));
+        eprintln!(
+            "arabic-script page in {arabic_time:?}: {} lines, {} Latin letters: {arabic:?}",
+            arabic.len(),
+            ascii_letters(&arabic)
+        );
+        let (turkish, turkish_time) = read(env("OKUMAHANE_TURKISH_PAGE"));
+        eprintln!(
+            "turkish page in {turkish_time:?}: {} lines, {} Latin letters",
+            turkish.len(),
+            ascii_letters(&turkish)
+        );
+
+        // The same Turkish page read as Turkish (every line with Latin v5) is the reference.
+        let (reference, _) = read_as(env("OKUMAHANE_TURKISH_PAGE"), Some("tr".into()));
+        eprintln!(
+            "turkish page as Turkish: {} lines, {} Latin letters: {reference:?}",
+            reference.len(),
+            ascii_letters(&reference)
+        );
+        eprintln!("turkish page without language: {turkish:?}");
+
+        assert!(
+            ascii_letters(&arabic) < 40,
+            "Latin letters read on an Arabic-script page: {arabic:?}"
+        );
+        assert!(
+            ascii_letters(&turkish) * 10 >= ascii_letters(&reference) * 9,
+            "Turkish page lost text without a language: {turkish:?} vs {reference:?}"
+        );
     }
 
     /// Renders a Turkish line from a synthetic PDF as a 300 dpi processed

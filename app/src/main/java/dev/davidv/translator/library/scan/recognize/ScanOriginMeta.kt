@@ -11,8 +11,8 @@ import kotlinx.serialization.json.Json
  * [sessionId], [kind], [pages], [preset] and [pageStamp] link the book to its scan session: the
  * library finds a session's book by [sessionId], and an export compares [pageStamp] (the
  * `id:processedVersion` list of the written pages, comma-separated) to tell whether a book was made
- * from the same pages. [recognizer] and [recognizerVersion] name the recognizer whose text the
- * PDF carries, null when no page was recognized. [pdfPages] lists the scan pages in PDF order; a
+ * from the same pages. [recognizer] and [recognizerVersion] name the recognizer of the first page
+ * with text, null when no page has any; each page's own version is in [PdfPageMeta.recognizerVersion]. [pdfPages] lists the scan pages in PDF order; a
  * book written before this list existed has none, and all its pages read as images.
  */
 @Serializable
@@ -56,7 +56,9 @@ data class ScanOriginMeta(
  * One scan page in the PDF. [scanPage] is its place in the session (0-based), [mode] the PDF mode
  * name (`IMAGE`, `HYBRID` or `TEXT`), [verified] whether the user reviewed its recognized text,
  * [flagged] the number of its words marked for checking or unreadable, and [appendedOriginal]
- * whether the original page image follows it as a PDF page of its own.
+ * whether the original page image follows it as a PDF page of its own. [recognizerVersion] is the
+ * [PageRecognizer.version] that read the page's text layer, null for a page without one or written
+ * before it was recorded.
  */
 @Serializable
 data class PdfPageMeta(
@@ -65,7 +67,24 @@ data class PdfPageMeta(
   val verified: Boolean,
   val flagged: Int,
   val appendedOriginal: Boolean,
+  val recognizerVersion: String? = null,
 )
+
+/**
+ * The recognizer version of the text layer on PDF page [pdfPage] (0-based): the page's own, else
+ * the document's [ScanOriginMeta.recognizerVersion]; null for an Image page, an appended original
+ * or a page this data does not describe.
+ */
+fun ScanOriginMeta.recognizerVersionOf(pdfPage: Int): String? {
+  if (pdfPage < 0) return null
+  var start = 0
+  for (page in pdfPages) {
+    if (pdfPage == start) return if (page.mode == IMAGE_MODE) null else page.recognizerVersion ?: recognizerVersion
+    start += if (page.appendedOriginal) 2 else 1
+    if (pdfPage < start) return null
+  }
+  return null
+}
 
 /**
  * True when PDF page [pdfPage] (0-based) shows recognized text that nobody verified: a Hybrid or

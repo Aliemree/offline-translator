@@ -144,14 +144,18 @@ class ScanExportService : Service() {
         .setCategory(NotificationCompat.CATEGORY_PROGRESS)
         .setOngoing(true)
         .setOnlyAlertOnce(true)
-    if (progress.total > 0) {
+    if (progress.cancelling) {
+      // Stopping waits for the native step in progress; the notification says so and offers no
+      // second Cancel.
+      builder.setContentText(getString(R.string.scan_export_cancelling)).setProgress(0, 0, true)
+    } else if (progress.total > 0) {
       val shown = (progress.index + 1).coerceAtMost(progress.total)
       builder.setContentText(getString(R.string.scan_progress, shown, progress.total, stage))
       builder.setProgress(progress.total, progress.index.coerceIn(0, progress.total), false)
     } else {
       builder.setContentText(stage).setProgress(0, 0, true)
     }
-    // Once the PDF is being checked or added to the library it can no longer be stopped.
+    // Once the PDF is being checked or added to the library, or the export is stopping, Cancel is gone.
     if (ScanExportRunner.stoppable(progress)) {
       val cancel =
         PendingIntent.getService(

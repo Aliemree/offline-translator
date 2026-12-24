@@ -34,6 +34,12 @@ private const val TAG = "PackDownloader"
 internal const val COPY_BUFFER_BYTES = 16 * 1024
 private const val MIN_PROGRESS_STEP_BYTES = 128L * 1024
 
+/** Time to open a connection (DNS, TCP and TLS), in milliseconds. */
+internal const val CONNECT_TIMEOUT_MS = 30_000
+
+/** Longest wait for the next bytes of a download, in milliseconds. */
+internal const val READ_TIMEOUT_MS = 60_000
+
 // Parallel downloads create shared staging parents at the same moment, and File.mkdirs on Android 6
 // gives up when another thread wins that race, leaving the leaf uncreated.
 internal fun ensureDirectory(dir: File) {
@@ -82,7 +88,14 @@ class PackDownloader(
         val digest = MessageDigest.getInstance("SHA-256")
         val progress = ProgressReporter(expectedBytes, onProgress)
         var served = 0L
-        URL(url).openConnection().getInputStream().use { raw ->
+        val connection =
+          URL(url).openConnection().apply {
+            // A stalled TLS handshake or a silent connection fails the download instead of
+            // leaving it at the same progress forever; the user can then try again.
+            connectTimeout = CONNECT_TIMEOUT_MS
+            readTimeout = READ_TIMEOUT_MS
+          }
+        connection.getInputStream().use { raw ->
           val counted =
             CountingInputStream(DigestInputStream(raw, digest)) { bytes ->
               served += bytes

@@ -37,11 +37,16 @@ enum class ExportFailure { NO_SPACE, WRITE_FAILED, VERIFY_FAILED, CANCELLED, SES
 
 /** Progress of one export, ending with exactly one [Done] or [Failed]. */
 sealed interface ExportProgress {
-  /** Page [index] (0-based) of [total] is at [stage]; [VERIFYING] reports `index == total`. */
+  /**
+   * Page [index] (0-based) of [total] is at [stage]; [VERIFYING] reports `index == total`.
+   * [cancelling] says that the user stopped the export and it ends once the native step in
+   * progress returns.
+   */
   data class Page(
     val index: Int,
     val total: Int,
     val stage: ExportStage,
+    val cancelling: Boolean = false,
   ) : ExportProgress
 
   data class Done(

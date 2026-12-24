@@ -1,6 +1,7 @@
 package dev.davidv.translator.library
 
 import android.util.Log
+import dev.davidv.translator.library.data.BookEntity
 import dev.davidv.translator.library.data.BookOrigin
 import dev.davidv.translator.library.data.BookSettingsDao
 import dev.davidv.translator.library.data.PageTextDao
@@ -10,6 +11,9 @@ import dev.davidv.translator.library.pdf.DocumentKeeper
 import dev.davidv.translator.library.pdf.DocumentUnavailableException
 import dev.davidv.translator.library.pdf.PdfDocumentHandle
 import dev.davidv.translator.library.pdf.SharedDocuments
+import dev.davidv.translator.library.scan.recognize.PrintedRecognizer
+import dev.davidv.translator.library.scan.recognize.ScanOriginMeta
+import dev.davidv.translator.library.scan.recognize.recognizerVersionOf
 import dev.davidv.translator.library.text.BookEngine
 import dev.davidv.translator.library.text.ChapterIndex
 import dev.davidv.translator.library.text.OcrModelPaths
@@ -276,7 +280,18 @@ class BookTextServices(
       scope = scope,
       // A scan book's text layer is the app's own recognition, so it is trusted even on short pages.
       textLayerAuthoritative = BookOrigin.of(book.origin) != BookOrigin.IMPORTED,
+      catalogTextLayer = catalogTextLayer(book),
     )
+  }
+
+  /**
+   * Which pages of [book] carry a text layer read by the catalog recognizer, from its scan origin
+   * data; none for a book the app did not write.
+   */
+  private fun catalogTextLayer(book: BookEntity): (Int) -> Boolean {
+    if (BookOrigin.of(book.origin) == BookOrigin.IMPORTED) return { false }
+    val meta = ScanOriginMeta.decode(book.originMeta) ?: return { false }
+    return { page -> PrintedRecognizer.readByCatalog(meta.recognizerVersionOf(page)) }
   }
 
   private suspend fun <T> withDocument(

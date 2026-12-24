@@ -34,6 +34,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -62,8 +63,10 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
@@ -310,6 +313,8 @@ private fun PdfTypeChoice(
     verticalArrangement = Arrangement.spacedBy(4.dp),
     modifier = Modifier.selectableGroup(),
   ) {
+    // Without a recognizer for these pages no page can get text, so Hybrid cannot be asked for.
+    val unsupported = state.recognition == Availability.Unsupported
     for ((type, label) in listOf(
       PdfType.AUTO to R.string.scan_pdf_auto,
       PdfType.IMAGE to R.string.scan_pdf_image,
@@ -318,6 +323,7 @@ private fun PdfTypeChoice(
       val selected = state.pdfType == type
       FilterChip(
         selected = selected,
+        enabled = !(unsupported && type == PdfType.HYBRID && !selected),
         onClick = { viewModel.setPdfType(type) },
         label = { Text(stringResource(label), style = MaterialTheme.typography.bodyLarge) },
         leadingIcon =
@@ -334,11 +340,19 @@ private fun PdfTypeChoice(
       )
     }
   }
-  Text(
-    stringResource(R.string.scan_pdf_type_hint),
-    style = MaterialTheme.typography.bodyMedium,
-    color = MaterialTheme.colorScheme.onSurfaceVariant,
-  )
+  if (state.recognition == Availability.Unsupported) {
+    Text(
+      stringResource(R.string.scan_handwriting_no_recognition),
+      style = MaterialTheme.typography.bodyMedium,
+      modifier = Modifier.testTag("export-no-recognition"),
+    )
+  } else {
+    Text(
+      stringResource(R.string.scan_pdf_type_hint),
+      style = MaterialTheme.typography.bodyMedium,
+      color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+  }
   if (state.pageCount > 0 && (state.pdfType == PdfType.IMAGE || state.recognition != null)) {
     Text(
       stringResource(R.string.scan_mode_summary, state.textPages, state.imagePages),
@@ -346,43 +360,85 @@ private fun PdfTypeChoice(
       modifier = Modifier.testTag("export-mode-summary"),
     )
   }
+  if (state.pdfType == PdfType.IMAGE) return
   val needs = state.recognition as? Availability.NeedsPack
-  if (needs != null && state.pdfType != PdfType.IMAGE) {
-    PackOffer(needs, state.packProgress, onDownload = viewModel::downloadRecognitionPack)
+  val upgrade = state.upgradeBytes.takeIf { state.recognition == Availability.Ready }
+  when {
+    needs != null ->
+      PackOffer(
+        note = R.string.scan_need_ocr_pack_note,
+        action = R.string.scan_need_ocr_pack,
+        bytes = needs.bytes,
+        state = state,
+        onDownload = viewModel::downloadRecognitionPack,
+      )
+    upgrade != null ->
+      PackOffer(
+        note = R.string.scan_quality_pack_note,
+        action = R.string.scan_quality_pack_download,
+        bytes = upgrade,
+        state = state,
+        onDownload = viewModel::downloadRecognitionPack,
+      )
   }
 }
 
+/**
+ * A recognition pack offer: [note], then the download's progress or a button ([action], or "Try
+ * again" after a failed download) with the size [bytes] (0 when unknown). A failed download and a
+ * pack missing from the download list each stay on screen with what to do, until a new download
+ * starts.
+ */
 @Composable
 private fun PackOffer(
-  needs: Availability.NeedsPack,
-  progress: Float?,
+  note: Int,
+  action: Int,
+  bytes: Long,
+  state: ExportUiState,
   onDownload: () -> Unit,
 ) {
   val context = LocalContext.current
+  val progress = state.packProgress
   Card(
     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
     modifier = Modifier.fillMaxWidth().testTag("export-pack-offer"),
   ) {
     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-      Text(stringResource(R.string.scan_need_ocr_pack_note), style = MaterialTheme.typography.bodyMedium)
+      Text(stringResource(note), style = MaterialTheme.typography.bodyMedium)
       if (progress != null) {
         LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth().testTag("export-pack-progress"))
-      } else {
-        OutlinedButton(
-          onClick = onDownload,
-          modifier = Modifier.fillMaxWidth().heightIn(min = MIN_TOUCH).testTag("export-pack-download"),
+        return@Column
+      }
+      val problem =
+        when {
+          state.packNotListed -> R.string.scan_pack_not_listed
+          state.packFailed -> R.string.scan_pack_failed
+          else -> null
+        }
+      if (problem != null) {
+        Row(
+          verticalAlignment = Alignment.Top,
+          modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }.testTag("export-pack-problem"),
         ) {
-          Icon(painterResource(R.drawable.download), contentDescription = null)
+          Icon(painterResource(R.drawable.warning), contentDescription = null, tint = MaterialTheme.colorScheme.error)
           Spacer(Modifier.width(8.dp))
-          Text(stringResource(R.string.scan_need_ocr_pack))
+          Text(stringResource(problem), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
         }
-        if (needs.bytes > 0) {
-          Text(
-            stringResource(R.string.scan_estimated_size, Formatter.formatShortFileSize(context, needs.bytes)),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-          )
-        }
+      }
+      OutlinedButton(
+        onClick = onDownload,
+        modifier = Modifier.fillMaxWidth().heightIn(min = MIN_TOUCH).testTag("export-pack-download"),
+      ) {
+        Icon(painterResource(if (problem != null) R.drawable.refresh else R.drawable.download), contentDescription = null)
+        Spacer(Modifier.width(8.dp))
+        Text(stringResource(if (problem != null) R.string.scan_pack_retry else action))
+      }
+      if (bytes > 0) {
+        Text(
+          stringResource(R.string.scan_estimated_size, Formatter.formatShortFileSize(context, bytes)),
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
       }
     }
   }
@@ -432,6 +488,10 @@ private fun Running(
       },
     )
   Column(Modifier.fillMaxWidth().testTag("export-progress"), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    if (progress.cancelling) {
+      Stopping()
+      return@Column
+    }
     if (progress.total > 0) {
       val shown = (progress.index + 1).coerceAtMost(progress.total)
       Text(stringResource(R.string.scan_progress, shown, progress.total, stage), style = MaterialTheme.typography.titleMedium)
@@ -450,6 +510,23 @@ private fun Running(
         Text(stringResource(R.string.scan_export_cancel))
       }
     }
+  }
+}
+
+/** The export was stopped and ends once the native step in progress returns. */
+@Composable
+private fun Stopping() {
+  Text(
+    stringResource(R.string.scan_export_cancelling),
+    style = MaterialTheme.typography.titleMedium,
+    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }.testTag("export-cancelling"),
+  )
+  LinearProgressIndicator(Modifier.fillMaxWidth())
+  Text(stringResource(R.string.scan_export_cancelling_hint), style = MaterialTheme.typography.bodyMedium)
+  OutlinedButton(onClick = {}, enabled = false, modifier = Modifier.heightIn(min = MIN_TOUCH).testTag("export-cancel")) {
+    CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+    Spacer(Modifier.width(8.dp))
+    Text(stringResource(R.string.scan_export_cancelling))
   }
 }
 

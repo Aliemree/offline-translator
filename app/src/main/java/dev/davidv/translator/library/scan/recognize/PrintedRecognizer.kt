@@ -53,5 +53,11 @@ class PrintedRecognizer(
     const val ID = "printed-ppocr"
     private const val LATIN_V5_PREFIX = "latin-v5:"
     private const val CATALOG_VERSION = "catalog"
+
+    /** The version the native recognizer reported for catalog results before [version] was stored instead. */
+    private const val NATIVE_CATALOG_VERSION = "ppocr-catalog"
+
+    /** True when [version], a stored recognizer version, says the catalog recognizer read the text. */
+    fun readByCatalog(version: String?): Boolean = version == CATALOG_VERSION || version == NATIVE_CATALOG_VERSION
   }
 }

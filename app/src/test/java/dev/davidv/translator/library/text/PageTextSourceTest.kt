@@ -63,6 +63,7 @@ class PageTextSourceTest {
   private fun source(
     sizes: List<PdfPageSize> = List(5) { A4 },
     authoritative: Boolean = false,
+    catalogLayer: Boolean = false,
   ) = PageTextSource(
     bookId = BOOK,
     bookFile = File("$BOOK.pdf"),
@@ -79,6 +80,7 @@ class PageTextSourceTest {
     ocrModels = { models },
     scope = scope,
     textLayerAuthoritative = authoritative,
+    catalogTextLayer = { catalogLayer },
   )
 
   /** A line of [text] at ([x], [y]) in points, 6 pt per character and 12 pt high. */
@@ -608,6 +610,65 @@ class PageTextSourceTest {
 
     assertEquals(PageOrigin.OCR, page.origin)
     assertEquals(1, engine.ocrCalls.size)
+  }
+
+  @Test
+  fun authoritativeLayerOfStrayMarksStillOcrs() {
+    // Noise on a photo read as single letters is not a page's text: the page image is read.
+    engine.layouts[0] = layout(0, listOf(line("l | i")), imageCoverage = 1f, imagePxPerPt = 300f / 72f)
+    engine.ocrResult = { ocrLines() }
+
+    val page = pageText(source(listOf(A4), authoritative = true), 0)
+
+    assertEquals(PageOrigin.OCR, page.origin)
+    assertEquals(1, engine.ocrCalls.size)
+  }
+
+  @Test
+  fun catalogLayerIsReadAgainOnceLatinV5ReadsTheLanguage() {
+    // A scan page whose layer the catalog recognizer read with dotless-i errors.
+    engine.layouts[0] = layout(0, listOf(line("Kanalin kenarinda su akardi, köyün çocuklari oynardi.")), imageCoverage = 1f, imagePxPerPt = 300f / 72f)
+    engine.ocrResult = { ocrLines() }
+    val source = source(listOf(A4), authoritative = true, catalogLayer = true)
+
+    // Without the quality pack the layer is the page's text.
+    assertEquals(PageOrigin.TEXT, pageText(source, 0).origin)
+    assertTrue(engine.ocrCalls.isEmpty())
+
+    // Once it is installed the cached layer text is replaced by a Latin v5 reading.
+    models = latinV5
+    val again = pageText(source, 0)
+    assertEquals(PageOrigin.OCR, again.origin)
+    assertEquals(listOf("tr" to latinV5), engine.ocrCalls.toList())
+    assertTrue(again.lines.first().text.startsWith("Akhilleus"))
+
+    // That reading is cached.
+    pageText(source, 0)
+    assertEquals(1, engine.ocrCalls.size)
+  }
+
+  @Test
+  fun latinV5LayerIsNotReadAgain() {
+    engine.layouts[0] = layout(0, listOf(line("Kanalın kenarında su akardı, köyün çocukları oynardı.")), imageCoverage = 1f, imagePxPerPt = 300f / 72f)
+    engine.ocrResult = { ocrLines() }
+    models = latinV5
+
+    val page = pageText(source(listOf(A4), authoritative = true, catalogLayer = false), 0)
+
+    assertEquals(PageOrigin.TEXT, page.origin)
+    assertTrue(engine.ocrCalls.isEmpty())
+  }
+
+  @Test
+  fun catalogLayerOfALanguageLatinV5DoesNotReadStays() {
+    engine.layouts[0] = layout(0, listOf(line("Этот текст прочитан каталогом.")), imageCoverage = 1f, imagePxPerPt = 300f / 72f)
+    engine.ocrResult = { ocrLines() }
+    models = latinV5
+
+    val page = pageText(source(listOf(A4), authoritative = true, catalogLayer = true), 0, language = "ru")
+
+    assertEquals(PageOrigin.TEXT, page.origin)
+    assertTrue(engine.ocrCalls.isEmpty())
   }
 
   @Test

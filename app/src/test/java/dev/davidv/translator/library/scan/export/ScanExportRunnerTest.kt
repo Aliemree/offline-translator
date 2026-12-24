@@ -219,6 +219,38 @@ class ScanExportRunnerTest {
   }
 
   @Test
+  fun stopShowsStoppingUntilTheNativeStepReturns() {
+    val id = sessionWithPages(3)
+    val writing = CountDownLatch(1)
+    val release = CountDownLatch(1)
+    engine.onAddPage = {
+      writing.countDown()
+      release.await(5, TimeUnit.SECONDS)
+    }
+    runner.start(id, options())
+    assertTrue(writing.await(5, TimeUnit.SECONDS))
+    waitFor { (runner.current(id) as? ExportProgress.Page)?.stage == ExportStage.WRITING }
+
+    assertTrue(runner.cancel(id))
+
+    // The page write still runs; the screen and the notification show that the export is stopping.
+    val stopping = runner.current(id) as ExportProgress.Page
+    assertTrue(stopping.cancelling)
+    assertFalse(ScanExportRunner.stoppable(stopping))
+    assertFalse(runner.cancel(id))
+    release.countDown()
+
+    waitFor { !runner.isRunning(id) && runner.current(id) !is ExportProgress.Page }
+    assertEquals(ExportProgress.Failed(ExportFailure.CANCELLED), runner.current(id))
+
+    // A new export starts without the stopping mark.
+    engine.onAddPage = {}
+    assertTrue(runner.start(id, options(addToLibrary = false)))
+    assertFalse((runner.current(id) as? ExportProgress.Page)?.cancelling ?: false)
+    waitFor { runner.current(id) is ExportProgress.Done }
+  }
+
+  @Test
   fun reopenedScreenShowsOptionsAgainAfterThePagesChanged() {
     val id = sessionWithPages(2)
     runner.start(id, options(addToLibrary = false))

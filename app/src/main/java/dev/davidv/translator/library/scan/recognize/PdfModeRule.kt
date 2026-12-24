@@ -80,9 +80,24 @@ object PdfModeRule {
     }
   }
 
-  /** True when [page] has a word the text layer would hold: readable and not blank. */
+  /**
+   * True when [page] has text worth a text layer: readable words of at least [MIN_WORD_LETTERS]
+   * letters that hold [MIN_PAGE_LETTERS] letters together. A page whose only words are single
+   * letters, marks or one short fragment (noise on a photo, a blank page read as `l` or `|`, a
+   * stray `nee` read on a page of another script) is kept a picture, so the reader never shows or
+   * reads that noise as the page's text.
+   */
   fun hasWritableWords(page: RecognizedPage): Boolean =
-    page.lines.any { line -> line.words.any { it.level != WordLevel.UNREADABLE && it.text.isNotBlank() } }
+    page.lines.sumOf { line ->
+      line.words
+        .filter { it.level != WordLevel.UNREADABLE }
+        .map { word -> word.text.count(Char::isLetter) }
+        .filter { it >= MIN_WORD_LETTERS }
+        .sum()
+    } >= MIN_PAGE_LETTERS
+
+  private const val MIN_WORD_LETTERS = 2
+  private const val MIN_PAGE_LETTERS = 4
 
   /** Number of words of [page] marked CHECK or UNREADABLE. */
   fun flaggedWords(page: RecognizedPage): Int = page.lines.sumOf { line -> line.words.count { it.level != WordLevel.OK } }

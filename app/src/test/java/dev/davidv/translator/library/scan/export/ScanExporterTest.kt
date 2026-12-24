@@ -20,6 +20,7 @@ import dev.davidv.translator.library.scan.recognize.RecognizedPageJson
 import dev.davidv.translator.library.scan.recognize.ScanOriginMeta
 import dev.davidv.translator.library.scan.session.AddPageResult
 import dev.davidv.translator.library.scan.session.RecognitionStatus
+import dev.davidv.translator.library.scan.session.ReviewState
 import dev.davidv.translator.library.scan.session.ScanFiles
 import dev.davidv.translator.library.scan.session.ScanKind
 import dev.davidv.translator.library.scan.session.ScanRepository
@@ -612,7 +613,7 @@ class ScanExporterTest {
   fun recognitionIsStoredAndReusedForTheSameImage() =
     runBlocking {
       val id = sessionWithPages(2)
-      val recognizer = ScriptedRecognizer(mapOf(0 to scripted("Bir"), 1 to scripted("İki")))
+      val recognizer = ScriptedRecognizer(mapOf(0 to scripted("Bir", "sayfa"), 1 to scripted("İki", "sayfa")))
       val exporter = recognizing(recognizer)
 
       exporter.export(id, auto(addToLibrary = false)).toList()
@@ -626,7 +627,7 @@ class ScanExporterTest {
 
       // The second PDF reads the stored words; nothing is recognized again.
       assertEquals(listOf(0, 1), recognizer.calls)
-      assertEquals(listOf("Bir", "İki"), layerWords())
+      assertEquals(listOf("Bir sayfa", "İki sayfa"), layerWords())
     }
 
   @Test
@@ -701,6 +702,104 @@ class ScanExporterTest {
       assertTrue(recognizer.calls.isEmpty())
       assertEquals(0, done.result.unsearchablePages)
       assertEquals(List(2) { PdfPageMode.IMAGE }, engine.writers.single().pages.map { it.mode })
+    }
+
+  @Test
+  fun newRecognizerVersionReadsThePageAgain() =
+    runBlocking {
+      val id = sessionWithPages(1)
+      val catalog = ScriptedRecognizer(mapOf(0 to scripted("kanalin", "akardi")), version = "catalog")
+      recognizing(catalog).export(id, auto(addToLibrary = false)).toList()
+      assertEquals(listOf("kanalin akardi"), layerWords())
+
+      // The quality pack is installed: the same recognizer id reports another version.
+      val latin = ScriptedRecognizer(mapOf(0 to scripted("kanalın", "akardı")), version = "latin-v5:7340032")
+      recognizing(latin).export(id, auto(addToLibrary = false)).toList()
+
+      assertEquals(listOf(0), latin.calls)
+      assertEquals(listOf("kanalın akardı"), layerWords())
+      val stored = RecognizedPageJson.decode(File(repo.files.sessionDir(id), repo.pages(id).single().recognitionName!!).readText())
+      assertEquals("latin-v5:7340032", stored.recognizerVersion)
+
+      // The new reading is reused by the next export, and the book records its version.
+      val done = recognizing(latin).export(id, auto()).toList().last() as ExportProgress.Done
+      assertEquals(listOf(0), latin.calls)
+      val meta = ScanOriginMeta.decode(library.book(done.result.bookId!!)!!.originMeta)!!
+      assertEquals("latin-v5:7340032", meta.recognizerVersion)
+      assertEquals(listOf("latin-v5:7340032"), meta.pdfPages.map { it.recognizerVersion })
+    }
+
+  @Test
+  fun noTextUnderAnOlderVersionIsTriedAgain() =
+    runBlocking {
+      val id = sessionWithPages(1)
+      // The catalog recognizer read nothing on the page.
+      val catalog = ScriptedRecognizer(emptyMap(), version = "catalog")
+      recognizing(catalog).export(id, auto(addToLibrary = false)).toList()
+      assertEquals(RecognitionStatus.NO_TEXT.name, repo.pages(id).single().recognitionStatus)
+
+      val latin = ScriptedRecognizer(mapOf(0 to scripted("Bugün", "sabah")), version = "latin-v5:7340032")
+      recognizing(latin).export(id, auto(addToLibrary = false)).toList()
+
+      assertEquals(listOf(0), latin.calls)
+      assertEquals(listOf("Bugün sabah"), layerWords())
+      assertEquals(RecognitionStatus.DONE.name, repo.pages(id).single().recognitionStatus)
+    }
+
+  @Test
+  fun olderResultStaysWhileTheNewRecognizerCannotRun() =
+    runBlocking {
+      val id = sessionWithPages(1)
+      recognizing(ScriptedRecognizer(mapOf(0 to scripted("eski", "metin")), version = "catalog")).export(id, auto(addToLibrary = false)).toList()
+
+      val missing =
+        ScriptedRecognizer(mapOf(0 to scripted("yeni")), version = "latin-v5:1", available = Availability.NeedsPack("ocr-quality", 0))
+      recognizing(missing).export(id, auto(addToLibrary = false)).toList()
+
+      assertTrue(missing.calls.isEmpty())
+      assertEquals(listOf("eski metin"), layerWords())
+    }
+
+  @Test
+  fun reviewedPageKeepsItsWordsUnderANewVersion() =
+    runBlocking {
+      val id = sessionWithPages(1)
+      recognizing(ScriptedRecognizer(mapOf(0 to scripted("gözden", "geçti")), version = "catalog")).export(id, auto(addToLibrary = false)).toList()
+      val row = repo.pages(id).single()
+      db.scanPageDao().update(row.copy(reviewState = ReviewState.REVIEWED.name))
+
+      val latin = ScriptedRecognizer(mapOf(0 to scripted("başka")), version = "latin-v5:1")
+      recognizing(latin).export(id, auto(addToLibrary = false)).toList()
+
+      assertTrue(latin.calls.isEmpty())
+      assertEquals(listOf("gözden geçti"), layerWords())
+    }
+
+  @Test
+  fun singleLetterNoiseKeepsThePageAPicture() =
+    runBlocking {
+      val id = sessionWithPages(3)
+      val recognizer = ScriptedRecognizer(mapOf(0 to scripted("l", "|"), 1 to scripted("nee"), 2 to scripted("o", "ev", "su")))
+
+      val done = recognizing(recognizer).export(id, auto(addToLibrary = false)).toList().last() as ExportProgress.Done
+
+      assertEquals(listOf(PdfPageMode.IMAGE, PdfPageMode.IMAGE, PdfPageMode.HYBRID), engine.writers.single().pages.map { it.mode })
+      assertEquals(RecognitionStatus.NO_TEXT.name, repo.pages(id).sortedBy { it.position }.first().recognitionStatus)
+      assertEquals(2, done.result.unsearchablePages)
+    }
+
+  @Test
+  fun hybridAskedWithoutRecognizerIsRecordedAsImage() =
+    runBlocking {
+      val id = sessionWithPages(2)
+      val exporter = recognizing(ScriptedRecognizer(emptyMap(), available = Availability.Unsupported))
+
+      val done = exporter.export(id, options().copy(pdfType = PdfType.HYBRID)).toList().last() as ExportProgress.Done
+
+      val meta = ScanOriginMeta.decode(library.book(done.result.bookId!!)!!.originMeta)!!
+      assertEquals(listOf("IMAGE", "IMAGE"), meta.pdfPages.map { it.mode })
+      assertEquals(listOf(null, null), meta.pdfPages.map { it.recognizerVersion })
+      assertEquals(2, done.result.unsearchablePages)
     }
 
   // ---- foreground service hand-over ------------------------------------------------------

@@ -681,6 +681,14 @@
     <string name="scan_mode_summary">%1$d Hybrid · %2$d Image</string>
     <string name="scan_need_ocr_pack">Download a pack for text recognition</string>
     <string name="scan_need_ocr_pack_note">Text recognition isn\'t installed. Until it is, pages are saved as pictures only.</string>
+    <string name="scan_pack_failed">The download didn\'t finish. Check your internet connection and try again.</string>
+    <string name="scan_pack_retry">Try again</string>
+    <string name="scan_pack_not_listed">The pack isn\'t in the download list. Open the language manager, refresh the list, then try again.</string>
+    <string name="scan_quality_pack_note">A better pack for Turkish text is available. It reads ı, ş and ğ more accurately. Scanned books already in the library are read again when you open them.</string>
+    <string name="scan_quality_pack_download">Download the better pack</string>
+    <string name="scan_handwriting_no_recognition">Handwriting recognition is not available yet. Pages are saved as pictures.</string>
+    <string name="scan_export_cancelling">Stopping…</string>
+    <string name="scan_export_cancelling_hint">The page in progress finishes first. This can take up to half a minute.</string>
     <string name="scan_export_notification">Making PDF</string>
     <string name="scan_cancel">Cancel</string>
     <string name="scan_export_channel">Making PDFs from scans</string>

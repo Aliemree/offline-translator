@@ -3,6 +3,7 @@ package dev.davidv.translator.library.scan.recognize
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -63,5 +64,38 @@ class ScanOriginMetaTest {
     assertFalse(decoded.unverified(0))
     assertEquals(null, ScanOriginMeta.decode("not json"))
     assertEquals(null, ScanOriginMeta.decode(null))
+  }
+
+  @Test
+  fun pageRecognizerVersionFallsBackToTheDocument() {
+    val meta =
+      ScanOriginMeta(
+        recognizerVersion = "catalog",
+        pdfPages =
+          listOf(
+            PdfPageMeta(0, "HYBRID", false, 0, appendedOriginal = false, recognizerVersion = "latin-v5:7"),
+            PdfPageMeta(1, "HYBRID", false, 0, appendedOriginal = true),
+            PdfPageMeta(2, "IMAGE", false, 0, appendedOriginal = false),
+          ),
+      )
+
+    assertEquals("latin-v5:7", meta.recognizerVersionOf(0))
+    assertEquals("catalog", meta.recognizerVersionOf(1))
+    // The appended original of page 1 carries no text layer.
+    assertNull(meta.recognizerVersionOf(2))
+    // An Image page has no text layer.
+    assertNull(meta.recognizerVersionOf(3))
+    assertNull(meta.recognizerVersionOf(4))
+    assertNull(meta.recognizerVersionOf(-1))
+    // A book written before per-page versions were stored still decodes.
+    assertNull(ScanOriginMeta.decode(meta.copy(pdfPages = emptyList()).encode())!!.recognizerVersionOf(0))
+  }
+
+  @Test
+  fun catalogVersionsAreRecognized() {
+    assertTrue(PrintedRecognizer.readByCatalog("catalog"))
+    assertTrue(PrintedRecognizer.readByCatalog("ppocr-catalog"))
+    assertFalse(PrintedRecognizer.readByCatalog("latin-v5:7340032"))
+    assertFalse(PrintedRecognizer.readByCatalog(null))
   }
 }

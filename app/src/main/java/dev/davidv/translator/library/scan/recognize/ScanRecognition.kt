@@ -3,6 +3,7 @@ package dev.davidv.translator.library.scan.recognize
 import dev.davidv.translator.DownloadId
 import dev.davidv.translator.DownloadManager
 import dev.davidv.translator.DownloadRequest
+import dev.davidv.translator.DownloadStatus
 import dev.davidv.translator.LanguageCatalog
 import dev.davidv.translator.inFlightProgress
 import dev.davidv.translator.library.memory.EngineMemoryGovernor
@@ -19,12 +20,31 @@ interface RecognitionPacks {
   /** Whether pages of [kind] can be recognized now; [Availability.Unsupported] when no recognizer reads them. */
   fun availability(kind: ScanKind): Availability
 
-  /** Starts downloading what printed recognition needs; progress arrives in [downloading]. */
-  fun download()
+  /**
+   * Download size in bytes (0 when unknown) of the OCR quality pack, offered while pages of
+   * [kind] are recognized without it; null when it is installed, not listed or does not apply.
+   */
+  fun qualityUpgradeBytes(kind: ScanKind): Long?
 
-  /** Progress (0..1) of a recognition pack download while one runs, null otherwise. */
-  val downloading: Flow<Float?>
+  /**
+   * Starts downloading what printed recognition needs, the quality pack included; progress and
+   * failure arrive in [downloading]. Returns false when nothing could be queued because the
+   * download list has no such pack.
+   */
+  fun download(): Boolean
+
+  /** The state of the recognition pack downloads. */
+  val downloading: Flow<PackDownload>
 }
+
+/**
+ * Recognition pack downloads: [progress] (0..1) while one runs, else null; [failed] when the last
+ * download of a recognition pack ended with an error and none has started since.
+ */
+data class PackDownload(
+  val progress: Float? = null,
+  val failed: Boolean = false,
+)
 
 /**
  * The recognizers of scan pages and the packs they need. Printed pages are read by
@@ -59,21 +79,34 @@ class ScanRecognition(
 
   override fun availability(kind: ScanKind): Availability = recognizer(kind)?.availability() ?: Availability.Unsupported
 
-  override fun download() {
-    val current = catalog()
-    if (!latinRecognizerInstalled()) {
-      current.languageByCode(TURKISH)?.let { downloads.enqueue(DownloadRequest.Ocr(it, OCR_ENGINE)) }
-    }
-    if (models() == null && OcrQualityPack.files(indexJson()).isNotEmpty()) downloads.enqueue(DownloadRequest.OcrQuality)
+  override fun qualityUpgradeBytes(kind: ScanKind): Long? {
+    if (kind != ScanKind.DOCUMENT || models() != null) return null
+    val files = OcrQualityPack.files(indexJson())
+    return if (files.isEmpty()) null else files.sumOf { it.sizeBytes }
   }
 
-  override val downloading: Flow<Float?> =
+  override fun download(): Boolean {
+    val current = catalog()
+    var queued = false
+    if (!latinRecognizerInstalled()) {
+      current.languageByCode(TURKISH)?.let {
+        downloads.enqueue(DownloadRequest.Ocr(it, OCR_ENGINE))
+        queued = true
+      }
+    }
+    if (models() == null && OcrQualityPack.files(indexJson()).isNotEmpty()) {
+      downloads.enqueue(DownloadRequest.OcrQuality)
+      queued = true
+    }
+    return queued
+  }
+
+  override val downloading: Flow<PackDownload> =
     downloads.state
       .map { states ->
-        states.entries
-          .filter { (id, _) -> id == DownloadId.OcrQuality || (id is DownloadId.Ocr && id.engine == OCR_ENGINE) }
-          .mapNotNull { it.value.inFlightProgress }
-          .minOrNull()
+        val ours = states.entries.filter { (id, _) -> id == DownloadId.OcrQuality || (id is DownloadId.Ocr && id.engine == OCR_ENGINE) }
+        val progress = ours.mapNotNull { it.value.inFlightProgress }.minOrNull()
+        PackDownload(progress = progress, failed = progress == null && ours.any { it.value is DownloadStatus.Failed })
       }.distinctUntilChanged()
 
   /** Bytes [download] would fetch now, 0 when unknown. */

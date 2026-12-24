@@ -94,6 +94,8 @@ class ScanExportRunner(
     synchronized(jobs) {
       if (jobs[sessionId]?.isActive == true) return false
       inForeground.remove(sessionId)
+      // A new export never inherits the stopping state of the one before it.
+      states.update { it - sessionId }
       publish(sessionId, ExportProgress.Page(0, 0, ExportStage.PROCESSING))
       val job =
         scope.launch {
@@ -131,12 +133,18 @@ class ScanExportRunner(
    * Stops the export of [sessionId]; the session returns to a draft. Once the PDF is written and
    * being checked or added to the library ([ExportStage.VERIFYING]) the export is no longer
    * stopped: the book may already be in the library. Returns whether the export was stopped.
+   *
+   * The native step in progress (a page's recognition can take half a minute on a slow device)
+   * returns before the export ends, so the progress is published at once with
+   * [ExportProgress.Page.cancelling] set, and keeps it until the export ends.
    */
   fun cancel(sessionId: String): Boolean =
     synchronized(jobs) {
       val job = jobs[sessionId] ?: return false
-      if (!stoppable(states.value[sessionId])) return false
+      val shown = states.value[sessionId] as? ExportProgress.Page
+      if (shown == null || !stoppable(shown)) return false
       job.cancel()
+      states.update { it + (sessionId to shown.copy(cancelling = true)) }
       true
     }
 
@@ -152,7 +160,9 @@ class ScanExportRunner(
     // Under the same lock as cancel, so a stop is decided on the stage the screen showed.
     val handOver =
       synchronized(jobs) {
-        states.update { it + (sessionId to progress) }
+        val stopping = (states.value[sessionId] as? ExportProgress.Page)?.cancelling == true
+        val shown = if (stopping && progress is ExportProgress.Page) progress.copy(cancelling = true) else progress
+        states.update { it + (sessionId to shown) }
         progress is ExportProgress.Page && progress.total > FOREGROUND_MIN_PAGES && inForeground.add(sessionId)
       }
     if (handOver) foreground?.start(sessionId)
@@ -164,8 +174,9 @@ class ScanExportRunner(
     /** Exports of more pages than this run under a foreground service. */
     const val FOREGROUND_MIN_PAGES = 20
 
-    /** Whether an export at [progress] can still be stopped; see [cancel]. */
-    fun stoppable(progress: ExportProgress?): Boolean = progress is ExportProgress.Page && progress.stage != ExportStage.VERIFYING
+    /** Whether an export at [progress] can still be stopped and is not stopping already; see [cancel]. */
+    fun stoppable(progress: ExportProgress?): Boolean =
+      progress is ExportProgress.Page && progress.stage != ExportStage.VERIFYING && !progress.cancelling
   }
 }
 
@@ -174,7 +185,9 @@ class ScanExportRunner(
  * image pages; [textPages] pages are expected to get a text layer and [imagePages] to stay
  * pictures, from [pdfType], each page's stored recognition and [recognition], the availability of
  * text recognition (null until known). [packProgress] is the progress of a recognition pack
- * download while one runs. [draft] is true while the session is still a draft (a new PDF can be
+ * download while one runs; [packFailed] says the last one ended with an error and [packNotListed]
+ * that the download list has no recognition pack to fetch. [upgradeBytes] is the size of the OCR
+ * quality pack while recognition runs without it and it can be fetched, else null. [draft] is true while the session is still a draft (a new PDF can be
  * made from it), false once an export finished it into the library or it was deleted.
  */
 data class ExportUiState(
@@ -193,6 +206,9 @@ data class ExportUiState(
   val pdfType: PdfType = PdfType.AUTO,
   val recognition: Availability? = null,
   val packProgress: Float? = null,
+  val packFailed: Boolean = false,
+  val packNotListed: Boolean = false,
+  val upgradeBytes: Long? = null,
   val textPages: Int = 0,
   val imagePages: Int = 0,
 ) {
@@ -285,17 +301,28 @@ class ExportViewModel(
    * download starts, moves or ends, so the screen offers Hybrid as soon as the pack is installed.
    */
   private suspend fun followRecognition(recognition: RecognitionPacks) {
-    recognition.downloading.collectLatest { progress ->
-      val available =
+    recognition.downloading.collectLatest { download ->
+      val kind = mutableState.value.kind
+      val (available, upgrade) =
         withContext(Dispatchers.IO) {
           try {
-            recognition.availability(mutableState.value.kind)
+            recognition.availability(kind) to recognition.qualityUpgradeBytes(kind)
           } catch (e: Exception) {
             Log.w(TAG, "Recognition availability unknown: ${e.javaClass.simpleName}")
-            Availability.Unsupported
+            Availability.Unsupported to null
           }
         }
-      mutableState.update { it.copy(recognition = available, packProgress = progress).withCounts() }
+      mutableState.update {
+        it
+          .copy(
+            recognition = available,
+            packProgress = download.progress,
+            packFailed = download.failed,
+            // A download that starts shows that the list had the pack after all.
+            packNotListed = it.packNotListed && download.progress == null,
+            upgradeBytes = upgrade,
+          ).withCounts()
+      }
     }
   }
 
@@ -416,9 +443,19 @@ class ExportViewModel(
     mutableState.update { it.copy(pdfType = type).withCounts() }
   }
 
-  /** Starts downloading the text recognition pack; the screen follows its progress. */
+  /**
+   * Starts downloading the text recognition pack; the screen follows its progress. When the
+   * download list has no pack to fetch the screen says so, instead of a button that does nothing.
+   */
   fun downloadRecognitionPack() {
-    packs?.download()
+    val queued =
+      try {
+        packs?.download() ?: false
+      } catch (e: Exception) {
+        Log.w(TAG, "Recognition pack download not started: ${e.javaClass.simpleName}")
+        false
+      }
+    mutableState.update { it.copy(packNotListed = !queued) }
   }
 
   fun setKeepOriginals(keep: Boolean) {
