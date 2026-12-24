@@ -24,6 +24,7 @@ import dev.davidv.translator.library.scan.session.ScanKind
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import uniffi.bindings.ColorMode
@@ -47,7 +48,7 @@ import kotlin.random.Random
  * - page processing in Color, Gray and Black and white;
  * - PDF writing per page (Balanced preset) and the PDF check;
  *
- * and the peak rise of `Debug.getPss()` over the run. The session it makes is deleted again.
+ * and the peak rise of `Debug.getPss()` over the run, sampled every 20 ms. The session it makes is deleted again.
  * Results go to the screen and to logcat under [TAG]. The activity is not exported: after `adb root`, start it with
  * `adb shell am start -n <package>/dev.davidv.translator.library.scan.bench.ScanBenchActivity`
  * on a debug build. Emulator numbers describe the emulator, not a device.
@@ -95,6 +96,7 @@ class ScanBenchActivity : ComponentActivity() {
       }
   }
 
+  @Synchronized
   private fun samplePss() {
     pssPeak = maxOf(pssPeak, Debug.getPss())
   }
@@ -107,6 +109,14 @@ class ScanBenchActivity : ComponentActivity() {
     val photo = withContext(Dispatchers.Default) { syntheticPhoto() }
     pssBase = Debug.getPss()
     pssPeak = pssBase
+    // Native work frees its buffers before returning, so the peak is sampled while it runs.
+    val sampler =
+      lifecycleScope.launch(Dispatchers.IO) {
+        while (true) {
+          samplePss()
+          delay(PSS_SAMPLE_MS)
+        }
+      }
     val lines = StringBuilder()
     lines.appendLine("device=${android.os.Build.MODEL} api=${android.os.Build.VERSION.SDK_INT} photo=${PHOTO_W}x$PHOTO_H")
     val session = repo.createSession(ScanKind.DOCUMENT, "bench")
@@ -145,8 +155,10 @@ class ScanBenchActivity : ComponentActivity() {
       val (finishMs, summary) = timed { writer.finish() }
       val (verifyMs, _) = timed { engine.verifyPdf(pdf.path, outputs.size) }
       lines.appendLine("pdf_finish_ms=$finishMs verify_ms=$verifyMs pdf_bytes=${summary.bytes}")
-      lines.appendLine("pss_peak_rise_kb=${pssPeak - pssBase}")
+      samplePss()
+      lines.appendLine("pss_peak_rise_kb=${pssPeak - pssBase} (sampled every $PSS_SAMPLE_MS ms)")
     } finally {
+      sampler.cancel()
       repo.deleteDraft(session.id)
     }
     return lines.toString().trimEnd()
@@ -195,5 +207,6 @@ class ScanBenchActivity : ComponentActivity() {
     const val TAG = "ScanBench"
     const val PHOTO_W = 3264
     const val PHOTO_H = 2448
+    const val PSS_SAMPLE_MS = 20L
   }
 }
