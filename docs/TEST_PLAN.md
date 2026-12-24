@@ -86,6 +86,9 @@ Her madde bekliyor. Emülatör sonuçları cihaz kanıtı değildir. Sonuçlar `
 - [ ] Düşük ışıkta kamera ve ışık düğmesi (flaşlı cihaz) — bekliyor
 - [ ] Depolama doluyken "Dondur ve çevir": "Fotoğraf kaydedilemedi. Depolama dolu olabilir." uyarısı, TalkBack okur (emülatörde yazılamaz klasörle denendi; gerçek dolu depolama) — bekliyor
 - [ ] İzin reddi ve kalıcı ret gerçek cihazda (Ayarlar'a gidip dönünce kamera açılır) — bekliyor
+- [ ] Kamera hatası (kapanan kamera, çekim hatası): "Fotoğraf çekilemedi. Tekrar deneyin." uyarısı, düğme yeniden etkin — bekliyor
+- [ ] Galeriden paylaşılan görüntü, "Modeller iyileştiriliyor" ekranında süreç öldürülünce: geri dönüşte kırpma yine açılır (gerçek gönderen uygulamanın okuma izni süreç ölümünden sonra da geçerli mi) — bekliyor
+- [ ] Kameradan "Dondur ve çevir" fotoğrafı: TranslatorApp onImageReady(uri, true) eşlemesi; sonuçtan çıkınca dosya silinir (enstrümanlı test görüntüyü doğrudan verir) — bekliyor
 - [ ] Paylaşılan görüntü başka uygulamada (Galeri/WhatsApp) açılıyor; çeviri ekranından çıkınca kopya siliniyor — bekliyor
 - [ ] Anlatım çalarken kamerayı aç: "Kamera açıkken sesli okuma duraklatıldı. Kitaba dönünce "Sesli oku" düğmesine dokunun." notu, çıkınca anlatım kendiliğinden başlamaz — bekliyor
 - [ ] Anlatım sırasında kamera ve fotoğraf OCR (4 GB): `dumpsys meminfo` tepe değeri ve uygulama sağlığı — bekliyor
