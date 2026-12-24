@@ -66,6 +66,28 @@ pub enum BookExtractError {
 /// `mupdf::Document` cannot be shared across threads.
 #[uniffi::export]
 pub fn page_layouts(path: String, indices: Vec<u32>) -> Result<Vec<PageLayout>, BookExtractError> {
+    guarded("page layouts", || page_layouts_unguarded(path, indices))
+}
+
+/// Runs `read` and turns a panic inside it into [`BookExtractError::Open`].
+///
+/// MuPDF reports damaged files as errors, but a malformed document can still make a Rust-side
+/// wrapper panic; the panic must end as an unreadable file, never cross into the app.
+pub fn guarded<T>(
+    what: &str,
+    read: impl FnOnce() -> Result<T, BookExtractError>,
+) -> Result<T, BookExtractError> {
+    catch_unwind(AssertUnwindSafe(read)).unwrap_or_else(|_| {
+        Err(BookExtractError::Open {
+            reason: format!("{what}: the document could not be read"),
+        })
+    })
+}
+
+fn page_layouts_unguarded(
+    path: String,
+    indices: Vec<u32>,
+) -> Result<Vec<PageLayout>, BookExtractError> {
     let open_error = |e: mupdf::Error| BookExtractError::Open {
         reason: e.to_string(),
     };
@@ -109,6 +131,10 @@ pub struct OutlineEntry {
 /// of contents must never stop the book from opening.
 #[uniffi::export]
 pub fn book_outline(path: String) -> Result<Vec<OutlineEntry>, BookExtractError> {
+    guarded("outline", || book_outline_unguarded(path))
+}
+
+fn book_outline_unguarded(path: String) -> Result<Vec<OutlineEntry>, BookExtractError> {
     let open_error = |e: mupdf::Error| BookExtractError::Open {
         reason: e.to_string(),
     };
@@ -137,6 +163,10 @@ pub struct BookMetadata {
 /// metadata only names the book and must never stop an import.
 #[uniffi::export]
 pub fn book_metadata(path: String) -> Result<BookMetadata, BookExtractError> {
+    guarded("metadata", || book_metadata_unguarded(path))
+}
+
+fn book_metadata_unguarded(path: String) -> Result<BookMetadata, BookExtractError> {
     let open_error = |e: mupdf::Error| BookExtractError::Open {
         reason: e.to_string(),
     };

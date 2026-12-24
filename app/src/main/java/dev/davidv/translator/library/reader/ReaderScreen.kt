@@ -334,6 +334,7 @@ fun ReaderScreen(
                     narrationHighlights = narrationHighlights,
                     focusRequests = viewModel.focusRequests,
                     onUserScroll = userInteraction,
+                    onPageRendered = viewModel::onPageRendered,
                   )
                 },
                 pane = { paneModifier ->

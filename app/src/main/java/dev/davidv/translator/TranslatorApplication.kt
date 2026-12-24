@@ -32,6 +32,7 @@ import androidx.annotation.VisibleForTesting
 import dev.davidv.translator.adblock.AdblockManager
 import dev.davidv.translator.library.BookTextServices
 import dev.davidv.translator.library.LibraryRepository
+import dev.davidv.translator.library.OpenGuard
 import dev.davidv.translator.library.data.OkumaHaneDatabase
 import dev.davidv.translator.library.memory.EngineBudget
 import dev.davidv.translator.library.memory.EngineMemoryGovernor
@@ -72,6 +73,7 @@ import dev.davidv.translator.library.text.NativeBookEngine
 import dev.davidv.translator.library.text.OcrModelPaths
 import dev.davidv.translator.library.text.OcrQualityPack
 import dev.davidv.translator.library.text.RevisionCache
+import dev.davidv.translator.library.text.TimeLimitedBookEngine
 import dev.davidv.translator.storage.TempFileJanitor
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -209,8 +211,14 @@ class TranslatorApplication :
     )
   }
 
-  /** Book text engine shared by every reader; it reads the catalog published at call time. */
-  val bookEngine: BookEngine by lazy { GovernedBookEngine(nativeBookEngine, engineGovernor) }
+  /**
+   * Book text engine shared by every reader; it reads the catalog published at call time. Each
+   * page's extraction and OCR is time-limited, so one hostile page cannot hold a book open.
+   */
+  val bookEngine: BookEngine by lazy { TimeLimitedBookEngine(GovernedBookEngine(nativeBookEngine, engineGovernor)) }
+
+  /** Remembers the book being opened until a page of it is drawn; see [OpenGuard]. */
+  val openGuard: OpenGuard by lazy { OpenGuard(getSharedPreferences("open_guard", MODE_PRIVATE)) }
 
   // Looked up again only after a catalog publish or a pack file change.
   private val qualityModels by lazy { RevisionCache<Unit, OcrModelPaths?> { catalogRepository.revision } }

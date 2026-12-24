@@ -14,6 +14,7 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import dev.davidv.translator.TranslatorApplication
 import dev.davidv.translator.library.LibraryRepository
+import dev.davidv.translator.library.OpenGuard
 import dev.davidv.translator.library.displayTitle
 import dev.davidv.translator.library.pdf.PdfDocumentHandle
 import dev.davidv.translator.library.pdf.PdfOpenResult
@@ -21,6 +22,7 @@ import dev.davidv.translator.library.pdf.PdfPageSize
 import dev.davidv.translator.library.pdf.SharedDocuments
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.channels.Channel
@@ -84,6 +86,7 @@ class ReaderViewModel(
   private val preferences: ReaderPreferences,
   private val savedStateHandle: SavedStateHandle,
   private val persistScope: CoroutineScope = ProcessLifecycleOwner.get().lifecycleScope,
+  private val openGuard: OpenGuard? = null,
 ) : ViewModel() {
   private val _state = MutableStateFlow<ReaderUiState>(ReaderUiState.Loading)
   val state: StateFlow<ReaderUiState> = _state.asStateFlow()
@@ -136,6 +139,8 @@ class ReaderViewModel(
 
   private suspend fun loadDocument() {
     val book = repository.book(bookId)
+    // Stored before the PDF is parsed: a native crash while opening or drawing leaves it behind.
+    openGuard?.let { guard -> withContext(Dispatchers.IO) { guard.markOpening(bookId) } }
     val opened = documents.acquire(bookId)
     if (book == null || opened !is PdfOpenResult.Opened) {
       // The row can vanish between the two reads; a lease taken for it is released.
@@ -263,6 +268,11 @@ class ReaderViewModel(
     focuses.trySend(target.copy(pageIndex = target.pageIndex.coerceIn(0, count - 1)))
   }
 
+  /** A page of this book was drawn; the book opened without ending the process. */
+  fun onPageRendered() {
+    openGuard?.markRendered(bookId)
+  }
+
   fun toggleBookmark(pageIndex: Int) {
     if (document == null) return
     viewModelScope.launch { repository.toggleBookmark(bookId, pageIndex) }
@@ -286,6 +296,7 @@ class ReaderViewModel(
    * [persistScope]. The lease is released last; the UI that rendered from it is gone by now.
    */
   override fun onCleared() {
+    openGuard?.markClosed(bookId)
     flushPosition()
     document?.close()
     document = null
@@ -302,7 +313,14 @@ class ReaderViewModel(
       viewModelFactory {
         initializer {
           val app = this[APPLICATION_KEY] as TranslatorApplication
-          ReaderViewModel(bookId, app.library, app.bookText.documents, ReaderPreferences(app), createSavedStateHandle())
+          ReaderViewModel(
+            bookId,
+            app.library,
+            app.bookText.documents,
+            ReaderPreferences(app),
+            createSavedStateHandle(),
+            openGuard = app.openGuard,
+          )
         }
       }
   }

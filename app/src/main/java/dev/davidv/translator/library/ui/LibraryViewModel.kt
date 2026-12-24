@@ -13,6 +13,7 @@ import dev.davidv.translator.R
 import dev.davidv.translator.TranslatorApplication
 import dev.davidv.translator.library.ImportResult
 import dev.davidv.translator.library.LibraryRepository
+import dev.davidv.translator.library.OpenGuard
 import dev.davidv.translator.library.data.BookOrigin
 import dev.davidv.translator.library.data.BookWithPosition
 import dev.davidv.translator.library.displayTitle
@@ -55,6 +56,13 @@ data class LibraryUiState(
   val scanDrafts: Int = 0,
 )
 
+/** The book whose opening ended the previous process; the library asks what to do with it. */
+data class CrashLoopNotice(
+  val bookId: String,
+  val title: String,
+  @StringRes val messageRes: Int = R.string.crash_loop_book,
+)
+
 sealed interface LibraryEvent {
   data class OpenBook(
     val bookId: String,
@@ -73,8 +81,16 @@ class LibraryViewModel(
   private val repository: LibraryRepository,
   private val fallbackTitle: String,
   scanDrafts: Flow<Int> = flowOf(0),
+  private val openGuard: OpenGuard? = null,
 ) : ViewModel() {
   private val query = MutableStateFlow("")
+  private val _crashLoop = MutableStateFlow<CrashLoopNotice?>(null)
+
+  /**
+   * Set when the last opening of a book ended the process and that book is still in the library.
+   * The book is never reopened by itself; the reader closes the notice or removes the book.
+   */
+  val crashLoop: StateFlow<CrashLoopNotice?> = _crashLoop
   private val importing = MutableStateFlow(false)
   private val eventChannel = Channel<LibraryEvent>(Channel.BUFFERED)
 
@@ -93,6 +109,28 @@ class LibraryViewModel(
         scanDrafts = drafts,
       )
     }.stateIn(viewModelScope, SharingStarted.Eagerly, LibraryUiState())
+
+  init {
+    openGuard?.crashedLastTime()?.let { bookId ->
+      viewModelScope.launch {
+        val book = repository.book(bookId)
+        if (book == null) openGuard.dismiss() else _crashLoop.value = CrashLoopNotice(bookId, displayTitle(book.title))
+      }
+    }
+  }
+
+  /** Closes the notice; the book stays in the library and opens again only when tapped. */
+  fun dismissCrashLoop() {
+    openGuard?.dismiss()
+    _crashLoop.value = null
+  }
+
+  /** Removes the book of the notice from the library and closes the notice. */
+  fun removeCrashLoopBook() {
+    val notice = _crashLoop.value ?: return
+    dismissCrashLoop()
+    delete(notice.bookId)
+  }
 
   fun setQuery(q: String) {
     query.update { q }
@@ -158,6 +196,7 @@ class LibraryViewModel(
             app.library,
             app.getString(R.string.library_untitled),
             app.scanRepository.observeDrafts().map { drafts -> drafts.count { it.state == ScanState.DRAFT.name } },
+            app.openGuard,
           )
         }
       }

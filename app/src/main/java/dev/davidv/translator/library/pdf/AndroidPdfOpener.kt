@@ -5,6 +5,7 @@ import android.graphics.Color
 import android.graphics.Matrix
 import android.graphics.pdf.PdfRenderer
 import android.os.ParcelFileDescriptor
+import dev.davidv.translator.library.MAX_BITMAP_EDGE
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.asCoroutineDispatcher
@@ -14,7 +15,43 @@ import java.io.IOException
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.math.max
 import kotlin.math.roundToInt
+
+/** A page could not be drawn, for example because its bitmap did not fit in memory; the page shows that it could not be drawn. */
+class PageRenderFailedException(
+  message: String,
+  cause: Throwable? = null,
+) : IllegalStateException(message, cause)
+
+/**
+ * [widthPx] x [heightPx] scaled down, keeping the aspect ratio, so neither edge exceeds
+ * [MAX_BITMAP_EDGE]; each edge stays at least 1 px.
+ */
+fun cappedBitmapSize(
+  widthPx: Int,
+  heightPx: Int,
+): Pair<Int, Int> {
+  val longest = max(widthPx, heightPx)
+  if (longest <= MAX_BITMAP_EDGE) return widthPx to heightPx
+  val scale = MAX_BITMAP_EDGE.toDouble() / longest
+  return (widthPx * scale).roundToInt().coerceIn(1, MAX_BITMAP_EDGE) to (heightPx * scale).roundToInt().coerceIn(1, MAX_BITMAP_EDGE)
+}
+
+/**
+ * The page size the renderer reported, or A4 when it is zero, negative or not finite. A damaged
+ * page box must not turn layout arithmetic into a division by zero or an endless page.
+ */
+fun sanitizedPageSize(
+  widthPt: Float,
+  heightPt: Float,
+): PdfPageSize {
+  val valid = widthPt.isFinite() && heightPt.isFinite() && widthPt > 0f && heightPt > 0f
+  return if (valid) PdfPageSize(widthPt, heightPt) else PdfPageSize(A4_WIDTH_PT, A4_HEIGHT_PT)
+}
+
+private const val A4_WIDTH_PT = 595f
+private const val A4_HEIGHT_PT = 842f
 
 /** Opens PDFs with the platform [PdfRenderer]. */
 class AndroidPdfOpener : PdfOpener {
@@ -37,7 +74,7 @@ class AndroidPdfOpener : PdfOpener {
           if (pdfRenderer.pageCount == 0) return@withContext PdfOpenResult.Empty
           val sizes =
             List(pdfRenderer.pageCount) { index ->
-              pdfRenderer.openPage(index).use { PdfPageSize(it.width.toFloat(), it.height.toFloat()) }
+              pdfRenderer.openPage(index).use { sanitizedPageSize(it.width.toFloat(), it.height.toFloat()) }
             }
           val opened = AndroidPdfDocument(descriptor, pdfRenderer, sizes, executor, dispatcher)
           handle = opened
@@ -55,6 +92,11 @@ class AndroidPdfOpener : PdfOpener {
     } catch (e: IllegalArgumentException) {
       return PdfOpenResult.Unreadable
     } catch (e: IllegalStateException) {
+      return PdfOpenResult.Unreadable
+    } catch (e: RuntimeException) {
+      // Any other failure of the platform parser on a damaged file is an unreadable file.
+      return PdfOpenResult.Unreadable
+    } catch (e: OutOfMemoryError) {
       return PdfOpenResult.Unreadable
     } finally {
       if (!transferred) {
@@ -135,14 +177,33 @@ internal class AndroidPdfDocument(
     withContext(dispatcher) {
       // A close queued behind this call may already have released the renderer.
       check(!closed.get()) { "Document is closed" }
-      val bitmap = Bitmap.createBitmap(widthPx, heightPx, Bitmap.Config.ARGB_8888)
+      // A huge page box or zoom asks for more pixels than any screen shows; the bitmap is
+      // scaled down to the cap and the caller draws it stretched to the requested size. Without
+      // a matrix the renderer fills the bitmap with the whole page, so only a region matrix is
+      // scaled.
+      val (cappedWidth, cappedHeight) = cappedBitmapSize(widthPx, heightPx)
+      val fit =
+        if (matrix == null || (cappedWidth == widthPx && cappedHeight == heightPx)) {
+          matrix
+        } else {
+          Matrix(matrix).apply { postScale(cappedWidth.toFloat() / widthPx, cappedHeight.toFloat() / heightPx) }
+        }
+      val bitmap =
+        try {
+          Bitmap.createBitmap(cappedWidth, cappedHeight, Bitmap.Config.ARGB_8888)
+        } catch (e: OutOfMemoryError) {
+          throw PageRenderFailedException("page $pageIndex bitmap ${cappedWidth}x$cappedHeight does not fit in memory", e)
+        }
       // PdfRenderer leaves untouched pixels transparent; pages need an opaque white sheet.
       bitmap.eraseColor(Color.WHITE)
       try {
         // The page is closed before returning, which keeps the one-open-page rule.
         renderer.openPage(pageIndex).use { page ->
-          page.render(bitmap, null, matrix, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+          page.render(bitmap, null, fit, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
         }
+      } catch (e: OutOfMemoryError) {
+        bitmap.recycle()
+        throw PageRenderFailedException("page $pageIndex could not be drawn", e)
       } catch (t: Throwable) {
         bitmap.recycle()
         throw t

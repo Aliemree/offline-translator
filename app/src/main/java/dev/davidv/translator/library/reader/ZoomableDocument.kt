@@ -130,6 +130,7 @@ internal fun ZoomableDocument(
   focusRequests: Flow<FocusTarget> = emptyFlow(),
   onUserScroll: () -> Unit = {},
   narrationHighlights: Map<Int, List<PdfRect>> = emptyMap(),
+  onPageRendered: () -> Unit = {},
 ) {
   val context = LocalContext.current
   val cache =
@@ -398,6 +399,7 @@ internal fun ZoomableDocument(
             narrationHighlights = narrationHighlights[index].orEmpty(),
             nightMode = nightMode,
             baseWidthPx = fitWidthAt(index),
+            onRendered = onPageRendered,
           )
         }
       }

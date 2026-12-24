@@ -237,6 +237,41 @@ fun LibraryScreen(
       },
     )
   }
+
+  val crashLoop by viewModel.crashLoop.collectAsStateWithLifecycle()
+  crashLoop?.let { notice ->
+    CrashLoopDialog(notice, onClose = viewModel::dismissCrashLoop, onRemove = viewModel::removeCrashLoopBook)
+  }
+}
+
+/**
+ * Tells the reader that [notice]'s book ended the app the last time it was opened. Closing keeps
+ * the book; it opens again only when tapped.
+ */
+@Composable
+private fun CrashLoopDialog(
+  notice: CrashLoopNotice,
+  onClose: () -> Unit,
+  onRemove: () -> Unit,
+) {
+  AlertDialog(
+    onDismissRequest = onClose,
+    title = { Text(notice.title) },
+    text = { Text(stringResource(notice.messageRes)) },
+    confirmButton = {
+      TextButton(
+        onClick = onClose,
+        modifier = Modifier.sizeIn(minHeight = MIN_TOUCH_TARGET).testTag("crash-loop-close"),
+      ) { Text(stringResource(R.string.crash_loop_close)) }
+    },
+    dismissButton = {
+      TextButton(
+        onClick = onRemove,
+        modifier = Modifier.sizeIn(minHeight = MIN_TOUCH_TARGET).testTag("crash-loop-remove"),
+      ) { Text(stringResource(R.string.crash_loop_remove)) }
+    },
+    modifier = Modifier.testTag("crash-loop-dialog"),
+  )
 }
 
 /** Empty-library message with a labelled add button, disabled while an import runs. */

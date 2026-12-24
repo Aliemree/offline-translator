@@ -127,6 +127,7 @@
     <string name="camera_freeze_translate">Dondur ve çevir</string>
     <string name="camera_narration_paused">Kamera açıkken sesli okuma duraklatıldı. Kitaba dönünce \"Sesli oku\" düğmesine dokunun.</string>
     <string name="camera_capture_failed">Fotoğraf kaydedilemedi. Depolama dolu olabilir.</string>
+    <string name="camera_take_failed">Fotoğraf çekilemedi. Tekrar deneyin.</string>
     <string name="browser_page_language_missing">Bu sayfa %1$s dilinde ve bu dil yüklü değil</string>
     <string name="browser_no_source_language">Kullanılabilir kaynak dil yok. Önce ana ekrandan birini yükle ya da ayarlardan varsayılan bir kaynak dil belirle.</string>
     <string name="browser_reader_unavailable">Bu sayfa için okuyucu modu kullanılamıyor</string>
@@ -693,4 +694,11 @@
     <string name="library_origin_scan">Tarama</string>
     <string name="library_origin_handwriting">El yazısı</string>
     <string name="library_scan_drafts">Yarım kalan taramalar (%1$d)</string>
+    <!-- PDF hardening: import limits, pages that cannot be drawn, crash-loop notice. -->
+    <string name="library_error_too_large">Bu dosya 1 GB\'tan büyük. Kitaplığa eklenemez.</string>
+    <string name="library_warn_many_pages">Bu kitap 10 000 sayfadan uzun. Açılması ve okunması yavaş olabilir.</string>
+    <string name="reader_page_render_failed">Bu sayfa çizilemedi.</string>
+    <string name="crash_loop_book">Bu kitap son açılışta uygulamayı kapattı.</string>
+    <string name="crash_loop_close">Kapat</string>
+    <string name="crash_loop_remove">Kitaplıktan kaldır</string>
 </resources>

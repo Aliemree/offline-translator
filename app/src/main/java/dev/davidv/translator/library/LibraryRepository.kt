@@ -52,6 +52,7 @@ class LibraryRepository(
   private val clock: () -> Long = System::currentTimeMillis,
   private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
   private val documentTitle: (File) -> String? = { null },
+  private val importLimitBytes: Long = MAX_IMPORT_BYTES,
 ) {
   private val bookDao get() = db.bookDao()
 
@@ -99,6 +100,8 @@ class LibraryRepository(
     if (sizeHintBytes != null && booksDir.usableSpace < sizeHintBytes + MIN_FREE_BYTES) {
       return ImportResult.InsufficientStorage
     }
+    // A declared size over the limit is refused before a byte is copied.
+    if (sizeHintBytes != null && sizeHintBytes > importLimitBytes) return ImportResult.TooLarge
     val id = UUID.randomUUID().toString()
     val tmp = File(booksDir, "$TMP_PREFIX$id.pdf")
     val pdf = File(booksDir, "$id.pdf")
@@ -108,6 +111,7 @@ class LibraryRepository(
       val sha =
         when (val copied = copyAndHash(openStream, tmp)) {
           is Copy.NotPdf -> return ImportResult.NotPdf
+          is Copy.TooLarge -> return ImportResult.TooLarge
           is Copy.Done -> copied.sha256
         }
       bookDao.findBySha256(sha)?.let { return ImportResult.AlreadyInLibrary(it.id) }
@@ -149,7 +153,7 @@ class LibraryRepository(
         bookDao.findBySha256(sha)?.let { return ImportResult.AlreadyInLibrary(it.id) }
         throw e
       }
-      ImportResult.Imported(id)
+      ImportResult.Imported(id, manyPages = pageCount > PAGE_WARN_COUNT)
     } catch (e: CancellationException) {
       throw e
     } catch (e: IOException) {
@@ -384,6 +388,8 @@ class LibraryRepository(
     ) : Copy
 
     data object NotPdf : Copy
+
+    data object TooLarge : Copy
   }
 
   private suspend fun copyAndHash(
@@ -402,11 +408,15 @@ class LibraryRepository(
         }
         if (!String(head, 0, headLength, Charsets.ISO_8859_1).contains(PDF_MAGIC)) return Copy.NotPdf
         output.write(head, 0, headLength)
+        var copied = headLength.toLong()
         val buffer = ByteArray(BUFFER_BYTES)
         while (true) {
           currentCoroutineContext().ensureActive()
           val n = input.read(buffer)
           if (n < 0) break
+          copied += n
+          // A stream without a declared size stops at the limit; the partial copy is deleted.
+          if (copied > importLimitBytes) return Copy.TooLarge
           output.write(buffer, 0, n)
         }
       }
