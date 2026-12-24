@@ -46,8 +46,10 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.getAndUpdate
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
+import java.util.concurrent.atomic.AtomicInteger
 
 class TranslatorViewModel(
   appContext: Context,
@@ -109,7 +111,26 @@ class TranslatorViewModel(
   // Each image reaches the crop once, also when it arrives before the translator screen listens;
   // returning to the screen later must not crop the same, possibly deleted, image again.
   private val _pendingSharedImage = Channel<IncomingImage>(Channel.BUFFERED)
-  val pendingSharedImage: Flow<IncomingImage> = _pendingSharedImage.receiveAsFlow()
+
+  // Shared images sent but not yet taken by a crop. A process killed in between loses the channel,
+  // so the activity hands the launch share in again while this is above zero.
+  private val sharedImagesWaiting = AtomicInteger(0)
+  val pendingSharedImage: Flow<IncomingImage> =
+    _pendingSharedImage.receiveAsFlow().onEach { if (!it.cameraCapture) sharedImagesWaiting.decrementAndGet() }
+
+  /** True once the activity has handed this view model its launch input; false in a new one. */
+  var launchInputDelivered: Boolean = false
+    private set
+
+  fun markLaunchInputDelivered() {
+    launchInputDelivered = true
+  }
+
+  /**
+   * True while a share still waits for the user: an image no crop has taken, a document whose
+   * translation sheet is open or still being copied, or a PDF whose read-or-translate choice is open.
+   */
+  fun shareWaiting(): Boolean = sharedImagesWaiting.get() > 0 || documents.shareWaiting() || _pendingSharedPdf.value != null
 
   // Deep link from the system TTS settings ("install voice data"). Conflated so a
   // request raised before the UI is listening is still delivered, exactly once.
@@ -163,7 +184,7 @@ class TranslatorViewModel(
 
   /** An image from another app or the gallery; it belongs to its sender and is never deleted. */
   fun setSharedImageUri(uri: Uri) {
-    _pendingSharedImage.trySend(IncomingImage(uri, cameraCapture = false))
+    if (_pendingSharedImage.trySend(IncomingImage(uri, cameraCapture = false)).isSuccess) sharedImagesWaiting.incrementAndGet()
   }
 
   /** A photo the live camera just saved in the scratch directory; it is deleted once its crop ends. */

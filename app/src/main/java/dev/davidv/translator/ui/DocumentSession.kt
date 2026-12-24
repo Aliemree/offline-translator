@@ -43,6 +43,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.util.concurrent.atomic.AtomicInteger
 
 data class PendingDocument(
   val path: String,
@@ -109,6 +110,7 @@ class DocumentSession(
   // copy the content URI into cache off the main thread, then drive the pending
   // document state the file picker also feeds.
   fun importShared(uri: Uri) {
+    sharedImports.incrementAndGet()
     scope.launch {
       try {
         val file = withContext(Dispatchers.IO) { copyDocumentUriToCache(appContext, uri) }
@@ -120,9 +122,17 @@ class DocumentSession(
         )
       } catch (e: Exception) {
         Log.e("SharedDocument", "Failed to import shared document: $uri", e)
+      } finally {
+        sharedImports.decrementAndGet()
       }
     }
   }
+
+  // Shared documents still being copied into the cache.
+  private val sharedImports = AtomicInteger(0)
+
+  /** True while a shared document is being copied or its translation sheet waits for the user. */
+  fun shareWaiting(): Boolean = sharedImports.get() > 0 || _pendingDocument.value != null
 
   fun dismissPending() {
     val pending = _pendingDocument.getAndUpdate { null } ?: return

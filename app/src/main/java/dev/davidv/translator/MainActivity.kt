@@ -36,6 +36,9 @@ import dev.davidv.translator.ui.screens.StartScreen
 import dev.davidv.translator.ui.screens.TranslatorApp
 import dev.davidv.translator.ui.theme.TranslatorTheme
 
+/** The launch-intent input [MainActivity.onCreate] delivers to the view model. */
+internal enum class LaunchDelivery { ALL, SHARES, NONE }
+
 class MainActivity : ComponentActivity() {
   companion object {
     const val EXTRA_OPEN_LANGUAGE_MANAGER = "dev.davidv.translator.OPEN_LANGUAGE_MANAGER"
@@ -63,6 +66,26 @@ class MainActivity : ComponentActivity() {
 
     // Sent by the launcher's "Camera" shortcut (res/xml/shortcuts.xml).
     const val ACTION_OPEN_LIVE_CAMERA = "dev.davidv.translator.OPEN_LIVE_CAMERA"
+
+    // Saved state: a share was still waiting for the user when the activity was stopped.
+    private const val STATE_SHARE_WAITING = "dev.aliemree.okumahane.SHARE_WAITING"
+
+    /**
+     * Which launch-intent input [onCreate] hands to the view model. A first create delivers all of
+     * it. A view model that already has it (configuration change) gets nothing. A new view model
+     * behind saved state (the process was killed) gets the shares again only if one was still
+     * waiting for the user; opening a book or importing a viewed PDF already happened.
+     */
+    internal fun launchDelivery(
+      firstCreate: Boolean,
+      shareWaitingWhenSaved: Boolean,
+      viewModelHasLaunchInput: Boolean,
+    ): LaunchDelivery =
+      when {
+        firstCreate -> LaunchDelivery.ALL
+        !viewModelHasLaunchInput && shareWaitingWhenSaved -> LaunchDelivery.SHARES
+        else -> LaunchDelivery.NONE
+      }
   }
 
   // Identity in production; only the UI-export test flips UiExportRecorder.active to record which
@@ -107,14 +130,24 @@ class MainActivity : ComponentActivity() {
 
     // Deliver any shared input now that the ViewModel exists. A recreated activity (rotation, the
     // camera's portrait lock) sees its launch intent again, but the crop, the import or the
-    // pending choice already happened in the view model that survived.
-    if (savedInstanceState == null) {
+    // pending choice already happened in the view model that survived. After the process was
+    // killed, a share the user had not acted on yet reaches the new view model again.
+    val delivery =
+      launchDelivery(
+        firstCreate = savedInstanceState == null,
+        shareWaitingWhenSaved = savedInstanceState?.getBoolean(STATE_SHARE_WAITING) == true,
+        viewModelHasLaunchInput = viewModel.launchInputDelivered,
+      )
+    if (delivery != LaunchDelivery.NONE) {
       sharedImageUri?.let { viewModel.setSharedImageUri(it) }
       sharedDocumentUri?.let { viewModel.documents.importShared(it) }
-      viewedPdfUri?.let { viewModel.importAndOpen(it) }
       sharedPdfUri?.let { viewModel.offerSharedPdf(it) }
+    }
+    if (delivery == LaunchDelivery.ALL) {
+      viewedPdfUri?.let { viewModel.importAndOpen(it) }
       bookToOpen?.let { viewModel.openBook(it) }
     }
+    viewModel.markLaunchInputDelivered()
     sharedImageUri = null
     sharedDocumentUri = null
     viewedPdfUri = null
@@ -141,6 +174,11 @@ class MainActivity : ComponentActivity() {
         }
       }
     }
+  }
+
+  override fun onSaveInstanceState(outState: Bundle) {
+    super.onSaveInstanceState(outState)
+    if (::viewModel.isInitialized) outState.putBoolean(STATE_SHARE_WAITING, viewModel.shareWaiting())
   }
 
   override fun onDestroy() {

@@ -2,6 +2,7 @@ package dev.davidv.translator.ui.screens
 
 import android.content.Context
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.CompositionLocalProvider
@@ -15,12 +16,14 @@ import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertWidthIsAtLeast
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
@@ -56,6 +59,7 @@ class LiveCameraControlsTest {
   private val context: Context = ApplicationProvider.getApplicationContext()
   private val back = context.getString(R.string.a11y_back)
   private val captureFailed = context.getString(R.string.camera_capture_failed)
+  private val takeFailed = context.getString(R.string.camera_take_failed)
 
   @Test
   fun deniedGateOffersALabelledBackButton() {
@@ -78,6 +82,34 @@ class LiveCameraControlsTest {
       rule.onNodeWithText(back).assertIsDisplayed().assertHasClickAction().assertHeightIsAtLeast(48.dp).performClick()
       assertEquals("back offered in $denied", index + 1, backs)
     }
+  }
+
+  @Test
+  fun backStaysTappableWhenTheExplanationFillsAShortWindowAtDoubleFont() {
+    var backs = 0
+    val longRationale = List(12) { "The camera reads printed text so it can be translated offline." }.joinToString(" ")
+    rule.setContent {
+      val density = LocalDensity.current
+      CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale = 2f)) {
+        MaterialTheme {
+          Box(Modifier.width(360.dp).height(600.dp)) {
+            CameraPermissionGateContent(
+              CameraPermissionUi.SETTINGS_ONLY,
+              longRationale,
+              onAllow = {},
+              onOpenSettings = {},
+              onGallery = {},
+              onBack = { backs++ },
+            ) {
+              Box(Modifier.testTag("camera"))
+            }
+          }
+        }
+      }
+    }
+
+    rule.onNodeWithText(back).assertIsDisplayed().performTouchInput { click(center) }
+    assertEquals(1, backs)
   }
 
   @Test
@@ -120,7 +152,7 @@ class LiveCameraControlsTest {
   }
 
   @Test
-  fun cameraSaveErrorDeletesThePartialPhotoAndSaysSo() {
+  fun cameraSaveErrorDeletesThePartialPhotoAndAsksToTryAgain() {
     val partial = File(context.cacheDir, "camera_capture_partial.jpg").apply { writeText("partial") }
     var failed = 0
 
@@ -134,7 +166,23 @@ class LiveCameraControlsTest {
 
     assertEquals(1, failed)
     assertFalse(partial.exists())
-    assertEquals(captureFailed, ShadowToast.getTextOfLatestToast())
+    assertEquals(takeFailed, ShadowToast.getTextOfLatestToast())
+  }
+
+  @Test
+  fun nonStorageErrorMakingTheFileAsksToTryAgainAndReenablesTheButton() {
+    var failed = 0
+
+    runCameraCapture(
+      context = context,
+      newFile = { throw SecurityException("scratch directory not writable") },
+      takePicture = { _, _, _ -> error("no picture without a file") },
+      onCaptured = { error("not captured") },
+      onFailed = { failed++ },
+    )
+
+    assertEquals(1, failed)
+    assertEquals(takeFailed, ShadowToast.getTextOfLatestToast())
   }
 
   @Test

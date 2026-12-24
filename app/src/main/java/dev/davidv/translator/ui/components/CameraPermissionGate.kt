@@ -240,13 +240,14 @@ internal fun CameraPermissionGateContent(
     Box(modifier) { content() }
     return
   }
-  Box(modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+  // Back sits in its own row above the scroll area, so a long explanation at a large font size
+  // can never cover it or take its taps.
+  Column(modifier.fillMaxSize()) {
     if (onBack != null) {
       TextButton(
         onClick = onBack,
         modifier =
           Modifier
-            .align(Alignment.TopStart)
             .statusBarsPadding()
             .padding(8.dp)
             .heightIn(min = 48.dp),
@@ -256,40 +257,53 @@ internal fun CameraPermissionGateContent(
         Text(stringResource(R.string.a11y_back), style = MaterialTheme.typography.titleMedium)
       }
     }
-    Column(
-      modifier =
-        Modifier
-          .widthIn(max = 600.dp)
-          .fillMaxWidth()
-          .verticalScroll(rememberScrollState())
-          // Below the back button, so a long explanation at a large font size never runs under it.
-          .padding(start = 24.dp, end = 24.dp, bottom = 24.dp, top = if (onBack != null) 72.dp else 24.dp),
-      verticalArrangement = Arrangement.spacedBy(12.dp),
-      horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-      Text(
-        text = rationale,
-        style = MaterialTheme.typography.bodyLarge,
-        textAlign = TextAlign.Center,
-        color = MaterialTheme.colorScheme.onSurface,
-        modifier = Modifier.padding(bottom = 4.dp),
-      )
-      val buttonModifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-      val actions = cameraGateActions(ui)
-      if (CameraGateAction.ALLOW in actions) {
-        Button(onClick = onAllow, modifier = buttonModifier) {
-          Text(stringResource(R.string.camera_permission_allow), textAlign = TextAlign.Center)
-        }
+    Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+      GateExplanation(rationale, ui, onAllow, onOpenSettings, onGallery)
+    }
+  }
+}
+
+/** The centered, scrollable explanation and the permission, settings and gallery actions. */
+@Composable
+private fun GateExplanation(
+  rationale: String,
+  ui: CameraPermissionUi,
+  onAllow: () -> Unit,
+  onOpenSettings: () -> Unit,
+  onGallery: (() -> Unit)?,
+) {
+  Column(
+    modifier =
+      Modifier
+        .widthIn(max = 600.dp)
+        .fillMaxWidth()
+        .verticalScroll(rememberScrollState())
+        .padding(24.dp),
+    verticalArrangement = Arrangement.spacedBy(12.dp),
+    horizontalAlignment = Alignment.CenterHorizontally,
+  ) {
+    Text(
+      text = rationale,
+      style = MaterialTheme.typography.bodyLarge,
+      textAlign = TextAlign.Center,
+      color = MaterialTheme.colorScheme.onSurface,
+      modifier = Modifier.padding(bottom = 4.dp),
+    )
+    val buttonModifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+    val actions = cameraGateActions(ui)
+    if (CameraGateAction.ALLOW in actions) {
+      Button(onClick = onAllow, modifier = buttonModifier) {
+        Text(stringResource(R.string.camera_permission_allow), textAlign = TextAlign.Center)
       }
-      if (CameraGateAction.OPEN_SETTINGS in actions) {
-        OutlinedButton(onClick = onOpenSettings, modifier = buttonModifier) {
-          Text(stringResource(R.string.camera_open_settings), textAlign = TextAlign.Center)
-        }
+    }
+    if (CameraGateAction.OPEN_SETTINGS in actions) {
+      OutlinedButton(onClick = onOpenSettings, modifier = buttonModifier) {
+        Text(stringResource(R.string.camera_open_settings), textAlign = TextAlign.Center)
       }
-      if (onGallery != null) {
-        OutlinedButton(onClick = onGallery, modifier = buttonModifier) {
-          Text(stringResource(R.string.scan_pick_from_gallery), textAlign = TextAlign.Center)
-        }
+    }
+    if (onGallery != null) {
+      OutlinedButton(onClick = onGallery, modifier = buttonModifier) {
+        Text(stringResource(R.string.scan_pick_from_gallery), textAlign = TextAlign.Center)
       }
     }
   }

@@ -167,9 +167,10 @@ private val DEBUG_SHOW_TRACKER_STATUS: Boolean = dev.davidv.translator.BuildConf
 internal fun newCameraCaptureFile(context: Context): File = scratchFiles(context).newFile(CAMERA_CAPTURE_PREFIX, ".jpg")
 
 /**
- * Takes one "Freeze and translate" photo into a new scratch file. When no file can be made (full
- * storage) or the camera fails to save, the partial file is deleted and the user is told with a
- * toast, which TalkBack also reads; [onFailed] then re-enables the button.
+ * Takes one "Freeze and translate" photo into a new scratch file. On any failure the partial file
+ * is deleted, a toast (which TalkBack also reads) tells the user, and [onFailed] re-enables the
+ * button. Only an I/O error while making the file mentions full storage; any other error, and a
+ * camera that fails to take or save the photo, asks the user to try again.
  */
 internal fun runCameraCapture(
   context: Context,
@@ -182,23 +183,27 @@ internal fun runCameraCapture(
     message: String,
     error: Exception,
     file: File?,
+    userMessage: Int,
   ) {
     Log.e(TAG, message, error)
     file?.delete()
-    Toast.makeText(context, context.getString(R.string.camera_capture_failed), Toast.LENGTH_LONG).show()
+    Toast.makeText(context, context.getString(userMessage), Toast.LENGTH_LONG).show()
     onFailed()
   }
   val outputFile =
     try {
       newFile()
     } catch (e: java.io.IOException) {
-      fail("No scratch file for the capture", e, null)
+      fail("No scratch file for the capture", e, null, R.string.camera_capture_failed)
+      return
+    } catch (e: Exception) {
+      fail("No scratch file for the capture", e, null, R.string.camera_take_failed)
       return
     }
   takePicture(
     outputFile,
     { onCaptured(outputFile) },
-    { error -> fail("Image capture failed", error, outputFile) },
+    { error -> fail("Image capture failed", error, outputFile, R.string.camera_take_failed) },
   )
 }
 
