@@ -212,7 +212,7 @@ fn classic_detect(gray: &GrayImage) -> Option<ClassicFound> {
     if quality == QuadQuality::Bad {
         return None;
     }
-    if best.paper_sides > 0 && quality == QuadQuality::Good {
+    if (best.paper_sides > 0 || best.open_edge) && quality == QuadQuality::Good {
         quality = QuadQuality::Weak;
     }
     let (fx, fy) = (w as f32 / sw as f32, h as f32 / sh as f32);
@@ -626,6 +626,10 @@ struct QuadCandidate {
     confidence: f32,
     /// Visible sides with paper-like brightness on their outer side.
     paper_sides: usize,
+    /// See `SideCheck::open_edge`.
+    open_edge: bool,
+    /// See `SideCheck::faint_lines`.
+    faint_lines: usize,
 }
 
 /// Scores every quad formed by two lines of each orientation family and
@@ -677,19 +681,24 @@ fn best_quad(edges: &EdgeMap, lines: &[Line]) -> Option<QuadCandidate> {
         .into_iter()
         .take(MAX_CHECKED_CANDIDATES)
         .filter_map(|mut c| {
-            c.paper_sides = paper_outside_sides(edges, &c.corners)?;
+            let check = paper_outside_sides(edges, &c.corners)?;
+            c.paper_sides = check.paper_sides;
+            c.open_edge = check.open_edge;
+            c.faint_lines = check.faint_lines;
             (c.paper_sides < 2).then_some(c)
         });
     let best = checked.next()?;
-    if best.paper_sides == 0 {
+    if best.paper_sides == 0 && best.faint_lines == 0 {
         return Some(best);
     }
     // A side drawn on paper suggests a figure or text block inside the
-    // page; an outline around it with no such side and nearly the same
-    // edge support is the page. An outline with clearly weaker support
-    // (the page together with a sheet under it) is not preferred.
+    // page, and a faint line with the same paper on both sides may be a
+    // thin printed rule; an outline around it with no such side and nearly
+    // the same edge support is the page. An outline with clearly weaker
+    // support (the page together with a sheet under it) is not preferred.
     let enclosing = checked.find(|c| {
         c.paper_sides == 0
+            && c.faint_lines == 0
             && c.confidence >= best.confidence - ENCLOSING_SUPPORT_MARGIN
             && encloses(&c.corners, &best.corners)
     });
@@ -744,6 +753,13 @@ const INK_DEPTH: f32 = 80.0;
 /// the paper right beside it. The thin shadow along the edge of a page
 /// lying on paper of the same brightness stays below this depth.
 const PRINTED_LINE_DEPTH: f32 = 40.0;
+/// A faint line: same paper on both sides to within this share of
+/// `SURFACE_STEP`, and at least `FAINT_LINE_DEPTH` darker than the paper
+/// beside it. A page lying on a slightly darker desk shows a small step at
+/// its edge instead; a 1-2 px printed line shrinks to about this depth at
+/// the classic copy's scale.
+const FAINT_LINE_EVEN: f32 = 0.3;
+const FAINT_LINE_DEPTH: f32 = 20.0;
 /// Distances across a quad side, in pixels of the classic copy, at which
 /// a printed line along the side is looked for (the darkest sample), and
 /// at which the paper right beside it is sampled (the brightest sample).
@@ -786,6 +802,11 @@ const PRINT_CROSSING_SHARE: f64 = 0.05;
 /// from fingers and curled corners, which are not paper-bright on both
 /// sides.
 const BLANK_RUN_SHARE: f64 = 0.25;
+/// Share of a side's positions whose outer band spans at least `INK_DEPTH`
+/// from its darkest to its brightest sample for the surface beyond the side
+/// to count as varied as a printed picture. Desks, cloth and shadows vary
+/// less over that distance.
+const TEXTURED_OUTSIDE_SHARE: f64 = 0.5;
 /// Share of a side's positions whose outer band crosses a printed stroke
 /// for the outside of that side to count as printed paper.
 const PRINTED_OUTSIDE_SHARE: f64 = 0.05;
@@ -800,13 +821,14 @@ const PRINTED_OUTSIDE_SHARE: f64 = 0.05;
 /// printed text in the band beyond it, which places the quad inside a
 /// printed page. A side with print right beside it on both of its sides
 /// cuts through printed lines and always counts. Without print around it,
-/// a quad with a darker inside is a
-/// cream, grey or shadowed page on a brighter surface. Each side is
-/// sampled along its middle 80 % and compared by medians. Sides with too
-/// few samples inside the photo are not counted. `None` when a side with
-/// different surfaces on its two sides changes brightness in a ramp rather
-/// than a step: that side is a lighting boundary, so the quad is not a page.
-fn paper_outside_sides(edges: &EdgeMap, corners: &[(f64, f64); 4]) -> Option<usize> {
+/// a quad with a darker inside is a cream, grey or shadowed page on a
+/// brighter surface. Each side is sampled along its middle 80 % and
+/// compared by medians. Sides with too few samples inside the photo are
+/// not counted. `None` when a side has different surfaces on its two
+/// sides, print on both of them, the same brightness step continuing past
+/// the quad's corners and no shadow line along it: that side is a lighting
+/// boundary across one printed page, so the quad is not a page.
+fn paper_outside_sides(edges: &EdgeMap, corners: &[(f64, f64); 4]) -> Option<SideCheck> {
     let (w, h) = (edges.w as f64, edges.h as f64);
     let at = |x: f64, y: f64| -> Option<f32> {
         let (xi, yi) = (x.round(), y.round());
@@ -820,7 +842,9 @@ fn paper_outside_sides(edges: &EdgeMap, corners: &[(f64, f64); 4]) -> Option<usi
         v[v.len() / 2]
     };
     let (mut printed_lines, mut same_paper, mut darker_inside) = (0, 0, 0);
+    let mut faint_lines = 0;
     let (mut printed_outside, mut printed_far) = (false, false);
+    let mut open_edge = false;
     let near_samples = band_offsets_near();
     let shortest = (0..4)
         .map(|k| {
@@ -851,7 +875,7 @@ fn paper_outside_sides(edges: &EdgeMap, corners: &[(f64, f64); 4]) -> Option<usi
         // positive, for the sharpness of its brightness step.
         let mut across: Vec<Vec<f32>> = vec![Vec::new(); reach_steps];
         let (mut band_seen, mut band_printed) = (0usize, 0usize);
-        let mut band_printed_far = 0usize;
+        let (mut band_printed_far, mut band_textured) = (0usize, 0usize);
         // Bands on both sides with ink much darker than the surface around
         // it: print, as opposed to wood grain or fabric texture.
         let (mut ink_out, mut ink_in, mut ink_seen) = (0usize, 0usize, 0usize);
@@ -931,6 +955,9 @@ fn paper_outside_sides(edges: &EdgeMap, corners: &[(f64, f64); 4]) -> Option<usi
             let band: Vec<f32> = band_offsets.iter().map_while(|&o| sample(-o)).collect();
             if band.len() >= OUTER_BAND_MIN_SAMPLES {
                 band_seen += 1;
+                let lo = band.iter().copied().fold(f32::MAX, f32::min);
+                let hi = band.iter().copied().fold(f32::MIN, f32::max);
+                band_textured += (hi - lo >= INK_DEPTH) as usize;
                 if has_stroke(&band[..band.len().min(near_samples)]) {
                     band_printed += 1;
                 }
@@ -997,7 +1024,17 @@ fn paper_outside_sides(edges: &EdgeMap, corners: &[(f64, f64); 4]) -> Option<usi
         }
         if o - i <= -SURFACE_STEP {
             // Paper inside, a darker surface outside: a page edge, unless
-            // the same printed page continues beyond it (checked above).
+            // the same printed page continues beyond it (checked above) or
+            // the page's own edges run on past both of its ends, as they
+            // do along a picture printed to the edge of the page.
+            let before = corners[(k + 3) % 4];
+            let after = corners[(k + 2) % 4];
+            if band_seen >= 10
+                && band_textured as f64 >= TEXTURED_OUTSIDE_SHARE * band_seen as f64
+                && (edge_continues(edges, before, p) || edge_continues(edges, after, q))
+            {
+                open_edge = true;
+            }
             continue;
         }
         // Paper level of the quad's inside along this side.
@@ -1025,6 +1062,11 @@ fn paper_outside_sides(edges: &EdgeMap, corners: &[(f64, f64); 4]) -> Option<usi
                 printed_lines += 1;
             } else {
                 same_paper += 1;
+                if (o - i).abs() < FAINT_LINE_EVEN * SURFACE_STEP
+                    && paper_beside - c >= FAINT_LINE_DEPTH
+                {
+                    faint_lines += 1;
+                }
             }
         } else {
             darker_inside += 1;
@@ -1036,13 +1078,67 @@ fn paper_outside_sides(edges: &EdgeMap, corners: &[(f64, f64); 4]) -> Option<usi
     // Print further out only does so for a darker inside (a figure set
     // apart by whitespace): the outline of a page lying on a printed sheet
     // has that sheet's text further out.
-    Some(if printed_outside {
+    let paper_sides = if printed_outside {
         printed_lines + same_paper + darker_inside
     } else if printed_far {
         printed_lines + darker_inside
     } else {
         printed_lines
+    };
+    Some(SideCheck {
+        paper_sides,
+        faint_lines,
+        open_edge,
     })
+}
+
+/// Outcome of `paper_outside_sides` for a quad that may be a page.
+struct SideCheck {
+    /// Visible sides drawn on a printed page.
+    paper_sides: usize,
+    /// Sides with the same paper level on both sides and a line along them
+    /// that is darker than the paper beside it but not dark enough for a
+    /// printed rule at the classic copy's scale: a thin printed line such
+    /// as a notebook's margin rule, or the shadow line of a page on paper
+    /// of the same brightness.
+    faint_lines: usize,
+    /// A side looks like a page edge (paper inside, a darker surface
+    /// outside), but the surface beyond it is as varied as a printed picture
+    /// and a neighbouring side's edge runs on past its corner. A picture
+    /// printed to the edge of the page has exactly this outline, so the
+    /// quad may cut the page short.
+    open_edge: bool,
+}
+
+/// Length, as a share of a side, over which the side's line is followed
+/// past its end, and the least visible length (pixels of the classic copy)
+/// that gives evidence either way.
+const CONTINUATION_REACH: f64 = 0.25;
+const CONTINUATION_MIN_VISIBLE: usize = 20;
+
+/// True when the line from `from` through `to` keeps edge support past `to`
+/// along at least `MIN_SIDE_SUPPORT` of the next `CONTINUATION_REACH` of its
+/// length inside the photo: the outline goes on beyond the corner at `to`.
+/// A page edge ends at the page's corner, where the desk begins.
+fn edge_continues(edges: &EdgeMap, from: (f64, f64), to: (f64, f64)) -> bool {
+    let len = ((to.0 - from.0).powi(2) + (to.1 - from.1).powi(2)).sqrt();
+    if len < 1.0 {
+        return false;
+    }
+    let d = ((to.0 - from.0) / len, (to.1 - from.1) / len);
+    let normal = (-d.1 as f32, d.0 as f32);
+    let (w, h) = ((edges.w - 2) as f64, (edges.h - 2) as f64);
+    let (mut visible, mut supported) = (0usize, 0usize);
+    // The first pixels past the corner still lie on the other side's edge.
+    for s in 3..(CONTINUATION_REACH * len) as usize {
+        let (x, y) = (to.0 + s as f64 * d.0, to.1 + s as f64 * d.1);
+        if x < 2.0 || y < 2.0 || x >= w || y >= h {
+            break;
+        }
+        visible += 1;
+        supported += edges.supports(x as f32, y as f32, normal) as usize;
+    }
+    visible >= CONTINUATION_MIN_VISIBLE && supported as f64 >= MIN_SIDE_SUPPORT * visible as f64
 }
 
 /// True when a profile sampled every pixel across a side dips below the
@@ -1147,6 +1243,8 @@ fn score_quad(sides: &[&Line; 4], w: f64, h: f64) -> Option<QuadCandidate> {
         score,
         confidence: (sup_total / vis_total.max(1.0)) as f32,
         paper_sides: 0,
+        open_edge: false,
+        faint_lines: 0,
     })
 }
 
@@ -1819,6 +1917,159 @@ mod tests {
             failures.is_empty(),
             "missed pages (seed, error %): {failures:?}"
         );
+    }
+
+    /// A `w` × `h` photo of a page `(u0, v0)`–`(u1, v1)` in page coordinates,
+    /// turned by `angle` degrees about the frame centre. `paper(u, v)` paints
+    /// the page and `desk(x, y)` the frame around it. Returns the photo and
+    /// the page outline in pixel-index coordinates.
+    fn page_scene(
+        (w, h): (u32, u32),
+        (u0, v0, u1, v1): (f32, f32, f32, f32),
+        angle: f32,
+        desk: impl Fn(u32, u32) -> [i32; 3],
+        paper: impl Fn(f32, f32) -> [i32; 3],
+    ) -> (image::RgbImage, DocumentQuad) {
+        let (sin, cos) = angle.to_radians().sin_cos();
+        let (cx, cy) = (w as f32 / 2.0, h as f32 / 2.0);
+        let mut state = 17u32;
+        let img = image::RgbImage::from_fn(w, h, |x, y| {
+            state ^= state << 13;
+            state ^= state >> 17;
+            state ^= state << 5;
+            let noise = (state % 7) as i32 - 3;
+            let (dx, dy) = (x as f32 - cx, y as f32 - cy);
+            let (u, v) = (cx + cos * dx + sin * dy, cy - sin * dx + cos * dy);
+            let base = if u >= u0 && u < u1 && v >= v0 && v < v1 {
+                paper(u, v)
+            } else {
+                desk(x, y)
+            };
+            image::Rgb(base.map(|c| (c + noise).clamp(0, 255) as u8))
+        });
+        let page =
+            DocumentQuad::from_corners([(u0, v0), (u1, v0), (u1, v1), (u0, v1)].map(|(u, v)| {
+                let (du, dv) = (u - cx, v - cy);
+                DocumentPoint {
+                    x: cx + cos * du - sin * dv - 0.5,
+                    y: cy + sin * du + cos * dv - 0.5,
+                }
+            }));
+        (image::imageops::blur(&img, 1.0), page)
+    }
+
+    /// Wood grain around `level` grey.
+    fn wood(level: i32) -> impl Fn(u32, u32) -> [i32; 3] {
+        move |x, y| {
+            let grain = (8.0 * ((y as f32 / 9.0) + (x as f32 / 140.0).sin() * 3.0).sin()) as i32;
+            [level + 12 + grain, level + grain, level - 12 + grain]
+        }
+    }
+
+    /// The lower boundary of a full-bleed picture has paper inside and a
+    /// darker surface outside, like a page edge, but the page continues
+    /// beyond it: the quad never cuts the page there.
+    #[test]
+    fn full_bleed_picture_is_not_a_page_edge() {
+        let dir = test_dir("full-bleed");
+        let mut failures = Vec::new();
+        for (desk, picture, share) in [
+            (80, 70, 0.45f32),
+            (80, 70, 0.30),
+            (45, 70, 0.45),
+            (128, 70, 0.45),
+            (80, 130, 0.45),
+        ] {
+            let (u0, v0, u1, v1) = (140.0, 120.0, 1045.0, 1450.0);
+            let bottom = v0 + share * (v1 - v0);
+            let text = text_rows(200, 990, bottom as u32 + 60, v1 as u32 - 60);
+            let (img, page) =
+                page_scene((1200, 1600), (u0, v0, u1, v1), 0.8, wood(desk), |u, v| {
+                    if v < bottom {
+                        let t = (25.0
+                            * ((u / 23.0).sin() * (v / 31.0).cos()
+                                + 0.4 * (u / 7.0 + v / 11.0).sin()))
+                            as i32;
+                        let p = picture + t;
+                        [p + 6, p, p - 8]
+                    } else if text(u as u32, v as u32) {
+                        [40; 3]
+                    } else {
+                        [238, 236, 230]
+                    }
+                });
+            let name = format!("desk{desk}-pic{picture}-top{:.0}", share * 100.0);
+            let found =
+                detect_page_quad(None, save(&dir, &format!("{name}.jpg"), &img), false).unwrap();
+            let kept = kept_fraction(&page, &found.quad, 1200, 1600);
+            eprintln!(
+                "{name}: kept {:.1}% {:?} {:?} {:?}",
+                kept * 100.0,
+                found.source,
+                found.quality,
+                found.quad.corners()
+            );
+            if kept < 0.98 && found.quality == QuadQuality::Good {
+                failures.push((name, kept, found.source));
+            }
+        }
+        assert!(failures.is_empty(), "pages cut at a picture: {failures:?}");
+    }
+
+    /// Lined notebook page: blue rules every 40 px, a red margin line, pencil
+    /// writing and notes left of the margin, on a light desk. The margin line
+    /// and the rules are printed lines, not page edges.
+    #[test]
+    fn ruled_notebook_page_is_found() {
+        let dir = test_dir("notebook");
+        let mut failures = Vec::new();
+        for (scale, notes) in [(1.0f32, false), (1.0, true), (2.5, false)] {
+            let s = scale;
+            let (w, h) = ((1200.0 * s) as u32, (1600.0 * s) as u32);
+            let (u0, v0, u1, v1) = (70.0 * s, 60.0 * s, 1130.0 * s, 1540.0 * s);
+            let (img, page) = page_scene(
+                (w, h),
+                (u0, v0, u1, v1),
+                1.2,
+                |_, _| [232, 232, 228],
+                |u, v| {
+                    let (pu, pv) = (u / s, v / s);
+                    let rule = pv > 130.0 && (pv as u32 - 130) % 40 < 2;
+                    let margin = (279.0..281.0).contains(&(pu - u0 / s + 70.0));
+                    // Pencil writing sits on every other rule.
+                    let on_row = pv > 130.0 && pv < 1450.0 && (pv as u32 - 130) % 80 >= 30;
+                    let on_row = on_row && (pv as u32 - 130) % 80 < 38;
+                    let in_text = (300.0..950.0).contains(&pu)
+                        || (notes && (110.0..250.0).contains(&pu) && pv < 700.0);
+                    let pencil = on_row && in_text && (pu as u32 / 5) % 3 != 0;
+                    if margin {
+                        [220, 80, 80]
+                    } else if pencil {
+                        [140, 140, 145]
+                    } else if rule {
+                        [150, 180, 230]
+                    } else {
+                        [244, 244, 240]
+                    }
+                },
+            );
+            let name = format!("x{scale}-notes{notes}");
+            let found =
+                detect_page_quad(None, save(&dir, &format!("{name}.jpg"), &img), false).unwrap();
+            let kept = kept_fraction(&page, &found.quad, w, h);
+            let err = corner_error(&page, &found.quad) / diag(w, h) * 100.0;
+            eprintln!(
+                "{name}: kept {:.1}% err {err:.2}% {:?} {:?} {:?}",
+                kept * 100.0,
+                found.source,
+                found.quality,
+                found.quad.corners()
+            );
+            if kept < 0.98 || (found.source == QuadSource::Classic && err > 1.0) {
+                failures.push((name, kept, err, found.source));
+            }
+        }
+        assert!(failures.is_empty(), "notebook pages cut: {failures:?}");
     }
 
     #[test]
