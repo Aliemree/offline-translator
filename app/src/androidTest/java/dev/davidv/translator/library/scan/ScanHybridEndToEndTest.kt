@@ -210,7 +210,12 @@ class ScanHybridEndToEndTest {
     sessionId: String,
     type: PdfType = PdfType.AUTO,
   ): ExportProgress.Done {
-    assertTrue(app.scanExports.start(sessionId, ExportOptions("Hibrit tarama", QualityPreset.BALANCED, keepOriginals = false, addToLibrary = true, pdfType = type)))
+    assertTrue(
+      app.scanExports.start(
+        sessionId,
+        ExportOptions("Hibrit tarama", QualityPreset.BALANCED, keepOriginals = false, addToLibrary = true, pdfType = type),
+      ),
+    )
     val end =
       runBlocking {
         withTimeout(EXPORT_TIMEOUT_MS) {
@@ -230,10 +235,13 @@ class ScanHybridEndToEndTest {
   /** Opens [bookId] in the reader with both panels, untranslated, in Turkish. */
   private fun showReader(bookId: String) {
     runBlocking {
-      OkumaHaneDatabase.get(context).bookSettingsDao().upsert(BookSettingsEntity(bookId, "tr", translate = false, viewMode = ViewMode.BOTH.name))
+      OkumaHaneDatabase.get(
+        context,
+      ).bookSettingsDao().upsert(BookSettingsEntity(bookId, "tr", translate = false, viewMode = ViewMode.BOTH.name))
     }
     val book = runBlocking { app.library.book(bookId) }!!
-    val reader = provide { ReaderViewModel(bookId, app.library, app.bookText.documents, ReaderPreferences(context), SavedStateHandle(), persistScope) }
+    val reader =
+      provide { ReaderViewModel(bookId, app.library, app.bookText.documents, ReaderPreferences(context), SavedStateHandle(), persistScope) }
     val text =
       provide {
         BookTextViewModel(
@@ -318,7 +326,14 @@ class ScanHybridEndToEndTest {
   @Test
   fun unreadableWordSkippedByNarration() {
     val sessionId = newSession(1)
-    val words = listOf("Bugün" to WordLevel.OK, "QZX" to WordLevel.UNREADABLE, "sabah" to WordLevel.OK, "çarşıya" to WordLevel.CHECK, "gittik." to WordLevel.OK)
+    val words =
+      listOf(
+        "Bugün" to WordLevel.OK,
+        "QZX" to WordLevel.UNREADABLE,
+        "sabah" to WordLevel.OK,
+        "çarşıya" to WordLevel.CHECK,
+        "gittik." to WordLevel.OK,
+      )
     app.scanRecognizerOverride = { ScriptedRecognizer(mapOf(0 to scripted(words))) }
 
     val bookId = export(sessionId).result.bookId!!
@@ -345,7 +360,9 @@ class ScanHybridEndToEndTest {
 
     waitUntil(LOAD_TIMEOUT_MS) { nodes("export-start").isNotEmpty() }
     // Automatic is the default; the screen says what the missing pack means before anything is made.
-    waitUntil(LOAD_TIMEOUT_MS) { rule.onAllNodes(hasText(context.getString(R.string.scan_mode_summary, 0, 3))).fetchSemanticsNodes().isNotEmpty() }
+    waitUntil(LOAD_TIMEOUT_MS) {
+      rule.onAllNodes(hasText(context.getString(R.string.scan_mode_summary, 0, 3))).fetchSemanticsNodes().isNotEmpty()
+    }
     assertTrue(nodes("export-pack-offer").isNotEmpty())
     rule.onNodeWithTag("export-start").performClick()
 
