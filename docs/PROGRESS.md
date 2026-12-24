@@ -281,3 +281,22 @@ Kaynak: `.superpowers/sdd/2026-12-23-m3-m4-narration/` (defter, görev raporlar�
   - Yalnız işaret taşıyan ayrık harekeler (U+FE70–U+FE7F) satır sıralanmadan önce birleşen işarete çevrilir; harfinin önüne geçmez. `NORMALIZER_REVISION` 8 → 9.
   - Üreteç başlığı Unicode sürümü taşımaz (15.1 ve 16.0'da tablo aynı).
   - Testler (Mac, JVM/Robolectric): `OttomanTextGateTest` 9/9, `TextNormalizerTest` 42/42 (yeni harekeli test düzeltme kapalıyken kırmızı), `SegmenterTest` 76/76; tüm `library.*` 88 sınıf, 1257 test yeşil (temiz çalışma ağacı). Rust `ota::normalize` 17/17; ktlint 0.
+
+## 2026-12-24 — TE Task 13: tanıyıcı katmanı, sayfa başı PDF modu, Hibrit dışa aktarma, metin katmanı yetkisi (birim + emülatör kanıtı; Tab A9 bekliyor)
+- Commitler: 43193155 (özellik), 4dc40f8c, cfd2d462, ffded0d4, 2e110a92, ac0adddf, 7c21fd6a.
+- Turda bulunan ve düzeltilen hatalar:
+  - Dil verilmeyen matbu sayfada betik sınıflandırıcı hiçbir satıra etiket vermedi; tanıma "could not classify script for any detected text strip" ile düştü. Her Türkçe tarama sayfası Görüntü'ye düşüyordu, okuyucu da "Kitabın dili algılanamadı" diyordu. Artık etiketsiz sayfa Latin tanıyıcıyla (yoksa tek kurulu tanıyıcıyla) okunur (2e110a92). Mac masaüstünde emülatörden alınan model dosyalarıyla yeniden üretildi: önce hata, sonra 40 satır.
+  - Hazırlık denetimi yalnız OCR algılayıcısına bakıyordu; artık Türkçe (Latin) tanıyıcısını arar (ffded0d4).
+  - 20 sayfadan uzun dışa aktarmanın ilerleme ve İptal bildirimi Android 13+ üzerinde bildirim izni olmadan görünmüyordu; dışa aktarma başlarken izin bir kez sorulur (7c21fd6a).
+- Testler (Mac JVM/Robolectric): scan + PageTextSource 242/242; yeni `PrintedRecognizerTest` 3/3, `ExportNotificationPermissionTest` 3/3. Rust (Mac): 197 geçti; 3 hata yalnız kopya dizindeki yol sorunu (`ota/normalize` tsv, `speech_tests` katalog yolu), değişiklikle ilgisiz. `ScanHybridEndToEndTest` 5558'de 6/6 (önceki deneme, 11 test toplam OK).
+- Tur (emulator-5558, debug, emülatör; Mac yük ortalaması 40–147, süreler gürültülü). Görüntüler `~/OkumaHane-ekranlar/te/13/`.
+  - 3 sayfa matbu Türkçe (sentetik fotoğraf) → Otomatik → "3 Hibrit · 0 Görüntü"; 84 s. Okuyucu panelinde metin, seslendirme, sayfa görüntüsünde satır vurgusu ve panel vurgusu doğru.
+  - 21 sayfa: hizmet bildirimi "PDF yapılıyor · Sayfa 17/21 · metin tanınıyor" + İptal. Bildirimden İptal → hizmet 20 s sonra durdu (iptal motor aşamaları arasında denetlenir; bir sayfanın tanıması bu yükte 27 s'ye kadar sürdü). Taslak 21 sayfayla kaldı. Yeniden dışa aktarma 145 s (17 sayfanın tanıması yeniden kullanıldı), "21 Hibrit · 0 Görüntü", bitiş bildirimi "PDF hazır".
+  - 23 sayfa, izin yokken: izin penceresi çıktı; "İzin ver" sonrası bildirim ve ilerleme göründü; "23 Hibrit · 0 Görüntü". Süreç RSS tepe 946 MB (örnek), VmHWM 998 MB; bitişten sonra 822 MB.
+  - Telefon dikey (720×1560, 320 dpi, yazı 1,3): dışa aktarma ekranı tek sütun, düğmeler ≥ 48 dp; Görüntü modu "0 Hibrit · 3 Görüntü".
+- Açık bulgular (bu görevde düzeltilmedi):
+  - Tanıma kalitesi: kalite paketi yokken katalog tanıyıcısı (PP-OCRv6 tiny) Türkçe noktalı/noktasız i'yi sık karıştırır ("kanalin", "akardi", "kõyün"). Panel ve seslendirme bu metni kullanır. Latin v5 kalite paketi kurulu değilse dışa aktarma ekranı bu paketi önermez.
+  - Bellek: dışa aktarmadan sonra süreç 822 MB'ta kalır; 4 GB cihazda risk. Tab A9'da ölçülmeli.
+  - Galeriden 22 ve 24 fotoğraf seçildi; tarayıcı 21 ve 23 sayfa ekledi, uyarı yok (Task 9–11 alanı).
+  - Yön değiştirme (wm size) sırasında sistem genelinde "pencere odaklı değil" ANR görüldü; uygulamanın ana iş parçacığı boştaydı (yük kaynaklı, uygulama hatası sayılmadı).
+- Bekliyor (Tab A9): `recognize_printed_page` sayfa süresi, tanıma sırasında tepe RSS, iptal gecikmesi; Samsung Notes / Drive'da Hibrit PDF arama ve seçim.

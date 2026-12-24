@@ -87,3 +87,10 @@ Her madde bekliyor. Emülatör sonuçları cihaz kanıtı değildir. Sonuçlar `
 - [ ] RTL kitap anlatımı — bekliyor
 - [ ] Taranmış kitap anlatımı (OCR kutuları, sayfa boşluğu) — bekliyor
 - [ ] Büyük yazı, telefon düzeni (anlatım çubuğu ekranın %35'ini aşmaz, denetimler görünür) — bekliyor
+
+## TE Task 13 Hibrit PDF — Galaxy Tab A9 kontrol listesi (her biri bekliyor)
+- [ ] Matbu sayfa tanıma süresi (`recognize_printed_page`, sayfa başı ms; Latin v5 paketiyle ve paketsiz) — bekliyor
+- [ ] Tanıma sırasında tepe RSS ve dışa aktarmadan sonra kalan bellek (emülatörde 946 MB tepe, 822 MB kalan) — bekliyor
+- [ ] Bildirimden İptal gecikmesi (emülatörde 20 s; motor aşamaları arasında denetlenir) — bekliyor
+- [ ] Hibrit PDF'i Samsung Notes ve Google Drive'da aç; kelime ara ve seç — bekliyor
+- [ ] 20+ sayfalık dışa aktarmada bildirim izni penceresi, ilerleme ve bitiş bildirimi — bekliyor
