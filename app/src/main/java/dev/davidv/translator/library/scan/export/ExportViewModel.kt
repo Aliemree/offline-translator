@@ -29,6 +29,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -38,6 +39,8 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import uniffi.bindings.PdfPageMode
 import uniffi.bindings.QualityPreset
@@ -225,6 +228,11 @@ fun expectedTextPages(
  *
  * A finished PDF of a draft is shown again when the screen is opened again, unless the pages
  * changed since it was made: then the options are shown, so the next PDF holds the changes.
+ *
+ * The title is also stored on the session: [TITLE_SAVE_DELAY_MS] after the user stops typing, at
+ * [start] and when the screen closes, in [writeScope] so the write outlives the screen. A screen
+ * opened again, the draft list and the exported book then use the typed title. A blank title is
+ * never stored.
  */
 class ExportViewModel(
   private val sessionId: String,
@@ -236,11 +244,17 @@ class ExportViewModel(
   private val shareDir: File,
   private val savedState: SavedStateHandle,
   private val packs: RecognitionPacks? = null,
+  private val writeScope: CoroutineScope? = null,
 ) : ViewModel() {
   private val mutableState = MutableStateFlow(ExportUiState())
   val state: StateFlow<ExportUiState> = mutableState.asStateFlow()
 
   private val mutableMessage = MutableStateFlow<Int?>(null)
+
+  // The trimmed title typed and not yet stored on the session; taken by [storeTitle].
+  @Volatile private var unsavedTitle: String? = null
+  private var titleSave: Job? = null
+  private val titleLock = Mutex()
 
   // Pages of the session as last read, for the expected Hybrid/Image counts.
   @Volatile private var pageRows: List<ScanPageEntity> = emptyList()
@@ -364,6 +378,32 @@ class ExportViewModel(
   fun setTitle(title: String) {
     savedState[KEY_TITLE] = title
     mutableState.update { it.copy(title = title) }
+    titleSave?.cancel()
+    unsavedTitle = title.trim().ifEmpty { null }
+    if (unsavedTitle != null) {
+      titleSave =
+        viewModelScope.launch {
+          delay(TITLE_SAVE_DELAY_MS)
+          storeTitle(writeScope ?: viewModelScope)
+        }
+    }
+  }
+
+  /** Writes the title not yet stored to the session in [scope]; later writes always win. */
+  private fun storeTitle(scope: CoroutineScope) {
+    scope.launch {
+      titleLock.withLock {
+        val title = unsavedTitle ?: return@withLock
+        unsavedTitle = null
+        try {
+          repo.setTitle(sessionId, title)
+        } catch (e: CancellationException) {
+          throw e
+        } catch (e: Exception) {
+          Log.w(TAG, "Storing the scan title failed: ${e.javaClass.simpleName}")
+        }
+      }
+    }
   }
 
   fun setPreset(preset: QualityPreset) {
@@ -394,6 +434,9 @@ class ExportViewModel(
   fun start() {
     val current = mutableState.value
     val title = current.title.trim().ifEmpty { return }
+    titleSave?.cancel()
+    unsavedTitle = title
+    storeTitle(writeScope ?: viewModelScope)
     runner.start(sessionId, ExportOptions(title, current.preset, current.keepOriginals, current.addToLibrary, pdfType = current.pdfType))
   }
 
@@ -443,6 +486,11 @@ class ExportViewModel(
     }
   }
 
+  override fun onCleared() {
+    titleSave?.cancel()
+    if (unsavedTitle != null) writeScope?.let(::storeTitle)
+  }
+
   fun showMessage(res: Int) {
     mutableMessage.value = res
   }
@@ -485,6 +533,9 @@ class ExportViewModel(
 
     private const val MAX_NAME = 80
 
+    /** How long after the last keystroke the typed title is stored on the session. */
+    const val TITLE_SAVE_DELAY_MS = 600L
+
     fun factory(sessionId: String): ViewModelProvider.Factory =
       viewModelFactory {
         initializer {
@@ -499,6 +550,7 @@ class ExportViewModel(
             shareDir = File(app.cacheDir, "okumahane-tmp/share"),
             savedState = createSavedStateHandle(),
             packs = app.scanRecognitionPacks,
+            writeScope = app.appScope,
           )
         }
       }

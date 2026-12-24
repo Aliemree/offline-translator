@@ -42,6 +42,13 @@ interface ScanSessionDao {
   @Query("SELECT * FROM scan_sessions WHERE bookId = :bookId ORDER BY updatedAt DESC LIMIT 1")
   suspend fun byBook(bookId: String): ScanSessionEntity?
 
+  @Query("UPDATE scan_sessions SET title = :title, updatedAt = :now WHERE id = :id")
+  suspend fun setTitle(
+    id: String,
+    title: String,
+    now: Long,
+  )
+
   @Query("UPDATE scan_sessions SET state = :state, updatedAt = :now WHERE id = :id")
   suspend fun setState(
     id: String,

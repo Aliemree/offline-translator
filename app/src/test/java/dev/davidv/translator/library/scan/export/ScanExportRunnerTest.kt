@@ -157,6 +157,7 @@ class ScanExportRunnerTest {
             resolver = ApplicationProvider.getApplicationContext<Context>().contentResolver,
             shareDir = File(tmp.root, "share"),
             savedState = SavedStateHandle(),
+            writeScope = appScope,
           ) as T
       },
     )[sessionId, ExportViewModel::class.java]
@@ -300,6 +301,64 @@ class ScanExportRunnerTest {
 
     busy.complete(Unit)
     waitFor { rebuilt.state.value.estimates.isNotEmpty() }
+  }
+
+  @Test
+  fun typedTitleIsStoredOnTheSessionAfterAPauseAndAReopenedScreenShowsIt() {
+    val id = sessionWithPages(1)
+    val vm = newViewModel(id)
+    waitFor { vm.state.value.loaded }
+
+    vm.setTitle("Annemin mektup")
+    vm.setTitle("Annemin mektupları")
+    assertEquals("Tarama", runBlocking { repo.session(id) }!!.title)
+    testScope.testScheduler.advanceTimeBy(ExportViewModel.TITLE_SAVE_DELAY_MS + 1)
+
+    waitFor { runBlocking { repo.session(id) }!!.title == "Annemin mektupları" }
+    val reopened = newViewModel(id)
+    waitFor { reopened.state.value.loaded }
+    assertEquals("Annemin mektupları", reopened.state.value.title)
+  }
+
+  @Test
+  fun titleTypedJustBeforeLeavingTheScreenIsStillStored() {
+    val id = sessionWithPages(1)
+    val vm = newViewModel(id)
+    waitFor { vm.state.value.loaded }
+
+    vm.setTitle("Annemin mektupları")
+    val reopened = newViewModel(id)
+
+    waitFor { runBlocking { repo.session(id) }!!.title == "Annemin mektupları" }
+    waitFor { reopened.state.value.loaded }
+  }
+
+  @Test
+  fun screenReopenedDuringAnExportKeepsTheTypedTitleForTheBookAndTheSharedFile() {
+    val id = sessionWithPages(2)
+    val writing = CountDownLatch(1)
+    val release = CountDownLatch(1)
+    engine.onAddPage = {
+      writing.countDown()
+      release.await(5, TimeUnit.SECONDS)
+    }
+    val vm = newViewModel(id)
+    waitFor { vm.state.value.loaded }
+    vm.setTitle("  Annemin mektupları ")
+    vm.start()
+    assertTrue(writing.await(5, TimeUnit.SECONDS))
+
+    // The user goes back to the editor and opens the export screen again from its banner.
+    val reopened = newViewModel(id)
+    waitFor { reopened.state.value.loaded }
+    assertEquals("Annemin mektupları", reopened.state.value.title)
+    engine.onAddPage = {}
+    release.countDown()
+
+    waitFor { reopened.state.value.progress is ExportProgress.Done }
+    assertEquals("Annemin mektupları", reopened.finishedTitle())
+    assertEquals("Annemin mektupları", runBlocking { library.observeBooks().first() }.single().book.title)
+    assertEquals("Annemin mektupları.pdf", runBlocking { reopened.shareCopy() }!!.name)
   }
 
   private companion object {

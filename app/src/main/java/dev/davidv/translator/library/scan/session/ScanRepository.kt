@@ -453,6 +453,14 @@ class ScanRepository(
       true
     }
 
+  /** Sets the session's [title], the name its export screen offers and its book gets. */
+  suspend fun setTitle(
+    sessionId: String,
+    title: String,
+  ) {
+    sessionDao.setTitle(sessionId, title, clock())
+  }
+
   /**
    * Sets the session's [state]. The change waits for a photo being stored and for every other
    * page change in progress, so once it returns with [ScanState.EXPORTING] no page is added,
