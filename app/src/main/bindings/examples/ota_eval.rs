@@ -27,7 +27,11 @@
 //! typed with `0`–`9` matches a page printed with `٠`–`٩`.
 //!
 //! Report fields: `cer`, `wer` (on normalized text; with `--latin-fold` also
-//! circumflex-folded), `cer_folded` (presentation forms and Latin circumflex
+//! circumflex-folded), `wer_joined` (as `wer`, but a run of adjacent words
+//! that equals one word on the other side once its spaces are removed
+//! counts as a match, so the ground truth's word-break convention does not
+//! count as recognition error; `eval_normalize` already drops ZWNJ),
+//! `cer_folded` (presentation forms and Latin circumflex
 //! folded on both sides), `confusion` (substitutions inside the dot,
 //! letter-shape and script-variant groups), `calibration` and `flag_rate` (null with a reason
 //! when the engine reports no word-level flags), `ms_per_page` (detection
@@ -474,6 +478,7 @@ fn run(args: &Args) -> Result<Value, String> {
             "file": item.image.file_name().and_then(|n| n.to_str()).unwrap_or(""),
             "cer": finite_or_null(metrics::cer(&gt, &hyp)),
             "wer": finite_or_null(metrics::wer(&gt, &hyp)),
+            "wer_joined": finite_or_null(metrics::wer_joined(&gt, &hyp)),
             "boxes": boxes,
             "hyp_chars": hyp_chars,
             "ms": ms,
@@ -489,6 +494,7 @@ fn run(args: &Args) -> Result<Value, String> {
     }
     let cer = set_rate(&gts, &hyps, metrics::cer, char_count);
     let wer = set_rate(&gts, &hyps, metrics::wer, word_count);
+    let wer_joined = set_rate(&gts, &hyps, metrics::wer_joined, word_count);
     let cer_folded = set_rate(&gts_folded, &hyps_folded, metrics::cer, char_count);
     let no_flags = "baseline-ar reports line confidence only, no word-level flags";
     Ok(json!({
@@ -505,6 +511,7 @@ fn run(args: &Args) -> Result<Value, String> {
         "lex_reason": if args.lex.is_some() { "--lex given but unused: ocr mode reads no lexicon" } else { "ocr mode reads no lexicon" },
         "cer": finite_or_null(cer),
         "wer": finite_or_null(wer),
+        "wer_joined": finite_or_null(wer_joined),
         "cer_folded": finite_or_null(cer_folded),
         "empty_hyp": empty_hyp,
         "no_boxes": no_boxes,
@@ -602,11 +609,12 @@ fn main() -> ExitCode {
                 return ExitCode::from(1);
             }
             println!(
-                "{} items, label {}: CER {} WER {} CER(folded) {} ms/page {}{}",
+                "{} items, label {}: CER {} WER {} WER(joined) {} CER(folded) {} ms/page {}{}",
                 report["items"],
                 report["label"],
                 report["cer"],
                 report["wer"],
+                report["wer_joined"],
                 report["cer_folded"],
                 report["ms_per_page"],
                 report["notes"]

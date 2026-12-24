@@ -19,6 +19,46 @@ pub fn wer(gt: &str, hyp: &str) -> f64 {
     rate(levenshtein(&gt, &hyp), gt.len(), hyp.is_empty())
 }
 
+/// Word error rate that does not count a word-break difference as an
+/// error: a run of up to `MAX_JOIN` adjacent words on one side that,
+/// written without spaces, equals one word on the other side is a match.
+/// Ottoman print leaves the gap between words such as `بر` and `ایشدن`
+/// to the typesetter, so ground truth typed with dictionary spacing would
+/// otherwise turn a correct reading into word errors. The denominator is
+/// the ground-truth word count, as in `wer`.
+pub fn wer_joined(gt: &str, hyp: &str) -> f64 {
+    let gt: Vec<&str> = gt.split_whitespace().collect();
+    let hyp: Vec<&str> = hyp.split_whitespace().collect();
+    rate(joined_distance(&gt, &hyp), gt.len(), hyp.is_empty())
+}
+
+const MAX_JOIN: usize = 3;
+
+fn joined_distance(a: &[&str], b: &[&str]) -> usize {
+    let mut d = vec![vec![usize::MAX; b.len() + 1]; a.len() + 1];
+    for i in 0..=a.len() {
+        for j in 0..=b.len() {
+            if i == 0 || j == 0 {
+                d[i][j] = i + j;
+                continue;
+            }
+            let mut best = (d[i - 1][j - 1] + usize::from(a[i - 1] != b[j - 1]))
+                .min(d[i - 1][j] + 1)
+                .min(d[i][j - 1] + 1);
+            for k in 2..=MAX_JOIN {
+                if i >= k && a[i - k..i].concat() == b[j - 1] {
+                    best = best.min(d[i - k][j - 1]);
+                }
+                if j >= k && b[j - k..j].concat() == a[i - 1] {
+                    best = best.min(d[i - 1][j - k]);
+                }
+            }
+            d[i][j] = best;
+        }
+    }
+    d[a.len()][b.len()]
+}
+
 /// Share of correct words among the words the recognizer left unflagged;
 /// each entry is `(unflagged, correct)`. NaN when no word is unflagged, so a
 /// missing measurement is never reported as a perfect one.
@@ -123,6 +163,23 @@ mod tests {
         // Arabic script: one dot-group substitution (ت read as ن) in 4 letters.
         assert!(close(cer("کتاب", "کناب"), 1.0 / 4.0));
         assert!(close(wer("کتاب خانه", "کناب خانه"), 1.0 / 2.0));
+    }
+
+    #[test]
+    fn joined_wer_ignores_word_break_differences_only() {
+        // Ground truth splits what the print joins, and the reverse.
+        assert!(close(wer("بر ایشدن نه", "برایشدن نه"), 2.0 / 3.0));
+        assert!(close(wer_joined("بر ایشدن نه", "برایشدن نه"), 0.0));
+        assert!(close(wer_joined("نهایسه اولور", "نه ایسه اولور"), 0.0));
+        assert!(close(wer_joined("بو بر ایش", "بوبرایش"), 0.0));
+        // A join whose letters differ is still an error, and a real
+        // substitution next to a join is counted once.
+        assert!(close(wer_joined("بر ایشدن", "برایشذن"), 1.0));
+        assert!(close(wer_joined("بر ایشدن کتاب", "برایشدن کناب"), 1.0 / 3.0));
+        // Without break differences it equals `wer`.
+        assert!(close(wer_joined("کتاب خانه", "کناب خانه"), wer("کتاب خانه", "کناب خانه")));
+        assert!(close(wer_joined("", ""), 0.0));
+        assert!(close(wer_joined(" ", "x"), 1.0));
     }
 
     #[test]
