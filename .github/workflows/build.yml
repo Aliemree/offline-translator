@@ -272,6 +272,105 @@ jobs:
         if-no-files-found: ignore
         retention-days: 30
 
+  ota-smoke:
+    # Synthetic Ottoman print set (50 lines) read by the Arabic PP-OCRv5
+    # baseline. Gates on a finished run with finite metrics, not on a CER
+    # target: synthetic CER is optimistic and only tracks regressions.
+    needs: build
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    permissions:
+      contents: read
+      packages: read
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+      with:
+        submodules: 'recursive'
+
+    - name: Set up Python
+      uses: actions/setup-python@v5
+      with:
+        python-version: '3.13'
+
+    - name: Generator tests and synthetic set
+      run: |
+        python -m pip install -r tools/eval/ota/requirements.txt
+        python -m pytest tools/eval/ota -q
+        python tools/eval/ota/make_synth.py --count 50 --seed 3 --kind printed --out eval-data/ota/s1-smoke
+
+    - name: Download and verify recognition models
+      run: |
+        mkdir -p eval-data/ota/models
+        python - <<'EOF' > eval-data/ota/models/SHA256SUMS
+        import json
+        wanted = {"PP-OCRv5_mobile_det_int8.mnn", "arabic_PP-OCRv5_mobile_rec_infer_int8.mnn", "arabic_PP-OCRv5_keys.txt"}
+        files = json.load(open("app/src/main/assets/pack_digests.json"))["files"]
+        rows = [f for f in files if f["url"].rsplit("/", 1)[1] in wanted]
+        assert len(rows) == len(wanted), rows
+        for f in rows:
+            print(f"{f['sha256']}  {f['url'].rsplit('/', 1)[1]}\t{f['url']}")
+        EOF
+        cd eval-data/ota/models
+        cut -f2 SHA256SUMS | xargs -n1 curl -fsSLO --retry 3
+        cut -f1 SHA256SUMS > SHA256SUMS.check
+        sha256sum -c SHA256SUMS.check
+
+    - name: Compute image tag
+      id: img
+      run: |
+        OWNER=$(echo "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')
+        echo "tag=ghcr.io/$OWNER/translator-build:$(sha256sum Dockerfile | cut -c1-12)" >> $GITHUB_OUTPUT
+
+    - name: Log in to GHCR
+      uses: docker/login-action@v3
+      with:
+        registry: ghcr.io
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
+
+    - name: Pull or build image
+      run: |
+        TAG=${{ steps.img.outputs.tag }}
+        if ! docker pull "$TAG" 2>/dev/null; then
+          docker build -t "$TAG" .
+        fi
+
+    - name: Arabic baseline on the synthetic set
+      run: |
+        docker run --rm \
+          -v ${{ github.workspace }}:/build/build/dev.davidv.translator/ \
+          -e CARGO_TARGET_DIR=/build/build/dev.davidv.translator/app/src/main/bindings/target/host \
+          --user $(id -u):$(id -g) \
+          ${{ steps.img.outputs.tag }} \
+          bash -euo pipefail -c '
+            cargo run --release --manifest-path app/src/main/bindings/Cargo.toml --features scan-eval \
+              --example ota_eval -- --set eval-data/ota/s1-smoke --mode ocr --engine baseline-ar \
+              --models eval-data/ota/models --out eval-data/ota/s1-smoke-report.json
+          '
+        python - <<'EOF'
+        import json, math
+        report = json.load(open("eval-data/ota/s1-smoke-report.json"))
+        assert report["label"] == "synthetic", report["label"]
+        assert report["items"] == 55, report["items"]
+        for key in ("cer", "wer", "cer_folded", "ms_per_page"):
+            value = report[key]
+            assert isinstance(value, (int, float)) and math.isfinite(value), (key, value)
+        print({k: report[k] for k in ("cer", "wer", "cer_folded", "ms_per_page", "no_boxes", "empty_hyp")})
+        EOF
+
+    - name: Upload Ottoman smoke report
+      if: ${{ always() }}
+      uses: actions/upload-artifact@v4
+      with:
+        name: ota-smoke-report
+        path: |
+          eval-data/ota/s1-smoke-report.json
+          eval-data/ota/s1-smoke/manifest.json
+        if-no-files-found: ignore
+        retention-days: 30
+
   emulator-tests:
     needs: build
     # Runs whenever the emulator APKs could have been produced, so a failing release or
