@@ -1,9 +1,12 @@
 package dev.davidv.translator.library.scan.export
 
+import android.Manifest
 import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
 import android.text.format.Formatter
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -68,6 +71,7 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -116,6 +120,17 @@ fun ExportSheet(
     rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument(PDF_MIME)) { uri ->
       if (uri != null) viewModel.saveTo(uri)
     }
+  // The result does not matter: the export runs either way, only its notification needs it.
+  val notificationPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
+  val startExport: () -> Unit = {
+    val granted =
+      Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+        ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+    if (asksNotificationPermission(state.pageCount, Build.VERSION.SDK_INT, granted)) {
+      notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+    }
+    viewModel.start()
+  }
   val share: () -> Unit = {
     scope.launch {
       val file = viewModel.shareCopy()
@@ -141,7 +156,7 @@ fun ExportSheet(
         Surface(tonalElevation = 3.dp) {
           Box(Modifier.fillMaxWidth().navigationBarsPadding(), contentAlignment = Alignment.Center) {
             Button(
-              onClick = viewModel::start,
+              onClick = startExport,
               enabled = state.title.isNotBlank() && state.pageCount > 0,
               modifier =
                 Modifier
@@ -553,3 +568,14 @@ internal fun shareFile(
 }
 
 internal const val PDF_MIME = "application/pdf"
+
+/**
+ * Whether starting an export of [pageCount] pages asks for the notification permission: only an
+ * export that runs under the foreground service shows progress and Cancel in a notification, and
+ * on Android 13+ ([sdkInt] 33) that notification stays hidden until the permission is [granted].
+ */
+internal fun asksNotificationPermission(
+  pageCount: Int,
+  sdkInt: Int,
+  granted: Boolean,
+): Boolean = pageCount > ScanExportRunner.FOREGROUND_MIN_PAGES && sdkInt >= 33 && !granted
