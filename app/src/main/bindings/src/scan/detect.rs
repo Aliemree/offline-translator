@@ -761,6 +761,11 @@ const OUTER_BAND_START: f64 = 6.5;
 const OUTER_BAND_STEP: f64 = 1.5;
 const OUTER_BAND_MIN_REACH: f64 = 42.5;
 const OUTER_BAND_REACH: f64 = 0.5;
+
+/// Samples of the outer band up to `OUTER_BAND_MIN_REACH`.
+fn band_offsets_near() -> usize {
+    ((OUTER_BAND_MIN_REACH - OUTER_BAND_START) / OUTER_BAND_STEP).floor() as usize + 1
+}
 /// Shortest part of the band, in samples, that must lie inside the photo.
 const OUTER_BAND_MIN_SAMPLES: usize = 13;
 /// Half-width, in pixels of the classic copy, of the profile across a side
@@ -815,7 +820,8 @@ fn paper_outside_sides(edges: &EdgeMap, corners: &[(f64, f64); 4]) -> Option<usi
         v[v.len() / 2]
     };
     let (mut printed_lines, mut same_paper, mut darker_inside) = (0, 0, 0);
-    let mut printed_outside = false;
+    let (mut printed_outside, mut printed_far) = (false, false);
+    let near_samples = band_offsets_near();
     let shortest = (0..4)
         .map(|k| {
             let (p, q) = (corners[k], corners[(k + 1) % 4]);
@@ -845,6 +851,7 @@ fn paper_outside_sides(edges: &EdgeMap, corners: &[(f64, f64); 4]) -> Option<usi
         // positive, for the sharpness of its brightness step.
         let mut across: Vec<Vec<f32>> = vec![Vec::new(); reach_steps];
         let (mut band_seen, mut band_printed) = (0usize, 0usize);
+        let mut band_printed_far = 0usize;
         // Bands on both sides with ink much darker than the surface around
         // it: print, as opposed to wood grain or fabric texture.
         let (mut ink_out, mut ink_in, mut ink_seen) = (0usize, 0usize, 0usize);
@@ -924,8 +931,11 @@ fn paper_outside_sides(edges: &EdgeMap, corners: &[(f64, f64); 4]) -> Option<usi
             let band: Vec<f32> = band_offsets.iter().map_while(|&o| sample(-o)).collect();
             if band.len() >= OUTER_BAND_MIN_SAMPLES {
                 band_seen += 1;
-                if has_stroke(&band) {
+                if has_stroke(&band[..band.len().min(near_samples)]) {
                     band_printed += 1;
+                }
+                if has_stroke(&band) {
+                    band_printed_far += 1;
                 }
                 let inward: Vec<f32> = band_offsets.iter().map_while(|&o| sample(o)).collect();
                 if inward.len() >= OUTER_BAND_MIN_SAMPLES {
@@ -959,9 +969,29 @@ fn paper_outside_sides(edges: &EdgeMap, corners: &[(f64, f64); 4]) -> Option<usi
                     column[column.len() * 9 / 10]
                 })
                 .collect();
-            if !dips_below_darker_side(&profile) {
-                // Print on both sides and no shadow line along the side:
-                // one printed page, lit differently on the two sides.
+            // The same brightness step running on past an end of the side
+            // crosses the desk too: a lighting boundary, not an outline.
+            let continues = [(-0.15, -0.03), (1.03, 1.15)].iter().any(|&(t0, t1)| {
+                let mut steps_beyond: Vec<f32> = Vec::new();
+                let count = ((t1 - t0) * len / 2.0).max(1.0) as usize;
+                for s in 0..=count {
+                    let t = t0 + (t1 - t0) * s as f64 / count as f64;
+                    let (bx, by) = (p.0 + t * (q.0 - p.0), p.1 + t * (q.1 - p.1));
+                    if let (Some(bi), Some(bo)) =
+                        (surface_at(bx, by, 1.0), surface_at(bx, by, -1.0))
+                    {
+                        steps_beyond.push(bo - bi);
+                    }
+                }
+                steps_beyond.len() >= 5 && {
+                    let step = median(&mut steps_beyond);
+                    step.signum() == (o - i).signum() && step.abs() >= SURFACE_STEP
+                }
+            });
+            if continues && !dips_below_darker_side(&profile) {
+                // Print on both sides, no shadow line along the side, and
+                // the step continues beyond the quad: one printed page, lit
+                // differently on the two sides.
                 return None;
             }
         }
@@ -1000,9 +1030,16 @@ fn paper_outside_sides(edges: &EdgeMap, corners: &[(f64, f64); 4]) -> Option<usi
             darker_inside += 1;
         }
         printed_outside |= outside_printed;
+        printed_far |= printed(band_seen, band_printed_far);
     }
+    // Print close beyond a side places the quad inside a printed page.
+    // Print further out only does so for a darker inside (a figure set
+    // apart by whitespace): the outline of a page lying on a printed sheet
+    // has that sheet's text further out.
     Some(if printed_outside {
         printed_lines + same_paper + darker_inside
+    } else if printed_far {
+        printed_lines + darker_inside
     } else {
         printed_lines
     })
@@ -1755,6 +1792,33 @@ mod tests {
             }
         }
         assert!(failures.is_empty(), "pages cut at a shadow: {failures:?}");
+    }
+
+    /// Pages on printed sheets and cluttered desks at phone resolution: print
+    /// beyond a page edge and a sheet lit differently from the page do not
+    /// make the page look like a figure or a shadowed part of one page.
+    #[test]
+    fn page_among_printed_clutter_is_found() {
+        let dir = test_dir("printed-clutter");
+        let mut failures = Vec::new();
+        for seed in [82u64, 106, 122, 130, 146, 162] {
+            let (w, h) = SynthCategory::of_seed(seed).phone_dims();
+            let p = synth_scan_photo(seed, w, h);
+            let found =
+                detect_page_quad(None, save(&dir, &format!("{seed}.jpg"), &p.rgb), false).unwrap();
+            let err = corner_error(&p.truth, &found.quad) / diag(w, h) * 100.0;
+            eprintln!(
+                "seed {seed}: {err:.2}% {:?} {:?}",
+                found.source, found.quality
+            );
+            if err > 2.0 {
+                failures.push((seed, err));
+            }
+        }
+        assert!(
+            failures.is_empty(),
+            "missed pages (seed, error %): {failures:?}"
+        );
     }
 
     #[test]
