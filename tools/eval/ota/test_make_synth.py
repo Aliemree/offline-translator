@@ -312,7 +312,17 @@ def test_rika_requires_only_the_ottoman_letters_the_texts_contain(tmp_path, font
     manifest = json.loads((out / "manifest.json").read_text(encoding="utf-8"))
     assert manifest["kind"] == "rika"
     assert "ڭ" not in manifest["requiredFontLetters"] and "پ" in manifest["requiredFontLetters"]
+    assert "sentetik CER iyimserdir" in manifest["note"] and "sunum biçimi" not in manifest["note"]
+    assert not any("lam-elif" in gap for gap in manifest["notMeasured"])
+    assert any("ڭ ۋ گ" in gap for gap in manifest["notMeasured"])
     assert make_synth.main(args + ["--kind", "printed"]) != 0
+
+
+def test_not_measured_names_digits_only_when_the_texts_have_none():
+    without = make_synth.not_measured(["بو كتاب"])
+    assert any(gap.startswith("rakamlar:") for gap in without)
+    for digit in ("١٢٩٣", "1293", "۱۲۹۳"):
+        assert not any(gap.startswith("rakamlar:") for gap in make_synth.not_measured([f"سنه {digit}"]))
 
 
 def test_rika_runs_with_the_pinned_font_list(tmp_path):

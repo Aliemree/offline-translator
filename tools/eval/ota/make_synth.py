@@ -27,9 +27,11 @@ Degradations: paper texture, ink bleed, blur, skew (lines ±3°, pages ±1° so
 rows stay separable for line grouping), JPEG quality 70-90. The same
 arguments give byte-identical output on the same Pillow build.
 
-Synthetic recognition scores are optimistic: the text is drawn from
-presentation forms without OpenType ligatures or mark positioning. The
-manifest lists what the set does not measure ("notMeasured").
+Synthetic recognition scores are optimistic. Printed sets are drawn from
+presentation forms without OpenType ligatures or mark positioning. Rika sets
+are fully shaped by HarfBuzz but come from one clean digital font with no
+handwriting variation. The manifest lists what the set does not measure
+("notMeasured").
 """
 
 import argparse
@@ -38,6 +40,7 @@ import io
 import json
 import random
 import sys
+import unicodedata
 import urllib.request
 from pathlib import Path
 
@@ -54,6 +57,10 @@ DEFAULT_FONT_DIR = REPO / "eval-data" / "ota" / "fonts"
 NOTE = (
     "sentetik CER iyimserdir; sunum biçimi şekillendirmesi, OpenType bağları "
     "ve hareke konumlandırması yok"
+)
+RIKA_NOTE = (
+    "sentetik CER iyimserdir; HarfBuzz ile tam şekillendirilir ama tek bir temiz "
+    "dijital yazı tipidir, el yazısı çeşitliliği yok"
 )
 USER_AGENT = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36"
 PAGE_WIDTH = 1240
@@ -83,18 +90,30 @@ def load_text_groups(path):
     return groups
 
 
-def not_measured(lines):
-    """What a set drawn from `lines` cannot measure, in plain Turkish."""
+def note(kind):
+    """The manifest note for a set of `kind`; both start with the honesty label."""
+    return RIKA_NOTE if kind == "rika" else NOTE
+
+
+def not_measured(lines, kind="printed"):
+    """What a set of `kind` drawn from `lines` cannot measure, in plain Turkish."""
     text = "".join(lines)
     marks = sum(1 for ch in text if 0x064B <= ord(ch) <= 0x0652)
     absent = [ch for ch in ota_shaping.OTTOMAN_LETTERS if ch not in text]
-    out = [
-        f"harekeler: metinlerde {len(text)} karakterde {marks} hareke var ve ölçüm anahtarı harekeleri siler",
-        "Nesih bağları: yalnız lam-elif bağı çizilir; üst üste binen harf bağları yok",
-        "çok sütunlu sayfa, kenar notu, mühür ve el yazısı yok",
-    ]
+    digits = sum(1 for ch in text if unicodedata.bidirectional(ch) in ("EN", "AN"))
+    out = [f"harekeler: metinlerde {len(text)} karakterde {marks} hareke var ve ölçüm anahtarı harekeleri siler"]
+    if kind == "rika":
+        out.append("el yazısı: tek temiz dijital Rika yazı tipi; kalem, el ve mürekkep çeşitliliği yok")
+    else:
+        out.append("Nesih bağları: yalnız lam-elif bağı çizilir; üst üste binen harf bağları yok")
     if absent:
-        out.insert(2, f"{' '.join(absent)}: metinlerde hiç geçmez; bu harflerin tanınması ölçülmez")
+        out.append(f"{' '.join(absent)}: metinlerde hiç geçmez; bu harflerin tanınması ölçülmez")
+    if digits == 0:
+        out.append("rakamlar: metinlerde rakam yok; rakam sırası ölçülmez")
+    if kind == "rika":
+        out.append("çok sütunlu sayfa, kenar notu ve mühür yok")
+    else:
+        out.append("çok sütunlu sayfa, kenar notu, mühür ve el yazısı yok")
     return out
 
 
@@ -314,8 +333,8 @@ def generate(args):
         "count": args.count,
         "pages": args.pages,
         "columns": 1,
-        "note": NOTE,
-        "notMeasured": not_measured([t for _, t in lines]),
+        "note": note(args.kind),
+        "notMeasured": not_measured([t for _, t in lines], args.kind),
         "generator": "tools/eval/ota/make_synth.py",
         "shaping": (
             "HarfBuzz (uharfbuzz) per bidi run, glyphs drawn by index; tools/eval/ota/ota_hb.py"
@@ -370,7 +389,7 @@ def main(argv=None):
         return 2
     print(
         f"{args.count} lines, {args.pages} pages, fonts {[f['key'] for f in manifest['fonts']]}, "
-        f"{manifest['texts']['distinctLinesUsed']} distinct lines used -> {args.out} ({NOTE})"
+        f"{manifest['texts']['distinctLinesUsed']} distinct lines used -> {args.out} ({note(args.kind)})"
     )
     return 0
 

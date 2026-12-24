@@ -233,34 +233,6 @@ jobs:
     - name: No committed evaluation data
       run: test "$(git ls-files eval-data | wc -l)" -eq 0
 
-    # The generators run before pytest so the pinned fonts are downloaded and
-    # the pinned-Rika test runs instead of skipping.
-    - name: Ottoman generators, their tests and synthetic sets
-      env:
-        OTA_REQUIRE_PINNED_FONTS: '1'
-      run: |
-        python -m pip install -r tools/eval/ota/requirements.txt
-        python tools/eval/ota/make_synth.py --count 50 --seed 3 --kind printed --out eval-data/ota/s1-smoke
-        python tools/eval/ota/make_synth.py --count 10 --seed 3 --kind rika --out eval-data/ota/s6-smoke
-        python -m pytest tools/eval/ota -q
-
-    - name: Download and verify Arabic recognition models
-      run: |
-        mkdir -p eval-data/ota/models
-        python - <<'EOF' > eval-data/ota/models/SHA256SUMS
-        import json
-        wanted = {"PP-OCRv5_mobile_det_int8.mnn", "arabic_PP-OCRv5_mobile_rec_infer_int8.mnn", "arabic_PP-OCRv5_keys.txt"}
-        files = json.load(open("app/src/main/assets/pack_digests.json"))["files"]
-        rows = [f for f in files if f["url"].rsplit("/", 1)[1] in wanted]
-        assert len(rows) == len(wanted), rows
-        for f in rows:
-            print(f"{f['sha256']}  {f['url'].rsplit('/', 1)[1]}\t{f['url']}")
-        EOF
-        cd eval-data/ota/models
-        cut -f2 SHA256SUMS | xargs -n1 curl -fsSLO --retry 3
-        cut -f1 SHA256SUMS > SHA256SUMS.check
-        sha256sum -c SHA256SUMS.check
-
     - name: Compute image tag
       id: img
       run: |
@@ -311,6 +283,36 @@ jobs:
         path: eval-data/scan/report.json
         if-no-files-found: ignore
         retention-days: 30
+
+    # The Ottoman steps run after the scan gate: their network downloads
+    # (PyPI, pinned fonts, recognition models) never block the scan targets.
+    # The generators run before pytest so the pinned fonts are downloaded and
+    # the pinned-Rika test runs instead of skipping.
+    - name: Ottoman generators, their tests and synthetic sets
+      env:
+        OTA_REQUIRE_PINNED_FONTS: '1'
+      run: |
+        python -m pip install -r tools/eval/ota/requirements.txt
+        python tools/eval/ota/make_synth.py --count 50 --seed 3 --kind printed --out eval-data/ota/s1-smoke
+        python tools/eval/ota/make_synth.py --count 10 --seed 3 --kind rika --out eval-data/ota/s6-smoke
+        python -m pytest tools/eval/ota -q
+
+    - name: Download and verify Arabic recognition models
+      run: |
+        mkdir -p eval-data/ota/models
+        python - <<'EOF' > eval-data/ota/models/SHA256SUMS
+        import json
+        wanted = {"PP-OCRv5_mobile_det_int8.mnn", "arabic_PP-OCRv5_mobile_rec_infer_int8.mnn", "arabic_PP-OCRv5_keys.txt"}
+        files = json.load(open("app/src/main/assets/pack_digests.json"))["files"]
+        rows = [f for f in files if f["url"].rsplit("/", 1)[1] in wanted]
+        assert len(rows) == len(wanted), rows
+        for f in rows:
+            print(f"{f['sha256']}  {f['url'].rsplit('/', 1)[1]}\t{f['url']}")
+        EOF
+        cd eval-data/ota/models
+        cut -f2 SHA256SUMS | xargs -n1 curl -fsSLO --retry 3
+        cut -f1 SHA256SUMS > SHA256SUMS.check
+        sha256sum -c SHA256SUMS.check
 
     # Gates on a finished run with finite metrics, not on a CER target:
     # synthetic CER is optimistic and only tracks regressions.
