@@ -58,15 +58,13 @@ reset_display
 adb logcat -d > "$REPORT_DIR/logcat-example.txt" || true
 gate example "$REPORT_DIR/instrument-example.txt"
 
-# Upstream translation, sharing, dictionary, detection and UI-export suites. They need the
-# pinned model files from .github/test-assets.txt, which the build job packages into the
-# androidTest APK.
+# Upstream AIDL service and UI-export suites. They need the pinned model files from
+# .github/test-assets.txt, which the build job packages into the androidTest APK. The share,
+# image-share, dictionary and language-detection suites stay in the informational baseline
+# below: their activity rule launches MainActivity before setUp installs the languages, and
+# their expected texts assume Spanish as the default target.
 UPSTREAM_GATED=(
-  dev.davidv.translator.ShareIntentInstrumentedTest
-  dev.davidv.translator.ImageShareIntentInstrumentedTest
   dev.davidv.translator.AidlTranslationServiceInstrumentedTest
-  dev.davidv.translator.DictionaryUsageInstrumentedTest
-  dev.davidv.translator.LanguageDetectionInstrumentedTest
   dev.davidv.translator.uiexport.UiExportInstrumentedTest
 )
 adb logcat -c
