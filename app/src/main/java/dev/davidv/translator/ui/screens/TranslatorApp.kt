@@ -880,12 +880,15 @@ fun TranslatorApp(
               )
             }
             // The page editor sits above the scanner that opened it, so the scanner's pages button
-            // returns to it instead of stacking another editor.
-            val openEditor: (String) -> Unit = { id ->
+            // returns to it instead of stacking another editor. A page tapped in the scanner is
+            // handed to the editor (SCAN_FOCUS_KEY), which selects it.
+            val openEditor: (String, String?) -> Unit = { id, pageId ->
               if (navController.previousBackStackEntry?.destination?.route == SCAN_PAGES_ROUTE) {
+                navController.previousBackStackEntry?.savedStateHandle?.set(SCAN_FOCUS_KEY, pageId)
                 navController.popBackStack()
               } else {
                 navController.navigate("scan/$id/pages")
+                navController.currentBackStackEntry?.savedStateHandle?.set(SCAN_FOCUS_KEY, pageId)
               }
             }
             // "scan" opens the unfinished scans when there are any, else the camera for a new
@@ -967,6 +970,7 @@ fun TranslatorApp(
             composable(SCAN_PAGES_ROUTE) { entry ->
               val sessionId = entry.arguments?.getString("sessionId") ?: return@composable
               val scanNotice by entry.savedStateHandle.getStateFlow<String?>(SCAN_NOTICE_KEY, null).collectAsState()
+              val focusPage by entry.savedStateHandle.getStateFlow<String?>(SCAN_FOCUS_KEY, null).collectAsState()
               PageEditorScreen(
                 sessionId = sessionId,
                 onAddCapture = { navController.navigate("scan/$sessionId?${ScanCaptureViewModel.KEY_FROM_EDITOR}=true") },
@@ -978,6 +982,8 @@ fun TranslatorApp(
                 onBack = { navController.popBackStack() },
                 notice = scanNotice,
                 onNoticeShown = { entry.savedStateHandle[SCAN_NOTICE_KEY] = null },
+                focusPageId = focusPage,
+                onFocusShown = { entry.savedStateHandle[SCAN_FOCUS_KEY] = null },
               )
             }
             composable("scan/{sessionId}/pages/{pageId}") { entry ->
@@ -1078,3 +1084,6 @@ private const val SCAN_PAGES_ROUTE = "scan/{sessionId}/pages"
 
 /** Key under which a scanner opened for one task leaves a message for the page editor. */
 private const val SCAN_NOTICE_KEY = "scanNotice"
+
+/** Key under which the scanner names the page the page editor selects when it opens or comes back. */
+private const val SCAN_FOCUS_KEY = "scanFocusPage"

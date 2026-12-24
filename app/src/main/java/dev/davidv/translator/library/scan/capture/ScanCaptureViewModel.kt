@@ -29,8 +29,10 @@ import dev.davidv.translator.library.scan.session.ScanRepository
 import dev.davidv.translator.library.scan.session.ScanState
 import dev.davidv.translator.library.scan.session.isNoSpace
 import dev.davidv.translator.library.scan.session.outlineNeedsCheck
+import dev.davidv.translator.library.scan.session.processRequest
 import dev.davidv.translator.library.scan.session.scanKind
 import dev.davidv.translator.library.translate.HeavyWorkQueue
+import dev.davidv.translator.library.translate.WorkPriority
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -40,7 +42,9 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import uniffi.bindings.CancelToken
 import uniffi.bindings.QuadSource
+import uniffi.bindings.ScanException
 import uniffi.translator_align.DocumentQuad
 import uniffi.translator_align.QuadQuality
 import java.io.File
@@ -81,11 +85,21 @@ enum class CaptureMessage {
   OUTLINE_CHECK_OFF,
 }
 
-/** A stored page as the capture screen shows it: its id and its upright original. */
+/**
+ * A stored page as the capture screen shows it: its id, its upright original [image] and, once it
+ * is made, its [processed] page. [processing] is true while the processed page is still to come
+ * (its outline is being found, or the page waits for or is in processing); a page whose
+ * processing failed shows its original without it (the page editor offers "Retry").
+ */
 data class CapturedPage(
   val id: String,
   val image: File,
-)
+  val processed: File? = null,
+  val processing: Boolean = false,
+) {
+  /** The image to show for the page: the processed page once it exists, else the original. */
+  val thumbnail: File get() = processed ?: image
+}
 
 /**
  * A detected outline waiting for the user: "Accept" keeps [quad], "Adjust" opens the corner
@@ -104,7 +118,7 @@ data class PendingQuad(
 /**
  * State of the capture screen. [sessionId] stays null until the first page is stored, and deleting
  * the only page deletes the draft again, so leaving the scanner without a page leaves no empty
- * draft behind. [pages] are in page order and [lastThumbnail] is the last one's image. [detecting]
+ * draft behind. [pages] are in page order and [lastThumbnail] is the last one's thumbnail. [detecting]
  * is true while page outlines are being found. [outlineCheck] is false once the user chose "Always
  * accept" for good outlines. [pendingCount] is how many outlines wait for a check, [pendingQuad]
  * the first of them included.
@@ -146,6 +160,12 @@ data class CaptureUiState(
  * ([prefs]); a bad or missing outline is always shown, in the corner editor. Picked pages are only
  * shown when their outline is bad. The detector pack is offered once, and only when [policy]
  * allows it and [detectPackInstalled] says it is missing.
+ *
+ * Each stored page whose outline is set and not waiting for a check is then processed here as well,
+ * at [HeavyWorkQueue.PRIORITY_PREFETCH] and only while no photo is being stored and no outline is
+ * being found, so the pages panel shows the finished page and the editor opens with it ready. A
+ * new photo cancels the run in progress, which starts again once the photo's outline is found.
+ * A run whose page was made meanwhile by the page editor is skipped.
  *
  * The session id and kind are kept in [savedState], so a scan started here continues in the same
  * draft when the process is recreated (for example after the photo picker or the system camera).
@@ -190,6 +210,21 @@ class ScanCaptureViewModel(
   private val replacePageId: String? = savedState.get<String>(KEY_REPLACE)
   private val outlines = PageOutlines(repo, engine, heavy) { policy.weightsLicenseVerified && policy.useModel(detectPackInstalled()) }
 
+  /** A processing run of one page for one settings version. */
+  private class ProcessRun(
+    val version: Int,
+    val token: CancelToken,
+  ) {
+    var job: Job? = null
+  }
+
+  /** The session's stored pages as last read, in page order. */
+  private var rows: List<ScanPageEntity> = emptyList()
+  private val processRuns = HashMap<String, ProcessRun>()
+
+  /** Settings version whose processing failed, by page; such a page is left to the editor's "Retry". */
+  private val processFailed = HashMap<String, Int>()
+
   /** True when a photo replaces an existing page instead of adding one. */
   val replacing: Boolean get() = replacePageId != null
 
@@ -217,6 +252,8 @@ class ScanCaptureViewModel(
     pagesJob?.cancel()
     pagesJob = null
     session = null
+    stopProcessing()
+    synchronized(lock) { rows = emptyList() }
     savedState.remove<String>(KEY_SESSION)
     savedState[KEY_KIND] = kind.name
     synchronized(lock) { confirmQueue.clear() }
@@ -276,6 +313,8 @@ class ScanCaptureViewModel(
    * it is not called when the session is full or storage is low.
    */
   fun onCaptured(write: (File) -> Unit) {
+    // The new photo's outline comes first; the run stopped here starts again afterwards.
+    stopProcessing()
     viewModelScope.launch {
       mutableState.update { it.copy(busy = true) }
       try {
@@ -320,6 +359,7 @@ class ScanCaptureViewModel(
         }
       } finally {
         mutableState.update { it.copy(busy = false) }
+        scheduleProcessing()
       }
     }
   }
@@ -348,6 +388,7 @@ class ScanCaptureViewModel(
         }
       } finally {
         mutableState.update { it.copy(busy = false) }
+        scheduleProcessing()
       }
     }
   }
@@ -471,6 +512,11 @@ class ScanCaptureViewModel(
     }
   }
 
+  override fun onCleared() {
+    // The native run stops at its next stage instead of finishing a page nobody waits for.
+    stopProcessing()
+  }
+
   // ---- internals ---------------------------------------------------------------------------
 
   private fun detectKey(page: ScanPageEntity): String = page.id + "/" + page.originalName
@@ -543,11 +589,108 @@ class ScanCaptureViewModel(
     rows: List<ScanPageEntity>,
   ) {
     if (session?.id != current.id) return
-    val pages = rows.map { CapturedPage(it.id, repo.files.original(current, it.originalName)) }
+    val pages =
+      synchronized(lock) {
+        this.rows = rows
+        rows.map { row ->
+          CapturedPage(
+            id = row.id,
+            image = repo.files.original(current, row.originalName),
+            processed = row.processedName?.let { repo.files.processed(current.id, it) },
+            processing = row.processedName == null && processFailed[row.id] != row.processedVersion,
+          )
+        }
+      }
     val replaceNumber = replacePageId?.let { id -> rows.indexOfFirst { it.id == id }.takeIf { it >= 0 }?.plus(1) }
     mutableState.update {
-      it.copy(pageCount = pages.size, pages = pages, lastThumbnail = pages.lastOrNull()?.image, replacePageNumber = replaceNumber)
+      it.copy(pageCount = pages.size, pages = pages, lastThumbnail = pages.lastOrNull()?.thumbnail, replacePageNumber = replaceNumber)
     }
+    scheduleProcessing()
+  }
+
+  /**
+   * Queues processing for every stored page that has an outline, no processed image for its
+   * current settings and no check waiting, and cancels runs for settings that are out of date.
+   */
+  private fun scheduleProcessing() {
+    val start = ArrayList<Pair<ScanPageEntity, ProcessRun>>()
+    val stale = ArrayList<ProcessRun>()
+    synchronized(lock) {
+      val current = session ?: return
+      val byId = rows.associateBy { it.id }
+      processRuns.entries.toList().forEach { (id, run) ->
+        val row = byId[id]
+        val checking = confirmQueue.any { it.pageId == id }
+        if (row == null || row.sessionId != current.id || row.processedVersion != run.version || checking) stale += processRuns.remove(id)!!
+      }
+      rows.forEach { row ->
+        val wanted =
+          row.sessionId == current.id &&
+            row.quadJson != null &&
+            row.processedName == null &&
+            row.pendingDeleteAt == null &&
+            processFailed[row.id] != row.processedVersion &&
+            confirmQueue.none { it.pageId == row.id } &&
+            row.id !in processRuns
+        if (wanted) {
+          val run = ProcessRun(row.processedVersion, engine.newCancelToken())
+          processRuns[row.id] = run
+          start += row to run
+        }
+      }
+    }
+    // Cancelled outside the lock: the queue's own lock is taken by a cancelled job.
+    stale.forEach(::cancel)
+    start.forEach { (row, run) -> launchProcess(row, run) }
+    // Runs already queued wait for the end of a capture or an outline search; that may be now.
+    heavy.reevaluate()
+  }
+
+  /** Cancels every processing run; [scheduleProcessing] queues them again. */
+  private fun stopProcessing() {
+    val stopped = synchronized(lock) { processRuns.values.toList().also { processRuns.clear() } }
+    stopped.forEach(::cancel)
+  }
+
+  private fun cancel(run: ProcessRun) {
+    run.token.cancel()
+    run.job?.cancel()
+  }
+
+  /** Processing waits while a photo is being stored or an outline is being found. */
+  private fun processingMayStart(): Boolean = mutableState.value.let { !it.busy && !it.detecting }
+
+  private fun launchProcess(
+    row: ScanPageEntity,
+    run: ProcessRun,
+  ) {
+    val launched =
+      viewModelScope.launch {
+        try {
+          val current = synchronized(lock) { session } ?: return@launch
+          val (request, name) = processRequest(repo.files, current, row) ?: return@launch
+          // The result is stored inside the turn, so the editor's run for the same page, queued
+          // behind this one, finds the page made. The stored row arrives through the page list.
+          heavy.run(WorkPriority(HeavyWorkQueue.PRIORITY_PREFETCH), admit = ::processingMayStart) {
+            if (run.token.isCancelled()) throw ScanException.Cancelled()
+            if (repo.needsProcessing(row)) {
+              engine.processPage(request, run.token)
+              repo.setProcessed(row, name)
+            }
+          }
+        } catch (e: CancellationException) {
+          throw e
+        } catch (_: ScanException.Cancelled) {
+          // Stopped for a new photo or newer settings; a later run makes the page.
+        } catch (e: Exception) {
+          Log.w(TAG, "Page processing failed: ${e.javaClass.simpleName}")
+          synchronized(lock) { processFailed[row.id] = row.processedVersion }
+          session?.let { current -> guarded { refreshPages(current) } }
+        } finally {
+          synchronized(lock) { if (processRuns[row.id] === run) processRuns.remove(row.id) }
+        }
+      }
+    synchronized(lock) { run.job = launched }
   }
 
   /** A message with its count and extra number, as [show] takes them. */
@@ -624,6 +767,8 @@ class ScanCaptureViewModel(
           detecting.remove(detectKey(page))
           if (detecting.isEmpty()) mutableState.update { it.copy(detecting = false) }
         }
+        // Processing waits while outlines are being found; it may start now.
+        heavy.reevaluate()
       }
     }
   }
@@ -640,6 +785,8 @@ class ScanCaptureViewModel(
   private fun publishPending() {
     val (first, count) = synchronized(lock) { confirmQueue.firstOrNull() to confirmQueue.size }
     mutableState.update { it.copy(pendingQuad = first, pendingCount = count) }
+    // A page whose check closed may be processed now.
+    scheduleProcessing()
   }
 
   private fun show(

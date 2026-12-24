@@ -490,11 +490,15 @@ class PageEditorViewModel(
           val current = synchronized(lock) { session } ?: return@launch
           // A stored outline that cannot be read is reported like a failed run; Crop replaces it.
           val (request, name) = processRequest(repo.files, current, row) ?: throw ScanException.InvalidInput("unreadable outline")
+          // The scanner may have made this page while the run waited; its stored row then arrives.
+          // The result is stored inside the turn, so a run queued after this one sees it.
           heavy.run(run.priority) {
             if (run.token.isCancelled()) throw ScanException.Cancelled()
-            engine.processPage(request, run.token)
+            if (repo.needsProcessing(row)) {
+              engine.processPage(request, run.token)
+              guarded { repo.setProcessed(row, name) }
+            }
           }
-          guarded { repo.setProcessed(row, name) }
         } catch (e: CancellationException) {
           throw e
         } catch (_: ScanException.Cancelled) {

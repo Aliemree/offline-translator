@@ -581,6 +581,11 @@
         <item quantity="one">%d sayfa silindi</item>
         <item quantity="other">%d sayfa silindi</item>
     </plurals>
+    <plurals name="scan_next_pages">
+        <item quantity="one">İleri (%d sayfa)</item>
+        <item quantity="other">İleri (%d sayfa)</item>
+    </plurals>
+    <string name="scan_open_page">sayfa düzenleyicide aç</string>
     <string name="scan_showing_original">Orijinal gösteriliyor</string>
     <string name="scan_select_page">Seçmek için bir sayfaya dokunun</string>
     <string name="scan_mode_color">Renkli</string>

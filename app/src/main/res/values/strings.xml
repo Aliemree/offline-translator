@@ -620,6 +620,11 @@
         <item quantity="one">%d page deleted</item>
         <item quantity="other">%d pages deleted</item>
     </plurals>
+    <plurals name="scan_next_pages">
+        <item quantity="one">Next (%d page)</item>
+        <item quantity="other">Next (%d pages)</item>
+    </plurals>
+    <string name="scan_open_page">open in the page editor</string>
     <string name="scan_showing_original">Showing the original</string>
     <string name="scan_select_page">Tap a page to choose it</string>
     <string name="scan_mode_color">Color</string>

@@ -32,6 +32,7 @@ import androidx.compose.ui.test.assertWidthIsAtLeast
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -66,10 +67,15 @@ import dev.davidv.translator.library.scan.session.ScanKind
 import dev.davidv.translator.library.scan.session.ScanRepository
 import dev.davidv.translator.library.scan.session.ScanState
 import dev.davidv.translator.library.scan.testing.FakeScanEngine
+import dev.davidv.translator.library.translate.HeavyWorkQueue
 import dev.davidv.translator.storage.TempFileJanitor
 import dev.davidv.translator.ui.components.CameraPermissionGateContent
 import dev.davidv.translator.ui.components.CameraPermissionUi
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.GlobalScope
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -571,6 +577,93 @@ class ScanCaptureScreenTest {
     assertEquals("the return goes through the task's end only", 0, backs)
     runBlocking { app.scanRepository.deleteDraft(sessionId) }
   }
+
+  @Test
+  fun nextStepOpensTheEditorAndAPageOpensAtItself() {
+    val (sessionId, ids) = draftWithPages(2)
+    val opened = mutableListOf<Pair<String, String?>>()
+    var size by mutableStateOf(TABLET)
+    compose.setContent {
+      MaterialTheme {
+        Sized(size) {
+          ScanCaptureScreen(
+            sessionId = sessionId,
+            onOpenEditor = { id, pageId -> opened += id to pageId },
+            onBack = {},
+            initialKind = ScanKind.DOCUMENT,
+            viewModel = viewModel(factory = ScanCaptureViewModel.factory()),
+            cameraGate = grantedGate,
+          )
+        }
+      }
+    }
+    val next = context.resources.getQuantityString(R.plurals.scan_next_pages, 2, 2)
+    for (current in listOf(TABLET, PHONE)) {
+      size = current
+      compose.waitUntil(TIMEOUT_MS) { compose.onAllNodesWithText(next, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
+      try {
+        compose
+          .onNodeWithTag("scan-next")
+          .assertIsDisplayed()
+          .assertHeightIsAtLeast(48.dp)
+          .assertWidthIsAtLeast(48.dp)
+          .performClick()
+      } catch (e: AssertionError) {
+        throw AssertionError("at $current: ${e.message}", e)
+      }
+    }
+    assertEquals(listOf<Pair<String, String?>>(sessionId to null, sessionId to null), opened)
+
+    size = TABLET
+    compose.waitForIdle()
+    compose.onNodeWithTag("scan-page-1").assertIsDisplayed().assertHeightIsAtLeast(48.dp).performClick()
+    assertEquals(sessionId to ids[1], opened.last())
+    runBlocking { app.scanRepository.deleteDraft(sessionId) }
+  }
+
+  @Test
+  fun pagesPanelShowsThePhotoWhileProcessingThenTheProcessedPage() {
+    // A narration job holds the queue, so the page waits for its outline and its processing.
+    val release = CompletableDeferred<Unit>()
+    val holder = GlobalScope.launch(Dispatchers.IO) { app.bookText.heavyWork.run(HeavyWorkQueue.PRIORITY_NARRATION) { release.await() } }
+    try {
+      val (sessionId, ids) = draftWithPages(1)
+      val original = runBlocking { app.scanRepository.pages(sessionId) }.single().originalName
+      compose.setContent { MaterialTheme { Sized(TABLET) { Scanner(sessionId = sessionId) } } }
+
+      compose.waitUntil(TIMEOUT_MS) {
+        compose.onAllNodesWithTag("scan-thumb:$original", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+      }
+      compose.onNodeWithTag("scan-page-processing", useUnmergedTree = true).assertIsDisplayed()
+
+      release.complete(Unit)
+      waitUntil { runBlocking { app.scanRepository.pages(sessionId) }.single().processedName != null }
+      val processed = runBlocking { app.scanRepository.pages(sessionId) }.single().processedName!!
+      compose.waitUntil(TIMEOUT_MS) {
+        compose.onAllNodesWithTag("scan-thumb:$processed", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+      }
+      compose.waitUntil(
+        TIMEOUT_MS,
+      ) { compose.onAllNodesWithTag("scan-page-processing", useUnmergedTree = true).fetchSemanticsNodes().isEmpty() }
+      assertEquals(ids.single(), runBlocking { app.scanRepository.pages(sessionId) }.single().id)
+      runBlocking { app.scanRepository.deleteDraft(sessionId) }
+    } finally {
+      release.complete(Unit)
+      runBlocking { holder.join() }
+    }
+  }
+
+  /** A draft of [count] page photos with no outline yet, and the ids of its pages in order. */
+  private fun draftWithPages(count: Int): Pair<String, List<String>> =
+    runBlocking {
+      val created = app.scanRepository.createSession(ScanKind.DOCUMENT, "Taslak")
+      val ids =
+        (0 until count).map { index ->
+          val photo = pagePhoto("draft-page-$index.jpg")
+          (app.scanRepository.addCapturedPage(created.id) { photo.copyTo(it, overwrite = true) } as AddPageResult.Added).page.id
+        }
+      created.id to ids
+    }
 
   private companion object {
     const val TIMEOUT_MS = 20_000L

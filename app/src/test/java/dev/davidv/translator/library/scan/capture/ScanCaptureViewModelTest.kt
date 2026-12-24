@@ -10,6 +10,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.davidv.translator.library.data.OkumaHaneDatabase
 import dev.davidv.translator.library.data.ScanPageEntity
 import dev.davidv.translator.library.scan.DetectorPolicy
+import dev.davidv.translator.library.scan.editor.PageEditorViewModel
 import dev.davidv.translator.library.scan.engine.ScanEngine
 import dev.davidv.translator.library.scan.files.MetadataStripper
 import dev.davidv.translator.library.scan.session.AddPageResult
@@ -24,9 +25,12 @@ import dev.davidv.translator.library.scan.testing.FakeScanEngine
 import dev.davidv.translator.library.translate.HeavyWorkQueue
 import dev.davidv.translator.storage.TempFileJanitor
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.GlobalScope
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -819,6 +823,90 @@ class ScanCaptureViewModelTest {
     assertEquals(CaptureMessage.PICK_REJECTED, first.message)
     assertEquals(1, first.messageCount)
     assertTrue("the problem and the end of the task arrive together", first.taskDone)
+  }
+
+  @Test
+  fun storedPagesAreProcessedAndShownProcessed() {
+    val vm = newViewModel()
+    vm.startSession(ScanKind.DOCUMENT)
+
+    vm.onPicked(List(2) { PickedImage({ ByteArrayInputStream(jpeg()) }, "image/jpeg") })
+
+    val state = vm.await { it.pageCount == 2 && it.pages.all { page -> page.processed != null && !page.processing } }
+    val sessionId = state.sessionId!!
+    val stored = pages(sessionId)
+    assertTrue("the processed pages are stored", stored.all { it.processedName != null })
+    state.pages.forEach { page -> assertTrue("${page.processed} exists", page.processed!!.isFile) }
+    assertEquals("the pages button shows the processed last page", state.pages.last().processed, state.lastThumbnail)
+    assertEquals(2, engine.calls.count { it.startsWith("process:") })
+  }
+
+  @Test
+  fun pageWaitingForItsCheckIsProcessedOnlyOnceAccepted() {
+    val vm = newViewModel()
+    vm.startSession(ScanKind.DOCUMENT)
+
+    capture(vm)
+
+    val checking = vm.await { it.pendingQuad != null }
+    Thread.sleep(300)
+    assertEquals("no page is made from an outline the user is still checking", 0, engine.calls.count { it.startsWith("process:") })
+    assertTrue(vm.state.value.pages.single().processing)
+
+    vm.acceptQuad(checking.pendingQuad!!.pageId, checking.pendingQuad!!.quad, alwaysAccept = false)
+
+    vm.await { it.pages.singleOrNull()?.processed != null }
+  }
+
+  @Test
+  fun failedProcessingShowsTheOriginalWithoutWaiting() {
+    engine.failProcess = { true }
+    val vm = newViewModel()
+    vm.startSession(ScanKind.DOCUMENT)
+
+    vm.onPicked(listOf(PickedImage({ ByteArrayInputStream(jpeg()) }, "image/jpeg")))
+
+    val state = vm.await { it.pageCount == 1 && engine.calls.any { call -> call.startsWith("process:") } && !it.pages.single().processing }
+    assertNull(state.pages.single().processed)
+    assertEquals(state.pages.single().image, state.lastThumbnail)
+    assertNull("the editor offers Retry; the scanner does not interrupt", state.message)
+  }
+
+  @Test
+  fun pageMadeByTheEditorIsNotMadeAgainByTheScanner() {
+    val vm = newViewModel()
+    vm.startSession(ScanKind.DOCUMENT)
+    // A narration job holds the queue while the pages are stored and both screens queue their work.
+    val first = CompletableDeferred<Unit>()
+    val holder = GlobalScope.launch(Dispatchers.IO) { heavy.run(HeavyWorkQueue.PRIORITY_NARRATION) { first.await() } }
+    waitUntil { !heavy.isIdle() }
+    vm.onPicked(List(3) { PickedImage({ ByteArrayInputStream(jpeg()) }, "image/jpeg") })
+    val sessionId = vm.await { it.pageCount == 3 }.sessionId!!
+    // The editor opened over the scanner processes the same pages on the same queue.
+    val editorScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    val editor = PageEditorViewModel(sessionId, repo, engine, heavy, editorScope)
+    try {
+      // The scanner's three outline searches and the editor's three.
+      waitUntil { heavy.waitingCount() == 6 }
+      // A second job runs right after the scanner's searches, so no page is made before both
+      // screens have queued its run.
+      val second = CompletableDeferred<Unit>()
+      val gate = GlobalScope.launch(Dispatchers.IO) { heavy.run(HeavyWorkQueue.PRIORITY_VISIBLE_PAGE) { second.await() } }
+      waitUntil { heavy.waitingCount() == 7 }
+      first.complete(Unit)
+      // The editor's three searches, then three runs from each screen.
+      waitUntil { heavy.waitingCount() == 9 && pages(sessionId).all { it.quadJson != null } }
+      second.complete(Unit)
+      runBlocking {
+        holder.join()
+        gate.join()
+      }
+      vm.await { it.pages.size == 3 && it.pages.all { page -> page.processed != null } }
+      waitUntil { editor.pages.value.size == 3 && editor.pages.value.none { it.processing } && heavy.isIdle() }
+      assertEquals("each page is made once", 3, engine.calls.count { it.startsWith("process:") })
+    } finally {
+      editorScope.cancel()
+    }
   }
 
   private companion object {

@@ -250,6 +250,16 @@ class ScanRepository(
     }
 
   /**
+   * True while the stored page still has no processed image for the settings of [from]. False once
+   * another screen stored one, or when the page changed or is gone, so a run waiting in the queue
+   * for [from] can be skipped instead of making the same page twice.
+   */
+  suspend fun needsProcessing(from: ScanPageEntity): Boolean {
+    val current = pageDao.get(from.id) ?: return false
+    return current.originalName == from.originalName && current.processedVersion == from.processedVersion && current.processedName == null
+  }
+
+  /**
    * Orders the session's pages as [orderedIds], which must name every page of the session exactly
    * once; otherwise [IllegalArgumentException] is thrown and no position changes. With
    * [skipDeleted], ids of pages no longer stored are left out first, so an order made just before

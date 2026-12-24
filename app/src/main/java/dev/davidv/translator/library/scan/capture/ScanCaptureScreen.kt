@@ -1,7 +1,9 @@
 package dev.davidv.translator.library.scan.capture
 
+import android.app.Activity
 import android.content.ActivityNotFoundException
-import android.graphics.Bitmap
+import android.content.Context
+import android.content.ContextWrapper
 import android.hardware.display.DisplayManager
 import android.net.Uri
 import android.view.KeyEvent
@@ -44,6 +46,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonColors
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
@@ -80,6 +84,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.nativeKeyCode
@@ -87,6 +92,8 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
@@ -99,13 +106,16 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.toggleableState
 import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.FileProvider
+import androidx.core.view.WindowCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -113,13 +123,12 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import dev.davidv.translator.R
 import dev.davidv.translator.TranslatorApplication
+import dev.davidv.translator.library.scan.editor.PageThumbnails
 import dev.davidv.translator.library.scan.session.PickedImage
 import dev.davidv.translator.library.scan.session.ScanKind
 import dev.davidv.translator.library.scan.session.ScanRepository
 import dev.davidv.translator.ui.components.CameraPermissionGate
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import uniffi.bindings.QuadSource
 import uniffi.translator_align.QuadQuality
 import java.io.File
@@ -132,6 +141,10 @@ private const val MAX_PICK = 50
 private val CameraChrome = Color(0xFF0E0F12)
 private val OnCameraChrome = Color.White
 private val StatusChip = Color(0xE6303338)
+
+/** The primary action on the camera chrome: the dark scheme's primary pair, legible on near-black. */
+private val CameraAction = Color(0xFFD0BCFF)
+private val OnCameraAction = Color(0xFF381E72)
 
 /** The permission wrapper around the camera preview; tests replace it to show a denied state. */
 internal typealias CameraGate = @Composable (modifier: Modifier, content: @Composable () -> Unit) -> Unit
@@ -150,7 +163,10 @@ internal typealias CameraGate = @Composable (modifier: Modifier, content: @Compo
  * open and does not start again by itself when it closes.
  *
  * [sessionId] continues a draft; null starts a new scan of [initialKind]. [onOpenEditor], when
- * given, opens the pages of the session.
+ * given, opens the pages of the session in the page editor, at a page when one is named: through
+ * the prominent "Next (N pages)" button, the pages button or a tap on a page in the pages panel.
+ * Each page shows its processed image once it is made, and its photo with a progress mark until
+ * then. The status bar keeps light icons over the dark camera chrome.
  *
  * Opened for one task, the scanner returns by itself ([onBack]) once that task is done and no
  * outline waits for a check: with [autoPick] it opens the gallery at once and returns after the
@@ -163,7 +179,7 @@ internal typealias CameraGate = @Composable (modifier: Modifier, content: @Compo
 @Composable
 fun ScanCaptureScreen(
   sessionId: String?,
-  onOpenEditor: ((String) -> Unit)?,
+  onOpenEditor: ((sessionId: String, pageId: String?) -> Unit)?,
   onBack: () -> Unit,
   initialKind: ScanKind = ScanKind.DOCUMENT,
   autoPick: Boolean = false,
@@ -185,7 +201,7 @@ fun ScanCaptureScreen(
 @Composable
 internal fun ScanCaptureScreen(
   sessionId: String?,
-  onOpenEditor: ((String) -> Unit)?,
+  onOpenEditor: ((sessionId: String, pageId: String?) -> Unit)?,
   onBack: () -> Unit,
   initialKind: ScanKind,
   viewModel: ScanCaptureViewModel,
@@ -207,6 +223,8 @@ internal fun ScanCaptureScreen(
     app?.setNarrationBlocked(true)
     onDispose { app?.setNarrationBlocked(false) }
   }
+
+  LightSystemBarIcons()
 
   val controller = remember { CameraController(context) }
   DisposableEffect(controller) { onDispose { controller.close() } }
@@ -248,9 +266,12 @@ internal fun ScanCaptureScreen(
   // Messages that come once the task is done are carried back instead of shown on this screen,
   // which is about to close.
   var notice by rememberSaveable { mutableStateOf<String?>(null) }
-  LaunchedEffect(state.taskDone, state.detecting, state.pendingQuad, state.busy, state.message) {
+  // True while the bar offering to undo "Always accept" is shown; the screen stays until it closes.
+  var undoOffered by remember { mutableStateOf(false) }
+  LaunchedEffect(state.taskDone, state.detecting, state.pendingQuad, state.busy, state.message, undoOffered) {
     // A message not yet taken up by the message handler below would be lost with this screen.
-    if (returnWhenDone && !returned && state.taskDone && !state.detecting && state.pendingQuad == null && !state.busy && state.message == null) {
+    val idle = !state.detecting && state.pendingQuad == null && !state.busy && state.message == null && !undoOffered
+    if (returnWhenDone && !returned && state.taskDone && idle) {
       returned = true
       onTaskDone(notice)
     }
@@ -318,24 +339,31 @@ internal fun ScanCaptureScreen(
       viewModel.messageShown()
       return@LaunchedEffect
     }
+    if (undo) undoOffered = true
     viewModel.messageShown()
     scope.launch {
-      val result =
-        snackbar.showSnackbar(
-          messageText,
-          actionLabel = if (undo) undoAction else null,
-          withDismissAction = !undo,
-          duration = if (undo) SnackbarDuration.Long else SnackbarDuration.Short,
-        )
-      if (undo && result == SnackbarResult.ActionPerformed) viewModel.setOutlineCheck(true)
+      try {
+        val result =
+          snackbar.showSnackbar(
+            messageText,
+            actionLabel = if (undo) undoAction else null,
+            withDismissAction = !undo,
+            duration = if (undo) SnackbarDuration.Long else SnackbarDuration.Short,
+          )
+        if (undo && result == SnackbarResult.ActionPerformed) viewModel.setOutlineCheck(true)
+      } finally {
+        if (undo) undoOffered = false
+      }
     }
   }
 
   val focus = remember { FocusRequester() }
   LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
 
-  val openPages: (() -> Unit)? =
-    state.sessionId?.takeIf { onOpenEditor != null && state.pageCount > 0 }?.let { id -> { onOpenEditor?.invoke(id) } }
+  val openPages: ((pageId: String?) -> Unit)? =
+    state.sessionId?.takeIf { onOpenEditor != null && state.pageCount > 0 }?.let { id -> { pageId -> onOpenEditor?.invoke(id, pageId) } }
+  // A scanner opened for one task returns by itself, so only a free scan offers the next step.
+  val next: (() -> Unit)? = openPages?.takeIf { !returnWhenDone }?.let { open -> { open(null) } }
 
   Surface(color = CameraChrome, contentColor = OnCameraChrome, modifier = Modifier.fillMaxSize()) {
     BoxWithConstraints(
@@ -401,6 +429,7 @@ internal fun ScanCaptureScreen(
             PagesPanel(
               state = state,
               onOpenPages = openPages,
+              onNext = next,
               modifier = Modifier.width(panelWidth).fillMaxHeight(),
             )
           }
@@ -417,7 +446,17 @@ internal fun ScanCaptureScreen(
               if (!viewModel.replacing) GalleryButton(onClick = openGallery)
             }
             ShutterButton(enabled = canShoot, onClick = shoot)
-            Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) { PagesButton(state = state, onClick = openPages) }
+            Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
+              PagesButton(state = state, onClick = openPages?.let { open -> { open(null) } })
+            }
+          }
+          next?.let { onNext ->
+            NextButton(
+              count = state.pageCount,
+              onClick = onNext,
+              colors = ButtonDefaults.buttonColors(containerColor = CameraAction, contentColor = OnCameraAction),
+              modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 12.dp),
+            )
           }
         }
       }
@@ -895,7 +934,8 @@ private fun PagesButton(
 @Composable
 private fun PagesPanel(
   state: CaptureUiState,
-  onOpenPages: (() -> Unit)?,
+  onOpenPages: ((pageId: String?) -> Unit)?,
+  onNext: (() -> Unit)?,
   modifier: Modifier,
 ) {
   Surface(
@@ -912,7 +952,7 @@ private fun PagesPanel(
           .semantics(mergeDescendants = true) { heading() }
           .testTag("scan-pages")
       Box(
-        (if (onOpenPages != null) header.clickable(role = Role.Button, onClick = onOpenPages) else header)
+        (if (onOpenPages != null) header.clickable(role = Role.Button) { onOpenPages(null) } else header)
           .padding(horizontal = 16.dp, vertical = 8.dp),
         contentAlignment = Alignment.CenterStart,
       ) {
@@ -923,24 +963,31 @@ private fun PagesPanel(
           stringResource(R.string.scan_no_pages_yet),
           style = MaterialTheme.typography.bodyMedium,
           color = MaterialTheme.colorScheme.onSurfaceVariant,
-          modifier = Modifier.padding(16.dp),
+          modifier = Modifier.padding(16.dp).weight(1f),
         )
       } else {
         val grid = rememberLazyGridState()
         // A new page scrolls into view, so the last photo taken is always visible.
         LaunchedEffect(state.pages.size) { grid.animateScrollToItem(state.pages.lastIndex) }
+        val openLabel = stringResource(R.string.scan_open_page)
+        val processingLabel = stringResource(R.string.scan_processing)
         LazyVerticalGrid(
           columns = GridCells.Fixed(2),
           state = grid,
           contentPadding = PaddingValues(12.dp),
           horizontalArrangement = Arrangement.spacedBy(8.dp),
           verticalArrangement = Arrangement.spacedBy(8.dp),
-          modifier = Modifier.fillMaxSize(),
+          modifier = Modifier.fillMaxWidth().weight(1f),
         ) {
           itemsIndexed(state.pages, key = { _, page -> page.id }) { index, page ->
             val label = stringResource(R.string.scan_page_number, index + 1)
+            val cell =
+              Modifier
+                .clip(RoundedCornerShape(8.dp))
+                .semantics(mergeDescendants = true) { if (page.processing) stateDescription = processingLabel }
+                .testTag("scan-page-$index")
             Column(
-              Modifier.semantics(mergeDescendants = true) {}.testTag("scan-page-$index"),
+              if (onOpenPages != null) cell.clickable(role = Role.Button, onClickLabel = openLabel) { onOpenPages(page.id) } else cell,
               horizontalAlignment = Alignment.CenterHorizontally,
             ) {
               Box(
@@ -949,27 +996,127 @@ private fun PagesPanel(
                   .aspectRatio(0.75f)
                   .clip(RoundedCornerShape(8.dp))
                   .background(MaterialTheme.colorScheme.surfaceVariant),
-              ) { PageThumbnail(page.image, Modifier.fillMaxSize()) }
+              ) {
+                PageThumbnail(page.thumbnail, Modifier.fillMaxSize())
+                if (page.processing) ProcessingMark(Modifier.align(Alignment.BottomEnd).padding(6.dp))
+              }
               Spacer(Modifier.height(4.dp))
-              Text(label, style = MaterialTheme.typography.labelMedium, maxLines = 1)
+              Text(label, style = MaterialTheme.typography.labelMedium, maxLines = 1, modifier = Modifier.padding(bottom = 4.dp))
             }
           }
         }
+      }
+      onNext?.let {
+        NextButton(
+          count = state.pageCount,
+          onClick = it,
+          colors = ButtonDefaults.buttonColors(),
+          modifier = Modifier.fillMaxWidth().padding(12.dp),
+        )
       }
     }
   }
 }
 
-/** A small copy of a page photo, decoded off the main thread at a power-of-two reduction. */
+/** A small round progress mark on a page that is still being made. */
+@Composable
+private fun ProcessingMark(modifier: Modifier) {
+  Box(
+    modifier
+      .size(28.dp)
+      .background(StatusChip, CircleShape)
+      .padding(6.dp)
+      .testTag("scan-page-processing"),
+  ) {
+    CircularProgressIndicator(Modifier.fillMaxSize(), color = OnCameraChrome, strokeWidth = 2.dp)
+  }
+}
+
+/**
+ * The scanner's next step: opens the page editor with the pages taken so far. A filled button at
+ * least 56 dp high with the page count, so the way on is never only the small pages header.
+ */
+@Composable
+private fun NextButton(
+  count: Int,
+  onClick: () -> Unit,
+  colors: ButtonColors,
+  modifier: Modifier,
+) {
+  val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+  Button(
+    onClick = onClick,
+    colors = colors,
+    contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
+    modifier = modifier.heightIn(min = 56.dp).testTag("scan-next"),
+  ) {
+    Text(
+      pluralStringResource(R.plurals.scan_next_pages, count, count),
+      style = MaterialTheme.typography.titleMedium,
+      textAlign = TextAlign.Center,
+      modifier = Modifier.weight(1f, fill = false),
+    )
+    Spacer(Modifier.width(8.dp))
+    Icon(
+      painterResource(R.drawable.chevron_right),
+      contentDescription = null,
+      modifier = Modifier.size(24.dp).graphicsLayer { if (rtl) scaleX = -1f },
+    )
+  }
+}
+
+/**
+ * Light status and navigation bar icons while the scanner is shown, since its chrome is dark in
+ * both themes; the icons the app had before come back when the scanner closes.
+ */
+@Composable
+private fun LightSystemBarIcons() {
+  val view = LocalView.current
+  DisposableEffect(view) {
+    val window = view.context.findActivity()?.window
+    val controller = window?.let { WindowCompat.getInsetsController(it, view) }
+    val lightStatus = controller?.isAppearanceLightStatusBars
+    val lightNavigation = controller?.isAppearanceLightNavigationBars
+    controller?.isAppearanceLightStatusBars = false
+    controller?.isAppearanceLightNavigationBars = false
+    onDispose {
+      lightStatus?.let { controller.isAppearanceLightStatusBars = it }
+      lightNavigation?.let { controller.isAppearanceLightNavigationBars = it }
+    }
+  }
+}
+
+private tailrec fun Context.findActivity(): Activity? =
+  when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
+  }
+
+/**
+ * A small copy of a page image, decoded off the main thread with smooth downscaling (a black and
+ * white page stays legible) and kept in the editor's thumbnail cache. A new file keeps the previous
+ * image until it is decoded, so a page does not flash blank when its processed image arrives.
+ */
 @Composable
 private fun PageThumbnail(
   file: File,
   modifier: Modifier,
 ) {
-  val bitmap by produceState<Bitmap?>(null, file.path) {
-    value = withContext(Dispatchers.IO) { decodeSampled(file, THUMBNAIL_SIDE) }
+  // The image drawn and the name of its file.
+  val shown by produceState(PageThumbnails.cached(file)?.let { file.name to it }, file.path) {
+    val loaded = PageThumbnails.cached(file) ?: PageThumbnails.load(file, THUMBNAIL_SIDE)
+    if (loaded != null) value = file.name to loaded
   }
-  bitmap?.let { Image(it.asImageBitmap(), contentDescription = null, contentScale = ContentScale.Crop, modifier = modifier) }
+  shown?.let { (name, bitmap) ->
+    Image(
+      bitmap.asImageBitmap(),
+      contentDescription = null,
+      contentScale = ContentScale.Crop,
+      modifier = modifier.testTag("scan-thumb:$name"),
+    )
+  }
 }
 
+/** Shorter side, in pixels, a panel thumbnail is decoded to at least. */
 private const val THUMBNAIL_SIDE = 256
