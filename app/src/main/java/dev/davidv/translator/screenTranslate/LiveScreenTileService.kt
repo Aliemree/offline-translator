@@ -24,8 +24,9 @@ import android.widget.Toast
 import androidx.annotation.RequiresApi
 import dev.davidv.translator.LanguageAvailabilityState
 import dev.davidv.translator.R
+import dev.davidv.translator.TranslationEntry
 import dev.davidv.translator.TranslatorApplication
-import dev.davidv.translator.usableTargetCode
+import dev.davidv.translator.defaultTargetFor
 
 /**
  *  Quick Settings tile that starts live screen translation with the user's
@@ -51,8 +52,9 @@ class LiveScreenTileService : TileService() {
         this,
         sourceCode = sourceCode,
         targetCode =
-          usableTargetCode(
-            settings.defaultTargetLanguageCode,
+          defaultTargetFor(
+            TranslationEntry.SCREEN,
+            settings,
             LanguageAvailabilityState.of(app.catalogRepository.catalog.value),
           ),
         isAutoSource = false,

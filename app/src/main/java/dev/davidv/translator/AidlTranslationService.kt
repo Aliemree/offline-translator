@@ -146,8 +146,13 @@ class AidlTranslationService : Service() {
         callback.onTranslationError(err)
         return@launch
       }
-      val defaultTarget = usableTargetCode(settingsManager.settings.value.defaultTargetLanguageCode, LanguageAvailabilityState.of(catalog))
-      val to = toLanguage ?: catalog.languageByCode(defaultTarget)
+      // A target the caller names is kept even when it is not installed, so the caller gets the
+      // "not installed" error instead of a translation into a language it did not ask for.
+      val to =
+        toLanguage
+          ?: catalog.languageByCode(
+            defaultTargetFor(TranslationEntry.AIDL, settingsManager.settings.value, LanguageAvailabilityState.of(catalog)),
+          )
       if (to == null) {
         val err =
           TranslationError().apply {

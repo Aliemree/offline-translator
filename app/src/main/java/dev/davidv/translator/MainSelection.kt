@@ -50,14 +50,18 @@ class MainSelectionRules(
   private val settings: AppSettings,
   private val metadata: Map<Language, LanguageMetadata>,
   private val canTranslate: (from: Language, to: Language) -> Boolean,
+  entry: TranslationEntry = TranslationEntry.MAIN,
 ) {
   private val sources = availability.sourceLanguages()
+
+  // Resolved once from the shared rule, so the stored code never seeds a pair on its own.
+  private val defaultTargetCode = defaultTargetFor(entry, settings, availability)
 
   fun initial(): MainSelection {
     if (!availability.hasLanguages) return MainSelection.NoLanguages
     remembered()?.let { return it }
     val targets = availability.targetLanguages()
-    val defaultTarget = targets.firstOrNull { it.code == settings.defaultTargetLanguageCode }
+    val defaultTarget = targets.firstOrNull { it.code == defaultTargetCode }
     val candidates = listOfNotNull(defaultTarget) + targets.filter { it.isEnglish } + targets
     val selection =
       candidates.firstNotNullOfOrNull { target ->
@@ -131,7 +135,7 @@ class MainSelectionRules(
 
   private fun alternateTarget(source: Language): Language? {
     val candidates = availability.targetLanguages().filter { it != source && canTranslate(source, it) }
-    return candidates.firstOrNull { it.code == settings.defaultTargetLanguageCode }
+    return candidates.firstOrNull { it.code == preferredTargetCode(settings) }
       ?: candidates.firstOrNull { metadata[it]?.favorite == true }
       ?: candidates.minByOrNull { it.displayName }
   }

@@ -79,7 +79,7 @@ class MainSelectionRulesTest {
 
   @Test
   fun `initial uses the configured target and source`() {
-    val settings = AppSettings(defaultTargetLanguageCode = "es", defaultSource = StoredSource.Fixed("fr"))
+    val settings = AppSettings(defaultTargetLanguageCode = "es", defaultTargetChosen = true, defaultSource = StoredSource.Fixed("fr"))
     assertEquals(ready(fr, es), rules(both(es, fr), settings).initial())
   }
 
@@ -122,7 +122,7 @@ class MainSelectionRulesTest {
 
   @Test
   fun `a deleted sole tab is replaced by the configured target`() {
-    val settings = AppSettings(defaultTargetLanguageCode = "de")
+    val settings = AppSettings(defaultTargetLanguageCode = "de", defaultTargetChosen = true)
     assertEquals(ready(es, de), rules(both(es, de), settings).reconciled(ready(es, fr)))
   }
 
@@ -140,7 +140,7 @@ class MainSelectionRulesTest {
 
   @Test
   fun `a source that is the sole tab gets an alternate target`() {
-    val settings = AppSettings(defaultTargetLanguageCode = "es")
+    val settings = AppSettings(defaultTargetLanguageCode = "es", defaultTargetChosen = true)
     assertEquals(ready(fr, es), rules(both(es, fr), settings).normalized(fr, TargetTabs.of(fr)))
   }
 

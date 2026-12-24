@@ -28,9 +28,10 @@ import dev.davidv.translator.LanguageMetadataManager
 import dev.davidv.translator.LanguageStateManager
 import dev.davidv.translator.SettingsManager
 import dev.davidv.translator.TranslationCoordinator
+import dev.davidv.translator.TranslationEntry
 import dev.davidv.translator.TranslationService
 import dev.davidv.translator.TranslatorMessage
-import dev.davidv.translator.usableTargetCode
+import dev.davidv.translator.defaultTargetFor
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -85,7 +86,7 @@ class BrowserViewModel(
       }.collect { (catalog, state) ->
         val settings = settingsManager.settings.value
         if (_to.value == null) {
-          val tgtCode = initialTargetCode ?: usableTargetCode(settings.defaultTargetLanguageCode, state)
+          val tgtCode = initialTargetCode ?: defaultTargetFor(TranslationEntry.BROWSER_READER, settings, state)
           _to.value = catalog.languageByCode(tgtCode) ?: catalog.english
         }
         if (_from.value == null) {

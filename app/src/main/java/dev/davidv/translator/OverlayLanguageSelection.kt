@@ -87,8 +87,9 @@ data class OverlayLanguageSelection(
     fun initial(
       availability: LanguageAvailabilityState,
       settings: AppSettings,
+      entry: TranslationEntry,
     ): OverlayLanguageSelection {
-      val defaults = defaults(availability, settings)
+      val defaults = defaults(availability, settings, entry)
       val memory = settings.overlayLanguages ?: return defaults
       val target = availability.targetLanguages().firstOrNull { it.code == memory.targetCode } ?: return defaults
       val source =
@@ -107,10 +108,11 @@ data class OverlayLanguageSelection(
     fun defaults(
       availability: LanguageAvailabilityState,
       settings: AppSettings,
+      entry: TranslationEntry,
     ): OverlayLanguageSelection {
-      val target =
-        availability.targetLanguages().firstOrNull { it.code == settings.defaultTargetLanguageCode }
-          ?: availability.allLanguages().first { it.isEnglish }
+      val english = availability.allLanguages().first { it.isEnglish }
+      val code = defaultTargetFor(entry, settings, availability)
+      val target = availability.targetLanguages().firstOrNull { it.code == code } ?: english
       return OverlayLanguageSelection(OverlaySource.Auto(readingOrder = null), target)
     }
   }

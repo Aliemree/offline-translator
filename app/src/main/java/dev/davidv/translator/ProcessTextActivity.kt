@@ -56,6 +56,7 @@ class ProcessTextActivity : ComponentActivity() {
           languageMetadataManager = app.languageMetadataManager,
           initialText = textToTranslate,
           initialLaunchMode = launchMode,
+          entry = processTextEntry(intent?.action),
         ),
       )[TranslatorViewModel::class.java]
 

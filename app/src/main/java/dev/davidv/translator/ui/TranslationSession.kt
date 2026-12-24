@@ -36,6 +36,7 @@ import dev.davidv.translator.SettingsManager
 import dev.davidv.translator.StoredSource
 import dev.davidv.translator.TranslatedText
 import dev.davidv.translator.TranslationCoordinator
+import dev.davidv.translator.TranslationEntry
 import dev.davidv.translator.TranslationResult
 import dev.davidv.translator.TranslatorMessage
 import dev.davidv.translator.nextReadingOrder
@@ -115,6 +116,7 @@ class TranslationSession(
   private val languageMetadataManager: LanguageMetadataManager,
   private val uiEvents: UiEvents,
   initialText: String,
+  private val entry: TranslationEntry = TranslationEntry.MAIN,
 ) {
   private val _selection = MutableStateFlow(selectionRules().initial())
   val selection: StateFlow<MainSelection> = _selection.asStateFlow()
@@ -539,5 +541,6 @@ class TranslationSession(
       settingsManager.settings.value,
       languageMetadataManager.metadata.value,
       languageStateManager::canTranslate,
+      entry,
     )
 }

@@ -33,6 +33,7 @@ import dev.davidv.translator.LaunchMode
 import dev.davidv.translator.R
 import dev.davidv.translator.SettingsManager
 import dev.davidv.translator.TranslationCoordinator
+import dev.davidv.translator.TranslationEntry
 import dev.davidv.translator.TranslatorApplication
 import dev.davidv.translator.TranslatorMessage
 import dev.davidv.translator.library.ImportResult
@@ -58,6 +59,7 @@ class TranslatorViewModel(
   val languageMetadataManager: LanguageMetadataManager,
   initialText: String,
   initialLaunchMode: LaunchMode,
+  entry: TranslationEntry = TranslationEntry.MAIN,
 ) : ViewModel() {
   private val applicationContext = appContext.applicationContext
   val languageStateManager = LanguageStateManager(viewModelScope, catalogRepository)
@@ -75,6 +77,7 @@ class TranslatorViewModel(
       languageMetadataManager = languageMetadataManager,
       uiEvents = eventSink,
       initialText = initialText,
+      entry = entry,
     )
 
   val dictionary = DictionarySession(languageStateManager.catalog, eventSink)
@@ -222,6 +225,7 @@ class TranslatorViewModelFactory(
   private val languageMetadataManager: LanguageMetadataManager,
   private val initialText: String,
   private val initialLaunchMode: LaunchMode,
+  private val entry: TranslationEntry = TranslationEntry.MAIN,
 ) : ViewModelProvider.Factory {
   @Suppress("UNCHECKED_CAST")
   override fun <T : ViewModel> create(modelClass: Class<T>): T =
@@ -234,5 +238,6 @@ class TranslatorViewModelFactory(
       languageMetadataManager = languageMetadataManager,
       initialText = initialText,
       initialLaunchMode = initialLaunchMode,
+      entry = entry,
     ) as T
 }

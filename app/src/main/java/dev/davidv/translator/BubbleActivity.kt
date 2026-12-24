@@ -44,6 +44,7 @@ class BubbleActivity : ComponentActivity() {
           languageMetadataManager = app.languageMetadataManager,
           initialText = "",
           initialLaunchMode = LaunchMode.Normal,
+          entry = TranslationEntry.BUBBLE,
         ),
       )[TranslatorViewModel::class.java]
 

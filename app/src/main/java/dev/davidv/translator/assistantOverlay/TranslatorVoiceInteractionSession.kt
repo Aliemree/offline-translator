@@ -28,6 +28,8 @@ import dev.davidv.translator.OverlayLanguageSide
 import dev.davidv.translator.R
 import dev.davidv.translator.SettingsManager
 import dev.davidv.translator.TranslationCoordinator
+import dev.davidv.translator.TranslationEntry
+import dev.davidv.translator.defaultTargetFor
 import dev.davidv.translator.overlayChrome.OverlayChromeFactory
 import dev.davidv.translator.overlayChrome.OverlayInsets
 import dev.davidv.translator.overlayChrome.OverlayMenuHost
@@ -39,7 +41,6 @@ import dev.davidv.translator.ui.components.DetectedRegions
 import dev.davidv.translator.ui.components.SelectionSurface
 import dev.davidv.translator.ui.components.SelectionSurfaceState
 import dev.davidv.translator.ui.components.WindowComposeHost
-import dev.davidv.translator.usableTargetCode
 import dev.davidv.translator.wordSelection
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -89,7 +90,11 @@ class TranslatorVoiceInteractionSession(
   private var captureTimeoutJob: Job? = null
   private var statusHideJob: Job? = null
   private var selection =
-    OverlayLanguageSelection.initial(LanguageAvailabilityState.of(catalogRepository.catalog.value), settingsManager.settings.value)
+    OverlayLanguageSelection.initial(
+      LanguageAvailabilityState.of(catalogRepository.catalog.value),
+      settingsManager.settings.value,
+      TranslationEntry.ASSISTANT,
+    )
 
   // The interactive image surface, hosted in a ComposeView over the screenshot backdrop: it shows
   // the screenshot with the scan animation while OCR runs, then the translated image with the
@@ -588,7 +593,7 @@ class TranslatorVoiceInteractionSession(
         ScreenCaptureRequestActivity.intent(
           context,
           sourceCode,
-          usableTargetCode(settings.defaultTargetLanguageCode, LanguageAvailabilityState.of(catalogRepository.catalog.value)),
+          defaultTargetFor(TranslationEntry.SCREEN, settings, LanguageAvailabilityState.of(catalogRepository.catalog.value)),
           isAutoSource = false,
         ),
       )

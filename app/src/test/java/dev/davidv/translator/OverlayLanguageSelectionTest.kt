@@ -49,40 +49,55 @@ class OverlayLanguageSelectionTest {
 
   @Test
   fun `defaults start on auto with the configured target`() {
-    val settings = AppSettings(defaultTargetLanguageCode = "es", defaultSource = StoredSource.Fixed("en"))
-    val result = OverlayLanguageSelection.defaults(availability(entry(en), entry(es)), settings)
+    val settings = AppSettings(defaultTargetLanguageCode = "es", defaultTargetChosen = true, defaultSource = StoredSource.Fixed("en"))
+    val result = OverlayLanguageSelection.defaults(availability(entry(en), entry(es)), settings, TranslationEntry.ACCESSIBILITY)
     assertEquals(OverlayLanguageSelection(OverlaySource.Auto(readingOrder = null), es), result)
   }
 
   @Test
   fun `defaults fall back to english when the configured target left the catalog`() {
-    val result = OverlayLanguageSelection.defaults(availability(entry(en), entry(es)), AppSettings(defaultTargetLanguageCode = "xx"))
+    val result =
+      OverlayLanguageSelection.defaults(
+        availability(entry(en), entry(es)),
+        AppSettings(defaultTargetLanguageCode = "xx"),
+        TranslationEntry.ACCESSIBILITY,
+      )
     assertEquals(en, result.target)
   }
 
   @Test(expected = NoSuchElementException::class)
   fun `defaults fail loudly on a catalog without english`() {
-    OverlayLanguageSelection.defaults(availability(entry(es)), AppSettings(defaultTargetLanguageCode = "xx"))
+    OverlayLanguageSelection.defaults(
+      availability(entry(es)),
+      AppSettings(defaultTargetLanguageCode = "xx"),
+      TranslationEntry.ACCESSIBILITY,
+    )
   }
 
   @Test
   fun `initial restores the last overlay pick`() {
     val settings = AppSettings(defaultTargetLanguageCode = "en", overlayLanguages = fixed(fr, es).remembered())
-    assertEquals(fixed(fr, es), OverlayLanguageSelection.initial(availability(entry(en), entry(es), entry(fr)), settings))
+    assertEquals(
+      fixed(fr, es),
+      OverlayLanguageSelection.initial(availability(entry(en), entry(es), entry(fr)), settings, TranslationEntry.ACCESSIBILITY),
+    )
   }
 
   @Test
   fun `initial restores an auto source`() {
     val auto = OverlayLanguageSelection(OverlaySource.Auto(readingOrder = null), fr)
     val settings = AppSettings(defaultTargetLanguageCode = "en", overlayLanguages = auto.remembered())
-    assertEquals(auto, OverlayLanguageSelection.initial(availability(entry(en), entry(fr)), settings))
+    assertEquals(auto, OverlayLanguageSelection.initial(availability(entry(en), entry(fr)), settings, TranslationEntry.ACCESSIBILITY))
   }
 
   @Test
   fun `initial uses the defaults once a remembered language was removed`() {
     val state = availability(entry(en), entry(es))
     val settings = AppSettings(defaultTargetLanguageCode = "es", overlayLanguages = fixed(fr, es).remembered())
-    assertEquals(OverlayLanguageSelection.defaults(state, settings), OverlayLanguageSelection.initial(state, settings))
+    assertEquals(
+      OverlayLanguageSelection.defaults(state, settings, TranslationEntry.ACCESSIBILITY),
+      OverlayLanguageSelection.initial(state, settings, TranslationEntry.ACCESSIBILITY),
+    )
   }
 
   @Test
@@ -196,6 +211,9 @@ class OverlayLanguageSelectionTest {
     val state = availability(entry(en), sourceOnly)
     assertEquals(listOf(be), overlayPickerLanguages(state, emptyMap(), OverlayLanguageSide.SOURCE))
     assertEquals(listOf(en), overlayPickerLanguages(state, emptyMap(), OverlayLanguageSide.TARGET))
-    assertEquals(en, OverlayLanguageSelection.defaults(state, AppSettings(defaultTargetLanguageCode = "be")).target)
+    assertEquals(
+      en,
+      OverlayLanguageSelection.defaults(state, AppSettings(defaultTargetLanguageCode = "be"), TranslationEntry.ACCESSIBILITY).target,
+    )
   }
 }

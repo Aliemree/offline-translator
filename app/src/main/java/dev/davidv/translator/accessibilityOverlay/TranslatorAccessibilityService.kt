@@ -21,6 +21,7 @@ import dev.davidv.translator.OverlayLanguageSide
 import dev.davidv.translator.R
 import dev.davidv.translator.SettingsManager
 import dev.davidv.translator.TranslationCoordinator
+import dev.davidv.translator.TranslationEntry
 import dev.davidv.translator.TranslatorApplication
 import dev.davidv.translator.overlayChrome.OverlayInsets
 import dev.davidv.translator.overlayPickerLanguages
@@ -111,7 +112,12 @@ class TranslatorAccessibilityService : AccessibilityService() {
     catalogRepository = app.catalogRepository
     languageMetadataManager = app.languageMetadataManager
     translationCoordinator = app.translationCoordinator
-    selection = OverlayLanguageSelection.initial(LanguageAvailabilityState.of(catalogRepository.catalog.value), settingsManager.settings.value)
+    selection =
+      OverlayLanguageSelection.initial(
+        LanguageAvailabilityState.of(catalogRepository.catalog.value),
+        settingsManager.settings.value,
+        TranslationEntry.ACCESSIBILITY,
+      )
 
     ui = OverlayUI(this, windowManager)
     // This service outlives any one overlay use, so a default target changed in settings must
@@ -123,7 +129,11 @@ class TranslatorAccessibilityService : AccessibilityService() {
         .drop(1)
         .collect {
           val availability = LanguageAvailabilityState.of(catalogRepository.catalog.value)
-          applySelection(selection.withTarget(OverlayLanguageSelection.defaults(availability, settingsManager.settings.value).target))
+          applySelection(
+            selection.withTarget(
+              OverlayLanguageSelection.defaults(availability, settingsManager.settings.value, TranslationEntry.ACCESSIBILITY).target,
+            ),
+          )
         }
     }
 

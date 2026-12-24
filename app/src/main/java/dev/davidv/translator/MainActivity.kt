@@ -101,6 +101,7 @@ class MainActivity : ComponentActivity() {
           languageMetadataManager = app.languageMetadataManager,
           initialText = textToTranslate,
           initialLaunchMode = launchMode,
+          entry = mainActivityEntry(intent?.action, sharedImage = sharedImageUri != null),
         ),
       )[TranslatorViewModel::class.java]
 

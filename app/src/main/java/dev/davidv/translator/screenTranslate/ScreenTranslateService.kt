@@ -48,6 +48,7 @@ import dev.davidv.translator.LanguageAvailabilityState
 import dev.davidv.translator.OverlayLanguageSelection
 import dev.davidv.translator.OverlayLanguageSide
 import dev.davidv.translator.R
+import dev.davidv.translator.TranslationEntry
 import dev.davidv.translator.TranslatorApplication
 import dev.davidv.translator.overlayChrome.FloatingBubble
 import dev.davidv.translator.overlayChrome.NormalizedRegion
@@ -212,7 +213,12 @@ class ScreenTranslateService : Service() {
     isAutoSource: Boolean,
   ): OverlayLanguageSelection? {
     val catalog = app.catalogRepository.catalog.value
-    val defaults = OverlayLanguageSelection.defaults(LanguageAvailabilityState.of(catalog), app.settingsManager.settings.value)
+    val defaults =
+      OverlayLanguageSelection.defaults(
+        LanguageAvailabilityState.of(catalog),
+        app.settingsManager.settings.value,
+        TranslationEntry.SCREEN,
+      )
     // Target: the caller's choice (assistant selection) → app default → en.
     val target = targetCode?.let { catalog.languageByCode(it) } ?: defaults.target
     if (isAutoSource) {
