@@ -626,6 +626,65 @@ class SegmenterTest {
     assertEquals("Bu kitabın önceki cildindeki eserlerden başka şunlara da bakıldı.", segments[2])
   }
 
+  /** A line of a real cover page, with its characters spread evenly over its box. */
+  private fun cover(
+    text: String,
+    blockIndex: Int,
+    left: Float,
+    top: Float,
+    right: Float,
+    bottom: Float,
+    fontSize: Float,
+    baseline: Float,
+  ): TextLine {
+    val step = (right - left) / text.length
+    val x0 = text.indices.map { left + it * step }
+    return TextLine(text, PdfRect(left, top, right, bottom), fontSize, baseline, blockIndex, x0, x0.map { it + step })
+  }
+
+  /** The cover and contents page of a public-domain novel, as the PDF extractor reports it. */
+  private val jekyllCover =
+    listOf(
+      cover("The Strange Case", 0, 45.8f, 117.6f, 370.2f, 149.7f, 33.00f, 142.50f),
+      cover("Of Dr. Jekyll", 1, 85.6f, 167.0f, 330.5f, 199.2f, 33.00f, 192.00f),
+      cover("And Mr. Hyde", 1, 75.9f, 216.6f, 340.2f, 248.7f, 33.00f, 241.50f),
+      cover("by Robert Louis Stevenson", 2, 112.8f, 293.5f, 307.2f, 309.6f, 16.50f, 306.00f),
+      cover("Contents", 3, 177.3f, 375.3f, 242.7f, 387.3f, 16.50f, 387.00f),
+      cover("STORY OF THE DOOR", 4, 77.6f, 415.9f, 191.2f, 423.9f, 10.99f, 423.75f),
+      cover("SEARCH FOR MR. HYDE", 5, 77.6f, 434.7f, 204.5f, 442.7f, 10.99f, 442.50f),
+      cover("DR. JEKYLL WAS QUITE AT EASE", 6, 77.6f, 453.4f, 251.4f, 463.3f, 10.99f, 461.25f),
+      cover("THE CAREW MURDER CASE", 7, 77.6f, 471.5f, 225.7f, 479.4f, 10.99f, 479.25f),
+      cover("INCIDENT OF THE LETTER", 8, 77.6f, 490.2f, 220.3f, 498.2f, 10.99f, 498.00f),
+      cover("INCIDENT OF DR. LANYON", 9, 77.6f, 508.2f, 219.8f, 516.2f, 10.99f, 516.00f),
+      cover("INCIDENT AT THE WINDOW", 10, 77.6f, 526.9f, 228.0f, 534.9f, 10.99f, 534.75f),
+    )
+
+  @Test
+  fun titleInLargeTypeOverSeveralBlocksIsOneSegment() {
+    val segments = Segmenter.paneSegments(listOf(PageText(0, PageOrigin.TEXT, jekyllCover, emptyList())), 0, en).map { it.text }
+    assertEquals(
+      listOf(
+        "The Strange Case Of Dr. Jekyll And Mr. Hyde",
+        "by Robert Louis Stevenson",
+        "Contents",
+        "STORY OF THE DOOR",
+      ),
+      segments.take(4),
+    )
+  }
+
+  @Test
+  fun largeFirstLetterBesideTheFirstLinesIsNotATitle() {
+    val segments =
+      placedTexts(
+        *bodyAbove,
+        placed("T", 1, 40f, left = 0f, right = 24f, fontSize = 30f),
+        placed("he night was cold and the river ran high under", 1, 42f, left = 30f),
+        placed("the old bridge.", 1, 54f, right = 90f),
+      )
+    assertEquals("T he night was cold and the river ran high under the old bridge.", segments[1])
+  }
+
   @Test
   fun largerLabelBesideBodyTextOnOneRowDoesNotEndTheSentence() {
     val segments =

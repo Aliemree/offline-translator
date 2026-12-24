@@ -371,8 +371,9 @@ object Segmenter {
    * it opens a new part of the page (it starts its block, follows terminal punctuation or follows
    * a gap); and it is set apart from body text: it is in capitals (see [isCapitalized]), set in
    * larger type, or centered in its column. A heading in capitals or larger type may wrap onto up
-   * to [MAX_HEADING_ROWS] rows of the same style and size. The row after the heading must then
-   * start a new paragraph by a gap or an indent and must not start like a continuation. Every
+   * to [MAX_HEADING_ROWS] rows of the same style and size; in large type also across blocks. The
+   * row after the heading must then start a new paragraph by a gap or an indent and must not
+   * start like a continuation, unless it is in clearly smaller type below a large title. Every
    * condition is needed, so a capitalized word or a short last line inside a paragraph never ends
    * it; when in doubt the lines stay joined.
    */
@@ -400,6 +401,9 @@ object Segmenter {
     val rightToLeft = TextNormalizer.isRtl(lines.joinToString(" ") { it.text })
     val sameBlock = { above: Row, below: Row -> lines[above.last].blockIndex == lines[below.first].blockIndex }
     val styled = { row: Row -> isCapitalized(row.text) || row.fontSize >= HEADING_SIZE_RATIO * font }
+    val large = { row: Row -> row.fontSize >= HEADING_SIZE_RATIO * font }
+    // Rows of large type sit further apart than body lines; their own size sets their gap.
+    val wrapGap = { row: Row -> if (large(row)) maxOf(gap, GAP_PITCHES * DEFAULT_PITCH_EM * row.fontSize) else gap }
     // True when [row] is followed by [next] without anything that carries the text on.
     val ends = { row: Row, next: Row ->
       !endsWithTerminal(row.text, NON_HEADING_ENDINGS) &&
@@ -421,14 +425,16 @@ object Segmenter {
         r++
         continue
       }
-      // A heading in capitals or larger type may wrap onto rows of the same style and size.
+      // A heading in capitals or larger type may wrap onto rows of the same style and size. A
+      // title in large type may do so across blocks: extractors often give each of its rows a
+      // block of its own.
       var end = r
       while (
         styled(row) &&
         end - r + 1 < MAX_HEADING_ROWS &&
         end + 2 <= rows.lastIndex &&
-        sameBlock(rows[end], rows[end + 1]) &&
-        rows[end + 1].baseline - rows[end].baseline < gap &&
+        (sameBlock(rows[end], rows[end + 1]) || (large(row) && large(rows[end + 1]))) &&
+        rows[end + 1].baseline - rows[end].baseline < wrapGap(row) &&
         styled(rows[end + 1]) &&
         abs(rows[end + 1].fontSize - row.fontSize) <= SAME_SIZE_SHARE * row.fontSize &&
         ends(rows[end], rows[end + 1])
@@ -440,7 +446,15 @@ object Segmenter {
       val nextColumn = column(next)
       val indent = if (rightToLeft) nextColumn.second - next.right else next.left - nextColumn.first
       val indented = indent >= MIN_INDENT_EM * font && !isCentered(next, nextColumn)
-      if (!ends(last, next) || (next.baseline - last.baseline < gap && !indented)) {
+      // Clearly smaller type below a title in large type starts something else (a byline, the
+      // body text), even when it starts in lowercase ("by ..."). The smaller row must lie wholly
+      // below the title, so a large first letter beside the opening lines is never a title.
+      val smallerBelow =
+        large(row) &&
+          next.fontSize < OTHER_SIZE_RATIO * last.fontSize &&
+          next.baseline - next.fontSize >= last.baseline &&
+          !endsWithTerminal(last.text, NON_HEADING_ENDINGS)
+      if (!smallerBelow && (!ends(last, next) || (next.baseline - last.baseline < gap && !indented))) {
         r++
         continue
       }
