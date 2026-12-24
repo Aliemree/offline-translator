@@ -61,7 +61,9 @@ import dev.davidv.translator.library.scan.export.ScanExportRunner
 import dev.davidv.translator.library.scan.export.ScanExportService
 import dev.davidv.translator.library.scan.export.ScanExporter
 import dev.davidv.translator.library.scan.files.MetadataStripper
+import dev.davidv.translator.library.scan.recognize.Availability
 import dev.davidv.translator.library.scan.recognize.PageRecognizer
+import dev.davidv.translator.library.scan.recognize.RecognitionPacks
 import dev.davidv.translator.library.scan.recognize.ScanRecognition
 import dev.davidv.translator.library.scan.session.ScanKind
 import dev.davidv.translator.library.scan.session.ScanRepository
@@ -126,6 +128,16 @@ class TranslatorApplication :
       downloads = downloadManager,
       governor = engineGovernor,
     )
+  }
+
+  /**
+   * Text recognition as the export screen sees it: availability of the recognizer exports use
+   * ([scanRecognizer], so a test's recognizer too) and the download of its pack.
+   */
+  val scanRecognitionPacks: RecognitionPacks by lazy {
+    object : RecognitionPacks by scanRecognition {
+      override fun availability(kind: ScanKind): Availability = scanRecognizer(kind)?.availability() ?: Availability.Unsupported
+    }
   }
 
   /** The recognizer of scan pages of [kind], or null when none reads them. */

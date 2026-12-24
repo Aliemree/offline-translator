@@ -498,7 +498,7 @@ class ExportViewModel(
             resolver = app.contentResolver,
             shareDir = File(app.cacheDir, "okumahane-tmp/share"),
             savedState = createSavedStateHandle(),
-            packs = app.scanRecognition,
+            packs = app.scanRecognitionPacks,
           )
         }
       }
