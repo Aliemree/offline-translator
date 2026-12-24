@@ -12,7 +12,7 @@
 //! ground-truth text.
 //!
 //! Usage: ota_eval --set DIR --mode ocr|translit|e2e --models DIR [--lex DIR]
-//!                 [--engine arabic-v5|ota-rec|baseline-ar] [--latin-fold]
+//!                 [--engine arabic-v5|ota-rec|baseline-ar] [--tune] [--latin-fold]
 //!                 [--label synthetic|public-domain|nc-local] --out report.json
 //!
 //! `--engine baseline-ar` (default) reads every page the way the reader's
@@ -23,6 +23,20 @@
 //! is built directly with `PpocrEngine::load` because the catalog that
 //! `ocr_page_lines` resolves the same files through exists only on a device.
 //! Lines are read top to bottom (right to left within a row) and joined.
+//! Arabic-Indic and Persian digit runs are put back in reading order with
+//! `book_ocr::restore_eastern_digit_runs`, as the reader's OCR does;
+//! `cer_unrestored_digits` keeps the rate without that step.
+//!
+//! `--engine arabic-v5` reads every image with `ota::ocr::recognize_ottoman_page`
+//! (the Ottoman strip path) on the same detector and recognizer files. Its
+//! words carry levels, so `calibration` (share of correct words among the
+//! words left `Ok`) and `flag_rate` (share of words marked `Check` or
+//! `Unreadable`) are measured: a hypothesis word is correct when the word
+//! alignment pairs it with the same ground-truth word. `--tune` adds `tune`:
+//! for every `Ok` threshold from 0.30 to 0.99 the unflagged precision and the
+//! flag rate, and the lowest threshold whose precision reaches 0.95
+//! (`null` when none does). The recognizer's own thresholds do not change.
+//!
 //! Digits are compared as Arabic-Indic digits on both sides, so ground truth
 //! typed with `0`–`9` matches a page printed with `٠`–`٩`.
 //!
@@ -39,7 +53,8 @@
 //! excluded), `peak_rss_mb` (null when the platform does not report it),
 //! `empty_hyp` (items whose recognized text is empty after normalization)
 //! and `no_boxes` (items where the detector found no text box, a detection
-//! failure rather than a recognition error), and `label`. Each `per_item`
+//! failure rather than a recognition error; with `arabic-v5`, line boxes
+//! after line repair), and `label`. Each `per_item`
 //! entry holds `boxes` and `hyp_chars` next to its rates. The label comes
 //! from `--label` or the set's `manifest.json`; without one the run stops,
 //! so no number leaves without its provenance. `set` is the set folder's
@@ -54,7 +69,10 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Instant;
 
+use bindings::book_ocr::restore_eastern_digit_runs;
 use bindings::ota::normalize::{eval_normalize, fold_latin_circumflex, fold_presentation_forms};
+use bindings::ota::ocr::{OK_THRESHOLD, OtaOcrModels, recognize_ottoman_page};
+use bindings::scan::{CancelToken, RecognizedPage, WordLevel};
 use serde_json::{Value, json};
 use translator::PpocrScript;
 use translator_ocr::ppocr::{PpocrEngine, PpocrProfile, PpocrRecognizerSpec};
@@ -65,6 +83,11 @@ const ARABIC_KEYS: &str = "arabic_PP-OCRv5_keys.txt";
 const LABELS: [&str; 3] = ["synthetic", "public-domain", "nc-local"];
 const SYNTHETIC_NOTE: &str = "sentetik CER iyimserdir";
 const NO_HUMAN_CHECK_NOTE: &str = "insan doğrulaması yok";
+/// Calibration target of the `Ok` level: at least this share of unflagged
+/// words is correct.
+const CALIBRATION_TARGET: f64 = 0.95;
+const TUNE_FROM: u32 = 30;
+const TUNE_TO: u32 = 99;
 
 /// Letters that differ only by dots or a small stroke, after `eval_normalize`
 /// (which already merges `ك` into `ک` and `ي`/`ى` into `ی`), and the
@@ -111,6 +134,7 @@ struct Args {
     lex: Option<PathBuf>,
     engine: Engine,
     latin_fold: bool,
+    tune: bool,
     label: Option<String>,
     out: PathBuf,
 }
@@ -122,6 +146,7 @@ fn parse_args(argv: &[String]) -> Result<Args, String> {
     let mut lex = None;
     let mut engine = Engine::BaselineAr;
     let mut latin_fold = false;
+    let mut tune = false;
     let mut label = None;
     let mut out = None;
     let mut it = argv.iter();
@@ -133,6 +158,7 @@ fn parse_args(argv: &[String]) -> Result<Args, String> {
             "--lex" => lex = Some(PathBuf::from(value("--lex")?)),
             "--out" => out = Some(PathBuf::from(value("--out")?)),
             "--latin-fold" => latin_fold = true,
+            "--tune" => tune = true,
             "--mode" => {
                 mode = Some(match value("--mode")?.as_str() {
                     "ocr" => Mode::Ocr,
@@ -166,6 +192,7 @@ fn parse_args(argv: &[String]) -> Result<Args, String> {
         lex,
         engine,
         latin_fold,
+        tune,
         label,
         out: out.ok_or("--out is required")?,
     })
@@ -190,11 +217,10 @@ fn check_available(args: &Args) -> Result<(), String> {
         }
     }
     match args.engine {
-        Engine::BaselineAr => Ok(()),
-        Engine::ArabicV5 => Err(
-            "--engine arabic-v5 needs the Ottoman strip recognition path, which this build does not contain; use baseline-ar"
-                .into(),
-        ),
+        Engine::BaselineAr if args.tune => {
+            Err("--tune needs word confidences; use --engine arabic-v5".into())
+        }
+        Engine::BaselineAr | Engine::ArabicV5 => Ok(()),
         Engine::OtaRec => Err(
             "--engine ota-rec needs the fine-tuned Ottoman recognizer, which this build does not contain; use baseline-ar"
                 .into(),
@@ -310,11 +336,12 @@ fn load_baseline(models: &Path) -> Result<PpocrEngine, String> {
     .map_err(|e| format!("loading the Arabic OCR engine: {e}"))
 }
 
-/// Recognized text in reading order and the number of detected boxes.
+/// Recognized text in reading order with the digit runs restored, the same
+/// text without that step, and the number of detected boxes.
 fn recognize_baseline(
     engine: &PpocrEngine,
     image: &image::DynamicImage,
-) -> Result<(String, usize), String> {
+) -> Result<(String, String, usize), String> {
     let boxes = engine
         .detect_only_image(image, PpocrProfile::Still)
         .map_err(|e| format!("detection: {e}"))?;
@@ -322,13 +349,172 @@ fn recognize_baseline(
     let lines = engine
         .recognize_text_in_boxes_image(image, &boxes, &scripts, PpocrProfile::Still, None)
         .map_err(|e| format!("recognition: {e}"))?;
+    let raw = reading_order_text(
+        lines
+            .iter()
+            .map(|l| (l.rect.top, l.rect.bottom, l.rect.right, l.text.clone()))
+            .collect(),
+    );
     let text = reading_order_text(
         lines
             .into_iter()
-            .map(|l| (l.rect.top, l.rect.bottom, l.rect.right, l.text))
+            .map(|l| {
+                (
+                    l.rect.top,
+                    l.rect.bottom,
+                    l.rect.right,
+                    restore_eastern_digit_runs(&l.text),
+                )
+            })
             .collect(),
     );
-    Ok((text, boxes.len()))
+    Ok((text, raw, boxes.len()))
+}
+
+fn ota_models(models: &Path) -> Result<OtaOcrModels, String> {
+    for name in [DETECTOR, ARABIC_REC, ARABIC_KEYS] {
+        let path = models.join(name);
+        if !path.is_file() {
+            return Err(format!("model file missing: {}", path.display()));
+        }
+    }
+    let path = |name: &str| models.join(name).to_string_lossy().into_owned();
+    Ok(OtaOcrModels {
+        detector: path(DETECTOR),
+        recognizer: path(ARABIC_REC),
+        keys: path(ARABIC_KEYS),
+    })
+}
+
+/// Page text (lines in the recognizer's reading order, words in logical
+/// order) and every word with its level and confidence.
+fn page_text(page: &RecognizedPage) -> (String, Vec<(String, WordLevel, f32)>) {
+    let text = page
+        .lines
+        .iter()
+        .map(|l| {
+            l.words
+                .iter()
+                .map(|w| w.text.as_str())
+                .collect::<Vec<_>>()
+                .join(" ")
+        })
+        .filter(|l| !l.trim().is_empty())
+        .collect::<Vec<_>>()
+        .join("\n");
+    let words = page
+        .lines
+        .iter()
+        .flat_map(|l| &l.words)
+        .map(|w| (w.text.clone(), w.level, w.confidence))
+        .collect();
+    (text, words)
+}
+
+/// Whether each hypothesis word is correct: a minimal word alignment pairs it
+/// with an equal ground-truth word. `gt` is normalized text; `hyp` holds
+/// normalized single words in reading order.
+fn word_correctness(gt: &str, hyp: &[String]) -> Vec<bool> {
+    let g: Vec<&str> = gt.split_whitespace().collect();
+    let (n, m) = (g.len(), hyp.len());
+    let mut d = vec![vec![0usize; m + 1]; n + 1];
+    for (i, row) in d.iter_mut().enumerate() {
+        row[0] = i;
+    }
+    for j in 0..=m {
+        d[0][j] = j;
+    }
+    for i in 1..=n {
+        for j in 1..=m {
+            let sub = d[i - 1][j - 1] + usize::from(g[i - 1] != hyp[j - 1]);
+            d[i][j] = sub.min(d[i - 1][j] + 1).min(d[i][j - 1] + 1);
+        }
+    }
+    let mut correct = vec![false; m];
+    let (mut i, mut j) = (n, m);
+    while i > 0 && j > 0 {
+        let same = g[i - 1] == hyp[j - 1];
+        if d[i][j] == d[i - 1][j - 1] + usize::from(!same) {
+            correct[j - 1] = same;
+            i -= 1;
+            j -= 1;
+        } else if d[i][j] == d[i - 1][j] + 1 {
+            i -= 1;
+        } else {
+            j -= 1;
+        }
+    }
+    correct
+}
+
+/// Calibration (share of correct words among `Ok` words) and flag rate
+/// (share of words not `Ok`) over `(level, confidence, correct)` entries.
+fn word_flags(words: &[(WordLevel, f32, bool)]) -> (f64, f64) {
+    let pairs: Vec<(bool, bool)> = words
+        .iter()
+        .map(|(level, _, correct)| (*level == WordLevel::Ok, *correct))
+        .collect();
+    let flagged = pairs.iter().filter(|(ok, _)| !ok).count();
+    let flag_rate = if words.is_empty() {
+        f64::NAN
+    } else {
+        flagged as f64 / words.len() as f64
+    };
+    (metrics::calibration(&pairs), flag_rate)
+}
+
+/// A recognized word for threshold tuning. `gap_suspect` words stay flagged
+/// at every threshold, as the recognizer keeps them `Check`.
+#[derive(Debug, Clone, Copy)]
+struct ScoredWord {
+    confidence: f32,
+    gap_suspect: bool,
+    correct: bool,
+}
+
+fn precision_at(words: &[ScoredWord], threshold: f32) -> (f64, f64) {
+    let pairs: Vec<(bool, bool)> = words
+        .iter()
+        .map(|w| (!w.gap_suspect && w.confidence >= threshold, w.correct))
+        .collect();
+    let flagged = pairs.iter().filter(|(ok, _)| !ok).count();
+    let flag_rate = if words.is_empty() {
+        f64::NAN
+    } else {
+        flagged as f64 / words.len() as f64
+    };
+    (metrics::calibration(&pairs), flag_rate)
+}
+
+/// Unflagged precision and flag rate per candidate `Ok` threshold, and the
+/// lowest threshold whose precision reaches `CALIBRATION_TARGET`.
+fn tune_report(words: &[ScoredWord]) -> Value {
+    let mut curve = Vec::new();
+    let mut suggested: Option<(f32, f64, f64)> = None;
+    for step in TUNE_FROM..=TUNE_TO {
+        let t = step as f32 / 100.0;
+        let (precision, flag_rate) = precision_at(words, t);
+        if suggested.is_none() && precision >= CALIBRATION_TARGET {
+            suggested = Some((t, precision, flag_rate));
+        }
+        curve.push(json!({
+            "ok_threshold": t,
+            "calibration": finite_or_null(precision),
+            "flag_rate": finite_or_null(flag_rate),
+        }));
+    }
+    let (current, current_flags) = precision_at(words, OK_THRESHOLD);
+    json!({
+        "target": CALIBRATION_TARGET,
+        "words": words.len(),
+        "current_ok_threshold": OK_THRESHOLD,
+        "calibration_at_current": finite_or_null(current),
+        "flag_rate_at_current": finite_or_null(current_flags),
+        "suggested_ok_threshold": suggested.map(|s| json!(s.0)).unwrap_or(Value::Null),
+        "calibration_at_suggestion": suggested.map(|s| finite_or_null(s.1)).unwrap_or(Value::Null),
+        "flag_rate_at_suggestion": suggested.map(|s| finite_or_null(s.2)).unwrap_or(Value::Null),
+        "curve": curve,
+    })
 }
 
 /// Joins recognized lines, given as `(top, bottom, right, text)`, top to
@@ -438,6 +624,11 @@ fn mean(values: &[f64]) -> f64 {
     }
 }
 
+enum Recognizer {
+    Baseline(PpocrEngine),
+    Strip(OtaOcrModels),
+}
+
 fn run(args: &Args) -> Result<Value, String> {
     check_available(args)?;
     let (label, notes) = provenance(&args.set, args.label.as_deref())?;
@@ -446,8 +637,13 @@ fn run(args: &Args) -> Result<Value, String> {
         return Err(format!("{}: no image with a .gt.txt", args.set.display()));
     }
     let t_load = Instant::now();
-    let engine = load_baseline(&args.models)?;
+    let engine = match args.engine {
+        Engine::BaselineAr => Recognizer::Baseline(load_baseline(&args.models)?),
+        _ => Recognizer::Strip(ota_models(&args.models)?),
+    };
     let load_ms = t_load.elapsed().as_secs_f64() * 1000.0;
+    let mut hyps_unrestored = Vec::new();
+    let mut flagged_words: Vec<(WordLevel, f32, bool)> = Vec::new();
 
     let (mut gts, mut hyps) = (Vec::new(), Vec::new());
     let (mut gts_folded, mut hyps_folded) = (Vec::new(), Vec::new());
@@ -458,10 +654,29 @@ fn run(args: &Args) -> Result<Value, String> {
     for item in &items {
         let gt_raw =
             std::fs::read_to_string(&item.gt).map_err(|e| format!("{}: {e}", item.gt.display()))?;
-        let image =
-            image::open(&item.image).map_err(|e| format!("{}: {e}", item.image.display()))?;
-        let t = Instant::now();
-        let (hyp_raw, boxes) = recognize_baseline(&engine, &image)?;
+        let t;
+        let (hyp_raw, boxes, words) = match &engine {
+            Recognizer::Baseline(engine) => {
+                let image = image::open(&item.image)
+                    .map_err(|e| format!("{}: {e}", item.image.display()))?;
+                t = Instant::now();
+                let (text, unrestored, boxes) = recognize_baseline(engine, &image)?;
+                hyps_unrestored.push(eval_normalize(&unrestored));
+                (text, boxes, Vec::new())
+            }
+            Recognizer::Strip(models) => {
+                t = Instant::now();
+                let page = recognize_ottoman_page(
+                    models.clone(),
+                    item.image.to_string_lossy().into_owned(),
+                    "ottoman-print".to_string(),
+                    CancelToken::new(),
+                )
+                .map_err(|e| format!("{}: {e}", item.image.display()))?;
+                let (text, words) = page_text(&page);
+                (text, page.lines.len(), words)
+            }
+        };
         let ms = t.elapsed().as_secs_f64() * 1000.0;
         times.push(ms);
         let mut gt = eval_normalize(&gt_raw);
@@ -471,6 +686,20 @@ fn run(args: &Args) -> Result<Value, String> {
             hyp = fold_latin_circumflex(&hyp);
         }
         add_confusion(&mut confusion, &gt, &hyp);
+        let mut item_words: Vec<(String, WordLevel, f32)> = Vec::new();
+        for (text, level, confidence) in &words {
+            let mut norm = eval_normalize(text);
+            if args.latin_fold {
+                norm = fold_latin_circumflex(&norm);
+            }
+            for token in norm.split_whitespace() {
+                item_words.push((token.to_string(), *level, *confidence));
+            }
+        }
+        let tokens: Vec<String> = item_words.iter().map(|w| w.0.clone()).collect();
+        for (w, correct) in item_words.iter().zip(word_correctness(&gt, &tokens)) {
+            flagged_words.push((w.1, w.2, correct));
+        }
         let hyp_chars = char_count(&hyp);
         empty_hyp += usize::from(hyp_chars == 0);
         no_boxes += usize::from(boxes == 0);
@@ -496,11 +725,39 @@ fn run(args: &Args) -> Result<Value, String> {
     let wer = set_rate(&gts, &hyps, metrics::wer, word_count);
     let wer_joined = set_rate(&gts, &hyps, metrics::wer_joined, word_count);
     let cer_folded = set_rate(&gts_folded, &hyps_folded, metrics::cer, char_count);
+    let strip = matches!(engine, Recognizer::Strip(_));
     let no_flags = "baseline-ar reports line confidence only, no word-level flags";
+    let (calibration, flag_rate) = word_flags(&flagged_words);
+    let flag_value = |v: f64| {
+        if strip {
+            finite_or_null(v)
+        } else {
+            Value::Null
+        }
+    };
+    let flag_reason = if strip { Value::Null } else { json!(no_flags) };
+    let cer_unrestored = if strip {
+        Value::Null
+    } else {
+        finite_or_null(set_rate(&gts, &hyps_unrestored, metrics::cer, char_count))
+    };
+    let tune = if args.tune {
+        let words: Vec<ScoredWord> = flagged_words
+            .iter()
+            .map(|&(level, confidence, correct)| ScoredWord {
+                confidence,
+                gap_suspect: level != WordLevel::Ok && confidence >= OK_THRESHOLD,
+                correct,
+            })
+            .collect();
+        tune_report(&words)
+    } else {
+        Value::Null
+    };
     Ok(json!({
         "set": set_name(&args.set),
         "mode": "ocr",
-        "engine": "baseline-ar",
+        "engine": if strip { "arabic-v5" } else { "baseline-ar" },
         "label": label,
         "notes": notes,
         "items": items.len(),
@@ -513,14 +770,17 @@ fn run(args: &Args) -> Result<Value, String> {
         "wer": finite_or_null(wer),
         "wer_joined": finite_or_null(wer_joined),
         "cer_folded": finite_or_null(cer_folded),
+        "cer_unrestored_digits": cer_unrestored,
         "empty_hyp": empty_hyp,
         "no_boxes": no_boxes,
         "no_boxes_rate": no_boxes as f64 / items.len() as f64,
         "confusion": confusion_json(&confusion),
-        "calibration": Value::Null,
-        "calibration_reason": no_flags,
-        "flag_rate": Value::Null,
-        "flag_rate_reason": no_flags,
+        "calibration": flag_value(calibration),
+        "calibration_reason": flag_reason.clone(),
+        "flag_rate": flag_value(flag_rate),
+        "flag_rate_reason": flag_reason,
+        "words": flagged_words.len(),
+        "tune": tune,
         "ms_per_page": finite_or_null(mean(&times)),
         "load_ms": load_ms,
         "peak_rss_mb": peak_rss_mb().map(finite_or_null).unwrap_or(Value::Null),
@@ -609,13 +869,15 @@ fn main() -> ExitCode {
                 return ExitCode::from(1);
             }
             println!(
-                "{} items, label {}: CER {} WER {} WER(joined) {} CER(folded) {} ms/page {}{}",
+                "{} items, label {}: CER {} WER {} WER(joined) {} CER(folded) {} calibration {} flag rate {} ms/page {}{}",
                 report["items"],
                 report["label"],
                 report["cer"],
                 report["wer"],
                 report["wer_joined"],
                 report["cer_folded"],
+                report["calibration"],
+                report["flag_rate"],
                 report["ms_per_page"],
                 report["notes"]
                     .as_array()
@@ -648,7 +910,6 @@ mod tests {
         for line in [
             "--set s --mode translit --models m --out o",
             "--set s --mode e2e --models m --out o",
-            "--set s --mode ocr --engine arabic-v5 --models m --out o",
             "--set s --mode ocr --engine ota-rec --models m --out o",
         ] {
             let args = parse_args(&argv(line)).expect("parses");
@@ -657,7 +918,80 @@ mod tests {
         let args = parse_args(&argv("--set s --mode ocr --models m --out o")).expect("parses");
         assert_eq!(args.engine, Engine::BaselineAr);
         assert!(check_available(&args).is_ok());
+        let args = parse_args(&argv(
+            "--set s --mode ocr --engine arabic-v5 --tune --models m --out o",
+        ))
+        .expect("parses");
+        assert_eq!(args.engine, Engine::ArabicV5);
+        assert!(args.tune);
+        assert!(check_available(&args).is_ok());
+        // Only the strip path reports word confidences to tune.
+        let args =
+            parse_args(&argv("--set s --mode ocr --tune --models m --out o")).expect("parses");
+        assert!(check_available(&args).is_err());
         assert!(parse_args(&argv("--set s --mode ocr --models m --out o --label mine")).is_err());
+    }
+
+    #[test]
+    fn hypothesis_words_are_correct_only_where_they_align_to_the_same_word() {
+        let hyp = ["سنه", "١٣٢٦", "کناب", "جدید", "زائد"].map(String::from);
+        assert_eq!(
+            word_correctness("سنه ١٣٢٦ کتاب جدید", &hyp),
+            vec![true, true, false, true, false]
+        );
+        assert_eq!(word_correctness("", &hyp[..1]), vec![false]);
+        assert!(word_correctness("سنه", &[]).is_empty());
+    }
+
+    #[test]
+    fn tune_suggests_the_lowest_threshold_meeting_the_target() {
+        // Below 0.70 half the words are wrong; from 0.70 every word is right.
+        let mut words = Vec::new();
+        for i in 0..20 {
+            words.push(ScoredWord {
+                confidence: 0.70 + i as f32 * 0.01,
+                gap_suspect: false,
+                correct: true,
+            });
+            words.push(ScoredWord {
+                confidence: 0.505 + (i % 10) as f32 * 0.01,
+                gap_suspect: false,
+                correct: i % 2 == 0,
+            });
+        }
+        // A suspect gap stays flagged whatever its confidence.
+        words.push(ScoredWord {
+            confidence: 0.99,
+            gap_suspect: true,
+            correct: false,
+        });
+        let report = tune_report(&words);
+        let t = report["suggested_ok_threshold"]
+            .as_f64()
+            .expect("threshold");
+        assert!((t - 0.60).abs() < 1e-6, "{report}");
+        assert!(report["calibration_at_suggestion"].as_f64().unwrap() >= 0.95);
+        assert!((report["calibration_at_current"].as_f64().unwrap() - 1.0).abs() < 1e-9);
+        // Nothing meets the target: no suggestion, never a made-up one.
+        let wrong = vec![ScoredWord {
+            confidence: 0.9,
+            gap_suspect: false,
+            correct: false,
+        }];
+        assert!(tune_report(&wrong)["suggested_ok_threshold"].is_null());
+    }
+
+    #[test]
+    fn word_flags_follow_the_levels() {
+        let words = vec![
+            (WordLevel::Ok, 0.9, true),
+            (WordLevel::Check, 0.6, false),
+            (WordLevel::Unreadable, 0.2, false),
+            (WordLevel::Ok, 0.95, false),
+        ];
+        let (calibration, flag_rate) = word_flags(&words);
+        assert!((calibration - 0.5).abs() < 1e-9);
+        assert!((flag_rate - 0.5).abs() < 1e-9);
     }
 
     #[test]

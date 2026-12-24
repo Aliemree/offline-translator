@@ -48,6 +48,9 @@ const MERGE_OVERLAP: f32 = 0.5;
 const MERGE_GAP: f32 = 1.5;
 /// A box taller than this many median heights holds several lines.
 const SPLIT_HEIGHT: f32 = 1.8;
+/// Smallest luma spread between a strip's 1st and 95th percentile for its
+/// letter rows to be measured.
+const MIN_INK_CONTRAST: u8 = 48;
 /// Luma below which a pixel counts as ink for the line projection.
 const INK_LUMA: u8 = 128;
 
@@ -216,6 +219,7 @@ where
         let geometry = StripGeometry {
             width: w,
             height: h,
+            band: ink_band(&strip.image).unwrap_or((band_inset(), 1.0 - band_inset())),
             src_map: strip.src_map,
             oriented: b.oriented_box,
         };
@@ -264,14 +268,19 @@ fn empty_line(quad: DocumentQuad) -> RecognizedLine {
 struct StripGeometry {
     width: u32,
     height: u32,
+    /// Top and bottom edge of the line's letters as fractions of the strip
+    /// height.
+    band: (f32, f32),
     src_map: Option<Vec<(f32, f32)>>,
     oriented: OrientedRect,
 }
 
 impl StripGeometry {
-    /// Page quad of the strip columns `[x0, x1]` over the full strip height,
-    /// corners in visual order (top-left, top-right, bottom-right,
-    /// bottom-left).
+    /// Page quad of the strip columns `[x0, x1]`, corners in visual order
+    /// (top-left, top-right, bottom-right, bottom-left). Vertically it covers
+    /// the line's letter band, not the margin added for recognition, so a
+    /// highlight or text layer box sits on the letters rather than on the gap
+    /// to the next line.
     fn quad(&self, x0: f32, x1: f32) -> DocumentQuad {
         let w = self.width.max(1) as f32;
         match &self.src_map {
@@ -281,15 +290,82 @@ impl StripGeometry {
                     let (sx, sy) = map[(y * self.width + col) as usize];
                     DocumentPoint { x: sx, y: sy }
                 };
-                let bottom = self.height - 1;
-                DocumentQuad::from_corners([at(x0, 0), at(x1, 0), at(x1, bottom), at(x0, bottom)])
+                let (h, last) = (self.height as f32, self.height - 1);
+                let top = ((self.band.0 * h).round() as u32).min(last);
+                let bottom =
+                    (((self.band.1 * h).round() as u32).saturating_sub(1)).clamp(top, last);
+                DocumentQuad::from_corners([
+                    at(x0, top),
+                    at(x1, top),
+                    at(x1, bottom),
+                    at(x0, bottom),
+                ])
             }
             _ => {
                 let scale = self.oriented.width / w;
-                quad_of(&self.oriented.subspan(x0 * scale, x1 * scale))
+                let mut span = self.oriented.subspan(x0 * scale, x1 * scale);
+                let (sin, cos) = span.angle_radians.sin_cos();
+                let shift = ((self.band.0 + self.band.1) * 0.5 - 0.5) * span.height;
+                span.cx -= sin * shift;
+                span.cy += cos * shift;
+                span.height *= self.band.1 - self.band.0;
+                quad_of(&span)
             }
         }
     }
+}
+
+/// Share of the strip height on each side that is recognition margin; the
+/// letter band of a strip without measurable ink lies between them.
+fn band_inset() -> f32 {
+    (1.0 - 1.0 / (1.0 + VERTICAL_GROWTH)) * 0.5
+}
+
+/// Rows of a strip that hold letters, as `(top, bottom)` fractions of its
+/// height: rows where at least 0.5% of the pixels (one at least) are darker
+/// than the midpoint between the strip's 1st and 95th luma percentiles.
+/// `None` when the strip has less than `MIN_INK_CONTRAST` between those
+/// percentiles, so a blank or flat strip keeps the central band.
+fn ink_band(strip: &image::RgbImage) -> Option<(f32, f32)> {
+    let (w, h) = strip.dimensions();
+    if w == 0 || h == 0 {
+        return None;
+    }
+    let luma = |p: &image::Rgb<u8>| {
+        ((p[0] as u32 * 299 + p[1] as u32 * 587 + p[2] as u32 * 114) / 1000) as u8
+    };
+    let mut histogram = [0u32; 256];
+    for p in strip.pixels() {
+        histogram[luma(p) as usize] += 1;
+    }
+    let total = w * h;
+    let percentile = |share: u32| {
+        let target = total * share / 100;
+        let mut seen = 0;
+        for (value, count) in histogram.iter().enumerate() {
+            seen += count;
+            if seen > target {
+                return value as u8;
+            }
+        }
+        255
+    };
+    let (dark, light) = (percentile(1), percentile(95));
+    if light.saturating_sub(dark) < MIN_INK_CONTRAST {
+        return None;
+    }
+    let threshold = ((dark as u16 + light as u16) / 2) as u8;
+    let min_ink = (w / 200).max(1);
+    let rows: Vec<u32> = (0..h)
+        .filter(|&y| {
+            (0..w)
+                .filter(|&x| luma(strip.get_pixel(x, y)) < threshold)
+                .count() as u32
+                >= min_ink
+        })
+        .collect();
+    let (first, last) = (*rows.first()?, *rows.last()?);
+    Some((first as f32 / h as f32, (last + 1) as f32 / h as f32))
 }
 
 fn quad_of(rect: &OrientedRect) -> DocumentQuad {
@@ -964,6 +1040,44 @@ mod tests {
             (q.top_left.x - 160.0).abs() < 1e-3 && (q.top_right.x - 200.0).abs() < 1e-3,
             "{q:?}"
         );
+        // Boxes cover the line band without the recognition margin: a 20 px
+        // tall strip box gives words 20 / 1.15 px tall, centred.
+        let height = q.bottom_left.y - q.top_left.y;
+        assert!((height - 20.0 / 1.15).abs() < 1e-3, "{q:?}");
+        assert!(
+            ((q.top_left.y + q.bottom_left.y) * 0.5 - 10.0).abs() < 1e-3,
+            "{q:?}"
+        );
+        let lq = &line.quad;
+        assert!(
+            (lq.bottom_left.y - lq.top_left.y - 20.0 / 1.15).abs() < 1e-3,
+            "{lq:?}"
+        );
+    }
+
+    #[test]
+    fn word_boxes_cover_the_ink_rows_of_the_strip() {
+        // White strip with ink on rows 12..36 of 48; the box maps 1:1.
+        let mut image = image::RgbImage::from_pixel(1000, 48, image::Rgb([240, 236, 230]));
+        for y in 12..36 {
+            for x in (300..500).step_by(3) {
+                image.put_pixel(x, y, image::Rgb([20, 20, 24]));
+            }
+        }
+        let boxes = vec![rect_box(100, 0, 300, 48)];
+        let strip = Some(DewarpedStrip {
+            image,
+            src_map: None,
+        });
+        let lines = recognize_strips(&boxes, vec![strip], &CancelToken::new(), |_| {
+            Ok(firings("دج با", 0.1, 0.9))
+        })
+        .expect("lines");
+        let q = &lines[0].words[0].quad;
+        assert!((q.top_left.y - 12.0).abs() < 1e-3, "{q:?}");
+        assert!((q.bottom_left.y - 36.0).abs() < 1e-3, "{q:?}");
+        let lq = &lines[0].quad;
+        assert!((lq.top_left.y - 12.0).abs() < 1e-3 && (lq.bottom_left.y - 36.0).abs() < 1e-3);
     }
 
     #[test]
@@ -983,6 +1097,148 @@ mod tests {
         match err {
             ScanError::Model { reason } => assert!(!reason.contains("nonexistent"), "{reason}"),
             other => panic!("{other:?}"),
+        }
+    }
+
+    fn edit_distance(a: &[char], b: &[char]) -> usize {
+        let mut prev: Vec<usize> = (0..=b.len()).collect();
+        for (i, ca) in a.iter().enumerate() {
+            let mut row = vec![i + 1; b.len() + 1];
+            for (j, cb) in b.iter().enumerate() {
+                row[j + 1] = (prev[j] + usize::from(ca != cb))
+                    .min(prev[j + 1] + 1)
+                    .min(row[j] + 1);
+            }
+            prev = row;
+        }
+        prev[b.len()]
+    }
+
+    fn cer(gt: &str, hyp: &str) -> f64 {
+        let (g, h): (Vec<char>, Vec<char>) = (gt.chars().collect(), hyp.chars().collect());
+        edit_distance(&g, &h) as f64 / g.len().max(1) as f64
+    }
+
+    fn iou(a: [f32; 4], b: [f32; 4]) -> f32 {
+        let iw = (a[2].min(b[2]) - a[0].max(b[0])).max(0.0);
+        let ih = (a[3].min(b[3]) - a[1].max(b[1])).max(0.0);
+        let inter = iw * ih;
+        let area = |r: [f32; 4]| (r[2] - r[0]) * (r[3] - r[1]);
+        inter / (area(a) + area(b) - inter)
+    }
+
+    fn aabb(q: &DocumentQuad) -> [f32; 4] {
+        let xs = q.corners().map(|p| p.x);
+        let ys = q.corners().map(|p| p.y);
+        let min = |v: [f32; 4]| v.into_iter().fold(f32::INFINITY, f32::min);
+        let max = |v: [f32; 4]| v.into_iter().fold(f32::NEG_INFINITY, f32::max);
+        [min(xs), min(ys), max(xs), max(ys)]
+    }
+
+    /// Reads synthetic Ottoman lines drawn from S1 text with their word
+    /// boxes (`line.png`, `line.gt.txt`, `line.boxes.json` in every folder
+    /// listed in `OKUMAHANE_OTA_LINES`, colon-separated) with the PP-OCRv5
+    /// detector and Arabic recognizer under `OKUMAHANE_OCR_MODELS`. The strip
+    /// path must stay within 0.05 CER of the book OCR path on the same line,
+    /// and the ground-truth words must meet a recognized word box with a
+    /// mean best IoU ≥ 0.6 (a word the recognizer joins to its neighbour
+    /// scores low on its own). Synthetic CER is optimistic.
+    #[test]
+    #[ignore = "needs local OCR models and synthetic line fixtures"]
+    fn recognizes_synthetic_ottoman_line() {
+        use crate::ota::normalize::eval_normalize;
+        let base =
+            PathBuf::from(std::env::var("OKUMAHANE_OCR_MODELS").expect("OKUMAHANE_OCR_MODELS"));
+        let find = |name: &str| {
+            let nested = base.join("ppocr/PP-OCRv5").join(name);
+            let path = if nested.is_file() {
+                nested
+            } else {
+                base.join(name)
+            };
+            path.to_string_lossy().into_owned()
+        };
+        let models = OtaOcrModels {
+            detector: find("PP-OCRv5_mobile_det_int8.mnn"),
+            recognizer: find("arabic_PP-OCRv5_mobile_rec_infer_int8.mnn"),
+            keys: find("arabic_PP-OCRv5_keys.txt"),
+        };
+        let engine = ota_engine(&models).expect("engine");
+        let dirs = std::env::var("OKUMAHANE_OTA_LINES").expect("OKUMAHANE_OTA_LINES");
+        for dir in dirs.split(':').map(PathBuf::from) {
+            let gt = eval_normalize(&std::fs::read_to_string(dir.join("line.gt.txt")).unwrap());
+            let boxes: Vec<[f32; 4]> = serde_json::from_str(
+                &std::fs::read_to_string(dir.join("line.boxes.json")).unwrap(),
+            )
+            .unwrap();
+            let image_path = dir.join("line.png");
+
+            let image = image::open(&image_path).expect("image");
+            let detected = engine
+                .detect_only_image(&image, PpocrProfile::Still)
+                .unwrap();
+            let scripts = vec![PpocrScript::Arabic; detected.len()];
+            let mut baseline_lines = engine
+                .recognize_text_in_boxes_image(
+                    &image,
+                    &detected,
+                    &scripts,
+                    PpocrProfile::Still,
+                    None,
+                )
+                .unwrap();
+            baseline_lines.sort_by(|a, b| b.rect.right.cmp(&a.rect.right));
+            let baseline: Vec<String> = baseline_lines
+                .iter()
+                .map(|l| crate::book_ocr::restore_eastern_digit_runs(&l.text))
+                .collect();
+            let baseline_cer = cer(&gt, &eval_normalize(&baseline.join(" ")));
+
+            let page = recognize_ottoman_page(
+                models.clone(),
+                image_path.to_string_lossy().into_owned(),
+                "ottoman-print".into(),
+                CancelToken::new(),
+            )
+            .expect("page");
+            let words: Vec<&RecognizedWord> = page.lines.iter().flat_map(|l| &l.words).collect();
+            let text: Vec<&str> = words.iter().map(|w| w.text.as_str()).collect();
+            let strip_cer = cer(&gt, &eval_normalize(&text.join(" ")));
+            let ious: Vec<f32> = boxes
+                .iter()
+                .map(|g| {
+                    words
+                        .iter()
+                        .map(|w| iou(*g, aabb(&w.quad)))
+                        .fold(0.0, f32::max)
+                })
+                .collect();
+            eprintln!(
+                "{}: strip CER {strip_cer:.3}, book OCR CER {baseline_cer:.3}, words {}/{}, IoU {:?}, levels {:?} (sentetik CER iyimserdir)",
+                dir.display(),
+                words.len(),
+                boxes.len(),
+                ious.iter()
+                    .map(|v| (v * 100.0).round() / 100.0)
+                    .collect::<Vec<_>>(),
+                words
+                    .iter()
+                    .map(|w| (w.level, (w.confidence * 100.0).round() / 100.0))
+                    .collect::<Vec<_>>()
+            );
+            eprintln!(
+                "  words {text:?}\n  boxes {:?}\n  truth {boxes:?}",
+                words
+                    .iter()
+                    .map(|w| aabb(&w.quad).map(|v| v.round()))
+                    .collect::<Vec<_>>()
+            );
+            assert!(
+                strip_cer < baseline_cer + 0.05,
+                "{strip_cer} vs {baseline_cer}"
+            );
+            let mean_iou = ious.iter().sum::<f32>() / ious.len().max(1) as f32;
+            assert!(mean_iou >= 0.6, "mean IoU {mean_iou}: {ious:?}");
         }
     }
 }
