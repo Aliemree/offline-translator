@@ -99,9 +99,17 @@ class SettingsManager(
         prefs.getFloat("readonly_modal_compact_height_factor", defaults.readonlyPopupSize.sliderPosition),
       ) ?: defaults.readonlyPopupSize
     val overlayLanguages =
-      OverlayLanguageMemory.parse(prefs.getString("overlay_source_language", null), prefs.getString("overlay_target_language", null))
+      OverlayLanguageMemory.parse(
+        prefs.getString("overlay_source_language", null),
+        prefs.getString("overlay_target_language", null),
+        prefs.getBoolean("overlay_target_chosen", true),
+      )
     val lastMainPair =
-      LanguagePairMemory.parse(prefs.getString("main_source_language", null), prefs.getString("main_target_language", null))
+      LanguagePairMemory.parse(
+        prefs.getString("main_source_language", null),
+        prefs.getString("main_target_language", null),
+        prefs.getBoolean("main_target_chosen", true),
+      )
     val mainInputSplit =
       InputSplit.parse(prefs.getFloat("main_input_split", defaults.mainInputSplit.fraction))
         ?: defaults.mainInputSplit
@@ -275,9 +283,11 @@ class SettingsManager(
         if (overlayLanguages == null) {
           remove("overlay_source_language")
           remove("overlay_target_language")
+          remove("overlay_target_chosen")
         } else {
           putString("overlay_source_language", overlayLanguages.source.encoded)
           putString("overlay_target_language", overlayLanguages.targetCode)
+          putBoolean("overlay_target_chosen", overlayLanguages.targetChosen)
         }
       }
       if (newSettings.lastMainPair != currentSettings.lastMainPair) {
@@ -285,9 +295,11 @@ class SettingsManager(
         if (pair == null) {
           remove("main_source_language")
           remove("main_target_language")
+          remove("main_target_chosen")
         } else {
           putString("main_source_language", pair.sourceCode)
           putString("main_target_language", pair.targetCode)
+          putBoolean("main_target_chosen", pair.targetChosen)
         }
       }
       if (newSettings.mainInputSplit != currentSettings.mainInputSplit) {

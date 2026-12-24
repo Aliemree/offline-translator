@@ -66,16 +66,6 @@ class DefaultTargetTest {
   }
 
   @Test
-  fun aidlCallerTargetWinsOnlyWhenInstalled() {
-    val availability = installed("tr", "es")
-    assertEquals("es", defaultTargetFor(TranslationEntry.AIDL, AppSettings(), availability, callerTarget = "es"))
-    assertEquals("tr", defaultTargetFor(TranslationEntry.AIDL, AppSettings(), availability, callerTarget = "de"))
-    for (entry in TranslationEntry.entries - TranslationEntry.AIDL) {
-      assertEquals("entry $entry", "tr", defaultTargetFor(entry, AppSettings(), availability, callerTarget = "es"))
-    }
-  }
-
-  @Test
   fun noTargetInstalledKeepsTheStoredCode() {
     assertEveryEntry("tr", AppSettings(), installed())
   }

@@ -281,7 +281,26 @@ class MainSelectionRulesTest {
 
   @Test
   fun `a selection is remembered by its source and active target`() {
-    assertEquals(LanguagePairMemory("fr", "es"), ready(fr, es, en).remembered())
+    assertEquals(LanguagePairMemory("fr", "es"), ready(fr, es, en).remembered(targetChosen = true))
+    assertEquals(LanguagePairMemory("fr", "es", targetChosen = false), ready(fr, es, en).remembered(targetChosen = false))
+  }
+
+  @Test
+  fun `a remembered automatic english target gives way to turkish once it is installed`() {
+    val settings = AppSettings(lastMainPair = LanguagePairMemory("es", "en", targetChosen = false))
+    assertEquals(ready(es, tr), rules(both(es, tr), settings).initial())
+  }
+
+  @Test
+  fun `a remembered automatic target is kept while it is still the default`() {
+    val settings = AppSettings(lastMainPair = LanguagePairMemory("es", "en", targetChosen = false))
+    assertEquals(ready(es, en), rules(both(es), settings).initial())
+  }
+
+  @Test
+  fun `a remembered chosen english target stays after turkish is installed`() {
+    val settings = AppSettings(lastMainPair = LanguagePairMemory("es", "en", targetChosen = true))
+    assertEquals(ready(es, en), rules(both(es, tr), settings).initial())
   }
 
   @Test

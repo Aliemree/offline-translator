@@ -75,15 +75,27 @@ data class OverlayLanguageSelection(
     return copy(source = fixed.copy(readingOrder = nextReadingOrder(fixed.readingOrder)))
   }
 
-  fun remembered(): OverlayLanguageMemory =
+  fun remembered(targetChosen: Boolean = true): OverlayLanguageMemory =
     OverlayLanguageMemory(
       source = sourceLanguage?.let { StoredSource.Fixed(it.code) } ?: StoredSource.Auto,
       targetCode = target.code,
+      targetChosen = targetChosen,
     )
+
+  /**
+   * The memory stored after a pick moved the overlay from [previous] to this selection. The
+   * target counts as chosen when the pick changed it or it was already the chosen [stored] one;
+   * a source pick never turns an automatic target into a chosen one.
+   */
+  fun rememberedAfter(
+    previous: OverlayLanguageSelection,
+    stored: OverlayLanguageMemory?,
+  ): OverlayLanguageMemory = remembered(target != previous.target || (stored?.targetChosen == true && stored.targetCode == target.code))
 
   companion object {
     // The last pair picked in any overlay, while both of its languages are still installed on the
-    // side they were picked for; otherwise the defaults.
+    // side they were picked for; otherwise the defaults. A target the user never picked follows
+    // the current default target, so it never hides a later-installed Turkish pack.
     fun initial(
       availability: LanguageAvailabilityState,
       settings: AppSettings,
@@ -91,12 +103,17 @@ data class OverlayLanguageSelection(
     ): OverlayLanguageSelection {
       val defaults = defaults(availability, settings, entry)
       val memory = settings.overlayLanguages ?: return defaults
-      val target = availability.targetLanguages().firstOrNull { it.code == memory.targetCode } ?: return defaults
+      val target =
+        if (memory.targetChosen) {
+          availability.targetLanguages().firstOrNull { it.code == memory.targetCode } ?: return defaults
+        } else {
+          defaults.target
+        }
       val source =
         when (val remembered = memory.source) {
           StoredSource.Auto -> OverlaySource.Auto(readingOrder = null)
           is StoredSource.Fixed ->
-            availability.sourceLanguages().firstOrNull { it.code == remembered.code }?.let { OverlaySource.Fixed(it) }
+            availability.sourceLanguages().firstOrNull { it.code == remembered.code && it != target }?.let { OverlaySource.Fixed(it) }
               ?: return defaults
         }
       return OverlayLanguageSelection(source, target)
@@ -118,17 +135,21 @@ data class OverlayLanguageSelection(
   }
 }
 
+/** The last overlay pair; [targetChosen] is false when the target was the automatic default. */
 data class OverlayLanguageMemory(
   val source: StoredSource,
   val targetCode: String,
+  val targetChosen: Boolean = true,
 ) {
   companion object {
+    // A pair stored without the flag was stored when every stored target counted as picked.
     fun parse(
       storedSource: String?,
       targetCode: String?,
+      targetChosen: Boolean = true,
     ): OverlayLanguageMemory? {
       if (storedSource == null || targetCode == null) return null
-      return OverlayLanguageMemory(StoredSource.parse(storedSource), targetCode)
+      return OverlayLanguageMemory(StoredSource.parse(storedSource), targetCode, targetChosen)
     }
   }
 }

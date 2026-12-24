@@ -173,7 +173,9 @@ private fun Modifier.touchTarget(): Modifier = sizeIn(minWidth = MIN_TOUCH_TARGE
  * [packDownload]: a confirmation naming the packs and their size, then the download's progress
  * with a cancel, or its failure with a retry and the language manager; [packActions] answer them.
  * [showOttomanNote] says once that the book was detected as Ottoman Turkish; its "Change" opens
- * the language choice ([onChooseLanguage]).
+ * the language choice ([onChooseLanguage]). [onReadWithoutTranslation] keeps the book's Ottoman
+ * language but stops translating it; the Ottoman notice offers it, since no Ottoman translation
+ * exists and the language choice alone would lead back to the same notice.
  */
 @Composable
 fun TranslationPane(
@@ -205,6 +207,7 @@ fun TranslationPane(
   narrationPreparing: Boolean = false,
   follow: Boolean = false,
   onUserScroll: () -> Unit = {},
+  onReadWithoutTranslation: (() -> Unit)? = null,
 ) {
   val userScroll by rememberUpdatedState(onUserScroll)
   val ownScrolls = remember { OwnScrolls() }
@@ -256,6 +259,7 @@ fun TranslationPane(
         pairs,
         PaneNarration(narratedId, narrationPreparing, follow),
         PaneScrolls(ownScrolls) { userScroll() },
+        onReadWithoutTranslation,
       )
     }
     HorizontalDivider()
@@ -281,6 +285,7 @@ private fun PaneContent(
   pairs: Boolean,
   narration: PaneNarration,
   scrolls: PaneScrolls,
+  onReadWithoutTranslation: (() -> Unit)?,
 ) {
   val list = SentenceListActions(selectedId, highlightedId, pairs, onSelect, onRetry, narration, scrolls)
   when (state) {
@@ -332,6 +337,11 @@ private fun PaneContent(
           // A download left over from an earlier language choice is still followed here.
           if (packDownload is PackDownload.Running || packDownload is PackDownload.Failed) {
             PackDownloadStatus(packDownload, packActions)
+          }
+          if (onReadWithoutTranslation != null) {
+            Button(onClick = onReadWithoutTranslation, modifier = Modifier.testTag("pane-read-untranslated").touchTarget()) {
+              Text(stringResource(R.string.pane_read_without_translation))
+            }
           }
           OutlinedButton(onClick = onChooseLanguage, modifier = Modifier.testTag("pane-choose-language").touchTarget()) {
             Text(stringResource(R.string.pane_choose_language))
@@ -1088,11 +1098,13 @@ fun BookLanguageDialog(
           ) { onChoose(TARGET_LANGUAGE_CODE, false) }
         }
         item {
+          // No Ottoman translation exists, so the book is read as it is instead of opening on the
+          // "no translation" notice.
           LanguageRow(
             stringResource(R.string.language_ottoman),
             selected = AppLanguages.isOttoman(currentLanguage),
             Modifier.testTag("source-language-${AppLanguages.OTTOMAN}"),
-          ) { onChoose(AppLanguages.OTTOMAN, true) }
+          ) { onChoose(AppLanguages.OTTOMAN, false) }
         }
         itemsIndexed(sorted, key = { _, language -> language.code }) { _, language ->
           LanguageRow(

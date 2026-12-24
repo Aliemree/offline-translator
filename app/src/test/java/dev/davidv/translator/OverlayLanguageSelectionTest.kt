@@ -101,6 +101,26 @@ class OverlayLanguageSelectionTest {
   }
 
   @Test
+  fun `initial follows the default target when the remembered target was automatic`() {
+    val tr = entry(lang("tr"))
+    val memory = OverlayLanguageMemory(StoredSource.Fixed("fr"), "en", targetChosen = false)
+    val settings = AppSettings(defaultTargetLanguageCode = "en", defaultTargetChosen = false, overlayLanguages = memory)
+    val result = OverlayLanguageSelection.initial(availability(entry(en), entry(fr), tr), settings, TranslationEntry.ACCESSIBILITY)
+    assertEquals(fixed(fr, tr.language), result)
+  }
+
+  @Test
+  fun `a source pick keeps an automatic target automatic and a target pick makes it chosen`() {
+    val start = OverlayLanguageSelection(OverlaySource.Auto(readingOrder = null), en)
+    val automatic = start.remembered(targetChosen = false)
+
+    assertEquals(false, start.withSource(fr).rememberedAfter(start, automatic).targetChosen)
+    assertEquals(true, start.withTarget(es).rememberedAfter(start, automatic).targetChosen)
+    val chosen = start.remembered(targetChosen = true)
+    assertEquals(true, start.withSource(fr).rememberedAfter(start, chosen).targetChosen)
+  }
+
+  @Test
   fun `remembered pick survives storage`() {
     val memory = fixed(fr, es).remembered()
     assertEquals(memory, OverlayLanguageMemory.parse(memory.source.encoded, memory.targetCode))

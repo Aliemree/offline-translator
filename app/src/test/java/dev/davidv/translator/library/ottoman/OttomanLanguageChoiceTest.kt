@@ -73,7 +73,7 @@ class OttomanLanguageChoiceTest {
     rule.onNodeWithText(context.getString(R.string.language_ottoman)).assertIsDisplayed()
 
     rule.onNodeWithTag("source-language-ota").performClick()
-    assertEquals(listOf("ota" to true), choices)
+    assertEquals(listOf("ota" to false), choices)
   }
 
   @Test

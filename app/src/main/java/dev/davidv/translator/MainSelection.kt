@@ -28,20 +28,28 @@ sealed interface MainSelection {
   ) : MainSelection {
     val target: Language get() = targets.active
 
-    fun remembered(): LanguagePairMemory = LanguagePairMemory(source.code, target.code)
+    fun remembered(targetChosen: Boolean): LanguagePairMemory = LanguagePairMemory(source.code, target.code, targetChosen)
   }
 }
 
-/** The main screen's last picked pair, by language code, restored when the app starts again. */
+/**
+ * The main screen's last pair, by language code, restored when the app starts again. The target
+ * is restored only when [targetChosen]: a target the app picked on its own (the automatic default)
+ * gives way to the current default, so a later-installed Turkish pack is not hidden behind it.
+ */
 data class LanguagePairMemory(
   val sourceCode: String,
   val targetCode: String,
+  val targetChosen: Boolean = true,
 ) {
   companion object {
+    // A pair stored without the flag was stored when every stored target counted as picked.
     fun parse(
       sourceCode: String?,
       targetCode: String?,
-    ): LanguagePairMemory? = if (sourceCode == null || targetCode == null) null else LanguagePairMemory(sourceCode, targetCode)
+      targetChosen: Boolean = true,
+    ): LanguagePairMemory? =
+      if (sourceCode == null || targetCode == null) null else LanguagePairMemory(sourceCode, targetCode, targetChosen)
   }
 }
 
@@ -65,7 +73,7 @@ class MainSelectionRules(
     val candidates = listOfNotNull(defaultTarget) + targets.filter { it.isEnglish } + targets
     val selection =
       candidates.firstNotNullOfOrNull { target ->
-        sourceFor(target)?.let { MainSelection.Ready(it, TargetTabs.of(target)) }
+        (rememberedSourceFor(target) ?: sourceFor(target))?.let { MainSelection.Ready(it, TargetTabs.of(target)) }
       }
     return checkNotNull(selection) { "languages are installed but no installed pair translates" }
   }
@@ -119,13 +127,17 @@ class MainSelectionRules(
   // The last picked target while it is still installed as a target. Its source follows a fixed
   // configured source first, then the remembered one, then any source that reaches the target.
   private fun remembered(): MainSelection.Ready? {
-    val memory = settings.lastMainPair ?: return null
+    val memory = settings.lastMainPair?.takeIf { it.targetChosen } ?: return null
     val target = availability.targetLanguages().firstOrNull { it.code == memory.targetCode } ?: return null
-    val rememberedSource =
-      sources.firstOrNull { it.code == memory.sourceCode && it != target && canTranslate(it, target) }
-    val source =
-      (if (settings.defaultSource is StoredSource.Fixed) null else rememberedSource) ?: sourceFor(target) ?: return null
+    val source = rememberedSourceFor(target) ?: sourceFor(target) ?: return null
     return MainSelection.Ready(source, TargetTabs.of(target))
+  }
+
+  // The remembered source while it still reaches [target]; a fixed configured source outranks it.
+  private fun rememberedSourceFor(target: Language): Language? {
+    if (settings.defaultSource is StoredSource.Fixed) return null
+    val code = settings.lastMainPair?.sourceCode ?: return null
+    return sources.firstOrNull { it.code == code && it != target && canTranslate(it, target) }
   }
 
   private fun sourceFor(target: Language): Language? {

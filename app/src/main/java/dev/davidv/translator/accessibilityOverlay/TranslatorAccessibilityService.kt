@@ -278,8 +278,9 @@ class TranslatorAccessibilityService : AccessibilityService() {
   }
 
   private fun applySelection(next: OverlayLanguageSelection) {
+    val previous = selection
     selection = next
-    settingsManager.update { it.copy(overlayLanguages = next.remembered()) }
+    settingsManager.update { it.copy(overlayLanguages = next.rememberedAfter(previous, it.overlayLanguages)) }
     ui.updateToolbarState(selection)
     if (active) {
       handleFullScreenOcr()

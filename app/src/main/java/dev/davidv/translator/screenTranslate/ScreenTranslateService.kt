@@ -487,7 +487,11 @@ class ScreenTranslateService : Service() {
   // Only picks made in this overlay are remembered for the next overlay; the pair it was started
   // with came from the caller.
   private fun chooseSelection(next: OverlayLanguageSelection) {
-    (applicationContext as TranslatorApplication).settingsManager.update { it.copy(overlayLanguages = next.remembered()) }
+    val previous = selection
+    (applicationContext as TranslatorApplication).settingsManager.update { settings ->
+      val memory = previous?.let { next.rememberedAfter(it, settings.overlayLanguages) } ?: next.remembered()
+      settings.copy(overlayLanguages = memory)
+    }
     applySelection(next)
   }
 

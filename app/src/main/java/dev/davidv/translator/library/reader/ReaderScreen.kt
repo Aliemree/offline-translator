@@ -82,6 +82,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.davidv.translator.Language
 import dev.davidv.translator.R
 import dev.davidv.translator.library.narration.ui.NarrationExitDialog
+import dev.davidv.translator.library.ottoman.AppLanguages
 import dev.davidv.translator.library.translate.BookTextViewModel
 import dev.davidv.translator.library.translate.PackDownload
 import dev.davidv.translator.library.translate.SegmentSelection
@@ -488,6 +489,7 @@ private fun ReaderPane(
     follow = follow,
     onUserScroll = onUserInteraction,
     packActions = rememberPackActions(text, onOpenLanguageManager),
+    onReadWithoutTranslation = { text.setSourceLanguage(AppLanguages.OTTOMAN, translate = false) },
   )
 }
 

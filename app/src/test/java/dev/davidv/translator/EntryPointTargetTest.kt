@@ -109,6 +109,15 @@ class EntryPointTargetTest {
   }
 
   @Test
+  fun rememberedAutomaticEnglishPairOpensWithTrOnEveryEntry() {
+    // A source picked while Turkish was missing stored the automatic English target with it.
+    val remembered = staleAutomatic.copy(lastMainPair = LanguagePairMemory("es", "en", targetChosen = false))
+    for (entry in TranslationEntry.entries) {
+      assertEquals("entry $entry", "tr", firstTarget(entry, remembered))
+    }
+  }
+
+  @Test
   fun userChosenTargetKeptOnEveryEntry() {
     val chosen = AppSettings(defaultTargetLanguageCode = "es", defaultTargetChosen = true)
     for (entry in listOf(TranslationEntry.MAIN, TranslationEntry.PROCESS_TEXT, TranslationEntry.TILE, TranslationEntry.BUBBLE)) {

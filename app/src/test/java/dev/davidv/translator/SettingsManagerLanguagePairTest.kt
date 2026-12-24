@@ -33,6 +33,32 @@ class SettingsManagerLanguagePairTest {
   }
 
   @Test
+  fun `whether the remembered targets were chosen survives a restart`() {
+    SettingsManager(context).update {
+      it.copy(
+        lastMainPair = LanguagePairMemory("es", "en", targetChosen = false),
+        overlayLanguages = OverlayLanguageMemory(StoredSource.Auto, "en", targetChosen = false),
+      )
+    }
+
+    val settings = SettingsManager(context).settings.value
+    assertEquals(LanguagePairMemory("es", "en", targetChosen = false), settings.lastMainPair)
+    assertEquals(OverlayLanguageMemory(StoredSource.Auto, "en", targetChosen = false), settings.overlayLanguages)
+  }
+
+  @Test
+  fun `a remembered pair stored without the chosen flag counts as chosen`() {
+    context
+      .getSharedPreferences("app_settings", Context.MODE_PRIVATE)
+      .edit()
+      .putString("main_source_language", "es")
+      .putString("main_target_language", "en")
+      .commit()
+
+    assertEquals(LanguagePairMemory("es", "en", targetChosen = true), SettingsManager(context).settings.value.lastMainPair)
+  }
+
+  @Test
   fun `whether the default target was chosen survives a restart`() {
     SettingsManager(context).update { it.copy(defaultTargetLanguageCode = "en", defaultTargetChosen = false) }
     assertEquals(false, SettingsManager(context).settings.value.defaultTargetChosen)

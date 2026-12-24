@@ -33,21 +33,20 @@ enum class TranslationEntry {
 }
 
 /**
- * The target a translation entry starts on. A target named by an AIDL caller wins while it is
- * installed; otherwise the user's chosen default while it is installed; otherwise the app default
- * (Turkish, then English, then the first installed target). Every entry resolves through this one
- * rule, so the stored default can lag the installed packs without any surface opening on a stale
- * target. With no target installed the stored default is returned unchanged.
+ * The target a translation entry starts on: the user's chosen default while it is installed;
+ * otherwise the app default (Turkish, then English, then the first installed target). Every entry
+ * resolves through this one rule, so the stored default can lag the installed packs without any
+ * surface opening on a stale target. With no target installed the stored default is returned
+ * unchanged. All entries currently share the rule; [entry] names the caller so a surface can be
+ * given its own rule here without changing its call site. A target an AIDL caller names is not
+ * resolved here: the service keeps it even when it is not installed and reports that error.
  */
 fun defaultTargetFor(
-  entry: TranslationEntry,
+  @Suppress("UNUSED_PARAMETER") entry: TranslationEntry,
   settings: AppSettings,
   availability: LanguageAvailabilityState,
-  callerTarget: String? = null,
 ): String {
-  val targets = availability.targetLanguages().map { it.code }
-  if (entry == TranslationEntry.AIDL && callerTarget != null && callerTarget in targets) return callerTarget
-  if (targets.isEmpty()) return settings.defaultTargetLanguageCode
+  if (availability.targetLanguages().isEmpty()) return settings.defaultTargetLanguageCode
   return usableDefaults(settings, availability).defaultTargetLanguageCode
 }
 

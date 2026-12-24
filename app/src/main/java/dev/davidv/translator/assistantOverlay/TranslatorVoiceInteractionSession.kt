@@ -607,8 +607,9 @@ class TranslatorVoiceInteractionSession(
   }
 
   private fun applySelection(next: OverlayLanguageSelection) {
+    val previous = selection
     selection = next
-    settingsManager.update { it.copy(overlayLanguages = next.remembered()) }
+    settingsManager.update { it.copy(overlayLanguages = next.rememberedAfter(previous, it.overlayLanguages)) }
     OverlayChromeFactory.showSelection(sourceLabelView, targetLabelView, readingOrderButtonView, readingOrderIconView, selection)
     retranslate()
   }

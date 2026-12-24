@@ -244,14 +244,14 @@ class TranslationSession(
         select(selection)
       }
       is TranslatorMessage.ToLang ->
-        select(selectionRules().normalized(selection.source, selection.targets.select(message.language)))
+        select(selectionRules().normalized(selection.source, selection.targets.select(message.language)), targetPicked = true)
       is TranslatorMessage.AddTab ->
-        select(selectionRules().normalized(selection.source, selection.targets.add(message.language)))
+        select(selectionRules().normalized(selection.source, selection.targets.add(message.language)), targetPicked = true)
       is TranslatorMessage.RemoveTab -> removeTab(message.language, selection)
       TranslatorMessage.SwapLanguages ->
         selectionRules().swapped(selection)?.let { swapped ->
           _isAutoSource.value = false
-          select(swapped)
+          select(swapped, targetPicked = true)
         }
       is TranslatorMessage.SetImageUri ->
         replaceJob {
@@ -361,7 +361,7 @@ class TranslationSession(
     if (targets == selection.targets) return
     val next = selection.copy(targets = targets)
     _selection.value = next
-    rememberPair(next)
+    rememberPair(next, targetPicked = false)
     if (next.target != selection.target) {
       _output.value = null
       retranslate(next)
@@ -382,18 +382,30 @@ class TranslationSession(
     }
   }
 
-  private fun select(next: MainSelection.Ready) {
+  // [targetPicked] is true only when the user named the target itself (a target pick, a new
+  // tab or a swap); a source pick keeps whatever target the screen already showed.
+  private fun select(
+    next: MainSelection.Ready,
+    targetPicked: Boolean = false,
+  ) {
     _selection.value = next
-    rememberPair(next)
+    rememberPair(next, targetPicked)
     _output.value = null
     retranslate(next)
   }
 
   // Only pairs the user picked are stored; a pair the catalog forced after a deletion is not, so
-  // the picked one comes back once its language is installed again.
-  private fun rememberPair(selection: MainSelection.Ready) {
-    val pair = selection.remembered()
-    settingsManager.update { it.copy(lastMainPair = pair) }
+  // the picked one comes back once its language is installed again. The target counts as chosen
+  // when it was picked now or was already the chosen one; an automatic target stays automatic.
+  private fun rememberPair(
+    selection: MainSelection.Ready,
+    targetPicked: Boolean,
+  ) {
+    settingsManager.update { settings ->
+      val stored = settings.lastMainPair
+      val chosen = targetPicked || (stored?.targetChosen == true && stored.targetCode == selection.target.code)
+      settings.copy(lastMainPair = selection.remembered(chosen))
+    }
   }
 
   private fun resetInput(next: MainInput) {
