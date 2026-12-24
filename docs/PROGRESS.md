@@ -198,3 +198,14 @@ Kaynak: `.superpowers/sdd/2026-12-23-m3-m4-narration/` (defter, görev raporlar�
 - Testler: 4 yeni etkileşim testi eski kodda kırmızı, yeni kodda yeşil. `cargo test --lib --release` 136/136; modelli `session_release_tests` 10/10.
 - Bellek (masaüstü, 40 tur): iki oturum yüklüyken ~375 MB/10 iş parçacığı, tutan bırakınca ~339 MB/6 iş parçacığı; 40 turda 338,5 → 345,3 MB (tur başına büyüme yok sayılacak kadar küçük).
 - Rapor: `.superpowers/sdd/2026-12-23-scanner-handwriting/arabic-garbage-report.md` "Review fixes".
+
+## 2026-12-24 — Osmanlıca O0 Task 4: kurallı dil algılama ve alıntı sınıfı (`ota/detect.rs`; masaüstü birim test kanıtı; cihaz işi yok, Kotlin tüketicisi Task 5'te)
+- Commit d3ec9419 ve inceleme düzeltmesi (bu bölümün commit'i). `detect_ottoman` sayfa/kitap örneği için Osmanlıca, Farsça, Arapça, Urduca, Kararsız, Arap harfli değil verir. `classify_sentence` tek cümle için Arapça/Farsça alıntı ya da yok verir.
+- İnceleme düzeltmesi: `بر` Osmanlıca ipucu değil (Farsça edat); ده/دن sonu en az 3 harften sonra ve Farsça ـیده/ـرده/ـیدن/ـردن değilse sayılır; Farsça ZWNJ'siz ipuçları (هست, نیست, ayrı می/نمی, bitişik میکند türü fiil); seçilen dil en az 2 ipucu önde olmalı; Osmanlıca ipucu oranı (100 kelimede ≥ 3) olan metin Farsça/Arapça sayılmaz. Cümlede Arapça alıntı için kelimelerin ≥ %60'ı Arapça ipucu taşımalı; harekeli cümlede Osmanlıca ipucu payı ≥ %30 ise alıntı değil; ال ile başlayan Türkçe kelimeler (الدم, التنجی, اللی) Arapça sayılmaz; ayrı yazılmış لر eki Osmanlıca ipucudur.
+- Ölçüm (etiket doğruluğu, metin başına; kurallar ayarlandığı metinlerle ayrı):
+  - Ayar metinleri: Osmanlıca 3 paragraf + S1 4 grup → Osmanlıca 7/7; Mecelle tarzı paragraf (hafızadan yazıldı) → Kararsız (ilk ölçümde Arapça çıktı, kural sonra eklendi); Farsça 2 paragraf ZWNJ'li ve ZWNJ'siz → Farsça 4/4; Arapça 1/1; Urduca 1/1.
+  - Ayar dışı: Farsça Gülistan hikâyesi ZWNJ'li/ZWNJ'siz → Farsça 2/2; Arapça (ة→ه bozulması dahil) → Arapça 3/3; Farsça harfle Urduca → Urduca 1/1; Güney Azerbaycan Türkçesi → Osmanlıca (ayrı etiket yok). Hepsi ajanın yazdığı ya da hafızadan yazılmış tek paragraftır; doğruluk oranı değildir.
+  - S3 gerçek baskı doğru metni (5 sayfa, insan doğrulaması yok): 5/5 Osmanlıca.
+  - Farsça önde olma payı ince: modern Farsça ZWNJ'siz 4'e 2, Gülistan hikâyesi ZWNJ'siz 6'ya 4 (en az pay 2). Task 14 n-gram katmanı Farsça düzyazıda ölçülmeli.
+  - Yanlış alıntı (S1, Osmanlıca metin): önce 56 cümlede 1, 530 satırda 16; şimdi 0 ve 0. S3 doğru metni 57 satırda önce 1, şimdi 0. Not: S1 satırlarındaki ayet parçaları ("فاعتبروا یا اولی الابصار") artık alıntı sayılmaz; karışık satır aktarılır.
+- Testler: `cargo test --lib ota::detect` 27 (1 ölçüm testi yok sayılır); S1 grup testi `ota_eval` örnek testlerine taşındı (dosyayı çalışırken okur; `--lib` derlemesi depo dışı dosyaya bağlı değil).

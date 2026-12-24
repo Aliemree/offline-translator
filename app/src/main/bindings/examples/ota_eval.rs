@@ -805,4 +805,31 @@ mod tests {
         assert_eq!(provenance(&dir, None).unwrap().0, "nc-local");
         std::fs::remove_dir_all(&dir).unwrap();
     }
+
+    /// Every line group of the S1 source text (Vikikaynak transcriptions of
+    /// public-domain Ottoman documents, tuning text of the rules) is Ottoman.
+    #[test]
+    fn every_s1_group_is_ottoman() {
+        use bindings::ota::detect::{OtaLabel, detect_ottoman};
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../../tools/eval/ota/texts_pd_ota.txt");
+        let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{path:?}: {e}"));
+        let mut groups: Vec<(String, String)> = Vec::new();
+        for line in text.lines() {
+            if let Some(head) = line.strip_prefix("## ") {
+                let id = head.split('|').next().unwrap_or("").trim().to_string();
+                groups.push((id, String::new()));
+            } else if !line.starts_with('#')
+                && let Some((_, body)) = groups.last_mut()
+            {
+                body.push_str(line);
+                body.push('\n');
+            }
+        }
+        assert!(groups.len() >= 4, "{}", groups.len());
+        for (id, body) in groups {
+            let d = detect_ottoman(body);
+            assert_eq!(d.label, OtaLabel::Ottoman, "{id}: {d:?}");
+        }
+    }
 }
