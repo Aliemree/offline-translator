@@ -195,7 +195,6 @@ class ScanCaptureScreenTest {
       onOpenEditor = null,
       onBack = {},
       initialKind = ScanKind.DOCUMENT,
-      onOpenPacks = null,
       viewModel = viewModel(factory = ScanCaptureViewModel.factory()),
       cameraGate = gate,
     )
@@ -321,6 +320,51 @@ class ScanCaptureScreenTest {
     // A resumed session keeps its kind and cannot be switched.
     compose.onNodeWithTag("scan-kind-label").assertIsDisplayed()
     compose.onNodeWithText(context.getString(R.string.scan_kind_handwriting)).assertIsDisplayed()
+  }
+
+  @Test
+  fun lastPageAndWholeDraftCanBeDeleted() {
+    val sessionId =
+      runBlocking {
+        val created = app.scanRepository.createSession(ScanKind.DOCUMENT, "Silinecek taslak")
+        repeat(2) { index ->
+          val photo = pagePhoto("delete-$index.jpg")
+          assertTrue(app.scanRepository.addCapturedPage(created.id) { photo.copyTo(it, overwrite = true) } is AddPageResult.Added)
+        }
+        created.id
+      }
+    val firstPage = runBlocking { app.scanRepository.pages(sessionId) }.first().id
+    var scanning by mutableStateOf(true)
+    compose.setContent {
+      MaterialTheme {
+        Sized(PHONE) {
+          if (scanning) Scanner(sessionId = sessionId) else ScanDraftsScreen(onResume = {}, onNew = {})
+        }
+      }
+    }
+    compose.waitUntil(TIMEOUT_MS) {
+      compose.onAllNodesWithContentDescription(context.getString(R.string.scan_open_pages, 2)).fetchSemanticsNodes().isNotEmpty()
+    }
+
+    // A bad shot is dropped from the scanner's menu, after a confirmation.
+    compose.onNodeWithTag("scan-menu").assertWidthIsAtLeast(48.dp).performClick()
+    compose.onNodeWithTag("scan-menu-delete-last").assertHeightIsAtLeast(48.dp).performClick()
+    compose.onNodeWithTag("scan-delete-last-confirm").assertHeightIsAtLeast(48.dp).performClick()
+    waitUntil { pageCount(sessionId) == 1 }
+    assertEquals(firstPage, runBlocking { app.scanRepository.pages(sessionId) }.single().id)
+
+    // The whole draft is deleted from the list of unfinished scans.
+    scanning = false
+    compose
+      .onNodeWithTag("scan-draft-delete-$sessionId")
+      .performScrollTo()
+      .assertWidthIsAtLeast(48.dp)
+      .assert(hasContentDescriptionOrText(context.getString(R.string.scan_draft_delete)))
+      .performClick()
+    compose.onNodeWithText(context.getString(R.string.scan_draft_delete_confirm, "Silinecek taslak")).assertIsDisplayed()
+    compose.onNodeWithTag("scan-draft-delete-confirm").performClick()
+    waitUntil { runBlocking { app.scanRepository.session(sessionId) } == null }
+    assertTrue(!app.scanRepository.files.sessionDir(sessionId).exists())
   }
 
   @Test

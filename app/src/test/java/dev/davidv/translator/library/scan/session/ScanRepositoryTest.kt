@@ -26,6 +26,7 @@ import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
@@ -434,6 +435,26 @@ class ScanRepositoryTest {
       assertEquals(listOf(keep.originalName), sessionFiles(session.id))
       assertTrue(repo.sessionBytes(session.id) > 0)
       assertEquals(repo.files.original(session, keep.originalName).length(), repo.sessionBytes(session.id))
+    }
+
+  @Test
+  fun deleteDraftRemovesRowPagesAndFilesOnlyForDrafts() =
+    runBlocking {
+      val draft = repo.createSession(ScanKind.DOCUMENT, "Taslak")
+      capture(draft.id)
+      val exporting = repo.createSession(ScanKind.DOCUMENT, "Belge")
+      capture(exporting.id)
+      repo.setState(exporting.id, ScanState.EXPORTING)
+
+      assertTrue(repo.deleteDraft(draft.id))
+      assertFalse("a session being exported is not deleted", repo.deleteDraft(exporting.id))
+      assertFalse("an unknown session is not deleted", repo.deleteDraft("missing"))
+
+      assertNull(repo.session(draft.id))
+      assertTrue(pages(draft.id).isEmpty())
+      assertFalse(repo.files.sessionDir(draft.id).exists())
+      assertNotNull(repo.session(exporting.id))
+      assertEquals(1, pages(exporting.id).size)
     }
 
   // ---- recovery ----------------------------------------------------------------------------

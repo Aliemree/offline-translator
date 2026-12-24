@@ -331,6 +331,20 @@ class ScanRepository(
   }
 
   /**
+   * Deletes draft [sessionId] with its pages and files. Returns false, and changes nothing, when
+   * the session does not exist or is not a draft: a session being exported or finished stays.
+   */
+  suspend fun deleteDraft(sessionId: String): Boolean =
+    storageLock.withLock {
+      val session = sessionDao.get(sessionId)?.takeIf { it.state == ScanState.DRAFT.name } ?: return@withLock false
+      withContext(NonCancellable) {
+        sessionDao.delete(session.id)
+        withContext(ioDispatcher) { files.sessionDir(session.id).deleteRecursively() }
+      }
+      true
+    }
+
+  /**
    * Sets the session's [state]. The change waits for a photo being stored and for every other
    * page change in progress, so once it returns with [ScanState.EXPORTING] no page is added or
    * replaced: an export reads the page list only after this returns, and a capture or import that

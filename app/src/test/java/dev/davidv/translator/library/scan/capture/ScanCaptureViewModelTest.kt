@@ -4,17 +4,20 @@ import android.content.Context
 import android.content.SharedPreferences
 import android.graphics.Bitmap
 import android.graphics.Color
+import androidx.lifecycle.SavedStateHandle
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.davidv.translator.library.data.OkumaHaneDatabase
 import dev.davidv.translator.library.data.ScanPageEntity
 import dev.davidv.translator.library.scan.DetectorPolicy
+import dev.davidv.translator.library.scan.engine.ScanEngine
 import dev.davidv.translator.library.scan.files.MetadataStripper
 import dev.davidv.translator.library.scan.session.PickedImage
 import dev.davidv.translator.library.scan.session.QUAD_SOURCE_USER
 import dev.davidv.translator.library.scan.session.QuadJson
 import dev.davidv.translator.library.scan.session.ScanKind
 import dev.davidv.translator.library.scan.session.ScanRepository
+import dev.davidv.translator.library.scan.session.ScanState
 import dev.davidv.translator.library.scan.testing.FakeScanEngine
 import dev.davidv.translator.library.translate.HeavyWorkQueue
 import dev.davidv.translator.storage.TempFileJanitor
@@ -47,6 +50,8 @@ import uniffi.translator_align.QuadQuality
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.IOException
+import java.io.InputStream
 
 /**
  * The capture flow against a real repository (in-memory Room, temporary directories), the real
@@ -93,8 +98,14 @@ class ScanCaptureViewModelTest {
 
   // ---- fixtures ----------------------------------------------------------------------------
 
-  private fun newViewModel(policy: DetectorPolicy = DetectorPolicy(weightsLicenseVerified = false)) =
-    ScanCaptureViewModel(repo, engine, heavy, policy, prefs, newTitle = { "Scan" })
+  private fun newViewModel(
+    policy: DetectorPolicy = DetectorPolicy(weightsLicenseVerified = false),
+    scanEngine: ScanEngine = engine,
+    savedState: SavedStateHandle = SavedStateHandle(),
+    scanRepo: ScanRepository = repo,
+  ) = ScanCaptureViewModel(scanRepo, scanEngine, heavy, policy, prefs, newTitle = { "Scan" }, savedState = savedState)
+
+  private fun drafts(): List<String> = runBlocking { repo.observeDrafts().first().map { it.id } }
 
   private fun jpeg(
     width: Int = 60,
@@ -300,6 +311,210 @@ class ScanCaptureViewModelTest {
     assertFalse("no photo is taken for a full session", cameraUsed)
     assertTrue(state.full)
     assertEquals(ScanRepository.MAX_PAGES, pages(sessionId).size)
+  }
+
+  @Test
+  fun detectorCrashFallsBackToManualCorners() {
+    val crashing =
+      object : ScanEngine by engine {
+        override fun detectQuad(
+          imagePath: String,
+          useModel: Boolean,
+        ) = throw IllegalStateException("native detector failed")
+      }
+    val vm = newViewModel(scanEngine = crashing)
+    vm.startSession(ScanKind.DOCUMENT)
+
+    capture(vm)
+
+    val state = vm.await { it.pendingQuad != null }
+    val pending = state.pendingQuad!!
+    assertEquals(QuadSource.FALLBACK, pending.source)
+    assertEquals(QuadQuality.BAD, pending.quality)
+    assertTrue("a failed detection opens the corner editor", pending.editing)
+    assertEquals(CaptureMessage.EDGES_NOT_FOUND, state.message)
+    assertEquals(
+      "the fallback is stored, so a resume does not detect again",
+      QuadSource.FALLBACK.name,
+      pages(state.sessionId!!).single().quadSource,
+    )
+  }
+
+  @Test
+  fun newSessionIsRestoredAfterProcessDeath() {
+    val saved = SavedStateHandle()
+    val first = newViewModel(savedState = saved)
+    first.open(null, ScanKind.HANDWRITING)
+    capture(first)
+    val sessionId = first.await { it.pageCount == 1 }.sessionId!!
+    waitUntil { pages(sessionId).all { it.quadSource != null } }
+
+    // A new process restores the saved state into a new view model for the same screen.
+    val restored = newViewModel(savedState = SavedStateHandle(saved.keys().associateWith { saved.get<Any>(it) }))
+    restored.open(null, ScanKind.DOCUMENT)
+    val state = restored.await { it.pageCount == 1 }
+    assertEquals(sessionId, state.sessionId)
+    assertEquals(ScanKind.HANDWRITING, state.kind)
+
+    restored.onPicked(listOf(PickedImage({ ByteArrayInputStream(jpeg()) }, "image/jpeg")))
+    restored.await { it.pageCount == 2 }
+    assertEquals("the pick joins the restored draft", listOf(sessionId), drafts())
+  }
+
+  @Test
+  fun pickRightAfterResumeJoinsTheResumedDraft() {
+    val sessionId = runBlocking { repo.createSession(ScanKind.DOCUMENT, "Taslak").id }
+    val vm = newViewModel()
+
+    vm.resume(sessionId)
+    vm.onPicked(listOf(PickedImage({ ByteArrayInputStream(jpeg()) }, "image/jpeg")))
+
+    vm.await { it.pageCount == 1 && !it.busy }
+    assertEquals(listOf(sessionId), drafts())
+    assertEquals(1, pages(sessionId).size)
+  }
+
+  @Test
+  fun storageErrorsShowWriteFailedNotACameraFailure() {
+    val sql = db.openHelper.writableDatabase
+    sql.execSQL("CREATE TRIGGER fail_pages BEFORE INSERT ON scan_pages BEGIN SELECT RAISE(ABORT, 'test failure'); END")
+    val sessionId = runBlocking { repo.createSession(ScanKind.DOCUMENT, "Taslak").id }
+    val vm = newViewModel()
+    vm.resume(sessionId)
+    vm.await { it.sessionId == sessionId }
+
+    vm.onCaptured { it.writeBytes(jpeg()) }
+    assertEquals(CaptureMessage.WRITE_FAILED, vm.await { it.message != null && !it.busy }.message)
+    vm.messageShown()
+    vm.onPicked(listOf(PickedImage({ ByteArrayInputStream(jpeg()) }, "image/jpeg")))
+    assertEquals(CaptureMessage.WRITE_FAILED, vm.await { it.message != null && !it.busy }.message)
+
+    // The first page of a new scan cannot even create its session.
+    sql.execSQL("CREATE TRIGGER fail_sessions BEFORE INSERT ON scan_sessions BEGIN SELECT RAISE(ABORT, 'test failure'); END")
+    val fresh = newViewModel()
+    fresh.startSession(ScanKind.DOCUMENT)
+    fresh.onPicked(listOf(PickedImage({ ByteArrayInputStream(jpeg()) }, "image/jpeg")))
+    assertEquals(CaptureMessage.WRITE_FAILED, fresh.await { it.message != null && !it.busy }.message)
+    fresh.messageShown()
+    fresh.onCaptured { it.writeBytes(jpeg()) }
+    assertEquals(CaptureMessage.WRITE_FAILED, fresh.await { it.message != null && !it.busy }.message)
+  }
+
+  @Test
+  fun interruptedCaptureAsksToTryAgain() {
+    val vm = newViewModel()
+    vm.startSession(ScanKind.DOCUMENT)
+
+    vm.onCaptured { throw CaptureInterruptedException() }
+
+    val state = vm.await { it.message != null && !it.busy }
+    assertEquals(CaptureMessage.CAPTURE_INTERRUPTED, state.message)
+    assertEquals(0, state.pageCount)
+  }
+
+  @Test
+  fun fullDiskWhileCopyingThePhotoShowsNoSpace() {
+    val vm = newViewModel()
+    vm.startSession(ScanKind.DOCUMENT)
+
+    vm.onCaptured { throw IOException("write failed: ENOSPC (No space left on device)") }
+
+    assertEquals(CaptureMessage.NO_SPACE, vm.await { it.message != null && !it.busy }.message)
+  }
+
+  @Test
+  fun tooLargeAndUnreadableImagesAreCountedSeparately() {
+    val small =
+      ScanRepository(
+        db = db,
+        scanRoot = File(tmp.root, "scan2"),
+        booksDir = tmp.newFolder("books2"),
+        stripper = MetadataStripper(TempFileJanitor(File(tmp.root, "okumahane-tmp2")), maxSourceBytes = 4_000),
+        usableSpace = { Long.MAX_VALUE / 4 },
+      )
+    val big = {
+      object : InputStream() {
+        private var left = 10_000
+
+        override fun read(): Int = if (left-- > 0) 0 else -1
+      }
+    }
+    val good = jpeg()
+    val vm = newViewModel(scanRepo = small)
+    vm.startSession(ScanKind.DOCUMENT)
+
+    vm.onPicked(
+      listOf(
+        PickedImage(big, "image/jpeg"),
+        PickedImage(big, "image/jpeg"),
+        PickedImage({
+          ByteArrayInputStream(good)
+        }, "image/jpeg"),
+      ),
+    )
+    val onlyLarge = vm.await { it.message != null && !it.busy }
+    assertEquals(CaptureMessage.PICK_TOO_LARGE, onlyLarge.message)
+    assertEquals(2, onlyLarge.messageCount)
+    vm.messageShown()
+
+    vm.onPicked(
+      listOf(
+        PickedImage(big, "image/jpeg"),
+        PickedImage({ ByteArrayInputStream("not an image".toByteArray()) }, "image/jpeg"),
+        PickedImage({ ByteArrayInputStream("still not".toByteArray()) }, "image/jpeg"),
+      ),
+    )
+    val mixed = vm.await { it.message != null && !it.busy }
+    assertEquals(CaptureMessage.PICK_REJECTED, mixed.message)
+    assertEquals("unreadable images", 2, mixed.messageCount)
+    assertEquals("too large images", 1, mixed.messageExtra)
+  }
+
+  @Test
+  fun deleteLastPageRemovesOnlyTheNewestPage() {
+    prefs.edit().putBoolean("always_accept_quad", true).commit()
+    val vm = newViewModel()
+    vm.startSession(ScanKind.DOCUMENT)
+    capture(vm)
+    vm.await { it.pageCount == 1 }
+    capture(vm)
+    val sessionId = vm.await { it.pageCount == 2 && !it.busy }.sessionId!!
+    val keep = pages(sessionId).first().id
+
+    vm.deleteLastPage()
+
+    vm.await { it.pageCount == 1 }
+    assertEquals(listOf(keep), pages(sessionId).map { it.id })
+  }
+
+  @Test
+  fun outlineCheckCanBeTurnedBackOn() {
+    val vm = newViewModel()
+    vm.startSession(ScanKind.DOCUMENT)
+    capture(vm)
+    val first = vm.await { it.pendingQuad != null }
+    vm.acceptQuad(first.pendingQuad!!.pageId, first.pendingQuad!!.quad, alwaysAccept = true)
+    val off = vm.await { it.pendingQuad == null && !it.outlineCheck }
+    assertEquals("turning the check off says how to undo it", CaptureMessage.OUTLINE_CHECK_OFF, off.message)
+
+    vm.setOutlineCheck(true)
+    assertTrue(vm.state.value.outlineCheck)
+    capture(vm)
+    assertNotNull("good outlines are shown again", vm.await { it.pageCount == 2 && it.pendingQuad != null }.pendingQuad)
+    assertTrue(newViewModel().state.value.outlineCheck)
+  }
+
+  @Test
+  fun sessionFinishedElsewhereStopsPicksWithWriteFailed() {
+    val sessionId = runBlocking { repo.createSession(ScanKind.DOCUMENT, "Taslak").id }
+    val vm = newViewModel()
+    vm.resume(sessionId)
+    vm.await { it.sessionId == sessionId }
+    runBlocking { repo.setState(sessionId, ScanState.EXPORTING) }
+
+    vm.onCaptured { it.writeBytes(jpeg()) }
+
+    assertEquals(CaptureMessage.WRITE_FAILED, vm.await { it.message != null && !it.busy }.message)
   }
 
   private companion object {

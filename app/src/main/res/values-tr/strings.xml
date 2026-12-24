@@ -543,4 +543,19 @@
         <item quantity="one">%1$d sayfa</item>
         <item quantity="other">%1$d sayfa</item>
     </plurals>
+    <string name="scan_capture_interrupted">Fotoğraf çekilmedi. Tekrar deneyin.</string>
+    <string name="scan_outline_check_off">Kenar kontrolü kapandı. Menüden yeniden açabilirsiniz.</string>
+    <string name="scan_outline_check_undo">Geri al</string>
+    <string name="scan_outline_check">Her çekimden sonra kenarları kontrol et</string>
+    <string name="scan_more_options">Diğer seçenekler</string>
+    <string name="scan_delete_last_page">Son sayfayı sil</string>
+    <string name="scan_delete_last_page_confirm">%1$d. sayfa silinsin mi? Bu işlem geri alınamaz.</string>
+    <string name="scan_delete_confirm">Sil</string>
+    <string name="scan_draft_delete">Taramayı sil</string>
+    <string name="scan_draft_delete_confirm">“%1$s” ve tüm sayfaları silinsin mi? Bu işlem geri alınamaz.</string>
+    <string name="scan_preview_unavailable">Bu fotoğraf gösterilemiyor. Kabul ile olduğu gibi saklanır.</string>
+    <plurals name="scan_pick_too_large">
+        <item quantity="one">%1$d görüntü çok büyük (80 MB üstü), atlandı</item>
+        <item quantity="other">%1$d görüntü çok büyük (80 MB üstü), atlandı</item>
+    </plurals>
 </resources>

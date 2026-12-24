@@ -1,7 +1,6 @@
 package dev.davidv.translator.library.scan.capture
 
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import android.text.format.DateUtils
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -20,6 +19,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -29,12 +29,16 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -59,6 +63,7 @@ import dev.davidv.translator.library.scan.session.ScanRepository
 import dev.davidv.translator.library.scan.session.ScanState
 import dev.davidv.translator.library.scan.session.scanKind
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 
@@ -70,8 +75,8 @@ private class DraftSummary(
 
 /**
  * "Unfinished scans": the drafts, most recently changed first, each with its first page, page
- * count and last change, and a way to start a new scan of either kind. Drafts are kept until the
- * user exports them; nothing here deletes one.
+ * count and last change, and a way to start a new scan of either kind. A draft is kept until the
+ * user exports it or deletes it here, after a confirmation.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -83,6 +88,28 @@ fun ScanDraftsScreen(
 ) {
   val drafts by remember(repo) { repo.observeDrafts() }.collectAsState(initial = emptyList())
   val open = drafts.filter { it.state == ScanState.DRAFT.name }
+  val scope = rememberCoroutineScope()
+  var deleting by remember { mutableStateOf<ScanSessionEntity?>(null) }
+  deleting?.let { draft ->
+    AlertDialog(
+      onDismissRequest = { deleting = null },
+      text = { Text(stringResource(R.string.scan_draft_delete_confirm, draft.title)) },
+      confirmButton = {
+        TextButton(
+          onClick = {
+            deleting = null
+            scope.launch { repo.deleteDraft(draft.id) }
+          },
+          modifier = Modifier.heightIn(min = 48.dp).testTag("scan-draft-delete-confirm"),
+        ) { Text(stringResource(R.string.scan_delete_confirm)) }
+      },
+      dismissButton = {
+        TextButton(onClick = { deleting = null }, modifier = Modifier.heightIn(min = 48.dp)) {
+          Text(stringResource(R.string.common_cancel))
+        }
+      },
+    )
+  }
   Scaffold(
     topBar = {
       TopAppBar(
@@ -144,7 +171,7 @@ fun ScanDraftsScreen(
             )
           }
         }
-        items(open, key = { it.id }) { draft -> DraftRow(draft, repo, onResume) }
+        items(open, key = { it.id }) { draft -> DraftRow(draft, repo, onResume, onDelete = { deleting = draft }) }
       }
     }
   }
@@ -155,6 +182,7 @@ private fun DraftRow(
   draft: ScanSessionEntity,
   repo: ScanRepository,
   onResume: (String) -> Unit,
+  onDelete: () -> Unit,
 ) {
   val summary by produceState<DraftSummary?>(null, draft.id, draft.updatedAt) {
     val pages = repo.pages(draft.id)
@@ -196,7 +224,7 @@ private fun DraftRow(
       ) {
         val thumbnail by produceState<Bitmap?>(null, summary?.firstPage?.path) {
           val file = summary?.firstPage ?: return@produceState
-          value = withContext(Dispatchers.IO) { decodeSmall(file) }
+          value = withContext(Dispatchers.IO) { decodeSampled(file, SMALL_SIDE) }
         }
         thumbnail?.let {
           Image(
@@ -222,20 +250,14 @@ private fun DraftRow(
         color = MaterialTheme.colorScheme.primary,
         modifier = Modifier.padding(start = 8.dp),
       )
+      IconButton(onClick = onDelete, modifier = Modifier.padding(start = 4.dp).size(48.dp).testTag("scan-draft-delete-${draft.id}")) {
+        Icon(
+          painterResource(R.drawable.delete),
+          contentDescription = stringResource(R.string.scan_draft_delete),
+          tint = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+      }
     }
-  }
-}
-
-private fun decodeSmall(file: File): Bitmap? {
-  val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-  BitmapFactory.decodeFile(file.path, bounds)
-  if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
-  var sample = 1
-  while (minOf(bounds.outWidth, bounds.outHeight) / (sample * 2) >= SMALL_SIDE) sample *= 2
-  return try {
-    BitmapFactory.decodeFile(file.path, BitmapFactory.Options().apply { inSampleSize = sample })
-  } catch (_: OutOfMemoryError) {
-    null
   }
 }
 

@@ -90,8 +90,10 @@ internal fun QuadConfirmSheet(
   onCorrect: () -> Unit,
   modifier: Modifier = Modifier,
 ) {
+  var previewFailed by remember(pending.image) { mutableStateOf(false) }
   val preview by produceState<PreviewImage?>(null, pending.image) {
     value = withContext(Dispatchers.IO) { loadPreview(pending.image) }
+    previewFailed = value == null
   }
   var corners by remember(pending.pageId) { mutableStateOf<List<Offset>?>(null) }
   var edited by remember(pending.pageId) { mutableStateOf(false) }
@@ -117,7 +119,15 @@ internal fun QuadConfirmSheet(
       val imageArea: @Composable (Modifier) -> Unit = { modifier ->
         Box(modifier.background(Color.Black), contentAlignment = Alignment.Center) {
           val loaded = preview
-          if (loaded == null) {
+          if (loaded == null && previewFailed) {
+            Text(
+              stringResource(R.string.scan_preview_unavailable),
+              color = Color.White,
+              style = MaterialTheme.typography.bodyLarge,
+              textAlign = TextAlign.Center,
+              modifier = Modifier.padding(24.dp).semantics { liveRegion = LiveRegionMode.Polite }.testTag("scan-quad-unavailable"),
+            )
+          } else if (loaded == null) {
             CircularProgressIndicator()
           } else {
             val size = IntSize(loaded.bitmap.width, loaded.bitmap.height)
@@ -224,7 +234,10 @@ private fun DocumentQuad.scaled(factor: Float): DocumentQuad =
     bottomLeft = DocumentPoint(bottomLeft.x * factor, bottomLeft.y * factor),
   )
 
-/** Decodes [file] at a power-of-two reduction to at most about [PREVIEW_MAX_SIDE] pixels. */
+/**
+ * Decodes [file] at a power-of-two reduction to at most about [PREVIEW_MAX_SIDE] pixels; null when
+ * it cannot be read or memory runs out.
+ */
 private fun loadPreview(file: File): PreviewImage? {
   val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
   BitmapFactory.decodeFile(file.path, bounds)
@@ -232,6 +245,11 @@ private fun loadPreview(file: File): PreviewImage? {
   var sample = 1
   while (maxOf(bounds.outWidth, bounds.outHeight) / (sample * 2) >= PREVIEW_MAX_SIDE) sample *= 2
   val options = BitmapFactory.Options().apply { inSampleSize = sample }
-  val bitmap = BitmapFactory.decodeFile(file.path, options) ?: return null
+  val bitmap =
+    try {
+      BitmapFactory.decodeFile(file.path, options)
+    } catch (_: OutOfMemoryError) {
+      null
+    } ?: return null
   return PreviewImage(bitmap, bitmap.asImageBitmap(), bitmap.width.toFloat() / bounds.outWidth)
 }

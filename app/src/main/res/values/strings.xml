@@ -582,4 +582,19 @@
         <item quantity="one">%1$d page</item>
         <item quantity="other">%1$d pages</item>
     </plurals>
+    <string name="scan_capture_interrupted">The photo wasn\'t taken. Try again.</string>
+    <string name="scan_outline_check_off">Edge check is off. You can turn it on again from the menu.</string>
+    <string name="scan_outline_check_undo">Undo</string>
+    <string name="scan_outline_check">Check edges after each photo</string>
+    <string name="scan_more_options">More options</string>
+    <string name="scan_delete_last_page">Delete last page</string>
+    <string name="scan_delete_last_page_confirm">Delete page %1$d? This can\'t be undone.</string>
+    <string name="scan_delete_confirm">Delete</string>
+    <string name="scan_draft_delete">Delete scan</string>
+    <string name="scan_draft_delete_confirm">Delete “%1$s” and all its pages? This can\'t be undone.</string>
+    <string name="scan_preview_unavailable">This photo can\'t be shown. Accept keeps it as it is.</string>
+    <plurals name="scan_pick_too_large">
+        <item quantity="one">%1$d image is too large (over 80 MB) and was skipped</item>
+        <item quantity="other">%1$d images are too large (over 80 MB) and were skipped</item>
+    </plurals>
 </resources>
