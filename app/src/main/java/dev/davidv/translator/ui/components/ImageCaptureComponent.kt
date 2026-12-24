@@ -31,9 +31,12 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import com.yalantis.ucrop.UCrop
@@ -63,10 +66,34 @@ private val filePickerMimeTypes =
     "text/x-subrip",
   )
 
-private data class PendingImageImport(
+internal data class PendingImageImport(
   val sourceUri: Uri?,
   val cropOutputUri: Uri,
 )
+
+/** The crop in progress: what to delete when it ends and the image a mode switch reopens. */
+internal class CropState(
+  val pending: MutableState<PendingImageImport?>,
+  val activeSource: MutableState<Uri?>,
+)
+
+// Saved as [sourceUri, cropOutputUri]; Uri is Parcelable, so the list can be saved as it is.
+private val pendingImportSaver =
+  Saver<PendingImageImport?, List<Uri?>>(
+    save = { pending -> pending?.let { listOf(it.sourceUri, it.cropOutputUri) } },
+    restore = { saved -> saved[1]?.let { PendingImageImport(sourceUri = saved[0], cropOutputUri = it) } },
+  )
+
+/**
+ * Saved across recreation: leaving the portrait camera rotates the screen back while the crop
+ * screen is open, and the crop result must still find the camera photo to delete.
+ */
+@Composable
+internal fun rememberCropState(): CropState =
+  CropState(
+    pending = rememberSaveable(stateSaver = pendingImportSaver) { mutableStateOf(null) },
+    activeSource = rememberSaveable { mutableStateOf(null) },
+  )
 
 private fun createTemporaryImageUri(
   context: Context,
@@ -122,7 +149,8 @@ fun rememberImageSourceActions(
 ): ImageSourceActions {
   val context = LocalContext.current
   val scope = rememberCoroutineScope()
-  val pendingImport = remember { mutableStateOf<PendingImageImport?>(null) }
+  val cropState = rememberCropState()
+  val pendingImport = cropState.pending
 
   val colorScheme = MaterialTheme.colorScheme
   val toolbarColor = colorScheme.surface.toArgb()
@@ -130,7 +158,7 @@ fun rememberImageSourceActions(
   val activeWidgetColor = colorScheme.primary.toArgb()
   val rootBackgroundColor = colorScheme.background.toArgb()
 
-  val activeSourceUri = remember { mutableStateOf<Uri?>(null) }
+  val activeSourceUri = cropState.activeSource
   val cropLauncherState = remember { mutableStateOf<((Intent) -> Unit)?>(null) }
 
   fun buildRectIntent(

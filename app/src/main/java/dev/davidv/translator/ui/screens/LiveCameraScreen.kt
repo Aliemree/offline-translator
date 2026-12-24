@@ -166,6 +166,25 @@ private val DEBUG_SHOW_TRACKER_STATUS: Boolean = dev.davidv.translator.BuildConf
 /** New empty file for a "Freeze and translate" photo, in the shareable scratch directory. */
 internal fun newCameraCaptureFile(context: Context): File = scratchFiles(context).newFile(CAMERA_CAPTURE_PREFIX, ".jpg")
 
+/**
+ * Holds the activity in portrait while composed. A recreation keeps the lock: on a display that
+ * cannot rotate, the lock itself recreates the activity, and unlocking then would recreate it
+ * again without end. Leaving the screen for good gives the orientation back.
+ */
+@Composable
+internal fun LockPortraitWhileShown() {
+  val context = LocalContext.current
+  DisposableEffect(Unit) {
+    val activity = context as? Activity
+    activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+    onDispose {
+      if (activity?.isChangingConfigurations == false) {
+        activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+      }
+    }
+  }
+}
+
 @Composable
 fun LiveCameraScreen(
   from: Language,
@@ -184,13 +203,7 @@ fun LiveCameraScreen(
   val context = LocalContext.current
   BackHandler { onClose() }
 
-  DisposableEffect(Unit) {
-    val activity = context as? Activity
-    activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
-    onDispose {
-      activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
-    }
-  }
+  LockPortraitWhileShown()
 
   // Without the camera an image from the gallery takes the same crop-and-translate path.
   val pickImage =
