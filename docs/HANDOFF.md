@@ -16,7 +16,7 @@ Son güncelleme: 2026-12-23. Bu dosya bağlam sıkıştırması veya yeni oturum
   1. Scratchpad yedeği `~/OkumaHane-scratch-yedek/` (2,7 GB; derleme klasörleri hariç). Betikler eski mutlak yolu kullanır; aynı yola geri koy: `S=/private/tmp/claude-501/-Users-ali-ali-workplace-offline-translator/93ff8a29-7334-4936-96ba-0feef714402c/scratchpad; mkdir -p $S && rsync -a ~/OkumaHane-scratch-yedek/ $S/`. Rust hedef klasörleri ilk derlemede yeniden oluşur (yerel .so ~8 dk; mac-check ilk koşu uzun).
   2. Yeni oturumda iş akışı önbelleği (resumeFromRunId) çalışmaz. Script dosyaları `~/.claude/projects/.../workflows/scripts/` altında kalır: TE script'inde Close-T10 adımını sil ve döngüyü `n = 11`'den başlat (Task 11 fix-round 2'den itibaren; önce `git log` ve `task-11-report.md` oku); Osmanlıca script'inde döngüyü `[4, 5, 6, 7]` yap ve preflight adımını atla (preflight.md hazır).
   3. Emülatörleri başlat: `emulator -avd t14 -no-window -no-audio -no-snapshot-save -gpu swiftshader_indirect -port 5556` ve aynı şekilde `t15 -port 5558`. tabA9 (5554) kullanıcının; artık serbest ama release uygulaması kaldırılmaz.
-- Disk: boş ~17 GB (temizlik 2 yapıldı). 12 GB altına inerse defterdeki listeye göre temizle.
+- Disk: boş ~28 GB (temizlik 3: tüm Rust target, app/build ve mac-check hedefleri silindi; ilk yerel .so derlemesi ~8 dk, mac-check ilk koşu ~10 dk yeniden oluşturur; jniLibs/arm64-v8a/libbindings.so duruyor). 12 GB altına inerse defterdeki listeye göre temizle.
 
 ## ANLIK DURUM — 2026-12-24 (compact öncesi, EN GÜNCEL; yukarıdakilerden önce bunu oku)
 - Ultracode AÇIK (kullanıcı): her önemli iş Workflow ile (uygula → 2–3 mercekli inceleme → düzeltme → doğrulama).
