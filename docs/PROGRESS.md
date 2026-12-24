@@ -161,3 +161,11 @@ Kaynak: `.superpowers/sdd/2026-12-23-m3-m4-narration/` (defter, görev raporlar�
 - Emülatör: Sindbad sayfa 1–2 okunur; fa, he, ja, de paketleri okuyucudan indirildi, çeviriler okunur. Ekran görüntüleri `~/OkumaHane-ekranlar/manuel-tur-1/arapca-duzeltme/`.
 - Rapor: `.superpowers/sdd/2026-12-23-scanner-handwriting/arabic-garbage-report.md`.
 - Bekleyen: Tab A9'da tekrar; canlı kamera izleyicisi eski oturumu tutar (düzeltilmedi); asıl düzeltme slimt'te (fork kararı kullanıcıda).
+
+## 2026-12-24 — Osmanlıca O0 Task 1: `ota` normalleştirme ve `ota_eval` (kod tamam; masaüstü birim test kanıtı; cihaz işi yok)
+- Commitler: df92ba6 (ilk), inceleme düzeltmeleri bu bölümün commit'inde.
+- Yerel `.so` denemesi: so-build.sh 50 s, 41.3 MB, undefined-symbol check OK (Gradle `buildBindingsAarch64`, varsayılan özellikler, `ota` dahil). Yerel Rust gerektiren turlar yerelde yapılabilir.
+- Plan farkı: `htr_eval` örneği depoda yoktu (TE Task 15 gelmedi). `examples/common/metrics.rs` sıfırdan yazıldı; "htr_eval ile aynı davranış" doğrulanamaz. Plan vektörü ("ılık su","ilik su") CER 1/7 değil 2/7; test 2/7 bekler, TE T15 de 2/7 kullanmalı.
+- Testler: `cargo test --lib ota::` 14/14; `--features scan-eval --example ota_eval` 11/11; clippy temiz. CI `rust-host` adımı ikisini de koşar.
+- Bilinen risk: Arapça tanıyıcı Arapça-Hint rakamlarını ters sırada verir (resim ١٢٩٣ → ٣٩٢١). Ölçüm bunu hata sayar; düzeltme O2 (Task 7). Spec bölüm 16, madde 11.
+- `ota_eval` yalnız tek sütunlu sayfa okur; manifest `"columns" > 1` reddedilir (Takvîm-i Vekâyi gibi iki sütunlu sayfa için sütun bölme yok).

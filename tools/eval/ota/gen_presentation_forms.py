@@ -4,9 +4,10 @@ app/src/main/bindings/src/ota/normalize.rs.
 
 Source: the compatibility decompositions tagged <isolated>, <initial>,
 <medial> or <final> in UnicodeData for U+FB50-U+FDFF and U+FE70-U+FEFF.
-U+0020 is dropped from a decomposition (isolated harakat such as U+FE70 and
-spaced ligatures such as U+FDFA keep only their marks and letters); code
-points without such a decomposition are not listed and stay unchanged.
+Leading and trailing U+0020 are dropped from a decomposition (isolated
+harakat such as U+FE70 keep only their marks); spaces between the words of a
+ligature such as U+FDFA are kept, so word boundaries survive. Code points
+without such a decomposition are not listed and stay unchanged.
 The decomposition is single-level, so precomposed letters such as U+0622 or
 U+0626 inside a ligature are kept as they are.
 
@@ -29,7 +30,11 @@ def table():
             parts = unicodedata.decomposition(chr(cp)).split()
             if not parts or parts[0] not in TAGS:
                 continue
-            letters = [int(p, 16) for p in parts[1:] if int(p, 16) != 0x20]
+            letters = [int(p, 16) for p in parts[1:]]
+            while letters and letters[0] == 0x20:
+                letters.pop(0)
+            while letters and letters[-1] == 0x20:
+                letters.pop()
             if letters:
                 rows.append((cp, letters))
     return rows

@@ -2,8 +2,11 @@
 //! ground truth.
 //!
 //! A set is a directory of `NAME.png` / `NAME.jpg` images (single lines or
-//! whole pages), each with a `NAME.gt.txt` ground truth next to it, and an
-//! optional `manifest.json`. Images without ground truth are counted as
+//! whole single-column pages), each with a `NAME.gt.txt` ground truth next
+//! to it, and an optional `manifest.json`. Pages with two or more text
+//! columns are not supported: rows are grouped by height across the whole
+//! page, so the lines of side-by-side columns would interleave. A manifest
+//! with `"columns"` greater than 1 is refused. Images without ground truth are counted as
 //! skipped. Both sides are compared after `eval_normalize`; the report holds
 //! numbers and file names only, never recognized or ground-truth text.
 //!
@@ -19,14 +22,20 @@
 //! is built directly with `PpocrEngine::load` because the catalog that
 //! `ocr_page_lines` resolves the same files through exists only on a device.
 //! Lines are read top to bottom (right to left within a row) and joined.
+//! Digits are compared as Arabic-Indic digits on both sides, so ground truth
+//! typed with `0`–`9` matches a page printed with `٠`–`٩`.
 //!
 //! Report fields: `cer`, `wer` (on normalized text; with `--latin-fold` also
 //! circumflex-folded), `cer_folded` (presentation forms and Latin circumflex
 //! folded on both sides), `confusion` (substitutions inside the dot and
 //! letter-shape groups), `calibration` and `flag_rate` (null with a reason
-//! when the engine reports no word-level flags), `ms_per_page` (recognition
-//! only; model loading is `load_ms`), `peak_rss_mb` (null when the platform
-//! does not report it) and `label`. The label comes from `--label` or the
+//! when the engine reports no word-level flags), `ms_per_page` (detection
+//! and recognition; image decoding and model loading, `load_ms`, are
+//! excluded), `peak_rss_mb` (null when the platform does not report it),
+//! `empty_hyp` (items whose recognized text is empty after normalization)
+//! and `no_boxes` (items where the detector found no text box, a detection
+//! failure rather than a recognition error), and `label`. Each `per_item`
+//! entry holds `boxes` and `hyp_chars` next to its rates. The label comes from `--label` or the
 //! set's `manifest.json`; without one the run stops, so no number leaves
 //! without its provenance.
 
@@ -42,7 +51,6 @@ use std::time::Instant;
 use bindings::ota::normalize::{eval_normalize, fold_latin_circumflex, fold_presentation_forms};
 use serde_json::{Value, json};
 use translator::PpocrScript;
-use translator::ocr::RecognizedTextLine;
 use translator_ocr::ppocr::{PpocrEngine, PpocrProfile, PpocrRecognizerSpec};
 
 const DETECTOR: &str = "PP-OCRv5_mobile_det_int8.mnn";
@@ -54,9 +62,17 @@ const NO_HUMAN_CHECK_NOTE: &str = "insan doğrulaması yok";
 
 /// Letters that differ only by dots or a small stroke, after `eval_normalize`
 /// (which already merges `ك` into `ک` and `ي`/`ى` into `ی`).
-const CONFUSION_GROUPS: [(&str, &[char]); 4] = [
+const CONFUSION_GROUPS: [(&str, &[char]); 12] = [
     ("ب/ت/ث/ن/ی", &['ب', 'ت', 'ث', 'ن', 'ی']),
-    ("ك/ک/گ", &['ك', 'ک', 'گ']),
+    ("ج/چ/ح/خ", &['ج', 'چ', 'ح', 'خ']),
+    ("د/ذ", &['د', 'ذ']),
+    ("ر/ز/ژ", &['ر', 'ز', 'ژ']),
+    ("س/ش", &['س', 'ش']),
+    ("ص/ض", &['ص', 'ض']),
+    ("ط/ظ", &['ط', 'ظ']),
+    ("ع/غ", &['ع', 'غ']),
+    ("ف/ق", &['ف', 'ق']),
+    ("ک/گ/ڭ", &['ک', 'گ', 'ڭ']),
     ("ه/ة", &['ه', 'ة']),
     ("و/ۋ", &['و', 'ۋ']),
 ];
@@ -222,6 +238,15 @@ fn provenance(set: &Path, cli_label: Option<&str>) -> Result<(String, Vec<&'stat
         .as_ref()
         .and_then(|m| m.get("label"))
         .and_then(Value::as_str);
+    let columns = manifest
+        .as_ref()
+        .and_then(|m| m.get("columns"))
+        .and_then(Value::as_u64);
+    if let Some(n) = columns.filter(|&n| n > 1) {
+        return Err(format!(
+            "manifest.json: {n} columns; ota_eval reads single-column pages only"
+        ));
+    }
     let label = match cli_label {
         Some(l) => l.to_string(),
         None => match manifest_label {
@@ -273,31 +298,40 @@ fn load_baseline(models: &Path) -> Result<PpocrEngine, String> {
     .map_err(|e| format!("loading the Arabic OCR engine: {e}"))
 }
 
-fn recognize_baseline(engine: &PpocrEngine, image: &Path) -> Result<String, String> {
-    let image = image::open(image).map_err(|e| format!("{}: {e}", image.display()))?;
+/// Recognized text in reading order and the number of detected boxes.
+fn recognize_baseline(
+    engine: &PpocrEngine,
+    image: &image::DynamicImage,
+) -> Result<(String, usize), String> {
     let boxes = engine
-        .detect_only_image(&image, PpocrProfile::Still)
+        .detect_only_image(image, PpocrProfile::Still)
         .map_err(|e| format!("detection: {e}"))?;
     let scripts = vec![PpocrScript::Arabic; boxes.len()];
     let lines = engine
-        .recognize_text_in_boxes_image(&image, &boxes, &scripts, PpocrProfile::Still, None)
+        .recognize_text_in_boxes_image(image, &boxes, &scripts, PpocrProfile::Still, None)
         .map_err(|e| format!("recognition: {e}"))?;
-    Ok(reading_order_text(lines))
+    let text = reading_order_text(
+        lines
+            .into_iter()
+            .map(|l| (l.rect.top, l.rect.bottom, l.rect.right, l.text))
+            .collect(),
+    );
+    Ok((text, boxes.len()))
 }
 
-/// Joins recognized lines top to bottom; lines whose vertical centres lie
-/// within half a line height of each other form one row, read right to
-/// left. Blank lines are dropped.
-fn reading_order_text(lines: Vec<RecognizedTextLine>) -> String {
-    let mut lines: Vec<RecognizedTextLine> = lines
+/// Joins recognized lines, given as `(top, bottom, right, text)`, top to
+/// bottom; lines whose vertical centres lie within half a line height of
+/// each other form one row, read right to left. Blank lines are dropped.
+fn reading_order_text(lines: Vec<(u32, u32, u32, String)>) -> String {
+    let mut lines: Vec<(u32, u32, u32, String)> = lines
         .into_iter()
-        .filter(|l| !l.text.trim().is_empty())
+        .filter(|l| !l.3.trim().is_empty())
         .collect();
-    let centre = |l: &RecognizedTextLine| (l.rect.top + l.rect.bottom) as f32 / 2.0;
+    let centre = |l: &(u32, u32, u32, String)| (l.0 + l.1) as f32 / 2.0;
     lines.sort_by(|a, b| centre(a).total_cmp(&centre(b)));
-    let mut rows: Vec<Vec<RecognizedTextLine>> = Vec::new();
+    let mut rows: Vec<Vec<(u32, u32, u32, String)>> = Vec::new();
     for line in lines {
-        let height = line.rect.bottom.saturating_sub(line.rect.top).max(1) as f32;
+        let height = line.1.saturating_sub(line.0).max(1) as f32;
         match rows.last_mut() {
             Some(row) if (centre(&line) - centre(&row[0])).abs() < height / 2.0 => row.push(line),
             _ => rows.push(vec![line]),
@@ -305,11 +339,8 @@ fn reading_order_text(lines: Vec<RecognizedTextLine>) -> String {
     }
     rows.into_iter()
         .map(|mut row| {
-            row.sort_by(|a, b| b.rect.right.cmp(&a.rect.right));
-            row.into_iter()
-                .map(|l| l.text)
-                .collect::<Vec<_>>()
-                .join(" ")
+            row.sort_by(|a, b| b.2.cmp(&a.2));
+            row.into_iter().map(|l| l.3).collect::<Vec<_>>().join(" ")
         })
         .collect::<Vec<_>>()
         .join("\n")
@@ -325,9 +356,10 @@ struct GroupConfusion {
 }
 
 fn add_confusion(groups: &mut BTreeMap<&'static str, GroupConfusion>, gt: &str, hyp: &str) {
+    let pairs = metrics::align_chars(gt, hyp);
     for (name, letters) in CONFUSION_GROUPS {
         let entry = groups.entry(name).or_default();
-        for (g, h) in metrics::align_chars(gt, hyp) {
+        for &(g, h) in &pairs {
             let Some(g) = g else { continue };
             if !letters.contains(&g) {
                 continue;
@@ -410,11 +442,14 @@ fn run(args: &Args) -> Result<Value, String> {
     let mut confusion = BTreeMap::new();
     let mut times = Vec::new();
     let mut per_item = Vec::new();
+    let (mut empty_hyp, mut no_boxes) = (0usize, 0usize);
     for item in &items {
         let gt_raw =
             std::fs::read_to_string(&item.gt).map_err(|e| format!("{}: {e}", item.gt.display()))?;
+        let image =
+            image::open(&item.image).map_err(|e| format!("{}: {e}", item.image.display()))?;
         let t = Instant::now();
-        let hyp_raw = recognize_baseline(&engine, &item.image)?;
+        let (hyp_raw, boxes) = recognize_baseline(&engine, &image)?;
         let ms = t.elapsed().as_secs_f64() * 1000.0;
         times.push(ms);
         let mut gt = eval_normalize(&gt_raw);
@@ -424,10 +459,15 @@ fn run(args: &Args) -> Result<Value, String> {
             hyp = fold_latin_circumflex(&hyp);
         }
         add_confusion(&mut confusion, &gt, &hyp);
+        let hyp_chars = char_count(&hyp);
+        empty_hyp += usize::from(hyp_chars == 0);
+        no_boxes += usize::from(boxes == 0);
         per_item.push(json!({
             "file": item.image.file_name().and_then(|n| n.to_str()).unwrap_or(""),
             "cer": finite_or_null(metrics::cer(&gt, &hyp)),
             "wer": finite_or_null(metrics::wer(&gt, &hyp)),
+            "boxes": boxes,
+            "hyp_chars": hyp_chars,
             "ms": ms,
         }));
         gts_folded.push(fold_latin_circumflex(&eval_normalize(
@@ -444,7 +484,7 @@ fn run(args: &Args) -> Result<Value, String> {
     let cer_folded = set_rate(&gts_folded, &hyps_folded, metrics::cer, char_count);
     let no_flags = "baseline-ar reports line confidence only, no word-level flags";
     Ok(json!({
-        "set": args.set.display().to_string(),
+        "set": set_name(&args.set),
         "mode": "ocr",
         "engine": "baseline-ar",
         "label": label,
@@ -453,10 +493,14 @@ fn run(args: &Args) -> Result<Value, String> {
         "skipped_without_gt": skipped,
         "gt_chars": gts.iter().map(|g| char_count(g)).sum::<usize>(),
         "latin_fold": args.latin_fold,
-        "lex": args.lex.as_ref().map(|p| p.display().to_string()),
+        "lex": Value::Null,
+        "lex_reason": if args.lex.is_some() { "--lex given but unused: ocr mode reads no lexicon" } else { "ocr mode reads no lexicon" },
         "cer": finite_or_null(cer),
         "wer": finite_or_null(wer),
         "cer_folded": finite_or_null(cer_folded),
+        "empty_hyp": empty_hyp,
+        "no_boxes": no_boxes,
+        "no_boxes_rate": no_boxes as f64 / items.len() as f64,
         "confusion": confusion_json(&confusion),
         "calibration": Value::Null,
         "calibration_reason": no_flags,
@@ -491,6 +535,14 @@ fn set_rate(
         return if errors == 0.0 { 0.0 } else { 1.0 };
     }
     errors / total as f64
+}
+
+/// Folder name of the set only, so a report never carries a local path.
+fn set_name(set: &Path) -> String {
+    set.file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("")
+        .to_string()
 }
 
 fn char_count(s: &str) -> usize {
@@ -592,8 +644,13 @@ mod tests {
         assert_eq!(dots.gt, 2);
         assert_eq!(dots.confused, 1);
         assert_eq!(dots.pairs.get("ت→ن"), Some(&1));
-        assert_eq!(groups["ك/ک/گ"].gt, 1);
-        assert_eq!(groups["ك/ک/گ"].confused, 0);
+        assert_eq!(groups["ک/گ/ڭ"].gt, 1);
+        assert_eq!(groups["ک/گ/ڭ"].confused, 0);
+        let mut groups = BTreeMap::new();
+        add_confusion(&mut groups, "شرح", "سزخ");
+        assert_eq!(groups["س/ش"].pairs.get("ش→س"), Some(&1));
+        assert_eq!(groups["ر/ز/ژ"].pairs.get("ر→ز"), Some(&1));
+        assert_eq!(groups["ج/چ/ح/خ"].pairs.get("ح→خ"), Some(&1));
         // A substitution across groups is not a dot confusion.
         let mut groups = BTreeMap::new();
         add_confusion(&mut groups, "ب", "و");
@@ -626,6 +683,47 @@ mod tests {
             char_count,
         );
         assert!((rate - 0.25).abs() < 1e-12);
+    }
+
+    #[test]
+    fn reading_order_is_right_to_left_then_top_to_bottom() {
+        let line = |top, bottom, right, text: &str| (top, bottom, right, text.to_string());
+        // Two boxes on one row (the right one first) and one row below.
+        let lines = vec![
+            line(100, 140, 300, "سفلی"),
+            line(10, 50, 150, "صول"),
+            line(12, 48, 400, "صاغ"),
+            line(60, 90, 200, "  "),
+        ];
+        assert_eq!(reading_order_text(lines), "صاغ صول\nسفلی");
+    }
+
+    #[test]
+    fn digits_and_decomposed_hamza_compare_equal() {
+        let gt = eval_normalize("سنه 1293 خانه\u{0654}");
+        let hyp = eval_normalize("سنه ١٢٩٣ خانۀ");
+        assert_eq!(metrics::cer(&gt, &hyp), 0.0);
+    }
+
+    #[test]
+    fn multi_column_sets_and_local_paths_stay_out() {
+        let dir = std::env::temp_dir().join(format!("ota_eval_cols_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("manifest.json"),
+            r#"{"label":"public-domain","columns":2}"#,
+        )
+        .unwrap();
+        assert!(provenance(&dir, None).is_err());
+        std::fs::write(
+            dir.join("manifest.json"),
+            r#"{"label":"public-domain","columns":1}"#,
+        )
+        .unwrap();
+        assert!(provenance(&dir, None).is_ok());
+        assert_eq!(set_name(&dir), dir.file_name().unwrap().to_str().unwrap());
+        assert!(!set_name(&dir).contains('/'));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

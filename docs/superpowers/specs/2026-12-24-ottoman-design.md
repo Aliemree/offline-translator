@@ -604,6 +604,7 @@ Tahmini süre: 12–16 saat ajan çalışması. Bu tahmin sözlük işinin zaman
 8. **MNN-LLM yokluğu** Rika'yı engelleyebilir. Önlem: O6 fizibilite adımı; "desteklenmiyor" meşru sonuçtur.
 9. **Upstream katalog ayrışması.** `ota` upstream'de yok. Önlem: uygulamaya ait liste; upstream katalog değişmez.
 10. **Ekip içi bilgi.** Osmanlıca okuyabilen bir doğrulayıcı olmadan gerçek CER doğru metni zayıf kalır (açık soru 1).
+11. **Rakam sırası.** Arapça tanıyıcı Arapça-Hint rakam dizisini ters sırada verir (resimde ١٢٩٣, çıktı ٣٩٢١). Her tarih yanlış okunur. Ölçüm bu hatayı doğru sayar (4 rakamlı tarih, 17 harflik satırda CER 0,235). Önlem: O2 (Task 7) satır sonrası rakam dizisini ters çevirme kuralı ve test; düzelene kadar tarih GUESS işaretlidir.
 
 ## 17. M5–M7 ilişkisi
 

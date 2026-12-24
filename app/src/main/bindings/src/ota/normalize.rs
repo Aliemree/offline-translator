@@ -2,28 +2,62 @@
 //! measurement. None of these functions change the text shown to the reader;
 //! they build comparison keys only.
 
-/// Lookup key of one word: the kef and ye variants are unified (`ك`/`ک` → `ک`,
-/// `ي`/`ى`/`ی` → `ی`), harakat (U+064B–U+065F, U+0670), tatweel (U+0640) and
-/// the zero-width joiners (U+200C, U+200D) are removed, and extended
-/// Arabic-Indic digits (U+06F0–U+06F9) become Arabic-Indic digits
-/// (U+0660–U+0669). Precomposed hamza letters (`ئ`, `ؤ`, `أ`, `إ`) are kept,
-/// because the hamza there spells a letter.
+/// Lookup key of one word: a letter followed by a combining madda or hamza
+/// (U+0653–U+0655, possibly after other harakat) becomes its precomposed
+/// letter (`ا`+`ٔ` → `أ`, `ه`+`ٔ` → `ۀ`, `ی`+`ٔ` → `ئ`, …), so decomposed and
+/// precomposed spellings share a key; the kef and ye variants are unified
+/// (`ك`/`ک` → `ک`, `ي`/`ى`/`ی` → `ی`); harakat (U+064B–U+065F, U+0670),
+/// tatweel (U+0640) and the zero-width joiners (U+200C, U+200D) are removed;
+/// and extended Arabic-Indic digits (U+06F0–U+06F9) become Arabic-Indic
+/// digits (U+0660–U+0669). Precomposed hamza letters (`ئ`, `ؤ`, `أ`, `إ`,
+/// `آ`, `ۀ`) are kept, because the hamza there spells a letter.
 pub fn key_form(word: &str) -> String {
-    word.chars()
-        .filter_map(|c| match c {
-            '\u{0643}' => Some('\u{06A9}'),
-            '\u{064A}' | '\u{0649}' => Some('\u{06CC}'),
-            '\u{064B}'..='\u{065F}' | '\u{0670}' | '\u{0640}' | '\u{200C}' | '\u{200D}' => None,
-            '\u{06F0}'..='\u{06F9}' => char::from_u32(c as u32 - 0x06F0 + 0x0660),
-            _ => Some(c),
-        })
-        .collect()
+    let mut out: Vec<char> = Vec::with_capacity(word.len());
+    for c in word.chars() {
+        match c {
+            '\u{0653}'..='\u{0655}' => {
+                if let Some(last) = out.last_mut()
+                    && let Some(composed) = compose_hamza(*last, c)
+                {
+                    *last = composed;
+                }
+            }
+            '\u{064B}'..='\u{065F}' | '\u{0670}' | '\u{0640}' | '\u{200C}' | '\u{200D}' => {}
+            '\u{0643}' => out.push('\u{06A9}'),
+            '\u{064A}' | '\u{0649}' => out.push('\u{06CC}'),
+            '\u{06F0}'..='\u{06F9}' => {
+                out.extend(char::from_u32(c as u32 - 0x06F0 + 0x0660));
+            }
+            _ => out.push(c),
+        }
+    }
+    out.into_iter().collect()
+}
+
+/// Precomposed letter for `base` followed by the combining `mark`
+/// (U+0653 madda, U+0654 hamza above, U+0655 hamza below), as in Unicode
+/// canonical composition; `ه` and the ye variants also take hamza above,
+/// which is how the izafet hamza and `ئ` are often typed. `base` is already
+/// in key form (ye is `ی`).
+fn compose_hamza(base: char, mark: char) -> Option<char> {
+    match (base, mark) {
+        ('\u{0627}', '\u{0653}') => Some('\u{0622}'),
+        ('\u{0627}', '\u{0654}') => Some('\u{0623}'),
+        ('\u{0627}', '\u{0655}') => Some('\u{0625}'),
+        ('\u{0648}', '\u{0654}') => Some('\u{0624}'),
+        ('\u{06CC}', '\u{0654}') => Some('\u{0626}'),
+        ('\u{0647}' | '\u{06D5}', '\u{0654}') => Some('\u{06C0}'),
+        ('\u{06C1}', '\u{0654}') => Some('\u{06C2}'),
+        ('\u{06D2}', '\u{0654}') => Some('\u{06D3}'),
+        _ => None,
+    }
 }
 
 /// Replaces Arabic presentation forms (U+FB50–U+FDFF, U+FE70–U+FEFF) with
 /// the letters they stand for, so text extracted from a PDF that stores
 /// shaped glyphs compares equal to logical text. Ligatures expand to all of
-/// their letters (lam-alef → `لا`). Code points without a positional
+/// their letters (lam-alef → `لا`); a ligature of several words (U+FDFA)
+/// keeps the spaces between them. Code points without a positional
 /// decomposition (U+FEFF, U+FD3E, U+FDFD, unassigned) are kept. Every
 /// replacement lies outside both blocks, so folding twice equals folding
 /// once.
@@ -39,14 +73,28 @@ pub fn fold_presentation_forms(text: &str) -> String {
 }
 
 /// Measurement form of a text: every whitespace-separated word through
-/// `key_form`, words that become empty dropped, joined by single spaces.
-/// Applied to ground truth and recognizer output alike.
+/// `key_form` with ASCII digits read as Arabic-Indic digits (ground truth is
+/// often typed with `0`–`9` while the page prints `٠`–`٩`), words that
+/// become empty dropped, joined by single spaces. Applied to ground truth
+/// and recognizer output alike.
 pub fn eval_normalize(text: &str) -> String {
     text.split_whitespace()
-        .map(key_form)
+        .map(|word| {
+            key_form(word)
+                .chars()
+                .map(arabic_indic_digit)
+                .collect::<String>()
+        })
         .filter(|word| !word.is_empty())
         .collect::<Vec<_>>()
         .join(" ")
+}
+
+fn arabic_indic_digit(c: char) -> char {
+    match c {
+        '0'..='9' => char::from_u32(c as u32 - '0' as u32 + 0x0660).unwrap_or(c),
+        _ => c,
+    }
 }
 
 /// Drops the circumflex from `â`, `î`, `û` (and `Â`, `Î`, `Û`), which
@@ -67,7 +115,7 @@ pub fn fold_latin_circumflex(text: &str) -> String {
 
 /// Presentation form → letters, sorted by code point for binary search.
 /// Built from the `<isolated>`, `<initial>`, `<medial>` and `<final>`
-/// decompositions in UnicodeData with U+0020 removed.
+/// decompositions in UnicodeData with leading and trailing U+0020 removed.
 // Generated by tools/eval/ota/gen_presentation_forms.py from Unicode 15.1.0; 731 entries.
 #[rustfmt::skip]
 const PRESENTATION_FORMS: &[(char, &str)] = &[
@@ -660,8 +708,8 @@ const PRESENTATION_FORMS: &[(char, &str)] = &[
     ('\u{FDF7}', "\u{0639}\u{0644}\u{064A}\u{0647}"),
     ('\u{FDF8}', "\u{0648}\u{0633}\u{0644}\u{0645}"),
     ('\u{FDF9}', "\u{0635}\u{0644}\u{0649}"),
-    ('\u{FDFA}', "\u{0635}\u{0644}\u{0649}\u{0627}\u{0644}\u{0644}\u{0647}\u{0639}\u{0644}\u{064A}\u{0647}\u{0648}\u{0633}\u{0644}\u{0645}"),
-    ('\u{FDFB}', "\u{062C}\u{0644}\u{062C}\u{0644}\u{0627}\u{0644}\u{0647}"),
+    ('\u{FDFA}', "\u{0635}\u{0644}\u{0649}\u{0020}\u{0627}\u{0644}\u{0644}\u{0647}\u{0020}\u{0639}\u{0644}\u{064A}\u{0647}\u{0020}\u{0648}\u{0633}\u{0644}\u{0645}"),
+    ('\u{FDFB}', "\u{062C}\u{0644}\u{0020}\u{062C}\u{0644}\u{0627}\u{0644}\u{0647}"),
     ('\u{FDFC}', "\u{0631}\u{06CC}\u{0627}\u{0644}"),
     ('\u{FE70}', "\u{064B}"),
     ('\u{FE71}', "\u{0640}\u{064B}"),
@@ -831,6 +879,41 @@ mod tests {
     }
 
     #[test]
+    fn decomposed_hamza_and_madda_share_the_precomposed_key() {
+        // Canonical pairs: alef with madda, hamza above and below; waw and
+        // ye with hamza above; heh goal and yeh barree with hamza above.
+        assert_eq!(key_form("\u{0627}\u{0653}"), key_form("\u{0622}"));
+        assert_eq!(key_form("\u{0627}\u{0654}مر"), key_form("أمر"));
+        assert_eq!(key_form("\u{0627}\u{0655}سلام"), key_form("إسلام"));
+        assert_eq!(key_form("م\u{0648}\u{0654}لف"), key_form("مؤلف"));
+        assert_eq!(key_form("مس\u{064A}\u{0654}له"), key_form("مسئله"));
+        assert_eq!(key_form("مس\u{06CC}\u{0654}له"), key_form("مسئله"));
+        assert_eq!(key_form("\u{06C1}\u{0654}"), "\u{06C2}");
+        assert_eq!(key_form("\u{06D2}\u{0654}"), "\u{06D3}");
+        // Izafet hamza: heh or ae with hamza above, and the precomposed
+        // letter, all give `ۀ`.
+        assert_eq!(key_form("خانه\u{0654}"), "خان\u{06C0}");
+        assert_eq!(key_form("خان\u{06D5}\u{0654}"), "خان\u{06C0}");
+        assert_eq!(key_form("خان\u{06C0}"), "خان\u{06C0}");
+        // Harakat between the letter and the hamza do not block it.
+        assert_eq!(key_form("\u{0627}\u{064E}\u{0654}"), "\u{0623}");
+        // A hamza mark on a letter without a precomposed form is dropped.
+        assert_eq!(key_form("ر\u{0654}"), "ر");
+        assert_eq!(key_form("\u{0654}"), "");
+    }
+
+    #[test]
+    fn eval_normalize_reads_ascii_digits_as_arabic_indic() {
+        assert_eq!(
+            eval_normalize("سنه 1293 تاریخنده"),
+            eval_normalize("سنه ١٢٩٣ تاریخنده")
+        );
+        assert_eq!(eval_normalize("۱۲۹۳ 0"), "١٢٩٣ ٠");
+        // Lookup keys keep ASCII digits; only measurement folds them.
+        assert_eq!(key_form("1293"), "1293");
+    }
+
+    #[test]
     fn persian_digits_become_arabic_digits() {
         assert_eq!(key_form("۱۲۹۳"), "١٢٩٣");
         assert_eq!(key_form("۰۴۵۶۷۸۹"), "٠٤٥٦٧٨٩");
@@ -869,11 +952,12 @@ mod tests {
             fold_presentation_forms("\u{FDF2}"),
             "\u{0627}\u{0644}\u{0644}\u{0647}"
         );
-        // The decomposition of U+FDFA holds spaces between its words; only
-        // the letters are kept.
-        let salla = fold_presentation_forms("\u{FDFA}");
-        assert!(salla.starts_with("\u{0635}\u{0644}\u{0649}"));
-        assert!(!salla.contains(' '));
+        // A ligature of several words keeps the spaces between them.
+        assert_eq!(fold_presentation_forms("\u{FDFA}").split(' ').count(), 4);
+        assert_eq!(
+            fold_presentation_forms("\u{FDFB}"),
+            "\u{062C}\u{0644} \u{062C}\u{0644}\u{0627}\u{0644}\u{0647}"
+        );
     }
 
     #[test]
@@ -894,7 +978,8 @@ mod tests {
         let samples = [
             "\u{FEDB}\u{FE98}\u{FE8E}\u{FE91}",
             "\u{FEFB}\u{FDF2}\u{FDFA}\u{FE70}",
-            "كِتـابخانه‌سی ۱۲۹۳",
+            "كِتـابخانه‌سی ۱۲۹۳ 1293",
+            "\u{0627}\u{0654}\u{0648}\u{0654}خانه\u{0654} \u{0654}",
         ];
         for s in samples {
             let once = fold_presentation_forms(s);

@@ -244,6 +244,8 @@ jobs:
             M=app/src/main/bindings/Cargo.toml
             # Default features: several ungated modules need more than `scan`.
             cargo test --manifest-path "$M" --lib scan::
+            cargo test --manifest-path "$M" --lib ota::
+            cargo test --manifest-path "$M" --features scan-eval --example ota_eval
             # Separate binary: it installs a counting global allocator.
             cargo test --manifest-path "$M" --test pdf_writer_memory
             cargo run --manifest-path "$M" --features scan-eval \
