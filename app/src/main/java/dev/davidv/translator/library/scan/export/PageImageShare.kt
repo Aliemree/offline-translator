@@ -38,15 +38,13 @@ object PageImageShare {
     }
   }
 
-  /** Writes page [pageNumber] of [processed] as the only file in [shareDir] and returns it. */
+  /** Writes page [pageNumber] of [processed] into a new directory under [shareDir] ([ShareDirs]) and returns it. */
   fun prepare(
     processed: File,
     shareDir: File,
     pageNumber: Int,
   ): File {
-    shareDir.listFiles().orEmpty().forEach { it.delete() }
-    if (!shareDir.isDirectory && !shareDir.mkdirs()) throw IOException("cannot create share directory")
-    val target = File(shareDir, "page-$pageNumber.jpg")
+    val target = File(ShareDirs.fresh(shareDir), "page-$pageNumber.jpg")
     writeJpeg(processed, target)
     return target
   }

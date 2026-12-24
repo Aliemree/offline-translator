@@ -1,5 +1,6 @@
 package dev.davidv.translator.library.scan.editor
 
+import android.util.Log
 import android.widget.Toast
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -72,6 +73,7 @@ import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.IOException
 
 /** Longest side, in pixels, the page is decoded to for the full-screen view. */
 private const val PREVIEW_SIDE = 2400
@@ -157,7 +159,15 @@ internal fun PagePreviewScreen(
               scope.launch {
                 val shared =
                   withContext(Dispatchers.IO) {
-                    runCatching { PageImageShare.prepare(processed, File(context.cacheDir, "okumahane-tmp/share"), index + 1) }.getOrNull()
+                    try {
+                      PageImageShare.prepare(processed, File(context.cacheDir, "okumahane-tmp/share"), index + 1)
+                    } catch (e: IOException) {
+                      Log.w("PagePreview", "Preparing the page to share failed: ${e.javaClass.simpleName}")
+                      null
+                    } catch (e: SecurityException) {
+                      Log.w("PagePreview", "Preparing the page to share was refused: ${e.javaClass.simpleName}")
+                      null
+                    }
                   }
                 val sent = shared != null && shareFile(context, shared, "image/jpeg")
                 if (!sent) Toast.makeText(context, R.string.scan_share_unavailable, Toast.LENGTH_SHORT).show()

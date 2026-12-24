@@ -694,7 +694,11 @@
     <string name="scan_export_in_library">Added to the library as “%1$s”.</string>
     <string name="scan_export_file_only">The PDF is ready to save or share. The scan stays in Unfinished scans.</string>
     <string name="scan_export_open_book">Open book</string>
-    <string name="scan_export_leave_hint">You can leave this screen. The PDF keeps being made.</string>
+    <string name="scan_export_leave_hint">You can leave this screen. The PDF keeps being made, and the pages can\'t be changed until it is done.</string>
+    <string name="scan_export_session_gone">This scan is no longer here. If it was added before, its book is in the library.</string>
+    <string name="scan_export_again">Make a new PDF</string>
+    <string name="scan_editor_exporting">A PDF is being made from these pages. You can change them again when it is done.</string>
+    <string name="scan_editor_show_progress">Show progress</string>
     <string name="scan_export_saved">PDF saved.</string>
     <string name="scan_export_save_failed">The PDF couldn\'t be saved.</string>
     <string name="scan_share_unavailable">No app can receive this file.</string>

@@ -99,8 +99,8 @@ import dev.davidv.translator.library.scan.capture.ScanCaptureScreen
 import dev.davidv.translator.library.scan.capture.ScanCaptureViewModel
 import dev.davidv.translator.library.scan.capture.ScanDraftsScreen
 import dev.davidv.translator.library.scan.editor.PageEditorScreen
-import dev.davidv.translator.library.scan.export.ExportSheet
 import dev.davidv.translator.library.scan.editor.PagePreviewScreen
+import dev.davidv.translator.library.scan.export.ExportSheet
 import dev.davidv.translator.library.scan.session.ScanKind
 import dev.davidv.translator.library.scan.session.ScanState
 import dev.davidv.translator.library.ui.LibraryScreen
@@ -1002,6 +1002,7 @@ fun TranslatorApp(
                 onNoticeShown = { entry.savedStateHandle[SCAN_NOTICE_KEY] = null },
                 focusPageId = focusPage,
                 onFocusShown = { entry.savedStateHandle[SCAN_FOCUS_KEY] = null },
+                onClosed = { if (!navController.popBackStack("library", inclusive = false)) navController.navigate("library") },
               )
             }
             // The export keeps running in the app when this screen is left or rotated; the
@@ -1014,6 +1015,8 @@ fun TranslatorApp(
                 onOpenBook = { bookId ->
                   navController.navigate("reader/$bookId") { popUpTo("library") }
                 },
+                // The session went into the library: its editor has no pages left to go back to.
+                onFinished = { if (!navController.popBackStack("library", inclusive = false)) navController.navigate("library") },
               )
             }
             composable("scan/{sessionId}/pages/{pageId}") { entry ->

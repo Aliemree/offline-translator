@@ -5,6 +5,7 @@ import android.content.ClipData
 import android.content.Context
 import android.content.Intent
 import android.text.format.Formatter
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
@@ -45,6 +46,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -82,7 +84,10 @@ private val MIN_TOUCH = 48.dp
  *
  * The export runs in the application ([ScanExportRunner]); leaving or rotating this screen does
  * not stop it, and the screen shows its progress again when it is opened. [onOpenBook] opens the
- * finished book in the reader.
+ * finished book in the reader. Once an export has finished the session into the library, the
+ * editor behind this screen has no pages left: Back then calls [onFinished], which leaves the scan
+ * screens altogether. For a session that is still a draft the finished card offers a new PDF, so
+ * pages changed afterwards can be exported again.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -90,6 +95,7 @@ fun ExportSheet(
   sessionId: String,
   onBack: () -> Unit,
   onOpenBook: (String) -> Unit,
+  onFinished: () -> Unit = onBack,
   viewModel: ExportViewModel = viewModel(key = "export-$sessionId", factory = ExportViewModel.factory(sessionId)),
 ) {
   val state by viewModel.state.collectAsStateWithLifecycle()
@@ -117,6 +123,11 @@ fun ExportSheet(
       }
     }
   }
+
+  // The session is gone or finished: the editor below has nothing to show.
+  val closed = state.loaded && !state.draft && (state.progress is ExportProgress.Done || state.missing)
+  val back = if (closed) onFinished else onBack
+  BackHandler(enabled = closed, onBack = onFinished)
 
   Scaffold(
     snackbarHost = { SnackbarHost(snackbar) },
@@ -147,7 +158,7 @@ fun ExportSheet(
       TopAppBar(
         title = { Text(stringResource(R.string.scan_make_pdf), maxLines = 1, overflow = TextOverflow.Ellipsis) },
         navigationIcon = {
-          IconButton(onClick = onBack, modifier = Modifier.testTag("export-back")) {
+          IconButton(onClick = back, modifier = Modifier.testTag("export-back")) {
             Icon(painterResource(R.drawable.arrow_back), contentDescription = stringResource(R.string.a11y_back))
           }
         },
@@ -164,6 +175,10 @@ fun ExportSheet(
         verticalArrangement = Arrangement.spacedBy(16.dp),
       ) {
         if (!state.loaded) return@Column
+        if (state.missing) {
+          FailureNote(ExportFailure.SESSION_GONE)
+          return@Column
+        }
         when (val progress = state.progress) {
           is ExportProgress.Page -> Running(progress, onCancel = viewModel::cancel)
           is ExportProgress.Done ->
@@ -173,6 +188,7 @@ fun ExportSheet(
               onOpenBook = onOpenBook,
               onSave = { saveLauncher.launch(ExportViewModel.shareFileName(state.title)) },
               onShare = share,
+              onAgain = if (state.draft) viewModel::reset else null,
             )
           is ExportProgress.Failed, null -> {
             if (progress is ExportProgress.Failed && progress.reason != ExportFailure.CANCELLED) {
@@ -343,8 +359,11 @@ private fun Running(
       LinearProgressIndicator(Modifier.fillMaxWidth())
     }
     Text(stringResource(R.string.scan_export_leave_hint), style = MaterialTheme.typography.bodyMedium)
-    OutlinedButton(onClick = onCancel, modifier = Modifier.heightIn(min = MIN_TOUCH).testTag("export-cancel")) {
-      Text(stringResource(R.string.scan_export_cancel))
+    // Once the PDF is written and being checked or added to the library it can no longer be stopped.
+    if (ScanExportRunner.stoppable(progress)) {
+      OutlinedButton(onClick = onCancel, modifier = Modifier.heightIn(min = MIN_TOUCH).testTag("export-cancel")) {
+        Text(stringResource(R.string.scan_export_cancel))
+      }
     }
   }
 }
@@ -356,6 +375,7 @@ private fun Finished(
   onOpenBook: (String) -> Unit,
   onSave: () -> Unit,
   onShare: () -> Unit,
+  onAgain: (() -> Unit)?,
 ) {
   Card(
     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
@@ -402,6 +422,13 @@ private fun Finished(
       Text(stringResource(R.string.scan_share), maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
   }
+  onAgain?.let { again ->
+    TextButton(onClick = again, modifier = Modifier.fillMaxWidth().heightIn(min = MIN_TOUCH).testTag("export-again")) {
+      Icon(painterResource(R.drawable.refresh), contentDescription = null)
+      Spacer(Modifier.width(8.dp))
+      Text(stringResource(R.string.scan_export_again))
+    }
+  }
 }
 
 @Composable
@@ -414,7 +441,8 @@ private fun FailureNote(reason: ExportFailure) {
       Icon(painterResource(R.drawable.warning), contentDescription = null, tint = MaterialTheme.colorScheme.onErrorContainer)
       Spacer(Modifier.width(12.dp))
       Column {
-        Text(stringResource(R.string.scan_export_failed), color = MaterialTheme.colorScheme.onErrorContainer)
+        val text = if (reason == ExportFailure.SESSION_GONE) R.string.scan_export_session_gone else R.string.scan_export_failed
+        Text(stringResource(text), color = MaterialTheme.colorScheme.onErrorContainer)
         if (reason == ExportFailure.NO_SPACE) {
           Text(stringResource(R.string.scan_no_space), color = MaterialTheme.colorScheme.onErrorContainer)
         }

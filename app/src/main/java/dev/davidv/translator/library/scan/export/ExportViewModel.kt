@@ -15,6 +15,8 @@ import dev.davidv.translator.TranslatorApplication
 import dev.davidv.translator.library.scan.engine.ScanEngine
 import dev.davidv.translator.library.scan.session.ScanKind
 import dev.davidv.translator.library.scan.session.ScanRepository
+import dev.davidv.translator.library.scan.session.ScanState
+import dev.davidv.translator.library.scan.session.isNoSpace
 import dev.davidv.translator.library.scan.session.scanKind
 import dev.davidv.translator.library.translate.HeavyWorkQueue
 import dev.davidv.translator.library.translate.WorkPriority
@@ -29,6 +31,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import uniffi.bindings.QualityPreset
@@ -38,7 +41,9 @@ import java.io.IOException
 /**
  * Runs scan exports in the application's scope, one per session, so an export survives its
  * screen: a rotated or reopened export screen reads the same progress from [progress]. The last
- * progress of a session is kept until [clear] or the next [start].
+ * progress of a session is kept until [clear] or the next [start]. Every export ends with a
+ * [ExportProgress.Done] or [ExportProgress.Failed]: an error the exporter did not turn into a
+ * failure is published as one here, never passed to the app's crash handler.
  */
 class ScanExportRunner(
   private val exporter: ScanExporter,
@@ -49,6 +54,9 @@ class ScanExportRunner(
 
   /** The latest progress of [sessionId]'s export, null when none ran since the app started. */
   fun progress(sessionId: String): Flow<ExportProgress?> = states.map { it[sessionId] }
+
+  /** The latest progress of [sessionId]'s export now; see [progress]. */
+  fun current(sessionId: String): ExportProgress? = states.value[sessionId]
 
   /** True while an export of [sessionId] runs. */
   fun isRunning(sessionId: String): Boolean = synchronized(jobs) { jobs[sessionId]?.isActive == true }
@@ -66,34 +74,72 @@ class ScanExportRunner(
           try {
             exporter.export(sessionId, options).collect { publish(sessionId, it) }
           } catch (e: CancellationException) {
-            publish(sessionId, ExportProgress.Failed(ExportFailure.CANCELLED))
-            throw e
+            if (isActive) {
+              // Not a stop: an error the export reported as a cancellation.
+              Log.w(TAG, "Scan export ended with ${e.javaClass.simpleName}")
+              publish(sessionId, ExportProgress.Failed(ExportFailure.WRITE_FAILED))
+            } else {
+              publish(sessionId, ExportProgress.Failed(ExportFailure.CANCELLED))
+              throw e
+            }
+          } catch (e: Exception) {
+            Log.w(TAG, "Scan export ended with ${e.javaClass.simpleName}")
+            publish(sessionId, ExportProgress.Failed(if (e.isNoSpace()) ExportFailure.NO_SPACE else ExportFailure.WRITE_FAILED))
           }
         }
       jobs[sessionId] = job
-      job.invokeOnCompletion { synchronized(jobs) { if (jobs[sessionId] === job) jobs.remove(sessionId) } }
+      job.invokeOnCompletion { cause ->
+        synchronized(jobs) {
+          if (jobs[sessionId] === job) jobs.remove(sessionId)
+          // An export that ended without a result (an Error) must not leave a progress bar behind.
+          if (states.value[sessionId] is ExportProgress.Page) {
+            if (cause != null) Log.w(TAG, "Scan export stopped by ${cause.javaClass.simpleName}")
+            publish(sessionId, ExportProgress.Failed(ExportFailure.WRITE_FAILED))
+          }
+        }
+      }
       true
     }
 
-  /** Stops the export of [sessionId]; the session returns to a draft. */
-  fun cancel(sessionId: String) {
-    synchronized(jobs) { jobs[sessionId] }?.cancel()
-  }
+  /**
+   * Stops the export of [sessionId]; the session returns to a draft. Once the PDF is written and
+   * being checked or added to the library ([ExportStage.VERIFYING]) the export is no longer
+   * stopped: the book may already be in the library. Returns whether the export was stopped.
+   */
+  fun cancel(sessionId: String): Boolean =
+    synchronized(jobs) {
+      val job = jobs[sessionId] ?: return false
+      if (!stoppable(states.value[sessionId])) return false
+      job.cancel()
+      true
+    }
 
   /** Forgets the finished export of [sessionId], so its screen shows the options again. */
   fun clear(sessionId: String) {
-    if (!isRunning(sessionId)) states.update { it - sessionId }
+    synchronized(jobs) { if (jobs[sessionId]?.isActive != true) states.update { it - sessionId } }
   }
 
   private fun publish(
     sessionId: String,
     progress: ExportProgress,
   ) {
-    states.update { it + (sessionId to progress) }
+    // Under the same lock as cancel, so a stop is decided on the stage the screen showed.
+    synchronized(jobs) { states.update { it + (sessionId to progress) } }
+  }
+
+  companion object {
+    private const val TAG = "ScanExportRunner"
+
+    /** Whether an export at [progress] can still be stopped; see [cancel]. */
+    fun stoppable(progress: ExportProgress?): Boolean = progress is ExportProgress.Page && progress.stage != ExportStage.VERIFYING
   }
 }
 
-/** What the export screen shows. [estimates] holds the PDF size per preset once it is known. */
+/**
+ * What the export screen shows. [estimates] holds the PDF size per preset once it is known.
+ * [draft] is true while the session is still a draft (a new PDF can be made from it), false once
+ * an export finished it into the library or it was deleted.
+ */
 data class ExportUiState(
   val loaded: Boolean = false,
   val missing: Boolean = false,
@@ -106,6 +152,7 @@ data class ExportUiState(
   val estimates: Map<QualityPreset, Long> = emptyMap(),
   val originalsBytes: Long = 0,
   val progress: ExportProgress? = null,
+  val draft: Boolean = false,
 )
 
 /**
@@ -113,6 +160,9 @@ data class ExportUiState(
  * process death keep them; the export itself runs in [runner], outside this view model.
  * Size estimates are made from the session's processed pages on the heavy-work queue at
  * prefetch priority, so they never hold up the page on screen.
+ *
+ * A finished PDF of a draft is shown again when the screen is opened again, unless the pages
+ * changed since it was made: then the options are shown, so the next PDF holds the changes.
  */
 class ExportViewModel(
   private val sessionId: String,
@@ -133,17 +183,29 @@ class ExportViewModel(
   val message: StateFlow<Int?> = mutableMessage.asStateFlow()
 
   init {
-    viewModelScope.launch { load() }
-    viewModelScope.launch { runner.progress(sessionId).collectLatest { p -> mutableState.update { it.copy(progress = p) } } }
+    viewModelScope.launch {
+      load()
+      runner.progress(sessionId).collectLatest { p -> mutableState.update { it.copy(progress = p) } }
+    }
+    viewModelScope.launch {
+      repo.observeSession(sessionId).collect { stored -> mutableState.update { it.copy(draft = stored?.state == ScanState.DRAFT.name) } }
+    }
   }
 
   private suspend fun load() {
     val session = repo.session(sessionId)
     if (session == null) {
-      mutableState.update { it.copy(loaded = true, missing = true) }
+      // A session finished into the library still shows its result; without one there is nothing to show.
+      val finished = runner.current(sessionId)
+      mutableState.update { it.copy(loaded = true, missing = finished !is ExportProgress.Done, progress = finished) }
       return
     }
-    val pages = repo.pages(sessionId).filter { it.pendingDeleteAt == null }
+    val all = repo.pages(sessionId)
+    val pages = all.filter { it.pendingDeleteAt == null }
+    val last = runner.current(sessionId)
+    if (last is ExportProgress.Done && session.state == ScanState.DRAFT.name && last.result.pageStamp != pageStamp(all)) {
+      runner.clear(sessionId)
+    }
     val originals =
       withContext(Dispatchers.IO) {
         pages.sumOf { repo.files.original(session, it.originalName).length() }
@@ -158,6 +220,8 @@ class ExportViewModel(
         addToLibrary = savedState[KEY_LIBRARY] ?: true,
         pageCount = pages.size,
         originalsBytes = originals,
+        progress = runner.current(sessionId),
+        draft = session.state == ScanState.DRAFT.name,
       )
     }
     estimate(session.id, pages.mapNotNull { it.processedName }, pages.size)
@@ -218,9 +282,11 @@ class ExportViewModel(
     runner.start(sessionId, ExportOptions(title, current.preset, current.keepOriginals, current.addToLibrary))
   }
 
-  fun cancel() = runner.cancel(sessionId)
+  fun cancel() {
+    runner.cancel(sessionId)
+  }
 
-  /** Back to the options after a finished or failed export. */
+  /** Back to the options after a finished or failed export, for a new PDF of the draft. */
   fun reset() = runner.clear(sessionId)
 
   /** Copies the finished PDF to [uri], a document the user created in the system file picker. */
@@ -246,17 +312,15 @@ class ExportViewModel(
   }
 
   /**
-   * A copy of the finished PDF named after its title in the share directory, for a share intent;
-   * null when there is none or it cannot be written. Earlier shared copies are removed first.
+   * A copy of the finished PDF named after its title in a new share directory ([ShareDirs]), for a
+   * share intent; null when there is none or it cannot be written.
    */
   suspend fun shareCopy(): File? {
     val pdf = finishedPdf() ?: return null
     val name = shareFileName(mutableState.value.title)
     return withContext(Dispatchers.IO) {
       try {
-        shareDir.listFiles().orEmpty().forEach { it.delete() }
-        if (!shareDir.isDirectory && !shareDir.mkdirs()) throw IOException("cannot create share directory")
-        File(shareDir, name).also { target -> pdf.copyTo(target, overwrite = true) }
+        File(ShareDirs.fresh(shareDir), name).also { target -> pdf.copyTo(target, overwrite = true) }
       } catch (e: IOException) {
         Log.w(TAG, "Preparing the PDF to share failed: ${e.javaClass.simpleName}")
         null

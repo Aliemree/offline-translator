@@ -1058,4 +1058,48 @@ class ScanRepositoryTest {
       waiter.await()
       assertEquals(ScanState.DRAFT.name, db.scanSessionDao().get(exporting.id)!!.state)
     }
+
+  @Test
+  fun userChangesAreRefusedWhileTheSessionIsExported() =
+    runBlocking {
+      val session = repo.createSession(ScanKind.DOCUMENT, "Scan")
+      val first = capture(session.id)
+      val second = capture(session.id)
+      val marked = capture(session.id)
+      assertTrue(repo.markPendingDelete(marked.id, pending = true))
+      repo.setState(session.id, ScanState.EXPORTING)
+
+      assertNull(repo.editPage(first.id) { it.copy(rotation = 1) })
+      assertFalse(repo.markPendingDelete(second.id, pending = true))
+      assertFalse(repo.reorder(session.id, listOf(second.id, first.id, marked.id)))
+      assertFalse(repo.deletePage(first.id))
+      val stored = pages(session.id)
+      assertEquals(listOf(first.id, second.id, marked.id), stored.map { it.id })
+      assertEquals(0, stored.first { it.id == first.id }.rotation)
+      assertNull(stored.first { it.id == second.id }.pendingDeleteAt)
+
+      // The export's own changes still apply, and a page marked before the export started (which
+      // the export leaves out) is still deleted when its undo window ends.
+      assertNotNull(repo.updatePage(first.id) { it.copy(processedVersion = it.processedVersion + 1) })
+      assertTrue(repo.deletePage(marked.id))
+      assertEquals(listOf(first.id, second.id), pages(session.id).map { it.id })
+
+      repo.setState(session.id, ScanState.DRAFT)
+      assertEquals(1, repo.editPage(first.id) { it.copy(rotation = 1) }?.rotation)
+      assertTrue(repo.reorder(session.id, listOf(second.id, first.id)))
+      assertTrue(repo.markPendingDelete(second.id, pending = true))
+    }
+
+  @Test
+  fun undoOfADeleteIsAllowedWhileExported() =
+    runBlocking {
+      val session = repo.createSession(ScanKind.DOCUMENT, "Scan")
+      val page = capture(session.id)
+      repo.markPendingDelete(page.id, pending = true)
+      repo.setState(session.id, ScanState.EXPORTING)
+
+      assertTrue(repo.markPendingDelete(page.id, pending = false))
+
+      assertNull(pages(session.id).single().pendingDeleteAt)
+    }
 }

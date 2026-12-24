@@ -57,6 +57,12 @@ class FakeScanEngine(
 
   @Volatile var failVerify: Boolean = false
 
+  /** Called at the start of every [verifyPdf], on the calling thread; a test can block it there. */
+  @Volatile var onVerify: () -> Unit = {}
+
+  /** When true, every writer's [FakePdfWriter.abort] throws after it has cleaned up. */
+  @Volatile var failAbort: Boolean = false
+
   @Volatile var onAddPage: (PdfPageInput) -> Unit = {}
 
   /** Writers opened so far, oldest first. */
@@ -129,7 +135,7 @@ class FakeScanEngine(
   ): ScanPdfWriterInterface {
     record("open:${File(outputPath).name}")
     if (File(outputPath).exists()) throw ScanException.InvalidInput("output exists")
-    val writer = FakePdfWriter(File(outputPath), meta, preset, { failAddPage(it) }, { onAddPage(it) })
+    val writer = FakePdfWriter(File(outputPath), meta, preset, { failAddPage(it) }, { onAddPage(it) }, { failAbort })
     synchronized(recorded) { openedWriters += writer }
     return writer
   }
@@ -139,6 +145,7 @@ class FakeScanEngine(
     expectedPages: Int,
   ) {
     record("verify:${File(path).name}")
+    onVerify()
     val file = File(path)
     if (failVerify) throw ScanException.Pdf("fake verify failure")
     if (!file.isFile) throw ScanException.Pdf("missing")
@@ -170,6 +177,7 @@ class FakePdfWriter(
   val preset: QualityPreset,
   private val failAddPage: (PdfPageInput) -> Boolean = { false },
   private val onAddPage: (PdfPageInput) -> Unit = {},
+  private val failAbort: () -> Boolean = { false },
 ) : ScanPdfWriterInterface {
   private val added = ArrayList<PdfPageInput>()
   private var closed = false
@@ -232,6 +240,7 @@ class FakePdfWriter(
     closed = true
     wasAborted = true
     part.delete()
+    if (failAbort()) throw ScanException.Io("fake abort failure")
   }
 
   companion object {

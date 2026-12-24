@@ -22,9 +22,12 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.FlowCollector
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
@@ -36,24 +39,27 @@ import uniffi.bindings.PdfPageMode
 import uniffi.bindings.ScanException
 import uniffi.bindings.ScanPdfWriterInterface
 import java.io.File
-import java.io.IOException
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Turns a draft scan session into a PDF and, when asked, a library book.
  *
- * [export] marks the session `EXPORTING`, so no page is added or changed meanwhile, then makes the
- * outlines and processed images that are still missing, checks free space against an estimate,
+ * [export] marks the session `EXPORTING`, so the user adds, replaces, reorders, deletes or edits no
+ * page meanwhile ([ScanRepository.setState]), then makes the outlines and processed images that are
+ * still missing, checks free space against an estimate,
  * writes `out.pdf` in the session directory page by page through the engine's writer and checks
  * the result with [ScanEngine.verifyPdf]. With "add to library" the PDF is imported as a book
  * marked with the session's origin and the session is finished ([ScanRepository.finishSession]),
  * which keeps or deletes the originals. Without, the session stays a draft and the file stays in
  * its directory for saving or sharing until the next export or the startup cleanup.
  *
- * Any failure or cancellation aborts the writer, deletes the partial and the written file and
- * returns the session to `DRAFT` with its pages untouched. Cancellation stops the native work
- * within the page being processed or written. A session that already has a book is not written
- * again: its book is returned as [ExportResult.alreadyInLibrary].
+ * Any failure or cancellation before the import aborts the writer, deletes the partial and the
+ * written file and returns the session to `DRAFT` with its pages untouched; every error, a database
+ * one included, ends as [ExportProgress.Failed]. Cancellation stops the native work within the page
+ * being processed or written. Once the library has the book the export is done whatever follows: a
+ * failure to finish the session is logged, never undone. A session that already has a book is not
+ * written again: its book is returned as [ExportResult.alreadyInLibrary], and so is a book an
+ * earlier export of the session imported before the process ended (found by its origin data).
  *
  * Processing, page encoding and the check run one at a time on [heavy] at
  * [HeavyWorkQueue.PRIORITY_VISIBLE_PAGE], so the export never runs next to page OCR or
@@ -75,33 +81,33 @@ class ScanExporter(
     options: ExportOptions,
   ): Flow<ExportProgress> =
     flow {
-      repo.awaitStartupRepair()
-      val session = repo.session(sessionId)
-      if (session == null) {
-        emit(ExportProgress.Failed(ExportFailure.WRITE_FAILED))
-        return@flow
-      }
-      session.bookId?.let { bookId ->
-        emit(existingBook(session, bookId))
-        return@flow
-      }
-      if (session.state != ScanState.DRAFT.name) {
-        emit(ExportProgress.Failed(ExportFailure.WRITE_FAILED))
-        return@flow
-      }
-      repo.setState(sessionId, ScanState.EXPORTING)
-      val run = Run(session, options)
+      var run: Run? = null
       val outcome =
         try {
-          run.execute(this)
+          repo.awaitStartupRepair()
+          val session = repo.session(sessionId)
+          when {
+            session == null -> ExportProgress.Failed(ExportFailure.SESSION_GONE)
+            session.bookId != null -> existingBook(session, session.bookId)
+            session.state != ScanState.DRAFT.name -> ExportProgress.Failed(ExportFailure.WRITE_FAILED)
+            else -> {
+              val started = Run(session, options).also { run = it }
+              repo.setState(sessionId, ScanState.EXPORTING)
+              started.execute(this)
+            }
+          }
         } catch (e: CancellationException) {
-          withContext(NonCancellable) { run.cleanUp() }
-          throw e
+          withContext(NonCancellable) { run?.cleanUp() }
+          // A cancellation thrown while this export is still active is an error of the call that
+          // threw it (Room reports some database failures so), not the user's stop.
+          if (!currentCoroutineContext().isActive) throw e
+          Log.w(TAG, "Scan export failed: ${e.javaClass.simpleName}")
+          ExportProgress.Failed(ExportFailure.WRITE_FAILED)
         } catch (e: Exception) {
           Log.w(TAG, "Scan export failed: ${e.javaClass.simpleName}")
           ExportProgress.Failed(if (e.isNoSpace()) ExportFailure.NO_SPACE else ExportFailure.WRITE_FAILED)
         }
-      if (outcome is ExportProgress.Failed) withContext(NonCancellable) { run.cleanUp() }
+      if (outcome is ExportProgress.Failed) withContext(NonCancellable) { run?.cleanUp() }
       emit(outcome)
     }
 
@@ -140,8 +146,11 @@ class ScanExporter(
       val sample = (0 until sampled).sumOf { index -> estimate(pages[index]) }
       val estimated = sample / sampled * total
       // The library copies the file once more while it imports it.
-      val needed = if (options.addToLibrary) estimated * 2 else estimated
-      if (!repo.hasSpaceFor(needed)) return ExportProgress.Failed(ExportFailure.NO_SPACE)
+      val pdfBytes = if (options.addToLibrary) estimated * 2 else estimated
+      // Pages not yet processed get an image each, about as large as the sampled ones.
+      val imageBytes = (0 until sampled).sumOf { index -> processedBytes(pages[index]) } / sampled
+      val unprocessed = (sampled until total).count { index -> !hasProcessedFile(pages[index]) }
+      if (!repo.hasSpaceFor(pdfBytes + imageBytes * unprocessed)) return ExportProgress.Failed(ExportFailure.NO_SPACE)
 
       withContext(NonCancellable) { output.delete() }
       val cancel = engine.newCancelToken().also { token = it }
@@ -152,6 +161,7 @@ class ScanExporter(
           }.also { writer = it }
         for (index in 0 until total) {
           val page = ensureProcessed(pages[index], index, total, collector) ?: return ExportProgress.Failed(ExportFailure.WRITE_FAILED)
+          pages[index] = page
           collector.emit(ExportProgress.Page(index, total, ExportStage.WRITING))
           val input =
             PdfPageInput(
@@ -173,29 +183,43 @@ class ScanExporter(
           return ExportProgress.Failed(ExportFailure.VERIFY_FAILED)
         }
         val unsearchable = options.modeOverrides.values.count { it != PdfPageMode.IMAGE } - summary.searchablePages.toInt()
-        val result = deliver(total, unsearchable.coerceAtLeast(0))
+        val result = deliver(total, unsearchable.coerceAtLeast(0), pageStamp(pages))
         Log.i(TAG, "Scan export of $total pages took ${clock() - started} ms")
         return result
       }
     }
 
-    /** Adds the file to the library and finishes the session, or leaves it as a draft with the file. */
+    /**
+     * Adds the file to the library and finishes the session, or leaves it as a draft with the file.
+     * Nothing here is cancelled: the import and the session's end run as one step, so a book that
+     * reaches the library is always reported as done.
+     */
     private suspend fun deliver(
       total: Int,
       unsearchable: Int,
+      stamp: List<String>,
     ): ExportProgress {
       if (!options.addToLibrary) {
         repo.setState(session.id, ScanState.DRAFT)
-        return ExportProgress.Done(ExportResult(null, output, total, unsearchable, alreadyInLibrary = false))
+        return ExportProgress.Done(ExportResult(null, output, total, unsearchable, alreadyInLibrary = false, pageStamp = stamp))
       }
+      currentCoroutineContext().ensureActive()
       val origin = if (session.scanKind == ScanKind.HANDWRITING) BookOrigin.HANDWRITING else BookOrigin.SCAN
       return withContext(NonCancellable) {
+        // An earlier export of this session may have imported its book just before the process ended.
+        library.scanBook(session.id)?.let { earlier ->
+          output.delete()
+          finish(earlier.id)
+          return@withContext ExportProgress.Done(
+            ExportResult(earlier.id, library.bookFile(earlier), total, unsearchable, alreadyInLibrary = true, pageStamp = stamp),
+          )
+        }
         when (val imported = library.importScan(output, options.title, origin, originMeta(total))) {
           is ImportResult.Imported -> {
-            repo.finishSession(session.id, imported.bookId, options.keepOriginals)
+            finish(imported.bookId)
             val book = library.book(imported.bookId)
             val pdf = book?.let(library::bookFile) ?: output
-            ExportProgress.Done(ExportResult(imported.bookId, pdf, total, unsearchable, alreadyInLibrary = false))
+            ExportProgress.Done(ExportResult(imported.bookId, pdf, total, unsearchable, alreadyInLibrary = false, pageStamp = stamp))
           }
           is ImportResult.AlreadyInLibrary -> {
             // Identical bytes belong to another book; this session stays a draft of its own.
@@ -203,11 +227,24 @@ class ScanExporter(
             repo.setState(session.id, ScanState.DRAFT)
             val book = library.book(imported.bookId)
             val pdf = book?.let(library::bookFile) ?: output
-            ExportProgress.Done(ExportResult(imported.bookId, pdf, total, unsearchable, alreadyInLibrary = true))
+            ExportProgress.Done(ExportResult(imported.bookId, pdf, total, unsearchable, alreadyInLibrary = true, pageStamp = stamp))
           }
           ImportResult.InsufficientStorage -> ExportProgress.Failed(ExportFailure.NO_SPACE)
           else -> ExportProgress.Failed(ExportFailure.WRITE_FAILED)
         }
+      }
+    }
+
+    /**
+     * Ends the session with its book [bookId]. The book is in the library already, so a failure
+     * here is logged and the export still counts as done: a session left `EXPORTING` returns to a
+     * draft at the next start, and its next export finds this book ([LibraryRepository.scanBook]).
+     */
+    private suspend fun finish(bookId: String) {
+      try {
+        repo.finishSession(session.id, bookId, options.keepOriginals)
+      } catch (e: Exception) {
+        Log.w(TAG, "Finishing the scan session failed: ${e.javaClass.simpleName}")
       }
     }
 
@@ -251,6 +288,10 @@ class ScanExporter(
       return stored.takeIf { files.processed(session.id, processed).isFile }
     }
 
+    private fun hasProcessedFile(page: ScanPageEntity): Boolean = page.processedName?.let { files.processed(session.id, it).isFile } == true
+
+    private fun processedBytes(page: ScanPageEntity): Long = page.processedName?.let { files.processed(session.id, it).length() } ?: 0
+
     private suspend fun estimate(page: ScanPageEntity): Long =
       heavy.run(WorkPriority(HeavyWorkQueue.PRIORITY_VISIBLE_PAGE)) {
         engine.estimatePageBytes(files.processed(session.id, page.processedName!!).path, encodingOf(page.processedName), options.preset)
@@ -272,16 +313,30 @@ class ScanExporter(
         .put("preset", options.preset.name)
         .toString()
 
-    /** Aborts the writer, removes what it wrote and returns the session to a draft. */
+    /**
+     * Aborts the writer, removes what it wrote and returns the session to a draft. Each step runs
+     * even when an earlier one fails; failures are logged, never thrown.
+     */
     suspend fun cleanUp() {
-      token?.cancel()
-      writer?.abort()
-      try {
+      quietly("cancel") { token?.cancel() }
+      quietly("abort") { writer?.abort() }
+      quietly("delete") {
         output.delete()
         File(output.path + ScanFiles.PART_SUFFIX).delete()
+      }
+      quietly("state") {
         if (repo.session(session.id)?.state == ScanState.EXPORTING.name) repo.setState(session.id, ScanState.DRAFT)
-      } catch (e: IOException) {
-        Log.w(TAG, "Scan export cleanup failed: ${e.javaClass.simpleName}")
+      }
+    }
+
+    private suspend fun quietly(
+      step: String,
+      block: suspend () -> Unit,
+    ) {
+      try {
+        block()
+      } catch (e: Exception) {
+        Log.w(TAG, "Scan export cleanup ($step) failed: ${e.javaClass.simpleName}")
       }
     }
   }

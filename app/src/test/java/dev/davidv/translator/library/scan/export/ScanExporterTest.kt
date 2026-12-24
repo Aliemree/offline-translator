@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import android.graphics.Color
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import dev.davidv.translator.library.ImportResult
 import dev.davidv.translator.library.LibraryRepository
 import dev.davidv.translator.library.data.BookOrigin
 import dev.davidv.translator.library.data.OkumaHaneDatabase
@@ -17,6 +18,7 @@ import dev.davidv.translator.library.scan.session.AddPageResult
 import dev.davidv.translator.library.scan.session.ScanKind
 import dev.davidv.translator.library.scan.session.ScanRepository
 import dev.davidv.translator.library.scan.session.ScanState
+import dev.davidv.translator.library.scan.testing.FakePdfWriter
 import dev.davidv.translator.library.scan.testing.FakeScanEngine
 import dev.davidv.translator.library.translate.HeavyWorkQueue
 import dev.davidv.translator.storage.TempFileJanitor
@@ -29,6 +31,7 @@ import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -51,7 +54,7 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 
 /** Opens the fake writer's placeholder as a document with the page count of its first line. */
-private class PlaceholderOpener : PdfOpener {
+internal class PlaceholderOpener : PdfOpener {
   override suspend fun open(file: File): PdfOpenResult {
     val pages =
       file
@@ -64,7 +67,7 @@ private class PlaceholderOpener : PdfOpener {
   }
 }
 
-private class PlaceholderHandle(
+internal class PlaceholderHandle(
   override val pageCount: Int,
 ) : PdfDocumentHandle {
   override val pageSizes = List(pageCount) { PdfPageSize(595f, 842f) }
@@ -368,6 +371,94 @@ class ScanExporterTest {
 
       assertEquals(2, done.result.pageCount)
       assertEquals(2, engine.writers.single().pages.size)
+    }
+
+  @Test
+  fun databaseErrorEndsAsFailureInsteadOfThrowing() =
+    runBlocking {
+      val id = sessionWithPages(1)
+      db.close()
+
+      val events = exporter.export(id, options()).toList()
+
+      assertEquals(listOf(ExportProgress.Failed(ExportFailure.WRITE_FAILED)), events)
+    }
+
+  @Test
+  fun failingCleanupStillDeletesTheFileAndReturnsDraft() =
+    runBlocking {
+      val id = sessionWithPages(2)
+      engine.failVerify = true
+      engine.failAbort = true
+
+      val last = exporter.export(id, options()).toList().last()
+
+      assertEquals(ExportProgress.Failed(ExportFailure.VERIFY_FAILED), last)
+      assertTrue(engine.writers.single().aborted)
+      assertFalse(sessionFiles(id).any { it.startsWith("out.pdf") })
+      assertEquals(ScanState.DRAFT.name, state(id))
+    }
+
+  @Test
+  fun missingSessionIsReportedAsGone() =
+    runBlocking {
+      val last = exporter.export("no-such-session", options()).toList().single()
+
+      assertEquals(ExportProgress.Failed(ExportFailure.SESSION_GONE), last)
+    }
+
+  @Test
+  fun bookImportedBeforeTheProcessEndedIsLinkedNotDuplicated() =
+    runBlocking {
+      val id = sessionWithPages(2)
+      // The book of an earlier export reached the library, then the process ended before the
+      // session was finished; at the next start the session is a draft again.
+      val earlierPdf = File(tmp.root, "earlier.pdf").apply { writeText("${FakePdfWriter.HEADER} 2\n") }
+      val meta = JSONObject().put("sessionId", id).put("kind", "DOCUMENT").toString()
+      val earlier = library.importScan(earlierPdf, "Tarama", BookOrigin.SCAN, meta) as ImportResult.Imported
+
+      val done = exporter.export(id, options(keepOriginals = true)).toList().last() as ExportProgress.Done
+
+      assertEquals(earlier.bookId, done.result.bookId)
+      assertTrue(done.result.alreadyInLibrary)
+      assertEquals(1, library.observeBooksOnce().size)
+      val session = repo.session(id)!!
+      assertEquals(ScanState.DONE.name, session.state)
+      assertEquals(earlier.bookId, session.bookId)
+      assertFalse(sessionFiles(id).any { it.startsWith("out.pdf") })
+    }
+
+  @Test
+  fun spaceCheckCountsTheImagesStillToBeMade() =
+    runBlocking {
+      val id = sessionWithPages(6)
+      val sizes = repo.pages(id).take(3).map { repo.files.original(repo.session(id)!!, it.originalName).length() }
+      // The fake engine's processed page is a copy of the original and its PDF page is that size.
+      val sample = sizes.sum()
+      val pdf = sample / 3 * 6 * 2
+      val images = sample / 3 * 3
+      freeBytes = LibraryRepository.MIN_FREE_BYTES + pdf + images - 1
+
+      val last = exporter.export(id, options()).toList().last()
+
+      assertEquals(ExportProgress.Failed(ExportFailure.NO_SPACE), last)
+      assertTrue(engine.writers.isEmpty())
+
+      freeBytes = LibraryRepository.MIN_FREE_BYTES + pdf + images
+      assertTrue(exporter.export(id, options()).toList().last() is ExportProgress.Done)
+    }
+
+  @Test
+  fun resultStampChangesWithThePages() =
+    runBlocking {
+      val id = sessionWithPages(2)
+
+      val done = exporter.export(id, options(addToLibrary = false)).toList().last() as ExportProgress.Done
+
+      assertEquals(pageStamp(repo.pages(id)), done.result.pageStamp)
+      val first = repo.pages(id).first()
+      repo.editPage(first.id) { it.copy(rotation = 1, processedVersion = it.processedVersion + 1) }
+      assertFalse(pageStamp(repo.pages(id)) == done.result.pageStamp)
     }
 
   private suspend fun LibraryRepository.observeBooksOnce() = observeBooks().first()

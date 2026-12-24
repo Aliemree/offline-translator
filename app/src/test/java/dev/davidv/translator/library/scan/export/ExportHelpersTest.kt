@@ -45,12 +45,14 @@ class ExportHelpersTest {
       saveAttributes()
     }
     val shareDir = File(tmp.root, "share").apply { mkdirs() }
-    File(shareDir, "old.pdf").writeText("stale")
+    // A PDF shared a moment ago may still be read by the app it went to.
+    val earlier = File(ShareDirs.fresh(shareDir), "Tarama.pdf").apply { writeText("%PDF") }
 
     val shared = PageImageShare.prepare(processed, shareDir, 3)
 
     assertEquals("page-3.jpg", shared.name)
-    assertEquals(listOf("page-3.jpg"), shareDir.list()!!.toList())
+    assertEquals(listOf("page-3.jpg"), shared.parentFile!!.list()!!.toList())
+    assertTrue(earlier.isFile)
     val exif = ExifInterface(shared.path)
     assertNull(exif.getAttribute(ExifInterface.TAG_MAKE))
     assertNull(exif.getAttribute(ExifInterface.TAG_MODEL))
@@ -73,5 +75,22 @@ class ExportHelpersTest {
       at += 2 + length
     }
     return markers
+  }
+
+  @Test
+  fun eachShareGetsItsOwnDirectoryAndOldOnesAreRemoved() {
+    val root = File(tmp.root, "share")
+    val now = 10 * ShareDirs.MAX_AGE_MS
+    val old = ShareDirs.fresh(root, now).also { File(it, "old.pdf").writeText("x") }
+    old.setLastModified(now - ShareDirs.MAX_AGE_MS - 1)
+    val recent = ShareDirs.fresh(root, now).also { File(it, "recent.pdf").writeText("y") }
+    recent.setLastModified(now - 1_000)
+
+    val next = ShareDirs.fresh(root, now)
+
+    assertFalse("a share older than the limit is removed", old.exists())
+    assertTrue("a recent share stays readable for its receiver", File(recent, "recent.pdf").isFile)
+    assertTrue(next.isDirectory)
+    assertTrue(next.list()!!.isEmpty())
   }
 }

@@ -23,6 +23,7 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertWidthIsAtLeast
 import androidx.compose.ui.test.junit4.StateRestorationTester
@@ -47,6 +48,7 @@ import dev.davidv.translator.library.scan.session.AddPageResult
 import dev.davidv.translator.library.scan.session.QUAD_SOURCE_USER
 import dev.davidv.translator.library.scan.session.QuadJson
 import dev.davidv.translator.library.scan.session.ScanKind
+import dev.davidv.translator.library.scan.session.ScanState
 import dev.davidv.translator.library.scan.testing.FakeScanEngine
 import dev.davidv.translator.library.translate.HeavyWorkQueue
 import kotlinx.coroutines.CoroutineScope
@@ -191,6 +193,43 @@ class PageEditorScreenTest {
     }
 
   // ---- tests -------------------------------------------------------------------------------
+
+  @Test
+  fun exportingSessionShowsTheBannerAndLocksPageActions() {
+    val viewModel = newViewModel()
+    var progressShown = false
+    compose.setContent {
+      MaterialTheme {
+        Sized(PHONE) {
+          PageEditorScreen(
+            viewModel = viewModel,
+            onAddCapture = {},
+            onAddGallery = {},
+            onExport = { progressShown = true },
+            onRecapture = {},
+            onPreview = {},
+            onBack = {},
+          )
+        }
+      }
+    }
+    compose.waitUntil(TIMEOUT_MS) { viewModel.pages.value.size == 4 && viewModel.pages.value.none { it.processing } }
+    compose.onNodeWithTag("editor-rotate").assertIsEnabled()
+
+    runBlocking { repo.setState(sessionId, ScanState.EXPORTING) }
+
+    compose.waitUntil(TIMEOUT_MS) { compose.onAllNodesWithTag("editor-exporting").fetchSemanticsNodes().isNotEmpty() }
+    compose.onNodeWithText(context.getString(R.string.scan_editor_exporting)).assertIsDisplayed()
+    compose.onNodeWithTag("editor-rotate").assertIsNotEnabled()
+    compose.onNodeWithTag("editor-delete").assertIsNotEnabled()
+    compose.onNodeWithTag("editor-add-gallery").assertIsNotEnabled()
+    compose.onNodeWithTag("editor-show-progress").assertHeightIsAtLeast(48.dp).performClick()
+    assertTrue(progressShown)
+
+    runBlocking { repo.setState(sessionId, ScanState.DRAFT) }
+    compose.waitUntil(TIMEOUT_MS) { compose.onAllNodesWithTag("editor-exporting").fetchSemanticsNodes().isEmpty() }
+    compose.onNodeWithTag("editor-rotate").assertIsEnabled()
+  }
 
   @Test
   fun dragReorder() {

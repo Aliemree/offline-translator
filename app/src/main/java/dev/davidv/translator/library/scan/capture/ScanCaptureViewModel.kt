@@ -418,7 +418,7 @@ class ScanCaptureViewModel(
     if (pending != null) {
       viewModelScope.launch {
         guarded {
-          repo.updatePage(pageId) {
+          repo.editPage(pageId) {
             when {
               it.originalName != pending.originalName -> null
               // The user saw the outline and kept it: it is confirmed and need not be processed again.

@@ -88,6 +88,9 @@ class ScanRepository(
 
   suspend fun session(sessionId: String): ScanSessionEntity? = sessionDao.get(sessionId)
 
+  /** Session [sessionId] as it changes (state, title, book link); null once it is deleted. */
+  fun observeSession(sessionId: String): Flow<ScanSessionEntity?> = sessionDao.observe(sessionId)
+
   /** Sessions not yet finished, most recently changed first. */
   fun observeDrafts(): Flow<List<ScanSessionEntity>> = sessionDao.observeDrafts()
 
@@ -205,9 +208,26 @@ class ScanRepository(
   suspend fun updatePage(
     pageId: String,
     edit: (ScanPageEntity) -> ScanPageEntity?,
+  ): ScanPageEntity? = update(pageId, draftOnly = false, edit)
+
+  /**
+   * [updatePage] for a change the user makes (outline, rotation, colour mode, adjustments): it
+   * applies only while the page's session is a draft and returns null otherwise. While a session is
+   * exported its pages keep the settings the PDF is written with.
+   */
+  suspend fun editPage(
+    pageId: String,
+    edit: (ScanPageEntity) -> ScanPageEntity?,
+  ): ScanPageEntity? = update(pageId, draftOnly = true, edit)
+
+  private suspend fun update(
+    pageId: String,
+    draftOnly: Boolean,
+    edit: (ScanPageEntity) -> ScanPageEntity?,
   ): ScanPageEntity? =
     storageLock.withLock {
       val current = pageDao.get(pageId) ?: return@withLock null
+      if (draftOnly && !isDraft(current.sessionId)) return@withLock null
       val updated = edit(current) ?: return@withLock null
       require(
         updated.id == current.id &&
@@ -263,22 +283,24 @@ class ScanRepository(
    * Orders the session's pages as [orderedIds], which must name every page of the session exactly
    * once; otherwise [IllegalArgumentException] is thrown and no position changes. With
    * [skipDeleted], ids of pages no longer stored are left out first, so an order made just before
-   * a delete finished still applies to the pages that remain.
+   * a delete finished still applies to the pages that remain. Only a draft's pages are reordered:
+   * returns false, and changes nothing, while the session is exported or after it is finished.
    */
   suspend fun reorder(
     sessionId: String,
     orderedIds: List<String>,
     skipDeleted: Boolean = false,
-  ) {
+  ): Boolean =
     storageLock.withLock {
+      if (!isDraft(sessionId)) return@withLock false
       val current = pageDao.pages(sessionId).map { it.id }
       val stored = current.toSet()
       val order = if (skipDeleted) orderedIds.filter { it in stored } else orderedIds
       require(order.size == current.size && order.toSet() == stored) { "Order does not match the session's pages" }
       pageDao.updatePositions(order.mapIndexed { index, id -> id to index })
       sessionDao.touch(sessionId, clock())
+      true
     }
-  }
 
   /**
    * Replaces the photo of page [pageId], keeping its id and position. The old original stays
@@ -330,12 +352,16 @@ class ScanRepository(
    * Deletes the page's row and then its files, and moves the pages after it one position up, so
    * positions stay 0 until the page count. The delete is final: an editor that offers undo marks
    * the page with [markPendingDelete] and calls this only when the undo window ends. A page still
-   * marked when the process ends is deleted by [repairAtStartup].
+   * marked when the process ends is deleted by [repairAtStartup]. While the session is exported
+   * only a page marked before is deleted (the export left it out); for any other page this returns
+   * false and changes nothing. Returns true once the page is gone.
    */
-  suspend fun deletePage(pageId: String) {
+  suspend fun deletePage(pageId: String): Boolean =
     storageLock.withLock {
-      val page = pageDao.get(pageId) ?: return
+      val page = pageDao.get(pageId) ?: return@withLock true
       val session = sessionDao.get(page.sessionId)
+      // An export leaves out the pages already marked; any other page may be in its PDF.
+      if (session?.state == ScanState.EXPORTING.name && page.pendingDeleteAt == null) return@withLock false
       withContext(NonCancellable) {
         pageDao.deleteAndClosePositions(page)
         if (session != null) {
@@ -343,22 +369,27 @@ class ScanRepository(
           withContext(ioDispatcher) { deletePageFiles(session, page) }
         }
       }
+      true
     }
-  }
 
   /**
    * Marks page [pageId] as deleted pending an undo ([pending] true) or brings it back (false).
    * A marked page is deleted for good by [deletePage], or by [repairAtStartup] when the process
-   * ends first.
+   * ends first. A mark is refused, and false returned, while the session is not a draft.
    */
   suspend fun markPendingDelete(
     pageId: String,
     pending: Boolean,
-  ) {
-    updatePage(pageId) { page ->
+  ): Boolean {
+    var changed = false
+    // A mark needs a draft: an export may already be writing the page. Bringing a page back is
+    // always allowed; an export that started meanwhile has left it out.
+    update(pageId, draftOnly = pending) { page ->
       val at = if (pending) page.pendingDeleteAt ?: clock() else null
+      changed = true
       if (at == page.pendingDeleteAt) null else page.copy(pendingDeleteAt = at)
     }
+    return changed
   }
 
   /**
@@ -387,9 +418,10 @@ class ScanRepository(
 
   /**
    * Sets the session's [state]. The change waits for a photo being stored and for every other
-   * page change in progress, so once it returns with [ScanState.EXPORTING] no page is added or
-   * replaced: an export reads the page list only after this returns, and a capture or import that
-   * started earlier is either in that list or reports that the session is closed.
+   * page change in progress, so once it returns with [ScanState.EXPORTING] no page is added,
+   * replaced, reordered, marked for delete or changed by the user ([editPage]): an export reads the
+   * page list only after this returns, and a change that started earlier is either in that list or
+   * reports that the session is closed.
    */
   suspend fun setState(
     sessionId: String,
@@ -551,6 +583,9 @@ class ScanRepository(
       val result: AddPageResult,
     ) : Stored
   }
+
+  /** Whether session [sessionId] exists and is a draft; call under [storageLock]. */
+  private suspend fun isDraft(sessionId: String): Boolean = sessionDao.get(sessionId)?.state == ScanState.DRAFT.name
 
   /** The session, when it is a draft; a session being exported or finished takes no new photos. */
   private suspend fun requireWritable(sessionId: String): ScanSessionEntity {

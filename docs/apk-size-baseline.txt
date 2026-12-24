@@ -4,3 +4,11 @@
 # The gate fails when either value grows by more than 409600 bytes (400 KB).
 libbindings_so_bytes=33174224
 apk_download_bytes=22894808
+#
+# Accepted growth of libbindings.so over the baseline, added to it by the gate. Each entry is a
+# deliberate decision with its measurement; the gate then catches growth beyond it.
+# - Scanner and Ottoman reading code (Cargo features `scan` and `ota`): 396752 bytes, measured
+#   2026-12-24 as the stripped arm64 release library built with and without these two features on
+#   the same toolchain (NDK 28.0.13004108, Rust 1.88.0, cargo-ndk 4.1.2): 33637128 - 33240376.
+#   Replace both values with a CI measurement of a release APK once one exists.
+libbindings_so_accepted_growth_bytes=396752

@@ -28,6 +28,8 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import org.json.JSONException
+import org.json.JSONObject
 import java.io.File
 import java.io.FileNotFoundException
 import java.io.IOException
@@ -181,6 +183,20 @@ class LibraryRepository(
     }
     return result
   }
+
+  /**
+   * The book that [importScan] made from scan session [sessionId], or null. A session normally
+   * links its book itself; this finds a book whose import finished just before the process ended.
+   */
+  suspend fun scanBook(sessionId: String): BookEntity? =
+    bookDao.scanBooksMentioning(sessionId).firstOrNull { book ->
+      val meta = book.originMeta ?: return@firstOrNull false
+      try {
+        JSONObject(meta).optString("sessionId") == sessionId
+      } catch (e: JSONException) {
+        false
+      }
+    }
 
   /**
    * Directory of the scan originals kept with book [bookId]. It lies under the books directory,

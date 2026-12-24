@@ -48,7 +48,8 @@ import kotlin.random.Random
  * - page processing in Color, Gray and Black and white;
  * - PDF writing per page (Balanced preset) and the PDF check;
  *
- * and the peak rise of `Debug.getPss()` over the run, sampled every 20 ms. The session it makes is deleted again.
+ * and the peak rise of `Debug.getPss()` over the run, sampled every 100 ms: each sample reads the process's
+ * memory maps, so sampling more often would slow the timed work itself. The session it makes is deleted again.
  * Results go to the screen and to logcat under [TAG]. The activity is not exported: after `adb root`, start it with
  * `adb shell am start -n <package>/dev.davidv.translator.library.scan.bench.ScanBenchActivity`
  * on a debug build. Emulator numbers describe the emulator, not a device.
@@ -207,6 +208,6 @@ class ScanBenchActivity : ComponentActivity() {
     const val TAG = "ScanBench"
     const val PHOTO_W = 3264
     const val PHOTO_H = 2448
-    const val PSS_SAMPLE_MS = 20L
+    const val PSS_SAMPLE_MS = 100L
   }
 }

@@ -40,6 +40,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -62,10 +63,12 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
@@ -114,9 +117,11 @@ fun PageEditorScreen(
   onNoticeShown: () -> Unit = {},
   focusPageId: String? = null,
   onFocusShown: () -> Unit = {},
+  onClosed: () -> Unit = onBack,
 ) {
   PageEditorScreen(
     viewModel = viewModel(key = "page-editor-$sessionId", factory = PageEditorViewModel.factory(sessionId)),
+    onClosed = onClosed,
     onAddCapture = onAddCapture,
     onAddGallery = onAddGallery,
     onExport = onExport,
@@ -143,8 +148,14 @@ internal fun PageEditorScreen(
   onNoticeShown: () -> Unit = {},
   focusPageId: String? = null,
   onFocusShown: () -> Unit = {},
+  onClosed: () -> Unit = onBack,
 ) {
   val pages by viewModel.pages.collectAsStateWithLifecycle()
+  val lock by viewModel.editLock.collectAsStateWithLifecycle()
+  val locked = lock != EditorLock.EDITABLE
+  // A session finished into the library (or deleted) has no pages to edit: the editor steps aside.
+  val currentClosed by rememberUpdatedState(onClosed)
+  LaunchedEffect(lock) { if (lock == EditorLock.CLOSED) currentClosed() }
   val pendingDeletes by viewModel.pendingDeletes.collectAsStateWithLifecycle()
   val message by viewModel.message.collectAsStateWithLifecycle()
   val snackbar = remember { SnackbarHostState() }
@@ -226,12 +237,15 @@ internal fun PageEditorScreen(
       // The full-screen crop editor covers the editor; TalkBack must not reach what is behind it.
       modifier = if (overlayOpen) Modifier.clearAndSetSemantics {} else Modifier,
       topBar = {
-        EditorTopBar(
-          count = pages.size,
-          onBack = onBack,
-          onExport = onExport?.takeIf { pages.isNotEmpty() },
-          addButtons = if (wide) ({ AddButtons(onAddCapture, onAddGallery) }) else null,
-        )
+        Column {
+          EditorTopBar(
+            count = pages.size,
+            onBack = onBack,
+            onExport = onExport?.takeIf { pages.isNotEmpty() },
+            addButtons = if (wide) ({ AddButtons(onAddCapture, onAddGallery, enabled = !locked) }) else null,
+          )
+          if (lock == EditorLock.EXPORTING) ExportingBanner(onShowProgress = onExport)
+        }
       },
       // The bar sits above the phone's action bar and clear of the side panel, so a repeated tap on
       // Delete can never land on Undo.
@@ -256,6 +270,7 @@ internal fun PageEditorScreen(
           PageActions(
             page = selected,
             vertical = vertical,
+            locked = locked,
             onRotate = { selected?.let { viewModel.rotate(it.id) } },
             onCrop = { cropId = selected?.id },
             onMode = { mode -> selected?.let { viewModel.setMode(it.id, mode) } },
@@ -273,12 +288,15 @@ internal fun PageEditorScreen(
         val grid: @Composable (Modifier) -> Unit = { modifier ->
           if (pages.isEmpty()) {
             Box(modifier.padding(24.dp), contentAlignment = Alignment.Center) {
-              Text(
-                stringResource(R.string.scan_editor_empty),
-                style = MaterialTheme.typography.bodyLarge,
-                textAlign = TextAlign.Center,
-                modifier = Modifier.testTag("editor-empty"),
-              )
+              // An export that finishes the session deletes its pages just before the editor leaves.
+              if (lock == EditorLock.EDITABLE) {
+                Text(
+                  stringResource(R.string.scan_editor_empty),
+                  style = MaterialTheme.typography.bodyLarge,
+                  textAlign = TextAlign.Center,
+                  modifier = Modifier.testTag("editor-empty"),
+                )
+              }
             }
           } else {
             PageGrid(
@@ -319,7 +337,7 @@ internal fun PageEditorScreen(
         } else {
           Column(Modifier.fillMaxSize()) {
             Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
-              AddButtons(onAddCapture, onAddGallery)
+              AddButtons(onAddCapture, onAddGallery, enabled = !locked)
             }
             grid(Modifier.weight(1f).fillMaxWidth())
             Surface(
@@ -492,20 +510,50 @@ private fun EditorTopBar(
   }
 }
 
+/**
+ * Says that a PDF is being made from the pages, which cannot change until it is done, and leads
+ * back to its progress ([onShowProgress], the export screen).
+ */
+@Composable
+private fun ExportingBanner(onShowProgress: (() -> Unit)?) {
+  Surface(color = MaterialTheme.colorScheme.secondaryContainer, modifier = Modifier.fillMaxWidth().testTag("editor-exporting")) {
+    Row(
+      Modifier
+        .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
+        .padding(horizontal = 16.dp, vertical = 8.dp),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+      Text(
+        stringResource(R.string.scan_editor_exporting),
+        style = MaterialTheme.typography.bodyLarge,
+        color = MaterialTheme.colorScheme.onSecondaryContainer,
+        modifier = Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite },
+      )
+      if (onShowProgress != null) {
+        TextButton(onClick = onShowProgress, modifier = Modifier.heightIn(min = 48.dp).testTag("editor-show-progress")) {
+          Text(stringResource(R.string.scan_editor_show_progress))
+        }
+      }
+    }
+  }
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun AddButtons(
   onAddCapture: () -> Unit,
   onAddGallery: () -> Unit,
+  enabled: Boolean = true,
 ) {
   val capture: @Composable (Modifier) -> Unit = { modifier ->
-    OutlinedButton(onClick = onAddCapture, modifier = modifier.heightIn(min = 48.dp).testTag("editor-add-capture")) {
+    OutlinedButton(onClick = onAddCapture, enabled = enabled, modifier = modifier.heightIn(min = 48.dp).testTag("editor-add-capture")) {
       Icon(painterResource(R.drawable.photo_camera), contentDescription = null, modifier = Modifier.size(20.dp))
       Text(stringResource(R.string.scan_add_capture), modifier = Modifier.padding(start = 8.dp))
     }
   }
   val gallery: @Composable (Modifier) -> Unit = { modifier ->
-    OutlinedButton(onClick = onAddGallery, modifier = modifier.heightIn(min = 48.dp).testTag("editor-add-gallery")) {
+    OutlinedButton(onClick = onAddGallery, enabled = enabled, modifier = modifier.heightIn(min = 48.dp).testTag("editor-add-gallery")) {
       Icon(painterResource(R.drawable.photo_library), contentDescription = null, modifier = Modifier.size(20.dp))
       Text(stringResource(R.string.scan_add_gallery), modifier = Modifier.padding(start = 8.dp))
     }
@@ -525,6 +573,7 @@ private fun AddButtons(
 private fun PageActions(
   page: EditorPage?,
   vertical: Boolean,
+  locked: Boolean,
   onRotate: () -> Unit,
   onCrop: () -> Unit,
   onMode: (ColorMode) -> Unit,
@@ -533,7 +582,7 @@ private fun PageActions(
   onDelete: () -> Unit,
   modifier: Modifier,
 ) {
-  val enabled = page != null
+  val enabled = page != null && !locked
   var modeMenu by remember { mutableStateOf(false) }
   val title = page?.let { stringResource(R.string.scan_editor_actions, it.index + 1) } ?: stringResource(R.string.scan_select_page)
   val items: List<@Composable (Modifier) -> Unit> =

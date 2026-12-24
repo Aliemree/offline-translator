@@ -40,6 +40,13 @@ interface BookDao {
     at: Long,
   )
 
+  /**
+   * Books made from a scan or handwriting whose origin data mentions [text]; the caller checks the
+   * data itself, since this is a substring match.
+   */
+  @Query("SELECT * FROM books WHERE origin IN ('scan', 'handwriting') AND originMeta LIKE '%' || :text || '%'")
+  suspend fun scanBooksMentioning(text: String): List<BookEntity>
+
   /** Sets where the book came from; [origin] is a [BookOrigin.dbValue]. */
   @Query("UPDATE books SET origin = :origin, originMeta = :meta WHERE id = :id")
   suspend fun setOrigin(

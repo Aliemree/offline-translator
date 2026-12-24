@@ -19,6 +19,10 @@ interface ScanSessionDao {
   @Query("SELECT * FROM scan_sessions WHERE id = :id")
   suspend fun get(id: String): ScanSessionEntity?
 
+  /** The session [id] as it changes; null once it is deleted. */
+  @Query("SELECT * FROM scan_sessions WHERE id = :id")
+  fun observe(id: String): Flow<ScanSessionEntity?>
+
   /** Sessions that are not finished, most recently changed first. */
   @Query("SELECT * FROM scan_sessions WHERE state != 'DONE' ORDER BY updatedAt DESC")
   fun observeDrafts(): Flow<List<ScanSessionEntity>>

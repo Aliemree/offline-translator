@@ -20,6 +20,7 @@ import dev.davidv.translator.library.scan.session.QuadJson
 import dev.davidv.translator.library.scan.session.ScanFiles
 import dev.davidv.translator.library.scan.session.ScanKind
 import dev.davidv.translator.library.scan.session.ScanRepository
+import dev.davidv.translator.library.scan.session.ScanState
 import dev.davidv.translator.library.scan.testing.FakeScanEngine
 import dev.davidv.translator.library.translate.HeavyWorkQueue
 import dev.davidv.translator.storage.TempFileJanitor
@@ -540,6 +541,42 @@ class PageEditorViewModelTest {
       if (cancel.isCancelled()) throw ScanException.Cancelled()
       return inner.processPage(request, cancel).also { completed += request }
     }
+  }
+
+  @Test
+  fun changesWaitWhileThePagesAreExported() {
+    val (sessionId, ids) = session(2)
+    val vm = newViewModel(sessionId)
+    pumpUntil { allProcessed(sessionId) && vm.pages.value.size == 2 }
+    val before = rows(sessionId)
+    runBlocking { repo.setState(sessionId, ScanState.EXPORTING) }
+    pumpUntil { vm.editLock.value == EditorLock.EXPORTING }
+
+    vm.rotate(ids[0])
+    vm.delete(ids[1])
+    vm.move(ids[1], 0)
+    testScope.testScheduler.advanceTimeBy(UNDO_MS * 2)
+    pumpUntil { true }
+
+    assertEquals(before, rows(sessionId))
+    assertEquals(ids, vm.order())
+    assertTrue(vm.pendingDeletes.value.isEmpty())
+
+    runBlocking { repo.setState(sessionId, ScanState.DRAFT) }
+    pumpUntil { vm.editLock.value == EditorLock.EDITABLE }
+    vm.rotate(ids[0])
+    pumpUntil { row(sessionId, ids[0])!!.rotation == 1 }
+  }
+
+  @Test
+  fun finishedSessionClosesTheEditor() {
+    val (sessionId, _) = session(1)
+    val vm = newViewModel(sessionId)
+    pumpUntil { vm.pages.value.size == 1 }
+
+    runBlocking { db.scanSessionDao().delete(sessionId) }
+
+    pumpUntil { vm.editLock.value == EditorLock.CLOSED }
   }
 
   private companion object {

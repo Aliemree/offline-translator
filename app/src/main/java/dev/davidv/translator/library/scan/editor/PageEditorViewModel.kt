@@ -25,6 +25,7 @@ import dev.davidv.translator.library.scan.session.PageOutlines
 import dev.davidv.translator.library.scan.session.QUAD_SOURCE_USER
 import dev.davidv.translator.library.scan.session.QuadJson
 import dev.davidv.translator.library.scan.session.ScanRepository
+import dev.davidv.translator.library.scan.session.ScanState
 import dev.davidv.translator.library.scan.session.colorModeOr
 import dev.davidv.translator.library.scan.session.isNoSpace
 import dev.davidv.translator.library.scan.session.outlineNeedsCheck
@@ -78,6 +79,13 @@ data class EditorPage(
 )
 
 /**
+ * Whether the editor may change the session's pages: [EDITABLE] for a draft; [EXPORTING] while a
+ * PDF is made from them, when every change waits for the export to end; [CLOSED] once the session
+ * is finished into the library or deleted, when the editor has nothing left to show.
+ */
+enum class EditorLock { EDITABLE, EXPORTING, CLOSED }
+
+/**
  * Drives the page editor of scan session [sessionId]: order, rotation, outline, colour mode and
  * adjustments of each page, and deleting pages with an undo window.
  *
@@ -100,6 +108,9 @@ data class EditorPage(
  * the next start ([ScanRepository.repairAtStartup]) or when an editor opens the session. Pending deletes and their commits run in
  * [scope], which must outlive the editor (the app's process scope), so a delete is never lost to
  * a closed screen; all other work stops with the editor.
+ *
+ * While the session is exported ([editLock] is [EditorLock.EXPORTING]) the user's changes are ignored
+ * here and refused by [ScanRepository], so the PDF holds the pages as they were when it started.
  */
 class PageEditorViewModel(
   private val sessionId: String,
@@ -131,6 +142,11 @@ class PageEditorViewModel(
   /** True once the session's pages have been read. */
   val loaded: StateFlow<Boolean> = mutableLoaded.asStateFlow()
 
+  private val mutableEditLock = MutableStateFlow(EditorLock.EDITABLE)
+
+  /** Whether the pages can be changed now; see [EditorLock]. */
+  val editLock: StateFlow<EditorLock> = mutableEditLock.asStateFlow()
+
   private val recaptures = Channel<String>(Channel.BUFFERED)
 
   /** Pages to take again with the camera; the screen opens the scanner in replace mode for each. */
@@ -147,7 +163,7 @@ class PageEditorViewModel(
 
   /** Deletes waiting together for the end of the undo window. */
   private class PendingDeletes(
-    val pageIds: List<String>,
+    var pageIds: List<String>,
     val timer: Job,
   )
 
@@ -181,7 +197,21 @@ class PageEditorViewModel(
   init {
     scope.launch {
       for ((pageId, marked) in deleteMarks) {
-        storageAction { repo.markPendingDelete(pageId, marked) }?.let { mutableMessage.value = it }
+        var stored = true
+        storageAction { stored = repo.markPendingDelete(pageId, marked) }?.let { mutableMessage.value = it }
+        if (!stored && marked) showAgain(pageId)
+      }
+    }
+    work.launch {
+      guarded {
+        repo.observeSession(sessionId).collect { stored ->
+          mutableEditLock.value =
+            when (stored?.state) {
+              ScanState.DRAFT.name -> EditorLock.EDITABLE
+              ScanState.EXPORTING.name -> EditorLock.EXPORTING
+              else -> EditorLock.CLOSED
+            }
+        }
       }
     }
     work.launch {
@@ -196,6 +226,7 @@ class PageEditorViewModel(
     pageId: String,
     toIndex: Int,
   ) {
+    if (!editable()) return
     val order =
       synchronized(lock) {
         val all = rows.map { it.id }
@@ -230,11 +261,12 @@ class PageEditorViewModel(
     pageId: String,
     quad: DocumentQuad,
   ) {
+    if (!editable()) return
     hurry(pageId)
     work.launch {
       val updated =
         guarded {
-          repo.updatePage(pageId) { page ->
+          repo.editPage(pageId) { page ->
             when {
               page.quadJson?.let(QuadJson::decode) != quad ->
                 page.copy(
@@ -278,6 +310,7 @@ class PageEditorViewModel(
    * delete. Deletes still waiting join this one, so one undo brings all of them back.
    */
   fun delete(pageId: String) {
+    if (!editable()) return
     val ids =
       synchronized(lock) {
         if (rows.none { it.id == pageId } || pageId in hidden) return
@@ -322,6 +355,7 @@ class PageEditorViewModel(
 
   /** Asks the screen to open the scanner to take page [pageId] again in place. */
   fun recapture(pageId: String) {
+    if (!editable()) return
     if (synchronized(lock) { rows.none { it.id == pageId } || pageId in hidden }) return
     recaptures.trySend(pageId)
   }
@@ -355,11 +389,12 @@ class PageEditorViewModel(
     pageId: String,
     change: (ScanPageEntity) -> ScanPageEntity?,
   ) {
+    if (!editable()) return
     hurry(pageId)
     work.launch {
       val updated =
         guarded {
-          repo.updatePage(pageId) { page ->
+          repo.editPage(pageId) { page ->
             change(page)?.copy(processedName = null, processedVersion = page.processedVersion + 1)
           }
         } ?: return@launch
@@ -385,16 +420,31 @@ class PageEditorViewModel(
   /** Commits the delete of [pageId] in [scope], so it completes after the editor is gone. */
   private fun commitDelete(pageId: String) {
     scope.launch {
-      val failure = storageAction { repo.deletePage(pageId) }
+      var deleted = false
+      val failure = storageAction { deleted = repo.deletePage(pageId) }
       failure?.let { mutableMessage.value = it }
       synchronized(lock) {
         // The page stays hidden until the stored pages no longer list it (see applyRows), so a
-        // list read just before the delete cannot show it again; a failed delete shows it now.
-        if (failure != null) hidden -= pageId else rows = rows.filter { it.id != pageId }
+        // list read just before the delete cannot show it again; a failed or refused delete (the
+        // session is being exported) shows it now.
+        if (!deleted) hidden -= pageId else rows = rows.filter { it.id != pageId }
       }
       mutablePendingDeletes.update { ids -> ids - pageId }
       publish()
     }
+  }
+
+  /** Whether the user may change pages now; changes made while it is false are dropped. */
+  private fun editable(): Boolean = mutableEditLock.value == EditorLock.EDITABLE
+
+  /** Shows page [pageId] again after its delete mark was refused. */
+  private fun showAgain(pageId: String) {
+    synchronized(lock) {
+      hidden -= pageId
+      pending?.let { batch -> batch.pageIds -= pageId }
+    }
+    mutablePendingDeletes.update { ids -> ids - pageId }
+    publish()
   }
 
   private fun applyRows(stored: List<ScanPageEntity>) {
