@@ -396,8 +396,13 @@ impl OcrImage {
             Some(std::mem::take(&mut recognized.overlay.rgba_bytes));
         Ok(recognized)
     }
+}
 
-    #[cfg(feature = "image-render")]
+// `#[uniffi::export]` ignores `#[cfg]` on single methods, so the
+// image-render methods sit in their own block that is compiled out whole.
+#[cfg(feature = "image-render")]
+#[uniffi::export]
+impl OcrImage {
     fn render_into(
         &self,
         plan: translator::PreparedImageOverlay,
@@ -434,7 +439,6 @@ impl OcrImage {
 
     /// Re-translate the cached OCR result to a new language and compose it into `dst`, reusing
     /// the cached erased background — no re-OCR, and the erased image never crosses the FFI.
-    #[cfg(feature = "image-render")]
     fn retranslate_into(
         &self,
         catalog: Arc<CatalogHandle>,
