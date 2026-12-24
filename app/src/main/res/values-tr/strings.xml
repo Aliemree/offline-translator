@@ -447,6 +447,10 @@
     <string name="voice_book_only">Yalnız bu kitap için</string>
     <string name="voice_gender_female">Kadın sesi</string>
     <string name="voice_gender_male">Erkek sesi</string>
+    <string name="voice_option_label">%1$s ses (%2$s)</string>
+    <string name="voice_quality_low">Temel kalite</string>
+    <string name="voice_quality_medium">Orta kalite</string>
+    <string name="voice_quality_high">Yüksek kalite</string>
     <string name="voice_license_dfki">CC BY-NC-SA 4.0 — kişisel, ticari olmayan kullanım</string>
     <string name="narration_source_translation">Çeviriyi oku</string>
     <string name="narration_source_original">Orijinali oku</string>

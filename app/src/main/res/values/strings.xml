@@ -485,6 +485,10 @@
     <string name="voice_book_only">Only for this book</string>
     <string name="voice_gender_female">Female voice</string>
     <string name="voice_gender_male">Male voice</string>
+    <string name="voice_option_label">%1$s voice (%2$s)</string>
+    <string name="voice_quality_low">Basic quality</string>
+    <string name="voice_quality_medium">Medium quality</string>
+    <string name="voice_quality_high">High quality</string>
     <string name="voice_license_dfki">CC BY-NC-SA 4.0 — personal, non-commercial use</string>
     <string name="voice_preview_sample_tr" translatable="false" formatted="false">Dr. Ayşe, 29 Ekim 1923\'te II. kitabın %75\'ini okudu.</string>
     <string name="narration_source_translation">Read translation</string>

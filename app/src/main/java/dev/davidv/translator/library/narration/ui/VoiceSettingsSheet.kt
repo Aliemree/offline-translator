@@ -208,8 +208,8 @@ private fun VoiceSection(
   Column(Modifier.selectableGroup()) {
     state.voices.forEach { option ->
       ChoiceRow(
-        label = option.displayName,
-        detail = option.gender?.let { stringResource(genderText(it)) },
+        label = voiceLabel(option),
+        detail = voiceDetail(option),
         selected = option == state.selected,
         enabled = true,
         tag = "voice-option-${option.voiceName}",
@@ -388,6 +388,37 @@ private fun BookOnlyRow(
     Switch(checked = bookOnly, onCheckedChange = null)
   }
 }
+
+/** "Türkçe ses (DFKI)": the language a reader recognizes first, then the catalog speaker name. */
+@Composable
+private fun voiceLabel(option: VoiceOptionUi): String =
+  if (option.languageCode.isBlank()) {
+    option.displayName
+  } else {
+    stringResource(
+      R.string.voice_option_label,
+      VoiceTraits.languageName(option.languageCode),
+      VoiceTraits.speakerName(option.displayName),
+    )
+  }
+
+/** Gender, when the model card states it, and model quality, joined as "Female voice · Medium quality". */
+@Composable
+private fun voiceDetail(option: VoiceOptionUi): String? {
+  val parts =
+    listOfNotNull(
+      option.gender?.let { stringResource(genderText(it)) },
+      VoiceTraits.quality(option.packId)?.let { stringResource(qualityText(it)) },
+    )
+  return parts.takeIf { it.isNotEmpty() }?.joinToString(" · ")
+}
+
+private fun qualityText(quality: VoiceQuality): Int =
+  when (quality) {
+    VoiceQuality.LOW -> R.string.voice_quality_low
+    VoiceQuality.MEDIUM -> R.string.voice_quality_medium
+    VoiceQuality.HIGH -> R.string.voice_quality_high
+  }
 
 private fun genderText(gender: VoiceGender): Int =
   when (gender) {

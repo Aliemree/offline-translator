@@ -38,6 +38,8 @@ data class VoiceOptionUi(
   val displayName: String,
   val gender: VoiceGender?,
   val licenseRes: Int?,
+  /** Language the voice speaks, such as "tr"; blank when unknown. */
+  val languageCode: String = "",
 )
 
 /** A book's own narration choices: its read mode, and its voice and speed when it has its own. */
@@ -429,6 +431,7 @@ class VoiceSettingsModel(
             it.displayName,
             VoiceTraits.gender(it.packId, it.voiceName),
             VoiceTraits.licenseRes(it.packId),
+            spoken,
           )
         }
     val originalAvailable = foreign && withContext(catalogDispatcher) { ports.hasVoice(source.bookLanguage) }

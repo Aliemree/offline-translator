@@ -1,8 +1,12 @@
 package dev.davidv.translator.library.narration.ui
 
 import dev.davidv.translator.R
+import java.util.Locale
 
 enum class VoiceGender { FEMALE, MALE }
+
+/** Piper model quality, read from the last part of a pack id such as `...-dfki-medium`. */
+enum class VoiceQuality { LOW, MEDIUM, HIGH }
 
 /**
  * What the voice settings show about a speech voice beyond its name, and which voices they offer.
@@ -22,10 +26,42 @@ object VoiceTraits {
   // a documented consent; they are never offered, even when a pack is installed.
   private val WITHHELD = listOf("fahrettin", "fettah", "kikiri")
 
+  private const val MAX_ACRONYM_LETTERS = 4
+
   fun gender(
     packId: String,
     voiceName: String,
   ): VoiceGender? = GENDERS[packId]?.get(voiceName)
+
+  /** Quality of [packId] from its id suffix, or null when the id names none. */
+  fun quality(packId: String): VoiceQuality? {
+    val id = packId.lowercase(Locale.ROOT)
+    return when {
+      id.endsWith("-x_low") || id.endsWith("-low") -> VoiceQuality.LOW
+      id.endsWith("-medium") -> VoiceQuality.MEDIUM
+      id.endsWith("-high") -> VoiceQuality.HIGH
+      else -> null
+    }
+  }
+
+  /**
+   * Speaker name as shown in brackets after the language: a short catalog name such as "Dfki"
+   * is an acronym of the recording institute and is shown in capitals ("DFKI").
+   */
+  fun speakerName(displayName: String): String {
+    val name = displayName.trim()
+    return if (name.length in 2..MAX_ACRONYM_LETTERS && name.all(Char::isLetter)) name.uppercase(Locale.ROOT) else name
+  }
+
+  /** Language of a voice as a capitalized name in [uiLocale], such as "Türkçe" for "tr". */
+  fun languageName(
+    languageCode: String,
+    uiLocale: Locale = Locale.getDefault(),
+  ): String {
+    val language = Locale.forLanguageTag(languageCode)
+    val name = language.getDisplayLanguage(uiLocale).ifBlank { languageCode }
+    return name.replaceFirstChar { it.titlecase(uiLocale) }
+  }
 
   /** The string resource of the licence note of [packId], or null when its licence needs none. */
   fun licenseRes(packId: String): Int? = LICENSES[packId]
