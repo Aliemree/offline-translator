@@ -805,6 +805,35 @@ class BookTextViewModelTest {
   }
 
   @Test
+  fun choosingAnotherLanguageLeavesNoNoteMark() {
+    access.detected = BookLanguage(null, false)
+    val vm = viewModel()
+    awaitUntil { vm.pane.value == PaneState.LanguageUnknown }
+
+    vm.setSourceLanguage("fa", true)
+    awaitUntil { vm.settings.value?.sourceLanguage == "fa" }
+
+    assertTrue(ottomanNoteShown.isEmpty())
+  }
+
+  @Test
+  fun ottomanTranslationOffersNoDownload() {
+    book()
+    access.detected = BookLanguage("ota", true)
+    engine.pairs = emptySet()
+    val vm = viewModel()
+    vm.awaitPane(PaneState.MissingPack(0, MissingPackKind.TRANSLATION, "ota"))
+
+    vm.downloadTranslationPack()
+    vm.downloadPack(MissingPackKind.TRANSLATION, "ota")
+    settle()
+
+    assertEquals(PackDownload.Idle, vm.packDownload.value)
+    assertNull(runBlocking { withTimeoutOrNull(POLL_MS) { vm.openLanguageManager.first() } })
+    assertTrue(packs.started.isEmpty())
+  }
+
+  @Test
   fun otherLanguageShowsNoNote() {
     book()
     val vm = viewModel()

@@ -229,9 +229,15 @@ Kaynak: `.superpowers/sdd/2026-12-23-m3-m4-narration/` (defter, görev raporlar�
 
 ## 2026-12-24 — Osmanlıca O0 Task 5: `ota` dil kodu, algılayıcı sarmalı, kaynak dil seçimi (masaüstü Robolectric kanıtı; emülatör turu Task 10'da; Tab A9 bekliyor)
 - Commitler: 2c3655b3 (`AppLanguages`, `OttomanDetector`, `BookTextServices` sarmalı, katalog kodları), 97d767fd (dil listesinde Osmanlıca satırı, panelde bir kez not).
-- `OttomanDetector`: CLD2 `fa`/`ar`/`ur` derse ya da metin Arap harfliyse (sağdan sola ve sağdan sola harflerin en az yarısı Arap bloğunda) Rust `detect_ottoman` sorulur. Osmanlıca → `ota`; Farsça/Arapça/Urduca → kendi kodu; Kararsız → CLD2 sonucu. Latin ve İbrani metin algılayıcıya gitmez.
+- `OttomanDetector`: CLD2 `fa`/`ar`/`ur` derse ya da metin Arap harfliyse (sağdan sola ve sağdan sola harflerin en az yarısı Arap bloğunda) Rust `detect_ottoman` sorulur. Osmanlıca → `ota`; Farsça/Arapça/Urduca → kendi kodu; Kararsız → oy yok (inceleme düzeltmesi 1). Latin ve İbrani metin algılayıcıya gitmez.
 - `ota` katalog kodlarına yalnız katalog yüklendikten sonra eklenir. Neden: boş küme "katalog yükleniyor" anlamına gelir; bilinmeyen dil o sırada saklanmaz.
 - Kayıtlı seçim algılamayı ezer: kayıtlı `fa` → algılama `ota` dese de `fa` (Review Focus 5). Task 4'ün açık bulgusu (ZWNJ'siz Farsça Osmanlıca çıkabilir) için güvence budur.
 - Arayüz: "Osmanlıca (Arap harfli)" satırı "Türkçe, çevirme" satırının hemen altında. Algılama `ota` derse ve panel açıksa not bir kez çıkar ("Bu kitap Osmanlıca olarak algılandı." + Kapat + Değiştir). Gösterildi bilgisi `SharedPreferences("ota_detect_note")`, anahtar kitap kimliği. Kullanıcının seçtiği dil notu hiç açmaz.
 - Testler (Mac, Robolectric, cihaz değil): `OttomanDetectorTest` 10/10, `OttomanLanguageChoiceTest` 4/4, `BookLanguageResolverTest` 38/38 (yeni 4), `BookTextViewModelTest` 59/59 (yeni 5), `library.translate.*` ve `NarrationSessionTest` yeşil. İlk koşu derleme hatasıyla kırmızıydı (sınıflar yoktu). `detektHardcodedStrings` ve androidTest derlemesi geçti; ktlint 0.
-- Bekliyor: `ota` kitabında panel çeviri paketi arar (Osmanlıca katmanlar Task 10/15); gerçek kitapla emülatör turu Task 10'da; Tab A9 turu kullanıcıyla.
+- İnceleme düzeltmesi 1:
+  - Kararsız Arap harfli sayfa artık oy vermez (`null`). CLD2 sonucu tutulmaz. Neden: Osmanlıca sayfayı CLD2 `fa`/`ar` okur; Kararsız sayfalar kitabı sorulmadan `fa` olarak saklıyordu. Çoğu sayfası Kararsız kitap bilinmeyen kalır, kullanıcı seçer.
+  - CLD2 başka bir Arap harfli dil derse (`ps`, `ku`, `ckb`, `sd`, `ug`, `ks`, `pnb`, `bal`, `azb`), yalnız Osmanlıca sonucu onu değiştirir.
+  - `ota` kitabında çeviri paketi eksik durumu artık indirme önermez. Panel "Osmanlıca çeviri henüz yok" der ve yalnız dil seçimi sunar. Anlatım çubuğu da aynı metni ve dil seçimini gösterir. `offerPacks` `ota` çeviri paketi için hiçbir şey yapmaz (dil yöneticisi de açılmaz).
+  - Not bayrağı yalnız `ota` seçilince yazılır; başka dil seçimi tercih dosyasına kayıt eklemez.
+  - Testler (Mac, Robolectric, cihaz değil): `OttomanDetectorTest` 11/11, `OttomanLanguageChoiceTest` 6/6, `BookLanguageResolverTest` 40/40, `BookTextViewModelTest` 61/61; `library.ottoman.*`, `library.translate.*`, `library.narration.*` 35 sınıf, 513 test yeşil. `detektHardcodedStrings` geçti; ktlint 0.
+- Bekliyor: Osmanlıca çeviri katmanı (Task 10/15). Taranmış gerçek Osmanlıca kitapta örnekleme OCR'ının Arap harfli metin verdiği ve çözümün `ota`'ya ulaştığı Task 10 emülatör turunda doğrulanacak. Tab A9 turu kullanıcıyla.

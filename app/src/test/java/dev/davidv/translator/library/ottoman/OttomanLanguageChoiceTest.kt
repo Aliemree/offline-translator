@@ -16,9 +16,15 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.davidv.translator.Language
 import dev.davidv.translator.R
 import dev.davidv.translator.Script
+import dev.davidv.translator.library.narration.NarrationError
+import dev.davidv.translator.library.narration.NarrationSnapshot
+import dev.davidv.translator.library.narration.NarrationUiState
+import dev.davidv.translator.library.narration.ui.NarrationBar
+import dev.davidv.translator.library.narration.ui.NarrationErrorActions
 import dev.davidv.translator.library.reader.BookLanguageDialog
 import dev.davidv.translator.library.reader.TranslationPane
 import dev.davidv.translator.library.reader.catalogLanguageName
+import dev.davidv.translator.library.text.MissingPackKind
 import dev.davidv.translator.library.translate.PaneState
 import dev.davidv.translator.localizedName
 import dev.davidv.translator.singleScript
@@ -118,5 +124,74 @@ class OttomanLanguageChoiceTest {
     assertEquals(1, choices)
     assertEquals(1, dismissals)
     assertTrue(rule.onNodeWithTag("pane-ota-note-dismiss").getUnclippedBoundsInRoot().height.value >= 48f)
+  }
+
+  @Test
+  fun ottomanMissingTranslationOffersNoDownload() {
+    var choices = 0
+    var downloads = 0
+    rule.setContent {
+      MaterialTheme {
+        TranslationPane(
+          state = PaneState.MissingPack(0, MissingPackKind.TRANSLATION, AppLanguages.OTTOMAN),
+          panePage = 0,
+          readerPage = 0,
+          pageCount = 3,
+          selectedId = null,
+          onSelect = {},
+          onShowPage = {},
+          onSync = {},
+          onRetry = {},
+          onDownloadPack = { downloads++ },
+          onDownloadOcrPack = { downloads++ },
+          onDownloadQualityPack = {},
+          onChooseLanguage = { choices++ },
+        )
+      }
+    }
+
+    rule.onNodeWithText(context.getString(R.string.pane_ottoman_translation_unavailable)).assertIsDisplayed()
+    rule.onNodeWithTag("pane-download-pack").assertDoesNotExist()
+    rule.onNodeWithTag("pane-missing-pack").assertDoesNotExist()
+    rule.onNodeWithTag("pane-choose-language").performClick()
+    assertEquals(1, choices)
+    assertEquals(0, downloads)
+  }
+
+  @Test
+  fun ottomanMissingTranslationInNarrationOffersNoDownload() {
+    var choices = 0
+    rule.setContent {
+      MaterialTheme {
+        NarrationBar(
+          state =
+            NarrationUiState(
+              bookId = "b",
+              snapshot = NarrationSnapshot(error = NarrationError.MissingPack(MissingPackKind.TRANSLATION, AppLanguages.OTTOMAN)),
+            ),
+          chip = null,
+          canReadFromSelection = false,
+          chaptersAvailable = false,
+          autoPageTurn = false,
+          onAutoPageTurn = {},
+          onPlayPause = {},
+          onPreviousSentence = {},
+          onNextSentence = {},
+          onPreviousPage = {},
+          onNextPage = {},
+          onSpeed = {},
+          onVoiceMenu = {},
+          onSleep = {},
+          onChip = {},
+          onReadFromSelection = {},
+          errorActions = NarrationErrorActions(onChooseLanguage = { choices++ }),
+        )
+      }
+    }
+
+    rule.onNodeWithText(context.getString(R.string.pane_ottoman_translation_unavailable)).assertIsDisplayed()
+    rule.onNodeWithTag("narration-download-pack").assertDoesNotExist()
+    rule.onNodeWithTag("narration-choose-language").performClick()
+    assertEquals(1, choices)
   }
 }

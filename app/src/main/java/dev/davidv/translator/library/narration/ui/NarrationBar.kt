@@ -60,8 +60,10 @@ import dev.davidv.translator.library.narration.NarrationStatus
 import dev.davidv.translator.library.narration.NarrationUiState
 import dev.davidv.translator.library.narration.SleepChoice
 import dev.davidv.translator.library.narration.SleepTimer
+import dev.davidv.translator.library.ottoman.AppLanguages
 import dev.davidv.translator.library.reader.FollowChip
 import dev.davidv.translator.library.reader.failureReasonText
+import dev.davidv.translator.library.text.MissingPackKind
 import kotlinx.coroutines.delay
 import java.util.Locale
 import kotlin.math.ceil
@@ -447,7 +449,12 @@ private fun ErrorLine(
     when (error) {
       null -> stringResource(R.string.narration_language_unknown)
       is NarrationError.NoVoice -> stringResource(R.string.missing_voice_title)
-      is NarrationError.MissingPack -> stringResource(R.string.narration_error_missing_pack)
+      is NarrationError.MissingPack ->
+        if (error.isOttomanTranslation()) {
+          stringResource(R.string.pane_ottoman_translation_unavailable)
+        } else {
+          stringResource(R.string.narration_error_missing_pack)
+        }
       is NarrationError.TranslationFailed -> stringResource(R.string.narration_error_translation)
       is NarrationError.PageUnreadable ->
         stringResource(R.string.narration_error_page, error.pageIndex + 1, stringResource(failureReasonText(error.reason)))
@@ -475,7 +482,13 @@ private fun ErrorLine(
     when (error) {
       null -> ActionButton(R.string.reader_source_language, "narration-choose-language", actions.onChooseLanguage, action)
       is NarrationError.NoVoice -> VoiceDownloadAction(voiceDownload, actions.onDownloadVoice, action)
-      is NarrationError.MissingPack -> ActionButton(R.string.pane_download_pack, "narration-download-pack", actions.onDownloadPack, action)
+      // The catalog has no translation pack from Ottoman Turkish, so only another language helps.
+      is NarrationError.MissingPack ->
+        if (error.isOttomanTranslation()) {
+          ActionButton(R.string.reader_source_language, "narration-choose-language", actions.onChooseLanguage, action)
+        } else {
+          ActionButton(R.string.pane_download_pack, "narration-download-pack", actions.onDownloadPack, action)
+        }
       is NarrationError.TranslationFailed -> {
         ActionButton(R.string.narration_retry, "narration-retry", actions.onRetry, action)
         ActionButton(R.string.narration_source_original, "narration-read-original", actions.onReadOriginal, action)
@@ -548,3 +561,7 @@ private fun skipReasonText(reason: NarrationError): String =
     is NarrationError.PageUnreadable -> stringResource(failureReasonText(reason.reason))
     else -> stringResource(R.string.pane_failure_internal)
   }
+
+/** True when the missing pack is a translation from Ottoman Turkish, which the catalog never has. */
+private fun NarrationError.MissingPack.isOttomanTranslation(): Boolean =
+  kind == MissingPackKind.TRANSLATION && AppLanguages.isOttoman(sourceLanguage)

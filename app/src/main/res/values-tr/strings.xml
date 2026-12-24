@@ -400,6 +400,7 @@
     <string name="pane_loading_translation">Çevriliyor…</string>
     <string name="pane_empty_page">Bu sayfada metin yok.</string>
     <string name="pane_missing_translation_pack">%1$s → Türkçe çeviri paketi yüklü değil.</string>
+    <string name="pane_ottoman_translation_unavailable">Osmanlıca çeviri henüz yok. Özgün metin okunabilir; isterseniz başka bir dil seçin.</string>
     <string name="pane_missing_translation_cached">Daha önce kaydedilen çeviriler paket yüklenince yeniden görünür.</string>
     <string name="pane_missing_ocr_pack">Bu sayfa taranmış. Okumak için metin tanıma (OCR) paketini yükleyin.</string>
     <string name="pane_download_pack">Paketi indir</string>

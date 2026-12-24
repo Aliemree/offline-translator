@@ -438,6 +438,7 @@
     <string name="pane_loading_translation">Translating…</string>
     <string name="pane_empty_page">This page has no text.</string>
     <string name="pane_missing_translation_pack">The %1$s → Turkish translation pack isn\'t installed.</string>
+    <string name="pane_ottoman_translation_unavailable">Translation from Ottoman Turkish isn\'t available yet. The original text stays readable; you can also choose another language.</string>
     <string name="pane_missing_translation_cached">Translations saved earlier show again once the pack is installed.</string>
     <string name="pane_missing_ocr_pack">This page is scanned. Install the text recognition (OCR) pack to read it.</string>
     <string name="pane_download_pack">Download pack</string>

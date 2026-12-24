@@ -215,7 +215,7 @@ class BookTextViewModel(
   ) {
     // A language the user names is never reported as detected.
     _ottomanNote.value = false
-    markOttomanNoteShown()
+    if (AppLanguages.isOttoman(code)) markOttomanNoteShown()
     resolveLanguage { text.setLanguage(code, translate) }
   }
 
@@ -318,6 +318,8 @@ class BookTextViewModel(
     code: String?,
   ) {
     if (_packDownload.value is PackDownload.Running) return
+    // The catalog has no translation pack from Ottoman Turkish; the pane says so instead.
+    if (kind == MissingPackKind.TRANSLATION && AppLanguages.isOttoman(code)) return
     val offer = code?.let { withContext(ioDispatcher) { packs.offer(kind, it) } }
     // Nothing to download while the page still misses the pack a second time means the catalog
     // and the engine disagree; only the language manager can sort that out.

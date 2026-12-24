@@ -124,9 +124,18 @@ class BookLanguageResolverTest {
     catalog = { catalog },
   )
 
-  /** CLD2 reads Ottoman pages as Persian; the wrapped rule detector names them Ottoman. */
+  /**
+   * CLD2 reads every Arabic-script page as Persian; the wrapped rule detector names Ottoman and
+   * Persian pages by their cues and leaves any other page undecided.
+   */
   private val ottomanAwareDetect: suspend (String) -> String? =
-    OttomanDetector { text -> if (text.contains(OTTOMAN_CUE)) OtaLabel.OTTOMAN else OtaLabel.UNDECIDED }.wrap { "fa" }
+    OttomanDetector { text ->
+      when {
+        text.contains(OTTOMAN_CUE) -> OtaLabel.OTTOMAN
+        text.contains(PERSIAN_CUE) -> OtaLabel.PERSIAN
+        else -> OtaLabel.UNDECIDED
+      }
+    }.wrap { "fa" }
 
   @Test
   fun majorityOfSampledTextPages() =
@@ -522,6 +531,26 @@ class BookLanguageResolverTest {
     }
 
   @Test
+  fun undecidedPagesAreNotStoredAsPersian() =
+    runTest {
+      insertBook(20)
+      for (i in 0 until 20) pages[i] = Written(UNDECIDED_PAGE)
+
+      assertEquals(BookLanguage(null, false), resolver(ottomanAwareDetect, CATALOG + AppLanguages.ALL).resolve(BOOK, 20))
+      assertNull(dao.get(BOOK))
+    }
+
+  @Test
+  fun ottomanBookOfMostlyUndecidedPagesResolvesToOta() =
+    runTest {
+      insertBook(20)
+      for (i in 0 until 20) pages[i] = Written(if (i % 5 == 0) OTTOMAN_PAGE else UNDECIDED_PAGE)
+
+      assertEquals(BookLanguage(AppLanguages.OTTOMAN, true), resolver(ottomanAwareDetect, CATALOG + AppLanguages.ALL).resolve(BOOK, 20))
+      assertEquals("ota", dao.get(BOOK)?.sourceLanguage)
+    }
+
+  @Test
   fun persianBookStaysPersian() =
     runTest {
       insertBook(20)
@@ -535,6 +564,8 @@ class BookLanguageResolverTest {
     runTest {
       insertBook(20)
       for (i in 0 until 20) pages[i] = Written(OTTOMAN_PAGE)
+      // Detection alone names these pages Ottoman.
+      assertEquals(AppLanguages.OTTOMAN, ottomanAwareDetect(OTTOMAN_PAGE))
       val resolver = resolver(ottomanAwareDetect, CATALOG + AppLanguages.ALL)
       resolver.setChoice(BOOK, "fa", true)
 
@@ -559,9 +590,13 @@ class BookLanguageResolverTest {
     val CATALOG = setOf("tr", "az", "en", "de", "he", "pt", "zh", "zh_hant", "fa", "ar", "ur")
 
     const val OTTOMAN_CUE = "ایسه"
+    const val PERSIAN_CUE = "منت"
 
     // Opening words of the Kanun-ı Esasi (1876), public domain.
     const val OTTOMAN_PAGE = "دولت عثمانیه هر نه صورتله اولور ایسه اولسون هیچ بر وقتده تفریقی قابل اولمیان ممالک"
+
+    // Opening of the Fatiha, public domain: Arabic script that the test rules leave undecided.
+    const val UNDECIDED_PAGE = "بسم الله الرحمن الرحيم الحمد لله رب العالمين الرحمن الرحيم مالك يوم الدين اياك نعبد واياك نستعين"
 
     // Opening of the Gulistan preface (Saadi), public domain.
     const val PERSIAN_PAGE = "منت خدای را عز و جل که طاعتش موجب قربت است و به شکر اندرش مزید نعمت هر نفسی که فرو می رود"

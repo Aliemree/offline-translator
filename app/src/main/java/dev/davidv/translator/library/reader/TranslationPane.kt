@@ -325,26 +325,16 @@ private fun PaneContent(
         SegmentList(state.segments, state.translating, panePage, list, Modifier.weight(1f).testTag("pane-ready"))
       }
     is PaneState.MissingPack ->
-      Notice(Modifier.testTag("pane-missing-pack")) {
-        if (state.kind == MissingPackKind.TRANSLATION) {
-          val name = state.sourceLanguage?.let(languageName).orEmpty()
-          NoticeText(stringResource(R.string.pane_missing_translation_pack, name))
-          NoticeText(stringResource(R.string.pane_missing_translation_cached), secondary = true)
-        } else {
-          NoticeText(stringResource(R.string.pane_missing_ocr_pack))
-        }
-        if (packDownload is PackDownload.Running || packDownload is PackDownload.Failed) {
-          PackDownloadStatus(packDownload, packActions)
-        } else {
-          val download = if (state.kind == MissingPackKind.OCR) onDownloadOcrPack else onDownloadPack
-          OutlinedButton(onClick = download, modifier = Modifier.testTag("pane-download-pack").touchTarget()) {
-            Text(stringResource(R.string.pane_download_pack))
-          }
-          // After a pack is installed elsewhere the page is prepared again from here.
-          TextButton(onClick = onRetry, modifier = Modifier.testTag("pane-retry").touchTarget()) {
-            Text(stringResource(R.string.pane_retry))
+      if (state.kind == MissingPackKind.TRANSLATION && AppLanguages.isOttoman(state.sourceLanguage)) {
+        // The catalog has no translation pack from Ottoman Turkish, so nothing is offered for download.
+        Notice(Modifier.testTag("pane-ottoman-translation")) {
+          NoticeText(stringResource(R.string.pane_ottoman_translation_unavailable))
+          OutlinedButton(onClick = onChooseLanguage, modifier = Modifier.testTag("pane-choose-language").touchTarget()) {
+            Text(stringResource(R.string.pane_choose_language))
           }
         }
+      } else {
+        MissingPackNotice(state, packDownload, packActions, languageName, onDownloadPack, onDownloadOcrPack, onRetry)
       }
     is PaneState.Failed ->
       Column(Modifier.fillMaxSize()) {
@@ -377,6 +367,40 @@ private fun PaneContent(
           Text(stringResource(R.string.pane_choose_language))
         }
       }
+  }
+}
+
+/** A page that needs a pack the catalog offers: what is missing, and its download or the retry. */
+@Composable
+private fun MissingPackNotice(
+  state: PaneState.MissingPack,
+  packDownload: PackDownload,
+  packActions: PackDownloadActions,
+  languageName: (String) -> String,
+  onDownloadPack: () -> Unit,
+  onDownloadOcrPack: () -> Unit,
+  onRetry: () -> Unit,
+) {
+  Notice(Modifier.testTag("pane-missing-pack")) {
+    if (state.kind == MissingPackKind.TRANSLATION) {
+      val name = state.sourceLanguage?.let(languageName).orEmpty()
+      NoticeText(stringResource(R.string.pane_missing_translation_pack, name))
+      NoticeText(stringResource(R.string.pane_missing_translation_cached), secondary = true)
+    } else {
+      NoticeText(stringResource(R.string.pane_missing_ocr_pack))
+    }
+    if (packDownload is PackDownload.Running || packDownload is PackDownload.Failed) {
+      PackDownloadStatus(packDownload, packActions)
+    } else {
+      val download = if (state.kind == MissingPackKind.OCR) onDownloadOcrPack else onDownloadPack
+      OutlinedButton(onClick = download, modifier = Modifier.testTag("pane-download-pack").touchTarget()) {
+        Text(stringResource(R.string.pane_download_pack))
+      }
+      // After a pack is installed elsewhere the page is prepared again from here.
+      TextButton(onClick = onRetry, modifier = Modifier.testTag("pane-retry").touchTarget()) {
+        Text(stringResource(R.string.pane_retry))
+      }
+    }
   }
 }
 
@@ -1028,7 +1052,8 @@ private fun Note(
 
 /**
  * Lets the user name the book's language: "Turkish, don't translate" first, Ottoman Turkish in
- * Arabic script right below it, then the catalog languages sorted by their localized names. [onChoose] receives a catalog code and whether to
+ * Arabic script right below it, then the catalog languages sorted by their localized names.
+ * [onChoose] receives a catalog code or an app language code ([AppLanguages]) and whether to
  * translate. The book's current choice ([currentLanguage], [currentTranslate]) is shown selected.
  */
 @Composable
