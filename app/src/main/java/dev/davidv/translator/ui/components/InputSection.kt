@@ -93,7 +93,8 @@ fun InputSection(
     }
 
   TranslationCard(
-    label = from.localizedName(),
+    // With automatic detection and no text, the last detected language no longer applies.
+    label = if (isAutoSource && input.isBlank()) stringResource(R.string.input_label_auto_detect) else from.localizedName(),
     modifier = modifier,
     tools = {
       if (canSpeakInput) {

@@ -110,6 +110,7 @@
     <string name="voice_label">Ses</string>
     <string name="voice_default">Varsayılan ses</string>
     <string name="langsel_auto">✨ Otomatik</string>
+    <string name="input_label_auto_detect">Dili algıla</string>
     <string name="dict_also_as">Şöyle de:</string>
     <!-- camera / browser / screen translate -->
     <string name="camera_permission_rationale">Canlı çeviri için kamera izni gerekiyor.</string>

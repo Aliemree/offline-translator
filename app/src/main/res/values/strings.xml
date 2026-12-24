@@ -124,6 +124,7 @@
     <string name="voice_label">Voice</string>
     <string name="voice_default">Default voice</string>
     <string name="langsel_auto">✨ Auto</string>
+    <string name="input_label_auto_detect">Detect language</string>
     <string name="dict_also_as">Also as:</string>
 
     <!-- camera / browser / screen translate -->
