@@ -49,9 +49,10 @@ object TextNormalizer {
 
   private const val DAMAGED_MIN_GLYPHS = 10
 
+  private const val DAMAGED_MIN_SHARE = 0.01f
+
   /** Isolated and medial harakat forms (fathatan to sukun). */
   private val ISOLATED_HARAKAT = 0xFE70..0xFE7F
-  private const val DAMAGED_MIN_SHARE = 0.01f
 
   /** CJK symbols and punctuation, such as 。 、 「 」. */
   private val CJK_PUNCTUATION = 0x3000..0x303F

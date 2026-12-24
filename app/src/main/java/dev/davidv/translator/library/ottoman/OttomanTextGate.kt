@@ -43,7 +43,7 @@ object OttomanTextGate {
   const val MIN_FRAGMENT_WORDS = 20
 
   private const val REPLACEMENT_CHARACTER = 0xFFFD
-  private const val WAW = "\u0648"
+  private const val WAW = 0x0648
   private val WORD_SEPARATORS = Regex("[\\s\\u00A0\\u2000-\\u200A\\u202F\\u205F\\u3000]+")
 
   /**
@@ -80,7 +80,7 @@ object OttomanTextGate {
     }
     val words = wordsOf(texts)
     val arabicWords = words.filter { word -> letterCodePoints(word).any { isArabicBlock(it) } }
-    val fragments = arabicWords.count { word -> word != WAW && letterCodePoints(word).size == 1 }
+    val fragments = arabicWords.count { word -> letterCodePoints(word).let { it.size == 1 && it[0] != WAW } }
     val arabicShare = if (letters == 0) 0f else arabic.toFloat() / letters
     val badShare = if (visible == 0) 0f else bad.toFloat() / visible
     val fragmentShare = if (arabicWords.isEmpty()) 0f else fragments.toFloat() / arabicWords.size

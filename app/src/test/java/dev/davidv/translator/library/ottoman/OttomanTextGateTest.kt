@@ -132,6 +132,10 @@ class OttomanTextGateTest {
     val conjunction = OttomanTextGate.check(page(*(clean + "\u0648").toTypedArray()), false, null)
     assertEquals(0f, conjunction.fragmentShare, 0f)
     assertTrue(conjunction.passed)
+    // A vowelled conjunction ("وَ", waw and fatha) is still one letter and does not count.
+    val vowelled = OttomanTextGate.check(page(*(clean + "\u0648\u064E").toTypedArray()), false, null)
+    assertEquals(0f, vowelled.fragmentShare, 0f)
+    assertTrue(vowelled.passed)
     // Under 20 Arabic-script words (a title page, "ج ١") the share decides nothing.
     assertTrue(OttomanTextGate.check(page(words.joinToString(" ") + " \u062C \u0661"), false, null).passed)
   }
