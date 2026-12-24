@@ -193,7 +193,8 @@ fun LibraryScreen(
           LinearProgressIndicator(Modifier.fillMaxWidth().padding(vertical = 8.dp))
         }
       }
-      if (onOpenScanDrafts != null && state.scanDrafts > 0) {
+      // A search looks for books; the row would only take room from the results then.
+      if (onOpenScanDrafts != null && state.scanDrafts > 0 && queryText.isBlank()) {
         ScanDraftsRow(state.scanDrafts, onOpenScanDrafts)
       }
       if (state.isEmpty) {
