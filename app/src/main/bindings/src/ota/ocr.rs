@@ -84,6 +84,11 @@ static OTA_ENGINE: Mutex<Option<(OtaOcrModels, Arc<PpocrEngine>)>> = Mutex::new(
 /// during a load still leaves memory free afterwards.
 static RELEASES: AtomicU64 = AtomicU64::new(0);
 
+/// Held while an engine loads, so two calls for the same models load it
+/// once: the second waits here and then takes the cached engine, and peak
+/// memory stays at one engine. `release_engine` does not take it.
+static LOADING: Mutex<()> = Mutex::new(());
+
 /// Drops the cached engine so its models leave memory. It does not wait for
 /// a model load in progress.
 pub(crate) fn release_engine() {
@@ -202,15 +207,19 @@ fn recognizer_version(models: &OtaOcrModels) -> String {
     format!("{OTA_OCR_VERSION}:{stem}")
 }
 
-fn ota_engine(models: &OtaOcrModels) -> Result<Arc<PpocrEngine>, ScanError> {
-    let releases = RELEASES.load(Ordering::SeqCst);
-    if let Some((cached, engine)) = OTA_ENGINE
+/// The cached engine when it was built from `models`.
+fn cached_engine(models: &OtaOcrModels) -> Option<Arc<PpocrEngine>> {
+    OTA_ENGINE
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
         .as_ref()
-        && cached == models
-    {
-        return Ok(engine.clone());
+        .filter(|(cached, _)| cached == models)
+        .map(|(_, engine)| engine.clone())
+}
+
+fn ota_engine(models: &OtaOcrModels) -> Result<Arc<PpocrEngine>, ScanError> {
+    if let Some(engine) = cached_engine(models) {
+        return Ok(engine);
     }
     if [&models.detector, &models.recognizer, &models.keys]
         .iter()
@@ -220,6 +229,11 @@ fn ota_engine(models: &OtaOcrModels) -> Result<Arc<PpocrEngine>, ScanError> {
             reason: "OCR model missing".to_string(),
         });
     }
+    let _loading = LOADING.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(engine) = cached_engine(models) {
+        return Ok(engine);
+    }
+    let releases = RELEASES.load(Ordering::SeqCst);
     let threads = translator::cpu::read_cpu_topology()
         .map(|t| t.performance_cores())
         .unwrap_or_else(|_| std::thread::available_parallelism().unwrap_or(NonZeroUsize::MIN));
@@ -588,13 +602,28 @@ fn is_latin_letter(c: char) -> bool {
 }
 
 fn is_digit(c: char) -> bool {
-    c.is_ascii_digit()
-        || ('\u{0660}'..='\u{0669}').contains(&c)
-        || ('\u{06F0}'..='\u{06F9}').contains(&c)
+    c.is_ascii_digit() || is_eastern_digit(c)
 }
 
 fn is_european_digit_or_joiner(c: char) -> bool {
     c.is_ascii_digit() || is_joiner(c)
+}
+
+fn is_eastern_digit(c: char) -> bool {
+    ('\u{0660}'..='\u{0669}').contains(&c) || ('\u{06F0}'..='\u{06F9}').contains(&c)
+}
+
+/// Whether the joiner at `j` keeps a forward run going. A dash next to an
+/// Arabic-Indic or Persian digit ends the run: in right-to-left print a
+/// range such as `١٣٢٦-١٣٢٧` has its first number on the right (Unicode
+/// bidi rule W4 joins a dash only between European digits), so each number
+/// is a unit of its own. `1326-1327` and `a-b` stay one run.
+fn joins_run(chars: &[StripChar], j: usize, end: usize) -> bool {
+    let c = chars[j].ch;
+    if !is_joiner(c) || j + 1 >= end || !is_forward(chars[j + 1].ch) {
+        return false;
+    }
+    c != '-' || !(is_eastern_digit(chars[j - 1].ch) || is_eastern_digit(chars[j + 1].ch))
 }
 
 /// Separators that stay inside a forward run when forward characters stand
@@ -640,10 +669,7 @@ fn logical_letters(chars: &[StripChar], word: Range<usize>) -> Vec<usize> {
     while i < word.end {
         if is_forward(chars[i].ch) {
             let mut j = i + 1;
-            while j < word.end
-                && (is_forward(chars[j].ch)
-                    || (is_joiner(chars[j].ch) && j + 1 < word.end && is_forward(chars[j + 1].ch)))
-            {
+            while j < word.end && (is_forward(chars[j].ch) || joins_run(chars, j, word.end)) {
                 j += 1;
             }
             units.push(i..j);
@@ -1059,6 +1085,17 @@ mod tests {
         assert_eq!(
             logical_text(&firings("١٣٢٦٫٥ هنس", 0.05, 0.9)),
             "سنه ١٣٢٦٫٥"
+        );
+        // A dash between Eastern digit runs is a range: the first number is
+        // printed on the right, so visual "١٣٢٧-١٣٢٦" reads "١٣٢٦-١٣٢٧".
+        assert_eq!(
+            logical_text(&firings("١٣٢٧-١٣٢٦ هنس", 0.05, 0.9)),
+            "سنه ١٣٢٦-١٣٢٧"
+        );
+        // An ASCII range keeps the dash inside one left-to-right run.
+        assert_eq!(
+            logical_text(&firings("1326-1327 هنس", 0.05, 0.9)),
+            "سنه 1326-1327"
         );
         // Review focus: "sene 1326 Paris'de" in an Ottoman line.
         assert_eq!(
@@ -1535,8 +1572,13 @@ mod tests {
     /// placement. The IoU of each recognized box with the union of the
     /// ground-truth words it covers is printed as a placement-only figure.
     /// Synthetic CER is optimistic.
+    ///
+    /// Known failure: synthetic line 8 scores 0.570, because the recognizer
+    /// fires no space between `١٣٣٩` and `٢٥`. The gate is open until the
+    /// Ottoman recognizer is tuned (user-questions 23); a red line 8 is not
+    /// a regression.
     #[test]
-    #[ignore = "needs local OCR models and synthetic line fixtures"]
+    #[ignore = "needs local OCR models and synthetic line fixtures; line 8 fails the IoU gate (known, user-questions 23)"]
     fn recognizes_synthetic_ottoman_line() {
         use crate::ota::normalize::eval_normalize;
         let base =

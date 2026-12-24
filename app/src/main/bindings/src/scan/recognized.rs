@@ -62,9 +62,10 @@ pub struct RecognizedPage {
 /// Two kinds of run keep their order: runs of Latin letters, ASCII digits,
 /// spaces and the shared punctuation `: * . / % + -` (the RTL recognizer's
 /// own visual-to-logical rule), and runs of Arabic-Indic or Extended
-/// Arabic-Indic digits with a single separator (`. , : / -`, U+066B, U+066C)
+/// Arabic-Indic digits with a single separator (`. , : /`, U+066B, U+066C)
 /// between two of them, as `book_ocr::restore_eastern_digit_runs` leaves
-/// them. Every other character is a unit of its own; the units are then
+/// them; a dash between two such runs is a range and stays a unit of its
+/// own. Every other character is a unit of its own; the units are then
 /// reversed. Applied to a recognized line this gives back the order of the
 /// recognizer's per-character firings, and numbers or Latin words inside an
 /// Arabic or Ottoman line stay readable ("1290" and "١٢٩٠", not "0921").
@@ -76,7 +77,7 @@ pub(crate) fn rtl_reorder(text: &str) -> String {
         ('\u{0660}'..='\u{0669}').contains(&c) || ('\u{06F0}'..='\u{06F9}').contains(&c)
     }
     fn separator(c: char) -> bool {
-        matches!(c, '.' | ',' | ':' | '/' | '-' | '\u{066B}' | '\u{066C}')
+        matches!(c, '.' | ',' | ':' | '/' | '\u{066B}' | '\u{066C}')
     }
     let chars: Vec<(usize, char)> = text.char_indices().collect();
     let end_of = |k: usize| chars.get(k).map_or(text.len(), |&(i, _)| i);
@@ -126,6 +127,10 @@ mod tests {
         // Engine output for a line fired as "١٢/٣ ماده", after the digit
         // runs are restored.
         assert_eq!(rtl_reorder("ماده ١٢/٣"), "١٢/٣ هدام");
+        // A dash between two numbers splits them: the range "١٣٢٦-١٣٢٧" fires
+        // as "١٣٢٧-١٣٢٦". ASCII ranges stay one run.
+        assert_eq!(rtl_reorder("١٣٢٦-١٣٢٧"), "١٣٢٧-١٣٢٦");
+        assert_eq!(rtl_reorder("1326-1327"), "1326-1327");
     }
 
     #[test]
@@ -138,6 +143,7 @@ mod tests {
             "عثمانلى ۱۲۹۰",
             "سنه ١٣٢٦٫٥ و 1290",
             "١٢/٣ ٤٥",
+            "سنه ١٣٢٦-١٣٢٧",
         ] {
             assert_eq!(rtl_reorder(&rtl_reorder(text)), text, "{text}");
         }

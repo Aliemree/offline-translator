@@ -358,9 +358,13 @@ fn empty_line(strip: &DetectedTextBox) -> RecognizedTextLine {
 /// and reversing everything else, so each of these digits is reversed on its
 /// own and a printed `١٣٢٦` arrives as `٦٢٣١`. Numbers are written left to
 /// right in Arabic script, so every maximal run of these digits, with a
-/// single separator (`. , : / -`, U+066B, U+066C) between two of them kept
-/// inside the run, is reversed back. Applied once to engine output only:
-/// applying it to correct text would reverse the numbers.
+/// single separator (`. , : /`, U+066B, U+066C) between two of them kept
+/// inside the run, is reversed back. A dash is not such a separator: in
+/// right-to-left print a range such as `١٣٢٦-١٣٢٧` has its first number on
+/// the right (Unicode bidi rule W4 joins a dash only between European
+/// digits), so each number of a range is restored on its own. Applied once
+/// to engine output only: applying it to correct text would reverse the
+/// numbers.
 ///
 /// Precondition: the engine's visual-to-logical rule of translator-ocr
 /// revision `UPSTREAM_DIGIT_RULE_REV` (`ppocr::reverse_visual_to_logical`,
@@ -373,7 +377,7 @@ pub fn restore_eastern_digit_runs(text: &str) -> String {
         ('\u{0660}'..='\u{0669}').contains(&c) || ('\u{06F0}'..='\u{06F9}').contains(&c)
     }
     fn separator(c: char) -> bool {
-        matches!(c, '.' | ',' | ':' | '/' | '-' | '\u{066B}' | '\u{066C}')
+        matches!(c, '.' | ',' | ':' | '/' | '\u{066B}' | '\u{066C}')
     }
     let chars: Vec<char> = text.chars().collect();
     let mut out = String::with_capacity(text.len());
@@ -560,6 +564,10 @@ mod tests {
         // Separators between digits stay inside the number.
         assert_eq!(restore_eastern_digit_runs("٥٫٦٢٣١"), "١٣٢٦٫٥");
         assert_eq!(restore_eastern_digit_runs("٣/٢١ ماده"), "١٢/٣ ماده");
+        // A dash between two numbers is a range, not part of one number: the
+        // first number stands on the right in print, so visual "١٣٢٧-١٣٢٦"
+        // (engine output "٦٢٣١-٧٢٣١") reads "١٣٢٦-١٣٢٧".
+        assert_eq!(restore_eastern_digit_runs("٦٢٣١-٧٢٣١"), "١٣٢٦-١٣٢٧");
         // Two numbers keep their own places; ASCII digits are already right.
         assert_eq!(restore_eastern_digit_runs("٤٣ و ٢١"), "٣٤ و ١٢");
         assert_eq!(restore_eastern_digit_runs("سنه 1326"), "سنه 1326");

@@ -32,7 +32,7 @@ class PrintedRecognizer(
 ) : PageRecognizer {
   override val id: String = ID
 
-  /** `latin-v5:<recognizer file size>` with the quality pack, else `catalog`. */
+  /** `latin-v5:<recognizer file size>` with the quality pack, else [CATALOG_VERSION]. */
   override val version: String
     get() = models()?.let { LATIN_V5_PREFIX + File(it.recognizer).length() } ?: CATALOG_VERSION
 
