@@ -34,9 +34,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -50,6 +53,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.davidv.translator.R
@@ -69,6 +73,9 @@ private const val PREVIEW_SIDE = 2400
 /** Largest zoom of the full-screen view, and the zoom a double tap toggles to. */
 private const val MAX_ZOOM = 5f
 private const val DOUBLE_TAP_ZOOM = 2.5f
+
+/** Above this zoom the full image is drawn, since the smooth copy has only the view's pixels. */
+private const val SMOOTH_ZOOM_LIMIT = 1.2f
 
 /**
  * Page [pageId] of scan session [sessionId] full screen: the processed page, zoomed with two
@@ -113,6 +120,16 @@ internal fun PagePreviewScreen(
     value = file?.let { withContext(Dispatchers.IO) { loadPreview(it, PREVIEW_SIDE) } }
     failed = file != null && value == null
   }
+  // Unzoomed, the page is shown from a copy scaled smoothly to the view, because drawing the large
+  // image several times smaller breaks the thin strokes of a black-and-white page into dots.
+  var viewSize by remember { mutableStateOf(IntSize.Zero) }
+  val fitted by produceState<ImageBitmap?>(null, image, viewSize) {
+    val loaded = image
+    value = null
+    if (loaded != null && viewSize != IntSize.Zero) {
+      value = withContext(Dispatchers.Default) { scaleSmooth(loaded.bitmap, viewSize.width, viewSize.height).asImageBitmap() }
+    }
+  }
 
   var zoom by remember(pageId) { mutableFloatStateOf(1f) }
   var pan by remember(pageId) { mutableStateOf(Offset.Zero) }
@@ -138,6 +155,7 @@ internal fun PagePreviewScreen(
         Modifier
           .weight(1f)
           .fillMaxWidth()
+          .onSizeChanged { viewSize = it }
           .pointerInput(pageId) {
             detectTransformGestures { _, move, scale, _ ->
               val next = (zoom * scale).coerceIn(1f, MAX_ZOOM)
@@ -162,7 +180,7 @@ internal fun PagePreviewScreen(
         when {
           loaded != null ->
             Image(
-              loaded.image,
+              fitted?.takeIf { zoom < SMOOTH_ZOOM_LIMIT } ?: loaded.image,
               contentDescription =
                 stringResource(if (showingOriginal) R.string.scan_show_original else R.string.scan_preview),
               contentScale = ContentScale.Fit,

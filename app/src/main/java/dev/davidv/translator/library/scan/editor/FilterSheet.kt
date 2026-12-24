@@ -26,6 +26,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -36,6 +37,7 @@ import androidx.compose.ui.unit.dp
 import dev.davidv.translator.R
 import dev.davidv.translator.library.scan.session.FilterJson
 import uniffi.bindings.FilterParams
+import java.text.NumberFormat
 import kotlin.math.roundToInt
 
 /**
@@ -55,6 +57,8 @@ internal fun FilterSheet(
   val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
   // The sliders follow the finger; the stored value changes only when it lifts.
   var draft by remember(params) { mutableStateOf(params) }
+  val locale = LocalConfiguration.current.locales[0]
+  val percent = remember(locale) { NumberFormat.getPercentInstance(locale) }
   ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState, modifier = Modifier.testTag("editor-filter-sheet")) {
     Column(
       Modifier
@@ -79,7 +83,7 @@ internal fun FilterSheet(
         label = stringResource(R.string.scan_contrast),
         value = draft.contrast,
         range = 0.5f..2f,
-        shown = { "${(it * 100).roundToInt()} %" },
+        shown = { percent.format(it.toDouble()) },
         onValue = { draft = draft.copy(contrast = it) },
         onDone = { onChange(draft) },
         tag = "editor-filter-contrast",
@@ -88,7 +92,7 @@ internal fun FilterSheet(
         label = stringResource(R.string.scan_sharpness),
         value = draft.sharpness,
         range = 0f..2f,
-        shown = { "${(it * 100).roundToInt()} %" },
+        shown = { percent.format(it.toDouble()) },
         onValue = { draft = draft.copy(sharpness = it) },
         onDone = { onChange(draft) },
         tag = "editor-filter-sharpness",

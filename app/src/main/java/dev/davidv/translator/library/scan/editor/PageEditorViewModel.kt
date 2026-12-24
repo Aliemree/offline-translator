@@ -1,6 +1,9 @@
 package dev.davidv.translator.library.scan.editor
 
+import android.content.Context
+import android.os.Build
 import android.util.Log
+import android.view.accessibility.AccessibilityManager
 import androidx.lifecycle.ProcessLifecycleOwner
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
@@ -418,6 +421,19 @@ class PageEditorViewModel(
   companion object {
     private const val TAG = "PageEditor"
 
+    private const val UNDO_WINDOW_MS = 5_000
+
+    /**
+     * Five seconds, or longer when the user asked the system for more time to act on messages
+     * (Accessibility, "Time to take action"), so the undo bar stays as long as other controls.
+     */
+    private fun undoWindow(context: Context): Long {
+      if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return UNDO_WINDOW_MS.toLong()
+      val manager = context.getSystemService(AccessibilityManager::class.java) ?: return UNDO_WINDOW_MS.toLong()
+      val flags = AccessibilityManager.FLAG_CONTENT_TEXT or AccessibilityManager.FLAG_CONTENT_CONTROLS
+      return manager.getRecommendedTimeoutMillis(UNDO_WINDOW_MS, flags).toLong().coerceAtLeast(UNDO_WINDOW_MS.toLong())
+    }
+
     fun factory(sessionId: String): ViewModelProvider.Factory =
       viewModelFactory {
         initializer {
@@ -429,6 +445,7 @@ class PageEditorViewModel(
             heavy = app.bookText.heavyWork,
             // Pending deletes must finish after the screen is gone, so they use the process scope.
             scope = ProcessLifecycleOwner.get().lifecycleScope,
+            undoWindowMs = undoWindow(app),
           )
         }
       }

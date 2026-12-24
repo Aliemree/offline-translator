@@ -6,7 +6,9 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.awaitLongPressOrCancellation
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -72,9 +74,13 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -97,7 +103,6 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import dev.davidv.translator.R
 import dev.davidv.translator.library.scan.capture.CaptureMessage
 import dev.davidv.translator.library.scan.capture.PreviewImage
-import dev.davidv.translator.library.scan.capture.decodeSampled
 import dev.davidv.translator.library.scan.capture.loadPreview
 import dev.davidv.translator.library.scan.capture.scaled
 import dev.davidv.translator.ui.components.QuadEditorCanvas
@@ -247,8 +252,12 @@ internal fun PageEditorScreen(
           Row(Modifier.fillMaxSize()) {
             grid(Modifier.weight(1f).fillMaxHeight())
             Surface(tonalElevation = 2.dp, modifier = Modifier.width(panelWidth).fillMaxHeight()) {
-              Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 8.dp, vertical = 8.dp)) {
-                actions(Modifier.fillMaxWidth(), true)
+              BoxWithConstraints(Modifier.fillMaxSize()) {
+                // A phone in landscape has no room for six rows; the actions then wrap in rows of three.
+                val tall = maxHeight >= 320.dp
+                Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 8.dp, vertical = 8.dp)) {
+                  actions(Modifier.fillMaxWidth(), tall)
+                }
               }
             }
           }
@@ -428,6 +437,7 @@ private fun PageGrid(
     }
   }
 
+  val haptics = LocalHapticFeedback.current
   val moveFront = stringResource(R.string.scan_move_front)
   val moveEnd = stringResource(R.string.scan_move_end)
   LazyVerticalGrid(
@@ -440,24 +450,34 @@ private fun PageGrid(
       modifier
         .testTag("editor-grid")
         .pointerInput(Unit) {
-          detectDragGesturesAfterLongPress(
-            onDragStart = { start ->
-              val item = itemAt(start) ?: return@detectDragGesturesAfterLongPress
-              draggingId = item.key as? String
-              dragOrder = currentShown.map { it.id }
-              pointer = start
-              grab = start - Offset(item.offset.x.toFloat(), item.offset.y.toFloat())
-            },
-            onDrag = { change, amount ->
-              if (draggingId != null) {
+          awaitEachGesture {
+            val down = awaitFirstDown(requireUnconsumed = false)
+            val press = awaitLongPressOrCancellation(down.id) ?: return@awaitEachGesture
+            val item = itemAt(press.position) ?: return@awaitEachGesture
+            draggingId = item.key as? String ?: return@awaitEachGesture
+            dragOrder = currentShown.map { it.id }
+            pointer = press.position
+            grab = press.position - Offset(item.offset.x.toFloat(), item.offset.y.toFloat())
+            press.consume()
+            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+            try {
+              // Moves are taken in the initial pass, before the grid's own scrolling sees them,
+              // so a long-pressed page follows the finger instead of the grid scrolling.
+              while (true) {
+                val event = awaitPointerEvent(PointerEventPass.Initial)
+                val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                if (!change.pressed) {
+                  change.consume()
+                  break
+                }
+                pointer += change.positionChange()
                 change.consume()
-                pointer += amount
                 followPointer()
               }
-            },
-            onDragEnd = { endDrag() },
-            onDragCancel = { endDrag() },
-          )
+            } finally {
+              endDrag()
+            }
+          }
         },
   ) {
     itemsIndexed(shown, key = { _, page -> page.id }) { index, page ->
@@ -601,14 +621,17 @@ private fun PageCell(
         "$number",
         style = MaterialTheme.typography.labelLarge,
         color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-        modifier = Modifier.weight(1f),
+        maxLines = 1,
       )
+      // The page number always shows in full; only the mode label is shortened when space runs out.
       Text(
         stringResource(modeLabel(page.mode)),
         style = MaterialTheme.typography.labelMedium,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         maxLines = 1,
         overflow = TextOverflow.Ellipsis,
+        textAlign = TextAlign.End,
+        modifier = Modifier.weight(1f).padding(start = 8.dp),
       )
     }
   }
@@ -647,7 +670,7 @@ private fun Thumbnail(
   modifier: Modifier,
 ) {
   val bitmap by produceState<Bitmap?>(null, file?.path) {
-    value = file?.let { withContext(Dispatchers.IO) { decodeSampled(it, THUMBNAIL_MIN_SIDE) } }
+    value = file?.let { withContext(Dispatchers.IO) { decodePageSmooth(it, THUMBNAIL_MIN_SIDE) } }
   }
   bitmap?.let { Image(it.asImageBitmap(), contentDescription = null, contentScale = ContentScale.Fit, modifier = modifier) }
 }

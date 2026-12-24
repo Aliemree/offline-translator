@@ -182,9 +182,12 @@ class PageEditorScreenTest {
 
   @Test
   fun dragReorder() {
-    showEditor()
+    // A short window makes the grid scrollable, so the drag has to win over the grid's scrolling.
+    showEditor(DpSize(400.dp, 560.dp))
     val first = ids[0]
-    val target = compose.onNodeWithTag("editor-page-2").fetchSemanticsNode().boundsInRoot.center
+    // Page 4 starts the second row; the finger moves down onto its visible top part.
+    val fourth = compose.onNodeWithTag("editor-page-3").fetchSemanticsNode().boundsInRoot
+    val target = Offset(fourth.center.x, fourth.top + 40f)
     val start = compose.onNodeWithTag("editor-page-0").fetchSemanticsNode().boundsInRoot.center
 
     val grid = compose.onNodeWithTag("editor-grid").fetchSemanticsNode().boundsInRoot.topLeft
@@ -201,8 +204,8 @@ class PageEditorScreenTest {
       up()
     }
 
-    waitUntil { order().indexOf(first) == 2 }
-    assertEquals(listOf(ids[1], ids[2], ids[0], ids[3]), order())
+    waitUntil { order().indexOf(first) == 3 }
+    assertEquals(listOf(ids[1], ids[2], ids[3], ids[0]), order())
   }
 
   @Test
