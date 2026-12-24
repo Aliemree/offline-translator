@@ -482,7 +482,7 @@
     <string name="narration_retry">Yeniden dene</string>
     <string name="narration_auto_page">Sayfaları kendiliğinden çevir</string>
     <string name="narration_resolving_language">Kitap dili belirleniyor…</string>
-    <string name="narration_preparing">Hazırlanıyor…</string>
+    <string name="narration_preparing">Ses hazırlanıyor…</string>
     <string name="narration_note_page_skipped">Sayfa %1$d atlandı: %2$s</string>
     <string name="narration_reason_missing_pack">dil paketi yüklü değil.</string>
     <string name="narration_reason_translation">çevrilemedi.</string>

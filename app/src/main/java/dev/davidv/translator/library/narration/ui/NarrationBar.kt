@@ -69,7 +69,16 @@ import kotlin.math.ceil
 /** Smallest touch target of a bar control. */
 private val MIN_TOUCH_TARGET = 48.dp
 
-private val PROGRESS_SIZE = 40.dp
+/**
+ * The ring around the play button while narration is getting ready. It is as large as the touch
+ * target, so it runs on the bar's surface outside the 40 dp filled button and is never hidden in
+ * the button's own color.
+ */
+private val PROGRESS_SIZE = 48.dp
+private val PROGRESS_STROKE = 3.dp
+
+/** Statuses in which play was asked for and no sentence is heard yet. */
+private val WAITING = setOf(NarrationStatus.PREPARING, NarrationStatus.BUFFERING)
 
 private const val FULL_PERCENT = 100f
 
@@ -209,9 +218,29 @@ private fun BarLines(
       }
     }
   }
+  if (state.snapshot.status in WAITING) PreparingLine()
   ErrorLine(state, errorActions, voiceDownload)
   if (state.resolvingLanguage) LanguageLine()
   NoteLine(state.snapshot)
+}
+
+/**
+ * Says that the voice is getting ready after play, which can take many seconds when the voice was
+ * released from memory during a long pause. A polite live region, so TalkBack reads it once.
+ */
+@Composable
+private fun PreparingLine() {
+  Text(
+    stringResource(R.string.narration_preparing),
+    style = MaterialTheme.typography.bodyMedium,
+    color = MaterialTheme.colorScheme.onSurface,
+    modifier =
+      Modifier
+        .fillMaxWidth()
+        .padding(horizontal = 8.dp, vertical = 2.dp)
+        .semantics { liveRegion = LiveRegionMode.Polite }
+        .testTag("narration-preparing"),
+  )
 }
 
 /** Says that narration waits while the book's language is worked out from its pages. */
@@ -231,7 +260,7 @@ private fun PlayButton(
   onPlayPause: () -> Unit,
 ) {
   val running = snapshot.status in RUNNING
-  val waiting = snapshot.status == NarrationStatus.PREPARING || snapshot.status == NarrationStatus.BUFFERING
+  val waiting = snapshot.status in WAITING
   val preparing = stringResource(R.string.narration_preparing)
   Box(contentAlignment = Alignment.Center) {
     FilledIconButton(
@@ -246,7 +275,13 @@ private fun PlayButton(
         contentDescription = stringResource(if (running) R.string.narration_pause else R.string.narration_play),
       )
     }
-    if (waiting) CircularProgressIndicator(Modifier.size(PROGRESS_SIZE), strokeWidth = 2.dp)
+    if (waiting) {
+      CircularProgressIndicator(
+        Modifier.size(PROGRESS_SIZE).testTag("narration-play-progress"),
+        color = MaterialTheme.colorScheme.primary,
+        strokeWidth = PROGRESS_STROKE,
+      )
+    }
   }
 }
 

@@ -521,7 +521,7 @@
     <string name="narration_retry">Retry</string>
     <string name="narration_auto_page">Turn pages automatically</string>
     <string name="narration_resolving_language">Finding the book\'s language…</string>
-    <string name="narration_preparing">Getting ready…</string>
+    <string name="narration_preparing">Preparing the voice…</string>
     <string name="narration_note_page_skipped">Page %1$d was skipped: %2$s</string>
     <string name="narration_reason_missing_pack">a language pack isn\'t installed.</string>
     <string name="narration_reason_translation">it couldn\'t be translated.</string>

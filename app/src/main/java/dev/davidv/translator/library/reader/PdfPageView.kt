@@ -1,8 +1,6 @@
 package dev.davidv.translator.library.reader
 
 import android.graphics.Bitmap
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.offset
 import androidx.compose.runtime.Composable
@@ -14,11 +12,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.layout.layout
@@ -28,7 +28,6 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
-import androidx.compose.ui.unit.dp
 import dev.davidv.translator.library.pdf.PageRegion
 import dev.davidv.translator.library.pdf.PdfDocumentHandle
 import dev.davidv.translator.library.pdf.PdfPageSize
@@ -38,12 +37,34 @@ import kotlin.math.roundToInt
 /** True once the page's base bitmap is available for drawing; tests wait on it. */
 val PageRenderedKey = SemanticsPropertyKey<Boolean>("PageRendered")
 
-private val HIGHLIGHT_COLOR = Color(0xFF1E88E5)
-private const val HIGHLIGHT_FILL_ALPHA = 0.15f
+/**
+ * How a text highlight tints the page. [day] multiplies the page, so white paper takes the color
+ * and black glyphs stay black; [night] is screened onto the inverted page, so black paper takes
+ * the color and light glyphs stay light. Neither covers a glyph with an opaque mark or a stroke.
+ */
+internal class TextHighlightStyle(
+  val day: Color,
+  val night: Color,
+)
 
-/** Narration's color, apart from the selection's blue, so both can be on a page at once. */
-private val NARRATION_COLOR = Color(0xFFF57C00)
-private const val NARRATION_FILL_ALPHA = 0.25f
+/**
+ * The narrated sentence. Day amber #D17B22 is 3.2:1 against white paper with black text at 6.6:1
+ * on it; night amber #8C5500 is 3.4:1 against black paper with white text at 6.2:1 on it. The
+ * contrast comes from lightness, not hue, so the band is visible without telling colors apart.
+ */
+internal val NARRATION_HIGHLIGHT = TextHighlightStyle(day = Color(0xFFD17B22), night = Color(0xFF8C5500))
+
+/** The selected sentence: lighter than narration by day and darker by night, so both read apart. */
+internal val SELECTION_HIGHLIGHT = TextHighlightStyle(day = Color(0xFF9CC9F5), night = Color(0xFF1F4E7A))
+
+/**
+ * Text line boxes can be tight around the glyph outlines, so the dots of i, İ, ö and ü and the
+ * marks of Â, Î and Ü sit on the top edge or above it, and ç, ş, g and y on or below the bottom
+ * edge. The band grows by these fractions of the line height, so its edges stay clear of them.
+ */
+internal const val HIGHLIGHT_ASCENT_FRACTION = 0.35f
+internal const val HIGHLIGHT_DESCENT_FRACTION = 0.2f
+
 private val NIGHT_PLACEHOLDER = Color(0xFF202020)
 
 /** Inverts RGB and keeps alpha, so a white page becomes black with light text. */
@@ -69,8 +90,10 @@ private class RegionBitmap(
  * the previous region stays visible until the new one is ready.
  *
  * [highlights] (the selection) and [narrationHighlights] (the sentence being read, in its own
- * color, tagged `narration-highlight-*`) are boxes in PDF points drawn in page-local pixels above
- * the bitmaps; night mode inverts only the bitmaps, so highlight colours stay as given.
+ * color) are line boxes in PDF points. Each is painted as a band over the page bitmap with
+ * [drawTextHighlight], which tints the paper and leaves the glyphs at full contrast. Tagged nodes
+ * (`highlight-*`, `narration-highlight-*`) mark each line box in page-local pixels for tests and
+ * accessibility and draw nothing themselves.
  *
  * Rendering runs in effects keyed by what it depends on, so a page that leaves composition
  * cancels its pending work. A document closed under a running render yields no bitmap.
@@ -135,18 +158,16 @@ fun PdfPageView(
             )
           }
           region?.let { drawRegion(it, filter) }
+          val width = pageWidthPx.toFloat()
+          drawTextHighlight(narrationHighlights.map { pdfRectToPagePx(it, size, width) }, NARRATION_HIGHLIGHT, nightMode)
+          drawTextHighlight(highlights.map { pdfRectToPagePx(it, size, width) }, SELECTION_HIGHLIGHT, nightMode)
         },
   ) {
     narrationHighlights.forEachIndexed { i, rect ->
-      HighlightBox(
-        pdfRectToPagePx(rect, size, pageWidthPx.toFloat()),
-        "narration-highlight-$pageIndex-$i",
-        NARRATION_COLOR,
-        NARRATION_FILL_ALPHA,
-      )
+      HighlightMarker(pdfRectToPagePx(rect, size, pageWidthPx.toFloat()), "narration-highlight-$pageIndex-$i")
     }
     highlights.forEachIndexed { i, rect ->
-      HighlightBox(pdfRectToPagePx(rect, size, pageWidthPx.toFloat()), "highlight-$pageIndex-$i")
+      HighlightMarker(pdfRectToPagePx(rect, size, pageWidthPx.toFloat()), "highlight-$pageIndex-$i")
     }
   }
 }
@@ -170,16 +191,51 @@ private fun DrawScope.drawRegion(
   )
 }
 
+/** The band a highlight paints for the line box [linePx]: the box grown to the line's ascent and descent. */
+internal fun highlightBand(linePx: Rect): Rect {
+  val height = linePx.height
+  return Rect(
+    linePx.left,
+    linePx.top - height * HIGHLIGHT_ASCENT_FRACTION,
+    linePx.right,
+    linePx.bottom + height * HIGHLIGHT_DESCENT_FRACTION,
+  )
+}
+
 /**
- * A box placed at whole pixels inside the page. Edges are rounded independently, so the box
- * matches the rounded page coordinates of both corners.
+ * Paints the bands of the line boxes [linesPx] (page-local pixels) over the page bitmap already
+ * drawn. All bands form one path filled once, so where bands of neighbouring lines overlap the
+ * tint is not doubled. By day the color is multiplied into the page; at night, over the inverted
+ * page, it is screened. Either way glyph pixels keep their contrast and no outline crosses them.
+ */
+internal fun DrawScope.drawTextHighlight(
+  linesPx: List<Rect>,
+  style: TextHighlightStyle,
+  nightMode: Boolean,
+) {
+  if (linesPx.isEmpty()) return
+  val path = Path()
+  for (line in linesPx) {
+    val band = highlightBand(line)
+    if (band.width > 0f && band.height > 0f) path.addRect(band)
+  }
+  // Modulate (not Multiply) maps to PorterDuff MULTIPLY on every API level down to minSdk 23; over
+  // an opaque page with an opaque color it is the multiply of the two.
+  if (nightMode) {
+    drawPath(path, style.night, blendMode = BlendMode.Screen)
+  } else {
+    drawPath(path, style.day, blendMode = BlendMode.Modulate)
+  }
+}
+
+/**
+ * An empty node at whole pixels over a highlighted line box; edges are rounded independently, so
+ * it matches the rounded page coordinates of both corners.
  */
 @Composable
-private fun HighlightBox(
+private fun HighlightMarker(
   rectPx: Rect,
   tag: String,
-  color: Color = HIGHLIGHT_COLOR,
-  fillAlpha: Float = HIGHLIGHT_FILL_ALPHA,
 ) {
   val left = rectPx.left.roundToInt()
   val top = rectPx.top.roundToInt()
@@ -193,9 +249,7 @@ private fun HighlightBox(
         .layout { measurable, _ ->
           val placeable = measurable.measure(Constraints.fixed(width, height))
           layout(width, height) { placeable.place(0, 0) }
-        }.testTag(tag)
-        .background(color.copy(alpha = fillAlpha))
-        .border(2.dp, color),
+        }.testTag(tag),
   )
 }
 
