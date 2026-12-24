@@ -41,8 +41,8 @@ object EngineBudget {
    * Engines to free before [next] runs, in [RELEASE_ORDER], so that [nativeBytes] plus the
    * footprint [next] still has to load stays within [budgetBytes]. Only engines in [releasable]
    * are freed; [next] itself never is. An engine that is already loaded adds nothing. An engine
-   * whose release also frees another ([ALSO_FREED]) is freed only when that one is releasable and
-   * is not [next]; both then count as freed. The list is empty when the budget holds, and may not
+   * whose release also frees another engine ([ALSO_FREED]) is freed only when that one is not
+   * [next] and is releasable or not loaded; both then count as freed. The list is empty when the budget holds, and may not
    * reach it when too little is releasable.
    */
   fun toRelease(
@@ -58,7 +58,7 @@ object EngineBudget {
       if (projected <= budgetBytes) break
       if (engine == next || engine in result || engine !in loaded || engine !in releasable) continue
       val coupled = ALSO_FREED[engine]
-      if (coupled != null && (coupled == next || coupled !in releasable)) continue
+      if (coupled != null && (coupled == next || (coupled in loaded && coupled !in releasable))) continue
       result += engine
       projected -= engine.footprintBytes
       if (coupled != null && coupled in loaded && coupled !in result) {
@@ -87,13 +87,20 @@ data class TranslationModel(
  *
  * The native engine evicts per language: evicting a language drops every loaded model that
  * translates from or into it. [use] therefore evicts a stale model through one of its languages
- * other than English, and only when no loaded model the new pair needs involves that language;
+ * other than English, and only when no loaded model a kept pair needs involves that language;
  * otherwise the stale model stays tracked until [releaseAll].
+ *
+ * With `keepPrevious`, [use] and [trim] also keep the models of the pair used before the latest
+ * one, so at most two pairs stay loaded. The governor uses this while narration holds the voice,
+ * because every eviction drops the voice as well.
  */
 class TranslationModelBudget(
   private val pivot: String = PIVOT,
 ) {
   private val loaded = LinkedHashSet<TranslationModel>()
+
+  // Distinct pairs recorded by [use] and [add], latest first; at most two.
+  private val recent = ArrayDeque<Pair<String, String>>()
 
   /** The models a translation from [from] into [to] loads. */
   fun modelsFor(
@@ -108,14 +115,54 @@ class TranslationModelBudget(
 
   /**
    * Records that the pair [from]→[to] is about to translate and returns the languages to evict
-   * so that no model outside that pair stays loaded.
+   * so that no model outside that pair, and with [keepPrevious] the pair used before it, stays
+   * loaded.
    */
   @Synchronized
   fun use(
     from: String,
     to: String,
+    keepPrevious: Boolean = false,
   ): List<String> {
-    val needed = modelsFor(from, to).toSet()
+    record(from, to)
+    val evict = evictOutside(kept(keepPrevious))
+    loaded += modelsFor(from, to)
+    return evict
+  }
+
+  /** Records that the pair [from]→[to] translates without evicting anything. */
+  @Synchronized
+  fun add(
+    from: String,
+    to: String,
+  ) {
+    record(from, to)
+    loaded += modelsFor(from, to)
+  }
+
+  /**
+   * The languages to evict so that only the latest pair, and with [keepPrevious] the pair before
+   * it, stays loaded; for models that [add] recorded while eviction had to wait.
+   */
+  @Synchronized
+  fun trim(keepPrevious: Boolean): List<String> = if (recent.isEmpty()) emptyList() else evictOutside(kept(keepPrevious))
+
+  private fun record(
+    from: String,
+    to: String,
+  ) {
+    val pair = from to to
+    recent.remove(pair)
+    recent.addFirst(pair)
+    while (recent.size > 2) recent.removeLast()
+  }
+
+  private fun kept(keepPrevious: Boolean): Set<TranslationModel> =
+    recent
+      .take(if (keepPrevious) 2 else 1)
+      .flatMapTo(HashSet()) { (from, to) -> modelsFor(from, to) }
+
+  private fun evictOutside(needed: Set<TranslationModel>): List<String> {
     val evict = ArrayList<String>()
     for (model in loaded.toList()) {
       if (model in needed || model !in loaded) continue
@@ -127,17 +174,7 @@ class TranslationModelBudget(
       evict += language
       loaded.removeAll { it.involves(language) }
     }
-    loaded += needed
     return evict
-  }
-
-  /** Records that the pair [from]→[to] translates without evicting anything. */
-  @Synchronized
-  fun add(
-    from: String,
-    to: String,
-  ) {
-    loaded += modelsFor(from, to)
   }
 
   /**
@@ -150,7 +187,10 @@ class TranslationModelBudget(
       .flatMap { listOf(it.from, it.to) }
       .filter { it != pivot }
       .distinct()
-      .also { loaded.clear() }
+      .also {
+        loaded.clear()
+        recent.clear()
+      }
 
   /** Models that may be loaded, oldest first; for tests and diagnostics. */
   @Synchronized

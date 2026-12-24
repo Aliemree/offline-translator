@@ -103,6 +103,19 @@ class EngineBudgetTest {
     assertEquals(listOf(OCR), plan)
   }
 
+  @Test
+  fun translationIsFreedWhenTheVoiceItWouldDropIsNotLoaded() {
+    val plan =
+      EngineBudget.toRelease(
+        OCR,
+        loaded = setOf(TRANSLATION),
+        releasable = setOf(OCR, TRANSLATION),
+        nativeBytes = 900 * MIB,
+        budgetBytes = 930 * MIB,
+      )
+    assertEquals(listOf(TRANSLATION), plan)
+  }
+
   private fun models(vararg names: String) = names.map { it.split("-").let { (a, b) -> TranslationModel(a, b) } }
 
   @Test
@@ -141,6 +154,26 @@ class EngineBudgetTest {
       budget.use(language, "tr")
       assertEquals(budget.modelsFor(language, "tr"), budget.loadedModels().sortedBy { it.from != language })
     }
+  }
+
+  @Test
+  fun keepingThePreviousPairBoundsTheLoadedModelsToTwoPairs() {
+    val budget = TranslationModelBudget()
+    budget.use("de", "tr", keepPrevious = true)
+    assertEquals(emptyList<String>(), budget.use("fr", "tr", keepPrevious = true))
+    assertEquals(listOf("de"), budget.use("es", "tr", keepPrevious = true))
+    assertEquals(models("en-tr", "fr-en", "es-en").toSet(), budget.loadedModels().toSet())
+  }
+
+  @Test
+  fun trimEvictsWhatAddKeptBeyondTheLatestPairs() {
+    val budget = TranslationModelBudget()
+    budget.use("de", "tr")
+    budget.add("fr", "tr")
+    budget.add("es", "tr")
+    assertEquals(listOf("de"), budget.trim(keepPrevious = true))
+    assertEquals(listOf("fr"), budget.trim(keepPrevious = false))
+    assertEquals(models("en-tr", "es-en").toSet(), budget.loadedModels().toSet())
   }
 
   @Test

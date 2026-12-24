@@ -40,8 +40,10 @@ interface EngineReleaser {
  *
  * Guarantees:
  * - An engine is never freed while a call to it runs or while it is held.
- * - Translation models are never evicted while the voice is in use or held, because the native
- *   eviction drops the voice too; such evictions wait until the voice is idle.
+ * - Translation models are never evicted during a speech call, because the native eviction drops
+ *   the voice too. While narration holds a loaded voice, a pair switch keeps the pair used before
+ *   it and evicts older pairs between speech calls, so at most two pairs stay loaded and the voice
+ *   is reloaded once per eviction. A held voice that is not loaded yet costs nothing to drop.
  * - A call to an engine that is being freed waits until the release has finished, so the release
  *   never frees models that call loaded and the loaded set matches the native state.
  * - Releases run outside the governor's lock, so a release that waits for a native call never
@@ -134,26 +136,32 @@ class EngineMemoryGovernor(
             untrackedModels = true
             null
           }
-          // Another translation or the voice still needs what an eviction would drop; the stale
-          // models stay tracked and go with a later pair switch or the idle release.
-          calls.getValue(HeavyEngine.TRANSLATION) > 1 || !voiceDroppable() -> {
+          // Another translation or a speech call still needs what an eviction would drop; the
+          // stale models stay tracked and go when both calls have ended ([planTrim]).
+          calls.getValue(HeavyEngine.TRANSLATION) > 1 || !voiceIdle() -> {
             models.add(from, to)
             null
           }
-          else -> models.use(from, to).takeIf { it.isNotEmpty() }?.let { planEviction(it) }
+          else -> models.use(from, to, keepPrevious = !voiceDroppable()).takeIf { it.isNotEmpty() }?.let { planEviction(it) }
         }
       }
     execute(evict)
     execute(synchronized(lock) { planBudget(HeavyEngine.TRANSLATION).also { loaded += HeavyEngine.TRANSLATION } })
   }
 
-  /** Ends one call started with [begin]; the engine is freed once it stays idle long enough. */
+  /**
+   * Ends one call started with [begin]; the engine is freed once it stays idle long enough. Models
+   * kept while this call ran are evicted now beyond the latest two pairs.
+   */
   fun end(engine: HeavyEngine) {
-    synchronized(lock) {
-      val left = (calls[engine] ?: 1) - 1
-      if (left > 0) calls[engine] = left else calls.remove(engine)
-      if (!busy(engine)) scheduleIdle(engine)
-    }
+    val trim =
+      synchronized(lock) {
+        val left = (calls[engine] ?: 1) - 1
+        if (left > 0) calls[engine] = left else calls.remove(engine)
+        if (!busy(engine)) scheduleIdle(engine)
+        if (engine == HeavyEngine.OCR) null else planTrim()
+      }
+    execute(trim)
   }
 
   /** Keeps [engine] loaded until a matching [unhold]; it is then freed after its idle time. */
@@ -232,10 +240,15 @@ class EngineMemoryGovernor(
     calls[engine] = (calls[engine] ?: 0) + 1
   }
 
-  private fun busy(engine: HeavyEngine): Boolean = (calls[engine] ?: 0) > 0 || (holds[engine] ?: 0) > 0
+  private fun inCall(engine: HeavyEngine): Boolean = (calls[engine] ?: 0) > 0
 
-  // Evicting translation models drops the voice, which is allowed only while nothing uses it.
-  private fun voiceDroppable(): Boolean = !busy(HeavyEngine.SPEECH) && HeavyEngine.SPEECH !in releasing
+  private fun busy(engine: HeavyEngine): Boolean = inCall(engine) || (holds[engine] ?: 0) > 0
+
+  // Evicting translation models drops the voice, so it may run only between speech calls.
+  private fun voiceIdle(): Boolean = !inCall(HeavyEngine.SPEECH) && HeavyEngine.SPEECH !in releasing
+
+  // A voice that is not held, or held but not loaded, loses nothing when an eviction drops it.
+  private fun voiceDroppable(): Boolean = voiceIdle() && ((holds[HeavyEngine.SPEECH] ?: 0) == 0 || HeavyEngine.SPEECH !in loaded)
 
   private fun releasable(engine: HeavyEngine): Boolean =
     !busy(engine) && engine !in releasing && (engine != HeavyEngine.TRANSLATION || voiceDroppable())
@@ -270,6 +283,13 @@ class EngineMemoryGovernor(
     return mark(set, languages, all)
   }
 
+  // Evicts the models that [beginTranslation] kept while a call was in flight, once no
+  // translation or speech call runs and no eviction is under way.
+  private fun planTrim(): Release? {
+    if (inCall(HeavyEngine.TRANSLATION) || evictingModels || HeavyEngine.TRANSLATION in releasing || !voiceIdle()) return null
+    return models.trim(keepPrevious = true).takeIf { it.isNotEmpty() }?.let { planEviction(it) }
+  }
+
   // Evicts [languages] for a pair switch while a translation call is in flight.
   private fun planEviction(languages: List<String>): Release {
     evictingModels = true
@@ -283,12 +303,13 @@ class EngineMemoryGovernor(
     pairSwitch: Boolean = false,
   ): Release {
     for (engine in engines) {
-      // The engine whose call is in flight stays loaded; only the engines it drops are forgotten.
-      if (!busy(engine)) loaded.remove(engine)
+      // The engine whose call is in flight stays loaded; only the engines it drops are forgotten,
+      // a held voice included, so its next call waits for the release and loads it again.
+      if (!inCall(engine)) loaded.remove(engine)
       idleJobs.remove(engine)?.cancel()
     }
     // A translation call in flight keeps translation out of [releasing]; it marks itself busy.
-    val marked = engines.filterTo(EnumSet.noneOf(HeavyEngine::class.java)) { !busy(it) }
+    val marked = engines.filterTo(EnumSet.noneOf(HeavyEngine::class.java)) { !inCall(it) }
     releasing += marked
     return Release(marked, languages, all, pairSwitch)
   }

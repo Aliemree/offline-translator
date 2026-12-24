@@ -184,6 +184,78 @@ class EngineMemoryGovernorTest {
     }
 
   @Test
+  fun narrationHoldingTheVoiceKeepsAtMostTwoPairsLoaded() =
+    runTest {
+      val governor = governor()
+      governor.hold(SPEECH)
+      governor.speak()
+      governor.useTranslation("en", "tr") { }
+      governor.useTranslation("de", "tr") { }
+      governor.useTranslation("fr", "tr") { }
+      // The pair used just before stays, so switching back and forth costs no voice reload.
+      assertEquals(emptyList<String>(), releaser.events)
+      assertTrue(releaser.voiceLoaded)
+
+      governor.useTranslation("es", "tr") { }
+      assertEquals(listOf("translation:de"), releaser.events)
+      assertEquals(models("fr-en", "en-tr", "es-en").toSet(), governor.loadedModels().toSet())
+      // The eviction dropped the held voice; the next speech call loads it again.
+      assertFalse(releaser.voiceLoaded)
+      assertEquals(setOf(TRANSLATION), governor.loadedEngines())
+      governor.speak()
+      assertEquals(setOf(SPEECH, TRANSLATION), governor.loadedEngines())
+
+      for (language in listOf("it", "pt", "nl", "pl", "ru")) {
+        governor.useTranslation(language, "tr") { }
+        governor.speak()
+        assertTrue("${governor.loadedModels()}", governor.loadedModels().size <= 3)
+      }
+    }
+
+  @Test
+  fun aHeldVoiceThatIsNotLoadedYetDoesNotDeferEviction() =
+    runTest {
+      val governor = governor()
+      governor.hold(SPEECH)
+      governor.useTranslation("ar", "tr") { }
+      governor.useTranslation("pl", "tr") { }
+      assertEquals(listOf("translation:ar"), releaser.events)
+      assertEquals(models("pl-en", "en-tr").toSet(), governor.loadedModels().toSet())
+    }
+
+  @Test
+  fun aHeldVoiceThatIsNotLoadedYetLetsTheBudgetFreeTranslation() =
+    runTest {
+      val governor = governor()
+      governor.hold(SPEECH)
+      governor.useTranslation("en", "tr") { }
+      native = 1500 * MIB
+      governor.use(OCR) { }
+      assertEquals(listOf("translation:tr"), releaser.events)
+      assertEquals(setOf(OCR), governor.loadedEngines())
+    }
+
+  @Test
+  fun pairsUsedDuringASpeechCallAreTrimmedWhenTheCallEnds() =
+    runTest {
+      val governor = governor()
+      governor.hold(SPEECH)
+      governor.speak()
+      governor.useTranslation("en", "tr") { }
+      governor.begin(SPEECH)
+      governor.useTranslation("de", "tr") { }
+      governor.useTranslation("fr", "tr") { }
+      governor.useTranslation("es", "tr") { }
+      assertEquals(emptyList<String>(), releaser.events)
+      assertEquals(4, governor.loadedModels().size)
+
+      governor.end(SPEECH)
+      assertEquals(listOf("translation:de"), releaser.events)
+      assertEquals(models("fr-en", "en-tr", "es-en").toSet(), governor.loadedModels().toSet())
+      assertEquals(setOf(TRANSLATION), governor.loadedEngines())
+    }
+
+  @Test
   fun aPairSwitchWaitsWhileTheVoiceIsInUse() =
     runTest {
       val governor = governor()
