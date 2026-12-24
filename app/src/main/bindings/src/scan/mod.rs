@@ -1,6 +1,6 @@
 //! Document scanning: page corner detection, page processing, printed text
-//! recognition, PDF export with an optional text layer, shared error and
-//! cancellation types.
+//! and handwriting recognition, PDF export with an optional text layer,
+//! shared error and cancellation types.
 //!
 //! Everything here runs on the device. Inputs are files the app already holds
 //! and outputs are files next to them; nothing is sent over a network.
@@ -11,14 +11,20 @@ use std::sync::atomic::{AtomicBool, Ordering};
 pub mod detect;
 pub mod enhance;
 pub(crate) mod g4;
+pub mod handwriting;
 pub mod pdf_writer;
 pub mod recognize;
 pub mod recognized;
+pub(crate) mod split;
 #[cfg(any(test, feature = "scan-eval"))]
 pub mod synth;
 pub(crate) mod text_layer;
 
 pub use detect::{QuadDetection, QuadSource, detect_page_quad, detect_quad_rgba};
+pub use handwriting::{
+    HANDWRITING_RECOGNIZER_ID, HandwritingOptions, default_handwriting_options,
+    recognize_handwriting_page, word_level,
+};
 pub use enhance::{
     ColorMode, FilterParams, MAX_LONG_SIDE, PageEncoding, ProcessRequest, ProcessedPageInfo,
     process_page,

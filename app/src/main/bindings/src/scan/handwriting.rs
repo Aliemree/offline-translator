@@ -1,0 +1,1661 @@
+//! Handwriting recognition of a processed page with word boxes and a
+//! per-word confidence level.
+//!
+//! Pipeline: optional ruled-line removal on a recognition copy of the page,
+//! text detection, line repair (fragments on one baseline merge, boxes
+//! holding several lines split; a page where the detector finds nothing is
+//! cut into lines by horizontal ink projection), one dewarped strip per line,
+//! strips cut at whitespace into pieces padded to fixed widths, and the Latin
+//! v5 recognizer's per-character firings on every piece. No line is dropped
+//! for low confidence: every line stays, a line without letters keeps an
+//! empty word list, and each word carries its own level so the user can check
+//! doubtful words.
+//!
+//! Everything runs on the device; the page file is only read. Errors carry
+//! kinds only, never text or file names.
+
+use std::num::NonZeroUsize;
+use std::path::Path;
+use std::sync::Arc;
+
+use image::{DynamicImage, GrayImage, Luma, Rgb, RgbImage};
+use translator::doc_align::{DocumentPoint, DocumentQuad};
+use translator::ocr::DetectedTextBox;
+use translator::{OrientedRect, PpocrScript, Rect};
+use translator_ocr::ppocr::{DewarpedStrip, PpocrProfile, StripChar};
+
+use super::pdf_writer::decode_processed;
+use super::recognize::scan_error;
+use super::recognized::{RecognizedLine, RecognizedPage, RecognizedWord, TextDirection, WordLevel};
+use super::split::{StripChunk, split_strip_on_whitespace};
+use super::{CancelToken, ScanError};
+use crate::book_ocr::{LatinV5Models, latin_v5_engine};
+
+/// Identifier stored with every page this recognizer reads.
+pub const HANDWRITING_RECOGNIZER_ID: &str = "handwriting-tr";
+/// Version stored with every page this recognizer reads; it changes whenever
+/// the pipeline would read the same page differently.
+const HANDWRITING_RECOGNIZER_VERSION: &str = "ppocr-latin-v5-htr-1";
+
+/// Widths a strip piece is padded to before recognition, in pixels at the
+/// recognizer's 48 px strip height. A few fixed input widths keep the
+/// recognizer from re-allocating for every piece.
+const WIDTH_BUCKETS: [u32; 5] = [256, 384, 512, 768, 960];
+/// Widest piece read in one pass; wider strips are cut at whitespace.
+const MAX_PIECE_WIDTH: u32 = 960;
+
+/// Two boxes are one line when their vertical overlap exceeds this share of
+/// the median box height and the horizontal gap between them is below
+/// `MERGE_GAP` median heights.
+const MERGE_OVERLAP: f32 = 0.5;
+const MERGE_GAP: f32 = 1.5;
+/// A box taller than this many median heights may hold several lines.
+const SPLIT_HEIGHT: f32 = 1.8;
+/// A row inside a tall box separates two lines when its ink is at most this
+/// share of the box's fullest row (ascenders and descenders may cross it).
+const SPLIT_ROW_INK: f32 = 0.10;
+/// Smallest difference between the mean luma of ink and paper for a page
+/// to have ink at all.
+const MIN_CLASS_CONTRAST: f64 = 40.0;
+/// Confidence change for a word found in, or missing from, a word list.
+const LEXICON_STEP: f32 = 0.10;
+
+/// Settings of the handwriting path.
+#[derive(Debug, Clone, Copy, PartialEq, uniffi::Record)]
+pub struct HandwritingOptions {
+    /// Remove long ruled or squared paper lines before recognition. Only the
+    /// recognition copy changes; the processed page and the PDF image stay
+    /// as they are.
+    pub remove_rules: bool,
+    /// Lowest word confidence read as `Ok`.
+    pub ok_threshold: f32,
+    /// Word confidence below which a word is `Unreadable`.
+    pub unreadable_threshold: f32,
+    /// A gap between two neighbouring letters of a word longer than this
+    /// many median letter gaps of the line marks a possibly dropped letter.
+    pub gap_factor: f32,
+}
+
+/// Starting thresholds of the handwriting path: `Ok` from 0.80, `Unreadable`
+/// below 0.45, a letter gap above 2.5 median gaps is suspect.
+#[uniffi::export]
+pub fn default_handwriting_options() -> HandwritingOptions {
+    HandwritingOptions {
+        remove_rules: false,
+        ok_threshold: 0.80,
+        unreadable_threshold: 0.45,
+        gap_factor: 2.5,
+    }
+}
+
+/// Level of a word from its raw confidence (its lowest letter score).
+///
+/// A word list hit raises the confidence by 0.10 (at most to 1), a miss
+/// lowers it by 0.10, `None` (no list) leaves it. Then: `Unreadable` below
+/// `unreadable_threshold`; `Ok` from `ok_threshold` up unless a letter gap is
+/// suspect, which caps the word at `Check`; `Check` between. The scanner,
+/// the review screen and the evaluation tool all use this one rule.
+#[uniffi::export]
+pub fn word_level(
+    confidence: f32,
+    gap_suspect: bool,
+    lexicon_hit: Option<bool>,
+    options: HandwritingOptions,
+) -> WordLevel {
+    let c = match lexicon_hit {
+        Some(true) => (confidence + LEXICON_STEP).min(1.0),
+        Some(false) => confidence - LEXICON_STEP,
+        None => confidence,
+    };
+    if c < options.unreadable_threshold {
+        WordLevel::Unreadable
+    } else if c >= options.ok_threshold && !gap_suspect {
+        WordLevel::Ok
+    } else {
+        WordLevel::Check
+    }
+}
+
+/// Recognises the handwriting on a processed page.
+///
+/// Lines come back top to bottom, words left to right with boxes in
+/// processed-page pixels. `user_words` is the user's own word list: a word
+/// found in it (Turkish case folding, edge punctuation ignored) counts as a
+/// word list hit; a word missing from it is not a miss, since the list is
+/// not a dictionary. `cancel` is checked between stages and between lines.
+#[uniffi::export]
+pub fn recognize_handwriting_page(
+    models: LatinV5Models,
+    processed_path: String,
+    options: HandwritingOptions,
+    user_words: Vec<String>,
+    cancel: Arc<CancelToken>,
+) -> Result<RecognizedPage, ScanError> {
+    cancel.check()?;
+    let threads = translator::cpu::read_cpu_topology()
+        .map(|t| t.performance_cores())
+        .unwrap_or_else(|_| std::thread::available_parallelism().unwrap_or(NonZeroUsize::MIN));
+    let engine = latin_v5_engine(models, threads).map_err(scan_error)?;
+    cancel.check()?;
+    let decoded = decode_processed(Path::new(&processed_path))?;
+    let (width, height) = (decoded.width(), decoded.height());
+    let image = recognition_copy(decoded, options.remove_rules);
+    cancel.check()?;
+    let boxes = engine
+        .detect_only_image(&image, PpocrProfile::Still)
+        .map_err(|_| engine_failed())?;
+    cancel.check()?;
+    let lines = {
+        let binary = ink_mask(&image.to_luma8());
+        page_lines(&boxes, &binary)
+    };
+    let detected: Vec<DetectedTextBox> = lines.into_iter().map(|l| l.text_box).collect();
+    let strips = engine.dewarp_strips(&image, &detected, None);
+    drop(image);
+    let known = user_word_set(&user_words);
+    let lexicon = |word: &str| known.contains(&fold_word(word)).then_some(true);
+    let lines = recognize_strips(&detected, strips, &options, &lexicon, &cancel, |strip| {
+        engine
+            .recognize_strip_firings(strip, PpocrScript::Latin)
+            .map_err(|_| engine_failed())
+    })?;
+    Ok(RecognizedPage {
+        recognizer_id: HANDWRITING_RECOGNIZER_ID.to_string(),
+        recognizer_version: HANDWRITING_RECOGNIZER_VERSION.to_string(),
+        width,
+        height,
+        lines,
+    })
+}
+
+fn engine_failed() -> ScanError {
+    ScanError::Model {
+        reason: "OCR failed".to_string(),
+    }
+}
+
+/// The page as the recognizer reads it: gray or RGB, with ruled lines
+/// painted over in the paper tone when `remove_rules` is set. It is a copy;
+/// the file the page came from is never written.
+fn recognition_copy(decoded: DynamicImage, remove_rules: bool) -> DynamicImage {
+    let mut image = match decoded {
+        DynamicImage::ImageLuma8(_) | DynamicImage::ImageRgb8(_) => decoded,
+        other => DynamicImage::ImageRgb8(other.into_rgb8()),
+    };
+    if !remove_rules {
+        return image;
+    }
+    let gray = image.to_luma8();
+    let rules = rule_pixels(&ink_mask(&gray));
+    let paper = median_luma(&gray);
+    drop(gray);
+    match &mut image {
+        DynamicImage::ImageLuma8(g) => {
+            for (p, &rule) in g.pixels_mut().zip(&rules) {
+                if rule {
+                    *p = Luma([paper]);
+                }
+            }
+        }
+        DynamicImage::ImageRgb8(rgb) => {
+            for (p, &rule) in rgb.pixels_mut().zip(&rules) {
+                if rule {
+                    *p = Rgb([paper; 3]);
+                }
+            }
+        }
+        _ => unreachable!("recognition copy is gray or RGB"),
+    }
+    image
+}
+
+/// Ink pixels of a binary page (0 ink, 255 paper) that belong to long thin
+/// horizontal or vertical lines: the opening of the ink with a horizontal
+/// and a vertical line element. For a line element the opening keeps
+/// exactly the ink runs at least as long as the element, so runs are
+/// measured directly. Horizontal runs are measured on ink thickened by one
+/// row up and down, so a slightly tilted ruled line still forms one run.
+/// Row-major, one flag per pixel.
+fn rule_pixels(binary: &GrayImage) -> Vec<bool> {
+    let (w, h) = binary.dimensions();
+    let (wu, hu) = (w as usize, h as usize);
+    let ink: Vec<bool> = binary.pixels().map(|p| p[0] == 0).collect();
+    let mut rule = vec![false; wu * hu];
+    let min_h_run = (w / 8).max(40) as usize;
+    let min_v_run = (h / 8).max(40) as usize;
+    for y in 0..hu {
+        let thick = |x: usize| {
+            ink[y * wu + x]
+                || (y > 0 && ink[(y - 1) * wu + x])
+                || (y + 1 < hu && ink[(y + 1) * wu + x])
+        };
+        let mut x = 0;
+        while x < wu {
+            if !thick(x) {
+                x += 1;
+                continue;
+            }
+            let start = x;
+            while x < wu && thick(x) {
+                x += 1;
+            }
+            if x - start >= min_h_run {
+                for i in start..x {
+                    rule[y * wu + i] |= ink[y * wu + i];
+                }
+            }
+        }
+    }
+    for x in 0..wu {
+        let mut y = 0;
+        while y < hu {
+            if !ink[y * wu + x] {
+                y += 1;
+                continue;
+            }
+            let start = y;
+            while y < hu && ink[y * wu + x] {
+                y += 1;
+            }
+            if y - start >= min_v_run {
+                for i in start..y {
+                    rule[i * wu + x] = true;
+                }
+            }
+        }
+    }
+    rule
+}
+
+/// Binary page: 0 where the gray page is at or below its Otsu threshold,
+/// 255 elsewhere. A page whose two Otsu classes differ by less than
+/// `MIN_CLASS_CONTRAST` in mean luma (blank paper, paper noise) is all
+/// paper. The class means are used rather than percentiles because a
+/// handwritten page often holds well under a tenth of its pixels in ink.
+pub(crate) fn ink_mask(gray: &GrayImage) -> GrayImage {
+    let mut hist = [0u64; 256];
+    for p in gray.pixels() {
+        hist[p[0] as usize] += 1;
+    }
+    let total: u64 = hist.iter().sum();
+    let paper = || GrayImage::from_pixel(gray.width(), gray.height(), Luma([255]));
+    if total == 0 {
+        return paper();
+    }
+    let threshold = otsu(&hist, total);
+    let mean = |range: std::ops::RangeInclusive<usize>| {
+        let (sum, n) = range.fold((0f64, 0u64), |(s, n), v| {
+            (s + v as f64 * hist[v] as f64, n + hist[v])
+        });
+        (n > 0).then(|| sum / n as f64)
+    };
+    let (Some(dark), Some(light)) = (
+        mean(0..=threshold as usize),
+        mean(threshold as usize + 1..=255),
+    ) else {
+        return paper();
+    };
+    if light - dark < MIN_CLASS_CONTRAST {
+        return paper();
+    }
+    GrayImage::from_fn(gray.width(), gray.height(), |x, y| {
+        Luma([if gray.get_pixel(x, y)[0] <= threshold {
+            0
+        } else {
+            255
+        }])
+    })
+}
+
+/// Otsu threshold of a luma histogram: values at or below it are one class.
+fn otsu(hist: &[u64; 256], total: u64) -> u8 {
+    let sum: f64 = hist
+        .iter()
+        .enumerate()
+        .map(|(v, &n)| v as f64 * n as f64)
+        .sum();
+    let (mut weight_b, mut sum_b) = (0f64, 0f64);
+    let (mut best, mut best_var) = (127u8, -1f64);
+    for (v, &n) in hist.iter().enumerate() {
+        weight_b += n as f64;
+        if weight_b == 0.0 {
+            continue;
+        }
+        let weight_f = total as f64 - weight_b;
+        if weight_f == 0.0 {
+            break;
+        }
+        sum_b += v as f64 * n as f64;
+        let mean_b = sum_b / weight_b;
+        let mean_f = (sum - sum_b) / weight_f;
+        let var = weight_b * weight_f * (mean_b - mean_f).powi(2);
+        if var > best_var {
+            best_var = var;
+            best = v as u8;
+        }
+    }
+    best
+}
+
+fn median_luma(gray: &GrayImage) -> u8 {
+    let mut hist = [0u64; 256];
+    for p in gray.pixels() {
+        hist[p[0] as usize] += 1;
+    }
+    let half = (gray.width() as u64 * gray.height() as u64).div_ceil(2);
+    let mut seen = 0;
+    for (v, &n) in hist.iter().enumerate() {
+        seen += n;
+        if seen >= half {
+            return v as u8;
+        }
+    }
+    255
+}
+
+/// One text line handed to the strip dewarp: the detector's own box, with
+/// its contour, for a line that stayed one box; a box without contour (the
+/// strip is then cut along its oriented box) for a merged, split or
+/// projected line.
+#[derive(Debug, Clone)]
+pub(crate) struct LineBox {
+    pub text_box: DetectedTextBox,
+}
+
+/// Lines of a page in reading order (top to bottom by line centre, left to
+/// right on the same row): the detector boxes repaired by
+/// [`merge_and_split_lines`], or [`projection_lines`] of `binary` when the
+/// detector found nothing.
+fn page_lines(boxes: &[DetectedTextBox], binary: &GrayImage) -> Vec<LineBox> {
+    let mut lines = merge_and_split_lines(boxes, binary);
+    if lines.is_empty() {
+        lines = projection_lines(binary);
+    }
+    let row = median_height(lines.iter().map(|l| &l.text_box)) * 0.5;
+    lines.sort_by(|a, b| {
+        let (a, b) = (&a.text_box.oriented_box, &b.text_box.oriented_box);
+        if (a.cy - b.cy).abs() < row {
+            a.cx.total_cmp(&b.cx)
+        } else {
+            a.cy.total_cmp(&b.cy)
+        }
+    });
+    lines
+}
+
+/// Repairs detector boxes into lines. Boxes taller than `SPLIT_HEIGHT`
+/// median heights are first cut at near-empty rows of `binary` (0 ink, 255
+/// paper) inside them; then boxes whose vertical overlap exceeds
+/// `MERGE_OVERLAP` median heights and whose horizontal gap is under
+/// `MERGE_GAP` median heights join into one line; a joined line that is
+/// again too tall is cut once more. The median comes from the input boxes.
+pub(crate) fn merge_and_split_lines(boxes: &[DetectedTextBox], binary: &GrayImage) -> Vec<LineBox> {
+    if boxes.is_empty() {
+        return Vec::new();
+    }
+    let median = median_height(boxes.iter()).max(1.0);
+    let split: Vec<DetectedTextBox> = boxes
+        .iter()
+        .flat_map(|b| split_tall(b, binary, median))
+        .collect();
+    merge_boxes(&split, median)
+        .into_iter()
+        .flat_map(|b| split_tall(&b, binary, median))
+        .map(|text_box| LineBox { text_box })
+        .collect()
+}
+
+fn median_height<'a>(boxes: impl Iterator<Item = &'a DetectedTextBox>) -> f32 {
+    let mut heights: Vec<f32> = boxes.map(|b| b.oriented_box.height).collect();
+    if heights.is_empty() {
+        return 0.0;
+    }
+    heights.sort_by(f32::total_cmp);
+    heights[heights.len() / 2]
+}
+
+/// Groups boxes on one baseline (union of all pairs that meet the merge
+/// rule) and replaces each group of two or more by one box around it.
+fn merge_boxes(boxes: &[DetectedTextBox], median: f32) -> Vec<DetectedTextBox> {
+    let n = boxes.len();
+    let mut parent: Vec<usize> = (0..n).collect();
+    fn root(parent: &mut [usize], mut i: usize) -> usize {
+        while parent[i] != i {
+            parent[i] = parent[parent[i]];
+            i = parent[i];
+        }
+        i
+    }
+    for i in 0..n {
+        for j in i + 1..n {
+            let (a, b) = (&boxes[i].rect, &boxes[j].rect);
+            let overlap = a.bottom.min(b.bottom) as f32 - a.top.max(b.top) as f32;
+            let gap = a.left.max(b.left) as f32 - a.right.min(b.right) as f32;
+            if overlap > MERGE_OVERLAP * median && gap < MERGE_GAP * median {
+                let (ri, rj) = (root(&mut parent, i), root(&mut parent, j));
+                parent[ri] = rj;
+            }
+        }
+    }
+    let mut groups: Vec<Vec<usize>> = Vec::new();
+    let mut group_of = vec![usize::MAX; n];
+    for i in 0..n {
+        let r = root(&mut parent, i);
+        if group_of[r] == usize::MAX {
+            group_of[r] = groups.len();
+            groups.push(Vec::new());
+        }
+        groups[group_of[r]].push(i);
+    }
+    groups
+        .into_iter()
+        .map(|g| match g.as_slice() {
+            [only] => boxes[*only].clone(),
+            members => union_box(members.iter().map(|&i| &boxes[i])),
+        })
+        .collect()
+}
+
+/// Box around `members` along their width-weighted mean angle; no contour.
+fn union_box<'a>(members: impl Iterator<Item = &'a DetectedTextBox> + Clone) -> DetectedTextBox {
+    let (mut wsum, mut asum) = (0f32, 0f32);
+    for m in members.clone() {
+        wsum += m.oriented_box.width;
+        asum += m.oriented_box.width * m.oriented_box.angle_radians;
+    }
+    let angle = if wsum > 0.0 { asum / wsum } else { 0.0 };
+    let (sin, cos) = angle.sin_cos();
+    let (mut t0, mut t1, mut p0, mut p1) = (f32::MAX, f32::MIN, f32::MAX, f32::MIN);
+    let mut score = 0f32;
+    for m in members {
+        score = score.max(m.score);
+        for (x, y) in m.oriented_box.corners() {
+            let t = x * cos + y * sin;
+            let p = -x * sin + y * cos;
+            t0 = t0.min(t);
+            t1 = t1.max(t);
+            p0 = p0.min(p);
+            p1 = p1.max(p);
+        }
+    }
+    let (tc, pc) = ((t0 + t1) * 0.5, (p0 + p1) * 0.5);
+    let oriented = OrientedRect {
+        cx: tc * cos - pc * sin,
+        cy: tc * sin + pc * cos,
+        width: t1 - t0,
+        height: p1 - p0,
+        angle_radians: angle,
+    };
+    synthetic_box(oriented, score)
+}
+
+fn synthetic_box(oriented: OrientedRect, score: f32) -> DetectedTextBox {
+    DetectedTextBox {
+        rect: oriented.to_aabb(),
+        oriented_box: oriented,
+        tight_box: oriented,
+        contour: Vec::new(),
+        score,
+    }
+}
+
+/// `b` cut into lines at near-empty rows of its axis-aligned box when it is
+/// taller than `SPLIT_HEIGHT` median heights; otherwise `b` itself. Each
+/// expected line boundary (the box height divided into whole median-height
+/// lines) takes the emptiest row within half a median height of it; a
+/// boundary without a row of at most `SPLIT_ROW_INK` of the fullest row's
+/// ink is not cut, so a single tall word stays whole.
+fn split_tall(b: &DetectedTextBox, binary: &GrayImage, median: f32) -> Vec<DetectedTextBox> {
+    let r = clamp_rect(b.rect, binary.width(), binary.height());
+    let h = r.bottom.saturating_sub(r.top);
+    if (h as f32) <= SPLIT_HEIGHT * median || r.right <= r.left {
+        return vec![b.clone()];
+    }
+    let rows: Vec<u32> = (r.top..r.bottom)
+        .map(|y| {
+            (r.left..r.right)
+                .filter(|&x| binary.get_pixel(x, y)[0] == 0)
+                .count() as u32
+        })
+        .collect();
+    let full = rows.iter().copied().max().unwrap_or(0);
+    if full == 0 {
+        return vec![b.clone()];
+    }
+    let count = ((h as f32 / median).round() as u32).max(2);
+    let reach = (median * 0.5) as u32;
+    let mut cuts: Vec<u32> = Vec::new();
+    for k in 1..count {
+        let expected = h * k / count;
+        let lo = expected
+            .saturating_sub(reach)
+            .max(cuts.last().map_or(1, |c| c + 1));
+        let hi = (expected + reach).min(h - 1);
+        let best = (lo..=hi).filter(|&y| y < h).min_by(|&a, &c| {
+            rows[a as usize]
+                .cmp(&rows[c as usize])
+                .then(a.abs_diff(expected).cmp(&c.abs_diff(expected)))
+        });
+        if let Some(y) = best
+            && rows[y as usize] as f32 <= SPLIT_ROW_INK * full as f32
+        {
+            cuts.push(y);
+        }
+    }
+    if cuts.is_empty() {
+        return vec![b.clone()];
+    }
+    let mut bounds = vec![0];
+    bounds.extend(&cuts);
+    bounds.push(h);
+    bounds
+        .windows(2)
+        .filter(|w| w[1] > w[0])
+        .map(|w| {
+            let piece = Rect {
+                left: r.left,
+                top: r.top + w[0],
+                right: r.right,
+                bottom: r.top + w[1],
+            };
+            synthetic_box(OrientedRect::axis_aligned(piece), b.score)
+        })
+        .collect()
+}
+
+fn clamp_rect(r: Rect, w: u32, h: u32) -> Rect {
+    Rect {
+        left: r.left.min(w),
+        top: r.top.min(h),
+        right: r.right.min(w),
+        bottom: r.bottom.min(h),
+    }
+}
+
+/// Lines of a binary page (0 ink, 255 paper) by horizontal ink projection:
+/// runs of rows holding ink form bands; a band under 35% of the median band
+/// height (an i-dot row, a speck) joins the nearest band within one median
+/// height, or is dropped. Each line spans its band's ink columns, grown by
+/// a fifth of its height on every side within the page.
+pub(crate) fn projection_lines(binary: &GrayImage) -> Vec<LineBox> {
+    let (w, h) = binary.dimensions();
+    let min_row_ink = (w / 200).max(2);
+    let row_has_ink: Vec<bool> = (0..h)
+        .map(|y| (0..w).filter(|&x| binary.get_pixel(x, y)[0] == 0).count() as u32 >= min_row_ink)
+        .collect();
+    let mut bands: Vec<(u32, u32)> = Vec::new();
+    let mut y = 0;
+    while y < h {
+        if !row_has_ink[y as usize] {
+            y += 1;
+            continue;
+        }
+        let start = y;
+        while y < h && row_has_ink[y as usize] {
+            y += 1;
+        }
+        bands.push((start, y));
+    }
+    if bands.is_empty() {
+        return Vec::new();
+    }
+    let mut heights: Vec<u32> = bands.iter().map(|(a, b)| b - a).collect();
+    heights.sort_unstable();
+    let median = heights[heights.len() / 2] as f32;
+    let small = |(a, b): (u32, u32)| ((b - a) as f32) < 0.35 * median;
+    let mut kept: Vec<(u32, u32)> = bands.iter().copied().filter(|&b| !small(b)).collect();
+    for band in bands.into_iter().filter(|&b| small(b)) {
+        let nearest = kept.iter_mut().min_by_key(|k| band_gap(**k, band));
+        if let Some(k) = nearest
+            && band_gap(*k, band) as f32 <= median
+        {
+            *k = (k.0.min(band.0), k.1.max(band.1));
+        }
+    }
+    kept.sort_unstable();
+    kept.into_iter()
+        .filter_map(|(top, bottom)| {
+            let cols: Vec<u32> = (0..w)
+                .filter(|&x| (top..bottom).any(|y| binary.get_pixel(x, y)[0] == 0))
+                .collect();
+            let (&left, &right) = (cols.first()?, cols.last()?);
+            let grow = ((bottom - top) as f32 * 0.2).round() as u32;
+            let rect = Rect {
+                left: left.saturating_sub(grow),
+                top: top.saturating_sub(grow),
+                right: (right + 1 + grow).min(w),
+                bottom: (bottom + grow).min(h),
+            };
+            Some(LineBox {
+                text_box: synthetic_box(OrientedRect::axis_aligned(rect), 0.0),
+            })
+        })
+        .collect()
+}
+
+fn band_gap(a: (u32, u32), b: (u32, u32)) -> u32 {
+    if a.1 <= b.0 {
+        b.0 - a.1
+    } else {
+        a.0.saturating_sub(b.1)
+    }
+}
+
+/// A strip piece padded on the right with its own background tone (the
+/// per-channel median) to the smallest width bucket that holds it. A piece
+/// wider than the largest bucket is returned as is.
+pub(crate) fn pad_to_bucket(piece: &RgbImage) -> RgbImage {
+    let (w, h) = piece.dimensions();
+    let Some(&bucket) = WIDTH_BUCKETS.iter().find(|&&b| b >= w) else {
+        return piece.clone();
+    };
+    if bucket == w {
+        return piece.clone();
+    }
+    let mut channels = [[0u32; 256]; 3];
+    for p in piece.pixels() {
+        for c in 0..3 {
+            channels[c][p[c] as usize] += 1;
+        }
+    }
+    let half = (w * h).div_ceil(2);
+    let tone = channels.map(|hist| {
+        let mut seen = 0;
+        hist.iter()
+            .position(|&n| {
+                seen += n;
+                seen >= half
+            })
+            .unwrap_or(255) as u8
+    });
+    let mut padded = RgbImage::from_pixel(bucket, h, Rgb(tone));
+    image::imageops::replace(&mut padded, piece, 0, 0);
+    padded
+}
+
+/// Position of a firing on the content part of a padded piece:
+/// `at × padded_width / content_width`, or `None` when it falls in the
+/// padding (beyond 1).
+pub(crate) fn at_on_content(at: f32, padded_width: u32, content_width: u32) -> Option<f32> {
+    if content_width == 0 {
+        return None;
+    }
+    let on_content = at * padded_width as f32 / content_width as f32;
+    (on_content <= 1.0).then_some(on_content)
+}
+
+/// How strip pixels map back to the page: through the contour dewarp's
+/// per-pixel source map when there is one, otherwise along the oriented box
+/// the strip was cut from. `ink` is the strip's binary image (0 ink), used
+/// to fit boxes to the letters rather than to the strip's margins.
+pub(crate) struct StripMap {
+    pub width: u32,
+    pub height: u32,
+    pub src_map: Option<Vec<(f32, f32)>>,
+    pub oriented: OrientedRect,
+    pub ink: Option<GrayImage>,
+}
+
+impl StripMap {
+    /// Page quad of the strip columns `[x0, x1]`, corners top-left,
+    /// top-right, bottom-right, bottom-left. Vertically it spans the rows
+    /// holding ink within those columns (the letters with their ascenders
+    /// and descenders), or the full strip height when there is none.
+    fn quad(&self, x0: f32, x1: f32) -> DocumentQuad {
+        let w = self.width.max(1) as f32;
+        let (top, bottom) = self.ink_rows(x0, x1).unwrap_or((0, self.height));
+        match &self.src_map {
+            Some(map)
+                if self.height > 0
+                    && self.width > 0
+                    && map.len() == (self.width * self.height) as usize =>
+            {
+                let at = |x: f32, y: u32| {
+                    let col = (x.round().max(0.0) as u32).min(self.width - 1);
+                    let (sx, sy) = map[(y * self.width + col) as usize];
+                    DocumentPoint { x: sx, y: sy }
+                };
+                let last = bottom.saturating_sub(1).max(top);
+                DocumentQuad::from_corners([at(x0, top), at(x1, top), at(x1, last), at(x0, last)])
+            }
+            _ => {
+                let scale = self.oriented.width / w;
+                let mut span = self.oriented.subspan(x0 * scale, x1 * scale);
+                if self.height > 0 {
+                    let h = self.height as f32;
+                    let (t, b) = (top as f32 / h, bottom as f32 / h);
+                    let (sin, cos) = span.angle_radians.sin_cos();
+                    let shift = ((t + b) * 0.5 - 0.5) * span.height;
+                    span.cx -= sin * shift;
+                    span.cy += cos * shift;
+                    span.height *= b - t;
+                }
+                quad_of(&span)
+            }
+        }
+    }
+
+    /// First and one-past-last strip row with ink in columns `[x0, x1]`.
+    fn ink_rows(&self, x0: f32, x1: f32) -> Option<(u32, u32)> {
+        let ink = self.ink.as_ref()?;
+        let (w, h) = ink.dimensions();
+        if w == 0 || h == 0 {
+            return None;
+        }
+        let c0 = (x0.floor().max(0.0) as u32).min(w - 1);
+        let c1 = (x1.ceil().max(0.0) as u32).clamp(c0 + 1, w);
+        let has_ink = |y: u32| (c0..c1).any(|x| ink.get_pixel(x, y)[0] == 0);
+        let top = (0..h).find(|&y| has_ink(y))?;
+        let bottom = (0..h).rev().find(|&y| has_ink(y))? + 1;
+        Some((top, bottom))
+    }
+}
+
+fn quad_of(rect: &OrientedRect) -> DocumentQuad {
+    DocumentQuad::from_corners(rect.corners().map(|(x, y)| DocumentPoint { x, y }))
+}
+
+/// Words of one line from its firings, left to right. `chars[i].at` is the
+/// firing position as a fraction of the whole strip width, in visual order.
+///
+/// Words split at whitespace firings. A word spans its first and last
+/// firing with half the line's median firing gap on each side, shortened to
+/// half the gap to a neighbouring firing when that is closer; the span maps
+/// to page pixels through `map`. Confidence is the lowest letter score;
+/// a gap between two letters of the word above `gap_factor` median gaps
+/// marks it suspect; `lexicon` gives the word list evidence for its text.
+pub(crate) fn words_from_chars(
+    chars: &[StripChar],
+    map: &StripMap,
+    options: &HandwritingOptions,
+    lexicon: &dyn Fn(&str) -> Option<bool>,
+) -> Vec<RecognizedWord> {
+    let at: Vec<f32> = chars.iter().map(|c| c.at).collect();
+    let d = median_gap(&at);
+    let spans: Vec<(f32, f32)> = (0..at.len())
+        .map(|i| {
+            let before = i
+                .checked_sub(1)
+                .map_or(d, |p| (at[i] - at[p]).clamp(0.0, d));
+            let after = at.get(i + 1).map_or(d, |&n| (n - at[i]).clamp(0.0, d));
+            (at[i] - before * 0.5, at[i] + after * 0.5)
+        })
+        .collect();
+    let strip_w = map.width as f32;
+    let mut words = Vec::new();
+    let mut start: Option<usize> = None;
+    for i in 0..=chars.len() {
+        let is_space = chars.get(i).is_none_or(|c| c.ch.is_whitespace());
+        match (start, is_space) {
+            (None, false) => start = Some(i),
+            (Some(s), true) => {
+                let letters = &chars[s..i];
+                let text: String = letters.iter().map(|c| c.ch).collect();
+                let confidence = letters
+                    .iter()
+                    .map(|c| c.score)
+                    .fold(f32::INFINITY, f32::min);
+                let gap_suspect = letters
+                    .windows(2)
+                    .any(|p| p[1].at - p[0].at > options.gap_factor * d);
+                let x0 = spans[s].0.clamp(0.0, 1.0) * strip_w;
+                let x1 = spans[i - 1].1.clamp(0.0, 1.0) * strip_w;
+                words.push(RecognizedWord {
+                    level: word_level(confidence, gap_suspect, lexicon(&text), *options),
+                    quad: map.quad(x0, x1),
+                    confidence,
+                    text,
+                });
+                start = None;
+            }
+            _ => {}
+        }
+    }
+    words
+}
+
+/// Median of the positive gaps between neighbouring firings; one letter's
+/// share of the strip when there is no gap.
+fn median_gap(at: &[f32]) -> f32 {
+    let mut gaps: Vec<f32> = at
+        .windows(2)
+        .map(|w| w[1] - w[0])
+        .filter(|g| *g > 0.0)
+        .collect();
+    if gaps.is_empty() {
+        return 1.0 / at.len().max(1) as f32;
+    }
+    gaps.sort_by(f32::total_cmp);
+    let mid = gaps.len() / 2;
+    if gaps.len() % 2 == 0 {
+        (gaps[mid - 1] + gaps[mid]) * 0.5
+    } else {
+        gaps[mid]
+    }
+}
+
+/// Firings of a whole strip: each piece padded and read by `recognize`, its
+/// firings moved from the padded piece onto the strip, and a space firing
+/// at a whitespace cut between two pieces that both have firings.
+fn strip_firings<F>(strip: &RgbImage, recognize: &mut F) -> Result<Vec<StripChar>, ScanError>
+where
+    F: FnMut(&DynamicImage) -> Result<Vec<StripChar>, ScanError>,
+{
+    let strip_w = strip.width().max(1) as f32;
+    let mut chars: Vec<StripChar> = Vec::new();
+    for StripChunk {
+        image,
+        src_x0,
+        src_x1,
+        join_before,
+    } in split_strip_on_whitespace(strip, MAX_PIECE_WIDTH)
+    {
+        let content_w = src_x1 - src_x0;
+        let padded = pad_to_bucket(&image);
+        let padded_w = padded.width();
+        drop(image);
+        let read = recognize(&DynamicImage::ImageRgb8(padded))?;
+        let mut piece: Vec<StripChar> = read
+            .into_iter()
+            .filter_map(|c| {
+                let on_content = at_on_content(c.at, padded_w, content_w)?;
+                Some(StripChar {
+                    at: (src_x0 as f32 + on_content * content_w as f32) / strip_w,
+                    ..c
+                })
+            })
+            .collect();
+        let has_letter = |cs: &[StripChar]| cs.iter().any(|c| !c.ch.is_whitespace());
+        if !join_before.is_empty() && has_letter(&chars) && has_letter(&piece) {
+            chars.push(StripChar {
+                ch: ' ',
+                score: 1.0,
+                at: src_x0 as f32 / strip_w,
+            });
+        }
+        chars.append(&mut piece);
+    }
+    Ok(chars)
+}
+
+/// Reads every line strip with `recognize`, checking `cancel` before each
+/// line. `boxes` and `strips` are 1:1; a box without a strip, or a strip
+/// without letters, keeps a line with no words.
+fn recognize_strips<F>(
+    boxes: &[DetectedTextBox],
+    strips: Vec<Option<DewarpedStrip>>,
+    options: &HandwritingOptions,
+    lexicon: &dyn Fn(&str) -> Option<bool>,
+    cancel: &CancelToken,
+    mut recognize: F,
+) -> Result<Vec<RecognizedLine>, ScanError>
+where
+    F: FnMut(&DynamicImage) -> Result<Vec<StripChar>, ScanError>,
+{
+    let mut lines = Vec::with_capacity(boxes.len());
+    for (b, strip) in boxes.iter().zip(strips) {
+        cancel.check()?;
+        let Some(strip) = strip else {
+            lines.push(line(Vec::new(), 0.0, quad_of(&b.oriented_box)));
+            continue;
+        };
+        let chars = strip_firings(&strip.image, &mut recognize)?;
+        let map = StripMap {
+            width: strip.image.width(),
+            height: strip.image.height(),
+            src_map: strip.src_map,
+            oriented: b.oriented_box,
+            ink: Some(ink_mask(
+                &DynamicImage::ImageRgb8(strip.image.clone()).to_luma8(),
+            )),
+        };
+        drop(strip.image);
+        let letters: Vec<f32> = chars
+            .iter()
+            .filter(|c| !c.ch.is_whitespace())
+            .map(|c| c.score)
+            .collect();
+        let line_confidence = if letters.is_empty() {
+            0.0
+        } else {
+            letters.iter().sum::<f32>() / letters.len() as f32
+        };
+        let words = words_from_chars(&chars, &map, options, lexicon);
+        lines.push(line(
+            words,
+            line_confidence,
+            map.quad(0.0, map.width as f32),
+        ));
+    }
+    Ok(lines)
+}
+
+fn line(words: Vec<RecognizedWord>, line_confidence: f32, quad: DocumentQuad) -> RecognizedLine {
+    RecognizedLine {
+        words,
+        direction: TextDirection::Ltr,
+        script: PpocrScript::Latin.as_slug().to_string(),
+        line_confidence,
+        quad,
+    }
+}
+
+/// Lookup form of a word: Turkish lower case (`I` → `ı`, `İ` → `i`) without
+/// leading or trailing punctuation.
+fn fold_word(word: &str) -> String {
+    word.trim_matches(|c: char| !c.is_alphanumeric())
+        .chars()
+        .flat_map(|c| match c {
+            'I' => vec!['ı'],
+            'İ' => vec!['i'],
+            other => other.to_lowercase().collect(),
+        })
+        .collect()
+}
+
+fn user_word_set(words: &[String]) -> std::collections::HashSet<String> {
+    words
+        .iter()
+        .map(|w| fold_word(w))
+        .filter(|w| !w.is_empty())
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn rect_box(left: u32, top: u32, right: u32, bottom: u32) -> DetectedTextBox {
+        synthetic_box(
+            OrientedRect::axis_aligned(Rect {
+                left,
+                top,
+                right,
+                bottom,
+            }),
+            0.9,
+        )
+    }
+
+    fn paper(w: u32, h: u32) -> GrayImage {
+        GrayImage::from_pixel(w, h, Luma([255]))
+    }
+
+    fn ink(img: &mut GrayImage, x0: u32, y0: u32, x1: u32, y1: u32) {
+        for y in y0..y1 {
+            for x in x0..x1 {
+                img.put_pixel(x, y, Luma([0]));
+            }
+        }
+    }
+
+    /// Letter-like strokes (6 px wide, 8 px apart) filling `x0..x1` on rows
+    /// `y0..y1`.
+    fn writing(img: &mut GrayImage, x0: u32, x1: u32, y0: u32, y1: u32) {
+        let mut x = x0;
+        while x + 6 <= x1 {
+            ink(img, x, y0, x + 6, y1);
+            x += 14;
+        }
+    }
+
+    fn rect_of(line: &LineBox) -> Rect {
+        line.text_box.oriented_box.to_aabb()
+    }
+
+    fn options() -> HandwritingOptions {
+        default_handwriting_options()
+    }
+
+    fn no_lexicon(_: &str) -> Option<bool> {
+        None
+    }
+
+    #[test]
+    fn default_options_match_the_starting_thresholds() {
+        let o = default_handwriting_options();
+        assert!(!o.remove_rules);
+        assert_eq!(
+            (o.ok_threshold, o.unreadable_threshold, o.gap_factor),
+            (0.80, 0.45, 2.5)
+        );
+    }
+
+    #[test]
+    fn merge_same_baseline_boxes() {
+        // Three fragments of one handwritten line (40 px tall) with small
+        // gaps, and a second line below that must stay separate.
+        let boxes = [
+            rect_box(100, 100, 300, 140),
+            rect_box(330, 104, 500, 142),
+            rect_box(540, 98, 700, 139),
+            rect_box(100, 200, 400, 240),
+        ];
+        let lines = merge_and_split_lines(&boxes, &paper(1000, 400));
+        assert_eq!(lines.len(), 2, "{lines:?}");
+        let first = lines
+            .iter()
+            .map(rect_of)
+            .find(|r| r.top < 150)
+            .expect("first line");
+        assert!(first.left <= 100 && first.right >= 700, "{first:?}");
+        assert!(first.top <= 98 && first.bottom >= 142, "{first:?}");
+        assert!(
+            lines
+                .iter()
+                .all(|l| l.text_box.contour.is_empty() || l.text_box.oriented_box.width < 400.0)
+        );
+        // A far fragment on the same row (gap over 1.5 heights) stays apart.
+        let far = [rect_box(100, 100, 300, 140), rect_box(400, 100, 600, 140)];
+        assert_eq!(merge_and_split_lines(&far, &paper(1000, 400)).len(), 2);
+    }
+
+    #[test]
+    fn single_detector_box_keeps_its_contour() {
+        let mut b = rect_box(100, 100, 300, 140);
+        b.contour = vec![100.0, 100.0, 300.0, 100.0, 300.0, 140.0, 100.0, 140.0];
+        let lines =
+            merge_and_split_lines(&[b.clone(), rect_box(100, 300, 300, 340)], &paper(500, 500));
+        assert_eq!(lines[0].text_box.contour, b.contour);
+    }
+
+    #[test]
+    fn split_tall_box_into_two_lines() {
+        let mut page = paper(800, 400);
+        writing(&mut page, 100, 600, 100, 130);
+        writing(&mut page, 100, 600, 150, 180);
+        let boxes = [
+            // One box over both lines, and short boxes that set the median.
+            rect_box(95, 95, 605, 185),
+            rect_box(100, 250, 300, 290),
+            rect_box(320, 250, 500, 290),
+            rect_box(100, 320, 300, 360),
+        ];
+        let lines = merge_and_split_lines(&boxes, &page);
+        let mut tall: Vec<Rect> = lines.iter().map(rect_of).filter(|r| r.top < 200).collect();
+        tall.sort_by_key(|r| r.top);
+        assert_eq!(tall.len(), 2, "{tall:?}");
+        assert!(
+            tall[0].top <= 100 && tall[0].bottom > 130 && tall[0].bottom <= 150,
+            "{tall:?}"
+        );
+        assert!(
+            tall[1].top >= 130 && tall[1].top < 150 && tall[1].bottom >= 180,
+            "{tall:?}"
+        );
+        // A tall single word without an empty row stays one box.
+        let mut word = paper(800, 400);
+        ink(&mut word, 100, 100, 300, 190);
+        let single = [
+            rect_box(95, 95, 305, 195),
+            rect_box(100, 250, 300, 290),
+            rect_box(100, 320, 300, 360),
+        ];
+        assert_eq!(merge_and_split_lines(&single, &word).len(), 3);
+    }
+
+    #[test]
+    fn projection_fallback_finds_lines_when_detector_empty() {
+        let mut page = paper(1000, 600);
+        writing(&mut page, 100, 800, 100, 140);
+        writing(&mut page, 100, 600, 200, 240);
+        writing(&mut page, 150, 700, 300, 340);
+        // i-dots above the second line join it, a lone speck elsewhere goes.
+        ink(&mut page, 120, 186, 126, 192);
+        ink(&mut page, 900, 500, 903, 503);
+        let lines = page_lines(&[], &page);
+        assert_eq!(lines.len(), 3, "{lines:?}");
+        let rects: Vec<Rect> = lines.iter().map(rect_of).collect();
+        assert!(rects[0].top <= 100 && rects[0].bottom >= 140);
+        assert!(
+            rects[1].top <= 186 && rects[1].bottom >= 240,
+            "{:?}",
+            rects[1]
+        );
+        assert!(rects[2].left <= 150 && rects[2].right >= 690);
+        assert!(rects.windows(2).all(|p| p[0].top < p[1].top));
+    }
+
+    fn write_png(img: &DynamicImage) -> std::path::PathBuf {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        static N: AtomicUsize = AtomicUsize::new(0);
+        let path = std::env::temp_dir().join(format!(
+            "htr-{}-{}.png",
+            std::process::id(),
+            N.fetch_add(1, Ordering::SeqCst)
+        ));
+        img.save(&path).expect("write test page");
+        path
+    }
+
+    #[test]
+    fn rule_removal_only_on_recognition_copy() {
+        // Ruled paper: gray rules every 60 px across the page, a margin
+        // line down the left, and dark writing sitting on the rules.
+        let mut page = GrayImage::from_pixel(800, 600, Luma([245]));
+        for y in (60..600).step_by(60) {
+            for x in 0..800 {
+                page.put_pixel(x, y, Luma([110]));
+                page.put_pixel(x, y + 1, Luma([110]));
+            }
+        }
+        for y in 0..600 {
+            page.put_pixel(50, y, Luma([110]));
+        }
+        let mut words = page.clone();
+        writing(&mut words, 100, 400, 95, 121);
+        for y in 95..121 {
+            for x in 100..400 {
+                if words.get_pixel(x, y)[0] == 0 {
+                    words.put_pixel(x, y, Luma([15]));
+                }
+            }
+        }
+        let path = write_png(&DynamicImage::ImageLuma8(words.clone()));
+        let before = std::fs::read(&path).unwrap();
+
+        let decoded = decode_processed(&path).unwrap();
+        let copy = recognition_copy(decoded, true).to_luma8();
+        assert!(
+            (0..800).all(|x| copy.get_pixel(x, 180)[0] > 200),
+            "rule left"
+        );
+        assert!(
+            (0..600).all(|y| copy.get_pixel(50, y)[0] > 200),
+            "margin left"
+        );
+        // Writing survives where it does not sit on a rule.
+        assert_eq!(copy.get_pixel(100, 100)[0], 15);
+        assert_eq!(copy.get_pixel(100, 110)[0], 15);
+        // Without the option the copy keeps every pixel.
+        let kept = recognition_copy(decode_processed(&path).unwrap(), false).to_luma8();
+        assert_eq!(kept, words);
+
+        assert_eq!(std::fs::read(&path).unwrap(), before);
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn bucket_padding_maps_at_back_to_content() {
+        let mut piece = RgbImage::from_pixel(300, 48, Rgb([240, 235, 230]));
+        for x in 10..20 {
+            piece.put_pixel(x, 20, Rgb([0, 0, 0]));
+        }
+        let padded = pad_to_bucket(&piece);
+        assert_eq!(padded.dimensions(), (384, 48));
+        assert_eq!(*padded.get_pixel(15, 20), Rgb([0, 0, 0]));
+        assert_eq!(*padded.get_pixel(350, 10), Rgb([240, 235, 230]));
+        assert_eq!(pad_to_bucket(&RgbImage::new(256, 48)).width(), 256);
+        assert_eq!(pad_to_bucket(&RgbImage::new(961, 48)).width(), 961);
+        assert_eq!(pad_to_bucket(&RgbImage::new(700, 48)).width(), 768);
+
+        let on = at_on_content(0.5, 384, 300).unwrap();
+        assert!((on - 0.64).abs() < 1e-6, "{on}");
+        assert_eq!(at_on_content(0.9, 384, 300), None);
+        assert_eq!(at_on_content(300.0 / 384.0, 384, 300), Some(1.0));
+    }
+
+    fn chars(spec: &[(char, f32, f32)]) -> Vec<StripChar> {
+        spec.iter()
+            .map(|&(ch, at, score)| StripChar { ch, score, at })
+            .collect()
+    }
+
+    /// Firings spread evenly over a strip, one cell per character.
+    fn even(text: &str, score: f32) -> Vec<StripChar> {
+        let n = text.chars().count() as f32;
+        text.chars()
+            .enumerate()
+            .map(|(i, ch)| StripChar {
+                ch,
+                score,
+                at: (i as f32 + 0.5) / n,
+            })
+            .collect()
+    }
+
+    fn flat_map(width: u32) -> StripMap {
+        StripMap {
+            width,
+            height: 48,
+            src_map: None,
+            oriented: OrientedRect::axis_aligned(Rect {
+                left: 0,
+                top: 100,
+                right: width,
+                bottom: 148,
+            }),
+            ink: None,
+        }
+    }
+
+    #[test]
+    fn words_split_on_spaces_with_boxes() {
+        let text = "Bugün sabah gittik";
+        let words = words_from_chars(&even(text, 0.9), &flat_map(1800), &options(), &no_lexicon);
+        let texts: Vec<&str> = words.iter().map(|w| w.text.as_str()).collect();
+        assert_eq!(texts, ["Bugün", "sabah", "gittik"]);
+        // Eighteen 100 px cells: the words cover cells 0–4, 6–10 and 12–17.
+        let spans: Vec<(f32, f32)> = words
+            .iter()
+            .map(|w| (w.quad.top_left.x, w.quad.top_right.x))
+            .collect();
+        for ((a, b), (x0, x1)) in
+            spans
+                .iter()
+                .zip([(0.0, 500.0), (600.0, 1100.0), (1200.0, 1800.0)])
+        {
+            assert!((a - x0).abs() < 0.5 && (b - x1).abs() < 0.5, "{spans:?}");
+        }
+        assert!(spans.windows(2).all(|p| p[0].1 <= p[1].0));
+        assert!(
+            words
+                .iter()
+                .all(|w| (w.quad.top_left.y - 100.0).abs() < 0.01
+                    && (w.quad.bottom_left.y - 148.0).abs() < 0.01)
+        );
+        assert!(words.iter().all(|w| w.level == WordLevel::Ok));
+    }
+
+    #[test]
+    fn word_box_covers_the_letter_rows() {
+        // A 48 px strip over page rows 100–148: the first word's ink fills
+        // strip rows 12–35, the second word's rows 8–43 (a descender).
+        let mut letters = paper(1000, 48);
+        ink(&mut letters, 50, 12, 400, 36);
+        ink(&mut letters, 600, 8, 950, 44);
+        let mut map = flat_map(1000);
+        map.ink = Some(letters);
+        let c = chars(&[
+            ('a', 0.1, 0.9),
+            ('b', 0.3, 0.9),
+            (' ', 0.5, 0.9),
+            ('c', 0.7, 0.9),
+            ('d', 0.9, 0.9),
+        ]);
+        let words = words_from_chars(&c, &map, &options(), &no_lexicon);
+        let rows: Vec<(f32, f32)> = words
+            .iter()
+            .map(|w| (w.quad.top_left.y, w.quad.bottom_left.y))
+            .collect();
+        assert_eq!(rows, [(112.0, 136.0), (108.0, 144.0)]);
+        // A span without ink keeps the full strip height.
+        assert_eq!(map.quad(450.0, 550.0).top_left.y, 100.0);
+        assert_eq!(map.quad(450.0, 550.0).bottom_left.y, 148.0);
+    }
+
+    #[test]
+    fn word_box_follows_the_source_map() {
+        // A strip whose source map puts strip pixel (x, y) at page
+        // (2x + 1000, y + 500).
+        let (w, h) = (100u32, 48u32);
+        let map = StripMap {
+            width: w,
+            height: h,
+            src_map: Some(
+                (0..h)
+                    .flat_map(|y| (0..w).map(move |x| (2.0 * x as f32 + 1000.0, y as f32 + 500.0)))
+                    .collect(),
+            ),
+            oriented: OrientedRect::axis_aligned(Rect::default()),
+            ink: None,
+        };
+        let words = words_from_chars(&even("ab", 0.9), &map, &options(), &no_lexicon);
+        let q = &words[0].quad;
+        assert_eq!((q.top_left.x, q.top_left.y), (1000.0, 500.0));
+        assert_eq!((q.bottom_right.x, q.bottom_right.y), (1198.0, 547.0));
+    }
+
+    #[test]
+    fn word_confidence_is_lowest_letter_and_wide_gap_is_suspect() {
+        // Median gap 0.05; "a…c" has a 0.2 gap inside the word (> 2.5 × 0.05).
+        let c = chars(&[
+            ('x', 0.05, 0.95),
+            ('y', 0.10, 0.70),
+            ('z', 0.15, 0.99),
+            (' ', 0.20, 0.99),
+            ('a', 0.25, 0.95),
+            ('b', 0.30, 0.95),
+            ('c', 0.50, 0.95),
+            ('d', 0.55, 0.95),
+        ]);
+        let words = words_from_chars(&c, &flat_map(1000), &options(), &no_lexicon);
+        assert_eq!(words[0].confidence, 0.70);
+        assert_eq!(words[0].level, WordLevel::Check);
+        assert_eq!(words[1].confidence, 0.95);
+        assert_eq!(words[1].level, WordLevel::Check);
+        let hit = |w: &str| (w == "xyz").then_some(true);
+        let words = words_from_chars(&c, &flat_map(1000), &options(), &hit);
+        assert_eq!(words[0].level, WordLevel::Ok);
+    }
+
+    #[test]
+    fn word_level_table() {
+        let o = options();
+        assert_eq!(word_level(0.9, false, None, o), WordLevel::Ok);
+        assert_eq!(word_level(0.9, true, None, o), WordLevel::Check);
+        assert_eq!(word_level(0.6, false, None, o), WordLevel::Check);
+        assert_eq!(word_level(0.3, false, None, o), WordLevel::Unreadable);
+        assert_eq!(word_level(0.3, true, None, o), WordLevel::Unreadable);
+        assert_eq!(word_level(0.80, false, None, o), WordLevel::Ok);
+        assert_eq!(word_level(0.45, false, None, o), WordLevel::Check);
+        assert_eq!(word_level(0.75, false, Some(true), o), WordLevel::Ok);
+        assert_eq!(word_level(0.95, false, Some(true), o), WordLevel::Ok);
+        assert_eq!(
+            word_level(0.50, false, Some(false), o),
+            WordLevel::Unreadable
+        );
+        assert_eq!(word_level(0.85, false, Some(false), o), WordLevel::Check);
+    }
+
+    #[test]
+    fn user_words_fold_turkish_case_and_punctuation() {
+        let set = user_word_set(&["İstanbul".to_string(), "Irmak".to_string()]);
+        assert!(!set.contains(&fold_word("ISTANBUL")));
+        assert!(set.contains(&fold_word("istanbul,")));
+        assert!(set.contains(&fold_word("IRMAK.")));
+        assert!(!set.contains(&fold_word("irmak")));
+    }
+
+    fn strip_of(width: u32) -> Option<DewarpedStrip> {
+        Some(DewarpedStrip {
+            image: RgbImage::from_pixel(width, 48, Rgb([255, 255, 255])),
+            src_map: None,
+        })
+    }
+
+    #[test]
+    fn low_confidence_line_is_kept() {
+        let boxes = [rect_box(0, 100, 600, 148), rect_box(0, 200, 600, 248)];
+        let lines = recognize_strips(
+            &boxes,
+            vec![strip_of(600), None],
+            &options(),
+            &no_lexicon,
+            &CancelToken::default(),
+            |strip| {
+                // The piece is padded to 768: firings on the content only.
+                assert_eq!(strip.width(), 768);
+                Ok(even("az su", 0.35)
+                    .into_iter()
+                    .map(|c| StripChar {
+                        at: c.at * 600.0 / 768.0,
+                        ..c
+                    })
+                    .collect())
+            },
+        )
+        .unwrap();
+        assert_eq!(lines.len(), 2);
+        let texts: Vec<&str> = lines[0].words.iter().map(|w| w.text.as_str()).collect();
+        assert_eq!(texts, ["az", "su"]);
+        assert!(
+            lines[0]
+                .words
+                .iter()
+                .all(|w| w.level == WordLevel::Unreadable)
+        );
+        assert!((lines[0].line_confidence - 0.35).abs() < 1e-6);
+        // Firings mapped back to the 600 px content: "su" ends at the strip end.
+        assert!((lines[0].words[1].quad.top_right.x - 600.0).abs() < 1.0);
+        assert!(lines[1].words.is_empty());
+        assert_eq!(lines[1].quad.top_left.y, 200.0);
+        assert_eq!(lines[0].script, "latin");
+    }
+
+    #[test]
+    fn long_strip_is_read_in_pieces_joined_by_a_space() {
+        let strip = crate::scan::split::tests::word_strip(&crate::scan::split::tests::UNEVEN_WORDS);
+        let boxes = [rect_box(0, 0, 3000, 48)];
+        let mut widths = Vec::new();
+        let lines = recognize_strips(
+            &boxes,
+            vec![Some(DewarpedStrip {
+                image: strip,
+                src_map: None,
+            })],
+            &options(),
+            &no_lexicon,
+            &CancelToken::default(),
+            |piece| {
+                widths.push(piece.width());
+                Ok(chars(&[('a', 0.1, 0.9), ('b', 0.3, 0.9)]))
+            },
+        )
+        .unwrap();
+        assert_eq!(widths, [768; 5]);
+        let texts: Vec<&str> = lines[0].words.iter().map(|w| w.text.as_str()).collect();
+        assert_eq!(texts, ["ab"; 5]);
+    }
+
+    #[test]
+    fn cancel_between_lines() {
+        let boxes = [rect_box(0, 0, 300, 48), rect_box(0, 100, 300, 148)];
+        let cancel = CancelToken::default();
+        let mut calls = 0;
+        let result = recognize_strips(
+            &boxes,
+            vec![strip_of(300), strip_of(300)],
+            &options(),
+            &no_lexicon,
+            &cancel,
+            |_| {
+                calls += 1;
+                cancel.cancel();
+                Ok(Vec::new())
+            },
+        );
+        assert!(matches!(result, Err(ScanError::Cancelled)));
+        assert_eq!(calls, 1);
+    }
+
+    /// Writes a one-page PDF with `text` set in the TrueType font `font`.
+    /// Turkish letters outside WinAnsi go through a `/Differences` table.
+    fn font_line_pdf(font: &[u8], text: &str, size: f32) -> Vec<u8> {
+        let diffs = [
+            ('ş', 128u8, "scedilla"),
+            ('ğ', 129, "gbreve"),
+            ('ı', 130, "dotlessi"),
+        ];
+        let code = |c: char| -> u8 {
+            diffs
+                .iter()
+                .find(|d| d.0 == c)
+                .map(|d| d.1)
+                .unwrap_or_else(|| u8::try_from(c as u32).expect("WinAnsi letter"))
+        };
+        let unicode_of = |b: u8| -> u32 {
+            diffs
+                .iter()
+                .find(|d| d.1 == b)
+                .map_or(b as u32, |d| d.0 as u32)
+        };
+        let face = mupdf::Font::from_bytes("Hand", font).expect("font");
+        let widths: Vec<String> = (32u8..=255)
+            .map(|b| {
+                let gid = face.encode_character(unicode_of(b) as i32).unwrap_or(0);
+                format!("{:.0}", face.advance_glyph(gid).unwrap_or(0.5) * 1000.0)
+            })
+            .collect();
+        let hex: String = text.chars().map(|c| format!("{:02X}", code(c))).collect();
+        let content = format!("BT /F1 {size} Tf 40 400 Td <{hex}> Tj ET");
+        let differences: String = diffs.iter().map(|d| format!("{} /{} ", d.1, d.2)).collect();
+        let objects = [
+            "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
+            "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_string(),
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] \
+             /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>"
+                .to_string(),
+            format!(
+                "<< /Type /Font /Subtype /TrueType /BaseFont /Hand /FirstChar 32 \
+                 /LastChar 255 /Widths [{}] /FontDescriptor 6 0 R \
+                 /Encoding << /BaseEncoding /WinAnsiEncoding /Differences [{differences}] >> >>",
+                widths.join(" ")
+            ),
+            format!(
+                "<< /Length {} >>\nstream\n{content}\nendstream",
+                content.len()
+            ),
+            "<< /Type /FontDescriptor /FontName /Hand /Flags 32 /FontBBox [-200 -300 1200 1000] \
+             /ItalicAngle 0 /Ascent 900 /Descent -250 /CapHeight 700 /StemV 80 \
+             /FontFile2 7 0 R >>"
+                .to_string(),
+        ];
+        let mut pdf = b"%PDF-1.4\n".to_vec();
+        let mut offsets = Vec::new();
+        for (i, body) in objects.iter().enumerate() {
+            offsets.push(pdf.len());
+            pdf.extend(format!("{} 0 obj\n{body}\nendobj\n", i + 1).bytes());
+        }
+        offsets.push(pdf.len());
+        pdf.extend(format!("7 0 obj\n<< /Length {} >>\nstream\n", font.len()).bytes());
+        pdf.extend(font);
+        pdf.extend(b"\nendstream\nendobj\n");
+        let xref = pdf.len();
+        pdf.extend(format!("xref\n0 {}\n0000000000 65535 f \n", offsets.len() + 1).bytes());
+        for o in &offsets {
+            pdf.extend(format!("{o:010} 00000 n \n").bytes());
+        }
+        pdf.extend(
+            format!(
+                "trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n",
+                offsets.len() + 1
+            )
+            .bytes(),
+        );
+        pdf
+    }
+
+    fn iou(a: [f32; 4], b: [f32; 4]) -> f32 {
+        let iw = (a[2].min(b[2]) - a[0].max(b[0])).max(0.0);
+        let ih = (a[3].min(b[3]) - a[1].max(b[1])).max(0.0);
+        let inter = iw * ih;
+        let area = |r: [f32; 4]| (r[2] - r[0]) * (r[3] - r[1]);
+        inter / (area(a) + area(b) - inter)
+    }
+
+    fn quad_bounds(q: &DocumentQuad) -> [f32; 4] {
+        let pts = [q.top_left, q.top_right, q.bottom_right, q.bottom_left];
+        [
+            pts.iter().map(|p| p.x).fold(f32::MAX, f32::min),
+            pts.iter().map(|p| p.y).fold(f32::MAX, f32::min),
+            pts.iter().map(|p| p.x).fold(f32::MIN, f32::max),
+            pts.iter().map(|p| p.y).fold(f32::MIN, f32::max),
+        ]
+    }
+
+    /// Renders "Bugün sabah çarşıya gittik" in the handwriting-style font
+    /// `OKUMAHANE_HTR_FONT` as a 300 dpi processed page, reads it with the
+    /// Latin v5 models under `OKUMAHANE_OCR_MODELS`, and checks that at least
+    /// three words come back, each box overlapping the font's own box of a
+    /// source word with IoU ≥ 0.6.
+    #[test]
+    #[ignore = "needs local OCR models and a handwriting font"]
+    fn recognizes_rendered_handwriting_font_line() {
+        use mupdf::text_page::TextPageFlags;
+        use mupdf::{Colorspace, Document, Matrix};
+
+        let base = std::path::PathBuf::from(
+            std::env::var("OKUMAHANE_OCR_MODELS").expect("OKUMAHANE_OCR_MODELS"),
+        );
+        let font = std::fs::read(std::env::var("OKUMAHANE_HTR_FONT").expect("OKUMAHANE_HTR_FONT"))
+            .expect("read font");
+        let path_of = |rel: &str| base.join(rel).to_string_lossy().into_owned();
+        let models = LatinV5Models {
+            detector_path: path_of("ppocr/PP-OCRv6/PP-OCRv6_tiny_det_int8.mnn"),
+            recognizer_path: path_of("ppocr/PP-OCRv5/latin_PP-OCRv5_mobile_rec_infer_int8.mnn"),
+            keys_path: path_of("ppocr/PP-OCRv5/latin_PP-OCRv5_keys.txt"),
+        };
+        let text = "Bugün sabah çarşıya gittik";
+        let pdf_path = std::env::temp_dir().join(format!("htr-font-{}.pdf", std::process::id()));
+        std::fs::write(&pdf_path, font_line_pdf(&font, text, 40.0)).unwrap();
+        let doc = Document::open(pdf_path.to_str().unwrap()).expect("open pdf");
+        let page = doc.load_page(0).expect("page");
+        let scale = 3500.0 / 842.0;
+        let mut truth: Vec<(String, [f32; 4])> = Vec::new();
+        let text_page = page
+            .to_text_page(TextPageFlags::ACCURATE_BBOXES)
+            .expect("text page");
+        for block in text_page.blocks() {
+            for l in block.lines() {
+                let mut current: Option<(String, [f32; 4])> = None;
+                let mut cs: Vec<_> = l.chars().map(|c| (c.char(), c.quad())).collect();
+                cs.push((Some(' '), cs[0].1.clone()));
+                for (c, q) in cs {
+                    let c = c.unwrap_or(' ');
+                    if c.is_whitespace() {
+                        truth.extend(current.take());
+                        continue;
+                    }
+                    let (t, b) = current.get_or_insert_with(|| {
+                        (String::new(), [f32::MAX, f32::MAX, f32::MIN, f32::MIN])
+                    });
+                    t.push(c);
+                    for p in [q.ul, q.ur, q.ll, q.lr] {
+                        b[0] = b[0].min(p.x * scale);
+                        b[1] = b[1].min(p.y * scale);
+                        b[2] = b[2].max(p.x * scale);
+                        b[3] = b[3].max(p.y * scale);
+                    }
+                }
+            }
+        }
+        let source: Vec<&str> = truth.iter().map(|(t, _)| t.as_str()).collect();
+        assert_eq!(
+            source,
+            ["Bugün", "sabah", "çarşıya", "gittik"],
+            "font maps the text"
+        );
+        let pixmap = page
+            .to_pixmap(
+                &Matrix::new_scale(scale, scale),
+                &Colorspace::device_gray(),
+                false,
+                false,
+            )
+            .expect("render");
+        let (pw, ph, stride) = (pixmap.width(), pixmap.height(), pixmap.stride() as usize);
+        let gray = GrayImage::from_fn(pw, ph, |x, y| {
+            Luma([pixmap.samples()[y as usize * stride + x as usize]])
+        });
+        drop(doc);
+        let _ = std::fs::remove_file(&pdf_path);
+        let png = write_png(&DynamicImage::ImageLuma8(gray));
+
+        let page = recognize_handwriting_page(
+            models,
+            png.to_string_lossy().into_owned(),
+            default_handwriting_options(),
+            Vec::new(),
+            CancelToken::new(),
+        )
+        .expect("recognize");
+        let _ = std::fs::remove_file(&png);
+        let words: Vec<&RecognizedWord> = page.lines.iter().flat_map(|l| &l.words).collect();
+        let best: Vec<(&str, f32)> = words
+            .iter()
+            .map(|w| {
+                truth
+                    .iter()
+                    .map(|(t, b)| (t.as_str(), iou(quad_bounds(&w.quad), *b)))
+                    .max_by(|a, b| a.1.total_cmp(&b.1))
+                    .unwrap()
+            })
+            .collect();
+        for (w, (t, overlap)) in words.iter().zip(&best) {
+            let truth_box = truth.iter().find(|(s, _)| s == t).map(|(_, b)| *b);
+            eprintln!(
+                "{:?} conf {:.2} {:?} box {:?} best {t:?} {truth_box:?} IoU {overlap:.2}",
+                w.text,
+                w.confidence,
+                w.level,
+                quad_bounds(&w.quad)
+            );
+        }
+        for (w, (_, overlap)) in words.iter().zip(&best) {
+            assert!(*overlap >= 0.6, "{:?} box IoU {overlap:.2}", w.text);
+        }
+        assert!(words.len() >= 3, "{} words", words.len());
+        assert_eq!(page.recognizer_id, "handwriting-tr");
+    }
+}

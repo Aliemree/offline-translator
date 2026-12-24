@@ -426,7 +426,7 @@ pub fn release_book_ocr_cache() {
     crate::ota::ocr::release_engine();
 }
 
-fn latin_v5_engine(
+pub(crate) fn latin_v5_engine(
     models: LatinV5Models,
     threads: NonZeroUsize,
 ) -> Result<Arc<PpocrEngine>, CatalogError> {

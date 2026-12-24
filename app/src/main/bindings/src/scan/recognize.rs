@@ -82,7 +82,7 @@ pub fn recognize_printed_page(
 }
 
 /// Engine errors without their messages, which can name model files.
-fn scan_error(err: CatalogError) -> ScanError {
+pub(super) fn scan_error(err: CatalogError) -> ScanError {
     match err {
         CatalogError::Cancelled => ScanError::Cancelled,
         CatalogError::MissingAsset { .. } => ScanError::Model {
