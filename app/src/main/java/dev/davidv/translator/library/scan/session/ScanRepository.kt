@@ -1,5 +1,6 @@
 package dev.davidv.translator.library.scan.session
 
+import android.database.sqlite.SQLiteFullException
 import android.system.ErrnoException
 import android.system.OsConstants
 import android.util.Log
@@ -715,12 +716,16 @@ class ScanRepository(
     /** [file] or its nearest existing parent; free space of a path that does not exist reads as 0. */
     private fun nearestExisting(file: File): File =
       generateSequence(file.absoluteFile) { it.parentFile }.firstOrNull { it.exists() } ?: file
-
-    /** Whether this failure, or one of its causes, is the file system reporting that it is full. */
-    private fun IOException.isNoSpace(): Boolean =
-      generateSequence<Throwable>(this) { it.cause }.any { error ->
-        (error is ErrnoException && error.errno == OsConstants.ENOSPC) ||
-          error.message?.let { "ENOSPC" in it || "No space left" in it } == true
-      }
   }
 }
+
+/**
+ * Whether this failure, or one of its causes, is the device's storage being full: the file system
+ * reporting ENOSPC, or SQLite failing to grow the database.
+ */
+internal fun Throwable.isNoSpace(): Boolean =
+  generateSequence(this) { it.cause }.any { error ->
+    error is SQLiteFullException ||
+      (error is ErrnoException && error.errno == OsConstants.ENOSPC) ||
+      error.message?.let { "ENOSPC" in it || "No space left" in it } == true
+  }

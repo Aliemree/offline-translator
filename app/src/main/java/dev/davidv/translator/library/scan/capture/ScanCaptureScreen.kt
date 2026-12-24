@@ -217,7 +217,7 @@ internal fun ScanCaptureScreen(
     try {
       gallery.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
     } catch (_: ActivityNotFoundException) {
-      viewModel.cameraFailed()
+      viewModel.galleryUnavailable()
     }
   }
 
@@ -383,6 +383,8 @@ internal fun ScanCaptureScreen(
           hint = if (manual) stringResource(R.string.scan_edges_manual) else null,
           onAccept = { quad, always -> viewModel.acceptQuad(pending.pageId, quad, always) },
           onCorrect = { viewModel.correctQuad(pending.pageId) },
+          waiting = state.pendingCount,
+          onFixLater = viewModel::fixLater,
         )
       }
       SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).padding(bottom = 96.dp))
@@ -406,6 +408,8 @@ private fun messageText(
     }
     CaptureMessage.PICK_TOO_LARGE -> pluralStringResource(R.plurals.scan_pick_too_large, count, count)
     CaptureMessage.CAPTURE_INTERRUPTED -> stringResource(R.string.scan_capture_interrupted)
+    CaptureMessage.CAPTURE_FAILED -> stringResource(R.string.scan_capture_failed)
+    CaptureMessage.GALLERY_UNAVAILABLE -> stringResource(R.string.scan_gallery_unavailable)
     CaptureMessage.OUTLINE_CHECK_OFF -> stringResource(R.string.scan_outline_check_off)
     CaptureMessage.SESSION_FULL -> stringResource(R.string.scan_session_full, count)
     CaptureMessage.NO_SPACE -> stringResource(R.string.scan_no_space)
@@ -588,6 +592,8 @@ private fun PreviewArea(
   onSystemCamera: () -> Unit,
   modifier: Modifier,
 ) {
+  // True while the preview is shown, that is the permission is granted and the camera did not fail.
+  var previewShown by remember { mutableStateOf(false) }
   Box(modifier.background(Color.Black)) {
     // The gate's explanation and the failure panel use the app's colours, so they sit on its surface.
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface, contentColor = MaterialTheme.colorScheme.onSurface) {
@@ -595,15 +601,22 @@ private fun PreviewArea(
         if (cameraFailed) {
           CameraFailedPanel(onRetry = onRetry, onSystemCamera = onSystemCamera)
         } else {
+          DisposableEffect(Unit) {
+            previewShown = true
+            onDispose { previewShown = false }
+          }
           CameraPreview(controller = controller, onReady = onCameraReady, onFailed = onCameraFailed)
         }
       }
     }
+    val opening = previewShown && !cameraReady && !cameraFailed
     val status =
       when {
         state.busy -> stringResource(R.string.scan_saving)
         state.full -> stringResource(R.string.scan_session_full, ScanRepository.MAX_PAGES)
         state.detecting -> stringResource(R.string.scan_detecting)
+        // The shutter stays dimmed until the camera is open; this says why.
+        opening -> stringResource(R.string.scan_camera_opening)
         state.pageCount == 0 && cameraReady && showEmptyHint -> stringResource(R.string.scan_no_pages_yet)
         else -> null
       }
@@ -621,7 +634,9 @@ private fun PreviewArea(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
       ) {
-        if (state.busy || state.detecting) CircularProgressIndicator(Modifier.size(16.dp), color = OnCameraChrome, strokeWidth = 2.dp)
+        if (state.busy || state.detecting || opening) {
+          CircularProgressIndicator(Modifier.size(16.dp), color = OnCameraChrome, strokeWidth = 2.dp)
+        }
         Text(status, color = OnCameraChrome, style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center)
       }
     }

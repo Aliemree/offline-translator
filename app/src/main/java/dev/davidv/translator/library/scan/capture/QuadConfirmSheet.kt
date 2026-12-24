@@ -27,6 +27,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -40,6 +41,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
@@ -75,8 +77,10 @@ private class PreviewImage(
  * Shows a captured page with its detected outline for a quick check. "Accept" keeps the outline,
  * "Always accept" keeps it and stops asking for good outlines, and "Adjust" switches to the corner
  * editor, after which "Accept" keeps the edited corners. A bad outline arrives already in the
- * editor with [hint] above it. Back keeps the outline shown. It covers the scanner, which keeps
- * it clear of the system bars.
+ * editor with [hint] above it. Back keeps the outline shown. When more than one outline is
+ * [waiting], "Fix later" leaves all of them as stored ([onFixLater]) for the page editor, so a
+ * batch of hard pages does not hold the camera. It covers the scanner, which keeps it clear of the
+ * system bars.
  *
  * Corners are edited on a copy of at most [PREVIEW_MAX_SIDE] pixels and mapped back to original
  * pixels, so a 12 MP photo never has to be decoded in full.
@@ -89,6 +93,8 @@ internal fun QuadConfirmSheet(
   onAccept: (quad: DocumentQuad, alwaysAccept: Boolean) -> Unit,
   onCorrect: () -> Unit,
   modifier: Modifier = Modifier,
+  waiting: Int = 1,
+  onFixLater: () -> Unit = {},
 ) {
   var previewFailed by remember(pending.image) { mutableStateOf(false) }
   val preview by produceState<PreviewImage?>(null, pending.image) {
@@ -162,6 +168,12 @@ internal fun QuadConfirmSheet(
             onClick = onCorrect,
             modifier = each.heightIn(min = 48.dp).testTag("scan-quad-correct"),
           ) { Text(stringResource(R.string.scan_quad_correct), textAlign = TextAlign.Center) }
+        }
+        if (waiting > 1) {
+          TextButton(
+            onClick = onFixLater,
+            modifier = each.heightIn(min = 48.dp).testTag("scan-quad-fix-later"),
+          ) { Text(pluralStringResource(R.plurals.scan_quad_fix_later, waiting, waiting), textAlign = TextAlign.Center) }
         }
         Button(
           onClick = { accept(always = false) },

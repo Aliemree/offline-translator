@@ -29,8 +29,10 @@ import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertWidthIsAtLeast
+import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -44,6 +46,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import dev.davidv.translator.R
 import dev.davidv.translator.TranslatorApplication
+import dev.davidv.translator.library.data.OkumaHaneDatabase
 import dev.davidv.translator.library.narration.NarrationBooks
 import dev.davidv.translator.library.narration.NarrationStart
 import dev.davidv.translator.library.narration.NarrationStatus
@@ -57,10 +60,13 @@ import dev.davidv.translator.library.scan.capture.CameraGate
 import dev.davidv.translator.library.scan.capture.ScanCaptureScreen
 import dev.davidv.translator.library.scan.capture.ScanCaptureViewModel
 import dev.davidv.translator.library.scan.capture.ScanDraftsScreen
+import dev.davidv.translator.library.scan.files.MetadataStripper
 import dev.davidv.translator.library.scan.session.AddPageResult
 import dev.davidv.translator.library.scan.session.ScanKind
+import dev.davidv.translator.library.scan.session.ScanRepository
 import dev.davidv.translator.library.scan.session.ScanState
 import dev.davidv.translator.library.scan.testing.FakeScanEngine
+import dev.davidv.translator.storage.TempFileJanitor
 import dev.davidv.translator.ui.components.CameraPermissionGateContent
 import dev.davidv.translator.ui.components.CameraPermissionUi
 import kotlinx.coroutines.flow.first
@@ -73,6 +79,7 @@ import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import uniffi.translator_align.QuadQuality
 import java.io.File
 
 /**
@@ -365,6 +372,73 @@ class ScanCaptureScreenTest {
     compose.onNodeWithTag("scan-draft-delete-confirm").performClick()
     waitUntil { runBlocking { app.scanRepository.session(sessionId) } == null }
     assertTrue(!app.scanRepository.files.sessionDir(sessionId).exists())
+  }
+
+  @Test
+  fun draftDeleteThatCannotBeWrittenIsReportedAndSurvivesRotation() {
+    val db = OkumaHaneDatabase.inMemory(context)
+    val root = File(context.cacheDir, "scan-delete-failure").also { tempFiles += it }
+    val repo =
+      ScanRepository(
+        db = db,
+        scanRoot = File(root, "scan"),
+        booksDir = File(root, "books"),
+        stripper = MetadataStripper(TempFileJanitor(File(root, "tmp"))),
+      )
+    try {
+      val sessionId =
+        runBlocking {
+          val created = repo.createSession(ScanKind.DOCUMENT, "Kilitli taslak")
+          val photo = pagePhoto("locked-page.jpg")
+          assertTrue(repo.addCapturedPage(created.id) { photo.copyTo(it, overwrite = true) } is AddPageResult.Added)
+          created.id
+        }
+      // Every delete of a scan fails, as it does when the database cannot be written.
+      db.openHelper.writableDatabase.execSQL(
+        "CREATE TRIGGER fail_delete BEFORE DELETE ON scan_sessions BEGIN SELECT RAISE(ABORT, 'test failure'); END",
+      )
+      val restoration = StateRestorationTester(compose)
+      restoration.setContent { MaterialTheme { Sized(PHONE) { ScanDraftsScreen(onResume = {}, onNew = {}, repo = repo) } } }
+
+      compose.onNodeWithTag("scan-draft-delete-$sessionId").performScrollTo().performClick()
+      val question = context.getString(R.string.scan_draft_delete_confirm, "Kilitli taslak")
+      compose.onNodeWithText(question).assertIsDisplayed()
+      // The open question stays through a rotation.
+      restoration.emulateSavedInstanceStateRestore()
+      compose.onNodeWithText(question).assertIsDisplayed()
+
+      compose.onNodeWithTag("scan-draft-delete-confirm").performClick()
+
+      compose.waitUntil(TIMEOUT_MS) {
+        compose.onAllNodesWithText(context.getString(R.string.scan_write_failed)).fetchSemanticsNodes().isNotEmpty()
+      }
+      compose.onNodeWithTag("scan-draft-$sessionId").assertExists()
+      assertTrue(runBlocking { repo.session(sessionId) } != null)
+    } finally {
+      db.close()
+      root.deleteRecursively()
+    }
+  }
+
+  @Test
+  fun hardPagesCanBeLeftForLater() {
+    engine.quality = QuadQuality.BAD
+    val uris = (1..3).map { Uri.fromFile(pagePhoto("hard-$it.jpg")) }
+    compose.setContent {
+      CompositionLocalProvider(LocalActivityResultRegistryOwner provides registryOwner(PickerRegistry(uris))) {
+        MaterialTheme { Sized(PHONE) { Scanner() } }
+      }
+    }
+
+    compose.onNodeWithTag("scan-gallery").performClick()
+    val fixLater = context.resources.getQuantityString(R.plurals.scan_quad_fix_later, 3, 3)
+    compose.waitUntil(TIMEOUT_MS) { compose.onAllNodesWithText(fixLater).fetchSemanticsNodes().isNotEmpty() }
+    compose.onNodeWithTag("scan-quad-fix-later").assertIsDisplayed().assertHeightIsAtLeast(48.dp).performClick()
+
+    compose.waitForIdle()
+    compose.onNodeWithTag("scan-quad-sheet").assertDoesNotExist()
+    val sessionId = newDrafts().single()
+    assertTrue(runBlocking { app.scanRepository.pages(sessionId) }.all { it.quadSource != null })
   }
 
   @Test

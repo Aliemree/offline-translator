@@ -1,6 +1,8 @@
 package dev.davidv.translator.library.scan.capture
 
 import android.content.Context
+import android.os.Handler
+import android.os.Looper
 import android.util.Log
 import android.util.Size
 import android.view.OrientationEventListener
@@ -97,25 +99,64 @@ internal class CaptureSlot(
 }
 
 /**
+ * Fails a camera that does not reach the open state: [update] starts one wait of the timeout
+ * [schedule] applies while the camera is not open and ends it when it opens, so a camera that stays
+ * pending or keeps reporting a recoverable error (another app holds it) ends in [onTimeout].
+ * [schedule] returns the action that cancels the wait. Used on one thread only.
+ */
+internal class OpenWatch(
+  private val schedule: (action: () -> Unit) -> (() -> Unit),
+  private val onTimeout: () -> Unit,
+) {
+  private var cancel: (() -> Unit)? = null
+
+  fun update(open: Boolean) {
+    if (open) {
+      stop()
+    } else if (cancel == null) {
+      cancel =
+        schedule {
+          cancel = null
+          onTimeout()
+        }
+    }
+  }
+
+  fun stop() {
+    cancel?.invoke()
+    cancel = null
+  }
+}
+
+/**
  * The scanner's camera: a preview and a full-quality still capture of at most [MAX_PIXELS] pixels
  * from the back camera. The photo is written by CameraX straight to the file the caller names, so
  * no bitmap of it is ever held in memory.
  *
  * [bind] opens the camera for [LifecycleOwner] and [release] closes it again; the screen releases
  * it whenever it pauses, so the camera is never held by a screen the user does not see. A photo
- * being taken when the camera is released is given up at once ([CaptureInterruptedException]).
- * All methods except [captureTo] are called on the main thread.
+ * being taken when the camera is released is given up at once ([CaptureInterruptedException]),
+ * and so is one asked for after [close]. A camera that is not open [OPEN_TIMEOUT_MS] after [bind],
+ * or after it stopped being open, is reported as failed. All methods except [captureTo] are called
+ * on the main thread.
  */
 class CameraController(
   private val context: Context,
 ) {
   private val mainExecutor = ContextCompat.getMainExecutor(context)
 
+  private val mainHandler = Handler(Looper.getMainLooper())
+
   @Volatile private var inFlight: CaptureSlot? = null
+
+  @Volatile private var closed = false
+
+  /** Changes with every bind and release, so a capture can tell that the camera went away under it. */
+  @Volatile private var generation = 0
   private var provider: ProcessCameraProvider? = null
   private var camera: Camera? = null
   private var stateObserver: Observer<CameraState>? = null
-  private var generation = 0
+  private var openWatch: OpenWatch? = null
 
   val preview: Preview =
     Preview
@@ -143,15 +184,36 @@ class CameraController(
   /**
    * Opens the back camera for [owner]. [onReady] tells whether the camera is open and can take a
    * photo now; a photo requested before that would be lost. [onFailure] is called when there is no
-   * usable camera, binding fails, or the camera reports an error it cannot recover from. Both are
-   * called on the main thread.
+   * usable camera, binding fails, the camera reports an error it cannot recover from, or it is not
+   * open within [OPEN_TIMEOUT_MS] (still opening, or held by another app). Both are called on the
+   * main thread.
    */
   fun bind(
     owner: LifecycleOwner,
     onReady: (Boolean) -> Unit,
     onFailure: () -> Unit,
   ) {
+    if (closed) return
     val bindGeneration = ++generation
+    openWatch?.stop()
+    val watch =
+      OpenWatch(
+        schedule = { action ->
+          val runnable = Runnable { action() }
+          mainHandler.postDelayed(runnable, OPEN_TIMEOUT_MS)
+          val cancel: () -> Unit = { mainHandler.removeCallbacks(runnable) }
+          cancel
+        },
+        onTimeout = {
+          if (bindGeneration == generation) {
+            Log.w(TAG, "Camera not open after $OPEN_TIMEOUT_MS ms")
+            onReady(false)
+            onFailure()
+          }
+        },
+      )
+    openWatch = watch
+    watch.update(open = false)
     val future = ProcessCameraProvider.getInstance(context)
     future.addListener({
       if (bindGeneration != generation) return@addListener
@@ -159,6 +221,7 @@ class CameraController(
         val cameraProvider = future.get()
         provider = cameraProvider
         if (!cameraProvider.hasCamera(CameraSelector.DEFAULT_BACK_CAMERA)) {
+          watch.stop()
           onFailure()
           return@addListener
         }
@@ -168,16 +231,20 @@ class CameraController(
         val observer =
           Observer<CameraState> { state ->
             if (state.error?.type == CameraState.ErrorType.CRITICAL) {
+              watch.stop()
               onReady(false)
               onFailure()
             } else {
-              onReady(state.type == CameraState.Type.OPEN)
+              val open = state.type == CameraState.Type.OPEN
+              watch.update(open)
+              onReady(open)
             }
           }
         stateObserver = observer
         bound.cameraInfo.cameraState.observe(owner, observer)
       } catch (e: Exception) {
         Log.w(TAG, "Camera bind failed: ${e.javaClass.simpleName}")
+        watch.stop()
         onFailure()
       }
     }, mainExecutor)
@@ -186,6 +253,8 @@ class CameraController(
   /** Closes the camera; a bind still in progress is dropped and a photo being taken is given up. */
   fun release() {
     generation++
+    openWatch?.stop()
+    openWatch = null
     inFlight?.abort()
     stateObserver?.let { observer -> camera?.cameraInfo?.cameraState?.removeObserver(observer) }
     stateObserver = null
@@ -204,13 +273,16 @@ class CameraController(
 
   /**
    * Takes a photo into [target] and returns when the file is complete. Blocks, so it runs off the
-   * main thread. Throws [CaptureInterruptedException] when the camera is released or closed during
-   * the capture, and [IOException] when the capture fails or takes longer than [timeoutMs].
+   * main thread. Throws [CaptureInterruptedException] when the controller is closed, or the camera
+   * is released or closed during the capture (also before the capture reached the camera), and
+   * [IOException] when the capture fails or takes longer than [timeoutMs].
    */
   fun captureTo(
     target: File,
     timeoutMs: Long = CAPTURE_TIMEOUT_MS,
   ) {
+    if (closed) throw CaptureInterruptedException()
+    val started = generation
     val slot = CaptureSlot(target)
     inFlight = slot
     try {
@@ -224,7 +296,7 @@ class CameraController(
           override fun onImageSaved(outputFileResults: ImageCapture.OutputFileResults) = slot.saved()
 
           override fun onError(exception: ImageCaptureException) =
-            slot.failed(exception, interrupted = exception.imageCaptureError == ImageCapture.ERROR_CAMERA_CLOSED)
+            slot.failed(exception, interrupted = isInterruption(exception.imageCaptureError, generation != started))
         },
       )
       slot.await(timeoutMs)
@@ -233,13 +305,29 @@ class CameraController(
     }
   }
 
-  /** Releases the camera; the controller is not used afterwards. */
-  fun close() = release()
+  /** Releases the camera; the controller is not used afterwards, and a photo asked of it is interrupted. */
+  fun close() {
+    closed = true
+    release()
+  }
 
   companion object {
     private const val TAG = "CameraController"
     private const val CAPTURE_TIMEOUT_MS = 15_000L
+
+    /** How long the camera may take to open before the scanner offers the camera app instead. */
+    const val OPEN_TIMEOUT_MS = 10_000L
     private val DIRECT = Executor { it.run() }
+
+    /**
+     * Whether a capture that failed with [error] (an `ImageCapture.ERROR_*` code) was cut off by
+     * the camera going away rather than failing on its own: the camera closed, the use case was no
+     * longer bound to a camera, or the controller was released after the capture started.
+     */
+    internal fun isInterruption(
+      error: Int,
+      releasedSinceStart: Boolean,
+    ): Boolean = releasedSinceStart || error == ImageCapture.ERROR_CAMERA_CLOSED || error == ImageCapture.ERROR_INVALID_CAMERA
 
     /**
      * The capture rotation for a device held at [degrees] clockwise from its natural orientation

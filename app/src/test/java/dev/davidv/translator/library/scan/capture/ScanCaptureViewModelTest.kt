@@ -517,6 +517,60 @@ class ScanCaptureViewModelTest {
     assertEquals(CaptureMessage.WRITE_FAILED, vm.await { it.message != null && !it.busy }.message)
   }
 
+  @Test
+  fun failedCaptureWithAnOpenCameraAsksToTryAgain() {
+    val vm = newViewModel()
+    vm.startSession(ScanKind.DOCUMENT)
+
+    vm.onCaptured { throw IOException("Camera capture timed out") }
+
+    val state = vm.await { it.message != null && !it.busy }
+    assertEquals(CaptureMessage.CAPTURE_FAILED, state.message)
+    assertEquals(0, state.pageCount)
+  }
+
+  @Test
+  fun deletingTheOnlyPageLeavesNoEmptyDraft() {
+    prefs.edit().putBoolean("always_accept_quad", true).commit()
+    val vm = newViewModel()
+    vm.startSession(ScanKind.HANDWRITING)
+    capture(vm)
+    val sessionId = vm.await { it.pageCount == 1 && !it.busy && !it.detecting }.sessionId!!
+
+    vm.deleteLastPage()
+
+    val reset = vm.await { it.sessionId == null && !it.busy }
+    assertEquals(0, reset.pageCount)
+    assertEquals("the kind chosen for the scan stays", ScanKind.HANDWRITING, reset.kind)
+    assertTrue("no empty draft is left", drafts().isEmpty())
+    assertNull(runBlocking { repo.session(sessionId) })
+
+    // The next photo starts a new draft.
+    capture(vm)
+    val next = vm.await { it.pageCount == 1 && it.sessionId != null }
+    assertTrue(next.sessionId != sessionId)
+    assertEquals(listOf(next.sessionId), drafts())
+  }
+
+  @Test
+  fun fixLaterKeepsEveryWaitingOutlineAndFreesTheShutter() {
+    engine.quality = QuadQuality.BAD
+    val vm = newViewModel()
+    vm.startSession(ScanKind.DOCUMENT)
+
+    vm.onPicked(List(3) { PickedImage({ ByteArrayInputStream(jpeg()) }, "image/jpeg") })
+
+    val waiting = vm.await { it.pendingCount == 3 && !it.detecting }
+    assertNotNull(waiting.pendingQuad)
+    vm.fixLater()
+
+    val done = vm.await { it.pendingQuad == null }
+    assertEquals(0, done.pendingCount)
+    val stored = pages(done.sessionId!!)
+    assertEquals(3, stored.size)
+    assertTrue("each page keeps its detected outline for the page editor", stored.all { it.quadSource == QuadSource.CLASSIC.name })
+  }
+
   private companion object {
     const val TIMEOUT_MS = 10_000L
   }

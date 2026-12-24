@@ -597,4 +597,11 @@
         <item quantity="one">%1$d image is too large (over 80 MB) and was skipped</item>
         <item quantity="other">%1$d images are too large (over 80 MB) and were skipped</item>
     </plurals>
+    <string name="scan_capture_failed">The photo couldn\'t be taken. Try again.</string>
+    <string name="scan_gallery_unavailable">No app is available to pick images from the gallery.</string>
+    <string name="scan_camera_opening">Opening the camera…</string>
+    <plurals name="scan_quad_fix_later">
+        <item quantity="one">Fix later (%1$d page)</item>
+        <item quantity="other">Fix later (%1$d pages)</item>
+    </plurals>
 </resources>

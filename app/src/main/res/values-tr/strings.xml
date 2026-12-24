@@ -558,4 +558,11 @@
         <item quantity="one">%1$d görüntü çok büyük (80 MB üstü), atlandı</item>
         <item quantity="other">%1$d görüntü çok büyük (80 MB üstü), atlandı</item>
     </plurals>
+    <string name="scan_capture_failed">Fotoğraf çekilemedi. Tekrar deneyin.</string>
+    <string name="scan_gallery_unavailable">Galeriden görüntü seçecek uygulama bulunamadı.</string>
+    <string name="scan_camera_opening">Kamera açılıyor…</string>
+    <plurals name="scan_quad_fix_later">
+        <item quantity="one">Sonra düzelt (%1$d sayfa)</item>
+        <item quantity="other">Sonra düzelt (%1$d sayfa)</item>
+    </plurals>
 </resources>

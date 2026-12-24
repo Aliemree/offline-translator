@@ -27,17 +27,22 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -76,7 +81,8 @@ private class DraftSummary(
 /**
  * "Unfinished scans": the drafts, most recently changed first, each with its first page, page
  * count and last change, and a way to start a new scan of either kind. A draft is kept until the
- * user exports it or deletes it here, after a confirmation.
+ * user exports it or deletes it here, after a confirmation. A delete or a draft that cannot be
+ * read because storage is full or broken is reported in a message; the screen stays usable.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -89,28 +95,43 @@ fun ScanDraftsScreen(
   val drafts by remember(repo) { repo.observeDrafts() }.collectAsState(initial = emptyList())
   val open = drafts.filter { it.state == ScanState.DRAFT.name }
   val scope = rememberCoroutineScope()
-  var deleting by remember { mutableStateOf<ScanSessionEntity?>(null) }
-  deleting?.let { draft ->
+  val snackbar = remember { SnackbarHostState() }
+  var failure by remember { mutableStateOf<CaptureMessage?>(null) }
+  val failureText =
+    failure?.let {
+      stringResource(
+        if (it == CaptureMessage.NO_SPACE) R.string.scan_no_space else R.string.scan_write_failed,
+      )
+    }
+  LaunchedEffect(failure) {
+    val text = failureText ?: return@LaunchedEffect
+    snackbar.showSnackbar(text, withDismissAction = true)
+    failure = null
+  }
+  // The id survives a rotation; the dialog closes by itself once the draft is gone.
+  var deletingId by rememberSaveable { mutableStateOf<String?>(null) }
+  open.firstOrNull { it.id == deletingId }?.let { draft ->
     AlertDialog(
-      onDismissRequest = { deleting = null },
+      onDismissRequest = { deletingId = null },
       text = { Text(stringResource(R.string.scan_draft_delete_confirm, draft.title)) },
       confirmButton = {
         TextButton(
           onClick = {
-            deleting = null
-            scope.launch { repo.deleteDraft(draft.id) }
+            deletingId = null
+            scope.launch { storageAction { repo.deleteDraft(draft.id) }?.let { failure = it } }
           },
           modifier = Modifier.heightIn(min = 48.dp).testTag("scan-draft-delete-confirm"),
         ) { Text(stringResource(R.string.scan_delete_confirm)) }
       },
       dismissButton = {
-        TextButton(onClick = { deleting = null }, modifier = Modifier.heightIn(min = 48.dp)) {
+        TextButton(onClick = { deletingId = null }, modifier = Modifier.heightIn(min = 48.dp)) {
           Text(stringResource(R.string.common_cancel))
         }
       },
     )
   }
   Scaffold(
+    snackbarHost = { SnackbarHost(snackbar) },
     topBar = {
       TopAppBar(
         title = {
@@ -171,7 +192,9 @@ fun ScanDraftsScreen(
             )
           }
         }
-        items(open, key = { it.id }) { draft -> DraftRow(draft, repo, onResume, onDelete = { deleting = draft }) }
+        items(open, key = { it.id }) { draft ->
+          DraftRow(draft, repo, onResume, onDelete = { deletingId = draft.id }, onFailure = { failure = it })
+        }
       }
     }
   }
@@ -183,10 +206,15 @@ private fun DraftRow(
   repo: ScanRepository,
   onResume: (String) -> Unit,
   onDelete: () -> Unit,
+  onFailure: (CaptureMessage) -> Unit,
 ) {
+  val currentFailure by rememberUpdatedState(onFailure)
   val summary by produceState<DraftSummary?>(null, draft.id, draft.updatedAt) {
-    val pages = repo.pages(draft.id)
-    value = DraftSummary(pages.size, pages.firstOrNull()?.let { repo.files.original(draft, it.originalName) })
+    // A draft whose pages cannot be read keeps its row without a count, so it can still be deleted.
+    storageAction {
+      val pages = repo.pages(draft.id)
+      value = DraftSummary(pages.size, pages.firstOrNull()?.let { repo.files.original(draft, it.originalName) })
+    }?.let { currentFailure(it) }
   }
   val context = LocalContext.current
   val changed =

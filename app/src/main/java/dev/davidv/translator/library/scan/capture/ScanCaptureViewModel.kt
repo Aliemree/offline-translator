@@ -26,6 +26,7 @@ import dev.davidv.translator.library.scan.session.QuadJson
 import dev.davidv.translator.library.scan.session.ScanKind
 import dev.davidv.translator.library.scan.session.ScanRepository
 import dev.davidv.translator.library.scan.session.ScanState
+import dev.davidv.translator.library.scan.session.isNoSpace
 import dev.davidv.translator.library.scan.session.scanKind
 import dev.davidv.translator.library.translate.HeavyWorkQueue
 import kotlinx.coroutines.CancellationException
@@ -72,6 +73,12 @@ enum class CaptureMessage {
   /** The camera was closed while a photo was taken (screen rotated or left); nothing was stored. */
   CAPTURE_INTERRUPTED,
 
+  /** The camera was open but the photo could not be taken (timeout, capture error); nothing was stored. */
+  CAPTURE_FAILED,
+
+  /** No app is available to pick images from the gallery. */
+  GALLERY_UNAVAILABLE,
+
   /** "Always accept" was chosen; the message offers to undo it. */
   OUTLINE_CHECK_OFF,
 }
@@ -96,10 +103,12 @@ data class PendingQuad(
 )
 
 /**
- * State of the capture screen. [sessionId] stays null until the first page is stored, so leaving
- * the scanner without a page leaves no empty draft behind. [pages] are in page order and
- * [lastThumbnail] is the last one's image. [detecting] is true while page outlines are being found.
- * [outlineCheck] is false once the user chose "Always accept" for good outlines.
+ * State of the capture screen. [sessionId] stays null until the first page is stored, and deleting
+ * the only page deletes the draft again, so leaving the scanner without a page leaves no empty
+ * draft behind. [pages] are in page order and [lastThumbnail] is the last one's image. [detecting]
+ * is true while page outlines are being found. [outlineCheck] is false once the user chose "Always
+ * accept" for good outlines. [pendingCount] is how many outlines wait for a check, [pendingQuad]
+ * the first of them included.
  */
 data class CaptureUiState(
   val sessionId: String?,
@@ -114,6 +123,7 @@ data class CaptureUiState(
   val detecting: Boolean = false,
   val messageExtra: Int = 0,
   val outlineCheck: Boolean = true,
+  val pendingCount: Int = 0,
 ) {
   val full: Boolean get() = pageCount >= ScanRepository.MAX_PAGES
 }
@@ -263,7 +273,7 @@ class ScanCaptureViewModel(
             return@launch
           } catch (e: Exception) {
             Log.w(TAG, "Photo could not be stored: ${e.javaClass.simpleName}")
-            show(if (e is IOException && e.isNoSpace()) CaptureMessage.NO_SPACE else CaptureMessage.WRITE_FAILED)
+            show(storageFailureMessage(e))
             return@launch
           }
         when (result) {
@@ -274,7 +284,7 @@ class ScanCaptureViewModel(
           AddPageResult.SessionFull -> show(CaptureMessage.SESSION_FULL, ScanRepository.MAX_PAGES)
           AddPageResult.NoSpace -> show(CaptureMessage.NO_SPACE)
           AddPageResult.WriteFailed -> show(CaptureMessage.WRITE_FAILED)
-          is AddPageResult.Rejected -> show(CaptureMessage.CAMERA_FAILED)
+          is AddPageResult.Rejected -> show(CaptureMessage.CAPTURE_FAILED)
         }
       } finally {
         mutableState.update { it.copy(busy = false) }
@@ -343,6 +353,16 @@ class ScanCaptureViewModel(
     publishPending()
   }
 
+  /**
+   * Leaves every outline waiting for a check as it is stored, the one shown included, so the user
+   * can go on taking photos; such outlines are corrected later in the page editor. A page whose
+   * outline was never checked keeps its detector's source, a bad one [QuadSource.FALLBACK].
+   */
+  fun fixLater() {
+    synchronized(lock) { confirmQueue.clear() }
+    publishPending()
+  }
+
   /** The current message has been shown. */
   fun messageShown() {
     mutableState.update { it.copy(message = null, messageCount = 0, messageExtra = 0) }
@@ -350,6 +370,9 @@ class ScanCaptureViewModel(
 
   /** Shows that the camera could not be used. */
   fun cameraFailed() = show(CaptureMessage.CAMERA_FAILED)
+
+  /** Shows that no app can pick images from the gallery. */
+  fun galleryUnavailable() = show(CaptureMessage.GALLERY_UNAVAILABLE)
 
   /**
    * Whether every captured page's outline is shown for a check ([enabled]) or good outlines are
@@ -360,7 +383,11 @@ class ScanCaptureViewModel(
     mutableState.update { it.copy(outlineCheck = enabled) }
   }
 
-  /** Deletes the newest page of the session, with its files; used to drop a bad shot right away. */
+  /**
+   * Deletes the newest page of the session, with its files; used to drop a bad shot right away.
+   * When it was the only page the whole draft is deleted and the scanner starts a new scan of the
+   * same kind, so no empty draft is left in the list of unfinished scans.
+   */
   fun deleteLastPage() {
     val current = session ?: return
     val last = mutableState.value.pages.lastOrNull() ?: return
@@ -368,10 +395,16 @@ class ScanCaptureViewModel(
       mutableState.update { it.copy(busy = true) }
       try {
         guarded {
-          repo.deletePage(last.id)
-          synchronized(lock) { confirmQueue.removeAll { it.pageId == last.id } }
-          publishPending()
-          refreshPages(current)
+          val remaining = repo.pages(current.id).filter { it.id != last.id }
+          if (remaining.isEmpty()) {
+            repo.deleteDraft(current.id)
+            sessionLock.withLock { if (session?.id == current.id) startSession(current.scanKind) }
+          } else {
+            repo.deletePage(last.id)
+            synchronized(lock) { confirmQueue.removeAll { it.pageId == last.id } }
+            publishPending()
+            refreshPages(current)
+          }
         }
       } finally {
         mutableState.update { it.copy(busy = false) }
@@ -403,26 +436,29 @@ class ScanCaptureViewModel(
   private fun savedKind(): ScanKind? = savedState.get<String>(KEY_KIND)?.let { name -> ScanKind.entries.firstOrNull { it.name == name } }
 
   /**
-   * Runs [block] and turns an unexpected storage or database error into [CaptureMessage.WRITE_FAILED]
-   * instead of ending the app; returns null then. Cancellation passes through.
+   * Runs [block] and turns an unexpected storage or database error into a message
+   * ([storageFailureMessage]) instead of ending the app; returns null then. Cancellation passes
+   * through.
    */
-  private suspend fun <T> guarded(block: suspend () -> T): T? =
-    try {
-      block()
-    } catch (e: CancellationException) {
-      throw e
-    } catch (e: Exception) {
-      Log.w(TAG, "Scan storage failed: ${e.javaClass.simpleName}")
-      show(CaptureMessage.WRITE_FAILED)
-      null
+  private suspend fun <T> guarded(block: suspend () -> T): T? {
+    var result: T? = null
+    storageAction { result = block() }?.let { message ->
+      show(message)
+      return null
     }
+    return result
+  }
 
   /** Carries an exception of the camera's write through the repository. */
   private class CameraWriteFailure(
     val error: Exception,
   ) : RuntimeException(error)
 
-  /** The message for a photo that could not be stored because [error] came from the camera's write. */
+  /**
+   * The message for a photo that could not be stored because [error] came from the camera's write.
+   * The camera was open when the photo was asked for, so a failure is told as a photo to take again,
+   * not as a camera that could not be opened.
+   */
   private suspend fun captureFailure(
     current: ScanSessionEntity,
     error: Exception,
@@ -431,7 +467,7 @@ class ScanCaptureViewModel(
       error is CaptureInterruptedException -> CaptureMessage.CAPTURE_INTERRUPTED
       error is IOException && (error.isNoSpace() || !repo.hasSpaceFor(0)) -> CaptureMessage.NO_SPACE
       runCatching { repo.session(current.id)?.state }.getOrNull() != ScanState.DRAFT.name -> CaptureMessage.WRITE_FAILED
-      else -> CaptureMessage.CAMERA_FAILED
+      else -> CaptureMessage.CAPTURE_FAILED
     }
 
   private fun observe(current: ScanSessionEntity) {
@@ -532,8 +568,8 @@ class ScanCaptureViewModel(
   }
 
   private fun publishPending() {
-    val first = synchronized(lock) { confirmQueue.firstOrNull() }
-    mutableState.update { it.copy(pendingQuad = first) }
+    val (first, count) = synchronized(lock) { confirmQueue.firstOrNull() to confirmQueue.size }
+    mutableState.update { it.copy(pendingQuad = first, pendingCount = count) }
   }
 
   private fun show(
@@ -601,9 +637,3 @@ class ScanCaptureViewModel(
       }
   }
 }
-
-/** Whether this failure, or one of its causes, is the file system reporting that it is full. */
-private fun IOException.isNoSpace(): Boolean =
-  generateSequence<Throwable>(this) { it.cause }.any { error ->
-    error.message?.let { "ENOSPC" in it || "No space left" in it } == true
-  }
