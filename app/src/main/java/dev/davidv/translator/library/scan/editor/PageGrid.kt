@@ -84,6 +84,14 @@ private const val THUMBNAIL_MIN_SIDE = 256
 private const val THUMBNAIL_RETRY_MS = 300L
 
 /**
+ * A request to scroll the page grid to page [pageId]. Requests compare by identity, so naming the
+ * same page again scrolls to it again.
+ */
+internal class ScrollRequest(
+  val pageId: String,
+)
+
+/**
  * The thumbnails. Dragging after a long press moves a page among the others while the finger
  * moves (the grid scrolls near its edges), and the new place is stored when the finger lifts.
  */
@@ -98,11 +106,13 @@ internal fun PageGrid(
   onMoveToEnd: (String) -> Unit,
   onRetry: (String) -> Unit,
   modifier: Modifier,
-  scrollToId: String? = null,
+  scrollTo: ScrollRequest? = null,
 ) {
   val gridState = rememberLazyGridState()
-  LaunchedEffect(scrollToId) {
-    val index = pages.indexOfFirst { it.id == scrollToId }
+  // Each request scrolls once, also when it names the page an earlier request named.
+  LaunchedEffect(scrollTo) {
+    val request = scrollTo ?: return@LaunchedEffect
+    val index = pages.indexOfFirst { it.id == request.pageId }
     if (index >= 0) gridState.scrollToItem(index)
   }
   var dragOrder by remember { mutableStateOf<List<String>?>(null) }

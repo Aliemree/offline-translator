@@ -128,6 +128,7 @@ import dev.davidv.translator.library.scan.session.PickedImage
 import dev.davidv.translator.library.scan.session.ScanKind
 import dev.davidv.translator.library.scan.session.ScanRepository
 import dev.davidv.translator.ui.components.CameraPermissionGate
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import uniffi.bindings.QuadSource
 import uniffi.translator_align.QuadQuality
@@ -141,6 +142,9 @@ private const val MAX_PICK = 50
 private val CameraChrome = Color(0xFF0E0F12)
 private val OnCameraChrome = Color.White
 private val StatusChip = Color(0xE6303338)
+
+/** Amber of the mark on a page that could not be made; 7:1 and more against [StatusChip]. */
+private val WarningTint = Color(0xFFFFC857)
 
 /** The primary action on the camera chrome: the dark scheme's primary pair, legible on near-black. */
 private val CameraAction = Color(0xFFD0BCFF)
@@ -317,7 +321,10 @@ internal fun ScanCaptureScreen(
     }
   }
 
-  val canShoot = cameraReady && !cameraFailed && !state.busy && !state.full && state.pendingQuad == null
+  // A scanner opened for one task takes no further photo once the task is done, also while it
+  // stays open for the bar that offers to undo "Always accept".
+  val taskFinished = returnWhenDone && state.taskDone
+  val canShoot = cameraReady && !cameraFailed && !state.busy && !state.full && state.pendingQuad == null && !taskFinished
   val shoot: () -> Unit = {
     if (canShoot) viewModel.onCaptured { file -> controller.captureTo(file) }
   }
@@ -971,6 +978,7 @@ private fun PagesPanel(
         LaunchedEffect(state.pages.size) { grid.animateScrollToItem(state.pages.lastIndex) }
         val openLabel = stringResource(R.string.scan_open_page)
         val processingLabel = stringResource(R.string.scan_processing)
+        val failedLabel = stringResource(R.string.scan_processing_failed)
         LazyVerticalGrid(
           columns = GridCells.Fixed(2),
           state = grid,
@@ -984,7 +992,12 @@ private fun PagesPanel(
             val cell =
               Modifier
                 .clip(RoundedCornerShape(8.dp))
-                .semantics(mergeDescendants = true) { if (page.processing) stateDescription = processingLabel }
+                .semantics(mergeDescendants = true) {
+                  when {
+                    page.processing -> stateDescription = processingLabel
+                    page.failed -> stateDescription = failedLabel
+                  }
+                }
                 .testTag("scan-page-$index")
             Column(
               if (onOpenPages != null) cell.clickable(role = Role.Button, onClickLabel = openLabel) { onOpenPages(page.id) } else cell,
@@ -999,6 +1012,7 @@ private fun PagesPanel(
               ) {
                 PageThumbnail(page.thumbnail, Modifier.fillMaxSize())
                 if (page.processing) ProcessingMark(Modifier.align(Alignment.BottomEnd).padding(6.dp))
+                if (page.failed) FailedMark(Modifier.align(Alignment.BottomEnd).padding(6.dp))
               }
               Spacer(Modifier.height(4.dp))
               Text(label, style = MaterialTheme.typography.labelMedium, maxLines = 1, modifier = Modifier.padding(bottom = 4.dp))
@@ -1029,6 +1043,20 @@ private fun ProcessingMark(modifier: Modifier) {
       .testTag("scan-page-processing"),
   ) {
     CircularProgressIndicator(Modifier.fillMaxSize(), color = OnCameraChrome, strokeWidth = 2.dp)
+  }
+}
+
+/** A small round warning mark on a page that could not be made; the page editor offers "Retry". */
+@Composable
+private fun FailedMark(modifier: Modifier) {
+  Box(
+    modifier
+      .size(28.dp)
+      .background(StatusChip, CircleShape)
+      .padding(5.dp)
+      .testTag("scan-page-failed"),
+  ) {
+    Icon(painterResource(R.drawable.warning), contentDescription = null, tint = WarningTint, modifier = Modifier.fillMaxSize())
   }
 }
 
@@ -1096,7 +1124,9 @@ private tailrec fun Context.findActivity(): Activity? =
 /**
  * A small copy of a page image, decoded off the main thread with smooth downscaling (a black and
  * white page stays legible) and kept in the editor's thumbnail cache. A new file keeps the previous
- * image until it is decoded, so a page does not flash blank when its processed image arrives.
+ * image until it is decoded, so a page does not flash blank when its processed image arrives. A new
+ * file that cannot be decoded (low memory) is tried once more; if it still fails the cell goes
+ * blank rather than keep showing an image the page no longer has, such as a replaced photo.
  */
 @Composable
 private fun PageThumbnail(
@@ -1105,8 +1135,11 @@ private fun PageThumbnail(
 ) {
   // The image drawn and the name of its file.
   val shown by produceState(PageThumbnails.cached(file)?.let { file.name to it }, file.path) {
-    val loaded = PageThumbnails.cached(file) ?: PageThumbnails.load(file, THUMBNAIL_SIDE)
-    if (loaded != null) value = file.name to loaded
+    val loaded =
+      PageThumbnails.cached(file)
+        ?: PageThumbnails.load(file, THUMBNAIL_SIDE)
+        ?: delay(THUMBNAIL_RETRY_MS).let { PageThumbnails.load(file, THUMBNAIL_SIDE) }
+    value = loaded?.let { file.name to it }
   }
   shown?.let { (name, bitmap) ->
     Image(
@@ -1120,3 +1153,6 @@ private fun PageThumbnail(
 
 /** Shorter side, in pixels, a panel thumbnail is decoded to at least. */
 private const val THUMBNAIL_SIDE = 256
+
+/** Wait before a thumbnail that could not be decoded is tried once more. */
+private const val THUMBNAIL_RETRY_MS = 300L

@@ -848,8 +848,10 @@ class ScanCaptureViewModelTest {
 
     capture(vm)
 
-    val checking = vm.await { it.pendingQuad != null }
-    Thread.sleep(300)
+    // The check is queued before the outline search ends, so once the search is over any run
+    // started for the page is already on the queue; the queue empties only after it has run.
+    val checking = vm.await { it.pendingQuad != null && !it.detecting }
+    waitUntil { heavy.isIdle() }
     assertEquals("no page is made from an outline the user is still checking", 0, engine.calls.count { it.startsWith("process:") })
     assertTrue(vm.state.value.pages.single().processing)
 
@@ -870,6 +872,53 @@ class ScanCaptureViewModelTest {
     assertNull(state.pages.single().processed)
     assertEquals(state.pages.single().image, state.lastThumbnail)
     assertNull("the editor offers Retry; the scanner does not interrupt", state.message)
+  }
+
+  @Test
+  fun failedProcessingIsShownAsFailed() {
+    engine.failProcess = { true }
+    val vm = newViewModel()
+    vm.startSession(ScanKind.DOCUMENT)
+
+    vm.onPicked(listOf(PickedImage({ ByteArrayInputStream(jpeg()) }, "image/jpeg")))
+
+    val page = vm.await { it.pages.singleOrNull()?.failed == true }.pages.single()
+    assertFalse(page.processing)
+  }
+
+  @Test
+  fun unreadableStoredOutlineEndsAsFailedInsteadOfProcessingForever() {
+    val sessionId = runBlocking { repo.createSession(ScanKind.DOCUMENT, "Taslak").id }
+    val bytes = jpeg()
+    val pageId = (runBlocking { repo.addCapturedPage(sessionId) { it.writeBytes(bytes) } } as AddPageResult.Added).page.id
+    runBlocking { repo.updatePage(pageId) { it.copy(quadJson = "not an outline", quadSource = QUAD_SOURCE_USER) } }
+    val vm = newViewModel()
+
+    vm.open(sessionId, ScanKind.DOCUMENT)
+
+    val page = vm.await { it.pages.singleOrNull()?.failed == true }.pages.single()
+    assertFalse(page.processing)
+    assertEquals("nothing is sent to the engine", 0, engine.calls.count { it.startsWith("process:") })
+  }
+
+  @Test
+  fun pageDeletedInTheEditorWithUndoOpenIsNotListedCountedOrProcessed() {
+    val sessionId = runBlocking { repo.createSession(ScanKind.DOCUMENT, "Taslak").id }
+    val bytes = jpeg()
+    val ids = List(3) { (runBlocking { repo.addCapturedPage(sessionId) { it.writeBytes(bytes) } } as AddPageResult.Added).page.id }
+    runBlocking { repo.markPendingDelete(ids[1], pending = true) }
+    val vm = newViewModel()
+
+    vm.open(sessionId, ScanKind.DOCUMENT)
+
+    val state = vm.await { it.pageCount == 2 && it.pages.all { page -> page.processed != null } }
+    assertEquals(listOf(ids[0], ids[2]), state.pages.map { it.id })
+    waitUntil { heavy.isIdle() }
+    assertNull("the deleted page is not made", pages(sessionId).single { it.id == ids[1] }.processedName)
+
+    // Undo brings the page back, and it is made then.
+    runBlocking { repo.markPendingDelete(ids[1], pending = false) }
+    vm.await { it.pageCount == 3 && it.pages.all { page -> page.processed != null } }
   }
 
   @Test

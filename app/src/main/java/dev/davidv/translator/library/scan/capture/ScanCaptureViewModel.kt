@@ -88,14 +88,16 @@ enum class CaptureMessage {
 /**
  * A stored page as the capture screen shows it: its id, its upright original [image] and, once it
  * is made, its [processed] page. [processing] is true while the processed page is still to come
- * (its outline is being found, or the page waits for or is in processing); a page whose
- * processing failed shows its original without it (the page editor offers "Retry").
+ * (its outline is being found, or the page waits for or is in processing). [failed] is true when
+ * the page could not be made (its photo or outline is unreadable, or processing failed); it then
+ * shows its original and the page editor offers "Retry".
  */
 data class CapturedPage(
   val id: String,
   val image: File,
   val processed: File? = null,
   val processing: Boolean = false,
+  val failed: Boolean = false,
 ) {
   /** The image to show for the page: the processed page once it exists, else the original. */
   val thumbnail: File get() = processed ?: image
@@ -165,7 +167,8 @@ data class CaptureUiState(
  * at [HeavyWorkQueue.PRIORITY_PREFETCH] and only while no photo is being stored and no outline is
  * being found, so the pages panel shows the finished page and the editor opens with it ready. A
  * new photo cancels the run in progress, which starts again once the photo's outline is found.
- * A run whose page was made meanwhile by the page editor is skipped.
+ * A run whose page was made meanwhile by the page editor is skipped. Pages deleted in the page
+ * editor whose undo is still open are neither listed, counted nor processed.
  *
  * The session id and kind are kept in [savedState], so a scan started here continues in the same
  * draft when the process is recreated (for example after the photo picker or the system camera).
@@ -222,7 +225,10 @@ class ScanCaptureViewModel(
   private var rows: List<ScanPageEntity> = emptyList()
   private val processRuns = HashMap<String, ProcessRun>()
 
-  /** Settings version whose processing failed, by page; such a page is left to the editor's "Retry". */
+  /**
+   * Settings version whose page could not be made, by page: its photo or outline is unreadable or
+   * processing failed. Such a page is left to the editor's "Retry".
+   */
   private val processFailed = HashMap<String, Int>()
 
   /** True when a photo replaces an existing page instead of adding one. */
@@ -589,19 +595,23 @@ class ScanCaptureViewModel(
     rows: List<ScanPageEntity>,
   ) {
     if (session?.id != current.id) return
+    // A page deleted in the editor while its undo is open is gone for the user.
+    val listed = rows.filter { it.pendingDeleteAt == null }
     val pages =
       synchronized(lock) {
         this.rows = rows
-        rows.map { row ->
+        listed.map { row ->
+          val failed = row.processedName == null && processFailed[row.id] == row.processedVersion
           CapturedPage(
             id = row.id,
             image = repo.files.original(current, row.originalName),
             processed = row.processedName?.let { repo.files.processed(current.id, it) },
-            processing = row.processedName == null && processFailed[row.id] != row.processedVersion,
+            processing = row.processedName == null && !failed,
+            failed = failed,
           )
         }
       }
-    val replaceNumber = replacePageId?.let { id -> rows.indexOfFirst { it.id == id }.takeIf { it >= 0 }?.plus(1) }
+    val replaceNumber = replacePageId?.let { id -> listed.indexOfFirst { it.id == id }.takeIf { it >= 0 }?.plus(1) }
     mutableState.update {
       it.copy(pageCount = pages.size, pages = pages, lastThumbnail = pages.lastOrNull()?.thumbnail, replacePageNumber = replaceNumber)
     }
@@ -621,7 +631,9 @@ class ScanCaptureViewModel(
       processRuns.entries.toList().forEach { (id, run) ->
         val row = byId[id]
         val checking = confirmQueue.any { it.pageId == id }
-        if (row == null || row.sessionId != current.id || row.processedVersion != run.version || checking) stale += processRuns.remove(id)!!
+        val outdated =
+          row == null || row.sessionId != current.id || row.pendingDeleteAt != null || row.processedVersion != run.version
+        if (outdated || checking) stale += processRuns.remove(id)!!
       }
       rows.forEach { row ->
         val wanted =
@@ -668,7 +680,13 @@ class ScanCaptureViewModel(
       viewModelScope.launch {
         try {
           val current = synchronized(lock) { session } ?: return@launch
-          val (request, name) = processRequest(repo.files, current, row) ?: return@launch
+          val prepared = processRequest(repo.files, current, row)
+          if (prepared == null) {
+            // The stored outline cannot be read; the editor offers "Retry" as for a failed run.
+            markFailed(row)
+            return@launch
+          }
+          val (request, name) = prepared
           // The result is stored inside the turn, so the editor's run for the same page, queued
           // behind this one, finds the page made. The stored row arrives through the page list.
           heavy.run(WorkPriority(HeavyWorkQueue.PRIORITY_PREFETCH), admit = ::processingMayStart) {
@@ -684,13 +702,19 @@ class ScanCaptureViewModel(
           // Stopped for a new photo or newer settings; a later run makes the page.
         } catch (e: Exception) {
           Log.w(TAG, "Page processing failed: ${e.javaClass.simpleName}")
-          synchronized(lock) { processFailed[row.id] = row.processedVersion }
-          session?.let { current -> guarded { refreshPages(current) } }
+          if (e.isNoSpace() || !repo.hasSpaceFor(0)) show(CaptureMessage.NO_SPACE)
+          markFailed(row)
         } finally {
           synchronized(lock) { if (processRuns[row.id] === run) processRuns.remove(row.id) }
         }
       }
     synchronized(lock) { run.job = launched }
+  }
+
+  /** Records that [row] cannot be made at its settings version and shows it so. */
+  private suspend fun markFailed(row: ScanPageEntity) {
+    synchronized(lock) { processFailed[row.id] = row.processedVersion }
+    session?.let { current -> guarded { refreshPages(current) } }
   }
 
   /** A message with its count and extra number, as [show] takes them. */
@@ -747,7 +771,13 @@ class ScanCaptureViewModel(
     }
     viewModelScope.launch {
       try {
-        val found = guarded { outlines.findAndStore(page) } as? OutlineResult.Stored ?: return@launch
+        val result = guarded { outlines.findAndStore(page) }
+        if (result == OutlineResult.Unreadable) {
+          // Not even a starting outline exists, so the page cannot be made until the editor retries.
+          markFailed(page)
+          return@launch
+        }
+        val found = result as? OutlineResult.Stored ?: return@launch
         val detection = found.detection
         val stored = found.page
         val image = found.image

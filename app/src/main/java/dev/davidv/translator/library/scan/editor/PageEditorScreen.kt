@@ -161,14 +161,14 @@ internal fun PageEditorScreen(
   }
   // A page named by the screen that opened the editor (a tap on it in the scanner) is selected and
   // scrolled to once it is listed.
-  var scrollToId by remember { mutableStateOf<String?>(null) }
+  var scrollTo by remember { mutableStateOf<ScrollRequest?>(null) }
   val currentFocusShown by rememberUpdatedState(onFocusShown)
   LaunchedEffect(focusPageId, pages.any { it.id == focusPageId }) {
     val id = focusPageId ?: return@LaunchedEffect
     if (pages.none { it.id == id }) return@LaunchedEffect
     selectedId = id
     firstSelected = true
-    scrollToId = id
+    scrollTo = ScrollRequest(id)
     currentFocusShown()
   }
   val selected = pages.firstOrNull { it.id == selectedId }
@@ -187,7 +187,9 @@ internal fun PageEditorScreen(
   // Bars run in the screen's scope: marking a message shown restarts the effects below, which must
   // not close the bar they just opened.
   val barScope = rememberCoroutineScope()
-  val bars = remember(snackbar, barScope) { EditorBars(snackbar, barScope) }
+  // Messages not yet shown outlive a rotation: the view model counts them as shown once handed over.
+  var heldBars by rememberSaveable { mutableStateOf(ArrayList<String>()) }
+  val bars = remember(snackbar, barScope) { EditorBars(snackbar, barScope, heldBars) { heldBars = it } }
   LaunchedEffect(pendingDeletes) {
     // The undo bar stays while the deletes can be undone; when they are undone or committed the
     // messages held back meanwhile are shown.
@@ -289,7 +291,7 @@ internal fun PageEditorScreen(
               onMoveToEnd = viewModel::moveToEnd,
               onRetry = viewModel::retry,
               modifier = modifier,
-              scrollToId = scrollToId,
+              scrollTo = scrollTo,
             )
           }
         }
@@ -360,15 +362,24 @@ internal fun PageEditorScreen(
  * closed and put back first in line, and messages that come while the undo bar is open wait. Once
  * the deletes are undone or committed ([undoClosed]) the waiting messages are shown in order, so a
  * notice the undo bar closed is not lost. Used on the main thread only.
+ *
+ * The messages showing or waiting are handed to [onHeld] whenever they change, and [held] (an
+ * earlier such list) is shown again once the screen is recreated, so a rotation loses none of them.
  */
 private class EditorBars(
   private val host: SnackbarHostState,
   private val scope: CoroutineScope,
+  held: List<String>,
+  private val onHeld: (ArrayList<String>) -> Unit,
 ) {
   private val waiting = LinkedHashMap<String, SnackbarDuration>()
   private var showing: Pair<String, SnackbarDuration>? = null
   private var job: Job? = null
   private var undoOpen = false
+
+  init {
+    held.forEach { entry -> decode(entry)?.let { (text, duration) -> waiting[text] = duration } }
+  }
 
   fun show(
     text: String,
@@ -377,6 +388,7 @@ private class EditorBars(
     if (showing?.first == text || text in waiting) return
     waiting[text] = duration
     next()
+    publish()
   }
 
   /** Shows the undo bar until it is answered or this call is cancelled. */
@@ -402,6 +414,7 @@ private class EditorBars(
   fun undoClosed() {
     undoOpen = false
     next()
+    publish()
   }
 
   private fun next() {
@@ -421,11 +434,22 @@ private class EditorBars(
             job = null
             showing = null
             next()
+            publish()
           }
         }
       }
     job = launched
     launched.start()
+  }
+
+  private fun publish() {
+    val all = listOfNotNull(showing) + waiting.entries.map { it.toPair() }
+    onHeld(all.mapTo(ArrayList()) { (text, duration) -> (if (duration == SnackbarDuration.Long) "L" else "S") + text })
+  }
+
+  private fun decode(entry: String): Pair<String, SnackbarDuration>? {
+    val text = entry.drop(1).takeIf { it.isNotEmpty() } ?: return null
+    return text to if (entry.startsWith("L")) SnackbarDuration.Long else SnackbarDuration.Short
   }
 }
 

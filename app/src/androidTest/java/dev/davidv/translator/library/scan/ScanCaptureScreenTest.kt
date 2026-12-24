@@ -1,6 +1,7 @@
 package dev.davidv.translator.library.scan
 
 import android.Manifest
+import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.net.Uri
@@ -535,6 +536,55 @@ class ScanCaptureScreenTest {
     assertEquals("the gallery opens once by itself", 1, registry.launches)
     assertEquals("the scanner returns once", 1, backs)
     runBlocking { app.scanRepository.deleteDraft(sessionId) }
+  }
+
+  @Test
+  fun alwaysAcceptInATaskScannerOffersUndoBeforeItReturns() {
+    val prefs = context.getSharedPreferences("scan_capture", Context.MODE_PRIVATE)
+    prefs.edit().putBoolean("always_accept_quad", false).commit()
+    engine.quality = QuadQuality.WEAK
+    // An empty draft: the picked page is the only one whose outline waits for a check.
+    val sessionId = runBlocking { app.scanRepository.createSession(ScanKind.DOCUMENT, "Taslak").id }
+    val registry = PickerRegistry(listOf(Uri.fromFile(pagePhoto("task-pick.jpg"))))
+    val notices = mutableListOf<String?>()
+    try {
+      compose.setContent {
+        CompositionLocalProvider(LocalActivityResultRegistryOwner provides registryOwner(registry)) {
+          MaterialTheme {
+            Sized(PHONE) {
+              ScanCaptureScreen(
+                sessionId = sessionId,
+                onOpenEditor = null,
+                onBack = {},
+                initialKind = ScanKind.DOCUMENT,
+                viewModel = viewModel(factory = ScanCaptureViewModel.factory()),
+                cameraGate = grantedGate,
+                autoPick = true,
+                onTaskDone = { notices += it },
+              )
+            }
+          }
+        }
+      }
+
+      // The picked page's Weak outline waits for a check; "Always accept" ends the last one.
+      compose.waitUntil(TIMEOUT_MS) { compose.onAllNodesWithTag("scan-quad-always").fetchSemanticsNodes().isNotEmpty() }
+      compose.onNodeWithTag("scan-quad-always").performClick()
+
+      val undo = context.getString(R.string.scan_outline_check_undo)
+      compose.waitUntil(TIMEOUT_MS) { compose.onAllNodesWithText(undo).fetchSemanticsNodes().isNotEmpty() }
+      compose.onNodeWithText(context.getString(R.string.scan_outline_check_off)).assertIsDisplayed()
+      assertTrue("the scanner stays while Undo is offered", notices.isEmpty())
+      compose.onNodeWithTag("scan-shutter").assertIsNotEnabled()
+
+      compose.onNodeWithText(undo).performClick()
+      compose.waitUntil(TIMEOUT_MS) { notices.isNotEmpty() }
+      assertEquals("the check is on again", false, prefs.getBoolean("always_accept_quad", true))
+      assertEquals("the scanner returns once", 1, notices.size)
+    } finally {
+      prefs.edit().putBoolean("always_accept_quad", false).commit()
+      runBlocking { app.scanRepository.deleteDraft(sessionId) }
+    }
   }
 
   @Test
