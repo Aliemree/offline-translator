@@ -407,6 +407,10 @@
     <string name="reader_source_turkish_no_translate">Turkish, don\'t translate</string>
     <string name="reader_more_actions">More options</string>
     <string name="library_title">Library</string>
+    <string name="library_now_playing">Reading aloud</string>
+    <string name="library_now_paused">Reading aloud is paused</string>
+    <string name="library_now_playing_open">Open book</string>
+    <string name="library_now_playing_resume">Resume reading aloud</string>
     <string name="library_add_book">Add PDF</string>
     <string name="library_search_hint">Search books</string>
     <string name="library_empty">No books yet. Tap \"Add PDF\" to add one.</string>

@@ -74,6 +74,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat.startActivity
 import androidx.core.content.FileProvider
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
@@ -103,6 +104,7 @@ import dev.davidv.translator.library.scan.session.ScanKind
 import dev.davidv.translator.library.scan.session.ScanState
 import dev.davidv.translator.library.ui.LibraryScreen
 import dev.davidv.translator.library.ui.LibraryViewModel
+import dev.davidv.translator.library.ui.nowPlayingRunning
 import dev.davidv.translator.parseVoiceOverride
 import dev.davidv.translator.quantizePlaybackSpeed
 import dev.davidv.translator.ui.DocumentTranslationUiState
@@ -871,12 +873,27 @@ fun TranslatorApp(
               HowToUseScreen(onBack = { navController.popBackStack() })
             }
             composable("library") {
+              val narration = rememberReaderNarration()
+              val nowPlaying by narration.state.collectAsStateWithLifecycle()
+              val narrationScope = rememberCoroutineScope()
               LibraryScreen(
                 // The fully qualified call avoids the viewModel parameter of this function.
                 viewModel = androidx.lifecycle.viewmodel.compose.viewModel<LibraryViewModel>(factory = LibraryViewModel.factory()),
                 onOpenBook = { bookId -> navController.navigate("reader/$bookId") },
                 onBack = { navController.popBackStack() },
                 onScan = { navController.navigate("scan") },
+                nowPlaying = nowPlaying,
+                // Both go through the media session, as the notification's buttons do.
+                onPlayPause = {
+                  val current = narration.state.value
+                  narrationScope.launch {
+                    if (nowPlayingRunning(current)) {
+                      narration.pause()
+                    } else {
+                      current.bookId?.let { narration.start(it, null) }
+                    }
+                  }
+                },
               )
             }
             // The page editor sits above the scanner that opened it, so the scanner's pages button

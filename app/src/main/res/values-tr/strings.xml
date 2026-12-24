@@ -369,6 +369,10 @@
     <string name="reader_source_turkish_no_translate">Türkçe, çevirme</string>
     <string name="reader_more_actions">Diğer seçenekler</string>
     <string name="library_title">Kitaplık</string>
+    <string name="library_now_playing">Sesli okunuyor</string>
+    <string name="library_now_paused">Sesli okuma duraklatıldı</string>
+    <string name="library_now_playing_open">Kitabı aç</string>
+    <string name="library_now_playing_resume">Sesli okumayı sürdür</string>
     <string name="library_add_book">PDF ekle</string>
     <string name="library_search_hint">Kitaplarda ara</string>
     <string name="library_empty">Henüz kitap yok. Eklemek için \"PDF ekle\"ye dokunun.</string>

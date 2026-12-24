@@ -68,6 +68,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.davidv.translator.R
+import dev.davidv.translator.library.narration.NarrationUiState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -84,7 +85,9 @@ private const val PDF_MIME = "application/pdf"
 
 /**
  * Lists the library's books as a grid on wide windows and a list on narrow ones, with search,
- * reading progress, PDF import and delete behind a confirmation.
+ * reading progress, PDF import and delete behind a confirmation. While a book is read aloud in the
+ * background ([nowPlaying]), a bar at the bottom names it with play/pause ([onPlayPause]) and a way
+ * back into the book.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -93,6 +96,8 @@ fun LibraryScreen(
   onOpenBook: (String) -> Unit,
   onBack: () -> Unit,
   onScan: (() -> Unit)? = null,
+  nowPlaying: NarrationUiState? = null,
+  onPlayPause: () -> Unit = {},
 ) {
   val state by viewModel.state.collectAsStateWithLifecycle()
   val context = LocalContext.current
@@ -161,6 +166,7 @@ fun LibraryScreen(
       )
     },
     snackbarHost = { SnackbarHost(snackbarHost) },
+    bottomBar = { NowPlayingBar(nowPlaying, onPlayPause, openBook) },
   ) { padding ->
     Column(Modifier.fillMaxSize().padding(padding)) {
       OutlinedTextField(
