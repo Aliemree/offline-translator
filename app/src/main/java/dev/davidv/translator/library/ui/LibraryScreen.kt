@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
@@ -34,6 +35,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
@@ -61,6 +63,8 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -68,6 +72,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.davidv.translator.R
+import dev.davidv.translator.library.data.BookOrigin
 import dev.davidv.translator.library.narration.NarrationUiState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -96,6 +101,7 @@ fun LibraryScreen(
   onOpenBook: (String) -> Unit,
   onBack: () -> Unit,
   onScan: (() -> Unit)? = null,
+  onOpenScanDrafts: (() -> Unit)? = null,
   nowPlaying: NarrationUiState? = null,
   onPlayPause: () -> Unit = {},
 ) {
@@ -186,6 +192,9 @@ fun LibraryScreen(
           Text(stringResource(R.string.library_importing), style = MaterialTheme.typography.bodyMedium)
           LinearProgressIndicator(Modifier.fillMaxWidth().padding(vertical = 8.dp))
         }
+      }
+      if (onOpenScanDrafts != null && state.scanDrafts > 0) {
+        ScanDraftsRow(state.scanDrafts, onOpenScanDrafts)
       }
       if (state.isEmpty) {
         EmptyLibrary(
@@ -327,9 +336,69 @@ private fun GridCard(
   }
 }
 
+/** Opens the unfinished scans; shown above the books while there are any. */
+@Composable
+private fun ScanDraftsRow(
+  count: Int,
+  onOpen: () -> Unit,
+) {
+  OutlinedCard(
+    onClick = onOpen,
+    modifier =
+      Modifier
+        .fillMaxWidth()
+        .padding(horizontal = 16.dp, vertical = 4.dp)
+        .heightIn(min = MIN_TOUCH_TARGET)
+        .testTag("library-scan-drafts"),
+  ) {
+    Row(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+      Icon(painterResource(R.drawable.document_scanner), contentDescription = null)
+      Spacer(Modifier.width(12.dp))
+      Text(
+        stringResource(R.string.library_scan_drafts, count),
+        style = MaterialTheme.typography.titleSmall,
+        modifier = Modifier.weight(1f),
+      )
+      Icon(painterResource(R.drawable.chevron_right), contentDescription = null)
+    }
+  }
+}
+
+/** The scan or handwriting mark of a book made in the app; imported books have none. */
+@Composable
+private fun OriginMark(origin: BookOrigin) {
+  val (icon, label) =
+    when (origin) {
+      BookOrigin.SCAN -> R.drawable.document_scanner to R.string.library_origin_scan
+      BookOrigin.HANDWRITING -> R.drawable.draw to R.string.library_origin_handwriting
+      BookOrigin.IMPORTED -> return
+    }
+  val text = stringResource(label)
+  Row(
+    verticalAlignment = Alignment.CenterVertically,
+    modifier = Modifier.padding(top = 2.dp).semantics(mergeDescendants = true) {}.testTag("library-origin-${origin.dbValue}"),
+  ) {
+    Icon(
+      painterResource(icon),
+      contentDescription = text,
+      tint = MaterialTheme.colorScheme.primary,
+      modifier = Modifier.size(16.dp),
+    )
+    Spacer(Modifier.width(4.dp))
+    Text(
+      text,
+      style = MaterialTheme.typography.labelMedium,
+      color = MaterialTheme.colorScheme.primary,
+      maxLines = 1,
+      modifier = Modifier.clearAndSetSemantics {},
+    )
+  }
+}
+
 @Composable
 private fun BookTexts(item: LibraryItem) {
   Text(item.title, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+  OriginMark(item.origin)
   Text(
     stringResource(R.string.library_pages_progress, item.currentPage + 1, item.pageCount, item.progressPercent),
     style = MaterialTheme.typography.bodySmall,

@@ -13,8 +13,10 @@ import dev.davidv.translator.R
 import dev.davidv.translator.TranslatorApplication
 import dev.davidv.translator.library.ImportResult
 import dev.davidv.translator.library.LibraryRepository
+import dev.davidv.translator.library.data.BookOrigin
 import dev.davidv.translator.library.data.BookWithPosition
 import dev.davidv.translator.library.displayTitle
+import dev.davidv.translator.library.scan.session.ScanState
 import dev.davidv.translator.matchesSearch
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
@@ -22,6 +24,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
@@ -36,14 +40,19 @@ data class LibraryItem(
   val currentPage: Int,
   val progressPercent: Int,
   val coverFile: File?,
+  val origin: BookOrigin = BookOrigin.IMPORTED,
 )
 
-/** [isEmpty] is true when the library holds no books at all, regardless of the search query. */
+/**
+ * [isEmpty] is true when the library holds no books at all, regardless of the search query.
+ * [scanDrafts] counts unfinished scans, which the library offers to continue.
+ */
 data class LibraryUiState(
   val items: List<LibraryItem> = emptyList(),
   val query: String = "",
   val importing: Boolean = false,
   val isEmpty: Boolean = true,
+  val scanDrafts: Int = 0,
 )
 
 sealed interface LibraryEvent {
@@ -63,6 +72,7 @@ sealed interface LibraryEvent {
 class LibraryViewModel(
   private val repository: LibraryRepository,
   private val fallbackTitle: String,
+  scanDrafts: Flow<Int> = flowOf(0),
 ) : ViewModel() {
   private val query = MutableStateFlow("")
   private val importing = MutableStateFlow(false)
@@ -71,7 +81,7 @@ class LibraryViewModel(
   val events: Flow<LibraryEvent> = eventChannel.receiveAsFlow()
 
   val state: StateFlow<LibraryUiState> =
-    combine(repository.observeBooks(), query, importing) { books, q, isImporting ->
+    combine(repository.observeBooks(), query, importing, scanDrafts) { books, q, isImporting, drafts ->
       LibraryUiState(
         items =
           books
@@ -80,6 +90,7 @@ class LibraryViewModel(
         query = q,
         importing = isImporting,
         isEmpty = books.isEmpty(),
+        scanDrafts = drafts,
       )
     }.stateIn(viewModelScope, SharingStarted.Eagerly, LibraryUiState())
 
@@ -125,6 +136,7 @@ class LibraryViewModel(
       currentPage = page,
       progressPercent = if (entry.position == null) 0 else progressPercent(page, book.pageCount),
       coverFile = repository.coverFile(book),
+      origin = BookOrigin.of(book.origin),
     )
   }
 
@@ -142,7 +154,11 @@ class LibraryViewModel(
       viewModelFactory {
         initializer {
           val app = this[APPLICATION_KEY] as TranslatorApplication
-          LibraryViewModel(app.library, app.getString(R.string.library_untitled))
+          LibraryViewModel(
+            app.library,
+            app.getString(R.string.library_untitled),
+            app.scanRepository.observeDrafts().map { drafts -> drafts.count { it.state == ScanState.DRAFT.name } },
+          )
         }
       }
   }

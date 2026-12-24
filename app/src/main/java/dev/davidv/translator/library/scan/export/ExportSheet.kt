@@ -1,0 +1,433 @@
+package dev.davidv.translator.library.scan.export
+
+import android.content.ActivityNotFoundException
+import android.content.ClipData
+import android.content.Context
+import android.content.Intent
+import android.text.format.Formatter
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.core.content.FileProvider
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import dev.davidv.translator.R
+import kotlinx.coroutines.launch
+import uniffi.bindings.QualityPreset
+import java.io.File
+
+private val MIN_TOUCH = 48.dp
+
+/**
+ * "Make PDF" for scan session [sessionId]: PDF type, quality with the estimated size, title, keep
+ * originals and add to library, then the export's progress and its result with Save… (the system
+ * file picker) and Share. One column, centred and at most 600 dp wide on tablets.
+ *
+ * The export runs in the application ([ScanExportRunner]); leaving or rotating this screen does
+ * not stop it, and the screen shows its progress again when it is opened. [onOpenBook] opens the
+ * finished book in the reader.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ExportSheet(
+  sessionId: String,
+  onBack: () -> Unit,
+  onOpenBook: (String) -> Unit,
+  viewModel: ExportViewModel = viewModel(key = "export-$sessionId", factory = ExportViewModel.factory(sessionId)),
+) {
+  val state by viewModel.state.collectAsStateWithLifecycle()
+  val message by viewModel.message.collectAsStateWithLifecycle()
+  val context = LocalContext.current
+  val scope = rememberCoroutineScope()
+  val snackbar = remember { SnackbarHostState() }
+  val messageText = message?.let { stringResource(it) }
+  LaunchedEffect(message) {
+    val text = messageText ?: return@LaunchedEffect
+    snackbar.showSnackbar(text, withDismissAction = true)
+    viewModel.messageShown()
+  }
+  val saveLauncher =
+    rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument(PDF_MIME)) { uri ->
+      if (uri != null) viewModel.saveTo(uri)
+    }
+  val share: () -> Unit = {
+    scope.launch {
+      val file = viewModel.shareCopy()
+      if (file == null) {
+        viewModel.showMessage(R.string.scan_export_save_failed)
+      } else if (!shareFile(context, file, PDF_MIME)) {
+        viewModel.showMessage(R.string.scan_share_unavailable)
+      }
+    }
+  }
+
+  Scaffold(
+    snackbarHost = { SnackbarHost(snackbar) },
+    topBar = {
+      TopAppBar(
+        title = { Text(stringResource(R.string.scan_make_pdf), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+        navigationIcon = {
+          IconButton(onClick = onBack, modifier = Modifier.testTag("export-back")) {
+            Icon(painterResource(R.drawable.arrow_back), contentDescription = stringResource(R.string.a11y_back))
+          }
+        },
+      )
+    },
+  ) { padding ->
+    Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.TopCenter) {
+      Column(
+        Modifier
+          .widthIn(max = 600.dp)
+          .fillMaxWidth()
+          .verticalScroll(rememberScrollState())
+          .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+      ) {
+        if (!state.loaded) return@Column
+        when (val progress = state.progress) {
+          is ExportProgress.Page -> Running(progress, onCancel = viewModel::cancel)
+          is ExportProgress.Done ->
+            Finished(
+              result = progress.result,
+              title = state.title,
+              onOpenBook = onOpenBook,
+              onSave = { saveLauncher.launch(ExportViewModel.shareFileName(state.title)) },
+              onShare = share,
+            )
+          is ExportProgress.Failed, null -> {
+            if (progress is ExportProgress.Failed && progress.reason != ExportFailure.CANCELLED) {
+              FailureNote(progress.reason)
+            }
+            Options(state, viewModel)
+          }
+        }
+      }
+    }
+  }
+}
+
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+@Composable
+private fun Options(
+  state: ExportUiState,
+  viewModel: ExportViewModel,
+) {
+  val context = LocalContext.current
+  OutlinedTextField(
+    value = state.title,
+    onValueChange = viewModel::setTitle,
+    label = { Text(stringResource(R.string.scan_export_title_label)) },
+    singleLine = true,
+    keyboardOptions =
+      KeyboardOptions(
+        capitalization = KeyboardCapitalization.Sentences,
+        keyboardType = KeyboardType.Text,
+        imeAction = ImeAction.Done,
+      ),
+    modifier = Modifier.fillMaxWidth().testTag("export-title"),
+  )
+
+  SectionTitle(R.string.scan_pdf_type)
+  FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+    for ((label, enabled) in listOf(
+      R.string.scan_pdf_auto to false,
+      R.string.scan_pdf_image to true,
+      R.string.scan_pdf_hybrid to false,
+      R.string.scan_pdf_text to false,
+    )) {
+      FilterChip(
+        selected = enabled,
+        onClick = {},
+        enabled = enabled,
+        label = { Text(stringResource(label)) },
+        leadingIcon =
+          if (enabled) {
+            { Icon(painterResource(R.drawable.check), contentDescription = null, modifier = Modifier.size(18.dp)) }
+          } else {
+            null
+          },
+        modifier = Modifier.heightIn(min = MIN_TOUCH),
+      )
+    }
+  }
+  Text(
+    stringResource(R.string.scan_pdf_type_image_only),
+    style = MaterialTheme.typography.bodySmall,
+    color = MaterialTheme.colorScheme.onSurfaceVariant,
+  )
+
+  SectionTitle(R.string.scan_quality)
+  Column(Modifier.selectableGroup()) {
+    for ((preset, label) in listOf(
+      QualityPreset.SMALL to R.string.scan_preset_small,
+      QualityPreset.BALANCED to R.string.scan_preset_balanced,
+      QualityPreset.HIGH to R.string.scan_preset_high,
+    )) {
+      val size = state.estimates[preset]
+      Row(
+        Modifier
+          .fillMaxWidth()
+          .heightIn(min = 56.dp)
+          .selectable(selected = state.preset == preset, role = Role.RadioButton, onClick = { viewModel.setPreset(preset) })
+          .testTag("export-preset-${preset.name}"),
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        RadioButton(selected = state.preset == preset, onClick = null)
+        Spacer(Modifier.width(12.dp))
+        Text(stringResource(label), style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
+        if (size != null) {
+          Text(
+            stringResource(R.string.scan_estimated_size, Formatter.formatShortFileSize(context, size)),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+        }
+      }
+    }
+  }
+  if (state.estimates.isEmpty()) {
+    Text(
+      stringResource(R.string.scan_estimate_pending),
+      style = MaterialTheme.typography.bodySmall,
+      color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+  }
+
+  SwitchRow(
+    text = stringResource(R.string.scan_keep_originals, Formatter.formatShortFileSize(context, state.originalsBytes)),
+    checked = state.keepOriginals,
+    onChange = viewModel::setKeepOriginals,
+    tag = "export-keep-originals",
+  )
+  SwitchRow(
+    text = stringResource(R.string.scan_add_to_library),
+    checked = state.addToLibrary,
+    onChange = viewModel::setAddToLibrary,
+    tag = "export-add-to-library",
+  )
+
+  Button(
+    onClick = viewModel::start,
+    enabled = state.title.isNotBlank() && state.pageCount > 0,
+    modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).testTag("export-start"),
+  ) {
+    Text(stringResource(R.string.scan_make_pdf), style = MaterialTheme.typography.titleMedium)
+  }
+}
+
+@Composable
+private fun SectionTitle(res: Int) {
+  Text(
+    stringResource(res),
+    style = MaterialTheme.typography.titleMedium,
+    modifier = Modifier.semantics { heading() },
+  )
+}
+
+@Composable
+private fun SwitchRow(
+  text: String,
+  checked: Boolean,
+  onChange: (Boolean) -> Unit,
+  tag: String,
+) {
+  Row(
+    Modifier
+      .fillMaxWidth()
+      .heightIn(min = 56.dp)
+      .toggleable(value = checked, role = Role.Switch, onValueChange = onChange)
+      .testTag(tag),
+    verticalAlignment = Alignment.CenterVertically,
+  ) {
+    Text(text, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f).padding(end = 12.dp))
+    Switch(checked = checked, onCheckedChange = null)
+  }
+}
+
+@Composable
+private fun Running(
+  progress: ExportProgress.Page,
+  onCancel: () -> Unit,
+) {
+  val stage =
+    stringResource(
+      when (progress.stage) {
+        ExportStage.PROCESSING -> R.string.scan_stage_processing
+        ExportStage.RECOGNIZING -> R.string.scan_stage_recognizing
+        ExportStage.WRITING -> R.string.scan_stage_writing
+        ExportStage.VERIFYING -> R.string.scan_stage_verifying
+      },
+    )
+  Column(Modifier.fillMaxWidth().testTag("export-progress"), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    if (progress.total > 0) {
+      val shown = (progress.index + 1).coerceAtMost(progress.total)
+      Text(stringResource(R.string.scan_progress, shown, progress.total, stage), style = MaterialTheme.typography.titleMedium)
+      LinearProgressIndicator(
+        progress = { (progress.index.toFloat() / progress.total).coerceIn(0f, 1f) },
+        modifier = Modifier.fillMaxWidth(),
+      )
+    } else {
+      Text(stage, style = MaterialTheme.typography.titleMedium)
+      LinearProgressIndicator(Modifier.fillMaxWidth())
+    }
+    Text(stringResource(R.string.scan_export_leave_hint), style = MaterialTheme.typography.bodyMedium)
+    OutlinedButton(onClick = onCancel, modifier = Modifier.heightIn(min = MIN_TOUCH).testTag("export-cancel")) {
+      Text(stringResource(R.string.scan_export_cancel))
+    }
+  }
+}
+
+@Composable
+private fun Finished(
+  result: ExportResult,
+  title: String,
+  onOpenBook: (String) -> Unit,
+  onSave: () -> Unit,
+  onShare: () -> Unit,
+) {
+  Card(
+    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
+    modifier = Modifier.fillMaxWidth().testTag("export-done"),
+  ) {
+    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+      Row(verticalAlignment = Alignment.CenterVertically) {
+        Icon(painterResource(R.drawable.check), contentDescription = null)
+        Spacer(Modifier.width(8.dp))
+        Text(
+          stringResource(R.string.scan_export_ready),
+          style = MaterialTheme.typography.titleLarge,
+          modifier = Modifier.semantics { heading() },
+        )
+      }
+      val note =
+        when {
+          result.alreadyInLibrary -> stringResource(R.string.scan_already_in_library)
+          result.bookId != null -> stringResource(R.string.scan_export_in_library, title)
+          else -> stringResource(R.string.scan_export_file_only)
+        }
+      Text(note, style = MaterialTheme.typography.bodyLarge)
+      if (result.unsearchablePages > 0) {
+        Text(stringResource(R.string.scan_unsearchable_pages, result.unsearchablePages), style = MaterialTheme.typography.bodyMedium)
+      }
+    }
+  }
+  result.bookId?.let { bookId ->
+    Button(onClick = { onOpenBook(bookId) }, modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).testTag("export-open-book")) {
+      Icon(painterResource(R.drawable.chrome_reader_mode), contentDescription = null)
+      Spacer(Modifier.width(8.dp))
+      Text(stringResource(R.string.scan_export_open_book), style = MaterialTheme.typography.titleMedium)
+    }
+  }
+  Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+    OutlinedButton(onClick = onSave, modifier = Modifier.weight(1f).heightIn(min = MIN_TOUCH).testTag("export-save")) {
+      Icon(painterResource(R.drawable.save), contentDescription = null)
+      Spacer(Modifier.width(8.dp))
+      Text(stringResource(R.string.scan_save_as), maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+    OutlinedButton(onClick = onShare, modifier = Modifier.weight(1f).heightIn(min = MIN_TOUCH).testTag("export-share")) {
+      Icon(painterResource(R.drawable.share), contentDescription = null)
+      Spacer(Modifier.width(8.dp))
+      Text(stringResource(R.string.scan_share), maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+  }
+}
+
+@Composable
+private fun FailureNote(reason: ExportFailure) {
+  Card(
+    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
+    modifier = Modifier.fillMaxWidth().testTag("export-failed"),
+  ) {
+    Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+      Icon(painterResource(R.drawable.warning), contentDescription = null, tint = MaterialTheme.colorScheme.onErrorContainer)
+      Spacer(Modifier.width(12.dp))
+      Column {
+        Text(stringResource(R.string.scan_export_failed), color = MaterialTheme.colorScheme.onErrorContainer)
+        if (reason == ExportFailure.NO_SPACE) {
+          Text(stringResource(R.string.scan_no_space), color = MaterialTheme.colorScheme.onErrorContainer)
+        }
+      }
+    }
+  }
+}
+
+/**
+ * Offers [file] to other apps through the app's file provider with read access for the receiver
+ * only. Returns false when no app can receive it.
+ */
+internal fun shareFile(
+  context: Context,
+  file: File,
+  mime: String,
+): Boolean {
+  val uri = FileProvider.getUriForFile(context, context.packageName + ".fileprovider", file)
+  val send =
+    Intent(Intent.ACTION_SEND)
+      .setType(mime)
+      .putExtra(Intent.EXTRA_STREAM, uri)
+      .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+  send.clipData = ClipData.newRawUri(file.name, uri)
+  return try {
+    context.startActivity(Intent.createChooser(send, null).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
+    true
+  } catch (_: ActivityNotFoundException) {
+    false
+  }
+}
+
+internal const val PDF_MIME = "application/pdf"

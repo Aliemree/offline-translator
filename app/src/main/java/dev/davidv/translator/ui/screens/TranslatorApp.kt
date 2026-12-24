@@ -99,6 +99,7 @@ import dev.davidv.translator.library.scan.capture.ScanCaptureScreen
 import dev.davidv.translator.library.scan.capture.ScanCaptureViewModel
 import dev.davidv.translator.library.scan.capture.ScanDraftsScreen
 import dev.davidv.translator.library.scan.editor.PageEditorScreen
+import dev.davidv.translator.library.scan.export.ExportSheet
 import dev.davidv.translator.library.scan.editor.PagePreviewScreen
 import dev.davidv.translator.library.scan.session.ScanKind
 import dev.davidv.translator.library.scan.session.ScanState
@@ -882,6 +883,7 @@ fun TranslatorApp(
                 onOpenBook = { bookId -> navController.navigate("reader/$bookId") },
                 onBack = { navController.popBackStack() },
                 onScan = { navController.navigate("scan") },
+                onOpenScanDrafts = { navController.navigate("scan") },
                 nowPlaying = nowPlaying,
                 // Both go through the media session, as the notification's buttons do.
                 onPlayPause = {
@@ -992,8 +994,7 @@ fun TranslatorApp(
                 sessionId = sessionId,
                 onAddCapture = { navController.navigate("scan/$sessionId?${ScanCaptureViewModel.KEY_FROM_EDITOR}=true") },
                 onAddGallery = { navController.navigate("scan/$sessionId?pick=true") },
-                // Without an export the editor shows no "Make PDF" button.
-                onExport = null,
+                onExport = { navController.navigate("scan/$sessionId/export") },
                 onRecapture = { pageId -> navController.navigate("scan/$sessionId?${ScanCaptureViewModel.KEY_REPLACE}=$pageId") },
                 onPreview = { pageId -> navController.navigate("scan/$sessionId/pages/$pageId") },
                 onBack = { navController.popBackStack() },
@@ -1001,6 +1002,18 @@ fun TranslatorApp(
                 onNoticeShown = { entry.savedStateHandle[SCAN_NOTICE_KEY] = null },
                 focusPageId = focusPage,
                 onFocusShown = { entry.savedStateHandle[SCAN_FOCUS_KEY] = null },
+              )
+            }
+            // The export keeps running in the app when this screen is left or rotated; the
+            // finished book opens above the library, so Back from the reader returns there.
+            composable("scan/{sessionId}/export") { entry ->
+              val sessionId = entry.arguments?.getString("sessionId") ?: return@composable
+              ExportSheet(
+                sessionId = sessionId,
+                onBack = { navController.popBackStack() },
+                onOpenBook = { bookId ->
+                  navController.navigate("reader/$bookId") { popUpTo("library") }
+                },
               )
             }
             composable("scan/{sessionId}/pages/{pageId}") { entry ->

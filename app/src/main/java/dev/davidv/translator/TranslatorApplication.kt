@@ -53,8 +53,11 @@ import dev.davidv.translator.library.narration.audio.AudioSinkFactory
 import dev.davidv.translator.library.narration.audio.AudioTrackSink
 import dev.davidv.translator.library.pdf.AndroidPdfOpener
 import dev.davidv.translator.library.pdf.nativeDocumentTitle
+import dev.davidv.translator.library.scan.engine.DelegatingScanEngine
 import dev.davidv.translator.library.scan.engine.NativeScanEngine
 import dev.davidv.translator.library.scan.engine.ScanEngine
+import dev.davidv.translator.library.scan.export.ScanExportRunner
+import dev.davidv.translator.library.scan.export.ScanExporter
 import dev.davidv.translator.library.scan.files.MetadataStripper
 import dev.davidv.translator.library.scan.session.ScanRepository
 import dev.davidv.translator.library.text.BookEngine
@@ -103,6 +106,22 @@ class TranslatorApplication :
   /** Page detection, processing and PDF writing of the scanner; reads the catalog published at call time. */
   val scanEngine: ScanEngine
     get() = scanEngineOverride ?: nativeScanEngine
+
+  /** Scan exports, run in [appScope] so they outlast the export screen. */
+  val scanExports: ScanExportRunner by lazy {
+    val exporter =
+      ScanExporter(
+        repo = scanRepository,
+        library = library,
+        // Resolved per call, so an engine replaced by a test is used by later exports.
+        engine = DelegatingScanEngine { scanEngine },
+        heavy = bookText.heavyWork,
+        files = scanRepository.files,
+        clock = System::currentTimeMillis,
+        subject = getString(R.string.scan_pdf_subject),
+      )
+    ScanExportRunner(exporter, appScope)
+  }
 
   /** Replaces the speech synthesizer of narration started after it is set; for instrumented tests. */
   @VisibleForTesting
@@ -173,7 +192,8 @@ class TranslatorApplication :
   /** App-private scratch files under `cacheDir/okumahane-tmp`; leftovers are swept at startup. */
   val tempFiles: TempFileJanitor by lazy { TempFileJanitor(File(cacheDir, "okumahane-tmp")) }
 
-  private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+  /** Lives as long as the process; work that must outlast a screen, such as a scan export, runs here. */
+  internal val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
   private var servicesInitialized = false
 

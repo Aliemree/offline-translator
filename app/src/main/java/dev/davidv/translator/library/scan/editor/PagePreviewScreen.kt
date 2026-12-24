@@ -1,5 +1,6 @@
 package dev.davidv.translator.library.scan.editor
 
+import android.widget.Toast
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -28,6 +29,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -62,9 +64,12 @@ import dev.davidv.translator.library.data.ScanPageEntity
 import dev.davidv.translator.library.data.ScanSessionEntity
 import dev.davidv.translator.library.scan.capture.PreviewImage
 import dev.davidv.translator.library.scan.capture.loadPreview
+import dev.davidv.translator.library.scan.export.PageImageShare
+import dev.davidv.translator.library.scan.export.shareFile
 import dev.davidv.translator.library.scan.session.ScanRepository
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 
@@ -143,6 +148,25 @@ internal fun PagePreviewScreen(
         if (page != null && processed == null) {
           // No processed page yet, or its processing failed: either way the original is shown.
           Text(stringResource(R.string.scan_showing_original), style = MaterialTheme.typography.labelLarge)
+        }
+        if (processed != null && index >= 0) {
+          val context = LocalContext.current
+          val scope = rememberCoroutineScope()
+          IconButton(
+            onClick = {
+              scope.launch {
+                val shared =
+                  withContext(Dispatchers.IO) {
+                    runCatching { PageImageShare.prepare(processed, File(context.cacheDir, "okumahane-tmp/share"), index + 1) }.getOrNull()
+                  }
+                val sent = shared != null && shareFile(context, shared, "image/jpeg")
+                if (!sent) Toast.makeText(context, R.string.scan_share_unavailable, Toast.LENGTH_SHORT).show()
+              }
+            },
+            modifier = Modifier.size(48.dp).testTag("preview-share"),
+          ) {
+            Icon(painterResource(R.drawable.share), contentDescription = stringResource(R.string.scan_share_page), tint = Color.White)
+          }
         }
       }
       Box(
