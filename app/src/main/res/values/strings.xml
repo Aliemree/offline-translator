@@ -109,6 +109,10 @@
     <string name="langmgr_repair_size">Repair %1$s</string>
     <string name="nolang_title">Language Setup</string>
     <string name="nolang_prompt">Download language packs to start translating</string>
+    <string name="nolang_hint_suggested">English is built in. To translate between English and %1$s, also download the %1$s pack. “Done” turns on once it is installed.</string>
+    <string name="nolang_hint_generic">English is built in. Download at least one other language pack; “Done” turns on once it is installed.</string>
+    <string name="nolang_hint_download">Download %1$s (%2$s)</string>
+    <string name="nolang_hint_downloading">Downloading %1$s…</string>
     <string name="howto_title">How to use</string>
 
     <!-- image capture / voice / dictionary / language selector -->

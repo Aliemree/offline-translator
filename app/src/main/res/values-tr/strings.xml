@@ -96,6 +96,10 @@
     <string name="langmgr_repair_size">%1$s onar</string>
     <string name="nolang_title">Dil kurulumu</string>
     <string name="nolang_prompt">Çevirmeye başlamak için dil paketleri indir</string>
+    <string name="nolang_hint_suggested">İngilizce uygulamada hazır. İngilizce ile %1$s arasında çeviri için %1$s paketini de indir. Paket inince “Bitti” açılır.</string>
+    <string name="nolang_hint_generic">İngilizce uygulamada hazır. İngilizce dışında en az bir dil paketi indir. Paket inince “Bitti” açılır.</string>
+    <string name="nolang_hint_download">%1$s paketini indir (%2$s)</string>
+    <string name="nolang_hint_downloading">%1$s paketi iniyor…</string>
     <string name="howto_title">Nasıl kullanılır</string>
     <!-- image capture / voice / dictionary / language selector -->
     <string name="image_no_crop_remote">Uzaktaki görseller doğrudan kırpılamaz</string>
