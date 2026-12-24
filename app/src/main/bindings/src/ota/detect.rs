@@ -33,9 +33,11 @@ pub enum QuoteKind {
 const MIN_WORDS: u32 = 20;
 /// Cue words per 100 words a language needs before it can be chosen.
 const MIN_CUES_PER_100: u32 = 3;
-/// Most Ottoman cue words per 100 words a Persian, Arabic or Urdu text may
-/// carry. Turkish suffixes and verb endings are near absent from those
-/// languages, so a text with more Ottoman cues is never labelled with them.
+/// Most Ottoman cue words per 100 words, with the word count rounded up to
+/// the next 100, a Persian, Arabic or Urdu text may carry: a page of 90
+/// words may carry 1, a page of 185 words 2. Turkish suffixes and verb
+/// endings are near absent from those languages, so a text with more
+/// Ottoman cues is never labelled with them.
 const MAX_FOREIGN_OTTOMAN_PER_100: u32 = 1;
 /// Lead in cue words the chosen language needs over the next count (over
 /// Persian and Arabic together for Ottoman). A lead of one cue word is
@@ -104,14 +106,55 @@ const OTTOMAN_CASE_ENDINGS: &[&str] = &["ده", "دن"];
 /// Persian participle, agentive, noun and infinitive endings that end in
 /// ده or دن: ده/دن after a long vowel letter (رسیده, فرستاده, بوده,
 /// آینده, پرونده, مانده, افتادن, نمودن), after ر (کرده, پرده, کردن),
-/// and the -nd and -mad stems (خواندن, افکنده, آمده). The Ottoman plural
-/// case endings لرده and لردن stay cues. Ottoman words with these endings
-/// (زمانده, عثماندن, شهرده, اعضادن) are lost as cues; the Ottoman verb
-/// endings carry the page instead.
+/// and the -nd and -mad stems (خواندن, افکنده, آمده), the -kade place
+/// nouns after ش and ه (دانشکده, دهکده; the Ottoman -mekte form مکده
+/// stays a cue), Arabic loans in -ade and -ide (قاعده, مساعده, فائده,
+/// مشاهده, معاهده; only these two -ahede words, so پادشاهده stays a cue),
+/// the agentives درخشنده, ارزنده, شرمنده and the adjective متمدن. Each
+/// entry is long enough to leave the common Ottoman locatives on ز, ر and
+/// م (یوزنده, اوزرنده, مقامنده) as cues. The Ottoman plural case endings
+/// لرده and لردن stay cues. Ottoman words with these endings (زمانده,
+/// عثماندن, شهرده, اعضادن) are lost as cues; the Ottoman verb endings
+/// carry the page instead.
 const PERSIAN_DE_ENDINGS: &[&str] = &[
-    "یده", "یدن", "رده", "ردن", "اده", "ادن", "وده", "ودن", "انده", "ینده", "ونده", "اندن", "کنده",
-    "کندن", "آمده", "آمدن",
+    "یده",
+    "یدن",
+    "رده",
+    "ردن",
+    "اده",
+    "ادن",
+    "وده",
+    "ودن",
+    "انده",
+    "ینده",
+    "ونده",
+    "اندن",
+    "کنده",
+    "کندن",
+    "آمده",
+    "آمدن",
+    "شکده",
+    "هکده",
+    "اعده",
+    "ائده",
+    "مشاهده",
+    "معاهده",
+    "خشنده",
+    "ارزنده",
+    "شرمنده",
+    "تمدن",
 ];
+/// Persian ده words matched whole: برنده (winner) as an ending would also
+/// take the Ottoman قبرنده (kabrinde). The Ottoman برنده (birinde) is lost
+/// as a cue.
+const PERSIAN_DE_WORDS: &[&str] = &["برنده"];
+/// Persian past participles شده and زده closing a compound (انجام‌شده,
+/// حیرت‌زده). They are taken as Persian when written after ZWNJ, or joined
+/// after a stem of at least 4 letters: the Ottoman locatives on ش and ز
+/// (ایشده, باشده, یوزده, دکزده, کونشده) have shorter stems; longer ones
+/// (اوموزده) are lost as cues.
+const PERSIAN_PARTICIPLE_PARTS: &[&str] = &["شده", "زده"];
+const MIN_PARTICIPLE_STEM: usize = 4;
 /// Persian agentive nouns in -ande on a consonant stem, matched as word
 /// endings so that compounds (استفاده‌کننده) count too.
 const PERSIAN_AGENT_ENDINGS: &[&str] = &[
@@ -217,7 +260,7 @@ struct Word {
 /// count, Ottoman over Persian and Arabic together, Persian and Arabic over
 /// each other count. Turkish suffixes and verb endings are near absent
 /// from Persian, Arabic and Urdu, so those labels need at most 1 Ottoman
-/// cue word per 100 words: Ottoman legal text full of Arabic maxims stays
+/// cue word per started 100 words: Ottoman legal text full of Arabic maxims stays
 /// `Undecided`. Urdu also needs one Urdu function word (کے, ہے, میں), so
 /// stray Urdu letters in a text layer do not make a page Urdu. Anything
 /// else is `Undecided`: the rules choose no label they cannot support.
@@ -250,7 +293,7 @@ pub fn detect_ottoman(text: String) -> OtaDetection {
         OtaLabel::Undecided
     } else if enough(ott) && leads(ott, &[fa + ar, ur]) {
         OtaLabel::Ottoman
-    } else if ott * 100 > MAX_FOREIGN_OTTOMAN_PER_100 * n {
+    } else if ott > MAX_FOREIGN_OTTOMAN_PER_100 * n.div_ceil(100) {
         OtaLabel::Undecided
     } else if urdu_word && enough(ur) && leads(ur, &[ott, fa, ar]) {
         OtaLabel::Urdu
@@ -405,7 +448,11 @@ fn has_case_ending(key: &str) -> bool {
     let persian = PERSIAN_DE_ENDINGS
         .iter()
         .chain(PERSIAN_AGENT_ENDINGS)
-        .any(|s| key.ends_with(s));
+        .any(|s| key.ends_with(s))
+        || PERSIAN_DE_WORDS.contains(&key)
+        || PERSIAN_PARTICIPLE_PARTS
+            .iter()
+            .any(|s| ends_with_after(key, s, MIN_PARTICIPLE_STEM));
     !key.starts_with("ال")
         && OTTOMAN_CASE_ENDINGS
             .iter()
@@ -487,14 +534,18 @@ fn is_joined_persian_verb(key: &str) -> bool {
 fn cues(words: &[Word], i: usize) -> Cues {
     let w = &words[i];
     let key = w.key.as_str();
+    let parts: Vec<String> = w.raw.split(ZWNJ).map(super::normalize::key_form).collect();
+    let zwnj_participle = parts.len() > 1
+        && parts
+            .last()
+            .is_some_and(|p| PERSIAN_PARTICIPLE_PARTS.contains(&p.as_str()));
     let ottoman = OTTOMAN_WORDS.contains(&key)
         || key.contains('\u{06AD}')
         || OTTOMAN_ENDINGS.iter().any(|s| ends_with_suffix(key, s))
-        || has_case_ending(key)
+        || (has_case_ending(key) && !zwnj_participle)
         || has_verb_ending(key)
         || is_detached_plural(words, i);
 
-    let parts: Vec<String> = w.raw.split(ZWNJ).map(super::normalize::key_form).collect();
     let zwnj_prefix = parts.len() > 1 && PERSIAN_VERB_PREFIXES.contains(&parts[0].as_str());
     let zwnj_suffix = parts.len() > 1
         && parts[1..]
@@ -999,6 +1050,115 @@ mod tests {
         assert!(cues(&ws, 2).persian);
         let ws = words("یار اوصانماز می");
         assert!(!cues(&ws, 2).persian);
+    }
+
+    // Persian health-news paragraph of 90 words, written for this test. Its
+    // only word near an Ottoman cue is مشاهده.
+    const PERSIAN_SHORT_NEWS: &str = "در گزارش تازه سازمان بهداشت جهانی آمده که \
+بیماری‌های قلبی همچنان مهم‌ترین علت مرگ در جهان است. بر پایه این گزارش، مشاهده شده \
+که شیوه زندگی کم‌تحرک و تغذیه نامناسب از عوامل اصلی این بیماری‌ها هستند. پزشکان \
+توصیه می‌کنند که هر فرد دست‌کم روزی سی دقیقه ورزش کند. این گزارش همچنین نشان \
+می‌دهد که در کشورهای در حال توسعه دسترسی به خدمات درمانی هنوز محدود است و فایده \
+برنامه‌های پیشگیری در این مناطق بیشتر خواهد بود. نویسندگان گزارش از دولت‌ها \
+خواسته‌اند که بودجه بیشتری برای آموزش همگانی در نظر بگیرند.";
+
+    #[test]
+    fn short_page_allows_one_ottoman_cue_for_foreign_label() {
+        // The 1-per-100-words allowance is taken over at least 100 words, so
+        // a page under 100 words may still carry one stray Ottoman cue.
+        for text in [
+            PERSIAN_SHORT_NEWS.to_string(),
+            without_zwnj(PERSIAN_SHORT_NEWS),
+        ] {
+            assert_eq!(label(&text), OtaLabel::Persian);
+            let one = format!("{text} اولندی");
+            let d = detect_ottoman(one);
+            assert!(d.words < 100, "{d:?}");
+            assert_eq!((d.label, d.ottoman_hits), (OtaLabel::Persian, 1), "{d:?}");
+            let two = format!("{text} اولندی ایتدی");
+            assert_eq!(label(&two), OtaLabel::Undecided);
+        }
+    }
+
+    #[test]
+    fn persian_held_out_de_words_are_not_ottoman_cues() {
+        for raw in [
+            "دانشکده",
+            "دهکده",
+            "مشاهده",
+            "معاهده",
+            "قاعده",
+            "مساعده",
+            "فائده",
+            "فایده",
+            "انجامشده",
+            "انجام‌شده",
+            "ذکر‌شده",
+            "حیرتزده",
+            "شگفت‌زده",
+            "برنده",
+            "شرمنده",
+            "ارزنده",
+            "درخشنده",
+            "متمدن",
+        ] {
+            let ws = words(raw);
+            assert!(!cues(&ws, 0).ottoman, "{raw}");
+        }
+    }
+
+    #[test]
+    fn ottoman_de_words_near_persian_endings_stay_cues() {
+        for raw in [
+            "اولمقده",
+            "ایتمکده",
+            "مدرسه‌ده",
+            "مدرسهده",
+            "موقعده",
+            "پادشاهده",
+            "ایشده",
+            "باشده",
+            "یوزده",
+            "دکزده",
+            "کونشده",
+            "اوزرنده",
+            "یرنده",
+            "یوزنده",
+            "مقامنده",
+            "قسمدن",
+        ] {
+            let ws = words(raw);
+            assert!(cues(&ws, 0).ottoman, "{raw}");
+        }
+    }
+
+    /// The rule layer gives the recorded label on every held-out probe of
+    /// the shared language-model acceptance set, so a rule change that
+    /// moves one shows up here; rows whose recorded label differs from the
+    /// expected one are known rule-layer limits.
+    #[test]
+    fn acceptance_probes_keep_recorded_rule_labels() {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../test/resources/ota/langid_acceptance.tsv"
+        );
+        let tsv = std::fs::read_to_string(path).expect("shared language-model acceptance set");
+        let mut rows = 0;
+        for row in tsv
+            .lines()
+            .filter(|r| !r.trim().is_empty() && !r.starts_with('#'))
+        {
+            let cols: Vec<&str> = row.split('\t').collect();
+            assert_eq!(cols.len(), 4, "{row}");
+            let (expected, rule, name, text) = (cols[0], cols[1], cols[2], cols[3]);
+            assert!(
+                ["Ottoman", "Persian", "Arabic", "Urdu"].contains(&expected),
+                "{name}"
+            );
+            assert_eq!(format!("{:?}", label(text)), rule, "{name}");
+            rows += 1;
+        }
+        assert!(rows >= 10, "{rows}");
     }
 
     #[test]
