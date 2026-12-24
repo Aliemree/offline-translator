@@ -673,15 +673,52 @@ fn best_quad(edges: &EdgeMap, lines: &[Line]) -> Option<QuadCandidate> {
     // text block outlines, or figure edges inside a printed page) is not
     // the page.
     candidates.sort_by(|a, b| b.score.total_cmp(&a.score));
-    candidates
+    let mut checked = candidates
         .into_iter()
         .take(MAX_CHECKED_CANDIDATES)
-        .find_map(|mut c| {
-            c.paper_sides = paper_outside_sides(edges, &c.corners);
+        .filter_map(|mut c| {
+            c.paper_sides = paper_outside_sides(edges, &c.corners)?;
             (c.paper_sides < 2).then_some(c)
-        })
+        });
+    let best = checked.next()?;
+    if best.paper_sides == 0 {
+        return Some(best);
+    }
+    // A side drawn on paper suggests a figure or text block inside the
+    // page; an outline around it with no such side and nearly the same
+    // edge support is the page. An outline with clearly weaker support
+    // (the page together with a sheet under it) is not preferred.
+    let enclosing = checked.find(|c| {
+        c.paper_sides == 0
+            && c.confidence >= best.confidence - ENCLOSING_SUPPORT_MARGIN
+            && encloses(&c.corners, &best.corners)
+    });
+    Some(enclosing.unwrap_or(best))
 }
 
+/// True when every corner of `inner` lies inside the convex quad `outer`
+/// or within a pixel of it.
+fn encloses(outer: &[(f64, f64); 4], inner: &[(f64, f64); 4]) -> bool {
+    let area2 = (0..4)
+        .map(|k| {
+            let (a, b) = (outer[k], outer[(k + 1) % 4]);
+            a.0 * b.1 - b.0 * a.1
+        })
+        .sum::<f64>();
+    let orient = area2.signum();
+    inner.iter().all(|&(x, y)| {
+        (0..4).all(|k| {
+            let (a, b) = (outer[k], outer[(k + 1) % 4]);
+            let len = ((b.0 - a.0).powi(2) + (b.1 - a.1).powi(2)).sqrt().max(1e-9);
+            let cross = (b.0 - a.0) * (y - a.1) - (b.1 - a.1) * (x - a.0);
+            orient * cross / len >= -1.0
+        })
+    })
+}
+
+/// Largest drop in edge support (share of the outline on edges) accepted
+/// for an outline enclosing a candidate that has a side drawn on paper.
+const ENCLOSING_SUPPORT_MARGIN: f32 = 0.1;
 /// Candidates, strongest first, that are checked for paper on their outer
 /// side before the detector gives up.
 const MAX_CHECKED_CANDIDATES: usize = 400;
@@ -699,6 +736,10 @@ const SURFACE_STEP: f32 = 8.0;
 /// Log-intensity units by which a printed stroke is darker than the paper
 /// around it.
 const STROKE_DEPTH: f32 = 20.0;
+/// Log-intensity units by which ink is darker than the paper around it,
+/// even in shadow: about a third darker. Wood grain, fabric and paper
+/// texture stay well above this.
+const INK_DEPTH: f32 = 80.0;
 /// Log-intensity units by which a printed rule or box line is darker than
 /// the paper right beside it. The thin shadow along the edge of a page
 /// lying on paper of the same brightness stays below this depth.
@@ -710,15 +751,36 @@ const PRINTED_LINE_DEPTH: f32 = 40.0;
 /// casts along its edge is wider than the flank distance.
 const SIDE_CORE_OFFSETS: [f64; 5] = [-1.5, -0.75, 0.0, 0.75, 1.5];
 const SIDE_FLANK_OFFSETS: [f64; 4] = [2.5, 3.5, 4.5, 5.5];
-/// Distances outside a quad side, in pixels of the classic copy, of the
-/// band searched for printed text: wide enough to span a text line and the
-/// gap before the next one.
-const OUTER_BAND_OFFSETS: [f64; 25] = [
-    6.5, 8.0, 9.5, 11.0, 12.5, 14.0, 15.5, 17.0, 18.5, 20.0, 21.5, 23.0, 24.5, 26.0, 27.5, 29.0,
-    30.5, 32.0, 33.5, 35.0, 36.5, 38.0, 39.5, 41.0, 42.5,
-];
+/// Band outside a quad side, in pixels of the classic copy, searched for
+/// printed text, sampled every `OUTER_BAND_STEP` px from `OUTER_BAND_START`.
+/// It reaches at least `OUTER_BAND_MIN_REACH` (a text line and the gap
+/// before the next one) and otherwise `OUTER_BAND_REACH` of the quad's
+/// shortest side: a figure or a text block on a page is set apart from
+/// the body text by whitespace that grows with its size.
+const OUTER_BAND_START: f64 = 6.5;
+const OUTER_BAND_STEP: f64 = 1.5;
+const OUTER_BAND_MIN_REACH: f64 = 42.5;
+const OUTER_BAND_REACH: f64 = 0.5;
 /// Shortest part of the band, in samples, that must lie inside the photo.
 const OUTER_BAND_MIN_SAMPLES: usize = 13;
+/// Half-width, in pixels of the classic copy, of the profile across a side
+/// that shows how its brightness changes.
+const STEP_PROFILE_REACH: i32 = 20;
+/// Share of the step, and least log-intensity units, by which the profile
+/// across a side must dip below its darker level to show the shadow line a
+/// page casts along its own edge.
+const CAST_SHADOW_DIP: f32 = 0.15;
+const CAST_SHADOW_MIN_DIP: f32 = 3.0;
+/// Share of a side's positions where print lies right beside the side on
+/// both of its sides, so the side cuts through printed lines. A page edge
+/// has the page's margin on its inner side.
+const PRINT_CROSSING_SHARE: f64 = 0.05;
+/// Share of a side's positions with no edge and the same paper-bright
+/// surface on both sides above which the side runs across blank paper. A
+/// page edge separates the page from another surface all along, apart
+/// from fingers and curled corners, which are not paper-bright on both
+/// sides.
+const BLANK_RUN_SHARE: f64 = 0.25;
 /// Share of a side's positions whose outer band crosses a printed stroke
 /// for the outside of that side to count as printed paper.
 const PRINTED_OUTSIDE_SHARE: f64 = 0.05;
@@ -731,11 +793,15 @@ const PRINTED_OUTSIDE_SHARE: f64 = 0.05;
 /// the same paper on both sides (the outline of a block of text) or with
 /// the darker surface inside (a figure) counts only when one such side has
 /// printed text in the band beyond it, which places the quad inside a
-/// printed page. Without print around it, a quad with a darker inside is a
+/// printed page. A side with print right beside it on both of its sides
+/// cuts through printed lines and always counts. Without print around it,
+/// a quad with a darker inside is a
 /// cream, grey or shadowed page on a brighter surface. Each side is
 /// sampled along its middle 80 % and compared by medians. Sides with too
-/// few samples inside the photo are not counted.
-fn paper_outside_sides(edges: &EdgeMap, corners: &[(f64, f64); 4]) -> usize {
+/// few samples inside the photo are not counted. `None` when a side with
+/// different surfaces on its two sides changes brightness in a ramp rather
+/// than a step: that side is a lighting boundary, so the quad is not a page.
+fn paper_outside_sides(edges: &EdgeMap, corners: &[(f64, f64); 4]) -> Option<usize> {
     let (w, h) = (edges.w as f64, edges.h as f64);
     let at = |x: f64, y: f64| -> Option<f32> {
         let (xi, yi) = (x.round(), y.round());
@@ -750,6 +816,18 @@ fn paper_outside_sides(edges: &EdgeMap, corners: &[(f64, f64); 4]) -> usize {
     };
     let (mut printed_lines, mut same_paper, mut darker_inside) = (0, 0, 0);
     let mut printed_outside = false;
+    let shortest = (0..4)
+        .map(|k| {
+            let (p, q) = (corners[k], corners[(k + 1) % 4]);
+            ((q.0 - p.0).powi(2) + (q.1 - p.1).powi(2)).sqrt()
+        })
+        .fold(f64::INFINITY, f64::min);
+    let reach = (OUTER_BAND_REACH * shortest).max(OUTER_BAND_MIN_REACH);
+    let band_offsets: Vec<f64> = (0..)
+        .map(|j| OUTER_BAND_START + j as f64 * OUTER_BAND_STEP)
+        .take_while(|&o| o <= reach)
+        .collect();
+    let reach_steps = 2 * STEP_PROFILE_REACH as usize + 1;
     for k in 0..4 {
         let (p, q) = (corners[k], corners[(k + 1) % 4]);
         let len = ((q.0 - p.0).powi(2) + (q.1 - p.1).powi(2)).sqrt();
@@ -763,7 +841,45 @@ fn paper_outside_sides(edges: &EdgeMap, corners: &[(f64, f64); 4]) -> usize {
         }
         let (mut core, mut inner, mut outer) = (Vec::new(), Vec::new(), Vec::new());
         let mut beside = Vec::new();
+        // Samples across the side at each whole-pixel offset, inner side
+        // positive, for the sharpness of its brightness step.
+        let mut across: Vec<Vec<f32>> = vec![Vec::new(); reach_steps];
         let (mut band_seen, mut band_printed) = (0usize, 0usize);
+        // Bands on both sides with ink much darker than the surface around
+        // it: print, as opposed to wood grain or fabric texture.
+        let (mut ink_out, mut ink_in, mut ink_seen) = (0usize, 0usize, 0usize);
+        let (mut crossed, mut cross_seen) = (0usize, 0usize);
+        // Positions with the same paper-bright surface on both sides and no
+        // edge on the side: (inner surface, outer surface, supported).
+        let mut blank: Vec<(f32, f32, bool)> = Vec::new();
+        let flank_ink = |bx: f64, by: f64, sign: f64| {
+            SIDE_FLANK_OFFSETS
+                .iter()
+                .filter_map(|&o| at(bx + sign * o * n.0, by + sign * o * n.1))
+                .reduce(f32::min)
+        };
+        let surface_at = |bx: f64, by: f64, sign: f64| {
+            SURFACE_OFFSETS
+                .iter()
+                .filter_map(|&o| at(bx + sign * o * n.0, by + sign * o * n.1))
+                .reduce(f32::max)
+        };
+        // Print crossing the side is looked for along its whole length:
+        // the rows a text block outline cuts may lie near its ends.
+        let full_steps = (len / 2.0) as usize;
+        for s in 0..full_steps {
+            let t = 0.02 + 0.96 * s as f64 / full_steps.max(1) as f64;
+            let (bx, by) = (p.0 + t * (q.0 - p.0), p.1 + t * (q.1 - p.1));
+            if let (Some(i), Some(o), Some(ki), Some(ko)) = (
+                surface_at(bx, by, 1.0),
+                surface_at(bx, by, -1.0),
+                flank_ink(bx, by, 1.0),
+                flank_ink(bx, by, -1.0),
+            ) {
+                cross_seen += 1;
+                crossed += (i - ki >= STROKE_DEPTH && o - ko >= STROKE_DEPTH) as usize;
+            }
+        }
         let steps = (len / 2.0) as usize;
         for s in 0..steps {
             let t = 0.1 + 0.8 * s as f64 / steps.max(1) as f64;
@@ -792,15 +908,30 @@ fn paper_outside_sides(edges: &EdgeMap, corners: &[(f64, f64); 4]) -> usize {
                 inner.push(i);
                 outer.push(o);
                 beside.push(fi.min(fo));
+                let normal = (n.0 as f32, n.1 as f32);
+                blank.push((i, o, edges.supports(bx as f32, by as f32, normal)));
             }
-            let band: Vec<f32> = OUTER_BAND_OFFSETS
-                .iter()
-                .map_while(|&o| sample(-o))
-                .collect();
+            if s % 2 == 0 {
+                let profile: Option<Vec<f32>> = (-STEP_PROFILE_REACH..=STEP_PROFILE_REACH)
+                    .map(|o| sample(o as f64))
+                    .collect();
+                if let Some(profile) = profile {
+                    for (column, v) in across.iter_mut().zip(profile) {
+                        column.push(v);
+                    }
+                }
+            }
+            let band: Vec<f32> = band_offsets.iter().map_while(|&o| sample(-o)).collect();
             if band.len() >= OUTER_BAND_MIN_SAMPLES {
                 band_seen += 1;
                 if has_stroke(&band) {
                     band_printed += 1;
+                }
+                let inward: Vec<f32> = band_offsets.iter().map_while(|&o| sample(o)).collect();
+                if inward.len() >= OUTER_BAND_MIN_SAMPLES {
+                    ink_seen += 1;
+                    ink_out += has_dip(&band, INK_DEPTH) as usize;
+                    ink_in += has_dip(&inward, INK_DEPTH) as usize;
                 }
             }
         }
@@ -809,12 +940,57 @@ fn paper_outside_sides(edges: &EdgeMap, corners: &[(f64, f64); 4]) -> usize {
         }
         let (c, i, o) = (median(&mut core), median(&mut inner), median(&mut outer));
         let paper_beside = median(&mut beside);
+        let printed = |seen: usize, hits: usize| {
+            seen >= 10 && hits as f64 >= PRINTED_OUTSIDE_SHARE * seen as f64
+        };
+        let outside_printed = printed(band_seen, band_printed);
+        if (o - i).abs() >= SURFACE_STEP
+            && printed(ink_seen, ink_out)
+            && printed(ink_seen, ink_in)
+            && across[0].len() >= 10
+        {
+            // A high percentile at each offset is the paper level there:
+            // a text line parallel to the side darkens most positions at
+            // its offsets, which a median would take for the surface.
+            let profile: Vec<f32> = across
+                .iter_mut()
+                .map(|column| {
+                    column.sort_by(f32::total_cmp);
+                    column[column.len() * 9 / 10]
+                })
+                .collect();
+            if !dips_below_darker_side(&profile) {
+                // Print on both sides and no shadow line along the side:
+                // one printed page, lit differently on the two sides.
+                return None;
+            }
+        }
         if o - i <= -SURFACE_STEP {
-            // Paper inside, a darker surface outside: a page edge, whatever
-            // lies beyond it.
+            // Paper inside, a darker surface outside: a page edge, unless
+            // the same printed page continues beyond it (checked above).
             continue;
         }
-        if o - i < SURFACE_STEP {
+        // Paper level of the quad's inside along this side.
+        let paper = {
+            let mut v: Vec<f32> = blank.iter().map(|b| b.0).collect();
+            v.sort_by(f32::total_cmp);
+            v[v.len() * 9 / 10]
+        };
+        let blank_run = blank
+            .iter()
+            .filter(|&&(bi, bo, supported)| {
+                !supported && (bo - bi).abs() < SURFACE_STEP && bi.min(bo) >= paper - SURFACE_STEP
+            })
+            .count();
+        if crossed as f64 >= PRINT_CROSSING_SHARE * cross_seen as f64 {
+            // Print runs on across the side: the outline of a text block
+            // or a figure drawn through the lines beside it.
+            printed_lines += 1;
+        } else if blank_run as f64 >= BLANK_RUN_SHARE * blank.len() as f64 {
+            // A stretch of the side has no edge and the same paper on both
+            // sides: the side extends a figure's outline across blank paper.
+            printed_lines += 1;
+        } else if o - i < SURFACE_STEP {
             if paper_beside - c >= PRINTED_LINE_DEPTH {
                 printed_lines += 1;
             } else {
@@ -823,20 +999,41 @@ fn paper_outside_sides(edges: &EdgeMap, corners: &[(f64, f64); 4]) -> usize {
         } else {
             darker_inside += 1;
         }
-        printed_outside |=
-            band_seen >= 10 && band_printed as f64 >= PRINTED_OUTSIDE_SHARE * band_seen as f64;
+        printed_outside |= outside_printed;
     }
-    if printed_outside {
+    Some(if printed_outside {
         printed_lines + same_paper + darker_inside
     } else {
         printed_lines
-    }
+    })
+}
+
+/// True when a profile sampled every pixel across a side dips below the
+/// level of its darker side: the shadow line a page lifted off the desk
+/// casts along its own edge. The levels of the two sides are the brightest
+/// samples of the profile's outer quarters, so print crossing them does
+/// not lower them. The boundary of a shadow falling across one page
+/// changes brightness without such a dip.
+fn dips_below_darker_side(profile: &[f32]) -> bool {
+    let n = profile.len();
+    let quarter = n / 4;
+    let level = |part: &[f32]| part.iter().copied().fold(f32::MIN, f32::max);
+    let (first, last) = (level(&profile[..quarter]), level(&profile[n - quarter..]));
+    let (lo, hi) = (first.min(last), first.max(last));
+    let dip = (CAST_SHADOW_DIP * (hi - lo)).max(CAST_SHADOW_MIN_DIP);
+    profile.iter().any(|&v| v < lo - dip)
 }
 
 /// True when the profile dips by at least `STROKE_DEPTH` below
 /// brighter samples on both sides: a printed stroke crossed by the
 /// profile, as opposed to a flat surface or a single brightness step.
 fn has_stroke(profile: &[f32]) -> bool {
+    has_dip(profile, STROKE_DEPTH)
+}
+
+/// True when the profile dips by at least `depth` below brighter samples
+/// on both sides.
+fn has_dip(profile: &[f32], depth: f32) -> bool {
     let n = profile.len();
     let mut before = vec![f32::MIN; n];
     let mut after = vec![f32::MIN; n];
@@ -846,7 +1043,7 @@ fn has_stroke(profile: &[f32]) -> bool {
     for k in (0..n - 1).rev() {
         after[k] = after[k + 1].max(profile[k + 1]);
     }
-    (1..n - 1).any(|k| before[k].min(after[k]) - profile[k] >= STROKE_DEPTH)
+    (1..n - 1).any(|k| before[k].min(after[k]) - profile[k] >= depth)
 }
 
 /// Sides in polygon order: `sides[0]` and `sides[2]` are opposite, as are
@@ -1352,6 +1549,212 @@ mod tests {
             }
         }
         assert!(failures.is_empty(), "missed pages: {failures:?}");
+    }
+
+    /// Text-like strokes: 9 px lines every 30 px, glyphs 18 px wide with
+    /// 6 px gaps, starting at `y0` and ending before `y1`.
+    fn text_rows(x0: u32, x1: u32, y0: u32, y1: u32) -> impl Fn(u32, u32) -> bool {
+        move |x, y| {
+            x >= x0 && x < x1 && y >= y0 && y + 9 < y1 && (y - y0) % 30 < 9 && (x / 6) % 4 != 0
+        }
+    }
+
+    /// A page with a dark 900 × 700 photo and body text `gap` px above and
+    /// below it (only a caption when `caption_only`) in a 1200 × 1600 frame.
+    /// The page is the frame inset by `margin` px and turned by `angle`
+    /// degrees about the frame centre; wood shows wherever the page does not
+    /// cover the frame. Returns the photo and the page outline.
+    fn figure_page(
+        gap: u32,
+        caption_only: bool,
+        margin: u32,
+        angle: f32,
+    ) -> (image::RgbImage, DocumentQuad) {
+        let (w, h) = (1200u32, 1600u32);
+        let m = margin;
+        let (px0, py0, px1, py1) = (150u32, 450u32, 1050u32, 1150u32);
+        let above = text_rows(90, 1110, m + 50, py0 - gap);
+        let below = text_rows(90, 1110, py1 + gap, h - m - 40);
+        let caption = text_rows(150, 700, py1 + 100, py1 + 112);
+        let (sin, cos) = angle.to_radians().sin_cos();
+        let (cx, cy) = (w as f32 / 2.0, h as f32 / 2.0);
+        // Page coordinates of a frame pixel (inverse rotation).
+        let to_page = |x: f32, y: f32| {
+            let (dx, dy) = (x - cx, y - cy);
+            (cx + cos * dx + sin * dy, cy - sin * dx + cos * dy)
+        };
+        let to_frame = |u: f32, v: f32| {
+            let (du, dv) = (u - cx, v - cy);
+            (cx + cos * du - sin * dv, cy + sin * du + cos * dv)
+        };
+        let mut state = 7u32;
+        let img = image::RgbImage::from_fn(w, h, |x, y| {
+            state ^= state << 13;
+            state ^= state >> 17;
+            state ^= state << 5;
+            let noise = (state % 7) as i32 - 3;
+            let (uf, vf) = to_page(x as f32, y as f32);
+            let on_page =
+                uf >= m as f32 && uf < (w - m) as f32 && vf >= m as f32 && vf < (h - m) as f32;
+            let (u, v) = (uf.max(0.0) as u32, vf.max(0.0) as u32);
+            let base: [i32; 3] = if !on_page {
+                let grain =
+                    (8.0 * ((y as f32 / 9.0) + (x as f32 / 140.0).sin() * 3.0).sin()) as i32;
+                [110 + grain, 80 + grain, 50 + grain]
+            } else if (px0..px1).contains(&u) && (py0..py1).contains(&v) {
+                let t = (20.0 * ((uf / 41.0).sin() + (vf / 67.0).cos())) as i32;
+                [60 + t, 70 + t, 85 + t]
+            } else if (!caption_only && (above(u, v) || below(u, v))) || caption(u, v) {
+                [40; 3]
+            } else {
+                [236, 234, 230]
+            };
+            image::Rgb(base.map(|v| (v + noise).clamp(0, 255) as u8))
+        });
+        let (x0, y0) = (m as f32, m as f32);
+        let (x1, y1) = ((w - m) as f32, (h - m) as f32);
+        let page =
+            DocumentQuad::from_corners([(x0, y0), (x1, y0), (x1, y1), (x0, y1)].map(|(u, v)| {
+                let (x, y) = to_frame(u, v);
+                DocumentPoint {
+                    x: x - 0.5,
+                    y: y - 0.5,
+                }
+            }));
+        (image::imageops::blur(&img, 1.0), page)
+    }
+
+    /// A figure with ordinary whitespace around it is not a page on a
+    /// brighter surface: the quad keeps the whole page, whether the page
+    /// shows a strip of wood around it or fills the frame.
+    #[test]
+    fn figure_on_a_page_is_not_taken_for_the_page() {
+        let dir = test_dir("figure-page");
+        let mut cases = Vec::new();
+        for (margin, angle) in [(30u32, 0f32), (12, 0.0), (20, 1.5), (5, -1.0), (0, 0.0)] {
+            for (gap, caption_only) in [(150u32, false), (250, false), (80, false), (0, true)] {
+                cases.push((
+                    format!("m{margin}-a{angle}-g{gap}-c{caption_only}"),
+                    gap,
+                    caption_only,
+                    margin,
+                    angle,
+                ));
+            }
+        }
+        let mut failures = Vec::new();
+        for (name, gap, caption_only, margin, angle) in cases {
+            let (img, page) = figure_page(gap, caption_only, margin, angle);
+            let (w, h) = img.dimensions();
+            let found =
+                detect_page_quad(None, save(&dir, &format!("{name}.jpg"), &img), false).unwrap();
+            let kept = kept_fraction(&page, &found.quad, w, h);
+            eprintln!(
+                "{name}: kept {:.1}% {:?} {:?} {:?}",
+                kept * 100.0,
+                found.source,
+                found.quality,
+                found.quad.corners()
+            );
+            if kept < 0.98 {
+                failures.push((name, kept, found.source));
+            }
+        }
+        assert!(failures.is_empty(), "cropped pages: {failures:?}");
+    }
+
+    /// A white page on a light desk with a soft shadow (40 px ramp) over the
+    /// top 45 % of the frame, as cast by someone leaning over the page.
+    /// `corners` are fractions of the frame size.
+    fn page_under_soft_shadow(
+        desk: u8,
+        darken: f32,
+        corners: [(f32, f32); 4],
+    ) -> (image::RgbImage, DocumentQuad) {
+        let (w, h) = (1200u32, 1600u32);
+        let (wf, hf) = (w as f32, h as f32);
+        let c = corners.map(|(x, y)| (x * wf, y * hf));
+        let inside = |x: f32, y: f32| {
+            (0..4).all(|k| {
+                let (p, q) = (c[k], c[(k + 1) % 4]);
+                (q.0 - p.0) * (y - p.1) - (q.1 - p.1) * (x - p.0) >= 0.0
+            })
+        };
+        let text = text_rows(300, 900, 230, 1300);
+        let edge = 0.45 * hf;
+        let mut state = 31u32;
+        let img = image::RgbImage::from_fn(w, h, |x, y| {
+            state ^= state << 13;
+            state ^= state >> 17;
+            state ^= state << 5;
+            let noise = (state % 7) as f32 - 3.0;
+            let (xf, yf) = (x as f32, y as f32);
+            let on_page = inside(xf, yf);
+            let v = if on_page && text(x, y) {
+                40.0
+            } else if on_page {
+                236.0
+            } else {
+                desk as f32
+            };
+            let shade = ((edge + 20.0 - yf) / 40.0).clamp(0.0, 1.0);
+            let v = v * (1.0 - darken * shade) + noise;
+            let g = v.round().clamp(0.0, 255.0) as u8;
+            image::Rgb([g, g, g.saturating_sub(3)])
+        });
+        let page = DocumentQuad::from_corners(c.map(|(x, y)| DocumentPoint {
+            x: x - 0.5,
+            y: y - 0.5,
+        }));
+        (image::imageops::blur(&img, 1.0), page)
+    }
+
+    /// The boundary of a soft shadow is a lighting change, not a page
+    /// edge: the quad never cuts the page along it.
+    #[test]
+    fn soft_shadow_boundary_is_not_a_page_edge() {
+        let dir = test_dir("soft-shadow");
+        let layouts = [
+            (
+                "whole",
+                [(0.10, 0.105), (0.90, 0.105), (0.90, 0.92), (0.10, 0.92)],
+            ),
+            (
+                "skewed",
+                [(0.18, 0.105), (0.84, 0.125), (0.80, 0.88), (0.15, 0.85)],
+            ),
+            // The top edge lies beyond the frame; only the shadow boundary
+            // crosses the page there.
+            (
+                "top-off-frame",
+                [(0.12, -0.05), (0.88, -0.05), (0.88, 0.82), (0.12, 0.82)],
+            ),
+        ];
+        let mut failures = Vec::new();
+        for (layout, corners) in layouts {
+            for desk in [225u8, 248] {
+                for darken in [0.25f32, 0.40] {
+                    let (img, page) = page_under_soft_shadow(desk, darken, corners);
+                    let (w, h) = img.dimensions();
+                    let name = format!("{layout}-desk{desk}-dark{:.0}", darken * 100.0);
+                    let found =
+                        detect_page_quad(None, save(&dir, &format!("{name}.jpg"), &img), false)
+                            .unwrap();
+                    let kept = kept_fraction(&page, &found.quad, w, h);
+                    eprintln!(
+                        "{name}: kept {:.1}% {:?} {:?} {:?}",
+                        kept * 100.0,
+                        found.source,
+                        found.quality,
+                        found.quad.corners()
+                    );
+                    if kept < 0.98 {
+                        failures.push((name, kept, found.source));
+                    }
+                }
+            }
+        }
+        assert!(failures.is_empty(), "pages cut at a shadow: {failures:?}");
     }
 
     #[test]
