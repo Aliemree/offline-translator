@@ -7,6 +7,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dev.davidv.translator.library.data.BookSettingsDao
 import dev.davidv.translator.library.data.BookSettingsEntity
+import dev.davidv.translator.library.ottoman.AppLanguages
 import dev.davidv.translator.library.text.FailureReason
 import dev.davidv.translator.library.text.LanguageCodes
 import dev.davidv.translator.library.text.MissingPackException
@@ -71,6 +72,8 @@ class BookTextViewModel(
   private val packChanges: Flow<Unit> = emptyFlow(),
   private val packs: PanePacks = PanePacks.None,
   private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+  private val ottomanNoteShown: () -> Boolean = { true },
+  private val markOttomanNoteShown: () -> Unit = {},
 ) : ViewModel() {
   /** Why the language phase stopped without a usable language. */
   private sealed interface LanguageProblem {
@@ -97,6 +100,14 @@ class BookTextViewModel(
 
   /** True once a page was read from a short text layer where OCR would read more; see [dismissOcrPrompt]. */
   val ocrPrompt: StateFlow<Boolean> = _ocrPrompt.asStateFlow()
+
+  private val _ottomanNote = MutableStateFlow(false)
+
+  /**
+   * True from the first time detection names this book Ottoman Turkish until the note is
+   * dismissed or the user chooses a language; see [dismissOttomanNote]. A book shows it once.
+   */
+  val ottomanNote: StateFlow<Boolean> = _ottomanNote.asStateFlow()
 
   private var selectedId: String? = savedStateHandle.get<String>(KEY_SELECTED)
 
@@ -202,7 +213,15 @@ class BookTextViewModel(
     code: String,
     translate: Boolean,
   ) {
+    // A language the user names is never reported as detected.
+    _ottomanNote.value = false
+    markOttomanNoteShown()
     resolveLanguage { text.setLanguage(code, translate) }
+  }
+
+  /** Hides the "detected as Ottoman Turkish" note; it was already counted as shown. */
+  fun dismissOttomanNote() {
+    _ottomanNote.value = false
   }
 
   /** Prepares the shown page again, or resolves the language again when that failed. */
@@ -407,6 +426,11 @@ class BookTextViewModel(
     _settings.value = BookTextSettings(resolved.code, resolved.translate, stored ?: defaultMode)
     language = resolved
     languageProblem = if (resolved.code == null) LanguageProblem.Unknown else null
+    // The note lives in the pane, so it counts as shown only while the pane is on screen.
+    if (AppLanguages.isOttoman(resolved.code) && paneShown() && !ottomanNoteShown()) {
+      _ottomanNote.value = true
+      markOttomanNoteShown()
+    }
     replan()
   }
 

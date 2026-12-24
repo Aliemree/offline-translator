@@ -96,6 +96,7 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import dev.davidv.translator.Language
 import dev.davidv.translator.R
+import dev.davidv.translator.library.ottoman.AppLanguages
 import dev.davidv.translator.library.text.FailureReason
 import dev.davidv.translator.library.text.MissingPackKind
 import dev.davidv.translator.library.translate.FailedStep
@@ -171,6 +172,8 @@ private fun Modifier.touchTarget(): Modifier = sizeIn(minWidth = MIN_TOUCH_TARGE
  * [dev.davidv.translator.library.translate.BookTextViewModel.downloadOcrPack]. Both lead to
  * [packDownload]: a confirmation naming the packs and their size, then the download's progress
  * with a cancel, or its failure with a retry and the language manager; [packActions] answer them.
+ * [showOttomanNote] says once that the book was detected as Ottoman Turkish; its "Change" opens
+ * the language choice ([onChooseLanguage]).
  */
 @Composable
 fun TranslationPane(
@@ -190,6 +193,8 @@ fun TranslationPane(
   modifier: Modifier = Modifier,
   showOcrPrompt: Boolean = false,
   onDismissOcrPrompt: () -> Unit = {},
+  showOttomanNote: Boolean = false,
+  onDismissOttomanNote: () -> Unit = {},
   languageName: (String) -> String = ::defaultLanguageName,
   packDownload: PackDownload = PackDownload.Idle,
   packActions: PackDownloadActions = PackDownloadActions(),
@@ -222,6 +227,15 @@ fun TranslationPane(
           onDismissOcrPrompt()
         },
         onDismiss = onDismissOcrPrompt,
+      )
+    }
+    if (showOttomanNote) {
+      OttomanNote(
+        onChange = {
+          onDismissOttomanNote()
+          onChooseLanguage()
+        },
+        onDismiss = onDismissOttomanNote,
       )
     }
     Box(Modifier.weight(1f).fillMaxWidth().onUserDrag { userScroll() }) {
@@ -936,6 +950,22 @@ private fun OcrPrompt(
   }
 }
 
+/** Says once per book that detection named it Ottoman Turkish, with the language choice at hand. */
+@Composable
+private fun OttomanNote(
+  onChange: () -> Unit,
+  onDismiss: () -> Unit,
+) {
+  Banner(stringResource(R.string.ota_detected_note), Modifier.testTag("pane-ota-note")) {
+    TextButton(onClick = onDismiss, modifier = Modifier.testTag("pane-ota-note-dismiss").touchTarget()) {
+      Text(stringResource(R.string.common_close))
+    }
+    TextButton(onClick = onChange, modifier = Modifier.testTag("pane-ota-note-change").touchTarget()) {
+      Text(stringResource(R.string.ota_detected_change))
+    }
+  }
+}
+
 /**
  * A message with its actions below it, so long text and large fonts never push a button away. A
  * banner without [actions] is a note only.
@@ -997,8 +1027,8 @@ private fun Note(
 }
 
 /**
- * Lets the user name the book's language: "Turkish, don't translate" first, then the catalog
- * languages sorted by their localized names. [onChoose] receives a catalog code and whether to
+ * Lets the user name the book's language: "Turkish, don't translate" first, Ottoman Turkish in
+ * Arabic script right below it, then the catalog languages sorted by their localized names. [onChoose] receives a catalog code and whether to
  * translate. The book's current choice ([currentLanguage], [currentTranslate]) is shown selected.
  */
 @Composable
@@ -1012,7 +1042,9 @@ fun BookLanguageDialog(
   val locale = Locale.getDefault()
   val sorted =
     remember(languages, locale) {
-      languages.filter { it.code != TARGET_LANGUAGE_CODE }.sortedBy { it.localizedName(locale).lowercase(locale) }
+      languages.filter {
+        it.code != TARGET_LANGUAGE_CODE && !AppLanguages.isOttoman(it.code)
+      }.sortedBy { it.localizedName(locale).lowercase(locale) }
     }
   AlertDialog(
     onDismissRequest = onDismiss,
@@ -1025,6 +1057,13 @@ fun BookLanguageDialog(
             selected = currentLanguage == TARGET_LANGUAGE_CODE && !currentTranslate,
             Modifier.testTag("source-language-no-translate"),
           ) { onChoose(TARGET_LANGUAGE_CODE, false) }
+        }
+        item {
+          LanguageRow(
+            stringResource(R.string.language_ottoman),
+            selected = AppLanguages.isOttoman(currentLanguage),
+            Modifier.testTag("source-language-${AppLanguages.OTTOMAN}"),
+          ) { onChoose(AppLanguages.OTTOMAN, true) }
         }
         itemsIndexed(sorted, key = { _, language -> language.code }) { _, language ->
           LanguageRow(
@@ -1064,12 +1103,20 @@ private fun LanguageRow(
 }
 
 /**
- * Names a catalog code with the catalog's localized language name ([localizedName]); a code the
- * catalog does not list falls back to the platform's display name.
+ * Names a catalog code with the catalog's localized language name ([localizedName]); Ottoman
+ * Turkish is named [ottomanName], and another code the catalog does not list falls back to the
+ * platform's display name.
  */
-fun catalogLanguageName(languages: List<Language>): (String) -> String {
+fun catalogLanguageName(
+  languages: List<Language>,
+  ottomanName: String? = null,
+): (String) -> String {
   val byCode = languages.associateBy { it.code }
-  return { code -> byCode[code]?.localizedName() ?: defaultLanguageName(code) }
+  return { code ->
+    byCode[code]?.localizedName()
+      ?: ottomanName?.takeIf { AppLanguages.isOttoman(code) }
+      ?: defaultLanguageName(code)
+  }
 }
 
 /** Display name of a catalog code from the platform locale data; the fallback of [catalogLanguageName]. */

@@ -367,6 +367,9 @@
     <string name="reader_view_both">İkisi</string>
     <string name="reader_source_language">Kitap dili</string>
     <string name="reader_source_turkish_no_translate">Türkçe, çevirme</string>
+    <string name="language_ottoman">Osmanlıca (Arap harfli)</string>
+    <string name="ota_detected_note">Bu kitap Osmanlıca olarak algılandı.</string>
+    <string name="ota_detected_change">Değiştir</string>
     <string name="reader_more_actions">Diğer seçenekler</string>
     <string name="library_title">Kitaplık</string>
     <string name="library_now_playing">Sesli okunuyor</string>

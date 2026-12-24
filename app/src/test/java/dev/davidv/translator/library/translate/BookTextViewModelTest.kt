@@ -69,6 +69,7 @@ class BookTextViewModelTest {
   private var qualityEnqueued = 0
   private val packChanges = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
   private val promptDone = HashSet<String>()
+  private val ottomanNoteShown = HashSet<String>()
   private val packs = FakePacks()
 
   /** Offers what [offers] lists and reports [progress] for every started offer. */
@@ -210,6 +211,8 @@ class BookTextViewModelTest {
             packChanges = packChanges,
             packs = packs,
             ioDispatcher = Dispatchers.IO,
+            ottomanNoteShown = { BOOK in ottomanNoteShown },
+            markOttomanNoteShown = { ottomanNoteShown += BOOK },
           ) as T
       }
     return ViewModelProvider(store, factory)[BookTextViewModel::class.java]
@@ -747,6 +750,68 @@ class BookTextViewModelTest {
     val again = viewModel()
     again.awaitReady(0)
     assertFalse(again.ocrPrompt.value)
+  }
+
+  @Test
+  fun detectedOttomanShowsNoteOncePerBook() {
+    access.detected = BookLanguage("ota", true)
+    val vm = viewModel()
+    awaitUntil { vm.settings.value?.sourceLanguage == "ota" }
+    assertTrue(vm.ottomanNote.value)
+    assertEquals(setOf(BOOK), ottomanNoteShown)
+
+    vm.dismissOttomanNote()
+    assertFalse(vm.ottomanNote.value)
+
+    stores.forEach { it.clear() }
+    val again = viewModel()
+    awaitUntil { again.settings.value?.sourceLanguage == "ota" }
+    assertFalse(again.ottomanNote.value)
+  }
+
+  @Test
+  fun hiddenPaneLeavesTheNoteForLater() {
+    access.detected = BookLanguage("ota", true)
+    runBlocking { db.bookSettingsDao().upsert(BookSettingsEntity(BOOK, null, false, viewMode = ViewMode.ORIGINAL.name)) }
+    val vm = viewModel()
+    awaitUntil { vm.settings.value?.sourceLanguage == "ota" }
+
+    assertFalse(vm.ottomanNote.value)
+    assertTrue(ottomanNoteShown.isEmpty())
+  }
+
+  @Test
+  fun chosenOttomanShowsNoNote() {
+    access.detected = BookLanguage(null, false)
+    val vm = viewModel()
+    awaitUntil { vm.pane.value == PaneState.LanguageUnknown }
+
+    vm.setSourceLanguage("ota", true)
+    awaitUntil { vm.settings.value?.sourceLanguage == "ota" }
+
+    assertFalse(vm.ottomanNote.value)
+  }
+
+  @Test
+  fun choosingAnotherLanguageHidesTheNote() {
+    access.detected = BookLanguage("ota", true)
+    val vm = viewModel()
+    awaitUntil { vm.ottomanNote.value }
+
+    vm.setSourceLanguage("fa", true)
+    awaitUntil { vm.settings.value?.sourceLanguage == "fa" }
+
+    assertFalse(vm.ottomanNote.value)
+  }
+
+  @Test
+  fun otherLanguageShowsNoNote() {
+    book()
+    val vm = viewModel()
+    vm.awaitReady(0)
+
+    assertFalse(vm.ottomanNote.value)
+    assertTrue(ottomanNoteShown.isEmpty())
   }
 
   @Test

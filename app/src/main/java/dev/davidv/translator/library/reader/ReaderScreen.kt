@@ -445,8 +445,10 @@ private fun ReaderPane(
   val pane by text.pane.collectAsStateWithLifecycle()
   val panePage by text.panePage.collectAsStateWithLifecycle()
   val ocrPrompt by text.ocrPrompt.collectAsStateWithLifecycle()
+  val ottomanNote by text.ottomanNote.collectAsStateWithLifecycle()
   val packDownload by text.packDownload.collectAsStateWithLifecycle()
-  val languageName = remember(languages) { catalogLanguageName(languages) }
+  val ottomanName = stringResource(R.string.language_ottoman)
+  val languageName = remember(languages, ottomanName) { catalogLanguageName(languages, ottomanName) }
   var showGoTo by rememberSaveable { mutableStateOf(false) }
   if (showGoTo) {
     GoToPageDialog(
@@ -476,6 +478,8 @@ private fun ReaderPane(
     modifier = modifier,
     showOcrPrompt = ocrPrompt,
     onDismissOcrPrompt = text::dismissOcrPrompt,
+    showOttomanNote = ottomanNote,
+    onDismissOttomanNote = text::dismissOttomanNote,
     languageName = languageName,
     packDownload = packDownload,
     pairs = pairs,

@@ -10,6 +10,7 @@ import dev.davidv.translator.DownloadRequest
 import dev.davidv.translator.DownloadStatus
 import dev.davidv.translator.TranslatorApplication
 import dev.davidv.translator.library.data.OkumaHaneDatabase
+import dev.davidv.translator.library.ottoman.OttomanDetectNote
 import dev.davidv.translator.library.reader.ReaderPreferences
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -33,6 +34,7 @@ fun BookTextViewModel.Companion.factory(
     initializer {
       val app = this[APPLICATION_KEY] as TranslatorApplication
       val preferences = ReaderPreferences(app)
+      val ottomanNote = OttomanDetectNote(app)
       BookTextViewModel(
         bookId = bookId,
         pageCount = pageCount,
@@ -47,6 +49,8 @@ fun BookTextViewModel.Companion.factory(
         savedStateHandle = createSavedStateHandle(),
         packChanges = finishedDownloads(app.downloadManager.state),
         packs = CatalogPanePacks({ app.catalogRepository.catalog.value }, app.downloadManager),
+        ottomanNoteShown = { ottomanNote.shown(bookId) },
+        markOttomanNoteShown = { ottomanNote.markShown(bookId) },
       )
     }
   }
