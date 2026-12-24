@@ -15,9 +15,12 @@ import dev.davidv.translator.storage.TempFileJanitor
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.yield
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
@@ -38,7 +41,10 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
+import java.io.InputStream
 import java.io.OutputStream
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 @RunWith(AndroidJUnit4::class)
 @Config(sdk = [34])
@@ -586,7 +592,7 @@ class ScanRepositoryTest {
     }
 
   @Test
-  fun cancelledImportKeepsTheImageInProgressAndStops() =
+  fun importCancelledWhileReadingTheSourceLeavesNoPage() =
     runBlocking {
       val session = repo.createSession(ScanKind.DOCUMENT, "Belge")
       val jpeg = encoded(30, 20)
@@ -599,9 +605,144 @@ class ScanRepositoryTest {
       job = launch { repo.importPickedImages(session.id, listOf(first, picked(jpeg, "image/jpeg"))) }
       job.join()
 
+      assertTrue(pages(session.id).isEmpty())
+      assertTrue(sessionFiles(session.id).isEmpty())
+      assertTrue(File(tmp.root, "okumahane-tmp").listFiles().orEmpty().isEmpty())
+    }
+
+  @Test
+  fun importCancelledWhileStoringKeepsTheImageAndStops() =
+    runBlocking {
+      lateinit var job: Job
+      var checks = 0
+      val cancelling =
+        ScanRepository(
+          db,
+          scanRoot,
+          booksDir,
+          MetadataStripper(TempFileJanitor(File(tmp.root, "okumahane-tmp"))),
+          { now },
+          Dispatchers.IO,
+          usableSpace = {
+            // The space check under the lock comes after the source is read: the page is being stored.
+            if (++checks == 2) job.cancel()
+            freeBytes
+          },
+        )
+      val session = cancelling.createSession(ScanKind.DOCUMENT, "Belge")
+      val jpeg = encoded(30, 20)
+      job = launch { cancelling.importPickedImages(session.id, listOf(picked(jpeg, "image/jpeg"), picked(jpeg, "image/jpeg"))) }
+      job.join()
+
       val stored = pages(session.id)
       assertEquals(1, stored.size)
       assertEquals(listOf(stored[0].originalName), sessionFiles(session.id))
+    }
+
+  @Test
+  fun slowPickedSourceDoesNotBlockOtherPageWork() =
+    runBlocking {
+      val session = repo.createSession(ScanKind.DOCUMENT, "Belge")
+      val reading = CountDownLatch(1)
+      val release = CountDownLatch(1)
+      val slow =
+        object : InputStream() {
+          override fun read(): Int {
+            reading.countDown()
+            release.await()
+            return -1
+          }
+        }
+      val importJob = launch(Dispatchers.IO) { repo.importPickedImages(session.id, listOf(PickedImage({ slow }, "image/jpeg"))) }
+      val captured =
+        try {
+          assertTrue(reading.await(5, TimeUnit.SECONDS))
+          // A capture and an edit go ahead while the picked image is still being read.
+          val page = withTimeout(5_000) { capture(session.id) }
+          withTimeout(5_000) { repo.updatePage(page.id) { it.copy(rotation = 1) } }
+          // Leaving the screen stops the read at once, even though the provider has not answered.
+          withTimeout(5_000) { importJob.cancelAndJoin() }
+          page
+        } finally {
+          release.countDown()
+        }
+
+      assertEquals(listOf(captured.id), pages(session.id).map { it.id })
+      assertEquals(listOf(captured.originalName), sessionFiles(session.id))
+    }
+
+  // ---- export start against page work ------------------------------------------------------
+
+  @Test
+  fun exportStartWaitsForAPhotoBeingStored() =
+    runBlocking {
+      val session = repo.createSession(ScanKind.DOCUMENT, "Belge")
+      val storing = CountDownLatch(1)
+      val release = CountDownLatch(1)
+      val captureJob =
+        launch(Dispatchers.IO) {
+          repo.addCapturedPage(session.id) { file ->
+            storing.countDown()
+            release.await()
+            file.writeBytes(encoded(40, 30))
+          }
+        }
+      val export =
+        try {
+          assertTrue(storing.await(5, TimeUnit.SECONDS))
+          val started =
+            async(Dispatchers.IO) {
+              repo.setState(session.id, ScanState.EXPORTING)
+              repo.pages(session.id)
+            }
+          delay(200)
+          assertFalse(started.isCompleted)
+          started
+        } finally {
+          release.countDown()
+        }
+      captureJob.join()
+
+      assertEquals(1, export.await().size)
+      assertEquals(ScanState.EXPORTING.name, db.scanSessionDao().get(session.id)!!.state)
+    }
+
+  @Test
+  fun importStopsWithAResultWhenExportStarts() =
+    runBlocking {
+      val session = repo.createSession(ScanKind.DOCUMENT, "Belge")
+      val jpeg = encoded(30, 20)
+      val startsExport =
+        PickedImage(open = {
+          runBlocking { repo.setState(session.id, ScanState.EXPORTING) }
+          ByteArrayInputStream(jpeg)
+        }, mimeType = "image/jpeg")
+
+      val result = repo.importPickedImages(session.id, listOf(picked(jpeg, "image/jpeg"), startsExport, picked(jpeg, "image/jpeg")))
+
+      assertEquals(ImportPickedResult(added = 1, rejected = 0, stoppedFull = false, stoppedSessionClosed = true), result)
+      assertEquals(1, pages(session.id).size)
+      assertEquals(1, sessionFiles(session.id).size)
+    }
+
+  @Test
+  fun importStopsWithAResultWhenTheSessionIsGone() =
+    runBlocking {
+      val session = repo.createSession(ScanKind.DOCUMENT, "Belge")
+      val jpeg = encoded(30, 20)
+      val finishes =
+        PickedImage(open = {
+          runBlocking {
+            insertBook("book9")
+            repo.finishSession(session.id, "book9", keepOriginals = false)
+          }
+          ByteArrayInputStream(jpeg)
+        }, mimeType = "image/jpeg")
+
+      val result = repo.importPickedImages(session.id, listOf(picked(jpeg, "image/jpeg"), finishes, picked(jpeg, "image/jpeg")))
+
+      assertEquals(ImportPickedResult(added = 1, rejected = 0, stoppedFull = false, stoppedSessionClosed = true), result)
+      assertFalse(repo.files.sessionDir(session.id).exists())
     }
 
   // ---- storage failures --------------------------------------------------------------------
@@ -658,6 +799,22 @@ class ScanRepositoryTest {
     }
 
   @Test
+  fun sessionDirectoryThatCannotBeMadeIsAWriteFailure() =
+    runBlocking {
+      val session = repo.createSession(ScanKind.DOCUMENT, "Belge")
+      val dir = repo.files.sessionDir(session.id)
+      dir.deleteRecursively()
+      dir.writeBytes(byteArrayOf(1))
+
+      assertEquals(AddPageResult.WriteFailed, repo.addCapturedPage(session.id) { it.writeBytes(encoded(20, 20)) })
+      assertEquals(
+        ImportPickedResult(added = 0, rejected = 0, stoppedFull = false, stoppedWriteFailed = true),
+        repo.importPickedImages(session.id, listOf(picked(encoded(20, 20), "image/jpeg"))),
+      )
+      assertTrue(pages(session.id).isEmpty())
+    }
+
+  @Test
   fun freeSpaceIsMeasuredBeforeTheScanDirectoryExists() {
     val fresh = File(tmp.root, "fresh/no_backup/scan")
     val unmeasured = ScanRepository(db, fresh, booksDir, MetadataStripper(TempFileJanitor(File(tmp.root, "okumahane-tmp"))))
@@ -706,6 +863,28 @@ class ScanRepositoryTest {
       assertFalse(earlier.exists())
       assertEquals(listOf(b.id, a.id), pages(session.id).map { it.id })
     }
+
+  @Test
+  fun lateResultUnderTheCurrentResultsNameKeepsTheCurrentFile() =
+    runBlocking {
+      val session = repo.createSession(ScanKind.DOCUMENT, "Belge")
+      val runA = capture(session.id)
+      val runB = repo.updatePage(runA.id) { it.copy(rotation = 1, processedVersion = it.processedVersion + 1) }!!
+      val shared = repo.files.processed(session.id, "proc_${runA.id}.jpg").apply { writeBytes(byteArrayOf(2)) }
+
+      assertTrue(repo.setProcessed(runB, shared.name))
+      assertFalse(repo.setProcessed(runA, shared.name))
+
+      assertEquals(shared.name, db.scanPageDao().get(runA.id)!!.processedName)
+      assertTrue(shared.isFile)
+    }
+
+  @Test
+  fun processedNamesDifferPerRun() {
+    assertEquals("proc_p1_v0.jpg", ScanFiles.processedName("p1", 0, "jpg"))
+    assertTrue(ScanFiles.processedName("p1", 0, "jpg") != ScanFiles.processedName("p1", 1, "jpg"))
+    assertTrue(ScanFiles.processedName("p1", 3, "png").startsWith(ScanFiles.PROCESSED_PREFIX))
+  }
 
   @Test
   fun processingResultOfOldSettingsIsDiscarded() =
@@ -768,7 +947,6 @@ class ScanRepositoryTest {
       for (call in listOf<suspend () -> Unit>(
         { repo.addCapturedPage(session.id) { it.writeBytes(encoded(20, 20)) } },
         { repo.replaceOriginal(page.id) { it.writeBytes(encoded(20, 20)) } },
-        { repo.importPickedImages(session.id, listOf(picked(encoded(20, 20), "image/jpeg"))) },
       )) {
         try {
           call()
@@ -777,6 +955,10 @@ class ScanRepositoryTest {
           // Expected: only drafts take new photos.
         }
       }
+      assertEquals(
+        ImportPickedResult(added = 0, rejected = 0, stoppedFull = false, stoppedSessionClosed = true),
+        repo.importPickedImages(session.id, listOf(picked(encoded(20, 20), "image/jpeg"))),
+      )
       assertEquals(originals, repo.files.originalsDir("book3").list()!!.sorted())
       assertEquals(listOf(page), pages(session.id))
     }

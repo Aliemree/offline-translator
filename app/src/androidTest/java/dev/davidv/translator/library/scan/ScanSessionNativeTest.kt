@@ -18,8 +18,10 @@ import dev.davidv.translator.library.scan.engine.NativeScanEngine
 import dev.davidv.translator.library.scan.files.MetadataStripper
 import dev.davidv.translator.library.scan.session.AddPageResult
 import dev.davidv.translator.library.scan.session.PickedImage
+import dev.davidv.translator.library.scan.session.ScanFiles
 import dev.davidv.translator.library.scan.session.ScanKind
 import dev.davidv.translator.library.scan.session.ScanRepository
+import dev.davidv.translator.library.scan.session.ScanState
 import dev.davidv.translator.storage.TempFileJanitor
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -96,6 +98,8 @@ class ScanSessionNativeTest {
       Log.i(TAG, "picked added=${picked.added} rejected=${picked.rejected} of ${synth.size}")
       assertEquals(synth.size, picked.added)
 
+      // An export reads the page list only after the state change returns.
+      repo.setState(session.id, ScanState.EXPORTING)
       val pages = repo.pages(session.id)
       assertEquals(1 + synth.size, pages.size)
 
@@ -131,7 +135,8 @@ class ScanSessionNativeTest {
             assertEquals("corner $i of the outline", i, nearest)
           }
         }
-        val processed = repo.files.processed(session.id, "proc_${page.id}.jpg")
+        val started = repo.updatePage(page.id) { it.copy(quadSource = detection.source.name, processedVersion = it.processedVersion + 1) }!!
+        val processed = repo.files.processed(session.id, ScanFiles.processedName(page.id, started.processedVersion, "jpg"))
         t0 = System.nanoTime()
         val info =
           engine.processPage(
@@ -146,7 +151,7 @@ class ScanSessionNativeTest {
             engine.newCancelToken(),
           )
         val processMs = (System.nanoTime() - t0) / 1_000_000
-        repo.updatePage(page.id) { it.copy(quadSource = detection.source.name, processedName = processed.name, processedVersion = 1) }
+        assertTrue(repo.setProcessed(started, processed.name))
         assertEquals(PageEncoding.JPEG, info.encoding)
         val written =
           writer.addPage(PdfPageInput(processed.path, info.encoding, PdfPageMode.IMAGE, false, null), engine.newCancelToken())

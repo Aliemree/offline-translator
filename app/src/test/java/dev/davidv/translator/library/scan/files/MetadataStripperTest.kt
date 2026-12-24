@@ -383,6 +383,19 @@ class MetadataStripperTest {
   }
 
   @Test
+  fun sourceThatFailsToCloseAfterAFullReadIsStillImported() {
+    val bytes = encode(twoTone(40, 30), Bitmap.CompressFormat.JPEG, "close.jpg").readBytes()
+    val closeFails =
+      object : ByteArrayInputStream(bytes) {
+        override fun close(): Unit = throw IOException("provider close failed")
+      }
+
+    val result = stripper.importImage({ closeFails }, "image/jpeg", File(outDir, "page.jpg"))
+
+    assertEquals(StripResult.Written(40, 30), result)
+  }
+
+  @Test
   fun failureToWriteTheTemporaryCopyIsAStorageError() {
     val full =
       MetadataStripper(TempFileJanitor(tempRoot), openSpool = { file ->

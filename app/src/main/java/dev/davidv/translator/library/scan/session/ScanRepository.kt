@@ -16,6 +16,7 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -40,7 +41,8 @@ import java.util.UUID
  *
  * Once a photo is being stored, the store and its row complete even when the caller is cancelled
  * (for example when the user leaves the camera screen): the page then appears in [observePages]
- * although the caller's call ends with a cancellation.
+ * although the caller's call ends with a cancellation. A picked image is first copied from its
+ * provider outside the lock and can be cancelled while it is read; it leaves no page then.
  *
  * Processing and export write files outside the lock, so they must not start before the startup
  * repair is done: they call [awaitStartupRepair] first, and the app runs [repairAtStartup] once.
@@ -117,9 +119,14 @@ class ScanRepository(
 
   /**
    * Adds picked images as pages in their order. An image that cannot be read is skipped and
-   * counted; the rest are still imported. Import stops when the session is full, storage runs low
-   * or a page cannot be written, which the result reports. A cancelled import keeps the image in
-   * progress and stops before the next one.
+   * counted; the rest are still imported. Import stops when the session is full, storage runs low,
+   * a page cannot be written, or the session stops being a draft or is deleted, which the result
+   * reports.
+   *
+   * Each image is first copied from its provider without holding the storage lock, so a slow or
+   * stalled provider never holds up captures, edits or an export; cancelling the import during
+   * that copy drops the image. Storing the copied image as a page then completes like a capture,
+   * even when the import is cancelled, and the import stops before the next image.
    */
   suspend fun importPickedImages(
     sessionId: String,
@@ -129,18 +136,7 @@ class ScanRepository(
     var rejected = 0
     var tooLarge = 0
     for (item in items) {
-      val result =
-        storageLock.withLock {
-          val session = requireWritable(sessionId)
-          if (pageDao.count(sessionId) >= MAX_PAGES) return@withLock AddPageResult.SessionFull
-          if (!hasSpaceFor(CAPTURE_ESTIMATE_BYTES)) return@withLock AddPageResult.NoSpace
-          withContext(NonCancellable) {
-            when (val stored = storeOriginal(session) { target -> stripper.importImage(item.open, item.mimeType, target) }) {
-              is Stored.Done -> AddPageResult.Added(insertPage(session, stored.pageId, stored.name))
-              is Stored.Failed -> stored.result
-            }
-          }
-        }
+      val result = importPicked(sessionId, item)
       when (result) {
         is AddPageResult.Added -> added++
         is AddPageResult.Rejected -> {
@@ -151,10 +147,47 @@ class ScanRepository(
         AddPageResult.NoSpace -> return ImportPickedResult(added, rejected, stoppedFull = false, tooLarge = tooLarge, stoppedNoSpace = true)
         AddPageResult.WriteFailed ->
           return ImportPickedResult(added, rejected, stoppedFull = false, tooLarge = tooLarge, stoppedWriteFailed = true)
+        null -> return ImportPickedResult(added, rejected, stoppedFull = false, tooLarge = tooLarge, stoppedSessionClosed = true)
       }
     }
     if (added + rejected > 0) Log.i(TAG, "Picked images: added $added, rejected $rejected")
     return ImportPickedResult(added, rejected, stoppedFull = false, tooLarge = tooLarge)
+  }
+
+  /** Imports one picked image; null when the session is gone or no longer a draft. */
+  private suspend fun importPicked(
+    sessionId: String,
+    item: PickedImage,
+  ): AddPageResult? {
+    if (sessionDao.get(sessionId)?.state != ScanState.DRAFT.name) return null
+    if (!hasSpaceFor(CAPTURE_ESTIMATE_BYTES)) return AddPageResult.NoSpace
+    var spool: File? = null
+    try {
+      val unusable =
+        try {
+          runInterruptible(ioDispatcher) {
+            val file = stripper.newSpoolFile().also { spool = it }
+            stripper.spool(item.open, file)
+          }
+        } catch (e: IOException) {
+          return storageFailure(e)
+        }
+      if (unusable != null) return AddPageResult.Rejected(unusable)
+      val copy = spool!!
+      return storageLock.withLock {
+        val session = sessionDao.get(sessionId)?.takeIf { it.state == ScanState.DRAFT.name } ?: return@withLock null
+        if (pageDao.count(sessionId) >= MAX_PAGES) return@withLock AddPageResult.SessionFull
+        if (!hasSpaceFor(CAPTURE_ESTIMATE_BYTES)) return@withLock AddPageResult.NoSpace
+        withContext(NonCancellable) {
+          when (val stored = storeOriginal(session) { target -> stripper.importSpooled(copy, item.mimeType, target) }) {
+            is Stored.Done -> AddPageResult.Added(insertPage(session, stored.pageId, stored.name))
+            is Stored.Failed -> stored.result
+          }
+        }
+      }
+    } finally {
+      spool?.let { file -> withContext(NonCancellable + ioDispatcher) { file.delete() } }
+    }
   }
 
   /**
@@ -191,6 +224,10 @@ class ScanRepository(
    * replaced and no setting changed since processing started. Every other field keeps its stored
    * value. Returns false and deletes the file [processedName] when the result is out of date or
    * the page is gone; the processed image it replaces is deleted.
+   *
+   * Each processing run writes to a name of its own ([ScanFiles.processedName] with the version
+   * of [from]), because an out-of-date run still finishes writing its file. A late result that
+   * names the file the current row holds is discarded without deleting that file.
    */
   suspend fun setProcessed(
     from: ScanPageEntity,
@@ -200,7 +237,9 @@ class ScanRepository(
       withContext(NonCancellable) {
         val current = pageDao.get(from.id)
         if (current == null || current.originalName != from.originalName || current.processedVersion != from.processedVersion) {
-          withContext(ioDispatcher) { files.processed(from.sessionId, processedName).delete() }
+          if (processedName != current?.processedName) {
+            withContext(ioDispatcher) { files.processed(from.sessionId, processedName).delete() }
+          }
           false
         } else {
           commitEdit(current, current.copy(processedName = processedName))
@@ -291,11 +330,17 @@ class ScanRepository(
     }
   }
 
+  /**
+   * Sets the session's [state]. The change waits for a photo being stored and for every other
+   * page change in progress, so once it returns with [ScanState.EXPORTING] no page is added or
+   * replaced: an export reads the page list only after this returns, and a capture or import that
+   * started earlier is either in that list or reports that the session is closed.
+   */
   suspend fun setState(
     sessionId: String,
     state: ScanState,
   ) {
-    sessionDao.setState(sessionId, state.name, clock())
+    storageLock.withLock { sessionDao.setState(sessionId, state.name, clock()) }
   }
 
   /**
@@ -428,12 +473,14 @@ class ScanRepository(
   fun hasSpaceFor(estimatedBytes: Long): Boolean = usableSpace() >= estimatedBytes + LibraryRepository.MIN_FREE_BYTES
 
   /** Bytes the session's working directory takes; kept originals of a finished session are not counted. */
-  fun sessionBytes(sessionId: String): Long =
-    files
-      .sessionDir(sessionId)
-      .walkTopDown()
-      .filter { it.isFile }
-      .sumOf { it.length() }
+  suspend fun sessionBytes(sessionId: String): Long =
+    withContext(ioDispatcher) {
+      files
+        .sessionDir(sessionId)
+        .walkTopDown()
+        .filter { it.isFile }
+        .sumOf { it.length() }
+    }
 
   // ---- internals ---------------------------------------------------------------------------
 
@@ -471,24 +518,25 @@ class ScanRepository(
 
   /**
    * Writes a new original through [produce], which returns the strip result for the target file;
-   * an [IOException] from it is a storage failure ([AddPageResult.NoSpace] when storage is full,
-   * else [AddPageResult.WriteFailed]). Nothing is left on disk unless the result is [Stored.Done].
+   * an [IOException] from it or from making the session directory is a storage failure
+   * ([AddPageResult.NoSpace] when storage is full, else [AddPageResult.WriteFailed]). Nothing is
+   * left on disk unless the result is [Stored.Done].
    */
   private suspend fun storeOriginal(
     session: ScanSessionEntity,
     produce: (File) -> StripResult,
   ): Stored =
     withContext(ioDispatcher) {
-      ensureDir(files.sessionDir(session.id))
       val pageId = UUID.randomUUID().toString()
       val name = ScanFiles.ORIGINAL_PREFIX + pageId + ".jpg"
       val target = files.original(session, name)
       val result =
         try {
+          ensureDir(files.sessionDir(session.id))
           produce(target)
         } catch (e: IOException) {
           target.delete()
-          return@withContext Stored.Failed(if (e.isNoSpace() || !hasSpaceFor(0)) AddPageResult.NoSpace else AddPageResult.WriteFailed)
+          return@withContext Stored.Failed(storageFailure(e))
         } catch (e: Throwable) {
           target.delete()
           throw if (e is CameraWriteException) e.cause ?: e else e
@@ -501,6 +549,10 @@ class ScanRepository(
         }
       }
     }
+
+  /** [AddPageResult.NoSpace] when [error] or the free space says storage is full, else [AddPageResult.WriteFailed]. */
+  private fun storageFailure(error: IOException): AddPageResult =
+    if (error.isNoSpace() || !hasSpaceFor(0)) AddPageResult.NoSpace else AddPageResult.WriteFailed
 
   /**
    * Runs the camera [write] into a scratch file, then strips it into [target]. An exception from

@@ -53,6 +53,8 @@ class PickedImage(
  * [tooLarge] were over the source size limit. [stoppedFull], [stoppedNoSpace] and
  * [stoppedWriteFailed] say that the remaining images were not tried because the session reached
  * its page limit, storage ran low, or a page could not be written for another storage reason.
+ * [stoppedSessionClosed] says the same when the session stopped being a draft (its export
+ * started or it was finished) or was deleted while the import ran.
  */
 data class ImportPickedResult(
   val added: Int,
@@ -61,4 +63,5 @@ data class ImportPickedResult(
   val tooLarge: Int = 0,
   val stoppedNoSpace: Boolean = false,
   val stoppedWriteFailed: Boolean = false,
+  val stoppedSessionClosed: Boolean = false,
 )

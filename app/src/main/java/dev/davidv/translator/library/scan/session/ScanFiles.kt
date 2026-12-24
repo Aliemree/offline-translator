@@ -7,7 +7,8 @@ import java.io.File
  * Where the files of scan sessions live.
  *
  * A session's working files are under `root/<sessionId>/`: originals `orig_<id>.jpg`, processed
- * pages `proc_<id>.(jpg|png)` and recognition results `rec_<id>.json`. Once a session is exported
+ * pages `proc_<id>_v<processedVersion>.(jpg|png)` (see [processedName]) and recognition results
+ * `rec_<id>.json`. Once a session is exported
  * with "keep originals" its originals and recognition results move to `books/<bookId>_orig/` and
  * are deleted together with the book; its processed pages are not kept and are made again from
  * the originals when needed. [original] and [recognition] therefore resolve by the session's
@@ -63,6 +64,17 @@ class ScanFiles(
     const val RECOGNITION_PREFIX = "rec_"
     const val PART_SUFFIX = ".part"
     const val ORIGINALS_SUFFIX = "_orig"
+
+    /**
+     * Name of the processed image of page [pageId] made with settings version [processedVersion].
+     * Every processing run must write to a name of its own: a run whose settings went out of date
+     * still finishes writing, and under a shared name it would overwrite the current result.
+     */
+    fun processedName(
+      pageId: String,
+      processedVersion: Int,
+      extension: String,
+    ): String = plainName("$PROCESSED_PREFIX${pageId}_v$processedVersion.$extension")
 
     private fun plainName(name: String): String {
       require(name.isNotEmpty() && name != "." && name != ".." && '/' !in name && '\\' !in name && '\u0000' !in name) {

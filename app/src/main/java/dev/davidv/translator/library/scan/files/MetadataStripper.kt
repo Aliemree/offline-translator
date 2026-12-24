@@ -81,7 +81,8 @@ class MetadataStripper(
 ) {
   /**
    * Imports the image that [open] serves; [mimeType] is the provider's claim and only decides
-   * between UNREADABLE and UNSUPPORTED when the bytes match no supported format.
+   * between UNREADABLE and UNSUPPORTED when the bytes match no supported format. Equal to
+   * [spool] into a [newSpoolFile] followed by [importSpooled]; the copy is deleted before returning.
    *
    * @throws IOException if [target] or the temporary copy of the source cannot be written, for
    *   example when storage is full; a failure to open or read the source is [RejectReason.UNREADABLE].
@@ -91,29 +92,66 @@ class MetadataStripper(
     mimeType: String?,
     target: File,
   ): StripResult {
-    val spool = janitor.newFile("import", ".bin")
+    val spool = newSpoolFile()
     try {
-      val input =
-        try {
-          open()
-        } catch (e: IOException) {
-          return StripResult.Rejected(RejectReason.UNREADABLE)
-        } catch (e: SecurityException) {
-          return StripResult.Rejected(RejectReason.UNREADABLE)
-        }
-      val copied =
-        try {
-          input.use { source -> openSpool(spool).use { copyCapped(source, it) } }
-        } catch (e: SourceReadException) {
-          return StripResult.Rejected(RejectReason.UNREADABLE)
-        }
-      if (copied == 0L) return StripResult.Rejected(RejectReason.EMPTY)
-      if (copied > maxSourceBytes) return StripResult.Rejected(RejectReason.TOO_LARGE)
-      return importFile(spool, mimeType, target)
+      spool(open, spool)?.let { return StripResult.Rejected(it) }
+      return importSpooled(spool, mimeType, target)
     } finally {
       spool.delete()
     }
   }
+
+  /** A new empty temporary file for [spool]; the caller deletes it when done. */
+  fun newSpoolFile(): File = janitor.newFile("import", ".bin")
+
+  /**
+   * Copies the source that [open] serves into [spool], so that a slow provider (network storage,
+   * USB) is read before any page work starts. Returns null when the copy is complete, or the
+   * reason the source cannot become a page: [RejectReason.UNREADABLE] when it cannot be opened or
+   * read, [RejectReason.EMPTY], or [RejectReason.TOO_LARGE] (copying stops one byte past the
+   * limit). An error while closing the source after a full read is ignored. A thread interrupt
+   * stops the copy between reads with [InterruptedException].
+   *
+   * @throws IOException if [spool] cannot be written, for example when storage is full.
+   */
+  fun spool(
+    open: () -> InputStream,
+    spool: File,
+  ): RejectReason? {
+    val input =
+      try {
+        open()
+      } catch (e: IOException) {
+        return RejectReason.UNREADABLE
+      } catch (e: SecurityException) {
+        return RejectReason.UNREADABLE
+      }
+    val copied =
+      try {
+        openSpool(spool).use { copyCapped(input, it) }
+      } catch (e: SourceReadException) {
+        return RejectReason.UNREADABLE
+      } finally {
+        closeSource(input)
+      }
+    return when {
+      copied == 0L -> RejectReason.EMPTY
+      copied > maxSourceBytes -> RejectReason.TOO_LARGE
+      else -> null
+    }
+  }
+
+  /**
+   * Imports a source that [spool] copied completely into [spooled], which stays in place for the
+   * caller to delete. [mimeType] is used as in [importImage].
+   *
+   * @throws IOException if [target] cannot be written.
+   */
+  fun importSpooled(
+    spooled: File,
+    mimeType: String?,
+    target: File,
+  ): StripResult = importFile(spooled, mimeType, target)
 
   /**
    * Imports a camera capture already written to [capture] (for example by CameraX, which records
@@ -146,6 +184,7 @@ class MetadataStripper(
     val buffer = ByteArray(COPY_BUFFER)
     var total = 0L
     while (total <= maxSourceBytes) {
+      if (Thread.interrupted()) throw InterruptedException("copy of the picked image was cancelled")
       val read =
         try {
           input.read(buffer)
@@ -159,6 +198,15 @@ class MetadataStripper(
       total += read
     }
     return total
+  }
+
+  /** Closes a source that was read; a provider's close error cannot spoil the copy already made. */
+  private fun closeSource(input: InputStream) {
+    try {
+      input.close()
+    } catch (_: IOException) {
+      // The copy is complete or already rejected; nothing depends on the close.
+    }
   }
 
   private fun importFile(
