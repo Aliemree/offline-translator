@@ -74,20 +74,37 @@ pub fn ocr_page_lines(
     // the duration of this call (a locked bitmap of these dimensions).
     let bytes = unsafe { std::slice::from_raw_parts(pixels_addr as *const u8, len) }.to_vec();
     let image = rgba_image(bytes, width, height)?;
-    let threads = catalog.session().cpu_topology().performance_cores();
+    let (lines, _) = recognize_lines(&catalog, &image, language_code, latin_v5)?;
+    Ok(to_ocr_lines(lines))
+}
 
-    let lines = match latin_v5 {
+/// Detects and recognises the text lines of one page image in a single pass,
+/// with the recognizer script used for each line (1:1 with the lines).
+///
+/// With `latin_v5`, every line is read with the Latin v5 recognizer. Without
+/// it, the catalog engine reads lines with the recognizer for
+/// `language_code`, or routes each line by script when no language is given.
+/// Dropped boxes come back as lines with empty text.
+pub(crate) fn recognize_lines(
+    catalog: &CatalogHandle,
+    image: &DynamicImage,
+    language_code: Option<String>,
+    latin_v5: Option<LatinV5Models>,
+) -> Result<(Vec<RecognizedTextLine>, Vec<PpocrScript>), CatalogError> {
+    let threads = catalog.session().cpu_topology().performance_cores();
+    match latin_v5 {
         Some(models) => {
             let engine = latin_v5_engine(models, threads)?;
-            let boxes = engine.detect_only_image(&image, PpocrProfile::Still)?;
+            let boxes = engine.detect_only_image(image, PpocrProfile::Still)?;
             let scripts = vec![PpocrScript::Latin; boxes.len()];
-            engine.recognize_text_in_boxes_image(
-                &image,
+            let lines = engine.recognize_text_in_boxes_image(
+                image,
                 &boxes,
                 &scripts,
                 PpocrProfile::Still,
                 None,
-            )?
+            )?;
+            Ok((lines, scripts))
         }
         None => {
             let snapshot = catalog.snapshot();
@@ -96,7 +113,7 @@ pub fn ocr_page_lines(
                 .unwrap_or_else(PoisonError::into_inner)
                 .get_or_insert_with(|| OcrEngine::new(threads))
                 .engine(&snapshot)?;
-            let boxes = engine.detect_only_image(&image, PpocrProfile::Still)?;
+            let boxes = engine.detect_only_image(image, PpocrProfile::Still)?;
             let scripts = match language_code {
                 Some(code) => {
                     let script =
@@ -104,20 +121,20 @@ pub fn ocr_page_lines(
                     vec![script; boxes.len()]
                 }
                 None => {
-                    let predictions = engine.classify_text_boxes_image(&image, &boxes, None)?;
+                    let predictions = engine.classify_text_boxes_image(image, &boxes, None)?;
                     route_ppocr_predictions(&engine, &predictions, &boxes)?
                 }
             };
-            engine.recognize_text_in_boxes_image(
-                &image,
+            let lines = engine.recognize_text_in_boxes_image(
+                image,
                 &boxes,
                 &scripts,
                 PpocrProfile::Still,
                 None,
-            )?
+            )?;
+            Ok((lines, scripts))
         }
-    };
-    Ok(to_ocr_lines(lines))
+    }
 }
 
 /// Drops both cached OCR engines so their models leave memory; the next

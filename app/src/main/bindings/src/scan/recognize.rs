@@ -1,0 +1,530 @@
+//! Printed text recognition of a processed page with word boxes.
+//!
+//! Detection and recognition run once through the book OCR engine (the same
+//! cached models the reader uses). Word boxes come from the recognizer's
+//! per-character firing positions along each line; a line whose firings do
+//! not match its text gets boxes spread over the line in proportion to the
+//! number of letters.
+
+use std::path::Path;
+use std::sync::Arc;
+
+use image::DynamicImage;
+use translator::OrientedRect;
+use translator::PpocrScript;
+use translator::doc_align::{DocumentPoint, DocumentQuad};
+use translator::ocr::RecognizedTextLine;
+
+use super::pdf_writer::decode_processed;
+use super::recognized::{RecognizedLine, RecognizedPage, RecognizedWord, TextDirection, WordLevel};
+use super::{CancelToken, ScanError};
+use crate::book_ocr::{LatinV5Models, recognize_lines};
+use crate::uniffi_catalog::{CatalogError, CatalogHandle};
+
+/// Identifier stored with every page this recognizer reads.
+pub const PRINTED_RECOGNIZER_ID: &str = "printed-ppocr";
+
+/// Recognises the printed text of a processed page.
+///
+/// With `latin_v5`, every line is read with the Latin v5 recognizer;
+/// otherwise the catalog recognizer for `language_code` is used, or each line
+/// is routed by script when no language is given. Printed words carry the
+/// confidence of their line and the level `Ok`: the recognizer reports no
+/// per-word confidence.
+#[uniffi::export]
+pub fn recognize_printed_page(
+    catalog: Arc<CatalogHandle>,
+    processed_path: String,
+    language_code: Option<String>,
+    latin_v5: Option<LatinV5Models>,
+    cancel: Arc<CancelToken>,
+) -> Result<RecognizedPage, ScanError> {
+    cancel.check()?;
+    let decoded = decode_processed(Path::new(&processed_path))?;
+    let (width, height) = (decoded.width(), decoded.height());
+    let image = DynamicImage::ImageRgb8(decoded.into_rgb8());
+    cancel.check()?;
+    let version = if latin_v5.is_some() {
+        "ppocr-latin-v5"
+    } else {
+        "ppocr-catalog"
+    };
+    let (lines, scripts) =
+        recognize_lines(&catalog, &image, language_code, latin_v5).map_err(scan_error)?;
+    drop(image);
+    cancel.check()?;
+    Ok(RecognizedPage {
+        recognizer_id: PRINTED_RECOGNIZER_ID.to_string(),
+        recognizer_version: version.to_string(),
+        width,
+        height,
+        lines: lines
+            .iter()
+            .zip(scripts)
+            .filter(|(line, _)| !line.text.trim().is_empty())
+            .map(|(line, script)| printed_line(line, script))
+            .collect(),
+    })
+}
+
+/// Engine errors without their messages, which can name model files.
+fn scan_error(err: CatalogError) -> ScanError {
+    match err {
+        CatalogError::Cancelled => ScanError::Cancelled,
+        CatalogError::MissingAsset { .. } => ScanError::Model {
+            reason: "OCR model missing".to_string(),
+        },
+        CatalogError::Other { .. } => ScanError::Model {
+            reason: "OCR failed".to_string(),
+        },
+    }
+}
+
+fn printed_line(line: &RecognizedTextLine, script: PpocrScript) -> RecognizedLine {
+    let rtl = script.is_rtl();
+    let words = line_words(line, rtl)
+        .into_iter()
+        .map(|(text, quad)| RecognizedWord {
+            text,
+            quad,
+            confidence: line.confidence,
+            level: WordLevel::Ok,
+        })
+        .collect();
+    RecognizedLine {
+        words,
+        direction: if rtl {
+            TextDirection::Rtl
+        } else {
+            TextDirection::Ltr
+        },
+        script: script.as_slug().to_string(),
+        line_confidence: line.confidence,
+        quad: quad_of(&line.oriented_box),
+    }
+}
+
+/// Splits a line into words in logical order, each with its box.
+///
+/// The firings are in visual order along the line, 1:1 with the visually
+/// ordered characters (the logical text reversed for right-to-left lines),
+/// and `at` is the firing position as a fraction of the line width. A word
+/// spans `[at(first) − d/2, at(last) + d/2]`, where `d` is the median gap
+/// between neighbouring firings of the line, each side shortened to half the
+/// gap to the neighbouring firing when that gap is smaller than `d`. When the firings are missing or
+/// do not match the text, each character gets an equal share of the line.
+pub(crate) fn line_words(line: &RecognizedTextLine, rtl: bool) -> Vec<(String, DocumentQuad)> {
+    let visual: Vec<char> = if rtl {
+        line.text.chars().rev().collect()
+    } else {
+        line.text.chars().collect()
+    };
+    let firings_match = !line.visual_firings.is_empty()
+        && line.visual_firings.len() == visual.len()
+        && line
+            .visual_firings
+            .iter()
+            .zip(&visual)
+            .all(|(f, &c)| char::from_u32(f.ch) == Some(c));
+    let spans: Vec<(f32, f32)> = if firings_match {
+        let at: Vec<f32> = line.visual_firings.iter().map(|f| f.at).collect();
+        let d = median_gap(&at, visual.len());
+        // Half a median gap on each side, but never past the midpoint to a
+        // neighbouring firing: narrow letters next to a space would otherwise
+        // stretch the word over the space.
+        (0..at.len())
+            .map(|i| {
+                let before = i
+                    .checked_sub(1)
+                    .map_or(d, |p| (at[i] - at[p]).clamp(0.0, d));
+                let after = at.get(i + 1).map_or(d, |&n| (n - at[i]).clamp(0.0, d));
+                (at[i] - before * 0.5, at[i] + after * 0.5)
+            })
+            .collect()
+    } else {
+        let n = visual.len().max(1) as f32;
+        (0..visual.len())
+            .map(|i| (i as f32 / n, (i + 1) as f32 / n))
+            .collect()
+    };
+
+    let mut words = Vec::new();
+    let mut start: Option<usize> = None;
+    for i in 0..=visual.len() {
+        let is_space = visual.get(i).is_none_or(|c| c.is_whitespace());
+        match (start, is_space) {
+            (None, false) => start = Some(i),
+            (Some(s), true) => {
+                let x0 = spans[s].0.clamp(0.0, 1.0) * line.oriented_box.width;
+                let x1 = spans[i - 1].1.clamp(0.0, 1.0) * line.oriented_box.width;
+                let glyphs = &visual[s..i];
+                let text: String = if rtl {
+                    glyphs.iter().rev().collect()
+                } else {
+                    glyphs.iter().collect()
+                };
+                words.push((text, quad_of(&line.oriented_box.subspan(x0, x1))));
+                start = None;
+            }
+            _ => {}
+        }
+    }
+    if rtl {
+        // Visual order runs right to left in reading order.
+        words.reverse();
+    }
+    words
+}
+
+/// Median of the positive gaps between neighbouring firings; a line with a
+/// single character gets the share of one character of the line.
+fn median_gap(at: &[f32], chars: usize) -> f32 {
+    let mut gaps: Vec<f32> = at
+        .windows(2)
+        .map(|w| w[1] - w[0])
+        .filter(|g| *g > 0.0)
+        .collect();
+    if gaps.is_empty() {
+        return 1.0 / chars.max(1) as f32;
+    }
+    gaps.sort_by(f32::total_cmp);
+    let mid = gaps.len() / 2;
+    if gaps.len() % 2 == 0 {
+        (gaps[mid - 1] + gaps[mid]) * 0.5
+    } else {
+        gaps[mid]
+    }
+}
+
+fn quad_of(rect: &OrientedRect) -> DocumentQuad {
+    DocumentQuad::from_corners(rect.corners().map(|(x, y)| DocumentPoint { x, y }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use translator::Rect;
+    use translator::ocr::CharFiring;
+
+    fn line(text: &str, left: u32, width: u32, firings: Vec<CharFiring>) -> RecognizedTextLine {
+        let rect = Rect {
+            left,
+            top: 50,
+            right: left + width,
+            bottom: 80,
+        };
+        RecognizedTextLine {
+            rect,
+            oriented_box: OrientedRect::axis_aligned(rect),
+            text: text.to_string(),
+            confidence: 0.8,
+            source_code: None,
+            firings: Vec::new(),
+            visual_firings: firings,
+        }
+    }
+
+    /// Firings at the centre of each of `n` equal cells.
+    fn even_firings(visual: &str) -> Vec<CharFiring> {
+        let n = visual.chars().count() as f32;
+        visual
+            .chars()
+            .enumerate()
+            .map(|(i, c)| CharFiring {
+                ch: c as u32,
+                at: (i as f32 + 0.5) / n,
+            })
+            .collect()
+    }
+
+    fn x_span(quad: &DocumentQuad) -> (f32, f32) {
+        (quad.top_left.x, quad.top_right.x)
+    }
+
+    fn assert_span(quad: &DocumentQuad, x0: f32, x1: f32) {
+        let (a, b) = x_span(quad);
+        assert!(
+            (a - x0).abs() < 0.01 && (b - x1).abs() < 0.01,
+            "span {a}..{b}, expected {x0}..{x1}"
+        );
+        assert!((quad.top_left.y - 50.0).abs() < 0.01);
+        assert!((quad.bottom_left.y - 80.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn words_from_firings_split_on_spaces() {
+        let text = "Bugün sabah";
+        let words = line_words(&line(text, 100, 220, even_firings(text)), false);
+        let texts: Vec<&str> = words.iter().map(|(t, _)| t.as_str()).collect();
+        assert_eq!(texts, ["Bugün", "sabah"]);
+        // Eleven cells of 20 px: "Bugün" covers cells 0–4, "sabah" 6–10.
+        assert_span(&words[0].1, 100.0, 200.0);
+        assert_span(&words[1].1, 220.0, 320.0);
+    }
+
+    #[test]
+    fn word_span_uses_the_median_firing_gap() {
+        // Uneven firings: the median gap (0.1) sets the half-cell margin
+        // around the first and last firing of each word.
+        let firings = [
+            ('a', 0.10),
+            ('b', 0.20),
+            (' ', 0.30),
+            ('c', 0.60),
+            ('d', 0.70),
+        ]
+        .map(|(c, at)| CharFiring { ch: c as u32, at })
+        .to_vec();
+        let words = line_words(&line("ab cd", 0, 1000, firings), false);
+        assert_eq!(words.len(), 2);
+        assert_span(&words[0].1, 50.0, 250.0);
+        assert_span(&words[1].1, 550.0, 750.0);
+    }
+
+    #[test]
+    fn word_edges_stop_halfway_to_a_close_space() {
+        // Median gap 0.1; the space fires 0.04 before "c" and 0.04 after "b",
+        // so both words stop 0.02 short of it instead of 0.05.
+        let firings = [
+            ('a', 0.10),
+            ('b', 0.20),
+            (' ', 0.24),
+            ('c', 0.28),
+            ('d', 0.38),
+            ('e', 0.48),
+        ]
+        .map(|(c, at)| CharFiring { ch: c as u32, at })
+        .to_vec();
+        let words = line_words(&line("ab cde", 0, 1000, firings), false);
+        assert_span(&words[0].1, 50.0, 220.0);
+        assert_span(&words[1].1, 260.0, 530.0);
+    }
+
+    #[test]
+    fn empty_firings_spread_by_letters() {
+        let words = line_words(&line("ab cd", 0, 500, Vec::new()), false);
+        let texts: Vec<&str> = words.iter().map(|(t, _)| t.as_str()).collect();
+        assert_eq!(texts, ["ab", "cd"]);
+        assert_span(&words[0].1, 0.0, 200.0);
+        assert_span(&words[1].1, 300.0, 500.0);
+    }
+
+    #[test]
+    fn multi_chunk_line_spreads_by_letters() {
+        // Firings that do not line up with the text (a stitched multi-chunk
+        // line whose text was normalised) fall back to the letter spread.
+        let mut firings = even_firings("ab  cd");
+        firings.truncate(5);
+        let words = line_words(&line("ab cd", 0, 500, firings), false);
+        assert_span(&words[0].1, 0.0, 200.0);
+        assert_span(&words[1].1, 300.0, 500.0);
+    }
+
+    #[test]
+    fn rtl_words_keep_logical_text_and_visual_boxes() {
+        let logical = "كتاب جديد";
+        let visual: String = logical.chars().rev().collect();
+        let words = line_words(&line(logical, 0, 900, even_firings(&visual)), true);
+        let texts: Vec<&str> = words.iter().map(|(t, _)| t.as_str()).collect();
+        assert_eq!(texts, ["كتاب", "جديد"]);
+        // The first word in reading order sits at the right end of the line.
+        assert_span(&words[0].1, 500.0, 900.0);
+        assert_span(&words[1].1, 0.0, 400.0);
+    }
+
+    #[test]
+    fn tilted_line_words_follow_the_line_angle() {
+        let mut l = line("ab cd", 0, 500, Vec::new());
+        l.oriented_box.angle_radians = 2f32.to_radians();
+        let words = line_words(&l, false);
+        let q = &words[1].1;
+        let angle = (q.top_right.y - q.top_left.y).atan2(q.top_right.x - q.top_left.x);
+        assert!((angle - 2f32.to_radians()).abs() < 1e-4);
+        let width = (q.top_right.x - q.top_left.x).hypot(q.top_right.y - q.top_left.y);
+        assert!((width - 200.0).abs() < 0.01, "{width}");
+    }
+
+    #[test]
+    fn printed_line_carries_line_confidence_and_script() {
+        let text = "Bugün sabah";
+        let printed = printed_line(&line(text, 0, 220, even_firings(text)), PpocrScript::Latin);
+        assert_eq!(printed.direction, TextDirection::Ltr);
+        assert_eq!(printed.script, "latin");
+        assert_eq!(printed.words.len(), 2);
+        assert!(
+            printed
+                .words
+                .iter()
+                .all(|w| w.level == WordLevel::Ok && w.confidence == 0.8)
+        );
+        let arabic = printed_line(&line("كتاب", 0, 100, Vec::new()), PpocrScript::Arabic);
+        assert_eq!(arabic.direction, TextDirection::Rtl);
+    }
+
+    #[test]
+    fn engine_errors_never_carry_their_message() {
+        let err = scan_error(CatalogError::MissingAsset {
+            reason: "OCR model file missing: /data/user/0/x/rec.mnn".into(),
+        });
+        assert!(!err.to_string().contains("/data"), "{err}");
+        assert!(matches!(
+            scan_error(CatalogError::Cancelled),
+            ScanError::Cancelled
+        ));
+    }
+
+    /// Renders a Turkish line from a synthetic PDF as a 300 dpi processed
+    /// page, recognises it with the Latin v5 models under
+    /// `OKUMAHANE_OCR_MODELS` and checks each word box against the position
+    /// MuPDF reports for that word in the source PDF.
+    #[test]
+    #[ignore = "needs local OCR models"]
+    fn printed_recognizer_reads_rendered_page() {
+        use crate::book_translate::test_support::{catalog_handle, empty_base_dir};
+        use crate::test_pdf::{TestPage, write_test_pdf};
+        use mupdf::text_page::TextPageFlags;
+        use mupdf::{Colorspace, Document, Matrix};
+
+        let base = std::path::PathBuf::from(
+            std::env::var("OKUMAHANE_OCR_MODELS").expect("OKUMAHANE_OCR_MODELS"),
+        );
+        let path_of = |rel: &str| base.join(rel).to_string_lossy().into_owned();
+        let models = LatinV5Models {
+            detector_path: path_of("ppocr/PP-OCRv6/PP-OCRv6_tiny_det_int8.mnn"),
+            recognizer_path: path_of("ppocr/PP-OCRv5/latin_PP-OCRv5_mobile_rec_infer_int8.mnn"),
+            keys_path: path_of("ppocr/PP-OCRv5/latin_PP-OCRv5_keys.txt"),
+        };
+
+        let mut page = TestPage::a4();
+        page.texts
+            .push((72.0, 700.0, 28.0, "Kışın sabah çarşıya gittik"));
+        page.texts.push((72.0, 600.0, 28.0, "Bugün hava güzel"));
+        let pdf = write_test_pdf(&[page]);
+        let doc = Document::open(pdf.to_str().unwrap()).expect("open test pdf");
+        // Just under 300 dpi so the A4 page stays within the processed-page
+        // size limit (3508 px on the long side).
+        let scale = 3500.0 / 842.0;
+        let loaded = doc.load_page(0).expect("load page");
+        // Word boxes of the source text in processed-page pixels.
+        let mut truth: Vec<(String, [f32; 4])> = Vec::new();
+        let text_page = loaded
+            .to_text_page(TextPageFlags::ACCURATE_BBOXES)
+            .expect("text page");
+        for block in text_page.blocks() {
+            for l in block.lines() {
+                let mut current: Option<(String, [f32; 4])> = None;
+                let mut chars: Vec<_> = l.chars().map(|c| (c.char(), c.quad())).collect();
+                chars.push((Some(' '), chars[0].1.clone()));
+                for (c, q) in chars {
+                    let c = c.unwrap_or(' ');
+                    if c.is_whitespace() {
+                        truth.extend(current.take());
+                        continue;
+                    }
+                    let (t, b) = current.get_or_insert_with(|| {
+                        (String::new(), [f32::MAX, f32::MAX, f32::MIN, f32::MIN])
+                    });
+                    t.push(c);
+                    for p in [q.ul, q.ur, q.ll, q.lr] {
+                        b[0] = b[0].min(p.x * scale);
+                        b[1] = b[1].min(p.y * scale);
+                        b[2] = b[2].max(p.x * scale);
+                        b[3] = b[3].max(p.y * scale);
+                    }
+                }
+            }
+        }
+        let pixmap = loaded
+            .to_pixmap(
+                &Matrix::new_scale(scale, scale),
+                &Colorspace::device_gray(),
+                false,
+                false,
+            )
+            .expect("render page");
+        std::fs::remove_file(&pdf).ok();
+        let (w, h) = (pixmap.width(), pixmap.height());
+        let stride = pixmap.stride() as usize;
+        let samples = pixmap.samples();
+        let gray = image::GrayImage::from_fn(w, h, |x, y| {
+            image::Luma([samples[y as usize * stride + x as usize]])
+        });
+        let processed =
+            std::env::temp_dir().join(format!("okumahane-recognize-{}.png", std::process::id()));
+        gray.save(&processed).expect("write processed page");
+
+        let catalog = catalog_handle(&empty_base_dir());
+        let started = std::time::Instant::now();
+        let page = recognize_printed_page(
+            catalog.clone(),
+            processed.to_string_lossy().into_owned(),
+            Some("tr".into()),
+            Some(models.clone()),
+            CancelToken::new(),
+        )
+        .expect("recognize");
+        let elapsed = started.elapsed();
+
+        // The line export reads the same lines from the same pixels.
+        let rgba: Vec<u8> = gray
+            .pixels()
+            .flat_map(|p| [p[0], p[0], p[0], 255])
+            .collect();
+        let lines = crate::book_ocr::ocr_page_lines(
+            catalog,
+            rgba.as_ptr() as u64,
+            w,
+            h,
+            Some("tr".into()),
+            Some(models),
+        )
+        .expect("ocr lines");
+        std::fs::remove_file(&processed).ok();
+        assert_eq!(page.recognizer_id, PRINTED_RECOGNIZER_ID);
+        assert_eq!((page.width, page.height), (w, h));
+        let joined_words: Vec<String> = page
+            .lines
+            .iter()
+            .map(|l| {
+                l.words
+                    .iter()
+                    .map(|w| w.text.as_str())
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            })
+            .collect();
+        let line_texts: Vec<String> = lines.iter().map(|l| l.text.trim().to_string()).collect();
+        eprintln!("printed recognizer {w}x{h} in {elapsed:?}: {joined_words:?}");
+        let normalise = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");
+        assert_eq!(
+            joined_words
+                .iter()
+                .map(|s| normalise(s))
+                .collect::<Vec<_>>(),
+            line_texts.iter().map(|s| normalise(s)).collect::<Vec<_>>()
+        );
+
+        let mut matched = 0;
+        for word in page.lines.iter().flat_map(|l| &l.words) {
+            let Some((_, want)) = truth.iter().find(|(t, _)| *t == word.text) else {
+                eprintln!("no source word for {:?}", word.text);
+                continue;
+            };
+            let mut got = [f32::MAX, f32::MAX, f32::MIN, f32::MIN];
+            for p in word.quad.corners() {
+                got[0] = got[0].min(p.x);
+                got[1] = got[1].min(p.y);
+                got[2] = got[2].max(p.x);
+                got[3] = got[3].max(p.y);
+            }
+            let iw = (got[2].min(want[2]) - got[0].max(want[0])).max(0.0);
+            let ih = (got[3].min(want[3]) - got[1].max(want[1])).max(0.0);
+            let area = |r: [f32; 4]| (r[2] - r[0]) * (r[3] - r[1]);
+            let iou = iw * ih / (area(got) + area(*want) - iw * ih);
+            eprintln!("{:?}: IoU {iou:.3} got {got:?} want {want:?}", word.text);
+            assert!(iou >= 0.8, "{:?}: IoU {iou:.3}", word.text);
+            matched += 1;
+        }
+        assert!(matched >= 5, "only {matched} words matched the source");
+    }
+}

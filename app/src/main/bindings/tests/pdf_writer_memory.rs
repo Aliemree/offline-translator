@@ -121,6 +121,7 @@ fn write_document(
         mode: PdfPageMode::Image,
         verified: false,
         recognizer: None,
+        recognized: None,
     };
     let baseline = LIVE.load(Ordering::Relaxed);
     let mut peaks = Vec::with_capacity(pages);

@@ -14,6 +14,11 @@
 //! 300 dpi. Processed pages count as 300 dpi, so the page size depends only
 //! on the processed pixels, never on the preset.
 //!
+//! A `Hybrid` page draws the page image and, over it, the recognised words
+//! as an invisible text layer (see [`super::text_layer`]); the layer's font
+//! is written once per document. A hybrid page without a word to write is
+//! written as an image page and reported as not searchable.
+//!
 //! The document information holds only the producer, the creation date, the
 //! title, an optional subject and the origin. Nothing from the source
 //! images (EXIF, GPS, XMP, file names) reaches the file.
@@ -30,6 +35,10 @@ use image::{DynamicImage, ExtendedColorType, GrayImage, ImageEncoder, ImageReade
 
 use super::enhance::{MAX_LONG_SIDE, part_path};
 use super::g4::encode_g4;
+use super::recognized::RecognizedPage;
+use super::text_layer::{
+    FONT_RESOURCE, has_writable_words, hybrid_ops, write_glyphless_font_objects,
+};
 use super::{CancelToken, PageEncoding, ScanError};
 
 /// Resolution the processed pages are taken to have.
@@ -92,6 +101,9 @@ pub struct PdfPageInput {
     pub mode: PdfPageMode,
     pub verified: bool,
     pub recognizer: Option<String>,
+    /// Recognised words for a `Hybrid` page, in processed-page pixels.
+    #[uniffi(default = None)]
+    pub recognized: Option<RecognizedPage>,
 }
 
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
@@ -222,6 +234,9 @@ struct Session {
     catalog_id: u32,
     pages_id: u32,
     page_ids: Vec<u32>,
+    /// Text layer font, written with the first hybrid page.
+    font_id: Option<u32>,
+    searchable_pages: u32,
 }
 
 /// Writes a scanned document page by page. Dropping the writer before
@@ -269,8 +284,8 @@ impl ScanPdfWriter {
             .as_ref()
             .map(|session| session.preset)
             .ok_or_else(|| ScanError::invalid("writer is closed"))?;
-        if page.mode != PdfPageMode::Image {
-            return Err(ScanError::invalid("only image pages are supported"));
+        if page.mode == PdfPageMode::Text {
+            return Err(ScanError::invalid("text pages are not supported"));
         }
         let encoded = encode_page(
             Path::new(&page.processed_path),
@@ -278,16 +293,21 @@ impl ScanPdfWriter {
             preset,
             &cancel,
         )?;
+        let text_layer = match (&page.mode, &page.recognized) {
+            (PdfPageMode::Hybrid, Some(recognized)) => text_layer_ops(&encoded, recognized),
+            _ => None,
+        };
         cancel.check()?;
         let mut state = self.lock();
         let session = state
             .as_mut()
             .ok_or_else(|| ScanError::invalid("writer is closed"))?;
-        match write_image_page(session, &encoded, &page) {
+        let searchable = text_layer.is_some();
+        match write_image_page(session, &encoded, &page, text_layer.as_deref()) {
             Ok(bytes) => Ok(PageWriteResult {
                 pdf_pages: 1,
                 bytes,
-                searchable: false,
+                searchable,
             }),
             Err(err) => {
                 discard(state.take());
@@ -375,6 +395,8 @@ impl ScanPdfWriter {
                 catalog_id,
                 pages_id,
                 page_ids: Vec::new(),
+                font_id: None,
+                searchable_pages: 0,
             })),
         }))
     }
@@ -439,7 +461,7 @@ fn finish_session(mut session: Session) -> Result<PdfWriteSummary, ScanError> {
     Ok(PdfWriteSummary {
         page_count: count,
         bytes,
-        searchable_pages: 0,
+        searchable_pages: session.searchable_pages,
     })
 }
 
@@ -587,7 +609,7 @@ fn points(px: u32) -> f64 {
     px as f64 * 72.0 / PROCESSED_DPI as f64
 }
 
-fn decode_processed(path: &Path) -> Result<DynamicImage, ScanError> {
+pub(crate) fn decode_processed(path: &Path) -> Result<DynamicImage, ScanError> {
     let mut reader = ImageReader::open(path)
         .map_err(ScanError::io)?
         .with_guessed_format()
@@ -604,14 +626,39 @@ fn decode_processed(path: &Path) -> Result<DynamicImage, ScanError> {
     })
 }
 
+/// Text layer operators for `recognized` on this page, or `None` when the
+/// recognition does not belong to a page of this size or has no word to
+/// write (the page is then written as an image page).
+fn text_layer_ops(page: &EncodedPage, recognized: &RecognizedPage) -> Option<Vec<u8>> {
+    let same_page = recognized.width > 0
+        && points(recognized.width) == page.media_w
+        && points(recognized.height) == page.media_h;
+    if !same_page || !has_writable_words(recognized) {
+        return None;
+    }
+    let pt_per_px = 72.0 / PROCESSED_DPI as f32;
+    Some(hybrid_ops(recognized, page.media_h as f32, pt_per_px))
+}
+
 /// Writes the image, content and page objects of one page and returns the
-/// number of bytes written.
+/// number of bytes written. With `text_layer`, the page is a hybrid page:
+/// the operators are drawn after the image with the text layer font.
 fn write_image_page(
     session: &mut Session,
     page: &EncodedPage,
     input: &PdfPageInput,
+    text_layer: Option<&[u8]>,
 ) -> io::Result<u64> {
     let start = session.stream.position();
+    let font_id = match (text_layer, session.font_id) {
+        (Some(_), None) => {
+            let id = write_glyphless_font_objects(&mut session.stream)?;
+            session.font_id = Some(id);
+            Some(id)
+        }
+        (Some(_), Some(id)) => Some(id),
+        (None, _) => None,
+    };
     let image_id = session.stream.reserve();
     let content_id = session.stream.reserve();
     let page_id = session.stream.reserve();
@@ -639,13 +686,20 @@ fn write_image_page(
     session.stream.stream(image_id, &image_dict, &page.data)?;
 
     let (mw, mh) = (num(page.media_w), num(page.media_h));
-    let content = format!("q {mw} 0 0 {mh} 0 0 cm /Im0 Do Q");
-    session.stream.stream(content_id, "", content.as_bytes())?;
+    let mut content = format!("q {mw} 0 0 {mh} 0 0 cm /Im0 Do Q\n").into_bytes();
+    if let Some(ops) = text_layer {
+        content.extend_from_slice(ops);
+    }
+    session.stream.stream(content_id, "", &content)?;
 
+    let (fonts, mode) = match font_id {
+        Some(id) => (format!(" /Font << {FONT_RESOURCE} {id} 0 R >>"), "/Hybrid"),
+        None => (String::new(), "/Image"),
+    };
     let mut dict = format!(
         "<< /Type /Page /Parent {} 0 R /MediaBox [0 0 {mw} {mh}] \
-         /Resources << /XObject << /Im0 {image_id} 0 R >> >> /Contents {content_id} 0 R \
-         /OkumaHaneMode /Image /OkumaHaneVerified {}",
+         /Resources << /XObject << /Im0 {image_id} 0 R >>{fonts} >> /Contents {content_id} 0 R \
+         /OkumaHaneMode {mode} /OkumaHaneVerified {}",
         session.pages_id, input.verified
     );
     if let Some(recognizer) = &input.recognizer {
@@ -654,6 +708,9 @@ fn write_image_page(
     dict.push_str(" >>");
     session.stream.object(page_id, dict.as_bytes())?;
     session.page_ids.push(page_id);
+    if font_id.is_some() {
+        session.searchable_pages += 1;
+    }
     Ok(session.stream.position() - start)
 }
 
@@ -710,10 +767,10 @@ fn civil_from_days(days: i64) -> (i64, u32, u32) {
 }
 
 /// A number with at most four decimals and no trailing zeros.
-fn num(v: f64) -> String {
+pub(crate) fn num(v: f64) -> String {
     let s = format!("{v:.4}");
     let s = s.trim_end_matches('0').trim_end_matches('.');
-    if s.is_empty() || s == "-" {
+    if s.is_empty() || s == "-" || s == "-0" {
         "0".to_string()
     } else {
         s.to_string()
@@ -852,6 +909,7 @@ mod tests {
             mode: PdfPageMode::Image,
             verified: false,
             recognizer: None,
+            recognized: None,
         }
     }
 
@@ -1541,7 +1599,7 @@ mod tests {
     }
 
     #[test]
-    fn non_image_modes_and_empty_documents_are_rejected() {
+    fn text_mode_and_empty_documents_are_rejected() {
         let dir = temp_dir("modes");
         let src = dir.join("bw.png");
         write_png_gray(&src, &synthetic_bilevel(200, 280));
@@ -1552,14 +1610,12 @@ mod tests {
             QualityPreset::Balanced,
         )
         .unwrap();
-        for mode in [PdfPageMode::Hybrid, PdfPageMode::Text] {
-            let mut input = page(&src, PageEncoding::Bilevel);
-            input.mode = mode;
-            assert!(matches!(
-                writer.add_page(input, token()),
-                Err(ScanError::InvalidInput { .. })
-            ));
-        }
+        let mut input = page(&src, PageEncoding::Bilevel);
+        input.mode = PdfPageMode::Text;
+        assert!(matches!(
+            writer.add_page(input, token()),
+            Err(ScanError::InvalidInput { .. })
+        ));
         assert!(matches!(
             writer.finish(),
             Err(ScanError::InvalidInput { .. })
@@ -1655,5 +1711,407 @@ mod tests {
         assert_eq!(num(841.92), "841.92");
         assert_eq!(num(72.0), "72");
         assert_eq!(num(points(2480)), "595.2");
+        assert_eq!(num(-0.0), "0");
+        assert_eq!(num(-0.00001), "0");
+        assert_eq!(num(-0.5), "-0.5");
+    }
+
+    mod text_layer {
+        use super::*;
+        use crate::scan::recognized::{RecognizedLine, RecognizedWord, TextDirection, WordLevel};
+        use mupdf::text_page::TextPageFlags;
+        use translator::doc_align::{DocumentPoint, DocumentQuad};
+
+        /// Points per processed-page pixel.
+        const PT: f32 = 72.0 / 300.0;
+        const PAGE_W: u32 = 1200;
+        const PAGE_H: u32 = 900;
+
+        fn rect_quad(x0: f32, y0: f32, x1: f32, y1: f32) -> DocumentQuad {
+            DocumentQuad::from_corners(
+                [(x0, y0), (x1, y0), (x1, y1), (x0, y1)].map(|(x, y)| DocumentPoint { x, y }),
+            )
+        }
+
+        /// A `w` × `h` box centred on `(cx, cy)`, turned `deg` degrees
+        /// clockwise on screen (image y points down).
+        fn turned_quad(cx: f32, cy: f32, w: f32, h: f32, deg: f32) -> DocumentQuad {
+            let (s, c) = deg.to_radians().sin_cos();
+            let at = |dx: f32, dy: f32| DocumentPoint {
+                x: cx + dx * c - dy * s,
+                y: cy + dx * s + dy * c,
+            };
+            let (hw, hh) = (w / 2.0, h / 2.0);
+            DocumentQuad::from_corners([at(-hw, -hh), at(hw, -hh), at(hw, hh), at(-hw, hh)])
+        }
+
+        fn word(text: &str, quad: DocumentQuad, level: WordLevel) -> RecognizedWord {
+            RecognizedWord {
+                text: text.to_string(),
+                quad,
+                confidence: 0.9,
+                level,
+            }
+        }
+
+        fn line(words: Vec<RecognizedWord>, direction: TextDirection) -> RecognizedLine {
+            let quad = words.first().map(|w| w.quad.clone()).expect("a word");
+            RecognizedLine {
+                words,
+                direction,
+                script: "latin".into(),
+                line_confidence: 0.9,
+                quad,
+            }
+        }
+
+        fn recognized(lines: Vec<RecognizedLine>) -> RecognizedPage {
+            RecognizedPage {
+                recognizer_id: "printed-ppocr".into(),
+                recognizer_version: "test".into(),
+                width: PAGE_W,
+                height: PAGE_H,
+                lines,
+            }
+        }
+
+        /// Words laid out left to right on one line from `x`, each `w` px
+        /// wide with `gap` px between them.
+        fn row(texts: &[&str], x: f32, y: f32, w: f32, h: f32, gap: f32) -> Vec<RecognizedWord> {
+            texts
+                .iter()
+                .enumerate()
+                .map(|(i, t)| {
+                    let x0 = x + i as f32 * (w + gap);
+                    word(t, rect_quad(x0, y, x0 + w, y + h), WordLevel::Ok)
+                })
+                .collect()
+        }
+
+        struct Written {
+            dir: PathBuf,
+            out: PathBuf,
+            pages: Vec<PageWriteResult>,
+            summary: PdfWriteSummary,
+        }
+
+        impl Drop for Written {
+            fn drop(&mut self) {
+                std::fs::remove_dir_all(&self.dir).ok();
+            }
+        }
+
+        /// Writes one PDF page per entry from the same processed page.
+        fn write(tag: &str, pages: Vec<(PdfPageMode, Option<RecognizedPage>)>) -> Written {
+            let dir = temp_dir(tag);
+            let src = dir.join("page.png");
+            write_png_gray(&src, &synthetic_bilevel(PAGE_W, PAGE_H));
+            let out = dir.join("out.pdf");
+            let writer = ScanPdfWriter::create(
+                out.to_string_lossy().into_owned(),
+                meta("T"),
+                QualityPreset::Balanced,
+            )
+            .unwrap();
+            let pages = pages
+                .into_iter()
+                .map(|(mode, rec)| {
+                    let mut input = page(&src, PageEncoding::Bilevel);
+                    input.mode = mode;
+                    input.recognized = rec;
+                    writer.add_page(input, token()).unwrap()
+                })
+                .collect();
+            let summary = writer.finish().unwrap();
+            Written {
+                dir,
+                out,
+                pages,
+                summary,
+            }
+        }
+
+        fn hybrid(tag: &str, rec: RecognizedPage) -> Written {
+            write(tag, vec![(PdfPageMode::Hybrid, Some(rec))])
+        }
+
+        /// Characters of the first page, line by line, with their quads.
+        fn chars(path: &Path, flags: TextPageFlags) -> Vec<Vec<(char, mupdf::Quad)>> {
+            chars_at(path, 0, flags)
+        }
+
+        fn chars_at(
+            path: &Path,
+            page_no: i32,
+            flags: TextPageFlags,
+        ) -> Vec<Vec<(char, mupdf::Quad)>> {
+            let doc = Document::open(path.to_str().unwrap()).unwrap();
+            let text_page = doc.load_page(page_no).unwrap().to_text_page(flags).unwrap();
+            let mut lines = Vec::new();
+            for block in text_page.blocks() {
+                for l in block.lines() {
+                    lines.push(
+                        l.chars()
+                            .filter_map(|c| c.char().map(|ch| (ch, c.quad())))
+                            .collect(),
+                    );
+                }
+            }
+            lines
+        }
+
+        fn text(path: &Path, flags: TextPageFlags) -> String {
+            text_at(path, 0, flags)
+        }
+
+        fn text_at(path: &Path, page_no: i32, flags: TextPageFlags) -> String {
+            chars_at(path, page_no, flags)
+                .iter()
+                .map(|l| l.iter().map(|(c, _)| *c).collect::<String>())
+                .collect::<Vec<_>>()
+                .join("\n")
+        }
+
+        /// Extracted words with the bounding box `[x0, y0, x1, y1]` of their
+        /// character quads, in points with a top-left origin.
+        fn words(path: &Path) -> Vec<(String, [f32; 4])> {
+            let mut out = Vec::new();
+            for l in chars(path, TextPageFlags::ACCURATE_BBOXES) {
+                let mut current: Option<(String, [f32; 4])> = None;
+                for (c, q) in l.into_iter().chain([(
+                    ' ',
+                    mupdf::Quad::new(
+                        mupdf::Point::new(0.0, 0.0),
+                        mupdf::Point::new(0.0, 0.0),
+                        mupdf::Point::new(0.0, 0.0),
+                        mupdf::Point::new(0.0, 0.0),
+                    ),
+                )]) {
+                    if c.is_whitespace() {
+                        out.extend(current.take());
+                        continue;
+                    }
+                    let (text, b) = current.get_or_insert_with(|| {
+                        (String::new(), [f32::MAX, f32::MAX, f32::MIN, f32::MIN])
+                    });
+                    text.push(c);
+                    for p in [q.ul, q.ur, q.ll, q.lr] {
+                        b[0] = b[0].min(p.x);
+                        b[1] = b[1].min(p.y);
+                        b[2] = b[2].max(p.x);
+                        b[3] = b[3].max(p.y);
+                    }
+                }
+            }
+            out
+        }
+
+        fn quad_box_pt(q: &DocumentQuad) -> [f32; 4] {
+            let mut b = [f32::MAX, f32::MAX, f32::MIN, f32::MIN];
+            for p in q.corners() {
+                b[0] = b[0].min(p.x * PT);
+                b[1] = b[1].min(p.y * PT);
+                b[2] = b[2].max(p.x * PT);
+                b[3] = b[3].max(p.y * PT);
+            }
+            b
+        }
+
+        fn iou(a: [f32; 4], b: [f32; 4]) -> f32 {
+            let w = (a[2].min(b[2]) - a[0].max(b[0])).max(0.0);
+            let h = (a[3].min(b[3]) - a[1].max(b[1])).max(0.0);
+            let inter = w * h;
+            let area = |r: [f32; 4]| (r[2] - r[0]) * (r[3] - r[1]);
+            inter / (area(a) + area(b) - inter)
+        }
+
+        #[test]
+        fn turkish_text_round_trips_through_mupdf() {
+            let input = ["ılık", "İstanbul", "ŞĞÜÇÖ", "çarşıya"];
+            let rec = recognized(vec![line(
+                row(&input, 60.0, 100.0, 220.0, 60.0, 40.0),
+                TextDirection::Ltr,
+            )]);
+            let w = hybrid("tr", rec);
+            let extracted = text(&w.out, TextPageFlags::ACCURATE_BBOXES);
+            assert_eq!(extracted.trim(), "ılık İstanbul ŞĞÜÇÖ çarşıya");
+            assert!(extracted.contains('\u{0131}') && extracted.contains('\u{0130}'));
+            assert!(!extracted.contains("Istanbul") && !extracted.contains("i\u{0307}"));
+        }
+
+        #[test]
+        fn words_extract_separately() {
+            let rec = recognized(vec![line(
+                row(&["Bugün", "sabah"], 100.0, 200.0, 300.0, 70.0, 60.0),
+                TextDirection::Ltr,
+            )]);
+            let w = hybrid("sep", rec);
+            assert_eq!(
+                text(&w.out, TextPageFlags::ACCURATE_BBOXES).trim(),
+                "Bugün sabah"
+            );
+            // The space is a character of the layer, not one a reader infers
+            // from the gap.
+            assert_eq!(
+                text(
+                    &w.out,
+                    TextPageFlags::ACCURATE_BBOXES | TextPageFlags::INHIBIT_SPACES
+                )
+                .trim(),
+                "Bugün sabah"
+            );
+        }
+
+        #[test]
+        fn unreadable_word_absent_from_layer() {
+            let mut words = row(&["bir", "xq#", "kelime"], 100.0, 200.0, 200.0, 60.0, 40.0);
+            words[1].level = WordLevel::Unreadable;
+            let w = hybrid("unread", recognized(vec![line(words, TextDirection::Ltr)]));
+            assert_eq!(
+                text(&w.out, TextPageFlags::ACCURATE_BBOXES).trim(),
+                "bir kelime"
+            );
+        }
+
+        #[test]
+        fn extracted_word_boxes_match_ocr_boxes() {
+            let straight = row(&["Bugün", "sabah"], 100.0, 200.0, 300.0, 70.0, 60.0);
+            let tilted = vec![
+                word(
+                    "erken",
+                    turned_quad(300.0, 500.0, 280.0, 70.0, 2.0),
+                    WordLevel::Ok,
+                ),
+                word(
+                    "kalktım",
+                    // Next along the same 2° baseline.
+                    turned_quad(
+                        300.0 + 360.0 * 2f32.to_radians().cos(),
+                        500.0 + 360.0 * 2f32.to_radians().sin(),
+                        380.0,
+                        70.0,
+                        2.0,
+                    ),
+                    WordLevel::Ok,
+                ),
+            ];
+            let input: Vec<RecognizedWord> = straight.iter().chain(&tilted).cloned().collect();
+            let rec = recognized(vec![
+                line(straight, TextDirection::Ltr),
+                line(tilted, TextDirection::Ltr),
+            ]);
+            let w = hybrid("boxes", rec);
+            let found = words(&w.out);
+            assert_eq!(
+                found.iter().map(|(t, _)| t.as_str()).collect::<Vec<_>>(),
+                ["Bugün", "sabah", "erken", "kalktım"]
+            );
+            for (want, (text, got)) in input.iter().zip(&found) {
+                let expected = quad_box_pt(&want.quad);
+                let overlap = iou(expected, *got);
+                assert!(
+                    overlap >= 0.8,
+                    "{text}: IoU {overlap:.3}, expected {expected:?}, extracted {got:?}"
+                );
+            }
+        }
+
+        #[test]
+        fn render_is_pixel_identical_with_and_without_layer() {
+            let rec = recognized(vec![line(
+                row(
+                    &["Bugün", "sabah", "çarşıya"],
+                    100.0,
+                    200.0,
+                    300.0,
+                    70.0,
+                    60.0,
+                ),
+                TextDirection::Ltr,
+            )]);
+            let w = write(
+                "pix",
+                vec![(PdfPageMode::Image, None), (PdfPageMode::Hybrid, Some(rec))],
+            );
+            assert_eq!(
+                w.pages.iter().map(|p| p.searchable).collect::<Vec<_>>(),
+                [false, true]
+            );
+            let image = render_gray(&w.out, 0, 150.0);
+            let hybrid = render_gray(&w.out, 1, 150.0);
+            assert_eq!(image.dimensions(), hybrid.dimensions());
+            assert!(image == hybrid, "the text layer changed rendered pixels");
+        }
+
+        #[test]
+        fn arabic_rtl_word_round_trips_in_logical_order() {
+            let mut l = line(
+                vec![word(
+                    "كتاب",
+                    rect_quad(400.0, 300.0, 700.0, 380.0),
+                    WordLevel::Ok,
+                )],
+                TextDirection::Rtl,
+            );
+            l.script = "arabic".into();
+            let w = hybrid("rtl", recognized(vec![l]));
+            assert_eq!(text(&w.out, TextPageFlags::ACCURATE_BBOXES).trim(), "كتاب");
+        }
+
+        #[test]
+        fn hybrid_without_words_falls_back_to_image() {
+            let mut unreadable = row(&["xq"], 100.0, 200.0, 200.0, 60.0, 0.0);
+            unreadable[0].level = WordLevel::Unreadable;
+            let mut other_size = recognized(vec![line(
+                row(&["kelime"], 100.0, 200.0, 200.0, 60.0, 0.0),
+                TextDirection::Ltr,
+            )]);
+            other_size.width = PAGE_W * 2;
+            other_size.height = PAGE_H * 2;
+            let w = write(
+                "fallback",
+                vec![
+                    (PdfPageMode::Hybrid, None),
+                    (
+                        PdfPageMode::Hybrid,
+                        Some(recognized(vec![line(unreadable, TextDirection::Ltr)])),
+                    ),
+                    (PdfPageMode::Hybrid, Some(recognized(Vec::new()))),
+                    (PdfPageMode::Hybrid, Some(other_size)),
+                ],
+            );
+            assert!(w.pages.iter().all(|p| !p.searchable));
+            assert_eq!(w.summary.searchable_pages, 0);
+            let bytes = std::fs::read(&w.out).unwrap();
+            let pdf = String::from_utf8_lossy(&bytes);
+            assert_eq!(pdf.matches("/OkumaHaneMode /Image").count(), 4);
+            assert!(!pdf.contains("/Font"), "no font without a text layer");
+            for page in 0..4 {
+                assert_eq!(text_at(&w.out, page, TextPageFlags::ACCURATE_BBOXES), "");
+            }
+        }
+
+        #[test]
+        fn font_is_written_once_per_document() {
+            let rec = || {
+                recognized(vec![line(
+                    row(&["iki", "sayfa"], 100.0, 200.0, 200.0, 60.0, 40.0),
+                    TextDirection::Ltr,
+                )])
+            };
+            let w = write(
+                "font",
+                vec![
+                    (PdfPageMode::Hybrid, Some(rec())),
+                    (PdfPageMode::Hybrid, Some(rec())),
+                ],
+            );
+            assert_eq!(w.summary.searchable_pages, 2);
+            let bytes = std::fs::read(&w.out).unwrap();
+            let pdf = String::from_utf8_lossy(&bytes);
+            assert_eq!(pdf.matches("/FontFile2").count(), 1);
+            assert_eq!(pdf.matches("/OkumaHaneMode /Hybrid").count(), 2);
+            verify_scan_pdf(w.out.to_string_lossy().into_owned(), 2).unwrap();
+        }
     }
 }

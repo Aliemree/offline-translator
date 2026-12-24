@@ -63,6 +63,10 @@ fax = { version = "0.2", optional = true }
 fst = { version = "0.4", optional = true }
 serde = { version = "1", features = ["derive"] }
 
+[dev-dependencies]
+# Parses the generated text layer font in tests.
+ttf-parser = "0.25"
+
 [dependencies.translator]
 default-features = false
 git = "https://github.com/DavidVentura/translator-rs.git"
