@@ -67,6 +67,9 @@ UPSTREAM_GATED=(
   dev.davidv.translator.AidlTranslationServiceInstrumentedTest
   dev.davidv.translator.uiexport.UiExportInstrumentedTest
 )
+# The suites expect a fresh install; app state left by the library and example suites is
+# cleared so the gate runs under the same conditions as its local proof.
+adb shell pm clear dev.aliemree.okumahane || true
 adb logcat -c
 adb shell am instrument -w -r -e class "$(IFS=,; echo "${UPSTREAM_GATED[*]}")" "$RUNNER" \
   | tee "$REPORT_DIR/instrument-upstream.txt"

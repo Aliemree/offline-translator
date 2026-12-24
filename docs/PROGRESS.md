@@ -218,3 +218,11 @@ Kaynak: `.superpowers/sdd/2026-12-23-m3-m4-narration/` (defter, görev raporlar�
   - S1 satır ve cümlelerinde, S3 doğru metin satırlarında yanlış alıntı 0; S3 doğru metni 5/5 Osmanlıca.
   - Güney Azerbaycan Türkçesi paragrafı artık Kararsız (önce Osmanlıca; ayrı etiket yok).
 - Testler (ikinci düzeltme): `cargo test --lib ota::` 50 geçti, 1 yok sayıldı; `ota_eval` örnek testleri 16/16; clippy (R2) temiz.
+
+## 2026-12-24 — M5–M7 Task 1: CI test varlıkları ve upstream paketleri kapıda (yerel kanıt; CI kanıtı Task 9 push'unda; Tab A9 bekliyor)
+- Commitler: a6da70eb (varlık listesi, indirme betiği, liste testi, CI adımı), 971faf76 (kapı geçen paketlere daraltıldı) ve inceleme düzeltmesi (curl süre/boyut sınırı, gzip boyut kesmesi, tek `#` kuralı, kapı öncesi `pm clear`).
+- `.github/test-assets.txt`: en→es model, lex, vocab; boyut ve SHA-256 kurulu dosyanındır. `fetch-test-assets.sh` yalnız https, uyuşmayan dosyayı kurmaz, hata varsa çıkış 1.
+- Kanıt: `TestAssetListTest` 3/3 (önce 3/3 kırmızı); `#` parçalı URL satırında 3/3 kırmızı. Betik: taze 0, önbellek 0, bozuk özet 1, satır içi yorum 1, URL parçası 1, boyut sınırı aşımı 1 (curl 56), kesilen gzip boyut uyuşmazlığı 1.
+- Emülatör 5560 (arm64, emülatör, cihaz değil): `pm clear` sonrası AIDL 3/3 + UiExport 1/1 geçti.
+- Kapıda olmayan dört paket ve kök nedenleri DECISIONS'tadır. Taşınan: Task 2 (paylaşılan "Hello World" en/es kuruluyken İspanyolca etiketli aynı metin döner; İtalyanca uyarısız İspanyolca sayılır), Task 9 öncesi (dört paket düzeltilip kapıya eklenir ya da kök nedenle listelenir).
+- Bekliyor: CI önbellek/indirme adımının gerçek koşusu (Task 9 push), Tab A9 turu.

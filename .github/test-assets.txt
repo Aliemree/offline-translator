@@ -3,7 +3,7 @@
 # before it builds the androidTest APK; .github/scripts/fetch-test-assets.sh checks
 # every file and fails the build on any mismatch.
 #
-# Format: <sha256> <size> <url> <target>
+# Format: <sha256> <size> <url> <target>  ('#' only at the start of a comment line)
 #   sha256, size  of the file as installed at <target> (after gunzip for a .gz URL)
 #   url           https only; source is the upstream model catalog (index_v7.json)
 #   target        path from the repository root, under an ignored assets folder

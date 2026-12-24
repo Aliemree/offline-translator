@@ -77,6 +77,7 @@ class TestAssetListTest {
       .mapIndexedNotNull { index, raw ->
         val line = raw.trim()
         if (line.isEmpty() || line.startsWith("#")) return@mapIndexedNotNull null
+        assertTrue("line ${index + 1}: '#' is allowed only at the start of a comment line", '#' !in line)
         val fields = line.split(Regex("\\s+"))
         assertEquals("line ${index + 1}: expected <sha256> <size> <url> <target>", 4, fields.size)
         Row(index + 1, fields[0], fields[1], fields[2], fields[3])
