@@ -95,7 +95,10 @@ import dev.davidv.translator.library.narration.ui.rememberReaderNarration
 import dev.davidv.translator.library.reader.ReaderScreen
 import dev.davidv.translator.library.reader.ReaderViewModel
 import dev.davidv.translator.library.scan.capture.ScanCaptureScreen
+import dev.davidv.translator.library.scan.capture.ScanCaptureViewModel
 import dev.davidv.translator.library.scan.capture.ScanDraftsScreen
+import dev.davidv.translator.library.scan.editor.PageEditorScreen
+import dev.davidv.translator.library.scan.editor.PagePreviewScreen
 import dev.davidv.translator.library.scan.session.ScanKind
 import dev.davidv.translator.library.scan.session.ScanState
 import dev.davidv.translator.library.ui.LibraryScreen
@@ -876,6 +879,15 @@ fun TranslatorApp(
                 onScan = { navController.navigate("scan") },
               )
             }
+            // The page editor sits above the scanner that opened it, so the scanner's pages button
+            // returns to it instead of stacking another editor.
+            val openEditor: (String) -> Unit = { id ->
+              if (navController.previousBackStackEntry?.destination?.route == SCAN_PAGES_ROUTE) {
+                navController.popBackStack()
+              } else {
+                navController.navigate("scan/$id/pages")
+              }
+            }
             // "scan" opens the unfinished scans when there are any, else the camera for a new
             // document scan; "scan?kind=" starts a new scan of that kind.
             composable(
@@ -891,7 +903,12 @@ fun TranslatorApp(
             ) { entry ->
               val newKind = entry.arguments?.getString("kind")?.let { name -> ScanKind.entries.firstOrNull { it.name == name } }
               if (newKind != null) {
-                ScanCaptureScreen(sessionId = null, onOpenEditor = null, onBack = { navController.popBackStack() }, initialKind = newKind)
+                ScanCaptureScreen(
+                  sessionId = null,
+                  onOpenEditor = openEditor,
+                  onBack = { navController.popBackStack() },
+                  initialKind = newKind,
+                )
               } else {
                 val app = context.applicationContext as dev.davidv.translator.TranslatorApplication
                 // Decided once per visit, so the first photo of a new scan does not switch to the list.
@@ -906,14 +923,53 @@ fun TranslatorApp(
                       onNew = { kind -> navController.navigate("scan?kind=${kind.name}") },
                       onBack = { navController.popBackStack() },
                     )
-                  false -> ScanCaptureScreen(sessionId = null, onOpenEditor = null, onBack = { navController.popBackStack() })
+                  false -> ScanCaptureScreen(sessionId = null, onOpenEditor = openEditor, onBack = { navController.popBackStack() })
                   null -> Box(Modifier.fillMaxSize())
                 }
               }
             }
-            composable("scan/{sessionId}") { entry ->
+            // "pick=true" opens the gallery at once and "replace=<page id>" takes that page again;
+            // both return to the page editor when done.
+            composable(
+              "scan/{sessionId}?pick={pick}&${ScanCaptureViewModel.KEY_REPLACE}={${ScanCaptureViewModel.KEY_REPLACE}}",
+              arguments =
+                listOf(
+                  navArgument("pick") {
+                    type = NavType.BoolType
+                    defaultValue = false
+                  },
+                  navArgument(ScanCaptureViewModel.KEY_REPLACE) {
+                    type = NavType.StringType
+                    nullable = true
+                    defaultValue = null
+                  },
+                ),
+            ) { entry ->
               val sessionId = entry.arguments?.getString("sessionId") ?: return@composable
-              ScanCaptureScreen(sessionId = sessionId, onOpenEditor = null, onBack = { navController.popBackStack() })
+              ScanCaptureScreen(
+                sessionId = sessionId,
+                onOpenEditor = openEditor,
+                onBack = { navController.popBackStack() },
+                autoPick = entry.arguments?.getBoolean("pick") == true,
+              )
+            }
+            composable(SCAN_PAGES_ROUTE) { entry ->
+              val sessionId = entry.arguments?.getString("sessionId") ?: return@composable
+              PageEditorScreen(
+                sessionId = sessionId,
+                onAddCapture = { navController.navigate("scan/$sessionId") },
+                onAddGallery = { navController.navigate("scan/$sessionId?pick=true") },
+                // Without an export the editor shows no "Make PDF" button.
+                onExport = null,
+                onRecapture = { pageId -> navController.navigate("scan/$sessionId?${ScanCaptureViewModel.KEY_REPLACE}=$pageId") },
+                onPreview = { pageId -> navController.navigate("scan/$sessionId/pages/$pageId") },
+                onBack = { navController.popBackStack() },
+              )
+            }
+            composable("scan/{sessionId}/pages/{pageId}") { entry ->
+              val sessionId = entry.arguments?.getString("sessionId") ?: return@composable
+              val pageId = entry.arguments?.getString("pageId") ?: return@composable
+              PagePreviewScreen(sessionId = sessionId, pageId = pageId, onBack = { navController.popBackStack() })
             }
             composable("reader/{bookId}") { entry ->
               val bookId = entry.arguments?.getString("bookId") ?: return@composable
@@ -1002,3 +1058,6 @@ enum class StartScreen {
   Main,
   LiveCamera,
 }
+
+/** Route of the page editor; the scanner returns to it when it is the screen below. */
+private const val SCAN_PAGES_ROUTE = "scan/{sessionId}/pages"

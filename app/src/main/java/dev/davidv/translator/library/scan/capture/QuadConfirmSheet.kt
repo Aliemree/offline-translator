@@ -64,10 +64,10 @@ import uniffi.translator_align.DocumentQuad
 import java.io.File
 
 /** Longest side of the copy of the photo the outline is shown on; the original stays on disk. */
-private const val PREVIEW_MAX_SIDE = 1600
+internal const val PREVIEW_MAX_SIDE = 1600
 
 /** A downscaled copy of a page photo and the factor from original pixels to its pixels. */
-private class PreviewImage(
+internal class PreviewImage(
   val bitmap: Bitmap,
   val image: ImageBitmap,
   val scale: Float,
@@ -238,7 +238,7 @@ private fun OutlinePreview(
   }
 }
 
-private fun DocumentQuad.scaled(factor: Float): DocumentQuad =
+internal fun DocumentQuad.scaled(factor: Float): DocumentQuad =
   DocumentQuad(
     topLeft = DocumentPoint(topLeft.x * factor, topLeft.y * factor),
     topRight = DocumentPoint(topRight.x * factor, topRight.y * factor),
@@ -247,15 +247,18 @@ private fun DocumentQuad.scaled(factor: Float): DocumentQuad =
   )
 
 /**
- * Decodes [file] at a power-of-two reduction to at most about [PREVIEW_MAX_SIDE] pixels; null when
+ * Decodes [file] at a power-of-two reduction to at most about [maxSide] pixels; null when
  * it cannot be read or memory runs out.
  */
-private fun loadPreview(file: File): PreviewImage? {
+internal fun loadPreview(
+  file: File,
+  maxSide: Int = PREVIEW_MAX_SIDE,
+): PreviewImage? {
   val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
   BitmapFactory.decodeFile(file.path, bounds)
   if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
   var sample = 1
-  while (maxOf(bounds.outWidth, bounds.outHeight) / (sample * 2) >= PREVIEW_MAX_SIDE) sample *= 2
+  while (maxOf(bounds.outWidth, bounds.outHeight) / (sample * 2) >= maxSide) sample *= 2
   val options = BitmapFactory.Options().apply { inSampleSize = sample }
   val bitmap =
     try {

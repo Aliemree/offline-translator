@@ -109,6 +109,10 @@ data class PendingQuad(
  * is true while page outlines are being found. [outlineCheck] is false once the user chose "Always
  * accept" for good outlines. [pendingCount] is how many outlines wait for a check, [pendingQuad]
  * the first of them included.
+ *
+ * [replacePageNumber] is the number of the page a photo will replace, in replace mode. [taskDone]
+ * turns true once the photo of replace mode or the images of a pick are stored, so a scanner
+ * opened for that one task can return when nothing waits for the user any more.
  */
 data class CaptureUiState(
   val sessionId: String?,
@@ -124,6 +128,8 @@ data class CaptureUiState(
   val messageExtra: Int = 0,
   val outlineCheck: Boolean = true,
   val pendingCount: Int = 0,
+  val replacePageNumber: Int? = null,
+  val taskDone: Boolean = false,
 ) {
   val full: Boolean get() = pageCount >= ScanRepository.MAX_PAGES
 }
@@ -141,7 +147,9 @@ data class CaptureUiState(
  *
  * The session id and kind are kept in [savedState], so a scan started here continues in the same
  * draft when the process is recreated (for example after the photo picker or the system camera).
- * Under the navigation route `scan/{sessionId}` the handle already holds the id.
+ * Under the navigation route `scan/{sessionId}` the handle already holds the id. When the handle
+ * holds `replace` (a page id of that session), a photo replaces that page's original in place
+ * instead of being added; the old original stays until the new one is stored.
  */
 class ScanCaptureViewModel(
   private val repo: ScanRepository,
@@ -176,6 +184,10 @@ class ScanCaptureViewModel(
   private var pagesJob: Job? = null
   private var restoring: Job? = null
   private var opened = false
+  private val replacePageId: String? = savedState.get<String>(KEY_REPLACE)
+
+  /** True when a photo replaces an existing page instead of adding one. */
+  val replacing: Boolean get() = replacePageId != null
 
   init {
     savedState.get<String>(KEY_SESSION)?.let(::resume)
@@ -248,8 +260,9 @@ class ScanCaptureViewModel(
   }
 
   /**
-   * Stores a camera photo as the next page. [write] receives the file the photo goes to and must
-   * leave a complete image in it; it is not called when the session is full or storage is low.
+   * Stores a camera photo as the next page, or in replace mode as the new photo of the page being
+   * replaced. [write] receives the file the photo goes to and must leave a complete image in it;
+   * it is not called when the session is full or storage is low.
    */
   fun onCaptured(write: (File) -> Unit) {
     viewModelScope.launch {
@@ -259,13 +272,15 @@ class ScanCaptureViewModel(
         val result =
           try {
             // Failures of the camera's write are told apart from storage failures of the repository.
-            repo.addCapturedPage(current.id) { file ->
+            val cameraWrite: (File) -> Unit = { file ->
               try {
                 write(file)
               } catch (e: Exception) {
                 throw CameraWriteFailure(e)
               }
             }
+            val replacing = replacePageId
+            if (replacing != null) repo.replaceOriginal(replacing, cameraWrite) else repo.addCapturedPage(current.id, cameraWrite)
           } catch (e: CancellationException) {
             throw e
           } catch (e: CameraWriteFailure) {
@@ -279,7 +294,13 @@ class ScanCaptureViewModel(
         when (result) {
           is AddPageResult.Added -> {
             guarded { refreshPages(current) }
+            if (replacePageId != null) {
+              // A check still waiting for the old photo no longer describes the page.
+              synchronized(lock) { confirmQueue.removeAll { it.pageId == result.page.id } }
+              publishPending()
+            }
             detect(result.page, confirm = true)
+            if (replacePageId != null) mutableState.update { it.copy(taskDone = true) }
           }
           AddPageResult.SessionFull -> show(CaptureMessage.SESSION_FULL, ScanRepository.MAX_PAGES)
           AddPageResult.NoSpace -> show(CaptureMessage.NO_SPACE)
@@ -304,6 +325,7 @@ class ScanCaptureViewModel(
           refreshPages(current)
           report(result)
           detectMissing(current.id, confirm = false)
+          mutableState.update { it.copy(taskDone = true) }
         }
       } finally {
         mutableState.update { it.copy(busy = false) }
@@ -414,6 +436,8 @@ class ScanCaptureViewModel(
 
   // ---- internals ---------------------------------------------------------------------------
 
+  private fun detectKey(page: ScanPageEntity): String = page.id + "/" + page.originalName
+
   private suspend fun ensureSession(): ScanSessionEntity {
     restoring?.join()
     return sessionLock.withLock {
@@ -483,7 +507,10 @@ class ScanCaptureViewModel(
   ) {
     if (session?.id != current.id) return
     val pages = rows.map { CapturedPage(it.id, repo.files.original(current, it.originalName)) }
-    mutableState.update { it.copy(pageCount = pages.size, pages = pages, lastThumbnail = pages.lastOrNull()?.image) }
+    val replaceNumber = replacePageId?.let { id -> rows.indexOfFirst { it.id == id }.takeIf { it >= 0 }?.plus(1) }
+    mutableState.update {
+      it.copy(pageCount = pages.size, pages = pages, lastThumbnail = pages.lastOrNull()?.image, replacePageNumber = replaceNumber)
+    }
   }
 
   private fun report(result: ImportPickedResult) {
@@ -508,7 +535,9 @@ class ScanCaptureViewModel(
     confirm: Boolean,
   ) {
     synchronized(lock) {
-      if (!detecting.add(page.id)) return
+      // Keyed by photo: a page whose photo was replaced is detected again even while the
+      // detection of its old photo is still running.
+      if (!detecting.add(detectKey(page))) return
       mutableState.update { it.copy(detecting = true) }
     }
     viewModelScope.launch {
@@ -530,7 +559,8 @@ class ScanCaptureViewModel(
         val stored =
           guarded {
             repo.updatePage(page.id) {
-              if (it.quadSource != null) {
+              // An outline found on a photo that has since been replaced does not describe the page.
+              if (it.quadSource != null || it.originalName != page.originalName) {
                 null
               } else {
                 it.copy(
@@ -551,7 +581,7 @@ class ScanCaptureViewModel(
         }
       } finally {
         synchronized(lock) {
-          detecting.remove(page.id)
+          detecting.remove(detectKey(page))
           if (detecting.isEmpty()) mutableState.update { it.copy(detecting = false) }
         }
       }
@@ -586,6 +616,9 @@ class ScanCaptureViewModel(
     private const val KEY_PACK_OFFERED = "detect_pack_offered"
     private const val KEY_SESSION = "sessionId"
     private const val KEY_KIND = "captureKind"
+
+    /** Navigation argument naming the page a photo replaces. */
+    const val KEY_REPLACE = "replace"
     private const val TAG = "ScanCapture"
 
     /** Catalog kind of the document outline detector pack. */

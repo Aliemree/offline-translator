@@ -151,6 +151,12 @@ internal typealias CameraGate = @Composable (modifier: Modifier, content: @Compo
  *
  * [sessionId] continues a draft; null starts a new scan of [initialKind]. [onOpenEditor], when
  * given, opens the pages of the session.
+ *
+ * Opened for one task, the scanner returns by itself ([onBack]) once that task is done and no
+ * outline waits for a check: with [autoPick] it opens the gallery at once and returns after the
+ * picked images are stored (or at once when nothing is picked); in replace mode (see
+ * [ScanCaptureViewModel]) it returns after the new photo of the page is stored. Replace mode
+ * offers no gallery, because a pick adds pages instead of replacing one.
  */
 @Composable
 fun ScanCaptureScreen(
@@ -158,6 +164,7 @@ fun ScanCaptureScreen(
   onOpenEditor: ((String) -> Unit)?,
   onBack: () -> Unit,
   initialKind: ScanKind = ScanKind.DOCUMENT,
+  autoPick: Boolean = false,
 ) {
   val rationale = stringResource(R.string.scan_camera_permission_rationale)
   ScanCaptureScreen(
@@ -165,6 +172,7 @@ fun ScanCaptureScreen(
     onOpenEditor = onOpenEditor,
     onBack = onBack,
     initialKind = initialKind,
+    autoPick = autoPick,
     viewModel = viewModel(factory = ScanCaptureViewModel.factory()),
     cameraGate = { modifier, content -> CameraPermissionGate(rationale = rationale, modifier = modifier, content = content) },
   )
@@ -178,6 +186,7 @@ internal fun ScanCaptureScreen(
   initialKind: ScanKind,
   viewModel: ScanCaptureViewModel,
   cameraGate: CameraGate,
+  autoPick: Boolean = false,
 ) {
   val context = LocalContext.current
   val app = context.applicationContext as? TranslatorApplication
@@ -201,6 +210,7 @@ internal fun ScanCaptureScreen(
 
   val gallery =
     rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(MAX_PICK)) { uris ->
+      if (uris.isEmpty() && autoPick) onBack()
       if (uris.isNotEmpty()) {
         val resolver = context.contentResolver
         viewModel.onPicked(
@@ -218,6 +228,22 @@ internal fun ScanCaptureScreen(
       gallery.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
     } catch (_: ActivityNotFoundException) {
       viewModel.galleryUnavailable()
+    }
+  }
+
+  var autoPicked by rememberSaveable { mutableStateOf(false) }
+  LaunchedEffect(Unit) {
+    if (autoPick && !autoPicked) {
+      autoPicked = true
+      openGallery()
+    }
+  }
+  val returnWhenDone = autoPick || viewModel.replacing
+  var returned by remember { mutableStateOf(false) }
+  LaunchedEffect(state.taskDone, state.detecting, state.pendingQuad, state.busy) {
+    if (returnWhenDone && !returned && state.taskDone && !state.detecting && state.pendingQuad == null && !state.busy) {
+      returned = true
+      onBack()
     }
   }
 
@@ -353,7 +379,7 @@ internal fun ScanCaptureScreen(
               verticalArrangement = Arrangement.spacedBy(24.dp, Alignment.CenterVertically),
             ) {
               ShutterButton(enabled = canShoot, onClick = shoot)
-              GalleryButton(onClick = openGallery)
+              if (!viewModel.replacing) GalleryButton(onClick = openGallery)
             }
             PagesPanel(
               state = state,
@@ -370,7 +396,9 @@ internal fun ScanCaptureScreen(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
           ) {
-            Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) { GalleryButton(onClick = openGallery) }
+            Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+              if (!viewModel.replacing) GalleryButton(onClick = openGallery)
+            }
             ShutterButton(enabled = canShoot, onClick = shoot)
             Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) { PagesButton(state = state, onClick = openPages) }
           }
@@ -460,7 +488,7 @@ private fun CaptureTopBar(
         Icon(painterResource(R.drawable.arrow_back), contentDescription = stringResource(R.string.a11y_back), tint = OnCameraChrome)
       }
       Text(
-        stringResource(R.string.scan_title),
+        state.replacePageNumber?.let { stringResource(R.string.scan_replace_hint, it) } ?: stringResource(R.string.scan_title),
         style = MaterialTheme.typography.titleLarge,
         maxLines = 1,
         overflow = TextOverflow.Ellipsis,

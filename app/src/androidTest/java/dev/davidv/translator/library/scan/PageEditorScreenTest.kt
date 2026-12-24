@@ -1,0 +1,347 @@
+package dev.davidv.translator.library.scan
+
+import android.graphics.Bitmap
+import android.graphics.Color
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.size
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertHeightIsAtLeast
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertWidthIsAtLeast
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.DpSize
+import androidx.compose.ui.unit.dp
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import dev.davidv.translator.R
+import dev.davidv.translator.TranslatorApplication
+import dev.davidv.translator.library.scan.editor.PageEditorScreen
+import dev.davidv.translator.library.scan.editor.PageEditorViewModel
+import dev.davidv.translator.library.scan.editor.PagePreviewScreen
+import dev.davidv.translator.library.scan.session.AddPageResult
+import dev.davidv.translator.library.scan.session.QUAD_SOURCE_USER
+import dev.davidv.translator.library.scan.session.QuadJson
+import dev.davidv.translator.library.scan.session.ScanKind
+import dev.davidv.translator.library.scan.testing.FakeScanEngine
+import dev.davidv.translator.library.translate.HeavyWorkQueue
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.runBlocking
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.fail
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import uniffi.translator_align.DocumentPoint
+import uniffi.translator_align.DocumentQuad
+import java.io.File
+
+/**
+ * The page editor and the page preview on a device, with [FakeScanEngine] processing the pages of
+ * a four-page draft. Page photos are synthetic: each is a white sheet of a different tint on a dark
+ * desk, so the pages are told apart in screenshots.
+ */
+@RunWith(AndroidJUnit4::class)
+class PageEditorScreenTest {
+  @get:Rule
+  val compose = createComposeRule()
+
+  private val instrumentation = InstrumentationRegistry.getInstrumentation()
+  private val context = instrumentation.targetContext
+  private val app = context.applicationContext as TranslatorApplication
+  private val repo = app.scanRepository
+  private val engine = FakeScanEngine()
+  private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+  private val tempFiles = mutableListOf<File>()
+  private lateinit var sessionId: String
+  private lateinit var ids: List<String>
+
+  @Before
+  fun setUp() {
+    runBlocking {
+      repo.awaitStartupRepair()
+      val session = repo.createSession(ScanKind.DOCUMENT, "Editor test")
+      sessionId = session.id
+      ids =
+        (0 until 4).map { index ->
+          val photo = pagePhoto(index)
+          val added = repo.addCapturedPage(session.id) { photo.copyTo(it, overwrite = true) } as AddPageResult.Added
+          repo.updatePage(added.page.id) {
+            it.copy(quadJson = QuadJson.encode(QUAD), quadSource = "CLASSIC", processedVersion = it.processedVersion + 1)
+          }
+          added.page.id
+        }
+    }
+  }
+
+  @After
+  fun tearDown() {
+    scope.cancel()
+    runBlocking { repo.deleteDraft(sessionId) }
+    tempFiles.forEach { it.delete() }
+  }
+
+  // ---- fixtures ----------------------------------------------------------------------------
+
+  private fun pagePhoto(index: Int): File {
+    val bitmap = Bitmap.createBitmap(600, 800, Bitmap.Config.ARGB_8888)
+    bitmap.eraseColor(Color.DKGRAY)
+    val sheet = Color.rgb(255, 255 - index * 30, 255 - index * 50)
+    for (y in 80 until 720) for (x in 60 until 540) bitmap.setPixel(x, y, sheet)
+    return File(context.cacheDir, "editor-page-$index.jpg").apply {
+      outputStream().use { bitmap.compress(Bitmap.CompressFormat.JPEG, 90, it) }
+    }.also { tempFiles += it }
+  }
+
+  private fun order(): List<String> = runBlocking { repo.pages(sessionId) }.map { it.id }
+
+  private fun newViewModel() = PageEditorViewModel(sessionId, repo, engine, HeavyWorkQueue(Dispatchers.IO), scope)
+
+  /** Lays [content] out at [size] dp and [fontScale], scaling the density to fit the screen. */
+  @Composable
+  private fun Sized(
+    size: DpSize,
+    fontScale: Float = 1f,
+    content: @Composable () -> Unit,
+  ) {
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+      val scale = minOf(constraints.maxWidth / size.width.value, constraints.maxHeight / size.height.value)
+      CompositionLocalProvider(LocalDensity provides Density(scale, fontScale)) {
+        Box(Modifier.size(size)) { content() }
+      }
+    }
+  }
+
+  @Composable
+  private fun Editor(
+    viewModel: PageEditorViewModel,
+    onPreview: (String) -> Unit = {},
+  ) {
+    PageEditorScreen(
+      viewModel = viewModel,
+      onAddCapture = {},
+      onAddGallery = {},
+      onExport = null,
+      onRecapture = {},
+      onPreview = onPreview,
+      onBack = {},
+    )
+  }
+
+  private fun showEditor(size: DpSize = PHONE): PageEditorViewModel {
+    val viewModel = newViewModel()
+    compose.setContent { MaterialTheme { Sized(size) { Editor(viewModel) } } }
+    compose.waitUntil(TIMEOUT_MS) { viewModel.pages.value.size == 4 && viewModel.pages.value.none { it.processing } }
+    compose.waitForIdle()
+    return viewModel
+  }
+
+  private fun waitUntil(condition: () -> Boolean) {
+    val deadline = System.currentTimeMillis() + TIMEOUT_MS
+    while (!condition()) {
+      if (System.currentTimeMillis() > deadline) fail("condition not met within $TIMEOUT_MS ms")
+      Thread.sleep(50)
+    }
+  }
+
+  private val labelled =
+    SemanticsMatcher("has a label") { node ->
+      val config = node.config
+      !config.getOrNull(SemanticsProperties.ContentDescription).isNullOrEmpty() ||
+        !config.getOrNull(SemanticsProperties.Text).isNullOrEmpty()
+    }
+
+  // ---- tests -------------------------------------------------------------------------------
+
+  @Test
+  fun dragReorder() {
+    showEditor()
+    val first = ids[0]
+    val target = compose.onNodeWithTag("editor-page-2").fetchSemanticsNode().boundsInRoot.center
+    val start = compose.onNodeWithTag("editor-page-0").fetchSemanticsNode().boundsInRoot.center
+
+    val grid = compose.onNodeWithTag("editor-grid").fetchSemanticsNode().boundsInRoot.topLeft
+    compose.onNodeWithTag("editor-grid").performTouchInput {
+      val from = start - grid
+      val to = target - grid
+      down(from)
+      advanceEventTime(viewConfiguration.longPressTimeoutMillis + 200)
+      val steps = 20
+      for (step in 1..steps) {
+        moveTo(from + (to - from) * (step / steps.toFloat()))
+        advanceEventTime(16)
+      }
+      up()
+    }
+
+    waitUntil { order().indexOf(first) == 2 }
+    assertEquals(listOf(ids[1], ids[2], ids[0], ids[3]), order())
+  }
+
+  @Test
+  fun talkBackCustomActionsReorder() {
+    showEditor()
+    val front = context.getString(R.string.scan_move_front)
+    val end = context.getString(R.string.scan_move_end)
+
+    val actions = compose.onNodeWithTag("editor-page-3").fetchSemanticsNode().config[SemanticsActions.CustomActions]
+    assertEquals(listOf(front, end), actions.map { it.label })
+    compose.runOnIdle { actions.first { it.label == front }.action() }
+    waitUntil { order().first() == ids[3] }
+
+    val again = compose.onNodeWithTag("editor-page-1").fetchSemanticsNode().config[SemanticsActions.CustomActions]
+    compose.runOnIdle { again.first { it.label == end }.action() }
+    waitUntil { order().last() == ids[0] }
+    assertEquals(listOf(ids[3], ids[1], ids[2], ids[0]), order())
+  }
+
+  @Test
+  fun cropOpensQuadEditorAndSaves() {
+    showEditor()
+    val before = runBlocking { repo.pages(sessionId) }.first()
+
+    compose.onNodeWithTag("editor-crop").assertIsDisplayed().performClick()
+    compose.waitUntil(TIMEOUT_MS) { compose.onAllNodesWithTag("quad-corner-0").fetchSemanticsNodes().isNotEmpty() }
+    val corner = compose.onNodeWithTag("quad-corner-0").fetchSemanticsNode().boundsInRoot.center
+    val canvas = compose.onNodeWithTag("editor-crop-canvas").fetchSemanticsNode().boundsInRoot.topLeft
+    compose.onNodeWithTag("editor-crop-canvas").performTouchInput {
+      val from = corner - canvas
+      down(from)
+      for (step in 1..10) {
+        moveTo(from + Offset(step * 4f, step * 5f))
+        advanceEventTime(16)
+      }
+      up()
+    }
+    compose.onNodeWithTag("editor-crop-save").performClick()
+
+    waitUntil { runBlocking { repo.pages(sessionId) }.first().quadSource == QUAD_SOURCE_USER }
+    val after = runBlocking { repo.pages(sessionId) }.first()
+    val quad = QuadJson.decode(after.quadJson!!)!!
+    assertNotEquals(QUAD.topLeft, quad.topLeft)
+    assertEquals("only the dragged corner moves", QUAD.bottomRight, quad.bottomRight)
+    assertEquals(before.processedVersion + 1, after.processedVersion)
+    compose.onNodeWithTag("editor-crop-overlay").assertDoesNotExist()
+  }
+
+  @Test
+  fun undoBarRestoresPage() {
+    val viewModel = showEditor()
+
+    compose.onNodeWithTag("editor-page-1").performClick()
+    compose.onNodeWithTag("editor-delete").performClick()
+    compose.waitUntil(TIMEOUT_MS) { viewModel.pages.value.size == 3 }
+    compose.onNodeWithText(context.getString(R.string.scan_page_deleted)).assertIsDisplayed()
+    compose.onNodeWithText(context.getString(R.string.scan_undo)).assertIsDisplayed().performClick()
+
+    compose.waitUntil(TIMEOUT_MS) { viewModel.pages.value.size == 4 }
+    assertEquals(ids, viewModel.pages.value.map { it.id })
+    Thread.sleep(UNDO_WINDOW_MS + 1_000)
+    assertEquals("an undone delete is never committed", ids, order())
+    compose.waitForIdle()
+    compose.onAllNodesWithText(context.getString(R.string.scan_page_deleted)).assertCountEquals(0)
+  }
+
+  @Test
+  fun previewHoldShowsOriginal() {
+    val viewModel = newViewModel()
+    var previewing by mutableStateOf<String?>(null)
+    compose.setContent {
+      MaterialTheme {
+        Sized(PHONE) {
+          val page = previewing
+          if (page == null) Editor(viewModel, onPreview = { previewing = it }) else PagePreviewScreen(repo, sessionId, page, onBack = {})
+        }
+      }
+    }
+    compose.waitUntil(TIMEOUT_MS) { runBlocking { repo.pages(sessionId) }.all { it.processedName != null } }
+    // A tap selects a page and a second tap on the selected page opens it.
+    compose.onNodeWithTag("editor-page-0").performClick()
+    compose.waitUntil(TIMEOUT_MS) { previewing == ids[0] }
+
+    compose.waitUntil(TIMEOUT_MS) { compose.onAllNodesWithTag("preview-processed").fetchSemanticsNodes().isNotEmpty() }
+    compose.onNodeWithTag("preview-show-original").assertHeightIsAtLeast(48.dp).performTouchInput { down(center) }
+    compose.waitUntil(TIMEOUT_MS) { compose.onAllNodesWithTag("preview-original").fetchSemanticsNodes().isNotEmpty() }
+    compose.onNodeWithTag("preview-show-original").performTouchInput { up() }
+    compose.waitUntil(TIMEOUT_MS) { compose.onAllNodesWithTag("preview-processed").fetchSemanticsNodes().isNotEmpty() }
+  }
+
+  @Test
+  fun layoutPhoneAndTabletBothOrientations() {
+    val viewModel = newViewModel()
+    var size by mutableStateOf(PHONE)
+    compose.setContent { MaterialTheme { Sized(size, fontScale = 1.3f) { Editor(viewModel) } } }
+    compose.waitUntil(TIMEOUT_MS) { viewModel.pages.value.size == 4 }
+    for (current in listOf(PHONE, PHONE_LANDSCAPE, TABLET, TABLET_PORTRAIT)) {
+      size = current
+      compose.waitForIdle()
+      val tags =
+        listOf(
+          "editor-back",
+          "editor-add-capture",
+          "editor-add-gallery",
+          "editor-rotate",
+          "editor-crop",
+          "editor-mode",
+          "editor-adjust",
+          "editor-recapture",
+          "editor-delete",
+          "editor-page-0",
+        )
+      for (tag in tags) {
+        try {
+          compose
+            .onNodeWithTag(tag)
+            .assertIsDisplayed()
+            .assertHeightIsAtLeast(48.dp)
+            .assertWidthIsAtLeast(48.dp)
+            .assert(labelled)
+        } catch (e: AssertionError) {
+          throw AssertionError("$tag at $current: ${e.message}", e)
+        }
+      }
+      compose.onNodeWithText(context.getString(R.string.scan_pages_title, 4)).assertIsDisplayed()
+    }
+  }
+
+  private fun androidx.compose.ui.test.SemanticsNodeInteractionCollection.assertCountEquals(count: Int) {
+    assertEquals(count, fetchSemanticsNodes().size)
+  }
+
+  private companion object {
+    const val TIMEOUT_MS = 10_000L
+    const val UNDO_WINDOW_MS = 5_000L
+    val PHONE = DpSize(400.dp, 800.dp)
+    val PHONE_LANDSCAPE = DpSize(800.dp, 400.dp)
+    val TABLET = DpSize(1006.dp, 600.dp)
+    val TABLET_PORTRAIT = DpSize(600.dp, 1006.dp)
+    val QUAD = DocumentQuad(DocumentPoint(60f, 80f), DocumentPoint(540f, 80f), DocumentPoint(540f, 720f), DocumentPoint(60f, 720f))
+  }
+}

@@ -1,0 +1,348 @@
+package dev.davidv.translator.library.scan.editor
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Color
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.ViewModelStore
+import androidx.test.core.app.ApplicationProvider
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import dev.davidv.translator.library.data.OkumaHaneDatabase
+import dev.davidv.translator.library.data.ScanPageEntity
+import dev.davidv.translator.library.scan.engine.ScanEngine
+import dev.davidv.translator.library.scan.files.MetadataStripper
+import dev.davidv.translator.library.scan.session.AddPageResult
+import dev.davidv.translator.library.scan.session.FilterJson
+import dev.davidv.translator.library.scan.session.QUAD_SOURCE_USER
+import dev.davidv.translator.library.scan.session.QuadJson
+import dev.davidv.translator.library.scan.session.ScanFiles
+import dev.davidv.translator.library.scan.session.ScanKind
+import dev.davidv.translator.library.scan.session.ScanRepository
+import dev.davidv.translator.library.scan.testing.FakeScanEngine
+import dev.davidv.translator.library.translate.HeavyWorkQueue
+import dev.davidv.translator.storage.TempFileJanitor
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import org.junit.runner.RunWith
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import uniffi.bindings.CancelToken
+import uniffi.bindings.CancelTokenInterface
+import uniffi.bindings.ColorMode
+import uniffi.bindings.ProcessRequest
+import uniffi.bindings.ProcessedPageInfo
+import uniffi.bindings.ScanException
+import uniffi.translator_align.DocumentPoint
+import uniffi.translator_align.DocumentQuad
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+
+/**
+ * The page editor against a real repository (in-memory Room, temporary directories), the real
+ * heavy-work queue and [FakeScanEngine]. The view model runs in a [TestScope] whose clock is
+ * virtual, so the undo window is stepped exactly; Room and the queue still finish on their own
+ * threads, so every wait pumps the test dispatcher until the condition holds.
+ */
+@OptIn(ExperimentalCoroutinesApi::class)
+@RunWith(AndroidJUnit4::class)
+@Config(sdk = [34])
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+class PageEditorViewModelTest {
+  @get:Rule
+  val tmp = TemporaryFolder()
+
+  private lateinit var db: OkumaHaneDatabase
+  private lateinit var repo: ScanRepository
+  private val engine = FakeScanEngine()
+  private val heavy = HeavyWorkQueue(Dispatchers.IO)
+  private val testScope = TestScope(StandardTestDispatcher())
+  private val store = ViewModelStore()
+
+  @Before
+  fun setUp() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    db = OkumaHaneDatabase.inMemory(context)
+    repo =
+      ScanRepository(
+        db = db,
+        scanRoot = File(tmp.root, "scan"),
+        booksDir = tmp.newFolder("books"),
+        stripper = MetadataStripper(TempFileJanitor(File(tmp.root, "okumahane-tmp"))),
+        usableSpace = { Long.MAX_VALUE / 4 },
+      )
+  }
+
+  @After
+  fun tearDown() {
+    store.clear()
+    db.close()
+  }
+
+  // ---- fixtures ----------------------------------------------------------------------------
+
+  private fun jpeg(): ByteArray {
+    val bitmap = Bitmap.createBitmap(60, 80, Bitmap.Config.ARGB_8888)
+    bitmap.eraseColor(Color.WHITE)
+    return ByteArrayOutputStream().also { bitmap.compress(Bitmap.CompressFormat.JPEG, 90, it) }.toByteArray()
+  }
+
+  private val quad =
+    DocumentQuad(DocumentPoint(3f, 4f), DocumentPoint(57f, 4f), DocumentPoint(57f, 76f), DocumentPoint(3f, 76f))
+
+  /** A draft with [count] pages whose outlines are already found, as the scanner leaves them. */
+  private fun session(count: Int): Pair<String, List<String>> =
+    runBlocking {
+      val session = repo.createSession(ScanKind.DOCUMENT, "Scan")
+      val bytes = jpeg()
+      val ids =
+        (0 until count).map {
+          val added = repo.addCapturedPage(session.id) { file -> file.writeBytes(bytes) } as AddPageResult.Added
+          repo.updatePage(added.page.id) { page ->
+            page.copy(quadJson = QuadJson.encode(quad), quadSource = "CLASSIC", processedVersion = page.processedVersion + 1)
+          }
+          added.page.id
+        }
+      session.id to ids
+    }
+
+  private fun newViewModel(
+    sessionId: String,
+    scanEngine: ScanEngine = engine,
+  ): PageEditorViewModel =
+    ViewModelProvider(
+      store,
+      object : ViewModelProvider.Factory {
+        @Suppress("UNCHECKED_CAST")
+        override fun <T : ViewModel> create(modelClass: Class<T>): T =
+          PageEditorViewModel(sessionId, repo, scanEngine, heavy, testScope, undoWindowMs = UNDO_MS) as T
+      },
+    )[sessionId, PageEditorViewModel::class.java]
+
+  /** Runs the test dispatcher's due work until [condition] holds, without moving the virtual clock. */
+  private fun pumpUntil(condition: () -> Boolean) {
+    val deadline = System.currentTimeMillis() + TIMEOUT_MS
+    while (true) {
+      testScope.testScheduler.runCurrent()
+      if (condition()) return
+      check(System.currentTimeMillis() < deadline) { "condition not met within $TIMEOUT_MS ms" }
+      Thread.sleep(5)
+    }
+  }
+
+  private fun rows(sessionId: String): List<ScanPageEntity> = runBlocking { repo.pages(sessionId) }
+
+  private fun row(
+    sessionId: String,
+    pageId: String,
+  ): ScanPageEntity? = rows(sessionId).firstOrNull { it.id == pageId }
+
+  private fun processedFile(
+    sessionId: String,
+    page: ScanPageEntity,
+  ): File = repo.files.processed(sessionId, page.processedName!!)
+
+  private fun allProcessed(sessionId: String): Boolean = rows(sessionId).all { it.processedName != null }
+
+  private fun PageEditorViewModel.order(): List<String> = pages.value.map { it.id }
+
+  // ---- tests -------------------------------------------------------------------------------
+
+  @Test
+  fun moveReordersAndPersists() {
+    val (sessionId, ids) = session(4)
+    val vm = newViewModel(sessionId)
+    pumpUntil { vm.pages.value.size == 4 }
+
+    vm.move(ids[0], 2)
+
+    val expected = listOf(ids[1], ids[2], ids[0], ids[3])
+    pumpUntil { vm.order() == expected && rows(sessionId).map { it.id } == expected }
+    assertEquals(listOf(0, 1, 2, 3), vm.pages.value.map { it.index })
+    assertEquals("positions are stored", listOf(0, 1, 2, 3), rows(sessionId).map { it.position })
+
+    // A new editor reads the stored order.
+    store.clear()
+    val reopened = newViewModel(sessionId)
+    pumpUntil { reopened.pages.value.size == 4 }
+    assertEquals(expected, reopened.order())
+  }
+
+  @Test
+  fun accessibilityMovesToFrontAndEnd() {
+    val (sessionId, ids) = session(4)
+    val vm = newViewModel(sessionId)
+    pumpUntil { vm.pages.value.size == 4 }
+
+    vm.moveToFront(ids[2])
+    pumpUntil { rows(sessionId).map { it.id } == listOf(ids[2], ids[0], ids[1], ids[3]) }
+
+    vm.moveToEnd(ids[0])
+    val expected = listOf(ids[2], ids[1], ids[3], ids[0])
+    pumpUntil { rows(sessionId).map { it.id } == expected && vm.order() == expected }
+  }
+
+  @Test
+  fun rotateReprocessesWithNewVersion() {
+    val (sessionId, ids) = session(1)
+    val vm = newViewModel(sessionId)
+    pumpUntil { allProcessed(sessionId) }
+    val before = row(sessionId, ids[0])!!
+    val oldFile = processedFile(sessionId, before)
+    assertTrue(oldFile.isFile)
+    pumpUntil { vm.pages.value.single().let { !it.processing && it.thumbnail == oldFile } }
+
+    vm.rotate(ids[0])
+
+    pumpUntil { row(sessionId, ids[0])!!.let { it.rotation == 1 && it.processedName != null } }
+    val after = row(sessionId, ids[0])!!
+    assertEquals(before.processedVersion + 1, after.processedVersion)
+    assertEquals(ScanFiles.processedName(ids[0], after.processedVersion, "jpg"), after.processedName)
+    assertTrue(processedFile(sessionId, after).isFile)
+    assertFalse("the result of the old settings is removed", oldFile.exists())
+    val requests = engine.calls.filter { it.startsWith("process:") }
+    assertEquals("processed once per settings version", 2, requests.size)
+    pumpUntil { vm.pages.value.single().let { it.rotation == 1 && !it.processing } }
+  }
+
+  @Test
+  fun settingChangeCancelsPreviousProcessing() {
+    val (sessionId, ids) = session(1)
+    val gate = GatedEngine(engine)
+    val vm = newViewModel(sessionId, gate)
+    // The first run (stored settings) is held inside the engine.
+    pumpUntil { gate.started.get() == 1 }
+
+    val first = FilterJson.DEFAULT.copy(brightness = 0.2f)
+    val second = FilterJson.DEFAULT.copy(brightness = 0.4f, contrast = 1.5f)
+    vm.setFilters(ids[0], first)
+    vm.setFilters(ids[0], second)
+    // Released once the editor has seen the last setting, so every older run is known to be stale.
+    pumpUntil { vm.pages.value.single().filters == second && FilterJson.decode(row(sessionId, ids[0])!!.filterJson) == second }
+    gate.release.countDown()
+
+    pumpUntil { row(sessionId, ids[0])!!.processedName != null && heavy.isIdle() }
+    val done = row(sessionId, ids[0])!!
+    assertEquals("only the run with the last settings completes", 1, gate.completed.size)
+    assertEquals(second, gate.completed.single().params)
+    assertEquals(ScanFiles.processedName(ids[0], done.processedVersion, "jpg"), done.processedName)
+    assertEquals(1, repo.files.sessionDir(sessionId).listFiles()!!.count { it.name.startsWith(ScanFiles.PROCESSED_PREFIX) })
+    pumpUntil { !vm.pages.value.single().processing }
+  }
+
+  @Test
+  fun deleteIsOnlyCommittedAfterUndoWindow() {
+    val (sessionId, ids) = session(3)
+    val vm = newViewModel(sessionId)
+    pumpUntil { allProcessed(sessionId) && vm.pages.value.size == 3 }
+    val original = row(sessionId, ids[1])!!
+    val originalFile = repo.files.original(runBlocking { repo.session(sessionId)!! }, original.originalName)
+
+    vm.delete(ids[1])
+    pumpUntil { vm.order() == listOf(ids[0], ids[2]) }
+    assertEquals(ids[1], vm.pendingDelete.value)
+
+    testScope.testScheduler.advanceTimeBy(UNDO_MS - 100)
+    pumpUntil { true }
+    assertNotNull("the row stays during the undo window", row(sessionId, ids[1]))
+    assertTrue("the file stays during the undo window", originalFile.isFile)
+
+    vm.undoDelete()
+    pumpUntil { vm.order() == ids }
+    assertNull(vm.pendingDelete.value)
+    testScope.testScheduler.advanceTimeBy(UNDO_MS * 2)
+    pumpUntil { true }
+    assertNotNull("an undone delete is never committed", row(sessionId, ids[1]))
+
+    vm.delete(ids[1])
+    testScope.testScheduler.advanceTimeBy(UNDO_MS + 1)
+    // The repository deletes the row first and the files right after it.
+    pumpUntil { row(sessionId, ids[1]) == null && !originalFile.exists() }
+    assertEquals(listOf(0, 1), rows(sessionId).map { it.position })
+    pumpUntil { vm.pendingDelete.value == null && vm.order() == listOf(ids[0], ids[2]) }
+
+    // A delete still waiting when the editor goes away is committed then.
+    vm.delete(ids[2])
+    pumpUntil { vm.pendingDelete.value == ids[2] }
+    store.clear()
+    pumpUntil { row(sessionId, ids[2]) == null }
+    assertEquals(listOf(ids[0]), rows(sessionId).map { it.id })
+  }
+
+  @Test
+  fun processingFailureMarksPageNotLost() {
+    val (sessionId, ids) = session(2)
+    val failing = row(sessionId, ids[0])!!.originalName
+    engine.failProcess = { File(it.originalPath).name == failing }
+    val vm = newViewModel(sessionId)
+
+    pumpUntil { vm.pages.value.size == 2 && vm.pages.value[0].failed && !vm.pages.value[1].processing }
+    val failed = vm.pages.value[0]
+    assertFalse(failed.processing)
+    assertNotNull("the original stays visible", failed.thumbnail)
+    assertNotNull("the page is kept", row(sessionId, ids[0]))
+    assertNull(row(sessionId, ids[0])!!.processedName)
+    assertFalse(vm.pages.value[1].failed)
+
+    // A new setting tries again.
+    engine.failProcess = { false }
+    vm.setMode(ids[0], ColorMode.BLACK_WHITE)
+    pumpUntil { row(sessionId, ids[0])!!.processedName?.endsWith(".png") == true }
+    pumpUntil { vm.pages.value[0].let { !it.failed && it.mode == ColorMode.BLACK_WHITE && !it.processing } }
+  }
+
+  @Test
+  fun cropStoresTheUsersOutline() {
+    val (sessionId, ids) = session(1)
+    val vm = newViewModel(sessionId)
+    pumpUntil { allProcessed(sessionId) }
+    val edited = DocumentQuad(DocumentPoint(0f, 0f), DocumentPoint(60f, 2f), DocumentPoint(58f, 80f), DocumentPoint(1f, 79f))
+
+    vm.setQuad(ids[0], edited)
+
+    pumpUntil { row(sessionId, ids[0])!!.quadSource == QUAD_SOURCE_USER && row(sessionId, ids[0])!!.processedName != null }
+    assertEquals(edited, QuadJson.decode(row(sessionId, ids[0])!!.quadJson!!))
+  }
+
+  /** Holds every processing run until [release] opens, then answers as [inner] unless cancelled. */
+  private class GatedEngine(
+    private val inner: FakeScanEngine,
+  ) : ScanEngine by inner {
+    val release = CountDownLatch(1)
+    val started = AtomicInteger()
+    val completed = java.util.Collections.synchronizedList(ArrayList<ProcessRequest>())
+
+    override fun newCancelToken(): CancelToken = inner.newCancelToken()
+
+    override fun processPage(
+      request: ProcessRequest,
+      cancel: CancelTokenInterface,
+    ): ProcessedPageInfo {
+      started.incrementAndGet()
+      check(release.await(TIMEOUT_MS, TimeUnit.MILLISECONDS)) { "gate never opened" }
+      if (cancel.isCancelled()) throw ScanException.Cancelled()
+      return inner.processPage(request, cancel).also { completed += request }
+    }
+  }
+
+  private companion object {
+    const val TIMEOUT_MS = 10_000L
+    const val UNDO_MS = 5_000L
+  }
+}

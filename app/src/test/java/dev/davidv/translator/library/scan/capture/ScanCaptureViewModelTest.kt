@@ -12,6 +12,7 @@ import dev.davidv.translator.library.data.ScanPageEntity
 import dev.davidv.translator.library.scan.DetectorPolicy
 import dev.davidv.translator.library.scan.engine.ScanEngine
 import dev.davidv.translator.library.scan.files.MetadataStripper
+import dev.davidv.translator.library.scan.session.AddPageResult
 import dev.davidv.translator.library.scan.session.PickedImage
 import dev.davidv.translator.library.scan.session.QUAD_SOURCE_USER
 import dev.davidv.translator.library.scan.session.QuadJson
@@ -569,6 +570,73 @@ class ScanCaptureViewModelTest {
     val stored = pages(done.sessionId!!)
     assertEquals(3, stored.size)
     assertTrue("each page keeps its detected outline for the page editor", stored.all { it.quadSource == QuadSource.CLASSIC.name })
+  }
+
+  @Test
+  fun replaceModeTakesThePageAgainInPlace() {
+    val sessionId = runBlocking { repo.createSession(ScanKind.DOCUMENT, "Taslak").id }
+    val bytes = jpeg()
+    val ids =
+      List(3) {
+        (runBlocking { repo.addCapturedPage(sessionId) { file -> file.writeBytes(bytes) } } as AddPageResult.Added).page.id
+      }
+    val before = pages(sessionId)
+    val vm =
+      newViewModel(savedState = SavedStateHandle(mapOf("sessionId" to sessionId, ScanCaptureViewModel.KEY_REPLACE to ids[1])))
+    vm.open(sessionId, ScanKind.DOCUMENT)
+    assertTrue(vm.replacing)
+    assertEquals(2, vm.await { it.pageCount == 3 }.replacePageNumber)
+    assertFalse(vm.state.value.taskDone)
+
+    capture(vm)
+
+    val done = vm.await { it.taskDone }
+    assertEquals("no page is added", 3, done.pageCount)
+    waitUntil { pages(sessionId)[1].quadSource != null }
+    val after = pages(sessionId)
+    assertEquals(ids, after.map { it.id })
+    assertTrue("the page has a new photo", after[1].originalName != before[1].originalName)
+    assertEquals(before[0].originalName, after[0].originalName)
+    assertEquals(before[2].originalName, after[2].originalName)
+    assertNotNull("the new photo is checked like a capture", vm.await { it.pendingQuad != null }.pendingQuad)
+  }
+
+  @Test
+  fun replacedPhotoGetsItsOwnOutlineWhileTheOldOneIsStillBeingFound() {
+    val sessionId = runBlocking { repo.createSession(ScanKind.DOCUMENT, "Taslak").id }
+    val old = jpeg(60, 80)
+    val pageId = (runBlocking { repo.addCapturedPage(sessionId) { it.writeBytes(old) } } as AddPageResult.Added).page.id
+    // A narration job holds the queue, so the resumed draft's detection of the old photo waits.
+    val release = CompletableDeferred<Unit>()
+    val holder = GlobalScope.launch(Dispatchers.IO) { heavy.run(HeavyWorkQueue.PRIORITY_NARRATION) { release.await() } }
+    waitUntil { !heavy.isIdle() && heavy.waitingCount() == 0 }
+    val vm = newViewModel(savedState = SavedStateHandle(mapOf("sessionId" to sessionId, ScanCaptureViewModel.KEY_REPLACE to pageId)))
+    vm.open(sessionId, ScanKind.DOCUMENT)
+    vm.await { it.pageCount == 1 && it.detecting }
+
+    val replacement = jpeg(100, 50)
+    vm.onCaptured { it.writeBytes(replacement) }
+    vm.await { it.taskDone }
+    release.complete(Unit)
+    runBlocking { holder.join() }
+
+    val pending = vm.await { it.pendingQuad != null && !it.detecting }.pendingQuad!!
+    val stored = pages(sessionId).single()
+    val quad = QuadJson.decode(stored.quadJson!!)!!
+    assertEquals("the outline is the new photo's", 95f, quad.topRight.x, 0.01f)
+    assertEquals(quad, pending.quad)
+    assertEquals(stored.originalName, pending.image.name)
+  }
+
+  @Test
+  fun pickReportsItsTaskDone() {
+    val vm = newViewModel()
+    vm.startSession(ScanKind.DOCUMENT)
+    assertFalse(vm.replacing)
+
+    vm.onPicked(listOf(PickedImage({ ByteArrayInputStream(jpeg()) }, "image/jpeg")))
+
+    vm.await { it.taskDone && it.pageCount == 1 }
   }
 
   private companion object {

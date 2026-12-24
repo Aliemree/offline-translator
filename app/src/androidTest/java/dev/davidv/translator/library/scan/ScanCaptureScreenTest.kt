@@ -494,6 +494,43 @@ class ScanCaptureScreenTest {
         config.getOrNull(SemanticsProperties.Text).orEmpty().any { value in it.text }
     }
 
+  @Test
+  fun galleryOpenedFromThePageEditorAddsPagesAndReturns() {
+    val sessionId =
+      runBlocking {
+        val created = app.scanRepository.createSession(ScanKind.DOCUMENT, "Taslak")
+        val photo = pagePhoto("editor-draft-page.jpg")
+        app.scanRepository.addCapturedPage(created.id) { photo.copyTo(it, overwrite = true) }
+        created.id
+      }
+    val registry = PickerRegistry((1..2).map { Uri.fromFile(pagePhoto("editor-pick-$it.jpg")) })
+    var backs = 0
+    compose.setContent {
+      CompositionLocalProvider(LocalActivityResultRegistryOwner provides registryOwner(registry)) {
+        MaterialTheme {
+          Sized(PHONE) {
+            ScanCaptureScreen(
+              sessionId = sessionId,
+              onOpenEditor = null,
+              onBack = { backs++ },
+              initialKind = ScanKind.DOCUMENT,
+              viewModel = viewModel(factory = ScanCaptureViewModel.factory()),
+              cameraGate = grantedGate,
+              autoPick = true,
+            )
+          }
+        }
+      }
+    }
+
+    waitUntil { pageCount(sessionId) == 3 }
+    compose.waitUntil(TIMEOUT_MS) { backs > 0 }
+    compose.waitForIdle()
+    assertEquals("the gallery opens once by itself", 1, registry.launches)
+    assertEquals("the scanner returns once", 1, backs)
+    runBlocking { app.scanRepository.deleteDraft(sessionId) }
+  }
+
   private companion object {
     const val TIMEOUT_MS = 20_000L
     const val SAMPLE_RATE = 22050
