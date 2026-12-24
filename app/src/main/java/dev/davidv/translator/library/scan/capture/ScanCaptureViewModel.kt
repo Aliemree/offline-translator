@@ -2,7 +2,6 @@ package dev.davidv.translator.library.scan.capture
 
 import android.content.Context
 import android.content.SharedPreferences
-import android.graphics.BitmapFactory
 import android.util.Log
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
@@ -20,6 +19,8 @@ import dev.davidv.translator.library.scan.DetectorPolicy
 import dev.davidv.translator.library.scan.engine.ScanEngine
 import dev.davidv.translator.library.scan.session.AddPageResult
 import dev.davidv.translator.library.scan.session.ImportPickedResult
+import dev.davidv.translator.library.scan.session.OutlineResult
+import dev.davidv.translator.library.scan.session.PageOutlines
 import dev.davidv.translator.library.scan.session.PickedImage
 import dev.davidv.translator.library.scan.session.QUAD_SOURCE_USER
 import dev.davidv.translator.library.scan.session.QuadJson
@@ -27,10 +28,10 @@ import dev.davidv.translator.library.scan.session.ScanKind
 import dev.davidv.translator.library.scan.session.ScanRepository
 import dev.davidv.translator.library.scan.session.ScanState
 import dev.davidv.translator.library.scan.session.isNoSpace
+import dev.davidv.translator.library.scan.session.outlineNeedsCheck
 import dev.davidv.translator.library.scan.session.scanKind
 import dev.davidv.translator.library.translate.HeavyWorkQueue
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -39,10 +40,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import kotlinx.coroutines.withContext
-import uniffi.bindings.QuadDetection
 import uniffi.bindings.QuadSource
-import uniffi.translator_align.DocumentPoint
 import uniffi.translator_align.DocumentQuad
 import uniffi.translator_align.QuadQuality
 import java.io.File
@@ -96,6 +94,7 @@ data class CapturedPage(
 data class PendingQuad(
   val pageId: String,
   val image: File,
+  val originalName: String,
   val quad: DocumentQuad,
   val source: QuadSource,
   val quality: QuadQuality,
@@ -185,6 +184,7 @@ class ScanCaptureViewModel(
   private var restoring: Job? = null
   private var opened = false
   private val replacePageId: String? = savedState.get<String>(KEY_REPLACE)
+  private val outlines = PageOutlines(repo, engine, heavy) { policy.weightsLicenseVerified && policy.useModel(detectPackInstalled()) }
 
   /** True when a photo replaces an existing page instead of adding one. */
   val replacing: Boolean get() = replacePageId != null
@@ -220,8 +220,10 @@ class ScanCaptureViewModel(
   }
 
   /**
-   * Continues draft [sessionId]; pages whose outline was never found are detected again. A photo
-   * or pick that arrives before the draft is loaded waits for it and joins it.
+   * Continues draft [sessionId]; pages whose outline was never found are detected again, and
+   * outlines that still wait for the user's check ([outlineNeedsCheck]) are shown again, except
+   * when the scanner was opened only to replace a page or to pick images. A photo or pick that
+   * arrives before the draft is loaded waits for it and joins it.
    */
   fun resume(sessionId: String) {
     opened = true
@@ -254,6 +256,7 @@ class ScanCaptureViewModel(
         }
         guarded {
           refreshPages(found)
+          if (replacePageId == null && savedState.get<Boolean>(KEY_PICK) != true) requeueUnchecked(found)
           detectMissing(found.id, confirm = false)
         }
       }
@@ -334,9 +337,10 @@ class ScanCaptureViewModel(
   }
 
   /**
-   * Keeps [quad] as the outline of page [pageId] and closes its confirmation. A quad that differs
-   * from the detected one is stored as the user's. [alwaysAccept] skips later confirmations of
-   * good outlines, also in later scanner visits.
+   * Keeps [quad] as the outline of page [pageId] and closes its confirmation. The outline is then
+   * the user's ([QUAD_SOURCE_USER]): a changed quad is stored and processed again, an unchanged
+   * one is only marked as confirmed. [alwaysAccept] skips later confirmations of good outlines,
+   * also in later scanner visits.
    */
   fun acceptQuad(
     pageId: String,
@@ -348,16 +352,22 @@ class ScanCaptureViewModel(
       show(CaptureMessage.OUTLINE_CHECK_OFF)
     }
     val pending = synchronized(lock) { confirmQueue.firstOrNull { it.pageId == pageId } }
-    if (pending != null && pending.quad != quad) {
+    if (pending != null) {
       viewModelScope.launch {
         guarded {
           repo.updatePage(pageId) {
-            it.copy(
-              quadJson = QuadJson.encode(quad),
-              quadSource = QUAD_SOURCE_USER,
-              processedName = null,
-              processedVersion = it.processedVersion + 1,
-            )
+            when {
+              it.originalName != pending.originalName -> null
+              // The user saw the outline and kept it: it is confirmed and need not be processed again.
+              pending.quad == quad -> if (it.quadSource == QUAD_SOURCE_USER) null else it.copy(quadSource = QUAD_SOURCE_USER)
+              else ->
+                it.copy(
+                  quadJson = QuadJson.encode(quad),
+                  quadSource = QUAD_SOURCE_USER,
+                  processedName = null,
+                  processedVersion = it.processedVersion + 1,
+                )
+            }
           }
         }
       }
@@ -523,6 +533,23 @@ class ScanCaptureViewModel(
     }
   }
 
+  /** Queues the check of every stored outline of [current] that the user has not seen yet. */
+  private suspend fun requeueUnchecked(current: ScanSessionEntity) {
+    val waiting =
+      repo.pages(current.id).filter { it.outlineNeedsCheck() }.mapNotNull { page ->
+        val quad = page.quadJson?.let(QuadJson::decode) ?: return@mapNotNull null
+        val source = QuadSource.entries.firstOrNull { it.name == page.quadSource } ?: QuadSource.FALLBACK
+        val quality = QuadQuality.entries.firstOrNull { it.name == page.quadQuality } ?: QuadQuality.BAD
+        val bad = source == QuadSource.FALLBACK || quality == QuadQuality.BAD
+        PendingQuad(page.id, repo.files.original(current, page.originalName), page.originalName, quad, source, quality, editing = bad)
+      }
+    if (waiting.isEmpty()) return
+    synchronized(lock) {
+      waiting.forEach { pending -> if (confirmQueue.none { it.pageId == pending.pageId }) confirmQueue.add(pending) }
+    }
+    publishPending()
+  }
+
   private suspend fun detectMissing(
     sessionId: String,
     confirm: Boolean,
@@ -542,43 +569,18 @@ class ScanCaptureViewModel(
     }
     viewModelScope.launch {
       try {
-        val current = guarded { repo.session(page.sessionId) } ?: return@launch
-        val image = repo.files.original(current, page.originalName)
-        val detection =
-          try {
-            // The pack check reads the catalog, so it is skipped while the model may not run at all.
-            val useModel = policy.weightsLicenseVerified && policy.useModel(detectPackInstalled())
-            heavy.run(HeavyWorkQueue.PRIORITY_VISIBLE_PAGE) { engine.detectQuad(image.path, useModel) }
-          } catch (e: CancellationException) {
-            throw e
-          } catch (e: Exception) {
-            // Any detector failure, a native one included, leaves the corners to the user.
-            Log.w(TAG, "Outline detection failed: ${e.javaClass.simpleName}")
-            withContext(Dispatchers.IO) { insetOutline(image) } ?: return@launch
-          }
-        val stored =
-          guarded {
-            repo.updatePage(page.id) {
-              // An outline found on a photo that has since been replaced does not describe the page.
-              if (it.quadSource != null || it.originalName != page.originalName) {
-                null
-              } else {
-                it.copy(
-                  quadJson = QuadJson.encode(detection.quad),
-                  quadSource = detection.source.name,
-                  processedName = null,
-                  processedVersion = it.processedVersion + 1,
-                )
-              }
-            }
-          } ?: return@launch
+        val found = guarded { outlines.findAndStore(page) } as? OutlineResult.Stored ?: return@launch
+        val detection = found.detection
+        val stored = found.page
+        val image = found.image
         val bad = detection.source == QuadSource.FALLBACK || detection.quality == QuadQuality.BAD
         if (bad) showEdgesMessage()
         // Only a Good outline may be accepted unseen; a Weak one may cut the page and always waits
         // for the user, whatever the "Always accept" choice.
         val weak = detection.quality == QuadQuality.WEAK
         if (bad || weak || (confirm && mutableState.value.outlineCheck)) {
-          val pending = PendingQuad(stored.id, image, detection.quad, detection.source, detection.quality, editing = bad)
+          val pending =
+            PendingQuad(stored.id, image, stored.originalName, detection.quad, detection.source, detection.quality, editing = bad)
           synchronized(lock) { confirmQueue.add(pending) }
           publishPending()
         }
@@ -622,33 +624,13 @@ class ScanCaptureViewModel(
 
     /** Navigation argument naming the page a photo replaces. */
     const val KEY_REPLACE = "replace"
+
+    /** Navigation argument that opens the gallery at once. */
+    const val KEY_PICK = "pick"
     private const val TAG = "ScanCapture"
 
     /** Catalog kind of the document outline detector pack. */
     const val DOC_DETECT_KIND = "doc_detect"
-    private const val INSET = 0.05f
-
-    /**
-     * The outline 5 % inside the image edges, graded bad: what the user starts from when no
-     * detector could read the image. Null when the image size cannot be read.
-     */
-    internal fun insetOutline(image: File): QuadDetection? {
-      val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-      BitmapFactory.decodeFile(image.path, options)
-      if (options.outWidth <= 0 || options.outHeight <= 0) return null
-      val width = options.outWidth.toFloat()
-      val height = options.outHeight.toFloat()
-      val dx = width * INSET
-      val dy = height * INSET
-      val quad =
-        DocumentQuad(
-          topLeft = DocumentPoint(dx, dy),
-          topRight = DocumentPoint(width - dx, dy),
-          bottomRight = DocumentPoint(width - dx, height - dy),
-          bottomLeft = DocumentPoint(dx, height - dy),
-        )
-      return QuadDetection(quad, QuadSource.FALLBACK, QuadQuality.BAD)
-    }
 
     /** Default title of a new scan, such as "Scan 23 Dec 2026 14.05". */
     fun defaultTitle(context: Context): String =

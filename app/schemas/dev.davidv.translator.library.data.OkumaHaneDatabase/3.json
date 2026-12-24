@@ -2,7 +2,7 @@
   "formatVersion": 1,
   "database": {
     "version": 3,
-    "identityHash": "c1cc93b3cd71b5f3fa7b22101a671aad",
+    "identityHash": "f10615503cde955fcf52611caf1df0a0",
     "entities": [
       {
         "tableName": "books",
@@ -496,7 +496,7 @@
       },
       {
         "tableName": "scan_pages",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` TEXT NOT NULL, `sessionId` TEXT NOT NULL, `position` INTEGER NOT NULL, `originalName` TEXT NOT NULL, `quadJson` TEXT, `quadSource` TEXT, `rotation` INTEGER NOT NULL, `colorMode` TEXT NOT NULL, `filterJson` TEXT NOT NULL, `processedName` TEXT, `processedVersion` INTEGER NOT NULL, `recognitionName` TEXT, `recognitionStatus` TEXT NOT NULL, `reviewState` TEXT NOT NULL, `pdfMode` TEXT, PRIMARY KEY(`id`), FOREIGN KEY(`sessionId`) REFERENCES `scan_sessions`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` TEXT NOT NULL, `sessionId` TEXT NOT NULL, `position` INTEGER NOT NULL, `originalName` TEXT NOT NULL, `quadJson` TEXT, `quadSource` TEXT, `rotation` INTEGER NOT NULL, `colorMode` TEXT NOT NULL, `filterJson` TEXT NOT NULL, `processedName` TEXT, `processedVersion` INTEGER NOT NULL, `recognitionName` TEXT, `recognitionStatus` TEXT NOT NULL, `reviewState` TEXT NOT NULL, `pdfMode` TEXT, `quadQuality` TEXT, `pendingDeleteAt` INTEGER, PRIMARY KEY(`id`), FOREIGN KEY(`sessionId`) REFERENCES `scan_sessions`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )",
         "fields": [
           {
             "fieldPath": "id",
@@ -582,6 +582,16 @@
             "fieldPath": "pdfMode",
             "columnName": "pdfMode",
             "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "quadQuality",
+            "columnName": "quadQuality",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "pendingDeleteAt",
+            "columnName": "pendingDeleteAt",
+            "affinity": "INTEGER"
           }
         ],
         "primaryKey": {
@@ -686,7 +696,7 @@
     ],
     "setupQueries": [
       "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
-      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, 'c1cc93b3cd71b5f3fa7b22101a671aad')"
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, 'f10615503cde955fcf52611caf1df0a0')"
     ]
   }
 }

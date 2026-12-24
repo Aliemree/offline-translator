@@ -3,8 +3,11 @@ package dev.davidv.translator.library.scan.editor
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.util.Log
+import android.util.LruCache
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import java.io.File
 
 private const val TAG = "PageImages"
@@ -70,3 +73,34 @@ internal suspend fun decodePageSmooth(
       null
     }
   }
+
+/**
+ * Grid thumbnails kept in memory by file, so a cell scrolled out of view and back, or redrawn
+ * after a change elsewhere, is not decoded again. Keyed by path: a page image is never rewritten
+ * under the same name (a new processed version or a new photo gets a new name). At most
+ * [MAX_BYTES] of bitmaps are kept.
+ */
+internal object PageThumbnails {
+  private const val MAX_BYTES = 16 * 1024 * 1024
+
+  private val cache =
+    object : LruCache<String, Bitmap>(MAX_BYTES) {
+      override fun sizeOf(
+        key: String,
+        value: Bitmap,
+      ): Int = value.byteCount
+    }
+
+  /** The thumbnail of [file] when it is in memory. */
+  fun cached(file: File): Bitmap? = cache.get(file.path)
+
+  /** The thumbnail of [file] with a shorter side of about [shortSide] pixels, decoded once. */
+  suspend fun load(
+    file: File,
+    shortSide: Int,
+  ): Bitmap? =
+    withContext(Dispatchers.IO) {
+      val key = file.path
+      cache.get(key) ?: decodePageSmooth(file, shortSide)?.also { cache.put(key, it) }
+    }
+}

@@ -41,22 +41,25 @@ import java.text.NumberFormat
 import kotlin.math.roundToInt
 
 /**
- * The adjustments of page [pageNumber]: brightness, contrast and sharpness sliders and switches for
- * shadow removal, noise reduction and fine deskew. A slider applies its value when the finger
+ * The adjustments of page [pageId], shown as page [pageNumber]: brightness, contrast and
+ * sharpness sliders and switches for shadow removal, noise reduction and fine deskew. A slider applies its value when the finger
  * lifts and a switch at once, so the page is processed again once per change, not per drag step.
  * "Reset" returns to [FilterJson.DEFAULT].
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun FilterSheet(
+  pageId: String,
   pageNumber: Int,
   params: FilterParams,
   onChange: (FilterParams) -> Unit,
   onDismiss: () -> Unit,
 ) {
   val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-  // The sliders follow the finger; the stored value changes only when it lifts.
-  var draft by remember(params) { mutableStateOf(params) }
+  // The sliders follow the finger; the stored value changes only when it lifts. Only this sheet
+  // changes the page's adjustments, so the draft starts from [params] once per page and is not
+  // reset by stored values arriving later, which would move a slider back under the finger.
+  var draft by remember(pageId) { mutableStateOf(params) }
   val locale = LocalConfiguration.current.locales[0]
   val percent = remember(locale) { NumberFormat.getPercentInstance(locale) }
   ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState, modifier = Modifier.testTag("editor-filter-sheet")) {

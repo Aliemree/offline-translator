@@ -577,6 +577,12 @@
     <string name="scan_delete">Sil</string>
     <string name="scan_undo">Geri al</string>
     <string name="scan_page_deleted">Sayfa silindi</string>
+    <plurals name="scan_pages_deleted">
+        <item quantity="one">%d sayfa silindi</item>
+        <item quantity="other">%d sayfa silindi</item>
+    </plurals>
+    <string name="scan_showing_original">Orijinal gösteriliyor</string>
+    <string name="scan_select_page">Seçmek için bir sayfaya dokunun</string>
     <string name="scan_mode_color">Renkli</string>
     <string name="scan_mode_gray">Gri</string>
     <string name="scan_mode_bw">Siyah-beyaz</string>
@@ -598,7 +604,6 @@
     <string name="scan_filters_reset">Sıfırla</string>
     <string name="scan_crop_title">%1$d. sayfayı kırp: köşeleri sayfa kenarına sürükleyin</string>
     <string name="scan_page_selected">Sayfa %1$d, seçili</string>
-    <string name="scan_drag_to_move">Taşımak için basılı tutup sürükleyin</string>
     <string name="scan_editor_empty">Sayfa kalmadı. Çek ya da Galeri ile sayfa ekleyin.</string>
     <string name="scan_replace_hint">%1$d. sayfayı yeniden çekin</string>
     <string name="scan_editor_actions">%1$d. sayfa için eylemler</string>

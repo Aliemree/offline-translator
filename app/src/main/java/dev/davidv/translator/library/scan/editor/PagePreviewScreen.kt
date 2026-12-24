@@ -66,6 +66,7 @@ import dev.davidv.translator.library.scan.session.ScanRepository
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.withContext
+import java.io.File
 
 /** Longest side, in pixels, the page is decoded to for the full-screen view. */
 private const val PREVIEW_SIDE = 2400
@@ -80,8 +81,9 @@ private const val SMOOTH_ZOOM_LIMIT = 1.2f
 /**
  * Page [pageId] of scan session [sessionId] full screen: the processed page, zoomed with two
  * fingers or a double tap and moved with one finger. Holding "Show original" shows the original
- * photo until the finger lifts; with TalkBack a double tap switches between the two. While the
- * page is still processing the original is shown with a note.
+ * photo until the finger lifts; with TalkBack a double tap switches between the two. Both images
+ * are kept loaded, so the switch is immediate. Without a processed page (still processing, or
+ * processing failed) the original is shown with a note.
  */
 @Composable
 fun PagePreviewScreen(
@@ -113,23 +115,14 @@ internal fun PagePreviewScreen(
 
   var holding by remember { mutableStateOf(false) }
   val showingOriginal = holding || processed == null
-  val file = if (showingOriginal) original else processed
-  var failed by remember(file?.path) { mutableStateOf(false) }
-  val image by produceState<PreviewImage?>(null, file?.path) {
-    value = null
-    value = file?.let { withContext(Dispatchers.IO) { loadPreview(it, PREVIEW_SIDE) } }
-    failed = file != null && value == null
-  }
-  // Unzoomed, the page is shown from a copy scaled smoothly to the view, because drawing the large
-  // image several times smaller breaks the thin strokes of a black-and-white page into dots.
+  // Both images are loaded once and kept, so holding "Show original" switches at once.
   var viewSize by remember { mutableStateOf(IntSize.Zero) }
-  val fitted by produceState<ImageBitmap?>(null, image, viewSize) {
-    val loaded = image
-    value = null
-    if (loaded != null && viewSize != IntSize.Zero) {
-      value = withContext(Dispatchers.Default) { scaleSmooth(loaded.bitmap, viewSize.width, viewSize.height).asImageBitmap() }
-    }
-  }
+  val originalView = rememberPageView(original, viewSize)
+  val processedView = rememberPageView(processed, viewSize)
+  val shown = if (showingOriginal) originalView else processedView
+  val image = shown.image
+  val fitted = shown.fitted
+  val failed = shown.failed
 
   var zoom by remember(pageId) { mutableFloatStateOf(1f) }
   var pan by remember(pageId) { mutableStateOf(Offset.Zero) }
@@ -148,7 +141,8 @@ internal fun PagePreviewScreen(
           modifier = Modifier.weight(1f).semantics { heading() },
         )
         if (page != null && processed == null) {
-          Text(stringResource(R.string.scan_processing), style = MaterialTheme.typography.labelLarge)
+          // No processed page yet, or its processing failed: either way the original is shown.
+          Text(stringResource(R.string.scan_showing_original), style = MaterialTheme.typography.labelLarge)
         }
       }
       Box(
@@ -212,6 +206,39 @@ internal fun PagePreviewScreen(
       }
     }
   }
+}
+
+/** A page image for the full-screen view: [image] once loaded, [failed] when unreadable. */
+private class PageView(
+  val image: PreviewImage?,
+  val fitted: ImageBitmap?,
+  val failed: Boolean,
+)
+
+/**
+ * The image at [file] loaded for the full-screen view, with a copy scaled smoothly to [viewSize]
+ * for the unzoomed view, because drawing the large image several times smaller breaks the thin
+ * strokes of a black-and-white page into dots. Kept while [file] stays the same.
+ */
+@Composable
+private fun rememberPageView(
+  file: File?,
+  viewSize: IntSize,
+): PageView {
+  var failed by remember(file?.path) { mutableStateOf(false) }
+  val image by produceState<PreviewImage?>(null, file?.path) {
+    value = null
+    value = file?.let { withContext(Dispatchers.IO) { loadPreview(it, PREVIEW_SIDE) } }
+    failed = file != null && value == null
+  }
+  val fitted by produceState<ImageBitmap?>(null, image, viewSize) {
+    val loaded = image
+    value = null
+    if (loaded != null && viewSize != IntSize.Zero) {
+      value = withContext(Dispatchers.Default) { scaleSmooth(loaded.bitmap, viewSize.width, viewSize.height).asImageBitmap() }
+    }
+  }
+  return PageView(image, fitted, failed)
 }
 
 /**

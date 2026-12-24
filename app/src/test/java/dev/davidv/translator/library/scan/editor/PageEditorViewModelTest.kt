@@ -10,6 +10,7 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.davidv.translator.library.data.OkumaHaneDatabase
 import dev.davidv.translator.library.data.ScanPageEntity
+import dev.davidv.translator.library.scan.capture.CaptureMessage
 import dev.davidv.translator.library.scan.engine.ScanEngine
 import dev.davidv.translator.library.scan.files.MetadataStripper
 import dev.davidv.translator.library.scan.session.AddPageResult
@@ -92,6 +93,13 @@ class PageEditorViewModelTest {
   @After
   fun tearDown() {
     store.clear()
+    // Work the editor left on the test dispatcher (commits, delete marks) is run before the
+    // database closes, so a test that failed midway does not leave a write holding it open.
+    val deadline = System.currentTimeMillis() + 500
+    while (System.currentTimeMillis() < deadline) {
+      testScope.testScheduler.advanceUntilIdle()
+      Thread.sleep(10)
+    }
     db.close()
   }
 
@@ -106,16 +114,30 @@ class PageEditorViewModelTest {
   private val quad =
     DocumentQuad(DocumentPoint(3f, 4f), DocumentPoint(57f, 4f), DocumentPoint(57f, 76f), DocumentPoint(3f, 76f))
 
-  /** A draft with [count] pages whose outlines are already found, as the scanner leaves them. */
-  private fun session(count: Int): Pair<String, List<String>> =
+  /**
+   * A draft with [count] pages whose outlines are already found, as the scanner leaves them, from
+   * [source] graded [quality]; a null [source] leaves the outlines unfound.
+   */
+  private fun session(
+    count: Int,
+    source: String? = "CLASSIC",
+    quality: String? = "GOOD",
+  ): Pair<String, List<String>> =
     runBlocking {
       val session = repo.createSession(ScanKind.DOCUMENT, "Scan")
       val bytes = jpeg()
       val ids =
         (0 until count).map {
           val added = repo.addCapturedPage(session.id) { file -> file.writeBytes(bytes) } as AddPageResult.Added
-          repo.updatePage(added.page.id) { page ->
-            page.copy(quadJson = QuadJson.encode(quad), quadSource = "CLASSIC", processedVersion = page.processedVersion + 1)
+          if (source != null) {
+            repo.updatePage(added.page.id) { page ->
+              page.copy(
+                quadJson = QuadJson.encode(quad),
+                quadSource = source,
+                quadQuality = quality,
+                processedVersion = page.processedVersion + 1,
+              )
+            }
           }
           added.page.id
         }
@@ -256,7 +278,7 @@ class PageEditorViewModelTest {
 
     vm.delete(ids[1])
     pumpUntil { vm.order() == listOf(ids[0], ids[2]) }
-    assertEquals(ids[1], vm.pendingDelete.value)
+    assertEquals(listOf(ids[1]), vm.pendingDeletes.value)
 
     testScope.testScheduler.advanceTimeBy(UNDO_MS - 100)
     pumpUntil { true }
@@ -264,8 +286,8 @@ class PageEditorViewModelTest {
     assertTrue("the file stays during the undo window", originalFile.isFile)
 
     vm.undoDelete()
-    pumpUntil { vm.order() == ids }
-    assertNull(vm.pendingDelete.value)
+    pumpUntil { vm.order() == ids && row(sessionId, ids[1])!!.pendingDeleteAt == null }
+    assertTrue(vm.pendingDeletes.value.isEmpty())
     testScope.testScheduler.advanceTimeBy(UNDO_MS * 2)
     pumpUntil { true }
     assertNotNull("an undone delete is never committed", row(sessionId, ids[1]))
@@ -275,11 +297,11 @@ class PageEditorViewModelTest {
     // The repository deletes the row first and the files right after it.
     pumpUntil { row(sessionId, ids[1]) == null && !originalFile.exists() }
     assertEquals(listOf(0, 1), rows(sessionId).map { it.position })
-    pumpUntil { vm.pendingDelete.value == null && vm.order() == listOf(ids[0], ids[2]) }
+    pumpUntil { vm.pendingDeletes.value.isEmpty() && vm.order() == listOf(ids[0], ids[2]) }
 
     // A delete still waiting when the editor goes away is committed then.
     vm.delete(ids[2])
-    pumpUntil { vm.pendingDelete.value == ids[2] }
+    pumpUntil { vm.pendingDeletes.value == listOf(ids[2]) }
     store.clear()
     pumpUntil { row(sessionId, ids[2]) == null }
     assertEquals(listOf(ids[0]), rows(sessionId).map { it.id })
@@ -318,6 +340,134 @@ class PageEditorViewModelTest {
 
     pumpUntil { row(sessionId, ids[0])!!.quadSource == QUAD_SOURCE_USER && row(sessionId, ids[0])!!.processedName != null }
     assertEquals(edited, QuadJson.decode(row(sessionId, ids[0])!!.quadJson!!))
+  }
+
+  @Test
+  fun deletesWithinTheWindowWaitAndUndoTogether() {
+    val (sessionId, ids) = session(4)
+    val vm = newViewModel(sessionId)
+    pumpUntil { allProcessed(sessionId) && vm.pages.value.size == 4 }
+
+    vm.delete(ids[3])
+    testScope.testScheduler.advanceTimeBy(UNDO_MS - 1_000)
+    vm.delete(ids[0])
+    pumpUntil { vm.pendingDeletes.value == listOf(ids[3], ids[0]) && vm.order() == listOf(ids[1], ids[2]) }
+    // The window restarts with the second delete, so the first is not committed on its own time.
+    testScope.testScheduler.advanceTimeBy(UNDO_MS - 100)
+    pumpUntil { true }
+    assertEquals(4, rows(sessionId).size)
+
+    vm.undoDelete()
+    pumpUntil { vm.order() == ids && rows(sessionId).all { it.pendingDeleteAt == null } }
+    testScope.testScheduler.advanceTimeBy(UNDO_MS * 2)
+    pumpUntil { true }
+    assertEquals("both deletes are undone", 4, rows(sessionId).size)
+
+    vm.delete(ids[1])
+    vm.delete(ids[2])
+    testScope.testScheduler.advanceTimeBy(UNDO_MS + 1)
+    pumpUntil { rows(sessionId).map { it.id } == listOf(ids[0], ids[3]) && vm.pendingDeletes.value.isEmpty() }
+    // An undo after the window finds nothing to bring back.
+    vm.undoDelete()
+    pumpUntil { vm.order() == listOf(ids[0], ids[3]) }
+  }
+
+  @Test
+  fun deleteWaitingWhenTheProcessEndsIsCommittedAtNextStart() {
+    val (sessionId, ids) = session(2)
+    val vm = newViewModel(sessionId)
+    pumpUntil { allProcessed(sessionId) && vm.pages.value.size == 2 }
+
+    vm.delete(ids[0])
+    pumpUntil { row(sessionId, ids[0])?.pendingDeleteAt != null }
+
+    // A new start finds the mark and finishes the delete the user saw. It runs on its own thread,
+    // since the editor's work still needs this thread to pump the test dispatcher.
+    val committed = java.util.concurrent.atomic.AtomicBoolean(false)
+    kotlin.concurrent.thread { runBlocking { repo.commitPendingDeletes() }.also { committed.set(true) } }
+    pumpUntil { committed.get() }
+    assertEquals(listOf(ids[1]), rows(sessionId).map { it.id })
+  }
+
+  @Test
+  fun pageStillMarkedWhenTheEditorOpensIsNotShownAndIsDeleted() {
+    val (sessionId, ids) = session(3)
+    runBlocking { repo.markPendingDelete(ids[1], true) }
+
+    val vm = newViewModel(sessionId)
+
+    pumpUntil { rows(sessionId).map { it.id } == listOf(ids[0], ids[2]) && vm.order() == listOf(ids[0], ids[2]) }
+  }
+
+  @Test
+  fun weakOrFallbackOutlineNeedsCheckUntilTheUserSavesIt() {
+    // Every draft is stored before any editor runs: an editor's work holds the storage lock until
+    // the test dispatcher is pumped, so a blocking store after it would wait forever.
+    val (weakSession, _) = session(1, quality = "WEAK")
+    val (goodSession, _) = session(1)
+    val (fallbackSession, fallbackIds) = session(1, source = "FALLBACK", quality = "BAD")
+
+    val weak = newViewModel(weakSession)
+    pumpUntil { weak.pages.value.size == 1 }
+    assertTrue("a Weak outline the user has not seen is flagged", weak.pages.value.single().needsCheck)
+
+    val good = newViewModel(goodSession)
+    pumpUntil { good.pages.value.size == 1 }
+    assertFalse(good.pages.value.single().needsCheck)
+
+    val fallback = newViewModel(fallbackSession)
+    pumpUntil { allProcessed(fallbackSession) && fallback.pages.value.singleOrNull()?.needsCheck == true }
+    val before = row(fallbackSession, fallbackIds[0])!!
+
+    // Crop saved without moving a corner keeps the outline and confirms it.
+    fallback.setQuad(fallbackIds[0], quad)
+    pumpUntil { row(fallbackSession, fallbackIds[0])!!.quadSource == QUAD_SOURCE_USER && !fallback.pages.value.single().needsCheck }
+    val after = row(fallbackSession, fallbackIds[0])!!
+    assertEquals("an unchanged outline is not processed again", before.processedVersion, after.processedVersion)
+    assertEquals(before.processedName, after.processedName)
+  }
+
+  @Test
+  fun pageWithoutAnOutlineGetsOneInTheEditor() {
+    val (sessionId, ids) = session(1, source = null)
+    val vm = newViewModel(sessionId)
+
+    pumpUntil { row(sessionId, ids[0])!!.let { it.quadSource == "CLASSIC" && it.processedName != null } }
+    assertEquals("GOOD", row(sessionId, ids[0])!!.quadQuality)
+    pumpUntil { vm.pages.value.single().let { !it.processing && !it.findingOutline && !it.needsCheck } }
+  }
+
+  @Test
+  fun outlineFoundInTheEditorIsFlaggedWhenWeak() {
+    engine.quality = uniffi.translator_align.QuadQuality.WEAK
+    val (sessionId, ids) = session(1, source = null)
+    val vm = newViewModel(sessionId)
+
+    pumpUntil { row(sessionId, ids[0])!!.processedName != null }
+    pumpUntil { vm.pages.value.single().needsCheck }
+  }
+
+  @Test
+  fun fullStorageDuringProcessingSaysSo() {
+    val (sessionId, _) = session(1)
+    engine.failProcess = { true }
+    val noSpace = NoSpaceEngine(engine)
+    val vm = newViewModel(sessionId, noSpace)
+
+    pumpUntil { vm.pages.value.singleOrNull()?.failed == true }
+    assertEquals(CaptureMessage.NO_SPACE, vm.message.value)
+  }
+
+  /** Fails every processing run the way the native engine reports a full disk. */
+  private class NoSpaceEngine(
+    private val inner: FakeScanEngine,
+  ) : ScanEngine by inner {
+    override fun newCancelToken(): CancelToken = inner.newCancelToken()
+
+    override fun processPage(
+      request: ProcessRequest,
+      cancel: CancelTokenInterface,
+    ): ProcessedPageInfo = throw ScanException.Io("No space left on device (os error 28)")
   }
 
   /** Holds every processing run until [release] opens, then answers as [inner] unless cancelled. */

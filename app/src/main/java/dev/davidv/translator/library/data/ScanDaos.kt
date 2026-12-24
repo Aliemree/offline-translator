@@ -75,6 +75,10 @@ abstract class ScanPageDao {
   @Query("SELECT * FROM scan_pages WHERE sessionId = :sessionId ORDER BY position")
   abstract fun observe(sessionId: String): Flow<List<ScanPageEntity>>
 
+  /** Pages whose delete was waiting for its undo window, in every session. */
+  @Query("SELECT * FROM scan_pages WHERE pendingDeleteAt IS NOT NULL")
+  abstract suspend fun pendingDeletes(): List<ScanPageEntity>
+
   @Query("SELECT COUNT(*) FROM scan_pages WHERE sessionId = :sessionId")
   abstract suspend fun count(sessionId: String): Int
 

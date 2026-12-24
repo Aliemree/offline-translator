@@ -46,6 +46,12 @@ data class ScanSessionEntity(
  * image made from those settings at [processedVersion]. [recognitionStatus] is `NONE`, `DONE`,
  * `FAILED`, `CANCELLED`, `NO_PACK` or `NO_TEXT`; [reviewState] is `NOT_REVIEWED`, `PARTIAL` or
  * `REVIEWED`. [pdfMode] is `IMAGE`, `HYBRID` or `TEXT`; null lets the exporter choose.
+ *
+ * [quadQuality] is the detector's grade of the outline (`GOOD`, `WEAK` or `BAD`), kept so that an
+ * outline the user has not seen is still flagged after the scanner is closed; `USER` in
+ * [quadSource] means the user set or confirmed the outline. [pendingDeleteAt] is set while a
+ * delete can still be undone; such a page is hidden, and a page still marked at app start is
+ * deleted then.
  */
 @Entity(
   tableName = "scan_pages",
@@ -75,6 +81,8 @@ data class ScanPageEntity(
   val recognitionStatus: String,
   val reviewState: String,
   val pdfMode: String?,
+  val quadQuality: String? = null,
+  val pendingDeleteAt: Long? = null,
 )
 
 /** A word the user taught the recognizer; [source] is `ADDED` or `CORRECTED`. */

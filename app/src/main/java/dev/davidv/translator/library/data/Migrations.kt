@@ -31,7 +31,7 @@ val MIGRATION_2_3: Migration =
           "`quadSource` TEXT, `rotation` INTEGER NOT NULL, `colorMode` TEXT NOT NULL, " +
           "`filterJson` TEXT NOT NULL, `processedName` TEXT, `processedVersion` INTEGER NOT NULL, " +
           "`recognitionName` TEXT, `recognitionStatus` TEXT NOT NULL, `reviewState` TEXT NOT NULL, " +
-          "`pdfMode` TEXT, PRIMARY KEY(`id`), " +
+          "`pdfMode` TEXT, `quadQuality` TEXT, `pendingDeleteAt` INTEGER, PRIMARY KEY(`id`), " +
           "FOREIGN KEY(`sessionId`) REFERENCES `scan_sessions`(`id`) " +
           "ON UPDATE NO ACTION ON DELETE CASCADE )",
       )

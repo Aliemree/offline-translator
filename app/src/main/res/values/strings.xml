@@ -616,6 +616,12 @@
     <string name="scan_delete">Delete</string>
     <string name="scan_undo">Undo</string>
     <string name="scan_page_deleted">Page deleted</string>
+    <plurals name="scan_pages_deleted">
+        <item quantity="one">%d page deleted</item>
+        <item quantity="other">%d pages deleted</item>
+    </plurals>
+    <string name="scan_showing_original">Showing the original</string>
+    <string name="scan_select_page">Tap a page to choose it</string>
     <string name="scan_mode_color">Color</string>
     <string name="scan_mode_gray">Gray</string>
     <string name="scan_mode_bw">Black and white</string>
@@ -637,7 +643,6 @@
     <string name="scan_filters_reset">Reset</string>
     <string name="scan_crop_title">Crop page %1$d: drag the corners to the page edges</string>
     <string name="scan_page_selected">Page %1$d, selected</string>
-    <string name="scan_drag_to_move">Hold and drag to move</string>
     <string name="scan_editor_empty">No pages left. Add pages with Capture or Gallery.</string>
     <string name="scan_replace_hint">Take page %1$d again</string>
     <string name="scan_editor_actions">Actions for page %1$d</string>

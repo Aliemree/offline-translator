@@ -22,6 +22,7 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertWidthIsAtLeast
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -255,6 +256,69 @@ class PageEditorScreenTest {
   }
 
   @Test
+  fun cropSavedWithoutMovingACornerConfirmsTheOutline() {
+    runBlocking { repo.updatePage(ids[0]) { it.copy(quadSource = "FALLBACK", quadQuality = "BAD") } }
+    val viewModel = showEditor()
+    val checkCorners = context.getString(R.string.scan_check_corners)
+    compose.waitUntil(TIMEOUT_MS) { viewModel.pages.value.first().needsCheck }
+    compose.onNodeWithTag("editor-page-0").assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, checkCorners))
+    val before = runBlocking { repo.pages(sessionId) }.first()
+
+    compose.onNodeWithTag("editor-crop").performClick()
+    compose.waitUntil(TIMEOUT_MS) { compose.onAllNodesWithTag("quad-corner-0").fetchSemanticsNodes().isNotEmpty() }
+    // The editor behind the full-screen crop is hidden from TalkBack.
+    compose.onNodeWithTag("editor-grid").assertDoesNotExist()
+    compose.onNodeWithTag("editor-crop-save").performClick()
+
+    waitUntil { runBlocking { repo.pages(sessionId) }.first().quadSource == QUAD_SOURCE_USER }
+    val after = runBlocking { repo.pages(sessionId) }.first()
+    assertEquals(QUAD, QuadJson.decode(after.quadJson!!))
+    assertEquals("an unchanged outline is not processed again", before.processedVersion, after.processedVersion)
+    compose.waitUntil(TIMEOUT_MS) { !viewModel.pages.value.first().needsCheck }
+    compose.onNodeWithTag("editor-page-0").assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, checkCorners).not())
+  }
+
+  @Test
+  fun deleteLeavesNoPageSelectedSoARepeatedTapDeletesNothing() {
+    val viewModel = showEditor()
+
+    compose.onNodeWithTag("editor-page-1").performClick()
+    compose.onNodeWithTag("editor-delete").performClick()
+    // No page is selected now, so a second tap on Delete has nothing to act on.
+    compose.onNodeWithTag("editor-delete").assertIsNotEnabled()
+    compose.waitUntil(TIMEOUT_MS) { viewModel.pages.value.size == 3 }
+    compose.onNodeWithTag("editor-select-hint").assertIsDisplayed()
+    Thread.sleep(300)
+    assertEquals(listOf(ids[1]), viewModel.pendingDeletes.value)
+    assertEquals(listOf(ids[0], ids[2], ids[3]), viewModel.pages.value.map { it.id })
+  }
+
+  @Test
+  fun longPressOnThePageNumberStartsADrag() {
+    // A tall window keeps the first row away from the grid's bottom edge, where the grid would scroll.
+    showEditor(DpSize(400.dp, 1000.dp))
+    val first = ids[0]
+    val cell = compose.onNodeWithTag("editor-page-0").fetchSemanticsNode().boundsInRoot
+    val second = compose.onNodeWithTag("editor-page-1").fetchSemanticsNode().boundsInRoot
+    // The number row is the last few pixels of the cell, inside the grid's content padding band.
+    val start = Offset(cell.center.x, cell.bottom - 6f)
+    val target = Offset(second.center.x, second.bottom - 6f)
+    val grid = compose.onNodeWithTag("editor-grid").fetchSemanticsNode().boundsInRoot.topLeft
+    compose.onNodeWithTag("editor-grid").performTouchInput {
+      val from = start - grid
+      val to = target - grid
+      down(from)
+      advanceEventTime(viewConfiguration.longPressTimeoutMillis + 200)
+      for (step in 1..10) {
+        moveTo(from + (to - from) * (step / 10f))
+        advanceEventTime(16)
+      }
+      up()
+    }
+    waitUntil { order().indexOf(first) == 1 }
+  }
+
+  @Test
   fun undoBarRestoresPage() {
     val viewModel = showEditor()
 
@@ -290,10 +354,14 @@ class PageEditorScreenTest {
     compose.waitUntil(TIMEOUT_MS) { previewing == ids[0] }
 
     compose.waitUntil(TIMEOUT_MS) { compose.onAllNodesWithTag("preview-processed").fetchSemanticsNodes().isNotEmpty() }
+    // Both images are loaded while the processed page is shown, so holding switches at once.
+    Thread.sleep(1_000)
     compose.onNodeWithTag("preview-show-original").assertHeightIsAtLeast(48.dp).performTouchInput { down(center) }
-    compose.waitUntil(TIMEOUT_MS) { compose.onAllNodesWithTag("preview-original").fetchSemanticsNodes().isNotEmpty() }
+    compose.waitForIdle()
+    compose.onNodeWithTag("preview-original").assertExists()
     compose.onNodeWithTag("preview-show-original").performTouchInput { up() }
-    compose.waitUntil(TIMEOUT_MS) { compose.onAllNodesWithTag("preview-processed").fetchSemanticsNodes().isNotEmpty() }
+    compose.waitForIdle()
+    compose.onNodeWithTag("preview-processed").assertExists()
   }
 
   @Test

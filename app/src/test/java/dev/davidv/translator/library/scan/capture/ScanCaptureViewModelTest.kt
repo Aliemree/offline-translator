@@ -597,6 +597,51 @@ class ScanCaptureViewModelTest {
   }
 
   @Test
+  fun uncheckedWeakOutlineIsAskedAgainWhenTheDraftIsResumed() {
+    engine.quality = QuadQuality.WEAK
+    val first = newViewModel()
+    first.startSession(ScanKind.DOCUMENT)
+    capture(first)
+    val asked = first.await { it.pendingQuad != null }
+    val sessionId = asked.sessionId!!
+    val pageId = asked.pendingQuad!!.pageId
+    assertEquals("the grade is stored with the outline", QuadQuality.WEAK.name, pages(sessionId).single().quadQuality)
+
+    // The scanner is left without answering, as when the user opens the page editor.
+    val resumed = newViewModel()
+    resumed.open(sessionId, ScanKind.DOCUMENT)
+    val again = resumed.await { it.pendingQuad != null }.pendingQuad!!
+    assertEquals(pageId, again.pageId)
+    assertEquals(QuadQuality.WEAK, again.quality)
+    val before = pages(sessionId).single()
+
+    resumed.acceptQuad(pageId, again.quad, alwaysAccept = false)
+    waitUntil { pages(sessionId).single().quadSource == QUAD_SOURCE_USER }
+    assertEquals("an unchanged outline is not processed again", before.processedVersion, pages(sessionId).single().processedVersion)
+
+    val third = newViewModel()
+    third.open(sessionId, ScanKind.DOCUMENT)
+    third.await { it.pageCount == 1 }
+    Thread.sleep(200)
+    assertNull("a confirmed outline is not asked again", third.state.value.pendingQuad)
+  }
+
+  @Test
+  fun scannerOpenedToPickDoesNotAskAboutOlderOutlines() {
+    engine.quality = QuadQuality.WEAK
+    val first = newViewModel()
+    first.startSession(ScanKind.DOCUMENT)
+    capture(first)
+    val sessionId = first.await { it.pendingQuad != null }.sessionId!!
+
+    val picking = newViewModel(savedState = SavedStateHandle(mapOf(ScanCaptureViewModel.KEY_PICK to true)))
+    picking.open(sessionId, ScanKind.DOCUMENT)
+    picking.await { it.pageCount == 1 }
+    Thread.sleep(200)
+    assertNull(picking.state.value.pendingQuad)
+  }
+
+  @Test
   fun replaceModeTakesThePageAgainInPlace() {
     val sessionId = runBlocking { repo.createSession(ScanKind.DOCUMENT, "Taslak").id }
     val bytes = jpeg()

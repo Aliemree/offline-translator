@@ -313,9 +313,9 @@ class ScanRepository(
 
   /**
    * Deletes the page's row and then its files, and moves the pages after it one position up, so
-   * positions stay 0 until the page count. The delete is final: an editor that offers undo hides
-   * the page and calls this only when the undo window ends. A page hidden that way comes back if
-   * the process ends before the window does.
+   * positions stay 0 until the page count. The delete is final: an editor that offers undo marks
+   * the page with [markPendingDelete] and calls this only when the undo window ends. A page still
+   * marked when the process ends is deleted by [repairAtStartup].
    */
   suspend fun deletePage(pageId: String) {
     storageLock.withLock {
@@ -329,6 +329,31 @@ class ScanRepository(
         }
       }
     }
+  }
+
+  /**
+   * Marks page [pageId] as deleted pending an undo ([pending] true) or brings it back (false).
+   * A marked page is deleted for good by [deletePage], or by [repairAtStartup] when the process
+   * ends first.
+   */
+  suspend fun markPendingDelete(
+    pageId: String,
+    pending: Boolean,
+  ) {
+    updatePage(pageId) { page ->
+      val at = if (pending) page.pendingDeleteAt ?: clock() else null
+      if (at == page.pendingDeleteAt) null else page.copy(pendingDeleteAt = at)
+    }
+  }
+
+  /**
+   * Deletes the pages whose undo window was still open when the process ended; the user saw
+   * them deleted. Runs at startup (see [repairAtStartup]). Returns the number of pages deleted.
+   */
+  suspend fun commitPendingDeletes(): Int {
+    val marked = storageLock.withLock { pageDao.pendingDeletes() }
+    marked.forEach { deletePage(it.id) }
+    return marked.size
   }
 
   /**
@@ -359,13 +384,15 @@ class ScanRepository(
   }
 
   /**
-   * Runs [recoverInterrupted] and then [cleanupOrphans] once, at app start, and then releases
+   * Runs [recoverInterrupted], [commitPendingDeletes] and then [cleanupOrphans] once, at app
+   * start, and then releases
    * [awaitStartupRepair]. A storage or database error is logged and still releases the waiters:
    * repair is best effort and must not block scanning.
    */
   suspend fun repairAtStartup() {
     try {
       recoverInterrupted()
+      commitPendingDeletes()
       cleanupOrphans()
     } catch (e: CancellationException) {
       throw e
