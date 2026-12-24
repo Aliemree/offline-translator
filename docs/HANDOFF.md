@@ -2,6 +2,18 @@
 
 Son güncelleme: 2026-12-23. Bu dosya bağlam sıkıştırması veya yeni oturum sonrası işin kaldığı yerden sürmesi içindir. Önce bunu, sonra `docs/PROGRESS.md` ve `docs/DECISIONS.md`'yi oku.
 
+## DURAKLATMA — 2026-12-24 ~11:30 (kullanıcı interneti kesti; EN GÜNCEL — önce bunu oku)
+- Her şey güvenli durduruldu: iki iş akışı TaskStop ile durdu, cron silindi, emülatörler (5556/5558) ve Gradle/cargo kapatıldı. Push yok (son push a49eb7d).
+- Devam komutu (aynı oturumda): `Workflow({scriptPath, resumeFromRunId})` — biten ajanlar önbellekten gelir, yarım kalan ajan baştan koşar.
+  - TE (tarama 10 kapanış + 11–20): script `~/.claude/projects/-Users-ali-ali-workplace-offline-translator/93ff8a29-7334-4936-96ba-0feef714402c/workflows/scripts/okumahane-te-11-20-wf_7bc624f8-25d.js`, runId `wf_7bc624f8-25d`. Durduğu yer: Task 11 fix round 2 (fix-11-r2) başlamıştı; Task 10 kapanışı bitti. Son commit 938d9fdc.
+  - Osmanlıca (görev 1–3 bitti, 4–7 sürüyordu): script `.../workflows/scripts/okumahane-ottoman-o0-wf_06e194f1-f1e.js`, runId `wf_06e194f1-f1e`. Durduğu yer: Task 4 fix round 1 (fix-4-r1). Commit edilmemiş yarım iş: `app/src/main/bindings/src/ota/detect.rs` (Task 4 düzeltmesi) — sürdürülen ajan bunu görür; silme.
+  - Yeni oturumda resume çalışmazsa: aynı script dosyasını `scriptPath` ile yeniden başlat; defterlerdeki "complete" satırlarına göre biten görevleri atla.
+- Defterler: tarama `.superpowers/sdd/2026-12-23-scanner-handwriting/progress.md` (tüm Ruling: ve carry satırları), Osmanlıca `.superpowers/sdd/2026-12-24-ottoman/progress.md`, Osmanlıca soru listesi `.superpowers/sdd/2026-12-24-ottoman/user-questions.md`.
+- Elle ekran turu 1: `~/OkumaHane-ekranlar/manuel-tur-1/BULGULAR.md` (B1–B22). Kapanan: B2–B13 (tour-fix), B19/B20 (9908e90), B21 Arapça çöp çeviri (kök neden slimt önbelleği; f1af2d4 + 1ee64c8, iki mercek onaylı). Açık: B1/B5 (açılış ekranı → M5–M7), B14–B18 tarama (Task 10 kapanışına verildi; doğrula), B22 '‹' işareti.
+- Sıra (değişmedi): TE 11–20 → tek push + CI + elle ekran turu 2 (vurgu gece/gündüz, ses hazırlanıyor, tarama İleri düğmesi, Arapça tekrar, kamera çevirisi, taranmış İtalyanca OCR, ayarlar) → Osmanlıca 8–22 (Room göçü TE bitince) → M5–M7 → ek sesler.
+- Kullanıcıya sorulacaklar (en sonda): GitHub Release paket yüklemesi (TE Task 18) onayı; slimt fork kararı (kalıcı önbellek düzeltmesi); Osmanlıca 10 soru (varsayılanlarla gidiliyor); seslerin dinlenmesi.
+- Disk: boş ~17 GB (temizlik 2 yapıldı). 12 GB altına inerse defterdeki listeye göre temizle.
+
 ## ANLIK DURUM — 2026-12-24 (compact öncesi, EN GÜNCEL; yukarıdakilerden önce bunu oku)
 - Ultracode AÇIK (kullanıcı): her önemli iş Workflow ile (uygula → 2–3 mercekli inceleme → düzeltme → doğrulama).
 - Push YOK: kullanıcı kuralı — milestone bitince TEK push, sonra tek tek kontrol, düzeltme, tekrar push. Son push: a49eb7d (CI 51397352725 kırmızıydı; nedeni bda51fe ile çözüldü, push bekliyor).
