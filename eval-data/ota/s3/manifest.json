@@ -15,7 +15,8 @@
    "sha256": "b60d3c1fe02970d3856ad3a91c891630038ea83bc1d3287067fa0a41c948fc5a",
    "work": "Mecelle-i Ahkâm-ı Adliye",
    "image": "mecelle_p039.png",
-   "file": "mecelleyiahkmiad00turk.pdf"
+   "file": "mecelleyiahkmiad00turk.pdf",
+   "imageSha256": "5f229af79c5dbe33c01c4a03b7949ffc44d866689570c10e446f75b45409b6d8"
   },
   {
    "source": "ia",
@@ -25,7 +26,8 @@
    "sha256": "b60d3c1fe02970d3856ad3a91c891630038ea83bc1d3287067fa0a41c948fc5a",
    "work": "Mecelle-i Ahkâm-ı Adliye",
    "image": "mecelle_p040.png",
-   "file": "mecelleyiahkmiad00turk.pdf"
+   "file": "mecelleyiahkmiad00turk.pdf",
+   "imageSha256": "b04c5b0c1be817e85c8ab6fa52b55621d900e2487d1c09e6d973f41865ec15f9"
   },
   {
    "source": "ia",
@@ -35,7 +37,8 @@
    "sha256": "b60d3c1fe02970d3856ad3a91c891630038ea83bc1d3287067fa0a41c948fc5a",
    "work": "Mecelle-i Ahkâm-ı Adliye",
    "image": "mecelle_p041.png",
-   "file": "mecelleyiahkmiad00turk.pdf"
+   "file": "mecelleyiahkmiad00turk.pdf",
+   "imageSha256": "c6be67b90bcedc5205b1fff282ab2a7754b4c54eab08e83f6bdda724f28c3b81"
   },
   {
    "source": "ia",
@@ -45,7 +48,8 @@
    "sha256": "b60d3c1fe02970d3856ad3a91c891630038ea83bc1d3287067fa0a41c948fc5a",
    "work": "Mecelle-i Ahkâm-ı Adliye",
    "image": "mecelle_p042.png",
-   "file": "mecelleyiahkmiad00turk.pdf"
+   "file": "mecelleyiahkmiad00turk.pdf",
+   "imageSha256": "271d22fbf801fd61856b6dd3268e7fe0abf5868fc2b84eaff37f6b68ad7efe89"
   },
   {
    "source": "ia",
@@ -55,7 +59,8 @@
    "sha256": "b60d3c1fe02970d3856ad3a91c891630038ea83bc1d3287067fa0a41c948fc5a",
    "work": "Mecelle-i Ahkâm-ı Adliye",
    "image": "mecelle_p043.png",
-   "file": "mecelleyiahkmiad00turk.pdf"
+   "file": "mecelleyiahkmiad00turk.pdf",
+   "imageSha256": "1e61752a5ee6bf603e913b4849f32cb3a44dd3a220d3b704f5ac59d4700124f2"
   },
   {
    "source": "ia",
@@ -65,7 +70,8 @@
    "sha256": "b60d3c1fe02970d3856ad3a91c891630038ea83bc1d3287067fa0a41c948fc5a",
    "work": "Mecelle-i Ahkâm-ı Adliye",
    "image": "mecelle_p044.png",
-   "file": "mecelleyiahkmiad00turk.pdf"
+   "file": "mecelleyiahkmiad00turk.pdf",
+   "imageSha256": "89d6461d33cd84e6c2244097a64b71e074f7bbcc5e6d44143ba4e681f8c7436e"
   },
   {
    "source": "ia",
@@ -75,7 +81,8 @@
    "sha256": "b60d3c1fe02970d3856ad3a91c891630038ea83bc1d3287067fa0a41c948fc5a",
    "work": "Mecelle-i Ahkâm-ı Adliye",
    "image": "mecelle_p045.png",
-   "file": "mecelleyiahkmiad00turk.pdf"
+   "file": "mecelleyiahkmiad00turk.pdf",
+   "imageSha256": "02cda051706ec29d7337bacc42e3395ca70223d33e4455e28b0d67ad1bfcc3f6"
   },
   {
    "source": "ia",
@@ -85,7 +92,8 @@
    "sha256": "b60d3c1fe02970d3856ad3a91c891630038ea83bc1d3287067fa0a41c948fc5a",
    "work": "Mecelle-i Ahkâm-ı Adliye",
    "image": "mecelle_p046.png",
-   "file": "mecelleyiahkmiad00turk.pdf"
+   "file": "mecelleyiahkmiad00turk.pdf",
+   "imageSha256": "96bbd8a7c092bbf3b7acfb4873c7fb7ed34795a42e0f5b8fe6598940627a214f"
   },
   {
    "source": "ia",
@@ -95,7 +103,8 @@
    "sha256": "b60d3c1fe02970d3856ad3a91c891630038ea83bc1d3287067fa0a41c948fc5a",
    "work": "Mecelle-i Ahkâm-ı Adliye",
    "image": "mecelle_p047.png",
-   "file": "mecelleyiahkmiad00turk.pdf"
+   "file": "mecelleyiahkmiad00turk.pdf",
+   "imageSha256": "efdb83987164882f2439dc29895c241a1e21a1f09b88b60792a182d8b91767de"
   },
   {
    "source": "ia",
@@ -105,117 +114,138 @@
    "sha256": "b60d3c1fe02970d3856ad3a91c891630038ea83bc1d3287067fa0a41c948fc5a",
    "work": "Mecelle-i Ahkâm-ı Adliye",
    "image": "mecelle_p048.png",
-   "file": "mecelleyiahkmiad00turk.pdf"
+   "file": "mecelleyiahkmiad00turk.pdf",
+   "imageSha256": "e40bd45d46362113e666a1183ab6b0726469236fef1b8277b496e6b75071bada"
   },
   {
    "source": "ia",
    "itemId": "ntibhnam00namkuoft",
    "page": 20,
-   "year": 1870,
+   "year": 1876,
    "sha256": "68360a0eaf277a637395e29024fe72b496c4ac82bf7aba43d3cea2a7467d124d",
    "work": "Namık Kemal, İntibâh",
    "image": "intibah_p020.png",
-   "yearNote": "katalog yılı 1870; ilk baskı 1876 bilinir, bu baskının yılı doğrulanmadı",
-   "file": "ntibhnam00namkuoft.pdf"
+   "file": "ntibhnam00namkuoft.pdf",
+   "yearSource": "Bu nüshada basım tarihi yok (başlık PDF s. 7, son sayfa PDF s. 228 'انتها'). 1876 = İntibâh'ın ilk baskı yılı (1293); nüsha bundan önce basılamaz. IA katalog yılı 1870 yanlıştır.",
+   "volumeNote": "IA öğesi birden çok eserin cildidir: İntibâh PDF s. 7–228; PDF s. 229'dan sonrası Abdülhak Hâmid, Duhter-i Hindû (1292). Seçilen sayfalar yalnız İntibâh aralığındadır.",
+   "imageSha256": "ff428a4e72a9d5bbeaab04bfcb08cd69e84bec7390810fde2ab37f4e79a9b82f"
   },
   {
    "source": "ia",
    "itemId": "ntibhnam00namkuoft",
    "page": 40,
-   "year": 1870,
+   "year": 1876,
    "sha256": "68360a0eaf277a637395e29024fe72b496c4ac82bf7aba43d3cea2a7467d124d",
    "work": "Namık Kemal, İntibâh",
    "image": "intibah_p040.png",
-   "yearNote": "katalog yılı 1870; ilk baskı 1876 bilinir, bu baskının yılı doğrulanmadı",
-   "file": "ntibhnam00namkuoft.pdf"
+   "file": "ntibhnam00namkuoft.pdf",
+   "yearSource": "Bu nüshada basım tarihi yok (başlık PDF s. 7, son sayfa PDF s. 228 'انتها'). 1876 = İntibâh'ın ilk baskı yılı (1293); nüsha bundan önce basılamaz. IA katalog yılı 1870 yanlıştır.",
+   "volumeNote": "IA öğesi birden çok eserin cildidir: İntibâh PDF s. 7–228; PDF s. 229'dan sonrası Abdülhak Hâmid, Duhter-i Hindû (1292). Seçilen sayfalar yalnız İntibâh aralığındadır.",
+   "imageSha256": "d7cfc6558a0295fbd68373a91d3373a4d9a00c6d1fff0209f61887d4765a2794"
   },
   {
    "source": "ia",
    "itemId": "ntibhnam00namkuoft",
    "page": 70,
-   "year": 1870,
+   "year": 1876,
    "sha256": "68360a0eaf277a637395e29024fe72b496c4ac82bf7aba43d3cea2a7467d124d",
    "work": "Namık Kemal, İntibâh",
    "image": "intibah_p070.png",
-   "yearNote": "katalog yılı 1870; ilk baskı 1876 bilinir, bu baskının yılı doğrulanmadı",
-   "file": "ntibhnam00namkuoft.pdf"
+   "file": "ntibhnam00namkuoft.pdf",
+   "yearSource": "Bu nüshada basım tarihi yok (başlık PDF s. 7, son sayfa PDF s. 228 'انتها'). 1876 = İntibâh'ın ilk baskı yılı (1293); nüsha bundan önce basılamaz. IA katalog yılı 1870 yanlıştır.",
+   "volumeNote": "IA öğesi birden çok eserin cildidir: İntibâh PDF s. 7–228; PDF s. 229'dan sonrası Abdülhak Hâmid, Duhter-i Hindû (1292). Seçilen sayfalar yalnız İntibâh aralığındadır.",
+   "imageSha256": "997fbd1caec11d7d8b2cdd2792618a5a34adddfea0a925cdf28f5a73e0da9a72"
   },
   {
    "source": "ia",
    "itemId": "ntibhnam00namkuoft",
    "page": 100,
-   "year": 1870,
+   "year": 1876,
    "sha256": "68360a0eaf277a637395e29024fe72b496c4ac82bf7aba43d3cea2a7467d124d",
    "work": "Namık Kemal, İntibâh",
    "image": "intibah_p100.png",
-   "yearNote": "katalog yılı 1870; ilk baskı 1876 bilinir, bu baskının yılı doğrulanmadı",
-   "file": "ntibhnam00namkuoft.pdf"
+   "file": "ntibhnam00namkuoft.pdf",
+   "yearSource": "Bu nüshada basım tarihi yok (başlık PDF s. 7, son sayfa PDF s. 228 'انتها'). 1876 = İntibâh'ın ilk baskı yılı (1293); nüsha bundan önce basılamaz. IA katalog yılı 1870 yanlıştır.",
+   "volumeNote": "IA öğesi birden çok eserin cildidir: İntibâh PDF s. 7–228; PDF s. 229'dan sonrası Abdülhak Hâmid, Duhter-i Hindû (1292). Seçilen sayfalar yalnız İntibâh aralığındadır.",
+   "imageSha256": "303c5c54ea7453c5e28154aee9af2b2157a240aae5533538afa71ea92fb1b3bf"
   },
   {
    "source": "ia",
    "itemId": "ntibhnam00namkuoft",
    "page": 130,
-   "year": 1870,
+   "year": 1876,
    "sha256": "68360a0eaf277a637395e29024fe72b496c4ac82bf7aba43d3cea2a7467d124d",
    "work": "Namık Kemal, İntibâh",
    "image": "intibah_p130.png",
-   "yearNote": "katalog yılı 1870; ilk baskı 1876 bilinir, bu baskının yılı doğrulanmadı",
-   "file": "ntibhnam00namkuoft.pdf"
+   "file": "ntibhnam00namkuoft.pdf",
+   "yearSource": "Bu nüshada basım tarihi yok (başlık PDF s. 7, son sayfa PDF s. 228 'انتها'). 1876 = İntibâh'ın ilk baskı yılı (1293); nüsha bundan önce basılamaz. IA katalog yılı 1870 yanlıştır.",
+   "volumeNote": "IA öğesi birden çok eserin cildidir: İntibâh PDF s. 7–228; PDF s. 229'dan sonrası Abdülhak Hâmid, Duhter-i Hindû (1292). Seçilen sayfalar yalnız İntibâh aralığındadır.",
+   "imageSha256": "4e363690946c325576262f79b8f5c3a3b8052ab3319084d8d7386527f0a68b22"
   },
   {
    "source": "ia",
    "itemId": "ntibhnam00namkuoft",
    "page": 160,
-   "year": 1870,
+   "year": 1876,
    "sha256": "68360a0eaf277a637395e29024fe72b496c4ac82bf7aba43d3cea2a7467d124d",
    "work": "Namık Kemal, İntibâh",
    "image": "intibah_p160.png",
-   "yearNote": "katalog yılı 1870; ilk baskı 1876 bilinir, bu baskının yılı doğrulanmadı",
-   "file": "ntibhnam00namkuoft.pdf"
+   "file": "ntibhnam00namkuoft.pdf",
+   "yearSource": "Bu nüshada basım tarihi yok (başlık PDF s. 7, son sayfa PDF s. 228 'انتها'). 1876 = İntibâh'ın ilk baskı yılı (1293); nüsha bundan önce basılamaz. IA katalog yılı 1870 yanlıştır.",
+   "volumeNote": "IA öğesi birden çok eserin cildidir: İntibâh PDF s. 7–228; PDF s. 229'dan sonrası Abdülhak Hâmid, Duhter-i Hindû (1292). Seçilen sayfalar yalnız İntibâh aralığındadır.",
+   "imageSha256": "55fa8c9e77717ed91675de3e933a4a1433d4e4e796a8a27aae272923ab3698b2"
+  },
+  {
+   "source": "ia",
+   "itemId": "ntibhnam00namkuoft",
+   "page": 190,
+   "year": 1876,
+   "sha256": "68360a0eaf277a637395e29024fe72b496c4ac82bf7aba43d3cea2a7467d124d",
+   "work": "Namık Kemal, İntibâh",
+   "image": "intibah_p190.png",
+   "file": "ntibhnam00namkuoft.pdf",
+   "yearSource": "Bu nüshada basım tarihi yok (başlık PDF s. 7, son sayfa PDF s. 228 'انتها'). 1876 = İntibâh'ın ilk baskı yılı (1293); nüsha bundan önce basılamaz. IA katalog yılı 1870 yanlıştır.",
+   "volumeNote": "IA öğesi birden çok eserin cildidir: İntibâh PDF s. 7–228; PDF s. 229'dan sonrası Abdülhak Hâmid, Duhter-i Hindû (1292). Seçilen sayfalar yalnız İntibâh aralığındadır.",
+   "imageSha256": "4ba6bb5878b7ef88f94b4609feed769dd868b203097de0a092a2d077c96a47a0"
   },
   {
    "source": "ia",
    "itemId": "ntibhnam00namkuoft",
    "page": 200,
-   "year": 1870,
+   "year": 1876,
    "sha256": "68360a0eaf277a637395e29024fe72b496c4ac82bf7aba43d3cea2a7467d124d",
    "work": "Namık Kemal, İntibâh",
    "image": "intibah_p200.png",
-   "yearNote": "katalog yılı 1870; ilk baskı 1876 bilinir, bu baskının yılı doğrulanmadı",
-   "file": "ntibhnam00namkuoft.pdf"
+   "file": "ntibhnam00namkuoft.pdf",
+   "yearSource": "Bu nüshada basım tarihi yok (başlık PDF s. 7, son sayfa PDF s. 228 'انتها'). 1876 = İntibâh'ın ilk baskı yılı (1293); nüsha bundan önce basılamaz. IA katalog yılı 1870 yanlıştır.",
+   "volumeNote": "IA öğesi birden çok eserin cildidir: İntibâh PDF s. 7–228; PDF s. 229'dan sonrası Abdülhak Hâmid, Duhter-i Hindû (1292). Seçilen sayfalar yalnız İntibâh aralığındadır.",
+   "imageSha256": "eafe80b8b03ab4c2fec7bb94134552642d416079044a69f6e2434edabbc4db91"
   },
   {
    "source": "ia",
    "itemId": "ntibhnam00namkuoft",
    "page": 210,
-   "year": 1870,
+   "year": 1876,
    "sha256": "68360a0eaf277a637395e29024fe72b496c4ac82bf7aba43d3cea2a7467d124d",
    "work": "Namık Kemal, İntibâh",
    "image": "intibah_p210.png",
-   "yearNote": "katalog yılı 1870; ilk baskı 1876 bilinir, bu baskının yılı doğrulanmadı",
-   "file": "ntibhnam00namkuoft.pdf"
+   "file": "ntibhnam00namkuoft.pdf",
+   "yearSource": "Bu nüshada basım tarihi yok (başlık PDF s. 7, son sayfa PDF s. 228 'انتها'). 1876 = İntibâh'ın ilk baskı yılı (1293); nüsha bundan önce basılamaz. IA katalog yılı 1870 yanlıştır.",
+   "volumeNote": "IA öğesi birden çok eserin cildidir: İntibâh PDF s. 7–228; PDF s. 229'dan sonrası Abdülhak Hâmid, Duhter-i Hindû (1292). Seçilen sayfalar yalnız İntibâh aralığındadır.",
+   "imageSha256": "ff50a937c717c90a9a6dc4960a082c9cc0ab861162e3919bc5f52eedc44a38b5"
   },
   {
    "source": "ia",
    "itemId": "ntibhnam00namkuoft",
    "page": 220,
-   "year": 1870,
+   "year": 1876,
    "sha256": "68360a0eaf277a637395e29024fe72b496c4ac82bf7aba43d3cea2a7467d124d",
    "work": "Namık Kemal, İntibâh",
    "image": "intibah_p220.png",
-   "yearNote": "katalog yılı 1870; ilk baskı 1876 bilinir, bu baskının yılı doğrulanmadı",
-   "file": "ntibhnam00namkuoft.pdf"
-  },
-  {
-   "source": "ia",
-   "itemId": "ntibhnam00namkuoft",
-   "page": 250,
-   "year": 1870,
-   "sha256": "68360a0eaf277a637395e29024fe72b496c4ac82bf7aba43d3cea2a7467d124d",
-   "work": "Namık Kemal, İntibâh",
-   "image": "intibah_p250.png",
-   "yearNote": "katalog yılı 1870; ilk baskı 1876 bilinir, bu baskının yılı doğrulanmadı",
-   "file": "ntibhnam00namkuoft.pdf"
+   "file": "ntibhnam00namkuoft.pdf",
+   "yearSource": "Bu nüshada basım tarihi yok (başlık PDF s. 7, son sayfa PDF s. 228 'انتها'). 1876 = İntibâh'ın ilk baskı yılı (1293); nüsha bundan önce basılamaz. IA katalog yılı 1870 yanlıştır.",
+   "volumeNote": "IA öğesi birden çok eserin cildidir: İntibâh PDF s. 7–228; PDF s. 229'dan sonrası Abdülhak Hâmid, Duhter-i Hindû (1292). Seçilen sayfalar yalnız İntibâh aralığındadır.",
+   "imageSha256": "f154d7430ac12cb50a201adc964a3f398e5fefbb4aa4153e542198b9fdaf6bfd"
   },
   {
    "source": "ia",
@@ -225,7 +255,8 @@
    "sha256": "6fd92f49e41afc0bf6d9d36b7165b29720daa7eb23ea3d8f105a8fa656903fee",
    "work": "Tevfik Fikret, Rübâb-ı Şikeste",
    "image": "rubab_p027.png",
-   "file": "rbbiikeste00fikruoft.pdf"
+   "file": "rbbiikeste00fikruoft.pdf",
+   "imageSha256": "707965fd5f149250ffb3b1e294f5e10cb27e7a5dfac7465126d0c94d9a5dd268"
   },
   {
    "source": "ia",
@@ -235,7 +266,8 @@
    "sha256": "6fd92f49e41afc0bf6d9d36b7165b29720daa7eb23ea3d8f105a8fa656903fee",
    "work": "Tevfik Fikret, Rübâb-ı Şikeste",
    "image": "rubab_p028.png",
-   "file": "rbbiikeste00fikruoft.pdf"
+   "file": "rbbiikeste00fikruoft.pdf",
+   "imageSha256": "7c07cb1471b7c4b5b679a4f7804c7c8a56939ffee3865fca7af8898c17c9fd58"
   },
   {
    "source": "ia",
@@ -245,7 +277,8 @@
    "sha256": "6fd92f49e41afc0bf6d9d36b7165b29720daa7eb23ea3d8f105a8fa656903fee",
    "work": "Tevfik Fikret, Rübâb-ı Şikeste",
    "image": "rubab_p029.png",
-   "file": "rbbiikeste00fikruoft.pdf"
+   "file": "rbbiikeste00fikruoft.pdf",
+   "imageSha256": "9109de6004f1eddb506254b19bb3d4cef6be8e7280297291d9ca3b94ca07ed68"
   },
   {
    "source": "ia",
@@ -255,7 +288,8 @@
    "sha256": "6fd92f49e41afc0bf6d9d36b7165b29720daa7eb23ea3d8f105a8fa656903fee",
    "work": "Tevfik Fikret, Rübâb-ı Şikeste",
    "image": "rubab_p030.png",
-   "file": "rbbiikeste00fikruoft.pdf"
+   "file": "rbbiikeste00fikruoft.pdf",
+   "imageSha256": "d525eeda0632401a65424174e427bd3da88638d1ee21cf9294b4c5fa4ca44ffc"
   },
   {
    "source": "ia",
@@ -265,7 +299,8 @@
    "sha256": "6fd92f49e41afc0bf6d9d36b7165b29720daa7eb23ea3d8f105a8fa656903fee",
    "work": "Tevfik Fikret, Rübâb-ı Şikeste",
    "image": "rubab_p031.png",
-   "file": "rbbiikeste00fikruoft.pdf"
+   "file": "rbbiikeste00fikruoft.pdf",
+   "imageSha256": "698d6578558b683beefae29e6b6e3dfaaa0f41d50e1af5c7a23f80d854dd01d4"
   },
   {
    "source": "ia",
@@ -275,7 +310,8 @@
    "sha256": "6fd92f49e41afc0bf6d9d36b7165b29720daa7eb23ea3d8f105a8fa656903fee",
    "work": "Tevfik Fikret, Rübâb-ı Şikeste",
    "image": "rubab_p060.png",
-   "file": "rbbiikeste00fikruoft.pdf"
+   "file": "rbbiikeste00fikruoft.pdf",
+   "imageSha256": "920a859d133cba2bca0cd2188e9a0de59c593f56ddaee7659e9968cbbdc31f90"
   },
   {
    "source": "ia",
@@ -285,7 +321,8 @@
    "sha256": "6fd92f49e41afc0bf6d9d36b7165b29720daa7eb23ea3d8f105a8fa656903fee",
    "work": "Tevfik Fikret, Rübâb-ı Şikeste",
    "image": "rubab_p062.png",
-   "file": "rbbiikeste00fikruoft.pdf"
+   "file": "rbbiikeste00fikruoft.pdf",
+   "imageSha256": "fc45648ccf64cdd1befe0af4a2a138f9d21ed61be601a75d7b143318426dc560"
   },
   {
    "source": "ia",
@@ -295,7 +332,8 @@
    "sha256": "6fd92f49e41afc0bf6d9d36b7165b29720daa7eb23ea3d8f105a8fa656903fee",
    "work": "Tevfik Fikret, Rübâb-ı Şikeste",
    "image": "rubab_p064.png",
-   "file": "rbbiikeste00fikruoft.pdf"
+   "file": "rbbiikeste00fikruoft.pdf",
+   "imageSha256": "45b0c50a3ec3075044fc09b3adf12c1672df10520656894c88edd60dcb1a5865"
   },
   {
    "source": "ia",
@@ -305,7 +343,8 @@
    "sha256": "6fd92f49e41afc0bf6d9d36b7165b29720daa7eb23ea3d8f105a8fa656903fee",
    "work": "Tevfik Fikret, Rübâb-ı Şikeste",
    "image": "rubab_p066.png",
-   "file": "rbbiikeste00fikruoft.pdf"
+   "file": "rbbiikeste00fikruoft.pdf",
+   "imageSha256": "8eaf99b2a3f10c9f0520a0514670b73fb8f82dd584340375778ad93c39581438"
   },
   {
    "source": "ia",
@@ -315,7 +354,8 @@
    "sha256": "6fd92f49e41afc0bf6d9d36b7165b29720daa7eb23ea3d8f105a8fa656903fee",
    "work": "Tevfik Fikret, Rübâb-ı Şikeste",
    "image": "rubab_p068.png",
-   "file": "rbbiikeste00fikruoft.pdf"
+   "file": "rbbiikeste00fikruoft.pdf",
+   "imageSha256": "13312e773cda537946e25b6d0897a9f92ec272065eb115663b7716aa798507a6"
   },
   {
    "source": "ia",
@@ -325,7 +365,8 @@
    "sha256": "8428c39c5e257861265cbe49554c205b1138f6777152c4bd691bc6fc1ed31441",
    "work": "Ziya Paşa, Endülüs Târihi",
    "image": "endulus_p040.png",
-   "file": "endlstrhi00ziya.pdf"
+   "file": "endlstrhi00ziya.pdf",
+   "imageSha256": "69c0f5db382ec294a900716beff3c4b8d5e336e89937b543c6a7eacd327dc9e3"
   },
   {
    "source": "ia",
@@ -335,7 +376,8 @@
    "sha256": "8428c39c5e257861265cbe49554c205b1138f6777152c4bd691bc6fc1ed31441",
    "work": "Ziya Paşa, Endülüs Târihi",
    "image": "endulus_p080.png",
-   "file": "endlstrhi00ziya.pdf"
+   "file": "endlstrhi00ziya.pdf",
+   "imageSha256": "f040b8f7cbb0d823f3569eaa40798e11430aa2744b9968eddd3147729b03d92a"
   },
   {
    "source": "ia",
@@ -345,7 +387,8 @@
    "sha256": "8428c39c5e257861265cbe49554c205b1138f6777152c4bd691bc6fc1ed31441",
    "work": "Ziya Paşa, Endülüs Târihi",
    "image": "endulus_p120.png",
-   "file": "endlstrhi00ziya.pdf"
+   "file": "endlstrhi00ziya.pdf",
+   "imageSha256": "0aee4747c839f3b647c9ea748384511e3d577185f58d62df8ef86b65d6f4653a"
   },
   {
    "source": "ia",
@@ -355,7 +398,8 @@
    "sha256": "8428c39c5e257861265cbe49554c205b1138f6777152c4bd691bc6fc1ed31441",
    "work": "Ziya Paşa, Endülüs Târihi",
    "image": "endulus_p160.png",
-   "file": "endlstrhi00ziya.pdf"
+   "file": "endlstrhi00ziya.pdf",
+   "imageSha256": "92156ef15fc9fe4133352323cad1c3ee961117350bb609dcd6fa56760630e39c"
   },
   {
    "source": "ia",
@@ -365,7 +409,8 @@
    "sha256": "8428c39c5e257861265cbe49554c205b1138f6777152c4bd691bc6fc1ed31441",
    "work": "Ziya Paşa, Endülüs Târihi",
    "image": "endulus_p200.png",
-   "file": "endlstrhi00ziya.pdf"
+   "file": "endlstrhi00ziya.pdf",
+   "imageSha256": "0c18c4dfb2936233c5f2a5c37fcd93ad4b7eb3a2c6e8c159616d01bbf32f253a"
   },
   {
    "source": "ia",
@@ -375,7 +420,8 @@
    "sha256": "8428c39c5e257861265cbe49554c205b1138f6777152c4bd691bc6fc1ed31441",
    "work": "Ziya Paşa, Endülüs Târihi",
    "image": "endulus_p250.png",
-   "file": "endlstrhi00ziya.pdf"
+   "file": "endlstrhi00ziya.pdf",
+   "imageSha256": "3df4cfd46a8cf3448669d87ab96e50b04835ab237d5d9ebc716a996b5ef97cb8"
   },
   {
    "source": "ia",
@@ -385,7 +431,8 @@
    "sha256": "8428c39c5e257861265cbe49554c205b1138f6777152c4bd691bc6fc1ed31441",
    "work": "Ziya Paşa, Endülüs Târihi",
    "image": "endulus_p300.png",
-   "file": "endlstrhi00ziya.pdf"
+   "file": "endlstrhi00ziya.pdf",
+   "imageSha256": "8a784dfac909aef39dfae8374f32b7e6a2cf0ba6c04998d8355c3b3b99e60e4d"
   },
   {
    "source": "ia",
@@ -395,7 +442,8 @@
    "sha256": "8428c39c5e257861265cbe49554c205b1138f6777152c4bd691bc6fc1ed31441",
    "work": "Ziya Paşa, Endülüs Târihi",
    "image": "endulus_p400.png",
-   "file": "endlstrhi00ziya.pdf"
+   "file": "endlstrhi00ziya.pdf",
+   "imageSha256": "99b4756109503b44616c33aadad06a507e0ed1da495c050d132e7c8afa816289"
   },
   {
    "source": "ia",
@@ -405,7 +453,8 @@
    "sha256": "2b3906e251429f532fdfa2dc6f308075541cf20f8b6e6dde21ce0a7c790af281",
    "work": "Ahmed Midhat, Hülâsa-i Hümâyunnâme",
    "image": "hulasa_p080.png",
-   "file": "hlasaihmayun00ahmeuoft.pdf"
+   "file": "hlasaihmayun00ahmeuoft.pdf",
+   "imageSha256": "244d53c086af311586bf89777d16b80506782508f0b70141b5ed2c6bcf9ac76c"
   },
   {
    "source": "ia",
@@ -415,7 +464,8 @@
    "sha256": "2b3906e251429f532fdfa2dc6f308075541cf20f8b6e6dde21ce0a7c790af281",
    "work": "Ahmed Midhat, Hülâsa-i Hümâyunnâme",
    "image": "hulasa_p120.png",
-   "file": "hlasaihmayun00ahmeuoft.pdf"
+   "file": "hlasaihmayun00ahmeuoft.pdf",
+   "imageSha256": "ece93cc5d39729f63060671035c0d01420ef2f4b7d10286b858f89425d944c93"
   },
   {
    "source": "ia",
@@ -425,7 +475,8 @@
    "sha256": "2b3906e251429f532fdfa2dc6f308075541cf20f8b6e6dde21ce0a7c790af281",
    "work": "Ahmed Midhat, Hülâsa-i Hümâyunnâme",
    "image": "hulasa_p160.png",
-   "file": "hlasaihmayun00ahmeuoft.pdf"
+   "file": "hlasaihmayun00ahmeuoft.pdf",
+   "imageSha256": "416669b3715b2fe4522a515631fc4248fb01d9e5180bd792959904e4bbc486e9"
   },
   {
    "source": "ia",
@@ -435,7 +486,8 @@
    "sha256": "2b3906e251429f532fdfa2dc6f308075541cf20f8b6e6dde21ce0a7c790af281",
    "work": "Ahmed Midhat, Hülâsa-i Hümâyunnâme",
    "image": "hulasa_p200.png",
-   "file": "hlasaihmayun00ahmeuoft.pdf"
+   "file": "hlasaihmayun00ahmeuoft.pdf",
+   "imageSha256": "0c2beb852e11cce0cd86b85960b8b0d06100ab584167957a69a05178aec223ab"
   },
   {
    "source": "ia",
@@ -445,7 +497,8 @@
    "sha256": "2b3906e251429f532fdfa2dc6f308075541cf20f8b6e6dde21ce0a7c790af281",
    "work": "Ahmed Midhat, Hülâsa-i Hümâyunnâme",
    "image": "hulasa_p250.png",
-   "file": "hlasaihmayun00ahmeuoft.pdf"
+   "file": "hlasaihmayun00ahmeuoft.pdf",
+   "imageSha256": "b39dbeb9dc76671babe3e177b7ef01ded343bf73a51a17ba82e77961eeae2d61"
   },
   {
    "source": "ia",
@@ -455,7 +508,8 @@
    "sha256": "2b3906e251429f532fdfa2dc6f308075541cf20f8b6e6dde21ce0a7c790af281",
    "work": "Ahmed Midhat, Hülâsa-i Hümâyunnâme",
    "image": "hulasa_p400.png",
-   "file": "hlasaihmayun00ahmeuoft.pdf"
+   "file": "hlasaihmayun00ahmeuoft.pdf",
+   "imageSha256": "4256d0c4fe549d1e4639a611329b59a25e8f577b2483e467530329344fe5e4ed"
   },
   {
    "source": "ia",
@@ -465,7 +519,8 @@
    "sha256": "2b3906e251429f532fdfa2dc6f308075541cf20f8b6e6dde21ce0a7c790af281",
    "work": "Ahmed Midhat, Hülâsa-i Hümâyunnâme",
    "image": "hulasa_p450.png",
-   "file": "hlasaihmayun00ahmeuoft.pdf"
+   "file": "hlasaihmayun00ahmeuoft.pdf",
+   "imageSha256": "19737848f6f13e22852338077536ab9d74d84ef6c412d57552fc3967f2992f84"
   },
   {
    "source": "ia",
@@ -475,7 +530,8 @@
    "sha256": "2b3906e251429f532fdfa2dc6f308075541cf20f8b6e6dde21ce0a7c790af281",
    "work": "Ahmed Midhat, Hülâsa-i Hümâyunnâme",
    "image": "hulasa_p500.png",
-   "file": "hlasaihmayun00ahmeuoft.pdf"
+   "file": "hlasaihmayun00ahmeuoft.pdf",
+   "imageSha256": "5781346903da160a505f2fda49b7cb2b21ec6d9da37091f344af637d5fa2810b"
   },
   {
    "source": "ia",
@@ -487,7 +543,8 @@
    "work": "Takvîm-i Vekâyi, sayı 1004",
    "image": "takvim_p001.png",
    "layoutCase": true,
-   "columns": 2
+   "columns": 2,
+   "imageSha256": "152aa18f4e36befe7ff8fbec24fea55acafc234dc85b5e6af681862086f197a9"
   },
   {
    "source": "ia",
@@ -499,7 +556,8 @@
    "work": "Takvîm-i Vekâyi, sayı 1004",
    "image": "takvim_p002.png",
    "layoutCase": true,
-   "columns": 2
+   "columns": 2,
+   "imageSha256": "e44639fed3bc7e5aafd9b84c3979bdc5c64f7bb2f14766de60ffae127ede89ee"
   },
   {
    "source": "ia",
@@ -511,7 +569,8 @@
    "work": "Takvîm-i Vekâyi, sayı 1004",
    "image": "takvim_p003.png",
    "layoutCase": true,
-   "columns": 2
+   "columns": 2,
+   "imageSha256": "93b7051badb3d1df031f8e9f58da71660d4831ec48025fa7dbacb8f26cece4aa"
   }
  ],
  "groundTruth": [
@@ -519,31 +578,49 @@
    "itemId": "mecelleyiahkmiad00turk",
    "page": 40,
    "fromOcrDraft": false,
-   "reading": "ajan okuması: sayfa görüntüsü + Latin harfli okuma yardımı (yalnız yerel, depoda yok); madde numaraları ve başlık dahil"
+   "reading": "ajan okuması: sayfa görüntüsü + Latin harfli okuma yardımı (yalnız yerel, depoda yok); madde numaraları ve başlık dahil",
+   "file": "mecelle_p040.gt.txt",
+   "sha256": "9a14ddadb1d69a0b16aac9f0fcb9e3b2da7a4f4bd1e79ad251fd24d6bfa8bd51",
+   "imageSha256": "b04c5b0c1be817e85c8ab6fa52b55621d900e2487d1c09e6d973f41865ec15f9"
   },
   {
    "itemId": "mecelleyiahkmiad00turk",
    "page": 41,
    "fromOcrDraft": false,
-   "reading": "ajan okuması: sayfa görüntüsü + Latin harfli okuma yardımı (yalnız yerel, depoda yok)"
+   "reading": "ajan okuması: sayfa görüntüsü + Latin harfli okuma yardımı (yalnız yerel, depoda yok)",
+   "file": "mecelle_p041.gt.txt",
+   "sha256": "a8c618d21630e896d52c6266360becbc19dab9461a718a43af62da59f90b4246",
+   "imageSha256": "c6be67b90bcedc5205b1fff282ab2a7754b4c54eab08e83f6bdda724f28c3b81"
   },
   {
    "itemId": "mecelleyiahkmiad00turk",
    "page": 42,
    "fromOcrDraft": false,
-   "reading": "ajan okuması: sayfa görüntüsü + Latin harfli okuma yardımı (yalnız yerel, depoda yok)"
+   "reading": "ajan okuması: sayfa görüntüsü + Latin harfli okuma yardımı (yalnız yerel, depoda yok)",
+   "file": "mecelle_p042.gt.txt",
+   "sha256": "dee9b76589f33025cfa1316f86fc130da92a30cfb1884a83df311e8aa0f72cd2",
+   "imageSha256": "271d22fbf801fd61856b6dd3268e7fe0abf5868fc2b84eaff37f6b68ad7efe89"
   },
   {
    "itemId": "rbbiikeste00fikruoft",
    "page": 27,
    "fromOcrDraft": false,
-   "reading": "ajan okuması: 400 dpi görüntü + Vikikaynak Latin metni (tr.wikisource.org/wiki/Rübâb-ı_Şikeste/Zekâ)"
+   "reading": "ajan okuması: 400 dpi görüntü + Vikikaynak Latin metni (tr.wikisource.org/wiki/Rübâb-ı_Şikeste/Zekâ)",
+   "file": "rubab_p027.gt.txt",
+   "sha256": "46b88701cc810294f587e53896cd96da66a589eb3448bc531b891fb93c3d229c",
+   "imageSha256": "707965fd5f149250ffb3b1e294f5e10cb27e7a5dfac7465126d0c94d9a5dd268"
   },
   {
    "itemId": "rbbiikeste00fikruoft",
    "page": 29,
    "fromOcrDraft": false,
-   "reading": "ajan okuması: 400 dpi görüntü + Vikikaynak Latin metni (tr.wikisource.org/wiki/Rübâb-ı_Şikeste/Zekâ)"
+   "reading": "ajan okuması: 400 dpi görüntü + Vikikaynak Latin metni (tr.wikisource.org/wiki/Rübâb-ı_Şikeste/Zekâ)",
+   "file": "rubab_p029.gt.txt",
+   "sha256": "1b5e673bae667c08a4130e6bd8651eb34f2505807e605def02d8c12927ab2ce2",
+   "imageSha256": "9109de6004f1eddb506254b19bb3d4cef6be8e7280297291d9ca3b94ca07ed68"
   }
- ]
+ ],
+ "imageSha256Of": "Render komutunun ürettiği PNG (poppler 26.06.0). Başka poppler sürümü farklı bayt verebilir; sha256 alanı kaynak PDF'in özetidir.",
+ "workRule": "Eser sayımı 'work' alanına göre yapılır; bir IA öğesi birden çok eser içerebilir.",
+ "groundTruthSpacing": "Doğru metnin kelime aralıkları sözlük yazımına göredir, baskının birleşik yazımına göre değil (ör. 'بر ایشدن' / baskıda 'برایشدن'). WER bu kurala bağlıdır; ota_eval 'wer_joined' bitişik yazım farkını hata saymaz."
 }

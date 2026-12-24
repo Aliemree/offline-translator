@@ -35,3 +35,6 @@ eval-data/ota/*
 !eval-data/ota/s3/
 eval-data/ota/s3/*
 !eval-data/ota/s3/manifest.json
+# An eval-data folder below the root (e.g. a run from the bindings folder)
+# has no tracked file at all.
+/*/**/eval-data/

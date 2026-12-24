@@ -8,15 +8,19 @@ check that every record names a real, checkable file (item id, SHA-256) and
 that git keeps exactly one evaluation-data path: the S3 manifest.
 """
 
+import hashlib
 import json
 import re
 import subprocess
 from collections import Counter
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).resolve().parents[3]
 SOURCES = ROOT / "tools" / "ota" / "sources.json"
-S3_MANIFEST = ROOT / "eval-data" / "ota" / "s3" / "manifest.json"
+S3_DIR = ROOT / "eval-data" / "ota" / "s3"
+S3_MANIFEST = S3_DIR / "manifest.json"
 SHA256 = re.compile(r"^[0-9a-f]{64}$")
 SOURCE_KEYS = {"id", "title", "url", "itemId", "pages", "sha256", "terms", "license"}
 REQUIRED_SOURCES = {
@@ -60,13 +64,26 @@ def test_share_alike_and_non_commercial_sources_carry_attribution_or_a_restricti
             assert s.get("use", "").strip(), s["id"]
 
 
-def test_s3_manifest_follows_the_selection_rule():
+def test_sources_sharing_an_item_each_carry_their_own_restriction():
+    sources = json.loads(SOURCES.read_text(encoding="utf-8"))["sources"]
+    urls = [s["url"] for s in sources]
+    assert len(urls) == len(set(urls))
+    per_item = Counter(s["itemId"] for s in sources)
+    for s in sources:
+        if per_item[s["itemId"]] > 1:
+            assert s.get("use", "").strip(), s["id"]
+
+
+def test_s3_page_selection_follows_the_selection_rule():
+    # Selection only: the pages chosen under spec 19.3. Ground truth, and so
+    # every S3 number, covers only the pages in `groundTruth`.
     manifest = json.loads(S3_MANIFEST.read_text(encoding="utf-8"))
     assert manifest["label"] == "no-human-check"
     items = manifest["items"]
     counted = [i for i in items if not i.get("layoutCase")]
     assert 30 <= len(counted) <= 50
-    per_work = Counter(i["itemId"] for i in counted)
+    # A scanned volume can bind several works, so works are counted by name.
+    per_work = Counter(i["work"] for i in counted)
     assert len(per_work) >= 5
     assert max(per_work.values()) <= 10
     keys = [(i["itemId"], i["page"]) for i in items]
@@ -76,7 +93,21 @@ def test_s3_manifest_follows_the_selection_rule():
         assert isinstance(i["page"], int) and i["page"] > 0
         assert 1870 <= i["year"] <= 1928, i
         assert SHA256.match(i["sha256"]), i
+        assert SHA256.match(i["imageSha256"]), i
         assert i["itemId"].strip()
+        assert i["work"].strip()
+    images = [i["imageSha256"] for i in items]
+    assert len(images) == len(set(images))
+
+
+def test_s3_years_not_printed_in_the_copy_name_their_source():
+    manifest = json.loads(S3_MANIFEST.read_text(encoding="utf-8"))
+    intibah = [i for i in manifest["items"] if i["itemId"] == "ntibhnam00namkuoft"]
+    assert intibah
+    for i in intibah:
+        assert i["year"] >= 1876, i
+        assert i["yearSource"].strip()
+        assert "İntibâh" in i["work"]
 
 
 def test_s3_ground_truth_pages_record_how_they_were_built():
@@ -84,10 +115,43 @@ def test_s3_ground_truth_pages_record_how_they_were_built():
     pages = {(i["itemId"], i["page"]) for i in manifest["items"]}
     gt = manifest["groundTruth"]
     assert gt, "no ground-truth page listed"
+    items = {(i["itemId"], i["page"]): i for i in manifest["items"]}
     for g in gt:
         assert (g["itemId"], g["page"]) in pages
         assert isinstance(g["fromOcrDraft"], bool)
         assert g["reading"].strip()
+        item = items[(g["itemId"], g["page"])]
+        assert g["file"] == item["image"].removesuffix(".png") + ".gt.txt"
+        assert SHA256.match(g["sha256"]), g
+        assert g["imageSha256"] == item["imageSha256"]
+
+
+def test_local_s3_files_match_their_recorded_hashes():
+    # The texts and images stay local; when they are present they must be
+    # the ones the recorded S3 numbers were measured on.
+    manifest = json.loads(S3_MANIFEST.read_text(encoding="utf-8"))
+    checked = 0
+    for g in manifest["groundTruth"]:
+        text = S3_DIR / g["file"]
+        if text.exists():
+            assert hashlib.sha256(text.read_bytes()).hexdigest() == g["sha256"], g["file"]
+            checked += 1
+    for i in manifest["items"]:
+        image = S3_DIR / i["image"]
+        if image.exists():
+            assert hashlib.sha256(image.read_bytes()).hexdigest() == i["imageSha256"], i["image"]
+            checked += 1
+    if not checked:
+        pytest.skip("S3 files are not present locally")
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason="S3 ground truth covers 5 pages; the O5 S3 gate needs at least 30",
+)
+def test_s3_ground_truth_reaches_the_gate_size():
+    manifest = json.loads(S3_MANIFEST.read_text(encoding="utf-8"))
+    assert len(manifest["groundTruth"]) >= 30
 
 
 def test_git_keeps_only_the_s3_manifest_of_the_evaluation_data():
@@ -99,6 +163,8 @@ def test_git_keeps_only_the_s3_manifest_of_the_evaluation_data():
         "eval-data/ota/models/SHA256SUMS",
         "eval-data/scan/report.json",
         "eval-data/other.txt",
+        "app/src/main/bindings/eval-data/ota/s3/report.json",
+        "tools/eval-data/x.json",
     ):
         assert _git("check-ignore", "-q", ignored).returncode == 0, ignored
 

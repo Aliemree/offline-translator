@@ -5,7 +5,7 @@
     {
       "id": "redhouse1890",
       "title": "Redhouse, A Turkish and English Lexicon (1890), Part 1",
-      "url": "https://archive.org/details/redhouse-a-turkish-and-english-lexicon-1890",
+      "url": "https://archive.org/download/redhouse-a-turkish-and-english-lexicon-1890/Redhouse%2C%20A%20Turkish%20and%20English%20Lexicon%20%281890%29%20-%20Part%201.pdf",
       "itemId": "redhouse-a-turkish-and-english-lexicon-1890",
       "file": "Redhouse, A Turkish and English Lexicon (1890) - Part 1.pdf",
       "bytes": 89653391,
@@ -18,14 +18,15 @@
     {
       "id": "redhouse1890-part2",
       "title": "Redhouse, A Turkish and English Lexicon (1890), Part 2",
-      "url": "https://archive.org/details/redhouse-a-turkish-and-english-lexicon-1890",
+      "url": "https://archive.org/download/redhouse-a-turkish-and-english-lexicon-1890/Redhouse%2C%20A%20Turkish%20and%20English%20Lexicon%20%281890%29%20-%20Part%202.pdf",
       "itemId": "redhouse-a-turkish-and-english-lexicon-1890",
       "file": "Redhouse, A Turkish and English Lexicon (1890) - Part 2.pdf",
       "bytes": 110086630,
       "pages": "PDF 1-1242; sözlük gövdesi PDF 11-1236 (basılı 1000-2224)",
       "sha256": "51834aa6035e6c7c7ebc122e4aac29c64314c981492c36035c174a27aaffdf14",
       "terms": "IA öğesi: Public Domain Mark 1.0. Tarama Google Books (Michigan State University Libraries); Google notu ticari olmayan kullanım rica eder, telif lisansı değildir.",
-      "license": "public-domain"
+      "license": "public-domain",
+      "use": "Arap harfli baş kelime + Latin okunuş çiftleri (spec 19.1 adım 1), Part 1 ile aynı kurallar. Aynı başlıklı 'redhouse-a-turkish-and-english-lexicon-1890-part-2' IA öğesi CC BY-NC-ND işaretli; kullanılmaz. Bu kayıt o öğe değildir: dosya yukarıdaki PD işaretli öğenin içindedir."
     },
     {
       "id": "kamus-i-turki-1899",
