@@ -827,9 +827,23 @@ mod tests {
             }
         }
         assert!(groups.len() >= 4, "{}", groups.len());
-        for (id, body) in groups {
-            let d = detect_ottoman(body);
+        for (id, body) in &groups {
+            let d = detect_ottoman(body.clone());
             assert_eq!(d.label, OtaLabel::Ottoman, "{id}: {d:?}");
+        }
+        // Page-sized windows of 100 words, at offsets 0 and 50: a window may
+        // stay Undecided but never gets a Persian, Arabic or Urdu label.
+        for (id, body) in &groups {
+            let tokens: Vec<&str> = body.split_whitespace().collect();
+            for offset in [0, 50] {
+                for (k, window) in tokens.get(offset..).unwrap_or(&[]).chunks(100).enumerate() {
+                    let d = detect_ottoman(window.join(" "));
+                    assert!(
+                        matches!(d.label, OtaLabel::Ottoman | OtaLabel::Undecided),
+                        "{id} offset {offset} window {k}: {d:?}"
+                    );
+                }
+            }
         }
     }
 }

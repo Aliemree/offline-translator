@@ -33,6 +33,10 @@ pub enum QuoteKind {
 const MIN_WORDS: u32 = 20;
 /// Cue words per 100 words a language needs before it can be chosen.
 const MIN_CUES_PER_100: u32 = 3;
+/// Most Ottoman cue words per 100 words a Persian, Arabic or Urdu text may
+/// carry. Turkish suffixes and verb endings are near absent from those
+/// languages, so a text with more Ottoman cues is never labelled with them.
+const MAX_FOREIGN_OTTOMAN_PER_100: u32 = 1;
 /// Lead in cue words the chosen language needs over the next count (over
 /// Persian and Arabic together for Ottoman). A lead of one cue word is
 /// within the noise of a single paragraph.
@@ -60,6 +64,9 @@ const OTTOMAN_WORDS: &[&str] = &[
     "ایچون",
     "ایدی",
     "ایدر",
+    "ایدن",
+    "ایسه",
+    "اشبو",
     "اولوب",
     "اولان",
     "دیو",
@@ -70,6 +77,22 @@ const OTTOMAN_WORDS: &[&str] = &[
     "لر",
     "لری",
     "لرک",
+    "یوق",
+    "دکل",
+    "اوراده",
+    "بوراده",
+    "شوراده",
+    "اورادن",
+    "بورادن",
+    "شورادن",
+];
+/// Ottoman verb endings (key form): gerund, past, reported past, aorist,
+/// progressive and copula. They are written only on Turkish verbs; each
+/// keeps at least two letters before it, and none counts on an ال-initial
+/// word (الطیور).
+const OTTOMAN_VERB_ENDINGS: &[&str] = &[
+    "مغله", "مکله", "یوب", "یلوب", "لنوب", "دوب", "لدی", "تدی", "لندی", "لمش", "تمش", "نمش", "یور",
+    "لور", "لنور", "مشدر", "درلر", "یدر",
 ];
 /// Ottoman plural and infinitive endings (key form); a word must keep at
 /// least two letters before them.
@@ -78,12 +101,36 @@ const OTTOMAN_ENDINGS: &[&str] = &["لری", "لرک", "لر", "مق", "مک"];
 /// least three letters before them, and see `has_case_ending` for the
 /// Persian endings they are not.
 const OTTOMAN_CASE_ENDINGS: &[&str] = &["ده", "دن"];
-/// Persian participle, noun and infinitive endings that end in ده or دن:
-/// رسیده, کرده, پرده, رسیدن, کردن. The Ottoman plural case endings
-/// لرده and لردن stay cues.
-const PERSIAN_DE_ENDINGS: &[&str] = &["یده", "یدن", "رده", "ردن"];
-/// Persian cue words (key form).
-const PERSIAN_WORDS: &[&str] = &["را", "است", "هست", "نیست", "می", "نمی"];
+/// Persian participle, agentive, noun and infinitive endings that end in
+/// ده or دن: ده/دن after a long vowel letter (رسیده, فرستاده, بوده,
+/// آینده, پرونده, مانده, افتادن, نمودن), after ر (کرده, پرده, کردن),
+/// and the -nd and -mad stems (خواندن, افکنده, آمده). The Ottoman plural
+/// case endings لرده and لردن stay cues. Ottoman words with these endings
+/// (زمانده, عثماندن, شهرده, اعضادن) are lost as cues; the Ottoman verb
+/// endings carry the page instead.
+const PERSIAN_DE_ENDINGS: &[&str] = &[
+    "یده", "یدن", "رده", "ردن", "اده", "ادن", "وده", "ودن", "انده", "ینده", "ونده", "اندن", "کنده",
+    "کندن", "آمده", "آمدن",
+];
+/// Persian agentive nouns in -ande on a consonant stem, matched as word
+/// endings so that compounds (استفاده‌کننده) count too.
+const PERSIAN_AGENT_ENDINGS: &[&str] = &[
+    "کننده",
+    "خواننده",
+    "نویسنده",
+    "دارنده",
+    "سازنده",
+    "فروشنده",
+    "گیرنده",
+    "دهنده",
+    "بخشنده",
+    "پرنده",
+    "زننده",
+    "رساننده",
+];
+/// Persian cue words (key form). Standalone می and نمی are handled apart:
+/// Ottoman writes the question particle as می after a verb.
+const PERSIAN_WORDS: &[&str] = &["را", "است", "هست", "نیست"];
 /// Persian suffixes written after ZWNJ (key form).
 const PERSIAN_ZWNJ_SUFFIXES: &[&str] = &[
     "ها", "های", "هایی", "هایش", "تر", "ترین", "ام", "ایم", "اید", "اند", "ای", "است",
@@ -93,8 +140,9 @@ const PERSIAN_VERB_PREFIXES: &[&str] = &["می", "نمی", "همی"];
 /// Persian present-tense personal endings that a joined می/نمی verb
 /// carries: میکند, میرود, میگوید, میرویم.
 const PERSIAN_VERB_ENDINGS: &[&str] = &["ند", "ید", "ود", "یم"];
-/// Turkish words that start with ال but carry no Arabic article: forms of
-/// almak, elli, altın and ile written after ال.
+/// Turkish and Persian words that start with ال but carry no Arabic
+/// article: forms of almak, elli, altın and ile written after ال, and
+/// الفبا (alphabet).
 const TURKISH_AL_WORDS: &[&str] = &[
     "الدم",
     "الدی",
@@ -107,11 +155,19 @@ const TURKISH_AL_WORDS: &[&str] = &[
     "اللی",
     "التون",
     "الیله",
+    "الوب",
+    "الیر",
+    "الفبا",
 ];
 /// Turkish ordinal ending: التنجی (altıncı) is no Arabic article word.
 const TURKISH_ORDINAL_ENDING: &str = "نجی";
 /// Urdu cue words.
 const URDU_WORDS: &[&str] = &["کے", "کی", "ہے"];
+/// Urdu function words a page needs at least one of before it can be
+/// Urdu: stray Urdu letters in an imported text layer are not enough.
+const URDU_PAGE_WORDS: &[&str] = &[
+    "کے", "ہے", "ہیں", "میں", "نے", "سے", "تھا", "تھی", "تھے", "کا", "کو",
+];
 
 /// Extra cues used only for single sentences, where the page cues are too
 /// sparse: Arabic and Persian function words that Ottoman prose writes only
@@ -125,7 +181,16 @@ const ARABIC_SENTENCE_WORDS: &[&str] = &[
 const PERSIAN_SENTENCE_WORDS: &[&str] = &[
     "از", "به", "این", "آن", "با", "ز", "چو", "بود", "شد", "من", "همی",
 ];
-const OTTOMAN_SENTENCE_WORDS: &[&str] = &["بر"];
+const OTTOMAN_SENTENCE_WORDS: &[&str] = &["بر", "وار"];
+/// Persian compounds that Ottoman prose uses as fixed phrases; their words
+/// are not Persian cues inside a sentence.
+const PERSIAN_COMPOUNDS_IN_OTTOMAN: &[&[&str]] = &[
+    &["از", "جمله"],
+    &["از", "آن", "جمله"],
+    &["از", "قبیل"],
+    &["به", "هر", "حال"],
+    &["با", "وجود"],
+];
 const OTTOMAN_SENTENCE_ENDINGS: &[&str] = &["نک", "ڭ", "در", "مش", "یور", "دی"];
 
 #[derive(Debug, Default, Clone, Copy)]
@@ -150,10 +215,12 @@ struct Word {
 /// `Undecided`. A language is chosen only with at least 3 cue words per
 /// 100 words and a lead of at least 2 cue words: Urdu over each other
 /// count, Ottoman over Persian and Arabic together, Persian and Arabic over
-/// each other count. Turkish suffixes are rare in Persian and Arabic, so a
-/// text with the Ottoman cue rate is never Persian or Arabic: Ottoman legal
-/// text full of Arabic maxims stays `Undecided`. Anything else is
-/// `Undecided`, so a page the rules cannot tell apart is never guessed.
+/// each other count. Turkish suffixes and verb endings are near absent
+/// from Persian, Arabic and Urdu, so those labels need at most 1 Ottoman
+/// cue word per 100 words: Ottoman legal text full of Arabic maxims stays
+/// `Undecided`. Urdu also needs one Urdu function word (کے, ہے, میں), so
+/// stray Urdu letters in a text layer do not make a page Urdu. Anything
+/// else is `Undecided`: the rules choose no label they cannot support.
 #[uniffi::export]
 pub fn detect_ottoman(text: String) -> OtaDetection {
     let text = super::normalize::fold_presentation_forms(&text);
@@ -174,16 +241,19 @@ pub fn detect_ottoman(text: String) -> OtaDetection {
         ar += u32::from(c.arabic);
         ur += u32::from(c.urdu);
     }
+    let urdu_word = words
+        .iter()
+        .any(|w| URDU_PAGE_WORDS.contains(&w.raw.as_str()));
     let enough = |hits: u32| hits * 100 >= MIN_CUES_PER_100 * n;
     let leads = |hits: u32, others: &[u32]| others.iter().all(|&o| hits >= o + MIN_LEAD);
     let label = if n < MIN_WORDS {
         OtaLabel::Undecided
-    } else if enough(ur) && leads(ur, &[ott, fa, ar]) {
-        OtaLabel::Urdu
     } else if enough(ott) && leads(ott, &[fa + ar, ur]) {
         OtaLabel::Ottoman
-    } else if enough(ott) {
+    } else if ott * 100 > MAX_FOREIGN_OTTOMAN_PER_100 * n {
         OtaLabel::Undecided
+    } else if urdu_word && enough(ur) && leads(ur, &[ott, fa, ar]) {
+        OtaLabel::Urdu
     } else if enough(fa) && leads(fa, &[ott, ar, ur]) {
         OtaLabel::Persian
     } else if enough(ar) && leads(ar, &[ott, fa, ur]) {
@@ -206,20 +276,25 @@ pub fn detect_ottoman(text: String) -> OtaDetection {
 /// Sentences of fewer than 3 words are never quotes. Each word is marked
 /// Ottoman, Arabic or Persian by its cues (page cues plus the sentence-only
 /// lists above; a word with cues of several languages counts for each).
-/// - At least 30 % of the Arabic letters carry a vowel mark: Arabic,
-///   unless at least 30 % of the cue-carrying words are Ottoman (vowelled
-///   Ottoman primers and verse), then `None`.
+/// - The last word carries an Ottoman verb ending or is an Ottoman
+///   predicate word (یوق, دکل, ایدی): `None`. Arabic and Persian quotes do
+///   not end in a Turkish verb.
+/// - At least 30 % of the Arabic letters carry a vowel mark: Arabic when a
+///   word carries an Arabic cue, unless at least 30 % of the cue-carrying
+///   words are Ottoman (vowelled Ottoman primers and verse); else `None`.
 /// - At least 60 % of all words carry an Arabic cue and Arabic cue words
 ///   outnumber Ottoman and Persian ones together: Arabic.
 /// - At least 2 words carry a Persian cue, they are at least 60 % of the
 ///   cue-carrying words and outnumber Arabic ones: Persian. The share is
 ///   taken over cue-carrying words because Persian verse carries few cues.
+///   Persian compounds that Ottoman uses as set phrases (از جمله, با وجود,
+///   به هر حال) carry no Persian cue.
 #[uniffi::export]
 pub fn classify_sentence(text: String) -> QuoteKind {
     let text = super::normalize::fold_presentation_forms(&text);
     let words = words(&text);
     let n = words.len();
-    if n < MIN_QUOTE_WORDS || !is_arabic_script(&text) {
+    if n < MIN_QUOTE_WORDS || !is_arabic_script(&text) || is_ottoman_predicate(&words[n - 1].key) {
         return QuoteKind::None;
     }
     let (mut cued, mut ott, mut fa, mut ar) = (0usize, 0usize, 0usize, 0usize);
@@ -234,7 +309,7 @@ pub fn classify_sentence(text: String) -> QuoteKind {
     }
     let (letters, marked) = vowelled_letters(&text);
     if letters > 0 && marked * 100 >= MIN_HARAKAT_PERCENT * letters {
-        return if ott > 0 && ott * 100 >= MIN_VOWELLED_OTTOMAN_PERCENT * cued {
+        return if ar == 0 || (ott > 0 && ott * 100 >= MIN_VOWELLED_OTTOMAN_PERCENT * cued) {
             QuoteKind::None
         } else {
             QuoteKind::Arabic
@@ -327,13 +402,56 @@ fn ends_with_suffix(key: &str, suffix: &str) -> bool {
 /// Ottoman locative or ablative ending that is not a Persian ده/دن word
 /// or an Arabic article word (المدن, البدن).
 fn has_case_ending(key: &str) -> bool {
+    let persian = PERSIAN_DE_ENDINGS
+        .iter()
+        .chain(PERSIAN_AGENT_ENDINGS)
+        .any(|s| key.ends_with(s));
     !key.starts_with("ال")
         && OTTOMAN_CASE_ENDINGS
             .iter()
             .any(|s| ends_with_after(key, s, 3))
-        && (!PERSIAN_DE_ENDINGS.iter().any(|s| key.ends_with(s))
-            || key.ends_with("لرده")
-            || key.ends_with("لردن"))
+        && (!persian || key.ends_with("لرده") || key.ends_with("لردن"))
+}
+
+/// Ottoman verb ending on a word that is not ال-initial.
+fn has_verb_ending(key: &str) -> bool {
+    !key.starts_with("ال")
+        && OTTOMAN_VERB_ENDINGS
+            .iter()
+            .any(|s| ends_with_suffix(key, s))
+}
+
+/// A word that ends an Ottoman sentence and never an Arabic or Persian
+/// quote: a verb ending, an infinitive, or a predicate word.
+fn is_ottoman_predicate(key: &str) -> bool {
+    has_verb_ending(key)
+        || ["مق", "مک"].iter().any(|s| ends_with_suffix(key, s))
+        || ["یوق", "دکل", "ایدی", "ایدر", "ایسه"].contains(&key)
+}
+
+/// Standalone می or نمی before a word with a Persian verb ending (می رود,
+/// نمی کنم). After a verb, Ottoman writes the question particle as می
+/// (اولور می), which is no Persian cue.
+fn is_persian_particle(words: &[Word], i: usize) -> bool {
+    PERSIAN_VERB_PREFIXES[..2].contains(&words[i].key.as_str())
+        && words
+            .get(i + 1)
+            .is_some_and(|w| ['د', 'م', 'ی'].iter().any(|&c| w.key.ends_with(c)))
+}
+
+/// Word `i` lies inside a Persian compound that Ottoman uses as a set
+/// phrase.
+fn in_persian_compound(words: &[Word], i: usize) -> bool {
+    PERSIAN_COMPOUNDS_IN_OTTOMAN.iter().any(|phrase| {
+        (0..phrase.len()).any(|k| {
+            i >= k
+                && i - k + phrase.len() <= words.len()
+                && phrase
+                    .iter()
+                    .enumerate()
+                    .all(|(j, p)| words[i - k + j].key == *p)
+        })
+    })
 }
 
 /// A plural suffix written apart from its stem after a final ه:
@@ -373,6 +491,7 @@ fn cues(words: &[Word], i: usize) -> Cues {
         || key.contains('\u{06AD}')
         || OTTOMAN_ENDINGS.iter().any(|s| ends_with_suffix(key, s))
         || has_case_ending(key)
+        || has_verb_ending(key)
         || is_detached_plural(words, i);
 
     let parts: Vec<String> = w.raw.split(ZWNJ).map(super::normalize::key_form).collect();
@@ -381,8 +500,11 @@ fn cues(words: &[Word], i: usize) -> Cues {
         && parts[1..]
             .iter()
             .any(|p| PERSIAN_ZWNJ_SUFFIXES.contains(&p.as_str()));
-    let persian =
-        PERSIAN_WORDS.contains(&key) || zwnj_prefix || zwnj_suffix || is_joined_persian_verb(key);
+    let persian = PERSIAN_WORDS.contains(&key)
+        || is_persian_particle(words, i)
+        || zwnj_prefix
+        || zwnj_suffix
+        || is_joined_persian_verb(key);
 
     let arabic = is_article_word(key, ottoman)
         || key == "الذی"
@@ -415,6 +537,9 @@ fn sentence_cues(words: &[Word], i: usize) -> Cues {
             .any(|s| ends_with_suffix(key, s));
     c.arabic |= ARABIC_SENTENCE_WORDS.contains(&key) && !c.ottoman;
     c.persian |= PERSIAN_SENTENCE_WORDS.contains(&key);
+    if in_persian_compound(words, i) {
+        c.persian = false;
+    }
     c
 }
 
@@ -556,6 +681,23 @@ mod tests {
 براءة الذمة. بناء علیه بر کمسه دیگرینک مالنی تلف ایتسه مقدارنده اختلاف \
 اولنسه قول متلفک اولوب مدعی اولان مال صاحبی فضله‌یی اثبات ایدر.";
 
+    // Modern Persian prose dense in agentive nouns and participles that end
+    // in ده (نویسنده, نماینده, فرستاده, مانده), written for this test.
+    const PERSIAN_AGENTIVE: &str = "نویسنده این کتاب در خانواده‌ای فرهنگی به دنیا آمد. \
+نماینده مجلس گفت که آینده کشور به نسل جوان بستگی دارد. خواننده باید بداند که \
+نویسنده چه چیزی را در نظر داشته است. پرونده این دانشجو به دادگاه فرستاده شد. او \
+سال‌ها در شهر مانده بود و کار ساده‌ای نداشت. گوینده رادیو خبر تازه‌ای را خواند. \
+شاهزاده جوان با اراده‌ای قوی به سفر رفت. کتاب‌های این نویسنده بارها چاپ شده و \
+خوانندگان بسیاری دارد. نمایندگان دولت در جلسه حاضر بودند و درباره آینده صحبت کردند.";
+
+    // Persian infinitives and agentives on -nd and consonant stems, written
+    // for this test.
+    const PERSIAN_INFINITIVES: &str = "خواندن کتاب برای کودکان مفید است و ماندن در \
+خانه در روزهای سرد بهتر است. افتادن از درخت برای او درسی بود. نمودن راه به \
+مسافران کار نیکی است. شرکت کننده‌های مسابقه و فروشنده‌های بازار و سازنده‌های این \
+ساختمان همه آمده بودند. دارنده این کارت می‌تواند از کتابخانه استفاده کند و \
+گیرنده نامه باید آن را امضا کند. دهنده و گیرنده هر دو راضی بودند.";
+
     /// OCR-like damage: ZWNJ dropped.
     fn without_zwnj(text: &str) -> String {
         text.replace('\u{200C}', "")
@@ -600,6 +742,10 @@ mod tests {
             ("ur", URDU_SYNTHETIC.into()),
             ("HO ur-fa-letters", urdu_as_persian_letters(URDU_SYNTHETIC)),
             ("HO az", AZERBAIJANI_SYNTHETIC.into()),
+            ("fa-agentive", PERSIAN_AGENTIVE.into()),
+            ("fa-agentive-nozwnj", without_zwnj(PERSIAN_AGENTIVE)),
+            ("fa-infinitive", PERSIAN_INFINITIVES.into()),
+            ("fa-infinitive-nozwnj", without_zwnj(PERSIAN_INFINITIVES)),
         ];
         for (name, text) in cases {
             let t = super::super::normalize::fold_presentation_forms(&text);
@@ -733,13 +879,126 @@ mod tests {
             "کردن",
             "رسیدن",
             "المدن",
+            "نویسنده",
+            "نماینده",
+            "آینده",
+            "خواننده",
+            "گوینده",
+            "پرونده",
+            "مانده",
+            "فرستاده",
+            "شاهزاده",
+            "استفاده",
+            "کننده",
+            "استفادهکننده",
+            "افتادن",
+            "خواندن",
+            "نمودن",
+            "آلوده",
         ] {
             assert!(!has_case_ending(key), "{key}");
         }
-        for key in ["زمانده", "تحتنده", "عثماندن", "خطبهلرده", "اولردن"]
-        {
+        for key in [
+            "تحتنده",
+            "حقنده",
+            "طرفندن",
+            "ایچندن",
+            "خطبهلرده",
+            "اولردن",
+            "میاننده",
+        ] {
             assert!(has_case_ending(key), "{key}");
         }
+    }
+
+    #[test]
+    fn ottoman_case_words_lost_to_persian_endings() {
+        // Known recall cost of the Persian ده/دن endings: these Ottoman
+        // locatives and ablatives carry no cue. Pages keep their label
+        // through the other cues and the verb endings.
+        for key in [
+            "شهرده",
+            "دفترده",
+            "نظرده",
+            "شهردن",
+            "زمانده",
+            "عثماندن",
+            "اعضادن",
+            "دوغرودن",
+        ] {
+            assert!(!has_case_ending(key), "{key}");
+        }
+    }
+
+    #[test]
+    fn persian_agentive_prose_is_not_ottoman() {
+        for (name, text) in [
+            ("agentive", PERSIAN_AGENTIVE.to_string()),
+            ("agentive, no ZWNJ", without_zwnj(PERSIAN_AGENTIVE)),
+            ("infinitive", PERSIAN_INFINITIVES.to_string()),
+            ("infinitive, no ZWNJ", without_zwnj(PERSIAN_INFINITIVES)),
+        ] {
+            let l = label(&text);
+            assert_ne!(l, OtaLabel::Ottoman, "{name}");
+        }
+        assert_eq!(label(PERSIAN_AGENTIVE), OtaLabel::Persian);
+        assert_eq!(label(PERSIAN_INFINITIVES), OtaLabel::Persian);
+    }
+
+    #[test]
+    fn ottoman_verb_endings_are_page_cues() {
+        for key in [
+            "اولمغله",
+            "ایلیوب",
+            "ویریلوب",
+            "اولنوب",
+            "ایدوب",
+            "اولندی",
+            "ایتدی",
+            "اولمش",
+            "اولیور",
+            "اولور",
+            "اولنور",
+            "ایسه",
+            "اشبو",
+            "ایدن",
+        ] {
+            let ws = words(key);
+            assert!(cues(&ws, 0).ottoman, "{key}");
+        }
+        for key in ["الطیور", "خوب", "جنوب", "آزادی", "کشور"] {
+            let ws = words(key);
+            assert!(!cues(&ws, 0).ottoman, "{key}");
+        }
+    }
+
+    #[test]
+    fn page_with_ottoman_cues_is_never_foreign() {
+        // An Arabic paragraph with Ottoman verbs mixed in: too many Ottoman
+        // cues for an Arabic label, too few for Ottoman.
+        let text = format!("{ARABIC_SYNTHETIC} اولندی ایتدی");
+        assert_eq!(label(&text), OtaLabel::Undecided);
+        assert_eq!(label(ARABIC_SYNTHETIC), OtaLabel::Arabic);
+    }
+
+    #[test]
+    fn urdu_letters_without_urdu_words_are_not_urdu() {
+        // Stray heh goal and yeh barree, as a noisy text layer gives them,
+        // over Persian-letter words with no Urdu function word.
+        let text = "ہ ے ں ہ ے ں ہ ے ں ہ ے ں ہ ے ں ہ ے ں ہ ے ں ہ ے ں \
+                    ذکا نفسقة اوقو متصل دوش وره";
+        assert_ne!(label(text), OtaLabel::Urdu);
+        assert_eq!(label(URDU_SYNTHETIC), OtaLabel::Urdu);
+    }
+
+    #[test]
+    fn question_particle_mi_is_not_persian() {
+        let ws = words("اولور می یاره عرض حالمز");
+        assert!(!cues(&ws, 1).persian);
+        let ws = words("هر روز می رود");
+        assert!(cues(&ws, 2).persian);
+        let ws = words("یار اوصانماز می");
+        assert!(!cues(&ws, 2).persian);
     }
 
     #[test]
@@ -760,6 +1019,9 @@ mod tests {
             "اللی",
             "التون",
             "التونلر",
+            "الوب",
+            "الیر",
+            "الفبا",
         ] {
             let ws = words(key);
             assert!(!cues(&ws, 0).arabic, "{key}");
@@ -828,12 +1090,25 @@ mod tests {
 
     #[test]
     fn ottoman_sentence_with_arabic_compounds_is_not_quote() {
-        // Three Arabic-article or function words, an Ottoman verb ending not
-        // in the sentence list.
+        // Three Arabic cue words out of seven, below the share of all words
+        // that makes a quote, and an Ottoman verb at the end.
         let s = "بالجمله اهالی علی الخصوص بو حکمی قبول ایتدی";
         assert_eq!(classify_sentence(s.to_string()), QuoteKind::None);
         let s = "اهالی علی الدوام بالذات و بالفعل بو حکمی قبول ایتمشلر";
         assert_eq!(classify_sentence(s.to_string()), QuoteKind::None);
+    }
+
+    #[test]
+    fn ottoman_sentences_with_persian_compounds_are_not_quotes() {
+        for s in [
+            "از جمله به هر حال با وجود آن کتاب اوقوندی",
+            "با وجود این از آن جمله بر شی یوق",
+            "علی الاکثر فی الواقع من حیث المجموع اولمق",
+            "دَرْسِ اَوَّل اَلِفْبَا",
+            "ای نسیم صبح اولور می یاره عرض حالمز",
+        ] {
+            assert_eq!(classify_sentence(s.to_string()), QuoteKind::None, "{s}");
+        }
     }
 
     #[test]
