@@ -457,6 +457,23 @@ class TextNormalizerTest {
   }
 
   @Test
+  fun isolatedHarakatFormsStayWithTheirLetter() {
+    // "بَّت" shaped and stored left to right as drawn: teh final (0..10), then the shadda and fatha
+    // isolated forms (U+FE7C, U+FE76) stored before the beh initial they sit on (10..20), as some
+    // writers store marks. Read as letters, the marks would be ordered by their own boxes and lead
+    // the word.
+    val visual = "ﺖﹼﹶﺑ"
+    val x0 = listOf(0f, 12f, 12f, 10f)
+    val raw = line(visual, x0).copy(charX1 = listOf(10f, 18f, 18f, 20f))
+    val result = TextNormalizer.normalizeLine(raw, "ota", rightToLeftPage = true)!!
+    assertEquals(java.text.Normalizer.normalize("بَّت", java.text.Normalizer.Form.NFC), result.text)
+    assertEquals(result.text.length, result.charX0.size)
+    // The beh keeps its own box and the teh stays on the left.
+    assertEquals(10f, result.charX0[0])
+    assertEquals(0f, result.charX0.last())
+  }
+
+  @Test
   fun mixedOttomanLatinLineKeepsDigitRunsAndBoxes() {
     // "سنه ١٣٢٦ Paris" on a right-to-left page, stored left to right as drawn, the word "سنه" in
     // shaped glyphs (heh final, noon medial, seen initial).

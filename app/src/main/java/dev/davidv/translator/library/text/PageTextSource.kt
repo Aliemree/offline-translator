@@ -401,7 +401,7 @@ class PageTextSource(
      * every cached page went through. Each cache version below is derived from it, so a change to
      * how lines are cleaned re-extracts text-layer and OCR pages alike.
      */
-    const val NORMALIZER_REVISION = 8
+    const val NORMALIZER_REVISION = 9
 
     const val TEXT_VERSION = "text-$NORMALIZER_REVISION"
     const val OCR_LATIN_V5_VERSION = "ocr-$NORMALIZER_REVISION-latin-v5"

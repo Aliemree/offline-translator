@@ -6,9 +6,13 @@ import kotlinx.serialization.Serializable
 /**
  * Quality of one page's text layer in an Ottoman book. [arabicShare] is the share of letters in the
  * Arabic blocks among all letters; [badShare] the share of private use glyphs and U+FFFD among all
- * visible characters; [lexiconHit] the share of words the Ottoman lexicon knows, or null without a
- * lexicon pack. [passed] is false when the layer is not to be trusted and the page should be read
- * from its image instead.
+ * visible characters of the cleaned lines; [lexiconHit] the share of words the Ottoman lexicon
+ * knows, or null without a lexicon pack. [fragmentShare] is the share of Arabic-script words made
+ * of a single letter other than the conjunction "و", the mark of an earlier OCR that broke words
+ * apart. [overPageImage] is true when the layer lies over a page image, so it is the output of an
+ * earlier OCR rather than typeset text; [textDamaged] is true when the raw layer lost glyphs to its
+ * font map (see [PageText.textDamaged]). [passed] is false when the layer is not to be trusted and
+ * the page should be read from its image instead.
  */
 @Serializable
 data class GateResult(
@@ -16,6 +20,9 @@ data class GateResult(
   val badShare: Float,
   val lexiconHit: Float?,
   val passed: Boolean,
+  val fragmentShare: Float = 0f,
+  val overPageImage: Boolean = false,
+  val textDamaged: Boolean = false,
 )
 
 /** Decides whether the text layer of a page of an Ottoman book can be trusted. */
@@ -29,15 +36,27 @@ object OttomanTextGate {
   /** Fewest words the lexicon knows, as a share of all words, when a lexicon is installed. */
   const val MIN_LEXICON_HIT = 0.40f
 
+  /** Most single-letter Arabic-script words (other than "و"), as a share of Arabic-script words. */
+  const val MAX_FRAGMENT_SHARE = 0.03f
+
+  /** Fewest Arabic-script words before [MAX_FRAGMENT_SHARE] decides, so a title page is not judged by it. */
+  const val MIN_FRAGMENT_WORDS = 20
+
   private const val REPLACEMENT_CHARACTER = 0xFFFD
+  private const val WAW = "\u0648"
+  private val WORD_SEPARATORS = Regex("[\\s\\u00A0\\u2000-\\u200A\\u202F\\u205F\\u3000]+")
 
   /**
-   * Measures the body and furniture lines of [page]. [lexiconHitRate] gets the page's words, with
-   * punctuation trimmed from both ends, and returns the share it knows; null when no lexicon pack is
-   * installed, so the lexicon then decides nothing. A page without letters never passes.
+   * Measures the body and furniture lines of [page]. [overPageImage] is true when the text layer
+   * lies over an image covering the page (a scan with a hidden OCR layer); such a layer never
+   * passes, because old OCR of Arabic script is mostly valid letters in wrong words, which no
+   * letter count can tell from typeset text. [lexiconHitRate] gets the page's words, with
+   * punctuation trimmed from both ends, and returns the share it knows; null when no lexicon pack
+   * is installed, so the lexicon then decides nothing. A page without letters never passes.
    */
   fun check(
     page: PageText,
+    overPageImage: Boolean,
     lexiconHitRate: ((List<String>) -> Float)?,
   ): GateResult {
     var letters = 0
@@ -59,22 +78,40 @@ object OttomanTextGate {
         }
       }
     }
+    val words = wordsOf(texts)
+    val arabicWords = words.filter { word -> letterCodePoints(word).any { isArabicBlock(it) } }
+    val fragments = arabicWords.count { word -> word != WAW && letterCodePoints(word).size == 1 }
     val arabicShare = if (letters == 0) 0f else arabic.toFloat() / letters
     val badShare = if (visible == 0) 0f else bad.toFloat() / visible
-    val lexiconHit = lexiconHitRate?.invoke(wordsOf(texts))
+    val fragmentShare = if (arabicWords.isEmpty()) 0f else fragments.toFloat() / arabicWords.size
+    val lexiconHit = lexiconHitRate?.invoke(words)
     val passed =
       letters > 0 &&
+        !overPageImage &&
+        !page.textDamaged &&
         arabicShare >= MIN_ARABIC_SHARE &&
         badShare <= MAX_BAD_SHARE &&
+        (arabicWords.size < MIN_FRAGMENT_WORDS || fragmentShare <= MAX_FRAGMENT_SHARE) &&
         (lexiconHit == null || lexiconHit >= MIN_LEXICON_HIT)
-    return GateResult(arabicShare, badShare, lexiconHit, passed)
+    return GateResult(arabicShare, badShare, lexiconHit, passed, fragmentShare, overPageImage, page.textDamaged)
   }
 
-  /** Whitespace-separated words without leading or trailing punctuation; empty ones are dropped. */
+  /** Words split at any space character, without leading or trailing punctuation; empty ones are dropped. */
   private fun wordsOf(texts: List<String>): List<String> =
-    texts.flatMap { text -> text.split(' ', '\t', '\n') }
+    texts.flatMap { text -> text.split(WORD_SEPARATORS) }
       .map { word -> word.trim { !Character.isLetterOrDigit(it) && Character.getType(it) != Character.NON_SPACING_MARK.toInt() } }
       .filter { it.isNotEmpty() }
+
+  private fun letterCodePoints(word: String): List<Int> {
+    val result = ArrayList<Int>(word.length)
+    var i = 0
+    while (i < word.length) {
+      val codePoint = word.codePointAt(i)
+      i += Character.charCount(codePoint)
+      if (Character.isLetter(codePoint)) result.add(codePoint)
+    }
+    return result
+  }
 
   /** Arabic, Arabic Supplement, Arabic Extended-A/B and both presentation form blocks. */
   private fun isArabicBlock(codePoint: Int): Boolean =

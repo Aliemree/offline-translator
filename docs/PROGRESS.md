@@ -266,3 +266,11 @@ Kaynak: `.superpowers/sdd/2026-12-23-m3-m4-narration/` (defter, görev raporlar�
 - `PageTextSource.NORMALIZER_REVISION` 7 → 8: önbellekteki sayfalar yeniden çıkarılır.
 - Testler (Mac, JVM/Robolectric, cihaz değil): yeni `TextNormalizerTest` 4, `SegmenterTest` 5, `OttomanTextGateTest` 5. İlk koşu derleme hatasıyla kırmızı; kurallar kapatılınca 4 davranış testi kırmızı. Yeşil: `TextNormalizerTest` 41/41, `SegmenterTest` 76/76, `OttomanTextGateTest` 5/5; `library.text.*` + `library.ottoman.*` 280 test; tüm `library.*` 88 sınıf, 1249 test yeşil (yalnız bu görevin dosyalarını taşıyan temiz çalışma ağacında; paylaşılan ağaçta başka bir iş akışının yarım `PrintedRecognizerTest`'i derlenmiyordu). Rust `ota::normalize` 17/17 (yeni `table_matches_shared_tsv`), clippy (R2) temiz, `Cargo.lock +name` 0; ktlint 0; minSdk grep temiz.
 - Bekliyor: gerçek Osmanlıca PDF'te katlama ve kapı ölçümü, eşik ayarı (Task 10 Step 6), emülatör turu, Tab A9.
+- İnceleme düzeltmesi 1:
+  - Kapı, ham katmandaki bozuk glifi `PageText.textDamaged` ile görür. Satır temizliği U+FFFD'yi siler; bu yüzden temiz metinde sayılamaz.
+  - Kapıya sözlüksüz iki sinyal eklendi. Sayfa görüntüsü üstündeki katman (`overPageImage`) geçmez; bu, eski bir OCR çıktısıdır. Tek harfli Arap harfli kelime payı ("و" hariç) %3'ü aşarsa sayfa geçmez (en az 20 kelime).
+  - Ölçüm (yerel derlem, `pdftotext` ile aynı kurallar, Mac; cihaz değil): kamu malı IA taramalarının gizli katmanı Arap harfli ama bozuk. Görüntü kuralı: İntibâh s. 40'ta tam sayfa görüntü doğrulandı (1607×2714 px, 300 dpi = sayfa boyu); örneklenen 61 sayfanın görüntü kapsamı ölçümü bekliyor (Task 10 Step 6). Yalnız parça kuralı: İntibâh 16/20, Mecelle 20/21, Rübâb 18/20 sayfa düşer. Temiz Vikikaynak metni (23 blok, ~25 satır) 0/23 düşer; en yüksek pay 0,007.
+  - Kelimeler her boşluk türünde (NBSP, ince boşluk, U+202F) ayrılır.
+  - Yalnız işaret taşıyan ayrık harekeler (U+FE70–U+FE7F) satır sıralanmadan önce birleşen işarete çevrilir; harfinin önüne geçmez. `NORMALIZER_REVISION` 8 → 9.
+  - Üreteç başlığı Unicode sürümü taşımaz (15.1 ve 16.0'da tablo aynı).
+  - Testler (Mac, JVM/Robolectric): `OttomanTextGateTest` 9/9, `TextNormalizerTest` 42/42 (yeni harekeli test düzeltme kapalıyken kırmızı), `SegmenterTest` 76/76; tüm `library.*` 88 sınıf, 1257 test yeşil (temiz çalışma ağacı). Rust `ota::normalize` 17/17; ktlint 0.

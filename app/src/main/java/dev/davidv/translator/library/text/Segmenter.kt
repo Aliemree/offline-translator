@@ -41,8 +41,11 @@ data class Segment(
  * Sentence boundaries come from [BreakIterator] and are then only removed, never added, by
  * conservative rules: a boundary survives only after terminal punctuation followed by whitespace
  * (or after a full-width terminal), and it is dropped after abbreviations, initials, ordinals and
- * before a lowercase letter. A sentence covers at most two pages, so the ids of a page depend only
- * on that page and the two pages before it.
+ * before a lowercase letter. Boundaries are added in one case only: in an Ottoman (`ota`) book a
+ * sentence longer than [OTTOMAN_MAX_WORDS] words is cut (see [ottomanPieces]), since its print
+ * often has no full stops.
+ * A sentence covers at most two pages, so the ids of a page depend only on that page and the two
+ * pages before it.
  */
 object Segmenter {
   /** Characters that end a sentence. */

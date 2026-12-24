@@ -48,6 +48,9 @@ object TextNormalizer {
   private const val ZERO_WIDTH_EM = 0.02f
 
   private const val DAMAGED_MIN_GLYPHS = 10
+
+  /** Isolated and medial harakat forms (fathatan to sukun). */
+  private val ISOLATED_HARAKAT = 0xFE70..0xFE7F
   private const val DAMAGED_MIN_SHARE = 0.01f
 
   /** CJK symbols and punctuation, such as 。 、 「 」. */
@@ -145,6 +148,7 @@ object TextNormalizer {
           baseline = if (metrics) line.charBaseline[it] else line.baseline,
         )
       }
+    units = isolatedMarksToCombining(units)
     units = toLogicalOrder(units, line, rightToLeftPage)
     units = dropInvisible(units)
     units = expandLigatures(units)
@@ -314,6 +318,20 @@ object TextNormalizer {
         val slot = if (fromRight) letters.lastIndex - i else i
         unit.copy(char = letter, x0 = unit.x0 + slot * step, x1 = if (slot == letters.lastIndex) unit.x1 else unit.x0 + (slot + 1) * step)
       }
+    }
+  }
+
+  /**
+   * Replaces each presentation form that stands for one combining mark (the isolated and medial
+   * harakat in U+FE70-U+FE7F, such as fatha or shadda) by that mark before the line is reordered.
+   * Unicode classes these forms as letters, so left in place each would be ordered by its own box
+   * and could land before its letter or beside a space; as marks they stay with their letter.
+   */
+  private fun isolatedMarksToCombining(units: List<Glyph>): List<Glyph> {
+    if (units.none { it.char.code in ISOLATED_HARAKAT }) return units
+    return units.map { unit ->
+      val letters = if (unit.char.code in ISOLATED_HARAKAT) ArabicPresentationForms.letters(unit.char) else null
+      if (letters != null && letters.length == 1 && isCombiningMark(letters[0].code)) unit.copy(char = letters[0]) else unit
     }
   }
 

@@ -3,7 +3,9 @@ package dev.davidv.translator.library.ottoman
 import dev.davidv.translator.library.reader.PdfRect
 import dev.davidv.translator.library.text.PageOrigin
 import dev.davidv.translator.library.text.PageText
+import dev.davidv.translator.library.text.RawLine
 import dev.davidv.translator.library.text.TextLine
+import dev.davidv.translator.library.text.TextNormalizer
 import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -27,7 +29,7 @@ class OttomanTextGateTest {
 
   @Test
   fun cleanOttomanPagePasses() {
-    val result = OttomanTextGate.check(page(words.joinToString(" "), words.reversed().joinToString(" ")), null)
+    val result = OttomanTextGate.check(page(words.joinToString(" "), words.reversed().joinToString(" ")), false, null)
     assertEquals(1f, result.arabicShare, 0f)
     assertEquals(0f, result.badShare, 0f)
     assertNull(result.lexiconHit)
@@ -39,39 +41,40 @@ class OttomanTextGateTest {
   @Test
   fun privateUseAreaPageFails() {
     // 97 letters and 3 private use glyphs, as a broken font map leaves them: 3 % of the characters.
-    val text = arabicLetters(97) + ""
-    val result = OttomanTextGate.check(page(text), null)
+    val text = arabicLetters(97) + "\uE001\uE002\uF8FF"
+    val result = OttomanTextGate.check(page(text), false, null)
     assertEquals(0.03f, result.badShare, 1e-6f)
     assertFalse(result.passed)
-    // U+FFFD counts the same way; 2 % still passes.
-    val two = OttomanTextGate.check(page(arabicLetters(98) + "�"), null)
+    // U+FFFD counts the same way; one of it and one private use glyph, 2 %, still pass.
+    val two = OttomanTextGate.check(page(arabicLetters(98) + "\uFFFD\uE000"), false, null)
     assertEquals(0.02f, two.badShare, 1e-6f)
     assertTrue(two.passed)
   }
 
   @Test
   fun latinPageFailsArabicShare() {
-    // The hidden OCR layer of a scanned Ottoman book read as Latin text.
-    val result = OttomanTextGate.check(page("Bu kitab Osmanli lisaniyla yazilmistir", "ve memleketin ahvalini beyan eder"), null)
+    // A text layer in Latin letters on a page of an Ottoman book, such as a transliterated edition
+    // or a hidden OCR layer read with a Latin model.
+    val result = OttomanTextGate.check(page("Bu kitab Osmanli lisaniyla yazilmistir", "ve memleketin ahvalini beyan eder"), false, null)
     assertEquals(0f, result.arabicShare, 0f)
     assertFalse(result.passed)
     // 69 Arabic letters out of 100 is below the 70 % share; 70 passes.
-    assertFalse(OttomanTextGate.check(page(arabicLetters(69) + " " + "a".repeat(31)), null).passed)
-    assertTrue(OttomanTextGate.check(page(arabicLetters(70) + " " + "a".repeat(30)), null).passed)
+    assertFalse(OttomanTextGate.check(page(arabicLetters(69) + " " + "a".repeat(31)), false, null).passed)
+    assertTrue(OttomanTextGate.check(page(arabicLetters(70) + " " + "a".repeat(30)), false, null).passed)
     // A page without letters has nothing to trust.
-    assertFalse(OttomanTextGate.check(page(), null).passed)
+    assertFalse(OttomanTextGate.check(page(), false, null).passed)
   }
 
   @Test
   fun lexiconMissIsIgnoredWithoutPack() {
     val text = page(words.joinToString(" "))
-    val withoutPack = OttomanTextGate.check(text, null)
+    val withoutPack = OttomanTextGate.check(text, false, null)
     assertNull(withoutPack.lexiconHit)
     assertTrue(withoutPack.passed)
     // With a pack the words reach the lookup without punctuation and without empty tokens.
     var asked: List<String>? = null
     val withPack =
-      OttomanTextGate.check(page("بو کتاب، عثمانلی؟ ( ١٣٢٦ )")) {
+      OttomanTextGate.check(page("بو کتاب، عثمانلی؟ ( ١٣٢٦ )"), false) {
         asked = it
         1f
       }
@@ -83,9 +86,65 @@ class OttomanTextGateTest {
   @Test
   fun lowLexiconHitFails() {
     val text = page(words.joinToString(" "))
-    val low = OttomanTextGate.check(text) { 0.30f }
+    val low = OttomanTextGate.check(text, false) { 0.30f }
     assertEquals(0.30f, low.lexiconHit!!, 0f)
     assertFalse(low.passed)
-    assertTrue(OttomanTextGate.check(text) { 0.40f }.passed)
+    assertTrue(OttomanTextGate.check(text, false) { 0.40f }.passed)
+  }
+
+  @Test
+  fun damagedRawLayerFailsAfterCleanup() {
+    // A broken font map leaves U+FFFD in the raw layer. Line cleanup drops it, so the cleaned
+    // text alone looks sound; the page keeps the raw verdict, as PageTextSource sets it.
+    val raw = List(12) { "\u0628\u06A9\u062A\u0627\u0628\uFFFD\u06A9\u062A\u0627\u0628" }.joinToString(" ")
+    val rawLine = RawLine(raw, 0f, 0f, raw.length * 10f, 12f, 12f, 10f, raw.indices.map { it * 10f }, raw.indices.map { it * 10f + 10f })
+    val cleaned = TextNormalizer.normalizeLine(rawLine, "ota", rightToLeftPage = true)!!
+    assertFalse(cleaned.text.contains('\uFFFD'))
+    val damaged = TextNormalizer.hasDamagedGlyphs(listOf(raw))
+    assertTrue(damaged)
+    val text = PageText(0, PageOrigin.TEXT, listOf(line(cleaned.text)), emptyList(), textDamaged = damaged)
+    val result = OttomanTextGate.check(text, false, null)
+    assertEquals(0f, result.badShare, 0f)
+    assertTrue(result.textDamaged)
+    assertFalse(result.passed)
+  }
+
+  @Test
+  fun layerOverPageImageFails() {
+    // Old OCR of Arabic script yields valid letters in wrong words ("حوحوق یکرهی"), which the
+    // letter shares cannot tell from typeset text; a layer over a page scan is read again.
+    val text = page(words.joinToString(" "), words.reversed().joinToString(" "))
+    val result = OttomanTextGate.check(text, true, null)
+    assertEquals(1f, result.arabicShare, 0f)
+    assertTrue(result.overPageImage)
+    assertFalse(result.passed)
+  }
+
+  @Test
+  fun arabicScriptFragmentsFail() {
+    // 27 words and one lone letter, as an earlier OCR splits words apart ("او لندقده", "ی"):
+    // 1 of 28 words is 3.6 %, above the 3 % limit.
+    val clean = List(3) { words.joinToString(" ") }
+    val broken = OttomanTextGate.check(page(*(clean + "\u06CC").toTypedArray()), false, null)
+    assertEquals(1f / 28, broken.fragmentShare, 1e-6f)
+    assertFalse(broken.passed)
+    // The conjunction "و" is a word of one letter in typeset text and does not count.
+    val conjunction = OttomanTextGate.check(page(*(clean + "\u0648").toTypedArray()), false, null)
+    assertEquals(0f, conjunction.fragmentShare, 0f)
+    assertTrue(conjunction.passed)
+    // Under 20 Arabic-script words (a title page, "ج ١") the share decides nothing.
+    assertTrue(OttomanTextGate.check(page(words.joinToString(" ") + " \u062C \u0661"), false, null).passed)
+  }
+
+  @Test
+  fun wordsSplitAtEverySpaceCharacter() {
+    // "بو کتاب عثمانلی ایدر" joined by a no-break space, a thin space and a narrow no-break space.
+    val text = "\u0628\u0648\u00A0\u06A9\u062A\u0627\u0628\u2009\u0639\u062B\u0645\u0627\u0646\u0644\u06CC\u202F\u0627\u06CC\u062F\u0631"
+    var asked: List<String>? = null
+    OttomanTextGate.check(page(text), false) {
+      asked = it
+      1f
+    }
+    assertEquals(listOf("بو", "کتاب", "عثمانلی", "ایدر"), asked)
   }
 }
