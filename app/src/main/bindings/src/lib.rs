@@ -10,6 +10,7 @@ pub mod book_ocr;
 pub mod book_translate;
 #[cfg(feature = "tts")]
 mod espeak_data;
+#[cfg(feature = "http")]
 pub mod http_server;
 #[cfg(feature = "ota")]
 pub mod ota;
