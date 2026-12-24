@@ -170,6 +170,14 @@ Kaynak: `.superpowers/sdd/2026-12-23-m3-m4-narration/` (defter, görev raporlar�
 - Bilinen risk: translator-ocr `reverse_visual_to_logical` Arapça-Hint ve Fars rakamlarını LTR dizisi saymaz; bu rakamlar ters sırada çıkar (resim ١٢٩٣ → ٣٩٢١). ASCII rakamlar doğru kalır. Arapça-Hint rakamla basılmış her sayı etkilenir; bugünkü Arapça/Farsça OCR yolu da. Kanıt sentetik (tek deneme seti, CER 0,235). Düzeltme O2 (Task 7): `is_ltr_run_char` içine U+0660–U+0669 ve U+06F0–U+06F9 ya da aynı kurala sahip uygulama son işlemi. Spec bölüm 16, madde 11.
 - `ota_eval` yalnız tek sütunlu sayfa okur; manifest `"columns" > 1` reddedilir (Takvîm-i Vekâyi gibi iki sütunlu sayfa için sütun bölme yok).
 
+## 2026-12-24 — Osmanlıca O0 Task 2: sentetik matbu ve Rika setleri, PDF'ler, CI duman ölçümü (masaüstü kanıtı; CI sonucu Task 22'de; cihaz işi yok)
+- Commitler: 51486a0 (ilk), inceleme düzeltmeleri bu bölümün commit'inde.
+- Araçlar: `tools/eval/ota/make_synth.py` (matbu ve Rika satır/sayfa görüntüleri), `make_synth_pdf.py` (dört PDF), ortak şekillendirici `ota_shaping.py`, Rika için HarfBuzz yolu `ota_hb.py`. Pytest 17/17 (Mac, sabitlenmiş yazı tipleriyle).
+- S1 duman ölçümü (sentetik, Mac masaüstü, cihaz değil): 55 öğe, baseline-ar CER 0,223, WER 0,435, 18 ms/öğe, tepe bellek 220 MB. Satırlar dört metin grubundan eşit alınır (12/13/13/12). 50 satırın 19'unda algılayıcı kutu bulmadı. **Sentetik CER iyimserdir.** Bu sayı hareke, ڭ ۋ گ harfleri ve Nesih bağları için kanıt değildir; metinlerde bunlar yok ya da çok az.
+- Rika (S6): Aref Ruqaa artık HarfBuzz ile çizilir. Metinlerde ڭ ۋ geçmediği için bu harfler Rika yazı tipinde aranmaz. Göz kontrolü: harfler bitişik, noktalar yerinde, rakamlar soldan sağa. Rika tanıma ölçülmedi (Task 21).
+- PDF'ler: `ota_digital.pdf` görsel sırada çizilir, ToUnicode temel harf verir; pypdf çıkarımı doğru metne eşit (hareke ve ZWNJ hariç). `ota_visual_forms.pdf` sunum biçimi verir. `ota_broken_tounicode.pdf` PUA verir. `ota_scanned.pdf` metinsizdir. MuPDF davranışı yalnız kaynak okumayla incelendi; cihazda Task 10'da doğrulanır. pdftotext lam-elifi ters verir (ال); MuPDF'te de olabilir.
+- CI: Osmanlıca adımları `rust-host` işine taşındı (aynı debug hedef klasörü; ayrı release derlemesi yok). `eval-data` için commit koruması eklendi. Debug ve release CER aynı (0,223).
+
 ## 2026-12-24 — B21 inceleme düzeltmeleri: bırakılan oturum boşaltılmaz (masaüstü testleri yeşil; emülatör sonucu aşağıda; Tab A9 bekliyor)
 - Bırakma artık eski oturumda model boşaltmaz; yeni oturum kurulur, plan orada yapılır, eski oturum son tutan bırakınca serbest kalır. Canlı kamera ve ekran çevirisi her çağrıda güncel oturumu kullanır. İptal tutulan eski oturuma da ulaşır. `set_inference_threads` ve katalog değişiklikleri okuyucuları bekletmez. Tüm modelleri bırakma tek oturum yenilemesidir.
 - Testler: 4 yeni etkileşim testi eski kodda kırmızı, yeni kodda yeşil. `cargo test --lib --release` 136/136; modelli `session_release_tests` 10/10.

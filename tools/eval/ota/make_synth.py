@@ -8,9 +8,17 @@ Usage:
 Text comes from texts_pd_ota.txt (public-domain printed texts, one source URL
 per line group). Fonts come from fonts.json (OFL, pinned URL and SHA-256),
 downloaded once into --font-dir; --font replaces that list with local files.
-A font is refused when it lacks any of ڭ ۋ پ چ ژ گ or a presentation form
-the shaper emits (see ota_shaping.py); the run stops when no font of the
-kind is left.
+Printed fonts draw presentation forms from ota_shaping.py; a printed font is
+refused when it lacks any of ڭ ۋ پ چ ژ گ or a presentation form the shaper
+emits. Rika fonts build letters through contextual GSUB/GPOS rules, so they
+are shaped with HarfBuzz (ota_hb.py); a Rika font is refused when it lacks a
+character of the texts or one of those six letters that the texts contain
+(no OFL Ruqaa font has ڭ or ۋ). The run stops when no font of the kind is
+left.
+
+Line images take their texts from every text group in turn (each group
+shuffled with the seed), so no single document fills the set; page images
+take consecutive lines from a seeded start.
 
 Output: line_NNNN.png + line_NNNN.gt.txt (one text line each), page_NNNN.jpg +
 page_NNNN.gt.txt (lines joined by newlines, top to bottom) and manifest.json
@@ -20,7 +28,8 @@ rows stay separable for line grouping), JPEG quality 70-90. The same
 arguments give byte-identical output on the same Pillow build.
 
 Synthetic recognition scores are optimistic: the text is drawn from
-presentation forms without OpenType ligatures or mark positioning.
+presentation forms without OpenType ligatures or mark positioning. The
+manifest lists what the set does not measure ("notMeasured").
 """
 
 import argparse
@@ -34,6 +43,7 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
+import ota_hb
 import ota_shaping
 
 HERE = Path(__file__).resolve().parent
@@ -73,6 +83,21 @@ def load_text_groups(path):
     return groups
 
 
+def not_measured(lines):
+    """What a set drawn from `lines` cannot measure, in plain Turkish."""
+    text = "".join(lines)
+    marks = sum(1 for ch in text if 0x064B <= ord(ch) <= 0x0652)
+    absent = [ch for ch in ota_shaping.OTTOMAN_LETTERS if ch not in text]
+    out = [
+        f"harekeler: metinlerde {len(text)} karakterde {marks} hareke var ve ölçüm anahtarı harekeleri siler",
+        "Nesih bağları: yalnız lam-elif bağı çizilir; üst üste binen harf bağları yok",
+        "çok sütunlu sayfa, kenar notu, mühür ve el yazısı yok",
+    ]
+    if absent:
+        out.insert(2, f"{' '.join(absent)}: metinlerde hiç geçmez; bu harflerin tanınması ölçülmez")
+    return out
+
+
 def load_texts(path):
     return [(g["id"], line) for g in load_text_groups(path) for line in g["lines"]]
 
@@ -93,6 +118,12 @@ def fetch_font(entry, font_dir):
     return target
 
 
+def required_letters(kind, lines):
+    """Ottoman letters a font of `kind` must have: all six for printed fonts,
+    for Rika fonts only those that occur in `lines`."""
+    return ota_shaping.OTTOMAN_LETTERS if kind == "printed" else ota_shaping.ottoman_letters_in(lines)
+
+
 def select_fonts(kind, font_files, font_dir, lines):
     """Accepted (key, PreparedFont) pairs and rejected (key, reason) pairs."""
     if font_files:
@@ -100,20 +131,40 @@ def select_fonts(kind, font_files, font_dir, lines):
     else:
         entries = [e for e in json.loads(FONTS_JSON.read_text(encoding="utf-8"))["fonts"] if e["kind"] == kind]
         candidates = [(e["key"], fetch_font(e, font_dir)) for e in entries]
-    needed = ota_shaping.required_codepoints(lines)
+    letters = required_letters(kind, lines)
+    needed = ota_shaping.required_codepoints(lines, letters)
     accepted, rejected = [], []
+    cache = Path(font_dir) / "prepared"
     for key, path in candidates:
         try:
-            accepted.append((key, ota_shaping.prepare_font(path, needed, Path(font_dir) / "prepared")))
+            if kind == "rika":
+                accepted.append((key, ota_hb.prepare(path, letters, lines, cache)))
+            else:
+                accepted.append((key, ota_shaping.prepare_font(path, needed, cache, letters)))
         except ota_shaping.FontRejected as err:
             rejected.append((key, str(err)))
     return accepted, rejected
 
 
 def load_font(prepared, size):
+    if prepared.engine == "harfbuzz":
+        return ota_hb.ShapedFont(prepared, size)
     # Basic layout draws the pre-shaped visual string as given; a shaping
     # engine would reorder it a second time.
     return ImageFont.truetype(str(prepared.path), size, layout_engine=ImageFont.Layout.BASIC)
+
+
+def drawn(font, text):
+    """What `font` takes for a logical line: the line itself for a HarfBuzz
+    font, the presentation-form visual string otherwise."""
+    return text if isinstance(font, ota_hb.ShapedFont) else ota_shaping.shape_visual(text)
+
+
+def draw_text(draw, xy, text, font):
+    if isinstance(font, ota_hb.ShapedFont):
+        font.draw(draw, xy, text, 255)
+    else:
+        draw.text(xy, text, font=font, fill=255)
 
 
 def _paper(rng, size):
@@ -150,7 +201,7 @@ def degrade(rng, mask, max_angle):
 def line_mask(font, visual, pad):
     left, top, right, bottom = font.getbbox(visual)
     mask = Image.new("L", (right - left + 2 * pad, bottom - top + 2 * pad), 0)
-    ImageDraw.Draw(mask).text((pad - left, pad - top), visual, font=font, fill=255)
+    draw_text(ImageDraw.Draw(mask), (pad - left, pad - top), visual, font)
     return mask
 
 
@@ -162,7 +213,7 @@ def page_mask(font, visuals, size):
     for row, visual in enumerate(visuals):
         left, top, right, _ = font.getbbox(visual)
         x = PAGE_WIDTH - PAGE_MARGIN - (right - left) - left
-        draw.text((x, PAGE_MARGIN + row * line_height - top), visual, font=font, fill=255)
+        draw_text(draw, (x, PAGE_MARGIN + row * line_height - top), visual, font)
     return mask
 
 
@@ -172,12 +223,39 @@ def page_rows(lines, start, size, font):
     want = 8 + (start % 7)
     while len(rows) < want and i < start + len(lines):
         text = lines[i % len(lines)][1]
-        visual = ota_shaping.shape_visual(text)
+        visual = drawn(font, text)
         left, _, right, _ = font.getbbox(visual)
         if right - left <= PAGE_WIDTH - 2 * PAGE_MARGIN:
             rows.append((lines[i % len(lines)], visual))
         i += 1
+    if not rows:
+        raise SynthError(f"no text line fits the page width at size {size}")
     return rows
+
+
+def stratified_lines(groups, count, rng):
+    """`count` (group id, line) pairs taken from each group in turn.
+
+    Group order and the lines inside each group are shuffled with `rng`; a
+    group whose lines run out starts again from its first shuffled line.
+    """
+    pools = []
+    for g in groups:
+        lines = list(g["lines"])
+        rng.shuffle(lines)
+        pools.append((g["id"], lines))
+    rng.shuffle(pools)
+    return [
+        (pools[i % len(pools)][0], pools[i % len(pools)][1][(i // len(pools)) % len(pools[i % len(pools)][1])])
+        for i in range(count)
+    ]
+
+
+def count_by_group(groups, pairs):
+    counts = {g["id"]: 0 for g in groups}
+    for group, _ in pairs:
+        counts[group] += 1
+    return counts
 
 
 def _clear(out):
@@ -198,14 +276,14 @@ def generate(args):
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
     _clear(out)
-    items, used = [], set()
-    start = rng.randrange(len(lines))
-    for i in range(args.count):
-        group, text = lines[(start + i) % len(lines)]
+    items, used, page_lines = [], set(), []
+    chosen = stratified_lines(groups, args.count, rng)
+    for i, (group, text) in enumerate(chosen):
         key, prepared = accepted[rng.randrange(len(accepted))]
         size = rng.randint(30, 44)
         pad = rng.randint(10, 24)
-        mask = line_mask(load_font(prepared, size), ota_shaping.shape_visual(text), pad)
+        font = load_font(prepared, size)
+        mask = line_mask(font, drawn(font, text), pad)
         image, params = degrade(rng, mask, 3.0)
         buffer = io.BytesIO()
         image.save(buffer, "JPEG", quality=params["jpegQuality"])
@@ -225,6 +303,7 @@ def generate(args):
         image.save(out / f"{name}.jpg", "JPEG", quality=params["jpegQuality"])
         (out / f"{name}.gt.txt").write_text("\n".join(t for (_, t), _ in rows), encoding="utf-8")
         used.update(t for (_, t), _ in rows)
+        page_lines.extend(pair for pair, _ in rows)
         items.append(
             {"file": f"{name}.jpg", "font": key, "size": size, "lines": len(rows), "group": rows[0][0][0], **params}
         )
@@ -236,10 +315,16 @@ def generate(args):
         "pages": args.pages,
         "columns": 1,
         "note": NOTE,
+        "notMeasured": not_measured([t for _, t in lines]),
         "generator": "tools/eval/ota/make_synth.py",
-        "shaping": "presentation forms from tools/eval/ota/ota_shaping.py; Pillow basic layout",
+        "shaping": (
+            "HarfBuzz (uharfbuzz) per bidi run, glyphs drawn by index; tools/eval/ota/ota_hb.py"
+            if args.kind == "rika"
+            else "presentation forms from tools/eval/ota/ota_shaping.py; Pillow basic layout"
+        ),
+        "requiredFontLetters": required_letters(args.kind, [t for _, t in lines]),
         "fonts": [
-            {"key": key, "file": pf.source.name, "sha256": pf.sha256, "formsAddedFromGsub": pf.patched}
+            {"key": key, "file": pf.source.name, "sha256": pf.sha256, "shaping": pf.engine, "formsAddedFromGsub": pf.patched}
             for key, pf in accepted
         ],
         "rejectedFonts": [{"key": key, "reason": reason} for key, reason in rejected],
@@ -248,6 +333,9 @@ def generate(args):
             "sha256": hashlib.sha256(TEXTS.read_bytes()).hexdigest(),
             "distinctLines": len({t for _, t in lines}),
             "distinctLinesUsed": len(used),
+            "lineImagesPerGroup": count_by_group(groups, chosen),
+            "pageLinesPerGroup": count_by_group(groups, page_lines),
+            "ottomanLettersInTexts": ota_shaping.ottoman_letters_in([t for _, t in lines]),
             "groups": [{"id": g["id"], "url": g["url"], "label": g["label"]} for g in groups],
         },
         "items": items,

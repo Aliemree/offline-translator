@@ -7,6 +7,7 @@ downloaded font: every glyph is a box whose size depends on its code point.
 
 import hashlib
 import json
+import os
 import sys
 import unicodedata
 from pathlib import Path
@@ -185,6 +186,13 @@ def test_shaped_line_uses_contextual_forms():
 
 def test_visual_order_reverses_letters_keeps_digits():
     assert ota_shaping.shape_visual("ب ١٢٩٣") == "١٢٩٣ ﺏ"
+    # Separators between digits stay inside the number (Bidi rule W4).
+    assert ota_shaping.shape_visual("سنه 1293/1876") == "1293/1876 ﻪﻨﺳ"
+    assert ota_shaping.shape_visual("ب 3.5") == "3.5 ﺏ"
+    assert ota_shaping.shape_visual("ب ١٢٫٥") == "١٢٫٥ ﺏ"
+    assert ota_shaping.shape_visual("ب 1-2") == "1-2 ﺏ"
+    # A separator after the last digit is not part of the number.
+    assert ota_shaping.shape_visual("ب 1, ج") == "ﺝ ,1 ﺏ"
     assert ota_shaping.shape_visual("ماده 12 و") == "ﻭ 12 ﻩﺩﺎﻣ"
     assert ota_shaping.shape_visual("(ب)") == "(ﺏ)"
     # A mark stays after its base letter in drawing order.
@@ -220,25 +228,108 @@ def test_broken_pdf_maps_to_private_use_area(tmp_path, good_font):
     assert pua / len(chars) >= 0.5
 
 
-def test_digital_pdf_text_layer_holds_presentation_forms_and_scanned_has_none(tmp_path, good_font):
+def _pdf_pages(path):
     from pypdf import PdfReader
 
+    return [page.extract_text() for page in PdfReader(str(path)).pages]
+
+
+def _words(text):
+    return " ".join(text.split())
+
+
+def _letters(text):
+    """Words without harakat, hamza marks and format characters.
+
+    Extractors that reverse a visual-order line put a mark before the letter
+    it was drawn on, and ZWNJ is never drawn; the measurement key (key_form)
+    drops both as well.
+    """
+    return _words("".join(c for c in text if unicodedata.category(c) not in ("Mn", "Cf")))
+
+
+def test_digital_pdf_text_layer_gives_logical_ground_truth(tmp_path, good_font):
+    # pypdf, like MuPDF's stext device, puts a visual-order right-to-left run
+    # back into logical order.
     assert make_synth_pdf.main(["--out", str(tmp_path), "--font", str(good_font)]) == 0
-    digital = "".join(p.extract_text() for p in PdfReader(str(tmp_path / "ota_digital.pdf")).pages)
-    letters = [c for c in digital if not c.isspace()]
+    gt_pages = (tmp_path / "ota_digital.gt.txt").read_text(encoding="utf-8").split("\f")
+    pages = _pdf_pages(tmp_path / "ota_digital.pdf")
+    assert len(pages) == len(gt_pages) == 3
+    for extracted, gt in zip(pages, gt_pages):
+        assert gt.strip()
+        assert _letters(extracted) == _letters(gt)
+        assert not any(0xFB50 <= ord(c) <= 0xFEFF for c in extracted)
+
+
+def test_visual_forms_pdf_holds_presentation_forms_and_scanned_has_none(tmp_path, good_font):
+    assert make_synth_pdf.main(["--out", str(tmp_path), "--font", str(good_font)]) == 0
+    visual = "".join(_pdf_pages(tmp_path / "ota_visual_forms.pdf"))
+    letters = [c for c in visual if not c.isspace()]
     forms = sum(1 for c in letters if 0xFB50 <= ord(c) <= 0xFEFF)
     assert letters and forms / len(letters) >= 0.5
-    assert not any(0xE000 <= ord(c) <= 0xF8FF for c in digital)
-    folded = unicodedata.normalize("NFKC", digital)
-    assert any("؀" <= c <= "ۿ" for c in folded)
-    scanned = "".join(p.extract_text() for p in PdfReader(str(tmp_path / "ota_scanned.pdf")).pages)
-    assert scanned.strip() == ""
+    assert not any(0xE000 <= ord(c) <= 0xF8FF for c in visual)
+    gt = (tmp_path / "ota_visual_forms.gt.txt").read_text(encoding="utf-8").replace("\f", "\n")
+    # Folded to base letters, the same letters come back in logical order;
+    # pypdf joins some line ends without a space, so spaces are not compared.
+    folded = _letters(unicodedata.normalize("NFKD", visual)).replace(" ", "")
+    assert folded == _letters(unicodedata.normalize("NFKD", gt)).replace(" ", "")
+    assert "".join(_pdf_pages(tmp_path / "ota_scanned.pdf")).strip() == ""
     manifest = json.loads((tmp_path / "manifest.json").read_text(encoding="utf-8"))
     assert manifest["label"] == "synthetic"
-    assert set(manifest["pdfs"]) == {"ota_digital.pdf", "ota_broken_tounicode.pdf", "ota_scanned.pdf"}
+    assert set(manifest["pdfs"]) == set(make_synth_pdf.PDF_NAMES)
 
 
 def test_pdfs_are_reproducible(tmp_path, good_font):
     assert make_synth_pdf.main(["--out", str(tmp_path / "a"), "--font", str(good_font)]) == 0
     assert make_synth_pdf.main(["--out", str(tmp_path / "b"), "--font", str(good_font)]) == 0
     assert _digests(tmp_path / "a") == _digests(tmp_path / "b")
+
+
+def test_page_without_a_fitting_line_stops_cleanly(tmp_path, good_font):
+    prepared = ota_shaping.prepare_font(good_font, set(), tmp_path)
+    font = make_synth.load_font(prepared, 400)
+    with pytest.raises(make_synth.SynthError, match="fits the page width"):
+        make_synth.page_rows(make_synth.load_texts(make_synth.TEXTS), 0, 400, font)
+
+
+def test_line_images_take_texts_from_every_group(tmp_path, good_font):
+    out = tmp_path / "s"
+    groups = make_synth.load_text_groups(make_synth.TEXTS)
+    count = 2 * len(groups)
+    assert make_synth.main(["--count", str(count), "--pages", "1", "--seed", "3", "--kind", "printed", "--font", str(good_font), "--out", str(out)]) == 0
+    manifest = json.loads((out / "manifest.json").read_text(encoding="utf-8"))
+    assert manifest["texts"]["lineImagesPerGroup"] == {g["id"]: 2 for g in groups}
+    assert sum(manifest["texts"]["pageLinesPerGroup"].values()) == manifest["items"][-1]["lines"]
+    assert any("hareke" in gap for gap in manifest["notMeasured"])
+
+
+def test_rika_requires_only_the_ottoman_letters_the_texts_contain(tmp_path, font_without_ottoman):
+    texts = [t for _, t in make_synth.load_texts(make_synth.TEXTS)]
+    assert "ڭ" not in "".join(texts) and "ۋ" not in "".join(texts)
+    out = tmp_path / "rika"
+    args = ["--count", "3", "--pages", "1", "--seed", "1", "--font", str(font_without_ottoman), "--out", str(out)]
+    assert make_synth.main(args + ["--kind", "rika"]) == 0
+    manifest = json.loads((out / "manifest.json").read_text(encoding="utf-8"))
+    assert manifest["kind"] == "rika"
+    assert "ڭ" not in manifest["requiredFontLetters"] and "پ" in manifest["requiredFontLetters"]
+    assert make_synth.main(args + ["--kind", "printed"]) != 0
+
+
+def test_rika_runs_with_the_pinned_font_list(tmp_path):
+    """Needs the pinned fonts in OTA_FONT_DIR. CI downloads them before pytest
+    and sets OTA_REQUIRE_PINNED_FONTS, so there a missing font fails the test."""
+    font_dir = Path(os.environ.get("OTA_FONT_DIR", make_synth.DEFAULT_FONT_DIR))
+    entries = [e for e in json.loads(make_synth.FONTS_JSON.read_text(encoding="utf-8"))["fonts"] if e["kind"] == "rika"]
+    assert entries
+    for entry in entries:
+        path = font_dir / entry["file"]
+        if not path.is_file() or hashlib.sha256(path.read_bytes()).hexdigest() != entry["sha256"]:
+            if os.environ.get("OTA_REQUIRE_PINNED_FONTS"):
+                pytest.fail(f"{entry['file']} not in {font_dir}")
+            pytest.skip(f"{entry['file']} not in {font_dir}")
+    out = tmp_path / "rika"
+    args = ["--count", "4", "--pages", "1", "--seed", "1", "--kind", "rika", "--font-dir", str(font_dir), "--out", str(out)]
+    assert make_synth.main(args) == 0
+    manifest = json.loads((out / "manifest.json").read_text(encoding="utf-8"))
+    assert [f["key"] for f in manifest["fonts"]] == [e["key"] for e in entries]
+    assert all(f["shaping"] == "harfbuzz" for f in manifest["fonts"])

@@ -4,9 +4,9 @@
 renderer without a shaping engine must draw: every joining letter becomes
 its contextual presentation form (U+FB50-U+FDFF, U+FE70-U+FEFF), lam-alef
 becomes its ligature, and the line is put in visual order (clusters reversed,
-digit runs kept left to right, paired brackets mirrored). A joining letter
-without a presentation form raises `ShapingError`, so no line is ever drawn
-with unjoined letters.
+numbers and their separators kept left to right as Bidi rule W4 groups them,
+paired brackets mirrored). A joining letter without a presentation form
+raises `ShapingError`, so no line is ever drawn with unjoined letters.
 
 Not modelled: OpenType ligatures other than lam-alef, contextual alternates,
 kerning and mark positioning. Synthetic recognition scores are therefore
@@ -140,28 +140,77 @@ def _clusters(line):
     return clusters
 
 
-def _is_digit(cp):
-    return cp is not None and unicodedata.category(chr(cp)) == "Nd"
+def _number_type(cp):
+    """Bidi class EN or AN of a number character, else None."""
+    if cp is None:
+        return None
+    kind = unicodedata.bidirectional(chr(cp))
+    return kind if kind in ("EN", "AN") else None
+
+
+def _number_runs(cps, blocked):
+    """(start, end, is_number) runs of a code point sequence in logical order.
+
+    A number is a run of EN/AN characters plus the separators Unicode Bidi
+    rule W4 keeps inside it: one ES between two European digits, or one CS
+    between two digits of the same type. `blocked[i]` stops position i from
+    joining as a separator (a cluster that carries marks).
+    """
+    def joins(i):
+        if not 0 < i < len(cps) - 1 or blocked[i] or cps[i] is None:
+            return False
+        kind = unicodedata.bidirectional(chr(cps[i]))
+        before, after = _number_type(cps[i - 1]), _number_type(cps[i + 1])
+        if kind == "ES":
+            return before == after == "EN"
+        if kind == "CS":
+            return before is not None and before == after
+        return False
+
+    runs, i = [], 0
+    while i < len(cps):
+        j = i
+        number = _number_type(cps[i]) is not None
+        if number:
+            while j + 1 < len(cps) and (_number_type(cps[j + 1]) or joins(j + 1)):
+                j += 1
+        else:
+            while j + 1 < len(cps) and not _number_type(cps[j + 1]):
+                j += 1
+        runs.append((i, j + 1, number))
+        i = j + 1
+    return runs
 
 
 def shape_visual(line):
     """The left-to-right drawing string for one logical line."""
     clusters = _clusters(line)
-    runs, i = [], 0
-    while i < len(clusters):
-        j = i
-        if _is_digit(clusters[i][0]):
-            while j + 1 < len(clusters) and _is_digit(clusters[j + 1][0]):
-                j += 1
-        runs.append(clusters[i : j + 1])
-        i = j + 1
     out = []
-    for run in reversed(runs):
-        for cp, marks in run:
-            if cp is not None:
-                ch = chr(cp)
-                out.append(MIRROR.get(ch, ch))
-            out.extend(chr(m) for m in marks)
+    for start, end, number in reversed(_number_runs([c[0] for c in clusters], [bool(c[1]) for c in clusters])):
+        ks = range(start, end) if number else reversed(range(start, end))
+        out.extend(_draw(clusters[k]) for k in ks)
+    return "".join(out)
+
+
+def bidi_runs(line):
+    """(text, is_number) runs of a logical line in left-to-right drawing order.
+
+    Text runs are right to left and still in logical order inside; number
+    runs are drawn left to right. A shaping engine shapes each run with its
+    own direction.
+    """
+    cps = [ord(c) for c in line]
+    runs = _number_runs(cps, [False] * len(cps))
+    return [(line[start:end], number) for start, end, number in reversed(runs)]
+
+
+def _draw(cluster):
+    cp, marks = cluster
+    out = []
+    if cp is not None:
+        ch = chr(cp)
+        out.append(MIRROR.get(ch, ch))
+    out.extend(chr(m) for m in marks)
     return "".join(out)
 
 
@@ -175,18 +224,24 @@ def emitted_forms(lines):
     return found
 
 
-def ottoman_forms():
+def ottoman_letters_in(lines):
+    """The Ottoman letters of OTTOMAN_LETTERS that occur in `lines`, in that order."""
+    present = set("".join(lines))
+    return "".join(ch for ch in OTTOMAN_LETTERS if ch in present)
+
+
+def ottoman_forms(letters=OTTOMAN_LETTERS):
     out = set()
-    for ch in OTTOMAN_LETTERS:
+    for ch in letters:
         out.update(v for (letter, _), v in FORMS.items() if letter == ord(ch))
     return out
 
 
-def required_codepoints(lines):
+def required_codepoints(lines, letters=OTTOMAN_LETTERS):
     """Code points a font must draw: every non-space character the shaped
-    lines contain plus every presentation form of the Ottoman letters."""
+    lines contain plus every presentation form of `letters`."""
     drawn = {ord(ch) for line in lines for ch in shape_visual(line) if not ch.isspace()}
-    return drawn | ottoman_forms()
+    return drawn | ottoman_forms(letters)
 
 
 @dataclass
@@ -195,6 +250,7 @@ class PreparedFont:
     source: Path
     sha256: str
     patched: int
+    engine: str = "forms"
 
 
 def _single_subst(font, tag):
@@ -264,8 +320,8 @@ def _resolve(font, cmap, cp, subst, ligatures):
     return None
 
 
-def prepare_font(path, needed, cache_dir):
-    """Checks `path` against the Ottoman letters and the `needed` forms.
+def prepare_font(path, needed, cache_dir, letters=OTTOMAN_LETTERS):
+    """Checks `path` against the Ottoman `letters` and the `needed` forms.
 
     Returns the font to draw with: the file itself when its cmap already
     covers every needed form, otherwise a renamed copy in `cache_dir` whose
@@ -276,10 +332,10 @@ def prepare_font(path, needed, cache_dir):
     path = Path(path)
     font = TTFont(str(path), recalcTimestamp=False)
     cmap = font.getBestCmap()
-    absent = [ch for ch in OTTOMAN_LETTERS if ord(ch) not in cmap]
+    absent = [ch for ch in letters if ord(ch) not in cmap]
     if absent:
         raise FontRejected(f"{path.name}: no glyph for {' '.join(absent)}")
-    wanted = sorted(set(needed) | ottoman_forms())
+    wanted = sorted(set(needed) | ottoman_forms(letters))
     missing = [cp for cp in wanted if cp not in cmap]
     sha = hashlib.sha256(path.read_bytes()).hexdigest()
     if not missing:

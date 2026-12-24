@@ -1,12 +1,17 @@
 #!/usr/bin/env python3
-"""Three synthetic Ottoman PDFs for reader tests and tours.
+"""Four synthetic Ottoman PDFs for reader tests and tours.
 
 Usage: make_synth_pdf.py --out DIR [--font FILE] [--font-dir DIR] [--pages N]
 
-- ota_digital.pdf: text layer drawn with an embedded TrueType subset; its
-  ToUnicode map gives the presentation forms that were drawn, in visual
-  order, as a PDF made from shaped text does.
-- ota_broken_tounicode.pdf: the same pages with every ToUnicode destination
+- ota_digital.pdf: text layer drawn with an embedded TrueType subset, each
+  line one string in visual order as PDF writers store right-to-left text.
+  The ToUnicode map gives base letters (lam-alef gives two), so an extractor
+  that puts right-to-left runs back into logical order (MuPDF, pypdf)
+  returns the ground truth letters.
+- ota_visual_forms.pdf: the same pages with the ToUnicode map giving the
+  drawn presentation forms (U+FB50-U+FEFF) instead of base letters, as from
+  a writer that shapes text itself.
+- ota_broken_tounicode.pdf: ota_digital.pdf with every ToUnicode destination
   moved into the Private Use Area (U+E000 upwards), so text extraction gives
   no Arabic letters.
 - ota_scanned.pdf: the same pages as images only, without a text layer.
@@ -25,6 +30,7 @@ import json
 import random
 import re
 import sys
+import unicodedata
 from pathlib import Path
 
 from PIL import Image, ImageDraw
@@ -43,6 +49,7 @@ FONT_SIZE = 15.0
 LEADING = 26.0
 SCAN_DPI = 150
 FONT_NAME = "OtaSynth"
+PDF_NAMES = ("ota_digital.pdf", "ota_visual_forms.pdf", "ota_broken_tounicode.pdf", "ota_scanned.pdf")
 
 
 def fit(lines, width_of):
@@ -50,9 +57,9 @@ def fit(lines, width_of):
     return [t for t in lines if width_of(ota_shaping.shape_visual(t)) <= PAGE_W - 2 * MARGIN]
 
 
-def write_digital(path, pages):
+def write_visual(path, pages):
     pdf = canvas.Canvas(str(path), pagesize=(PAGE_W, PAGE_H), invariant=1)
-    pdf.setTitle("OkumaHane synthetic Ottoman text")
+    pdf.setTitle("OkumaHane synthetic Ottoman text, visual forms")
     for rows in pages:
         pdf.setFont(FONT_NAME, FONT_SIZE)
         y = PAGE_H - MARGIN - FONT_SIZE
@@ -63,34 +70,43 @@ def write_digital(path, pages):
     pdf.save()
 
 
+def write_digital(visual, path):
+    """Copies the visual-order PDF with a ToUnicode map from each glyph to its base letters."""
+    _rewrite_tounicode(visual, path, _base_letters)
+
+
+def _base_letters(dest):
+    """UTF-16BE hex of `dest` with each presentation form replaced by its base letters."""
+    text = bytes.fromhex(dest.decode()).decode("utf-16-be")
+    out = "".join(
+        unicodedata.normalize("NFKC", ch) if any(ord(ch) in r for r in ota_shaping.PRESENTATION_RANGES) else ch
+        for ch in text
+    )
+    return out.encode("utf-16-be").hex().upper().encode()
+
+
 _PAIR = re.compile(rb"<([0-9A-Fa-f]+)>\s*<([0-9A-Fa-f]+)>")
 
 
-def _to_pua(cmap, assigned):
-    """CMap text with every non-null bfchar destination replaced by a PUA code point.
-
-    Destinations are numbered in order of first appearance across the file, so
-    one letter form keeps one PUA code point in every font subset. Entry counts
-    do not change.
-    """
+def _remap_cmap(cmap, remap):
+    """CMap text with every non-null bfchar destination passed through `remap`
+    (upper-case hex in, hex out). Entry counts do not change."""
     if b"beginbfrange" in cmap:
         raise make_synth.SynthError("ToUnicode with bfrange entries is not handled")
 
-    def pua(m):
+    def one(m):
         dest = m.group(2).upper()
         if int(dest, 16) == 0:
             return m.group(0)
-        if dest not in assigned:
-            assigned[dest] = 0xE000 + len(assigned)
-        return b"<" + m.group(1) + b"> <%04X>" % assigned[dest]
+        return b"<" + m.group(1) + b"> <" + remap(dest) + b">"
 
-    return re.sub(rb"beginbfchar.*?endbfchar", lambda block: _PAIR.sub(pua, block.group(0)), cmap, flags=re.S)
+    return re.sub(rb"beginbfchar.*?endbfchar", lambda block: _PAIR.sub(one, block.group(0)), cmap, flags=re.S)
 
 
-def write_broken(digital, path):
-    """Copies `digital` with each ToUnicode map pointed into the Private Use Area."""
-    writer = PdfWriter(clone_from=PdfReader(str(digital)))
-    assigned, done = {}, set()
+def _rewrite_tounicode(source, path, remap):
+    """Writes `source` to `path` with each ToUnicode destination passed through `remap`."""
+    writer = PdfWriter(clone_from=PdfReader(str(source)))
+    done = set()
     for page in writer.pages:
         fonts = page["/Resources"].get_object().get("/Font")
         if fonts is None:
@@ -105,9 +121,26 @@ def write_broken(digital, path):
             if key in done:
                 continue
             done.add(key)
-            stream.set_data(_to_pua(stream.get_data(), assigned))
-    with open(path, "wb") as out:
-        writer.write(out)
+            stream.set_data(_remap_cmap(stream.get_data(), remap))
+    buffer = io.BytesIO()
+    writer.write(buffer)
+    Path(path).write_bytes(buffer.getvalue())
+
+
+def write_broken(digital, path):
+    """Copies `digital` with each ToUnicode destination moved to a PUA code point.
+
+    Destinations are numbered in order of first appearance across the file, so
+    one destination keeps one PUA code point in every font subset.
+    """
+    assigned = {}
+
+    def pua(dest):
+        if dest not in assigned:
+            assigned[dest] = 0xE000 + len(assigned)
+        return b"%04X" % assigned[dest]
+
+    _rewrite_tounicode(digital, path, pua)
     return len(assigned)
 
 
@@ -129,7 +162,10 @@ def write_scanned(path, pages, prepared, seed):
             y = (MARGIN + row * LEADING) * scale - top
             draw.text((x, y), visual, font=font, fill=255)
         image, _ = make_synth.degrade(rng, mask, 1.0)
-        image = image.resize((width, height), Image.Resampling.BICUBIC)
+        # The rotation grew the canvas; cropping its centre keeps the text
+        # where the digital pages draw it.
+        left, top = (image.width - width) // 2, (image.height - height) // 2
+        image = image.crop((left, top, left + width, top + height))
         buffer = io.BytesIO()
         image.save(buffer, "JPEG", quality=85)
         pdf.drawImage(ImageReader(io.BytesIO(buffer.getvalue())), 0, 0, PAGE_W, PAGE_H)
@@ -169,11 +205,12 @@ def generate(args):
     fitting = fit([t for _, t in lines], width_of)
     pages = [fitting[p * per_page : (p + 1) * per_page] for p in range(args.pages)]
     digital = out / "ota_digital.pdf"
-    write_digital(digital, pages)
+    write_visual(out / "ota_visual_forms.pdf", pages)
+    write_digital(out / "ota_visual_forms.pdf", digital)
     mapped = write_broken(digital, out / "ota_broken_tounicode.pdf")
     write_scanned(out / "ota_scanned.pdf", pages, prepared, args.seed)
     gt = "\f".join("\n".join(rows) for rows in pages)
-    names = ["ota_digital.pdf", "ota_broken_tounicode.pdf", "ota_scanned.pdf"]
+    names = list(PDF_NAMES)
     for name in names:
         (out / name.replace(".pdf", ".gt.txt")).write_text(gt, encoding="utf-8")
     manifest = {
@@ -181,8 +218,9 @@ def generate(args):
         "note": make_synth.NOTE,
         "generator": "tools/eval/ota/make_synth_pdf.py",
         "pdfs": {
-            "ota_digital.pdf": "text layer; ToUnicode gives the drawn presentation forms in visual order",
-            "ota_broken_tounicode.pdf": f"same pages; {mapped} ToUnicode destinations moved to U+E000 upwards",
+            "ota_digital.pdf": "visual-order text layer; ToUnicode gives base letters, lam-alef as two letters",
+            "ota_visual_forms.pdf": "same pages; ToUnicode gives the drawn presentation forms",
+            "ota_broken_tounicode.pdf": f"ota_digital.pdf with {mapped} ToUnicode destinations moved to U+E000 upwards",
             "ota_scanned.pdf": f"same pages as {SCAN_DPI} dpi JPEG images, no text layer",
         },
         "pages": args.pages,
@@ -204,7 +242,7 @@ def main(argv=None):
     except (make_synth.SynthError, ota_shaping.ShapingError, OSError) as err:
         print(f"make_synth_pdf: {err}", file=sys.stderr)
         return 2
-    print(f"3 PDFs, {args.pages} pages each -> {args.out} ({make_synth.NOTE})")
+    print(f"{len(PDF_NAMES)} PDFs, {args.pages} pages each -> {args.out} ({make_synth.NOTE})")
     return 0
 
 
