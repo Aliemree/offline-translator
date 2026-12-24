@@ -959,6 +959,23 @@ class BookTextViewModelTest {
     awaitUntil { qualityEnqueued == 1 }
   }
 
+  /** The page source asks for the Arabic OCR pack; the pane keeps the book language and offers that pack. */
+  @Test
+  fun ottomanBookMissingTheArabicOcrPackOffersIt() {
+    book()
+    access.detected = BookLanguage("ota", true)
+    access.pageFailure = { if (it == 0) MissingPackException(MissingPackKind.OCR, "ar") else null }
+    val arabic = PackOffer(MissingPackKind.OCR, "ar", listOf(PackPart("ar", 12_000_000)))
+    packs.offers[MissingPackKind.OCR to "ar"] = arabic
+    val vm = viewModel()
+    vm.awaitPane(PaneState.MissingPack(0, MissingPackKind.OCR, "ota"))
+
+    vm.downloadOcrPack()
+    awaitUntil { vm.packDownload.value == PackDownload.Confirm(arabic) }
+    assertNull(runBlocking { withTimeoutOrNull(POLL_MS) { vm.openLanguageManager.first() } })
+  }
+
+  /** An OCR offer for `ota` maps to the Arabic OCR pack, with or without an installed OCR engine. */
   @Test
   fun ottomanOcrPackIsOfferedAsTheArabicOcrPack() {
     book()
