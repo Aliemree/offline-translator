@@ -104,3 +104,6 @@ Her madde bekliyor. Emülatör sonuçları cihaz kanıtı değildir. Sonuçlar `
 - [ ] Dışa aktarmadan sonra OCR modelleri bırakılıyor mu (governor; PSS 60 s sonra) — bekliyor
 - [ ] Latin v5 kuruluyken dil vermeden Osmanlıca sayfa: Görüntü olarak yazılır; Türkçe sayfa Hibrit kalır; tepe RSS (katalog motoru da yüklenir) — bekliyor
 - [ ] Wi-Fi kapalıyken kalite paketi indir: hata metni ve "Tekrar dene" ekranda kalır; 60 s içinde takılma biter — bekliyor
+- [ ] Cihaz tarihi yanlışken (ör. 2015) kalite paketi indir: "Güvenli bağlantı kurulamadı… tarih ve saati kontrol edin" metni çıkar; tarih düzelince "Tekrar dene" paketi kurar — emülatör 5558'de geçti (tablet yatay ve telefon dikey, yazı 1,3), Tab A9 bekliyor
+- [ ] El yazısı taramasında dışa aktarma: "El yazısı tanıma henüz yok" notu, Hibrit seçilemez, kalite paketi önerisi yok — emülatör 5558'de geçti, Tab A9 bekliyor
+- [ ] Paket indirme listesinde yokken (eski/bozuk liste): metin listenin yeniden indirildiğini söyler; liste bitince "Tekrar dene" paketi bulur — yalnız birim testi, cihazda bekliyor
