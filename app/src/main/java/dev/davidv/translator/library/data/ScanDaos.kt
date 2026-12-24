@@ -102,6 +102,19 @@ abstract class ScanPageDao {
 
   @Query("DELETE FROM scan_pages WHERE id = :id")
   abstract suspend fun delete(id: String)
+
+  @Query("UPDATE scan_pages SET position = position - 1 WHERE sessionId = :sessionId AND position > :position")
+  protected abstract suspend fun shiftUpAfter(
+    sessionId: String,
+    position: Int,
+  )
+
+  /** Deletes [page] and moves the pages after it one position up, in one transaction. */
+  @Transaction
+  open suspend fun deleteAndClosePositions(page: ScanPageEntity) {
+    delete(page.id)
+    shiftUpAfter(page.sessionId, page.position)
+  }
 }
 
 /** An abstract class rather than an interface so that [upsert] can run as one transaction. */

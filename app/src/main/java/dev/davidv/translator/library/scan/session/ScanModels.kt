@@ -35,8 +35,11 @@ sealed interface AddPageResult {
   /** The session already has [ScanRepository.MAX_PAGES] pages; nothing was written. */
   data object SessionFull : AddPageResult
 
-  /** Free storage is below the safety margin; nothing was written. */
+  /** Free storage is below the safety margin or ran out while writing; nothing was kept. */
   data object NoSpace : AddPageResult
+
+  /** The image was read but storing the page failed for another storage reason; nothing was kept. */
+  data object WriteFailed : AddPageResult
 }
 
 /** An image chosen in the system picker; [open] is called once and its stream closed by the reader. */
@@ -47,8 +50,9 @@ class PickedImage(
 
 /**
  * Outcome of importing picked images. [rejected] counts unreadable or unsupported images, of which
- * [tooLarge] were over the source size limit. [stoppedFull] and [stoppedNoSpace] say that the
- * remaining images were not tried because the session reached its page limit or storage ran low.
+ * [tooLarge] were over the source size limit. [stoppedFull], [stoppedNoSpace] and
+ * [stoppedWriteFailed] say that the remaining images were not tried because the session reached
+ * its page limit, storage ran low, or a page could not be written for another storage reason.
  */
 data class ImportPickedResult(
   val added: Int,
@@ -56,4 +60,5 @@ data class ImportPickedResult(
   val stoppedFull: Boolean,
   val tooLarge: Int = 0,
   val stoppedNoSpace: Boolean = false,
+  val stoppedWriteFailed: Boolean = false,
 )

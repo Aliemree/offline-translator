@@ -15,6 +15,7 @@ import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
 import java.io.InputStream
+import java.io.OutputStream
 
 sealed interface StripResult {
   data class Written(
@@ -76,12 +77,14 @@ class MetadataStripper(
   private val janitor: TempFileJanitor,
   private val maxLongSide: Int = MAX_LONG_SIDE,
   private val maxSourceBytes: Long = MAX_SOURCE_BYTES,
+  private val openSpool: (File) -> OutputStream = ::FileOutputStream,
 ) {
   /**
    * Imports the image that [open] serves; [mimeType] is the provider's claim and only decides
    * between UNREADABLE and UNSUPPORTED when the bytes match no supported format.
    *
-   * @throws IOException if [target] cannot be written; a failure to read the source is [RejectReason.UNREADABLE].
+   * @throws IOException if [target] or the temporary copy of the source cannot be written, for
+   *   example when storage is full; a failure to open or read the source is [RejectReason.UNREADABLE].
    */
   fun importImage(
     open: () -> InputStream,
@@ -90,12 +93,18 @@ class MetadataStripper(
   ): StripResult {
     val spool = janitor.newFile("import", ".bin")
     try {
-      val copied =
+      val input =
         try {
-          open().use { input -> FileOutputStream(spool).use { copyCapped(input, it) } }
+          open()
         } catch (e: IOException) {
           return StripResult.Rejected(RejectReason.UNREADABLE)
         } catch (e: SecurityException) {
+          return StripResult.Rejected(RejectReason.UNREADABLE)
+        }
+      val copied =
+        try {
+          input.use { source -> openSpool(spool).use { copyCapped(source, it) } }
+        } catch (e: SourceReadException) {
           return StripResult.Rejected(RejectReason.UNREADABLE)
         }
       if (copied == 0L) return StripResult.Rejected(RejectReason.EMPTY)
@@ -125,15 +134,26 @@ class MetadataStripper(
       capture.delete()
     }
 
-  /** Copies [input] to [output] and stops one byte past [maxSourceBytes]; returns the bytes copied. */
+  /**
+   * Copies [input] to [output] and stops one byte past [maxSourceBytes]; returns the bytes copied.
+   * A failure to read [input] is thrown as [SourceReadException], so it is told apart from a
+   * failure to write [output].
+   */
   private fun copyCapped(
     input: InputStream,
-    output: FileOutputStream,
+    output: OutputStream,
   ): Long {
     val buffer = ByteArray(COPY_BUFFER)
     var total = 0L
     while (total <= maxSourceBytes) {
-      val read = input.read(buffer)
+      val read =
+        try {
+          input.read(buffer)
+        } catch (e: IOException) {
+          throw SourceReadException(e)
+        } catch (e: SecurityException) {
+          throw SourceReadException(e)
+        }
       if (read < 0) break
       output.write(buffer, 0, read)
       total += read
@@ -372,6 +392,11 @@ class MetadataStripper(
     }
     return total
   }
+
+  /** The source could not be read; the image is unreadable, unlike a failure to write the copy. */
+  private class SourceReadException(
+    cause: Exception,
+  ) : IOException(cause)
 
   companion object {
     const val JPEG_QUALITY = 92

@@ -13,6 +13,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -23,6 +24,7 @@ import org.robolectric.annotation.GraphicsMode
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.FileOutputStream
 import java.io.IOException
 import java.io.InputStream
 
@@ -365,6 +367,43 @@ class MetadataStripperTest {
     val result = stripper.importImage({ throw IOException("gone") }, "image/jpeg", File(outDir, "page.jpg"))
 
     assertEquals(StripResult.Rejected(RejectReason.UNREADABLE), result)
+  }
+
+  @Test
+  fun sourceThatFailsMidReadIsUnreadable() {
+    val failing =
+      object : InputStream() {
+        private var left = 100
+
+        override fun read(): Int = if (left-- > 0) 0xFF else throw IOException("provider went away")
+      }
+    val result = stripper.importImage({ failing }, "image/jpeg", File(outDir, "page.jpg"))
+
+    assertEquals(StripResult.Rejected(RejectReason.UNREADABLE), result)
+  }
+
+  @Test
+  fun failureToWriteTheTemporaryCopyIsAStorageError() {
+    val full =
+      MetadataStripper(TempFileJanitor(tempRoot), openSpool = { file ->
+        object : FileOutputStream(file) {
+          override fun write(
+            b: ByteArray,
+            off: Int,
+            len: Int,
+          ): Unit = throw IOException("write failed: ENOSPC (No space left on device)")
+        }
+      })
+    val source = encode(twoTone(40, 30), Bitmap.CompressFormat.JPEG, "spool.jpg")
+
+    try {
+      full.importImage({ source.inputStream() }, "image/jpeg", File(outDir, "page.jpg"))
+      fail("a storage error must not be reported as an unreadable image")
+    } catch (e: IOException) {
+      assertTrue(e.message!!.contains("ENOSPC"))
+    }
+    assertFalse(File(outDir, "page.jpg").exists())
+    assertTrue(tempRoot.listFiles().orEmpty().isEmpty())
   }
 
   @Test

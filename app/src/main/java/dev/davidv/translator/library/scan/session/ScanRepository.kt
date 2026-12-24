@@ -1,5 +1,7 @@
 package dev.davidv.translator.library.scan.session
 
+import android.system.ErrnoException
+import android.system.OsConstants
 import android.util.Log
 import dev.davidv.translator.library.LibraryRepository
 import dev.davidv.translator.library.data.OkumaHaneDatabase
@@ -8,6 +10,8 @@ import dev.davidv.translator.library.data.ScanSessionEntity
 import dev.davidv.translator.library.scan.files.MetadataStripper
 import dev.davidv.translator.library.scan.files.RejectReason
 import dev.davidv.translator.library.scan.files.StripResult
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
@@ -30,8 +34,16 @@ import java.util.UUID
  * Replacing an original keeps the old image and row until the new image is stored.
  *
  * Drafts are never deleted on their own; [cleanupOrphans] removes only files and directories that
- * no row refers to. Every file change runs under one lock, so cleanup never sees a page whose
- * image is written but whose row is not yet inserted.
+ * no row refers to. Every page row change and every file change runs under one lock, so cleanup
+ * never sees a page whose image is written but whose row is not yet inserted, and no change is
+ * lost to another made from an older copy of the row.
+ *
+ * Once a photo is being stored, the store and its row complete even when the caller is cancelled
+ * (for example when the user leaves the camera screen): the page then appears in [observePages]
+ * although the caller's call ends with a cancellation.
+ *
+ * Processing and export write files outside the lock, so they must not start before the startup
+ * repair is done: they call [awaitStartupRepair] first, and the app runs [repairAtStartup] once.
  */
 class ScanRepository(
   private val db: OkumaHaneDatabase,
@@ -40,13 +52,14 @@ class ScanRepository(
   private val stripper: MetadataStripper,
   private val clock: () -> Long = System::currentTimeMillis,
   private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
-  private val usableSpace: () -> Long = { scanRoot.usableSpace },
+  private val usableSpace: () -> Long = { nearestExisting(scanRoot).usableSpace },
 ) {
   val files = ScanFiles(scanRoot, booksDir)
 
   private val sessionDao get() = db.scanSessionDao()
   private val pageDao get() = db.scanPageDao()
   private val storageLock = Mutex()
+  private val startupRepaired = CompletableDeferred<Unit>()
 
   suspend fun createSession(
     kind: ScanKind,
@@ -83,7 +96,8 @@ class ScanRepository(
    * Adds a camera capture as the last page. [write] receives a scratch file in the session
    * directory and must leave the complete image in it (CameraX writes there directly). The image
    * is then made upright and stripped of camera metadata into the page's original. When [write]
-   * throws, the exception reaches the caller and nothing is kept.
+   * throws, the exception reaches the caller and nothing is kept. Only a draft takes new pages;
+   * another session state throws [IllegalStateException].
    */
   suspend fun addCapturedPage(
     sessionId: String,
@@ -93,16 +107,19 @@ class ScanRepository(
       val session = requireWritable(sessionId)
       if (pageDao.count(sessionId) >= MAX_PAGES) return@withLock AddPageResult.SessionFull
       if (!hasSpaceFor(CAPTURE_ESTIMATE_BYTES)) return@withLock AddPageResult.NoSpace
-      when (val stored = storeOriginal(session) { target -> stripCapture(session, target, write) }) {
-        is Stored.Done -> AddPageResult.Added(insertPage(session, stored.pageId, stored.name))
-        is Stored.Failed -> stored.result
+      withContext(NonCancellable) {
+        when (val stored = storeOriginal(session) { target -> stripCapture(session, target, write) }) {
+          is Stored.Done -> AddPageResult.Added(insertPage(session, stored.pageId, stored.name))
+          is Stored.Failed -> stored.result
+        }
       }
     }
 
   /**
    * Adds picked images as pages in their order. An image that cannot be read is skipped and
-   * counted; the rest are still imported. Import stops when the session is full or storage runs
-   * low, which the result reports.
+   * counted; the rest are still imported. Import stops when the session is full, storage runs low
+   * or a page cannot be written, which the result reports. A cancelled import keeps the image in
+   * progress and stops before the next one.
    */
   suspend fun importPickedImages(
     sessionId: String,
@@ -117,18 +134,11 @@ class ScanRepository(
           val session = requireWritable(sessionId)
           if (pageDao.count(sessionId) >= MAX_PAGES) return@withLock AddPageResult.SessionFull
           if (!hasSpaceFor(CAPTURE_ESTIMATE_BYTES)) return@withLock AddPageResult.NoSpace
-          val stored =
-            storeOriginal(session) { target ->
-              try {
-                stripper.importImage(item.open, item.mimeType, target)
-              } catch (e: IOException) {
-                // The source was read; writing the page failed. Low storage stops the import.
-                if (!hasSpaceFor(0)) null else StripResult.Rejected(RejectReason.UNREADABLE)
-              }
+          withContext(NonCancellable) {
+            when (val stored = storeOriginal(session) { target -> stripper.importImage(item.open, item.mimeType, target) }) {
+              is Stored.Done -> AddPageResult.Added(insertPage(session, stored.pageId, stored.name))
+              is Stored.Failed -> stored.result
             }
-          when (stored) {
-            is Stored.Done -> AddPageResult.Added(insertPage(session, stored.pageId, stored.name))
-            is Stored.Failed -> stored.result
           }
         }
       when (result) {
@@ -139,16 +149,65 @@ class ScanRepository(
         }
         AddPageResult.SessionFull -> return ImportPickedResult(added, rejected, stoppedFull = true, tooLarge = tooLarge)
         AddPageResult.NoSpace -> return ImportPickedResult(added, rejected, stoppedFull = false, tooLarge = tooLarge, stoppedNoSpace = true)
+        AddPageResult.WriteFailed ->
+          return ImportPickedResult(added, rejected, stoppedFull = false, tooLarge = tooLarge, stoppedWriteFailed = true)
       }
     }
     if (added + rejected > 0) Log.i(TAG, "Picked images: added $added, rejected $rejected")
     return ImportPickedResult(added, rejected, stoppedFull = false, tooLarge = tooLarge)
   }
 
-  suspend fun updatePage(page: ScanPageEntity) {
-    pageDao.update(page)
-    sessionDao.touch(page.sessionId, clock())
-  }
+  /**
+   * Changes page [pageId] by [edit], which receives the stored row and returns the new one, or
+   * null to leave it unchanged. The edit runs under the storage lock on the current row, so
+   * changes made meanwhile by other calls are kept. Id, session, position and original belong to
+   * [reorder] and [replaceOriginal]; an edit that changes them throws [IllegalArgumentException].
+   * A processed or recognition file that the row stops naming is deleted. Returns the stored row,
+   * or null when the page does not exist or [edit] returned null.
+   *
+   * A result computed from an earlier copy of the row (a processed page) goes through
+   * [setProcessed] instead, which checks that the copy is still current.
+   */
+  suspend fun updatePage(
+    pageId: String,
+    edit: (ScanPageEntity) -> ScanPageEntity?,
+  ): ScanPageEntity? =
+    storageLock.withLock {
+      val current = pageDao.get(pageId) ?: return@withLock null
+      val updated = edit(current) ?: return@withLock null
+      require(
+        updated.id == current.id &&
+          updated.sessionId == current.sessionId &&
+          updated.position == current.position &&
+          updated.originalName == current.originalName,
+      ) { "Page id, session, position and original cannot be edited" }
+      withContext(NonCancellable) { commitEdit(current, updated) }
+      updated
+    }
+
+  /**
+   * Records [processedName] as the processed image of the page that [from] describes, when the
+   * stored row still has from's original and processed version, that is when no photo was
+   * replaced and no setting changed since processing started. Every other field keeps its stored
+   * value. Returns false and deletes the file [processedName] when the result is out of date or
+   * the page is gone; the processed image it replaces is deleted.
+   */
+  suspend fun setProcessed(
+    from: ScanPageEntity,
+    processedName: String,
+  ): Boolean =
+    storageLock.withLock {
+      withContext(NonCancellable) {
+        val current = pageDao.get(from.id)
+        if (current == null || current.originalName != from.originalName || current.processedVersion != from.processedVersion) {
+          withContext(ioDispatcher) { files.processed(from.sessionId, processedName).delete() }
+          false
+        } else {
+          commitEdit(current, current.copy(processedName = processedName))
+          true
+        }
+      }
+    }
 
   /**
    * Orders the session's pages as [orderedIds], which must name every page of the session exactly
@@ -170,7 +229,8 @@ class ScanRepository(
    * Replaces the photo of page [pageId], keeping its id and position. The old original stays
    * untouched until the new one is stored and the row points at it; then the old original and the
    * results made from it (processed page, recognized text) are deleted, and the outline, rotation
-   * and recognition are reset because they described the old photo.
+   * and recognition are reset because they described the old photo. Only pages of a draft can be
+   * replaced; another session state throws [IllegalStateException].
    */
   suspend fun replaceOriginal(
     pageId: String,
@@ -180,43 +240,53 @@ class ScanRepository(
       val page = pageDao.get(pageId) ?: throw IllegalArgumentException("Unknown scan page")
       val session = requireWritable(page.sessionId)
       if (!hasSpaceFor(CAPTURE_ESTIMATE_BYTES)) return@withLock AddPageResult.NoSpace
-      val stored =
-        when (val result = storeOriginal(session) { target -> stripCapture(session, target, write) }) {
-          is Stored.Done -> result
-          is Stored.Failed -> return@withLock result.result
+      withContext(NonCancellable) {
+        val stored =
+          when (val result = storeOriginal(session) { target -> stripCapture(session, target, write) }) {
+            is Stored.Done -> result
+            is Stored.Failed -> return@withContext result.result
+          }
+        val updated =
+          page.copy(
+            originalName = stored.name,
+            quadJson = null,
+            quadSource = null,
+            rotation = 0,
+            processedName = null,
+            processedVersion = page.processedVersion + 1,
+            recognitionName = null,
+            recognitionStatus = RecognitionStatus.NONE.name,
+            reviewState = ReviewState.NOT_REVIEWED.name,
+          )
+        try {
+          pageDao.update(updated)
+        } catch (e: Throwable) {
+          // The new file goes only when the row did not take it.
+          if (pageDao.get(pageId)?.originalName != stored.name) withContext(ioDispatcher) { files.original(session, stored.name).delete() }
+          throw e
         }
-      val updated =
-        page.copy(
-          originalName = stored.name,
-          quadJson = null,
-          quadSource = null,
-          rotation = 0,
-          processedName = null,
-          processedVersion = page.processedVersion + 1,
-          recognitionName = null,
-          recognitionStatus = RecognitionStatus.NONE.name,
-          reviewState = ReviewState.NOT_REVIEWED.name,
-        )
-      try {
-        pageDao.update(updated)
-      } catch (e: Throwable) {
-        withContext(NonCancellable + ioDispatcher) { files.original(session, stored.name).delete() }
-        throw e
+        sessionDao.touch(session.id, clock())
+        withContext(ioDispatcher) { deletePageFiles(session, page) }
+        AddPageResult.Added(updated)
       }
-      sessionDao.touch(session.id, clock())
-      withContext(NonCancellable + ioDispatcher) { deletePageFiles(session, page) }
-      AddPageResult.Added(updated)
     }
 
-  /** Deletes the page's row and then its files. An undo window, if any, is kept by the caller. */
+  /**
+   * Deletes the page's row and then its files, and moves the pages after it one position up, so
+   * positions stay 0 until the page count. The delete is final: an editor that offers undo hides
+   * the page and calls this only when the undo window ends. A page hidden that way comes back if
+   * the process ends before the window does.
+   */
   suspend fun deletePage(pageId: String) {
     storageLock.withLock {
       val page = pageDao.get(pageId) ?: return
       val session = sessionDao.get(page.sessionId)
-      pageDao.delete(pageId)
-      if (session != null) {
-        sessionDao.touch(session.id, clock())
-        withContext(NonCancellable + ioDispatcher) { deletePageFiles(session, page) }
+      withContext(NonCancellable) {
+        pageDao.deleteAndClosePositions(page)
+        if (session != null) {
+          sessionDao.touch(session.id, clock())
+          withContext(ioDispatcher) { deletePageFiles(session, page) }
+        }
       }
     }
   }
@@ -229,10 +299,34 @@ class ScanRepository(
   }
 
   /**
-   * Repairs what a killed process left behind; call once at startup before any scan work runs.
-   * Sessions caught mid-export become drafts again, partial files (`*.part`) are deleted, and a
-   * finish that was interrupted while moving kept originals is completed. Returns the number of
-   * sessions returned to draft.
+   * Runs [recoverInterrupted] and then [cleanupOrphans] once, at app start, and then releases
+   * [awaitStartupRepair]. A storage or database error is logged and still releases the waiters:
+   * repair is best effort and must not block scanning.
+   */
+  suspend fun repairAtStartup() {
+    try {
+      recoverInterrupted()
+      cleanupOrphans()
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      Log.w(TAG, "Scan session repair failed: ${e.javaClass.simpleName}")
+    } finally {
+      startupRepaired.complete(Unit)
+    }
+  }
+
+  /**
+   * Suspends until [repairAtStartup] has finished. Processing and export call it before they
+   * write files, because repair deletes partial files and files that no row names yet.
+   */
+  suspend fun awaitStartupRepair() = startupRepaired.await()
+
+  /**
+   * Repairs what a killed process left behind; runs at startup before any scan work (see
+   * [repairAtStartup]). Sessions caught mid-export become drafts again, partial files (`*.part`)
+   * in session and kept-originals directories are deleted, and a finish that was interrupted while
+   * moving kept originals is completed. Returns the number of sessions returned to draft.
    */
   suspend fun recoverInterrupted(): Int =
     storageLock.withLock {
@@ -240,7 +334,8 @@ class ScanRepository(
       val finished = sessionDao.all().filter { it.state == ScanState.DONE.name && it.keepOriginals && it.bookId != null }
       withContext(NonCancellable + ioDispatcher) {
         var parts = 0
-        files.root.listFiles().orEmpty().filter { it.isDirectory }.forEach { dir ->
+        val dirs = files.root.listFiles().orEmpty().filter { it.isDirectory } + files.originalsDirs().map { it.second }
+        dirs.forEach { dir ->
           dir.listFiles().orEmpty().forEach { file ->
             if (file.isFile && file.name.endsWith(ScanFiles.PART_SUFFIX) && file.delete()) parts++
           }
@@ -259,8 +354,9 @@ class ScanRepository(
   /**
    * Deletes session directories without a session row, files in a session's directory that none
    * of its pages refers to, and kept-originals directories of books no session belongs to. A
-   * session's own directory is never removed while its row exists, so drafts survive. Partial
-   * files are left to [recoverInterrupted]. Call at startup, before scan work runs: a processed
+   * session's own directory is never removed while its row exists, so drafts survive. (A finished
+   * session's row goes with its book: the foreign key deletes it.) Partial files are left to
+   * [recoverInterrupted]. Runs at startup before scan work (see [repairAtStartup]): a processed
    * page written by running work is not yet referenced by its row. Returns the number of entries
    * removed.
    */
@@ -308,6 +404,8 @@ class ScanRepository(
     keepOriginals: Boolean,
     originalsDir: File = files.originalsDir(bookId),
   ) {
+    // The directory is fixed by the book id, because the book's delete removes it; the parameter
+    // only confirms the caller's expectation.
     require(originalsDir.absoluteFile == files.originalsDir(bookId).absoluteFile) { "Originals must go to the book's originals directory" }
     storageLock.withLock {
       val session = sessionDao.get(sessionId) ?: throw IllegalArgumentException("Unknown scan session")
@@ -350,19 +448,35 @@ class ScanRepository(
     ) : Stored
   }
 
+  /** The session, when it is a draft; a session being exported or finished takes no new photos. */
   private suspend fun requireWritable(sessionId: String): ScanSessionEntity {
     val session = sessionDao.get(sessionId) ?: throw IllegalArgumentException("Unknown scan session")
-    check(session.state != ScanState.EXPORTING.name) { "Session is being exported" }
+    check(session.state == ScanState.DRAFT.name) { "Only a draft session takes new photos" }
     return session
   }
 
+  /** Writes [updated] over [current] and deletes the processed and recognition files it stops naming. */
+  private suspend fun commitEdit(
+    current: ScanPageEntity,
+    updated: ScanPageEntity,
+  ) {
+    if (updated != current) pageDao.update(updated)
+    sessionDao.touch(current.sessionId, clock())
+    val session = sessionDao.get(current.sessionId) ?: return
+    withContext(ioDispatcher) {
+      current.processedName?.takeIf { it != updated.processedName }?.let { files.processed(session.id, it).delete() }
+      current.recognitionName?.takeIf { it != updated.recognitionName }?.let { files.recognition(session, it).delete() }
+    }
+  }
+
   /**
-   * Writes a new original through [produce], which returns the strip result for the target file
-   * or null when storage ran out. Nothing is left on disk unless the result is [Stored.Done].
+   * Writes a new original through [produce], which returns the strip result for the target file;
+   * an [IOException] from it is a storage failure ([AddPageResult.NoSpace] when storage is full,
+   * else [AddPageResult.WriteFailed]). Nothing is left on disk unless the result is [Stored.Done].
    */
   private suspend fun storeOriginal(
     session: ScanSessionEntity,
-    produce: (File) -> StripResult?,
+    produce: (File) -> StripResult,
   ): Stored =
     withContext(ioDispatcher) {
       ensureDir(files.sessionDir(session.id))
@@ -372,9 +486,12 @@ class ScanRepository(
       val result =
         try {
           produce(target)
+        } catch (e: IOException) {
+          target.delete()
+          return@withContext Stored.Failed(if (e.isNoSpace() || !hasSpaceFor(0)) AddPageResult.NoSpace else AddPageResult.WriteFailed)
         } catch (e: Throwable) {
           target.delete()
-          throw e
+          throw if (e is CameraWriteException) e.cause ?: e else e
         }
       when (result) {
         is StripResult.Written -> Stored.Done(pageId, name)
@@ -382,30 +499,28 @@ class ScanRepository(
           target.delete()
           Stored.Failed(AddPageResult.Rejected(result.reason))
         }
-        null -> {
-          target.delete()
-          Stored.Failed(AddPageResult.NoSpace)
-        }
       }
     }
 
-  /** Runs the camera [write] into a scratch file, then strips it into [target]; null when storage ran out. */
+  /**
+   * Runs the camera [write] into a scratch file, then strips it into [target]. An exception from
+   * [write] is wrapped in [CameraWriteException] so that it reaches the caller unchanged instead of
+   * being taken for a storage failure of the strip.
+   */
   private fun stripCapture(
     session: ScanSessionEntity,
     target: File,
     write: (File) -> Unit,
-  ): StripResult? {
+  ): StripResult {
     val capture = File(files.sessionDir(session.id), CAPTURE_PREFIX + UUID.randomUUID() + ScanFiles.PART_SUFFIX)
     try {
       write(capture)
     } catch (e: Throwable) {
       capture.delete()
-      throw e
+      throw CameraWriteException(e)
     }
     return try {
       stripper.importCapturedFile(capture, target)
-    } catch (e: IOException) {
-      if (!hasSpaceFor(0)) null else throw e
     } finally {
       capture.delete()
     }
@@ -437,7 +552,8 @@ class ScanRepository(
     try {
       pageDao.insert(page)
     } catch (e: Throwable) {
-      withContext(NonCancellable + ioDispatcher) { files.original(session, name).delete() }
+      // The file goes only when its row did not land.
+      withContext(NonCancellable + ioDispatcher) { if (pageDao.get(pageId) == null) files.original(session, name).delete() }
       throw e
     }
     sessionDao.touch(session.id, clock())
@@ -505,6 +621,11 @@ class ScanRepository(
     source.delete()
   }
 
+  /** Carries an exception of the camera's write past the storage-failure handling of [storeOriginal]. */
+  private class CameraWriteException(
+    cause: Throwable,
+  ) : RuntimeException(cause)
+
   private fun ensureDir(dir: File) {
     if (!dir.isDirectory && !dir.mkdirs() && !dir.isDirectory) throw IOException("cannot create scan directory")
   }
@@ -524,5 +645,16 @@ class ScanRepository(
 
     private const val CAPTURE_PREFIX = "cap_"
     private const val TAG = "ScanRepository"
+
+    /** [file] or its nearest existing parent; free space of a path that does not exist reads as 0. */
+    private fun nearestExisting(file: File): File =
+      generateSequence(file.absoluteFile) { it.parentFile }.firstOrNull { it.exists() } ?: file
+
+    /** Whether this failure, or one of its causes, is the file system reporting that it is full. */
+    private fun IOException.isNoSpace(): Boolean =
+      generateSequence<Throwable>(this) { it.cause }.any { error ->
+        (error is ErrnoException && error.errno == OsConstants.ENOSPC) ||
+          error.message?.let { "ENOSPC" in it || "No space left" in it } == true
+      }
   }
 }

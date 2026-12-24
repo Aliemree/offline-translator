@@ -368,18 +368,8 @@ class TranslatorApplication :
         Log.w("TranslatorApplication", "Orphan book cleanup failed", e)
       }
     }
-    appScope.launch {
-      // Repair runs before cleanup, so a session caught mid-export is a draft again before its
-      // files are checked. Best effort: a storage or database error must not crash startup.
-      try {
-        scanRepository.recoverInterrupted()
-        scanRepository.cleanupOrphans()
-      } catch (e: CancellationException) {
-        throw e
-      } catch (e: Exception) {
-        Log.w("TranslatorApplication", "Scan session recovery failed: ${e.javaClass.simpleName}")
-      }
-    }
+    // Scan work waits for this repair (ScanRepository.awaitStartupRepair); errors are logged there.
+    appScope.launch { scanRepository.repairAtStartup() }
     appScope.launch(Dispatchers.IO) {
       // Best effort: a storage error must not crash startup; only the count is logged.
       try {

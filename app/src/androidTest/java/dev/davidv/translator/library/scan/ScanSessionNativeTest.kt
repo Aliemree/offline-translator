@@ -146,7 +146,7 @@ class ScanSessionNativeTest {
             engine.newCancelToken(),
           )
         val processMs = (System.nanoTime() - t0) / 1_000_000
-        repo.updatePage(page.copy(quadSource = detection.source.name, processedName = processed.name, processedVersion = 1))
+        repo.updatePage(page.id) { it.copy(quadSource = detection.source.name, processedName = processed.name, processedVersion = 1) }
         assertEquals(PageEncoding.JPEG, info.encoding)
         val written =
           writer.addPage(PdfPageInput(processed.path, info.encoding, PdfPageMode.IMAGE, false, null), engine.newCancelToken())
