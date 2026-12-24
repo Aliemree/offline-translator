@@ -229,9 +229,10 @@ jobs:
         python-version: '3.13'
 
     # Evaluation data (corpus, ground truth, models, generated sets) is never
-    # committed; the sets below are generated on the runner.
+    # committed; the sets below are generated on the runner. The one tracked
+    # path is the S3 page manifest (item ids, pages, SHA-256; no images, no text).
     - name: No committed evaluation data
-      run: test "$(git ls-files eval-data | wc -l)" -eq 0
+      run: test "$(git ls-files eval-data | grep -vx 'eval-data/ota/s3/manifest.json' | wc -l)" -eq 0
 
     - name: Compute image tag
       id: img

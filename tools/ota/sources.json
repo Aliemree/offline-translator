@@ -1,0 +1,121 @@
+{
+  "checked": "2026-12-24",
+  "note": "Kaynak denetimi (spec 19.1 adım 0). Her SHA-256 indirilen dosyadan hesaplandı; yalnız akis-test için Hugging Face LFS kaydındaki SHA-256 kullanıldı (dosya indirilmedi). Dosyalar depoya ve pakete girmez.",
+  "sources": [
+    {
+      "id": "redhouse1890",
+      "title": "Redhouse, A Turkish and English Lexicon (1890), Part 1",
+      "url": "https://archive.org/details/redhouse-a-turkish-and-english-lexicon-1890",
+      "itemId": "redhouse-a-turkish-and-english-lexicon-1890",
+      "file": "Redhouse, A Turkish and English Lexicon (1890) - Part 1.pdf",
+      "bytes": 89653391,
+      "pages": "PDF 1-1024; sözlük gövdesi PDF 19-1016 (basılı 1-998)",
+      "sha256": "401d892429280e2fd0f327ec040a725ab0c725739f907752aaa5e68a87c9bdf6",
+      "terms": "IA öğesi: Public Domain Mark 1.0. Tarama Google Books (Michigan State University Libraries); ilk sayfadaki Google notu ticari olmayan kullanım ve otomatik sorgu yapılmamasını rica eder. Bu bir telif lisansı değildir; eser 1890 baskısı, yazar 1892'de öldü.",
+      "license": "public-domain",
+      "use": "Arap harfli baş kelime + Latin okunuş çiftleri (spec 19.1 adım 1). Aynı başlıklı 'redhouse-a-turkish-and-english-lexicon-1890-part-2' öğesi CC BY-NC-ND işaretli; kullanılmaz."
+    },
+    {
+      "id": "redhouse1890-part2",
+      "title": "Redhouse, A Turkish and English Lexicon (1890), Part 2",
+      "url": "https://archive.org/details/redhouse-a-turkish-and-english-lexicon-1890",
+      "itemId": "redhouse-a-turkish-and-english-lexicon-1890",
+      "file": "Redhouse, A Turkish and English Lexicon (1890) - Part 2.pdf",
+      "bytes": 110086630,
+      "pages": "PDF 1-1242; sözlük gövdesi PDF 11-1236 (basılı 1000-2224)",
+      "sha256": "51834aa6035e6c7c7ebc122e4aac29c64314c981492c36035c174a27aaffdf14",
+      "terms": "IA öğesi: Public Domain Mark 1.0. Tarama Google Books (Michigan State University Libraries); Google notu ticari olmayan kullanım rica eder, telif lisansı değildir.",
+      "license": "public-domain"
+    },
+    {
+      "id": "kamus-i-turki-1899",
+      "title": "Şemseddin Sâmi, Kâmûs-ı Türkî (Dersaadet, 1317/1899-1901)",
+      "url": "https://archive.org/details/kamusitrki00emse",
+      "itemId": "kamusitrki00emse",
+      "file": "kamusitrki00emse.pdf",
+      "bytes": 171510725,
+      "pages": "PDF 1-1592 (tam cilt); gövde sınırı Task 12'de sayfa görüntüsünden çizilir",
+      "sha256": "a0754b261a85dfac6cab016c5d03748b467749cdd053de46109ed5c4a0f229ae",
+      "terms": "University of Toronto (Robarts) taraması; IA öğesinde lisans alanı boş. Yazar 1904'te öldü; baskı 1899-1901.",
+      "license": "public-domain"
+    },
+    {
+      "id": "lehce-i-osmani-1876",
+      "title": "Ahmed Vefik Paşa, Lehçe-i Osmânî (1293/1876), cilt 1",
+      "url": "https://archive.org/details/lehceiosmani01ahmauoft",
+      "itemId": "lehceiosmani01ahmauoft",
+      "file": "lehceiosmani01ahmauoft.pdf",
+      "bytes": 22001373,
+      "pages": "PDF 1-624 (tam cilt); gövde sınırı Task 12'de çizilir",
+      "sha256": "86bc2de84dececd2c6d0ff53e75493bbb6a430a6c50b525f8abb7c9b9b2f42e9",
+      "terms": "University of Toronto (Robarts) taraması; IA possible-copyright-status NOT_IN_COPYRIGHT. Yazar 1891'de öldü.",
+      "license": "public-domain"
+    },
+    {
+      "id": "lehce-i-osmani-1876-v2",
+      "title": "Ahmed Vefik Paşa, Lehçe-i Osmânî (1293/1876), cilt 2",
+      "url": "https://archive.org/details/lehceiosmani02ahmauoft",
+      "itemId": "lehceiosmani02ahmauoft",
+      "file": "lehceiosmani02ahmauoft.pdf",
+      "bytes": 24098376,
+      "pages": "PDF 1-694 (tam cilt); gövde sınırı Task 12'de çizilir",
+      "sha256": "3c8ce10c0c5aba0469d87b0a6286ee1225288d469c5c5e0c80ffa64c8ac92028",
+      "terms": "University of Toronto (Robarts) taraması; IA possible-copyright-status NOT_IN_COPYRIGHT.",
+      "license": "public-domain"
+    },
+    {
+      "id": "ottoman2turkish-dictionary",
+      "title": "TurkOpenDataOrg/Ottoman2Turkish_dictionary (data_osmanlica_fine_tuning.jsonl)",
+      "url": "https://huggingface.co/datasets/TurkOpenDataOrg/Ottoman2Turkish_dictionary/tree/f8f1d49517592ba9435a461984e06662cd42ab34",
+      "itemId": "TurkOpenDataOrg/Ottoman2Turkish_dictionary@f8f1d49517592ba9435a461984e06662cd42ab34",
+      "file": "data_osmanlica_fine_tuning.jsonl",
+      "bytes": 5326294,
+      "pages": "15761 kayıt (sohbet biçimi: Latin harfli kelime -> Türkçe anlam)",
+      "sha256": "6cbba0bb5af892627128eb50a2da0fbb4907f8f908e91374157f6df4151c80f6",
+      "terms": "Depo GitHub'da değil, Hugging Face'te. Lisans yalnız veri kartı üst verisinde 'apache-2.0'; ayrı LICENSE dosyası yok. Tanımların kaynağı belirtilmemiş.",
+      "license": "Apache-2.0 (yalnız kart üst verisi)",
+      "use": "Arap harfli biçim yok (15761 kaydın 8'inde herhangi bir Arap harfi var); forms.fst anahtarı vermez. Yalnız anlam/sadeleştirme adayı; tanımların kaynağı doğrulanmadan pakete girmez."
+    },
+    {
+      "id": "latoc",
+      "title": "Latin-transliterated Ottoman Turkish Corpus (LATOC), Zenodo kaydı",
+      "url": "https://zenodo.org/records/19445113",
+      "itemId": "10.5281/zenodo.19445113",
+      "file": "README.md",
+      "bytes": 5414,
+      "pages": "Kayıt yalnız betik ve üst veri içerir (143 eser, 13 252 350 kelime tarif edilir); ham metin yok",
+      "sha256": "510822b040940b4320eeee48ba3b7b1caf18eec324a47c5c4b098508d743e1af",
+      "terms": "Zenodo lisansı CC-BY-4.0 yalnız kaydın kendi dosyalarını (betik, üst veri) kapsar. README: metinler telif altında, Kültür Bakanlığı e-kitap sitelerinden kullanıcı indirir.",
+      "license": "CC-BY-4.0 (no-text: yalnız betik ve üst veri)",
+      "attribution": "Yılandiloğlu, E. (2026). Latin-transliterated Ottoman Turkish Corpus (LATOC). Zenodo. https://doi.org/10.5281/zenodo.19445113",
+      "use": "Sözlük sıklığı ve sentetik metin için kullanılamaz: metin telifli ve kayıtta yok. Spec 19.1 adım 2 yedek yolu bu kaynakla kurulmaz."
+    },
+    {
+      "id": "akis-test",
+      "title": "Akis-Ottoman-Dataset, test bölümü (Taşdemir ve ark., DAS 2024)",
+      "url": "https://huggingface.co/datasets/OttomanNLP/Akis-Ottoman-Dataset/tree/bb9fd3d28a371c4d14d1faffdba7a93c7b537190",
+      "itemId": "OttomanNLP/Akis-Ottoman-Dataset@bb9fd3d28a371c4d14d1faffdba7a93c7b537190",
+      "file": "data/test-00000-of-00001.parquet",
+      "bytes": 582951313,
+      "pages": "8037 satır görüntüsü, Latin harfli doğru metin",
+      "sha256": "1a903bdf03bb0223139566594adb76c5c3106ca10f2978b3cf3728fb6fffd5b6",
+      "terms": "Depoda Apache-2.0 LICENSE dosyası var (SHA-256 bb28c48e3e078166e91cfc2b6db7ffebb8a0973b9e23b3df060561292d8d69ec). Kart 'handwritten' der; makale matbu Nesih der.",
+      "license": "Apache-2.0",
+      "attribution": "Tasdemir, E.F.B. et al. (2024). Automatic Transcription of Ottoman Documents Using Deep Learning. DAS 2024, LNCS 14994. https://doi.org/10.1007/978-3-031-70442-0_26",
+      "use": "Yalnız ölçüm (S2); eğitime girmez. SHA-256 Hugging Face LFS kaydından; dosya bu görevde indirilmedi."
+    },
+    {
+      "id": "trwiktionary-ota",
+      "title": "Türkçe Vikisözlük, Osmanlı Türkçesi maddeleri (2026-12-01 dökümü)",
+      "url": "https://dumps.wikimedia.org/trwiktionary/20261201/trwiktionary-20261201-pages-articles.xml.bz2",
+      "itemId": "trwiktionary-20261201-pages-articles",
+      "file": "trwiktionary-20261201-pages-articles.xml.bz2",
+      "bytes": 81148021,
+      "pages": "1 787 279 ana ad alanı sayfası; 8417 sayfada Osmanlı Türkçesi bölümü, bunların 8227'sinin başlığı Arap harfli",
+      "sha256": "d99868fcaa2b01e815be669b183e335a9c0169f6e7421535e7727c404b1c35be",
+      "terms": "Metin Creative Commons Attribution-ShareAlike 4.0 (ve GFDL) altında; SHA-1 Wikimedia sha1sums ile eşleşti (7cc127eaa2807925405ec9ef8e28b3ec3ab40964).",
+      "license": "CC-BY-SA-4.0",
+      "attribution": "Vikisözlük katkıcıları, 'Osmanlı Türkçesi' maddeleri, tr.wiktionary.org, 1 Aralık 2026 dökümü, CC BY-SA 4.0 (https://creativecommons.org/licenses/by-sa/4.0/). Değiştirilerek kullanılmıştır."
+    }
+  ]
+}

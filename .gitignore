@@ -26,4 +26,12 @@ __pycache__
 .signing/
 .gradle-home/
 # Evaluation outputs (synthetic and public-domain data only); never committed.
-eval-data/
+# Only the S3 page manifest (item ids, pages, SHA-256; no images, no text) is
+# tracked. Git cannot re-include a file under an excluded directory, so each
+# level is opened and closed again.
+eval-data/*
+!eval-data/ota/
+eval-data/ota/*
+!eval-data/ota/s3/
+eval-data/ota/s3/*
+!eval-data/ota/s3/manifest.json

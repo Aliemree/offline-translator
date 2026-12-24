@@ -1,0 +1,549 @@
+{
+ "label": "no-human-check",
+ "labelText": "insan doğrulaması yok",
+ "rule": "spec 19.3: 30-50 sayfa, en az 5 eser, 1870-1928, temiz matbu Nesih, eser başına en çok 10 sayfa; tablo, harita, levha yok",
+ "render": "pdftoppm -r 200 -gray -png -singlefile -f N -l N (poppler 26.06.0); page = PDF sayfa numarası (1 tabanlı)",
+ "sha256Of": "IA'dan indirilen kaynak PDF dosyası",
+ "loc": "LoC amedhamid2 denenmedi: loc.gov Cloudflare doğrulaması (HTTP 403) otomatik erişimi engelliyor; tüm sayfalar Internet Archive'dan",
+ "groundTruthRule": "Arap harfli doğru metin yalnız groundTruth listesindeki sayfalarda var; OCR CER yalnız bu sayfalarda ölçülür. Kelime yazımı: ك (U+0643), ی (U+06CC); baskıdaki noktalama ve rakamlar dahil. OCR taslağından türetilen doğru metin CER'i düşük gösterebilir; bu sayfalarda OCR taslağı kullanılmadı.",
+ "items": [
+  {
+   "source": "ia",
+   "itemId": "mecelleyiahkmiad00turk",
+   "page": 39,
+   "year": 1887,
+   "sha256": "b60d3c1fe02970d3856ad3a91c891630038ea83bc1d3287067fa0a41c948fc5a",
+   "work": "Mecelle-i Ahkâm-ı Adliye",
+   "image": "mecelle_p039.png",
+   "file": "mecelleyiahkmiad00turk.pdf"
+  },
+  {
+   "source": "ia",
+   "itemId": "mecelleyiahkmiad00turk",
+   "page": 40,
+   "year": 1887,
+   "sha256": "b60d3c1fe02970d3856ad3a91c891630038ea83bc1d3287067fa0a41c948fc5a",
+   "work": "Mecelle-i Ahkâm-ı Adliye",
+   "image": "mecelle_p040.png",
+   "file": "mecelleyiahkmiad00turk.pdf"
+  },
+  {
+   "source": "ia",
+   "itemId": "mecelleyiahkmiad00turk",
+   "page": 41,
+   "year": 1887,
+   "sha256": "b60d3c1fe02970d3856ad3a91c891630038ea83bc1d3287067fa0a41c948fc5a",
+   "work": "Mecelle-i Ahkâm-ı Adliye",
+   "image": "mecelle_p041.png",
+   "file": "mecelleyiahkmiad00turk.pdf"
+  },
+  {
+   "source": "ia",
+   "itemId": "mecelleyiahkmiad00turk",
+   "page": 42,
+   "year": 1887,
+   "sha256": "b60d3c1fe02970d3856ad3a91c891630038ea83bc1d3287067fa0a41c948fc5a",
+   "work": "Mecelle-i Ahkâm-ı Adliye",
+   "image": "mecelle_p042.png",
+   "file": "mecelleyiahkmiad00turk.pdf"
+  },
+  {
+   "source": "ia",
+   "itemId": "mecelleyiahkmiad00turk",
+   "page": 43,
+   "year": 1887,
+   "sha256": "b60d3c1fe02970d3856ad3a91c891630038ea83bc1d3287067fa0a41c948fc5a",
+   "work": "Mecelle-i Ahkâm-ı Adliye",
+   "image": "mecelle_p043.png",
+   "file": "mecelleyiahkmiad00turk.pdf"
+  },
+  {
+   "source": "ia",
+   "itemId": "mecelleyiahkmiad00turk",
+   "page": 44,
+   "year": 1887,
+   "sha256": "b60d3c1fe02970d3856ad3a91c891630038ea83bc1d3287067fa0a41c948fc5a",
+   "work": "Mecelle-i Ahkâm-ı Adliye",
+   "image": "mecelle_p044.png",
+   "file": "mecelleyiahkmiad00turk.pdf"
+  },
+  {
+   "source": "ia",
+   "itemId": "mecelleyiahkmiad00turk",
+   "page": 45,
+   "year": 1887,
+   "sha256": "b60d3c1fe02970d3856ad3a91c891630038ea83bc1d3287067fa0a41c948fc5a",
+   "work": "Mecelle-i Ahkâm-ı Adliye",
+   "image": "mecelle_p045.png",
+   "file": "mecelleyiahkmiad00turk.pdf"
+  },
+  {
+   "source": "ia",
+   "itemId": "mecelleyiahkmiad00turk",
+   "page": 46,
+   "year": 1887,
+   "sha256": "b60d3c1fe02970d3856ad3a91c891630038ea83bc1d3287067fa0a41c948fc5a",
+   "work": "Mecelle-i Ahkâm-ı Adliye",
+   "image": "mecelle_p046.png",
+   "file": "mecelleyiahkmiad00turk.pdf"
+  },
+  {
+   "source": "ia",
+   "itemId": "mecelleyiahkmiad00turk",
+   "page": 47,
+   "year": 1887,
+   "sha256": "b60d3c1fe02970d3856ad3a91c891630038ea83bc1d3287067fa0a41c948fc5a",
+   "work": "Mecelle-i Ahkâm-ı Adliye",
+   "image": "mecelle_p047.png",
+   "file": "mecelleyiahkmiad00turk.pdf"
+  },
+  {
+   "source": "ia",
+   "itemId": "mecelleyiahkmiad00turk",
+   "page": 48,
+   "year": 1887,
+   "sha256": "b60d3c1fe02970d3856ad3a91c891630038ea83bc1d3287067fa0a41c948fc5a",
+   "work": "Mecelle-i Ahkâm-ı Adliye",
+   "image": "mecelle_p048.png",
+   "file": "mecelleyiahkmiad00turk.pdf"
+  },
+  {
+   "source": "ia",
+   "itemId": "ntibhnam00namkuoft",
+   "page": 20,
+   "year": 1870,
+   "sha256": "68360a0eaf277a637395e29024fe72b496c4ac82bf7aba43d3cea2a7467d124d",
+   "work": "Namık Kemal, İntibâh",
+   "image": "intibah_p020.png",
+   "yearNote": "katalog yılı 1870; ilk baskı 1876 bilinir, bu baskının yılı doğrulanmadı",
+   "file": "ntibhnam00namkuoft.pdf"
+  },
+  {
+   "source": "ia",
+   "itemId": "ntibhnam00namkuoft",
+   "page": 40,
+   "year": 1870,
+   "sha256": "68360a0eaf277a637395e29024fe72b496c4ac82bf7aba43d3cea2a7467d124d",
+   "work": "Namık Kemal, İntibâh",
+   "image": "intibah_p040.png",
+   "yearNote": "katalog yılı 1870; ilk baskı 1876 bilinir, bu baskının yılı doğrulanmadı",
+   "file": "ntibhnam00namkuoft.pdf"
+  },
+  {
+   "source": "ia",
+   "itemId": "ntibhnam00namkuoft",
+   "page": 70,
+   "year": 1870,
+   "sha256": "68360a0eaf277a637395e29024fe72b496c4ac82bf7aba43d3cea2a7467d124d",
+   "work": "Namık Kemal, İntibâh",
+   "image": "intibah_p070.png",
+   "yearNote": "katalog yılı 1870; ilk baskı 1876 bilinir, bu baskının yılı doğrulanmadı",
+   "file": "ntibhnam00namkuoft.pdf"
+  },
+  {
+   "source": "ia",
+   "itemId": "ntibhnam00namkuoft",
+   "page": 100,
+   "year": 1870,
+   "sha256": "68360a0eaf277a637395e29024fe72b496c4ac82bf7aba43d3cea2a7467d124d",
+   "work": "Namık Kemal, İntibâh",
+   "image": "intibah_p100.png",
+   "yearNote": "katalog yılı 1870; ilk baskı 1876 bilinir, bu baskının yılı doğrulanmadı",
+   "file": "ntibhnam00namkuoft.pdf"
+  },
+  {
+   "source": "ia",
+   "itemId": "ntibhnam00namkuoft",
+   "page": 130,
+   "year": 1870,
+   "sha256": "68360a0eaf277a637395e29024fe72b496c4ac82bf7aba43d3cea2a7467d124d",
+   "work": "Namık Kemal, İntibâh",
+   "image": "intibah_p130.png",
+   "yearNote": "katalog yılı 1870; ilk baskı 1876 bilinir, bu baskının yılı doğrulanmadı",
+   "file": "ntibhnam00namkuoft.pdf"
+  },
+  {
+   "source": "ia",
+   "itemId": "ntibhnam00namkuoft",
+   "page": 160,
+   "year": 1870,
+   "sha256": "68360a0eaf277a637395e29024fe72b496c4ac82bf7aba43d3cea2a7467d124d",
+   "work": "Namık Kemal, İntibâh",
+   "image": "intibah_p160.png",
+   "yearNote": "katalog yılı 1870; ilk baskı 1876 bilinir, bu baskının yılı doğrulanmadı",
+   "file": "ntibhnam00namkuoft.pdf"
+  },
+  {
+   "source": "ia",
+   "itemId": "ntibhnam00namkuoft",
+   "page": 200,
+   "year": 1870,
+   "sha256": "68360a0eaf277a637395e29024fe72b496c4ac82bf7aba43d3cea2a7467d124d",
+   "work": "Namık Kemal, İntibâh",
+   "image": "intibah_p200.png",
+   "yearNote": "katalog yılı 1870; ilk baskı 1876 bilinir, bu baskının yılı doğrulanmadı",
+   "file": "ntibhnam00namkuoft.pdf"
+  },
+  {
+   "source": "ia",
+   "itemId": "ntibhnam00namkuoft",
+   "page": 210,
+   "year": 1870,
+   "sha256": "68360a0eaf277a637395e29024fe72b496c4ac82bf7aba43d3cea2a7467d124d",
+   "work": "Namık Kemal, İntibâh",
+   "image": "intibah_p210.png",
+   "yearNote": "katalog yılı 1870; ilk baskı 1876 bilinir, bu baskının yılı doğrulanmadı",
+   "file": "ntibhnam00namkuoft.pdf"
+  },
+  {
+   "source": "ia",
+   "itemId": "ntibhnam00namkuoft",
+   "page": 220,
+   "year": 1870,
+   "sha256": "68360a0eaf277a637395e29024fe72b496c4ac82bf7aba43d3cea2a7467d124d",
+   "work": "Namık Kemal, İntibâh",
+   "image": "intibah_p220.png",
+   "yearNote": "katalog yılı 1870; ilk baskı 1876 bilinir, bu baskının yılı doğrulanmadı",
+   "file": "ntibhnam00namkuoft.pdf"
+  },
+  {
+   "source": "ia",
+   "itemId": "ntibhnam00namkuoft",
+   "page": 250,
+   "year": 1870,
+   "sha256": "68360a0eaf277a637395e29024fe72b496c4ac82bf7aba43d3cea2a7467d124d",
+   "work": "Namık Kemal, İntibâh",
+   "image": "intibah_p250.png",
+   "yearNote": "katalog yılı 1870; ilk baskı 1876 bilinir, bu baskının yılı doğrulanmadı",
+   "file": "ntibhnam00namkuoft.pdf"
+  },
+  {
+   "source": "ia",
+   "itemId": "rbbiikeste00fikruoft",
+   "page": 27,
+   "year": 1910,
+   "sha256": "6fd92f49e41afc0bf6d9d36b7165b29720daa7eb23ea3d8f105a8fa656903fee",
+   "work": "Tevfik Fikret, Rübâb-ı Şikeste",
+   "image": "rubab_p027.png",
+   "file": "rbbiikeste00fikruoft.pdf"
+  },
+  {
+   "source": "ia",
+   "itemId": "rbbiikeste00fikruoft",
+   "page": 28,
+   "year": 1910,
+   "sha256": "6fd92f49e41afc0bf6d9d36b7165b29720daa7eb23ea3d8f105a8fa656903fee",
+   "work": "Tevfik Fikret, Rübâb-ı Şikeste",
+   "image": "rubab_p028.png",
+   "file": "rbbiikeste00fikruoft.pdf"
+  },
+  {
+   "source": "ia",
+   "itemId": "rbbiikeste00fikruoft",
+   "page": 29,
+   "year": 1910,
+   "sha256": "6fd92f49e41afc0bf6d9d36b7165b29720daa7eb23ea3d8f105a8fa656903fee",
+   "work": "Tevfik Fikret, Rübâb-ı Şikeste",
+   "image": "rubab_p029.png",
+   "file": "rbbiikeste00fikruoft.pdf"
+  },
+  {
+   "source": "ia",
+   "itemId": "rbbiikeste00fikruoft",
+   "page": 30,
+   "year": 1910,
+   "sha256": "6fd92f49e41afc0bf6d9d36b7165b29720daa7eb23ea3d8f105a8fa656903fee",
+   "work": "Tevfik Fikret, Rübâb-ı Şikeste",
+   "image": "rubab_p030.png",
+   "file": "rbbiikeste00fikruoft.pdf"
+  },
+  {
+   "source": "ia",
+   "itemId": "rbbiikeste00fikruoft",
+   "page": 31,
+   "year": 1910,
+   "sha256": "6fd92f49e41afc0bf6d9d36b7165b29720daa7eb23ea3d8f105a8fa656903fee",
+   "work": "Tevfik Fikret, Rübâb-ı Şikeste",
+   "image": "rubab_p031.png",
+   "file": "rbbiikeste00fikruoft.pdf"
+  },
+  {
+   "source": "ia",
+   "itemId": "rbbiikeste00fikruoft",
+   "page": 60,
+   "year": 1910,
+   "sha256": "6fd92f49e41afc0bf6d9d36b7165b29720daa7eb23ea3d8f105a8fa656903fee",
+   "work": "Tevfik Fikret, Rübâb-ı Şikeste",
+   "image": "rubab_p060.png",
+   "file": "rbbiikeste00fikruoft.pdf"
+  },
+  {
+   "source": "ia",
+   "itemId": "rbbiikeste00fikruoft",
+   "page": 62,
+   "year": 1910,
+   "sha256": "6fd92f49e41afc0bf6d9d36b7165b29720daa7eb23ea3d8f105a8fa656903fee",
+   "work": "Tevfik Fikret, Rübâb-ı Şikeste",
+   "image": "rubab_p062.png",
+   "file": "rbbiikeste00fikruoft.pdf"
+  },
+  {
+   "source": "ia",
+   "itemId": "rbbiikeste00fikruoft",
+   "page": 64,
+   "year": 1910,
+   "sha256": "6fd92f49e41afc0bf6d9d36b7165b29720daa7eb23ea3d8f105a8fa656903fee",
+   "work": "Tevfik Fikret, Rübâb-ı Şikeste",
+   "image": "rubab_p064.png",
+   "file": "rbbiikeste00fikruoft.pdf"
+  },
+  {
+   "source": "ia",
+   "itemId": "rbbiikeste00fikruoft",
+   "page": 66,
+   "year": 1910,
+   "sha256": "6fd92f49e41afc0bf6d9d36b7165b29720daa7eb23ea3d8f105a8fa656903fee",
+   "work": "Tevfik Fikret, Rübâb-ı Şikeste",
+   "image": "rubab_p066.png",
+   "file": "rbbiikeste00fikruoft.pdf"
+  },
+  {
+   "source": "ia",
+   "itemId": "rbbiikeste00fikruoft",
+   "page": 68,
+   "year": 1910,
+   "sha256": "6fd92f49e41afc0bf6d9d36b7165b29720daa7eb23ea3d8f105a8fa656903fee",
+   "work": "Tevfik Fikret, Rübâb-ı Şikeste",
+   "image": "rubab_p068.png",
+   "file": "rbbiikeste00fikruoft.pdf"
+  },
+  {
+   "source": "ia",
+   "itemId": "endlstrhi00ziya",
+   "page": 40,
+   "year": 1886,
+   "sha256": "8428c39c5e257861265cbe49554c205b1138f6777152c4bd691bc6fc1ed31441",
+   "work": "Ziya Paşa, Endülüs Târihi",
+   "image": "endulus_p040.png",
+   "file": "endlstrhi00ziya.pdf"
+  },
+  {
+   "source": "ia",
+   "itemId": "endlstrhi00ziya",
+   "page": 80,
+   "year": 1886,
+   "sha256": "8428c39c5e257861265cbe49554c205b1138f6777152c4bd691bc6fc1ed31441",
+   "work": "Ziya Paşa, Endülüs Târihi",
+   "image": "endulus_p080.png",
+   "file": "endlstrhi00ziya.pdf"
+  },
+  {
+   "source": "ia",
+   "itemId": "endlstrhi00ziya",
+   "page": 120,
+   "year": 1886,
+   "sha256": "8428c39c5e257861265cbe49554c205b1138f6777152c4bd691bc6fc1ed31441",
+   "work": "Ziya Paşa, Endülüs Târihi",
+   "image": "endulus_p120.png",
+   "file": "endlstrhi00ziya.pdf"
+  },
+  {
+   "source": "ia",
+   "itemId": "endlstrhi00ziya",
+   "page": 160,
+   "year": 1886,
+   "sha256": "8428c39c5e257861265cbe49554c205b1138f6777152c4bd691bc6fc1ed31441",
+   "work": "Ziya Paşa, Endülüs Târihi",
+   "image": "endulus_p160.png",
+   "file": "endlstrhi00ziya.pdf"
+  },
+  {
+   "source": "ia",
+   "itemId": "endlstrhi00ziya",
+   "page": 200,
+   "year": 1886,
+   "sha256": "8428c39c5e257861265cbe49554c205b1138f6777152c4bd691bc6fc1ed31441",
+   "work": "Ziya Paşa, Endülüs Târihi",
+   "image": "endulus_p200.png",
+   "file": "endlstrhi00ziya.pdf"
+  },
+  {
+   "source": "ia",
+   "itemId": "endlstrhi00ziya",
+   "page": 250,
+   "year": 1886,
+   "sha256": "8428c39c5e257861265cbe49554c205b1138f6777152c4bd691bc6fc1ed31441",
+   "work": "Ziya Paşa, Endülüs Târihi",
+   "image": "endulus_p250.png",
+   "file": "endlstrhi00ziya.pdf"
+  },
+  {
+   "source": "ia",
+   "itemId": "endlstrhi00ziya",
+   "page": 300,
+   "year": 1886,
+   "sha256": "8428c39c5e257861265cbe49554c205b1138f6777152c4bd691bc6fc1ed31441",
+   "work": "Ziya Paşa, Endülüs Târihi",
+   "image": "endulus_p300.png",
+   "file": "endlstrhi00ziya.pdf"
+  },
+  {
+   "source": "ia",
+   "itemId": "endlstrhi00ziya",
+   "page": 400,
+   "year": 1886,
+   "sha256": "8428c39c5e257861265cbe49554c205b1138f6777152c4bd691bc6fc1ed31441",
+   "work": "Ziya Paşa, Endülüs Târihi",
+   "image": "endulus_p400.png",
+   "file": "endlstrhi00ziya.pdf"
+  },
+  {
+   "source": "ia",
+   "itemId": "hlasaihmayun00ahmeuoft",
+   "page": 80,
+   "year": 1886,
+   "sha256": "2b3906e251429f532fdfa2dc6f308075541cf20f8b6e6dde21ce0a7c790af281",
+   "work": "Ahmed Midhat, Hülâsa-i Hümâyunnâme",
+   "image": "hulasa_p080.png",
+   "file": "hlasaihmayun00ahmeuoft.pdf"
+  },
+  {
+   "source": "ia",
+   "itemId": "hlasaihmayun00ahmeuoft",
+   "page": 120,
+   "year": 1886,
+   "sha256": "2b3906e251429f532fdfa2dc6f308075541cf20f8b6e6dde21ce0a7c790af281",
+   "work": "Ahmed Midhat, Hülâsa-i Hümâyunnâme",
+   "image": "hulasa_p120.png",
+   "file": "hlasaihmayun00ahmeuoft.pdf"
+  },
+  {
+   "source": "ia",
+   "itemId": "hlasaihmayun00ahmeuoft",
+   "page": 160,
+   "year": 1886,
+   "sha256": "2b3906e251429f532fdfa2dc6f308075541cf20f8b6e6dde21ce0a7c790af281",
+   "work": "Ahmed Midhat, Hülâsa-i Hümâyunnâme",
+   "image": "hulasa_p160.png",
+   "file": "hlasaihmayun00ahmeuoft.pdf"
+  },
+  {
+   "source": "ia",
+   "itemId": "hlasaihmayun00ahmeuoft",
+   "page": 200,
+   "year": 1886,
+   "sha256": "2b3906e251429f532fdfa2dc6f308075541cf20f8b6e6dde21ce0a7c790af281",
+   "work": "Ahmed Midhat, Hülâsa-i Hümâyunnâme",
+   "image": "hulasa_p200.png",
+   "file": "hlasaihmayun00ahmeuoft.pdf"
+  },
+  {
+   "source": "ia",
+   "itemId": "hlasaihmayun00ahmeuoft",
+   "page": 250,
+   "year": 1886,
+   "sha256": "2b3906e251429f532fdfa2dc6f308075541cf20f8b6e6dde21ce0a7c790af281",
+   "work": "Ahmed Midhat, Hülâsa-i Hümâyunnâme",
+   "image": "hulasa_p250.png",
+   "file": "hlasaihmayun00ahmeuoft.pdf"
+  },
+  {
+   "source": "ia",
+   "itemId": "hlasaihmayun00ahmeuoft",
+   "page": 400,
+   "year": 1886,
+   "sha256": "2b3906e251429f532fdfa2dc6f308075541cf20f8b6e6dde21ce0a7c790af281",
+   "work": "Ahmed Midhat, Hülâsa-i Hümâyunnâme",
+   "image": "hulasa_p400.png",
+   "file": "hlasaihmayun00ahmeuoft.pdf"
+  },
+  {
+   "source": "ia",
+   "itemId": "hlasaihmayun00ahmeuoft",
+   "page": 450,
+   "year": 1886,
+   "sha256": "2b3906e251429f532fdfa2dc6f308075541cf20f8b6e6dde21ce0a7c790af281",
+   "work": "Ahmed Midhat, Hülâsa-i Hümâyunnâme",
+   "image": "hulasa_p450.png",
+   "file": "hlasaihmayun00ahmeuoft.pdf"
+  },
+  {
+   "source": "ia",
+   "itemId": "hlasaihmayun00ahmeuoft",
+   "page": 500,
+   "year": 1886,
+   "sha256": "2b3906e251429f532fdfa2dc6f308075541cf20f8b6e6dde21ce0a7c790af281",
+   "work": "Ahmed Midhat, Hülâsa-i Hümâyunnâme",
+   "image": "hulasa_p500.png",
+   "file": "hlasaihmayun00ahmeuoft.pdf"
+  },
+  {
+   "source": "ia",
+   "itemId": "Takvim-i-Vekayi30",
+   "file": "1004-1330.pdf",
+   "page": 1,
+   "year": 1911,
+   "sha256": "0da2f10e24e3fcc24d7cf3170e2fb8062a8b7d426f9ed9142a78a630c3b4b5d7",
+   "work": "Takvîm-i Vekâyi, sayı 1004",
+   "image": "takvim_p001.png",
+   "layoutCase": true,
+   "columns": 2
+  },
+  {
+   "source": "ia",
+   "itemId": "Takvim-i-Vekayi30",
+   "file": "1004-1330.pdf",
+   "page": 2,
+   "year": 1911,
+   "sha256": "0da2f10e24e3fcc24d7cf3170e2fb8062a8b7d426f9ed9142a78a630c3b4b5d7",
+   "work": "Takvîm-i Vekâyi, sayı 1004",
+   "image": "takvim_p002.png",
+   "layoutCase": true,
+   "columns": 2
+  },
+  {
+   "source": "ia",
+   "itemId": "Takvim-i-Vekayi30",
+   "file": "1004-1330.pdf",
+   "page": 3,
+   "year": 1911,
+   "sha256": "0da2f10e24e3fcc24d7cf3170e2fb8062a8b7d426f9ed9142a78a630c3b4b5d7",
+   "work": "Takvîm-i Vekâyi, sayı 1004",
+   "image": "takvim_p003.png",
+   "layoutCase": true,
+   "columns": 2
+  }
+ ],
+ "groundTruth": [
+  {
+   "itemId": "mecelleyiahkmiad00turk",
+   "page": 40,
+   "fromOcrDraft": false,
+   "reading": "ajan okuması: sayfa görüntüsü + Latin harfli okuma yardımı (yalnız yerel, depoda yok); madde numaraları ve başlık dahil"
+  },
+  {
+   "itemId": "mecelleyiahkmiad00turk",
+   "page": 41,
+   "fromOcrDraft": false,
+   "reading": "ajan okuması: sayfa görüntüsü + Latin harfli okuma yardımı (yalnız yerel, depoda yok)"
+  },
+  {
+   "itemId": "mecelleyiahkmiad00turk",
+   "page": 42,
+   "fromOcrDraft": false,
+   "reading": "ajan okuması: sayfa görüntüsü + Latin harfli okuma yardımı (yalnız yerel, depoda yok)"
+  },
+  {
+   "itemId": "rbbiikeste00fikruoft",
+   "page": 27,
+   "fromOcrDraft": false,
+   "reading": "ajan okuması: 400 dpi görüntü + Vikikaynak Latin metni (tr.wikisource.org/wiki/Rübâb-ı_Şikeste/Zekâ)"
+  },
+  {
+   "itemId": "rbbiikeste00fikruoft",
+   "page": 29,
+   "fromOcrDraft": false,
+   "reading": "ajan okuması: 400 dpi görüntü + Vikikaynak Latin metni (tr.wikisource.org/wiki/Rübâb-ı_Şikeste/Zekâ)"
+  }
+ ]
+}
