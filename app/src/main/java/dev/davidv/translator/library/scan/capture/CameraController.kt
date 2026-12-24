@@ -66,11 +66,14 @@ class CameraController(
       ).build()
 
   /**
-   * Opens the back camera for [owner]. [onFailure] is called on the main thread when there is no
-   * usable camera, binding fails, or the camera reports an error it cannot recover from.
+   * Opens the back camera for [owner]. [onReady] tells whether the camera is open and can take a
+   * photo now; a photo requested before that would be lost. [onFailure] is called when there is no
+   * usable camera, binding fails, or the camera reports an error it cannot recover from. Both are
+   * called on the main thread.
    */
   fun bind(
     owner: LifecycleOwner,
+    onReady: (Boolean) -> Unit,
     onFailure: () -> Unit,
   ) {
     val bindGeneration = ++generation
@@ -89,7 +92,12 @@ class CameraController(
         camera = bound
         val observer =
           Observer<CameraState> { state ->
-            if (state.error?.type == CameraState.ErrorType.CRITICAL) onFailure()
+            if (state.error?.type == CameraState.ErrorType.CRITICAL) {
+              onReady(false)
+              onFailure()
+            } else {
+              onReady(state.type == CameraState.Type.OPEN)
+            }
           }
         stateObserver = observer
         bound.cameraInfo.cameraState.observe(owner, observer)

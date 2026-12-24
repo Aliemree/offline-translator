@@ -324,7 +324,8 @@ class ScanCaptureViewModel(
       try {
         val current = repo.session(page.sessionId) ?: return@launch
         val image = repo.files.original(current, page.originalName)
-        val useModel = policy.useModel(detectPackInstalled())
+        // The pack check reads the catalog, so it is skipped while the model may not run at all.
+        val useModel = policy.weightsLicenseVerified && policy.useModel(detectPackInstalled())
         val detection =
           try {
             heavy.run(HeavyWorkQueue.PRIORITY_VISIBLE_PAGE) { engine.detectQuad(image.path, useModel) }

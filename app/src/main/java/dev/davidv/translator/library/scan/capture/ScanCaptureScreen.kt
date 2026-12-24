@@ -37,6 +37,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -120,6 +121,7 @@ private const val MAX_PICK = 50
 /** Camera chrome stays dark in both themes, so the preview is not framed by a bright border. */
 private val CameraChrome = Color(0xFF0E0F12)
 private val OnCameraChrome = Color.White
+private val StatusChip = Color(0xE6303338)
 
 /** The permission wrapper around the camera preview; tests replace it to show a denied state. */
 internal typealias CameraGate = @Composable (modifier: Modifier, content: @Composable () -> Unit) -> Unit
@@ -252,7 +254,7 @@ internal fun ScanCaptureScreen(
     }
   }
 
-  val canShoot = cameraReady && !cameraFailed && !state.busy
+  val canShoot = cameraReady && !cameraFailed && !state.busy && state.pendingQuad == null
   val shoot: () -> Unit = {
     if (canShoot) viewModel.onCaptured { file -> controller.captureTo(file) }
   }
@@ -302,6 +304,7 @@ internal fun ScanCaptureScreen(
           cameraGate = cameraGate,
           cameraFailed = cameraFailed,
           cameraReady = cameraReady,
+          showEmptyHint = !wide,
           controller = controller,
           onCameraReady = { cameraReady = it },
           onCameraFailed = {
@@ -356,18 +359,17 @@ internal fun ScanCaptureScreen(
           }
         }
       }
+      state.pendingQuad?.let { pending ->
+        val manual = pending.editing && (pending.source == QuadSource.FALLBACK || pending.quality == QuadQuality.BAD)
+        QuadConfirmSheet(
+          pending = pending,
+          hint = if (manual) stringResource(R.string.scan_edges_manual) else null,
+          onAccept = { quad, always -> viewModel.acceptQuad(pending.pageId, quad, always) },
+          onCorrect = { viewModel.correctQuad(pending.pageId) },
+        )
+      }
       SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).padding(bottom = 96.dp))
     }
-  }
-
-  state.pendingQuad?.let { pending ->
-    val manual = pending.editing && (pending.source == QuadSource.FALLBACK || pending.quality == QuadQuality.BAD)
-    QuadConfirmSheet(
-      pending = pending,
-      hint = if (manual) stringResource(R.string.scan_edges_manual) else null,
-      onAccept = { quad, always -> viewModel.acceptQuad(pending.pageId, quad, always) },
-      onCorrect = { viewModel.correctQuad(pending.pageId) },
-    )
   }
 }
 
@@ -433,9 +435,10 @@ private fun CaptureTopBar(
         overflow = TextOverflow.Ellipsis,
         modifier = Modifier.weight(1f),
       )
-      if (!stacked) kindChoice(Modifier)
+      val toggle = state.sessionId == null
+      if (!stacked || !toggle) kindChoice(Modifier)
     }
-    if (stacked) kindChoice(Modifier.padding(start = 12.dp, bottom = 8.dp))
+    if (stacked && state.sessionId == null) kindChoice(Modifier.padding(start = 12.dp, bottom = 8.dp))
   }
 }
 
@@ -479,6 +482,7 @@ private fun PreviewArea(
   cameraGate: CameraGate,
   cameraFailed: Boolean,
   cameraReady: Boolean,
+  showEmptyHint: Boolean,
   controller: CameraController,
   onCameraReady: (Boolean) -> Unit,
   onCameraFailed: () -> Unit,
@@ -501,7 +505,7 @@ private fun PreviewArea(
       when {
         state.busy -> stringResource(R.string.scan_saving)
         state.detecting -> stringResource(R.string.scan_detecting)
-        state.pageCount == 0 && cameraReady -> stringResource(R.string.scan_no_pages_yet)
+        state.pageCount == 0 && cameraReady && showEmptyHint -> stringResource(R.string.scan_no_pages_yet)
         else -> null
       }
     if (status != null) {
@@ -510,7 +514,8 @@ private fun PreviewArea(
           .align(Alignment.TopCenter)
           .padding(12.dp)
           .widthIn(max = 480.dp)
-          .background(Color.Black.copy(alpha = 0.7f), RoundedCornerShape(16.dp))
+          .background(StatusChip, RoundedCornerShape(16.dp))
+          .border(1.dp, OnCameraChrome.copy(alpha = 0.35f), RoundedCornerShape(16.dp))
           .padding(horizontal = 14.dp, vertical = 8.dp)
           .semantics { liveRegion = LiveRegionMode.Polite }
           .testTag("scan-status"),
@@ -547,11 +552,14 @@ private fun CameraPreview(
 
     fun bind() {
       previewView.display?.let { controller.setTargetRotation(it.rotation) }
-      controller.bind(lifecycleOwner) {
-        currentReady(false)
-        currentFailed()
-      }
-      currentReady(true)
+      controller.bind(
+        lifecycleOwner,
+        onReady = { currentReady(it) },
+        onFailure = {
+          currentReady(false)
+          currentFailed()
+        },
+      )
     }
     val observer =
       LifecycleEventObserver { _, event ->
@@ -724,8 +732,12 @@ private fun PagesPanel(
           modifier = Modifier.padding(16.dp),
         )
       } else {
+        val grid = rememberLazyGridState()
+        // A new page scrolls into view, so the last photo taken is always visible.
+        LaunchedEffect(state.pages.size) { grid.animateScrollToItem(state.pages.lastIndex) }
         LazyVerticalGrid(
           columns = GridCells.Fixed(2),
+          state = grid,
           contentPadding = PaddingValues(12.dp),
           horizontalArrangement = Arrangement.spacedBy(8.dp),
           verticalArrangement = Arrangement.spacedBy(8.dp),

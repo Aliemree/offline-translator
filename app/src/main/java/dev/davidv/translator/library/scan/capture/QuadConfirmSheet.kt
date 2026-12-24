@@ -2,6 +2,7 @@ package dev.davidv.translator.library.scan.capture
 
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -47,8 +48,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import dev.davidv.translator.R
 import dev.davidv.translator.ui.components.QuadEditorCanvas
 import dev.davidv.translator.ui.components.computeFitCenter
@@ -76,7 +75,8 @@ private class PreviewImage(
  * Shows a captured page with its detected outline for a quick check. "Accept" keeps the outline,
  * "Always accept" keeps it and stops asking for good outlines, and "Adjust" switches to the corner
  * editor, after which "Accept" keeps the edited corners. A bad outline arrives already in the
- * editor with [hint] above it. Dismissing the dialog keeps the outline shown.
+ * editor with [hint] above it. Back keeps the outline shown. It covers the scanner, which keeps
+ * it clear of the system bars.
  *
  * Corners are edited on a copy of at most [PREVIEW_MAX_SIDE] pixels and mapped back to original
  * pixels, so a 12 MP photo never has to be decoded in full.
@@ -88,6 +88,7 @@ internal fun QuadConfirmSheet(
   hint: String?,
   onAccept: (quad: DocumentQuad, alwaysAccept: Boolean) -> Unit,
   onCorrect: () -> Unit,
+  modifier: Modifier = Modifier,
 ) {
   val preview by produceState<PreviewImage?>(null, pending.image) {
     value = withContext(Dispatchers.IO) { loadPreview(pending.image) }
@@ -107,93 +108,89 @@ internal fun QuadConfirmSheet(
     onAccept(quad, always)
   }
 
-  Dialog(
-    onDismissRequest = { accept(always = false) },
-    properties = DialogProperties(usePlatformDefaultWidth = false),
-  ) {
-    Surface(Modifier.fillMaxSize().testTag("scan-quad-sheet"), color = MaterialTheme.colorScheme.surface) {
-      BoxWithConstraints(Modifier.fillMaxSize()) {
-        val wide = maxWidth > maxHeight
-        val sideWidth = maxWidth * 0.3f
-        val title = hint ?: stringResource(if (pending.editing) R.string.scan_quad_check else R.string.scan_quad_confirm_title)
-        val imageArea: @Composable (Modifier) -> Unit = { modifier ->
-          Box(modifier.background(Color.Black), contentAlignment = Alignment.Center) {
-            val loaded = preview
-            if (loaded == null) {
-              CircularProgressIndicator()
+  BackHandler { accept(always = false) }
+  Surface(modifier.fillMaxSize().testTag("scan-quad-sheet"), color = MaterialTheme.colorScheme.surface) {
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+      val wide = maxWidth > maxHeight
+      val sideWidth = maxWidth * 0.3f
+      val title = hint ?: stringResource(if (pending.editing) R.string.scan_quad_check else R.string.scan_quad_confirm_title)
+      val imageArea: @Composable (Modifier) -> Unit = { modifier ->
+        Box(modifier.background(Color.Black), contentAlignment = Alignment.Center) {
+          val loaded = preview
+          if (loaded == null) {
+            CircularProgressIndicator()
+          } else {
+            val size = IntSize(loaded.bitmap.width, loaded.bitmap.height)
+            val shown = corners ?: quadToOffsets(pending.quad.scaled(loaded.scale))
+            if (pending.editing) {
+              QuadEditorCanvas(
+                image = loaded.image,
+                originalBitmap = loaded.bitmap,
+                imageSize = size,
+                corners = shown,
+                onCornersChange = {
+                  corners = it
+                  edited = true
+                },
+                detectQuad = { null },
+                onDetectingChange = {},
+                modifier = Modifier.fillMaxSize().testTag("scan-quad-editor"),
+              )
             } else {
-              val size = IntSize(loaded.bitmap.width, loaded.bitmap.height)
-              val shown = corners ?: quadToOffsets(pending.quad.scaled(loaded.scale))
-              if (pending.editing) {
-                QuadEditorCanvas(
-                  image = loaded.image,
-                  originalBitmap = loaded.bitmap,
-                  imageSize = size,
-                  corners = shown,
-                  onCornersChange = {
-                    corners = it
-                    edited = true
-                  },
-                  detectQuad = { null },
-                  onDetectingChange = {},
-                  modifier = Modifier.fillMaxSize().testTag("scan-quad-editor"),
-                )
-              } else {
-                OutlinePreview(loaded.image, size, shown, Modifier.fillMaxSize().testTag("scan-quad-preview"))
-              }
+              OutlinePreview(loaded.image, size, shown, Modifier.fillMaxSize().testTag("scan-quad-preview"))
             }
           }
         }
-        val buttons: @Composable (Modifier) -> Unit = { each ->
-          if (!pending.editing) {
-            OutlinedButton(
-              onClick = { accept(always = true) },
-              modifier = each.heightIn(min = 48.dp).testTag("scan-quad-always"),
-            ) { Text(stringResource(R.string.scan_quad_always_accept), textAlign = TextAlign.Center) }
-            OutlinedButton(
-              onClick = onCorrect,
-              modifier = each.heightIn(min = 48.dp).testTag("scan-quad-correct"),
-            ) { Text(stringResource(R.string.scan_quad_correct), textAlign = TextAlign.Center) }
-          }
-          Button(
-            onClick = { accept(always = false) },
-            modifier = each.heightIn(min = 48.dp).testTag("scan-quad-accept"),
-          ) { Text(stringResource(R.string.scan_quad_accept), textAlign = TextAlign.Center) }
+      }
+      val buttons: @Composable (Modifier) -> Unit = { each ->
+        if (!pending.editing) {
+          OutlinedButton(
+            onClick = { accept(always = true) },
+            modifier = each.heightIn(min = 48.dp).testTag("scan-quad-always"),
+          ) { Text(stringResource(R.string.scan_quad_always_accept), textAlign = TextAlign.Center) }
+          OutlinedButton(
+            onClick = onCorrect,
+            modifier = each.heightIn(min = 48.dp).testTag("scan-quad-correct"),
+          ) { Text(stringResource(R.string.scan_quad_correct), textAlign = TextAlign.Center) }
         }
-        val titleText: @Composable () -> Unit = {
-          Text(
-            title,
-            style = MaterialTheme.typography.titleMedium,
-            color = MaterialTheme.colorScheme.onSurface,
-            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
-          )
+        Button(
+          onClick = { accept(always = false) },
+          modifier = each.heightIn(min = 48.dp).testTag("scan-quad-accept"),
+        ) { Text(stringResource(R.string.scan_quad_accept), textAlign = TextAlign.Center) }
+      }
+      val titleText: @Composable () -> Unit = {
+        Text(
+          title,
+          style = MaterialTheme.typography.titleMedium,
+          color = MaterialTheme.colorScheme.onSurface,
+          modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+        )
+      }
+      if (wide) {
+        Row(Modifier.fillMaxSize()) {
+          imageArea(Modifier.weight(1f).fillMaxHeight())
+          Column(
+            Modifier
+              .widthIn(min = 200.dp, max = 320.dp)
+              .width(sideWidth)
+              .fillMaxHeight()
+              .verticalScroll(rememberScrollState())
+              .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+          ) {
+            titleText()
+            buttons(Modifier.fillMaxWidth())
+          }
         }
-        if (wide) {
-          Row(Modifier.fillMaxSize()) {
-            imageArea(Modifier.weight(1f).fillMaxHeight())
-            Column(
-              Modifier
-                .widthIn(min = 200.dp, max = 320.dp)
-                .width(sideWidth)
-                .fillMaxHeight()
-                .verticalScroll(rememberScrollState())
-                .padding(16.dp),
-              verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-              titleText()
-              buttons(Modifier.fillMaxWidth())
-            }
-          }
-        } else {
-          Column(Modifier.fillMaxSize()) {
-            Box(Modifier.fillMaxWidth().padding(16.dp)) { titleText() }
-            imageArea(Modifier.weight(1f).fillMaxWidth())
-            FlowRow(
-              Modifier.fillMaxWidth().padding(16.dp),
-              horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
-              verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) { buttons(Modifier) }
-          }
+      } else {
+        Column(Modifier.fillMaxSize()) {
+          Box(Modifier.fillMaxWidth().padding(16.dp)) { titleText() }
+          imageArea(Modifier.weight(1f).fillMaxWidth())
+          FlowRow(
+            Modifier.fillMaxWidth().padding(16.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+          ) { buttons(Modifier) }
         }
       }
     }
