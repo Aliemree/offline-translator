@@ -176,6 +176,9 @@ mod tests {
         // substitution next to a join is counted once.
         assert!(close(wer_joined("بر ایشدن", "برایشذن"), 1.0));
         assert!(close(wer_joined("بر ایشدن کتاب", "برایشدن کناب"), 1.0 / 3.0));
+        // A join longer than `MAX_JOIN` words is still counted as an error.
+        assert!(wer_joined("a b c d", "abcd") > 0.0);
+        assert!(close(wer_joined("a b c", "abc"), 0.0));
         // Without break differences it equals `wer`.
         assert!(close(wer_joined("کتاب خانه", "کناب خانه"), wer("کتاب خانه", "کناب خانه")));
         assert!(close(wer_joined("", ""), 0.0));

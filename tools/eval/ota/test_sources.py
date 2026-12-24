@@ -171,6 +171,8 @@ def test_git_keeps_only_the_s3_manifest_of_the_evaluation_data():
 
 def test_ci_guard_accepts_the_manifest_and_nothing_else():
     workflow = (ROOT / ".github" / "workflows" / "build.yml").read_text(encoding="utf-8")
+    assert "git ls-files | grep -E '(^|/)eval-data/'" in workflow
     assert "grep -vx 'eval-data/ota/s3/manifest.json'" in workflow
-    tracked = _git("ls-files", "eval-data").stdout.split()
-    assert [p for p in tracked if p != "eval-data/ota/s3/manifest.json"] == []
+    tracked = _git("ls-files").stdout.splitlines()
+    in_eval_data = [p for p in tracked if re.search(r"(^|/)eval-data/", p)]
+    assert [p for p in in_eval_data if p != "eval-data/ota/s3/manifest.json"] == []

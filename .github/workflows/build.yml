@@ -232,7 +232,7 @@ jobs:
     # committed; the sets below are generated on the runner. The one tracked
     # path is the S3 page manifest (item ids, pages, SHA-256; no images, no text).
     - name: No committed evaluation data
-      run: test "$(git ls-files eval-data | grep -vx 'eval-data/ota/s3/manifest.json' | wc -l)" -eq 0
+      run: test "$(git ls-files | grep -E '(^|/)eval-data/' | grep -vx 'eval-data/ota/s3/manifest.json' | wc -l)" -eq 0
 
     - name: Compute image tag
       id: img
