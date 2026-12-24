@@ -44,9 +44,10 @@ pub fn recognize_printed_page(
     cancel.check()?;
     let decoded = decode_processed(Path::new(&processed_path))?;
     let (width, height) = (decoded.width(), decoded.height());
-    // A gray or bilevel page stays one channel: the engine reads gray input
-    // directly, and an RGB copy would triple the page's memory while the
-    // models are loaded.
+    // A gray or bilevel page stays one channel, so no full-page RGB copy is
+    // held through model load and detection, which read gray input directly.
+    // The crop stage still makes a short-lived RGB copy of the page for
+    // classification and recognition.
     let image = match decoded {
         DynamicImage::ImageLuma8(_) | DynamicImage::ImageRgb8(_) => decoded,
         other => DynamicImage::ImageRgb8(other.into_rgb8()),
