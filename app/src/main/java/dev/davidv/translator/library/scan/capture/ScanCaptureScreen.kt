@@ -150,8 +150,11 @@ private val WarningTint = Color(0xFFFFC857)
 private val CameraAction = Color(0xFFD0BCFF)
 private val OnCameraAction = Color(0xFF381E72)
 
-/** The permission wrapper around the camera preview; tests replace it to show a denied state. */
-internal typealias CameraGate = @Composable (modifier: Modifier, content: @Composable () -> Unit) -> Unit
+/**
+ * The permission wrapper around the camera preview; tests replace it to show a denied state.
+ * [onGallery] opens the photo picker, so a user who keeps the camera off can still add pages.
+ */
+internal typealias CameraGate = @Composable (modifier: Modifier, onGallery: () -> Unit, content: @Composable () -> Unit) -> Unit
 
 /**
  * The scanner: camera preview, shutter (also the volume keys), gallery import and the pages taken
@@ -198,7 +201,9 @@ fun ScanCaptureScreen(
     autoPick = autoPick,
     onTaskDone = onTaskDone,
     viewModel = viewModel(factory = ScanCaptureViewModel.factory()),
-    cameraGate = { modifier, content -> CameraPermissionGate(rationale = rationale, modifier = modifier, content = content) },
+    cameraGate = { modifier, onGallery, content ->
+      CameraPermissionGate(rationale = rationale, modifier = modifier, onGallery = onGallery, content = content)
+    },
   )
 }
 
@@ -406,6 +411,7 @@ internal fun ScanCaptureScreen(
           },
           onRetry = { cameraFailed = false },
           onSystemCamera = openSystemCamera,
+          onGallery = openGallery,
           modifier = modifier,
         )
       }
@@ -683,6 +689,7 @@ private fun PreviewArea(
   onCameraFailed: () -> Unit,
   onRetry: () -> Unit,
   onSystemCamera: () -> Unit,
+  onGallery: () -> Unit,
   modifier: Modifier,
 ) {
   // True while the preview is shown, that is the permission is granted and the camera did not fail.
@@ -690,7 +697,7 @@ private fun PreviewArea(
   Box(modifier.background(Color.Black)) {
     // The gate's explanation and the failure panel use the app's colours, so they sit on its surface.
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface, contentColor = MaterialTheme.colorScheme.onSurface) {
-      cameraGate(Modifier.fillMaxSize()) {
+      cameraGate(Modifier.fillMaxSize(), onGallery) {
         if (cameraFailed) {
           CameraFailedPanel(onRetry = onRetry, onSystemCamera = onSystemCamera)
         } else {

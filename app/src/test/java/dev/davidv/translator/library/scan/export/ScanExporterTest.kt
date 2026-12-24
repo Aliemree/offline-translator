@@ -14,16 +14,26 @@ import dev.davidv.translator.library.pdf.PdfOpenResult
 import dev.davidv.translator.library.pdf.PdfOpener
 import dev.davidv.translator.library.pdf.PdfPageSize
 import dev.davidv.translator.library.scan.files.MetadataStripper
+import dev.davidv.translator.library.scan.recognize.Availability
+import dev.davidv.translator.library.scan.recognize.PageRecognizer
+import dev.davidv.translator.library.scan.recognize.RecognizedPageJson
+import dev.davidv.translator.library.scan.recognize.ScanOriginMeta
 import dev.davidv.translator.library.scan.session.AddPageResult
+import dev.davidv.translator.library.scan.session.RecognitionStatus
+import dev.davidv.translator.library.scan.session.ScanFiles
 import dev.davidv.translator.library.scan.session.ScanKind
 import dev.davidv.translator.library.scan.session.ScanRepository
 import dev.davidv.translator.library.scan.session.ScanState
 import dev.davidv.translator.library.scan.testing.FakePdfWriter
 import dev.davidv.translator.library.scan.testing.FakeScanEngine
+import dev.davidv.translator.library.scan.testing.ScriptedRecognizer
 import dev.davidv.translator.library.translate.HeavyWorkQueue
 import dev.davidv.translator.storage.TempFileJanitor
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.onEach
@@ -48,8 +58,16 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import uniffi.bindings.PdfPageMode
 import uniffi.bindings.QualityPreset
+import uniffi.bindings.RecognizedLine
+import uniffi.bindings.RecognizedPage
+import uniffi.bindings.RecognizedWord
+import uniffi.bindings.TextDirection
+import uniffi.bindings.WordLevel
+import uniffi.translator_align.DocumentPoint
+import uniffi.translator_align.DocumentQuad
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.util.Collections
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
@@ -520,6 +538,257 @@ class ScanExporterTest {
       repo.editPage(first.id) { it.copy(rotation = 1, processedVersion = it.processedVersion + 1) }
       assertFalse(pageStamp(repo.pages(id)) == done.result.pageStamp)
     }
+
+  // ---- recognition and PDF modes ----------------------------------------------------------
+
+  private fun scripted(vararg words: String): RecognizedPage =
+    RecognizedPage(
+      recognizerId = "scripted",
+      recognizerVersion = "1",
+      width = 120u,
+      height = 160u,
+      lines =
+        listOf(
+          RecognizedLine(
+            words = words.mapIndexed { i, text -> RecognizedWord(text, quad(10f + i * 30f, 20f, 25f, 12f), 0.9f, WordLevel.OK) },
+            direction = TextDirection.LTR,
+            script = "latin",
+            lineConfidence = 0.9f,
+            quad = quad(10f, 20f, 30f * words.size, 12f),
+          ),
+        ),
+    )
+
+  private fun quad(
+    x: Float,
+    y: Float,
+    w: Float,
+    h: Float,
+  ) = DocumentQuad(DocumentPoint(x, y), DocumentPoint(x + w, y), DocumentPoint(x + w, y + h), DocumentPoint(x, y + h))
+
+  private fun recognizing(recognizer: PageRecognizer) =
+    ScanExporter(
+      repo = repo,
+      library = library,
+      engine = engine,
+      heavy = HeavyWorkQueue(),
+      files = repo.files,
+      clock = { 1_766_500_000_000L },
+      recognizers = { kind -> recognizer.takeIf { kind == ScanKind.DOCUMENT } },
+    )
+
+  private fun auto(addToLibrary: Boolean = true) = options(addToLibrary).copy(pdfType = PdfType.AUTO)
+
+  /** Words of the text layer the fake writer recorded per page, null for a page without one. */
+  private fun layerWords(): List<String?> =
+    engine.writers.last().pages.map { page ->
+      page.recognized?.lines?.flatMap { line -> line.words.map { it.text } }?.joinToString(" ")?.takeIf { page.mode == PdfPageMode.HYBRID }
+    }
+
+  @Test
+  fun failedRecognitionFallsBackToImageAndCounts() =
+    runBlocking {
+      val id = sessionWithPages(3)
+      val recognizer =
+        ScriptedRecognizer(
+          pages = mapOf(0 to scripted("Bugün", "sabah"), 2 to scripted("çarşıya", "gittik.")),
+          fail = setOf(1),
+        )
+
+      val done = recognizing(recognizer).export(id, auto()).toList().last() as ExportProgress.Done
+
+      assertEquals(listOf(PdfPageMode.HYBRID, PdfPageMode.IMAGE, PdfPageMode.HYBRID), engine.writers.single().pages.map { it.mode })
+      assertEquals(listOf("Bugün sabah", null, "çarşıya gittik."), layerWords())
+      assertEquals(1, done.result.unsearchablePages)
+      assertEquals(2, done.result.searchablePages)
+      // The book records how each page was written.
+      val meta = ScanOriginMeta.decode(library.book(done.result.bookId!!)!!.originMeta)!!
+      assertEquals(listOf("HYBRID", "IMAGE", "HYBRID"), meta.pdfPages.map { it.mode })
+      assertEquals(id, meta.sessionId)
+      assertEquals("scripted", meta.recognizer)
+    }
+
+  @Test
+  fun recognitionIsStoredAndReusedForTheSameImage() =
+    runBlocking {
+      val id = sessionWithPages(2)
+      val recognizer = ScriptedRecognizer(mapOf(0 to scripted("Bir"), 1 to scripted("İki")))
+      val exporter = recognizing(recognizer)
+
+      exporter.export(id, auto(addToLibrary = false)).toList()
+      val rows = repo.pages(id)
+      for (row in rows) {
+        assertEquals(RecognitionStatus.DONE.name, row.recognitionStatus)
+        assertEquals(ScanFiles.recognitionName(row.id, row.processedVersion), row.recognitionName)
+        assertTrue(File(repo.files.sessionDir(id), row.recognitionName!!).isFile)
+      }
+      exporter.export(id, auto(addToLibrary = false)).toList()
+
+      // The second PDF reads the stored words; nothing is recognized again.
+      assertEquals(listOf(0, 1), recognizer.calls)
+      assertEquals(listOf("Bir", "İki"), layerWords())
+    }
+
+  @Test
+  fun rotatedPageDiscardsOldRecognition() =
+    runBlocking {
+      val id = sessionWithPages(1)
+      val script = HashMap<Int, RecognizedPage>()
+      script[0] = scripted("eski", "kutular")
+      val recognizer = ScriptedRecognizer(script)
+      val exporter = recognizing(recognizer)
+      exporter.export(id, auto(addToLibrary = false)).toList()
+      val before = repo.pages(id).single()
+      val oldFile = File(repo.files.sessionDir(id), before.recognitionName!!)
+      assertTrue(oldFile.isFile)
+
+      // A 180° turn keeps the page size, so only the version tells the image apart.
+      val turned = repo.editPage(before.id) { it.copy(rotation = 2, processedName = null, processedVersion = it.processedVersion + 1) }!!
+
+      assertNull(turned.recognitionName)
+      assertEquals(RecognitionStatus.NONE.name, turned.recognitionStatus)
+      assertFalse(oldFile.exists())
+
+      script[0] = scripted("yeni", "kutular")
+      exporter.export(id, auto(addToLibrary = false)).toList()
+
+      assertEquals(listOf(0, 0), recognizer.calls)
+      assertEquals(listOf("yeni kutular"), layerWords())
+    }
+
+  @Test
+  fun staleRecognitionFileIsNotUsedForANewImage() =
+    runBlocking {
+      val id = sessionWithPages(1)
+      val script = HashMap<Int, RecognizedPage>()
+      script[0] = scripted("eski")
+      val recognizer = ScriptedRecognizer(script)
+      val exporter = recognizing(recognizer)
+      exporter.export(id, auto(addToLibrary = false)).toList()
+      val row = repo.pages(id).single()
+      // A row that names a recognition of an earlier image (as an older app version could leave).
+      db.scanPageDao().update(row.copy(processedName = null, processedVersion = row.processedVersion + 1))
+      File(repo.files.sessionDir(id), row.recognitionName!!).writeText(RecognizedPageJson.encode(scripted("eski")))
+      script[0] = scripted("yeni")
+
+      exporter.export(id, auto(addToLibrary = false)).toList()
+
+      assertEquals(listOf("yeni"), layerWords())
+    }
+
+  @Test
+  fun missingPackPagesAreImagesAndCounted() =
+    runBlocking {
+      val id = sessionWithPages(3)
+      val recognizer = ScriptedRecognizer(mapOf(0 to scripted("metin")), available = Availability.NeedsPack("ocr-ppocr-latin", 9_000_000))
+
+      val done = recognizing(recognizer).export(id, auto()).toList().last() as ExportProgress.Done
+
+      assertTrue(recognizer.calls.isEmpty())
+      assertEquals(List(3) { PdfPageMode.IMAGE }, engine.writers.single().pages.map { it.mode })
+      assertEquals(3, done.result.unsearchablePages)
+      assertEquals(0, done.result.searchablePages)
+    }
+
+  @Test
+  fun imageTypeSkipsRecognition() =
+    runBlocking {
+      val id = sessionWithPages(2)
+      val recognizer = ScriptedRecognizer(mapOf(0 to scripted("metin"), 1 to scripted("metin")))
+
+      val done = recognizing(recognizer).export(id, options()).toList().last() as ExportProgress.Done
+
+      assertTrue(recognizer.calls.isEmpty())
+      assertEquals(0, done.result.unsearchablePages)
+      assertEquals(List(2) { PdfPageMode.IMAGE }, engine.writers.single().pages.map { it.mode })
+    }
+
+  // ---- foreground service hand-over ------------------------------------------------------
+
+  private class RecordingForeground : ExportForeground {
+    val started = Collections.synchronizedList(ArrayList<String>())
+
+    override fun start(sessionId: String) {
+      started += sessionId
+    }
+  }
+
+  private fun awaitEnd(
+    runner: ScanExportRunner,
+    id: String,
+  ): ExportProgress =
+    runBlocking {
+      withTimeout(20_000) { runner.progress(id).first { it is ExportProgress.Done || it is ExportProgress.Failed }!! }
+    }
+
+  @Test
+  fun moreThanTwentyPagesRunsInForegroundService() {
+    val id = runBlocking { sessionWithPages(21) }
+    val foreground = RecordingForeground()
+    val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    try {
+      val runner = ScanExportRunner(exporter, scope, foreground)
+
+      assertTrue(runner.start(id, options()))
+      assertTrue(awaitEnd(runner, id) is ExportProgress.Done)
+
+      assertEquals(listOf(id), foreground.started.toList())
+    } finally {
+      scope.cancel()
+    }
+  }
+
+  @Test
+  fun twentyPagesStaysInApp() {
+    val id = runBlocking { sessionWithPages(20) }
+    val foreground = RecordingForeground()
+    val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    try {
+      val runner = ScanExportRunner(exporter, scope, foreground)
+
+      assertTrue(runner.start(id, options()))
+      assertTrue(awaitEnd(runner, id) is ExportProgress.Done)
+
+      assertTrue(foreground.started.isEmpty())
+    } finally {
+      scope.cancel()
+    }
+  }
+
+  @Test
+  fun cancelFromNotificationKeepsDraft() {
+    val id = runBlocking { sessionWithPages(21) }
+    val foreground = RecordingForeground()
+    val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    val writing = CountDownLatch(1)
+    val release = CountDownLatch(1)
+    engine.onAddPage = {
+      writing.countDown()
+      release.await(5, TimeUnit.SECONDS)
+    }
+    try {
+      val runner = ScanExportRunner(exporter, scope, foreground)
+      assertTrue(runner.start(id, options()))
+      assertTrue(writing.await(10, TimeUnit.SECONDS))
+      assertEquals(listOf(id), foreground.started.toList())
+
+      // The notification's Cancel action.
+      assertTrue(ScanExportService.cancel(runner, id))
+      release.countDown()
+
+      assertEquals(ExportProgress.Failed(ExportFailure.CANCELLED), awaitEnd(runner, id))
+      runBlocking {
+        withTimeout(5_000) { while (state(id) != ScanState.DRAFT.name) kotlinx.coroutines.delay(20) }
+        assertEquals(21, repo.pages(id).size)
+        assertTrue(library.observeBooksOnce().isEmpty())
+      }
+      assertFalse(sessionFiles(id).any { it.startsWith("out.pdf") })
+      assertTrue(engine.writers.single().aborted)
+    } finally {
+      release.countDown()
+      scope.cancel()
+    }
+  }
 
   private suspend fun LibraryRepository.observeBooksOnce() = observeBooks().first()
 }

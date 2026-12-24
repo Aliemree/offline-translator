@@ -10,6 +10,7 @@ import uniffi.bindings.PageEncoding
 import uniffi.bindings.PageWriteResult
 import uniffi.bindings.PdfMeta
 import uniffi.bindings.PdfPageInput
+import uniffi.bindings.PdfPageMode
 import uniffi.bindings.PdfWriteSummary
 import uniffi.bindings.ProcessRequest
 import uniffi.bindings.ProcessedPageInfo
@@ -18,6 +19,7 @@ import uniffi.bindings.QuadSource
 import uniffi.bindings.QualityPreset
 import uniffi.bindings.ScanException
 import uniffi.bindings.ScanPdfWriterInterface
+import uniffi.bindings.WordLevel
 import uniffi.translator_align.DocumentPoint
 import uniffi.translator_align.DocumentQuad
 import uniffi.translator_align.QuadQuality
@@ -166,8 +168,8 @@ class FakeScanEngine(
 }
 
 /**
- * Collects pages and on [finish] writes a text placeholder (`%PDF-FAKE <pages>` and one line per
- * page) to the output path. Like the native writer it holds `<output>.part` from creation until
+ * Collects pages and on [finish] writes a text placeholder (`%PDF-FAKE <pages>`, the title and one
+ * line per page: file name, mode and the text-layer words) to the output path. Like the native writer it holds `<output>.part` from creation until
  * [finish] renames it or [abort] or a failed page write deletes it. Added pages must exist; a
  * cancelled token adds nothing.
  */
@@ -215,7 +217,7 @@ class FakePdfWriter(
         throw ScanException.Io("fake write failure")
       }
       added += page
-      return PageWriteResult(1u, source.length().toULong(), false)
+      return PageWriteResult(1u, source.length().toULong(), hasTextLayer(page))
     }
   }
 
@@ -228,12 +230,30 @@ class FakePdfWriter(
       buildString {
         append(HEADER).append(' ').append(added.size).append('\n')
         append(meta.title).append('\n')
-        added.forEach { append(File(it.processedPath).name).append('\n') }
+        added.forEach { page ->
+          append(File(page.processedPath).name).append(' ').append(page.mode.name)
+          // The words of the text layer, so a test can read what the PDF would hold.
+          page.recognized?.takeIf { hasTextLayer(page) }?.let { rec ->
+            append(' ').append(
+              rec.lines.joinToString(" ") { line ->
+                line.words.filter {
+                  it.level != WordLevel.UNREADABLE
+                }.joinToString(" ") { it.text }
+              },
+            )
+          }
+          append('\n')
+        }
       }
     part.writeText(text)
     if (!part.renameTo(output)) throw ScanException.Io("rename failed")
-    return PdfWriteSummary(added.size.toUInt(), output.length().toULong(), 0u)
+    return PdfWriteSummary(added.size.toUInt(), output.length().toULong(), added.count(::hasTextLayer).toUInt())
   }
+
+  /** A Hybrid page with a readable word gets a text layer, as the native writer decides. */
+  private fun hasTextLayer(page: PdfPageInput): Boolean =
+    page.mode == PdfPageMode.HYBRID &&
+      page.recognized?.lines.orEmpty().any { line -> line.words.any { it.level != WordLevel.UNREADABLE && it.text.isNotBlank() } }
 
   @Synchronized
   override fun abort() {

@@ -61,6 +61,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
@@ -71,6 +72,7 @@ import androidx.core.content.FileProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import dev.davidv.translator.R
+import dev.davidv.translator.library.scan.recognize.Availability
 import kotlinx.coroutines.launch
 import uniffi.bindings.QualityPreset
 import java.io.File
@@ -78,7 +80,8 @@ import java.io.File
 private val MIN_TOUCH = 48.dp
 
 /**
- * "Make PDF" for scan session [sessionId]: PDF type, quality with the estimated size, title, keep
+ * "Make PDF" for scan session [sessionId]: PDF type (Automatic, Image or Hybrid, with what it gives
+ * for these pages and the recognition pack when it is missing), quality with the estimated size, title, keep
  * originals and add to library, then the export's progress and its result with Save… (the system
  * file picker) and Share. One column, centred and at most 600 dp wide on tablets.
  *
@@ -184,9 +187,9 @@ fun ExportSheet(
           is ExportProgress.Done ->
             Finished(
               result = progress.result,
-              title = state.title,
+              title = viewModel.finishedTitle(),
               onOpenBook = onOpenBook,
-              onSave = { saveLauncher.launch(ExportViewModel.shareFileName(state.title)) },
+              onSave = { saveLauncher.launch(ExportViewModel.shareFileName(viewModel.finishedTitle())) },
               onShare = share,
               onAgain = if (state.draft) viewModel::reset else null,
             )
@@ -224,33 +227,7 @@ private fun Options(
   )
 
   SectionTitle(R.string.scan_pdf_type)
-  FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-    for ((label, enabled) in listOf(
-      R.string.scan_pdf_auto to false,
-      R.string.scan_pdf_image to true,
-      R.string.scan_pdf_hybrid to false,
-      R.string.scan_pdf_text to false,
-    )) {
-      FilterChip(
-        selected = enabled,
-        onClick = {},
-        enabled = enabled,
-        label = { Text(stringResource(label)) },
-        leadingIcon =
-          if (enabled) {
-            { Icon(painterResource(R.drawable.check), contentDescription = null, modifier = Modifier.size(18.dp)) }
-          } else {
-            null
-          },
-        modifier = Modifier.heightIn(min = MIN_TOUCH),
-      )
-    }
-  }
-  Text(
-    stringResource(R.string.scan_pdf_type_image_only),
-    style = MaterialTheme.typography.bodySmall,
-    color = MaterialTheme.colorScheme.onSurfaceVariant,
-  )
+  PdfTypeChoice(state, viewModel)
 
   SectionTitle(R.string.scan_quality)
   Column(Modifier.selectableGroup()) {
@@ -259,7 +236,7 @@ private fun Options(
       QualityPreset.BALANCED to R.string.scan_preset_balanced,
       QualityPreset.HIGH to R.string.scan_preset_high,
     )) {
-      val size = state.estimates[preset]
+      val size = state.estimate(preset)
       Row(
         Modifier
           .fillMaxWidth()
@@ -301,6 +278,99 @@ private fun Options(
     onChange = viewModel::setAddToLibrary,
     tag = "export-add-to-library",
   )
+}
+
+/**
+ * PDF type of the whole document (Automatic, Image, Hybrid), what it gives for these pages
+ * ("12 Hybrid · 3 Image") and, when text recognition needs a pack, the offer to download it.
+ */
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+@Composable
+private fun PdfTypeChoice(
+  state: ExportUiState,
+  viewModel: ExportViewModel,
+) {
+  FlowRow(
+    horizontalArrangement = Arrangement.spacedBy(8.dp),
+    verticalArrangement = Arrangement.spacedBy(4.dp),
+    modifier = Modifier.selectableGroup(),
+  ) {
+    for ((type, label) in listOf(
+      PdfType.AUTO to R.string.scan_pdf_auto,
+      PdfType.IMAGE to R.string.scan_pdf_image,
+      PdfType.HYBRID to R.string.scan_pdf_hybrid,
+    )) {
+      val selected = state.pdfType == type
+      FilterChip(
+        selected = selected,
+        onClick = { viewModel.setPdfType(type) },
+        label = { Text(stringResource(label), style = MaterialTheme.typography.bodyLarge) },
+        leadingIcon =
+          if (selected) {
+            { Icon(painterResource(R.drawable.check), contentDescription = null, modifier = Modifier.size(18.dp)) }
+          } else {
+            null
+          },
+        modifier =
+          Modifier
+            .heightIn(min = MIN_TOUCH)
+            .semantics { role = Role.RadioButton }
+            .testTag("export-type-${type.name}"),
+      )
+    }
+  }
+  Text(
+    stringResource(R.string.scan_pdf_type_hint),
+    style = MaterialTheme.typography.bodyMedium,
+    color = MaterialTheme.colorScheme.onSurfaceVariant,
+  )
+  if (state.pageCount > 0 && (state.pdfType == PdfType.IMAGE || state.recognition != null)) {
+    Text(
+      stringResource(R.string.scan_mode_summary, state.textPages, state.imagePages),
+      style = MaterialTheme.typography.titleSmall,
+      modifier = Modifier.testTag("export-mode-summary"),
+    )
+  }
+  val needs = state.recognition as? Availability.NeedsPack
+  if (needs != null && state.pdfType != PdfType.IMAGE) {
+    PackOffer(needs, state.packProgress, onDownload = viewModel::downloadRecognitionPack)
+  }
+}
+
+@Composable
+private fun PackOffer(
+  needs: Availability.NeedsPack,
+  progress: Float?,
+  onDownload: () -> Unit,
+) {
+  val context = LocalContext.current
+  Card(
+    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+    modifier = Modifier.fillMaxWidth().testTag("export-pack-offer"),
+  ) {
+    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+      Text(stringResource(R.string.scan_need_ocr_pack_note), style = MaterialTheme.typography.bodyMedium)
+      if (progress != null) {
+        LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth().testTag("export-pack-progress"))
+      } else {
+        OutlinedButton(
+          onClick = onDownload,
+          modifier = Modifier.fillMaxWidth().heightIn(min = MIN_TOUCH).testTag("export-pack-download"),
+        ) {
+          Icon(painterResource(R.drawable.download), contentDescription = null)
+          Spacer(Modifier.width(8.dp))
+          Text(stringResource(R.string.scan_need_ocr_pack))
+        }
+        if (needs.bytes > 0) {
+          Text(
+            stringResource(R.string.scan_estimated_size, Formatter.formatShortFileSize(context, needs.bytes)),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+        }
+      }
+    }
+  }
 }
 
 @Composable
@@ -398,6 +468,13 @@ private fun Finished(
           else -> stringResource(R.string.scan_export_file_only)
         }
       Text(note, style = MaterialTheme.typography.bodyLarge)
+      if (result.searchablePages > 0 || result.unsearchablePages > 0) {
+        Text(
+          stringResource(R.string.scan_mode_summary, result.searchablePages, result.pageCount - result.searchablePages),
+          style = MaterialTheme.typography.bodyMedium,
+          modifier = Modifier.testTag("export-result-summary"),
+        )
+      }
       if (result.unsearchablePages > 0) {
         Text(stringResource(R.string.scan_unsearchable_pages, result.unsearchablePages), style = MaterialTheme.typography.bodyMedium)
       }

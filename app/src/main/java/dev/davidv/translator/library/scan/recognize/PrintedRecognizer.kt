@@ -1,0 +1,54 @@
+package dev.davidv.translator.library.scan.recognize
+
+import dev.davidv.translator.LanguageCatalog
+import dev.davidv.translator.library.text.OcrModelPaths
+import dev.davidv.translator.library.text.OcrQualityPack
+import uniffi.bindings.CancelToken
+import uniffi.bindings.LatinV5Models
+import uniffi.bindings.RecognizedPage
+import java.io.File
+
+/**
+ * Printed text recognition of processed scan pages with the book OCR engine, sharing its cached
+ * models with the reader (one model copy in memory).
+ *
+ * With the OCR quality pack installed ([models]) every line is read by the Latin v5 recognizer,
+ * which reads Turkish letters best; otherwise by the catalog's installed OCR engine, for
+ * [language] or per line by script when [language] is null. Without either the recognizer needs
+ * the pack ([Availability.NeedsPack], [packBytes] its download size, 0 when unknown).
+ *
+ * [governed] wraps the native call, so the app's engine memory budget counts the OCR models while
+ * they are loaded.
+ */
+class PrintedRecognizer(
+  private val catalog: () -> LanguageCatalog,
+  private val models: () -> OcrModelPaths?,
+  private val language: String?,
+  private val packBytes: () -> Long = { 0L },
+  private val governed: (() -> RecognizedPage) -> RecognizedPage = { it() },
+) : PageRecognizer {
+  override val id: String = ID
+
+  /** `latin-v5:<recognizer file size>` with the quality pack, else `catalog`. */
+  override val version: String
+    get() = models()?.let { LATIN_V5_PREFIX + File(it.recognizer).length() } ?: CATALOG_VERSION
+
+  override fun availability(): Availability =
+    if (models() != null || catalog().ocrEngineReady()) Availability.Ready else Availability.NeedsPack(OcrQualityPack.PACK_ID, packBytes())
+
+  override suspend fun recognize(
+    page: ProcessedPage,
+    cancel: CancelToken,
+  ): RecognizedPage {
+    val latinV5 = models()?.let { LatinV5Models(detectorPath = it.detector, recognizerPath = it.recognizer, keysPath = it.keys) }
+    val current = catalog()
+    return governed { current.recognizePrintedPage(page.path, language, latinV5, cancel) }
+  }
+
+  companion object {
+    /** Recognizer id stored with every printed result; the same id the native recognizer reports. */
+    const val ID = "printed-ppocr"
+    private const val LATIN_V5_PREFIX = "latin-v5:"
+    private const val CATALOG_VERSION = "catalog"
+  }
+}

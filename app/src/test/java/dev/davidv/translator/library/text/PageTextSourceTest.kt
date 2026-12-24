@@ -60,23 +60,26 @@ class PageTextSourceTest {
     db.close()
   }
 
-  private fun source(sizes: List<PdfPageSize> = List(5) { A4 }) =
-    PageTextSource(
-      bookId = BOOK,
-      bookFile = File("$BOOK.pdf"),
-      rendererSizes = sizes,
-      engine = engine,
-      dao = dao,
-      queue = queue,
-      render = { page, width ->
-        renderWidths += width
-        engine.ocrPage = page
-        val size = sizes[page]
-        Bitmap.createBitmap(width, (width * size.heightPt / size.widthPt).roundToInt(), Bitmap.Config.ARGB_8888)
-      },
-      ocrModels = { models },
-      scope = scope,
-    )
+  private fun source(
+    sizes: List<PdfPageSize> = List(5) { A4 },
+    authoritative: Boolean = false,
+  ) = PageTextSource(
+    bookId = BOOK,
+    bookFile = File("$BOOK.pdf"),
+    rendererSizes = sizes,
+    engine = engine,
+    dao = dao,
+    queue = queue,
+    render = { page, width ->
+      renderWidths += width
+      engine.ocrPage = page
+      val size = sizes[page]
+      Bitmap.createBitmap(width, (width * size.heightPt / size.widthPt).roundToInt(), Bitmap.Config.ARGB_8888)
+    },
+    ocrModels = { models },
+    scope = scope,
+    textLayerAuthoritative = authoritative,
+  )
 
   /** A line of [text] at ([x], [y]) in points, 6 pt per character and 12 pt high. */
   private fun line(
@@ -576,6 +579,76 @@ class PageTextSourceTest {
   fun textPageIsNotFlagged() {
     textBook()
     assertFalse(pageText(source(), 0).ocrRecommended)
+  }
+
+  @Test
+  fun authoritativeLayerKeepsShortText() {
+    // A scan page with a 12-letter text layer over a full-page image: the app wrote that layer
+    // from its own recognition, so the text is the page's text and OCR is not run again.
+    engine.layouts[0] = layout(0, listOf(line("Kısa bir notum.")), imageCoverage = 1f, imagePxPerPt = 300f / 72f)
+    engine.ocrResult = { ocrLines() }
+
+    val page = pageText(source(listOf(A4), authoritative = true), 0)
+
+    assertEquals(PageOrigin.TEXT, page.origin)
+    assertEquals("Kısa bir notum.", page.lines.single().text)
+    assertEquals(12, page.lines.single().text.count(Char::isLetter))
+    assertTrue(engine.ocrCalls.isEmpty())
+    assertTrue(renderWidths.isEmpty())
+    assertFalse(page.ocrRecommended)
+  }
+
+  @Test
+  fun authoritativeEmptyLayerStillOcrs() {
+    // An Image page of a scan book has no text layer: it is read by OCR like any scanned page.
+    engine.layouts[0] = layout(0, emptyList(), imageCoverage = 1f, imagePxPerPt = 300f / 72f)
+    engine.ocrResult = { ocrLines() }
+
+    val page = pageText(source(listOf(A4), authoritative = true), 0)
+
+    assertEquals(PageOrigin.OCR, page.origin)
+    assertEquals(1, engine.ocrCalls.size)
+  }
+
+  @Test
+  fun importedBookUnchanged() {
+    // The same short layer in an imported PDF is not trusted: the page image is read by OCR.
+    engine.layouts[0] = layout(0, listOf(line("Kısa bir notum.")), imageCoverage = 1f, imagePxPerPt = 300f / 72f)
+    engine.ocrResult = { ocrLines() }
+
+    val page = pageText(source(listOf(A4)), 0)
+
+    assertEquals(PageOrigin.OCR, page.origin)
+    assertEquals(1, engine.ocrCalls.size)
+  }
+
+  @Test
+  fun rtlScanPageKeepsLogicalRunOrder() {
+    // MuPDF reports the app's mixed right-to-left line as its runs from left to right, each run in
+    // logical order: "1290 كتاب سنة" for "كتاب سنة 1290". The glyph positions put it back.
+    val digits = "1290 "
+    val arabic = "كتاب سنة"
+    val text = digits + arabic
+    val x0 = ArrayList<Float>()
+    val x1 = ArrayList<Float>()
+    digits.indices.forEach { i ->
+      x0 += 72f + i * 6f
+      x1 += 78f + i * 6f
+    }
+    // The Arabic run starts at the right edge of the line and runs to the left.
+    val right = 72f + text.length * 6f
+    arabic.indices.forEach { i ->
+      x0 += right - (i + 1) * 6f
+      x1 += right - i * 6f
+    }
+    val raw = RawLine(text, 72f, 300f, right, 312f, 10f, 310f, x0, x1)
+    engine.layouts[0] = layout(0, listOf(raw), imageCoverage = 1f, imagePxPerPt = 300f / 72f)
+
+    val page = pageText(source(listOf(A4), authoritative = true), 0, language = "ar")
+
+    assertEquals(PageOrigin.TEXT, page.origin)
+    assertEquals("كتاب سنة 1290", page.lines.single().text)
+    assertTrue(engine.ocrCalls.isEmpty())
   }
 
   private companion object {

@@ -228,15 +228,52 @@ class ScanRepository(
     storageLock.withLock {
       val current = pageDao.get(pageId) ?: return@withLock null
       if (draftOnly && !isDraft(current.sessionId)) return@withLock null
-      val updated = edit(current) ?: return@withLock null
+      val edited = edit(current) ?: return@withLock null
       require(
-        updated.id == current.id &&
-          updated.sessionId == current.sessionId &&
-          updated.position == current.position &&
-          updated.originalName == current.originalName,
+        edited.id == current.id &&
+          edited.sessionId == current.sessionId &&
+          edited.position == current.position &&
+          edited.originalName == current.originalName,
       ) { "Page id, session, position and original cannot be edited" }
+      // Recognized words carry boxes on the processed image; a new image (another turn, crop or
+      // filter keeps the page size) makes them wrong, so they go with the image they were read from.
+      val updated =
+        if (edited.processedVersion != current.processedVersion && edited.recognitionName == current.recognitionName) {
+          edited.withoutRecognition()
+        } else {
+          edited
+        }
       withContext(NonCancellable) { commitEdit(current, updated) }
       updated
+    }
+
+  /**
+   * Records the recognition of the page that [from] describes: [recognitionName] (a file in the
+   * session directory, or null) with [status]. It applies only while the stored row still has
+   * from's original and processed version, that is while the words describe the current processed
+   * image; otherwise it returns false and deletes the file [recognitionName]. A file the row stops
+   * naming is deleted. The review state starts over, because a new recognition was not reviewed.
+   */
+  suspend fun setRecognition(
+    from: ScanPageEntity,
+    recognitionName: String?,
+    status: RecognitionStatus,
+  ): Boolean =
+    storageLock.withLock {
+      withContext(NonCancellable) {
+        val current = pageDao.get(from.id)
+        if (current == null || current.originalName != from.originalName || current.processedVersion != from.processedVersion) {
+          if (recognitionName != null && recognitionName != current?.recognitionName) {
+            // A recognition is always written into the session directory, beside the processed page.
+            withContext(ioDispatcher) { files.processed(from.sessionId, recognitionName).delete() }
+          }
+          false
+        } else {
+          val review = if (recognitionName == current.recognitionName) current.reviewState else ReviewState.NOT_REVIEWED.name
+          commitEdit(current, current.copy(recognitionName = recognitionName, recognitionStatus = status.name, reviewState = review))
+          true
+        }
+      }
     }
 
   /**
@@ -703,6 +740,9 @@ class ScanRepository(
     sessionDao.touch(session.id, clock())
     return page
   }
+
+  private fun ScanPageEntity.withoutRecognition(): ScanPageEntity =
+    copy(recognitionName = null, recognitionStatus = RecognitionStatus.NONE.name, reviewState = ReviewState.NOT_REVIEWED.name)
 
   private fun pageFileNames(page: ScanPageEntity): List<String> = listOfNotNull(page.originalName, page.processedName, page.recognitionName)
 

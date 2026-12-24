@@ -423,6 +423,19 @@ class LanguageCatalog private constructor(
   ): uniffi.translator_render.RenderedOverlay = uniffi.bindings.renderTranslatedOverlay(plan, targetLanguage.code, minFontSizePx)
 
   /**
+   * Printed text with word boxes of the processed scan page at [processedPath], read by the book
+   * OCR engine (its cached models). With [models] every line is read by the Latin v5 recognizer;
+   * otherwise by the catalog recognizer of [languageCode], or per line by script when it is null.
+   */
+  @Throws(uniffi.bindings.ScanException::class)
+  fun recognizePrintedPage(
+    processedPath: String,
+    languageCode: String?,
+    models: uniffi.bindings.LatinV5Models?,
+    cancel: uniffi.bindings.CancelToken,
+  ): uniffi.bindings.RecognizedPage = uniffi.bindings.recognizePrintedPage(handle, processedPath, languageCode, models, cancel)
+
+  /**
    * Page outline of the image file at [imagePath] for the scanner. With [useModel] the installed
    * document-detection model runs first; otherwise, or when it finds no page, the classic detector.
    */

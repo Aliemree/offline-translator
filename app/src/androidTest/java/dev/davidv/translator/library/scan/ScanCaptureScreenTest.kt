@@ -197,7 +197,7 @@ class ScanCaptureScreenTest {
     }
   }
 
-  private val grantedGate: CameraGate = { modifier, content -> Box(modifier) { content() } }
+  private val grantedGate: CameraGate = { modifier, _, content -> Box(modifier) { content() } }
 
   @Composable
   private fun Scanner(
@@ -476,9 +476,9 @@ class ScanCaptureScreenTest {
   fun permissionDeniedStillOffersGallery() {
     val rationale = context.getString(R.string.scan_camera_permission_rationale)
     val registry = PickerRegistry(listOf(Uri.fromFile(pagePhoto("denied-pick.jpg"))))
-    val denied: CameraGate = { modifier, content ->
+    val denied: CameraGate = { modifier, onGallery, content ->
       CameraPermissionGateContent(CameraPermissionUi.SETTINGS_ONLY, rationale, onAllow = {
-      }, onOpenSettings = {}, onGallery = null, modifier = modifier, content = content)
+      }, onOpenSettings = {}, onGallery = onGallery, modifier = modifier, content = content)
     }
     compose.setContent {
       CompositionLocalProvider(LocalActivityResultRegistryOwner provides registryOwner(registry)) {
@@ -492,6 +492,14 @@ class ScanCaptureScreenTest {
     compose.onNodeWithTag("scan-gallery").assertIsDisplayed().assertHeightIsAtLeast(48.dp).performClick()
 
     waitUntil { newDrafts().size == 1 && pageCount(newDrafts().single()) == 1 }
+
+    // The permission panel's own gallery button opens the same picker.
+    compose
+      .onNodeWithText(context.getString(R.string.scan_pick_from_gallery))
+      .assertIsDisplayed()
+      .assertHeightIsAtLeast(48.dp)
+      .performClick()
+    waitUntil { pageCount(newDrafts().single()) == 2 }
   }
 
   private fun hasContentDescriptionOrText(value: String) =

@@ -58,8 +58,12 @@ import dev.davidv.translator.library.scan.engine.DelegatingScanEngine
 import dev.davidv.translator.library.scan.engine.NativeScanEngine
 import dev.davidv.translator.library.scan.engine.ScanEngine
 import dev.davidv.translator.library.scan.export.ScanExportRunner
+import dev.davidv.translator.library.scan.export.ScanExportService
 import dev.davidv.translator.library.scan.export.ScanExporter
 import dev.davidv.translator.library.scan.files.MetadataStripper
+import dev.davidv.translator.library.scan.recognize.PageRecognizer
+import dev.davidv.translator.library.scan.recognize.ScanRecognition
+import dev.davidv.translator.library.scan.session.ScanKind
 import dev.davidv.translator.library.scan.session.ScanRepository
 import dev.davidv.translator.library.text.BookEngine
 import dev.davidv.translator.library.text.NativeBookEngine
@@ -109,6 +113,25 @@ class TranslatorApplication :
   val scanEngine: ScanEngine
     get() = scanEngineOverride ?: nativeScanEngine
 
+  /** Replaces the recognizer of scan pages for exports started after it is set; for instrumented tests. */
+  @VisibleForTesting
+  var scanRecognizerOverride: ((ScanKind) -> PageRecognizer?)? = null
+
+  /** Printed text recognition of scan pages and the packs it needs. */
+  val scanRecognition: ScanRecognition by lazy {
+    ScanRecognition(
+      catalog = { catalogRepository.catalog.value },
+      models = ::ocrQualityModels,
+      indexJson = { catalogRepository.currentIndexJson() },
+      downloads = downloadManager,
+      governor = engineGovernor,
+    )
+  }
+
+  /** The recognizer of scan pages of [kind], or null when none reads them. */
+  fun scanRecognizer(kind: ScanKind): PageRecognizer? =
+    scanRecognizerOverride.let { override -> if (override != null) override(kind) else scanRecognition.recognizer(kind) }
+
   /** Scan exports, run in [appScope] so they outlast the export screen. */
   val scanExports: ScanExportRunner by lazy {
     val exporter =
@@ -121,8 +144,9 @@ class TranslatorApplication :
         files = scanRepository.files,
         clock = System::currentTimeMillis,
         subject = getString(R.string.scan_pdf_subject),
+        recognizers = ::scanRecognizer,
       )
-    ScanExportRunner(exporter, appScope)
+    ScanExportRunner(exporter, appScope, ScanExportService.foreground(this))
   }
 
   /** Replaces the speech synthesizer of narration started after it is set; for instrumented tests. */

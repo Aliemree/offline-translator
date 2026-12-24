@@ -37,6 +37,10 @@ const val SCANNED_IMAGE_COVERAGE = 0.5f
  * when the page is a scanned image, and empty when it has neither. Results are cached in Room and
  * reused while their extractor version is current.
  *
+ * With [textLayerAuthoritative] (a book the app wrote from a scan) the text layer is the app's own
+ * recognition: any letters in it are the page's text, however few, and the page is not read by OCR
+ * again. A page without letters (an Image page of such a book) is still read by OCR.
+ *
  * Text-layer boxes are scaled to the renderer's page size ([rendererSizes]) so they land on the
  * drawn page; OCR boxes are measured on a rendered bitmap and already match it. OCR runs through
  * [queue], so it never overlaps other heavy work. Extractions run in [scope] (an application-wide
@@ -53,6 +57,7 @@ class PageTextSource(
   private val ocrModels: () -> OcrModelPaths?,
   private val scope: CoroutineScope,
   private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+  private val textLayerAuthoritative: Boolean = false,
 ) {
   /**
    * One shared extraction of a page. It runs in [scope], not in a caller, so a caller that leaves
@@ -273,7 +278,7 @@ class PageTextSource(
     val classified = PageFurniture.classify(page, neighbors, PageOrigin.TEXT, language)
     val letters = classified.body.letterCount()
     val text by lazy { textPage(pageIndex, page, classified, PageOrigin.TEXT) }
-    if (letters >= MIN_BODY_LETTERS) return text to TEXT_VERSION
+    if (letters >= MIN_BODY_LETTERS || (textLayerAuthoritative && letters > 0)) return text to TEXT_VERSION
     if (page.imageCoverage >= SCANNED_IMAGE_COVERAGE) {
       if (!withContext(ioDispatcher) { engine.ocrReady() }) {
         // A short text layer on an image (a cover title, a watermark on a scan) is kept rather

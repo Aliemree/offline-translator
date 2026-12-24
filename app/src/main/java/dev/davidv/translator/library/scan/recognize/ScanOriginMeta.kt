@@ -1,0 +1,86 @@
+package dev.davidv.translator.library.scan.recognize
+
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.SerializationException
+import kotlinx.serialization.json.Json
+
+/**
+ * Origin data of a book made from a scan (`books.originMeta`): the session it came from and, per
+ * scan page, how the page was written into the PDF.
+ *
+ * [sessionId], [kind], [pages], [preset] and [pageStamp] link the book to its scan session: the
+ * library finds a session's book by [sessionId], and an export compares [pageStamp] (the
+ * `id:processedVersion` list of the written pages, comma-separated) to tell whether a book was made
+ * from the same pages. [recognizer] and [recognizerVersion] name the recognizer whose text the
+ * PDF carries, null when no page was recognized. [pdfPages] lists the scan pages in PDF order; a
+ * book written before this list existed has none, and all its pages read as images.
+ */
+@Serializable
+data class ScanOriginMeta(
+  val recognizer: String? = null,
+  val recognizerVersion: String? = null,
+  val pdfPages: List<PdfPageMeta> = emptyList(),
+  val sessionId: String? = null,
+  val kind: String? = null,
+  val pages: Int = 0,
+  val preset: String? = null,
+  val pageStamp: String? = null,
+) {
+  /** Number of PDF pages [pdfPages] describe: one per scan page, two when its original follows it. */
+  val pdfPageCount: Int get() = pdfPages.sumOf { if (it.appendedOriginal) 2 else 1 }
+
+  fun encode(): String = json.encodeToString(serializer(), this)
+
+  companion object {
+    private val json =
+      Json {
+        ignoreUnknownKeys = true
+        encodeDefaults = true
+      }
+
+    /** The origin data in [text]; null when there is none or it is not origin data of a scan. */
+    fun decode(text: String?): ScanOriginMeta? {
+      if (text.isNullOrBlank()) return null
+      return try {
+        json.decodeFromString(serializer(), text)
+      } catch (e: SerializationException) {
+        null
+      } catch (e: IllegalArgumentException) {
+        null
+      }
+    }
+  }
+}
+
+/**
+ * One scan page in the PDF. [scanPage] is its place in the session (0-based), [mode] the PDF mode
+ * name (`IMAGE`, `HYBRID` or `TEXT`), [verified] whether the user reviewed its recognized text,
+ * [flagged] the number of its words marked for checking or unreadable, and [appendedOriginal]
+ * whether the original page image follows it as a PDF page of its own.
+ */
+@Serializable
+data class PdfPageMeta(
+  val scanPage: Int,
+  val mode: String,
+  val verified: Boolean,
+  val flagged: Int,
+  val appendedOriginal: Boolean,
+)
+
+/**
+ * True when PDF page [pdfPage] (0-based) shows recognized text that nobody verified: a Hybrid or
+ * Text page whose review is not done. The original image appended after a page carries no text, so
+ * it is never unverified; neither is a page this data does not describe.
+ */
+fun ScanOriginMeta.unverified(pdfPage: Int): Boolean {
+  if (pdfPage < 0) return false
+  var start = 0
+  for (page in pdfPages) {
+    if (pdfPage == start) return page.mode != IMAGE_MODE && !page.verified
+    start += if (page.appendedOriginal) 2 else 1
+    if (pdfPage < start) return false
+  }
+  return false
+}
+
+private const val IMAGE_MODE = "IMAGE"

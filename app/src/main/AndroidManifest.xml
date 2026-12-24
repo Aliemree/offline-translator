@@ -221,6 +221,12 @@
             android:foregroundServiceType="dataSync" />
 
         <service
+            android:name=".library.scan.export.ScanExportService"
+            android:enabled="true"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
+
+        <service
             android:name=".DocumentTranslationService"
             android:enabled="true"
             android:exported="false"

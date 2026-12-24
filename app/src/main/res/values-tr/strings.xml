@@ -635,7 +635,13 @@
     <string name="scan_pdf_image">Görüntü</string>
     <string name="scan_pdf_hybrid">Hibrit</string>
     <string name="scan_pdf_text">Metin</string>
-    <string name="scan_pdf_type_image_only">Aranabilir türler metin tanıma ister; bu henüz yok. Görüntü her sayfayı resim olarak saklar.</string>
+    <string name="scan_pdf_type_hint">Hibrit her sayfanın görüntüsünü korur ve üstüne görünmez metin ekler; böylece metni arayabilir, seçebilir ve dinleyebilirsiniz. Otomatik, metni tanınan sayfalarda Hibrit kullanır. Görüntü yalnız resim saklar.</string>
+    <string name="scan_mode_summary">%1$d Hibrit · %2$d Görüntü</string>
+    <string name="scan_need_ocr_pack">Metin tanıma için paket indir</string>
+    <string name="scan_need_ocr_pack_note">Metin tanıma kurulu değil. Kurulana kadar sayfalar yalnız resim olarak kaydedilir.</string>
+    <string name="scan_export_notification">PDF yapılıyor</string>
+    <string name="scan_cancel">İptal</string>
+    <string name="scan_export_channel">Taramalardan PDF yapma</string>
     <string name="scan_quality">Kalite</string>
     <string name="scan_preset_small">Küçük</string>
     <string name="scan_preset_balanced">Dengeli</string>

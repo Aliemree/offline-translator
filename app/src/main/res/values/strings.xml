@@ -674,7 +674,13 @@
     <string name="scan_pdf_image">Image</string>
     <string name="scan_pdf_hybrid">Hybrid</string>
     <string name="scan_pdf_text">Text</string>
-    <string name="scan_pdf_type_image_only">Searchable types need text recognition, which is not available yet. Image keeps each page as a picture.</string>
+    <string name="scan_pdf_type_hint">Hybrid keeps each page image and adds invisible text, so you can search, select and listen to it. Automatic uses Hybrid where text is recognized. Image keeps pictures only.</string>
+    <string name="scan_mode_summary">%1$d Hybrid · %2$d Image</string>
+    <string name="scan_need_ocr_pack">Download a pack for text recognition</string>
+    <string name="scan_need_ocr_pack_note">Text recognition isn\'t installed. Until it is, pages are saved as pictures only.</string>
+    <string name="scan_export_notification">Making PDF</string>
+    <string name="scan_cancel">Cancel</string>
+    <string name="scan_export_channel">Making PDFs from scans</string>
     <string name="scan_quality">Quality</string>
     <string name="scan_preset_small">Small</string>
     <string name="scan_preset_balanced">Balanced</string>

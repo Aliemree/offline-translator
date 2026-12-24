@@ -6,8 +6,15 @@ import uniffi.bindings.QualityPreset
 import java.io.File
 
 /**
- * What the user chose for one PDF export. [modeOverrides] maps a page id to the PDF page type of
- * that page; pages without an entry are image pages.
+ * The PDF type the user chose for the whole document. [AUTO] lets each page's recognition decide
+ * ([dev.davidv.translator.library.scan.recognize.PdfModeRule]); [IMAGE] writes every page as a
+ * picture without recognizing it; [HYBRID] asks for a text layer on every page.
+ */
+enum class PdfType { AUTO, IMAGE, HYBRID }
+
+/**
+ * What the user chose for one PDF export. [pdfType] applies to every page; [modeOverrides] maps a
+ * page id to the PDF page type of that page and wins over [pdfType] and the page's own choice.
  */
 data class ExportOptions(
   val title: String,
@@ -15,6 +22,7 @@ data class ExportOptions(
   val keepOriginals: Boolean,
   val addToLibrary: Boolean,
   val modeOverrides: Map<String, PdfPageMode> = emptyMap(),
+  val pdfType: PdfType = PdfType.IMAGE,
 )
 
 /** Step of an export that a [ExportProgress.Page] reports. */
@@ -52,6 +60,10 @@ sealed interface ExportProgress {
  * returned instead of writing a second one. [pageStamp] names the written pages with their settings
  * version, in order ([pageStamp] of the session's pages), so a screen can tell that the pages
  * changed after the PDF was made.
+ *
+ * [unsearchablePages] counts the pages that were to carry text (Automatic or Hybrid) but were
+ * written as pictures only, because no text was recognized on them; [searchablePages] counts the
+ * pages written with a text layer. [title] is the title the PDF was made with.
  */
 data class ExportResult(
   val bookId: String?,
@@ -60,6 +72,8 @@ data class ExportResult(
   val unsearchablePages: Int,
   val alreadyInLibrary: Boolean,
   val pageStamp: List<String> = emptyList(),
+  val searchablePages: Int = 0,
+  val title: String = "",
 )
 
 /**

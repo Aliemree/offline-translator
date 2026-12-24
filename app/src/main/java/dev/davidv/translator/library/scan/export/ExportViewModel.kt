@@ -14,6 +14,10 @@ import dev.davidv.translator.R
 import dev.davidv.translator.TranslatorApplication
 import dev.davidv.translator.library.data.ScanPageEntity
 import dev.davidv.translator.library.scan.engine.ScanEngine
+import dev.davidv.translator.library.scan.recognize.Availability
+import dev.davidv.translator.library.scan.recognize.RecognitionPacks
+import dev.davidv.translator.library.scan.session.RecognitionStatus
+import dev.davidv.translator.library.scan.session.ScanFiles
 import dev.davidv.translator.library.scan.session.ScanKind
 import dev.davidv.translator.library.scan.session.ScanRepository
 import dev.davidv.translator.library.scan.session.ScanState
@@ -35,9 +39,18 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import uniffi.bindings.PdfPageMode
 import uniffi.bindings.QualityPreset
 import java.io.File
 import java.io.IOException
+
+/**
+ * Keeps a long export going when the app leaves the screen: [start] is called once per export of
+ * more than [ScanExportRunner.FOREGROUND_MIN_PAGES] pages, as soon as its page count is known.
+ */
+fun interface ExportForeground {
+  fun start(sessionId: String)
+}
 
 /**
  * Runs scan exports in the application's scope, one per session, so an export survives its
@@ -45,13 +58,21 @@ import java.io.IOException
  * progress of a session is kept until [clear] or the next [start]. Every export ends with a
  * [ExportProgress.Done] or [ExportProgress.Failed]: an error the exporter did not turn into a
  * failure is published as one here, never passed to the app's crash handler.
+ *
+ * An export of more than [FOREGROUND_MIN_PAGES] pages is handed to [foreground] (a foreground
+ * service with its progress and a Cancel action in a notification), so the system keeps the
+ * process while the user does something else; a shorter one runs as an in-app coroutine only.
  */
 class ScanExportRunner(
   private val exporter: ScanExporter,
   private val scope: CoroutineScope,
+  private val foreground: ExportForeground? = null,
 ) {
   private val states = MutableStateFlow<Map<String, ExportProgress>>(emptyMap())
   private val jobs = HashMap<String, Job>()
+
+  // Sessions whose running export was handed to [foreground]; cleared when the next one starts.
+  private val inForeground = HashSet<String>()
 
   /** The latest progress of [sessionId]'s export, null when none ran since the app started. */
   fun progress(sessionId: String): Flow<ExportProgress?> = states.map { it[sessionId] }
@@ -69,6 +90,7 @@ class ScanExportRunner(
   ): Boolean =
     synchronized(jobs) {
       if (jobs[sessionId]?.isActive == true) return false
+      inForeground.remove(sessionId)
       publish(sessionId, ExportProgress.Page(0, 0, ExportStage.PROCESSING))
       val job =
         scope.launch {
@@ -125,11 +147,19 @@ class ScanExportRunner(
     progress: ExportProgress,
   ) {
     // Under the same lock as cancel, so a stop is decided on the stage the screen showed.
-    synchronized(jobs) { states.update { it + (sessionId to progress) } }
+    val handOver =
+      synchronized(jobs) {
+        states.update { it + (sessionId to progress) }
+        progress is ExportProgress.Page && progress.total > FOREGROUND_MIN_PAGES && inForeground.add(sessionId)
+      }
+    if (handOver) foreground?.start(sessionId)
   }
 
   companion object {
     private const val TAG = "ScanExportRunner"
+
+    /** Exports of more pages than this run under a foreground service. */
+    const val FOREGROUND_MIN_PAGES = 20
 
     /** Whether an export at [progress] can still be stopped; see [cancel]. */
     fun stoppable(progress: ExportProgress?): Boolean = progress is ExportProgress.Page && progress.stage != ExportStage.VERIFYING
@@ -137,9 +167,12 @@ class ScanExportRunner(
 }
 
 /**
- * What the export screen shows. [estimates] holds the PDF size per preset once it is known.
- * [draft] is true while the session is still a draft (a new PDF can be made from it), false once
- * an export finished it into the library or it was deleted.
+ * What the export screen shows. [estimates] holds the PDF size per preset once it is known, for
+ * image pages; [textPages] pages are expected to get a text layer and [imagePages] to stay
+ * pictures, from [pdfType], each page's stored recognition and [recognition], the availability of
+ * text recognition (null until known). [packProgress] is the progress of a recognition pack
+ * download while one runs. [draft] is true while the session is still a draft (a new PDF can be
+ * made from it), false once an export finished it into the library or it was deleted.
  */
 data class ExportUiState(
   val loaded: Boolean = false,
@@ -154,7 +187,35 @@ data class ExportUiState(
   val originalsBytes: Long = 0,
   val progress: ExportProgress? = null,
   val draft: Boolean = false,
-)
+  val pdfType: PdfType = PdfType.AUTO,
+  val recognition: Availability? = null,
+  val packProgress: Float? = null,
+  val textPages: Int = 0,
+  val imagePages: Int = 0,
+) {
+  /** Estimated PDF size with [preset], text layers included; null while unknown. */
+  fun estimate(preset: QualityPreset): Long? = estimates[preset]?.let { it + textPages * ScanExporter.TEXT_LAYER_BYTES }
+}
+
+/**
+ * Number of [pages] expected to get a text layer when exported as [type]: pages not written as
+ * Image whose current processed image was read with text, or that will be read when [recognition]
+ * is ready. A page already read without text stays a picture.
+ */
+fun expectedTextPages(
+  pages: List<ScanPageEntity>,
+  type: PdfType,
+  recognition: Availability?,
+): Int =
+  pages.count { page ->
+    val wanted = page.pdfMode ?: type.name
+    when {
+      wanted == PdfPageMode.IMAGE.name || wanted == PdfType.IMAGE.name -> false
+      page.recognitionName == ScanFiles.recognitionName(page.id, page.processedVersion) ->
+        page.recognitionStatus == RecognitionStatus.DONE.name
+      else -> recognition == Availability.Ready
+    }
+  }
 
 /**
  * The export screen of one scan session. The options live in [savedState], so rotation and
@@ -174,11 +235,15 @@ class ExportViewModel(
   private val resolver: ContentResolver,
   private val shareDir: File,
   private val savedState: SavedStateHandle,
+  private val packs: RecognitionPacks? = null,
 ) : ViewModel() {
   private val mutableState = MutableStateFlow(ExportUiState())
   val state: StateFlow<ExportUiState> = mutableState.asStateFlow()
 
   private val mutableMessage = MutableStateFlow<Int?>(null)
+
+  // Pages of the session as last read, for the expected Hybrid/Image counts.
+  @Volatile private var pageRows: List<ScanPageEntity> = emptyList()
 
   /** A one-shot message (string resource) for the snackbar; [messageShown] clears it. */
   val message: StateFlow<Int?> = mutableMessage.asStateFlow()
@@ -191,11 +256,39 @@ class ExportViewModel(
       // Progress is followed on its own: the size estimates below wait behind the export's own
       // jobs on the heavy-work queue and must not hold the progress back.
       launch { runner.progress(sessionId).collectLatest { p -> mutableState.update { it.copy(progress = p) } } }
-      load()?.let { (session, pages) -> launch { estimate(session, pages.mapNotNull { it.processedName }, pages.size) } }
+      load()?.let { (session, pages) ->
+        launch { estimate(session, pages.mapNotNull { it.processedName }, pages.size) }
+        packs?.let { recognition -> launch { followRecognition(recognition) } }
+      }
     }
     viewModelScope.launch {
       repo.observeSession(sessionId).collect { stored -> mutableState.update { it.copy(draft = stored?.state == ScanState.DRAFT.name) } }
     }
+  }
+
+  /**
+   * Keeps [ExportUiState.recognition] current: it is read again whenever a recognition pack
+   * download starts, moves or ends, so the screen offers Hybrid as soon as the pack is installed.
+   */
+  private suspend fun followRecognition(recognition: RecognitionPacks) {
+    recognition.downloading.collectLatest { progress ->
+      val available =
+        withContext(Dispatchers.IO) {
+          try {
+            recognition.availability(mutableState.value.kind)
+          } catch (e: Exception) {
+            Log.w(TAG, "Recognition availability unknown: ${e.javaClass.simpleName}")
+            Availability.Unsupported
+          }
+        }
+      mutableState.update { it.copy(recognition = available, packProgress = progress).withCounts() }
+    }
+  }
+
+  /** [this] with the expected Hybrid and Image counts of the session's pages. */
+  private fun ExportUiState.withCounts(): ExportUiState {
+    val text = expectedTextPages(pageRows, pdfType, recognition)
+    return copy(textPages = text, imagePages = pageRows.size - text)
   }
 
   /** Clears a finished export of this draft whose pages have changed since it was written. */
@@ -217,6 +310,7 @@ class ExportViewModel(
       return null
     }
     val pages = repo.pages(sessionId).filter { it.pendingDeleteAt == null }
+    pageRows = pages
     val originals =
       withContext(Dispatchers.IO) {
         pages.sumOf { repo.files.original(session, it.originalName).length() }
@@ -232,7 +326,8 @@ class ExportViewModel(
         pageCount = pages.size,
         originalsBytes = originals,
         draft = session.state == ScanState.DRAFT.name,
-      )
+        pdfType = savedState.get<String>(KEY_TYPE)?.let { name -> PdfType.entries.firstOrNull { it.name == name } } ?: PdfType.AUTO,
+      ).withCounts()
     }
     return session.id to pages
   }
@@ -276,6 +371,16 @@ class ExportViewModel(
     mutableState.update { it.copy(preset = preset) }
   }
 
+  fun setPdfType(type: PdfType) {
+    savedState[KEY_TYPE] = type.name
+    mutableState.update { it.copy(pdfType = type).withCounts() }
+  }
+
+  /** Starts downloading the text recognition pack; the screen follows its progress. */
+  fun downloadRecognitionPack() {
+    packs?.download()
+  }
+
   fun setKeepOriginals(keep: Boolean) {
     savedState[KEY_KEEP] = keep
     mutableState.update { it.copy(keepOriginals = keep) }
@@ -289,7 +394,7 @@ class ExportViewModel(
   fun start() {
     val current = mutableState.value
     val title = current.title.trim().ifEmpty { return }
-    runner.start(sessionId, ExportOptions(title, current.preset, current.keepOriginals, current.addToLibrary))
+    runner.start(sessionId, ExportOptions(title, current.preset, current.keepOriginals, current.addToLibrary, pdfType = current.pdfType))
   }
 
   fun cancel() {
@@ -327,7 +432,7 @@ class ExportViewModel(
    */
   suspend fun shareCopy(): File? {
     val pdf = finishedPdf() ?: return null
-    val name = shareFileName(mutableState.value.title)
+    val name = shareFileName(finishedTitle())
     return withContext(Dispatchers.IO) {
       try {
         File(ShareDirs.fresh(shareDir), name).also { target -> pdf.copyTo(target, overwrite = true) }
@@ -346,6 +451,15 @@ class ExportViewModel(
     mutableMessage.value = null
   }
 
+  /**
+   * The title the finished PDF was made with. A screen opened again after the export started has
+   * only the session's stored title in its options, so the result's own title is used.
+   */
+  fun finishedTitle(): String {
+    val current = mutableState.value
+    return (current.progress as? ExportProgress.Done)?.result?.title?.takeIf { it.isNotBlank() } ?: current.title
+  }
+
   private fun finishedPdf(): File? = ((mutableState.value.progress as? ExportProgress.Done)?.result?.pdf)?.takeIf { it.isFile }
 
   companion object {
@@ -355,6 +469,7 @@ class ExportViewModel(
     private const val KEY_PRESET = "export_preset"
     private const val KEY_KEEP = "export_keep"
     private const val KEY_LIBRARY = "export_library"
+    private const val KEY_TYPE = "export_pdf_type"
 
     /** A file name made of [title] without path or reserved characters, ending in `.pdf`. */
     internal fun shareFileName(title: String): String {
@@ -383,6 +498,7 @@ class ExportViewModel(
             resolver = app.contentResolver,
             shareDir = File(app.cacheDir, "okumahane-tmp/share"),
             savedState = createSavedStateHandle(),
+            packs = app.scanRecognition,
           )
         }
       }

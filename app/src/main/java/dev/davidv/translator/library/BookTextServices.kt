@@ -1,6 +1,7 @@
 package dev.davidv.translator.library
 
 import android.util.Log
+import dev.davidv.translator.library.data.BookOrigin
 import dev.davidv.translator.library.data.BookSettingsDao
 import dev.davidv.translator.library.data.PageTextDao
 import dev.davidv.translator.library.data.SegmentTranslationDao
@@ -273,6 +274,8 @@ class BookTextServices(
       render = { page, widthPx -> withDocument(bookId) { it.renderPage(page, widthPx) } },
       ocrModels = ocrModels,
       scope = scope,
+      // A scan book's text layer is the app's own recognition, so it is trusted even on short pages.
+      textLayerAuthoritative = BookOrigin.of(book.origin) != BookOrigin.IMPORTED,
     )
   }
 
