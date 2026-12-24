@@ -33,11 +33,13 @@ pub enum QuoteKind {
 const MIN_WORDS: u32 = 20;
 /// Cue words per 100 words a language needs before it can be chosen.
 const MIN_CUES_PER_100: u32 = 3;
-/// Most Ottoman cue words per 100 words, with the word count rounded up to
-/// the next 100, a Persian, Arabic or Urdu text may carry: a page of 90
-/// words may carry 1, a page of 185 words 2. Turkish suffixes and verb
+/// Most Ottoman cue words per full 100 words, counted over at least 100
+/// words, a Persian, Arabic or Urdu text may carry: a page of 90 or 150
+/// words may carry 1, a page of 200 words 2. Turkish suffixes and verb
 /// endings are near absent from those languages, so a text with more
-/// Ottoman cues is never labelled with them.
+/// Ottoman cues is never labelled with them. Rounding down keeps real
+/// Ottoman pages, which readers of this app open far more often than
+/// Persian ones, out of the Arabic and Urdu labels.
 const MAX_FOREIGN_OTTOMAN_PER_100: u32 = 1;
 /// Lead in cue words the chosen language needs over the next count (over
 /// Persian and Arabic together for Ottoman). A lead of one cue word is
@@ -260,7 +262,7 @@ struct Word {
 /// count, Ottoman over Persian and Arabic together, Persian and Arabic over
 /// each other count. Turkish suffixes and verb endings are near absent
 /// from Persian, Arabic and Urdu, so those labels need at most 1 Ottoman
-/// cue word per started 100 words: Ottoman legal text full of Arabic maxims stays
+/// cue word per full 100 words (at least 1): Ottoman legal text full of Arabic maxims stays
 /// `Undecided`. Urdu also needs one Urdu function word (کے, ہے, میں), so
 /// stray Urdu letters in a text layer do not make a page Urdu. Anything
 /// else is `Undecided`: the rules choose no label they cannot support.
@@ -293,7 +295,7 @@ pub fn detect_ottoman(text: String) -> OtaDetection {
         OtaLabel::Undecided
     } else if enough(ott) && leads(ott, &[fa + ar, ur]) {
         OtaLabel::Ottoman
-    } else if ott > MAX_FOREIGN_OTTOMAN_PER_100 * n.div_ceil(100) {
+    } else if ott > MAX_FOREIGN_OTTOMAN_PER_100 * (n.max(100) / 100) {
         OtaLabel::Undecided
     } else if urdu_word && enough(ur) && leads(ur, &[ott, fa, ar]) {
         OtaLabel::Urdu
@@ -1078,6 +1080,24 @@ mod tests {
             let two = format!("{text} اولندی ایتدی");
             assert_eq!(label(&two), OtaLabel::Undecided);
         }
+    }
+
+    #[test]
+    fn page_under_200_words_allows_one_ottoman_cue_for_foreign_label() {
+        // The allowance counts full hundreds only, so a page of 100 to 199
+        // words carries one stray Ottoman cue at most, the same as a short page.
+        let text = format!("{PERSIAN_SHORT_NEWS} {PERSIAN_MODERN}");
+        let d = detect_ottoman(text.clone());
+        assert!((100..200).contains(&d.words), "{d:?}");
+        assert_eq!((d.label, d.ottoman_hits), (OtaLabel::Persian, 0), "{d:?}");
+        let one = format!("{text} اولندی");
+        assert_eq!(
+            (label(&one), detect_ottoman(one).ottoman_hits),
+            (OtaLabel::Persian, 1)
+        );
+        let two = format!("{text} اولندی ایتدی");
+        let d = detect_ottoman(two);
+        assert_eq!((d.label, d.ottoman_hits), (OtaLabel::Undecided, 2), "{d:?}");
     }
 
     #[test]
