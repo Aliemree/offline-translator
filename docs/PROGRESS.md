@@ -171,8 +171,8 @@ Kaynak: `.superpowers/sdd/2026-12-23-m3-m4-narration/` (defter, görev raporlar�
 - `ota_eval` yalnız tek sütunlu sayfa okur; manifest `"columns" > 1` reddedilir (Takvîm-i Vekâyi gibi iki sütunlu sayfa için sütun bölme yok).
 
 ## 2026-12-24 — Osmanlıca O0 Task 2: sentetik matbu ve Rika setleri, PDF'ler, CI duman ölçümü (masaüstü kanıtı; CI sonucu Task 22'de; cihaz işi yok)
-- Commitler: 51486a0 (ilk), inceleme düzeltmeleri bu bölümün commit'inde.
-- Araçlar: `tools/eval/ota/make_synth.py` (matbu ve Rika satır/sayfa görüntüleri), `make_synth_pdf.py` (dört PDF), ortak şekillendirici `ota_shaping.py`, Rika için HarfBuzz yolu `ota_hb.py`. Pytest 17/17 (Mac, sabitlenmiş yazı tipleriyle).
+- Commitler: 51486a0 (ilk), 1c68b24 ve 380aee5 (inceleme düzeltmeleri), son küçük düzeltmeler bu bölümün commit'inde.
+- Araçlar: `tools/eval/ota/make_synth.py` (matbu ve Rika satır/sayfa görüntüleri), `make_synth_pdf.py` (dört PDF), ortak şekillendirici `ota_shaping.py`, Rika için HarfBuzz yolu `ota_hb.py`. Pytest 19/19 (Mac, sabitlenmiş yazı tipleriyle). Manifest `notMeasured` ASCII ve Farsça rakam eksikliğini de yazar; hareke sayısı `key_form` aralığını (U+064B–065F, U+0670) sayar: 20 477 karakterde 23.
 - S1 duman ölçümü (sentetik, Mac masaüstü, cihaz değil): 55 öğe, baseline-ar WER 0,435, 18 ms/öğe, tepe bellek 220 MB. Satırlar dört metin grubundan eşit alınır (12/13/13/12). **Sentetik CER iyimserdir.** CER üç sayıyla okunur:
   - Tüm öğeler: 0,223. Bu sayı çoğunlukla algılayıcı kaybıdır, tanıyıcı kalitesi değildir.
   - Kutu bulunan satırlar (31/50): ortalama 0,064.

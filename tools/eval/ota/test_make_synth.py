@@ -315,6 +315,8 @@ def test_rika_requires_only_the_ottoman_letters_the_texts_contain(tmp_path, font
     assert "sentetik CER iyimserdir" in manifest["note"] and "sunum biçimi" not in manifest["note"]
     assert not any("lam-elif" in gap for gap in manifest["notMeasured"])
     assert any("ڭ ۋ گ" in gap for gap in manifest["notMeasured"])
+    assert not any(gap.startswith("rakamlar:") for gap in manifest["notMeasured"])
+    assert any(gap.startswith("ASCII ve Farsça rakam:") for gap in manifest["notMeasured"])
     assert make_synth.main(args + ["--kind", "printed"]) != 0
 
 
@@ -323,6 +325,13 @@ def test_not_measured_names_digits_only_when_the_texts_have_none():
     assert any(gap.startswith("rakamlar:") for gap in without)
     for digit in ("١٢٩٣", "1293", "۱۲۹۳"):
         assert not any(gap.startswith("rakamlar:") for gap in make_synth.not_measured([f"سنه {digit}"]))
+    assert any(gap.startswith("ASCII ve Farsça rakam:") for gap in make_synth.not_measured(["سنه ١٢٩٣"]))
+    assert not any(gap.startswith("ASCII ve Farsça") for gap in make_synth.not_measured(["سنه 1293 ۱۲۹۳"]))
+
+
+def test_not_measured_counts_every_mark_the_key_form_strips():
+    gaps = make_synth.not_measured(["بِ\u0654\u0670\u065F"])
+    assert gaps[0].startswith("harekeler: metinlerde 5 karakterde 4 hareke")
 
 
 def test_rika_runs_with_the_pinned_font_list(tmp_path):

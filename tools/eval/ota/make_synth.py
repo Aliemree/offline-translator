@@ -98,7 +98,7 @@ def note(kind):
 def not_measured(lines, kind="printed"):
     """What a set of `kind` drawn from `lines` cannot measure, in plain Turkish."""
     text = "".join(lines)
-    marks = sum(1 for ch in text if 0x064B <= ord(ch) <= 0x0652)
+    marks = sum(1 for ch in text if 0x064B <= ord(ch) <= 0x065F or ch == "\u0670")
     absent = [ch for ch in ota_shaping.OTTOMAN_LETTERS if ch not in text]
     digits = sum(1 for ch in text if unicodedata.bidirectional(ch) in ("EN", "AN"))
     out = [f"harekeler: metinlerde {len(text)} karakterde {marks} hareke var ve ölçüm anahtarı harekeleri siler"]
@@ -110,6 +110,11 @@ def not_measured(lines, kind="printed"):
         out.append(f"{' '.join(absent)}: metinlerde hiç geçmez; bu harflerin tanınması ölçülmez")
     if digits == 0:
         out.append("rakamlar: metinlerde rakam yok; rakam sırası ölçülmez")
+    else:
+        ascii_digits = any("0" <= ch <= "9" for ch in text)
+        persian_digits = any("\u06F0" <= ch <= "\u06F9" for ch in text)
+        if not ascii_digits or not persian_digits:
+            out.append("ASCII ve Farsça rakam: metinlerde en az biri yok; RTL içinde Latin rakam sırası ve Farsça rakam biçimi ölçülmez")
     if kind == "rika":
         out.append("çok sütunlu sayfa, kenar notu ve mühür yok")
     else:
