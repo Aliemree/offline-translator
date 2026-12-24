@@ -301,6 +301,18 @@ Kaynak: `.superpowers/sdd/2026-12-23-m3-m4-narration/` (defter, görev raporlar�
   - Yön değiştirme (wm size) sırasında sistem genelinde "pencere odaklı değil" ANR görüldü; uygulamanın ana iş parçacığı boştaydı (yük kaynaklı, uygulama hatası sayılmadı).
 - Bekliyor (Tab A9): `recognize_printed_page` sayfa süresi, tanıma sırasında tepe RSS, iptal gecikmesi; Samsung Notes / Drive'da Hibrit PDF arama ve seçim.
 
+## 2026-12-25 — TE Task 13 düzeltme turu 1 (birim + Mac gerçek sayfa kanıtı; Tab A9 bekliyor)
+- Commit: 26fd6c3d.
+- Kayıtlı tanıma yalnız aynı tanıyıcı kimliği ve sürümüyle yeniden kullanılır ("catalog" ↔ "latin-v5:<boyut>"); NO_TEXT de sürüm değişince yeniden denenir. Gözden geçirilmiş sayfa ve yeni tanıyıcısı çalışamayan sayfa eski sözcüklerini korur. Sayfa başı tanıyıcı sürümü `PdfPageMeta.recognizerVersion`'da; metin katmanı olmayan sayfa IMAGE yazılır.
+- Latin v5 + dil yok: satırlar betik sınıflandırıcıdan geçer. Latin (ve sınıflandırıcının Türkçe satırlara verdiği Kiril etiketi) Latin v5'e, kurulu başka betik katalog motoruna gider; tanıyıcısı olmayan betik okunmaz. Mac, gerçek sayfa (yalnız yerel ölçüm): Mecelle s.40, s.42, İntibâh s.20 → 0 satır (önce Latin çöp); Takvîm s.1 → 1 kısa sözcük ("nee"); sentetik Türkçe sayfa 7/7 satır, dil verilmiş okumayla aynı 235 harf.
+- Hibrit için en az 2 harfli okunur sözcüklerde toplam en az 4 harf gerekir ("l", "|", "nee" sayfası Görüntü kalır). Okuyucuda yetkili katman en az bir 2 harfli sözcük ister.
+- Okuyucu: katmanı katalog tanıyıcısıyla okunmuş tarama sayfası, Latin v5 o dili okuyorsa yeniden OCR'lanır (önbellek de).
+- Dışa aktarma ekranı: katalog tanıyıcı hazırken kalite paketi önerilir; indirme hatası ve listede olmayan paket ekranda kalır, "Tekrar dene" gösterilir. El yazısında tanıyıcı yoksa not gösterilir, Hibrit kapalı.
+- İptal sonrası "Durduruluyor…" durumu: ekranda düğme kapalı ve gösterge, bildirimde İptal yok.
+- Paket indirmesine bağlantı (30 s) ve okuma (60 s) zaman aşımı: takılan TLS el sıkışması (kullanıcının bildirdiği SSL hatası) artık sonsuza kadar beklemez, hata ve "Tekrar dene" gösterilir.
+- Testler (Mac): scan.* + PageTextSourceTest + indirme testleri 282/282; Rust book_ocr 13 + gerçek sayfa testi (ignored, ortam değişkenleriyle) geçti.
+- Açık: Latin v5 + dil yok yolunda katalog motoru da yüklenir (sınıflandırıcı + kurulu tanıyıcılar); bellek tepesi Tab A9'da ölçülmeli. Kiril sayfa Latin v5 kuruluyken Latin okunur (sınıflandırıcı Türkçeyi Kiril sanıyor; ölçüldü). Tab A9: tanıma süresi, tepe RSS, iptal gecikmesi, dışa aktarma sonrası modellerin bırakılması — bekliyor.
+
 ## 2026-12-24 — M5–M7 Task 3: kamera ve görüntü — izin, dondur, anlatım, geçici dosya, bellek (birim + emülatör kanıtı; Tab A9 bekliyor)
 - Commitler: 04fff787 (özellik), 0ae76a66 (turda bulunan iki hata). Kamera ortak `CameraPermissionGate` ile açılır (galeri yedeği her ret durumunda), görünür "Geri" düğmesi, etiketli "Dondur ve çevir" düğmesi; flaşsız cihazda ışık düğmesi gizli.
 - Kamera girişinde anlatım engellenir; çalıyorsa "Kamera açıkken okuma duraklatıldı" notu çıkar; çıkışta kendiliğinden başlamaz. Tüm sayfa önbellekleri yarı bütçe (`PageBitmapCache.halve/restore`), boştaki kitap OCR modelleri yönetici üstünden bırakılır.

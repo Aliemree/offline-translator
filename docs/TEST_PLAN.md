@@ -99,3 +99,7 @@ Her madde bekliyor. Emülatör sonuçları cihaz kanıtı değildir. Sonuçlar `
 - [ ] Bildirimden İptal gecikmesi (emülatörde 20 s; motor aşamaları arasında denetlenir) — bekliyor
 - [ ] Hibrit PDF'i Samsung Notes ve Google Drive'da aç; kelime ara ve seç — bekliyor
 - [ ] 20+ sayfalık dışa aktarmada bildirim izni penceresi, ilerleme ve bitiş bildirimi — bekliyor
+- [ ] İptal'den sonra ekranda ve bildirimde "Durduruluyor…" görünür, ikinci İptal yok; durma süresi ölçülür — bekliyor
+- [ ] Dışa aktarmadan sonra OCR modelleri bırakılıyor mu (governor; PSS 60 s sonra) — bekliyor
+- [ ] Latin v5 kuruluyken dil vermeden Osmanlıca sayfa: Görüntü olarak yazılır; Türkçe sayfa Hibrit kalır; tepe RSS (katalog motoru da yüklenir) — bekliyor
+- [ ] Wi-Fi kapalıyken kalite paketi indir: hata metni ve "Tekrar dene" ekranda kalır; 60 s içinde takılma biter — bekliyor
