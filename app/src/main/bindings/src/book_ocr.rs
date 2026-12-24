@@ -136,7 +136,19 @@ pub(crate) fn recognize_lines(
                 }
                 None => {
                     let predictions = engine.classify_text_boxes_image(image, &boxes, None)?;
-                    route_ppocr_predictions(&engine, &predictions, &boxes)?
+                    match route_ppocr_predictions(&engine, &predictions, &boxes) {
+                        Ok(scripts) => scripts,
+                        // The script classifier can leave every strip of a clean printed page
+                        // unlabelled; the page is then read with the one recognizer that can be
+                        // chosen without a label instead of failing as unreadable.
+                        Err(err) => {
+                            let installed: Vec<PpocrScript> = engine.installed_scripts().collect();
+                            match unclassified_page_script(&installed) {
+                                Some(script) => vec![script; boxes.len()],
+                                None => return Err(err.into()),
+                            }
+                        }
+                    }
                 }
             };
             check()?;
@@ -149,6 +161,20 @@ pub(crate) fn recognize_lines(
             )?;
             Ok((lines, scripts))
         }
+    }
+}
+
+/// The recognizer for a page whose text strips the script classifier left
+/// unlabelled: Latin when installed (the app's printed default), otherwise the
+/// only installed recognizer. With several non-Latin recognizers there is no
+/// safe choice and the page stays unread.
+fn unclassified_page_script(installed: &[PpocrScript]) -> Option<PpocrScript> {
+    if installed.contains(&PpocrScript::Latin) {
+        Some(PpocrScript::Latin)
+    } else if let [only] = installed {
+        Some(*only)
+    } else {
+        None
     }
 }
 
@@ -289,6 +315,32 @@ mod tests {
             .is_none();
         CATALOG_ENGINE.clear_poison();
         assert!(emptied);
+    }
+
+    #[test]
+    fn unclassified_page_reads_latin_when_installed() {
+        let installed = [PpocrScript::Arabic, PpocrScript::Latin];
+        assert_eq!(
+            unclassified_page_script(&installed),
+            Some(PpocrScript::Latin)
+        );
+    }
+
+    #[test]
+    fn unclassified_page_reads_the_only_installed_script() {
+        assert_eq!(
+            unclassified_page_script(&[PpocrScript::Arabic]),
+            Some(PpocrScript::Arabic)
+        );
+    }
+
+    #[test]
+    fn unclassified_page_without_a_choice_stays_an_error() {
+        assert_eq!(unclassified_page_script(&[]), None);
+        assert_eq!(
+            unclassified_page_script(&[PpocrScript::Arabic, PpocrScript::Korean]),
+            None
+        );
     }
 
     #[test]
