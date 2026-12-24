@@ -72,6 +72,7 @@ import androidx.exifinterface.media.ExifInterface
 import androidx.lifecycle.lifecycleScope
 import dev.davidv.translator.R
 import dev.davidv.translator.TranslatorApplication
+import dev.davidv.translator.uppercaseForUi
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -387,7 +388,7 @@ private fun BarTextButton(
     contentAlignment = Alignment.Center,
   ) {
     Text(
-      text = label.uppercase(),
+      text = label.uppercaseForUi(),
       style = MaterialTheme.typography.labelLarge,
       color = color,
     )

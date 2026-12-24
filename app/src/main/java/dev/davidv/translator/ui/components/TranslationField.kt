@@ -67,6 +67,7 @@ import dev.davidv.translator.R
 import dev.davidv.translator.TranslatedText
 import dev.davidv.translator.ui.theme.AppLayout
 import dev.davidv.translator.ui.theme.TranslatorTheme
+import dev.davidv.translator.uppercaseForUi
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -358,7 +359,7 @@ fun SpeechPlaybackButton(
               val isMulti = pack.voices.size > 1
               if (isMulti) {
                 Text(
-                  text = pack.displayName.uppercase(),
+                  text = pack.displayName.uppercaseForUi(),
                   style = MaterialTheme.typography.labelSmall,
                   color = MaterialTheme.colorScheme.onSurfaceVariant,
                   modifier = Modifier.padding(horizontal = 4.dp, vertical = 6.dp),

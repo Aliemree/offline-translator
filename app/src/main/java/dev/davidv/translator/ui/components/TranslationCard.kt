@@ -37,6 +37,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.davidv.translator.ui.theme.AppLayout
+import dev.davidv.translator.uppercaseForUi
 
 // The shared skeleton for the input and output cards: a header row with the
 // source/target language label on the left and a tools cluster on the right, a
@@ -74,7 +75,7 @@ fun TranslationCard(
           }
         } else {
           Text(
-            text = label.uppercase(),
+            text = label.uppercaseForUi(),
             style = MaterialTheme.typography.labelMedium,
             fontWeight = FontWeight.SemiBold,
             letterSpacing = 0.8.sp,

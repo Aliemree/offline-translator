@@ -43,6 +43,7 @@ import androidx.compose.ui.unit.sp
 import dev.davidv.translator.Language
 import dev.davidv.translator.R
 import dev.davidv.translator.localizedName
+import dev.davidv.translator.uppercaseForUi
 
 // Output-card header for multi-target mode: a scrollable strip of target tabs.
 // The active tab renders like the plain single-target label; the others are
@@ -68,7 +69,7 @@ fun TargetTabsHeader(
     tabs.forEach { lang ->
       val selected = lang == active
       Text(
-        text = lang.localizedName().uppercase(),
+        text = lang.localizedName().uppercaseForUi(),
         style = MaterialTheme.typography.labelMedium,
         fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
         letterSpacing = 0.8.sp,

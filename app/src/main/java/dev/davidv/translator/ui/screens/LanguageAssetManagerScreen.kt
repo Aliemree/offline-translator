@@ -44,6 +44,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -98,6 +99,7 @@ import dev.davidv.translator.DownloadStatus
 import dev.davidv.translator.Feature
 import dev.davidv.translator.LangAvailability
 import dev.davidv.translator.Language
+import dev.davidv.translator.LanguageAvailabilityEntry
 import dev.davidv.translator.LanguageCatalog
 import dev.davidv.translator.LanguageMetadata
 import dev.davidv.translator.LanguageMetadataManager
@@ -108,11 +110,13 @@ import dev.davidv.translator.encodeVoiceOverride
 import dev.davidv.translator.inFlightProgress
 import dev.davidv.translator.languageNameComparator
 import dev.davidv.translator.localizedName
+import dev.davidv.translator.matchesSearch
 import dev.davidv.translator.parseVoiceOverride
 import dev.davidv.translator.ui.components.SamplePlaybackState
 import dev.davidv.translator.ui.components.SamplePlayer
 import dev.davidv.translator.ui.theme.AppLayout
 import dev.davidv.translator.ui.theme.LayoutDensity
+import dev.davidv.translator.uppercaseForUi
 import java.io.File
 import kotlin.math.roundToInt
 
@@ -279,7 +283,7 @@ private fun VoicePickerDialog(
         Row(verticalAlignment = Alignment.Top) {
           Column(modifier = Modifier.weight(1f)) {
             Text(
-              text = language.localizedName().uppercase(),
+              text = language.localizedName().uppercaseForUi(),
               style = MaterialTheme.typography.labelSmall,
               color = MaterialTheme.colorScheme.primary,
               fontWeight = FontWeight.SemiBold,
@@ -652,6 +656,7 @@ fun LanguageAssetManagerScreen(
   settingsManager: SettingsManager,
   downloadManager: DownloadManager,
   listHeader: (@Composable () -> Unit)? = null,
+  pinnedLanguageCode: String? = null,
 ) {
   val dimens = AppLayout.dimens
   val catalog by languageStateManager.catalog.collectAsState()
@@ -670,11 +675,14 @@ fun LanguageAssetManagerScreen(
     languageStateManager.refreshLanguageAvailability()
   }
 
-  val normalizedFilter = filterQuery.trim().lowercase()
+  val normalizedFilter = filterQuery.trim()
   val rows =
-    remember(catalog, normalizedFilter) {
+    remember(catalog, normalizedFilter, pinnedLanguageCode) {
       catalog.languageRows
-        .sortedWith(compareBy(languageNameComparator()) { it.language.localizedName() })
+        .sortedWith(
+          compareBy<LanguageAvailabilityEntry> { it.language.code != pinnedLanguageCode }
+            .thenBy(languageNameComparator()) { it.language.localizedName() },
+        )
         .mapNotNull { entry ->
           val language = entry.language
           val availability = entry.availability
@@ -697,16 +705,8 @@ fun LanguageAssetManagerScreen(
             )
           }
         }.filter { row ->
-          if (normalizedFilter.isBlank()) {
-            true
-          } else {
-            val language = row.language
-            val haystack =
-              listOf(language.localizedName(), language.displayName, language.shortDisplayName, language.code)
-                .joinToString(" ")
-                .lowercase()
-            normalizedFilter in haystack
-          }
+          val language = row.language
+          matchesSearch(normalizedFilter, language.localizedName(), language.displayName, language.shortDisplayName, language.code)
         }
     }
   // Packs with files on disk but missing required ones (partial download, or a
@@ -840,7 +840,11 @@ fun LanguageAssetManagerScreen(
         )
       }
 
+      val listState = rememberLazyListState()
+      // A new filter shows its first matches, not the scroll position of the previous list.
+      LaunchedEffect(normalizedFilter) { listState.scrollToItem(0) }
       LazyColumn(
+        state = listState,
         modifier = Modifier.fillMaxSize(),
       ) {
         if (listHeader != null) {
