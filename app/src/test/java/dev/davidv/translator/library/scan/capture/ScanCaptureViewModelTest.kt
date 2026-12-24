@@ -48,6 +48,8 @@ import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import uniffi.bindings.QuadSource
+import uniffi.translator_align.DocumentPoint
+import uniffi.translator_align.DocumentQuad
 import uniffi.translator_align.QuadQuality
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
@@ -721,6 +723,75 @@ class ScanCaptureViewModelTest {
   }
 
   @Test
+  fun checkLeftOpenDoesNotOverwriteAnOutlineSetInTheEditor() {
+    engine.quality = QuadQuality.WEAK
+    val vm = newViewModel()
+    vm.startSession(ScanKind.DOCUMENT)
+    capture(vm)
+    val asked = vm.await { it.pendingQuad != null }
+    val sessionId = asked.sessionId!!
+    val pending = asked.pendingQuad!!
+    // Meanwhile the user sets the corners in the page editor.
+    val edited = DocumentQuad(DocumentPoint(1f, 1f), DocumentPoint(50f, 2f), DocumentPoint(55f, 70f), DocumentPoint(2f, 75f))
+    runBlocking {
+      repo.updatePage(pending.pageId) {
+        it.copy(quadJson = QuadJson.encode(edited), quadSource = QUAD_SOURCE_USER, processedVersion = it.processedVersion + 1)
+      }
+    }
+    val before = pages(sessionId).single()
+
+    val moved = pending.quad.copy(topLeft = DocumentPoint(5f, 6f))
+    vm.acceptQuad(pending.pageId, moved, alwaysAccept = false)
+
+    vm.await { it.pendingQuad == null }
+    Thread.sleep(200)
+    val after = pages(sessionId).single()
+    assertEquals("the editor's outline stays", edited, QuadJson.decode(after.quadJson!!))
+    assertEquals(before.processedVersion, after.processedVersion)
+  }
+
+  @Test
+  fun fullDraftStillLetsAPageBeTakenAgain() {
+    val sessionId = runBlocking { repo.createSession(ScanKind.DOCUMENT, "Full").id }
+    runBlocking {
+      repeat(ScanRepository.MAX_PAGES) { index ->
+        db.scanPageDao().insert(
+          ScanPageEntity(
+            id = "p$index",
+            sessionId = sessionId,
+            position = index,
+            originalName = "orig_p$index.jpg",
+            quadJson = "{}",
+            quadSource = QUAD_SOURCE_USER,
+            rotation = 0,
+            colorMode = "GRAY",
+            filterJson = "{}",
+            processedName = null,
+            processedVersion = 0,
+            recognitionName = null,
+            recognitionStatus = "NONE",
+            reviewState = "NOT_REVIEWED",
+            pdfMode = null,
+          ),
+        )
+      }
+    }
+    val adding = newViewModel()
+    adding.resume(sessionId)
+    assertTrue("a full draft takes no new page", adding.await { it.pageCount == ScanRepository.MAX_PAGES }.full)
+
+    val replacing = newViewModel(savedState = SavedStateHandle(mapOf("sessionId" to sessionId, ScanCaptureViewModel.KEY_REPLACE to "p7")))
+    replacing.open(sessionId, ScanKind.DOCUMENT)
+    val state = replacing.await { it.pageCount == ScanRepository.MAX_PAGES }
+    assertFalse("taking a page again adds none", state.full)
+
+    capture(replacing)
+    replacing.await { it.taskDone }
+    assertEquals(ScanRepository.MAX_PAGES, pages(sessionId).size)
+    assertTrue(pages(sessionId).first { it.id == "p7" }.originalName != "orig_p7.jpg")
+  }
+
+  @Test
   fun pickReportsItsTaskDone() {
     val vm = newViewModel()
     vm.startSession(ScanKind.DOCUMENT)
@@ -729,6 +800,25 @@ class ScanCaptureViewModelTest {
     vm.onPicked(listOf(PickedImage({ ByteArrayInputStream(jpeg()) }, "image/jpeg")))
 
     vm.await { it.taskDone && it.pageCount == 1 }
+  }
+
+  @Test
+  fun pickProblemArrivesTogetherWithTheTaskDone() {
+    val vm = newViewModel()
+    vm.startSession(ScanKind.DOCUMENT)
+    val seen = java.util.Collections.synchronizedList(ArrayList<CaptureUiState>())
+    val watcher = GlobalScope.launch(Dispatchers.Unconfined) { vm.state.collect { seen += it } }
+
+    vm.onPicked(listOf(PickedImage({ ByteArrayInputStream("not an image".toByteArray()) }, "image/jpeg")))
+
+    vm.await { it.taskDone && !it.busy }
+    watcher.cancel()
+    // A scanner opened only for this pick returns once the task is done; the problem must be
+    // known by then, so the screen can carry it back instead of closing over it.
+    val first = synchronized(seen) { seen.first { it.message != null } }
+    assertEquals(CaptureMessage.PICK_REJECTED, first.message)
+    assertEquals(1, first.messageCount)
+    assertTrue("the problem and the end of the task arrive together", first.taskDone)
   }
 
   private companion object {

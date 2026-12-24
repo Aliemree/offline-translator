@@ -19,10 +19,13 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -67,7 +70,9 @@ internal fun CropOverlay(
     value = page.original?.let { withContext(Dispatchers.IO) { loadPreview(it) } }
     failed = value == null
   }
-  var corners by remember(page.id) { mutableStateOf<List<Offset>?>(null) }
+  // Corners the user moved survive a rotation or a recreated activity; they are preview pixels of
+  // the same original, which loads to the same size again.
+  var corners by rememberSaveable(page.id, page.original?.path, saver = CornersSaver) { mutableStateOf<List<Offset>?>(null) }
   Surface(Modifier.fillMaxSize().testTag("editor-crop-overlay"), color = MaterialTheme.colorScheme.surface) {
     Column(Modifier.fillMaxSize().safeDrawingPadding()) {
       Text(
@@ -128,6 +133,13 @@ internal fun CropOverlay(
     }
   }
 }
+
+/** Saves moved corners as x, y pairs; corners not moved yet are not saved. */
+private val CornersSaver: Saver<MutableState<List<Offset>?>, FloatArray> =
+  Saver(
+    save = { state -> state.value?.flatMap { listOf(it.x, it.y) }?.toFloatArray() },
+    restore = { saved -> mutableStateOf(saved.toList().chunked(2).map { (x, y) -> Offset(x, y) }) },
+  )
 
 private fun insetCorners(size: IntSize): List<Offset> =
   listOf(

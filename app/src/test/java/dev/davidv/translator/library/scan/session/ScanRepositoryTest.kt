@@ -420,6 +420,26 @@ class ScanRepositoryTest {
     }
 
   @Test
+  fun reorderMadeBeforeADeleteSkipsTheDeletedPage() =
+    runBlocking {
+      val session = repo.createSession(ScanKind.DOCUMENT, "Belge")
+      val ids = List(3) { capture(session.id).id }
+      // The order was made while page 2 was still listed; its delete finished first.
+      repo.deletePage(ids[1])
+
+      repo.reorder(session.id, listOf(ids[2], ids[1], ids[0]), skipDeleted = true)
+
+      assertEquals(listOf(ids[2], ids[0]), pages(session.id).map { it.id })
+      assertEquals(listOf(0, 1), pages(session.id).map { it.position })
+      try {
+        repo.reorder(session.id, listOf(ids[2]), skipDeleted = true)
+        fail("every stored page must still be named")
+      } catch (e: IllegalArgumentException) {
+        // Expected: only pages that are gone may be left out of the stored order.
+      }
+    }
+
+  @Test
   fun deleteRemovesRowAndFiles() =
     runBlocking {
       val session = repo.createSession(ScanKind.DOCUMENT, "Belge")

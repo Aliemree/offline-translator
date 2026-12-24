@@ -531,6 +531,47 @@ class ScanCaptureScreenTest {
     runBlocking { app.scanRepository.deleteDraft(sessionId) }
   }
 
+  @Test
+  fun pickProblemIsCarriedBackInsteadOfClosedOver() {
+    val sessionId =
+      runBlocking {
+        val created = app.scanRepository.createSession(ScanKind.DOCUMENT, "Taslak")
+        val photo = pagePhoto("editor-draft-page.jpg")
+        app.scanRepository.addCapturedPage(created.id) { photo.copyTo(it, overwrite = true) }
+        created.id
+      }
+    val unreadable = File(context.cacheDir, "not-a-photo.jpg").apply { writeText("not an image") }.also { tempFiles += it }
+    // Nothing is added, so no outline search keeps the scanner open: it returns at once.
+    val registry = PickerRegistry(listOf(Uri.fromFile(unreadable)))
+    val notices = mutableListOf<String?>()
+    var backs = 0
+    compose.setContent {
+      CompositionLocalProvider(LocalActivityResultRegistryOwner provides registryOwner(registry)) {
+        MaterialTheme {
+          Sized(PHONE) {
+            ScanCaptureScreen(
+              sessionId = sessionId,
+              onOpenEditor = null,
+              onBack = { backs++ },
+              initialKind = ScanKind.DOCUMENT,
+              viewModel = viewModel(factory = ScanCaptureViewModel.factory()),
+              cameraGate = grantedGate,
+              autoPick = true,
+              onTaskDone = { notices += it },
+            )
+          }
+        }
+      }
+    }
+
+    compose.waitUntil(TIMEOUT_MS) { notices.isNotEmpty() }
+    compose.waitForIdle()
+    assertEquals("nothing is added", 1, pageCount(sessionId))
+    assertEquals(listOf(context.getString(R.string.scan_pick_rejected, 1)), notices)
+    assertEquals("the return goes through the task's end only", 0, backs)
+    runBlocking { app.scanRepository.deleteDraft(sessionId) }
+  }
+
   private companion object {
     const val TIMEOUT_MS = 20_000L
     const val SAMPLE_RATE = 22050

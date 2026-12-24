@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -32,6 +33,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Snackbar
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -43,14 +45,19 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
@@ -63,18 +70,14 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import dev.davidv.translator.R
 import dev.davidv.translator.library.scan.capture.CaptureMessage
+import kotlinx.coroutines.launch
 import uniffi.bindings.ColorMode
-
-/** Shorter side, in pixels, a grid thumbnail is decoded to at least. */
-private const val THUMBNAIL_MIN_SIDE = 256
-
-/** Share of an image's sides a missing outline starts inside the edges when cropping. */
-private const val CROP_INSET = 0.05f
 
 /**
  * The pages of scan session [sessionId] as a grid, in order, with the selected page's actions:
@@ -87,10 +90,12 @@ private const val CROP_INSET = 0.05f
  *
  * "+ Capture" ([onAddCapture]) and "+ Gallery" ([onAddGallery]) add pages through the scanner,
  * [onRecapture] opens the scanner to take a page again in place, and "Make PDF" ([onExport]) is
- * shown only when an export is given.
+ * shown only when an export is given. [notice] is a message the scanner brought back (for example
+ * images of a pick that were not added); it is shown once, then [onNoticeShown] is called.
  *
  * A phone in portrait shows the grid over the action bar; a wider window (landscape, or at least
- * 840 dp) puts the actions in a panel beside the grid.
+ * 840 dp) puts the actions in a panel beside the grid. Messages and the undo bar are kept clear of
+ * the actions in both layouts.
  */
 @Composable
 fun PageEditorScreen(
@@ -101,6 +106,8 @@ fun PageEditorScreen(
   onRecapture: (pageId: String) -> Unit = {},
   onPreview: (pageId: String) -> Unit = {},
   onBack: () -> Unit = {},
+  notice: String? = null,
+  onNoticeShown: () -> Unit = {},
 ) {
   PageEditorScreen(
     viewModel = viewModel(key = "page-editor-$sessionId", factory = PageEditorViewModel.factory(sessionId)),
@@ -110,6 +117,8 @@ fun PageEditorScreen(
     onRecapture = onRecapture,
     onPreview = onPreview,
     onBack = onBack,
+    notice = notice,
+    onNoticeShown = onNoticeShown,
   )
 }
 
@@ -122,6 +131,8 @@ internal fun PageEditorScreen(
   onRecapture: (pageId: String) -> Unit,
   onPreview: (pageId: String) -> Unit,
   onBack: () -> Unit,
+  notice: String? = null,
+  onNoticeShown: () -> Unit = {},
 ) {
   val pages by viewModel.pages.collectAsStateWithLifecycle()
   val pendingDeletes by viewModel.pendingDeletes.collectAsStateWithLifecycle()
@@ -161,15 +172,28 @@ internal fun PageEditorScreen(
   }
   val noSpace = stringResource(R.string.scan_no_space)
   val writeFailed = stringResource(R.string.scan_write_failed)
+  // Shown in the screen's scope: marking a message shown restarts these effects, which must not
+  // close the bar they just opened.
+  val messageScope = rememberCoroutineScope()
   LaunchedEffect(message) {
     val shown = message ?: return@LaunchedEffect
+    messageScope.launch { snackbar.showSnackbar(if (shown == CaptureMessage.NO_SPACE) noSpace else writeFailed, withDismissAction = true) }
     viewModel.messageShown()
-    snackbar.showSnackbar(if (shown == CaptureMessage.NO_SPACE) noSpace else writeFailed, withDismissAction = true)
+  }
+  val currentNoticeShown by rememberUpdatedState(onNoticeShown)
+  LaunchedEffect(notice) {
+    val shown = notice ?: return@LaunchedEffect
+    messageScope.launch { snackbar.showSnackbar(shown, withDismissAction = true, duration = SnackbarDuration.Long) }
+    currentNoticeShown()
   }
 
   val overlayOpen = pages.any { it.id == cropId }
   var actionBarHeight by remember { mutableStateOf(0) }
-  BoxWithConstraints(Modifier.fillMaxSize()) {
+  // Both in root coordinates: the editor's bounds and the side panel's, to keep the bar off the panel.
+  var editorBounds by remember { mutableStateOf(Rect.Zero) }
+  var panelBounds by remember { mutableStateOf(Rect.Zero) }
+  val ltr = LocalLayoutDirection.current == LayoutDirection.Ltr
+  BoxWithConstraints(Modifier.fillMaxSize().onGloballyPositioned { editorBounds = it.boundsInRoot() }) {
     // Beside the grid the actions need the height, so the add buttons move into the top bar.
     val wide = maxWidth > maxHeight || maxWidth >= 840.dp
     Scaffold(
@@ -183,14 +207,24 @@ internal fun PageEditorScreen(
           addButtons = if (wide) ({ AddButtons(onAddCapture, onAddGallery) }) else null,
         )
       },
-      // On a phone the bar sits above the action bar, so a repeated tap on Delete cannot land on Undo.
+      // The bar sits above the phone's action bar and clear of the side panel, so a repeated tap on
+      // Delete can never land on Undo.
       snackbarHost = {
-        val lift = with(LocalDensity.current) { if (wide) 0.dp else actionBarHeight.toDp() }
-        SnackbarHost(snackbar, Modifier.padding(bottom = lift).testTag("editor-snackbar"))
+        val panelReach =
+          when {
+            panelBounds.isEmpty -> 0f
+            ltr -> editorBounds.right - panelBounds.left
+            else -> panelBounds.right - editorBounds.left
+          }
+        val clear =
+          with(LocalDensity.current) {
+            if (wide) PaddingValues(end = panelReach.coerceAtLeast(0f).toDp()) else PaddingValues(bottom = actionBarHeight.toDp())
+          }
+        SnackbarHost(snackbar, Modifier.padding(clear)) { data -> Snackbar(data, Modifier.testTag("editor-snackbar")) }
       },
     ) { padding ->
       BoxWithConstraints(Modifier.fillMaxSize().padding(padding)) {
-        val panelWidth = if (maxWidth >= 900.dp) 300.dp else 248.dp
+        val panelSize = if (maxWidth >= 900.dp) 300.dp else 248.dp
         val minCell = if (maxWidth >= 600.dp) 150.dp else 112.dp
         val actions: @Composable (Modifier, Boolean) -> Unit = { modifier, vertical ->
           PageActions(
@@ -237,7 +271,15 @@ internal fun PageEditorScreen(
         if (wide) {
           Row(Modifier.fillMaxSize()) {
             grid(Modifier.weight(1f).fillMaxHeight())
-            Surface(tonalElevation = 2.dp, modifier = Modifier.width(panelWidth).fillMaxHeight()) {
+            Surface(
+              tonalElevation = 2.dp,
+              modifier =
+                Modifier
+                  .width(panelSize)
+                  .fillMaxHeight()
+                  .onGloballyPositioned { panelBounds = it.boundsInRoot() }
+                  .testTag("editor-panel"),
+            ) {
               BoxWithConstraints(Modifier.fillMaxSize()) {
                 // A phone in landscape has no room for six rows; the actions then wrap in rows of three.
                 val tall = maxHeight >= 320.dp
@@ -253,7 +295,10 @@ internal fun PageEditorScreen(
               AddButtons(onAddCapture, onAddGallery)
             }
             grid(Modifier.weight(1f).fillMaxWidth())
-            Surface(tonalElevation = 3.dp, modifier = Modifier.fillMaxWidth().onSizeChanged { actionBarHeight = it.height }) {
+            Surface(
+              tonalElevation = 3.dp,
+              modifier = Modifier.fillMaxWidth().onSizeChanged { actionBarHeight = it.height }.testTag("editor-action-bar"),
+            ) {
               actions(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp), false)
             }
           }

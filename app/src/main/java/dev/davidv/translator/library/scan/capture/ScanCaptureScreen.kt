@@ -156,7 +156,9 @@ internal typealias CameraGate = @Composable (modifier: Modifier, content: @Compo
  * outline waits for a check: with [autoPick] it opens the gallery at once and returns after the
  * picked images are stored (or at once when nothing is picked); in replace mode (see
  * [ScanCaptureViewModel]) it returns after the new photo of the page is stored. Replace mode
- * offers no gallery, because a pick adds pages instead of replacing one.
+ * offers no gallery, because a pick adds pages instead of replacing one. Such a return goes
+ * through [onTaskDone] (by default [onBack]) with what the user must still be told, such as
+ * images of the pick that were not added, so the screen returned to can show it.
  */
 @Composable
 fun ScanCaptureScreen(
@@ -165,6 +167,7 @@ fun ScanCaptureScreen(
   onBack: () -> Unit,
   initialKind: ScanKind = ScanKind.DOCUMENT,
   autoPick: Boolean = false,
+  onTaskDone: (notice: String?) -> Unit = { onBack() },
 ) {
   val rationale = stringResource(R.string.scan_camera_permission_rationale)
   ScanCaptureScreen(
@@ -173,6 +176,7 @@ fun ScanCaptureScreen(
     onBack = onBack,
     initialKind = initialKind,
     autoPick = autoPick,
+    onTaskDone = onTaskDone,
     viewModel = viewModel(factory = ScanCaptureViewModel.factory()),
     cameraGate = { modifier, content -> CameraPermissionGate(rationale = rationale, modifier = modifier, content = content) },
   )
@@ -187,6 +191,7 @@ internal fun ScanCaptureScreen(
   viewModel: ScanCaptureViewModel,
   cameraGate: CameraGate,
   autoPick: Boolean = false,
+  onTaskDone: (notice: String?) -> Unit = { onBack() },
 ) {
   val context = LocalContext.current
   val app = context.applicationContext as? TranslatorApplication
@@ -240,10 +245,14 @@ internal fun ScanCaptureScreen(
   }
   val returnWhenDone = autoPick || viewModel.replacing
   var returned by remember { mutableStateOf(false) }
-  LaunchedEffect(state.taskDone, state.detecting, state.pendingQuad, state.busy) {
-    if (returnWhenDone && !returned && state.taskDone && !state.detecting && state.pendingQuad == null && !state.busy) {
+  // Messages that come once the task is done are carried back instead of shown on this screen,
+  // which is about to close.
+  var notice by rememberSaveable { mutableStateOf<String?>(null) }
+  LaunchedEffect(state.taskDone, state.detecting, state.pendingQuad, state.busy, state.message) {
+    // A message not yet taken up by the message handler below would be lost with this screen.
+    if (returnWhenDone && !returned && state.taskDone && !state.detecting && state.pendingQuad == null && !state.busy && state.message == null) {
       returned = true
-      onBack()
+      onTaskDone(notice)
     }
   }
 
@@ -298,10 +307,18 @@ internal fun ScanCaptureScreen(
   val undoAction = stringResource(R.string.scan_outline_check_undo)
   LaunchedEffect(state.message, state.messageCount, state.messageExtra) {
     val message = state.message ?: return@LaunchedEffect
-    viewModel.messageShown()
     // The corner editor itself says that corners must be set by hand.
-    if (message == CaptureMessage.EDGES_NOT_FOUND || messageText == null) return@LaunchedEffect
+    if (message == CaptureMessage.EDGES_NOT_FOUND || messageText == null) {
+      viewModel.messageShown()
+      return@LaunchedEffect
+    }
     val undo = message == CaptureMessage.OUTLINE_CHECK_OFF
+    if (returnWhenDone && state.taskDone && !undo) {
+      notice = listOfNotNull(notice, messageText).distinct().joinToString("\n")
+      viewModel.messageShown()
+      return@LaunchedEffect
+    }
+    viewModel.messageShown()
     scope.launch {
       val result =
         snackbar.showSnackbar(

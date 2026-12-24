@@ -14,6 +14,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -24,6 +25,7 @@ import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertWidthIsAtLeast
+import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
@@ -54,7 +56,9 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Before
 import org.junit.Rule
@@ -144,6 +148,8 @@ class PageEditorScreenTest {
   private fun Editor(
     viewModel: PageEditorViewModel,
     onPreview: (String) -> Unit = {},
+    notice: String? = null,
+    onNoticeShown: () -> Unit = {},
   ) {
     PageEditorScreen(
       viewModel = viewModel,
@@ -153,8 +159,12 @@ class PageEditorScreenTest {
       onRecapture = {},
       onPreview = onPreview,
       onBack = {},
+      notice = notice,
+      onNoticeShown = onNoticeShown,
     )
   }
+
+  private fun bounds(tag: String): Rect = compose.onNodeWithTag(tag).fetchSemanticsNode().boundsInRoot
 
   private fun showEditor(size: DpSize = PHONE): PageEditorViewModel {
     val viewModel = newViewModel()
@@ -402,6 +412,104 @@ class PageEditorScreenTest {
     }
   }
 
+  @Test
+  fun undoBarNeverCoversTheActions() {
+    val viewModel = newViewModel()
+    var size by mutableStateOf(PHONE)
+    compose.setContent { MaterialTheme { Sized(size) { Editor(viewModel) } } }
+    compose.waitUntil(TIMEOUT_MS) { viewModel.pages.value.size == 4 }
+    // PHONE_WIDE is a 1080 x 2400 phone at 420 dpi held sideways: the actions are in the side panel.
+    for (current in listOf(PHONE, PHONE_WIDE, PHONE_LANDSCAPE, TABLET)) {
+      size = current
+      compose.waitForIdle()
+      compose.onNodeWithTag("editor-page-1").performClick()
+      compose.onNodeWithTag("editor-delete").performClick()
+      compose.waitUntil(TIMEOUT_MS) { compose.onAllNodesWithTag("editor-snackbar").fetchSemanticsNodes().isNotEmpty() }
+      compose.waitForIdle()
+      val bar = bounds("editor-snackbar")
+      try {
+        for (tag in listOf("editor-delete", "editor-recapture", "editor-rotate")) {
+          val action = bounds(tag)
+          assertFalse("$tag $action under the undo bar $bar", action.overlaps(bar))
+        }
+        if (current == PHONE) {
+          assertTrue("the bar ends above the action bar", bar.bottom <= bounds("editor-action-bar").top + 0.5f)
+        } else {
+          val panel = bounds("editor-panel")
+          assertFalse("the bar $bar stays off the side panel $panel", panel.overlaps(bar))
+        }
+      } catch (e: AssertionError) {
+        throw AssertionError("at $current: ${e.message}", e)
+      }
+      compose.onNodeWithText(context.getString(R.string.scan_undo)).performClick()
+      compose.waitUntil(TIMEOUT_MS) { viewModel.pages.value.size == 4 && viewModel.pendingDeletes.value.isEmpty() }
+      compose.waitUntil(TIMEOUT_MS) { compose.onAllNodesWithTag("editor-snackbar").fetchSemanticsNodes().isEmpty() }
+    }
+    assertEquals("every delete was undone", ids, order())
+  }
+
+  @Test
+  fun movedCropCornersSurviveARecreatedScreen() {
+    val viewModel = newViewModel()
+    val restore = StateRestorationTester(compose)
+    restore.setContent { MaterialTheme { Sized(PHONE) { Editor(viewModel) } } }
+    compose.waitUntil(TIMEOUT_MS) { viewModel.pages.value.size == 4 && viewModel.pages.value.none { it.processing } }
+
+    compose.onNodeWithTag("editor-crop").performClick()
+    compose.waitUntil(TIMEOUT_MS) { compose.onAllNodesWithTag("quad-corner-0").fetchSemanticsNodes().isNotEmpty() }
+    val corner = bounds("quad-corner-0").center
+    val canvas = bounds("editor-crop-canvas").topLeft
+    compose.onNodeWithTag("editor-crop-canvas").performTouchInput {
+      val from = corner - canvas
+      down(from)
+      for (step in 1..10) {
+        moveTo(from + Offset(step * 4f, step * 5f))
+        advanceEventTime(16)
+      }
+      up()
+    }
+    compose.waitForIdle()
+    val moved = bounds("quad-corner-0").center
+
+    restore.emulateSavedInstanceStateRestore()
+    compose.waitUntil(TIMEOUT_MS) { compose.onAllNodesWithTag("quad-corner-0").fetchSemanticsNodes().isNotEmpty() }
+    compose.waitForIdle()
+    val restored = bounds("quad-corner-0").center
+    assertEquals("the moved corner comes back where it was", moved.x, restored.x, 1f)
+    assertEquals(moved.y, restored.y, 1f)
+    compose.onNodeWithTag("editor-crop-save").performClick()
+
+    waitUntil { runBlocking { repo.pages(sessionId) }.first().quadSource == QUAD_SOURCE_USER }
+    val saved = QuadJson.decode(runBlocking { repo.pages(sessionId) }.first().quadJson!!)!!
+    assertNotEquals("the moved corner is saved", QUAD.topLeft, saved.topLeft)
+  }
+
+  @Test
+  fun noticeFromTheScannerIsShownUntilDismissed() {
+    val viewModel = newViewModel()
+    var notice by mutableStateOf<String?>(null)
+    var shown = 0
+    compose.setContent {
+      MaterialTheme {
+        Sized(PHONE) {
+          Editor(viewModel, notice = notice, onNoticeShown = {
+            shown++
+            notice = null
+          })
+        }
+      }
+    }
+    compose.waitUntil(TIMEOUT_MS) { viewModel.pages.value.size == 4 }
+
+    val text = context.resources.getQuantityString(R.plurals.scan_pick_too_large, 1, 1)
+    notice = text
+    compose.waitUntil(TIMEOUT_MS) { compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty() }
+    // Taking the notice up does not close the bar that shows it.
+    Thread.sleep(1_500)
+    compose.onNodeWithText(text).assertIsDisplayed()
+    assertEquals(1, shown)
+  }
+
   private fun androidx.compose.ui.test.SemanticsNodeInteractionCollection.assertCountEquals(count: Int) {
     assertEquals(count, fetchSemanticsNodes().size)
   }
@@ -411,6 +519,7 @@ class PageEditorScreenTest {
     const val UNDO_WINDOW_MS = 5_000L
     val PHONE = DpSize(400.dp, 800.dp)
     val PHONE_LANDSCAPE = DpSize(800.dp, 400.dp)
+    val PHONE_WIDE = DpSize(914.dp, 411.dp)
     val TABLET = DpSize(1006.dp, 600.dp)
     val TABLET_PORTRAIT = DpSize(600.dp, 1006.dp)
     val QUAD = DocumentQuad(DocumentPoint(60f, 80f), DocumentPoint(540f, 80f), DocumentPoint(540f, 720f), DocumentPoint(60f, 720f))

@@ -109,7 +109,8 @@ data class PendingQuad(
  * accept" for good outlines. [pendingCount] is how many outlines wait for a check, [pendingQuad]
  * the first of them included.
  *
- * [replacePageNumber] is the number of the page a photo will replace, in replace mode. [taskDone]
+ * [replacePageNumber] is the number of the page a photo will replace, in replace mode
+ * ([replaceMode]); a full session ([full]) still lets a page be taken again there. [taskDone]
  * turns true once the photo of replace mode or the images of a pick are stored, so a scanner
  * opened for that one task can return when nothing waits for the user any more.
  */
@@ -129,8 +130,10 @@ data class CaptureUiState(
   val pendingCount: Int = 0,
   val replacePageNumber: Int? = null,
   val taskDone: Boolean = false,
+  val replaceMode: Boolean = false,
 ) {
-  val full: Boolean get() = pageCount >= ScanRepository.MAX_PAGES
+  /** True when no new page can be added; replacing a page adds none, so it is never full. */
+  val full: Boolean get() = !replaceMode && pageCount >= ScanRepository.MAX_PAGES
 }
 
 /**
@@ -171,6 +174,7 @@ class ScanCaptureViewModel(
         null,
         busy = false,
         outlineCheck = !prefs.getBoolean(KEY_ALWAYS_ACCEPT, false),
+        replaceMode = savedState.get<String>(KEY_REPLACE) != null,
       ),
     )
   val state: StateFlow<CaptureUiState> = mutableState.asStateFlow()
@@ -216,7 +220,8 @@ class ScanCaptureViewModel(
     savedState.remove<String>(KEY_SESSION)
     savedState[KEY_KIND] = kind.name
     synchronized(lock) { confirmQueue.clear() }
-    mutableState.value = CaptureUiState(null, kind, 0, null, null, null, busy = false, outlineCheck = mutableState.value.outlineCheck)
+    mutableState.value =
+      CaptureUiState(null, kind, 0, null, null, null, busy = false, outlineCheck = mutableState.value.outlineCheck, replaceMode = replacing)
   }
 
   /**
@@ -329,9 +334,17 @@ class ScanCaptureViewModel(
           val current = ensureSession()
           val result = repo.importPickedImages(current.id, items)
           refreshPages(current)
-          report(result)
           detectMissing(current.id, confirm = false)
-          mutableState.update { it.copy(taskDone = true) }
+          // Told in the same update that ends the task, so a scanner opened only for this pick
+          // knows of the problem before it returns.
+          val problem = problemOf(result)
+          mutableState.update {
+            if (problem == null) {
+              it.copy(taskDone = true)
+            } else {
+              it.copy(message = problem.message, messageCount = problem.count, messageExtra = problem.extra, taskDone = true)
+            }
+          }
         }
       } finally {
         mutableState.update { it.copy(busy = false) }
@@ -363,6 +376,8 @@ class ScanCaptureViewModel(
               it.originalName != pending.originalName -> null
               // The user saw the outline and kept it: it is confirmed and need not be processed again.
               pending.quad == quad -> if (it.quadSource == QUAD_SOURCE_USER) null else it.copy(quadSource = QUAD_SOURCE_USER)
+              // The user set other corners elsewhere (the page editor) after this check was shown.
+              it.quadSource == QUAD_SOURCE_USER && it.quadJson != QuadJson.encode(pending.quad) -> null
               else ->
                 it.copy(
                   quadJson = QuadJson.encode(quad),
@@ -535,15 +550,23 @@ class ScanCaptureViewModel(
     }
   }
 
-  private fun report(result: ImportPickedResult) {
+  /** A message with its count and extra number, as [show] takes them. */
+  private class Notice(
+    val message: CaptureMessage,
+    val count: Int = 0,
+    val extra: Int = 0,
+  )
+
+  /** What the user must be told about a pick, or null when every image was added. */
+  private fun problemOf(result: ImportPickedResult): Notice? =
     when {
-      result.stoppedNoSpace -> show(CaptureMessage.NO_SPACE)
-      result.stoppedWriteFailed || result.stoppedSessionClosed -> show(CaptureMessage.WRITE_FAILED)
-      result.stoppedFull -> show(CaptureMessage.SESSION_FULL, ScanRepository.MAX_PAGES)
-      result.rejected > 0 && result.tooLarge == result.rejected -> show(CaptureMessage.PICK_TOO_LARGE, result.tooLarge)
-      result.rejected > 0 -> show(CaptureMessage.PICK_REJECTED, result.rejected - result.tooLarge, extra = result.tooLarge)
+      result.stoppedNoSpace -> Notice(CaptureMessage.NO_SPACE)
+      result.stoppedWriteFailed || result.stoppedSessionClosed -> Notice(CaptureMessage.WRITE_FAILED)
+      result.stoppedFull -> Notice(CaptureMessage.SESSION_FULL, ScanRepository.MAX_PAGES)
+      result.rejected > 0 && result.tooLarge == result.rejected -> Notice(CaptureMessage.PICK_TOO_LARGE, result.tooLarge)
+      result.rejected > 0 -> Notice(CaptureMessage.PICK_REJECTED, result.rejected - result.tooLarge, extra = result.tooLarge)
+      else -> null
     }
-  }
 
   /** Queues the check of every stored outline of [current] that the user has not seen yet. */
   private suspend fun requeueUnchecked(current: ScanSessionEntity) {

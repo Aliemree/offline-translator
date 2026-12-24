@@ -32,6 +32,7 @@ import dev.davidv.translator.library.scan.session.processRequest
 import dev.davidv.translator.library.scan.session.scanDefaults
 import dev.davidv.translator.library.scan.session.scanKind
 import dev.davidv.translator.library.translate.HeavyWorkQueue
+import dev.davidv.translator.library.translate.WorkPriority
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -81,8 +82,10 @@ data class EditorPage(
  * adjustments of each page, and deleting pages with an undo window.
  *
  * Every change of a page's settings raises its `processedVersion`, and the editor then makes the
- * processed page again from the original with [engine] on the heavy-work queue at
- * [HeavyWorkQueue.PRIORITY_VISIBLE_PAGE], one page at a time. A run for settings that changed
+ * processed page again from the original with [engine] on the heavy-work queue, one page at a
+ * time. The pages waiting when the editor opens are queued at [HeavyWorkQueue.PRIORITY_PREFETCH];
+ * a page the user changes is queued, or moved ahead, at [HeavyWorkQueue.PRIORITY_VISIBLE_PAGE], so
+ * the user's change is never stuck behind the rest of a long session. A run for settings that changed
  * meanwhile is cancelled (its queue place, and its native call through the cancel token), so
  * quick changes complete only the last one; [ScanRepository.setProcessed] also refuses a late
  * result.
@@ -137,6 +140,7 @@ class PageEditorViewModel(
   private class Run(
     val version: Int,
     val token: CancelToken,
+    val priority: WorkPriority,
   ) {
     var job: Job? = null
   }
@@ -156,6 +160,12 @@ class PageEditorViewModel(
 
   /** Photos whose outline is being found, as page id and original name. */
   private val detecting = HashSet<String>()
+
+  /** Queue priority of each outline search, by page. */
+  private val detectPriorities = HashMap<String, WorkPriority>()
+
+  /** Pages the user changed in this editor; their work goes ahead of the other pages'. */
+  private val urgent = HashSet<String>()
 
   /** Settings version whose processing failed, by page. */
   private val failed = HashMap<String, Int>()
@@ -201,7 +211,8 @@ class PageEditorViewModel(
         order
       }
     publish()
-    work.launch { guarded { repo.reorder(sessionId, order) } }
+    // A page whose delete finishes before this write is left out of the stored order.
+    work.launch { guarded { repo.reorder(sessionId, order, skipDeleted = true) } }
   }
 
   fun moveToFront(pageId: String) = move(pageId, 0)
@@ -219,6 +230,7 @@ class PageEditorViewModel(
     pageId: String,
     quad: DocumentQuad,
   ) {
+    hurry(pageId)
     work.launch {
       val updated =
         guarded {
@@ -255,6 +267,7 @@ class PageEditorViewModel(
 
   /** Processes a page whose processing failed again with its current settings. */
   fun retry(pageId: String) {
+    hurry(pageId)
     synchronized(lock) { failed.remove(pageId) }
     schedule()
     publish()
@@ -342,6 +355,7 @@ class PageEditorViewModel(
     pageId: String,
     change: (ScanPageEntity) -> ScanPageEntity?,
   ) {
+    hurry(pageId)
     work.launch {
       val updated =
         guarded {
@@ -352,6 +366,21 @@ class PageEditorViewModel(
       applyRow(updated)
     }
   }
+
+  /**
+   * Marks [pageId] as changed by the user: its outline search and processing run, waiting or
+   * started later, go ahead of the pages queued when the editor opened.
+   */
+  private fun hurry(pageId: String) {
+    synchronized(lock) {
+      urgent += pageId
+      detectPriorities[pageId]?.boost(HeavyWorkQueue.PRIORITY_VISIBLE_PAGE)
+      runs[pageId]?.priority?.boost(HeavyWorkQueue.PRIORITY_VISIBLE_PAGE)
+    }
+  }
+
+  private fun priorityOf(pageId: String): WorkPriority =
+    WorkPriority(if (pageId in urgent) HeavyWorkQueue.PRIORITY_VISIBLE_PAGE else HeavyWorkQueue.PRIORITY_PREFETCH)
 
   /** Commits the delete of [pageId] in [scope], so it completes after the editor is gone. */
   private fun commitDelete(pageId: String) {
@@ -409,10 +438,13 @@ class PageEditorViewModel(
       }
       rows.forEach { row ->
         val open = row.id !in hidden && failed[row.id] != row.processedVersion
-        if (open && row.quadSource == null && detecting.add(detectKey(row))) find += row
+        if (open && row.quadSource == null && detecting.add(detectKey(row))) {
+          detectPriorities[row.id] = priorityOf(row.id)
+          find += row
+        }
         val wanted = open && row.quadJson != null && row.processedName == null
         if (wanted && row.id !in runs) {
-          val run = Run(row.processedVersion, engine.newCancelToken())
+          val run = Run(row.processedVersion, engine.newCancelToken(), priorityOf(row.id))
           runs[row.id] = run
           start += row to run
         }
@@ -426,18 +458,23 @@ class PageEditorViewModel(
 
   /**
    * Finds and stores the outline of [row], which has none; the stored row then starts processing.
-   * A photo that cannot be read marks the page failed, so "Retry" tries again.
+   * A photo that cannot be read, or an outline that cannot be stored, marks the page failed, so
+   * "Retry" tries again.
    */
   private fun launchFind(row: ScanPageEntity) {
+    val priority = synchronized(lock) { detectPriorities[row.id] } ?: priorityOf(row.id)
     work.launch {
       try {
-        when (val result = guarded { outlines.findAndStore(row) }) {
+        when (val result = guarded { outlines.findAndStore(row, priority) }) {
           is OutlineResult.Stored -> applyRow(result.page)
-          OutlineResult.Unreadable -> synchronized(lock) { failed[row.id] = row.processedVersion }
-          OutlineResult.Skipped, null -> Unit
+          OutlineResult.Unreadable, null -> synchronized(lock) { failed[row.id] = row.processedVersion }
+          OutlineResult.Skipped -> Unit
         }
       } finally {
-        synchronized(lock) { detecting.remove(detectKey(row)) }
+        synchronized(lock) {
+          detecting.remove(detectKey(row))
+          if (detectPriorities[row.id] === priority) detectPriorities.remove(row.id)
+        }
         publish()
       }
     }
@@ -453,7 +490,7 @@ class PageEditorViewModel(
           val current = synchronized(lock) { session } ?: return@launch
           // A stored outline that cannot be read is reported like a failed run; Crop replaces it.
           val (request, name) = processRequest(repo.files, current, row) ?: throw ScanException.InvalidInput("unreadable outline")
-          heavy.run(HeavyWorkQueue.PRIORITY_VISIBLE_PAGE) {
+          heavy.run(run.priority) {
             if (run.token.isCancelled()) throw ScanException.Cancelled()
             engine.processPage(request, run.token)
           }

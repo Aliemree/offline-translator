@@ -458,6 +458,57 @@ class PageEditorViewModelTest {
     assertEquals(CaptureMessage.NO_SPACE, vm.message.value)
   }
 
+  @Test
+  fun editedPageIsProcessedBeforeThePagesQueuedWhenTheEditorOpened() {
+    val (sessionId, ids) = session(5)
+    val gate = GatedEngine(engine)
+    val vm = newViewModel(sessionId, gate)
+    // The first page's run holds the queue; the other four wait behind it.
+    pumpUntil { gate.started.get() == 1 && heavy.waitingCount() == 4 }
+
+    vm.rotate(ids[4])
+    pumpUntil { vm.pages.value[4].rotation == 1 }
+    // The superseded run leaves the queue and the run for the new settings joins it.
+    repeat(20) {
+      testScope.testScheduler.runCurrent()
+      Thread.sleep(5)
+    }
+    pumpUntil { heavy.waitingCount() == 4 }
+    gate.release.countDown()
+
+    pumpUntil { allProcessed(sessionId) && heavy.isIdle() }
+    val order = gate.completed.map { request -> ids.indexOfFirst { it in request.outputPath } }
+    assertEquals("the page the user changed comes right after the run in progress", listOf(0, 4, 1, 2, 3), order)
+  }
+
+  @Test
+  fun outlineThatCannotBeStoredOffersRetry() {
+    val (sessionId, ids) = session(1, source = null)
+    // The page table is gone once the detector returns, so storing the outline fails.
+    val failing =
+      object : ScanEngine by engine {
+        override fun newCancelToken(): CancelToken = engine.newCancelToken()
+
+        override fun detectQuad(
+          imagePath: String,
+          useModel: Boolean,
+        ) = engine.detectQuad(imagePath, useModel).also {
+          db.openHelper.writableDatabase.execSQL("ALTER TABLE scan_pages RENAME TO scan_pages_gone")
+        }
+      }
+    val vm = newViewModel(sessionId, failing)
+
+    pumpUntil { vm.pages.value.singleOrNull()?.failed == true }
+    val page = vm.pages.value.single()
+    assertEquals(ids[0], page.id)
+    assertFalse("the search has ended", page.findingOutline)
+    assertEquals(CaptureMessage.WRITE_FAILED, vm.message.value)
+
+    db.openHelper.writableDatabase.execSQL("ALTER TABLE scan_pages_gone RENAME TO scan_pages")
+    vm.retry(ids[0])
+    pumpUntil { engine.calls.count { it.startsWith("detect:") } == 2 }
+  }
+
   /** Fails every processing run the way the native engine reports a full disk. */
   private class NoSpaceEngine(
     private val inner: FakeScanEngine,

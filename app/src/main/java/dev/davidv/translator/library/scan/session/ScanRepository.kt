@@ -251,16 +251,21 @@ class ScanRepository(
 
   /**
    * Orders the session's pages as [orderedIds], which must name every page of the session exactly
-   * once; otherwise [IllegalArgumentException] is thrown and no position changes.
+   * once; otherwise [IllegalArgumentException] is thrown and no position changes. With
+   * [skipDeleted], ids of pages no longer stored are left out first, so an order made just before
+   * a delete finished still applies to the pages that remain.
    */
   suspend fun reorder(
     sessionId: String,
     orderedIds: List<String>,
+    skipDeleted: Boolean = false,
   ) {
     storageLock.withLock {
       val current = pageDao.pages(sessionId).map { it.id }
-      require(orderedIds.size == current.size && orderedIds.toSet() == current.toSet()) { "Order does not match the session's pages" }
-      pageDao.updatePositions(orderedIds.mapIndexed { index, id -> id to index })
+      val stored = current.toSet()
+      val order = if (skipDeleted) orderedIds.filter { it in stored } else orderedIds
+      require(order.size == current.size && order.toSet() == stored) { "Order does not match the session's pages" }
+      pageDao.updatePositions(order.mapIndexed { index, id -> id to index })
       sessionDao.touch(sessionId, clock())
     }
   }

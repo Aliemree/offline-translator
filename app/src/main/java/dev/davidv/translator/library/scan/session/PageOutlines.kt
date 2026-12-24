@@ -5,6 +5,7 @@ import android.util.Log
 import dev.davidv.translator.library.data.ScanPageEntity
 import dev.davidv.translator.library.scan.engine.ScanEngine
 import dev.davidv.translator.library.translate.HeavyWorkQueue
+import dev.davidv.translator.library.translate.WorkPriority
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -43,8 +44,7 @@ fun ScanPageEntity.outlineNeedsCheck(): Boolean {
 }
 
 /**
- * Finds page outlines with [engine] on the heavy-work queue at
- * [HeavyWorkQueue.PRIORITY_VISIBLE_PAGE] and stores them, with their grade, in the page row. Used
+ * Finds page outlines with [engine] on the heavy-work queue and stores them, with their grade, in the page row. Used
  * by the scanner and by the page editor, so a page whose detection was cut short by a closed
  * scanner still gets an outline. [useModel] says whether the learned detector may run.
  */
@@ -57,15 +57,19 @@ class PageOutlines(
   /**
    * Finds the outline of [page]'s photo and stores it, unless the user set an outline meanwhile
    * or the photo was replaced. A detector failure stores the fallback outline ([insetOutline]),
-   * which the user is asked to check. Storage errors are thrown.
+   * which the user is asked to check. Storage errors are thrown. The search waits on the queue at
+   * [priority]: the scanner's photo just taken is on screen, the editor's backlog is not.
    */
-  suspend fun findAndStore(page: ScanPageEntity): OutlineResult {
+  suspend fun findAndStore(
+    page: ScanPageEntity,
+    priority: WorkPriority = WorkPriority(HeavyWorkQueue.PRIORITY_VISIBLE_PAGE),
+  ): OutlineResult {
     val session = repo.session(page.sessionId) ?: return OutlineResult.Skipped
     val image = repo.files.original(session, page.originalName)
     val detection =
       try {
         val model = useModel()
-        heavy.run(HeavyWorkQueue.PRIORITY_VISIBLE_PAGE) { engine.detectQuad(image.path, model) }
+        heavy.run(priority) { engine.detectQuad(image.path, model) }
       } catch (e: CancellationException) {
         throw e
       } catch (e: Exception) {

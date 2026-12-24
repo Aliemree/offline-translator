@@ -929,8 +929,9 @@ fun TranslatorApp(
               }
             }
             // "pick=true" opens the gallery at once and "replace=<page id>" takes that page again;
-            // both return to the page editor when done. "fromEditor=true" marks a scanner opened
-            // from the page editor, which already flags unchecked outlines.
+            // both return to the page editor when done, handing it what the user must still be
+            // told (SCAN_NOTICE_KEY). "fromEditor=true" marks a scanner opened from the page
+            // editor, which already flags unchecked outlines.
             composable(
               "scan/{sessionId}?pick={pick}&${ScanCaptureViewModel.KEY_REPLACE}={${ScanCaptureViewModel.KEY_REPLACE}}" +
                 "&${ScanCaptureViewModel.KEY_FROM_EDITOR}={${ScanCaptureViewModel.KEY_FROM_EDITOR}}",
@@ -957,10 +958,15 @@ fun TranslatorApp(
                 onOpenEditor = openEditor,
                 onBack = { navController.popBackStack() },
                 autoPick = entry.arguments?.getBoolean("pick") == true,
+                onTaskDone = { notice ->
+                  if (notice != null) navController.previousBackStackEntry?.savedStateHandle?.set(SCAN_NOTICE_KEY, notice)
+                  navController.popBackStack()
+                },
               )
             }
             composable(SCAN_PAGES_ROUTE) { entry ->
               val sessionId = entry.arguments?.getString("sessionId") ?: return@composable
+              val scanNotice by entry.savedStateHandle.getStateFlow<String?>(SCAN_NOTICE_KEY, null).collectAsState()
               PageEditorScreen(
                 sessionId = sessionId,
                 onAddCapture = { navController.navigate("scan/$sessionId?${ScanCaptureViewModel.KEY_FROM_EDITOR}=true") },
@@ -970,6 +976,8 @@ fun TranslatorApp(
                 onRecapture = { pageId -> navController.navigate("scan/$sessionId?${ScanCaptureViewModel.KEY_REPLACE}=$pageId") },
                 onPreview = { pageId -> navController.navigate("scan/$sessionId/pages/$pageId") },
                 onBack = { navController.popBackStack() },
+                notice = scanNotice,
+                onNoticeShown = { entry.savedStateHandle[SCAN_NOTICE_KEY] = null },
               )
             }
             composable("scan/{sessionId}/pages/{pageId}") { entry ->
@@ -1067,3 +1075,6 @@ enum class StartScreen {
 
 /** Route of the page editor; the scanner returns to it when it is the screen below. */
 private const val SCAN_PAGES_ROUTE = "scan/{sessionId}/pages"
+
+/** Key under which a scanner opened for one task leaves a message for the page editor. */
+private const val SCAN_NOTICE_KEY = "scanNotice"
