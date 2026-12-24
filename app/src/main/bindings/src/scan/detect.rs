@@ -696,12 +696,20 @@ const SURFACE_OFFSETS: [f64; 15] = [
 /// which the surfaces on the two sides of a page edge differ at least.
 /// Sides with less difference have the same paper on both sides.
 const SURFACE_STEP: f32 = 8.0;
-/// Log-intensity units by which a printed stroke or line is darker than
-/// the paper around it.
+/// Log-intensity units by which a printed stroke is darker than the paper
+/// around it.
 const STROKE_DEPTH: f32 = 20.0;
+/// Log-intensity units by which a printed rule or box line is darker than
+/// the paper right beside it. The thin shadow along the edge of a page
+/// lying on paper of the same brightness stays below this depth.
+const PRINTED_LINE_DEPTH: f32 = 40.0;
 /// Distances across a quad side, in pixels of the classic copy, at which
-/// a printed line along the side is looked for (the darkest sample).
+/// a printed line along the side is looked for (the darkest sample), and
+/// at which the paper right beside it is sampled (the brightest sample).
+/// A printed line has paper right next to it; the soft shadow a page
+/// casts along its edge is wider than the flank distance.
 const SIDE_CORE_OFFSETS: [f64; 5] = [-1.5, -0.75, 0.0, 0.75, 1.5];
+const SIDE_FLANK_OFFSETS: [f64; 4] = [2.5, 3.5, 4.5, 5.5];
 /// Distances outside a quad side, in pixels of the classic copy, of the
 /// band searched for printed text: wide enough to span a text line and the
 /// gap before the next one.
@@ -717,16 +725,16 @@ const PRINTED_OUTSIDE_SHARE: f64 = 0.05;
 
 /// Counts the visible sides of `corners` that are drawn on a printed page
 /// rather than cut out of the scene. A page edge separates the paper from
-/// another surface. A printed rule or box line is a dark line with the
-/// same paper on both sides, and always counts. The other sides count only
-/// when the quad has printed text in the band beyond at least one of its
-/// sides, which places it inside a printed page: then a side with the same
-/// paper on both sides (the outline of a block of text) and a side whose
-/// inside is darker (a figure) are drawn on the page. Without print around
-/// it, a quad with a darker inside is a cream, grey or shadowed page on a
-/// brighter surface. Each side is sampled along its middle 80 % and
-/// compared by medians. Sides with too few samples inside the photo are
-/// not counted.
+/// another surface; a side with paper inside and a darker surface outside
+/// is one, whatever lies beyond it. A printed rule or box line is a dark
+/// line with the same paper on both sides, and always counts. A side with
+/// the same paper on both sides (the outline of a block of text) or with
+/// the darker surface inside (a figure) counts only when one such side has
+/// printed text in the band beyond it, which places the quad inside a
+/// printed page. Without print around it, a quad with a darker inside is a
+/// cream, grey or shadowed page on a brighter surface. Each side is
+/// sampled along its middle 80 % and compared by medians. Sides with too
+/// few samples inside the photo are not counted.
 fn paper_outside_sides(edges: &EdgeMap, corners: &[(f64, f64); 4]) -> usize {
     let (w, h) = (edges.w as f64, edges.h as f64);
     let at = |x: f64, y: f64| -> Option<f32> {
@@ -754,6 +762,7 @@ fn paper_outside_sides(edges: &EdgeMap, corners: &[(f64, f64); 4]) -> usize {
             n = (-n.0, -n.1);
         }
         let (mut core, mut inner, mut outer) = (Vec::new(), Vec::new(), Vec::new());
+        let mut beside = Vec::new();
         let (mut band_seen, mut band_printed) = (0usize, 0usize);
         let steps = (len / 2.0) as usize;
         for s in 0..steps {
@@ -770,10 +779,19 @@ fn paper_outside_sides(edges: &EdgeMap, corners: &[(f64, f64); 4]) -> usize {
                 .iter()
                 .filter_map(|&o| sample(o))
                 .reduce(f32::min);
-            if let (Some(c), Some(i), Some(o)) = (line, surface(1.0), surface(-1.0)) {
+            let flank = |sign: f64| {
+                SIDE_FLANK_OFFSETS
+                    .iter()
+                    .filter_map(|&o| sample(sign * o))
+                    .reduce(f32::max)
+            };
+            if let (Some(c), Some(i), Some(o), Some(fi), Some(fo)) =
+                (line, surface(1.0), surface(-1.0), flank(1.0), flank(-1.0))
+            {
                 core.push(c);
                 inner.push(i);
                 outer.push(o);
+                beside.push(fi.min(fo));
             }
             let band: Vec<f32> = OUTER_BAND_OFFSETS
                 .iter()
@@ -786,21 +804,27 @@ fn paper_outside_sides(edges: &EdgeMap, corners: &[(f64, f64); 4]) -> usize {
                 }
             }
         }
-        printed_outside |=
-            band_seen >= 10 && band_printed as f64 >= PRINTED_OUTSIDE_SHARE * band_seen as f64;
         if inner.len() < 10 {
             continue;
         }
         let (c, i, o) = (median(&mut core), median(&mut inner), median(&mut outer));
-        if (o - i).abs() < SURFACE_STEP {
-            if i.min(o) - c >= STROKE_DEPTH {
+        let paper_beside = median(&mut beside);
+        if o - i <= -SURFACE_STEP {
+            // Paper inside, a darker surface outside: a page edge, whatever
+            // lies beyond it.
+            continue;
+        }
+        if o - i < SURFACE_STEP {
+            if paper_beside - c >= PRINTED_LINE_DEPTH {
                 printed_lines += 1;
             } else {
                 same_paper += 1;
             }
-        } else if o - i >= SURFACE_STEP {
+        } else {
             darker_inside += 1;
         }
+        printed_outside |=
+            band_seen >= 10 && band_printed as f64 >= PRINTED_OUTSIDE_SHARE * band_seen as f64;
     }
     if printed_outside {
         printed_lines + same_paper + darker_inside
