@@ -1,0 +1,12 @@
+# Model files the upstream instrumentation tests copy from the androidTest assets
+# (TestUtils.setupLanguagesForApp) that are too large to commit. CI downloads them
+# before it builds the androidTest APK; .github/scripts/fetch-test-assets.sh checks
+# every file and fails the build on any mismatch.
+#
+# Format: <sha256> <size> <url> <target>
+#   sha256, size  of the file as installed at <target> (after gunzip for a .gz URL)
+#   url           https only; source is the upstream model catalog (index_v7.json)
+#   target        path from the repository root, under an ignored assets folder
+5ae254fa9b15aa182e70fd2a6186b1333c63a29a48043a9224c6aa4fcac058ad 816054 https://offline-translator.davidv.dev/translation/1/models/en-es/retrain_hr_fix_names_CUAEXUHoQum_cFqh-ZAryw/exported/vocab.enes.spm.gz app/src/androidTest/assets/vocab.enes.spm
+7d51237c0a07027dcd61643cfbbb0f8c48597d19907ef53d2cae9d6bec2cf25c 4198436 https://offline-translator.davidv.dev/translation/1/models/en-es/retrain_hr_fix_names_CUAEXUHoQum_cFqh-ZAryw/exported/lex.50.50.enes.s2t.bin.gz app/src/androidTest/assets/lex.50.50.enes.s2t.bin
+3b1c399511c01c84c36fae5c0524df44096288efdc8236e182b5c97d7ad2244c 31561787 https://offline-translator.davidv.dev/translation/1/models/en-es/retrain_hr_fix_names_CUAEXUHoQum_cFqh-ZAryw/exported/model.enes.intgemm.alphas.bin.gz app/src/androidTest/assets/model.enes.intgemm.alphas.bin

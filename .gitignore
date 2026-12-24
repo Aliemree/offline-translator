@@ -25,6 +25,8 @@ signed/
 __pycache__
 .signing/
 .gradle-home/
+# Pinned androidTest model files downloaded by CI (.github/test-assets.txt); never committed.
+.test-assets-cache/
 # Evaluation outputs (synthetic and public-domain data only); never committed.
 # Only the S3 page manifest (item ids, pages, SHA-256; no images, no text) is
 # tracked. Git cannot re-include a file under an excluded directory, so each

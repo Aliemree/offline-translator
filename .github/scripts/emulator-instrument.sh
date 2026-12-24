@@ -58,6 +58,24 @@ reset_display
 adb logcat -d > "$REPORT_DIR/logcat-example.txt" || true
 gate example "$REPORT_DIR/instrument-example.txt"
 
+# Upstream translation, sharing, dictionary, detection and UI-export suites. They need the
+# pinned model files from .github/test-assets.txt, which the build job packages into the
+# androidTest APK.
+UPSTREAM_GATED=(
+  dev.davidv.translator.ShareIntentInstrumentedTest
+  dev.davidv.translator.ImageShareIntentInstrumentedTest
+  dev.davidv.translator.AidlTranslationServiceInstrumentedTest
+  dev.davidv.translator.DictionaryUsageInstrumentedTest
+  dev.davidv.translator.LanguageDetectionInstrumentedTest
+  dev.davidv.translator.uiexport.UiExportInstrumentedTest
+)
+adb logcat -c
+adb shell am instrument -w -r -e class "$(IFS=,; echo "${UPSTREAM_GATED[*]}")" "$RUNNER" \
+  | tee "$REPORT_DIR/instrument-upstream.txt"
+reset_display
+adb logcat -d > "$REPORT_DIR/logcat-upstream.txt" || true
+gate upstream "$REPORT_DIR/instrument-upstream.txt"
+
 # Informational baseline of the full upstream androidTest package; never affects the exit status
 # and is bounded so a hung upstream test cannot consume the job's time budget.
 timeout 900 adb shell am instrument -w -r "$RUNNER" | tee "$REPORT_DIR/instrument-baseline-all.txt" || true

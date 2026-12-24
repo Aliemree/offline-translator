@@ -79,6 +79,22 @@ jobs:
         restore-keys: |
           build-${{ matrix.label }}-
 
+    # The upstream instrumentation tests copy model files from the androidTest assets; the ones
+    # too large to commit are pinned in .github/test-assets.txt and must be in place before the
+    # androidTest APK is packaged. Any size or SHA-256 mismatch fails the build.
+    - name: Cache pinned test assets
+      if: ${{ matrix.label == 'emu-x86_64' }}
+      uses: actions/cache@v4
+      with:
+        path: .test-assets-cache
+        key: test-assets-${{ hashFiles('.github/test-assets.txt') }}
+
+    - name: Fetch and verify pinned test assets
+      if: ${{ matrix.label == 'emu-x86_64' }}
+      run: |
+        bash .github/scripts/fetch-test-assets.sh .github/test-assets.txt .test-assets-cache
+        cp -R .test-assets-cache/app/. app/
+
     - name: Prepare signing key
       id: signing
       if: ${{ matrix.release }}
