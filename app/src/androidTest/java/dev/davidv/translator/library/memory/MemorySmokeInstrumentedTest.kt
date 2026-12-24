@@ -22,6 +22,8 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.runBlocking
 import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Before
@@ -35,16 +37,15 @@ import kotlin.concurrent.thread
 
 /**
  * Memory smoke test of the heavy book path with the installed models: OCR of scanned pages,
- * English→Turkish translation and Turkish narration, for two books one after the other, through
+ * translation into Turkish and Turkish narration, for a Polish and then an Italian book, through
  * the application's governed engines. The process PSS is sampled throughout.
  *
- * The peak must stay below [PEAK_LIMIT_KB] and, once the app is told it is in the background,
- * the PSS must fall back to within [RETAINED_LIMIT_KB] of the PSS before the flow. On a 3 GB
- * emulator the flow peaks at about 870 MB and keeps about 90 MB after the trim; without the
- * engine budget the voice and the translation models stay loaded and about 420 MB remain. Both
- * limits leave room for emulator variance.
+ * Checked without any trim signal: the second book's pair evicts the first book's models, and
+ * once OCR has stayed idle past its timeout it is freed. The peak must stay below
+ * [PEAK_LIMIT_KB]. Finally, once the app is told it is in the background, the PSS must fall back
+ * to within [RETAINED_LIMIT_KB] of the PSS before the flow.
  *
- * Skipped when OCR, the en→tr pair or a Turkish voice is not installed, as on CI.
+ * Skipped when OCR, the pl→tr and it→tr pairs or a Turkish voice is not installed, as on CI.
  */
 @RunWith(AndroidJUnit4::class)
 class MemorySmokeInstrumentedTest {
@@ -63,7 +64,9 @@ class MemorySmokeInstrumentedTest {
     app.ensureServicesInitialized()
     val catalog = app.catalogRepository.catalog.value
     assumeTrue("OCR models are not installed", catalog.ocrEngineReady())
-    assumeTrue("en→tr models are not installed", app.bookEngine.canTranslate("en", "tr"))
+    for ((language, _) in BOOKS) {
+      assumeTrue("$language→tr models are not installed", app.bookEngine.canTranslate(language, "tr"))
+    }
     assumeTrue("no Turkish voice is installed", app.narrationHasVoice("tr"))
     booksDir = File(context.cacheDir, "books-${UUID.randomUUID()}")
     db = OkumaHaneDatabase.inMemory(context)
@@ -76,7 +79,7 @@ class MemorySmokeInstrumentedTest {
         bookSettingsDao = db.bookSettingsDao(),
         segmentTranslationDao = db.segmentTranslationDao(),
         ocrModels = { OcrQualityPack.models(app.catalogRepository.currentIndexJson(), File(catalog.baseDir)) },
-        catalogLanguages = { setOf("en", "tr") },
+        catalogLanguages = { BOOKS.map { it.first }.toSet() + setOf("en", "tr") },
         scope = servicesScope,
         heavyWork = app.bookText.heavyWork,
       )
@@ -105,17 +108,39 @@ class MemorySmokeInstrumentedTest {
           Thread.sleep(SAMPLE_MILLIS)
         }
       }
+    val governor = app.engineGovernor
+    var nativeAtEnd = 0L
+    var ocrLoadedAtEnd = false
     try {
-      for (text in BOOKS) readTranslateAndNarrate(importScanned(text))
+      for ((language, text) in BOOKS) readTranslateAndNarrate(importScanned(text, language), language)
+      nativeAtEnd = Debug.getNativeHeapAllocatedSize()
+      ocrLoadedAtEnd = HeavyEngine.OCR in governor.loadedEngines()
+      // The Italian pair needs it→en and en→tr; the Polish book's pl→en is gone without a trim.
+      assertEquals(TranslationModelBudget().modelsFor("it", "tr").toSet(), governor.loadedModels().toSet())
+      Thread.sleep(EngineMemoryGovernor.OCR_IDLE_MILLIS + SETTLE_MILLIS)
     } finally {
       sampling.set(false)
       sampler.join()
+    }
+    val nativeAfterIdle = Debug.getNativeHeapAllocatedSize()
+    val idleKb = Debug.getPss()
+    assertFalse("OCR is still loaded after its idle time", HeavyEngine.OCR in governor.loadedEngines())
+    // The budget may already have freed OCR to make room for the voice.
+    if (ocrLoadedAtEnd) {
+      assertTrue(
+        "native heap did not shrink once OCR went idle: ${nativeAtEnd / MIB} -> ${nativeAfterIdle / MIB} MiB",
+        nativeAfterIdle < nativeAtEnd,
+      )
     }
 
     app.onTrimMemory(ComponentCallbacks2.TRIM_MEMORY_BACKGROUND)
     settle()
     val afterKb = Debug.getPss()
-    Log.i(TAG, "PSS baseline=${baselineKb}kB peak=${peakKb.get()}kB afterTrim=${afterKb}kB")
+    Log.i(
+      TAG,
+      "PSS baseline=${baselineKb}kB peak=${peakKb.get()}kB idle=${idleKb}kB afterTrim=${afterKb}kB " +
+        "native end=${nativeAtEnd / MIB}MiB (OCR loaded: $ocrLoadedAtEnd) idle=${nativeAfterIdle / MIB}MiB",
+    )
 
     assertTrue("peak PSS ${peakKb.get()} kB is above $PEAK_LIMIT_KB kB", peakKb.get() < PEAK_LIMIT_KB)
     assertTrue(
@@ -124,24 +149,29 @@ class MemorySmokeInstrumentedTest {
     )
   }
 
-  private fun readTranslateAndNarrate(bookId: String) =
-    runBlocking {
-      val page = services.pageSegments(bookId, 0, "en", HeavyWorkQueue.PRIORITY_VISIBLE_PAGE)
-      assertTrue("OCR found no sentence", page.segments.isNotEmpty())
-      val translated = services.translatedPageSegments(bookId, page.segments, "en", HeavyWorkQueue.PRIORITY_VISIBLE_PAGE)
-      val turkish = translated.joinToString(" ") { it.text }
-      assertTrue("translation is empty", turkish.isNotBlank())
-      val audio = app.narrationSynth().synthesize(turkish, "tr", NarrationVoice(null, null), 1f)
-      assertTrue("narration produced no audio", audio.isNotEmpty())
-    }
+  private fun readTranslateAndNarrate(
+    bookId: String,
+    language: String,
+  ) = runBlocking {
+    val page = services.pageSegments(bookId, 0, language, HeavyWorkQueue.PRIORITY_VISIBLE_PAGE)
+    assertTrue("OCR found no sentence", page.segments.isNotEmpty())
+    val translated = services.translatedPageSegments(bookId, page.segments, language, HeavyWorkQueue.PRIORITY_VISIBLE_PAGE)
+    val turkish = translated.joinToString(" ") { it.text }
+    assertTrue("translation is empty", turkish.isNotBlank())
+    val audio = app.narrationSynth().synthesize(turkish, "tr", NarrationVoice(null, null), 1f)
+    assertTrue("narration produced no audio", audio.isNotEmpty())
+  }
 
-  private fun importScanned(text: String): String =
+  private fun importScanned(
+    text: String,
+    language: String,
+  ): String =
     runBlocking {
       val pdf = TestPdfs.scannedPage(context, text).also { tempFiles += it }
       val result = repo.import({ pdf.inputStream() }, "Kitap.pdf", pdf.length(), "Başlıksız")
       assertTrue("import failed: $result", result is ImportResult.Imported)
       val id = (result as ImportResult.Imported).bookId
-      db.bookSettingsDao().upsert(BookSettingsEntity(id, "en", translate = true, viewMode = null))
+      db.bookSettingsDao().upsert(BookSettingsEntity(id, language, translate = true, viewMode = null))
       id
     }
 
@@ -159,14 +189,15 @@ class MemorySmokeInstrumentedTest {
     const val PEAK_LIMIT_KB = 1_100L * 1024L
     const val RETAINED_LIMIT_KB = 250L * 1024L
 
+    // Two source languages, so the second book switches the translation pair.
     val BOOKS =
       listOf(
-        "The harbour was quiet before dawn. Fishermen checked their nets in silence while the lighthouse " +
-          "turned its slow beam across the water. Nobody spoke of the storm that had passed in the night, " +
-          "but every boat carried a little more rope than usual.",
-        "In the old library the clocks had stopped long ago. The keeper walked between the shelves with " +
-          "a lamp, reading the titles aloud as if the books could hear him, and every evening he wrote one " +
-          "line in a notebook that nobody else had ever opened.",
+        "pl" to
+          "Port był cichy przed świtem. Rybacy w milczeniu sprawdzali sieci, a latarnia morska powoli " +
+          "obracała swoje światło nad wodą. Nikt nie mówił o burzy, która przeszła w nocy.",
+        "it" to
+          "Nella vecchia biblioteca gli orologi si erano fermati da tempo. Il custode camminava tra gli " +
+          "scaffali con una lampada e ogni sera scriveva una riga in un quaderno che nessuno aveva mai aperto.",
       )
   }
 }
