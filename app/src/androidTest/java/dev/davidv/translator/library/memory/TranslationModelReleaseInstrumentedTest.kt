@@ -33,12 +33,23 @@ class TranslationModelReleaseInstrumentedTest {
   @Test
   fun releasedModelsTranslateAsBeforeWhenLoadedAgain() {
     val catalog = app.catalogRepository.catalog.value
-    catalog.releaseTranslationModels("tr")
+    translatesAsBeforeAfterEachRelease { catalog.releaseTranslationModels("tr") }
+  }
+
+  @Test
+  fun modelsReleasedAllAtOnceTranslateAsBeforeWhenLoadedAgain() {
+    val catalog = app.catalogRepository.catalog.value
+    translatesAsBeforeAfterEachRelease { catalog.releaseAllTranslationModels() }
+  }
+
+  private fun translatesAsBeforeAfterEachRelease(release: () -> Unit) {
+    val catalog = app.catalogRepository.catalog.value
+    release()
     val english = catalog.translateTextsOrdered("en", "tr", ENGLISH)
     val turkish = catalog.translateTextsOrdered("tr", "en", TURKISH)
 
     for (round in 1..ROUNDS) {
-      catalog.releaseTranslationModels("tr")
+      release()
       if (round % 2 == 1) {
         assertEquals("tr→en after release $round", turkish, catalog.translateTextsOrdered("tr", "en", TURKISH))
         assertEquals("en→tr after release $round", english, catalog.translateTextsOrdered("en", "tr", ENGLISH))

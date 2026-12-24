@@ -524,14 +524,18 @@ class LanguageCatalog private constructor(
 
   /**
    * Frees every translation model that translates from or into [languageCode]; the next
-   * translation loads what it needs again. Planning the removal of a language evicts its models
-   * (and drops the loaded voice and the language's dictionary) before anything is deleted; the
-   * plan is discarded, so no file is touched. The eviction also starts a new native session, so
-   * the other loaded models, OCR engines and dictionaries are dropped as well and a model loaded
-   * later never runs on the packed weights of a dropped one.
+   * translation loads what it needs again. Planning the removal of a language starts a new native
+   * session and plans on it; the plan is discarded, so no file is touched. Every other loaded
+   * model, OCR engine, dictionary and the voice go with the old session, once no running call
+   * holds it, so a model loaded later never runs on the packed weights of a dropped one.
    */
   fun releaseTranslationModels(languageCode: String) {
     handle.prepareDelete(languageCode, Feature.CORE)
+  }
+
+  /** As [releaseTranslationModels] for every language, with a single new native session. */
+  fun releaseAllTranslationModels() {
+    handle.releaseAllTranslationModels()
   }
 
   fun defaultTtsPackIdForLanguage(languageCode: String): String? = handle.defaultTtsPackId(languageCode)

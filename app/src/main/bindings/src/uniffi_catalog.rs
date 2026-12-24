@@ -1,5 +1,5 @@
 use std::num::NonZeroU32;
-use std::sync::{Arc, Mutex, RwLock};
+use std::sync::{Arc, Mutex, RwLock, Weak};
 
 /// Master toggle for per-frame outer timing logs emitted to logcat
 /// target `planar_timing` from the JNI per-frame fast path. Pair with
@@ -533,17 +533,28 @@ impl PackInstallation {
 #[derive(uniffi::Object)]
 pub struct CatalogHandle {
     /// The session every call runs on. Releasing translation models replaces it with a new
-    /// one (see [`CatalogHandle::replace_released_session`]).
+    /// one (see [`CatalogHandle::replace_session`]).
     session: RwLock<Arc<TranslatorSession>>,
+    /// Sessions that a release replaced, for as long as a call still holds them; a cancel
+    /// reaches them as well as the current session.
+    replaced: Mutex<Vec<Weak<TranslatorSession>>>,
+    /// Held by every call that may change the catalog snapshot and by a session replacement,
+    /// so a replacement starts from the changed snapshot. Readers of `session` never wait for it.
+    changes: Mutex<()>,
     /// The inference thread setting last applied, applied again to a replacement session.
     inference_threads: Mutex<Option<translator::cpu::InferenceThreads>>,
+    /// Orders concurrent thread settings, so the setting stored last is the one applied last.
+    thread_setting: Mutex<()>,
 }
 
 impl CatalogHandle {
     pub(crate) fn new(session: TranslatorSession) -> Arc<Self> {
         Arc::new(CatalogHandle {
             session: RwLock::new(Arc::new(session)),
+            replaced: Mutex::new(Vec::new()),
+            changes: Mutex::new(()),
             inference_threads: Mutex::new(None),
+            thread_setting: Mutex::new(()),
         })
     }
 
@@ -556,34 +567,61 @@ impl CatalogHandle {
     /// Runs `change`, which may change the catalog snapshot, on the current session while no
     /// replacement can start, so the replacement starts from the changed snapshot.
     fn changing<T>(&self, change: impl FnOnce(&TranslatorSession) -> T) -> T {
-        change(&self.session.read().expect("session lock poisoned"))
+        let _changes = self.changes.lock().expect("changes lock poisoned");
+        change(&self.session())
     }
 
-    /// Replaces `released`, whose translation models were just dropped, with a session on the
-    /// same snapshot and inference thread setting, and a new translation engine.
+    /// Releases every loaded translation model by replacing the current session with a new one
+    /// on the same snapshot and inference thread setting. `on_new` runs on the new session
+    /// before any other call can reach it.
     ///
-    /// The engine's worker threads keep packed copies of model weights keyed by the weights'
-    /// address and never drop them while they run. A model loaded later at the address of a
-    /// dropped one would multiply with the dropped model's weights and translate into nonsense.
-    /// The new engine runs on new worker threads, and the old threads, with their packed
-    /// copies, end once the last call on `released` has returned.
-    fn replace_released_session(&self, released: &Arc<TranslatorSession>) {
-        let mut current = self.session.write().expect("session lock poisoned");
-        if !Arc::ptr_eq(&current, released) {
-            return;
-        }
+    /// The translation engine's worker threads keep packed copies of model weights keyed by the
+    /// weights' address and never drop them while they run. A model loaded on those threads at
+    /// the address of an unloaded one would multiply with the unloaded model's weights and
+    /// translate into nonsense. So no model is ever unloaded from a session a call may hold: the
+    /// replaced session stays as it is, calls that hold it finish on its loaded models, and its
+    /// models, worker threads and packed copies are freed together when the last holder drops it.
+    fn replace_session<T>(&self, on_new: impl FnOnce(&TranslatorSession) -> T) -> T {
+        let changes = self.changes.lock().expect("changes lock poisoned");
+        let current = self.session();
         let fresh = TranslatorSession::from_snapshot(
-            (*released.snapshot()).clone(),
-            released.cpu_topology().clone(),
+            (*current.snapshot()).clone(),
+            current.cpu_topology().clone(),
         );
-        if let Some(threads) = *self
+        let threads = *self
             .inference_threads
             .lock()
-            .expect("inference threads lock poisoned")
-        {
+            .expect("inference threads lock poisoned");
+        if let Some(threads) = threads {
             fresh.set_inference_threads(threads);
         }
-        *current = Arc::new(fresh);
+        let result = on_new(&fresh);
+        {
+            // Listed before it stops being current, so a cancel always reaches it.
+            let mut replaced = self
+                .replaced
+                .lock()
+                .expect("replaced sessions lock poisoned");
+            replaced.retain(|session| session.strong_count() > 0);
+            replaced.push(Arc::downgrade(&current));
+        }
+        *self.session.write().expect("session lock poisoned") = Arc::new(fresh);
+        drop(changes);
+        // Frees the replaced session here, outside every lock, unless a call still holds it.
+        drop(current);
+        result
+    }
+
+    /// Every session a call may be running on: the current one and the replaced ones still held.
+    fn live_sessions(&self) -> Vec<Arc<TranslatorSession>> {
+        let current = self.session();
+        let replaced = self
+            .replaced
+            .lock()
+            .expect("replaced sessions lock poisoned");
+        std::iter::once(current)
+            .chain(replaced.iter().filter_map(Weak::upgrade))
+            .collect()
     }
 
     pub(crate) fn snapshot(&self) -> Arc<CatalogSnapshot> {
@@ -1070,9 +1108,12 @@ impl CatalogHandle {
     /// document translation is running — slimt's worker pool observes it and
     /// stops within ~one batch, and the call returns `CatalogError::Cancelled`.
     /// A no-op if nothing is translating; the next document translation clears
-    /// the flag at its start.
+    /// the flag at its start. A document keeps the session it started on, so the
+    /// cancel goes to every session still in use.
     fn cancel_ongoing_work(&self) {
-        self.session().cancel_ongoing_work();
+        for session in self.live_sessions() {
+            session.cancel_ongoing_work();
+        }
     }
 
     fn translate_document_path_with_progress(
@@ -1124,16 +1165,22 @@ impl CatalogHandle {
         self.session().plan_support_download_by_kind(&support_kind)
     }
 
-    /// For [`Feature::Core`] the translation models of `language_code` are dropped and the
-    /// session is replaced (see [`CatalogHandle::replace_released_session`]), so every model
-    /// loads again on a new translation engine.
+    /// For [`Feature::Core`] every translation model is released: the session is replaced
+    /// (see [`CatalogHandle::replace_session`]) and the plan is made on the new one, so every
+    /// model loads again on a new translation engine.
     fn prepare_delete(&self, language_code: String, feature: Feature) -> translator::DeletePlan {
-        let session = self.session();
-        let plan = session.prepare_delete(&language_code, feature);
         if feature == Feature::Core {
-            self.replace_released_session(&session);
+            self.replace_session(|session| session.prepare_delete(&language_code, feature))
+        } else {
+            self.session().prepare_delete(&language_code, feature)
         }
-        plan
+    }
+
+    /// Releases every loaded translation model, OCR engine, dictionary and voice with one
+    /// session replacement (see [`CatalogHandle::replace_session`]); the next call loads what it
+    /// needs again.
+    fn release_all_translation_models(&self) {
+        self.replace_session(|_| ());
     }
 
     fn prepare_delete_support_by_kind(&self, support_kind: String) -> translator::DeletePlan {
@@ -1200,13 +1247,22 @@ impl CatalogHandle {
                 translator::cpu::InferenceThreads::Fixed(count)
             }
         };
-        self.changing(|session| {
+        let _order = self
+            .thread_setting
+            .lock()
+            .expect("thread setting lock poisoned");
+        // A replacement reads the setting while it holds `changes`, so it either sees the new
+        // setting or is already current when the session is taken below.
+        let session = {
+            let _changes = self.changes.lock().expect("changes lock poisoned");
             *self
                 .inference_threads
                 .lock()
                 .expect("inference threads lock poisoned") = Some(threads);
-            session.set_inference_threads(threads);
-        });
+            self.session()
+        };
+        // Waits for the engines' running calls without holding any lock of the handle.
+        session.set_inference_threads(threads);
         Ok(())
     }
 
@@ -1486,12 +1542,12 @@ pub struct LivePlanarTracker {
 impl LivePlanarTracker {
     #[uniffi::constructor]
     fn new(catalog: Arc<CatalogHandle>) -> Arc<Self> {
-        let session = catalog.session_arc();
         let provider: Arc<dyn translator::font_provider::FontProvider + Send + Sync> =
             Arc::new(crate::android_font_provider::AndroidFontProvider);
         Arc::new(Self {
             pipeline: translator::live_tracker_pipeline::LiveTrackerPipeline::new(
-                session, provider,
+                Arc::new(CurrentSessionHost(catalog)),
+                provider,
             ),
         })
     }
@@ -1549,11 +1605,13 @@ pub struct LiveScreenTracker {
 impl LiveScreenTracker {
     #[uniffi::constructor]
     fn new(catalog: Arc<CatalogHandle>) -> Arc<Self> {
-        let session = catalog.session_arc();
         let provider: Arc<dyn translator::font_provider::FontProvider + Send + Sync> =
             Arc::new(crate::android_font_provider::AndroidFontProvider);
         Arc::new(Self {
-            pipeline: translator::live_screen::LiveScreenPipeline::new(session, provider),
+            pipeline: translator::live_screen::LiveScreenPipeline::new(
+                Arc::new(CurrentSessionHost(catalog)),
+                provider,
+            ),
         })
     }
 
@@ -1603,10 +1661,70 @@ impl From<ScreenRegion> for translator::live_screen::NormRect {
     }
 }
 
-#[cfg(feature = "ppocr")]
-impl CatalogHandle {
-    pub(crate) fn session_arc(&self) -> Arc<translator::TranslatorSession> {
-        self.session()
+/// The OCR and translation host of the live camera and screen pipelines. Each call runs on the
+/// session current at that moment, so a pipeline that lives as long as its screen never keeps a
+/// released session (see [`CatalogHandle::replace_session`]).
+#[cfg(feature = "planar-tracker")]
+struct CurrentSessionHost(Arc<CatalogHandle>);
+
+#[cfg(feature = "planar-tracker")]
+impl translator::live_session::LiveRecognizer for CurrentSessionHost {
+    fn recognize(
+        &self,
+        oriented: &translator::live_frame::OrientedImage,
+        boxes: &[translator::ocr::DetectedTextBox],
+        source_selection: &translator::ocr::OcrSourceSelection,
+        canonical_quadrant: Option<translator::coords::Quadrant>,
+    ) -> Result<Vec<translator::ocr::RecognizedTextLine>, String> {
+        translator::live_session::LiveRecognizer::recognize(
+            &*self.0.session(),
+            oriented,
+            boxes,
+            source_selection,
+            canonical_quadrant,
+        )
+    }
+}
+
+#[cfg(feature = "planar-tracker")]
+impl translator::live_session::LiveTranslator for CurrentSessionHost {
+    fn translate_mixed_texts_with_alignment(
+        &self,
+        inputs: &[String],
+        forced_source_code: Option<&str>,
+        target_code: &str,
+        available_language_codes: &[translator::LanguageCode],
+    ) -> Result<Vec<translator::translate::TranslationWithAlignment>, String> {
+        translator::live_session::LiveTranslator::translate_mixed_texts_with_alignment(
+            &*self.0.session(),
+            inputs,
+            forced_source_code,
+            target_code,
+            available_language_codes,
+        )
+    }
+}
+
+#[cfg(feature = "planar-tracker")]
+impl translator::live_session::LiveOcrHost for CurrentSessionHost {
+    fn ppocr_engine(&self) -> Result<Arc<translator::ppocr::PpocrEngine>, String> {
+        translator::live_session::LiveOcrHost::ppocr_engine(&*self.0.session())
+    }
+
+    fn orient_script(
+        &self,
+        from_lang: &str,
+        is_auto_source: bool,
+    ) -> Option<translator::catalog::PpocrScript> {
+        translator::live_session::LiveOcrHost::orient_script(
+            &*self.0.session(),
+            from_lang,
+            is_auto_source,
+        )
+    }
+
+    fn available_language_codes(&self) -> Vec<translator::LanguageCode> {
+        translator::live_session::LiveOcrHost::available_language_codes(&*self.0.session())
     }
 }
 
@@ -1648,6 +1766,47 @@ mod session_release_tests {
         catalog.refresh();
 
         assert!(Arc::ptr_eq(&session, &catalog.session()));
+    }
+
+    #[test]
+    fn releasing_every_translation_model_replaces_the_session_once() {
+        let catalog = catalog_handle(&empty_base_dir());
+        let released = catalog.session();
+
+        catalog.release_all_translation_models();
+
+        let current = catalog.session();
+        assert!(!Arc::ptr_eq(&released, &current));
+        assert_eq!(*released.snapshot(), *current.snapshot());
+    }
+
+    #[test]
+    fn a_released_session_is_freed_once_its_last_holder_drops_it() {
+        let catalog = catalog_handle(&empty_base_dir());
+        let held = catalog.session();
+        let released = Arc::downgrade(&held);
+
+        catalog.prepare_delete("tr".to_owned(), Feature::Core);
+        assert!(released.upgrade().is_some());
+
+        drop(held);
+        assert!(released.upgrade().is_none());
+    }
+
+    /// The camera and screen trackers live as long as their screen; they must not keep the
+    /// session they were built on, or every later frame would run on a released session.
+    #[cfg(feature = "planar-tracker")]
+    #[test]
+    fn live_trackers_do_not_keep_a_released_session() {
+        let catalog = catalog_handle(&empty_base_dir());
+        let released = Arc::downgrade(&catalog.session());
+        let camera = super::LivePlanarTracker::new(catalog.clone());
+        let screen = super::LiveScreenTracker::new(catalog.clone());
+
+        catalog.prepare_delete("tr".to_owned(), Feature::Core);
+
+        assert!(released.upgrade().is_none());
+        drop((camera, screen));
     }
 
     fn strings(items: &[&str]) -> Vec<String> {
@@ -1709,6 +1868,302 @@ mod session_release_tests {
                 );
             }
         }
+    }
+
+    fn models_dir() -> std::path::PathBuf {
+        std::path::PathBuf::from(
+            std::env::var("OKUMAHANE_MODELS_DIR").expect("OKUMAHANE_MODELS_DIR"),
+        )
+    }
+
+    fn copy_tree(from: &std::path::Path, to: &std::path::Path) {
+        std::fs::create_dir_all(to).unwrap();
+        for entry in std::fs::read_dir(from).unwrap() {
+            let entry = entry.unwrap();
+            let target = to.join(entry.file_name());
+            if entry.file_type().unwrap().is_dir() {
+                copy_tree(&entry.path(), &target);
+            } else {
+                std::fs::copy(entry.path(), target).unwrap();
+            }
+        }
+    }
+
+    /// A private copy of the packs under `OKUMAHANE_MODELS_DIR`, so a test may remove files.
+    fn models_copy(name: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("release-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        copy_tree(&models_dir(), &dir);
+        dir
+    }
+
+    fn translate_on(
+        session: &translator::TranslatorSession,
+        from: &str,
+        to: &str,
+        texts: &[String],
+    ) -> Vec<String> {
+        session
+            .translate_mixed_texts(
+                texts,
+                Some(from),
+                to,
+                &[translator::LanguageCode::from(from)],
+            )
+            .expect("translate")
+            .translations
+            .into_iter()
+            .map(|translation| translation.translated_text)
+            .collect()
+    }
+
+    fn english() -> Vec<String> {
+        strings(&[
+            "Mr. Utterson the lawyer was a man of a rugged countenance.",
+            "The Strange Case of Dr. Jekyll and Mr. Hyde",
+        ])
+    }
+
+    fn turkish() -> Vec<String> {
+        strings(&[
+            "Yaşlı adam yavaşça denize yürüdü ama tekneyi görmedi.",
+            "Bu kitap çok güzel.",
+        ])
+    }
+
+    /// Needs the en->tr pack under `OKUMAHANE_MODELS_DIR`. A call that took the session before a
+    /// release keeps the models it loaded: the release must not unload them, so the call never
+    /// loads a model again on the released session's worker threads. The model file is removed
+    /// after the release, so a model loaded again would fail.
+    #[test]
+    #[ignore = "needs local translation models"]
+    fn a_release_leaves_the_models_of_a_held_session_loaded() {
+        let base = models_copy("held");
+        let catalog = catalog_handle(base.to_str().unwrap());
+        let held = catalog.session();
+        let before = translate_on(&held, "en", "tr", &english());
+
+        catalog.prepare_delete("tr".to_owned(), Feature::Core);
+        std::fs::remove_file(base.join("bin/model.entr.intgemm.alphas.bin")).unwrap();
+
+        assert_eq!(translate_on(&held, "en", "tr", &english()), before);
+        drop((held, catalog));
+        std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    /// Releases the translation models and cancels from another thread once the document reports
+    /// its first translated text.
+    struct ReleaseThenCancel {
+        catalog: Arc<super::CatalogHandle>,
+        started: std::sync::Mutex<Option<std::thread::JoinHandle<()>>>,
+    }
+
+    impl super::DocumentProgressSink for ReleaseThenCancel {
+        fn on_progress(&self, event: super::DocumentProgressEvent) {
+            if !matches!(event, super::DocumentProgressEvent::TranslatingText { .. }) {
+                return;
+            }
+            let mut started = self.started.lock().unwrap();
+            if started.is_none() {
+                let catalog = self.catalog.clone();
+                *started = Some(std::thread::spawn(move || {
+                    catalog.prepare_delete("tr".to_owned(), Feature::Core);
+                    catalog.cancel_ongoing_work();
+                }));
+            }
+        }
+
+        fn is_cancelled(&self) -> bool {
+            false
+        }
+    }
+
+    /// Needs the en->tr pack under `OKUMAHANE_MODELS_DIR`. A document keeps the session it
+    /// started on; a cancel sent after a release replaced that session still stops it.
+    #[test]
+    #[ignore = "needs local translation models"]
+    fn a_cancel_reaches_a_document_running_on_a_released_session() {
+        let base = models_copy("cancel");
+        let catalog = catalog_handle(base.to_str().unwrap());
+        let input = base.join("long.txt");
+        let lines: Vec<String> = (0..400)
+            .map(|i| {
+                format!(
+                    "On day {i} the old man walked slowly into the sea and looked for his boat."
+                )
+            })
+            .collect();
+        std::fs::write(&input, lines.join("\n\n")).unwrap();
+        let sink = Arc::new(ReleaseThenCancel {
+            catalog: catalog.clone(),
+            started: std::sync::Mutex::new(None),
+        });
+
+        let result = catalog.translate_document_path_with_progress(
+            input.to_string_lossy().into_owned(),
+            base.join("long.tr.txt").to_string_lossy().into_owned(),
+            Some("en".to_owned()),
+            "tr".to_owned(),
+            super::PdfImages::Skip,
+            super::TxtLayout::Preserve,
+            sink.clone(),
+        );
+
+        let releaser = sink.started.lock().unwrap().take();
+        releaser
+            .expect("the document reported text progress")
+            .join()
+            .unwrap();
+        assert!(
+            matches!(result, Err(super::CatalogError::Cancelled)),
+            "{result:?}"
+        );
+        drop((sink, catalog));
+        std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    /// Needs a Turkish voice under `OKUMAHANE_MODELS_DIR`. A thread setting waits for the speech
+    /// call that holds the voice, and a release waits behind it; neither makes other calls wait.
+    #[cfg(feature = "tts")]
+    #[test]
+    #[ignore = "needs a local Turkish voice"]
+    fn calls_do_not_wait_for_a_thread_setting_that_waits_for_speech() {
+        use std::time::{Duration, Instant};
+
+        let catalog = catalog_handle(models_dir().to_str().unwrap());
+        let speak = |catalog: &super::CatalogHandle, text: String| {
+            catalog
+                .synthesize_speech_pcm("tr".to_owned(), text, 1.0, None, false, None)
+                .expect("speech")
+        };
+        speak(&catalog, "Merhaba.".to_owned());
+        let long = "Yaşlı adam yavaşça denize yürüdü ama tekneyi görmedi. ".repeat(40);
+        let speaking = std::thread::spawn({
+            let catalog = catalog.clone();
+            move || {
+                speak(&catalog, long);
+                Instant::now()
+            }
+        });
+        std::thread::sleep(Duration::from_millis(300));
+        let setting = std::thread::spawn({
+            let catalog = catalog.clone();
+            move || {
+                catalog
+                    .set_inference_threads(Some(2))
+                    .expect("thread setting")
+            }
+        });
+        std::thread::sleep(Duration::from_millis(100));
+        let release = std::thread::spawn({
+            let catalog = catalog.clone();
+            move || {
+                catalog.prepare_delete("tr".to_owned(), Feature::Core);
+                Instant::now()
+            }
+        });
+        std::thread::sleep(Duration::from_millis(100));
+
+        let start = Instant::now();
+        let _ = catalog.snapshot();
+        let waited = start.elapsed();
+        let still_speaking = !speaking.is_finished();
+
+        let spoken = speaking.join().unwrap();
+        setting.join().unwrap();
+        let released = release.join().unwrap();
+        assert!(
+            still_speaking,
+            "speech ended before the check; use a longer text"
+        );
+        assert!(released < spoken, "the release waited for the speech call");
+        assert!(
+            waited < Duration::from_millis(50),
+            "snapshot waited {waited:?}"
+        );
+    }
+
+    fn resident_kib() -> u64 {
+        let out = std::process::Command::new("ps")
+            .args(["-o", "rss=", "-p", &std::process::id().to_string()])
+            .output()
+            .expect("ps");
+        String::from_utf8_lossy(&out.stdout)
+            .trim()
+            .parse()
+            .expect("rss")
+    }
+
+    fn thread_count() -> usize {
+        if let Ok(tasks) = std::fs::read_dir("/proc/self/task") {
+            return tasks.count();
+        }
+        let out = std::process::Command::new("ps")
+            .args(["-M", "-p", &std::process::id().to_string()])
+            .output()
+            .expect("ps");
+        String::from_utf8_lossy(&out.stdout).lines().count() - 1
+    }
+
+    /// Needs the en->tr and tr->en packs under `OKUMAHANE_MODELS_DIR`. Each round holds the
+    /// session across a release and translates on both the held and the new session, so two
+    /// copies of the models are loaded at once. Once the holder drops it, the released session
+    /// is gone with its worker threads, and memory stops growing after the allocator warms up.
+    #[test]
+    #[ignore = "needs local translation models"]
+    fn released_sessions_return_their_memory_after_the_last_holder() {
+        const ROUNDS: usize = 40;
+        let catalog = catalog_handle(models_dir().to_str().unwrap());
+        let first_english = translate_on(&catalog.session(), "en", "tr", &english());
+        let first_turkish = translate_on(&catalog.session(), "tr", "en", &turkish());
+        let mut resident = Vec::new();
+        let mut threads = Vec::new();
+        for round in 0..=ROUNDS {
+            let held = catalog.session();
+            let released = Arc::downgrade(&held);
+            assert_eq!(translate_on(&held, "en", "tr", &english()), first_english);
+            catalog.prepare_delete("tr".to_owned(), Feature::Core);
+            let current = catalog.session();
+            assert_eq!(
+                translate_on(&current, "tr", "en", &turkish()),
+                first_turkish,
+                "round {round}"
+            );
+            assert_eq!(
+                translate_on(&current, "en", "tr", &english()),
+                first_english,
+                "round {round}"
+            );
+            assert_eq!(
+                translate_on(&held, "tr", "en", &turkish()),
+                first_turkish,
+                "round {round}"
+            );
+            let (both_kib, both_threads) = (resident_kib(), thread_count());
+            drop((held, current));
+            assert!(
+                released.upgrade().is_none(),
+                "round {round}: the released session is still alive"
+            );
+            resident.push(resident_kib());
+            threads.push(thread_count());
+            eprintln!(
+                "round {round}: both sessions {both_kib} KiB / {both_threads} threads, after drop {} KiB / {} threads",
+                resident[round], threads[round]
+            );
+        }
+        assert!(
+            threads[ROUNDS] <= threads[1],
+            "threads grew from {} to {}",
+            threads[1],
+            threads[ROUNDS]
+        );
+        assert!(
+            resident[ROUNDS] <= resident[ROUNDS / 2] + 16 * 1024,
+            "resident memory grew from {} KiB to {} KiB",
+            resident[ROUNDS / 2],
+            resident[ROUNDS]
+        );
     }
 }
 

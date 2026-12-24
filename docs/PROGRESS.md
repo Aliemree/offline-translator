@@ -169,3 +169,9 @@ Kaynak: `.superpowers/sdd/2026-12-23-m3-m4-narration/` (defter, görev raporlar�
 - Testler (inceleme turu 3, e06f47a sonrası): `cargo test --lib ota::` 16/16; `--features scan-eval --example ota_eval` 14/14; clippy temiz. e06f47a'da 15/15 ve 13/13 idi. CI `rust-host` adımı ikisini de koşar.
 - Bilinen risk: translator-ocr `reverse_visual_to_logical` Arapça-Hint ve Fars rakamlarını LTR dizisi saymaz; bu rakamlar ters sırada çıkar (resim ١٢٩٣ → ٣٩٢١). ASCII rakamlar doğru kalır. Arapça-Hint rakamla basılmış her sayı etkilenir; bugünkü Arapça/Farsça OCR yolu da. Kanıt sentetik (tek deneme seti, CER 0,235). Düzeltme O2 (Task 7): `is_ltr_run_char` içine U+0660–U+0669 ve U+06F0–U+06F9 ya da aynı kurala sahip uygulama son işlemi. Spec bölüm 16, madde 11.
 - `ota_eval` yalnız tek sütunlu sayfa okur; manifest `"columns" > 1` reddedilir (Takvîm-i Vekâyi gibi iki sütunlu sayfa için sütun bölme yok).
+
+## 2026-12-24 — B21 inceleme düzeltmeleri: bırakılan oturum boşaltılmaz (masaüstü testleri yeşil; emülatör sonucu aşağıda; Tab A9 bekliyor)
+- Bırakma artık eski oturumda model boşaltmaz; yeni oturum kurulur, plan orada yapılır, eski oturum son tutan bırakınca serbest kalır. Canlı kamera ve ekran çevirisi her çağrıda güncel oturumu kullanır. İptal tutulan eski oturuma da ulaşır. `set_inference_threads` ve katalog değişiklikleri okuyucuları bekletmez. Tüm modelleri bırakma tek oturum yenilemesidir.
+- Testler: 4 yeni etkileşim testi eski kodda kırmızı, yeni kodda yeşil. `cargo test --lib --release` 136/136; modelli `session_release_tests` 10/10.
+- Bellek (masaüstü, 40 tur): iki oturum yüklüyken ~375 MB/10 iş parçacığı, tutan bırakınca ~339 MB/6 iş parçacığı; 40 turda 338,5 → 345,3 MB (tur başına büyüme yok sayılacak kadar küçük).
+- Rapor: `.superpowers/sdd/2026-12-23-scanner-handwriting/arabic-garbage-report.md` "Review fixes".

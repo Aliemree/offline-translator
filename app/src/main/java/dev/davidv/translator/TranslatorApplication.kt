@@ -39,7 +39,6 @@ import dev.davidv.translator.library.memory.EngineReleaser
 import dev.davidv.translator.library.memory.GovernedBookEngine
 import dev.davidv.translator.library.memory.GovernedSpeechCatalog
 import dev.davidv.translator.library.memory.HeavyEngine
-import dev.davidv.translator.library.memory.TranslationModelBudget
 import dev.davidv.translator.library.memory.TranslationWorkers
 import dev.davidv.translator.library.narration.CatalogNarrationSynth
 import dev.davidv.translator.library.narration.LanguageCatalogSpeech
@@ -163,15 +162,7 @@ class TranslatorApplication :
           override fun releaseTranslationLanguage(languageCode: String) =
             catalogRepository.catalog.value.releaseTranslationModels(languageCode)
 
-          // Every model involves a language other than the English pivot, so evicting each of
-          // those languages drops them all.
-          override fun releaseAllTranslationModels() {
-            val catalog = catalogRepository.catalog.value
-            catalog.languageList
-              .map { it.code }
-              .filter { it != TranslationModelBudget.PIVOT }
-              .forEach(catalog::releaseTranslationModels)
-          }
+          override fun releaseAllTranslationModels() = catalogRepository.catalog.value.releaseAllTranslationModels()
         },
       scope = appScope,
       budgetBytes = EngineBudget.budgetBytes(totalMemBytes()),
