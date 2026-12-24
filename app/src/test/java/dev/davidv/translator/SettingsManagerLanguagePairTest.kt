@@ -51,6 +51,37 @@ class SettingsManagerLanguagePairTest {
     context
       .getSharedPreferences("app_settings", Context.MODE_PRIVATE)
       .edit()
+      .putString("main_source_language", "en")
+      .putString("main_target_language", "es")
+      .commit()
+
+    assertEquals(LanguagePairMemory("en", "es", targetChosen = true), SettingsManager(context).settings.value.lastMainPair)
+  }
+
+  @Test
+  fun `an english target stored without the chosen flag is automatic while no default target was chosen`() {
+    context
+      .getSharedPreferences("app_settings", Context.MODE_PRIVATE)
+      .edit()
+      .putString("default_target_language", "en")
+      .putBoolean("default_target_chosen", false)
+      .putString("main_source_language", "es")
+      .putString("main_target_language", "en")
+      .putString("overlay_source_language", "auto")
+      .putString("overlay_target_language", "en")
+      .commit()
+
+    val settings = SettingsManager(context).settings.value
+    assertEquals(LanguagePairMemory("es", "en", targetChosen = false), settings.lastMainPair)
+    assertEquals(false, settings.overlayLanguages?.targetChosen)
+  }
+
+  @Test
+  fun `an english target stored without the chosen flag stays chosen when the default target was chosen`() {
+    context
+      .getSharedPreferences("app_settings", Context.MODE_PRIVATE)
+      .edit()
+      .putString("default_target_language", "en")
       .putString("main_source_language", "es")
       .putString("main_target_language", "en")
       .commit()

@@ -92,6 +92,14 @@ data class OverlayLanguageSelection(
     stored: OverlayLanguageMemory?,
   ): OverlayLanguageMemory = remembered(target != previous.target || (stored?.targetChosen == true && stored.targetCode == target.code))
 
+  /**
+   * The memory stored after the app moved the target to a new default on its own. The target
+   * stays chosen only when it is the chosen [stored] one, so an automatic default never becomes
+   * a remembered pick.
+   */
+  fun rememberedAfterDefaultChange(stored: OverlayLanguageMemory?): OverlayLanguageMemory =
+    remembered(stored?.targetChosen == true && stored.targetCode == target.code)
+
   companion object {
     // The last pair picked in any overlay, while both of its languages are still installed on the
     // side they were picked for; otherwise the defaults. A target the user never picked follows

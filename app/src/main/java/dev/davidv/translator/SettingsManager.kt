@@ -45,6 +45,19 @@ class SettingsManager(
   private val _settings = MutableStateFlow(loadSettings())
   val settings: StateFlow<AppSettings> = _settings.asStateFlow()
 
+  // A pair stored without the chosen flag counts as chosen, except an English target while no
+  // default target was chosen: builds without the flag saved the automatic English fallback too.
+  private fun storedTargetChosen(
+    flagKey: String,
+    targetKey: String,
+    defaultTargetChosen: Boolean,
+  ): Boolean =
+    if (prefs.contains(flagKey)) {
+      prefs.getBoolean(flagKey, true)
+    } else {
+      defaultTargetChosen || prefs.getString(targetKey, null) != "en"
+    }
+
   private fun loadSettings(): AppSettings {
     val defaults = AppSettings()
 
@@ -102,13 +115,13 @@ class SettingsManager(
       OverlayLanguageMemory.parse(
         prefs.getString("overlay_source_language", null),
         prefs.getString("overlay_target_language", null),
-        prefs.getBoolean("overlay_target_chosen", true),
+        storedTargetChosen("overlay_target_chosen", "overlay_target_language", defaultTargetChosen),
       )
     val lastMainPair =
       LanguagePairMemory.parse(
         prefs.getString("main_source_language", null),
         prefs.getString("main_target_language", null),
-        prefs.getBoolean("main_target_chosen", true),
+        storedTargetChosen("main_target_chosen", "main_target_language", defaultTargetChosen),
       )
     val mainInputSplit =
       InputSplit.parse(prefs.getFloat("main_input_split", defaults.mainInputSplit.fraction))

@@ -133,6 +133,7 @@ class TranslatorAccessibilityService : AccessibilityService() {
             selection.withTarget(
               OverlayLanguageSelection.defaults(availability, settingsManager.settings.value, TranslationEntry.ACCESSIBILITY).target,
             ),
+            defaultChange = true,
           )
         }
     }
@@ -277,10 +278,22 @@ class TranslatorAccessibilityService : AccessibilityService() {
     applySelection(selection.withNextReadingOrder())
   }
 
-  private fun applySelection(next: OverlayLanguageSelection) {
+  // [defaultChange] marks a target the app moved to the current default, not a user pick.
+  private fun applySelection(
+    next: OverlayLanguageSelection,
+    defaultChange: Boolean = false,
+  ) {
     val previous = selection
     selection = next
-    settingsManager.update { it.copy(overlayLanguages = next.rememberedAfter(previous, it.overlayLanguages)) }
+    settingsManager.update {
+      val memory =
+        if (defaultChange) {
+          next.rememberedAfterDefaultChange(it.overlayLanguages)
+        } else {
+          next.rememberedAfter(previous, it.overlayLanguages)
+        }
+      it.copy(overlayLanguages = memory)
+    }
     ui.updateToolbarState(selection)
     if (active) {
       handleFullScreenOcr()
