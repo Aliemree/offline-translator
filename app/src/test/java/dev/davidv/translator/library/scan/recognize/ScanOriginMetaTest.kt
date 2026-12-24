@@ -93,8 +93,11 @@ class ScanOriginMetaTest {
 
   @Test
   fun catalogVersionsAreRecognized() {
+    assertTrue(PrintedRecognizer.readByCatalog(PrintedRecognizer.CATALOG_VERSION))
     assertTrue(PrintedRecognizer.readByCatalog("catalog"))
     assertTrue(PrintedRecognizer.readByCatalog("ppocr-catalog"))
+    // Pages stored before the digit runs were put in reading order are not reused.
+    assertFalse(PrintedRecognizer.CATALOG_VERSION in setOf("catalog", "ppocr-catalog"))
     assertFalse(PrintedRecognizer.readByCatalog("latin-v5:7340032"))
     assertFalse(PrintedRecognizer.readByCatalog(null))
   }

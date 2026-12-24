@@ -9,6 +9,7 @@
 use std::num::NonZeroUsize;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use image::{DynamicImage, GrayImage};
@@ -31,12 +32,13 @@ use crate::scan::{
 pub const OTA_OCR_VERSION: &str = "ota-strip-1";
 
 /// Share by which every detected box grows across the line before its strip
-/// is cut, split over its two sides. Zero: the detector's own border and
-/// unclip already keep Naskh dots, harakat and the tails of `ی` and `ن`, and
-/// on the measurement sets any growth costs accuracy (Arabic v5 recognizer,
-/// CER at 0 / 0.05 / 0.10 / 0.15: public-domain pages 0.171 / 0.199 /
-/// 0.236 / 0.257, synthetic lines 0.179 / 0.190 / 0.203 / 0.221), because the
-/// strip takes in ink of the neighbouring lines and its letters shrink.
+/// is cut, split over its two sides. Zero: on the measurement sets any growth
+/// costs accuracy (Arabic v5 recognizer, CER at 0 / 0.05 / 0.10 / 0.15:
+/// public-domain pages 0.171 / 0.199 / 0.236 / 0.257, synthetic lines
+/// 0.179 / 0.190 / 0.203 / 0.221), because the strip takes in ink of the
+/// neighbouring lines and its letters shrink. That CER is taken after
+/// harakat are removed from both sides, so it says nothing about vowel marks
+/// above or below the box; vocalized lines are not covered by it.
 pub(crate) const VERTICAL_GROWTH: f32 = 0.0;
 /// Lowest word confidence read as is.
 pub const OK_THRESHOLD: f32 = 0.80;
@@ -74,10 +76,18 @@ pub struct OtaOcrModels {
 /// Engine built from the last requested model files, kept while the same
 /// files are asked for. The cached value is a complete engine or `None`, so
 /// a poisoned lock is safe to reuse; a running call keeps its own reference.
+/// The lock is never held while models load.
 static OTA_ENGINE: Mutex<Option<(OtaOcrModels, Arc<PpocrEngine>)>> = Mutex::new(None);
 
-/// Drops the cached engine so its models leave memory.
+/// Number of `release_engine` calls so far. An engine whose load began
+/// before a release is used by its caller but not cached, so a release
+/// during a load still leaves memory free afterwards.
+static RELEASES: AtomicU64 = AtomicU64::new(0);
+
+/// Drops the cached engine so its models leave memory. It does not wait for
+/// a model load in progress.
 pub(crate) fn release_engine() {
+    RELEASES.fetch_add(1, Ordering::SeqCst);
     *OTA_ENGINE.lock().unwrap_or_else(PoisonError::into_inner) = None;
 }
 
@@ -96,6 +106,16 @@ pub(crate) struct WordSpan {
 /// Level of a word from its confidence: `Ok` from `OK_THRESHOLD` up unless a
 /// letter gap is suspect, `Unreadable` below `UNREADABLE_THRESHOLD`, `Check`
 /// between.
+///
+/// Module-local copy of the word-level rule the scanner's handwriting path
+/// defines (same thresholds and gap factor, spec 8.3); it takes no lexicon
+/// hit and no options. It is meant to be replaced by that shared rule, not
+/// extended here: `word_level_rule_is_pinned` fixes its thresholds so the two
+/// cannot drift apart unnoticed.
+///
+/// `Ok` is not a reliability claim: on public-domain pages only 68% of `Ok`
+/// words were correct (calibration target 95%), so callers keep the review
+/// styling on `Ok` words too.
 pub(crate) fn word_level(confidence: f32, gap_suspect: bool) -> WordLevel {
     if confidence < UNREADABLE_THRESHOLD {
         WordLevel::Unreadable
@@ -119,6 +139,20 @@ pub fn recognize_ottoman_page(
     recognizer_id: String,
     cancel: Arc<CancelToken>,
 ) -> Result<RecognizedPage, ScanError> {
+    recognize_ottoman_page_with_gaps(models, image_path, recognizer_id, &cancel)
+        .map(|(page, _)| page)
+}
+
+/// `recognize_ottoman_page`, with each word's suspect-gap flag next to the
+/// page: `gaps[l][w]` belongs to `page.lines[l].words[w]`. A flagged word is
+/// `Check` whatever its confidence; the evaluation reads the flag to rescore
+/// words at other thresholds.
+pub fn recognize_ottoman_page_with_gaps(
+    models: OtaOcrModels,
+    image_path: String,
+    recognizer_id: String,
+    cancel: &CancelToken,
+) -> Result<(RecognizedPage, Vec<Vec<bool>>), ScanError> {
     cancel.check()?;
     let engine = ota_engine(&models)?;
     let decoded = decode_processed(Path::new(&image_path))?;
@@ -137,18 +171,21 @@ pub fn recognize_ottoman_page(
     drop(gray);
     let strips = engine.dewarp_strips(&image, &lines, None);
     drop(image);
-    let lines = recognize_strips(&lines, strips, &cancel, |strip| {
+    let (lines, gaps) = recognize_strips(&lines, strips, cancel, |strip| {
         engine
             .recognize_strip_firings(strip, PpocrScript::Arabic)
             .map_err(|_| engine_failed())
     })?;
-    Ok(RecognizedPage {
-        recognizer_id,
-        recognizer_version: recognizer_version(&models),
-        width,
-        height,
-        lines,
-    })
+    Ok((
+        RecognizedPage {
+            recognizer_id,
+            recognizer_version: recognizer_version(&models),
+            width,
+            height,
+            lines,
+        },
+        gaps,
+    ))
 }
 
 fn engine_failed() -> ScanError {
@@ -166,8 +203,11 @@ fn recognizer_version(models: &OtaOcrModels) -> String {
 }
 
 fn ota_engine(models: &OtaOcrModels) -> Result<Arc<PpocrEngine>, ScanError> {
-    let mut cache = OTA_ENGINE.lock().unwrap_or_else(PoisonError::into_inner);
-    if let Some((cached, engine)) = cache.as_ref()
+    let releases = RELEASES.load(Ordering::SeqCst);
+    if let Some((cached, engine)) = OTA_ENGINE
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .as_ref()
         && cached == models
     {
         return Ok(engine.clone());
@@ -200,27 +240,39 @@ fn ota_engine(models: &OtaOcrModels) -> Result<Arc<PpocrEngine>, ScanError> {
             reason: "OCR model cannot be loaded".to_string(),
         })?,
     );
-    *cache = Some((models.clone(), engine.clone()));
+    store_engine(models, &engine, releases);
     Ok(engine)
+}
+
+/// Caches `engine` unless `release_engine` ran since `releases` was read.
+fn store_engine(models: &OtaOcrModels, engine: &Arc<PpocrEngine>, releases: u64) {
+    let mut cache = OTA_ENGINE.lock().unwrap_or_else(PoisonError::into_inner);
+    if RELEASES.load(Ordering::SeqCst) == releases {
+        *cache = Some((models.clone(), engine.clone()));
+    }
 }
 
 /// Reads every strip with `recognize`, checking `cancel` before each line.
 /// `boxes` and `strips` are 1:1; a box without a strip keeps an empty line.
+/// Next to the lines come each word's suspect-gap flags, line by line.
+#[allow(clippy::type_complexity)]
 pub(crate) fn recognize_strips<F>(
     boxes: &[DetectedTextBox],
     strips: Vec<Option<DewarpedStrip>>,
     cancel: &CancelToken,
     mut recognize: F,
-) -> Result<Vec<RecognizedLine>, ScanError>
+) -> Result<(Vec<RecognizedLine>, Vec<Vec<bool>>), ScanError>
 where
     F: FnMut(&DynamicImage) -> Result<Vec<StripChar>, ScanError>,
 {
     let mut lines = Vec::with_capacity(boxes.len());
+    let mut gaps = Vec::with_capacity(boxes.len());
     for (b, strip) in boxes.iter().zip(strips) {
         cancel.check()?;
         let line_quad = quad_of(&b.oriented_box);
         let Some(strip) = strip else {
             lines.push(empty_line(line_quad));
+            gaps.push(Vec::new());
             continue;
         };
         let (w, h) = (strip.image.width(), strip.image.height());
@@ -232,12 +284,17 @@ where
             oriented: b.oriented_box,
         };
         let mut chars: Vec<StripChar> = Vec::new();
-        for (x0, x1) in strip_chunks(&strip.image, MAX_CHUNK_WIDTH) {
+        for StripChunk {
+            x0,
+            x1,
+            word_gap_before,
+        } in strip_chunks(&strip.image, MAX_CHUNK_WIDTH)
+        {
             let chunk = DynamicImage::ImageRgb8(
                 image::imageops::crop_imm(&strip.image, x0, 0, x1 - x0, h).to_image(),
             );
             let read = recognize(&chunk)?;
-            if !chars.is_empty() && !read.is_empty() {
+            if word_gap_before && !chars.is_empty() && !read.is_empty() {
                 chars.push(StripChar {
                     ch: ' ',
                     score: 1.0,
@@ -252,11 +309,8 @@ where
         }
         drop(strip.image);
         let spans = words_rtl(&chars, w as f32);
-        let line_confidence = if chars.is_empty() {
-            0.0
-        } else {
-            chars.iter().map(|c| c.score).sum::<f32>() / chars.len() as f32
-        };
+        let line_confidence = line_confidence(&chars);
+        gaps.push(spans.iter().map(|s| s.gap_suspect).collect());
         let words = spans
             .into_iter()
             .map(|s| RecognizedWord {
@@ -274,7 +328,17 @@ where
             quad: geometry.quad(0.0, w as f32),
         });
     }
-    Ok(lines)
+    Ok((lines, gaps))
+}
+
+/// Mean score of a line's letter firings; whitespace firings, including the
+/// spaces added between strip pieces, do not count. 0 without a letter.
+fn line_confidence(chars: &[StripChar]) -> f32 {
+    let (sum, n) = chars
+        .iter()
+        .filter(|c| !c.ch.is_whitespace())
+        .fold((0.0f32, 0usize), |(s, n), c| (s + c.score, n + 1));
+    if n == 0 { 0.0 } else { sum / n as f32 }
 }
 
 fn empty_line(quad: DocumentQuad) -> RecognizedLine {
@@ -346,14 +410,37 @@ fn band_inset() -> f32 {
     (1.0 - 1.0 / (1.0 + VERTICAL_GROWTH)) * 0.5
 }
 
-/// Column ranges a strip is read in: the whole strip when it is at most
-/// `max_w` wide, otherwise pieces of at most `max_w` cut inside the longest
-/// blank column run in the right half of each piece (the rightmost on a
-/// tie); without a blank column the piece is cut at `max_w`.
-pub(crate) fn strip_chunks(strip: &image::RgbImage, max_w: u32) -> Vec<(u32, u32)> {
+/// A blank column run at a chunk cut separates two words only when it is
+/// longer than this many times the strip's median inner blank run: Naskh
+/// leaves short blank runs inside words after non-joining letters, and
+/// those runs set the median on a typical line.
+const WORD_GAP_FACTOR: f32 = 2.0;
+
+/// One piece of a strip read in a pass: columns `x0..x1`, and whether the
+/// cut at `x0` falls in a gap between words (so a space joins the piece to
+/// the one before it).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct StripChunk {
+    pub x0: u32,
+    pub x1: u32,
+    pub word_gap_before: bool,
+}
+
+/// Pieces a strip is read in: the whole strip when it is at most `max_w`
+/// wide, otherwise pieces of at most `max_w` cut inside the longest blank
+/// column run in the right half of each piece (the rightmost on a tie);
+/// without a blank column the piece is cut at `max_w`. A cut is a word gap
+/// only inside a blank run longer than `WORD_GAP_FACTOR` times the median
+/// length of the strip's blank runs between ink; a cut through ink or in a
+/// shorter run joins the two pieces without a space.
+pub(crate) fn strip_chunks(strip: &image::RgbImage, max_w: u32) -> Vec<StripChunk> {
     let (w, h) = strip.dimensions();
     if w <= max_w || max_w < 2 {
-        return vec![(0, w)];
+        return vec![StripChunk {
+            x0: 0,
+            x1: w,
+            word_gap_before: false,
+        }];
     }
     let blank: Vec<bool> = match ink_threshold(strip) {
         Some(threshold) => (0..w)
@@ -361,8 +448,10 @@ pub(crate) fn strip_chunks(strip: &image::RgbImage, max_w: u32) -> Vec<(u32, u32
             .collect(),
         None => vec![false; w as usize],
     };
+    let word_gap = median_inner_run(&blank).map(|m| m as f32 * WORD_GAP_FACTOR);
     let mut chunks = Vec::new();
     let mut start = 0;
+    let mut gap_before = false;
     while w - start > max_w {
         let (lo, hi) = (start + max_w / 2, start + max_w);
         let mut best: Option<(u32, u32)> = None; // (run length, cut column)
@@ -382,11 +471,49 @@ pub(crate) fn strip_chunks(strip: &image::RgbImage, max_w: u32) -> Vec<(u32, u32
             }
         }
         let cut = best.map_or(hi, |(_, c)| c.max(start + 1));
-        chunks.push((start, cut));
+        chunks.push(StripChunk {
+            x0: start,
+            x1: cut,
+            word_gap_before: gap_before,
+        });
+        gap_before = match (best, word_gap) {
+            (Some((len, _)), Some(limit)) => len as f32 > limit,
+            _ => false,
+        };
         start = cut;
     }
-    chunks.push((start, w));
+    chunks.push(StripChunk {
+        x0: start,
+        x1: w,
+        word_gap_before: gap_before,
+    });
     chunks
+}
+
+/// Median length of the blank column runs that have ink on both sides.
+fn median_inner_run(blank: &[bool]) -> Option<u32> {
+    let mut runs = Vec::new();
+    let mut run: Option<u32> = None;
+    let mut seen_ink = false;
+    for &b in blank {
+        match (b, run) {
+            (true, Some(n)) => run = Some(n + 1),
+            (true, None) if seen_ink => run = Some(1),
+            (true, None) => {}
+            (false, r) => {
+                if let Some(n) = r {
+                    runs.push(n);
+                }
+                run = None;
+                seen_ink = true;
+            }
+        }
+    }
+    if runs.is_empty() {
+        return None;
+    }
+    runs.sort_unstable();
+    Some(runs[runs.len() / 2])
 }
 
 fn luma(p: &image::Rgb<u8>) -> u8 {
@@ -497,6 +624,13 @@ fn visual_words(chars: &[StripChar]) -> Vec<Range<usize>> {
     words
 }
 
+/// Position and score of the space between visual word `left` and the next
+/// visual word: the first whitespace firing after `left`, which ended it.
+fn space_after(chars: &[StripChar], words: &[Range<usize>], left: usize) -> (f32, f32) {
+    let space = &chars[words[left].end];
+    (space.at, space.score)
+}
+
 /// Indices of one visual word's characters in logical order: the word's
 /// units reversed, where a forward run (with joiners between forward
 /// characters) is one unit and every other character is a unit of its own.
@@ -529,6 +663,13 @@ fn logical_letters(chars: &[StripChar], word: Range<usize>) -> Vec<usize> {
 /// a Latin word is read with the Arabic text around it, so `sene 1326
 /// Paris'de` keeps its order.
 fn logical_word_order(chars: &[StripChar], words: &[Range<usize>]) -> Vec<usize> {
+    logical_tokens(chars, words).into_iter().flatten().collect()
+}
+
+/// Reading-order tokens of the visual words, as in `logical_word_order`:
+/// each token is a range of visual word indices, a lone word or a Latin
+/// phrase whose words keep their left-to-right order.
+fn logical_tokens(chars: &[StripChar], words: &[Range<usize>]) -> Vec<Range<usize>> {
     let latin = |w: &Range<usize>| {
         chars[w.clone()]
             .iter()
@@ -559,26 +700,38 @@ fn logical_word_order(chars: &[StripChar], words: &[Range<usize>]) -> Vec<usize>
             i += 1;
         }
     }
-    tokens.into_iter().rev().flatten().collect()
+    tokens.reverse();
+    tokens
 }
 
 /// Logical (reading) order of a strip's visual firings, each character with
 /// its own `at` and score; words are separated by one space that carries the
-/// first whitespace firing between them. Same order as `words_rtl`, one
-/// entry per character, for callers that place letters rather than words.
+/// whitespace firing between the two words where they meet on the strip
+/// (`space_after`). Same order as `words_rtl`, one entry per character, for
+/// callers that place letters rather than words.
 #[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn to_logical(chars: &[StripChar]) -> Vec<(char, f32, f32)> {
     let words = visual_words(chars);
-    let order = logical_word_order(chars, &words);
+    let tokens = logical_tokens(chars, &words);
     let mut out = Vec::new();
-    for (k, &wi) in order.iter().enumerate() {
-        if k > 0 {
-            let gap = order[k - 1].min(wi);
-            let space = &chars[words[gap].end];
-            out.push((' ', space.at, space.score));
-        }
+    let push_word = |out: &mut Vec<(char, f32, f32)>, wi: usize| {
         for i in logical_letters(chars, words[wi].clone()) {
             out.push((chars[i].ch, chars[i].at, chars[i].score));
+        }
+    };
+    for (k, token) in tokens.iter().enumerate() {
+        if k > 0 {
+            // The previous token lies to the right: the two meet at this
+            // token's rightmost word.
+            let (at, score) = space_after(chars, &words, token.end - 1);
+            out.push((' ', at, score));
+        }
+        for wi in token.clone() {
+            if wi > token.start {
+                let (at, score) = space_after(chars, &words, wi - 1);
+                out.push((' ', at, score));
+            }
+            push_word(&mut out, wi);
         }
     }
     out
@@ -728,6 +881,9 @@ fn median_height(boxes: &[DetectedTextBox]) -> f32 {
 /// `MERGE_OVERLAP` median heights and a horizontal gap below `MERGE_GAP`
 /// median heights. A joined box is axis-aligned and carries no contour, so
 /// its strip is cut along the box.
+///
+/// Module-local line repair, the same rule as the scanner's handwriting line
+/// merge; it is meant to be replaced by that shared function.
 pub(crate) fn merge_line_fragments(boxes: &[DetectedTextBox]) -> Vec<DetectedTextBox> {
     let median = median_height(boxes);
     let mut sorted: Vec<&DetectedTextBox> = boxes.iter().collect();
@@ -761,6 +917,9 @@ pub(crate) fn merge_line_fragments(boxes: &[DetectedTextBox]) -> Vec<DetectedTex
 /// `round(height / median)` lines at the rows with the least ink near the
 /// expected line borders. Tilted boxes (over about 3°) are left whole: a
 /// horizontal projection does not follow their lines.
+///
+/// Module-local line repair, the same rule as the scanner's handwriting line
+/// split; it is meant to be replaced by that shared function.
 pub(crate) fn split_tall_boxes(
     boxes: Vec<DetectedTextBox>,
     gray: &GrayImage,
@@ -1110,7 +1269,7 @@ mod tests {
             src_map: None,
         });
         let cancel = CancelToken::new();
-        let lines = recognize_strips(&boxes, vec![strip], &cancel, |_| {
+        let (lines, _) = recognize_strips(&boxes, vec![strip], &cancel, |_| {
             Ok(firings("دج با", 0.1, 0.35))
         })
         .expect("lines");
@@ -1156,7 +1315,7 @@ mod tests {
             image,
             src_map: None,
         });
-        let lines = recognize_strips(&boxes, vec![strip], &CancelToken::new(), |_| {
+        let (lines, _) = recognize_strips(&boxes, vec![strip], &CancelToken::new(), |_| {
             Ok(firings("دج با", 0.1, 0.9))
         })
         .expect("lines");
@@ -1167,22 +1326,29 @@ mod tests {
         assert!((lq.top_left.y - 12.0).abs() < 1e-3 && (lq.bottom_left.y - 36.0).abs() < 1e-3);
     }
 
-    #[test]
-    fn long_strip_is_read_in_chunks_with_positions_on_the_strip() {
-        // 2000 px strip: ink everywhere except a blank gap at 1000..1040.
+    /// 2000 × 48 strip with ink in every fourth column (3 px blank runs
+    /// inside words) and, with `gap`, one wide blank gap.
+    fn dotted_strip(gap: Option<std::ops::Range<u32>>) -> image::RgbImage {
         let mut image = image::RgbImage::from_pixel(2000, 48, image::Rgb([240, 240, 240]));
-        for x in (0..2000).filter(|x| !(1000..1040).contains(x) && x % 4 == 0) {
+        for x in (0..2000).filter(|x| !gap.as_ref().is_some_and(|g| g.contains(x)) && x % 4 == 0) {
             for y in 10..38 {
                 image.put_pixel(x, y, image::Rgb([10, 10, 10]));
             }
         }
+        image
+    }
+
+    #[test]
+    fn long_strip_is_read_in_chunks_with_positions_on_the_strip() {
+        // The first cut falls in a 3 px run inside a word, the second in
+        // the 40 px gap at 1600..1640.
         let boxes = vec![rect_box(0, 0, 2000, 48)];
         let strip = Some(DewarpedStrip {
-            image,
+            image: dotted_strip(Some(1600..1640)),
             src_map: None,
         });
         let mut widths = Vec::new();
-        let lines = recognize_strips(&boxes, vec![strip], &CancelToken::new(), |chunk| {
+        let (lines, _) = recognize_strips(&boxes, vec![strip], &CancelToken::new(), |chunk| {
             widths.push(chunk.width());
             // One two-letter word in the middle of every chunk.
             Ok(vec![
@@ -1202,12 +1368,104 @@ mod tests {
         assert_eq!(widths.len(), 3, "{widths:?}");
         assert!(widths.iter().all(|w| *w <= 960), "{widths:?}");
         let words = &lines[0].words;
-        assert_eq!(words.len(), 3);
-        // Logical order runs right to left: the first word sits in the
-        // rightmost chunk.
+        // The rightmost chunk is a word of its own; the first two pieces
+        // join without a space.
+        assert_eq!(words.len(), 2, "{words:?}");
+        assert_eq!(words[0].text, "اب");
+        assert_eq!(words[1].text, "اباب");
         let centre = |w: &RecognizedWord| (w.quad.top_left.x + w.quad.top_right.x) * 0.5;
-        assert!(centre(&words[0]) > centre(&words[1]) && centre(&words[1]) > centre(&words[2]));
-        assert!(words.iter().all(|w| w.text == "اب"));
+        assert!(centre(&words[0]) > centre(&words[1]));
+    }
+
+    #[test]
+    fn chunk_cut_in_an_inner_word_gap_adds_no_space() {
+        // Only 3 px runs: every cut is inside a word.
+        let chunks = strip_chunks(&dotted_strip(None), 960);
+        assert!(chunks.len() >= 3, "{chunks:?}");
+        assert!(chunks.iter().all(|c| !c.word_gap_before), "{chunks:?}");
+        assert!(chunks.windows(2).all(|p| p[0].x1 == p[1].x0));
+        // A wide gap in the cut window is a word gap.
+        let chunks = strip_chunks(&dotted_strip(Some(700..740)), 960);
+        assert!(chunks[1].word_gap_before, "{chunks:?}");
+        assert!((700..740).contains(&chunks[1].x0), "{chunks:?}");
+        // A strip without measurable ink is cut at the width limit, no space.
+        let flat = image::RgbImage::from_pixel(2000, 48, image::Rgb([200, 200, 200]));
+        let chunks = strip_chunks(&flat, 960);
+        assert_eq!(chunks[1].x0, 960);
+        assert!(!chunks[1].word_gap_before);
+    }
+
+    #[test]
+    fn line_confidence_counts_letters_only() {
+        let mut chars = firings("دج با", 0.1, 0.5);
+        chars[2].score = 1.0;
+        assert!((line_confidence(&chars) - 0.5).abs() < 1e-6);
+        assert_eq!(line_confidence(&firings("  ", 0.1, 1.0)), 0.0);
+        assert_eq!(line_confidence(&[]), 0.0);
+    }
+
+    #[test]
+    fn space_between_tokens_comes_from_where_they_meet() {
+        // Visual: Arabic word 0, Latin words 1 and 2, Arabic word 3; logical
+        // order 3, (1 2), 0. Every whitespace firing has its own score.
+        let mut chars = firings("دج ab cd اب", 0.1, 0.9);
+        for (i, c) in chars.iter_mut().enumerate() {
+            if c.ch == ' ' {
+                c.score = 0.1 * i as f32;
+            }
+        }
+        let spaces: Vec<(f32, f32)> = to_logical(&chars)
+            .into_iter()
+            .filter(|(c, _, _)| *c == ' ')
+            .map(|(_, at, score)| (at, score))
+            .collect();
+        assert_eq!(logical_text(&chars), "با ab cd جد");
+        // 3 | (1 2): words 2 and 3 meet at the space at index 8; inside the
+        // phrase the space at index 5; (1 2) | 0: the space at index 2.
+        let expected: Vec<(f32, f32)> = [8, 5, 2]
+            .iter()
+            .map(|&i| (chars[i].at, chars[i].score))
+            .collect();
+        assert_eq!(spaces.len(), 3);
+        for (got, want) in spaces.iter().zip(&expected) {
+            assert!(
+                (got.0 - want.0).abs() < 1e-6 && (got.1 - want.1).abs() < 1e-6,
+                "{spaces:?} vs {expected:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn upstream_digit_rule_revision_is_pinned() {
+        // `book_ocr::restore_eastern_digit_runs` undoes one upstream RTL rule
+        // and the strip path keeps the same digit order; a new translator-rs
+        // revision must be checked for that rule before this pin moves. A
+        // lock without any translator-rs git source is a local path build.
+        let lock = include_str!("../../Cargo.lock");
+        let pinned = format!(
+            "translator-rs.git#{}",
+            crate::book_ocr::UPSTREAM_DIGIT_RULE_REV
+        );
+        let sources: Vec<&str> = lock
+            .lines()
+            .filter(|l| l.contains("translator-rs.git#"))
+            .collect();
+        assert!(
+            sources.iter().all(|l| l.contains(&pinned)),
+            "translator-rs moved: re-check ppocr::reverse_visual_to_logical for Arabic-Indic digits"
+        );
+    }
+
+    #[test]
+    fn word_level_rule_is_pinned() {
+        // Spec 8.3 values; the shared handwriting rule uses the same ones.
+        assert_eq!(OK_THRESHOLD, 0.80);
+        assert_eq!(UNREADABLE_THRESHOLD, 0.45);
+        assert_eq!(GAP_FACTOR, 2.5);
+        assert_eq!(word_level(0.799, false), WordLevel::Check);
+        assert_eq!(word_level(0.80, true), WordLevel::Check);
+        assert_eq!(word_level(0.45, false), WordLevel::Check);
+        assert_eq!(word_level(0.449, true), WordLevel::Unreadable);
     }
 
     #[test]
@@ -1270,13 +1528,13 @@ mod tests {
     /// listed in `OKUMAHANE_OTA_LINES`, colon-separated) with the PP-OCRv5
     /// detector and Arabic recognizer under `OKUMAHANE_OCR_MODELS`. The strip
     /// path must stay within 0.05 CER of the book OCR path on the same line,
-    /// and its word boxes must sit on the words they read: each recognized
-    /// box is compared with the union of the ground-truth word boxes it
-    /// covers (more than half of a word's width), and the mean IoU must reach
-    /// 0.6. Comparing with that union keeps a word the recognizer joins to
-    /// its neighbour (a missed space) a recognition error, not a box error;
-    /// the best IoU of every ground-truth word is printed as well. Synthetic
-    /// CER is optimistic.
+    /// and the word boxes must reach a mean IoU of 0.6 over the ground-truth
+    /// words, each ground-truth word scored with its best-overlapping
+    /// recognized box. A word the recognizer drops or joins to a neighbour
+    /// scores low here, so this gate covers recognition as well as box
+    /// placement. The IoU of each recognized box with the union of the
+    /// ground-truth words it covers is printed as a placement-only figure.
+    /// Synthetic CER is optimistic.
     #[test]
     #[ignore = "needs local OCR models and synthetic line fixtures"]
     fn recognizes_synthetic_ottoman_line() {
@@ -1396,9 +1654,12 @@ mod tests {
             let mean = placed.iter().sum::<f32>() / placed.len().max(1) as f32;
             let per_truth = ious.iter().sum::<f32>() / ious.len().max(1) as f32;
             eprintln!(
-                "  box IoU per recognized word {placed:?}, mean {mean:.3}; per ground-truth word mean {per_truth:.3}"
+                "  IoU per ground-truth word mean {per_truth:.3}; placement only (recognized box vs covered truth) {placed:?}, mean {mean:.3}"
             );
-            assert!(mean >= 0.6, "mean IoU {mean}: {placed:?}");
+            assert!(
+                per_truth >= 0.6,
+                "mean IoU over ground-truth words {per_truth}: {ious:?}"
+            );
         }
     }
 }

@@ -333,7 +333,9 @@ jobs:
 
     # Gates on a finished run with finite metrics, not on a CER target:
     # synthetic CER is optimistic and only tracks regressions.
-    - name: Arabic baseline on the synthetic Ottoman set
+    # The strip path (`--engine arabic-v5`: Ottoman recognizer, chunking,
+    # letter band, logical order) runs on the same set and models.
+    - name: Arabic baseline and Ottoman strip path on the synthetic Ottoman set
       run: |
         docker run --rm \
           -v ${{ github.workspace }}:/build/build/dev.davidv.translator/ \
@@ -341,24 +343,24 @@ jobs:
           --user $(id -u):$(id -g) \
           ${{ steps.img.outputs.tag }} \
           bash -euo pipefail -c '
-            cargo run --manifest-path app/src/main/bindings/Cargo.toml --features scan-eval \
-              --example ota_eval -- --set eval-data/ota/s1-smoke --mode ocr --engine baseline-ar \
-              --models eval-data/ota/models --out eval-data/ota/s1-smoke-report.json
+            for engine in baseline-ar arabic-v5; do
+              cargo run --manifest-path app/src/main/bindings/Cargo.toml --features scan-eval \
+                --example ota_eval -- --set eval-data/ota/s1-smoke --mode ocr --engine "$engine" \
+                --models eval-data/ota/models --out "eval-data/ota/s1-smoke-$engine.json"
+            done
           '
         python - <<'EOF'
         import json, math
-        report = json.load(open("eval-data/ota/s1-smoke-report.json"))
         manifest = json.load(open("eval-data/ota/s1-smoke/manifest.json"))
-        assert report["label"] == "synthetic", report["label"]
         expected = manifest["count"] + manifest["pages"]
-        assert report["items"] == expected == len(manifest["items"]), (report["items"], expected)
 
         def check(node, path):
             # Every number is finite; a null is allowed only next to a
-            # "<key>_reason" string that says why the engine has no value.
+            # "<key>_reason" string that says why the engine has no value
+            # (a reason is itself null when its value is present).
             if isinstance(node, dict):
                 for key, value in node.items():
-                    if value is None:
+                    if value is None and not key.endswith("_reason"):
                         assert isinstance(node.get(key + "_reason"), str), f"{path}.{key} is null without a reason"
                     check(value, f"{path}.{key}")
             elif isinstance(node, list):
@@ -367,8 +369,16 @@ jobs:
             elif isinstance(node, (int, float)) and not isinstance(node, bool):
                 assert math.isfinite(node), (path, node)
 
-        check(report, "report")
-        print({k: report[k] for k in ("cer", "wer", "cer_folded", "ms_per_page", "no_boxes", "empty_hyp")})
+        for engine in ("baseline-ar", "arabic-v5"):
+            report = json.load(open(f"eval-data/ota/s1-smoke-{engine}.json"))
+            assert report["engine"] == engine, report["engine"]
+            assert report["label"] == "synthetic", report["label"]
+            assert report["items"] == expected == len(manifest["items"]), (report["items"], expected)
+            check(report, engine)
+            if engine == "arabic-v5":
+                # Word levels exist on the strip path.
+                assert report["words"] > 0 and report["flag_rate"] is not None, report["words"]
+            print(engine, {k: report[k] for k in ("cer", "wer", "cer_folded", "ms_per_page", "no_boxes", "empty_hyp", "calibration", "flag_rate", "digits")})
         EOF
 
     - name: Upload Ottoman smoke report
@@ -377,7 +387,8 @@ jobs:
       with:
         name: ota-smoke-report
         path: |
-          eval-data/ota/s1-smoke-report.json
+          eval-data/ota/s1-smoke-baseline-ar.json
+          eval-data/ota/s1-smoke-arabic-v5.json
           eval-data/ota/s1-smoke/manifest.json
           eval-data/ota/s6-smoke/manifest.json
         if-no-files-found: ignore

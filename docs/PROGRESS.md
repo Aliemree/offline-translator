@@ -346,3 +346,12 @@ Kaynak: `.superpowers/sdd/2026-12-23-m3-m4-narration/` (defter, görev raporlar�
 - Kök neden: kırmızı yakalama testi model iyileştirmesi değil, Compose test kuralıydı. Kural, uygulamanın efektlerini yalnız test Compose'u beklerken çalıştırır; MainActivity "Optimizing models" ekranında kalıyordu.
 - Tur (`~/OkumaHane-ekranlar/m5-m7/03-kamera/duzeltme-1/`, tablet yatay + telefon dikey, yazı 1,3 ve 2,0): ret ekranında Geri, Geri ile çeviri ekranına dönüş, yazılamaz geçici klasörle kayıt hatası uyarısı, başarılı yakalama → kırpma → iptal (fotoğraf ve kırpma çıktısı silindi), yazı 2,0'da alt sıra.
 - Bekliyor: gerçek dolu depolama ve TalkBack duyurusu, gerçek kamera, Tab A9.
+
+## 2026-12-25 — Osmanlıca O1 Task 7 düzeltme turu 1 (Mac birim + Mac model ölçümü; cihaz değil; Tab A9 bekliyor)
+- Düzeltildi: önbellekteki eski OCR sayfaları ters rakamla kalmasın diye `NORMALIZER_REVISION` 10, tarayıcı katalog sürümü `catalog-2` (DECISIONS). Rakam düzeltmesinin upstream ön koşulu `Cargo.lock` revizyon testiyle bağlı.
+- Düzeltildi: parça kesimine boşluk yalnız kelime arası genişlikte boş koşuda eklenir; satır güveni boşlukları saymaz; mantıksal sıradaki boşluk, iki kelimenin şeritte buluştuğu yerdeki ateşlemeyi taşır (Latin ifade arası); motor kilit dışında yüklenir.
+- `ota_eval`: rakam geri çağırımı (`digits`), `gt_marks`, şüpheli aralık bayrağı `--tune`'a gerçek değerle geçer; boş değerlerin `_reason` alanı var. CI `--engine arabic-v5`'i de koşar.
+- Testler (Mac): `ota:: book_ocr scan::` 180 geçti / 8 yok sayıldı; yeni 5 davranış testi düzeltme kapalıyken kırmızıydı; `ota_eval` 22; clippy kendi kodda temiz (TE `book_ocr.rs` clone_on_copy dışında); rustfmt temiz. Kotlin `library.text/scan/ottoman` 38 sınıf, 530 test, 0 hata (Robolectric). İlk koşuda `PageEditorViewModelTest.accessibilityMovesToFrontAndEnd` makine yükünde 10 s süre sınırına takıldı; boşta yeniden koşuda geçti.
+- Ölçüm (Mac, release; sentetik CER iyimserdir): S1 550 öğe taban 0,178 / şerit 0,179; S3 5 sayfa (2 eser, ajan okuması, insan doğrulaması yok) taban 0,165 / şerit 0,171 (fark değil). Rakam geri çağırımı S1 0,705 / 0,695, S3 0,951 / 0,902. Kalibrasyon S1 0,855, S3 0,683; S3 `--tune` en iyi 0,781 @ 0,94. Sentetik 55 öğelik CI seti: taban 0,220, şerit 0,226.
+- AÇIK: sentetik satır testinde brief'in IoU kapısı satır 8'de 0,570 (< 0,6). Kök neden tanıma (boşluk ve tire ateşlenmiyor), kutu değil. Yok sayılan test bu satırda kırmızı.
+- Bekliyor: harekeli alt set ölçümü; Arapça/Farsça kitapta rakam düzeltmesi ölçümü; S4; Tab A9.

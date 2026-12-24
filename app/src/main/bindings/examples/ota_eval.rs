@@ -38,7 +38,18 @@
 //! (`null` when none does). The recognizer's own thresholds do not change.
 //!
 //! Digits are compared as Arabic-Indic digits on both sides, so ground truth
-//! typed with `0`–`9` matches a page printed with `٠`–`٩`.
+//! typed with `0`–`9` matches a page printed with `٠`–`٩`. `digits` counts
+//! the ground-truth digits and those the character alignment pairs with the
+//! same digit in the hypothesis (`recall`): CER shows that numbers are
+//! wrong, `digits.recall` how many of their digits survive at all.
+//!
+//! `eval_normalize` removes harakat (U+064B–U+065F, U+0670) on both sides,
+//! so no rate here measures vowel marks; `gt_marks` counts the marks the
+//! raw ground truth holds, to show how little a set exercises them.
+//!
+//! A set whose manifest says `"label": "no-human-check"` (S3) has no usable
+//! label of its own: pass `--label public-domain` (or the set's real label)
+//! and the report adds the note that the ground truth is unchecked.
 //!
 //! Report fields: `cer`, `wer` (on normalized text; with `--latin-fold` also
 //! circumflex-folded), `wer_joined` (as `wer`, but a run of adjacent words
@@ -71,7 +82,7 @@ use std::time::Instant;
 
 use bindings::book_ocr::restore_eastern_digit_runs;
 use bindings::ota::normalize::{eval_normalize, fold_latin_circumflex, fold_presentation_forms};
-use bindings::ota::ocr::{OK_THRESHOLD, OtaOcrModels, recognize_ottoman_page};
+use bindings::ota::ocr::{OK_THRESHOLD, OtaOcrModels, recognize_ottoman_page_with_gaps};
 use bindings::scan::{CancelToken, RecognizedPage, WordLevel};
 use serde_json::{Value, json};
 use translator::PpocrScript;
@@ -386,9 +397,19 @@ fn ota_models(models: &Path) -> Result<OtaOcrModels, String> {
     })
 }
 
+/// A recognized word as the evaluation scores it.
+#[derive(Debug, Clone)]
+struct EvalWord {
+    text: String,
+    level: WordLevel,
+    confidence: f32,
+    gap_suspect: bool,
+}
+
 /// Page text (lines in the recognizer's reading order, words in logical
-/// order) and every word with its level and confidence.
-fn page_text(page: &RecognizedPage) -> (String, Vec<(String, WordLevel, f32)>) {
+/// order) and every word with its level, confidence and suspect-gap flag
+/// (`gaps[l][w]` for `page.lines[l].words[w]`).
+fn page_text(page: &RecognizedPage, gaps: &[Vec<bool>]) -> (String, Vec<EvalWord>) {
     let text = page
         .lines
         .iter()
@@ -405,10 +426,43 @@ fn page_text(page: &RecognizedPage) -> (String, Vec<(String, WordLevel, f32)>) {
     let words = page
         .lines
         .iter()
-        .flat_map(|l| &l.words)
-        .map(|w| (w.text.clone(), w.level, w.confidence))
+        .enumerate()
+        .flat_map(|(l, line)| {
+            line.words
+                .iter()
+                .enumerate()
+                .map(move |(w, word)| EvalWord {
+                    text: word.text.clone(),
+                    level: word.level,
+                    confidence: word.confidence,
+                    gap_suspect: gaps.get(l).and_then(|g| g.get(w)).copied().unwrap_or(false),
+                })
+        })
         .collect();
     (text, words)
+}
+
+/// Ground-truth digits and how many of them the character alignment pairs
+/// with the same digit in `hyp`. Both sides are normalized text.
+fn digit_matches(gt: &str, hyp: &str) -> (usize, usize) {
+    let is_digit = |c: char| {
+        c.is_ascii_digit()
+            || ('\u{0660}'..='\u{0669}').contains(&c)
+            || ('\u{06F0}'..='\u{06F9}').contains(&c)
+    };
+    let total = gt.chars().filter(|&c| is_digit(c)).count();
+    let matched = metrics::align_chars(gt, hyp)
+        .into_iter()
+        .filter(|pair| matches!(pair, (Some(g), Some(h)) if g == h && is_digit(*g)))
+        .count();
+    (total, matched)
+}
+
+/// Harakat in raw ground truth: the marks `eval_normalize` removes.
+fn mark_count(raw: &str) -> usize {
+    raw.chars()
+        .filter(|c| ('\u{064B}'..='\u{065F}').contains(c) || *c == '\u{0670}')
+        .count()
 }
 
 /// Whether each hypothesis word is correct: a minimal word alignment pairs it
@@ -644,6 +698,8 @@ fn run(args: &Args) -> Result<Value, String> {
     let load_ms = t_load.elapsed().as_secs_f64() * 1000.0;
     let mut hyps_unrestored = Vec::new();
     let mut flagged_words: Vec<(WordLevel, f32, bool)> = Vec::new();
+    let mut scored_words: Vec<ScoredWord> = Vec::new();
+    let (mut digits_total, mut digits_matched, mut gt_marks) = (0usize, 0usize, 0usize);
 
     let (mut gts, mut hyps) = (Vec::new(), Vec::new());
     let (mut gts_folded, mut hyps_folded) = (Vec::new(), Vec::new());
@@ -666,14 +722,14 @@ fn run(args: &Args) -> Result<Value, String> {
             }
             Recognizer::Strip(models) => {
                 t = Instant::now();
-                let page = recognize_ottoman_page(
+                let (page, gaps) = recognize_ottoman_page_with_gaps(
                     models.clone(),
                     item.image.to_string_lossy().into_owned(),
                     "ottoman-print".to_string(),
-                    CancelToken::new(),
+                    &CancelToken::new(),
                 )
                 .map_err(|e| format!("{}: {e}", item.image.display()))?;
-                let (text, words) = page_text(&page);
+                let (text, words) = page_text(&page, &gaps);
                 (text, page.lines.len(), words)
             }
         };
@@ -686,19 +742,28 @@ fn run(args: &Args) -> Result<Value, String> {
             hyp = fold_latin_circumflex(&hyp);
         }
         add_confusion(&mut confusion, &gt, &hyp);
-        let mut item_words: Vec<(String, WordLevel, f32)> = Vec::new();
-        for (text, level, confidence) in &words {
-            let mut norm = eval_normalize(text);
+        let (n_digits, n_matched) = digit_matches(&gt, &hyp);
+        digits_total += n_digits;
+        digits_matched += n_matched;
+        gt_marks += mark_count(&gt_raw);
+        let mut item_words: Vec<(String, &EvalWord)> = Vec::new();
+        for word in &words {
+            let mut norm = eval_normalize(&word.text);
             if args.latin_fold {
                 norm = fold_latin_circumflex(&norm);
             }
             for token in norm.split_whitespace() {
-                item_words.push((token.to_string(), *level, *confidence));
+                item_words.push((token.to_string(), word));
             }
         }
         let tokens: Vec<String> = item_words.iter().map(|w| w.0.clone()).collect();
-        for (w, correct) in item_words.iter().zip(word_correctness(&gt, &tokens)) {
-            flagged_words.push((w.1, w.2, correct));
+        for ((_, w), correct) in item_words.iter().zip(word_correctness(&gt, &tokens)) {
+            flagged_words.push((w.level, w.confidence, correct));
+            scored_words.push(ScoredWord {
+                confidence: w.confidence,
+                gap_suspect: w.gap_suspect,
+                correct,
+            });
         }
         let hyp_chars = char_count(&hyp);
         empty_hyp += usize::from(hyp_chars == 0);
@@ -735,24 +800,39 @@ fn run(args: &Args) -> Result<Value, String> {
             Value::Null
         }
     };
-    let flag_reason = if strip { Value::Null } else { json!(no_flags) };
+    let flag_reason = |v: f64| {
+        if !strip {
+            json!(no_flags)
+        } else if v.is_finite() {
+            Value::Null
+        } else {
+            json!("no word to score: none left Ok, or none recognized")
+        }
+    };
     let cer_unrestored = if strip {
         Value::Null
     } else {
         finite_or_null(set_rate(&gts, &hyps_unrestored, metrics::cer, char_count))
     };
-    let tune = if args.tune {
-        let words: Vec<ScoredWord> = flagged_words
-            .iter()
-            .map(|&(level, confidence, correct)| ScoredWord {
-                confidence,
-                gap_suspect: level != WordLevel::Ok && confidence >= OK_THRESHOLD,
-                correct,
-            })
-            .collect();
-        tune_report(&words)
+    let cer_unrestored_reason = if strip {
+        json!("the strip path orders digits from the firings; there is no unrestored text")
     } else {
         Value::Null
+    };
+    let (tune, tune_reason) = if !args.tune {
+        (Value::Null, json!("--tune not given"))
+    } else if !strip {
+        (
+            Value::Null,
+            json!("baseline-ar reports line confidence only, no word-level flags"),
+        )
+    } else {
+        (tune_report(&scored_words), Value::Null)
+    };
+    let digit_recall = if digits_total == 0 {
+        f64::NAN
+    } else {
+        digits_matched as f64 / digits_total as f64
     };
     Ok(json!({
         "set": set_name(&args.set),
@@ -771,16 +851,25 @@ fn run(args: &Args) -> Result<Value, String> {
         "wer_joined": finite_or_null(wer_joined),
         "cer_folded": finite_or_null(cer_folded),
         "cer_unrestored_digits": cer_unrestored,
+        "cer_unrestored_digits_reason": cer_unrestored_reason,
+        "digits": {
+            "gt": digits_total,
+            "matched": digits_matched,
+            "recall": finite_or_null(digit_recall),
+            "recall_reason": if digits_total == 0 { json!("no digit in the ground truth") } else { Value::Null },
+        },
+        "gt_marks": gt_marks,
         "empty_hyp": empty_hyp,
         "no_boxes": no_boxes,
         "no_boxes_rate": no_boxes as f64 / items.len() as f64,
         "confusion": confusion_json(&confusion),
         "calibration": flag_value(calibration),
-        "calibration_reason": flag_reason.clone(),
+        "calibration_reason": flag_reason(calibration),
         "flag_rate": flag_value(flag_rate),
-        "flag_rate_reason": flag_reason,
+        "flag_rate_reason": flag_reason(flag_rate),
         "words": flagged_words.len(),
         "tune": tune,
+        "tune_reason": tune_reason,
         "ms_per_page": finite_or_null(mean(&times)),
         "load_ms": load_ms,
         "peak_rss_mb": peak_rss_mb().map(finite_or_null).unwrap_or(Value::Null),
@@ -979,6 +1068,64 @@ mod tests {
             correct: false,
         }];
         assert!(tune_report(&wrong)["suggested_ok_threshold"].is_null());
+    }
+
+    #[test]
+    fn digit_recall_counts_digits_that_survive_in_order() {
+        // "ماده ١٢٣ سنه ١٣٢٦": one number lost, one read with a digit dropped.
+        let (total, matched) = digit_matches("ماده ١٢٣ سنه ١٣٢٦", "ماده سنه ١٣٢");
+        assert_eq!((total, matched), (7, 3));
+        // Reversed digits do not count as matched in full.
+        let (total, matched) = digit_matches("١٣٢٦", "٦٢٣١");
+        assert_eq!(total, 4);
+        assert!(matched < 4, "{matched}");
+        assert_eq!(digit_matches("کتاب", "کتاب"), (0, 0));
+    }
+
+    #[test]
+    fn marks_are_counted_on_raw_ground_truth() {
+        assert_eq!(mark_count("دَوْلَتِ عَلِيَّه"), 8);
+        assert_eq!(mark_count("دولت علیه"), 0);
+        assert_eq!(mark_count("\u{0670}"), 1);
+    }
+
+    #[test]
+    fn page_words_carry_their_gap_flags() {
+        use bindings::scan::{RecognizedLine, RecognizedWord, TextDirection};
+        use translator::doc_align::{DocumentPoint, DocumentQuad};
+        let quad = DocumentQuad::from_corners([DocumentPoint { x: 0.0, y: 0.0 }; 4]);
+        let word = |text: &str, confidence: f32, level| RecognizedWord {
+            text: text.to_string(),
+            quad: quad.clone(),
+            confidence,
+            level,
+        };
+        let line = |words| RecognizedLine {
+            words,
+            direction: TextDirection::Rtl,
+            script: "Arab".to_string(),
+            line_confidence: 0.7,
+            quad: quad.clone(),
+        };
+        let page = RecognizedPage {
+            recognizer_id: "ottoman-print".to_string(),
+            recognizer_version: "test".to_string(),
+            width: 10,
+            height: 10,
+            lines: vec![
+                line(vec![word("کتاب", 0.7, WordLevel::Check)]),
+                line(vec![
+                    word("سنه", 0.9, WordLevel::Ok),
+                    word("جدید", 0.6, WordLevel::Check),
+                ]),
+            ],
+        };
+        let (text, words) = page_text(&page, &[vec![false], vec![false, true]]);
+        assert_eq!(text, "کتاب\nسنه جدید");
+        let flags: Vec<bool> = words.iter().map(|w| w.gap_suspect).collect();
+        // A gap-suspect word below the Ok threshold is told apart from a
+        // plain low-confidence one.
+        assert_eq!(flags, [false, false, true]);
     }
 
     #[test]

@@ -52,12 +52,18 @@ class PrintedRecognizer(
     /** Recognizer id stored with every printed result; the same id the native recognizer reports. */
     const val ID = "printed-ppocr"
     private const val LATIN_V5_PREFIX = "latin-v5:"
-    private const val CATALOG_VERSION = "catalog"
 
-    /** The version the native recognizer reported for catalog results before [version] was stored instead. */
-    private const val NATIVE_CATALOG_VERSION = "ppocr-catalog"
+    /**
+     * Catalog results whose Arabic-Indic and Persian digit runs are in reading order. Pages stored
+     * under an older catalog version are recognized again instead of reused, so one document never
+     * mixes both digit orders.
+     */
+    const val CATALOG_VERSION = "catalog-2"
+
+    /** Catalog versions stored before the digit runs were put in reading order. */
+    private val OLDER_CATALOG_VERSIONS = setOf("catalog", "ppocr-catalog")
 
     /** True when [version], a stored recognizer version, says the catalog recognizer read the text. */
-    fun readByCatalog(version: String?): Boolean = version == CATALOG_VERSION || version == NATIVE_CATALOG_VERSION
+    fun readByCatalog(version: String?): Boolean = version == CATALOG_VERSION || version in OLDER_CATALOG_VERSIONS
   }
 }

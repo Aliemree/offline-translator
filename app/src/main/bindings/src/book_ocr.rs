@@ -332,6 +332,10 @@ fn recognize_strips(
     Ok(())
 }
 
+/// translator-rs revision whose RTL rule `restore_eastern_digit_runs` undoes.
+#[cfg(test)]
+pub(crate) const UPSTREAM_DIGIT_RULE_REV: &str = "3f0c4d122c6cde8bf5dab99076d9264755166c6f";
+
 /// The line of a strip left unread: the strip's box with no text.
 fn empty_line(strip: &DetectedTextBox) -> RecognizedTextLine {
     RecognizedTextLine {
@@ -357,6 +361,13 @@ fn empty_line(strip: &DetectedTextBox) -> RecognizedTextLine {
 /// single separator (`. , : / -`, U+066B, U+066C) between two of them kept
 /// inside the run, is reversed back. Applied once to engine output only:
 /// applying it to correct text would reverse the numbers.
+///
+/// Precondition: the engine's visual-to-logical rule of translator-ocr
+/// revision `UPSTREAM_DIGIT_RULE_REV` (`ppocr::reverse_visual_to_logical`,
+/// crate-private). If an upstream update keeps these digits forward itself,
+/// this step reverses them again; the `ota::ocr` test
+/// `upstream_digit_rule_revision_is_pinned` fails on any translator-rs
+/// revision change in `Cargo.lock`, so the rule is re-checked first.
 pub fn restore_eastern_digit_runs(text: &str) -> String {
     fn eastern(c: char) -> bool {
         ('\u{0660}'..='\u{0669}').contains(&c) || ('\u{06F0}'..='\u{06F9}').contains(&c)
