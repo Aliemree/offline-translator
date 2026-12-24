@@ -12,6 +12,10 @@ Son güncelleme: 2026-12-23. Bu dosya bağlam sıkıştırması veya yeni oturum
 - Elle ekran turu 1: `~/OkumaHane-ekranlar/manuel-tur-1/BULGULAR.md` (B1–B22). Kapanan: B2–B13 (tour-fix), B19/B20 (9908e90), B21 Arapça çöp çeviri (kök neden slimt önbelleği; f1af2d4 + 1ee64c8, iki mercek onaylı). Açık: B1/B5 (açılış ekranı → M5–M7), B14–B18 tarama (Task 10 kapanışına verildi; doğrula), B22 '‹' işareti.
 - Sıra (değişmedi): TE 11–20 → tek push + CI + elle ekran turu 2 (vurgu gece/gündüz, ses hazırlanıyor, tarama İleri düğmesi, Arapça tekrar, kamera çevirisi, taranmış İtalyanca OCR, ayarlar) → Osmanlıca 8–22 (Room göçü TE bitince) → M5–M7 → ek sesler.
 - Kullanıcıya sorulacaklar (en sonda): GitHub Release paket yüklemesi (TE Task 18) onayı; slimt fork kararı (kalıcı önbellek düzeltmesi); Osmanlıca 10 soru (varsayılanlarla gidiliyor); seslerin dinlenmesi.
+- BİLGİSAYAR KAPATILIRSA (yeniden başlatma /private/tmp'yi siler):
+  1. Scratchpad yedeği `~/OkumaHane-scratch-yedek/` (2,7 GB; derleme klasörleri hariç). Betikler eski mutlak yolu kullanır; aynı yola geri koy: `S=/private/tmp/claude-501/-Users-ali-ali-workplace-offline-translator/93ff8a29-7334-4936-96ba-0feef714402c/scratchpad; mkdir -p $S && rsync -a ~/OkumaHane-scratch-yedek/ $S/`. Rust hedef klasörleri ilk derlemede yeniden oluşur (yerel .so ~8 dk; mac-check ilk koşu uzun).
+  2. Yeni oturumda iş akışı önbelleği (resumeFromRunId) çalışmaz. Script dosyaları `~/.claude/projects/.../workflows/scripts/` altında kalır: TE script'inde Close-T10 adımını sil ve döngüyü `n = 11`'den başlat (Task 11 fix-round 2'den itibaren; önce `git log` ve `task-11-report.md` oku); Osmanlıca script'inde döngüyü `[4, 5, 6, 7]` yap ve preflight adımını atla (preflight.md hazır).
+  3. Emülatörleri başlat: `emulator -avd t14 -no-window -no-audio -no-snapshot-save -gpu swiftshader_indirect -port 5556` ve aynı şekilde `t15 -port 5558`. tabA9 (5554) kullanıcının; artık serbest ama release uygulaması kaldırılmaz.
 - Disk: boş ~17 GB (temizlik 2 yapıldı). 12 GB altına inerse defterdeki listeye göre temizle.
 
 ## ANLIK DURUM — 2026-12-24 (compact öncesi, EN GÜNCEL; yukarıdakilerden önce bunu oku)
