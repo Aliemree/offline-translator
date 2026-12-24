@@ -1,0 +1,240 @@
+package dev.davidv.translator.library.scan.capture
+
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import dev.davidv.translator.R
+import dev.davidv.translator.ui.components.QuadEditorCanvas
+import dev.davidv.translator.ui.components.computeFitCenter
+import dev.davidv.translator.ui.components.drawQuadOverlay
+import dev.davidv.translator.ui.components.imageToScreen
+import dev.davidv.translator.ui.components.offsetsToQuad
+import dev.davidv.translator.ui.components.quadToOffsets
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import uniffi.translator_align.DocumentPoint
+import uniffi.translator_align.DocumentQuad
+import java.io.File
+
+/** Longest side of the copy of the photo the outline is shown on; the original stays on disk. */
+private const val PREVIEW_MAX_SIDE = 1600
+
+/** A downscaled copy of a page photo and the factor from original pixels to its pixels. */
+private class PreviewImage(
+  val bitmap: Bitmap,
+  val image: ImageBitmap,
+  val scale: Float,
+)
+
+/**
+ * Shows a captured page with its detected outline for a quick check. "Accept" keeps the outline,
+ * "Always accept" keeps it and stops asking for good outlines, and "Adjust" switches to the corner
+ * editor, after which "Accept" keeps the edited corners. A bad outline arrives already in the
+ * editor with [hint] above it. Dismissing the dialog keeps the outline shown.
+ *
+ * Corners are edited on a copy of at most [PREVIEW_MAX_SIDE] pixels and mapped back to original
+ * pixels, so a 12 MP photo never has to be decoded in full.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun QuadConfirmSheet(
+  pending: PendingQuad,
+  hint: String?,
+  onAccept: (quad: DocumentQuad, alwaysAccept: Boolean) -> Unit,
+  onCorrect: () -> Unit,
+) {
+  val preview by produceState<PreviewImage?>(null, pending.image) {
+    value = withContext(Dispatchers.IO) { loadPreview(pending.image) }
+  }
+  var corners by remember(pending.pageId) { mutableStateOf<List<Offset>?>(null) }
+  var edited by remember(pending.pageId) { mutableStateOf(false) }
+
+  fun accept(always: Boolean) {
+    val scale = preview?.scale
+    val shown = corners
+    val quad =
+      if (!edited || scale == null || shown == null) {
+        pending.quad
+      } else {
+        offsetsToQuad(shown.map { Offset(it.x / scale, it.y / scale) }) ?: pending.quad
+      }
+    onAccept(quad, always)
+  }
+
+  Dialog(
+    onDismissRequest = { accept(always = false) },
+    properties = DialogProperties(usePlatformDefaultWidth = false),
+  ) {
+    Surface(Modifier.fillMaxSize().testTag("scan-quad-sheet"), color = MaterialTheme.colorScheme.surface) {
+      BoxWithConstraints(Modifier.fillMaxSize()) {
+        val wide = maxWidth > maxHeight
+        val sideWidth = maxWidth * 0.3f
+        val title = hint ?: stringResource(if (pending.editing) R.string.scan_quad_check else R.string.scan_quad_confirm_title)
+        val imageArea: @Composable (Modifier) -> Unit = { modifier ->
+          Box(modifier.background(Color.Black), contentAlignment = Alignment.Center) {
+            val loaded = preview
+            if (loaded == null) {
+              CircularProgressIndicator()
+            } else {
+              val size = IntSize(loaded.bitmap.width, loaded.bitmap.height)
+              val shown = corners ?: quadToOffsets(pending.quad.scaled(loaded.scale))
+              if (pending.editing) {
+                QuadEditorCanvas(
+                  image = loaded.image,
+                  originalBitmap = loaded.bitmap,
+                  imageSize = size,
+                  corners = shown,
+                  onCornersChange = {
+                    corners = it
+                    edited = true
+                  },
+                  detectQuad = { null },
+                  onDetectingChange = {},
+                  modifier = Modifier.fillMaxSize().testTag("scan-quad-editor"),
+                )
+              } else {
+                OutlinePreview(loaded.image, size, shown, Modifier.fillMaxSize().testTag("scan-quad-preview"))
+              }
+            }
+          }
+        }
+        val buttons: @Composable (Modifier) -> Unit = { each ->
+          if (!pending.editing) {
+            OutlinedButton(
+              onClick = { accept(always = true) },
+              modifier = each.heightIn(min = 48.dp).testTag("scan-quad-always"),
+            ) { Text(stringResource(R.string.scan_quad_always_accept), textAlign = TextAlign.Center) }
+            OutlinedButton(
+              onClick = onCorrect,
+              modifier = each.heightIn(min = 48.dp).testTag("scan-quad-correct"),
+            ) { Text(stringResource(R.string.scan_quad_correct), textAlign = TextAlign.Center) }
+          }
+          Button(
+            onClick = { accept(always = false) },
+            modifier = each.heightIn(min = 48.dp).testTag("scan-quad-accept"),
+          ) { Text(stringResource(R.string.scan_quad_accept), textAlign = TextAlign.Center) }
+        }
+        val titleText: @Composable () -> Unit = {
+          Text(
+            title,
+            style = MaterialTheme.typography.titleMedium,
+            color = MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+          )
+        }
+        if (wide) {
+          Row(Modifier.fillMaxSize()) {
+            imageArea(Modifier.weight(1f).fillMaxHeight())
+            Column(
+              Modifier
+                .widthIn(min = 200.dp, max = 320.dp)
+                .width(sideWidth)
+                .fillMaxHeight()
+                .verticalScroll(rememberScrollState())
+                .padding(16.dp),
+              verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+              titleText()
+              buttons(Modifier.fillMaxWidth())
+            }
+          }
+        } else {
+          Column(Modifier.fillMaxSize()) {
+            Box(Modifier.fillMaxWidth().padding(16.dp)) { titleText() }
+            imageArea(Modifier.weight(1f).fillMaxWidth())
+            FlowRow(
+              Modifier.fillMaxWidth().padding(16.dp),
+              horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+              verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) { buttons(Modifier) }
+          }
+        }
+      }
+    }
+  }
+}
+
+/** The photo fitted into the area with the outline drawn over it. */
+@Composable
+private fun OutlinePreview(
+  image: ImageBitmap,
+  size: IntSize,
+  corners: List<Offset>,
+  modifier: Modifier,
+) {
+  Canvas(modifier) {
+    val display = computeFitCenter(IntSize(this.size.width.toInt(), this.size.height.toInt()), size)
+    drawImage(
+      image = image,
+      dstOffset = IntOffset(display.offset.x.toInt(), display.offset.y.toInt()),
+      dstSize = IntSize(display.size.width.toInt().coerceAtLeast(1), display.size.height.toInt().coerceAtLeast(1)),
+    )
+    drawQuadOverlay(corners.map { it.imageToScreen(display, size) })
+  }
+}
+
+private fun DocumentQuad.scaled(factor: Float): DocumentQuad =
+  DocumentQuad(
+    topLeft = DocumentPoint(topLeft.x * factor, topLeft.y * factor),
+    topRight = DocumentPoint(topRight.x * factor, topRight.y * factor),
+    bottomRight = DocumentPoint(bottomRight.x * factor, bottomRight.y * factor),
+    bottomLeft = DocumentPoint(bottomLeft.x * factor, bottomLeft.y * factor),
+  )
+
+/** Decodes [file] at a power-of-two reduction to at most about [PREVIEW_MAX_SIDE] pixels. */
+private fun loadPreview(file: File): PreviewImage? {
+  val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+  BitmapFactory.decodeFile(file.path, bounds)
+  if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+  var sample = 1
+  while (maxOf(bounds.outWidth, bounds.outHeight) / (sample * 2) >= PREVIEW_MAX_SIDE) sample *= 2
+  val options = BitmapFactory.Options().apply { inSampleSize = sample }
+  val bitmap = BitmapFactory.decodeFile(file.path, options) ?: return null
+  return PreviewImage(bitmap, bitmap.asImageBitmap(), bitmap.width.toFloat() / bounds.outWidth)
+}

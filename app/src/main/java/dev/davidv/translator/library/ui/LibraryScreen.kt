@@ -92,6 +92,7 @@ fun LibraryScreen(
   viewModel: LibraryViewModel,
   onOpenBook: (String) -> Unit,
   onBack: () -> Unit,
+  onScan: (() -> Unit)? = null,
 ) {
   val state by viewModel.state.collectAsStateWithLifecycle()
   val context = LocalContext.current
@@ -145,6 +146,16 @@ fun LibraryScreen(
             Icon(painterResource(R.drawable.add_material), contentDescription = null)
             Spacer(Modifier.width(8.dp))
             Text(stringResource(R.string.library_add_book), maxLines = 1)
+          }
+          if (onScan != null) {
+            TextButton(
+              onClick = onScan,
+              modifier = Modifier.sizeIn(minHeight = MIN_TOUCH_TARGET).testTag("library-scan"),
+            ) {
+              Icon(painterResource(R.drawable.photo_camera), contentDescription = null)
+              Spacer(Modifier.width(8.dp))
+              Text(stringResource(R.string.scan_title), maxLines = 1)
+            }
           }
         },
       )

@@ -1,0 +1,242 @@
+package dev.davidv.translator.library.scan.capture
+
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.text.format.DateUtils
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Button
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import dev.davidv.translator.R
+import dev.davidv.translator.TranslatorApplication
+import dev.davidv.translator.library.data.ScanSessionEntity
+import dev.davidv.translator.library.scan.session.ScanKind
+import dev.davidv.translator.library.scan.session.ScanRepository
+import dev.davidv.translator.library.scan.session.ScanState
+import dev.davidv.translator.library.scan.session.scanKind
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.io.File
+
+/** One unfinished scan as the list shows it. */
+private class DraftSummary(
+  val pageCount: Int,
+  val firstPage: File?,
+)
+
+/**
+ * "Unfinished scans": the drafts, most recently changed first, each with its first page, page
+ * count and last change, and a way to start a new scan of either kind. Drafts are kept until the
+ * user exports them; nothing here deletes one.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ScanDraftsScreen(
+  onResume: (String) -> Unit,
+  onNew: (ScanKind) -> Unit,
+  onBack: (() -> Unit)? = null,
+  repo: ScanRepository = (LocalContext.current.applicationContext as TranslatorApplication).scanRepository,
+) {
+  val drafts by remember(repo) { repo.observeDrafts() }.collectAsState(initial = emptyList())
+  val open = drafts.filter { it.state == ScanState.DRAFT.name }
+  Scaffold(
+    topBar = {
+      TopAppBar(
+        title = {
+          Text(
+            stringResource(R.string.scan_title),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.semantics { heading() },
+          )
+        },
+        navigationIcon = {
+          if (onBack != null) {
+            IconButton(onClick = onBack, modifier = Modifier.size(48.dp).testTag("scan-drafts-back")) {
+              Icon(painterResource(R.drawable.arrow_back), contentDescription = stringResource(R.string.a11y_back))
+            }
+          }
+        },
+      )
+    },
+  ) { padding ->
+    Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.TopCenter) {
+      LazyColumn(
+        modifier = Modifier.widthIn(max = 600.dp).fillMaxWidth(),
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+      ) {
+        item {
+          Text(
+            stringResource(R.string.scan_new_scan),
+            style = MaterialTheme.typography.titleMedium,
+            modifier = Modifier.semantics { heading() },
+          )
+        }
+        item {
+          Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Button(
+              onClick = { onNew(ScanKind.DOCUMENT) },
+              modifier = Modifier.weight(1f).heightIn(min = 56.dp).testTag("scan-new-document"),
+            ) {
+              Icon(painterResource(R.drawable.photo_camera), contentDescription = null, modifier = Modifier.size(20.dp))
+              Text(stringResource(R.string.scan_kind_document), textAlign = TextAlign.Center, modifier = Modifier.padding(start = 8.dp))
+            }
+            OutlinedButton(
+              onClick = { onNew(ScanKind.HANDWRITING) },
+              modifier = Modifier.weight(1f).heightIn(min = 56.dp).testTag("scan-new-handwriting"),
+            ) {
+              Icon(painterResource(R.drawable.photo_camera), contentDescription = null, modifier = Modifier.size(20.dp))
+              Text(stringResource(R.string.scan_kind_handwriting), textAlign = TextAlign.Center, modifier = Modifier.padding(start = 8.dp))
+            }
+          }
+        }
+        if (open.isNotEmpty()) {
+          item {
+            Text(
+              stringResource(R.string.scan_drafts),
+              style = MaterialTheme.typography.titleMedium,
+              modifier = Modifier.padding(top = 12.dp).semantics { heading() },
+            )
+          }
+        }
+        items(open, key = { it.id }) { draft -> DraftRow(draft, repo, onResume) }
+      }
+    }
+  }
+}
+
+@Composable
+private fun DraftRow(
+  draft: ScanSessionEntity,
+  repo: ScanRepository,
+  onResume: (String) -> Unit,
+) {
+  val summary by produceState<DraftSummary?>(null, draft.id, draft.updatedAt) {
+    val pages = repo.pages(draft.id)
+    value = DraftSummary(pages.size, pages.firstOrNull()?.let { repo.files.original(draft, it.originalName) })
+  }
+  val context = LocalContext.current
+  val changed =
+    remember(
+      draft.updatedAt,
+    ) { DateUtils.formatDateTime(context, draft.updatedAt, DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_SHOW_TIME) }
+  val count = summary?.pageCount ?: 0
+  val pagesText =
+    if (summary != null && count == 0) {
+      stringResource(
+        R.string.scan_draft_no_pages,
+      )
+    } else {
+      pluralStringResource(R.plurals.scan_draft_page_count, count, count)
+    }
+  val kind = stringResource(if (draft.scanKind == ScanKind.HANDWRITING) R.string.scan_kind_handwriting else R.string.scan_kind_document)
+  val continueLabel = stringResource(R.string.scan_draft_continue)
+  Surface(
+    shape = RoundedCornerShape(12.dp),
+    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+    modifier =
+      Modifier
+        .fillMaxWidth()
+        .clip(RoundedCornerShape(12.dp))
+        .clickable(role = Role.Button, onClickLabel = continueLabel) { onResume(draft.id) }
+        .semantics(mergeDescendants = true) {}
+        .testTag("scan-draft-${draft.id}"),
+  ) {
+    Row(Modifier.padding(12.dp).heightIn(min = 72.dp), verticalAlignment = Alignment.CenterVertically) {
+      Box(
+        Modifier
+          .size(width = 54.dp, height = 72.dp)
+          .clip(RoundedCornerShape(6.dp))
+          .background(MaterialTheme.colorScheme.surfaceVariant),
+      ) {
+        val thumbnail by produceState<Bitmap?>(null, summary?.firstPage?.path) {
+          val file = summary?.firstPage ?: return@produceState
+          value = withContext(Dispatchers.IO) { decodeSmall(file) }
+        }
+        thumbnail?.let {
+          Image(
+            it.asImageBitmap(),
+            contentDescription = null,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier.fillMaxSize(),
+          )
+        }
+      }
+      Column(Modifier.weight(1f).padding(start = 12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Text(draft.title, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        Text(
+          stringResource(R.string.scan_draft_summary, kind, pagesText),
+          style = MaterialTheme.typography.bodyMedium,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Text(changed, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+      }
+      Text(
+        continueLabel,
+        style = MaterialTheme.typography.labelLarge,
+        color = MaterialTheme.colorScheme.primary,
+        modifier = Modifier.padding(start = 8.dp),
+      )
+    }
+  }
+}
+
+private fun decodeSmall(file: File): Bitmap? {
+  val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+  BitmapFactory.decodeFile(file.path, bounds)
+  if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+  var sample = 1
+  while (minOf(bounds.outWidth, bounds.outHeight) / (sample * 2) >= SMALL_SIDE) sample *= 2
+  return try {
+    BitmapFactory.decodeFile(file.path, BitmapFactory.Options().apply { inSampleSize = sample })
+  } catch (_: OutOfMemoryError) {
+    null
+  }
+}
+
+private const val SMALL_SIDE = 160

@@ -1,0 +1,785 @@
+package dev.davidv.translator.library.scan.capture
+
+import android.content.ActivityNotFoundException
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.net.Uri
+import android.util.Log
+import android.view.KeyEvent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.camera.view.PreviewView
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.nativeKeyCode
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.content.FileProvider
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import dev.davidv.translator.R
+import dev.davidv.translator.TranslatorApplication
+import dev.davidv.translator.library.scan.session.PickedImage
+import dev.davidv.translator.library.scan.session.ScanKind
+import dev.davidv.translator.ui.components.CameraPermissionGate
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import uniffi.bindings.QuadSource
+import uniffi.translator_align.QuadQuality
+import java.io.File
+import java.io.IOException
+
+/** Most images one gallery pick may return. */
+private const val MAX_PICK = 50
+
+/** Camera chrome stays dark in both themes, so the preview is not framed by a bright border. */
+private val CameraChrome = Color(0xFF0E0F12)
+private val OnCameraChrome = Color.White
+
+/** The permission wrapper around the camera preview; tests replace it to show a denied state. */
+internal typealias CameraGate = @Composable (modifier: Modifier, content: @Composable () -> Unit) -> Unit
+
+/**
+ * The scanner: camera preview, shutter (also the volume keys), gallery import and the pages taken
+ * so far, with a quick check of each page's detected outline.
+ *
+ * A phone in portrait shows the preview over a bottom bar ("Gallery", shutter, pages). A wider
+ * window (landscape, or at least 840 dp) puts the shutter and "Gallery" in a rail beside the
+ * preview and the pages in a two-column grid on the right.
+ *
+ * The camera is requested only here and released whenever the screen pauses. Without the camera
+ * permission, or when the camera cannot be opened, pages can still come from the gallery, and a
+ * camera failure offers the system camera app. Book narration stays paused while the scanner is
+ * open and does not start again by itself when it closes.
+ *
+ * [sessionId] continues a draft; null starts a new scan of [initialKind]. [onOpenEditor], when
+ * given, opens the pages of the session.
+ */
+@Composable
+fun ScanCaptureScreen(
+  sessionId: String?,
+  onOpenEditor: ((String) -> Unit)?,
+  onBack: () -> Unit,
+  initialKind: ScanKind = ScanKind.DOCUMENT,
+  onOpenPacks: (() -> Unit)? = null,
+) {
+  val rationale = stringResource(R.string.scan_camera_permission_rationale)
+  ScanCaptureScreen(
+    sessionId = sessionId,
+    onOpenEditor = onOpenEditor,
+    onBack = onBack,
+    initialKind = initialKind,
+    onOpenPacks = onOpenPacks,
+    viewModel = viewModel(factory = ScanCaptureViewModel.factory()),
+    cameraGate = { modifier, content -> CameraPermissionGate(rationale = rationale, modifier = modifier, content = content) },
+  )
+}
+
+@Composable
+internal fun ScanCaptureScreen(
+  sessionId: String?,
+  onOpenEditor: ((String) -> Unit)?,
+  onBack: () -> Unit,
+  initialKind: ScanKind,
+  onOpenPacks: (() -> Unit)?,
+  viewModel: ScanCaptureViewModel,
+  cameraGate: CameraGate,
+) {
+  val context = LocalContext.current
+  val app = context.applicationContext as? TranslatorApplication
+  val state by viewModel.state.collectAsStateWithLifecycle()
+  val scope = rememberCoroutineScope()
+  val snackbar = remember { SnackbarHostState() }
+
+  LaunchedEffect(viewModel) { viewModel.open(sessionId, initialKind) }
+
+  // Narration's speech model and the scanner's detector never compete for memory; leaving the
+  // scanner lifts the block without starting narration again.
+  DisposableEffect(Unit) {
+    app?.setNarrationBlocked(true)
+    onDispose { app?.setNarrationBlocked(false) }
+  }
+
+  val controller = remember { CameraController(context) }
+  DisposableEffect(controller) { onDispose { controller.close() } }
+  var cameraFailed by rememberSaveable { mutableStateOf(false) }
+  var cameraReady by remember { mutableStateOf(false) }
+
+  val gallery =
+    rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(MAX_PICK)) { uris ->
+      if (uris.isNotEmpty()) {
+        val resolver = context.contentResolver
+        viewModel.onPicked(
+          uris.map { uri ->
+            PickedImage(
+              open = { resolver.openInputStream(uri) ?: throw IOException("Image could not be opened") },
+              mimeType = resolver.getType(uri),
+            )
+          },
+        )
+      }
+    }
+  val openGallery: () -> Unit = {
+    try {
+      gallery.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+    } catch (_: ActivityNotFoundException) {
+      viewModel.cameraFailed()
+    }
+  }
+
+  // The system camera app writes into a scratch file the app shares through its FileProvider;
+  // the photo is then stored like a capture, which also strips its metadata.
+  var systemShotPath by rememberSaveable { mutableStateOf<String?>(null) }
+  val systemCamera =
+    rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { saved ->
+      val shot = systemShotPath?.let(::File) ?: return@rememberLauncherForActivityResult
+      systemShotPath = null
+      if (saved && shot.length() > 0) {
+        viewModel.onCaptured { target ->
+          try {
+            shot.copyTo(target, overwrite = true)
+          } finally {
+            shot.delete()
+          }
+        }
+      } else {
+        shot.delete()
+      }
+    }
+  val openSystemCamera: () -> Unit = {
+    val shot = app?.tempFiles?.let { runCatching { it.newFile("scan_", ".jpg") }.getOrNull() }
+    if (shot == null) {
+      viewModel.cameraFailed()
+    } else {
+      systemShotPath = shot.path
+      val uri: Uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", shot)
+      try {
+        systemCamera.launch(uri)
+      } catch (e: ActivityNotFoundException) {
+        systemShotPath = null
+        shot.delete()
+        viewModel.cameraFailed()
+      } catch (e: SecurityException) {
+        systemShotPath = null
+        shot.delete()
+        viewModel.cameraFailed()
+      }
+    }
+  }
+
+  val canShoot = cameraReady && !cameraFailed && !state.busy
+  val shoot: () -> Unit = {
+    if (canShoot) viewModel.onCaptured { file -> controller.captureTo(file) }
+  }
+  val currentShoot by rememberUpdatedState(shoot)
+
+  val messageText = messageText(state.message, state.messageCount)
+  val packAction = stringResource(R.string.missing_voice_download)
+  LaunchedEffect(state.message, state.messageCount) {
+    val message = state.message ?: return@LaunchedEffect
+    viewModel.messageShown()
+    // The corner editor itself says that corners must be set by hand.
+    if (message == CaptureMessage.EDGES_NOT_FOUND || messageText == null) return@LaunchedEffect
+    val action = if (message == CaptureMessage.OFFER_DETECT_PACK && onOpenPacks != null) packAction else null
+    scope.launch {
+      if (snackbar.showSnackbar(messageText, actionLabel = action, withDismissAction = action == null) == SnackbarResult.ActionPerformed) {
+        onOpenPacks?.invoke()
+      }
+    }
+  }
+
+  val focus = remember { FocusRequester() }
+  LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
+
+  val openPages: (() -> Unit)? =
+    state.sessionId?.takeIf { onOpenEditor != null && state.pageCount > 0 }?.let { id -> { onOpenEditor?.invoke(id) } }
+
+  Surface(color = CameraChrome, contentColor = OnCameraChrome, modifier = Modifier.fillMaxSize()) {
+    BoxWithConstraints(
+      Modifier
+        .fillMaxSize()
+        .safeDrawingPadding()
+        .focusRequester(focus)
+        .focusable()
+        .onPreviewKeyEvent { event ->
+          val code = event.key.nativeKeyCode
+          if (code != KeyEvent.KEYCODE_VOLUME_DOWN && code != KeyEvent.KEYCODE_VOLUME_UP) return@onPreviewKeyEvent false
+          if (event.type == KeyEventType.KeyDown && event.nativeKeyEvent.repeatCount == 0) currentShoot()
+          true
+        },
+    ) {
+      val wide = maxWidth > maxHeight || maxWidth >= 840.dp
+      val stacked = maxWidth < 600.dp
+      val panelWidth = if (maxWidth >= 900.dp) 320.dp else 260.dp
+      val preview: @Composable (Modifier) -> Unit = { modifier ->
+        PreviewArea(
+          state = state,
+          cameraGate = cameraGate,
+          cameraFailed = cameraFailed,
+          cameraReady = cameraReady,
+          controller = controller,
+          onCameraReady = { cameraReady = it },
+          onCameraFailed = {
+            cameraFailed = true
+            cameraReady = false
+          },
+          onRetry = { cameraFailed = false },
+          onSystemCamera = openSystemCamera,
+          modifier = modifier,
+        )
+      }
+      Column(Modifier.fillMaxSize()) {
+        CaptureTopBar(
+          state = state,
+          onBack = onBack,
+          onKind = viewModel::startSession,
+          stacked = stacked,
+        )
+        if (wide) {
+          Row(Modifier.weight(1f).fillMaxWidth()) {
+            preview(Modifier.weight(1f).fillMaxHeight())
+            Column(
+              Modifier
+                .width(132.dp)
+                .fillMaxHeight()
+                .verticalScroll(rememberScrollState())
+                .padding(vertical = 16.dp, horizontal = 8.dp),
+              horizontalAlignment = Alignment.CenterHorizontally,
+              verticalArrangement = Arrangement.spacedBy(24.dp, Alignment.CenterVertically),
+            ) {
+              ShutterButton(enabled = canShoot, onClick = shoot)
+              GalleryButton(onClick = openGallery)
+            }
+            PagesPanel(
+              state = state,
+              onOpenPages = openPages,
+              modifier = Modifier.width(panelWidth).fillMaxHeight(),
+            )
+          }
+        } else {
+          preview(Modifier.weight(1f).fillMaxWidth())
+          Row(
+            Modifier
+              .fillMaxWidth()
+              .padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+          ) {
+            Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) { GalleryButton(onClick = openGallery) }
+            ShutterButton(enabled = canShoot, onClick = shoot)
+            Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) { PagesButton(state = state, onClick = openPages) }
+          }
+        }
+      }
+      SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).padding(bottom = 96.dp))
+    }
+  }
+
+  state.pendingQuad?.let { pending ->
+    val manual = pending.editing && (pending.source == QuadSource.FALLBACK || pending.quality == QuadQuality.BAD)
+    QuadConfirmSheet(
+      pending = pending,
+      hint = if (manual) stringResource(R.string.scan_edges_manual) else null,
+      onAccept = { quad, always -> viewModel.acceptQuad(pending.pageId, quad, always) },
+      onCorrect = { viewModel.correctQuad(pending.pageId) },
+    )
+  }
+}
+
+@Composable
+private fun messageText(
+  message: CaptureMessage?,
+  count: Int,
+): String? =
+  when (message) {
+    null -> null
+    CaptureMessage.CAMERA_FAILED -> stringResource(R.string.scan_camera_failed)
+    CaptureMessage.PICK_REJECTED -> stringResource(R.string.scan_pick_rejected, count)
+    CaptureMessage.PICK_TOO_LARGE -> stringResource(R.string.scan_import_too_large)
+    CaptureMessage.SESSION_FULL -> stringResource(R.string.scan_session_full, count)
+    CaptureMessage.NO_SPACE -> stringResource(R.string.scan_no_space)
+    CaptureMessage.WRITE_FAILED -> stringResource(R.string.scan_write_failed)
+    CaptureMessage.EDGES_NOT_FOUND -> stringResource(R.string.scan_edges_manual)
+    CaptureMessage.OFFER_DETECT_PACK -> {
+      val context = LocalContext.current
+      val bytes =
+        remember {
+          (context.applicationContext as? TranslatorApplication)
+            ?.catalogRepository
+            ?.catalog
+            ?.value
+            ?.supportSizeBytesByKind("doc_detect") ?: 0L
+        }
+      stringResource(R.string.scan_offer_detect_pack, android.text.format.Formatter.formatShortFileSize(context, bytes))
+    }
+  }
+
+@Composable
+private fun CaptureTopBar(
+  state: CaptureUiState,
+  onBack: () -> Unit,
+  onKind: (ScanKind) -> Unit,
+  stacked: Boolean,
+) {
+  val kindChoice: @Composable (Modifier) -> Unit = { modifier ->
+    if (state.sessionId == null) {
+      KindToggle(selected = state.kind, onSelect = onKind, modifier = modifier)
+    } else {
+      Text(
+        stringResource(kindLabel(state.kind)),
+        style = MaterialTheme.typography.labelLarge,
+        modifier =
+          modifier
+            .border(1.dp, OnCameraChrome.copy(alpha = 0.5f), RoundedCornerShape(50))
+            .padding(horizontal = 16.dp, vertical = 8.dp)
+            .testTag("scan-kind-label"),
+      )
+    }
+  }
+  Column(Modifier.fillMaxWidth().padding(end = 12.dp)) {
+    Row(Modifier.fillMaxWidth().heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically) {
+      IconButton(onClick = onBack, modifier = Modifier.size(48.dp).testTag("scan-back")) {
+        Icon(painterResource(R.drawable.arrow_back), contentDescription = stringResource(R.string.a11y_back), tint = OnCameraChrome)
+      }
+      Text(
+        stringResource(R.string.scan_title),
+        style = MaterialTheme.typography.titleLarge,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        modifier = Modifier.weight(1f),
+      )
+      if (!stacked) kindChoice(Modifier)
+    }
+    if (stacked) kindChoice(Modifier.padding(start = 12.dp, bottom = 8.dp))
+  }
+}
+
+private fun kindLabel(kind: ScanKind): Int =
+  when (kind) {
+    ScanKind.DOCUMENT -> R.string.scan_kind_document
+    ScanKind.HANDWRITING -> R.string.scan_kind_handwriting
+  }
+
+@Composable
+private fun KindToggle(
+  selected: ScanKind,
+  onSelect: (ScanKind) -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  val label = stringResource(R.string.scan_kind_label)
+  SingleChoiceSegmentedButtonRow(modifier.semantics { contentDescription = label }) {
+    ScanKind.entries.forEachIndexed { index, kind ->
+      SegmentedButton(
+        selected = kind == selected,
+        onClick = { onSelect(kind) },
+        shape = SegmentedButtonDefaults.itemShape(index, ScanKind.entries.size),
+        colors =
+          SegmentedButtonDefaults.colors(
+            inactiveContainerColor = Color.Transparent,
+            inactiveContentColor = OnCameraChrome,
+            inactiveBorderColor = OnCameraChrome.copy(alpha = 0.6f),
+            activeBorderColor = OnCameraChrome.copy(alpha = 0.6f),
+          ),
+        modifier = Modifier.heightIn(min = 48.dp).testTag("scan-kind-${kind.name.lowercase()}"),
+      ) {
+        Text(stringResource(kindLabel(kind)), maxLines = 1)
+      }
+    }
+  }
+}
+
+@Composable
+private fun PreviewArea(
+  state: CaptureUiState,
+  cameraGate: CameraGate,
+  cameraFailed: Boolean,
+  cameraReady: Boolean,
+  controller: CameraController,
+  onCameraReady: (Boolean) -> Unit,
+  onCameraFailed: () -> Unit,
+  onRetry: () -> Unit,
+  onSystemCamera: () -> Unit,
+  modifier: Modifier,
+) {
+  Box(modifier.background(Color.Black)) {
+    // The gate's explanation and the failure panel use the app's colours, so they sit on its surface.
+    Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface, contentColor = MaterialTheme.colorScheme.onSurface) {
+      cameraGate(Modifier.fillMaxSize()) {
+        if (cameraFailed) {
+          CameraFailedPanel(onRetry = onRetry, onSystemCamera = onSystemCamera)
+        } else {
+          CameraPreview(controller = controller, onReady = onCameraReady, onFailed = onCameraFailed)
+        }
+      }
+    }
+    val status =
+      when {
+        state.busy -> stringResource(R.string.scan_saving)
+        state.detecting -> stringResource(R.string.scan_detecting)
+        state.pageCount == 0 && cameraReady -> stringResource(R.string.scan_no_pages_yet)
+        else -> null
+      }
+    if (status != null) {
+      Row(
+        Modifier
+          .align(Alignment.TopCenter)
+          .padding(12.dp)
+          .widthIn(max = 480.dp)
+          .background(Color.Black.copy(alpha = 0.7f), RoundedCornerShape(16.dp))
+          .padding(horizontal = 14.dp, vertical = 8.dp)
+          .semantics { liveRegion = LiveRegionMode.Polite }
+          .testTag("scan-status"),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+      ) {
+        if (state.busy || state.detecting) CircularProgressIndicator(Modifier.size(16.dp), color = OnCameraChrome, strokeWidth = 2.dp)
+        Text(status, color = OnCameraChrome, style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center)
+      }
+    }
+  }
+}
+
+/** Binds the camera while the screen is resumed and shows its preview, fitted whole. */
+@Composable
+private fun CameraPreview(
+  controller: CameraController,
+  onReady: (Boolean) -> Unit,
+  onFailed: () -> Unit,
+) {
+  val context = LocalContext.current
+  val lifecycleOwner = LocalLifecycleOwner.current
+  val currentReady by rememberUpdatedState(onReady)
+  val currentFailed by rememberUpdatedState(onFailed)
+  val previewView =
+    remember {
+      PreviewView(context).apply {
+        scaleType = PreviewView.ScaleType.FIT_CENTER
+        implementationMode = PreviewView.ImplementationMode.COMPATIBLE
+      }
+    }
+  DisposableEffect(lifecycleOwner, controller) {
+    controller.preview.setSurfaceProvider(previewView.surfaceProvider)
+
+    fun bind() {
+      previewView.display?.let { controller.setTargetRotation(it.rotation) }
+      controller.bind(lifecycleOwner) {
+        currentReady(false)
+        currentFailed()
+      }
+      currentReady(true)
+    }
+    val observer =
+      LifecycleEventObserver { _, event ->
+        when (event) {
+          Lifecycle.Event.ON_RESUME -> bind()
+          Lifecycle.Event.ON_PAUSE -> {
+            currentReady(false)
+            controller.release()
+          }
+          else -> Unit
+        }
+      }
+    lifecycleOwner.lifecycle.addObserver(observer)
+    onDispose {
+      lifecycleOwner.lifecycle.removeObserver(observer)
+      currentReady(false)
+      controller.release()
+    }
+  }
+  AndroidView(factory = { previewView }, modifier = Modifier.fillMaxSize().background(Color.Black).testTag("scan-preview"))
+}
+
+@Composable
+private fun CameraFailedPanel(
+  onRetry: () -> Unit,
+  onSystemCamera: () -> Unit,
+) {
+  Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+    Column(
+      Modifier
+        .widthIn(max = 480.dp)
+        .fillMaxWidth()
+        .verticalScroll(rememberScrollState())
+        .padding(24.dp)
+        .testTag("scan-camera-failed"),
+      horizontalAlignment = Alignment.CenterHorizontally,
+      verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+      Text(
+        stringResource(R.string.scan_camera_failed),
+        style = MaterialTheme.typography.titleMedium,
+        textAlign = TextAlign.Center,
+        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+      )
+      Button(onClick = onRetry, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("scan-retry")) {
+        Text(stringResource(R.string.scan_retry), textAlign = TextAlign.Center)
+      }
+      OutlinedButton(
+        onClick = onSystemCamera,
+        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("scan-system-camera"),
+      ) {
+        Text(stringResource(R.string.scan_system_camera), textAlign = TextAlign.Center)
+      }
+    }
+  }
+}
+
+@Composable
+private fun ShutterButton(
+  enabled: Boolean,
+  onClick: () -> Unit,
+) {
+  val label = stringResource(R.string.scan_capture)
+  Box(
+    Modifier
+      .size(76.dp)
+      .clip(CircleShape)
+      .border(4.dp, OnCameraChrome.copy(alpha = if (enabled) 1f else 0.4f), CircleShape)
+      .padding(8.dp)
+      .clip(CircleShape)
+      .background(OnCameraChrome.copy(alpha = if (enabled) 1f else 0.3f))
+      .clickable(enabled = enabled, role = Role.Button, onClickLabel = label, onClick = onClick)
+      .semantics { contentDescription = label }
+      .testTag("scan-shutter"),
+  )
+}
+
+@Composable
+private fun GalleryButton(onClick: () -> Unit) {
+  Column(
+    Modifier
+      .sizeIn(minWidth = 64.dp, minHeight = 56.dp)
+      .clip(RoundedCornerShape(12.dp))
+      .clickable(role = Role.Button, onClick = onClick)
+      .padding(horizontal = 8.dp, vertical = 4.dp)
+      .testTag("scan-gallery"),
+    horizontalAlignment = Alignment.CenterHorizontally,
+    verticalArrangement = Arrangement.Center,
+  ) {
+    Icon(painterResource(R.drawable.photo_library), contentDescription = null, tint = OnCameraChrome, modifier = Modifier.size(28.dp))
+    Text(
+      stringResource(R.string.scan_gallery),
+      style = MaterialTheme.typography.labelLarge,
+      color = OnCameraChrome,
+      textAlign = TextAlign.Center,
+    )
+  }
+}
+
+@Composable
+private fun PagesButton(
+  state: CaptureUiState,
+  onClick: (() -> Unit)?,
+) {
+  val label = stringResource(R.string.scan_open_pages, state.pageCount)
+  val base =
+    Modifier
+      .sizeIn(minWidth = 64.dp, minHeight = 64.dp)
+      .clip(RoundedCornerShape(12.dp))
+  Box(
+    (if (onClick != null) base.clickable(role = Role.Button, onClick = onClick) else base)
+      .testTag("scan-pages")
+      .clearAndSetSemantics { contentDescription = label }
+      .padding(4.dp),
+    contentAlignment = Alignment.Center,
+  ) {
+    Box(
+      Modifier
+        .size(56.dp)
+        .clip(RoundedCornerShape(8.dp))
+        .border(2.dp, OnCameraChrome.copy(alpha = 0.7f), RoundedCornerShape(8.dp))
+        .background(Color.DarkGray),
+    ) {
+      state.lastThumbnail?.let { PageThumbnail(it, Modifier.fillMaxSize()) }
+    }
+    Text(
+      state.pageCount.toString(),
+      color = Color.Black,
+      style = MaterialTheme.typography.labelLarge,
+      modifier =
+        Modifier
+          .align(Alignment.TopEnd)
+          .background(OnCameraChrome, RoundedCornerShape(50))
+          .padding(horizontal = 8.dp, vertical = 2.dp),
+    )
+  }
+}
+
+@Composable
+private fun PagesPanel(
+  state: CaptureUiState,
+  onOpenPages: (() -> Unit)?,
+  modifier: Modifier,
+) {
+  Surface(
+    modifier.testTag("scan-pages-panel"),
+    color = MaterialTheme.colorScheme.surface,
+    contentColor = MaterialTheme.colorScheme.onSurface,
+  ) {
+    Column(Modifier.fillMaxSize()) {
+      val title = stringResource(R.string.scan_capture_pages, state.pageCount)
+      val header =
+        Modifier
+          .fillMaxWidth()
+          .heightIn(min = 56.dp)
+          .semantics(mergeDescendants = true) { heading() }
+          .testTag("scan-pages")
+      Box(
+        (if (onOpenPages != null) header.clickable(role = Role.Button, onClick = onOpenPages) else header)
+          .padding(horizontal = 16.dp, vertical = 8.dp),
+        contentAlignment = Alignment.CenterStart,
+      ) {
+        Text(title, style = MaterialTheme.typography.titleMedium)
+      }
+      if (state.pages.isEmpty()) {
+        Text(
+          stringResource(R.string.scan_no_pages_yet),
+          style = MaterialTheme.typography.bodyMedium,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+          modifier = Modifier.padding(16.dp),
+        )
+      } else {
+        LazyVerticalGrid(
+          columns = GridCells.Fixed(2),
+          contentPadding = PaddingValues(12.dp),
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+          verticalArrangement = Arrangement.spacedBy(8.dp),
+          modifier = Modifier.fillMaxSize(),
+        ) {
+          itemsIndexed(state.pages, key = { _, page -> page.id }) { index, page ->
+            val label = stringResource(R.string.scan_page_number, index + 1)
+            Column(
+              Modifier.semantics(mergeDescendants = true) {}.testTag("scan-page-$index"),
+              horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+              Box(
+                Modifier
+                  .fillMaxWidth()
+                  .aspectRatio(0.75f)
+                  .clip(RoundedCornerShape(8.dp))
+                  .background(MaterialTheme.colorScheme.surfaceVariant),
+              ) { PageThumbnail(page.image, Modifier.fillMaxSize()) }
+              Spacer(Modifier.height(4.dp))
+              Text(label, style = MaterialTheme.typography.labelMedium, maxLines = 1)
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+/** A small copy of a page photo, decoded off the main thread at a power-of-two reduction. */
+@Composable
+private fun PageThumbnail(
+  file: File,
+  modifier: Modifier,
+) {
+  val bitmap by produceState<Bitmap?>(null, file.path) {
+    value = withContext(Dispatchers.IO) { decodeThumbnail(file) }
+  }
+  bitmap?.let { Image(it.asImageBitmap(), contentDescription = null, contentScale = ContentScale.Crop, modifier = modifier) }
+}
+
+private const val THUMBNAIL_SIDE = 256
+
+private fun decodeThumbnail(file: File): Bitmap? =
+  try {
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeFile(file.path, bounds)
+    if (bounds.outWidth <= 0 || bounds.outHeight <= 0) {
+      null
+    } else {
+      var sample = 1
+      while (minOf(bounds.outWidth, bounds.outHeight) / (sample * 2) >= THUMBNAIL_SIDE) sample *= 2
+      BitmapFactory.decodeFile(file.path, BitmapFactory.Options().apply { inSampleSize = sample })
+    }
+  } catch (e: OutOfMemoryError) {
+    Log.w("ScanCaptureScreen", "Thumbnail skipped: out of memory")
+    null
+  }

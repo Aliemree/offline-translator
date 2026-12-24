@@ -62,6 +62,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -74,10 +75,12 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat.startActivity
 import androidx.core.content.FileProvider
 import androidx.navigation.NavGraph.Companion.findStartDestination
+import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import androidx.navigation.navArgument
 import dev.davidv.translator.AppSettings
 import dev.davidv.translator.DownloadId
 import dev.davidv.translator.DownloadRequest
@@ -91,6 +94,10 @@ import dev.davidv.translator.encodeVoiceOverride
 import dev.davidv.translator.library.narration.ui.rememberReaderNarration
 import dev.davidv.translator.library.reader.ReaderScreen
 import dev.davidv.translator.library.reader.ReaderViewModel
+import dev.davidv.translator.library.scan.capture.ScanCaptureScreen
+import dev.davidv.translator.library.scan.capture.ScanDraftsScreen
+import dev.davidv.translator.library.scan.session.ScanKind
+import dev.davidv.translator.library.scan.session.ScanState
 import dev.davidv.translator.library.ui.LibraryScreen
 import dev.davidv.translator.library.ui.LibraryViewModel
 import dev.davidv.translator.parseVoiceOverride
@@ -866,7 +873,47 @@ fun TranslatorApp(
                 viewModel = androidx.lifecycle.viewmodel.compose.viewModel<LibraryViewModel>(factory = LibraryViewModel.factory()),
                 onOpenBook = { bookId -> navController.navigate("reader/$bookId") },
                 onBack = { navController.popBackStack() },
+                onScan = { navController.navigate("scan") },
               )
+            }
+            // "scan" opens the unfinished scans when there are any, else the camera for a new
+            // document scan; "scan?kind=" starts a new scan of that kind.
+            composable(
+              "scan?kind={kind}",
+              arguments =
+                listOf(
+                  navArgument("kind") {
+                    type = NavType.StringType
+                    nullable = true
+                    defaultValue = null
+                  },
+                ),
+            ) { entry ->
+              val newKind = entry.arguments?.getString("kind")?.let { name -> ScanKind.entries.firstOrNull { it.name == name } }
+              if (newKind != null) {
+                ScanCaptureScreen(sessionId = null, onOpenEditor = null, onBack = { navController.popBackStack() }, initialKind = newKind)
+              } else {
+                val app = context.applicationContext as dev.davidv.translator.TranslatorApplication
+                // Decided once per visit, so the first photo of a new scan does not switch to the list.
+                var showDrafts by rememberSaveable { mutableStateOf<Boolean?>(null) }
+                LaunchedEffect(Unit) {
+                  if (showDrafts == null) showDrafts = app.scanRepository.observeDrafts().first().any { it.state == ScanState.DRAFT.name }
+                }
+                when (showDrafts) {
+                  true ->
+                    ScanDraftsScreen(
+                      onResume = { id -> navController.navigate("scan/$id") },
+                      onNew = { kind -> navController.navigate("scan?kind=${kind.name}") },
+                      onBack = { navController.popBackStack() },
+                    )
+                  false -> ScanCaptureScreen(sessionId = null, onOpenEditor = null, onBack = { navController.popBackStack() })
+                  null -> Box(Modifier.fillMaxSize())
+                }
+              }
+            }
+            composable("scan/{sessionId}") { entry ->
+              val sessionId = entry.arguments?.getString("sessionId") ?: return@composable
+              ScanCaptureScreen(sessionId = sessionId, onOpenEditor = null, onBack = { navController.popBackStack() })
             }
             composable("reader/{bookId}") { entry ->
               val bookId = entry.arguments?.getString("bookId") ?: return@composable

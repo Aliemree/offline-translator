@@ -1,0 +1,386 @@
+package dev.davidv.translator.library.scan
+
+import android.Manifest
+import android.graphics.Bitmap
+import android.graphics.Color
+import android.net.Uri
+import androidx.activity.compose.LocalActivityResultRegistryOwner
+import androidx.activity.result.ActivityResultRegistry
+import androidx.activity.result.ActivityResultRegistryOwner
+import androidx.activity.result.contract.ActivityResultContract
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.size
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertHeightIsAtLeast
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertWidthIsAtLeast
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.DpSize
+import androidx.compose.ui.unit.dp
+import androidx.core.app.ActivityOptionsCompat
+import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import dev.davidv.translator.R
+import dev.davidv.translator.TranslatorApplication
+import dev.davidv.translator.library.narration.NarrationBooks
+import dev.davidv.translator.library.narration.NarrationStart
+import dev.davidv.translator.library.narration.NarrationStatus
+import dev.davidv.translator.library.narration.audio.AudioSinkFactory
+import dev.davidv.translator.library.narration.media.NarrationRemote
+import dev.davidv.translator.library.narration.media.NarrationRequestResult
+import dev.davidv.translator.library.narration.testing.FakeNarrationSynth
+import dev.davidv.translator.library.narration.testing.PollSteppedClock
+import dev.davidv.translator.library.narration.testing.VirtualClockAudioSink
+import dev.davidv.translator.library.scan.capture.CameraGate
+import dev.davidv.translator.library.scan.capture.ScanCaptureScreen
+import dev.davidv.translator.library.scan.capture.ScanCaptureViewModel
+import dev.davidv.translator.library.scan.capture.ScanDraftsScreen
+import dev.davidv.translator.library.scan.session.AddPageResult
+import dev.davidv.translator.library.scan.session.ScanKind
+import dev.davidv.translator.library.scan.session.ScanState
+import dev.davidv.translator.library.scan.testing.FakeScanEngine
+import dev.davidv.translator.ui.components.CameraPermissionGateContent
+import dev.davidv.translator.ui.components.CameraPermissionUi
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import java.io.File
+
+/**
+ * The scanner screens on a device with [FakeScanEngine] in place of the native engine. Gallery
+ * picks come from a stand-in activity-result registry that answers the photo picker with
+ * synthetic page photos. The camera permission is granted in [setUp]; the denied state is shown
+ * through the gate's stateless body, because revoking a permission kills the test process.
+ */
+@RunWith(AndroidJUnit4::class)
+class ScanCaptureScreenTest {
+  @get:Rule
+  val compose = createComposeRule()
+
+  private val instrumentation = InstrumentationRegistry.getInstrumentation()
+  private val context = instrumentation.targetContext
+  private val app = context.applicationContext as TranslatorApplication
+  private val engine = FakeScanEngine()
+  private val tempFiles = mutableListOf<File>()
+  private val books = mutableListOf<String>()
+  private lateinit var draftsBefore: Set<String>
+  private var remote: NarrationRemote? = null
+
+  @Before
+  fun setUp() {
+    instrumentation.uiAutomation.grantRuntimePermission(context.packageName, Manifest.permission.CAMERA)
+    app.scanEngineOverride = engine
+    runBlocking { app.scanRepository.awaitStartupRepair() }
+    draftsBefore = drafts().toSet()
+  }
+
+  @After
+  fun tearDown() {
+    app.scanEngineOverride = null
+    remote?.let { r ->
+      app.narration.stop()
+      instrumentation.runOnMainSync { r.release() }
+      app.narrationSynthOverride = null
+      app.narrationSinkOverride = null
+      app.narrationHasVoiceOverride = null
+    }
+    runBlocking {
+      (drafts() - draftsBefore).forEach { app.scanRepository.finishSession(it, bookId = "unused", keepOriginals = false) }
+      books.forEach { app.library.delete(it) }
+    }
+    tempFiles.forEach { it.delete() }
+  }
+
+  // ---- fixtures ----------------------------------------------------------------------------
+
+  private fun drafts(): List<String> =
+    runBlocking { app.scanRepository.observeDrafts().first().filter { it.state == ScanState.DRAFT.name }.map { it.id } }
+
+  private fun newDrafts(): List<String> = drafts() - draftsBefore
+
+  private fun pageCount(sessionId: String): Int = runBlocking { app.scanRepository.pages(sessionId).size }
+
+  /** A light page photo on a dark desk, written as JPEG. */
+  private fun pagePhoto(name: String): File {
+    val bitmap = Bitmap.createBitmap(600, 800, Bitmap.Config.ARGB_8888)
+    bitmap.eraseColor(Color.DKGRAY)
+    for (y in 80 until 720) for (x in 60 until 540) bitmap.setPixel(x, y, Color.WHITE)
+    return File(context.cacheDir, name).apply {
+      outputStream().use { bitmap.compress(Bitmap.CompressFormat.JPEG, 90, it) }
+    }.also { tempFiles += it }
+  }
+
+  /** Answers the photo picker with [uris]; any other launch gets no result. */
+  private class PickerRegistry(
+    private val uris: List<Uri>,
+  ) : ActivityResultRegistry() {
+    var launches = 0
+
+    override fun <I, O> onLaunch(
+      requestCode: Int,
+      contract: ActivityResultContract<I, O>,
+      input: I,
+      options: ActivityOptionsCompat?,
+    ) {
+      launches++
+      if (contract is ActivityResultContracts.PickMultipleVisualMedia) {
+        dispatchResult(
+          requestCode,
+          uris,
+        )
+      } else {
+        dispatchResult(requestCode, null)
+      }
+    }
+  }
+
+  private fun registryOwner(registry: ActivityResultRegistry) =
+    object : ActivityResultRegistryOwner {
+      override val activityResultRegistry = registry
+    }
+
+  /** Lays [content] out at [size] dp and [fontScale], scaling the density to fit the screen. */
+  @Composable
+  private fun Sized(
+    size: DpSize,
+    fontScale: Float = 1f,
+    content: @Composable () -> Unit,
+  ) {
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+      val scale = minOf(constraints.maxWidth / size.width.value, constraints.maxHeight / size.height.value)
+      CompositionLocalProvider(LocalDensity provides Density(scale, fontScale)) {
+        Box(Modifier.size(size)) { content() }
+      }
+    }
+  }
+
+  private val grantedGate: CameraGate = { modifier, content -> Box(modifier) { content() } }
+
+  @Composable
+  private fun Scanner(
+    sessionId: String? = null,
+    gate: CameraGate = grantedGate,
+  ) {
+    ScanCaptureScreen(
+      sessionId = sessionId,
+      onOpenEditor = null,
+      onBack = {},
+      initialKind = ScanKind.DOCUMENT,
+      onOpenPacks = null,
+      viewModel = viewModel(factory = ScanCaptureViewModel.factory()),
+      cameraGate = gate,
+    )
+  }
+
+  private fun waitUntil(
+    timeoutMs: Long = TIMEOUT_MS,
+    condition: () -> Boolean,
+  ) {
+    val deadline = System.currentTimeMillis() + timeoutMs
+    while (!condition()) {
+      if (System.currentTimeMillis() > deadline) fail("condition not met within $timeoutMs ms")
+      Thread.sleep(50)
+    }
+  }
+
+  private val labelled =
+    SemanticsMatcher("has a label") { node ->
+      val config = node.config
+      !config.getOrNull(SemanticsProperties.ContentDescription).isNullOrEmpty() ||
+        !config.getOrNull(SemanticsProperties.Text).isNullOrEmpty()
+    }
+
+  // ---- tests -------------------------------------------------------------------------------
+
+  @Test
+  fun galleryPickAddsPages() {
+    val uris = (1..3).map { Uri.fromFile(pagePhoto("pick-$it.jpg")) }
+    val registry = PickerRegistry(uris)
+    compose.setContent {
+      CompositionLocalProvider(LocalActivityResultRegistryOwner provides registryOwner(registry)) {
+        MaterialTheme { Sized(PHONE) { Scanner() } }
+      }
+    }
+
+    compose.onNodeWithTag("scan-gallery").assertIsDisplayed().performClick()
+
+    waitUntil { newDrafts().size == 1 && pageCount(newDrafts().single()) == 3 }
+    assertEquals(1, registry.launches)
+    compose.waitUntil(TIMEOUT_MS) {
+      compose.onAllNodesWithContentDescription(context.getString(R.string.scan_open_pages, 3)).fetchSemanticsNodes().isNotEmpty()
+    }
+    val sessionId = newDrafts().single()
+    // Outlines are stored after detection returns, one page at a time.
+    waitUntil { runBlocking { app.scanRepository.pages(sessionId) }.all { it.quadSource != null } }
+    assertEquals(3, engine.calls.count { it.startsWith("detect:") })
+    val pages = runBlocking { app.scanRepository.pages(sessionId) }
+    assertTrue(pages.all { it.quadSource == "CLASSIC" && it.quadJson != null })
+    // Good outlines of picked pages need no confirmation.
+    compose.waitForIdle()
+    compose.onNodeWithTag("scan-quad-sheet").assertDoesNotExist()
+  }
+
+  @Test
+  fun narrationBlockedWhileOpenAndNotResumedAfter() {
+    app.narrationHost()
+    val session = app.narration
+    session.stop()
+    app.narrationSynthOverride = FakeNarrationSynth(SAMPLE_RATE, framesFor = { _, speed -> (4.0 * SAMPLE_RATE / speed).toInt() })
+    app.narrationSinkOverride = AudioSinkFactory { rate -> VirtualClockAudioSink(rate, rate * 2, PollSteppedClock(50L)) }
+    app.narrationHasVoiceOverride = { true }
+    val narrationRemote = NarrationRemote(context).also { remote = it }
+    val book = NarrationBooks.import(context, app, tempFiles).also { books += it }
+    var scannerOpen by mutableStateOf(false)
+    compose.setContent {
+      MaterialTheme {
+        if (scannerOpen) Sized(PHONE) { Scanner() } else Box(Modifier.fillMaxSize())
+      }
+    }
+    assertEquals(NarrationRequestResult.ACCEPTED, runBlocking { narrationRemote.start(book, NarrationStart(0, null)) })
+    waitUntil { session.state.value.snapshot.status == NarrationStatus.PLAYING }
+
+    scannerOpen = true
+    compose.waitForIdle()
+    waitUntil { session.state.value.snapshot.status == NarrationStatus.PAUSED }
+
+    scannerOpen = false
+    compose.waitForIdle()
+    Thread.sleep(STAYS_PAUSED_MS)
+    assertEquals("narration does not start again by itself", NarrationStatus.PAUSED, session.state.value.snapshot.status)
+  }
+
+  @Test
+  fun draftsListedAndResumable() {
+    val sessionId =
+      runBlocking {
+        val created = app.scanRepository.createSession(ScanKind.HANDWRITING, "Mektup taslağı")
+        val photo = pagePhoto("draft-page.jpg")
+        val added = app.scanRepository.addCapturedPage(created.id) { photo.copyTo(it, overwrite = true) }
+        assertTrue(added is AddPageResult.Added)
+        created.id
+      }
+    var resumed by mutableStateOf<String?>(null)
+    var newKind: ScanKind? = null
+    compose.setContent {
+      MaterialTheme {
+        Sized(PHONE) {
+          val id = resumed
+          if (id == null) {
+            ScanDraftsScreen(onResume = { resumed = it }, onNew = { newKind = it })
+          } else {
+            Scanner(sessionId = id)
+          }
+        }
+      }
+    }
+
+    compose.onNodeWithText(context.getString(R.string.scan_drafts), useUnmergedTree = true).assertExists()
+    compose.onNodeWithTag("scan-new-handwriting").assertIsDisplayed().assertHeightIsAtLeast(48.dp).performClick()
+    assertEquals(ScanKind.HANDWRITING, newKind)
+    compose
+      .onNodeWithTag("scan-draft-$sessionId")
+      .performScrollTo()
+      .assertIsDisplayed()
+      .assertHeightIsAtLeast(48.dp)
+      .assert(hasContentDescriptionOrText("Mektup taslağı"))
+      .performClick()
+
+    assertEquals(sessionId, resumed)
+    compose.waitUntil(TIMEOUT_MS) {
+      compose.onAllNodesWithContentDescription(context.getString(R.string.scan_open_pages, 1)).fetchSemanticsNodes().isNotEmpty()
+    }
+    // A resumed session keeps its kind and cannot be switched.
+    compose.onNodeWithTag("scan-kind-label").assertIsDisplayed()
+    compose.onNodeWithText(context.getString(R.string.scan_kind_handwriting)).assertIsDisplayed()
+  }
+
+  @Test
+  fun controlsAre48dpAndLabelledAtFontScale2() {
+    var size by mutableStateOf(PHONE)
+    compose.setContent {
+      MaterialTheme { Sized(size, fontScale = 2f) { Scanner() } }
+    }
+    for (current in listOf(PHONE, TABLET)) {
+      size = current
+      compose.waitForIdle()
+      for (tag in listOf("scan-back", "scan-shutter", "scan-gallery", "scan-pages", "scan-kind-document", "scan-kind-handwriting")) {
+        try {
+          compose
+            .onNodeWithTag(tag)
+            .assertIsDisplayed()
+            .assertHeightIsAtLeast(48.dp)
+            .assertWidthIsAtLeast(48.dp)
+            .assert(labelled)
+        } catch (e: AssertionError) {
+          throw AssertionError("$tag at $current: ${e.message}", e)
+        }
+      }
+    }
+  }
+
+  @Test
+  fun permissionDeniedStillOffersGallery() {
+    val rationale = context.getString(R.string.scan_camera_permission_rationale)
+    val registry = PickerRegistry(listOf(Uri.fromFile(pagePhoto("denied-pick.jpg"))))
+    val denied: CameraGate = { modifier, content ->
+      CameraPermissionGateContent(CameraPermissionUi.SETTINGS_ONLY, rationale, onAllow = {
+      }, onOpenSettings = {}, onGallery = null, modifier = modifier, content = content)
+    }
+    compose.setContent {
+      CompositionLocalProvider(LocalActivityResultRegistryOwner provides registryOwner(registry)) {
+        MaterialTheme { Sized(PHONE) { Scanner(gate = denied) } }
+      }
+    }
+
+    compose.onNodeWithText(rationale).assertIsDisplayed()
+    compose.onNodeWithTag("scan-preview").assertDoesNotExist()
+    compose.onNodeWithTag("scan-shutter").assertIsDisplayed().assertIsNotEnabled()
+    compose.onNodeWithTag("scan-gallery").assertIsDisplayed().assertHeightIsAtLeast(48.dp).performClick()
+
+    waitUntil { newDrafts().size == 1 && pageCount(newDrafts().single()) == 1 }
+  }
+
+  private fun hasContentDescriptionOrText(value: String) =
+    SemanticsMatcher("mentions $value") { node ->
+      val config = node.config
+      config.getOrNull(SemanticsProperties.ContentDescription).orEmpty().any { value in it } ||
+        config.getOrNull(SemanticsProperties.Text).orEmpty().any { value in it.text }
+    }
+
+  private companion object {
+    const val TIMEOUT_MS = 20_000L
+    const val SAMPLE_RATE = 22050
+    const val STAYS_PAUSED_MS = 1_500L
+    val PHONE = DpSize(400.dp, 800.dp)
+    val TABLET = DpSize(1006.dp, 600.dp)
+  }
+}

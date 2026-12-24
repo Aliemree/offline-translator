@@ -506,4 +506,41 @@
     <string name="narration_sleep_left_chapter">Uyku: bölüm sonunda</string>
     <string name="narration_blocked">Kamera açıkken sesli okuma başlatılamaz.</string>
     <string name="narration_no_focus">Ses odağı alınamadı. Başka bir uygulama ses çalıyor olabilir.</string>
+    <!-- scanner capture -->
+    <string name="scan_title">Tara</string>
+    <string name="scan_kind_document">Belge</string>
+    <string name="scan_kind_handwriting">El yazısı</string>
+    <string name="scan_capture">Çek</string>
+    <string name="scan_gallery">Galeri</string>
+    <string name="scan_camera_failed">Kamera açılamadı.</string>
+    <string name="scan_retry">Tekrar dene</string>
+    <string name="scan_quad_accept">Kabul</string>
+    <string name="scan_quad_correct">Düzelt</string>
+    <string name="scan_quad_always_accept">Hep kabul et</string>
+    <string name="scan_edges_manual">Köşeleri elle ayarlayın</string>
+    <string name="scan_offer_detect_pack">Otomatik kenar bulma için %1$s paket indir</string>
+    <string name="scan_drafts">Yarım kalan taramalar</string>
+    <string name="scan_pick_rejected">%1$d görüntü okunamadı, atlandı</string>
+    <string name="scan_session_full">Bir taramada en çok %1$d sayfa olur</string>
+    <string name="scan_no_space">Yer yok. Yer açın.</string>
+    <string name="scan_default_title">Tarama %1$s</string>
+    <string name="scan_write_failed">Sayfa kaydedilemedi.</string>
+    <string name="scan_system_camera">Kamera uygulamasıyla çek</string>
+    <string name="scan_open_pages">Sayfalar: %1$d</string>
+    <string name="scan_capture_pages">Sayfalar (%1$d)</string>
+    <string name="scan_page_number">Sayfa %1$d</string>
+    <string name="scan_detecting">Sayfa kenarları aranıyor…</string>
+    <string name="scan_saving">Sayfa kaydediliyor…</string>
+    <string name="scan_quad_confirm_title">Sayfa kenarı doğru mu?</string>
+    <string name="scan_quad_check">Sayfa kenarını kontrol edin</string>
+    <string name="scan_new_scan">Yeni tarama</string>
+    <string name="scan_draft_no_pages">Henüz sayfa yok</string>
+    <string name="scan_draft_continue">Devam et</string>
+    <string name="scan_no_pages_yet">İlk sayfanın fotoğrafını çekin ya da galeriden sayfa ekleyin.</string>
+    <string name="scan_kind_label">Tarama türü</string>
+    <string name="scan_draft_summary">%1$s · %2$s</string>
+    <plurals name="scan_draft_page_count">
+        <item quantity="one">%1$d sayfa</item>
+        <item quantity="other">%1$d sayfa</item>
+    </plurals>
 </resources>

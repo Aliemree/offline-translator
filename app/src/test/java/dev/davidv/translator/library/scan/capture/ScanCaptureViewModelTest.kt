@@ -1,0 +1,308 @@
+package dev.davidv.translator.library.scan.capture
+
+import android.content.Context
+import android.content.SharedPreferences
+import android.graphics.Bitmap
+import android.graphics.Color
+import androidx.test.core.app.ApplicationProvider
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import dev.davidv.translator.library.data.OkumaHaneDatabase
+import dev.davidv.translator.library.data.ScanPageEntity
+import dev.davidv.translator.library.scan.DetectorPolicy
+import dev.davidv.translator.library.scan.files.MetadataStripper
+import dev.davidv.translator.library.scan.session.PickedImage
+import dev.davidv.translator.library.scan.session.QUAD_SOURCE_USER
+import dev.davidv.translator.library.scan.session.QuadJson
+import dev.davidv.translator.library.scan.session.ScanKind
+import dev.davidv.translator.library.scan.session.ScanRepository
+import dev.davidv.translator.library.scan.testing.FakeScanEngine
+import dev.davidv.translator.library.translate.HeavyWorkQueue
+import dev.davidv.translator.storage.TempFileJanitor
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.GlobalScope
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.setMain
+import kotlinx.coroutines.withTimeout
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import org.junit.runner.RunWith
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import uniffi.bindings.QuadSource
+import uniffi.translator_align.QuadQuality
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
+import java.io.File
+
+/**
+ * The capture flow against a real repository (in-memory Room, temporary directories), the real
+ * heavy-work queue and [FakeScanEngine]. Room and the queue deliver on their own threads, so every
+ * assertion waits on the state flow with a timeout.
+ */
+@OptIn(ExperimentalCoroutinesApi::class)
+@RunWith(AndroidJUnit4::class)
+@Config(sdk = [34])
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+class ScanCaptureViewModelTest {
+  @get:Rule
+  val tmp = TemporaryFolder()
+
+  private lateinit var context: Context
+  private lateinit var db: OkumaHaneDatabase
+  private lateinit var repo: ScanRepository
+  private lateinit var prefs: SharedPreferences
+  private val engine = FakeScanEngine()
+  private val heavy = HeavyWorkQueue(Dispatchers.IO)
+
+  @Before
+  fun setUp() {
+    Dispatchers.setMain(UnconfinedTestDispatcher())
+    context = ApplicationProvider.getApplicationContext()
+    db = OkumaHaneDatabase.inMemory(context)
+    repo =
+      ScanRepository(
+        db = db,
+        scanRoot = File(tmp.root, "scan"),
+        booksDir = tmp.newFolder("books"),
+        stripper = MetadataStripper(TempFileJanitor(File(tmp.root, "okumahane-tmp"))),
+        usableSpace = { Long.MAX_VALUE / 4 },
+      )
+    prefs = context.getSharedPreferences("scan-capture-test", Context.MODE_PRIVATE)
+    prefs.edit().clear().commit()
+  }
+
+  @After
+  fun tearDown() {
+    db.close()
+    Dispatchers.resetMain()
+  }
+
+  // ---- fixtures ----------------------------------------------------------------------------
+
+  private fun newViewModel(policy: DetectorPolicy = DetectorPolicy(weightsLicenseVerified = false)) =
+    ScanCaptureViewModel(repo, engine, heavy, policy, prefs, newTitle = { "Scan" })
+
+  private fun jpeg(
+    width: Int = 60,
+    height: Int = 80,
+  ): ByteArray {
+    val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+    bitmap.eraseColor(Color.WHITE)
+    return ByteArrayOutputStream().also { bitmap.compress(Bitmap.CompressFormat.JPEG, 90, it) }.toByteArray()
+  }
+
+  private fun ScanCaptureViewModel.await(condition: (CaptureUiState) -> Boolean): CaptureUiState =
+    runBlocking { withTimeout(TIMEOUT_MS) { state.first(condition) } }
+
+  private fun waitUntil(condition: () -> Boolean) {
+    val deadline = System.currentTimeMillis() + TIMEOUT_MS
+    while (!condition()) {
+      check(System.currentTimeMillis() < deadline) { "condition not met within $TIMEOUT_MS ms" }
+      Thread.sleep(10)
+    }
+  }
+
+  private fun capture(vm: ScanCaptureViewModel) {
+    val bytes = jpeg()
+    vm.onCaptured { it.writeBytes(bytes) }
+  }
+
+  private fun pages(sessionId: String): List<ScanPageEntity> = runBlocking { repo.pages(sessionId) }
+
+  private fun detectCalls() = engine.calls.count { it.startsWith("detect:") }
+
+  // ---- tests -------------------------------------------------------------------------------
+
+  @Test
+  fun captureAddsPageThenDetects() {
+    val vm = newViewModel()
+    vm.startSession(ScanKind.DOCUMENT)
+
+    // A narration-priority job holds the queue, so detection can only wait for its turn.
+    val release = CompletableDeferred<Unit>()
+    val holder = GlobalScope.launch(Dispatchers.IO) { heavy.run(HeavyWorkQueue.PRIORITY_NARRATION) { release.await() } }
+    waitUntil { !heavy.isIdle() && heavy.waitingCount() == 0 }
+    var detectedBeforePrefetch: Boolean? = null
+    val prefetch =
+      GlobalScope.launch(Dispatchers.IO) {
+        heavy.run(HeavyWorkQueue.PRIORITY_PREFETCH) { detectedBeforePrefetch = detectCalls() > 0 }
+      }
+    waitUntil { heavy.waitingCount() == 1 }
+
+    capture(vm)
+
+    val added = vm.await { it.pageCount == 1 }
+    val sessionId = added.sessionId!!
+    assertNotNull("the thumbnail shows before detection", added.lastThumbnail)
+    // Detection is queued behind the held job, ahead of the prefetch job.
+    waitUntil { heavy.waitingCount() == 2 }
+    assertEquals("no detection before the page is stored and its turn comes", 0, detectCalls())
+    assertNull(pages(sessionId).single().quadSource)
+
+    release.complete(Unit)
+    val confirming = vm.await { it.pendingQuad != null }
+    runBlocking {
+      holder.join()
+      prefetch.join()
+    }
+
+    assertEquals(true, detectedBeforePrefetch)
+    val page = pages(sessionId).single()
+    assertEquals(QuadSource.CLASSIC.name, page.quadSource)
+    assertEquals(confirming.pendingQuad!!.quad, QuadJson.decode(page.quadJson!!))
+    assertEquals(page.id, confirming.pendingQuad!!.pageId)
+    assertNull(confirming.message)
+  }
+
+  @Test
+  fun badQualityShowsManualCornersMessage() {
+    engine.quality = QuadQuality.BAD
+    val vm = newViewModel()
+    vm.startSession(ScanKind.DOCUMENT)
+
+    capture(vm)
+
+    val state = vm.await { it.pendingQuad != null }
+    assertEquals(CaptureMessage.EDGES_NOT_FOUND, state.message)
+    assertTrue("a bad outline opens straight in the corner editor", state.pendingQuad!!.editing)
+  }
+
+  @Test
+  fun packOfferShownOnceWhenPolicyAllows() {
+    engine.quality = QuadQuality.BAD
+    val vm = newViewModel(DetectorPolicy(weightsLicenseVerified = true))
+    vm.startSession(ScanKind.DOCUMENT)
+
+    capture(vm)
+    val first = vm.await { it.pendingQuad != null }
+    assertEquals(CaptureMessage.OFFER_DETECT_PACK, first.message)
+    vm.messageShown()
+    vm.acceptQuad(first.pendingQuad!!.pageId, first.pendingQuad!!.quad, alwaysAccept = false)
+    vm.await { it.pendingQuad == null && it.message == null }
+
+    capture(vm)
+    val second = vm.await { it.pageCount == 2 && it.pendingQuad != null }
+    assertEquals("the offer is shown once", CaptureMessage.EDGES_NOT_FOUND, second.message)
+
+    // A pack that cannot be offered is never offered, however bad the outlines are.
+    prefs.edit().clear().commit()
+    val closed = newViewModel(DetectorPolicy(weightsLicenseVerified = false))
+    closed.startSession(ScanKind.DOCUMENT)
+    repeat(2) {
+      capture(closed)
+      val state = closed.await { s -> s.pageCount == it + 1 && s.pendingQuad != null }
+      assertEquals(CaptureMessage.EDGES_NOT_FOUND, state.message)
+      closed.messageShown()
+      closed.acceptQuad(state.pendingQuad!!.pageId, state.pendingQuad!!.quad, alwaysAccept = false)
+      closed.await { s -> s.pendingQuad == null }
+    }
+  }
+
+  @Test
+  fun alwaysAcceptSkipsSheetNextTime() {
+    val vm = newViewModel()
+    vm.startSession(ScanKind.HANDWRITING)
+
+    capture(vm)
+    val first = vm.await { it.pendingQuad != null }
+    vm.acceptQuad(first.pendingQuad!!.pageId, first.pendingQuad!!.quad, alwaysAccept = true)
+    vm.await { it.pendingQuad == null }
+
+    capture(vm)
+    val sessionId = vm.await { it.pageCount == 2 }.sessionId!!
+    waitUntil { pages(sessionId).all { it.quadSource != null } }
+    assertNull("a good outline is accepted without asking", vm.state.value.pendingQuad)
+
+    // The choice is remembered for the next scanner visit.
+    val next = newViewModel()
+    next.resume(sessionId)
+    next.await { it.pageCount == 2 }
+    capture(next)
+    next.await { it.pageCount == 3 }
+    waitUntil { pages(sessionId).all { it.quadSource != null } }
+    assertNull(next.state.value.pendingQuad)
+  }
+
+  @Test
+  fun pickedRejectedCountShown() {
+    val vm = newViewModel()
+    vm.startSession(ScanKind.DOCUMENT)
+    val good = jpeg()
+    val items =
+      listOf(
+        PickedImage({ ByteArrayInputStream(good) }, "image/jpeg"),
+        PickedImage({ ByteArrayInputStream("not an image".toByteArray()) }, "image/jpeg"),
+        PickedImage({ ByteArrayInputStream(good) }, "image/jpeg"),
+      )
+
+    vm.onPicked(items)
+
+    val state = vm.await { it.message != null && it.pageCount == 2 }
+    assertEquals(CaptureMessage.PICK_REJECTED, state.message)
+    assertEquals(1, state.messageCount)
+    val sessionId = state.sessionId!!
+    waitUntil { pages(sessionId).all { it.quadSource != null } }
+    assertNull("good gallery outlines need no confirmation", vm.state.value.pendingQuad)
+  }
+
+  @Test
+  fun sessionFullStopsCapture() {
+    val sessionId =
+      runBlocking {
+        val session = repo.createSession(ScanKind.DOCUMENT, "Full")
+        repeat(ScanRepository.MAX_PAGES) { index ->
+          db.scanPageDao().insert(
+            ScanPageEntity(
+              id = "p$index",
+              sessionId = session.id,
+              position = index,
+              originalName = "orig_p$index.jpg",
+              quadJson = "{}",
+              quadSource = QUAD_SOURCE_USER,
+              rotation = 0,
+              colorMode = "GRAY",
+              filterJson = "{}",
+              processedName = null,
+              processedVersion = 0,
+              recognitionName = null,
+              recognitionStatus = "NONE",
+              reviewState = "NOT_REVIEWED",
+              pdfMode = null,
+            ),
+          )
+        }
+        session.id
+      }
+    val vm = newViewModel()
+    vm.resume(sessionId)
+    vm.await { it.pageCount == ScanRepository.MAX_PAGES }
+    var cameraUsed = false
+
+    vm.onCaptured { cameraUsed = true }
+
+    val state = vm.await { it.message != null }
+    assertEquals(CaptureMessage.SESSION_FULL, state.message)
+    assertEquals(ScanRepository.MAX_PAGES, state.messageCount)
+    assertFalse("no photo is taken for a full session", cameraUsed)
+    assertTrue(state.full)
+    assertEquals(ScanRepository.MAX_PAGES, pages(sessionId).size)
+  }
+
+  private companion object {
+    const val TIMEOUT_MS = 10_000L
+  }
+}

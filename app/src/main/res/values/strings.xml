@@ -545,4 +545,41 @@
     <string name="narration_sleep_left_chapter">Sleep: at end of chapter</string>
     <string name="narration_blocked">Narration can\'t start while the camera is open.</string>
     <string name="narration_no_focus">Couldn\'t get the audio. Another app may be playing sound.</string>
+    <!-- scanner capture -->
+    <string name="scan_title">Scan</string>
+    <string name="scan_kind_document">Document</string>
+    <string name="scan_kind_handwriting">Handwriting</string>
+    <string name="scan_capture">Take photo</string>
+    <string name="scan_gallery">Gallery</string>
+    <string name="scan_camera_failed">Camera couldn\'t be opened.</string>
+    <string name="scan_retry">Try again</string>
+    <string name="scan_quad_accept">Accept</string>
+    <string name="scan_quad_correct">Adjust</string>
+    <string name="scan_quad_always_accept">Always accept</string>
+    <string name="scan_edges_manual">Adjust the corners by hand</string>
+    <string name="scan_offer_detect_pack">Download %1$s pack for automatic edge finding</string>
+    <string name="scan_drafts">Unfinished scans</string>
+    <string name="scan_pick_rejected">%1$d images couldn\'t be read and were skipped</string>
+    <string name="scan_session_full">A scan can have at most %1$d pages</string>
+    <string name="scan_no_space">Not enough space. Free up space.</string>
+    <string name="scan_default_title">Scan %1$s</string>
+    <string name="scan_write_failed">The page couldn\'t be saved.</string>
+    <string name="scan_system_camera">Use the camera app</string>
+    <string name="scan_open_pages">Pages: %1$d</string>
+    <string name="scan_capture_pages">Pages (%1$d)</string>
+    <string name="scan_page_number">Page %1$d</string>
+    <string name="scan_detecting">Finding the page edges…</string>
+    <string name="scan_saving">Saving the page…</string>
+    <string name="scan_quad_confirm_title">Is the page outline right?</string>
+    <string name="scan_quad_check">Check the page outline</string>
+    <string name="scan_new_scan">New scan</string>
+    <string name="scan_draft_no_pages">No pages yet</string>
+    <string name="scan_draft_continue">Continue</string>
+    <string name="scan_no_pages_yet">Take a photo of the first page or add pages from the gallery.</string>
+    <string name="scan_kind_label">Scan type</string>
+    <string name="scan_draft_summary">%1$s · %2$s</string>
+    <plurals name="scan_draft_page_count">
+        <item quantity="one">%1$d page</item>
+        <item quantity="other">%1$d pages</item>
+    </plurals>
 </resources>
