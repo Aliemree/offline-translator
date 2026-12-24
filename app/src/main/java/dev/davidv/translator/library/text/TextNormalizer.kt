@@ -298,18 +298,36 @@ object TextNormalizer {
   private fun isWordUnit(char: Char): Boolean = char.isLetter() || isCombiningMark(char.code)
 
   /**
-   * Replaces each ligature glyph ("ﬁ") by its letters ("fi"), dividing the glyph's width evenly
-   * among them, so every letter keeps a box of its own.
+   * Replaces each ligature glyph ("ﬁ") and each Arabic presentation form (see
+   * [ArabicPresentationForms]) by its letters ("fi", lam-alef "لا"), dividing the glyph's width
+   * evenly among them in reading order, so every letter keeps a box of its own: from the left for
+   * Latin ligatures, from the right for right-to-left letters.
    */
   private fun expandLigatures(units: List<Glyph>): List<Glyph> {
-    if (units.none { it.char in ligatures }) return units
+    if (units.none { lettersOf(it.char) != null }) return units
     return units.flatMap { unit ->
-      val letters = ligatures[unit.char] ?: return@flatMap listOf(unit)
+      val letters = lettersOf(unit.char) ?: return@flatMap listOf(unit)
+      if (letters.length == 1) return@flatMap listOf(unit.copy(char = letters[0]))
       val step = (unit.x1 - unit.x0) / letters.length
+      val fromRight = isRtlCodePoint(unit.char.code)
       letters.mapIndexed { i, letter ->
-        unit.copy(char = letter, x0 = unit.x0 + i * step, x1 = if (i == letters.lastIndex) unit.x1 else unit.x0 + (i + 1) * step)
+        val slot = if (fromRight) letters.lastIndex - i else i
+        unit.copy(char = letter, x0 = unit.x0 + slot * step, x1 = if (slot == letters.lastIndex) unit.x1 else unit.x0 + (slot + 1) * step)
       }
     }
+  }
+
+  private fun lettersOf(char: Char): String? = ligatures[char] ?: ArabicPresentationForms.letters(char)
+
+  /**
+   * Replaces every Arabic presentation form in [text] by the letters it stands for, with the same
+   * table [normalizeLine] uses, so shaped glyphs compare equal to logical text.
+   */
+  fun foldPresentationForms(text: String): String {
+    if (text.none { ArabicPresentationForms.letters(it) != null }) return text
+    val out = StringBuilder(text.length)
+    for (c in text) out.append(ArabicPresentationForms.letters(c) ?: c)
+    return out.toString()
   }
 
   /**

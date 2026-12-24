@@ -993,6 +993,32 @@ mod tests {
         assert_eq!(fold_presentation_forms("\u{FDFD}"), "\u{FDFD}");
     }
 
+    /// The table equals the shared vector the Kotlin folding table is tested
+    /// against (`TextNormalizerTest.presentationFormsFoldToBaseLetters`), so
+    /// the app and the measurement tools fold the same way.
+    #[test]
+    fn table_matches_shared_tsv() {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../test/resources/ota/presentation_forms.tsv"
+        );
+        let tsv = std::fs::read_to_string(path).expect("shared presentation-form vector");
+        let hex = |h: &str| char::from_u32(u32::from_str_radix(h, 16).unwrap()).unwrap();
+        let rows: Vec<(char, String)> = tsv
+            .lines()
+            .filter(|row| !row.trim().is_empty())
+            .map(|row| {
+                let (form, letters) = row.split_once('\t').unwrap();
+                (hex(form), letters.split(' ').map(hex).collect())
+            })
+            .collect();
+        assert_eq!(rows.len(), PRESENTATION_FORMS.len());
+        for ((form, letters), (table_form, table_letters)) in rows.iter().zip(PRESENTATION_FORMS) {
+            assert_eq!(form, table_form);
+            assert_eq!(letters, table_letters);
+        }
+    }
+
     #[test]
     fn fold_is_idempotent() {
         let samples = [

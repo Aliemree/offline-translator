@@ -11,10 +11,19 @@ data class PageSpan(
   val rects: List<PdfRect>,
 )
 
+/** Where one character of a [Segment] comes from: `lines[line].text[char]` of page [pageIndex]. */
+data class CharSource(
+  val pageIndex: Int,
+  val line: Int,
+  val char: Int,
+)
+
 /**
  * One sentence of body text. [id] is `p{pageIndex}:s{index}`, where [pageIndex] is the page the
  * sentence starts on and [index] its position among the sentences that start on that page.
- * [paragraphIndex] orders paragraphs within one [Segmenter.paneSegments] result.
+ * [paragraphIndex] orders paragraphs within one [Segmenter.paneSegments] result. [sources], when
+ * asked for, holds one entry per UTF-16 unit of [text]; a space inserted where two lines join has
+ * no source and is null.
  */
 data class Segment(
   val id: String,
@@ -23,6 +32,7 @@ data class Segment(
   val text: String,
   val paragraphIndex: Int,
   val pageSpans: List<PageSpan>,
+  val sources: List<CharSource?>? = null,
 )
 
 /**
@@ -151,6 +161,12 @@ object Segmenter {
   /** Characters after which a line goes on into the next one and so is never a heading. */
   private const val NON_HEADING_ENDINGS = "$BLOCK_TERMINALS,;-‐‑"
 
+  /** Language whose run-on sentences are cut (see [ottomanPieces]). */
+  private const val OTTOMAN = "ota"
+
+  /** Most words of one Ottoman sentence. */
+  private const val OTTOMAN_MAX_WORDS = 40
+
   /** Font size, as a multiple of the page median, from which a line is set in larger type. */
   private const val HEADING_SIZE_RATIO = 1.15f
 
@@ -245,12 +261,14 @@ object Segmenter {
    * consecutive pages from `max(0, pageIndex - 2)` to `pageIndex + 1` (the last one may be missing
    * at the end of the book). Two pages before [pageIndex] are needed because a sentence that
    * crosses into [pageIndex] is counted on the page before it, and that page's count depends on
-   * whether its own first block continues the page before it.
+   * whether its own first block continues the page before it. [keepSources] fills
+   * [Segment.sources]; text, ids and boxes are the same either way.
    */
   fun paneSegments(
     window: List<PageText>,
     pageIndex: Int,
     locale: Locale,
+    keepSources: Boolean = false,
   ): List<Segment> {
     val pages = window.sortedBy { it.pageIndex }
     require(pages.isNotEmpty() && pages.first().pageIndex == maxOf(0, pageIndex - 2)) {
@@ -258,7 +276,7 @@ object Segmenter {
     }
     require(pages.zipWithNext().all { (a, b) -> b.pageIndex == a.pageIndex + 1 }) { "window pages must be consecutive" }
     if (pages.none { it.pageIndex == pageIndex }) return emptyList()
-    return segment(pages, locale).filter { segment -> segment.pageSpans.any { it.pageIndex == pageIndex } }
+    return segment(pages, locale, keepSources).filter { segment -> segment.pageSpans.any { it.pageIndex == pageIndex } }
   }
 
   /** Every sentence of a whole book given as consecutive pages from page 0, in reading order. */
@@ -271,10 +289,15 @@ object Segmenter {
     return segment(pages, locale)
   }
 
-  /** Numbered sentences of consecutive [pages]; a first page after page 0 is context only. */
+  /**
+   * Numbered sentences of consecutive [pages]; a first page after page 0 is context only. Run-on
+   * Ottoman sentences are cut only after the pages with a sentence start are known, so a cut never
+   * lets a sentence run over more than two pages.
+   */
   private fun segment(
     pages: List<PageText>,
     locale: Locale,
+    keepSources: Boolean = false,
   ): List<Segment> {
     val blocks = blocksOf(pages)
     // A sentence covers at most two pages: a page with no sentence start of its own does not
@@ -285,8 +308,11 @@ object Segmenter {
 
     val counters = IntArray(pages.size)
     val result = mutableListOf<Segment>()
-    for (sentence in sentences) {
-      if (sentence.isLeadingFragment) continue
+    val pieces =
+      sentences.filterNot { it.isLeadingFragment }.let { kept ->
+        if (locale.language == OTTOMAN) kept.flatMap { ottomanPieces(it) } else kept
+      }
+    for (sentence in pieces) {
       val slot = sentence.startSlot
       val index = counters[slot]++
       val spans = spansOf(sentence, pages)
@@ -299,10 +325,56 @@ object Segmenter {
           text = sentence.paragraph.text.substring(sentence.start, sentence.end),
           paragraphIndex = sentence.paragraph.index,
           pageSpans = spans,
+          sources = if (keepSources) sourcesOf(sentence, pages) else null,
         ),
       )
     }
     return result
+  }
+
+  private fun sourcesOf(
+    sentence: Sentence,
+    pages: List<PageText>,
+  ): List<CharSource?> {
+    val p = sentence.paragraph
+    return (sentence.start until sentence.end).map { i ->
+      if (p.slot[i] < 0) null else CharSource(pages[p.slot[i]].pageIndex, p.line[i], p.char[i])
+    }
+  }
+
+  /**
+   * Cuts an Ottoman sentence of more than [OTTOMAN_MAX_WORDS] words into pieces of at most that
+   * many words: Ottoman print often has no punctuation for a whole page, and translation and
+   * speech need sentences of bounded length. Each piece ends at the last line end that keeps it
+   * within the limit, or after its [OTTOMAN_MAX_WORDS]th word when no line end is in reach. Only
+   * boundaries are added; the cut depends on the sentence alone, so ids stay stable.
+   */
+  private fun ottomanPieces(sentence: Sentence): List<Sentence> {
+    val p = sentence.paragraph
+    val text = p.text
+    // Start offsets of the words of the sentence, and whether each one opens a new source line.
+    val starts = mutableListOf<Int>()
+    val opensLine = mutableListOf<Boolean>()
+    var lastSource = -1
+    for (i in sentence.start until sentence.end) {
+      if (text[i].isWhitespace()) continue
+      if (i == sentence.start || text[i - 1].isWhitespace()) {
+        starts.add(i)
+        opensLine.add(lastSource >= 0 && (p.slot[i] != p.slot[lastSource] || p.line[i] != p.line[lastSource]))
+      }
+      lastSource = i
+    }
+    if (starts.size <= OTTOMAN_MAX_WORDS) return listOf(sentence)
+    val pieces = mutableListOf<Sentence>()
+    var first = 0
+    while (starts.size - first > OTTOMAN_MAX_WORDS) {
+      val limit = first + OTTOMAN_MAX_WORDS
+      val next = (limit downTo first + 1).firstOrNull { opensLine[it] } ?: limit
+      trimmed(p, starts[first], starts[next])?.let { pieces.add(it) }
+      first = next
+    }
+    trimmed(p, starts[first], sentence.end)?.let { pieces.add(it) }
+    return pieces
   }
 
   /**

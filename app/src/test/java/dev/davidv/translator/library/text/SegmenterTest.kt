@@ -1006,4 +1006,112 @@ class SegmenterTest {
     page: PageText,
     language: String,
   ): List<String> = Segmenter.paneSegments(listOf(page), 0, Locale.forLanguageTag(language)).map { it.text }
+
+  private val ota = Locale("ota")
+
+  private val ottomanWords = listOf("بو", "کتاب", "عثمانلی", "لسانیله", "یازلمشدر", "و", "مملکتک", "احوالنی", "بیان", "ایدر")
+
+  /** [count] Ottoman words without punctuation, cycling a fixed list from word [from] on. */
+  private fun ottomanWords(
+    from: Int,
+    count: Int,
+  ): String = (from until from + count).joinToString(" ") { ottomanWords[it % ottomanWords.size] }
+
+  /** A right-to-left text page of one block, one line per entry of [lines], right-aligned at x = 2000. */
+  private fun ottomanPage(
+    pageIndex: Int,
+    lines: List<String>,
+  ): PageText =
+    PageText(
+      pageIndex,
+      PageOrigin.TEXT,
+      lines.mapIndexed { row, text ->
+        val width = text.length * 10f
+        val x0 = text.indices.map { 2000f - (it + 1) * 10f }
+        val top = row * 20f
+        TextLine(text, PdfRect(2000f - width, top, 2000f, top + 12f), 12f, top + 10f, 0, x0, x0.map { it + 10f })
+      },
+      emptyList(),
+    )
+
+  private fun wordCount(text: String): Int = text.split(' ').count { it.isNotEmpty() }
+
+  @Test
+  fun ottomanRunOnPageSplitsAtFortyWords() {
+    val lines = (0 until 12).map { ottomanWords(it * 25, 25) }
+    val page = ottomanPage(0, lines)
+    val segments = Segmenter.paneSegments(listOf(page), 0, ota)
+    assertEquals(300, segments.sumOf { wordCount(it.text) })
+    assertTrue(segments.all { wordCount(it.text) <= 40 })
+    // No sentence ends inside a line: every cut falls on a line end.
+    assertEquals(lines, segments.map { it.text })
+    assertEquals((0 until 12).map { "p0:s$it" }, segments.map { it.id })
+    assertEquals(segments, Segmenter.paneSegments(listOf(page), 0, ota))
+
+    // Lines longer than 40 words leave no line end in reach, so the cut falls after the 40th word.
+    val long = ottomanPage(0, (0 until 3).map { ottomanWords(it * 60, 60) })
+    val counts = Segmenter.paneSegments(listOf(long), 0, ota).map { wordCount(it.text) }
+    assertEquals(listOf(40, 20, 40, 20, 40, 20), counts)
+
+    // A page's ids are the same in every window that serves them.
+    val book = (0 until 4).map { p -> ottomanPage(p, (0 until 12).map { ottomanWords(p * 300 + it * 25, 25 + it % 3 * 10) }) }
+    val served = (0 until 4).associateWith { p -> Segmenter.paneSegments(book.subList(maxOf(0, p - 2), minOf(4, p + 2)), p, ota) }
+    for (p in 0 until 3) {
+      val later = served.getValue(p + 1).associateBy { it.id }
+      for (segment in served.getValue(p)) later[segment.id]?.let { assertEquals(segment.text, it.text) }
+    }
+    assertTrue(served.values.flatten().all { wordCount(it.text) <= 40 })
+  }
+
+  @Test
+  fun ottomanSentencesWithPunctuationKeepTheirBoundaries() {
+    val page = ottomanPage(0, listOf("بو کتاب عثمانلی لسانیله یازلمشدر. مملکتک احوالنی", "بیان ایدر. و بو کتاب"))
+    val segments = Segmenter.paneSegments(listOf(page), 0, ota)
+    assertEquals(listOf("بو کتاب عثمانلی لسانیله یازلمشدر.", "مملکتک احوالنی بیان ایدر.", "و بو کتاب"), segments.map { it.text })
+  }
+
+  @Test
+  fun sourcesMapEveryCharBackToLine() {
+    val lines = (0 until 12).map { ottomanWords(it * 7, 15 + it % 4) }
+    val page = ottomanPage(0, lines)
+    val segments = Segmenter.paneSegments(listOf(page), 0, ota, keepSources = true)
+    assertTrue(segments.isNotEmpty())
+    for (segment in segments) {
+      val sources = segment.sources!!
+      assertEquals(segment.text.length, sources.size)
+      segment.text.indices.forEach { i ->
+        val source = sources[i]
+        if (source == null) {
+          // Only the spaces that join two lines have no source.
+          assertEquals(' ', segment.text[i])
+        } else {
+          assertEquals(0, source.pageIndex)
+          assertEquals(segment.text[i], page.lines[source.line].text[source.char])
+        }
+      }
+      val joins = (1 until sources.size).count { sources[it - 1] != null && sources.getOrNull(it + 1) != null && sources[it] == null }
+      val lineChanges = sources.filterNotNull().zipWithNext().count { (a, b) -> a.line != b.line }
+      assertEquals(lineChanges, joins)
+    }
+    // The same text and ids as without sources.
+    assertEquals(Segmenter.paneSegments(listOf(page), 0, ota).map { it.id to it.text }, segments.map { it.id to it.text })
+  }
+
+  @Test
+  fun sourcesAbsentByDefault() {
+    val page = pageText(0, listOf("Bir. İki?", "Üç!"))
+    assertTrue(Segmenter.paneSegments(listOf(page), 0, tr).all { it.sources == null })
+  }
+
+  @Test
+  fun turkishSegmentationUnchanged() {
+    // A Turkish run-on paragraph of 60 words stays one sentence: the 40-word cut is for Ottoman only.
+    val words = (0 until 60).joinToString(" ") { "kelime$it" }
+    val page = pageText(0, listOf(words.substringBefore(" kelime30"), "kelime30" + words.substringAfter(" kelime30")))
+    assertEquals(listOf(words), Segmenter.paneSegments(listOf(page), 0, tr).map { it.text })
+    assertEquals(listOf("p0:s0"), Segmenter.paneSegments(listOf(page), 0, tr).map { it.id })
+    val withSources = Segmenter.paneSegments(listOf(page), 0, tr, keepSources = true)
+    assertEquals(listOf(words), withSources.map { it.text })
+    assertEquals(listOf("Bir.", "İki?", "Üç!"), Segmenter.paneSegments(listOf(pageText(0, listOf("Bir. İki? Üç!"))), 0, tr).map { it.text })
+  }
 }

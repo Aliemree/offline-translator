@@ -411,4 +411,89 @@ class TextNormalizerTest {
     assertFalse(TextNormalizer.hasDamagedGlyphs(listOf(item.repeat(30))))
     assertFalse(TextNormalizer.hasDamagedGlyphs(List(20) { "\uF0A7 Bir iki üç dört beş altı yedi sekiz dokuz on" }))
   }
+
+  /** Rows of the presentation-form table shared with the Rust folding table. */
+  private fun presentationFormRows(): List<Pair<Char, String>> {
+    val stream = javaClass.getResourceAsStream("/ota/presentation_forms.tsv")!!
+    return stream.bufferedReader(Charsets.UTF_8).readLines().filter { it.isNotBlank() }.map { row ->
+      val (form, letters) = row.split('\t')
+      form.toInt(16).toChar() to letters.split(' ').map { it.toInt(16).toChar() }.joinToString("")
+    }
+  }
+
+  @Test
+  fun presentationFormsFoldToBaseLetters() {
+    val rows = presentationFormRows()
+    assertEquals(731, rows.size)
+    val table = rows.toMap()
+    for ((form, letters) in rows) assertEquals("U+%04X".format(form.code), letters, TextNormalizer.foldPresentationForms(form.toString()))
+    // Every other code point of both blocks (U+FEFF, U+FD3E, unassigned ones) stays as it is.
+    for (code in (0xFB50..0xFDFF) + (0xFE70..0xFEFF)) {
+      if (code.toChar() !in table) {
+        assertEquals(
+          "U+%04X".format(code),
+          code.toChar().toString(),
+          TextNormalizer.foldPresentationForms(code.toChar().toString()),
+        )
+      }
+    }
+    // "كتاب" stored as shaped glyphs in visual order: beh final, alef final, teh medial, kaf initial.
+    val visual = "ﺐﺎﺘﻛ"
+    val result = normalize(line(visual), "ota")
+    assertEquals("كتاب", result.text)
+    assertEquals(listOf(30f, 20f, 10f, 0f), result.charX0)
+  }
+
+  @Test
+  fun lamAlefLigatureSplitsEdgeInTwo() {
+    // "سلام" shaped and stored in visual order: meem final (0..10), lam-alef final (10..20), seen initial (20..30).
+    val result = normalize(line("ﻢﻼﺳ"), "ota")
+    assertEquals("سلام", result.text)
+    assertEquals(result.text.length, result.charX0.size)
+    assertEquals(result.text.length, result.charX1.size)
+    // The ligature's box is shared out in reading order: lam on the right half, alef on the left half.
+    assertEquals(listOf(20f, 15f, 10f, 0f), result.charX0)
+    assertEquals(listOf(30f, 20f, 15f, 10f), result.charX1)
+  }
+
+  @Test
+  fun mixedOttomanLatinLineKeepsDigitRunsAndBoxes() {
+    // "سنه ١٣٢٦ Paris" on a right-to-left page, stored left to right as drawn, the word "سنه" in
+    // shaped glyphs (heh final, noon medial, seen initial).
+    val visual = "Paris \u0661\u0663\u0662\u0666 \uFEEA\uFEE8\uFEB3"
+    val result = TextNormalizer.normalizeLine(line(visual), "ota", rightToLeftPage = true)!!
+    assertEquals("\u0633\u0646\u0647 \u0661\u0663\u0662\u0666 Paris", result.text)
+    assertEquals(result.text.length, result.charX0.size)
+    // The digit run reads left to right: its first digit is its leftmost glyph.
+    assertEquals(listOf(60f, 70f, 80f, 90f), (4 until 8).map { result.charX0[it] })
+    // Every letter keeps the box of the glyph it came from, inside the line.
+    assertEquals(listOf(130f, 120f, 110f), result.charX0.take(3))
+    assertEquals(listOf(0f, 10f, 20f, 30f, 40f), result.charX0.takeLast(5))
+    result.text.indices.forEach {
+      assertTrue(result.charX0[it] >= 0f && result.charX1[it] <= visual.length * 10f && result.charX0[it] < result.charX1[it])
+    }
+
+    // ASCII digits between Ottoman words: "سنه 1326 ده Paris". (Right beside a Latin word they
+    // would be drawn the same for "سنه 1326 Paris" and "سنه Paris 1326", so that order is not
+    // decidable from the page.)
+    val ascii = "Paris \u0647\u062F 1326 \u0647\u0646\u0633"
+    val asciiResult = TextNormalizer.normalizeLine(line(ascii), "ota", rightToLeftPage = true)!!
+    assertEquals("\u0633\u0646\u0647 1326 \u062F\u0647 Paris", asciiResult.text)
+    assertEquals(listOf(90f, 100f, 110f, 120f), (4 until 8).map { asciiResult.charX0[it] })
+  }
+
+  @Test
+  fun latinLineUnchanged() {
+    val text = "Paris 1326 sene"
+    val result = normalize(line(text), "ota")
+    assertEquals(text, result.text)
+    assertEquals(line(text).charX0, result.charX0)
+    assertEquals(line(text).charX1, result.charX1)
+    // A logical Arabic-script line without presentation forms keeps its letters and boxes too.
+    val logical = "سنه"
+    val x0 = listOf(20f, 10f, 0f)
+    val arabic = normalize(line(logical, x0), "ota")
+    assertEquals(logical, arabic.text)
+    assertEquals(x0, arabic.charX0)
+  }
 }
