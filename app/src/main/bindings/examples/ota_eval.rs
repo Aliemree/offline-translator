@@ -1,0 +1,648 @@
+//! Ottoman recognition evaluation on a set of images with Arabic-script
+//! ground truth.
+//!
+//! A set is a directory of `NAME.png` / `NAME.jpg` images (single lines or
+//! whole pages), each with a `NAME.gt.txt` ground truth next to it, and an
+//! optional `manifest.json`. Images without ground truth are counted as
+//! skipped. Both sides are compared after `eval_normalize`; the report holds
+//! numbers and file names only, never recognized or ground-truth text.
+//!
+//! Usage: ota_eval --set DIR --mode ocr|translit|e2e --models DIR [--lex DIR]
+//!                 [--engine arabic-v5|ota-rec|baseline-ar] [--latin-fold]
+//!                 [--label synthetic|public-domain|nc-local] --out report.json
+//!
+//! `--engine baseline-ar` (default) reads every page the way the reader's
+//! book OCR reads a page whose language is Arabic: the PP-OCRv5 detector
+//! (`PP-OCRv5_mobile_det_int8.mnn`) with the `Still` profile, then the
+//! Arabic recognizer (`arabic_PP-OCRv5_mobile_rec_infer_int8.mnn`,
+//! `arabic_PP-OCRv5_keys.txt`) on every box, all from `--models`. The engine
+//! is built directly with `PpocrEngine::load` because the catalog that
+//! `ocr_page_lines` resolves the same files through exists only on a device.
+//! Lines are read top to bottom (right to left within a row) and joined.
+//!
+//! Report fields: `cer`, `wer` (on normalized text; with `--latin-fold` also
+//! circumflex-folded), `cer_folded` (presentation forms and Latin circumflex
+//! folded on both sides), `confusion` (substitutions inside the dot and
+//! letter-shape groups), `calibration` and `flag_rate` (null with a reason
+//! when the engine reports no word-level flags), `ms_per_page` (recognition
+//! only; model loading is `load_ms`), `peak_rss_mb` (null when the platform
+//! does not report it) and `label`. The label comes from `--label` or the
+//! set's `manifest.json`; without one the run stops, so no number leaves
+//! without its provenance.
+
+#[path = "common/metrics.rs"]
+mod metrics;
+
+use std::collections::BTreeMap;
+use std::num::NonZeroUsize;
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+use std::time::Instant;
+
+use bindings::ota::normalize::{eval_normalize, fold_latin_circumflex, fold_presentation_forms};
+use serde_json::{Value, json};
+use translator::PpocrScript;
+use translator::ocr::RecognizedTextLine;
+use translator_ocr::ppocr::{PpocrEngine, PpocrProfile, PpocrRecognizerSpec};
+
+const DETECTOR: &str = "PP-OCRv5_mobile_det_int8.mnn";
+const ARABIC_REC: &str = "arabic_PP-OCRv5_mobile_rec_infer_int8.mnn";
+const ARABIC_KEYS: &str = "arabic_PP-OCRv5_keys.txt";
+const LABELS: [&str; 3] = ["synthetic", "public-domain", "nc-local"];
+const SYNTHETIC_NOTE: &str = "sentetik CER iyimserdir";
+const NO_HUMAN_CHECK_NOTE: &str = "insan doğrulaması yok";
+
+/// Letters that differ only by dots or a small stroke, after `eval_normalize`
+/// (which already merges `ك` into `ک` and `ي`/`ى` into `ی`).
+const CONFUSION_GROUPS: [(&str, &[char]); 4] = [
+    ("ب/ت/ث/ن/ی", &['ب', 'ت', 'ث', 'ن', 'ی']),
+    ("ك/ک/گ", &['ك', 'ک', 'گ']),
+    ("ه/ة", &['ه', 'ة']),
+    ("و/ۋ", &['و', 'ۋ']),
+];
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Mode {
+    Ocr,
+    Translit,
+    E2e,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Engine {
+    BaselineAr,
+    ArabicV5,
+    OtaRec,
+}
+
+#[derive(Debug)]
+struct Args {
+    set: PathBuf,
+    mode: Mode,
+    models: PathBuf,
+    lex: Option<PathBuf>,
+    engine: Engine,
+    latin_fold: bool,
+    label: Option<String>,
+    out: PathBuf,
+}
+
+fn parse_args(argv: &[String]) -> Result<Args, String> {
+    let mut set = None;
+    let mut mode = None;
+    let mut models = None;
+    let mut lex = None;
+    let mut engine = Engine::BaselineAr;
+    let mut latin_fold = false;
+    let mut label = None;
+    let mut out = None;
+    let mut it = argv.iter();
+    while let Some(a) = it.next() {
+        let mut value = |name: &str| it.next().cloned().ok_or(format!("{name} needs a value"));
+        match a.as_str() {
+            "--set" => set = Some(PathBuf::from(value("--set")?)),
+            "--models" => models = Some(PathBuf::from(value("--models")?)),
+            "--lex" => lex = Some(PathBuf::from(value("--lex")?)),
+            "--out" => out = Some(PathBuf::from(value("--out")?)),
+            "--latin-fold" => latin_fold = true,
+            "--mode" => {
+                mode = Some(match value("--mode")?.as_str() {
+                    "ocr" => Mode::Ocr,
+                    "translit" => Mode::Translit,
+                    "e2e" => Mode::E2e,
+                    other => return Err(format!("--mode: unknown value {other}")),
+                })
+            }
+            "--engine" => {
+                engine = match value("--engine")?.as_str() {
+                    "baseline-ar" => Engine::BaselineAr,
+                    "arabic-v5" => Engine::ArabicV5,
+                    "ota-rec" => Engine::OtaRec,
+                    other => return Err(format!("--engine: unknown value {other}")),
+                }
+            }
+            "--label" => {
+                let v = value("--label")?;
+                if !LABELS.contains(&v.as_str()) {
+                    return Err(format!("--label must be one of {LABELS:?}, got {v}"));
+                }
+                label = Some(v);
+            }
+            other => return Err(format!("unknown argument {other}")),
+        }
+    }
+    Ok(Args {
+        set: set.ok_or("--set is required")?,
+        mode: mode.ok_or("--mode is required")?,
+        models: models.ok_or("--models is required")?,
+        lex,
+        engine,
+        latin_fold,
+        label,
+        out: out.ok_or("--out is required")?,
+    })
+}
+
+/// Rejects the modes and engines whose recognizer or lexicon this build does
+/// not contain, so a run can never report a number it did not measure.
+fn check_available(args: &Args) -> Result<(), String> {
+    match args.mode {
+        Mode::Ocr => {}
+        Mode::Translit => {
+            return Err(
+                "--mode translit needs the Ottoman lexicon and transliteration engine, which this build does not contain"
+                    .into(),
+            );
+        }
+        Mode::E2e => {
+            return Err(
+                "--mode e2e needs the Ottoman transliteration engine, which this build does not contain"
+                    .into(),
+            );
+        }
+    }
+    match args.engine {
+        Engine::BaselineAr => Ok(()),
+        Engine::ArabicV5 => Err(
+            "--engine arabic-v5 needs the Ottoman strip recognition path, which this build does not contain; use baseline-ar"
+                .into(),
+        ),
+        Engine::OtaRec => Err(
+            "--engine ota-rec needs the fine-tuned Ottoman recognizer, which this build does not contain; use baseline-ar"
+                .into(),
+        ),
+    }
+}
+
+struct Item {
+    image: PathBuf,
+    gt: PathBuf,
+}
+
+/// Images with a `.gt.txt` next to them, sorted by file name, plus the
+/// number of images without ground truth.
+fn list_items(set: &Path) -> Result<(Vec<Item>, usize), String> {
+    let mut items = Vec::new();
+    let mut skipped = 0;
+    let entries = std::fs::read_dir(set).map_err(|e| format!("{}: {e}", set.display()))?;
+    let mut paths: Vec<PathBuf> = entries.filter_map(|e| e.ok().map(|e| e.path())).collect();
+    paths.sort();
+    for image in paths {
+        let ext = image
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(str::to_ascii_lowercase);
+        if !matches!(ext.as_deref(), Some("png" | "jpg" | "jpeg")) {
+            continue;
+        }
+        let Some(stem) = image.file_stem().and_then(|s| s.to_str()) else {
+            continue;
+        };
+        let gt = image.with_file_name(format!("{stem}.gt.txt"));
+        if gt.is_file() {
+            items.push(Item { image, gt });
+        } else {
+            skipped += 1;
+        }
+    }
+    Ok((items, skipped))
+}
+
+/// Label and notes for the report. `--label` wins; otherwise the manifest's
+/// `label` is used when it is one of `LABELS`. A manifest that marks its
+/// ground truth as unchecked (`"label": "no-human-check"` or
+/// `"humanCheck": false`) adds that note.
+fn provenance(set: &Path, cli_label: Option<&str>) -> Result<(String, Vec<&'static str>), String> {
+    let manifest: Option<Value> = std::fs::read_to_string(set.join("manifest.json"))
+        .ok()
+        .map(|text| serde_json::from_str(&text))
+        .transpose()
+        .map_err(|e| format!("manifest.json: {e}"))?;
+    let manifest_label = manifest
+        .as_ref()
+        .and_then(|m| m.get("label"))
+        .and_then(Value::as_str);
+    let label = match cli_label {
+        Some(l) => l.to_string(),
+        None => match manifest_label {
+            Some(l) if LABELS.contains(&l) => l.to_string(),
+            _ => {
+                return Err(format!(
+                    "no label: pass --label {LABELS:?} or put one in {}/manifest.json",
+                    set.display()
+                ));
+            }
+        },
+    };
+    let mut notes = Vec::new();
+    if label == "synthetic" {
+        notes.push(SYNTHETIC_NOTE);
+    }
+    let unchecked = manifest_label == Some("no-human-check")
+        || manifest
+            .as_ref()
+            .and_then(|m| m.get("humanCheck"))
+            .and_then(Value::as_bool)
+            == Some(false);
+    if unchecked {
+        notes.push(NO_HUMAN_CHECK_NOTE);
+    }
+    Ok((label, notes))
+}
+
+fn load_baseline(models: &Path) -> Result<PpocrEngine, String> {
+    for name in [DETECTOR, ARABIC_REC, ARABIC_KEYS] {
+        let path = models.join(name);
+        if !path.is_file() {
+            return Err(format!("model file missing: {}", path.display()));
+        }
+    }
+    let threads = std::thread::available_parallelism().unwrap_or(NonZeroUsize::MIN);
+    PpocrEngine::load(
+        &models.join(DETECTOR),
+        None,
+        None,
+        vec![PpocrRecognizerSpec {
+            script: PpocrScript::Arabic,
+            model_path: models.join(ARABIC_REC),
+            keys_path: models.join(ARABIC_KEYS),
+        }],
+        threads,
+        None,
+    )
+    .map_err(|e| format!("loading the Arabic OCR engine: {e}"))
+}
+
+fn recognize_baseline(engine: &PpocrEngine, image: &Path) -> Result<String, String> {
+    let image = image::open(image).map_err(|e| format!("{}: {e}", image.display()))?;
+    let boxes = engine
+        .detect_only_image(&image, PpocrProfile::Still)
+        .map_err(|e| format!("detection: {e}"))?;
+    let scripts = vec![PpocrScript::Arabic; boxes.len()];
+    let lines = engine
+        .recognize_text_in_boxes_image(&image, &boxes, &scripts, PpocrProfile::Still, None)
+        .map_err(|e| format!("recognition: {e}"))?;
+    Ok(reading_order_text(lines))
+}
+
+/// Joins recognized lines top to bottom; lines whose vertical centres lie
+/// within half a line height of each other form one row, read right to
+/// left. Blank lines are dropped.
+fn reading_order_text(lines: Vec<RecognizedTextLine>) -> String {
+    let mut lines: Vec<RecognizedTextLine> = lines
+        .into_iter()
+        .filter(|l| !l.text.trim().is_empty())
+        .collect();
+    let centre = |l: &RecognizedTextLine| (l.rect.top + l.rect.bottom) as f32 / 2.0;
+    lines.sort_by(|a, b| centre(a).total_cmp(&centre(b)));
+    let mut rows: Vec<Vec<RecognizedTextLine>> = Vec::new();
+    for line in lines {
+        let height = line.rect.bottom.saturating_sub(line.rect.top).max(1) as f32;
+        match rows.last_mut() {
+            Some(row) if (centre(&line) - centre(&row[0])).abs() < height / 2.0 => row.push(line),
+            _ => rows.push(vec![line]),
+        }
+    }
+    rows.into_iter()
+        .map(|mut row| {
+            row.sort_by(|a, b| b.rect.right.cmp(&a.rect.right));
+            row.into_iter()
+                .map(|l| l.text)
+                .collect::<Vec<_>>()
+                .join(" ")
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// Per group: ground-truth letters of the group, and how often one was read
+/// as another letter of the same group (`"ت→ن": n`).
+#[derive(Debug, Default, Clone, PartialEq)]
+struct GroupConfusion {
+    gt: usize,
+    confused: usize,
+    pairs: BTreeMap<String, usize>,
+}
+
+fn add_confusion(groups: &mut BTreeMap<&'static str, GroupConfusion>, gt: &str, hyp: &str) {
+    for (name, letters) in CONFUSION_GROUPS {
+        let entry = groups.entry(name).or_default();
+        for (g, h) in metrics::align_chars(gt, hyp) {
+            let Some(g) = g else { continue };
+            if !letters.contains(&g) {
+                continue;
+            }
+            entry.gt += 1;
+            if let Some(h) = h
+                && h != g
+                && letters.contains(&h)
+            {
+                entry.confused += 1;
+                *entry.pairs.entry(format!("{g}→{h}")).or_default() += 1;
+            }
+        }
+    }
+}
+
+/// Peak resident set of this process in MiB, as the kernel reports it:
+/// `VmHWM` on Linux, `ru_maxrss` (bytes) on macOS; `None` elsewhere.
+fn peak_rss_mb() -> Option<f64> {
+    #[cfg(target_os = "linux")]
+    {
+        let status = std::fs::read_to_string("/proc/self/status").ok()?;
+        let line = status.lines().find(|l| l.starts_with("VmHWM:"))?;
+        let kb: f64 = line.split_whitespace().nth(1)?.parse().ok()?;
+        Some(kb / 1024.0)
+    }
+    #[cfg(target_os = "macos")]
+    {
+        #[repr(C)]
+        struct RUsage {
+            times: [i64; 4],
+            maxrss: i64,
+            rest: [i64; 13],
+        }
+        unsafe extern "C" {
+            fn getrusage(who: i32, usage: *mut RUsage) -> i32;
+        }
+        let mut usage = RUsage {
+            times: [0; 4],
+            maxrss: 0,
+            rest: [0; 13],
+        };
+        // SAFETY: `usage` matches the 64-bit macOS `struct rusage` layout
+        // (two timevals, fourteen longs) and outlives the call; 0 is
+        // RUSAGE_SELF.
+        let rc = unsafe { getrusage(0, &mut usage) };
+        (rc == 0).then(|| usage.maxrss as f64 / (1024.0 * 1024.0))
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    {
+        None
+    }
+}
+
+fn finite_or_null(x: f64) -> Value {
+    if x.is_finite() { json!(x) } else { Value::Null }
+}
+
+fn mean(values: &[f64]) -> f64 {
+    if values.is_empty() {
+        f64::NAN
+    } else {
+        values.iter().sum::<f64>() / values.len() as f64
+    }
+}
+
+fn run(args: &Args) -> Result<Value, String> {
+    check_available(args)?;
+    let (label, notes) = provenance(&args.set, args.label.as_deref())?;
+    let (items, skipped) = list_items(&args.set)?;
+    if items.is_empty() {
+        return Err(format!("{}: no image with a .gt.txt", args.set.display()));
+    }
+    let t_load = Instant::now();
+    let engine = load_baseline(&args.models)?;
+    let load_ms = t_load.elapsed().as_secs_f64() * 1000.0;
+
+    let (mut gts, mut hyps) = (Vec::new(), Vec::new());
+    let (mut gts_folded, mut hyps_folded) = (Vec::new(), Vec::new());
+    let mut confusion = BTreeMap::new();
+    let mut times = Vec::new();
+    let mut per_item = Vec::new();
+    for item in &items {
+        let gt_raw =
+            std::fs::read_to_string(&item.gt).map_err(|e| format!("{}: {e}", item.gt.display()))?;
+        let t = Instant::now();
+        let hyp_raw = recognize_baseline(&engine, &item.image)?;
+        let ms = t.elapsed().as_secs_f64() * 1000.0;
+        times.push(ms);
+        let mut gt = eval_normalize(&gt_raw);
+        let mut hyp = eval_normalize(&hyp_raw);
+        if args.latin_fold {
+            gt = fold_latin_circumflex(&gt);
+            hyp = fold_latin_circumflex(&hyp);
+        }
+        add_confusion(&mut confusion, &gt, &hyp);
+        per_item.push(json!({
+            "file": item.image.file_name().and_then(|n| n.to_str()).unwrap_or(""),
+            "cer": finite_or_null(metrics::cer(&gt, &hyp)),
+            "wer": finite_or_null(metrics::wer(&gt, &hyp)),
+            "ms": ms,
+        }));
+        gts_folded.push(fold_latin_circumflex(&eval_normalize(
+            &fold_presentation_forms(&gt_raw),
+        )));
+        hyps_folded.push(fold_latin_circumflex(&eval_normalize(
+            &fold_presentation_forms(&hyp_raw),
+        )));
+        gts.push(gt);
+        hyps.push(hyp);
+    }
+    let cer = set_rate(&gts, &hyps, metrics::cer, char_count);
+    let wer = set_rate(&gts, &hyps, metrics::wer, word_count);
+    let cer_folded = set_rate(&gts_folded, &hyps_folded, metrics::cer, char_count);
+    let no_flags = "baseline-ar reports line confidence only, no word-level flags";
+    Ok(json!({
+        "set": args.set.display().to_string(),
+        "mode": "ocr",
+        "engine": "baseline-ar",
+        "label": label,
+        "notes": notes,
+        "items": items.len(),
+        "skipped_without_gt": skipped,
+        "gt_chars": gts.iter().map(|g| char_count(g)).sum::<usize>(),
+        "latin_fold": args.latin_fold,
+        "lex": args.lex.as_ref().map(|p| p.display().to_string()),
+        "cer": finite_or_null(cer),
+        "wer": finite_or_null(wer),
+        "cer_folded": finite_or_null(cer_folded),
+        "confusion": confusion_json(&confusion),
+        "calibration": Value::Null,
+        "calibration_reason": no_flags,
+        "flag_rate": Value::Null,
+        "flag_rate_reason": no_flags,
+        "ms_per_page": finite_or_null(mean(&times)),
+        "load_ms": load_ms,
+        "peak_rss_mb": peak_rss_mb().map(finite_or_null).unwrap_or(Value::Null),
+        "per_item": per_item,
+    }))
+}
+
+/// Error rate over the whole set: each item's rate weighted by its
+/// ground-truth length, i.e. summed edit distances over summed length. An
+/// item with empty ground truth adds the length of its hypothesis as errors.
+fn set_rate(
+    gts: &[String],
+    hyps: &[String],
+    metric: fn(&str, &str) -> f64,
+    weight: fn(&str) -> usize,
+) -> f64 {
+    let total: usize = gts.iter().map(|g| weight(g)).sum();
+    let errors: f64 = gts
+        .iter()
+        .zip(hyps)
+        .map(|(g, h)| match weight(g) {
+            0 => weight(h) as f64,
+            w => metric(g, h) * w as f64,
+        })
+        .sum();
+    if total == 0 {
+        return if errors == 0.0 { 0.0 } else { 1.0 };
+    }
+    errors / total as f64
+}
+
+fn char_count(s: &str) -> usize {
+    s.chars().count()
+}
+
+fn word_count(s: &str) -> usize {
+    s.split_whitespace().count()
+}
+
+fn confusion_json(groups: &BTreeMap<&'static str, GroupConfusion>) -> Value {
+    let mut out = serde_json::Map::new();
+    for (name, g) in groups {
+        out.insert(
+            (*name).to_string(),
+            json!({
+                "gt": g.gt,
+                "confused": g.confused,
+                "rate": finite_or_null(if g.gt == 0 { f64::NAN } else { g.confused as f64 / g.gt as f64 }),
+                "pairs": g.pairs,
+            }),
+        );
+    }
+    Value::Object(out)
+}
+
+fn main() -> ExitCode {
+    let argv: Vec<String> = std::env::args().skip(1).collect();
+    let args = match parse_args(&argv) {
+        Ok(a) => a,
+        Err(e) => {
+            eprintln!("ota_eval: {e}");
+            return ExitCode::from(2);
+        }
+    };
+    match run(&args) {
+        Ok(report) => {
+            let text = serde_json::to_string_pretty(&report).expect("report serializes");
+            if let Err(e) = std::fs::write(&args.out, text) {
+                eprintln!("ota_eval: {}: {e}", args.out.display());
+                return ExitCode::from(1);
+            }
+            println!(
+                "{} items, label {}: CER {} WER {} CER(folded) {} ms/page {}{}",
+                report["items"],
+                report["label"],
+                report["cer"],
+                report["wer"],
+                report["cer_folded"],
+                report["ms_per_page"],
+                report["notes"]
+                    .as_array()
+                    .map(|n| n
+                        .iter()
+                        .filter_map(Value::as_str)
+                        .map(|s| format!(" — {s}"))
+                        .collect::<String>())
+                    .unwrap_or_default()
+            );
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            eprintln!("ota_eval: {e}");
+            ExitCode::from(1)
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn argv(s: &str) -> Vec<String> {
+        s.split_whitespace().map(String::from).collect()
+    }
+
+    #[test]
+    fn unavailable_modes_and_engines_are_rejected() {
+        for line in [
+            "--set s --mode translit --models m --out o",
+            "--set s --mode e2e --models m --out o",
+            "--set s --mode ocr --engine arabic-v5 --models m --out o",
+            "--set s --mode ocr --engine ota-rec --models m --out o",
+        ] {
+            let args = parse_args(&argv(line)).expect("parses");
+            assert!(check_available(&args).is_err(), "{line}");
+        }
+        let args = parse_args(&argv("--set s --mode ocr --models m --out o")).expect("parses");
+        assert_eq!(args.engine, Engine::BaselineAr);
+        assert!(check_available(&args).is_ok());
+        assert!(parse_args(&argv("--set s --mode ocr --models m --out o --label mine")).is_err());
+    }
+
+    #[test]
+    fn confusion_counts_dot_group_substitution() {
+        let mut groups = BTreeMap::new();
+        add_confusion(&mut groups, "کتاب", "کناب");
+        let dots = &groups["ب/ت/ث/ن/ی"];
+        assert_eq!(dots.gt, 2);
+        assert_eq!(dots.confused, 1);
+        assert_eq!(dots.pairs.get("ت→ن"), Some(&1));
+        assert_eq!(groups["ك/ک/گ"].gt, 1);
+        assert_eq!(groups["ك/ک/گ"].confused, 0);
+        // A substitution across groups is not a dot confusion.
+        let mut groups = BTreeMap::new();
+        add_confusion(&mut groups, "ب", "و");
+        assert_eq!(groups["ب/ت/ث/ن/ی"].confused, 0);
+    }
+
+    #[test]
+    fn set_total_weights_items_by_length() {
+        let v = |xs: &[&str]| xs.iter().map(|x| x.to_string()).collect::<Vec<_>>();
+        // 1 error in 4 letters plus 0 errors in 1 letter: 1 / 5.
+        let rate = set_rate(
+            &v(&["کتاب", "و"]),
+            &v(&["کناب", "و"]),
+            metrics::cer,
+            char_count,
+        );
+        assert!((rate - 0.2).abs() < 1e-12);
+        let rate = set_rate(
+            &v(&["کتاب خانه", "و"]),
+            &v(&["کناب خانه", "و"]),
+            metrics::wer,
+            word_count,
+        );
+        assert!((rate - 1.0 / 3.0).abs() < 1e-12);
+        // An item without ground-truth text counts its hypothesis as errors.
+        let rate = set_rate(
+            &v(&["کتاب", ""]),
+            &v(&["کتاب", "ب"]),
+            metrics::cer,
+            char_count,
+        );
+        assert!((rate - 0.25).abs() < 1e-12);
+    }
+
+    #[test]
+    fn label_is_required_and_notes_follow_it() {
+        let dir = std::env::temp_dir().join(format!("ota_eval_label_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        assert!(provenance(&dir, None).is_err());
+        let (label, notes) = provenance(&dir, Some("synthetic")).unwrap();
+        assert_eq!(label, "synthetic");
+        assert_eq!(notes, vec![SYNTHETIC_NOTE]);
+        std::fs::write(dir.join("manifest.json"), r#"{"label":"no-human-check"}"#).unwrap();
+        assert!(provenance(&dir, None).is_err());
+        let (label, notes) = provenance(&dir, Some("public-domain")).unwrap();
+        assert_eq!(label, "public-domain");
+        assert_eq!(notes, vec![NO_HUMAN_CHECK_NOTE]);
+        std::fs::write(dir.join("manifest.json"), r#"{"label":"nc-local"}"#).unwrap();
+        assert_eq!(provenance(&dir, None).unwrap().0, "nc-local");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+}

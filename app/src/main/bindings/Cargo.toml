@@ -12,7 +12,7 @@ name = "bindings"
 path = "src/lib.rs"
 
 [features]
-default = ["dictionary", "mucab", "tts", "pdf", "odt", "epub", "transliterate", "image-render", "pdf-image-translate", "doc-align", "ppocr", "planar-tracker", "gpu", "http", "scan"]
+default = ["dictionary", "mucab", "tts", "pdf", "odt", "epub", "transliterate", "image-render", "pdf-image-translate", "doc-align", "ppocr", "planar-tracker", "gpu", "http", "scan", "ota"]
 dictionary = ["translator/dictionary"]
 gpu = ["translator/gpu"]
 mucab = ["translator/mucab"]
@@ -30,10 +30,16 @@ http = ["translator/http"]
 scan = ["pdf", "ppocr", "doc-align", "dep:lopdf", "dep:fax", "dep:fst"]
 # Synthetic scan-quality set and the `scan_eval` example; never shipped.
 scan-eval = ["scan"]
+# Ottoman Turkish: key normalization and the Ottoman reading layers.
+ota = ["scan"]
 
 [[example]]
 name = "scan_eval"
 required-features = ["scan-eval"]
+
+[[example]]
+name = "ota_eval"
+required-features = ["scan-eval", "ota"]
 
 [dependencies]
 adblock = { version = "0.12.2", default-features = false, features = ["full-regex-handling", "embedded-domain-resolver"] }
