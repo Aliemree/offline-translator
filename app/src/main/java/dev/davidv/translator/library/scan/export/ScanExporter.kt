@@ -323,7 +323,9 @@ class ScanExporter(
         } catch (e: CancellationException) {
           throw e
         } catch (e: Exception) {
-          Log.w(TAG, "Recognition of page $index failed: ${e.javaClass.simpleName}")
+          // Native scan errors carry fixed reasons (no document text or file names), so they are logged.
+          val reason = (e as? ScanException)?.message.orEmpty()
+          Log.w(TAG, "Recognition of page $index failed: ${e.javaClass.simpleName} $reason")
           return Recognition(record(page, null, RecognitionStatus.FAILED), null, RecognitionStatus.FAILED)
         }
       val status = if (PdfModeRule.hasWritableWords(recognized)) RecognitionStatus.DONE else RecognitionStatus.NO_TEXT
