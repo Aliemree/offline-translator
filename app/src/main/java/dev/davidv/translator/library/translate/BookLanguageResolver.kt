@@ -3,6 +3,7 @@ package dev.davidv.translator.library.translate
 import android.util.Log
 import dev.davidv.translator.library.data.BookSettingsDao
 import dev.davidv.translator.library.data.BookSettingsEntity
+import dev.davidv.translator.library.ottoman.AppLanguages
 import dev.davidv.translator.library.text.FailureReason
 import dev.davidv.translator.library.text.LanguageCodes
 import dev.davidv.translator.library.text.MissingPackException
@@ -52,6 +53,9 @@ class BookLanguageResolver(
   /**
    * The book's language. A detection is stored only when it rests on at least
    * [MIN_STORED_PAGES] pages or [MIN_STORED_LETTERS] letters; a weaker one is returned only.
+   * Ottoman Turkish is stored only when at least [MIN_STORED_OTTOMAN_PAGES] pages voted for it:
+   * the Ottoman rules leave most Persian and Arabic pages undecided, so one long page they label
+   * Ottoman must not fix the language of a Persian book.
    *
    * @throws MissingPackException when no sampled page could be read because the book needs OCR
    *   and no OCR engine is installed.
@@ -64,7 +68,9 @@ class BookLanguageResolver(
     val detection = detectBookLanguage(pageCount)
     val code = detection.code ?: return stored(dao.get(bookId)) ?: BookLanguage(null, false)
     val language = BookLanguage(code, code != TARGET_LANGUAGE_CODE)
-    if (detection.pages >= MIN_STORED_PAGES || detection.letters >= MIN_STORED_LETTERS) {
+    val strongEnough = detection.pages >= MIN_STORED_PAGES || detection.letters >= MIN_STORED_LETTERS
+    val ottomanConfirmed = !AppLanguages.isOttoman(code) || detection.winnerPages >= MIN_STORED_OTTOMAN_PAGES
+    if (strongEnough && ottomanConfirmed) {
       // Written only while the book has no language, so a choice the user made while pages
       // were sampled is kept.
       if (dao.insertIfAbsent(BookSettingsEntity(bookId, code, language.translate, viewMode = null)) == -1L) {
@@ -101,6 +107,7 @@ class BookLanguageResolver(
     val code: String?,
     val pages: Int,
     val letters: Long,
+    val winnerPages: Int,
   )
 
   private suspend fun detectBookLanguage(pageCount: Int): Detection {
@@ -139,7 +146,8 @@ class BookLanguageResolver(
         TURKIC_GROUP -> if (front.turkishPages + body.turkishPages > 0) TARGET_LANGUAGE_CODE else AZERBAIJANI
         else -> group
       }
-    return Detection(code, front.pages + body.pages, front.letters + body.letters)
+    val winnerPages = group?.let { front.pagesOf(it) + body.pagesOf(it) } ?: 0
+    return Detection(code, front.pages + body.pages, front.letters + body.letters, winnerPages)
   }
 
   /** Reads pages for the votes and remembers which were read and why some could not be. */
@@ -213,6 +221,9 @@ class BookLanguageResolver(
 
     fun isEmpty(): Boolean = weights.isEmpty()
 
+    /** Pages that voted for [group]. */
+    fun pagesOf(group: String): Int = counts[group] ?: 0
+
     /**
      * The front scan ends at the cap, or once [EARLY_STOP_VOTES] pages agree and none disagrees:
      * the remaining front samples could then no longer outvote them by count.
@@ -251,6 +262,9 @@ class BookLanguageResolver(
     /** A detection resting on fewer voting pages and fewer letters is returned but not stored. */
     const val MIN_STORED_PAGES = 2
     const val MIN_STORED_LETTERS = 300L
+
+    /** Pages that must vote Ottoman Turkish before it is stored. */
+    const val MIN_STORED_OTTOMAN_PAGES = 2
 
     private const val AZERBAIJANI = "az"
     private const val TURKIC_GROUP = "tr+az"

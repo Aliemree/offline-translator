@@ -240,7 +240,14 @@ Kaynak: `.superpowers/sdd/2026-12-23-m3-m4-narration/` (defter, görev raporlar�
   - `ota` kitabında çeviri paketi eksik durumu artık indirme önermez. Panel "Osmanlıca çeviri henüz yok" der ve yalnız dil seçimi sunar. Anlatım çubuğu da aynı metni ve dil seçimini gösterir. `offerPacks` `ota` çeviri paketi için hiçbir şey yapmaz (dil yöneticisi de açılmaz).
   - Not bayrağı yalnız `ota` seçilince yazılır; başka dil seçimi tercih dosyasına kayıt eklemez.
   - Testler (Mac, Robolectric, cihaz değil): `OttomanDetectorTest` 11/11, `OttomanLanguageChoiceTest` 6/6, `BookLanguageResolverTest` 40/40, `BookTextViewModelTest` 61/61; `library.ottoman.*`, `library.translate.*`, `library.narration.*` 35 sınıf, 513 test yeşil. `detektHardcodedStrings` geçti; ktlint 0.
+- İnceleme düzeltmesi 2:
+  - `ota` kaydedilmiş taranmış kitapta yeni sayfa artık OCR ile okunur. Katalogda Osmanlıca OCR paketi yok; `AppLanguages.ocrLanguage` `ota`'yı Arapça tanıyıcıya (`ar`) çevirir. `PageTextSource` OCR çağrısında ve OCR motoru yokken bunu kullanır. `offerPacks` OCR için `ota` yerine Arapça OCR paketini önerir. Task 10'da `OttomanPrintedRecognizer` bunun yerini alır.
+  - `ota` yalnız en az 2 sayfa Osmanlıca oy verdiyse saklanır. Daha zayıf sonuç döner ama saklanmaz. Neden: Kararsız sayfalar oy vermez; Farsça kitabın tek uzun "Osmanlıca" sayfası kitabı kalıcı `ota` yapmamalı.
+  - Osmanlıca çeviri paneli artık süren ya da başarısız bir paket indirmesini de gösterir.
+  - Testler (Mac, Robolectric, cihaz değil): yeni `OttomanPageOcrTest` 3/3, `BookLanguageResolverTest` 41/41, `BookTextViewModelTest` 62/62, `OttomanLanguageChoiceTest` 7/7. Düzeltme geri alınınca 4 yeni test kırmızı. `library.ottoman.*`, `library.translate.*`, `library.text.*`, `library.narration.*` 48 sınıf, 764 test yeşil. `detektHardcodedStrings` geçti; ktlint 0.
 - Bekliyor: Osmanlıca çeviri katmanı (Task 10/15). Taranmış gerçek Osmanlıca kitapta örnekleme OCR'ının Arap harfli metin verdiği ve çözümün `ota`'ya ulaştığı Task 10 emülatör turunda doğrulanacak. Tab A9 turu kullanıcıyla.
+- Task 10 turu ön koşulu: bu değişiklikten önce içe aktarılmış kitapta `fa`/`ar` saklıdır ve algılamayı ezer. Algılamayı denemeden önce kitabı yeniden içe aktar ya da `book_settings` satırını sil.
+- Task 10 turunda ölç: gerçek Farsça ve Arapça kitaplarda Kararsız sayfa oranı (çok yüksekse açık Arapça ipuçlu sayfada CLD2 `ar` tutulur ya da hiç Osmanlıca oy yoksa CLD2 çoğunluğu kazanır); Kararsız ön sayfaların `MAX_SAMPLED_PAGES` bütçesini tüketip tüketmediği (tüketiyorsa yalnız kararlı sayfalar bütçeye sayılır).
 
 ## 2026-12-24 — M5–M7 Task 2: Türkçe hedef her girişte (birim kanıtı + emülatör turu; Tab A9 bekliyor)
 - Commit: 09a3f35a. Tek kural `defaultTargetFor(entry, settings, availability, callerTarget)` (`DefaultTarget.kt`); `usableDefaults`'a yaslanır: seçilmiş hedef kuruluysa o, değilse Türkçe, yoksa İngilizce, yoksa ilk kurulu hedef.

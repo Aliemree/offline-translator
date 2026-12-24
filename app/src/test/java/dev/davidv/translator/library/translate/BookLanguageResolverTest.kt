@@ -551,6 +551,20 @@ class BookLanguageResolverTest {
     }
 
   @Test
+  fun oneOttomanPageIsReturnedButNotStored() =
+    runTest {
+      insertBook(20)
+      // A long page of a Persian book that the rules label Ottoman; every other page is undecided.
+      val longOttomanPage = List(5) { OTTOMAN_PAGE }.joinToString(" ")
+      assertTrue(longOttomanPage.count(Char::isLetter) >= BookLanguageResolver.MIN_STORED_LETTERS)
+      pages[0] = Written(longOttomanPage)
+      for (i in 1 until 20) pages[i] = Written(UNDECIDED_PAGE)
+
+      assertEquals(BookLanguage(AppLanguages.OTTOMAN, true), resolver(ottomanAwareDetect, CATALOG + AppLanguages.ALL).resolve(BOOK, 20))
+      assertNull(dao.get(BOOK))
+    }
+
+  @Test
   fun persianBookStaysPersian() =
     runTest {
       insertBook(20)

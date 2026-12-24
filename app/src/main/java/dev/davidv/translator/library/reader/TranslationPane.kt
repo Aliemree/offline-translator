@@ -329,6 +329,10 @@ private fun PaneContent(
         // The catalog has no translation pack from Ottoman Turkish, so nothing is offered for download.
         Notice(Modifier.testTag("pane-ottoman-translation")) {
           NoticeText(stringResource(R.string.pane_ottoman_translation_unavailable))
+          // A download left over from an earlier language choice is still followed here.
+          if (packDownload is PackDownload.Running || packDownload is PackDownload.Failed) {
+            PackDownloadStatus(packDownload, packActions)
+          }
           OutlinedButton(onClick = onChooseLanguage, modifier = Modifier.testTag("pane-choose-language").touchTarget()) {
             Text(stringResource(R.string.pane_choose_language))
           }

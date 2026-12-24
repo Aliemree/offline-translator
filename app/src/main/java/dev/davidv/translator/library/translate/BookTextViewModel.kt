@@ -320,7 +320,9 @@ class BookTextViewModel(
     if (_packDownload.value is PackDownload.Running) return
     // The catalog has no translation pack from Ottoman Turkish; the pane says so instead.
     if (kind == MissingPackKind.TRANSLATION && AppLanguages.isOttoman(code)) return
-    val offer = code?.let { withContext(ioDispatcher) { packs.offer(kind, it) } }
+    // Ottoman Turkish is read with the Arabic recognizer, so its OCR offer is the Arabic OCR pack.
+    val packCode = if (kind == MissingPackKind.OCR) AppLanguages.ocrLanguage(code) else code
+    val offer = packCode?.let { withContext(ioDispatcher) { packs.offer(kind, it) } }
     // Nothing to download while the page still misses the pack a second time means the catalog
     // and the engine disagree; only the language manager can sort that out.
     val nothingHelped = offer != null && offer.parts.isEmpty() && emptyOfferRetried == kind

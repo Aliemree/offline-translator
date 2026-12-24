@@ -25,6 +25,9 @@ import dev.davidv.translator.library.reader.BookLanguageDialog
 import dev.davidv.translator.library.reader.TranslationPane
 import dev.davidv.translator.library.reader.catalogLanguageName
 import dev.davidv.translator.library.text.MissingPackKind
+import dev.davidv.translator.library.translate.PackDownload
+import dev.davidv.translator.library.translate.PackOffer
+import dev.davidv.translator.library.translate.PackPart
 import dev.davidv.translator.library.translate.PaneState
 import dev.davidv.translator.localizedName
 import dev.davidv.translator.singleScript
@@ -156,6 +159,35 @@ class OttomanLanguageChoiceTest {
     rule.onNodeWithTag("pane-choose-language").performClick()
     assertEquals(1, choices)
     assertEquals(0, downloads)
+  }
+
+  @Test
+  fun ottomanMissingTranslationStillShowsARunningDownload() {
+    val offer = PackOffer(MissingPackKind.TRANSLATION, "fa", listOf(PackPart("fa", 40_000_000)))
+    rule.setContent {
+      MaterialTheme {
+        TranslationPane(
+          state = PaneState.MissingPack(0, MissingPackKind.TRANSLATION, AppLanguages.OTTOMAN),
+          panePage = 0,
+          readerPage = 0,
+          pageCount = 3,
+          selectedId = null,
+          onSelect = {},
+          onShowPage = {},
+          onSync = {},
+          onRetry = {},
+          onDownloadPack = {},
+          onDownloadOcrPack = {},
+          onDownloadQualityPack = {},
+          onChooseLanguage = {},
+          packDownload = PackDownload.Running(offer, 40),
+        )
+      }
+    }
+
+    rule.onNodeWithTag("pane-ottoman-translation").assertIsDisplayed()
+    rule.onNodeWithTag("pane-pack-progress").assertExists()
+    rule.onNodeWithTag("pane-download-pack").assertDoesNotExist()
   }
 
   @Test

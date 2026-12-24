@@ -5,6 +5,7 @@ import android.graphics.Bitmap
 import android.util.Log
 import dev.davidv.translator.library.data.PageTextDao
 import dev.davidv.translator.library.data.PageTextEntity
+import dev.davidv.translator.library.ottoman.AppLanguages
 import dev.davidv.translator.library.pdf.PdfPageSize
 import dev.davidv.translator.library.reader.PdfRect
 import dev.davidv.translator.library.translate.HeavyWorkQueue
@@ -285,7 +286,7 @@ class PageTextSource(
         // than lost and flagged, so the reader can suggest the OCR pack; it is read by OCR once
         // OCR is installed.
         if (letters > 0) return text.copy(ocrRecommended = true) to TEXT_WITHOUT_OCR_VERSION
-        throw MissingPackException(MissingPackKind.OCR, language)
+        throw MissingPackException(MissingPackKind.OCR, AppLanguages.ocrLanguage(language))
       }
       val ocr = ocrPage(pageIndex, page, neighbors, language, extraction)
       // OCR that reads less than the text layer (a figure with a typeset caption) loses text.
@@ -340,7 +341,7 @@ class PageTextSource(
         markStarted(extraction)
         val bitmap = render(pageIndex, size.width)
         try {
-          engine.ocrLines(bitmap, language, models) to PixelSize(bitmap.width, bitmap.height)
+          engine.ocrLines(bitmap, AppLanguages.ocrLanguage(language), models) to PixelSize(bitmap.width, bitmap.height)
         } finally {
           bitmap.recycle()
         }

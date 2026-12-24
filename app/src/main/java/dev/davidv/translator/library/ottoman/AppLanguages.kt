@@ -14,4 +14,13 @@ object AppLanguages {
 
   /** True for [OTTOMAN] in any letter case; a null or other code is false. */
   fun isOttoman(code: String?): Boolean = code?.trim()?.lowercase(Locale.ROOT) == OTTOMAN
+
+  /**
+   * The catalog language whose OCR reads [code]: Ottoman Turkish is printed in Arabic script and
+   * the catalog has no Ottoman OCR pack, so it is read with the Arabic recognizer ("ar"). Any other
+   * code, and null, is returned unchanged.
+   */
+  fun ocrLanguage(code: String?): String? = if (isOttoman(code)) ARABIC else code
+
+  private const val ARABIC = "ar"
 }
