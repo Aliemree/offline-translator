@@ -1,0 +1,260 @@
+package dev.davidv.translator.library.scan.export
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Color
+import androidx.lifecycle.SavedStateHandle
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.ViewModelStore
+import androidx.test.core.app.ApplicationProvider
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import dev.davidv.translator.library.LibraryRepository
+import dev.davidv.translator.library.data.OkumaHaneDatabase
+import dev.davidv.translator.library.scan.files.MetadataStripper
+import dev.davidv.translator.library.scan.recognize.Availability
+import dev.davidv.translator.library.scan.recognize.PackDownload
+import dev.davidv.translator.library.scan.recognize.RecognitionPacks
+import dev.davidv.translator.library.scan.session.AddPageResult
+import dev.davidv.translator.library.scan.session.ScanKind
+import dev.davidv.translator.library.scan.session.ScanRepository
+import dev.davidv.translator.library.scan.testing.FakeScanEngine
+import dev.davidv.translator.library.translate.HeavyWorkQueue
+import dev.davidv.translator.storage.TempFileJanitor
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.setMain
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import org.junit.runner.RunWith
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.io.IOException
+import java.util.concurrent.atomic.AtomicInteger
+
+/**
+ * The recognition pack states of the export screen's [ExportViewModel]: a failed download with its
+ * retry, a pack missing from the download list, the quality pack offer and handwriting, which has
+ * no recognizer. [FakePacks] stands in for the download manager.
+ */
+@OptIn(ExperimentalCoroutinesApi::class)
+@RunWith(AndroidJUnit4::class)
+@Config(sdk = [34])
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+class ExportRecognitionPacksTest {
+  @get:Rule
+  val tmp = TemporaryFolder()
+
+  private lateinit var db: OkumaHaneDatabase
+  private lateinit var repo: ScanRepository
+  private lateinit var runner: ScanExportRunner
+  private val engine = FakeScanEngine()
+  private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+  private val main = StandardTestDispatcher()
+  private val testScope = TestScope(main)
+  private var store = ViewModelStore()
+  private val packs = FakePacks()
+
+  private class FakePacks : RecognitionPacks {
+    @Volatile var available: Availability = Availability.NeedsPack("ppocr-tr", 9_000_000)
+
+    @Volatile var upgrade: Long? = null
+
+    @Volatile var listed = true
+
+    @Volatile var broken = false
+    val downloads = AtomicInteger()
+    override val downloading = MutableStateFlow(PackDownload())
+
+    override fun availability(kind: ScanKind): Availability = if (kind == ScanKind.HANDWRITING) Availability.Unsupported else available
+
+    override fun qualityUpgradeBytes(kind: ScanKind): Long? = upgrade
+
+    override fun download(): Boolean {
+      downloads.incrementAndGet()
+      if (broken) throw IOException("catalog unreadable")
+      return listed
+    }
+  }
+
+  @Before
+  fun setUp() {
+    Dispatchers.setMain(main)
+    db = OkumaHaneDatabase.inMemory(ApplicationProvider.getApplicationContext())
+    val booksDir = tmp.newFolder("books")
+    repo =
+      ScanRepository(
+        db = db,
+        scanRoot = File(tmp.root, "scan"),
+        booksDir = booksDir,
+        stripper = MetadataStripper(TempFileJanitor(File(tmp.root, "okumahane-tmp"))),
+        ioDispatcher = Dispatchers.IO,
+        usableSpace = { Long.MAX_VALUE / 4 },
+      )
+    runBlocking { repo.repairAtStartup() }
+    val library = LibraryRepository(booksDir, db, PlaceholderOpener(), clock = { 2_000L })
+    runner = ScanExportRunner(ScanExporter(repo, library, engine, HeavyWorkQueue(), repo.files, clock = { 1_766_500_000_000L }), appScope)
+  }
+
+  @After
+  fun tearDown() {
+    store.clear()
+    appScope.cancel()
+    Dispatchers.resetMain()
+    db.close()
+  }
+
+  private fun session(kind: ScanKind = ScanKind.DOCUMENT): String =
+    runBlocking {
+      val session = repo.createSession(kind, "Tarama")
+      val bitmap = Bitmap.createBitmap(120, 160, Bitmap.Config.ARGB_8888)
+      bitmap.eraseColor(Color.GRAY)
+      val jpeg = ByteArrayOutputStream().also { bitmap.compress(Bitmap.CompressFormat.JPEG, 90, it) }.toByteArray()
+      assertTrue(repo.addCapturedPage(session.id) { it.writeBytes(jpeg) } is AddPageResult.Added)
+      session.id
+    }
+
+  private fun viewModel(sessionId: String): ExportViewModel {
+    store.clear()
+    store = ViewModelStore()
+    return ViewModelProvider(
+      store,
+      object : ViewModelProvider.Factory {
+        @Suppress("UNCHECKED_CAST")
+        override fun <T : ViewModel> create(modelClass: Class<T>): T =
+          ExportViewModel(
+            sessionId = sessionId,
+            repo = repo,
+            engine = engine,
+            heavy = HeavyWorkQueue(),
+            runner = runner,
+            resolver = ApplicationProvider.getApplicationContext<Context>().contentResolver,
+            shareDir = File(tmp.root, "share"),
+            savedState = SavedStateHandle(),
+            packs = packs,
+            writeScope = appScope,
+          ) as T
+      },
+    )[sessionId, ExportViewModel::class.java]
+  }
+
+  /** Waits, pumping the main test dispatcher, until [condition] holds. */
+  private fun waitFor(condition: () -> Boolean) {
+    val deadline = System.currentTimeMillis() + TIMEOUT_MS
+    while (true) {
+      testScope.testScheduler.runCurrent()
+      if (condition()) return
+      check(System.currentTimeMillis() < deadline) { "condition not met within $TIMEOUT_MS ms" }
+      Thread.sleep(5)
+    }
+  }
+
+  @Test
+  fun failedDownloadStaysUntilTheRetryStarts() {
+    val vm = viewModel(session())
+    waitFor { vm.state.value.recognition is Availability.NeedsPack }
+
+    packs.downloading.value = PackDownload(failed = true, secureConnection = true)
+    waitFor { vm.state.value.packFailed }
+    assertTrue(vm.state.value.packSecureConnection)
+    assertNull(vm.state.value.packProgress)
+
+    // Tekrar dene queues the download again; the error goes once it starts.
+    vm.downloadRecognitionPack()
+    assertEquals(1, packs.downloads.get())
+    assertFalse(vm.state.value.packNotListed)
+    packs.downloading.value = PackDownload(progress = 0.1f)
+    waitFor { vm.state.value.packProgress == 0.1f }
+    assertFalse(vm.state.value.packFailed)
+    assertFalse(vm.state.value.packSecureConnection)
+  }
+
+  @Test
+  fun networkFailureIsNotASecureConnectionFailure() {
+    val vm = viewModel(session())
+    waitFor { vm.state.value.recognition != null }
+
+    packs.downloading.value = PackDownload(failed = true)
+    waitFor { vm.state.value.packFailed }
+    assertFalse(vm.state.value.packSecureConnection)
+  }
+
+  @Test
+  fun packMissingFromTheListIsSaidUntilADownloadStarts() {
+    packs.listed = false
+    val vm = viewModel(session())
+    waitFor { vm.state.value.recognition != null }
+
+    vm.downloadRecognitionPack()
+    assertTrue(vm.state.value.packNotListed)
+
+    // The list is fetched again; its download clears the message.
+    packs.downloading.value = PackDownload(progress = 0f)
+    waitFor { vm.state.value.packProgress == 0f }
+    assertFalse(vm.state.value.packNotListed)
+  }
+
+  @Test
+  fun downloadThatThrowsIsShownAsNotListed() {
+    packs.broken = true
+    val vm = viewModel(session())
+    waitFor { vm.state.value.recognition != null }
+
+    vm.downloadRecognitionPack()
+
+    assertEquals(1, packs.downloads.get())
+    assertTrue(vm.state.value.packNotListed)
+  }
+
+  @Test
+  fun qualityPackIsOfferedBesideAReadyRecognizer() {
+    packs.available = Availability.Ready
+    packs.upgrade = 12_345_678L
+    val vm = viewModel(session())
+
+    waitFor { vm.state.value.recognition == Availability.Ready }
+    assertEquals(12_345_678L, vm.state.value.upgradeBytes)
+  }
+
+  @Test
+  fun qualityPackIsNotOfferedWhileTheBasePackIsMissing() {
+    packs.upgrade = 12_345_678L
+    val vm = viewModel(session())
+
+    waitFor { vm.state.value.recognition is Availability.NeedsPack }
+    assertNull(vm.state.value.upgradeBytes)
+  }
+
+  @Test
+  fun handwritingHasNoRecognizerAndNoOffer() {
+    packs.available = Availability.Ready
+    packs.upgrade = 12_345_678L
+    val vm = viewModel(session(ScanKind.HANDWRITING))
+
+    waitFor { vm.state.value.recognition != null }
+    assertEquals(Availability.Unsupported, vm.state.value.recognition)
+    assertNull(vm.state.value.upgradeBytes)
+    assertEquals(0, vm.state.value.textPages)
+  }
+
+  private companion object {
+    const val TIMEOUT_MS = 10_000L
+  }
+}

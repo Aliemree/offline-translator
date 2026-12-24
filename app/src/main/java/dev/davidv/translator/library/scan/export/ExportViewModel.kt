@@ -185,10 +185,12 @@ class ScanExportRunner(
  * image pages; [textPages] pages are expected to get a text layer and [imagePages] to stay
  * pictures, from [pdfType], each page's stored recognition and [recognition], the availability of
  * text recognition (null until known). [packProgress] is the progress of a recognition pack
- * download while one runs; [packFailed] says the last one ended with an error and [packNotListed]
+ * download while one runs; [packFailed] says the last one ended with an error,
+ * [packSecureConnection] that the error was a secure-connection failure, and [packNotListed]
  * that the download list has no recognition pack to fetch. [upgradeBytes] is the size of the OCR
- * quality pack while recognition runs without it and it can be fetched, else null. [draft] is true while the session is still a draft (a new PDF can be
- * made from it), false once an export finished it into the library or it was deleted.
+ * quality pack while recognition is ready without it and it can be fetched, else null. [draft]
+ * is true while the session is still a draft (a new PDF can be made from it), false once an export
+ * finished it into the library or it was deleted.
  */
 data class ExportUiState(
   val loaded: Boolean = false,
@@ -207,6 +209,7 @@ data class ExportUiState(
   val recognition: Availability? = null,
   val packProgress: Float? = null,
   val packFailed: Boolean = false,
+  val packSecureConnection: Boolean = false,
   val packNotListed: Boolean = false,
   val upgradeBytes: Long? = null,
   val textPages: Int = 0,
@@ -318,9 +321,11 @@ class ExportViewModel(
             recognition = available,
             packProgress = download.progress,
             packFailed = download.failed,
+            packSecureConnection = download.secureConnection,
             // A download that starts shows that the list had the pack after all.
             packNotListed = it.packNotListed && download.progress == null,
-            upgradeBytes = upgrade,
+            // The quality pack is offered only beside a recognizer that already reads pages.
+            upgradeBytes = upgrade.takeIf { available == Availability.Ready },
           ).withCounts()
       }
     }

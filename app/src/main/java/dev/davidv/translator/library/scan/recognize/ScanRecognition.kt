@@ -29,7 +29,8 @@ interface RecognitionPacks {
   /**
    * Starts downloading what printed recognition needs, the quality pack included; progress and
    * failure arrive in [downloading]. Returns false when nothing could be queued because the
-   * download list has no such pack.
+   * download list has no such pack; the list itself is then fetched again, so a later call can
+   * find the pack.
    */
   fun download(): Boolean
 
@@ -40,10 +41,12 @@ interface RecognitionPacks {
 /**
  * Recognition pack downloads: [progress] (0..1) while one runs, else null; [failed] when the last
  * download of a recognition pack ended with an error and none has started since.
+ * [secureConnection] says that failure was a secure-connection (TLS or certificate) failure.
  */
 data class PackDownload(
   val progress: Float? = null,
   val failed: Boolean = false,
+  val secureConnection: Boolean = false,
 )
 
 /**
@@ -98,16 +101,12 @@ class ScanRecognition(
       downloads.enqueue(DownloadRequest.OcrQuality)
       queued = true
     }
+    // An outdated or damaged list lacks the pack; fetching it again lets the next call find it.
+    if (!queued) downloads.enqueue(DownloadRequest.Catalog)
     return queued
   }
 
-  override val downloading: Flow<PackDownload> =
-    downloads.state
-      .map { states ->
-        val ours = states.entries.filter { (id, _) -> id == DownloadId.OcrQuality || (id is DownloadId.Ocr && id.engine == OCR_ENGINE) }
-        val progress = ours.mapNotNull { it.value.inFlightProgress }.minOrNull()
-        PackDownload(progress = progress, failed = progress == null && ours.any { it.value is DownloadStatus.Failed })
-      }.distinctUntilChanged()
+  override val downloading: Flow<PackDownload> = downloads.state.map(::packDownload).distinctUntilChanged()
 
   /** Bytes [download] would fetch now, 0 when unknown. */
   private fun packBytes(): Long {
@@ -120,10 +119,30 @@ class ScanRecognition(
   /** Whether the catalog OCR reads Turkish (Latin) lines: the detector alone does not. */
   private fun latinRecognizerInstalled(): Boolean = OCR_ENGINE in catalog().installedOcrEngines(TURKISH)
 
-  private companion object {
-    const val TURKISH = "tr"
+  internal companion object {
+    private const val TURKISH = "tr"
 
     /** The OCR engine the book reader and printed recognition run. */
-    const val OCR_ENGINE = "ppocr"
+    private const val OCR_ENGINE = "ppocr"
+
+    /**
+     * The state of the downloads [download] queues: the Turkish OCR pack, the quality pack and the
+     * download list. Downloads of other languages started elsewhere do not count.
+     */
+    internal fun packDownload(states: Map<DownloadId, DownloadStatus>): PackDownload {
+      val ours =
+        states.entries.filter { (id, _) ->
+          id == DownloadId.OcrQuality ||
+            id == DownloadId.Catalog ||
+            (id is DownloadId.Ocr && id.engine == OCR_ENGINE && id.language.code == TURKISH)
+        }
+      val progress = ours.mapNotNull { it.value.inFlightProgress }.minOrNull()
+      val failures = if (progress == null) ours.mapNotNull { it.value as? DownloadStatus.Failed } else emptyList()
+      return PackDownload(
+        progress = progress,
+        failed = failures.isNotEmpty(),
+        secureConnection = failures.any { it.secureConnection },
+      )
+    }
   }
 }

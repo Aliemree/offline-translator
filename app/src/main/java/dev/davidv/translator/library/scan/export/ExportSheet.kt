@@ -362,7 +362,7 @@ private fun PdfTypeChoice(
   }
   if (state.pdfType == PdfType.IMAGE) return
   val needs = state.recognition as? Availability.NeedsPack
-  val upgrade = state.upgradeBytes.takeIf { state.recognition == Availability.Ready }
+  val upgrade = state.upgradeBytes
   when {
     needs != null ->
       PackOffer(
@@ -412,6 +412,7 @@ private fun PackOffer(
       val problem =
         when {
           state.packNotListed -> R.string.scan_pack_not_listed
+          state.packFailed && state.packSecureConnection -> R.string.scan_pack_failed_secure
           state.packFailed -> R.string.scan_pack_failed
           else -> null
         }

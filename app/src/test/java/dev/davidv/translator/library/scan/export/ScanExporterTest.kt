@@ -750,7 +750,8 @@ class ScanExporterTest {
   fun olderResultStaysWhileTheNewRecognizerCannotRun() =
     runBlocking {
       val id = sessionWithPages(1)
-      recognizing(ScriptedRecognizer(mapOf(0 to scripted("eski", "metin")), version = "catalog")).export(id, auto(addToLibrary = false)).toList()
+      val catalog = ScriptedRecognizer(mapOf(0 to scripted("eski", "metin")), version = "catalog")
+      recognizing(catalog).export(id, auto(addToLibrary = false)).toList()
 
       val missing =
         ScriptedRecognizer(mapOf(0 to scripted("yeni")), version = "latin-v5:1", available = Availability.NeedsPack("ocr-quality", 0))
@@ -764,7 +765,8 @@ class ScanExporterTest {
   fun reviewedPageKeepsItsWordsUnderANewVersion() =
     runBlocking {
       val id = sessionWithPages(1)
-      recognizing(ScriptedRecognizer(mapOf(0 to scripted("gözden", "geçti")), version = "catalog")).export(id, auto(addToLibrary = false)).toList()
+      val reviewed = ScriptedRecognizer(mapOf(0 to scripted("gözden", "geçti")), version = "catalog")
+      recognizing(reviewed).export(id, auto(addToLibrary = false)).toList()
       val row = repo.pages(id).single()
       db.scanPageDao().update(row.copy(reviewState = ReviewState.REVIEWED.name))
 

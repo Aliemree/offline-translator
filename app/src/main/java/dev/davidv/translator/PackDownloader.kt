@@ -52,12 +52,18 @@ internal fun ensureDirectory(dir: File) {
  * Fetches one file into a temporary sibling and moves it into place only after its served bytes
  * pass the digest table: a listed file must match its SHA-256, an unlisted one its catalog size.
  * A failed check leaves neither the temporary file nor a new target behind, so a retry starts clean.
+ * A connection that is not set up within [connectTimeoutMs], or sends nothing for [readTimeoutMs],
+ * ends the download with an exception.
  */
-class PackDownloader(
+class PackDownloader internal constructor(
   digestSource: () -> PackDigests,
+  private val connectTimeoutMs: Int,
+  private val readTimeoutMs: Int,
 ) {
   // Read on the first download rather than at construction, keeping asset I/O off app start.
   private val digests by lazy(digestSource)
+
+  constructor(digestSource: () -> PackDigests) : this(digestSource, CONNECT_TIMEOUT_MS, READ_TIMEOUT_MS)
 
   constructor(digests: PackDigests) : this({ digests })
 
@@ -92,8 +98,8 @@ class PackDownloader(
           URL(url).openConnection().apply {
             // A stalled TLS handshake or a silent connection fails the download instead of
             // leaving it at the same progress forever; the user can then try again.
-            connectTimeout = CONNECT_TIMEOUT_MS
-            readTimeout = READ_TIMEOUT_MS
+            connectTimeout = connectTimeoutMs
+            readTimeout = readTimeoutMs
           }
         connection.getInputStream().use { raw ->
           val counted =

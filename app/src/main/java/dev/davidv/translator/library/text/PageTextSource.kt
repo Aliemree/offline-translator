@@ -243,7 +243,7 @@ class PageTextSource(
     val current =
       when (base) {
         TEXT_VERSION -> !readsAgain(pageIndex, language)
-        EMPTY_VERSION, OCR_LATIN_V5_VERSION -> true
+        EMPTY_VERSION, OCR_LATIN_V5_VERSION, TEXT_OCR_CHECKED_VERSION -> true
         TEXT_WITHOUT_OCR_VERSION -> !withContext(ioDispatcher) { engine.ocrReady() }
         OCR_DEFAULT_VERSION -> ocrModelsFor(language) == null
         else -> false
@@ -286,7 +286,11 @@ class PageTextSource(
     val text by lazy { textPage(pageIndex, page, classified, PageOrigin.TEXT) }
     if (page.imageCoverage >= SCANNED_IMAGE_COVERAGE && readsAgain(pageIndex, language) && withContext(ioDispatcher) { engine.ocrReady() }) {
       val ocr = ocrPage(pageIndex, page, neighbors, language, extraction)
-      if (ocr.lines.letterCount() > 0) return ocr to OCR_LATIN_V5_VERSION
+      if (ocr.lines.hasWord()) return ocr to ocrVersion(ocr)
+      // Latin v5 read no word: the catalog layer is kept under a version that is not read again.
+      // A result of the default model is not final, so its page is tried again on the next visit.
+      if (letters > 0) return text to if (ocr.ocrModel == OCR_MODEL_LATIN_V5) TEXT_OCR_CHECKED_VERSION else TEXT_VERSION
+      return ocr to ocrVersion(ocr)
     }
     if (letters >= MIN_BODY_LETTERS || (textLayerAuthoritative && classified.body.hasWord())) return text to TEXT_VERSION
     if (page.imageCoverage >= SCANNED_IMAGE_COVERAGE) {
@@ -300,8 +304,7 @@ class PageTextSource(
       val ocr = ocrPage(pageIndex, page, neighbors, language, extraction)
       // OCR that reads less than the text layer (a figure with a typeset caption) loses text.
       if (letters > 0 && ocr.lines.letterCount() < letters) return text to TEXT_VERSION
-      val base = if (ocr.ocrModel == OCR_MODEL_LATIN_V5) OCR_LATIN_V5_VERSION else OCR_DEFAULT_VERSION
-      return ocr to base
+      return ocr to ocrVersion(ocr)
     }
     // A short text page without a page image, such as a chapter title, keeps its text.
     if (letters > 0) return text to TEXT_VERSION
@@ -309,6 +312,9 @@ class PageTextSource(
     val empty = ClassifiedPage(emptyList(), classified.furniture + classified.body)
     return textPage(pageIndex, page, empty, PageOrigin.EMPTY) to EMPTY_VERSION
   }
+
+  /** The cache version of an OCR result, by the model that read it. */
+  private fun ocrVersion(ocr: PageText): String = if (ocr.ocrModel == OCR_MODEL_LATIN_V5) OCR_LATIN_V5_VERSION else OCR_DEFAULT_VERSION
 
   private fun textPage(
     pageIndex: Int,
@@ -416,10 +422,11 @@ class PageTextSource(
   companion object {
     /**
      * Revision of the line cleanup and classification ([TextNormalizer], [PageFurniture]) that
-     * every cached page went through. Each cache version below is derived from it, so a change to
-     * how lines are cleaned re-extracts text-layer and OCR pages alike.
+     * every cached page went through, and of the native OCR line post-processing (the reading order
+     * of Arabic-Indic and Persian digit runs). Each cache version below is derived from it, so a
+     * change to how lines are cleaned or read re-extracts text-layer and OCR pages alike.
      */
-    const val NORMALIZER_REVISION = 9
+    const val NORMALIZER_REVISION = 10
 
     const val TEXT_VERSION = "text-$NORMALIZER_REVISION"
     const val OCR_LATIN_V5_VERSION = "ocr-$NORMALIZER_REVISION-latin-v5"
@@ -428,6 +435,9 @@ class PageTextSource(
 
     /** A short text layer on a page image, kept because no OCR engine was installed. */
     const val TEXT_WITHOUT_OCR_VERSION = "text-$NORMALIZER_REVISION-no-ocr"
+
+    /** A catalog text layer kept because the Latin v5 OCR of its page read no word. */
+    const val TEXT_OCR_CHECKED_VERSION = "text-$NORMALIZER_REVISION-ocr-checked"
     const val OCR_MODEL_LATIN_V5 = "latin-v5"
     const val OCR_MODEL_DEFAULT = "default"
 
@@ -453,8 +463,7 @@ class PageTextSource(
 private fun List<TextLine>.letterCount(): Int = sumOf { line -> line.text.count(Char::isLetter) }
 
 /** True when a line holds a word of at least two letters, not only stray marks or single letters. */
-private fun List<TextLine>.hasWord(): Boolean =
-  any { line -> line.text.split(WORD_GAP).any { word -> word.count(Char::isLetter) >= 2 } }
+private fun List<TextLine>.hasWord(): Boolean = any { line -> line.text.split(WORD_GAP).any { word -> word.count(Char::isLetter) >= 2 } }
 
 private val WORD_GAP = Regex("""\s+""")
 

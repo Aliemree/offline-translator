@@ -39,7 +39,10 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.io.File
 import java.io.IOException
+import java.security.cert.CertificateException
 import java.util.concurrent.ConcurrentHashMap
+import javax.net.ssl.SSLHandshakeException
+import javax.net.ssl.SSLPeerUnverifiedException
 
 private const val TAG = "DownloadManager"
 
@@ -103,7 +106,7 @@ class DownloadManager(
       val message = failureMessage(request, e)
       // A digest mismatch deletes the download; saying so tells the user a retry is worthwhile.
       val shown = if (e is PackDigestMismatchException) context.getString(R.string.download_failed_integrity, message) else message
-      fail(request.id, run, shown)
+      fail(request.id, run, shown, isSecureConnectionFailure(e))
     } finally {
       synchronized(lock) {
         if (runs[request.id] === run) {
@@ -232,12 +235,25 @@ class DownloadManager(
     id: DownloadId,
     run: Job,
     message: String,
+    secureConnection: Boolean,
   ) {
     synchronized(lock) {
       if (runs[id] !== run) return
       runs.remove(id)
-      published.value += id to DownloadStatus.Failed(message)
+      published.value += id to DownloadStatus.Failed(message, secureConnection)
     }
     failures.emit(message)
   }
 }
+
+/**
+ * True when [error] or one of its causes says the secure connection could not be set up: a
+ * failed TLS handshake, an unverified peer or a rejected certificate. A connection that drops
+ * after the handshake is a network failure and gives false.
+ */
+internal fun isSecureConnectionFailure(error: Throwable): Boolean =
+  generateSequence(error) { it.cause.takeIf { cause -> cause !== it } }
+    .take(MAX_CAUSE_DEPTH)
+    .any { it is SSLHandshakeException || it is SSLPeerUnverifiedException || it is CertificateException }
+
+private const val MAX_CAUSE_DEPTH = 8

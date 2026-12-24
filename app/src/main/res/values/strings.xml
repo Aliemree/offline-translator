@@ -684,8 +684,9 @@
     <string name="scan_need_ocr_pack_note">Text recognition isn\'t installed. Until it is, pages are saved as pictures only.</string>
     <string name="scan_pack_failed">The download didn\'t finish. Check your internet connection and try again.</string>
     <string name="scan_pack_retry">Try again</string>
-    <string name="scan_pack_not_listed">The pack isn\'t in the download list. Open the language manager, refresh the list, then try again.</string>
-    <string name="scan_quality_pack_note">A better pack for Turkish text is available. It reads ı, ş and ğ more accurately. Scanned books already in the library are read again when you open them.</string>
+    <string name="scan_pack_failed_secure">The download didn\'t finish because a secure connection couldn\'t be made. Check that the device date and time are correct, then try again.</string>
+    <string name="scan_pack_not_listed">The pack isn\'t in the download list. The list is being downloaded again; when it finishes, tap Try again.</string>
+    <string name="scan_quality_pack_note">A better pack for Turkish text is available. It reads ı, ş and ğ more accurately. Scanned Turkish books already in the library are read again when you open them, once their language is known.</string>
     <string name="scan_quality_pack_download">Download the better pack</string>
     <string name="scan_handwriting_no_recognition">Handwriting recognition is not available yet. Pages are saved as pictures.</string>
     <string name="scan_export_cancelling">Stopping…</string>

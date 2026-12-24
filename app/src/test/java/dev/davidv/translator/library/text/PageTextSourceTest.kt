@@ -648,6 +648,29 @@ class PageTextSourceTest {
   }
 
   @Test
+  fun catalogLayerKeptWhenLatinV5ReadsNoWordIsNotReadAgain() {
+    engine.layouts[0] = layout(0, listOf(line("Kanalin kenarinda su akardi, köyün çocuklari oynardi.")), imageCoverage = 1f, imagePxPerPt = 300f / 72f)
+    // A stray mark read as one letter is not a word.
+    engine.ocrResult = { listOf(OcrTextLine("a", 200f, 800f, 220f, 850f, 0.4f)) }
+    models = latinV5
+    val source = source(listOf(A4), authoritative = true, catalogLayer = true)
+
+    val page = pageText(source, 0)
+
+    assertEquals(PageOrigin.TEXT, page.origin)
+    assertTrue(page.lines.first().text.startsWith("Kanalin"))
+    assertEquals(1, engine.ocrCalls.size)
+    assertEquals(
+      PageTextSource.version(PageTextSource.TEXT_OCR_CHECKED_VERSION, "tr"),
+      runBlocking { dao.get(BOOK, 0) }!!.extractorVersion,
+    )
+
+    // The kept layer is current: the next visit reads the cache, not the page image.
+    assertEquals(PageOrigin.TEXT, pageText(source, 0).origin)
+    assertEquals(1, engine.ocrCalls.size)
+  }
+
+  @Test
   fun latinV5LayerIsNotReadAgain() {
     engine.layouts[0] = layout(0, listOf(line("Kanalın kenarında su akardı, köyün çocukları oynardı.")), imageCoverage = 1f, imagePxPerPt = 300f / 72f)
     engine.ocrResult = { ocrLines() }

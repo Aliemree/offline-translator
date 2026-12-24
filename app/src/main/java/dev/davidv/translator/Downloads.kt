@@ -141,8 +141,14 @@ sealed interface DownloadStatus {
     val fraction: Float get() = if (total > 0) (done.toFloat() / total).coerceIn(0f, 1f) else 0f
   }
 
+  /**
+   * A download that ended with an error; [reason] is shown to the user. [secureConnection] is
+   * true when the secure connection could not be set up (TLS handshake or server certificate),
+   * which a wrong device date or time often causes, so retrying on the same network does not help.
+   */
   data class Failed(
     val reason: String,
+    val secureConnection: Boolean = false,
   ) : DownloadStatus
 }
 
