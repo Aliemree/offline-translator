@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- Only the app scratch directory is shareable; see storage/ScratchFiles.kt. -->
 <paths>
-    <external-cache-path name="camera_images" path="." />
-    <cache-path name="camera_images_internal" path="." />
+    <cache-path name="scratch" path="okumahane-tmp/" />
 </paths>

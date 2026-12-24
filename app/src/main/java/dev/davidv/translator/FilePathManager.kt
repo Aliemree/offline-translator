@@ -3,6 +3,7 @@ package dev.davidv.translator
 import android.content.Context
 import android.os.Build
 import android.os.Environment
+import dev.davidv.translator.storage.scratchDir
 import kotlinx.coroutines.flow.StateFlow
 import java.io.File
 
@@ -30,8 +31,9 @@ class FilePathManager(
 
   fun currentBaseDir(): File = baseDir
 
+  /** Under the shareable scratch directory, so "Open" can hand the file to a viewer app. */
   fun getTranslatedDocumentsDir(): File =
-    File(context.cacheDir, "translated_documents").also { dir ->
+    File(scratchDir(context), "translated_documents").also { dir ->
       if (!dir.exists()) {
         dir.mkdirs()
       }

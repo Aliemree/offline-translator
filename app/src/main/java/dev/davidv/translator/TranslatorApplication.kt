@@ -290,6 +290,13 @@ class TranslatorApplication :
     if (::narration.isInitialized) narration.pause()
   }
 
+  /** True while book narration plays or prepares to play; false before narration exists. */
+  fun narrationPlaying(): Boolean =
+    ::narration.isInitialized &&
+      narration.state.value.snapshot.status.let {
+        it == NarrationStatus.PLAYING || it == NarrationStatus.PREPARING || it == NarrationStatus.BUFFERING
+      }
+
   // Blocks requested before narration exists; applied when it is created.
   private var pendingNarrationBlocks = 0
 

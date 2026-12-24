@@ -124,6 +124,8 @@
     <string name="scan_pick_from_gallery">Galeriden seç</string>
     <string name="scan_import_too_large">Bu görüntü eklenemeyecek kadar büyük (80 MB üstü).</string>
     <string name="camera_need_ocr_models">Bu dil için görsellerdeki metni tanıma modellerini indirmen gerekiyor</string>
+    <string name="camera_freeze_translate">Dondur ve çevir</string>
+    <string name="camera_narration_paused">Kamera açıkken okuma duraklatıldı</string>
     <string name="browser_page_language_missing">Bu sayfa %1$s dilinde ve bu dil yüklü değil</string>
     <string name="browser_no_source_language">Kullanılabilir kaynak dil yok. Önce ana ekrandan birini yükle ya da ayarlardan varsayılan bir kaynak dil belirle.</string>
     <string name="browser_reader_unavailable">Bu sayfa için okuyucu modu kullanılamıyor</string>

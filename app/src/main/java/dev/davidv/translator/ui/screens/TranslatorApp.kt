@@ -55,6 +55,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
@@ -73,7 +74,6 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat.startActivity
-import androidx.core.content.FileProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.NavType
@@ -108,6 +108,10 @@ import dev.davidv.translator.library.ui.LibraryViewModel
 import dev.davidv.translator.library.ui.nowPlayingRunning
 import dev.davidv.translator.parseVoiceOverride
 import dev.davidv.translator.quantizePlaybackSpeed
+import dev.davidv.translator.storage.SHARED_IMAGE_PREFIX
+import dev.davidv.translator.storage.deleteTranslatorScratch
+import dev.davidv.translator.storage.scratchFiles
+import dev.davidv.translator.storage.scratchUri
 import dev.davidv.translator.ui.DocumentTranslationUiState
 import dev.davidv.translator.ui.MainInput
 import dev.davidv.translator.ui.SpeechTarget
@@ -126,8 +130,6 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
-import java.text.SimpleDateFormat
-import java.util.Date
 
 private fun defaultVoiceNameForLanguage(packs: List<uniffi.translator_core.InstalledTtsPack>): String? =
   packs.firstOrNull()?.voices?.firstOrNull()?.name
@@ -173,12 +175,7 @@ fun openDocumentPath(
   mimeType: String,
   context: Context,
 ) {
-  val uri =
-    FileProvider.getUriForFile(
-      context,
-      "${context.packageName}.fileprovider",
-      File(path),
-    )
+  val uri = scratchUri(context, File(path))
   val intent =
     Intent(Intent.ACTION_VIEW).apply {
       setDataAndType(uri, mimeType)
@@ -207,25 +204,11 @@ suspend fun saveImage(
   context: Context,
 ): Uri? =
   withContext(Dispatchers.IO) {
-    val imagesFolder: File =
-      File(
-        context.cacheDir,
-        "images",
-      )
     var uri: Uri? = null
     try {
-      imagesFolder.mkdirs()
-      val date = Date()
-      val sdf = SimpleDateFormat("yyyyMMdd-hhmmss")
-      val dateString = sdf.format(date)
-      val fileName = "shared_image-" + dateString + ".jpg"
-      val file = File(imagesFolder, fileName)
-
-      val stream = FileOutputStream(file)
-      image.compress(Bitmap.CompressFormat.JPEG, 90, stream)
-      stream.flush()
-      stream.close()
-      uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+      val file = scratchFiles(context).newFile(SHARED_IMAGE_PREFIX, ".jpg")
+      FileOutputStream(file).use { stream -> image.compress(Bitmap.CompressFormat.JPEG, 90, stream) }
+      uri = scratchUri(context, file)
     } catch (e: IOException) {
       Log.e("Share", "IOException while trying to write file for sharing: " + e.message)
     }
@@ -703,6 +686,13 @@ fun TranslatorApp(
             }
 
             composable("main") {
+              // Leaving the translator deletes its share copies and camera photos; a rotation
+              // recreates the screen and keeps them.
+              DisposableEffect(Unit) {
+                onDispose {
+                  if ((context as? Activity)?.isChangingConfigurations != true) deleteTranslatorScratch(context)
+                }
+              }
               when (val mainSelection = selection) {
                 // Deleting the last language from the manager leaves main below it on the stack.
                 MainSelection.NoLanguages ->

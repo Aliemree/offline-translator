@@ -115,7 +115,7 @@ import dev.davidv.translator.ui.theme.AppLayout
 import dev.davidv.translator.ui.theme.LayoutDensity
 import dev.davidv.translator.ui.theme.LocalAppSurfaces
 import dev.davidv.translator.ui.theme.TranslatorTheme
-import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.Flow
 import kotlin.math.roundToInt
 
 @Composable
@@ -166,7 +166,7 @@ fun MainScreen(
   onSpeakInput: (String, Language) -> Unit = { _, _ -> },
   onSpeakOutput: (String, Language) -> Unit = { _, _ -> },
   launchMode: LaunchMode,
-  pendingSharedImage: SharedFlow<android.net.Uri>? = null,
+  pendingSharedImage: Flow<android.net.Uri>? = null,
   isAutoSource: Boolean = false,
 ) {
   var showFullScreenImage by remember { mutableStateOf(false) }

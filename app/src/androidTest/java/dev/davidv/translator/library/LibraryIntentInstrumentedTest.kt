@@ -57,7 +57,9 @@ class LibraryIntentInstrumentedTest {
 
   private val context = InstrumentationRegistry.getInstrumentation().targetContext
   private val repo get() = (context.applicationContext as TranslatorApplication).library
-  private val shareDir = File(context.cacheDir, "library-intent-test")
+
+  // Under the scratch directory: the app FileProvider shares nothing else.
+  private val shareDir = File(context.cacheDir, "okumahane-tmp/library-intent-test")
   private val scenarios = mutableListOf<ActivityScenario<MainActivity>>()
   private val pdfName = "Deneme-${UUID.randomUUID().toString().take(8)}.pdf"
   private var preexistingIds: Set<String> = emptySet()

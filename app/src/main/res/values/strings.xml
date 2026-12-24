@@ -139,6 +139,8 @@
     <string name="scan_pick_from_gallery">Pick from gallery</string>
     <string name="scan_import_too_large">This image is too large to add (over 80 MB).</string>
     <string name="camera_need_ocr_models">You need to download the text-recognition models for this language</string>
+    <string name="camera_freeze_translate">Freeze and translate</string>
+    <string name="camera_narration_paused">Reading paused while the camera is open</string>
     <string name="browser_page_language_missing">This page is in %1$s, which isn\'t installed</string>
     <string name="browser_no_source_language">No source language available. Install one from the main screen first, or set a default source language in settings.</string>
     <string name="browser_reader_unavailable">Reader mode unavailable for this page</string>

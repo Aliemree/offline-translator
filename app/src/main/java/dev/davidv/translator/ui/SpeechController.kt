@@ -44,6 +44,18 @@ import kotlinx.coroutines.launch
 
 enum class SpeechTarget { INPUT, OUTPUT }
 
+/**
+ * Takes the single speech slot for the listen button: book narration is paused before this
+ * screen's own speech stops and new speech loads, so the two never hold speech models at once.
+ */
+internal inline fun claimSpeechSlot(
+  pauseBookNarration: () -> Unit,
+  stopOwnSpeech: () -> Unit,
+) {
+  pauseBookNarration()
+  stopOwnSpeech()
+}
+
 sealed interface SpeechState {
   val target: SpeechTarget?
 
@@ -107,9 +119,13 @@ class SpeechController(
     target: SpeechTarget,
   ) {
     // The speak button and book narration share the catalog's single speech model slot.
-    (appContext.applicationContext as? TranslatorApplication)?.pauseNarration()
-    speechJob?.cancel()
-    audioPlayer.stop()
+    claimSpeechSlot(
+      pauseBookNarration = { (appContext.applicationContext as? TranslatorApplication)?.pauseNarration() },
+      stopOwnSpeech = {
+        speechJob?.cancel()
+        audioPlayer.stop()
+      },
+    )
     _speech.value = SpeechState.Loading(target)
     speechJob =
       scope.launch {

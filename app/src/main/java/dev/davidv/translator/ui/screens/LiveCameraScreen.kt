@@ -17,11 +17,10 @@
 
 package dev.davidv.translator.ui.screens
 
-import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.content.Context
 import android.content.pm.ActivityInfo
-import android.content.pm.PackageManager
 import android.hardware.camera2.CameraCaptureSession
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraMetadata
@@ -36,6 +35,7 @@ import android.view.ScaleGestureDetector
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.camera.camera2.interop.Camera2CameraControl
 import androidx.camera.camera2.interop.Camera2CameraInfo
@@ -74,6 +74,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LocalContentColor
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -95,13 +96,16 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
-import androidx.core.content.FileProvider
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import dev.davidv.translator.Language
 import dev.davidv.translator.LanguageAvailabilityState
@@ -109,6 +113,10 @@ import dev.davidv.translator.LanguageMetadata
 import dev.davidv.translator.LivePlanarOcrEngine
 import dev.davidv.translator.R
 import dev.davidv.translator.TranslatorMessage
+import dev.davidv.translator.storage.CAMERA_CAPTURE_PREFIX
+import dev.davidv.translator.storage.scratchFiles
+import dev.davidv.translator.storage.scratchUri
+import dev.davidv.translator.ui.components.CameraPermissionGate
 import dev.davidv.translator.ui.components.LanguageSelector
 import dev.davidv.translator.ui.components.LiveGlSurfaceView
 import java.io.File
@@ -155,6 +163,9 @@ private data class FocusBaseline(
  *  `BuildConfig.DEBUG` so release builds never show it. */
 private val DEBUG_SHOW_TRACKER_STATUS: Boolean = dev.davidv.translator.BuildConfig.DEBUG
 
+/** New empty file for a "Freeze and translate" photo, in the shareable scratch directory. */
+internal fun newCameraCaptureFile(context: Context): File = scratchFiles(context).newFile(CAMERA_CAPTURE_PREFIX, ".jpg")
+
 @Composable
 fun LiveCameraScreen(
   from: Language,
@@ -171,25 +182,6 @@ fun LiveCameraScreen(
   onImageCaptured: (Uri) -> Unit,
 ) {
   val context = LocalContext.current
-  var permissionGranted by remember {
-    mutableStateOf(
-      ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
-        PackageManager.PERMISSION_GRANTED,
-    )
-  }
-  var hasAsked by remember { mutableStateOf(permissionGranted) }
-  val requestPermission =
-    rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-      permissionGranted = granted
-      hasAsked = true
-    }
-
-  LaunchedEffect(Unit) {
-    if (!permissionGranted && !hasAsked) {
-      requestPermission.launch(Manifest.permission.CAMERA)
-    }
-  }
-
   BackHandler { onClose() }
 
   DisposableEffect(Unit) {
@@ -200,74 +192,36 @@ fun LiveCameraScreen(
     }
   }
 
-  Box(
-    modifier =
-      Modifier
-        .fillMaxSize()
-        .background(Color.Black),
-  ) {
-    when {
-      permissionGranted ->
-        CameraSurface(
-          from = from,
-          to = to,
-          isAutoSource = isAutoSource,
-          canSwap = canSwap,
-          languageState = languageState,
-          languageMetadata = languageMetadata,
-          onMessage = onMessage,
-          showAutoOption = showAutoOption,
-          liveOverlayDefaultEnabled = liveOverlayDefaultEnabled,
-          catalog = catalog,
-          onImageCaptured = onImageCaptured,
-        )
-      hasAsked ->
-        PermissionPrompt(
-          onRequest = { requestPermission.launch(Manifest.permission.CAMERA) },
-          onCancel = onClose,
-        )
+  // Without the camera an image from the gallery takes the same crop-and-translate path.
+  val pickImage =
+    rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+      if (uri != null) onImageCaptured(uri)
     }
-  }
-}
 
-@Composable
-private fun PermissionPrompt(
-  onRequest: () -> Unit,
-  onCancel: () -> Unit,
-) {
-  Column(
-    modifier =
-      Modifier
-        .fillMaxSize()
-        .padding(24.dp),
-    verticalArrangement = Arrangement.Center,
-    horizontalAlignment = Alignment.CenterHorizontally,
+  CameraPermissionGate(
+    rationale = stringResource(R.string.camera_permission_rationale),
+    modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background),
+    onGallery = { pickImage.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
   ) {
-    Text(
-      text = stringResource(R.string.camera_permission_rationale),
-      color = Color.White,
-    )
-    Spacer(modifier = Modifier.size(16.dp))
-    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-      Text(
-        text = stringResource(R.string.common_grant),
-        color = Color.White,
-        modifier =
-          Modifier
-            .clip(CircleShape)
-            .background(Color.White.copy(alpha = 0.2f))
-            .clickable { onRequest() }
-            .padding(horizontal = 16.dp, vertical = 8.dp),
-      )
-      Text(
-        text = stringResource(R.string.common_cancel),
-        color = Color.White,
-        modifier =
-          Modifier
-            .clip(CircleShape)
-            .background(Color.White.copy(alpha = 0.1f))
-            .clickable { onCancel() }
-            .padding(horizontal = 16.dp, vertical = 8.dp),
+    Box(
+      modifier =
+        Modifier
+          .fillMaxSize()
+          .background(Color.Black),
+    ) {
+      CameraSurface(
+        from = from,
+        to = to,
+        isAutoSource = isAutoSource,
+        canSwap = canSwap,
+        languageState = languageState,
+        languageMetadata = languageMetadata,
+        onMessage = onMessage,
+        showAutoOption = showAutoOption,
+        liveOverlayDefaultEnabled = liveOverlayDefaultEnabled,
+        catalog = catalog,
+        onClose = onClose,
+        onImageCaptured = onImageCaptured,
       )
     }
   }
@@ -286,6 +240,7 @@ private fun CameraSurface(
   showAutoOption: Boolean,
   liveOverlayDefaultEnabled: Boolean,
   catalog: dev.davidv.translator.LanguageCatalog,
+  onClose: () -> Unit,
   onImageCaptured: (Uri) -> Unit,
 ) {
   val context = LocalContext.current
@@ -438,11 +393,9 @@ private fun CameraSurface(
 
   // Live OCR loads its models next to book narration's speech model; narration stays paused while
   // the camera runs, even when a headset button asks to play, so the two never compete for memory.
-  DisposableEffect(Unit) {
-    val app = context.applicationContext as? dev.davidv.translator.TranslatorApplication
-    app?.setNarrationBlocked(true)
-    onDispose { app?.setNarrationBlocked(false) }
-  }
+  val sessionPorts =
+    remember { (context.applicationContext as? dev.davidv.translator.TranslatorApplication)?.let(::AppCameraSessionPorts) }
+  val narrationNoteVisible = rememberCameraSession(sessionPorts)
   var previewSizePx by remember { mutableStateOf(androidx.compose.ui.unit.IntSize.Zero) }
 
   DisposableEffect(Unit) {
@@ -769,23 +722,49 @@ private fun CameraSurface(
       )
     }
 
-    TopLanguagePills(
-      from = from,
-      to = to,
-      isAutoSource = isAutoSource,
-      canSwap = canSwap,
-      languageState = languageState,
-      languageMetadata = languageMetadata,
-      onMessage = onMessage,
-      showAutoOption = showAutoOption,
+    Column(
       modifier =
         Modifier
           .fillMaxWidth()
           .statusBarsPadding()
           .padding(horizontal = 8.dp, vertical = 4.dp),
-    )
+      horizontalAlignment = Alignment.CenterHorizontally,
+      verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+      Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        IconButton(
+          onClick = onClose,
+          modifier =
+            Modifier
+              .size(48.dp)
+              .clip(CircleShape)
+              .background(Color.Black.copy(alpha = 0.5f)),
+        ) {
+          Icon(
+            painter = painterResource(R.drawable.arrow_back),
+            contentDescription = stringResource(R.string.a11y_back),
+            tint = Color.White,
+          )
+        }
+        Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.Center) {
+          TopLanguagePills(
+            from = from,
+            to = to,
+            isAutoSource = isAutoSource,
+            canSwap = canSwap,
+            languageState = languageState,
+            languageMetadata = languageMetadata,
+            onMessage = onMessage,
+            showAutoOption = showAutoOption,
+          )
+        }
+      }
+      if (narrationNoteVisible.value) {
+        CameraNarrationNote(onDismiss = { narrationNoteVisible.value = false })
+      }
+    }
 
-    BottomControls(
+    CameraBottomControls(
       torchOn = torchOn,
       hasFlashUnit = hasFlashUnit,
       onTorchToggle = { torchOn = !torchOn },
@@ -800,28 +779,30 @@ private fun CameraSurface(
               Toast.LENGTH_SHORT,
             )
             .show()
-          return@BottomControls
+          return@CameraBottomControls
         }
         liveOverlayOn = !liveOverlayOn
         if (!liveOverlayOn) liveOcrEngine.clear()
       },
       isCapturing = isCapturing,
       onCapture = {
-        if (isCapturing) return@BottomControls
+        if (isCapturing) return@CameraBottomControls
         isCapturing = true
-        val outputFile = File.createTempFile("camera_capture_", ".jpg", context.cacheDir)
+        val outputFile =
+          try {
+            newCameraCaptureFile(context)
+          } catch (e: java.io.IOException) {
+            Log.e(TAG, "No scratch file for the capture", e)
+            isCapturing = false
+            return@CameraBottomControls
+          }
         val outputOptions = ImageCapture.OutputFileOptions.Builder(outputFile).build()
         imageCapture.takePicture(
           outputOptions,
           mainExecutor,
           object : ImageCapture.OnImageSavedCallback {
             override fun onImageSaved(results: ImageCapture.OutputFileResults) {
-              val uri =
-                FileProvider.getUriForFile(
-                  context,
-                  "${context.packageName}.fileprovider",
-                  outputFile,
-                )
+              val uri = scratchUri(context, outputFile)
               isCapturing = false
               onImageCaptured(uri)
             }
@@ -888,7 +869,7 @@ private fun TopLanguagePills(
       IconButton(
         onClick = { onMessage(TranslatorMessage.SwapLanguages) },
         enabled = canSwap,
-        modifier = Modifier.size(32.dp),
+        modifier = Modifier.size(48.dp),
       ) {
         Icon(
           painter = painterResource(id = R.drawable.compare),
@@ -915,8 +896,11 @@ private fun TopLanguagePills(
   }
 }
 
+/** Test tag of the "Freeze and translate" button, which also carries its visible label. */
+internal const val CAMERA_CAPTURE_TAG = "camera_capture"
+
 @Composable
-private fun BottomControls(
+internal fun CameraBottomControls(
   torchOn: Boolean,
   hasFlashUnit: Boolean,
   onTorchToggle: () -> Unit,
@@ -927,38 +911,60 @@ private fun BottomControls(
   onCapture: () -> Unit,
   modifier: Modifier = Modifier,
 ) {
+  // A dark band behind the controls keeps the white label readable over any camera picture.
   Row(
     modifier =
       modifier
+        .background(Color.Black.copy(alpha = 0.55f))
         .navigationBarsPadding()
-        .padding(horizontal = 24.dp, vertical = 24.dp),
+        .padding(horizontal = 24.dp, vertical = 12.dp),
     horizontalArrangement = Arrangement.SpaceBetween,
     verticalAlignment = Alignment.CenterVertically,
   ) {
-    IconButton(
-      onClick = onTorchToggle,
-      enabled = hasFlashUnit,
+    // Without a flash unit there is no light to switch; an empty slot keeps the shutter centred.
+    if (hasFlashUnit) {
+      IconButton(onClick = onTorchToggle, modifier = Modifier.size(48.dp)) {
+        Icon(
+          painter = painterResource(if (torchOn) R.drawable.flash_on else R.drawable.flash_off),
+          contentDescription = if (torchOn) stringResource(R.string.a11y_torch_on) else stringResource(R.string.a11y_torch_off),
+          tint = Color.White,
+        )
+      }
+    } else {
+      Spacer(modifier = Modifier.size(48.dp))
+    }
+
+    val captureLabel = stringResource(R.string.camera_freeze_translate)
+    Column(
+      modifier =
+        Modifier
+          .testTag(CAMERA_CAPTURE_TAG)
+          .clip(RoundedCornerShape(16.dp))
+          .clickable(enabled = !isCapturing, role = Role.Button, onClick = onCapture)
+          .semantics(mergeDescendants = true) {}
+          .padding(horizontal = 8.dp, vertical = 4.dp),
+      horizontalAlignment = Alignment.CenterHorizontally,
+      verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-      Icon(
-        painter = painterResource(if (torchOn) R.drawable.flash_on else R.drawable.flash_off),
-        contentDescription = if (torchOn) stringResource(R.string.a11y_torch_on) else stringResource(R.string.a11y_torch_off),
-        tint = if (hasFlashUnit) Color.White else Color.White.copy(alpha = 0.3f),
+      Box(
+        modifier =
+          Modifier
+            .size(72.dp)
+            .clip(CircleShape)
+            .border(4.dp, Color.White, CircleShape)
+            .padding(6.dp)
+            .clip(CircleShape)
+            .background(if (isCapturing) Color.White.copy(alpha = 0.5f) else Color.White),
+      )
+      Text(
+        text = captureLabel,
+        color = Color.White,
+        style = MaterialTheme.typography.titleMedium,
+        textAlign = TextAlign.Center,
       )
     }
 
-    Box(
-      modifier =
-        Modifier
-          .size(72.dp)
-          .clip(CircleShape)
-          .border(4.dp, Color.White, CircleShape)
-          .padding(6.dp)
-          .clip(CircleShape)
-          .background(if (isCapturing) Color.White.copy(alpha = 0.5f) else Color.White)
-          .clickable(enabled = !isCapturing, onClick = onCapture),
-    )
-
-    IconButton(onClick = onLiveOverlayToggle) {
+    IconButton(onClick = onLiveOverlayToggle, modifier = Modifier.size(48.dp)) {
       Icon(
         painter = painterResource(R.drawable.auto_awesome),
         contentDescription =

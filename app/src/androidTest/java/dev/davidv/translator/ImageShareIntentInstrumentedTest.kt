@@ -51,7 +51,8 @@ class ImageShareIntentInstrumentedTest {
     val appContext = InstrumentationRegistry.getInstrumentation().targetContext
 
     val inputStream = testContext.assets.open("example.png")
-    val imageFile = File(appContext.cacheDir, "example.png")
+    // Under the scratch directory: the app FileProvider shares nothing else.
+    val imageFile = File(appContext.cacheDir, "okumahane-tmp/example.png").apply { parentFile?.mkdirs() }
     imageFile.outputStream().use { output ->
       inputStream.copyTo(output)
     }

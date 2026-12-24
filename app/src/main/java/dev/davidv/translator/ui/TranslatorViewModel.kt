@@ -40,11 +40,9 @@ import dev.davidv.translator.library.ImportResult
 import dev.davidv.translator.library.ui.messageFor
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.coroutines.flow.receiveAsFlow
@@ -107,8 +105,10 @@ class TranslatorViewModel(
   private val _modalVisible = MutableStateFlow(true)
   val modalVisible: StateFlow<Boolean> = _modalVisible.asStateFlow()
 
-  private val _pendingSharedImage = MutableSharedFlow<Uri>(replay = 1, extraBufferCapacity = 1)
-  val pendingSharedImage: SharedFlow<Uri> = _pendingSharedImage.asSharedFlow()
+  // Each image reaches the crop once, also when it arrives before the translator screen listens;
+  // returning to the screen later must not crop the same, possibly deleted, image again.
+  private val _pendingSharedImage = Channel<Uri>(Channel.BUFFERED)
+  val pendingSharedImage: Flow<Uri> = _pendingSharedImage.receiveAsFlow()
 
   // Deep link from the system TTS settings ("install voice data"). Conflated so a
   // request raised before the UI is listening is still delivered, exactly once.
@@ -161,7 +161,7 @@ class TranslatorViewModel(
   }
 
   fun setSharedImageUri(uri: Uri) {
-    _pendingSharedImage.tryEmit(uri)
+    _pendingSharedImage.trySend(uri)
   }
 
   fun requestLanguageManager() {

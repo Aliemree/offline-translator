@@ -20,6 +20,7 @@ package dev.davidv.translator
 import android.content.Context
 import android.net.Uri
 import android.provider.OpenableColumns
+import dev.davidv.translator.storage.scratchFiles
 import java.io.File
 
 // Shared content-URI import helpers used by both the file picker
@@ -82,7 +83,7 @@ internal fun copyDocumentUriToCache(
   context: Context,
   uri: Uri,
 ): File {
-  val outputFile = File.createTempFile("input_document_", documentFileExtension(context, uri), context.cacheDir)
+  val outputFile = scratchFiles(context).newFile("input_document_", documentFileExtension(context, uri))
   context.contentResolver.openInputStream(uri).use { input ->
     requireNotNull(input) { "Unable to open selected document" }
     outputFile.outputStream().use { output ->

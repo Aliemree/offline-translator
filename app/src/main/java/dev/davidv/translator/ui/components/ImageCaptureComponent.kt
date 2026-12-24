@@ -36,7 +36,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
-import androidx.core.content.FileProvider
 import com.yalantis.ucrop.UCrop
 import dev.davidv.translator.R
 import dev.davidv.translator.TranslatorMessage
@@ -44,8 +43,11 @@ import dev.davidv.translator.copyDocumentUriToCache
 import dev.davidv.translator.displayNameForUri
 import dev.davidv.translator.isImageUri
 import dev.davidv.translator.sizeBytesForUri
+import dev.davidv.translator.storage.isScratchUri
+import dev.davidv.translator.storage.scratchFiles
+import dev.davidv.translator.storage.scratchUri
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -70,8 +72,8 @@ private fun createTemporaryImageUri(
   context: Context,
   prefix: String,
 ): Uri {
-  val file = java.io.File.createTempFile(prefix, ".jpg", context.cacheDir)
-  return FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+  val file = scratchFiles(context).newFile(prefix, ".jpg")
+  return scratchUri(context, file)
 }
 
 private fun deleteTemporaryImageUri(
@@ -116,7 +118,7 @@ fun rememberImageSourceActions(
   onMessage: (TranslatorMessage) -> Unit,
   from: dev.davidv.translator.Language,
   to: dev.davidv.translator.Language,
-  pendingSharedImage: SharedFlow<Uri>? = null,
+  pendingSharedImage: Flow<Uri>? = null,
 ): ImageSourceActions {
   val context = LocalContext.current
   val scope = rememberCoroutineScope()
@@ -233,7 +235,10 @@ fun rememberImageSourceActions(
     LaunchedEffect(pendingSharedImage) {
       pendingSharedImage.collect { uri ->
         val cropOutputUri = createTemporaryImageUri(context, "cropped_image")
-        pendingImport.value = PendingImageImport(sourceUri = null, cropOutputUri = cropOutputUri)
+        // A camera photo is the app's own scratch file: it is deleted once the crop ends either
+        // way. Images shared by other apps belong to them and are never deleted.
+        val ownScratch = uri.takeIf { isScratchUri(context, it) }
+        pendingImport.value = PendingImageImport(sourceUri = ownScratch, cropOutputUri = cropOutputUri)
         Log.d("SharedImage", "Launching crop for shared URI: $uri")
         launchCrop(uri, cropOutputUri)
       }
