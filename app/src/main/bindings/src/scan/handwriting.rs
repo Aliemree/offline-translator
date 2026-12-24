@@ -44,9 +44,9 @@ const WIDTH_BUCKETS: [u32; 5] = [256, 384, 512, 768, 960];
 /// Widest piece read in one pass; wider strips are cut at whitespace.
 const MAX_PIECE_WIDTH: u32 = 960;
 
-/// Two boxes are one line when their vertical overlap exceeds this share of
-/// the median box height and the horizontal gap between them is below
-/// `MERGE_GAP` median heights.
+/// Two boxes are one line when, in their own line frame, their overlap
+/// across the line exceeds this share of the median box height and the gap
+/// between them along the line is below `MERGE_GAP` median heights.
 const MERGE_OVERLAP: f32 = 0.5;
 const MERGE_GAP: f32 = 1.5;
 /// A box taller than this many median heights may hold several lines.
@@ -122,7 +122,10 @@ pub fn word_level(
 /// processed-page pixels. `user_words` is the user's own word list: a word
 /// found in it (Turkish case folding, edge punctuation ignored) counts as a
 /// word list hit; a word missing from it is not a miss, since the list is
-/// not a dictionary. `cancel` is checked between stages and between lines.
+/// not a dictionary. `cancel` is checked between stages, between lines and
+/// between the pieces of a line. Engine load and the full-page text
+/// detection cannot be interrupted, so a cancel during them takes effect
+/// when they finish; the caller should show the cancel as pending at once.
 #[uniffi::export]
 pub fn recognize_handwriting_page(
     models: LatinV5Models,
@@ -213,21 +216,29 @@ fn recognition_copy(decoded: DynamicImage, remove_rules: bool) -> DynamicImage {
 /// horizontal or vertical lines: the opening of the ink with a horizontal
 /// and a vertical line element. For a line element the opening keeps
 /// exactly the ink runs at least as long as the element, so runs are
-/// measured directly. Horizontal runs are measured on ink thickened by one
-/// row up and down, so a slightly tilted ruled line still forms one run.
-/// Row-major, one flag per pixel.
+/// measured directly. Row-major, one flag per pixel.
+///
+/// A horizontal line spans at least a third of the page width, measured on
+/// ink thickened by one row up and down so a slightly tilted ruled line
+/// still forms one run. Within such a run only the row's own ink segments
+/// of at least `min_h_run / 16` pixels are marked: the steps of a tilted
+/// rule are long, while letter strokes that touch the rule from the row
+/// above or below are short and stay. A strike-through or underline
+/// shorter than a third of the page width is not a rule and stays; a longer
+/// one is removed like a rule. Vertical lines (margins, squared paper) span
+/// at least an eighth of the page height.
 fn rule_pixels(binary: &GrayImage) -> Vec<bool> {
     let (w, h) = binary.dimensions();
     let (wu, hu) = (w as usize, h as usize);
     let ink: Vec<bool> = binary.pixels().map(|p| p[0] == 0).collect();
     let mut rule = vec![false; wu * hu];
-    let min_h_run = (w / 8).max(40) as usize;
+    let min_h_run = (w / 3).max(40) as usize;
+    let min_own_run = (min_h_run / 16).max(16);
     let min_v_run = (h / 8).max(40) as usize;
     for y in 0..hu {
+        let own = |x: usize| ink[y * wu + x];
         let thick = |x: usize| {
-            ink[y * wu + x]
-                || (y > 0 && ink[(y - 1) * wu + x])
-                || (y + 1 < hu && ink[(y + 1) * wu + x])
+            own(x) || (y > 0 && ink[(y - 1) * wu + x]) || (y + 1 < hu && ink[(y + 1) * wu + x])
         };
         let mut x = 0;
         while x < wu {
@@ -239,9 +250,21 @@ fn rule_pixels(binary: &GrayImage) -> Vec<bool> {
             while x < wu && thick(x) {
                 x += 1;
             }
-            if x - start >= min_h_run {
-                for i in start..x {
-                    rule[y * wu + i] |= ink[y * wu + i];
+            if x - start < min_h_run {
+                continue;
+            }
+            let mut i = start;
+            while i < x {
+                if !own(i) {
+                    i += 1;
+                    continue;
+                }
+                let seg = i;
+                while i < x && own(i) {
+                    i += 1;
+                }
+                if i - seg >= min_own_run {
+                    rule[y * wu + seg..y * wu + i].fill(true);
                 }
             }
         }
@@ -371,24 +394,135 @@ fn page_lines(boxes: &[DetectedTextBox], binary: &GrayImage) -> Vec<LineBox> {
     if lines.is_empty() {
         lines = projection_lines(binary);
     }
-    let row = median_height(lines.iter().map(|l| &l.text_box)) * 0.5;
-    lines.sort_by(|a, b| {
-        let (a, b) = (&a.text_box.oriented_box, &b.text_box.oriented_box);
-        if (a.cy - b.cy).abs() < row {
-            a.cx.total_cmp(&b.cx)
-        } else {
-            a.cy.total_cmp(&b.cy)
-        }
-    });
-    lines
+    reading_order(lines)
 }
 
-/// Repairs detector boxes into lines. Boxes taller than `SPLIT_HEIGHT`
-/// median heights are first cut at near-empty rows of `binary` (0 ink, 255
-/// paper) inside them; then boxes whose vertical overlap exceeds
-/// `MERGE_OVERLAP` median heights and whose horizontal gap is under
-/// `MERGE_GAP` median heights join into one line; a joined line that is
-/// again too tall is cut once more. The median comes from the input boxes.
+/// Lines grouped into rows and put in reading order. Each line links to its
+/// nearest line to the right (along the pair's line frame) that shares its
+/// row, that is, overlaps it across the line by more than `MERGE_OVERLAP`
+/// median heights; linked lines form one row. Rows run top to bottom by
+/// their mean centre height, lines in a row left to right. Linking only to
+/// the nearest right neighbour keeps a drifting row together without
+/// chaining it to the row below. The final sort compares plain keys (row
+/// height, row, centre x), so it is a total order.
+fn reading_order(lines: Vec<LineBox>) -> Vec<LineBox> {
+    let n = lines.len();
+    if n < 2 {
+        return lines;
+    }
+    let median = median_height(lines.iter().map(|l| &l.text_box)).max(1.0);
+    let boxes: Vec<&OrientedRect> = lines.iter().map(|l| &l.text_box.oriented_box).collect();
+    let mut rows = UnionFind::new(n);
+    for i in 0..n {
+        let next = (0..n)
+            .filter(|&j| j != i)
+            .filter_map(|j| {
+                let g = pair_geometry(boxes[i], boxes[j]);
+                (g.along > 0.0 && g.overlap > MERGE_OVERLAP * median).then_some((
+                    j,
+                    g.gap,
+                    g.across.abs(),
+                ))
+            })
+            .min_by(|a, b| a.1.total_cmp(&b.1).then(a.2.total_cmp(&b.2)));
+        if let Some((j, _, _)) = next {
+            rows.union(i, j);
+        }
+    }
+    let mut row_sum: Vec<(f32, u32)> = vec![(0.0, 0); n];
+    for (i, b) in boxes.iter().enumerate() {
+        let r = rows.root(i);
+        row_sum[r].0 += b.cy;
+        row_sum[r].1 += 1;
+    }
+    let mut keyed: Vec<(f32, usize, f32, LineBox)> = lines
+        .into_iter()
+        .enumerate()
+        .map(|(i, line)| {
+            let r = rows.root(i);
+            let row_cy = row_sum[r].0 / row_sum[r].1 as f32;
+            let cx = line.text_box.oriented_box.cx;
+            (row_cy, r, cx, line)
+        })
+        .collect();
+    keyed.sort_by(|a, b| {
+        a.0.total_cmp(&b.0)
+            .then(a.1.cmp(&b.1))
+            .then(a.2.total_cmp(&b.2))
+    });
+    keyed.into_iter().map(|(_, _, _, line)| line).collect()
+}
+
+/// Disjoint sets over `0..n` with path halving.
+struct UnionFind {
+    parent: Vec<usize>,
+}
+
+impl UnionFind {
+    fn new(n: usize) -> Self {
+        Self {
+            parent: (0..n).collect(),
+        }
+    }
+
+    fn root(&mut self, mut i: usize) -> usize {
+        while self.parent[i] != i {
+            self.parent[i] = self.parent[self.parent[i]];
+            i = self.parent[i];
+        }
+        i
+    }
+
+    fn union(&mut self, a: usize, b: usize) {
+        let (ra, rb) = (self.root(a), self.root(b));
+        self.parent[ra] = rb;
+    }
+}
+
+/// Position of box `b` relative to box `a` in the pair's own line frame
+/// (the width-weighted mean of their angles), so slanted lines are measured
+/// along and across their slant rather than on axis-aligned boxes.
+struct PairGeometry {
+    /// Signed distance from `a`'s centre to `b`'s along the line.
+    along: f32,
+    /// Signed distance from `a`'s centre to `b`'s across the line.
+    across: f32,
+    /// Space between the near ends along the line; negative when the two
+    /// overlap along it.
+    gap: f32,
+    /// Shared extent across the line: half the sum of the heights minus
+    /// the distance across; negative when the two do not meet.
+    overlap: f32,
+}
+
+fn pair_geometry(a: &OrientedRect, b: &OrientedRect) -> PairGeometry {
+    let w = a.width + b.width;
+    let angle = if w > 0.0 {
+        (a.width * a.angle_radians + b.width * b.angle_radians) / w
+    } else {
+        0.0
+    };
+    let (sin, cos) = angle.sin_cos();
+    let (dx, dy) = (b.cx - a.cx, b.cy - a.cy);
+    let along = dx * cos + dy * sin;
+    let across = -dx * sin + dy * cos;
+    PairGeometry {
+        along,
+        across,
+        gap: along.abs() - w * 0.5,
+        overlap: (a.height + b.height) * 0.5 - across.abs(),
+    }
+}
+
+/// Repairs detector boxes into lines. Boxes whose oriented height exceeds
+/// `SPLIT_HEIGHT` median heights are first cut at near-empty rows of
+/// `binary` (0 ink, 255 paper) along their own slant; then boxes whose
+/// overlap across the line exceeds `MERGE_OVERLAP` median heights and whose
+/// gap along the line is under `MERGE_GAP` median heights join into one
+/// line; a joined line that is again too tall is cut once more. All of it is
+/// measured in the boxes' line frame, so slanted lines neither merge with
+/// their neighbours nor escape a split. The median comes from the input
+/// boxes.
 pub(crate) fn merge_and_split_lines(boxes: &[DetectedTextBox], binary: &GrayImage) -> Vec<LineBox> {
     if boxes.is_empty() {
         return Vec::new();
@@ -415,32 +549,23 @@ fn median_height<'a>(boxes: impl Iterator<Item = &'a DetectedTextBox>) -> f32 {
 }
 
 /// Groups boxes on one baseline (union of all pairs that meet the merge
-/// rule) and replaces each group of two or more by one box around it.
+/// rule, measured in the pair's line frame by [`pair_geometry`]) and
+/// replaces each group of two or more by one box around it.
 fn merge_boxes(boxes: &[DetectedTextBox], median: f32) -> Vec<DetectedTextBox> {
     let n = boxes.len();
-    let mut parent: Vec<usize> = (0..n).collect();
-    fn root(parent: &mut [usize], mut i: usize) -> usize {
-        while parent[i] != i {
-            parent[i] = parent[parent[i]];
-            i = parent[i];
-        }
-        i
-    }
+    let mut sets = UnionFind::new(n);
     for i in 0..n {
         for j in i + 1..n {
-            let (a, b) = (&boxes[i].rect, &boxes[j].rect);
-            let overlap = a.bottom.min(b.bottom) as f32 - a.top.max(b.top) as f32;
-            let gap = a.left.max(b.left) as f32 - a.right.min(b.right) as f32;
-            if overlap > MERGE_OVERLAP * median && gap < MERGE_GAP * median {
-                let (ri, rj) = (root(&mut parent, i), root(&mut parent, j));
-                parent[ri] = rj;
+            let g = pair_geometry(&boxes[i].oriented_box, &boxes[j].oriented_box);
+            if g.overlap > MERGE_OVERLAP * median && g.gap < MERGE_GAP * median {
+                sets.union(i, j);
             }
         }
     }
     let mut groups: Vec<Vec<usize>> = Vec::new();
     let mut group_of = vec![usize::MAX; n];
     for i in 0..n {
-        let r = root(&mut parent, i);
+        let r = sets.root(i);
         if group_of[r] == usize::MAX {
             group_of[r] = groups.len();
             groups.push(Vec::new());
@@ -499,30 +624,27 @@ fn synthetic_box(oriented: OrientedRect, score: f32) -> DetectedTextBox {
     }
 }
 
-/// `b` cut into lines at near-empty rows of its axis-aligned box when it is
-/// taller than `SPLIT_HEIGHT` median heights; otherwise `b` itself. Each
-/// expected line boundary (the box height divided into whole median-height
-/// lines) takes the emptiest row within half a median height of it; a
-/// boundary without a row of at most `SPLIT_ROW_INK` of the fullest row's
-/// ink is not cut, so a single tall word stays whole.
+/// `b` cut into lines at near-empty rows of its oriented box when its
+/// oriented height exceeds `SPLIT_HEIGHT` median heights; otherwise `b`
+/// itself. Rows run along the box's angle, one pixel apart across the line,
+/// so a slanted box holding two slanted lines still has an empty row
+/// between them. Each expected line boundary (the box height divided into
+/// whole median-height lines) takes the emptiest row within half a median
+/// height of it; a boundary without a row of at most `SPLIT_ROW_INK` of the
+/// fullest row's ink is not cut, so a single tall word stays whole. Pieces
+/// keep the box's angle and length.
 fn split_tall(b: &DetectedTextBox, binary: &GrayImage, median: f32) -> Vec<DetectedTextBox> {
-    let r = clamp_rect(b.rect, binary.width(), binary.height());
-    let h = r.bottom.saturating_sub(r.top);
-    if (h as f32) <= SPLIT_HEIGHT * median || r.right <= r.left {
+    let o = b.oriented_box;
+    if o.height <= SPLIT_HEIGHT * median || o.width <= 0.0 {
         return vec![b.clone()];
     }
-    let rows: Vec<u32> = (r.top..r.bottom)
-        .map(|y| {
-            (r.left..r.right)
-                .filter(|&x| binary.get_pixel(x, y)[0] == 0)
-                .count() as u32
-        })
-        .collect();
+    let h = o.height.ceil() as u32;
+    let rows = oriented_row_ink(&o, binary, h);
     let full = rows.iter().copied().max().unwrap_or(0);
     if full == 0 {
         return vec![b.clone()];
     }
-    let count = ((h as f32 / median).round() as u32).max(2);
+    let count = ((o.height / median).round() as u32).max(2);
     let reach = (median * 0.5) as u32;
     let mut cuts: Vec<u32> = Vec::new();
     for k in 1..count {
@@ -545,22 +667,51 @@ fn split_tall(b: &DetectedTextBox, binary: &GrayImage, median: f32) -> Vec<Detec
     if cuts.is_empty() {
         return vec![b.clone()];
     }
-    let mut bounds = vec![0];
-    bounds.extend(&cuts);
-    bounds.push(h);
+    let mut bounds = vec![0.0];
+    bounds.extend(cuts.iter().map(|&c| c as f32));
+    bounds.push(o.height);
+    let (sin, cos) = o.angle_radians.sin_cos();
     bounds
         .windows(2)
         .filter(|w| w[1] > w[0])
         .map(|w| {
-            let piece = Rect {
-                left: r.left,
-                top: r.top + w[0],
-                right: r.right,
-                bottom: r.top + w[1],
+            let shift = (w[0] + w[1]) * 0.5 - o.height * 0.5;
+            let piece = OrientedRect {
+                cx: o.cx - sin * shift,
+                cy: o.cy + cos * shift,
+                width: o.width,
+                height: w[1] - w[0],
+                angle_radians: o.angle_radians,
             };
-            synthetic_box(OrientedRect::axis_aligned(piece), b.score)
+            synthetic_box(piece, b.score)
         })
         .collect()
+}
+
+/// Ink pixels of `binary` (0 ink) in each of the `rows` one-pixel rows of
+/// the oriented box `o`, counted from its top edge across the line. A pixel
+/// belongs to the row its centre falls in; pixels outside the box or the
+/// page are not counted.
+fn oriented_row_ink(o: &OrientedRect, binary: &GrayImage, rows: u32) -> Vec<u32> {
+    let mut ink = vec![0u32; rows as usize];
+    let r = clamp_rect(o.to_aabb(), binary.width(), binary.height());
+    let (sin, cos) = o.angle_radians.sin_cos();
+    let (half_w, half_h) = (o.width * 0.5, o.height * 0.5);
+    for y in r.top..r.bottom {
+        for x in r.left..r.right {
+            if binary.get_pixel(x, y)[0] != 0 {
+                continue;
+            }
+            let (dx, dy) = (x as f32 + 0.5 - o.cx, y as f32 + 0.5 - o.cy);
+            let along = dx * cos + dy * sin;
+            let across = -dx * sin + dy * cos + half_h;
+            if along.abs() > half_w || !(0.0..o.height).contains(&across) {
+                continue;
+            }
+            ink[(across as usize).min(rows as usize - 1)] += 1;
+        }
+    }
+    ink
 }
 
 fn clamp_rect(r: Rect, w: u32, h: u32) -> Rect {
@@ -836,8 +987,13 @@ fn median_gap(at: &[f32]) -> f32 {
 
 /// Firings of a whole strip: each piece padded and read by `recognize`, its
 /// firings moved from the padded piece onto the strip, and a space firing
-/// at a whitespace cut between two pieces that both have firings.
-fn strip_firings<F>(strip: &RgbImage, recognize: &mut F) -> Result<Vec<StripChar>, ScanError>
+/// at a whitespace cut between two pieces that both have firings. `cancel`
+/// is checked before each piece.
+fn strip_firings<F>(
+    strip: &RgbImage,
+    cancel: &CancelToken,
+    recognize: &mut F,
+) -> Result<Vec<StripChar>, ScanError>
 where
     F: FnMut(&DynamicImage) -> Result<Vec<StripChar>, ScanError>,
 {
@@ -850,6 +1006,7 @@ where
         join_before,
     } in split_strip_on_whitespace(strip, MAX_PIECE_WIDTH)
     {
+        cancel.check()?;
         let content_w = src_x1 - src_x0;
         let padded = pad_to_bucket(&image);
         let padded_w = padded.width();
@@ -879,7 +1036,7 @@ where
 }
 
 /// Reads every line strip with `recognize`, checking `cancel` before each
-/// line. `boxes` and `strips` are 1:1; a box without a strip, or a strip
+/// line and each piece of a line. `boxes` and `strips` are 1:1; a box without a strip, or a strip
 /// without letters, keeps a line with no words.
 fn recognize_strips<F>(
     boxes: &[DetectedTextBox],
@@ -899,7 +1056,7 @@ where
             lines.push(line(Vec::new(), 0.0, quad_of(&b.oriented_box)));
             continue;
         };
-        let chars = strip_firings(&strip.image, &mut recognize)?;
+        let chars = strip_firings(&strip.image, cancel, &mut recognize)?;
         let map = StripMap {
             width: strip.image.width(),
             height: strip.image.height(),
@@ -1131,7 +1288,8 @@ mod tests {
     #[test]
     fn rule_removal_only_on_recognition_copy() {
         // Ruled paper: gray rules every 60 px across the page, a margin
-        // line down the left, and dark writing sitting on the rules.
+        // line down the left, dark writing sitting on a rule and a short
+        // dark strike-through between rules.
         let mut page = GrayImage::from_pixel(800, 600, Luma([245]));
         for y in (60..600).step_by(60) {
             for x in 0..800 {
@@ -1144,10 +1302,13 @@ mod tests {
         }
         let mut words = page.clone();
         writing(&mut words, 100, 400, 95, 121);
-        for y in 95..121 {
-            for x in 100..400 {
-                if words.get_pixel(x, y)[0] == 0 {
-                    words.put_pixel(x, y, Luma([15]));
+        ink(&mut words, 500, 330, 700, 333);
+        for (y0, y1) in [(95, 121), (330, 333)] {
+            for y in y0..y1 {
+                for x in 100..700 {
+                    if words.get_pixel(x, y)[0] == 0 {
+                        words.put_pixel(x, y, Luma([15]));
+                    }
                 }
             }
         }
@@ -1164,9 +1325,14 @@ mod tests {
             (0..600).all(|y| copy.get_pixel(50, y)[0] > 200),
             "margin left"
         );
-        // Writing survives where it does not sit on a rule.
+        // Writing survives where it does not sit on a rule, also in the row
+        // right above the rule it touches.
         assert_eq!(copy.get_pixel(100, 100)[0], 15);
         assert_eq!(copy.get_pixel(100, 110)[0], 15);
+        assert_eq!(copy.get_pixel(100, 119)[0], 15);
+        assert!(copy.get_pixel(100, 120)[0] > 200, "rule under a letter");
+        // A strike-through shorter than a third of the page stays.
+        assert!((500..700).all(|x| copy.get_pixel(x, 331)[0] == 15));
         // Without the option the copy keeps every pixel.
         let kept = recognition_copy(decode_processed(&path).unwrap(), false).to_luma8();
         assert_eq!(kept, words);
@@ -1447,6 +1613,210 @@ mod tests {
         );
         assert!(matches!(result, Err(ScanError::Cancelled)));
         assert_eq!(calls, 1);
+    }
+
+    #[test]
+    fn cancel_between_pieces_of_one_line() {
+        let strip = crate::scan::split::tests::word_strip(&crate::scan::split::tests::UNEVEN_WORDS);
+        let cancel = CancelToken::default();
+        let mut calls = 0;
+        let result = recognize_strips(
+            &[rect_box(0, 0, 3000, 48)],
+            vec![Some(DewarpedStrip {
+                image: strip,
+                src_map: None,
+            })],
+            &options(),
+            &no_lexicon,
+            &cancel,
+            |_| {
+                calls += 1;
+                cancel.cancel();
+                Ok(Vec::new())
+            },
+        );
+        assert!(matches!(result, Err(ScanError::Cancelled)));
+        assert_eq!(calls, 1);
+    }
+
+    fn tilted(cx: f32, cy: f32, w: f32, h: f32, deg: f32, score: f32) -> DetectedTextBox {
+        synthetic_box(
+            OrientedRect {
+                cx,
+                cy,
+                width: w,
+                height: h,
+                angle_radians: deg.to_radians(),
+            },
+            score,
+        )
+    }
+
+    /// Letter-like strokes (6 px wide, 14 px apart, 60% of `h` tall) along
+    /// the oriented line centred at (`cx`, `cy`).
+    fn slanted_writing(img: &mut GrayImage, cx: f32, cy: f32, w: f32, h: f32, deg: f32) {
+        let (sin, cos) = deg.to_radians().sin_cos();
+        let mut t = -w * 0.5;
+        while t < w * 0.5 {
+            for k in 0..6 {
+                let along = t + k as f32;
+                let mut across = -h * 0.3;
+                while across < h * 0.3 {
+                    let x = cx + along * cos - across * sin;
+                    let y = cy + along * sin + across * cos;
+                    if x >= 0.0 && y >= 0.0 && (x as u32) < img.width() && (y as u32) < img.height()
+                    {
+                        img.put_pixel(x as u32, y as u32, Luma([0]));
+                    }
+                    across += 0.5;
+                }
+            }
+            t += 14.0;
+        }
+    }
+
+    #[test]
+    fn slanted_adjacent_lines_stay_apart() {
+        // Six 60 px lines, 90 px apart, drifting 2–5° as on unlined paper.
+        // Their axis-aligned boxes overlap the neighbouring lines.
+        for (width, deg) in [(2000.0, 2.0), (2000.0, 3.0), (2000.0, 5.0), (1000.0, 4.0)] {
+            let mut page = paper(2480, 1200);
+            let mut boxes = Vec::new();
+            for i in 0..6 {
+                let cy = 200.0 + i as f32 * 90.0;
+                slanted_writing(&mut page, 1240.0, cy, width, 60.0, deg);
+                boxes.push(tilted(1240.0, cy, width, 60.0, deg, 0.9));
+            }
+            let lines = page_lines(&boxes, &page);
+            let found: Vec<(f32, f32)> = lines
+                .iter()
+                .map(|l| (l.text_box.oriented_box.cy, l.text_box.oriented_box.height))
+                .collect();
+            assert_eq!(lines.len(), 6, "{width} px at {deg}°: {found:?}");
+            for (i, (cy, height)) in found.iter().enumerate() {
+                assert!(
+                    (cy - (200.0 + i as f32 * 90.0)).abs() < 1.0,
+                    "{deg}°: {found:?}"
+                );
+                assert!((height - 60.0).abs() < 1.0, "{deg}°: {found:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn slanted_box_over_two_lines_splits_along_its_slant() {
+        // Two lines at 3°, 60 px apart, in one detector box: no pixel row
+        // between them is empty, but a row along their slant is.
+        let deg = 3.0;
+        let mut page = paper(2480, 1200);
+        slanted_writing(&mut page, 1240.0, 270.0, 2000.0, 50.0, deg);
+        slanted_writing(&mut page, 1240.0, 330.0, 2000.0, 50.0, deg);
+        let mut boxes = vec![tilted(1240.0, 300.0, 2000.0, 110.0, deg, 0.9)];
+        for i in 0..3 {
+            boxes.push(tilted(
+                1240.0,
+                600.0 + i as f32 * 90.0,
+                2000.0,
+                50.0,
+                deg,
+                0.9,
+            ));
+        }
+        let rect = boxes[0].rect;
+        assert!(
+            (270..330).all(|y| (rect.left..rect.right).any(|x| page.get_pixel(x, y)[0] == 0)),
+            "every pixel row between the two lines must hold ink"
+        );
+        let lines = merge_and_split_lines(&boxes, &page);
+        let mut pieces: Vec<OrientedRect> = lines
+            .iter()
+            .map(|l| l.text_box.oriented_box)
+            .filter(|o| o.cy < 500.0)
+            .collect();
+        pieces.sort_by(|a, b| a.cy.total_cmp(&b.cy));
+        assert_eq!(pieces.len(), 2, "{pieces:?}");
+        for (piece, line_cy) in pieces.iter().zip([270.0, 330.0]) {
+            assert!((piece.angle_radians - deg.to_radians()).abs() < 1e-6);
+            assert!((piece.cx - 1240.0).abs() < 4.0, "{pieces:?}");
+            assert!((piece.cy - line_cy).abs() < 12.0, "{pieces:?}");
+            assert!(piece.height > 40.0 && piece.height < 85.0, "{pieces:?}");
+        }
+    }
+
+    #[test]
+    fn reading_order_is_total_for_a_chain_of_close_rows() {
+        // Centres 15 px apart in height with reversed x: a pairwise
+        // "same row by x, else by y" rule is not transitive here.
+        let chain = |h: f32| {
+            vec![
+                LineBox {
+                    text_box: tilted(100.0, 0.0 + h, 40.0, h, 0.0, 0.9),
+                },
+                LineBox {
+                    text_box: tilted(50.0, 15.0 + h, 40.0, h, 0.0, 0.9),
+                },
+                LineBox {
+                    text_box: tilted(0.0, 30.0 + h, 40.0, h, 0.0, 0.9),
+                },
+            ]
+        };
+        let xs = |lines: Vec<LineBox>| -> Vec<f32> {
+            reading_order(lines)
+                .iter()
+                .map(|l| l.text_box.oriented_box.cx)
+                .collect()
+        };
+        // 40 px boxes overlap their neighbours by 25 px: one row, by x.
+        assert_eq!(xs(chain(40.0)), [0.0, 50.0, 100.0]);
+        // 20 px boxes overlap by 5 px: three rows, top to bottom.
+        assert_eq!(xs(chain(20.0)), [100.0, 50.0, 0.0]);
+        let mut reversed = chain(40.0);
+        reversed.reverse();
+        assert_eq!(xs(reversed), [0.0, 50.0, 100.0]);
+    }
+
+    #[test]
+    fn drifting_word_boxes_keep_their_rows() {
+        // Twelve rows of five unmerged word boxes (wide word gaps), each row
+        // drifting about 48 px down to the right, 70 px between rows. Boxes
+        // carry `row * 10 + word` as their score to be identified.
+        for seed in 0..200u32 {
+            let mut r = seed.wrapping_mul(2_654_435_761).wrapping_add(1);
+            let mut rnd = || {
+                r ^= r << 13;
+                r ^= r >> 17;
+                r ^= r << 5;
+                (r % 1000) as f32 / 1000.0
+            };
+            let mut lines: Vec<LineBox> = Vec::new();
+            for row in 0..12 {
+                for word in 0..5 {
+                    let cx = 150.0 + word as f32 * 450.0 + rnd() * 20.0;
+                    let cy = 150.0 + row as f32 * 70.0 + word as f32 * 12.0 + rnd() * 10.0;
+                    let id = (row * 10 + word) as f32;
+                    lines.push(LineBox {
+                        text_box: tilted(cx, cy, 200.0, 50.0, 0.0, id),
+                    });
+                }
+            }
+            // Shuffle the input so the order comes from the geometry alone.
+            for i in (1..lines.len()).rev() {
+                let j = (rnd() * (i + 1) as f32) as usize;
+                lines.swap(i, j.min(i));
+            }
+            let page = paper(2480, 1200);
+            let ids: Vec<u32> = page_lines(
+                &lines.into_iter().map(|l| l.text_box).collect::<Vec<_>>(),
+                &page,
+            )
+            .iter()
+            .map(|l| l.text_box.score as u32)
+            .collect();
+            let expected: Vec<u32> = (0..12)
+                .flat_map(|row| (0..5).map(move |word| row * 10 + word))
+                .collect();
+            assert_eq!(ids, expected, "seed {seed}");
+        }
     }
 
     /// Writes a one-page PDF with `text` set in the TrueType font `font`.
