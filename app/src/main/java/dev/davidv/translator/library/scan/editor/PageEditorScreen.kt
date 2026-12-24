@@ -76,6 +76,9 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import dev.davidv.translator.R
 import dev.davidv.translator.library.scan.capture.CaptureMessage
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import uniffi.bindings.ColorMode
 
@@ -90,7 +93,8 @@ import uniffi.bindings.ColorMode
  *
  * "+ Capture" ([onAddCapture]) and "+ Gallery" ([onAddGallery]) add pages through the scanner,
  * [onRecapture] opens the scanner to take a page again in place, and "Make PDF" ([onExport]) is
- * shown only when an export is given. [notice] is a message the scanner brought back (for example
+ * shown only when an export is given. [focusPageId], when given, is selected and scrolled to once
+ * listed, then reported through [onFocusShown]. [notice] is a message the scanner brought back (for example
  * images of a pick that were not added); it is shown once, then [onNoticeShown] is called.
  *
  * A phone in portrait shows the grid over the action bar; a wider window (landscape, or at least
@@ -108,6 +112,8 @@ fun PageEditorScreen(
   onBack: () -> Unit = {},
   notice: String? = null,
   onNoticeShown: () -> Unit = {},
+  focusPageId: String? = null,
+  onFocusShown: () -> Unit = {},
 ) {
   PageEditorScreen(
     viewModel = viewModel(key = "page-editor-$sessionId", factory = PageEditorViewModel.factory(sessionId)),
@@ -119,6 +125,8 @@ fun PageEditorScreen(
     onBack = onBack,
     notice = notice,
     onNoticeShown = onNoticeShown,
+    focusPageId = focusPageId,
+    onFocusShown = onFocusShown,
   )
 }
 
@@ -133,6 +141,8 @@ internal fun PageEditorScreen(
   onBack: () -> Unit,
   notice: String? = null,
   onNoticeShown: () -> Unit = {},
+  focusPageId: String? = null,
+  onFocusShown: () -> Unit = {},
 ) {
   val pages by viewModel.pages.collectAsStateWithLifecycle()
   val pendingDeletes by viewModel.pendingDeletes.collectAsStateWithLifecycle()
@@ -149,6 +159,18 @@ internal fun PageEditorScreen(
       firstSelected = true
     }
   }
+  // A page named by the screen that opened the editor (a tap on it in the scanner) is selected and
+  // scrolled to once it is listed.
+  var scrollToId by remember { mutableStateOf<String?>(null) }
+  val currentFocusShown by rememberUpdatedState(onFocusShown)
+  LaunchedEffect(focusPageId, pages.any { it.id == focusPageId }) {
+    val id = focusPageId ?: return@LaunchedEffect
+    if (pages.none { it.id == id }) return@LaunchedEffect
+    selectedId = id
+    firstSelected = true
+    scrollToId = id
+    currentFocusShown()
+  }
   val selected = pages.firstOrNull { it.id == selectedId }
 
   val currentRecapture by rememberUpdatedState(onRecapture)
@@ -162,28 +184,30 @@ internal fun PageEditorScreen(
       stringResource(R.string.scan_page_deleted)
     }
   val undoText = stringResource(R.string.scan_undo)
+  // Bars run in the screen's scope: marking a message shown restarts the effects below, which must
+  // not close the bar they just opened.
+  val barScope = rememberCoroutineScope()
+  val bars = remember(snackbar, barScope) { EditorBars(snackbar, barScope) }
   LaunchedEffect(pendingDeletes) {
-    // The bar stays while the deletes can be undone; it closes when they are committed. A message
-    // already showing is closed, so the bar is never queued behind it.
-    if (pendingDeletes.isEmpty()) return@LaunchedEffect
-    snackbar.currentSnackbarData?.dismiss()
-    val result = snackbar.showSnackbar(deletedText, actionLabel = undoText, duration = SnackbarDuration.Indefinite)
-    if (result == SnackbarResult.ActionPerformed) viewModel.undoDelete()
+    // The undo bar stays while the deletes can be undone; when they are undone or committed the
+    // messages held back meanwhile are shown.
+    if (pendingDeletes.isEmpty()) {
+      bars.undoClosed()
+      return@LaunchedEffect
+    }
+    if (bars.showUndo(deletedText, undoText) == SnackbarResult.ActionPerformed) viewModel.undoDelete()
   }
   val noSpace = stringResource(R.string.scan_no_space)
   val writeFailed = stringResource(R.string.scan_write_failed)
-  // Shown in the screen's scope: marking a message shown restarts these effects, which must not
-  // close the bar they just opened.
-  val messageScope = rememberCoroutineScope()
   LaunchedEffect(message) {
     val shown = message ?: return@LaunchedEffect
-    messageScope.launch { snackbar.showSnackbar(if (shown == CaptureMessage.NO_SPACE) noSpace else writeFailed, withDismissAction = true) }
+    bars.show(if (shown == CaptureMessage.NO_SPACE) noSpace else writeFailed, SnackbarDuration.Short)
     viewModel.messageShown()
   }
   val currentNoticeShown by rememberUpdatedState(onNoticeShown)
   LaunchedEffect(notice) {
     val shown = notice ?: return@LaunchedEffect
-    messageScope.launch { snackbar.showSnackbar(shown, withDismissAction = true, duration = SnackbarDuration.Long) }
+    bars.show(shown, SnackbarDuration.Long)
     currentNoticeShown()
   }
 
@@ -265,6 +289,7 @@ internal fun PageEditorScreen(
               onMoveToEnd = viewModel::moveToEnd,
               onRetry = viewModel::retry,
               modifier = modifier,
+              scrollToId = scrollToId,
             )
           }
         }
@@ -325,6 +350,82 @@ internal fun PageEditorScreen(
         onDismiss = { adjustId = null },
       )
     }
+  }
+}
+
+/**
+ * The editor's bars on [host]. At most one message shows or waits at a time per text: a message
+ * already showing or waiting is not queued again, so a run of failures on a full disk gives one
+ * bar, not one per page. The undo bar of a delete always shows at once: the message on screen is
+ * closed and put back first in line, and messages that come while the undo bar is open wait. Once
+ * the deletes are undone or committed ([undoClosed]) the waiting messages are shown in order, so a
+ * notice the undo bar closed is not lost. Used on the main thread only.
+ */
+private class EditorBars(
+  private val host: SnackbarHostState,
+  private val scope: CoroutineScope,
+) {
+  private val waiting = LinkedHashMap<String, SnackbarDuration>()
+  private var showing: Pair<String, SnackbarDuration>? = null
+  private var job: Job? = null
+  private var undoOpen = false
+
+  fun show(
+    text: String,
+    duration: SnackbarDuration,
+  ) {
+    if (showing?.first == text || text in waiting) return
+    waiting[text] = duration
+    next()
+  }
+
+  /** Shows the undo bar until it is answered or this call is cancelled. */
+  suspend fun showUndo(
+    text: String,
+    action: String,
+  ): SnackbarResult {
+    undoOpen = true
+    showing?.let { (shownText, duration) ->
+      val rest = LinkedHashMap(waiting)
+      waiting.clear()
+      waiting[shownText] = duration
+      waiting.putAll(rest)
+    }
+    showing = null
+    job?.cancel()
+    job = null
+    host.currentSnackbarData?.dismiss()
+    return host.showSnackbar(text, actionLabel = action, duration = SnackbarDuration.Indefinite)
+  }
+
+  /** No delete waits any more: the messages held back are shown. */
+  fun undoClosed() {
+    undoOpen = false
+    next()
+  }
+
+  private fun next() {
+    if (undoOpen || job != null) return
+    val (text, duration) = waiting.entries.firstOrNull()?.toPair() ?: return
+    waiting.remove(text)
+    val entry = text to duration
+    showing = entry
+    var launched: Job? = null
+    launched =
+      scope.launch(start = CoroutineStart.LAZY) {
+        try {
+          host.showSnackbar(text, withDismissAction = true, duration = duration)
+        } finally {
+          // A bar closed by the undo bar was already put back in line and is no longer the current one.
+          if (job === launched) {
+            job = null
+            showing = null
+            next()
+          }
+        }
+      }
+    job = launched
+    launched.start()
   }
 }
 

@@ -80,6 +80,9 @@ private val GRID_PADDING = 12.dp
 /** Shorter side, in pixels, a grid thumbnail is decoded to at least. */
 private const val THUMBNAIL_MIN_SIDE = 256
 
+/** Wait before a failed thumbnail decode is tried again, so memory freed meanwhile can be used. */
+private const val THUMBNAIL_RETRY_MS = 300L
+
 /**
  * The thumbnails. Dragging after a long press moves a page among the others while the finger
  * moves (the grid scrolls near its edges), and the new place is stored when the finger lifts.
@@ -95,8 +98,13 @@ internal fun PageGrid(
   onMoveToEnd: (String) -> Unit,
   onRetry: (String) -> Unit,
   modifier: Modifier,
+  scrollToId: String? = null,
 ) {
   val gridState = rememberLazyGridState()
+  LaunchedEffect(scrollToId) {
+    val index = pages.indexOfFirst { it.id == scrollToId }
+    if (index >= 0) gridState.scrollToItem(index)
+  }
   var dragOrder by remember { mutableStateOf<List<String>?>(null) }
   var draggingId by remember { mutableStateOf<String?>(null) }
   var pointer by remember { mutableStateOf(Offset.Zero) }
@@ -405,11 +413,16 @@ private fun Thumbnail(
   modifier: Modifier,
 ) {
   // The image drawn and the name of its file. A new file (the processed page made again) is
-  // loaded while the previous image stays, so the cell never goes blank in between.
+  // loaded while the previous image stays, so the cell never goes blank in between. A new file
+  // that cannot be decoded (low memory) is tried once more; if it still fails the cell goes blank
+  // rather than keep showing the page as it was before the change.
   val shown by produceState(file?.let { f -> PageThumbnails.cached(f)?.let { f.name to it } }, file?.path) {
     val target = file ?: return@produceState
-    val loaded = PageThumbnails.cached(target) ?: PageThumbnails.load(target, THUMBNAIL_MIN_SIDE)
-    if (loaded != null) value = target.name to loaded
+    val loaded =
+      PageThumbnails.cached(target)
+        ?: PageThumbnails.load(target, THUMBNAIL_MIN_SIDE)
+        ?: delay(THUMBNAIL_RETRY_MS).let { PageThumbnails.load(target, THUMBNAIL_MIN_SIDE) }
+    value = loaded?.let { target.name to it }
   }
   shown?.let { (name, bitmap) ->
     Image(

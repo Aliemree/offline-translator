@@ -67,6 +67,7 @@ import org.junit.runner.RunWith
 import uniffi.translator_align.DocumentPoint
 import uniffi.translator_align.DocumentQuad
 import java.io.File
+import java.io.IOException
 
 /**
  * The page editor and the page preview on a device, with [FakeScanEngine] processing the pages of
@@ -528,6 +529,73 @@ class PageEditorScreenTest {
     assertEquals(1, shown)
   }
 
+  @Test
+  fun pageNamedByTheScannerIsSelectedWhenTheEditorOpens() {
+    val viewModel = newViewModel()
+    var focus by mutableStateOf<String?>(ids[3])
+    compose.setContent {
+      MaterialTheme {
+        Sized(PHONE) { PageEditorScreen(viewModel, {}, {}, null, {}, {}, {}, focusPageId = focus, onFocusShown = { focus = null }) }
+      }
+    }
+    compose.waitUntil(TIMEOUT_MS) { focus == null }
+    compose.onNodeWithTag("editor-page-3").assertIsDisplayed().assert(SemanticsMatcher.expectValue(SemanticsProperties.Selected, true))
+    compose.onNodeWithTag("editor-page-0").assert(SemanticsMatcher.expectValue(SemanticsProperties.Selected, false))
+  }
+
+  @Test
+  fun undoBarShowsAtOnceAfterManyFailedPagesOnAFullDisk() {
+    // Thirty pages in all, each failing for lack of space, as on a device whose storage the pick filled.
+    runBlocking {
+      repeat(26) { index ->
+        val photo = pagePhoto(index % 4)
+        val added = repo.addCapturedPage(sessionId) { photo.copyTo(it, overwrite = true) } as AddPageResult.Added
+        repo.updatePage(added.page.id) {
+          it.copy(quadJson = QuadJson.encode(QUAD), quadSource = "CLASSIC", processedVersion = it.processedVersion + 1)
+        }
+      }
+    }
+    engine.failProcess = { throw IOException("No space left on device") }
+    val viewModel = newViewModel()
+    compose.setContent { MaterialTheme { Sized(PHONE) { Editor(viewModel) } } }
+    compose.waitUntil(TIMEOUT_MS) { viewModel.pages.value.size == 30 && viewModel.pages.value.all { it.failed } }
+    val noSpace = context.getString(R.string.scan_no_space)
+    compose.waitUntil(TIMEOUT_MS) { compose.onAllNodesWithText(noSpace).fetchSemanticsNodes().isNotEmpty() }
+    assertEquals("one bar tells of the full disk", 1, compose.onAllNodesWithText(noSpace).fetchSemanticsNodes().size)
+
+    compose.onNodeWithTag("editor-page-1").performClick()
+    compose.onNodeWithTag("editor-delete").performClick()
+
+    val deleted = context.getString(R.string.scan_page_deleted)
+    compose.waitUntil(UNDO_SHOWS_WITHIN_MS) { compose.onAllNodesWithText(deleted).fetchSemanticsNodes().isNotEmpty() }
+    compose.onNodeWithText(context.getString(R.string.scan_undo)).assertIsDisplayed().performClick()
+    compose.waitUntil(TIMEOUT_MS) { viewModel.pages.value.size == 30 && viewModel.pendingDeletes.value.isEmpty() }
+    assertEquals("the undone page is kept", 30, order().size)
+  }
+
+  @Test
+  fun noticeFromTheScannerComesBackAfterTheUndoBar() {
+    val viewModel = newViewModel()
+    var notice by mutableStateOf<String?>(null)
+    compose.setContent {
+      MaterialTheme { Sized(PHONE) { Editor(viewModel, notice = notice, onNoticeShown = { notice = null }) } }
+    }
+    compose.waitUntil(TIMEOUT_MS) { viewModel.pages.value.size == 4 }
+    val text = context.getString(R.string.scan_pick_rejected, 1)
+    notice = text
+    compose.waitUntil(TIMEOUT_MS) { compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty() }
+
+    compose.onNodeWithTag("editor-page-1").performClick()
+    compose.onNodeWithTag("editor-delete").performClick()
+    compose.waitUntil(UNDO_SHOWS_WITHIN_MS) {
+      compose.onAllNodesWithText(context.getString(R.string.scan_page_deleted)).fetchSemanticsNodes().isNotEmpty()
+    }
+    compose.onNodeWithText(context.getString(R.string.scan_undo)).performClick()
+
+    // The undo bar took the notice's place; once it closes, the notice is shown again.
+    compose.waitUntil(TIMEOUT_MS) { compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty() }
+  }
+
   private fun androidx.compose.ui.test.SemanticsNodeInteractionCollection.assertCountEquals(count: Int) {
     assertEquals(count, fetchSemanticsNodes().size)
   }
@@ -535,6 +603,7 @@ class PageEditorScreenTest {
   private companion object {
     const val TIMEOUT_MS = 10_000L
     const val UNDO_WINDOW_MS = 5_000L
+    const val UNDO_SHOWS_WITHIN_MS = 1_000L
     val PHONE = DpSize(400.dp, 800.dp)
     val PHONE_LANDSCAPE = DpSize(800.dp, 400.dp)
     val PHONE_WIDE = DpSize(914.dp, 411.dp)
