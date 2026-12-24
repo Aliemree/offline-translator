@@ -212,7 +212,11 @@ fn classic_detect(gray: &GrayImage) -> Option<ClassicFound> {
     if quality == QuadQuality::Bad {
         return None;
     }
-    if (best.paper_sides > 0 || best.open_edge) && quality == QuadQuality::Good {
+    // A side with paper outside, an open edge or a line on even paper may be
+    // a cut through the page, so such a quad is never auto-accepted.
+    let doubtful =
+        best.paper_sides > 0 || best.open_edge || best.faint_lines > 0 || best.even_lines > 0;
+    if doubtful && quality == QuadQuality::Good {
         quality = QuadQuality::Weak;
     }
     let (fx, fy) = (w as f32 / sw as f32, h as f32 / sh as f32);
@@ -630,6 +634,8 @@ struct QuadCandidate {
     open_edge: bool,
     /// See `SideCheck::faint_lines`.
     faint_lines: usize,
+    /// See `SideCheck::even_lines`.
+    even_lines: usize,
 }
 
 /// Scores every quad formed by two lines of each orientation family and
@@ -685,6 +691,7 @@ fn best_quad(edges: &EdgeMap, lines: &[Line]) -> Option<QuadCandidate> {
             c.paper_sides = check.paper_sides;
             c.open_edge = check.open_edge;
             c.faint_lines = check.faint_lines;
+            c.even_lines = check.even_lines;
             (c.paper_sides < 2).then_some(c)
         });
     let best = checked.next()?;
@@ -760,6 +767,10 @@ const PRINTED_LINE_DEPTH: f32 = 40.0;
 /// the classic copy's scale.
 const FAINT_LINE_EVEN: f32 = 0.3;
 const FAINT_LINE_DEPTH: f32 = 20.0;
+/// Least depth of a line along a side with even paper on both sides that
+/// keeps the quad from a Good grade. Plain paper along a side stays below
+/// it; a pale 2-3 px printed rule at the classic copy's scale reaches it.
+const EVEN_LINE_DEPTH: f32 = 8.0;
 /// Distances across a quad side, in pixels of the classic copy, at which
 /// a printed line along the side is looked for (the darkest sample), and
 /// at which the paper right beside it is sampled (the brightest sample).
@@ -842,7 +853,7 @@ fn paper_outside_sides(edges: &EdgeMap, corners: &[(f64, f64); 4]) -> Option<Sid
         v[v.len() / 2]
     };
     let (mut printed_lines, mut same_paper, mut darker_inside) = (0, 0, 0);
-    let mut faint_lines = 0;
+    let (mut faint_lines, mut even_lines) = (0, 0);
     let (mut printed_outside, mut printed_far) = (false, false);
     let mut open_edge = false;
     let near_samples = band_offsets_near();
@@ -1062,10 +1073,12 @@ fn paper_outside_sides(edges: &EdgeMap, corners: &[(f64, f64); 4]) -> Option<Sid
                 printed_lines += 1;
             } else {
                 same_paper += 1;
-                if (o - i).abs() < FAINT_LINE_EVEN * SURFACE_STEP
-                    && paper_beside - c >= FAINT_LINE_DEPTH
-                {
+                let even = (o - i).abs() < FAINT_LINE_EVEN * SURFACE_STEP;
+                if even && paper_beside - c >= FAINT_LINE_DEPTH {
                     faint_lines += 1;
+                }
+                if even && paper_beside - c >= EVEN_LINE_DEPTH {
+                    even_lines += 1;
                 }
             }
         } else {
@@ -1088,6 +1101,7 @@ fn paper_outside_sides(edges: &EdgeMap, corners: &[(f64, f64); 4]) -> Option<Sid
     Some(SideCheck {
         paper_sides,
         faint_lines,
+        even_lines,
         open_edge,
     })
 }
@@ -1102,6 +1116,12 @@ struct SideCheck {
     /// as a notebook's margin rule, or the shadow line of a page on paper
     /// of the same brightness.
     faint_lines: usize,
+    /// Sides with the same paper level on both sides and a line along them
+    /// at least `EVEN_LINE_DEPTH` darker than the paper beside it. This
+    /// includes the faint lines and also pale printed lines, such as a
+    /// pink margin rule, that shrink below `FAINT_LINE_DEPTH`. Such a side
+    /// may lie on the page, so the quad is graded no better than Weak.
+    even_lines: usize,
     /// A side looks like a page edge (paper inside, a darker surface
     /// outside), but the surface beyond it is as varied as a printed picture
     /// and a neighbouring side's edge runs on past its corner. A picture
@@ -1245,6 +1265,7 @@ fn score_quad(sides: &[&Line; 4], w: f64, h: f64) -> Option<QuadCandidate> {
         paper_sides: 0,
         open_edge: false,
         faint_lines: 0,
+        even_lines: 0,
     })
 }
 
@@ -1968,9 +1989,10 @@ mod tests {
 
     /// The lower boundary of a full-bleed picture has paper inside and a
     /// darker surface outside, like a page edge, but the page continues
-    /// beyond it: the quad never cuts the page there.
+    /// beyond it. A quad cut at that boundary may be returned, but it is
+    /// never graded Good, so the user always confirms its corners.
     #[test]
-    fn full_bleed_picture_is_not_a_page_edge() {
+    fn full_bleed_picture_cut_is_never_good() {
         let dir = test_dir("full-bleed");
         let mut failures = Vec::new();
         for (desk, picture, share) in [
@@ -2016,9 +2038,14 @@ mod tests {
         assert!(failures.is_empty(), "pages cut at a picture: {failures:?}");
     }
 
-    /// Lined notebook page: blue rules every 40 px, a red margin line, pencil
+    /// Lined notebook page: blue rules every 40 px, a margin line, pencil
     /// writing and notes left of the margin, on a light desk. The margin line
     /// and the rules are printed lines, not page edges.
+    ///
+    /// In the first scenes the page must be found. In the second set the
+    /// margin is 13.6 % of the page width from its left side, red or pale, on
+    /// a desk of 232 or 238: a quad that cuts the page there may be returned,
+    /// but it is never graded Good, so the user always confirms its corners.
     #[test]
     fn ruled_notebook_page_is_found() {
         let dir = test_dir("notebook");
@@ -2066,7 +2093,54 @@ mod tests {
                 found.quad.corners()
             );
             if kept < 0.98 || (found.source == QuadSource::Classic && err > 1.0) {
-                failures.push((name, kept, err, found.source));
+                failures.push((name, kept, found.source, found.quality));
+            }
+        }
+        let (u0, v0, u1, v1) = (160.0f32, 150.0, 1040.0, 1450.0);
+        let margin_at = u0 + 0.136 * (u1 - u0);
+        for (ink, margin_ink) in [("pale", [235, 160, 160]), ("red", [220, 80, 80])] {
+            for desk in [232, 238] {
+                for pencil_level in [100, 150] {
+                    let (img, page) = page_scene(
+                        (1200, 1600),
+                        (u0, v0, u1, v1),
+                        1.0,
+                        |_, _| [desk, desk, desk - 2],
+                        |u, v| {
+                            let rule = v > 260.0 && (v as u32 - 150) % 40 < 2;
+                            let margin = (u - margin_at).abs() < 1.5;
+                            let row = (270.0..1341.0).contains(&v) && (v as u32 - 270) % 30 < 9;
+                            let pencil = row
+                                && (300.0..950.0).contains(&u)
+                                && (u as u32 / 6) % 4 != 0
+                                && v as u32 % 40 > 25;
+                            if pencil {
+                                [pencil_level, pencil_level, pencil_level + 5]
+                            } else if margin {
+                                margin_ink
+                            } else if rule {
+                                [160, 185, 230]
+                            } else {
+                                [244, 244, 240]
+                            }
+                        },
+                    );
+                    let name = format!("margin13-{ink}-desk{desk}-pencil{pencil_level}");
+                    let found =
+                        detect_page_quad(None, save(&dir, &format!("{name}.jpg"), &img), false)
+                            .unwrap();
+                    let kept = kept_fraction(&page, &found.quad, 1200, 1600);
+                    eprintln!(
+                        "{name}: kept {:.1}% {:?} {:?} {:?}",
+                        kept * 100.0,
+                        found.source,
+                        found.quality,
+                        found.quad.corners()
+                    );
+                    if kept < 0.98 && found.quality == QuadQuality::Good {
+                        failures.push((name, kept, found.source, found.quality));
+                    }
+                }
             }
         }
         assert!(failures.is_empty(), "notebook pages cut: {failures:?}");

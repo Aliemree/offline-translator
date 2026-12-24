@@ -250,6 +250,30 @@ class ScanCaptureViewModelTest {
   }
 
   @Test
+  fun weakOutlineIsCheckedEvenWhenAlwaysAccepted() {
+    val vm = newViewModel()
+    vm.startSession(ScanKind.DOCUMENT)
+    capture(vm)
+    val first = vm.await { it.pendingQuad != null }
+    vm.acceptQuad(first.pendingQuad!!.pageId, first.pendingQuad!!.quad, alwaysAccept = true)
+    vm.await { it.pendingQuad == null && !it.outlineCheck }
+
+    engine.quality = QuadQuality.WEAK
+    capture(vm)
+    val weak = vm.await { it.pageCount == 2 && it.pendingQuad != null }.pendingQuad!!
+    assertEquals(QuadQuality.WEAK, weak.quality)
+    assertFalse("a weak outline opens in the confirmation sheet", weak.editing)
+    vm.acceptQuad(weak.pageId, weak.quad, alwaysAccept = false)
+    vm.await { it.pendingQuad == null }
+
+    engine.quality = QuadQuality.GOOD
+    capture(vm)
+    val sessionId = vm.await { it.pageCount == 3 }.sessionId!!
+    waitUntil { pages(sessionId).all { it.quadSource != null } }
+    assertNull("a good outline is still accepted without asking", vm.state.value.pendingQuad)
+  }
+
+  @Test
   fun pickedRejectedCountShown() {
     val vm = newViewModel()
     vm.startSession(ScanKind.DOCUMENT)

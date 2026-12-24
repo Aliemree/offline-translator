@@ -574,7 +574,10 @@ class ScanCaptureViewModel(
           } ?: return@launch
         val bad = detection.source == QuadSource.FALLBACK || detection.quality == QuadQuality.BAD
         if (bad) showEdgesMessage()
-        if (bad || (confirm && mutableState.value.outlineCheck)) {
+        // Only a Good outline may be accepted unseen; a Weak one may cut the page and always waits
+        // for the user, whatever the "Always accept" choice.
+        val weak = detection.quality == QuadQuality.WEAK
+        if (bad || weak || (confirm && mutableState.value.outlineCheck)) {
           val pending = PendingQuad(stored.id, image, detection.quad, detection.source, detection.quality, editing = bad)
           synchronized(lock) { confirmQueue.add(pending) }
           publishPending()
