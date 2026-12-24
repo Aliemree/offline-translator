@@ -37,6 +37,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -289,6 +290,40 @@ class ScanExporterTest {
       assertFalse(sessionFiles(id).any { it.startsWith("out.pdf") })
       assertEquals(ScanState.DRAFT.name, state(id))
       assertEquals(3, repo.pages(id).size)
+    }
+
+  @Test
+  fun collectorErrorReachesTheCollectorAndTheSessionReturnsToADraft() =
+    runBlocking {
+      val id = sessionWithPages(3)
+      val failure = IllegalArgumentException("collector failed")
+
+      val thrown =
+        try {
+          exporter.export(id, options()).collect { if (it is ExportProgress.Page && it.stage == ExportStage.WRITING) throw failure }
+          null
+        } catch (e: Throwable) {
+          e
+        }
+
+      // The collector's own error comes back unchanged; the flow does not emit after it.
+      assertSame(failure, thrown)
+      assertEquals(ScanState.DRAFT.name, state(id))
+      assertFalse(sessionFiles(id).any { it.startsWith("out.pdf") })
+      assertTrue(library.observeBooksOnce().isEmpty())
+    }
+
+  @Test
+  fun collectorThatStopsEarlyEndsTheExportAsADraft() =
+    runBlocking {
+      val id = sessionWithPages(3)
+
+      val first = exporter.export(id, options()).first()
+
+      assertTrue(first is ExportProgress.Page)
+      assertEquals(ScanState.DRAFT.name, state(id))
+      assertFalse(sessionFiles(id).any { it.startsWith("out.pdf") })
+      assertTrue(library.observeBooksOnce().isEmpty())
     }
 
   @Test

@@ -84,6 +84,16 @@ class ScanExporter(
   ): Flow<ExportProgress> =
     flow {
       var run: Run? = null
+      // Progress goes through this wrapper so an error raised by the collector is never taken for
+      // an export failure: it is cleaned up after and rethrown as is, and nothing is emitted after it.
+      val progress =
+        FlowCollector<ExportProgress> { value ->
+          try {
+            emit(value)
+          } catch (e: Throwable) {
+            throw CollectorFailure(e)
+          }
+        }
       val outcome =
         try {
           repo.awaitStartupRepair()
@@ -95,9 +105,12 @@ class ScanExporter(
             else -> {
               val started = Run(session, options).also { run = it }
               repo.setState(sessionId, ScanState.EXPORTING)
-              started.execute(this)
+              started.execute(progress)
             }
           }
+        } catch (e: CollectorFailure) {
+          withContext(NonCancellable) { run?.cleanUp() }
+          throw e.cause
         } catch (e: CancellationException) {
           withContext(NonCancellable) { run?.cleanUp() }
           // A cancellation thrown while this export is still active is an error of the call that
@@ -405,3 +418,11 @@ class ScanExporter(
       if (processedName?.endsWith(".png") == true) PageEncoding.BILEVEL else PageEncoding.JPEG
   }
 }
+
+/**
+ * Carries an error thrown by the collector of an export's progress past the export's own error
+ * handling. It extends [Throwable] so no `catch (e: Exception)` on the way takes it.
+ */
+private class CollectorFailure(
+  override val cause: Throwable,
+) : Throwable(cause)

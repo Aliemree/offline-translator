@@ -12,3 +12,8 @@ apk_download_bytes=22894808
 #   the same toolchain (NDK 28.0.13004108, Rust 1.88.0, cargo-ndk 4.1.2): 33637128 - 33240376.
 #   Replace both values with a CI measurement of a release APK once one exists.
 libbindings_so_accepted_growth_bytes=396752
+#
+# apk_download_bytes has no accepted entry. The scanner adds Kotlin code, resources and the
+# compressed share of the native growth above, none of which has been measured on a release APK.
+# The first CI release run measures it; if the gate fails there, the growth is either accepted here
+# with that measurement and its reason, or reduced, before the milestone is closed.
