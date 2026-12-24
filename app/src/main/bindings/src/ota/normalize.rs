@@ -3,9 +3,12 @@
 //! they build comparison keys only.
 
 /// Lookup key of one word: a letter followed by a combining madda or hamza
-/// (U+0653–U+0655, possibly after other harakat) becomes its precomposed
-/// letter (`ا`+`ٔ` → `أ`, `ه`+`ٔ` → `ۀ`, `ی`+`ٔ` → `ئ`, …), so decomposed and
-/// precomposed spellings share a key; the kef and ye variants are unified
+/// (U+0653–U+0655) becomes its precomposed letter (`ا`+`ٔ` → `أ`,
+/// `ه`+`ٔ` → `ۀ`, `ی`+`ٔ` → `ئ`, …), so decomposed and precomposed spellings
+/// share a key. Every character this function removes is transparent to that
+/// composition by design: a mark after harakat, tatweel, ZWNJ or ZWJ still
+/// joins the letter before them (`ه`+ZWNJ+`ٔ` and `ه`+`ـ`+`ٔ` → `ۀ`), because
+/// those characters only shape or annotate the letter and never spell one; the kef and ye variants are unified
 /// (`ك`/`ک` → `ک`, `ي`/`ى`/`ی` → `ی`); harakat (U+064B–U+065F, U+0670),
 /// tatweel (U+0640) and the zero-width joiners (U+200C, U+200D) are removed;
 /// and extended Arabic-Indic digits (U+06F0–U+06F9) become Arabic-Indic
@@ -91,8 +94,9 @@ pub fn eval_normalize(text: &str) -> String {
 }
 
 fn arabic_indic_digit(c: char) -> char {
+    const DIGITS: [char; 10] = ['٠', '١', '٢', '٣', '٤', '٥', '٦', '٧', '٨', '٩'];
     match c {
-        '0'..='9' => char::from_u32(c as u32 - '0' as u32 + 0x0660).unwrap_or(c),
+        '0'..='9' => DIGITS[c as usize - '0' as usize],
         _ => c,
     }
 }
@@ -900,6 +904,14 @@ mod tests {
         // A hamza mark on a letter without a precomposed form is dropped.
         assert_eq!(key_form("ر\u{0654}"), "ر");
         assert_eq!(key_form("\u{0654}"), "");
+    }
+
+    #[test]
+    fn hamza_composes_across_removed_joiners_and_tatweel() {
+        assert_eq!(key_form("خانه\u{200C}\u{0654}"), "خان\u{06C0}");
+        assert_eq!(key_form("خانه\u{200D}\u{0654}"), "خان\u{06C0}");
+        assert_eq!(key_form("خانه\u{0640}\u{0654}"), "خان\u{06C0}");
+        assert_eq!(key_form("\u{0627}\u{0640}\u{0653}"), "\u{0622}");
     }
 
     #[test]

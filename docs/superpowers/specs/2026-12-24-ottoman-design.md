@@ -604,7 +604,7 @@ Tahmini süre: 12–16 saat ajan çalışması. Bu tahmin sözlük işinin zaman
 8. **MNN-LLM yokluğu** Rika'yı engelleyebilir. Önlem: O6 fizibilite adımı; "desteklenmiyor" meşru sonuçtur.
 9. **Upstream katalog ayrışması.** `ota` upstream'de yok. Önlem: uygulamaya ait liste; upstream katalog değişmez.
 10. **Ekip içi bilgi.** Osmanlıca okuyabilen bir doğrulayıcı olmadan gerçek CER doğru metni zayıf kalır (açık soru 1).
-11. **Rakam sırası.** Arapça tanıyıcı Arapça-Hint rakam dizisini ters sırada verir (resimde ١٢٩٣, çıktı ٣٩٢١). Her tarih yanlış okunur. Ölçüm bu hatayı doğru sayar (4 rakamlı tarih, 17 harflik satırda CER 0,235). Önlem: O2 (Task 7) satır sonrası rakam dizisini ters çevirme kuralı ve test; düzelene kadar tarih GUESS işaretlidir.
+11. **Rakam sırası.** translator-ocr `reverse_visual_to_logical` (crates/translator-ocr/src/ppocr.rs, `is_ltr_run_char`) Arapça-Hint (U+0660–U+0669) ve Fars (U+06F0–U+06F9) rakamlarını LTR dizisi saymaz. Bu yüzden görsel sıradan mantıksal sıraya çevirirken bu rakamları tek tek ters çevirir (resimde ١٢٩٣, çıktı ٣٩٢١). ASCII rakamlar doğru kalır. Tanıyıcının kendisi sırayı bozmaz. Arapça-Hint rakamla basılmış her sayı ters okunur. Sorun yalnız Osmanlıca'ya özgü değildir: bugünkü Arapça ve Farsça kitap OCR yolu da aynı hatayı verir. Kanıt sentetiktir: tek bir deneme seti (4 rakamlı tarih, 17 harflik satır, CER 0,235); gerçek sayfada ölçülmedi. Ölçüm bu hatayı doğru sayar. Önlem: O2 (Task 7). Kök neden düzeltmesi: `is_ltr_run_char` içine U+0660–U+0669 ve U+06F0–U+06F9 eklenir (translator-rs değişikliği), ya da uygulama tarafında aynı kuralla çalışan bir son işlem (bu rakam dizilerini yeniden ters çevirir) ve test eklenir. Düzelene kadar bu sayılar GUESS işaretlidir.
 
 ## 17. M5–M7 ilişkisi
 

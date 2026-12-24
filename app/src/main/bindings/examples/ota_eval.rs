@@ -6,9 +6,10 @@
 //! to it, and an optional `manifest.json`. Pages with two or more text
 //! columns are not supported: rows are grouped by height across the whole
 //! page, so the lines of side-by-side columns would interleave. A manifest
-//! with `"columns"` greater than 1 is refused. Images without ground truth are counted as
-//! skipped. Both sides are compared after `eval_normalize`; the report holds
-//! numbers and file names only, never recognized or ground-truth text.
+//! with `"columns"` greater than 1 is refused. Images without ground truth
+//! are counted as skipped. Both sides are compared after `eval_normalize`;
+//! the report holds numbers and file names only, never recognized or
+//! ground-truth text.
 //!
 //! Usage: ota_eval --set DIR --mode ocr|translit|e2e --models DIR [--lex DIR]
 //!                 [--engine arabic-v5|ota-rec|baseline-ar] [--latin-fold]
@@ -27,17 +28,18 @@
 //!
 //! Report fields: `cer`, `wer` (on normalized text; with `--latin-fold` also
 //! circumflex-folded), `cer_folded` (presentation forms and Latin circumflex
-//! folded on both sides), `confusion` (substitutions inside the dot and
-//! letter-shape groups), `calibration` and `flag_rate` (null with a reason
+//! folded on both sides), `confusion` (substitutions inside the dot,
+//! letter-shape and script-variant groups), `calibration` and `flag_rate` (null with a reason
 //! when the engine reports no word-level flags), `ms_per_page` (detection
 //! and recognition; image decoding and model loading, `load_ms`, are
 //! excluded), `peak_rss_mb` (null when the platform does not report it),
 //! `empty_hyp` (items whose recognized text is empty after normalization)
 //! and `no_boxes` (items where the detector found no text box, a detection
 //! failure rather than a recognition error), and `label`. Each `per_item`
-//! entry holds `boxes` and `hyp_chars` next to its rates. The label comes from `--label` or the
-//! set's `manifest.json`; without one the run stops, so no number leaves
-//! without its provenance.
+//! entry holds `boxes` and `hyp_chars` next to its rates. The label comes
+//! from `--label` or the set's `manifest.json`; without one the run stops,
+//! so no number leaves without its provenance. `set` is the set folder's
+//! name (after resolving `.` and `..`), or `unknown` when it has none.
 
 #[path = "common/metrics.rs"]
 mod metrics;
@@ -61,8 +63,12 @@ const SYNTHETIC_NOTE: &str = "sentetik CER iyimserdir";
 const NO_HUMAN_CHECK_NOTE: &str = "insan doğrulaması yok";
 
 /// Letters that differ only by dots or a small stroke, after `eval_normalize`
-/// (which already merges `ك` into `ک` and `ي`/`ى` into `ی`).
-const CONFUSION_GROUPS: [(&str, &[char]); 12] = [
+/// (which already merges `ك` into `ک` and `ي`/`ى` into `ی`), and the
+/// script-variant groups: the Urdu and Kurdish/Persian forms `ہ`, `ھ`, `ە`
+/// and `ے` look like `ه` and `ی` in Naskh and are in the Arabic recognizer's
+/// key set, so a shift to them shows up here instead of only in `cer`. A
+/// letter can belong to several groups; each group counts on its own.
+const CONFUSION_GROUPS: [(&str, &[char]); 14] = [
     ("ب/ت/ث/ن/ی", &['ب', 'ت', 'ث', 'ن', 'ی']),
     ("ج/چ/ح/خ", &['ج', 'چ', 'ح', 'خ']),
     ("د/ذ", &['د', 'ذ']),
@@ -75,6 +81,8 @@ const CONFUSION_GROUPS: [(&str, &[char]); 12] = [
     ("ک/گ/ڭ", &['ک', 'گ', 'ڭ']),
     ("ه/ة", &['ه', 'ة']),
     ("و/ۋ", &['و', 'ۋ']),
+    ("ه/ہ/ھ/ە", &['ه', 'ہ', 'ھ', 'ە']),
+    ("ی/ے", &['ی', 'ے']),
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -539,9 +547,12 @@ fn set_rate(
 
 /// Folder name of the set only, so a report never carries a local path.
 fn set_name(set: &Path) -> String {
-    set.file_name()
+    let resolved = std::fs::canonicalize(set).unwrap_or_else(|_| set.to_path_buf());
+    resolved
+        .file_name()
         .and_then(|n| n.to_str())
-        .unwrap_or("")
+        .filter(|n| !n.is_empty())
+        .unwrap_or("unknown")
         .to_string()
 }
 
@@ -655,6 +666,30 @@ mod tests {
         let mut groups = BTreeMap::new();
         add_confusion(&mut groups, "ب", "و");
         assert_eq!(groups["ب/ت/ث/ن/ی"].confused, 0);
+    }
+
+    #[test]
+    fn confusion_counts_script_variant_shift() {
+        let mut groups = BTreeMap::new();
+        add_confusion(&mut groups, "خانه بی", "خانہ بے");
+        let heh = &groups["ه/ہ/ھ/ە"];
+        assert_eq!(heh.gt, 1);
+        assert_eq!(heh.confused, 1);
+        assert_eq!(heh.pairs.get("ه→ہ"), Some(&1));
+        assert_eq!(groups["ی/ے"].pairs.get("ی→ے"), Some(&1));
+        // ه→ہ is not a ه/ة confusion; ی→ے is not a dot confusion.
+        assert_eq!(groups["ه/ة"].confused, 0);
+        assert_eq!(groups["ب/ت/ث/ن/ی"].confused, 0);
+    }
+
+    #[test]
+    fn set_name_resolves_dot_paths() {
+        let cwd = std::env::current_dir().unwrap();
+        let expected = cwd.file_name().unwrap().to_str().unwrap().to_string();
+        assert_eq!(set_name(Path::new(".")), expected);
+        let parent = cwd.parent().unwrap().file_name().unwrap().to_str().unwrap();
+        assert_eq!(set_name(&cwd.join("..")), parent);
+        assert_eq!(set_name(Path::new("/")), "unknown");
     }
 
     #[test]
