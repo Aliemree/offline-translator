@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -41,6 +42,7 @@ import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
@@ -118,6 +120,29 @@ fun ExportSheet(
 
   Scaffold(
     snackbarHost = { SnackbarHost(snackbar) },
+    // The main action stays in reach below the options, however far they scroll.
+    bottomBar = {
+      val progress = state.progress
+      if (state.loaded && !state.missing && (progress == null || progress is ExportProgress.Failed)) {
+        Surface(tonalElevation = 3.dp) {
+          Box(Modifier.fillMaxWidth().navigationBarsPadding(), contentAlignment = Alignment.Center) {
+            Button(
+              onClick = viewModel::start,
+              enabled = state.title.isNotBlank() && state.pageCount > 0,
+              modifier =
+                Modifier
+                  .widthIn(max = 600.dp)
+                  .fillMaxWidth()
+                  .padding(horizontal = 16.dp, vertical = 12.dp)
+                  .heightIn(min = 56.dp)
+                  .testTag("export-start"),
+            ) {
+              Text(stringResource(R.string.scan_make_pdf), style = MaterialTheme.typography.titleMedium)
+            }
+          }
+        }
+      }
+    },
     topBar = {
       TopAppBar(
         title = { Text(stringResource(R.string.scan_make_pdf), maxLines = 1, overflow = TextOverflow.Ellipsis) },
@@ -260,14 +285,6 @@ private fun Options(
     onChange = viewModel::setAddToLibrary,
     tag = "export-add-to-library",
   )
-
-  Button(
-    onClick = viewModel::start,
-    enabled = state.title.isNotBlank() && state.pageCount > 0,
-    modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).testTag("export-start"),
-  ) {
-    Text(stringResource(R.string.scan_make_pdf), style = MaterialTheme.typography.titleMedium)
-  }
 }
 
 @Composable

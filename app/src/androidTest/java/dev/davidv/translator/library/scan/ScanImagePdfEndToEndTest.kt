@@ -184,6 +184,8 @@ class ScanImagePdfEndToEndTest {
     }
 
     // The library card marks the book as a scan, in words for TalkBack too.
+    // Opening the book puts it first in the library, where the card is on screen.
+    runBlocking { app.library.markOpened(bookId) }
     showLibrary.value = true
     compose.waitUntil(LOAD_TIMEOUT_MS) { exists("library-item-$bookId") }
     compose.onNode(
