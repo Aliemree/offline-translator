@@ -547,7 +547,12 @@ fn set_rate(
 
 /// Folder name of the set only, so a report never carries a local path.
 fn set_name(set: &Path) -> String {
-    let resolved = std::fs::canonicalize(set).unwrap_or_else(|_| set.to_path_buf());
+    // Only a path ending in `.` or `..` has no name of its own; any other path
+    // keeps the name the user gave, even when it is a symlink.
+    let resolved = match set.file_name() {
+        Some(_) => set.to_path_buf(),
+        None => std::fs::canonicalize(set).unwrap_or_else(|_| set.to_path_buf()),
+    };
     resolved
         .file_name()
         .and_then(|n| n.to_str())
@@ -690,6 +695,20 @@ mod tests {
         let parent = cwd.parent().unwrap().file_name().unwrap().to_str().unwrap();
         assert_eq!(set_name(&cwd.join("..")), parent);
         assert_eq!(set_name(Path::new("/")), "unknown");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn set_name_keeps_the_given_symlink_name() {
+        let dir = std::env::temp_dir().join(format!("ota_eval_set_name_{}", std::process::id()));
+        let target = dir.join("target_set");
+        let link = dir.join("given_set");
+        std::fs::create_dir_all(&target).unwrap();
+        let _ = std::fs::remove_file(&link);
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        let name = set_name(&link);
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(name, "given_set");
     }
 
     #[test]

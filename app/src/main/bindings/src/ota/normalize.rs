@@ -8,12 +8,13 @@
 /// share a key. Every character this function removes is transparent to that
 /// composition by design: a mark after harakat, tatweel, ZWNJ or ZWJ still
 /// joins the letter before them (`ه`+ZWNJ+`ٔ` and `ه`+`ـ`+`ٔ` → `ۀ`), because
-/// those characters only shape or annotate the letter and never spell one; the kef and ye variants are unified
-/// (`ك`/`ک` → `ک`, `ي`/`ى`/`ی` → `ی`); harakat (U+064B–U+065F, U+0670),
-/// tatweel (U+0640) and the zero-width joiners (U+200C, U+200D) are removed;
-/// and extended Arabic-Indic digits (U+06F0–U+06F9) become Arabic-Indic
-/// digits (U+0660–U+0669). Precomposed hamza letters (`ئ`, `ؤ`, `أ`, `إ`,
-/// `آ`, `ۀ`) are kept, because the hamza there spells a letter.
+/// those characters only shape or annotate the letter and never spell one.
+/// The kef and ye variants are unified (`ك`/`ک` → `ک`, `ي`/`ى`/`ی` → `ی`);
+/// harakat (U+064B–U+065F, U+0670), tatweel (U+0640) and the zero-width
+/// joiners (U+200C, U+200D) are removed; and extended Arabic-Indic digits
+/// (U+06F0–U+06F9) become Arabic-Indic digits (U+0660–U+0669).
+/// Precomposed hamza letters (`ئ`, `ؤ`, `أ`, `إ`, `آ`, `ۀ`) are kept,
+/// because the hamza there spells a letter.
 pub fn key_form(word: &str) -> String {
     let mut out: Vec<char> = Vec::with_capacity(word.len());
     for c in word.chars() {
@@ -76,27 +77,26 @@ pub fn fold_presentation_forms(text: &str) -> String {
 }
 
 /// Measurement form of a text: every whitespace-separated word through
-/// `key_form` with ASCII digits read as Arabic-Indic digits (ground truth is
-/// often typed with `0`–`9` while the page prints `٠`–`٩`), words that
-/// become empty dropped, joined by single spaces. Applied to ground truth
-/// and recognizer output alike.
+/// `key_form` with ASCII digits read as Arabic-Indic digits and ASCII `,`
+/// `;` `?` read as Arabic `،` `؛` `؟` (ground truth is often typed with the
+/// ASCII forms while the page prints the Arabic ones), words that become
+/// empty dropped, joined by single spaces. Applied to ground truth and
+/// recognizer output alike.
 pub fn eval_normalize(text: &str) -> String {
     text.split_whitespace()
-        .map(|word| {
-            key_form(word)
-                .chars()
-                .map(arabic_indic_digit)
-                .collect::<String>()
-        })
+        .map(|word| key_form(word).chars().map(arabic_form).collect::<String>())
         .filter(|word| !word.is_empty())
         .collect::<Vec<_>>()
         .join(" ")
 }
 
-fn arabic_indic_digit(c: char) -> char {
+fn arabic_form(c: char) -> char {
     const DIGITS: [char; 10] = ['٠', '١', '٢', '٣', '٤', '٥', '٦', '٧', '٨', '٩'];
     match c {
         '0'..='9' => DIGITS[c as usize - '0' as usize],
+        ',' => '،',
+        ';' => '؛',
+        '?' => '؟',
         _ => c,
     }
 }
@@ -923,6 +923,14 @@ mod tests {
         assert_eq!(eval_normalize("۱۲۹۳ 0"), "١٢٩٣ ٠");
         // Lookup keys keep ASCII digits; only measurement folds them.
         assert_eq!(key_form("1293"), "1293");
+    }
+
+    #[test]
+    fn eval_normalize_reads_ascii_punctuation_as_arabic() {
+        assert_eq!(eval_normalize("بو, شو; نه?"), eval_normalize("بو، شو؛ نه؟"));
+        assert_eq!(eval_normalize("نه?"), "نه؟");
+        // Lookup keys keep ASCII punctuation; only measurement folds it.
+        assert_eq!(key_form("نه?"), "نه?");
     }
 
     #[test]
