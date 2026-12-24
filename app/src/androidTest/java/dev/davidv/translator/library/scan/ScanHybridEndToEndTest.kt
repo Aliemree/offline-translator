@@ -391,7 +391,7 @@ class ScanHybridEndToEndTest {
       assertFalse(File(repo.files.sessionDir(sessionId), "out.pdf.part").exists())
     }
     // The restored draft exports as usual.
-    app.scanRecognizerOverride = { ScriptedRecognizer(mapOf(0 to scripted(ok("Bir")), 1 to scripted(ok("İki")))) }
+    app.scanRecognizerOverride = { ScriptedRecognizer(mapOf(0 to scripted(ok("Bir", "sayfa")), 1 to scripted(ok("İki", "sayfa")))) }
     assertEquals(2, export(sessionId).result.searchablePages)
   }
 
