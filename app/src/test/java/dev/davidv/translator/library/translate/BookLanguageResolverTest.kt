@@ -6,6 +6,8 @@ import dev.davidv.translator.library.data.BookEntity
 import dev.davidv.translator.library.data.BookSettingsDao
 import dev.davidv.translator.library.data.BookSettingsEntity
 import dev.davidv.translator.library.data.OkumaHaneDatabase
+import dev.davidv.translator.library.ottoman.AppLanguages
+import dev.davidv.translator.library.ottoman.OttomanDetector
 import dev.davidv.translator.library.reader.PdfRect
 import dev.davidv.translator.library.text.FailureReason
 import dev.davidv.translator.library.text.MissingPackException
@@ -24,6 +26,7 @@ import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
+import uniffi.bindings.OtaLabel
 
 @RunWith(AndroidJUnit4::class)
 @Config(sdk = [34])
@@ -48,6 +51,11 @@ class BookLanguageResolverTest {
 
   private data class Fails(
     val error: Exception,
+  ) : FakePage
+
+  /** A text page that holds [text] as its body. */
+  private data class Written(
+    val text: String,
   ) : FakePage
 
   @Before
@@ -83,31 +91,42 @@ class BookLanguageResolverTest {
 
   private fun line(text: String) = TextLine(text, PdfRect(0f, 0f, 1f, 1f), 10f, 1f, 0, emptyList(), emptyList())
 
-  private fun resolver() =
-    BookLanguageResolver(
-      dao = dao,
-      pageText = { index, language ->
-        pageCalls += index to language
-        when (val page = pages[index]) {
-          null -> PageText(index, PageOrigin.EMPTY, emptyList(), emptyList())
-          is Fails -> throw page.error
-          is Body -> {
-            // The language travels in a tag that the fake detector reads; its two letters are
-            // added to the page's letters.
-            val tag = page.language ?: "?"
-            val half = page.letters / 2
-            val lines = listOf(line("<$tag> " + "a".repeat(half)), line("b".repeat(page.letters - half)))
-            PageText(index, page.origin, lines, listOf(line("Running head with letters")))
-          }
+  private fun resolver(
+    detect: (suspend (String) -> String?)? = null,
+    catalog: Set<String> = CATALOG,
+  ) = BookLanguageResolver(
+    dao = dao,
+    pageText = { index, language ->
+      pageCalls += index to language
+      when (val page = pages[index]) {
+        null -> PageText(index, PageOrigin.EMPTY, emptyList(), emptyList())
+        is Fails -> throw page.error
+        is Written -> PageText(index, PageOrigin.TEXT, listOf(line(page.text)), emptyList())
+        is Body -> {
+          // The language travels in a tag that the fake detector reads; its two letters are
+          // added to the page's letters.
+          val tag = page.language ?: "?"
+          val half = page.letters / 2
+          val lines = listOf(line("<$tag> " + "a".repeat(half)), line("b".repeat(page.letters - half)))
+          PageText(index, page.origin, lines, listOf(line("Running head with letters")))
         }
-      },
-      detect = { text ->
-        detectCalls += text
-        onDetect()
+      }
+    },
+    detect = { text ->
+      detectCalls += text
+      onDetect()
+      if (detect != null) {
+        detect(text)
+      } else {
         text.substringAfter('<').substringBefore('>').takeIf { it != "?" }
-      },
-      catalog = { CATALOG },
-    )
+      }
+    },
+    catalog = { catalog },
+  )
+
+  /** CLD2 reads Ottoman pages as Persian; the wrapped rule detector names them Ottoman. */
+  private val ottomanAwareDetect: suspend (String) -> String? =
+    OttomanDetector { text -> if (text.contains(OTTOMAN_CUE)) OtaLabel.OTTOMAN else OtaLabel.UNDECIDED }.wrap { "fa" }
 
   @Test
   fun majorityOfSampledTextPages() =
@@ -490,8 +509,61 @@ class BookLanguageResolverTest {
       )
     }
 
+  @Test
+  fun ottomanBookResolvesToOta() =
+    runTest {
+      insertBook(20)
+      for (i in 0 until 20) pages[i] = Written(OTTOMAN_PAGE)
+
+      val language = resolver(ottomanAwareDetect, CATALOG + AppLanguages.ALL).resolve(BOOK, 20)
+
+      assertEquals(BookLanguage(AppLanguages.OTTOMAN, true), language)
+      assertEquals(BookSettingsEntity(BOOK, "ota", true, null), dao.get(BOOK))
+    }
+
+  @Test
+  fun persianBookStaysPersian() =
+    runTest {
+      insertBook(20)
+      for (i in 0 until 20) pages[i] = Written(PERSIAN_PAGE)
+
+      assertEquals(BookLanguage("fa", true), resolver(ottomanAwareDetect, CATALOG + AppLanguages.ALL).resolve(BOOK, 20))
+    }
+
+  @Test
+  fun storedChoiceBeatsOttomanDetection() =
+    runTest {
+      insertBook(20)
+      for (i in 0 until 20) pages[i] = Written(OTTOMAN_PAGE)
+      val resolver = resolver(ottomanAwareDetect, CATALOG + AppLanguages.ALL)
+      resolver.setChoice(BOOK, "fa", true)
+
+      assertEquals(BookLanguage("fa", true), resolver.resolve(BOOK, 20))
+      assertTrue(detectCalls.isEmpty())
+      assertEquals("fa", dao.get(BOOK)?.sourceLanguage)
+    }
+
+  @Test
+  fun setChoiceAcceptsOta() =
+    runTest {
+      insertBook(20)
+      val resolver = resolver(ottomanAwareDetect, CATALOG + AppLanguages.ALL)
+      resolver.setChoice(BOOK, "ota", true)
+
+      assertEquals(BookLanguage(AppLanguages.OTTOMAN, true), resolver.resolve(BOOK, 20))
+      assertEquals(BookSettingsEntity(BOOK, "ota", true, null), dao.get(BOOK))
+    }
+
   private companion object {
     const val BOOK = "A"
-    val CATALOG = setOf("tr", "az", "en", "de", "he", "pt", "zh", "zh_hant")
+    val CATALOG = setOf("tr", "az", "en", "de", "he", "pt", "zh", "zh_hant", "fa", "ar", "ur")
+
+    const val OTTOMAN_CUE = "ایسه"
+
+    // Opening words of the Kanun-ı Esasi (1876), public domain.
+    const val OTTOMAN_PAGE = "دولت عثمانیه هر نه صورتله اولور ایسه اولسون هیچ بر وقتده تفریقی قابل اولمیان ممالک"
+
+    // Opening of the Gulistan preface (Saadi), public domain.
+    const val PERSIAN_PAGE = "منت خدای را عز و جل که طاعتش موجب قربت است و به شکر اندرش مزید نعمت هر نفسی که فرو می رود"
   }
 }

@@ -4,6 +4,7 @@ import android.util.Log
 import dev.davidv.translator.library.data.BookSettingsDao
 import dev.davidv.translator.library.data.PageTextDao
 import dev.davidv.translator.library.data.SegmentTranslationDao
+import dev.davidv.translator.library.ottoman.OttomanDetector
 import dev.davidv.translator.library.pdf.DocumentKeeper
 import dev.davidv.translator.library.pdf.DocumentUnavailableException
 import dev.davidv.translator.library.pdf.PdfDocumentHandle
@@ -48,6 +49,7 @@ class BookTextServices(
   private val ocrModels: () -> OcrModelPaths?,
   private val catalogLanguages: () -> Set<String>,
   private val scope: CoroutineScope,
+  private val ottomanDetector: OttomanDetector? = null,
   val heavyWork: HeavyWorkQueue = HeavyWorkQueue(),
   private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) {
@@ -234,11 +236,15 @@ class BookTextServices(
     )
   }
 
+  // Arabic-script pages go through the Ottoman rule detector after CLD2, which has no Ottoman model.
+  private val detectLanguage: suspend (String) -> String? =
+    ottomanDetector?.wrap(engine::detectLanguage) ?: { text -> engine.detectLanguage(text) }
+
   private fun languageResolver(bookId: String): BookLanguageResolver =
     BookLanguageResolver(
       dao = bookSettingsDao,
       pageText = { page, language -> pageTextSource(bookId).pageText(page, language, HeavyWorkQueue.PRIORITY_PREFETCH) },
-      detect = { text -> withContext(ioDispatcher) { engine.detectLanguage(text) } },
+      detect = { text -> withContext(ioDispatcher) { detectLanguage(text) } },
       catalog = catalogLanguages,
     )
 

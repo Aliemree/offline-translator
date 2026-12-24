@@ -50,6 +50,8 @@ import dev.davidv.translator.library.narration.NarrationStatus
 import dev.davidv.translator.library.narration.NarrationSynth
 import dev.davidv.translator.library.narration.audio.AudioSinkFactory
 import dev.davidv.translator.library.narration.audio.AudioTrackSink
+import dev.davidv.translator.library.ottoman.AppLanguages
+import dev.davidv.translator.library.ottoman.OttomanDetector
 import dev.davidv.translator.library.pdf.AndroidPdfOpener
 import dev.davidv.translator.library.pdf.nativeDocumentTitle
 import dev.davidv.translator.library.scan.engine.DelegatingScanEngine
@@ -75,6 +77,7 @@ import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import uniffi.bindings.detectOttoman
 import java.io.File
 
 class TranslatorApplication :
@@ -337,8 +340,14 @@ class TranslatorApplication :
         bookSettingsDao = database.bookSettingsDao(),
         segmentTranslationDao = database.segmentTranslationDao(),
         ocrModels = ::ocrQualityModels,
-        catalogLanguages = { catalogRepository.catalog.value.languageList.mapTo(HashSet()) { it.code } },
+        // App languages join the catalog's only once it has loaded: an empty set tells the
+        // services the catalog is still loading.
+        catalogLanguages = {
+          val codes = catalogRepository.catalog.value.languageList.mapTo(HashSet()) { it.code }
+          if (codes.isEmpty()) codes else codes + AppLanguages.ALL
+        },
         scope = appScope,
+        ottomanDetector = OttomanDetector { text -> detectOttoman(text).label },
       )
     val session =
       NarrationSession(
