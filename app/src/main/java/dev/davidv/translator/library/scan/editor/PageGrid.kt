@@ -404,10 +404,21 @@ private fun Thumbnail(
   file: File?,
   modifier: Modifier,
 ) {
-  val bitmap by produceState(file?.let(PageThumbnails::cached), file?.path) {
-    if (value == null) value = file?.let { PageThumbnails.load(it, THUMBNAIL_MIN_SIDE) }
+  // The image drawn and the name of its file. A new file (the processed page made again) is
+  // loaded while the previous image stays, so the cell never goes blank in between.
+  val shown by produceState(file?.let { f -> PageThumbnails.cached(f)?.let { f.name to it } }, file?.path) {
+    val target = file ?: return@produceState
+    val loaded = PageThumbnails.cached(target) ?: PageThumbnails.load(target, THUMBNAIL_MIN_SIDE)
+    if (loaded != null) value = target.name to loaded
   }
-  bitmap?.let { Image(it.asImageBitmap(), contentDescription = null, contentScale = ContentScale.Fit, modifier = modifier) }
+  shown?.let { (name, bitmap) ->
+    Image(
+      bitmap.asImageBitmap(),
+      contentDescription = null,
+      contentScale = ContentScale.Fit,
+      modifier = modifier.testTag("editor-thumb:$name"),
+    )
+  }
 }
 
 internal fun modeLabel(mode: ColorMode): Int =

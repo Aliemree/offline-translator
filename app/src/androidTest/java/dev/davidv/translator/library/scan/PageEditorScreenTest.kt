@@ -413,6 +413,24 @@ class PageEditorScreenTest {
   }
 
   @Test
+  fun thumbnailFollowsTheNewProcessedPage() {
+    val viewModel = showEditor()
+    val first = { runBlocking { repo.pages(sessionId) }.first() }
+    val before = first().processedName!!
+    compose.onNodeWithTag("editor-thumb:$before", useUnmergedTree = true).assertExists()
+
+    compose.onNodeWithTag("editor-rotate").performClick()
+
+    waitUntil { first().let { it.rotation == 1 && it.processedName != null } }
+    val after = first().processedName!!
+    compose.waitUntil(TIMEOUT_MS) { viewModel.pages.value.first().let { !it.processing && it.rotation == 1 } }
+    compose.waitUntil(TIMEOUT_MS) {
+      compose.onAllNodesWithTag("editor-thumb:$after", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+    }
+    compose.onNodeWithTag("editor-thumb:$before", useUnmergedTree = true).assertDoesNotExist()
+  }
+
+  @Test
   fun undoBarNeverCoversTheActions() {
     val viewModel = newViewModel()
     var size by mutableStateOf(PHONE)
