@@ -82,6 +82,11 @@ Her madde bekliyor. Emülatör sonuçları cihaz kanıtı değildir. Sonuçlar `
 - [ ] Bildirimi kaydırıp atma: duraklatılmışken bildirim kalkar, çalarken kalır — bekliyor
 - [ ] Önizleme, odak kaybıyla duraklamış anlatımı duraklatılmış tutar — bekliyor
 ### Kamera ve bellek
+- [ ] Gerçek arka kamera ile "Dondur ve çevir" (Tab A9): odak, yakınlaştırma, net Türkçe metin — bekliyor
+- [ ] Düşük ışıkta kamera ve ışık düğmesi (flaşlı cihaz) — bekliyor
+- [ ] İzin reddi ve kalıcı ret gerçek cihazda (Ayarlar'a gidip dönünce kamera açılır) — bekliyor
+- [ ] Paylaşılan görüntü başka uygulamada (Galeri/WhatsApp) açılıyor; çeviri ekranından çıkınca kopya siliniyor — bekliyor
+- [ ] Anlatım çalarken kamerayı aç: "Kamera açıkken okuma duraklatıldı" notu, çıkınca anlatım kendiliğinden başlamaz — bekliyor
 - [ ] Anlatım sırasında kamera ve fotoğraf OCR (4 GB): `dumpsys meminfo` tepe değeri ve uygulama sağlığı — bekliyor
 ### Kitap çeşitleri ve ekran
 - [ ] RTL kitap anlatımı — bekliyor
