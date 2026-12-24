@@ -14,6 +14,7 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import dev.davidv.translator.TranslatorApplication
 import dev.davidv.translator.library.LibraryRepository
+import dev.davidv.translator.library.displayTitle
 import dev.davidv.translator.library.pdf.PdfDocumentHandle
 import dev.davidv.translator.library.pdf.PdfOpenResult
 import dev.davidv.translator.library.pdf.PdfPageSize
@@ -160,7 +161,7 @@ class ReaderViewModel(
       _state.value =
         ReaderUiState.Ready(
           bookId = bookId,
-          title = book.title,
+          title = displayTitle(book.title),
           pageSizes = handle.pageSizes,
           initialPageIndex = page,
           initialOffsetFraction = offset.coerceIn(0f, 1f),

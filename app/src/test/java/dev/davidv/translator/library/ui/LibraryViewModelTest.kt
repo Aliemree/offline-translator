@@ -155,6 +155,21 @@ class LibraryViewModelTest {
   }
 
   @Test
+  fun searchIgnoresDiacriticsAndShowsReadableFileNameTitles() {
+    insertBook("a", "Aşk-ı Memnu")
+    insertBook("b", "en_jekyll_hyde_stevenson")
+    val vm = newViewModel()
+    val all = vm.await { it.items.size == 2 }.items.associateBy { it.id }
+    assertEquals("Jekyll Hyde Stevenson", all.getValue("b").title)
+
+    vm.setQuery("ask-i memnu")
+    assertEquals(listOf("a"), vm.await { it.query == "ask-i memnu" }.items.map { it.id })
+
+    vm.setQuery("jekyll hyde")
+    assertEquals(listOf("b"), vm.await { it.query == "jekyll hyde" }.items.map { it.id })
+  }
+
+  @Test
   fun importingFlagWhileRunning() {
     val gate = CompletableDeferred<Unit>().also { openerGate = it }
     val vm = newViewModel()

@@ -8,7 +8,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use mupdf::outline::Outline;
 use mupdf::text_page::{TextBlockType, TextLine, TextPageFlags};
-use mupdf::{Document, Page, Rect};
+use mupdf::{Document, MetadataName, Page, Rect};
 
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
 pub struct LayoutLine {
@@ -124,6 +124,36 @@ pub fn book_outline(path: String) -> Result<Vec<OutlineEntry>, BookExtractError>
     let mut entries = Vec::new();
     flatten_outline(&outlines, 0, page_count, &mut entries);
     Ok(entries)
+}
+
+/// Title and author from the document information dictionary; `None` when absent or blank.
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct BookMetadata {
+    pub title: Option<String>,
+    pub author: Option<String>,
+}
+
+/// Reads the document title and author. A value MuPDF cannot read is treated as absent: the
+/// metadata only names the book and must never stop an import.
+#[uniffi::export]
+pub fn book_metadata(path: String) -> Result<BookMetadata, BookExtractError> {
+    let open_error = |e: mupdf::Error| BookExtractError::Open {
+        reason: e.to_string(),
+    };
+    let doc = Document::open(path.as_str()).map_err(open_error)?;
+    if doc.needs_password().map_err(open_error)? {
+        return Err(BookExtractError::NeedsPassword);
+    }
+    let read = |name: MetadataName| {
+        doc.metadata(name)
+            .ok()
+            .map(|value| value.trim().to_owned())
+            .filter(|value| !value.is_empty())
+    };
+    Ok(BookMetadata {
+        title: read(MetadataName::Title),
+        author: read(MetadataName::Author),
+    })
 }
 
 fn flatten_outline(items: &[Outline], depth: u32, page_count: u32, out: &mut Vec<OutlineEntry>) {
@@ -538,5 +568,78 @@ mod tests {
             matches!(result, Err(BookExtractError::Open { .. })),
             "{result:?}"
         );
+    }
+
+    /// Appends an incremental update that gives the file an information dictionary.
+    fn with_info(path: &std::path::Path, info: &str) {
+        let mut bytes = std::fs::read(path).unwrap();
+        let text = String::from_utf8_lossy(&bytes).into_owned();
+        let prev: usize = text
+            .rsplit("startxref\n")
+            .next()
+            .and_then(|tail| tail.lines().next())
+            .and_then(|n| n.trim().parse().ok())
+            .unwrap();
+        let size: usize = text
+            .rsplit("/Size ")
+            .next()
+            .and_then(|tail| tail.split_whitespace().next())
+            .and_then(|n| n.parse().ok())
+            .unwrap();
+        let object = bytes.len();
+        bytes.extend_from_slice(format!("{size} 0 obj\n{info}\nendobj\n").as_bytes());
+        let xref = bytes.len();
+        bytes.extend_from_slice(
+            format!(
+                "xref\n{size} 1\n{object:010} 00000 n \ntrailer\n<< /Size {} /Root 1 0 R /Info {size} 0 R /Prev {prev} >>\nstartxref\n{xref}\n%%EOF\n",
+                size + 1
+            )
+            .as_bytes(),
+        );
+        std::fs::write(path, bytes).unwrap();
+    }
+
+    fn metadata_of(info: Option<&str>) -> BookMetadata {
+        let path = write_test_pdf(&[a4_with("Metin")]);
+        if let Some(info) = info {
+            with_info(&path, info);
+        }
+        let result = book_metadata(path.to_string_lossy().into_owned());
+        std::fs::remove_file(&path).ok();
+        result.expect("book_metadata")
+    }
+
+    #[test]
+    fn metadata_reads_title_and_author() {
+        let meta = metadata_of(Some(
+            "<< /Title (Strange Case of Dr Jekyll and Mr Hyde) /Author (Robert Louis Stevenson) >>",
+        ));
+        assert_eq!(
+            meta.title.as_deref(),
+            Some("Strange Case of Dr Jekyll and Mr Hyde")
+        );
+        assert_eq!(meta.author.as_deref(), Some("Robert Louis Stevenson"));
+    }
+
+    #[test]
+    fn metadata_reads_utf16_title() {
+        // "Aşk-ı Memnu" as UTF-16BE with a byte order mark.
+        let meta = metadata_of(Some(
+            "<< /Title <FEFF0041015F006B002D01310020004D0065006D006E0075> >>",
+        ));
+        assert_eq!(meta.title.as_deref(), Some("Aşk-ı Memnu"));
+        assert_eq!(meta.author, None);
+    }
+
+    #[test]
+    fn metadata_absent_or_blank_is_none() {
+        assert_eq!(
+            metadata_of(None),
+            BookMetadata {
+                title: None,
+                author: None
+            }
+        );
+        assert_eq!(metadata_of(Some("<< /Title (   ) >>")).title, None);
     }
 }

@@ -324,6 +324,24 @@ class LibraryRepositoryTest {
     }
 
   @Test
+  fun documentTitleIsStoredInsteadOfTheFileName() =
+    runBlocking {
+      val titled =
+        LibraryRepository(booksDir, db, opener, clock = { 1_000L }, documentTitle = { "Dr Jekyll ve Mr Hyde | Gutenberg" })
+      val result = titled.import({ ByteArrayInputStream(pdfBytes("t")) }, "en_jekyll_hyde_stevenson.pdf", null, "Başlıksız")
+
+      assertEquals("Dr Jekyll ve Mr Hyde", titled.book((result as ImportResult.Imported).bookId)!!.title)
+    }
+
+  @Test
+  fun fileNameIsMadeReadableWithoutADocumentTitle() =
+    runBlocking {
+      val id = (import(pdfBytes("f"), name = "en_jekyll_hyde_stevenson.pdf") as ImportResult.Imported).bookId
+
+      assertEquals("Jekyll Hyde Stevenson", repo.book(id)!!.title)
+    }
+
+  @Test
   fun blankDisplayNameUsesFallbackTitle() =
     runBlocking {
       val id = (import(pdfBytes(), name = null) as ImportResult.Imported).bookId

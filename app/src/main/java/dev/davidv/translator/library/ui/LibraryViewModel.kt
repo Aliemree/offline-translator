@@ -14,6 +14,8 @@ import dev.davidv.translator.TranslatorApplication
 import dev.davidv.translator.library.ImportResult
 import dev.davidv.translator.library.LibraryRepository
 import dev.davidv.translator.library.data.BookWithPosition
+import dev.davidv.translator.library.displayTitle
+import dev.davidv.translator.matchesSearch
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -25,7 +27,6 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.io.File
-import java.util.Locale
 import kotlin.math.roundToInt
 
 data class LibraryItem(
@@ -56,7 +57,7 @@ sealed interface LibraryEvent {
 }
 
 /**
- * Presents the library: books filtered by a Turkish case-insensitive title search, the import
+ * Presents the library: books filtered by a title search that ignores case, the dotted and dotless i and diacritics, the import
  * state and one-shot events. Events are buffered so one raised before the UI collects is kept.
  */
 class LibraryViewModel(
@@ -71,11 +72,10 @@ class LibraryViewModel(
 
   val state: StateFlow<LibraryUiState> =
     combine(repository.observeBooks(), query, importing) { books, q, isImporting ->
-      val needle = q.trim().lowercase(TURKISH)
       LibraryUiState(
         items =
           books
-            .filter { needle.isEmpty() || it.book.title.lowercase(TURKISH).contains(needle) }
+            .filter { matchesSearch(q, it.book.title, displayTitle(it.book.title)) }
             .map(::toItem),
         query = q,
         importing = isImporting,
@@ -120,7 +120,7 @@ class LibraryViewModel(
     val page = entry.position?.pageIndex ?: 0
     return LibraryItem(
       id = book.id,
-      title = book.title,
+      title = displayTitle(book.title),
       pageCount = book.pageCount,
       currentPage = page,
       progressPercent = if (entry.position == null) 0 else progressPercent(page, book.pageCount),
@@ -129,8 +129,6 @@ class LibraryViewModel(
   }
 
   companion object {
-    private val TURKISH: Locale = Locale.forLanguageTag("tr")
-
     /** Share of the book read once the zero-based [currentPage] is reached, clamped to 0..100. */
     internal fun progressPercent(
       currentPage: Int,

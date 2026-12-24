@@ -48,6 +48,7 @@ class LibraryRepository(
   private val opener: PdfOpener,
   private val clock: () -> Long = System::currentTimeMillis,
   private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+  private val documentTitle: (File) -> String? = { null },
 ) {
   private val bookDao get() = db.bookDao()
 
@@ -110,21 +111,24 @@ class LibraryRepository(
 
       var pageCount = 0
       var hasCover = false
+      var metadataTitle: String? = null
       when (val opened = opener.open(tmp)) {
         is PdfOpenResult.PasswordProtected -> return ImportResult.PasswordProtected
         is PdfOpenResult.Unreadable, is PdfOpenResult.Empty -> return ImportResult.Unreadable
-        is PdfOpenResult.Opened ->
+        is PdfOpenResult.Opened -> {
           opened.document.use { document ->
             pageCount = document.pageCount
             hasCover = renderCover(document::renderPage, cover)
           }
+          metadataTitle = documentTitle(tmp)
+        }
       }
 
       if (!tmp.renameTo(pdf)) throw IOException("Cannot move ${tmp.name} to ${pdf.name}")
       val book =
         BookEntity(
           id = id,
-          title = titleFrom(displayName, fallbackTitle),
+          title = importTitle(metadataTitle, displayName, fallbackTitle),
           fileName = pdf.name,
           sha256 = sha,
           fileSizeBytes = pdf.length(),
@@ -380,15 +384,6 @@ class LibraryRepository(
     }
 
   private fun isOutOfSpace(e: IOException): Boolean = e.message?.contains("ENOSPC") == true || booksDir.usableSpace == 0L
-
-  private fun titleFrom(
-    displayName: String?,
-    fallback: String,
-  ): String {
-    val trimmed = displayName?.trim().orEmpty()
-    val withoutExtension = if (trimmed.endsWith(".pdf", ignoreCase = true)) trimmed.dropLast(4) else trimmed
-    return withoutExtension.trim().ifBlank { fallback }
-  }
 
   companion object {
     private const val TAG = "LibraryRepository"

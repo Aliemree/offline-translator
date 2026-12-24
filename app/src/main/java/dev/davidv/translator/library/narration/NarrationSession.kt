@@ -11,6 +11,7 @@ import dev.davidv.translator.library.LibraryRepository
 import dev.davidv.translator.library.data.BookEntity
 import dev.davidv.translator.library.data.BookSettingsDao
 import dev.davidv.translator.library.data.BookSettingsEntity
+import dev.davidv.translator.library.displayTitle
 import dev.davidv.translator.library.narration.audio.AudioSinkFactory
 import dev.davidv.translator.library.narration.ui.VoiceTraits
 import dev.davidv.translator.library.text.ChapterIndex
@@ -534,7 +535,7 @@ class NarrationSession(
     publish(token) {
       NarrationUiState(
         book.id,
-        book.title,
+        displayTitle(book.title),
         resolvingLanguage = detecting,
         snapshot = NarrationSnapshot(status = NarrationStatus.PREPARING),
       )
@@ -676,7 +677,7 @@ class NarrationSession(
 
   /** How [book] is narrated now, or why it cannot be. */
   private suspend fun resolve(book: BookEntity): Resolution {
-    val base = NarrationUiState(bookId = book.id, bookTitle = book.title)
+    val base = NarrationUiState(bookId = book.id, bookTitle = displayTitle(book.title))
     val language =
       try {
         bookText.bookLanguage(book.id)

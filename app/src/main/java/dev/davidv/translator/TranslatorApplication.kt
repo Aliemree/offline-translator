@@ -52,6 +52,7 @@ import dev.davidv.translator.library.narration.NarrationSynth
 import dev.davidv.translator.library.narration.audio.AudioSinkFactory
 import dev.davidv.translator.library.narration.audio.AudioTrackSink
 import dev.davidv.translator.library.pdf.AndroidPdfOpener
+import dev.davidv.translator.library.pdf.nativeDocumentTitle
 import dev.davidv.translator.library.scan.engine.NativeScanEngine
 import dev.davidv.translator.library.scan.engine.ScanEngine
 import dev.davidv.translator.library.scan.files.MetadataStripper
@@ -313,7 +314,7 @@ class TranslatorApplication :
     downloadManager = DownloadManager(this, appScope, catalogRepository, filePathManager, settingsManager, adblockManager)
     val booksDir = File(filesDir, "books").apply { mkdirs() }
     val database = OkumaHaneDatabase.get(this)
-    library = LibraryRepository(booksDir, database, AndroidPdfOpener())
+    library = LibraryRepository(booksDir, database, AndroidPdfOpener(), documentTitle = ::nativeDocumentTitle)
     // Scan sessions are working copies; they stay out of backups like other device-local caches.
     scanRepository = ScanRepository(database, File(noBackupFilesDir, "scan"), booksDir, MetadataStripper(tempFiles))
     // The quality pack can be installed while the app runs; its lookup follows the catalog revision.
