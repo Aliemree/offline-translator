@@ -37,7 +37,7 @@ pub fn translate_texts_ordered(
         return Ok(Vec::new());
     }
     let result = catalog
-        .session
+        .session()
         .translate_mixed_texts(&texts, Some(&from_code), &to_code, &[from])
         .map_err(CatalogError::from)?;
     order_by_input(&texts, result)
@@ -124,9 +124,7 @@ pub(crate) mod test_support {
             host_cpu(),
         )
         .expect("open translator session");
-        Arc::new(CatalogHandle {
-            session: Arc::new(session),
-        })
+        CatalogHandle::new(session)
     }
 
     /// Pack directory with nothing installed.

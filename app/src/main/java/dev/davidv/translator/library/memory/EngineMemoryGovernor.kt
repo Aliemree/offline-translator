@@ -18,8 +18,9 @@ interface EngineReleaser {
   fun releaseSpeech()
 
   /**
-   * Drops every translation model that translates from or into [languageCode]. The native
-   * eviction also drops the loaded voice ([EngineBudget.ALSO_FREED]).
+   * Drops at least every translation model that translates from or into [languageCode]. The
+   * native eviction starts a new translation engine, so it drops the other loaded models and the
+   * loaded voice too ([EngineBudget.ALSO_FREED]).
    */
   fun releaseTranslationLanguage(languageCode: String)
 

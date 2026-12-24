@@ -1,5 +1,5 @@
 use std::num::NonZeroU32;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, RwLock};
 
 /// Master toggle for per-frame outer timing logs emitted to logcat
 /// target `planar_timing` from the JNI per-frame fast path. Pair with
@@ -322,7 +322,7 @@ impl OcrImage {
         }
         let still = Arc::new(
             catalog
-                .session
+                .session()
                 .build_still_image(&self.source, self.width, self.height, max_image_size)
                 .map_err(CatalogError::from)?,
         );
@@ -357,7 +357,7 @@ impl OcrImage {
     ) -> Result<Vec<translator::DetectedTextBox>, CatalogError> {
         let still = self.ensure_still(&catalog, max_image_size)?;
         catalog
-            .session
+            .session()
             .detect_boxes_from_still(&still, self.width, self.height)
             .map_err(CatalogError::from)
     }
@@ -377,7 +377,7 @@ impl OcrImage {
     ) -> Result<translator::RecognizedImageOverlay, CatalogError> {
         let still = self.ensure_still(&catalog, max_image_size)?;
         let mut recognized = catalog
-            .session
+            .session()
             .translate_from_still(
                 &still,
                 &self.source,
@@ -456,7 +456,7 @@ impl OcrImage {
         let mut prepared = plan;
         prepared.rgba_bytes = erased;
         let mut retranslated = catalog
-            .session
+            .session()
             .retranslate_prepared_overlay(prepared, &source_code, &target_code)
             .map_err(CatalogError::from)?;
         let opts = RenderOptions {
@@ -532,12 +532,62 @@ impl PackInstallation {
 
 #[derive(uniffi::Object)]
 pub struct CatalogHandle {
-    pub(crate) session: Arc<TranslatorSession>,
+    /// The session every call runs on. Releasing translation models replaces it with a new
+    /// one (see [`CatalogHandle::replace_released_session`]).
+    session: RwLock<Arc<TranslatorSession>>,
+    /// The inference thread setting last applied, applied again to a replacement session.
+    inference_threads: Mutex<Option<translator::cpu::InferenceThreads>>,
 }
 
 impl CatalogHandle {
+    pub(crate) fn new(session: TranslatorSession) -> Arc<Self> {
+        Arc::new(CatalogHandle {
+            session: RwLock::new(Arc::new(session)),
+            inference_threads: Mutex::new(None),
+        })
+    }
+
+    /// The current session. A call keeps the session it started on to its end, even when a
+    /// release replaces it meanwhile.
+    pub(crate) fn session(&self) -> Arc<TranslatorSession> {
+        self.session.read().expect("session lock poisoned").clone()
+    }
+
+    /// Runs `change`, which may change the catalog snapshot, on the current session while no
+    /// replacement can start, so the replacement starts from the changed snapshot.
+    fn changing<T>(&self, change: impl FnOnce(&TranslatorSession) -> T) -> T {
+        change(&self.session.read().expect("session lock poisoned"))
+    }
+
+    /// Replaces `released`, whose translation models were just dropped, with a session on the
+    /// same snapshot and inference thread setting, and a new translation engine.
+    ///
+    /// The engine's worker threads keep packed copies of model weights keyed by the weights'
+    /// address and never drop them while they run. A model loaded later at the address of a
+    /// dropped one would multiply with the dropped model's weights and translate into nonsense.
+    /// The new engine runs on new worker threads, and the old threads, with their packed
+    /// copies, end once the last call on `released` has returned.
+    fn replace_released_session(&self, released: &Arc<TranslatorSession>) {
+        let mut current = self.session.write().expect("session lock poisoned");
+        if !Arc::ptr_eq(&current, released) {
+            return;
+        }
+        let fresh = TranslatorSession::from_snapshot(
+            (*released.snapshot()).clone(),
+            released.cpu_topology().clone(),
+        );
+        if let Some(threads) = *self
+            .inference_threads
+            .lock()
+            .expect("inference threads lock poisoned")
+        {
+            fresh.set_inference_threads(threads);
+        }
+        *current = Arc::new(fresh);
+    }
+
     pub(crate) fn snapshot(&self) -> Arc<CatalogSnapshot> {
-        self.session.snapshot()
+        self.session().snapshot()
     }
 
     /// Prepares `text` and the eSpeak-ng data of the voice that `language_code` and
@@ -605,9 +655,7 @@ impl CatalogHandle {
             cpu,
         )
         .map_err(|_| CatalogOpenError::ParseFailed)?;
-        Ok(Arc::new(CatalogHandle {
-            session: Arc::new(session),
-        }))
+        Ok(CatalogHandle::new(session))
     }
 
     fn replace_catalog(
@@ -616,35 +664,39 @@ impl CatalogHandle {
         disk_json: Option<String>,
         base_dir: String,
     ) -> Result<(), CatalogOpenError> {
-        self.session
-            .replace_catalog(&bundled_json, disk_json.as_deref(), base_dir)
-            .map_err(|_| CatalogOpenError::ParseFailed)
+        self.changing(|session| {
+            session
+                .replace_catalog(&bundled_json, disk_json.as_deref(), base_dir)
+                .map_err(|_| CatalogOpenError::ParseFailed)
+        })
     }
 
     fn refresh(&self) {
-        self.session.refresh_snapshot();
+        self.changing(|session| session.refresh_snapshot());
     }
 
     fn apply_delete_plan(&self, plan: translator::DeletePlan) {
-        self.session.apply_delete_plan(&plan);
+        self.changing(|session| session.apply_delete_plan(&plan));
     }
 
     fn begin_install(
         &self,
         plan: translator::DownloadPlan,
     ) -> Result<Arc<PackInstallation>, translator::InstallError> {
-        Ok(Arc::new(PackInstallation(self.session.begin_install(plan)?)))
+        Ok(Arc::new(PackInstallation(
+            self.session().begin_install(plan)?,
+        )))
     }
 
     fn commit_install(
         &self,
         installation: Arc<PackInstallation>,
     ) -> Result<(), translator::InstallError> {
-        self.session.commit_install(&installation.0)
+        self.changing(|session| session.commit_install(&installation.0))
     }
 
     fn discard_abandoned_installs(&self) -> Result<(), translator::InstallError> {
-        self.session.discard_abandoned_installs()
+        self.changing(|session| session.discard_abandoned_installs())
     }
 
     fn base_dir(&self) -> String {
@@ -688,7 +740,7 @@ impl CatalogHandle {
     /// finished jobs (plus any cleanup-only / discarded ones) to
     /// `discard_migration` to drop the `.onnx` and refresh.
     fn plan_migration(&self) -> Vec<MigrationJobRecord> {
-        self.session
+        self.session()
             .plan_migration()
             .into_iter()
             .map(Into::into)
@@ -701,7 +753,7 @@ impl CatalogHandle {
     fn discard_migration(&self, jobs: Vec<MigrationJobRecord>) {
         let jobs: Vec<translator::catalog::MigrationJob> =
             jobs.into_iter().map(Into::into).collect();
-        self.session.discard_migration(&jobs);
+        self.changing(|session| session.discard_migration(&jobs));
     }
 
     fn lookup_dictionary(
@@ -717,7 +769,7 @@ impl CatalogHandle {
 
         #[cfg(feature = "dictionary")]
         {
-            self.session
+            self.session()
                 .lookup_dictionary(&language_code, &word)
                 .map(|opt| opt.map(map_dictionary_word))
                 .map_err(CatalogError::from)
@@ -859,7 +911,7 @@ impl CatalogHandle {
     }
 
     fn warm_translation_models(&self, from_code: String, to_code: String) -> bool {
-        self.session.warm(&from_code, &to_code).is_ok()
+        self.session().warm(&from_code, &to_code).is_ok()
     }
 
     fn translate_text(
@@ -868,7 +920,7 @@ impl CatalogHandle {
         to_code: String,
         text: String,
     ) -> Result<String, CatalogError> {
-        self.session
+        self.session()
             .translate_text(&from_code, &to_code, &text)
             .map_err(CatalogError::from)
     }
@@ -879,7 +931,7 @@ impl CatalogHandle {
         to_code: String,
         fragments: Vec<String>,
     ) -> Result<Vec<String>, CatalogError> {
-        self.session
+        self.session()
             .translate_html_fragments(&from_code, &to_code, &fragments)
             .map_err(CatalogError::from)
     }
@@ -890,7 +942,7 @@ impl CatalogHandle {
         to_code: String,
         text: String,
     ) -> Result<translator::TranslationWithAlternatives, CatalogError> {
-        self.session
+        self.session()
             .translate_text_with_alternatives(&from_code, &to_code, &text)
             .map_err(CatalogError::from)
     }
@@ -902,7 +954,7 @@ impl CatalogHandle {
         source: String,
         forced_prefix: String,
     ) -> Result<translator::TranslationWithAlternatives, CatalogError> {
-        self.session
+        self.session()
             .steer(&from_code, &to_code, &source, &forced_prefix)
             .map_err(CatalogError::from)
     }
@@ -918,7 +970,7 @@ impl CatalogHandle {
             .into_iter()
             .map(translator::LanguageCode::from)
             .collect::<Vec<_>>();
-        self.session
+        self.session()
             .translate_mixed_texts(
                 &inputs,
                 forced_source_code.as_deref(),
@@ -944,7 +996,7 @@ impl CatalogHandle {
         #[cfg(feature = "ppocr")]
         {
             return self
-                .session
+                .session()
                 .translate_image_rgba(
                     &rgba_bytes,
                     width,
@@ -989,7 +1041,7 @@ impl CatalogHandle {
         #[cfg(feature = "ppocr")]
         {
             return self
-                .session
+                .session()
                 .detect_image_boxes(&rgba_bytes, width, height, max_image_size)
                 .map_err(CatalogError::from);
         }
@@ -1008,7 +1060,7 @@ impl CatalogHandle {
         source_code: String,
         target_code: String,
     ) -> Result<translator::PreparedImageOverlay, CatalogError> {
-        self.session
+        self.session()
             .retranslate_prepared_overlay(prepared, &source_code, &target_code)
             .map_err(CatalogError::from)
     }
@@ -1020,7 +1072,7 @@ impl CatalogHandle {
     /// A no-op if nothing is translating; the next document translation clears
     /// the flag at its start.
     fn cancel_ongoing_work(&self) {
-        self.session.cancel_ongoing_work();
+        self.session().cancel_ongoing_work();
     }
 
     fn translate_document_path_with_progress(
@@ -1041,7 +1093,7 @@ impl CatalogHandle {
             fonts: &crate::android_font_provider::AndroidFontProvider,
         };
         translator::document::translate_document_path(
-            &self.session,
+            &self.session(),
             &input_path,
             &output_path,
             &options,
@@ -1057,27 +1109,35 @@ impl CatalogHandle {
         feature: Feature,
         selected_tts_pack_id: Option<String>,
     ) -> Option<translator::DownloadPlan> {
-        self.session
+        self.session()
             .plan_download(&language_code, feature, selected_tts_pack_id.as_deref())
     }
 
     fn download_task_installed(&self, task: translator::DownloadTask) -> bool {
-        self.session.download_task_installed(&task)
+        self.session().download_task_installed(&task)
     }
 
     fn plan_support_download_by_kind(
         &self,
         support_kind: String,
     ) -> Option<translator::DownloadPlan> {
-        self.session.plan_support_download_by_kind(&support_kind)
+        self.session().plan_support_download_by_kind(&support_kind)
     }
 
+    /// For [`Feature::Core`] the translation models of `language_code` are dropped and the
+    /// session is replaced (see [`CatalogHandle::replace_released_session`]), so every model
+    /// loads again on a new translation engine.
     fn prepare_delete(&self, language_code: String, feature: Feature) -> translator::DeletePlan {
-        self.session.prepare_delete(&language_code, feature)
+        let session = self.session();
+        let plan = session.prepare_delete(&language_code, feature);
+        if feature == Feature::Core {
+            self.replace_released_session(&session);
+        }
+        plan
     }
 
     fn prepare_delete_support_by_kind(&self, support_kind: String) -> translator::DeletePlan {
-        self.session.prepare_delete_support_by_kind(&support_kind)
+        self.session().prepare_delete_support_by_kind(&support_kind)
     }
 
     fn prepare_delete_superseded_tts(
@@ -1085,24 +1145,25 @@ impl CatalogHandle {
         language_code: String,
         selected_pack_id: String,
     ) -> translator::DeletePlan {
-        self.session
+        self.session()
             .prepare_delete_superseded_tts(&language_code, &selected_pack_id)
     }
 
     fn prepare_delete_tts_pack(&self, pack_id: String) -> translator::DeletePlan {
-        self.session.prepare_delete_tts_pack(&pack_id)
+        self.session().prepare_delete_tts_pack(&pack_id)
     }
 
     fn size_bytes(&self, language_code: String, feature: Feature) -> u64 {
-        self.session.size_bytes(&language_code, feature)
+        self.session().size_bytes(&language_code, feature)
     }
 
     fn support_size_bytes_by_kind(&self, support_kind: String) -> u64 {
-        self.session.support_size_bytes_by_kind(&support_kind)
+        self.session().support_size_bytes_by_kind(&support_kind)
     }
 
     fn cpu_cores(&self) -> CpuCores {
-        let cpu = self.session.cpu_topology();
+        let session = self.session();
+        let cpu = session.cpu_topology();
         CpuCores {
             performance: u32::try_from(cpu.performance_cores().get()).expect("core count fits in u32"),
             total: u32::try_from(cpu.total_cores().get()).expect("core count fits in u32"),
@@ -1112,7 +1173,7 @@ impl CatalogHandle {
     fn probe_inference_cpu(&self) -> Result<InferenceCpuProbe, CatalogError> {
         use translator::cpu_probe::DotProbe;
         let probe = self
-            .session
+            .session()
             .probe_inference_cpu()
             .map_err(|err| CatalogError::Other {
                 reason: format!("CPU probe failed: {err}"),
@@ -1139,7 +1200,13 @@ impl CatalogHandle {
                 translator::cpu::InferenceThreads::Fixed(count)
             }
         };
-        self.session.set_inference_threads(threads);
+        self.changing(|session| {
+            *self
+                .inference_threads
+                .lock()
+                .expect("inference threads lock poisoned") = Some(threads);
+            session.set_inference_threads(threads);
+        });
         Ok(())
     }
 
@@ -1153,7 +1220,7 @@ impl CatalogHandle {
         #[cfg(feature = "tts")]
         {
             return self
-                .session
+                .session()
                 .available_tts_voices(&language_code)
                 .inspect_err(|err| {
                     log::error!("listing TTS voices for `{language_code}` failed: {err}")
@@ -1179,7 +1246,7 @@ impl CatalogHandle {
         {
             let text = self.prepare_espeak(&language_code, pack_id.as_deref(), &text)?;
             return self
-                .session
+                .session()
                 .plan_speech_chunks(&language_code, &text, pack_id.as_deref(), urls_and_hashtags)
                 .map_err(CatalogError::from);
         }
@@ -1206,7 +1273,7 @@ impl CatalogHandle {
         {
             let text = self.prepare_espeak(&language_code, pack_id.as_deref(), &text)?;
             return self
-                .session
+                .session()
                 .synthesize_pcm(
                     &language_code,
                     &text,
@@ -1237,7 +1304,7 @@ impl CatalogHandle {
     fn installed_tts_voices(&self, language_code: String) -> Vec<translator::InstalledTtsPack> {
         #[cfg(feature = "tts")]
         {
-            return self.session.installed_tts_voices(&language_code);
+            return self.session().installed_tts_voices(&language_code);
         }
 
         #[cfg(not(feature = "tts"))]
@@ -1256,7 +1323,7 @@ impl CatalogHandle {
         #[cfg(feature = "doc-align")]
         {
             return self
-                .session
+                .session()
                 .detect_document_quad(&rgba_bytes, width, height)
                 .map_err(CatalogError::from);
         }
@@ -1282,7 +1349,7 @@ impl CatalogHandle {
         #[cfg(feature = "doc-align")]
         {
             return self
-                .session
+                .session()
                 .warp_document_rgba(
                     &rgba_bytes,
                     width,
@@ -1539,7 +1606,109 @@ impl From<ScreenRegion> for translator::live_screen::NormRect {
 #[cfg(feature = "ppocr")]
 impl CatalogHandle {
     pub(crate) fn session_arc(&self) -> Arc<translator::TranslatorSession> {
-        Arc::clone(&self.session)
+        self.session()
+    }
+}
+
+#[cfg(test)]
+mod session_release_tests {
+    use std::sync::Arc;
+
+    use translator::Feature;
+
+    use crate::book_translate::test_support::{catalog_handle, empty_base_dir};
+
+    #[test]
+    fn releasing_translation_models_starts_a_new_session_on_the_same_snapshot() {
+        let catalog = catalog_handle(&empty_base_dir());
+        catalog
+            .set_inference_threads(Some(1))
+            .expect("one inference thread");
+        let released = catalog.session();
+
+        catalog.prepare_delete("tr".to_owned(), Feature::Core);
+
+        let current = catalog.session();
+        assert!(!Arc::ptr_eq(&released, &current));
+        assert_eq!(*released.snapshot(), *current.snapshot());
+        let one = std::num::NonZeroUsize::new(1).unwrap();
+        assert_eq!(
+            *catalog.inference_threads.lock().unwrap(),
+            Some(translator::cpu::InferenceThreads::Fixed(one))
+        );
+    }
+
+    #[test]
+    fn planning_other_removals_keeps_the_session() {
+        let catalog = catalog_handle(&empty_base_dir());
+        let session = catalog.session();
+
+        catalog.prepare_delete("tr".to_owned(), Feature::Tts);
+        catalog.prepare_delete("tr".to_owned(), Feature::Dictionary);
+        catalog.refresh();
+
+        assert!(Arc::ptr_eq(&session, &catalog.session()));
+    }
+
+    fn strings(items: &[&str]) -> Vec<String> {
+        items.iter().map(|s| s.to_string()).collect()
+    }
+
+    /// Needs the en->tr and tr->en packs under `OKUMAHANE_MODELS_DIR`. Each round releases
+    /// every model and loads the two directions in the other order, so a direction tends to map
+    /// where the other one was; it must still translate exactly as in the first round.
+    #[test]
+    #[ignore = "needs local translation models"]
+    fn released_models_translate_as_before_when_loaded_again() {
+        let base = std::env::var("OKUMAHANE_MODELS_DIR").expect("OKUMAHANE_MODELS_DIR");
+        let catalog = catalog_handle(&base);
+        let english = strings(&[
+            "Mr. Utterson the lawyer was a man of a rugged countenance.",
+            "The Strange Case of Dr. Jekyll and Mr. Hyde",
+        ]);
+        let turkish = strings(&[
+            "Yaşlı adam yavaşça denize yürüdü ama tekneyi görmedi.",
+            "Bu kitap çok güzel.",
+        ]);
+        let translate = |from: &str, to: &str, texts: &[String]| {
+            let texts = texts.to_vec();
+            crate::book_translate::translate_texts_ordered(
+                catalog.clone(),
+                from.into(),
+                to.into(),
+                texts,
+            )
+            .expect("translate")
+        };
+        let first_english = translate("en", "tr", &english);
+        let first_turkish = translate("tr", "en", &turkish);
+
+        for round in 1..=4 {
+            catalog.prepare_delete("tr".to_owned(), Feature::Core);
+            if round % 2 == 1 {
+                assert_eq!(
+                    translate("tr", "en", &turkish),
+                    first_turkish,
+                    "round {round}"
+                );
+                assert_eq!(
+                    translate("en", "tr", &english),
+                    first_english,
+                    "round {round}"
+                );
+            } else {
+                assert_eq!(
+                    translate("en", "tr", &english),
+                    first_english,
+                    "round {round}"
+                );
+                assert_eq!(
+                    translate("tr", "en", &turkish),
+                    first_turkish,
+                    "round {round}"
+                );
+            }
+        }
     }
 }
 

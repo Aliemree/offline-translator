@@ -20,7 +20,7 @@ struct ForeignServerHost(Arc<dyn HttpServerHost>);
 
 impl ServerHost for ForeignServerHost {
     fn session(&self) -> Option<Arc<TranslatorSession>> {
-        self.0.catalog().map(|catalog| catalog.session.clone())
+        self.0.catalog().map(|catalog| catalog.session())
     }
 
     fn settings(&self) -> ServeSettings {

@@ -116,7 +116,7 @@ fn detect_rgb(rgb: &[u8], w: u32, h: u32, model: Option<&CatalogHandle>) -> Quad
 /// DocAligner through the session, which already drops quads graded `Bad`;
 /// the quad is graded once more here to report its quality.
 fn model_detection(catalog: &CatalogHandle, rgba: &[u8], w: u32, h: u32) -> Option<QuadDetection> {
-    match catalog.session.detect_document_quad(rgba, w, h) {
+    match catalog.session().detect_document_quad(rgba, w, h) {
         Ok(Some(found)) => {
             let quality = refine_quad_with_quality(rgba, w, h, &found.quad).quality;
             (quality != QuadQuality::Bad).then_some(QuadDetection {

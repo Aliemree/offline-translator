@@ -74,7 +74,7 @@ pub fn ocr_page_lines(
     // the duration of this call (a locked bitmap of these dimensions).
     let bytes = unsafe { std::slice::from_raw_parts(pixels_addr as *const u8, len) }.to_vec();
     let image = rgba_image(bytes, width, height)?;
-    let threads = catalog.session.cpu_topology().performance_cores();
+    let threads = catalog.session().cpu_topology().performance_cores();
 
     let lines = match latin_v5 {
         Some(models) => {

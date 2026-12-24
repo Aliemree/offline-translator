@@ -153,3 +153,11 @@ Kaynak: `.superpowers/sdd/2026-12-23-m3-m4-narration/` (defter, görev raporlar�
 - Birim testler: `testFullDebugUnitTest detektHardcodedStrings` 1150/1150, BUILD SUCCESSFUL. ktlint 0, minSdk API taraması boş.
 - Korpus (önce → sonra): ja_udekurabe 2615 → 2327 bölüt (bitmemiş 454 → 179); Sindbad bağlı harf ters sırası 906 → 0; tek başına "」" bölütü 13 → 0; OCR it 687 → 571, tr 334 → 311 bölüt. Pencere kimlikleri kitap kimlikleriyle aynı (ar, he, fa, ja, en, el, it, OCR).
 - Bekleyen: kayıtlı `segmentId` eski bölütlemeden kalırsa başka cümleye düşebilir (göç yok); RTL sayı ve ayna parantez sırası (eski kusur) düzeltilmedi.
+
+## 2026-12-24 — B21 Arapça çeviri çöpü: kök neden ve düzeltme (emülatörde doğrulandı; Tab A9 bekliyor)
+- Kök neden: slimt, model ağırlıklarının paketlenmiş kopyalarını adrese göre, işçi iş parçacığı başına saklar ve hiç silmez. Bellek yöneticisi bir modeli bırakınca aynı adrese yüklenen başka model eski modelin ağırlıklarıyla çalışır. Çıktı anlamsız ya da boş olur. Arapça girdi, paket dosyaları ve TranslationInput doğru.
+- Düzeltme: `CatalogHandle.prepare_delete(.., Core)` sonrası oturum yenilenir (aynı katalog, yeni çeviri motoru, yeni iş parçacıkları).
+- Testler: `TranslationModelReleaseInstrumentedTest` eski APK'da kırmızı (`[, , ]`), düzeltmeyle 3/3 yeşil. Rust: `cargo test --lib` 118/118; yerel modelli regresyon testi önce kırmızı, sonra yeşil. ktlint temiz.
+- Emülatör: Sindbad sayfa 1–2 okunur; fa, he, ja, de paketleri okuyucudan indirildi, çeviriler okunur. Ekran görüntüleri `~/OkumaHane-ekranlar/manuel-tur-1/arapca-duzeltme/`.
+- Rapor: `.superpowers/sdd/2026-12-23-scanner-handwriting/arabic-garbage-report.md`.
+- Bekleyen: Tab A9'da tekrar; canlı kamera izleyicisi eski oturumu tutar (düzeltilmedi); asıl düzeltme slimt'te (fork kararı kullanıcıda).

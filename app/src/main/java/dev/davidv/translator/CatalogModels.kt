@@ -526,7 +526,9 @@ class LanguageCatalog private constructor(
    * Frees every translation model that translates from or into [languageCode]; the next
    * translation loads what it needs again. Planning the removal of a language evicts its models
    * (and drops the loaded voice and the language's dictionary) before anything is deleted; the
-   * plan is discarded, so no file is touched.
+   * plan is discarded, so no file is touched. The eviction also starts a new native session, so
+   * the other loaded models, OCR engines and dictionaries are dropped as well and a model loaded
+   * later never runs on the packed weights of a dropped one.
    */
   fun releaseTranslationModels(languageCode: String) {
     handle.prepareDelete(languageCode, Feature.CORE)
