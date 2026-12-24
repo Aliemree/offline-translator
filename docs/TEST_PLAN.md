@@ -107,3 +107,5 @@ Her madde bekliyor. Emülatör sonuçları cihaz kanıtı değildir. Sonuçlar `
 - [ ] Cihaz tarihi yanlışken (ör. 2015) kalite paketi indir: "Güvenli bağlantı kurulamadı… tarih ve saati kontrol edin" metni çıkar; tarih düzelince "Tekrar dene" paketi kurar — emülatör 5558'de geçti (tablet yatay ve telefon dikey, yazı 1,3), Tab A9 bekliyor
 - [ ] El yazısı taramasında dışa aktarma: "El yazısı tanıma henüz yok" notu, Hibrit seçilemez, kalite paketi önerisi yok — emülatör 5558'de geçti, Tab A9 bekliyor
 - [ ] Paket indirme listesinde yokken (eski/bozuk liste): metin listenin yeniden indirildiğini söyler; liste bitince "Tekrar dene" paketi bulur — yalnız birim testi, cihazda bekliyor
+- [ ] Tab A9: derlemden 3 bozuk PDF Dosyalar'dan; Türkçe uyarı, çökme yok; dev medya kutulu sayfada bellek — bekliyor
+- [ ] Tab A9: gerçek bellek taşmasında "Bu sayfa çizilemedi." ve kitabın açık kalması — bekliyor

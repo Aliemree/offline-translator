@@ -54,7 +54,7 @@ fn pdf(objects: &[String], xref_shift: usize) -> Vec<u8> {
     let xref = out.len() - header_extra;
     write!(out, "xref\n0 {}\n0000000000 65535 f \n", objects.len() + 1).unwrap();
     for offset in offsets {
-        write!(out, "{:010} 00000 n \n", offset + xref_shift).unwrap();
+        writeln!(out, "{:010} 00000 n ", offset + xref_shift).unwrap();
     }
     write!(
         out,

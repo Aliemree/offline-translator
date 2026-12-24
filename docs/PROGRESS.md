@@ -355,3 +355,16 @@ Kaynak: `.superpowers/sdd/2026-12-23-m3-m4-narration/` (defter, görev raporlar�
 - Ölçüm (Mac, release; sentetik CER iyimserdir): S1 550 öğe taban 0,178 / şerit 0,179; S3 5 sayfa (2 eser, ajan okuması, insan doğrulaması yok) taban 0,165 / şerit 0,171 (fark değil). Rakam geri çağırımı S1 0,705 / 0,695, S3 0,951 / 0,902. Kalibrasyon S1 0,855, S3 0,683; S3 `--tune` en iyi 0,781 @ 0,94. Sentetik 55 öğelik CI seti: taban 0,220, şerit 0,226.
 - AÇIK: sentetik satır testinde brief'in IoU kapısı satır 8'de 0,570 (< 0,6). Kök neden tanıma (boşluk ve tire ateşlenmiyor), kutu değil. Yok sayılan test bu satırda kırmızı.
 - Bekliyor: harekeli alt set ölçümü; Arapça/Farsça kitapta rakam düzeltmesi ölçümü; S4; Tab A9.
+
+## 2026-12-25 — M5–M7 Task 17: bozuk PDF'e karşı sertleştirme (birim + emülatör kanıtı; Tab A9 bekliyor)
+- 1 GB üstü dosya kitaplığa eklenmez ("Bu dosya 1 GB'tan büyük. Kitaplığa eklenemez."); boyutu bildirilmeyen akış sınırda kesilir, yarım dosya kalmaz. 10 000 sayfa üstü kitap uyarıyla eklenir.
+- Sayfa bitmap'i kenar başına en çok 4096 px. Sıfır, eksi veya sonsuz sayfa kutusu A4 sayılır. Bellek yetmezse sayfada "Bu sayfa çizilemedi." yazar, kitap açık kalır.
+- Sayfa başına süre sınırı: metin çıkarma ve içindekiler 10 s, OCR 30 s (`TimeLimitedBookEngine`). OCR yerel kodu sayfanın kopyasını okur; süre aşılınca serbest bırakılan piksel okunmaz.
+- Çökme döngüsü koruması (`OpenGuard`): kitap açılırken bayrak yazılır; ilk çizilen sayfa veya okuyucudan çıkış onu siler. Bayrak kalırsa kitaplık "Bu kitap son açılışta uygulamayı kapattı." der; "Kapat" ve "Kitaplıktan kaldır" düğmeleri var.
+- Rust: `page_layouts`, `book_outline`, `book_metadata` panikleri hata değerine çevrilir (`guarded`).
+- Testler: `OpenGuardTest` 6, `PdfImportLimitsTest` 7, `TimeLimitedBookEngineTest` 5; `dev.davidv.translator.library.*` 1307 testten 1306 yeşil. Tek kırmızı `PageEditorViewModelTest.accessibilityMovesToFrontAndEnd` (tarama düzenleyici; yük ortalaması 85 iken 10 s bekleme aşıldı; bu görevin dosyalarına dokunmuyor; tek başına koşu başka ajanın Gradle'ı ile çakıştı, XML'de hata yok).
+- Rust (Mac): `malformed_pdf` 4/4 yeşil; önce `guarded` yokken derleme kırmızı. Clippy: bu görevin dosyalarında uyarı yok (`write_with_newline` düzeltildi).
+- Enstrümantasyon (emulator-5560, emülatör, cihaz değil): `MalformedPdfTest` 4/4 (derlem 9 öğe: kesik, bozuk xref, döngülü sayfa ağacı, dev medya kutusu, sıfır sayfa, derin iç içe nesne, dev akış, JavaScript+launch+gömülü dosya, dış bağlantı). Çökme günlüğü boş.
+- Tur (`~/OkumaHane-ekranlar/m5-m7/17-bozuk-pdf/`, tablet yatay + telefon dikey yazı 1,3): Dosyalar'dan kesik ve sıfır sayfalı PDF → Türkçe uyarı, kitaplık bozulmadı; dev medya kutulu PDF açıldı; `am crash` ile açılışta çökme → yeniden açılışta uyarı; "Kapat" bayrağı sildi, sonraki açılışta uyarı yok; telefonda "Kitaplıktan kaldır" kitabı sildi.
+- Tur bulgusu (başka görev): kitaplık ilk yüklenirken bir an "Henüz kitap yok" görünür (`LibraryUiState` varsayılanı boş). Task 7/12'ye taşındı.
+- Bekliyor: Tab A9'da gerçek bozuk PDF ve bellek taşması; gerçek kullanıcı kitabıyla çökme döngüsü.
