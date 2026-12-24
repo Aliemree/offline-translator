@@ -226,3 +226,12 @@ Kaynak: `.superpowers/sdd/2026-12-23-m3-m4-narration/` (defter, görev raporlar�
 - Emülatör 5560 (arm64, emülatör, cihaz değil): `pm clear` sonrası AIDL 3/3 + UiExport 1/1 geçti.
 - Kapıda olmayan dört paket ve kök nedenleri DECISIONS'tadır. Taşınan: Task 2 (paylaşılan "Hello World" en/es kuruluyken İspanyolca etiketli aynı metin döner; İtalyanca uyarısız İspanyolca sayılır), Task 9 öncesi (dört paket düzeltilip kapıya eklenir ya da kök nedenle listelenir).
 - Bekliyor: CI önbellek/indirme adımının gerçek koşusu (Task 9 push), Tab A9 turu.
+
+## 2026-12-24 — Osmanlıca O0 Task 5: `ota` dil kodu, algılayıcı sarmalı, kaynak dil seçimi (masaüstü Robolectric kanıtı; emülatör turu Task 10'da; Tab A9 bekliyor)
+- Commitler: 2c3655b3 (`AppLanguages`, `OttomanDetector`, `BookTextServices` sarmalı, katalog kodları), 97d767fd (dil listesinde Osmanlıca satırı, panelde bir kez not).
+- `OttomanDetector`: CLD2 `fa`/`ar`/`ur` derse ya da metin Arap harfliyse (sağdan sola ve sağdan sola harflerin en az yarısı Arap bloğunda) Rust `detect_ottoman` sorulur. Osmanlıca → `ota`; Farsça/Arapça/Urduca → kendi kodu; Kararsız → CLD2 sonucu. Latin ve İbrani metin algılayıcıya gitmez.
+- `ota` katalog kodlarına yalnız katalog yüklendikten sonra eklenir. Neden: boş küme "katalog yükleniyor" anlamına gelir; bilinmeyen dil o sırada saklanmaz.
+- Kayıtlı seçim algılamayı ezer: kayıtlı `fa` → algılama `ota` dese de `fa` (Review Focus 5). Task 4'ün açık bulgusu (ZWNJ'siz Farsça Osmanlıca çıkabilir) için güvence budur.
+- Arayüz: "Osmanlıca (Arap harfli)" satırı "Türkçe, çevirme" satırının hemen altında. Algılama `ota` derse ve panel açıksa not bir kez çıkar ("Bu kitap Osmanlıca olarak algılandı." + Kapat + Değiştir). Gösterildi bilgisi `SharedPreferences("ota_detect_note")`, anahtar kitap kimliği. Kullanıcının seçtiği dil notu hiç açmaz.
+- Testler (Mac, Robolectric, cihaz değil): `OttomanDetectorTest` 10/10, `OttomanLanguageChoiceTest` 4/4, `BookLanguageResolverTest` 38/38 (yeni 4), `BookTextViewModelTest` 59/59 (yeni 5), `library.translate.*` ve `NarrationSessionTest` yeşil. İlk koşu derleme hatasıyla kırmızıydı (sınıflar yoktu). `detektHardcodedStrings` ve androidTest derlemesi geçti; ktlint 0.
+- Bekliyor: `ota` kitabında panel çeviri paketi arar (Osmanlıca katmanlar Task 10/15); gerçek kitapla emülatör turu Task 10'da; Tab A9 turu kullanıcıyla.
