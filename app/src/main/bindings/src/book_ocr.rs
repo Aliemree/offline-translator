@@ -96,6 +96,25 @@ pub(crate) fn recognize_lines(
     latin_v5: Option<LatinV5Models>,
     cancelled: &dyn Fn() -> bool,
 ) -> Result<(Vec<RecognizedTextLine>, Vec<PpocrScript>), CatalogError> {
+    let (mut lines, scripts) =
+        recognize_engine_lines(catalog, image, language_code, latin_v5, cancelled)?;
+    for (line, script) in lines.iter_mut().zip(&scripts) {
+        if *script == PpocrScript::Arabic {
+            line.text = restore_eastern_digit_runs(&line.text);
+        }
+    }
+    Ok((lines, scripts))
+}
+
+/// Detection and recognition as the engine returns them, before the
+/// Arabic-script digit order is restored.
+fn recognize_engine_lines(
+    catalog: &CatalogHandle,
+    image: &DynamicImage,
+    language_code: Option<String>,
+    latin_v5: Option<LatinV5Models>,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<(Vec<RecognizedTextLine>, Vec<PpocrScript>), CatalogError> {
     let check = || {
         if cancelled() {
             Err(CatalogError::Cancelled)
@@ -164,6 +183,47 @@ pub(crate) fn recognize_lines(
     }
 }
 
+/// Puts Arabic-Indic (U+0660–U+0669) and Extended Arabic-Indic (Persian,
+/// U+06F0–U+06F9) digit runs of an RTL recognizer line back in reading
+/// order.
+///
+/// The engine turns a right-to-left line from visual into logical order by
+/// keeping only ASCII letters and digits (and a few shared signs) forward
+/// and reversing everything else, so each of these digits is reversed on its
+/// own and a printed `١٣٢٦` arrives as `٦٢٣١`. Numbers are written left to
+/// right in Arabic script, so every maximal run of these digits, with a
+/// single separator (`. , : / -`, U+066B, U+066C) between two of them kept
+/// inside the run, is reversed back. Applied once to engine output only:
+/// applying it to correct text would reverse the numbers.
+pub fn restore_eastern_digit_runs(text: &str) -> String {
+    fn eastern(c: char) -> bool {
+        ('\u{0660}'..='\u{0669}').contains(&c) || ('\u{06F0}'..='\u{06F9}').contains(&c)
+    }
+    fn separator(c: char) -> bool {
+        matches!(c, '.' | ',' | ':' | '/' | '-' | '\u{066B}' | '\u{066C}')
+    }
+    let chars: Vec<char> = text.chars().collect();
+    let mut out = String::with_capacity(text.len());
+    let mut i = 0;
+    while i < chars.len() {
+        if !eastern(chars[i]) {
+            out.push(chars[i]);
+            i += 1;
+            continue;
+        }
+        let mut j = i + 1;
+        while j < chars.len()
+            && (eastern(chars[j])
+                || (separator(chars[j]) && chars.get(j + 1).is_some_and(|&c| eastern(c))))
+        {
+            j += 1;
+        }
+        out.extend(chars[i..j].iter().rev());
+        i = j;
+    }
+    out
+}
+
 /// The recognizer for a page whose text strips the script classifier left
 /// unlabelled: Latin when installed (the app's printed default), otherwise the
 /// only installed recognizer. With several non-Latin recognizers there is no
@@ -189,6 +249,8 @@ pub fn release_book_ocr_cache() {
     *CATALOG_ENGINE
         .lock()
         .unwrap_or_else(PoisonError::into_inner) = None;
+    #[cfg(feature = "ota")]
+    crate::ota::ocr::release_engine();
 }
 
 fn latin_v5_engine(
@@ -315,6 +377,21 @@ mod tests {
             .is_none();
         CATALOG_ENGINE.clear_poison();
         assert!(emptied);
+    }
+
+    #[test]
+    fn eastern_digit_runs_return_to_reading_order() {
+        // Engine output for a line printed "سنه ١٣٢٦" and "سنه ۱۳۲۶".
+        assert_eq!(restore_eastern_digit_runs("سنه ٦٢٣١"), "سنه ١٣٢٦");
+        assert_eq!(restore_eastern_digit_runs("سنه ۶۲۳۱"), "سنه ۱۳۲۶");
+        // Separators between digits stay inside the number.
+        assert_eq!(restore_eastern_digit_runs("٥٫٦٢٣١"), "١٣٢٦٫٥");
+        assert_eq!(restore_eastern_digit_runs("٣/٢١ ماده"), "١٢/٣ ماده");
+        // Two numbers keep their own places; ASCII digits are already right.
+        assert_eq!(restore_eastern_digit_runs("٤٣ و ٢١"), "٣٤ و ١٢");
+        assert_eq!(restore_eastern_digit_runs("سنه 1326"), "سنه 1326");
+        assert_eq!(restore_eastern_digit_runs("ماده ٣."), "ماده ٣.");
+        assert_eq!(restore_eastern_digit_runs(""), "");
     }
 
     #[test]

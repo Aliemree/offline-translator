@@ -1,0 +1,988 @@
+//! Printed Ottoman (Naskh) page recognition on the strip path: detection,
+//! line repair, one dewarped strip per line and the Arabic recognizer's
+//! per-character firings. Words, their boxes and their confidence come from
+//! the firings in visual order; text leaves in logical (reading) order.
+//!
+//! Everything runs on the device; the page file is read and nothing is sent
+//! anywhere. Errors carry kinds only, never text or file names.
+
+use std::num::NonZeroUsize;
+use std::ops::Range;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, PoisonError};
+
+use image::{DynamicImage, GrayImage};
+use translator::PpocrScript;
+use translator::doc_align::{DocumentPoint, DocumentQuad};
+use translator::ocr::DetectedTextBox;
+use translator::{OrientedRect, Rect};
+use translator_ocr::ppocr::{
+    DewarpedStrip, PpocrEngine, PpocrProfile, PpocrRecognizerSpec, StripChar,
+};
+
+use crate::scan::pdf_writer::decode_processed;
+use crate::scan::{
+    CancelToken, RecognizedLine, RecognizedPage, RecognizedWord, ScanError, TextDirection,
+    WordLevel,
+};
+
+/// Version prefix stored with every page this path reads; the recognizer
+/// file's name follows it, so a page read by another model is told apart.
+pub const OTA_OCR_VERSION: &str = "ota-strip-1";
+
+/// Share by which every detected box grows across the line, split over its
+/// two sides: Naskh dots, harakat and the tails of `ی` and `ن` reach past the
+/// detector's tight band.
+pub(crate) const VERTICAL_GROWTH: f32 = 0.15;
+/// Lowest word confidence read as is.
+pub const OK_THRESHOLD: f32 = 0.80;
+/// Word confidence below which a word is unreadable.
+pub const UNREADABLE_THRESHOLD: f32 = 0.45;
+/// A gap between two neighbouring letters of a word longer than this many
+/// median letter gaps of the line marks a possibly dropped letter.
+pub const GAP_FACTOR: f32 = 2.5;
+/// Two boxes are one line when their vertical overlap exceeds this share of
+/// the median box height and the horizontal gap between them is below
+/// `MERGE_GAP` median heights.
+const MERGE_OVERLAP: f32 = 0.5;
+const MERGE_GAP: f32 = 1.5;
+/// A box taller than this many median heights holds several lines.
+const SPLIT_HEIGHT: f32 = 1.8;
+/// Luma below which a pixel counts as ink for the line projection.
+const INK_LUMA: u8 = 128;
+
+/// Model files of the strip path: the PP-OCR detector and an Arabic-script
+/// recognizer with its key list.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct OtaOcrModels {
+    pub detector: String,
+    pub recognizer: String,
+    pub keys: String,
+}
+
+/// Engine built from the last requested model files, kept while the same
+/// files are asked for. The cached value is a complete engine or `None`, so
+/// a poisoned lock is safe to reuse; a running call keeps its own reference.
+static OTA_ENGINE: Mutex<Option<(OtaOcrModels, Arc<PpocrEngine>)>> = Mutex::new(None);
+
+/// Drops the cached engine so its models leave memory.
+pub(crate) fn release_engine() {
+    *OTA_ENGINE.lock().unwrap_or_else(PoisonError::into_inner) = None;
+}
+
+/// One word of a strip: logical text, its span along the strip in strip
+/// pixels (visual left to right), the lowest letter score and whether a
+/// letter gap inside it is suspiciously wide.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct WordSpan {
+    pub text: String,
+    pub x0: f32,
+    pub x1: f32,
+    pub confidence: f32,
+    pub gap_suspect: bool,
+}
+
+/// Level of a word from its confidence: `Ok` from `OK_THRESHOLD` up unless a
+/// letter gap is suspect, `Unreadable` below `UNREADABLE_THRESHOLD`, `Check`
+/// between.
+pub(crate) fn word_level(confidence: f32, gap_suspect: bool) -> WordLevel {
+    if confidence < UNREADABLE_THRESHOLD {
+        WordLevel::Unreadable
+    } else if confidence >= OK_THRESHOLD && !gap_suspect {
+        WordLevel::Ok
+    } else {
+        WordLevel::Check
+    }
+}
+
+/// Recognises the printed Ottoman text of one page image.
+///
+/// Lines come back in reading order (top to bottom, right to left within a
+/// row), words in logical order with boxes in page pixels. No line is
+/// dropped for low confidence; a line whose strip yields no letter keeps an
+/// empty word list. `cancel` is checked between stages and between lines.
+#[uniffi::export]
+pub fn recognize_ottoman_page(
+    models: OtaOcrModels,
+    image_path: String,
+    recognizer_id: String,
+    cancel: Arc<CancelToken>,
+) -> Result<RecognizedPage, ScanError> {
+    cancel.check()?;
+    let engine = ota_engine(&models)?;
+    let decoded = decode_processed(Path::new(&image_path))?;
+    let (width, height) = (decoded.width(), decoded.height());
+    let image = match decoded {
+        DynamicImage::ImageLuma8(_) | DynamicImage::ImageRgb8(_) => decoded,
+        other => DynamicImage::ImageRgb8(other.into_rgb8()),
+    };
+    cancel.check()?;
+    let boxes = engine
+        .detect_only_image(&image, PpocrProfile::Still)
+        .map_err(|_| engine_failed())?;
+    cancel.check()?;
+    let gray = image.to_luma8();
+    let lines = line_boxes(&boxes, &gray);
+    drop(gray);
+    let strips = engine.dewarp_strips(&image, &lines, None);
+    drop(image);
+    let lines = recognize_strips(&lines, strips, &cancel, |strip| {
+        engine
+            .recognize_strip_firings(strip, PpocrScript::Arabic)
+            .map_err(|_| engine_failed())
+    })?;
+    Ok(RecognizedPage {
+        recognizer_id,
+        recognizer_version: recognizer_version(&models),
+        width,
+        height,
+        lines,
+    })
+}
+
+fn engine_failed() -> ScanError {
+    ScanError::Model {
+        reason: "OCR failed".to_string(),
+    }
+}
+
+fn recognizer_version(models: &OtaOcrModels) -> String {
+    let stem = Path::new(&models.recognizer)
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("unknown");
+    format!("{OTA_OCR_VERSION}:{stem}")
+}
+
+fn ota_engine(models: &OtaOcrModels) -> Result<Arc<PpocrEngine>, ScanError> {
+    let mut cache = OTA_ENGINE.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some((cached, engine)) = cache.as_ref()
+        && cached == models
+    {
+        return Ok(engine.clone());
+    }
+    if [&models.detector, &models.recognizer, &models.keys]
+        .iter()
+        .any(|p| !Path::new(p).is_file())
+    {
+        return Err(ScanError::Model {
+            reason: "OCR model missing".to_string(),
+        });
+    }
+    let threads = translator::cpu::read_cpu_topology()
+        .map(|t| t.performance_cores())
+        .unwrap_or_else(|_| std::thread::available_parallelism().unwrap_or(NonZeroUsize::MIN));
+    let engine = Arc::new(
+        PpocrEngine::load(
+            Path::new(&models.detector),
+            None,
+            None,
+            vec![PpocrRecognizerSpec {
+                script: PpocrScript::Arabic,
+                model_path: PathBuf::from(&models.recognizer),
+                keys_path: PathBuf::from(&models.keys),
+            }],
+            threads,
+            None,
+        )
+        .map_err(|_| ScanError::Model {
+            reason: "OCR model cannot be loaded".to_string(),
+        })?,
+    );
+    *cache = Some((models.clone(), engine.clone()));
+    Ok(engine)
+}
+
+/// Reads every strip with `recognize`, checking `cancel` before each line.
+/// `boxes` and `strips` are 1:1; a box without a strip keeps an empty line.
+pub(crate) fn recognize_strips<F>(
+    boxes: &[DetectedTextBox],
+    strips: Vec<Option<DewarpedStrip>>,
+    cancel: &CancelToken,
+    mut recognize: F,
+) -> Result<Vec<RecognizedLine>, ScanError>
+where
+    F: FnMut(&DynamicImage) -> Result<Vec<StripChar>, ScanError>,
+{
+    let mut lines = Vec::with_capacity(boxes.len());
+    for (b, strip) in boxes.iter().zip(strips) {
+        cancel.check()?;
+        let line_quad = quad_of(&b.oriented_box);
+        let Some(strip) = strip else {
+            lines.push(empty_line(line_quad));
+            continue;
+        };
+        let (w, h) = (strip.image.width(), strip.image.height());
+        let geometry = StripGeometry {
+            width: w,
+            height: h,
+            src_map: strip.src_map,
+            oriented: b.oriented_box,
+        };
+        let image = DynamicImage::ImageRgb8(strip.image);
+        let chars = recognize(&image)?;
+        drop(image);
+        let spans = words_rtl(&chars, w as f32);
+        let line_confidence = if chars.is_empty() {
+            0.0
+        } else {
+            chars.iter().map(|c| c.score).sum::<f32>() / chars.len() as f32
+        };
+        let words = spans
+            .into_iter()
+            .map(|s| RecognizedWord {
+                quad: geometry.quad(s.x0, s.x1),
+                level: word_level(s.confidence, s.gap_suspect),
+                confidence: s.confidence,
+                text: s.text,
+            })
+            .collect();
+        lines.push(RecognizedLine {
+            words,
+            direction: TextDirection::Rtl,
+            script: "Arab".to_string(),
+            line_confidence,
+            quad: geometry.quad(0.0, w as f32),
+        });
+    }
+    Ok(lines)
+}
+
+fn empty_line(quad: DocumentQuad) -> RecognizedLine {
+    RecognizedLine {
+        words: Vec::new(),
+        direction: TextDirection::Rtl,
+        script: "Arab".to_string(),
+        line_confidence: 0.0,
+        quad,
+    }
+}
+
+/// How strip pixels map back to the page: through the contour dewarp's
+/// per-pixel source map when there is one, otherwise along the oriented box
+/// the strip was cut from.
+struct StripGeometry {
+    width: u32,
+    height: u32,
+    src_map: Option<Vec<(f32, f32)>>,
+    oriented: OrientedRect,
+}
+
+impl StripGeometry {
+    /// Page quad of the strip columns `[x0, x1]` over the full strip height,
+    /// corners in visual order (top-left, top-right, bottom-right,
+    /// bottom-left).
+    fn quad(&self, x0: f32, x1: f32) -> DocumentQuad {
+        let w = self.width.max(1) as f32;
+        match &self.src_map {
+            Some(map) if map.len() == (self.width * self.height) as usize && self.height > 0 => {
+                let at = |x: f32, y: u32| {
+                    let col = (x.round().max(0.0) as u32).min(self.width - 1);
+                    let (sx, sy) = map[(y * self.width + col) as usize];
+                    DocumentPoint { x: sx, y: sy }
+                };
+                let bottom = self.height - 1;
+                DocumentQuad::from_corners([at(x0, 0), at(x1, 0), at(x1, bottom), at(x0, bottom)])
+            }
+            _ => {
+                let scale = self.oriented.width / w;
+                quad_of(&self.oriented.subspan(x0 * scale, x1 * scale))
+            }
+        }
+    }
+}
+
+fn quad_of(rect: &OrientedRect) -> DocumentQuad {
+    DocumentQuad::from_corners(rect.corners().map(|(x, y)| DocumentPoint { x, y }))
+}
+
+/// Characters that keep their left-to-right order inside an RTL line: Latin
+/// letters and digits, Arabic-Indic and Extended Arabic-Indic (Persian)
+/// digits.
+fn is_forward(c: char) -> bool {
+    is_latin_letter(c) || is_digit(c)
+}
+
+fn is_latin_letter(c: char) -> bool {
+    c.is_alphabetic() && (c as u32) < 0x0250
+}
+
+fn is_digit(c: char) -> bool {
+    c.is_ascii_digit()
+        || ('\u{0660}'..='\u{0669}').contains(&c)
+        || ('\u{06F0}'..='\u{06F9}').contains(&c)
+}
+
+fn is_european_digit_or_joiner(c: char) -> bool {
+    c.is_ascii_digit() || is_joiner(c)
+}
+
+/// Separators that stay inside a forward run when forward characters stand
+/// on both sides of them: `1.326`, `12/3`, `١٣٢٦٫٥`, `Paris'de`.
+fn is_joiner(c: char) -> bool {
+    matches!(
+        c,
+        '.' | ',' | ':' | '/' | '\'' | '\u{2019}' | '-' | '\u{066B}' | '\u{066C}'
+    )
+}
+
+/// Visual words of a strip: index ranges between whitespace firings.
+fn visual_words(chars: &[StripChar]) -> Vec<Range<usize>> {
+    let mut words = Vec::new();
+    let mut start = None;
+    for i in 0..=chars.len() {
+        let space = chars.get(i).is_none_or(|c| c.ch.is_whitespace());
+        match (start, space) {
+            (None, false) => start = Some(i),
+            (Some(s), true) => {
+                words.push(s..i);
+                start = None;
+            }
+            _ => {}
+        }
+    }
+    words
+}
+
+/// Indices of one visual word's characters in logical order: the word's
+/// units reversed, where a forward run (with joiners between forward
+/// characters) is one unit and every other character is a unit of its own.
+fn logical_letters(chars: &[StripChar], word: Range<usize>) -> Vec<usize> {
+    let mut units: Vec<Range<usize>> = Vec::new();
+    let mut i = word.start;
+    while i < word.end {
+        if is_forward(chars[i].ch) {
+            let mut j = i + 1;
+            while j < word.end
+                && (is_forward(chars[j].ch)
+                    || (is_joiner(chars[j].ch) && j + 1 < word.end && is_forward(chars[j + 1].ch)))
+            {
+                j += 1;
+            }
+            units.push(i..j);
+            i = j;
+        } else {
+            units.push(i..i + 1);
+            i += 1;
+        }
+    }
+    units.into_iter().rev().flatten().collect()
+}
+
+/// Logical order of the visual words. Words run right to left, except a
+/// visual span that starts and ends with a word holding a Latin letter and
+/// holds only such words and European numbers between them: that span is
+/// one left-to-right phrase (`Paris 1326 London`). A number at the edge of
+/// a Latin word is read with the Arabic text around it, so `sene 1326
+/// Paris'de` keeps its order.
+fn logical_word_order(chars: &[StripChar], words: &[Range<usize>]) -> Vec<usize> {
+    let latin = |w: &Range<usize>| {
+        chars[w.clone()]
+            .iter()
+            .all(|c| is_forward(c.ch) || is_joiner(c.ch))
+            && chars[w.clone()].iter().any(|c| is_latin_letter(c.ch))
+    };
+    let number = |w: &Range<usize>| {
+        chars[w.clone()]
+            .iter()
+            .all(|c| is_european_digit_or_joiner(c.ch))
+    };
+    let mut tokens: Vec<Range<usize>> = Vec::new();
+    let mut i = 0;
+    while i < words.len() {
+        if latin(&words[i]) {
+            let mut end = i;
+            let mut j = i + 1;
+            while j < words.len() && (latin(&words[j]) || number(&words[j])) {
+                if latin(&words[j]) {
+                    end = j;
+                }
+                j += 1;
+            }
+            tokens.push(i..end + 1);
+            i = end + 1;
+        } else {
+            tokens.push(i..i + 1);
+            i += 1;
+        }
+    }
+    tokens.into_iter().rev().flatten().collect()
+}
+
+/// Logical (reading) order of a strip's visual firings, each character with
+/// its own `at` and score; words are separated by one space that carries the
+/// first whitespace firing between them. Same order as `words_rtl`, one
+/// entry per character, for callers that place letters rather than words.
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) fn to_logical(chars: &[StripChar]) -> Vec<(char, f32, f32)> {
+    let words = visual_words(chars);
+    let order = logical_word_order(chars, &words);
+    let mut out = Vec::new();
+    for (k, &wi) in order.iter().enumerate() {
+        if k > 0 {
+            let gap = order[k - 1].min(wi);
+            let space = &chars[words[gap].end];
+            out.push((' ', space.at, space.score));
+        }
+        for i in logical_letters(chars, words[wi].clone()) {
+            out.push((chars[i].ch, chars[i].at, chars[i].score));
+        }
+    }
+    out
+}
+
+/// Median of the positive gaps between neighbouring firings of a line; a
+/// line without one gets the share of one character of the strip.
+fn median_gap(chars: &[StripChar]) -> f32 {
+    let mut gaps: Vec<f32> = chars
+        .windows(2)
+        .map(|w| w[1].at - w[0].at)
+        .filter(|g| *g > 0.0)
+        .collect();
+    if gaps.is_empty() {
+        return 1.0 / chars.len().max(1) as f32;
+    }
+    gaps.sort_by(f32::total_cmp);
+    let mid = gaps.len() / 2;
+    if gaps.len() % 2 == 0 {
+        (gaps[mid - 1] + gaps[mid]) * 0.5
+    } else {
+        gaps[mid]
+    }
+}
+
+/// Words of one strip in logical order. A word spans
+/// `[min(at) − d/2, max(at) + d/2]` of the strip width `strip_w`, where `d` is
+/// the line's median letter gap, clamped to the strip; its confidence is its
+/// lowest letter score; a letter gap above `GAP_FACTOR × d` marks it suspect.
+pub(crate) fn words_rtl(chars: &[StripChar], strip_w: f32) -> Vec<WordSpan> {
+    let words = visual_words(chars);
+    if words.is_empty() {
+        return Vec::new();
+    }
+    let d = median_gap(chars);
+    logical_word_order(chars, &words)
+        .into_iter()
+        .map(|wi| {
+            let range = words[wi].clone();
+            let letters = &chars[range.clone()];
+            let lo = letters.iter().map(|c| c.at).fold(f32::INFINITY, f32::min);
+            let hi = letters
+                .iter()
+                .map(|c| c.at)
+                .fold(f32::NEG_INFINITY, f32::max);
+            WordSpan {
+                text: logical_letters(chars, range)
+                    .into_iter()
+                    .map(|i| chars[i].ch)
+                    .collect(),
+                x0: (lo - d * 0.5).clamp(0.0, 1.0) * strip_w,
+                x1: (hi + d * 0.5).clamp(0.0, 1.0) * strip_w,
+                confidence: letters
+                    .iter()
+                    .map(|c| c.score)
+                    .fold(f32::INFINITY, f32::min),
+                gap_suspect: letters
+                    .windows(2)
+                    .any(|w| w[1].at - w[0].at > GAP_FACTOR * d),
+            }
+        })
+        .collect()
+}
+
+/// Grows a box across its reading direction by `VERTICAL_GROWTH`, half on
+/// each side, but never past the page: a side that meets the page edge stops
+/// there. The rect, oriented box and contour grow together; the contour
+/// points move away from the box's centre line.
+pub(crate) fn expand_vertically(b: &DetectedTextBox, width: u32, height: u32) -> DetectedTextBox {
+    let o = b.oriented_box;
+    let (sin, cos) = o.angle_radians.sin_cos();
+    let (nx, ny) = (-sin, cos);
+    let hh = o.height * 0.5;
+    let half_extent_y = (sin.abs() * o.width + cos.abs() * o.height) * 0.5;
+    let grow = o.height * VERTICAL_GROWTH * 0.5;
+    let room_top = (o.cy - half_extent_y).max(0.0);
+    let room_bottom = (height as f32 - (o.cy + half_extent_y)).max(0.0);
+    let per_y = cos.abs().max(1e-3);
+    let g_top = grow.min(room_top / per_y);
+    let g_bottom = grow.min(room_bottom / per_y);
+    let shift = (g_bottom - g_top) * 0.5;
+    let oriented_box = OrientedRect {
+        cx: o.cx + nx * shift,
+        cy: o.cy + ny * shift,
+        width: o.width,
+        height: o.height + g_top + g_bottom,
+        angle_radians: o.angle_radians,
+    };
+    let (max_x, max_y) = (width as f32, height as f32);
+    let contour = if hh > 0.0 {
+        b.contour
+            .chunks_exact(2)
+            .flat_map(|p| {
+                let d = (p[0] - o.cx) * nx + (p[1] - o.cy) * ny;
+                let g = if d < 0.0 { g_top } else { g_bottom };
+                let s = d / hh * g;
+                [
+                    (p[0] + nx * s).clamp(0.0, max_x),
+                    (p[1] + ny * s).clamp(0.0, max_y),
+                ]
+            })
+            .collect()
+    } else {
+        b.contour.clone()
+    };
+    let rect = Rect {
+        left: b.rect.left,
+        right: b.rect.right,
+        top: (b.rect.top as f32 - g_top).max(0.0).floor() as u32,
+        bottom: ((b.rect.bottom as f32 + g_bottom).min(max_y)).ceil() as u32,
+    };
+    DetectedTextBox {
+        rect,
+        oriented_box,
+        tight_box: b.tight_box,
+        contour,
+        score: b.score,
+    }
+}
+
+fn axis_box(rect: Rect, score: f32) -> DetectedTextBox {
+    let o = OrientedRect::axis_aligned(rect);
+    DetectedTextBox {
+        rect,
+        oriented_box: o,
+        tight_box: o,
+        contour: Vec::new(),
+        score,
+    }
+}
+
+fn median_height(boxes: &[DetectedTextBox]) -> f32 {
+    let mut h: Vec<f32> = boxes.iter().map(|b| b.rect.height() as f32).collect();
+    if h.is_empty() {
+        return 0.0;
+    }
+    h.sort_by(f32::total_cmp);
+    h[h.len() / 2]
+}
+
+/// Joins fragments of one printed line into one box: vertical overlap above
+/// `MERGE_OVERLAP` median heights and a horizontal gap below `MERGE_GAP`
+/// median heights. A joined box is axis-aligned and carries no contour, so
+/// its strip is cut along the box.
+pub(crate) fn merge_line_fragments(boxes: &[DetectedTextBox]) -> Vec<DetectedTextBox> {
+    let median = median_height(boxes);
+    let mut sorted: Vec<&DetectedTextBox> = boxes.iter().collect();
+    sorted.sort_by_key(|b| (b.rect.left, b.rect.top));
+    let mut lines: Vec<(Rect, Vec<&DetectedTextBox>)> = Vec::new();
+    for b in sorted {
+        let joined = lines.iter_mut().find(|(r, _)| {
+            let overlap = r.bottom.min(b.rect.bottom) as f32 - r.top.max(b.rect.top) as f32;
+            let gap =
+                (b.rect.left as f32 - r.right as f32).max(r.left as f32 - b.rect.right as f32);
+            overlap > MERGE_OVERLAP * median && gap < MERGE_GAP * median
+        });
+        match joined {
+            Some((r, members)) => {
+                r.union(b.rect);
+                members.push(b);
+            }
+            None => lines.push((b.rect, vec![b])),
+        }
+    }
+    lines
+        .into_iter()
+        .map(|(rect, members)| match members.as_slice() {
+            [only] => (*only).clone(),
+            _ => axis_box(rect, members.iter().map(|m| m.score).fold(0.0, f32::max)),
+        })
+        .collect()
+}
+
+/// Cuts a box taller than `SPLIT_HEIGHT` median heights into
+/// `round(height / median)` lines at the rows with the least ink near the
+/// expected line borders. Tilted boxes (over about 3°) are left whole: a
+/// horizontal projection does not follow their lines.
+pub(crate) fn split_tall_boxes(
+    boxes: Vec<DetectedTextBox>,
+    gray: &GrayImage,
+) -> Vec<DetectedTextBox> {
+    let median = median_height(&boxes);
+    if median <= 0.0 {
+        return boxes;
+    }
+    let mut out = Vec::with_capacity(boxes.len());
+    for b in boxes {
+        let h = b.rect.height() as f32;
+        if h <= SPLIT_HEIGHT * median || b.oriented_box.angle_radians.abs() > 0.05 {
+            out.push(b);
+            continue;
+        }
+        let parts = (h / median).round().max(2.0) as u32;
+        let ink = row_ink(gray, b.rect);
+        let mut cuts = vec![b.rect.top];
+        for k in 1..parts {
+            let expected = (h * k as f32 / parts as f32) as i64;
+            let window = (median * 0.5) as i64;
+            let lo = (expected - window).max(1) as usize;
+            let hi = ((expected + window) as usize).min(ink.len().saturating_sub(1));
+            let row = (lo..=hi.max(lo))
+                .filter(|&r| r < ink.len())
+                .min_by_key(|&r| (ink[r], (r as i64 - expected).abs()))
+                .unwrap_or(expected as usize);
+            cuts.push(b.rect.top + row as u32);
+        }
+        cuts.push(b.rect.bottom);
+        for pair in cuts.windows(2) {
+            if pair[1] > pair[0] {
+                out.push(axis_box(
+                    Rect {
+                        left: b.rect.left,
+                        right: b.rect.right,
+                        top: pair[0],
+                        bottom: pair[1],
+                    },
+                    b.score,
+                ));
+            }
+        }
+    }
+    out
+}
+
+fn row_ink(gray: &GrayImage, rect: Rect) -> Vec<u32> {
+    let (w, h) = gray.dimensions();
+    (rect.top..rect.bottom.min(h))
+        .map(|y| {
+            (rect.left..rect.right.min(w))
+                .filter(|&x| gray.get_pixel(x, y)[0] < INK_LUMA)
+                .count() as u32
+        })
+        .collect()
+}
+
+/// Reading order: rows top to bottom (boxes whose centres lie within half
+/// the smaller height share a row), right to left within a row.
+pub(crate) fn reading_order(mut boxes: Vec<DetectedTextBox>) -> Vec<DetectedTextBox> {
+    let cy = |b: &DetectedTextBox| (b.rect.top + b.rect.bottom) as f32 * 0.5;
+    boxes.sort_by(|a, b| cy(a).total_cmp(&cy(b)));
+    let mut rows: Vec<Vec<DetectedTextBox>> = Vec::new();
+    for b in boxes {
+        match rows.last_mut() {
+            Some(row)
+                if (cy(&b) - cy(&row[0])).abs()
+                    < b.rect.height().min(row[0].rect.height()) as f32 * 0.5 =>
+            {
+                row.push(b)
+            }
+            _ => rows.push(vec![b]),
+        }
+    }
+    rows.into_iter()
+        .flat_map(|mut row| {
+            row.sort_by(|a, b| b.rect.right.cmp(&a.rect.right));
+            row
+        })
+        .collect()
+}
+
+/// Line boxes of a page: detector boxes grown across the line, fragments
+/// joined, stacked lines cut apart, then put in reading order.
+pub(crate) fn line_boxes(boxes: &[DetectedTextBox], gray: &GrayImage) -> Vec<DetectedTextBox> {
+    let (w, h) = gray.dimensions();
+    let grown: Vec<DetectedTextBox> = boxes.iter().map(|b| expand_vertically(b, w, h)).collect();
+    reading_order(split_tall_boxes(merge_line_fragments(&grown), gray))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Visual firings of `visual` (left to right) evenly spaced from 0.05
+    /// with `step`, all with `score`.
+    fn firings(visual: &str, step: f32, score: f32) -> Vec<StripChar> {
+        visual
+            .chars()
+            .enumerate()
+            .map(|(i, ch)| StripChar {
+                ch,
+                score,
+                at: 0.05 + i as f32 * step,
+            })
+            .collect()
+    }
+
+    fn logical_text(chars: &[StripChar]) -> String {
+        to_logical(chars).into_iter().map(|(c, _, _)| c).collect()
+    }
+
+    #[test]
+    fn logical_order_reverses_words_and_letters() {
+        // Logical "کتاب جدید" fires right to left: "دیدج باتک".
+        let chars = firings("دیدج باتک", 0.1, 0.9);
+        let logical = to_logical(&chars);
+        assert_eq!(logical.iter().map(|t| t.0).collect::<String>(), "کتاب جدید");
+        // Each letter keeps its own firing position.
+        assert_eq!(logical[0].0, 'ک');
+        assert!((logical[0].1 - chars[8].at).abs() < 1e-6);
+        assert_eq!(logical[4].0, ' ');
+        assert!((logical[4].1 - chars[4].at).abs() < 1e-6);
+    }
+
+    #[test]
+    fn digit_run_stays_ltr_in_logical_order() {
+        // A year printed left to right fires in that order; the Arabic word
+        // to its right fires reversed.
+        assert_eq!(logical_text(&firings("١٣٢٦ هنس", 0.1, 0.9)), "سنه ١٣٢٦");
+        assert_eq!(logical_text(&firings("۱۳۲۶ هنس", 0.1, 0.9)), "سنه ۱۳۲۶");
+        assert_eq!(
+            logical_text(&firings("١٣٢٦٫٥ هنس", 0.05, 0.9)),
+            "سنه ١٣٢٦٫٥"
+        );
+        // Review focus: "sene 1326 Paris'de" in an Ottoman line.
+        assert_eq!(
+            logical_text(&firings("Paris'de 1326 هنس", 0.04, 0.9)),
+            "سنه 1326 Paris'de"
+        );
+        // A Latin phrase keeps its word order.
+        assert_eq!(
+            logical_text(&firings("Paris 1326 London هنس", 0.04, 0.9)),
+            "سنه Paris 1326 London"
+        );
+        // Word boxes follow the same order: the year's box is the left one.
+        let words = words_rtl(&firings("١٣٢٦ هنس", 0.1, 0.9), 1000.0);
+        assert_eq!(words[0].text, "سنه");
+        assert_eq!(words[1].text, "١٣٢٦");
+        assert!(words[1].x1 < words[0].x0 + 1.0);
+    }
+
+    #[test]
+    fn single_letter_word_keeps_box() {
+        // Logical "و کتاب" fires as "باتک و".
+        let words = words_rtl(&firings("باتک و", 0.1, 0.9), 1000.0);
+        assert_eq!(words.len(), 2);
+        assert_eq!(words[0].text, "و");
+        let w = &words[0];
+        assert!(
+            (w.x0 - 500.0).abs() < 1e-3 && (w.x1 - 600.0).abs() < 1e-3,
+            "{w:?}"
+        );
+    }
+
+    #[test]
+    fn empty_strip_yields_no_words() {
+        assert!(words_rtl(&[], 100.0).is_empty());
+        assert!(to_logical(&[]).is_empty());
+        assert!(words_rtl(&firings("   ", 0.1, 0.9), 100.0).is_empty());
+    }
+
+    #[test]
+    fn word_box_spans_min_max_at_with_half_gap() {
+        // at 0.05, 0.15 | space 0.25 | 0.35, 0.45; median gap 0.1.
+        let words = words_rtl(&firings("دج با", 0.1, 0.9), 1000.0);
+        assert_eq!(words.len(), 2);
+        // Logical first word is the visual right one.
+        assert_eq!(words[0].text, "اب");
+        assert!((words[0].x0 - 300.0).abs() < 1e-3, "{:?}", words[0]);
+        assert!((words[0].x1 - 500.0).abs() < 1e-3, "{:?}", words[0]);
+        assert_eq!(words[1].text, "جد");
+        assert!((words[1].x0 - 0.0).abs() < 1e-3, "{:?}", words[1]);
+        assert!((words[1].x1 - 200.0).abs() < 1e-3, "{:?}", words[1]);
+    }
+
+    #[test]
+    fn word_confidence_is_min_letter_score() {
+        let mut chars = firings("باتک", 0.1, 0.95);
+        chars[2].score = 0.61;
+        let words = words_rtl(&chars, 100.0);
+        assert_eq!(words.len(), 1);
+        assert!((words[0].confidence - 0.61).abs() < 1e-6);
+        assert_eq!(
+            word_level(words[0].confidence, words[0].gap_suspect),
+            WordLevel::Check
+        );
+        assert_eq!(word_level(0.9, false), WordLevel::Ok);
+        assert_eq!(word_level(0.80, false), WordLevel::Ok);
+        assert_eq!(word_level(0.44, false), WordLevel::Unreadable);
+        assert_eq!(word_level(0.3, true), WordLevel::Unreadable);
+    }
+
+    #[test]
+    fn wide_gap_marks_check() {
+        // Letters 0.05 apart, then one gap of 0.3 inside the second word.
+        let mut chars = firings("دج باتک", 0.05, 0.95);
+        for c in chars.iter_mut().skip(6) {
+            c.at += 0.3;
+        }
+        let words = words_rtl(&chars, 100.0);
+        let gapped = words.iter().find(|w| w.text == "کتاب").expect("word");
+        assert!(gapped.gap_suspect, "{gapped:?}");
+        assert_eq!(
+            word_level(gapped.confidence, gapped.gap_suspect),
+            WordLevel::Check
+        );
+        let plain = words.iter().find(|w| w.text == "جد").expect("word");
+        assert!(!plain.gap_suspect);
+        assert_eq!(
+            word_level(plain.confidence, plain.gap_suspect),
+            WordLevel::Ok
+        );
+    }
+
+    fn rect_box(left: u32, top: u32, right: u32, bottom: u32) -> DetectedTextBox {
+        let rect = Rect {
+            left,
+            top,
+            right,
+            bottom,
+        };
+        let mut b = axis_box(rect, 0.9);
+        b.contour = vec![
+            left as f32,
+            top as f32,
+            right as f32,
+            top as f32,
+            right as f32,
+            bottom as f32,
+            left as f32,
+            bottom as f32,
+        ];
+        b
+    }
+
+    #[test]
+    fn vertical_expand_clamped_to_page() {
+        // 40 px tall box: 3 px growth per side in the open.
+        let open = expand_vertically(&rect_box(10, 100, 200, 140), 300, 400);
+        assert!((open.oriented_box.height - 46.0).abs() < 1e-3);
+        assert!((open.oriented_box.cy - 120.0).abs() < 1e-3);
+        assert_eq!((open.rect.top, open.rect.bottom), (97, 143));
+        assert!((open.contour[1] - 97.0).abs() < 1e-3 && (open.contour[5] - 143.0).abs() < 1e-3);
+        // 1 px from the top edge: the top side stops at the page.
+        let top = expand_vertically(&rect_box(10, 1, 200, 41), 300, 400);
+        assert_eq!(top.rect.top, 0);
+        assert!(
+            (top.oriented_box.height - 44.0).abs() < 1e-3,
+            "{:?}",
+            top.oriented_box
+        );
+        assert!(top.oriented_box.cy - top.oriented_box.height * 0.5 >= -1e-3);
+        assert!(top.contour.iter().all(|v| *v >= 0.0));
+        // Flush with the bottom edge: no growth below.
+        let bottom = expand_vertically(&rect_box(10, 360, 200, 400), 300, 400);
+        assert_eq!(bottom.rect.bottom, 400);
+        assert!(bottom.oriented_box.cy + bottom.oriented_box.height * 0.5 <= 400.0 + 1e-3);
+        assert!(
+            bottom
+                .contour
+                .iter()
+                .skip(1)
+                .step_by(2)
+                .all(|y| *y <= 400.0)
+        );
+    }
+
+    #[test]
+    fn fragments_of_one_line_merge_and_rows_read_right_to_left() {
+        let boxes = vec![
+            rect_box(300, 10, 500, 50),
+            rect_box(520, 12, 700, 52),
+            rect_box(100, 100, 700, 140),
+            rect_box(20, 10, 120, 50),
+        ];
+        let merged = reading_order(merge_line_fragments(&boxes));
+        // 300–700 is one line (gap 20 < 60); the 20–120 box is 180 px away.
+        assert_eq!(merged.len(), 3);
+        assert_eq!((merged[0].rect.left, merged[0].rect.right), (300, 700));
+        assert_eq!((merged[1].rect.left, merged[1].rect.right), (20, 120));
+        assert_eq!(merged[2].rect.top, 100);
+    }
+
+    #[test]
+    fn tall_box_splits_at_the_blank_row() {
+        // Two ink bands (rows 10–30 and 50–70) inside one 80 px box; the
+        // other boxes set the median height to 40.
+        let mut gray = GrayImage::from_pixel(200, 300, image::Luma([255]));
+        for y in (10..30).chain(50..70) {
+            for x in 0..200 {
+                gray.put_pixel(x, y, image::Luma([0]));
+            }
+        }
+        let boxes = vec![
+            rect_box(0, 0, 200, 80),
+            rect_box(0, 100, 200, 140),
+            rect_box(0, 150, 200, 190),
+        ];
+        let out = split_tall_boxes(boxes, &gray);
+        assert_eq!(out.len(), 4);
+        let cut = out[0].rect.bottom;
+        assert!((30..50).contains(&cut), "cut at {cut}");
+        assert_eq!(out[1].rect.top, cut);
+    }
+
+    #[test]
+    fn cancel_between_lines() {
+        let boxes = vec![rect_box(0, 0, 100, 20), rect_box(0, 30, 100, 50)];
+        let strip = || {
+            Some(DewarpedStrip {
+                image: image::RgbImage::new(96, 48),
+                src_map: None,
+            })
+        };
+        let cancel = CancelToken::new();
+        let mut calls = 0;
+        let result = recognize_strips(&boxes, vec![strip(), strip()], &cancel, |_| {
+            calls += 1;
+            cancel.cancel();
+            Ok(firings("باتک", 0.1, 0.9))
+        });
+        assert!(matches!(result, Err(ScanError::Cancelled)), "{result:?}");
+        assert_eq!(calls, 1);
+    }
+
+    #[test]
+    fn low_confidence_line_is_kept_with_words_and_boxes() {
+        let boxes = vec![rect_box(100, 0, 300, 20)];
+        let strip = Some(DewarpedStrip {
+            image: image::RgbImage::new(1000, 48),
+            src_map: None,
+        });
+        let cancel = CancelToken::new();
+        let lines = recognize_strips(&boxes, vec![strip], &cancel, |_| {
+            Ok(firings("دج با", 0.1, 0.35))
+        })
+        .expect("lines");
+        assert_eq!(lines.len(), 1);
+        let line = &lines[0];
+        assert_eq!(line.direction, TextDirection::Rtl);
+        assert_eq!(line.script, "Arab");
+        assert_eq!(line.words.len(), 2);
+        assert!(line.words.iter().all(|w| w.level == WordLevel::Unreadable));
+        // Strip pixels 300–500 of 1000 map onto page x 160–200 of the box.
+        let q = &line.words[0].quad;
+        assert!(
+            (q.top_left.x - 160.0).abs() < 1e-3 && (q.top_right.x - 200.0).abs() < 1e-3,
+            "{q:?}"
+        );
+    }
+
+    #[test]
+    fn missing_models_are_a_model_error_without_paths() {
+        let models = OtaOcrModels {
+            detector: "/nonexistent/det.mnn".into(),
+            recognizer: "/nonexistent/rec.mnn".into(),
+            keys: "/nonexistent/keys.txt".into(),
+        };
+        let err = recognize_ottoman_page(
+            models,
+            "/nonexistent/page.png".into(),
+            "ottoman-print".into(),
+            CancelToken::new(),
+        )
+        .expect_err("missing models");
+        match err {
+            ScanError::Model { reason } => assert!(!reason.contains("nonexistent"), "{reason}"),
+            other => panic!("{other:?}"),
+        }
+    }
+}

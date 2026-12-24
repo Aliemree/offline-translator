@@ -59,31 +59,47 @@ pub struct RecognizedPage {
 /// Visual (left-to-right) order of a right-to-left `text`, and the logical
 /// order of a visual string: the same operation both ways.
 ///
-/// Runs of Latin letters, digits, spaces and the shared punctuation
-/// `: * . / % + -` keep their order; every other character is a unit of its
-/// own; the units are then reversed. This is the rule the RTL recognizer uses
-/// to turn its visual output into logical text, so applying it again gives
-/// back the order of the recognizer's per-character firings, and numbers or
-/// Latin words inside an Arabic or Ottoman line stay readable ("1290", not
-/// "0921").
+/// Two kinds of run keep their order: runs of Latin letters, ASCII digits,
+/// spaces and the shared punctuation `: * . / % + -` (the RTL recognizer's
+/// own visual-to-logical rule), and runs of Arabic-Indic or Extended
+/// Arabic-Indic digits with a single separator (`. , : / -`, U+066B, U+066C)
+/// between two of them, as `book_ocr::restore_eastern_digit_runs` leaves
+/// them. Every other character is a unit of its own; the units are then
+/// reversed. Applied to a recognized line this gives back the order of the
+/// recognizer's per-character firings, and numbers or Latin words inside an
+/// Arabic or Ottoman line stay readable ("1290" and "١٢٩٠", not "0921").
 pub(crate) fn rtl_reorder(text: &str) -> String {
-    fn keeps_order(c: char) -> bool {
+    fn latin_run(c: char) -> bool {
         c.is_ascii_alphanumeric() || matches!(c, ' ' | ':' | '*' | '.' | '/' | '%' | '+' | '-')
     }
-    let mut units: Vec<&str> = Vec::new();
-    let mut run_start: Option<usize> = None;
-    for (i, c) in text.char_indices() {
-        if keeps_order(c) {
-            run_start.get_or_insert(i);
-            continue;
-        }
-        if let Some(start) = run_start.take() {
-            units.push(&text[start..i]);
-        }
-        units.push(&text[i..i + c.len_utf8()]);
+    fn eastern(c: char) -> bool {
+        ('\u{0660}'..='\u{0669}').contains(&c) || ('\u{06F0}'..='\u{06F9}').contains(&c)
     }
-    if let Some(start) = run_start {
-        units.push(&text[start..]);
+    fn separator(c: char) -> bool {
+        matches!(c, '.' | ',' | ':' | '/' | '-' | '\u{066B}' | '\u{066C}')
+    }
+    let chars: Vec<(usize, char)> = text.char_indices().collect();
+    let end_of = |k: usize| chars.get(k).map_or(text.len(), |&(i, _)| i);
+    let mut units: Vec<&str> = Vec::new();
+    let mut k = 0;
+    while k < chars.len() {
+        let c = chars[k].1;
+        let mut j = k + 1;
+        if eastern(c) {
+            while j < chars.len()
+                && (eastern(chars[j].1)
+                    || (separator(chars[j].1)
+                        && chars.get(j + 1).is_some_and(|&(_, n)| eastern(n))))
+            {
+                j += 1;
+            }
+        } else if latin_run(c) {
+            while j < chars.len() && latin_run(chars[j].1) {
+                j += 1;
+            }
+        }
+        units.push(&text[chars[k].0..end_of(j)]);
+        k = j;
     }
     units.into_iter().rev().collect()
 }
@@ -102,6 +118,17 @@ mod tests {
     }
 
     #[test]
+    fn eastern_arabic_digit_runs_keep_their_order() {
+        assert_eq!(rtl_reorder("سنه ١٣٢٦"), "١٣٢٦ هنس");
+        assert_eq!(rtl_reorder("سنه ۱۳۲۶"), "۱۳۲۶ هنس");
+        assert_eq!(rtl_reorder("١٣٢٦٫٥"), "١٣٢٦٫٥");
+        assert_eq!(rtl_reorder("ماده ١٢ و ٣"), "٣ و ١٢ هدام");
+        // Engine output for a line fired as "١٢/٣ ماده", after the digit
+        // runs are restored.
+        assert_eq!(rtl_reorder("ماده ١٢/٣"), "١٢/٣ هدام");
+    }
+
+    #[test]
     fn reorder_is_its_own_inverse() {
         for text in [
             "سنة 1290",
@@ -109,6 +136,8 @@ mod tests {
             "كتاب PDF جديد",
             "a-b ك/2",
             "عثمانلى ۱۲۹۰",
+            "سنه ١٣٢٦٫٥ و 1290",
+            "١٢/٣ ٤٥",
         ] {
             assert_eq!(rtl_reorder(&rtl_reorder(text)), text, "{text}");
         }
