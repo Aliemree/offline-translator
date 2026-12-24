@@ -375,16 +375,16 @@ class ScanRepository(
   /**
    * Marks page [pageId] as deleted pending an undo ([pending] true) or brings it back (false).
    * A marked page is deleted for good by [deletePage], or by [repairAtStartup] when the process
-   * ends first. A mark is refused, and false returned, while the session is not a draft.
+   * ends first. Both the mark and bringing the page back are refused, and false returned, while
+   * the session is not a draft: an export writes the pages as they were when it started, so a page
+   * marked then is not in the PDF and cannot come back until the export ends.
    */
   suspend fun markPendingDelete(
     pageId: String,
     pending: Boolean,
   ): Boolean {
     var changed = false
-    // A mark needs a draft: an export may already be writing the page. Bringing a page back is
-    // always allowed; an export that started meanwhile has left it out.
-    update(pageId, draftOnly = pending) { page ->
+    update(pageId, draftOnly = true) { page ->
       val at = if (pending) page.pendingDeleteAt ?: clock() else null
       changed = true
       if (at == page.pendingDeleteAt) null else page.copy(pendingDeleteAt = at)

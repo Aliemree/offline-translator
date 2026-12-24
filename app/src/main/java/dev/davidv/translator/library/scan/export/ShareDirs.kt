@@ -8,7 +8,9 @@ import java.util.UUID
  * Directories for files handed to other apps. Each share gets a directory of its own, because a
  * receiving app (mail, messaging) may read the file long after the share sheet closed: a later
  * share must not delete it. Directories older than [MAX_AGE_MS] are removed when a new one is
- * made, so a shared personal document does not stay in the cache for long.
+ * made. Without a later share a copy stays until the app's start-up sweep of its scratch
+ * directory ([dev.davidv.translator.storage.TempFileJanitor], files older than 24 hours) or until
+ * the system clears the app's cache.
  */
 internal object ShareDirs {
   /** How long a shared file stays readable for the app it was sent to. */

@@ -83,6 +83,9 @@ enum class CaptureMessage {
 
   /** "Always accept" was chosen; the message offers to undo it. */
   OUTLINE_CHECK_OFF,
+
+  /** The session's pages are being exported, so a change to them was not made. */
+  PAGES_LOCKED,
 }
 
 /**

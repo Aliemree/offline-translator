@@ -199,7 +199,16 @@ class PageEditorViewModel(
       for ((pageId, marked) in deleteMarks) {
         var stored = true
         storageAction { stored = repo.markPendingDelete(pageId, marked) }?.let { mutableMessage.value = it }
-        if (!stored && marked) showAgain(pageId)
+        if (!stored) {
+          if (marked) {
+            showAgain(pageId)
+          } else {
+            // The export started before the undo was stored and has left the page out: the page
+            // stays deleted, and the user is told why.
+            hide(pageId)
+            mutableMessage.value = CaptureMessage.PAGES_LOCKED
+          }
+        }
       }
     }
     work.launch {
@@ -243,7 +252,14 @@ class PageEditorViewModel(
       }
     publish()
     // A page whose delete finishes before this write is left out of the stored order.
-    work.launch { guarded { repo.reorder(sessionId, order, skipDeleted = true) } }
+    work.launch {
+      val stored = guarded { repo.reorder(sessionId, order, skipDeleted = true) }
+      if (stored == false) {
+        // The export started first and keeps the stored order: the editor shows that order again.
+        guarded { repo.pages(sessionId) }?.let(::applyRows)
+        mutableMessage.value = CaptureMessage.PAGES_LOCKED
+      }
+    }
   }
 
   fun moveToFront(pageId: String) = move(pageId, 0)
@@ -279,7 +295,7 @@ class PageEditorViewModel(
               else -> null
             }
           }
-        } ?: return@launch
+        } ?: return@launch refusedIfExported()
       applyRow(updated)
     }
   }
@@ -311,9 +327,18 @@ class PageEditorViewModel(
    */
   fun delete(pageId: String) {
     if (!editable()) return
+    if (!hide(pageId)) return
+    deleteMarks.trySend(pageId to true)
+  }
+
+  /**
+   * Hides page [pageId] and adds it to the deletes waiting for the undo window, which starts again.
+   * Returns false when the page is not shown. The page's delete mark is stored by the caller.
+   */
+  private fun hide(pageId: String): Boolean {
     val ids =
       synchronized(lock) {
-        if (rows.none { it.id == pageId } || pageId in hidden) return
+        if (rows.none { it.id == pageId } || pageId in hidden) return false
         hidden += pageId
         cancelRun(pageId)
         pending?.timer?.cancel()
@@ -332,13 +357,20 @@ class PageEditorViewModel(
         pending = batch
         ids
       }
-    deleteMarks.trySend(pageId to true)
     mutablePendingDeletes.value = ids
     publish()
+    return true
   }
 
-  /** Brings back every page whose delete is still waiting. */
+  /**
+   * Brings back every page whose delete is still waiting. While the session is exported the
+   * export has already left those pages out, so they stay deleted and the user is told so.
+   */
   fun undoDelete() {
+    if (!editable()) {
+      mutableMessage.value = CaptureMessage.PAGES_LOCKED
+      return
+    }
     val undone =
       synchronized(lock) {
         val current = pending ?: return
@@ -397,7 +429,7 @@ class PageEditorViewModel(
           repo.editPage(pageId) { page ->
             change(page)?.copy(processedName = null, processedVersion = page.processedVersion + 1)
           }
-        } ?: return@launch
+        } ?: return@launch refusedIfExported()
       applyRow(updated)
     }
   }
@@ -436,6 +468,13 @@ class PageEditorViewModel(
 
   /** Whether the user may change pages now; changes made while it is false are dropped. */
   private fun editable(): Boolean = mutableEditLock.value == EditorLock.EDITABLE
+
+  /** Tells the user a change was not made when the repository refused it because of an export. */
+  private suspend fun refusedIfExported() {
+    if (guarded { repo.session(sessionId) }?.state == ScanState.EXPORTING.name) {
+      mutableMessage.value = CaptureMessage.PAGES_LOCKED
+    }
+  }
 
   /** Shows page [pageId] again after its delete mark was refused. */
   private fun showAgain(pageId: String) {

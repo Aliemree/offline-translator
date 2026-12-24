@@ -12,6 +12,7 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import dev.davidv.translator.R
 import dev.davidv.translator.TranslatorApplication
+import dev.davidv.translator.library.data.ScanPageEntity
 import dev.davidv.translator.library.scan.engine.ScanEngine
 import dev.davidv.translator.library.scan.session.ScanKind
 import dev.davidv.translator.library.scan.session.ScanRepository
@@ -184,28 +185,38 @@ class ExportViewModel(
 
   init {
     viewModelScope.launch {
-      load()
-      runner.progress(sessionId).collectLatest { p -> mutableState.update { it.copy(progress = p) } }
+      // A result made from pages changed since is dropped before the progress is shown, so the
+      // screen never offers an outdated PDF.
+      dropStaleResult()
+      // Progress is followed on its own: the size estimates below wait behind the export's own
+      // jobs on the heavy-work queue and must not hold the progress back.
+      launch { runner.progress(sessionId).collectLatest { p -> mutableState.update { it.copy(progress = p) } } }
+      load()?.let { (session, pages) -> launch { estimate(session, pages.mapNotNull { it.processedName }, pages.size) } }
     }
     viewModelScope.launch {
       repo.observeSession(sessionId).collect { stored -> mutableState.update { it.copy(draft = stored?.state == ScanState.DRAFT.name) } }
     }
   }
 
-  private suspend fun load() {
+  /** Clears a finished export of this draft whose pages have changed since it was written. */
+  private suspend fun dropStaleResult() {
+    val last = runner.current(sessionId) as? ExportProgress.Done ?: return
+    val session = repo.session(sessionId) ?: return
+    if (session.state == ScanState.DRAFT.name && last.result.pageStamp != pageStamp(repo.pages(sessionId))) {
+      runner.clear(sessionId)
+    }
+  }
+
+  /** Reads the session into the state; returns it with its pages, or null when it is gone. */
+  private suspend fun load(): Pair<String, List<ScanPageEntity>>? {
     val session = repo.session(sessionId)
     if (session == null) {
       // A session finished into the library still shows its result; without one there is nothing to show.
       val finished = runner.current(sessionId)
-      mutableState.update { it.copy(loaded = true, missing = finished !is ExportProgress.Done, progress = finished) }
-      return
+      mutableState.update { it.copy(loaded = true, missing = finished !is ExportProgress.Done) }
+      return null
     }
-    val all = repo.pages(sessionId)
-    val pages = all.filter { it.pendingDeleteAt == null }
-    val last = runner.current(sessionId)
-    if (last is ExportProgress.Done && session.state == ScanState.DRAFT.name && last.result.pageStamp != pageStamp(all)) {
-      runner.clear(sessionId)
-    }
+    val pages = repo.pages(sessionId).filter { it.pendingDeleteAt == null }
     val originals =
       withContext(Dispatchers.IO) {
         pages.sumOf { repo.files.original(session, it.originalName).length() }
@@ -220,11 +231,10 @@ class ExportViewModel(
         addToLibrary = savedState[KEY_LIBRARY] ?: true,
         pageCount = pages.size,
         originalsBytes = originals,
-        progress = runner.current(sessionId),
         draft = session.state == ScanState.DRAFT.name,
       )
     }
-    estimate(session.id, pages.mapNotNull { it.processedName }, pages.size)
+    return session.id to pages
   }
 
   private suspend fun estimate(

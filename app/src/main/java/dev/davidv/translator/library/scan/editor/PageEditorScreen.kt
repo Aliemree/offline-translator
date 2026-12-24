@@ -201,10 +201,11 @@ internal fun PageEditorScreen(
   // Messages not yet shown outlive a rotation: the view model counts them as shown once handed over.
   var heldBars by rememberSaveable { mutableStateOf(ArrayList<String>()) }
   val bars = remember(snackbar, barScope) { EditorBars(snackbar, barScope, heldBars) { heldBars = it } }
-  LaunchedEffect(pendingDeletes) {
+  LaunchedEffect(pendingDeletes, locked) {
     // The undo bar stays while the deletes can be undone; when they are undone or committed the
-    // messages held back meanwhile are shown.
-    if (pendingDeletes.isEmpty()) {
+    // messages held back meanwhile are shown. While the pages are exported a delete cannot be
+    // undone (the PDF already leaves the page out), so the bar is not offered.
+    if (pendingDeletes.isEmpty() || locked) {
       bars.undoClosed()
       return@LaunchedEffect
     }
@@ -212,9 +213,16 @@ internal fun PageEditorScreen(
   }
   val noSpace = stringResource(R.string.scan_no_space)
   val writeFailed = stringResource(R.string.scan_write_failed)
+  val changeRefused = stringResource(R.string.scan_editor_change_refused)
   LaunchedEffect(message) {
     val shown = message ?: return@LaunchedEffect
-    bars.show(if (shown == CaptureMessage.NO_SPACE) noSpace else writeFailed, SnackbarDuration.Short)
+    val text =
+      when (shown) {
+        CaptureMessage.NO_SPACE -> noSpace
+        CaptureMessage.PAGES_LOCKED -> changeRefused
+        else -> writeFailed
+      }
+    bars.show(text, if (shown == CaptureMessage.PAGES_LOCKED) SnackbarDuration.Long else SnackbarDuration.Short)
     viewModel.messageShown()
   }
   val currentNoticeShown by rememberUpdatedState(onNoticeShown)

@@ -1091,15 +1091,19 @@ class ScanRepositoryTest {
     }
 
   @Test
-  fun undoOfADeleteIsAllowedWhileExported() =
+  fun undoOfADeleteIsRefusedWhileExported() =
     runBlocking {
       val session = repo.createSession(ScanKind.DOCUMENT, "Scan")
       val page = capture(session.id)
       repo.markPendingDelete(page.id, pending = true)
       repo.setState(session.id, ScanState.EXPORTING)
 
-      assertTrue(repo.markPendingDelete(page.id, pending = false))
+      // The export has left the page out; it cannot come back into a PDF already being written.
+      assertFalse(repo.markPendingDelete(page.id, pending = false))
+      assertNotNull(pages(session.id).single().pendingDeleteAt)
 
+      repo.setState(session.id, ScanState.DRAFT)
+      assertTrue(repo.markPendingDelete(page.id, pending = false))
       assertNull(pages(session.id).single().pendingDeleteAt)
     }
 }

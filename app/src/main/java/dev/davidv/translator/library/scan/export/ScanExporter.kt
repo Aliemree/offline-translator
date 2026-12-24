@@ -3,6 +3,7 @@ package dev.davidv.translator.library.scan.export
 import android.util.Log
 import dev.davidv.translator.library.ImportResult
 import dev.davidv.translator.library.LibraryRepository
+import dev.davidv.translator.library.data.BookEntity
 import dev.davidv.translator.library.data.BookOrigin
 import dev.davidv.translator.library.data.ScanPageEntity
 import dev.davidv.translator.library.data.ScanSessionEntity
@@ -30,6 +31,7 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.json.JSONException
 import org.json.JSONObject
 import uniffi.bindings.CancelToken
 import uniffi.bindings.PageEncoding
@@ -206,15 +208,17 @@ class ScanExporter(
       currentCoroutineContext().ensureActive()
       val origin = if (session.scanKind == ScanKind.HANDWRITING) BookOrigin.HANDWRITING else BookOrigin.SCAN
       return withContext(NonCancellable) {
-        // An earlier export of this session may have imported its book just before the process ended.
-        library.scanBook(session.id)?.let { earlier ->
+        // An earlier export of this session may have imported its book just before the process
+        // ended. It stands for this export only when made from the same pages; after edits in the
+        // restored draft the new PDF becomes a book of its own.
+        library.scanBook(session.id)?.takeIf { madeFrom(it, stamp) }?.let { earlier ->
           output.delete()
           finish(earlier.id)
           return@withContext ExportProgress.Done(
             ExportResult(earlier.id, library.bookFile(earlier), total, unsearchable, alreadyInLibrary = true, pageStamp = stamp),
           )
         }
-        when (val imported = library.importScan(output, options.title, origin, originMeta(total))) {
+        when (val imported = library.importScan(output, options.title, origin, originMeta(total, stamp))) {
           is ImportResult.Imported -> {
             finish(imported.bookId)
             val book = library.book(imported.bookId)
@@ -305,13 +309,28 @@ class ScanExporter(
         subject = subject,
       )
 
-    private fun originMeta(total: Int): String =
+    private fun originMeta(
+      total: Int,
+      stamp: List<String>,
+    ): String =
       JSONObject()
         .put("sessionId", session.id)
         .put("kind", session.kind)
         .put("pages", total)
         .put("preset", options.preset.name)
+        .put(META_PAGE_STAMP, stamp.joinToString(","))
         .toString()
+
+    /** True when [book]'s origin data says it was made from the pages of [stamp]. */
+    private fun madeFrom(
+      book: BookEntity,
+      stamp: List<String>,
+    ): Boolean =
+      try {
+        JSONObject(book.originMeta ?: "{}").optString(META_PAGE_STAMP, "") == stamp.joinToString(",")
+      } catch (e: JSONException) {
+        false
+      }
 
     /**
      * Aborts the writer, removes what it wrote and returns the session to a draft. Each step runs
@@ -377,6 +396,9 @@ class ScanExporter(
     /** Pages whose encoded size the space estimate averages. */
     private const val ESTIMATE_SAMPLE = 3
     private const val TAG = "ScanExporter"
+
+    /** Origin-data key of the pages a scan book was made from (see [pageStamp]). */
+    private const val META_PAGE_STAMP = "pageStamp"
 
     /** Black and white pages are stored as bilevel PNGs, every other mode as JPEG. */
     private fun encodingOf(processedName: String?): PageEncoding =

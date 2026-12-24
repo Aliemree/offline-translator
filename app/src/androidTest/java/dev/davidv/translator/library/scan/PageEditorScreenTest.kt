@@ -232,6 +232,38 @@ class PageEditorScreenTest {
   }
 
   @Test
+  fun undoBarIsWithdrawnWhileThePagesAreExported() {
+    val viewModel = newViewModel()
+    compose.setContent {
+      MaterialTheme {
+        Sized(PHONE) {
+          PageEditorScreen(
+            viewModel = viewModel,
+            onAddCapture = {},
+            onAddGallery = {},
+            onExport = {},
+            onRecapture = {},
+            onPreview = {},
+            onBack = {},
+          )
+        }
+      }
+    }
+    compose.waitUntil(TIMEOUT_MS) { viewModel.pages.value.size == 4 }
+    val deleted = viewModel.pages.value.first().id
+    compose.onNodeWithTag("editor-delete").performClick()
+    compose.waitUntil(TIMEOUT_MS) { compose.onAllNodesWithText(context.getString(R.string.scan_undo)).fetchSemanticsNodes().isNotEmpty() }
+    waitUntil { runBlocking { repo.pages(sessionId) }.first { it.id == deleted }.pendingDeleteAt != null }
+
+    runBlocking { repo.setState(sessionId, ScanState.EXPORTING) }
+
+    // The PDF being written leaves the page out, so the screen no longer offers to bring it back.
+    compose.waitUntil(TIMEOUT_MS) { compose.onAllNodesWithText(context.getString(R.string.scan_undo)).fetchSemanticsNodes().isEmpty() }
+    // Still marked, or already deleted once the undo window ended; never brought back.
+    assertTrue(runBlocking { repo.pages(sessionId) }.firstOrNull { it.id == deleted }.let { it == null || it.pendingDeleteAt != null })
+  }
+
+  @Test
   fun dragReorder() {
     // A short window makes the grid scrollable, so the drag has to win over the grid's scrolling.
     showEditor(DpSize(400.dp, 560.dp))

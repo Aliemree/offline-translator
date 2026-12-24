@@ -19,6 +19,7 @@ import dev.davidv.translator.library.scan.session.ScanState
 import dev.davidv.translator.library.scan.testing.FakeScanEngine
 import dev.davidv.translator.library.translate.HeavyWorkQueue
 import dev.davidv.translator.storage.TempFileJanitor
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -26,6 +27,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
@@ -135,7 +137,10 @@ class ScanExportRunnerTest {
   private var store = ViewModelStore()
 
   /** A new export screen of [sessionId]; the one shown before is closed first. */
-  private fun newViewModel(sessionId: String): ExportViewModel {
+  private fun newViewModel(
+    sessionId: String,
+    heavy: HeavyWorkQueue = HeavyWorkQueue(),
+  ): ExportViewModel {
     store.clear()
     store = ViewModelStore()
     return ViewModelProvider(
@@ -147,7 +152,7 @@ class ScanExportRunnerTest {
             sessionId = sessionId,
             repo = repo,
             engine = engine,
-            heavy = HeavyWorkQueue(),
+            heavy = heavy,
             runner = runner,
             resolver = ApplicationProvider.getApplicationContext<Context>().contentResolver,
             shareDir = File(tmp.root, "share"),
@@ -250,6 +255,51 @@ class ScanExportRunnerTest {
     vm.reset()
 
     waitFor { vm.state.value.progress == null }
+  }
+
+  @Test
+  fun progressIsShownWhileTheSizeEstimateWaitsForTheHeavyQueue() {
+    val id = sessionWithPages(2)
+    // A first export leaves processed pages, so the screen has sizes to estimate.
+    runner.start(id, options(addToLibrary = false))
+    waitFor { runner.current(id) is ExportProgress.Done }
+    runner.clear(id)
+    val heavy = HeavyWorkQueue()
+    val busy = CompletableDeferred<Unit>()
+    val holding = CountDownLatch(1)
+    appScope.launch {
+      heavy.run(HeavyWorkQueue.PRIORITY_VISIBLE_PAGE) {
+        holding.countDown()
+        busy.await()
+      }
+    }
+    assertTrue(holding.await(5, TimeUnit.SECONDS))
+    val writing = CountDownLatch(1)
+    val release = CountDownLatch(1)
+    engine.onAddPage = {
+      writing.countDown()
+      release.await(5, TimeUnit.SECONDS)
+    }
+
+    val vm = newViewModel(id, heavy)
+    waitFor { vm.state.value.loaded }
+    vm.setAddToLibrary(false)
+    vm.start()
+
+    // The estimate still waits for the queue; the progress of the export is shown regardless.
+    assertTrue(writing.await(5, TimeUnit.SECONDS))
+    waitFor { (vm.state.value.progress as? ExportProgress.Page)?.stage == ExportStage.WRITING }
+    assertTrue(vm.state.value.estimates.isEmpty())
+
+    // A screen made again during the export (rotation) follows the same progress.
+    val rebuilt = newViewModel(id, heavy)
+    waitFor { (rebuilt.state.value.progress as? ExportProgress.Page)?.stage == ExportStage.WRITING }
+    engine.onAddPage = {}
+    release.countDown()
+    waitFor { rebuilt.state.value.progress is ExportProgress.Done }
+
+    busy.complete(Unit)
+    waitFor { rebuilt.state.value.estimates.isNotEmpty() }
   }
 
   private companion object {

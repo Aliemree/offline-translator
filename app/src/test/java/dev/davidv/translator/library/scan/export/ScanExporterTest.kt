@@ -414,7 +414,10 @@ class ScanExporterTest {
       // The book of an earlier export reached the library, then the process ended before the
       // session was finished; at the next start the session is a draft again.
       val earlierPdf = File(tmp.root, "earlier.pdf").apply { writeText("${FakePdfWriter.HEADER} 2\n") }
-      val meta = JSONObject().put("sessionId", id).put("kind", "DOCUMENT").toString()
+      // A file-only export leaves the pages as the earlier export saw them (outlines found, processed).
+      val fileOnly = exporter.export(id, options(addToLibrary = false)).toList().last() as ExportProgress.Done
+      val stamp = fileOnly.result.pageStamp.joinToString(",")
+      val meta = JSONObject().put("sessionId", id).put("kind", "DOCUMENT").put("pageStamp", stamp).toString()
       val earlier = library.importScan(earlierPdf, "Tarama", BookOrigin.SCAN, meta) as ImportResult.Imported
 
       val done = exporter.export(id, options(keepOriginals = true)).toList().last() as ExportProgress.Done
@@ -426,6 +429,28 @@ class ScanExporterTest {
       assertEquals(ScanState.DONE.name, session.state)
       assertEquals(earlier.bookId, session.bookId)
       assertFalse(sessionFiles(id).any { it.startsWith("out.pdf") })
+    }
+
+  @Test
+  fun pagesChangedAfterAnEarlierImportBecomeANewBook() =
+    runBlocking {
+      val id = sessionWithPages(2)
+      // The earlier book was made before the process ended; back in the draft the user rotated a page.
+      // A file-only export leaves the pages as the earlier export saw them (outlines found, processed).
+      val fileOnly = exporter.export(id, options(addToLibrary = false)).toList().last() as ExportProgress.Done
+      val stamp = fileOnly.result.pageStamp.joinToString(",")
+      val earlierPdf = File(tmp.root, "earlier.pdf").apply { writeText("${FakePdfWriter.HEADER} 2\n") }
+      val meta = JSONObject().put("sessionId", id).put("kind", "DOCUMENT").put("pageStamp", stamp).toString()
+      val earlier = library.importScan(earlierPdf, "Tarama", BookOrigin.SCAN, meta) as ImportResult.Imported
+      val page = repo.pages(id).first()
+      repo.editPage(page.id) { it.copy(rotation = 1, processedName = null, processedVersion = it.processedVersion + 1) }
+
+      val done = exporter.export(id, options(keepOriginals = true)).toList().last() as ExportProgress.Done
+
+      assertFalse(done.result.alreadyInLibrary)
+      assertTrue(done.result.bookId != earlier.bookId)
+      assertEquals(2, library.observeBooksOnce().size)
+      assertEquals(done.result.bookId, repo.session(id)!!.bookId)
     }
 
   @Test

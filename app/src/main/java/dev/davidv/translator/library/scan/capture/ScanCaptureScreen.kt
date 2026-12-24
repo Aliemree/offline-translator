@@ -506,6 +506,7 @@ private fun messageText(
     CaptureMessage.SESSION_FULL -> stringResource(R.string.scan_session_full, count)
     CaptureMessage.NO_SPACE -> stringResource(R.string.scan_no_space)
     CaptureMessage.WRITE_FAILED -> stringResource(R.string.scan_write_failed)
+    CaptureMessage.PAGES_LOCKED -> stringResource(R.string.scan_editor_change_refused)
     CaptureMessage.EDGES_NOT_FOUND -> stringResource(R.string.scan_edges_manual)
     CaptureMessage.OFFER_DETECT_PACK -> {
       val context = LocalContext.current

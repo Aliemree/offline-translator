@@ -185,6 +185,12 @@ class PageEditorViewModelTest {
 
   private fun PageEditorViewModel.order(): List<String> = pages.value.map { it.id }
 
+  /**
+   * Marks the session as exported straight in the database. [ScanRepository.setState] would wait
+   * for the storage lock, which a change the editor made may hold until the test dispatcher runs.
+   */
+  private fun startExport(sessionId: String) = runBlocking { db.scanSessionDao().setState(sessionId, ScanState.EXPORTING.name, 0L) }
+
   // ---- tests -------------------------------------------------------------------------------
 
   @Test
@@ -566,6 +572,74 @@ class PageEditorViewModelTest {
     pumpUntil { vm.editLock.value == EditorLock.EDITABLE }
     vm.rotate(ids[0])
     pumpUntil { row(sessionId, ids[0])!!.rotation == 1 }
+  }
+
+  @Test
+  fun undoIsRefusedOnceTheExportHasStartedAndThePageStaysOut() {
+    val (sessionId, ids) = session(3)
+    val vm = newViewModel(sessionId)
+    pumpUntil { allProcessed(sessionId) && vm.pages.value.size == 3 }
+    vm.delete(ids[1])
+    pumpUntil { row(sessionId, ids[1])!!.pendingDeleteAt != null }
+    startExport(sessionId)
+    pumpUntil { vm.editLock.value == EditorLock.EXPORTING }
+
+    vm.undoDelete()
+    pumpUntil { true }
+
+    assertEquals(CaptureMessage.PAGES_LOCKED, vm.message.value)
+    assertEquals(listOf(ids[0], ids[2]), vm.order())
+    assertNotNull(row(sessionId, ids[1])!!.pendingDeleteAt)
+    // The window ends during the export: the page the PDF left out is deleted as the user asked.
+    testScope.testScheduler.advanceTimeBy(UNDO_MS + 1)
+    pumpUntil { row(sessionId, ids[1]) == null }
+  }
+
+  @Test
+  fun undoStoredAfterTheExportStartedIsTurnedBackIntoADelete() {
+    val (sessionId, ids) = session(3)
+    val vm = newViewModel(sessionId)
+    pumpUntil { allProcessed(sessionId) && vm.pages.value.size == 3 }
+    vm.delete(ids[1])
+    pumpUntil { row(sessionId, ids[1])!!.pendingDeleteAt != null }
+
+    // The export starts while the editor has not yet seen it; the undo is refused when stored.
+    startExport(sessionId)
+    vm.undoDelete()
+    pumpUntil { vm.message.value == CaptureMessage.PAGES_LOCKED }
+
+    pumpUntil { vm.order() == listOf(ids[0], ids[2]) }
+    assertEquals(listOf(ids[1]), vm.pendingDeletes.value)
+    assertNotNull(row(sessionId, ids[1])!!.pendingDeleteAt)
+    testScope.testScheduler.advanceTimeBy(UNDO_MS + 1)
+    pumpUntil { row(sessionId, ids[1]) == null && vm.pendingDeletes.value.isEmpty() }
+  }
+
+  @Test
+  fun moveRefusedByAStartedExportShowsTheStoredOrderAgain() {
+    val (sessionId, ids) = session(3)
+    val vm = newViewModel(sessionId)
+    pumpUntil { vm.pages.value.size == 3 }
+
+    startExport(sessionId)
+    vm.move(ids[0], 2)
+    pumpUntil { vm.message.value == CaptureMessage.PAGES_LOCKED }
+
+    pumpUntil { vm.order() == ids }
+    assertEquals(ids, rows(sessionId).map { it.id })
+  }
+
+  @Test
+  fun editRefusedByAStartedExportSaysSo() {
+    val (sessionId, ids) = session(1)
+    val vm = newViewModel(sessionId)
+    pumpUntil { allProcessed(sessionId) && vm.pages.value.size == 1 }
+
+    startExport(sessionId)
+    vm.rotate(ids[0])
+    pumpUntil { vm.message.value == CaptureMessage.PAGES_LOCKED }
+
+    assertEquals(0, row(sessionId, ids[0])!!.rotation)
   }
 
   @Test

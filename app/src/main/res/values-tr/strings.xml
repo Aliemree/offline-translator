@@ -658,6 +658,7 @@
     <string name="scan_export_leave_hint">Bu ekrandan çıkabilirsiniz. PDF yapılmaya devam eder; bitene kadar sayfalar değiştirilemez.</string>
     <string name="scan_export_session_gone">Bu tarama artık yok. Daha önce eklendiyse kitabı kitaplıkta.</string>
     <string name="scan_export_again">Yeni PDF yap</string>
+    <string name="scan_editor_change_refused">Bu sayfalardan PDF yapılıyor, değişiklik yapılmadı. PDF bitince yeniden deneyin.</string>
     <string name="scan_editor_exporting">Bu sayfalardan PDF yapılıyor. Bitince sayfaları yeniden değiştirebilirsiniz.</string>
     <string name="scan_editor_show_progress">İlerlemeyi gör</string>
     <string name="scan_export_saved">PDF kaydedildi.</string>
