@@ -14,4 +14,5 @@
   <string name="bench_thermal">Isı durumu: %1$s</string>
   <string name="bench_page_gap">Sayfa geçişi boşluğu: %1$s ms</string>
   <string name="bench_device">Cihaz: %1$s %2$s, API %3$d</string>
+  <string name="scan_bench_title">Tarayıcı ölçümü</string>
 </resources>

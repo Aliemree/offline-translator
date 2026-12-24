@@ -1,0 +1,6 @@
+# Size baseline of the full-flavor arm64-v8a release APK before the scanner work, measured by
+# .github/scripts/apk-size.sh on the CI artifact apk-arm64 of run 51375165876
+# (commit b9acfee337d5bac3318b0db80c139b9284273dad, 2026-12-23).
+# The gate fails when either value grows by more than 409600 bytes (400 KB).
+libbindings_so_bytes=33174224
+apk_download_bytes=22894808

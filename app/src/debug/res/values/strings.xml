@@ -14,4 +14,5 @@
   <string name="bench_thermal">Thermal status: %1$s</string>
   <string name="bench_page_gap">Page transition gap: %1$s ms</string>
   <string name="bench_device">Device: %1$s %2$s, API %3$d</string>
+  <string name="scan_bench_title">Scanner benchmark</string>
 </resources>

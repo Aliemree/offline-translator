@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Debug builds only: the narration benchmark screen, not reachable from other apps. -->
+<!-- Debug builds only: the narration and scanner benchmark screens, not reachable from other apps. -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
   <application>
@@ -7,5 +7,9 @@
       android:name="dev.davidv.translator.library.narration.bench.NarrationBenchActivity"
       android:exported="false"
       android:label="@string/bench_title" />
+    <activity
+      android:name="dev.davidv.translator.library.scan.bench.ScanBenchActivity"
+      android:exported="false"
+      android:label="@string/scan_bench_title" />
   </application>
 </manifest>
