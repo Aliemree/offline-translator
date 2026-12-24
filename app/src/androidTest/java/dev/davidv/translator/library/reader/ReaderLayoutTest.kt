@@ -186,7 +186,7 @@ class ReaderLayoutTest {
 
     repeat(2) { rule.onNodeWithTag("pane-next").performClick() }
     waitForTag("pane-segment-p2:s0")
-    waitForIndicator(1)
+    waitForIndicator(3)
     rule.onNodeWithTag("pane-segment-p2:s0").performClick()
 
     waitForTag("highlight-2-0", unmerged = true)
@@ -211,20 +211,21 @@ class ReaderLayoutTest {
   }
 
   @Test
-  fun paneNavigationDoesNotMoveLeftAndSyncAligns() {
+  fun paneArrowsTurnTheBookPage() {
     val id = importBook()
     show(readerViewModel(id), textViewModel(id), LANDSCAPE)
     waitForTag("pane-segment-p0:s0")
     waitForIndicator(1)
 
     rule.onNodeWithTag("pane-next").performClick()
-    waitForText(context.getString(R.string.pane_page_label, 2))
-    rule.waitForIdle()
-    assertEquals(indicator(1), indicatorText())
-    rule.onNodeWithTag("pane-sync").assertIsDisplayed().performClick()
-
     waitForIndicator(2)
-    waitForNoTag("pane-sync")
+    waitForText(context.getString(R.string.pane_page_label, 2))
+    waitForTag("pane-segment-p1:s0")
+    rule.onNodeWithTag("pane-sync").assertDoesNotExist()
+
+    rule.onNodeWithTag("pane-prev").performClick()
+    waitForIndicator(1)
+    waitForText(context.getString(R.string.pane_page_label, 1))
   }
 
   @Test
@@ -297,7 +298,6 @@ class ReaderLayoutTest {
 
     rule.onNodeWithTag("pane-next").performClick()
     waitForText(context.getString(R.string.pane_page_label, 2))
-    rule.onNodeWithTag("pane-sync").performClick()
     waitForIndicator(2)
 
     rule.onNodeWithTag("reader-page-indicator").performClick()

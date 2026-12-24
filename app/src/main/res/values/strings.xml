@@ -459,7 +459,7 @@
     <string name="pane_ocr_recommended">This book reads better with the OCR pack installed.</string>
     <string name="pane_language_unknown">The book\'s language couldn\'t be detected.</string>
     <string name="pane_choose_language">Choose language</string>
-    <string name="pane_sync">Sync</string>
+    <string name="pane_sync">Go to this page</string>
     <string name="pane_previous_page">Previous page</string>
     <string name="pane_next_page">Next page</string>
     <string name="pane_page_label">Page %1$d</string>

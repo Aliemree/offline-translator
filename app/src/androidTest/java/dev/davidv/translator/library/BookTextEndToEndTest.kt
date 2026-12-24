@@ -179,8 +179,7 @@ class BookTextEndToEndTest {
     )
     assertEquals(listOf("p0:s2", "p1:s0", "p1:s1"), segmentIds())
 
-    // Sync moves the page panel to page 2, where the end of the selected sentence starts the page.
-    rule.onNodeWithTag("pane-sync").performClick()
+    // The pane arrow turned the book too: page 2 shows the end of the selected sentence at its top.
     waitForTag("highlight-1-0", unmerged = true)
     val end = boxInPage("highlight-1-0", "page-1")
     assertFirstLine(end)

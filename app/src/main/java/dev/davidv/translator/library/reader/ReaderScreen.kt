@@ -112,9 +112,9 @@ private val COMPACT_TOP_BAR_WIDTH = 600.dp
  * mode and night mode move into an overflow menu, so the top bar fits a phone.
  *
  * [textViewModel] supplies the pane's view model once the book is open, starting on the page the
- * reader opens on; a null result shows the page alone, without the pane or the view selector. The pane follows the reader's page, a tap on
- * a sentence highlights it on the page and scrolls the page to it, and "Sync" moves the reader to
- * the pane's page. Night mode darkens only the page. The pane downloads a missing translation or
+ * reader opens on; a null result shows the page alone, without the pane or the view selector. The pane follows the reader's page and its
+ * page arrows turn the book, so both panels always show one page; a tap on a sentence highlights
+ * it on the page and scrolls the page to it. Night mode darkens only the page. The pane downloads a missing translation or
  * OCR pack itself after the user confirms; [onOpenLanguageManager] opens the place where every
  * pack is installed, for packs the pane cannot offer; [languages] are the catalog languages offered as the
  * book's language.
@@ -355,6 +355,10 @@ fun ReaderScreen(
                         userInteraction()
                         viewModel.requestPage(text.panePage.value)
                       },
+                      onTurnPage = { page ->
+                        userInteraction()
+                        viewModel.requestPage(page)
+                      },
                       onOpenLanguageManager = onOpenLanguageManager,
                       onChooseLanguage = { showLanguages = true },
                       // Beside the page ("İkisi") a translation stands over its source; alone, the
@@ -415,7 +419,11 @@ fun ReaderScreen(
   }
 }
 
-/** The text pane of [text], following the reader page [readerPage]. */
+/**
+ * The text pane of [text], following the reader page [readerPage]. Its page arrows and its
+ * go-to-page dialog turn the book itself through [onTurnPage], so the page, the pane and the
+ * page indicator always show the same page.
+ */
 @Composable
 private fun ReaderPane(
   text: BookTextViewModel,
@@ -425,6 +433,7 @@ private fun ReaderPane(
   languages: List<Language>,
   onSelect: (String) -> Unit,
   onSync: () -> Unit,
+  onTurnPage: (Int) -> Unit,
   onOpenLanguageManager: () -> Unit,
   onChooseLanguage: () -> Unit,
   pairs: Boolean,
@@ -443,8 +452,7 @@ private fun ReaderPane(
     GoToPageDialog(
       pageCount = pageCount,
       onGo = { page ->
-        onUserInteraction()
-        text.showPanePage(page - 1)
+        onTurnPage(page - 1)
         showGoTo = false
       },
       onDismiss = { showGoTo = false },
@@ -457,10 +465,7 @@ private fun ReaderPane(
     pageCount = pageCount,
     selectedId = selection?.segmentId,
     onSelect = onSelect,
-    onShowPage = { page ->
-      onUserInteraction()
-      text.showPanePage(page)
-    },
+    onShowPage = onTurnPage,
     onPageLabelClick = { showGoTo = true },
     onSync = onSync,
     onRetry = text::retry,
