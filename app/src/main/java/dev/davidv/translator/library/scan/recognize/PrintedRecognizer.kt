@@ -14,8 +14,10 @@ import java.io.File
  *
  * With the OCR quality pack installed ([models]) every line is read by the Latin v5 recognizer,
  * which reads Turkish letters best; otherwise by the catalog's installed OCR engine, for
- * [language] or per line by script when [language] is null. Without either the recognizer needs
- * the pack ([Availability.NeedsPack], [packBytes] its download size, 0 when unknown).
+ * [language] or per line by script when [language] is null. The catalog engine counts only when
+ * [latinRecognizerInstalled]: its detector, installed with any OCR pack, finds lines but cannot
+ * read Latin text without the Latin recognizer. Without either the recognizer needs the pack
+ * ([Availability.NeedsPack], [packBytes] its download size, 0 when unknown).
  *
  * [governed] wraps the native call, so the app's engine memory budget counts the OCR models while
  * they are loaded.
@@ -26,6 +28,7 @@ class PrintedRecognizer(
   private val language: String?,
   private val packBytes: () -> Long = { 0L },
   private val governed: (() -> RecognizedPage) -> RecognizedPage = { it() },
+  private val latinRecognizerInstalled: () -> Boolean,
 ) : PageRecognizer {
   override val id: String = ID
 
@@ -34,7 +37,7 @@ class PrintedRecognizer(
     get() = models()?.let { LATIN_V5_PREFIX + File(it.recognizer).length() } ?: CATALOG_VERSION
 
   override fun availability(): Availability =
-    if (models() != null || catalog().ocrEngineReady()) Availability.Ready else Availability.NeedsPack(OcrQualityPack.PACK_ID, packBytes())
+    if (models() != null || latinRecognizerInstalled()) Availability.Ready else Availability.NeedsPack(OcrQualityPack.PACK_ID, packBytes())
 
   override suspend fun recognize(
     page: ProcessedPage,

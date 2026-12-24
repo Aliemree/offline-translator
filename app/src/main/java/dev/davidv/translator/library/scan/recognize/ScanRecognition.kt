@@ -33,7 +33,8 @@ interface RecognitionPacks {
  *
  * Printed recognition needs the catalog's Latin OCR pack (detector and default recognizer) or the
  * OCR quality pack (Latin v5, which reads Turkish best and also needs the detector). [download]
- * fetches both: the Turkish OCR pack when the catalog OCR is not installed, then the quality pack.
+ * fetches both: the Turkish OCR pack when its Latin recognizer is not installed, then the quality
+ * pack.
  */
 class ScanRecognition(
   private val catalog: () -> LanguageCatalog,
@@ -51,6 +52,7 @@ class ScanRecognition(
           language = null,
           packBytes = ::packBytes,
           governed = { call -> governor.use(HeavyEngine.OCR) { call() } },
+          latinRecognizerInstalled = ::latinRecognizerInstalled,
         )
       ScanKind.HANDWRITING -> null
     }
@@ -59,7 +61,7 @@ class ScanRecognition(
 
   override fun download() {
     val current = catalog()
-    if (!current.ocrEngineReady()) {
+    if (!latinRecognizerInstalled()) {
       current.languageByCode(TURKISH)?.let { downloads.enqueue(DownloadRequest.Ocr(it, OCR_ENGINE)) }
     }
     if (models() == null && OcrQualityPack.files(indexJson()).isNotEmpty()) downloads.enqueue(DownloadRequest.OcrQuality)
@@ -78,9 +80,12 @@ class ScanRecognition(
   private fun packBytes(): Long {
     val current = catalog()
     val quality = if (models() == null) OcrQualityPack.files(indexJson()).sumOf { it.sizeBytes } else 0L
-    val base = if (current.ocrEngineReady()) 0L else current.planOcrEngineDownload(TURKISH, OCR_ENGINE)?.totalSize?.toLong() ?: 0L
+    val base = if (latinRecognizerInstalled()) 0L else current.planOcrEngineDownload(TURKISH, OCR_ENGINE)?.totalSize?.toLong() ?: 0L
     return quality + base
   }
+
+  /** Whether the catalog OCR reads Turkish (Latin) lines: the detector alone does not. */
+  private fun latinRecognizerInstalled(): Boolean = OCR_ENGINE in catalog().installedOcrEngines(TURKISH)
 
   private companion object {
     const val TURKISH = "tr"
