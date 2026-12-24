@@ -74,7 +74,7 @@ pub fn ocr_page_lines(
     // the duration of this call (a locked bitmap of these dimensions).
     let bytes = unsafe { std::slice::from_raw_parts(pixels_addr as *const u8, len) }.to_vec();
     let image = rgba_image(bytes, width, height)?;
-    let (lines, _) = recognize_lines(&catalog, &image, language_code, latin_v5)?;
+    let (lines, _) = recognize_lines(&catalog, &image, language_code, latin_v5, &|| false)?;
     Ok(to_ocr_lines(lines))
 }
 
@@ -85,17 +85,30 @@ pub fn ocr_page_lines(
 /// it, the catalog engine reads lines with the recognizer for
 /// `language_code`, or routes each line by script when no language is given.
 /// Dropped boxes come back as lines with empty text.
+///
+/// `cancelled` is polled between detection, script routing and recognition;
+/// when it returns true the call ends with `CatalogError::Cancelled`. The
+/// engine stages themselves run to completion.
 pub(crate) fn recognize_lines(
     catalog: &CatalogHandle,
     image: &DynamicImage,
     language_code: Option<String>,
     latin_v5: Option<LatinV5Models>,
+    cancelled: &dyn Fn() -> bool,
 ) -> Result<(Vec<RecognizedTextLine>, Vec<PpocrScript>), CatalogError> {
+    let check = || {
+        if cancelled() {
+            Err(CatalogError::Cancelled)
+        } else {
+            Ok(())
+        }
+    };
     let threads = catalog.session().cpu_topology().performance_cores();
     match latin_v5 {
         Some(models) => {
             let engine = latin_v5_engine(models, threads)?;
             let boxes = engine.detect_only_image(image, PpocrProfile::Still)?;
+            check()?;
             let scripts = vec![PpocrScript::Latin; boxes.len()];
             let lines = engine.recognize_text_in_boxes_image(
                 image,
@@ -114,6 +127,7 @@ pub(crate) fn recognize_lines(
                 .get_or_insert_with(|| OcrEngine::new(threads))
                 .engine(&snapshot)?;
             let boxes = engine.detect_only_image(image, PpocrProfile::Still)?;
+            check()?;
             let scripts = match language_code {
                 Some(code) => {
                     let script =
@@ -125,6 +139,7 @@ pub(crate) fn recognize_lines(
                     route_ppocr_predictions(&engine, &predictions, &boxes)?
                 }
             };
+            check()?;
             let lines = engine.recognize_text_in_boxes_image(
                 image,
                 &boxes,

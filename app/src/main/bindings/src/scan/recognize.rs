@@ -16,7 +16,9 @@ use translator::doc_align::{DocumentPoint, DocumentQuad};
 use translator::ocr::RecognizedTextLine;
 
 use super::pdf_writer::decode_processed;
-use super::recognized::{RecognizedLine, RecognizedPage, RecognizedWord, TextDirection, WordLevel};
+use super::recognized::{
+    RecognizedLine, RecognizedPage, RecognizedWord, TextDirection, WordLevel, rtl_reorder,
+};
 use super::{CancelToken, ScanError};
 use crate::book_ocr::{LatinV5Models, recognize_lines};
 use crate::uniffi_catalog::{CatalogError, CatalogHandle};
@@ -42,15 +44,23 @@ pub fn recognize_printed_page(
     cancel.check()?;
     let decoded = decode_processed(Path::new(&processed_path))?;
     let (width, height) = (decoded.width(), decoded.height());
-    let image = DynamicImage::ImageRgb8(decoded.into_rgb8());
+    // A gray or bilevel page stays one channel: the engine reads gray input
+    // directly, and an RGB copy would triple the page's memory while the
+    // models are loaded.
+    let image = match decoded {
+        DynamicImage::ImageLuma8(_) | DynamicImage::ImageRgb8(_) => decoded,
+        other => DynamicImage::ImageRgb8(other.into_rgb8()),
+    };
     cancel.check()?;
     let version = if latin_v5.is_some() {
         "ppocr-latin-v5"
     } else {
         "ppocr-catalog"
     };
-    let (lines, scripts) =
-        recognize_lines(&catalog, &image, language_code, latin_v5).map_err(scan_error)?;
+    let (lines, scripts) = recognize_lines(&catalog, &image, language_code, latin_v5, &|| {
+        cancel.is_cancelled()
+    })
+    .map_err(scan_error)?;
     drop(image);
     cancel.check()?;
     Ok(RecognizedPage {
@@ -107,7 +117,8 @@ fn printed_line(line: &RecognizedTextLine, script: PpocrScript) -> RecognizedLin
 /// Splits a line into words in logical order, each with its box.
 ///
 /// The firings are in visual order along the line, 1:1 with the visually
-/// ordered characters (the logical text reversed for right-to-left lines),
+/// ordered characters (for right-to-left lines, the logical text put back in
+/// visual order by [`rtl_reorder`], which keeps digit and Latin runs forward),
 /// and `at` is the firing position as a fraction of the line width. A word
 /// spans `[at(first) − d/2, at(last) + d/2]`, where `d` is the median gap
 /// between neighbouring firings of the line, each side shortened to half the
@@ -115,7 +126,7 @@ fn printed_line(line: &RecognizedTextLine, script: PpocrScript) -> RecognizedLin
 /// do not match the text, each character gets an equal share of the line.
 pub(crate) fn line_words(line: &RecognizedTextLine, rtl: bool) -> Vec<(String, DocumentQuad)> {
     let visual: Vec<char> = if rtl {
-        line.text.chars().rev().collect()
+        rtl_reorder(&line.text).chars().collect()
     } else {
         line.text.chars().collect()
     };
@@ -159,7 +170,7 @@ pub(crate) fn line_words(line: &RecognizedTextLine, rtl: bool) -> Vec<(String, D
                 let x1 = spans[i - 1].1.clamp(0.0, 1.0) * line.oriented_box.width;
                 let glyphs = &visual[s..i];
                 let text: String = if rtl {
-                    glyphs.iter().rev().collect()
+                    rtl_reorder(&glyphs.iter().collect::<String>())
                 } else {
                     glyphs.iter().collect()
                 };
@@ -330,6 +341,29 @@ mod tests {
         // The first word in reading order sits at the right end of the line.
         assert_span(&words[0].1, 500.0, 900.0);
         assert_span(&words[1].1, 0.0, 400.0);
+    }
+
+    #[test]
+    fn rtl_line_with_a_year_matches_firings_and_keeps_digit_order() {
+        // The recognizer fires left to right over "1290 ةنس" and returns
+        // the logical text with the digit run kept forward; the firings are
+        // uneven so a match is told apart from the letter-count spread.
+        let visual = "1290 ةنس";
+        let logical = rtl_reorder(visual);
+        assert_eq!(logical, "سنة1290 ");
+        let at = [0.05, 0.1, 0.15, 0.2, 0.5, 0.7, 0.8, 0.9];
+        let firings = visual
+            .chars()
+            .zip(at)
+            .map(|(c, at)| CharFiring { ch: c as u32, at })
+            .collect();
+        let words = line_words(&line(&logical, 0, 800, firings), true);
+        let texts: Vec<&str> = words.iter().map(|(t, _)| t.as_str()).collect();
+        assert_eq!(texts, ["سنة", "1290"]);
+        // Median gap 0.1: the year spans 0.0–0.25 of the line, the word
+        // 0.65–0.95. The letter-count spread would give 0–400 and 500–800.
+        assert_span(&words[1].1, 0.0, 200.0);
+        assert_span(&words[0].1, 520.0, 760.0);
     }
 
     #[test]

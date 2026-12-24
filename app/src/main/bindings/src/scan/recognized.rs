@@ -55,3 +55,62 @@ pub struct RecognizedPage {
     /// Lines in recognition order.
     pub lines: Vec<RecognizedLine>,
 }
+
+/// Visual (left-to-right) order of a right-to-left `text`, and the logical
+/// order of a visual string: the same operation both ways.
+///
+/// Runs of Latin letters, digits, spaces and the shared punctuation
+/// `: * . / % + -` keep their order; every other character is a unit of its
+/// own; the units are then reversed. This is the rule the RTL recognizer uses
+/// to turn its visual output into logical text, so applying it again gives
+/// back the order of the recognizer's per-character firings, and numbers or
+/// Latin words inside an Arabic or Ottoman line stay readable ("1290", not
+/// "0921").
+pub(crate) fn rtl_reorder(text: &str) -> String {
+    fn keeps_order(c: char) -> bool {
+        c.is_ascii_alphanumeric() || matches!(c, ' ' | ':' | '*' | '.' | '/' | '%' | '+' | '-')
+    }
+    let mut units: Vec<&str> = Vec::new();
+    let mut run_start: Option<usize> = None;
+    for (i, c) in text.char_indices() {
+        if keeps_order(c) {
+            run_start.get_or_insert(i);
+            continue;
+        }
+        if let Some(start) = run_start.take() {
+            units.push(&text[start..i]);
+        }
+        units.push(&text[i..i + c.len_utf8()]);
+    }
+    if let Some(start) = run_start {
+        units.push(&text[start..]);
+    }
+    units.into_iter().rev().collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::rtl_reorder;
+
+    #[test]
+    fn rtl_letters_reverse_and_numbers_keep_their_order() {
+        assert_eq!(rtl_reorder("كتاب"), "باتك");
+        assert_eq!(rtl_reorder("1290"), "1290");
+        assert_eq!(rtl_reorder("PDF"), "PDF");
+        assert_eq!(rtl_reorder("سنة1290"), "1290ةنس");
+        assert_eq!(rtl_reorder("كتاب جديد"), "ديدج باتك");
+    }
+
+    #[test]
+    fn reorder_is_its_own_inverse() {
+        for text in [
+            "سنة 1290",
+            "سنة1290",
+            "كتاب PDF جديد",
+            "a-b ك/2",
+            "عثمانلى ۱۲۹۰",
+        ] {
+            assert_eq!(rtl_reorder(&rtl_reorder(text)), text, "{text}");
+        }
+    }
+}

@@ -2058,6 +2058,61 @@ mod tests {
             assert_eq!(text(&w.out, TextPageFlags::ACCURATE_BBOXES).trim(), "كتاب");
         }
 
+        /// One right-to-left line whose words, in logical order, sit from
+        /// the right end of the line leftwards.
+        fn rtl_line(words: &[&str]) -> RecognizedLine {
+            let mut placed: Vec<RecognizedWord> = row(words, 100.0, 300.0, 250.0, 80.0, 60.0);
+            placed.reverse();
+            for (w, text) in placed.iter_mut().zip(words) {
+                w.text = text.to_string();
+            }
+            let mut l = line(placed, TextDirection::Rtl);
+            l.script = "arabic".into();
+            l
+        }
+
+        #[test]
+        fn multi_word_rtl_line_extracts_as_one_line_in_logical_order() {
+            let w = hybrid("rtl2", recognized(vec![rtl_line(&["كتاب", "جديد"])]));
+            assert_eq!(
+                text(&w.out, TextPageFlags::ACCURATE_BBOXES).trim(),
+                "كتاب جديد"
+            );
+        }
+
+        /// Digit and Latin runs keep their own order and stay on the
+        /// Arabic line. MuPDF lists the runs of a mixed line from left to
+        /// right (it applies no right-to-left base direction to the line),
+        /// so only the runs, not their order, are checked here; readers
+        /// with a full bidi pass give the logical order.
+        #[test]
+        fn digits_and_latin_in_rtl_line_keep_their_order() {
+            for (tag, words, runs) in [
+                ("rtl-year", vec!["سنة", "1290"], vec!["1290", "سنة"]),
+                ("rtl-latin", vec!["ملف", "PDF"], vec!["PDF", "ملف"]),
+                (
+                    "rtl-three",
+                    vec!["كتاب", "سنة", "1290"],
+                    vec!["1290", "كتاب سنة"],
+                ),
+            ] {
+                let w = hybrid(tag, recognized(vec![rtl_line(&words)]));
+                let extracted = text(&w.out, TextPageFlags::ACCURATE_BBOXES);
+                let extracted = extracted.trim();
+                assert!(!extracted.contains('\n'), "{tag}: {extracted:?}");
+                for run in &runs {
+                    assert!(extracted.contains(run), "{tag}: {run} in {extracted:?}");
+                }
+                assert!(!extracted.contains("0921") && !extracted.contains("FDP"));
+            }
+            let w = hybrid("rtl-mixed", recognized(vec![rtl_line(&["سنة1290"])]));
+            let extracted = text(&w.out, TextPageFlags::ACCURATE_BBOXES);
+            assert!(
+                extracted.contains("1290") && extracted.contains("سنة"),
+                "{extracted:?}"
+            );
+        }
+
         #[test]
         fn hybrid_without_words_falls_back_to_image() {
             let mut unreadable = row(&["xq"], 100.0, 200.0, 200.0, 60.0, 0.0);

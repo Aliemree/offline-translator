@@ -17,7 +17,7 @@ use std::sync::OnceLock;
 use translator::doc_align::{DocumentPoint, DocumentQuad};
 
 use super::pdf_writer::{PdfStream, num};
-use super::recognized::{RecognizedPage, RecognizedWord, TextDirection, WordLevel};
+use super::recognized::{RecognizedPage, RecognizedWord, TextDirection, WordLevel, rtl_reorder};
 
 /// Font design units per em.
 const UNITS_PER_EM: u16 = 1000;
@@ -58,7 +58,7 @@ pub(crate) fn write_glyphless_font_objects(pdf: &mut PdfStream<impl Write>) -> i
          /FontDescriptor {descriptor_id} 0 R /DW {ADVANCE} /CIDToGIDMap /Identity >>"
     );
     pdf.object(cid_font_id, cid_font.as_bytes())?;
-    pdf.stream(to_unicode_id, "", TO_UNICODE.as_bytes())?;
+    pdf.stream(to_unicode_id, "", to_unicode_cmap().as_bytes())?;
     let type0 = format!(
         "<< /Type /Font /Subtype /Type0 /BaseFont /GlyphLessFont /Encoding /Identity-H \
          /DescendantFonts [{cid_font_id} 0 R] /ToUnicode {to_unicode_id} 0 R >>"
@@ -68,22 +68,41 @@ pub(crate) fn write_glyphless_font_objects(pdf: &mut PdfStream<impl Write>) -> i
 }
 
 /// Every two-byte code maps to the UTF-16 code unit with the same value.
-const TO_UNICODE: &str = "/CIDInit /ProcSet findresource begin\n\
-12 dict begin\n\
-begincmap\n\
-/CIDSystemInfo << /Registry (Adobe) /Ordering (UCS) /Supplement 0 >> def\n\
-/CMapName /Adobe-Identity-UCS def\n\
-/CMapType 2 def\n\
-1 begincodespacerange\n\
-<0000> <FFFF>\n\
-endcodespacerange\n\
-1 beginbfrange\n\
-<0000> <FFFF> <0000>\n\
-endbfrange\n\
-endcmap\n\
-CMapName currentdict /CMap defineresource pop\n\
-end\n\
-end\n";
+///
+/// A `bfrange` may vary only the last byte of its codes, so the map has one
+/// range per high byte (`<XX00> <XXFF> <XX00>`), in blocks of at most 100
+/// entries as the CMap format allows.
+fn to_unicode_cmap() -> &'static str {
+    static CMAP: OnceLock<String> = OnceLock::new();
+    CMAP.get_or_init(|| {
+        let mut cmap = String::from(
+            "/CIDInit /ProcSet findresource begin\n\
+             12 dict begin\n\
+             begincmap\n\
+             /CIDSystemInfo << /Registry (Adobe) /Ordering (UCS) /Supplement 0 >> def\n\
+             /CMapName /Adobe-Identity-UCS def\n\
+             /CMapType 2 def\n\
+             1 begincodespacerange\n\
+             <0000> <FFFF>\n\
+             endcodespacerange\n",
+        );
+        let highs: Vec<u16> = (0..=0xFF).collect();
+        for block in highs.chunks(100) {
+            let _ = writeln!(cmap, "{} beginbfrange", block.len());
+            for high in block {
+                let _ = writeln!(cmap, "<{high:02X}00> <{high:02X}FF> <{high:02X}00>");
+            }
+            cmap.push_str("endbfrange\n");
+        }
+        cmap.push_str(
+            "endcmap\n\
+             CMapName currentdict /CMap defineresource pop\n\
+             end\n\
+             end\n",
+        );
+        cmap
+    })
+}
 
 /// Content stream operators that draw the readable words of `page`
 /// invisibly over the page image.
@@ -93,13 +112,18 @@ end\n";
 /// bottom-left corner of its box (rotated with the box) and a horizontal
 /// scale that makes the word exactly as wide as its box; a space character
 /// fills the gap to the next written word of the line. `Unreadable` words are
-/// left out. Words of right-to-left lines are written with their characters
-/// in visual order, which readers turn back into logical order.
+/// left out. Right-to-left lines are written the way a page shows them: words
+/// from left to right along the line and the characters of each word in
+/// visual order (digit and Latin runs forward), so a reader's bidi pass
+/// gives back one line in logical order.
 pub(crate) fn hybrid_ops(page: &RecognizedPage, page_h_pt: f32, pt_per_px: f32) -> Vec<u8> {
     let mut ops = String::from("BT 3 Tr\n");
     for line in &page.lines {
         let rtl = line.direction == TextDirection::Rtl;
-        let words: Vec<&RecognizedWord> = line.words.iter().filter(|w| writable(w)).collect();
+        let mut words: Vec<&RecognizedWord> = line.words.iter().filter(|w| writable(w)).collect();
+        if rtl {
+            sort_left_to_right(&mut words, &line.quad);
+        }
         for (index, word) in words.iter().enumerate() {
             let Some(geometry) = WordGeometry::of(&word.quad, page_h_pt, pt_per_px) else {
                 continue;
@@ -159,12 +183,23 @@ fn writable(word: &RecognizedWord) -> bool {
     word.level != WordLevel::Unreadable && !word.text.trim().is_empty()
 }
 
-/// UTF-16 code units of `text`; for right-to-left words the characters are
-/// reversed first so the codes follow the visual order.
+/// Orders words by their position along the line's baseline, leftmost
+/// first, so the space after each word spans a positive gap to the next.
+fn sort_left_to_right(words: &mut [&RecognizedWord], line_quad: &DocumentQuad) {
+    let Some(line) = WordGeometry::of(line_quad, 0.0, 1.0) else {
+        return;
+    };
+    let along = |word: &RecognizedWord| {
+        WordGeometry::of(&word.quad, 0.0, 1.0).map_or(0.0, |g| g.x * line.ux + g.y * line.uy)
+    };
+    words.sort_by(|a, b| along(a).total_cmp(&along(b)));
+}
+
+/// UTF-16 code units of `text`; right-to-left words are put in visual order
+/// first by [`rtl_reorder`].
 fn utf16_codes(text: &str, rtl: bool) -> Vec<u16> {
     if rtl {
-        let visual: String = text.chars().rev().collect();
-        visual.encode_utf16().collect()
+        rtl_reorder(text).encode_utf16().collect()
     } else {
         text.encode_utf16().collect()
     }
@@ -455,6 +490,31 @@ mod tests {
         // The whole-file checksum with the adjustment applied is the magic
         // value every TrueType file must sum to.
         assert_eq!(checksum(font), 0xB1B0_AFBA);
+    }
+
+    #[test]
+    fn to_unicode_ranges_vary_only_the_last_byte() {
+        let cmap = to_unicode_cmap();
+        let ranges: Vec<&str> = cmap
+            .lines()
+            .filter(|l| l.len() == 20 && l.starts_with('<'))
+            .collect();
+        assert_eq!(ranges.len(), 256);
+        assert_eq!(ranges[0], "<0000> <00FF> <0000>");
+        assert_eq!(ranges[0x01], "<0100> <01FF> <0100>");
+        assert_eq!(ranges[0xFF], "<FF00> <FFFF> <FF00>");
+        let counts: Vec<&str> = cmap
+            .lines()
+            .filter(|l| l.ends_with("beginbfrange"))
+            .collect();
+        assert_eq!(
+            counts,
+            ["100 beginbfrange", "100 beginbfrange", "56 beginbfrange"]
+        );
+        assert!(cmap.starts_with("/CIDInit /ProcSet findresource begin\n12 dict begin\n"));
+        assert!(
+            cmap.ends_with("endcmap\nCMapName currentdict /CMap defineresource pop\nend\nend\n")
+        );
     }
 
     fn quad(x0: f32, y0: f32, x1: f32, y1: f32) -> DocumentQuad {
