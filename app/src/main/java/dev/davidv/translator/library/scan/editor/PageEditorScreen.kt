@@ -49,6 +49,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
@@ -166,6 +168,7 @@ internal fun PageEditorScreen(
   }
 
   val overlayOpen = pages.any { it.id == cropId }
+  var actionBarHeight by remember { mutableStateOf(0) }
   BoxWithConstraints(Modifier.fillMaxSize()) {
     // Beside the grid the actions need the height, so the add buttons move into the top bar.
     val wide = maxWidth > maxHeight || maxWidth >= 840.dp
@@ -180,7 +183,11 @@ internal fun PageEditorScreen(
           addButtons = if (wide) ({ AddButtons(onAddCapture, onAddGallery) }) else null,
         )
       },
-      snackbarHost = { SnackbarHost(snackbar, Modifier.testTag("editor-snackbar")) },
+      // On a phone the bar sits above the action bar, so a repeated tap on Delete cannot land on Undo.
+      snackbarHost = {
+        val lift = with(LocalDensity.current) { if (wide) 0.dp else actionBarHeight.toDp() }
+        SnackbarHost(snackbar, Modifier.padding(bottom = lift).testTag("editor-snackbar"))
+      },
     ) { padding ->
       BoxWithConstraints(Modifier.fillMaxSize().padding(padding)) {
         val panelWidth = if (maxWidth >= 900.dp) 300.dp else 248.dp
@@ -246,7 +253,7 @@ internal fun PageEditorScreen(
               AddButtons(onAddCapture, onAddGallery)
             }
             grid(Modifier.weight(1f).fillMaxWidth())
-            Surface(tonalElevation = 3.dp, modifier = Modifier.fillMaxWidth()) {
+            Surface(tonalElevation = 3.dp, modifier = Modifier.fillMaxWidth().onSizeChanged { actionBarHeight = it.height }) {
               actions(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp), false)
             }
           }

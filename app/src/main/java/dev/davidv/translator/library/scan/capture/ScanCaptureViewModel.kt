@@ -222,7 +222,8 @@ class ScanCaptureViewModel(
   /**
    * Continues draft [sessionId]; pages whose outline was never found are detected again, and
    * outlines that still wait for the user's check ([outlineNeedsCheck]) are shown again, except
-   * when the scanner was opened only to replace a page or to pick images. A photo or pick that
+   * when the scanner was opened from the page editor (which flags them itself), to replace a page
+   * or to pick images. A photo or pick that
    * arrives before the draft is loaded waits for it and joins it.
    */
   fun resume(sessionId: String) {
@@ -256,7 +257,9 @@ class ScanCaptureViewModel(
         }
         guarded {
           refreshPages(found)
-          if (replacePageId == null && savedState.get<Boolean>(KEY_PICK) != true) requeueUnchecked(found)
+          if (replacePageId == null && savedState.get<Boolean>(KEY_PICK) != true && savedState.get<Boolean>(KEY_FROM_EDITOR) != true) {
+            requeueUnchecked(found)
+          }
           detectMissing(found.id, confirm = false)
         }
       }
@@ -372,6 +375,15 @@ class ScanCaptureViewModel(
         }
       }
     }
+    synchronized(lock) { confirmQueue.removeAll { it.pageId == pageId } }
+    publishPending()
+  }
+
+  /**
+   * Closes the check of page [pageId] without confirming its outline: the outline stays as stored
+   * and unchecked, so the page editor flags it and a later visit asks again.
+   */
+  fun dismissQuad(pageId: String) {
     synchronized(lock) { confirmQueue.removeAll { it.pageId == pageId } }
     publishPending()
   }
@@ -627,6 +639,9 @@ class ScanCaptureViewModel(
 
     /** Navigation argument that opens the gallery at once. */
     const val KEY_PICK = "pick"
+
+    /** Navigation argument set when the page editor opened the scanner to add pages. */
+    const val KEY_FROM_EDITOR = "fromEditor"
     private const val TAG = "ScanCapture"
 
     /** Catalog kind of the document outline detector pack. */

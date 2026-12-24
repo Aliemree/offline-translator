@@ -19,6 +19,7 @@ import dev.davidv.translator.library.scan.session.QuadJson
 import dev.davidv.translator.library.scan.session.ScanKind
 import dev.davidv.translator.library.scan.session.ScanRepository
 import dev.davidv.translator.library.scan.session.ScanState
+import dev.davidv.translator.library.scan.session.outlineNeedsCheck
 import dev.davidv.translator.library.scan.testing.FakeScanEngine
 import dev.davidv.translator.library.translate.HeavyWorkQueue
 import dev.davidv.translator.storage.TempFileJanitor
@@ -627,7 +628,25 @@ class ScanCaptureViewModelTest {
   }
 
   @Test
-  fun scannerOpenedToPickDoesNotAskAboutOlderOutlines() {
+  fun dismissedCheckLeavesTheOutlineUnconfirmed() {
+    engine.quality = QuadQuality.WEAK
+    val vm = newViewModel()
+    vm.startSession(ScanKind.DOCUMENT)
+    capture(vm)
+    val asked = vm.await { it.pendingQuad != null }
+    val sessionId = asked.sessionId!!
+
+    vm.dismissQuad(asked.pendingQuad!!.pageId)
+
+    vm.await { it.pendingQuad == null }
+    Thread.sleep(200)
+    val page = pages(sessionId).single()
+    assertEquals(QuadSource.CLASSIC.name, page.quadSource)
+    assertTrue("the page editor still flags it", page.outlineNeedsCheck())
+  }
+
+  @Test
+  fun scannerOpenedToPickOrFromTheEditorDoesNotAskAboutOlderOutlines() {
     engine.quality = QuadQuality.WEAK
     val first = newViewModel()
     first.startSession(ScanKind.DOCUMENT)
@@ -637,8 +656,12 @@ class ScanCaptureViewModelTest {
     val picking = newViewModel(savedState = SavedStateHandle(mapOf(ScanCaptureViewModel.KEY_PICK to true)))
     picking.open(sessionId, ScanKind.DOCUMENT)
     picking.await { it.pageCount == 1 }
+    val adding = newViewModel(savedState = SavedStateHandle(mapOf(ScanCaptureViewModel.KEY_FROM_EDITOR to true)))
+    adding.open(sessionId, ScanKind.DOCUMENT)
+    adding.await { it.pageCount == 1 }
     Thread.sleep(200)
     assertNull(picking.state.value.pendingQuad)
+    assertNull("the editor that opened the scanner already flags it", adding.state.value.pendingQuad)
   }
 
   @Test

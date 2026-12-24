@@ -413,6 +413,7 @@ internal fun ScanCaptureScreen(
           onCorrect = { viewModel.correctQuad(pending.pageId) },
           waiting = state.pendingCount,
           onFixLater = viewModel::fixLater,
+          onDismiss = { viewModel.dismissQuad(pending.pageId) },
         )
       }
       SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).padding(bottom = 96.dp))

@@ -929,12 +929,18 @@ fun TranslatorApp(
               }
             }
             // "pick=true" opens the gallery at once and "replace=<page id>" takes that page again;
-            // both return to the page editor when done.
+            // both return to the page editor when done. "fromEditor=true" marks a scanner opened
+            // from the page editor, which already flags unchecked outlines.
             composable(
-              "scan/{sessionId}?pick={pick}&${ScanCaptureViewModel.KEY_REPLACE}={${ScanCaptureViewModel.KEY_REPLACE}}",
+              "scan/{sessionId}?pick={pick}&${ScanCaptureViewModel.KEY_REPLACE}={${ScanCaptureViewModel.KEY_REPLACE}}" +
+                "&${ScanCaptureViewModel.KEY_FROM_EDITOR}={${ScanCaptureViewModel.KEY_FROM_EDITOR}}",
               arguments =
                 listOf(
                   navArgument("pick") {
+                    type = NavType.BoolType
+                    defaultValue = false
+                  },
+                  navArgument(ScanCaptureViewModel.KEY_FROM_EDITOR) {
                     type = NavType.BoolType
                     defaultValue = false
                   },
@@ -957,7 +963,7 @@ fun TranslatorApp(
               val sessionId = entry.arguments?.getString("sessionId") ?: return@composable
               PageEditorScreen(
                 sessionId = sessionId,
-                onAddCapture = { navController.navigate("scan/$sessionId") },
+                onAddCapture = { navController.navigate("scan/$sessionId?${ScanCaptureViewModel.KEY_FROM_EDITOR}=true") },
                 onAddGallery = { navController.navigate("scan/$sessionId?pick=true") },
                 // Without an export the editor shows no "Make PDF" button.
                 onExport = null,

@@ -95,6 +95,7 @@ internal fun QuadConfirmSheet(
   modifier: Modifier = Modifier,
   waiting: Int = 1,
   onFixLater: () -> Unit = {},
+  onDismiss: () -> Unit = {},
 ) {
   var previewFailed by remember(pending.image) { mutableStateOf(false) }
   val preview by produceState<PreviewImage?>(null, pending.image) {
@@ -116,7 +117,9 @@ internal fun QuadConfirmSheet(
     onAccept(quad, always)
   }
 
-  BackHandler { accept(always = false) }
+  // Back keeps corners the user moved; untouched corners are left unchecked, not confirmed, so the
+  // page editor still asks for them.
+  BackHandler { if (edited) accept(always = false) else onDismiss() }
   Surface(modifier.fillMaxSize().testTag("scan-quad-sheet"), color = MaterialTheme.colorScheme.surface) {
     BoxWithConstraints(Modifier.fillMaxSize()) {
       val wide = maxWidth > maxHeight
