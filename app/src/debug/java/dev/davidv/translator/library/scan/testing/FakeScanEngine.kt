@@ -44,12 +44,26 @@ class FakeCancelToken : CancelToken(NoHandle) {
  * - [verifyPdf] accepts a placeholder whose page count matches.
  *
  * [calls] lists every call in order as `"<operation>:<file name>"`; [failProcess] makes
- * [processPage] throw [ScanException.Io] for the paths it matches.
+ * [processPage] throw [ScanException.Io] for the paths it matches, [failAddPage] does the same
+ * for the writer's pages, and [failVerify] makes [verifyPdf] reject every file. [onAddPage] runs
+ * inside every page write before it is recorded, so a test can hold the writer on a page.
  */
 class FakeScanEngine(
   var quality: QuadQuality = QuadQuality.GOOD,
 ) : ScanEngine {
   var failProcess: (ProcessRequest) -> Boolean = { false }
+
+  @Volatile var failAddPage: (PdfPageInput) -> Boolean = { false }
+
+  @Volatile var failVerify: Boolean = false
+
+  @Volatile var onAddPage: (PdfPageInput) -> Unit = {}
+
+  /** Writers opened so far, oldest first. */
+  val writers: List<FakePdfWriter>
+    get() = synchronized(recorded) { openedWriters.toList() }
+
+  private val openedWriters = ArrayList<FakePdfWriter>()
 
   private val recorded = ArrayList<String>()
 
@@ -115,7 +129,9 @@ class FakeScanEngine(
   ): ScanPdfWriterInterface {
     record("open:${File(outputPath).name}")
     if (File(outputPath).exists()) throw ScanException.InvalidInput("output exists")
-    return FakePdfWriter(File(outputPath), meta, preset)
+    val writer = FakePdfWriter(File(outputPath), meta, preset, { failAddPage(it) }, { onAddPage(it) })
+    synchronized(recorded) { openedWriters += writer }
+    return writer
   }
 
   override fun verifyPdf(
@@ -124,6 +140,7 @@ class FakeScanEngine(
   ) {
     record("verify:${File(path).name}")
     val file = File(path)
+    if (failVerify) throw ScanException.Pdf("fake verify failure")
     if (!file.isFile) throw ScanException.Pdf("missing")
     val header = file.readText().lineSequence().firstOrNull().orEmpty()
     if (header != "${FakePdfWriter.HEADER} $expectedPages") throw ScanException.Pdf("page count")
@@ -142,31 +159,56 @@ class FakeScanEngine(
 }
 
 /**
- * Collects pages in memory and on [finish] writes a text placeholder (`FAKE-PDF <pages>` and one
- * line per page) to the output path. Added pages must exist; a cancelled token adds nothing.
+ * Collects pages and on [finish] writes a text placeholder (`%PDF-FAKE <pages>` and one line per
+ * page) to the output path. Like the native writer it holds `<output>.part` from creation until
+ * [finish] renames it or [abort] or a failed page write deletes it. Added pages must exist; a
+ * cancelled token adds nothing.
  */
 class FakePdfWriter(
   private val output: File,
   val meta: PdfMeta,
   val preset: QualityPreset,
+  private val failAddPage: (PdfPageInput) -> Boolean = { false },
+  private val onAddPage: (PdfPageInput) -> Unit = {},
 ) : ScanPdfWriterInterface {
   private val added = ArrayList<PdfPageInput>()
   private var closed = false
 
+  /** The partial file this writer holds while it is open. */
+  val part = File(output.path + ".part")
+
+  init {
+    part.writeText("$HEADER\n")
+  }
+
   val pages: List<PdfPageInput>
     get() = synchronized(this) { added.toList() }
 
-  @Synchronized
+  /** True once [abort] ran or a page write failed. */
+  val aborted: Boolean
+    get() = synchronized(this) { wasAborted }
+
+  private var wasAborted = false
+
   override fun addPage(
     page: PdfPageInput,
     cancel: CancelToken,
   ): PageWriteResult {
-    if (closed) throw ScanException.InvalidInput("writer is closed")
-    if (cancel.isCancelled()) throw ScanException.Cancelled()
-    val source = File(page.processedPath)
-    if (!source.isFile) throw ScanException.Io("not found")
-    added += page
-    return PageWriteResult(1u, source.length().toULong(), false)
+    onAddPage(page)
+    synchronized(this) {
+      if (closed) throw ScanException.InvalidInput("writer is closed")
+      if (cancel.isCancelled()) throw ScanException.Cancelled()
+      val source = File(page.processedPath)
+      if (!source.isFile) throw ScanException.Io("not found")
+      if (failAddPage(page)) {
+        closed = true
+        wasAborted = true
+        part.delete()
+        throw ScanException.Io("fake write failure")
+      }
+      added += page
+      return PageWriteResult(1u, source.length().toULong(), false)
+    }
   }
 
   @Synchronized
@@ -177,18 +219,23 @@ class FakePdfWriter(
     val text =
       buildString {
         append(HEADER).append(' ').append(added.size).append('\n')
+        append(meta.title).append('\n')
         added.forEach { append(File(it.processedPath).name).append('\n') }
       }
-    output.writeText(text)
+    part.writeText(text)
+    if (!part.renameTo(output)) throw ScanException.Io("rename failed")
     return PdfWriteSummary(added.size.toUInt(), output.length().toULong(), 0u)
   }
 
   @Synchronized
   override fun abort() {
     closed = true
+    wasAborted = true
+    part.delete()
   }
 
   companion object {
-    const val HEADER = "FAKE-PDF"
+    /** Starts with the PDF signature, so the library accepts the placeholder as a PDF. */
+    const val HEADER = "%PDF-FAKE"
   }
 }

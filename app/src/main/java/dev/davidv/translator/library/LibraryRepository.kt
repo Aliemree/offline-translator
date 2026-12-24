@@ -9,6 +9,7 @@ import android.provider.OpenableColumns
 import android.util.Log
 import androidx.room.withTransaction
 import dev.davidv.translator.library.data.BookEntity
+import dev.davidv.translator.library.data.BookOrigin
 import dev.davidv.translator.library.data.BookWithPosition
 import dev.davidv.translator.library.data.BookmarkEntity
 import dev.davidv.translator.library.data.OkumaHaneDatabase
@@ -162,6 +163,32 @@ class LibraryRepository(
     }
   }
 
+  /**
+   * Imports the PDF a scan export wrote at [pdf] and marks the new book as made from a scan
+   * ([origin], [originMeta]). Content that is already in the library is reported as
+   * [ImportResult.AlreadyInLibrary] and that book keeps its own origin. [title] is used when the
+   * PDF carries no title of its own.
+   */
+  suspend fun importScan(
+    pdf: File,
+    title: String,
+    origin: BookOrigin,
+    originMeta: String,
+  ): ImportResult {
+    val result = import(openStream = { pdf.inputStream() }, displayName = null, sizeHintBytes = pdf.length(), fallbackTitle = title)
+    if (result is ImportResult.Imported) {
+      withContext(NonCancellable) { bookDao.setOrigin(result.bookId, origin.dbValue, originMeta) }
+    }
+    return result
+  }
+
+  /**
+   * Directory of the scan originals kept with book [bookId]. It lies under the books directory,
+   * so the backup rules that exclude `books/` keep these photos on the device too, and [delete]
+   * removes it with the book.
+   */
+  fun originalsDir(bookId: String): File = File(booksDir, bookId + ScanFiles.ORIGINALS_SUFFIX)
+
   /** Reads name and size from the content resolver and imports the document at [uri]. */
   suspend fun importUri(
     context: Context,
@@ -302,22 +329,30 @@ class LibraryRepository(
       bookFile(book).delete()
       coverFile(book)?.delete()
       // Originals kept from a scan belong to the book and go with it.
-      File(booksDir, book.id + ScanFiles.ORIGINALS_SUFFIX).deleteRecursively()
+      originalsDir(book.id).deleteRecursively()
       deleteListeners.forEach { it(bookId) }
     }
   }
 
   /**
-   * Deletes interrupted-import leftovers and files that no row references. It holds the same lock
-   * as [import], so it never removes the files of an import that is in progress.
+   * Deletes interrupted-import leftovers, files that no row references and kept-originals
+   * directories ([originalsDir]) of books that no longer exist. It holds the same lock as
+   * [import], so it never removes the files of an import that is in progress.
    */
   suspend fun cleanupOrphans() {
     storageLock.withLock {
       val books = bookDao.observeAll().first().map { it.book }
       val referenced = books.flatMap { listOfNotNull(it.fileName, it.coverFileName) }.toSet()
+      val bookIds = books.mapTo(HashSet()) { it.id }
       withContext(ioDispatcher) {
         booksDir.listFiles()?.forEach { file ->
           val name = file.name
+          if (file.isDirectory) {
+            if (name.endsWith(ScanFiles.ORIGINALS_SUFFIX) && name.removeSuffix(ScanFiles.ORIGINALS_SUFFIX) !in bookIds) {
+              file.deleteRecursively()
+            }
+            return@forEach
+          }
           val orphan =
             name.startsWith(TMP_PREFIX) ||
               ((name.endsWith(".pdf") || name.endsWith(COVER_SUFFIX)) && name !in referenced)

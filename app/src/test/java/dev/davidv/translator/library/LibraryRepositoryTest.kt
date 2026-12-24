@@ -3,6 +3,7 @@ package dev.davidv.translator.library
 import android.graphics.Bitmap
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import dev.davidv.translator.library.data.BookOrigin
 import dev.davidv.translator.library.data.OkumaHaneDatabase
 import dev.davidv.translator.library.data.PageTextEntity
 import dev.davidv.translator.library.data.ReadingPositionEntity
@@ -477,4 +478,76 @@ class LibraryRepositoryTest {
       assertEquals(PdfOpenResult.Unreadable, repo.open("missing"))
       assertEquals(0, opener.calls)
     }
+
+  @Test
+  fun importScanSetsOriginAndMeta() =
+    runBlocking {
+      val pdf = folder.newFile("out.pdf").apply { writeBytes(pdfBytes("scan")) }
+
+      val result = repo.importScan(pdf, "Tarama 23 Ara 2026 14.05", BookOrigin.SCAN, """{"pages":3}""")
+
+      val id = (result as ImportResult.Imported).bookId
+      val book = repo.book(id)!!
+      assertEquals(BookOrigin.SCAN.dbValue, book.origin)
+      assertEquals("""{"pages":3}""", book.originMeta)
+      assertEquals("Tarama 23 Ara 2026 14.05", book.title)
+      assertArrayEquals(pdf.readBytes(), repo.bookFile(book).readBytes())
+    }
+
+  @Test
+  fun importScanOfKnownContentLeavesTheExistingBooksOrigin() =
+    runBlocking {
+      val bytes = pdfBytes("same")
+      val first = importedId(bytes)
+      val pdf = folder.newFile("again.pdf").apply { writeBytes(bytes) }
+
+      val result = repo.importScan(pdf, "Tarama", BookOrigin.HANDWRITING, "{}")
+
+      assertEquals(ImportResult.AlreadyInLibrary(first), result)
+      assertEquals(BookOrigin.IMPORTED.dbValue, repo.book(first)!!.origin)
+    }
+
+  @Test
+  fun deleteRemovesOriginalsDir() =
+    runBlocking {
+      val id = importedId()
+      val dir = repo.originalsDir(id).apply { mkdirs() }
+      File(dir, "orig_1.jpg").writeBytes(byteArrayOf(1, 2, 3))
+
+      repo.delete(id)
+
+      assertFalse(dir.exists())
+    }
+
+  @Test
+  fun cleanupRemovesOrphanOriginalsDirsOnly() =
+    runBlocking {
+      val id = importedId()
+      val kept = repo.originalsDir(id).apply { mkdirs() }
+      File(kept, "orig_1.jpg").writeBytes(byteArrayOf(1))
+      val orphan = File(booksDir, "gone-book_orig").apply { mkdirs() }
+      File(orphan, "orig_2.jpg").writeBytes(byteArrayOf(2))
+      val unrelatedDir = File(booksDir, "notes").apply { mkdirs() }
+
+      repo.cleanupOrphans()
+
+      assertTrue(File(kept, "orig_1.jpg").isFile)
+      assertFalse(orphan.exists())
+      assertTrue(unrelatedDir.isDirectory)
+    }
+
+  @Test
+  fun originalsDirIsUnderBooksSoExcludedFromBackup() {
+    val relative = repo.originalsDir("abc").relativeTo(booksDir.parentFile!!).invariantSeparatorsPath
+    assertTrue(relative, relative.startsWith("books/"))
+    assertEquals(booksDir, repo.originalsDir("abc").parentFile)
+
+    for (name in listOf("backup_rules.xml", "data_extraction_rules.xml")) {
+      val xml = File("src/main/res/xml/$name").readText()
+      val exclusions = Regex("""<exclude\s+domain="file"\s+path="books/"\s*/>""").findAll(xml).count()
+      // Cloud backup and device transfer each need the exclusion in the newer rules file.
+      val expected = if (name == "data_extraction_rules.xml") 2 else 1
+      assertEquals(name, expected, exclusions)
+    }
+  }
 }
