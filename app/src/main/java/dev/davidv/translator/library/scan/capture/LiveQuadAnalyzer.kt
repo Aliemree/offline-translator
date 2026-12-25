@@ -149,14 +149,12 @@ class LiveQuadAnalyzer(
       reuse: ByteArray?,
     ): ByteArray {
       val out = reuse?.takeIf { it.size == width * height * 4 } ?: ByteArray(width * height * 4)
-      val buffer = source.duplicate()
-      val row = ByteArray(width)
+      // Absolute reads leave the plane's position alone and need no row buffer.
       var o = 0
       for (y in 0 until height) {
-        buffer.position(y * rowStride)
-        buffer.get(row, 0, width)
+        val start = y * rowStride
         for (x in 0 until width) {
-          val v = row[x]
+          val v = source.get(start + x)
           out[o] = v
           out[o + 1] = v
           out[o + 2] = v

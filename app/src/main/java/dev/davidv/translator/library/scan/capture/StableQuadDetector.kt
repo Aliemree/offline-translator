@@ -24,6 +24,12 @@ import kotlin.math.hypot
  * time to turn to the next page. A gap of more than [windowMs] between two outlines (the scanner
  * was paused or rebuilt) starts the run again but keeps the spent page, so it is not taken twice.
  *
+ * A photo that is not stored gives the page back only when the failure may pass on its own and it
+ * is not the second automatic failure in a row; otherwise the page stays spent and [stalled] is
+ * true until the page changes or the user takes a photo, so a lasting failure (full storage, a
+ * full scan) is tried once and not again every few seconds. [spendFirstPage] treats the first
+ * page seen as taken, for a scanner that continues a scan whose last page may still be in view.
+ *
  * [clock] gives milliseconds of a monotonic clock. Not thread-safe: one caller offers outlines in order.
  */
 class StableQuadDetector(
@@ -40,10 +46,17 @@ class StableQuadDetector(
   private var quietUntil = Long.MIN_VALUE
   private var missingSince: Long? = null
   private var wasArmed = false
+  private var autoFailures = 0
+  private var stalledOnPage = false
+  private var spendNext = false
 
   /** True while the page in view is one already taken; automatic capture waits for the next page. */
   val pageSpent: Boolean
     get() = spent != null && missingSince == null
+
+  /** True while automatic capture gave up on the page in view after a photo that was not stored. */
+  val stalled: Boolean
+    get() = stalledOnPage && pageSpent
 
   /**
    * Takes the next live outline; true when the photo is to be taken now. While [armed] is false
@@ -61,12 +74,19 @@ class StableQuadDetector(
     if (q.source == QuadSource.FALLBACK || q.quality == QuadQuality.BAD) {
       anchor = null
       val missing = missingSince ?: now.also { missingSince = it }
-      if (now - missing >= leaveMs) spent = null
+      if (now - missing >= leaveMs) {
+        release()
+        spendNext = false
+      }
       return false
     }
     missingSince = null
     val quad = q.quad
-    spent?.let { if (moved(it, quad)) spent = null }
+    if (spendNext) {
+      spendNext = false
+      spent = quad
+    }
+    spent?.let { if (moved(it, quad)) release() }
     val current = anchor
     if (current == null || gap || arming || moved(current, quad)) {
       anchor = quad
@@ -83,9 +103,44 @@ class StableQuadDetector(
     spend(clock())
   }
 
-  /** The photo last taken was not stored: the page in view may be taken again once the wait is over. */
-  fun captureFailed() {
+  /** The user took a photo with the shutter: automatic capture starts counting its failures again. */
+  fun userShot() {
+    autoFailures = 0
+    stalledOnPage = false
+    reset()
+  }
+
+  /** The photo last taken was stored. */
+  fun captureStored() {
+    autoFailures = 0
+    stalledOnPage = false
+  }
+
+  /**
+   * The photo last taken was not stored. When [mayPass] (the failure may not come again) and it is
+   * not the second [automatic] failure in a row, the page in view may be taken again once the wait
+   * is over; otherwise it stays spent and automatic capture is [stalled] on it.
+   */
+  fun captureFailed(
+    automatic: Boolean,
+    mayPass: Boolean,
+  ) {
+    if (automatic) autoFailures++
+    if (mayPass && autoFailures < 2) {
+      release()
+    } else {
+      stalledOnPage = true
+    }
+  }
+
+  /** The first page seen from now on counts as taken, until it moves or leaves the view. */
+  fun spendFirstPage() {
+    spendNext = true
+  }
+
+  private fun release() {
     spent = null
+    stalledOnPage = false
   }
 
   private fun spend(now: Long) {

@@ -153,10 +153,10 @@ class StableQuadDetectorTest {
   }
 
   @Test
-  fun failedPhotoLeavesThePageToBeTakenAgain() {
+  fun photoFailingWithAPassingErrorLeavesThePageToBeTakenAgain() {
     assertEquals(listOf(1_000L), feed(1_000) { page() })
     now += 200
-    detector.captureFailed()
+    detector.captureFailed(automatic = true, mayPass = true)
     assertFalse(detector.pageSpent)
     // Held still from 1.2 s; the 2 s wait after the photo ends at 3 s.
     assertEquals(listOf(3_000L), feed(4_000) { page() })
@@ -169,5 +169,76 @@ class StableQuadDetectorTest {
     now = 3_600
     assertFalse(detector.offer(page()))
     assertEquals(listOf(4_600L), feed(5_000) { page() })
+  }
+
+  @Test
+  fun lastingFailureIsTriedOnceUntilThePageChanges() {
+    val first = feed(1_000) { page() }
+    assertEquals(listOf(1_000L), first)
+    detector.captureFailed(automatic = true, mayPass = false)
+    now += 200
+    assertEquals(emptyList<Long>(), feed(11_000) { page() })
+    assertTrue(detector.stalled)
+    // A new page in view is tried again.
+    now += 200
+    assertEquals(listOf(12_200L), feed(15_000) { page(dx = 30f) })
+    assertFalse(detector.stalled)
+  }
+
+  @Test
+  fun failureThatMayPassIsTriedTwiceThenStops() {
+    assertEquals(listOf(1_000L), feed(1_000) { page() })
+    detector.captureFailed(automatic = true, mayPass = true)
+    now += 200
+    assertEquals(listOf(3_000L), feed(3_000) { page() })
+    detector.captureFailed(automatic = true, mayPass = true)
+    now += 200
+    assertEquals(emptyList<Long>(), feed(13_000) { page() })
+    assertTrue(detector.stalled)
+  }
+
+  @Test
+  fun storedPhotoOrShutterStartsCountingAgain() {
+    assertEquals(listOf(1_000L), feed(1_000) { page() })
+    detector.captureFailed(automatic = true, mayPass = true)
+    now += 200
+    assertEquals(listOf(3_000L), feed(3_000) { page() })
+    detector.captureStored()
+    now += 200
+    // The next page fails once and is tried again, as the count started over.
+    assertEquals(listOf(5_000L), feed(5_000) { page(dx = 30f) })
+    detector.captureFailed(automatic = true, mayPass = true)
+    now += 200
+    assertEquals(listOf(7_000L), feed(7_000) { page(dx = 30f) })
+    detector.captureFailed(automatic = true, mayPass = true)
+    now += 200
+    assertTrue(feed(9_000) { page(dx = 30f) }.isEmpty())
+    assertTrue(detector.stalled)
+    // The shutter's photo fails with a passing error: the page is given back to automatic capture.
+    detector.userShot()
+    detector.captureFailed(automatic = false, mayPass = true)
+    assertFalse(detector.stalled)
+    now += 200
+    assertEquals(listOf(11_000L), feed(12_000) { page(dx = 30f) })
+  }
+
+  @Test
+  fun firstPageSeenAfterResumeCountsAsTaken() {
+    detector.spendFirstPage()
+    assertEquals(emptyList<Long>(), feed(5_000) { page() })
+    assertTrue(detector.pageSpent)
+    // Out of view for 600 ms, then a page comes back: it is a new one.
+    now += 200
+    feed(5_800) { page(source = QuadSource.FALLBACK) }
+    now += 200
+    assertEquals(listOf(7_000L), feed(8_000) { page() })
+  }
+
+  @Test
+  fun resumeWithNoPageInViewTakesTheFirstPageLaidDown() {
+    detector.spendFirstPage()
+    feed(1_000) { page(source = QuadSource.FALLBACK) }
+    now += 200
+    assertEquals(listOf(2_200L), feed(3_000) { page() })
   }
 }

@@ -308,6 +308,10 @@ class ScanCaptureViewModel(
    */
   fun resume(sessionId: String) {
     opened = true
+    // The draft's last page may still be under the camera, also after the process was ended in
+    // the background; automatic capture waits until the page in view moves or leaves. A page being
+    // replaced is meant to be taken again.
+    if (replacePageId == null) autoShot.spendFirstPage()
     restoring =
       viewModelScope.launch {
         val found =
@@ -348,14 +352,20 @@ class ScanCaptureViewModel(
   /**
    * Stores a camera photo as the next page, or in replace mode as the new photo of the page being
    * replaced. [write] receives the file the photo goes to and must leave a complete image in it;
-   * it is not called when the session is full or storage is low.
+   * it is not called when the session is full or storage is low. [automatic] is true for a photo
+   * automatic capture took; its failures are counted so a lasting failure is not tried again and again.
    */
-  fun onCaptured(write: (File) -> Unit) {
+  fun onCaptured(
+    automatic: Boolean = false,
+    write: (File) -> Unit,
+  ) {
     // The new photo's outline comes first; the run stopped here starts again afterwards.
     stopProcessing()
     viewModelScope.launch {
       mutableState.update { it.copy(busy = true) }
       var stored = false
+      // Only a failed write of the camera may pass on its own; storage and session failures stay.
+      var mayPass = false
       try {
         val current = guarded { ensureSession() } ?: return@launch
         val result =
@@ -373,7 +383,9 @@ class ScanCaptureViewModel(
           } catch (e: CancellationException) {
             throw e
           } catch (e: CameraWriteFailure) {
-            show(captureFailure(current, e.error))
+            val message = captureFailure(current, e.error)
+            mayPass = message == CaptureMessage.CAPTURE_FAILED || message == CaptureMessage.CAPTURE_INTERRUPTED
+            show(message)
             return@launch
           } catch (e: Exception) {
             Log.w(TAG, "Photo could not be stored: ${e.javaClass.simpleName}")
@@ -398,8 +410,7 @@ class ScanCaptureViewModel(
           is AddPageResult.Rejected -> show(CaptureMessage.CAPTURE_FAILED)
         }
       } finally {
-        // A photo that was not stored leaves the page in view to be taken again.
-        if (!stored) autoShot.captureFailed()
+        if (stored) autoShot.captureStored() else autoShot.captureFailed(automatic, mayPass)
         mutableState.update { it.copy(busy = false) }
         scheduleProcessing()
       }
@@ -532,8 +543,9 @@ class ScanCaptureViewModel(
   }
 
   /**
-   * Whether handwriting pages are read with the lines of ruled or squared paper removed; applies
-   * to pages read from now on. Kept for later scanner visits.
+   * Whether handwriting pages are read with the lines of ruled or squared paper removed. Kept for
+   * later scanner visits. The setting is part of the recognizer's version, so handwriting pages
+   * whose text the user did not correct are read again with it on their next export.
    */
   fun setIgnoreRuling(enabled: Boolean) {
     prefs.edit().putBoolean(KEY_IGNORE_RULING, enabled).apply()

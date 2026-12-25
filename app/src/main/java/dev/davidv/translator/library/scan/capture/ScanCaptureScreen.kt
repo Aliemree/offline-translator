@@ -350,15 +350,17 @@ internal fun ScanCaptureScreen(
   val taskFinished = returnWhenDone && state.taskDone
   val canShoot = cameraReady && !cameraFailed && !state.busy && !state.full && state.pendingQuad == null && !taskFinished
   // Every photo spends the page in view, so automatic capture never takes it a second time; a
-  // photo that is not stored gives the page back (see ScanCaptureViewModel.onCaptured).
+  // photo that is not stored gives the page back only for a failure that may pass (see
+  // StableQuadDetector.captureFailed).
   val autoShot = viewModel.autoShot
-  val shoot: () -> Unit = {
+  val shootAs: (Boolean) -> Unit = { automatic ->
     if (canShoot) {
-      autoShot.reset()
-      viewModel.onCaptured { file -> controller.captureTo(file) }
+      if (automatic) autoShot.reset() else autoShot.userShot()
+      viewModel.onCaptured(automatic) { file -> controller.captureTo(file) }
     }
   }
-  val currentShoot by rememberUpdatedState(shoot)
+  val shoot: () -> Unit = { shootAs(false) }
+  val currentShoot by rememberUpdatedState(shootAs)
   val currentCanShoot by rememberUpdatedState(canShoot)
   val currentAutoCapture by rememberUpdatedState(state.autoCapture)
   // Set from the analysis thread when the engine keeps failing on live frames.
@@ -368,6 +370,7 @@ internal fun ScanCaptureScreen(
   val currentAutoWorks by rememberUpdatedState(autoWorks)
   val currentPageCount by rememberUpdatedState(state.pageCount)
   var pageSpent by remember { mutableStateOf(false) }
+  var autoStalled by remember { mutableStateOf(false) }
   // Page count when automatic capture took its last photo, until that photo is stored or given up.
   var autoShotFrom by remember { mutableStateOf<Int?>(null) }
   // The page number told once an automatic photo is stored.
@@ -378,8 +381,9 @@ internal fun ScanCaptureScreen(
     autoShotFrom = null
     if (state.pageCount > from) autoTaken = state.pageCount
   }
-  LaunchedEffect(autoTaken) {
-    if (autoTaken == null) return@LaunchedEffect
+  // The notice waits for the outline check to close, so it is seen and read after the check.
+  LaunchedEffect(autoTaken, state.pendingQuad == null) {
+    if (autoTaken == null || state.pendingQuad != null) return@LaunchedEffect
     delay(AUTO_TAKEN_SHOWN_MS)
     autoTaken = null
   }
@@ -406,9 +410,10 @@ internal fun ScanCaptureScreen(
         // Every outline is tracked, also while no photo can be taken, so a page turned meanwhile is seen.
         val fire = autoShot.offer(frame.detection, armed = currentAutoCapture && currentCanShoot && currentAutoWorks)
         pageSpent = autoShot.pageSpent
+        autoStalled = autoShot.stalled
         if (fire) {
           autoShotFrom = currentPageCount
-          currentShoot()
+          currentShoot(true)
         }
       }
       if (page != null) {
@@ -471,7 +476,7 @@ internal fun ScanCaptureScreen(
           if (code != KeyEvent.KEYCODE_VOLUME_DOWN && code != KeyEvent.KEYCODE_VOLUME_UP) return@onPreviewKeyEvent false
           // While no photo can be taken the keys keep changing the volume.
           if (!currentCanShoot) return@onPreviewKeyEvent false
-          if (event.type == KeyEventType.KeyDown && event.nativeKeyEvent.repeatCount == 0) currentShoot()
+          if (event.type == KeyEventType.KeyDown && event.nativeKeyEvent.repeatCount == 0) currentShoot(false)
           true
         },
     ) {
@@ -489,7 +494,7 @@ internal fun ScanCaptureScreen(
           analyzer = analyzer,
           liveQuad = liveQuad,
           pageSpent = pageSpent,
-          autoWorks = autoWorks,
+          autoWorks = autoWorks && !autoStalled,
           autoTaken = autoTaken,
           onLiveStopped = { liveFrames.tryEmit(null) },
           onCameraReady = { cameraReady = it },

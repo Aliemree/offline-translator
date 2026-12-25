@@ -661,7 +661,7 @@
     <string name="scan_ignore_ruling">Ignore lines on ruled paper</string>
     <string name="scan_auto_capture_hold">Hold still. The photo is taken by itself.</string>
     <string name="scan_auto_capture_find">Auto capture: show the whole page</string>
-    <string name="scan_auto_capture_taken">This page is taken. Turn to the next page.</string>
+    <string name="scan_auto_capture_taken">This page is taken. Turn to the next page or tap the shutter.</string>
     <string name="scan_auto_capture_unavailable">Automatic capture is not working now. Tap the shutter.</string>
     <string name="scan_auto_captured">Photo taken, page %1$d</string>
     <string name="scan_more_options">More options</string>

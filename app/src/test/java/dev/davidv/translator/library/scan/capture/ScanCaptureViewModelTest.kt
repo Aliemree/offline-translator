@@ -616,6 +616,96 @@ class ScanCaptureViewModelTest {
     assertTrue("a stored photo keeps the page spent", vm.autoShot.pageSpent)
   }
 
+  /**
+   * Drives automatic capture as the scanner does, with a page held still under the camera for
+   * 10 s at 5 frames per second; [write] makes each photo. Returns the message of each photo taken.
+   */
+  private fun holdPageStill(
+    vm: ScanCaptureViewModel,
+    clock: LongArray,
+    write: (File) -> Unit,
+  ): List<CaptureMessage?> {
+    val page =
+      QuadDetection(
+        DocumentQuad(DocumentPoint(10f, 10f), DocumentPoint(300f, 10f), DocumentPoint(300f, 400f), DocumentPoint(10f, 400f)),
+        QuadSource.CLASSIC,
+        QuadQuality.GOOD,
+      )
+    val told = ArrayList<CaptureMessage?>()
+    val end = clock[0] + 10_000
+    while (clock[0] <= end) {
+      val ready = vm.state.value.let { !it.busy && it.pendingQuad == null }
+      if (vm.autoShot.offer(page, armed = ready)) {
+        vm.autoShot.reset()
+        vm.onCaptured(automatic = true, write = write)
+        told += vm.await { !it.busy && (it.message != null || it.pendingQuad != null || it.pageCount > 0) }.message
+        vm.messageShown()
+      }
+      clock[0] += 200
+    }
+    return told
+  }
+
+  @Test
+  fun fullStorageWithThePageHeldStillIsTriedOnce() {
+    val clock = longArrayOf(0L)
+    val full =
+      ScanRepository(
+        db = db,
+        scanRoot = File(tmp.root, "scan-full"),
+        booksDir = tmp.newFolder("books-full"),
+        stripper = MetadataStripper(TempFileJanitor(File(tmp.root, "okumahane-tmp"))),
+        usableSpace = { 0L },
+      )
+    val vm = ScanCaptureViewModel(full, engine, heavy, DetectorPolicy(weightsLicenseVerified = false), prefs, clock = { clock[0] })
+    vm.startSession(ScanKind.DOCUMENT)
+    val bytes = jpeg()
+
+    val told = holdPageStill(vm, clock) { it.writeBytes(bytes) }
+
+    assertEquals("a lasting failure is tried once", listOf(CaptureMessage.NO_SPACE), told)
+    assertTrue("automatic capture says it does not work on this page", vm.autoShot.stalled)
+  }
+
+  @Test
+  fun failedCameraWriteWithThePageHeldStillIsTriedTwice() {
+    val clock = longArrayOf(0L)
+    val vm = ScanCaptureViewModel(repo, engine, heavy, DetectorPolicy(weightsLicenseVerified = false), prefs, clock = { clock[0] })
+    vm.startSession(ScanKind.DOCUMENT)
+
+    val told = holdPageStill(vm, clock) { throw IOException("Camera capture timed out") }
+
+    assertEquals("a failure that may pass is tried again once", listOf(CaptureMessage.CAPTURE_FAILED, CaptureMessage.CAPTURE_FAILED), told)
+    assertTrue(vm.autoShot.stalled)
+  }
+
+  @Test
+  fun reopenedDraftDoesNotTakeThePageStillInView() {
+    // No outline check waits, so automatic capture is armed for the whole hold.
+    prefs.edit().putBoolean("always_accept_quad", true).commit()
+    val vm = newViewModel()
+    vm.startSession(ScanKind.DOCUMENT)
+    capture(vm)
+    val sessionId = vm.await { it.pageCount == 1 && !it.busy && !it.detecting }.sessionId!!
+
+    val clock = longArrayOf(0L)
+    val reopened = ScanCaptureViewModel(repo, engine, heavy, DetectorPolicy(weightsLicenseVerified = false), prefs, clock = { clock[0] })
+    reopened.open(sessionId, ScanKind.DOCUMENT)
+    reopened.await { it.sessionId == sessionId && it.pageCount == 1 }
+    val bytes = jpeg()
+
+    reopened.await { !it.busy && !it.detecting && it.pendingQuad == null }
+
+    assertEquals(
+      "the page in view when the draft opens is not taken again",
+      emptyList<CaptureMessage?>(),
+      holdPageStill(reopened, clock) {
+        it.writeBytes(bytes)
+      },
+    )
+    assertEquals(1, reopened.state.value.pageCount)
+  }
+
   @Test
   fun deletingTheOnlyPageLeavesNoEmptyDraft() {
     prefs.edit().putBoolean("always_accept_quad", true).commit()
