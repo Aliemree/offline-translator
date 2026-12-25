@@ -20,6 +20,7 @@ package dev.davidv.translator
 import android.content.Context
 import android.util.Log
 import dev.davidv.translator.adblock.AdblockManager
+import dev.davidv.translator.errors.UserError
 import dev.davidv.translator.errors.downloadFailureText
 import dev.davidv.translator.library.scan.lexicon.TurkishWordListPack
 import dev.davidv.translator.library.text.OcrQualityPack
@@ -116,7 +117,9 @@ class DownloadManager(
     } catch (e: Exception) {
       Log.e(TAG, "Failed ${request.id}", e)
       // The text names what failed and the fix for the cause; the exception stays in the log.
-      fail(request.id, run, downloadFailureText(context, failedDownloadName(request), e), isSecureConnectionFailure(e))
+      // The language list is not a pack, so a local failure says the file was not read.
+      val local = if (request == DownloadRequest.Catalog) UserError.DOWNLOAD_NOT_READ else UserError.DOWNLOAD_NOT_INSTALLED
+      fail(request.id, run, downloadFailureText(context, failedDownloadName(request), e, local), isSecureConnectionFailure(e))
     } finally {
       synchronized(lock) {
         if (runs[request.id] === run) {

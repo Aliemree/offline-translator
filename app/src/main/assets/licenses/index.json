@@ -399,12 +399,12 @@
     {
       "id": "hunspell-tr",
       "name": "hunspell-tr (Türkçe el yazısı sözcük listesi kaynağı)",
-      "license": "MPL-2.0",
-      "source": "https://github.com/tdd-ai/hunspell-tr",
+      "license": "MIT",
+      "source": "https://github.com/tdd-ai/hunspell-tr/tree/90d96b055662e7919b22f67f85fe232d7f2f73e1",
       "verified": true,
-      "note": "Depodaki LICENSE dosyası MPL-2.0'dır (MIT değil). Sözcük listesi paketi yayın bekliyor.",
-      "note_en": "The repository's LICENSE file is MPL-2.0 (not MIT). The word list pack is awaiting release.",
-      "text": "mpl-2.0"
+      "note": "Copyright (c) 2021 Turkish Data Depository. Paket commit 90d96b05'teki sözlükten kurulur; bu commit'in LICENSE dosyası MIT'tir. Depodaki sonraki commit'ler MPL-2.0'dır ve kullanılmaz. Sözcük listesi paketi yayın bekliyor.",
+      "note_en": "Copyright (c) 2021 Turkish Data Depository. The pack is built from the dictionary at commit 90d96b05, whose LICENSE file is MIT. Later commits of the repository are MPL-2.0 and are not used. The word list pack is awaiting release.",
+      "text": "hunspell-tr"
     },
     {
       "id": "ota-lex-wiktionary",

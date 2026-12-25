@@ -59,13 +59,16 @@ sealed interface PaneState {
 
   /**
    * [segments] holds the untranslated sentences when only the translation failed. [reason] is
-   * shown in the user's language; the exception itself is only logged.
+   * shown in the user's language; the exception itself is only logged. [retryable] marks a
+   * failure that says nothing about the page itself (out of time or memory), so a later try may
+   * succeed.
    */
   data class Failed(
     val pageIndex: Int,
     val reason: FailureReason,
     val segments: List<PaneSegment>,
     val step: FailedStep = if (segments.isEmpty()) FailedStep.PAGE_TEXT else FailedStep.TRANSLATION,
+    val retryable: Boolean = false,
   ) : PaneState
 
   data class EmptyPage(

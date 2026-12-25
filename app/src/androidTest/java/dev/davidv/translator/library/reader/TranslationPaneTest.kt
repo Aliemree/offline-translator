@@ -534,6 +534,17 @@ class TranslationPaneTest {
   }
 
   @Test
+  fun ocrOutOfTimeOrMemoryAsksForAnotherTryInsteadOfUnreadable() {
+    show(PaneState.Failed(0, FailureReason.OCR_FAILED, emptyList(), retryable = true))
+
+    val reason = context.getString(R.string.pane_failure_ocr_retry)
+    rule.onNodeWithText(context.getString(R.string.pane_page_text_failed, reason)).assertIsDisplayed()
+    rule.onNodeWithText(context.getString(R.string.error_ocr_unreadable)).assertDoesNotExist()
+    rule.onNodeWithTag("pane-stay-on-page").assertDoesNotExist()
+    rule.onNodeWithTag("pane-retry").assertHeightIsAtLeast(48.dp)
+  }
+
+  @Test
   fun pageTextErrorNamesItsReason() {
     show(PaneState.Failed(0, FailureReason.PASSWORD, emptyList()))
 

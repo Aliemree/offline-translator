@@ -131,7 +131,18 @@ if [ "$BYTES" -gt "$MAX_BYTES" ]; then
   exit 1
 fi
 SHA=$(shasum -a 256 "$OUT" | cut -d' ' -f1)
+# The MIT license asks for its copyright and permission notice to travel with
+# copies, so the LICENSE of the pinned commit is written next to the pack and
+# is uploaded with it as a release asset.
+NOTICE="$OUT.LICENSE.txt"
+{
+  echo "tr_words_v1.fst is built from tr_TR.aff and tr_TR.dic of $REPO_URL at commit $PIN_SHA."
+  echo "The license of that commit follows."
+  echo
+  cat "$SRC/LICENSE"
+} > "$NOTICE"
 echo "source: $REPO_URL @ $PIN_SHA (MIT)"
+echo "notice: $NOTICE"
 echo "out: $OUT"
 echo "size: $BYTES"
 echo "sha256: $SHA"

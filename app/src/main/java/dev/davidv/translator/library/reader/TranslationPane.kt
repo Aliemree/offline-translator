@@ -182,7 +182,8 @@ private fun Modifier.touchTarget(): Modifier = sizeIn(minWidth = MIN_TOUCH_TARGE
  * language but stops translating it; the Ottoman notice offers it, since no Ottoman translation
  * exists and the language choice alone would lead back to the same notice. A scanned page whose
  * writing OCR could not read shows the catalog's [UserError.OCR_UNREADABLE] message; its
- * [ErrorAction.STAY_ON_PAGE] runs [onStayOnPage], which leaves the page image alone on screen.
+ * [ErrorAction.STAY_ON_PAGE] runs [onStayOnPage], which leaves the page image alone on screen
+ * until the book is closed. OCR that ran out of time or memory asks for another try instead.
  */
 @Composable
 fun TranslationPane(
@@ -362,10 +363,14 @@ private fun PaneContent(
       }
     is PaneState.Failed ->
       Column(Modifier.fillMaxSize()) {
-        val unreadable = state.step == FailedStep.PAGE_TEXT && state.reason == FailureReason.OCR_FAILED
+        val ocrPage = state.step == FailedStep.PAGE_TEXT && state.reason == FailureReason.OCR_FAILED
+        // Only an OCR run that could not read the writing calls the page unreadable; running out
+        // of time or memory asks for another try instead.
+        val unreadable = ocrPage && !state.retryable
         val message =
           when {
             unreadable -> stringResource(UserError.OCR_UNREADABLE.message)
+            ocrPage -> stringResource(R.string.pane_page_text_failed, stringResource(R.string.pane_failure_ocr_retry))
             state.step == FailedStep.LANGUAGE -> stringResource(R.string.pane_language_failed)
             state.step == FailedStep.PAGE_TEXT ->
               stringResource(R.string.pane_page_text_failed, stringResource(failureReasonText(state.reason)))

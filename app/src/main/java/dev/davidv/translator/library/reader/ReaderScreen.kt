@@ -549,7 +549,7 @@ private fun ReaderPane(
     onUserScroll = onUserInteraction,
     packActions = rememberPackActions(text, onOpenLanguageManager),
     onReadWithoutTranslation = { text.setSourceLanguage(AppLanguages.OTTOMAN, translate = false) },
-    onStayOnPage = { text.setViewMode(ViewMode.ORIGINAL) },
+    onStayOnPage = text::hidePaneForSession,
   )
 }
 

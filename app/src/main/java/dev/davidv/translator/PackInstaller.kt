@@ -104,7 +104,11 @@ class PackInstaller(
         is StageTarget.Zip -> {
           val archive = File(target.archivePath)
           val reported = downloader.download(task.url, archive, gunzip = false, expectedBytes = expected, onProgress = onProgress)
-          unzip(archive, File(target.unpackDir))
+          try {
+            unzip(archive, File(target.unpackDir))
+          } catch (e: IOException) {
+            throw PackArchiveException("Archive of ${task.packId}:${task.installPath} could not be unpacked", e)
+          }
           reported
         }
       }

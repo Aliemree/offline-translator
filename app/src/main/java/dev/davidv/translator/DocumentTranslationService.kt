@@ -262,9 +262,10 @@ class DocumentTranslationService : Service() {
             )
           }
         }.onFailure { error ->
-          val message = error.message ?: getString(R.string.doc_translation_failed)
+          // The engine's text may be English or name a file; it stays in the log.
+          Log.e("DocumentTranslationService", "Document translation failed", error)
           updateState(request.taskId) {
-            it.copy(errorMessage = message)
+            it.copy(errorMessage = getString(R.string.doc_translation_failed))
           }
         }
     } catch (e: Exception) {
@@ -274,7 +275,7 @@ class DocumentTranslationService : Service() {
       }
       Log.e("DocumentTranslationService", "Document translation failed", e)
       updateState(request.taskId) {
-        it.copy(errorMessage = e.message ?: getString(R.string.doc_translation_failed))
+        it.copy(errorMessage = getString(R.string.doc_translation_failed))
       }
     } finally {
       removeWorkFiles(inputFile, partialFile, request.deleteAfterLoad)

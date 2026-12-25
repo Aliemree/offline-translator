@@ -111,14 +111,14 @@ class TimeLimitedBookEngine(
     models: OcrModelPaths?,
     watch: NativeCallWatch?,
   ): List<OcrTextLine> {
-    if (bitmap.isRecycled) throw PageExtractionException("OCR bitmap is recycled", reason = FailureReason.OCR_FAILED)
+    if (bitmap.isRecycled) throw PageExtractionException("OCR bitmap is recycled", reason = FailureReason.OCR_FAILED, retryable = true)
     ocr.requireFree(OCR_KEY, FailureReason.OCR_FAILED, "OCR")
     val copy =
       try {
         bitmap.copy(Bitmap.Config.ARGB_8888, false)
       } catch (e: OutOfMemoryError) {
         null
-      } ?: throw PageExtractionException("OCR bitmap could not be copied", reason = FailureReason.OCR_FAILED)
+      } ?: throw PageExtractionException("OCR bitmap could not be copied", reason = FailureReason.OCR_FAILED, retryable = true)
     return ocr.run(
       key = OCR_KEY,
       timeoutMs = ocrTimeoutFor(ocrTimeoutMs, bitmap.width, bitmap.height),

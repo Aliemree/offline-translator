@@ -862,8 +862,10 @@
     <string name="error_engine_stuck">Page reading has stopped responding. Close the app and open it again.</string>
     <string name="error_book_file_missing">The book\'s file is missing or no longer opens. Remove the book and add it again.</string>
     <string name="error_download_not_installed">The pack could not be set up. Try again.</string>
+    <string name="error_download_not_read">The downloaded file could not be read. Try again.</string>
     <string name="download_failed_with_reason" translatable="false">%1$s. %2$s</string>
     <string name="download_failed_catalog">The language list could not be downloaded</string>
+    <string name="pane_failure_ocr_retry">text recognition took too long or ran short of memory. Wait a moment and try again.</string>
     <string name="pane_failure_engine_stuck">page reading stopped responding. Close the app and open it again.</string>
     <string name="licenses_title">Licenses</string>
     <string name="licenses_intro">Third-party components in this app and the licenses they ship under. Tap one to read its full license text.</string>

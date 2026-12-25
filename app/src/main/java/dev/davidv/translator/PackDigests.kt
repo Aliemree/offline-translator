@@ -92,6 +92,15 @@ fun checkDigest(
   return if (expected == actualSha256) DigestCheck.Verified else DigestCheck.Mismatch(expected, actualSha256)
 }
 
+/**
+ * A downloaded archive could not be unpacked. Its bytes were already read in full from the
+ * server, so an early end here is a damaged file and not a network failure.
+ */
+class PackArchiveException(
+  message: String,
+  cause: Throwable,
+) : IOException(message, cause)
+
 /** The downloaded bytes of url do not match the digest table; nothing was installed. */
 class PackDigestMismatchException(
   val url: String,

@@ -187,12 +187,7 @@ class BookTextViewModel(
    * Hiding the pane stops its page work; showing it again prepares the pane page.
    */
   fun setViewMode(mode: ViewMode) {
-    val wasShown = paneShown()
-    _settings.value = (_settings.value ?: BookTextSettings(null, false, mode)).copy(viewMode = mode)
-    when {
-      !paneShown() -> planJob?.cancel()
-      !wasShown -> replan()
-    }
+    showViewMode(mode)
     viewModelScope.launch {
       try {
         // Only the view mode column is written, so a language stored meanwhile is kept; a new
@@ -202,6 +197,21 @@ class BookTextViewModel(
       } catch (e: SQLiteException) {
         Log.w(TAG, "View mode was not saved", e)
       }
+    }
+  }
+
+  /**
+   * Hides the pane until the book is closed, without storing the choice: a page whose writing
+   * could not be read does not turn the pane off on the book's later pages or later openings.
+   */
+  fun hidePaneForSession() = showViewMode(ViewMode.ORIGINAL)
+
+  private fun showViewMode(mode: ViewMode) {
+    val wasShown = paneShown()
+    _settings.value = (_settings.value ?: BookTextSettings(null, false, mode)).copy(viewMode = mode)
+    when {
+      !paneShown() -> planJob?.cancel()
+      !wasShown -> replan()
     }
   }
 
@@ -493,7 +503,7 @@ class BookTextViewModel(
       } catch (e: Exception) {
         // A page that cannot be read or split into sentences fails on its own; other pages go on.
         Log.w(TAG, "Text of page $page could not be prepared", e)
-        publish(PaneState.Failed(page, failureReason(e), emptyList()))
+        publish(PaneState.Failed(page, failureReason(e), emptyList(), retryable = (e as? PageExtractionException)?.retryable == true))
         return true
       }
     prepared.window.forEach { pageText ->

@@ -477,6 +477,23 @@ class BookTextViewModelTest {
   }
 
   @Test
+  fun ocrThatRanOutOfTimeIsRetryableAndAFailedReadIsNot() {
+    book()
+    access.pageFailure = {
+      when (it) {
+        0 -> PageExtractionException("OCR took longer than 1 ms", reason = FailureReason.OCR_FAILED, timedOut = true)
+        5 -> PageExtractionException("OCR failed", reason = FailureReason.OCR_FAILED)
+        else -> null
+      }
+    }
+    val vm = viewModel()
+
+    vm.awaitPane(PaneState.Failed(0, FailureReason.OCR_FAILED, emptyList(), retryable = true))
+    vm.showPanePage(5)
+    vm.awaitPane(PaneState.Failed(5, FailureReason.OCR_FAILED, emptyList(), retryable = false))
+  }
+
+  @Test
   fun pageTheSegmenterCannotSplitFailsAloneWithAnInternalReason() {
     book()
     // Character edges that do not cover the text make the segmenter throw.
@@ -713,6 +730,24 @@ class BookTextViewModelTest {
     vm.setViewMode(ViewMode.PANE)
     assertEquals(ViewMode.PANE, vm.settings.value?.viewMode)
     awaitUntil { runBlocking { db.bookSettingsDao().get(BOOK) }?.viewMode == "PANE" }
+
+    val again = viewModel()
+    again.awaitReady(0)
+    assertEquals(ViewMode.PANE, again.settings.value?.viewMode)
+  }
+
+  @Test
+  fun stayingOnPageHidesThePaneForThisOpeningOnly() {
+    book()
+    val vm = viewModel()
+    vm.awaitReady(0)
+    vm.setViewMode(ViewMode.PANE)
+    awaitUntil { runBlocking { db.bookSettingsDao().get(BOOK) }?.viewMode == "PANE" }
+
+    vm.hidePaneForSession()
+    assertEquals(ViewMode.ORIGINAL, vm.settings.value?.viewMode)
+    settle()
+    assertEquals("PANE", runBlocking { db.bookSettingsDao().get(BOOK) }?.viewMode)
 
     val again = viewModel()
     again.awaitReady(0)

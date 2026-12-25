@@ -2,6 +2,7 @@ package dev.davidv.translator.errors
 
 import android.content.Context
 import androidx.annotation.StringRes
+import dev.davidv.translator.PackArchiveException
 import dev.davidv.translator.PackDigestMismatchException
 import dev.davidv.translator.R
 import dev.davidv.translator.isSecureConnectionFailure
@@ -32,8 +33,9 @@ enum class ErrorAction(
 
 /**
  * The errors the reader sees, each with one short Turkish message that names the fix and at least
- * one action. Screens show these messages instead of exception text, so a message never repeats
- * a file name, a URI or a library's wording. The first action is the suggested one.
+ * one action. The OkumaHane screens show these messages instead of exception text, so their
+ * messages never repeat a file name, a URI or a library's wording. The first action is the
+ * suggested one.
  */
 enum class UserError(
   @StringRes val message: Int,
@@ -58,6 +60,9 @@ enum class UserError(
 
   /** A download that failed for a reason the network does not explain, such as a local write. */
   DOWNLOAD_NOT_INSTALLED(R.string.error_download_not_installed, listOf(ErrorAction.RETRY, ErrorAction.CLOSE)),
+
+  /** A downloaded file that is not a pack, such as the language list, could not be read. */
+  DOWNLOAD_NOT_READ(R.string.error_download_not_read, listOf(ErrorAction.RETRY, ErrorAction.CLOSE)),
   CAMERA_DENIED(R.string.error_camera_denied, listOf(ErrorAction.OPEN_SETTINGS, ErrorAction.CLOSE)),
   PAGE_HEAVY(R.string.error_page_heavy, listOf(ErrorAction.STAY_ON_PAGE)),
   OCR_UNREADABLE(R.string.error_ocr_unreadable, listOf(ErrorAction.STAY_ON_PAGE)),
@@ -90,32 +95,39 @@ fun ImportResult.toUserError(): UserError? =
  * file, a secure connection that could not be set up (a wrong device date, a Wi-Fi network that
  * intercepts traffic), a full disk, a missing network, and a server that refused the request each
  * have their own fix. Any other network failure is the general download failure, which asks to
- * check the connection; a failure with no network cause gets a message that gives no network advice.
+ * check the connection. A failure with no network cause, including a downloaded archive that does
+ * not unpack ([PackArchiveException]), gets [localFailure], which gives no network advice.
  */
-fun downloadErrorOf(error: Throwable): UserError {
+fun downloadErrorOf(
+  error: Throwable,
+  localFailure: UserError = UserError.DOWNLOAD_NOT_INSTALLED,
+): UserError {
   val chain = generateSequence(error) { it.cause.takeIf { cause -> cause !== it } }.take(MAX_CAUSE_DEPTH).toList()
   return when {
     chain.any { it is PackDigestMismatchException } -> UserError.PACK_DIGEST_MISMATCH
     isSecureConnectionFailure(error) -> UserError.DOWNLOAD_SECURE_CONNECTION
     chain.any(::isOutOfSpace) -> UserError.DISK_FULL
+    chain.any { it is PackArchiveException } -> localFailure
     chain.any { it is UnknownHostException || it is ConnectException || it is NoRouteToHostException } ->
       UserError.DOWNLOAD_NO_NETWORK
     chain.any { it is SocketTimeoutException || it is SocketException || it is SSLException } -> UserError.DOWNLOAD_NO_NETWORK
     chain.any(::isServerRefusal) -> UserError.DOWNLOAD_SERVER
     chain.any(::isNetworkFailure) -> UserError.DOWNLOAD_FAILED
-    else -> UserError.DOWNLOAD_NOT_INSTALLED
+    else -> localFailure
   }
 }
 
 /**
- * "[what]. <fix>": the failed download named by [what] and the catalog message for [error]. The
- * exception's own text never reaches the reader; it stays in the log.
+ * "[what]. <fix>": the failed download named by [what] and the catalog message for [error], with
+ * [localFailure] as in [downloadErrorOf]. The exception's own text never reaches the reader; it
+ * stays in the log.
  */
 fun downloadFailureText(
   context: Context,
   what: String,
   error: Throwable,
-): String = context.getString(R.string.download_failed_with_reason, what, context.getString(downloadErrorOf(error).message))
+  localFailure: UserError = UserError.DOWNLOAD_NOT_INSTALLED,
+): String = context.getString(R.string.download_failed_with_reason, what, context.getString(downloadErrorOf(error, localFailure).message))
 
 // The platform reports a full disk as ErrnoException ENOSPC, usually wrapped in an IOException
 // whose message repeats it; the message is the one form both carry.

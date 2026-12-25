@@ -136,6 +136,11 @@ class PageExtractionException(
   val reason: FailureReason = FailureReason.FILE_UNREADABLE,
   /** The call ran past its time limit; the same request may succeed later, so its result is not kept. */
   val timedOut: Boolean = false,
+  /**
+   * The page was not judged: the call ran out of time or memory, so a later try may read it. A
+   * false value with [FailureReason.OCR_FAILED] means OCR ran and could not read the writing.
+   */
+  val retryable: Boolean = timedOut,
 ) : Exception(message, cause)
 
 /** The translation engine failed for an installed language pair. */

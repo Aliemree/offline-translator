@@ -216,6 +216,7 @@ class TimeLimitedBookEngineTest {
       fail("expected a time-out")
     } catch (e: PageExtractionException) {
       assertEquals(FailureReason.OCR_FAILED, e.reason)
+      assertTrue("a slow page is not called unreadable", e.retryable)
     }
     // The caller frees its bitmap as soon as the call returns, as PageTextSource does.
     page.recycle()
@@ -223,6 +224,19 @@ class TimeLimitedBookEngineTest {
     release.countDown()
     assertTrue(slow.ocrDone.await(5, TimeUnit.SECONDS))
     assertFalse(slow.recycledWhileReading)
+  }
+
+  @Test
+  fun recycledBitmapIsARetryableFailureNotAnUnreadablePage() {
+    val page = Bitmap.createBitmap(8, 8, Bitmap.Config.ARGB_8888).apply { recycle() }
+    release.countDown()
+    try {
+      engine.ocrLines(page, "tr", null)
+      fail("expected a failure")
+    } catch (e: PageExtractionException) {
+      assertEquals(FailureReason.OCR_FAILED, e.reason)
+      assertTrue(e.retryable)
+    }
   }
 
   @Test

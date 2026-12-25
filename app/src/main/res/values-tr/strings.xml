@@ -823,7 +823,9 @@
     <string name="error_engine_stuck">Sayfa okuma yanıt vermiyor. Uygulamayı kapatıp yeniden açın.</string>
     <string name="error_book_file_missing">Kitabın dosyası bulunamadı ya da artık açılmıyor. Kitabı kaldırıp yeniden ekleyin.</string>
     <string name="error_download_not_installed">Paket kurulamadı. Yeniden deneyin.</string>
+    <string name="error_download_not_read">İndirilen dosya okunamadı. Yeniden deneyin.</string>
     <string name="download_failed_catalog">Dil listesi indirilemedi</string>
+    <string name="pane_failure_ocr_retry">metin tanıma çok uzun sürdü ya da bellek yetmedi. Biraz bekleyip yeniden deneyin.</string>
     <string name="pane_failure_engine_stuck">sayfa okuma yanıt vermiyor. Uygulamayı kapatıp yeniden açın.</string>
     <string name="settings_inference_threads">Çeviri iş parçacıkları</string>
     <string name="settings_inference_threads_auto">Otomatik (%2$d çekirdekten %1$d)</string>

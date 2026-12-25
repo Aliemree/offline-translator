@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.res.Configuration
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import dev.davidv.translator.PackArchiveException
 import dev.davidv.translator.PackDigestMismatchException
 import dev.davidv.translator.library.ImportResult
 import org.junit.Assert.assertEquals
@@ -162,6 +163,25 @@ class UserErrorsTest {
     val text = UserError.DOWNLOAD_NOT_INSTALLED.text(turkish)
     assertFalse(text, text.contains("İnternet"))
     assertFalse(text, text.contains("sunucu"))
+  }
+
+  @Test
+  fun anArchiveThatEndsEarlyIsDamagedNotANetworkFailure() {
+    val truncated = PackArchiveException("Archive of p:x could not be unpacked", EOFException("Unexpected end of ZLIB input stream"))
+    assertEquals(UserError.DOWNLOAD_NOT_INSTALLED, downloadErrorOf(truncated))
+    val full = PackArchiveException("Archive of p:x could not be unpacked", IOException("write failed: ENOSPC (No space left on device)"))
+    assertEquals(UserError.DISK_FULL, downloadErrorOf(full))
+  }
+
+  @Test
+  fun aLanguageListThatCannotBeReadNamesNoPack() {
+    val malformed = IllegalStateException("Expected BEGIN_OBJECT")
+    assertEquals(UserError.DOWNLOAD_NOT_READ, downloadErrorOf(malformed, UserError.DOWNLOAD_NOT_READ))
+    val text = downloadFailureText(turkish, "Dil listesi indirilemedi", malformed, UserError.DOWNLOAD_NOT_READ)
+    assertEquals("Dil listesi indirilemedi. İndirilen dosya okunamadı. Yeniden deneyin.", text)
+    assertFalse(text, text.contains("Paket"))
+    // A network cause still gets its own fix.
+    assertEquals(UserError.DOWNLOAD_NO_NETWORK, downloadErrorOf(UnknownHostException("x"), UserError.DOWNLOAD_NOT_READ))
   }
 
   @Test
