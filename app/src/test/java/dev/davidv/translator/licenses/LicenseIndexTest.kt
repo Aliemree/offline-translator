@@ -176,6 +176,9 @@ class LicenseIndexTest {
    * Native libraries packaged from runtime AARs, keyed by file name with the artifact that ships
    * them. Every cached version of each artifact in expected-artifacts.txt is read, so a library
    * added by a dependency update fails [everyNativeLibraryListed] until an entry claims it.
+   * expected-artifacts.txt carries no versions, so an older cached version is read too; a library
+   * only that version ships then also needs an entry. This errs on the strict side on purpose: no
+   * shipped library can go unlisted, and a stale cache entry is cleared by deleting it.
    */
   private fun aarNativeLibraries(): Map<String, String> {
     // The test JVM's user.home points at the Robolectric home, so Gradle passes its own user home.
@@ -202,6 +205,23 @@ class LicenseIndexTest {
     assertTrue("no runtime AARs found in $cache", aars >= 50)
     assertEquals("JNA AAR not read from $cache", "net.java.dev.jna:jna", found["libjnidispatch.so"])
     return found
+  }
+
+  @Test
+  fun aggregateCrateLabelNamesEveryCrateLicense() {
+    val declared =
+      rustCrateSections().values
+        .map { it.license }
+        .filterNot { "no license field" in it }
+        .flatMap { it.split(Regex("""\s+OR\s+|\s+AND\s+|/|\(|\)""")) }
+        .map(String::trim)
+        .filter(String::isNotEmpty)
+        .toSet()
+    assertTrue("too few license identifiers read from rust-crates.txt: $declared", declared.size >= 5)
+    val label = items.first { it.id == "rust-crates" }.license
+    val named = label.substringBefore(" (").split(',').map(String::trim).toSet()
+    val missing = declared - named
+    assertTrue("rust-crates license label does not name $missing", missing.isEmpty())
   }
 
   @Test

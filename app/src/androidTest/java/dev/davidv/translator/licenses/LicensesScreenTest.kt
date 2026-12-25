@@ -94,13 +94,21 @@ class LicensesScreenTest {
     compose.waitForIdle()
   }
 
+  /** License text is read off the main thread; waits until the shown pane has its paragraphs. */
+  private fun awaitLicenseText() {
+    compose.waitUntil(10_000) {
+      compose.onAllNodesWithTag(LICENSE_TEXT_TAG).fetchSemanticsNodes().size == 1 &&
+        compose.onAllNodesWithTag(LICENSE_TEXT_LOADING_TAG).fetchSemanticsNodes().isEmpty()
+    }
+  }
+
   @Test
   fun opensFromSettingsShowsTurkishTitlesAndText() {
     showSettingsThenLicenses()
     compose.onNodeWithText("Lisanslar").assertIsDisplayed()
     compose.onNodeWithTag(LICENSES_LIST_TAG).performScrollToNode(hasTestTag("license-row:mupdf"))
     compose.onNodeWithTag("license-row:mupdf").performClick()
-    compose.waitForIdle()
+    awaitLicenseText()
     assertTrue(compose.onAllNodesWithText("Lisans: AGPL-3.0").fetchSemanticsNodes().isNotEmpty())
     compose.onNodeWithText("Lisans bileşenin kendi kaynağından okundu.").assertIsDisplayed()
     compose.onNodeWithTag(LICENSE_TEXT_TAG).performScrollToNode(hasText("GNU AFFERO GENERAL PUBLIC LICENSE", substring = true))
@@ -111,8 +119,8 @@ class LicensesScreenTest {
     showSettingsThenLicenses()
     compose.onNodeWithTag(LICENSES_LIST_TAG).performScrollToNode(hasTestTag("license-row:rust-crates"))
     compose.onNodeWithTag("license-row:rust-crates").performClick()
-    // The crate list is the largest text asset; wait for its pane before scrolling it.
-    compose.waitUntil(10_000) { compose.onAllNodesWithTag(LICENSE_TEXT_TAG).fetchSemanticsNodes().size == 1 }
+    // The crate list is the largest text asset; wait for it to load before scrolling it.
+    awaitLicenseText()
     compose.onNodeWithText("Rust kütüphaneleri (crate) / Rust crates").assertIsDisplayed()
     compose.onNodeWithTag(LICENSE_TEXT_TAG).performScrollToNode(hasText("Copyright (c) 2018 Carl Lerche", substring = true))
   }
@@ -127,7 +135,7 @@ class LicensesScreenTest {
       items.forEach { item -> check(LicenseIndex.loadText(app.assets, item).isNotBlank()) { item.id } }
       compose.onNodeWithTag(LICENSES_LIST_TAG).performScrollToNode(hasTestTag("license-row:tarkka"))
       compose.onNodeWithTag("license-row:tarkka").performClick()
-      compose.waitForIdle()
+      awaitLicenseText()
       assertTrue(compose.onAllNodesWithText("Lisans doğrulanamadı").fetchSemanticsNodes().isNotEmpty())
       compose.onNodeWithTag(LICENSE_TEXT_TAG).performScrollToNode(hasText("Tarkka reads the dictionary files", substring = true))
       // An unverified entry names no license; its status line is the only license statement.
@@ -137,7 +145,7 @@ class LicensesScreenTest {
       }
       compose.onNodeWithTag(LICENSES_LIST_TAG).performScrollToNode(hasTestTag("license-row:other-voices"))
       compose.onNodeWithTag("license-row:other-voices").performClick()
-      compose.waitForIdle()
+      awaitLicenseText()
       // The negative check below only means something once the other-voices pane is shown.
       val otherVoices = items.first { it.id == "other-voices" }
       compose.onNode(hasText(otherVoices.name) and hasAnyAncestor(hasTestTag(LICENSE_TEXT_TAG))).assertIsDisplayed()

@@ -85,6 +85,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import dev.davidv.translator.AdvancedComponents
 import dev.davidv.translator.AppSettings
 import dev.davidv.translator.BackgroundMode
 import dev.davidv.translator.BuildConfig
@@ -1397,6 +1398,9 @@ fun SettingsScreen(
               onCancelAdblockDownload = onCancelAdblockDownload,
               onDeleteAdblockSupport = onDeleteAdblockSupport,
               onRequestAssistantRole = {
+                // The settings flow writes component state asynchronously; the role picker lists
+                // the app only once its interaction service is enabled, so sync before asking.
+                AdvancedComponents.sync(context, settings)
                 val roleRequest = assistantRoleRequest(context)
                 if (roleRequest != null) {
                   assistantRoleLauncher.launch(roleRequest)

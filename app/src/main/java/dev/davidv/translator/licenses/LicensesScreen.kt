@@ -37,6 +37,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -49,6 +50,7 @@ import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -65,12 +67,15 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import dev.davidv.translator.R
 import dev.davidv.translator.ui.theme.LocalAppSurfaces
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /** Width at which the list and the selected license text sit side by side. */
 private val TWO_PANE_MIN_WIDTH = 840.dp
 
 const val LICENSES_LIST_TAG = "licenses-list"
 const val LICENSE_TEXT_TAG = "license-text"
+const val LICENSE_TEXT_LOADING_TAG = "license-text-loading"
 const val LICENSES_ERROR_TAG = "licenses-error"
 
 /**
@@ -222,12 +227,13 @@ private fun LicenseText(
   val context = LocalContext.current
   val assets = context.assets
   val language = context.resources.configuration.locales[0].language
-  val paragraphs =
-    remember(item.id) {
-      loadOrNull(item.id) { LicenseIndex.loadText(assets, item) }
-        ?.split(Regex("\n\\s*\n"))
-        ?.map(String::trimEnd)
-        ?.filter(String::isNotBlank)
+  // The crate list is close to 1 MB; reading and splitting it stays off the main thread.
+  val load by
+    produceState<TextLoad>(TextLoad.Loading, item.id) {
+      value =
+        withContext(Dispatchers.IO) {
+          TextLoad.Done(loadOrNull(item.id) { paragraphsOf(LicenseIndex.loadText(assets, item)) })
+        }
     }
   LazyColumn(
     modifier = modifier.testTag(LICENSE_TEXT_TAG),
@@ -259,14 +265,36 @@ private fun LicenseText(
         HorizontalDivider(modifier = Modifier.padding(top = 8.dp))
       }
     }
-    if (paragraphs == null) {
-      item { LoadFailed() }
+    when (val state = load) {
+      TextLoad.Loading ->
+        item {
+          Box(modifier = Modifier.fillMaxWidth().padding(24.dp).testTag(LICENSE_TEXT_LOADING_TAG), contentAlignment = Alignment.Center) {
+            CircularProgressIndicator()
+          }
+        }
+      is TextLoad.Done -> if (state.paragraphs == null) item { LoadFailed() }
     }
-    items(paragraphs.orEmpty()) { paragraph ->
+    items((load as? TextLoad.Done)?.paragraphs.orEmpty()) { paragraph ->
       Text(text = paragraph, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurface)
     }
   }
 }
+
+/** Progress of reading one license text asset; [Done.paragraphs] is null when the asset failed. */
+private sealed interface TextLoad {
+  data object Loading : TextLoad
+
+  data class Done(
+    val paragraphs: List<String>?,
+  ) : TextLoad
+}
+
+/** Splits a license text at blank lines so a long text becomes lazily laid out paragraphs. */
+private fun paragraphsOf(text: String): List<String> =
+  text
+    .split(Regex("\n\\s*\n"))
+    .map(String::trimEnd)
+    .filter(String::isNotBlank)
 
 /** Only a verified entry has a license name; an unverified one shows its status line alone. */
 private fun showsLicenseName(item: LicenseItem): Boolean = item.verified && item.license.isNotBlank()
