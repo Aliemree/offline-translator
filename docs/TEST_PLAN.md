@@ -128,7 +128,7 @@ Her madde bekliyor. Emülatör sonuçları cihaz kanıtı değildir. Sonuçlar `
 - [ ] Tab A9: metin çıkarımında çöken kitap (sayfa çizildikten sonra) yeniden açılınca kitaplık uyarısı — yalnız birim testi, cihazda bekliyor
 - Bilinen sınır: görünüm 2666 px'ten genişse (büyük tablet yatay) sayfa genişliğe sığdırılınca en büyük yakınlaştırma 3'ün altında kalır; düzen genişliği 8000 px ile sınırlı (`MAX_LAYOUT_WIDTH_PX`).
 - Bilinen sınır: 1:15'ten uzun sayfa (fiş, webtoon şeridi) kısa kenarından gerilmiş çizilir.
-- [ ] Dayı ile deneme: yazdırılmış `docs/KULLANIM.pdf` ile Tab A9'da kitap ekleme, okuma, çeviri görme, sesli okuma ve durdurma, kaldığı yerden devam; takıldığı adımlar not edilir — bekliyor
+- [ ] Dayı ile deneme: yazdırılmış `docs/KULLANIM.pdf` ile Tab A9'da kitap ekleme, okuma, çeviri görme, sesli okuma ve durdurma, kaldığı yerden devam; takıldığı adımlar not edilir — bekliyor (son görevin yeniden ürettiği, "[eklenecek]" bölümü kalmamış PDF ile)
 - [ ] Tab A9: kılavuzdaki Samsung yolları (Tablet hakkında > Yazılım bilgileri > Yapım numarası; Ekran > Yazı tipi boyutu) cihazda doğrulanır — bekliyor
 
 ## TE Task 17 El yazısı — Galaxy Tab A9 kontrol listesi (her biri bekliyor)

@@ -82,6 +82,24 @@ class Md2HtmlTest(unittest.TestCase):
         self.assertNotIn("<a ", html)
         self.assertNotIn("<blockquote", html)
 
+    def test_image_outside_the_guide_folder_is_rejected(self):
+        for src in (
+            "https://host/p.png",
+            "file:///etc/hosts",
+            "//host/p.png",
+            "/etc/hosts",
+            "../secret.png",
+            "kullanim/../../x.png",
+            "data:image/png;base64,AAAA",
+        ):
+            with self.subTest(src=src):
+                with self.assertRaises(ValueError):
+                    md2html.convert("![x](%s)" % src)
+
+    def test_relative_image_under_the_guide_folder_is_kept(self):
+        html = md2html.convert("![x](kullanim/img/01.png)")
+        self.assertIn('<img src="kullanim/img/01.png" alt="x">', html)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -4,7 +4,7 @@ Bu kılavuz OkumaHane uygulamasını adım adım anlatır.
 
 OkumaHane kitap okur, kitabı Türkçeye çevirir ve sesli okur.
 
-Uygulama internetsiz çalışır. İnternet yalnız dil paketini ilk kez indirirken gerekir.
+Uygulama internetsiz çalışır. İnternet yalnız paketleri ilk kez indirirken gerekir: çeviri, ses ve metin tanıma paketleri. Bölüm 2 hepsini anlatır.
 
 Resimler bir tabletten alınmıştır. Telefonda düğmeler aynı adı taşır, yalnız yerleri biraz farklı olabilir.
 
@@ -38,18 +38,46 @@ Tablet "Uygulama yüklenmedi" derse eski uygulamayı **kaldırmayın**. Kurulumu
 
 ## 2. İlk açılış ve dil paketi
 
-Çeviri için bir dil paketi gerekir. Paket tablete bir kez indirilir. Sonra internetsiz çalışır.
+Uygulama üç çeşit paket kullanır. Paketler tablete bir kez indirilir. Sonra internetsiz çalışır.
+
+- **Çeviri paketi**: kitabı Türkçeye çevirir.
+- **Ses paketi**: Türkçeyi sesli okur.
+- **Metin tanıma paketi**: taranmış kitaptaki ve kameradaki yazıyı okur.
+
+Tableti internetsiz kullanmadan önce üçünü de indirin.
+
+### Çeviri paketi
+
+İngilizce uygulamada hazırdır. Türkçe paketini her zaman indirin. Kitap İngilizce değilse kitabın dilini de indirin. Örneğin Almanca bir kitap için hem **Türkçe** hem **Almanca** gerekir.
 
 1. İnternete bağlanın.
 2. Sağ üstteki dişli simgesine (**Ayarlar**) dokunun.
 3. **Dil paketleri** satırında **Yönet**'e dokunun.
-4. Kitabınızın dilini bulun. Örneğin **İngilizce**.
-5. Dilin yanındaki indirme okuna dokunun.
+4. **Türkçe**'yi bulun ve yanındaki indirme okuna dokunun.
+5. Kitap İngilizce değilse kitabın dilini bulun ve onun da indirme okuna dokunun.
 6. İndirme bitene kadar bekleyin. Paketin boyutu dilin altında yazar.
 
 ![Dil paketleri listesi](kullanim/img/09-dil-paketleri.png)
 
 Hiç paket yoksa uygulama ilk açılışta önce dil paketi ekranını gösterir.
+
+### Ses paketi
+
+**Sesli oku** için Türkçe ses gerekir.
+
+1. **Dil paketleri** ekranında **Türkçe** satırına dokunun. Satır açılır.
+2. **Ses** satırındaki indirme okuna (**Sesi indir**) dokunun.
+3. Ses listesi açılırsa bir ses seçin. İndirme bitene kadar bekleyin.
+
+### Metin tanıma paketi
+
+Taranmış kitaplar ve kamera için kitabın dilinde metin tanıma (OCR) paketi gerekir.
+
+1. İnternete bağlıyken taranmış kitabı bir kez açın.
+2. Çeviri yerinde "metin tanıma (OCR) paketini yükleyin" yazar. **Paketi indir**'e dokunun.
+3. Soru penceresinde **İndir**'e dokunun ve bekleyin.
+
+Aynı paket kamera ile çeviride de kullanılır.
 
 ## 3. Açılış ekranı
 
@@ -91,10 +119,7 @@ Kitaptan çıkmak için sol üstteki geri okuna dokunun.
 Üstteki **Görünüm** düğmesi (iki ok) neyin görüneceğini seçer.
 
 1. **Görünüm** düğmesine dokunun.
-2. Birini seçin:
-- **Orijinal**: yalnız kitabın kendisi.
-- **Çeviri**: yalnız Türkçesi.
-- **İkisi**: kitap ve Türkçesi yan yana.
+2. Birini seçin: **Orijinal** yalnız kitabın kendisini, **Çeviri** yalnız Türkçesini, **İkisi** kitabı ve Türkçesini yan yana gösterir.
 
 ![Görünüm menüsü: Orijinal, Çeviri, İkisi](kullanim/img/05-gorunum-menusu.png)
 
@@ -172,6 +197,8 @@ Bir tabelayı, kutuyu ya da kâğıdı kamerayla çevirebilirsiniz.
 
 ![Kamera ile çeviri ekranı](kullanim/img/16-kamera.png)
 
+Kamera bir dilde ilk kez kullanılırken o dilin metin tanıma paketi gerekir (bölüm 2).
+
 Kamera açıkken sesli okuma duraklar. Kitaba dönünce **Sesli oku**'ya yeniden dokunun.
 
 ## 12. Belge tarama ve el yazısı
@@ -225,14 +252,16 @@ Kullanmadığınız dil paketlerini **Ayarlar > Dil paketleri > Yönet** ekranı
 
 | Sorun | Ne yapmalı |
 |---|---|
-| Çeviri görünmüyor | Kitabın dili için dil paketini indirin (bölüm 2). |
+| Çeviri görünmüyor | **Türkçe** çeviri paketini indirin. Kitap İngilizce değilse kitabın dilini de indirin (bölüm 2). |
 | "Sayfa metni hazırlanıyor…" uzun sürüyor | Biraz bekleyin. Taranmış kitaplarda ilk açılış daha uzun sürer. |
-| Ses çıkmıyor | Tabletin sesini açın. Hoparlör düğmesinden sesi ve kaynağı kontrol edin. |
-| "Bu kitabın dosyası bulunamadı" | Kitap dosyası silinmiş ya da taşınmış. Kitabı yeniden ekleyin. |
-| "Bu PDF parola korumalı" | Parolalı PDF'ler eklenemez. Parolasız bir kopyasını kullanın. |
+| Ses çıkmıyor | Türkçe ses paketini indirin: **Dil paketleri > Türkçe > Sesi indir** (bölüm 2). Sonra tabletin sesini açın ve hoparlör düğmesinden sesi ve kaynağı kontrol edin. |
+| "Ses paketi gerekli" ya da "yüklü ses yok" | Türkçe ses paketini indirin (bölüm 2). |
+| "Bu kitabın dosyası bulunamadı ya da okunamıyor." | Uygulamanın içindeki kitap kopyası bozulmuş. Kitabı silin ve PDF'yi yeniden ekleyin. |
+| "Parola korumalı PDF'ler henüz eklenemiyor." ya da "Bu PDF parola korumalı." | Parolalı PDF'ler eklenemez. Parolasız bir kopyasını kullanın. |
 | "Yer yok. Yer açın." | Okumadığınız kitapları ya da tabletteki gereksiz dosyaları silin. |
 | Kamera açılmıyor | Tabletin Ayarlar > Uygulamalar > OkumaHane > İzinler bölümünde kamerayı açın. |
-| Uygulama nasıl kullanılır unuttum | Ayarlar'ın en altında **Nasıl kullanılır** ekranı vardır. |
+| "metin tanıma (OCR) paketini yükleyin" ya da "metni tanıma modellerini indirmen gerekiyor" | İnternete bağlanın ve metin tanıma paketini indirin (bölüm 2). |
+| Uygulamanın nasıl kullanıldığını unuttum | Ayarlar'ın en altında **Nasıl kullanılır** ekranı vardır. |
 
 ![Uygulama içindeki Nasıl kullanılır ekranı](kullanim/img/19-nasil-kullanilir.png)
 
@@ -259,7 +288,7 @@ Bu bölüm uygulamayı bilgisayardan kuran kişi içindir.
 ### İmza uyarısı
 
 - Bir APK yalnız aynı anahtarla imzalanmış APK'nın üstüne kurulur.
-- Dayının tabletindeki sürüm imzalı (release) sürümdür.
+- Kullanıcının tabletindeki sürüm imzalı (release) sürümdür.
 - Test için yapılan debug APK'sı farklı anahtarla imzalanır. Aynı uygulama adını taşır, bu yüzden release sürümünün üstüne **kurulmaz**.
 - "INSTALL_FAILED_UPDATE_INCOMPATIBLE" hatası bu durumdur. Bu hatada uygulamayı **kaldırmayın**. Kaldırmak bütün kitaplığı siler.
 - Doğru imzalı release APK'sını kurun.
