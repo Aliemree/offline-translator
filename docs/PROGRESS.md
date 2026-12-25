@@ -408,3 +408,9 @@ Kaynak: `.superpowers/sdd/2026-12-23-m3-m4-narration/` (defter, görev raporlar�
 - Zip dışarıdan doğrulandı: `unzip -t` ve Python `zipfile` hatasız.
 - Ölçek denemesi (sentetik, gerçek sözlük değil, tahmin): 30 000 rastgele kayıt → açık bellek tahmini 7,2 MB, zip 0,68 MB. Gerçek sözlük Task 12'de ölçülür.
 - CI: `ota_lex_build` örnek testi Rust adımına eklendi. Push yapılmadı.
+
+## 2026-12-25 — Tarama Task 15: el yazısı değerlendirme aracı (Mac; cihaz değil)
+- `tools/eval/htr/make_synth.py` + `texts_pd_tr.txt` (kamu malı) + `models.sha256`; `examples/htr_eval.rs` (`scan-eval`); CI işi `htr-smoke`.
+- Testler: `htr_eval` örnek testleri 9/9 (yeni 4 + ortak metrik 5); mutasyon (ters karışıklık sayımı kapatıldı) testi kırdı. `pytest tools/eval/htr` 3/3 (yazı tipleri testte fontTools ile üretilir; ağ yok).
+- Ölçüm (Mac, sentetik, yük altında, `--seed 11` setinin ilk 60 sayfası): v5 CER 0,079 / WER 0,344 / kalibrasyon 0,855; v6 small CER 0,067 / WER 0,314 / kalibrasyon 0,845. %95 doğruluğa ulaşan Ok eşiği yok; varsayılan eşikler değişmedi (DECISIONS).
+- Bekliyor: tam 500 sayfa v5 ve v6 small koşusu (yük düşünce; komut raporda); cihazda gerçek el yazısıyla kullanıcı testi; CI `htr-smoke` ilk koşusu (push yok).

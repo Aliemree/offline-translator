@@ -605,6 +605,12 @@ fn put_number(map: &mut serde_json::Map<String, Value>, key: &str, v: f64, reaso
     }
 }
 
+/// A threshold as the shortest decimal that reads back as the same `f32`
+/// (0.76, not 0.7599999904632568).
+fn decimal(v: f32) -> f64 {
+    v.to_string().parse().unwrap_or(f64::NAN)
+}
+
 fn ratio(a: usize, b: usize) -> f64 {
     if b == 0 {
         f64::NAN
@@ -778,8 +784,8 @@ fn run(args: Args) -> Result<(), String> {
     report.insert("rec".into(), json!(args.rec));
     report.insert(
         "thresholds".into(),
-        json!({"ok": options.ok_threshold, "unreadable": options.unreadable_threshold,
-               "gap_factor": options.gap_factor}),
+        json!({"ok": decimal(options.ok_threshold), "unreadable": decimal(options.unreadable_threshold),
+               "gap_factor": decimal(options.gap_factor)}),
     );
     report.insert("pages".into(), json!(list.len()));
     report.insert("failed_pages".into(), json!(failed));
@@ -869,13 +875,13 @@ fn run(args: Args) -> Result<(), String> {
         put_number(
             &mut tune_map,
             "ok_threshold",
-            t.ok_threshold.map_or(f64::NAN, f64::from),
+            t.ok_threshold.map_or(f64::NAN, decimal),
             "no threshold in 0.50-0.95 reaches the target precision",
         );
         put_number(
             &mut tune_map,
             "unreadable_threshold",
-            t.unreadable_threshold.map_or(f64::NAN, f64::from),
+            t.unreadable_threshold.map_or(f64::NAN, decimal),
             "no threshold below the Ok threshold leaves at most 20 % correct words",
         );
         let grid: Vec<Value> = t
@@ -883,7 +889,7 @@ fn run(args: Args) -> Result<(), String> {
             .iter()
             .map(|(ok, precision, flag)| {
                 let mut row = serde_json::Map::new();
-                row.insert("ok".into(), json!(ok));
+                row.insert("ok".into(), json!(decimal(*ok)));
                 put_number(&mut row, "precision", *precision, "no word left unflagged");
                 put_number(&mut row, "flag_rate", *flag, "no word recognized");
                 Value::Object(row)
