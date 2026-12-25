@@ -110,6 +110,8 @@ fn write_document(
             created_at_epoch_s: 1_798_034_700,
             origin: "scan".to_string(),
             subject: None,
+            text_font: None,
+            text_glyphs: None,
         },
         QualityPreset::Balanced,
     )
@@ -122,6 +124,8 @@ fn write_document(
         verified: false,
         recognizer: None,
         recognized: None,
+        text_paragraphs: Vec::new(),
+        append_original: false,
     };
     let baseline = LIVE.load(Ordering::Relaxed);
     let mut peaks = Vec::with_capacity(pages);

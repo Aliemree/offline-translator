@@ -256,6 +256,128 @@ impl WordGeometry {
     }
 }
 
+/// Font size of Text pages, in points.
+pub(crate) const TEXT_FONT_SIZE: f32 = 11.0;
+/// Page margin of Text pages, in points.
+pub(crate) const TEXT_MARGIN: f32 = 54.0;
+/// Distance between two baselines, as a multiple of the font size.
+const TEXT_LEADING: f32 = 1.4;
+/// Extra space between paragraphs, as a multiple of the line distance.
+const PARAGRAPH_GAP: f32 = 0.5;
+/// Resource name of the Text page font.
+pub(crate) const TEXT_FONT_RESOURCE: &str = "/FTX";
+
+/// Widths and glyph codes of the embedded Text page font.
+pub(crate) trait TextFont {
+    /// Width of `text` at [`TEXT_FONT_SIZE`], in points.
+    fn width(&self, text: &str) -> f32;
+    /// `text` as the hex string of its glyph codes, for a `Tj` operand.
+    fn codes(&self, text: &str) -> String;
+}
+
+/// Content streams of the Text pages that show `paragraphs` on pages of
+/// `page_w` × `page_h` points: one stream per PDF page.
+///
+/// The text is visible, left-aligned and set in [`TEXT_FONT_SIZE`] between
+/// margins of [`TEXT_MARGIN`] (less on a page too small for them).
+/// Paragraphs follow each other in the given order with a half-line gap;
+/// lines break between words, and a word wider than the text column breaks
+/// between letters. Runs of white space become one space. Text that does
+/// not fit continues on a new page of the same size. Empty paragraphs are
+/// left out; with no text at all the result is empty.
+pub(crate) fn text_mode_ops(
+    paragraphs: &[String],
+    page_w: f32,
+    page_h: f32,
+    font: &impl TextFont,
+) -> Vec<Vec<u8>> {
+    let margin = TEXT_MARGIN.min(page_w / 6.0).min(page_h / 6.0);
+    let column = (page_w - 2.0 * margin).max(TEXT_FONT_SIZE);
+    let line_h = TEXT_FONT_SIZE * TEXT_LEADING;
+    let top = page_h - margin - TEXT_FONT_SIZE;
+
+    let mut pages: Vec<Vec<u8>> = Vec::new();
+    let mut ops = String::new();
+    let mut y = top;
+    let mut first = true;
+    for paragraph in paragraphs {
+        let lines = wrap(paragraph, column, font);
+        if lines.is_empty() {
+            continue;
+        }
+        if !first {
+            y -= line_h * PARAGRAPH_GAP;
+        }
+        first = false;
+        for line in lines {
+            if y < margin && !ops.is_empty() {
+                pages.push(page_ops(&ops));
+                ops.clear();
+                y = top;
+            }
+            let _ = writeln!(
+                ops,
+                "1 0 0 1 {} {} Tm <{}> Tj",
+                num(f64::from(margin)),
+                num(f64::from(y)),
+                font.codes(&line)
+            );
+            y -= line_h;
+        }
+    }
+    if !ops.is_empty() {
+        pages.push(page_ops(&ops));
+    }
+    pages
+}
+
+fn page_ops(lines: &str) -> Vec<u8> {
+    format!(
+        "BT\n0 g 0 Tr\n{TEXT_FONT_RESOURCE} {} Tf\n{lines}ET\n",
+        num(f64::from(TEXT_FONT_SIZE))
+    )
+    .into_bytes()
+}
+
+/// Lines of `paragraph` no wider than `column` points.
+fn wrap(paragraph: &str, column: f32, font: &impl TextFont) -> Vec<String> {
+    let mut lines = Vec::new();
+    let mut line = String::new();
+    for word in paragraph.split_whitespace() {
+        let candidate = if line.is_empty() {
+            word.to_string()
+        } else {
+            format!("{line} {word}")
+        };
+        if font.width(&candidate) <= column {
+            line = candidate;
+            continue;
+        }
+        if !line.is_empty() {
+            lines.push(std::mem::take(&mut line));
+        }
+        if font.width(word) <= column {
+            line = word.to_string();
+            continue;
+        }
+        // A word longer than the column is cut between letters.
+        for c in word.chars() {
+            let mut next = line.clone();
+            next.push(c);
+            if !line.is_empty() && font.width(&next) > column {
+                lines.push(std::mem::take(&mut line));
+                line.push(c);
+            } else {
+                line = next;
+            }
+        }
+    }
+    if !line.is_empty() {
+        lines.push(line);
+    }
+    lines
+}
+
 /// Builds the glyphless TrueType font: two glyphs, both a filled rectangle
 /// `ADVANCE` wide and one em high, and the tables a TrueType font needs.
 fn build_glyphless_font() -> Vec<u8> {
@@ -563,5 +685,71 @@ mod tests {
         );
         assert!(!ops.contains("<0078>"), "{ops}");
         assert!(ops.starts_with("BT 3 Tr\n") && ops.ends_with("ET\n"));
+    }
+
+    /// Every character is 5 pt wide; codes are the characters themselves.
+    struct FixedFont;
+
+    impl TextFont for FixedFont {
+        fn width(&self, text: &str) -> f32 {
+            text.chars().count() as f32 * 5.0
+        }
+        fn codes(&self, text: &str) -> String {
+            text.to_string()
+        }
+    }
+
+    fn shown(pages: &[Vec<u8>]) -> Vec<Vec<String>> {
+        pages
+            .iter()
+            .map(|p| {
+                String::from_utf8_lossy(p)
+                    .lines()
+                    .filter_map(|l| {
+                        l.split_once('<')
+                            .map(|(_, r)| r.trim_end_matches("> Tj").to_string())
+                    })
+                    .collect()
+            })
+            .collect()
+    }
+
+    #[test]
+    fn text_wraps_between_words_and_keeps_paragraph_order() {
+        // 300 pt page: margins of 50 pt (a sixth of the width) leave a 200 pt
+        // column, 40 characters.
+        let paragraphs = vec![
+            "Birinci   paragraf kısa.".to_string(),
+            "   ".to_string(),
+            "İkinci paragraf bir satıra sığmayacak kadar uzun yazılmıştır.".to_string(),
+        ];
+        let pages = text_mode_ops(&paragraphs, 300.0, 400.0, &FixedFont);
+        assert_eq!(
+            shown(&pages),
+            vec![vec![
+                "Birinci paragraf kısa.".to_string(),
+                "İkinci paragraf bir satıra sığmayacak".to_string(),
+                "kadar uzun yazılmıştır.".to_string(),
+            ]]
+        );
+        let ops = String::from_utf8_lossy(&pages[0]);
+        assert!(ops.starts_with("BT\n0 g 0 Tr\n/FTX 11 Tf\n"), "{ops}");
+        // First baseline one font size below the top margin.
+        assert!(ops.contains("1 0 0 1 50 339 Tm"), "{ops}");
+    }
+
+    #[test]
+    fn long_words_break_and_overflow_starts_a_new_page() {
+        let word = "a".repeat(50);
+        let pages = text_mode_ops(&[word], 300.0, 400.0, &FixedFont);
+        assert_eq!(shown(&pages), vec![vec!["a".repeat(40), "a".repeat(10)]]);
+        // 400 pt page: one-line paragraphs 23.1 pt apart from 339 down to 50,
+        // 13 a page.
+        let many: Vec<String> = (0..25).map(|i| format!("satır{i}")).collect();
+        let pages = text_mode_ops(&many, 300.0, 400.0, &FixedFont);
+        assert_eq!(pages.len(), 2);
+        let all: Vec<String> = shown(&pages).concat();
+        assert_eq!(all, many);
+        assert!(text_mode_ops(&["  ".to_string()], 300.0, 400.0, &FixedFont).is_empty());
     }
 }

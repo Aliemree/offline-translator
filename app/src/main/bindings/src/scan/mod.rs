@@ -10,6 +10,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 pub mod detect;
 pub mod enhance;
+pub mod fonts;
 pub(crate) mod g4;
 pub mod handwriting;
 pub mod pdf_writer;
@@ -29,6 +30,7 @@ pub use enhance::{
     ColorMode, FilterParams, MAX_LONG_SIDE, PageEncoding, ProcessRequest, ProcessedPageInfo,
     process_page,
 };
+pub use fonts::text_mode_font;
 pub use pdf_writer::{
     PageWriteResult, PdfMeta, PdfPageInput, PdfPageMode, PdfWriteSummary, QualityPreset,
     ScanPdfWriter, estimate_page_bytes, sweep_stale_parts, verify_scan_pdf,

@@ -19,11 +19,17 @@
 //! is written once per document. A hybrid page without a word to write is
 //! written as an image page and reported as not searchable.
 //!
+//! A `Text` page shows the verified text of a page as visible text set in an
+//! embedded system font ([`super::fonts`]) instead of the page image; the
+//! original image may follow it as a page of its own. The font is subset to
+//! the characters of every Text page of the document, given up front in
+//! [`PdfMeta::text_glyphs`], and written once.
+//!
 //! The document information holds only the producer, the creation date, the
 //! title, an optional subject and the origin. Nothing from the source
 //! images (EXIF, GPS, XMP, file names) reaches the file.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
 use std::fs::{File, OpenOptions};
 use std::io::{self, BufWriter, Write};
@@ -37,7 +43,8 @@ use super::enhance::{MAX_LONG_SIDE, part_path};
 use super::g4::encode_g4;
 use super::recognized::RecognizedPage;
 use super::text_layer::{
-    FONT_RESOURCE, has_writable_words, hybrid_ops, write_glyphless_font_objects,
+    FONT_RESOURCE, TEXT_FONT_RESOURCE, TEXT_FONT_SIZE, TextFont, has_writable_words, hybrid_ops,
+    text_mode_ops, write_glyphless_font_objects,
 };
 use super::{CancelToken, PageEncoding, ScanError};
 
@@ -92,6 +99,15 @@ pub struct PdfMeta {
     /// `scan` or `handwriting`.
     pub origin: String,
     pub subject: Option<String>,
+    /// Font file for `Text` pages ([`super::fonts::text_mode_font`]); a
+    /// document without one has no `Text` page.
+    #[uniffi(default = None)]
+    pub text_font: Option<String>,
+    /// Every character the document's `Text` pages show. The font is subset
+    /// to these once, before the first `Text` page is written; a `Text`
+    /// page with any other character is refused.
+    #[uniffi(default = None)]
+    pub text_glyphs: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
@@ -104,6 +120,13 @@ pub struct PdfPageInput {
     /// Recognised words for a `Hybrid` page, in processed-page pixels.
     #[uniffi(default = None)]
     pub recognized: Option<RecognizedPage>,
+    /// Text of a `Text` page, paragraph by paragraph in reading order.
+    #[uniffi(default = [])]
+    pub text_paragraphs: Vec<String>,
+    /// For a `Text` page: the page image follows the text as an `Image`
+    /// page of its own. Other modes ignore it.
+    #[uniffi(default = false)]
+    pub append_original: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
@@ -236,6 +259,8 @@ struct Session {
     page_ids: Vec<u32>,
     /// Text layer font, written with the first hybrid page.
     font_id: Option<u32>,
+    /// Text page font, written with the first text page.
+    text_font: Option<EmbeddedTextFont>,
     searchable_pages: u32,
 }
 
@@ -285,7 +310,7 @@ impl ScanPdfWriter {
             .map(|session| session.preset)
             .ok_or_else(|| ScanError::invalid("writer is closed"))?;
         if page.mode == PdfPageMode::Text {
-            return Err(ScanError::invalid("text pages are not supported"));
+            return self.add_text_page(&page, preset, &cancel);
         }
         let encoded = encode_page(
             Path::new(&page.processed_path),
@@ -348,6 +373,93 @@ impl ScanPdfWriter {
 }
 
 impl ScanPdfWriter {
+    /// Writes a `Text` page: the paragraphs as visible text on as many pages
+    /// of the processed page's size as they need, then, with
+    /// `append_original`, the page image. Refused with `InvalidInput`, and
+    /// the document left unchanged, when the document has no text font, the
+    /// page has no text or shows a character missing from
+    /// [`PdfMeta::text_glyphs`].
+    fn add_text_page(
+        &self,
+        page: &PdfPageInput,
+        preset: QualityPreset,
+        cancel: &CancelToken,
+    ) -> Result<PageWriteResult, ScanError> {
+        if page.text_paragraphs.iter().all(|p| p.trim().is_empty()) {
+            return Err(ScanError::invalid("text page has no text"));
+        }
+        if self
+            .lock()
+            .as_ref()
+            .is_some_and(|s| s.meta.text_font.is_none())
+        {
+            return Err(ScanError::invalid("text pages need a font"));
+        }
+        let path = Path::new(&page.processed_path);
+        let original = if page.append_original {
+            Some(encode_page(path, page.encoding, preset, cancel)?)
+        } else {
+            None
+        };
+        let (media_w, media_h) = match &original {
+            Some(encoded) => (encoded.media_w, encoded.media_h),
+            None => {
+                let (w, h) = processed_dimensions(path)?;
+                (points(w), points(h))
+            }
+        };
+        cancel.check()?;
+        let mut state = self.lock();
+        let session = state
+            .as_mut()
+            .ok_or_else(|| ScanError::invalid("writer is closed"))?;
+        if session.text_font.is_none() {
+            match embed_text_font(&mut session.stream, &session.meta) {
+                Ok(font) => session.text_font = Some(font),
+                Err(TextFontError::Invalid(err)) => return Err(err),
+                Err(TextFontError::Io(err)) => {
+                    discard(state.take());
+                    return Err(ScanError::io(err));
+                }
+            }
+        }
+        let font = session.text_font.as_ref().expect("embedded above");
+        if !page
+            .text_paragraphs
+            .iter()
+            .flat_map(|p| p.chars())
+            .all(|c| c.is_whitespace() || font.glyphs.contains_key(&c))
+        {
+            return Err(ScanError::invalid(
+                "text page holds characters not prepared",
+            ));
+        }
+        let ops = text_mode_ops(&page.text_paragraphs, media_w as f32, media_h as f32, font);
+        let result =
+            write_text_pages(session, media_w, media_h, &ops, page).and_then(
+                |bytes| match &original {
+                    Some(encoded) => {
+                        write_image_page(session, encoded, page, None).map(|more| bytes + more)
+                    }
+                    None => Ok(bytes),
+                },
+            );
+        match result {
+            Ok(bytes) => {
+                session.searchable_pages += 1;
+                Ok(PageWriteResult {
+                    pdf_pages: (ops.len() + usize::from(original.is_some())) as u32,
+                    bytes,
+                    searchable: true,
+                })
+            }
+            Err(err) => {
+                discard(state.take());
+                Err(ScanError::io(err))
+            }
+        }
+    }
+
     /// [`ScanPdfWriter::create`] with a caller-chosen wrapper around the
     /// buffered file, used by tests to inject write failures.
     pub(crate) fn create_with_sink(
@@ -396,6 +508,7 @@ impl ScanPdfWriter {
                 pages_id,
                 page_ids: Vec::new(),
                 font_id: None,
+                text_font: None,
                 searchable_pages: 0,
             })),
         }))
@@ -714,6 +827,247 @@ fn write_image_page(
     Ok(session.stream.position() - start)
 }
 
+/// Pixel size of a processed page, read from its header only.
+fn processed_dimensions(path: &Path) -> Result<(u32, u32), ScanError> {
+    ImageReader::open(path)
+        .map_err(ScanError::io)?
+        .with_guessed_format()
+        .map_err(ScanError::io)?
+        .into_dimensions()
+        .map_err(|err| match err {
+            image::ImageError::IoError(e) => ScanError::io(e),
+            _ => ScanError::invalid("page cannot be decoded"),
+        })
+}
+
+/// The Text page font as written into the document: the id of its `Type0`
+/// font object and, per prepared character, its glyph code and advance.
+struct EmbeddedTextFont {
+    type0_id: u32,
+    units_per_em: f32,
+    /// Character → (glyph code in the embedded subset, advance in font units).
+    glyphs: HashMap<char, (u16, u16)>,
+}
+
+impl TextFont for EmbeddedTextFont {
+    fn width(&self, text: &str) -> f32 {
+        let units: u32 = text
+            .chars()
+            .map(|c| self.glyphs.get(&c).map_or(0, |g| u32::from(g.1)))
+            .sum();
+        units as f32 * TEXT_FONT_SIZE / self.units_per_em
+    }
+
+    fn codes(&self, text: &str) -> String {
+        let mut out = String::with_capacity(text.len() * 4);
+        for c in text.chars() {
+            let gid = self.glyphs.get(&c).map_or(0, |g| g.0);
+            let _ = write!(out, "{gid:04X}");
+        }
+        out
+    }
+}
+
+enum TextFontError {
+    Invalid(ScanError),
+    Io(io::Error),
+}
+
+/// Subsets the document's text font to [`PdfMeta::text_glyphs`] (and the
+/// space), embeds it in a scratch document with the engine's embedder and
+/// copies its objects, renumbered, into `stream`.
+///
+/// The characters are shaped one by one, separated by spaces, so the
+/// subset keeps every character's own glyph and never a ligature in its
+/// place.
+fn embed_text_font(
+    stream: &mut PdfStream<Box<dyn PdfSink>>,
+    meta: &PdfMeta,
+) -> Result<EmbeddedTextFont, TextFontError> {
+    let invalid = |reason: &str| TextFontError::Invalid(ScanError::invalid(reason));
+    let path = meta
+        .text_font
+        .as_deref()
+        .ok_or_else(|| invalid("text pages need a font"))?;
+    let mut chars: Vec<char> = meta
+        .text_glyphs
+        .as_deref()
+        .unwrap_or_default()
+        .chars()
+        .filter(|c| !c.is_whitespace())
+        .collect();
+    chars.sort_unstable();
+    chars.dedup();
+    let mut shaped = String::from(" ");
+    for c in &chars {
+        shaped.push(*c);
+        shaped.push(' ');
+    }
+    let metrics = translator::font_metrics::FontMetrics::from_file_for_text(path, 0, &shaped)
+        .map_err(|_| invalid("text font cannot be read"))?;
+    let units_per_em = f32::from(
+        metrics
+            .units_per_em()
+            .ok_or_else(|| invalid("text font cannot be read"))?,
+    );
+    let mut scratch = lopdf::Document::new();
+    let embedded = translator::pdf_font_embed::embed_font(&mut scratch, &metrics, 0)
+        .ok_or_else(|| invalid("text font cannot be embedded"))?;
+    let mut glyphs = HashMap::with_capacity(chars.len() + 1);
+    for c in chars.iter().copied().chain([' ']) {
+        if let Some(info) = metrics.glyph_for(c) {
+            let gid = embedded
+                .gid_remap
+                .get(&info.gid)
+                .copied()
+                .unwrap_or(info.gid);
+            glyphs.insert(c, (gid, info.advance));
+        }
+    }
+    let ids: HashMap<lopdf::ObjectId, u32> = scratch
+        .objects
+        .keys()
+        .map(|key| (*key, stream.reserve()))
+        .collect();
+    for (key, object) in &scratch.objects {
+        let id = ids[key];
+        match object {
+            lopdf::Object::Stream(s) => {
+                let mut dict = String::new();
+                for (name, value) in s.dict.iter() {
+                    if name.as_slice() == b"Length" {
+                        continue;
+                    }
+                    dict.push(' ');
+                    pdf_name(name, &mut dict);
+                    dict.push(' ');
+                    pdf_object(value, &ids, &mut dict).map_err(invalid)?;
+                }
+                stream
+                    .stream(id, &dict, &s.content)
+                    .map_err(TextFontError::Io)?;
+            }
+            other => {
+                let mut body = String::new();
+                pdf_object(other, &ids, &mut body).map_err(invalid)?;
+                stream
+                    .object(id, body.as_bytes())
+                    .map_err(TextFontError::Io)?;
+            }
+        }
+    }
+    let type0_id = *ids
+        .get(&embedded.type0_id)
+        .ok_or_else(|| invalid("text font cannot be embedded"))?;
+    Ok(EmbeddedTextFont {
+        type0_id,
+        units_per_em,
+        glyphs,
+    })
+}
+
+/// Serializes a direct object of the scratch document, with references
+/// renumbered through `ids`.
+fn pdf_object(
+    object: &lopdf::Object,
+    ids: &HashMap<lopdf::ObjectId, u32>,
+    out: &mut String,
+) -> Result<(), &'static str> {
+    use lopdf::Object;
+    match object {
+        Object::Null => out.push_str("null"),
+        Object::Boolean(b) => out.push_str(if *b { "true" } else { "false" }),
+        Object::Integer(i) => {
+            let _ = write!(out, "{i}");
+        }
+        Object::Real(r) => out.push_str(&num(f64::from(*r))),
+        Object::Name(name) => pdf_name(name, out),
+        Object::String(bytes, _) => {
+            out.push('<');
+            for b in bytes {
+                let _ = write!(out, "{b:02X}");
+            }
+            out.push('>');
+        }
+        Object::Array(items) => {
+            out.push('[');
+            for (i, item) in items.iter().enumerate() {
+                if i > 0 {
+                    out.push(' ');
+                }
+                pdf_object(item, ids, out)?;
+            }
+            out.push(']');
+        }
+        Object::Dictionary(dict) => {
+            out.push_str("<<");
+            for (name, value) in dict.iter() {
+                out.push(' ');
+                pdf_name(name, out);
+                out.push(' ');
+                pdf_object(value, ids, out)?;
+            }
+            out.push_str(" >>");
+        }
+        Object::Reference(id) => {
+            let target = ids.get(id).ok_or("font object refers outside the font")?;
+            let _ = write!(out, "{target} 0 R");
+        }
+        Object::Stream(_) => return Err("font stream inside an object"),
+    }
+    Ok(())
+}
+
+/// A PDF name: `/` and the bytes, those outside the regular printable range
+/// written as `#xx`.
+fn pdf_name(name: &[u8], out: &mut String) {
+    out.push('/');
+    for &b in name {
+        let regular = (0x21..=0x7E).contains(&b) && !b"#()<>[]{}/%".contains(&b);
+        if regular {
+            out.push(b as char);
+        } else {
+            let _ = write!(out, "#{b:02X}");
+        }
+    }
+}
+
+/// Writes one PDF page per entry of `ops` with the Text page font and
+/// returns the number of bytes written.
+fn write_text_pages(
+    session: &mut Session,
+    media_w: f64,
+    media_h: f64,
+    ops: &[Vec<u8>],
+    input: &PdfPageInput,
+) -> io::Result<u64> {
+    let start = session.stream.position();
+    let font_id = session
+        .text_font
+        .as_ref()
+        .map(|f| f.type0_id)
+        .ok_or_else(|| io::Error::other("text font missing"))?;
+    let (mw, mh) = (num(media_w), num(media_h));
+    for content in ops {
+        let content_id = session.stream.reserve();
+        let page_id = session.stream.reserve();
+        session.stream.stream(content_id, "", content)?;
+        let mut dict = format!(
+            "<< /Type /Page /Parent {} 0 R /MediaBox [0 0 {mw} {mh}] \
+             /Resources << /Font << {TEXT_FONT_RESOURCE} {font_id} 0 R >> >> /Contents {content_id} 0 R \
+             /OkumaHaneMode /Text /OkumaHaneVerified {}",
+            session.pages_id, input.verified
+        );
+        if let Some(recognizer) = &input.recognizer {
+            let _ = write!(dict, " /OkumaHaneRecognizer {}", text_string(recognizer));
+        }
+        dict.push_str(" >>");
+        session.stream.object(page_id, dict.as_bytes())?;
+        session.page_ids.push(page_id);
+    }
+    Ok(session.stream.position() - start)
+}
+
 fn info_dictionary(meta: &PdfMeta) -> String {
     let mut info = format!(
         "<< /Producer (OkumaHane) /CreationDate ({}) /Title {}",
@@ -899,6 +1253,8 @@ mod tests {
             created_at_epoch_s: 1_798_034_700,
             origin: "scan".to_string(),
             subject: None,
+            text_font: None,
+            text_glyphs: None,
         }
     }
 
@@ -910,6 +1266,8 @@ mod tests {
             verified: false,
             recognizer: None,
             recognized: None,
+            text_paragraphs: Vec::new(),
+            append_original: false,
         }
     }
 
@@ -2167,6 +2525,245 @@ mod tests {
             assert_eq!(pdf.matches("/FontFile2").count(), 1);
             assert_eq!(pdf.matches("/OkumaHaneMode /Hybrid").count(), 2);
             verify_scan_pdf(w.out.to_string_lossy().into_owned(), 2).unwrap();
+        }
+    }
+
+    mod text_mode {
+        use super::*;
+        use crate::scan::fonts::{TEXT_FONT_CANDIDATES, tests::host_font, text_mode_font_from};
+        use mupdf::TextPageFlags;
+
+        const W: u32 = 2480;
+        const H: u32 = 3508;
+
+        fn text_of(path: &Path, page_no: i32) -> String {
+            let doc = Document::open(path.to_str().unwrap()).unwrap();
+            let page = doc.load_page(page_no).unwrap();
+            let text = page.to_text_page(TextPageFlags::empty()).unwrap();
+            let mut out = String::new();
+            for block in text.blocks() {
+                for line in block.lines() {
+                    for c in line.chars() {
+                        out.push(c.char().unwrap_or(' '));
+                    }
+                    out.push(' ');
+                }
+            }
+            out.split_whitespace().collect::<Vec<_>>().join(" ")
+        }
+
+        fn text_meta(font: Option<String>, glyphs: &str) -> PdfMeta {
+            let mut m = meta("Mektup");
+            m.origin = "handwriting".to_string();
+            m.text_font = font;
+            m.text_glyphs = Some(glyphs.to_string());
+            m
+        }
+
+        fn text_page(src: &Path, paragraphs: &[&str], append: bool) -> PdfPageInput {
+            let mut input = page(src, PageEncoding::Bilevel);
+            input.mode = PdfPageMode::Text;
+            input.verified = true;
+            input.text_paragraphs = paragraphs.iter().map(|p| p.to_string()).collect();
+            input.append_original = append;
+            input
+        }
+
+        struct Doc {
+            dir: PathBuf,
+            src: PathBuf,
+            out: PathBuf,
+        }
+
+        impl Drop for Doc {
+            fn drop(&mut self) {
+                std::fs::remove_dir_all(&self.dir).ok();
+            }
+        }
+
+        fn doc(tag: &str) -> Doc {
+            let dir = temp_dir(tag);
+            let src = dir.join("page.png");
+            write_png_gray(&src, &synthetic_bilevel(W, H));
+            let out = dir.join("out.pdf");
+            Doc { dir, src, out }
+        }
+
+        fn create(d: &Doc, m: PdfMeta) -> Arc<ScanPdfWriter> {
+            ScanPdfWriter::create(
+                d.out.to_string_lossy().into_owned(),
+                m,
+                QualityPreset::Balanced,
+            )
+            .unwrap()
+        }
+
+        #[test]
+        fn text_mode_extracts_verified_text_in_order() {
+            let d = doc("text-order");
+            let paragraphs = [
+                "Sevgili annem, bugün çarşıya gittik.",
+                "Öğleden sonra İzmir'e döndük; yağmur şiddetliydi.",
+            ];
+            let writer = create(&d, text_meta(Some(host_font()), &paragraphs.concat()));
+            let result = writer
+                .add_page(text_page(&d.src, &paragraphs, false), token())
+                .unwrap();
+            assert_eq!(result.pdf_pages, 1);
+            assert!(result.searchable);
+            let summary = writer.finish().unwrap();
+            assert_eq!(summary.page_count, 1);
+            assert_eq!(summary.searchable_pages, 1);
+            assert_eq!(text_of(&d.out, 0), paragraphs.join(" "));
+            let bytes = std::fs::read(&d.out).unwrap();
+            let pdf = String::from_utf8_lossy(&bytes);
+            assert!(pdf.contains("/OkumaHaneMode /Text /OkumaHaneVerified true"));
+            // The page keeps the processed page's size: 2480 x 3508 px at 300 dpi.
+            assert!(
+                pdf.contains("/MediaBox [0 0 595.2 841.92]"),
+                "{}",
+                &pdf[..400.min(pdf.len())]
+            );
+            // Visible text: the page renders dark pixels where the image page would be blank.
+            let rendered = render_gray(&d.out, 0, 100.0);
+            assert!(rendered.pixels().any(|p| p[0] < 100));
+        }
+
+        #[test]
+        fn text_mode_followed_by_original_page_when_appended() {
+            let d = doc("text-append");
+            let writer = create(&d, text_meta(Some(host_font()), "Kısa bir not."));
+            let result = writer
+                .add_page(text_page(&d.src, &["Kısa bir not."], true), token())
+                .unwrap();
+            assert_eq!(result.pdf_pages, 2);
+            let summary = writer.finish().unwrap();
+            assert_eq!(summary.page_count, 2);
+            assert_eq!(text_of(&d.out, 0), "Kısa bir not.");
+            assert_eq!(text_of(&d.out, 1), "");
+            let bytes = std::fs::read(&d.out).unwrap();
+            let pdf = String::from_utf8_lossy(&bytes);
+            assert_eq!(pdf.matches("/OkumaHaneMode /Text").count(), 1);
+            assert_eq!(pdf.matches("/OkumaHaneMode /Image").count(), 1);
+            assert_eq!(pdf.matches("/CCITTFaxDecode").count(), 1);
+            verify_scan_pdf(d.out.to_string_lossy().into_owned(), 2).unwrap();
+        }
+
+        #[test]
+        fn text_mode_refused_without_font() {
+            let d = doc("text-nofont");
+            let font = text_mode_font_from(&["/nonexistent/Roboto-Regular.ttf"]);
+            assert_eq!(font, None);
+            let writer = create(&d, text_meta(font, "Metin"));
+            assert!(matches!(
+                writer.add_page(text_page(&d.src, &["Metin"], true), token()),
+                Err(ScanError::InvalidInput { .. })
+            ));
+            // The document is unchanged and still takes an image page.
+            writer
+                .add_page(page(&d.src, PageEncoding::Bilevel), token())
+                .unwrap();
+            assert_eq!(writer.finish().unwrap().page_count, 1);
+            // The device candidates are the permitted system fonts only.
+            assert!(
+                TEXT_FONT_CANDIDATES
+                    .iter()
+                    .all(|p| p.starts_with("/system/fonts/"))
+            );
+        }
+
+        #[test]
+        fn text_page_with_unprepared_characters_or_no_text_is_refused() {
+            let d = doc("text-unprepared");
+            let writer = create(&d, text_meta(Some(host_font()), "abc"));
+            assert!(matches!(
+                writer.add_page(text_page(&d.src, &["abç"], false), token()),
+                Err(ScanError::InvalidInput { .. })
+            ));
+            assert!(matches!(
+                writer.add_page(text_page(&d.src, &["  "], false), token()),
+                Err(ScanError::InvalidInput { .. })
+            ));
+            writer
+                .add_page(text_page(&d.src, &["cab"], false), token())
+                .unwrap();
+            assert_eq!(writer.finish().unwrap().page_count, 1);
+            assert_eq!(text_of(&d.out, 0), "cab");
+        }
+
+        #[test]
+        fn text_font_objects_written_once_for_many_pages() {
+            let d = doc("text-once");
+            // 'Ğ' and 'ş' appear only on the third page.
+            let pages = [
+                vec!["Birinci sayfa."],
+                vec!["İkinci sayfa."],
+                vec!["Ğ harfi ve şapka."],
+            ];
+            let all: String = pages.iter().flatten().copied().collect();
+            let writer = create(&d, text_meta(Some(host_font()), &all));
+            for paragraphs in &pages {
+                writer
+                    .add_page(text_page(&d.src, paragraphs, false), token())
+                    .unwrap();
+            }
+            // A hybrid page beside them keeps its own glyphless font.
+            let mut hybrid = page(&d.src, PageEncoding::Bilevel);
+            hybrid.mode = PdfPageMode::Hybrid;
+            writer.add_page(hybrid, token()).unwrap();
+            assert_eq!(writer.finish().unwrap().page_count, 4);
+            let bytes = std::fs::read(&d.out).unwrap();
+            let pdf = String::from_utf8_lossy(&bytes);
+            assert_eq!(
+                pdf.matches("/FontFile2").count(),
+                1,
+                "one embedded text font"
+            );
+            assert_eq!(pdf.matches("/Subtype /Type0").count(), 1);
+            for (i, paragraphs) in pages.iter().enumerate() {
+                assert_eq!(text_of(&d.out, i as i32), paragraphs.join(" "));
+            }
+            // The embedded font is a subset of the font file.
+            let font_bytes = std::fs::metadata(host_font()).unwrap().len();
+            let at = pdf.find("/Length1 ").unwrap() + 9;
+            let embedded: u64 = pdf[at..]
+                .split(|c: char| !c.is_ascii_digit())
+                .next()
+                .unwrap()
+                .parse()
+                .unwrap();
+            assert!(embedded < font_bytes / 4, "{embedded} vs {font_bytes}");
+        }
+
+        #[test]
+        fn unverified_subject_written_when_given() {
+            let d = doc("subject");
+            let mut m = text_meta(None, "");
+            m.subject =
+                Some("Metin katmanı otomatik el yazısı tanımadır; doğrulanmadı.".to_string());
+            let writer = create(&d, m);
+            writer
+                .add_page(page(&d.src, PageEncoding::Bilevel), token())
+                .unwrap();
+            writer.finish().unwrap();
+            let doc = Document::open(d.out.to_str().unwrap()).unwrap();
+            assert_eq!(
+                doc.metadata(MetadataName::Subject).unwrap(),
+                "Metin katmanı otomatik el yazısı tanımadır; doğrulanmadı."
+            );
+            let d2 = doc_without_subject();
+            let doc2 = Document::open(d2.out.to_str().unwrap()).unwrap();
+            assert_eq!(doc2.metadata(MetadataName::Subject).unwrap(), "");
+        }
+
+        fn doc_without_subject() -> Doc {
+            let d = doc("nosubject");
+            let writer = create(&d, meta("S"));
+            writer
+                .add_page(page(&d.src, PageEncoding::Bilevel), token())
+                .unwrap();
+            writer.finish().unwrap();
+            d
         }
     }
 }
