@@ -777,4 +777,11 @@
     <string name="crash_loop_book">This book closed the app the last time it was opened.</string>
     <string name="crash_loop_close">Close</string>
     <string name="crash_loop_remove">Remove from library</string>
+    <string name="licenses_title">Licenses</string>
+    <string name="licenses_intro">Third-party components in this app and the licenses they ship under. Tap one to read its full license text.</string>
+    <string name="licenses_pick_one">Choose a component to read its license.</string>
+    <string name="licenses_license_label">License: %1$s</string>
+    <string name="licenses_verified">License read from the component\'s source.</string>
+    <string name="licenses_unverified">License could not be verified</string>
+    <string name="licenses_source_label">Source: %1$s</string>
 </resources>

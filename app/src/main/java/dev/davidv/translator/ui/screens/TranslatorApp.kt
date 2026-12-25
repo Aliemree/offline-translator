@@ -865,7 +865,11 @@ fun TranslatorApp(
                 onHowToUse = {
                   navController.navigate("how_to_use")
                 },
+                onLicenses = { navController.navigate("licenses") },
               )
+            }
+            composable("licenses") {
+              dev.davidv.translator.licenses.LicensesScreen(onBack = { navController.popBackStack() })
             }
             composable("how_to_use") {
               HowToUseScreen(onBack = { navController.popBackStack() })

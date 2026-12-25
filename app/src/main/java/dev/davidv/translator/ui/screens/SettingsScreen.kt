@@ -411,6 +411,7 @@ fun SettingsScreen(
   onCancelAdblockDownload: () -> Unit,
   onDeleteAdblockSupport: () -> Unit,
   onHowToUse: () -> Unit,
+  onLicenses: () -> Unit = {},
 ) {
   val context = LocalContext.current
   var showPermissionDialog by remember { mutableStateOf(false) }
@@ -1395,6 +1396,7 @@ fun SettingsScreen(
 
       AboutCard(
         onHowToUse = onHowToUse,
+        onLicenses = onLicenses,
         onGetHelp = {
           val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
           clipboard.setPrimaryClip(ClipData.newPlainText("App logs", captureAppLogs()))
@@ -1564,6 +1566,7 @@ private fun NarrationExitChoice.labelRes(): Int =
 @Composable
 private fun AboutCard(
   onHowToUse: () -> Unit,
+  onLicenses: () -> Unit,
   onGetHelp: () -> Unit,
   onSupport: () -> Unit,
 ) {
@@ -1587,6 +1590,12 @@ private fun AboutCard(
       )
 
       AboutNavRow(label = stringResource(R.string.howto_title), iconRes = R.drawable.question, onClick = onHowToUse)
+      AboutNavRow(
+        label = stringResource(R.string.licenses_title),
+        iconRes = R.drawable.dictionary_book,
+        onClick = onLicenses,
+        modifier = Modifier.testTag(SETTINGS_LICENSES_ROW_TAG),
+      )
       AboutNavRow(label = stringResource(R.string.settings_about_get_help), iconRes = R.drawable.info, onClick = onGetHelp)
       AboutNavRow(label = stringResource(R.string.settings_about_support), iconRes = R.drawable.heart, onClick = onSupport)
 
@@ -1606,11 +1615,13 @@ private fun AboutNavRow(
   label: String,
   iconRes: Int,
   onClick: () -> Unit,
+  modifier: Modifier = Modifier,
 ) {
   Row(
     modifier =
-      Modifier
+      modifier
         .fillMaxWidth()
+        .heightIn(min = 48.dp)
         .clickable(onClick = onClick)
         .padding(horizontal = 16.dp, vertical = 12.dp),
     verticalAlignment = Alignment.CenterVertically,
@@ -1784,6 +1795,8 @@ private fun openAssistantSettings(context: Context) {
 }
 
 private const val ASSISTANT_SETTING = "assistant"
+
+const val SETTINGS_LICENSES_ROW_TAG = "settings-licenses"
 
 private fun previewLanguage(
   code: String,

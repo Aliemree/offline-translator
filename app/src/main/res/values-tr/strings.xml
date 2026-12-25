@@ -738,4 +738,11 @@
     <string name="crash_loop_book">Bu kitap son açılışta uygulamayı kapattı.</string>
     <string name="crash_loop_close">Kapat</string>
     <string name="crash_loop_remove">Kitaplıktan kaldır</string>
+    <string name="licenses_title">Lisanslar</string>
+    <string name="licenses_intro">Bu uygulamadaki üçüncü taraf bileşenler ve lisansları. Lisansın tam metnini okumak için birine dokunun.</string>
+    <string name="licenses_pick_one">Lisansını okumak için bir bileşen seçin.</string>
+    <string name="licenses_license_label">Lisans: %1$s</string>
+    <string name="licenses_verified">Lisans bileşenin kendi kaynağından okundu.</string>
+    <string name="licenses_unverified">Lisans doğrulanamadı</string>
+    <string name="licenses_source_label">Kaynak: %1$s</string>
 </resources>
