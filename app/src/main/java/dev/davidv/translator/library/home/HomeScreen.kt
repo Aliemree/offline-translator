@@ -1,5 +1,6 @@
 package dev.davidv.translator.library.home
 
+import androidx.annotation.StringRes
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -14,6 +15,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.only
@@ -24,6 +26,7 @@ import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
@@ -47,11 +50,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -67,8 +71,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import dev.davidv.translator.DownloadStatus
 import dev.davidv.translator.R
-import dev.davidv.translator.TranslatorApplication
+import dev.davidv.translator.inFlightProgress
 import dev.davidv.translator.library.narration.NarrationUiState
 import dev.davidv.translator.library.scan.session.ScanKind
 import dev.davidv.translator.library.ui.BookCollection
@@ -83,24 +88,51 @@ import dev.davidv.translator.library.ui.NowPlayingBar
 import dev.davidv.translator.library.ui.ScanDraftsRow
 import dev.davidv.translator.library.ui.rememberBookPicker
 import dev.davidv.translator.ui.screens.formatMegabytes
+import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
 
 /** Font scale from which the home screen switches to its large-type arrangement. */
-const val LARGE_TYPE_FONT_SCALE = 1.5f
+internal const val LARGE_TYPE_FONT_SCALE = 1.5f
 
 /** Width from which the home screen and the navigation use the wide arrangement in any orientation. */
 private val WIDE_MIN_WIDTH = 840.dp
+
+private const val FULL_PERCENT = 100
+
+/** The key of the list item that holds the library heading and its search field. */
+private const val LIBRARY_ITEM_KEY = "library"
 
 /** Height below which a landscape window keeps one scrolling column, so "Continue reading" fits. */
 private val TWO_PANE_MIN_HEIGHT = 480.dp
 
 /**
- * The pair offer shown while no translation pair is installed. [sizeBytes] is the catalog size of
- * the English → Turkish pack, or null when the catalog does not list Turkish.
+ * One pack the home screen offers: its catalog size, the progress (0..1) while it downloads and
+ * whether the last attempt failed. A failure stays until the reader retries.
+ */
+data class PackDownload(
+  val sizeBytes: Long,
+  val progress: Float? = null,
+  val failed: Boolean = false,
+)
+
+/** The pack state of the download manager for a pack of [sizeBytes]. */
+fun packDownload(
+  sizeBytes: Long,
+  status: DownloadStatus?,
+): PackDownload = PackDownload(sizeBytes, status.inFlightProgress, status is DownloadStatus.Failed)
+
+/**
+ * The offer shown while no translation pair is installed: the English → Turkish pack, and the
+ * default Turkish voice while no Turkish voice is installed. Either is null when the catalog does
+ * not list it.
  */
 data class PackOffer(
-  val sizeBytes: Long?,
-  val downloading: Boolean,
+  val pair: PackDownload?,
+  val voice: PackDownload?,
 )
+
+/** Which download the size confirmation asks about. */
+private enum class PackChoice { PAIR, VOICE }
 
 /**
  * The library-first start screen: the last book to continue, the three ways to add something to
@@ -116,7 +148,9 @@ fun HomeScreen(
   onSettings: () -> Unit,
   packOffer: PackOffer?,
   onDownloadPair: () -> Unit,
+  onCancelPair: () -> Unit,
   onDownloadVoice: () -> Unit,
+  onCancelVoice: () -> Unit,
   onChooseLanguage: () -> Unit,
   nowPlaying: NarrationUiState?,
   onPlayPause: () -> Unit,
@@ -124,8 +158,7 @@ fun HomeScreen(
   val libraryViewModel = viewModel<LibraryViewModel>(factory = LibraryViewModel.factory())
   val homeViewModel = viewModel<HomeViewModel>(factory = HomeViewModel.factory())
   val library by libraryViewModel.state.collectAsStateWithLifecycle()
-  val continueBook by homeViewModel.continueBook.collectAsStateWithLifecycle()
-  val app = LocalContext.current.applicationContext as? TranslatorApplication
+  val continueState by homeViewModel.state.collectAsStateWithLifecycle()
   val snackbarHost = remember { SnackbarHostState() }
   val focusManager = LocalFocusManager.current
   val keyboard = LocalSoftwareKeyboardController.current
@@ -137,15 +170,16 @@ fun HomeScreen(
   }
   var pendingDelete by rememberSaveable { mutableStateOf<String?>(null) }
   var queryText by rememberSaveable { mutableStateOf(library.query) }
-  var confirmDownload by rememberSaveable { mutableStateOf(false) }
+  var confirmDownload by rememberSaveable { mutableStateOf<PackChoice?>(null) }
   val pickBook = rememberBookPicker(libraryViewModel)
 
   LibraryEventsEffect(libraryViewModel, snackbarHost, openBook)
 
   Box(Modifier.fillMaxSize()) {
     HomeContent(
-      continueBook = continueBook,
-      library = library,
+      continueBook = continueState.book,
+      // The welcome, the empty library and the pack card's place wait for both lists.
+      library = library.copy(loaded = library.loaded && continueState.loaded),
       queryText = queryText,
       onQueryChange = {
         queryText = it
@@ -154,9 +188,9 @@ fun HomeScreen(
       packOffer = packOffer,
       nowPlaying = nowPlaying,
       onPlayPause = onPlayPause,
-      // A book whose last opening ended the app is not reopened from the card; the library's
-      // notice about it is on screen until the reader closes it or removes the book.
-      onContinue = { id -> if (app?.openGuard?.mayAutoOpen(id) != false) openBook(id) },
+      // A book whose last opening ended the app is not reopened from the card; the tap shows the
+      // notice about it again, where the reader closes it or removes the book.
+      onContinue = libraryViewModel::requestOpen,
       onOpenBook = openBook,
       onDeleteBook = { pendingDelete = it },
       onAddBook = pickBook,
@@ -164,8 +198,12 @@ fun HomeScreen(
       onHandwriting = { onScan(ScanKind.HANDWRITING) },
       onOpenScanDrafts = onOpenScanDrafts,
       onSettings = onSettings,
-      onDownloadPair = { confirmDownload = true },
-      onDownloadVoice = onDownloadVoice,
+      onDownloadPair = { confirmDownload = PackChoice.PAIR },
+      onCancelPair = onCancelPair,
+      onRetryPair = onDownloadPair,
+      onDownloadVoice = { confirmDownload = PackChoice.VOICE },
+      onCancelVoice = onCancelVoice,
+      onRetryVoice = onDownloadVoice,
       onChooseLanguage = onChooseLanguage,
     )
     SnackbarHost(snackbarHost, Modifier.align(Alignment.BottomCenter).navigationBarsPadding())
@@ -173,14 +211,17 @@ fun HomeScreen(
 
   LibraryDialogs(libraryViewModel, library.items, pendingDelete, onPendingDeleteChange = { pendingDelete = it })
 
-  if (confirmDownload && packOffer?.sizeBytes != null) {
+  val choice = confirmDownload
+  val pending = if (choice == PackChoice.PAIR) packOffer?.pair else packOffer?.voice
+  if (choice != null && pending != null) {
     DownloadConfirmDialog(
-      sizeBytes = packOffer.sizeBytes,
+      title = stringResource(if (choice == PackChoice.PAIR) R.string.home_download_confirm_title else R.string.home_voice_confirm_title),
+      sizeBytes = pending.sizeBytes,
       onConfirm = {
-        confirmDownload = false
-        onDownloadPair()
+        confirmDownload = null
+        if (choice == PackChoice.PAIR) onDownloadPair() else onDownloadVoice()
       },
-      onDismiss = { confirmDownload = false },
+      onDismiss = { confirmDownload = null },
     )
   }
 }
@@ -210,20 +251,42 @@ fun HomeContent(
   onOpenScanDrafts: () -> Unit,
   onSettings: () -> Unit,
   onDownloadPair: () -> Unit,
+  onCancelPair: () -> Unit,
+  onRetryPair: () -> Unit,
   onDownloadVoice: () -> Unit,
+  onCancelVoice: () -> Unit,
+  onRetryVoice: () -> Unit,
   onChooseLanguage: () -> Unit,
 ) {
   val largeType = LocalDensity.current.fontScale >= LARGE_TYPE_FONT_SCALE
+  // Until the book list has been read once, nothing that depends on it is shown: no welcome, no
+  // empty library and no pack card, whose place depends on whether there are books.
+  val loaded = library.loaded
+  val offer = packOffer.takeIf { loaded }
   // The pack card goes first only on an empty library; with books, "Continue reading" stays first.
-  val packFirst = packOffer != null && library.isEmpty
+  val packFirst = offer != null && library.isEmpty
   val showDrafts = library.scanDrafts > 0 && queryText.isBlank()
+  val actions =
+    PackActions(onDownloadPair, onCancelPair, onRetryPair, onDownloadVoice, onCancelVoice, onRetryVoice, onChooseLanguage)
   val pack: @Composable (Modifier) -> Unit = { modifier ->
-    if (packOffer != null) PackCard(packOffer, largeType, onDownloadPair, onDownloadVoice, onChooseLanguage, modifier)
+    if (offer != null) PackCard(offer, largeType, actions, modifier)
   }
   val lead: @Composable (Modifier) -> Unit = { modifier ->
     when {
+      !loaded -> Unit
       continueBook != null -> ContinueCard(continueBook, compact = largeType, onContinue = onContinue, modifier = modifier)
       library.isEmpty -> WelcomeCard(modifier)
+    }
+  }
+  val listState = rememberLazyListState()
+  val scope = rememberCoroutineScope()
+  // On a phone the search field sits below the cards; once it takes focus it moves to the top, so
+  // the keyboard leaves the field and the first results in view.
+  val onSearchFocused: () -> Unit = {
+    scope.launch {
+      listState.layoutInfo.visibleItemsInfo
+        .firstOrNull { it.key == LIBRARY_ITEM_KEY }
+        ?.let { listState.animateScrollToItem(it.index) }
     }
   }
   Column(
@@ -232,6 +295,8 @@ fun HomeContent(
       .background(MaterialTheme.colorScheme.surfaceContainer)
       .statusBarsPadding()
       .navigationBarsPadding()
+      // The keyboard shrinks the screen instead of covering the search field and its results.
+      .imePadding()
       .testTag("home"),
   ) {
     BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
@@ -263,11 +328,13 @@ fun HomeContent(
             VerticalDivider()
             Column(Modifier.weight(0.54f).fillMaxHeight()) {
               LibraryHeader(Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp))
-              LibraryBody(library, queryText, onQueryChange)
-              if (library.isEmpty) {
-                EmptyLibraryCard(Modifier.padding(16.dp))
-              } else {
-                BookCollection(items = library.items, onOpen = onOpenBook, onDelete = onDeleteBook)
+              if (loaded) {
+                LibraryBody(library, queryText, onQueryChange)
+                if (library.isEmpty) {
+                  EmptyLibraryCard(Modifier.padding(16.dp))
+                } else {
+                  BookCollection(items = library.items, onOpen = onOpenBook, onDelete = onDeleteBook)
+                }
               }
             }
           }
@@ -275,6 +342,7 @@ fun HomeContent(
       } else {
         LazyColumn(
           Modifier.fillMaxSize().testTag("home-list"),
+          state = listState,
           verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
           item(key = "top") { HomeTopBar(onSettings) }
@@ -291,16 +359,16 @@ fun HomeContent(
             )
           }
           if (showDrafts) item(key = "drafts") { ScanDraftsRow(library.scanDrafts, onOpenScanDrafts) }
-          if (packOffer != null && !packFirst) item(key = "pack") { pack(Modifier.padding(horizontal = 16.dp)) }
-          item(key = "library") {
+          if (offer != null && !packFirst) item(key = "pack") { pack(Modifier.padding(horizontal = 16.dp)) }
+          item(key = LIBRARY_ITEM_KEY) {
             Column {
               LibraryHeader(Modifier.padding(horizontal = 16.dp))
-              LibraryBody(library, queryText, onQueryChange)
+              if (loaded) LibraryBody(library, queryText, onQueryChange, onSearchFocused)
             }
           }
-          if (library.isEmpty) {
+          if (loaded && library.isEmpty) {
             item(key = "empty") { EmptyLibraryCard(Modifier.padding(horizontal = 16.dp)) }
-          } else {
+          } else if (loaded) {
             items(library.items, key = { "book-${it.id}" }) { item: LibraryItem ->
               Box(Modifier.padding(horizontal = 16.dp)) {
                 ListCard(item, onClick = { onOpenBook(item.id) }, onDelete = { onDeleteBook(item.id) })
@@ -352,12 +420,17 @@ private fun LibraryBody(
   library: LibraryUiState,
   queryText: String,
   onQueryChange: (String) -> Unit,
+  onSearchFocused: () -> Unit = {},
 ) {
   if (!library.isEmpty) {
     LibrarySearchField(
       queryText = queryText,
       onQueryChange = onQueryChange,
-      modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+      modifier =
+        Modifier
+          .fillMaxWidth()
+          .padding(horizontal = 16.dp, vertical = 8.dp)
+          .onFocusChanged { if (it.isFocused) onSearchFocused() },
     )
   }
   if (library.importing) {
@@ -409,6 +482,17 @@ private fun EmptyLibraryCard(modifier: Modifier) {
   }
 }
 
+/** The pack card's callbacks: start (after the size confirmation), stop and retry each download. */
+private class PackActions(
+  val downloadPair: () -> Unit,
+  val cancelPair: () -> Unit,
+  val retryPair: () -> Unit,
+  val downloadVoice: () -> Unit,
+  val cancelVoice: () -> Unit,
+  val retryVoice: () -> Unit,
+  val chooseLanguage: () -> Unit,
+)
+
 /**
  * Says that translation needs a language pack while reading does not, and offers the English →
  * Turkish pack, the Turkish voice and the full language list. At large type the buttons come
@@ -419,9 +503,7 @@ private fun EmptyLibraryCard(modifier: Modifier) {
 private fun PackCard(
   offer: PackOffer,
   largeType: Boolean,
-  onDownloadPair: () -> Unit,
-  onDownloadVoice: () -> Unit,
-  onChooseLanguage: () -> Unit,
+  actions: PackActions,
   modifier: Modifier,
 ) {
   Surface(
@@ -452,32 +534,32 @@ private fun PackCard(
       }
       if (!largeType) body()
       Column(Modifier.semantics { traversalIndex = 2f }, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        if (offer.sizeBytes != null) {
-          OutlinedButton(
-            onClick = onDownloadPair,
-            enabled = !offer.downloading,
-            modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).testTag("home-pack-download"),
-          ) {
-            Icon(painterResource(R.drawable.download), contentDescription = null)
-            Spacer(Modifier.width(8.dp))
-            Text(
-              stringResource(if (offer.downloading) R.string.home_pack_downloading else R.string.home_pack_download_pair),
-              style = MaterialTheme.typography.titleSmall,
-              textAlign = TextAlign.Center,
-            )
-          }
-          if (offer.downloading) LinearProgressIndicator(Modifier.fillMaxWidth())
+        offer.pair?.let { pair ->
+          PackDownloadRow(
+            download = pair,
+            tag = "home-pack-download",
+            startLabel = R.string.home_pack_download_pair,
+            progressLabel = R.string.home_pack_downloading_percent,
+            failedLabel = R.string.home_pack_failed,
+            onStart = actions.downloadPair,
+            onCancel = actions.cancelPair,
+            onRetry = actions.retryPair,
+          )
         }
-        OutlinedButton(
-          onClick = onDownloadVoice,
-          modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).testTag("home-pack-voice"),
-        ) {
-          Icon(painterResource(R.drawable.download), contentDescription = null)
-          Spacer(Modifier.width(8.dp))
-          Text(stringResource(R.string.home_pack_download_voice), style = MaterialTheme.typography.titleSmall, textAlign = TextAlign.Center)
+        offer.voice?.let { voice ->
+          PackDownloadRow(
+            download = voice,
+            tag = "home-pack-voice",
+            startLabel = R.string.home_pack_download_voice,
+            progressLabel = R.string.home_voice_downloading_percent,
+            failedLabel = R.string.home_voice_failed,
+            onStart = actions.downloadVoice,
+            onCancel = actions.cancelVoice,
+            onRetry = actions.retryVoice,
+          )
         }
         TextButton(
-          onClick = onChooseLanguage,
+          onClick = actions.chooseLanguage,
           modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("home-pack-other"),
         ) {
           Text(stringResource(R.string.home_pack_other), style = MaterialTheme.typography.titleSmall)
@@ -489,19 +571,71 @@ private fun PackCard(
 }
 
 /**
- * Asks before the English → Turkish download and shows its catalog size. The connection type is
- * not read: the app holds no network-state permission, so the dialog says that mobile data may
- * cost money and leaves the choice to the reader.
+ * One download of the pack card: the start button; while it runs, the percentage, a progress bar
+ * and a stop button; after a failure, a message that stays on the card and a retry button.
+ */
+@Composable
+private fun PackDownloadRow(
+  download: PackDownload,
+  tag: String,
+  @StringRes startLabel: Int,
+  @StringRes progressLabel: Int,
+  @StringRes failedLabel: Int,
+  onStart: () -> Unit,
+  onCancel: () -> Unit,
+  onRetry: () -> Unit,
+) {
+  val progress = download.progress
+  when {
+    progress != null ->
+      Column(Modifier.fillMaxWidth().testTag("$tag-progress"), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(
+          stringResource(progressLabel, (progress * FULL_PERCENT).roundToInt()),
+          style = MaterialTheme.typography.titleSmall,
+        )
+        LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth())
+        OutlinedButton(onClick = onCancel, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("$tag-cancel")) {
+          Text(stringResource(R.string.home_pack_cancel), style = MaterialTheme.typography.titleSmall)
+        }
+      }
+    download.failed ->
+      Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(
+          stringResource(failedLabel),
+          style = MaterialTheme.typography.bodyLarge,
+          color = MaterialTheme.colorScheme.error,
+          modifier = Modifier.testTag("$tag-failed"),
+        )
+        OutlinedButton(onClick = onRetry, modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).testTag("$tag-retry")) {
+          Icon(painterResource(R.drawable.download), contentDescription = null)
+          Spacer(Modifier.width(8.dp))
+          Text(stringResource(R.string.home_pack_retry), style = MaterialTheme.typography.titleSmall)
+        }
+      }
+    else ->
+      OutlinedButton(onClick = onStart, modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).testTag(tag)) {
+        Icon(painterResource(R.drawable.download), contentDescription = null)
+        Spacer(Modifier.width(8.dp))
+        Text(stringResource(startLabel), style = MaterialTheme.typography.titleSmall, textAlign = TextAlign.Center)
+      }
+  }
+}
+
+/**
+ * Asks before a pack download and shows its catalog size. The connection type is not read: the
+ * app holds no network-state permission, so the dialog says that mobile data may cost money and
+ * leaves the choice to the reader.
  */
 @Composable
 private fun DownloadConfirmDialog(
+  title: String,
   sizeBytes: Long,
   onConfirm: () -> Unit,
   onDismiss: () -> Unit,
 ) {
   AlertDialog(
     onDismissRequest = onDismiss,
-    title = { Text(stringResource(R.string.home_download_confirm_title)) },
+    title = { Text(title) },
     text = {
       Text(
         stringResource(R.string.home_download_confirm_body, formatMegabytes(sizeBytes)),
@@ -538,8 +672,10 @@ fun TopLevelNavigation(
     val useRail = maxWidth > maxHeight || maxWidth >= WIDE_MIN_WIDTH
     val libraryIcon: @Composable () -> Unit = { Icon(painterResource(R.drawable.chrome_reader_mode), contentDescription = null) }
     val translateIcon: @Composable () -> Unit = { Icon(painterResource(R.drawable.ic_translate_button), contentDescription = null) }
-    val libraryLabel: @Composable () -> Unit = { Text(stringResource(R.string.nav_library), maxLines = 1) }
-    val translateLabel: @Composable () -> Unit = { Text(stringResource(R.string.nav_translate), maxLines = 1) }
+    // The rail grows with its widest label; at large type the inset keeps "Kitaplık" off the edge.
+    val labelInset = if (useRail) Modifier.padding(horizontal = 6.dp) else Modifier
+    val libraryLabel: @Composable () -> Unit = { Text(stringResource(R.string.nav_library), maxLines = 1, modifier = labelInset) }
+    val translateLabel: @Composable () -> Unit = { Text(stringResource(R.string.nav_translate), maxLines = 1, modifier = labelInset) }
     if (useRail) {
       Row(Modifier.fillMaxSize()) {
         NavigationRail(Modifier.testTag("nav-rail")) {

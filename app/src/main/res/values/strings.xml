@@ -851,7 +851,13 @@
     <string name="home_pack_title">Translation needs a language pack</string>
     <string name="home_pack_body">Reading books needs no pack. For translation, download the English → Turkish pack. Turkish read-aloud is a separate pack. The size is shown before any download.</string>
     <string name="home_pack_download_pair">Download English → Turkish</string>
-    <string name="home_pack_downloading">Downloading English → Turkish…</string>
+    <string name="home_pack_downloading_percent">Downloading English → Turkish: %1$d%%</string>
+    <string name="home_voice_downloading_percent">Downloading the Turkish voice: %1$d%%</string>
+    <string name="home_pack_cancel">Stop download</string>
+    <string name="home_pack_retry">Try again</string>
+    <string name="home_pack_failed">English → Turkish could not be downloaded. Check the internet connection and the free space, then try again.</string>
+    <string name="home_voice_failed">The Turkish voice could not be downloaded. Check the internet connection and the free space, then try again.</string>
+    <string name="home_voice_confirm_title">Download the Turkish voice?</string>
     <string name="home_pack_download_voice">Download Turkish voice</string>
     <string name="home_pack_other">Choose another language</string>
     <string name="home_download_confirm_title">Download English → Turkish?</string>

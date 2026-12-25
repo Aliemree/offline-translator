@@ -231,6 +231,37 @@ class LibraryViewModelTest {
     }
 
   @Test
+  fun continueRequestOpensTheBookOrShowsTheNoticeForTheBookThatEndedTheApp() =
+    runBlocking {
+      val uri = pdfUri("a.pdf")
+      val bookId = (newViewModel().also { it.import(context, uri) }.events.first() as LibraryEvent.OpenBook).bookId
+      val prefs = context.getSharedPreferences("open-guard-continue-test", Context.MODE_PRIVATE)
+      prefs.edit().clear().commit()
+      OpenGuard(prefs).markOpening(bookId)
+      val vm = LibraryViewModel(repo, "Untitled", openGuard = OpenGuard(prefs))
+      withTimeout(TIMEOUT_MS) { vm.crashLoop.first { it != null } }
+
+      vm.requestOpen(bookId)
+      assertTrue("no open event", runCatching { withTimeout(300) { vm.events.first() } }.isFailure)
+      assertEquals(bookId, vm.crashLoop.value?.bookId)
+
+      vm.dismissCrashLoop()
+      vm.requestOpen(bookId)
+      assertEquals(LibraryEvent.OpenBook(bookId), withTimeout(TIMEOUT_MS) { vm.events.first() })
+    }
+
+  @Test
+  fun stateIsLoadedOnlyWithTheBookList() {
+    insertBook("b1", "Kitap")
+    val vm = newViewModel()
+    // Every state that says "loaded" already carries the books: none reports an empty library.
+    val loaded = vm.await { it.loaded }
+    assertEquals(false, loaded.isEmpty)
+    assertEquals(listOf("b1"), loaded.items.map { it.id })
+    assertEquals(false, LibraryUiState(loaded = false).loaded)
+  }
+
+  @Test
   fun errorResultsMapToMessages() {
     assertNull(messageFor(ImportResult.Imported("x")))
     assertEquals(R.string.library_already_added, messageFor(ImportResult.AlreadyInLibrary("x")))

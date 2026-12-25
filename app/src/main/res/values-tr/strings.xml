@@ -812,7 +812,13 @@
     <string name="home_pack_title">Çeviri için dil paketi gerekli</string>
     <string name="home_pack_body">Kitap okumak için paket gerekmez. Çeviri için İngilizce → Türkçe paketini indirin. Türkçe sesli okuma ayrı bir pakettir. İndirmeden önce boyut gösterilir.</string>
     <string name="home_pack_download_pair">İngilizce → Türkçe indir</string>
-    <string name="home_pack_downloading">İngilizce → Türkçe iniyor…</string>
+    <string name="home_pack_downloading_percent">İngilizce → Türkçe iniyor: %%%1$d</string>
+    <string name="home_voice_downloading_percent">Türkçe ses iniyor: %%%1$d</string>
+    <string name="home_pack_cancel">İndirmeyi durdur</string>
+    <string name="home_pack_retry">Yeniden dene</string>
+    <string name="home_pack_failed">İngilizce → Türkçe indirilemedi. İnternet bağlantısını ve boş alanı denetleyip yeniden deneyin.</string>
+    <string name="home_voice_failed">Türkçe ses indirilemedi. İnternet bağlantısını ve boş alanı denetleyip yeniden deneyin.</string>
+    <string name="home_voice_confirm_title">Türkçe ses indirilsin mi?</string>
     <string name="home_pack_download_voice">Türkçe sesi indir</string>
     <string name="home_pack_other">Başka dil seç</string>
     <string name="home_download_confirm_title">İngilizce → Türkçe indirilsin mi?</string>

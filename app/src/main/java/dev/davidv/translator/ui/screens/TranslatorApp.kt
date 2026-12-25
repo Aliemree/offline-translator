@@ -61,6 +61,7 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -93,13 +94,15 @@ import dev.davidv.translator.R
 import dev.davidv.translator.ReadonlyPopupSize
 import dev.davidv.translator.SupportKind
 import dev.davidv.translator.encodeVoiceOverride
-import dev.davidv.translator.inFlightProgress
 import dev.davidv.translator.library.home.HOME_ROUTE
 import dev.davidv.translator.library.home.HomeScreen
 import dev.davidv.translator.library.home.PackOffer
 import dev.davidv.translator.library.home.SETUP_ROUTE
 import dev.davidv.translator.library.home.TopLevelNavigation
+import dev.davidv.translator.library.home.navigateToLibraryTab
+import dev.davidv.translator.library.home.navigateToTranslateTab
 import dev.davidv.translator.library.home.openScanFromHome
+import dev.davidv.translator.library.home.packDownload
 import dev.davidv.translator.library.home.startRouteFor
 import dev.davidv.translator.library.home.translateTabRoute
 import dev.davidv.translator.library.narration.ui.rememberReaderNarration
@@ -511,18 +514,18 @@ fun TranslatorApp(
     if (showTopLevelNav) {
       TopLevelNavigation(
         libraryTabSelected = libraryTab,
-        onLibrary = { navController.navigate(HOME_ROUTE) { popUpTo(HOME_ROUTE) { inclusive = false } } },
-        onTranslate = {
-          navController.navigate(translateTabRoute(hasPair = selection is MainSelection.Ready)) {
-            popUpTo(HOME_ROUTE) { inclusive = false }
-            launchSingleTop = true
-          }
-        },
+        onLibrary = { navigateToLibraryTab(navController) },
+        onTranslate = { navigateToTranslateTab(navController, hasPair = selection is MainSelection.Ready) },
         content = content,
       )
     } else {
       content()
     }
+  }
+  // With the Library | Translate navigation, the translator's library button is the Library tab,
+  // so the reader never meets a second library screen; otherwise it opens the library route.
+  val openLibraryFromTranslator: () -> Unit = {
+    if (showTopLevelNav) navigateToLibraryTab(navController) else navController.navigate("library")
   }
 
   LaunchedEffect(Unit) {
@@ -710,6 +713,19 @@ fun TranslatorApp(
               val narrationScope = rememberCoroutineScope()
               val homeCatalog by viewModel.languageStateManager.catalog.collectAsState()
               val turkish = homeCatalog.languageByCode(TURKISH_CODE)
+              // The default Turkish voice and its size, or null once a Turkish voice is installed.
+              // The catalog calls go into native code, so they run off the main thread.
+              val turkishVoice by produceState<Pair<String, Long>?>(null, homeCatalog) {
+                value =
+                  withContext(Dispatchers.IO) {
+                    val packId = homeCatalog.defaultTtsPackIdForLanguage(TURKISH_CODE)
+                    if (packId == null || homeCatalog.installedTtsVoices(TURKISH_CODE).isNotEmpty()) {
+                      null
+                    } else {
+                      packId to homeCatalog.sizeBytesForFeature(TURKISH_CODE, Feature.TTS)
+                    }
+                  }
+              }
               withTopLevelNav(true) {
                 HomeScreen(
                   onOpenBook = { bookId -> navController.navigate("reader/$bookId") },
@@ -721,13 +737,26 @@ fun TranslatorApp(
                       null
                     } else {
                       PackOffer(
-                        sizeBytes = turkish?.let { homeCatalog.sizeBytesForFeature(it.code, Feature.CORE) },
-                        downloading = turkish != null && downloads[DownloadId.Core(turkish)].inFlightProgress != null,
+                        pair =
+                          turkish?.let {
+                            packDownload(homeCatalog.sizeBytesForFeature(it.code, Feature.CORE), downloads[DownloadId.Core(it)])
+                          },
+                        voice =
+                          turkish?.let { language ->
+                            turkishVoice?.let { (packId, size) -> packDownload(size, downloads[DownloadId.Tts(language, packId)]) }
+                          },
                       )
                     },
                   onDownloadPair = { turkish?.let { downloadManager.enqueue(DownloadRequest.Core(it)) } },
-                  // The language manager lists the Turkish voices with their sizes.
-                  onDownloadVoice = { navController.navigate("language_manager") },
+                  onCancelPair = { turkish?.let { downloadManager.cancel(DownloadId.Core(it)) } },
+                  onDownloadVoice = {
+                    val packId = turkishVoice?.first
+                    if (turkish != null && packId != null) downloadManager.enqueue(DownloadRequest.Tts(turkish, packId))
+                  },
+                  onCancelVoice = {
+                    val packId = turkishVoice?.first
+                    if (turkish != null && packId != null) downloadManager.cancel(DownloadId.Tts(turkish, packId))
+                  },
                   onChooseLanguage = { navController.navigate(SETUP_ROUTE) },
                   nowPlaying = nowPlaying,
                   // Both go through the media session, as the notification's buttons do.
@@ -759,7 +788,7 @@ fun TranslatorApp(
                   onSettings = {
                     navController.navigate("settings")
                   },
-                  onLibrary = { navController.navigate("library") },
+                  onLibrary = openLibraryFromTranslator,
                   languageStateManager = viewModel.languageStateManager,
                   languageMetadataManager = viewModel.languageMetadataManager,
                   downloadManager = downloadManager,
@@ -804,7 +833,7 @@ fun TranslatorApp(
                   withTopLevelNav(false) {
                     MainScreen(
                       onSettings = { navController.navigate("settings") },
-                      onLibrary = { navController.navigate("library") },
+                      onLibrary = openLibraryFromTranslator,
                       onLiveCamera = { navController.navigate("live_camera") },
                       input = input.text,
                       inputTransliteration = inputTransliterated,

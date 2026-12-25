@@ -1,5 +1,7 @@
 package dev.davidv.translator.library.home
 
+import dev.davidv.translator.DownloadStatus
+import dev.davidv.translator.MainActivity
 import dev.davidv.translator.library.scan.session.ScanKind
 import dev.davidv.translator.ui.screens.StartScreen
 import dev.davidv.translator.ui.screens.formatMegabytes
@@ -40,8 +42,19 @@ class StartRouteTest {
   }
 
   @Test
-  fun topLevelRoutesCarryTheNavigation() {
-    assertEquals(setOf(HOME_ROUTE, MAIN_ROUTE, SETUP_ROUTE), TOP_LEVEL_ROUTES)
+  fun cameraShortcutLaunchWithoutPairEndsOnTheSetup() {
+    val screen = startScreenForLaunch(action = MainActivity.ACTION_OPEN_LIVE_CAMERA, translatorInput = false)
+    assertEquals(StartScreen.LiveCamera, screen)
+    assertEquals(SETUP_ROUTE, startRouteFor(screen, hasPair = false))
+    assertEquals(LIVE_CAMERA_ROUTE, startRouteFor(screen, hasPair = true))
+  }
+
+  @Test
+  fun packCardFollowsTheDownloadState() {
+    assertEquals(PackDownload(30_000_000L), packDownload(30_000_000L, null))
+    assertEquals(PackDownload(30_000_000L, progress = 0f), packDownload(30_000_000L, DownloadStatus.Queued))
+    assertEquals(PackDownload(30_000_000L, progress = 0.25f), packDownload(30_000_000L, DownloadStatus.Running(25, 100)))
+    assertEquals(PackDownload(30_000_000L, failed = true), packDownload(30_000_000L, DownloadStatus.Failed("x")))
   }
 
   @Test

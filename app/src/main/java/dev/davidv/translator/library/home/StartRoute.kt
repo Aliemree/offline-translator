@@ -17,9 +17,6 @@ const val SETUP_ROUTE = "no_languages"
 
 const val LIVE_CAMERA_ROUTE = "live_camera"
 
-/** Routes shown with the Library | Translate navigation when the app was started on the home screen. */
-val TOP_LEVEL_ROUTES = setOf(HOME_ROUTE, MAIN_ROUTE, SETUP_ROUTE)
-
 /**
  * The first route. Books are read without any language pack, so the home screen never waits for
  * setup; the translator and the camera need a pair and open the setup until one is installed.
@@ -36,6 +33,30 @@ fun startRouteFor(
 
 /** Where the Translate tab leads: the upstream translator, or the setup while no pair is installed. */
 fun translateTabRoute(hasPair: Boolean): String = if (hasPair) MAIN_ROUTE else SETUP_ROUTE
+
+/**
+ * The Library tab: returns to the home screen at the root of the back stack. Nothing is pushed,
+ * so the back stack holds exactly one home entry and Back from it leaves the app.
+ */
+fun navigateToLibraryTab(navController: NavController) {
+  if (!navController.popBackStack(HOME_ROUTE, inclusive = false)) {
+    navController.navigate(HOME_ROUTE) { launchSingleTop = true }
+  }
+}
+
+/**
+ * The Translate tab: the translator, or the setup while no pair is installed, directly above the
+ * home screen. Tapping it again keeps the open translator.
+ */
+fun navigateToTranslateTab(
+  navController: NavController,
+  hasPair: Boolean,
+) {
+  navController.navigate(translateTabRoute(hasPair)) {
+    popUpTo(HOME_ROUTE) { inclusive = false }
+    launchSingleTop = true
+  }
+}
 
 /**
  * The start screen for a launch of the main activity. A launch that hands the translator text or

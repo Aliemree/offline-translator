@@ -52,6 +52,7 @@ import dev.davidv.translator.library.ui.LibraryUiState
 import dev.davidv.translator.ui.screens.StartScreen
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -59,8 +60,8 @@ import org.junit.runner.RunWith
 
 /**
  * The home screen's content, actions and navigation. The navigation tests run the app's own route
- * helpers ([startRouteFor], [translateTabRoute], [homeScanRoutes], [scanRoute]) in a NavHost with
- * the app's route patterns and stand-in screens.
+ * helpers ([startRouteFor], [navigateToLibraryTab], [navigateToTranslateTab], [openScanFromHome],
+ * [scanRoute]) in a NavHost with the app's route patterns and stand-in screens.
  */
 @RunWith(AndroidJUnit4::class)
 class HomeScreenTest {
@@ -102,7 +103,11 @@ class HomeScreenTest {
       onOpenScanDrafts = { clicks += "drafts" },
       onSettings = { clicks += "settings" },
       onDownloadPair = { clicks += "download" },
+      onCancelPair = { clicks += "cancel-pair" },
+      onRetryPair = { clicks += "retry-pair" },
       onDownloadVoice = { clicks += "voice" },
+      onCancelVoice = { clicks += "cancel-voice" },
+      onRetryVoice = { clicks += "retry-voice" },
       onChooseLanguage = { clicks += "other" },
     )
   }
@@ -139,7 +144,7 @@ class HomeScreenTest {
   @Test
   fun homeShownWithoutLanguagePacks() {
     composeRule.setContent {
-      Sized(PHONE) { Home(continueBook = null, library = LibraryUiState(isEmpty = true), packOffer = PackOffer(48_000_000L, false)) }
+      Sized(PHONE) { Home(continueBook = null, library = LibraryUiState(isEmpty = true), packOffer = OFFER) }
     }
     // First run: the pack card comes first, reading stays possible.
     composeRule.onNodeWithTag("home-pack-card").assertIsDisplayed()
@@ -155,7 +160,7 @@ class HomeScreenTest {
 
   @Test
   fun packCardGoesBelowContinueWhenBooksExist() {
-    composeRule.setContent { Sized(PHONE) { Home(packOffer = PackOffer(48_000_000L, false)) } }
+    composeRule.setContent { Sized(PHONE) { Home(packOffer = OFFER) } }
     val continueTop = composeRule.onNodeWithTag("home-continue-card").fetchSemanticsNode().boundsInRoot.top
     scrollTo("home-pack-card")
     val packTop = composeRule.onNodeWithTag("home-pack-card").fetchSemanticsNode().boundsInRoot.top
@@ -248,7 +253,99 @@ class HomeScreenTest {
     composeRule.onNodeWithTag("route-$MAIN_ROUTE").assertIsDisplayed()
     composeRule.onNodeWithTag("nav-library").performClick()
     composeRule.onNodeWithTag("route-$HOME_ROUTE").assertIsDisplayed()
-    composeRule.runOnIdle { assertEquals(HOME_ROUTE, nav.currentDestination?.route) }
+    // One home entry and nothing below it: a single Back leaves the app.
+    composeRule.runOnIdle {
+      assertEquals(HOME_ROUTE, nav.currentDestination?.route)
+      assertNull(nav.previousBackStackEntry)
+    }
+    // Tapping the selected Library tab again pushes nothing.
+    composeRule.onNodeWithTag("nav-library").performClick()
+    composeRule.runOnIdle { assertNull(nav.previousBackStackEntry) }
+    // Translate twice keeps one translator above home.
+    composeRule.onNodeWithTag("nav-translate").performClick()
+    composeRule.onNodeWithTag("nav-translate").performClick()
+    composeRule.runOnIdle {
+      assertEquals(MAIN_ROUTE, nav.currentDestination?.route)
+      assertEquals(HOME_ROUTE, nav.previousBackStackEntry?.destination?.route)
+      assertTrue(nav.popBackStack())
+      assertNull(nav.previousBackStackEntry)
+    }
+  }
+
+  @Test
+  fun emptyLibraryNeverShownBeforeTheBooksLoad() {
+    val library = mutableStateOf(LibraryUiState(loaded = false))
+    val continueBook = mutableStateOf<ContinueBook?>(null)
+    composeRule.setContent { Sized(PHONE) { Home(continueBook = continueBook.value, library = library.value, packOffer = OFFER) } }
+    // Room has not answered yet: nothing that depends on the book list is on screen.
+    for (tag in listOf("home-welcome", "library-empty", "home-pack-card", "library-search")) {
+      assertEquals(tag, 0, composeRule.onAllNodesWithTag(tag).fetchSemanticsNodes().size)
+    }
+    composeRule.onNodeWithTag("home-add-book").assertIsDisplayed()
+    composeRule.runOnIdle {
+      library.value = fullLibrary
+      continueBook.value = book
+    }
+    composeRule.onNodeWithTag("home-continue-card").assertIsDisplayed()
+    assertEquals(0, composeRule.onAllNodesWithTag("home-welcome").fetchSemanticsNodes().size)
+    assertEquals(0, composeRule.onAllNodesWithTag("library-empty").fetchSemanticsNodes().size)
+    // With books, the pack card comes after the continue card, never first.
+    val continueTop = composeRule.onNodeWithTag("home-continue-card").fetchSemanticsNode().boundsInRoot.top
+    scrollTo("home-pack-card")
+    assertTrue(composeRule.onNodeWithTag("home-pack-card").fetchSemanticsNode().boundsInRoot.top > continueTop)
+  }
+
+  @Test
+  fun packCardShowsProgressAndAFailureThatStays() {
+    val offer =
+      PackOffer(
+        pair = PackDownload(30_670_000L, progress = 0.42f),
+        voice = PackDownload(60_000_000L, failed = true),
+      )
+    composeRule.setContent { Sized(TABLET) { Home(continueBook = null, library = LibraryUiState(isEmpty = true), packOffer = offer) } }
+    val percent = context.getString(R.string.home_pack_downloading_percent, 42)
+    composeRule.onNode(hasText(percent)).assertIsDisplayed()
+    composeRule.onNodeWithTag("home-pack-download-cancel").performClick()
+    composeRule.onNodeWithTag("home-pack-voice-failed").assertIsDisplayed()
+    composeRule.onNodeWithTag("home-pack-voice-retry").performClick()
+    assertEquals(0, composeRule.onAllNodesWithTag("home-pack-download").fetchSemanticsNodes().size)
+    assertEquals(listOf("cancel-pair", "retry-voice"), clicks)
+    assertTrue(heightDp("home-pack-download-cancel") >= 48f)
+    assertTrue(heightDp("home-pack-voice-retry") >= 48f)
+  }
+
+  @Test
+  fun searchMovesToTheTopWhenFocusedOnAPhone() {
+    val many = (1..12).map { LibraryItem("b$it", "Kitap $it", 100, 0, 0, null) }
+    composeRule.setContent {
+      Sized(PHONE) { Home(library = LibraryUiState(items = many, isEmpty = false, scanDrafts = 2)) }
+    }
+    scrollTo("library-search")
+    composeRule.onNodeWithTag("library-search").performClick()
+    composeRule.waitForIdle()
+    val listTop = composeRule.onNodeWithTag("home-list").fetchSemanticsNode().boundsInRoot.top
+    val searchTop = composeRule.onNodeWithTag("library-search").fetchSemanticsNode().boundsInRoot.top
+    // The heading sits above the field; the field stays within the first 120 dp of the list.
+    assertTrue("search at ${(searchTop - listTop) / forcedDensity} dp", (searchTop - listTop) / forcedDensity < 120f)
+    composeRule.onNodeWithTag("library-item-b1").assertIsDisplayed()
+  }
+
+  @Test
+  fun navigationLabelsFitAtFontScale2() {
+    val size = mutableStateOf(TABLET)
+    composeRule.setContent {
+      Sized(size.value, fontScale = 2f) {
+        TopLevelNavigation(libraryTabSelected = true, onLibrary = {}, onTranslate = {}) { Text("x") }
+      }
+    }
+    for (case in listOf(TABLET, PHONE)) {
+      composeRule.runOnIdle { size.value = case }
+      composeRule.waitForIdle()
+      for (label in listOf(R.string.nav_library, R.string.nav_translate)) {
+        val node = composeRule.onNode(hasText(context.getString(label))).fetchSemanticsNode()
+        assertFalse("$case ${context.getString(label)} cut", node.didOverflowWidth())
+      }
+    }
   }
 
   @Test
@@ -293,7 +390,7 @@ class HomeScreenTest {
   fun fontScale2NoClipping() {
     val setup = mutableStateOf(PHONE to (null as PackOffer?))
     composeRule.setContent { Sized(setup.value.first, fontScale = 2f) { Home(packOffer = setup.value.second) } }
-    for (case in listOf(PHONE to null, TABLET to null, PHONE to PackOffer(48_000_000L, false))) {
+    for (case in listOf(PHONE to null, TABLET to null, PHONE to OFFER)) {
       composeRule.runOnIdle { setup.value = case }
       composeRule.waitForIdle()
       // Large type: the main button stays on the first screen, also with the pack card present.
@@ -368,13 +465,8 @@ class HomeScreenTest {
       val topLevel: @Composable (String, Boolean) -> Unit = { name, libraryTab ->
         TopLevelNavigation(
           libraryTabSelected = libraryTab,
-          onLibrary = { nav.navigate(HOME_ROUTE) { popUpTo(HOME_ROUTE) { inclusive = false } } },
-          onTranslate = {
-            nav.navigate(translateTabRoute(hasPair)) {
-              popUpTo(HOME_ROUTE) { inclusive = false }
-              launchSingleTop = true
-            }
-          },
+          onLibrary = { navigateToLibraryTab(nav) },
+          onTranslate = { navigateToTranslateTab(nav, hasPair) },
         ) { Text(name, Modifier.testTag("route-$name")) }
       }
       composable(HOME_ROUTE) { topLevel(HOME_ROUTE, true) }
@@ -404,5 +496,6 @@ class HomeScreenTest {
   private companion object {
     val PHONE = DpSize(360.dp, 640.dp)
     val TABLET = DpSize(1006.dp, 600.dp)
+    val OFFER = PackOffer(pair = PackDownload(48_000_000L), voice = PackDownload(60_000_000L))
   }
 }

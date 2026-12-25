@@ -67,7 +67,7 @@ class HomeViewModelTest {
   }
 
   private fun HomeViewModel.await(condition: (ContinueBook?) -> Boolean): ContinueBook? =
-    runBlocking { withTimeout(TIMEOUT_MS) { continueBook.first(condition) } }
+    runBlocking { withTimeout(TIMEOUT_MS) { state.first { it.loaded && condition(it.book) }.book } }
 
   @Test
   fun continueShowsMostRecentlyOpened() {
@@ -106,9 +106,10 @@ class HomeViewModelTest {
 
     val vm = newViewModel()
     // Wait for Room's first emission: the card stays empty only once the book list has been read.
-    runBlocking { withTimeout(TIMEOUT_MS) { vm.loaded.first { it } } }
+    val loaded = runBlocking { withTimeout(TIMEOUT_MS) { vm.state.first { it.loaded } } }
 
-    assertNull(vm.continueBook.value)
+    assertNull(loaded.book)
+    assertEquals(ContinueState(loaded = false, book = null), ContinueState())
   }
 
   private companion object {

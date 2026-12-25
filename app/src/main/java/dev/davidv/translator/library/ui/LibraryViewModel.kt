@@ -47,6 +47,8 @@ data class LibraryItem(
 /**
  * [isEmpty] is true when the library holds no books at all, regardless of the search query.
  * [scanDrafts] counts unfinished scans, which the library offers to continue.
+ * [loaded] is false only before the book list has been read once; until then [isEmpty] says
+ * nothing about the library.
  */
 data class LibraryUiState(
   val items: List<LibraryItem> = emptyList(),
@@ -54,6 +56,7 @@ data class LibraryUiState(
   val importing: Boolean = false,
   val isEmpty: Boolean = true,
   val scanDrafts: Int = 0,
+  val loaded: Boolean = true,
 )
 
 /** The book whose opening ended the previous process; the library asks what to do with it. */
@@ -108,7 +111,7 @@ class LibraryViewModel(
         isEmpty = books.isEmpty(),
         scanDrafts = drafts,
       )
-    }.stateIn(viewModelScope, SharingStarted.Eagerly, LibraryUiState())
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, LibraryUiState(loaded = false))
 
   init {
     openGuard?.crashedLastTime()?.let { bookId ->
@@ -167,6 +170,14 @@ class LibraryViewModel(
     }
     val book = repository.book(bookId) ?: return
     _crashLoop.value = CrashLoopNotice(bookId, displayTitle(book.title))
+  }
+
+  /**
+   * Opens [bookId] at the reader's request, as the home screen's "Continue reading" does. A book
+   * whose last opening ended the app is not opened; its notice is shown again instead.
+   */
+  fun requestOpen(bookId: String) {
+    viewModelScope.launch { openOrWarn(bookId) }
   }
 
   fun delete(id: String) {

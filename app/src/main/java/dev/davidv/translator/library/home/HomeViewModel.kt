@@ -14,12 +14,10 @@ import dev.davidv.translator.library.data.OkumaHaneDatabase
 import dev.davidv.translator.library.displayTitle
 import dev.davidv.translator.library.ui.LibraryViewModel
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.stateIn
 import java.io.File
 
@@ -37,6 +35,15 @@ data class ContinueBook(
 )
 
 /**
+ * What the home screen knows about the book to continue. [loaded] is false until the book list
+ * has been read once, so a null [book] then means "not known yet", not "no book".
+ */
+data class ContinueState(
+  val loaded: Boolean = false,
+  val book: ContinueBook? = null,
+)
+
+/**
  * Picks the book for the home screen's "Continue" card: the most recently opened book whose file
  * is still on disk. A book removed from the library leaves the database flow, and a book whose
  * file is missing is skipped for the next opened one, so the card never opens a book that cannot
@@ -47,19 +54,14 @@ class HomeViewModel(
   private val files: (BookEntity) -> File,
   private val covers: (BookEntity) -> File? = { null },
 ) : ViewModel() {
-  private val _loaded = MutableStateFlow(false)
-
-  /** True once the book list has been read at least once, so an empty card means "no book". */
-  val loaded: StateFlow<Boolean> = _loaded
-
-  val continueBook: StateFlow<ContinueBook?> =
+  // One flow carries both values, so the screen never sees "loaded" without the book it found.
+  val state: StateFlow<ContinueState> =
     dao
       .observeAll()
-      .map(::pick)
+      .map { ContinueState(loaded = true, book = pick(it)) }
       // The file checks touch the disk.
       .flowOn(Dispatchers.IO)
-      .onEach { _loaded.value = true }
-      .stateIn(viewModelScope, SharingStarted.Eagerly, null)
+      .stateIn(viewModelScope, SharingStarted.Eagerly, ContinueState())
 
   private fun pick(books: List<BookWithPosition>): ContinueBook? {
     // observeAll lists opened books first, newest opening first.
