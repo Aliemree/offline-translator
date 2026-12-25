@@ -10,15 +10,24 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SuggestionChip
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -26,13 +35,18 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import dev.davidv.translator.R
 import dev.davidv.translator.library.scan.lexicon.Suggestion
 import dev.davidv.translator.library.scan.lexicon.SuggestionSource
 
 /**
- * What can be done with the selected word: its suggestions, "Correct" and "Add to dictionary".
+ * What can be done with the selected word: its suggestions, a field to write it correctly,
+ * "Correct" and "Add to dictionary".
  * A suggestion changes the word only when the user taps it; each chip says where it came from, for
  * TalkBack too. Every target is at least 48 dp high, and the rows wrap at large font sizes.
  */
@@ -45,8 +59,10 @@ internal fun SuggestionStrip(
   onPick: (Suggestion) -> Unit,
   onCorrect: () -> Unit,
   onAddToDictionary: () -> Unit,
+  onReplace: (String) -> Unit,
   modifier: Modifier = Modifier,
 ) {
+  var typed by remember(word) { mutableStateOf(TextFieldValue(word, TextRange(word.length))) }
   Card(
     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
     modifier = modifier.fillMaxWidth().testTag("review-suggestions"),
@@ -73,6 +89,28 @@ internal fun SuggestionStrip(
                   .testTag("review-suggestion-${suggestion.text}"),
             )
           }
+        }
+      }
+      // The word written by hand: replaces only this word and keeps its box on the page.
+      FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+      ) {
+        OutlinedTextField(
+          value = typed,
+          onValueChange = { typed = it },
+          label = { Text(stringResource(R.string.review_word_field)) },
+          singleLine = true,
+          keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Text, imeAction = ImeAction.Done),
+          keyboardActions = KeyboardActions(onDone = { if (typed.text.isNotBlank()) onReplace(typed.text) }),
+          modifier = Modifier.widthIn(min = 160.dp, max = 320.dp).testTag("review-word-field"),
+        )
+        OutlinedButton(
+          onClick = { onReplace(typed.text) },
+          enabled = typed.text.isNotBlank() && typed.text.trim() != word,
+          modifier = Modifier.align(Alignment.CenterVertically).heightIn(min = 48.dp).testTag("review-word-apply"),
+        ) {
+          Text(stringResource(R.string.review_edit_apply))
         }
       }
       FlowRow(

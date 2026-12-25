@@ -65,6 +65,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -137,6 +138,7 @@ fun ReviewScreen(
     onEditLine = viewModel::editLine,
     onNextFlag = viewModel::nextFlag,
     onGoToPage = viewModel::goToPage,
+    onReplaceWord = viewModel::replaceWord,
   )
 }
 
@@ -153,6 +155,7 @@ internal fun ReviewContent(
   onEditLine: (Int, String) -> Unit,
   onNextFlag: () -> Unit,
   onGoToPage: (Int) -> Unit,
+  onReplaceWord: (String) -> Unit = {},
 ) {
   Scaffold(
     topBar = {
@@ -181,7 +184,7 @@ internal fun ReviewContent(
           BoxWithConstraints(Modifier.fillMaxSize()) {
             val image: @Composable (Modifier) -> Unit = { modifier -> PageImagePane(state, onSelectBox, modifier) }
             val text: @Composable (Modifier) -> Unit = { modifier ->
-              TextPane(state, onSelectWord, onCorrect, onAddToDictionary, onPick, onEditLine, modifier)
+              TextPane(state, onSelectWord, onCorrect, onAddToDictionary, onPick, onEditLine, onReplaceWord, modifier)
             }
             if (splitsSideBySide(maxWidth.value, maxHeight.value)) {
               Row(Modifier.fillMaxSize().testTag("review-side-by-side")) {
@@ -209,31 +212,35 @@ private fun ReviewHeader(
   onNextFlag: () -> Unit,
   onGoToPage: (Int) -> Unit,
 ) {
-  Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-    val page = stringResource(R.string.review_page_of, state.page + 1, state.pageCount)
-    val flags =
-      if (state.flags > 0) {
-        stringResource(R.string.review_flags_waiting, state.flags)
-      } else {
-        stringResource(R.string.review_no_flags)
-      }
-    Text(
-      "$page · $flags",
-      style = MaterialTheme.typography.titleMedium,
-      modifier = Modifier.semantics { heading() }.testTag("review-status"),
-    )
-    if (state.hasRecognition) {
-      Text(
-        stringResource(reviewStateLabel(state.reviewState)),
-        style = MaterialTheme.typography.bodyMedium,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.testTag("review-page-state"),
-      )
+  val page = stringResource(R.string.review_page_of, state.page + 1, state.pageCount)
+  val flags =
+    if (state.flags > 0) {
+      stringResource(R.string.review_flags_waiting, state.flags)
+    } else {
+      stringResource(R.string.review_no_flags)
     }
-    FlowRow(
-      horizontalArrangement = Arrangement.spacedBy(8.dp),
-      verticalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
+  // One row on a wide window; on a narrow one the buttons wrap under the status.
+  FlowRow(
+    Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+    horizontalArrangement = Arrangement.spacedBy(16.dp),
+    verticalArrangement = Arrangement.spacedBy(4.dp),
+  ) {
+    Column(Modifier.align(Alignment.CenterVertically)) {
+      Text(
+        "$page · $flags",
+        style = MaterialTheme.typography.titleMedium,
+        modifier = Modifier.semantics { heading() }.testTag("review-status"),
+      )
+      if (state.hasRecognition) {
+        Text(
+          stringResource(reviewStateLabel(state.reviewState)),
+          style = MaterialTheme.typography.bodyMedium,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+          modifier = Modifier.testTag("review-page-state"),
+        )
+      }
+    }
+    Row(Modifier.align(Alignment.CenterVertically), verticalAlignment = Alignment.CenterVertically) {
       IconButton(onClick = { onGoToPage(state.page - 1) }, enabled = state.page > 0, modifier = Modifier.testTag("review-prev")) {
         Icon(painterResource(R.drawable.chevron_left), contentDescription = stringResource(R.string.review_prev_page))
       }
@@ -244,6 +251,7 @@ private fun ReviewHeader(
       ) {
         Icon(painterResource(R.drawable.chevron_right), contentDescription = stringResource(R.string.review_next_page))
       }
+      Spacer(Modifier.width(8.dp))
       FilledTonalButton(
         onClick = onNextFlag,
         enabled = state.totalFlags > 0,
@@ -287,7 +295,8 @@ private fun PageImagePane(
   var offset by remember(file) { mutableStateOf(Offset.Zero) }
   var size by remember { mutableStateOf(IntSize.Zero) }
   val measurer = rememberTextMeasurer()
-  val markStyle = TextStyle(fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color.White)
+  // The badge letter keeps its size at any font scale, so it always fits its fixed circle.
+  val markStyle = TextStyle(fontSize = with(LocalDensity.current) { 9.dp.toSp() }, fontWeight = FontWeight.Bold, color = Color.White)
   val selectedColor = MaterialTheme.colorScheme.primary
   val description = stringResource(R.string.review_page_image)
   Box(
@@ -410,8 +419,9 @@ private fun DrawScope.drawMark(
     mark = "!"
     drawPath(quadPath(q, fit), color, style = Stroke(width = 2.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(10f, 6f))))
   }
-  val radius = 8.dp.toPx()
-  val corner = px(q.topRight)
+  val radius = 6.dp.toPx()
+  val top = px(q.topRight)
+  val corner = Offset(top.x - radius, top.y - radius)
   drawCircle(color, radius, corner)
   val layout = measurer.measure(mark, style)
   drawText(layout, topLeft = Offset(corner.x - layout.size.width / 2f, corner.y - layout.size.height / 2f))
@@ -426,6 +436,7 @@ private fun TextPane(
   onAddToDictionary: () -> Unit,
   onPick: (Suggestion) -> Unit,
   onEditLine: (Int, String) -> Unit,
+  onReplaceWord: (String) -> Unit,
   modifier: Modifier,
 ) {
   var editing by rememberSaveable(state.page) { mutableStateOf<Int?>(null) }
@@ -475,6 +486,7 @@ private fun TextPane(
             onPick = onPick,
             onCorrect = onCorrect,
             onAddToDictionary = onAddToDictionary,
+            onReplace = onReplaceWord,
             modifier = Modifier.padding(vertical = 8.dp),
           )
         }
@@ -579,10 +591,16 @@ private fun WordChip(
       Surface(
         shape = RoundedCornerShape(50),
         color = if (word.level == WordLevel.CHECK) CHECK_COLOR else UNREADABLE_COLOR,
-        modifier = Modifier.size(18.dp),
+        modifier = Modifier.size(20.dp),
       ) {
         Box(contentAlignment = Alignment.Center) {
-          Text(if (word.level == WordLevel.CHECK) "?" else "!", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+          Text(
+            if (word.level == WordLevel.CHECK) "?" else "!",
+            color = Color.White,
+            fontSize = with(LocalDensity.current) { 13.dp.toSp() },
+            fontWeight = FontWeight.Bold,
+            lineHeight = with(LocalDensity.current) { 18.dp.toSp() },
+          )
         }
       }
     }

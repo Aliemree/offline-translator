@@ -718,6 +718,7 @@
     <string name="review_source_word_list">word list</string>
     <string name="review_edit_line">Edit line %1$d</string>
     <string name="review_edit_apply">Apply</string>
+    <string name="review_word_field">Correct this word</string>
     <string name="review_line_field">Line %1$d text</string>
     <string name="review_page_image">Page image. Tap a word to select it.</string>
     <string name="settings_clear_handwriting_data">Delete handwriting data</string>

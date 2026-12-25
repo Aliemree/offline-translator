@@ -101,7 +101,7 @@ fun interface ReviewPageImage {
  * through a `.part` file and a rename) and to the page's review state: `PARTIAL` after a change
  * while marks remain, `REVIEWED` once no mark is left on a page the user has opened here (a page
  * with no marks becomes `REVIEWED` when it is shown). Suggestions are only listed; a word changes
- * only by [confirm], [addToDictionary], [applySuggestion] or [editLine]. Corrections go to the
+ * only by [confirm], [addToDictionary], [applySuggestion], [replaceWord] or [editLine]. Corrections go to the
  * correction memory and the corrected words to the user dictionary, both on the device only.
  *
  * Actions run one after another in [scope]; the screen's state follows in [state].
@@ -192,16 +192,37 @@ class ReviewViewModel(
   /** Replaces the selected word by [s] (or confirms it when [s] is its own text) and remembers the correction. */
   fun applySuggestion(s: Suggestion) = enqueue { changeSelected(s.text) }
 
+  /** Replaces the selected word by the user's own [text]; its box stays and the correction is remembered. */
+  fun replaceWord(text: String) =
+    enqueue {
+      val words = text.trim().split(WHITESPACE)
+      val ref = selected
+      if (words.size <= 1 || ref == null) {
+        changeSelected(text)
+        return@enqueue
+      }
+      // Several words written for one: the line is edited as text, so each word gets a box of its own.
+      val line = pages.getOrNull(current)?.recognized?.lines?.getOrNull(ref.line) ?: return@enqueue
+      val tokens = line.words.map { it.text }.toMutableList()
+      tokens[ref.word] = words.joinToString(" ")
+      applyLineEdit(ref.line, tokens.joinToString(" "))
+    }
+
   /** Replaces line [line] of the shown page by [text] ([ReviewText.applyLineEdit]). */
   fun editLine(
     line: Int,
     text: String,
-  ) = enqueue {
-    val data = pages.getOrNull(current) ?: return@enqueue
-    val recognized = data.recognized ?: return@enqueue
-    val old = recognized.lines.getOrNull(line) ?: return@enqueue
+  ) = enqueue { applyLineEdit(line, text) }
+
+  private suspend fun applyLineEdit(
+    line: Int,
+    text: String,
+  ) {
+    val data = pages.getOrNull(current) ?: return
+    val recognized = data.recognized ?: return
+    val old = recognized.lines.getOrNull(line) ?: return
     val edited = ReviewText.applyLineEdit(old, text)
-    if (edited == old) return@enqueue
+    if (edited == old) return
     if (edited.words.size == old.words.size) {
       old.words.zip(edited.words).filter { (a, b) -> a.text != b.text }.forEach { (a, b) -> learn(a.text, b.text) }
     } else {
@@ -433,6 +454,7 @@ class ReviewViewModel(
 
   companion object {
     private const val TAG = "ReviewViewModel"
+    private val WHITESPACE = Regex("\\s+")
 
     /** Route argument with the page to open first (0-based). */
     const val KEY_PAGE = "page"

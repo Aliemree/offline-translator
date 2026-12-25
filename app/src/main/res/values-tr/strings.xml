@@ -679,6 +679,7 @@
     <string name="review_source_word_list">sözcük listesi</string>
     <string name="review_edit_line">%1$d. satırı düzenle</string>
     <string name="review_edit_apply">Uygula</string>
+    <string name="review_word_field">Kelimeyi düzeltin</string>
     <string name="review_line_field">%1$d. satırın metni</string>
     <string name="review_page_image">Sayfa görüntüsü. Seçmek için bir kelimeye dokunun.</string>
     <string name="settings_clear_handwriting_data">El yazısı verilerini sil</string>

@@ -307,6 +307,32 @@ class ReviewViewModelTest {
   }
 
   @Test
+  fun replaceWordKeepsItsBoxAndIsRemembered() {
+    val row = addPage(0, recognized(listOf("firçalarken" to WordLevel.CHECK, "Gülteri" to WordLevel.OK)))
+    val vm = viewModel()
+    vm.selectWord(0, 0)
+    vm.replaceWord("fırçalarken")
+    val state = vm.idle()
+    assertEquals(listOf("fırçalarken", "Gülteri"), state.lines[0].words.map { it.text })
+    assertEquals(rect(50f, 100f, 150f, 140f), state.lines[0].words[0].quad)
+    assertEquals(WordLevel.OK, state.lines[0].words[0].level)
+    assertEquals("fırçalarken", stored(row).lines[0].words[0].text)
+    assertEquals(listOf("fırçalarken"), runBlocking { memory.suggestions("firçalarken") })
+    assertTrue(runBlocking { lexicon.contains("FIRÇALARKEN") })
+  }
+
+  @Test
+  fun replaceWordWithTwoWordsSplitsTheLine() {
+    addPage(0, recognized(listOf("Gülterikilerde" to WordLevel.CHECK, "reçel" to WordLevel.OK)))
+    val vm = viewModel()
+    vm.selectWord(0, 0)
+    vm.replaceWord("Gülteri  kilerde")
+    val words = vm.idle().lines[0].words
+    assertEquals(listOf("Gülteri", "kilerde", "reçel"), words.map { it.text })
+    assertTrue(words.all { it.level == WordLevel.OK })
+  }
+
+  @Test
   fun pagesWithoutRecognitionShowNoText() {
     addPage(0, null)
     val vm = viewModel()
