@@ -10,9 +10,15 @@
 # headings and phrases full of Arabic or Persian material that must stay Ottoman (no quote).
 # Tuning rows, NOT independent evidence: the four quote-* rows (the last is S1 text,
 # tools/eval/ota/texts_pd_ota.txt, Sened-i Ittifak 1808) set the quote margin, and the quote-tuned-* rows
-# (reviewer variants) set the quote word count and the opening-formula rule.
+# (reviewer variants) set the quote word count and the opening-formula rule. The quote-tuned-tughra-* rows
+# (reviewer probes) set the Ottoman title words; quote-tuned-darulhilafe-*, quote-tuned-ceride-* and
+# quote-tuned-kanun-tarih set the non-Arabic spelling rule (ۀ, هٔ, پ چ ژ گ, nisba ـیه).
 # Held-out rows: the quote-held-* rows were written before those rules were measured and were never used to
-# choose them.
+# choose them. Of the 24 held-out quote rows, 18 have fewer than 8 words, so the model word count keeps them
+# unquoted by construction; only the 6 rows of 8 or more words test the other rules.
+# Known open limit, not a row: an Ottoman line of 8+ words with Arabic cue words past the opening and no
+# Ottoman cue, title word or non-Arabic spelling (تاریخ عثمانی انجمنی مجموعه سی العدد الاول فی غرة ربیع الاول)
+# still becomes an Arabic quote.
 Persian	Persian	fa-university	دانشگاه تهران قدیمی‌ترین دانشگاه نوین ایران است که در سال ۱۳۱۳ تأسیس شد. این دانشگاه در آغاز شش دانشکده داشت: دانشکده حقوق، دانشکده ادبیات، دانشکده علوم، دانشکده فنی، دانشکده پزشکی و دانشکده معقول و منقول. امروزه این دانشگاه بیش از پنجاه هزار دانشجو دارد و یکی از مهم‌ترین مراکز علمی کشور به شمار می‌رود. بسیاری از دانش‌آموختگان این دانشگاه در عرصه‌های گوناگون علمی و فرهنگی نقش مهمی داشته‌اند. ساختمان‌های اصلی دانشگاه در خیابان انقلاب قرار دارد.
 Persian	Undecided	fa-university-nozwnj	دانشگاه تهران قدیمیترین دانشگاه نوین ایران است که در سال ۱۳۱۳ تأسیس شد. این دانشگاه در آغاز شش دانشکده داشت: دانشکده حقوق، دانشکده ادبیات، دانشکده علوم، دانشکده فنی، دانشکده پزشکی و دانشکده معقول و منقول. امروزه این دانشگاه بیش از پنجاه هزار دانشجو دارد و یکی از مهمترین مراکز علمی کشور به شمار میرود. بسیاری از دانشآموختگان این دانشگاه در عرصههای گوناگون علمی و فرهنگی نقش مهمی داشتهاند. ساختمانهای اصلی دانشگاه در خیابان انقلاب قرار دارد.
 Persian	Persian	fa-health-news	در گزارش تازه سازمان بهداشت جهانی آمده که بیماری‌های قلبی همچنان مهم‌ترین علت مرگ در جهان است. بر پایه این گزارش، مشاهده شده که شیوه زندگی کم‌تحرک و تغذیه نامناسب از عوامل اصلی این بیماری‌ها هستند. پزشکان توصیه می‌کنند که هر فرد دست‌کم روزی سی دقیقه ورزش کند. این گزارش همچنین نشان می‌دهد که در کشورهای در حال توسعه دسترسی به خدمات درمانی هنوز محدود است و فایده برنامه‌های پیشگیری در این مناطق بیشتر خواهد بود. نویسندگان گزارش از دولت‌ها خواسته‌اند که بودجه بیشتری برای آموزش همگانی در نظر بگیرند.
@@ -61,3 +67,14 @@ quote:None	quote:None	quote-held-ba-vucud-an	با وجود آن مشکلات
 quote:None	quote:None	quote-held-be-her-hal	به هر حال این مسئله مهم
 quote:None	quote:None	quote-held-az-cumle	از جمله این مکاتب عالیه
 quote:None	quote:None	quote-held-ba-vucud-long	با وجود این حال پریشان و مشکلات کثیره و مصارف عظیمه
+quote:None	quote:None	quote-tuned-tughra-ibn	السلطان ابن السلطان السلطان الغازی عبد الحمید خان ثانی
+quote:None	quote:None	quote-tuned-tughra-resad	السلطان ابن السلطان السلطان الغازی محمد رشاد خان خامس خلد الله ملکه
+quote:None	quote:None	quote-tuned-tughra-bin	السلطان الغازی عبد الحمید خان ثانی بن السلطان الغازی عبد المجید خان
+quote:None	quote:None	quote-tuned-darulhilafe-long	دار الخلافة العلیة مکتب ملکیهٔ شاهانه معلمی محمد عارف
+quote:None	quote:None	quote-tuned-ceride-long	جریدهٔ رسمیه دولت علیهٔ عثمانیه فی غرة محرم الحرام سنة
+quote:None	quote:None	quote-held-durer-long	درر الحکام شرح مجلة الاحکام تألیف علی حیدر افندی
+quote:None	quote:None	quote-held-matbaa-long	مطبعهٔ عامره نظارت جلیله معارف عمومیه رخصتیله فی سنة الف و ثلثمائة
+quote:None	quote:None	quote-tuned-darulhilafe-plain	دار الخلافة العلیة مکتب ملکیه شاهانه معلمی محمد عارف
+quote:None	quote:None	quote-tuned-ceride-plain	جریده رسمیه دولت علیه عثمانیه فی غرة محرم الحرام سنة
+quote:None	quote:None	quote-tuned-kanun-tarih	قانون اساسی دولت علیه عثمانیه فی سبع ذی الحجة سنة ثلث و تسعین
+quote:None	quote:None	quote-held-vakfiye-han	وقفیه سلطان احمد خان جامع شریفی و مدرسه و دار الشفا

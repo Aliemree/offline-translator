@@ -599,7 +599,7 @@ Kaynak: `.superpowers/sdd/2026-12-23-m3-m4-narration/` (defter, görev raporlar�
   |---|---|---|
   | Gözden geçiren varyantları (10, ince ayar) Osmanlıca → alıntı | 10 | 0 |
   | Gözden geçiren deneme ibareleri (62, ince ayar) | 12 | 0 |
-  | Kural seçilmeden yazılan ayrı ibareler (21, bağımsız) | 7 | 0 |
+  | Kural seçilmeden yazılan ayrı ibareler (21, bağımsız; 18'i 8 kelimeden kısa, onlarda 0 tanım gereği; yalnız 3'ü diğer kuralları dener) | 7 | 0 |
   | Test satırları, Osmanlıca → alıntı (1 106) | 1 | 0 |
   | IA tek sayfa satırları (≥ 3 kelime, 10 946) | 5 | 0 |
   | IA cümle birimleri (2 031, yaklaşık bölme) | 0 | 0 |
@@ -612,7 +612,29 @@ Kaynak: `.superpowers/sdd/2026-12-23-m3-m4-narration/` (defter, görev raporlar�
 - Kabul seti: 10 ince ayar satırı (`quote-tuned-*`) ve 21 bağımsız satır (`quote-held-*`) eklendi; başlık, alıntı satırlarının hangi eşiği seçtiğini yazar. Gerçek paketle 13 etiket + 35 alıntı satırı beklenen sonucu verdi.
 - Testler (Mac): `ota::` 158 geçti / 5 yok sayıldı; yeni `short_sentence_never_becomes_a_model_quote`, `opening_formula_alone_never_makes_a_model_quote`, `demonstrative_after_ottoman_persian_compound_is_no_cue`; `one_arabic_cue_word_never_makes_a_model_quote` artık modelin Farsça dediği durumu da dener. Eski kodla 6 test kırmızıydı (4 yeni/değişen detect testi, `langid_rejects_bad_magic`, `langid_of_a_later_major_version_is_left_out`); `one_persian_cue_word_needs_the_higher_margin` 8 kelimelik cümleye geçince test modelinin verisi ayarlandı. `ota_eval` 26, `ota_lex_build` 6; clippy kendi dosyalarda temiz.
 - Paket değişmedi (`edf95e49…c4aa`, `langid.bin` aynı); yüklenmedi.
-- Taşınan (carry): aktarımda Farsça model alıntısı için Türkçe kelime denetimi yok (yalnız Arapça alıntıda var). `translit.rs` başka şeridin commit edilmemiş değişikliklerini taşıdığı için bu turda dokunulmadı; 8 kelime ve açılış şartı bu riski daraltır.
+- Taşınan (carry): aktarımda Farsça model alıntısı için Türkçe kelime denetimi yok (yalnız Arapça alıntıda var). `translit.rs` başka şeridin commit edilmemiş değişikliklerini taşıdığı için bu turda dokunulmadı; 8 kelime ve açılış şartı bu riski daraltır. (Tur 3'te kapandı.)
+
+### Task 14 düzeltme turu 3 (Mac birim + Mac ölçüm; cihaz değil; yayın bekliyor)
+- Osmanlıca unvan kelimeleri (خان, پاشا, افندی, چلبی) cümle içinde Osmanlıca ipucudur. Neden: tuğra/unvan satırı 8 kelimeyi geçince model alıntısı oluyordu (`السلطان ابن السلطان … خان ثانی`, fark 0,35–0,52). Aktarımdaki Türkçe kelime denetimi bunları yakalamıyordu (پ/چ yok, بن Arapça eş yazımlı).
+- Arapçanın yazmadığı yazım model Arapça alıntısını engeller: پ چ ژ گ ڭ harfi, ۀ / هٔ izafeti ya da ـیه ile biten nisbe (عثمانیه, رسمیه, ملکیه; ال ile başlamayan, ekten önce en az 3 harf). Farsça alıntıyı engellemez.
+- Aktarım: Farsça alıntıda da Türkçe kelime denetimi var. Farsçada da kelime olan kapalı sınıf kelimeleri (که, در, بر, او, نه, اگر, شو, بو …; 31 kelime) sayılmaz; yalnız Türkçeye özgü kapalı sınıf kelimesi (بویله, ایچون, دکل …) alıntıyı kaldırır. Harf denetimi Farsçada yoktur (Farsça پ چ ژ گ yazar).
+- Ölçüm (`ota_langid_build --measure`, aynı `langid.bin` `ad53e094…a4d5`, Mac, yerel metin, insan doğrulaması yok; aktarım denetimi bu ölçüme girmez):
+
+  | Set | Tur 2 | Tur 3 |
+  |---|---|---|
+  | Test satırları, Osmanlıca → alıntı (1 106) | 0 | 0 |
+  | IA tek sayfa satırları (10 946) / IA cümle birimleri (2 031) | 0 / 0 | 0 / 0 |
+  | Gözden geçiren varyantları (10) / deneme ibareleri (62) | 0 / 0 | 0 / 0 |
+  | Farsça satırda Farsça alıntı (2 391) | 1 796 (%75,1) | 1 795 (%75,1) |
+  | Arapça satırda Arapça alıntı (1 912) | 1 432 (%74,9) | 1 413 (%73,9) |
+  | Geliştirme satırları: Farsça (551) / Arapça (343) | 444 / 272 | 443 / 269 |
+
+- Bağımsızlık (dürüst not): Tur 2'nin 21 ayrı ibaresinden 18'i 8 kelimeden kısadır; 8 kelime şartı onları tanım gereği korur. Bu turda 8 kelime ve üstü, ipucu ortada olan 9 yeni Osmanlıca satır yazıldı. Tur 2 kuralı + unvan kelimeleriyle 6'sı yanlış Arapça alıntıydı. Yazım ve nisbe kuralı bu 6 satır üzerinde seçildi; o satırlar artık `quote-tuned-*`. Bağımsız kalan 3 satır (`quote-held-durer-long`, `-matbaa-long`, `-vakfiye-han`) baştan doğruydu. Hâlâ yanlış: `تاریخ عثمانی انجمنی مجموعه سی العدد الاول فی غرة ربیع الاول` (Osmanlıca ipucu, unvan ve Arapça dışı yazım yok; fark 0,47). Bu sınır kabul setinin başlığında yazılı; satır olarak eklenmedi.
+- Kabul seti: 3 tuğra satırı (gözden geçirenin denemesi, ince ayar), 6 yazım/nisbe ince ayar satırı, 3 bağımsız uzun satır. Gerçek paketle (`f5d5a74f…a479a8`, aynı `langid.bin`) 13 etiket + 46 alıntı satırı beklenen sonucu verdi.
+- `LangId::open` başlığı iki kez okur ve bu bilerek yapılır: `manifest_scale` argümanı `from_bytes` başlığı okumadan önce çalışır; başka ana sürümdeki dosya önce sürüm hatası vermeli. Kod yorumu bunu yazar.
+- Testler (Mac): `ota::` 161 geçti / 5 yok sayıldı; yeni `ottoman_title_word_keeps_a_long_sentence_unquoted` (eski kodda kırmızı: cümle kararsız, 5 ipucu), `non_arabic_spelling_rules_out_a_model_arabic_quote` (denetim kaldırılınca kırmızı), `turkish_word_cancels_a_persian_quote` (eski kodda kırmızı: Persian ≠ None). Gerçek paket: kabul 13 + 46, `real_pack_reads_frequent_short_words_in_real_lines` yeşil. `ota_eval` 26, `ota_lex_build` 6; clippy kendi dosyalarda temiz; varsayılan `check --lib` geçti.
+- Paket değişmedi (okuyucu kodu); yüklenmedi.
+- Taşınan (carry, Task 15/17 veya kitap turu): (1) Farsça beyit alıntısı: mısra çoğu zaman 5–7 kelimedir; 8 kelime şartı yüzünden model alıntısı olamaz, yalnız kural yolu kalır. Ölçüm Vikipedi düzyazı satırlarındandır; Osmanlıca kitaptaki Farsça beyitlerde kayıp ölçülmedi. Kaçan alıntı işaretli tahminle aktarılır. (2) Kural yolu (model sorulmadan) ة ile yazılmış Osmanlıca ibareyi Arapça alıntı yapar: `دولة علیة عثمانیة`, `مجلة الاحکام العدلیة`, `رحمة الله علیه حضرتلری`. Aktarım denetimi حضرتلری'yi kaçırır (Türkçe ek, kapalı sınıf değil). IA OCR metninde bozuk satırlarda 14 kural alıntısı Farsça/Arapça çıkar, model 0,3–0,88 farkla Osmanlıca der. Seçenek: لری gibi Türkçe ek ya da güçlü Osmanlıca model farkı kural alıntısını kaldırır. (3) Yukarıdaki açık sınır (ipucu, unvan ve Arapça dışı yazım taşımayan 8+ kelimelik Osmanlıca satır).
 
 ## 2026-12-25 — M5–M7 Task 5: AIDL kapalı, upstream ekleri Ayarlar > Gelişmiş altında (birim + emülatör kanıtı; Tab A9 bekliyor)
 - Değişiklik: `AidlTranslationService` dışa kapalı. Bağlantı açıcı, ekran çevirisi kutucuğu ve üç asistan hizmeti kapalı gelir; Ayarlar > Gelişmiş anahtarları `AdvancedComponents.sync` ile açar. Web çevirmeni, ekran çevirisi ve API sunucusu Gelişmiş kartına taşındı. El yazısı verisi ve Lisanslar üst düzeyde.

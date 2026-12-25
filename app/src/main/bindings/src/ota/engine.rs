@@ -148,6 +148,6 @@ mod tests {
                 labels += 1;
             }
         }
-        assert_eq!((labels, quotes), (13, 35));
+        assert_eq!((labels, quotes), (13, 46));
     }
 }

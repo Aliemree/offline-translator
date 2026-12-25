@@ -272,7 +272,10 @@ const ARABIC_SENTENCE_WORDS: &[&str] = &[
 const PERSIAN_SENTENCE_WORDS: &[&str] = &[
     "از", "به", "این", "آن", "با", "ز", "چو", "بود", "شد", "من", "همی",
 ];
-const OTTOMAN_SENTENCE_WORDS: &[&str] = &["بر", "وار"];
+/// `بر`, `وار` and the Ottoman titles (خان, پاشا, افندی, چلبی): a title
+/// marks a sultan's or official's name, which title pages and headers print
+/// inside long Arabic phrases (السلطان الغازی عبد الحمید خان ثانی بن …).
+const OTTOMAN_SENTENCE_WORDS: &[&str] = &["بر", "وار", "خان", "پاشا", "افندی", "چلبی"];
 /// Persian compounds that Ottoman prose uses as fixed phrases; their words
 /// are not Persian cues inside a sentence.
 const PERSIAN_COMPOUNDS_IN_OTTOMAN: &[&[&str]] = &[
@@ -401,8 +404,8 @@ pub fn classify_sentence(text: String) -> QuoteKind {
 }
 
 /// The rule class of one sentence and, when the rules left it undecided
-/// (see [`classify_sentence_with_model`]), its count of words carrying an
-/// Arabic or Persian cue.
+/// (see [`classify_sentence_with_model`]), the [`Undecided`] counts the
+/// model quote path checks.
 fn sentence_rule(text: &str) -> (QuoteKind, Option<Undecided>) {
     let text = super::normalize::fold_presentation_forms(text);
     let words = words(&text);
@@ -447,6 +450,9 @@ fn sentence_rule(text: &str) -> (QuoteKind, Option<Undecided>) {
                 u.last_cue = i;
             }
         }
+        u.non_arabic_spelling = words
+            .iter()
+            .any(|w| has_non_arabic_spelling(&w.raw) || is_ottoman_nisba(&w.key));
         (QuoteKind::None, Some(u))
     } else {
         (QuoteKind::None, None)
@@ -462,7 +468,28 @@ struct Undecided {
     persian: usize,
     /// Index of the last word carrying an Arabic or Persian cue.
     last_cue: usize,
+    /// Words in the sentence.
     words: usize,
+    /// A word is spelled in a way Arabic never writes
+    /// ([`has_non_arabic_spelling`], [`is_ottoman_nisba`]).
+    non_arabic_spelling: bool,
+}
+
+/// An Ottoman or Persian nisba adjective with a final ه where Arabic writes
+/// ة (عثمانیه, رسمیه, ملکیه): ـیه after at least three letters, on a word
+/// that is not ال-initial. Arabic ـیه words are a pronoun on a short stem
+/// (علیه, الیه, لدیه); longer ones (والدیه) are rare.
+fn is_ottoman_nisba(key: &str) -> bool {
+    !key.starts_with("ال") && ends_with_after(key, "یه", 3)
+}
+
+/// A letter Arabic does not write (پ, چ, ژ, گ, ڭ) or the izafet he with
+/// hamza (ۀ, هٔ) of Ottoman and Persian: such a word rules out an Arabic
+/// quote, though not a Persian one.
+fn has_non_arabic_spelling(raw: &str) -> bool {
+    raw.chars()
+        .any(|c| matches!(c, 'پ' | 'چ' | 'ژ' | 'گ' | 'ڭ' | '\u{06C0}'))
+        || raw.contains("\u{0647}\u{0654}")
 }
 
 /// [`detect_ottoman`] with the n-gram model as level 3. A rule decision
@@ -499,8 +526,9 @@ pub fn detect_with_model(text: &str, model: Option<&LangId>) -> OtaDetection {
 /// says so with at least [`MIN_MODEL_QUOTE_MARGIN`] and the sentence has at
 /// least [`MIN_MODEL_QUOTE_CUES`] Arabic or Persian cue words, or a Persian
 /// quote when it has a Persian cue word and the model leads by at least
-/// [`MIN_ONE_CUE_PERSIAN_QUOTE_MARGIN`]. Every other sentence keeps the rule
-/// result.
+/// [`MIN_ONE_CUE_PERSIAN_QUOTE_MARGIN`]. A word Arabic never spells so
+/// ([`has_non_arabic_spelling`], [`is_ottoman_nisba`]) rules out a model
+/// Arabic quote. Every other sentence keeps the rule result.
 pub fn classify_sentence_with_model(text: &str, model: Option<&LangId>) -> QuoteKind {
     let (kind, u) = sentence_rule(text);
     let (Some(u), Some(model)) = (u, model) else {
@@ -509,7 +537,7 @@ pub fn classify_sentence_with_model(text: &str, model: Option<&LangId>) -> Quote
     let cues = u.cues;
     let (label, margin) = model.classify(text);
     let quote = match label {
-        OtaLabel::Arabic => QuoteKind::Arabic,
+        OtaLabel::Arabic if !u.non_arabic_spelling => QuoteKind::Arabic,
         OtaLabel::Persian => QuoteKind::Persian,
         _ => return kind,
     };
@@ -1713,6 +1741,55 @@ mod tests {
         assert_eq!(
             classify_sentence_with_model(s, Some(&close)),
             QuoteKind::None
+        );
+    }
+
+    #[test]
+    fn ottoman_title_word_keeps_a_long_sentence_unquoted() {
+        // The sultan's title as title pages print it: 8+ words, Arabic cue
+        // words past the opening, a model that reads it as Arabic.
+        for s in [
+            "السلطان ابن السلطان السلطان الغازی عبد الحمید خان ثانی",
+            "السلطان الغازی عبد الحمید خان ثانی بن السلطان الغازی عبد المجید خان",
+            "حضرت شیخ الاسلام و مفتی الانام السید احمد افندی علیه الرحمة",
+            "المرحوم و المغفور له الحاج علی پاشا ابن الحاج محمد",
+        ] {
+            assert_eq!(undecided_sentence_cues(s), None, "{s}");
+            let m = sure_model(OtaLabel::Arabic, s);
+            assert_eq!(m.classify(s).0, OtaLabel::Arabic, "{s}");
+            assert_eq!(
+                classify_sentence_with_model(s, Some(&m)),
+                QuoteKind::None,
+                "{s}"
+            );
+        }
+    }
+
+    #[test]
+    fn non_arabic_spelling_rules_out_a_model_arabic_quote() {
+        let s = "کتاب المدينة حسن کتاب الدولة مکتب حسن قلم";
+        let m = sure_model(OtaLabel::Arabic, s);
+        assert_eq!(classify_sentence_with_model(s, Some(&m)), QuoteKind::Arabic);
+        for s in [
+            "کتاب المدينة حسن کتابهٔ الدولة مکتب حسن قلم",
+            "کتاب المدينة حسن کتابۀ الدولة مکتب حسن قلم",
+            "کتاب المدينة حسن پکتاب الدولة مکتب حسن قلم",
+            "کتاب المدينة حسن عثمانیه الدولة مکتب حسن قلم",
+        ] {
+            let m = sure_model(OtaLabel::Arabic, s);
+            assert_eq!(m.classify(s).0, OtaLabel::Arabic, "{s}");
+            assert_eq!(
+                classify_sentence_with_model(s, Some(&m)),
+                QuoteKind::None,
+                "{s}"
+            );
+        }
+        // Persian writes the same letters: a Persian quote stands.
+        let s = "کتاب المدينة حسن کتابهٔ الدولة مکتب حسن قلم";
+        let m = sure_model(OtaLabel::Persian, s);
+        assert_eq!(
+            classify_sentence_with_model(s, Some(&m)),
+            QuoteKind::Persian
         );
     }
 

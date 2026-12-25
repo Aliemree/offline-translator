@@ -82,7 +82,9 @@ impl LangId {
         if super::lexicon::sha256_hex(&bytes) != digest {
             return Err(corrupt("langid.bin does not match manifest.json"));
         }
-        // The version decides how the manifest is read.
+        // The version decides how the manifest is read. The argument
+        // `manifest_scale` below runs before `from_bytes` reads the header,
+        // so a file of another major version is checked here first.
         header_minor(&bytes)?;
         LangId::from_bytes(&bytes, manifest_scale(&manifest)?)
     }

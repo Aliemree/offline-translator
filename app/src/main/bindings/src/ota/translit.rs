@@ -208,8 +208,14 @@ pub fn transliterate(
         .iter()
         .map(|p| Draft::new(text, p, ocr_level(ocr, p)))
         .collect();
-    if quote == QuoteKind::Arabic && !quote_off && drafts.iter().any(|d| turkish_word(lex, d)) {
-        // A Turkish word makes the line Ottoman, whatever its Arabic share.
+    let turkish = |d: &Draft| match quote {
+        QuoteKind::Arabic => turkish_word(lex, d),
+        QuoteKind::Persian => turkish_word_in_persian(lex, d),
+        QuoteKind::None => false,
+    };
+    if !quote_off && drafts.iter().any(turkish) {
+        // A Turkish word makes the line Ottoman, whatever its Arabic or
+        // Persian share.
         quote = QuoteKind::None;
     }
     let mut quoted = quote != QuoteKind::None && !quote_off;
@@ -314,13 +320,63 @@ fn turkish_word(lex: &Lexicon, d: &Draft) -> bool {
         return true;
     }
     let key = pack_key(&d.surface);
-    !ARABIC_HOMOGRAPHS.contains(&key.as_str())
-        && lex.lookup(&d.surface).is_some_and(|(kind, records)| {
-            kind == LexMatch::Exact
-                && records
-                    .iter()
-                    .any(|r| r.origin == Origin::Tr && is_closed_class(lex, r))
-        })
+    !ARABIC_HOMOGRAPHS.contains(&key.as_str()) && closed_class_turkish(lex, d)
+}
+
+/// Closed-class Turkish words that are also Persian words (که "that",
+/// در "in", بر "on", او "he", نه "not", اگر "if", شو "become"), so they
+/// say nothing about a Persian line.
+const PERSIAN_HOMOGRAPHS: [&str; 31] = [
+    "و",
+    "نه",
+    "که",
+    "ده",
+    "هر",
+    "بن",
+    "در",
+    "هم",
+    "آدم",
+    "دین",
+    "یعنی",
+    "حتی",
+    "فقط",
+    "اکر",
+    "چونکه",
+    "سن",
+    "علی",
+    "الله",
+    "قدر",
+    "شی",
+    "قلم",
+    "بز",
+    "بزم",
+    "او",
+    "بر",
+    "دیو",
+    "شو",
+    "بو",
+    "وار",
+    "دیر",
+    "کوره",
+];
+
+/// Whether `d` shows a Persian-looking line is Turkish: a Turkish
+/// closed-class word (بویله, ایچون, دکل) that is not also Persian. Letters
+/// say nothing here, since Persian writes پ, چ, ژ and گ.
+fn turkish_word_in_persian(lex: &Lexicon, d: &Draft) -> bool {
+    d.is_arabic_word()
+        && !PERSIAN_HOMOGRAPHS.contains(&pack_key(&d.surface).as_str())
+        && closed_class_turkish(lex, d)
+}
+
+/// `d` is an exact lexicon match with a Turkish closed-class record.
+fn closed_class_turkish(lex: &Lexicon, d: &Draft) -> bool {
+    lex.lookup(&d.surface).is_some_and(|(kind, records)| {
+        kind == LexMatch::Exact
+            && records
+                .iter()
+                .any(|r| r.origin == Origin::Tr && is_closed_class(lex, r))
+    })
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -2748,6 +2804,27 @@ mod tests {
                 .iter()
                 .all(|t| (t.source, t.level) == (OtaSource::Quote, OtaLevel::Check))
         );
+    }
+
+    #[test]
+    fn turkish_word_cancels_a_persian_quote() {
+        let (_p, e) = engine();
+        // بویله is Turkish only: the line is Ottoman, not a Persian quote.
+        let text = "از این شهر بویله دوست";
+        assert_eq!(
+            crate::ota::detect::classify_sentence(text.to_string()),
+            QuoteKind::Persian
+        );
+        let s = run(&e, text);
+        assert_eq!(s.quote, QuoteKind::None);
+        assert!(s.tokens.iter().all(|t| t.source != OtaSource::Quote));
+        // در, بر and او are Persian words as well: the quote stands.
+        let text = "از این شهر در دوست";
+        assert_eq!(
+            crate::ota::detect::classify_sentence(text.to_string()),
+            QuoteKind::Persian
+        );
+        assert_eq!(run(&e, text).quote, QuoteKind::Persian);
     }
 
     #[test]
