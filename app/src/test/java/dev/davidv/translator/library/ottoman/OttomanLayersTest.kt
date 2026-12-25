@@ -1,0 +1,237 @@
+package dev.davidv.translator.library.ottoman
+
+import androidx.test.core.app.ApplicationProvider
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import dev.davidv.translator.library.data.BookEntity
+import dev.davidv.translator.library.data.OkumaHaneDatabase
+import dev.davidv.translator.library.reader.PdfRect
+import dev.davidv.translator.library.text.PageOrigin
+import dev.davidv.translator.library.text.PageText
+import dev.davidv.translator.library.text.Segmenter
+import dev.davidv.translator.library.text.TextLine
+import dev.davidv.translator.library.translate.TranslatedSegment
+import dev.davidv.translator.library.translate.TranslationStatus
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.test.runTest
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.annotation.Config
+import uniffi.bindings.OcrWordSpan
+import uniffi.bindings.OtaLayerKind
+import uniffi.bindings.OtaLevel
+import uniffi.bindings.OtaSentence
+import uniffi.bindings.OtaSource
+import uniffi.bindings.OtaToken
+import uniffi.bindings.QuoteKind
+import uniffi.bindings.TokenOverride
+import uniffi.bindings.UserLexEntry
+import uniffi.bindings.WordLevel
+import java.util.Locale
+
+/** A fake engine: each word reads as its length in letters; it counts its calls. */
+private class FakeSentences(
+  override var lexiconVersion: String = "v1",
+) : OtaSentences {
+  var calls = 0
+  var lastOverrides: List<TokenOverride> = emptyList()
+  var lastQuoteOff = false
+  var userEntries: List<UserLexEntry> = emptyList()
+
+  override fun sentence(
+    text: String,
+    ocr: List<OcrWordSpan>,
+    overrides: List<TokenOverride>,
+    quoteOff: Boolean,
+  ): OtaSentence {
+    calls++
+    lastOverrides = overrides
+    lastQuoteOff = quoteOff
+    var start = 0
+    val tokens =
+      text.split(' ').mapIndexed { i, word ->
+        val token =
+          OtaToken(i.toUInt(), start.toUInt(), (start + word.length).toUInt(), word, emptyList(), 0u, OtaSource.RULE, OtaLevel.GUESS, WordLevel.OK)
+        start += word.length + 1
+        token
+      }
+    val latin =
+      tokens.joinToString(" ") { t ->
+        overrides.firstOrNull { it.token == t.index && it.layer == OtaLayerKind.LATIN }?.text ?: "w${t.form.length}"
+      }
+    return OtaSentence(tokens, latin, emptyList(), "modern:$latin", emptyList(), emptyList(), QuoteKind.NONE)
+  }
+
+  override fun setUserLexicon(entries: List<UserLexEntry>) {
+    userEntries = entries
+  }
+}
+
+@RunWith(AndroidJUnit4::class)
+@Config(sdk = [34])
+class OttomanLayersTest {
+  private lateinit var db: OkumaHaneDatabase
+  private lateinit var fixes: OttomanFixes
+  private val engine = FakeSentences()
+  private var installed: OtaSentences? = engine
+
+  @Before
+  fun setUp() =
+    runTest {
+      db = OkumaHaneDatabase.inMemory(ApplicationProvider.getApplicationContext())
+      db.bookDao().insert(BookEntity("b1", "K", "b.pdf", "sha", 1, 1, 1, null, null))
+      fixes = OttomanFixes(db.otaFixDao(), db.otaUserLexiconDao()) { 1L }
+    }
+
+  @After
+  fun tearDown() {
+    db.close()
+  }
+
+  private fun line(text: String): TextLine {
+    val x0 = text.indices.map { (text.length - it - 1) * 10f }
+    return TextLine(text, PdfRect(0f, 0f, text.length * 10f, 12f), 12f, 10f, 0, x0, x0.map { it + 10f })
+  }
+
+  private val page = PageText(0, PageOrigin.OCR, listOf(line("بو کتاب غایت گوزلدر.")), emptyList())
+  private val window = listOf(page)
+  private val segments = Segmenter.paneSegments(window, 0, Locale.forLanguageTag("ota"), keepSources = true)
+  private val views = segments.map { OttomanSegmentView.of(it, window, QuoteKind.NONE) }
+
+  private fun layers() = OttomanLayers({ installed }, fixes, Dispatchers.Unconfined)
+
+  @Test
+  fun latinLayerTextForPipeline() =
+    runTest {
+      val layers = layers()
+      val page = layers.sentences("b1", segments, views, window)!!
+
+      assertEquals("w2 w4 w4 w7", page.sentences.single()!!.latin)
+      assertFalse(page.lexiconMissing)
+      assertEquals(
+        listOf(TranslatedSegment("w2 w4 w4 w7", TranslationStatus.TRANSLATED)),
+        layers.translated(segments, page, OtaLayer.LATN),
+      )
+      assertEquals("modern:w2 w4 w4 w7", layers.translated(segments, page, OtaLayer.MODERN).single()!!.text)
+    }
+
+  @Test
+  fun originalLayerHasNoTranslation() =
+    runTest {
+      val layers = layers()
+      val page = layers.sentences("b1", segments, views, window)!!
+
+      assertEquals(listOf<TranslatedSegment?>(null), layers.translated(segments, page, OtaLayer.ORIG))
+    }
+
+  @Test
+  fun sentenceWithoutOriginalGetsNoReading() =
+    runTest {
+      val page = layers().sentences("b1", segments, listOf(null), window)!!
+
+      assertNull(page.sentences.single())
+      assertEquals(0, engine.calls)
+    }
+
+  @Test
+  fun cacheKeyChangesWithFixVersion() =
+    runTest {
+      val layers = layers()
+      layers.sentences("b1", segments, views, window)
+      layers.sentences("b1", segments, views, window)
+      assertEquals(1, engine.calls)
+
+      val sentence = engine.sentence(segments[0].text, emptyList(), emptyList(), false)
+      engine.calls = 0
+      fixes.saveReading("b1", segments[0], window, sentence.tokens[1], OtaLayer.LATN, "kitâb", everywhere = false)
+      val again = layers.sentences("b1", segments, views, window)!!
+
+      // Read once plain, then again with the user's reading.
+      assertEquals(2, engine.calls)
+      assertEquals(listOf(TokenOverride(1u, OtaLayerKind.LATIN, "kitâb")), engine.lastOverrides)
+      assertEquals("w2 kitâb w4 w7", again.sentences.single()!!.latin)
+    }
+
+  @Test
+  fun everywhereReadingReachesTheEngine() =
+    runTest {
+      val layers = layers()
+      val sentence = engine.sentence(segments[0].text, emptyList(), emptyList(), false)
+      fixes.saveReading("b1", segments[0], window, sentence.tokens[1], OtaLayer.LATN, "kitâb", everywhere = true)
+
+      layers.sentences("b1", segments, views, window)
+
+      assertEquals(listOf(UserLexEntry("کتاب", "kitâb", null)), engine.userEntries)
+    }
+
+  @Test
+  fun quoteOffReachesTheEngine() =
+    runTest {
+      fixes.setQuoteOff("b1", segments[0], window)
+
+      layers().sentences("b1", segments, views, window)
+
+      assertTrue(engine.lastQuoteOff)
+    }
+
+  @Test
+  fun noLexiconIsMarked() =
+    runTest {
+      engine.lexiconVersion = ""
+
+      val page = layers().sentences("b1", segments, views, window)!!
+
+      assertTrue(page.lexiconMissing)
+      assertEquals("w2 w4 w4 w7", page.sentences.single()!!.latin)
+    }
+
+  @Test
+  fun noEngineReturnsNull() =
+    runTest {
+      installed = null
+
+      assertNull(layers().sentences("b1", segments, views, window))
+    }
+
+  @Test
+  fun lexiconVersionIsPartOfTheKey() =
+    runTest {
+      val layers = layers()
+      layers.sentences("b1", segments, views, window)
+      engine.lexiconVersion = "v2"
+      layers.sentences("b1", segments, views, window)
+
+      assertEquals(2, engine.calls)
+    }
+
+  @Test
+  fun trimEmptiesCache() =
+    runTest {
+      val layers = layers()
+      layers.sentences("b1", segments, views, window)
+      assertEquals(1, layers.cachedPages)
+
+      layers.trim()
+
+      assertEquals(0, layers.cachedPages)
+      layers.sentences("b1", segments, views, window)
+      assertEquals(2, engine.calls)
+    }
+
+  @Test
+  fun cacheKeepsAtMost64Pages() =
+    runTest {
+      val layers = layers()
+      for (i in 0 until 70) {
+        val other = segments.map { it.copy(id = "p$i:s0") }
+        layers.sentences("b1", other, views, window)
+      }
+
+      assertEquals(OttomanLayers.CACHE_PAGES, layers.cachedPages)
+    }
+}

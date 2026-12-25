@@ -1,0 +1,143 @@
+package dev.davidv.translator.library.ottoman
+
+import dev.davidv.translator.library.text.PageText
+import dev.davidv.translator.library.text.Segment
+import dev.davidv.translator.library.translate.TranslatedSegment
+import dev.davidv.translator.library.translate.TranslationStatus
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import uniffi.bindings.OcrWordSpan
+import uniffi.bindings.OtaSentence
+import uniffi.bindings.TokenOverride
+import uniffi.bindings.UserLexEntry
+
+/**
+ * The transliteration engine as the reader uses it. In the app it wraps the native engine; tests
+ * give a fake. [lexiconVersion] is empty while no lexicon pack is installed: words are then read by
+ * the spelling rules and the user's own readings only.
+ */
+interface OtaSentences {
+  fun sentence(
+    text: String,
+    ocr: List<OcrWordSpan>,
+    overrides: List<TokenOverride>,
+    quoteOff: Boolean,
+  ): OtaSentence
+
+  fun setUserLexicon(entries: List<UserLexEntry>)
+
+  val lexiconVersion: String
+}
+
+/**
+ * The Latin and present-day layers of one page: one sentence per pane sentence, null for a
+ * sentence without an Ottoman original. [lexiconMissing] is true when the readings were made
+ * without the lexicon pack.
+ */
+data class OtaPageLayers(
+  val sentences: List<OtaSentence?>,
+  val lexiconMissing: Boolean,
+)
+
+/**
+ * Transliterates the sentences of Ottoman pages with the user's corrections. Results are kept in
+ * memory for the last [CACHE_PAGES] pages, keyed by the book, the sentences' ids and text, the
+ * lexicon version and the corrections' version, so switching layers or turning back a page reads
+ * no sentence twice; nothing is stored on disk and nothing goes to the translation cache.
+ *
+ * [engine] is asked on every call, so an installed or removed lexicon pack takes effect on the next
+ * page; it returns null when the native engine cannot run at all.
+ */
+class OttomanLayers(
+  private val engine: () -> OtaSentences?,
+  private val fixes: OttomanFixes,
+  private val dispatcher: CoroutineDispatcher = Dispatchers.Default,
+) {
+  private data class Key(
+    val bookId: String,
+    val sentences: List<Pair<String, String>>,
+    val lexiconVersion: String,
+    val fixVersion: Long,
+  )
+
+  private val cache =
+    object : LinkedHashMap<Key, OtaPageLayers>(CACHE_PAGES, 0.75f, true) {
+      override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Key, OtaPageLayers>?): Boolean = size > CACHE_PAGES
+    }
+
+  // The engine and corrections version the user lexicon was last handed to.
+  private var userLexiconOf: Pair<OtaSentences, Long>? = null
+
+  /**
+   * The layers of [segments], cut from [window]; [views] holds each sentence's Ottoman original
+   * (null for a sentence without one, which gets no reading). Null when the engine cannot run.
+   */
+  suspend fun sentences(
+    bookId: String,
+    segments: List<Segment>,
+    views: List<OtaSegmentView?>,
+    window: List<PageText>,
+  ): OtaPageLayers? {
+    require(views.size == segments.size) { "views do not match the sentences" }
+    val engine = engine() ?: return null
+    val version = fixes.version
+    val key = Key(bookId, segments.map { it.id to it.text }, engine.lexiconVersion, version)
+    synchronized(cache) { cache[key] }?.let { return it }
+    val stale = synchronized(cache) { userLexiconOf.let { it == null || it.first !== engine || it.second != version } }
+    if (stale) {
+      engine.setUserLexicon(fixes.userEntries())
+      synchronized(cache) { userLexiconOf = engine to version }
+    }
+    val pageFixes = fixes.forPages(bookId, segments.flatMap { it.pageSpans.map { span -> span.pageIndex } } + segments.map { it.pageIndex })
+    val sentences =
+      withContext(dispatcher) {
+        segments.mapIndexed { i, segment ->
+          val view = views[i] ?: return@mapIndexed null
+          val ocr = view.originalMarks.map { OcrWordSpan(it.start.toUInt(), it.end.toUInt(), it.level) }
+          val quoteOff = pageFixes.quoteOff(segment, window)
+          val plain = engine.sentence(segment.text, ocr, emptyList(), quoteOff)
+          val overrides = pageFixes.overrides(segment, window, plain)
+          if (overrides.isEmpty()) plain else engine.sentence(segment.text, ocr, overrides, quoteOff)
+        }
+      }
+    val layers = OtaPageLayers(sentences, lexiconMissing = engine.lexiconVersion.isEmpty())
+    synchronized(cache) { cache[key] = layers }
+    return layers
+  }
+
+  /**
+   * The sentences of [segments] in [layer] for readers of the page pipeline (narration): the
+   * Latin or present-day text, or null translations for the original layer, whose sentences are
+   * read as written. A sentence without an Ottoman original keeps its own text.
+   */
+  fun translated(
+    segments: List<Segment>,
+    layers: OtaPageLayers,
+    layer: OtaLayer,
+  ): List<TranslatedSegment?> =
+    segments.mapIndexed { i, segment ->
+      if (layer == OtaLayer.ORIG) return@mapIndexed null
+      val sentence = layers.sentences.getOrNull(i)
+      val text =
+        when {
+          sentence == null -> segment.text
+          layer == OtaLayer.LATN -> sentence.latin
+          else -> sentence.modern
+        }
+      TranslatedSegment(text, TranslationStatus.TRANSLATED)
+    }
+
+  /** Drops every kept page; the next call reads its sentences again. */
+  fun trim() {
+    // A call in progress keeps its own result and may store it again.
+    synchronized(cache) { cache.clear() }
+  }
+
+  /** Number of pages kept in memory; for tests. */
+  internal val cachedPages: Int get() = synchronized(cache) { cache.size }
+
+  companion object {
+    const val CACHE_PAGES = 64
+  }
+}

@@ -3,6 +3,7 @@ package dev.davidv.translator.library.ottoman
 import dev.davidv.translator.library.text.PageText
 import dev.davidv.translator.library.text.Segment
 import dev.davidv.translator.library.text.WordLevelSpan
+import uniffi.bindings.OtaSentence
 import uniffi.bindings.QuoteKind
 import uniffi.bindings.WordLevel
 
@@ -16,12 +17,15 @@ data class OtaWordMark(
 /**
  * The Ottoman original of one pane sentence: its text in Arabic script, the words the recognizer
  * marked ([originalMarks], only `CHECK` and `UNREADABLE`, in text order), and whether the sentence
- * is an Arabic or Persian quotation the Latin layer leaves as it is ([quote]).
+ * is an Arabic or Persian quotation the Latin layer leaves as it is ([quote]). [layers] is the
+ * sentence's Latin and present-day reading with its tokens, null until it is made or when the
+ * engine cannot run.
  */
 data class OtaSegmentView(
   val original: String,
   val originalMarks: List<OtaWordMark>,
   val quote: QuoteKind,
+  val layers: OtaSentence? = null,
 )
 
 /**

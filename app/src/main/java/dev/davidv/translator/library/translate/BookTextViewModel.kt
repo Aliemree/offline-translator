@@ -8,7 +8,9 @@ import androidx.lifecycle.viewModelScope
 import dev.davidv.translator.library.data.BookSettingsDao
 import dev.davidv.translator.library.data.BookSettingsEntity
 import dev.davidv.translator.library.ottoman.AppLanguages
+import dev.davidv.translator.library.ottoman.OtaLayer
 import dev.davidv.translator.library.ottoman.OtaSpanIndex
+import dev.davidv.translator.library.ottoman.OttomanPane
 import dev.davidv.translator.library.ottoman.OttomanSegmentView
 import dev.davidv.translator.library.text.FailureReason
 import dev.davidv.translator.library.text.LanguageCodes
@@ -37,6 +39,7 @@ import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import uniffi.bindings.OtaLevel
 import uniffi.bindings.QuoteKind
 
 /**
@@ -87,6 +90,7 @@ class BookTextViewModel(
   private val ottomanOcrMissing: () -> Boolean = { false },
   private val enqueueOttomanOcrPack: () -> Unit = {},
   private val quoteKind: (String) -> QuoteKind = { QuoteKind.NONE },
+  private val ottoman: OttomanPane? = null,
 ) : ViewModel() {
   /** Why the language phase stopped without a usable language. */
   private sealed interface LanguageProblem {
@@ -115,6 +119,23 @@ class BookTextViewModel(
   val ocrPrompt: StateFlow<Boolean> = _ocrPrompt.asStateFlow()
 
   private val _ottomanNote = MutableStateFlow(false)
+
+  private val _otaLayer = MutableStateFlow(OtaLayer.DEFAULT)
+
+  /** The layer the pane shows for an Ottoman book; stored per book. */
+  val otaLayer: StateFlow<OtaLayer> = _otaLayer.asStateFlow()
+
+  /** The sentences and window each kept Ottoman page was prepared from, for saving corrections. */
+  private val otaPrepared =
+    object : LinkedHashMap<Int, Pair<List<Segment>, List<PageText>>>(CACHE_PAGES, LOAD_FACTOR, true) {
+      override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Int, Pair<List<Segment>, List<PageText>>>): Boolean =
+        size > CACHE_PAGES
+    }
+
+  private val otaMessages = Channel<OtaMessage>(Channel.BUFFERED)
+
+  /** One-off notes of the Latin layer for the screen to announce (a saved reading). */
+  val otaEvents: Flow<OtaMessage> = otaMessages.receiveAsFlow()
 
   /**
    * True from the first time detection names this book Ottoman Turkish until the note is
@@ -166,6 +187,22 @@ class BookTextViewModel(
   init {
     resolveLanguage()
     viewModelScope.launch { packChanges.collect { onPacksChanged() } }
+    if (ottoman != null) {
+      viewModelScope.launch {
+        val stored =
+          try {
+            withContext(ioDispatcher) { settingsDao.get(bookId)?.otaLayer }
+          } catch (e: SQLiteException) {
+            Log.w(TAG, "Ottoman layer could not be read", e)
+            null
+          }
+        _otaLayer.value = OtaLayer.of(stored)
+      }
+      // A lexicon pack installed or removed changes every reading: kept pages are read again.
+      viewModelScope.launch {
+        ottoman.changes.collect { rereadOttomanPages() }
+      }
+    }
   }
 
   /**
@@ -248,6 +285,84 @@ class BookTextViewModel(
   /** Hides the "detected as Ottoman Turkish" note; it was already counted as shown. */
   fun dismissOttomanNote() {
     _ottomanNote.value = false
+  }
+
+  /**
+   * Shows [layer] for this Ottoman book at once (every kept page carries all layers) and stores
+   * it; a failed write only loses the memory of it.
+   */
+  fun setOtaLayer(layer: OtaLayer) {
+    _otaLayer.value = layer
+    viewModelScope.launch {
+      try {
+        withContext(ioDispatcher) {
+          settingsDao.insertIfAbsent(BookSettingsEntity(bookId, null, translate = false, viewMode = null))
+          settingsDao.setOtaLayer(bookId, layer.name)
+        }
+      } catch (e: SQLiteException) {
+        Log.w(TAG, "Ottoman layer was not saved", e)
+      }
+    }
+  }
+
+  /**
+   * Saves the user's [text] for word [token] of sentence [segmentId] in the shown layer (`LATN`
+   * when the original is shown), only here or [everywhere], and reads the kept pages again so
+   * every page that has the word shows the new reading.
+   */
+  fun saveOtaReading(
+    segmentId: String,
+    token: Int,
+    text: String,
+    everywhere: Boolean,
+  ) {
+    val pane = ottoman ?: return
+    val (segment, window) = otaSegment(segmentId) ?: return
+    val sentence = otaSentence(segmentId) ?: return
+    val word = sentence.tokens.getOrNull(token) ?: return
+    val layer = if (_otaLayer.value == OtaLayer.MODERN) OtaLayer.MODERN else OtaLayer.LATN
+    viewModelScope.launch {
+      try {
+        pane.saveReading(segment, window, word, layer, text, everywhere)
+      } catch (e: CancellationException) {
+        throw e
+      } catch (e: Exception) {
+        Log.w(TAG, "Reading was not saved", e)
+        return@launch
+      }
+      otaMessages.trySend(OtaMessage.SAVED)
+      rereadOttomanPages()
+    }
+  }
+
+  /** Reads sentence [segmentId] as Ottoman text rather than an Arabic or Persian quotation. */
+  fun setOtaNotQuote(segmentId: String) {
+    val pane = ottoman ?: return
+    val (segment, window) = otaSegment(segmentId) ?: return
+    viewModelScope.launch {
+      try {
+        pane.setQuoteOff(segment, window)
+      } catch (e: CancellationException) {
+        throw e
+      } catch (e: Exception) {
+        Log.w(TAG, "Quotation choice was not saved", e)
+        return@launch
+      }
+      rereadOttomanPages()
+    }
+  }
+
+  private fun otaSegment(segmentId: String): Pair<Segment, List<PageText>>? =
+    otaPrepared.values.firstNotNullOfOrNull { (segments, window) -> segments.firstOrNull { it.id == segmentId }?.let { it to window } }
+
+  private fun otaSentence(segmentId: String) =
+    cache.values.firstNotNullOfOrNull { state ->
+      (state as? PaneState.Ready)?.segments?.firstOrNull { it.id == segmentId }?.ota?.layers
+    }
+
+  private fun rereadOttomanPages() {
+    cache.clear()
+    replan()
   }
 
   /** Prepares the shown page again, or resolves the language again when that failed. */
@@ -619,8 +734,16 @@ class BookTextViewModel(
         return false
       }
       val pageText = prepared.window.first { it.pageIndex == page }
-      val ottoman = withContext(ioDispatcher) { ottomanSegments(segments, prepared.window) }
-      val info = otaPageInfo(pageText, ottoman)
+      val plain = withContext(ioDispatcher) { ottomanSegments(segments, prepared.window) }
+      val layers = ottomanLayers(segments, plain, prepared.window)
+      val ottoman =
+        if (layers == null) {
+          plain
+        } else {
+          plain.mapIndexed { i, s -> s.ota?.let { view -> s.copy(ota = view.copy(layers = layers.sentences.getOrNull(i))) } ?: s }
+        }
+      otaPrepared[page] = segments to prepared.window
+      val info = otaPageInfo(pageText, ottoman).withLexicon(ottoman)
       finish(page, PaneState.Ready(page, ottoman, translating = false, ocrQualityLow = false, textDamaged = damaged, ota = info))
       return true
     }
@@ -650,6 +773,30 @@ class BookTextViewModel(
       }
     finish(page, PaneState.Ready(page, merge(sources, translated), translating = false, ocrQualityLow = qualityLow, textDamaged = damaged))
     return true
+  }
+
+  /** The Latin layer of an Ottoman page, or null without the transliteration engine or when it fails. */
+  private suspend fun ottomanLayers(
+    segments: List<Segment>,
+    shown: List<PaneSegment>,
+    window: List<PageText>,
+  ) = ottoman?.let { pane ->
+    try {
+      pane.layers(segments, shown.map { it.ota }, window)
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      // The original stays readable; only the Latin layer is missing.
+      Log.w(TAG, "Latin layer could not be made", e)
+      null
+    }
+  }
+
+  /** [OtaPageInfo] with the lexicon pack's state and the number of guessed words in [shown]. */
+  private suspend fun OtaPageInfo.withLexicon(shown: List<PaneSegment>): OtaPageInfo {
+    val pane = ottoman ?: return this
+    val guesses = shown.sumOf { s -> s.ota?.layers?.tokens?.count { it.level == OtaLevel.GUESS } ?: 0 }
+    return copy(lexicon = pane.lexiconState(), lexiconReleased = pane.lexiconReleased, guessWords = guesses)
   }
 
   /** Pane sentences of an Ottoman page; a sentence without Arabic script (a Latin preface) has no Ottoman original. */

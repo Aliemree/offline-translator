@@ -10,6 +10,7 @@ import dev.davidv.translator.DownloadRequest
 import dev.davidv.translator.DownloadStatus
 import dev.davidv.translator.TranslatorApplication
 import dev.davidv.translator.library.data.OkumaHaneDatabase
+import dev.davidv.translator.library.ottoman.BookOttomanPane
 import dev.davidv.translator.library.ottoman.OttomanDetectNote
 import dev.davidv.translator.library.reader.ReaderPreferences
 import dev.davidv.translator.library.scan.recognize.Availability
@@ -56,6 +57,7 @@ fun BookTextViewModel.Companion.factory(
         ottomanOcrMissing = { app.ottomanRecognizer.availability() != Availability.Ready },
         enqueueOttomanOcrPack = { app.downloadManager.enqueue(DownloadRequest.OttomanOcr) },
         quoteKind = { text -> classifySentence(text) },
+        ottoman = BookOttomanPane(bookId, app.ottomanLayers, app.ottomanFixes, app.ottomanLexicon, app.ottomanLexiconChanges),
       )
     }
   }

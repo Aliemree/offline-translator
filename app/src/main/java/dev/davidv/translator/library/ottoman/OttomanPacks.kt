@@ -162,4 +162,56 @@ object OttomanPacks {
   ): Long = catalogArabicDownloads(indexJson, baseDir).sumOf { it.sizeBytes }
 
   private fun File.hasContent(): Boolean = isFile && length() > 0
+
+  /** Release file of the lexicon pack ([LEX_PACK_ID]), a zip of the pack folder. */
+  const val LEX_URL = RELEASES + "ota-lex-v1/ota_lex_v1.zip"
+
+  /** Size of [LEX_URL] as built for release; shown before a download is offered. */
+  const val LEX_SIZE_BYTES = 307_203L
+
+  /**
+   * Whether the lexicon pack is published: listed in [releasedFiles] (by default
+   * [RELEASED_FILES]) at [LEX_URL]. Until then no download is offered and the pack is waiting for
+   * publication.
+   */
+  fun lexiconReleased(releasedFiles: List<OttomanReleaseFile> = RELEASED_FILES): Boolean =
+    releasedFiles.any { it.url == LEX_URL && it.sizeBytes == LEX_SIZE_BYTES }
+
+  /** The lexicon pack's folder under [baseDir] when its manifest is there, otherwise null. */
+  fun lexiconDir(baseDir: File): File? = packDir(baseDir, LEX_PACK_ID).takeIf { File(it, OttomanLexiconPack.MANIFEST).isFile }
+
+  /** The state of the lexicon pack under [baseDir]. */
+  fun lexiconState(baseDir: File): LexiconState = OttomanLexiconPack.state(packDir(baseDir, LEX_PACK_ID))
+
+  /**
+   * Downloads the lexicon pack with [download] (the pack downloader, which checks the zip against
+   * the app's digest table) and installs it under [baseDir] once its manifest checks out. The zip
+   * is removed afterwards, also on failure.
+   *
+   * @throws IllegalStateException when the pack is not published ([released] is false); nothing is
+   *   downloaded then.
+   * @throws LexiconPackException when the unpacked manifest does not match its files.
+   */
+  suspend fun downloadLexicon(
+    download: suspend (url: String, target: File, expectedBytes: Long, onProgress: (Long) -> Unit) -> Unit,
+    baseDir: File,
+    onProgress: (Long) -> Unit,
+    released: Boolean = lexiconReleased(),
+  ) {
+    check(released) { "the Ottoman lexicon pack is not published" }
+    val target = packDir(baseDir, LEX_PACK_ID)
+    val zip = File(target.parentFile, "$LEX_PACK_ID.zip")
+    try {
+      download(LEX_URL, zip, LEX_SIZE_BYTES, onProgress)
+      OttomanLexiconPack.install(zip, target)
+    } finally {
+      zip.delete()
+    }
+  }
+
+  /** Removes the lexicon pack under [baseDir]; true when nothing of it is left. */
+  fun deleteLexicon(baseDir: File): Boolean {
+    val dir = packDir(baseDir, LEX_PACK_ID)
+    return dir.deleteRecursively() || !dir.exists()
+  }
 }

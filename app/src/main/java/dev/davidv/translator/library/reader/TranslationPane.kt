@@ -102,8 +102,14 @@ import dev.davidv.translator.R
 import dev.davidv.translator.errors.ErrorAction
 import dev.davidv.translator.errors.UserError
 import dev.davidv.translator.library.ottoman.AppLanguages
+import dev.davidv.translator.library.ottoman.OtaLayer
+import dev.davidv.translator.library.ottoman.OttomanPacks
+import dev.davidv.translator.library.ottoman.ui.LayerSelector
+import dev.davidv.translator.library.ottoman.ui.OttomanLatinText
+import dev.davidv.translator.library.ottoman.ui.OttomanPackCard
 import dev.davidv.translator.library.ottoman.ui.OttomanPageSummary
 import dev.davidv.translator.library.ottoman.ui.OttomanText
+import dev.davidv.translator.library.ottoman.ui.ReadingFixSheet
 import dev.davidv.translator.library.text.FailureReason
 import dev.davidv.translator.library.text.MissingPackKind
 import dev.davidv.translator.library.translate.FailedStep
@@ -235,6 +241,8 @@ fun TranslationPane(
   onUseTextLayer: () -> Unit = {},
   onReadFromImage: () -> Unit = {},
   onReadFromLayer: () -> Unit = {},
+  otaLayer: OtaLayer? = null,
+  otaActions: OttomanReadingActions = OttomanReadingActions(),
 ) {
   val userScroll by rememberUpdatedState(onUserScroll)
   val ownScrolls = remember { OwnScrolls() }
@@ -289,6 +297,8 @@ fun TranslationPane(
         onReadWithoutTranslation,
         onStayOnPage,
         OttomanLayerActions(onUseTextLayer, onReadFromImage, onReadFromLayer),
+        otaLayer,
+        otaActions,
       )
     }
     HorizontalDivider()
@@ -317,8 +327,23 @@ private fun PaneContent(
   onReadWithoutTranslation: (() -> Unit)?,
   onStayOnPage: (() -> Unit)?,
   layerActions: OttomanLayerActions,
+  otaLayer: OtaLayer?,
+  otaActions: OttomanReadingActions,
 ) {
-  val list = SentenceListActions(selectedId, highlightedId, pairs, onSelect, onRetry, narration, scrolls)
+  var fixTarget by remember { mutableStateOf<Pair<String, Int>?>(null) }
+  val list =
+    SentenceListActions(
+      selectedId,
+      highlightedId,
+      pairs,
+      onSelect,
+      onRetry,
+      narration,
+      scrolls,
+      otaLayer,
+      onOtaWord = { id, token -> fixTarget = id to token },
+      onOtaNotQuote = otaActions.onNotQuote,
+    )
   when (state) {
     is PaneState.Loading ->
       Notice(Modifier.testTag("pane-loading")) {
@@ -359,14 +384,72 @@ private fun PaneContent(
           )
         }
         val ota = state.ota
-        // The Ottoman notes scroll with the sentences, so a phone keeps the text on screen.
+        // The layer selector and the Ottoman notes scroll with the sentences, so a phone keeps
+        // the text on screen.
         val header: (@Composable () -> Unit)? =
-          if (ota != null && (ota.gateRejected || ota.recognized || ota.layerKept || ota.layerUntrusted)) {
-            { OttomanPageNotes(ota, layerActions) }
-          } else {
-            null
+          when {
+            ota != null && otaLayer != null -> {
+              {
+                Column(Modifier.fillMaxWidth()) {
+                  LayerSelector(otaLayer, otaActions.onSelectLayer, Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
+                  if (otaLayer != OtaLayer.ORIG) {
+                    OttomanPackCard(
+                      state = ota.lexicon,
+                      released = ota.lexiconReleased,
+                      sizeBytes = OttomanPacks.LEX_SIZE_BYTES,
+                      progress = null,
+                      onDownload = otaActions.onOpenPacks,
+                      onCancel = {},
+                      modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                    )
+                  }
+                  OttomanPageNotes(ota, layerActions, guesses = if (otaLayer == OtaLayer.LATN) ota.guessWords else 0)
+                }
+              }
+            }
+            ota != null && (ota.gateRejected || ota.recognized || ota.layerKept || ota.layerUntrusted) -> {
+              { OttomanPageNotes(ota, layerActions) }
+            }
+            else -> null
           }
         SegmentList(state.segments, state.translating, panePage, list, Modifier.weight(1f).testTag("pane-ready"), header)
+        val target = fixTarget
+        val fixSegment = target?.let { (id, _) -> state.segments.firstOrNull { it.id == id } }
+        val fixSentence = fixSegment?.ota?.layers
+        val fixToken = target?.let { fixSentence?.tokens?.getOrNull(it.second) }
+        if (target != null && fixSegment != null && fixSentence != null && fixToken != null) {
+          val original =
+            fixSegment.ota.original.let { text ->
+              val start = fixToken.srcStart.toInt().coerceIn(0, text.length)
+              text.substring(start, fixToken.srcEnd.toInt().coerceIn(start, text.length))
+            }
+          val modern = otaLayer == OtaLayer.MODERN
+          val current =
+            fixSentence.let { sentence ->
+              val ranges = if (modern) sentence.modernRanges else sentence.latinRanges
+              val text = if (modern) sentence.modern else sentence.latin
+              ranges.firstOrNull { it.token == fixToken.index }?.let { r -> text.substring(r.start.toInt(), r.end.toInt()) } ?: ""
+            }
+          ReadingFixSheet(
+            original = original,
+            current = current,
+            options = if (modern) emptyList() else fixToken.latin.map { it.text }.distinct(),
+            onSave = { fix ->
+              fixTarget = null
+              otaActions.onSaveReading(target.first, target.second, fix.text, fix.everywhere)
+            },
+            onDismiss = { fixTarget = null },
+            onNotQuote =
+              if (fixSentence.quote != QuoteKind.NONE) {
+                {
+                  fixTarget = null
+                  otaActions.onNotQuote(target.first)
+                }
+              } else {
+                null
+              },
+          )
+        }
       }
     is PaneState.MissingPack ->
       if (state.kind == MissingPackKind.TRANSLATION && AppLanguages.isOttoman(state.sourceLanguage)) {
@@ -597,6 +680,21 @@ private class SentenceListActions(
   val onRetry: () -> Unit,
   val narration: PaneNarration,
   val scrolls: PaneScrolls,
+  val otaLayer: OtaLayer? = null,
+  val onOtaWord: (segmentId: String, token: Int) -> Unit = { _, _ -> },
+  val onOtaNotQuote: (segmentId: String) -> Unit = {},
+)
+
+/**
+ * What the Latin layer of an Ottoman book runs: pick a layer, save the user's reading of a word
+ * (only here or everywhere), read a quoted sentence as Ottoman text, and open the language manager
+ * for the dictionary pack.
+ */
+class OttomanReadingActions(
+  val onSelectLayer: (OtaLayer) -> Unit = {},
+  val onSaveReading: (segmentId: String, token: Int, text: String, everywhere: Boolean) -> Unit = { _, _, _, _ -> },
+  val onNotQuote: (segmentId: String) -> Unit = {},
+  val onOpenPacks: () -> Unit = {},
 )
 
 /**
@@ -633,6 +731,7 @@ private class OttomanLayerActions(
 private fun OttomanPageNotes(
   ota: OtaPageInfo,
   actions: OttomanLayerActions,
+  guesses: Int = 0,
 ) {
   var confirm by rememberSaveable { mutableStateOf(false) }
   Column(Modifier.fillMaxWidth()) {
@@ -669,7 +768,7 @@ private fun OttomanPageNotes(
       // A page without a Latin layer has no reading guesses; only the marked words are counted.
       OttomanPageSummary(
         checks = ota.checkWords,
-        guesses = 0,
+        guesses = guesses,
         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp).testTag("pane-ota-summary"),
       )
     }
@@ -985,12 +1084,33 @@ private fun SegmentRow(
           modifier = Modifier.fillMaxWidth().padding(top = 2.dp).testTag("pane-source-${segment.id}"),
         )
       } else if (segment.ota != null) {
-        OttomanText(
-          segment.ota.original,
-          segment.ota.originalMarks,
-          modifier = Modifier.fillMaxWidth().testTag("pane-source-${segment.id}"),
-          color = content,
-        )
+        val layers = segment.ota.layers
+        val layer = actions.otaLayer
+        if (layers != null && layer == OtaLayer.LATN) {
+          OttomanLatinText(
+            layers,
+            onWord = { token -> actions.onOtaWord(segment.id, token) },
+            modifier = Modifier.fillMaxWidth().testTag("pane-latin-${segment.id}"),
+            color = content,
+          )
+        } else if (layers != null && layer == OtaLayer.MODERN) {
+          Text(
+            layers.modern,
+            color = content,
+            style = MaterialTheme.typography.bodyLarge.copy(textDirection = TextDirection.Ltr),
+            modifier = Modifier.fillMaxWidth().testTag("pane-modern-${segment.id}"),
+          )
+        }
+        val shownBelow = layers != null && (layer == OtaLayer.LATN || layer == OtaLayer.MODERN)
+        if (!shownBelow || actions.pairs) {
+          // Under a Latin or present-day reading the original stays visible, faded, as in a pair.
+          OttomanText(
+            segment.ota.original,
+            segment.ota.originalMarks,
+            modifier = Modifier.fillMaxWidth().padding(top = if (shownBelow) 2.dp else 0.dp).testTag("pane-source-${segment.id}"),
+            color = if (shownBelow) faded else content,
+          )
+        }
         when (segment.ota.quote) {
           // Without a Latin layer nothing is transcribed, so the note names only the quotation.
           QuoteKind.ARABIC -> Note(stringResource(R.string.ota_quote_arabic_plain), colors.onSurfaceVariant)
@@ -1009,7 +1129,7 @@ private fun SegmentRow(
         }
       }
     }
-    if (menu) SegmentMenu(segment, actions.onRetry, onDismiss = { menu = false })
+    if (menu) SegmentMenu(segment, actions.onRetry, onDismiss = { menu = false }, onNotQuote = actions.onOtaNotQuote)
   }
 }
 
@@ -1022,6 +1142,7 @@ private fun SegmentMenu(
   segment: PaneSegment,
   onRetry: () -> Unit,
   onDismiss: () -> Unit,
+  onNotQuote: (String) -> Unit = {},
 ) {
   val context = LocalContext.current
   val clipboard = LocalClipboardManager.current
@@ -1054,6 +1175,17 @@ private fun SegmentMenu(
           onRetry()
         },
         modifier = Modifier.testTag("pane-sentence-retry"),
+      )
+    }
+    if (segment.ota?.layers != null && segment.ota.quote != QuoteKind.NONE) {
+      // The sentence was taken for an Arabic or Persian quotation; the user reads it as Ottoman.
+      DropdownMenuItem(
+        text = { Text(stringResource(R.string.ota_not_quote)) },
+        onClick = {
+          onDismiss()
+          onNotQuote(segment.id)
+        },
+        modifier = Modifier.testTag("pane-not-quote"),
       )
     }
   }

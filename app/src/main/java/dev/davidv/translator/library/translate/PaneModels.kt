@@ -1,5 +1,6 @@
 package dev.davidv.translator.library.translate
 
+import dev.davidv.translator.library.ottoman.LexiconState
 import dev.davidv.translator.library.ottoman.OtaSegmentView
 import dev.davidv.translator.library.reader.PdfRect
 import dev.davidv.translator.library.text.FailureReason
@@ -44,6 +45,9 @@ data class PaneSegment(
  * layers, a choice the user may undo. [layerUntrusted] is true when the page shows a rejected layer
  * for any other reason (no recognizer, or one that read no word). [readOnRequest] is true when the
  * user asked to recognize a page whose layer passed the gate, which the user may undo.
+ * [lexicon] is the state of the lexicon pack the Latin layer was read with, [lexiconReleased]
+ * whether that pack can be downloaded, and [guessWords] how many words of the Latin layer are
+ * reading guesses.
  */
 data class OtaPageInfo(
   val recognized: Boolean,
@@ -53,7 +57,13 @@ data class OtaPageInfo(
   val layerUsable: Boolean = true,
   val layerUntrusted: Boolean = false,
   val readOnRequest: Boolean = false,
+  val lexicon: LexiconState = LexiconState.INSTALLED,
+  val lexiconReleased: Boolean = false,
+  val guessWords: Int = 0,
 )
+
+/** A note of the Latin layer the screen announces once. */
+enum class OtaMessage { SAVED, }
 
 sealed interface PaneState {
   data class Loading(

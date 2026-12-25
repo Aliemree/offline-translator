@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.ContextWrapper
 import android.view.Window
 import android.view.WindowManager
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -93,6 +94,7 @@ import dev.davidv.translator.library.ottoman.AppLanguages
 import dev.davidv.translator.library.scan.review.UnverifiedNote
 import dev.davidv.translator.library.translate.BookTextViewModel
 import dev.davidv.translator.library.translate.PackDownload
+import dev.davidv.translator.library.translate.PaneState
 import dev.davidv.translator.library.translate.SegmentSelection
 import dev.davidv.translator.library.translate.ViewMode
 import dev.davidv.translator.library.translate.effectiveViewMode
@@ -578,6 +580,11 @@ private fun ReaderPane(
   val ocrPrompt by text.ocrPrompt.collectAsStateWithLifecycle()
   val ottomanNote by text.ottomanNote.collectAsStateWithLifecycle()
   val packDownload by text.packDownload.collectAsStateWithLifecycle()
+  val otaLayer by text.otaLayer.collectAsStateWithLifecycle()
+  val context = LocalContext.current
+  LaunchedEffect(text) {
+    text.otaEvents.collect { Toast.makeText(context, R.string.ota_fix_saved, Toast.LENGTH_SHORT).show() }
+  }
   val ottomanName = stringResource(R.string.language_ottoman)
   val languageName = remember(languages, ottomanName) { catalogLanguageName(languages, ottomanName) }
   var showGoTo by rememberSaveable { mutableStateOf(false) }
@@ -628,6 +635,17 @@ private fun ReaderPane(
       onUseTextLayer = text::useTextLayer,
       onReadFromImage = text::readFromImage,
       onReadFromLayer = text::readFromLayer,
+      // Only a page of an Ottoman book has layers to choose from.
+      otaLayer = otaLayer.takeIf { (pane as? PaneState.Ready)?.ota != null },
+      otaActions =
+        remember(text, onOpenLanguageManager) {
+          OttomanReadingActions(
+            onSelectLayer = text::setOtaLayer,
+            onSaveReading = text::saveOtaReading,
+            onNotQuote = text::setOtaNotQuote,
+            onOpenPacks = onOpenLanguageManager,
+          )
+        },
     )
   }
 }

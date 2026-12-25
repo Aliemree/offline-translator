@@ -109,6 +109,7 @@ import dev.davidv.translator.library.home.packDownload
 import dev.davidv.translator.library.home.startRouteFor
 import dev.davidv.translator.library.home.translateTabRoute
 import dev.davidv.translator.library.narration.ui.rememberReaderNarration
+import dev.davidv.translator.library.ottoman.ui.OttomanLexiconPackSection
 import dev.davidv.translator.library.reader.ReaderScreen
 import dev.davidv.translator.library.reader.ReaderViewModel
 import dev.davidv.translator.library.scan.capture.ScanCaptureScreen
@@ -963,10 +964,13 @@ fun TranslatorApp(
                     settingsManager = viewModel.settingsManager,
                     downloadManager = downloadManager,
                     appPacks = {
-                      TurkishWordListPackSection(
-                        downloadManager = downloadManager,
-                        store = (context.applicationContext as dev.davidv.translator.TranslatorApplication).turkishWordList,
-                      )
+                      Column {
+                        TurkishWordListPackSection(
+                          downloadManager = downloadManager,
+                          store = (context.applicationContext as dev.davidv.translator.TranslatorApplication).turkishWordList,
+                        )
+                        OttomanLexiconPackSection()
+                      }
                     },
                   )
                 }

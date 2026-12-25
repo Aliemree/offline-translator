@@ -54,6 +54,10 @@ import dev.davidv.translator.library.narration.audio.AudioSinkFactory
 import dev.davidv.translator.library.narration.audio.AudioTrackSink
 import dev.davidv.translator.library.ottoman.AppLanguages
 import dev.davidv.translator.library.ottoman.OttomanDetector
+import dev.davidv.translator.library.ottoman.OttomanFixes
+import dev.davidv.translator.library.ottoman.OttomanLayers
+import dev.davidv.translator.library.ottoman.OttomanLexicon
+import dev.davidv.translator.library.ottoman.OttomanLexiconChanges
 import dev.davidv.translator.library.ottoman.OttomanPacks
 import dev.davidv.translator.library.ottoman.OttomanPrintedRecognizer
 import dev.davidv.translator.library.pdf.AndroidPdfOpener
@@ -315,6 +319,24 @@ class TranslatorApplication :
     )
   }
 
+  /**
+   * The Ottoman transliteration engine: the lexicon pack under the app's files when installed,
+   * otherwise the spelling rules alone; see [OttomanLexicon].
+   */
+  val ottomanLexicon: OttomanLexicon by lazy { OttomanLexicon(filesDir, getString(R.string.ota_unreadable_placeholder)) }
+
+  /** Signals that the lexicon pack was installed or removed; open panes read their pages again. */
+  val ottomanLexiconChanges: OttomanLexiconChanges by lazy { OttomanLexiconChanges(ottomanLexicon) }
+
+  /** The user's corrections of Ottoman readings. */
+  val ottomanFixes: OttomanFixes by lazy {
+    val database = OkumaHaneDatabase.get(this)
+    OttomanFixes(database.otaFixDao(), database.otaUserLexiconDao(), System::currentTimeMillis)
+  }
+
+  /** The Latin and present-day layers of Ottoman pages, kept in memory for recent pages. */
+  val ottomanLayers: OttomanLayers by lazy { OttomanLayers({ ottomanLexicon.engine() }, ottomanFixes) }
+
   /** App-private scratch files under `cacheDir/okumahane-tmp`; leftovers are swept at startup. */
   val tempFiles: TempFileJanitor by lazy { TempFileJanitor(File(cacheDir, "okumahane-tmp")) }
 
@@ -347,6 +369,8 @@ class TranslatorApplication :
   override fun onTrimMemory(level: Int) {
     super.onTrimMemory(level)
     if (servicesInitialized) engineGovernor.onTrimMemory(level)
+    // The Latin layer is made again from the page text when a page is shown next.
+    if (servicesInitialized && level >= TRIM_MEMORY_RUNNING_LOW) ottomanLayers.trim()
     val runningShort = level == TRIM_MEMORY_RUNNING_LOW || level == TRIM_MEMORY_RUNNING_CRITICAL
     if (runningShort || level >= TRIM_MEMORY_BACKGROUND) turkishWordList.release()
   }

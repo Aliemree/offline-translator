@@ -10,7 +10,12 @@ import dev.davidv.translator.library.data.BookEntity
 import dev.davidv.translator.library.data.BookSettingsEntity
 import dev.davidv.translator.library.data.OkumaHaneDatabase
 import dev.davidv.translator.library.ottoman.GateResult
+import dev.davidv.translator.library.ottoman.LexiconState
+import dev.davidv.translator.library.ottoman.OtaLayer
+import dev.davidv.translator.library.ottoman.OtaPageLayers
+import dev.davidv.translator.library.ottoman.OtaSegmentView
 import dev.davidv.translator.library.ottoman.OtaWordMark
+import dev.davidv.translator.library.ottoman.OttomanPane
 import dev.davidv.translator.library.ottoman.OttomanTextGate
 import dev.davidv.translator.library.reader.PdfRect
 import dev.davidv.translator.library.text.FailureReason
@@ -50,7 +55,12 @@ import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
+import uniffi.bindings.OtaLevel
+import uniffi.bindings.OtaSentence
+import uniffi.bindings.OtaSource
+import uniffi.bindings.OtaToken
 import uniffi.bindings.QuoteKind
+import uniffi.bindings.TextRange
 import uniffi.bindings.WordLevel
 import java.util.Collections
 
@@ -234,6 +244,7 @@ class BookTextViewModelTest {
   private fun viewModel(
     saved: SavedStateHandle = SavedStateHandle(),
     initialPage: Int = 0,
+    ottoman: OttomanPane? = null,
   ): BookTextViewModel {
     val store = ViewModelStore().also { stores += it }
     val factory =
@@ -260,6 +271,7 @@ class BookTextViewModelTest {
             ottomanOcrMissing = { ottomanOcrMissing },
             enqueueOttomanOcrPack = { ottomanOcrEnqueued++ },
             quoteKind = { text -> if (text.startsWith("الحمد")) QuoteKind.ARABIC else QuoteKind.NONE },
+            ottoman = ottoman,
           ) as T
       }
     return ViewModelProvider(store, factory)[BookTextViewModel::class.java]
@@ -945,6 +957,114 @@ class BookTextViewModelTest {
     settle()
 
     assertTrue(engine.translateCalls.isEmpty())
+  }
+
+  /** A Latin layer that reads each sentence as "latin <n>" with every word a guess; counts its calls. */
+  private class FakeOttomanPane : OttomanPane {
+    var state = LexiconState.INSTALLED
+    var layerCalls = 0
+    val saved = ArrayList<Triple<String, String, Boolean>>()
+    val quotesOff = ArrayList<String>()
+    val events = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+
+    override suspend fun layers(
+      segments: List<Segment>,
+      views: List<OtaSegmentView?>,
+      window: List<PageText>,
+    ): OtaPageLayers {
+      layerCalls++
+      val sentences =
+        views.mapIndexed { i, view ->
+          view?.let {
+            val token = OtaToken(0u, 0u, 2u, "بو", emptyList(), 0u, OtaSource.RULE, OtaLevel.GUESS, WordLevel.OK)
+            OtaSentence(listOf(token), "latin $i", listOf(TextRange(0u, 0u, 5u)), "modern $i", emptyList(), emptyList(), view.quote)
+          }
+        }
+      return OtaPageLayers(sentences, lexiconMissing = state != LexiconState.INSTALLED)
+    }
+
+    override suspend fun saveReading(
+      segment: Segment,
+      window: List<PageText>,
+      token: OtaToken,
+      layer: OtaLayer,
+      text: String,
+      everywhere: Boolean,
+    ) {
+      saved += Triple(segment.id, text, everywhere)
+    }
+
+    override suspend fun setQuoteOff(
+      segment: Segment,
+      window: List<PageText>,
+    ) {
+      quotesOff += segment.id
+    }
+
+    override suspend fun lexiconState(): LexiconState = state
+
+    override val lexiconReleased: Boolean = false
+
+    override val changes: Flow<Unit> = events
+  }
+
+  @Test
+  fun ottomanPageCarriesItsLatinLayerAndTheLayerChoiceIsStored() {
+    access.detected = BookLanguage("ota", false)
+    storePaneShown()
+    access.pages[0] = ottomanOcrPage(0)
+    val pane = FakeOttomanPane()
+    val vm = viewModel(ottoman = pane)
+
+    val ready = vm.awaitReady(0)
+
+    assertEquals("latin 0", ready.segments[0].ota?.layers?.latin)
+    assertEquals(2, ready.ota?.guessWords)
+    assertEquals(OtaLayer.LATN, vm.otaLayer.value)
+    assertTrue(engine.translateCalls.isEmpty())
+
+    vm.setOtaLayer(OtaLayer.MODERN)
+    awaitUntil { runBlocking { db.bookSettingsDao().get(BOOK)?.otaLayer } == "MODERN" }
+    // Switching the layer reads nothing again: every kept page carries all layers.
+    assertEquals(1, pane.layerCalls)
+
+    val again = viewModel(saved = SavedStateHandle(), ottoman = FakeOttomanPane())
+    awaitUntil { again.otaLayer.value == OtaLayer.MODERN }
+  }
+
+  @Test
+  fun lexiconRemovedWhileOpenShowsThePackCardState() {
+    access.detected = BookLanguage("ota", false)
+    storePaneShown()
+    access.pages[0] = ottomanOcrPage(0)
+    val pane = FakeOttomanPane()
+    val vm = viewModel(ottoman = pane)
+    assertEquals(LexiconState.INSTALLED, vm.awaitReady(0).ota?.lexicon)
+
+    pane.state = LexiconState.MISSING
+    pane.events.tryEmit(Unit)
+
+    awaitUntil { (vm.pane.value as? PaneState.Ready)?.ota?.lexicon == LexiconState.MISSING }
+    assertTrue(pane.layerCalls >= 2)
+  }
+
+  @Test
+  fun savedReadingReadsThePageAgain() {
+    access.detected = BookLanguage("ota", false)
+    storePaneShown()
+    access.pages[0] = ottomanOcrPage(0)
+    val pane = FakeOttomanPane()
+    val vm = viewModel(ottoman = pane)
+    val ready = vm.awaitReady(0)
+    val id = ready.segments[0].id
+
+    vm.saveOtaReading(id, 0, "bu", everywhere = true)
+    awaitUntil { pane.saved.isNotEmpty() && pane.layerCalls >= 2 }
+    assertEquals(Triple(id, "bu", true), pane.saved.single())
+
+    vm.setOtaNotQuote(ready.segments[1].id)
+    awaitUntil { pane.quotesOff.isNotEmpty() }
+    assertEquals(listOf(ready.segments[1].id), pane.quotesOff)
   }
 
   @Test
