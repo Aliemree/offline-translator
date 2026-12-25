@@ -434,6 +434,14 @@ Kaynak: `.superpowers/sdd/2026-12-23-m3-m4-narration/` (defter, görev raporlar�
 - Testler (Mac): `ota::lexicon` 18 geçti / 1 yok sayıldı; `ota::` 95 geçti / 3 yok sayıldı; varsayılan özelliklerle `ota::lexicon` 18; `ota_lex_build` örnek testi 5/5. Kasıtlı bozma (گ katlaması kapatıldı) gerçek biçim testini kırdı. Cihaz testi yok.
 - Bekliyor: `sha2`/`flate2` bağımlılık onayı (denetleyici/kullanıcı).
 
+## 2026-12-25 — Osmanlıca O2 Task 12: sözlük üretimi (Mac; cihaz değil; yayın bekliyor)
+- `tools/ota/`: `parse_wiktionary.py` (Vikisözlük dökümü → yazım, okunuş, anlam, köken), `parse_redhouse.py` (sayfa OCR JSON'u → Redhouse maddesi), `merge_sources.py` (S5a ayrımı, kaynak önceliği, bayraklar, lisans, `ota_lex_build` girdisi), `suffixes.tsv` (26 ek), `README.md`.
+- Testler (Mac): `pytest tools/ota` 55/55 (önce modül yokken toplama hatası); `tools/eval/ota` + `tools/ota` 64 geçti, 1 xfail.
+- Üretim: v1 paketi yalnız Vikisözlük. 4 389 kelime kaydı + 904 tamlama; S5a 1 000 başlık (Vikisözlük'ten, pakete girmez). 100 kayıtlık ajan örneğinde okunuş hata oranı %3 (insan doğrulaması yok). Hedef 20 bindi; ulaşılmadı.
+- Redhouse 1890: tek sayfa yoklaması 32 maddeden 1 ayrık baş kelime verdi, o da yanlış. Sıfır atış OCR yolu bu sürümde kullanılamaz (DECISIONS).
+- Paket `ota_lex_v1.zip` 146 993 bayt, SHA-256 `e2799d00…05a1`, CC-BY-SA-4.0. İki derleme aynı bayt. Yüklenmedi; `pack_digests.json` değişmedi. Kullanıcı onayı bekliyor.
+- Bekliyor: Release onayı; `langid.bin` (Task 14) pakete girince yeni özet; S5a ölçümü (Task 13).
+
 ## 2026-12-25 — Tarama Task 15: el yazısı değerlendirme aracı (Mac; cihaz değil)
 - `tools/eval/htr/make_synth.py` + `texts_pd_tr.txt` (kamu malı) + `models.sha256`; `examples/htr_eval.rs` (`scan-eval`); CI işi `htr-smoke`.
 - Testler: `htr_eval` örnek testleri 9/9 (yeni 4 + ortak metrik 5); mutasyon (ters karışıklık sayımı kapatıldı) testi kırdı. `pytest tools/eval/htr` 3/3 (yazı tipleri testte fontTools ile üretilir; ağ yok).

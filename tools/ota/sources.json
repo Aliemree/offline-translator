@@ -1,6 +1,7 @@
 {
   "checked": "2026-12-24",
   "note": "Kaynak denetimi (spec 19.1 adım 0). Her SHA-256 indirilen dosyadan hesaplandı; yalnız akis-test için Hugging Face LFS kaydındaki SHA-256 kullanıldı (dosya indirilmedi). Dosyalar depoya ve pakete girmez.",
+  "rechecked": "2026-12-25 (Task 12): redhouse1890, redhouse1890-part2 ve trwiktionary-ota düz UA ile yeniden indirildi; üç SHA-256 da yukarıdakiyle aynı.",
   "sources": [
     {
       "id": "redhouse1890",
