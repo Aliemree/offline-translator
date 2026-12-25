@@ -110,6 +110,11 @@ fun TranslationCard(
           modifier = Modifier.padding(end = 12.dp, top = 4.dp, bottom = 4.dp),
           color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
         )
+        // The inset follows the pill buttons, which fill most of the footer. A tool button that is
+        // larger than a pill (40 dp against 36 dp at the regular density) is drawn half the size
+        // difference (2 dp) past the footer box at top and bottom, still inside the divider gap and
+        // the card padding. Sizing the inset by that button instead would take 4 dp from the body,
+        // which clips the detected-language line on a phone at font scale 2.0.
         Box(modifier = Modifier.overlapPadding(slotOverflow(ActionPillButtonSize).coerceAtMost(dimens.cardPaddingBottom))) {
           footer()
         }
@@ -126,7 +131,9 @@ private val MIN_TOUCH_SLOT = 48.dp
 /**
  * Lays the content out [inset] shorter at the top and at the bottom and draws it [inset] higher, so
  * the 48 dp touch slots of a button row reach into the card padding around it. The row then takes
- * the height of its drawn buttons, and the buttons and the card padding stay where they are.
+ * the height of the button whose overflow [inset] is, and that button and the card padding stay
+ * where they are; a larger drawn button in the same row reaches past the row by half the size
+ * difference, a smaller one stays centred inside it.
  */
 private fun Modifier.overlapPadding(inset: Dp): Modifier =
   layout { measurable, constraints ->

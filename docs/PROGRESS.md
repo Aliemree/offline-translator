@@ -752,4 +752,17 @@ Kaynak: `.superpowers/sdd/2026-12-23-m3-m4-narration/` (defter, görev raporlar�
 - Kanıt: `ContrastTest` 3/3; 5560'ta `SettingsSwitchRowTest` + `TocSheetTest` + `VoiceSettingsSheetTest` + `VoiceSheetLandscapeTest` + `A11yAuditTest` 34/34; ekran matrisi (çevirmen, ayarlar, gelişmiş, ses ayarları) 36/36; ktlint ve detekt yeşil. Koşu, yalnız bu turun değişikliklerini taşıyan temiz çalışma ağacından derlenen APK ile yapıldı.
 - Ortam notu: 2ec5c62a v3 şemasını yerinde değiştirdi; 5560'taki eski veritabanı "Room cannot verify the data integrity" verdi. Eski dosya silinmedi, `databases/okumahane.db.pre-2ec5c62a` adıyla kenara alındı.
 - Taşınan: `ScanExporter` "kullanıcı düzeltti" kuralı (güven 1,0) tarayıcı hattına devredildi.
-- Room şeması değişmedi.
+- Bu tur Room şemasını değiştirmedi. v3 şeması ise bu turdan önce, 2ec5c62a'da yerinde değişti (düzeltme turu 2'deki not).
+
+### Task 11 düzeltme turu 2 (birim + emülatör 5560, API 35; cihaz değil)
+- Ayarlar: başlık + açıklama anahtarları (`SwitchRow`) `SettingsSwitchRow` kabuğunu kullanır (en az 56 dp). Satır, anahtar rolü ve dokunma tek yerde.
+- Çevirmen kartı: kaynak satırının payı hap düğmeye göre kaldı. Araç düğmesine göre pay denendi; ekran matrisinde telefon dikey 2,0'de "Fransızca" satırı kesildi (temel derlemede kesilmiyor). 40 dp araç düğmesinin 2 dp taşması `TranslationCard` belgesinde ve DECISIONS'ta yazılı.
+- Yeni `TranslationCardGeometryTest` (normal ve dar yoğunluk): kart kenarından etikete ve düğmelere en az kart boşluğu. Kırmızı → yeşil: araç düğmesi için sınır olmadan normal yoğunlukta 9,77 < 12 dp; kart boşluğu 0 mutasyonunda 2/2 kırmızı.
+- DECISIONS: Task 11 TalkBack sapması "kullanıcı onayı bekler" notunu taşır.
+- Kanıt: 5560'ta `TranslationCardGeometryTest` + `SettingsSwitchRowTest` + `SettingsAdvancedInstrumentedTest` + `A11yAuditTest` 12/12 (denetim bulgusu yok); ekran matrisi (çevirmen, ayarlar, gelişmiş) 36/36; ktlint ve detekt yeşil. Koşu HEAD 851182e4 + yalnız bu turun dosyalarını taşıyan temiz çalışma ağacından.
+- Room uyarısı (bu turun değişikliği değil): v3 şeması sürüm artmadan üç kimlikle yayınlandı (9c277772 `c1cc93b3…`, 10ef41ef `f1061550…`, 2ec5c62a `8986d10a…`). Eski bir v3 derlemesi kurulu cihaz yeni APK ile kitaplığı açamaz ("Room cannot verify the data integrity"). Kalıcı çözüm (v4 + `MIGRATION_3_4`) Tarama şeridine aktarıldı; bu şeritte şema değişikliği yasak.
+- Tab A9'a yeni APK kurmadan önce veritabanı yedeklenir (`run-as` yalnız debug yapıda çalışır; release yapı kuruluysa yedek alınamaz, kurulum ertelenir):
+  1. `adb -s <TabA9> shell am force-stop dev.aliemree.okumahane`
+  2. `adb -s <TabA9> exec-out run-as dev.aliemree.okumahane tar -cf - databases > okumahane-db-yedek.tar`
+  3. Yedeğin boş olmadığını denetle (`tar -tf okumahane-db-yedek.tar`), sonra APK'yı kur.
+  4. Kitaplık açılmazsa: yedek elde, `adb shell run-as dev.aliemree.okumahane mv databases/okumahane.db databases/okumahane.db.eski-v3` (5560'taki gibi; silme yok). Eski dosyadan veri aktarımı ayrı iştir; denenmedi.

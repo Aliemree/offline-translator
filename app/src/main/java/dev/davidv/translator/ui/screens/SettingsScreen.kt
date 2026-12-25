@@ -88,6 +88,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -409,9 +410,9 @@ const val SETTINGS_BROWSER_SWITCH_TAG = "settings-browser-switch"
 const val SETTINGS_HTTP_SERVER_SWITCH_TAG = "settings-http-server-switch"
 
 /**
- * A setting that turns on or off. The whole row is one switch target of at least 56 dp, so a tap
- * on the label works as well as a tap on the switch, and TalkBack reads label, description and
- * state as one item.
+ * A setting that turns on or off, with a title and an optional description. It is a
+ * [SettingsSwitchRow] of at least 56 dp, so TalkBack reads title, description and state as one
+ * switch.
  */
 @Composable
 private fun SwitchRow(
@@ -421,41 +422,35 @@ private fun SwitchRow(
   modifier: Modifier = Modifier,
   description: String? = null,
 ) {
-  Row(
-    modifier =
-      modifier
-        .fillMaxWidth()
-        .heightIn(min = 56.dp)
-        .toggleable(value = checked, role = Role.Switch, onValueChange = onCheckedChange),
-    horizontalArrangement = Arrangement.SpaceBetween,
-    verticalAlignment = Alignment.CenterVertically,
-  ) {
+  SettingsSwitchRow(checked = checked, onCheckedChange = onCheckedChange, modifier = modifier, minHeight = 56.dp) {
     Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
       Text(text = title, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurface)
       if (description != null) {
         Text(text = description, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
       }
     }
-    Switch(checked = checked, onCheckedChange = null)
   }
 }
 
 /**
  * A settings row that turns one setting on or off. The whole row is the switch target, at least
- * 48 dp tall, so a tap on the label toggles the setting and a screen reader reads the label and
- * the state as one switch; the drawn [Switch] only shows the state.
+ * [minHeight] tall (48 dp unless a caller asks for more), so a tap on the label toggles the
+ * setting and a screen reader reads the label and the state as one switch; the drawn [Switch] only
+ * shows the state.
  */
 @Composable
 private fun SettingsSwitchRow(
   checked: Boolean,
   onCheckedChange: (Boolean) -> Unit,
+  modifier: Modifier = Modifier,
+  minHeight: Dp = 48.dp,
   content: @Composable RowScope.() -> Unit,
 ) {
   Row(
     modifier =
-      Modifier
+      modifier
         .fillMaxWidth()
-        .heightIn(min = 48.dp)
+        .heightIn(min = minHeight)
         .toggleable(value = checked, role = Role.Switch, onValueChange = onCheckedChange),
     horizontalArrangement = Arrangement.SpaceBetween,
     verticalAlignment = Alignment.CenterVertically,
