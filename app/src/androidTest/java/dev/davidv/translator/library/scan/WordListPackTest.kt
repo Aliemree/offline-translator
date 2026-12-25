@@ -38,7 +38,6 @@ import kotlinx.coroutines.launch
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeFalse
 import org.junit.Rule
@@ -110,24 +109,25 @@ class WordListPackTest {
     val shownSize = formatMegabytes(TurkishWordListPack.SIZE_BYTES)
     compose.onNodeWithText(context.getString(R.string.wordlist_size, shownSize)).assertIsDisplayed()
     compose.onNodeWithText(context.getString(R.string.wordlist_attribution)).assertIsDisplayed()
-    assertNull(store.get())
+    assertEquals(0L, store.usableBytes())
 
     compose.onNodeWithTag("wordlist-download").performClick()
     compose.onNodeWithTag("wordlist-download-confirm").performClick()
     compose.waitUntil(10_000) { compose.onAllNodesWithTag("wordlist-delete").fetchSemanticsNodes().isNotEmpty() }
     compose.onNodeWithText(context.getString(R.string.wordlist_installed, shownSize)).assertIsDisplayed()
 
-    val list = store.get()!!
-    assertEquals(6uL, list.len())
-    assertTrue(list.contains("ÇARŞIYA"))
-    assertTrue(list.contains("İSTANBUL,"))
-    assertFalse(list.contains("ıstanbul"))
-    assertEquals(listOf("çarşıya"), list.presentToggles("carsiya", 4u))
+    store.withList { list ->
+      assertEquals(6uL, list!!.len())
+      assertTrue(list.contains("ÇARŞIYA"))
+      assertTrue(list.contains("İSTANBUL,"))
+      assertFalse(list.contains("ıstanbul"))
+      assertEquals(listOf("çarşıya"), list.presentToggles("carsiya", 4u))
+    }
 
     compose.onNodeWithTag("wordlist-delete").performClick()
     compose.onNodeWithTag("wordlist-delete-confirm").performClick()
     compose.onNodeWithTag("wordlist-download").assertIsDisplayed()
-    assertNull(store.get())
+    assertEquals(0L, store.usableBytes())
     assertFalse(File(baseDir, TurkishWordListPack.INSTALL_PATH).exists())
   }
 
@@ -172,7 +172,7 @@ class WordListPackTest {
       source.writeBytes(bytes)
       compose.onNodeWithTag("wordlist-download").performClick()
       compose.waitUntil(10_000) { compose.onAllNodesWithTag("wordlist-delete").fetchSemanticsNodes().isNotEmpty() }
-      assertTrue(store.get()!!.contains("ÇARŞIYA"))
+      assertTrue(store.withList { it!!.contains("ÇARŞIYA") })
 
       compose.onNodeWithTag("wordlist-delete").performClick()
       compose.onNodeWithTag("wordlist-delete-confirm").performClick()
@@ -180,7 +180,7 @@ class WordListPackTest {
       compose.onNodeWithText(context.getString(R.string.a11y_download)).assertIsDisplayed()
       assertTrue(compose.onAllNodesWithTag("wordlist-error").fetchSemanticsNodes().isEmpty())
       assertFalse(installedList!!.exists())
-      assertNull(store.get())
+      assertEquals(0L, store.usableBytes())
     } finally {
       scope.cancel()
     }

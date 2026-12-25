@@ -52,6 +52,9 @@ private val MIN_TOUCH = 48.dp
  *
  * A failed secure connection (TLS or certificate) says to check the device date and time, since a
  * retry on the same clock fails the same way; any other failure shows [status]'s own reason.
+ *
+ * A list file that is there but does not open ([damaged]) is named as damaged and not used; its
+ * action is Try again (a fresh download replaces it) when [canDownload], Delete otherwise.
  */
 @Composable
 fun WordListSection(
@@ -62,7 +65,10 @@ fun WordListSection(
   onCancel: () -> Unit,
   onDelete: () -> Unit,
   modifier: Modifier = Modifier,
+  damaged: Boolean = false,
+  canDownload: Boolean = true,
 ) {
+  val running = status is DownloadStatus.Running || status == DownloadStatus.Queued
   val size = formatMegabytes(sizeBytes)
   var confirmDownload by rememberSaveable { mutableStateOf(false) }
   var confirmDelete by rememberSaveable { mutableStateOf(false) }
@@ -104,6 +110,14 @@ fun WordListSection(
           val fraction = (status as? DownloadStatus.Running)?.fraction ?: 0f
           LinearProgressIndicator(progress = { fraction }, modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp))
         }
+        if (!installed && damaged && !running) {
+          Text(
+            text = stringResource(R.string.wordlist_damaged),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.error,
+            modifier = Modifier.testTag("wordlist-damaged"),
+          )
+        }
         if (!installed && status is DownloadStatus.Failed) {
           Text(
             text = if (status.secureConnection) stringResource(R.string.scan_pack_failed_secure) else status.reason,
@@ -127,11 +141,15 @@ fun WordListSection(
               OutlinedButton(onClick = { confirmDelete = true }, modifier = Modifier.heightIn(min = MIN_TOUCH).testTag("wordlist-delete")) {
                 Text(stringResource(R.string.a11y_delete))
               }
-            status is DownloadStatus.Running || status == DownloadStatus.Queued ->
+            running ->
               OutlinedButton(onClick = onCancel, modifier = Modifier.heightIn(min = MIN_TOUCH).testTag("wordlist-cancel")) {
                 Text(stringResource(R.string.common_cancel))
               }
-            status is DownloadStatus.Failed ->
+            damaged && !canDownload ->
+              OutlinedButton(onClick = { confirmDelete = true }, modifier = Modifier.heightIn(min = MIN_TOUCH).testTag("wordlist-delete")) {
+                Text(stringResource(R.string.a11y_delete))
+              }
+            damaged || status is DownloadStatus.Failed ->
               Button(onClick = onDownload, modifier = Modifier.heightIn(min = MIN_TOUCH).testTag("wordlist-download")) {
                 Text(stringResource(R.string.wordlist_retry))
               }
@@ -190,10 +208,11 @@ fun WordListSection(
 
 /**
  * [WordListSection] bound to the app: download progress and failures from [downloadManager], the
- * installed state from [store]'s [TurkishWordListStore.installedState], checked again off the main
- * thread whenever a download of the list starts or ends. Until the list's release is published
- * ([released] false) nothing is shown unless a list is already on the device, so no download that
- * can only fail is offered.
+ * list's state from [store]'s [TurkishWordListStore.diskState] (installed only when the file opens
+ * as a word list, damaged when it is there but does not), checked again off the main thread
+ * whenever a download of the list starts or ends. Until the list's release is published ([released]
+ * false) nothing is shown unless a list file is already on the device, so no download that can only
+ * fail is offered.
  */
 @Composable
 fun TurkishWordListPackSection(
@@ -205,13 +224,15 @@ fun TurkishWordListPackSection(
 ) {
   val downloads by downloadManager.state.collectAsState()
   val status = downloads[DownloadId.WordList]
-  val installed by store.installedState.collectAsState()
+  val disk by store.diskState.collectAsState()
   val scope = rememberCoroutineScope()
   LaunchedEffect(status) { withContext(Dispatchers.IO) { store.refresh() } }
-  val known = installed ?: return
-  if (!released && !known) return
+  val known = disk ?: return
+  if (!released && known == WordListDisk.ABSENT) return
   WordListSection(
-    installed = known,
+    installed = known == WordListDisk.USABLE,
+    damaged = known == WordListDisk.DAMAGED,
+    canDownload = released,
     sizeBytes = sizeBytes,
     status = status,
     onDownload = { downloadManager.enqueue(DownloadRequest.WordList) },

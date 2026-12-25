@@ -75,6 +75,7 @@ class ScanRecognition(
   private val governor: EngineMemoryGovernor,
   private val userWords: suspend () -> List<String> = { emptyList() },
   private val wordList: () -> WordList? = { null },
+  private val wordListDone: (WordList?) -> Unit = {},
   private val wordListBytes: () -> Long = { 0L },
 ) : RecognitionPacks {
   fun recognizer(kind: ScanKind): PageRecognizer? =
@@ -96,6 +97,7 @@ class ScanRecognition(
           packBytes = ::packBytes,
           governed = { call -> governor.use(HeavyEngine.OCR) { call() } },
           wordList = wordList,
+          wordListDone = wordListDone,
           wordListBytes = wordListBytes,
         )
     }

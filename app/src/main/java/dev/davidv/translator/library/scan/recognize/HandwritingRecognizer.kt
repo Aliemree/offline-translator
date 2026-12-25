@@ -17,7 +17,7 @@ import java.io.File
  * Every word comes back with a level from [options]' thresholds; the review screen shows the
  * doubtful ones. The user's own words ([userWords], from the user dictionary) count as known words
  * while a page is read, so a name the user added is not flagged again. With the Turkish word list
- * installed ([wordList]), a word found in it is trusted more and a word with letters missing from it
+ * installed ([wordList], handed back through [wordListDone] after the page), a word found in it is trusted more and a word with letters missing from it
  * is flagged sooner; without it the recognizer reads pages the same way, minus that evidence. Without the quality pack the
  * recognizer needs it first ([Availability.NeedsPack], [packBytes] its download size, 0 when
  * unknown). [governed] wraps the native call, so the app's engine memory budget counts the models
@@ -35,6 +35,7 @@ class HandwritingRecognizer(
   private val packBytes: () -> Long = { 0L },
   private val governed: (() -> RecognizedPage) -> RecognizedPage = { it() },
   private val wordList: () -> WordList? = { null },
+  private val wordListDone: (WordList?) -> Unit = {},
   private val wordListBytes: () -> Long = { 0L },
   private val native: (LatinV5Models, String, HandwritingOptions, WordList?, List<String>, CancelToken) -> RecognizedPage =
     ::recognizeHandwritingPage,
@@ -63,7 +64,11 @@ class HandwritingRecognizer(
     val words = userWords()
     val current = options()
     val list = wordList()
-    return governed { native(latinV5, page.path, current, list, words, cancel) }
+    try {
+      return governed { native(latinV5, page.path, current, list, words, cancel) }
+    } finally {
+      wordListDone(list)
+    }
   }
 
   companion object {

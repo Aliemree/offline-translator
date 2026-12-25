@@ -124,54 +124,93 @@ class TurkishWordListPackTest {
   fun storeOpensOnceAndForgetsADeletedList() {
     val baseDir = tmp.newFolder("base")
     val size = payload.size.toLong()
-    var opens = 0
-    val store =
-      TurkishWordListStore({ baseDir }, { _ ->
-        opens++
-        FakeList()
-      }, size)
-    assertNull(store.get())
+    val opened = mutableListOf<FakeList>()
+    val store = TurkishWordListStore({ baseDir }, { _ -> FakeList().also { opened += it } }, size)
+    assertNull(store.acquire())
     assertFalse(store.installed())
+    assertEquals(WordListDisk.ABSENT, store.diskState.value)
     val file = File(baseDir, TurkishWordListPack.INSTALL_PATH).apply { parentFile!!.mkdirs() }
     file.writeBytes(payload)
-    val first = store.get()
-    assertSame(first, store.get())
-    assertEquals(1, opens)
+    val first = store.acquire()
+    assertSame(first, store.withList { it })
+    assertEquals(1, opened.size)
     assertEquals(size, store.usableBytes())
+    assertEquals(WordListDisk.USABLE, store.diskState.value)
+    // A new download is opened again; the old list stays open while its lease lasts.
     file.setLastModified(file.lastModified() + 5_000)
-    store.get()
-    assertEquals(2, opens)
+    store.withList { assertSame(opened[1], it) }
+    assertEquals(2, opened.size)
+    assertEquals(0, opened[0].closes)
+    store.done(first)
+    assertEquals(1, opened[0].closes)
     assertTrue(store.delete())
-    assertNull(store.get())
+    assertEquals(1, opened[1].closes)
+    assertNull(store.acquire())
     assertEquals(0L, store.usableBytes())
+    assertEquals(WordListDisk.ABSENT, store.diskState.value)
   }
 
   @Test
-  fun releaseDropsTheOpenedListAndTheNextLookupOpensItAgain() {
+  fun releaseClosesTheListOnceNoLeaseHoldsItAndTheNextLookupOpensItAgain() {
     val baseDir = tmp.newFolder("base")
-    var opens = 0
-    val store =
-      TurkishWordListStore({ baseDir }, { _ ->
-        opens++
-        FakeList()
-      }, payload.size.toLong())
+    val opened = mutableListOf<FakeList>()
+    val store = TurkishWordListStore({ baseDir }, { _ -> FakeList().also { opened += it } }, payload.size.toLong())
     File(baseDir, TurkishWordListPack.INSTALL_PATH).apply { parentFile!!.mkdirs() }.writeBytes(payload)
-    val first = store.get()
+    // Without a lease the native list is closed at once.
+    store.withList { assertSame(opened[0], it) }
     store.release()
-    val second = store.get()
-    assertEquals(2, opens)
-    assertTrue(first !== second)
+    assertEquals(1, opened[0].closes)
+    // A lookup in progress keeps its list until it hands it back.
+    val held = store.acquire()
+    assertSame(opened[1], held)
+    store.release()
+    assertEquals(0, opened[1].closes)
+    assertTrue(held!!.contains("any"))
+    store.done(held)
+    assertEquals(1, opened[1].closes)
+    store.withList { assertSame(opened[2], it) }
+    assertEquals(3, opened.size)
   }
 
   @Test
-  fun storeGivesNullForAListThatDoesNotOpen() {
+  fun storeReportsADamagedListAndGivesNoList() {
     val baseDir = tmp.newFolder("base")
     File(baseDir, TurkishWordListPack.INSTALL_PATH).apply { parentFile!!.mkdirs() }.writeBytes(payload)
     val store = TurkishWordListStore({ baseDir }, { _ -> throw IllegalArgumentException("not a word list") }, payload.size.toLong())
-    assertTrue(store.installed())
-    assertNull(store.get())
+    assertEquals(WordListDisk.DAMAGED, store.refresh())
+    assertFalse(store.installed())
+    assertNull(store.acquire())
     // A list that does not open never marks a page as read with the list.
     assertEquals(0L, store.usableBytes())
+    assertEquals(WordListDisk.DAMAGED, store.diskState.value)
+  }
+
+  @Test
+  fun damagedRowNamesTheDamageAndOffersAFreshDownloadOrDelete() {
+    var canDownload by mutableStateOf(true)
+    var downloads = 0
+    var deletes = 0
+    compose.setContent {
+      TranslatorTheme {
+        WordListSection(
+          installed = false,
+          damaged = true,
+          canDownload = canDownload,
+          sizeBytes = TurkishWordListPack.SIZE_BYTES,
+          status = null,
+          onDownload = { downloads++ },
+          onCancel = {},
+          onDelete = { deletes++ },
+        )
+      }
+    }
+    compose.onNodeWithText(context.getString(R.string.wordlist_damaged)).assertIsDisplayed()
+    compose.onNodeWithText(context.getString(R.string.wordlist_retry)).performClick()
+    assertEquals(1, downloads)
+    canDownload = false
+    compose.onNodeWithTag("wordlist-delete").performClick()
+    compose.onNodeWithTag("wordlist-delete-confirm").performClick()
+    assertEquals(1, deletes)
   }
 
   @Test
@@ -238,8 +277,16 @@ class TurkishWordListPackTest {
     compose.onNodeWithTag("wordlist-cancel").assertIsDisplayed()
   }
 
-  private class FakeList : WordListInterface {
-    override fun contains(word: String): Boolean = false
+  private class FakeList :
+    WordListInterface,
+    AutoCloseable {
+    var closes = 0
+
+    override fun close() {
+      closes++
+    }
+
+    override fun contains(word: String): Boolean = closes == 0
 
     override fun isEmpty(): Boolean = true
 

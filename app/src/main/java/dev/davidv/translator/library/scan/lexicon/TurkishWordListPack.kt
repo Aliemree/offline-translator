@@ -7,6 +7,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import uniffi.bindings.WordListInterface
 import java.io.File
+import java.util.IdentityHashMap
 
 /**
  * The optional Turkish word list of the handwriting recognizer: every word form of the hunspell-tr
@@ -58,73 +59,155 @@ object TurkishWordListPack {
   }
 }
 
+/** What the installed word list file gives lookups. */
+enum class WordListDisk {
+  /** No list file at the release size. */
+  ABSENT,
+
+  /** The file opens as a word list and lookups use it. */
+  USABLE,
+
+  /** The file is there at the release size but does not open (damaged); lookups go on without it. */
+  DAMAGED,
+}
+
 /**
  * The word list the recognizer and the review screen read, opened from [baseDir] on first use and
  * kept in memory while the installed file stays the same. A new download (another modification time)
  * is opened again; a deleted file gives null at once. A file that does not open as a word list also
- * gives null, so recognition goes on without the list. [release] drops the opened list (about the
- * file's size in native memory) when the system asks the app to trim memory; the next lookup opens
- * it again.
+ * gives null, so recognition goes on without the list, and [diskState] reports it as
+ * [WordListDisk.DAMAGED].
+ *
+ * Callers lease the list with [acquire] and hand it back with [done] (or use [withList]). A list
+ * that is replaced, deleted or dropped by [release] is closed as soon as no lease holds it, so its
+ * native memory (about the file's size) is freed at once rather than at some later garbage
+ * collection. A lookup that holds a lease finishes normally.
  */
 class TurkishWordListStore(
   private val baseDir: () -> File,
   private val open: (String) -> WordListInterface,
   private val sizeBytes: Long = TurkishWordListPack.SIZE_BYTES,
 ) {
-  private var cached: Pair<Long, WordListInterface>? = null
-  private val installedFlow = MutableStateFlow<Boolean?>(null)
+  private class Handle(
+    val stamp: Long,
+    val list: WordListInterface,
+  ) {
+    var leases = 0
+    var retired = false
+  }
+
+  private var cached: Handle? = null
+  private val leased = IdentityHashMap<WordListInterface, Handle>()
+  private val diskFlow = MutableStateFlow<WordListDisk?>(null)
 
   /**
-   * Whether the list is on disk, as of the last [installed], [refresh] or [delete]; null before the
-   * first check. Screens read this instead of the disk.
+   * The installed list's state as of the last check ([installed], [refresh], [usableBytes], a lease
+   * or [delete]); null before the first check. Screens read this instead of the disk.
    */
-  val installedState: StateFlow<Boolean?> = installedFlow.asStateFlow()
+  val diskState: StateFlow<WordListDisk?> = diskFlow.asStateFlow()
 
-  /** True when the list is on disk at its release size; [installedState] follows the answer. */
-  fun installed(): Boolean = (TurkishWordListPack.installed(baseDir(), sizeBytes) != null).also { installedFlow.value = it }
+  /**
+   * True when the installed list opens and lookups use it. The first check reads the file into
+   * memory, so call it off the main thread.
+   */
+  fun installed(): Boolean = usableBytes() > 0
 
-  /** Checks the disk again for [installedState]; call it off the main thread. */
-  fun refresh(): Boolean = installed()
+  /** Checks the disk again for [diskState]; call it off the main thread. */
+  fun refresh(): WordListDisk =
+    synchronized(this) {
+      current()
+      diskFlow.value ?: WordListDisk.ABSENT
+    }
 
   /**
    * Size in bytes of the list lookups use, 0 when none is installed or the installed file does not
    * open. The recognizer's version carries it, so a page is marked as read with the list only when
    * the list really took part.
    */
-  fun usableBytes(): Long = if (get() != null) sizeBytes else 0L
+  fun usableBytes(): Long = if (synchronized(this) { current() } != null) sizeBytes else 0L
 
+  /** Leases the list, or null when none is usable; every non-null lease goes back through [done]. */
   @Synchronized
-  fun get(): WordListInterface? {
-    val file = TurkishWordListPack.installed(baseDir(), sizeBytes)
-    if (file == null) {
-      cached = null
-      return null
+  fun acquire(): WordListInterface? {
+    val handle = current() ?: return null
+    handle.leases++
+    leased[handle.list] = handle
+    return handle.list
+  }
+
+  /** Hands back a lease from [acquire]; null is ignored. */
+  @Synchronized
+  fun done(list: WordListInterface?) {
+    val handle = list?.let { leased[it] } ?: return
+    handle.leases--
+    if (handle.leases == 0) {
+      leased.remove(list)
+      if (handle.retired) close(handle)
     }
-    val stamp = file.lastModified()
-    cached?.let { (openedStamp, list) -> if (openedStamp == stamp) return list }
-    return try {
-      open(file.path).also { cached = stamp to it }
-    } catch (e: Exception) {
-      Log.w(TAG, "word list did not open: ${e.javaClass.simpleName}")
-      cached = null
-      null
+  }
+
+  /** Runs [block] with a leased list (null when none is usable) and hands the lease back after it. */
+  inline fun <T> withList(block: (WordListInterface?) -> T): T {
+    val list = acquire()
+    try {
+      return block(list)
+    } finally {
+      done(list)
     }
   }
 
   /**
-   * Forgets the opened list. A lookup already holding it finishes normally; the native memory is
-   * freed once no caller holds it any more.
+   * Drops the opened list when the system asks the app to trim memory; it is closed now or when the
+   * last lease ends, and the next lookup opens the file again.
    */
   @Synchronized
   fun release() {
+    cached?.let(::retire)
     cached = null
   }
 
-  /** Removes the installed list and forgets the opened one. */
+  /** Removes the installed list and drops the opened one. */
   @Synchronized
   fun delete(): Boolean {
-    cached = null
-    return TurkishWordListPack.delete(baseDir()).also { installed() }
+    release()
+    return TurkishWordListPack.delete(baseDir()).also { current() }
+  }
+
+  /** The opened list for the file on disk now, opening it when needed; updates [diskState]. */
+  private fun current(): Handle? {
+    val file = TurkishWordListPack.installed(baseDir(), sizeBytes)
+    if (file == null) {
+      release()
+      diskFlow.value = WordListDisk.ABSENT
+      return null
+    }
+    val stamp = file.lastModified()
+    cached?.let { handle ->
+      if (handle.stamp == stamp) {
+        diskFlow.value = WordListDisk.USABLE
+        return handle
+      }
+    }
+    release()
+    return try {
+      Handle(stamp, open(file.path)).also {
+        cached = it
+        diskFlow.value = WordListDisk.USABLE
+      }
+    } catch (e: Exception) {
+      Log.w(TAG, "word list did not open: ${e.javaClass.simpleName}")
+      diskFlow.value = WordListDisk.DAMAGED
+      null
+    }
+  }
+
+  private fun retire(handle: Handle) {
+    handle.retired = true
+    if (handle.leases == 0) close(handle)
+  }
+
+  private fun close(handle: Handle) {
+    (handle.list as? AutoCloseable)?.close()
   }
 
   private companion object {

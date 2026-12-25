@@ -65,8 +65,12 @@ impl WordList {
     /// Turkish pair (ı↔i, s↔ş, c↔ç, g↔ğ, o↔ö, u↔ü) that the list holds, at
     /// most `max`. Forms with fewer swaps come first, and among equal counts
     /// the earlier swapped positions first. The word itself is not returned.
+    /// A circumflex the word carries (`kâgıt`) stays on its vowel in every
+    /// returned form (`kâğıt`), so a pick changes only the swapped letters.
     pub fn present_toggles(&self, word: String, max: u32) -> Vec<String> {
-        let key = list_key(&word);
+        let folded = fold_word(&word);
+        let key = fold_circumflex(&folded);
+        let marks = circumflex_marks(&folded);
         let limit = max as usize;
         let mut found = Vec::new();
         if limit == 0 {
@@ -74,7 +78,7 @@ impl WordList {
         }
         for variant in toggle_variants(&key, MAX_TOGGLE_LOOKUPS) {
             if self.set.contains(variant.as_bytes()) {
-                found.push(variant);
+                found.push(restore_circumflex(&variant, &marks));
                 if found.len() >= limit {
                     break;
                 }
@@ -110,7 +114,7 @@ pub(crate) fn list_key(word: &str) -> String {
 }
 
 /// `key` with the Turkish circumflex vowels replaced by their plain letter.
-fn fold_circumflex(key: &str) -> String {
+pub(crate) fn fold_circumflex(key: &str) -> String {
     key.chars()
         .filter_map(|c| match c {
             'â' => Some('a'),
@@ -118,6 +122,38 @@ fn fold_circumflex(key: &str) -> String {
             'û' => Some('u'),
             '\u{0302}' => None,
             other => Some(other),
+        })
+        .collect()
+}
+
+/// For each letter of `fold_circumflex(folded)`, whether `folded` writes it
+/// with a circumflex, precomposed (`â`) or as a following U+0302.
+fn circumflex_marks(folded: &str) -> Vec<bool> {
+    let mut marks: Vec<bool> = Vec::with_capacity(folded.len());
+    for c in folded.chars() {
+        match c {
+            'â' | 'î' | 'û' => marks.push(true),
+            '\u{0302}' => {
+                if let Some(last) = marks.last_mut() {
+                    *last = true;
+                }
+            }
+            _ => marks.push(false),
+        }
+    }
+    marks
+}
+
+/// `key` with the circumflex put back on each plain `a`, `i` or `u` that
+/// `marks` flags; a letter swapped to another one (`u` → `ü`) stays as it is.
+fn restore_circumflex(key: &str, marks: &[bool]) -> String {
+    key.chars()
+        .enumerate()
+        .map(|(i, c)| match (marks.get(i).copied().unwrap_or(false), c) {
+            (true, 'a') => 'â',
+            (true, 'i') => 'î',
+            (true, 'u') => 'û',
+            (_, other) => other,
         })
         .collect()
 }
@@ -253,6 +289,15 @@ mod tests {
     }
 
     #[test]
+    fn present_toggles_keep_the_circumflex_of_the_word() {
+        let list = list_of(&["kağıt", "hala"]);
+        assert_eq!(list.present_toggles("kâgıt".to_string(), 8), vec!["kâğıt"]);
+        assert_eq!(list.present_toggles("ka\u{0302}gıt".to_string(), 8), vec!["kâğıt"]);
+        assert_eq!(list.present_toggles("kagıt".to_string(), 8), vec!["kağıt"]);
+        assert_eq!(list.present_toggles("hâlâ".to_string(), 8), Vec::<String>::new());
+    }
+
+    #[test]
     fn present_toggles_orders_fewer_swaps_first_and_caps_at_max() {
         let list = list_of(&["çarş", "carş", "çars"]);
         assert_eq!(
@@ -308,7 +353,8 @@ mod tests {
         assert!(list.contains("evlâdım".to_string()));
         assert!(list.contains("kabusu".to_string()));
         assert!(list.contains("kâbusu".to_string()));
-        assert_eq!(list.present_toggles("kâgıt".to_string(), 4), vec!["kağıt"]);
+        // The suggestion keeps the writer's circumflex and only swaps g → ğ.
+        assert_eq!(list.present_toggles("kâgıt".to_string(), 4), vec!["kâğıt"]);
     }
 
     #[test]

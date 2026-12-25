@@ -50,6 +50,30 @@ class HandwritingRecognizerTest {
   }
 
   @Test
+  fun handsTheWordListBackAfterTheNativeCallEvenWhenItFails() {
+    val models = OcrModelPaths(detector = "det.mnn", recognizer = "rec.mnn", keys = "keys.txt")
+    var acquired = 0
+    var handedBack = 0
+    val recognizer =
+      HandwritingRecognizer(
+        models = { models },
+        options = { options },
+        userWords = { emptyList() },
+        wordList = {
+          acquired++
+          null
+        },
+        wordListDone = { handedBack++ },
+        native = { _, _, _, _, _, _ -> throw IllegalStateException("cancelled") },
+      )
+    val failure =
+      runCatching { runBlocking { recognizer.recognize(ProcessedPage("p", "/x/proc.jpg", 10, 10), FakeScanEngine().newCancelToken()) } }
+    assertEquals("cancelled", failure.exceptionOrNull()?.message)
+    assertEquals(1, acquired)
+    assertEquals(1, handedBack)
+  }
+
+  @Test
   fun passesTheUserWordsAndOptionsToTheNativeCall() {
     val models = OcrModelPaths(detector = "det.mnn", recognizer = "rec.mnn", keys = "keys.txt")
     var seen: Triple<LatinV5Models, String, List<String>>? = null

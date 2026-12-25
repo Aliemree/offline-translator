@@ -28,7 +28,7 @@ use super::pdf_writer::decode_processed;
 use super::recognize::scan_error;
 use super::recognized::{RecognizedLine, RecognizedPage, RecognizedWord, TextDirection, WordLevel};
 use super::split::{StripChunk, split_strip_on_whitespace};
-use super::wordlist::WordList;
+use super::wordlist::{WordList, fold_circumflex, list_key};
 use super::{CancelToken, ScanError};
 use crate::book_ocr::{LatinV5Models, latin_v5_engine};
 
@@ -1403,16 +1403,20 @@ pub(crate) fn fold_word(word: &str) -> String {
     out
 }
 
-/// Word list evidence for one recognized word: `Some(true)` when its folded
-/// form is one of the user's words (`known`) or in `list`, `Some(false)` when
-/// `list` is given and lacks it, `None` otherwise. A word without letters
-/// (a number, a lone mark) gives `None`: a word list says nothing about it.
+/// Word list evidence for one recognized word: `Some(true)` when its key
+/// ([`list_key`]: folded case, edge punctuation and circumflex) is one of the
+/// user's words (`known`, built by [`user_word_set`]) or in `list`,
+/// `Some(false)` when `list` is given and lacks it, `None` otherwise. A word
+/// without letters (a number, a lone mark) gives `None`: a word list says
+/// nothing about it.
 ///
 /// A word with an apostrophe inside (`'`, `’` or `ʼ`) is a proper noun,
 /// abbreviation or number with its suffix written apart (`İstanbul'a`,
-/// `Ayşe'ye`, `TBMM'de`). The part before the apostrophe, or the word
-/// without it, is looked up instead; a hit is `Some(true)` and a miss is
-/// `None`, since a list of common words cannot judge a name.
+/// `Ayşe'ye`, `TBMM'de`). The whole word or the word without its apostrophe
+/// must be a hit for `Some(true)`; anything else is `None`. A listed part
+/// before the apostrophe is not enough: the suffix after it is unchecked, so
+/// a misread suffix (`İstanbul'dun`) must not be trusted more than a plain
+/// misspelling, and a list of common words cannot judge a name either.
 pub fn lexicon_evidence(
     word: &str,
     known: &std::collections::HashSet<String>,
@@ -1422,22 +1426,18 @@ pub fn lexicon_evidence(
     if !key.chars().any(char::is_alphabetic) {
         return None;
     }
-    let apostrophe = key.find(is_apostrophe);
-    let stem = apostrophe.map(|at| &key[..at]);
-    if known.contains(&key) || stem.is_some_and(|s| known.contains(s)) {
+    let joined: Option<String> = key
+        .contains(is_apostrophe)
+        .then(|| key.chars().filter(|&c| !is_apostrophe(c)).collect());
+    let forms = || std::iter::once(key.as_str()).chain(joined.as_deref());
+    if forms().any(|form| known.contains(&fold_circumflex(form))) {
         return Some(true);
     }
     let list = list?;
-    if list.contains_folded(&key) {
+    if forms().any(|form| list.contains_folded(form)) {
         return Some(true);
     }
-    match stem {
-        Some(stem) => {
-            let joined: String = key.chars().filter(|&c| !is_apostrophe(c)).collect();
-            (list.contains_folded(stem) || list.contains_folded(&joined)).then_some(true)
-        }
-        None => Some(false),
-    }
+    if joined.is_some() { None } else { Some(false) }
 }
 
 /// An apostrophe that separates a suffix from a name in Turkish writing.
@@ -1445,10 +1445,12 @@ fn is_apostrophe(c: char) -> bool {
     matches!(c, '\'' | '\u{2019}' | '\u{02BC}')
 }
 
+/// The user's words keyed like the word list ([`list_key`]), so a word taught
+/// with or without a circumflex (`Nâzım`, `Nazım`) matches either spelling.
 fn user_word_set(words: &[String]) -> std::collections::HashSet<String> {
     words
         .iter()
-        .map(|w| fold_word(w))
+        .map(|w| list_key(w))
         .filter(|w| !w.is_empty())
         .collect()
 }
@@ -1900,29 +1902,44 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("hw-apostrophe-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("list.fst");
-        let words = ["ankara", "istanbul", "kağıt", "hala", "gittik"];
+        let words = ["ankara", "istanbul", "istanbul'dan", "kağıt", "hala", "gittik"];
         std::fs::write(&path, super::super::build_word_list(words).unwrap()).unwrap();
         let list = WordList::open(path.to_string_lossy().into_owned()).unwrap();
         std::fs::remove_dir_all(&dir).ok();
-        let known = user_word_set(&["Zeynep".to_string()]);
+        let known = user_word_set(&["Zeynep".to_string(), "Zeynep'in".to_string()]);
         let none = std::collections::HashSet::new();
 
-        // The stem before the apostrophe is in the list.
-        assert_eq!(lexicon_evidence("Ankara'ya", &none, Some(&list)), Some(true));
-        assert_eq!(lexicon_evidence("İstanbul'a,", &none, Some(&list)), Some(true));
-        assert_eq!(lexicon_evidence("İstanbul\u{2019}dan", &none, Some(&list)), Some(true));
+        // A listed stem before the apostrophe is neutral: the suffix is unchecked,
+        // so a misread suffix is never trusted, and a listed name is never a miss.
+        assert_eq!(lexicon_evidence("Ankara'ya", &none, Some(&list)), None);
+        assert_eq!(lexicon_evidence("İstanbul'a,", &none, Some(&list)), None);
+        assert_eq!(lexicon_evidence("İstanbul\u{2019}dan", &none, Some(&list)), None);
+        assert_eq!(lexicon_evidence("İstanbul'dun", &none, Some(&list)), None);
+        // The whole word, or the word without its apostrophe, is a hit.
+        assert_eq!(lexicon_evidence("istanbul'dan", &none, Some(&list)), Some(true));
+        assert_eq!(lexicon_evidence("git'tik", &none, Some(&list)), Some(true));
         // A name the list lacks is not judged, in either letter case.
         assert_eq!(lexicon_evidence("Ayşe'ye", &none, Some(&list)), None);
         assert_eq!(lexicon_evidence("kayseri'de", &none, Some(&list)), None);
-        // The user's own word before the apostrophe counts as known.
-        assert_eq!(lexicon_evidence("Zeynep'e", &known, None), Some(true));
-        assert_eq!(lexicon_evidence("Zeynep'e", &known, Some(&list)), Some(true));
+        // The user's own word before the apostrophe is neutral too; the whole
+        // word taught as one is known.
+        assert_eq!(lexicon_evidence("Zeynep'e", &known, None), None);
+        assert_eq!(lexicon_evidence("Zeynep'e", &known, Some(&list)), None);
+        assert_eq!(lexicon_evidence("Zeynep'in", &known, None), Some(true));
         // Circumflex spellings match the plain list form.
         assert_eq!(lexicon_evidence("kâğıt", &none, Some(&list)), Some(true));
         assert_eq!(lexicon_evidence("Hâlâ", &none, Some(&list)), Some(true));
         // A misspelt common word is still a miss.
         assert_eq!(lexicon_evidence("istanbula", &none, Some(&list)), Some(false));
         assert_eq!(lexicon_evidence("gitdik", &none, Some(&list)), Some(false));
+    }
+
+    #[test]
+    fn user_words_match_with_or_without_circumflex() {
+        let known = user_word_set(&["Nâzım".to_string(), "kağıt".to_string()]);
+        assert_eq!(lexicon_evidence("Nazım", &known, None), Some(true));
+        assert_eq!(lexicon_evidence("NÂZIM,", &known, None), Some(true));
+        assert_eq!(lexicon_evidence("kâğıt", &known, None), Some(true));
     }
 
     #[test]

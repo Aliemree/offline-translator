@@ -917,6 +917,7 @@
     <string name="wordlist_installed">Installed · %1$s</string>
     <string name="wordlist_progress">Downloading %1$d%% of %2$s</string>
     <string name="wordlist_retry">Try again</string>
+    <string name="wordlist_damaged">The dictionary file is damaged and is not used.</string>
     <string name="wordlist_attribution">Word list: hunspell-tr (Turkish Data Depository), MIT license</string>
     <string name="wordlist_download_confirm_title">Download the Turkish handwriting dictionary?</string>
     <string name="wordlist_delete_confirm_title">Delete the dictionary?</string>

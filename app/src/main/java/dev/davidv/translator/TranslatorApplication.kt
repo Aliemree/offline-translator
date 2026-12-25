@@ -137,7 +137,8 @@ class TranslatorApplication :
       downloads = downloadManager,
       governor = engineGovernor,
       userWords = { handwritingWords.all() },
-      wordList = { turkishWordList.get() as? WordList },
+      wordList = { turkishWordList.acquire() as WordList? },
+      wordListDone = turkishWordList::done,
       wordListBytes = turkishWordList::usableBytes,
     )
   }
@@ -160,7 +161,13 @@ class TranslatorApplication :
     SuggestionEngine(
       memory = handwritingCorrections,
       lexicon = handwritingWords,
-      wordList = { turkishWordList.get()?.let { list -> WordLookup { word -> list.contains(word) } } },
+      wordList = {
+        if (turkishWordList.installed()) {
+          WordLookup { word -> turkishWordList.withList { list -> list?.contains(word) ?: false } }
+        } else {
+          null
+        }
+      },
     )
   }
 
@@ -300,11 +307,14 @@ class TranslatorApplication :
 
   // Engines that are not running are freed off the main thread, since a release waits for any
   // native call of that engine in progress; they load again on next use. The Turkish word list
-  // (about 16 MB of native memory once opened) is dropped too and opens again on its next lookup.
+  // (about 16 MB of native memory once opened) is dropped while the app runs short of memory or
+  // once the process sits in the background list, and opens again on its next lookup. It is kept
+  // when the app's screen is only hidden (UI_HIDDEN), so coming back does not read the file again.
   override fun onTrimMemory(level: Int) {
     super.onTrimMemory(level)
     if (servicesInitialized) engineGovernor.onTrimMemory(level)
-    if (level >= TRIM_MEMORY_RUNNING_LOW) turkishWordList.release()
+    val runningShort = level == TRIM_MEMORY_RUNNING_LOW || level == TRIM_MEMORY_RUNNING_CRITICAL
+    if (runningShort || level >= TRIM_MEMORY_BACKGROUND) turkishWordList.release()
   }
 
   /**
