@@ -696,3 +696,13 @@ Kaynak: `.superpowers/sdd/2026-12-23-m3-m4-narration/` (defter, görev raporlar�
 - Testler: Rust `ota::simplify` 9 (önce 6 kırmızı; 3 olumsuz test boş taslakla da geçer), `ota::` 170 geçti / 6 yok sayılır, clippy kendi dosyalarında temiz, `Cargo.lock` +name 0. Her ek kuralı ve iki eşleşme koruması için mutasyon kırmızı.
 - Ölçüm (gerçek paket `f5d5a74f…a8`, kabul setinin Osmanlıca satırları + 5 S3 GT sayfası, insan doğrulaması yok): 89 satır, 522 kelime belirteci, 6 değiştirildi (%1,1): etdi → etti, edüpte → edipte, etdiki → ettiki (2), olduğı → olduğu, oldukda → olduğunda. Pakette yalnız 33 `safe_replace` kayıt var; bu oran sadeleştirmenin değil paketin sınırıdır.
 - Taşınan (Task 15/17): anlam kartı ekli kelimede (کتابلر) `lookup(form)` boş döner; kart kökü göstermek için belirtecin `lex_id`'sini kullanmalı. Kart ve "Taslak · sözcük sadeleştirme" etiketi, noktalı alt çizgi Kotlin/UI işidir.
+
+## 2026-12-25 — Tarama Task 18: Türkçe el yazısı sözlüğü paketi ve sözlük kanıtı (Mac birim + emülatör 5558; cihaz değil; Tab A9 ve yayın bekliyor)
+- Commit'ler: c6059a43 (özellik), 5b753a65 (cihaz testi), 476d8d3b (silmede eski hata temizlenir), bu belge commit'i.
+- Rust: `scan::wordlist` 6 + `lexicon` 2 test geçti; clippy yeni ve dokunulan dosyalarda temiz; `Cargo.lock` +name 0.
+- Kotlin: `TurkishWordListPackTest` 8, `HandwritingRecognizerTest` 4, `PackDigestTableTest` 5; lexicon/recognize/review paketlerinde 98/0. ktlint ve minSdk taraması temiz.
+- Emülatör 5558: `WordListPackTest` geçti (yerel kaynakla indir → yerel liste açılır → sil). `ReviewScreenTest` 7/8: `copyPasteSelectWorkInTextField` panodan null okur; bu görevin dokunmadığı alan, ekran kilidi açıkken de tekrarlar (ayrı bakılmalı).
+- Paket: `tr_words_v1.fst` 16 053 483 bayt, SHA-256 `e8509f2f…8daa`, kaynak hunspell-tr `90d96b05` (MIT). Yerelde hazır; GitHub Release yüklenmedi (kullanıcı onayı bekliyor).
+- Ölçüm (500 sentetik sayfa, Mac): Ok 0,80'de kesinlik 0,864 → 0,890, işaret oranı 0,346 → 0,321; eşikler değişmedi. Ayrıntı DECISIONS.
+- Tur (5558, tablet yatay + telefon dikey yazı 1,3, `~/OkumaHane-ekranlar/te/task18/`): bölüm boyutu indirmeden önce gösterir; yayın yokken ve uçak modunda indirme takılmadan "indirilemedi" + "Tekrar dene" der; yüklü liste "Yüklü · 16 MB" + Sil; incelemede "yarisı" için listeden "yarısı" önerilir. Bulunan hata: silmeden sonra eski indirme hatası görünüyordu → 476d8d3b.
+- Bekliyor: Release yükleme (onay), yüklemeden sonra gerçek indirme turu, Tab A9 turu.
