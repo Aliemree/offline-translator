@@ -14,6 +14,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -21,6 +22,7 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.layoutId
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -185,16 +187,24 @@ private fun SplitHandle(
   val currentChange by rememberUpdatedState(onShareChange)
   val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
   val label = stringResource(R.string.reader_split_handle)
+  // The panels share the size left after the strip between them.
+  val span = totalPx - with(LocalDensity.current) { HANDLE_STRIP.toPx() }
+  val drag = remember { SplitDrag() }
   val state =
     rememberDraggableState { delta ->
       // In a right-to-left layout the page sits on the right, so a drag to the left widens it.
       val towardPane = if (row && rtl) -delta else delta
-      currentChange(row, PaneDisplay.clampShare(currentShare + towardPane / totalPx, currentShare))
+      currentChange(row, drag.move(towardPane, span))
     }
   Box(
     modifier
       .testTag("reader-split-handle")
-      .draggable(state, if (row) Orientation.Horizontal else Orientation.Vertical, onDragStopped = { onShareCommit() })
+      .draggable(
+        state,
+        if (row) Orientation.Horizontal else Orientation.Vertical,
+        onDragStarted = { drag.start(currentShare) },
+        onDragStopped = { onShareCommit() },
+      )
       .semantics {
         contentDescription = label
         progressBarRangeInfo = ProgressBarRangeInfo(share, PaneDisplay.MIN_SHARE..PaneDisplay.MAX_SHARE, steps = 9)
@@ -221,5 +231,28 @@ private fun SplitHandle(
         .size(if (row) GRIP_THICKNESS else GRIP_LENGTH, if (row) GRIP_LENGTH else GRIP_THICKNESS)
         .background(MaterialTheme.colorScheme.outline, RoundedCornerShape(GRIP_THICKNESS / 2)),
     )
+  }
+}
+
+/**
+ * The share a drag of the split line gives. It adds every movement to the share it holds since
+ * [start], not to the share last drawn, so several movements within one frame all count and the
+ * line stays under the finger.
+ */
+internal class SplitDrag {
+  private var share = PaneDisplay.DEFAULT_ROW_SHARE
+
+  /** Starts a drag from the share on screen. */
+  fun start(current: Float) {
+    share = current
+  }
+
+  /** Moves the line [deltaPx] toward the pane over panels [spanPx] long and returns the new share. */
+  fun move(
+    deltaPx: Float,
+    spanPx: Float,
+  ): Float {
+    if (spanPx > 0f) share = (share + deltaPx / spanPx).coerceIn(PaneDisplay.MIN_SHARE, PaneDisplay.MAX_SHARE)
+    return share
   }
 }
