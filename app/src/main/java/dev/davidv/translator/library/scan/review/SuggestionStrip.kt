@@ -29,6 +29,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -64,6 +66,15 @@ internal fun SuggestionStrip(
 ) {
   // Kept across a rotation or a recreated activity, so a correction being typed is never lost.
   var typed by rememberSaveable(word, stateSaver = TextFieldValue.Saver) { mutableStateOf(TextFieldValue(word, TextRange(word.length))) }
+  // Applying a written word closes the keyboard: while it is open the review header shows only its
+  // status line, so "Next mark" and "Update PDF" would stay hidden after the correction.
+  val keyboard = LocalSoftwareKeyboardController.current
+  val focus = LocalFocusManager.current
+  val replace = { text: String ->
+    keyboard?.hide()
+    focus.clearFocus()
+    onReplace(text)
+  }
   Card(
     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
     modifier = modifier.fillMaxWidth().testTag("review-suggestions"),
@@ -103,11 +114,11 @@ internal fun SuggestionStrip(
           label = { Text(stringResource(R.string.review_word_field)) },
           singleLine = true,
           keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Text, imeAction = ImeAction.Done),
-          keyboardActions = KeyboardActions(onDone = { if (typed.text.isNotBlank()) onReplace(typed.text) }),
+          keyboardActions = KeyboardActions(onDone = { if (typed.text.isNotBlank()) replace(typed.text) }),
           modifier = Modifier.widthIn(min = 160.dp, max = 320.dp).testTag("review-word-field"),
         )
         OutlinedButton(
-          onClick = { onReplace(typed.text) },
+          onClick = { replace(typed.text) },
           enabled = typed.text.isNotBlank() && typed.text.trim() != word,
           modifier = Modifier.align(Alignment.CenterVertically).heightIn(min = 48.dp).testTag("review-word-apply"),
         ) {

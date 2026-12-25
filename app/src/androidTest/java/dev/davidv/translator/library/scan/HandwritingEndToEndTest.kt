@@ -329,6 +329,8 @@ class HandwritingEndToEndTest {
     rule.onNodeWithTag("review-word-field").performTextReplacement("geldik")
     rule.onNodeWithTag("review-word-apply").performClick()
     waitUntil { runBlocking { repo.pages(sessionId) }.single().reviewState == ReviewState.REVIEWED.name }
+    // The update bar returns once the keyboard has closed after the last correction.
+    waitUntil { nodes("review-update-pdf").isNotEmpty() }
     rule.onNodeWithTag("review-update-pdf").performClick()
 
     // Done: back in the reader, same book, same place, corrected text and no note.
