@@ -172,6 +172,8 @@ def test_download_retries_transient_failures_and_leaves_out_a_dead_font(tmp_path
             chunk, self.left = self.left[:n], self.left[n:]
             return chunk
 
+        read1 = read
+
     def fake_urlopen(request, timeout, context):
         name = request.full_url.rsplit("/", 1)[1]
         if name == "dead.ttf":
@@ -218,8 +220,8 @@ def test_replaces_an_empty_folder_and_an_older_set(tmp_path, box_fonts):
 
 
 class _Body:
-    def __init__(self, data, chunk=None, on_read=None):
-        self.data, self.chunk, self.on_read = data, chunk, on_read
+    def __init__(self, data):
+        self.data = data
 
     def __enter__(self):
         return self
@@ -228,13 +230,11 @@ class _Body:
         return False
 
     def read(self, n=-1):
-        if self.on_read:
-            self.on_read()
         n = len(self.data) if n < 0 else n
-        if self.chunk:
-            n = min(n, self.chunk)
         out, self.data = self.data[:n], self.data[n:]
         return out
+
+    read1 = read
 
 
 def _entry(payload):
@@ -252,21 +252,74 @@ def test_download_retries_a_body_that_does_not_match_the_pin(tmp_path, monkeypat
     assert sleeps == [2, 5]
 
 
-def test_download_attempt_has_an_overall_deadline(tmp_path, monkeypatch):
-    payload = b"font-bytes"
-    clock = {"t": 0.0}
+@pytest.fixture
+def trickle_server():
+    """A local HTTP server that announces a large body and then sends one
+    byte every 0.2 s for at most 8 s: each socket read succeeds well inside
+    any per-read timeout, so only an overall deadline ends the download
+    before the server gives up."""
+    import socket
+    import threading
 
-    def tick():
-        clock["t"] += 7.0
+    stop = threading.Event()
+    server = socket.socket()
+    server.bind(("127.0.0.1", 0))
+    server.listen(1)
 
-    monkeypatch.setattr(make_synth.time, "monotonic", lambda: clock["t"])
-    monkeypatch.setattr(make_synth.time, "sleep", lambda s: None)
-    monkeypatch.setattr(make_synth.urllib.request, "urlopen",
-                        lambda r, timeout, context: _Body(payload * 100, chunk=1, on_read=tick))
-    entry = {**_entry(payload * 100)}
-    with pytest.raises(make_synth.SynthError, match="longer than"):
-        make_synth.fetch_font(entry, tmp_path)
-    assert not (tmp_path / "f.ttf").exists()
+    def serve():
+        conn, _ = server.accept()
+        try:
+            conn.recv(4096)
+            conn.sendall(b"HTTP/1.0 200 OK\r\nContent-Length: 100000\r\n\r\n")
+            for _ in range(40):
+                if stop.wait(0.2):
+                    break
+                conn.sendall(b"x")
+        except OSError:
+            pass
+        finally:
+            conn.close()
+
+    threading.Thread(target=serve, daemon=True).start()
+    yield f"http://127.0.0.1:{server.getsockname()[1]}/f.ttf"
+    stop.set()
+    server.close()
+
+
+def test_download_attempt_stops_a_trickling_server_at_the_deadline(trickle_server, monkeypatch):
+    monkeypatch.setattr(make_synth, "DOWNLOAD_TIMEOUT_S", 1.0)
+    started = make_synth.time.monotonic()
+    with pytest.raises(TimeoutError):
+        make_synth._download(trickle_server, 200000)
+    assert make_synth.time.monotonic() - started < 2.5
+
+
+def test_download_attempt_stops_a_stalled_server_at_the_deadline(monkeypatch):
+    import socket
+    import threading
+
+    server = socket.socket()
+    server.bind(("127.0.0.1", 0))
+    server.listen(1)
+    held = []
+
+    def serve():
+        conn, _ = server.accept()
+        conn.recv(4096)
+        conn.sendall(b"HTTP/1.0 200 OK\r\nContent-Length: 100000\r\n\r\nxyz")
+        held.append(conn)
+
+    threading.Thread(target=serve, daemon=True).start()
+    monkeypatch.setattr(make_synth, "DOWNLOAD_TIMEOUT_S", 1.0)
+    started = make_synth.time.monotonic()
+    try:
+        with pytest.raises(TimeoutError):
+            make_synth._download(f"http://127.0.0.1:{server.getsockname()[1]}/f.ttf", 200000)
+        assert make_synth.time.monotonic() - started < 2.5
+    finally:
+        for conn in held:
+            conn.close()
+        server.close()
 
 
 def test_require_all_fonts_stops_on_a_refused_download(tmp_path, monkeypatch):

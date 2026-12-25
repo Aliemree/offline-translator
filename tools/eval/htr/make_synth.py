@@ -169,19 +169,30 @@ class _BadBody(Exception):
     """A complete response whose size or digest differs from the pin."""
 
 
+def _set_read_timeout(response, seconds):
+    """Sets the timeout of the response's socket to `seconds`; a response
+    without a reachable socket keeps the timeout it was opened with."""
+    sock = getattr(getattr(getattr(response, "fp", None), "raw", None), "_sock", None)
+    if sock is not None:
+        sock.settimeout(seconds)
+
+
 def _download(url, limit):
-    """The body of `url`, read in chunks; raises TimeoutError once the
-    attempt passes DOWNLOAD_TIMEOUT_S in total, so a server that trickles
-    bytes cannot hold one attempt open past the per-read socket timeout, and
-    _BadBody once the body grows past `limit` bytes."""
+    """The body of `url`; raises TimeoutError once the attempt passes
+    DOWNLOAD_TIMEOUT_S in total, and _BadBody once the body grows past
+    `limit` bytes. Each read is one socket read (read1) whose timeout is the
+    time left before the deadline, so a server that sends a byte now and then
+    cannot keep one blocking read, or the attempt, open past the deadline."""
     deadline = time.monotonic() + DOWNLOAD_TIMEOUT_S
     request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
     chunks, size = [], 0
     with urllib.request.urlopen(request, timeout=DOWNLOAD_TIMEOUT_S, context=_ssl_context()) as response:
         while True:
-            if time.monotonic() > deadline:
+            left = deadline - time.monotonic()
+            if left <= 0:
                 raise TimeoutError(f"download took longer than {DOWNLOAD_TIMEOUT_S} s")
-            chunk = response.read(DOWNLOAD_CHUNK)
+            _set_read_timeout(response, max(0.1, left))
+            chunk = response.read1(DOWNLOAD_CHUNK)
             if not chunk:
                 return b"".join(chunks)
             size += len(chunk)
