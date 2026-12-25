@@ -46,11 +46,28 @@ $PY tools/ota/parse_redhouse.py --pages $W/redhouse/pages --ocr-json $W/redhouse
 $PY tools/ota/merge_sources.py --wiktionary $W/entries_wiktionary.tsv \
     --holdout-source wiktionary --holdout 1000 --holdout-seed 24 \
     --created 2026-12-25 --out $W/lex-eval
-#    release pack (keeps the S5a headwords)
+#    release pack (keeps the S5a headwords) with the language model of step 3b
 $PY tools/ota/merge_sources.py --wiktionary $W/entries_wiktionary.tsv \
-    --holdout 0 --created 2026-12-25 --out $W/lex-in
+    --holdout 0 --created 2026-12-25 \
+    --langid $W/langid/langid.bin --langid-sources $W/langid/sources.json \
+    --out $W/lex-in
 #    With Redhouse rows (spec 19.2 S5a):
 #    --redhouse $W/entries_redhouse.tsv --holdout-source redhouse --holdout 2000
+
+# 3b. Language model langid.bin (run before step 3's release merge). Training
+#     text stays local: $W/langid/train/{ota,fa,ar,ur}/*.txt (Wikipedia fa/ar/ur
+#     article text, Wikisource Category:Ottoman pages, the even pages of the
+#     public-domain IA text layers, Vikisözlük Ottoman headwords; text shared
+#     with the test sets or the acceptance set removed). sources.json is a
+#     JSON list of catalog records (id, title, license, url, sha256,
+#     attribution) naming that text; it goes into the pack's sources and
+#     LICENSES/SOURCES.txt. The tool writes langid.bin.json (size, SHA-256,
+#     langidScale) beside the model; merge_sources.py reads the scale there.
+cargo run --release --manifest-path app/src/main/bindings/Cargo.toml \
+    --no-default-features --features scan-eval,ota \
+    --example ota_langid_build -- --train $W/langid/train --out $W/langid/langid.bin
+#     Detection with the model on a labelled TSV (label, name, text):
+#     ... --example ota_langid_build -- --measure SET.tsv --model $W/langid/langid.bin
 
 # 4. Build the pack (deterministic zip; summary with size and SHA-256 on stdout).
 #    Run from the repository root; Cargo.toml is in app/src/main/bindings.

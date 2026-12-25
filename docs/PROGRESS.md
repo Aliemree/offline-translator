@@ -527,6 +527,28 @@ Kaynak: `.superpowers/sdd/2026-12-23-m3-m4-narration/` (defter, görev raporlar�
 - Ölçüm (Mac, ölçüldü; yeni paketler `0384fe9f…4ba5` / `0e3d216a…2546`, yüklenmedi): S5a 1 016 kelime, OK yok, CER 0,405 / katlamalı 0,295 (değişmedi); S2 298 öğe, CER 0,679 / katlamalı 0,667, kelime OK %2,7 / CHECK %33,6 / GUESS %63,7, alıntı satırı 2/237. Etiket: insan doğrulaması yok.
 - S5a kapısı hâlâ açık (kullanıcı kararı bekliyor).
 
+## 2026-12-25 — Osmanlıca O2 Task 14: n-gram dil modeli `langid.bin` (Mac birim + Mac ölçüm; cihaz değil; yayın bekliyor)
+- `ota/langid.rs`: `LangId` (`open`, `from_bytes`, `to_bytes`, `classify` → sınıf + n-gram başına fark), `LangIdTrainer`. Biçim spec 19.5 (`OTAI`, 4 sınıf, `f32` önsel, FNV-1a 2^16 kova, `i8` log olasılık; ölçek manifest'te `langid.scale`). `Lexicon::open` modeli özeti denetlenmiş baytlardan okur.
+- `ota/detect.rs`: `detect_with_model` (düzey 3) ve `classify_sentence_with_model`. Kural kararı durur; model yalnız `Undecided` metne ve yalnız ـده/ـدن ekine dayanan Osmanlıca etiketine bakar, eşik n-gram başına 0,1 nat. `OtaEngine`: `detect`, `quote_kind`, `has_language_model`; aktarım kararsız cümlede modeli kullanır.
+- Araç: `ota_langid_build` (eğitim + `--measure`), `merge_sources.py --langid --langid-sources` (model, ölçek ve eğitim kaynakları pakete). `tools/ota/README.md` adımı eklendi.
+- Testler (Mac): `ota::` 146 geçti / 4 yok sayıldı (yeni: `langid_round_trip`, `langid_rejects_bad_magic`, `fuzz_langid_never_panics`, `langid_open_checks_manifest_digest_and_scale`, `undecided_rule_falls_back_to_model`, `rule_decision_not_overridden_by_model`, `undecided_sentence_uses_model`, `decided_sentence_not_overridden_by_model`, `ottoman_label_from_case_endings_only_is_checked_by_model`, sözlük `langid_needs_its_scale_and_a_valid_body`). Önce kırmızı: koçanlı sürümde 3 test, ek kuralı kapatınca 1 test. Yok sayılan kabul testi `acceptance_set_gets_expected_labels` gerçek paketle (`OKUMAHANE_OTA_LEX`) geçti: 13/13 satır beklenen etiketi aldı (`fa-unlisted-de-nozwnj` ve `fa-university-nozwnj` dahil). `ota_eval` 26/26, `ota_lex_build` 5/5, `pytest tools/ota` 108/108. Clippy kendi dosyalarda temiz; `Cargo.lock` yeni paket 0.
+- Ölçüm (Mac, ölçüldü; yalnız yerel metin; eğitim/geliştirme/test sayfa düzeyinde ayrık; insan doğrulaması yok). Test: fa/ar/ur Vikipedi 2026-12 dökümünün orta bölümündeki maddeler (eğitimde olmayan sayfalar, kalıp taslaklar yinelenme süzgeciyle ayıklandı), Osmanlıca S1 (60 kelimelik pencereler ve satırlar), S3'ün 5 Arap harfli doğru metin sayfası, İntibâh/Mecelle/Rübâb IA OCR katmanının tek sayfaları (her 10'da biri). Kural tek başına → kural + model:
+
+  | Set | Satır | Doğru | Kararsız | Yanlış |
+  |---|---|---|---|---|
+  | Paragraf, tümü | 4 171 | %86,6 → %99,4 | %13,0 → %0,2 | %0,4 → %0,4 |
+  | Paragraf Farsça | 1 400 | %69,4 → %98,9 | %29,9 → %0,4 | %0,7 → %0,6 |
+  | Paragraf Arapça | 1 201 | %97,3 → %100 | %2,7 → %0 | %0 → %0 |
+  | Paragraf Urduca | 1 361 | %97,1 → %99,6 | %2,6 → %0,1 | %0,3 → %0,3 |
+  | Paragraf Osmanlıca (S1 59, S3 5, IA 145) | 209 | %71,8 → %98,1 | %26,3 → %0 | %1,9 → %1,9 |
+  | Tek satır, tümü | 7 436 | %15,9 → %96,7 | %84,0 → %2,6 | %0,1 → %0,7 |
+  | Tek satır Osmanlıca (S1 523, S3 49, IA 534) | 1 106 | %0 → %94,6 | %99,9 → %4,4 | %0,1 → %1,0 |
+
+  Kalan paragraf hataları kural kararlarıdır (IA OCR katmanında Arapça/Urduca çıkan 4 Osmanlıca sayfa, Arapça çıkan 9 Farsça madde); model kural kararını ezmez. Paragraf hedefi (≥ %95) tutuldu.
+- Alıntı (cümle) yoklaması, aynı test satırları: Osmanlıca satırda alıntı 0 → 4 / 1 106; Farsça satırda alıntı %62,7 → %83,2 (ilk 1 000); Arapça satırda %25,5 → %87,5 (ilk 1 000). S2 Akis uçtan uca (298 öğe, 237 satır) modelli ve modelsiz pakette aynı: CER 0,679 / katlamalı 0,667, alıntı satırı 2.
+- Paket (yüklenmedi): `ota_lex_v1.zip` 317 599 bayt, SHA-256 `57eed38c9469ad1052edfdb30ca56034c20e9bcd841133ee870305c39541b39f`, iki derleme aynı bayt, `unzip -t` temiz, açık bellek tahmini 2,04 MB. `langid.bin` 262 169 bayt, `ad53e094…a4d5`. Önceki aday `0384fe9f…4ba5` geçersiz; aynı girdiyle yeniden derlenince bayt bayt aynı çıktı (girdi doğrulandı).
+- Bekliyor: Kotlin tarafı `OtaEngine.detect` tüketimi (Task 15/17), Task 10 Step 6 algılama ölçümünün PDF metin katmanlı tam kitap turu, cihazda ölçüm, yayın onayı.
+
 ## 2026-12-25 — M5–M7 Task 5: AIDL kapalı, upstream ekleri Ayarlar > Gelişmiş altında (birim + emülatör kanıtı; Tab A9 bekliyor)
 - Değişiklik: `AidlTranslationService` dışa kapalı. Bağlantı açıcı, ekran çevirisi kutucuğu ve üç asistan hizmeti kapalı gelir; Ayarlar > Gelişmiş anahtarları `AdvancedComponents.sync` ile açar. Web çevirmeni, ekran çevirisi ve API sunucusu Gelişmiş kartına taşındı. El yazısı verisi ve Lisanslar üst düzeyde.
 - Testler (ilk tur, 332b07bf/f5c626ab/71f3b217): `ManifestExportsTest` KIRMIZI 4/4 → YEŞİL 4/4; `AdvancedComponentsTest` 5/5; `security.*` 11/11; tam birim 1668/1668; ktlint 0. Emülatör 5560 (API 35): `SettingsAdvancedInstrumentedTest` 3/3 + `AidlTranslationServiceInstrumentedTest` 4/4 (kabuk UID'inden başlatma reddedildi).
