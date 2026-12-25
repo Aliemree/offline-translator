@@ -9,6 +9,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -56,6 +58,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
@@ -66,6 +69,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -74,6 +78,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.davidv.translator.R
 import dev.davidv.translator.library.data.BookOrigin
 import dev.davidv.translator.library.narration.NarrationUiState
+import dev.davidv.translator.ui.components.FittingAlertDialog
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -94,7 +99,7 @@ private const val PDF_MIME = "application/pdf"
  * background ([nowPlaying]), a bar at the bottom names it with play/pause ([onPlayPause]) and a way
  * back into the book.
  */
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun LibraryScreen(
   viewModel: LibraryViewModel,
@@ -121,6 +126,7 @@ fun LibraryScreen(
   val pickBook = rememberBookPicker(viewModel)
 
   LibraryEventsEffect(viewModel, snackbarHost, openBook)
+  val actionsInBody = actionsOverflowTitle(hasScan = onScan != null)
 
   Scaffold(
     topBar = {
@@ -131,33 +137,18 @@ fun LibraryScreen(
             Icon(painterResource(R.drawable.arrow_back), contentDescription = stringResource(R.string.a11y_back))
           }
         },
-        actions = {
-          TextButton(
-            onClick = { pickBook() },
-            enabled = !state.importing,
-            modifier = Modifier.sizeIn(minHeight = MIN_TOUCH_TARGET).testTag("library-import"),
-          ) {
-            Icon(painterResource(R.drawable.add_material), contentDescription = null)
-            Spacer(Modifier.width(8.dp))
-            Text(stringResource(R.string.library_add_book), maxLines = 1)
-          }
-          if (onScan != null) {
-            TextButton(
-              onClick = onScan,
-              modifier = Modifier.sizeIn(minHeight = MIN_TOUCH_TARGET).testTag("library-scan"),
-            ) {
-              Icon(painterResource(R.drawable.photo_camera), contentDescription = null)
-              Spacer(Modifier.width(8.dp))
-              Text(stringResource(R.string.scan_title), maxLines = 1)
-            }
-          }
-        },
+        actions = { if (!actionsInBody) LibraryActions(state.importing, onAddBook = { pickBook() }, onScan = onScan) },
       )
     },
     snackbarHost = { SnackbarHost(snackbarHost) },
     bottomBar = { NowPlayingBar(nowPlaying, onPlayPause, openBook) },
   ) { padding ->
     Column(Modifier.fillMaxSize().padding(padding)) {
+      if (actionsInBody) {
+        FlowRow(Modifier.fillMaxWidth().padding(horizontal = 8.dp)) {
+          LibraryActions(state.importing, onAddBook = { pickBook() }, onScan = onScan)
+        }
+      }
       LibrarySearchField(
         queryText = queryText,
         onQueryChange = {
@@ -252,6 +243,62 @@ internal fun LibrarySearchField(
   )
 }
 
+/** "PDF ekle" and, when the scanner is offered, "Tara": icon and word, at least 48 dp high. */
+@Composable
+private fun LibraryActions(
+  importing: Boolean,
+  onAddBook: () -> Unit,
+  onScan: (() -> Unit)?,
+) {
+  TextButton(
+    onClick = onAddBook,
+    enabled = !importing,
+    modifier = Modifier.sizeIn(minHeight = MIN_TOUCH_TARGET).testTag("library-import"),
+  ) {
+    Icon(painterResource(R.drawable.add_material), contentDescription = null)
+    Spacer(Modifier.width(8.dp))
+    Text(stringResource(R.string.library_add_book), maxLines = 1)
+  }
+  if (onScan != null) {
+    TextButton(
+      onClick = onScan,
+      modifier = Modifier.sizeIn(minHeight = MIN_TOUCH_TARGET).testTag("library-scan"),
+    ) {
+      Icon(painterResource(R.drawable.photo_camera), contentDescription = null)
+      Spacer(Modifier.width(8.dp))
+      Text(stringResource(R.string.scan_title), maxLines = 1)
+    }
+  }
+}
+
+/**
+ * True when the title and the action words do not fit one top bar line at the current width and
+ * font size. The actions then move into a row of their own under the bar, so the title is never
+ * cut and the actions keep their words.
+ */
+@Composable
+private fun actionsOverflowTitle(hasScan: Boolean): Boolean {
+  val measurer = rememberTextMeasurer()
+  val density = LocalDensity.current
+  val widthDp = LocalConfiguration.current.screenWidthDp
+  val typography = MaterialTheme.typography
+  val title = stringResource(R.string.library_title)
+  val labels = listOfNotNull(stringResource(R.string.library_add_book), stringResource(R.string.scan_title).takeIf { hasScan })
+  return remember(widthDp, density, title, labels, typography) {
+    with(density) {
+      val titleDp = measurer.measure(title, typography.titleLarge).size.width.toDp().value
+      val actionsDp = labels.sumOf { (measurer.measure(it, typography.labelLarge).size.width.toDp().value + ACTION_CHROME_DP).toDouble() }
+      titleDp + actionsDp + BAR_CHROME_DP > widthDp
+    }
+  }
+}
+
+/** Padding, icon and gap of one icon-and-word text button, in dp. */
+private const val ACTION_CHROME_DP = 56f
+
+/** Navigation icon, title inset and end inset of the top bar, in dp. */
+private const val BAR_CHROME_DP = 80f
+
 /**
  * The delete confirmation for the book [pendingDelete] names, and the notice about a book whose
  * last opening ended the app.
@@ -266,11 +313,15 @@ internal fun LibraryDialogs(
   val target = items.firstOrNull { it.id == pendingDelete }
   if (pendingDelete != null && target == null) onPendingDeleteChange(null)
   if (target != null) {
-    AlertDialog(
+    FittingAlertDialog(
       onDismissRequest = { onPendingDeleteChange(null) },
-      title = { Text(stringResource(R.string.library_delete_title)) },
+      title = stringResource(R.string.library_delete_title),
       text = { Text(stringResource(R.string.library_delete_message, target.title)) },
-      confirmButton = {
+      buttons = {
+        TextButton(
+          onClick = { onPendingDeleteChange(null) },
+          modifier = Modifier.sizeIn(minHeight = MIN_TOUCH_TARGET).testTag("library-delete-cancel"),
+        ) { Text(stringResource(R.string.library_cancel)) }
         TextButton(
           onClick = {
             viewModel.delete(target.id)
@@ -278,12 +329,6 @@ internal fun LibraryDialogs(
           },
           modifier = Modifier.sizeIn(minHeight = MIN_TOUCH_TARGET).testTag("library-delete-confirm"),
         ) { Text(stringResource(R.string.library_delete)) }
-      },
-      dismissButton = {
-        TextButton(
-          onClick = { onPendingDeleteChange(null) },
-          modifier = Modifier.sizeIn(minHeight = MIN_TOUCH_TARGET).testTag("library-delete-cancel"),
-        ) { Text(stringResource(R.string.library_cancel)) }
       },
     )
   }

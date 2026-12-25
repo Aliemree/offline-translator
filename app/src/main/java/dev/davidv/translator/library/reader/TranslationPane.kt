@@ -108,6 +108,7 @@ import dev.davidv.translator.library.translate.PaneState
 import dev.davidv.translator.library.translate.TARGET_LANGUAGE_CODE
 import dev.davidv.translator.library.translate.TranslationStatus
 import dev.davidv.translator.localizedName
+import dev.davidv.translator.ui.components.FittingAlertDialog
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
@@ -446,29 +447,25 @@ internal fun PackDownloadDialog(
       MissingPackKind.TRANSLATION -> stringResource(R.string.pane_pack_confirm_translation, source)
       MissingPackKind.OCR -> stringResource(R.string.pane_pack_confirm_ocr, source)
     }
-  AlertDialog(
+  FittingAlertDialog(
     onDismissRequest = actions.onDismiss,
     modifier = Modifier.testTag("pane-pack-dialog"),
-    title = { Text(title) },
+    title = title,
     text = {
-      Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        // The size has a line of its own, so a wrapped title never leaves it alone on a line.
-        Text(stringResource(R.string.pane_pack_confirm_size, size), modifier = Modifier.testTag("pane-pack-size"))
-        if (offer.parts.size > 1) {
-          val names = offer.parts.joinToString(", ") { languageName(it.language) }
-          Text(stringResource(R.string.pane_pack_confirm_parts, names))
-        }
-        Text(stringResource(R.string.pane_pack_confirm_network))
+      // The size has a line of its own, so a wrapped title never leaves it alone on a line.
+      Text(stringResource(R.string.pane_pack_confirm_size, size), modifier = Modifier.testTag("pane-pack-size"))
+      if (offer.parts.size > 1) {
+        val names = offer.parts.joinToString(", ") { languageName(it.language) }
+        Text(stringResource(R.string.pane_pack_confirm_parts, names))
       }
+      Text(stringResource(R.string.pane_pack_confirm_network))
     },
-    confirmButton = {
-      TextButton(onClick = actions.onConfirm, modifier = Modifier.testTag("pane-pack-confirm").touchTarget()) {
-        Text(stringResource(R.string.pane_pack_download))
-      }
-    },
-    dismissButton = {
+    buttons = {
       TextButton(onClick = actions.onDismiss, modifier = Modifier.testTag("pane-pack-dismiss").touchTarget()) {
         Text(stringResource(R.string.pane_pack_not_now))
+      }
+      TextButton(onClick = actions.onConfirm, modifier = Modifier.testTag("pane-pack-confirm").touchTarget()) {
+        Text(stringResource(R.string.pane_pack_download))
       }
     },
   )

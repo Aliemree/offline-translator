@@ -43,6 +43,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -61,6 +62,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -76,6 +78,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogWindowProvider
 import androidx.lifecycle.Lifecycle
@@ -278,10 +281,12 @@ fun ReaderScreen(
         }
       },
       topBar = {
+        val chapter = ready?.let { chapterAt(toc, currentPage) }
         TopAppBar(
           title = {
-            if (ready != null) ReaderTitle(ready.title, chapterAt(toc, currentPage))
+            if (ready != null) ReaderTitle(ready.title, chapter)
           },
+          expandedHeight = readerBarHeight(chapter != null),
           navigationIcon = {
             IconButton(onClick = leave) {
               Icon(painterResource(R.drawable.arrow_back), contentDescription = stringResource(R.string.a11y_back))
@@ -684,6 +689,25 @@ private fun ReaderTitle(
     }
   }
 }
+
+/**
+ * The top bar height: the standard 64 dp, or more when the title and the chapter line need it at
+ * a large font, so the chapter line is never cut off at the bar's bottom.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun readerBarHeight(withChapter: Boolean): Dp {
+  if (!withChapter) return TopAppBarDefaults.TopAppBarExpandedHeight
+  val lines =
+    with(LocalDensity.current) {
+      MaterialTheme.typography.titleLarge.lineHeight
+        .toDp() + MaterialTheme.typography.bodySmall.lineHeight.toDp()
+    }
+  return maxOf(TopAppBarDefaults.TopAppBarExpandedHeight, lines + READER_BAR_PADDING)
+}
+
+/** Space above and below the two title lines in a grown top bar. */
+private val READER_BAR_PADDING = 12.dp
 
 /** The outline entry holding [page], or null for a book without an outline or a blank title. */
 private fun chapterAt(

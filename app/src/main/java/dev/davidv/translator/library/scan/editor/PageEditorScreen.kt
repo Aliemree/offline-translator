@@ -660,7 +660,9 @@ private fun PageActions(
     }
   } else {
     BoxWithConstraints(modifier) {
-      val perRow = if (maxWidth >= 480.dp) 6 else 3
+      // Each tile needs room for its longest word at the current font size; a word is never split.
+      val tileWidth = ACTION_TILE_MIN_WIDTH * LocalDensity.current.fontScale
+      val perRow = (maxWidth / tileWidth).toInt().coerceIn(1, if (maxWidth >= 480.dp) 6 else 3)
       Column(Modifier.fillMaxWidth()) {
         hint()
         FlowRow(
@@ -674,6 +676,9 @@ private fun PageActions(
     }
   }
 }
+
+/** The width a labelled action tile needs at font scale 1. */
+private val ACTION_TILE_MIN_WIDTH = 80.dp
 
 @Composable
 private fun ActionButton(

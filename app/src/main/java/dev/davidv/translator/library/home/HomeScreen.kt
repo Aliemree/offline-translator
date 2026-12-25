@@ -6,6 +6,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -70,7 +72,6 @@ import androidx.compose.ui.semantics.isTraversalGroup
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.traversalIndex
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -390,18 +391,20 @@ fun HomeContent(
   }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun HomeTopBar(onSettings: () -> Unit) {
-  Row(
+  // When the name and the settings button do not fit one line (a phone at a large font), the
+  // button wraps to a line of its own, so the name is never cut.
+  FlowRow(
     Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(start = 16.dp, end = 8.dp),
-    verticalAlignment = Alignment.CenterVertically,
+    verticalArrangement = Arrangement.Center,
   ) {
     Text(
       stringResource(R.string.app_name),
       style = MaterialTheme.typography.headlineSmall,
       maxLines = 1,
-      overflow = TextOverflow.Ellipsis,
-      modifier = Modifier.weight(1f).semantics { heading() },
+      modifier = Modifier.weight(1f).align(Alignment.CenterVertically).semantics { heading() },
     )
     // The visible word names the button; the icon alone is not known to every reader.
     TextButton(onClick = onSettings, modifier = Modifier.heightIn(min = 48.dp).testTag("home-settings")) {
