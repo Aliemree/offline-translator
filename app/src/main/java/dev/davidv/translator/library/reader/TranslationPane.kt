@@ -127,7 +127,7 @@ private val PAIR_GAP = 6.dp
 private val SENTENCE_PADDING = 4.dp
 
 /** Opacity of the narration color behind a sentence narration is still preparing. */
-private const val PENDING_NARRATION_ALPHA = 0.35f
+internal const val PENDING_NARRATION_ALPHA = 0.35f
 
 /**
  * A sentence narration was sent to but does not speak yet: a faint narration color with an

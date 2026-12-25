@@ -34,14 +34,14 @@ import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 
-private val DarkColorScheme =
+internal val DarkColorScheme =
   darkColorScheme(
     primary = Purple80,
     secondary = PurpleGrey80,
     tertiary = Pink80,
   )
 
-private val LightColorScheme =
+internal val LightColorScheme =
   lightColorScheme(
     primary = Purple40,
     secondary = PurpleGrey40,
@@ -59,7 +59,7 @@ val LocalAppSurfaces = staticCompositionLocalOf<AppSurfaces> { error("AppSurface
 // Cards must read as raised above the screen: in light that means whiter, in dark it means lighter than a near-black screen.
 private const val DARK_CARD_LIFT = 0.06f
 
-private fun appSurfacesFor(
+internal fun appSurfacesFor(
   colorScheme: ColorScheme,
   darkTheme: Boolean,
 ): AppSurfaces =
