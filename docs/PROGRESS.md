@@ -496,6 +496,8 @@ Kaynak: `.superpowers/sdd/2026-12-23-m3-m4-narration/` (defter, görev raporlar�
 - Bekliyor: Tab A9'da Lisanslar ekranı turu.
 - Düzeltme turu 1 (14 bulgu): crate başına lisans dosyaları ve gömülü C/C++ kodu (zstd, FreeType, MNN 3rd_party, slimt/ruy/cpuinfo/sentencepiece/protobuf-lite) `rust-crates.txt`'te; betik libmodel_converter.so kökünü de tarar (333 crate); libc++_shared.so satırı (`llvm-libcxx`); slimt GPL-2.0-or-later (COPYRIGHT asset'i); kaynak bağlantısı çatal deposu; doğrulanamayan satırda lisans alanı boş, durum yalnız `verified`'dan; notlar en+tr; okunamayan asset günlüğe yazılır ve hata satırı gösterir; FreeType kredi satırı yılıyla. `LicenseIndexTest` yeni 4 testle 11 test: eski asset'lerle 6/11 kırmızı → 11/11 yeşil; security 11/11; `detektHardcodedStrings` yeşil; ktlint 0. `LicensesScreenTest` 3/3 emulator-5560 (4 ardışık koşu yeşil; ilk koşuda büyük metin bölmesi hazır olmadan kaydırma → bekleme eklendi). Tur `19-lisanslar/duzeltme-1/` İngilizce tablet yatay: İngilizce notlar, tek durum satırı, slimt COPYRIGHT, crate listesi.
 - Yayın engelleyici (DECISIONS): Tarkka lisanssız; APK'nın kaynak commit'i çatal deposunda herkese açık ve etiketli olmalı (push kullanıcı izniyle).
+- Düzeltme turu 2 (10 bulgu): AAR yerel kütüphaneleri envanterde (`libjnidispatch.so` → jna, libffi MIT bildirimi `jna.txt`'te; `libimage_processing_util_jni.so` → androidx + libyuv; `libandroidx.graphics.path.so` → androidx); `LicenseIndexTest` çalışma zamanı AAR'larının `jni/` girdilerini Gradle önbelleğinden okur. `rust-crates` notu tarkka istisnasıyla başlar (test). okumahane notu bugünkü durumu söyler. `worksOffline` diğer sesler bölmesinin açıldığını doğrular; eksik index.json için Robolectric testi. Gelişmiş ekleri yorumu düzeltildi (DECISIONS). Room değişikliği yok.
+- Bekliyor (açık): Türkçe düzeltme turu ekran turu (uiautomator zaman aşımı, host yükü ~50); Tab A9 turu.
 
 ## 2026-12-25 — Osmanlıca O2 Task 13: Latin aktarım motoru (Mac birim + Mac ölçüm; cihaz değil)
 - `ota/translit.rs` + `ota/engine.rs`: uniffi `OtaEngine` (`open`, `set_user_lexicon`, `set_placeholder`, `sentence`, `lexicon_version`, `hit_rate`). Katmanlar: kullanıcı → tamlama → sözlük → kök + ek → harf kuralı; izafet ikizi × 0,6; sayı ve Arap noktalaması Latin'e; Arapça/Farsça alıntı olduğu gibi; okunamayan kelimeye aday yok, yer tutucu. `modern = latin` (Task 16 doldurur).
@@ -506,7 +508,16 @@ Kaynak: `.superpowers/sdd/2026-12-23-m3-m4-narration/` (defter, görev raporlar�
   | Set | Paket | Boyut | Hatalı OK | CER | CER (katlamalı) | OK / CHECK / GUESS | Kapsam | Etiket |
   |---|---|---|---|---|---|---|---|---|
   | S5a | ölçüm paketi (S5a'sız) | 1 021 kelime | 1/2 (%50); tüm kelimelerin %0,10'u | 0,412 | 0,301 | %0,2 / %3,1 / %96,7 | %3,3 | CC BY-SA, insan doğrulaması yok |
-  | S2 Akis uçtan uca | yayın adayı | 298 satır | — | 0,680 | 0,667 | belirteç %5,9 / %31,8 / %62,3 | %22,2 belirteç | Apache-2.0; `arabic-v5`; 43 ms/satır |
+  | S2 Akis uçtan uca | yayın adayı | 298 satır | — | 0,680 | 0,667 | belirteç (noktalama ve sayı dahil) %5,9 / %31,8 / %62,3 | %22,2 belirteç | Apache-2.0; `arabic-v5`; 43 ms/satır |
 
 - S5a kapısı (hatalı OK ≤ %5) geçmedi; katlamalı CER hedefi (≤ %8) tutmadı. S5a kelimeleri ölçüm paketinde yok, OK yalnız ek çözümlemesinden gelebilir. Hata ayıklamayla üç ek kuralı düzeltildi (tek harfli ek OK değil, zamir n iyelik ister, basılı گ ek kefi değil): hatalı OK 9/14 → 1/2. Kalan hata ek tablosunda fiil eki olmamasından (DECISIONS).
 - Bekliyor: Kotlin tarafı (Task 15/17), fiil ekleri (Task 12 verisi), gerçek metinde Latin doğru metinli hatalı OK ölçümü, cihazda ölçüm.
+- Düzeltme turu 1 (Mac birim + Mac ölçüm; cihaz değil): kanıtsız kayıt (frekans 0, kapalı sınıf değil) ve büyük harfli okunuş OK vermez; iki ünsüzlü Arapça/Farsça köke dar ünlü (şehirde); kapalı sınıf eki önceki kelimenin ünlüsünü alır (kitap da, göre dir); kısa Arapça kaide alıntı (CHECK); aday listesi 4'e kesildikten sonra düzeltme; yön denetim karakterleri ve harfsiz işaretler belirteç değil; uzun girdide doğrusal maliyet. Kapalı sınıf listesi 44 → 70 satır. Testler: `ota::translit` 29 (yeni 8 testin 8'i ilk koşuda kırmızı; ek-fiil sırası mutasyonla kırmızı), `ota::` 125 geçti / 3 yok sayıldı, `ota_eval` 26/26, `pytest tools/ota` 106/106, clippy kendi kodunda temiz.
+- Ölçüm (Mac, ölçüldü; yeni paketler, yüklenmedi):
+
+  | Set | Paket | Boyut | Hatalı OK | CER | CER (katlamalı) | OK / CHECK / GUESS | Kapsam | Etiket |
+  |---|---|---|---|---|---|---|---|---|
+  | S5a (yeni çekiliş, eskiyle 236 ortak) | ölçüm paketi `8609b7e7…2081` | 1 016 kelime | OK kelime yok | 0,405 | 0,295 | %0 / %4,1 / %95,9 | %4,1 | CC BY-SA, insan doğrulaması yok |
+  | S2 Akis uçtan uca | yayın adayı `662665df…1388` | 298 satır | — | 0,682 | 0,669 | kelime %2,9 / %33,1 / %63,9 | sözlük %16,2 + ek %7,2 belirteç | Apache-2.0; `arabic-v5`; 302 ms/satır (host yükü ~80) |
+
+- S5a kapısı geçmedi (OK kelime yok); kapının yeniden tanımı kullanıcı/denetleyici kararı bekliyor (DECISIONS).

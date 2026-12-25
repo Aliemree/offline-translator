@@ -105,7 +105,7 @@ use bindings::book_ocr::restore_eastern_digit_runs;
 use bindings::ota::normalize::{eval_normalize, fold_latin_circumflex, fold_presentation_forms};
 use bindings::ota::ocr::{OK_THRESHOLD, OtaOcrModels, recognize_ottoman_page_with_gaps};
 use bindings::ota::engine::OtaEngine;
-use bindings::ota::translit::{OcrWordSpan, OtaLevel, OtaSource, OtaToken};
+use bindings::ota::translit::{OcrWordSpan, OtaLevel, OtaSentence, OtaSource, OtaToken};
 use bindings::scan::{CancelToken, RecognizedPage, RecognizedWord, WordLevel};
 use serde_json::{Value, json};
 use translator::PpocrScript;
@@ -1246,6 +1246,40 @@ fn line_sentence(words: &[RecognizedWord]) -> (String, Vec<OcrWordSpan>) {
     (text, spans)
 }
 
+/// The sentence's Latin text with the capital the engine gave its first
+/// word undone (Turkish İ → i, I → ı), unless the chosen reading itself is
+/// capitalised (a name).
+fn lower_line_start(s: &OtaSentence) -> String {
+    let first = s
+        .tokens
+        .iter()
+        .zip(&s.latin_ranges)
+        .find(|(t, r)| t.source != OtaSource::Punct && r.end > r.start);
+    let Some((t, r)) = first else {
+        return s.latin.clone();
+    };
+    let reading = t.latin.get(t.chosen as usize).map_or("", |c| c.text.as_str());
+    if r.start != 0
+        || reading.chars().next().is_some_and(char::is_uppercase)
+        || !matches!(
+            t.source,
+            OtaSource::Lexicon | OtaSource::Morph | OtaSource::Rule | OtaSource::User
+        )
+    {
+        return s.latin.clone();
+    }
+    let mut chars = s.latin.chars();
+    let Some(c) = chars.next() else {
+        return String::new();
+    };
+    let lower: String = match c {
+        'İ' => "i".to_string(),
+        'I' => "ı".to_string(),
+        c => c.to_lowercase().collect(),
+    };
+    lower + chars.as_str()
+}
+
 /// `--mode e2e`: page image → strip-path recognition → transliteration,
 /// compared with Latin ground truth. Numbers only in the report.
 fn run_e2e(args: &Args) -> Result<Value, String> {
@@ -1264,6 +1298,7 @@ fn run_e2e(args: &Args) -> Result<Value, String> {
     let mut times = Vec::new();
     let mut per_item = Vec::new();
     let mut levels: BTreeMap<&'static str, usize> = BTreeMap::new();
+    let mut word_levels: BTreeMap<&'static str, usize> = BTreeMap::new();
     let mut sources: BTreeMap<&'static str, usize> = BTreeMap::new();
     for item in &items {
         let gt_raw =
@@ -1276,7 +1311,7 @@ fn run_e2e(args: &Args) -> Result<Value, String> {
             &CancelToken::new(),
         )
         .map_err(|e| format!("{}: {e}", item.image.display()))?;
-        let mut latin = Vec::new();
+        let mut latin: Vec<String> = Vec::new();
         for line in &page.lines {
             let (text, spans) = line_sentence(&line.words);
             if text.is_empty() {
@@ -1284,16 +1319,27 @@ fn run_e2e(args: &Args) -> Result<Value, String> {
             }
             let s = engine.sentence(text, spans, vec![], false);
             for tok in &s.tokens {
+                let level = match tok.level {
+                    OtaLevel::Ok => "ok",
+                    OtaLevel::Check => "check",
+                    OtaLevel::Guess => "guess",
+                };
                 *sources.entry(source_name(tok.source)).or_default() += 1;
-                *levels
-                    .entry(match tok.level {
-                        OtaLevel::Ok => "ok",
-                        OtaLevel::Check => "check",
-                        OtaLevel::Guess => "guess",
-                    })
-                    .or_default() += 1;
+                *levels.entry(level).or_default() += 1;
+                if !matches!(tok.source, OtaSource::Punct | OtaSource::Number) {
+                    *word_levels.entry(level).or_default() += 1;
+                }
             }
-            latin.push(s.latin);
+            // A recognized line is not a sentence: the engine's capital
+            // stands only where the previous line ended one.
+            let continues = latin
+                .last()
+                .is_some_and(|prev| !prev.trim_end().ends_with(['.', '!', '?', ':']));
+            latin.push(if continues {
+                lower_line_start(&s)
+            } else {
+                s.latin
+            });
         }
         let ms = t.elapsed().as_secs_f64() * 1000.0;
         times.push(ms);
@@ -1313,14 +1359,10 @@ fn run_e2e(args: &Args) -> Result<Value, String> {
         hyps_f.push(hyp_f);
     }
     let tokens: usize = levels.values().sum();
-    let share = |m: &BTreeMap<&'static str, usize>| -> serde_json::Map<String, Value> {
+    let words: usize = word_levels.values().sum();
+    let share = |m: &BTreeMap<&'static str, usize>, n: usize| -> serde_json::Map<String, Value> {
         m.iter()
-            .map(|(k, v)| {
-                (
-                    k.to_string(),
-                    finite_or_null(*v as f64 / tokens.max(1) as f64),
-                )
-            })
+            .map(|(k, v)| (k.to_string(), finite_or_null(*v as f64 / n.max(1) as f64)))
             .collect()
     };
     Ok(json!({
@@ -1338,8 +1380,10 @@ fn run_e2e(args: &Args) -> Result<Value, String> {
         "cer_folded": finite_or_null(set_rate(&gts_f, &hyps_f, metrics::cer, char_count)),
         "wer_folded": finite_or_null(set_rate(&gts_f, &hyps_f, metrics::wer, word_count)),
         "tokens": tokens,
-        "token_levels": share(&levels),
-        "token_sources": share(&sources),
+        "token_levels": share(&levels, tokens),
+        "token_sources": share(&sources, tokens),
+        "word_tokens": words,
+        "word_levels": share(&word_levels, words),
         "ms_per_page": finite_or_null(mean(&times)),
         "peak_rss_mb": peak_rss_mb().map(finite_or_null).unwrap_or(Value::Null),
         "per_item": per_item,
@@ -1380,13 +1424,14 @@ fn main() -> ExitCode {
             }
             if args.mode == Mode::E2e {
                 println!(
-                    "{} items, label {}: CER {} WER {} CER(folded) {} WER(folded) {} ms/page {}",
+                    "{} items, label {}: CER {} WER {} CER(folded) {} WER(folded) {} word levels {} ms/page {}",
                     report["items"],
                     report["label"],
                     report["cer"],
                     report["wer"],
                     report["cer_folded"],
                     report["wer_folded"],
+                    report["word_levels"],
                     report["ms_per_page"],
                 );
                 return ExitCode::SUCCESS;
@@ -1498,6 +1543,43 @@ mod tests {
         assert_eq!(text, "کتاب قلم");
         assert_eq!(spans.len(), 2);
         assert_eq!((spans[1].start, spans[1].end, spans[1].level), (5, 8, WordLevel::Unreadable));
+    }
+
+    #[test]
+    fn continued_line_loses_only_the_engine_capital() {
+        use bindings::ota::detect::QuoteKind;
+        use bindings::ota::translit::{OtaCandidate, TextRange};
+        let sentence = |latin: &str, reading: &str| {
+            let n = latin.split(' ').next().unwrap().encode_utf16().count() as u32;
+            OtaSentence {
+                tokens: vec![OtaToken {
+                    index: 0,
+                    src_start: 0,
+                    src_end: 4,
+                    form: String::new(),
+                    latin: vec![OtaCandidate {
+                        text: reading.to_string(),
+                        score: 1.0,
+                        stem: None,
+                        suffixes: vec![],
+                        lex_id: None,
+                    }],
+                    chosen: 0,
+                    source: OtaSource::Lexicon,
+                    level: OtaLevel::Ok,
+                    ocr_level: WordLevel::Ok,
+                }],
+                latin: latin.to_string(),
+                latin_ranges: vec![TextRange { token: 0, start: 0, end: n }],
+                modern: latin.to_string(),
+                modern_ranges: vec![],
+                modern_replaced: vec![],
+                quote: QuoteKind::None,
+            }
+        };
+        assert_eq!(lower_line_start(&sentence("İş kitap", "iş")), "iş kitap");
+        assert_eq!(lower_line_start(&sentence("Işık", "ışık")), "ışık");
+        assert_eq!(lower_line_start(&sentence("Ahmed geldi", "Ahmed")), "Ahmed geldi");
     }
 
     #[test]
