@@ -14,6 +14,7 @@ import dev.davidv.translator.library.data.ScanSessionEntity
 import dev.davidv.translator.library.scan.engine.ScanEngine
 import dev.davidv.translator.library.scan.export.ExportFailure
 import dev.davidv.translator.library.scan.export.ExportProgress
+import dev.davidv.translator.library.scan.export.ScanExportRunner
 import dev.davidv.translator.library.scan.lexicon.CerWer
 import dev.davidv.translator.library.scan.lexicon.CorrectionMemory
 import dev.davidv.translator.library.scan.lexicon.LocalAccuracy
@@ -104,6 +105,7 @@ data class ReviewUiState(
   val savedLine: SavedLine? = null,
   val hasBook: Boolean = false,
   val rewrite: RewriteState = RewriteState.IDLE,
+  val rewriteStoppable: Boolean = false,
   val textModeAvailable: Boolean = false,
 ) {
   /** The box of the selected word, for the highlight on the image. */
@@ -112,10 +114,11 @@ data class ReviewUiState(
 }
 
 /**
- * Where writing the book's PDF again stands; [DONE], [FAILED] and [NO_SPACE] (the device's storage
- * is too full for the new PDF) last until the next request. A stopped rewrite returns to [IDLE].
+ * Where writing the book's PDF again stands; [DONE], [FAILED], [NO_SPACE] (the device's storage
+ * is too full for the new PDF) and [STOPPED] (the reader stopped it; the book is unchanged) last
+ * until the screen has shown them.
  */
-enum class RewriteState { IDLE, RUNNING, DONE, FAILED, NO_SPACE }
+enum class RewriteState { IDLE, RUNNING, DONE, FAILED, NO_SPACE, STOPPED }
 
 /** Writes a finished session's book again ([dev.davidv.translator.library.scan.export.ScanExportRunner.startRewrite]). */
 interface ReviewRewrite {
@@ -194,6 +197,10 @@ class ReviewViewModel(
   private var stateSaveFailed = false
   private var savedLine: SavedLine? = null
   private var rewrite = RewriteState.IDLE
+
+  // Whether the running rewrite can still be stopped: not once the new PDF is checked and replaces
+  // the book's file, and not while a stop is under way.
+  private var rewriteStoppable = false
   private var rewriteJob: Job? = null
   private var textMode = false
 
@@ -370,6 +377,7 @@ class ReviewViewModel(
       if (owner.bookId == null || rewrite == RewriteState.RUNNING) return@enqueue
       if (!runner.start(owner.id)) return@enqueue
       rewrite = RewriteState.RUNNING
+      rewriteStoppable = false
       publish()
       rewriteJob?.cancel()
       rewriteJob =
@@ -381,13 +389,23 @@ class ReviewViewModel(
                 is ExportProgress.Failed ->
                   when (progress.reason) {
                     ExportFailure.NO_SPACE -> RewriteState.NO_SPACE
-                    ExportFailure.CANCELLED -> RewriteState.IDLE
+                    ExportFailure.CANCELLED -> RewriteState.STOPPED
                     else -> RewriteState.FAILED
                   }
-                else -> return@collect
+                else -> {
+                  val stoppable = ScanExportRunner.stoppable(progress)
+                  enqueue {
+                    if (rewrite == RewriteState.RUNNING && rewriteStoppable != stoppable) {
+                      rewriteStoppable = stoppable
+                      publish()
+                    }
+                  }
+                  return@collect
+                }
               }
             enqueue {
               rewrite = next
+              rewriteStoppable = false
               publish()
             }
             rewriteJob?.cancel()
@@ -399,13 +417,16 @@ class ReviewViewModel(
   fun cancelRewrite() =
     enqueue {
       val owner = session ?: return@enqueue
-      if (rewrite == RewriteState.RUNNING) rewriter?.cancel(owner.id)
+      if (rewrite == RewriteState.RUNNING && rewriteStoppable && rewriter?.cancel(owner.id) == true) {
+        rewriteStoppable = false
+        publish()
+      }
     }
 
   /** Clears a finished rewrite's result after the screen showed it. */
   fun rewriteShown() =
     enqueue {
-      if (rewrite == RewriteState.DONE || rewrite == RewriteState.FAILED || rewrite == RewriteState.NO_SPACE) {
+      if (rewrite != RewriteState.IDLE && rewrite != RewriteState.RUNNING) {
         rewrite = RewriteState.IDLE
         publish()
       }
@@ -647,6 +668,7 @@ class ReviewViewModel(
         savedLine = savedLine,
         hasBook = session?.bookId != null && rewriter != null,
         rewrite = rewrite,
+        rewriteStoppable = rewriteStoppable,
         textModeAvailable = textMode,
       )
   }

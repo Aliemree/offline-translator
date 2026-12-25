@@ -647,7 +647,7 @@ class ReviewViewModelTest {
     }
 
   @Test
-  fun rewriteOnAFullDiskSaysSoAndAStopReturnsToIdle() {
+  fun rewriteOnAFullDiskSaysSoAndAStopIsReportedOnce() {
     val rewrite = FakeRewrite()
     val vm = bookViewModel(rewrite)
     assertTrue(vm.idle().hasBook)
@@ -661,13 +661,42 @@ class ReviewViewModelTest {
 
     vm.updatePdf()
     vm.awaitRewrite(RewriteState.RUNNING)
+    vm.awaitStoppable(true)
     vm.cancelRewrite()
-    vm.awaitRewrite(RewriteState.IDLE)
+    vm.awaitRewrite(RewriteState.STOPPED)
     assertEquals(listOf(session.id), rewrite.cancelled)
+    vm.rewriteShown()
+    vm.awaitRewrite(RewriteState.IDLE)
 
     vm.updatePdf()
     vm.awaitRewrite(RewriteState.RUNNING)
     rewrite.progress.value = ExportProgress.Failed(ExportFailure.WRITE_FAILED)
     vm.awaitRewrite(RewriteState.FAILED)
+  }
+
+  private fun ReviewViewModel.awaitStoppable(wanted: Boolean): ReviewUiState =
+    runBlocking {
+      withTimeout(5_000) {
+        while (idle().rewriteStoppable != wanted) delay(10)
+      }
+      state.value
+    }
+
+  @Test
+  fun rewriteThatReplacesTheBookOffersNoStop() {
+    val rewrite = FakeRewrite()
+    val vm = bookViewModel(rewrite)
+
+    vm.updatePdf()
+    vm.awaitRewrite(RewriteState.RUNNING)
+    vm.awaitStoppable(true)
+    // The new PDF is written; it is now checked and replaces the book's file.
+    rewrite.progress.value = ExportProgress.Page(1, 1, ExportStage.VERIFYING)
+    vm.awaitStoppable(false)
+    vm.cancelRewrite()
+    runBlocking { vm.awaitIdle() }
+
+    assertTrue(rewrite.cancelled.isEmpty())
+    assertEquals(RewriteState.RUNNING, vm.idle().rewrite)
   }
 }

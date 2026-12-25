@@ -39,6 +39,7 @@ import org.robolectric.annotation.GraphicsMode
 import java.io.ByteArrayInputStream
 import java.io.File
 import java.io.InputStream
+import java.io.RandomAccessFile
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
@@ -738,6 +739,51 @@ class LibraryRepositoryTest {
       assertArrayEquals(pdfBytes("a"), failing.bookFile(before).readBytes())
       assertEquals(0.5f, failing.position(id)!!.pageOffsetFraction)
       assertTrue(heard.isEmpty())
+      assertEquals(setOf("$id.pdf", "${id}_cover.png"), files().toSet())
+    }
+
+  @Test
+  fun replaceListenersGetATimeTakenAfterTheMove() =
+    runBlocking {
+      var movedAt = 0L
+      val timed =
+        replacingRepo { from, to ->
+          from.renameTo(to).also { movedAt = System.nanoTime() }
+        }
+      val id =
+        timed.import(
+          { ByteArrayInputStream(pdfBytes("a")) },
+          "Kitap.pdf",
+          null,
+          "Kitap",
+        ).let { (it as ImportResult.Imported).bookId }
+      var heard = 0L
+      timed.addReplaceListener { _, replacedAt -> heard = replacedAt }
+
+      assertEquals(ReplaceResult.Replaced, timed.replaceScanFile(id, tempPdf("b")))
+
+      // An opening that started while the file moved is older than the time the listeners get.
+      assertTrue(heard >= movedAt)
+    }
+
+  @Test
+  fun replaceWithoutRoomForTheCopiesFailsAsOutOfSpaceBeforeWriting() =
+    runBlocking {
+      val id = importedId(pdfBytes("a"))
+      val before = repo.book(id)!!
+      // A sparse file larger than the free space: its length counts, its blocks are not written.
+      val huge = folder.newFile("huge.pdf")
+      RandomAccessFile(huge, "rw").use { it.setLength(booksDir.usableSpace + 1) }
+      val heard = mutableListOf<String>()
+      repo.addReplaceListener { bookId, _ -> heard += bookId }
+
+      val result = repo.replaceScanFile(id, huge)
+
+      assertTrue((result as ReplaceResult.Failed).e.message!!.contains("ENOSPC"))
+      assertEquals(before, repo.book(id))
+      assertArrayEquals(pdfBytes("a"), repo.bookFile(before).readBytes())
+      assertTrue(heard.isEmpty())
+      assertFalse(huge.exists())
       assertEquals(setOf("$id.pdf", "${id}_cover.png"), files().toSet())
     }
 

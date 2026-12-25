@@ -90,8 +90,9 @@ class LibraryRepository(
   /**
    * Calls [listener] after every successful [replaceScanFile], once the new file and its row are
    * stored, so state kept for the old file elsewhere (open documents, page text sources) is dropped.
-   * `replacedAt` is the [System.nanoTime] taken just before the new file moved into place: a
-   * document opened after it may already read the new file.
+   * `replacedAt` is the [System.nanoTime] taken once the new file is in place: a document whose
+   * opening started after it reads the new file, and one that started before it may hold the old
+   * file, including an opening that overlapped the move.
    */
   fun addReplaceListener(listener: suspend (bookId: String, replacedAt: Long) -> Unit) {
     replaceListeners += listener
@@ -302,7 +303,9 @@ class LibraryRepository(
    * Replaces the file of book [bookId] with [tempFile], a PDF the app wrote again from the book's
    * scan, keeping the book's id, title, file name, reading position and bookmarks.
    *
-   * Under the storage lock the new file is hashed, opened for its page count, copied next to the
+   * Under the storage lock the free space is checked first: room for [tempFile] and the old file
+   * again, as both may be copied, or the replacement fails as out of space before anything is
+   * written. Then the new file is hashed, opened for its page count, copied next to the
    * book when it lies elsewhere, and synced, and the old file gets a second name (a hard link, or a
    * copy where links are not possible). One database transaction then records the new hash, size
    * and page count (incrementing `textRevision`), sets [originMeta] when given, moves the reading
@@ -339,6 +342,10 @@ class LibraryRepository(
     val previous = File(booksDir, "$TMP_PREFIX${bookId}_previous.pdf")
     return try {
       val book = bookDao.getById(bookId) ?: return ReplaceResult.NotFound
+      // The staged copy and the old file's second name may both be full copies (Android refuses
+      // hard links in app storage), so their room is checked before a byte is written.
+      val needed = tempFile.length() + bookFile(book).length() + MIN_FREE_BYTES
+      if (booksDir.usableSpace < needed) throw IOException("ENOSPC: $needed bytes needed to replace the book file")
       val sha =
         when (val copied = copyAndHash({ tempFile.inputStream() }, staged)) {
           is Copy.Done -> copied.sha256
@@ -364,8 +371,8 @@ class LibraryRepository(
               db.pageTextDao().deleteForBook(bookId)
               db.segmentTranslationDao().deleteForBook(bookId)
               // Last, so a failed rename rolls the row back and the old file stays.
-              onRenamed(System.nanoTime())
               if (!renameFile(staged, target)) throw IOException("Cannot move the new file into place")
+              onRenamed(System.nanoTime())
               true
             }
           } catch (e: Exception) {

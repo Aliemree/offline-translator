@@ -265,15 +265,24 @@ class ReaderViewModel(
   private suspend fun reopen() {
     val ready = _state.value as? ReaderUiState.Ready ?: return
     val book = repository.book(bookId) ?: return
-    val offset =
+    val pendingPosition =
       synchronized(pendingLock) {
         debounceJob?.cancel()
         debounceJob = null
-        takePending()?.second
-      } ?: savedStateHandle.get<Float>(KEY_OFFSET) ?: 0f
+        takePending()
+      }
+    val offset = pendingPosition?.second ?: savedStateHandle.get<Float>(KEY_OFFSET) ?: 0f
     document?.let { documents.forget(bookId, it) }
     val opened = documents.acquire(bookId)
     if (opened !is PdfOpenResult.Opened) {
+      // The page turned to in the last debounce window is still stored, on the page of the new
+      // file that shows the same scan page.
+      pendingPosition?.let { (page, fraction) ->
+        val before = openedMeta
+        val after = ScanOriginMeta.decode(book.originMeta)
+        val moved = if (before != null && after != null) after.pageFor(before, page) else null
+        persistScope.launch { write((moved ?: page) to fraction) }
+      }
       document?.close()
       document = null
       _state.value = ReaderUiState.Error(ReaderError.FileMissingOrUnreadable)

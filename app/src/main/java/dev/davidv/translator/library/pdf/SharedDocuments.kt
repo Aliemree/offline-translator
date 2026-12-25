@@ -48,10 +48,11 @@ class SharedDocuments(
   }
 
   /**
-   * Makes the next [acquire] of [bookId] open the book's file again, for a file replaced in place
-   * at [replacedAt] ([System.nanoTime]). Only a document whose opening started before that time is
-   * forgotten: one opened later may already read the new file and stays shared. Leases already
-   * taken keep the document they have; it closes when the last of them is released.
+   * Makes the next [acquire] of [bookId] open the book's file again, for a file that was in place
+   * at [replacedAt] ([System.nanoTime], taken after the move). A document whose opening started
+   * before that time is forgotten, an opening that overlapped the move included; one started later
+   * reads the new file and stays shared. Leases already taken keep the document they have; it
+   * closes when the last of them is released.
    */
   fun forget(
     bookId: String,

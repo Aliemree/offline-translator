@@ -179,6 +179,7 @@ internal fun ReviewContent(
   val rewriteDone = stringResource(R.string.scan_rewrite_done)
   val rewriteFailed = stringResource(R.string.scan_rewrite_failed)
   val noSpace = stringResource(R.string.scan_rewrite_no_space)
+  val stopped = stringResource(R.string.scan_rewrite_stopped)
   val currentBack by rememberUpdatedState(onBack)
   LaunchedEffect(state.rewrite) {
     when (state.rewrite) {
@@ -190,8 +191,13 @@ internal fun ReviewContent(
         onRewriteShown()
         currentBack()
       }
-      RewriteState.FAILED, RewriteState.NO_SPACE -> {
-        val message = if (state.rewrite == RewriteState.NO_SPACE) noSpace else rewriteFailed
+      RewriteState.FAILED, RewriteState.NO_SPACE, RewriteState.STOPPED -> {
+        val message =
+          when (state.rewrite) {
+            RewriteState.NO_SPACE -> noSpace
+            RewriteState.STOPPED -> stopped
+            else -> rewriteFailed
+          }
         snackbar.showSnackbar(message, withDismissAction = true, duration = SnackbarDuration.Long)
         onRewriteShown()
       }
@@ -295,8 +301,12 @@ private fun RewriteBar(
           style = MaterialTheme.typography.bodyLarge,
           modifier = Modifier.weight(1f).testTag("review-rewriting"),
         )
-        TextButton(onClick = onCancel, modifier = Modifier.heightIn(min = 48.dp).testTag("review-rewrite-cancel")) {
-          Text(stringResource(R.string.scan_cancel))
+        // Once the new PDF is checked and replaces the book, the update can no longer be stopped,
+        // so the button is not offered then.
+        if (state.rewriteStoppable) {
+          TextButton(onClick = onCancel, modifier = Modifier.heightIn(min = 48.dp).testTag("review-rewrite-cancel")) {
+            Text(stringResource(R.string.scan_cancel))
+          }
         }
       } else {
         Button(onClick = onUpdatePdf, modifier = Modifier.heightIn(min = 48.dp).testTag("review-update-pdf")) {

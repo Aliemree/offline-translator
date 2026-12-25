@@ -28,6 +28,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
@@ -50,6 +51,7 @@ import dev.davidv.translator.library.scan.recognize.RecognizedPageJson
 import dev.davidv.translator.library.scan.review.ReviewContent
 import dev.davidv.translator.library.scan.review.ReviewScreen
 import dev.davidv.translator.library.scan.review.ReviewUiState
+import dev.davidv.translator.library.scan.review.RewriteState
 import dev.davidv.translator.library.scan.review.ReviewViewModel
 import dev.davidv.translator.library.scan.review.SavedLine
 import dev.davidv.translator.library.scan.review.WordRef
@@ -305,6 +307,24 @@ class ReviewScreenTest {
     compose.onNodeWithTag("review-edit-0").performClick()
     restoration.emulateSavedInstanceStateRestore()
     compose.onNodeWithTag("review-line-field-0").assertIsDisplayed()
+  }
+
+  @Test
+  fun updateOffersStopOnlyWhileItCanStop() {
+    var state by mutableStateOf(staticState().copy(hasBook = true, rewrite = RewriteState.RUNNING, rewriteStoppable = true))
+    compose.setContent {
+      Box(Modifier.requiredSize(1280.dp, 800.dp)) { ReviewContent(state, {}, { _, _ -> }, { _, _ -> }, {}, {}, {}, { _, _ -> }, {}, {}) }
+    }
+    compose.onNodeWithTag("review-rewriting").assertIsDisplayed()
+    compose.onNodeWithTag("review-rewrite-cancel").assertIsDisplayed()
+    // The new PDF is being checked and replaces the book: a stop would no longer be honoured.
+    state = state.copy(rewriteStoppable = false)
+    compose.waitForIdle()
+    compose.onNodeWithTag("review-rewriting").assertIsDisplayed()
+    assertTrue(compose.onAllNodesWithTag("review-rewrite-cancel").fetchSemanticsNodes().isEmpty())
+    // A stopped update says so, and the book is unchanged.
+    state = state.copy(rewrite = RewriteState.STOPPED)
+    compose.onNodeWithText(string(R.string.scan_rewrite_stopped)).assertIsDisplayed()
   }
 
   @Test

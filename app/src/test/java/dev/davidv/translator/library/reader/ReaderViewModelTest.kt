@@ -102,6 +102,9 @@ class ReaderViewModelTest {
   private lateinit var repo: LibraryRepository
   private lateinit var documents: SharedDocuments
   private val opens = AtomicInteger()
+
+  // When set, every later opening of the book file fails as an unreadable file does.
+  @Volatile private var openFails = false
   private val closes = AtomicInteger()
   private lateinit var preferences: ReaderPreferences
   private val bookId = "book-1"
@@ -118,7 +121,7 @@ class ReaderViewModelTest {
         db,
         PdfOpener {
           opens.incrementAndGet()
-          PdfOpenResult.Opened(FakeHandle(onClose = { closes.incrementAndGet() }))
+          if (openFails) PdfOpenResult.Unreadable else PdfOpenResult.Opened(FakeHandle(onClose = { closes.incrementAndGet() }))
         },
         clock = {
           clockGate?.await(AWAIT_TIMEOUT_MS, TimeUnit.MILLISECONDS)
@@ -494,6 +497,21 @@ class ReaderViewModelTest {
     assertTrue(vm.document !== before)
     // The old lease was released once the new document was in place.
     assertTrue(closes.get() >= 1)
+  }
+
+  @Test
+  fun replacedFileThatCannotBeOpenedStillStoresThePageTurnedTo() {
+    val vm = newViewModel()
+    ready(vm)
+    vm.onVisiblePositionChanged(5, 0.4f)
+    openFails = true
+
+    // The book changes within the debounce window, and its new file cannot be opened.
+    runBlocking { db.bookDao().replaceFile(bookId, "sha-new", 9, 10) }
+
+    awaitUntil { vm.state.value == ReaderUiState.Error(ReaderError.FileMissingOrUnreadable) }
+    awaitUntil { position()?.pageIndex == 5 }
+    assertEquals(0.4f, position()!!.pageOffsetFraction, 0f)
   }
 
   @Test
