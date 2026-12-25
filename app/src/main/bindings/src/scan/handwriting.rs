@@ -227,7 +227,8 @@ fn recognition_copy(decoded: DynamicImage, remove_rules: bool) -> DynamicImage {
 /// the shorter last step where it runs off the page side. Letter strokes
 /// that touch the rule are short segments, outside any chain, and stay; a
 /// letter's horizontal stroke at least `min_own_run` long resting on the
-/// rule joins the chain, rows above it too, and is removed. A
+/// rule (the bottom of a heavy `o`) joins the chain, but only the rule's
+/// own band of rows is erased in its columns (see [`rule_band`]). A
 /// strike-through or underline shorter than a third of the page width is
 /// not a rule and stays; a longer one is removed like a rule. Vertical
 /// lines (margins, squared paper) are single ink runs of at least an
@@ -282,10 +283,43 @@ fn rule_pixels(binary: &GrayImage) -> Vec<bool> {
         let e = &mut extent[chains.root(k)];
         *e = (e.0.min(x0), e.1.max(x1));
     }
+    // Per rule chain and column: chain pixel count, top row, bottom row.
+    let mut chain_of = vec![usize::MAX; segs.len()];
+    let mut covers: Vec<(usize, Vec<ColumnCover>)> = Vec::new();
     for (k, &(y, x0, x1)) in segs.iter().enumerate() {
-        let (lo, hi) = extent[chains.root(k)];
-        if hi - lo >= min_h_run {
-            rule[y * wu + x0..y * wu + x1].fill(true);
+        let r = chains.root(k);
+        let (lo, hi) = extent[r];
+        if hi - lo < min_h_run {
+            continue;
+        }
+        if chain_of[r] == usize::MAX {
+            chain_of[r] = covers.len();
+            covers.push((lo, vec![(0, u32::MAX, 0); hi - lo]));
+        }
+        let (lo, cover) = &mut covers[chain_of[r]];
+        for c in &mut cover[x0 - *lo..x1 - *lo] {
+            *c = (c.0 + 1, c.1.min(y as u32), c.2.max(y as u32));
+        }
+    }
+    let ink_at = |x: usize, y: u32| (y as usize) < hu && ink[y as usize * wu + x];
+    let bands: Vec<Vec<Option<(u32, u32)>>> = covers
+        .iter()
+        .map(|(lo, c)| {
+            rule_band(c, |i, top, bot| {
+                (top > 0 && ink_at(lo + i, top - 1)) || ink_at(lo + i, bot + 1)
+            })
+        })
+        .collect();
+    for (k, &(y, x0, x1)) in segs.iter().enumerate() {
+        let chain = chain_of[chains.root(k)];
+        if chain == usize::MAX {
+            continue;
+        }
+        let lo = covers[chain].0;
+        for x in x0..x1 {
+            if bands[chain][x - lo].is_some_and(|(top, bot)| (top..=bot).contains(&(y as u32))) {
+                rule[y * wu + x] = true;
+            }
         }
     }
     // The last step of a tilted rule at the page side can be shorter than
@@ -333,6 +367,72 @@ fn rule_pixels(binary: &GrayImage) -> Vec<bool> {
         }
     }
     rule
+}
+
+/// One column of a rule chain: pixel count, top row, bottom row.
+type ColumnCover = (u32, u32, u32);
+
+/// Rows of a rule chain to erase in each column, from the chain's cover
+/// per column (pixel count, top row, bottom row). The rule's thickness `t`
+/// is the median count. A column whose chain pixels are one run of at most
+/// `t` rows, or of `t + 1` rows with no ink right above or below the run
+/// (`ink_beyond(column, top, bottom)` false), holds only the rule and is
+/// erased as it is: the extra row is the rule's own uneven edge, while a
+/// letter's row continues into the letter. In any other
+/// column a letter stroke resting on the rule has joined the chain, and
+/// only the band interpolated between the nearest such clean columns on
+/// either side is erased, so the letter keeps its rows above and below the
+/// rule. The interpolated edges are rounded inwards: on a straight tilted
+/// rule the band then never passes the rule's true edges, and where the
+/// rule's step under the letter cannot be seen at most one rule row stays.
+/// A chain without a clean column is erased whole.
+fn rule_band(
+    cover: &[ColumnCover],
+    ink_beyond: impl Fn(usize, u32, u32) -> bool,
+) -> Vec<Option<(u32, u32)>> {
+    let mut counts: Vec<u32> = cover.iter().map(|c| c.0).filter(|&n| n > 0).collect();
+    if counts.is_empty() {
+        return vec![None; cover.len()];
+    }
+    let mid = counts.len() / 2;
+    let t = *counts.select_nth_unstable(mid).1;
+    let clean: Vec<bool> = cover
+        .iter()
+        .enumerate()
+        .map(|(x, &(n, top, bot))| {
+            n > 0 && bot - top + 1 == n && (n <= t || (n == t + 1 && !ink_beyond(x, top, bot)))
+        })
+        .collect();
+    let mut prev = vec![None; cover.len()];
+    let mut last = None;
+    for x in 0..cover.len() {
+        if clean[x] {
+            last = Some(x);
+        }
+        prev[x] = last;
+    }
+    let mut next = None;
+    let mut band = vec![None; cover.len()];
+    for x in (0..cover.len()).rev() {
+        let c = &cover[x];
+        if clean[x] {
+            next = Some(x);
+        }
+        band[x] = match (c.0, prev[x], next) {
+            (0, _, _) => None,
+            _ if clean[x] => Some((c.1, c.2)),
+            (_, Some(p), Some(q)) => {
+                let f = (x - p) as f32 / (q - p) as f32;
+                let at = |a: u32, b: u32| a as f32 + (b as f32 - a as f32) * f;
+                let top = at(cover[p].1, cover[q].1).ceil() as u32;
+                let bot = at(cover[p].2, cover[q].2).floor() as u32;
+                (top <= bot).then_some((top, bot))
+            }
+            (_, Some(s), None) | (_, None, Some(s)) => Some((cover[s].1, cover[s].2)),
+            (_, None, None) => Some((c.1, c.2)),
+        };
+    }
+    band
 }
 
 /// Binary page: 0 where the gray page is at or below its Otsu threshold,
@@ -442,16 +542,20 @@ fn page_lines(boxes: &[DetectedTextBox], binary: &GrayImage) -> Vec<LineBox> {
     reading_order(lines)
 }
 
-/// Lines grouped into rows and put in reading order. Two lines link when
-/// each is the other's nearest neighbour on that side (along the pair's
-/// line frame) among the lines that share its row, that is, overlap it
-/// across the line by more than `MERGE_OVERLAP` median heights; linked
-/// lines form one row. Rows run top to bottom by their mean centre height,
-/// lines in a row left to right. Linking only mutual nearest neighbours
-/// keeps a drifting row together without chaining it to the row below, and
-/// a tall box beside two lines (a drawing, a stamp, two unsplit lines)
-/// joins only the nearer of them. The final sort compares plain keys (row
-/// height, row, centre x), so it is a total order.
+/// Lines grouped into rows and put in reading order. Two lines share a row
+/// when they overlap across the line (in the pair's line frame) by more
+/// than `MERGE_OVERLAP` times the smaller of the median height and the two
+/// heights, so an x-height word ("ve", "bu") still shares the row of its
+/// taller neighbours. Each line links to its nearest row-sharing neighbour
+/// on the right; linked lines form one row. The link is dropped only when
+/// that neighbour's own nearest left neighbour is another line clearly on a
+/// different row from this one (no overlap across, more than a median
+/// height apart): a tall box beside two lines (a drawing, a stamp, two
+/// unsplit lines) then joins only the nearer of them instead of chaining
+/// their rows together, while a drifting row with a short word in it stays
+/// one row. Rows run top to bottom by their mean centre height, lines in a
+/// row left to right. The final sort compares plain keys (row height, row,
+/// centre x), so it is a total order.
 fn reading_order(lines: Vec<LineBox>) -> Vec<LineBox> {
     let n = lines.len();
     if n < 2 {
@@ -459,22 +563,32 @@ fn reading_order(lines: Vec<LineBox>) -> Vec<LineBox> {
     }
     let median = median_height(lines.iter().map(|l| &l.text_box)).max(1.0);
     let boxes: Vec<&OrientedRect> = lines.iter().map(|l| &l.text_box.oriented_box).collect();
+    let heights: Vec<f32> = boxes.iter().map(|b| line_frame(b).height).collect();
+    let share_row = |i: usize, j: usize, g: &PairGeometry| {
+        let scale = median.min(heights[i].min(heights[j]).max(1.0));
+        g.overlap > MERGE_OVERLAP * scale
+    };
     let nearest = |i: usize, right: bool| -> Option<usize> {
         (0..n)
             .filter(|&j| j != i)
             .filter_map(|j| {
                 let g = pair_geometry(boxes[i], boxes[j]);
                 let side = if right { g.along > 0.0 } else { g.along < 0.0 };
-                (side && g.overlap > MERGE_OVERLAP * median).then_some((j, g.gap, g.across.abs()))
+                (side && share_row(i, j, &g)).then_some((j, g.gap, g.across.abs()))
             })
             .min_by(|a, b| a.1.total_cmp(&b.1).then(a.2.total_cmp(&b.2)))
             .map(|(j, _, _)| j)
     };
     let mut rows = UnionFind::new(n);
     for i in 0..n {
-        if let Some(j) = nearest(i, true)
-            && nearest(j, false) == Some(i)
-        {
+        let Some(j) = nearest(i, true) else {
+            continue;
+        };
+        let other_row = nearest(j, false).filter(|&k| k != i).is_some_and(|k| {
+            let g = pair_geometry(boxes[i], boxes[k]);
+            g.overlap <= 0.0 && g.across.abs() > median
+        });
+        if !other_row {
             rows.union(i, j);
         }
     }
@@ -1975,6 +2089,101 @@ mod tests {
         let mut reversed = lines;
         reversed.reverse();
         assert_eq!(ids(reversed), [1, 9, 2, 3]);
+    }
+
+    #[test]
+    fn rising_row_with_a_short_word_keeps_its_order() {
+        // Two rows rising slightly to the right, 100 px word gaps, with an
+        // x-height word ("ve") in the middle that overlaps its left
+        // neighbour across the line by less than half a median height.
+        // Scores identify the boxes: `row * 5 + word`.
+        let row = [
+            (250.0f32, 212.0f32, 200.0f32, 60.0f32),
+            (650.0, 210.0, 200.0, 60.0),
+            (945.0, 196.0, 90.0, 25.0),
+            (1240.0, 202.0, 200.0, 60.0),
+            (1640.0, 200.0, 200.0, 60.0),
+        ];
+        let mut boxes = Vec::new();
+        for r in 0..2 {
+            for (k, &(cx, cy, w, h)) in row.iter().enumerate() {
+                let id = (r * 5 + k) as f32;
+                boxes.push(tilted(cx, cy + r as f32 * 130.0, w, h, 0.0, id));
+            }
+        }
+        let expected: Vec<u32> = (0..10).collect();
+        let page = paper(2480, 800);
+        for input in [boxes.clone(), boxes.iter().rev().cloned().collect()] {
+            let lines: Vec<LineBox> = input
+                .iter()
+                .cloned()
+                .map(|text_box| LineBox { text_box })
+                .collect();
+            let ids: Vec<u32> = reading_order(lines)
+                .iter()
+                .map(|l| l.text_box.score as u32)
+                .collect();
+            assert_eq!(ids, expected, "reading_order");
+            let ids: Vec<u32> = page_lines(&input, &page)
+                .iter()
+                .map(|l| l.text_box.score as u32)
+                .collect();
+            assert_eq!(ids, expected, "page_lines");
+        }
+    }
+
+    #[test]
+    fn heavy_round_letters_on_a_rule_keep_their_bottom_rows() {
+        // Felt-tip "o" rings (radius 20 px, stroke 6 px) on a 3 px rule,
+        // reaching 2 px below it, on a flat and on a 1° rule. Their
+        // bottom stroke rows are long horizontal runs touching the rule.
+        for deg in [0.0f32, 1.0] {
+            let (w, h) = (2480u32, 260u32);
+            let mut page = paper(w, h);
+            let slope = deg.to_radians().tan();
+            let rule_y = |x: u32| 120 + (x as f32 * slope) as u32;
+            for x in 0..w {
+                ink(&mut page, x, rule_y(x), x + 1, rule_y(x) + 3);
+            }
+            // An uneven rule edge: one extra row under the rule for 60 px.
+            for x in 2000..2060 {
+                ink(&mut page, x, rule_y(x) + 3, x + 1, rule_y(x) + 4);
+            }
+            let rule_only = page.clone();
+            for i in 0..30u32 {
+                let cx = 100 + i * 60;
+                let cy = rule_y(cx) as f32 - 16.0;
+                for y in (cy as u32 - 22)..(cy as u32 + 22) {
+                    for x in (cx - 22)..(cx + 22) {
+                        let d = ((x as f32 - cx as f32).powi(2) + (y as f32 - cy).powi(2)).sqrt();
+                        if (14.0..=20.0).contains(&d) {
+                            page.put_pixel(x, y, Luma([0]));
+                        }
+                    }
+                }
+            }
+            let rule = rule_pixels(&page);
+            let mut erased = 0;
+            let mut rule_left = vec![0u32; w as usize];
+            for y in 0..h {
+                for x in 0..w {
+                    let marked = rule[(y * w + x) as usize];
+                    let on_rule = rule_only.get_pixel(x, y)[0] == 0;
+                    if page.get_pixel(x, y)[0] == 0 && !on_rule && marked {
+                        erased += 1;
+                    }
+                    if on_rule && !marked {
+                        rule_left[x as usize] += 1;
+                    }
+                }
+            }
+            assert_eq!(erased, 0, "{deg}°: letter pixels erased");
+            // Under a letter the step of a tilted rule is hidden: at most
+            // one rule row stays there; a flat rule goes completely.
+            let most = if deg == 0.0 { 0 } else { 1 };
+            let worst = rule_left.iter().copied().max().unwrap_or(0);
+            assert!(worst <= most, "{deg}°: {worst} rule rows left in a column");
+        }
     }
 
     #[test]
