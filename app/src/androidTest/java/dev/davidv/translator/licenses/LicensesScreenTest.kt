@@ -1,7 +1,9 @@
 package dev.davidv.translator.licenses
 
 import android.content.Context
+import android.content.ContextWrapper
 import android.content.res.Configuration
+import android.content.res.Resources
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -45,15 +47,20 @@ class LicensesScreenTest {
 
   private val app: Context = InstrumentationRegistry.getInstrumentation().targetContext
 
-  private fun turkish(): Context {
-    val config = Configuration(app.resources.configuration).apply { setLocale(Locale.forLanguageTag("tr-TR")) }
-    return app.createConfigurationContext(config)
+  /** Keeps the activity as the base context (activity-result owners are found through it) with Turkish resources. */
+  private fun turkish(base: Context): Context {
+    val config = Configuration(base.resources.configuration).apply { setLocale(Locale.forLanguageTag("tr-TR")) }
+    val resources = base.createConfigurationContext(config).resources
+    return object : ContextWrapper(base) {
+      override fun getResources(): Resources = resources
+    }
   }
 
   private fun showSettingsThenLicenses() {
-    val context = turkish()
     val catalog = CatalogRepository.open(app, FilePathManager(app, MutableStateFlow(AppSettings()))).catalog.value
     compose.setContent {
+      val base = LocalContext.current
+      val context = remember(base) { turkish(base) }
       CompositionLocalProvider(LocalContext provides context, LocalConfiguration provides context.resources.configuration) {
         TranslatorTheme {
           var licenses by remember { mutableStateOf(false) }
