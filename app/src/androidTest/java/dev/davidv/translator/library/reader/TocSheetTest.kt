@@ -140,6 +140,42 @@ class TocSheetTest {
   }
 
   @Test
+  fun sheetOpensWhileTheOutlineIsReadAndTellsAnUnreadableOne() {
+    // The sheet opens at once with a progress row; the model that arrives replaces it, and page
+    // ranges given because the outline could not be read do not claim the book has none.
+    var model by mutableStateOf<TocModel?>(null)
+    composeRule.setContent {
+      MaterialTheme { TocSheet(model, pageCount = 40, currentPage = 25, onGo = {}, onDismiss = {}) }
+    }
+    composeRule.onNodeWithTag("toc-loading").assertIsDisplayed()
+
+    composeRule.runOnUiThread { model = unavailableToc(40) }
+    composeRule.waitUntil(TIMEOUT_MS) { hasTag("toc-item-2") }
+    assertTrue(!hasTag("toc-loading"))
+    composeRule.onNodeWithText(context.getString(R.string.toc_unavailable)).assertIsDisplayed()
+    composeRule.onNodeWithTag("toc-item-2").assertIsSelected()
+
+    composeRule.runOnUiThread {
+      model = TocModel.Outline(listOf(TocItem("Bir", 0, 0, false), TocItem("İki", 20, 0, false)))
+    }
+    composeRule.waitUntil(TIMEOUT_MS) { hasTag("toc-item-1") && !hasTag("toc-item-2") }
+    composeRule.onNodeWithTag("toc-item-1").assertIsDisplayed().assertIsSelected()
+  }
+
+  @Test
+  fun longTitleTakesAtMostTwoLines() {
+    val title = List(400) { "kelime" }.joinToString(" ")
+    val model = buildToc(listOf(BookOutlineEntry(title, 0, 0), BookOutlineEntry("İki", 1, 0)), pageCount = 2)
+    composeRule.setContent {
+      MaterialTheme { TocSheet(model, pageCount = 2, currentPage = 0, onGo = {}, onDismiss = {}) }
+    }
+    composeRule.waitUntil(TIMEOUT_MS) { hasTag("toc-item-1") }
+    val first = composeRule.onNodeWithTag("toc-item-0").fetchSemanticsNode().boundsInRoot.height
+    val second = composeRule.onNodeWithTag("toc-item-1").fetchSemanticsNode().boundsInRoot.height
+    assertTrue("row heights $first and $second", first <= second * 1.5f)
+  }
+
+  @Test
   fun hugeOutlineIsLazyAndFast() {
     // The sheet alone, so the time is the contents' own: building the model from 2 000 entries,
     // composing the list and its first frame, without a book rendering behind it.
@@ -150,7 +186,7 @@ class TocSheetTest {
       MaterialTheme {
         if (open) {
           val toc = remember { buildToc(entries, pageCount = 500).also { model = it } }
-          TocSheet(toc, currentPage = 0, onGo = {}, onDismiss = { open = false })
+          TocSheet(toc, pageCount = 500, currentPage = 0, onGo = {}, onDismiss = { open = false })
         }
       }
     }

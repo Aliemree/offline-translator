@@ -595,7 +595,35 @@ class ReaderViewModelTest {
       })
     ready(vm)
     awaitUntil { vm.toc.value != null }
-    assertEquals(TocModel.PageRanges(listOf(0..9)), vm.toc.value)
+    assertEquals(TocModel.PageRanges(listOf(0..9), outlineUnavailable = true), vm.toc.value)
+  }
+
+  @Test
+  fun openingTheContentsRereadsOnlyAnOutlineThatCouldNotBeRead() {
+    val calls = AtomicInteger()
+    val noOutline =
+      ReaderViewModel(bookId, repo, documents, preferences, SavedStateHandle(), persistScope, loadToc = { _, pages ->
+        calls.incrementAndGet()
+        buildToc(emptyList(), pages)
+      })
+    ready(noOutline)
+    awaitUntil { noOutline.toc.value != null }
+    noOutline.onTocOpened()
+    scheduler.runCurrent()
+    // A book that has no outline is not read again each time the sheet opens.
+    assertEquals(1, calls.get())
+
+    val outline = TocModel.Outline(listOf(TocItem("Bir", 0, 0, false), TocItem("İki", 6, 0, false)))
+    val attempts = AtomicInteger()
+    val busy =
+      ReaderViewModel(bookId, repo, documents, preferences, SavedStateHandle(), persistScope, loadToc = { _, pages ->
+        if (attempts.incrementAndGet() == 1) unavailableToc(pages) else outline
+      })
+    ready(busy)
+    awaitUntil { busy.toc.value != null }
+    assertEquals(unavailableToc(10), busy.toc.value)
+    busy.onTocOpened()
+    awaitUntil { busy.toc.value == outline }
   }
 
   private companion object {

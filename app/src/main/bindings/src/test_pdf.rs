@@ -69,37 +69,51 @@ fn encode_text(text: &str) -> String {
 }
 
 /// Emits the outline root `root` and one item object per `outline` entry,
-/// linked through `/Parent`, `/First`/`/Last` and `/Prev`/`/Next`.
+/// linked through `/Parent`, `/First`/`/Last` and `/Prev`/`/Next`. Runs in
+/// time linear in the outline, so tests can write very deep or very long ones.
 fn write_outline(
     w: &mut Writer,
     root: usize,
     items: &[usize],
-    outline: &[(&'static str, u32, u32)],
+    outline: &[(&str, u32, u32)],
     page_nums: &[(usize, usize, Option<usize>)],
 ) {
     // Parent of each entry as an index into `outline`; `None` is the root.
+    // `open[d]` is the latest entry at depth `d`, the parent of a next entry at `d + 1`.
     let mut parents: Vec<Option<usize>> = Vec::with_capacity(outline.len());
+    let mut open: Vec<usize> = Vec::new();
     for (i, &(_, _, depth)) in outline.iter().enumerate() {
-        let parent = (depth > 0).then(|| {
-            (0..i)
-                .rev()
-                .find(|&j| outline[j].2 + 1 == depth)
-                .unwrap_or_else(|| panic!("outline entry {i} at depth {depth} has no parent"))
-        });
-        parents.push(parent);
+        let depth = depth as usize;
+        assert!(
+            depth <= open.len(),
+            "outline entry {i} at depth {depth} has no parent"
+        );
+        parents.push(depth.checked_sub(1).map(|d| open[d]));
+        open.truncate(depth);
+        open.push(i);
     }
-    let children = |parent: Option<usize>| -> Vec<usize> {
-        (0..outline.len())
-            .filter(|&i| parents[i] == parent)
-            .collect()
-    };
-    let descendants = |i: usize| -> usize {
-        (i + 1..outline.len())
-            .take_while(|&j| outline[j].2 > outline[i].2)
-            .count()
+    let mut top: Vec<usize> = Vec::new();
+    let mut kids: Vec<Vec<usize>> = vec![Vec::new(); outline.len()];
+    for (i, parent) in parents.iter().enumerate() {
+        match parent {
+            Some(p) => kids[*p].push(i),
+            None => top.push(i),
+        }
+    }
+    // Subtree sizes, children before parents: entries come in pre-order.
+    let mut descendants = vec![0usize; outline.len()];
+    for i in (0..outline.len()).rev() {
+        if let Some(p) = parents[i] {
+            descendants[p] += descendants[i] + 1;
+        }
+    }
+    let siblings_of = |i: usize| -> &Vec<usize> {
+        match parents[i] {
+            Some(p) => &kids[p],
+            None => &top,
+        }
     };
 
-    let top = children(None);
     w.object(
         root,
         format!(
@@ -120,22 +134,20 @@ fn write_outline(
             "<< /Title <{}> /Parent {parent_obj} 0 R /Dest [{target} /XYZ null null null]",
             utf16_hex(title)
         );
-        let siblings = children(parents[i]);
-        let at = siblings.iter().position(|&s| s == i).unwrap();
+        let siblings = siblings_of(i);
+        // Siblings are in pre-order, so a binary search finds `i` among them.
+        let at = siblings.binary_search(&i).unwrap();
         if at > 0 {
             write!(dict, " /Prev {} 0 R", items[siblings[at - 1]]).unwrap();
         }
         if let Some(&next) = siblings.get(at + 1) {
             write!(dict, " /Next {} 0 R", items[next]).unwrap();
         }
-        let kids = children(Some(i));
-        if let (Some(&first), Some(&last)) = (kids.first(), kids.last()) {
+        if let (Some(&first), Some(&last)) = (kids[i].first(), kids[i].last()) {
             write!(
                 dict,
                 " /First {} 0 R /Last {} 0 R /Count {}",
-                items[first],
-                items[last],
-                descendants(i)
+                items[first], items[last], descendants[i]
             )
             .unwrap();
         }
@@ -190,7 +202,7 @@ pub(crate) fn write_test_pdf(pages: &[TestPage]) -> PathBuf {
 /// MuPDF then cannot load the outline at all.
 pub(crate) fn write_test_pdf_with_outline(
     pages: &[TestPage],
-    outline: &[(&'static str, u32, u32)],
+    outline: &[(&str, u32, u32)],
 ) -> PathBuf {
     write_pdf(pages, outline)
 }
@@ -203,7 +215,7 @@ fn utf16_hex(text: &str) -> String {
     hex
 }
 
-fn write_pdf(pages: &[TestPage], outline: &[(&'static str, u32, u32)]) -> PathBuf {
+fn write_pdf(pages: &[TestPage], outline: &[(&str, u32, u32)]) -> PathBuf {
     let mut w = Writer {
         out: b"%PDF-1.4\n%\xE2\xE3\xCF\xD3\n".to_vec(),
         offsets: Vec::new(),

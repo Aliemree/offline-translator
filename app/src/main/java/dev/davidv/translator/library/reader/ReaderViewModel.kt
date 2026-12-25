@@ -257,8 +257,8 @@ class ReaderViewModel(
 
   /**
    * Reads the table of contents for a document of [pageCount] pages, replacing a read still running
-   * for an older file. The outline is read off the main thread by [loadToc]; any failure falls
-   * back to page ranges.
+   * for an older file. The outline is read off the main thread by [loadToc]; a failure gives page
+   * ranges marked as an outline that could not be read.
    */
   private fun loadTableOfContents(pageCount: Int) {
     tocJob?.cancel()
@@ -273,17 +273,19 @@ class ReaderViewModel(
             Log.w(TAG, "Table of contents could not be read", e)
             null
           }
-        _toc.value = model ?: buildToc(emptyList(), pageCount)
+        _toc.value = model ?: unavailableToc(pageCount)
       }
   }
 
   /**
-   * The contents sheet was opened. Page ranges shown because the outline could not be read in
-   * time are read again, so a book whose engine was busy at opening still gets its chapters.
+   * The contents sheet was opened. Page ranges shown because the outline could not be read now
+   * are read again, so a book whose engine was busy at opening still gets its chapters; a book
+   * that has no outline is not read again.
    */
   fun onTocOpened() {
     val count = document?.pageCount ?: return
-    if (_toc.value is TocModel.PageRanges && tocJob?.isActive != true) loadTableOfContents(count)
+    val unavailable = (_toc.value as? TocModel.PageRanges)?.outlineUnavailable == true
+    if (unavailable && tocJob?.isActive != true) loadTableOfContents(count)
   }
 
   /** The handwriting note data of [book]; null for a book not read from handwriting. */

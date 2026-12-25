@@ -137,4 +137,33 @@ class TocModelTest {
     assertEquals("Bölüm 0", items.first().title)
     assertEquals("Bölüm 999", items.last().title)
   }
+
+  @Test
+  fun longTitleIsCutAndDirectionControlsRemoved() {
+    val long = "Ş".repeat(MAX_TOC_TITLE_CHARS * 3)
+    // U+202E would show "abc" as "cba"; U+2066..U+2069 and the marks steer direction the same way.
+    val spoofed = "\u202Eabc\u2066d\u2069\u200Fe\u200E\u061C"
+    val items = outline(buildToc(listOf(entry(long, 0), entry(spoofed, 1)), pageCount = 2))
+    assertEquals("Ş".repeat(MAX_TOC_TITLE_CHARS), items[0].title)
+    assertEquals("abcde", items[1].title)
+  }
+
+  @Test
+  fun cutTitleNeverEndsInHalfACharacter() {
+    // U+1F4D6 takes two UTF-16 units; a cut between them would leave a lone surrogate.
+    val title = "a" + "\uD83D\uDCD6".repeat(MAX_TOC_TITLE_CHARS)
+    val items = outline(buildToc(listOf(entry(title, 0), entry("B", 1)), pageCount = 2))
+    val cut = items[0].title
+    assertFalse(Character.isHighSurrogate(cut.last()))
+    assertTrue(cut.length <= MAX_TOC_TITLE_CHARS)
+  }
+
+  @Test
+  fun noOutlineAndUnreadableOutlineAreTold() {
+    val none = buildToc(emptyList(), pageCount = 20) as TocModel.PageRanges
+    assertFalse(none.outlineUnavailable)
+    val unreadable = unavailableToc(pageCount = 20)
+    assertTrue(unreadable.outlineUnavailable)
+    assertEquals(none.ranges, unreadable.ranges)
+  }
 }

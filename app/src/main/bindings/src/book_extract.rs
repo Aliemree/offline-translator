@@ -4,11 +4,28 @@
 //! visible page (the page bounds after CropBox and `/Rotate` are applied), so
 //! the reader can map text positions onto a rendered page bitmap directly.
 
+use std::collections::HashSet;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use mupdf::outline::Outline;
+use mupdf::pdf::{PdfDocument, PdfObject};
 use mupdf::text_page::{TextBlockType, TextLine, TextPageFlags};
 use mupdf::{Document, MetadataName, Page, Rect};
+
+/// Most levels a PDF outline may nest before it is left out. MuPDF loads the
+/// outline with one native stack frame per level, which a hostile file nested
+/// thousands of levels deep would overflow; no real book comes near this.
+const OUTLINE_MAX_NESTING: usize = 32;
+/// Most outline items a PDF may hold before its outline is left out. MuPDF
+/// keeps every item in memory, so a file with millions of them must not reach it.
+const OUTLINE_MAX_NODES: usize = 20_000;
+/// Entries at this depth or deeper are not returned; the reader shows at most
+/// four levels.
+const OUTLINE_MAX_DEPTH: u32 = 16;
+/// Most entries returned, twice what the reader's contents list shows.
+const OUTLINE_MAX_ENTRIES: usize = 2_000;
+/// Longest title returned, in characters.
+const OUTLINE_MAX_TITLE_CHARS: usize = 512;
 
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
 pub struct LayoutLine {
@@ -128,7 +145,12 @@ pub struct OutlineEntry {
 /// and entries pointing outside the document are left out; their children
 /// keep their own depth. A document whose outline cannot be walked yields
 /// no entries: `mupdf` panics on some malformed links, and a missing table
-/// of contents must never stop the book from opening.
+/// of contents must never stop the book from opening. A PDF outline nested
+/// deeper than [`OUTLINE_MAX_NESTING`] or holding more than
+/// [`OUTLINE_MAX_NODES`] items yields no entries either, so it never reaches
+/// MuPDF's recursive loader. At most [`OUTLINE_MAX_ENTRIES`] entries less than
+/// [`OUTLINE_MAX_DEPTH`] deep are returned, titles cut to
+/// [`OUTLINE_MAX_TITLE_CHARS`] characters.
 #[uniffi::export]
 pub fn book_outline(path: String) -> Result<Vec<OutlineEntry>, BookExtractError> {
     guarded("outline", || book_outline_unguarded(path))
@@ -143,6 +165,18 @@ fn book_outline_unguarded(path: String) -> Result<Vec<OutlineEntry>, BookExtract
         return Err(BookExtractError::NeedsPassword);
     }
     let page_count = u32::try_from(doc.page_count().map_err(open_error)?).unwrap_or(0);
+    if doc.is_pdf() {
+        let pdf = PdfDocument::try_from(doc).map_err(open_error)?;
+        if !matches!(pdf_outline_within_limits(&pdf), Ok(true)) {
+            return Ok(Vec::new());
+        }
+        return outline_entries(&pdf, page_count);
+    }
+    // Only PDF outlines are checked before loading; other formats keep MuPDF's own limits.
+    outline_entries(&doc, page_count)
+}
+
+fn outline_entries(doc: &Document, page_count: u32) -> Result<Vec<OutlineEntry>, BookExtractError> {
     let outlines = match catch_unwind(AssertUnwindSafe(|| doc.outlines())) {
         Ok(Ok(outlines)) => outlines,
         Ok(Err(_)) | Err(_) => return Ok(Vec::new()),
@@ -186,16 +220,62 @@ fn book_metadata_unguarded(path: String) -> Result<BookMetadata, BookExtractErro
     })
 }
 
+/// True when the outline of `pdf` nests at most [`OUTLINE_MAX_NESTING`] levels
+/// and holds at most [`OUTLINE_MAX_NODES`] items. Walks `/First` and `/Next`
+/// with an explicit stack, as MuPDF does, and visits each object once, so a
+/// cyclic outline ends.
+fn pdf_outline_within_limits(pdf: &PdfDocument) -> Result<bool, mupdf::Error> {
+    let Some(root) = pdf.catalog()?.get_dict("Outlines")? else {
+        return Ok(true);
+    };
+    let mut stack: Vec<(PdfObject, usize)> = Vec::new();
+    if let Some(first) = root.get_dict("First")? {
+        stack.push((first, 1));
+    }
+    let mut seen = HashSet::new();
+    let mut nodes = 0usize;
+    while let Some((item, level)) = stack.pop() {
+        if item.is_indirect()? && !seen.insert(item.as_indirect()?) {
+            continue;
+        }
+        nodes += 1;
+        if level > OUTLINE_MAX_NESTING || nodes > OUTLINE_MAX_NODES {
+            return Ok(false);
+        }
+        if let Some(next) = item.get_dict("Next")? {
+            stack.push((next, level));
+        }
+        if let Some(first) = item.get_dict("First")? {
+            stack.push((first, level + 1));
+        }
+    }
+    Ok(true)
+}
+
+/// Flattens `items` into `out` in reading (pre-)order without recursion; see
+/// [`book_outline`] for the limits applied.
 fn flatten_outline(items: &[Outline], depth: u32, page_count: u32, out: &mut Vec<OutlineEntry>) {
-    for item in items {
+    let mut stack = vec![(items.iter(), depth)];
+    while let Some((iter, level)) = stack.last_mut() {
+        let level = *level;
+        let Some(item) = iter.next() else {
+            stack.pop();
+            continue;
+        };
+        if out.len() == OUTLINE_MAX_ENTRIES {
+            return;
+        }
+        if level >= OUTLINE_MAX_DEPTH {
+            continue;
+        }
         if let Some(dest) = item.dest.filter(|d| d.loc.page_number < page_count) {
             out.push(OutlineEntry {
-                title: item.title.clone(),
+                title: item.title.chars().take(OUTLINE_MAX_TITLE_CHARS).collect(),
                 page_index: dest.loc.page_number,
-                depth,
+                depth: level,
             });
         }
-        flatten_outline(&item.down, depth + 1, page_count, out);
+        stack.push((item.down.iter(), level + 1));
     }
 }
 
@@ -506,7 +586,7 @@ mod tests {
         );
     }
 
-    fn outline_of(pages: usize, outline: &[(&'static str, u32, u32)]) -> Vec<(String, u32, u32)> {
+    fn outline_of(pages: usize, outline: &[(&str, u32, u32)]) -> Vec<(String, u32, u32)> {
         let pages: Vec<TestPage> = (0..pages).map(|_| TestPage::a4()).collect();
         let path = write_test_pdf_with_outline(&pages, outline);
         let result = book_outline(path.to_string_lossy().into_owned());
@@ -582,6 +662,38 @@ mod tests {
             .map(|e| (e.title, e.page_index, e.depth))
             .collect();
         assert_eq!(flat, owned(&[("Alt", 1, 1)]));
+    }
+
+    #[test]
+    fn deeply_nested_outline_is_left_out_without_a_crash() {
+        // Each entry opens the next one level down; MuPDF would recurse once per level.
+        let outline: Vec<(&str, u32, u32)> = (0..100_000).map(|d| ("x", 0, d)).collect();
+        assert!(outline_of(1, &outline).is_empty());
+    }
+
+    #[test]
+    fn outline_nested_to_the_limit_is_read_to_the_depth_kept() {
+        let outline: Vec<(&str, u32, u32)> = (0..OUTLINE_MAX_NESTING as u32)
+            .map(|d| ("x", 0, d))
+            .collect();
+        let depths: Vec<u32> = outline_of(1, &outline).into_iter().map(|e| e.2).collect();
+        assert_eq!(depths, (0..OUTLINE_MAX_DEPTH).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn outline_with_too_many_items_is_left_out() {
+        let outline: Vec<(&str, u32, u32)> = (0..=OUTLINE_MAX_NODES).map(|_| ("x", 0, 0)).collect();
+        assert!(outline_of(1, &outline).is_empty());
+    }
+
+    #[test]
+    fn long_outline_is_cut_and_long_titles_are_shortened() {
+        let long_title = "ş".repeat(OUTLINE_MAX_TITLE_CHARS * 4);
+        let mut outline: Vec<(&str, u32, u32)> = vec![(long_title.as_str(), 0, 0)];
+        outline.extend((1..OUTLINE_MAX_ENTRIES * 2).map(|_| ("x", 0, 0)));
+        let entries = outline_of(1, &outline);
+        assert_eq!(entries.len(), OUTLINE_MAX_ENTRIES);
+        assert_eq!(entries[0].0, "ş".repeat(OUTLINE_MAX_TITLE_CHARS));
     }
 
     #[test]

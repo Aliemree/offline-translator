@@ -436,6 +436,8 @@
     <string name="reader_more_actions">More options</string>
     <string name="reader_toc">Contents</string>
     <string name="toc_no_outline">This book has no table of contents. Page ranges:</string>
+    <string name="toc_unavailable">The table of contents cannot be read right now. Page ranges:</string>
+    <string name="toc_loading">Reading the table of contents…</string>
     <string name="toc_page">Page %1$d</string>
     <string name="toc_range">Pages %1$d–%2$d</string>
     <string name="library_title">Library</string>

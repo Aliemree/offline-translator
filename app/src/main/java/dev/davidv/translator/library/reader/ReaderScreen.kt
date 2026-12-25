@@ -443,12 +443,12 @@ fun ReaderScreen(
       currentTranslate = settings?.translate ?: true,
     )
   }
-  val contents = toc
-  if (ready != null && showToc && contents != null) {
+  if (ready != null && showToc) {
     // A jump from the contents is the user's own page change: following narration stops and the
     // narration bar offers to follow again, as for a bookmark or the go-to-page dialog.
     TocSheet(
-      model = contents,
+      model = toc,
+      pageCount = ready.pageSizes.size,
       currentPage = currentPage,
       onGo = { page ->
         userInteraction()

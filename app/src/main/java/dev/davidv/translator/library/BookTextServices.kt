@@ -13,6 +13,7 @@ import dev.davidv.translator.library.pdf.PdfDocumentHandle
 import dev.davidv.translator.library.pdf.SharedDocuments
 import dev.davidv.translator.library.reader.TocModel
 import dev.davidv.translator.library.reader.buildToc
+import dev.davidv.translator.library.reader.unavailableToc
 import dev.davidv.translator.library.scan.recognize.PrintedRecognizer
 import dev.davidv.translator.library.scan.recognize.ScanOriginMeta
 import dev.davidv.translator.library.scan.recognize.recognizerVersionOf
@@ -121,7 +122,10 @@ class BookTextServices(
    *
    * @throws PageExtractionException when the book is not in the library.
    */
-  suspend fun chapterIndex(bookId: String): ChapterIndex =
+  suspend fun chapterIndex(bookId: String): ChapterIndex = readChapterIndex(bookId) ?: ChapterIndex(emptyList(), 0)
+
+  /** The chapters of [bookId] as [chapterIndex] reads them, or null when the read timed out. */
+  private suspend fun readChapterIndex(bookId: String): ChapterIndex? =
     try {
       chapters.get(bookId) {
         val book = library.book(bookId) ?: throw PageExtractionException("book $bookId is not in the library")
@@ -140,7 +144,7 @@ class BookTextServices(
     } catch (e: PageExtractionException) {
       if (!e.timedOut) throw e
       Log.w(TAG, "Outline of book $bookId timed out", e)
-      ChapterIndex(emptyList(), 0)
+      null
     }
 
   /**
@@ -153,7 +157,10 @@ class BookTextServices(
   suspend fun tableOfContents(
     bookId: String,
     pageCount: Int,
-  ): TocModel = buildToc(chapterIndex(bookId).entries, pageCount)
+  ): TocModel {
+    val index = readChapterIndex(bookId) ?: return unavailableToc(pageCount)
+    return buildToc(index.entries, pageCount)
+  }
 
   /**
    * The table of contents of [bookId], sized by the page count the library stores for it.

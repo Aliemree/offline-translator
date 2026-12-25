@@ -7,10 +7,12 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
@@ -35,6 +37,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDirection
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import dev.davidv.translator.R
@@ -47,24 +50,30 @@ private const val ROWS_ABOVE_CURRENT = 2
 
 /**
  * The reader's table of contents as a bottom sheet. An [TocModel.Outline] lists the book's own
- * entries, indented by level; [TocModel.PageRanges] lists page ranges under a note that the book
- * has no contents, with a button that opens the go-to-page dialog. The row holding [currentPage]
- * is marked (bold, tinted and announced as selected) and scrolled into view when the sheet opens.
- * Every row is at least 48 dp high. [onGo] receives the 0-based page of the chosen row.
+ * entries, indented by level; [TocModel.PageRanges] lists page ranges under a note that says
+ * whether the book has no contents or they cannot be read now, with a button that opens the
+ * go-to-page dialog for a document of [pageCount] pages. A null [model] is still being read: the
+ * sheet opens at once and shows a progress row until it arrives. The row holding [currentPage]
+ * is marked (bold, tinted and announced as selected) and scrolled into view when the sheet opens
+ * and when a model arrives. Every row is at least 48 dp high. [onGo] receives the 0-based page of
+ * the chosen row.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun TocSheet(
-  model: TocModel,
+  model: TocModel?,
+  pageCount: Int,
   currentPage: Int,
   onGo: (Int) -> Unit,
   onDismiss: () -> Unit,
 ) {
   var showGoTo by rememberSaveable { mutableStateOf(false) }
-  val current = remember(model, currentPage) { currentTocIndex(model, currentPage) }
+  val current = remember(model, currentPage) { model?.let { currentTocIndex(it, currentPage) } }
   // The note above page ranges is the list's first row, so the rows that follow shift by one.
   val leading = if (model is TocModel.PageRanges) 1 else 0
-  val listState = rememberLazyListState(initialFirstVisibleItemIndex = ((current ?: 0) + leading - ROWS_ABOVE_CURRENT).coerceAtLeast(0))
+  // A new list state per model: the first visible row is worked out for the rows now shown.
+  val listState =
+    remember(model) { LazyListState(firstVisibleItemIndex = ((current ?: 0) + leading - ROWS_ABOVE_CURRENT).coerceAtLeast(0)) }
   ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
     Column(Modifier.fillMaxWidth()) {
       Text(
@@ -74,6 +83,7 @@ fun TocSheet(
       )
       LazyColumn(state = listState, modifier = Modifier.fillMaxWidth().testTag("reader-toc")) {
         when (model) {
+          null -> item(key = "loading") { LoadingRow() }
           is TocModel.Outline ->
             itemsIndexed(model.items, key = { index, _ -> index }) { index, item ->
               val title = item.title.takeIf { it.isNotBlank() }
@@ -88,7 +98,9 @@ fun TocSheet(
               )
             }
           is TocModel.PageRanges -> {
-            item(key = "note") { NoOutlineNote(onGoToPage = { showGoTo = true }) }
+            item(key = "note") {
+              NoOutlineNote(unavailable = model.outlineUnavailable, onGoToPage = { showGoTo = true })
+            }
             itemsIndexed(model.ranges, key = { index, _ -> index }) { index, range ->
               TocRow(
                 index = index,
@@ -107,7 +119,7 @@ fun TocSheet(
   }
   if (showGoTo) {
     GoToPageDialog(
-      pageCount = (model as? TocModel.PageRanges)?.ranges?.lastOrNull()?.last?.plus(1) ?: 1,
+      pageCount = pageCount.coerceAtLeast(1),
       onGo = { page ->
         showGoTo = false
         onGo(page - 1)
@@ -118,12 +130,30 @@ fun TocSheet(
 }
 
 @Composable
-private fun NoOutlineNote(onGoToPage: () -> Unit) {
+private fun LoadingRow() {
+  Row(
+    verticalAlignment = Alignment.CenterVertically,
+    horizontalArrangement = Arrangement.spacedBy(16.dp),
+    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(horizontal = 24.dp, vertical = 8.dp).testTag("toc-loading"),
+  ) {
+    CircularProgressIndicator(modifier = Modifier.size(24.dp))
+    Text(stringResource(R.string.toc_loading), style = MaterialTheme.typography.bodyMedium)
+  }
+}
+
+@Composable
+private fun NoOutlineNote(
+  unavailable: Boolean,
+  onGoToPage: () -> Unit,
+) {
   Column(
     Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 8.dp),
     verticalArrangement = Arrangement.spacedBy(8.dp),
   ) {
-    Text(stringResource(R.string.toc_no_outline), style = MaterialTheme.typography.bodyMedium)
+    Text(
+      stringResource(if (unavailable) R.string.toc_unavailable else R.string.toc_no_outline),
+      style = MaterialTheme.typography.bodyMedium,
+    )
     OutlinedButton(onClick = onGoToPage, modifier = Modifier.heightIn(min = 48.dp).testTag("toc-go-to-page")) {
       Text(stringResource(R.string.reader_go_to_page))
     }
@@ -181,6 +211,8 @@ private fun TocRowContent(
       style = style,
       fontWeight = if (selected) FontWeight.Bold else null,
       color = if (selected) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurface,
+      maxLines = 2,
+      overflow = TextOverflow.Ellipsis,
       modifier = Modifier.weight(1f),
     )
     if (page != null && pageLabel != null) {
