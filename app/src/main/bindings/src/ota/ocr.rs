@@ -21,6 +21,7 @@ use translator_ocr::ppocr::{
     DewarpedStrip, PpocrEngine, PpocrProfile, PpocrRecognizerSpec, StripChar,
 };
 
+use crate::scan::handwriting::{HandwritingOptions, ink_mask, merge_and_split_lines};
 use crate::scan::pdf_writer::decode_processed;
 use crate::scan::{
     CancelToken, RecognizedLine, RecognizedPage, RecognizedWord, ScanError, TextDirection,
@@ -47,13 +48,14 @@ pub const UNREADABLE_THRESHOLD: f32 = 0.45;
 /// A gap between two neighbouring letters of a word longer than this many
 /// median letter gaps of the line marks a possibly dropped letter.
 pub const GAP_FACTOR: f32 = 2.5;
-/// Two boxes are one line when their vertical overlap exceeds this share of
-/// the median box height and the horizontal gap between them is below
-/// `MERGE_GAP` median heights.
-const MERGE_OVERLAP: f32 = 0.5;
-const MERGE_GAP: f32 = 1.5;
-/// A box taller than this many median heights holds several lines.
-const SPLIT_HEIGHT: f32 = 1.8;
+/// Word levels of the strip path: the scanner's word-level rule with the
+/// thresholds above, no ruled-paper removal and no word list.
+const LEVEL_OPTIONS: HandwritingOptions = HandwritingOptions {
+    remove_rules: false,
+    ok_threshold: OK_THRESHOLD,
+    unreadable_threshold: UNREADABLE_THRESHOLD,
+    gap_factor: GAP_FACTOR,
+};
 /// Smallest luma spread between a strip's 1st and 95th percentile for its
 /// letter rows to be measured.
 const MIN_INK_CONTRAST: u8 = 48;
@@ -61,8 +63,6 @@ const MIN_INK_CONTRAST: u8 = 48;
 /// 48 px height: the recognizer reads long lines less reliably, so wider
 /// strips are cut at blank columns, as the book OCR path does.
 const MAX_CHUNK_WIDTH: u32 = 960;
-/// Luma below which a pixel counts as ink for the line projection.
-const INK_LUMA: u8 = 128;
 
 /// Model files of the strip path: the PP-OCR detector and an Arabic-script
 /// recognizer with its key list.
@@ -112,27 +112,16 @@ pub(crate) struct WordSpan {
     pub gap_suspect: bool,
 }
 
-/// Level of a word from its confidence: `Ok` from `OK_THRESHOLD` up unless a
-/// letter gap is suspect, `Unreadable` below `UNREADABLE_THRESHOLD`, `Check`
-/// between.
-///
-/// Module-local copy of the word-level rule the scanner's handwriting path
-/// defines (same thresholds and gap factor, spec 8.3); it takes no lexicon
-/// hit and no options. It is meant to be replaced by that shared rule, not
-/// extended here: `word_level_rule_is_pinned` fixes its thresholds so the two
-/// cannot drift apart unnoticed.
+/// Level of a word from its confidence through the scanner's shared rule
+/// ([`crate::scan::word_level`]) with [`LEVEL_OPTIONS`]: `Ok` from
+/// `OK_THRESHOLD` up unless a letter gap is suspect, `Unreadable` below
+/// `UNREADABLE_THRESHOLD`, `Check` between.
 ///
 /// `Ok` is not a reliability claim: on public-domain pages only 68% of `Ok`
 /// words were correct (calibration target 95%), so callers keep the review
 /// styling on `Ok` words too.
 pub(crate) fn word_level(confidence: f32, gap_suspect: bool) -> WordLevel {
-    if confidence < UNREADABLE_THRESHOLD {
-        WordLevel::Unreadable
-    } else if confidence >= OK_THRESHOLD && !gap_suspect {
-        WordLevel::Ok
-    } else {
-        WordLevel::Check
-    }
+    crate::scan::word_level(confidence, gap_suspect, None, LEVEL_OPTIONS)
 }
 
 /// Recognises the printed Ottoman text of one page image.
@@ -888,6 +877,7 @@ pub(crate) fn expand_vertically(
     }
 }
 
+#[cfg(test)]
 fn axis_box(rect: Rect, score: f32) -> DetectedTextBox {
     let o = OrientedRect::axis_aligned(rect);
     DetectedTextBox {
@@ -897,116 +887,6 @@ fn axis_box(rect: Rect, score: f32) -> DetectedTextBox {
         contour: Vec::new(),
         score,
     }
-}
-
-fn median_height(boxes: &[DetectedTextBox]) -> f32 {
-    let mut h: Vec<f32> = boxes.iter().map(|b| b.rect.height() as f32).collect();
-    if h.is_empty() {
-        return 0.0;
-    }
-    h.sort_by(f32::total_cmp);
-    h[h.len() / 2]
-}
-
-/// Joins fragments of one printed line into one box: vertical overlap above
-/// `MERGE_OVERLAP` median heights and a horizontal gap below `MERGE_GAP`
-/// median heights. A joined box is axis-aligned and carries no contour, so
-/// its strip is cut along the box.
-///
-/// Module-local line repair, the same rule as the scanner's handwriting line
-/// merge; it is meant to be replaced by that shared function.
-pub(crate) fn merge_line_fragments(boxes: &[DetectedTextBox]) -> Vec<DetectedTextBox> {
-    let median = median_height(boxes);
-    let mut sorted: Vec<&DetectedTextBox> = boxes.iter().collect();
-    sorted.sort_by_key(|b| (b.rect.left, b.rect.top));
-    let mut lines: Vec<(Rect, Vec<&DetectedTextBox>)> = Vec::new();
-    for b in sorted {
-        let joined = lines.iter_mut().find(|(r, _)| {
-            let overlap = r.bottom.min(b.rect.bottom) as f32 - r.top.max(b.rect.top) as f32;
-            let gap =
-                (b.rect.left as f32 - r.right as f32).max(r.left as f32 - b.rect.right as f32);
-            overlap > MERGE_OVERLAP * median && gap < MERGE_GAP * median
-        });
-        match joined {
-            Some((r, members)) => {
-                r.union(b.rect);
-                members.push(b);
-            }
-            None => lines.push((b.rect, vec![b])),
-        }
-    }
-    lines
-        .into_iter()
-        .map(|(rect, members)| match members.as_slice() {
-            [only] => (*only).clone(),
-            _ => axis_box(rect, members.iter().map(|m| m.score).fold(0.0, f32::max)),
-        })
-        .collect()
-}
-
-/// Cuts a box taller than `SPLIT_HEIGHT` median heights into
-/// `round(height / median)` lines at the rows with the least ink near the
-/// expected line borders. Tilted boxes (over about 3°) are left whole: a
-/// horizontal projection does not follow their lines.
-///
-/// Module-local line repair, the same rule as the scanner's handwriting line
-/// split; it is meant to be replaced by that shared function.
-pub(crate) fn split_tall_boxes(
-    boxes: Vec<DetectedTextBox>,
-    gray: &GrayImage,
-) -> Vec<DetectedTextBox> {
-    let median = median_height(&boxes);
-    if median <= 0.0 {
-        return boxes;
-    }
-    let mut out = Vec::with_capacity(boxes.len());
-    for b in boxes {
-        let h = b.rect.height() as f32;
-        if h <= SPLIT_HEIGHT * median || b.oriented_box.angle_radians.abs() > 0.05 {
-            out.push(b);
-            continue;
-        }
-        let parts = (h / median).round().max(2.0) as u32;
-        let ink = row_ink(gray, b.rect);
-        let mut cuts = vec![b.rect.top];
-        for k in 1..parts {
-            let expected = (h * k as f32 / parts as f32) as i64;
-            let window = (median * 0.5) as i64;
-            let lo = (expected - window).max(1) as usize;
-            let hi = ((expected + window) as usize).min(ink.len().saturating_sub(1));
-            let row = (lo..=hi.max(lo))
-                .filter(|&r| r < ink.len())
-                .min_by_key(|&r| (ink[r], (r as i64 - expected).abs()))
-                .unwrap_or(expected as usize);
-            cuts.push(b.rect.top + row as u32);
-        }
-        cuts.push(b.rect.bottom);
-        for pair in cuts.windows(2) {
-            if pair[1] > pair[0] {
-                out.push(axis_box(
-                    Rect {
-                        left: b.rect.left,
-                        right: b.rect.right,
-                        top: pair[0],
-                        bottom: pair[1],
-                    },
-                    b.score,
-                ));
-            }
-        }
-    }
-    out
-}
-
-fn row_ink(gray: &GrayImage, rect: Rect) -> Vec<u32> {
-    let (w, h) = gray.dimensions();
-    (rect.top..rect.bottom.min(h))
-        .map(|y| {
-            (rect.left..rect.right.min(w))
-                .filter(|&x| gray.get_pixel(x, y)[0] < INK_LUMA)
-                .count() as u32
-        })
-        .collect()
 }
 
 /// Reading order: rows top to bottom (boxes whose centres lie within half
@@ -1035,15 +915,22 @@ pub(crate) fn reading_order(mut boxes: Vec<DetectedTextBox>) -> Vec<DetectedText
 }
 
 /// Line boxes of a page: detector boxes grown across the line by
-/// `VERTICAL_GROWTH`, fragments
-/// joined, stacked lines cut apart, then put in reading order.
+/// `VERTICAL_GROWTH`, then repaired into lines by the scanner's shared line
+/// rule ([`merge_and_split_lines`] over the page's Otsu ink mask: fragments
+/// of one line joined, stacked lines cut apart), then put in reading order.
 pub(crate) fn line_boxes(boxes: &[DetectedTextBox], gray: &GrayImage) -> Vec<DetectedTextBox> {
     let (w, h) = gray.dimensions();
     let grown: Vec<DetectedTextBox> = boxes
         .iter()
         .map(|b| expand_vertically(b, w, h, VERTICAL_GROWTH))
         .collect();
-    reading_order(split_tall_boxes(merge_line_fragments(&grown), gray))
+    let binary = ink_mask(gray);
+    reading_order(
+        merge_and_split_lines(&grown, &binary)
+            .into_iter()
+            .map(|line| line.text_box)
+            .collect(),
+    )
 }
 
 #[cfg(test)]
@@ -1253,7 +1140,8 @@ mod tests {
             rect_box(100, 100, 700, 140),
             rect_box(20, 10, 120, 50),
         ];
-        let merged = reading_order(merge_line_fragments(&boxes));
+        let blank = GrayImage::from_pixel(800, 200, image::Luma([255]));
+        let merged = line_boxes(&boxes, &blank);
         // 300–700 is one line (gap 20 < 60); the 20–120 box is 180 px away.
         assert_eq!(merged.len(), 3);
         assert_eq!((merged[0].rect.left, merged[0].rect.right), (300, 700));
@@ -1276,7 +1164,7 @@ mod tests {
             rect_box(0, 100, 200, 140),
             rect_box(0, 150, 200, 190),
         ];
-        let out = split_tall_boxes(boxes, &gray);
+        let out = line_boxes(&boxes, &gray);
         assert_eq!(out.len(), 4);
         let cut = out[0].rect.bottom;
         assert!((30..50).contains(&cut), "cut at {cut}");
