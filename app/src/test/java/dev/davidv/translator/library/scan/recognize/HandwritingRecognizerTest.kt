@@ -45,8 +45,8 @@ class HandwritingRecognizerTest {
     val recognizer =
       HandwritingRecognizer(models = { models }, options = { options }, userWords = { emptyList() }, wordListBytes = { listBytes })
     assertEquals("latin-v5:1234;t=0.8/0.45", recognizer.version)
-    listBytes = 16_053_483L
-    assertEquals("latin-v5:1234;t=0.8/0.45;w=16053483", recognizer.version)
+    listBytes = 16_050_330L
+    assertEquals("latin-v5:1234;t=0.8/0.45;w=16050330", recognizer.version)
   }
 
   @Test

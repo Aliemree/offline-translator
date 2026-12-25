@@ -6,8 +6,9 @@
 #
 # The dictionary is used at commit PIN_SHA, the last commit whose LICENSE is
 # the MIT license; the later commit only replaces LICENSE (MPL-2.0) and does
-# not change tr_TR.aff or tr_TR.dic. A missing <hunspell-tr dir> is cloned;
-# an existing one must hold PIN_SHA. Only the data files tr_TR.aff and
+# not change tr_TR.aff or tr_TR.dic. A missing or empty <hunspell-tr dir> is
+# cloned; an existing one must be a git clone that holds PIN_SHA (any other
+# directory is refused, never deleted). Only the data files tr_TR.aff and
 # tr_TR.dic are read; nothing from the clone is executed.
 #
 # Expansion: every suffix class of this tr_TR.aff is a single rule that
@@ -34,14 +35,30 @@ if [ $# -ne 2 ]; then
 fi
 SRC=$1
 OUT=$2
+# The fst is written from the bindings directory, so a relative path is made
+# absolute against the caller's directory first.
+case "$OUT" in
+  /*) ;;
+  *) OUT=$(pwd)/$OUT ;;
+esac
 HERE=$(cd "$(dirname "$0")" && pwd)
 BINDINGS=$HERE/../../app/src/main/bindings
 
 # Network fetches retry with a growing pause: a dropped connection or a
-# failed TLS handshake is often transient.
+# failed TLS handshake is often transient. A stalled transfer (a hung TLS
+# handshake included) fails after 60 s below 1 kB/s instead of blocking the
+# build, and every attempt is capped at 10 minutes.
+GIT_NET=(-c http.lowSpeedLimit=1000 -c http.lowSpeedTime=60)
+attempt() {
+  if command -v timeout >/dev/null 2>&1; then
+    timeout 600 "$@"
+  else
+    "$@"
+  fi
+}
 retry() {
   local n=1
-  until "$@"; do
+  until attempt "$@"; do
     if [ $n -ge 4 ]; then
       echo "failed after $n attempts: $*" >&2
       return 1
@@ -51,12 +68,15 @@ retry() {
   done
 }
 
-if [ ! -d "$SRC/.git" ]; then
-  rm -rf "$SRC"
-  retry git clone --quiet "$REPO_URL" "$SRC"
+if [ ! -e "$SRC" ] || { [ -d "$SRC" ] && [ -z "$(ls -A "$SRC")" ]; }; then
+  # A clone cut short leaves a partial directory; it is removed before the next attempt.
+  retry bash -c 'rm -rf "$1" && git "${@:2}" clone --quiet "$0" "$1"' "$REPO_URL" "$SRC" "${GIT_NET[@]}"
+elif [ ! -d "$SRC/.git" ]; then
+  echo "$SRC exists and is not a git clone; give an empty or missing directory" >&2
+  exit 1
 fi
 if ! git -C "$SRC" cat-file -e "$PIN_SHA^{commit}" 2>/dev/null; then
-  retry git -C "$SRC" fetch --quiet origin
+  retry git "${GIT_NET[@]}" -C "$SRC" fetch --quiet origin
 fi
 git -C "$SRC" -c advice.detachedHead=false checkout --quiet "$PIN_SHA"
 [ "$(git -C "$SRC" rev-parse HEAD)" = "$PIN_SHA" ] || { echo "hunspell-tr is not at $PIN_SHA" >&2; exit 1; }

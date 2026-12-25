@@ -57,6 +57,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -110,9 +111,11 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import dev.davidv.translator.R
+import dev.davidv.translator.TranslatorApplication
 import dev.davidv.translator.library.reader.splitsSideBySide
 import dev.davidv.translator.library.scan.editor.decodePageSmooth
 import dev.davidv.translator.library.scan.lexicon.Suggestion
+import dev.davidv.translator.library.scan.lexicon.TurkishWordListPack
 import dev.davidv.translator.library.scan.session.ReviewState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -149,9 +152,16 @@ fun ReviewScreen(
   sessionId: String,
   startPage: Int,
   onBack: () -> Unit,
+  onOpenLanguageManager: (() -> Unit)? = null,
   viewModel: ReviewViewModel = viewModel(key = "review-$sessionId", factory = ReviewViewModel.factory(sessionId, startPage)),
 ) {
   val state by viewModel.state.collectAsStateWithLifecycle()
+  val app = LocalContext.current.applicationContext as? TranslatorApplication
+  // The Turkish word list is offered while it can be downloaded and is not on the device; the
+  // check runs again each time the screen comes back from the language manager.
+  val offerWordList by produceState(initialValue = false, app) {
+    value = TurkishWordListPack.RELEASED && app != null && withContext(Dispatchers.IO) { !app.turkishWordList.installed() }
+  }
   ReviewContent(
     state = state,
     onBack = onBack,
@@ -169,6 +179,7 @@ fun ReviewScreen(
     onRewriteShown = viewModel::rewriteShown,
     onCancelRewrite = viewModel::cancelRewrite,
     onUndo = viewModel::undo,
+    onGetWordList = onOpenLanguageManager?.takeIf { offerWordList },
   )
 }
 
@@ -190,6 +201,7 @@ internal fun ReviewContent(
   onUpdatePdf: () -> Unit = {},
   onRewriteShown: () -> Unit = {},
   onCancelRewrite: () -> Unit = {},
+  onGetWordList: (() -> Unit)? = null,
   onUndo: (Int) -> Unit = {},
 ) {
   val snackbar = remember { SnackbarHostState() }
@@ -297,7 +309,7 @@ internal fun ReviewContent(
             Layout(
               content = {
                 PageImagePane(state, onSelectBox, Modifier)
-                TextPane(state, onSelectWord, onCorrect, onAddToDictionary, onPick, onEditLine, onReplaceWord, Modifier)
+                TextPane(state, onSelectWord, onCorrect, onAddToDictionary, onPick, onEditLine, onReplaceWord, onGetWordList, Modifier)
               },
               modifier = Modifier.fillMaxSize().testTag(if (sideBySide) "review-side-by-side" else "review-stacked"),
             ) { measurables, constraints ->
@@ -397,6 +409,22 @@ private fun RewriteBar(
       color = MaterialTheme.colorScheme.onSurfaceVariant,
       modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp).testTag("review-text-suggested"),
     )
+  }
+}
+
+/**
+ * One button telling a reader with marks left that the Turkish handwriting dictionary gives fewer
+ * marks; it opens the language manager, where the dictionary is downloaded.
+ */
+@Composable
+private fun WordListHint(onGetWordList: () -> Unit) {
+  TextButton(
+    onClick = onGetWordList,
+    modifier = Modifier.fillMaxWidth().heightIn(min = MIN_TOUCH).testTag("review-wordlist-get"),
+  ) {
+    Icon(painterResource(R.drawable.download), contentDescription = null, modifier = Modifier.size(18.dp))
+    Spacer(Modifier.width(8.dp))
+    Text(stringResource(R.string.wordlist_review_hint), modifier = Modifier.weight(1f))
   }
 }
 
@@ -664,6 +692,7 @@ private fun TextPane(
   onPick: (Suggestion) -> Unit,
   onEditLine: (Int, String) -> Unit,
   onReplaceWord: (String) -> Unit,
+  onGetWordList: (() -> Unit)?,
   modifier: Modifier,
 ) {
   // The open editor is saved with its page, so an editor restored while another page is shown
@@ -711,6 +740,10 @@ private fun TextPane(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(vertical = 8.dp),
           )
+        }
+        // Inside the text pane, so the hint never takes height from the page image.
+        if (onGetWordList != null && state.totalFlags > 0) {
+          item { WordListHint(onGetWordList) }
         }
       }
       itemsIndexed(state.lines) { index, line ->

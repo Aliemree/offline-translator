@@ -3,8 +3,8 @@
   "files": [
     {
       "url": "https://github.com/Aliemree/offline-translator/releases/download/wordlist-tr-v1/tr_words_v1.fst",
-      "sizeBytes": 16053483,
-      "sha256": "e8509f2f774d78aa8972b4f222532259d69e32832c894b811e69ad3d6eca8daa"
+      "sizeBytes": 16050330,
+      "sha256": "5e81fc913df1d8b4f971dc17ae64eb45d8a941dc56909579fb40c2e29ee94321"
     },
     {
       "url": "https://offline-translator.davidv.dev/dictionaries/1/en.dict",

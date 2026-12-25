@@ -1,7 +1,6 @@
 package dev.davidv.translator.library.scan.lexicon
 
 import android.content.Context
-import android.text.format.Formatter
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -17,6 +16,7 @@ import dev.davidv.translator.PackDigestMismatchException
 import dev.davidv.translator.PackDigests
 import dev.davidv.translator.PackDownloader
 import dev.davidv.translator.R
+import dev.davidv.translator.ui.screens.formatMegabytes
 import dev.davidv.translator.ui.theme.TranslatorTheme
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
@@ -137,13 +137,30 @@ class TurkishWordListPackTest {
     val first = store.get()
     assertSame(first, store.get())
     assertEquals(1, opens)
-    assertEquals(size, store.installedBytes())
+    assertEquals(size, store.usableBytes())
     file.setLastModified(file.lastModified() + 5_000)
     store.get()
     assertEquals(2, opens)
     assertTrue(store.delete())
     assertNull(store.get())
-    assertEquals(0L, store.installedBytes())
+    assertEquals(0L, store.usableBytes())
+  }
+
+  @Test
+  fun releaseDropsTheOpenedListAndTheNextLookupOpensItAgain() {
+    val baseDir = tmp.newFolder("base")
+    var opens = 0
+    val store =
+      TurkishWordListStore({ baseDir }, { _ ->
+        opens++
+        FakeList()
+      }, payload.size.toLong())
+    File(baseDir, TurkishWordListPack.INSTALL_PATH).apply { parentFile!!.mkdirs() }.writeBytes(payload)
+    val first = store.get()
+    store.release()
+    val second = store.get()
+    assertEquals(2, opens)
+    assertTrue(first !== second)
   }
 
   @Test
@@ -151,7 +168,10 @@ class TurkishWordListPackTest {
     val baseDir = tmp.newFolder("base")
     File(baseDir, TurkishWordListPack.INSTALL_PATH).apply { parentFile!!.mkdirs() }.writeBytes(payload)
     val store = TurkishWordListStore({ baseDir }, { _ -> throw IllegalArgumentException("not a word list") }, payload.size.toLong())
+    assertTrue(store.installed())
     assertNull(store.get())
+    // A list that does not open never marks a page as read with the list.
+    assertEquals(0L, store.usableBytes())
   }
 
   @Test
@@ -169,11 +189,20 @@ class TurkishWordListPackTest {
         )
       }
     }
-    val size = Formatter.formatShortFileSize(context, TurkishWordListPack.SIZE_BYTES)
+    // The same rounded binary megabytes as the other pack screens: 16 050 330 B is "15 MB".
+    val size = formatMegabytes(TurkishWordListPack.SIZE_BYTES)
+    assertEquals("15 MB", size)
     compose.onNodeWithText(context.getString(R.string.wordlist_title)).assertIsDisplayed()
     compose.onNodeWithText(context.getString(R.string.wordlist_size, size)).assertIsDisplayed()
     compose.onNodeWithText(context.getString(R.string.wordlist_attribution)).assertIsDisplayed()
     compose.onNodeWithTag("wordlist-download").performClick()
+    // Download asks first, with the size and the mobile data notice.
+    assertEquals(0, downloads)
+    compose.onNodeWithText(context.getString(R.string.home_download_confirm_body, size)).assertIsDisplayed()
+    compose.onNodeWithText(context.getString(R.string.common_cancel)).performClick()
+    assertEquals(0, downloads)
+    compose.onNodeWithTag("wordlist-download").performClick()
+    compose.onNodeWithTag("wordlist-download-confirm").performClick()
     assertEquals(1, downloads)
   }
 
@@ -194,6 +223,13 @@ class TurkishWordListPackTest {
       }
     }
     compose.onNodeWithTag("wordlist-delete").performClick()
+    // Delete asks first; Cancel keeps the list.
+    assertEquals(0, deletes)
+    compose.onNodeWithText(context.getString(R.string.wordlist_delete_confirm_title)).assertIsDisplayed()
+    compose.onNodeWithText(context.getString(R.string.common_cancel)).performClick()
+    assertEquals(0, deletes)
+    compose.onNodeWithTag("wordlist-delete").performClick()
+    compose.onNodeWithTag("wordlist-delete-confirm").performClick()
     assertEquals(1, deletes)
     state = false to DownloadStatus.Failed("raw reason", secureConnection = true)
     compose.onNodeWithText(context.getString(R.string.scan_pack_failed_secure)).assertIsDisplayed()

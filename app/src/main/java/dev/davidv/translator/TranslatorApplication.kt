@@ -138,7 +138,7 @@ class TranslatorApplication :
       governor = engineGovernor,
       userWords = { handwritingWords.all() },
       wordList = { turkishWordList.get() as? WordList },
-      wordListBytes = turkishWordList::installedBytes,
+      wordListBytes = turkishWordList::usableBytes,
     )
   }
 
@@ -299,10 +299,12 @@ class TranslatorApplication :
   }
 
   // Engines that are not running are freed off the main thread, since a release waits for any
-  // native call of that engine in progress; they load again on next use.
+  // native call of that engine in progress; they load again on next use. The Turkish word list
+  // (about 16 MB of native memory once opened) is dropped too and opens again on its next lookup.
   override fun onTrimMemory(level: Int) {
     super.onTrimMemory(level)
     if (servicesInitialized) engineGovernor.onTrimMemory(level)
+    if (level >= TRIM_MEMORY_RUNNING_LOW) turkishWordList.release()
   }
 
   /**
@@ -410,6 +412,8 @@ class TranslatorApplication :
     TranslationWorkers.limitFor(totalMemBytes())
     catalogRepository = CatalogRepository.open(this, filePathManager)
     launchAppEffects(appScope, this, settingsManager, catalogRepository)
+    // The language manager shows the word list row at once when it opens; the file check runs here.
+    appScope.launch(Dispatchers.IO) { turkishWordList.refresh() }
 
     val languagesFlow =
       catalogRepository.catalog

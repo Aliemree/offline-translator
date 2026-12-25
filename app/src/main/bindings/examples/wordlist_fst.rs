@@ -4,7 +4,7 @@
 //!
 //! Reads one word form per line (UTF-8), folds every form with the rule the
 //! app uses for lookups (`build_word_list`: edge punctuation removed, `I` →
-//! `ı`, `İ` → `i`, then lower case), drops empty keys, sorts the keys by
+//! `ı`, `İ` → `i`, lower case, then `â` → `a`, `î` → `i`, `û` → `u`), drops empty keys, sorts the keys by
 //! their bytes, keeps each once and writes an `fst` set. Folding happens here
 //! rather than in the shell, because `LC_ALL=C` tools cannot lower-case the
 //! Turkish capitals.

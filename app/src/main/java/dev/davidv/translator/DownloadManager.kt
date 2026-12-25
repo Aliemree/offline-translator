@@ -48,6 +48,11 @@ import javax.net.ssl.SSLPeerUnverifiedException
 
 private const val TAG = "DownloadManager"
 
+/**
+ * Runs pack downloads and publishes their state. [wordListUrl], [wordListBytes] and
+ * [wordListDigests] name the Turkish word list's source; they default to the release file checked
+ * against the app's digest table, and tests point them at a local copy.
+ */
 class DownloadManager(
   private val context: Context,
   private val scope: CoroutineScope,
@@ -55,8 +60,12 @@ class DownloadManager(
   private val filePathManager: FilePathManager,
   private val settingsManager: SettingsManager,
   private val adblockManager: AdblockManager,
+  private val wordListUrl: String = TurkishWordListPack.URL,
+  private val wordListBytes: Long = TurkishWordListPack.SIZE_BYTES,
+  wordListDigests: (() -> PackDigests)? = null,
 ) {
   private val installer = PackInstaller(catalogRepository) { PackDigests.load(context.assets) }
+  private val wordListDownloader = wordListDigests?.let { PackDownloader(it) } ?: installer.downloader
 
   // Guards runs and every state write. A run may only touch its id while it is still the Job
   // registered there, so a cancelled or superseded run can neither publish nor remove a newer one.
@@ -182,9 +191,15 @@ class DownloadManager(
   // The list is not in the catalog; its URL, size and digest are fixed in the app, so the digest
   // table check of the downloader is what lets it be installed.
   private suspend fun installWordList(run: Job) {
-    publish(DownloadId.WordList, run, DownloadStatus.Running(0, TurkishWordListPack.SIZE_BYTES))
+    publish(DownloadId.WordList, run, DownloadStatus.Running(0, wordListBytes))
     val baseDir = File(catalogRepository.catalog.value.baseDir)
-    TurkishWordListPack.download(installer.downloader, baseDir, { bytes -> addProgress(DownloadId.WordList, run, bytes) })
+    TurkishWordListPack.download(
+      downloader = wordListDownloader,
+      baseDir = baseDir,
+      onProgress = { bytes -> addProgress(DownloadId.WordList, run, bytes) },
+      url = wordListUrl,
+      sizeBytes = wordListBytes,
+    )
     Log.i(TAG, "Installed the Turkish word list")
   }
 

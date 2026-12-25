@@ -400,6 +400,41 @@ class ReviewScreenTest {
   }
 
   @Test
+  fun wordListHintShowsWhileMarksRemainAndOpensThePacks() {
+    // The hint sits at the top of the text pane while no word is selected.
+    var state by mutableStateOf(staticState().copy(selected = null))
+    var opened = 0
+    var offer by mutableStateOf(true)
+    compose.setContent {
+      ReviewContent(
+        state = state,
+        onBack = {},
+        onSelectWord = { _, _ -> },
+        onSelectBox = { _, _ -> },
+        onCorrect = {},
+        onAddToDictionary = {},
+        onPick = {},
+        onEditLine = { _, _ -> },
+        onNextFlag = {},
+        onGoToPage = {},
+        onGetWordList = if (offer) ({ opened++ }) else null,
+      )
+    }
+    compose.onNodeWithText(string(R.string.wordlist_review_hint)).assertIsDisplayed()
+    compose.onNodeWithTag("review-wordlist-get").performClick()
+    assertEquals(1, opened)
+    // No marks left in the session: nothing to gain from the dictionary here.
+    state = state.copy(flags = 0, totalFlags = 0)
+    compose.waitForIdle()
+    assertTrue(compose.onAllNodesWithTag("review-wordlist-get").fetchSemanticsNodes().isEmpty())
+    // Installed (or not yet published): no hint.
+    state = staticState().copy(selected = null)
+    offer = false
+    compose.waitForIdle()
+    assertTrue(compose.onAllNodesWithTag("review-wordlist-get").fetchSemanticsNodes().isEmpty())
+  }
+
+  @Test
   fun largeFontNoClipping() {
     compose.setContent {
       val density = LocalDensity.current

@@ -23,9 +23,10 @@ import java.io.File
  * unknown). [governed] wraps the native call, so the app's engine memory budget counts the models
  * while they are loaded.
  *
- * [version] names the recognizer model by its file size, the two thresholds and, when installed, the
- * word list by its size ([wordListBytes]), so a stored result read with another model, other
- * thresholds or another word list is read again rather than reused.
+ * [version] names the recognizer model by its file size, the two thresholds and, when it opens and
+ * takes part, the word list by its size ([wordListBytes], 0 otherwise), so a stored result read with
+ * another model, other thresholds or another word list is read again rather than reused. Pages the
+ * user corrected in review keep their words whatever the version (see the exporter).
  */
 class HandwritingRecognizer(
   private val models: () -> OcrModelPaths?,

@@ -1,6 +1,5 @@
 package dev.davidv.translator.library.scan.lexicon
 
-import android.text.format.Formatter
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -8,21 +7,24 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.heading
@@ -33,13 +35,20 @@ import dev.davidv.translator.DownloadManager
 import dev.davidv.translator.DownloadRequest
 import dev.davidv.translator.DownloadStatus
 import dev.davidv.translator.R
+import dev.davidv.translator.ui.screens.formatMegabytes
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 private val MIN_TOUCH = 48.dp
 
 /**
  * The "OkumaHane packs" part of the language manager with the Turkish handwriting dictionary row:
- * what the list does, its download size before anything is fetched, its licence, and one action at
- * a time — Download, Cancel while it runs, Try again after a failure, Delete once it is installed.
+ * what the list does, its download size before anything is fetched (in the same rounded megabytes
+ * as every other pack), its licence, and one action at a time — Download, Cancel while it runs, Try
+ * again after a failure, Delete once it is installed. Download asks first, with the size and the
+ * mobile data notice of the other pack downloads; Delete asks first, since getting the list back
+ * means downloading it again.
  *
  * A failed secure connection (TLS or certificate) says to check the device date and time, since a
  * retry on the same clock fails the same way; any other failure shows [status]'s own reason.
@@ -54,8 +63,9 @@ fun WordListSection(
   onDelete: () -> Unit,
   modifier: Modifier = Modifier,
 ) {
-  val context = LocalContext.current
-  val size = Formatter.formatShortFileSize(context, sizeBytes)
+  val size = formatMegabytes(sizeBytes)
+  var confirmDownload by rememberSaveable { mutableStateOf(false) }
+  var confirmDelete by rememberSaveable { mutableStateOf(false) }
   Column(modifier = modifier.fillMaxWidth().testTag("wordlist-section")) {
     Text(
       text = stringResource(R.string.okumahane_packs),
@@ -114,7 +124,7 @@ fun WordListSection(
         ) {
           when {
             installed ->
-              OutlinedButton(onClick = onDelete, modifier = Modifier.heightIn(min = MIN_TOUCH).testTag("wordlist-delete")) {
+              OutlinedButton(onClick = { confirmDelete = true }, modifier = Modifier.heightIn(min = MIN_TOUCH).testTag("wordlist-delete")) {
                 Text(stringResource(R.string.a11y_delete))
               }
             status is DownloadStatus.Running || status == DownloadStatus.Queued ->
@@ -126,7 +136,7 @@ fun WordListSection(
                 Text(stringResource(R.string.wordlist_retry))
               }
             else ->
-              Button(onClick = onDownload, modifier = Modifier.heightIn(min = MIN_TOUCH).testTag("wordlist-download")) {
+              Button(onClick = { confirmDownload = true }, modifier = Modifier.heightIn(min = MIN_TOUCH).testTag("wordlist-download")) {
                 Text(stringResource(R.string.a11y_download))
               }
           }
@@ -134,33 +144,82 @@ fun WordListSection(
       }
     }
   }
+  if (confirmDownload) {
+    AlertDialog(
+      onDismissRequest = { confirmDownload = false },
+      title = { Text(stringResource(R.string.wordlist_download_confirm_title)) },
+      text = { Text(stringResource(R.string.home_download_confirm_body, size)) },
+      confirmButton = {
+        TextButton(
+          onClick = {
+            confirmDownload = false
+            onDownload()
+          },
+          modifier = Modifier.heightIn(min = MIN_TOUCH).testTag("wordlist-download-confirm"),
+        ) { Text(stringResource(R.string.home_download_confirm)) }
+      },
+      dismissButton = {
+        TextButton(onClick = { confirmDownload = false }, modifier = Modifier.heightIn(min = MIN_TOUCH)) {
+          Text(stringResource(R.string.common_cancel))
+        }
+      },
+    )
+  }
+  if (confirmDelete) {
+    AlertDialog(
+      onDismissRequest = { confirmDelete = false },
+      title = { Text(stringResource(R.string.wordlist_delete_confirm_title)) },
+      text = { Text(stringResource(R.string.wordlist_delete_confirm_body, size)) },
+      confirmButton = {
+        TextButton(
+          onClick = {
+            confirmDelete = false
+            onDelete()
+          },
+          modifier = Modifier.heightIn(min = MIN_TOUCH).testTag("wordlist-delete-confirm"),
+        ) { Text(stringResource(R.string.a11y_delete)) }
+      },
+      dismissButton = {
+        TextButton(onClick = { confirmDelete = false }, modifier = Modifier.heightIn(min = MIN_TOUCH)) {
+          Text(stringResource(R.string.common_cancel))
+        }
+      },
+    )
+  }
 }
 
 /**
  * [WordListSection] bound to the app: download progress and failures from [downloadManager], the
- * installed state from [store], read again whenever a download of the list starts or ends.
+ * installed state from [store]'s [TurkishWordListStore.installedState], checked again off the main
+ * thread whenever a download of the list starts or ends. Until the list's release is published
+ * ([released] false) nothing is shown unless a list is already on the device, so no download that
+ * can only fail is offered.
  */
 @Composable
 fun TurkishWordListPackSection(
   downloadManager: DownloadManager,
   store: TurkishWordListStore,
   modifier: Modifier = Modifier,
+  released: Boolean = TurkishWordListPack.RELEASED,
+  sizeBytes: Long = TurkishWordListPack.SIZE_BYTES,
 ) {
   val downloads by downloadManager.state.collectAsState()
   val status = downloads[DownloadId.WordList]
-  var deletions by remember { mutableIntStateOf(0) }
-  val installed = remember(status, deletions) { store.installed() }
+  val installed by store.installedState.collectAsState()
+  val scope = rememberCoroutineScope()
+  LaunchedEffect(status) { withContext(Dispatchers.IO) { store.refresh() } }
+  val known = installed ?: return
+  if (!released && !known) return
   WordListSection(
-    installed = installed,
-    sizeBytes = TurkishWordListPack.SIZE_BYTES,
+    installed = known,
+    sizeBytes = sizeBytes,
     status = status,
     onDownload = { downloadManager.enqueue(DownloadRequest.WordList) },
     onCancel = { downloadManager.cancel(DownloadId.WordList) },
     onDelete = {
       // A failure of an earlier attempt says nothing about the list just deleted.
       downloadManager.cancel(DownloadId.WordList)
-      store.delete()
-      deletions++
+      scope.launch { withContext(Dispatchers.IO) { store.delete() } }
     },
     modifier = modifier,
   )

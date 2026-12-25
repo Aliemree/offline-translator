@@ -1,10 +1,12 @@
 //! Turkish word list for handwriting recognition: an `fst` set of folded word
 //! forms, read from an optional pack the user downloads.
 //!
-//! Every key in the set is folded with the same rule the recognizer applies
-//! to its own words ([`fold_word`]): edge punctuation removed, `I` → `ı`,
-//! `İ` → `i`, then lower case. A lookup folds its word the same way, so a
-//! word matches its list form in any letter case.
+//! Every key in the set is folded with [`list_key`]: the recognizer's own
+//! word fold ([`fold_word`]: edge punctuation removed, `I` → `ı`, `İ` → `i`,
+//! then lower case) followed by the circumflex fold `â` → `a`, `î` → `i`,
+//! `û` → `u`. A lookup folds its word the same way, so a word matches its
+//! list form in any letter case and with or without a circumflex (`kâğıt`,
+//! `kağıt`), which older hands write and the dictionary mostly omits.
 //!
 //! The list only gives evidence: a found word raises a word's confidence and
 //! a missing one lowers it (see `word_level`). It never changes the text.
@@ -64,7 +66,7 @@ impl WordList {
     /// most `max`. Forms with fewer swaps come first, and among equal counts
     /// the earlier swapped positions first. The word itself is not returned.
     pub fn present_toggles(&self, word: String, max: u32) -> Vec<String> {
-        let key = fold_word(&word);
+        let key = list_key(&word);
         let limit = max as usize;
         let mut found = Vec::new();
         if limit == 0 {
@@ -93,14 +95,35 @@ impl WordList {
 }
 
 impl WordList {
-    /// Lookup of a key that is already folded with [`fold_word`].
+    /// Lookup of a key that is already folded with [`fold_word`]; the
+    /// circumflex fold of [`list_key`] is applied here.
     pub(crate) fn contains_folded(&self, key: &str) -> bool {
+        let key = fold_circumflex(key);
         !key.is_empty() && self.set.contains(key.as_bytes())
     }
 }
 
+/// The key a word has in the list: [`fold_word`], then `â` → `a`, `î` → `i`,
+/// `û` → `u` (a decomposed circumflex, U+0302, is dropped).
+pub(crate) fn list_key(word: &str) -> String {
+    fold_circumflex(&fold_word(word))
+}
+
+/// `key` with the Turkish circumflex vowels replaced by their plain letter.
+fn fold_circumflex(key: &str) -> String {
+    key.chars()
+        .filter_map(|c| match c {
+            'â' => Some('a'),
+            'î' => Some('i'),
+            'û' => Some('u'),
+            '\u{0302}' => None,
+            other => Some(other),
+        })
+        .collect()
+}
+
 /// Builds the bytes of a word list from `words`: each word folded with
-/// [`fold_word`], empty keys dropped, keys sorted by their UTF-8 bytes and
+/// [`list_key`], empty keys dropped, keys sorted by their UTF-8 bytes and
 /// kept once. The word list pack and the tests build their lists here, so a
 /// list key and a lookup key always come from the same fold.
 pub fn build_word_list<I, S>(words: I) -> Result<Vec<u8>, ScanError>
@@ -110,7 +133,7 @@ where
 {
     let mut keys: Vec<String> = words
         .into_iter()
-        .map(|w| fold_word(w.as_ref()))
+        .map(|w| list_key(w.as_ref()))
         .filter(|k| !k.is_empty())
         .collect();
     keys.sort_unstable();
@@ -273,6 +296,19 @@ mod tests {
             Err(ScanError::Io { .. })
         ));
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn circumflex_spellings_match_plain_list_forms() {
+        let list = list_of(&["kağıt", "hala", "evladım", "kâbusu"]);
+        assert!(list.contains("kâğıt".to_string()));
+        assert!(list.contains("KÂĞIT".to_string()));
+        assert!(list.contains("ka\u{0302}ğıt".to_string()));
+        assert!(list.contains("hâlâ".to_string()));
+        assert!(list.contains("evlâdım".to_string()));
+        assert!(list.contains("kabusu".to_string()));
+        assert!(list.contains("kâbusu".to_string()));
+        assert_eq!(list.present_toggles("kâgıt".to_string(), 4), vec!["kağıt"]);
     }
 
     #[test]

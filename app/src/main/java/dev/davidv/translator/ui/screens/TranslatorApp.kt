@@ -1162,6 +1162,7 @@ fun TranslatorApp(
                 sessionId = sessionId,
                 startPage = entry.arguments?.getInt(ReviewViewModel.KEY_PAGE) ?: 0,
                 onBack = { navController.popBackStack() },
+                onOpenLanguageManager = { navController.navigate("language_manager") },
               )
             }
             composable("scan/{sessionId}/pages/{pageId}") { entry ->

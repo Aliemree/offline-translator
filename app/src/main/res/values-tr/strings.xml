@@ -890,5 +890,9 @@
     <string name="wordlist_installed">Yüklü · %1$s</string>
     <string name="wordlist_progress">İndiriliyor: %%%1$d / %2$s</string>
     <string name="wordlist_retry">Tekrar dene</string>
-    <string name="wordlist_attribution">Sözcük listesi: hunspell-tr, MIT lisansı</string>
+    <string name="wordlist_attribution">Sözcük listesi: hunspell-tr (Turkish Data Depository, MIT lisansı); TS Corpus sözcük listesine dayanır (CC BY 4.0).</string>
+    <string name="wordlist_download_confirm_title">Türkçe el yazısı sözlüğü indirilsin mi?</string>
+    <string name="wordlist_delete_confirm_title">Sözlük silinsin mi?</string>
+    <string name="wordlist_delete_confirm_body">El yazısı incelemesi sözlüksüz sürer. Geri almak için %1$s yeniden indirmeniz gerekir.</string>
+    <string name="wordlist_review_hint">Daha az işaret ve ç, ş, ı önerileri için Türkçe sözlüğü indirin</string>
 </resources>
