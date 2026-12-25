@@ -1,0 +1,27 @@
+arabic	latin	harmony	slot	after
+لر	lar,ler	A2	1	
+م	ım,im,um,üm,m	I4	2	1
+ڭ	ın,in,un,ün,n	I4	2	1
+ی	ı,i,u,ü	I4	2	1
+سی	sı,si,su,sü	I4	2	
+مز	ımız,imiz,umuz,ümüz,mız,miz,muz,müz	I4	2	1
+ڭز	ınız,iniz,unuz,ünüz,nız,niz,nuz,nüz	I4	2	1
+لری	ları,leri	A2	2	
+ی	ı,i,u,ü	I4	3	1,2
+یی	yı,yi,yu,yü	I4	3	
+نی	nı,ni,nu,nü	I4	3	2
+ه	a,e	A2	3	1,2
+یه	ya,ye	A2	3	
+نه	na,ne	A2	3	2
+ده	da,de,ta,te	A2	3	1,2
+نده	nda,nde	A2	3	2
+دن	dan,den,tan,ten	A2	3	1,2
+ندن	ndan,nden	A2	3	2
+ڭ	ın,in,un,ün	I4	3	1,2
+نڭ	nın,nin,nun,nün	I4	3	2
+ایله	ile	NONE	3	1,2
+له	la,le,yla,yle	A2	3	1,2
+دور	dır,dir,dur,dür,tır,tir,tur,tür	I4	4	1,2,3
+دی	dı,di,du,dü,tı,ti,tu,tü	I4	4	1,2,3
+کی	ki	NONE	4	3
+می	mı,mi,mu,mü	I4	5	1,2,3,4
