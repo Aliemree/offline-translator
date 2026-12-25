@@ -324,6 +324,7 @@ fun ReaderScreen(
                 // Handwriting nobody checked is marked on its page and in the pane, with the way to
                 // review it while the scan session is kept.
                 val scan = s.scan
+                val shownPanePage = text?.panePage?.collectAsStateWithLifecycle()?.value
                 val review =
                   { page: Int ->
                     val session = scan?.reviewSessionId
@@ -337,7 +338,9 @@ fun ReaderScreen(
                   mode = mode,
                   original = { originalModifier ->
                     Column(originalModifier) {
-                      if (scan != null && scan.unverified(currentPage)) UnverifiedNote(onReview = review(currentPage))
+                      // Beside or above the pane on the same page, the pane's note says it once.
+                      val paneSaysIt = mode == ViewMode.BOTH && shownPanePage == currentPage
+                      if (scan != null && scan.unverified(currentPage) && !paneSaysIt) UnverifiedNote(onReview = review(currentPage))
                       ZoomableDocument(
                         document = document,
                         pageSizes = s.pageSizes,

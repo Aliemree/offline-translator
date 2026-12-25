@@ -633,7 +633,7 @@ private fun Finished(
       }
       // Corrections go to the scan's recognition files; a PDF or book made already keeps its text.
       Text(
-        stringResource(R.string.scan_review_changes_scan_only),
+        stringResource(if (result.bookId != null) R.string.scan_review_updates_book else R.string.scan_review_changes_scan_only),
         style = MaterialTheme.typography.bodyMedium,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         modifier = Modifier.testTag("export-review-note"),

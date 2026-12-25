@@ -311,8 +311,8 @@ class HandwritingEndToEndTest {
         }
       }
     }
-    // The note stands on the page and over the pane, both with "Review".
-    waitUntil { nodes("unverified-note").size == 2 }
+    // Page and pane show the same page side by side: the note stands once, over the pane, with "Review".
+    waitUntil { nodes("unverified-note").size == 1 }
     waitUntil { paneText().contains("Sevgili anem bugün") }
     rule.onAllNodes(SemanticsMatcher.expectValue(SemanticsProperties.TestTag, "unverified-review")).onFirst().performClick()
     assertEquals(sessionId to 0, reviewing)

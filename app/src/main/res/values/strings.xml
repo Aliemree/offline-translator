@@ -811,6 +811,7 @@
     <string name="scan_rewriting">Updating the PDF…</string>
     <string name="scan_rewrite_done">The PDF in the library now has your corrections.</string>
     <string name="scan_rewrite_failed">The PDF could not be updated. The book is unchanged.</string>
+    <string name="scan_review_updates_book">Corrections are kept with this scan. Update PDF puts them into the book.</string>
     <string name="library_origin_scan">Scan</string>
     <string name="library_origin_handwriting">Handwriting</string>
     <string name="library_scan_drafts">Unfinished scans (%1$d)</string>

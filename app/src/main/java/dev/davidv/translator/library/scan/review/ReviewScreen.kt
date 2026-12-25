@@ -337,7 +337,8 @@ private fun ReviewHeader(
           modifier = Modifier.testTag("review-page-state"),
         )
         Text(
-          stringResource(R.string.scan_review_changes_scan_only),
+          // A session whose PDF is a library book can put the corrections into it ("Update PDF").
+          stringResource(if (state.hasBook) R.string.scan_review_updates_book else R.string.scan_review_changes_scan_only),
           style = MaterialTheme.typography.bodySmall,
           color = MaterialTheme.colorScheme.onSurfaceVariant,
           modifier = Modifier.testTag("review-scan-only-note"),
