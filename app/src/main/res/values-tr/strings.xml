@@ -493,6 +493,12 @@
     <string name="ota_quote_persian">Farsça alıntı — aktarılmadı</string>
     <string name="ota_mark_check">kontrol et</string>
     <string name="ota_mark_unreadable">okunamadı</string>
+    <string name="ota_quote_arabic_plain">Arapça alıntı</string>
+    <string name="ota_quote_persian_plain">Farsça alıntı</string>
+    <string name="ota_use_text_layer_title">Bu kitapta metin katmanı kullanılsın mı?</string>
+    <string name="ota_use_text_layer_message">Bu kitabın bütün sayfaları metin katmanından okunacak. Katmanı bozuk görünen sayfalar da buna dahil. Bu sayfalarda harfler yanlış olabilir. Bu seçimi böyle bir sayfadaki nottan geri alabilirsiniz.</string>
+    <string name="ota_layer_kept_note">Bu sayfanın metin katmanı kalite denetiminden geçmedi. Bu kitap için metin katmanını seçtiğiniz için gösteriliyor.</string>
+    <string name="ota_read_from_image">Görüntüden oku</string>
     <string name="pane_ocr_recommended">OCR paketi kurulursa daha iyi okunur.</string>
     <string name="pane_language_unknown">Kitabın dili algılanamadı.</string>
     <string name="pane_choose_language">Dil seç</string>
@@ -508,12 +514,6 @@
     <string name="pane_show_on_page">Sayfada göster</string>
     <string name="pane_segment_actions">Kopyala veya paylaş</string>
     <string name="pane_loading_ocr">Sayfa okunuyor (OCR)…</string>
-    <string name="ota_quote_arabic_plain">Arapça alıntı</string>
-    <string name="ota_quote_persian_plain">Farsça alıntı</string>
-    <string name="ota_use_text_layer_title">Bu kitapta metin katmanı kullanılsın mı?</string>
-    <string name="ota_use_text_layer_message">Bu kitabın bütün sayfaları metin katmanından okunacak. Katmanı bozuk görünen sayfalar da buna dahil. Bu sayfalarda harfler yanlış olabilir. Bu seçimi böyle bir sayfadaki nottan geri alabilirsiniz.</string>
-    <string name="ota_layer_kept_note">Bu sayfanın metin katmanı kalite denetiminden geçmedi. Bu kitap için metin katmanını seçtiğiniz için gösteriliyor.</string>
-    <string name="ota_read_from_image">Görüntüden oku</string>
     <string name="pane_language_failed">Kitabın dili belirlenemedi.</string>
     <string name="narration_notification_page">Sayfa %1$d</string>
     <string name="narration_previous_page">Önceki sayfa</string>

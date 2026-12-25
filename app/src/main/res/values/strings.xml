@@ -531,6 +531,12 @@
     <string name="ota_quote_persian">Persian quotation — not transcribed</string>
     <string name="ota_mark_check">check</string>
     <string name="ota_mark_unreadable">unreadable</string>
+    <string name="ota_quote_arabic_plain">Arabic quotation</string>
+    <string name="ota_quote_persian_plain">Persian quotation</string>
+    <string name="ota_use_text_layer_title">Use the text layer for this book?</string>
+    <string name="ota_use_text_layer_message">Every page of this book will be read from its text layer, also where the layer looks broken. Letters may then be wrong on those pages. You can undo this from the note on such a page.</string>
+    <string name="ota_layer_kept_note">The text layer of this page failed the quality check. It is shown because you chose the text layer for this book.</string>
+    <string name="ota_read_from_image">Read from the image</string>
     <string name="pane_ocr_recommended">This book reads better with the OCR pack installed.</string>
     <string name="pane_language_unknown">The book\'s language couldn\'t be detected.</string>
     <string name="pane_choose_language">Choose language</string>
@@ -546,12 +552,6 @@
     <string name="pane_show_on_page">Show on page</string>
     <string name="pane_segment_actions">Copy or share</string>
     <string name="pane_loading_ocr">Reading the scanned page (OCR)…</string>
-    <string name="ota_quote_arabic_plain">Arabic quotation</string>
-    <string name="ota_quote_persian_plain">Persian quotation</string>
-    <string name="ota_use_text_layer_title">Use the text layer for this book?</string>
-    <string name="ota_use_text_layer_message">Every page of this book will be read from its text layer, also where the layer looks broken. Letters may then be wrong on those pages. You can undo this from the note on such a page.</string>
-    <string name="ota_layer_kept_note">The text layer of this page failed the quality check. It is shown because you chose the text layer for this book.</string>
-    <string name="ota_read_from_image">Read from the image</string>
     <string name="pane_language_failed">The book\'s language couldn\'t be worked out.</string>
     <string name="narration_notification_page">Page %1$d</string>
     <string name="narration_previous_page">Previous page</string>

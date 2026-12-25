@@ -312,7 +312,10 @@ class BookTextServices(
           bookSettingsDao.insertIfAbsent(BookSettingsEntity(bookId, null, translate = false, viewMode = null))
           bookSettingsDao.setTrustTextLayer(bookId, trust)
         }
+        if (trust) pageTextSource(bookId).readFromLayer(pageIndex)
       }
+
+      override suspend fun trustsTextLayer(): Boolean = trustsTextLayer(bookId)
 
       override suspend fun language(): BookLanguage = bookLanguage(bookId)
 
@@ -329,11 +332,8 @@ class BookTextServices(
     return PagePipeline(
       pageCount = source.pageCount,
       pageText = source::pageText,
-        if (trust) pageTextSource(bookId).readFromLayer(pageIndex)
       cachedTranslations = { segments, language -> repository.cached(bookId, segments, language) },
       translations = { segments, language, priority -> repository.translations(bookId, segments, language, priority) },
-      override suspend fun trustsTextLayer(): Boolean = trustsTextLayer(bookId)
-
     )
   }
 
