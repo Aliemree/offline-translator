@@ -179,6 +179,8 @@ svg.i { width: 24px; height: 24px; flex: none; fill: currentColor; }
 /* Büyük yazıda sesli okuma çubuğu tek satırdır; kitap adı üç noktayla kısalır. */
 .big2 .np { flex-wrap: nowrap; min-height: 56px; padding-top: 4px; padding-bottom: 4px; }
 .big2 .np .grow p { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* Tek sütunda büyük yazıda kitap adı iki satıra kadar iner; tek satırda yalnız birkaç harf görünür. */
+.narrow.big2 .np .grow p { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; line-height: 1.15; }
 
 /* Etkileşimli öğeler gerçek düğme/giriş alanıdır; satırın ana hedefi ile "Diğer işlemler" ayrı odaktır. */
 button.row-main { all: unset; display: flex; align-items: center; gap: 12px; flex: 1; min-width: 0; min-height: 48px; cursor: pointer; }
@@ -240,7 +242,7 @@ button.row { border: 0; width: 100%; text-align: left; font-family: inherit; }
 
   function topbar() {
     return '<header class="topbar"><h1 class="sp" style="--sz:22">OkumaHane</h1>' +
-      '<button class="btn-text sp" type="button" aria-label="Ayarlar">' + ic('settings') + '<span>Ayarlar</span></button></header>';
+      '<button class="btn-text sp" type="button">' + ic('settings') + '<span>Ayarlar</span></button></header>';
   }
   function cover(b, small) {
     return '<div class="cover ' + b.c + (small ? ' sm' : '') + '" aria-hidden="true">' + b.t + '</div>';
@@ -255,7 +257,9 @@ button.row { border: 0; width: 100%; text-align: left; font-family: inherit; }
     var title = '<p class="sp book-title" style="--sz:20">' + b.t + '</p>';
     var prog = '<p class="sp progress-label" style="--sz:17">' + progressText(b) + '</p>' +
       '<div class="bar" role="progressbar" aria-valuenow="' + pct + '" aria-valuemin="0" aria-valuemax="100"><i style="width:' + pct + '%"></i></div>';
-    var button = '<button class="btn-filled sp" style="--sz:18" type="button">' + ic('play') + '<span>Okumaya devam et</span></button>';
+    // Erişilebilir ad görünen yazıyla başlar ve kitap adını ekler: sesli okuma çubuğundaki "Kitabı aç" ile karışmaz.
+    var button = '<button class="btn-filled sp" style="--sz:18" type="button" aria-label="Okumaya devam et: ' + b.t + '">' +
+      ic('play') + '<span>Okumaya devam et</span></button>';
     if (big) {
       // Büyük yazıda başlık etiketi ve yazar gizlenir, düğme ilerlemenin önüne geçer: ana düğme kısa ekranda da ilk ekranda kalır.
       return '<section class="card cont" aria-label="Devam et">' + title + button + '<div>' + prog + '</div></section>';
@@ -306,24 +310,28 @@ button.row { border: 0; width: 100%; text-align: left; font-family: inherit; }
     return '<section class="card" aria-label="Hoş geldiniz">' +
       '<p class="sp kicker" style="--sz:15">Hoş geldiniz</p>' +
       '<p class="sp book-title" style="--sz:20">Okumaya bir kitap ekleyerek başlayın</p>' +
-      '<p class="sp author" style="--sz:16;margin-bottom:0">Aşağıdaki düğmelerden birine dokunun.</p></section>';
+      // Yön sözcüğü yoktur: iki bölmede düğmeler kartın üstündeki şerittedir, tek sütunda altındadır.
+      '<p class="sp author" style="--sz:16;margin-bottom:0">Kitap ekle, Belge tara ya da El yazısı düğmesine dokunun.</p></section>';
   }
   function packNotice() {
-    return '<section class="notice" aria-label="Dil paketi gerekli">' +
-      '<h2 class="sp" style="--sz:19">' + ic('info') + '<span>Çeviri için dil paketi gerekli</span></h2>' +
-      '<p class="sp" style="--sz:16">Kitap okumak için paket gerekmez. Çeviri için İngilizce → Türkçe paketini indirin. ' +
-      'Türkçe sesli okuma ayrı bir pakettir. İndirmeden önce boyut ve bağlantı türü gösterilir.</p>' +
-      '<button class="btn-outline sp" style="--sz:17" type="button">' + ic('download') + '<span>İngilizce → Türkçe indir</span></button>' +
+    var head = '<h2 class="sp" style="--sz:19">' + ic('info') + '<span>Çeviri için dil paketi gerekli</span></h2>';
+    var body = '<p class="sp" style="--sz:16">Kitap okumak için paket gerekmez. Çeviri için İngilizce → Türkçe paketini indirin. ' +
+      'Türkçe sesli okuma ayrı bir pakettir. İndirmeden önce boyut ve bağlantı türü gösterilir.</p>';
+    var buttons = '<button class="btn-outline sp" style="--sz:17" type="button">' + ic('download') + '<span>İngilizce → Türkçe indir</span></button>' +
       '<button class="btn-outline sp" style="--sz:17" type="button">' + ic('download') + '<span>Türkçe sesi indir</span></button>' +
-      '<button class="btn-text sp" style="--sz:17;width:100%;justify-content:center;color:var(--warn-text);margin-top:4px" type="button">Başka dil seç</button></section>';
+      '<button class="btn-text sp" style="--sz:17;width:100%;justify-content:center;color:var(--warn-text);margin-top:4px" type="button">Başka dil seç</button>';
+    // Büyük yazıda düğmeler açıklamanın önüne geçer: ilk ekranda metin yerine eylem görünür.
+    return '<section class="notice" aria-label="Dil paketi gerekli">' + head + (big ? buttons + body : body + buttons) + '</section>';
   }
-  function nowPlaying() {
+  // narrow: tek sütun. Dar ekranda büyük yazıda "Sesli:" öneki düşer; yer kitap adına kalır, bölge adı "Sesli okuma"dır.
+  function nowPlaying(narrow) {
+    var t = 'Dr. Jekyll ve Mr. Hyde';
     return '<div class="np" role="region" aria-label="Sesli okuma">' +
-      (big ? '<div class="grow"><p class="sp row-title" style="--sz:16;color:#fff">Sesli: Dr. Jekyll ve Mr. Hyde</p></div>'
+      (big ? '<div class="grow"><p class="sp row-title" style="--sz:16;color:#fff">' + (narrow ? '' : 'Sesli: ') + t + '</p></div>'
            : '<div class="grow"><p class="sp row-title" style="--sz:16;color:#fff">Sesli okunuyor</p>' +
-             '<p class="sp row-sub" style="--sz:15">Dr. Jekyll ve Mr. Hyde</p></div>') +
+             '<p class="sp row-sub" style="--sz:15">' + t + '</p></div>') +
       '<button class="icon-btn" type="button">' + ic('pause', 'Duraklat') + '</button>' +
-      '<button class="btn-text sp" style="--sz:16" type="button">Kitabı aç</button></div>';
+      '<button class="btn-text sp" style="--sz:16" type="button" aria-label="Kitabı aç: ' + t + '">Kitabı aç</button></div>';
   }
   function nav(kind) {
     // Task 7: Material NavigationBar / NavigationRail öğeleri; burada düğme + aria-current ile aynı anlam.
@@ -360,7 +368,7 @@ button.row { border: 0; width: 100%; text-align: left; font-family: inherit; }
     if (!wide) {
       app = '<div class="app narrow' + (big ? ' big2' : '') + '">' + topbar() +
         '<main class="scroll"><div class="stack">' + leftContent(state, true) + rightContent(state) + '</div></main>' +
-        (playing ? nowPlaying() : '<div></div>') + nav('bottom') + '</div>';
+        (playing ? nowPlaying(true) : '<div></div>') + nav('bottom') + '</div>';
     } else if (h < 480) {
       app = '<div class="app wide short' + (big ? ' big2' : '') + '">' + nav('rail') +
         '<div class="main">' + topbar() +
@@ -391,7 +399,9 @@ button.row { border: 0; width: 100%; text-align: left; font-family: inherit; }
     ['pp', 'normal', '2', 'Telefon dikey, yazı 2,0'], ['tl', 'normal', '2', 'Tablet yatay, yazı 2,0'],
     ['pl', 'normal', '2', 'Telefon yatay, yazı 2,0'], ['tl', 'normal', '1.5', 'Tablet yatay, yazı 1,5'],
     ['pp', 'empty', '1', 'Boş kitaplık'], ['tl', 'empty', '1', 'Boş kitaplık, tablet yatay'],
-    ['pp', 'nopack', '1', 'Dil paketi yok (ilk açılış)'], ['tl', 'nopack', '1', 'Dil paketi yok, tablet yatay']
+    ['pp', 'nopack', '1', 'Dil paketi yok (ilk açılış)'], ['tl', 'nopack', '1', 'Dil paketi yok, tablet yatay'],
+    ['tp', 'normal', '2', 'Tablet dikey, yazı 2,0'], ['tp', 'nopack', '2', 'Dil paketi yok, tablet dikey, yazı 2,0'],
+    ['pp', 'nopack', '2', 'Dil paketi yok, telefon dikey, yazı 2,0']
   ];
   var scale = 0.5;
   root.innerHTML = '<div class="gallery">' + views.map(function (v) {
