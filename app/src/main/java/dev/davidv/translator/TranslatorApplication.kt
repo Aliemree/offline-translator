@@ -74,7 +74,6 @@ import dev.davidv.translator.library.scan.lexicon.CorrectionMemory
 import dev.davidv.translator.library.scan.lexicon.SuggestionEngine
 import dev.davidv.translator.library.scan.lexicon.TurkishWordListStore
 import dev.davidv.translator.library.scan.lexicon.UserLexicon
-import dev.davidv.translator.library.scan.lexicon.WordLookup
 import dev.davidv.translator.library.scan.recognize.Availability
 import dev.davidv.translator.library.scan.recognize.PageRecognizer
 import dev.davidv.translator.library.scan.recognize.RecognitionPacks
@@ -167,17 +166,7 @@ class TranslatorApplication :
 
   /** Suggestions on the handwriting review screen, with listed forms once the Turkish word list is installed. */
   val handwritingSuggestions: SuggestionEngine by lazy {
-    SuggestionEngine(
-      memory = handwritingCorrections,
-      lexicon = handwritingWords,
-      wordList = {
-        if (turkishWordList.installed()) {
-          WordLookup { word -> turkishWordList.withList { list -> list?.contains(word) ?: false } }
-        } else {
-          null
-        }
-      },
-    )
+    SuggestionEngine.withWordList(handwritingCorrections, handwritingWords, turkishWordList)
   }
 
   /** Deletes the user's handwriting dictionary and correction memory ("Delete handwriting data"). */
@@ -480,8 +469,9 @@ class TranslatorApplication :
     TranslationWorkers.limitFor(totalMemBytes())
     catalogRepository = CatalogRepository.open(this, filePathManager)
     launchAppEffects(appScope, this, settingsManager, catalogRepository)
-    // The language manager shows the word list row at once when it opens; the file check runs here.
-    appScope.launch(Dispatchers.IO) { turkishWordList.refresh() }
+    // The language manager shows the word list row at once when it opens. Only the file is checked
+    // here: the list is read when a lookup or the language manager needs it, not on every start.
+    appScope.launch(Dispatchers.IO) { turkishWordList.checkAtStartUp() }
 
     val languagesFlow =
       catalogRepository.catalog

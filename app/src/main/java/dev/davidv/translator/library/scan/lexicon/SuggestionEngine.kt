@@ -32,7 +32,7 @@ fun interface WordLookup {
 class SuggestionEngine(
   private val memory: CorrectionMemory,
   private val lexicon: UserLexicon,
-  private val lookupDispatcher: CoroutineDispatcher = Dispatchers.Default,
+  internal val lookupDispatcher: CoroutineDispatcher = Dispatchers.Default,
   private val wordList: () -> WordLookup?,
 ) {
   suspend fun suggest(recognized: String): List<Suggestion> {
@@ -64,5 +64,15 @@ class SuggestionEngine(
 
   companion object {
     const val MAX_SUGGESTIONS = 6
+
+    /**
+     * The app's engine over the installed Turkish word list. Lookups run on [Dispatchers.IO]: the
+     * first one reads the list file, which is blocking I/O and must not hold a Default thread.
+     */
+    fun withWordList(
+      memory: CorrectionMemory,
+      lexicon: UserLexicon,
+      wordList: TurkishWordListStore,
+    ) = SuggestionEngine(memory, lexicon, Dispatchers.IO) { wordList.suggestionLookup() }
   }
 }

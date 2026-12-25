@@ -18,6 +18,7 @@ import dev.davidv.translator.PackDownloader
 import dev.davidv.translator.R
 import dev.davidv.translator.ui.screens.formatMegabytes
 import dev.davidv.translator.ui.theme.TranslatorTheme
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonArray
@@ -220,6 +221,48 @@ class TurkishWordListPackTest {
     assertEquals(WordListDisk.USABLE, store.refresh())
     assertEquals(2, opened.size)
     assertEquals(0, opened[1].closes)
+  }
+
+  @Test
+  fun startUpCheckOpensNoListFile() {
+    val baseDir = tmp.newFolder("base")
+    var opens = 0
+    val store =
+      TurkishWordListStore({ baseDir }, { _ ->
+        opens++
+        FakeList()
+      }, payload.size.toLong())
+    File(baseDir, TurkishWordListPack.INSTALL_PATH).apply { parentFile!!.mkdirs() }.writeBytes(payload)
+    // Every cold start runs this check; it reads the file's size and date, never the 16 MB list.
+    assertEquals(WordListDisk.USABLE, store.checkAtStartUp())
+    assertEquals(WordListDisk.USABLE, store.diskState.value)
+    assertEquals(0, opens)
+  }
+
+  @Test
+  fun suggestionLookupsRunOnTheIoPoolAndOpenTheListOnceWithNoLeaseLeft() {
+    val baseDir = tmp.newFolder("base")
+    val opened = mutableListOf<FakeList>()
+    val store = TurkishWordListStore({ baseDir }, { _ -> FakeList().also { opened += it } }, payload.size.toLong())
+    val engine =
+      SuggestionEngine.withWordList(
+        CorrectionMemory(InMemoryCorrections()) { 0L },
+        UserLexicon(InMemoryUserWords()) { 0L },
+        store,
+      )
+    // The first lookup reads the list file, which is blocking I/O and does not belong on Default.
+    assertSame(Dispatchers.IO, engine.lookupDispatcher)
+    // No list installed: only the recognized text, and nothing is opened.
+    assertEquals(listOf("cars"), runBlocking { engine.suggest("cars") }.map { it.text })
+    assertEquals(0, opened.size)
+    File(baseDir, TurkishWordListPack.INSTALL_PATH).apply { parentFile!!.mkdirs() }.writeBytes(payload)
+    val listed = runBlocking { engine.suggest("cars") }.filter { it.source == SuggestionSource.WORD_LIST }
+    assertTrue(listed.isNotEmpty())
+    runBlocking { engine.suggest("sis") }
+    assertEquals(1, opened.size)
+    // Every lease was handed back, so dropping the list closes it at once.
+    store.release()
+    assertEquals(1, opened[0].closes)
   }
 
   @Test

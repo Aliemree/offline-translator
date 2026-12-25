@@ -160,6 +160,19 @@ class TurkishWordListStore(
   }
 
   /**
+   * The check the app runs on every cold start: it reads only the file's size and modification
+   * time, never the list itself, so a start with the list installed costs no 16 MB read.
+   */
+  fun checkAtStartUp(): WordListDisk = refresh(verify = false)
+
+  /**
+   * The word list lookup of the review suggestions. Each word takes one lease through [withList],
+   * which is the store's only open path, so there is no separate [installed] check that takes the
+   * lock and may read the file first. Without a usable list every word is simply not listed.
+   */
+  fun suggestionLookup(): WordLookup = WordLookup { word -> withList { list -> list?.contains(word) ?: false } }
+
+  /**
    * Size in bytes of the list lookups use, 0 when none is installed or the installed file does not
    * open. The recognizer's version carries it, so a page is marked as read with the list only when
    * the list really took part.
