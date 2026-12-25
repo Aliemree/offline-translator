@@ -13,7 +13,7 @@ fun nativeDocumentTitle(file: File): String? =
   try {
     uniffi.bindings.bookMetadata(file.absolutePath).title
   } catch (e: Exception) {
-    Log.w(TAG, "No document title for ${file.name}", e)
+    Log.w(TAG, "No document title", e)
     null
   } catch (e: UnsatisfiedLinkError) {
     Log.w(TAG, "Native PDF library unavailable", e)

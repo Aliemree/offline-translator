@@ -97,8 +97,8 @@ class TranslationCoordinator(
         onProgress = onProgress,
         isCancelled = isCancelled,
       )
-    result.onSuccess { path ->
-      Log.d("TranslationCoordinator", "Translated document to $path")
+    result.onSuccess {
+      Log.d("TranslationCoordinator", "Translated document")
     }
     return result
   }

@@ -99,7 +99,8 @@ class DocumentSession(
     deleteAfterLoad: Boolean,
   ) {
     // The name and path can name the user's files, so only the file type is logged.
-    Log.d("SetDocumentPath", "Selected document for translation: .${File(path).extension}")
+    val extension = File(path).extension
+    Log.d("SetDocumentPath", "Selected document for translation: .$extension")
     _pendingDocument.value =
       PendingDocument(
         path = path,

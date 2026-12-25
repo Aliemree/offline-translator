@@ -35,11 +35,12 @@ class ManifestInventoryTest {
       "dev.davidv.translator.TranslatorTtsDataActivity" to Exported(null, "system TTS engine contract"),
       "dev.davidv.translator.TranslatorTtsSettingsRelayActivity" to Exported(null, "system TTS engine settings entry"),
       "dev.davidv.translator.TranslatorTtsService" to Exported(null, "system TTS engine contract"),
-      "dev.davidv.translator.BootReceiver" to Exported(null, "BOOT_COMPLETED only; restores the user's settings effects"),
+      "dev.davidv.translator.BootReceiver" to
+        Exported(null, "ignores every action but BOOT_COMPLETED; restores the user's settings effects"),
       "dev.davidv.translator.QuickTranslateTileService" to Exported(BIND_TILE, "quick settings tile"),
       "dev.davidv.translator.screenTranslate.LiveScreenTileService" to Exported(BIND_TILE, "screen translation tile"),
       "dev.davidv.translator.library.narration.media.NarrationService" to
-        Exported(null, "narration media session; custom commands only from trusted controllers"),
+        Exported(null, "narration media session; untrusted controllers get only the page commands"),
       "androidx.media3.session.MediaButtonReceiver" to Exported(null, "headset play while the app is not running"),
       "dev.davidv.translator.AidlTranslationService" to
         Exported(null, "upstream translation API for other apps"),
@@ -190,8 +191,7 @@ class ManifestInventoryTest {
   fun noPermissionRequestedAtStartup() {
     val request =
       Regex(
-        """RequestPermission\(|RequestMultiplePermissions\(|\brequestPermissions\(|ACTION_MANAGE_[A-Z_]*PERMISSION|""" +
-          """ACTION_MANAGE_OVERLAY_PERMISSION""",
+        """RequestPermission\(|RequestMultiplePermissions\(|\brequestPermissions\(|ACTION_MANAGE_[A-Z_]*PERMISSION""",
       )
     val sites =
       SourceTree.kotlinFiles
@@ -199,6 +199,8 @@ class ManifestInventoryTest {
         .keys
     val unexpected = sites - permissionRequestSites.keys
     assertTrue("Permission requests outside the reviewed user-action sites: $unexpected", unexpected.isEmpty())
+    val stale = permissionRequestSites.keys - sites
+    assertTrue("Reviewed permission request sites that no longer ask (remove from the table): $stale", stale.isEmpty())
     val startup =
       listOf(
         "dev/davidv/translator/TranslatorApplication.kt",
@@ -209,13 +211,14 @@ class ManifestInventoryTest {
   }
 
   @Test
-  fun fileProviderHasNoExternalCachePath() {
-    val paths =
-      listOf(File("src/main/res/xml/file_paths.xml"), File("app/src/main/res/xml/file_paths.xml"))
-        .first(File::isFile)
-        .readText()
-    assertFalse("FileProvider shares external storage", Regex("""<external-(cache-|files-|media-)?path""").containsMatchIn(paths))
-    assertFalse("FileProvider shares the whole cache", Regex("""<cache-path[^>]*path="\.?/?"""").containsMatchIn(paths))
+  fun fileProviderSharesOnlyTheScratchDirectory() {
+    val file = File(SourceTree.srcDir, "main/res/xml/file_paths.xml")
+    assertTrue("FileProvider paths file not found at ${file.path}", file.isFile)
+    val xml = file.readText().replace(Regex("""<!--[\s\S]*?-->"""), "")
+    val entries = Regex("""<([a-z-]+-path)\b[^>]*>""").findAll(xml).map { it.value }.toList()
+    assertEquals("FileProvider shares one cache-path entry only", 1, entries.size)
+    val scratchOnly = Regex("""<cache-path\b[^>]*\bpath="okumahane-tmp/"""")
+    assertTrue("FileProvider shares something other than okumahane-tmp/: $entries", scratchOnly.containsMatchIn(entries.single()))
     val provider = packageInfo.providers.orEmpty().single { it.name == "androidx.core.content.FileProvider" }
     assertFalse("FileProvider is exported", provider.exported)
     assertTrue("FileProvider must grant URIs one at a time", provider.grantUriPermissions)

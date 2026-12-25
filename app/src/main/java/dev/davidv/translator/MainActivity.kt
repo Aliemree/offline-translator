@@ -220,7 +220,10 @@ class MainActivity : ComponentActivity() {
   }
 
   private fun handleIntent(intent: Intent?) {
-    Log.d("MainActivity", "Got intent $intent")
+    // Action and type only: the data URI and extras can name the user's files.
+    val action = intent?.action
+    val mimeType = intent?.type
+    Log.d("MainActivity", "Got intent action=$action type=$mimeType")
     openLanguageManager = intent?.getBooleanExtra(EXTRA_OPEN_LANGUAGE_MANAGER, false) == true
     bookToOpen = bookToOpen(intent)
     // Consumed once: a later recreation from this intent does not open the book again.

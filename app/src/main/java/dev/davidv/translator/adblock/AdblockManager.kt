@@ -72,7 +72,7 @@ class AdblockManager(
       val ruleFiles = listRuleFiles(dir)
       Log.i(
         TAG,
-        "adblock dir=${dir.absolutePath} engine.exists=${cacheFile.exists()} rules=${ruleFiles.map { it.name }}",
+        "adblock engine.exists=${cacheFile.exists()} rules=${ruleFiles.size}",
       )
 
       val loaded =
@@ -86,7 +86,7 @@ class AdblockManager(
       } else {
         engine = null
         _ready.value = false
-        Log.i(TAG, "no adblock rules in ${dir.absolutePath}; pass-through")
+        Log.i(TAG, "no adblock rules; pass-through")
       }
     }
 

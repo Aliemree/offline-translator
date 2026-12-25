@@ -3,16 +3,14 @@ package dev.davidv.translator.security
 import java.io.File
 
 /**
- * Reads the app's shipped Kotlin sources for the inventory tests. Gradle runs unit tests from the
+ * Reads the app's shipped Kotlin and Java sources for the inventory tests. Gradle runs unit tests from the
  * module directory; IDE runs may start at the repository root, so both are tried.
  */
 internal object SourceTree {
-  private val srcDir: File =
+  val srcDir: File =
     listOf(File("src"), File("app/src"))
       .firstOrNull { File(it, "main/java").isDirectory }
       ?: error("app source directory not found from ${File(".").absolutePath}")
-
-  val manifest: File = File(srcDir, "main/AndroidManifest.xml")
 
   /** Shipped source sets: main plus every flavour or build-type directory, never test code. */
   private val roots: List<File> =
@@ -23,7 +21,7 @@ internal object SourceTree {
       .map { File(it, "java") }
       .filter(File::isDirectory)
 
-  /** Every shipped Kotlin source, keyed by its package path with '/' separators. */
+  /** Every shipped Kotlin or Java source, keyed by its package path with '/' separators. */
   val kotlinFiles: Map<String, String> by lazy { read(roots) }
 
   /** Shipped sources without the debug build type, i.e. what a release build compiles. */
@@ -34,7 +32,7 @@ internal object SourceTree {
       .flatMap { root ->
         root
           .walkTopDown()
-          .filter { it.isFile && it.extension == "kt" }
+          .filter { it.isFile && (it.extension == "kt" || it.extension == "java") }
           .map { it.relativeTo(root).invariantSeparatorsPath to it.readText() }
           .toList()
       }.toMap()

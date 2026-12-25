@@ -67,7 +67,7 @@ class AidlTranslationService : Service() {
           translate = { from, to ->
             when (val result = translationCoordinator.translateText(from, to, textToTranslate)) {
               is TranslationResult.Success -> {
-                Log.d(tag, "translated text: ${result.result.translated}")
+                Log.d(tag, "translated ${result.result.translated.length} chars")
                 Outcome.Translated(result.result.translated)
               }
 

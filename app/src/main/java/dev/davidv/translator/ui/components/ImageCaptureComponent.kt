@@ -333,7 +333,7 @@ fun rememberImageSourceActions(
           scope.launch {
             try {
               val documentFile = withContext(Dispatchers.IO) { copyDocumentUriToCache(context, uri) }
-              Log.d("FilePicker", "Copied document to: ${documentFile.absolutePath}")
+              Log.d("FilePicker", "Copied document to cache: ${documentFile.length()} bytes")
               onMessage(
                 TranslatorMessage.SetDocumentPath(
                   path = documentFile.absolutePath,

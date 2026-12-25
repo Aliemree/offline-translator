@@ -29,6 +29,8 @@ class BootReceiver : BroadcastReceiver() {
     context: Context,
     intent: Intent,
   ) {
+    // Exported without a caller permission, so other apps can send an explicit broadcast here.
+    if (intent.action != Intent.ACTION_BOOT_COMPLETED) return
     val app = context.applicationContext as TranslatorApplication
     TranslationApiService.restore(context, app.settingsManager.settings.value)
   }
