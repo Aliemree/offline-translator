@@ -57,8 +57,9 @@ enum class AdvancedFeature(
     }
 
   private companion object {
-    // Classes keep the upstream package; the application id differs.
-    const val CODE_PACKAGE = "dev.davidv.translator"
+    // Classes keep the code package, which differs from the application id; it is read from a
+    // class in that package so a namespace change moves every component name with it.
+    val CODE_PACKAGE: String = MainActivity::class.java.name.substringBeforeLast('.')
   }
 }
 

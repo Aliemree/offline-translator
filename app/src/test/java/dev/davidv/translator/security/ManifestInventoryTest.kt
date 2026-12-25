@@ -45,9 +45,9 @@ class ManifestInventoryTest {
       "dev.davidv.translator.assistantOverlay.TranslatorVoiceInteractionService" to
         Exported("android.permission.BIND_VOICE_INTERACTION", "assistant; only the system binds; disabled until switched on in Settings > Advanced"),
       "dev.davidv.translator.assistantOverlay.TranslatorVoiceInteractionSessionService" to
-        Exported("android.permission.BIND_VOICE_INTERACTION", "assistant session; only the system binds"),
+        Exported("android.permission.BIND_VOICE_INTERACTION", "assistant session; only the system binds; disabled until switched on in Settings > Advanced"),
       "dev.davidv.translator.assistantOverlay.TranslatorRecognitionService" to
-        Exported("android.permission.BIND_SPEECH_RECOGNITION_SERVICE", "assistant speech recognition; system bound"),
+        Exported("android.permission.BIND_SPEECH_RECOGNITION_SERVICE", "assistant speech recognition; system bound; disabled until switched on in Settings > Advanced"),
       "dev.davidv.translator.accessibilityOverlay.TranslatorAccessibilityService" to
         Exported("android.permission.BIND_ACCESSIBILITY_SERVICE", "tap-to-translate accessibility service (full flavour)"),
       "androidx.media3.session.BluetoothValidationActivity" to

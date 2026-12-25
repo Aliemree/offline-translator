@@ -125,14 +125,13 @@ class SettingsAdvancedInstrumentedTest {
   }
 
   @Test
-  fun handwritingDataAndOttomanRowsStayVisibleOutsideAdvanced() {
+  fun handwritingDataAndLicensesStayVisibleOutsideAdvanced() {
     showSettings()
 
     // Gelişmiş stays closed: OkumaHane's own data rows are reachable without opening it.
     compose.onNodeWithTag("settings-handwriting-data").performScrollTo().assertIsDisplayed()
     compose.onNodeWithTag(SETTINGS_LICENSES_ROW_TAG).performScrollTo().assertIsDisplayed()
     assertTrue(compose.onAllNodesWithTag(SETTINGS_UPSTREAM_EXTRAS_TAG).fetchSemanticsNodes().isEmpty())
-    // Ottoman settings rows do not exist yet; the Ottoman settings task adds them to this check.
   }
 
   @Test

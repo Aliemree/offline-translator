@@ -54,9 +54,11 @@
     <string name="settings_min_confidence">Min. güven: %1$d%%</string>
     <string name="settings_max_image_size">Maks. görsel boyutu: %1$dpx</string>
     <string name="settings_advanced">Gelişmiş</string>
-    <string name="settings_advanced_note">Çevirmen uygulamasından gelen ek araçlar. Varsayılan kapalı.</string>
+    <string name="settings_advanced_note">Uzman kullanıcılar için ek araçlar. Hepsi kapalı başlar; okumak için gerekmez.</string>
     <string name="settings_screen_tile">Ekran çevirisi kutucuğu</string>
+    <string name="settings_screen_tile_desc">Açtıktan sonra hızlı ayarlar panelini düzenleyip kutucuğu ekleyin.</string>
     <string name="settings_assistant_enable">Asistan olarak kullan</string>
+    <string name="settings_assistant_enable_desc">OkumaHane\'yi cihazın asistan uygulaması olarak seçebilirsiniz; uzun basışla ekranı çevirir.</string>
     <string name="settings_catalog_url">Katalog URL\'si</string>
     <string name="settings_external_storage">Harici depolamayı kullan</string>
     <string name="settings_disable_autodetect">Otomatik dil algılamayı kapat</string>

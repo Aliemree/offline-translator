@@ -505,6 +505,7 @@ private fun UpstreamExtras(
     )
     SwitchRow(
       title = stringResource(R.string.settings_screen_tile),
+      description = stringResource(R.string.settings_screen_tile_desc),
       checked = settings.liveScreenTileEnabled,
       onCheckedChange = { checked -> onSettingsChange { it.copy(liveScreenTileEnabled = checked) } },
       modifier = Modifier.testTag(SETTINGS_SCREEN_TILE_SWITCH_TAG),
@@ -539,6 +540,7 @@ private fun UpstreamExtras(
     }
     SwitchRow(
       title = stringResource(R.string.settings_assistant_enable),
+      description = stringResource(R.string.settings_assistant_enable_desc),
       checked = settings.assistantEnabled,
       onCheckedChange = { checked -> onSettingsChange { it.copy(assistantEnabled = checked) } },
       modifier = Modifier.testTag(SETTINGS_ASSISTANT_SWITCH_TAG),
@@ -1100,7 +1102,7 @@ fun SettingsScreen(
       }
 
       // Advanced Settings Section
-      var advancedExpanded by remember { mutableStateOf(false) }
+      var advancedExpanded by rememberSaveable { mutableStateOf(false) }
       AppCard(
         modifier = Modifier.fillMaxWidth().testTag("export-section:Advanced"),
       ) {

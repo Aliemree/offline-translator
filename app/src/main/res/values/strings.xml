@@ -65,9 +65,11 @@
     <string name="settings_min_confidence">Min Confidence: %1$d%%</string>
     <string name="settings_max_image_size">Max Image Size: %1$dpx</string>
     <string name="settings_advanced">Advanced</string>
-    <string name="settings_advanced_note">Extra tools from the original translator app. Off by default.</string>
+    <string name="settings_advanced_note">Extra tools for experienced users. All start switched off; reading does not need them.</string>
     <string name="settings_screen_tile">Screen translation tile</string>
+    <string name="settings_screen_tile_desc">After switching on, edit the quick settings panel and add the tile.</string>
     <string name="settings_assistant_enable">Use as assistant</string>
+    <string name="settings_assistant_enable_desc">Lets you pick OkumaHane as the phone\'s assistant app, to translate the screen with a long press.</string>
     <string name="settings_catalog_url">Catalog URL</string>
     <string name="settings_external_storage">Use external storage</string>
     <string name="settings_disable_autodetect">Disable automatic language detection</string>
