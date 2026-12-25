@@ -17,6 +17,10 @@ class TurkishTextTest {
       assertFalse(word, '̇' in TurkishText.fold(word))
     }
     assertEquals("", TurkishText.fold("..."))
+    // A capital İ written as I plus U+0307 folds like the single letter İ, never like I.
+    assertEquals("istanbul", TurkishText.fold("I\u0307stanbul"))
+    assertEquals("istanbul", TurkishText.fold("İstanbul"))
+    assertEquals("istanbul", TurkishText.fold("i\u0307stanbul"))
   }
 
   @Test

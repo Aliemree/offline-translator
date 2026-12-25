@@ -31,22 +31,31 @@ object TurkishText {
 
   /**
    * The lookup key of [word]: punctuation at both ends removed, then lower case by Turkish rules
-   * (`I` → `ı`, `İ` → `i`). The key never holds U+0307 (combining dot above), so `İ` typed as `I`
-   * plus that dot folds like `İ`.
+   * (`I` → `ı`, `İ` → `i`). The key never holds U+0307 (combining dot above): `I` followed by
+   * that dot folds like `İ`, and the dot after any other letter is dropped.
    */
   fun fold(word: String): String {
     val trimmed = word.trim { !it.isLetterOrDigit() }
     val out = StringBuilder(trimmed.length)
-    for (c in trimmed) {
-      when (c) {
-        'I' -> out.append('ı')
-        'İ' -> out.append('i')
-        '̇' -> Unit
+    var i = 0
+    while (i < trimmed.length) {
+      val c = trimmed[i]
+      when {
+        c == 'I' && trimmed.getOrNull(i + 1) == COMBINING_DOT -> {
+          out.append('i')
+          i++
+        }
+        c == 'I' -> out.append('ı')
+        c == 'İ' -> out.append('i')
+        c == COMBINING_DOT -> Unit
         else -> out.append(c.toString().lowercase(TR))
       }
+      i++
     }
     return out.toString()
   }
+
+  private const val COMBINING_DOT = '\u0307'
 
   /**
    * Forms of [word] with one or more letters swapped for their Turkish pair (ı↔i, s↔ş, c↔ç, g↔ğ,

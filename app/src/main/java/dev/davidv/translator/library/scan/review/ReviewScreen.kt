@@ -13,7 +13,6 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -35,6 +34,9 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -64,10 +66,12 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -82,6 +86,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -139,6 +144,7 @@ fun ReviewScreen(
     onNextFlag = viewModel::nextFlag,
     onGoToPage = viewModel::goToPage,
     onReplaceWord = viewModel::replaceWord,
+    onDismissSaveError = viewModel::dismissSaveError,
   )
 }
 
@@ -156,8 +162,18 @@ internal fun ReviewContent(
   onNextFlag: () -> Unit,
   onGoToPage: (Int) -> Unit,
   onReplaceWord: (String) -> Unit = {},
+  onDismissSaveError: () -> Unit = {},
 ) {
+  val snackbar = remember { SnackbarHostState() }
+  val saveFailed = stringResource(R.string.review_save_failed)
+  LaunchedEffect(state.saveFailed) {
+    if (state.saveFailed) {
+      snackbar.showSnackbar(saveFailed, withDismissAction = true, duration = SnackbarDuration.Long)
+      onDismissSaveError()
+    }
+  }
   Scaffold(
+    snackbarHost = { SnackbarHost(snackbar, Modifier.testTag("review-snackbar")) },
     topBar = {
       TopAppBar(
         title = { Text(stringResource(R.string.review_title)) },
@@ -182,19 +198,34 @@ internal fun ReviewContent(
           ReviewHeader(state, onNextFlag, onGoToPage)
           HorizontalDivider()
           BoxWithConstraints(Modifier.fillMaxSize()) {
-            val image: @Composable (Modifier) -> Unit = { modifier -> PageImagePane(state, onSelectBox, modifier) }
-            val text: @Composable (Modifier) -> Unit = { modifier ->
-              TextPane(state, onSelectWord, onCorrect, onAddToDictionary, onPick, onEditLine, onReplaceWord, modifier)
-            }
-            if (splitsSideBySide(maxWidth.value, maxHeight.value)) {
-              Row(Modifier.fillMaxSize().testTag("review-side-by-side")) {
-                image(Modifier.weight(0.45f).fillMaxHeight())
-                text(Modifier.weight(0.55f).fillMaxHeight())
-              }
-            } else {
-              Column(Modifier.fillMaxSize().testTag("review-stacked")) {
-                image(Modifier.weight(0.45f).fillMaxWidth())
-                text(Modifier.weight(0.55f).fillMaxWidth())
+            val sideBySide = splitsSideBySide(maxWidth.value, maxHeight.value)
+            // Both arrangements place the same two panes from the same call site, so a rotation that
+            // switches between them keeps the panes' saved state (an open line editor, typed text).
+            Layout(
+              content = {
+                PageImagePane(state, onSelectBox, Modifier)
+                TextPane(state, onSelectWord, onCorrect, onAddToDictionary, onPick, onEditLine, onReplaceWord, Modifier)
+              },
+              modifier = Modifier.fillMaxSize().testTag(if (sideBySide) "review-side-by-side" else "review-stacked"),
+            ) { measurables, constraints ->
+              val width = constraints.maxWidth
+              val height = constraints.maxHeight
+              if (sideBySide) {
+                val first = (width * IMAGE_SHARE).toInt()
+                val image = measurables[0].measure(Constraints.fixed(first, height))
+                val text = measurables[1].measure(Constraints.fixed(width - first, height))
+                layout(width, height) {
+                  image.place(0, 0)
+                  text.place(first, 0)
+                }
+              } else {
+                val first = (height * IMAGE_SHARE).toInt()
+                val image = measurables[0].measure(Constraints.fixed(width, first))
+                val text = measurables[1].measure(Constraints.fixed(width, height - first))
+                layout(width, height) {
+                  image.place(0, 0)
+                  text.place(0, first)
+                }
               }
             }
           }
@@ -215,7 +246,7 @@ private fun ReviewHeader(
   val page = stringResource(R.string.review_page_of, state.page + 1, state.pageCount)
   val flags =
     if (state.flags > 0) {
-      stringResource(R.string.review_flags_waiting, state.flags)
+      pluralStringResource(R.plurals.review_flags_waiting, state.flags, state.flags)
     } else {
       stringResource(R.string.review_no_flags)
     }
@@ -233,10 +264,16 @@ private fun ReviewHeader(
       )
       if (state.hasRecognition) {
         Text(
-          stringResource(reviewStateLabel(state.reviewState)),
+          stringResource(reviewStateLabel(state.reviewState, state.flags)),
           style = MaterialTheme.typography.bodyMedium,
           color = MaterialTheme.colorScheme.onSurfaceVariant,
           modifier = Modifier.testTag("review-page-state"),
+        )
+        Text(
+          stringResource(R.string.scan_review_changes_scan_only),
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+          modifier = Modifier.testTag("review-scan-only-note"),
         )
       }
     }
@@ -265,9 +302,13 @@ private fun ReviewHeader(
   }
 }
 
-internal fun reviewStateLabel(state: ReviewState): Int =
+/** The page's review state; a page nobody changed that has no marks says so instead of "not reviewed". */
+internal fun reviewStateLabel(
+  state: ReviewState,
+  flags: Int,
+): Int =
   when (state) {
-    ReviewState.NOT_REVIEWED -> R.string.review_state_not_reviewed
+    ReviewState.NOT_REVIEWED -> if (flags == 0) R.string.review_state_no_marks else R.string.review_state_not_reviewed
     ReviewState.PARTIAL -> R.string.review_state_partial
     ReviewState.REVIEWED -> R.string.review_state_reviewed
   }
@@ -364,6 +405,9 @@ private fun PageImagePane(
 }
 
 private const val IMAGE_SHORT_SIDE = 1400
+
+/** Share of the window the page image takes, across or down; the text takes the rest. */
+private const val IMAGE_SHARE = 0.45f
 private const val MAX_ZOOM = 5f
 
 /** Where a page of [width] x [height] pixels sits in a pane of [pane] pixels: scale and top-left corner. */
@@ -566,7 +610,8 @@ private fun WordChip(
         }
       }.clickable(role = Role.Button, onClick = onClick)
       .semantics(mergeDescendants = true) {
-        contentDescription = if (mark != null) "${word.text}, $mark" else word.text
+        // The word is read once and its mark once, as the state.
+        contentDescription = word.text
         if (mark != null) stateDescription = mark
         selected = isSelected
       }.padding(horizontal = 8.dp)
@@ -616,7 +661,10 @@ private fun LineEditor(
   onCancel: () -> Unit,
 ) {
   val initial = ReviewText.lineText(line)
-  var value by remember(line) { mutableStateOf(TextFieldValue(initial, TextRange(initial.length))) }
+  // Kept across a rotation or a recreated activity, so text being written is never lost.
+  var value by rememberSaveable(line, stateSaver = TextFieldValue.Saver) {
+    mutableStateOf(TextFieldValue(initial, TextRange(initial.length)))
+  }
   Column(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
     OutlinedTextField(
       value = value,

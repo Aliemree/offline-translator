@@ -212,8 +212,10 @@ fun ExportSheet(
               onSave = { saveLauncher.launch(ExportViewModel.shareFileName(viewModel.finishedTitle())) },
               onShare = share,
               onAgain = if (state.draft) viewModel::reset else null,
-              // Handwriting read into text can be checked word by word; a picture-only PDF has nothing to review.
-              onReview = onReview.takeIf { state.kind == ScanKind.HANDWRITING && progress.result.searchablePages > 0 },
+              // Handwriting read into text can be checked word by word while the scan is kept; a
+              // picture-only PDF has nothing to review.
+              reviewable = onReview != null && state.kind == ScanKind.HANDWRITING && progress.result.searchablePages > 0,
+              onReview = onReview.takeIf { state.sessionKept },
             )
           is ExportProgress.Failed, null -> {
             if (progress is ExportProgress.Failed && progress.reason != ExportFailure.CANCELLED) {
@@ -543,6 +545,7 @@ private fun Finished(
   onSave: () -> Unit,
   onShare: () -> Unit,
   onAgain: (() -> Unit)?,
+  reviewable: Boolean = false,
   onReview: (() -> Unit)? = null,
 ) {
   Card(
@@ -585,11 +588,28 @@ private fun Finished(
       Text(stringResource(R.string.scan_export_open_book), style = MaterialTheme.typography.titleMedium)
     }
   }
-  onReview?.let { review ->
-    OutlinedButton(onClick = review, modifier = Modifier.fillMaxWidth().heightIn(min = MIN_TOUCH).testTag("export-review")) {
-      Icon(painterResource(R.drawable.draw), contentDescription = null)
-      Spacer(Modifier.width(8.dp))
-      Text(stringResource(R.string.scan_review_text))
+  if (reviewable) {
+    val review = onReview
+    if (review != null) {
+      OutlinedButton(onClick = review, modifier = Modifier.fillMaxWidth().heightIn(min = MIN_TOUCH).testTag("export-review")) {
+        Icon(painterResource(R.drawable.draw), contentDescription = null)
+        Spacer(Modifier.width(8.dp))
+        Text(stringResource(R.string.scan_review_text))
+      }
+      // Corrections go to the scan's recognition files; a PDF or book made already keeps its text.
+      Text(
+        stringResource(R.string.scan_review_changes_scan_only),
+        style = MaterialTheme.typography.bodyMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.testTag("export-review-note"),
+      )
+    } else {
+      Text(
+        stringResource(R.string.scan_review_unavailable),
+        style = MaterialTheme.typography.bodyMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.testTag("export-review-unavailable"),
+      )
     }
   }
   Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {

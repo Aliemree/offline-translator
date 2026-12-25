@@ -25,7 +25,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -62,7 +62,8 @@ internal fun SuggestionStrip(
   onReplace: (String) -> Unit,
   modifier: Modifier = Modifier,
 ) {
-  var typed by remember(word) { mutableStateOf(TextFieldValue(word, TextRange(word.length))) }
+  // Kept across a rotation or a recreated activity, so a correction being typed is never lost.
+  var typed by rememberSaveable(word, stateSaver = TextFieldValue.Saver) { mutableStateOf(TextFieldValue(word, TextRange(word.length))) }
   Card(
     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
     modifier = modifier.fillMaxWidth().testTag("review-suggestions"),

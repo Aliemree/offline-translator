@@ -2,17 +2,26 @@ package dev.davidv.translator.library.scan.lexicon
 
 import dev.davidv.translator.library.data.UserWordDao
 import dev.davidv.translator.library.data.UserWordEntity
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 /**
  * The words the user taught the handwriting recognizer: names, places and terms added from the
  * review screen or written as corrections. Words are stored by their [TurkishText.fold] key, so
- * "IŞIK", "Işık" and "ışık" are one entry. The words stay in the app's database on the device and
- * are deleted with "Delete handwriting data" in Settings.
+ * "IŞIK", "Işık" and "ışık" are one entry. The words stay in the app's database on the device; one
+ * is removed from Settings, all with "Delete handwriting data".
+ *
+ * [contains] answers from a copy of the keys held in memory, loaded on first use and kept in step
+ * with every change made here, so a suggestion lookup of many letter variants costs no database
+ * queries. All changes to the table go through this class.
  */
 class UserLexicon(
   private val dao: UserWordDao,
   private val clock: () -> Long,
 ) {
+  private val lock = Mutex()
+  private var keys: HashSet<String>? = null
+
   /** Adds [word]; [source] is [SOURCE_ADDED] or [SOURCE_CORRECTED]. A word with no letters or digits is ignored. */
   suspend fun add(
     word: String,
@@ -20,18 +29,39 @@ class UserLexicon(
   ) {
     val key = TurkishText.fold(word)
     if (key.isEmpty()) return
-    dao.upsert(UserWordEntity(key, source, clock()))
+    lock.withLock {
+      dao.upsert(UserWordEntity(key, source, clock()))
+      keys?.add(key)
+    }
   }
 
   suspend fun contains(word: String): Boolean {
     val key = TurkishText.fold(word)
-    return key.isNotEmpty() && dao.contains(key)
+    if (key.isEmpty()) return false
+    return lock.withLock { key in loaded() }
   }
 
   /** Every stored word (folded), oldest first. */
   suspend fun all(): List<String> = dao.all().map { it.word }
 
-  suspend fun clear() = dao.clear()
+  /** Removes [word] (in any case or spelling that folds to the same key). */
+  suspend fun remove(word: String) {
+    val key = TurkishText.fold(word)
+    if (key.isEmpty()) return
+    lock.withLock {
+      dao.delete(key)
+      keys?.remove(key)
+    }
+  }
+
+  suspend fun clear() =
+    lock.withLock {
+      dao.clear()
+      keys?.clear()
+    }
+
+  /** The keys in memory, read from the database the first time; call with [lock] held. */
+  private suspend fun loaded(): Set<String> = keys ?: dao.all().mapTo(HashSet()) { it.word }.also { keys = it }
 
   companion object {
     /** Added with "Add to dictionary". */

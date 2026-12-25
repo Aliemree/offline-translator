@@ -1,5 +1,9 @@
 package dev.davidv.translator.library.scan.review
 
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.ViewModelStore
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.davidv.translator.library.data.OkumaHaneDatabase
@@ -274,11 +278,16 @@ class ReviewViewModelTest {
     vm.editLine(0, "okla kalem")
     assertEquals(ReviewState.REVIEWED, vm.idle().reviewState)
     assertEquals(ReviewState.REVIEWED.name, reviewState(first))
-    // A page with nothing to check counts as reviewed once the user has seen it, not before.
-    assertEquals(ReviewState.NOT_REVIEWED.name, reviewState(clean))
+    // Seeing a page with nothing marked is not a review: only a user's action reviews a page.
     vm.goToPage(1)
+    val shown = vm.idle()
+    assertEquals(ReviewState.NOT_REVIEWED, shown.reviewState)
+    assertEquals(0, shown.flags)
+    assertEquals(ReviewState.NOT_REVIEWED.name, reviewState(clean))
+    vm.selectWord(0, 0)
+    vm.confirm()
     vm.idle()
-    assertEquals(ReviewState.REVIEWED.name, reviewState(clean))
+    assertEquals(ReviewState.NOT_REVIEWED.name, reviewState(clean))
   }
 
   @Test
@@ -330,6 +339,103 @@ class ReviewViewModelTest {
     val words = vm.idle().lines[0].words
     assertEquals(listOf("Gülteri", "kilerde", "reçel"), words.map { it.text })
     assertTrue(words.all { it.level == WordLevel.OK })
+  }
+
+  @Test
+  fun splittingOneWordKeepsFlaggedNeighbourAndLearnsOnlyNewWords() {
+    val row = addPage(0, recognized(listOf("Gülterikilerde" to WordLevel.CHECK, "xq" to WordLevel.UNREADABLE, "reçel" to WordLevel.OK)))
+    val vm = viewModel()
+    vm.selectWord(0, 0)
+    vm.replaceWord("Gülteri kilerde")
+    val state = vm.idle()
+    val words = state.lines[0].words
+    assertEquals(listOf("Gülteri", "kilerde", "xq", "reçel"), words.map { it.text })
+    // The two new words share the first word's box; "xq" keeps its box and its Unreadable mark.
+    assertEquals(50f, words[0].quad.topLeft.x, 1e-3f)
+    assertEquals(150f, words[1].quad.topRight.x, 1e-3f)
+    assertEquals(WordLevel.UNREADABLE, words[2].level)
+    assertEquals(rect(170f, 100f, 270f, 140f), words[2].quad)
+    assertEquals(1, state.flags)
+    assertEquals(ReviewState.PARTIAL.name, reviewState(row))
+    assertEquals(setOf("gülteri", "kilerde"), runBlocking { lexicon.all() }.toSet())
+    assertFalse(runBlocking { lexicon.contains("xq") })
+  }
+
+  @Test
+  fun lineEditWithNewWordCountKeepsUntouchedMarksAndLearnsOnlyWrittenWords() {
+    val words =
+      listOf("Ali" to WordLevel.OK, "kq" to WordLevel.CHECK, "ev" to WordLevel.OK, "xq" to WordLevel.UNREADABLE, "de" to WordLevel.OK)
+    addPage(0, recognized(words))
+    val vm = viewModel()
+    vm.editLine(0, "Ali kq evde xq")
+    val state = vm.idle()
+    val edited = state.lines[0].words
+    assertEquals(listOf("Ali", "kq", "evde", "xq"), edited.map { it.text })
+    assertEquals(listOf(WordLevel.OK, WordLevel.CHECK, WordLevel.OK, WordLevel.UNREADABLE), edited.map { it.level })
+    assertEquals(2, state.flags)
+    // "xq" stays between them, so "evde" takes the box of the word it replaced and "de" goes.
+    assertEquals(rect(290f, 100f, 390f, 140f), edited[2].quad)
+    assertEquals(rect(410f, 100f, 510f, 140f), edited[3].quad)
+    assertEquals(listOf("evde"), runBlocking { lexicon.all() })
+  }
+
+  @Test
+  fun failedWriteLeavesPageAndMemoryUnchanged() {
+    val row = addPage(0, recognized(listOf("okla" to WordLevel.CHECK, "ev" to WordLevel.OK)))
+    val vm = viewModel()
+    // A directory where the temporary file must go makes every write fail, as a full disk does.
+    val part = File(repo.files.sessionDir(session.id), row.recognitionName + ScanFiles.PART_SUFFIX)
+    File(part, "blocker").apply { parentFile!!.mkdirs() }.writeText("x")
+    vm.selectWord(0, 0)
+    vm.replaceWord("okula")
+    val failed = vm.idle()
+    assertTrue(failed.saveFailed)
+    assertEquals("okla", failed.lines[0].words[0].text)
+    assertEquals(WordLevel.CHECK, failed.lines[0].words[0].level)
+    assertEquals(1, failed.flags)
+    assertEquals("okla", stored(row).lines[0].words[0].text)
+    assertEquals(ReviewState.NOT_REVIEWED.name, reviewState(row))
+    assertEquals(emptyList<String>(), runBlocking { memory.suggestions("okla") })
+    assertFalse(runBlocking { lexicon.contains("okula") })
+    vm.dismissSaveError()
+    assertFalse(vm.idle().saveFailed)
+    // Once space is back, the same correction is stored.
+    part.deleteRecursively()
+    vm.replaceWord("okula")
+    assertEquals("okula", vm.idle().lines[0].words[0].text)
+    assertEquals("okula", stored(row).lines[0].words[0].text)
+  }
+
+  @Test
+  fun correctionQueuedBeforeCloseIsStillStored() {
+    val row = addPage(0, recognized(listOf("okla" to WordLevel.CHECK)))
+    val store = ViewModelStore()
+    val vm =
+      ViewModelProvider(
+        store,
+        viewModelFactory {
+          initializer {
+            ReviewViewModel(
+              sessionId = session.id,
+              repo = repo,
+              suggestions = SuggestionEngine(memory, lexicon) { null },
+              lexicon = lexicon,
+              memory = memory,
+              pageImage = { _, _ -> null },
+              scope = scope,
+            )
+          }
+        },
+      )[ReviewViewModel::class.java]
+    runBlocking { vm.awaitIdle() }
+    vm.selectWord(0, 0)
+    vm.confirm()
+    // The screen closes at once; the queued confirm still reaches the file and the page row.
+    store.clear()
+    val deadline = System.currentTimeMillis() + 5_000
+    while (reviewState(row) != ReviewState.REVIEWED.name && System.currentTimeMillis() < deadline) Thread.sleep(20)
+    assertEquals(ReviewState.REVIEWED.name, reviewState(row))
+    assertEquals(WordLevel.OK, stored(row).lines[0].words[0].level)
   }
 
   @Test

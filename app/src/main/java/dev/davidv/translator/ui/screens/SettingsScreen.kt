@@ -40,6 +40,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -103,6 +105,7 @@ import dev.davidv.translator.languageNameComparator
 import dev.davidv.translator.library.narration.NarrationExitChoice
 import dev.davidv.translator.library.narration.NarrationPreferences
 import dev.davidv.translator.library.narration.ui.VoiceSettingsRoute
+import dev.davidv.translator.library.scan.lexicon.UserLexicon
 import dev.davidv.translator.localizedName
 import dev.davidv.translator.singleScript
 import dev.davidv.translator.ui.components.AppCard
@@ -1453,8 +1456,10 @@ fun SettingsScreen(
 }
 
 /**
- * "Delete handwriting data": removes the user's handwriting dictionary and correction memory after a
- * confirmation. Both live only in the app's database on this device.
+ * The handwriting dictionary and correction memory, both only in the app's database on this device:
+ * "Dictionary words" lists the dictionary and removes one word at a time (a word written wrongly as
+ * a correction would otherwise stay a known word), "Delete handwriting data" removes both after a
+ * confirmation.
  */
 @Composable
 private fun HandwritingDataCard() {
@@ -1462,6 +1467,7 @@ private fun HandwritingDataCard() {
   val app = context.applicationContext as? TranslatorApplication
   val scope = rememberCoroutineScope()
   var confirming by rememberSaveable { mutableStateOf(false) }
+  var showingWords by rememberSaveable { mutableStateOf(false) }
   val done = stringResource(R.string.settings_clear_handwriting_data_done)
   AppCard(modifier = Modifier.fillMaxWidth().testTag("settings-handwriting-data")) {
     Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1476,6 +1482,13 @@ private fun HandwritingDataCard() {
         color = MaterialTheme.colorScheme.onSurfaceVariant,
       )
       OutlinedButton(
+        onClick = { showingWords = true },
+        enabled = app != null,
+        modifier = Modifier.heightIn(min = 48.dp).testTag("settings-handwriting-words"),
+      ) {
+        Text(stringResource(R.string.settings_handwriting_words))
+      }
+      OutlinedButton(
         onClick = { confirming = true },
         enabled = app != null,
         modifier = Modifier.heightIn(min = 48.dp).testTag("settings-clear-handwriting-data"),
@@ -1483,6 +1496,9 @@ private fun HandwritingDataCard() {
         Text(stringResource(R.string.settings_clear_handwriting_data))
       }
     }
+  }
+  if (showingWords && app != null) {
+    HandwritingWordsDialog(app.handwritingWords, onDismiss = { showingWords = false })
   }
   if (confirming && app != null) {
     AlertDialog(
@@ -1508,6 +1524,61 @@ private fun HandwritingDataCard() {
       },
     )
   }
+}
+
+/** The user's dictionary words with a remove button each; a word is removed at once. */
+@Composable
+private fun HandwritingWordsDialog(
+  lexicon: UserLexicon,
+  onDismiss: () -> Unit,
+) {
+  val scope = rememberCoroutineScope()
+  var words by remember { mutableStateOf<List<String>?>(null) }
+  LaunchedEffect(lexicon) { words = lexicon.all() }
+  AlertDialog(
+    onDismissRequest = onDismiss,
+    title = { Text(stringResource(R.string.settings_handwriting_words)) },
+    text = {
+      Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(stringResource(R.string.settings_handwriting_words_desc), style = MaterialTheme.typography.bodyMedium)
+        val list = words
+        when {
+          list == null -> Unit
+          list.isEmpty() ->
+            Text(
+              stringResource(R.string.settings_handwriting_words_empty),
+              style = MaterialTheme.typography.bodyLarge,
+              modifier = Modifier.testTag("settings-handwriting-words-empty"),
+            )
+          else ->
+            LazyColumn(Modifier.heightIn(max = 360.dp).testTag("settings-handwriting-words-list")) {
+              items(list, key = { it }) { word ->
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                  Text(word, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
+                  IconButton(
+                    onClick = {
+                      scope.launch {
+                        lexicon.remove(word)
+                        words = lexicon.all()
+                      }
+                    },
+                    modifier = Modifier.testTag("settings-handwriting-word-remove-$word"),
+                  ) {
+                    Icon(
+                      painterResource(R.drawable.delete),
+                      contentDescription = stringResource(R.string.settings_handwriting_word_remove, word),
+                    )
+                  }
+                }
+              }
+            }
+        }
+      }
+    },
+    confirmButton = {
+      TextButton(onClick = onDismiss, modifier = Modifier.heightIn(min = 48.dp)) { Text(stringResource(R.string.common_close)) }
+    },
+  )
 }
 
 /** What leaving a book being narrated does: ask, keep playing or stop; stored with the narration preferences. */

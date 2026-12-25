@@ -190,7 +190,9 @@ class ScanExportRunner(
  * that the download list has no recognition pack to fetch. [upgradeBytes] is the size of the OCR
  * quality pack while recognition is ready without it and it can be fetched, else null. [draft]
  * is true while the session is still a draft (a new PDF can be made from it), false once an export
- * finished it into the library or it was deleted.
+ * finished it into the library or it was deleted. [sessionKept] is true while the session row
+ * exists, so its recognized text can still be reviewed; an export into the library without the
+ * originals removes it.
  */
 data class ExportUiState(
   val loaded: Boolean = false,
@@ -205,6 +207,7 @@ data class ExportUiState(
   val originalsBytes: Long = 0,
   val progress: ExportProgress? = null,
   val draft: Boolean = false,
+  val sessionKept: Boolean = false,
   val pdfType: PdfType = PdfType.AUTO,
   val recognition: Availability? = null,
   val packProgress: Float? = null,
@@ -295,7 +298,9 @@ class ExportViewModel(
       }
     }
     viewModelScope.launch {
-      repo.observeSession(sessionId).collect { stored -> mutableState.update { it.copy(draft = stored?.state == ScanState.DRAFT.name) } }
+      repo.observeSession(sessionId).collect { stored ->
+        mutableState.update { it.copy(draft = stored?.state == ScanState.DRAFT.name, sessionKept = stored != null) }
+      }
     }
   }
 

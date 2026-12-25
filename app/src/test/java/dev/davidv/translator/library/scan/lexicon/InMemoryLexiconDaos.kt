@@ -26,6 +26,10 @@ internal class InMemoryUserWords : UserWordDao() {
 
   override suspend fun contains(word: String): Boolean = word in rows
 
+  override suspend fun delete(word: String) {
+    rows.remove(word)
+  }
+
   override suspend fun clear() = rows.clear()
 }
 

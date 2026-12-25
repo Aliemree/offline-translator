@@ -23,23 +23,147 @@ object ReviewText {
    *
    * With as many words as before, each word keeps its box: a changed word takes the new text and
    * becomes [WordLevel.OK] (the user wrote it), an unchanged word keeps its level. With a
-   * different number of words the old boxes no longer match, so the new words share the line's box
-   * in proportion to their letter counts, in reading order (from the right on a right-to-left
-   * line), and all are [WordLevel.OK]. An empty edit leaves the line without words; its box stays.
+   * different number of words, the words found unchanged in both ([gaps]) keep their text, box and
+   * level. Between them, new words take the boxes of the old words they replace one for one when
+   * the counts match, else they share the span of those words (the gap between the neighbours when
+   * they replace none) in proportion to their letter counts, in reading order (from the right on a
+   * right-to-left line); all are [WordLevel.OK]. When no word stayed, the new words share the
+   * line's own box. An empty edit leaves the line without words; its box stays.
    */
   fun applyLineEdit(
     original: RecognizedLine,
     edited: String,
   ): RecognizedLine {
-    val tokens = edited.split(WHITESPACE).filter { it.isNotEmpty() }
-    if (tokens.size == original.words.size) {
-      val words =
-        original.words.zip(tokens) { word, token ->
-          if (word.text == token) word else word.copy(text = token, confidence = USER_CONFIDENCE, level = WordLevel.OK)
-        }
-      return original.copy(words = words)
+    val tokens = tokens(edited)
+    val old = original.words
+    if (tokens.size == old.size) return original.copy(words = replaceInPlace(old, tokens))
+    val gaps = gaps(old.map { it.text }, tokens)
+    val rightToLeft = original.direction == TextDirection.RTL
+    if (gaps.size == 1 && gaps[0].oldStart == 0 && gaps[0].oldEnd == old.size) {
+      return original.copy(words = spread(original.quad, tokens, rightToLeft))
     }
-    return original.copy(words = spread(original.quad, tokens, original.direction == TextDirection.RTL))
+    val words = ArrayList<RecognizedWord>(tokens.size)
+    var oldAt = 0
+    for (gap in gaps) {
+      words += old.subList(oldAt, gap.oldStart)
+      val replaced = old.subList(gap.oldStart, gap.oldEnd)
+      val written = tokens.subList(gap.newStart, gap.newEnd)
+      words +=
+        when {
+          written.isEmpty() -> emptyList()
+          written.size == replaced.size -> replaceInPlace(replaced, written)
+          else -> spread(span(original, gap.oldStart, gap.oldEnd), written, rightToLeft)
+        }
+      oldAt = gap.oldEnd
+    }
+    words += old.subList(oldAt, old.size)
+    return original.copy(words = words)
+  }
+
+  /** [words] with the texts [tokens], position by position; a changed word becomes the user's. */
+  private fun replaceInPlace(
+    words: List<RecognizedWord>,
+    tokens: List<String>,
+  ): List<RecognizedWord> =
+    words.zip(tokens) { word, token ->
+      if (word.text == token) word else word.copy(text = token, confidence = USER_CONFIDENCE, level = WordLevel.OK)
+    }
+
+  /**
+   * Word [index] of [original] replaced by [tokens]: they share that word's box in proportion to
+   * their letter counts and are [WordLevel.OK]; every other word keeps its text, box and level.
+   */
+  fun splitWord(
+    original: RecognizedLine,
+    index: Int,
+    tokens: List<String>,
+  ): RecognizedLine {
+    val word = original.words[index]
+    val middle = spread(word.quad, tokens, original.direction == TextDirection.RTL)
+    val words = original.words.subList(0, index) + middle + original.words.subList(index + 1, original.words.size)
+    return original.copy(words = words)
+  }
+
+  /** [text] split into words at whitespace. */
+  fun tokens(text: String): List<String> = text.split(WHITESPACE).filter { it.isNotEmpty() }
+
+  /**
+   * Where the words [before] and [after] differ: the words both keep in order (a longest common
+   * subsequence) split them into gaps, each old words `oldStart until oldEnd` replaced by new words
+   * `newStart until newEnd`. Gaps with nothing on either side are left out.
+   */
+  fun gaps(
+    before: List<String>,
+    after: List<String>,
+  ): List<Gap> {
+    val n = before.size
+    val m = after.size
+    // common[i][j] = length of the longest common subsequence of before[i..] and after[j..].
+    val common = Array(n + 1) { IntArray(m + 1) }
+    for (i in n - 1 downTo 0) {
+      for (j in m - 1 downTo 0) {
+        common[i][j] = if (before[i] == after[j]) common[i + 1][j + 1] + 1 else maxOf(common[i + 1][j], common[i][j + 1])
+      }
+    }
+    val out = ArrayList<Gap>()
+    var i = 0
+    var j = 0
+    var gapI = 0
+    var gapJ = 0
+    while (i < n && j < m) {
+      when {
+        before[i] == after[j] -> {
+          if (gapI < i || gapJ < j) out += Gap(gapI, i, gapJ, j)
+          i++
+          j++
+          gapI = i
+          gapJ = j
+        }
+        common[i + 1][j] >= common[i][j + 1] -> i++
+        else -> j++
+      }
+    }
+    if (gapI < n || gapJ < m) out += Gap(gapI, n, gapJ, m)
+    return out
+  }
+
+  /** Old words `oldStart until oldEnd` became new words `newStart until newEnd`. */
+  data class Gap(
+    val oldStart: Int,
+    val oldEnd: Int,
+    val newStart: Int,
+    val newEnd: Int,
+  )
+
+  /**
+   * The box covering words [from] until [to] of [line], from the first word's leading edge to the
+   * last word's trailing edge; with no words, the gap between word [from] - 1 and word [from]
+   * (the line's own ends where there is no neighbour).
+   */
+  private fun span(
+    line: RecognizedLine,
+    from: Int,
+    to: Int,
+  ): DocumentQuad {
+    val words = line.words
+    val rightToLeft = line.direction == TextDirection.RTL
+    // Left and right edges as (top, bottom) points, in page terms.
+    val left: Pair<DocumentPoint, DocumentPoint>
+    val right: Pair<DocumentPoint, DocumentPoint>
+    if (from < to) {
+      val leftWord = if (rightToLeft) words[to - 1].quad else words[from].quad
+      val rightWord = if (rightToLeft) words[from].quad else words[to - 1].quad
+      left = leftWord.topLeft to leftWord.bottomLeft
+      right = rightWord.topRight to rightWord.bottomRight
+    } else {
+      val before = words.getOrNull(from - 1)?.quad
+      val after = words.getOrNull(from)?.quad
+      val leftNeighbour = if (rightToLeft) after else before
+      val rightNeighbour = if (rightToLeft) before else after
+      left = leftNeighbour?.let { it.topRight to it.bottomRight } ?: (line.quad.topLeft to line.quad.bottomLeft)
+      right = rightNeighbour?.let { it.topLeft to it.bottomLeft } ?: (line.quad.topRight to line.quad.bottomRight)
+    }
+    return DocumentQuad(topLeft = left.first, topRight = right.first, bottomRight = right.second, bottomLeft = left.second)
   }
 
   /** [tokens] laid along [line] in shares proportional to their lengths. */

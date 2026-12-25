@@ -28,12 +28,15 @@ import dev.davidv.translator.library.translate.HeavyWorkQueue
 import dev.davidv.translator.library.translate.WorkPriority
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CompletableJob
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -47,6 +50,7 @@ import uniffi.translator_align.DocumentQuad
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
+import java.util.UUID
 
 /** A word on the shown page: its line and its place in that line. */
 data class WordRef(
@@ -58,8 +62,9 @@ data class WordRef(
  * What the review screen shows. [page] is 0-based of [pageCount]; [lines] are the shown page's
  * words with boxes in processed-page pixels of [width] x [height], drawn over [image] (null while it
  * is made, or when it cannot be). [flags] counts the page's words still marked Check or Unreadable,
- * [totalFlags] those of every page. [accuracy] compares the page's first reading in this review with
- * its current text, null until the text changed.
+ * [totalFlags] those of every page. [accuracy] is the difference between the page's first reading
+ * in this review and its current text, null until the text changed. [saveFailed] is true after a
+ * change could not be written; the page then still shows what is stored.
  */
 data class ReviewUiState(
   val loaded: Boolean = false,
@@ -79,6 +84,7 @@ data class ReviewUiState(
   val totalFlags: Int = 0,
   val reviewState: ReviewState = ReviewState.NOT_REVIEWED,
   val accuracy: CerWer? = null,
+  val saveFailed: Boolean = false,
 ) {
   /** The box of the selected word, for the highlight on the image. */
   val selectedQuad: DocumentQuad?
@@ -91,6 +97,9 @@ fun interface ReviewPageImage {
     session: ScanSessionEntity,
     page: ScanPageEntity,
   ): File?
+
+  /** Deletes the images made only for this review; called once when the review is closed. */
+  fun release() = Unit
 }
 
 /**
@@ -99,12 +108,16 @@ fun interface ReviewPageImage {
  *
  * Every change is written at once to the page's recognition file (`rec_<page>_v<version>.json`,
  * through a `.part` file and a rename) and to the page's review state: `PARTIAL` after a change
- * while marks remain, `REVIEWED` once no mark is left on a page the user has opened here (a page
- * with no marks becomes `REVIEWED` when it is shown). Suggestions are only listed; a word changes
- * only by [confirm], [addToDictionary], [applySuggestion], [replaceWord] or [editLine]. Corrections go to the
- * correction memory and the corrected words to the user dictionary, both on the device only.
+ * while marks remain, `REVIEWED` after a change that leaves no mark. Only a user's action reviews a
+ * page; a page shown with no marks keeps its state. The shown words change only after the file is
+ * written; when the write fails the page stays as stored and [ReviewUiState.saveFailed] is set.
+ * Suggestions are only listed; a word changes only by [confirm], [addToDictionary],
+ * [applySuggestion], [replaceWord] or [editLine]. After a change is stored, the correction goes to
+ * the correction memory and the words the user wrote to the user dictionary, both on the device
+ * only; words the user did not touch are never added.
  *
- * Actions run one after another in [scope]; the screen's state follows in [state].
+ * Actions run one after another in [scope], which outlives the screen: actions queued before the
+ * screen closed still run, then the review's own images are released.
  */
 class ReviewViewModel(
   private val sessionId: String,
@@ -116,7 +129,7 @@ class ReviewViewModel(
   private val pageImage: ReviewPageImage = ReviewPageImage { _, page -> existingProcessed(repo, page) },
   scope: CoroutineScope? = null,
 ) : ViewModel() {
-  private val job = SupervisorJob(scope?.coroutineContext?.get(Job))
+  private val job: CompletableJob = SupervisorJob(scope?.coroutineContext?.get(Job))
   private val work = (scope ?: CoroutineScope(Dispatchers.Main.immediate)) + job
   private val actions = Channel<suspend () -> Unit>(Channel.UNLIMITED)
   private val mutableState = MutableStateFlow(ReviewUiState())
@@ -126,7 +139,6 @@ class ReviewViewModel(
     var row: ScanPageEntity,
     var recognized: RecognizedPage?,
     val firstText: String?,
-    var opened: Boolean = false,
   )
 
   private var session: ScanSessionEntity? = null
@@ -138,6 +150,7 @@ class ReviewViewModel(
   private var image: File? = null
   private var imageLoading = false
   private var imageJob: Job? = null
+  private var saveFailed = false
 
   init {
     work.launch {
@@ -151,6 +164,8 @@ class ReviewViewModel(
           Log.w(TAG, "Review action failed: ${e.javaClass.simpleName}")
         }
       }
+      // The queue is closed and drained: the screen is gone.
+      withContext(NonCancellable) { pageImage.release() }
     }
     enqueue { load(startPage) }
   }
@@ -190,23 +205,38 @@ class ReviewViewModel(
     }
 
   /** Replaces the selected word by [s] (or confirms it when [s] is its own text) and remembers the correction. */
-  fun applySuggestion(s: Suggestion) = enqueue { changeSelected(s.text) }
+  fun applySuggestion(s: Suggestion) = enqueue { replaceSelected(s.text) }
 
-  /** Replaces the selected word by the user's own [text]; its box stays and the correction is remembered. */
-  fun replaceWord(text: String) =
+  /**
+   * Replaces the selected word by the user's own [text] and remembers the correction. One word
+   * keeps the box; several words share it, and the rest of the line stays as it is.
+   */
+  fun replaceWord(text: String) = enqueue { replaceSelected(text) }
+
+  /** Hides the "could not be saved" message. */
+  fun dismissSaveError() =
     enqueue {
-      val words = text.trim().split(WHITESPACE)
-      val ref = selected
-      if (words.size <= 1 || ref == null) {
-        changeSelected(text)
-        return@enqueue
-      }
-      // Several words written for one: the line is edited as text, so each word gets a box of its own.
-      val line = pages.getOrNull(current)?.recognized?.lines?.getOrNull(ref.line) ?: return@enqueue
-      val tokens = line.words.map { it.text }.toMutableList()
-      tokens[ref.word] = words.joinToString(" ")
-      applyLineEdit(ref.line, tokens.joinToString(" "))
+      saveFailed = false
+      publish()
     }
+
+  private suspend fun replaceSelected(text: String) {
+    val tokens = ReviewText.tokens(text)
+    val ref = selected
+    if (tokens.size <= 1 || ref == null) {
+      changeSelected(text)
+      return
+    }
+    val data = pages.getOrNull(current) ?: return
+    val recognized = data.recognized ?: return
+    val line = recognized.lines.getOrNull(ref.line) ?: return
+    val word = line.words.getOrNull(ref.word) ?: return
+    val edited = ReviewText.splitWord(line, ref.word, tokens)
+    if (!store(data, recognized.copy(lines = recognized.lines.replaced(ref.line, edited)))) return
+    memory.record(word.text, tokens.joinToString(" "))
+    learnWords(tokens, line)
+    select(ref)
+  }
 
   /** Replaces line [line] of the shown page by [text] ([ReviewText.applyLineEdit]). */
   fun editLine(
@@ -223,14 +253,20 @@ class ReviewViewModel(
     val old = recognized.lines.getOrNull(line) ?: return
     val edited = ReviewText.applyLineEdit(old, text)
     if (edited == old) return
+    if (!store(data, recognized.copy(lines = recognized.lines.replaced(line, edited)))) return
     if (edited.words.size == old.words.size) {
       old.words.zip(edited.words).filter { (a, b) -> a.text != b.text }.forEach { (a, b) -> learn(a.text, b.text) }
     } else {
-      edited.words.forEach { lexicon.add(it.text, UserLexicon.SOURCE_CORRECTED) }
+      val before = old.words.map { it.text }
+      val after = edited.words.map { it.text }
+      for (gap in ReviewText.gaps(before, after)) {
+        val written = after.subList(gap.newStart, gap.newEnd)
+        // One recognized word written as other words is a correction worth offering again.
+        if (gap.oldEnd - gap.oldStart == 1 && written.isNotEmpty()) memory.record(before[gap.oldStart], written.joinToString(" "))
+        learnWords(written, old)
+      }
     }
-    data.recognized = recognized.copy(lines = recognized.lines.toMutableList().also { it[line] = edited })
     val keep = selected?.takeIf { it.line != line || it.word < edited.words.size }
-    save(current)
     select(keep)
   }
 
@@ -264,8 +300,11 @@ class ReviewViewModel(
   }
 
   override fun onCleared() {
+    // Queued corrections still run; the loop then ends and the job completes. Only the image of
+    // the shown page is no longer needed.
     actions.close()
-    job.cancel()
+    imageJob?.cancel()
+    job.complete()
   }
 
   // ---- internals ---------------------------------------------------------------------------
@@ -312,10 +351,6 @@ class ReviewViewModel(
     shownSuggestions = emptyList()
     inDictionary = false
     val data = pages.getOrNull(index)
-    if (data != null) {
-      data.opened = true
-      if (data.recognized != null && flagCount(data) == 0) setReviewState(data, ReviewState.REVIEWED)
-    }
     loadImage(data)
     publish()
   }
@@ -376,7 +411,6 @@ class ReviewViewModel(
     val word = line.words.getOrNull(ref.word) ?: return
     val text = replacement?.trim()?.takeIf { it.isNotEmpty() } ?: word.text
     val changed = text != word.text
-    if (changed) learn(word.text, text)
     val updated =
       if (changed) {
         word.copy(text = text, confidence = ReviewText.USER_CONFIDENCE, level = WordLevel.OK)
@@ -387,9 +421,9 @@ class ReviewViewModel(
       select(ref)
       return
     }
-    val words = line.words.toMutableList().also { it[ref.word] = updated }
-    data.recognized = recognized.copy(lines = recognized.lines.toMutableList().also { it[ref.line] = line.copy(words = words) })
-    save(current)
+    val edited = line.copy(words = line.words.replaced(ref.word, updated))
+    if (!store(data, recognized.copy(lines = recognized.lines.replaced(ref.line, edited)))) return
+    if (changed) learn(word.text, text)
     select(ref)
   }
 
@@ -402,17 +436,42 @@ class ReviewViewModel(
     lexicon.add(corrected, UserLexicon.SOURCE_CORRECTED)
   }
 
-  /** Writes page [index]'s words to its recognition file and updates its review state. */
-  private suspend fun save(index: Int) {
-    val data = pages[index]
-    val owner = session ?: return
-    val recognized = data.recognized ?: return
-    val name = data.row.recognitionName ?: return
-    withContext(NonCancellable + Dispatchers.IO) {
-      writeAtomically(repo.files.recognition(owner, name), RecognizedPageJson.encode(recognized))
-    }
-    val state = if (flagCount(data) == 0 && data.opened) ReviewState.REVIEWED else ReviewState.PARTIAL
-    setReviewState(data, state)
+  /** Adds to the user dictionary the [written] words that [line] did not already hold as they are. */
+  private suspend fun learnWords(
+    written: List<String>,
+    line: RecognizedLine,
+  ) {
+    val untouched = line.words.mapTo(HashSet()) { it.text }
+    written.filter { it !in untouched }.forEach { lexicon.add(it, UserLexicon.SOURCE_CORRECTED) }
+  }
+
+  /**
+   * Writes [page] as [data]'s words to its recognition file and then sets its review state, both
+   * to the end even when the screen closes meanwhile. The words shown change only when the file
+   * was written; on failure they stay as stored, [ReviewUiState.saveFailed] is set and false is
+   * returned.
+   */
+  private suspend fun store(
+    data: PageData,
+    page: RecognizedPage,
+  ): Boolean {
+    val owner = session ?: return false
+    val name = data.row.recognitionName ?: return false
+    val written =
+      withContext(NonCancellable) {
+        try {
+          withContext(Dispatchers.IO) { writeAtomically(repo.files.recognition(owner, name), RecognizedPageJson.encode(page)) }
+        } catch (e: IOException) {
+          Log.w(TAG, "Review change not saved: ${e.javaClass.simpleName}")
+          return@withContext false
+        }
+        data.recognized = page
+        setReviewState(data, if (flagCount(data) == 0) ReviewState.REVIEWED else ReviewState.PARTIAL)
+        true
+      }
+    saveFailed = !written
+    if (!written) publish()
+    return written
   }
 
   private suspend fun setReviewState(
@@ -449,12 +508,17 @@ class ReviewViewModel(
         totalFlags = pages.sumOf(::flagCount),
         reviewState = data?.row?.reviewState?.let { s -> ReviewState.entries.firstOrNull { it.name == s } } ?: ReviewState.NOT_REVIEWED,
         accuracy = if (text != null && first != null && text != first) LocalAccuracy.compute(first, text) else null,
+        saveFailed = saveFailed,
       )
   }
 
   companion object {
     private const val TAG = "ReviewViewModel"
-    private val WHITESPACE = Regex("\\s+")
+
+    private fun <T> List<T>.replaced(
+      index: Int,
+      value: T,
+    ): List<T> = toMutableList().also { it[index] = value }
 
     /** Route argument with the page to open first (0-based). */
     const val KEY_PAGE = "page"
@@ -543,24 +607,55 @@ class ReviewViewModel(
     /**
      * The processed image of a page, made again from its original when the file is gone (a
      * finished session keeps only originals). The settings are the stored ones, so the image is the
-     * one the words were read from and their boxes still fit.
+     * one the words were read from and their boxes still fit. A made image goes to a directory of
+     * its own under [cacheDir], never into the session, and is deleted when the review closes; a
+     * run whose page is no longer wanted is cancelled in the native code too.
      */
     internal fun processedOrRebuilt(
       repo: ScanRepository,
       engine: ScanEngine,
       heavy: HeavyWorkQueue,
+      cacheDir: File,
     ): ReviewPageImage =
-      ReviewPageImage { session, page ->
-        existingProcessed(repo, page) ?: run {
-          val (request, name) = processRequest(repo.files, session, page) ?: return@run null
-          if (name != page.processedName) return@run null
-          val target = repo.files.processed(session.id, name)
-          withContext(Dispatchers.IO) { target.parentFile?.mkdirs() }
+      object : ReviewPageImage {
+        private val dir = File(cacheDir, "$REBUILT_DIR/${UUID.randomUUID()}")
+
+        override suspend fun image(
+          session: ScanSessionEntity,
+          page: ScanPageEntity,
+        ): File? {
+          existingProcessed(repo, page)?.let { return it }
+          val (stored, name) = processRequest(repo.files, session, page) ?: return null
+          if (name != page.processedName) return null
+          val target = File(dir, name)
+          if (target.isFile) return target
+          withContext(Dispatchers.IO) { dir.mkdirs() }
           val cancel = engine.newCancelToken()
-          heavy.run(WorkPriority(HeavyWorkQueue.PRIORITY_VISIBLE_PAGE)) { engine.processPage(request, cancel) }
-          target.takeIf { it.isFile }
+          coroutineScope {
+            val run =
+              async {
+                heavy.run(WorkPriority(HeavyWorkQueue.PRIORITY_VISIBLE_PAGE)) {
+                  engine.processPage(stored.copy(outputPath = target.path), cancel)
+                }
+              }
+            try {
+              run.await()
+            } catch (e: CancellationException) {
+              // The native run polls the token; without it, a page left behind would hold the queue to its end.
+              cancel.cancel()
+              throw e
+            }
+          }
+          return target.takeIf { it.isFile }
+        }
+
+        override fun release() {
+          dir.deleteRecursively()
         }
       }
+
+    /** Directory under the app's cache for page images made only for a review. */
+    private const val REBUILT_DIR = "review-pages"
 
     fun factory(
       sessionId: String,
@@ -576,8 +671,8 @@ class ReviewViewModel(
             lexicon = app.handwritingWords,
             memory = app.handwritingCorrections,
             startPage = startPage,
-            pageImage = processedOrRebuilt(app.scanRepository, app.scanEngine, app.bookText.heavyWork),
-            // A correction being written finishes after the screen is closed.
+            pageImage = processedOrRebuilt(app.scanRepository, app.scanEngine, app.bookText.heavyWork, app.cacheDir),
+            // Corrections queued before the screen closes are still written.
             scope = ProcessLifecycleOwner.get().lifecycleScope,
           )
         }

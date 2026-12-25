@@ -74,7 +74,7 @@ class SuggestionEngineTest {
     }
 
   @Test
-  fun emptyRecognitionStillOffersMemory() =
+  fun emptyInputGivesNothingAndUnknownWordOnlyItself() =
     runBlocking {
       assertEquals(emptyList<Suggestion>(), engine().suggest(""))
       assertEquals(listOf("kalem"), engine().suggest("kalem").map { it.text })

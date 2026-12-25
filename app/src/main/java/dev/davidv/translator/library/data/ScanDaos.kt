@@ -159,6 +159,9 @@ abstract class UserWordDao {
   @Query("SELECT EXISTS(SELECT 1 FROM user_words WHERE word = :word)")
   abstract suspend fun contains(word: String): Boolean
 
+  @Query("DELETE FROM user_words WHERE word = :word")
+  abstract suspend fun delete(word: String)
+
   @Query("DELETE FROM user_words")
   abstract suspend fun clear()
 }

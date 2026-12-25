@@ -45,15 +45,15 @@ class ReviewTextTest {
   }
 
   @Test
-  fun extraTokenSpreadsOverLine() {
+  fun extraTokenSpreadsOnlyOverChangedWords() {
     val edited = ReviewText.applyLineEdit(line, "Bu gün okula gittim")
     assertEquals(listOf("Bu", "gün", "okula", "gittim"), edited.words.map { it.text })
-    assertEquals(List(4) { WordLevel.OK }, edited.words.map { it.level })
-    // Letters 2 + 3 + 5 + 6 = 16 share 300 px (18.75 px a letter), each word in its share in order.
-    val lefts = edited.words.map { it.quad.topLeft.x }
-    val rights = edited.words.map { it.quad.topRight.x }
-    assertEquals(listOf(100f, 137.5f, 193.75f, 287.5f), lefts)
-    assertEquals(listOf(137.5f, 193.75f, 287.5f, 400f), rights)
+    // "gittim" was not touched: it keeps its box and its Unreadable mark.
+    assertEquals(listOf(WordLevel.OK, WordLevel.OK, WordLevel.OK, WordLevel.UNREADABLE), edited.words.map { it.level })
+    assertEquals(line.words[2], edited.words[3])
+    // Letters 2 + 3 + 5 = 10 share the 150 px from "Bugün"'s left edge to "okla"'s right edge.
+    assertEquals(listOf(100f, 130f, 175f), edited.words.take(3).map { it.quad.topLeft.x })
+    assertEquals(listOf(130f, 175f, 250f), edited.words.take(3).map { it.quad.topRight.x })
     edited.words.forEach {
       assertEquals(50f, it.quad.topLeft.y, 1e-4f)
       assertEquals(80f, it.quad.bottomLeft.y, 1e-4f)
@@ -61,15 +61,71 @@ class ReviewTextTest {
   }
 
   @Test
-  fun removedTokenSpreadsOverLine() {
+  fun removedTokenKeepsUntouchedNeighbours() {
     val edited = ReviewText.applyLineEdit(line, "Bugünokula gittim")
     assertEquals(listOf("Bugünokula", "gittim"), edited.words.map { it.text })
-    assertEquals(List(2) { WordLevel.OK }, edited.words.map { it.level })
-    // 10 and 6 letters share 300 px.
+    assertEquals(listOf(WordLevel.OK, WordLevel.UNREADABLE), edited.words.map { it.level })
     assertEquals(100f, edited.words[0].quad.topLeft.x, 1e-3f)
-    assertEquals(287.5f, edited.words[0].quad.topRight.x, 1e-3f)
-    assertEquals(287.5f, edited.words[1].quad.topLeft.x, 1e-3f)
-    assertEquals(400f, edited.words[1].quad.topRight.x, 1e-3f)
+    assertEquals(250f, edited.words[0].quad.topRight.x, 1e-3f)
+    assertEquals(line.words[2], edited.words[1])
+  }
+
+  @Test
+  fun everyWordChangedSpreadsOverLine() {
+    val edited = ReviewText.applyLineEdit(line, "Dün eve geldim mi")
+    assertEquals(List(4) { WordLevel.OK }, edited.words.map { it.level })
+    assertEquals(100f, edited.words.first().quad.topLeft.x, 1e-3f)
+    assertEquals(400f, edited.words.last().quad.topRight.x, 1e-3f)
+  }
+
+  @Test
+  fun insertedWordTakesTheGapBetweenNeighbours() {
+    val edited = ReviewText.applyLineEdit(line, "Bugün okla de gittim")
+    assertEquals(listOf("Bugün", "okla", "de", "gittim"), edited.words.map { it.text })
+    assertEquals(line.words[1], edited.words[1])
+    assertEquals(line.words[2], edited.words[3])
+    assertEquals(250f, edited.words[2].quad.topLeft.x, 1e-3f)
+    assertEquals(260f, edited.words[2].quad.topRight.x, 1e-3f)
+  }
+
+  @Test
+  fun splitWordSharesOnlyThatWordsBox() {
+    val edited = ReviewText.splitWord(line, 1, listOf("ok", "la"))
+    assertEquals(listOf("Bugün", "ok", "la", "gittim"), edited.words.map { it.text })
+    assertEquals(line.words[0], edited.words[0])
+    assertEquals(line.words[2], edited.words[3])
+    assertEquals(listOf(180f, 215f), edited.words.subList(1, 3).map { it.quad.topLeft.x })
+    assertEquals(listOf(215f, 250f), edited.words.subList(1, 3).map { it.quad.topRight.x })
+    assertEquals(listOf(WordLevel.OK, WordLevel.OK), edited.words.subList(1, 3).map { it.level })
+  }
+
+  @Test
+  fun gapsLieBetweenUnchangedWords() {
+    assertEquals(listOf(ReviewText.Gap(1, 2, 1, 3)), ReviewText.gaps(listOf("a", "b", "c"), listOf("a", "x", "y", "c")))
+    assertEquals(listOf(ReviewText.Gap(1, 1, 1, 2)), ReviewText.gaps(listOf("a", "c"), listOf("a", "b", "c")))
+    assertEquals(listOf(ReviewText.Gap(0, 2, 0, 1)), ReviewText.gaps(listOf("a", "b"), listOf("ab")))
+    // A kept word in the middle of the edit splits it in two gaps.
+    assertEquals(
+      listOf(ReviewText.Gap(2, 3, 2, 3), ReviewText.Gap(4, 5, 4, 4)),
+      ReviewText.gaps(listOf("Ali", "kq", "ev", "xq", "de"), listOf("Ali", "kq", "evde", "xq")),
+    )
+  }
+
+  @Test
+  fun markedWordInsideAnEditKeepsItsMark() {
+    val marked =
+      line.copy(
+        words =
+          listOf(
+            RecognizedWord("ev", rect(100f, 50f, 150f, 80f), 0.9f, WordLevel.OK),
+            RecognizedWord("xq", rect(160f, 50f, 200f, 80f), 0.2f, WordLevel.UNREADABLE),
+            RecognizedWord("de", rect(210f, 50f, 250f, 80f), 0.9f, WordLevel.OK),
+          ),
+      )
+    val edited = ReviewText.applyLineEdit(marked, "evde xq")
+    assertEquals(listOf("evde", "xq"), edited.words.map { it.text })
+    assertEquals(marked.words[1], edited.words[1])
+    assertEquals(marked.words[0].quad, edited.words[0].quad)
   }
 
   @Test

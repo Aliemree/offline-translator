@@ -694,7 +694,10 @@
     <string name="scan_handwriting_no_recognition">Handwriting recognition is not available yet. Pages are saved as pictures.</string>
     <string name="scan_review_text">Review text</string>
     <string name="review_title">Review handwriting</string>
-    <string name="review_flags_waiting">%1$d words need checking</string>
+    <plurals name="review_flags_waiting">
+        <item quantity="one">%1$d word needs checking</item>
+        <item quantity="other">%1$d words need checking</item>
+    </plurals>
     <string name="review_no_flags">No words need checking</string>
     <string name="review_page_of">Page %1$d/%2$d</string>
     <string name="review_prev_page">Previous page</string>
@@ -708,7 +711,11 @@
     <string name="review_state_not_reviewed">Not reviewed</string>
     <string name="review_state_partial">Partly reviewed</string>
     <string name="review_state_reviewed">Reviewed</string>
-    <string name="review_local_accuracy">On this page: %1$s%% character, %2$s%% word errors</string>
+    <string name="review_state_no_marks">No marks</string>
+    <string name="review_save_failed">Not saved. Free some space on the device and try again.</string>
+    <string name="scan_review_changes_scan_only">Corrections are kept with this scan. A PDF or book already made from it keeps its earlier text.</string>
+    <string name="scan_review_unavailable">The original images were not kept, so this text can no longer be reviewed.</string>
+    <string name="review_local_accuracy">Difference between the recognition and your corrections: %1$s%% of characters, %2$s%% of words</string>
     <string name="review_no_text">No text was recognized on this page.</string>
     <string name="review_image_unavailable">The page image could not be shown.</string>
     <string name="review_session_gone">This scan no longer exists.</string>
@@ -729,6 +736,10 @@
     <string name="settings_clear_handwriting_data_action">Delete</string>
     <string name="settings_clear_handwriting_data_done">Handwriting data deleted</string>
     <string name="scan_export_cancelling">Stopping…</string>
+    <string name="settings_handwriting_words">Dictionary words</string>
+    <string name="settings_handwriting_words_desc">Words you added or wrote as corrections. The recognizer treats them as known words.</string>
+    <string name="settings_handwriting_words_empty">Your dictionary is empty.</string>
+    <string name="settings_handwriting_word_remove">Remove: %1$s</string>
     <string name="scan_export_cancelling_hint">The page in progress finishes first. This can take up to half a minute.</string>
     <string name="scan_export_notification">Making PDF</string>
     <string name="scan_cancel">Cancel</string>

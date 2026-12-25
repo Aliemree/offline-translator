@@ -655,7 +655,10 @@
     <string name="scan_handwriting_no_recognition">El yazısı tanıma henüz yok. Sayfalar resim olarak kaydedilir.</string>
     <string name="scan_review_text">Metni incele</string>
     <string name="review_title">El yazısını incele</string>
-    <string name="review_flags_waiting">%1$d kelime kontrol bekliyor</string>
+    <plurals name="review_flags_waiting">
+        <item quantity="one">%1$d kelime kontrol bekliyor</item>
+        <item quantity="other">%1$d kelime kontrol bekliyor</item>
+    </plurals>
     <string name="review_no_flags">Kontrol bekleyen kelime yok</string>
     <string name="review_page_of">Sayfa %1$d/%2$d</string>
     <string name="review_prev_page">Önceki sayfa</string>
@@ -669,7 +672,11 @@
     <string name="review_state_not_reviewed">İncelenmedi</string>
     <string name="review_state_partial">Kısmen</string>
     <string name="review_state_reviewed">İncelendi</string>
-    <string name="review_local_accuracy">Bu sayfada: %%%1$s harf, %%%2$s kelime hatası</string>
+    <string name="review_state_no_marks">İşaret yok</string>
+    <string name="review_save_failed">Kaydedilemedi. Cihazda yer açıp yeniden deneyin.</string>
+    <string name="scan_review_changes_scan_only">Düzeltmeler bu taramada saklanır. Bundan önce yapılmış PDF ya da kitap eski metni korur.</string>
+    <string name="scan_review_unavailable">Özgün görüntüler saklanmadığı için bu metin artık incelenemez.</string>
+    <string name="review_local_accuracy">Tanıma ile düzeltmeleriniz arasındaki fark: harflerde %%%1$s, kelimelerde %%%2$s</string>
     <string name="review_no_text">Bu sayfada tanınmış metin yok.</string>
     <string name="review_image_unavailable">Sayfa görüntüsü gösterilemedi.</string>
     <string name="review_session_gone">Bu tarama artık yok.</string>
@@ -690,6 +697,10 @@
     <string name="settings_clear_handwriting_data_action">Sil</string>
     <string name="settings_clear_handwriting_data_done">El yazısı verileri silindi</string>
     <string name="scan_export_cancelling">Durduruluyor…</string>
+    <string name="settings_handwriting_words">Sözlükteki kelimeler</string>
+    <string name="settings_handwriting_words_desc">Eklediğiniz ya da düzeltme olarak yazdığınız kelimeler. Tanıyıcı bunları bilinen kelime sayar.</string>
+    <string name="settings_handwriting_words_empty">Sözlüğünüz boş.</string>
+    <string name="settings_handwriting_word_remove">Sil: %1$s</string>
     <string name="scan_export_cancelling_hint">Önce işlenen sayfa bitiyor. Bu, yarım dakika kadar sürebilir.</string>
     <string name="scan_export_notification">PDF yapılıyor</string>
     <string name="scan_cancel">İptal</string>

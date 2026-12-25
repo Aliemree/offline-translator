@@ -23,6 +23,7 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
@@ -31,6 +32,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInputSelection
+import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextRange
@@ -189,6 +191,8 @@ class ReviewScreenTest {
       "review-word-0-2",
     ).assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, string(R.string.review_unreadable_word)))
     compose.onNodeWithTag("review-word-0-0").assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.StateDescription))
+    // TalkBack reads the word once and its mark once (as the state), never the mark twice.
+    compose.onNodeWithTag("review-word-0-1").assert(SemanticsMatcher.expectValue(SemanticsProperties.ContentDescription, listOf("okla")))
     assertEquals(1, compose.onAllNodesWithText("?", useUnmergedTree = true).fetchSemanticsNodes().size)
     assertEquals(1, compose.onAllNodesWithText("!", useUnmergedTree = true).fetchSemanticsNodes().size)
     // Tapping a word selects it (its box is highlighted on the image) and offers its actions.
@@ -255,6 +259,29 @@ class ReviewScreenTest {
     tablet = false
     compose.onNodeWithTag("review-stacked").assertIsDisplayed()
     assertTrue(compose.onAllNodesWithTag("review-side-by-side").fetchSemanticsNodes().isEmpty())
+  }
+
+  @Test
+  fun textBeingTypedSurvivesRecreation() {
+    val restoration = StateRestorationTester(compose)
+    var tablet by mutableStateOf(true)
+    restoration.setContent {
+      val modifier = if (tablet) Modifier.requiredSize(1280.dp, 800.dp) else Modifier.requiredSize(800.dp, 1280.dp)
+      Box(modifier) { ReviewContent(staticState(), {}, { _, _ -> }, { _, _ -> }, {}, {}, {}, { _, _ -> }, {}, {}) }
+    }
+    compose.onNodeWithTag("review-edit-0").performClick()
+    compose.onNodeWithTag("review-line-field-0").performTextReplacement("Bugün okula gittim dün")
+    compose.onNodeWithTag("review-word-field").performScrollTo().performTextReplacement("okula")
+    // A rotation turns side by side into stacked, and the activity is rebuilt from its saved state.
+    tablet = false
+    compose.onNodeWithTag("review-stacked").assertIsDisplayed()
+    restoration.emulateSavedInstanceStateRestore()
+    compose
+      .onNodeWithTag("review-line-field-0")
+      .assert(SemanticsMatcher.expectValue(SemanticsProperties.EditableText, AnnotatedString("Bugün okula gittim dün")))
+    compose
+      .onNodeWithTag("review-word-field")
+      .assert(SemanticsMatcher.expectValue(SemanticsProperties.EditableText, AnnotatedString("okula")))
   }
 
   @Test

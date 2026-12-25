@@ -1289,16 +1289,26 @@ fn line(words: Vec<RecognizedWord>, line_confidence: f32, quad: DocumentQuad) ->
 }
 
 /// Lookup form of a word: Turkish lower case (`I` → `ı`, `İ` → `i`) without
-/// leading or trailing punctuation.
+/// leading or trailing punctuation. The form never holds U+0307 (combining dot
+/// above), and `I` followed by that dot folds like `İ`, so the key is the one
+/// the app's `TurkishText.fold` stores for the user's words.
 fn fold_word(word: &str) -> String {
-    word.trim_matches(|c: char| !c.is_alphanumeric())
-        .chars()
-        .flat_map(|c| match c {
-            'I' => vec!['ı'],
-            'İ' => vec!['i'],
-            other => other.to_lowercase().collect(),
-        })
-        .collect()
+    let trimmed = word.trim_matches(|c: char| !c.is_alphanumeric());
+    let mut out = String::with_capacity(trimmed.len());
+    let mut chars = trimmed.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            'I' if chars.peek() == Some(&'\u{0307}') => {
+                chars.next();
+                out.push('i');
+            }
+            'I' => out.push('ı'),
+            'İ' => out.push('i'),
+            '\u{0307}' => {}
+            other => out.extend(other.to_lowercase()),
+        }
+    }
+    out
 }
 
 fn user_word_set(words: &[String]) -> std::collections::HashSet<String> {
@@ -1712,6 +1722,10 @@ mod tests {
         assert!(set.contains(&fold_word("istanbul,")));
         assert!(set.contains(&fold_word("IRMAK.")));
         assert!(!set.contains(&fold_word("irmak")));
+        // A decomposed İ (I + U+0307) and a decomposed i̇ fold like the precomposed İ.
+        assert_eq!(fold_word("I\u{0307}stanbul"), "istanbul");
+        assert_eq!(fold_word("i\u{0307}stanbul"), "istanbul");
+        assert_eq!(fold_word("İstanbul"), "istanbul");
     }
 
     fn strip_of(width: u32) -> Option<DewarpedStrip> {
