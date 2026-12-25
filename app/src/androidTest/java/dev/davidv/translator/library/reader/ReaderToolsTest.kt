@@ -69,6 +69,25 @@ class ReaderToolsTest {
   }
 
   @Test
+  fun aPageThatCannotBeReadIsSkippedAndSaid() {
+    val search =
+      BookSearch(10) { indices ->
+        if (4 in indices) error("page 4 cannot be read")
+        indices.map { if (it == 6) listOf("Bulunan söz burada.") else emptyList() }
+      }
+    composeRule.setContent { ReaderSearchSheet(search, onGo = { _, _ -> }, onDismiss = {}) }
+
+    composeRule.onNodeWithTag("reader-search-field").performTextInput("söz")
+    composeRule.onNodeWithTag("reader-search-go").performClick()
+
+    composeRule.waitUntil(TIMEOUT_MS) { composeRule.onAllNodesWithTag("reader-search-skipped").fetchSemanticsNodes().isNotEmpty() }
+    composeRule.onNodeWithTag("reader-search-hit-6").assertIsDisplayed()
+    composeRule
+      .onNodeWithTag("reader-search-count")
+      .assertTextEquals(context.resources.getQuantityString(R.plurals.reader_search_count, 1, 1))
+  }
+
+  @Test
   fun textSizeStepsAndStopsAtTheEnds() {
     var scale by mutableFloatStateOf(1.75f)
     composeRule.setContent { PaneTextSizeDialog(scale, onChange = { scale = it }, onDismiss = {}) }

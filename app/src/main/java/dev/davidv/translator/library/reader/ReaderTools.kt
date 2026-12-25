@@ -36,6 +36,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
@@ -202,8 +203,19 @@ private fun SearchStatus(
     }
     progress.hits.isEmpty() ->
       Text(stringResource(R.string.reader_search_none, submitted), modifier = modifier.testTag("reader-search-none"))
-    progress.truncated ->
-      Text(stringResource(R.string.reader_search_truncated, progress.hits.size), modifier = modifier)
-    else -> Text(stringResource(R.string.reader_search_count, progress.hits.size), modifier = modifier.testTag("reader-search-count"))
+    progress.truncated -> {
+      val count = progress.hits.size
+      Text(pluralStringResource(R.plurals.reader_search_truncated, count, count), modifier = modifier)
+    }
+    else -> {
+      val count = progress.hits.size
+      Text(pluralStringResource(R.plurals.reader_search_count, count, count), modifier = modifier.testTag("reader-search-count"))
+    }
+  }
+  if (progress != null && progress.done && progress.skipped > 0) {
+    Text(
+      pluralStringResource(R.plurals.reader_search_skipped, progress.skipped, progress.skipped),
+      modifier = Modifier.padding(horizontal = 24.dp, vertical = 4.dp).testTag("reader-search-skipped"),
+    )
   }
 }

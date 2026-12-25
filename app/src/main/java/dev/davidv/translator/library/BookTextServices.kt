@@ -29,6 +29,7 @@ import dev.davidv.translator.library.text.ChapterIndex
 import dev.davidv.translator.library.text.OcrModelPaths
 import dev.davidv.translator.library.text.PageExtractionException
 import dev.davidv.translator.library.text.PageStage
+import dev.davidv.translator.library.text.PageText
 import dev.davidv.translator.library.text.PageTextSource
 import dev.davidv.translator.library.text.Segment
 import dev.davidv.translator.library.text.watchedOutline
@@ -50,6 +51,8 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.SerializationException
+import kotlinx.serialization.json.Json
 import uniffi.bindings.CancelToken
 import java.io.File
 import java.util.concurrent.CopyOnWriteArrayList
@@ -166,8 +169,9 @@ class BookTextServices(
     }
 
   /**
-   * The text-layer lines of the pages [indices] of [bookId], in the same order, read without OCR, as
-   * the in-book search reads them. A page without a text layer (an unrecognized scan) has none.
+   * The text lines of the pages [indices] of [bookId], in the same order, as the in-book search
+   * reads them: the text the pane last showed for a page (a recognized scan, an Ottoman reading),
+   * else the page's own text layer, read without OCR. A scanned page not recognized yet has none.
    *
    * @throws PageExtractionException when the book is not in the library or a page cannot be read.
    */
@@ -176,10 +180,48 @@ class BookTextServices(
     indices: List<Int>,
   ): List<List<String>> {
     val book = library.book(bookId) ?: throw PageExtractionException("book $bookId is not in the library")
-    val file = library.bookFile(book)
-    val layouts = runInterruptible(ioDispatcher) { engine.watchedPageLayouts(file, indices, openGuard?.nativeCall(bookId)) }
-    return layouts.map { page -> page.blocks.flatMap { block -> block.lines.map { it.text } } }
+    val stored = indices.associateWith { storedLines(bookId, it) }
+    val unread = indices.filter { stored[it] == null }
+    val layers =
+      if (unread.isEmpty()) {
+        emptyMap()
+      } else {
+        val file = library.bookFile(book)
+        val layouts = runInterruptible(ioDispatcher) { engine.watchedPageLayouts(file, unread, openGuard?.nativeCall(bookId)) }
+        unread.zip(layouts.map { page -> page.blocks.flatMap { block -> block.lines.map { it.text } } }).toMap()
+      }
+    return indices.map { stored[it] ?: layers[it].orEmpty() }
   }
+
+  /** The body lines stored for page [pageIndex] of [bookId], or null when none are stored or they are unreadable. */
+  private suspend fun storedLines(
+    bookId: String,
+    pageIndex: Int,
+  ): List<String>? {
+    val row =
+      try {
+        pageTextDao.get(bookId, pageIndex)
+      } catch (e: SQLiteException) {
+        Log.w(TAG, "Stored text of page $pageIndex could not be read for the search", e)
+        null
+      }
+    val page = row?.let { decodeStored(it.json, pageIndex) }
+    return page?.lines?.map { it.text }?.takeIf { lines -> lines.any { it.isNotBlank() } }
+  }
+
+  private fun decodeStored(
+    json: String,
+    pageIndex: Int,
+  ): PageText? =
+    try {
+      storedJson.decodeFromString(PageText.serializer(), json)
+    } catch (e: SerializationException) {
+      Log.w(TAG, "Stored text of page $pageIndex is unreadable for the search", e)
+      null
+    } catch (e: IllegalArgumentException) {
+      Log.w(TAG, "Stored text of page $pageIndex is unreadable for the search", e)
+      null
+    }
 
   /**
    * The table of contents of [bookId] for a book of [pageCount] pages, the page count of the
@@ -446,5 +488,6 @@ class BookTextServices(
 
   private companion object {
     const val TAG = "BookTextServices"
+    val storedJson = Json { ignoreUnknownKeys = true }
   }
 }

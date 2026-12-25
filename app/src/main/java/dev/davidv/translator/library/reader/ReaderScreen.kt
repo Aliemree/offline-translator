@@ -49,6 +49,7 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -92,7 +93,6 @@ import dev.davidv.translator.library.ottoman.AppLanguages
 import dev.davidv.translator.library.scan.review.UnverifiedNote
 import dev.davidv.translator.library.translate.BookTextViewModel
 import dev.davidv.translator.library.translate.PackDownload
-import dev.davidv.translator.library.translate.PaneState
 import dev.davidv.translator.library.translate.SegmentSelection
 import dev.davidv.translator.library.translate.ViewMode
 import dev.davidv.translator.library.translate.effectiveViewMode
@@ -175,8 +175,10 @@ fun ReaderScreen(
   var showToc by rememberSaveable { mutableStateOf(false) }
   var showSearch by rememberSaveable { mutableStateOf(false) }
   var showTextSize by rememberSaveable { mutableStateOf(false) }
-  // The words of the search result the reader went to; the pane marks the sentence that holds them.
-  var searchFound by rememberSaveable { mutableStateOf<String?>(null) }
+  // The words and page of the search result the reader went to; the pane marks the sentence that
+  // holds them on that page until the reader leaves it, picks a sentence or starts narration.
+  var searchQuery by rememberSaveable { mutableStateOf<String?>(null) }
+  var searchPage by rememberSaveable { mutableIntStateOf(0) }
   val readerPrefs = rememberReaderPreferences()
   var paneTextScale by rememberSaveable { mutableFloatStateOf(readerPrefs.paneTextScale) }
   var rowShare by rememberSaveable { mutableFloatStateOf(readerPrefs.rowShare) }
@@ -207,6 +209,19 @@ fun ReaderScreen(
   val following by follow.following.collectAsStateWithLifecycle()
   val snackbar = remember { SnackbarHostState() }
   val narratedId = narrated?.item?.segmentId
+  LaunchedEffect(narratedId) { if (narratedId != null) searchQuery = null }
+  LaunchedEffect(text, searchQuery, searchPage) {
+    if (text == null || searchQuery == null) return@LaunchedEffect
+    // The pane reaches the result page after the jump; once it has, leaving that page ends the mark.
+    var arrived = false
+    text.panePage.collect { page ->
+      if (page == searchPage) {
+        arrived = true
+      } else if (arrived) {
+        searchQuery = null
+      }
+    }
+  }
   // Runs for every newly narrated sentence, when following resumes and when page turning is
   // switched on. A page turn is applied before the box is focused, so the focus scroll is not
   // undone by the page request scrolling to the page top.
@@ -416,6 +431,7 @@ fun ReaderScreen(
                           onSelect = { id ->
                             // A chosen sentence stays in view; following would move it away.
                             userInteraction()
+                            searchQuery = null
                             text.select(id)
                             // The page is scrolled only while it is on screen beside the pane.
                             val boxes = text.selection.value?.rectsByPage.orEmpty()
@@ -439,7 +455,7 @@ fun ReaderScreen(
                           follow = following,
                           onUserInteraction = userInteraction,
                           textScale = paneTextScale,
-                          searchFound = searchFound,
+                          searchMark = searchQuery?.let { SearchMark(it, searchPage) },
                         )
                       }
                     }
@@ -497,7 +513,8 @@ fun ReaderScreen(
       search = search,
       onGo = { page, query ->
         userInteraction()
-        searchFound = query
+        searchQuery = query
+        searchPage = page
         viewModel.requestPage(page)
         showSearch = false
       },
@@ -554,7 +571,7 @@ private fun ReaderPane(
   follow: Boolean = false,
   onUserInteraction: () -> Unit = {},
   textScale: Float = PaneDisplay.DEFAULT_TEXT_SCALE,
-  searchFound: String? = null,
+  searchMark: SearchMark? = null,
 ) {
   val pane by text.pane.collectAsStateWithLifecycle()
   val panePage by text.panePage.collectAsStateWithLifecycle()
@@ -574,9 +591,8 @@ private fun ReaderPane(
       onDismiss = { showGoTo = false },
     )
   }
-  // A search result marks the first sentence on the pane page that holds the searched words.
-  val found =
-    (pane as? PaneState.Ready)?.takeIf { searchFound != null }?.segments?.firstOrNull { BookSearch.matches(it.source, searchFound!!) }?.id
+  // A search result marks the first sentence of its page that holds the searched words.
+  val found = remember(pane, searchMark) { BookSearch.foundSegmentId(pane, searchMark) }
   CompositionLocalProvider(LocalDensity provides scaledFont(LocalDensity.current, textScale)) {
     TranslationPane(
       highlightedSegmentId = found,

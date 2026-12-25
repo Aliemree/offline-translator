@@ -2,6 +2,7 @@ package dev.davidv.translator.library.reader
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
+import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
@@ -60,6 +61,7 @@ import dev.davidv.translator.library.translate.TranslationStatus
 import dev.davidv.translator.localizedName
 import dev.davidv.translator.singleScript
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -71,6 +73,9 @@ class TranslationPaneTest {
   val rule = createComposeRule()
 
   private val context = InstrumentationRegistry.getInstrumentation().targetContext
+
+  // The color scheme the pane was drawn with, read inside the theme by [show].
+  private lateinit var scheme: ColorScheme
 
   private class Calls {
     val selected = mutableListOf<String>()
@@ -125,10 +130,12 @@ class TranslationPaneTest {
     packDownload: PackDownload = PackDownload.Idle,
     highlightedSegmentId: String? = null,
     pairs: Boolean = true,
+    narratedId: String? = null,
   ): Calls {
     val calls = Calls()
     rule.setContent {
       MaterialTheme {
+        scheme = MaterialTheme.colorScheme
         CompositionLocalProvider(LocalClipboardManager provides clipboard) {
           TranslationPane(
             state = state,
@@ -157,6 +164,7 @@ class TranslationPaneTest {
                 onOpenLanguageManager = { calls.languageManagerOpens++ },
               ),
             highlightedSegmentId = highlightedSegmentId,
+            narratedId = narratedId,
             pairs = pairs,
             onPageLabelClick = { calls.labelClicks++ },
             onStayOnPage = { calls.stayOnPage++ },
@@ -242,6 +250,36 @@ class TranslationPaneTest {
     rule.waitUntil(SCROLL_TIMEOUT_MS) { rule.flowSentences().any { it.id == "p0:s39" } }
     val sentence = rule.flowSentence("p0:s39")
     assertTrue("highlighted sentence has a background", linkStyles(sentence)["p0:s39"]?.background?.let { it != Color.Unspecified } == true)
+  }
+
+  @Test
+  fun searchResultRowUsesThePrimaryContainerAndNarrationKeepsTheTertiary() {
+    show(
+      ready(segment(0, "Aranan cümle."), segment(1, "Okunan cümle."), segment(2, "Seçili cümle.")),
+      selectedId = "p0:s2",
+      highlightedSegmentId = "p0:s0",
+      narratedId = "p0:s1",
+    )
+
+    fun background(id: String) = rule.onNodeWithTag("pane-segment-$id").fetchSemanticsNode().config[PaneRowBackground]
+    assertEquals(scheme.primaryContainer, background("p0:s0"))
+    assertEquals(scheme.tertiaryContainer, background("p0:s1"))
+    assertEquals(scheme.secondaryContainer, background("p0:s2"))
+    assertNotEquals(background("p0:s0"), background("p0:s1"))
+  }
+
+  @Test
+  fun searchResultInAFlowingParagraphUsesThePrimaryContainerAndNarrationKeepsTheTertiary() {
+    show(
+      ready(untranslated(0, "Aranan cümle burada."), untranslated(1, "Okunan cümle burada.")),
+      highlightedSegmentId = "p0:s0",
+      narratedId = "p0:s1",
+    )
+
+    val styles = linkStyles(rule.flowSentence("p0:s0"))
+    assertEquals(scheme.primaryContainer, styles["p0:s0"]?.background)
+    assertEquals(scheme.onPrimaryContainer, styles["p0:s0"]?.color)
+    assertEquals(scheme.tertiaryContainer, styles["p0:s1"]?.background)
   }
 
   @Test

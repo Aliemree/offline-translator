@@ -1,5 +1,10 @@
 package dev.davidv.translator.library.reader
 
+import dev.davidv.translator.library.text.PageExtractionException
+import dev.davidv.translator.library.translate.LoadingStage
+import dev.davidv.translator.library.translate.PaneSegment
+import dev.davidv.translator.library.translate.PaneState
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.flow.last
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.test.runTest
@@ -8,6 +13,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.util.concurrent.Executors
 
 class BookSearchTest {
   private val pages =
@@ -91,5 +97,75 @@ class BookSearchTest {
     assertTrue(BookSearch.matches("Çocuklar KİTAP okuyor.", "kitap"))
     assertFalse(BookSearch.matches("Çocuklar okuyor.", "kitap"))
     assertFalse(BookSearch.matches("Çocuklar okuyor.", " "))
+  }
+
+  @Test
+  fun repeatedSpacesInTheQueryStillMatch() =
+    runTest {
+      assertEquals(listOf(3), search().search("  kitapçının   önünde ").last().hits.map { it.page })
+    }
+
+  @Test
+  fun aPageThatCannotBeReadIsSkippedAndTheOtherHitsAreKept() =
+    runTest {
+      val broken =
+        BookSearch(20) { indices ->
+          if (5 in indices) throw PageExtractionException("page 5 timed out")
+          indices.map { pages[it].orEmpty() }
+        }
+
+      val result = broken.search("kitap").last()
+
+      assertTrue(result.done)
+      assertEquals(1, result.skipped)
+      assertEquals(listOf(3, 9), result.hits.map { it.page })
+    }
+
+  @Test
+  fun pagesAreReadAndComparedOnTheSearchDispatcherNotTheCaller() =
+    runTest {
+      val executor = Executors.newSingleThreadExecutor { Thread(it, "search-worker") }
+      val threads = mutableSetOf<String>()
+      try {
+        val off =
+          BookSearch(10, executor.asCoroutineDispatcher()) { indices ->
+            // Coroutine debug mode appends " @coroutine#n" to the thread name.
+            threads += Thread.currentThread().name.substringBefore(" @")
+            indices.map { pages[it].orEmpty() }
+          }
+        off.search("kitap").last()
+      } finally {
+        executor.shutdown()
+      }
+
+      assertEquals(setOf("search-worker"), threads)
+    }
+
+  @Test
+  fun aHugePageIsCutToTheSearchLimit() {
+    val text = BookSearch.pageText(List(5_000) { "x".repeat(100) })
+
+    assertTrue(text.length <= BookSearch.MAX_PAGE_CHARS)
+  }
+
+  @Test
+  fun theFoundSentenceIsTheFirstOnTheResultPageThatHoldsTheWords() {
+    fun seg(
+      id: String,
+      source: String,
+    ) = PaneSegment(id, source, null, 0, emptyList())
+    val pane =
+      PaneState.Ready(
+        4,
+        listOf(seg("a", "Bir başlangıç."), seg("b", "Eski  KÜTÜPHANE açıldı."), seg("c", "Kütüphane yine.")),
+        false,
+        false,
+      )
+
+    assertEquals("b", BookSearch.foundSegmentId(pane, SearchMark("kutuphane", 4)))
+    assertNull("another page is not marked", BookSearch.foundSegmentId(pane, SearchMark("kutuphane", 5)))
+    assertNull(BookSearch.foundSegmentId(pane, null))
+    assertNull(BookSearch.foundSegmentId(PaneState.Loading(4, LoadingStage.PAGE_TEXT), SearchMark("kutuphane", 4)))
+    assertNull(BookSearch.foundSegmentId(pane, SearchMark("yok", 4)))
   }
 }

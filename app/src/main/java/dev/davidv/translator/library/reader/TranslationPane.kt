@@ -168,8 +168,9 @@ private fun Modifier.touchTarget(): Modifier = sizeIn(minWidth = MIN_TOUCH_TARGE
  * translation of each sentence, or its source while it is translating (faded) or when it failed
  * (marked). A tap anywhere in a paragraph selects the nearest sentence; a long press offers copy
  * (source, newline, translation), share, and for a failed sentence a retry. [highlightedSegmentId]
- * marks one sentence in its own color, apart from the selection, and scrolls it into view.
- * [narratedId] marks the sentence narration is reading in the same color, or, while
+ * marks one sentence, a search result, in the primary container color, apart from the selection
+ * (secondary container) and from narration, and scrolls it into view.
+ * [narratedId] marks the sentence narration is reading in the tertiary container color, or, while
  * [narrationPreparing], in a fainter pending style that does not look spoken; its item carries
  * [NarrationActiveKey]. It is scrolled into view only while [follow] is true, once per sentence
  * and again when following resumes. [onUserScroll] runs when the user drags the sentences.
@@ -579,6 +580,11 @@ val NarrationActiveKey = SemanticsPropertyKey<Boolean>("NarrationActive")
 
 private var SemanticsPropertyReceiver.narrationActive by NarrationActiveKey
 
+/** Background color of a sentence row ("İkisi"), for tests. */
+internal val PaneRowBackground = SemanticsPropertyKey<Color>("PaneRowBackground")
+
+private var SemanticsPropertyReceiver.paneRowBackground by PaneRowBackground
+
 /** What the sentences of the pane list show and do; see [TranslationPane]. */
 private class SentenceListActions(
   val selectedId: String?,
@@ -765,9 +771,10 @@ private fun FlowingParagraph(
   val pendingStyle = SpanStyle(color = colors.onSurfaceVariant)
   val failedStyle = SpanStyle(color = colors.error, textDecoration = TextDecoration.Underline)
   val selectedStyle = SpanStyle(color = colors.onSecondaryContainer, background = colors.secondaryContainer)
-  val highlightedStyle = SpanStyle(color = colors.onTertiaryContainer, background = colors.tertiaryContainer)
+  val highlightedStyle = SpanStyle(color = colors.onPrimaryContainer, background = colors.primaryContainer)
+  val heardStyle = SpanStyle(color = colors.onTertiaryContainer, background = colors.tertiaryContainer)
   val narration = actions.narration
-  val narratedStyle = if (narration.preparing) pendingNarrationStyle(colors) else highlightedStyle
+  val narratedStyle = if (narration.preparing) pendingNarrationStyle(colors) else heardStyle
   val onSelect by rememberUpdatedState(actions.onSelect)
   val text =
     buildAnnotatedString {
@@ -909,14 +916,16 @@ private fun SegmentRow(
   val colors = MaterialTheme.colorScheme
   val background =
     when {
-      isHighlighted || isHeard -> colors.tertiaryContainer
+      isHighlighted -> colors.primaryContainer
+      isHeard -> colors.tertiaryContainer
       isNarrated -> colors.tertiaryContainer.copy(alpha = PENDING_NARRATION_ALPHA)
       isSelected -> colors.secondaryContainer
       else -> Color.Transparent
     }
   val content =
     when {
-      isHighlighted || isHeard -> colors.onTertiaryContainer
+      isHighlighted -> colors.onPrimaryContainer
+      isHeard -> colors.onTertiaryContainer
       isSelected -> colors.onSecondaryContainer
       else -> colors.onSurface
     }
@@ -935,6 +944,7 @@ private fun SegmentRow(
         ).semantics {
           selected = isSelected
           if (isNarrated) narrationActive = !narration.preparing
+          paneRowBackground = background
         }.heightIn(min = MIN_TOUCH_TARGET)
         .padding(horizontal = 8.dp, vertical = SENTENCE_PADDING)
         .testTag("pane-segment-${segment.id}"),

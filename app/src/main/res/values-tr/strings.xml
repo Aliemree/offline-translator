@@ -438,9 +438,19 @@
     <string name="reader_search_hint">Aranacak kelimeler</string>
     <string name="reader_search_go">Ara</string>
     <string name="reader_search_progress">Sayfa %1$d / %2$d arandı</string>
-    <string name="reader_search_none">\"%1$s\" bulunamadı. Okunmamış taranmış sayfalarda arama yapılamaz.</string>
-    <string name="reader_search_truncated">Bulunan ilk %1$d sayfa gösteriliyor</string>
-    <string name="reader_search_count">%1$d sayfada bulundu</string>
+    <string name="reader_search_none">\"%1$s\" bulunamadı. Taranmış sayfalar ancak bir kez okunduktan sonra aranabilir.</string>
+    <plurals name="reader_search_truncated">
+        <item quantity="one">Bulunan ilk %1$d sayfa gösteriliyor</item>
+        <item quantity="other">Bulunan ilk %1$d sayfa gösteriliyor</item>
+    </plurals>
+    <plurals name="reader_search_count">
+        <item quantity="one">%1$d sayfada bulundu</item>
+        <item quantity="other">%1$d sayfada bulundu</item>
+    </plurals>
+    <plurals name="reader_search_skipped">
+        <item quantity="one">%1$d sayfa okunamadı, atlandı.</item>
+        <item quantity="other">%1$d sayfa okunamadı, atlandı.</item>
+    </plurals>
     <string name="reader_search_failed">Arama yapılamadı. Yeniden deneyin.</string>
     <string name="reader_text_size">Yazı boyutu</string>
     <string name="reader_text_smaller">Küçült</string>

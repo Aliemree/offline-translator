@@ -476,9 +476,19 @@
     <string name="reader_search_hint">Words to find</string>
     <string name="reader_search_go">Search</string>
     <string name="reader_search_progress">Searched page %1$d of %2$d</string>
-    <string name="reader_search_none">\"%1$s\" was not found. Scanned pages that were not recognized cannot be searched.</string>
-    <string name="reader_search_truncated">Showing the first %1$d pages found</string>
-    <string name="reader_search_count">Found on %1$d pages</string>
+    <string name="reader_search_none">\"%1$s\" was not found. Scanned pages are searched only after they have been read once.</string>
+    <plurals name="reader_search_truncated">
+        <item quantity="one">Showing the first %1$d page found</item>
+        <item quantity="other">Showing the first %1$d pages found</item>
+    </plurals>
+    <plurals name="reader_search_count">
+        <item quantity="one">Found on %1$d page</item>
+        <item quantity="other">Found on %1$d pages</item>
+    </plurals>
+    <plurals name="reader_search_skipped">
+        <item quantity="one">%1$d page could not be read and was skipped.</item>
+        <item quantity="other">%1$d pages could not be read and were skipped.</item>
+    </plurals>
     <string name="reader_search_failed">The search could not run. Try again.</string>
     <string name="reader_text_size">Text size</string>
     <string name="reader_text_smaller">Smaller</string>
