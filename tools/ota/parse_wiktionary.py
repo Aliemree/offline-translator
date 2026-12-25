@@ -58,9 +58,13 @@ def _section(text: str) -> str | None:
 
 
 def _clean_reading(text: str) -> str:
-    """The reading with typographic apostrophes as `'`; empty when it has
-    fewer than two Latin letters or any Arabic-script letter."""
-    t = _strip_markup(text).strip().translate(str.maketrans("’ʼ‘", "'''"))
+    """The reading in plain Latin: typographic apostrophes and `ʿ`/`ʾ` as
+    `'`, sağır kef `ŋ` as `n`, and a capital inside a word (a typo such as
+    `taayYün`) lowered; empty when it has fewer than two Latin letters or
+    any Arabic-script letter."""
+    t = _strip_markup(text).strip().translate(str.maketrans("’ʼ‘ʿʾŋŊ", "'''''nN"))
+    if any(c.isupper() for w in re.split(r"[\s-]+", t) for c in w[1:]):
+        t = t.replace("I", "ı").replace("İ", "i").lower()
     return t if len(LATIN_LETTER.findall(t)) >= 2 and not ARABIC.search(t) else ""
 
 

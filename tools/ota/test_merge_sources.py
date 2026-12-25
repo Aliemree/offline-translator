@@ -402,5 +402,14 @@ def test_wiktionary_reading_apostrophe_is_ascii():
     assert pw.parse_page("ارائه", page)[0]["latin"] == "irâ'e"
 
 
+@pytest.mark.parametrize(
+    "written, plain",
+    [("soŋ", "son"), ("iʿtirâf", "i'tirâf"), ("taayYün", "taayyün"), ("Anadolı", "Anadolı"), ("İstanbul", "İstanbul")],
+)
+def test_wiktionary_reading_in_plain_latin(written, plain):
+    page = "==Osmanlı Türkçesi==\n===Ad===\n{{ota-ad|" + written + "}}\n# anlam\n"
+    assert pw.parse_page("صوک", page)[0]["latin"] == plain
+
+
 def test_wiktionary_skips_page_without_ottoman_section():
     assert pw.parse_page("book", "== {{dil|İngilizce}} ==\n# [[kitap]]\n") == []
