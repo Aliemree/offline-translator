@@ -1,0 +1,3 @@
+# Cargo.lock files rust-crates.txt was generated from; regenerate with tools/licenses/rust-crates.py
+app/src/main/bindings/Cargo.lock cc60f6ff605a2830d093b6fe5a453ca1adabab66779d344d4a211a92d3b57bc3
+app/src/main/model-converter/Cargo.lock 4c724fef1b2884901fa014752baebfea64d73efbb372bdd403e9375eac454166

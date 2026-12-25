@@ -12,15 +12,18 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
+import androidx.test.espresso.Espresso
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import dev.davidv.translator.AppSettings
@@ -104,6 +107,17 @@ class LicensesScreenTest {
   }
 
   @Test
+  fun crateListWithLicenseFilesOpens() {
+    showSettingsThenLicenses()
+    compose.onNodeWithTag(LICENSES_LIST_TAG).performScrollToNode(hasTestTag("license-row:rust-crates"))
+    compose.onNodeWithTag("license-row:rust-crates").performClick()
+    // The crate list is the largest text asset; wait for its pane before scrolling it.
+    compose.waitUntil(10_000) { compose.onAllNodesWithTag(LICENSE_TEXT_TAG).fetchSemanticsNodes().size == 1 }
+    compose.onNodeWithText("Rust kütüphaneleri (crate) / Rust crates").assertIsDisplayed()
+    compose.onNodeWithTag(LICENSE_TEXT_TAG).performScrollToNode(hasText("Copyright (c) 2018 Carl Lerche", substring = true))
+  }
+
+  @Test
   fun worksOffline() {
     val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
     automation.executeShellCommand("cmd connectivity airplane-mode enable").close()
@@ -116,6 +130,16 @@ class LicensesScreenTest {
       compose.waitForIdle()
       assertTrue(compose.onAllNodesWithText("Lisans doğrulanamadı").fetchSemanticsNodes().isNotEmpty())
       compose.onNodeWithTag(LICENSE_TEXT_TAG).performScrollToNode(hasText("Tarkka reads the dictionary files", substring = true))
+      // An unverified entry names no license; its status line is the only license statement.
+      if (compose.onAllNodesWithTag(LICENSES_LIST_TAG).fetchSemanticsNodes().isEmpty()) {
+        Espresso.pressBack()
+        compose.waitForIdle()
+      }
+      compose.onNodeWithTag(LICENSES_LIST_TAG).performScrollToNode(hasTestTag("license-row:other-voices"))
+      compose.onNodeWithTag("license-row:other-voices").performClick()
+      compose.waitForIdle()
+      val detailLicenseLines = compose.onAllNodes(hasText("Lisans:", substring = true) and hasAnyAncestor(hasTestTag(LICENSE_TEXT_TAG)))
+      assertTrue(detailLicenseLines.fetchSemanticsNodes().isEmpty())
     } finally {
       automation.executeShellCommand("cmd connectivity airplane-mode disable").close()
     }

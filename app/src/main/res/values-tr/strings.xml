@@ -763,4 +763,5 @@
     <string name="licenses_verified">Lisans bileşenin kendi kaynağından okundu.</string>
     <string name="licenses_unverified">Lisans doğrulanamadı</string>
     <string name="licenses_source_label">Kaynak: %1$s</string>
+    <string name="licenses_load_failed">Lisans bilgisi okunamadı. Geri getirmek için uygulamayı yeniden kurun.</string>
 </resources>

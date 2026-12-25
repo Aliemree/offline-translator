@@ -5,9 +5,10 @@
       "id": "okumahane",
       "name": "OkumaHane (offline-translator çatalı)",
       "license": "GPL-3.0-or-later",
-      "source": "https://github.com/DavidVentura/offline-translator",
+      "source": "https://github.com/Aliemree/offline-translator",
       "verified": true,
-      "note": "Uygulamanın kendisi. Upstream offline-translator (David V) GPL-3.0 lisanslıdır; çatal aynı lisansla dağıtılır ve upstream telif başlıkları korunur.",
+      "note": "Uygulamanın kendisi. Değiştirilmiş kaynak kodunun tamamı çatal deposundadır: github.com/Aliemree/offline-translator. Her yayının derlendiği commit bu depoda bir sürüm etiketiyle gösterilir. Özgün proje: offline-translator, David V (github.com/DavidVentura/offline-translator, GPL-3.0); upstream telif başlıkları korunur.",
+      "note_en": "The app itself. The complete modified source code is in the fork repository: github.com/Aliemree/offline-translator. Each release names the commit it was built from with a version tag. Original project: offline-translator by David V (github.com/DavidVentura/offline-translator, GPL-3.0); upstream copyright headers are kept.",
       "text": "gpl-3.0"
     },
     {
@@ -16,7 +17,8 @@
       "license": "MIT",
       "source": "https://github.com/DavidVentura/translator-rs",
       "verified": true,
-      "note": "Yerel kütüphanenin çekirdeği. Lisans deposundaki LICENSE dosyasından okundu (commit 3f0c4d1)."
+      "note": "Yerel kütüphanenin çekirdeği. Lisans deposundaki LICENSE dosyasından okundu (commit 3f0c4d1).",
+      "note_en": "Core of the native library. License read from the LICENSE file in its repository (commit 3f0c4d1)."
     },
     {
       "id": "mupdf",
@@ -24,7 +26,8 @@
       "license": "AGPL-3.0",
       "source": "https://github.com/DavidVentura/mupdf-rs",
       "verified": true,
-      "note": "PDF açma ve sayfa çizme. GPL-3.0 uygulamayla birlikte dağıtım AGPL-3.0 koşullarını getirir: tam kaynak kodu açık depodadır. AGPL ağ üzerinden kullanımı da kapsar; uygulamanın yerel HTTP sunucusu (Gelişmiş, varsayılan kapalı) açılırsa bu koşul geçerlidir.",
+      "note": "PDF açma ve sayfa çizme. MuPDF, mupdf-rs deposunun 6f695fa commit'indeki kaynaktan derlenir. GPL-3.0 uygulamayla birlikte AGPL-3.0 koşullarıyla dağıtılır; uygulamanın tam kaynak kodu github.com/Aliemree/offline-translator adresindedir. Değiştirilmiş MuPDF ile ağ üzerinden etkileşim olursa AGPL-3.0 madde 13'ün kaynak sunma koşulu doğar; kaynak aynı adrestedir.",
+      "note_en": "Opens and draws PDF pages. MuPDF is built from mupdf-rs commit 6f695fa. It ships with the GPL-3.0 app under AGPL-3.0 terms; the app's complete source code is at github.com/Aliemree/offline-translator. If a modified MuPDF is used over a network, AGPL-3.0 section 13 requires offering its source; the source is at the same address.",
       "text": "agpl-3.0"
     },
     {
@@ -33,16 +36,17 @@
       "license": "FTL, MIT, AGPL-3.0, BSD-2-Clause, IJG, Zlib, Apache-2.0, ISC (kütüphane başına)",
       "source": "https://github.com/DavidVentura/mupdf-rs/tree/main/mupdf-sys",
       "verified": true,
-      "note": "Her kütüphanenin lisans dosyası MuPDF kaynak ağacından aynen alındı."
+      "note": "Her kütüphanenin lisans dosyası MuPDF kaynak ağacından aynen alındı. FreeType kredisi: Portions of this software are copyright © 2024 The FreeType Project (www.freetype.org). All rights reserved. (FreeType 2.13.3)",
+      "note_en": "Each library's license file copied verbatim from the MuPDF source tree. FreeType credit: Portions of this software are copyright © 2024 The FreeType Project (www.freetype.org). All rights reserved. (FreeType 2.13.3)"
     },
     {
       "id": "slimt",
       "name": "slimt (çeviri çıkarımı)",
-      "license": "GPL-2.0",
+      "license": "GPL-2.0-or-later",
       "source": "https://github.com/jerinphilip/slimt",
       "verified": true,
-      "note": "Lisans dosyası GPL-2.0 metnidir ve kaynakta sürüm seçimi ('veya sonraki sürüm') yazılı değildir. GPL-2.0 madde 9'a göre sürüm belirtilmemişse herhangi bir GPL sürümü seçilebilir; uygulama GPL-3.0 seçer. İçindeki ruy ve sentencepiece Apache-2.0 lisanslıdır.",
-      "text": "gpl-2.0"
+      "note": "Kaynak: slimt'in COPYRIGHT dosyası (slimt-sys commit 06e2c00, vendor/slimt/COPYRIGHT): 'either version 2 of the License, or (at your option) any later version'. Uygulama GPL-3.0 seçeneğini kullanır. COPYRIGHT ayrıca şunları bildirir: Splitter ve Regex kodu browsermt/ssplit'ten (Apache-2.0) değiştirilerek alınmıştır; kodun bir kısmı browsermt/bergamot-translator ve browsermt/marian-dev'den (MPL-2.0) türetilmiştir. slimt-sys Rust sarmalayıcısı MIT'tir; içine derlenen slimt GPL'dir. İçindeki ruy ve sentencepiece Apache-2.0; onların cpuinfo, clog, darts_clone (BSD), protobuf-lite (BSD-3-Clause) ve esaxx (MIT) metinleri Rust kütüphaneleri satırında, slimt-sys altındadır.",
+      "note_en": "Source: slimt's COPYRIGHT file (slimt-sys commit 06e2c00, vendor/slimt/COPYRIGHT): 'either version 2 of the License, or (at your option) any later version'. The app uses the GPL-3.0 option. COPYRIGHT also states that Splitter and Regex are modified from browsermt/ssplit (Apache-2.0) and that parts are derived from browsermt/bergamot-translator and browsermt/marian-dev (MPL-2.0). The slimt-sys Rust wrapper is MIT; the slimt code built into it is GPL. Its ruy and sentencepiece are Apache-2.0; the texts of their cpuinfo, clog, darts_clone (BSD), protobuf-lite (BSD-3-Clause) and esaxx (MIT) are under slimt-sys in the Rust crates entry."
     },
     {
       "id": "mnn",
@@ -51,6 +55,7 @@
       "source": "https://github.com/alibaba/MNN",
       "verified": true,
       "note": "Lisans mnn-sys deposundaki 3rd_party/MNN/LICENSE.txt dosyasından okundu.",
+      "note_en": "License read from 3rd_party/MNN/LICENSE.txt in the mnn-sys repository.",
       "text": "apache-2.0"
     },
     {
@@ -60,6 +65,7 @@
       "source": "https://github.com/espeak-ng/espeak-ng",
       "verified": true,
       "note": "Seslendirmede okunuş üretir. Ana lisans COPYING (GPL-3.0); bazı yardımcı dosyalar BSD-2-Clause, Apache-2.0 ve Unicode lisanslıdır. Dil sözlükleri (tts-espeak-dict-*) eSpeak NG'nin parçasıdır.",
+      "note_en": "Produces pronunciations for narration. Main license COPYING (GPL-3.0); some helper files are BSD-2-Clause, Apache-2.0 and Unicode licensed. The language dictionaries (tts-espeak-dict-*) are part of eSpeak NG.",
       "text": "gpl-3.0"
     },
     {
@@ -69,6 +75,7 @@
       "source": "https://github.com/DavidVentura/piper-rs",
       "verified": true,
       "note": "Lisans Cargo.toml ve crates/espeak-rs/LICENSE dosyasından okundu.",
+      "note_en": "License read from Cargo.toml and crates/espeak-rs/LICENSE.",
       "text": "espeak-rs"
     },
     {
@@ -78,6 +85,7 @@
       "source": "https://github.com/DavidVentura/rust-cld2",
       "verified": true,
       "note": "C++ kütüphanesi Apache-2.0 (cld2-sys/cld2/LICENSE); Rust sarmalayıcısı Unlicense veya Apache-2.0.",
+      "note_en": "The C++ library is Apache-2.0 (cld2-sys/cld2/LICENSE); the Rust wrapper is Unlicense or Apache-2.0.",
       "text": "apache-2.0"
     },
     {
@@ -86,15 +94,17 @@
       "license": "MIT",
       "source": "https://github.com/DavidVentura/mucab",
       "verified": true,
-      "note": "Depoda LICENSE dosyası yok; lisans yazarın Cargo.toml dosyasında MIT olarak yazılı."
+      "note": "Depoda LICENSE dosyası yok; lisans yazarın Cargo.toml dosyasında MIT olarak yazılı.",
+      "note_en": "The repository has no LICENSE file; the license is MIT in the author's Cargo.toml."
     },
     {
       "id": "tarkka",
       "name": "Tarkka (sözlük dosyası okuyucu)",
-      "license": "Lisans doğrulanamadı",
+      "license": "",
       "source": "https://github.com/DavidVentura/tarkka",
       "verified": false,
-      "note": "Kaynak deposunda lisans dosyası ve Cargo.toml lisans alanı yok. Kullanıcıya soruldu."
+      "note": "Kaynak deposunda lisans dosyası ve Cargo.toml lisans alanı yok. Kod yerel kütüphaneye (libbindings.so) bağlıdır; lisansı olmayan kod yeniden dağıtılamaz sayılır. Yayından önce yazardan lisans alınmalı ya da kütüphane değiştirilmeli. Kullanıcıya soruldu.",
+      "note_en": "The source repository has no license file and no Cargo.toml license field. The code is linked into the native library (libbindings.so); code without a license counts as not redistributable. Before release, get a license from the author or replace the library. The user was asked."
     },
     {
       "id": "adblock-rust",
@@ -103,6 +113,7 @@
       "source": "https://github.com/brave/adblock-rust",
       "verified": true,
       "note": "Yalnız uygulama içi tarayıcıda kullanılır. Lisans crate bildiriminden okundu.",
+      "note_en": "Used only in the in-app browser. License read from the crate manifest.",
       "text": "mpl-2.0"
     },
     {
@@ -112,6 +123,7 @@
       "source": "https://github.com/mozilla/uniffi-rs",
       "verified": true,
       "note": "Lisans crate bildiriminden okundu.",
+      "note_en": "License read from the crate manifest.",
       "text": "mpl-2.0"
     },
     {
@@ -121,6 +133,7 @@
       "source": "https://github.com/unicode-org/icu4x",
       "verified": true,
       "note": "icu_* ve ilgili crate'ler. Metin icu_properties crate'inin LICENSE dosyasıdır.",
+      "note_en": "icu_* and related crates. The text is the icu_properties crate's LICENSE file.",
       "text": "unicode-3.0"
     },
     {
@@ -129,7 +142,8 @@
       "license": "MIT",
       "source": "https://github.com/J-F-Liu/lopdf",
       "verified": true,
-      "note": "Tarayıcının PDF üretimi. Lisans deposundaki LICENSE dosyasından okundu."
+      "note": "Tarayıcının PDF üretimi. Lisans deposundaki LICENSE dosyasından okundu.",
+      "note_en": "PDF output of the scanner. License read from the LICENSE file in its repository."
     },
     {
       "id": "fax",
@@ -137,7 +151,8 @@
       "license": "MIT",
       "source": "https://github.com/pdf-rs/fax",
       "verified": true,
-      "note": "Tarayıcının siyah-beyaz PDF sıkıştırması. Lisans crate LICENSE dosyasından okundu."
+      "note": "Tarayıcının siyah-beyaz PDF sıkıştırması. Lisans crate LICENSE dosyasından okundu.",
+      "note_en": "Black-and-white PDF compression of the scanner. License read from the crate's LICENSE file."
     },
     {
       "id": "fst",
@@ -145,15 +160,33 @@
       "license": "Unlicense OR MIT",
       "source": "https://github.com/BurntSushi/fst",
       "verified": true,
-      "note": "Sözcük listesi ve sözlük paketlerinin dizini. Lisans crate COPYING dosyasından okundu."
+      "note": "Sözcük listesi ve sözlük paketlerinin dizini. Lisans crate COPYING dosyasından okundu.",
+      "note_en": "Index of word list and dictionary packs. License read from the crate's COPYING file."
     },
     {
       "id": "rust-crates",
-      "name": "Diğer Rust kütüphaneleri (crate listesi)",
-      "license": "MIT, Apache-2.0, BSD, Zlib, ISC, Unlicense (crate başına)",
+      "name": "Diğer Rust kütüphaneleri ve içlerindeki C/C++ kodu (crate listesi)",
+      "license": "MIT, Apache-2.0, BSD, Zlib, ISC, Unlicense, MPL-2.0 (crate başına)",
       "source": "https://crates.io",
       "verified": true,
-      "note": "Yerel kütüphaneye bağlanan tüm crate'ler ve kendi Cargo.toml lisans alanları. Liste cargo metadata ile üretildi."
+      "note": "libbindings.so ve libmodel_converter.so'ya bağlanan tüm crate'ler, Cargo.toml lisans alanları ve her crate'in kendi lisans dosyaları; -sys crate'lerinin derlediği C/C++ kodunun (zstd, FreeType, MNN ve 3rd_party, slimt, ruy, cpuinfo, sentencepiece, protobuf) lisans dosyaları da dahil. Liste cargo metadata ile üretildi. Kısmen doğrulandı: tarkka ve tarkka_derive'ın lisansı doğrulanamadı (ayrı Tarkka satırı).",
+      "note_en": "All crates linked into libbindings.so and libmodel_converter.so, their Cargo.toml license fields and each crate's own license files, including those of the C/C++ code the -sys crates build in (zstd, FreeType, MNN and its 3rd_party, slimt, ruy, cpuinfo, sentencepiece, protobuf). Generated with cargo metadata. Partly verified: the license of tarkka and tarkka_derive could not be verified (separate Tarkka entry).",
+      "natives": [
+        "libbindings.so",
+        "libmodel_converter.so"
+      ]
+    },
+    {
+      "id": "llvm-libcxx",
+      "name": "libc++ (LLVM C++ standart kütüphanesi, libc++_shared.so)",
+      "license": "Apache-2.0 WITH LLVM-exception (eski kod: NCSA veya MIT)",
+      "source": "https://github.com/llvm/llvm-project/tree/main/libcxx",
+      "verified": true,
+      "note": "Android NDK 28.0.13004108 ile gelir; yerel kütüphanelerin C++ çalışma zamanı. Metin NDK'daki NOTICE.toolchain dosyasının libc++ ve libc++abi bölümleridir.",
+      "note_en": "Ships with Android NDK 28.0.13004108; the C++ runtime of the native libraries. The text is the libc++ and libc++abi sections of the NDK's NOTICE.toolchain file.",
+      "natives": [
+        "libc++_shared.so"
+      ]
     },
     {
       "id": "androidx",
@@ -162,6 +195,7 @@
       "source": "https://android.googlesource.com/platform/frameworks/support",
       "verified": true,
       "note": "Lisans her kütüphanenin yayımlanmış POM dosyasından okundu. CameraX camera-core libyuv içerir (ayrı satır).",
+      "note_en": "License read from each library's published POM file. CameraX camera-core contains libyuv (separate entry).",
       "text": "apache-2.0",
       "artifacts": [
         "androidx.*"
@@ -173,7 +207,8 @@
       "license": "BSD-3-Clause",
       "source": "https://chromium.googlesource.com/libyuv/libyuv",
       "verified": true,
-      "note": "camera-core POM dosyası libyuv için BSD lisansını gösterir; metin libyuv deposundaki LICENSE dosyasıdır."
+      "note": "camera-core POM dosyası libyuv için BSD lisansını gösterir; metin libyuv deposundaki LICENSE dosyasıdır.",
+      "note_en": "The camera-core POM names the BSD license for libyuv; the text is the LICENSE file of the libyuv repository."
     },
     {
       "id": "kotlin",
@@ -182,6 +217,7 @@
       "source": "https://github.com/JetBrains/kotlin",
       "verified": true,
       "note": "Lisans POM dosyalarından okundu.",
+      "note_en": "License read from the POM files.",
       "text": "apache-2.0",
       "artifacts": [
         "org.jetbrains.kotlin:*",
@@ -196,6 +232,7 @@
       "source": "https://github.com/material-components/material-components-android",
       "verified": true,
       "note": "Lisans POM dosyasından okundu.",
+      "note_en": "License read from the POM file.",
       "text": "apache-2.0",
       "artifacts": [
         "com.google.android.material:*"
@@ -208,6 +245,7 @@
       "source": "https://github.com/google/guava",
       "verified": true,
       "note": "Media3 ve CameraX ile gelir. Lisans POM dosyalarından (Guava ve AutoValue için üst POM) okundu.",
+      "note_en": "Comes with Media3 and CameraX. License read from the POM files (parent POM for Guava and AutoValue).",
       "text": "apache-2.0",
       "artifacts": [
         "com.google.guava:*",
@@ -223,6 +261,7 @@
       "source": "https://github.com/Yalantis/uCrop",
       "verified": true,
       "note": "Lisans POM dosyasından okundu.",
+      "note_en": "License read from the POM file.",
       "text": "apache-2.0",
       "artifacts": [
         "com.github.yalantis:ucrop"
@@ -235,6 +274,7 @@
       "source": "https://github.com/java-native-access/jna",
       "verified": true,
       "note": "İki lisanslıdır; uygulama Apache-2.0 seçeneğini kullanır. Lisans POM dosyasından okundu.",
+      "note_en": "Dual licensed; the app uses the Apache-2.0 option. License read from the POM file.",
       "text": "apache-2.0",
       "artifacts": [
         "net.java.dev.jna:*"
@@ -247,6 +287,7 @@
       "source": "https://github.com/mozilla/firefox-translations-models",
       "verified": true,
       "note": "Çeviri paketleri. Uygulamaya gömülü değildir; kullanıcı dil paketini indirirse gelir.",
+      "note_en": "Translation packs. Not bundled in the app; downloaded only if the user installs a language pack.",
       "text": "mpl-2.0"
     },
     {
@@ -256,15 +297,17 @@
       "source": "https://github.com/PaddlePaddle/PaddleOCR",
       "verified": true,
       "note": "Metin algılayıcı ve yazı tanıyıcılar (Latin, Arapça dahil; Osmanlıca okuma Arapça v5'i kullanır). Kullanıcı OCR paketini indirirse gelir.",
+      "note_en": "Text detector and recognizers (including Latin and Arabic; Ottoman reading uses Arabic v5). Downloaded only if the user installs an OCR pack.",
       "text": "apache-2.0"
     },
     {
       "id": "ocr-finetunes",
       "name": "Upstream'in eğittiği OCR modelleri (PP-OCRv6, Gürcüce, İbranice, Hint, mürekkep)",
-      "license": "Lisans doğrulanamadı",
+      "license": "",
       "source": "https://github.com/DavidVentura/offline-translator",
       "verified": false,
-      "note": "Lisans ve eğitim verisi yazılı değil. Kullanıcıya soruldu."
+      "note": "Lisans ve eğitim verisi yazılı değil. Kullanıcıya soruldu.",
+      "note_en": "No license or training data statement. The user was asked."
     },
     {
       "id": "piper-tr-dfki",
@@ -273,6 +316,7 @@
       "source": "https://huggingface.co/rhasspy/piper-voices/tree/main/tr/tr_TR/dfki/medium",
       "verified": true,
       "note": "Kişisel, ticari olmayan kullanım; aynı lisansla paylaşım. Uygulamaya gömülü değildir; kullanıcı indirir. Atıf: dfki-ot-data, MaryTTS.",
+      "note_en": "Personal, non-commercial use; share alike. Not bundled; the user downloads it. Attribution: dfki-ot-data, MaryTTS.",
       "text": "cc-by-nc-sa-4.0"
     },
     {
@@ -282,6 +326,7 @@
       "source": "https://huggingface.co/facebook/mms-tts",
       "verified": true,
       "note": "Bazı dillerin sesleri; ONNX dönüşümü willwade/mms-tts-multilingual-models-onnx (aynı lisans). Ticari olmayan kullanım.",
+      "note_en": "Voices for some languages; ONNX conversion willwade/mms-tts-multilingual-models-onnx (same license). Non-commercial use.",
       "text": "cc-by-nc-4.0"
     },
     {
@@ -291,15 +336,17 @@
       "source": "https://huggingface.co/hexgrad/Kokoro-82M",
       "verified": true,
       "note": "ONNX dosyaları kokoro-onnx sürümünden gelir. Kullanıcı indirirse gelir.",
+      "note_en": "ONNX files come from the kokoro-onnx release. Downloaded only if the user installs it.",
       "text": "apache-2.0"
     },
     {
       "id": "other-voices",
       "name": "Diğer dillerin ses modelleri (Piper, Coqui, Cotovia, Mimic 3, Glow-TTS, Sherpa)",
-      "license": "Lisans doğrulanamadı (ses başına farklı)",
+      "license": "",
       "source": "https://huggingface.co/rhasspy/piper-voices",
       "verified": false,
-      "note": "Her sesin lisansı kendi model kartındadır; model kartları tek tek okunmadı. Kullanıcıya soruldu."
+      "note": "Lisans ses başına farklıdır; her sesin lisansı kendi model kartındadır ve model kartları tek tek okunmadı. Kullanıcıya soruldu.",
+      "note_en": "The license differs per voice; each voice's license is on its own model card, and the model cards were not read one by one. The user was asked."
     },
     {
       "id": "wiktionary-dictionaries",
@@ -308,23 +355,26 @@
       "source": "https://kaikki.org",
       "verified": true,
       "note": "Sözlük paketleri Vikisözlük maddelerinden üretilir. Vikisözlük metinleri CC BY-SA 4.0 ve GFDL altındadır (Wiktionary:Copyrights). Kullanıcı indirirse gelir.",
+      "note_en": "Dictionary packs are built from Wiktionary entries. Wiktionary text is under CC BY-SA 4.0 and GFDL (Wiktionary:Copyrights). Downloaded only if the user installs it.",
       "text": "cc-by-sa-4.0"
     },
     {
       "id": "mucab-data",
       "name": "Japonca okuma verisi (mucab.bin)",
-      "license": "Lisans doğrulanamadı",
+      "license": "",
       "source": "https://github.com/DavidVentura/mucab",
       "verified": false,
-      "note": "IPADIC mi UniDic mi kullanıldığı yazılı değil. Kullanıcıya soruldu."
+      "note": "IPADIC mi UniDic mi kullanıldığı yazılı değil. Kullanıcıya soruldu.",
+      "note_en": "Whether IPADIC or UniDic was used is not stated. The user was asked."
     },
     {
       "id": "docaligner-weights",
       "name": "DocAligner belge kenarı model ağırlıkları",
-      "license": "Lisans doğrulanamadı",
+      "license": "",
       "source": "https://github.com/DocsaidLab/DocAligner",
       "verified": false,
-      "note": "Kod Apache-2.0; ağırlıkların lisansı ve eğitim verisi yazılı değil. Uygulama bu paketi önermez."
+      "note": "Kod Apache-2.0; ağırlıkların lisansı ve eğitim verisi yazılı değil. Uygulama bu paketi önermez.",
+      "note_en": "The code is Apache-2.0; the license and training data of the weights are not stated. The app does not offer this pack."
     },
     {
       "id": "adblock-lists",
@@ -333,6 +383,7 @@
       "source": "https://easylist.to/pages/licence.html",
       "verified": true,
       "note": "Yalnız uygulama içi tarayıcıda, indirilirse. EasyList listeleri GPL-3.0+ veya CC BY-SA 3.0+; uBlock uAssets ve AdGuard filtreleri GPL-3.0. Atıf: The EasyList authors (https://easylist.to/).",
+      "note_en": "Only in the in-app browser, if downloaded. EasyList lists are GPL-3.0+ or CC BY-SA 3.0+; uBlock uAssets and AdGuard filters are GPL-3.0. Attribution: The EasyList authors (https://easylist.to/).",
       "text": "gpl-3.0"
     },
     {
@@ -342,6 +393,7 @@
       "source": "https://github.com/tdd-ai/hunspell-tr",
       "verified": true,
       "note": "Depodaki LICENSE dosyası MPL-2.0'dır (MIT değil). Sözcük listesi paketi yayın bekliyor.",
+      "note_en": "The repository's LICENSE file is MPL-2.0 (not MIT). The word list pack is awaiting release.",
       "text": "mpl-2.0"
     },
     {
@@ -351,6 +403,7 @@
       "source": "https://dumps.wikimedia.org/trwiktionary/20261201/",
       "verified": true,
       "note": "Vikisözlük katkıcıları, 'Osmanlı Türkçesi' maddeleri, tr.wiktionary.org, 1 Aralık 2026 dökümü, CC BY-SA 4.0 (https://creativecommons.org/licenses/by-sa/4.0/). Değiştirilerek kullanılmıştır. Paket yayın bekliyor.",
+      "note_en": "Wiktionary contributors, 'Osmanlı Türkçesi' entries, tr.wiktionary.org, 1 December 2026 dump, CC BY-SA 4.0 (https://creativecommons.org/licenses/by-sa/4.0/). Modified. The pack is awaiting release.",
       "text": "cc-by-sa-4.0"
     }
   ]

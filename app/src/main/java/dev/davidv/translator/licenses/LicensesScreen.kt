@@ -17,6 +17,7 @@
 
 package dev.davidv.translator.licenses
 
+import android.util.Log
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -70,6 +71,7 @@ private val TWO_PANE_MIN_WIDTH = 840.dp
 
 const val LICENSES_LIST_TAG = "licenses-list"
 const val LICENSE_TEXT_TAG = "license-text"
+const val LICENSES_ERROR_TAG = "licenses-error"
 
 /**
  * Third-party license inventory. Everything is read from APK assets, so the screen works with no
@@ -80,9 +82,9 @@ const val LICENSE_TEXT_TAG = "license-text"
 @Composable
 fun LicensesScreen(onBack: () -> Unit) {
   val assets = LocalContext.current.assets
-  val items = remember(assets) { runCatching { LicenseIndex.load(assets) }.getOrDefault(emptyList()) }
+  val items = remember(assets) { loadOrNull("index") { LicenseIndex.load(assets) } }
   var selectedId by rememberSaveable { mutableStateOf<String?>(null) }
-  val selected = items.firstOrNull { it.id == selectedId }
+  val selected = items?.firstOrNull { it.id == selectedId }
 
   BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
     val twoPane = maxWidth >= TWO_PANE_MIN_WIDTH
@@ -109,6 +111,7 @@ fun LicensesScreen(onBack: () -> Unit) {
     ) { padding ->
       Box(modifier = Modifier.fillMaxSize().padding(padding)) {
         when {
+          items == null -> LoadFailed(modifier = Modifier.fillMaxSize())
           twoPane ->
             Row(modifier = Modifier.fillMaxSize()) {
               LicenseList(
@@ -216,14 +219,15 @@ private fun LicenseText(
   item: LicenseItem,
   modifier: Modifier = Modifier,
 ) {
-  val assets = LocalContext.current.assets
+  val context = LocalContext.current
+  val assets = context.assets
+  val language = context.resources.configuration.locales[0].language
   val paragraphs =
     remember(item.id) {
-      runCatching { LicenseIndex.loadText(assets, item) }
-        .getOrDefault("")
-        .split(Regex("\n\\s*\n"))
-        .map(String::trimEnd)
-        .filter(String::isNotBlank)
+      loadOrNull(item.id) { LicenseIndex.loadText(assets, item) }
+        ?.split(Regex("\n\\s*\n"))
+        ?.map(String::trimEnd)
+        ?.filter(String::isNotBlank)
     }
   LazyColumn(
     modifier = modifier.testTag(LICENSE_TEXT_TAG),
@@ -251,18 +255,45 @@ private fun LicenseText(
           style = MaterialTheme.typography.bodyMedium,
           color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        item.note?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
+        item.noteFor(language)?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
         HorizontalDivider(modifier = Modifier.padding(top = 8.dp))
       }
     }
-    items(paragraphs) { paragraph ->
+    if (paragraphs == null) {
+      item { LoadFailed() }
+    }
+    items(paragraphs.orEmpty()) { paragraph ->
       Text(text = paragraph, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurface)
     }
   }
 }
 
-/** An unverified entry whose license field only repeats "could not be verified" shows that once, as the status line. */
-private fun showsLicenseName(item: LicenseItem): Boolean = item.verified || item.license != UNVERIFIED_LICENSE
+/** Only a verified entry has a license name; an unverified one shows its status line alone. */
+private fun showsLicenseName(item: LicenseItem): Boolean = item.verified && item.license.isNotBlank()
 
-/** The license field of an entry with no license information at all; see the inventory in index.json. */
-private const val UNVERIFIED_LICENSE = "Lisans doğrulanamadı"
+@Composable
+private fun LoadFailed(modifier: Modifier = Modifier) {
+  Text(
+    text = stringResource(R.string.licenses_load_failed),
+    style = MaterialTheme.typography.bodyLarge,
+    color = MaterialTheme.colorScheme.error,
+    modifier = modifier.padding(24.dp).testTag(LICENSES_ERROR_TAG),
+  )
+}
+
+/**
+ * Reads a bundled asset; a missing or corrupt asset is logged and returns null so the screen
+ * shows an error line instead of an empty list. [what] names the asset (index or entry id).
+ */
+private inline fun <T> loadOrNull(
+  what: String,
+  read: () -> T,
+): T? =
+  try {
+    read()
+  } catch (e: Exception) {
+    Log.e(LOG_TAG, "license asset unreadable: $what", e)
+    null
+  }
+
+private const val LOG_TAG = "LicensesScreen"

@@ -18,6 +18,7 @@
 package dev.davidv.translator.licenses
 
 import android.content.res.AssetManager
+import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 
@@ -26,11 +27,15 @@ import kotlinx.serialization.json.Json
  *
  * [verified] is true only when the license was read from the component's own source (its
  * LICENSE file, published POM, crate manifest or model card). An unverified component stays in
- * the list with [verified] false so the user sees it; it is never hidden.
+ * the list with [verified] false so the user sees it; it is never hidden, and its [license] is
+ * empty because no license name could be confirmed.
+ *
+ * [note] is Turkish and [noteEn] English; [noteFor] picks the one matching the UI language.
  *
  * [text] names the license text asset `licenses/<text>.txt`; several components with the same
  * unchanged license text share one asset. [artifacts] lists the Gradle runtime coordinates the
  * component covers as `group:artifact` patterns where `*` matches any run of characters.
+ * [natives] names the native libraries (`lib*.so`) in the APK that the component accounts for.
  */
 @Serializable
 data class LicenseItem(
@@ -40,9 +45,14 @@ data class LicenseItem(
   val source: String,
   val verified: Boolean,
   val note: String? = null,
+  @SerialName("note_en") val noteEn: String? = null,
   val text: String = id,
   val artifacts: List<String> = emptyList(),
-)
+  val natives: List<String> = emptyList(),
+) {
+  /** The note in Turkish when [language] is `tr`, otherwise the English note when there is one. */
+  fun noteFor(language: String): String? = if (language == "tr") note else noteEn ?: note
+}
 
 @Serializable
 private data class LicenseIndexFile(

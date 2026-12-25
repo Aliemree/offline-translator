@@ -4,7 +4,6 @@ import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -41,7 +40,8 @@ class LicenseIndexTest {
     assertTrue("inventory is empty", items.size >= 20)
     assertEquals("duplicate ids", items.size, items.map { it.id }.toSet().size)
     items.forEach { item ->
-      assertTrue("${item.id}: blank name or license", item.name.isNotBlank() && item.license.isNotBlank())
+      assertTrue("${item.id}: blank name", item.name.isNotBlank())
+      assertFalse("${item.id}: missing Turkish or English note", item.note.isNullOrBlank() || item.noteEn.isNullOrBlank())
       assertTrue("${item.id}: source is not a URL", item.source.startsWith("https://"))
       val text = LicenseIndex.loadText(context.assets, item)
       assertTrue("${item.id}: license text too short", text.trim().length >= 200)
@@ -84,13 +84,11 @@ class LicenseIndexTest {
     val decisions = repoFile("docs/DECISIONS.md").readText()
     unverified.forEach { item ->
       assertFalse("${item.id}: unverified item needs a note for the user", item.note.isNullOrBlank())
-      assertTrue(
-        "${item.id}: unverified item must say so in its license field",
-        item.license.contains("doğrulanamadı", ignoreCase = true),
-      )
+      assertTrue("${item.id}: unverified item must not name a license", item.license.isBlank())
       assertTrue("${item.id}: missing 'Lisans doğrulanamadı: ${item.id}' in DECISIONS", "Lisans doğrulanamadı: ${item.id}" in decisions)
     }
     items.filter { it.verified }.forEach { item ->
+      assertTrue("${item.id}: verified item needs a license name", item.license.isNotBlank())
       assertFalse("${item.id}: verified item says unverified", item.license.contains("doğrulanamadı", ignoreCase = true))
     }
   }
@@ -121,6 +119,7 @@ class LicenseIndexTest {
     ).forEach { assertTrue("missing $it", it in ids) }
     assertEquals("AGPL-3.0", items.first { it.id == "mupdf" }.license)
     assertEquals("CC-BY-NC-SA-4.0", items.first { it.id == "piper-tr-dfki" }.license)
+    assertEquals("GPL-2.0-or-later", items.first { it.id == "slimt" }.license)
   }
 
   @Test
@@ -140,7 +139,109 @@ class LicenseIndexTest {
     val item = parsed.single()
     assertEquals("a", item.text)
     assertEquals(emptyList<String>(), item.artifacts)
-    assertNotNull(item)
+    assertEquals(emptyList<String>(), item.natives)
+    assertEquals(null, item.noteFor("en"))
+  }
+
+  @Test
+  fun noteFollowsUiLanguage() {
+    val item =
+      LicenseIndex
+        .parse(
+          """{"version":1,"items":[{"id":"a","name":"A","license":"MIT","source":"https://x","verified":true,
+            "note":"Türkçe","note_en":"English"}]}""",
+        ).single()
+    assertEquals("Türkçe", item.noteFor("tr"))
+    assertEquals("English", item.noteFor("en"))
+    assertEquals("English", item.noteFor("de"))
+  }
+
+  @Test
+  fun everyNativeLibraryListed() {
+    val build = repoFile("app/build.gradle.kts").readText()
+    val fromBuild = Regex(""""(lib[\w+.-]+\.so)"""").findAll(build).map { it.groupValues[1] }.toSet()
+    val jniLibs = listOf(File("src/main/jniLibs"), File("app/src/main/jniLibs")).firstOrNull(File::isDirectory)
+    val built = jniLibs?.walk()?.filter { it.isFile && it.name.endsWith(".so") }?.map { it.name }?.toSet().orEmpty()
+    val shipped = fromBuild + built
+    assertTrue("no native libraries found in app/build.gradle.kts", "libbindings.so" in shipped)
+    val claimed = items.flatMap { it.natives }.toSet()
+    val missing = shipped - claimed
+    assertTrue("native libraries without a license entry (add them to an item's natives): $missing", missing.isEmpty())
+  }
+
+  @Test
+  fun rustCratesMatchCargoLock() {
+    val recorded =
+      javaClass.classLoader!!
+        .getResourceAsStream("licenses/rust-crates-lock.txt")!!
+        .bufferedReader()
+        .readLines()
+        .filter { it.isNotBlank() && !it.startsWith("#") }
+        .associate { line -> line.substringBefore(' ') to line.substringAfter(' ') }
+    assertEquals(
+      setOf("app/src/main/bindings/Cargo.lock", "app/src/main/model-converter/Cargo.lock"),
+      recorded.keys,
+    )
+    val locked = mutableSetOf<String>()
+    recorded.forEach { (path, sha) ->
+      val lock = repoFile(path)
+      assertEquals("$path changed: regenerate with tools/licenses/rust-crates.py", sha, sha256(lock.readBytes()))
+      Regex("""\[\[package]]\s*\nname = "([^"]+)"\s*\nversion = "([^"]+)"""")
+        .findAll(lock.readText())
+        .forEach { locked += "${it.groupValues[1]} ${it.groupValues[2]}" }
+    }
+    val listed = rustCrateSections().keys
+    assertTrue("rust-crates.txt lists too few crates", listed.size >= 300)
+    val unknown = listed.filterNot { it in locked }
+    assertTrue("rust-crates.txt lists crates not in any Cargo.lock: $unknown", unknown.isEmpty())
+  }
+
+  @Test
+  fun noticeLicensedCratesCarryCopyrightLine() {
+    val notice = setOf("MIT", "BSD-2-Clause", "BSD-3-Clause", "ISC")
+    val holder = Regex("""(?im)^.*(copyright\s*(\(c\)|©|\d)|©\s*\d|\(c\)\s*\d)""")
+    val checked =
+      rustCrateSections().filter { (_, section) ->
+        val alternatives = section.license.split(Regex("""\s+OR\s+|/""")).map(String::trim)
+        alternatives.all { it in notice }
+      }
+    assertTrue("no MIT/BSD-only crates found", checked.size >= 20)
+    val missing = checked.filter { (crate, section) -> crate !in NO_HOLDER_LINE && !holder.containsMatchIn(section.body) }.keys
+    assertTrue("MIT/BSD/ISC crates without a copyright line in rust-crates.txt: $missing", missing.isEmpty())
+    val stale = NO_HOLDER_LINE.filterNot { it in checked.keys }
+    assertTrue("reviewed exceptions no longer in rust-crates.txt: $stale", stale.isEmpty())
+  }
+
+  private class CrateSection(
+    val license: String,
+    val body: String,
+  )
+
+  /** Sections of rust-crates.txt keyed by "name version", each with its declared license and text. */
+  private fun rustCrateSections(): Map<String, CrateSection> {
+    val text = context.assets.open("licenses/rust-crates.txt").bufferedReader().use { it.readText() }
+    val rule = "=".repeat(66)
+    val header = Regex("^$rule\\n(\\S+ \\S+) — (.+)\\n$rule\\n", RegexOption.MULTILINE)
+    val matches = header.findAll(text).toList()
+    return matches
+      .mapIndexed { i, match ->
+        val end = if (i + 1 < matches.size) matches[i + 1].range.first else text.length
+        match.groupValues[1] to CrateSection(match.groupValues[2], text.substring(match.range.last + 1, end))
+      }.toMap()
+  }
+
+  private fun sha256(bytes: ByteArray): String =
+    java.security.MessageDigest
+      .getInstance("SHA-256")
+      .digest(bytes)
+      .joinToString("") { "%02x".format(it) }
+
+  private companion object {
+    /**
+     * MIT crates whose source has no copyright holder line; the license file (or the Cargo.toml
+     * license field) is shipped as published, with the Cargo.toml authors where listed.
+     */
+    val NO_HOLDER_LINE = setOf("mucab 0.1.0", "piper-rs 0.1.9", "seahash 4.1.0", "winnow 0.7.15", "winnow 1.0.4", "zmij 1.0.23")
   }
 
   private fun libraryAliases(toml: String): Map<String, String> {

@@ -33,6 +33,8 @@ GNU Affero General Public License, Version 3 (AGPL-3.0). Tam metin Lisanslar ekr
 ==================================================================
 freetype (docs/FTL.TXT)
 ==================================================================
+Kredi / Credit (FreeType 2.13.3, 2024): Portions of this software are copyright © 2024 The FreeType Project (www.freetype.org). All rights reserved.
+
                     The FreeType Project LICENSE
                     ----------------------------
 

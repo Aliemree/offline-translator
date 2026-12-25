@@ -802,4 +802,5 @@
     <string name="licenses_verified">License read from the component\'s source.</string>
     <string name="licenses_unverified">License could not be verified</string>
     <string name="licenses_source_label">Source: %1$s</string>
+    <string name="licenses_load_failed">License information could not be read. Reinstall the app to restore it.</string>
 </resources>
