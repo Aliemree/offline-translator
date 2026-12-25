@@ -557,11 +557,36 @@ Kaynak: `.superpowers/sdd/2026-12-23-m3-m4-narration/` (defter, görev raporlar�
   | Paragraf Osmanlıca (S1 59, S3 5, IA 145) | 209 | %71,8 → %98,1 | %26,3 → %0 | %1,9 → %1,9 |
   | Tek satır, tümü | 7 436 | %15,9 → %96,7 | %84,0 → %2,6 | %0,1 → %0,7 |
   | Tek satır Osmanlıca (S1 523, S3 49, IA 534) | 1 106 | %0 → %94,6 | %99,9 → %4,4 | %0,1 → %1,0 |
+  | — S1 (eğitimde olmayan metin) | 523 | %0 → %90,6 | → %7,8 (41) | → %1,5 (8) |
+  | — S3 (eğitimde olmayan sayfalar) | 49 | %0 → %98,0 | → %2,0 | → %0 |
+  | — IA tek sayfalar (çift sayfaları eğitimdeydi: aynı kitap, aynı OCR, aynı adlar) | 534 | %0 → %98,1 | → %1,3 | → %0,6 |
+
+  Osmanlıca satırların yarısı (IA) eğitimdeki kitaplardan gelir; %94,6 görülmemiş kitaptaki doğruluğu göstermez. Görülmemiş metin için S1 (%90,6) ve S3 (%98,0, 49 satır) sayıları geçerlidir.
 
   Kalan paragraf hataları kural kararlarıdır (IA OCR katmanında Arapça/Urduca çıkan 4 Osmanlıca sayfa, Arapça çıkan 9 Farsça madde); model kural kararını ezmez. Paragraf hedefi (≥ %95) tutuldu.
 - Alıntı (cümle) yoklaması, aynı test satırları: Osmanlıca satırda alıntı 0 → 4 / 1 106; Farsça satırda alıntı %62,7 → %83,2 (ilk 1 000); Arapça satırda %25,5 → %87,5 (ilk 1 000). S2 Akis uçtan uca (298 öğe, 237 satır) modelli ve modelsiz pakette aynı: CER 0,679 / katlamalı 0,667, alıntı satırı 2.
 - Paket (yüklenmedi): `ota_lex_v1.zip` 317 599 bayt, SHA-256 `57eed38c9469ad1052edfdb30ca56034c20e9bcd841133ee870305c39541b39f`, iki derleme aynı bayt, `unzip -t` temiz, açık bellek tahmini 2,04 MB. `langid.bin` 262 169 bayt, `ad53e094…a4d5`. Önceki aday `0384fe9f…4ba5` geçersiz; aynı girdiyle yeniden derlenince bayt bayt aynı çıktı (girdi doğrulandı).
 - Bekliyor: Kotlin tarafı `OtaEngine.detect` tüketimi (Task 15/17), Task 10 Step 6 algılama ölçümünün PDF metin katmanlı tam kitap turu, cihazda ölçüm, yayın onayı.
+
+### Task 14 düzeltme turu 1 (Mac birim + Mac ölçüm; cihaz değil; yayın bekliyor)
+- Alıntı yolu ayrı ölçüldü ve sıkılaştı. Alıntı aktarılmaz, olduğu gibi kopyalanır; yanlış alıntı Osmanlıca metni Latin katmandan sessizce saklar. Yeni kural: model kararsız cümleyi yalnız en az 2 Arapça/Farsça ipucu kelimesi ve n-gram başına en az 0,2 nat farkla alıntı yapar; tek ipuçlu cümle yalnız Farsça ve en az 0,3 farkla. Tek Arapça ipucu hiçbir zaman model alıntısı olmaz. Belge etiketi eşiği (0,1) değişmedi.
+- Ölçüm (`ota_langid_build --measure` artık alıntı yolunu da sayar; Mac, yerel metin, insan doğrulaması yok). Eşikler bu test satırları ve IA satırları üzerinde seçildi; geliştirme setinde Osmanlıca yanlış alıntı yoktu. Bu yüzden sayılar bağımsız değildir:
+
+  | Set | Kural | Eski model kuralı (1 ipucu, 0,1) | Yeni kural |
+  |---|---|---|---|
+  | Test satırları, Osmanlıca → alıntı | 0 / 1 106 | 4 | 1 (S1 Sened 1808, 2 ipucu, fark 0,33) |
+  | IA tek sayfa satırları (≥ 3 kelime), Osmanlıca → alıntı | 13 / 10 946 (kural alıntısı) | +25 | +5 (3 kelimelik OCR parçaları) |
+  | Farsça satırda Farsça alıntı | 1 538 / 2 391 (%64,3) | 2 013 (%84,2) | 1 885 (%78,8) |
+  | Arapça satırda Arapça alıntı | 458 / 1 912 (%24,0) | 1 626 (%85,0) | 1 560 (%81,6) |
+
+  Kitap başına (IA, model alıntısı): İntibâh 1 / 4 117, Mecelle 3 / 5 259, Rübâb 1 / 1 570. Kabul setinin 4 alıntı satırı ve 13 etiket satırı gerçek paketle beklenen sonucu verdi.
+- Kabul setine 4 alıntı satırı eklendi (`quote:None`): علی الخصوص …, فی الحقیقه …, شیخ الاسلام و مفتی الانام (2 Arapça ipucu, fark 0,12–0,18) ve S1 satırı نظام دین ودولتی … (1 ipucu). Gerçek paketle 13 etiket + 4 alıntı satırı beklenen sonucu verdi.
+- Paket açılışı: `langid.bin` bilinmeyen ana sürümdeyse (özeti tutuyorsa) model atlanır, paket kurallarla açılır; bozuk gövde ya da ölçek paketi yine reddeder.
+- `merge_sources.py`: `--langid` ve `--langid-sources` birlikte verilmezse durur; sözlüğün kullanmadığı katalog kimliğini taşıyan eğitim kaydı, eğitim kaydının kendi başlığıyla listelenir.
+- Kaynak kayıtları tarihli döküm adresleriyle (`fawiki/20261201/…`); Vikipedi özetinin yalnız ilk 31 457 280 baytı, Vikikaynak özetinin bütün dosyayı, IA özetinin PDF dosyasını kapsadığı başlıkta yazılı. Tarihli dosyalar `latest` ile aynı boyut ve tarihte; ilk 1 MB özetleri yerel parçalarla eşleşti.
+- Testler (Mac): `ota::` 155 geçti / 5 yok sayıldı (ortak ağaçta; başka şeridin commit edilmemiş aktarım testleri dahil), kabul testi gerçek paketle geçti (yeni: `one_arabic_cue_word_never_makes_a_model_quote`, `two_cue_quote_needs_the_quote_margin`, `one_persian_cue_word_needs_the_higher_margin`, `langid_of_a_later_major_version_is_left_out`); eski eşiklerle (1 ipucu, 0,1) alıntı testleri kırmızı görüldü. Clippy kendi dosyalarda temiz. `pytest tools/ota` 142 (yeni 3; HEAD modülüyle 3 kırmızı).
+- Paket (yüklenmedi): `ota_lex_v1.zip` 317 623 bayt, SHA-256 `edf95e49eb01124a65826269ac3a0fc1c59f6050e44ea365e89c14b0eba7c4aa`, iki derleme aynı bayt. Sözlük sayıları 5 302 → 5 296 biçim, 6 279 → 6 278 kayıt: başka şeritteki son hemze katlaması (`b574086b`). `langid.bin` aynı (`ad53e094…a4d5`). `57eed38c…b39f` geçersiz.
+- Taşınan (carry): (1) Gerçek paketli kabul testi `acceptance_set_gets_expected_labels` yok sayılı ve yerel pakete bağlı; CI koşmaz. Paket yayınlanınca CI işi paketi özetiyle indirip koşmalı ya da model (262 KB) lisansı uygunsa test verisi olarak eklenmeli. (2) Belge etiketi yolu (`OtaEngine.detect`) uygulamaya bağlı değil; Kotlin hâlâ kurallı `detectOttoman` çağırır. Kısa Osmanlıca başlıklar modelde yanlış etiket alır (قانون اساسی دولت عثمانیه → Farsça, مجلس مبعوثان و مجلس اعیان و هیئت وکلا → Arapça, فهرست مندرجات کتاب → Farsça, ترجمهٔ احوال شعرای عثمانیه → Farsça). Task 15/17 tek satır ya da başlık için kullanmadan önce kitap düzeyinde toplama ya da en az uzunluk eklemeli.
 
 ## 2026-12-25 — M5–M7 Task 5: AIDL kapalı, upstream ekleri Ayarlar > Gelişmiş altında (birim + emülatör kanıtı; Tab A9 bekliyor)
 - Değişiklik: `AidlTranslationService` dışa kapalı. Bağlantı açıcı, ekran çevirisi kutucuğu ve üç asistan hizmeti kapalı gelir; Ayarlar > Gelişmiş anahtarları `AdvancedComponents.sync` ile açar. Web çevirmeni, ekran çevirisi ve API sunucusu Gelişmiş kartına taşındı. El yazısı verisi ve Lisanslar üst düzeyde.

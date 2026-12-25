@@ -16,16 +16,25 @@
 //! label one of Ottoman, Persian, Arabic, Urdu). The tool prints, per
 //! expected label, how many rows the rules alone and the rules with the
 //! model label correctly, as undecided, and wrongly, as JSON, plus every
-//! wrong row's name. The scale comes from `<model>.json`. `--dump` writes
-//! one line per row: name, expected label, rule label, model class, model
-//! margin (nats per n-gram) and the combined label.
+//! wrong row's name. The scale comes from `<model>.json`. It also measures
+//! the sentence quote path (`classify_sentence` against
+//! `classify_sentence_with_model`): per expected label, how many rows each
+//! makes an Arabic quote, a Persian quote or no quote, and per source (the
+//! row name up to its second `-`) how many Ottoman rows the model turns
+//! into quotes, with their names. `--dump` writes one line per row: name,
+//! expected label, rule label, model class, model margin (nats per n-gram),
+//! the combined label, the rule quote kind, the Arabic/Persian cue words of
+//! a rule-undecided sentence (`-` when decided) and the combined quote kind.
 
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use bindings::ota::detect::{OtaLabel, detect_ottoman, detect_with_model};
+use bindings::ota::detect::{
+    OtaLabel, QuoteKind, classify_sentence, classify_sentence_with_model, detect_ottoman,
+    detect_with_model, undecided_sentence_cues,
+};
 use bindings::ota::langid::{CLASSES, LangId, LangIdTrainer};
 use sha2::{Digest, Sha256};
 
@@ -163,6 +172,21 @@ struct Tally {
     model_right: usize,
     model_undecided: usize,
     model_wrong: usize,
+    rule_quotes: BTreeMap<String, usize>,
+    model_quotes: BTreeMap<String, usize>,
+}
+
+/// Ottoman rows of one source and how many of them the model alone turns
+/// into quotes.
+#[derive(Default)]
+struct QuoteSource {
+    rows: usize,
+    false_quotes: Vec<String>,
+}
+
+/// Source of a row: its name up to the second `-` (`ia-intibah`, `s1-kanun1876`).
+fn source_of(name: &str) -> String {
+    name.splitn(3, '-').take(2).collect::<Vec<_>>().join("-")
 }
 
 fn measure(argv: &[String]) -> Result<(), String> {
@@ -172,7 +196,10 @@ fn measure(argv: &[String]) -> Result<(), String> {
     let text = fs::read_to_string(&set).map_err(|e| format!("{}: {e}", set.display()))?;
     let mut tallies: BTreeMap<String, Tally> = BTreeMap::new();
     let mut wrong: Vec<serde_json::Value> = Vec::new();
-    let mut dump = String::from("name\texpected\trule\tmodel\tmargin\tcombined\n");
+    let mut sources: BTreeMap<String, QuoteSource> = BTreeMap::new();
+    let mut dump = String::from(
+        "name\texpected\trule\tmodel\tmargin\tcombined\truleQuote\tcues\tquote\n",
+    );
     for row in text.lines().filter(|r| !r.trim().is_empty() && !r.starts_with('#')) {
         let cols: Vec<&str> = row.splitn(3, '\t').collect();
         let [expected, name, body] = cols[..] else {
@@ -181,11 +208,23 @@ fn measure(argv: &[String]) -> Result<(), String> {
         let rule = detect_ottoman(body.to_string()).label;
         let both = detect_with_model(body, Some(&model)).label;
         let (class, margin) = model.classify(body);
+        let rule_quote = classify_sentence(body.to_string());
+        let quote = classify_sentence_with_model(body, Some(&model));
+        let cues = undecided_sentence_cues(body).map_or("-".to_string(), |n| n.to_string());
         dump.push_str(&format!(
-            "{name}\t{expected}\t{rule:?}\t{class:?}\t{margin:.4}\t{both:?}\n"
+            "{name}\t{expected}\t{rule:?}\t{class:?}\t{margin:.4}\t{both:?}\t{rule_quote:?}\t{cues}\t{quote:?}\n"
         ));
+        if expected == "Ottoman" {
+            let src = sources.entry(source_of(name)).or_default();
+            src.rows += 1;
+            if quote != QuoteKind::None && rule_quote == QuoteKind::None {
+                src.false_quotes.push(name.to_string());
+            }
+        }
         let t = tallies.entry(expected.to_string()).or_default();
         t.rows += 1;
+        *t.rule_quotes.entry(format!("{rule_quote:?}")).or_default() += 1;
+        *t.model_quotes.entry(format!("{quote:?}")).or_default() += 1;
         let judge = |label: OtaLabel| {
             if format!("{label:?}") == expected {
                 0
@@ -221,6 +260,7 @@ fn measure(argv: &[String]) -> Result<(), String> {
                     "rows": t.rows,
                     "rules": { "right": t.rule_right, "undecided": t.rule_undecided, "wrong": t.rule_wrong },
                     "rulesWithModel": { "right": t.model_right, "undecided": t.model_undecided, "wrong": t.model_wrong },
+                    "quotes": { "rules": t.rule_quotes, "rulesWithModel": t.model_quotes },
                 }),
             )
         })
@@ -228,7 +268,25 @@ fn measure(argv: &[String]) -> Result<(), String> {
     if let Some(path) = f.get("--dump") {
         fs::write(path, dump).map_err(|e| format!("{path}: {e}"))?;
     }
-    let out = serde_json::json!({ "set": set.display().to_string(), "labels": table, "wrong": wrong });
+    let ottoman_quotes: serde_json::Map<String, serde_json::Value> = sources
+        .iter()
+        .map(|(source, q)| {
+            (
+                source.clone(),
+                serde_json::json!({
+                    "rows": q.rows,
+                    "modelQuotes": q.false_quotes.len(),
+                    "names": q.false_quotes,
+                }),
+            )
+        })
+        .collect();
+    let out = serde_json::json!({
+        "set": set.display().to_string(),
+        "labels": table,
+        "wrong": wrong,
+        "ottomanModelQuotes": ottoman_quotes,
+    });
     println!(
         "{}",
         serde_json::to_string_pretty(&out).map_err(|e| e.to_string())?

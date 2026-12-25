@@ -570,7 +570,11 @@ def write_build_input(result: MergeResult, sources: dict, out: Path, created: st
         if known is not None and known["license"] != rec["license"]:
             raise SystemExit(f"training source {rec['id']!r} clashes with the catalog record "
                              f"({rec['license']} vs {known['license']})")
-        catalog.setdefault(rec["id"], rec)
+        # A source the lexicon uses keeps its audited record; any other id is
+        # listed as the training record describes it, the same text
+        # SOURCES.txt prints for it.
+        if rec["id"] not in used:
+            catalog[rec["id"]] = rec
     missing = [s for s in used if s not in catalog]
     if missing:
         raise SystemExit(f"sources.json has no record for {missing}")
@@ -741,6 +745,10 @@ def main(argv: list[str]) -> int:
     p.add_argument("--langid-sources", help="JSON list of catalog records naming the model's training text")
     p.add_argument("--out", required=True)
     a = p.parse_args(argv)
+    if bool(a.langid) != bool(a.langid_sources):
+        # A model without its training sources would ship without the
+        # attribution its CC-BY-SA training text requires.
+        raise SystemExit("--langid and --langid-sources go together")
     o2t: dict[str, list[str]] = {}
     for r in _read(a.o2t):
         o2t.setdefault(r["latin"], []).append(r["modern"])

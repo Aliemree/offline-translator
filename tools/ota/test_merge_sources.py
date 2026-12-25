@@ -833,6 +833,37 @@ def test_langid_training_source_outside_the_audit_stops_the_build(tmp_path, trai
         ms.write_build_input(result, sources, tmp_path / "out", created="2026-12-25",
                              suffixes=TOOLS / "suffixes.tsv", langid=model, langid_sources=[training])
 
+@pytest.mark.parametrize("flags", [["--langid", "langid.bin"], ["--langid-sources", "training.json"]])
+def test_langid_and_its_sources_go_together(tmp_path, flags):
+    """A model without its training sources would ship without their
+    attribution; sources without a model would be ignored silently."""
+    with pytest.raises(SystemExit, match="go together"):
+        ms.main(["--out", str(tmp_path / "out"), *flags])
+    assert not (tmp_path / "out").exists()
+
+
+def test_training_record_names_a_catalog_source_the_lexicon_does_not_use(tmp_path):
+    """A training record whose id is a catalog source with no lexicon rows is
+    listed as the training record describes it, as in SOURCES.txt."""
+    model = tmp_path / "langid.bin"
+    model.write_bytes(b"OTAI" + bytes(20))
+    (tmp_path / "langid.bin.json").write_text(json.dumps({"langidScale": 0.125}), encoding="utf-8")
+    training = {"id": "kamus-i-turki-1899", "title": "Kâmûs-ı Türkî, model eğitim metni",
+                "license": "public-domain", "url": "https://example.invalid/kamus", "sha256": "ef" * 32}
+    result = merge(wiktionary=[{"arabic": "کتاب", "latin": "kitâb", "gloss": "kitap", "origin": "AR"}])
+    sources = json.loads((TOOLS / "sources.json").read_text(encoding="utf-8"))
+    catalog_title = next(s["title"] for s in sources["sources"] if s["id"] == training["id"])
+    out = tmp_path / "out"
+    pack = ms.write_build_input(result, sources, out, created="2026-12-25", suffixes=TOOLS / "suffixes.tsv",
+                                langid=model, langid_sources=[training])
+    names = [s["name"] for s in pack["sources"]]
+    assert training["title"] in names and catalog_title not in names
+    listed = next(s for s in pack["sources"] if s["name"] == training["title"])
+    assert (listed["url"], listed["sha256"]) == (training["url"], training["sha256"])
+    text = (out / "LICENSES/SOURCES.txt").read_text(encoding="utf-8")
+    assert training["title"] in text and catalog_title not in text
+
+
 def test_no_langid_means_no_model_entry(tmp_path):
     wikt = [{"arabic": "کتاب", "latin": "kitâb", "gloss": "kitap", "origin": "AR"}]
     result = merge(wiktionary=wikt)

@@ -11,7 +11,7 @@
 //! forms.fst       key form → (first record << 8) | record count
 //! phrases.fst     space-joined key forms of a fixed phrase → same value
 //! suffixes.tsv    suffix table (arabic, latin, harmony, slot, after)
-//! langid.bin      optional language model, read elsewhere
+//! langid.bin      optional language model (one of a later major version is left out)
 //! LICENSES/…      optional licence and attribution texts
 //! ```
 //!
@@ -419,8 +419,16 @@ fn open_with_limit(dir: &Path, limit: usize) -> Result<Lexicon, OtaError> {
         }
         core.insert(core_name, bytes);
     }
+    // The model is an optional aid: a digest-checked langid.bin of a later
+    // major version is left out and the rules decide alone, so a pack that
+    // adds such a model still opens in an older reader. A broken body or
+    // scale still refuses the pack, like every other pack file.
     let langid = match core.remove(LANGID) {
-        Some(bytes) => Some(LangId::from_bytes(&bytes, langid::manifest_scale(&manifest)?)?),
+        Some(bytes) => match LangId::from_bytes(&bytes, langid::manifest_scale(&manifest)?) {
+            Ok(model) => Some(model),
+            Err(OtaError::PackVersion { .. }) => None,
+            Err(e) => return Err(e),
+        },
         None => None,
     };
     let mut take = |name: &str| core.remove(name).unwrap_or_default();
@@ -1806,6 +1814,33 @@ mod tests {
             Lexicon::open(&t.0),
             Err(OtaError::PackCorrupt { .. })
         ));
+    }
+
+    #[test]
+    fn langid_of_a_later_major_version_is_left_out() {
+        let src = TempDir::new("langid-major-src");
+        let model = crate::ota::langid::tests::tiny_model();
+        fs::write(src.0.join("langid.bin"), model.to_bytes()).unwrap();
+        let (entries, phrases) = sample();
+        let mut m = manifest();
+        m.extra_files = vec![(LANGID.to_string(), src.0.join("langid.bin"))];
+        m.langid_scale = Some(model.scale());
+        let t = TempDir::new("langid-major");
+        write_pack(&entries, &phrases, &suffixes(), &m, &t.0).unwrap();
+        let mut bytes = model.to_bytes();
+        bytes[4] = 2;
+        fs::write(t.0.join(LANGID), &bytes).unwrap();
+        let path = t.0.join(MANIFEST);
+        let mut json: serde_json::Value =
+            serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        json["files"][LANGID]["sha256"] = serde_json::json!(sha_hex(&bytes));
+        fs::write(&path, json.to_string()).unwrap();
+        let lex = Lexicon::open(&t.0).unwrap();
+        assert!(lex.langid().is_none());
+        // The digest is still checked: a changed byte refuses the pack.
+        bytes[20] ^= 1;
+        fs::write(t.0.join(LANGID), &bytes).unwrap();
+        assert!(Lexicon::open(&t.0).is_err());
     }
 
     #[test]

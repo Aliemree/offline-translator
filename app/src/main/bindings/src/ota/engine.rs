@@ -119,7 +119,7 @@ mod tests {
 
     /// Held-out acceptance set with the real pack: every row, including the
     /// rows the rules alone leave undecided or label wrongly, gets its
-    /// expected label.
+    /// expected label, and every `quote:` row its expected quote kind.
     #[test]
     #[ignore = "needs a lexicon pack with langid.bin: OKUMAHANE_OTA_LEX=<pack dir>"]
     fn acceptance_set_gets_expected_labels() {
@@ -131,17 +131,23 @@ mod tests {
             "/../../test/resources/ota/langid_acceptance.tsv"
         ))
         .unwrap();
-        let mut rows = 0;
+        let (mut labels, mut quotes) = (0, 0);
         for row in tsv
             .lines()
             .filter(|r| !r.trim().is_empty() && !r.starts_with('#'))
         {
             let cols: Vec<&str> = row.split('\t').collect();
             let (expected, name, text) = (cols[0], cols[2], cols[3]);
-            let got = engine.detect(text.to_string());
-            assert_eq!(format!("{:?}", got.label), expected, "{name}: {got:?}");
-            rows += 1;
+            if let Some(kind) = expected.strip_prefix("quote:") {
+                let got = engine.quote_kind(text.to_string());
+                assert_eq!(format!("{got:?}"), kind, "{name}");
+                quotes += 1;
+            } else {
+                let got = engine.detect(text.to_string());
+                assert_eq!(format!("{:?}", got.label), expected, "{name}: {got:?}");
+                labels += 1;
+            }
         }
-        assert_eq!(rows, 13);
+        assert_eq!((labels, quotes), (13, 4));
     }
 }
