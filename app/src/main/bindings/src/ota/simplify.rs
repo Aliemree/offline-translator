@@ -23,7 +23,9 @@
 //! which the suffix table cannot form. A bare `ده` may be the conjunction
 //! `de` written joined (kitabda = kitapta or kitap da), and `کی` after it the
 //! conjunction `ki`; a chain with either keeps the Latin text, except `کی`
-//! after the pronominal locative `نده` (kitabındaki).
+//! after the pronominal locative `نده` (kitabındaki). A joined `ایله`
+//! (ile or -(y)le) and a vowel-initial suffix after a vowel at any place
+//! in the chain (dünyası + ı) also keep the Latin text.
 
 use super::lexicon::{
     Harmony, LexMatch, LexRecord, Lexicon, MAX_PHRASE_WORDS, Origin, Suffix, gaf_letters, gaf_mask,
@@ -225,7 +227,8 @@ fn replace_word(lex: &Lexicon, t: &OtaToken, word: &str) -> Option<String> {
 /// notes).
 fn with_suffixes(stem: &str, harmony: Harmony, chain: &[&Suffix]) -> Option<String> {
     let first = chain.first()?;
-    if has_conjunction(chain) {
+    // A joined ایله is "ile" or "-(y)le", which the table does not decide.
+    if has_conjunction(chain) || chain.iter().any(|s| s.arabic == "ایله") {
         return None;
     }
     if stem.is_empty()
@@ -260,7 +263,9 @@ fn with_suffixes(stem: &str, harmony: Harmony, chain: &[&Suffix]) -> Option<Stri
     }
     for s in &chain[1..] {
         let form = pick_form(s, vowel, &text);
-        if form.is_empty() {
+        let hiatus = text.chars().last().is_some_and(is_latin_vowel)
+            && form.chars().next().is_some_and(is_latin_vowel);
+        if form.is_empty() || hiatus {
             return None;
         }
         if form.chars().any(is_latin_vowel) {
@@ -318,6 +323,7 @@ mod tests {
     use crate::ota::lexicon::{ManifestInput, SourceInfo, parse_suffixes, write_pack};
     use crate::ota::translit::{
         CLOSED_CLASS_SOURCE, OtaLayerKind, OtaSentence, OtaSource, TokenOverride, UserLexEntry,
+        turkish_lower,
     };
     use std::path::PathBuf;
     use std::sync::Arc;
@@ -372,6 +378,7 @@ mod tests {
             ("کتاب".into(), rec("kitap", Origin::Ar, &[], false)),
             ("دنیا".into(), rec("dünyâ", Origin::Ar, &["dünya"], true)),
             ("مکتب".into(), rec("mekteb", Origin::Ar, &["okul"], true)),
+            ("شمس".into(), rec("şems", Origin::Ar, &["güneş"], true)),
         ];
         // Inflected verbs from the closed-class list (source id 2).
         let closed = |latin: &str, modern: &str| {
@@ -531,6 +538,19 @@ mod tests {
     }
 
     #[test]
+    fn later_suffix_hiatus_or_joined_ile_keeps_latin() {
+        let (_p, e) = engine();
+        assert_eq!(run(&e, "دنیاسی").modern, "Dünyası");
+        // dünyası + a vowel-initial case form, and a joined ile: the table
+        // would make dünyasıı, dünyasıa and güneşile.
+        for word in ["دنیاسیی", "دنیاسیه", "شمسایله", "دنیاسیایله"] {
+            let s = run(&e, word);
+            assert_eq!(s.modern, s.latin, "{word}");
+            assert!(s.modern_replaced.is_empty(), "{word}");
+        }
+    }
+
+    #[test]
     fn case_only_override_is_not_replaced() {
         let (_p, e) = engine();
         let s = e.sentence(
@@ -638,7 +658,7 @@ mod tests {
         let (_p, e) = engine();
         let s = run(&e, "کتبخانه‌لر حکومت سنیه تألیف حکومتی کتبخانه ، دنیالر");
         let changed: Vec<u32> = (0..s.tokens.len())
-            .filter(|&i| modern_of(&s, i).to_lowercase() != latin_of(&s, i).to_lowercase())
+            .filter(|&i| turkish_lower(&modern_of(&s, i)) != turkish_lower(&latin_of(&s, i)))
             .map(|i| i as u32)
             .collect();
         assert_eq!(s.modern_replaced, changed);
@@ -706,7 +726,7 @@ mod tests {
             let s = run(&e, line);
             assert_eq!(s.modern_ranges.len(), s.tokens.len());
             let changed: Vec<u32> = (0..s.tokens.len())
-                .filter(|&i| modern_of(&s, i).to_lowercase() != latin_of(&s, i).to_lowercase())
+                .filter(|&i| turkish_lower(&modern_of(&s, i)) != turkish_lower(&latin_of(&s, i)))
                 .map(|i| i as u32)
                 .collect();
             assert_eq!(s.modern_replaced, changed, "{line}");

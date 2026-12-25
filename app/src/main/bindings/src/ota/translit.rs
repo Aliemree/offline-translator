@@ -587,7 +587,7 @@ fn capitalised(text: &str) -> bool {
 }
 
 /// Lower case by Turkish rules (I → ı, İ → i).
-fn turkish_lower(text: &str) -> String {
+pub(super) fn turkish_lower(text: &str) -> String {
     text.chars()
         .flat_map(|c| match c {
             'I' => vec!['ı'],
