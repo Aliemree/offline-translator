@@ -4,14 +4,14 @@ arabic	latin	modern	safe_replace	origin
 بو	bu	bu	0	TR
 شو	şu	şu	0	TR
 او	o	o	0	TR
-بر	bir	bir	0	TR
+بر	bir,ber	bir	0	TR
 نه	ne	ne	0	TR
 که	ki	ki	0	FA
 ایچون	içün	için	1	TR
 ایچین	için	için	1	TR
 دخی	dahi	dahi	1	TR
 ده	de,da	de	0	TR
-بن	ben	ben	0	TR
+بن	ben,bin	ben	0	TR
 بز	biz	biz	0	TR
 هر	her	her	0	FA
 ایدی	idi	idi	1	TR
@@ -71,3 +71,18 @@ arabic	latin	modern	safe_replace	origin
 چونکه	çünki	çünkü	0	FA
 بویله	böyle	böyle	0	TR
 شویله	şöyle	şöyle	0	TR
+علی	Ali,alâ		0	AR
+الله	Allah	Allah	0	AR
+اله	ile	ile	0	TR
+له	le,la		0	TR
+دیو	diye	diye	0	TR
+ایمش	imiş	imiş	0	TR
+سن	sen	sen	0	TR
+دها	daha	daha	0	TR
+وار	var	var	0	TR
+یوق	yok	yok	0	TR
+هم	hem	hem	0	FA
+قلم	kalem	kalem	0	AR
+بک	bey	bey	0	TR
+بکا	baña	bana	0	TR
+سکا	saña	sana	0	TR

@@ -948,3 +948,65 @@ def test_unverified_share_counts_entries_and_phrases_with_their_own_totals():
     c = merge_closed(rows, closed=[]).counts
     assert (c["unverified_wiktionary_entries"], c["wiktionary_entries"]) == (1, 2)
     assert (c["unverified_wiktionary_phrases"], c["wiktionary_phrases"]) == (1, 1)
+
+
+def test_phrase_reading_must_split_over_its_words():
+    """A phrase reading is kept only in variants with one part per word (a
+    part starting with a hyphen joins the part before it); a phrase with no
+    such variant is dropped and counted, so the pack never spreads one
+    reading over several words."""
+    rows = [
+        {"arabic": "اخذ و قبض", "latin": "ahzükabz", "gloss": "", "origin": "AR", "unsourced": "0"},
+        {"arabic": "اقصای شرق", "latin": "aksâ -yı şark", "gloss": "", "origin": "AR", "unsourced": "0"},
+        {"arabic": "بیت المال", "latin": "beytülmâl, beyt-i mâl, beyt ül mâl", "gloss": "", "origin": "AR",
+         "unsourced": "0"},
+    ]
+    result = merge_closed(rows, closed=[])
+    readings = {p.key: p.latin for p in result.phrases}
+    assert readings == {"اقصای شرق": "aksâ-yı şark", "بیت المال": "beyt-i mâl"}
+    assert result.counts["phrases_dropped_part_count"] == 1
+
+
+def test_two_word_compound_read_as_one_word_splits_at_a_known_reading():
+    """A Persian compound printed as two words but read as one (جلوه ساز
+    "cilvesâz") is split where one word's own reading ends or starts it;
+    with the article ال on the second word the reading assimilates
+    ("filhakîka") and the phrase is dropped."""
+    def row(arabic, latin):
+        return {"arabic": arabic, "latin": latin, "gloss": "", "origin": "FA", "unsourced": "0"}
+    rows = [row("جلوه ساز", "cilvesâz"), row("ساز", "sâz"), row("بی گناه", "bîgünah"), row("بی", "bî"),
+            row("فی الحقیقه", "filhakîka"), row("فی", "fî"), row("مه پیکر", "mehpeyker")]
+    result = merge_closed(rows, closed=[])
+    readings = {p.key: p.latin for p in result.phrases}
+    assert readings == {"جلوه ساز": "cilve sâz", "بی گناه": "bî günah"}
+    assert result.counts["phrases_dropped_part_count"] == 2
+
+
+# Frequent short words of real print, from the İntibâh IA text layer (not a
+# ground-truth page) and the Mecelle: the curated list reads them first.
+@pytest.mark.parametrize("arabic,first", [
+    ("و", "ve"), ("بو", "bu"), ("شو", "şu"), ("ایله", "ile,eyle"), ("ایچون", "içün"),
+    ("در", "dır,dir,dur,dür,der"), ("بن", "ben,bin"), ("بر", "bir,ber"), ("علی", "Ali,alâ"),
+    ("الله", "Allah"), ("اله", "ile"), ("له", "le,la"), ("دیو", "diye"),
+    ("ایمش", "imiş"), ("سن", "sen"), ("دها", "daha"), ("وار", "var"), ("یوق", "yok"),
+    ("هم", "hem"), ("قلم", "kalem"), ("بک", "bey"), ("کبی", "gibi"), ("دکل", "değil"),
+    ("اوزره", "üzre"), ("بکا", "baña"), ("سکا", "saña"),
+])
+def test_curated_list_reads_frequent_short_words_first(arabic, first):
+    rows = [{"arabic": "علی", "latin": "illî", "gloss": "", "origin": "AR", "unsourced": "1"},
+            {"arabic": "اله", "latin": "ilâh", "gloss": "tanrı", "origin": "AR", "unsourced": "0"},
+            {"arabic": "له", "latin": "leh", "gloss": "Polonyalı", "origin": "", "unsourced": "0"},
+            {"arabic": "بکاء", "latin": "bükâ", "gloss": "ağlama", "origin": "AR", "unsourced": "0"}]
+    keys = by_key(merge_closed(rows))
+    record = keys[arabic][0]
+    assert record.latin == first
+    assert ms.CLOSED in record.source_ids
+
+
+def test_final_hamza_reading_of_a_closed_word_adds_no_second_record():
+    """شیء "şey'" folds onto the closed-class شی "şey" (final hamza in
+    pack_key); a reading that differs only by the hamza apostrophe is the
+    same word, so شی keeps one record and stays OK."""
+    rows = [{"arabic": "شیء", "latin": "şey'", "gloss": "nesne", "origin": "AR", "unsourced": "0"}]
+    result = merge_closed(rows)
+    assert [e.latin for e in result.entries if ms.match_key(e.key) == "شی"] == ["şey"]

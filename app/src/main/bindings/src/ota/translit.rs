@@ -228,6 +228,7 @@ pub fn transliterate(
             quoted = true;
             copy_as_quote(&mut drafts);
         } else {
+            mark_context_homographs(&mut drafts);
             harmonize_enclitics(&mut drafts, &latin_over);
             mark_atf_vav(&mut drafts, &latin_over);
             mark_line_end_eyle(&mut drafts);
@@ -662,7 +663,14 @@ fn read_words(lex: &Lexicon, user: &UserLexicon, drafts: &mut [Draft]) {
             .map(|d| d.surface.as_str())
             .collect();
         if let Some((n, records)) = lex.phrase(&forms) {
-            read_phrase(lex, &mut drafts[i..i + n], records);
+            if !read_phrase(lex, &mut drafts[i..i + n], records) {
+                // The pack names a phrase here but gives no reading that
+                // splits over its words: each word is read on its own.
+                for d in &mut drafts[i..i + n] {
+                    read_word(lex, d);
+                    d.level = d.level.max(OtaLevel::Check);
+                }
+            }
             i += n;
             continue;
         }
@@ -671,31 +679,42 @@ fn read_words(lex: &Lexicon, user: &UserLexicon, drafts: &mut [Draft]) {
     }
 }
 
-/// Spreads a fixed phrase's readings over its words: the reading's i-th
-/// space-separated part goes to the i-th word; a reading with another part
-/// count goes whole to the first word and the others show nothing. Such a
-/// split is not the pack's own, so every word of the phrase is CHECK then,
-/// as it is when the best record has no evidence ([`record_trusted`]).
-fn read_phrase(lex: &Lexicon, words: &mut [Draft], records: &[LexRecord]) {
-    let shares = shares(records);
-    let mut level = lexicon_level(&shares, false);
-    let n = words.len();
-    let mut per_word: Vec<Vec<Cand>> = vec![Vec::new(); n];
-    for (record, share) in records.iter().zip(&shares) {
-        let reading = &record.latin[0];
-        let parts: Vec<&str> = reading.split_whitespace().collect();
-        if parts.len() != n {
-            level = OtaLevel::Check;
+/// Space-separated parts of a phrase reading, a part that starts with a
+/// hyphen joined to the part before it ("aksâ -yı şark" → "aksâ-yı",
+/// "şark").
+fn phrase_parts(reading: &str) -> Vec<String> {
+    let mut parts: Vec<String> = Vec::new();
+    for part in reading.split_whitespace() {
+        match parts.last_mut() {
+            Some(last) if part.starts_with('-') => last.push_str(part),
+            _ => parts.push(part.to_string()),
         }
+    }
+    parts
+}
+
+/// Spreads a fixed phrase's readings over its words: the reading's i-th
+/// part ([`phrase_parts`]) goes to the i-th word. A record whose reading
+/// has another part count is left out; when every record is, nothing is
+/// set and `false` is returned. The words are CHECK when the best record
+/// has no evidence ([`record_trusted`]).
+fn read_phrase(lex: &Lexicon, words: &mut [Draft], records: &[LexRecord]) -> bool {
+    let n = words.len();
+    let split: Vec<(&LexRecord, Vec<String>)> = records
+        .iter()
+        .map(|r| (r, phrase_parts(&r.latin[0])))
+        .filter(|(_, parts)| parts.len() == n)
+        .collect();
+    if split.is_empty() {
+        return false;
+    }
+    let kept: Vec<&LexRecord> = split.iter().map(|(r, _)| *r).collect();
+    let shares = shares(&kept);
+    let level = lexicon_level(&shares, false);
+    let mut per_word: Vec<Vec<Cand>> = vec![Vec::new(); n];
+    for ((record, parts), share) in split.iter().zip(&shares) {
         for (k, list) in per_word.iter_mut().enumerate() {
-            let part = if parts.len() == n {
-                parts[k].to_string()
-            } else if k == 0 {
-                reading.clone()
-            } else {
-                String::new()
-            };
-            let mut cand = plain(part, *share);
+            let mut cand = plain(parts[k].clone(), *share);
             cand.c.lex_id = lex.record_id(record);
             cand.unverified = record.unverified;
             cand.trusted = record_trusted(lex, record);
@@ -708,6 +727,7 @@ fn read_phrase(lex: &Lexicon, words: &mut [Draft], records: &[LexRecord]) {
         let level = level.max(chosen_cap(&cands));
         d.set(OtaSource::Lexicon, level, cands);
     }
+    true
 }
 
 fn read_word(lex: &Lexicon, d: &mut Draft) {
@@ -766,9 +786,15 @@ fn read_word(lex: &Lexicon, d: &mut Draft) {
             && texts[0].stem_level == OtaLevel::Ok
             && !texts[0].one_letter
             && !texts[0].doubtful;
-        texts.truncate(MAX_CANDIDATES);
+        // A reading that is not OK keeps the best letter-rule reading on
+        // offer, in case the stem is the wrong word.
+        texts.truncate(if ok {
+            MAX_CANDIDATES
+        } else {
+            MAX_CANDIDATES - 1
+        });
         let share = 1.0 / texts.len() as f32;
-        let cands: Vec<Cand> = texts
+        let mut cands: Vec<Cand> = texts
             .iter()
             .map(|a| Cand {
                 c: OtaCandidate {
@@ -784,6 +810,12 @@ fn read_word(lex: &Lexicon, d: &mut Draft) {
                 reading: 0,
             })
             .collect();
+        if !ok
+            && let Some(rule) = rule_readings(&d.surface).into_iter().next()
+            && !cands.iter().any(|c| c.c.text == rule)
+        {
+            cands.push(plain(rule, 0.0));
+        }
         let level = if ok { OtaLevel::Ok } else { OtaLevel::Check };
         d.set(OtaSource::Morph, level, cands);
         return;
@@ -933,8 +965,8 @@ fn context_reading(
         .map(|c| (c.c.text.clone(), harmony, d.level == OtaLevel::Ok))
 }
 
-/// A closed-class word whose readings differ only by vowel (ده "de, da",
-/// the copula در "dır, dir, dur, dür") takes the vowel of the word before
+/// A closed-class word whose readings differ only by a harmonic vowel
+/// (ده "de, da", the copula در "dır, dir, dur, dür") takes the vowel of the word before
 /// it (the user's override of that word when there is one): of its
 /// readings with the wide or narrow vowel that the previous reading's last
 /// vowel calls for, the one listed first in the record takes the chosen
@@ -958,7 +990,15 @@ fn harmonize_enclitics(drafts: &mut [Draft], latin_over: &BTreeMap<usize, String
         let same_frame = |d: &Draft, k: usize| {
             enclitic_frame(&d.cands[k].c.text).as_deref() == Some(frame.as_str())
         };
-        if closed.len() < 2 || !closed.iter().all(|&k| same_frame(d, k)) {
+        // Harmony pairs have a back and a front variant (de/da); bir/ber
+        // and ben/bin are different words, which other passes decide.
+        let vowels: Vec<char> = closed
+            .iter()
+            .filter_map(|&k| d.cands[k].c.text.chars().find(|&c| is_latin_vowel(c)))
+            .collect();
+        let harmonic = vowels.iter().any(|v| "aıou".contains(*v))
+            && vowels.iter().any(|v| "eiöü".contains(*v));
+        if closed.len() < 2 || !harmonic || !closed.iter().all(|&k| same_frame(d, k)) {
             continue;
         }
         let Some((prev_text, harmony, settled)) = prev else {
@@ -992,6 +1032,90 @@ fn harmonize_enclitics(drafts: &mut [Draft], latin_over: &BTreeMap<usize, String
         }
         if !settled {
             d.level = d.level.max(OtaLevel::Check);
+        }
+    }
+}
+
+/// Words after which بر is the Persian preposition "ber", not "bir"
+/// (bermûceb, ber vech-i âtî, berkarar, bertaraf, berbâd, ber-hilâf, ber-akis),
+/// as pack keys.
+const BER_BEFORE: [&str; 7] = ["موجب", "وجه", "قرار", "طرف", "باد", "خلاف", "عکس"];
+
+/// Words after which علی is the preposition "alâ" (alâ zâlik, alâ hilâf,
+/// alâ hidde), as pack keys; a word with the article ال counts too.
+const ALA_BEFORE: [&str; 6] = ["ذلک", "هذا", "خلاف", "حده", "وجه", "ما"];
+
+/// Moves the candidate with `text` to the chosen place, trading scores
+/// with the candidate there; the token becomes CHECK. Nothing moves when
+/// no candidate has `text`.
+fn prefer(d: &mut Draft, text: &str) {
+    let Some(k) = d.cands.iter().position(|c| c.c.text == text) else {
+        return;
+    };
+    if k != 0 {
+        let score = d.cands[0].c.score;
+        d.cands[0].c.score = d.cands[k].c.score;
+        let mut picked = d.cands.remove(k);
+        picked.c.score = score;
+        d.cands.insert(0, picked);
+    }
+    d.level = d.level.max(OtaLevel::Check);
+}
+
+/// Whether `d` looks like part of a name: a pack headword of Arabic or
+/// Persian origin, or one read with a capital. A word only the letter rules
+/// read does not count; in a noisy text layer most of them are fragments.
+fn name_side(d: &Draft) -> bool {
+    d.piece.kind == Kind::Word
+        && d.source == OtaSource::Lexicon
+        && (d.head.is_some_and(|h| h.origin != Origin::Tr)
+            || d.cands.first().is_some_and(|c| capitalised(&c.c.text)))
+}
+
+/// Closed-class homographs whose reading the next or previous word decides
+/// (each only when the pack lists both readings for the word):
+/// - بن "bin" (son of) between two name-like words ([`name_side`]),
+///   "Ömer bin Hattâb"; before a name-like word it stays "ben" but CHECK.
+/// - بر "ber" before [`BER_BEFORE`] (bermûceb, ber vech-i âtî).
+/// - علی "alâ" after بناء (binâen alâ), before a word with the article ال
+///   (alâ'l-husûs) or before [`ALA_BEFORE`] (alâ zâlik); else the name
+///   "Ali" (Ali Bey, Ali'nin).
+fn mark_context_homographs(drafts: &mut [Draft]) {
+    for i in 0..drafts.len() {
+        if drafts[i].source != OtaSource::Lexicon {
+            continue;
+        }
+        let next = drafts.get(i + 1).filter(|d| d.piece.kind == Kind::Word);
+        let prev = i
+            .checked_sub(1)
+            .map(|p| &drafts[p])
+            .filter(|d| d.piece.kind == Kind::Word);
+        let key = pack_key(&drafts[i].surface);
+        let next_key = next.map(|d| pack_key(&d.surface));
+        let want = match key.as_str() {
+            "بن" if next.is_some_and(name_side) => Some(if prev.is_some_and(name_side) {
+                "bin"
+            } else {
+                "ben"
+            }),
+            "بر" if next_key.as_deref().is_some_and(|k| BER_BEFORE.contains(&k)) => Some("ber"),
+            "علی" => {
+                let after_bina = prev.is_some_and(|d| pack_key(&d.surface).starts_with("بنا"));
+                let ala_next = next_key
+                    .as_deref()
+                    .is_some_and(|k| k.starts_with("ال") || ALA_BEFORE.contains(&k));
+                Some(if after_bina || ala_next {
+                    "alâ"
+                } else {
+                    "Ali"
+                })
+            }
+            _ => None,
+        };
+        if let Some(text) = want
+            && drafts[i].cands.iter().any(|c| c.c.text == text)
+        {
+            prefer(&mut drafts[i], text);
         }
     }
 }
@@ -1861,6 +1985,23 @@ mod tests {
             e("و", closed_of(&["ve"], Origin::Ar)),
             e("ایله", closed(&["ile", "eyle"])),
             e("بویله", closed(&["böyle"])),
+            e("بر", closed(&["bir", "ber"])),
+            e("بن", closed(&["ben", "bin"])),
+            e("علی", closed_of(&["Ali", "alâ"], Origin::Ar)),
+            e("علی", rec("illî", Origin::Ar, Harmony::Unknown, 0)),
+            e("الله", closed_of(&["Allah"], Origin::Ar)),
+            e("ال", rec("el", Origin::Tr, Harmony::Front, 100)),
+            e("موجب", rec("mûceb", Origin::Ar, Harmony::Unknown, 100)),
+            e("وجه", rec("vech", Origin::Ar, Harmony::Unknown, 100)),
+            e("قرار", rec("karar", Origin::Ar, Harmony::Unknown, 100)),
+            e("فرمان", rec("fermân", Origin::Fa, Harmony::Unknown, 100)),
+            e("عمر", rec("Ömer", Origin::Ar, Harmony::Unknown, 100)),
+            e("خطاب", rec("hitâb", Origin::Ar, Harmony::Unknown, 100)),
+            e("محمد", rec("Muhammed", Origin::Ar, Harmony::Unknown, 100)),
+            e("افندی", rec("efendi", Origin::Tr, Harmony::Unknown, 100)),
+            e("بک", rec("bey", Origin::Tr, Harmony::Unknown, 100)),
+            e("ذلک", rec("zâlik", Origin::Ar, Harmony::Unknown, 100)),
+            e("بناء", rec("binâen", Origin::Ar, Harmony::Unknown, 100)),
         ];
         let phrase = |words: &[&str], r: LexRecord| {
             (words.iter().map(|w| w.to_string()).collect::<Vec<_>>(), r)
@@ -1877,6 +2018,10 @@ mod tests {
             phrase(
                 &["اقصای", "شرق"],
                 rec("Aksâ -yı şark", Origin::Ar, Harmony::Unknown, 100),
+            ),
+            phrase(
+                &["اخذ", "و", "قبض"],
+                rec("ahzükabz", Origin::Ar, Harmony::Unknown, 100),
             ),
         ];
         let table = std::fs::read_to_string(concat!(
@@ -2452,12 +2597,124 @@ mod tests {
         for t in &s.tokens {
             assert_eq!((t.source, t.level), (OtaSource::Lexicon, OtaLevel::Check));
         }
-        // Three parts on two words: the whole reading on the first word, the
-        // second shows nothing, and neither is OK.
+        // A part that starts with a hyphen belongs to the word before it.
         let s = run(&e, "اقصای شرق");
-        assert_eq!(chosen(&s.tokens[0]), "Aksâ -yı şark");
-        assert_eq!(chosen(&s.tokens[1]), "");
-        assert!(s.tokens.iter().all(|t| t.level == OtaLevel::Check));
+        let shown: Vec<&str> = s.tokens.iter().map(chosen).collect();
+        assert_eq!(shown, ["Aksâ-yı", "şark"]);
+        // One part on three words: the phrase is not used; each word is read
+        // on its own, never OK, and no word shows an empty reading.
+        let s = run(&e, "اخذ و قبض ایتدی");
+        assert!(
+            s.tokens
+                .iter()
+                .all(|t| t.source != OtaSource::Lexicon || chosen(t) != "ahzükabz")
+        );
+        assert_eq!(chosen(&s.tokens[1]), "ve");
+        for t in &s.tokens[..3] {
+            assert_ne!(t.level, OtaLevel::Ok, "{}", t.form);
+            assert!(!chosen(t).is_empty(), "{}", t.form);
+            assert!(t.latin.iter().all(|c| !c.text.is_empty()), "{}", t.form);
+        }
+    }
+
+    fn texts_of(t: &OtaToken) -> Vec<String> {
+        t.latin.iter().map(|c| c.text.clone()).collect()
+    }
+
+    #[test]
+    fn ibn_between_names_reads_bin() {
+        let (_p, e) = engine();
+        for text in ["عمر بن خطاب", "محمد بن علی"] {
+            let t = &run(&e, text).tokens[1];
+            assert_eq!((chosen(t), t.level), ("bin", OtaLevel::Check), "{text}");
+            assert!(texts_of(t).contains(&"ben".to_string()), "{text}");
+        }
+        let t = &run(&e, "بن بو کتاب").tokens[0];
+        assert_eq!((chosen(t), t.level), ("ben", OtaLevel::Ok));
+        // Words only the letter rules read (text-layer fragments) are no
+        // name: بن stays "ben" and OK between them.
+        let t = &run(&e, "سسس بن ککک").tokens[1];
+        assert_eq!((chosen(t), t.level), ("ben", OtaLevel::Ok));
+    }
+
+    #[test]
+    fn ber_in_fixed_formulas() {
+        let (_p, e) = engine();
+        for text in ["بر موجب فرمان", "بر وجه", "بر قرار"] {
+            let t = &run(&e, text).tokens[0];
+            assert_eq!((chosen(t), t.level), ("ber", OtaLevel::Check), "{text}");
+            assert!(texts_of(t).contains(&"bir".to_string()), "{text}");
+        }
+        let t = &run(&e, "بر کتاب").tokens[0];
+        assert_eq!((chosen(t), t.level), ("bir", OtaLevel::Ok));
+    }
+
+    #[test]
+    fn ali_or_ala_by_the_next_word() {
+        let (_p, e) = engine();
+        for (text, at, want) in [
+            ("علی افندی", 0, "Ali"),
+            ("علی بک", 0, "Ali"),
+            ("علی نک", 0, "Ali"),
+            ("بناء علی کتاب", 1, "alâ"),
+            ("کتاب علی ذلک", 1, "alâ"),
+            ("علی الخصوص بو", 0, "alâ"),
+        ] {
+            let t = &run(&e, text).tokens[at];
+            assert_eq!((chosen(t), t.level), (want, OtaLevel::Check), "{text}");
+            let other = if want == "Ali" { "alâ" } else { "Ali" };
+            assert!(texts_of(t).contains(&other.to_string()), "{text}");
+        }
+    }
+
+    #[test]
+    fn allah_comes_from_the_list_not_from_el_and_le() {
+        let (_p, e) = engine();
+        let t = &run(&e, "الله").tokens[0];
+        assert_eq!((t.source, chosen(t)), (OtaSource::Lexicon, "Allah"));
+        // The Turkish stem ال "el" still takes suffixes (eller).
+        let t = &run(&e, "اللر").tokens[0];
+        assert_eq!((t.source, chosen(t)), (OtaSource::Morph, "eller"));
+    }
+
+    #[test]
+    #[ignore = "needs the release lexicon pack: OKUMAHANE_OTA_LEX=<pack dir>"]
+    fn real_pack_reads_frequent_short_words_in_real_lines() {
+        let dir = std::env::var("OKUMAHANE_OTA_LEX").expect("OKUMAHANE_OTA_LEX=<pack dir>");
+        let e = OtaEngine::open(dir).unwrap();
+        for (text, at, want) in [
+            ("بناء علی ذلك بر كیمسه برینك مالنی تلف ایدوبده", 1, "alâ"),
+            ("بناء علی ذلك بر كیمسه برینك مالنی تلف ایدوبده", 3, "bir"),
+            ("علی خلاف القیاس ثابت اولان شی", 0, "alâ"),
+            ("شك ایله یقین زائل اولماز", 1, "ile"),
+            ("بو اصله متفرعدر", 0, "bu"),
+            ("علی بك اوکونه قدر", 0, "Ali"),
+            ("اوت بن بر سلاح", 1, "ben"),
+            ("اوت بن بر سلاح", 2, "bir"),
+            ("بك مسعود افندی اله", 3, "ile"),
+            ("محمد بن علی", 1, "bin"),
+            ("بر موجب فرمان", 0, "ber"),
+            ("بر وجه آتی", 0, "ber"),
+            ("الله", 0, "Allah"),
+            ("قلم", 0, "kalem"),
+        ] {
+            let s = run(&e, text);
+            assert_eq!(chosen(&s.tokens[at]), want, "{text}");
+        }
+    }
+
+    #[test]
+    fn morph_check_keeps_the_rule_reading_on_offer() {
+        let (_p, e) = engine();
+        let t = &run(&e, "قلملر").tokens[0];
+        assert_eq!((t.source, t.level), (OtaSource::Morph, OtaLevel::Check));
+        let rule = rule_readings("قلملر")[0].clone();
+        assert!(
+            texts_of(t).contains(&rule),
+            "{:?} lacks {rule}",
+            texts_of(t)
+        );
+        assert!(t.latin.len() <= MAX_CANDIDATES);
     }
 
     #[test]

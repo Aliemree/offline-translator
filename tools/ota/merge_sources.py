@@ -61,7 +61,12 @@ Rules (spec 8.5, 19.1, 19.2, 19.4):
     by its editors and, for Vikisözlük, that the entry is not marked
     unsourced (closed-class list, sourced Vikisözlük pages, Redhouse read
     `OK`); it is not a check of the record against a text.
-  - Headwords with a space go to `phrases.tsv`.
+  - Headwords with a space go to `phrases.tsv`. A phrase keeps only the
+    reading variants with one space-separated part per word (a part that
+    starts with a hyphen joins the part before it); a two-word compound
+    read as one word is split where one word's own reading ends or starts
+    it (`split_compound`); a phrase with no such variant is dropped
+    (`phrases_dropped_part_count`).
   - `harmony` is empty when the variants of a reading disagree (`de,da`).
   - The pack licence is the strictest licence among the sources it lists:
     CC-BY-SA-4.0 when any listed source is CC-BY-SA, else CC-BY-4.0 when
@@ -219,6 +224,47 @@ def leak_key(word: str) -> str:
     elif k.endswith("ی") and len(k) > 2 and k[-2] in "او":
         k = k[:-1]
     return k
+
+
+def phrase_reading(variant: str) -> str:
+    """One phrase reading with single spaces and a part that starts with a
+    hyphen joined to the part before it (`aksâ -yı şark` → `aksâ-yı şark`),
+    as `ota::translit` splits it over the words."""
+    parts: list[str] = []
+    for part in variant.split():
+        if parts and part.startswith("-"):
+            parts[-1] += part
+        else:
+            parts.append(part)
+    return " ".join(parts)
+
+
+def split_compound(reading: str, words: list[str], word_readings: dict[str, set[str]]) -> str:
+    """`reading` of a two-word phrase written as one word (a Persian
+    compound, جلوه ساز "cilvesâz") split at the one place where a reading of
+    the second word ends it or a reading of the first word starts it
+    ("cilve sâz"); unchanged when there is no such single place, when the
+    reading already has more than one part, or when the second word starts
+    with the article ال, whose reading assimilates ("filhakîka")."""
+    if len(words) != 2 or len(reading.split()) != 1 or key_form(words[1]).startswith("ال"):
+        return reading
+    plain = str.maketrans("âîûÂÎÛ", "aiuAIU")
+
+    def fold(text: str) -> str:
+        return "".join(turkish_lower(c) for c in text.translate(plain))
+
+    f = fold(reading)
+    cuts = set()
+    for r in word_readings.get(match_key(words[1]), ()):
+        if f.endswith(fold(r)) and len(f) > len(r):
+            cuts.add(len(f) - len(r))
+    for r in word_readings.get(match_key(words[0]), ()):
+        if f.startswith(fold(r)) and len(f) > len(r):
+            cuts.add(len(r))
+    if len(cuts) != 1:
+        return reading
+    cut = cuts.pop()
+    return f"{reading[:cut]} {reading[cut:]}"
 
 
 def freq(count: int) -> int:
@@ -391,13 +437,24 @@ def merge(
     for r in fallback:
         rows.append(Row(arabic=r["arabic"], latin=r["latin"], source=FALLBACK, verified=False))
 
-    dropped = dropped_phrases = dropped_letters = 0
+    dropped = dropped_phrases = dropped_letters = dropped_part_count = 0
+    word_readings: dict[str, set[str]] = {}
+    for row in rows:
+        if len(row.arabic.split()) == 1:
+            word_readings.setdefault(match_key(row.arabic), set()).update(
+                v.strip() for v in row.latin.split(",") if v.strip())
     groups: dict[str, list[Row]] = {}
     for row in rows:
         words = [w for w in row.arabic.split() if key_form(w)]
         latin = row.latin.strip()
         if len(words) > MAX_PHRASE_WORDS:
             continue
+        if len(words) > 1 and latin:
+            variants = [split_compound(phrase_reading(v), words, word_readings) for v in latin.split(",")]
+            latin = ",".join(v for v in variants if len(v.split()) == len(words))
+            if not latin:
+                dropped_part_count += 1
+                continue
         if not words or not latin:
             continue
         if any(leak_key(w) in held for w in words):
@@ -449,9 +506,13 @@ def merge(
             rest = [r for r in group if r.source != CLOSED]
             second = min((TIER[r.source] for r in rest), default=None)
             # Every listed reading counts: ایله "ile,eyle" already holds "ile".
-            listed = {latin_fold(p.strip()) for rs in readings.values() for r in rs for p in r.latin.split(",")}
+            # A reading that differs only by a final hamza apostrophe (شیء
+            # "şey'" onto شی "şey") is the same word.
+            listed = {latin_fold(p.strip()).rstrip("'") for rs in readings.values() for r in rs
+                      for p in r.latin.split(",")}
             for r in sorted(rest, key=lambda r: (r.arabic, r.latin, r.gloss, r.source)):
-                if TIER[r.source] == second and latin_fold(r.latin) not in readings and latin_fold(r.latin) not in listed:
+                if (TIER[r.source] == second and latin_fold(r.latin) not in readings
+                        and latin_fold(r.latin).rstrip("'") not in listed):
                     secondary.setdefault(latin_fold(r.latin), []).append(r)
         else:
             for r in group:
@@ -527,6 +588,7 @@ def merge(
         "rows_dropped_for_holdout": dropped,
         "phrases_dropped_for_holdout": dropped_phrases,
         "one_letter_rows_dropped": dropped_letters,
+        "phrases_dropped_part_count": dropped_part_count,
         "verified": sum(not e.unverified for e in entries),
         "unverified_wiktionary_entries": sum(e.unverified and WIKTIONARY in e.source_ids for e in entries),
         "wiktionary_entries": sum(WIKTIONARY in e.source_ids for e in entries),
