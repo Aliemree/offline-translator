@@ -228,14 +228,14 @@ fun rememberImageSourceActions(
           activeSourceUri.value = null
           activeImport?.sourceUri?.let { deleteTemporaryImageUri(context, it) }
           pendingImport.value = null
-          Log.d("ImageCrop", "Image cropped (rect): $ucropOutput")
+          Log.d("ImageCrop", "Image cropped (rect)")
           onMessage(TranslatorMessage.SetImageUri(ucropOutput, deleteAfterLoad = true))
         }
         result.resultCode == android.app.Activity.RESULT_OK && docAlignOutput != null -> {
           activeSourceUri.value = null
           activeImport?.sourceUri?.let { deleteTemporaryImageUri(context, it) }
           pendingImport.value = null
-          Log.d("ImageCrop", "Image cropped (doc-align): $docAlignOutput")
+          Log.d("ImageCrop", "Image cropped (doc-align)")
           onMessage(TranslatorMessage.SetImageUri(docAlignOutput, deleteAfterLoad = true))
         }
         result.resultCode == AppCropActivity.RESULT_SWITCH_TO_DOC_ALIGN &&

@@ -25,11 +25,13 @@ class LogScanTest {
   private val sensitiveWords =
     setOf(
       "title", "titles", "uri", "uris", "url", "urls", "path", "paths", "text", "texts", "shared",
-      "content", "contents", "query", "queries", "intent", "translated", "translation",
+      "content", "contents", "query", "queries", "intent", "translated", "translation", "word", "words",
+      "str", "prefix", "label",
     )
 
   /** Members that hold a file name, path or intent payload whatever the receiver is called. */
-  private val sensitiveMembers = setOf("name", "absolutePath", "canonicalPath", "path", "data", "dataString", "extras")
+  private val sensitiveMembers =
+    setOf("name", "absolutePath", "canonicalPath", "path", "data", "dataString", "extras", "sourceId", "src")
 
   private val measureWords = setOf("length", "size", "count")
 
@@ -44,7 +46,27 @@ class LogScanTest {
       "dev/davidv/translator/PackInstaller.kt" to setOf("installPath", "url"),
       "dev/davidv/translator/DownloadManager.kt" to setOf("url"),
       "dev/davidv/translator/MigrationGate.kt" to setOf("onnxPath"),
+      // Language codes from the AIDL caller, not text.
+      "dev/davidv/translator/AidlTranslationService.kt" to setOf("fromLanguageStr", "toLanguageStr"),
+      // Fixed developer strings and pack download failures, passed through a `message` parameter.
+      "dev/davidv/translator/ui/screens/LiveCameraScreen.kt" to setOf("message"),
+      "dev/davidv/translator/library/memory/EngineMemoryGovernor.kt" to setOf("message"),
+      "dev/davidv/translator/LanguageStateManager.kt" to setOf("message"),
     )
+
+  /**
+   * A whole object or message printed by name: `$message` prints a data class with all its fields
+   * and `console.message()` prints page output. A property read on it (`message.mode`) and an
+   * exception's `e.message` stay allowed.
+   */
+  private fun isWholeMessage(
+    name: String,
+    before: String,
+    after: String,
+  ): Boolean {
+    if (camelWord.findAll(name).none { it.value.lowercase() == "message" }) return false
+    return if (before.endsWith(".")) after.startsWith("(") else !after.startsWith(".") && !after.startsWith("?.")
+  }
 
   /** True for names such as `bookTitle`, `sourceUri`, `fileName` or `text`; `context` and `textLength` are not. */
   internal fun isSensitiveName(name: String): Boolean {
@@ -140,11 +162,13 @@ class LogScanTest {
       .findAll(code)
       .filter { match ->
         val before = code.substring(0, match.range.first).trimEnd()
+        val after = code.substring(match.range.last + 1).trimStart()
         val member = before.endsWith(".") && match.value in sensitiveMembers
-        member || isSensitiveName(match.value)
+        member || isSensitiveName(match.value) || isWholeMessage(match.value, before, after)
       }.filterNot { match ->
         val after = code.substring(match.range.last + 1).trimStart().removePrefix("?").removePrefix("!!")
-        measureWords.any { after.startsWith(".$it") && !after.startsWith(".${it}Of") }
+        // `value::class` prints the type name, never the value.
+        after.startsWith("::class") || measureWords.any { after.startsWith(".$it") && !after.startsWith(".${it}Of") }
       }.map { it.value }
       .toList()
   }
@@ -274,6 +298,25 @@ class LogScanTest {
     assertEquals(emptyList<String>(), sensitiveNames("\"Text too long, uri missing (\$textLength)\""))
     assertEquals(emptyList<String>(), sensitiveNames("\"ready \$context\""))
     assertEquals(emptyList<String>(), sensitiveNames("\"brace { in text ( \$count\""))
+  }
+
+  @Test
+  fun scannerCatchesKnownLeakShapes() {
+    // A data class printed whole carries its fields: paths, file names, URIs and reading text.
+    assertEquals(listOf("1 [message]"), offenders("Log.d(T, \"Handle: \$message\")\n"))
+    assertEquals(emptyList<String>(), offenders("Log.d(T, \"Handle: \${message::class.simpleName}\")\n"))
+    // WebView console output and its script URL.
+    assertEquals(
+      listOf("1 [message, sourceId]"),
+      offenders("Log.i(T, \"\${message.message()} (\${message.sourceId()}:\${message.lineNumber()})\")\n"),
+    )
+    // Exception text and a field of the message stay allowed.
+    assertEquals(emptyList<String>(), offenders("Log.w(T, \"failed: \${e.message}\")\n"))
+    assertEquals(emptyList<String>(), offenders("Log.d(T, \"mode \${message.newLaunchMode}\")\n"))
+    // A dictionary result names the word the user tapped.
+    assertEquals(listOf("1 [foundWord]"), offenders("Log.d(T, \"From lookup got \$foundWord\")\n"))
+    assertEquals(listOf("1 [str]"), offenders("Log.d(T, \"lookup \$str\")\n"))
+    assertEquals(listOf("1 [forcedPrefix]"), offenders("Log.d(T, \"steer \$forcedPrefix\")\n"))
   }
 
   @Test

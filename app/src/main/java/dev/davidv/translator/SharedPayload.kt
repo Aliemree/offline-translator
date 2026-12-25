@@ -17,6 +17,7 @@
 
 package dev.davidv.translator
 
+import android.content.ContentResolver
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
@@ -58,6 +59,7 @@ fun parseSendIntent(intent: Intent): SharedPayload {
       @Suppress("DEPRECATION")
       intent.getParcelableExtra(Intent.EXTRA_STREAM)
     }
-  if (stream != null) return SharedPayload.Stream(stream)
+  // Only content URIs: a file:// URI would make the app read its own private files for the sender.
+  if (stream != null && stream.scheme == ContentResolver.SCHEME_CONTENT) return SharedPayload.Stream(stream)
   return SharedPayload.Empty
 }

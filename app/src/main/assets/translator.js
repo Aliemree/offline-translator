@@ -626,7 +626,7 @@
 
   async function translateTouchedImage() {
     const img = lastTouchedImg;
-    console.log('[translator] translateTouchedImage img=', img && img.src);
+    console.log('[translator] translateTouchedImage', img ? 'image' : 'none');
     if (!img || !img.isConnected) {
       console.warn('[translator] no touched image');
       return false;

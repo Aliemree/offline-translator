@@ -162,7 +162,8 @@ class TranslatorViewModel(
 
   fun handleMessage(message: TranslatorMessage) {
     if (message !is TranslatorMessage.TextInput) {
-      Log.d("HandleMessage", "Handle: $message")
+      // Type name only: the message fields carry paths, file names, URIs and reading text.
+      Log.d("HandleMessage", "Handle: ${message::class.simpleName}")
     }
 
     when (message) {

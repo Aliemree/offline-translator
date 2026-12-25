@@ -27,15 +27,20 @@ internal object SourceTree {
   /** Shipped sources without the debug build type, i.e. what a release build compiles. */
   val releaseKotlinFiles: Map<String, String> by lazy { read(roots.filter { it.parentFile.name != "debug" }) }
 
-  private fun read(dirs: List<File>): Map<String, String> =
-    dirs
-      .flatMap { root ->
+  /** Fails on a package path present in two source sets, so neither copy drops out of a scan. */
+  private fun read(dirs: List<File>): Map<String, String> {
+    val files =
+      dirs.flatMap { root ->
         root
           .walkTopDown()
           .filter { it.isFile && (it.extension == "kt" || it.extension == "java") }
           .map { it.relativeTo(root).invariantSeparatorsPath to it.readText() }
           .toList()
-      }.toMap()
+      }
+    val duplicates = files.groupBy({ it.first }, { it }).filterValues { it.size > 1 }.keys
+    check(duplicates.isEmpty()) { "same package path in two source sets: $duplicates" }
+    return files.toMap()
+  }
 
   /** Source text with comments blanked, keeping offsets and line numbers unchanged. */
   fun withoutComments(source: String): String {

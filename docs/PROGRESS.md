@@ -454,6 +454,7 @@ Kaynak: `.superpowers/sdd/2026-12-23-m3-m4-narration/` (defter, görev raporlar�
 - Değişiklik: manifestten `FLASHLIGHT` kaldırıldı; `TranslatorVoiceInteractionSessionService` artık `BIND_VOICE_INTERACTION` ister; 13 günlük satırından URI, dosya adı, menü başlığı ve metin çıkarıldı. Tablolar DECISIONS'ta.
 - dfki: aynadaki `.mnn` ve `.onnx.json` boyut + md5 + SHA-256 ile `pack_digests.json` ile aynı; tablo değişmedi. Fark yalnız Hugging Face kaynağında (DECISIONS).
 - Emülatör (5560, debug): asistan oturumu açıldı (ekran `~/OkumaHane-ekranlar/m5-m7/18-guvenlik/01-asistan-oturumu.png`); ağ turu 13,5 dk okuma + anlatım ve 2,5 dk kamera, UID bayt farkı 0.
+- İkinci düzeltme turu: 4 release günlük yolu daha kapatıldı (bütün `TranslatorMessage`, tarayıcı konsolu ve betik adresi, sözlük sözcüğü ve sonucu, kırpılmış görsel URI'si). Paylaşılan akış yalnız `content://` kabul eder. `BootReceiver` başka eylemde bir şey yapmaz. Kanıt: `security.*` 11/11, `BootReceiverTest` 2/2, `SendIntentStreamTest` 2/2, `SharedTextTest` 5/5; ktlint 0.
 - Bekliyor: Tab A9 release ile 30 dk ağ turu; gerçek cihazda ışık düğmesi; Osmanlıca sözlük ve sözcük listesi paketlerinin özet tablosuna eklenmesi (kendi görevlerinde); `UserError.PACK_DIGEST_MISMATCH` eşlemesi (Task 12).
 
 ## 2026-12-25 — M5–M7 Task 4: pano, paylaşım ve uzun metin (birim + emülatör; Tab A9 bekliyor)

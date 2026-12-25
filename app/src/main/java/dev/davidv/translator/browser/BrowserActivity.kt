@@ -73,6 +73,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Popup
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.davidv.translator.BuildConfig
 import dev.davidv.translator.Language
 import dev.davidv.translator.R
 import dev.davidv.translator.TranslationCoordinator
@@ -411,10 +412,13 @@ private fun BrowserWebView(
           webView.webChromeClient =
             object : WebChromeClient() {
               override fun onConsoleMessage(message: ConsoleMessage): Boolean {
-                Log.i(
-                  "BrowserConsole",
-                  "[${message.messageLevel()}] ${message.message()} (${message.sourceId()}:${message.lineNumber()})",
-                )
+                // Page output and script URLs reveal what the user browses, so release builds drop them.
+                if (BuildConfig.DEBUG) {
+                  Log.d(
+                    "BrowserConsole",
+                    "[${message.messageLevel()}] ${message.message()} (${message.sourceId()}:${message.lineNumber()})",
+                  )
+                }
                 return true
               }
             }
