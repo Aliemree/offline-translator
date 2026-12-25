@@ -1,0 +1,68 @@
+package dev.davidv.translator.library.scan.recognize
+
+import dev.davidv.translator.library.scan.testing.FakeScanEngine
+import dev.davidv.translator.library.text.OcrModelPaths
+import dev.davidv.translator.library.text.OcrQualityPack
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import uniffi.bindings.HandwritingOptions
+import uniffi.bindings.LatinV5Models
+import uniffi.bindings.RecognizedPage
+
+class HandwritingRecognizerTest {
+  @get:Rule
+  val tmp = TemporaryFolder()
+
+  private val options = HandwritingOptions(removeRules = false, okThreshold = 0.8f, unreadableThreshold = 0.45f, gapFactor = 2.5f)
+
+  @Test
+  fun needsQualityPackWithoutModels() {
+    val recognizer = HandwritingRecognizer(models = { null }, options = { options }, userWords = { emptyList() }, packBytes = { 7L })
+    assertEquals(Availability.NeedsPack(OcrQualityPack.PACK_ID, 7L), recognizer.availability())
+    assertEquals("handwriting-tr", recognizer.id)
+  }
+
+  @Test
+  fun versionNamesModelSizeAndThresholds() {
+    val rec = tmp.newFile("rec.mnn").apply { writeBytes(ByteArray(1234)) }
+    val models = OcrModelPaths(detector = "det.mnn", recognizer = rec.path, keys = "keys.txt")
+    var current = options
+    val recognizer = HandwritingRecognizer(models = { models }, options = { current }, userWords = { emptyList() })
+    assertEquals(Availability.Ready, recognizer.availability())
+    assertEquals("latin-v5:1234;t=0.8/0.45", recognizer.version)
+    current = options.copy(okThreshold = 0.85f)
+    assertEquals("latin-v5:1234;t=0.85/0.45", recognizer.version)
+  }
+
+  @Test
+  fun passesTheUserWordsAndOptionsToTheNativeCall() {
+    val models = OcrModelPaths(detector = "det.mnn", recognizer = "rec.mnn", keys = "keys.txt")
+    var seen: Triple<LatinV5Models, String, List<String>>? = null
+    var governedCalls = 0
+    val page = RecognizedPage("handwriting-tr", "x", 10u, 10u, emptyList())
+    val recognizer =
+      HandwritingRecognizer(
+        models = { models },
+        options = { options },
+        userWords = { listOf("kadıköy") },
+        governed = { call ->
+          governedCalls++
+          call()
+        },
+        native = { m, path, o, words, _ ->
+          assertEquals(options, o)
+          seen = Triple(m, path, words)
+          page
+        },
+      )
+    val result = runBlocking { recognizer.recognize(ProcessedPage("p", "/x/proc.jpg", 10, 10), FakeScanEngine().newCancelToken()) }
+    assertEquals(page, result)
+    assertEquals(1, governedCalls)
+    assertEquals(LatinV5Models("det.mnn", "rec.mnn", "keys.txt"), seen!!.first)
+    assertEquals("/x/proc.jpg", seen!!.second)
+    assertEquals(listOf("kadıköy"), seen!!.third)
+  }
+}

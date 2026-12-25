@@ -1,0 +1,62 @@
+package dev.davidv.translator.library.scan.lexicon
+
+/** One proposed text for a recognized word and where it came from. */
+data class Suggestion(
+  val text: String,
+  val source: SuggestionSource,
+)
+
+/** Where a [Suggestion] came from. */
+enum class SuggestionSource { RECOGNIZED, CORRECTION, USER_WORD, WORD_LIST }
+
+/** A word list that answers whether it holds a word; it folds the word itself. */
+fun interface WordLookup {
+  fun contains(word: String): Boolean
+}
+
+/**
+ * Suggestions for a recognized word on the review screen, in this order: the recognized text
+ * itself, the user's earlier corrections of it (most frequent first), its Turkish letter swaps
+ * ([TurkishText.toggles]) found in the user's dictionary, then those found in the word list
+ * ([wordList], null while no list is installed). Each text appears once, under its first source,
+ * and at most [MAX_SUGGESTIONS] are returned.
+ *
+ * Suggestions are only offered: nothing here changes the page, and the review screen applies one
+ * only when the user picks it.
+ */
+class SuggestionEngine(
+  private val memory: CorrectionMemory,
+  private val lexicon: UserLexicon,
+  private val wordList: () -> WordLookup?,
+) {
+  suspend fun suggest(recognized: String): List<Suggestion> {
+    val word = recognized.trim()
+    if (word.isEmpty()) return emptyList()
+    val out = LinkedHashMap<String, Suggestion>()
+
+    fun offer(
+      text: String,
+      source: SuggestionSource,
+    ): Boolean {
+      if (text.isNotEmpty() && text !in out) out[text] = Suggestion(text, source)
+      return out.size >= MAX_SUGGESTIONS
+    }
+    offer(word, SuggestionSource.RECOGNIZED)
+    for (corrected in memory.suggestions(word)) if (offer(corrected, SuggestionSource.CORRECTION)) return out.values.toList()
+    val variants = TurkishText.toggles(word)
+    for (variant in variants) {
+      if (lexicon.contains(variant) && offer(variant, SuggestionSource.USER_WORD)) return out.values.toList()
+    }
+    val list = wordList()
+    if (list != null) {
+      for (variant in variants) {
+        if (list.contains(variant) && offer(variant, SuggestionSource.WORD_LIST)) return out.values.toList()
+      }
+    }
+    return out.values.toList()
+  }
+
+  companion object {
+    const val MAX_SUGGESTIONS = 6
+  }
+}

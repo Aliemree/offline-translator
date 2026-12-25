@@ -1,0 +1,320 @@
+package dev.davidv.translator.library.scan.review
+
+import androidx.test.core.app.ApplicationProvider
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import dev.davidv.translator.library.data.OkumaHaneDatabase
+import dev.davidv.translator.library.data.ScanPageEntity
+import dev.davidv.translator.library.data.ScanSessionEntity
+import dev.davidv.translator.library.scan.files.MetadataStripper
+import dev.davidv.translator.library.scan.lexicon.CorrectionMemory
+import dev.davidv.translator.library.scan.lexicon.SuggestionEngine
+import dev.davidv.translator.library.scan.lexicon.SuggestionSource
+import dev.davidv.translator.library.scan.lexicon.UserLexicon
+import dev.davidv.translator.library.scan.recognize.RecognizedPageJson
+import dev.davidv.translator.library.scan.session.RecognitionStatus
+import dev.davidv.translator.library.scan.session.ReviewState
+import dev.davidv.translator.library.scan.session.ScanFiles
+import dev.davidv.translator.library.scan.session.ScanKind
+import dev.davidv.translator.library.scan.session.ScanRepository
+import dev.davidv.translator.storage.TempFileJanitor
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.runBlocking
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import org.junit.runner.RunWith
+import org.robolectric.annotation.Config
+import uniffi.bindings.RecognizedLine
+import uniffi.bindings.RecognizedPage
+import uniffi.bindings.RecognizedWord
+import uniffi.bindings.TextDirection
+import uniffi.bindings.WordLevel
+import uniffi.translator_align.DocumentPoint
+import uniffi.translator_align.DocumentQuad
+import java.io.File
+
+@RunWith(AndroidJUnit4::class)
+@Config(sdk = [34])
+class ReviewViewModelTest {
+  @get:Rule
+  val tmp = TemporaryFolder()
+
+  private lateinit var db: OkumaHaneDatabase
+  private lateinit var repo: ScanRepository
+  private lateinit var lexicon: UserLexicon
+  private lateinit var memory: CorrectionMemory
+  private lateinit var session: ScanSessionEntity
+  private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+  private var now = 1_000L
+
+  @Before
+  fun setUp() {
+    db = OkumaHaneDatabase.inMemory(ApplicationProvider.getApplicationContext())
+    repo =
+      ScanRepository(
+        db = db,
+        scanRoot = File(tmp.root, "scan"),
+        booksDir = tmp.newFolder("books"),
+        stripper = MetadataStripper(TempFileJanitor(File(tmp.root, "okumahane-tmp"))),
+        clock = { now },
+        ioDispatcher = Dispatchers.IO,
+        usableSpace = { Long.MAX_VALUE / 4 },
+      )
+    lexicon = UserLexicon(db.userWordDao()) { now }
+    memory = CorrectionMemory(db.correctionDao()) { now }
+    session = runBlocking { repo.createSession(ScanKind.HANDWRITING, "Defter") }
+  }
+
+  @After
+  fun tearDown() {
+    scope.cancel()
+    db.close()
+  }
+
+  private fun rect(
+    left: Float,
+    top: Float,
+    right: Float,
+    bottom: Float,
+  ) = DocumentQuad(DocumentPoint(left, top), DocumentPoint(right, top), DocumentPoint(right, bottom), DocumentPoint(left, bottom))
+
+  /** One line per entry of [lines], words 100 px wide with 20 px gaps, lines 60 px apart. */
+  private fun recognized(vararg lines: List<Pair<String, WordLevel>>): RecognizedPage =
+    RecognizedPage(
+      "handwriting-tr",
+      "latin-v5:1;t=0.8/0.45",
+      1000u,
+      1400u,
+      lines.mapIndexed { row, words ->
+        val top = 100f + row * 60f
+        RecognizedLine(
+          words.mapIndexed { i, (text, level) ->
+            RecognizedWord(text, rect(50f + i * 120f, top, 150f + i * 120f, top + 40f), if (level == WordLevel.OK) 0.9f else 0.5f, level)
+          },
+          TextDirection.LTR,
+          "latin",
+          0.8f,
+          rect(50f, top, 50f + words.size * 120f, top + 40f),
+        )
+      },
+    )
+
+  private fun addPage(
+    position: Int,
+    page: RecognizedPage?,
+  ): ScanPageEntity {
+    val id = "p$position"
+    val name = page?.let { ScanFiles.recognitionName(id, 1) }
+    if (page != null) File(repo.files.sessionDir(session.id), name!!).writeText(RecognizedPageJson.encode(page))
+    val row =
+      ScanPageEntity(
+        id = id,
+        sessionId = session.id,
+        position = position,
+        originalName = "orig_$id.jpg",
+        quadJson = null,
+        quadSource = null,
+        rotation = 0,
+        colorMode = "COLOR",
+        filterJson = "{}",
+        processedName = "proc_${id}_v1.jpg",
+        processedVersion = 1,
+        recognitionName = name,
+        recognitionStatus = if (page != null) RecognitionStatus.DONE.name else RecognitionStatus.NONE.name,
+        reviewState = ReviewState.NOT_REVIEWED.name,
+        pdfMode = null,
+      )
+    runBlocking { db.scanPageDao().insert(row) }
+    return row
+  }
+
+  private fun viewModel(startPage: Int = 0): ReviewViewModel =
+    ReviewViewModel(
+      sessionId = session.id,
+      repo = repo,
+      suggestions = SuggestionEngine(memory, lexicon) { null },
+      lexicon = lexicon,
+      memory = memory,
+      startPage = startPage,
+      pageImage = { _, _ -> null },
+      scope = scope,
+    ).also { runBlocking { it.awaitIdle() } }
+
+  private fun ReviewViewModel.idle(): ReviewUiState = runBlocking { awaitIdle() }.let { state.value }
+
+  private fun stored(row: ScanPageEntity): RecognizedPage =
+    RecognizedPageJson.decode(File(repo.files.sessionDir(session.id), row.recognitionName!!).readText())
+
+  private fun reviewState(row: ScanPageEntity): String = runBlocking { repo.page(row.id)!!.reviewState }
+
+  @Test
+  fun tapWordHighlightsBoxAndTapBoxSelectsWord() {
+    addPage(0, recognized(listOf("Bugün" to WordLevel.OK, "okla" to WordLevel.CHECK, "gittim" to WordLevel.OK)))
+    val vm = viewModel()
+    vm.selectWord(0, 1)
+    val selected = vm.idle()
+    assertEquals(WordRef(0, 1), selected.selected)
+    // The highlighted box is the selected word's own box on the page image.
+    assertEquals(rect(170f, 100f, 270f, 140f), selected.selectedQuad)
+    // A tap inside the third word's box selects it; a tap on empty paper clears the selection.
+    vm.selectBox(350f, 120f)
+    assertEquals(WordRef(0, 2), vm.idle().selected)
+    vm.selectBox(900f, 1300f)
+    assertNull(vm.idle().selected)
+  }
+
+  @Test
+  fun confirmRemovesFlagAndUpdatesCount() {
+    val row = addPage(0, recognized(listOf("okla" to WordLevel.CHECK, "xq" to WordLevel.UNREADABLE, "ev" to WordLevel.OK)))
+    val vm = viewModel()
+    assertEquals(2, vm.state.value.flags)
+    assertEquals(2, vm.state.value.totalFlags)
+    vm.selectWord(0, 0)
+    vm.confirm()
+    val after = vm.idle()
+    assertEquals(1, after.flags)
+    assertEquals(1, after.totalFlags)
+    assertEquals(WordLevel.OK, after.lines[0].words[0].level)
+    assertEquals("okla", after.lines[0].words[0].text)
+    assertEquals(WordLevel.OK, stored(row).lines[0].words[0].level)
+  }
+
+  @Test
+  fun suggestionNeverAppliedAutomatically() {
+    runBlocking { memory.record("okla", "okula") }
+    val row = addPage(0, recognized(listOf("okla" to WordLevel.CHECK)))
+    val vm = viewModel()
+    vm.selectWord(0, 0)
+    val state = vm.idle()
+    assertEquals(listOf("okla", "okula"), state.suggestions.map { it.text })
+    assertEquals("okla", state.lines[0].words[0].text)
+    assertEquals(WordLevel.CHECK, state.lines[0].words[0].level)
+    assertEquals("okla", stored(row).lines[0].words[0].text)
+    assertEquals(ReviewState.NOT_REVIEWED.name, reviewState(row))
+  }
+
+  @Test
+  fun applySuggestionRecordsCorrection() {
+    val row = addPage(0, recognized(listOf("sis" to WordLevel.CHECK, "var" to WordLevel.OK)))
+    runBlocking { lexicon.add("şiş", UserLexicon.SOURCE_ADDED) }
+    val vm = viewModel()
+    vm.selectWord(0, 0)
+    val offered = vm.idle().suggestions
+    val pick = offered.single { it.source == SuggestionSource.USER_WORD }
+    assertEquals("şiş", pick.text)
+    vm.applySuggestion(pick)
+    val after = vm.idle()
+    assertEquals("şiş", after.lines[0].words[0].text)
+    assertEquals(WordLevel.OK, after.lines[0].words[0].level)
+    assertEquals(0, after.flags)
+    assertEquals("şiş", stored(row).lines[0].words[0].text)
+    // The pair is remembered, so the same mistake is offered this correction next time.
+    assertEquals(listOf("şiş"), runBlocking { memory.suggestions("Sis") })
+  }
+
+  @Test
+  fun addToDictionaryRaisesLaterPages() {
+    addPage(0, recognized(listOf("Kadıköy" to WordLevel.CHECK)))
+    addPage(1, recognized(listOf("KADIKOY" to WordLevel.CHECK)))
+    val vm = viewModel()
+    vm.selectWord(0, 0)
+    vm.addToDictionary()
+    val first = vm.idle()
+    assertEquals(0, first.flags)
+    assertTrue(first.inDictionary)
+    assertTrue(runBlocking { lexicon.contains("KADIKÖY") })
+    // On the next page the recognizer's "KADIKOY" is offered the dictionary form, never applied.
+    vm.goToPage(1)
+    vm.selectWord(0, 0)
+    val second = vm.idle()
+    assertTrue(second.suggestions.any { it.text == "KADIKÖY" && it.source == SuggestionSource.USER_WORD })
+    assertEquals("KADIKOY", second.lines[0].words[0].text)
+  }
+
+  @Test
+  fun nextFlagCyclesAcrossPages() {
+    addPage(0, recognized(listOf("a" to WordLevel.OK, "b" to WordLevel.CHECK)))
+    addPage(1, recognized(listOf("c" to WordLevel.OK), listOf("d" to WordLevel.UNREADABLE)))
+    addPage(2, null)
+    addPage(3, recognized(listOf("e" to WordLevel.CHECK)))
+    val vm = viewModel()
+    vm.nextFlag()
+    assertEquals(0 to WordRef(0, 1), vm.idle().let { it.page to it.selected })
+    vm.nextFlag()
+    assertEquals(1 to WordRef(1, 0), vm.idle().let { it.page to it.selected })
+    vm.nextFlag()
+    assertEquals(3 to WordRef(0, 0), vm.idle().let { it.page to it.selected })
+    vm.nextFlag()
+    assertEquals(0 to WordRef(0, 1), vm.idle().let { it.page to it.selected })
+    assertEquals(4, vm.state.value.pageCount)
+    assertEquals(3, vm.state.value.totalFlags)
+  }
+
+  @Test
+  fun pageStateMovesNotReviewedPartialReviewed() {
+    val first = addPage(0, recognized(listOf("okla" to WordLevel.CHECK, "xq" to WordLevel.UNREADABLE)))
+    val clean = addPage(1, recognized(listOf("ev" to WordLevel.OK)))
+    val vm = viewModel()
+    assertEquals(ReviewState.NOT_REVIEWED, vm.state.value.reviewState)
+    assertEquals(ReviewState.NOT_REVIEWED.name, reviewState(first))
+    vm.selectWord(0, 0)
+    vm.confirm()
+    assertEquals(ReviewState.PARTIAL, vm.idle().reviewState)
+    assertEquals(ReviewState.PARTIAL.name, reviewState(first))
+    vm.selectWord(0, 1)
+    vm.editLine(0, "okla kalem")
+    assertEquals(ReviewState.REVIEWED, vm.idle().reviewState)
+    assertEquals(ReviewState.REVIEWED.name, reviewState(first))
+    // A page with nothing to check counts as reviewed once the user has seen it, not before.
+    assertEquals(ReviewState.NOT_REVIEWED.name, reviewState(clean))
+    vm.goToPage(1)
+    vm.idle()
+    assertEquals(ReviewState.REVIEWED.name, reviewState(clean))
+  }
+
+  @Test
+  fun editsPersistToRecognitionJson() {
+    val row = addPage(0, recognized(listOf("Bugün" to WordLevel.OK, "okla" to WordLevel.CHECK), listOf("gittim" to WordLevel.OK)))
+    val vm = viewModel()
+    vm.editLine(0, "Bugün okula")
+    vm.editLine(1, "eve gittim")
+    val state = vm.idle()
+    val saved = stored(row)
+    assertEquals(state.lines, saved.lines)
+    assertEquals(listOf("Bugün", "okula"), saved.lines[0].words.map { it.text })
+    assertEquals(rect(170f, 100f, 270f, 140f), saved.lines[0].words[1].quad)
+    assertEquals(listOf("eve", "gittim"), saved.lines[1].words.map { it.text })
+    assertEquals("handwriting-tr", saved.recognizerId)
+    assertEquals("latin-v5:1;t=0.8/0.45", saved.recognizerVersion)
+    // The correction is remembered, and the local error rate compares the first reading with the corrected text.
+    assertEquals(listOf("okula"), runBlocking { memory.suggestions("okla") })
+    val accuracy = state.accuracy!!
+    assertTrue(accuracy.cer > 0.0)
+    assertEquals(2.0 / 4, accuracy.wer, 1e-9)
+    // A new view model reads the saved words, not the first reading.
+    val reopened = viewModel()
+    assertEquals(saved.lines, reopened.state.value.lines)
+    assertFalse(File(repo.files.sessionDir(session.id), row.recognitionName + ".part").exists())
+  }
+
+  @Test
+  fun pagesWithoutRecognitionShowNoText() {
+    addPage(0, null)
+    val vm = viewModel()
+    val state = vm.state.value
+    assertTrue(state.loaded)
+    assertFalse(state.hasRecognition)
+    assertEquals(emptyList<RecognizedLine>(), state.lines)
+    vm.nextFlag()
+    assertNull(vm.idle().selected)
+  }
+}

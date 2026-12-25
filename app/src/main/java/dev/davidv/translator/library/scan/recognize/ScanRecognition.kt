@@ -14,6 +14,7 @@ import dev.davidv.translator.library.text.OcrQualityPack
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
+import uniffi.bindings.defaultHandwritingOptions
 
 /** What the export screen needs to know about text recognition and its pack. */
 interface RecognitionPacks {
@@ -51,8 +52,8 @@ data class PackDownload(
 
 /**
  * The recognizers of scan pages and the packs they need. Printed pages are read by
- * [PrintedRecognizer] with the book OCR engine; handwriting has no recognizer yet, so its pages
- * are written as images.
+ * [PrintedRecognizer] with the book OCR engine, handwriting by [HandwritingRecognizer] with the
+ * quality pack's Latin v5 recognizer and the user's own words ([userWords]).
  *
  * Printed recognition needs the catalog's Latin OCR pack (detector and default recognizer) or the
  * OCR quality pack (Latin v5, which reads Turkish best and also needs the detector). [download]
@@ -65,6 +66,7 @@ class ScanRecognition(
   private val indexJson: () -> String,
   private val downloads: DownloadManager,
   private val governor: EngineMemoryGovernor,
+  private val userWords: suspend () -> List<String> = { emptyList() },
 ) : RecognitionPacks {
   fun recognizer(kind: ScanKind): PageRecognizer? =
     when (kind) {
@@ -77,7 +79,14 @@ class ScanRecognition(
           governed = { call -> governor.use(HeavyEngine.OCR) { call() } },
           latinRecognizerInstalled = ::latinRecognizerInstalled,
         )
-      ScanKind.HANDWRITING -> null
+      ScanKind.HANDWRITING ->
+        HandwritingRecognizer(
+          models = models,
+          options = ::defaultHandwritingOptions,
+          userWords = userWords,
+          packBytes = ::packBytes,
+          governed = { call -> governor.use(HeavyEngine.OCR) { call() } },
+        )
     }
 
   override fun availability(kind: ScanKind): Availability = recognizer(kind)?.availability() ?: Availability.Unsupported

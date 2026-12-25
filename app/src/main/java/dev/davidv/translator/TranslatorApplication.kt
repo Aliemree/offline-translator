@@ -62,6 +62,9 @@ import dev.davidv.translator.library.scan.export.ScanExportRunner
 import dev.davidv.translator.library.scan.export.ScanExportService
 import dev.davidv.translator.library.scan.export.ScanExporter
 import dev.davidv.translator.library.scan.files.MetadataStripper
+import dev.davidv.translator.library.scan.lexicon.CorrectionMemory
+import dev.davidv.translator.library.scan.lexicon.SuggestionEngine
+import dev.davidv.translator.library.scan.lexicon.UserLexicon
 import dev.davidv.translator.library.scan.recognize.Availability
 import dev.davidv.translator.library.scan.recognize.PageRecognizer
 import dev.davidv.translator.library.scan.recognize.RecognitionPacks
@@ -129,7 +132,25 @@ class TranslatorApplication :
       indexJson = { catalogRepository.currentIndexJson() },
       downloads = downloadManager,
       governor = engineGovernor,
+      userWords = { handwritingWords.all() },
     )
+  }
+
+  /** Words the user taught the handwriting recognizer; kept in the app database on the device. */
+  val handwritingWords: UserLexicon by lazy { UserLexicon(OkumaHaneDatabase.get(this).userWordDao(), System::currentTimeMillis) }
+
+  /** The user's corrections of recognized handwriting; kept in the app database on the device. */
+  val handwritingCorrections: CorrectionMemory by lazy {
+    CorrectionMemory(OkumaHaneDatabase.get(this).correctionDao(), System::currentTimeMillis)
+  }
+
+  /** Suggestions on the handwriting review screen; no word list is installed yet. */
+  val handwritingSuggestions: SuggestionEngine by lazy { SuggestionEngine(handwritingCorrections, handwritingWords) { null } }
+
+  /** Deletes the user's handwriting dictionary and correction memory ("Delete handwriting data"). */
+  suspend fun clearHandwritingData() {
+    handwritingWords.clear()
+    handwritingCorrections.clear()
   }
 
   /**
