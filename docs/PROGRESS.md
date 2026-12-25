@@ -804,3 +804,22 @@ Kaynak: `.superpowers/sdd/2026-12-23-m3-m4-narration/` (defter, görev raporlar�
 - Testler: birim/Robolectric tam koşu 1922 test, 1 hata (`LicenseIndexTest.rustCratesMatchCargoLock`; `Cargo.lock` d73e4edf'de değişti, lisans dizini yenilenmedi; bu görevle ilgisiz). Osmanlıca yönlendirme testleri bozuk kodla (mutasyon) 10 kırmızı, düzeltilmiş kodla yeşil. Rust `ota::` 179 geçti / 7 yok sayıldı; `ota_eval` 26; `scan::handwriting` 35. ktlint 0, minSdk grep boş, `Cargo.lock` `+name` 0.
 - Tur (emülatör 5558, tablet yatay; cihaz değil), `~/OkumaHane-ekranlar/osmanlica/task-9/` 12 görüntü: Rübâb-ı Şikeste (1910, IA) s. 28'in gizli OCR katmanı kapıdan geçmedi (Arap payı 0,81, sayfa görüntüsü üstünde); tanıyıcı yokken katman "OCR paketi kurulursa daha iyi okunur" notuyla kaldı. Mecelle (1887, IA) kitabında "Paketi indir" üç dosyayı indirdi; s. 20–23 Osmanlıca tanıyıcıyla okundu (`ota:arabic-v5`, sayfa başına 110–124 kelime düzeyi). Rübâb s. 28 kurulumdan sonra yeniden okundu. Telefon dikey, `fontScale` 1,3/2,0 ve TalkBack bu görevde yeni arayüz olmadığı için koşulmadı (Task 13/15/17).
 - Açık: çok sütunlu sayfada sütun koruması yok (aşağıda DECISIONS); Osmanlıca OCR sayfasında üst bilgi/sayfa numarası ayrılmıyor; kelime düzeyleri henüz panelde gösterilmiyor (Task 13/15).
+
+## 2026-12-25 — M5–M7 Task 14: 4 GB bellek bütçesi doğrulaması (birim + emülatör 5560, API 35, 3 GB RAM; cihaz değil; Tab A9 bekliyor)
+- Bellek ajanının işi develop'ta: `PageBitmapCache.halve()/restore()` (04fff787), `EngineMemoryGovernor` ve `release_book_ocr_cache`. Önbellek katmanına dokunulmadı.
+- `MemoryBudgetTest` 5/5 (Robolectric; `android.util.LruCache` için). Sayfa önbelleği bellek sınıfı 192–512 MB'ta 16–64 MiB arasında kalır; yarılama tam geri gelir, iç içe yarılama aynı sayıda geri alma ister. Mutasyon (üst sınır 96 MiB, geri almada 1 bayt eksik) 4/5 kırmızı. `PageBitmapCacheTest` 3/3.
+- `tools/perf/mem_scenarios.sh <cihaz> <paket> [S1..S5]`: saniyede bir `dumpsys meminfo` TOTAL PSS ve Native Heap tepe değeri, CSV. Senaryo bir sürücü betiğiyle (`DRIVER_DIR/S<n>.sh`) ya da elle yürütülür. S5 sistemin reddettiği düzeyi NOT_SENT, hazırlığı başarısız sürücüyü DRIVER_FAILED yazar.
+- Ölçüm emülatör 5560'ta (3 GB RAM, `heapgrowthlimit` 192m; 4 GB'tan sıkı). 4 GB AVD çalışmıyordu; RAM yetersizliği yüzünden yenisi açılmadı.
+
+| Senaryo | Ne yapıldı | Tepe TOTAL PSS | Tepe Native | Bütçe | Sonuç |
+|---|---|---|---|---|---|
+| S1 | Jekyll (81 s.), çeviri paneli açık, anlatım çalıyor, 10 sayfa ileri | 584 MB | 434 MB | 900 MB | uygun |
+| S2 | anlatım duraklatılmış, canlı kamera çevirisi 1 dk, "Dondur ve çevir" | 432 MB | 271 MB | 900 MB | uygun |
+| S3 | tarayıcı 50 sayfa çekim / "PDF yap" (Resim + metin, 50 sayfa OCR) | 222 / 352 MB | 76 / 197 MB | 900 MB | uygun |
+| S4 | Osmanlıca kitap + panel | — | — | 900 MB | bekliyor (Osmanlıca paneli henüz develop'ta değil) |
+| S5 | taranmış Pinocchio, OCR yüklü; RUNNING_CRITICAL sonra HOME + BACKGROUND | 687 → 181 → 168 MB | — | düşüş ≥ 5,9 MB | uygun (düşüş 519 MB) |
+
+- S5 günlüğü: RUNNING_CRITICAL'da `Released [OCR]; native heap 200 MiB`, ardından `Released [TRANSLATION, SPEECH]; native heap 55 MiB`. OCR modeli diskte 7,4 MB; bellekteki OCR payı bundan çok büyüktür (çalışma alanı ve sayfa görüntüleri).
+- Aşım yok; kod düzeltmesi yok. CSV: `$S/m57/mem.csv`. Ekranlar: `~/OkumaHane-ekranlar/m5-m7/14-bellek` (5 PNG).
+- Gözlem: emülatörde S5 hazırlığında süreç ana ekranda açılınca çeviri (es, tr) ve ses motoru da yüklü bulundu (yeni süreçte ~300 MB). Bütçe içinde; nedeni bu görevde araştırılmadı.
+- Açık: S4 Osmanlıca lane'i paneli bitirince; Tab A9 değerleri TEST_PLAN'da bekliyor.

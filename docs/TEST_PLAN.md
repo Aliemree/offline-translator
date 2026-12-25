@@ -92,6 +92,8 @@ Her madde bekliyor. Emülatör sonuçları cihaz kanıtı değildir. Sonuçlar `
 - [ ] Paylaşılan görüntü başka uygulamada (Galeri/WhatsApp) açılıyor; çeviri ekranından çıkınca kopya siliniyor — bekliyor
 - [ ] Anlatım çalarken kamerayı aç: "Kamera açıkken sesli okuma duraklatıldı. Kitaba dönünce "Sesli oku" düğmesine dokunun." notu, çıkınca anlatım kendiliğinden başlamaz — bekliyor
 - [ ] Anlatım sırasında kamera ve fotoğraf OCR (4 GB): `dumpsys meminfo` tepe değeri ve uygulama sağlığı — bekliyor
+- [ ] Tab A9 (4 GB): `tools/perf/mem_scenarios.sh <seri> dev.aliemree.okumahane S1 S2 S3 S4 S5`; S1–S4 tepe TOTAL PSS ≤ 900 MB, S5 düşüşü ≥ OCR modelinin %80'i (emülatör 5560, 3 GB: S1 584, S2 432, S3 352, S5 687 → 168 MB) — bekliyor
+- [ ] S4 Osmanlıca kitap + panel bellek ölçümü (emülatör ve Tab A9) — bekliyor
 ### Pano, paylaşım ve uzun metin (M5–M7 Task 4)
 - [ ] Tab A9: 50 000 karakterlik metni başka uygulamadan "OkumaHane ile çevir" (PROCESS_TEXT); açılır pencere donmadan açılır, çeviri kaydırılır — emülatörde geçti, cihazda bekliyor
 - [ ] Tab A9: uzun çeviride (4 000+ karakter) seçim ve sözlük parça içinde çalışır; "Çeviriyi kopyala" tamamını kopyalar — bekliyor
