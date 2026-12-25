@@ -51,8 +51,8 @@ import dev.davidv.translator.library.scan.recognize.RecognizedPageJson
 import dev.davidv.translator.library.scan.review.ReviewContent
 import dev.davidv.translator.library.scan.review.ReviewScreen
 import dev.davidv.translator.library.scan.review.ReviewUiState
-import dev.davidv.translator.library.scan.review.RewriteState
 import dev.davidv.translator.library.scan.review.ReviewViewModel
+import dev.davidv.translator.library.scan.review.RewriteState
 import dev.davidv.translator.library.scan.review.SavedLine
 import dev.davidv.translator.library.scan.review.WordRef
 import dev.davidv.translator.library.scan.session.AddPageResult
@@ -313,7 +313,8 @@ class ReviewScreenTest {
   fun updateOffersStopOnlyWhileItCanStop() {
     var state by mutableStateOf(staticState().copy(hasBook = true, rewrite = RewriteState.RUNNING, rewriteStoppable = true))
     compose.setContent {
-      Box(Modifier.requiredSize(1280.dp, 800.dp)) { ReviewContent(state, {}, { _, _ -> }, { _, _ -> }, {}, {}, {}, { _, _ -> }, {}, {}) }
+      // The device's own window, so the bar at the top is on screen.
+      ReviewContent(state, {}, { _, _ -> }, { _, _ -> }, {}, {}, {}, { _, _ -> }, {}, {})
     }
     compose.onNodeWithTag("review-rewriting").assertIsDisplayed()
     compose.onNodeWithTag("review-rewrite-cancel").assertIsDisplayed()
