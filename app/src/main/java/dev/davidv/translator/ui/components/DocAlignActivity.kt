@@ -139,7 +139,7 @@ class DocAlignActivity : ComponentActivity() {
       contentResolver.openOutputStream(outputUri)?.use { stream ->
         out.compress(Bitmap.CompressFormat.JPEG, 92, stream)
       } ?: run {
-        Log.e(TAG, "openOutputStream returned null for $outputUri")
+        Log.e(TAG, "openOutputStream returned null for the crop output")
         return false
       }
       out.recycle()

@@ -34,7 +34,6 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.CAMERA" />
-    <uses-permission android:name="android.permission.FLASHLIGHT" />
 
     <application
         android:name=".TranslatorApplication"
@@ -339,10 +338,13 @@
                 android:resource="@xml/voice_interaction_service" />
         </service>
 
+        <!-- Only the system binds the session service, so it carries the same bind permission as
+             the interaction service. -->
         <service
             android:name=".assistantOverlay.TranslatorVoiceInteractionSessionService"
             android:exported="true"
-            android:directBootAware="true" />
+            android:directBootAware="true"
+            android:permission="android.permission.BIND_VOICE_INTERACTION" />
 
         <service
             android:name=".assistantOverlay.TranslatorRecognitionService"

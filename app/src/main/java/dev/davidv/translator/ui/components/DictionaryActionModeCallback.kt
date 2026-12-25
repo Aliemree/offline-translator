@@ -118,7 +118,7 @@ class DictionaryActionModeCallback(
     mode: ActionMode?,
     item: MenuItem?,
   ): Boolean {
-    Log.d("DictionaryActionMode", "Clicked '${item?.itemId}' == '${item?.title}'")
+    Log.d("DictionaryActionMode", "Clicked '${item?.itemId}'")
     return when (item?.itemId) {
       DICTIONARY_ID -> {
         val selected = selectedText().orEmpty()

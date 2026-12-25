@@ -136,7 +136,7 @@ private fun deleteTemporaryImageUri(
       else -> false
     }
   } catch (e: Exception) {
-    Log.w("ImageCapture", "Failed to delete temporary image URI: $uri", e)
+    Log.w("ImageCapture", "Failed to delete a temporary image", e)
     false
   }
 
@@ -266,7 +266,7 @@ fun rememberImageSourceActions(
     if (isRemoteUri(sourceUri)) {
       deleteTemporaryImageUri(context, destUri)
       pendingImport.value = null
-      Log.w("ImageCrop", "Remote image crop is unsupported: $sourceUri")
+      Log.w("ImageCrop", "Remote image crop is unsupported")
       Toast.makeText(context, context.getString(R.string.image_no_crop_remote), Toast.LENGTH_SHORT).show()
       return
     }
@@ -288,7 +288,7 @@ fun rememberImageSourceActions(
         val cropOutputUri = createTemporaryImageUri(context, "cropped_image")
         val ownScratch = deletableCropSource(context, incoming)
         pendingImport.value = PendingImageImport(sourceUri = ownScratch, cropOutputUri = cropOutputUri)
-        Log.d("SharedImage", "Launching crop for shared URI: $uri")
+        Log.d("SharedImage", "Launching crop for a shared image")
         launchCrop(uri, cropOutputUri)
       }
     }
@@ -299,7 +299,7 @@ fun rememberImageSourceActions(
       if (uri != null) {
         val cropOutputUri = createTemporaryImageUri(context, "cropped_image")
         pendingImport.value = PendingImageImport(sourceUri = null, cropOutputUri = cropOutputUri)
-        Log.d("PhotoPicker", "Selected URI: $uri")
+        Log.d("PhotoPicker", "Image selected")
         launchCrop(uri, cropOutputUri)
       } else {
         Log.d("PhotoPicker", "No media selected")
@@ -313,7 +313,7 @@ fun rememberImageSourceActions(
         if (imageUri != null) {
           val cropOutputUri = createTemporaryImageUri(context, "cropped_image")
           pendingImport.value = PendingImageImport(sourceUri = null, cropOutputUri = cropOutputUri)
-          Log.d("Gallery", "Selected URI: $imageUri")
+          Log.d("Gallery", "Image selected")
           launchCrop(imageUri, cropOutputUri)
         } else {
           Log.d("Gallery", "No image selected")
@@ -324,7 +324,7 @@ fun rememberImageSourceActions(
   val pickFromFiles =
     rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
       if (uri != null) {
-        Log.d("FilePicker", "Selected URI: $uri")
+        Log.d("FilePicker", "File selected")
         if (isImageUri(context, uri)) {
           val cropOutputUri = createTemporaryImageUri(context, "cropped_image")
           pendingImport.value = PendingImageImport(sourceUri = null, cropOutputUri = cropOutputUri)

@@ -222,7 +222,7 @@ class DocumentTranslationService : Service() {
         }
       Log.i(
         "DocumentTranslationService",
-        "${if (cancelRequested.get()) "Cancelled" else "Translated"} ${request.fileName} from ${from.code} to ${to.code} in ${elapsedMs}ms",
+        "${if (cancelRequested.get()) "Cancelled" else "Translated"} task ${request.taskId} from ${from.code} to ${to.code} in ${elapsedMs}ms",
       )
 
       if (cancelRequested.get()) return
@@ -254,7 +254,7 @@ class DocumentTranslationService : Service() {
         }
     } catch (e: Exception) {
       if (cancelRequested.get()) {
-        Log.i("DocumentTranslationService", "Cancelled ${request.fileName}")
+        Log.i("DocumentTranslationService", "Cancelled task ${request.taskId}")
         return
       }
       Log.e("DocumentTranslationService", "Document translation failed", e)

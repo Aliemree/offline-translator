@@ -45,7 +45,7 @@ class ImageProcessor(
         else -> false
       }
     } catch (e: Exception) {
-      Log.w("ImageProcessor", "Failed to delete temporary image URI: $uri", e)
+      Log.w("ImageProcessor", "Failed to delete a temporary image", e)
       false
     }
 
