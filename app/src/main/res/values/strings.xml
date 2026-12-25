@@ -477,6 +477,8 @@
     <string name="share_pdf_title">What do you want to do with this PDF?</string>
     <string name="share_pdf_read">Add to library and read</string>
     <string name="share_pdf_translate">Translate document</string>
+    <string name="share_document_not_book_title">This document cannot be added to the library</string>
+    <string name="share_document_not_book_message">The library opens PDF files. You can translate this EPUB or ODT document; the translation is saved as a new file.</string>
     <string name="pane_loading_text">Preparing page text…</string>
     <string name="pane_loading_language">Detecting the book\'s language…</string>
     <string name="pane_loading_translation">Translating…</string>

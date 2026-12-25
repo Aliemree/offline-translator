@@ -30,6 +30,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.lifecycle.ViewModelProvider
 import dev.davidv.translator.browser.BrowserActivity
 import dev.davidv.translator.library.home.startScreenForLaunch
+import dev.davidv.translator.library.isNonPdfBookUri
 import dev.davidv.translator.library.isPdfUri
 import dev.davidv.translator.ui.TranslatorViewModel
 import dev.davidv.translator.ui.TranslatorViewModelFactory
@@ -100,6 +101,7 @@ class MainActivity : ComponentActivity() {
   private var sharedDocumentUri: Uri? = null
   private var viewedPdfUri: Uri? = null
   private var sharedPdfUri: Uri? = null
+  private var sharedNonPdfBookUri: Uri? = null
   private var openLanguageManager: Boolean = false
   private var bookToOpen: String? = null
   private lateinit var viewModel: TranslatorViewModel
@@ -142,6 +144,7 @@ class MainActivity : ComponentActivity() {
       sharedImageUri?.let { viewModel.setSharedImageUri(it) }
       sharedDocumentUri?.let { viewModel.documents.importShared(it) }
       sharedPdfUri?.let { viewModel.offerSharedPdf(it) }
+      sharedNonPdfBookUri?.let { viewModel.offerSharedNonPdfBook(it) }
     }
     if (delivery == LaunchDelivery.ALL) {
       viewedPdfUri?.let { viewModel.importAndOpen(it) }
@@ -154,6 +157,7 @@ class MainActivity : ComponentActivity() {
     sharedDocumentUri = null
     viewedPdfUri = null
     sharedPdfUri = null
+    sharedNonPdfBookUri = null
     bookToOpen = null
     if (openLanguageManager) {
       viewModel.requestLanguageManager()
@@ -212,6 +216,10 @@ class MainActivity : ComponentActivity() {
         viewModel.offerSharedPdf(it)
         sharedPdfUri = null
       }
+      sharedNonPdfBookUri?.let {
+        viewModel.offerSharedNonPdfBook(it)
+        sharedNonPdfBookUri = null
+      }
       bookToOpen?.let {
         viewModel.openBook(it)
         bookToOpen = null
@@ -243,11 +251,14 @@ class MainActivity : ComponentActivity() {
             // EXTRA_STREAM carries both shared images (→ crop) and shared documents
             // (→ the document drawer); route by MIME so a pdf/odt/txt/epub doesn't
             // get sent to the image cropper.
-            // A PDF can be read in the library or translated, so the user chooses.
+            // A PDF can be read in the library or translated, so the user chooses. An EPUB or
+            // ODT cannot be read in the library; a dialog says so and offers translation.
             if (isImageUri(this, payload.uri)) {
               sharedImageUri = payload.uri
             } else if (isPdfUri(this, payload.uri, intent.type)) {
               sharedPdfUri = payload.uri
+            } else if (isNonPdfBookUri(this, payload.uri, intent.type)) {
+              sharedNonPdfBookUri = payload.uri
             } else {
               sharedDocumentUri = payload.uri
             }

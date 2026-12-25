@@ -95,6 +95,8 @@ import dev.davidv.translator.R
 import dev.davidv.translator.ReadonlyPopupSize
 import dev.davidv.translator.SupportKind
 import dev.davidv.translator.encodeVoiceOverride
+import dev.davidv.translator.library.SharedDocumentNotABookDialog
+import dev.davidv.translator.library.SharedPdfChoiceDialog
 import dev.davidv.translator.library.home.HOME_ROUTE
 import dev.davidv.translator.library.home.HomeScreen
 import dev.davidv.translator.library.home.PackOffer
@@ -502,6 +504,13 @@ fun TranslatorApp(
       onRead = { viewModel.chooseSharedPdfAction(addToLibrary = true) },
       onTranslate = { viewModel.chooseSharedPdfAction(addToLibrary = false) },
       onDismiss = viewModel::dismissSharedPdf,
+    )
+  }
+  val pendingSharedNonPdfBook by viewModel.pendingSharedNonPdfBook.collectAsState()
+  if (pendingSharedNonPdfBook != null) {
+    SharedDocumentNotABookDialog(
+      onTranslate = viewModel::translateSharedNonPdfBook,
+      onDismiss = viewModel::dismissSharedNonPdfBook,
     )
   }
 
@@ -1233,25 +1242,6 @@ fun TranslatorApp(
       }
     }
   }
-}
-
-/** Lets the user read a shared PDF from the library or translate it as a document. */
-@Composable
-private fun SharedPdfChoiceDialog(
-  onRead: () -> Unit,
-  onTranslate: () -> Unit,
-  onDismiss: () -> Unit,
-) {
-  AlertDialog(
-    onDismissRequest = onDismiss,
-    title = { Text(stringResource(R.string.share_pdf_title)) },
-    confirmButton = {
-      TextButton(onClick = onRead) { Text(stringResource(R.string.share_pdf_read)) }
-    },
-    dismissButton = {
-      TextButton(onClick = onTranslate) { Text(stringResource(R.string.share_pdf_translate)) }
-    },
-  )
 }
 
 /** The first screen of [TranslatorApp]: the library-first home, the translator or the live camera. */

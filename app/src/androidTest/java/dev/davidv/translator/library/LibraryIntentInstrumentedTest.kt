@@ -6,6 +6,8 @@ import android.content.Intent
 import android.net.Uri
 import android.os.SystemClock
 import android.view.accessibility.AccessibilityWindowInfo
+import androidx.compose.ui.test.assertHeightIsAtLeast
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
@@ -13,6 +15,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
@@ -147,6 +150,51 @@ class LibraryIntentInstrumentedTest {
     composeRule.waitUntil(TIMEOUT_MS) { textCount(context.getString(R.string.share_pdf_title)) == 0 }
     assertEquals(0, bookCount())
     scenario.onActivity { viewModel.documents.dismissPending() }
+  }
+
+  @Test
+  fun sendPdfCancelLeavesNothingBehind() {
+    val scenario = launch(sendIntent(pdfUri(pages = 3)))
+    val viewModel = translatorViewModel(scenario)
+
+    waitForText(context.getString(R.string.share_pdf_title))
+    composeRule.onNodeWithTag("share-pdf-cancel").assertHeightIsAtLeast(48.dp).performClick()
+
+    composeRule.waitUntil(TIMEOUT_MS) { textCount(context.getString(R.string.share_pdf_title)) == 0 }
+    assertNull(viewModel.pendingSharedPdf.value)
+    assertNull(viewModel.documents.pendingDocument.value)
+    assertEquals(0, bookCount())
+  }
+
+  @Test
+  fun sendEpubSaysTheLibraryCannotOpenItAndOffersTranslation() {
+    val epub = File(shareDir, "Roman.epub").apply { writeBytes(byteArrayOf(0x50, 0x4b, 0x03, 0x04)) }
+    val scenario = launch(sendIntent(contentUri(epub), "application/epub+zip"))
+    val viewModel = translatorViewModel(scenario)
+
+    waitForText(context.getString(R.string.share_document_not_book_title))
+    composeRule.onNodeWithText(context.getString(R.string.share_document_not_book_message)).assertIsDisplayed()
+    composeRule.onNodeWithTag("share-document-translate").performClick()
+
+    composeRule.waitUntil(TIMEOUT_MS) { viewModel.documents.pendingDocument.value != null }
+    assertEquals("Roman.epub", viewModel.documents.pendingDocument.value?.displayName)
+    assertNull(viewModel.pendingSharedNonPdfBook.value)
+    assertEquals(0, bookCount())
+    scenario.onActivity { viewModel.documents.dismissPending() }
+  }
+
+  @Test
+  fun sendOdtCancelLeavesNothingBehind() {
+    val odt = File(shareDir, "Notlar.odt").apply { writeBytes(byteArrayOf(0x50, 0x4b, 0x03, 0x04)) }
+    val scenario = launch(sendIntent(contentUri(odt), "application/vnd.oasis.opendocument.text"))
+    val viewModel = translatorViewModel(scenario)
+
+    waitForText(context.getString(R.string.share_document_not_book_title))
+    composeRule.onNodeWithTag("share-document-cancel").performClick()
+
+    composeRule.waitUntil(TIMEOUT_MS) { textCount(context.getString(R.string.share_document_not_book_title)) == 0 }
+    assertNull(viewModel.pendingSharedNonPdfBook.value)
+    assertNull(viewModel.documents.pendingDocument.value)
   }
 
   @Test
@@ -290,10 +338,13 @@ class LibraryIntentInstrumentedTest {
       .setDataAndType(uri, type)
       .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
 
-  private fun sendIntent(uri: Uri): Intent =
+  private fun sendIntent(
+    uri: Uri,
+    type: String = PDF_MIME,
+  ): Intent =
     Intent(context, MainActivity::class.java)
       .setAction(Intent.ACTION_SEND)
-      .setType(PDF_MIME)
+      .setType(type)
       .putExtra(Intent.EXTRA_STREAM, uri)
       .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
 

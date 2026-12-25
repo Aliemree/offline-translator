@@ -130,7 +130,8 @@ class TranslatorViewModel(
    * True while a share still waits for the user: an image no crop has taken, a document whose
    * translation sheet is open or still being copied, or a PDF whose read-or-translate choice is open.
    */
-  fun shareWaiting(): Boolean = sharedImagesWaiting.get() > 0 || documents.shareWaiting() || _pendingSharedPdf.value != null
+  fun shareWaiting(): Boolean =
+    sharedImagesWaiting.get() > 0 || documents.shareWaiting() || _pendingSharedPdf.value != null || _pendingSharedNonPdfBook.value != null
 
   // Deep link from the system TTS settings ("install voice data"). Conflated so a
   // request raised before the UI is listening is still delivered, exactly once.
@@ -155,6 +156,10 @@ class TranslatorViewModel(
   // activity's view model, which is also as long as the sender's read grant on the URI lasts.
   private val _pendingSharedPdf = MutableStateFlow<Uri?>(null)
   val pendingSharedPdf: StateFlow<Uri?> = _pendingSharedPdf.asStateFlow()
+
+  // A shared EPUB or ODT waiting for the reader to choose translation or nothing.
+  private val _pendingSharedNonPdfBook = MutableStateFlow<Uri?>(null)
+  val pendingSharedNonPdfBook: StateFlow<Uri?> = _pendingSharedNonPdfBook.asStateFlow()
 
   init {
     viewModelScope.launch {
@@ -242,6 +247,21 @@ class TranslatorViewModel(
 
   fun dismissSharedPdf() {
     _pendingSharedPdf.value = null
+  }
+
+  fun offerSharedNonPdfBook(uri: Uri) {
+    _pendingSharedNonPdfBook.value = uri
+  }
+
+  /** Hands the pending EPUB or ODT to the document translation flow, on the translator screen. */
+  fun translateSharedNonPdfBook() {
+    val uri = _pendingSharedNonPdfBook.getAndUpdate { null } ?: return
+    documents.importShared(uri)
+    requestTranslator()
+  }
+
+  fun dismissSharedNonPdfBook() {
+    _pendingSharedNonPdfBook.value = null
   }
 
   fun setModalVisible(visible: Boolean) {

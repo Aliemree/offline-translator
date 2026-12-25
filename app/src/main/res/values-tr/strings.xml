@@ -439,6 +439,8 @@
     <string name="share_pdf_title">Bu PDF ile ne yapmak istersiniz?</string>
     <string name="share_pdf_read">Kitaplığa ekle ve oku</string>
     <string name="share_pdf_translate">Belgeyi çevir</string>
+    <string name="share_document_not_book_title">Bu belge kitaplığa eklenemez</string>
+    <string name="share_document_not_book_message">Kitaplık PDF dosyalarını açar. Bu EPUB veya ODT belgesini çevirebilirsiniz; çeviri yeni bir dosya olarak kaydedilir.</string>
     <string name="pane_loading_text">Sayfa metni hazırlanıyor…</string>
     <string name="pane_loading_language">Kitap dili belirleniyor…</string>
     <string name="pane_loading_translation">Çevriliyor…</string>

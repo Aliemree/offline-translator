@@ -49,4 +49,20 @@ class PdfIntentsTest {
     }
     assertFalse(queried)
   }
+
+  @Test
+  fun epubAndOdtAreDocumentsTheLibraryCannotOpen() {
+    assertTrue(looksLikeNonPdfBook("application/epub+zip", null) { null })
+    assertTrue(looksLikeNonPdfBook(null, "application/vnd.oasis.opendocument.text") { null })
+    assertTrue(looksLikeNonPdfBook("application/octet-stream", null) { "Roman.EPUB" })
+    assertTrue(looksLikeNonPdfBook(null, null) { "notlar.odt" })
+  }
+
+  @Test
+  fun pdfSubtitlesAndOtherTypesAreNotNonPdfBooks() {
+    assertFalse(looksLikeNonPdfBook("application/pdf", null) { "kitap.epub" })
+    assertFalse(looksLikeNonPdfBook("application/x-subrip", null) { null })
+    assertFalse(looksLikeNonPdfBook("text/plain", null) { "kitap.epub" })
+    assertFalse(looksLikeNonPdfBook(null, null) { "kitap.pdf" })
+  }
 }
