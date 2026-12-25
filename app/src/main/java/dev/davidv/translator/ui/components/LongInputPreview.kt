@@ -17,21 +17,31 @@
 
 package dev.davidv.translator.ui.components
 
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.dp
 import dev.davidv.translator.R
@@ -48,7 +58,9 @@ const val INPUT_PREVIEW_EDIT_TOOL_TAG = "input-preview-edit-tool"
  * whole text on the main thread whenever it is created, which for tens of thousands of characters
  * freezes the screen on opening and on every rotation; the pieces in a lazy list lay out only what
  * is on screen. Text can still be selected, copied and looked up in the dictionary piece by piece,
- * and [onEdit] switches to the editable field when the reader asks for it.
+ * and [onEdit] switches to the editable field when the reader asks for it. While [opening] is
+ * true the edit button gives way to a wait note, shown before the field's first full layout holds
+ * the screen. [transliteration] is shown after the text, as the editable field shows it.
  */
 @Composable
 internal fun LongInputPreview(
@@ -59,6 +71,8 @@ internal fun LongInputPreview(
   onDictionaryLookup: (String) -> Unit,
   onEdit: () -> Unit,
   modifier: Modifier = Modifier,
+  opening: Boolean = false,
+  transliteration: String? = null,
 ) {
   val context = LocalContext.current
   val chunks = remember(text) { outputChunks(text) }
@@ -66,6 +80,10 @@ internal fun LongInputPreview(
   val textColor = MaterialTheme.colorScheme.onSurface.toArgb()
   val highlightColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.35f).toArgb()
   val length = remember(text) { NumberFormat.getIntegerInstance().format(text.length) }
+  // A stable lookup keeps each piece's selection callback across recompositions of the caller,
+  // which passes a new lambda each time.
+  val currentLookup by rememberUpdatedState(onDictionaryLookup)
+  val lookup: (String) -> Unit = remember { { word -> currentLookup(word) } }
 
   // The note and the edit button are the list's first item, so they scroll with the text. A popup
   // can leave the input card only a line or two of height (landscape, large font); the card
@@ -78,23 +96,43 @@ internal fun LongInputPreview(
           style = MaterialTheme.typography.bodyMedium,
           color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        FilledTonalButton(
-          onClick = onEdit,
-          modifier = Modifier.padding(top = 4.dp).heightIn(min = 48.dp).testTag(INPUT_PREVIEW_EDIT_TAG),
-        ) {
-          Text(stringResource(R.string.long_input_edit))
+        if (opening) {
+          Row(
+            modifier =
+              Modifier
+                .padding(top = 4.dp)
+                .heightIn(min = 48.dp)
+                .semantics { liveRegion = LiveRegionMode.Polite },
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+          ) {
+            CircularProgressIndicator(modifier = Modifier.size(24.dp), strokeWidth = 3.dp)
+            Text(
+              text = stringResource(R.string.long_input_opening),
+              style = MaterialTheme.typography.bodyLarge,
+              color = MaterialTheme.colorScheme.onSurface,
+            )
+          }
+        } else {
+          FilledTonalButton(
+            onClick = onEdit,
+            modifier = Modifier.padding(top = 4.dp).heightIn(min = 48.dp).testTag(INPUT_PREVIEW_EDIT_TAG),
+          ) {
+            Text(stringResource(R.string.long_input_edit))
+          }
         }
       }
     }
     items(chunks.size) { index ->
       val chunk = chunks[index]
       val offset = chunk.first
+      val piece = remember(text, chunk) { text.substring(chunk) }
       val callback =
-        remember(onDictionaryLookup, pieceSelection) {
-          DictionaryActionModeCallback(context, onDictionaryLookup, onSelectionStart = pieceSelection::onSelectionStart)
+        remember(lookup, pieceSelection) {
+          DictionaryActionModeCallback(context, lookup, onSelectionStart = pieceSelection::onSelectionStart)
         }
       OutputTextView(
-        text = text.substring(chunk),
+        text = piece,
         fontSize = textStyle.fontSize.value,
         textColor = textColor,
         highlightColor = highlightColor,
@@ -106,6 +144,15 @@ internal fun LongInputPreview(
         description = null,
         viewTag = INPUT_PREVIEW_TEXTVIEW_TAG,
       )
+    }
+    if (transliteration != null) {
+      item {
+        TransliterationText(
+          text = transliteration,
+          mainStyle = textStyle,
+          modifier = Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 20.dp),
+        )
+      }
     }
   }
 }

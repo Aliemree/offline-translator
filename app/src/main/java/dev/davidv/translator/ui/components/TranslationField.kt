@@ -317,7 +317,9 @@ internal fun OutputTextView(
       }
     },
     update = { textView ->
-      textView.text = text
+      // Setting the text, even an equal one, clears the reader's selection and lays the view
+      // out again; a recomposition that changes something else must keep both.
+      if (textView.text.toString() != text) textView.text = text
       textView.textSize = fontSize
       textView.wordTapListener = onWordTap
       // Toggle selection off/on before re-applying the selection callback,

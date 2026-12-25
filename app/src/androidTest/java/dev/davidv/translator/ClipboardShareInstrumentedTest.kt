@@ -52,6 +52,7 @@ import dev.davidv.translator.library.TestPdfs
 import dev.davidv.translator.library.reader.flowSentences
 import dev.davidv.translator.library.reader.longClickFlowSentence
 import dev.davidv.translator.ui.TranslatorViewModel
+import dev.davidv.translator.ui.components.INPUT_PREVIEW_TAG
 import dev.davidv.translator.ui.components.LONG_OUTPUT_CHARS
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -298,6 +299,51 @@ class ClipboardShareInstrumentedTest {
     )
   }
 
+  /**
+   * A 50 000-character text pasted into the empty field through its context menu (the path the
+   * long-press "Paste" and a keyboard clipboard chip take) is shown as the read-only preview, and
+   * after a rotation no view holds the whole text.
+   */
+  @Test
+  fun longPasteIntoTheFieldStaysPreviewedAcrossRotation() {
+    val text = longSpanishText(LONG_TEXT_CHARS)
+    setClipboard(text)
+    val scenario = launchMain()
+    val viewModel = translatorViewModel(scenario)
+    waitForDescription(context.getString(R.string.a11y_main_screen))
+    var activity: Activity? = null
+    scenario.onActivity { activity = it }
+    val main = checkNotNull(activity)
+
+    instrumentation.runOnMainSync {
+      val field = checkNotNull(editTexts(main).singleOrNull()) { "one input field" }
+      field.requestFocus()
+      assertTrue("paste handled", field.onTextContextMenuItem(android.R.id.paste))
+    }
+    composeRule.waitUntil(TIMEOUT_MS) { viewModel.translation.input.value.text == text }
+    composeRule.waitUntil(TIMEOUT_MS) { tagCount(INPUT_PREVIEW_TAG) > 0 }
+    SystemClock.sleep(SETTLE_MS)
+    assertEquals("views holding the whole text after the paste", emptyList<Int>(), wholeTextViews(main))
+
+    if (device.isNaturalOrientation) device.setOrientationLeft() else device.setOrientationNatural()
+    val rotated = waitForNewActivity(main)
+    waitForDescription(context.getString(R.string.a11y_main_screen))
+    composeRule.waitUntil(ROTATION_TIMEOUT_MS) { tagCount(INPUT_PREVIEW_TAG) > 0 }
+    SystemClock.sleep(SETTLE_MS)
+    assertEquals("views holding the whole text after rotation", emptyList<Int>(), wholeTextViews(rotated))
+  }
+
+  private fun editTexts(activity: Activity): List<android.widget.EditText> {
+    val found = mutableListOf<android.widget.EditText>()
+
+    fun walk(view: android.view.View) {
+      if (view is android.widget.EditText) found += view
+      if (view is android.view.ViewGroup) for (i in 0 until view.childCount) walk(view.getChildAt(i))
+    }
+    walk(activity.window.decorView)
+    return found
+  }
+
   /** Lengths of the text views in [activity] that hold more than one piece's worth of text. */
   private fun wholeTextViews(activity: Activity): List<Int> {
     val found = mutableListOf<Int>()
@@ -312,13 +358,16 @@ class ClipboardShareInstrumentedTest {
   }
 
   /** Waits for the popup that replaces [previous] once a configuration change rebuilds it. */
-  private fun waitForNewProcessTextActivity(previous: Activity): Activity {
+  private fun waitForNewProcessTextActivity(previous: Activity): Activity = waitForNewActivity(previous)
+
+  /** Waits for the activity of [previous]'s class that replaces it once a configuration change rebuilds it. */
+  private fun waitForNewActivity(previous: Activity): Activity {
     var found: Activity? = null
     waitFor(ROTATION_TIMEOUT_MS) {
       instrumentation.runOnMainSync {
         found =
           ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(Stage.RESUMED).firstOrNull {
-            it is ProcessTextActivity && it !== previous
+            it.javaClass == previous.javaClass && it !== previous
           }
       }
       found != null

@@ -27,6 +27,7 @@ import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -39,14 +40,20 @@ import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.davidv.translator.ui.components.INPUT_PREVIEW_EDIT_TAG
+import dev.davidv.translator.ui.components.INPUT_PREVIEW_TAG
 import dev.davidv.translator.ui.components.INPUT_PREVIEW_TEXTVIEW_TAG
+import dev.davidv.translator.ui.components.ImageSourceActions
+import dev.davidv.translator.ui.components.InputSection
+import dev.davidv.translator.ui.components.LONG_OUTPUT_CHARS
 import dev.davidv.translator.ui.components.LongInputPreview
 import dev.davidv.translator.ui.components.OUTPUT_CHUNKS_TAG
 import dev.davidv.translator.ui.components.OUTPUT_CHUNK_CHARS
 import dev.davidv.translator.ui.components.OUTPUT_TEXTVIEW_TAG
 import dev.davidv.translator.ui.components.PieceSelection
 import dev.davidv.translator.ui.components.StyledTextField
+import dev.davidv.translator.ui.components.StyledTextFieldFocusController
 import dev.davidv.translator.ui.components.TranslationField
+import dev.davidv.translator.ui.components.isLongInsertion
 import dev.davidv.translator.ui.components.outputChunks
 import dev.davidv.translator.ui.components.shiftedInto
 import dev.davidv.translator.ui.theme.TranslatorTheme
@@ -162,7 +169,8 @@ class LongProcessTextTest {
   fun cutsKeepSurrogatePairsAndCombiningMarksWhole() {
     val emoji = "\uD83D\uDE00"
     val withEmoji = "x".repeat(OUTPUT_CHUNK_CHARS - 1) + emoji + "x".repeat(OUTPUT_CHUNK_CHARS * 2)
-    val marked = "\u0628\u064E".repeat(OUTPUT_CHUNK_CHARS * 2)
+    // The leading letter puts every piece limit on a mark, never on the letter it belongs to.
+    val marked = "x" + "\u0628\u064E".repeat(OUTPUT_CHUNK_CHARS * 2)
     for (text in listOf(withEmoji, marked)) {
       val chunks = outputChunks(text)
       assertEquals(text, chunks.joinToString("") { text.substring(it) })
@@ -173,6 +181,150 @@ class LongProcessTextTest {
         assertTrue("piece at ${chunk.first} starts with a combining mark", Character.getType(first) != Character.NON_SPACING_MARK.toInt())
       }
     }
+  }
+
+  /**
+   * An emoji joined by zero-width joiners (a family) and a flag (two regional indicators) are
+   * single characters on screen; a cut inside either would show two or more glyphs.
+   */
+  @Test
+  fun cutsKeepJoinedEmojiAndFlagsWhole() {
+    val family = "\uD83D\uDC68\u200D\uD83D\uDC69\u200D\uD83D\uDC67"
+    val flag = "\uD83C\uDDF9\uD83C\uDDF7"
+    val skinTone = "\uD83D\uDC4D\uD83C\uDFFD"
+    // Each prefix moves the piece limits off the sequence boundaries.
+    for ((prefix, unit) in listOf("xxx" to family, "xx" to flag, "x" to skinTone)) {
+      val text = prefix + unit.repeat(OUTPUT_CHUNK_CHARS)
+      val chunks = outputChunks(text)
+      assertEquals(text, chunks.joinToString("") { text.substring(it) })
+      assertTrue(chunks.all { it.count() in 1..OUTPUT_CHUNK_CHARS })
+      for (chunk in chunks.drop(1)) {
+        assertEquals("piece at ${chunk.first} starts inside a sequence", 0, (chunk.first - prefix.length) % unit.length)
+      }
+    }
+  }
+
+  /** A paste or a clipboard chip inserts a long text at once; typing changes a few characters. */
+  @Test
+  fun aLongInsertionIsTextFromOutside() {
+    val long = numberedText(5_000)
+    assertTrue(isLongInsertion("", long))
+    assertTrue("pasted into the middle", isLongInsertion("abc def", "abc " + long + "def"))
+    assertTrue("pasted over a selection", isLongInsertion("x".repeat(3_000), long))
+    assertTrue("typed at the end", !isLongInsertion(long, long + "x"))
+    assertTrue("typed in the middle", !isLongInsertion(long, long.substring(0, 100) + "x" + long.substring(100)))
+    assertTrue("deleted", !isLongInsertion(long, long.substring(1)))
+    assertTrue("short paste", !isLongInsertion("", numberedText(3_000)))
+  }
+
+  /**
+   * A long text pasted into the field (context menu, clipboard chip) is shown as the read-only
+   * preview, so no editable field keeps it and a later rotation lays out only the visible pieces.
+   */
+  @Test
+  fun aLongPasteIntoTheFieldTurnsIntoThePreview() {
+    val input = mutableStateOf("")
+    setInputSection(input)
+    rule.runOnUiThread { editTexts().single().setText(numberedText(50_000)) }
+    rule.waitForIdle()
+
+    assertTrue(input.value.length >= 50_000)
+    val lengths = editTexts().map { it.length() }
+    assertTrue("no editable field holds the long text: $lengths", lengths.none { it > LONG_OUTPUT_CHARS })
+    assertTrue("the preview shows the text", taggedTextViews(INPUT_PREVIEW_TEXTVIEW_TAG).isNotEmpty())
+  }
+
+  /** Text that grows past the limit by typing stays in the field the reader is typing in. */
+  @Test
+  fun typingPastTheLimitStaysInTheField() {
+    val input = mutableStateOf("")
+    setInputSection(input)
+    rule.runOnUiThread { editTexts().single().setText(numberedText(LONG_OUTPUT_CHARS).take(3_990)) }
+    rule.waitForIdle()
+    repeat(20) {
+      rule.runOnUiThread { editTexts().single().append("y") }
+      rule.waitForIdle()
+    }
+
+    assertEquals(input.value.length, editTexts().single().length())
+    assertTrue(input.value.length > LONG_OUTPUT_CHARS)
+    assertTrue(taggedTextViews(INPUT_PREVIEW_TEXTVIEW_TAG).isEmpty())
+  }
+
+  /** A long text that replaces what the reader typed, without the field, is shown as the preview. */
+  @Test
+  fun aLongTextReplacingTypedTextIsShownAsThePreview() {
+    val input = mutableStateOf("")
+    setInputSection(input)
+    rule.runOnUiThread { editTexts().single().setText("Merhaba") }
+    rule.waitForIdle()
+
+    input.value = numberedText(50_000)
+    rule.waitForIdle()
+
+    assertTrue("no editable field holds the long text", editTexts().none { it.length() > LONG_OUTPUT_CHARS })
+    assertTrue(taggedTextViews(INPUT_PREVIEW_TEXTVIEW_TAG).isNotEmpty())
+  }
+
+  /** "Edit text" opens the editable field with the input focus, so the keyboard can open. */
+  @Test
+  fun editingFocusesTheField() {
+    val input = mutableStateOf(numberedText(50_000))
+    setInputSection(input)
+
+    rule.onNodeWithTag(INPUT_PREVIEW_EDIT_TAG).performClick()
+    rule.waitForIdle()
+    rule.mainClock.advanceTimeByFrame()
+    rule.waitForIdle()
+
+    val field = editTexts().single()
+    assertEquals(input.value.length, field.length())
+    assertTrue("the field has the input focus", field.isFocused)
+  }
+
+  /** The preview keeps the input transliteration as its last item, as the editable field shows it. */
+  @Test
+  fun previewShowsTheTransliteration() {
+    val input = mutableStateOf(numberedText(50_000))
+    setInputSection(input, transliteration = "transliteration of the input")
+
+    rule.onNodeWithTag(INPUT_PREVIEW_TAG).performScrollToIndex(outputChunks(input.value).size + 1)
+    rule.waitForIdle()
+
+    assertTrue(textViews().any { it.text.toString() == "transliteration of the input" })
+  }
+
+  /**
+   * A recomposition around the preview (the translation arriving, a new callback) must keep the
+   * selection the reader made in a piece, so the copy menu stays open.
+   */
+  @Test
+  fun aSelectionInAPieceSurvivesARecomposition() {
+    val input = numberedText(50_000)
+    var tick by mutableStateOf(0)
+    rule.setContent {
+      TranslatorTheme {
+        Box(Modifier.size(width = 400.dp, height = 600.dp)) {
+          val seen = tick
+          LongInputPreview(
+            text = input,
+            textStyle = MaterialTheme.typography.bodyLarge,
+            wordTapMode = false,
+            onWordTap = { seen },
+            onDictionaryLookup = { seen },
+            onEdit = {},
+          )
+        }
+      }
+    }
+    rule.waitForIdle()
+    val piece = taggedTextViews(INPUT_PREVIEW_TEXTVIEW_TAG).first()
+    rule.runOnUiThread { Selection.setSelection(piece.text as Spannable, 0, 8) }
+
+    tick++
+    rule.waitForIdle()
+
+    assertEquals(0 to 8, piece.selectionStart to piece.selectionEnd)
   }
 
   @Test
@@ -295,6 +447,60 @@ class LongProcessTextTest {
   }
 
   private fun outputTextViews(): List<TextView> = taggedTextViews(OUTPUT_TEXTVIEW_TAG)
+
+  private fun textViews(): List<TextView> {
+    val found = mutableListOf<TextView>()
+
+    fun walk(view: View) {
+      if (view is TextView) found += view
+      if (view is ViewGroup) for (i in 0 until view.childCount) walk(view.getChildAt(i))
+    }
+    walk(rule.activity.window.decorView)
+    return found
+  }
+
+  /** The main screen's input card; text the field reports is written back to [input], as the view model does. */
+  private fun setInputSection(
+    input: MutableState<String>,
+    transliteration: String? = null,
+  ) {
+    val language = Language("es", "es", "es", Script.LATIN, singleScript(Script.LATIN), "es")
+    val focusController = StyledTextFieldFocusController()
+    rule.setContent {
+      TranslatorTheme {
+        Box(Modifier.size(width = 400.dp, height = 600.dp)) {
+          InputSection(
+            input = input.value,
+            inputTransliteration = transliteration,
+            from = language,
+            onMessage = { message -> if (message is TranslatorMessage.TextInput) input.value = message.text },
+            focusController = focusController,
+            fontFactor = 1f,
+            showTransliteration = true,
+            canInputDict = false,
+            inputDictMode = false,
+            onToggleInputDict = {},
+            canSpeakInput = false,
+            isInputAudioPlaying = false,
+            isInputAudioLoading = false,
+            sourceTtsPlaybackSpeed = 1f,
+            selectedSourceTtsVoiceName = null,
+            availableSourceTtsVoices = emptyList(),
+            onSourceTtsPlaybackSpeedChange = {},
+            onSourceTtsVoiceSelected = { _, _ -> },
+            onSpeakInput = { _, _ -> },
+            onStopAudio = {},
+            showSourceRow = false,
+            sourceActions = ImageSourceActions({}, {}, {}),
+            onCameraClick = {},
+            screenTranslateEnabled = false,
+            isAutoSource = false,
+          )
+        }
+      }
+    }
+    rule.waitForIdle()
+  }
 
   private fun taggedTextViews(tag: String): List<TextView> {
     val found = mutableListOf<TextView>()

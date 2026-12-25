@@ -54,8 +54,9 @@ private val UNSPACED_SENTENCE_END = charArrayOf('。', '！', '？')
  * [LONG_OUTPUT_CHARS] long. Each range holds at most [maxChars] characters and ends, by
  * preference, after a line break in the second half of the piece, after a sentence end (with its
  * following space, or directly after a full-width sentence end), or after a space, so no word is
- * split. A run with none of those is cut at [maxChars], moved back so that a surrogate pair or
- * a letter and its combining marks stay in one piece.
+ * split. A run with none of those is cut at [maxChars], moved back so that a surrogate pair, a
+ * letter and its combining marks, an emoji sequence joined by zero-width joiners or a flag stays
+ * in one piece.
  */
 internal fun outputChunks(
   text: String,
@@ -98,18 +99,41 @@ private fun cutPoint(
   return if (cut > start + 1) cut else limit
 }
 
-/** Whether index [at] is inside a character: the low half of a surrogate pair or a combining mark. */
+/**
+ * Whether index [at] is inside one character on screen: the low half of a surrogate pair, a
+ * combining mark, a skin-tone modifier or a tag character, either side of a zero-width joiner,
+ * or the second regional indicator of a flag.
+ */
 private fun startsInsideCharacter(
   text: String,
   at: Int,
 ): Boolean {
   val c = text[at]
   if (Character.isLowSurrogate(c) && Character.isHighSurrogate(text[at - 1])) return true
-  return when (Character.getType(c).toByte()) {
+  if (c == ZERO_WIDTH_JOINER || text[at - 1] == ZERO_WIDTH_JOINER) return true
+  val codePoint = text.codePointAt(at)
+  if (codePoint in EMOJI_MODIFIERS || codePoint in TAG_CHARACTERS) return true
+  if (codePoint in REGIONAL_INDICATORS) {
+    // Regional indicators pair up from the start of their run; an odd count before [at] means
+    // [at] completes a flag.
+    var before = 0
+    var i = at
+    while (i >= 2 && text.codePointBefore(i) in REGIONAL_INDICATORS) {
+      before++
+      i -= 2
+    }
+    if (before % 2 == 1) return true
+  }
+  return when (Character.getType(codePoint).toByte()) {
     Character.NON_SPACING_MARK, Character.ENCLOSING_MARK, Character.COMBINING_SPACING_MARK -> true
     else -> false
   }
 }
+
+private const val ZERO_WIDTH_JOINER = '\u200D'
+private val EMOJI_MODIFIERS = 0x1F3FB..0x1F3FF
+private val TAG_CHARACTERS = 0xE0020..0xE007F
+private val REGIONAL_INDICATORS = 0x1F1E6..0x1F1FF
 
 /** The part of this range that lies in [chunk], relative to the chunk's start; null when they do not overlap. */
 internal fun IntRange.shiftedInto(chunk: IntRange): IntRange? {

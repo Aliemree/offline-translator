@@ -17,6 +17,7 @@
 
 package dev.davidv.translator.ui.components
 
+import android.view.accessibility.AccessibilityNodeInfo
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Column
@@ -31,8 +32,10 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -88,10 +91,38 @@ fun InputSection(
       lineHeight = (MaterialTheme.typography.bodyLarge.lineHeight * fontFactor),
     )
 
-  // A long text that arrives from outside the field (shared, PROCESS_TEXT, the paste button) is
-  // shown as a read-only preview until the reader edits; an emptied field starts over.
-  var editingLongInput by rememberSaveable { mutableStateOf(false) }
-  LaunchedEffect(input.isEmpty()) { if (input.isEmpty()) editingLongInput = false }
+  // A long input is shown as the read-only preview unless it is the text the reader last changed
+  // by typing in the field or chose to edit. Any other long text (shared, PROCESS_TEXT, the
+  // paste button, a paste or clipboard chip in the field, a later replacement) gets the preview,
+  // so no editable field lays it out in full on opening or rotation. Only a key of the text is
+  // saved, so a long input never enters the saved state.
+  var editedKey by rememberSaveable { mutableStateOf<Long?>(null) }
+  val inputKey = remember(input) { textKey(input) }
+  val showPreview = input.length > LONG_OUTPUT_CHARS && editedKey != inputKey
+  val currentInput by rememberUpdatedState(input)
+
+  // Opening the field lays out the whole text once on the main thread. The wait note is drawn
+  // first, and the field then takes the input focus so the keyboard opens and a screen reader
+  // moves to it.
+  var openingEditor by remember { mutableStateOf(false) }
+  var focusOnOpen by remember { mutableStateOf(false) }
+  LaunchedEffect(openingEditor) {
+    if (openingEditor) {
+      withFrameNanos {}
+      withFrameNanos {}
+      editedKey = textKey(currentInput)
+      openingEditor = false
+      focusOnOpen = true
+    }
+  }
+  LaunchedEffect(focusOnOpen, showPreview) {
+    if (focusOnOpen && !showPreview) {
+      withFrameNanos {}
+      focusController.focus()
+      focusController.editText?.performAccessibilityAction(AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS, null)
+      focusOnOpen = false
+    }
+  }
 
   val sourcePlacement =
     if (!showSourceRow) {
@@ -147,13 +178,13 @@ fun InputSection(
           onClick = onToggleInputDict,
         )
       }
-      if (input.length > LONG_OUTPUT_CHARS && !editingLongInput) {
+      if (showPreview) {
         // Always in the card header, so a popup too short to show the preview's own button
         // still offers editing.
         ToolIconButton(
           iconRes = R.drawable.edit_text,
           contentDescription = stringResource(R.string.long_input_edit),
-          onClick = { editingLongInput = true },
+          onClick = { openingEditor = true },
           modifier = Modifier.testTag(INPUT_PREVIEW_EDIT_TOOL_TAG),
         )
       }
@@ -200,7 +231,7 @@ fun InputSection(
       },
     body = {
       Column(modifier = Modifier.fillMaxSize()) {
-        if (input.length > LONG_OUTPUT_CHARS && !editingLongInput) {
+        if (showPreview) {
           LongInputPreview(
             text = input,
             textStyle = inputTextStyle,
@@ -214,8 +245,10 @@ fun InputSection(
             onDictionaryLookup = { word ->
               onMessage(TranslatorMessage.DictionaryLookup(word, from))
             },
-            onEdit = { editingLongInput = true },
+            onEdit = { openingEditor = true },
             modifier = Modifier.fillMaxWidth().weight(1f, fill = true),
+            opening = openingEditor,
+            transliteration = inputTransliteration.takeIf { showTransliteration },
           )
         } else {
           Column(
@@ -233,8 +266,9 @@ fun InputSection(
             StyledTextField(
               text = input,
               onValueChange = { newInput ->
-                // Text typed or pasted into the field stays in the field, however long it grows.
-                editingLongInput = true
+                // Typing keeps the field, however long the text grows; a long text put in at
+                // once is text from outside and turns into the preview.
+                editedKey = if (isLongInsertion(currentInput, newInput)) null else textKey(newInput)
                 onMessage(TranslatorMessage.TextInput(newInput))
               },
               onDictionaryLookup = { word ->
