@@ -1,0 +1,348 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OkumaHane açılış ekranı maketi</title>
+<!--
+  Açılış ekranı maketi (Task 7 girdisi). Tek dosya, dış kaynak yok.
+  1 CSS piksel = 1 dp. Yazı boyutları sp karşılığıdır; --fs yazı ölçeğini (fontScale) taklit eder.
+  Görünüm seçimi adres parametreleriyle yapılır:
+    ?d=pp|pl|tp|tl   telefon dikey, telefon yatay, tablet dikey, tablet yatay
+    &s=normal|empty|nopack   dolu kitaplık, boş kitaplık, dil paketi yok (ilk açılış)
+    &fs=1|1.3|2      yazı ölçeği
+    &h=<dp>          tam boy görüntü için kaydırılan içeriği açan yükseklik
+  Görünüm boyutu pencereden değil bu tablodan gelir; dar pencerede de 360 dp genişlik birebir çizilir.
+  Parametre yoksa tüm görünümler küçültülmüş çerçevelerde yan yana gösterilir.
+  Renk adları Material 3 rollerine karşılık gelir (Task 7 MaterialTheme renklerini kullanır):
+    --primary=primary (Purple40), --on-primary=onPrimary, --pc=primaryContainer, --on-pc=onPrimaryContainer,
+    --screen=LocalAppSurfaces.screen, --card=LocalAppSurfaces.card, --text=onSurface, --muted=onSurfaceVariant.
+  Yerleşim kuralı okuyucunun kuralıyla aynıdır: genişlik ≥ 840 dp veya genişlik > yükseklik → iki bölme + yan gezinti rayı;
+  değilse tek sütun + alt gezinti. Yatay ama yükseklik < 480 dp ise (telefon yatay) ray + tek kaydırılan sütun:
+  iki bölmede "Okumaya devam et" düğmesi ilk ekrana sığmaz.
+-->
+<style>
+:root {
+  --fs: 1;
+  --primary: #6650a4;
+  --on-primary: #ffffff;
+  --pc: #eaddff;
+  --on-pc: #21005d;
+  --screen: #f4eff4;
+  --card: #ffffff;
+  --text: #1c1b1f;
+  --muted: #45424c;
+  --outline: #79747e;
+  --divider: #cac4d0;
+  --warn-bg: #fff3d6;
+  --warn-text: #3d2c00;
+  --warn-edge: #8a6100;
+  --font: Roboto, "Noto Sans", "Segoe UI", system-ui, -apple-system, sans-serif;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; }
+body { font-family: var(--font); background: var(--screen); color: var(--text); }
+.sp { font-size: calc(var(--sz) * var(--fs) * 1px); line-height: 1.35; }
+svg.i { width: 24px; height: 24px; flex: none; fill: currentColor; }
+
+/* Uygulama çerçevesi */
+.app { display: grid; height: var(--vh, 100vh); width: var(--vw, 100vw); overflow: hidden; background: var(--screen); }
+.app.narrow { grid-template-rows: auto 1fr auto auto; }
+.app.wide { grid-template-columns: auto 1fr; }
+.wide .main { display: grid; grid-template-rows: auto 1fr auto; min-width: 0; min-height: 0; }
+
+.topbar { display: flex; align-items: center; gap: 8px; min-height: 64px; padding: 8px 8px 8px 16px; background: var(--screen); }
+.topbar h1 { --sz: 22; margin: 0; flex: 1; font-weight: 600; min-width: 0; overflow-wrap: break-word; }
+.btn-text { display: inline-flex; align-items: center; gap: 8px; min-height: 48px; min-width: 48px; padding: 0 16px; border-radius: 24px;
+  border: 0; background: transparent; color: var(--primary); font-family: inherit; font-weight: 600; --sz: 17; }
+.btn-text:focus-visible, .act:focus-visible, .row:focus-visible { outline: 3px solid var(--text); outline-offset: 2px; }
+
+.scroll { overflow-y: auto; min-height: 0; padding: 8px 16px 24px; }
+.panes { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); gap: 0; min-height: 0; }
+.panes > .scroll { border-right: 1px solid transparent; }
+.panes > .scroll + .scroll { border-left: 1px solid var(--divider); }
+.stack { display: flex; flex-direction: column; gap: 16px; }
+
+.sec-title { --sz: 20; margin: 8px 0 0; font-weight: 600; }
+
+/* Devam et kartı */
+.card { background: var(--card); border-radius: 16px; padding: 16px; box-shadow: 0 1px 2px rgba(0,0,0,.12); }
+.cont { display: grid; grid-template-columns: auto 1fr; gap: 16px; align-items: start; }
+.cover { width: 72px; height: 104px; border-radius: 6px; display: flex; align-items: flex-end; padding: 6px;
+  color: #fff; font-weight: 700; font-size: 11px; line-height: 1.15; box-shadow: inset -4px 0 0 rgba(0,0,0,.18); overflow: hidden; }
+.cover.sm { width: 52px; height: 76px; font-size: 9px; padding: 4px; }
+.c1 { background: #3b4a6b; } .c2 { background: #6b3b3b; } .c3 { background: #2f5d50; } .c4 { background: #5b4a2f; } .c5 { background: #4a3b6b; }
+.kicker { --sz: 15; font-weight: 700; color: var(--primary); text-transform: none; margin: 0 0 4px; }
+.book-title { --sz: 20; font-weight: 600; margin: 0; overflow-wrap: break-word; }
+.author { --sz: 16; color: var(--muted); margin: 2px 0 8px; }
+.progress-label { --sz: 17; font-weight: 600; margin: 0 0 6px; }
+.bar { height: 8px; border-radius: 4px; background: var(--pc); overflow: hidden; }
+.bar > i { display: block; height: 100%; background: var(--primary); }
+.btn-filled { display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 56px; width: 100%; margin-top: 16px;
+  border: 0; border-radius: 28px; background: var(--primary); color: var(--on-primary); font-family: inherit; font-weight: 600; --sz: 18; padding: 8px 20px; text-align: center; }
+.cont .btn-filled { grid-column: 1 / -1; margin-top: 0; }
+
+/* Hızlı eylemler */
+.actions { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(calc(96px * var(--fs)), 1fr)); }
+.act { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; min-height: 96px; padding: 12px 8px;
+  border-radius: 16px; border: 0; background: var(--pc); color: var(--on-pc); font-family: inherit; font-weight: 600; --sz: 17; text-align: center; }
+.act svg.i { width: 32px; height: 32px; }
+.actions.row-layout .act { flex-direction: row; justify-content: flex-start; min-height: 64px; padding: 8px 16px; text-align: left; }
+.big2 .actions { grid-template-columns: 1fr; }
+.big2 .act { flex-direction: row; justify-content: flex-start; min-height: 64px; padding: 8px 16px; text-align: left; }
+
+/* Satırlar */
+.row { display: flex; align-items: center; gap: 12px; min-height: 64px; padding: 8px 8px 8px 16px; background: var(--card); border-radius: 16px;
+  box-shadow: 0 1px 2px rgba(0,0,0,.12); color: var(--text); }
+.row .grow { flex: 1; min-width: 0; }
+.row-title { --sz: 17; font-weight: 600; margin: 0; overflow-wrap: break-word; }
+.row-sub { --sz: 15; color: var(--muted); margin: 2px 0 0; }
+.icon-btn { width: 48px; height: 48px; flex: none; display: inline-flex; align-items: center; justify-content: center; border-radius: 24px; border: 0; background: transparent; color: var(--muted); }
+
+.search { display: flex; align-items: center; gap: 12px; min-height: 56px; padding: 0 16px; border-radius: 28px; border: 1px solid var(--outline); background: var(--card); color: var(--muted); --sz: 17; }
+.books { display: grid; gap: 12px; grid-template-columns: repeat(auto-fill, minmax(min(100%, calc(280px * var(--fs))), 1fr)); }
+.badge { display: inline-block; --sz: 13; font-weight: 700; padding: 1px 8px; border-radius: 8px; border: 1px solid var(--outline); color: var(--muted); margin-top: 4px; }
+
+/* Sesli okuma çubuğu (mevcut NowPlayingBar) */
+.np { display: flex; align-items: center; gap: 8px; min-height: 64px; padding: 8px 8px 8px 16px; background: var(--on-pc); color: #fff; }
+.np .grow { flex: 1; min-width: 0; }
+.np .row-sub { color: #e8def8; }
+.np .icon-btn { color: #fff; }
+.np .btn-text { color: #fff; border: 1px solid #e8def8; }
+
+/* Gezinti */
+.bottomnav { display: grid; grid-template-columns: 1fr 1fr; background: var(--card); border-top: 1px solid var(--divider); }
+.navitem { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; min-height: 72px; padding: 8px; color: var(--muted); --sz: 15; font-weight: 600; }
+.navitem .pill { display: flex; align-items: center; justify-content: center; width: 64px; height: 32px; border-radius: 16px; }
+.navitem.on { color: var(--text); }
+.navitem.on .pill { background: var(--pc); color: var(--on-pc); }
+.rail { display: flex; flex-direction: column; align-items: stretch; gap: 8px; min-width: 88px; width: max-content; padding: 16px 4px; background: var(--card); border-right: 1px solid var(--divider); }
+.rail .navitem { min-height: 80px; }
+
+/* Uyarı ve boş durum */
+.notice { background: var(--warn-bg); color: var(--warn-text); border-left: 6px solid var(--warn-edge); border-radius: 12px; padding: 16px; }
+.notice h2 { --sz: 19; margin: 0 0 6px; display: flex; gap: 8px; align-items: center; }
+.notice p { --sz: 16; margin: 0; }
+.btn-outline { display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 56px; width: 100%; margin-top: 12px;
+  border-radius: 28px; border: 2px solid var(--warn-edge); background: #fff; color: var(--warn-text); font-family: inherit; font-weight: 700; --sz: 17; padding: 8px 16px; text-align: center; }
+.empty { text-align: center; padding: 24px 16px; }
+.empty h2 { --sz: 20; margin: 8px 0; }
+.empty p { --sz: 17; margin: 0; color: var(--muted); }
+.empty svg.i { width: 56px; height: 56px; color: var(--primary); }
+
+/* Alçak yatay ekran (yükseklik < 480 dp, ör. telefon yatay): ray + tek kaydırılan sütun; iki bölme sığmaz. */
+.short .topbar { min-height: 56px; padding-top: 4px; padding-bottom: 4px; }
+.short .cont { grid-template-columns: auto 1fr minmax(min-content, 40%); align-items: center; }
+.short .cont .btn-filled { grid-column: auto; }
+.short .cover { width: 56px; height: 80px; font-size: 9px; }
+.short .act { flex-direction: row; justify-content: flex-start; min-height: 56px; padding: 8px 16px; text-align: left; }
+.short .act svg.i { width: 28px; height: 28px; }
+.short .np { min-height: 56px; padding-top: 4px; padding-bottom: 4px; }
+.short.big2 .cont { grid-template-columns: auto 1fr; }
+.short.big2 .cont .btn-filled { grid-column: 1 / -1; }
+
+/* Büyük yazı (fontScale ≥ 1,5): kelime ortasından bölme yok. Süs kapakları gizlenir, metin tüm genişliği alır;
+   Ayarlar yalnız simge olur (erişilebilir adı "Ayarlar" kalır); dar ekranda sesli okuma düğmeleri metnin altına iner. */
+.big2 .cont { grid-template-columns: 1fr; }
+.big2 .cover { display: none; }
+.big2 .topbar .btn-text span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+.big2 .topbar .btn-text { padding: 0; width: 48px; justify-content: center; }
+.narrow.big2 .np { flex-wrap: wrap; }
+.narrow.big2 .np > .grow { flex-basis: 100%; }
+.narrow.big2 .np .btn-text { flex: 1; justify-content: center; }
+
+/* Alçak ekranda sesli okuma çubuğu iki satırı aşmaz; uzun başlık üç noktayla kısalır. */
+.short .np .grow p { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.short.big2 .np { flex-wrap: nowrap; }
+.short.big2 .np > .grow { flex-basis: auto; }
+.short.big2 .np .btn-text { flex: none; }
+
+/* Galeri */
+.gallery { padding: 24px; display: flex; flex-wrap: wrap; gap: 32px; align-items: flex-start; background: #ddd; min-height: 100%; }
+.gallery figure { margin: 0; }
+.gallery figcaption { font: 600 14px var(--font); margin-bottom: 8px; color: #111; }
+.gallery .frame { overflow: hidden; border: 1px solid #555; background: #fff; }
+.gallery iframe { border: 0; transform-origin: 0 0; }
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <symbol id="ic-settings" viewBox="0 0 24 24"><path d="M19.14 12.94a7.07 7.07 0 0 0 0-1.88l2.03-1.58a.5.5 0 0 0 .12-.64l-1.92-3.32a.5.5 0 0 0-.6-.22l-2.39.96a7.03 7.03 0 0 0-1.62-.94l-.36-2.54A.5.5 0 0 0 13.9 2h-3.84a.5.5 0 0 0-.49.42l-.36 2.54c-.59.24-1.13.56-1.62.94l-2.39-.96a.5.5 0 0 0-.6.22L2.68 8.48a.5.5 0 0 0 .12.64l2.03 1.58a7.07 7.07 0 0 0 0 1.88L2.8 14.16a.5.5 0 0 0-.12.64l1.92 3.32c.13.22.39.3.6.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.25.42.49.42h3.84c.24 0 .44-.18.49-.42l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .6-.22l1.92-3.32a.5.5 0 0 0-.12-.64zM12 15.5A3.5 3.5 0 1 1 12 8.5a3.5 3.5 0 0 1 0 7z"/></symbol>
+    <symbol id="ic-book-add" viewBox="0 0 24 24"><path d="M4 6H2v14a2 2 0 0 0 2 2h14v-2H4V6zm16-4H8a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V4a2 2 0 0 0-2-2zm-1 9h-4v4h-2v-4H9V9h4V5h2v4h4v2z"/></symbol>
+    <symbol id="ic-scan" viewBox="0 0 24 24"><path d="M7 3H4a1 1 0 0 0-1 1v3h2V5h2V3zm10 0v2h2v2h2V4a1 1 0 0 0-1-1h-3zM5 17H3v3a1 1 0 0 0 1 1h3v-2H5v-2zm14 2h-2v2h3a1 1 0 0 0 1-1v-3h-2v2zM7 7h10v10H7V7zm2 2v2h6V9H9zm0 4v2h4v-2H9z"/></symbol>
+    <symbol id="ic-pen" viewBox="0 0 24 24"><path d="M3 17.25V21h3.75L17.81 9.94l-3.75-3.75L3 17.25zM20.71 7.04a1 1 0 0 0 0-1.41l-2.34-2.34a1 1 0 0 0-1.41 0l-1.83 1.83 3.75 3.75 1.83-1.83zM14 19h7v2h-9l2-2z"/></symbol>
+    <symbol id="ic-library" viewBox="0 0 24 24"><path d="M4 6H2v14a2 2 0 0 0 2 2h14v-2H4V6zm16-4H8a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V4a2 2 0 0 0-2-2zm-1 10-2.5-1.5L14 12V4h5v8z"/></symbol>
+    <symbol id="ic-translate" viewBox="0 0 24 24"><path d="m12.87 15.07-2.54-2.51.03-.03A17.52 17.52 0 0 0 14.07 6H17V4h-7V2H8v2H1v2h11.17C11.5 7.92 10.44 9.75 9 11.35 8.07 10.32 7.3 9.19 6.69 8h-2c.73 1.63 1.73 3.17 2.98 4.56l-5.09 5.02L4 19l5-5 3.11 3.11.76-2.04zM18.5 10h-2L12 22h2l1.12-3h4.75L21 22h2l-4.5-12zm-2.62 7 1.62-4.33L19.12 17h-3.24z"/></symbol>
+    <symbol id="ic-search" viewBox="0 0 24 24"><path d="M15.5 14h-.79l-.28-.27A6.47 6.47 0 0 0 16 9.5 6.5 6.5 0 1 0 9.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z"/></symbol>
+    <symbol id="ic-more" viewBox="0 0 24 24"><path d="M12 8a2 2 0 1 0 0-4 2 2 0 0 0 0 4zm0 2a2 2 0 1 0 0 4 2 2 0 0 0 0-4zm0 6a2 2 0 1 0 0 4 2 2 0 0 0 0-4z"/></symbol>
+    <symbol id="ic-chevron" viewBox="0 0 24 24"><path d="M10 6 8.59 7.41 13.17 12l-4.58 4.59L10 18l6-6z"/></symbol>
+    <symbol id="ic-pause" viewBox="0 0 24 24"><path d="M6 19h4V5H6v14zm8-14v14h4V5h-4z"/></symbol>
+    <symbol id="ic-play" viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></symbol>
+    <symbol id="ic-download" viewBox="0 0 24 24"><path d="M19 9h-4V3H9v6H5l7 7 7-7zM5 18v2h14v-2H5z"/></symbol>
+    <symbol id="ic-info" viewBox="0 0 24 24"><path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm1 15h-2v-6h2v6zm0-8h-2V7h2v2z"/></symbol>
+    <symbol id="ic-drafts" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8l-6-6zm2 16H8v-2h8v2zm0-4H8v-2h8v2zm-3-5V3.5L18.5 9H13z"/></symbol>
+  </defs>
+</svg>
+<div id="root"></div>
+<script>
+(function () {
+  var q = new URLSearchParams(location.search);
+  var device = q.get('d');
+  var root = document.getElementById('root');
+  var sizes = { pp: [360, 640], pl: [640, 360], tp: [600, 1006], tl: [1006, 600] };
+
+  function ic(id, label) {
+    return '<svg class="i" ' + (label ? 'role="img" aria-label="' + label + '"' : 'aria-hidden="true"') + '><use href="#ic-' + id + '"/></svg>';
+  }
+
+  var books = [
+    { t: 'Dr. Jekyll ve Mr. Hyde', a: 'R. L. Stevenson', cur: 118, all: 280, c: 'c1' },
+    { t: 'Robinson Crusoe', a: 'Daniel Defoe', cur: 12, all: 342, c: 'c2' },
+    { t: 'Ödünç alınan reçete defteri', a: '', cur: 3, all: 9, c: 'c3', origin: 'Tarama' },
+    { t: 'Annemin mektubu', a: '', cur: 1, all: 2, c: 'c4', origin: 'El yazısı' },
+    { t: 'Seksen Günde Devriâlem', a: 'Jules Verne', cur: 0, all: 260, c: 'c5' }
+  ];
+
+  function topbar() {
+    return '<header class="topbar"><h1 class="sp" style="--sz:22">OkumaHane</h1>' +
+      '<button class="btn-text sp" type="button" aria-label="Ayarlar">' + ic('settings') + '<span>Ayarlar</span></button></header>';
+  }
+  function cover(b, small) {
+    return '<div class="cover ' + b.c + (small ? ' sm' : '') + '" aria-hidden="true">' + b.t + '</div>';
+  }
+  function continueCard() {
+    var b = books[0];
+    var pct = Math.round(b.cur * 100 / b.all);
+    return '<section class="card cont" aria-label="Devam et">' + cover(b) +
+      '<div><p class="sp kicker" style="--sz:15">Devam et</p>' +
+      '<p class="sp book-title" style="--sz:20">' + b.t + '</p>' +
+      '<p class="sp author" style="--sz:16">' + b.a + '</p>' +
+      '<p class="sp progress-label" style="--sz:17">%' + pct + ' · Sayfa ' + b.cur + '</p>' +
+      '<div class="bar" role="progressbar" aria-valuenow="' + pct + '" aria-valuemin="0" aria-valuemax="100"><i style="width:' + pct + '%"></i></div></div>' +
+      '<button class="btn-filled sp" style="--sz:18" type="button">' + ic('play') + '<span>Okumaya devam et</span></button></section>';
+  }
+  function actions() {
+    return '<section class="stack" style="gap:12px" aria-label="Hızlı eylemler">' +
+      '<div class="actions">' +
+      '<button class="act sp" style="--sz:17" type="button">' + ic('book-add') + '<span>Kitap ekle</span></button>' +
+      '<button class="act sp" style="--sz:17" type="button">' + ic('scan') + '<span>Belge tara</span></button>' +
+      '<button class="act sp" style="--sz:17" type="button">' + ic('pen') + '<span>El yazısı</span></button>' +
+      '</div></section>';
+  }
+  function draftsRow() {
+    return '<div class="row" role="button" tabindex="0">' + ic('drafts') +
+      '<div class="grow"><p class="sp row-title" style="--sz:17">Yarım kalan taramalar (2)</p>' +
+      '<p class="sp row-sub" style="--sz:15">Kaldığınız yerden sürdürün</p></div>' +
+      '<span class="icon-btn">' + ic('chevron') + '</span></div>';
+  }
+  function libraryHeader() {
+    return '<h2 class="sp sec-title" style="--sz:20">Kitaplık</h2>' +
+      '<div class="search sp" style="--sz:17" role="search">' + ic('search') + '<span>Kitaplarda ara</span></div>';
+  }
+  function bookRow(b) {
+    var pct = Math.round(b.cur * 100 / b.all);
+    var sub = b.cur > 0 ? 'Sayfa ' + b.cur + ' / ' + b.all + ' · %' + pct : b.all + ' sayfa · Başlanmadı';
+    return '<div class="row" role="button" tabindex="0">' + cover(b, true) +
+      '<div class="grow"><p class="sp row-title" style="--sz:17">' + b.t + '</p>' +
+      (b.a ? '<p class="sp row-sub" style="--sz:15">' + b.a + '</p>' : '') +
+      '<p class="sp row-sub" style="--sz:15">' + sub + '</p>' +
+      (b.origin ? '<span class="sp badge" style="--sz:13">' + b.origin + '</span>' : '') + '</div>' +
+      '<button class="icon-btn" type="button">' + ic('more', 'Diğer işlemler: ' + b.t) + '</button></div>';
+  }
+  function library() {
+    return libraryHeader() + '<div class="books">' + books.map(function (b) { return bookRow(b); }).join('') + '</div>';
+  }
+  function emptyLibrary() {
+    return '<h2 class="sp sec-title" style="--sz:20">Kitaplık</h2>' +
+      '<div class="card empty">' + ic('library') +
+      '<h2 class="sp" style="--sz:20">Kitaplığınız boş</h2>' +
+      '<p class="sp" style="--sz:17">Bir PDF kitap ekleyin ya da bir belgeyi kamerayla tarayın. Eklediğiniz kitaplar burada görünür.</p></div>';
+  }
+  function welcome() {
+    return '<section class="card" aria-label="Hoş geldiniz">' +
+      '<p class="sp kicker" style="--sz:15">Hoş geldiniz</p>' +
+      '<p class="sp book-title" style="--sz:20">Okumaya bir kitap ekleyerek başlayın</p>' +
+      '<p class="sp author" style="--sz:16;margin-bottom:0">Aşağıdaki düğmelerden birine dokunun.</p></section>';
+  }
+  function packNotice() {
+    return '<section class="notice" aria-label="Dil paketi gerekli">' +
+      '<h2 class="sp" style="--sz:19">' + ic('info') + '<span>Çeviri için dil paketi gerekli</span></h2>' +
+      '<p class="sp" style="--sz:16">Kitap okumak için paket gerekmez. Çeviri ve Türkçe sesli okuma için İngilizce → Türkçe paketini indirin.</p>' +
+      '<button class="btn-outline sp" style="--sz:17" type="button">' + ic('download') + '<span>İngilizce → Türkçe indir</span></button>' +
+      '<button class="btn-text sp" style="--sz:17;width:100%;justify-content:center;color:var(--warn-text);margin-top:4px" type="button">Başka dil seç</button></section>';
+  }
+  function nowPlaying() {
+    return '<div class="np" role="region" aria-label="Sesli okuma">' +
+      '<div class="grow"><p class="sp row-title" style="--sz:16;color:#fff">Sesli okunuyor</p>' +
+      '<p class="sp row-sub" style="--sz:15">Dr. Jekyll ve Mr. Hyde</p></div>' +
+      '<button class="icon-btn" type="button">' + ic('pause', 'Duraklat') + '</button>' +
+      '<button class="btn-text sp" style="--sz:16" type="button">Kitabı aç</button></div>';
+  }
+  function nav(kind) {
+    var items = '<div class="navitem on sp" style="--sz:15" aria-current="page"><span class="pill">' + ic('library') + '</span><span>Kitaplık</span></div>' +
+      '<div class="navitem sp" style="--sz:15"><span class="pill">' + ic('translate') + '</span><span>Çevir</span></div>';
+    return kind === 'rail' ? '<nav class="rail" aria-label="Ana gezinti">' + items + '</nav>'
+                           : '<nav class="bottomnav" aria-label="Ana gezinti">' + items + '</nav>';
+  }
+
+  function leftContent(state) {
+    if (state === 'normal') return continueCard() + actions() + draftsRow();
+    if (state === 'empty') return welcome() + actions();
+    return packNotice() + welcome() + actions();
+  }
+  function rightContent(state) {
+    return state === 'normal' ? library() : emptyLibrary();
+  }
+
+  function render(d, state, fs) {
+    document.documentElement.style.setProperty('--fs', fs);
+    var size = sizes[d] || [window.innerWidth, window.innerHeight];
+    var w = size[0], h = parseInt(q.get('h'), 10) || size[1];
+    document.documentElement.style.setProperty('--vw', w + 'px');
+    document.documentElement.style.setProperty('--vh', h + 'px');
+    var wide = w >= 840 || w > h;
+    var playing = state === 'normal';
+    var big = parseFloat(fs) >= 2;
+    if (!wide) {
+      root.innerHTML = '<div class="app narrow' + (big ? ' big2' : '') + '">' + topbar() +
+        '<main class="scroll"><div class="stack">' + leftContent(state) + rightContent(state) + '</div></main>' +
+        (playing ? nowPlaying() : '<div></div>') + nav('bottom') + '</div>';
+    } else if (h < 480) {
+      root.innerHTML = '<div class="app wide short' + (big ? ' big2' : '') + '">' + nav('rail') +
+        '<div class="main">' + topbar() +
+        '<main class="scroll"><div class="stack">' + leftContent(state) + rightContent(state) + '</div></main>' +
+        (playing ? nowPlaying() : '<div></div>') + '</div></div>';
+    } else {
+      root.innerHTML = '<div class="app wide' + (big ? ' big2' : '') + '">' + nav('rail') +
+        '<div class="main">' + topbar() +
+        '<div class="panes"><main class="scroll"><div class="stack">' + leftContent(state) + '</div></main>' +
+        '<section class="scroll" aria-label="Kitaplık"><div class="stack">' + rightContent(state) + '</div></section></div>' +
+        (playing ? nowPlaying() : '<div></div>') + '</div></div>';
+    }
+  }
+
+  if (device) {
+    render(device, q.get('s') || 'normal', q.get('fs') || '1');
+    window.addEventListener('resize', function () { render(device, q.get('s') || 'normal', q.get('fs') || '1'); });
+    return;
+  }
+
+  var views = [
+    ['tl', 'normal', '1', 'Tablet yatay 1006×600'], ['tp', 'normal', '1', 'Tablet dikey 600×1006'],
+    ['pp', 'normal', '1', 'Telefon dikey 360×640'], ['pl', 'normal', '1', 'Telefon yatay 640×360'],
+    ['pp', 'normal', '2', 'Telefon dikey, yazı 2,0'], ['tl', 'normal', '2', 'Tablet yatay, yazı 2,0'],
+    ['pp', 'empty', '1', 'Boş kitaplık'], ['tl', 'empty', '1', 'Boş kitaplık, tablet yatay'],
+    ['pp', 'nopack', '1', 'Dil paketi yok (ilk açılış)'], ['tl', 'nopack', '1', 'Dil paketi yok, tablet yatay']
+  ];
+  var scale = 0.5;
+  root.innerHTML = '<div class="gallery">' + views.map(function (v) {
+    var s = sizes[v[0]];
+    return '<figure><figcaption>' + v[3] + '</figcaption><div class="frame" style="width:' + s[0] * scale + 'px;height:' + s[1] * scale + 'px">' +
+      '<iframe title="' + v[3] + '" src="?d=' + v[0] + '&s=' + v[1] + '&fs=' + v[2] + '" width="' + s[0] + '" height="' + s[1] +
+      '" style="transform:scale(' + scale + ')"></iframe></div></figure>';
+  }).join('') + '</div>';
+})();
+</script>
+</body>
+</html>
