@@ -622,6 +622,9 @@
     <string name="scan_ignore_ruling">Çizgili kâğıt çizgilerini yok say</string>
     <string name="scan_auto_capture_hold">Sabit tutun. Fotoğraf kendiliğinden çekilecek.</string>
     <string name="scan_auto_capture_find">Otomatik çekim: sayfanın tamamını gösterin</string>
+    <string name="scan_auto_capture_taken">Bu sayfa çekildi. Sonraki sayfaya geçin.</string>
+    <string name="scan_auto_capture_unavailable">Otomatik çekim şu an çalışmıyor. Deklanşöre dokunun.</string>
+    <string name="scan_auto_captured">Fotoğraf çekildi, sayfa %1$d</string>
     <string name="scan_more_options">Diğer seçenekler</string>
     <string name="scan_delete_last_page">Son sayfayı sil</string>
     <string name="scan_delete_last_page_confirm">%1$d. sayfa silinsin mi? Bu işlem geri alınamaz.</string>

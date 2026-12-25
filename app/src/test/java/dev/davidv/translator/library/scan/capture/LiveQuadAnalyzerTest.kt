@@ -1,34 +1,103 @@
 package dev.davidv.translator.library.scan.capture
 
+import android.graphics.ImageFormat
+import androidx.camera.core.ImageInfo
+import androidx.camera.core.ImageProxy
+import androidx.test.ext.junit.runners.AndroidJUnit4
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.junit.runner.RunWith
 import uniffi.bindings.QuadDetection
 import uniffi.bindings.QuadSource
 import uniffi.translator_align.DocumentPoint
 import uniffi.translator_align.DocumentQuad
 import uniffi.translator_align.QuadQuality
+import java.lang.reflect.Proxy
 import java.nio.ByteBuffer
 
+/** Runs under Robolectric because the analyzer logs engine failures. */
+@RunWith(AndroidJUnit4::class)
 class LiveQuadAnalyzerTest {
   @Test
-  fun packDropsRowPadding() {
-    // 2 × 2 RGBA with 3 padding bytes after each 8-byte row.
-    val source = ByteBuffer.wrap(byteArrayOf(1, 2, 3, 4, 5, 6, 7, 8, 0, 0, 0, 9, 10, 11, 12, 13, 14, 15, 16))
-    val packed = LiveQuadAnalyzer.pack(source, rowStride = 11, width = 2, height = 2, reuse = null)
-    assertArrayEquals(byteArrayOf(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16), packed)
+  fun greyRgbaDropsRowPaddingAndRepeatsBrightness() {
+    // 2 × 2 brightness plane with 3 padding bytes after each 2-byte row.
+    val source = ByteBuffer.wrap(byteArrayOf(10, 20, 0, 0, 0, 30, 40))
+    val grey = LiveQuadAnalyzer.greyRgba(source, rowStride = 5, width = 2, height = 2, reuse = null)
+    assertArrayEquals(byteArrayOf(10, 10, 10, -1, 20, 20, 20, -1, 30, 30, 30, -1, 40, 40, 40, -1), grey)
   }
 
   @Test
-  fun packReusesBufferOfRightSize() {
+  fun greyRgbaReusesBufferOfRightSize() {
     val reuse = ByteArray(8)
-    val packed = LiveQuadAnalyzer.pack(ByteBuffer.wrap(ByteArray(8) { it.toByte() }), 8, 2, 1, reuse)
-    assertSame(reuse, packed)
-    assertEquals(7.toByte(), packed[7])
+    val grey = LiveQuadAnalyzer.greyRgba(ByteBuffer.wrap(byteArrayOf(5, 6)), 2, 2, 1, reuse)
+    assertSame(reuse, grey)
+    assertEquals(6.toByte(), grey[4])
   }
+
+  @Test
+  fun troubleToldAfterThreeFailuresInARowAndWhenItWorksAgain() {
+    var now = 0L
+    var failing = true
+    val told = ArrayList<Boolean>()
+    val quads = ArrayList<LiveQuad>()
+    val corner = DocumentPoint(1f, 1f)
+    val good = QuadDetection(DocumentQuad(corner, corner, corner, corner), QuadSource.CLASSIC, QuadQuality.GOOD)
+    val analyzer =
+      LiveQuadAnalyzer(
+        engine = { _, _, _ -> if (failing) throw IllegalStateException("native") else good },
+        clock = { now },
+        onQuad = { quads += it },
+        onTrouble = { told += it },
+      )
+    repeat(4) {
+      analyzer.analyze(frame())
+      now += 200
+    }
+    assertEquals(listOf(true), told)
+    failing = false
+    analyzer.analyze(frame())
+    now += 200
+    analyzer.analyze(frame())
+    assertEquals(listOf(true, false), told)
+    assertEquals(2, quads.size)
+  }
+
+  /** A 2 × 2 YUV frame as the camera delivers it; only the brightness plane is filled. */
+  private fun frame(): ImageProxy {
+    val plane =
+      proxy<ImageProxy.PlaneProxy> { name ->
+        when (name) {
+          "getBuffer" -> ByteBuffer.wrap(byteArrayOf(1, 2, 3, 4))
+          "getRowStride" -> 2
+          "getPixelStride" -> 1
+          else -> null
+        }
+      }
+    val info =
+      proxy<ImageInfo> { name ->
+        when (name) {
+          "getRotationDegrees" -> 0
+          "getTimestamp" -> 0L
+          else -> null
+        }
+      }
+    return proxy { name ->
+      when (name) {
+        "getPlanes" -> arrayOf(plane)
+        "getWidth", "getHeight" -> 2
+        "getImageInfo" -> info
+        "getFormat" -> ImageFormat.YUV_420_888
+        else -> null
+      }
+    }
+  }
+
+  private inline fun <reified T> proxy(crossinline answer: (String) -> Any?): T =
+    Proxy.newProxyInstance(T::class.java.classLoader, arrayOf(T::class.java)) { _, method, _ -> answer(method.name) } as T
 
   @Test
   fun gateAdmitsAtMostFivePerSecond() {

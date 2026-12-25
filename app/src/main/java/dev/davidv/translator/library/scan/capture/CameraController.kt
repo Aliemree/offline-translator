@@ -169,7 +169,11 @@ class CameraController(
   private var analysisExecutor: ExecutorService? = null
   private var analyzer: ImageAnalysis.Analyzer? = null
 
-  /** True while the live outline analysis is bound to an open camera binding; for tests. */
+  /**
+   * True while the live outline analysis is bound next to preview and capture. Set before the
+   * camera reports itself open, so the scanner reads it when the camera is ready to tell whether
+   * automatic capture can run on this device.
+   */
   @Volatile var analysisBound: Boolean = false
     private set
 
@@ -249,6 +253,7 @@ class CameraController(
           } catch (e: IllegalArgumentException) {
             // The camera cannot stream three outputs at once; photos matter more than the live outline.
             Log.w(TAG, "Live outline not supported next to preview and capture")
+            analysisBound = false
             cameraProvider.unbindAll()
             cameraProvider.bindToLifecycle(owner, CameraSelector.DEFAULT_BACK_CAMERA, preview, imageCapture)
           }

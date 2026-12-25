@@ -33,11 +33,12 @@ class StableQuadDetectorTest {
   /** Offers [quad] every 200 ms (5 frames per second) from now until [until] ms, both included; returns the trigger times. */
   private fun feed(
     until: Long,
+    armed: (Long) -> Boolean = { true },
     quad: (Long) -> QuadDetection,
   ): List<Long> {
     val fired = ArrayList<Long>()
     while (now <= until) {
-      if (detector.offer(quad(now))) fired += now
+      if (detector.offer(quad(now), armed(now))) fired += now
       now += 200
     }
     now -= 200
@@ -93,11 +94,72 @@ class StableQuadDetectorTest {
   fun pageTakenAwayAndBackTriggersAgain() {
     assertEquals(listOf(1_000L), feed(1_000) { page() })
     now += 200
-    feed(1_600) { page(source = QuadSource.FALLBACK, quality = QuadQuality.BAD) }
+    feed(1_800) { page(source = QuadSource.FALLBACK, quality = QuadQuality.BAD) }
     now += 200
-    // A page put in view again after the frame was empty is a new page; it is held still from 1.8 s
-    // and taken once the 2 s wait after the first photo is over.
+    // A page put in view again after the frame was empty for at least 0.5 s is a new page; it is
+    // held still from 2 s and taken once the 2 s wait after the first photo is over.
     assertEquals(listOf(3_000L), feed(4_400) { page() })
+  }
+
+  @Test
+  fun oneBadFrameDoesNotMakeTheSamePageNew() {
+    assertEquals(listOf(1_000L), feed(1_000) { page() })
+    now += 200
+    // One blurred or covered frame at 1.2 s, then the same page again.
+    assertFalse(detector.offer(page(source = QuadSource.FALLBACK, quality = QuadQuality.BAD)))
+    now += 200
+    assertTrue(feed(10_000) { page() }.isEmpty())
+    assertTrue(detector.pageSpent)
+  }
+
+  @Test
+  fun pageTurnedWhileDisarmedIsSeen() {
+    assertEquals(listOf(1_000L), feed(1_000) { page() })
+    detector.reset()
+    now += 200
+    // The photo is saved and checked until 4 s; meanwhile the hand turns the page (no page in view
+    // from 2 s to 2.6 s) and the next page lies where the last one was.
+    val disarmedUntil = 4_000L
+    val fired =
+      feed(8_000, armed = { it > disarmedUntil }) { t ->
+        if (t in 2_000..2_600) page(source = QuadSource.FALLBACK, quality = QuadQuality.BAD) else page()
+      }
+    // Armed again at 4.2 s: the wait starts over and the new page is taken 1 s later, once.
+    assertEquals(listOf(5_200L), fired)
+  }
+
+  @Test
+  fun nothingTriggersWhileDisarmed() {
+    assertTrue(feed(5_000, armed = { false }) { page() }.isEmpty())
+    assertFalse(detector.pageSpent)
+  }
+
+  @Test
+  fun samePageAfterGapStaysSpent() {
+    assertEquals(listOf(1_000L), feed(1_000) { page() })
+    // No frames for 3 s (the scanner was rebuilt after a rotation): the page in view is the one taken.
+    now = 4_000
+    assertTrue(feed(9_000) { page() }.isEmpty())
+    assertTrue(detector.pageSpent)
+  }
+
+  @Test
+  fun newPageInSamePlaceAfterGapTriggersOnceTheHandWasSeen() {
+    assertEquals(listOf(1_000L), feed(1_000) { page() })
+    now = 4_000
+    // After the gap the hand covers the page for 0.8 s and the next page lies where the last one was.
+    val fired = feed(7_000) { t -> if (t < 4_800) page(source = QuadSource.FALLBACK, quality = QuadQuality.BAD) else page() }
+    assertEquals(listOf(5_800L), fired)
+  }
+
+  @Test
+  fun failedPhotoLeavesThePageToBeTakenAgain() {
+    assertEquals(listOf(1_000L), feed(1_000) { page() })
+    now += 200
+    detector.captureFailed()
+    assertFalse(detector.pageSpent)
+    // Held still from 1.2 s; the 2 s wait after the photo ends at 3 s.
+    assertEquals(listOf(3_000L), feed(4_000) { page() })
   }
 
   @Test

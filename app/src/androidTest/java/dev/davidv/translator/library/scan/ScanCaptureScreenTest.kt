@@ -377,8 +377,9 @@ class ScanCaptureScreenTest {
       .performClick()
     compose.onNodeWithText(context.getString(R.string.scan_draft_delete_confirm, "Silinecek taslak")).assertIsDisplayed()
     compose.onNodeWithTag("scan-draft-delete-confirm").performClick()
+    // The row goes first and the folder right after it, so the folder is waited for on its own.
     waitUntil { runBlocking { app.scanRepository.session(sessionId) } == null }
-    assertTrue(!app.scanRepository.files.sessionDir(sessionId).exists())
+    waitUntil { !app.scanRepository.files.sessionDir(sessionId).exists() }
   }
 
   @Test

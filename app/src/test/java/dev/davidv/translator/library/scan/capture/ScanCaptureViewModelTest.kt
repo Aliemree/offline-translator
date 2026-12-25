@@ -51,6 +51,7 @@ import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import uniffi.bindings.QuadDetection
 import uniffi.bindings.QuadSource
 import uniffi.translator_align.DocumentPoint
 import uniffi.translator_align.DocumentQuad
@@ -581,6 +582,38 @@ class ScanCaptureViewModelTest {
     val state = vm.await { it.message != null && !it.busy }
     assertEquals(CaptureMessage.CAPTURE_FAILED, state.message)
     assertEquals(0, state.pageCount)
+  }
+
+  @Test
+  fun photoNotStoredLeavesThePageToAutomaticCapture() {
+    var now = 0L
+    val policy = DetectorPolicy(weightsLicenseVerified = false)
+    val vm = ScanCaptureViewModel(repo, engine, heavy, policy, prefs, clock = { now })
+    vm.startSession(ScanKind.DOCUMENT)
+    val page =
+      QuadDetection(
+        DocumentQuad(DocumentPoint(10f, 10f), DocumentPoint(300f, 10f), DocumentPoint(300f, 400f), DocumentPoint(10f, 400f)),
+        QuadSource.CLASSIC,
+        QuadQuality.GOOD,
+      )
+    vm.autoShot.offer(page)
+    // The shutter spends the page in view before the photo is taken.
+    vm.autoShot.reset()
+    now = 200
+    vm.autoShot.offer(page)
+    assertTrue(vm.autoShot.pageSpent)
+
+    vm.onCaptured { throw IOException("Camera capture timed out") }
+    vm.await { it.message != null && !it.busy }
+    assertFalse("a failed photo does not spend the page", vm.autoShot.pageSpent)
+
+    vm.messageShown()
+    vm.autoShot.reset()
+    now = 400
+    vm.autoShot.offer(page)
+    capture(vm)
+    vm.await { it.pageCount == 1 && !it.busy }
+    assertTrue("a stored photo keeps the page spent", vm.autoShot.pageSpent)
   }
 
   @Test

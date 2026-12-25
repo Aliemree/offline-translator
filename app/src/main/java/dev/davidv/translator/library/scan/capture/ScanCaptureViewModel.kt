@@ -2,6 +2,7 @@ package dev.davidv.translator.library.scan.capture
 
 import android.content.Context
 import android.content.SharedPreferences
+import android.os.SystemClock
 import android.util.Log
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
@@ -194,6 +195,7 @@ class ScanCaptureViewModel(
   private val detectPackInstalled: () -> Boolean = { false },
   private val newTitle: () -> String = { "" },
   private val savedState: SavedStateHandle = SavedStateHandle(),
+  clock: () -> Long = SystemClock::elapsedRealtime,
 ) : ViewModel() {
   private val mutableState =
     MutableStateFlow(
@@ -244,6 +246,12 @@ class ScanCaptureViewModel(
 
   /** True when a photo replaces an existing page instead of adding one. */
   val replacing: Boolean get() = replacePageId != null
+
+  /**
+   * Automatic capture's view of the live page. It lives as long as the scan, not the screen, so a
+   * screen rebuilt after a rotation does not take the page already taken. Used on the main thread only.
+   */
+  val autoShot = StableQuadDetector(clock = clock)
 
   init {
     savedState.get<String>(KEY_SESSION)?.let(::resume)
@@ -347,6 +355,7 @@ class ScanCaptureViewModel(
     stopProcessing()
     viewModelScope.launch {
       mutableState.update { it.copy(busy = true) }
+      var stored = false
       try {
         val current = guarded { ensureSession() } ?: return@launch
         val result =
@@ -373,6 +382,7 @@ class ScanCaptureViewModel(
           }
         when (result) {
           is AddPageResult.Added -> {
+            stored = true
             guarded { refreshPages(current) }
             if (replacePageId != null) {
               // A check still waiting for the old photo no longer describes the page.
@@ -388,6 +398,8 @@ class ScanCaptureViewModel(
           is AddPageResult.Rejected -> show(CaptureMessage.CAPTURE_FAILED)
         }
       } finally {
+        // A photo that was not stored leaves the page in view to be taken again.
+        if (!stored) autoShot.captureFailed()
         mutableState.update { it.copy(busy = false) }
         scheduleProcessing()
       }

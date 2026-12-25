@@ -6,7 +6,6 @@ import android.content.Context
 import android.content.ContextWrapper
 import android.hardware.display.DisplayManager
 import android.net.Uri
-import android.os.SystemClock
 import android.view.KeyEvent
 import android.view.OrientationEventListener
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -160,6 +159,15 @@ private val OnCameraAction = Color(0xFF381E72)
 
 /** How long a live outline stays drawn without a newer frame. */
 private const val LIVE_QUAD_TTL_MS = 800L
+
+/** How long the hint keeps saying the page is held before it asks for the page again. */
+private const val AUTO_STATUS_SETTLE_MS = 1_500L
+
+/** How long the status tells that an automatic photo was stored. */
+private const val AUTO_TAKEN_SHOWN_MS = 2_500L
+
+/** What automatic capture tells the user while the camera is open. */
+private enum class AutoStatus { FIND, HOLD, TAKEN, UNAVAILABLE }
 
 /**
  * The permission wrapper around the camera preview; tests replace it to show a denied state.
@@ -341,17 +349,40 @@ internal fun ScanCaptureScreen(
   // stays open for the bar that offers to undo "Always accept".
   val taskFinished = returnWhenDone && state.taskDone
   val canShoot = cameraReady && !cameraFailed && !state.busy && !state.full && state.pendingQuad == null && !taskFinished
-  // Every photo spends the page in view, so automatic capture never takes it a second time.
-  val stable = remember { StableQuadDetector(clock = SystemClock::elapsedRealtime) }
+  // Every photo spends the page in view, so automatic capture never takes it a second time; a
+  // photo that is not stored gives the page back (see ScanCaptureViewModel.onCaptured).
+  val autoShot = viewModel.autoShot
   val shoot: () -> Unit = {
     if (canShoot) {
-      stable.reset()
+      autoShot.reset()
       viewModel.onCaptured { file -> controller.captureTo(file) }
     }
   }
   val currentShoot by rememberUpdatedState(shoot)
   val currentCanShoot by rememberUpdatedState(canShoot)
   val currentAutoCapture by rememberUpdatedState(state.autoCapture)
+  // Set from the analysis thread when the engine keeps failing on live frames.
+  var liveTrouble by remember { mutableStateOf(false) }
+  // Automatic capture needs the analysis next to preview and capture, and a working engine.
+  val autoWorks = cameraReady && controller.analysisBound && !liveTrouble
+  val currentAutoWorks by rememberUpdatedState(autoWorks)
+  val currentPageCount by rememberUpdatedState(state.pageCount)
+  var pageSpent by remember { mutableStateOf(false) }
+  // Page count when automatic capture took its last photo, until that photo is stored or given up.
+  var autoShotFrom by remember { mutableStateOf<Int?>(null) }
+  // The page number told once an automatic photo is stored.
+  var autoTaken by remember { mutableStateOf<Int?>(null) }
+  LaunchedEffect(autoShotFrom, state.busy, state.pageCount) {
+    val from = autoShotFrom ?: return@LaunchedEffect
+    if (state.busy) return@LaunchedEffect
+    autoShotFrom = null
+    if (state.pageCount > from) autoTaken = state.pageCount
+  }
+  LaunchedEffect(autoTaken) {
+    if (autoTaken == null) return@LaunchedEffect
+    delay(AUTO_TAKEN_SHOWN_MS)
+    autoTaken = null
+  }
 
   // Live outlines come from the analysis thread; the newest one is drawn until a newer one comes
   // or it is older than LIVE_QUAD_TTL_MS. Only page outlines are drawn, never the whole frame.
@@ -360,14 +391,26 @@ internal fun ScanCaptureScreen(
   val analyzer =
     remember(app) {
       app?.let { a ->
-        LiveQuadAnalyzer(engine = { rgba, w, h -> a.scanEngine.detectLiveQuad(rgba, w, h) }, onQuad = { liveFrames.tryEmit(it) })
+        LiveQuadAnalyzer(
+          engine = { rgba, w, h -> a.scanEngine.detectLiveQuad(rgba, w, h) },
+          onQuad = { liveFrames.tryEmit(it) },
+          onTrouble = { liveTrouble = it },
+        )
       }
     }
   LaunchedEffect(liveFrames) {
     liveFrames.collectLatest { frame ->
       val page = frame?.takeIf { it.detection.source != QuadSource.FALLBACK && it.detection.quality != QuadQuality.BAD }
       liveQuad = page
-      if (frame != null && currentAutoCapture && currentCanShoot && stable.offer(frame.detection)) currentShoot()
+      if (frame != null) {
+        // Every outline is tracked, also while no photo can be taken, so a page turned meanwhile is seen.
+        val fire = autoShot.offer(frame.detection, armed = currentAutoCapture && currentCanShoot && currentAutoWorks)
+        pageSpent = autoShot.pageSpent
+        if (fire) {
+          autoShotFrom = currentPageCount
+          currentShoot()
+        }
+      }
       if (page != null) {
         delay(LIVE_QUAD_TTL_MS)
         liveQuad = null
@@ -445,6 +488,9 @@ internal fun ScanCaptureScreen(
           controller = controller,
           analyzer = analyzer,
           liveQuad = liveQuad,
+          pageSpent = pageSpent,
+          autoWorks = autoWorks,
+          autoTaken = autoTaken,
           onLiveStopped = { liveFrames.tryEmit(null) },
           onCameraReady = { cameraReady = it },
           onCameraFailed = {
@@ -782,6 +828,9 @@ private fun PreviewArea(
   controller: CameraController,
   analyzer: LiveQuadAnalyzer?,
   liveQuad: LiveQuad?,
+  pageSpent: Boolean,
+  autoWorks: Boolean,
+  autoTaken: Int?,
   onLiveStopped: () -> Unit,
   onCameraReady: (Boolean) -> Unit,
   onCameraFailed: () -> Unit,
@@ -803,8 +852,9 @@ private fun PreviewArea(
             previewShown = true
             onDispose { previewShown = false }
           }
-          // The live outline runs only while the camera is open and no photo waits for a check.
-          val live = cameraReady && state.pendingQuad == null && !state.full
+          // The live outline runs while the camera is open, also behind the outline check, so a page
+          // turned meanwhile is seen; it is drawn only while no photo waits for a check.
+          val live = cameraReady && !state.full
           CameraPreview(
             controller = controller,
             analyzer = analyzer?.takeIf { live },
@@ -815,9 +865,25 @@ private fun PreviewArea(
         }
       }
     }
-    val shownQuad = liveQuad?.takeIf { previewShown && cameraReady }
+    val shownQuad = liveQuad?.takeIf { previewShown && cameraReady && state.pendingQuad == null }
     if (shownQuad != null) LiveQuadOverlay(shownQuad, Modifier.fillMaxSize())
     val opening = previewShown && !cameraReady && !cameraFailed
+    val autoNow =
+      when {
+        !state.autoCapture || !cameraReady || state.pendingQuad != null -> null
+        !autoWorks -> AutoStatus.UNAVAILABLE
+        shownQuad == null -> AutoStatus.FIND
+        pageSpent -> AutoStatus.TAKEN
+        else -> AutoStatus.HOLD
+      }
+    var auto by remember { mutableStateOf(autoNow) }
+    LaunchedEffect(autoNow) {
+      // An outline that drops out for a moment does not switch the text back and forth.
+      if (autoNow == AutoStatus.FIND && auto != null && auto != AutoStatus.FIND) delay(AUTO_STATUS_SETTLE_MS)
+      auto = autoNow
+    }
+    // The changing hints of automatic capture are not read aloud each time; the photo itself is.
+    var polite = true
     val status =
       when {
         state.busy -> stringResource(R.string.scan_saving)
@@ -825,10 +891,17 @@ private fun PreviewArea(
         state.detecting -> stringResource(R.string.scan_detecting)
         // The shutter stays dimmed until the camera is open; this says why.
         opening -> stringResource(R.string.scan_camera_opening)
-        state.autoCapture && cameraReady && state.pendingQuad == null ->
-          stringResource(if (shownQuad != null) R.string.scan_auto_capture_hold else R.string.scan_auto_capture_find)
-        state.pageCount == 0 && cameraReady && showEmptyHint -> stringResource(R.string.scan_no_pages_yet)
-        else -> null
+        autoTaken != null && state.pendingQuad == null -> stringResource(R.string.scan_auto_captured, autoTaken)
+        autoNow == null -> if (state.pageCount == 0 && cameraReady && showEmptyHint) stringResource(R.string.scan_no_pages_yet) else null
+        autoNow == AutoStatus.UNAVAILABLE -> stringResource(R.string.scan_auto_capture_unavailable)
+        else -> {
+          polite = false
+          when (auto ?: autoNow) {
+            AutoStatus.HOLD -> stringResource(R.string.scan_auto_capture_hold)
+            AutoStatus.TAKEN -> stringResource(R.string.scan_auto_capture_taken)
+            else -> stringResource(R.string.scan_auto_capture_find)
+          }
+        }
       }
     if (status != null) {
       Row(
@@ -839,7 +912,7 @@ private fun PreviewArea(
           .background(StatusChip, RoundedCornerShape(16.dp))
           .border(1.dp, OnCameraChrome.copy(alpha = 0.35f), RoundedCornerShape(16.dp))
           .padding(horizontal = 14.dp, vertical = 8.dp)
-          .semantics { liveRegion = LiveRegionMode.Polite }
+          .then(if (polite) Modifier.semantics { liveRegion = LiveRegionMode.Polite } else Modifier)
           .testTag("scan-status"),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),

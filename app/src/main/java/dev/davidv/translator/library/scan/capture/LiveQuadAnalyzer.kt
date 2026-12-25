@@ -56,9 +56,13 @@ data class LiveQuad(
 /**
  * Finds the page outline in camera frames for the live preview: at most [maxFps] frames a second
  * are passed to [engine] (RGBA bytes, width, height), the others are closed at once. Frames come
- * from [useCase]: 640 × 480 RGBA, keeping only the latest frame, so a slow engine drops frames
- * instead of queueing them. Rows are packed tight before the engine sees them, since the camera's
- * row stride may be wider than the frame. [onQuad] receives every outline on the analysis thread.
+ * from [useCase]: 640 × 480 YUV, keeping only the latest frame, so a slow engine drops frames
+ * instead of queueing them. The camera delivers YUV without converting it; only an admitted
+ * frame's brightness plane is turned into grey RGBA, which is all the classic detector reads.
+ * [onQuad] receives every outline on the analysis thread.
+ *
+ * [onTrouble] is told on the analysis thread when [engine] has failed [FAILURES_TO_REPORT] frames
+ * in a row (true) and when it works again after that (false).
  *
  * The scanner sets this analyzer only while its preview is visible, and the camera unbinds the use
  * case whenever the screen pauses.
@@ -68,9 +72,11 @@ class LiveQuadAnalyzer(
   maxFps: Int = 5,
   private val clock: () -> Long = SystemClock::elapsedRealtime,
   private val onQuad: (LiveQuad) -> Unit = {},
+  private val onTrouble: (Boolean) -> Unit = {},
 ) : ImageAnalysis.Analyzer {
   private val gate = FrameGate(1_000L / maxFps.coerceAtLeast(1))
   private var packed: ByteArray? = null
+  private var failures = 0
 
   override fun analyze(image: ImageProxy) {
     image.use { frame ->
@@ -78,15 +84,18 @@ class LiveQuadAnalyzer(
       val plane = frame.planes.firstOrNull() ?: return
       val width = frame.width
       val height = frame.height
-      val rgba = pack(plane.buffer, plane.rowStride, width, height, packed)
+      val rgba = greyRgba(plane.buffer, plane.rowStride, width, height, packed)
       packed = rgba
       val detection =
         try {
           engine(rgba, width, height)
         } catch (e: Exception) {
           Log.w(TAG, "Live outline failed: ${e.javaClass.simpleName}")
+          if (++failures == FAILURES_TO_REPORT) onTrouble(true)
           return
         }
+      if (failures >= FAILURES_TO_REPORT) onTrouble(false)
+      failures = 0
       onQuad(LiveQuad(detection, width, height, frame.imageInfo.rotationDegrees))
     }
   }
@@ -107,10 +116,13 @@ class LiveQuadAnalyzer(
   companion object {
     private const val TAG = "LiveQuad"
 
+    /** Engine failures in a row after which the live outline counts as not working. */
+    const val FAILURES_TO_REPORT = 3
+
     /** Size of the analysed frames. */
     val FRAME_SIZE = Size(640, 480)
 
-    /** The analysis use case of the live outline: 640 × 480 RGBA, only the latest frame kept. */
+    /** The analysis use case of the live outline: 640 × 480 YUV, only the latest frame kept. */
     fun useCase(): ImageAnalysis =
       ImageAnalysis
         .Builder()
@@ -121,30 +133,35 @@ class LiveQuadAnalyzer(
             .setResolutionStrategy(ResolutionStrategy(FRAME_SIZE, ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER))
             .build(),
         ).setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
-        .setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_RGBA_8888)
+        .setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_YUV_420_888)
         .build()
 
     /**
-     * The [width] × [height] RGBA pixels of [source], whose rows start [rowStride] bytes apart,
-     * as one tight array; [reuse] is filled when it has the right size.
+     * The [width] × [height] brightness plane [source], whose rows start [rowStride] bytes apart
+     * and whose pixels are one byte each (YUV_420_888's Y plane), as tight grey RGBA; [reuse] is
+     * filled when it has the right size. The detector's grey value of such a pixel is its brightness.
      */
-    internal fun pack(
+    internal fun greyRgba(
       source: ByteBuffer,
       rowStride: Int,
       width: Int,
       height: Int,
       reuse: ByteArray?,
     ): ByteArray {
-      val rowBytes = width * 4
-      val out = reuse?.takeIf { it.size == rowBytes * height } ?: ByteArray(rowBytes * height)
+      val out = reuse?.takeIf { it.size == width * height * 4 } ?: ByteArray(width * height * 4)
       val buffer = source.duplicate()
-      if (rowStride == rowBytes) {
-        buffer.position(0)
-        buffer.get(out, 0, out.size)
-      } else {
-        for (row in 0 until height) {
-          buffer.position(row * rowStride)
-          buffer.get(out, row * rowBytes, rowBytes)
+      val row = ByteArray(width)
+      var o = 0
+      for (y in 0 until height) {
+        buffer.position(y * rowStride)
+        buffer.get(row, 0, width)
+        for (x in 0 until width) {
+          val v = row[x]
+          out[o] = v
+          out[o + 1] = v
+          out[o + 2] = v
+          out[o + 3] = -1
+          o += 4
         }
       }
       return out
