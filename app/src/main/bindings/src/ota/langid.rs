@@ -78,29 +78,23 @@ impl LangId {
             .and_then(serde_json::Value::as_str)
             .ok_or_else(|| corrupt("manifest.json does not list langid.bin"))?
             .to_ascii_lowercase();
-        let scale = manifest_scale(&manifest)?;
         let bytes = read_limited(path, MAX_FILE_BYTES)?;
         if super::lexicon::sha256_hex(&bytes) != digest {
             return Err(corrupt("langid.bin does not match manifest.json"));
         }
-        LangId::from_bytes(&bytes, scale)
+        // The version decides how the manifest is read.
+        header_minor(&bytes)?;
+        LangId::from_bytes(&bytes, manifest_scale(&manifest)?)
     }
 
     /// Parses a whole `langid.bin` with the manifest's `scale`. Every length
     /// is checked against the buffer before it is read.
+    /// The version is read before the scale: a file of another major
+    /// version is `PackVersion` whatever scale its manifest gives.
     pub fn from_bytes(bytes: &[u8], scale: f32) -> Result<LangId, OtaError> {
+        let minor = header_minor(bytes)?;
         if !(scale.is_finite() && scale > 0.0 && scale <= MAX_SCALE) {
             return Err(corrupt("langid scale is out of range"));
-        }
-        if bytes.len() < HEADER_BYTES || &bytes[..4] != MAGIC {
-            return Err(corrupt("langid.bin has no OTAI header"));
-        }
-        let major = u16::from_le_bytes([bytes[4], bytes[5]]);
-        let minor = u16::from_le_bytes([bytes[6], bytes[7]]);
-        if major != FORMAT_MAJOR {
-            return Err(OtaError::PackVersion {
-                found: format!("langid {major}.{minor}"),
-            });
         }
         if usize::from(bytes[8]) != CLASS_COUNT {
             return Err(corrupt("langid.bin does not hold four classes"));
@@ -269,6 +263,30 @@ impl LangIdTrainer {
             scale,
         })
     }
+}
+
+/// The minor version of a `langid.bin` of this reader's major version;
+/// `PackVersion` for any other major version, `PackCorrupt` without an
+/// OTAI header.
+fn header_minor(bytes: &[u8]) -> Result<u16, OtaError> {
+    if bytes.len() < HEADER_BYTES || &bytes[..4] != MAGIC {
+        return Err(corrupt("langid.bin has no OTAI header"));
+    }
+    let major = u16::from_le_bytes([bytes[4], bytes[5]]);
+    let minor = u16::from_le_bytes([bytes[6], bytes[7]]);
+    if major != FORMAT_MAJOR {
+        return Err(OtaError::PackVersion {
+            found: format!("langid {major}.{minor}"),
+        });
+    }
+    Ok(minor)
+}
+
+/// `bytes` start with an OTAI header of a major version other than
+/// [`FORMAT_MAJOR`], 0 included: a format this reader does not know, whose
+/// manifest fields it must not judge.
+pub fn is_other_major(bytes: &[u8]) -> bool {
+    matches!(header_minor(bytes), Err(OtaError::PackVersion { .. }))
 }
 
 /// The scale listed as `langid.scale` in a parsed manifest.
@@ -468,6 +486,12 @@ pub(crate) mod tests {
         bytes[4] = 2;
         assert!(matches!(
             LangId::from_bytes(&bytes, m.scale()),
+            Err(OtaError::PackVersion { .. })
+        ));
+        // The version is read before the scale, which a later major
+        // version may define otherwise.
+        assert!(matches!(
+            LangId::from_bytes(&bytes, 100.0),
             Err(OtaError::PackVersion { .. })
         ));
         let mut bytes = m.to_bytes();

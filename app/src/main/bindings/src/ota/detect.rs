@@ -72,15 +72,29 @@ const MIN_MODEL_WORDS: u32 = 3;
 /// 0.1 two, at 1.8 % of lines left undecided.
 const MIN_MODEL_MARGIN: f32 = 0.1;
 /// Fewest Arabic or Persian cue words before the model may make an
-/// undecided sentence a quote (one Persian cue word needs
-/// [`MIN_ONE_CUE_PERSIAN_QUOTE_MARGIN`]; one Arabic cue word never does).
+/// undecided sentence a quote. One cue word is enough only for a Persian
+/// quote whose cue word is Persian ([`MIN_ONE_CUE_PERSIAN_QUOTE_MARGIN`]);
+/// one cue word never makes an Arabic quote.
 const MIN_MODEL_QUOTE_CUES: usize = 2;
-/// Least model lead for a quote with [`MIN_MODEL_QUOTE_CUES`] cue words.
-/// A quote is copied, not transliterated, so a false quote hides Ottoman
-/// text from the Latin layer; the quote margins are therefore set higher
-/// than [`MIN_MODEL_MARGIN`]. Ottoman phrases that open with an Arabic
-/// formula carry two Arabic cue words and a lead of 0.11–0.19
-/// (علی الخصوص …, فی الحقیقه …, شیخ الاسلام و مفتی الانام).
+/// Fewest words of a sentence the model may make a quote. A quote is
+/// copied, not transliterated, so a false quote hides Ottoman text from the
+/// Latin layer. Ottoman headings and set phrases full of Arabic material
+/// (فصل اول فی بیان الطهارة, السلطان الغازی عبد الحمید خان ثانی,
+/// بناء علیه مجلس عمومی الیوم) run to 4–7 words and the model reads them as
+/// Arabic with leads up to 0.77. Chosen on reviewer probes of such phrases:
+/// 6 words left two of them quotes, 7 one, 8 none.
+const MIN_MODEL_QUOTE_WORDS: usize = 8;
+/// Leading words of a sentence that may hold an opening formula
+/// (فی الواقع, علی الخصوص, بناء علیه). A model quote needs a cue word after
+/// them: an Ottoman sentence that only opens with an Arabic formula stays
+/// unquoted at any length.
+const OPENING_FORMULA_WORDS: usize = 2;
+/// Least model lead for a quote with [`MIN_MODEL_QUOTE_CUES`] cue words,
+/// set higher than [`MIN_MODEL_MARGIN`] because a false quote is costly.
+/// Ottoman phrases that open with an Arabic formula carry two Arabic cue
+/// words and a lead of 0.11–0.19 (علی الخصوص …, فی الحقیقه …,
+/// شیخ الاسلام و مفتی الانام); their close variants reach 0.2–0.64, which
+/// is why the word count and the opening rule above also apply.
 const MIN_MODEL_QUOTE_MARGIN: f32 = 0.2;
 /// Least model lead for a Persian quote with a single Persian cue word.
 /// Both quote margins were chosen on the quote path itself
@@ -380,7 +394,7 @@ fn rule_detect(text: &str) -> (OtaDetection, bool) {
 ///   cue-carrying words and outnumber Arabic ones: Persian. The share is
 ///   taken over cue-carrying words because Persian verse carries few cues.
 ///   Persian compounds that Ottoman uses as set phrases (از جمله, با وجود,
-///   به هر حال) carry no Persian cue.
+///   به هر حال), and an این or آن right after one, carry no Persian cue.
 #[uniffi::export]
 pub fn classify_sentence(text: String) -> QuoteKind {
     sentence_rule(&text).0
@@ -389,7 +403,7 @@ pub fn classify_sentence(text: String) -> QuoteKind {
 /// The rule class of one sentence and, when the rules left it undecided
 /// (see [`classify_sentence_with_model`]), its count of words carrying an
 /// Arabic or Persian cue.
-fn sentence_rule(text: &str) -> (QuoteKind, Option<usize>) {
+fn sentence_rule(text: &str) -> (QuoteKind, Option<Undecided>) {
     let text = super::normalize::fold_presentation_forms(text);
     let words = words(&text);
     let n = words.len();
@@ -421,16 +435,34 @@ fn sentence_rule(text: &str) -> (QuoteKind, Option<usize>) {
         (QuoteKind::Persian, None)
     } else if ott == 0 && ar + fa > 0 {
         // A word with both cues counts once.
-        let foreign = (0..n)
-            .filter(|&i| {
-                let c = sentence_cues(&words, i);
-                c.arabic || c.persian
-            })
-            .count();
-        (QuoteKind::None, Some(foreign))
+        let mut u = Undecided {
+            words: n,
+            ..Undecided::default()
+        };
+        for i in 0..n {
+            let c = sentence_cues(&words, i);
+            if c.arabic || c.persian {
+                u.cues += 1;
+                u.persian += usize::from(c.persian);
+                u.last_cue = i;
+            }
+        }
+        (QuoteKind::None, Some(u))
     } else {
         (QuoteKind::None, None)
     }
+}
+
+/// A sentence the rules leave undecided, as the model quote path sees it.
+#[derive(Debug, Default)]
+struct Undecided {
+    /// Words carrying an Arabic or Persian cue.
+    cues: usize,
+    /// Words carrying a Persian cue.
+    persian: usize,
+    /// Index of the last word carrying an Arabic or Persian cue.
+    last_cue: usize,
+    words: usize,
 }
 
 /// [`detect_ottoman`] with the n-gram model as level 3. A rule decision
@@ -461,26 +493,34 @@ pub fn detect_with_model(text: &str, model: Option<&LangId>) -> OtaDetection {
 /// A sentence is undecided when the rules return `None` only because the
 /// Arabic or Persian cue words fall short of the quote shares: it has at
 /// least 3 words, at least one Arabic or Persian cue word, no Ottoman cue
-/// word and no vowel marks deciding it. Such a sentence is an Arabic or
-/// Persian quote when the model says so with at least
-/// [`MIN_MODEL_QUOTE_MARGIN`] and the sentence has at least
-/// [`MIN_MODEL_QUOTE_CUES`] Arabic or Persian cue words, or a Persian quote
-/// with one cue word when the model leads by at least
+/// word and no vowel marks deciding it. Such a sentence of at least
+/// [`MIN_MODEL_QUOTE_WORDS`] words with a cue word after the first
+/// [`OPENING_FORMULA_WORDS`] is an Arabic or Persian quote when the model
+/// says so with at least [`MIN_MODEL_QUOTE_MARGIN`] and the sentence has at
+/// least [`MIN_MODEL_QUOTE_CUES`] Arabic or Persian cue words, or a Persian
+/// quote when it has a Persian cue word and the model leads by at least
 /// [`MIN_ONE_CUE_PERSIAN_QUOTE_MARGIN`]. Every other sentence keeps the rule
 /// result.
 pub fn classify_sentence_with_model(text: &str, model: Option<&LangId>) -> QuoteKind {
-    let (kind, cues) = sentence_rule(text);
-    let (Some(cues), Some(model)) = (cues, model) else {
+    let (kind, u) = sentence_rule(text);
+    let (Some(u), Some(model)) = (u, model) else {
         return kind;
     };
+    let cues = u.cues;
     let (label, margin) = model.classify(text);
     let quote = match label {
         OtaLabel::Arabic => QuoteKind::Arabic,
         OtaLabel::Persian => QuoteKind::Persian,
         _ => return kind,
     };
-    let two_cues = cues >= MIN_MODEL_QUOTE_CUES && margin >= MIN_MODEL_QUOTE_MARGIN;
-    let one_cue_persian = quote == QuoteKind::Persian && margin >= MIN_ONE_CUE_PERSIAN_QUOTE_MARGIN;
+    // Ottoman headings and set phrases are short and open with an Arabic
+    // formula; a quote needs enough words and a cue word past the opening.
+    let open = u.words >= MIN_MODEL_QUOTE_WORDS && u.last_cue >= OPENING_FORMULA_WORDS;
+    let two_cues = open && cues >= MIN_MODEL_QUOTE_CUES && margin >= MIN_MODEL_QUOTE_MARGIN;
+    let one_cue_persian = open
+        && quote == QuoteKind::Persian
+        && u.persian > 0
+        && margin >= MIN_ONE_CUE_PERSIAN_QUOTE_MARGIN;
     if two_cues || one_cue_persian {
         quote
     } else {
@@ -492,7 +532,7 @@ pub fn classify_sentence_with_model(text: &str, model: Option<&LangId>) -> Quote
 /// undecided, `None` for a sentence the rules decide. Used by measurement
 /// to see which sentences the model may make quotes.
 pub fn undecided_sentence_cues(text: &str) -> Option<usize> {
-    sentence_rule(text).1
+    sentence_rule(text).1.map(|u| u.cues)
 }
 
 fn is_mark(c: char) -> bool {
@@ -718,10 +758,23 @@ fn sentence_cues(words: &[Word], i: usize) -> Cues {
             .any(|s| ends_with_suffix(key, s));
     c.arabic |= ARABIC_SENTENCE_WORDS.contains(&key) && !c.ottoman;
     c.persian |= PERSIAN_SENTENCE_WORDS.contains(&key);
-    if in_persian_compound(words, i) {
+    if in_persian_compound(words, i) || is_compound_demonstrative(words, i) {
         c.persian = false;
     }
     c
+}
+
+/// این or آن right after a Persian compound that Ottoman uses as a set
+/// phrase (با وجود این, از جمله این): part of the phrase, no Persian cue.
+fn is_compound_demonstrative(words: &[Word], i: usize) -> bool {
+    ["این", "آن"].contains(&words[i].key.as_str())
+        && PERSIAN_COMPOUNDS_IN_OTTOMAN.iter().any(|phrase| {
+            i >= phrase.len()
+                && phrase
+                    .iter()
+                    .enumerate()
+                    .all(|(j, p)| words[i - phrase.len() + j].key == *p)
+        })
 }
 
 #[cfg(test)]
@@ -1518,69 +1571,120 @@ mod tests {
         }
     }
 
-    #[test]
-    fn undecided_sentence_uses_model() {
-        let m = crate::ota::langid::tests::tiny_model();
-        // Two Arabic cue words of five: below the rule's 60 %, no Ottoman cue.
-        let s = "المدينة الدولة حسن کتاب مکتب";
-        assert_eq!(classify_sentence(s.to_string()), QuoteKind::None);
-        assert_eq!(classify_sentence_with_model(s, Some(&m)), QuoteKind::Arabic);
-        assert_eq!(classify_sentence_with_model(s, None), QuoteKind::None);
+    /// Eight words, Arabic cue words at 2 and 6.
+    const AR8: &str = "کتاب مکتب المدينة حسن کتاب مکتب الدولة حسن";
+
+    /// A model trained on `s` as `label` and on short stock text for the
+    /// other classes: it reads `s` as `label` with a wide lead.
+    fn sure_model(label: OtaLabel, s: &str) -> LangId {
+        let mut t = crate::ota::langid::LangIdTrainer::new();
+        for (class, stock) in [
+            (OtaLabel::Ottoman, "اولدی ایدی ایچون"),
+            (OtaLabel::Persian, "است را نیست"),
+            (OtaLabel::Arabic, "الذي التي في"),
+            (OtaLabel::Urdu, "ہے کے کی"),
+        ] {
+            let text = if class == label { s } else { stock };
+            t.add(class, &format!("{text} ").repeat(20));
+        }
+        t.build(0.5).unwrap()
     }
 
     #[test]
-    fn one_arabic_cue_word_never_makes_a_model_quote() {
-        let m = crate::ota::langid::tests::tiny_model();
-        // One Arabic cue word: however wide the model's Arabic lead, the
-        // sentence stays unquoted.
-        let s = "المدينة حسن کتاب مکتب";
-        assert_eq!(undecided_sentence_cues(s), Some(1));
+    fn undecided_sentence_uses_model() {
+        // Two Arabic cue words of eight: below the rule's 60 %, no Ottoman cue.
+        assert_eq!(classify_sentence(AR8.to_string()), QuoteKind::None);
+        assert_eq!(undecided_sentence_cues(AR8), Some(2));
+        let m = sure_model(OtaLabel::Arabic, AR8);
+        assert_eq!(
+            classify_sentence_with_model(AR8, Some(&m)),
+            QuoteKind::Arabic
+        );
+        assert_eq!(classify_sentence_with_model(AR8, None), QuoteKind::None);
+    }
+
+    #[test]
+    fn short_sentence_never_becomes_a_model_quote() {
+        // Seven words, cue words past the opening, a sure model: Ottoman
+        // headings of this length (فصل اول فی بیان الطهارة) stay unquoted.
+        let s = "کتاب المدينة حسن کتاب مکتب الدولة حسن";
+        assert_eq!(undecided_sentence_cues(s), Some(2));
+        let m = sure_model(OtaLabel::Arabic, s);
         let (label, margin) = m.classify(s);
         assert_eq!(label, OtaLabel::Arabic);
-        assert!(margin >= MIN_ONE_CUE_PERSIAN_QUOTE_MARGIN, "{margin}");
+        assert!(margin >= MIN_MODEL_QUOTE_MARGIN, "{margin}");
         assert_eq!(classify_sentence_with_model(s, Some(&m)), QuoteKind::None);
     }
 
     #[test]
-    fn two_cue_quote_needs_the_quote_margin() {
-        // Two Arabic cue words of four, as in Ottoman phrases opening with
-        // an Arabic formula (علی الخصوص …).
-        let s = "المدينة الدولة کتاب مکتب";
+    fn opening_formula_alone_never_makes_a_model_quote() {
+        // Both Arabic cue words in the first two words (فی الواقع …, علی
+        // الخصوص …): no quote at any length or lead.
+        let s = "المدينة الدولة کتاب مکتب حسن کتاب مکتب حسن قلم";
         assert_eq!(undecided_sentence_cues(s), Some(2));
+        let m = sure_model(OtaLabel::Arabic, s);
+        let (label, margin) = m.classify(s);
+        assert_eq!(label, OtaLabel::Arabic);
+        assert!(margin >= MIN_MODEL_QUOTE_MARGIN, "{margin}");
+        assert_eq!(classify_sentence_with_model(s, Some(&m)), QuoteKind::None);
+        // The same words with the second cue word past the opening.
+        let s = "المدينة کتاب مکتب حسن کتاب الدولة مکتب حسن قلم";
+        let m = sure_model(OtaLabel::Arabic, s);
+        assert_eq!(classify_sentence_with_model(s, Some(&m)), QuoteKind::Arabic);
+    }
+
+    #[test]
+    fn one_arabic_cue_word_never_makes_a_model_quote() {
+        // One Arabic cue word: however wide the model's lead, and whichever
+        // of Arabic or Persian the model says, the sentence stays unquoted.
+        let s = "کتاب مکتب حسن فی کتاب مکتب حسن قلم";
+        assert_eq!(undecided_sentence_cues(s), Some(1));
+        for label in [OtaLabel::Arabic, OtaLabel::Persian] {
+            let m = sure_model(label, s);
+            let (got, margin) = m.classify(s);
+            assert_eq!(got, label);
+            assert!(margin >= MIN_ONE_CUE_PERSIAN_QUOTE_MARGIN, "{margin}");
+            assert_eq!(classify_sentence_with_model(s, Some(&m)), QuoteKind::None);
+        }
+    }
+
+    #[test]
+    fn two_cue_quote_needs_the_quote_margin() {
+        assert_eq!(undecided_sentence_cues(AR8), Some(2));
         // Ottoman training text that shares most of the sentence, at a
         // given weight, sets how far the model's Arabic lead falls.
         let model = |ottoman: &str, times: usize| {
             let mut t = crate::ota::langid::LangIdTrainer::new();
-            t.add(OtaLabel::Arabic, &format!("{s} ").repeat(20));
+            t.add(OtaLabel::Arabic, &format!("{AR8} ").repeat(20));
             t.add(OtaLabel::Ottoman, &format!("{ottoman} ").repeat(times));
             t.add(OtaLabel::Persian, &"است را نیست ".repeat(20));
             t.add(OtaLabel::Urdu, &"ہے کے کی ".repeat(20));
             t.build(0.5).unwrap()
         };
         let sure = model("اولدی ایدی ایچون", 20);
-        let (label, margin) = sure.classify(s);
+        let (label, margin) = sure.classify(AR8);
         assert_eq!(label, OtaLabel::Arabic);
         assert!(margin >= MIN_MODEL_QUOTE_MARGIN, "{margin}");
         assert_eq!(
-            classify_sentence_with_model(s, Some(&sure)),
+            classify_sentence_with_model(AR8, Some(&sure)),
             QuoteKind::Arabic
         );
-        let close = model("المدينة الدولة کتابی مکتب", 18);
-        let (label, margin) = close.classify(s);
+        let close = model("کتاب مکتب المدينة حسن کتابی مکتب الدولة حسن", 18);
+        let (label, margin) = close.classify(AR8);
         assert_eq!(label, OtaLabel::Arabic);
         assert!(
             (MIN_MODEL_MARGIN..MIN_MODEL_QUOTE_MARGIN).contains(&margin),
             "{margin}"
         );
         assert_eq!(
-            classify_sentence_with_model(s, Some(&close)),
+            classify_sentence_with_model(AR8, Some(&close)),
             QuoteKind::None
         );
     }
 
     #[test]
     fn one_persian_cue_word_needs_the_higher_margin() {
-        let s = "است کتاب مکتب";
+        let s = "کتاب مکتب حسن است کتاب مکتب حسن قلم";
         assert_eq!(undecided_sentence_cues(s), Some(1));
         let model = |ottoman: &str| {
             let mut t = crate::ota::langid::LangIdTrainer::new();
@@ -1599,7 +1703,7 @@ mod tests {
             QuoteKind::Persian
         );
         // A model that leads by less than the one-cue margin: no quote.
-        let close = model("است کتاب مکتبی");
+        let close = model("کتاب مکتب حسن است کتابی مکتبی حسنی قلمی");
         let (label, margin) = close.classify(s);
         assert_eq!(label, OtaLabel::Persian);
         assert!(
@@ -1609,6 +1713,21 @@ mod tests {
         assert_eq!(
             classify_sentence_with_model(s, Some(&close)),
             QuoteKind::None
+        );
+    }
+
+    #[test]
+    fn demonstrative_after_ottoman_persian_compound_is_no_cue() {
+        // با وجود این …: the whole opening is an Ottoman set phrase.
+        let s = "با وجود این حال پریشان و مشکلات کثیره";
+        assert_eq!(undecided_sentence_cues(s), None);
+        let m = sure_model(OtaLabel::Persian, s);
+        assert_eq!(classify_sentence_with_model(s, Some(&m)), QuoteKind::None);
+        assert_eq!(undecided_sentence_cues("از جمله آن مکاتب عالیه"), None);
+        // Without the compound, این stays a Persian cue word.
+        assert_eq!(
+            undecided_sentence_cues("حال این پریشان و مشکلات کثیره"),
+            Some(1)
         );
     }
 

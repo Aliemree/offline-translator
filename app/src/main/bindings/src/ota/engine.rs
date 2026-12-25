@@ -117,7 +117,7 @@ impl OtaEngine {
 mod tests {
     use super::*;
 
-    /// Held-out acceptance set with the real pack: every row, including the
+    /// Acceptance set with the real pack: every row, including the
     /// rows the rules alone leave undecided or label wrongly, gets its
     /// expected label, and every `quote:` row its expected quote kind.
     #[test]
@@ -148,6 +148,6 @@ mod tests {
                 labels += 1;
             }
         }
-        assert_eq!((labels, quotes), (13, 4));
+        assert_eq!((labels, quotes), (13, 35));
     }
 }

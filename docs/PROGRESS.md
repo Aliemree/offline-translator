@@ -569,14 +569,14 @@ Kaynak: `.superpowers/sdd/2026-12-23-m3-m4-narration/` (defter, görev raporlar�
 - Bekliyor: Kotlin tarafı `OtaEngine.detect` tüketimi (Task 15/17), Task 10 Step 6 algılama ölçümünün PDF metin katmanlı tam kitap turu, cihazda ölçüm, yayın onayı.
 
 ### Task 14 düzeltme turu 1 (Mac birim + Mac ölçüm; cihaz değil; yayın bekliyor)
-- Alıntı yolu ayrı ölçüldü ve sıkılaştı. Alıntı aktarılmaz, olduğu gibi kopyalanır; yanlış alıntı Osmanlıca metni Latin katmandan sessizce saklar. Yeni kural: model kararsız cümleyi yalnız en az 2 Arapça/Farsça ipucu kelimesi ve n-gram başına en az 0,2 nat farkla alıntı yapar; tek ipuçlu cümle yalnız Farsça ve en az 0,3 farkla. Tek Arapça ipucu hiçbir zaman model alıntısı olmaz. Belge etiketi eşiği (0,1) değişmedi.
+- Alıntı yolu ayrı ölçüldü ve sıkılaştı. Alıntı aktarılmaz, olduğu gibi kopyalanır; yanlış alıntı Osmanlıca metni Latin katmandan sessizce saklar. Yeni kural: model kararsız cümleyi yalnız en az 2 Arapça/Farsça ipucu kelimesi ve n-gram başına en az 0,2 nat farkla alıntı yapar; tek ipuçlu cümle yalnız Farsça ve en az 0,3 farkla. Tek ipucu hiçbir zaman Arapça model alıntısı olmaz (tek ipucunun Farsça olması şartı düzeltme turu 2'de geldi). Belge etiketi eşiği (0,1) değişmedi.
 - Ölçüm (`ota_langid_build --measure` artık alıntı yolunu da sayar; Mac, yerel metin, insan doğrulaması yok). Eşikler bu test satırları ve IA satırları üzerinde seçildi; geliştirme setinde Osmanlıca yanlış alıntı yoktu. Bu yüzden sayılar bağımsız değildir:
 
   | Set | Kural | Eski model kuralı (1 ipucu, 0,1) | Yeni kural |
   |---|---|---|---|
   | Test satırları, Osmanlıca → alıntı | 0 / 1 106 | 4 | 1 (S1 Sened 1808, 2 ipucu, fark 0,33) |
   | IA tek sayfa satırları (≥ 3 kelime), Osmanlıca → alıntı | 13 / 10 946 (kural alıntısı) | +25 | +5 (3 kelimelik OCR parçaları) |
-  | Farsça satırda Farsça alıntı | 1 538 / 2 391 (%64,3) | 2 013 (%84,2) | 1 885 (%78,8) |
+  | Farsça satırda Farsça alıntı | 1 538 / 2 391 (%64,3) | 2 013 (%84,2) | 1 884 (%78,8) |
   | Arapça satırda Arapça alıntı | 458 / 1 912 (%24,0) | 1 626 (%85,0) | 1 560 (%81,6) |
 
   Kitap başına (IA, model alıntısı): İntibâh 1 / 4 117, Mecelle 3 / 5 259, Rübâb 1 / 1 570. Kabul setinin 4 alıntı satırı ve 13 etiket satırı gerçek paketle beklenen sonucu verdi.
@@ -587,6 +587,32 @@ Kaynak: `.superpowers/sdd/2026-12-23-m3-m4-narration/` (defter, görev raporlar�
 - Testler (Mac): `ota::` 155 geçti / 5 yok sayıldı (ortak ağaçta; başka şeridin commit edilmemiş aktarım testleri dahil), kabul testi gerçek paketle geçti (yeni: `one_arabic_cue_word_never_makes_a_model_quote`, `two_cue_quote_needs_the_quote_margin`, `one_persian_cue_word_needs_the_higher_margin`, `langid_of_a_later_major_version_is_left_out`); eski eşiklerle (1 ipucu, 0,1) alıntı testleri kırmızı görüldü. Clippy kendi dosyalarda temiz. `pytest tools/ota` 142 (yeni 3; HEAD modülüyle 3 kırmızı).
 - Paket (yüklenmedi): `ota_lex_v1.zip` 317 623 bayt, SHA-256 `edf95e49eb01124a65826269ac3a0fc1c59f6050e44ea365e89c14b0eba7c4aa`, iki derleme aynı bayt. Sözlük sayıları 5 302 → 5 296 biçim, 6 279 → 6 278 kayıt: başka şeritteki son hemze katlaması (`b574086b`). `langid.bin` aynı (`ad53e094…a4d5`). `57eed38c…b39f` geçersiz.
 - Taşınan (carry): (1) Gerçek paketli kabul testi `acceptance_set_gets_expected_labels` yok sayılı ve yerel pakete bağlı; CI koşmaz. Paket yayınlanınca CI işi paketi özetiyle indirip koşmalı ya da model (262 KB) lisansı uygunsa test verisi olarak eklenmeli. (2) Belge etiketi yolu (`OtaEngine.detect`) uygulamaya bağlı değil; Kotlin hâlâ kurallı `detectOttoman` çağırır. Kısa Osmanlıca başlıklar modelde yanlış etiket alır (قانون اساسی دولت عثمانیه → Farsça, مجلس مبعوثان و مجلس اعیان و هیئت وکلا → Arapça, فهرست مندرجات کتاب → Farsça, ترجمهٔ احوال شعرای عثمانیه → Farsça). Task 15/17 tek satır ya da başlık için kullanmadan önce kitap düzeyinde toplama ya da en az uzunluk eklemeli.
+
+
+### Task 14 düzeltme turu 2 (Mac birim + Mac ölçüm; cihaz değil; yayın bekliyor)
+- Model alıntısı artık üç şart ister: cümle en az 8 kelime; bir Arapça/Farsça ipucu ilk 2 kelimeden sonra; tek ipuçlu Farsça alıntıda ipucu Farsça. Neden: Arapça kalıpla açılan kısa Osmanlıca ibareler (فی الواقع …, علی الخصوص …, بناء علیه … الیوم, المادة الاولی …, فصل اول فی بیان الطهارة) 0,2–0,77 farkla Arapça alıntı oluyordu. Tur 1 eşiği yalnız ince ayarlanan üç ibareyi kurtarıyordu.
+- Osmanlıcadaki Farsça birleşikten sonra gelen این/آن (با وجود این …) Farsça ipucu değil.
+- Paket açılışı: `langid.bin` ana sürümü ölçekten önce okunur; 1 dışındaki her ana sürüm (0 dahil) ölçeğe bakılmadan atlanır.
+- Ölçüm (`ota_langid_build --measure`, aynı `langid.bin` `ad53e094…a4d5`, Mac, yerel metin, insan doğrulaması yok). Tur 1 sayısı commit edilen 3d20fd82 ikilisiyle yeniden koşuldu: Farsça 1 884 (önceki tabloda 1 885 yazıyordu).
+
+  | Set | Tur 1 kuralı | Tur 2 kuralı |
+  |---|---|---|
+  | Gözden geçiren varyantları (10, ince ayar) Osmanlıca → alıntı | 10 | 0 |
+  | Gözden geçiren deneme ibareleri (62, ince ayar) | 12 | 0 |
+  | Kural seçilmeden yazılan ayrı ibareler (21, bağımsız) | 7 | 0 |
+  | Test satırları, Osmanlıca → alıntı (1 106) | 1 | 0 |
+  | IA tek sayfa satırları (≥ 3 kelime, 10 946) | 5 | 0 |
+  | IA cümle birimleri (2 031, yaklaşık bölme) | 0 | 0 |
+  | IA kısa satırlar (3–7 kelime, 8 249; başlık yerine) | 5 | 0 (8 kelime şartı gereği) |
+  | Farsça satırda Farsça alıntı (2 391) | 1 884 (%78,8) | 1 796 (%75,1) |
+  | Arapça satırda Arapça alıntı (1 912) | 1 560 (%81,6) | 1 432 (%74,9) |
+  | Geliştirme satırları: Farsça (551) / Arapça (343) | 456 / 295 | 444 / 272 |
+
+  Cümle birimleri yaklaşıktır: sayfa satırları birleştirilip . ! ? … ؟ ۔ : işaretinden sonra bölündü; uygulamanın Segmenter'ı değildir. IA OCR metninde bitiş işareti az olduğundan birimler uzundur ve Osmanlıca ipucu taşır. Kısa satırlar başlıkların yerine sayıldı; 8 kelime şartı yüzünden orada model alıntısı tanım gereği 0'dır. Takvim-i Vekayi OCR metni henüz yok (dosya boş); görülmemiş baskıda cümle düzeyi ölçüm bekliyor.
+- Kabul seti: 10 ince ayar satırı (`quote-tuned-*`) ve 21 bağımsız satır (`quote-held-*`) eklendi; başlık, alıntı satırlarının hangi eşiği seçtiğini yazar. Gerçek paketle 13 etiket + 35 alıntı satırı beklenen sonucu verdi.
+- Testler (Mac): `ota::` 158 geçti / 5 yok sayıldı; yeni `short_sentence_never_becomes_a_model_quote`, `opening_formula_alone_never_makes_a_model_quote`, `demonstrative_after_ottoman_persian_compound_is_no_cue`; `one_arabic_cue_word_never_makes_a_model_quote` artık modelin Farsça dediği durumu da dener. Eski kodla 6 test kırmızıydı (4 yeni/değişen detect testi, `langid_rejects_bad_magic`, `langid_of_a_later_major_version_is_left_out`); `one_persian_cue_word_needs_the_higher_margin` 8 kelimelik cümleye geçince test modelinin verisi ayarlandı. `ota_eval` 26, `ota_lex_build` 6; clippy kendi dosyalarda temiz.
+- Paket değişmedi (`edf95e49…c4aa`, `langid.bin` aynı); yüklenmedi.
+- Taşınan (carry): aktarımda Farsça model alıntısı için Türkçe kelime denetimi yok (yalnız Arapça alıntıda var). `translit.rs` başka şeridin commit edilmemiş değişikliklerini taşıdığı için bu turda dokunulmadı; 8 kelime ve açılış şartı bu riski daraltır.
 
 ## 2026-12-25 — M5–M7 Task 5: AIDL kapalı, upstream ekleri Ayarlar > Gelişmiş altında (birim + emülatör kanıtı; Tab A9 bekliyor)
 - Değişiklik: `AidlTranslationService` dışa kapalı. Bağlantı açıcı, ekran çevirisi kutucuğu ve üç asistan hizmeti kapalı gelir; Ayarlar > Gelişmiş anahtarları `AdvancedComponents.sync` ile açar. Web çevirmeni, ekran çevirisi ve API sunucusu Gelişmiş kartına taşındı. El yazısı verisi ve Lisanslar üst düzeyde.

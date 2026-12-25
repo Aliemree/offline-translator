@@ -419,16 +419,18 @@ fn open_with_limit(dir: &Path, limit: usize) -> Result<Lexicon, OtaError> {
         }
         core.insert(core_name, bytes);
     }
-    // The model is an optional aid: a digest-checked langid.bin of a later
-    // major version is left out and the rules decide alone, so a pack that
-    // adds such a model still opens in an older reader. A broken body or
-    // scale still refuses the pack, like every other pack file.
+    // The model is an optional aid: a digest-checked langid.bin of any
+    // major version other than this reader's (a later one, or 0, which no
+    // release uses) is left out before its manifest scale is read, and the
+    // rules decide alone, so a pack that adds such a model still opens in
+    // an older reader. A broken body or scale of this reader's major
+    // version still refuses the pack, like every other pack file.
     let langid = match core.remove(LANGID) {
-        Some(bytes) => match LangId::from_bytes(&bytes, langid::manifest_scale(&manifest)?) {
-            Ok(model) => Some(model),
-            Err(OtaError::PackVersion { .. }) => None,
-            Err(e) => return Err(e),
-        },
+        Some(bytes) if langid::is_other_major(&bytes) => None,
+        Some(bytes) => Some(LangId::from_bytes(
+            &bytes,
+            langid::manifest_scale(&manifest)?,
+        )?),
         None => None,
     };
     let mut take = |name: &str| core.remove(name).unwrap_or_default();
@@ -1837,6 +1839,23 @@ mod tests {
         fs::write(&path, json.to_string()).unwrap();
         let lex = Lexicon::open(&t.0).unwrap();
         assert!(lex.langid().is_none());
+        // A later major version may drop or redefine the manifest scale.
+        for scale in [serde_json::Value::Null, serde_json::json!(100.0)] {
+            if scale.is_null() {
+                json.as_object_mut().unwrap().remove("langid");
+            } else {
+                json["langid"]["scale"] = scale.clone();
+            }
+            fs::write(&path, json.to_string()).unwrap();
+            let lex = Lexicon::open(&t.0).unwrap();
+            assert!(lex.langid().is_none(), "{scale}");
+        }
+        // Major 0 is not this reader's format either: left out alike.
+        bytes[4] = 0;
+        fs::write(t.0.join(LANGID), &bytes).unwrap();
+        json["files"][LANGID]["sha256"] = serde_json::json!(sha_hex(&bytes));
+        fs::write(&path, json.to_string()).unwrap();
+        assert!(Lexicon::open(&t.0).unwrap().langid().is_none());
         // The digest is still checked: a changed byte refuses the pack.
         bytes[20] ^= 1;
         fs::write(t.0.join(LANGID), &bytes).unwrap();

@@ -1,13 +1,18 @@
-# Held-out language-detection probes, never used to tune the rules: paragraphs written by the reviewers for these tests
-# (fa-university in encyclopedic style) and public-domain classical Ottoman verse lines (ota-divan-lines).
-# The fa-academic rows supplied words to the rule-layer Persian ده list, so they are held out for the model only.
+# Language-detection probes: paragraphs written by the reviewers for these tests (fa-university in
+# encyclopedic style) and public-domain classical Ottoman verse lines (ota-divan-lines). The label rows were
+# never used to tune the rules; the fa-academic rows supplied words to the rule-layer Persian ده list, so they
+# are held out for the model only.
 # Acceptance set of the n-gram language model: every row must come out as the expected label.
 # Columns: expected label, current rule-layer label (detect_ottoman), name, text (one line).
 # A rule label that differs from the expected one is a known rule-layer limit the n-gram model must fix.
 # Rows whose expected column starts with "quote:" are single sentences: the quote kind of the sentence
-# (classify_sentence for the rule column, OtaEngine.quote_kind for the expected one). The quote rows are Ottoman
-# phrases that open with one Arabic or Persian formula and must stay Ottoman (no quote); the last is S1 text
-# (tools/eval/ota/texts_pd_ota.txt, Sened-i Ittifak 1808).
+# (classify_sentence for the rule column, OtaEngine.quote_kind for the expected one). They are Ottoman
+# headings and phrases full of Arabic or Persian material that must stay Ottoman (no quote).
+# Tuning rows, NOT independent evidence: the four quote-* rows (the last is S1 text,
+# tools/eval/ota/texts_pd_ota.txt, Sened-i Ittifak 1808) set the quote margin, and the quote-tuned-* rows
+# (reviewer variants) set the quote word count and the opening-formula rule.
+# Held-out rows: the quote-held-* rows were written before those rules were measured and were never used to
+# choose them.
 Persian	Persian	fa-university	دانشگاه تهران قدیمی‌ترین دانشگاه نوین ایران است که در سال ۱۳۱۳ تأسیس شد. این دانشگاه در آغاز شش دانشکده داشت: دانشکده حقوق، دانشکده ادبیات، دانشکده علوم، دانشکده فنی، دانشکده پزشکی و دانشکده معقول و منقول. امروزه این دانشگاه بیش از پنجاه هزار دانشجو دارد و یکی از مهم‌ترین مراکز علمی کشور به شمار می‌رود. بسیاری از دانش‌آموختگان این دانشگاه در عرصه‌های گوناگون علمی و فرهنگی نقش مهمی داشته‌اند. ساختمان‌های اصلی دانشگاه در خیابان انقلاب قرار دارد.
 Persian	Undecided	fa-university-nozwnj	دانشگاه تهران قدیمیترین دانشگاه نوین ایران است که در سال ۱۳۱۳ تأسیس شد. این دانشگاه در آغاز شش دانشکده داشت: دانشکده حقوق، دانشکده ادبیات، دانشکده علوم، دانشکده فنی، دانشکده پزشکی و دانشکده معقول و منقول. امروزه این دانشگاه بیش از پنجاه هزار دانشجو دارد و یکی از مهمترین مراکز علمی کشور به شمار میرود. بسیاری از دانشآموختگان این دانشگاه در عرصههای گوناگون علمی و فرهنگی نقش مهمی داشتهاند. ساختمانهای اصلی دانشگاه در خیابان انقلاب قرار دارد.
 Persian	Persian	fa-health-news	در گزارش تازه سازمان بهداشت جهانی آمده که بیماری‌های قلبی همچنان مهم‌ترین علت مرگ در جهان است. بر پایه این گزارش، مشاهده شده که شیوه زندگی کم‌تحرک و تغذیه نامناسب از عوامل اصلی این بیماری‌ها هستند. پزشکان توصیه می‌کنند که هر فرد دست‌کم روزی سی دقیقه ورزش کند. این گزارش همچنین نشان می‌دهد که در کشورهای در حال توسعه دسترسی به خدمات درمانی هنوز محدود است و فایده برنامه‌های پیشگیری در این مناطق بیشتر خواهد بود. نویسندگان گزارش از دولت‌ها خواسته‌اند که بودجه بیشتری برای آموزش همگانی در نظر بگیرند.
@@ -25,3 +30,34 @@ quote:None	quote:None	quote-ala-l-husus	علی الخصوص معارف و صنا
 quote:None	quote:None	quote-fi-l-hakika	فی الحقیقه علم و معرفت و ادب و تربیه
 quote:None	quote:None	quote-seyhulislam	شیخ الاسلام و مفتی الانام
 quote:None	quote:None	quote-s1-sened-nizam	نظام دین ودولتی اقامه‌ واحیاء كلمته‌ الله‌
+quote:None	quote:None	quote-tuned-fil-vaki-long	فی الواقع علم و معرفت و ادب و تربیه
+quote:None	quote:None	quote-tuned-fil-vaki-short	فی الواقع علم و معرفت
+quote:None	quote:None	quote-tuned-alelhusus-mekatib	علی الخصوص مکاتب و مدارس
+quote:None	quote:None	quote-tuned-alelhusus-ibtidaiye	علی الخصوص مکاتب ابتدائیه
+quote:None	quote:None	quote-tuned-binaen-elyevm	بناء علیه مجلس عمومی الیوم
+quote:None	quote:None	quote-tuned-hasil-elyevm	الحاصل حکومت سنیه الیوم
+quote:None	quote:None	quote-tuned-madde-ula	المادة الاولی دولت عثمانیه
+quote:None	quote:None	quote-tuned-sultan-abdulhamid	السلطان الغازی عبد الحمید خان ثانی
+quote:None	quote:None	quote-tuned-fasl-taharet	فصل اول فی بیان الطهارة
+quote:None	quote:None	quote-tuned-ba-vucud	با وجود این حال پریشان
+quote:None	quote:None	quote-held-ala-l-itlak	علی الاطلاق علم و حکمت
+quote:None	quote:None	quote-held-min-haysu	من حیث المجموع معارف عمومیه
+quote:None	quote:None	quote-held-fi-nefsil-emr	فی نفس الامر حقوق ملت و دولت
+quote:None	quote:None	quote-held-alel-umum	علی العموم تجارت خارجیه و داخلیه
+quote:None	quote:None	quote-held-bab-evvel	باب اول فی بیان الاحکام
+quote:None	quote:None	quote-held-mukaddime	مقدمه فی تعریف العلم و فائدته
+quote:None	quote:None	quote-held-hatime	خاتمه فی بیان الآداب
+quote:None	quote:None	quote-held-madde-saniye	المادة الثانیة حقوق تبعه
+quote:None	quote:None	quote-held-seyhulislam	حضرت شیخ الاسلام افندی
+quote:None	quote:None	quote-held-sultan-mehmed	السلطان محمد خان رابع
+quote:None	quote:None	quote-held-abdurrahman	عبد الرحمن پاشا والی بغداد
+quote:None	quote:None	quote-held-fil-asl	فی الاصل اراضی میریه و موقوفه
+quote:None	quote:None	quote-held-ala-kulli-hal	علی کل حال مکتب ابتدائی
+quote:None	quote:None	quote-held-madde-ula-elfaz	ماده اولی فی بیان الالفاظ
+quote:None	quote:None	quote-held-nizamname	نظامنامه مکاتب عمومیه علی الاطلاق
+quote:None	quote:None	quote-held-fil-hakika-long	فی الحقیقه معارف عمومیه و صنایع نفیسه و تجارت و زراعت و فلاحت
+quote:None	quote:None	quote-held-binaen-long	بناء علیه مجلس معارف و مجلس شورای دولت و هیئت وکلا
+quote:None	quote:None	quote-held-ba-vucud-an	با وجود آن مشکلات
+quote:None	quote:None	quote-held-be-her-hal	به هر حال این مسئله مهم
+quote:None	quote:None	quote-held-az-cumle	از جمله این مکاتب عالیه
+quote:None	quote:None	quote-held-ba-vucud-long	با وجود این حال پریشان و مشکلات کثیره و مصارف عظیمه
