@@ -935,6 +935,7 @@ private fun TextPane(
     if (saved.page == state.page && editing == saved.line) closeEditor()
   }
   val listState = rememberLazyListState()
+  var editorFocused by remember { mutableStateOf(false) }
   Column(modifier.padding(horizontal = 12.dp)) {
     if (!state.hasRecognition) {
       Text(
@@ -946,6 +947,14 @@ private fun TextPane(
     }
     val selected = state.selected
     val word = selected?.let { state.lines.getOrNull(it.line)?.words?.getOrNull(it.word) }
+    val showWordListHint = word == null && onGetWordList != null && state.totalFlags > 0
+    // Items above the first line: the tap hint and the word list hint, shown with no word selected.
+    val leadingItems = if (word == null) 1 + (if (showWordListHint) 1 else 0) else 0
+    // Typing in the line editor on a short window leaves room for about one row, so the line being
+    // edited moves to the top of the list, where its field and buttons sit wholly above the keyboard.
+    LaunchedEffect(editing, closeKeyboardInline, editorFocused) {
+      if (closeKeyboardInline && editorFocused && editing != null) listState.scrollToItem(leadingItems + editing)
+    }
     LazyColumn(Modifier.weight(1f).fillMaxWidth().testTag("review-lines"), state = listState) {
       if (word == null) {
         item {
@@ -957,7 +966,7 @@ private fun TextPane(
           )
         }
         // Inside the text pane, so the hint never takes height from the page image.
-        if (onGetWordList != null && state.totalFlags > 0) {
+        if (showWordListHint && onGetWordList != null) {
           item { WordListHint(onGetWordList) }
         }
       }
@@ -971,6 +980,8 @@ private fun TextPane(
             // stays for another try.
             onApply = { text -> actions.onEditLine(index, text) },
             onCancel = { closeEditor() },
+            compact = closeKeyboardInline,
+            onFocusChanged = { editorFocused = it },
           )
         } else {
           LineRow(
@@ -1117,7 +1128,12 @@ private fun WordChip(
   }
 }
 
-/** One line as plain text in a standard text field; Apply replaces the line's words. */
+/**
+ * One line as plain text in a standard text field; Apply replaces the line's words. With [compact]
+ * (typing on a short window, where the header and its "Close keyboard" give way) Cancel, Apply and
+ * "Close keyboard" sit on the field's row, so the editor needs only the field's height above the
+ * keyboard.
+ */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun LineEditor(
@@ -1126,6 +1142,8 @@ private fun LineEditor(
   line: RecognizedLine,
   onApply: (String) -> Unit,
   onCancel: () -> Unit,
+  compact: Boolean,
+  onFocusChanged: (Boolean) -> Unit,
 ) {
   val initial = ReviewText.lineText(line)
   // Kept across a rotation or a recreated activity, so text being written is never lost; saved
@@ -1142,22 +1160,63 @@ private fun LineEditor(
   LaunchedEffect(focused, keyboard) {
     if (focused && keyboard > 0) requester.bringIntoView()
   }
-  Column(
-    Modifier.fillMaxWidth().bringIntoViewRequester(requester).padding(vertical = 4.dp),
-    verticalArrangement = Arrangement.spacedBy(4.dp),
-  ) {
+  val softKeyboard = LocalSoftwareKeyboardController.current
+  val focus = LocalFocusManager.current
+  val field: @Composable (Modifier) -> Unit = { modifier ->
     OutlinedTextField(
       value = value,
       onValueChange = { value = it },
       label = { Text(stringResource(R.string.review_line_field, index + 1)) },
       keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Text),
-      modifier = Modifier.fillMaxWidth().onFocusChanged { focused = it.isFocused }.testTag("review-line-field-$index"),
+      modifier =
+        modifier
+          .onFocusChanged {
+            focused = it.isFocused
+            onFocusChanged(it.isFocused)
+          }.testTag("review-line-field-$index"),
     )
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-      TextButton(onClick = onCancel, modifier = Modifier.heightIn(min = MIN_TOUCH)) { Text(stringResource(R.string.common_cancel)) }
-      Spacer(Modifier.width(8.dp))
-      Button(onClick = { onApply(value.text) }, modifier = Modifier.heightIn(min = MIN_TOUCH).testTag("review-line-apply-$index")) {
-        Text(stringResource(R.string.review_edit_apply))
+  }
+  val cancel: @Composable () -> Unit = {
+    TextButton(onClick = onCancel, modifier = Modifier.heightIn(min = MIN_TOUCH).testTag("review-line-cancel-$index")) {
+      Text(stringResource(R.string.common_cancel))
+    }
+  }
+  val apply: @Composable () -> Unit = {
+    Button(onClick = { onApply(value.text) }, modifier = Modifier.heightIn(min = MIN_TOUCH).testTag("review-line-apply-$index")) {
+      Text(stringResource(R.string.review_edit_apply))
+    }
+  }
+  if (compact) {
+    Row(
+      Modifier.fillMaxWidth().bringIntoViewRequester(requester),
+      horizontalArrangement = Arrangement.spacedBy(4.dp),
+      verticalAlignment = Alignment.CenterVertically,
+    ) {
+      field(Modifier.weight(1f))
+      cancel()
+      apply()
+      // The keyboard's own close key differs between keyboards and is missing on some; the editor
+      // and its typed text stay open.
+      TextButton(
+        onClick = {
+          softKeyboard?.hide()
+          focus.clearFocus()
+        },
+        modifier = Modifier.heightIn(min = MIN_TOUCH).widthIn(min = MIN_TOUCH).testTag("review-line-close-keyboard-$index"),
+      ) {
+        Text(stringResource(R.string.review_close_keyboard))
+      }
+    }
+  } else {
+    Column(
+      Modifier.fillMaxWidth().bringIntoViewRequester(requester).padding(vertical = 4.dp),
+      verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+      field(Modifier.fillMaxWidth())
+      Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+        cancel()
+        Spacer(Modifier.width(8.dp))
+        apply()
       }
     }
   }

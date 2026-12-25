@@ -120,6 +120,20 @@ class ReviewLayoutTest {
     compose.waitForIdle()
   }
 
+  /**
+   * Opens the editor of line [index] with its pencil, taps its field, as the reader does, then
+   * leaves the review [height] dp less of the window.
+   */
+  private fun startLineEditing(
+    height: Int,
+    index: Int = 0,
+  ) {
+    compose.onNodeWithTag("review-edit-$index").performScrollTo().performClick()
+    compose.onNodeWithTag("review-line-field-$index").performScrollTo().performClick()
+    keyboardHeight = height
+    compose.waitForIdle()
+  }
+
   @Composable
   private fun Content(
     shown: ReviewUiState,
@@ -271,6 +285,58 @@ class ReviewLayoutTest {
     assertWhollyShown("review-word-field")
     assertWhollyShown("review-word-apply")
     assertWhollyShown("review-close-keyboard")
+  }
+
+  /** The line editor on a short window: its field, Apply, Cancel and "Close keyboard" above the keyboard. */
+  private fun assertLineEditorShown(index: Int = 0) {
+    assertWhollyShown("review-line-field-$index")
+    assertWhollyShown("review-line-apply-$index")
+    assertWhollyShown("review-line-cancel-$index")
+    assertWhollyShown("review-line-close-keyboard-$index")
+    val close = compose.onNodeWithTag("review-line-close-keyboard-$index").fetchSemanticsNode()
+    val minTouch = with(compose.density) { 48.dp.roundToPx() }
+    assertTrue("close keyboard ${close.size}", close.size.height >= minTouch && close.size.width >= minTouch)
+  }
+
+  @Test
+  @Config(qualifiers = "w872dp-h392dp-land")
+  fun phoneLandscapeLineEditingKeepsTheEditorAndCloseKeyboardAboveTheKeyboard() {
+    show(fontScale = 1.3f, shown = state.copy(selected = null, suggestions = emptyList()))
+    startLineEditing(KEYBOARD + STATUS_BAR)
+    assertLineEditorShown()
+  }
+
+  @Test
+  @Config(qualifiers = "w872dp-h392dp-land")
+  fun phoneLandscapeLineEditingUnderASelectedWordKeepsTheEditorAboveTheKeyboard() {
+    show(fontScale = 1.3f)
+    startLineEditing(KEYBOARD + STATUS_BAR)
+    assertLineEditorShown()
+  }
+
+  @Test
+  @Config(qualifiers = "w780dp-h360dp-land")
+  fun smallPhoneLandscapeLineEditingKeepsTheEditorAndCloseKeyboardAboveTheKeyboard() {
+    show(fontScale = 1.3f, shown = state.copy(selected = null, suggestions = emptyList()))
+    startLineEditing(KEYBOARD + STATUS_BAR)
+    assertLineEditorShown()
+  }
+
+  @Test
+  @Config(qualifiers = "w872dp-h392dp-land")
+  fun phoneLandscapeLineEditingAtTheLargestFontKeepsTheEditorAboveTheKeyboard() {
+    show(fontScale = 2f, shown = state.copy(selected = null, suggestions = emptyList()))
+    startLineEditing(KEYBOARD + STATUS_BAR)
+    assertLineEditorShown()
+  }
+
+  @Test
+  @Config(qualifiers = "w872dp-h392dp-land")
+  fun lineEditorCloseKeyboardKeepsTheEditorOpen() {
+    show(fontScale = 1.3f, shown = state.copy(selected = null, suggestions = emptyList()))
+    startLineEditing(KEYBOARD + STATUS_BAR)
+    compose.onNodeWithTag("review-line-close-keyboard-0").performClick()
+    compose.onNodeWithTag("review-line-field-0").assertIsDisplayed()
   }
 
   @Test
