@@ -304,24 +304,26 @@ button.row { border: 0; width: 100%; text-align: left; font-family: inherit; }
     return '<h2 class="sp sec-title" style="--sz:20">Kitaplık</h2>' +
       '<div class="card empty">' + ic('library') +
       '<h2 class="sp" style="--sz:20">Kitaplığınız boş</h2>' +
-      '<p class="sp" style="--sz:17">Bir PDF kitap ekleyin ya da bir belgeyi kamerayla tarayın. Eklediğiniz kitaplar burada görünür.</p></div>';
+      '<p class="sp" style="--sz:17">Eklediğiniz kitaplar, taradığınız belgeler ve el yazısı sayfalarınız burada görünür.</p></div>';
   }
   function welcome() {
     return '<section class="card" aria-label="Hoş geldiniz">' +
       '<p class="sp kicker" style="--sz:15">Hoş geldiniz</p>' +
       '<p class="sp book-title" style="--sz:20">Okumaya bir kitap ekleyerek başlayın</p>' +
       // Yön sözcüğü yoktur: iki bölmede düğmeler kartın üstündeki şerittedir, tek sütunda altındadır.
-      '<p class="sp author" style="--sz:16;margin-bottom:0">Kitap ekle, Belge tara ya da El yazısı düğmesine dokunun.</p></section>';
+      // Düğme adları tırnak içindedir ve bölünmez boşlukla tek satırda kalır.
+      '<p class="sp author" style="--sz:16;margin-bottom:0">"Kitap&nbsp;ekle", "Belge&nbsp;tara" ya da "El&nbsp;yazısı" düğmesine dokunun.</p></section>';
   }
   function packNotice() {
     var head = '<h2 class="sp" style="--sz:19">' + ic('info') + '<span>Çeviri için dil paketi gerekli</span></h2>';
-    var body = '<p class="sp" style="--sz:16">Kitap okumak için paket gerekmez. Çeviri için İngilizce → Türkçe paketini indirin. ' +
+    var body = '<p class="sp" id="pack-body" style="--sz:16">Kitap okumak için paket gerekmez. Çeviri için İngilizce → Türkçe paketini indirin. ' +
       'Türkçe sesli okuma ayrı bir pakettir. İndirmeden önce boyut ve bağlantı türü gösterilir.</p>';
     var buttons = '<button class="btn-outline sp" style="--sz:17" type="button">' + ic('download') + '<span>İngilizce → Türkçe indir</span></button>' +
       '<button class="btn-outline sp" style="--sz:17" type="button">' + ic('download') + '<span>Türkçe sesi indir</span></button>' +
       '<button class="btn-text sp" style="--sz:17;width:100%;justify-content:center;color:var(--warn-text);margin-top:4px" type="button">Başka dil seç</button>';
     // Büyük yazıda düğmeler açıklamanın önüne geçer: ilk ekranda metin yerine eylem görünür.
-    return '<section class="notice" aria-label="Dil paketi gerekli">' + head + (big ? buttons + body : body + buttons) + '</section>';
+    // aria-describedby açıklamayı bölgenin adına bağlar; ekran okuyucu düğmelerden önce açıklamayı da okur.
+    return '<section class="notice" aria-label="Dil paketi gerekli" aria-describedby="pack-body">' + head + (big ? buttons + body : body + buttons) + '</section>';
   }
   // narrow: tek sütun. Dar ekranda büyük yazıda "Sesli:" öneki düşer; yer kitap adına kalır, bölge adı "Sesli okuma"dır.
   function nowPlaying(narrow) {
