@@ -39,6 +39,21 @@ class OttomanTextGateTest {
   }
 
   @Test
+  fun nonFiniteLexiconShareFailsAndStillSerializes() {
+    // A lexicon callback dividing its hits by a word count of zero returns NaN on a page of digits.
+    val digitsOnly = OttomanTextGate.check(page("١٢٣ ٤٥"), false) { found -> 0f / found.count { w -> w.any { it.isLetter() } } }
+    assertEquals(0f, digitsOnly.lexiconHit!!, 0f)
+    assertFalse(digitsOnly.passed)
+    val stored = Json { ignoreUnknownKeys = true }
+    assertEquals(digitsOnly, stored.decodeFromString(GateResult.serializer(), stored.encodeToString(GateResult.serializer(), digitsOnly)))
+    // A share outside 0..1 is clamped, so a faulty callback cannot pass a page on its own.
+    val text = words.joinToString(" ")
+    assertEquals(1f, OttomanTextGate.check(page(text), false) { Float.POSITIVE_INFINITY }.lexiconHit!!, 0f)
+    assertEquals(0f, OttomanTextGate.check(page(text), false) { -2f }.lexiconHit!!, 0f)
+    assertFalse(OttomanTextGate.check(page(text), false) { Float.NaN }.passed)
+  }
+
+  @Test
   fun privateUseAreaPageFails() {
     // 97 letters and 3 private use glyphs, as a broken font map leaves them: 3 % of the characters.
     val text = arabicLetters(97) + "\uE001\uE002\uF8FF"

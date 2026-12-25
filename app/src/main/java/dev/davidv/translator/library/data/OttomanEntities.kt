@@ -39,7 +39,8 @@ data class OtaFixEntity(
 /**
  * A reading the user gave for an Ottoman word, shared by all books. [form] is the word's search key
  * form; [latin] and [modern] are the user's Latin-letter and present-day readings, null when not
- * given. [count] is how many times the user gave a reading for this form.
+ * given. [count] is how many times the user gave a reading for this form. [updatedAt] is a version
+ * that rises on every save (see [OtaUserLexiconDao.put]), not a wall-clock time to show the user.
  */
 @Entity(tableName = "ota_user_lexicon")
 data class OtaUserLexiconEntity(

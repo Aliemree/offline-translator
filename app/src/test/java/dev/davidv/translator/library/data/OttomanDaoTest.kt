@@ -79,6 +79,19 @@ class OttomanDaoTest {
     }
 
   @Test
+  fun userLexiconPutKeepsReadingNotGiven() =
+    runTest {
+      val lexicon = db.otaUserLexiconDao()
+      lexicon.put("کتاب", "kitâb", null, 10)
+      lexicon.put("کتاب", null, "kitap", 20)
+
+      val book = lexicon.all().single()
+      assertEquals("kitâb", book.latin)
+      assertEquals("kitap", book.modern)
+      assertEquals(2, book.count)
+    }
+
+  @Test
   fun fixesForPageOrdered() =
     runTest {
       addBook("b1")

@@ -52,7 +52,8 @@ object OttomanTextGate {
    * passes, because old OCR of Arabic script is mostly valid letters in wrong words, which no
    * letter count can tell from typeset text. [lexiconHitRate] gets the page's words, with
    * punctuation trimmed from both ends, and returns the share it knows; null when no lexicon pack
-   * is installed, so the lexicon then decides nothing. A page without letters never passes.
+   * is installed, so the lexicon then decides nothing. A NaN share is taken as 0 and any other share
+   * is held to 0..1. A page without letters never passes.
    */
   fun check(
     page: PageText,
@@ -84,7 +85,9 @@ object OttomanTextGate {
     val arabicShare = if (letters == 0) 0f else arabic.toFloat() / letters
     val badShare = if (visible == 0) 0f else bad.toFloat() / visible
     val fragmentShare = if (arabicWords.isEmpty()) 0f else fragments.toFloat() / arabicWords.size
-    val lexiconHit = lexiconHitRate?.invoke(words)
+    // A share is stored with the page text, and JSON cannot hold NaN: NaN counts as no hit, any
+    // other value is held to 0..1.
+    val lexiconHit = lexiconHitRate?.invoke(words)?.let { if (it.isNaN()) 0f else it.coerceIn(0f, 1f) }
     val passed =
       letters > 0 &&
         !overPageImage &&

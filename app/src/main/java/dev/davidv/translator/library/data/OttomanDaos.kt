@@ -37,7 +37,10 @@ abstract class OtaUserLexiconDao {
   @Insert
   protected abstract suspend fun insert(entry: OtaUserLexiconEntity)
 
-  @Query("UPDATE ota_user_lexicon SET latin = :latin, modern = :modern, count = count + 1, updatedAt = :now WHERE form = :form")
+  @Query(
+    "UPDATE ota_user_lexicon SET latin = COALESCE(:latin, latin), modern = COALESCE(:modern, modern), " +
+      "count = count + 1, updatedAt = :now WHERE form = :form",
+  )
   protected abstract suspend fun bump(
     form: String,
     latin: String?,
@@ -49,12 +52,15 @@ abstract class OtaUserLexiconDao {
   protected abstract suspend fun latestUpdate(): Long
 
   /**
-   * Records the user's readings of [form]. A form already present takes the new readings and
-   * counts one more use; the read and the write are one transaction, so two quick saves of the
-   * same word count twice.
+   * Records the user's readings of [form]. A form already present takes each reading that is not
+   * null and keeps the stored one where the new reading is null, so saving only the present-day
+   * reading does not erase the Latin one; it counts one more use. The read and the write are one
+   * transaction, so two quick saves of the same word count twice.
    *
-   * The stored time is [now], raised to one past the latest stored time when [now] is not later,
-   * so every put raises [observeVersion] even within one millisecond or after the clock went back.
+   * The stored [OtaUserLexiconEntity.updatedAt] is [now], raised to one past the latest stored
+   * value when [now] is not later, so every put raises [observeVersion] even within one
+   * millisecond or after the clock went back. It is therefore a version, not the time of the edit:
+   * after one put with a clock set ahead, later puts keep counting up from that value until a clear.
    */
   @Transaction
   open suspend fun put(
