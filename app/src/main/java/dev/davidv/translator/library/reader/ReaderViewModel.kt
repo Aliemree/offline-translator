@@ -26,6 +26,7 @@ import dev.davidv.translator.library.scan.recognize.ScanOriginMeta
 import dev.davidv.translator.library.scan.recognize.pageFor
 import dev.davidv.translator.library.scan.recognize.scanPageOf
 import dev.davidv.translator.library.scan.recognize.unverified
+import dev.davidv.translator.library.ui.PendingBookDeletes
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -40,7 +41,6 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
@@ -119,6 +119,7 @@ class ReaderViewModel(
   private val openGuard: OpenGuard? = null,
   private val reviewSessionExists: suspend (sessionId: String) -> Boolean = { false },
   private val loadToc: (suspend (bookId: String, pageCount: Int) -> TocModel)? = null,
+  private val keepForOpen: (bookId: String) -> Boolean = { true },
 ) : ViewModel() {
   private val _state = MutableStateFlow<ReaderUiState>(ReaderUiState.Loading)
   val state: StateFlow<ReaderUiState> = _state.asStateFlow()
@@ -185,6 +186,13 @@ class ReaderViewModel(
   }
 
   private suspend fun loadDocument() {
+    // Every way into the reader passes here, so a removal of this book that still waits for undo
+    // is cancelled whatever screen, notification or file manager opened it. A book whose removal
+    // already runs is not opened.
+    if (!keepForOpen(bookId)) {
+      _state.value = ReaderUiState.Error(ReaderError.FileMissingOrUnreadable)
+      return
+    }
     val book = repository.book(bookId)
     // Stored before the PDF is parsed: a native crash while opening or drawing leaves it behind.
     // The flag is written under [guardLock] and never after onCleared, so a reader closed while
@@ -247,12 +255,32 @@ class ReaderViewModel(
     viewModelScope.launch {
       repository
         .observeBook(bookId)
-        .filterNotNull()
-        .map { it.textRevision }
+        .map { it?.textRevision }
         .distinctUntilChanged()
-        // Compared with the revision on screen, so a replacement made while the book opened counts.
-        .collect { revision -> if ((_state.value as? ReaderUiState.Ready)?.revision != revision) reopen() }
+        .collect { revision ->
+          when {
+            // The book left the library while it was open: its file is gone, so the reader stops
+            // showing it and writes nothing more for it.
+            revision == null -> closeRemovedBook()
+            // Compared with the revision on screen, so a replacement made while the book opened counts.
+            (_state.value as? ReaderUiState.Ready)?.revision != revision -> reopen()
+          }
+        }
     }
+  }
+
+  /** Ends the open book after its row was removed: the pending position is dropped and the lease released. */
+  private fun closeRemovedBook() {
+    if (_state.value !is ReaderUiState.Ready) return
+    synchronized(pendingLock) {
+      debounceJob?.cancel()
+      debounceJob = null
+      takePending()
+    }
+    _state.value = ReaderUiState.Error(ReaderError.FileMissingOrUnreadable)
+    document?.let { documents.forget(bookId, it) }
+    document?.close()
+    document = null
   }
 
   /**
@@ -507,6 +535,7 @@ class ReaderViewModel(
             openGuard = app.openGuard,
             reviewSessionExists = { id -> app.scanRepository.session(id) != null },
             loadToc = { id, pages -> app.bookText.tableOfContents(id, pages) },
+            keepForOpen = { id -> PendingBookDeletes.shared(app.library).keepForOpen(id) },
           )
         }
       }

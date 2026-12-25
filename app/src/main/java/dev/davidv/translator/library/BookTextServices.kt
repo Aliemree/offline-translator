@@ -15,6 +15,7 @@ import dev.davidv.translator.library.pdf.DocumentKeeper
 import dev.davidv.translator.library.pdf.DocumentUnavailableException
 import dev.davidv.translator.library.pdf.PdfDocumentHandle
 import dev.davidv.translator.library.pdf.SharedDocuments
+import dev.davidv.translator.library.reader.SearchBookGoneException
 import dev.davidv.translator.library.reader.TocModel
 import dev.davidv.translator.library.reader.buildToc
 import dev.davidv.translator.library.reader.unavailableToc
@@ -173,13 +174,14 @@ class BookTextServices(
    * reads them: the text the pane last showed for a page (a recognized scan, an Ottoman reading),
    * else the page's own text layer, read without OCR. A scanned page not recognized yet has none.
    *
-   * @throws PageExtractionException when the book is not in the library or a page cannot be read.
+   * @throws SearchBookGoneException when the book is not in the library.
+   * @throws PageExtractionException when a page cannot be read.
    */
   suspend fun pageLines(
     bookId: String,
     indices: List<Int>,
   ): List<List<String>> {
-    val book = library.book(bookId) ?: throw PageExtractionException("book $bookId is not in the library")
+    val book = library.book(bookId) ?: throw SearchBookGoneException("book $bookId is not in the library")
     val stored = indices.associateWith { storedLines(bookId, it) }
     val unread = indices.filter { stored[it] == null }
     val layers =
@@ -202,7 +204,8 @@ class BookTextServices(
       try {
         pageTextDao.get(bookId, pageIndex)
       } catch (e: SQLiteException) {
-        Log.w(TAG, "Stored text of page $pageIndex could not be read for the search", e)
+        // Only the type: a database message may quote the stored page text, and the log can leave the device.
+        Log.w(TAG, "Stored text of page $pageIndex could not be read for the search: ${e.javaClass.simpleName}")
         null
       }
     val page = row?.let { decodeStored(it.json, pageIndex) }
@@ -216,10 +219,11 @@ class BookTextServices(
     try {
       storedJson.decodeFromString(PageText.serializer(), json)
     } catch (e: SerializationException) {
-      Log.w(TAG, "Stored text of page $pageIndex is unreadable for the search", e)
+      // Only the type: a decoding message quotes part of the stored page text, and the log can leave the device.
+      Log.w(TAG, "Stored text of page $pageIndex is unreadable for the search: ${e.javaClass.simpleName}")
       null
     } catch (e: IllegalArgumentException) {
-      Log.w(TAG, "Stored text of page $pageIndex is unreadable for the search", e)
+      Log.w(TAG, "Stored text of page $pageIndex is unreadable for the search: ${e.javaClass.simpleName}")
       null
     }
 

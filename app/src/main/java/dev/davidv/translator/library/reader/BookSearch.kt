@@ -29,6 +29,14 @@ data class SearchProgress(
   val skipped: Int = 0,
 )
 
+/**
+ * The book being searched is no longer in the library. [BookSearch] ends the search with it, where
+ * any other read failure only skips the pages it hits.
+ */
+class SearchBookGoneException(
+  message: String,
+) : Exception(message)
+
 /** The search result the reader went to: the searched [query] and the 0-based [page] it was found on. */
 data class SearchMark(
   val query: String,
@@ -43,7 +51,8 @@ data class SearchMark(
  *
  * The pages are read and compared on [dispatcher], never on the caller's thread. A batch that
  * cannot be read is read again page by page; a page that still fails is skipped and counted, so
- * one damaged page never hides the hits of the others.
+ * one damaged page never hides the hits of the others. A [SearchBookGoneException] ends the
+ * search with that exception.
  */
 class BookSearch(
   private val pageCount: Int,
@@ -87,12 +96,16 @@ class BookSearch(
       readPages(batch)
     } catch (e: CancellationException) {
       throw e
+    } catch (e: SearchBookGoneException) {
+      throw e
     } catch (ignored: Exception) {
       // Read again one by one, so only the pages that fail are lost.
       batch.map { index ->
         try {
           readPages(listOf(index)).single()
         } catch (e: CancellationException) {
+          throw e
+        } catch (e: SearchBookGoneException) {
           throw e
         } catch (ignored: Exception) {
           null
@@ -119,8 +132,8 @@ class BookSearch(
     private val HYPHEN_AT_END = Regex("[-­‐]$")
     private val WHITE_SPACE = Regex("\\s+")
 
-    /** The folded form of [query] the pages are compared with: trimmed, single-spaced and folded. */
-    internal fun needleOf(query: String): String = searchFold(query.trim().replace(WHITE_SPACE, " "))
+    /** The folded form of [query] the pages are compared with: trimmed, single-spaced and folded as [fold] folds. */
+    internal fun needleOf(query: String): String = fold(query.trim().replace(WHITE_SPACE, " ")).text
 
     /**
      * The page as one text: lines joined with a space, a word broken by a hyphen at a line end
@@ -145,16 +158,38 @@ class BookSearch(
 
     /**
      * The text around the first match of the folded [needle] in [text], with "…" where it was
-     * cut, or null when [text] does not hold it. The page is folded once to test for a match;
-     * only a page that holds the words is folded again character by character to find where.
+     * cut, or null when [text] does not hold it. The match test and the position come from the
+     * same folded text, so a page is never counted as a hit without a snippet.
      */
     internal fun snippet(
       text: String,
       needle: String,
     ): String? {
-      if (needle.isEmpty() || !searchFold(text).contains(needle)) return null
-      // Folding keeps one character per character for the letters a book uses, so positions in
-      // the folded text are positions in the original; a character that folds to more is kept.
+      if (needle.isEmpty()) return null
+      val folded = fold(text)
+      val at = folded.text.indexOf(needle)
+      if (at < 0) return null
+      val start = folded.origin[at]
+      val end = folded.origin[at + needle.length - 1] + 1
+      val from = (start - CONTEXT_CHARS).coerceAtLeast(0)
+      val to = (end + CONTEXT_CHARS).coerceAtMost(text.length)
+      val prefix = if (from > 0) "…" else ""
+      val suffix = if (to < text.length) "…" else ""
+      return prefix + text.substring(from, to).trim() + suffix
+    }
+
+    /** A folded text and, for each of its characters, the index of the original character it came from. */
+    private class Folded(
+      val text: String,
+      val origin: IntArray,
+    )
+
+    /**
+     * [text] folded one character at a time with [foldChar]. Pages and queries are both folded
+     * this way, so a fold that would depend on the neighbouring letters (the Greek final sigma)
+     * folds the same on both sides. A character that folds to nothing, such as a kashida, is dropped.
+     */
+    private fun fold(text: String): Folded {
       val folded = StringBuilder(text.length)
       var origin = IntArray(text.length + 1)
       var size = 0
@@ -165,21 +200,17 @@ class BookSearch(
           origin[size++] = index
         }
       }
-      val at = folded.indexOf(needle)
-      if (at < 0) return null
-      val start = origin[at]
-      val end = origin[at + needle.length - 1] + 1
-      val from = (start - CONTEXT_CHARS).coerceAtLeast(0)
-      val to = (end + CONTEXT_CHARS).coerceAtMost(text.length)
-      val prefix = if (from > 0) "…" else ""
-      val suffix = if (to < text.length) "…" else ""
-      return prefix + text.substring(from, to).trim() + suffix
+      return Folded(folded.toString(), origin)
     }
 
-    /** [searchFold] of one character; plain ASCII, most of a Latin page, skips the normalizer. */
+    /**
+     * [searchFold] of one character; plain ASCII, most of a Latin page, skips the normalizer. The
+     * Greek final sigma folds to the plain sigma, so a word typed with either form is found.
+     */
     private fun foldChar(c: Char): String =
       when {
         c == 'I' -> "i"
+        c == 'ς' || c == 'Σ' -> "σ"
         c.code < 0x80 -> c.lowercaseChar().toString()
         else -> searchFold(c.toString())
       }
@@ -190,7 +221,7 @@ class BookSearch(
       query: String,
     ): Boolean {
       val needle = needleOf(query)
-      return needle.isNotEmpty() && searchFold(pageText(listOf(text))).contains(needle)
+      return needle.isNotEmpty() && fold(pageText(listOf(text))).text.contains(needle)
     }
 
     /**
@@ -204,7 +235,7 @@ class BookSearch(
       if (mark == null || pane !is PaneState.Ready || pane.pageIndex != mark.page) return null
       val needle = needleOf(mark.query)
       if (needle.isEmpty()) return null
-      return pane.segments.firstOrNull { searchFold(pageText(listOf(it.source))).contains(needle) }?.id
+      return pane.segments.firstOrNull { fold(pageText(listOf(it.source))).text.contains(needle) }?.id
     }
   }
 }

@@ -128,7 +128,8 @@ fun ReaderSearchSheet(
     } catch (e: kotlinx.coroutines.CancellationException) {
       throw e
     } catch (e: Exception) {
-      android.util.Log.w("ReaderSearch", "Search failed", e)
+      // Only the type: an exception message may quote the book's text, and the log can leave the device.
+      android.util.Log.w("ReaderSearch", "Search failed: ${e.javaClass.simpleName}")
       failed = true
     }
   }

@@ -16,7 +16,8 @@ import java.util.concurrent.ConcurrentHashMap
  * Books removed with undo whose removal still waits. Every screen that lists or opens books reads
  * the same [hidden] set, so a book waiting for removal is gone from the library list and from the
  * home screen's "Continue" card alike. [remove] deletes the book for good; it runs after
- * [windowMs] unless [undo] or [finish] comes first.
+ * [windowMs] unless [undo] or [finish] comes first. A book stays in [hidden] until [remove] has
+ * finished, and [keepForOpen] refuses a book whose removal already runs.
  */
 class PendingBookDeletes(
   private val windowMs: Long,
@@ -24,6 +25,7 @@ class PendingBookDeletes(
 ) {
   private val _hidden = MutableStateFlow<Set<String>>(emptySet())
   private val jobs = ConcurrentHashMap<String, Job>()
+  private val removing = ConcurrentHashMap.newKeySet<String>()
 
   /** Ids of the books waiting for removal. */
   val hidden: StateFlow<Set<String>> = _hidden
@@ -53,6 +55,13 @@ class PendingBookDeletes(
     return true
   }
 
+  /**
+   * Called wherever a book is about to be opened: a removal of [id] that still waits is cancelled,
+   * so the book stays. False when its removal already runs; the book is then going and must not
+   * be opened.
+   */
+  fun keepForOpen(id: String): Boolean = undo(id) || id !in removing
+
   /** Removes [id] now, in [scope], when its removal still waits. */
   fun finish(
     id: String,
@@ -63,10 +72,20 @@ class PendingBookDeletes(
     scope.launch { commit(id) }
   }
 
+  // [removing] is set before the job is taken, so an open that comes after the job is gone
+  // always sees the running removal.
   private suspend fun commit(id: String) {
-    if (jobs.remove(id) == null) return
-    withContext(NonCancellable) { remove(id) }
-    _hidden.update { it - id }
+    removing += id
+    if (jobs.remove(id) == null) {
+      removing -= id
+      return
+    }
+    try {
+      withContext(NonCancellable) { remove(id) }
+    } finally {
+      removing -= id
+      _hidden.update { it - id }
+    }
   }
 
   companion object {

@@ -20,6 +20,7 @@ import dev.davidv.translator.library.pdf.PdfOpenResult
 import dev.davidv.translator.library.pdf.PdfOpener
 import dev.davidv.translator.library.pdf.PdfPageSize
 import dev.davidv.translator.library.pdf.SharedDocuments
+import dev.davidv.translator.library.ui.PendingBookDeletes
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
@@ -634,6 +635,62 @@ class ReaderViewModelTest {
     assertNull(busy.toc.value)
     reread.complete(Unit)
     awaitUntil { busy.toc.value == outline }
+  }
+
+  @Test
+  fun aBookWaitingForRemovalIsKeptWhenTheReaderOpensIt() {
+    // As when the PDF is opened again from a file manager or the narration notice during the undo window.
+    val deletes = PendingBookDeletes(60_000L) { repo.delete(it) }
+    assertTrue(deletes.hide(bookId, persistScope))
+    val vm = ReaderViewModel(bookId, repo, documents, preferences, SavedStateHandle(), persistScope, keepForOpen = deletes::keepForOpen)
+    ready(vm)
+
+    scheduler.advanceTimeBy(120_000L)
+    scheduler.runCurrent()
+
+    assertNotNull(runBlocking { repo.book(bookId) })
+    assertTrue(File(booksDir, "$bookId.pdf").exists())
+    assertFalse(bookId in deletes.hidden.value)
+    assertTrue(vm.state.value is ReaderUiState.Ready)
+  }
+
+  @Test
+  fun aBookWhoseRemovalAlreadyRunsIsNotOpened() {
+    val removing = CompletableDeferred<Unit>()
+    val release = CompletableDeferred<Unit>()
+    val deletes =
+      PendingBookDeletes(60_000L) {
+        removing.complete(Unit)
+        release.await()
+        repo.delete(it)
+      }
+    val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    deletes.hide(bookId, scope)
+    deletes.finish(bookId, scope)
+    runBlocking { withTimeout(AWAIT_TIMEOUT_MS) { removing.await() } }
+
+    val vm = ReaderViewModel(bookId, repo, documents, preferences, SavedStateHandle(), persistScope, keepForOpen = deletes::keepForOpen)
+    awaitUntil { vm.state.value !is ReaderUiState.Loading }
+
+    assertEquals(ReaderUiState.Error(ReaderError.FileMissingOrUnreadable), vm.state.value)
+    assertEquals(0, opens.get())
+    assertTrue("hidden until the removal ends", bookId in deletes.hidden.value)
+    release.complete(Unit)
+    awaitUntil { bookId !in deletes.hidden.value }
+  }
+
+  @Test
+  fun theReaderLetsGoOfABookRemovedWhileItIsOpen() {
+    val vm = newViewModel()
+    ready(vm)
+    vm.onVisiblePositionChanged(3, 0.2f)
+
+    runBlocking { repo.delete(bookId) }
+    awaitUntil { vm.state.value is ReaderUiState.Error }
+
+    assertEquals(ReaderUiState.Error(ReaderError.FileMissingOrUnreadable), vm.state.value)
+    assertNull(vm.document)
+    assertEquals(1, closes.get())
   }
 
   private companion object {

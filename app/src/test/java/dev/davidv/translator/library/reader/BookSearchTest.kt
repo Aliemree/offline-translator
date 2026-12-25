@@ -168,4 +168,22 @@ class BookSearchTest {
     assertNull(BookSearch.foundSegmentId(PaneState.Loading(4, LoadingStage.PAGE_TEXT), SearchMark("kutuphane", 4)))
     assertNull(BookSearch.foundSegmentId(pane, SearchMark("yok", 4)))
   }
+
+  @Test
+  fun aWordWithAFinalSigmaIsFoundWithItsSnippetWhicheverSigmaIsTyped() =
+    runTest {
+      val greek = BookSearch(2) { indices -> indices.map { if (it == 1) listOf("ΟΔΟΣ ΚΑΙ ΠΟΛΗ") else emptyList() } }
+
+      for (query in listOf("οδος", "οδοσ", "ΟΔΟΣ")) {
+        val hits = greek.search(query).last().hits
+        assertEquals(query, listOf(1), hits.map { it.page })
+        assertTrue(query, hits.single().snippet.contains("ΟΔΟΣ"))
+      }
+    }
+
+  @Test(expected = SearchBookGoneException::class)
+  fun aBookThatLeftTheLibraryEndsTheSearchInsteadOfSkippingItsPages() =
+    runTest {
+      BookSearch(20) { throw SearchBookGoneException("book is not in the library") }.search("kitap").last()
+    }
 }
