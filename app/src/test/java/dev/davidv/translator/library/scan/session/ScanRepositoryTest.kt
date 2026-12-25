@@ -499,6 +499,12 @@ class ScanRepositoryTest {
       assertEquals(listOf(page.originalName), sessionFiles(exporting.id))
       assertTrue(sessionFiles(draft.id).isEmpty())
       assertEquals(0, repo.recoverInterrupted())
+      // The cut-off export is told once: the draft stays listed until its screen takes it.
+      assertEquals(setOf(exporting.id), repo.interruptedExports.value)
+      assertFalse(repo.takeInterruptedExport(draft.id))
+      assertTrue(repo.takeInterruptedExport(exporting.id))
+      assertFalse(repo.takeInterruptedExport(exporting.id))
+      assertTrue(repo.interruptedExports.value.isEmpty())
     }
 
   @Test

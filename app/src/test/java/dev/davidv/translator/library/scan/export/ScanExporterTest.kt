@@ -1004,11 +1004,16 @@ class ScanExporterTest {
 
   // ---- foreground service hand-over ------------------------------------------------------
 
-  private class RecordingForeground : ExportForeground {
+  private class RecordingForeground(
+    private val refusals: Int = 0,
+  ) : ExportForeground {
     val started = Collections.synchronizedList(ArrayList<String>())
+    val attempts = java.util.concurrent.atomic.AtomicInteger()
 
-    override fun start(sessionId: String) {
+    override fun start(sessionId: String): Boolean {
+      if (attempts.incrementAndGet() <= refusals) return false
       started += sessionId
+      return true
     }
   }
 
@@ -1021,8 +1026,8 @@ class ScanExporterTest {
     }
 
   @Test
-  fun moreThanTwentyPagesRunsInForegroundService() {
-    val id = runBlocking { sessionWithPages(21) }
+  fun moreThanFivePagesRunsInForegroundService() {
+    val id = runBlocking { sessionWithPages(ScanExportRunner.IN_APP_MAX_PAGES + 1) }
     val foreground = RecordingForeground()
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     try {
@@ -1038,8 +1043,8 @@ class ScanExporterTest {
   }
 
   @Test
-  fun twentyPagesStaysInApp() {
-    val id = runBlocking { sessionWithPages(20) }
+  fun fivePagesWithoutRecognitionStayInApp() {
+    val id = runBlocking { sessionWithPages(ScanExportRunner.IN_APP_MAX_PAGES) }
     val foreground = RecordingForeground()
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     try {
@@ -1053,6 +1058,127 @@ class ScanExporterTest {
       scope.cancel()
     }
   }
+
+  @Test
+  fun exportAskedToRunInServiceIsHandedOverBeforeItsFirstPage() {
+    val id = runBlocking { sessionWithPages(1) }
+    val foreground = RecordingForeground()
+    val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    val writing = CountDownLatch(1)
+    val release = CountDownLatch(1)
+    engine.onAddPage = {
+      writing.countDown()
+      release.await(5, TimeUnit.SECONDS)
+    }
+    try {
+      val runner = ScanExportRunner(exporter, scope, foreground)
+
+      assertTrue(runner.start(id, options(), inService = true))
+      // The hand-over happens inside start, while the screen that started the export is visible.
+      assertEquals(listOf(id), foreground.started.toList())
+      assertTrue(writing.await(10, TimeUnit.SECONDS))
+      assertTrue((runner.current(id) as ExportProgress.Page).inService)
+      release.countDown()
+      assertTrue(awaitEnd(runner, id) is ExportProgress.Done)
+      assertEquals(1, foreground.started.size)
+    } finally {
+      release.countDown()
+      scope.cancel()
+    }
+  }
+
+  @Test
+  fun refusedServiceStartIsTriedAgainWithTheNextProgress() {
+    val id = runBlocking { sessionWithPages(2) }
+    val foreground = RecordingForeground(refusals = 1)
+    val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    val writing = CountDownLatch(1)
+    val release = CountDownLatch(1)
+    engine.onAddPage = {
+      writing.countDown()
+      release.await(5, TimeUnit.SECONDS)
+    }
+    try {
+      val runner = ScanExportRunner(exporter, scope, foreground)
+
+      assertTrue(runner.start(id, options(), inService = true))
+      assertTrue(writing.await(10, TimeUnit.SECONDS))
+      release.countDown()
+      assertTrue(awaitEnd(runner, id) is ExportProgress.Done)
+
+      assertEquals(listOf(id), foreground.started.toList())
+      assertEquals(2, foreground.attempts.get())
+    } finally {
+      release.countDown()
+      scope.cancel()
+    }
+  }
+
+  @Test
+  fun inAppExportDoesNotSayItGoesOnOutsideTheApp() {
+    val id = runBlocking { sessionWithPages(1) }
+    val foreground = RecordingForeground()
+    val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    val seen = Collections.synchronizedList(ArrayList<ExportProgress.Page>())
+    try {
+      val runner = ScanExportRunner(exporter, scope, foreground)
+      engine.onAddPage = { (runner.current(id) as? ExportProgress.Page)?.let { seen += it } }
+
+      assertTrue(runner.start(id, options()))
+      assertTrue(awaitEnd(runner, id) is ExportProgress.Done)
+
+      assertTrue(foreground.started.isEmpty())
+      assertTrue(seen.isNotEmpty())
+      assertTrue(seen.none { it.inService })
+    } finally {
+      scope.cancel()
+    }
+  }
+
+  @Test
+  fun recognitionModelsAreReleasedWhenTheLastExportEnds() {
+    val first = runBlocking { sessionWithPages(1) }
+    val second = runBlocking { sessionWithPages(1) }
+    val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    val idle = java.util.concurrent.atomic.AtomicInteger()
+    val writing = CountDownLatch(1)
+    val release = CountDownLatch(1)
+    engine.onAddPage = {
+      writing.countDown()
+      release.await(5, TimeUnit.SECONDS)
+    }
+    try {
+      val runner = ScanExportRunner(exporter, scope, onIdle = { idle.incrementAndGet() })
+      assertTrue(runner.start(first, options()))
+      assertTrue(runner.start(second, options()))
+      assertTrue(writing.await(10, TimeUnit.SECONDS))
+      assertTrue(runner.isRunning(first) && runner.isRunning(second))
+      assertEquals(0, idle.get())
+
+      release.countDown()
+      awaitEnd(runner, first)
+      awaitEnd(runner, second)
+      runBlocking { withTimeout(5_000) { while (idle.get() == 0) kotlinx.coroutines.delay(10) } }
+
+      assertEquals(1, idle.get())
+    } finally {
+      release.countDown()
+      scope.cancel()
+    }
+  }
+
+  @Test
+  fun recognitionErrorsAreCountedApartFromPagesWithoutText() =
+    runBlocking {
+      val id = sessionWithPages(3)
+      val recognizer = ScriptedRecognizer(mapOf(0 to scripted("Bir", "sayfa")), fail = setOf(1))
+
+      val done = recognizing(recognizer).export(id, auto()).toList().last() as ExportProgress.Done
+
+      assertEquals(1, done.result.searchablePages)
+      assertEquals(2, done.result.unsearchablePages)
+      assertEquals(1, done.result.failedPages)
+    }
 
   @Test
   fun cancelFromNotificationKeepsDraft() {

@@ -48,11 +48,12 @@ import java.io.File
 import java.io.IOException
 
 /**
- * Keeps a long export going when the app leaves the screen: [start] is called once per export of
- * more than [ScanExportRunner.FOREGROUND_MIN_PAGES] pages, as soon as its page count is known.
+ * Keeps a long export going when the app leaves the screen; see [ScanExportRunner] for which
+ * exports it gets. [start] returns false when the system refused the start (for example while
+ * the app is in the background); it is then tried again with the export's next progress.
  */
 fun interface ExportForeground {
-  fun start(sessionId: String)
+  fun start(sessionId: String): Boolean
 }
 
 /**
@@ -62,19 +63,29 @@ fun interface ExportForeground {
  * [ExportProgress.Done] or [ExportProgress.Failed]: an error the exporter did not turn into a
  * failure is published as one here, never passed to the app's crash handler.
  *
- * An export of more than [FOREGROUND_MIN_PAGES] pages is handed to [foreground] (a foreground
- * service with its progress and a Cancel action in a notification), so the system keeps the
- * process while the user does something else; a shorter one runs as an in-app coroutine only.
+ * An export that may take long ([runsInService]: text recognition, or more than
+ * [IN_APP_MAX_PAGES] pages) is handed to [foreground] (a foreground service with its progress and
+ * a Cancel action in a notification) as it starts, while the screen that started it is visible,
+ * so the system keeps the process while the user does something else. A refused start is tried
+ * again with each progress until it succeeds. A rewrite is handed over once its page count is
+ * known to be above [IN_APP_MAX_PAGES]. Other exports run as an in-app coroutine only.
+ * [ExportProgress.Page.inService] tells the screen which of the two runs.
+ *
+ * [onIdle] runs after the last running export ended, so the recognition models it loaded can be
+ * freed at once instead of staying resident next to the reader.
  */
 class ScanExportRunner(
   private val exporter: ScanExporter,
   private val scope: CoroutineScope,
   private val foreground: ExportForeground? = null,
+  private val onIdle: () -> Unit = {},
 ) {
   private val states = MutableStateFlow<Map<String, ExportProgress>>(emptyMap())
   private val jobs = HashMap<String, Job>()
 
-  // Sessions whose running export was handed to [foreground]; cleared when the next one starts.
+  // Sessions whose running export is to run under [foreground], and those it was handed to; both
+  // are cleared when the next export of the session starts.
+  private val wantsService = HashSet<String>()
   private val inForeground = HashSet<String>()
 
   /** The latest progress of [sessionId]'s export, null when none ran since the app started. */
@@ -86,29 +97,35 @@ class ScanExportRunner(
   /** True while an export of [sessionId] runs. */
   fun isRunning(sessionId: String): Boolean = synchronized(jobs) { jobs[sessionId]?.isActive == true }
 
-  /** Starts exporting [sessionId] unless an export of it already runs; returns whether it started. */
+  /**
+   * Starts exporting [sessionId] unless an export of it already runs; returns whether it started.
+   * [inService] runs it under the foreground service from its start; see [runsInService].
+   */
   fun start(
     sessionId: String,
     options: ExportOptions,
-  ): Boolean = launch(sessionId) { exporter.export(sessionId, options) }
+    inService: Boolean = false,
+  ): Boolean = launch(sessionId, inService) { exporter.export(sessionId, options) }
 
   /**
    * Writes the book of finished session [sessionId] again after a review ([ScanExporter.rewrite]),
    * unless an export or rewrite of it already runs; returns whether it started. Its progress is
    * [progress] of the same session.
    */
-  fun startRewrite(sessionId: String): Boolean = launch(sessionId) { exporter.rewrite(sessionId) }
+  fun startRewrite(sessionId: String): Boolean = launch(sessionId, inService = false) { exporter.rewrite(sessionId) }
 
   private fun launch(
     sessionId: String,
+    inService: Boolean,
     work: () -> Flow<ExportProgress>,
-  ): Boolean =
+  ): Boolean {
     synchronized(jobs) {
       if (jobs[sessionId]?.isActive == true) return false
       inForeground.remove(sessionId)
+      wantsService.remove(sessionId)
+      if (inService) wantsService.add(sessionId)
       // A new export never inherits the stopping state of the one before it.
       states.update { it - sessionId }
-      publish(sessionId, ExportProgress.Page(0, 0, ExportStage.PROCESSING))
       val job =
         scope.launch {
           try {
@@ -129,17 +146,24 @@ class ScanExportRunner(
         }
       jobs[sessionId] = job
       job.invokeOnCompletion { cause ->
-        synchronized(jobs) {
-          if (jobs[sessionId] === job) jobs.remove(sessionId)
-          // An export that ended without a result (an Error) must not leave a progress bar behind.
-          if (states.value[sessionId] is ExportProgress.Page) {
-            if (cause != null) Log.w(TAG, "Scan export stopped by ${cause.javaClass.simpleName}")
-            publish(sessionId, ExportProgress.Failed(ExportFailure.WRITE_FAILED))
+        val idle =
+          synchronized(jobs) {
+            if (jobs[sessionId] === job) jobs.remove(sessionId)
+            // An export that ended without a result (an Error) must not leave a progress bar behind.
+            if (states.value[sessionId] is ExportProgress.Page) {
+              if (cause != null) Log.w(TAG, "Scan export stopped by ${cause.javaClass.simpleName}")
+              publish(sessionId, ExportProgress.Failed(ExportFailure.WRITE_FAILED))
+            }
+            jobs.values.none { it.isActive && it !== job }
           }
-        }
+        if (idle) onIdle()
       }
-      true
     }
+    // Outside the lock: the hand-over calls into the system. The job's own progress waits for
+    // nothing here, so the first progress may already be published.
+    publish(sessionId, ExportProgress.Page(0, 0, ExportStage.PROCESSING), first = true)
+    return true
+  }
 
   /**
    * Stops the export of [sessionId]; the session returns to a draft. Once the PDF is written and
@@ -168,23 +192,55 @@ class ScanExportRunner(
   private fun publish(
     sessionId: String,
     progress: ExportProgress,
+    first: Boolean = false,
   ) {
-    // Under the same lock as cancel, so a stop is decided on the stage the screen showed.
     val handOver =
-      synchronized(jobs) {
-        val stopping = (states.value[sessionId] as? ExportProgress.Page)?.cancelling == true
-        val shown = if (stopping && progress is ExportProgress.Page) progress.copy(cancelling = true) else progress
-        states.update { it + (sessionId to shown) }
-        progress is ExportProgress.Page && progress.total > FOREGROUND_MIN_PAGES && inForeground.add(sessionId)
+      progress is ExportProgress.Page &&
+        foreground != null &&
+        synchronized(jobs) {
+          if (progress.total > IN_APP_MAX_PAGES) wantsService.add(sessionId)
+          sessionId in wantsService && sessionId !in inForeground
+        }
+    if (handOver && foreground?.start(sessionId) == true) synchronized(jobs) { inForeground.add(sessionId) }
+    // Under the same lock as cancel, so a stop is decided on the stage the screen showed.
+    synchronized(jobs) {
+      val current = states.value[sessionId]
+      // The first progress of a start never replaces what the export itself published meanwhile.
+      if (first && current != null) {
+        if (current is ExportProgress.Page && sessionId in inForeground && !current.inService) {
+          states.update { it + (sessionId to current.copy(inService = true)) }
+        }
+        return
       }
-    if (handOver) foreground?.start(sessionId)
+      val stopping = (current as? ExportProgress.Page)?.cancelling == true
+      val shown =
+        if (progress is ExportProgress.Page) {
+          progress.copy(cancelling = progress.cancelling || stopping, inService = sessionId in inForeground)
+        } else {
+          progress
+        }
+      states.update { it + (sessionId to shown) }
+    }
   }
 
   companion object {
     private const val TAG = "ScanExportRunner"
 
-    /** Exports of more pages than this run under a foreground service. */
-    const val FOREGROUND_MIN_PAGES = 20
+    /**
+     * Exports of at most this many pages without text recognition run in the app only; longer
+     * ones, and every export that recognizes text, run under the foreground service.
+     */
+    const val IN_APP_MAX_PAGES = 5
+
+    /**
+     * Whether an export of [pageCount] pages runs under the foreground service: with text
+     * recognition ([recognizes]) a page can take half a minute on a slow device, so even a short
+     * export may outlast the user's wait on the screen.
+     */
+    fun runsInService(
+      pageCount: Int,
+      recognizes: Boolean,
+    ): Boolean = recognizes || pageCount > IN_APP_MAX_PAGES
 
     /** Whether an export at [progress] can still be stopped and is not stopping already; see [cancel]. */
     fun stoppable(progress: ExportProgress?): Boolean =
@@ -206,7 +262,8 @@ class ScanExportRunner(
  * exists, so its recognized text can still be reviewed (an export into the library without the
  * originals removes it), and null until the first look at the row. [textModeAvailable] says that a
  * permitted font for Text pages exists on the device; [appendOriginals] puts each Text page's
- * original image after it.
+ * original image after it. [interrupted] says that this draft's last export was cut off when the
+ * app's process ended, so the screen tells the user once that the PDF was not made.
  */
 data class ExportUiState(
   val loaded: Boolean = false,
@@ -233,7 +290,12 @@ data class ExportUiState(
   val imagePages: Int = 0,
   val textModeAvailable: Boolean = false,
   val appendOriginals: Boolean = true,
+  val interrupted: Boolean = false,
 ) {
+  /** Whether an export started now runs under the foreground service; see [ScanExportRunner.runsInService]. */
+  fun runsInService(): Boolean =
+    ScanExportRunner.runsInService(pageCount, recognizes = recognition == Availability.Ready && pdfType != PdfType.IMAGE)
+
   /** Estimated PDF size with [preset], text layers included; null while unknown. */
   fun estimate(preset: QualityPreset): Long? = estimates[preset]?.let { it + textPages * ScanExporter.TEXT_LAYER_BYTES }
 }
@@ -315,6 +377,10 @@ class ExportViewModel(
       load()?.let { (session, pages) ->
         launch { estimate(session, pages.mapNotNull { it.processedName }, pages.size) }
         packs?.let { recognition -> launch { followRecognition(recognition) } }
+        launch {
+          repo.awaitStartupRepair()
+          if (repo.takeInterruptedExport(sessionId)) mutableState.update { it.copy(interrupted = true) }
+        }
       }
     }
     viewModelScope.launch {
@@ -491,6 +557,21 @@ class ExportViewModel(
     mutableState.update { it.copy(packNotListed = !queued) }
   }
 
+  /**
+   * Fetches the recognition pack again after an export in which recognition failed with an error
+   * (for example a damaged model file); the screen follows its progress like [downloadRecognitionPack].
+   */
+  fun repairRecognitionPack() {
+    val queued =
+      try {
+        packs?.repair() ?: false
+      } catch (e: Exception) {
+        Log.w(TAG, "Recognition pack repair not started: ${e.javaClass.simpleName}")
+        false
+      }
+    mutableState.update { it.copy(packNotListed = !queued) }
+  }
+
   fun setAppendOriginals(append: Boolean) {
     savedState[KEY_APPEND] = append
     mutableState.update { it.copy(appendOriginals = append) }
@@ -512,6 +593,7 @@ class ExportViewModel(
     titleSave?.cancel()
     unsavedTitle = title
     storeTitle(writeScope ?: viewModelScope)
+    mutableState.update { it.copy(interrupted = false) }
     runner.start(
       sessionId,
       ExportOptions(
@@ -522,6 +604,7 @@ class ExportViewModel(
         pdfType = current.pdfType,
         appendOriginals = current.appendOriginals,
       ),
+      inService = current.runsInService(),
     )
   }
 

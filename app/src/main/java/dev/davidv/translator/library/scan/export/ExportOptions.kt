@@ -44,13 +44,15 @@ sealed interface ExportProgress {
   /**
    * Page [index] (0-based) of [total] is at [stage]; [VERIFYING] reports `index == total`.
    * [cancelling] says that the user stopped the export and it ends once the native step in
-   * progress returns.
+   * progress returns. [inService] says that the export runs under the foreground service, so it
+   * goes on while the user leaves the app; it is set by [ScanExportRunner].
    */
   data class Page(
     val index: Int,
     val total: Int,
     val stage: ExportStage,
     val cancelling: Boolean = false,
+    val inService: Boolean = false,
   ) : ExportProgress
 
   data class Done(
@@ -72,7 +74,9 @@ sealed interface ExportProgress {
  *
  * [unsearchablePages] counts the pages that were to carry text (Automatic or Hybrid) but were
  * written as pictures only, because no text was recognized on them; [searchablePages] counts the
- * pages written with a text layer. [title] is the title the PDF was made with.
+ * pages written with a text layer. [title] is the title the PDF was made with. [failedPages] counts
+ * the [unsearchablePages] whose recognition ended with an error (for example a damaged model
+ * file), as opposed to pages on which no text was found.
  */
 data class ExportResult(
   val bookId: String?,
@@ -83,6 +87,7 @@ data class ExportResult(
   val pageStamp: List<String> = emptyList(),
   val searchablePages: Int = 0,
   val title: String = "",
+  val failedPages: Int = 0,
 )
 
 /**

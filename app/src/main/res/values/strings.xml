@@ -701,11 +701,11 @@
     <!-- Scan export -->
     <string name="scan_pdf_type">PDF type</string>
     <string name="scan_pdf_auto">Automatic</string>
-    <string name="scan_pdf_image">Image</string>
-    <string name="scan_pdf_hybrid">Hybrid</string>
+    <string name="scan_pdf_image">Image only</string>
+    <string name="scan_pdf_hybrid">Image + text</string>
     <string name="scan_pdf_text">Text</string>
-    <string name="scan_pdf_type_hint">Hybrid keeps each page image and adds invisible text, so you can search, select and listen to it. Automatic uses Hybrid where text is recognized. Image keeps pictures only.</string>
-    <string name="scan_mode_summary">%1$d Hybrid · %2$d Image</string>
+    <string name="scan_pdf_type_hint">Image + text keeps each page picture and adds invisible text, so you can search, select and listen to it in other apps too. Automatic uses Image + text where text is recognized. Image only keeps the pages as pictures.</string>
+    <string name="scan_mode_summary">%1$d pages with text · %2$d pages as pictures only</string>
     <string name="scan_need_ocr_pack">Download a pack for text recognition</string>
     <string name="scan_need_ocr_pack_note">Text recognition isn\'t installed. Until it is, pages are saved as pictures only.</string>
     <string name="scan_pack_failed">The download didn\'t finish. Check your internet connection and try again.</string>
@@ -782,7 +782,7 @@
     <string name="scan_stage_recognizing">recognizing text</string>
     <string name="scan_stage_writing">writing PDF</string>
     <string name="scan_stage_verifying">checking</string>
-    <string name="scan_unsearchable_pages">%1$d pages are not searchable (text not recognized)</string>
+    <string name="scan_unsearchable_pages">No text was found on %1$d pages. Other apps cannot search or select text on them.</string>
     <string name="scan_export_failed">The PDF couldn\'t be made. Your pages are kept.</string>
     <string name="scan_already_in_library">This PDF is already in the library.</string>
     <string name="scan_export_title_label">Title</string>
@@ -793,6 +793,11 @@
     <string name="scan_export_open_book">Open book</string>
     <string name="scan_editor_change_refused">A PDF is being made from these pages, so the change was not made. Try again when it is done.</string>
     <string name="scan_export_leave_hint">You can leave this screen. The PDF keeps being made, and the pages can\'t be changed until it is done.</string>
+    <string name="scan_export_interrupted">Making the PDF was cut off. Your pages are kept; start it again.</string>
+    <string name="scan_draft_interrupted">Making the PDF was cut off</string>
+    <string name="scan_recognition_failed_pages">Text recognition failed on %1$d pages. They were saved as pictures only.</string>
+    <string name="scan_pack_damaged_note">The text recognition pack may be damaged. Download it again, then make the PDF again.</string>
+    <string name="scan_pack_redownload">Download the pack again</string>
     <string name="scan_export_session_gone">This scan is no longer here. If it was added before, its book is in the library.</string>
     <string name="scan_export_again">Make a new PDF</string>
     <string name="scan_editor_exporting">A PDF is being made from these pages. You can change them again when it is done.</string>

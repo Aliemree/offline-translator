@@ -94,6 +94,7 @@ fun ScanDraftsScreen(
 ) {
   val drafts by remember(repo) { repo.observeDrafts() }.collectAsState(initial = emptyList())
   val open = drafts.filter { it.state == ScanState.DRAFT.name }
+  val interrupted by repo.interruptedExports.collectAsState()
   val scope = rememberCoroutineScope()
   val snackbar = remember { SnackbarHostState() }
   var failure by remember { mutableStateOf<CaptureMessage?>(null) }
@@ -193,7 +194,14 @@ fun ScanDraftsScreen(
           }
         }
         items(open, key = { it.id }) { draft ->
-          DraftRow(draft, repo, onResume, onDelete = { deletingId = draft.id }, onFailure = { failure = it })
+          DraftRow(
+            draft,
+            repo,
+            onResume,
+            onDelete = { deletingId = draft.id },
+            onFailure = { failure = it },
+            interrupted = draft.id in interrupted,
+          )
         }
       }
     }
@@ -207,6 +215,7 @@ private fun DraftRow(
   onResume: (String) -> Unit,
   onDelete: () -> Unit,
   onFailure: (CaptureMessage) -> Unit,
+  interrupted: Boolean = false,
 ) {
   val currentFailure by rememberUpdatedState(onFailure)
   val summary by produceState<DraftSummary?>(null, draft.id, draft.updatedAt) {
@@ -271,6 +280,15 @@ private fun DraftRow(
           color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         Text(changed, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        // Shown until the draft's export screen tells the user the whole message.
+        if (interrupted) {
+          Text(
+            stringResource(R.string.scan_draft_interrupted),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.error,
+            modifier = Modifier.testTag("scan-draft-interrupted-${draft.id}"),
+          )
+        }
       }
       Text(
         continueLabel,

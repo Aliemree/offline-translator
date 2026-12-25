@@ -202,7 +202,9 @@ class TranslatorApplication :
         // Scratch space swept at startup; the finished file is copied beside the book.
         rewriteDir = File(cacheDir, "okumahane-tmp/rewrite"),
       )
-    ScanExportRunner(exporter, appScope, ScanExportService.foreground(this))
+    // The recognition models an export loaded are its largest native memory; they are freed as
+    // soon as no export runs, unless reader work still uses them.
+    ScanExportRunner(exporter, appScope, ScanExportService.foreground(this), onIdle = ::releaseBookOcrWhenIdle)
   }
 
   /** Replaces the speech synthesizer of narration started after it is set; for instrumented tests. */

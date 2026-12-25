@@ -131,7 +131,7 @@ fun ExportSheet(
     val granted =
       Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
         ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
-    if (asksNotificationPermission(state.pageCount, Build.VERSION.SDK_INT, granted)) {
+    if (asksNotificationPermission(state.runsInService(), Build.VERSION.SDK_INT, granted)) {
       notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
     }
     viewModel.start()
@@ -221,8 +221,11 @@ fun ExportSheet(
                   state.kind == ScanKind.HANDWRITING &&
                   progress.result.searchablePages > 0,
               onReview = onReview.takeIf { state.sessionKept == true },
+              packState = state,
+              onRepairPack = viewModel::repairRecognitionPack,
             )
           is ExportProgress.Failed, null -> {
+            if (state.interrupted && state.draft) InterruptedNote()
             if (progress is ExportProgress.Failed && progress.reason != ExportFailure.CANCELLED) {
               FailureNote(progress.reason)
             }
@@ -545,7 +548,14 @@ private fun Running(
       Text(stage, style = MaterialTheme.typography.titleMedium)
       LinearProgressIndicator(Modifier.fillMaxWidth())
     }
-    Text(stringResource(R.string.scan_export_leave_hint), style = MaterialTheme.typography.bodyMedium)
+    // Only an export under the foreground service is kept alive when the user leaves the app.
+    if (progress.inService) {
+      Text(
+        stringResource(R.string.scan_export_leave_hint),
+        style = MaterialTheme.typography.bodyMedium,
+        modifier = Modifier.testTag("export-leave-hint"),
+      )
+    }
     // Once the PDF is written and being checked or added to the library it can no longer be stopped.
     if (ScanExportRunner.stoppable(progress)) {
       OutlinedButton(onClick = onCancel, modifier = Modifier.heightIn(min = MIN_TOUCH).testTag("export-cancel")) {
@@ -582,6 +592,8 @@ private fun Finished(
   onAgain: (() -> Unit)?,
   reviewable: Boolean = false,
   onReview: (() -> Unit)? = null,
+  packState: ExportUiState? = null,
+  onRepairPack: () -> Unit = {},
 ) {
   Card(
     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
@@ -611,10 +623,28 @@ private fun Finished(
           modifier = Modifier.testTag("export-result-summary"),
         )
       }
-      if (result.unsearchablePages > 0) {
-        Text(stringResource(R.string.scan_unsearchable_pages, result.unsearchablePages), style = MaterialTheme.typography.bodyMedium)
+      // Pages where recognition failed are told apart from pages that hold no text.
+      val noText = result.unsearchablePages - result.failedPages
+      if (noText > 0) {
+        Text(stringResource(R.string.scan_unsearchable_pages, noText), style = MaterialTheme.typography.bodyMedium)
+      }
+      if (result.failedPages > 0) {
+        Text(
+          stringResource(R.string.scan_recognition_failed_pages, result.failedPages),
+          style = MaterialTheme.typography.bodyMedium,
+          modifier = Modifier.testTag("export-recognition-failed"),
+        )
       }
     }
+  }
+  if (result.failedPages > 0 && packState != null) {
+    PackOffer(
+      note = R.string.scan_pack_damaged_note,
+      action = R.string.scan_pack_redownload,
+      bytes = 0,
+      state = packState,
+      onDownload = onRepairPack,
+    )
   }
   result.bookId?.let { bookId ->
     Button(onClick = { onOpenBook(bookId) }, modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).testTag("export-open-book")) {
@@ -668,6 +698,21 @@ private fun Finished(
   }
 }
 
+/** This draft's last export was cut off when the app's process ended; its pages are unchanged. */
+@Composable
+private fun InterruptedNote() {
+  Card(
+    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
+    modifier = Modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite }.testTag("export-interrupted"),
+  ) {
+    Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+      Icon(painterResource(R.drawable.warning), contentDescription = null, tint = MaterialTheme.colorScheme.onErrorContainer)
+      Spacer(Modifier.width(12.dp))
+      Text(stringResource(R.string.scan_export_interrupted), color = MaterialTheme.colorScheme.onErrorContainer)
+    }
+  }
+}
+
 @Composable
 private fun FailureNote(reason: ExportFailure) {
   Card(
@@ -715,12 +760,13 @@ internal fun shareFile(
 internal const val PDF_MIME = "application/pdf"
 
 /**
- * Whether starting an export of [pageCount] pages asks for the notification permission: only an
- * export that runs under the foreground service shows progress and Cancel in a notification, and
- * on Android 13+ ([sdkInt] 33) that notification stays hidden until the permission is [granted].
+ * Whether starting an export asks for the notification permission: only an export that runs
+ * under the foreground service ([inService], see [ScanExportRunner.runsInService]) shows progress
+ * and Cancel in a notification, and on Android 13+ ([sdkInt] 33) that notification stays hidden
+ * until the permission is [granted].
  */
 internal fun asksNotificationPermission(
-  pageCount: Int,
+  inService: Boolean,
   sdkInt: Int,
   granted: Boolean,
-): Boolean = pageCount > ScanExportRunner.FOREGROUND_MIN_PAGES && sdkInt >= 33 && !granted
+): Boolean = inService && sdkInt >= 33 && !granted

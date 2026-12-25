@@ -331,6 +331,7 @@ class ScanExporter(
           }.also { writer = it }
         var unsearchable = 0
         var searchable = 0
+        var failed = 0
         val written = ArrayList<PdfPageMeta>(total)
         var used: RecognizedPage? = null
         for (index in 0 until total) {
@@ -386,6 +387,7 @@ class ScanExporter(
             searchable++
           } else if (wanted != PdfPageMode.IMAGE) {
             unsearchable++
+            if (status == RecognitionStatus.FAILED) failed++
           }
           if (layer != null && used == null) used = layer
           val appended = asText && options.appendOriginals
@@ -437,7 +439,7 @@ class ScanExporter(
             )
           } else {
             deliver(total, unsearchable, searchable, stamp, origin)
-          }
+          }.withFailedPages(failed)
         Log.i(TAG, "Scan export of $total pages ($searchable with text, $unsearchable without) took ${clock() - started} ms")
         return result
       }
@@ -890,3 +892,7 @@ private fun imageSize(file: File): Pair<Int, Int> {
   if (options.outWidth <= 0 || options.outHeight <= 0) throw IOException("processed page is not readable")
   return options.outWidth to options.outHeight
 }
+
+/** [this] with [failed] pages whose recognition ended with an error, when it is a finished export. */
+private fun ExportProgress.withFailedPages(failed: Int): ExportProgress =
+  if (this is ExportProgress.Done && failed > 0) copy(result = result.copy(failedPages = failed)) else this

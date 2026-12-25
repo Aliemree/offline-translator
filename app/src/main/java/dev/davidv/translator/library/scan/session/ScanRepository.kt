@@ -17,6 +17,10 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -63,6 +67,24 @@ class ScanRepository(
   private val pageDao get() = db.scanPageDao()
   private val storageLock = Mutex()
   private val startupRepaired = CompletableDeferred<Unit>()
+  private val interrupted = MutableStateFlow<Set<String>>(emptySet())
+
+  /**
+   * Drafts whose export was cut off when the process ended (found by [recoverInterrupted]) and
+   * whose export screen has not yet told the user so; see [takeInterruptedExport]. Held in memory
+   * only: the notice is shown once per start of the app.
+   */
+  val interruptedExports: StateFlow<Set<String>> = interrupted.asStateFlow()
+
+  /** Removes [sessionId] from [interruptedExports]; returns whether it was there. */
+  fun takeInterruptedExport(sessionId: String): Boolean {
+    var found = false
+    interrupted.update { ids ->
+      found = sessionId in ids
+      ids - sessionId
+    }
+    return found
+  }
 
   suspend fun createSession(
     kind: ScanKind,
@@ -508,11 +530,14 @@ class ScanRepository(
    * Repairs what a killed process left behind; runs at startup before any scan work (see
    * [repairAtStartup]). Sessions caught mid-export become drafts again, partial files (`*.part`)
    * in session and kept-originals directories are deleted, and a finish that was interrupted while
-   * moving kept originals is completed. Returns the number of sessions returned to draft.
+   * moving kept originals is completed. The drafts made so are added to [interruptedExports].
+   * Returns the number of sessions returned to draft.
    */
   suspend fun recoverInterrupted(): Int =
     storageLock.withLock {
+      val exporting = sessionDao.all().filter { it.state == ScanState.EXPORTING.name }.map { it.id }
       val reset = sessionDao.resetExporting(clock())
+      if (reset > 0) interrupted.update { it + exporting }
       val finished = sessionDao.all().filter { it.state == ScanState.DONE.name && it.keepOriginals && it.bookId != null }
       withContext(NonCancellable + ioDispatcher) {
         var parts = 0

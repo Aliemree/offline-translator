@@ -662,11 +662,11 @@
     <!-- Tarama dışa aktarma -->
     <string name="scan_pdf_type">PDF türü</string>
     <string name="scan_pdf_auto">Otomatik</string>
-    <string name="scan_pdf_image">Görüntü</string>
-    <string name="scan_pdf_hybrid">Hibrit</string>
+    <string name="scan_pdf_image">Yalnız resim</string>
+    <string name="scan_pdf_hybrid">Resim + metin</string>
     <string name="scan_pdf_text">Metin</string>
-    <string name="scan_pdf_type_hint">Hibrit her sayfanın görüntüsünü korur ve üstüne görünmez metin ekler; böylece metni arayabilir, seçebilir ve dinleyebilirsiniz. Otomatik, metni tanınan sayfalarda Hibrit kullanır. Görüntü yalnız resim saklar.</string>
-    <string name="scan_mode_summary">%1$d Hibrit · %2$d Görüntü</string>
+    <string name="scan_pdf_type_hint">Resim + metin, her sayfanın resmini korur ve üstüne görünmez metin ekler. Böylece başka uygulamalarda da metni arayabilir, seçebilir ve dinleyebilirsiniz. Otomatik, metni tanınan sayfalarda Resim + metin kullanır. Yalnız resim, sayfaları yalnız resim olarak saklar.</string>
+    <string name="scan_mode_summary">%1$d sayfada metin var · %2$d sayfa yalnız resim</string>
     <string name="scan_need_ocr_pack">Metin tanıma için paket indir</string>
     <string name="scan_need_ocr_pack_note">Metin tanıma kurulu değil. Kurulana kadar sayfalar yalnız resim olarak kaydedilir.</string>
     <string name="scan_pack_failed">İndirme tamamlanamadı. İnternet bağlantınızı kontrol edip tekrar deneyin.</string>
@@ -743,7 +743,7 @@
     <string name="scan_stage_recognizing">metin tanınıyor</string>
     <string name="scan_stage_writing">PDF yazılıyor</string>
     <string name="scan_stage_verifying">denetleniyor</string>
-    <string name="scan_unsearchable_pages">%1$d sayfa aranamaz (metin tanınamadı)</string>
+    <string name="scan_unsearchable_pages">%1$d sayfada metin bulunamadı. Başka uygulamalar bu sayfalarda arama yapamaz ve metin seçemez.</string>
     <string name="scan_export_failed">PDF yapılamadı. Sayfalarınız duruyor.</string>
     <string name="scan_already_in_library">Bu PDF zaten kitaplıkta.</string>
     <string name="scan_export_title_label">Başlık</string>
@@ -753,6 +753,11 @@
     <string name="scan_export_file_only">PDF kaydetmeye veya paylaşmaya hazır. Tarama, yarım kalan taramalarda duruyor.</string>
     <string name="scan_export_open_book">Kitabı aç</string>
     <string name="scan_export_leave_hint">Bu ekrandan çıkabilirsiniz. PDF yapılmaya devam eder; bitene kadar sayfalar değiştirilemez.</string>
+    <string name="scan_export_interrupted">PDF yapımı yarıda kaldı. Sayfalarınız duruyor; yeniden başlatın.</string>
+    <string name="scan_draft_interrupted">PDF yapımı yarıda kaldı</string>
+    <string name="scan_recognition_failed_pages">%1$d sayfada metin tanıma hata verdi. Bu sayfalar yalnız resim olarak kaydedildi.</string>
+    <string name="scan_pack_damaged_note">Metin tanıma paketi bozulmuş olabilir. Paketi yeniden indirin, sonra PDF\'i yeniden yapın.</string>
+    <string name="scan_pack_redownload">Paketi yeniden indir</string>
     <string name="scan_export_session_gone">Bu tarama artık yok. Daha önce eklendiyse kitabı kitaplıkta.</string>
     <string name="scan_export_again">Yeni PDF yap</string>
     <string name="scan_editor_change_refused">Bu sayfalardan PDF yapılıyor, değişiklik yapılmadı. PDF bitince yeniden deneyin.</string>

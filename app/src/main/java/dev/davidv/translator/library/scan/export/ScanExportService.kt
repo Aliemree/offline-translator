@@ -184,9 +184,12 @@ class ScanExportService : Service() {
         val intent = Intent(context, ScanExportService::class.java).setAction(ACTION_FOLLOW).putExtra(EXTRA_SESSION, sessionId)
         try {
           ContextCompat.startForegroundService(context, intent)
+          true
         } catch (e: RuntimeException) {
-          // Refused while the app is in the background; the export goes on in the app.
+          // Refused while the app is in the background; the export goes on in the app and the
+          // runner tries again with its next progress.
           Log.w(TAG, "Scan export service not started: ${e.javaClass.simpleName}")
+          false
         }
       }
 
@@ -201,7 +204,8 @@ class ScanExportService : Service() {
 
     /**
      * The notification shown when an export followed by the service ended with [last]: the PDF is
-     * ready or could not be made. Null for a cancelled export.
+     * ready or could not be made. Null for a cancelled export. The book title can name a private
+     * paper, so on a locked screen only a version without the title shows.
      */
     internal fun resultNotification(
       context: Context,
@@ -224,6 +228,12 @@ class ScanExportService : Service() {
           is ExportProgress.Page -> return null
         }
       ensureChannel(context)
+      val public =
+        NotificationCompat
+          .Builder(context, CHANNEL_ID)
+          .setSmallIcon(R.drawable.document_scanner)
+          .setContentTitle(title)
+          .build()
       return NotificationCompat
         .Builder(context, CHANNEL_ID)
         .setSmallIcon(R.drawable.document_scanner)
@@ -231,6 +241,8 @@ class ScanExportService : Service() {
         .apply { text?.let { setContentText(it).setStyle(NotificationCompat.BigTextStyle().bigText(it)) } }
         .setContentIntent(openApp(context))
         .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+        .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+        .setPublicVersion(public)
         .setAutoCancel(true)
         .build()
     }

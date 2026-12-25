@@ -18,6 +18,7 @@ import dev.davidv.translator.library.scan.recognize.RecognitionPacks
 import dev.davidv.translator.library.scan.session.AddPageResult
 import dev.davidv.translator.library.scan.session.ScanKind
 import dev.davidv.translator.library.scan.session.ScanRepository
+import dev.davidv.translator.library.scan.session.ScanState
 import dev.davidv.translator.library.scan.testing.FakeScanEngine
 import dev.davidv.translator.library.translate.HeavyWorkQueue
 import dev.davidv.translator.storage.TempFileJanitor
@@ -81,6 +82,7 @@ class ExportRecognitionPacksTest {
 
     @Volatile var broken = false
     val downloads = AtomicInteger()
+    val repairs = AtomicInteger()
     override val downloading = MutableStateFlow(PackDownload())
 
     override fun availability(kind: ScanKind): Availability = if (kind == ScanKind.HANDWRITING) Availability.Unsupported else available
@@ -90,6 +92,11 @@ class ExportRecognitionPacksTest {
     override fun download(): Boolean {
       downloads.incrementAndGet()
       if (broken) throw IOException("catalog unreadable")
+      return listed
+    }
+
+    override fun repair(): Boolean {
+      repairs.incrementAndGet()
       return listed
     }
   }
@@ -164,6 +171,48 @@ class ExportRecognitionPacksTest {
       check(System.currentTimeMillis() < deadline) { "condition not met within $TIMEOUT_MS ms" }
       Thread.sleep(5)
     }
+  }
+
+  @Test
+  fun interruptedExportIsToldOnceOnItsScreen() {
+    val id = session()
+    runBlocking {
+      repo.setState(id, ScanState.EXPORTING)
+      assertEquals(1, repo.recoverInterrupted())
+    }
+    assertTrue(id in repo.interruptedExports.value)
+
+    val vm = viewModel(id)
+    waitFor { vm.state.value.interrupted }
+    assertFalse(id in repo.interruptedExports.value)
+
+    val again = viewModel(id)
+    waitFor { again.state.value.loaded && again.state.value.recognition != null }
+    testScope.testScheduler.runCurrent()
+    assertFalse(again.state.value.interrupted)
+  }
+
+  @Test
+  fun recognizingExportRunsInServiceWhateverItsLength() {
+    packs.available = Availability.Ready
+    val vm = viewModel(session())
+    waitFor { vm.state.value.recognition == Availability.Ready && vm.state.value.pageCount == 1 }
+
+    assertTrue(vm.state.value.runsInService())
+    vm.setPdfType(PdfType.IMAGE)
+    assertFalse(vm.state.value.runsInService())
+  }
+
+  @Test
+  fun damagedPackIsFetchedAgain() {
+    packs.available = Availability.Ready
+    val vm = viewModel(session())
+    waitFor { vm.state.value.recognition == Availability.Ready }
+
+    vm.repairRecognitionPack()
+
+    assertEquals(1, packs.repairs.get())
+    assertFalse(vm.state.value.packNotListed)
   }
 
   @Test

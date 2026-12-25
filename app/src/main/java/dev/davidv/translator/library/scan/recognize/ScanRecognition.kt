@@ -36,6 +36,12 @@ interface RecognitionPacks {
    */
   fun download(): Boolean
 
+  /**
+   * Fetches the installed recognition pack again, for a pack whose files fail to load; progress
+   * and failure arrive in [downloading]. Returns false when nothing could be queued.
+   */
+  fun repair(): Boolean = download()
+
   /** The state of the recognition pack downloads. */
   val downloading: Flow<PackDownload>
 }
@@ -118,6 +124,16 @@ class ScanRecognition(
     // An outdated or damaged list lacks the pack; fetching it again lets the next call find it.
     if (!queued) downloads.enqueue(DownloadRequest.Catalog)
     return queued
+  }
+
+  // The quality pack holds the recognizer that reads printed and handwritten pages once it is
+  // installed; its files are written again over the installed ones.
+  override fun repair(): Boolean {
+    if (OcrQualityPack.files(indexJson()).isNotEmpty()) {
+      downloads.enqueue(DownloadRequest.OcrQuality)
+      return true
+    }
+    return download()
   }
 
   override val downloading: Flow<PackDownload> = downloads.state.map(::packDownload).distinctUntilChanged()
