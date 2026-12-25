@@ -29,10 +29,10 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.lifecycle.ViewModelProvider
 import dev.davidv.translator.browser.BrowserActivity
+import dev.davidv.translator.library.home.startScreenForLaunch
 import dev.davidv.translator.library.isPdfUri
 import dev.davidv.translator.ui.TranslatorViewModel
 import dev.davidv.translator.ui.TranslatorViewModelFactory
-import dev.davidv.translator.ui.screens.StartScreen
 import dev.davidv.translator.ui.screens.TranslatorApp
 import dev.davidv.translator.ui.theme.TranslatorTheme
 
@@ -147,6 +147,8 @@ class MainActivity : ComponentActivity() {
       viewedPdfUri?.let { viewModel.importAndOpen(it) }
       bookToOpen?.let { viewModel.openBook(it) }
     }
+    // Decided before the launch input is cleared: a share to translate opens the translator.
+    val translatorInput = textToTranslate.isNotEmpty() || sharedImageUri != null || sharedDocumentUri != null
     viewModel.markLaunchInputDelivered()
     sharedImageUri = null
     sharedDocumentUri = null
@@ -159,7 +161,7 @@ class MainActivity : ComponentActivity() {
     }
     // Launchers start static shortcuts with NEW_TASK | CLEAR_TASK, so the shortcut always arrives
     // here and never through onNewIntent.
-    val startScreen = if (intent?.action == ACTION_OPEN_LIVE_CAMERA) StartScreen.LiveCamera else StartScreen.Main
+    val startScreen = startScreenForLaunch(intent?.action, translatorInput)
 
     setContent {
       TranslatorTheme {
@@ -194,10 +196,12 @@ class MainActivity : ComponentActivity() {
     if (::viewModel.isInitialized) {
       sharedImageUri?.let {
         viewModel.setSharedImageUri(it)
+        viewModel.requestTranslator()
         sharedImageUri = null
       }
       sharedDocumentUri?.let {
         viewModel.documents.importShared(it)
+        viewModel.requestTranslator()
         sharedDocumentUri = null
       }
       viewedPdfUri?.let {

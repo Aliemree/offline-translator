@@ -48,7 +48,7 @@ class LanguageDetectionInstrumentedTest {
   fun testSpanishLanguageDetectionToast() {
     val device = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
 
-    composeTestRule.waitForIdle()
+    TestUtils.openTranslatorTab(composeTestRule)
     composeTestRule.waitUntil(timeoutMillis = 1000) {
       try {
         composeTestRule.onAllNodes(hasContentDescription("Main screen")).fetchSemanticsNodes().isNotEmpty()

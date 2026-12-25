@@ -85,6 +85,7 @@ import androidx.navigation.navArgument
 import dev.davidv.translator.AppSettings
 import dev.davidv.translator.DownloadId
 import dev.davidv.translator.DownloadRequest
+import dev.davidv.translator.Feature
 import dev.davidv.translator.Language
 import dev.davidv.translator.LaunchMode
 import dev.davidv.translator.MainSelection
@@ -92,6 +93,15 @@ import dev.davidv.translator.R
 import dev.davidv.translator.ReadonlyPopupSize
 import dev.davidv.translator.SupportKind
 import dev.davidv.translator.encodeVoiceOverride
+import dev.davidv.translator.inFlightProgress
+import dev.davidv.translator.library.home.HOME_ROUTE
+import dev.davidv.translator.library.home.HomeScreen
+import dev.davidv.translator.library.home.PackOffer
+import dev.davidv.translator.library.home.SETUP_ROUTE
+import dev.davidv.translator.library.home.TopLevelNavigation
+import dev.davidv.translator.library.home.openScanFromHome
+import dev.davidv.translator.library.home.startRouteFor
+import dev.davidv.translator.library.home.translateTabRoute
 import dev.davidv.translator.library.narration.ui.rememberReaderNarration
 import dev.davidv.translator.library.reader.ReaderScreen
 import dev.davidv.translator.library.reader.ReaderViewModel
@@ -490,18 +500,29 @@ fun TranslatorApp(
     )
   }
 
-  val startDestination =
-    remember {
-      when (selection) {
-        // Without an installed pair the language setup comes first, even from the camera shortcut.
-        MainSelection.NoLanguages -> "no_languages"
-        is MainSelection.Ready ->
-          when (startScreen) {
-            StartScreen.Main -> "main"
-            StartScreen.LiveCamera -> "live_camera"
+  // Reading needs no language pack, so the home screen opens without one; the translator and the
+  // camera shortcut open the language setup until a pair is installed.
+  val startDestination = remember { startRouteFor(startScreen, hasPair = selection is MainSelection.Ready) }
+  // The Library | Translate navigation belongs to a full-screen app started on the home screen;
+  // the popup, the bubble and the camera shortcut keep their own screens.
+  val showTopLevelNav = startScreen == StartScreen.Home && currentLaunchMode == LaunchMode.Normal
+  val withTopLevelNav: @Composable (Boolean, @Composable () -> Unit) -> Unit = { libraryTab, content ->
+    if (showTopLevelNav) {
+      TopLevelNavigation(
+        libraryTabSelected = libraryTab,
+        onLibrary = { navController.navigate(HOME_ROUTE) { popUpTo(HOME_ROUTE) { inclusive = false } } },
+        onTranslate = {
+          navController.navigate(translateTabRoute(hasPair = selection is MainSelection.Ready)) {
+            popUpTo(HOME_ROUTE) { inclusive = false }
+            launchSingleTop = true
           }
-      }
+        },
+        content = content,
+      )
+    } else {
+      content()
     }
+  }
 
   LaunchedEffect(Unit) {
     viewModel.languageManagerRequests.collect {
@@ -510,6 +531,16 @@ fun TranslatorApp(
       val entry = navController.currentBackStackEntryFlow.first()
       if (entry.destination.route != "language_manager") {
         navController.navigate("language_manager")
+      }
+    }
+  }
+
+  LaunchedEffect(Unit) {
+    viewModel.translatorRequests.collect {
+      // As with the requests above, navigation waits until the graph is set.
+      navController.currentBackStackEntryFlow.first()
+      navController.navigate(translateTabRoute(hasPair = viewModel.translation.selection.value is MainSelection.Ready)) {
+        launchSingleTop = true
       }
     }
   }
@@ -672,24 +703,67 @@ fun TranslatorApp(
             navController = navController,
             startDestination = startDestination,
           ) {
-            composable("no_languages") {
-              NoLanguagesScreen(
-                settingsManager = viewModel.settingsManager,
-                onDone = {
-                  if (selection is MainSelection.Ready) {
-                    navController.navigate("main") {
-                      popUpTo("no_languages") { inclusive = true }
+            composable(HOME_ROUTE) {
+              val narration = rememberReaderNarration()
+              val nowPlaying by narration.state.collectAsStateWithLifecycle()
+              val narrationScope = rememberCoroutineScope()
+              val homeCatalog by viewModel.languageStateManager.catalog.collectAsState()
+              val turkish = homeCatalog.languageByCode(TURKISH_CODE)
+              withTopLevelNav(true) {
+                HomeScreen(
+                  onOpenBook = { bookId -> navController.navigate("reader/$bookId") },
+                  onScan = { kind -> openScanFromHome(navController, kind) },
+                  onOpenScanDrafts = { navController.navigate("scan") },
+                  onSettings = { navController.navigate("settings") },
+                  packOffer =
+                    if (selection is MainSelection.Ready) {
+                      null
+                    } else {
+                      PackOffer(
+                        sizeBytes = turkish?.let { homeCatalog.sizeBytesForFeature(it.code, Feature.CORE) },
+                        downloading = turkish != null && downloads[DownloadId.Core(turkish)].inFlightProgress != null,
+                      )
+                    },
+                  onDownloadPair = { turkish?.let { downloadManager.enqueue(DownloadRequest.Core(it)) } },
+                  // The language manager lists the Turkish voices with their sizes.
+                  onDownloadVoice = { navController.navigate("language_manager") },
+                  onChooseLanguage = { navController.navigate(SETUP_ROUTE) },
+                  nowPlaying = nowPlaying,
+                  // Both go through the media session, as the notification's buttons do.
+                  onPlayPause = {
+                    val current = narration.state.value
+                    narrationScope.launch {
+                      if (nowPlayingRunning(current)) {
+                        narration.pause()
+                      } else {
+                        current.bookId?.let { narration.start(it, null) }
+                      }
                     }
-                  }
-                },
-                onSettings = {
-                  navController.navigate("settings")
-                },
-                onLibrary = { navController.navigate("library") },
-                languageStateManager = viewModel.languageStateManager,
-                languageMetadataManager = viewModel.languageMetadataManager,
-                downloadManager = downloadManager,
-              )
+                  },
+                )
+              }
+            }
+
+            composable("no_languages") {
+              withTopLevelNav(false) {
+                NoLanguagesScreen(
+                  settingsManager = viewModel.settingsManager,
+                  onDone = {
+                    if (selection is MainSelection.Ready) {
+                      navController.navigate("main") {
+                        popUpTo("no_languages") { inclusive = true }
+                      }
+                    }
+                  },
+                  onSettings = {
+                    navController.navigate("settings")
+                  },
+                  onLibrary = { navController.navigate("library") },
+                  languageStateManager = viewModel.languageStateManager,
+                  languageMetadataManager = viewModel.languageMetadataManager,
+                  downloadManager = downloadManager,
+                )
+              }
             }
 
             composable("main") {
@@ -726,98 +800,100 @@ fun TranslatorApp(
                       ?: defaultVoiceNameForLanguage(availableTtsVoices)
                   val targetTtsPlaybackSpeed = ttsPlaybackSpeedFor(settings, currentTo, selectedTtsVoiceName)
                   val image = input as? MainInput.Image
-                  MainScreen(
-                    onSettings = { navController.navigate("settings") },
-                    onLibrary = { navController.navigate("library") },
-                    onLiveCamera = { navController.navigate("live_camera") },
-                    input = input.text,
-                    inputTransliteration = inputTransliterated,
-                    output = output,
-                    from = currentFrom,
-                    to = currentTo,
-                    targetTabs = mainSelection.targets.tabs,
-                    detectedLanguage = currentDetectedLanguage,
-                    displayImage = image?.display,
-                    originalImage = image?.original,
-                    imageWordSelection = image?.words,
-                    detectedRegions = detectedRegions,
-                    ocrReadingOrder = ocrReadingOrder,
-                    isImageProcessing = isImageProcessing,
-                    dictionary = dictionary,
-                    speech = speech,
-                    onMessage = viewModel::handleMessage,
-                    onSteerPreview = translation::steerPreview,
-                    canSwapLanguages = viewModel.languageStateManager.canSwapLanguages(currentFrom, currentTo),
-                    onStopAudio = viewModel.speech::stop,
-                    languageState = languageState,
-                    languageMetadata = languageMetadata,
-                    downloads = downloads,
-                    onDownload = downloadManager::enqueue,
-                    onCancelDownload = downloadManager::cancel,
-                    settings = settings,
-                    availableSourceTtsVoices = availableSourceTtsVoices,
-                    selectedSourceTtsVoiceName = selectedSourceTtsVoiceName,
-                    sourceTtsPlaybackSpeed = sourceTtsPlaybackSpeed,
-                    availableTtsVoices = availableTtsVoices,
-                    selectedTtsVoiceName = selectedTtsVoiceName,
-                    targetTtsPlaybackSpeed = targetTtsPlaybackSpeed,
-                    onInputSplitChange = { split ->
-                      viewModel.settingsManager.update { it.copy(mainInputSplit = split) }
-                    },
-                    onTtsPlaybackSpeedChange = { newSpeed ->
-                      val voiceName = selectedTtsVoiceName
-                      val quantizedSpeed = quantizePlaybackSpeed(newSpeed)
-                      viewModel.settingsManager.update { current ->
-                        if (voiceName != null) {
-                          current.copy(
-                            ttsPlaybackSpeedOverrides =
-                              current.ttsPlaybackSpeedOverrides +
-                                (ttsPlaybackSpeedOverrideKey(currentTo, voiceName) to quantizedSpeed),
-                          )
-                        } else {
-                          current.copy(ttsPlaybackSpeed = quantizedSpeed)
+                  withTopLevelNav(false) {
+                    MainScreen(
+                      onSettings = { navController.navigate("settings") },
+                      onLibrary = { navController.navigate("library") },
+                      onLiveCamera = { navController.navigate("live_camera") },
+                      input = input.text,
+                      inputTransliteration = inputTransliterated,
+                      output = output,
+                      from = currentFrom,
+                      to = currentTo,
+                      targetTabs = mainSelection.targets.tabs,
+                      detectedLanguage = currentDetectedLanguage,
+                      displayImage = image?.display,
+                      originalImage = image?.original,
+                      imageWordSelection = image?.words,
+                      detectedRegions = detectedRegions,
+                      ocrReadingOrder = ocrReadingOrder,
+                      isImageProcessing = isImageProcessing,
+                      dictionary = dictionary,
+                      speech = speech,
+                      onMessage = viewModel::handleMessage,
+                      onSteerPreview = translation::steerPreview,
+                      canSwapLanguages = viewModel.languageStateManager.canSwapLanguages(currentFrom, currentTo),
+                      onStopAudio = viewModel.speech::stop,
+                      languageState = languageState,
+                      languageMetadata = languageMetadata,
+                      downloads = downloads,
+                      onDownload = downloadManager::enqueue,
+                      onCancelDownload = downloadManager::cancel,
+                      settings = settings,
+                      availableSourceTtsVoices = availableSourceTtsVoices,
+                      selectedSourceTtsVoiceName = selectedSourceTtsVoiceName,
+                      sourceTtsPlaybackSpeed = sourceTtsPlaybackSpeed,
+                      availableTtsVoices = availableTtsVoices,
+                      selectedTtsVoiceName = selectedTtsVoiceName,
+                      targetTtsPlaybackSpeed = targetTtsPlaybackSpeed,
+                      onInputSplitChange = { split ->
+                        viewModel.settingsManager.update { it.copy(mainInputSplit = split) }
+                      },
+                      onTtsPlaybackSpeedChange = { newSpeed ->
+                        val voiceName = selectedTtsVoiceName
+                        val quantizedSpeed = quantizePlaybackSpeed(newSpeed)
+                        viewModel.settingsManager.update { current ->
+                          if (voiceName != null) {
+                            current.copy(
+                              ttsPlaybackSpeedOverrides =
+                                current.ttsPlaybackSpeedOverrides +
+                                  (ttsPlaybackSpeedOverrideKey(currentTo, voiceName) to quantizedSpeed),
+                            )
+                          } else {
+                            current.copy(ttsPlaybackSpeed = quantizedSpeed)
+                          }
                         }
-                      }
-                    },
-                    onSourceTtsPlaybackSpeedChange = { newSpeed ->
-                      val voiceName = selectedSourceTtsVoiceName
-                      val quantizedSpeed = quantizePlaybackSpeed(newSpeed)
-                      viewModel.settingsManager.update { current ->
-                        if (voiceName != null) {
-                          current.copy(
-                            ttsPlaybackSpeedOverrides =
-                              current.ttsPlaybackSpeedOverrides +
-                                (ttsPlaybackSpeedOverrideKey(currentFrom, voiceName) to quantizedSpeed),
-                          )
-                        } else {
-                          current.copy(ttsPlaybackSpeed = quantizedSpeed)
+                      },
+                      onSourceTtsPlaybackSpeedChange = { newSpeed ->
+                        val voiceName = selectedSourceTtsVoiceName
+                        val quantizedSpeed = quantizePlaybackSpeed(newSpeed)
+                        viewModel.settingsManager.update { current ->
+                          if (voiceName != null) {
+                            current.copy(
+                              ttsPlaybackSpeedOverrides =
+                                current.ttsPlaybackSpeedOverrides +
+                                  (ttsPlaybackSpeedOverrideKey(currentFrom, voiceName) to quantizedSpeed),
+                            )
+                          } else {
+                            current.copy(ttsPlaybackSpeed = quantizedSpeed)
+                          }
                         }
-                      }
-                    },
-                    onSourceTtsVoiceSelected = { packId, voiceName ->
-                      viewModel.settingsManager.update { current ->
-                        current.copy(
-                          ttsVoiceOverrides =
-                            current.ttsVoiceOverrides +
-                              (currentFrom.code to encodeVoiceOverride(packId, voiceName)),
-                        )
-                      }
-                    },
-                    onTtsVoiceSelected = { packId, voiceName ->
-                      viewModel.settingsManager.update { current ->
-                        current.copy(
-                          ttsVoiceOverrides =
-                            current.ttsVoiceOverrides +
-                              (currentTo.code to encodeVoiceOverride(packId, voiceName)),
-                        )
-                      }
-                    },
-                    onSpeakInput = { text, language -> viewModel.speech.speak(text, language, SpeechTarget.INPUT) },
-                    onSpeakOutput = { text, language -> viewModel.speech.speak(text, language, SpeechTarget.OUTPUT) },
-                    launchMode = currentLaunchMode,
-                    pendingSharedImage = viewModel.pendingSharedImage,
-                    isAutoSource = isAutoSource,
-                  )
+                      },
+                      onSourceTtsVoiceSelected = { packId, voiceName ->
+                        viewModel.settingsManager.update { current ->
+                          current.copy(
+                            ttsVoiceOverrides =
+                              current.ttsVoiceOverrides +
+                                (currentFrom.code to encodeVoiceOverride(packId, voiceName)),
+                          )
+                        }
+                      },
+                      onTtsVoiceSelected = { packId, voiceName ->
+                        viewModel.settingsManager.update { current ->
+                          current.copy(
+                            ttsVoiceOverrides =
+                              current.ttsVoiceOverrides +
+                                (currentTo.code to encodeVoiceOverride(packId, voiceName)),
+                          )
+                        }
+                      },
+                      onSpeakInput = { text, language -> viewModel.speech.speak(text, language, SpeechTarget.INPUT) },
+                      onSpeakOutput = { text, language -> viewModel.speech.speak(text, language, SpeechTarget.OUTPUT) },
+                      launchMode = currentLaunchMode,
+                      pendingSharedImage = viewModel.pendingSharedImage,
+                      isAutoSource = isAutoSource,
+                    )
+                  }
                 }
               }
             }
@@ -1128,10 +1204,15 @@ private fun SharedPdfChoiceDialog(
   )
 }
 
+/** The first screen of [TranslatorApp]: the library-first home, the translator or the live camera. */
 enum class StartScreen {
+  Home,
   Main,
   LiveCamera,
 }
+
+/** Catalog code of the Turkish pack the home screen offers while no pair is installed. */
+private const val TURKISH_CODE = "tr"
 
 /** Route of the page editor; the scanner returns to it when it is the screen below. */
 private const val SCAN_PAGES_ROUTE = "scan/{sessionId}/pages"

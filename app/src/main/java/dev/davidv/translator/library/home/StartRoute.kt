@@ -1,0 +1,79 @@
+package dev.davidv.translator.library.home
+
+import android.content.Intent
+import androidx.navigation.NavController
+import dev.davidv.translator.MainActivity
+import dev.davidv.translator.library.scan.session.ScanKind
+import dev.davidv.translator.ui.screens.StartScreen
+
+/** The library-first home screen. */
+const val HOME_ROUTE = "home"
+
+/** The upstream translator. */
+const val MAIN_ROUTE = "main"
+
+/** Language setup, shown in place of the translator while no language pair is installed. */
+const val SETUP_ROUTE = "no_languages"
+
+const val LIVE_CAMERA_ROUTE = "live_camera"
+
+/** Routes shown with the Library | Translate navigation when the app was started on the home screen. */
+val TOP_LEVEL_ROUTES = setOf(HOME_ROUTE, MAIN_ROUTE, SETUP_ROUTE)
+
+/**
+ * The first route. Books are read without any language pack, so the home screen never waits for
+ * setup; the translator and the camera need a pair and open the setup until one is installed.
+ */
+fun startRouteFor(
+  screen: StartScreen,
+  hasPair: Boolean,
+): String =
+  when (screen) {
+    StartScreen.Home -> HOME_ROUTE
+    StartScreen.Main -> translateTabRoute(hasPair)
+    StartScreen.LiveCamera -> if (hasPair) LIVE_CAMERA_ROUTE else SETUP_ROUTE
+  }
+
+/** Where the Translate tab leads: the upstream translator, or the setup while no pair is installed. */
+fun translateTabRoute(hasPair: Boolean): String = if (hasPair) MAIN_ROUTE else SETUP_ROUTE
+
+/**
+ * The start screen for a launch of the main activity. A launch that hands the translator text or
+ * a file to translate opens the translator, so the shared input is on screen at once; the camera
+ * shortcut opens the camera; every other launch opens the home screen.
+ */
+fun startScreenForLaunch(
+  action: String?,
+  translatorInput: Boolean,
+): StartScreen =
+  when {
+    action == MainActivity.ACTION_OPEN_LIVE_CAMERA -> StartScreen.LiveCamera
+    translatorInput && action == Intent.ACTION_SEND -> StartScreen.Main
+    else -> StartScreen.Home
+  }
+
+/** The library, which scans and finished books return to. */
+const val LIBRARY_ROUTE = "library"
+
+/**
+ * The scanner route. Without [kind] it is the library's "Scan" entry (the unfinished scans when
+ * there are any, else a new document scan); with [kind] it starts a new scan of that kind.
+ */
+fun scanRoute(kind: ScanKind?): String = if (kind == null) "scan" else "scan?kind=${kind.name}"
+
+/**
+ * The routes the home screen's scan actions push, in order. The scanner opens above the library
+ * because the scanner, the export and the finished book return to the library route; Back then
+ * walks scanner → library → home and never ends on a finished export.
+ */
+fun homeScanRoutes(kind: ScanKind): List<String> = listOf(LIBRARY_ROUTE, scanRoute(kind))
+
+/** Opens a new scan of [kind] from the home screen along [homeScanRoutes]. */
+fun openScanFromHome(
+  navController: NavController,
+  kind: ScanKind,
+) {
+  val (library, scan) = homeScanRoutes(kind)
+  navController.navigate(library) { launchSingleTop = true }
+  navController.navigate(scan)
+}

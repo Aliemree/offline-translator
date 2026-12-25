@@ -1,0 +1,66 @@
+package dev.davidv.translator.library.home
+
+import dev.davidv.translator.library.scan.session.ScanKind
+import dev.davidv.translator.ui.screens.StartScreen
+import org.junit.Assert.assertEquals
+import org.junit.Test
+
+/** Which screen the app opens on and where the Translate tab leads, with and without a language pair. */
+class StartRouteTest {
+  @Test
+  fun homeShownWithoutLanguagePacks() {
+    assertEquals(HOME_ROUTE, startRouteFor(StartScreen.Home, hasPair = false))
+    assertEquals(HOME_ROUTE, startRouteFor(StartScreen.Home, hasPair = true))
+  }
+
+  @Test
+  fun cameraShortcutWithoutPairOpensSetup() {
+    assertEquals(SETUP_ROUTE, startRouteFor(StartScreen.LiveCamera, hasPair = false))
+    assertEquals(LIVE_CAMERA_ROUTE, startRouteFor(StartScreen.LiveCamera, hasPair = true))
+  }
+
+  @Test
+  fun translateTabKeepsUpstreamMain() {
+    assertEquals(MAIN_ROUTE, translateTabRoute(hasPair = true))
+    assertEquals(SETUP_ROUTE, translateTabRoute(hasPair = false))
+    assertEquals(MAIN_ROUTE, startRouteFor(StartScreen.Main, hasPair = true))
+    assertEquals(SETUP_ROUTE, startRouteFor(StartScreen.Main, hasPair = false))
+  }
+
+  @Test
+  fun launcherOpensHomeButSharedTextOpensTranslator() {
+    assertEquals(StartScreen.Home, startScreenForLaunch(action = "android.intent.action.MAIN", translatorInput = false))
+    assertEquals(StartScreen.Home, startScreenForLaunch(action = null, translatorInput = false))
+    assertEquals(StartScreen.Main, startScreenForLaunch(action = "android.intent.action.SEND", translatorInput = true))
+    assertEquals(
+      StartScreen.LiveCamera,
+      startScreenForLaunch(action = "dev.davidv.translator.OPEN_LIVE_CAMERA", translatorInput = false),
+    )
+  }
+
+  @Test
+  fun topLevelRoutesCarryTheNavigation() {
+    assertEquals(setOf(HOME_ROUTE, MAIN_ROUTE, SETUP_ROUTE), TOP_LEVEL_ROUTES)
+  }
+
+  @Test
+  fun scanRouteWithoutArgsUnchanged() {
+    assertEquals("scan", scanRoute(null))
+    assertEquals("scan?kind=DOCUMENT", scanRoute(ScanKind.DOCUMENT))
+  }
+
+  @Test
+  fun homeScanActionsOpenTheScannerAboveTheLibrary() {
+    assertEquals(listOf("library", "scan?kind=DOCUMENT"), homeScanRoutes(ScanKind.DOCUMENT))
+    assertEquals(listOf("library", "scan?kind=HANDWRITING"), homeScanRoutes(ScanKind.HANDWRITING))
+  }
+
+  @Test
+  fun twoPanesOnTabletLandscapeOneColumnOnPhone() {
+    // Tab A9 landscape without system bars and the 80 dp rail; tablet portrait; phone both ways.
+    assertEquals(true, homeTwoPane(926f, 528f))
+    assertEquals(false, homeTwoPane(600f, 934f))
+    assertEquals(false, homeTwoPane(360f, 568f))
+    assertEquals(false, homeTwoPane(512f, 336f))
+  }
+}

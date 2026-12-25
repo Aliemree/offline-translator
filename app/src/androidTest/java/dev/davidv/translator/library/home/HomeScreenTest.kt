@@ -1,0 +1,408 @@
+package dev.davidv.translator.library.home
+
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsNode
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.TextMeasurer
+import androidx.compose.ui.text.font.createFontFamilyResolver
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.DpSize
+import androidx.compose.ui.unit.dp
+import androidx.navigation.NavHostController
+import androidx.navigation.NavType
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.rememberNavController
+import androidx.navigation.navArgument
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import dev.davidv.translator.R
+import dev.davidv.translator.library.data.BookOrigin
+import dev.davidv.translator.library.scan.session.ScanKind
+import dev.davidv.translator.library.ui.LibraryItem
+import dev.davidv.translator.library.ui.LibraryUiState
+import dev.davidv.translator.ui.screens.StartScreen
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+
+/**
+ * The home screen's content, actions and navigation. The navigation tests run the app's own route
+ * helpers ([startRouteFor], [translateTabRoute], [homeScanRoutes], [scanRoute]) in a NavHost with
+ * the app's route patterns and stand-in screens.
+ */
+@RunWith(AndroidJUnit4::class)
+class HomeScreenTest {
+  @get:Rule val composeRule = createComposeRule()
+
+  private val context = InstrumentationRegistry.getInstrumentation().targetContext
+  private val clicks = mutableListOf<String>()
+  private val appName = context.getString(R.string.app_name)
+  private val fontResolver = createFontFamilyResolver(context)
+
+  private val book = ContinueBook("b1", "Dr. Jekyll ve Mr. Hyde", null, 42, 118, 280)
+  private val items =
+    listOf(
+      LibraryItem("b1", "Dr. Jekyll ve Mr. Hyde", 280, 117, 42, null),
+      LibraryItem("b2", "Robinson Crusoe", 342, 11, 4, null, BookOrigin.SCAN),
+    )
+  private val fullLibrary = LibraryUiState(items = items, isEmpty = false, scanDrafts = 2)
+
+  @Composable
+  private fun Home(
+    continueBook: ContinueBook? = book,
+    library: LibraryUiState = fullLibrary,
+    packOffer: PackOffer? = null,
+  ) {
+    HomeContent(
+      continueBook = continueBook,
+      library = library,
+      queryText = "",
+      onQueryChange = {},
+      packOffer = packOffer,
+      nowPlaying = null,
+      onPlayPause = {},
+      onContinue = { clicks += "continue:$it" },
+      onOpenBook = { clicks += "open:$it" },
+      onDeleteBook = { clicks += "delete:$it" },
+      onAddBook = { clicks += "add" },
+      onScanDocument = { clicks += "scan:${ScanKind.DOCUMENT}" },
+      onHandwriting = { clicks += "scan:${ScanKind.HANDWRITING}" },
+      onOpenScanDrafts = { clicks += "drafts" },
+      onSettings = { clicks += "settings" },
+      onDownloadPair = { clicks += "download" },
+      onDownloadVoice = { clicks += "voice" },
+      onChooseLanguage = { clicks += "other" },
+    )
+  }
+
+  /** Lays [content] out at exactly [size] dp and [fontScale], whatever the test device. */
+  @Composable
+  private fun Sized(
+    size: DpSize,
+    fontScale: Float = 1f,
+    content: @Composable () -> Unit,
+  ) {
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+      val scale = minOf(constraints.maxWidth / size.width.value, constraints.maxHeight / size.height.value)
+      forcedDensity = scale
+      CompositionLocalProvider(LocalDensity provides Density(scale, fontScale)) {
+        // The forced size is the app area: the test device's own system bars are not taken off it.
+        Box(Modifier.size(size).consumeWindowInsets(WindowInsets.safeDrawing)) { content() }
+      }
+    }
+  }
+
+  private var forcedDensity = 1f
+
+  private fun heightDp(tag: String): Float =
+    composeRule
+      .onNodeWithTag(tag)
+      .fetchSemanticsNode()
+      .boundsInRoot.height / forcedDensity
+
+  private fun scrollTo(tag: String) {
+    composeRule.onNodeWithTag("home-list").performScrollToNode(hasTestTag(tag))
+  }
+
+  @Test
+  fun homeShownWithoutLanguagePacks() {
+    composeRule.setContent {
+      Sized(PHONE) { Home(continueBook = null, library = LibraryUiState(isEmpty = true), packOffer = PackOffer(48_000_000L, false)) }
+    }
+    // First run: the pack card comes first, reading stays possible.
+    composeRule.onNodeWithTag("home-pack-card").assertIsDisplayed()
+    composeRule.onNodeWithTag("home-pack-download").performClick()
+    scrollTo("home-welcome")
+    composeRule.onNodeWithTag("home-welcome").assertIsDisplayed()
+    scrollTo("home-add-book")
+    composeRule.onNodeWithTag("home-add-book").performClick()
+    scrollTo("library-empty")
+    composeRule.onNodeWithTag("library-empty").assertIsDisplayed()
+    assertEquals(listOf("download", "add"), clicks)
+  }
+
+  @Test
+  fun packCardGoesBelowContinueWhenBooksExist() {
+    composeRule.setContent { Sized(PHONE) { Home(packOffer = PackOffer(48_000_000L, false)) } }
+    val continueTop = composeRule.onNodeWithTag("home-continue-card").fetchSemanticsNode().boundsInRoot.top
+    scrollTo("home-pack-card")
+    val packTop = composeRule.onNodeWithTag("home-pack-card").fetchSemanticsNode().boundsInRoot.top
+    assertTrue("pack card $packTop must sit below the continue card $continueTop", packTop > continueTop)
+  }
+
+  @Test
+  fun cameraShortcutWithoutPairOpensSetup() {
+    lateinit var nav: NavHostController
+    composeRule.setContent {
+      nav = rememberNavController()
+      AppGraph(nav, startRouteFor(StartScreen.LiveCamera, hasPair = false))
+    }
+    composeRule.onNodeWithTag("route-$SETUP_ROUTE").assertIsDisplayed()
+  }
+
+  @Test
+  fun continueOpensReaderAtSavedPage() {
+    composeRule.setContent { Sized(TABLET) { Home() } }
+    val progress = context.getString(R.string.library_pages_progress, 118, 280, 42)
+    composeRule.onNode(hasText(progress) and hasAnyAncestor(hasTestTag("home-continue-card"))).assertIsDisplayed()
+    val continueButton = composeRule.onNodeWithTag("home-continue").fetchSemanticsNode()
+    val name = continueButton.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty()
+    assertEquals(listOf(context.getString(R.string.home_continue_reading_named, book.title)), name)
+    composeRule.onNodeWithTag("home-continue").performClick()
+    assertEquals(listOf("continue:b1"), clicks)
+  }
+
+  @Test
+  fun quickActionsOpenImportAndScanner() {
+    composeRule.setContent { Sized(TABLET) { Home() } }
+    composeRule.onNodeWithTag("home-add-book").performClick()
+    composeRule.onNodeWithTag("home-scan-document").performClick()
+    composeRule.onNodeWithTag("home-scan-handwriting").performClick()
+    assertEquals(listOf("add", "scan:DOCUMENT", "scan:HANDWRITING"), clicks)
+  }
+
+  @Test
+  fun scanRouteWithoutArgsUnchanged() {
+    lateinit var nav: NavHostController
+    composeRule.setContent {
+      nav = rememberNavController()
+      AppGraph(nav, HOME_ROUTE)
+    }
+    // The library's "Scan" entry navigates to the bare route: no kind, the scanner's default.
+    composeRule.runOnIdle { nav.navigate(scanRoute(null)) }
+    composeRule.onNodeWithTag("scan-kind-default").assertIsDisplayed()
+    composeRule.runOnIdle { nav.popBackStack() }
+    composeRule.runOnIdle { openScanFromHome(nav, ScanKind.HANDWRITING) }
+    composeRule.onNodeWithTag("scan-kind-HANDWRITING").assertIsDisplayed()
+    // Back from a scan started on the home screen reaches the library, then home.
+    composeRule.runOnIdle { nav.popBackStack() }
+    composeRule.onNodeWithTag("route-library").assertIsDisplayed()
+    composeRule.runOnIdle { nav.popBackStack() }
+    composeRule.onNodeWithTag("route-$HOME_ROUTE").assertIsDisplayed()
+  }
+
+  @Test
+  fun exportedBookBackNeverLeavesAnEmptyStack() {
+    lateinit var nav: NavHostController
+    composeRule.setContent {
+      nav = rememberNavController()
+      AppGraph(nav, HOME_ROUTE)
+    }
+    composeRule.runOnIdle {
+      openScanFromHome(nav, ScanKind.DOCUMENT)
+      nav.navigate("scan/s1/export")
+      // The export's own call for a finished book.
+      nav.navigate("reader/b1") { popUpTo("library") }
+    }
+    composeRule.onNodeWithTag("route-reader").assertIsDisplayed()
+    composeRule.runOnIdle { assertTrue(nav.popBackStack()) }
+    composeRule.onNodeWithTag("route-library").assertIsDisplayed()
+    composeRule.runOnIdle { assertTrue(nav.popBackStack()) }
+    composeRule.onNodeWithTag("route-$HOME_ROUTE").assertIsDisplayed()
+    // A reader opened from home returns to home.
+    composeRule.runOnIdle { nav.navigate("reader/b1") }
+    composeRule.runOnIdle { assertTrue(nav.popBackStack()) }
+    composeRule.onNodeWithTag("route-$HOME_ROUTE").assertIsDisplayed()
+  }
+
+  @Test
+  fun translateTabKeepsUpstreamMain() {
+    lateinit var nav: NavHostController
+    composeRule.setContent {
+      nav = rememberNavController()
+      AppGraph(nav, HOME_ROUTE, hasPair = true)
+    }
+    composeRule.onNodeWithTag("nav-translate").performClick()
+    composeRule.onNodeWithTag("route-$MAIN_ROUTE").assertIsDisplayed()
+    composeRule.onNodeWithTag("nav-library").performClick()
+    composeRule.onNodeWithTag("route-$HOME_ROUTE").assertIsDisplayed()
+    composeRule.runOnIdle { assertEquals(HOME_ROUTE, nav.currentDestination?.route) }
+  }
+
+  @Test
+  fun translateTabWithoutPairOpensSetup() {
+    lateinit var nav: NavHostController
+    composeRule.setContent {
+      nav = rememberNavController()
+      AppGraph(nav, HOME_ROUTE, hasPair = false)
+    }
+    composeRule.onNodeWithTag("nav-translate").performClick()
+    composeRule.onNodeWithTag("route-$SETUP_ROUTE").assertIsDisplayed()
+  }
+
+  @Test
+  fun layoutMatchesMockupOnPhoneAndTablet() {
+    val size = mutableStateOf(PHONE)
+    composeRule.setContent { Sized(size.value) { Home(packOffer = null) } }
+    // Phone portrait: one column, the main button and the three tiles on the first screen.
+    composeRule.onNodeWithTag("home-list").assertIsDisplayed()
+    for (tag in listOf("home-continue", "home-add-book", "home-scan-document", "home-scan-handwriting", "home-settings")) {
+      composeRule.onNodeWithTag(tag).assertIsDisplayed()
+      assertTrue("$tag ${heightDp(tag)} dp", heightDp(tag) >= 48f)
+    }
+    composeRule.runOnIdle { size.value = TABLET }
+    composeRule.waitForIdle()
+    // Tablet landscape: two panes, actions strip and library list beside the continue card.
+    assertEquals(0, composeRule.onAllNodesWithTag("home-list").fetchSemanticsNodes().size)
+    for (tag in listOf(
+      "home-continue",
+      "home-add-book",
+      "home-scan-document",
+      "home-scan-handwriting",
+      "library-scan-drafts",
+      "library-item-b2",
+    )) {
+      composeRule.onNodeWithTag(tag).assertIsDisplayed()
+      assertTrue("$tag ${heightDp(tag)} dp", heightDp(tag) >= 48f)
+    }
+  }
+
+  @Test
+  fun fontScale2NoClipping() {
+    val setup = mutableStateOf(PHONE to (null as PackOffer?))
+    composeRule.setContent { Sized(setup.value.first, fontScale = 2f) { Home(packOffer = setup.value.second) } }
+    for (case in listOf(PHONE to null, TABLET to null, PHONE to PackOffer(48_000_000L, false))) {
+      composeRule.runOnIdle { setup.value = case }
+      composeRule.waitForIdle()
+      // Large type: the main button stays on the first screen, also with the pack card present.
+      composeRule.onNodeWithTag("home-continue").assertIsDisplayed()
+      assertTrue(heightDp("home-continue") >= 56f)
+      val overflowing =
+        composeRule
+          .onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsActions.GetTextLayoutResult))
+          .fetchSemanticsNodes()
+          // The app name may end with an ellipsis at large type; it names nothing to tap.
+          .filter { it.didOverflowWidth() && it.config.getOrNull(SemanticsProperties.Text)?.joinToString() != appName }
+          .map { node ->
+            val layout = node.layoutResults().first()
+            "${node.config.getOrNull(SemanticsProperties.Text)?.joinToString()} " +
+              "(box ${node.size.width} px, ${layout.lineCount} lines)"
+          }
+      assertEquals("${case.first}: text cut at the side", emptyList<String?>(), overflowing)
+    }
+  }
+
+  @Test
+  fun clippingCheckSeesACutLine() {
+    composeRule.setContent {
+      Box(Modifier.size(300.dp)) {
+        Column {
+          Text("Kitap ekle", softWrap = false, modifier = Modifier.width(40.dp).testTag("cut"))
+          Text("okunuyor", modifier = Modifier.width(30.dp).testTag("broken"))
+          Text("Kitap ekle", modifier = Modifier.width(100.dp).testTag("wrapped"))
+        }
+      }
+    }
+    assertTrue(composeRule.onNodeWithTag("cut").fetchSemanticsNode().didOverflowWidth())
+    assertTrue(composeRule.onNodeWithTag("broken").fetchSemanticsNode().didOverflowWidth())
+    assertFalse(composeRule.onNodeWithTag("wrapped").fetchSemanticsNode().didOverflowWidth())
+  }
+
+  private fun SemanticsNode.layoutResults(): List<TextLayoutResult> {
+    val results = mutableListOf<TextLayoutResult>()
+    config.getOrNull(SemanticsActions.GetTextLayoutResult)?.action?.invoke(results)
+    return results
+  }
+
+  /**
+   * Whether a reader sees this text cut: a one-line text whose full width does not fit its node
+   * (clipped or ended with an ellipsis), or a wrapped text broken inside a word ("okunuy/or").
+   * The full width is measured again without a width limit: the node's own layout result reports
+   * widths clamped to the width it was given.
+   */
+  private fun SemanticsNode.didOverflowWidth(): Boolean =
+    layoutResults().any { layout ->
+      val text = layout.layoutInput.text.text
+      if (layout.lineCount == 1) {
+        val input = layout.layoutInput
+        val full = TextMeasurer(fontResolver, input.density, input.layoutDirection).measure(input.text, input.style, softWrap = false)
+        full.size.width > size.width + 1
+      } else {
+        (0 until layout.lineCount - 1).any { line ->
+          val end = layout.getLineEnd(line)
+          end in 1 until text.length && text[end - 1].isLetter() && text[end].isLetter()
+        }
+      }
+    }
+
+  /** The app's top-level and scan routes with stand-in screens, navigated by the app's helpers. */
+  @Composable
+  private fun AppGraph(
+    nav: NavHostController,
+    start: String,
+    hasPair: Boolean = true,
+  ) {
+    NavHost(nav, startDestination = start) {
+      val topLevel: @Composable (String, Boolean) -> Unit = { name, libraryTab ->
+        TopLevelNavigation(
+          libraryTabSelected = libraryTab,
+          onLibrary = { nav.navigate(HOME_ROUTE) { popUpTo(HOME_ROUTE) { inclusive = false } } },
+          onTranslate = {
+            nav.navigate(translateTabRoute(hasPair)) {
+              popUpTo(HOME_ROUTE) { inclusive = false }
+              launchSingleTop = true
+            }
+          },
+        ) { Text(name, Modifier.testTag("route-$name")) }
+      }
+      composable(HOME_ROUTE) { topLevel(HOME_ROUTE, true) }
+      composable(MAIN_ROUTE) { topLevel(MAIN_ROUTE, false) }
+      composable(SETUP_ROUTE) { topLevel(SETUP_ROUTE, false) }
+      composable(LIVE_CAMERA_ROUTE) { Text("camera", Modifier.testTag("route-camera")) }
+      composable(LIBRARY_ROUTE) { Text("library", Modifier.testTag("route-library")) }
+      composable(
+        "scan?kind={kind}",
+        arguments =
+          listOf(
+            navArgument("kind") {
+              type = NavType.StringType
+              nullable = true
+              defaultValue = null
+            },
+          ),
+      ) { entry ->
+        val kind = entry.arguments?.getString("kind") ?: "default"
+        Text(kind, Modifier.testTag("scan-kind-$kind"))
+      }
+      composable("scan/{sessionId}/export") { Text("export", Modifier.testTag("route-export")) }
+      composable("reader/{bookId}") { Text("reader", Modifier.testTag("route-reader")) }
+    }
+  }
+
+  private companion object {
+    val PHONE = DpSize(360.dp, 640.dp)
+    val TABLET = DpSize(1006.dp, 600.dp)
+  }
+}

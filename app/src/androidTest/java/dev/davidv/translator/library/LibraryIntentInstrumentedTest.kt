@@ -7,10 +7,8 @@ import android.net.Uri
 import android.os.SystemClock
 import android.view.accessibility.AccessibilityWindowInfo
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
-import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
-import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -24,7 +22,6 @@ import androidx.test.espresso.Espresso
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import dev.davidv.translator.MainActivity
-import dev.davidv.translator.MainSelection
 import dev.davidv.translator.R
 import dev.davidv.translator.TranslatorApplication
 import dev.davidv.translator.ui.TranslatorViewModel
@@ -34,7 +31,6 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
-import org.junit.Assume.assumeTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -111,23 +107,17 @@ class LibraryIntentInstrumentedTest {
 
   @Test
   fun viewIntentOpensReaderWithoutLanguages() {
-    val scenario = launch(viewIntent(pdfUri(pages = 5)))
-    val viewModel = translatorViewModel(scenario)
+    launch(viewIntent(pdfUri(pages = 5)))
 
     waitForText(pageIndicator(1, 5))
     assertEquals(1, bookCount())
-    // The gating emulator run starts from a fresh install with no language packs; a device that
-    // has them starts on another screen, which the remaining checks do not describe.
-    assumeTrue(
-      "Language packs are installed on this device",
-      viewModel.translation.selection.value is MainSelection.NoLanguages,
-    )
 
-    // An external book opens above the library, which sits on the start screen.
+    // An external book opens above the library, which sits on the home screen; the home screen
+    // needs no language pack, with or without packs on the device.
     Espresso.pressBack()
-    waitForText(context.getString(R.string.library_title))
+    composeRule.waitUntil(TIMEOUT_MS) { tagCount("library-search") > 0 && tagCount("home") == 0 }
     Espresso.pressBack()
-    waitForText(context.getString(R.string.nolang_title))
+    composeRule.waitUntil(TIMEOUT_MS) { tagCount("home") > 0 }
   }
 
   @Test
@@ -166,10 +156,8 @@ class LibraryIntentInstrumentedTest {
     val scenario = launch(viewIntent(uri, "text/plain"))
     val viewModel = translatorViewModel(scenario)
 
-    // The library entry is on both start screens, so it shows the app has composed.
-    composeRule.waitUntil(TIMEOUT_MS) {
-      descriptionCount(context.getString(R.string.library_title)) > 0
-    }
+    // The launcher start screen is the home screen; its tag shows the app has composed.
+    composeRule.waitUntil(TIMEOUT_MS) { tagCount("home") > 0 }
     SystemClock.sleep(SETTLE_MS)
     composeRule.waitForIdle()
 
@@ -187,13 +175,13 @@ class LibraryIntentInstrumentedTest {
     val id = (imported as ImportResult.Imported).bookId
     val scenario = launch(Intent(context, MainActivity::class.java).setAction(Intent.ACTION_MAIN))
 
-    composeRule.waitUntil(TIMEOUT_MS) {
-      descriptionCount(context.getString(R.string.library_title)) > 0
-    }
-    composeRule.onNodeWithContentDescription(context.getString(R.string.library_title)).performClick()
-    // Other books may fill the list on a real device; the search shows only this test's book.
+    // The launcher opens the home screen, which lists the library with its search field.
+    composeRule.waitUntil(TIMEOUT_MS) { tagCount("home") > 0 }
+    // Other books may fill the list on a real device; the search shows only this test's book. The
+    // title drops the file name's punctuation ("Deneme-1a2b" becomes "Deneme 1a2b"), so the search
+    // uses the random part alone.
     composeRule.waitUntil(TIMEOUT_MS) { tagCount("library-search") > 0 }
-    composeRule.onNodeWithTag("library-search").performTextInput(pdfName.removeSuffix(".pdf"))
+    composeRule.onNodeWithTag("library-search").performTextInput(pdfName.removePrefix("Deneme-").removeSuffix(".pdf"))
     composeRule.waitUntil(TIMEOUT_MS) { tagCount("library-item-$id") > 0 }
     composeRule.onNodeWithTag("library-item-$id").performClick()
     waitForText(pageIndicator(1, 2))
@@ -318,9 +306,6 @@ class LibraryIntentInstrumentedTest {
   private fun textCount(text: String): Int = countOrZero { composeRule.onAllNodesWithText(text).fetchSemanticsNodes().size }
 
   private fun tagCount(tag: String): Int = countOrZero { composeRule.onAllNodesWithTag(tag).fetchSemanticsNodes().size }
-
-  private fun descriptionCount(description: String): Int =
-    countOrZero { composeRule.onAllNodesWithContentDescription(description).fetchSemanticsNodes().size }
 
   private fun countOrZero(count: () -> Int): Int =
     try {

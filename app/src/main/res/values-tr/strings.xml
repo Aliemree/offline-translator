@@ -795,4 +795,27 @@
     <string name="licenses_unverified">Lisans doğrulanamadı</string>
     <string name="licenses_source_label">Kaynak: %1$s</string>
     <string name="licenses_load_failed">Lisans bilgisi okunamadı. Geri getirmek için uygulamayı yeniden kurun.</string>
+    <!-- Açılış ekranı -->
+    <string name="home_continue">Devam et</string>
+    <string name="home_continue_reading">Okumaya devam et</string>
+    <string name="home_continue_reading_named">Okumaya devam et: %1$s</string>
+    <string name="home_add_book">Kitap ekle</string>
+    <string name="home_scan_document">Belge tara</string>
+    <string name="home_handwriting">El yazısı</string>
+    <string name="nav_library">Kitaplık</string>
+    <string name="nav_translate">Çevir</string>
+    <string name="home_welcome">Hoş geldiniz</string>
+    <string name="home_welcome_title">Okumaya bir kitap ekleyerek başlayın</string>
+    <string name="home_welcome_body">\"Kitap\u00A0ekle\", \"Belge\u00A0tara\" ya da \"El\u00A0yazısı\" düğmesine dokunun.</string>
+    <string name="home_empty_title">Kitaplığınız boş</string>
+    <string name="home_empty_body">Eklediğiniz kitaplar, taradığınız belgeler ve el yazısı sayfalarınız burada görünür.</string>
+    <string name="home_pack_title">Çeviri için dil paketi gerekli</string>
+    <string name="home_pack_body">Kitap okumak için paket gerekmez. Çeviri için İngilizce → Türkçe paketini indirin. Türkçe sesli okuma ayrı bir pakettir. İndirmeden önce boyut gösterilir.</string>
+    <string name="home_pack_download_pair">İngilizce → Türkçe indir</string>
+    <string name="home_pack_downloading">İngilizce → Türkçe iniyor…</string>
+    <string name="home_pack_download_voice">Türkçe sesi indir</string>
+    <string name="home_pack_other">Başka dil seç</string>
+    <string name="home_download_confirm_title">İngilizce → Türkçe indirilsin mi?</string>
+    <string name="home_download_confirm_body">Boyut: %1$s. İndirme internet kullanır; mobil veride operatörünüz ücret alabilir. Wi-Fi önerilir.</string>
+    <string name="home_download_confirm">İndir</string>
 </resources>

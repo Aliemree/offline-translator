@@ -102,6 +102,7 @@ class UiExportInstrumentedTest {
 
   @Test
   fun exportScreens() {
+    TestUtils.openTranslatorTab(composeTestRule)
     awaitAnyContentDescription("Main screen", "Settings")
 
     // FAB image-source sheet: a Material3 ModalBottomSheet (separate window) captured via the

@@ -19,8 +19,12 @@ package dev.davidv.translator
 
 import android.content.Context
 import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.junit4.ComposeTestRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onChildAt
 import androidx.compose.ui.test.onChildren
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
 import java.io.File
 
 object TestUtils {
@@ -70,6 +74,16 @@ object TestUtils {
     copyFile(testContext, dictionariesPath, "es.dict")
     copyFile(testContext, dictionariesPath, "en.dict")
     copyFile(testContext, dictionariesPath, "index.json")
+  }
+
+  /**
+   * The launcher opens the library-first home screen; the upstream translator is its Translate
+   * tab. Opens that tab so a test written for the translator starts where it expects.
+   */
+  fun openTranslatorTab(rule: ComposeTestRule) {
+    rule.waitUntil(timeoutMillis = 10_000) { rule.onAllNodesWithTag("nav-translate").fetchSemanticsNodes().isNotEmpty() }
+    rule.onNodeWithTag("nav-translate").performClick()
+    rule.waitForIdle()
   }
 
   fun logUiChildren(

@@ -137,6 +137,15 @@ class TranslatorViewModel(
   private val _languageManagerRequests = Channel<Unit>(Channel.CONFLATED)
   val languageManagerRequests: Flow<Unit> = _languageManagerRequests.receiveAsFlow()
 
+  // Shares that arrive while another screen is shown ask for the translator, so the shared image
+  // or file is not left waiting behind the home screen, the library or the reader.
+  private val _translatorRequests = Channel<Unit>(Channel.CONFLATED)
+  val translatorRequests: Flow<Unit> = _translatorRequests.receiveAsFlow()
+
+  fun requestTranslator() {
+    _translatorRequests.trySend(Unit)
+  }
+
   // Book ids to open in the reader. Buffered so an import that finishes before the UI is
   // listening still opens its book, exactly once.
   private val _openBookRequests = Channel<String>(Channel.BUFFERED)

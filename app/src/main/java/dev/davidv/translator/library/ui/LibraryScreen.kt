@@ -106,7 +106,6 @@ fun LibraryScreen(
   onPlayPause: () -> Unit = {},
 ) {
   val state by viewModel.state.collectAsStateWithLifecycle()
-  val context = LocalContext.current
   val snackbarHost = remember { SnackbarHostState() }
   val focusManager = LocalFocusManager.current
   val keyboard = LocalSoftwareKeyboardController.current
@@ -117,27 +116,11 @@ fun LibraryScreen(
     keyboard?.hide()
     onOpenBook(id)
   }
-  val currentOpenBook by rememberUpdatedState(openBook)
   var pendingDelete by rememberSaveable { mutableStateOf<String?>(null) }
   var queryText by rememberSaveable { mutableStateOf(state.query) }
+  val pickBook = rememberBookPicker(viewModel)
 
-  // A cancelled picker returns null and must change nothing. The file is copied into the
-  // library, so no persistable URI permission is taken.
-  val picker =
-    rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-      if (uri != null) viewModel.import(context, uri)
-    }
-
-  LaunchedEffect(viewModel) {
-    viewModel.events.collect { event ->
-      when (event) {
-        is LibraryEvent.OpenBook -> currentOpenBook(event.bookId)
-        // showSnackbar suspends until dismissed; launching keeps later events, such as opening
-        // a book, from waiting for it.
-        is LibraryEvent.ShowMessage -> launch { snackbarHost.showSnackbar(context.getString(event.messageRes)) }
-      }
-    }
-  }
+  LibraryEventsEffect(viewModel, snackbarHost, openBook)
 
   Scaffold(
     topBar = {
@@ -150,7 +133,7 @@ fun LibraryScreen(
         },
         actions = {
           TextButton(
-            onClick = { picker.launch(arrayOf(PDF_MIME)) },
+            onClick = { pickBook() },
             enabled = !state.importing,
             modifier = Modifier.sizeIn(minHeight = MIN_TOUCH_TARGET).testTag("library-import"),
           ) {
@@ -175,17 +158,13 @@ fun LibraryScreen(
     bottomBar = { NowPlayingBar(nowPlaying, onPlayPause, openBook) },
   ) { padding ->
     Column(Modifier.fillMaxSize().padding(padding)) {
-      OutlinedTextField(
-        value = queryText,
-        onValueChange = {
+      LibrarySearchField(
+        queryText = queryText,
+        onQueryChange = {
           queryText = it
           viewModel.setQuery(it)
         },
-        placeholder = { Text(stringResource(R.string.library_search_hint)) },
-        singleLine = true,
-        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-        keyboardActions = KeyboardActions(onSearch = { viewModel.setQuery(queryText) }),
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp).testTag("library-search"),
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
       )
       if (state.importing) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp).testTag("library-importing")) {
@@ -200,7 +179,7 @@ fun LibraryScreen(
       if (state.isEmpty) {
         EmptyLibrary(
           importing = state.importing,
-          onAddBook = { picker.launch(arrayOf(PDF_MIME)) },
+          onAddBook = { pickBook() },
           modifier = Modifier.fillMaxSize(),
         )
       } else {
@@ -213,25 +192,93 @@ fun LibraryScreen(
     }
   }
 
-  val target = state.items.firstOrNull { it.id == pendingDelete }
-  if (pendingDelete != null && target == null) pendingDelete = null
+  LibraryDialogs(viewModel, state.items, pendingDelete, onPendingDeleteChange = { pendingDelete = it })
+}
+
+/**
+ * Opens the system file picker for a PDF and imports the chosen file. A cancelled picker returns
+ * null and changes nothing. The file is copied into the library, so no persistable URI permission
+ * is taken.
+ */
+@Composable
+internal fun rememberBookPicker(viewModel: LibraryViewModel): () -> Unit {
+  val context = LocalContext.current
+  val picker =
+    rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+      if (uri != null) viewModel.import(context, uri)
+    }
+  return { picker.launch(arrayOf(PDF_MIME)) }
+}
+
+/** Opens books the view model asks for and shows its messages in [snackbarHost]. */
+@Composable
+internal fun LibraryEventsEffect(
+  viewModel: LibraryViewModel,
+  snackbarHost: SnackbarHostState,
+  onOpenBook: (String) -> Unit,
+) {
+  val context = LocalContext.current
+  val currentOpenBook by rememberUpdatedState(onOpenBook)
+  LaunchedEffect(viewModel) {
+    viewModel.events.collect { event ->
+      when (event) {
+        is LibraryEvent.OpenBook -> currentOpenBook(event.bookId)
+        // showSnackbar suspends until dismissed; launching keeps later events, such as opening
+        // a book, from waiting for it.
+        is LibraryEvent.ShowMessage -> launch { snackbarHost.showSnackbar(context.getString(event.messageRes)) }
+      }
+    }
+  }
+}
+
+/** The title search over the library, a real text field with the search action on the keyboard. */
+@Composable
+internal fun LibrarySearchField(
+  queryText: String,
+  onQueryChange: (String) -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  OutlinedTextField(
+    value = queryText,
+    onValueChange = onQueryChange,
+    placeholder = { Text(stringResource(R.string.library_search_hint)) },
+    singleLine = true,
+    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+    keyboardActions = KeyboardActions(onSearch = { onQueryChange(queryText) }),
+    modifier = modifier.testTag("library-search"),
+  )
+}
+
+/**
+ * The delete confirmation for the book [pendingDelete] names, and the notice about a book whose
+ * last opening ended the app.
+ */
+@Composable
+internal fun LibraryDialogs(
+  viewModel: LibraryViewModel,
+  items: List<LibraryItem>,
+  pendingDelete: String?,
+  onPendingDeleteChange: (String?) -> Unit,
+) {
+  val target = items.firstOrNull { it.id == pendingDelete }
+  if (pendingDelete != null && target == null) onPendingDeleteChange(null)
   if (target != null) {
     AlertDialog(
-      onDismissRequest = { pendingDelete = null },
+      onDismissRequest = { onPendingDeleteChange(null) },
       title = { Text(stringResource(R.string.library_delete_title)) },
       text = { Text(stringResource(R.string.library_delete_message, target.title)) },
       confirmButton = {
         TextButton(
           onClick = {
             viewModel.delete(target.id)
-            pendingDelete = null
+            onPendingDeleteChange(null)
           },
           modifier = Modifier.sizeIn(minHeight = MIN_TOUCH_TARGET).testTag("library-delete-confirm"),
         ) { Text(stringResource(R.string.library_delete)) }
       },
       dismissButton = {
         TextButton(
-          onClick = { pendingDelete = null },
+          onClick = { onPendingDeleteChange(null) },
           modifier = Modifier.sizeIn(minHeight = MIN_TOUCH_TARGET).testTag("library-delete-cancel"),
         ) { Text(stringResource(R.string.library_cancel)) }
       },
@@ -303,7 +350,7 @@ internal fun EmptyLibrary(
 }
 
 @Composable
-private fun BookCollection(
+internal fun BookCollection(
   items: List<LibraryItem>,
   onOpen: (String) -> Unit,
   onDelete: (String) -> Unit,
@@ -339,7 +386,7 @@ private fun BookCollection(
 }
 
 @Composable
-private fun ListCard(
+internal fun ListCard(
   item: LibraryItem,
   onClick: () -> Unit,
   onDelete: () -> Unit,
@@ -374,7 +421,7 @@ private fun GridCard(
 
 /** Opens the unfinished scans; shown above the books while there are any. */
 @Composable
-private fun ScanDraftsRow(
+internal fun ScanDraftsRow(
   count: Int,
   onOpen: () -> Unit,
 ) {
@@ -465,7 +512,7 @@ private fun DeleteButton(
  * available width in pixels.
  */
 @Composable
-private fun Cover(
+internal fun Cover(
   file: File?,
   modifier: Modifier,
 ) {

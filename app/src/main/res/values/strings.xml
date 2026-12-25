@@ -834,4 +834,27 @@
     <string name="licenses_unverified">License could not be verified</string>
     <string name="licenses_source_label">Source: %1$s</string>
     <string name="licenses_load_failed">License information could not be read. Reinstall the app to restore it.</string>
+    <!-- Home screen -->
+    <string name="home_continue">Continue</string>
+    <string name="home_continue_reading">Continue reading</string>
+    <string name="home_continue_reading_named">Continue reading: %1$s</string>
+    <string name="home_add_book">Add book</string>
+    <string name="home_scan_document">Scan document</string>
+    <string name="home_handwriting">Handwriting</string>
+    <string name="nav_library">Library</string>
+    <string name="nav_translate">Translate</string>
+    <string name="home_welcome">Welcome</string>
+    <string name="home_welcome_title">Start by adding a book to read</string>
+    <string name="home_welcome_body">Tap \"Add\u00A0book\", \"Scan\u00A0document\" or \"Handwriting\".</string>
+    <string name="home_empty_title">Your library is empty</string>
+    <string name="home_empty_body">Books you add, documents you scan and your handwriting pages appear here.</string>
+    <string name="home_pack_title">Translation needs a language pack</string>
+    <string name="home_pack_body">Reading books needs no pack. For translation, download the English → Turkish pack. Turkish read-aloud is a separate pack. The size is shown before any download.</string>
+    <string name="home_pack_download_pair">Download English → Turkish</string>
+    <string name="home_pack_downloading">Downloading English → Turkish…</string>
+    <string name="home_pack_download_voice">Download Turkish voice</string>
+    <string name="home_pack_other">Choose another language</string>
+    <string name="home_download_confirm_title">Download English → Turkish?</string>
+    <string name="home_download_confirm_body">Size: %1$s. The download uses the internet; on mobile data your operator may charge for it. Wi-Fi is recommended.</string>
+    <string name="home_download_confirm">Download</string>
 </resources>
