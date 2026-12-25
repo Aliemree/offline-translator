@@ -1481,12 +1481,26 @@ mod tests {
     }
 
     #[test]
-    fn default_options_match_the_starting_thresholds() {
+    fn default_options_match_the_measured_thresholds() {
         let o = default_handwriting_options();
         assert!(!o.remove_rules);
         assert_eq!(
             (o.ok_threshold, o.unreadable_threshold, o.gap_factor),
             (0.80, 0.43, 2.5)
+        );
+    }
+
+    #[test]
+    fn default_unreadable_boundary_is_inclusive_at_the_threshold() {
+        // A word at the threshold is shown for checking and one just below it
+        // is unreadable; a word list hit moves the boundary down by its step.
+        let o = default_handwriting_options();
+        assert_eq!(word_level(0.43, false, None, o), WordLevel::Check);
+        assert_eq!(word_level(0.4299, false, None, o), WordLevel::Unreadable);
+        assert_eq!(word_level(0.34, false, Some(true), o), WordLevel::Check);
+        assert_eq!(
+            word_level(0.32, false, Some(true), o),
+            WordLevel::Unreadable
         );
     }
 

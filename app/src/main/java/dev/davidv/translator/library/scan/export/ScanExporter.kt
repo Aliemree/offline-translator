@@ -486,9 +486,11 @@ class ScanExporter(
      * this image by [recognizer] at its current [PageRecognizer.version], else a new one from
      * [recognizer], which is stored with the page under the recognizer's id and version. A stored
      * result (words or no text) of another recognizer or version is kept only while [recognizer]
-     * cannot run or when the user reviewed the page. Without a recognizer, or when it needs a pack,
-     * the page has none; a recognizer error is recorded as [RecognitionStatus.FAILED] and the
-     * export goes on. Cancelling the export cancels the recognition.
+     * cannot run or when the user changed the page in review (reviewed or partly reviewed), so a
+     * new model, threshold or word list never replaces the user's corrections. Without a
+     * recognizer, or when it needs a pack, the page has none; a recognizer error is recorded as
+     * [RecognitionStatus.FAILED] and the export goes on. Cancelling the export cancels the
+     * recognition.
      */
     private suspend fun recognition(
       page: ScanPageEntity,
@@ -510,9 +512,11 @@ class ScanExporter(
       val availability = recognizer?.availability()
       if (earlier != null && storedStatus != null) {
         // A result of another recognizer or model is read again once that one can run; a page
-        // the user reviewed keeps its words, and so does every page while no recognizer can run.
+        // the user corrected in review keeps its words, and so does every page while no
+        // recognizer can run.
         val current = recognizer != null && earlier.recognizerId == recognizer.id && earlier.recognizerVersion == recognizer.version
-        if (current || availability != Availability.Ready || page.reviewState == ReviewState.REVIEWED.name) {
+        val corrected = page.reviewState == ReviewState.REVIEWED.name || page.reviewState == ReviewState.PARTIAL.name
+        if (current || availability != Availability.Ready || corrected) {
           return Recognition(page, earlier.takeIf { storedStatus == RecognitionStatus.DONE }, storedStatus)
         }
       }

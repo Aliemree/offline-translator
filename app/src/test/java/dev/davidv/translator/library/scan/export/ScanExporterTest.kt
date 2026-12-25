@@ -778,6 +778,36 @@ class ScanExporterTest {
       assertEquals(listOf("gözden geçti"), layerWords())
     }
 
+  @Test
+  fun partlyReviewedPageKeepsItsWordsWhenTheWordListChangesTheVersion() =
+    runBlocking {
+      val id = sessionWithPages(1)
+      val first = ScriptedRecognizer(mapOf(0 to scripted("Ayşe'ye", "mektup")), version = "latin-v5:1;t=0.8/0.45")
+      recognizing(first).export(id, auto(addToLibrary = false)).toList()
+      val row = repo.pages(id).single()
+      db.scanPageDao().update(row.copy(reviewState = ReviewState.PARTIAL.name))
+
+      val withList = ScriptedRecognizer(mapOf(0 to scripted("Ayse'ye", "mektub")), version = "latin-v5:1;t=0.8/0.45;w=16050330")
+      recognizing(withList).export(id, auto(addToLibrary = false)).toList()
+
+      assertTrue(withList.calls.isEmpty())
+      assertEquals(listOf("Ayşe'ye mektup"), layerWords())
+    }
+
+  @Test
+  fun unreviewedPageIsReadAgainUnderANewVersion() =
+    runBlocking {
+      val id = sessionWithPages(1)
+      val first = ScriptedRecognizer(mapOf(0 to scripted("eski")), version = "latin-v5:1;t=0.8/0.45")
+      recognizing(first).export(id, auto(addToLibrary = false)).toList()
+
+      val withList = ScriptedRecognizer(mapOf(0 to scripted("yeni")), version = "latin-v5:1;t=0.8/0.45;w=16050330")
+      recognizing(withList).export(id, auto(addToLibrary = false)).toList()
+
+      assertEquals(1, withList.calls.size)
+      assertEquals(listOf("yeni"), layerWords())
+    }
+
   // ---- Text mode and rewrite -----------------------------------------------------------
 
   private suspend fun handwritingSession(count: Int): String {

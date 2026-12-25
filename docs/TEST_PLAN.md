@@ -136,6 +136,7 @@ Her madde bekliyor. Emülatör sonuçları cihaz kanıtı değildir. Sonuçlar `
 ## TE Task 17 El yazısı — Galaxy Tab A9 kontrol listesi (her biri bekliyor)
 - [ ] Gerçek el yazısı: kullanıcının kendi sayfası (veri cihazda kalır, paylaşılmaz); not, İncele, düzeltme, PDF'i güncelle — bekliyor
 - [ ] İşaret kalibrasyonu: Kontrol/Okunamaz işaretleri gerçek hatalarla örtüşüyor mu — bekliyor
+- [ ] Yayın öncesi kapı (Tarama Task 20): gerçek yaşlı el yazısı, en az 5 sayfa / 300 kelime; işaretsiz kelimelerde doğruluk ≥ 0,80, Okunamaz kelimelerin en çok %20'si doğru (DECISIONS Tarama Task 15 (5a)) — bekliyor
 - [ ] İnceleme akıcılığı: 20+ işaretli sayfada Sonraki işaret / Doğru gecikmesi — bekliyor
 - [ ] Metin PDF'i: cihazda hangi yazı tipi seçildi (Roboto / RobotoStatic / Noto), PDF boyutu, Samsung Notes ve Drive'da metin seçimi — bekliyor
 - [ ] PDF'i güncelle: 20 sayfalık kitapta süre ve tepe bellek; okuyucu aynı sayfada yeniden açılır — bekliyor
