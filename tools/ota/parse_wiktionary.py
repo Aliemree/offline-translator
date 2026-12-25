@@ -8,7 +8,8 @@ Only the `== Osmanlı Türkçesi ==` (or `Osmanlıca`) section of a main
 namespace page is read. A row needs both an Arabic-script spelling and a
 Latin reading written by an editor:
   - Arabic: the page title when it is in Arabic script, else the
-    `{{l|ota|...}}` spellings under `Yazılışlar`.
+    `{{l|ota|...}}` spellings under `Yazılışlar` (links unwrapped); a
+    spelling with any character outside the Arabic script is dropped.
   - Latin: the first argument of an `{{ota-...|reading}}` head template,
     `tr=` of a head template or `{{Osmanlı Türkçesi okunuş|reading}}`; when
     the title is Latin and no template gives a reading, the title itself.
@@ -29,6 +30,8 @@ import re
 import sys
 
 ARABIC = re.compile(r"[؀-ۿﭐ-﷿ﹰ-﻿]")
+# A spelling: Arabic-script letters, spaces and joiners only.
+ARABIC_ONLY = re.compile(r"^[\u0600-\u06FF\uFB50-\uFDFF\uFE70-\uFEFF\u200C\u200D ]*[\u0600-\u06FF\uFB50-\uFDFF\uFE70-\uFEFF][\u0600-\u06FF\uFB50-\uFDFF\uFE70-\uFEFF\u200C\u200D ]*$")
 LATIN_LETTER = re.compile(r"[A-Za-zÇçĞğİıÖöŞşÜüÂâÎîÛû]")
 SECTION = re.compile(r"(?m)^==\s*(?:\[\[)?(Osmanlı Türkçesi|Osmanlıca)(?:\]\])?\s*==\s*$")
 LEVEL2 = re.compile(r"(?m)^==[^=].*==\s*$")
@@ -79,12 +82,12 @@ def parse_page(title: str, text: str) -> list[dict]:
             readings.append(r)
     title_arabic = bool(ARABIC.search(title))
     if title_arabic:
-        spellings = [title.strip()]
+        spellings = [title.strip()] if ARABIC_ONLY.match(title.strip()) else []
     else:
         spellings = []
         for m in SPELLING.finditer(body):
-            s = m.group(1).strip()
-            if ARABIC.search(s) and s not in spellings:
+            s = _strip_markup(m.group(1))
+            if ARABIC_ONLY.match(s) and s not in spellings:
                 spellings.append(s)
         if not readings and LATIN_LETTER.search(title):
             readings = [title.strip()]

@@ -392,6 +392,12 @@ def test_wiktionary_latin_title_takes_spellings():
     ]
 
 
+def test_wiktionary_spelling_links_unwrapped_and_mixed_script_dropped():
+    page = ("==Osmanlı Türkçesi==\n===Ad===\n{{ota-ad|zulm}}\n# zulüm\n"
+            "====Yazılışlar====\n: {{l|ota|[[ظلم]]}}\n: {{l|ota|ظلمi}}\n")
+    assert [r["arabic"] for r in pw.parse_page("zulm", page)] == ["ظلم"]
+
+
 def test_wiktionary_skips_one_letter_reading():
     page = "==Osmanlı Türkçesi==\n===Ad===\n{{ota-ad|ç}}\n# ekipman\n"
     assert pw.parse_page("تجهیزات", page) == []
