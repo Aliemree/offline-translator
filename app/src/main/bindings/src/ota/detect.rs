@@ -66,8 +66,11 @@ const MIN_PERSIAN_QUOTE_CUES: usize = 2;
 /// Fewest words for a model decision on rule-undecided text.
 const MIN_MODEL_WORDS: u32 = 3;
 /// Least lead, in nats per n-gram, of the model's class over the next one
-/// before an undecided text or sentence takes it.
-const MIN_MODEL_MARGIN: f32 = 0.05;
+/// before an undecided text or sentence takes it. Chosen on a development
+/// set of single lines (Wikipedia intros, Wikisource Ottoman) kept apart
+/// from training and test text: 0.05 labelled 4 of 1 191 lines wrongly,
+/// 0.1 two, at 1.8 % of lines left undecided.
+const MIN_MODEL_MARGIN: f32 = 0.1;
 
 const ZWNJ: char = '\u{200C}';
 

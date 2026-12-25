@@ -549,7 +549,7 @@ def write_build_input(result: MergeResult, sources: dict, out: Path, created: st
                   key=lambda s: (TIER[s], s))
     model_sources = list(langid_sources or []) if langid else []
     for rec in model_sources:
-        catalog[rec["id"]] = rec
+        catalog.setdefault(rec["id"], rec)
     missing = [s for s in used if s not in catalog]
     if missing:
         raise SystemExit(f"sources.json has no record for {missing}")
@@ -573,7 +573,8 @@ def write_build_input(result: MergeResult, sources: dict, out: Path, created: st
     write_tsv(out / "s5a.tsv", ["arabic", "latin", "latin_scholarly", "page"],
                [[r["arabic"], r["latin"], r.get("latin_scholarly", ""), r.get("page", "")] for r in result.holdout])
 
-    listed = used + [rec["id"] for rec in model_sources]
+    # A training source the lexicon already lists keeps its one entry.
+    listed = used + [rec["id"] for rec in model_sources if rec["id"] not in used]
     licence = pack_licence([catalog[s]["license"] for s in listed])
     share_alike = licence == "CC-BY-SA-4.0"
     lic_dir = out / "LICENSES"
@@ -587,7 +588,8 @@ def write_build_input(result: MergeResult, sources: dict, out: Path, created: st
                       f"  sha256: {rec['sha256']}"])
         if rec.get("attribution"):
             lines.append(f"  attribution: {rec['attribution']}")
-            attributions.append(rec["attribution"])
+            if rec["attribution"] not in attributions:
+                attributions.append(rec["attribution"])
         lines.append("")
 
     for s in used:

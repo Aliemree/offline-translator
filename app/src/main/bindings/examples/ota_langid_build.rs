@@ -10,13 +10,15 @@
 //! manifest must list (`langidScale` in the builder's `sources.json`), and
 //! the n-gram and byte counts per class. The same JSON goes to stdout.
 //!
-//! Measure: ota_langid_build --measure SET.tsv --model langid.bin
+//! Measure: ota_langid_build --measure SET.tsv --model langid.bin [--dump ROWS.tsv]
 //!
 //! `SET.tsv` rows are `label<TAB>name<TAB>text` (`#` lines are comments;
 //! label one of Ottoman, Persian, Arabic, Urdu). The tool prints, per
 //! expected label, how many rows the rules alone and the rules with the
 //! model label correctly, as undecided, and wrongly, as JSON, plus every
-//! wrong row's name. The scale comes from `<model>.json`.
+//! wrong row's name. The scale comes from `<model>.json`. `--dump` writes
+//! one line per row: name, expected label, rule label, model class, model
+//! margin (nats per n-gram) and the combined label.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -50,7 +52,7 @@ fn flags(argv: &[String]) -> Result<BTreeMap<String, String>, String> {
     let mut it = argv.iter();
     while let Some(flag) = it.next() {
         let value = it.next().ok_or_else(|| format!("{flag} needs a value"))?;
-        if !["--train", "--out", "--smoothing", "--measure", "--model"].contains(&flag.as_str()) {
+        if !["--train", "--out", "--smoothing", "--measure", "--model", "--dump"].contains(&flag.as_str()) {
             return Err(format!("unknown argument {flag}"));
         }
         out.insert(flag.clone(), value.clone());
@@ -170,6 +172,7 @@ fn measure(argv: &[String]) -> Result<(), String> {
     let text = fs::read_to_string(&set).map_err(|e| format!("{}: {e}", set.display()))?;
     let mut tallies: BTreeMap<String, Tally> = BTreeMap::new();
     let mut wrong: Vec<serde_json::Value> = Vec::new();
+    let mut dump = String::from("name\texpected\trule\tmodel\tmargin\tcombined\n");
     for row in text.lines().filter(|r| !r.trim().is_empty() && !r.starts_with('#')) {
         let cols: Vec<&str> = row.splitn(3, '\t').collect();
         let [expected, name, body] = cols[..] else {
@@ -177,6 +180,10 @@ fn measure(argv: &[String]) -> Result<(), String> {
         };
         let rule = detect_ottoman(body.to_string()).label;
         let both = detect_with_model(body, Some(&model)).label;
+        let (class, margin) = model.classify(body);
+        dump.push_str(&format!(
+            "{name}\t{expected}\t{rule:?}\t{class:?}\t{margin:.4}\t{both:?}\n"
+        ));
         let t = tallies.entry(expected.to_string()).or_default();
         t.rows += 1;
         let judge = |label: OtaLabel| {
@@ -218,6 +225,9 @@ fn measure(argv: &[String]) -> Result<(), String> {
             )
         })
         .collect();
+    if let Some(path) = f.get("--dump") {
+        fs::write(path, dump).map_err(|e| format!("{path}: {e}"))?;
+    }
     let out = serde_json::json!({ "set": set.display().to_string(), "labels": table, "wrong": wrong });
     println!(
         "{}",

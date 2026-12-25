@@ -782,7 +782,9 @@ def test_langid_model_ships_with_its_scale_and_training_sources(tmp_path):
     (model_dir / "langid.bin.json").write_text(json.dumps({"langidScale": 0.125}), encoding="utf-8")
     training = [{"id": "wikipedia-fa", "title": "Vikipedi (fa), rastgele madde girişleri",
                  "license": "CC-BY-SA-4.0", "url": "https://fa.wikipedia.org",
-                 "sha256": "ab" * 32, "attribution": "Wikipedia contributors (fa), CC BY-SA 4.0."}]
+                 "sha256": "ab" * 32, "attribution": "Wikipedia contributors (fa), CC BY-SA 4.0."},
+                {"id": ms.WIKTIONARY, "title": "Vikisözlük baş kelimeleri", "license": "CC-BY-SA-4.0",
+                 "url": "https://tr.wiktionary.org", "sha256": "cd" * 32}]
     wikt = [{"arabic": "کتاب", "latin": "kitâb", "gloss": "kitap", "origin": "AR"}]
     result = merge(wiktionary=wikt)
     sources = json.loads((TOOLS / "sources.json").read_text(encoding="utf-8"))
@@ -794,6 +796,9 @@ def test_langid_model_ships_with_its_scale_and_training_sources(tmp_path):
     assert (out / "langid.bin").read_bytes() == model.read_bytes()
     assert pack["langidScale"] == 0.125
     assert any(s["name"] == training[0]["title"] for s in pack["sources"])
+    # The lexicon's own Vikisözlük record is not listed twice.
+    assert not any(s["name"] == training[1]["title"] for s in pack["sources"])
+    assert len({s["name"] for s in pack["sources"]}) == len(pack["sources"])
     assert "Wikipedia contributors (fa)" in pack["attribution"]
     text = (out / "LICENSES/SOURCES.txt").read_text(encoding="utf-8")
     assert "langid.bin" in text and training[0]["title"] in text
