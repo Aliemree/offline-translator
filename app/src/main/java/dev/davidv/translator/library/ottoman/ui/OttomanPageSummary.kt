@@ -4,6 +4,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import dev.davidv.translator.R
 
@@ -21,8 +22,8 @@ fun OttomanPageSummary(
 ) {
   val parts =
     buildList {
-      add(if (checks > 0) stringResource(R.string.ota_summary_checks, checks) else stringResource(R.string.ota_auto_note))
-      if (guesses > 0) add(stringResource(R.string.ota_summary_guesses, guesses))
+      add(if (checks > 0) pluralStringResource(R.plurals.ota_summary_checks, checks, checks) else stringResource(R.string.ota_auto_note))
+      if (guesses > 0) add(pluralStringResource(R.plurals.ota_summary_guesses, guesses, guesses))
     }
   Text(parts.joinToString(" · "), style = MaterialTheme.typography.bodyMedium, modifier = modifier)
 }

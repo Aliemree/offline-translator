@@ -206,4 +206,26 @@ class OttomanTextGateTest {
     // Turkish and scholarly letters still count as Latin.
     assertTrue(OttomanTextGate.isLatinLayer(page("Âsâr-ı Atîka; Şeyh Gâlib, ḥüsn ü ʿaşḳ, Ömer Ziyâ"), overPageImage = false))
   }
+
+  @Test
+  fun unmappedLayerNeedsManyUnmappedGlyphsAndNoLetter() {
+    val unmapped = "\uE001\uE002\uE003 \uE004\uE005\uE006\uE007 \uE008\uE009\uE00A"
+    assertTrue(OttomanTextGate.isUnmappedLayer(listOf(unmapped, "- ١٢ -")))
+    // One letter shows the font map works for some glyphs: the gate judges the layer.
+    assertFalse(OttomanTextGate.isUnmappedLayer(listOf(unmapped + " و")))
+    // A few ornaments beside page numbers and rules are not a lost font map.
+    assertFalse(OttomanTextGate.isUnmappedLayer(listOf("\uE001 \uE002 * * * 12", "")))
+    assertFalse(OttomanTextGate.isUnmappedLayer(listOf("\uE001\uE002\uE003\uE004\uE005\uE006\uE007\uE008\uE009\uE00A", "1 2 3 4 5 6 7 8 9 10 11 12")))
+    assertFalse(OttomanTextGate.isUnmappedLayer(emptyList()))
+  }
+
+  @Test
+  fun unmappedGateResultCannotBeTrustedIntoText() {
+    val gate = OttomanTextGate.unmapped(overPageImage = false)
+    assertFalse(gate.passed)
+    assertTrue(gate.emptyLayer)
+    // Stored rows written before the field existed read as a layer with letters.
+    val old = Json.decodeFromString(GateResult.serializer(), """{"arabicShare":0.9,"badShare":0.0,"lexiconHit":null,"passed":true}""")
+    assertFalse(old.emptyLayer)
+  }
 }

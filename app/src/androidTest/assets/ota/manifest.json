@@ -1,0 +1,48 @@
+{
+  "label": "synthetic",
+  "note": "sentetik CER iyimserdir; sunum biçimi şekillendirmesi, OpenType bağları ve hareke konumlandırması yok",
+  "generator": "tools/eval/ota/make_synth_pdf.py",
+  "pdfs": {
+    "ota_digital.pdf": "visual-order text layer; ToUnicode gives base letters, lam-alef as two letters",
+    "ota_broken_tounicode.pdf": "ota_digital.pdf with 131 ToUnicode destinations moved to U+E000 upwards",
+    "ota_scanned.pdf": "same pages as 150 dpi JPEG images, no text layer",
+    "ota_hidden_layer.pdf": "ota_scanned.pdf with the text layer of ota_digital.pdf over its page image, like a library scan with a hidden OCR layer"
+  },
+  "pages": 1,
+  "font": {
+    "key": "amiri",
+    "file": "Amiri-Regular.ttf",
+    "sha256": "ab391c4147d054c48976e98322ad0eefe1427aa0e0502a12a4c75d80a70cfcd7"
+  },
+  "texts": {
+    "file": "tools/eval/ota/texts_pd_ota.txt",
+    "sha256": "7c144f54f37a639203567fa4416db2aaea8062158febfc0a2b43822ec285aaf4",
+    "groups": [
+      {
+        "id": "kanun1876",
+        "url": "https://wikisource.org/w/index.php?oldid=1350739",
+        "label": "kamu malı metin; Vikikaynak dijital aktarımı, insan doğrulaması yok"
+      },
+      {
+        "id": "gulhane1839",
+        "url": "https://wikisource.org/w/index.php?oldid=1355004",
+        "label": "kamu malı metin; Vikikaynak dijital aktarımı, insan doğrulaması yok"
+      },
+      {
+        "id": "sened1808",
+        "url": "https://wikisource.org/w/index.php?oldid=1350004",
+        "label": "kamu malı metin; Vikikaynak dijital aktarımı, insan doğrulaması yok"
+      },
+      {
+        "id": "teskilat1921",
+        "url": "https://wikisource.org/w/index.php?oldid=1345221",
+        "label": "kamu malı metin; Vikikaynak dijital aktarımı, insan doğrulaması yok"
+      }
+    ]
+  },
+  "regenerate": "tools/eval/ota/make_synth_pdf.py --out DIR --pages 1 (ota_visual_forms.pdf and the duplicate .gt.txt files left out); ota_hidden_layer.pdf: pypdf PdfWriter(clone_from=ota_scanned.pdf), page 1 merge_page(ota_digital.pdf page 1)",
+  "licence": {
+    "text": "public domain law texts (Wikisource transcriptions, links in texts.groups)",
+    "font": "Amiri, SIL Open Font License 1.1; an embedded subset in the PDFs"
+  }
+}

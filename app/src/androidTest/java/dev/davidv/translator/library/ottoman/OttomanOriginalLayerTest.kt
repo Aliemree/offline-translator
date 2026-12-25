@@ -50,9 +50,9 @@ import uniffi.bindings.QuoteKind
 import java.util.Locale
 
 /**
- * The Ottoman original layer of the pane: sentences cut from synthetic Ottoman pages (a typeset
- * page, a page whose text layer the gate rejected, a recognized page with word marks) through the
- * same segmenter and word-mark mapping the reader uses, drawn right to left with marks and notes.
+ * The Ottoman original layer of the pane at the Compose level: sentences cut from synthetic page
+ * text through the same segmenter and word-mark mapping the reader uses, drawn right to left with
+ * marks and notes. [OttomanReadingEndToEndTest] covers the path from PDF to pane.
  */
 @RunWith(AndroidJUnit4::class)
 class OttomanOriginalLayerTest {
@@ -145,7 +145,7 @@ class OttomanOriginalLayerTest {
   ) = PaneState.Ready(0, segments, translating = false, ocrQualityLow = false, ota = ota)
 
   @Test
-  fun digitalOttomanPdfShowsRtlOriginal() {
+  fun typesetSentenceIsDrawnRightToLeft() {
     val segments = sentences(listOf("بو کتاب غایت گوزلدر. هر کس اوقویه بیلیر."), PageOrigin.TEXT)
     show(ready(segments, OtaPageInfo(recognized = false, checkWords = 0, gateRejected = false)))
 
@@ -161,7 +161,7 @@ class OttomanOriginalLayerTest {
   }
 
   @Test
-  fun brokenTextLayerShowsGateNoteAndUseLayerWorks() {
+  fun gateNoteAsksBeforeUsingTheLayer() {
     var used = 0
     val segments = sentences(listOf("بو کتاب غایت گوزلدر."), PageOrigin.OCR)
     show(ready(segments, OtaPageInfo(recognized = true, checkWords = 0, gateRejected = true)), onUseTextLayer = { used++ })
@@ -173,13 +173,21 @@ class OttomanOriginalLayerTest {
       .assertHeightIsAtLeast(48.dp)
       .assertWidthIsAtLeast(48.dp)
       .performClick()
+    // The choice covers the whole book, so it waits for the dialog.
+    assertEquals(0, used)
+    rule.onNodeWithTag("pane-use-text-layer-cancel").performClick()
+    rule.onNodeWithTag("pane-use-text-layer-dialog").assertDoesNotExist()
+    assertEquals(0, used)
+    rule.onNodeWithTag("pane-use-text-layer").performClick()
+    rule.onNodeWithText(context.getString(R.string.ota_use_text_layer_message)).assertIsDisplayed()
+    rule.onNodeWithTag("pane-use-text-layer-confirm").assertHeightIsAtLeast(48.dp).performClick()
     assertEquals(1, used)
     // A recognized page without marked words says it was read automatically.
     rule.onNodeWithTag("pane-ota-summary").assertTextEquals(context.getString(R.string.ota_auto_note))
   }
 
   @Test
-  fun scannedPageShowsMarksWithIcons() {
+  fun markedWordsCarrySymbolsAndLabels() {
     val levels =
       listOf(
         WordLevelSpan(0, 0, 2, "OK"),
@@ -196,11 +204,11 @@ class OttomanOriginalLayerTest {
     val check = context.getString(R.string.ota_mark_check)
     val unreadable = context.getString(R.string.ota_mark_unreadable)
     assertEquals("بو کتاب ($check) غایت ($unreadable) گوزلدر.", spoken(tag))
-    rule.onNodeWithTag("pane-ota-summary").assertTextEquals(context.getString(R.string.ota_summary_checks, 2))
+    rule.onNodeWithTag("pane-ota-summary").assertTextEquals(context.resources.getQuantityString(R.plurals.ota_summary_checks, 2, 2))
   }
 
   @Test
-  fun quotationSaysItWasNotTranscribed() {
+  fun quotationIsLabelled() {
     val segments =
       sentences(listOf("الحمد لله رب العالمین. بو کتاب گوزلدر."), PageOrigin.TEXT) { text ->
         if (text.startsWith("الحمد")) QuoteKind.ARABIC else QuoteKind.NONE
@@ -208,9 +216,41 @@ class OttomanOriginalLayerTest {
     show(ready(segments, OtaPageInfo(recognized = false, checkWords = 0, gateRejected = false)))
 
     rule.onNodeWithTag("pane-segment-${segments[0].id}").assertIsDisplayed()
-    rule.onNodeWithText(context.getString(R.string.ota_quote_arabic)).assertIsDisplayed()
+    rule.onNodeWithText(context.getString(R.string.ota_quote_arabic_plain)).assertIsDisplayed()
     // Only the quotation carries the note.
-    rule.onAllNodesWithText(context.getString(R.string.ota_quote_arabic)).assertCountEquals(1)
+    rule.onAllNodesWithText(context.getString(R.string.ota_quote_arabic_plain)).assertCountEquals(1)
+  }
+
+  @Test
+  fun keptLayerSaysSoAndOffersReadingFromTheImage() {
+    var undone = 0
+    val segments = sentences(listOf("بو کتاب غایت گوزلدر."), PageOrigin.TEXT)
+    rule.setContent {
+      MaterialTheme {
+        TranslationPane(
+          state = ready(segments, OtaPageInfo(recognized = false, checkWords = 0, gateRejected = false, layerKept = true)),
+          panePage = 0,
+          readerPage = 0,
+          pageCount = 3,
+          selectedId = null,
+          onSelect = {},
+          onShowPage = {},
+          onSync = {},
+          onRetry = {},
+          onDownloadPack = {},
+          onDownloadOcrPack = {},
+          onDownloadQualityPack = {},
+          onChooseLanguage = {},
+          pairs = false,
+          onReadFromImage = { undone++ },
+        )
+      }
+    }
+
+    rule.onNodeWithText(context.getString(R.string.ota_layer_kept_note)).assertIsDisplayed()
+    rule.onNodeWithTag("pane-ota-gate").assertDoesNotExist()
+    rule.onNodeWithTag("pane-read-from-image").assertHeightIsAtLeast(48.dp).performClick()
+    assertEquals(1, undone)
   }
 
   @Test

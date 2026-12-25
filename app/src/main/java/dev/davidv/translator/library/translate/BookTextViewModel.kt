@@ -8,6 +8,7 @@ import androidx.lifecycle.viewModelScope
 import dev.davidv.translator.library.data.BookSettingsDao
 import dev.davidv.translator.library.data.BookSettingsEntity
 import dev.davidv.translator.library.ottoman.AppLanguages
+import dev.davidv.translator.library.ottoman.OtaSpanIndex
 import dev.davidv.translator.library.ottoman.OttomanSegmentView
 import dev.davidv.translator.library.text.FailureReason
 import dev.davidv.translator.library.text.LanguageCodes
@@ -258,16 +259,24 @@ class BookTextViewModel(
 
   /**
    * Keeps this book's text layers even where the Ottoman quality gate rejected them, and prepares
-   * the pages again, so a page read from its image is read from its layer.
+   * the pages again, so the pane page and every page read from its image without the user asking
+   * are read from their layer.
    */
-  fun useTextLayer() {
+  fun useTextLayer() = setTrust(true)
+
+  /** Undoes [useTextLayer]: pages whose layer the quality gate rejected are read from their image again. */
+  fun readFromImage() = setTrust(false)
+
+  private fun setTrust(trust: Boolean) {
+    val page = _panePage.value
     viewModelScope.launch {
       try {
-        text.trustTextLayer()
+        text.setTrustTextLayer(trust, page)
       } catch (e: CancellationException) {
         throw e
-      } catch (e: SQLiteException) {
-        Log.w(TAG, "Text layer choice was not saved", e)
+      } catch (e: Exception) {
+        // A setting that was not saved or a book that cannot be opened leaves the pages as they are.
+        Log.w(TAG, "Text layer choice was not applied", e)
         return@launch
       }
       cache.clear()
@@ -275,12 +284,25 @@ class BookTextViewModel(
     }
   }
 
-  /** Reads the pane page again from its image with the Ottoman recognizer, whatever its text layer holds. */
+  /**
+   * Reads the pane page again from its image with the Ottoman recognizer, whatever its text layer
+   * holds. Without the recognizer its files are fetched first; the request waits for them. The
+   * neighbouring pages are prepared again too, since a sentence may run over from this page.
+   */
   fun recognizeAgain() {
     val page = _panePage.value
     viewModelScope.launch {
-      text.recognizeAgain(page)
-      cache.remove(page)
+      try {
+        if (withContext(ioDispatcher) { ottomanOcrMissing() }) enqueueOttomanOcrPack()
+        text.recognizeAgain(page)
+      } catch (e: CancellationException) {
+        throw e
+      } catch (e: Exception) {
+        // A book file that went missing fails here; the page keeps what it shows.
+        Log.w(TAG, "Page $page could not be recognized again", e)
+        return@launch
+      }
+      for (index in page - 1..page + 1) cache.remove(index)
       if (page == _panePage.value) replan()
     }
   }
@@ -574,10 +596,8 @@ class BookTextViewModel(
       }
       val pageText = prepared.window.first { it.pageIndex == page }
       val ottoman = withContext(ioDispatcher) { ottomanSegments(segments, prepared.window) }
-      finish(
-        page,
-        PaneState.Ready(page, ottoman, translating = false, ocrQualityLow = false, textDamaged = damaged, ota = otaPageInfo(pageText)),
-      )
+      val info = otaPageInfo(pageText, ottoman)
+      finish(page, PaneState.Ready(page, ottoman, translating = false, ocrQualityLow = false, textDamaged = damaged, ota = info))
       return true
     }
     val qualityLow = prepared.origin == PageOrigin.OCR && needsQualityPack(code)
@@ -612,18 +632,41 @@ class BookTextViewModel(
   private fun ottomanSegments(
     segments: List<Segment>,
     window: List<PageText>,
-  ): List<PaneSegment> =
-    segments.map { segment ->
-      val ota = if (TextNormalizer.isRtl(segment.text)) OttomanSegmentView.of(segment, window, quoteKind(segment.text)) else null
+  ): List<PaneSegment> {
+    val spans = OtaSpanIndex(window)
+    return segments.map { segment ->
+      val ota = if (TextNormalizer.isRtl(segment.text)) OttomanSegmentView.of(segment, spans, quoteKind(segment.text)) else null
       PaneSegment(segment.id, segment.text, null, segment.paragraphIndex, segment.pageSpans, ota = ota)
     }
+  }
 
-  private fun otaPageInfo(page: PageText): OtaPageInfo {
+  /**
+   * What the pane says about [page]. The check count is the number of marks drawn in [shown], so it
+   * matches what the reader sees. A layer the gate rejected but kept because the book trusts its
+   * layers is told apart from one kept only because no recognizer is installed.
+   */
+  private suspend fun otaPageInfo(
+    page: PageText,
+    shown: List<PaneSegment>,
+  ): OtaPageInfo {
     val recognized = page.origin == PageOrigin.OCR
+    val rejected = page.gate?.passed == false
+    val layerKept =
+      !recognized && rejected && !page.ocrRecommended &&
+        try {
+          text.trustsTextLayer()
+        } catch (e: CancellationException) {
+          throw e
+        } catch (e: Exception) {
+          Log.w(TAG, "Text layer choice could not be read", e)
+          false
+        }
     return OtaPageInfo(
       recognized = recognized,
-      checkWords = if (recognized) OttomanSegmentView.checkWords(page) else 0,
-      gateRejected = recognized && page.gate?.passed == false,
+      checkWords = if (recognized) shown.sumOf { it.ota?.originalMarks?.size ?: 0 } else 0,
+      gateRejected = recognized && rejected,
+      layerKept = layerKept,
+      layerUsable = page.gate?.emptyLayer != true,
     )
   }
 

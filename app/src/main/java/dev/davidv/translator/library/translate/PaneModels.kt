@@ -37,14 +37,18 @@ data class PaneSegment(
 
 /**
  * What the pane says about a page of an Ottoman book. [recognized] is true when the page was read
- * from its image by the Ottoman recognizer, [checkWords] how many of its words wait for a check,
+ * from its image by the Ottoman recognizer, [checkWords] how many marked words its sentences show,
  * and [gateRejected] true when the page has a text layer the quality gate rejected, which the user
- * may choose to use instead.
+ * may choose to use instead unless [layerUsable] is false (a layer without a single letter).
+ * [layerKept] is true when the page shows such a rejected layer because the book trusts its text
+ * layers, a choice the user may undo.
  */
 data class OtaPageInfo(
   val recognized: Boolean,
   val checkWords: Int,
   val gateRejected: Boolean,
+  val layerKept: Boolean = false,
+  val layerUsable: Boolean = true,
 )
 
 sealed interface PaneState {

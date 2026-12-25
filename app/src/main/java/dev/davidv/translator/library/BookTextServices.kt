@@ -303,11 +303,14 @@ class BookTextServices(
 
       override suspend fun recognizeAgain(pageIndex: Int) = pageTextSource(bookId).recognizeAgain(pageIndex)
 
-      override suspend fun trustTextLayer() {
+      override suspend fun setTrustTextLayer(
+        trust: Boolean,
+        pageIndex: Int,
+      ) {
         withContext(ioDispatcher) {
           // A new row leaves the language unset, so detection still fills it in.
           bookSettingsDao.insertIfAbsent(BookSettingsEntity(bookId, null, translate = false, viewMode = null))
-          bookSettingsDao.setTrustTextLayer(bookId, true)
+          bookSettingsDao.setTrustTextLayer(bookId, trust)
         }
       }
 
@@ -326,8 +329,11 @@ class BookTextServices(
     return PagePipeline(
       pageCount = source.pageCount,
       pageText = source::pageText,
+        if (trust) pageTextSource(bookId).readFromLayer(pageIndex)
       cachedTranslations = { segments, language -> repository.cached(bookId, segments, language) },
       translations = { segments, language, priority -> repository.translations(bookId, segments, language, priority) },
+      override suspend fun trustsTextLayer(): Boolean = trustsTextLayer(bookId)
+
     )
   }
 

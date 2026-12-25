@@ -58,6 +58,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -191,8 +192,10 @@ private fun Modifier.touchTarget(): Modifier = sizeIn(minWidth = MIN_TOUCH_TARGE
  *
  * A page of an Ottoman book shows each sentence in Arabic script right to left with the
  * recognizer's marks ([OttomanText]), a summary of a recognized page ([OttomanPageSummary]), and,
- * where the page's text layer was rejected by the quality gate, a note whose action runs
- * [onUseTextLayer]. An Arabic or Persian quotation says that it was not transcribed.
+ * where the page's text layer was rejected by the quality gate, a note whose action asks first and
+ * then runs [onUseTextLayer], which applies to the whole book. A page that shows a rejected layer
+ * because of that choice says so and offers [onReadFromImage], which undoes it. An Arabic or
+ * Persian quotation is labelled as such.
  */
 @Composable
 fun TranslationPane(
@@ -227,6 +230,7 @@ fun TranslationPane(
   onReadWithoutTranslation: (() -> Unit)? = null,
   onStayOnPage: (() -> Unit)? = null,
   onUseTextLayer: () -> Unit = {},
+  onReadFromImage: () -> Unit = {},
 ) {
   val userScroll by rememberUpdatedState(onUserScroll)
   val ownScrolls = remember { OwnScrolls() }
@@ -280,7 +284,7 @@ fun TranslationPane(
         PaneScrolls(ownScrolls) { userScroll() },
         onReadWithoutTranslation,
         onStayOnPage,
-        onUseTextLayer,
+        OttomanLayerActions(onUseTextLayer, onReadFromImage),
       )
     }
     HorizontalDivider()
@@ -308,7 +312,7 @@ private fun PaneContent(
   scrolls: PaneScrolls,
   onReadWithoutTranslation: (() -> Unit)?,
   onStayOnPage: (() -> Unit)?,
-  onUseTextLayer: () -> Unit,
+  layerActions: OttomanLayerActions,
 ) {
   val list = SentenceListActions(selectedId, highlightedId, pairs, onSelect, onRetry, narration, scrolls)
   when (state) {
@@ -353,8 +357,8 @@ private fun PaneContent(
         val ota = state.ota
         // The Ottoman notes scroll with the sentences, so a phone keeps the text on screen.
         val header: (@Composable () -> Unit)? =
-          if (ota?.gateRejected == true || ota?.recognized == true) {
-            { OttomanPageNotes(ota, onUseTextLayer) }
+          if (ota != null && (ota.gateRejected || ota.recognized || ota.layerKept)) {
+            { OttomanPageNotes(ota, layerActions) }
           } else {
             null
           }
@@ -598,31 +602,75 @@ private class PaneScrolls(
 /** List key of the notes above the sentences; sentence ids never take this form. */
 private const val PANE_HEADER_KEY = "pane-header"
 
+/** What the notes of an Ottoman page run: keep the book's text layers, or read such pages from their image again. */
+private class OttomanLayerActions(
+  val onUseTextLayer: () -> Unit,
+  val onReadFromImage: () -> Unit,
+)
+
 /**
  * The notes of a page of an Ottoman book: the gate note with "Metin katmanını kullan" when the
- * page's text layer was rejected, and the summary of a recognized page.
+ * page's text layer was rejected (without the action when the layer has no letter to show), the
+ * note with "Görüntüden oku" when a rejected layer is shown by the book's choice, and the summary
+ * of a recognized page. The text layer choice covers the whole book, so it is confirmed in a
+ * dialog that says how to undo it.
  */
 @Composable
 private fun OttomanPageNotes(
   ota: OtaPageInfo,
-  onUseTextLayer: () -> Unit,
+  actions: OttomanLayerActions,
 ) {
+  var confirm by rememberSaveable { mutableStateOf(false) }
   Column(Modifier.fillMaxWidth()) {
     if (ota.gateRejected) {
-      Banner(stringResource(R.string.ota_gate_note), Modifier.testTag("pane-ota-gate")) {
-        TextButton(onClick = onUseTextLayer, modifier = Modifier.testTag("pane-use-text-layer").touchTarget()) {
-          Text(stringResource(R.string.ota_use_text_layer))
+      if (ota.layerUsable) {
+        Banner(stringResource(R.string.ota_gate_note), Modifier.testTag("pane-ota-gate")) {
+          TextButton(onClick = { confirm = true }, modifier = Modifier.testTag("pane-use-text-layer").touchTarget()) {
+            Text(stringResource(R.string.ota_use_text_layer))
+          }
+        }
+      } else {
+        // A layer without a single letter has nothing to show, so it is not offered.
+        Banner(stringResource(R.string.ota_gate_note), Modifier.testTag("pane-ota-gate"))
+      }
+    }
+    if (ota.layerKept) {
+      Banner(stringResource(R.string.ota_layer_kept_note), Modifier.testTag("pane-ota-layer-kept")) {
+        TextButton(onClick = actions.onReadFromImage, modifier = Modifier.testTag("pane-read-from-image").touchTarget()) {
+          Text(stringResource(R.string.ota_read_from_image))
         }
       }
     }
     if (ota.recognized) {
-      // Reading guesses come with the Latin layer; until then only the marked words are counted.
+      // A page without a Latin layer has no reading guesses; only the marked words are counted.
       OttomanPageSummary(
         checks = ota.checkWords,
         guesses = 0,
         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp).testTag("pane-ota-summary"),
       )
     }
+  }
+  if (confirm) {
+    AlertDialog(
+      onDismissRequest = { confirm = false },
+      title = { Text(stringResource(R.string.ota_use_text_layer_title)) },
+      text = { Text(stringResource(R.string.ota_use_text_layer_message)) },
+      confirmButton = {
+        TextButton(
+          onClick = {
+            confirm = false
+            actions.onUseTextLayer()
+          },
+          modifier = Modifier.testTag("pane-use-text-layer-confirm").touchTarget(),
+        ) { Text(stringResource(R.string.ota_use_text_layer)) }
+      },
+      dismissButton = {
+        TextButton(onClick = { confirm = false }, modifier = Modifier.testTag("pane-use-text-layer-cancel").touchTarget()) {
+          Text(stringResource(R.string.common_cancel))
+        }
+      },
+      modifier = Modifier.testTag("pane-use-text-layer-dialog"),
+    )
   }
 }
 
@@ -916,8 +964,9 @@ private fun SegmentRow(
           color = content,
         )
         when (segment.ota.quote) {
-          QuoteKind.ARABIC -> Note(stringResource(R.string.ota_quote_arabic), colors.onSurfaceVariant)
-          QuoteKind.PERSIAN -> Note(stringResource(R.string.ota_quote_persian), colors.onSurfaceVariant)
+          // Without a Latin layer nothing is transcribed, so the note names only the quotation.
+          QuoteKind.ARABIC -> Note(stringResource(R.string.ota_quote_arabic_plain), colors.onSurfaceVariant)
+          QuoteKind.PERSIAN -> Note(stringResource(R.string.ota_quote_persian_plain), colors.onSurfaceVariant)
           QuoteKind.NONE -> Unit
         }
       } else {

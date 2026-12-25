@@ -553,6 +553,7 @@ private fun ReaderPane(
     onReadWithoutTranslation = { text.setSourceLanguage(AppLanguages.OTTOMAN, translate = false) },
     onStayOnPage = text::hidePaneForSession,
     onUseTextLayer = text::useTextLayer,
+    onReadFromImage = text::readFromImage,
   )
 }
 

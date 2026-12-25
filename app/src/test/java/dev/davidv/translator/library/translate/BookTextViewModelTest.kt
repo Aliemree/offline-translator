@@ -11,6 +11,7 @@ import dev.davidv.translator.library.data.BookSettingsEntity
 import dev.davidv.translator.library.data.OkumaHaneDatabase
 import dev.davidv.translator.library.ottoman.GateResult
 import dev.davidv.translator.library.ottoman.OtaWordMark
+import dev.davidv.translator.library.ottoman.OttomanTextGate
 import dev.davidv.translator.library.reader.PdfRect
 import dev.davidv.translator.library.text.FailureReason
 import dev.davidv.translator.library.text.FakeBookEngine
@@ -158,13 +159,24 @@ class BookTextViewModelTest {
       return pages[pageIndex] ?: PageText(pageIndex, PageOrigin.EMPTY, emptyList(), emptyList())
     }
 
+    /** Pages handed to [setTrustTextLayer] to be read under the new choice. */
+    val trustPages: MutableList<Int> = Collections.synchronizedList(mutableListOf())
+    var recognizeFailure: Exception? = null
+
     override suspend fun recognizeAgain(pageIndex: Int) {
+      recognizeFailure?.let { throw it }
       recognizedAgain += pageIndex
     }
 
-    override suspend fun trustTextLayer() {
-      trusted = true
+    override suspend fun setTrustTextLayer(
+      trust: Boolean,
+      pageIndex: Int,
+    ) {
+      trusted = trust
+      trustPages += pageIndex
     }
+
+    override suspend fun trustsTextLayer(): Boolean = trusted
 
     override suspend fun language(): BookLanguage {
       languageGate?.await()
@@ -901,7 +913,7 @@ class BookTextViewModelTest {
 
     val ready = vm.awaitReady(0)
 
-    assertEquals(OtaPageInfo(recognized = true, checkWords = 2, gateRejected = true), ready.ota)
+    assertEquals(OtaPageInfo(recognized = true, checkWords = 2, gateRejected = true, layerKept = false), ready.ota)
     val (sentence, quote) = ready.segments
     assertEquals(listOf(OtaWordMark(3, 7, WordLevel.CHECK)), sentence.ota?.originalMarks)
     assertEquals(QuoteKind.NONE, sentence.ota?.quote)
@@ -934,7 +946,7 @@ class BookTextViewModelTest {
     val ready = vm.awaitReady(0)
 
     assertTrue(ready.segments.all { it.ota == null })
-    assertEquals(OtaPageInfo(recognized = false, checkWords = 0, gateRejected = false), ready.ota)
+    assertEquals(OtaPageInfo(recognized = false, checkWords = 0, gateRejected = false, layerKept = false), ready.ota)
   }
 
   @Test
@@ -952,6 +964,117 @@ class BookTextViewModelTest {
 
     assertTrue(access.trusted)
     assertTrue(access.pageCalls.count { it.first == 0 } > reads)
+  }
+
+  @Test
+  fun useTextLayerReadsThePanePageFromItsLayer() {
+    access.detected = BookLanguage("ota", false)
+    storePaneShown()
+    for (i in 0 until PAGES) access.pages[i] = ottomanOcrPage(i)
+    val vm = viewModel(initialPage = 1)
+    vm.awaitReady(1)
+
+    vm.useTextLayer()
+    awaitUntil { access.trustPages.isNotEmpty() }
+
+    assertEquals(listOf(1), access.trustPages.toList())
+  }
+
+  @Test
+  fun trustedPageWithARejectedLayerSaysSoAndReadFromImageUndoesTheChoice() {
+    access.detected = BookLanguage("ota", false)
+    storePaneShown()
+    access.trusted = true
+    access.pages[0] = page(0, "بو کتاب گوزلدر.").copy(gate = ottomanOcrPage(0).gate)
+    val vm = viewModel()
+
+    val ready = vm.awaitReady(0)
+    assertEquals(OtaPageInfo(recognized = false, checkWords = 0, gateRejected = false, layerKept = true), ready.ota)
+
+    vm.readFromImage()
+    awaitUntil { !access.trusted }
+    assertEquals(listOf(0), access.trustPages.toList())
+  }
+
+  @Test
+  fun layerWithoutLettersIsNotOfferedForUse() {
+    access.detected = BookLanguage("ota", false)
+    storePaneShown()
+    access.pages[0] = ottomanOcrPage(0).copy(gate = OttomanTextGate.unmapped(overPageImage = false))
+    val vm = viewModel()
+
+    val info = vm.awaitReady(0).ota!!
+    assertTrue(info.gateRejected)
+    assertFalse(info.layerUsable)
+  }
+
+  @Test
+  fun rejectedLayerKeptWithoutTrustIsNotCalledTheUsersChoice() {
+    access.detected = BookLanguage("ota", false)
+    storePaneShown()
+    access.pages[0] = page(0, "بو کتاب گوزلدر.", ocrRecommended = true).copy(gate = ottomanOcrPage(0).gate)
+    val vm = viewModel()
+
+    assertEquals(false, vm.awaitReady(0).ota?.layerKept)
+  }
+
+  @Test
+  fun recognizeAgainThatFailsLeavesThePaneAsItWas() {
+    access.detected = BookLanguage("ota", false)
+    storePaneShown()
+    access.pages[0] = ottomanOcrPage(0)
+    val vm = viewModel()
+    val ready = vm.awaitReady(0)
+    access.recognizeFailure = PageExtractionException("the book file is gone")
+    // An exception that escapes the view model's scope reaches the main thread's handler and
+    // would end the app.
+    val escaped = Collections.synchronizedList(mutableListOf<Throwable>())
+    val thread = Thread.currentThread()
+    val handler = thread.uncaughtExceptionHandler
+    thread.uncaughtExceptionHandler = Thread.UncaughtExceptionHandler { _, e -> escaped += e }
+    try {
+      vm.recognizeAgain()
+      settle()
+    } finally {
+      thread.uncaughtExceptionHandler = handler
+    }
+
+    assertEquals(emptyList<Throwable>(), escaped.toList())
+    assertEquals(ready, vm.pane.value)
+  }
+
+  @Test
+  fun recognizeAgainWithoutTheOttomanRecognizerFetchesIt() {
+    access.detected = BookLanguage("ota", false)
+    storePaneShown()
+    access.pages[0] = ottomanOcrPage(0)
+    val vm = viewModel()
+    vm.awaitReady(0)
+    ottomanOcrMissing = true
+
+    vm.recognizeAgain()
+    awaitUntil { ottomanOcrEnqueued > 0 }
+
+    assertEquals(1, ottomanOcrEnqueued)
+  }
+
+  @Test
+  fun checkCountMatchesTheMarksDrawn() {
+    access.detected = BookLanguage("ota", false)
+    storePaneShown()
+    // A Latin line has no Ottoman original, so its mark is not drawn and not counted.
+    val page = ottomanOcrPage(0)
+    access.pages[0] =
+      page.copy(
+        lines = page.lines + line("Sahife on iki.", 2),
+        wordLevels = page.wordLevels!! + WordLevelSpan(2, 0, 6, "CHECK"),
+      )
+    val vm = viewModel()
+
+    val ready = vm.awaitReady(0)
+
+    assertEquals(ready.segments.sumOf { it.ota?.originalMarks?.size ?: 0 }, ready.ota?.checkWords)
+    assertEquals(2, ready.ota?.checkWords)
   }
 
   @Test

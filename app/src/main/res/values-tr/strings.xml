@@ -478,8 +478,14 @@
     <string name="pane_download_quality_pack">Kalite paketini indir</string>
     <string name="pane_text_damaged">Bu sayfanın metni bozuk olabilir: PDF\'teki yazı tipi bazı harfleri vermiyor, bu yüzden metinde ve çevirisinde eksikler olabilir.</string>
     <string name="ota_auto_note">Otomatik, hata olabilir</string>
-    <string name="ota_summary_checks">Otomatik tanıma · %1$d kelime kontrol bekliyor</string>
-    <string name="ota_summary_guesses">%1$d okunuş tahmini</string>
+    <plurals name="ota_summary_checks">
+        <item quantity="one">Otomatik tanıma · %1$d kelime kontrol bekliyor</item>
+        <item quantity="other">Otomatik tanıma · %1$d kelime kontrol bekliyor</item>
+    </plurals>
+    <plurals name="ota_summary_guesses">
+        <item quantity="one">%1$d okunuş tahmini</item>
+        <item quantity="other">%1$d okunuş tahmini</item>
+    </plurals>
     <string name="ota_gate_note">Bu sayfanın metin katmanı bozuk. Sayfa görüntüden okundu.</string>
     <string name="ota_use_text_layer">Metin katmanını kullan</string>
     <string name="ota_recognize_again">Yeniden tanı</string>
@@ -502,6 +508,12 @@
     <string name="pane_show_on_page">Sayfada göster</string>
     <string name="pane_segment_actions">Kopyala veya paylaş</string>
     <string name="pane_loading_ocr">Sayfa okunuyor (OCR)…</string>
+    <string name="ota_quote_arabic_plain">Arapça alıntı</string>
+    <string name="ota_quote_persian_plain">Farsça alıntı</string>
+    <string name="ota_use_text_layer_title">Bu kitapta metin katmanı kullanılsın mı?</string>
+    <string name="ota_use_text_layer_message">Bu kitabın bütün sayfaları metin katmanından okunacak. Katmanı bozuk görünen sayfalar da buna dahil. Bu sayfalarda harfler yanlış olabilir. Bu seçimi böyle bir sayfadaki nottan geri alabilirsiniz.</string>
+    <string name="ota_layer_kept_note">Bu sayfanın metin katmanı kalite denetiminden geçmedi. Bu kitap için metin katmanını seçtiğiniz için gösteriliyor.</string>
+    <string name="ota_read_from_image">Görüntüden oku</string>
     <string name="pane_language_failed">Kitabın dili belirlenemedi.</string>
     <string name="narration_notification_page">Sayfa %1$d</string>
     <string name="narration_previous_page">Önceki sayfa</string>

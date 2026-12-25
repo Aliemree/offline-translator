@@ -11,8 +11,10 @@ import kotlinx.serialization.Serializable
  * of a single letter other than the conjunction "و", the mark of an earlier OCR that broke words
  * apart. [overPageImage] is true when the layer lies over a page image, so it is the output of an
  * earlier OCR rather than typeset text; [textDamaged] is true when the raw layer lost glyphs to its
- * font map (see [PageText.textDamaged]). [passed] is false when the layer is not to be trusted and
- * the page should be read from its image instead.
+ * font map (see [PageText.textDamaged]). [emptyLayer] is true when the layer holds glyphs but no
+ * letter, all of them unmapped (see [OttomanTextGate.isUnmappedLayer]): such a layer cannot be
+ * shown even when the book trusts its layers. [passed] is false when the layer is not to be trusted
+ * and the page should be read from its image instead.
  */
 @Serializable
 data class GateResult(
@@ -23,6 +25,7 @@ data class GateResult(
   val fragmentShare: Float = 0f,
   val overPageImage: Boolean = false,
   val textDamaged: Boolean = false,
+  val emptyLayer: Boolean = false,
 )
 
 /** Decides whether the text layer of a page of an Ottoman book can be trusted. */
@@ -101,6 +104,44 @@ object OttomanTextGate {
         (lexiconHit == null || lexiconHit >= MIN_LEXICON_HIT)
     return GateResult(arabicShare, badShare, lexiconHit, passed, fragmentShare, overPageImage, page.textDamaged)
   }
+
+  /** Fewest unmapped glyphs for [isUnmappedLayer], so a stray ornament never makes a page unreadable. */
+  const val MIN_UNMAPPED_GLYPHS = 10
+
+  /**
+   * True when the raw text layer [lines] holds no letter but at least [MIN_UNMAPPED_GLYPHS] glyphs
+   * that map to no character (private use characters and U+FFFD), and these are at least half of
+   * its visible characters: a font map that moved every letter out of Unicode. Text cleanup leaves
+   * such a page without letters, so it would otherwise read as an empty page.
+   */
+  fun isUnmappedLayer(lines: List<String>): Boolean {
+    var visible = 0
+    var bad = 0
+    for (text in lines) {
+      var i = 0
+      while (i < text.length) {
+        val codePoint = text.codePointAt(i)
+        i += Character.charCount(codePoint)
+        if (Character.isWhitespace(codePoint)) continue
+        if (Character.isLetter(codePoint)) return false
+        visible++
+        if (codePoint == REPLACEMENT_CHARACTER || Character.getType(codePoint) == Character.PRIVATE_USE.toInt()) bad++
+      }
+    }
+    return bad >= MIN_UNMAPPED_GLYPHS && 2 * bad >= visible
+  }
+
+  /** The gate result of a layer for which [isUnmappedLayer] is true. */
+  fun unmapped(overPageImage: Boolean): GateResult =
+    GateResult(
+      arabicShare = 0f,
+      badShare = 1f,
+      lexiconHit = null,
+      passed = false,
+      overPageImage = overPageImage,
+      textDamaged = true,
+      emptyLayer = true,
+    )
 
   /**
    * True when [page] is a typeset Latin-script page of an Ottoman book (a modern preface, a

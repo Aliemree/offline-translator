@@ -139,6 +139,26 @@ class PageTextSource(
         inFlight.remove(pageIndex)?.takeIf { !it.started }?.also { it.abandoned = true }
       }
     dropped?.job?.cancel()
+    dropStored(pageIndex)
+  }
+
+  /**
+   * Drops the stored text of [pageIndex] and any recognize-again request for it, so the next
+   * extraction follows the book's trust choice: a book that trusts its text layer reads the page
+   * from that layer even where the page was recognized again at the user's request.
+   */
+  suspend fun readFromLayer(pageIndex: Int) {
+    if (pageIndex !in rendererSizes.indices) return
+    val dropped =
+      synchronized(lock) {
+        forcedOcr.remove(pageIndex)
+        inFlight.remove(pageIndex)?.takeIf { !it.started }?.also { it.abandoned = true }
+      }
+    dropped?.job?.cancel()
+    dropStored(pageIndex)
+  }
+
+  private suspend fun dropStored(pageIndex: Int) {
     try {
       withContext(ioDispatcher) { dao.delete(bookId, pageIndex) }
     } catch (e: SQLiteException) {
@@ -327,14 +347,15 @@ class PageTextSource(
   /**
    * False when a stored Ottoman page no longer matches the book's trust choice: a layer the gate
    * rejected was replaced by OCR but is trusted now, or was kept by trust but no longer is. A
-   * reading the user asked for ([OCR_OTTOMAN_FORCED_VERSION]) always matches.
+   * reading the user asked for ([OCR_OTTOMAN_FORCED_VERSION]) and a reading of a layer without
+   * letters ([dev.davidv.translator.library.ottoman.GateResult.emptyLayer]) always match.
    */
   private suspend fun followsTrustChoice(
     page: PageText,
     base: String,
   ): Boolean {
     val gate = page.gate ?: return true
-    if (gate.passed) return true
+    if (gate.passed || gate.emptyLayer) return true
     val trusted = ottoman?.trustTextLayer?.invoke() ?: false
     return when (base) {
       OCR_OTTOMAN_VERSION -> !trusted
@@ -431,9 +452,10 @@ class PageTextSource(
    * preface, a transcription) is kept as the page's text without a gate result. Any other text
    * layer with letters is checked by [OttomanTextGate]; it is kept when it passes or the book
    * trusts its text layer. The user's recognize-again request overrides both. Otherwise the page image is read by the Ottoman recognizer; without a recognizer
-   * the layer is kept and OCR is suggested. A page without letters that is mostly image (or that
-   * the user asked to recognize again) needs the recognizer, else the Ottoman OCR pack ("ota") is
-   * reported missing.
+   * the layer is kept and OCR is suggested. A page without letters that is mostly image, whose
+   * layer holds only glyphs its font maps to no letter ([OttomanTextGate.isUnmappedLayer]; stored
+   * with a failed gate result even when the book trusts its layers), or that the user asked to
+   * recognize again needs the recognizer, else the Ottoman OCR pack ("ota") is reported missing.
    */
   private suspend fun extractOttoman(
     pageIndex: Int,
@@ -462,10 +484,14 @@ class PageTextSource(
       if (!ocr.lines.hasWord()) return text.copy(gate = gate) to TEXT_OCR_CHECKED_VERSION
       return ocr.copy(gate = gate) to if (forced) OCR_OTTOMAN_FORCED_VERSION else OCR_OTTOMAN_VERSION
     }
-    if (overImage || forced) {
+    // A layer whose font map moved every letter out of Unicode has glyphs but no letters; neither
+    // the gate nor trust can make it readable, so only the page image is left.
+    val unmapped = OttomanTextGate.isUnmappedLayer(page.blocks.flatMap { block -> block.lines.map { it.text } })
+    if (overImage || forced || unmapped) {
       // The Ottoman recognizer is asked for as "ota": the catalog's Arabic OCR offer installs another recognizer.
       if (!ready) throw MissingPackException(MissingPackKind.OCR, AppLanguages.OTTOMAN)
-      return ottomanOcrPage(pageIndex, page, extraction, reader) to OCR_OTTOMAN_VERSION
+      val ocr = ottomanOcrPage(pageIndex, page, extraction, reader)
+      return if (unmapped) ocr.copy(gate = OttomanTextGate.unmapped(overImage)) to OCR_OTTOMAN_VERSION else ocr to OCR_OTTOMAN_VERSION
     }
     val empty = ClassifiedPage(emptyList(), classified.furniture + classified.body)
     return textPage(pageIndex, page, empty, PageOrigin.EMPTY) to EMPTY_VERSION

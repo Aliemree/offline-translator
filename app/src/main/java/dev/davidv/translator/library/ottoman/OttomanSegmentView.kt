@@ -24,24 +24,64 @@ data class OtaSegmentView(
   val quote: QuoteKind,
 )
 
+/**
+ * The recognized words of a window of pages, looked up by the line and character a sentence
+ * character came from. Built once per window, so marking a page's sentences reads each line's
+ * words by binary search instead of scanning them per character.
+ */
+class OtaSpanIndex(
+  window: List<PageText>,
+) {
+  private val byLine: Map<Pair<Int, Int>, List<WordLevelSpan>> =
+    buildMap {
+      for (page in window) {
+        page.wordLevels?.groupBy { it.line }?.forEach { (line, spans) -> put(page.pageIndex to line, spans.sortedBy { it.start }) }
+      }
+    }
+
+  /** The word holding character [char] of line [line] on page [pageIndex], or null. */
+  fun find(
+    pageIndex: Int,
+    line: Int,
+    char: Int,
+  ): WordLevelSpan? {
+    val spans = byLine[pageIndex to line] ?: return null
+    var low = 0
+    var high = spans.lastIndex
+    while (low <= high) {
+      val mid = (low + high) ushr 1
+      val span = spans[mid]
+      when {
+        char < span.start -> high = mid - 1
+        char >= span.end -> low = mid + 1
+        else -> return span
+      }
+    }
+    return null
+  }
+}
+
 /** Builds the Ottoman original of pane sentences from the page text they were cut from. */
 object OttomanSegmentView {
-  /**
-   * The original of [segment], cut from [window]. Each character takes the level of the recognized
-   * word its [Segment.sources] entry points into; a character without a source (a space inserted
-   * where two lines join) takes none, so a mark never spans two words. A segment cut without
-   * sources, or from pages without word levels, has no marks.
-   */
+  /** The original of [segment], cut from [window]; see the overload taking an [OtaSpanIndex]. */
   fun of(
     segment: Segment,
     window: List<PageText>,
     quote: QuoteKind,
+  ): OtaSegmentView = of(segment, OtaSpanIndex(window), quote)
+
+  /**
+   * The original of [segment], whose words are looked up in [spans]. Each character takes the
+   * level of the recognized word its [Segment.sources] entry points into; a character without a
+   * source (a space inserted where two lines join) takes none, so a mark never spans two words. A
+   * segment cut without sources, or from pages without word levels, has no marks.
+   */
+  fun of(
+    segment: Segment,
+    spans: OtaSpanIndex,
+    quote: QuoteKind,
   ): OtaSegmentView {
     val sources = segment.sources ?: return OtaSegmentView(segment.text, emptyList(), quote)
-    val spansByLine = HashMap<Pair<Int, Int>, List<WordLevelSpan>>()
-    for (page in window) {
-      page.wordLevels?.groupBy { it.line }?.forEach { (line, spans) -> spansByLine[page.pageIndex to line] = spans }
-    }
     val marks = ArrayList<OtaWordMark>()
     var open: WordLevelSpan? = null
     var openStart = 0
@@ -52,8 +92,7 @@ object OttomanSegmentView {
       open = null
     }
     sources.forEachIndexed { i, source ->
-      val span =
-        source?.let { s -> spansByLine[s.pageIndex to s.line]?.firstOrNull { s.char >= it.start && s.char < it.end } }
+      val span = source?.let { spans.find(it.pageIndex, it.line, it.char) }
       if (span !== open) {
         close(i)
         if (span != null) {
@@ -65,9 +104,6 @@ object OttomanSegmentView {
     close(sources.size)
     return OtaSegmentView(segment.text, marks, quote)
   }
-
-  /** Number of words on [page] the recognizer marked `CHECK` or `UNREADABLE`. */
-  fun checkWords(page: PageText): Int = page.wordLevels.orEmpty().count { levelOf(it) != null }
 
   /** The level of a marked word, or null for an `OK` word and a level name this build does not know. */
   private fun levelOf(span: WordLevelSpan): WordLevel? =

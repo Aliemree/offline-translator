@@ -7,6 +7,7 @@ import dev.davidv.translator.library.text.Segmenter
 import dev.davidv.translator.library.text.TextLine
 import dev.davidv.translator.library.text.WordLevelSpan
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import uniffi.bindings.QuoteKind
@@ -114,17 +115,22 @@ class OttomanSegmentViewTest {
   }
 
   @Test
-  fun summaryCountsCheckAndUnreadableWords() {
+  fun spanIndexFindsTheWordOfACharacterInUnsortedLevels() {
     val levels =
       listOf(
-        WordLevelSpan(0, 0, 2, "OK"),
-        WordLevelSpan(0, 3, 7, "CHECK"),
-        WordLevelSpan(1, 0, 4, "UNREADABLE"),
         WordLevelSpan(1, 5, 12, "CHECK"),
+        WordLevelSpan(0, 3, 7, "CHECK"),
+        WordLevelSpan(0, 0, 2, "OK"),
+        WordLevelSpan(1, 0, 4, "UNREADABLE"),
       )
-    val p = page(0, listOf(line("بو کتاب", 0), line("غایت گوزلدر.", 1)), levels)
+    val index = OtaSpanIndex(listOf(page(3, listOf(line("بو کتاب", 0), line("غایت گوزلدر.", 1)), levels)))
 
-    assertEquals(3, OttomanSegmentView.checkWords(p))
-    assertEquals(0, OttomanSegmentView.checkWords(page(0, p.lines, null)))
+    assertEquals(WordLevelSpan(0, 3, 7, "CHECK"), index.find(3, 0, 6))
+    assertEquals(WordLevelSpan(1, 0, 4, "UNREADABLE"), index.find(3, 1, 0))
+    assertEquals(WordLevelSpan(1, 5, 12, "CHECK"), index.find(3, 1, 11))
+    // The space between two words and a line or page without levels have no word.
+    assertNull(index.find(3, 1, 4))
+    assertNull(index.find(3, 2, 0))
+    assertNull(index.find(4, 0, 0))
   }
 }

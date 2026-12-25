@@ -38,7 +38,18 @@ private const val OTTOMAN_SCALE = 1.15f
 /** Line height of Ottoman text as a multiple of its size, room for dots and vowel marks above and below. */
 private const val OTTOMAN_LINE_HEIGHT = 1.6f
 
-/** The symbol drawn after a marked word: "?" for `CHECK`, "!" for `UNREADABLE`. */
+/**
+ * The badge behind a mark symbol, as fractions of the symbol's line box: the 1.6 line height
+ * leaves room above the glyph, and the raised symbol sits in the upper part of the box.
+ */
+private const val BADGE_TOP = 0.12f
+private const val BADGE_HEIGHT = 0.5f
+
+/**
+ * The symbol drawn after a marked word: "?" for `CHECK`, "!" for `UNREADABLE`. It is drawn raised,
+ * in the surface color on a badge of the mark's color, so it is not read as the text's own
+ * punctuation.
+ */
 internal fun markSymbol(level: WordLevel): String = if (level == WordLevel.UNREADABLE) "!" else "?"
 
 /**
@@ -84,8 +95,9 @@ internal fun markedText(
 /**
  * One Ottoman sentence in Arabic script, read right to left, at 1.15 times body size with a 1.6
  * line height and an Arabic locale for shaping. A `CHECK` word is underlined in amber and followed
- * by a raised "?"; an `UNREADABLE` word is framed by a dashed red border and followed by a raised
- * "!". Screen readers hear each marked word followed by its label ("kontrol et", "okunamadı").
+ * by a raised "?" badge; an `UNREADABLE` word is framed by a dashed red border and followed by a
+ * raised "!" badge. Screen readers hear each marked word followed by its label ("kontrol et",
+ * "okunamadı").
  */
 @Composable
 fun OttomanText(
@@ -95,6 +107,7 @@ fun OttomanText(
   color: Color = Color.Unspecified,
 ) {
   val colors = marks.map { markColor(it.level) }
+  val badgeText = MaterialTheme.colorScheme.surface
   val checkLabel = stringResource(R.string.ota_mark_check)
   val unreadableLabel = stringResource(R.string.ota_mark_unreadable)
   val shown = remember(text, marks) { markedText(text, marks, ::markSymbol) }
@@ -108,7 +121,7 @@ fun OttomanText(
       shown.symbolAt.forEachIndexed { i, at ->
         val markColor = colors[shown.kept[i]] ?: return@forEachIndexed
         addStyle(
-          SpanStyle(color = markColor, fontWeight = FontWeight.Bold, baselineShift = BaselineShift.Superscript),
+          SpanStyle(color = badgeText, fontWeight = FontWeight.Bold, baselineShift = BaselineShift.Superscript),
           at,
           at + 1,
         )
@@ -132,6 +145,17 @@ fun OttomanText(
       modifier
         .drawBehind {
           val result = layout ?: return@drawBehind
+          shown.symbolAt.forEachIndexed { i, at ->
+            val markColor = colors[shown.kept[i]] ?: return@forEachIndexed
+            val box = result.getBoundingBox(at)
+            val pad = 1.5.dp.toPx()
+            drawRoundRect(
+              color = markColor,
+              topLeft = Offset(box.left - pad, box.top + box.height * BADGE_TOP),
+              size = Size(box.width + 2 * pad, box.height * BADGE_HEIGHT),
+              cornerRadius = CornerRadius(box.width),
+            )
+          }
           shown.ranges.forEachIndexed { i, range ->
             val mark = shown.kept[i]
             val markColor = colors[mark] ?: return@forEachIndexed

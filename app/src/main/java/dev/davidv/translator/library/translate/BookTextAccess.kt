@@ -29,10 +29,18 @@ interface BookTextAccess {
   suspend fun recognizeAgain(pageIndex: Int) {}
 
   /**
-   * Keeps the book's text layers even where the Ottoman quality gate rejects them; pages read
-   * from their image under the old choice are read again from the layer on their next request.
+   * Keeps the book's text layers even where the Ottoman quality gate rejects them ([trust] true),
+   * or reads such pages from their image again ([trust] false). Pages stored under the old choice
+   * follow the new one on their next request; page [pageIndex] does so even when it was recognized
+   * again at the user's request.
    */
-  suspend fun trustTextLayer() {}
+  suspend fun setTrustTextLayer(
+    trust: Boolean,
+    pageIndex: Int,
+  ) {}
+
+  /** Whether the book keeps its text layers where the Ottoman quality gate rejects them. */
+  suspend fun trustsTextLayer(): Boolean = false
 
   /** See [dev.davidv.translator.library.BookTextServices.bookLanguage]. */
   suspend fun language(): BookLanguage

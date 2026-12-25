@@ -1121,6 +1121,84 @@ class PageTextSourceTest {
     assertEquals(2, ottomanRecognizer.calls.size)
   }
 
+  /** A text layer whose font map puts every letter in the Private Use Area: glyphs, no letters. */
+  private val privateUseLines =
+    listOf(
+      "\uE001\uE002\uE003\uE004 \uE005\uE006\uE007 \uE008\uE009\uE00A\uE00B",
+      "\uE00C\uE00D\uE00E \uE00F\uE010\uE011\uE012 \uE013\uE014",
+    )
+
+  @Test
+  fun layerWithoutLettersButWithUnmappedGlyphsIsReadFromTheImage() {
+    ottomanTextPage(0, privateUseLines)
+    val source = source(List(1) { A4 }, ottoman = ottomanReader())
+
+    val page = pageText(source, 0, AppLanguages.OTTOMAN)
+
+    assertEquals(PageOrigin.OCR, page.origin)
+    assertEquals(1, ottomanRecognizer.calls.size)
+    val gate = page.gate!!
+    assertEquals(false, gate.passed)
+    assertTrue(gate.emptyLayer)
+  }
+
+  @Test
+  fun trustedBookStillReadsALayerWithoutLettersFromTheImage() {
+    ottomanTextPage(0, privateUseLines)
+    trustTextLayer = true
+    val source = source(List(1) { A4 }, ottoman = ottomanReader())
+
+    assertEquals(PageOrigin.OCR, pageText(source, 0, AppLanguages.OTTOMAN).origin)
+    // The stored reading stays valid under the trust choice: the page is not read again.
+    assertEquals(PageOrigin.OCR, pageText(source, 0, AppLanguages.OTTOMAN).origin)
+    assertEquals(1, ottomanRecognizer.calls.size)
+  }
+
+  @Test
+  fun layerWithoutLettersAndWithoutRecognizerAsksForTheOttomanOcrPack() {
+    ottomanTextPage(0, privateUseLines)
+    ottomanRecognizer.ready = false
+
+    try {
+      pageText(source(List(1) { A4 }, ottoman = ottomanReader()), 0, AppLanguages.OTTOMAN)
+      fail("a layer without letters cannot be shown without the Ottoman recognizer")
+    } catch (e: MissingPackException) {
+      assertEquals(MissingPackKind.OCR, e.kind)
+      assertEquals(AppLanguages.OTTOMAN, e.sourceLanguage)
+    }
+  }
+
+  @Test
+  fun readFromLayerReplacesARecognizeAgainReadingWithTheTrustedLayer() {
+    ottomanTextPage(0, listOf("Devlet-i Aliyye hiçbir zaman ayrılmaz bir bütündür ve okunur."), imageCoverage = 0.9f)
+    val source = source(List(1) { A4 }, ottoman = ottomanReader())
+    assertEquals(PageOrigin.OCR, pageText(source, 0, AppLanguages.OTTOMAN).origin)
+    runBlocking { source.recognizeAgain(0) }
+    assertEquals(PageOrigin.OCR, pageText(source, 0, AppLanguages.OTTOMAN).origin)
+
+    trustTextLayer = true
+    runBlocking { source.readFromLayer(0) }
+    val page = pageText(source, 0, AppLanguages.OTTOMAN)
+
+    assertEquals(PageOrigin.TEXT, page.origin)
+    assertEquals(false, page.gate!!.passed)
+    assertEquals(2, ottomanRecognizer.calls.size)
+  }
+
+  @Test
+  fun readFromLayerCancelsAPendingRecognizeAgainRequest() {
+    ottomanTextPage(0, listOf("Devlet-i Aliyye hiçbir zaman ayrılmaz bir bütündür ve okunur."), imageCoverage = 0.9f)
+    trustTextLayer = true
+    val source = source(List(1) { A4 }, ottoman = ottomanReader())
+    runBlocking {
+      source.recognizeAgain(0)
+      source.readFromLayer(0)
+    }
+
+    assertEquals(PageOrigin.TEXT, pageText(source, 0, AppLanguages.OTTOMAN).origin)
+    assertTrue(ottomanRecognizer.calls.isEmpty())
+  }
+
   @Test
   fun trustChoiceChangesCachedOttomanPage() {
     ottomanTextPage(0, listOf("Devlet-i Aliyye hiçbir zaman ayrılmaz bir bütündür ve okunur."), imageCoverage = 0.9f)
