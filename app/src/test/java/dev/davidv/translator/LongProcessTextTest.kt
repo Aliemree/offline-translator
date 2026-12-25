@@ -19,10 +19,14 @@ package dev.davidv.translator
 
 import android.view.View
 import android.view.ViewGroup
+import android.widget.EditText
 import android.widget.TextView
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -31,12 +35,14 @@ import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.davidv.translator.ui.components.OUTPUT_CHUNKS_TAG
 import dev.davidv.translator.ui.components.OUTPUT_CHUNK_CHARS
+import dev.davidv.translator.ui.components.StyledTextField
 import dev.davidv.translator.ui.components.TranslationField
 import dev.davidv.translator.ui.components.outputChunks
 import dev.davidv.translator.ui.components.shiftedInto
 import dev.davidv.translator.ui.theme.TranslatorTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -83,6 +89,40 @@ class LongProcessTextTest {
     assertTrue("the last piece ends the text", outputTextViews().any { translated.endsWith(it.text.toString()) })
   }
 
+  /**
+   * The input field keeps the whole 50 000-character text in one EditText, which lays it out in
+   * full. A recomposition that changes nothing the field shows (here a new tap callback, as when
+   * the card above it relabels itself) must reuse that layout instead of building it again.
+   */
+  @Test
+  fun inputFieldKeepsItsLayoutWhenNothingShownChanges() {
+    val input = numberedText(50_000)
+    var tick by mutableStateOf(0)
+    rule.setContent {
+      TranslatorTheme {
+        Box(Modifier.size(width = 400.dp, height = 600.dp)) {
+          val seen = tick
+          StyledTextField(
+            text = input,
+            onValueChange = {},
+            onDictionaryLookup = {},
+            placeholder = "Metin gir",
+            onWordTap = { seen },
+          )
+        }
+      }
+    }
+    rule.waitForIdle()
+    val field = editTexts().single()
+    val layout = field.layout
+    assertTrue("the field shows the whole text", field.text.length == input.length && layout != null)
+
+    tick++
+    rule.waitForIdle()
+
+    assertSame("an unchanged field is not laid out again", layout, field.layout)
+  }
+
   @Test
   fun chunksCoverTheTextExactlyAndCutAfterSentences() {
     val text = numberedText(50_000)
@@ -116,6 +156,17 @@ class LongProcessTextTest {
     assertEquals(0..99, (50..300).shiftedInto(chunk))
     assertNull((10..20).shiftedInto(chunk))
     assertNull((200..210).shiftedInto(chunk))
+  }
+
+  private fun editTexts(): List<EditText> {
+    val found = mutableListOf<EditText>()
+
+    fun walk(view: View) {
+      if (view is EditText) found += view
+      if (view is ViewGroup) for (i in 0 until view.childCount) walk(view.getChildAt(i))
+    }
+    walk(rule.activity.window.decorView)
+    return found
   }
 
   private fun outputTextViews(): List<TextView> {

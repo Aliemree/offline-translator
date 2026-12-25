@@ -168,7 +168,9 @@ fun StyledTextField(
         editText.textSize = fontSize
         editText.setTextColor(textColor)
         editText.setHintTextColor(hintColor)
-        editText.hint = placeholder
+        // Setting a hint lays the whole text out again, even an equal hint; a long input
+        // would be re-measured on every recomposition of the card around it.
+        if (editText.hint?.toString() != placeholder) editText.hint = placeholder
         editText.isEnabled = true
         editText.isFocusable = true
         editText.customSelectionActionModeCallback = actionModeCallback
