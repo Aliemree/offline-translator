@@ -154,7 +154,9 @@ class ScanExportRunner(
               if (cause != null) Log.w(TAG, "Scan export stopped by ${cause.javaClass.simpleName}")
               publish(sessionId, ExportProgress.Failed(ExportFailure.WRITE_FAILED))
             }
-            jobs.values.none { it.isActive && it !== job }
+            // Every job leaves the map only in its own handler, under this lock, so exactly one
+            // handler sees it empty, even when several exports end at the same moment.
+            jobs.isEmpty()
           }
         if (idle) onIdle()
       }
@@ -292,9 +294,16 @@ data class ExportUiState(
   val appendOriginals: Boolean = true,
   val interrupted: Boolean = false,
 ) {
-  /** Whether an export started now runs under the foreground service; see [ScanExportRunner.runsInService]. */
+  /**
+   * Whether an export started now runs under the foreground service; see
+   * [ScanExportRunner.runsInService]. While the recognizer is not yet known ([recognition] null)
+   * the export counts as recognizing, so a quick tap never leaves a long export in the app only.
+   */
   fun runsInService(): Boolean =
-    ScanExportRunner.runsInService(pageCount, recognizes = recognition == Availability.Ready && pdfType != PdfType.IMAGE)
+    ScanExportRunner.runsInService(
+      pageCount,
+      recognizes = (recognition == null || recognition == Availability.Ready) && pdfType != PdfType.IMAGE,
+    )
 
   /** Estimated PDF size with [preset], text layers included; null while unknown. */
   fun estimate(preset: QualityPreset): Long? = estimates[preset]?.let { it + textPages * ScanExporter.TEXT_LAYER_BYTES }

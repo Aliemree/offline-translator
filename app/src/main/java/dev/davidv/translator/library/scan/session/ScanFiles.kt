@@ -22,6 +22,12 @@ class ScanFiles(
 ) {
   fun sessionDir(sessionId: String): File = File(root, plainName(sessionId))
 
+  /**
+   * Marker in a draft's directory that says its last export was cut off when the app's process
+   * ended. It outlives later starts of the app until the export screen has told the user.
+   */
+  fun exportCutOffMarker(sessionId: String): File = File(sessionDir(sessionId), EXPORT_CUT_OFF_NAME)
+
   /** Directory of the originals kept with library book [bookId]. */
   fun originalsDir(bookId: String): File = File(booksDir, plainName(bookId) + ORIGINALS_SUFFIX)
 
@@ -64,6 +70,7 @@ class ScanFiles(
     const val RECOGNITION_PREFIX = "rec_"
     const val PART_SUFFIX = ".part"
     const val ORIGINALS_SUFFIX = "_orig"
+    const val EXPORT_CUT_OFF_NAME = "export_cut_off"
 
     /**
      * Name of the processed image of page [pageId] made with settings version [processedVersion].

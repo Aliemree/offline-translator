@@ -1128,8 +1128,10 @@ fun TranslatorApp(
                 onClosed = { navController.toLibraryLeavingScan() },
               )
             }
-            // The export keeps running in the app when this screen is left or rotated; the
-            // finished book opens above the library, so Back from the reader returns there.
+            // The export keeps running in the app when this screen is left or rotated. The
+            // finished book opens above the library, however the scan was reached (library, home
+            // or the unfinished scans), so Back from the reader returns there and never to the
+            // finished scan.
             composable("scan/{sessionId}/export") { entry ->
               val sessionId = entry.arguments?.getString("sessionId") ?: return@composable
               ExportSheet(
@@ -1137,7 +1139,8 @@ fun TranslatorApp(
                 onBack = { navController.popBackStack() },
                 onReview = { navController.navigate("scan/$sessionId/review") },
                 onOpenBook = { bookId ->
-                  navController.navigate("reader/$bookId") { popUpTo("library") }
+                  navController.toLibraryLeavingScan()
+                  navController.navigate("reader/$bookId")
                 },
                 // The session went into the library: its editor has no pages left to go back to.
                 onFinished = { navController.toLibraryLeavingScan() },

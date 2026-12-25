@@ -753,11 +753,12 @@
     <string name="scan_export_file_only">PDF kaydetmeye veya paylaşmaya hazır. Tarama, yarım kalan taramalarda duruyor.</string>
     <string name="scan_export_open_book">Kitabı aç</string>
     <string name="scan_export_leave_hint">Bu ekrandan çıkabilirsiniz. PDF yapılmaya devam eder; bitene kadar sayfalar değiştirilemez.</string>
-    <string name="scan_export_interrupted">PDF yapımı yarıda kaldı. Sayfalarınız duruyor; yeniden başlatın.</string>
+    <string name="scan_export_interrupted">PDF yapımı yarıda kaldı. Sayfalarınız duruyor. PDF\'i yeniden yapmak için PDF yap\'a dokunun.</string>
     <string name="scan_draft_interrupted">PDF yapımı yarıda kaldı</string>
     <string name="scan_recognition_failed_pages">%1$d sayfada metin tanıma hata verdi. Bu sayfalar yalnız resim olarak kaydedildi.</string>
     <string name="scan_pack_damaged_note">Metin tanıma paketi bozulmuş olabilir. Paketi yeniden indirin, sonra PDF\'i yeniden yapın.</string>
     <string name="scan_pack_redownload">Paketi yeniden indir</string>
+    <string name="scan_recognition_failed_retry_note">Cihazın belleği yetmemiş olabilir. Açık olan başka uygulamaları kapatıp PDF\'i yeniden yapın.</string>
     <string name="scan_export_session_gone">Bu tarama artık yok. Daha önce eklendiyse kitabı kitaplıkta.</string>
     <string name="scan_export_again">Yeni PDF yap</string>
     <string name="scan_editor_change_refused">Bu sayfalardan PDF yapılıyor, değişiklik yapılmadı. PDF bitince yeniden deneyin.</string>

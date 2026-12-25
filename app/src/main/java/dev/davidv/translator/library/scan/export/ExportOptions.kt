@@ -76,7 +76,9 @@ sealed interface ExportProgress {
  * written as pictures only, because no text was recognized on them; [searchablePages] counts the
  * pages written with a text layer. [title] is the title the PDF was made with. [failedPages] counts
  * the [unsearchablePages] whose recognition ended with an error (for example a damaged model
- * file), as opposed to pages on which no text was found.
+ * file), as opposed to pages on which no text was found. [modelFailed] says that at least one of
+ * those errors came from a recognition model ([uniffi.bindings.ScanException.Model]), so getting
+ * its pack again may help; other errors (an unreadable page image, memory pressure) do not.
  */
 data class ExportResult(
   val bookId: String?,
@@ -88,6 +90,7 @@ data class ExportResult(
   val searchablePages: Int = 0,
   val title: String = "",
   val failedPages: Int = 0,
+  val modelFailed: Boolean = false,
 )
 
 /**

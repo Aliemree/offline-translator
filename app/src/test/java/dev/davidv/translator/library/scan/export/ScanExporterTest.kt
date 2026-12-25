@@ -1159,6 +1159,8 @@ class ScanExporterTest {
       awaitEnd(runner, first)
       awaitEnd(runner, second)
       runBlocking { withTimeout(5_000) { while (idle.get() == 0) kotlinx.coroutines.delay(10) } }
+      // Both completion handlers have had time to run: the release happens once.
+      Thread.sleep(200)
 
       assertEquals(1, idle.get())
     } finally {
@@ -1178,6 +1180,20 @@ class ScanExporterTest {
       assertEquals(1, done.result.searchablePages)
       assertEquals(2, done.result.unsearchablePages)
       assertEquals(1, done.result.failedPages)
+      // An unreadable image or memory pressure is no reason to download the pack again.
+      assertFalse(done.result.modelFailed)
+    }
+
+  @Test
+  fun modelErrorsAreToldApartFromOtherRecognitionErrors() =
+    runBlocking {
+      val id = sessionWithPages(3)
+      val recognizer = ScriptedRecognizer(emptyMap(), fail = setOf(0), failModel = setOf(2))
+
+      val done = recognizing(recognizer).export(id, auto()).toList().last() as ExportProgress.Done
+
+      assertEquals(2, done.result.failedPages)
+      assertTrue(done.result.modelFailed)
     }
 
   @Test

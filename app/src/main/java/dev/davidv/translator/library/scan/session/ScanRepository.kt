@@ -71,18 +71,24 @@ class ScanRepository(
 
   /**
    * Drafts whose export was cut off when the process ended (found by [recoverInterrupted]) and
-   * whose export screen has not yet told the user so; see [takeInterruptedExport]. Held in memory
-   * only: the notice is shown once per start of the app.
+   * whose export screen has not yet told the user so; see [takeInterruptedExport]. Each is also
+   * marked in its session directory ([ScanFiles.exportCutOffMarker]), so a draft the user does
+   * not open is still listed after later starts of the app.
    */
   val interruptedExports: StateFlow<Set<String>> = interrupted.asStateFlow()
 
-  /** Removes [sessionId] from [interruptedExports]; returns whether it was there. */
+  /**
+   * Removes [sessionId] from [interruptedExports] and deletes its marker; returns whether it was
+   * listed.
+   */
   fun takeInterruptedExport(sessionId: String): Boolean {
     var found = false
     interrupted.update { ids ->
       found = sessionId in ids
       ids - sessionId
     }
+    val marker = files.exportCutOffMarker(sessionId)
+    if (marker.exists() && !marker.delete()) Log.w(TAG, "Could not clear a cut-off export marker")
     return found
   }
 
@@ -530,16 +536,31 @@ class ScanRepository(
    * Repairs what a killed process left behind; runs at startup before any scan work (see
    * [repairAtStartup]). Sessions caught mid-export become drafts again, partial files (`*.part`)
    * in session and kept-originals directories are deleted, and a finish that was interrupted while
-   * moving kept originals is completed. The drafts made so are added to [interruptedExports].
+   * moving kept originals is completed. The drafts made so are marked and, with every draft
+   * still marked from an earlier start, added to [interruptedExports].
    * Returns the number of sessions returned to draft.
    */
   suspend fun recoverInterrupted(): Int =
     storageLock.withLock {
       val exporting = sessionDao.all().filter { it.state == ScanState.EXPORTING.name }.map { it.id }
       val reset = sessionDao.resetExporting(clock())
-      if (reset > 0) interrupted.update { it + exporting }
-      val finished = sessionDao.all().filter { it.state == ScanState.DONE.name && it.keepOriginals && it.bookId != null }
+      val sessions = sessionDao.all()
+      val drafts = sessions.filter { it.state == ScanState.DRAFT.name }.map { it.id }
+      val finished = sessions.filter { it.state == ScanState.DONE.name && it.keepOriginals && it.bookId != null }
       withContext(NonCancellable + ioDispatcher) {
+        if (reset > 0) {
+          for (id in exporting) {
+            val marker = files.exportCutOffMarker(id)
+            try {
+              if (marker.parentFile?.isDirectory == true) marker.createNewFile()
+            } catch (e: IOException) {
+              Log.w(TAG, "Could not mark a cut-off export: ${e.javaClass.simpleName}")
+            }
+          }
+          interrupted.update { it + exporting }
+        }
+        val marked = drafts.filter { files.exportCutOffMarker(it).exists() }
+        if (marked.isNotEmpty()) interrupted.update { it + marked }
         var parts = 0
         val dirs = files.root.listFiles().orEmpty().filter { it.isDirectory } + files.originalsDirs().map { it.second }
         dirs.forEach { dir ->
@@ -581,7 +602,7 @@ class ScanRepository(
             continue
           }
           if (!entry.isDirectory) continue
-          removed += deleteUnreferenced(entry, names)
+          removed += deleteUnreferenced(entry, names + ScanFiles.EXPORT_CUT_OFF_NAME)
         }
         for ((bookId, dir) in files.originalsDirs()) {
           val session = byBook[bookId]

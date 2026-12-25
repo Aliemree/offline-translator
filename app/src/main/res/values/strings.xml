@@ -793,11 +793,12 @@
     <string name="scan_export_open_book">Open book</string>
     <string name="scan_editor_change_refused">A PDF is being made from these pages, so the change was not made. Try again when it is done.</string>
     <string name="scan_export_leave_hint">You can leave this screen. The PDF keeps being made, and the pages can\'t be changed until it is done.</string>
-    <string name="scan_export_interrupted">Making the PDF was cut off. Your pages are kept; start it again.</string>
+    <string name="scan_export_interrupted">Making the PDF was cut off. Your pages are kept. To make the PDF again, tap Make PDF.</string>
     <string name="scan_draft_interrupted">Making the PDF was cut off</string>
     <string name="scan_recognition_failed_pages">Text recognition failed on %1$d pages. They were saved as pictures only.</string>
     <string name="scan_pack_damaged_note">The text recognition pack may be damaged. Download it again, then make the PDF again.</string>
     <string name="scan_pack_redownload">Download the pack again</string>
+    <string name="scan_recognition_failed_retry_note">The device may have run short of memory. Close other open apps and make the PDF again.</string>
     <string name="scan_export_session_gone">This scan is no longer here. If it was added before, its book is in the library.</string>
     <string name="scan_export_again">Make a new PDF</string>
     <string name="scan_editor_exporting">A PDF is being made from these pages. You can change them again when it is done.</string>

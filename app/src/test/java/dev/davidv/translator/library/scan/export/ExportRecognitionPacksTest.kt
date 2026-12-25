@@ -224,6 +224,14 @@ class ExportRecognitionPacksTest {
   }
 
   @Test
+  fun exportStartedBeforeTheRecognizerIsKnownRunsInService() {
+    val unknown = ExportUiState(pageCount = 1, recognition = null)
+    assertTrue(unknown.runsInService())
+    assertFalse(unknown.copy(pdfType = PdfType.IMAGE).runsInService())
+    assertFalse(unknown.copy(recognition = Availability.Unsupported).runsInService())
+  }
+
+  @Test
   fun damagedPackIsFetchedAgain() {
     packs.available = Availability.Ready
     val vm = viewModel(session())

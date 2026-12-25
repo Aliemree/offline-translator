@@ -131,7 +131,7 @@ fun ExportSheet(
     val granted =
       Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
         ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
-    if (asksNotificationPermission(state.runsInService(), Build.VERSION.SDK_INT, granted)) {
+    if (asksNotificationPermission(state.pageCount, Build.VERSION.SDK_INT, granted)) {
       notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
     }
     viewModel.start()
@@ -637,7 +637,15 @@ private fun Finished(
       }
     }
   }
-  if (result.failedPages > 0 && packState != null) {
+  if (result.failedPages > 0 && !result.modelFailed) {
+    Text(
+      stringResource(R.string.scan_recognition_failed_retry_note),
+      style = MaterialTheme.typography.bodyMedium,
+      modifier = Modifier.testTag("export-recognition-retry-note"),
+    )
+  }
+  // Only a model error makes a new download of the pack worth its data.
+  if (result.failedPages > 0 && result.modelFailed && packState != null) {
     PackOffer(
       note = R.string.scan_pack_damaged_note,
       action = R.string.scan_pack_redownload,
@@ -760,13 +768,14 @@ internal fun shareFile(
 internal const val PDF_MIME = "application/pdf"
 
 /**
- * Whether starting an export asks for the notification permission: only an export that runs
- * under the foreground service ([inService], see [ScanExportRunner.runsInService]) shows progress
- * and Cancel in a notification, and on Android 13+ ([sdkInt] 33) that notification stays hidden
- * until the permission is [granted].
+ * Whether starting an export of [pageCount] pages asks for the notification permission. On
+ * Android 13+ ([sdkInt] 33) the service's progress, Cancel and "PDF ready" notifications stay
+ * hidden until the permission is [granted]. Only an export of more than
+ * [ScanExportRunner.IN_APP_MAX_PAGES] pages asks: the user usually leaves such an export, while a
+ * shorter one is watched on screen and a system dialog there adds little.
  */
 internal fun asksNotificationPermission(
-  inService: Boolean,
+  pageCount: Int,
   sdkInt: Int,
   granted: Boolean,
-): Boolean = inService && sdkInt >= 33 && !granted
+): Boolean = pageCount > ScanExportRunner.IN_APP_MAX_PAGES && sdkInt >= 33 && !granted

@@ -126,14 +126,21 @@ class ScanRecognition(
     return queued
   }
 
-  // The quality pack holds the recognizer that reads printed and handwritten pages once it is
-  // installed; its files are written again over the installed ones.
+  // A model error may come from the catalog OCR (its detector serves both recognizers, its Latin
+  // recognizer reads pages while the quality pack is missing) or from the quality pack, so both
+  // are written again over the installed files.
   override fun repair(): Boolean {
+    var queued = false
+    catalog().languageByCode(TURKISH)?.let {
+      downloads.enqueue(DownloadRequest.Ocr(it, OCR_ENGINE))
+      queued = true
+    }
     if (OcrQualityPack.files(indexJson()).isNotEmpty()) {
       downloads.enqueue(DownloadRequest.OcrQuality)
-      return true
+      queued = true
     }
-    return download()
+    if (!queued) downloads.enqueue(DownloadRequest.Catalog)
+    return queued
   }
 
   override val downloading: Flow<PackDownload> = downloads.state.map(::packDownload).distinctUntilChanged()

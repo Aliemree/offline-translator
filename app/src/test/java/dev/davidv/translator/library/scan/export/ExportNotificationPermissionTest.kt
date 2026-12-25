@@ -5,18 +5,19 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * An export long enough to run under the foreground service asks for the notification permission
- * on Android 13+, where its progress and Cancel are otherwise hidden from the notification shade.
+ * An export of many pages asks for the notification permission on Android 13+, where its
+ * progress, Cancel and finish notice are otherwise hidden; a short export never asks.
  */
 class ExportNotificationPermissionTest {
   @Test
-  fun serviceExportWithoutPermissionAsks() {
-    assertTrue(asksNotificationPermission(inService = true, sdkInt = 33, granted = false))
+  fun longExportWithoutPermissionAsks() {
+    assertTrue(asksNotificationPermission(pageCount = ScanExportRunner.IN_APP_MAX_PAGES + 1, sdkInt = 33, granted = false))
   }
 
   @Test
-  fun inAppExportNeverAsks() {
-    assertFalse(asksNotificationPermission(inService = false, sdkInt = 35, granted = false))
+  fun shortExportNeverAsks() {
+    assertFalse(asksNotificationPermission(pageCount = 1, sdkInt = 35, granted = false))
+    assertFalse(asksNotificationPermission(pageCount = ScanExportRunner.IN_APP_MAX_PAGES, sdkInt = 35, granted = false))
   }
 
   @Test
@@ -28,7 +29,7 @@ class ExportNotificationPermissionTest {
 
   @Test
   fun grantedOrOlderAndroidNeverAsks() {
-    assertFalse(asksNotificationPermission(inService = true, sdkInt = 35, granted = true))
-    assertFalse(asksNotificationPermission(inService = true, sdkInt = 32, granted = false))
+    assertFalse(asksNotificationPermission(pageCount = 20, sdkInt = 35, granted = true))
+    assertFalse(asksNotificationPermission(pageCount = 20, sdkInt = 32, granted = false))
   }
 }

@@ -496,7 +496,7 @@ class ScanRepositoryTest {
       val reset = db.scanSessionDao().get(exporting.id)!!
       assertEquals(ScanState.DRAFT.name, reset.state)
       assertEquals(5_000L, reset.updatedAt)
-      assertEquals(listOf(page.originalName), sessionFiles(exporting.id))
+      assertEquals(listOf(page.originalName, ScanFiles.EXPORT_CUT_OFF_NAME).sorted(), sessionFiles(exporting.id).sorted())
       assertTrue(sessionFiles(draft.id).isEmpty())
       assertEquals(0, repo.recoverInterrupted())
       // The cut-off export is told once: the draft stays listed until its screen takes it.
@@ -505,6 +505,37 @@ class ScanRepositoryTest {
       assertTrue(repo.takeInterruptedExport(exporting.id))
       assertFalse(repo.takeInterruptedExport(exporting.id))
       assertTrue(repo.interruptedExports.value.isEmpty())
+      assertFalse(repo.files.exportCutOffMarker(exporting.id).exists())
+    }
+
+  /** A repository over the same database and directories, as after a new start of the app. */
+  private fun startAgain(): ScanRepository =
+    ScanRepository(db, scanRoot, booksDir, MetadataStripper(TempFileJanitor(File(tmp.root, "okumahane-tmp"))), {
+      now
+    }, Dispatchers.IO, usableSpace = { freeBytes })
+
+  @Test
+  fun cutOffExportUntoldIsStillListedAfterLaterStarts() =
+    runBlocking {
+      val session = repo.createSession(ScanKind.DOCUMENT, "Belge")
+      capture(session.id)
+      repo.setState(session.id, ScanState.EXPORTING)
+      repo.repairAtStartup()
+      assertEquals(setOf(session.id), repo.interruptedExports.value)
+
+      // The user does not open the draft; the process ends again and the app starts twice more.
+      repeat(2) {
+        val restarted = startAgain()
+        restarted.repairAtStartup()
+        assertEquals(ScanState.DRAFT.name, restarted.session(session.id)?.state)
+        assertEquals(setOf(session.id), restarted.interruptedExports.value)
+      }
+
+      // Once told, the draft is no longer listed on the next start.
+      assertTrue(repo.takeInterruptedExport(session.id))
+      val told = startAgain()
+      told.repairAtStartup()
+      assertTrue(told.interruptedExports.value.isEmpty())
     }
 
   @Test

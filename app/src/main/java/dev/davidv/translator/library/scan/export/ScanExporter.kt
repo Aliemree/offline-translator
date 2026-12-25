@@ -332,6 +332,7 @@ class ScanExporter(
         var unsearchable = 0
         var searchable = 0
         var failed = 0
+        var modelFailed = false
         val written = ArrayList<PdfPageMeta>(total)
         var used: RecognizedPage? = null
         for (index in 0 until total) {
@@ -344,6 +345,7 @@ class ScanExporter(
             page = outcome.page
             recognized = outcome.recognized
             status = outcome.status
+            if (outcome.modelError) modelFailed = true
           }
           pages[index] = page
           val review = ReviewState.entries.firstOrNull { it.name == page.reviewState } ?: ReviewState.NOT_REVIEWED
@@ -439,7 +441,7 @@ class ScanExporter(
             )
           } else {
             deliver(total, unsearchable, searchable, stamp, origin)
-          }.withFailedPages(failed)
+          }.withFailedPages(failed, modelFailed)
         Log.i(TAG, "Scan export of $total pages ($searchable with text, $unsearchable without) took ${clock() - started} ms")
         return result
       }
@@ -539,7 +541,12 @@ class ScanExporter(
           // Native scan errors carry fixed reasons (no document text or file names), so they are logged.
           val reason = (e as? ScanException)?.message.orEmpty()
           Log.w(TAG, "Recognition of page $index failed: ${e.javaClass.simpleName} $reason")
-          return Recognition(record(page, null, RecognitionStatus.FAILED), null, RecognitionStatus.FAILED)
+          return Recognition(
+            record(page, null, RecognitionStatus.FAILED),
+            null,
+            RecognitionStatus.FAILED,
+            modelError = e is ScanException.Model,
+          )
         }
       val status = if (PdfModeRule.hasWritableWords(recognized)) RecognitionStatus.DONE else RecognitionStatus.NO_TEXT
       withContext(NonCancellable + Dispatchers.IO) { writeAtomically(file, RecognizedPageJson.encode(recognized)) }
@@ -861,11 +868,15 @@ private class PreparedText(
 /** Number of PDF pages [written] describes. */
 private fun pdfPageTotal(written: List<PdfPageMeta>): Int = written.sumOf { it.textPages + if (it.appendedOriginal) 1 else 0 }
 
-/** A page row with the recognition the export uses for it. */
+/**
+ * A page row with the recognition the export uses for it. [modelError] says that a
+ * [RecognitionStatus.FAILED] page failed while loading or running a model.
+ */
 private class Recognition(
   val page: ScanPageEntity,
   val recognized: RecognizedPage?,
   val status: RecognitionStatus,
+  val modelError: Boolean = false,
 )
 
 /** Writes [text] to [file] through a `.part` file that is synced and renamed, so [file] is whole or absent. */
@@ -893,6 +904,16 @@ private fun imageSize(file: File): Pair<Int, Int> {
   return options.outWidth to options.outHeight
 }
 
-/** [this] with [failed] pages whose recognition ended with an error, when it is a finished export. */
-private fun ExportProgress.withFailedPages(failed: Int): ExportProgress =
-  if (this is ExportProgress.Done && failed > 0) copy(result = result.copy(failedPages = failed)) else this
+/**
+ * [this] with [failed] pages whose recognition ended with an error, when it is a finished export;
+ * [modelFailed] says that a model error was among them.
+ */
+private fun ExportProgress.withFailedPages(
+  failed: Int,
+  modelFailed: Boolean,
+): ExportProgress =
+  if (this is ExportProgress.Done && failed > 0) {
+    copy(result = result.copy(failedPages = failed, modelFailed = modelFailed))
+  } else {
+    this
+  }
