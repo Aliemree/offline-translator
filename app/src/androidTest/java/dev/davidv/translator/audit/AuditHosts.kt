@@ -318,7 +318,7 @@ internal class AuditFixtures private constructor(
             onBack = {},
           )
         AuditScreen.SCAN_EXPORT -> ExportSheet(sessionId = scanSession, onBack = {}, onOpenBook = {})
-        AuditScreen.SCAN_REVIEW -> ReviewContent(reviewState(), {}, { _, _ -> }, { _, _ -> }, {}, {}, {}, { _, _ -> }, {}, {})
+        AuditScreen.SCAN_REVIEW -> ReviewContent(reviewState(), {}, { _, _ -> }, { _, _ -> }, {}, {}, {}, { _, _ -> }, {}, {}, {})
         else -> Text("${screen.pending}")
       }
     }

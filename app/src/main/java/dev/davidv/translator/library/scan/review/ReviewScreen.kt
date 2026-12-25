@@ -207,6 +207,7 @@ internal fun ReviewContent(
   onEditLine: (Int, String) -> Unit,
   onNextFlag: () -> Unit,
   onGoToPage: (Int) -> Unit,
+  onAddWordToDictionary: (String) -> Unit,
   onReplaceWord: (String) -> Unit = {},
   onDismissSaveError: () -> Unit = {},
   onUpdatePdf: () -> Unit = {},
@@ -215,7 +216,6 @@ internal fun ReviewContent(
   onGetWordList: (() -> Unit)? = null,
   onUndo: (Int) -> Unit = {},
   typing: Boolean = WindowInsets.isImeVisible,
-  onAddWordToDictionary: (String) -> Unit = {},
 ) {
   val snackbar = remember { SnackbarHostState() }
   UndoOffer(state, snackbar, onUndo)
@@ -280,8 +280,9 @@ internal fun ReviewContent(
     }
   }
   // On a short window (a phone held sideways) the keyboard leaves only a strip of the screen; while
-  // typing there, the top bar and the page image give way, so the word field, its Apply button and
-  // "Close keyboard" stay in view above the keyboard.
+  // typing there, the top bar, the review header and the page image give way, and "Close keyboard"
+  // sits next to the word field, so the field, its Apply button and that button stay in view above
+  // the keyboard also at the largest font size.
   val compactTyping = typing && LocalConfiguration.current.screenHeightDp < SHORT_WINDOW.value
   Scaffold(
     snackbarHost = { SnackbarHost(snackbar, Modifier.testTag("review-snackbar")) },
@@ -323,7 +324,7 @@ internal fun ReviewContent(
                 else -> HeaderMode.FULL
               }
             Column(Modifier.fillMaxSize()) {
-              ReviewHeader(state, onNextFlag, onGoToPage, mode, onUpdatePdf, onCancelRewrite, compactTyping)
+              if (!compactTyping) ReviewHeader(state, onNextFlag, onGoToPage, mode, onUpdatePdf, onCancelRewrite)
               if (mode == HeaderMode.FULL) RewriteBar(state, onUpdatePdf, onCancelRewrite)
               HorizontalDivider()
               ReviewPanes(
@@ -376,7 +377,8 @@ private class PaneActions(
 
 /**
  * The page image and its text, side by side or stacked by the reader's rule. With [compactTyping]
- * the text takes the whole pane and the image is laid out with no size, so it keeps its state.
+ * the text takes the whole pane, the image is laid out with no size, so it keeps its state, and
+ * "Close keyboard" sits next to the word field.
  */
 @Composable
 private fun ReviewPanes(
@@ -399,7 +401,7 @@ private fun ReviewPanes(
     Layout(
       content = {
         PageImagePane(state, onSelectBox, Modifier)
-        TextPane(state, onSelectWord, actions, Modifier)
+        TextPane(state, onSelectWord, actions, Modifier, closeKeyboardInline = compactTyping)
       },
       modifier = Modifier.fillMaxSize().testTag(if (sideBySide) "review-side-by-side" else "review-stacked"),
     ) { measurables, constraints ->
@@ -493,19 +495,26 @@ private fun TextModeSuggestion(modifier: Modifier) {
   )
 }
 
-/** "Update PDF", or the rewrite's progress and (while it can still stop) Cancel; [textModifier] sizes the progress text. */
+/**
+ * "Update PDF", or the rewrite's progress and (while it can still stop) Cancel; [textModifier] sizes
+ * the progress text, which keeps to one line with [oneLine] so a short header does not grow while
+ * the PDF is written (the spinner shows the progress).
+ */
 @Composable
 private fun RewriteActions(
   state: ReviewUiState,
   onUpdatePdf: () -> Unit,
   onCancel: () -> Unit,
   textModifier: Modifier,
+  oneLine: Boolean = false,
 ) {
   if (state.rewrite == RewriteState.RUNNING) {
     CircularProgressIndicator(Modifier.size(24.dp))
     Text(
       stringResource(R.string.scan_rewriting),
       style = MaterialTheme.typography.bodyLarge,
+      maxLines = if (oneLine) 1 else Int.MAX_VALUE,
+      overflow = TextOverflow.Ellipsis,
       modifier = textModifier.testTag("review-rewriting"),
     )
     // Once the new PDF is checked and replaces the book, the update can no longer be stopped,
@@ -544,8 +553,9 @@ private fun WordListHint(onGetWordList: () -> Unit) {
  * "Page 2/4 · 7 words need checking", the page's review state, the page buttons and "Next mark".
  * In [HeaderMode.ONE_ROW] the status, the page buttons and "Next mark" share one row that scrolls
  * sideways when it does not fit, with "Update PDF" kept at its end; in [HeaderMode.TYPING] only the
- * status line and "Close keyboard" are shown, the status in one line when [compact]. While other pages are still being counted, a page without marks says
- * so instead of "no marks", and "Next mark" stays on, since it reads those pages itself.
+ * status line and "Close keyboard" are shown. While other pages are still being counted, a page
+ * without marks says so instead of "no marks", and "Next mark" stays on, since it reads those pages
+ * itself.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -556,7 +566,6 @@ private fun ReviewHeader(
   mode: HeaderMode,
   onUpdatePdf: () -> Unit,
   onCancelRewrite: () -> Unit,
-  compact: Boolean = false,
 ) {
   val page = stringResource(R.string.review_page_of, state.page + 1, state.pageCount)
   val flags =
@@ -571,9 +580,6 @@ private fun ReviewHeader(
     Text(
       "$page · $flags",
       style = MaterialTheme.typography.titleMedium,
-      // Above the keyboard on a short window the status keeps to one line.
-      maxLines = if (compact) 1 else Int.MAX_VALUE,
-      overflow = TextOverflow.Ellipsis,
       // Read again by TalkBack when it changes, as after "Correct" or a page change.
       modifier =
         modifier
@@ -656,7 +662,7 @@ private fun ReviewHeader(
         }
         // "Update PDF" never scrolls out of view: it is how the corrections reach the book.
         if (state.hasBook) {
-          RewriteActions(state, onUpdatePdf, onCancelRewrite, Modifier.widthIn(max = 200.dp))
+          RewriteActions(state, onUpdatePdf, onCancelRewrite, Modifier.widthIn(max = 200.dp), oneLine = true)
         }
       }
     }
@@ -901,6 +907,7 @@ private fun TextPane(
   onSelectWord: (Int, Int) -> Unit,
   actions: PaneActions,
   modifier: Modifier,
+  closeKeyboardInline: Boolean,
 ) {
   val onGetWordList = actions.onGetWordList
   // The open editor is saved with its page, so an editor restored while another page is shown
@@ -987,8 +994,9 @@ private fun TextPane(
             onCorrect = actions.onCorrect,
             onAddToDictionary = actions.onAddToDictionary,
             onReplace = actions.onReplaceWord,
-            modifier = Modifier.padding(vertical = 8.dp),
             onAddWordToDictionary = actions.onAddWordToDictionary,
+            modifier = Modifier.padding(vertical = 8.dp),
+            closeKeyboardInline = closeKeyboardInline,
           )
         }
       }

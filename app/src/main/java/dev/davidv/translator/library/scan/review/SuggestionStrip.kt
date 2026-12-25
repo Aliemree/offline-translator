@@ -28,6 +28,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SuggestionChip
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -62,7 +63,9 @@ import dev.davidv.translator.library.scan.lexicon.SuggestionSource
  * what I wrote" and "Add to dictionary" replaces the word by the written one and adds that, so a
  * typed correction is never dropped and a misread word never enters the dictionary.
  * A suggestion changes the word only when the user taps it; each chip says where it came from, for
- * TalkBack too. Every target is at least 48 dp high, and the rows wrap at large font sizes.
+ * TalkBack too. Every target is at least 48 dp high, and the rows wrap at large font sizes. With
+ * [closeKeyboardInline] "Close keyboard" sits next to the field, for a window whose keyboard leaves
+ * room for the field's row only.
  */
 @OptIn(ExperimentalLayoutApi::class, ExperimentalFoundationApi::class)
 @Composable
@@ -74,8 +77,9 @@ internal fun SuggestionStrip(
   onCorrect: () -> Unit,
   onAddToDictionary: () -> Unit,
   onReplace: (String) -> Unit,
+  onAddWordToDictionary: (String) -> Unit,
   modifier: Modifier = Modifier,
-  onAddWordToDictionary: (String) -> Unit = {},
+  closeKeyboardInline: Boolean = false,
 ) {
   // Kept across a rotation or a recreated activity, so a correction being typed is never lost.
   var typed by rememberSaveable(word, stateSaver = TextFieldValue.Saver) { mutableStateOf(TextFieldValue(word, TextRange(word.length))) }
@@ -161,6 +165,14 @@ internal fun SuggestionStrip(
           modifier = Modifier.align(Alignment.CenterVertically).heightIn(min = 48.dp).testTag("review-word-apply"),
         ) {
           Text(stringResource(R.string.review_edit_apply))
+        }
+        if (closeKeyboardInline) {
+          TextButton(
+            onClick = closeKeyboard,
+            modifier = Modifier.align(Alignment.CenterVertically).heightIn(min = 48.dp).testTag("review-close-keyboard"),
+          ) {
+            Text(stringResource(R.string.review_close_keyboard))
+          }
         }
       }
       FlowRow(

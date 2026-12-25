@@ -270,6 +270,8 @@ class ReviewViewModelTest {
     assertEquals(0, changed.flags)
     assertTrue(runBlocking { lexicon.contains("kalem") })
     assertFalse(runBlocking { lexicon.contains("kaiem") })
+    // Stored as the reader's own addition, not as a correction.
+    assertEquals(listOf(UserLexicon.SOURCE_ADDED), runBlocking { db.userWordDao().all() }.filter { it.word == "kalem" }.map { it.source })
     // Undo takes the written word back out of the dictionary with the page change.
     vm.undo(changed.undo)
     val undone = vm.idle()

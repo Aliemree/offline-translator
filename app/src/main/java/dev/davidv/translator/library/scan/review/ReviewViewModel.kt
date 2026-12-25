@@ -333,7 +333,11 @@ class ReviewViewModel(
   fun addWordToDictionary(text: String) =
     enqueueChange {
       val written = text.trim().takeIf { it.isNotEmpty() } ?: return@enqueueChange
-      // The dictionary learns the words only once the page holding them is stored.
+      // The dictionary learns the words only once the page holding them is stored. The replacement
+      // already teaches a changed word as corrected; teaching it again as added stores it as the
+      // reader's own addition ([UserLexicon.add] updates the source), and undo still removes it,
+      // since the first teach is the one that recorded the word as new. Several written words are
+      // all added, as the reader asked for what was written.
       if (!replaceSelected(written)) return@enqueueChange
       ReviewText.tokens(written).forEach { teach(it, UserLexicon.SOURCE_ADDED) }
       select(selected)

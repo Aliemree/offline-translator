@@ -113,7 +113,7 @@ class ReviewLayoutTest {
     }
   }
 
-  /** Taps the word field, as the reader does, then lets the keyboard of [height] dp come up. */
+  /** Taps the word field, as the reader does, then leaves the review [height] dp less of the window. */
   private fun startTyping(height: Int) {
     compose.onNodeWithTag("review-word-field").performScrollTo().performClick()
     keyboardHeight = height
@@ -245,7 +245,7 @@ class ReviewLayoutTest {
   @Config(qualifiers = "w872dp-h392dp-land")
   fun phoneLandscapeTypingKeepsTheWordFieldAboveTheKeyboard() {
     show(fontScale = 1.3f)
-    startTyping(200)
+    startTyping(KEYBOARD + STATUS_BAR)
     assertWhollyShown("review-word-field")
     assertWhollyShown("review-word-apply")
     assertWhollyShown("review-close-keyboard")
@@ -257,10 +257,31 @@ class ReviewLayoutTest {
   @Config(qualifiers = "w780dp-h360dp-land")
   fun smallPhoneLandscapeTypingKeepsTheWordFieldAboveTheKeyboard() {
     show(fontScale = 1.3f)
-    startTyping(180)
+    startTyping(KEYBOARD + STATUS_BAR)
     assertWhollyShown("review-word-field")
     assertWhollyShown("review-word-apply")
     assertWhollyShown("review-close-keyboard")
+  }
+
+  @Test
+  @Config(qualifiers = "w872dp-h392dp-land")
+  fun phoneLandscapeTypingAtTheLargestFontKeepsTheWordFieldAboveTheKeyboard() {
+    show(fontScale = 2f)
+    startTyping(KEYBOARD + STATUS_BAR)
+    assertWhollyShown("review-word-field")
+    assertWhollyShown("review-word-apply")
+    assertWhollyShown("review-close-keyboard")
+  }
+
+  @Test
+  @Config(qualifiers = "w640dp-h360dp-land")
+  fun shortWindowKeepsTheRewriteProgressOnOneLineAtTheLargestFont() {
+    show(fontScale = 2f, shown = state.copy(rewrite = RewriteState.RUNNING, rewriteStoppable = true))
+    val progress = compose.onNodeWithTag("review-rewriting").assertIsDisplayed().fetchSemanticsNode()
+    val cancel = compose.onNodeWithTag("review-rewrite-cancel").assertIsDisplayed().fetchSemanticsNode()
+    // One line of text is no taller than the Cancel button next to it.
+    assertTrue("progress ${progress.size}, cancel ${cancel.size}", progress.size.height <= cancel.size.height)
+    assertWhollyShown("review-rewrite-cancel")
   }
 
   @Test
@@ -290,5 +311,11 @@ class ReviewLayoutTest {
 
   private companion object {
     const val WINDOW = "test-window"
+
+    /** Height of the soft keyboard (Gboard) on a phone held sideways, measured on the emulator, in dp. */
+    const val KEYBOARD = 250
+
+    /** Height of the status bar on a phone held sideways, in dp; the window size includes it. */
+    const val STATUS_BAR = 35
   }
 }

@@ -257,7 +257,7 @@ class ReviewScreenTest {
     compose.setContent {
       // Window sizes of a landscape tablet and a portrait phone, laid out whole whatever this device's screen is.
       val modifier = if (tablet) Modifier.requiredSize(1280.dp, 800.dp) else Modifier.requiredSize(411.dp, 891.dp)
-      Box(modifier) { ReviewContent(staticState(), {}, { _, _ -> }, { _, _ -> }, {}, {}, {}, { _, _ -> }, {}, {}) }
+      Box(modifier) { ReviewContent(staticState(), {}, { _, _ -> }, { _, _ -> }, {}, {}, {}, { _, _ -> }, {}, {}, {}) }
     }
     compose.onNodeWithTag("review-side-by-side").assertIsDisplayed()
     assertTrue(compose.onAllNodesWithTag("review-stacked").fetchSemanticsNodes().isEmpty())
@@ -272,7 +272,7 @@ class ReviewScreenTest {
     var tablet by mutableStateOf(true)
     restoration.setContent {
       val modifier = if (tablet) Modifier.requiredSize(1280.dp, 800.dp) else Modifier.requiredSize(800.dp, 1280.dp)
-      Box(modifier) { ReviewContent(staticState(), {}, { _, _ -> }, { _, _ -> }, {}, {}, {}, { _, _ -> }, {}, {}) }
+      Box(modifier) { ReviewContent(staticState(), {}, { _, _ -> }, { _, _ -> }, {}, {}, {}, { _, _ -> }, {}, {}, {}) }
     }
     compose.onNodeWithTag("review-edit-0").performClick()
     compose.onNodeWithTag("review-line-field-0").performTextReplacement("Bugün okula gittim dün")
@@ -294,7 +294,9 @@ class ReviewScreenTest {
     val restoration = StateRestorationTester(compose)
     var state by mutableStateOf(staticState())
     restoration.setContent {
-      Box(Modifier.requiredSize(1280.dp, 800.dp)) { ReviewContent(state, {}, { _, _ -> }, { _, _ -> }, {}, {}, {}, { _, _ -> }, {}, {}) }
+      Box(Modifier.requiredSize(1280.dp, 800.dp)) {
+        ReviewContent(state, {}, { _, _ -> }, { _, _ -> }, {}, {}, {}, { _, _ -> }, {}, {}, {})
+      }
     }
     compose.onNodeWithTag("review-edit-0").performClick()
     compose.onNodeWithTag("review-line-field-0").performTextReplacement("Bugün okula gittim")
@@ -316,7 +318,9 @@ class ReviewScreenTest {
     val restoration = StateRestorationTester(compose)
     var state by mutableStateOf(staticState())
     restoration.setContent {
-      Box(Modifier.requiredSize(1280.dp, 800.dp)) { ReviewContent(state, {}, { _, _ -> }, { _, _ -> }, {}, {}, {}, { _, _ -> }, {}, {}) }
+      Box(Modifier.requiredSize(1280.dp, 800.dp)) {
+        ReviewContent(state, {}, { _, _ -> }, { _, _ -> }, {}, {}, {}, { _, _ -> }, {}, {}, {})
+      }
     }
     compose.onNodeWithTag("review-edit-0").performClick()
     compose.onNodeWithTag("review-line-field-0").performTextReplacement("Bugün okula gittim dün")
@@ -336,7 +340,9 @@ class ReviewScreenTest {
     val restoration = StateRestorationTester(compose)
     var state by mutableStateOf(staticState().copy(savedLine = SavedLine(review = "old", page = 1, line = 2, seq = 4)))
     restoration.setContent {
-      Box(Modifier.requiredSize(1280.dp, 800.dp)) { ReviewContent(state, {}, { _, _ -> }, { _, _ -> }, {}, {}, {}, { _, _ -> }, {}, {}) }
+      Box(Modifier.requiredSize(1280.dp, 800.dp)) {
+        ReviewContent(state, {}, { _, _ -> }, { _, _ -> }, {}, {}, {}, { _, _ -> }, {}, {}, {})
+      }
     }
     restoration.emulateSavedInstanceStateRestore()
     // A new review counts its saves from 1 again.
@@ -353,7 +359,7 @@ class ReviewScreenTest {
     var state by mutableStateOf(staticState().copy(selected = null, flags = 0, totalFlags = 12))
     var undone = 0
     compose.setContent {
-      ReviewContent(state, {}, { _, _ -> }, { _, _ -> }, {}, {}, {}, { _, _ -> }, {}, {}, onUndo = { undone = it })
+      ReviewContent(state, {}, { _, _ -> }, { _, _ -> }, {}, {}, {}, { _, _ -> }, {}, {}, {}, onUndo = { undone = it })
     }
     val other = context.resources.getQuantityString(R.plurals.review_flags_other_pages, 12, 12)
     val status = "${context.getString(R.string.review_page_of, 2, 4)} · $other"
@@ -368,7 +374,7 @@ class ReviewScreenTest {
   fun pageWithoutMarksWhileOthersAreCountedSaysSoAndKeepsNextMarkOn() {
     var state by mutableStateOf(staticState().copy(selected = null, flags = 0, totalFlags = 0, counting = true))
     compose.setContent {
-      ReviewContent(state, {}, { _, _ -> }, { _, _ -> }, {}, {}, {}, { _, _ -> }, {}, {})
+      ReviewContent(state, {}, { _, _ -> }, { _, _ -> }, {}, {}, {}, { _, _ -> }, {}, {}, {})
     }
     val counting = "${context.getString(R.string.review_page_of, 2, 4)} · ${string(R.string.review_counting_flags)}"
     compose.onNodeWithTag("review-status").assert(SemanticsMatcher.expectValue(SemanticsProperties.Text, listOf(AnnotatedString(counting))))
@@ -385,7 +391,7 @@ class ReviewScreenTest {
     var state by mutableStateOf(staticState().copy(hasBook = true, rewrite = RewriteState.RUNNING, rewriteStoppable = true))
     compose.setContent {
       // The device's own window, so the bar at the top is on screen.
-      ReviewContent(state, {}, { _, _ -> }, { _, _ -> }, {}, {}, {}, { _, _ -> }, {}, {})
+      ReviewContent(state, {}, { _, _ -> }, { _, _ -> }, {}, {}, {}, { _, _ -> }, {}, {}, {})
     }
     compose.onNodeWithTag("review-rewriting").assertIsDisplayed()
     compose.onNodeWithTag("review-rewrite-cancel").assertIsDisplayed()
@@ -417,6 +423,7 @@ class ReviewScreenTest {
         onEditLine = { _, _ -> },
         onNextFlag = {},
         onGoToPage = {},
+        onAddWordToDictionary = {},
         onGetWordList = if (offer) ({ opened++ }) else null,
       )
     }
@@ -441,7 +448,7 @@ class ReviewScreenTest {
       CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale = 2f)) {
         Box(
           Modifier.size(360.dp, 740.dp),
-        ) { ReviewContent(staticState(), {}, { _, _ -> }, { _, _ -> }, {}, {}, {}, { _, _ -> }, {}, {}) }
+        ) { ReviewContent(staticState(), {}, { _, _ -> }, { _, _ -> }, {}, {}, {}, { _, _ -> }, {}, {}, {}) }
       }
     }
     for (tag in listOf("review-status", "review-next-flag")) {
