@@ -2,17 +2,12 @@ package dev.davidv.translator.library.scan.review
 
 import android.widget.Toast
 import androidx.compose.foundation.Canvas
-import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.platform.LocalSoftwareKeyboardController
-import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -32,11 +27,13 @@ import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
@@ -90,6 +87,8 @@ import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -111,6 +110,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -298,24 +298,25 @@ internal fun ReviewContent(
             style = MaterialTheme.typography.bodyLarge,
             modifier = Modifier.padding(16.dp).testTag("review-missing"),
           )
-        else -> BoxWithConstraints(Modifier.fillMaxSize()) {
-          // While the keyboard is up the header shrinks to its status line and a "Close keyboard"
-          // button, so the line editor and its Apply button keep room above the keyboard at large
-          // font sizes. On a short window (a phone held sideways) the header and "Update PDF" share
-          // one row, so the page and its text keep most of the height.
-          val mode =
-            when {
-              typing -> HeaderMode.TYPING
-              maxHeight + keyboard < SHORT_WINDOW -> HeaderMode.ONE_ROW
-              else -> HeaderMode.FULL
+        else ->
+          BoxWithConstraints(Modifier.fillMaxSize()) {
+            // While the keyboard is up the header shrinks to its status line and a "Close keyboard"
+            // button, so the line editor and its Apply button keep room above the keyboard at large
+            // font sizes. On a short window (a phone held sideways) the header and "Update PDF" share
+            // one row, so the page and its text keep most of the height.
+            val mode =
+              when {
+                typing -> HeaderMode.TYPING
+                maxHeight + keyboard < SHORT_WINDOW -> HeaderMode.ONE_ROW
+                else -> HeaderMode.FULL
+              }
+            Column(Modifier.fillMaxSize()) {
+              ReviewHeader(state, onNextFlag, onGoToPage, mode, onUpdatePdf, onCancelRewrite)
+              if (mode == HeaderMode.FULL) RewriteBar(state, onUpdatePdf, onCancelRewrite)
+              HorizontalDivider()
+              ReviewPanes(state, typing, keyboard, onSelectBox, onSelectWord, onCorrect, onAddToDictionary, onPick, onEditLine, onReplaceWord, onGetWordList)
             }
-          Column(Modifier.fillMaxSize()) {
-            ReviewHeader(state, onNextFlag, onGoToPage, mode, onUpdatePdf, onCancelRewrite)
-            if (mode == HeaderMode.FULL) RewriteBar(state, onUpdatePdf, onCancelRewrite)
-            HorizontalDivider()
-            ReviewPanes(state, typing, keyboard, onSelectBox, onSelectWord, onCorrect, onAddToDictionary, onPick, onEditLine, onReplaceWord, onGetWordList)
           }
-        }
       }
     }
   }
@@ -351,42 +352,42 @@ private fun ReviewPanes(
   onReplaceWord: (String) -> Unit,
   onGetWordList: (() -> Unit)?,
 ) {
-          // The arrangement follows the window without the keyboard, so typing never turns a
-          // portrait screen into side by side.
-          BoxWithConstraints(Modifier.fillMaxSize()) {
-            val sideBySide = splitsSideBySide(maxWidth.value, maxHeight.value + keyboard.value)
-            // Stacked, the page image gives up most of its height while the keyboard is up.
-            val imageShare = if (typing && !sideBySide) IMAGE_SHARE_TYPING else IMAGE_SHARE
-            // Both arrangements place the same two panes from the same call site, so a rotation that
-            // switches between them keeps the panes' saved state (an open line editor, typed text).
-            Layout(
-              content = {
-                PageImagePane(state, onSelectBox, Modifier)
-                TextPane(state, onSelectWord, onCorrect, onAddToDictionary, onPick, onEditLine, onReplaceWord, onGetWordList, Modifier)
-              },
-              modifier = Modifier.fillMaxSize().testTag(if (sideBySide) "review-side-by-side" else "review-stacked"),
-            ) { measurables, constraints ->
-              val width = constraints.maxWidth
-              val height = constraints.maxHeight
-              if (sideBySide) {
-                val first = (width * imageShare).toInt()
-                val image = measurables[0].measure(Constraints.fixed(first, height))
-                val text = measurables[1].measure(Constraints.fixed(width - first, height))
-                layout(width, height) {
-                  image.place(0, 0)
-                  text.place(first, 0)
-                }
-              } else {
-                val first = (height * imageShare).toInt()
-                val image = measurables[0].measure(Constraints.fixed(width, first))
-                val text = measurables[1].measure(Constraints.fixed(width, height - first))
-                layout(width, height) {
-                  image.place(0, 0)
-                  text.place(0, first)
-                }
-              }
-            }
-          }
+  // The arrangement follows the window without the keyboard, so typing never turns a
+  // portrait screen into side by side.
+  BoxWithConstraints(Modifier.fillMaxSize()) {
+    val sideBySide = splitsSideBySide(maxWidth.value, maxHeight.value + keyboard.value)
+    // Stacked, the page image gives up most of its height while the keyboard is up.
+    val imageShare = if (typing && !sideBySide) IMAGE_SHARE_TYPING else IMAGE_SHARE
+    // Both arrangements place the same two panes from the same call site, so a rotation that
+    // switches between them keeps the panes' saved state (an open line editor, typed text).
+    Layout(
+      content = {
+        PageImagePane(state, onSelectBox, Modifier)
+        TextPane(state, onSelectWord, onCorrect, onAddToDictionary, onPick, onEditLine, onReplaceWord, onGetWordList, Modifier)
+      },
+      modifier = Modifier.fillMaxSize().testTag(if (sideBySide) "review-side-by-side" else "review-stacked"),
+    ) { measurables, constraints ->
+      val width = constraints.maxWidth
+      val height = constraints.maxHeight
+      if (sideBySide) {
+        val first = (width * imageShare).toInt()
+        val image = measurables[0].measure(Constraints.fixed(first, height))
+        val text = measurables[1].measure(Constraints.fixed(width - first, height))
+        layout(width, height) {
+          image.place(0, 0)
+          text.place(first, 0)
+        }
+      } else {
+        val first = (height * imageShare).toInt()
+        val image = measurables[0].measure(Constraints.fixed(width, first))
+        val text = measurables[1].measure(Constraints.fixed(width, height - first))
+        layout(width, height) {
+          image.place(0, 0)
+          text.place(0, first)
+        }
+      }
+    }
+  }
 }
 
 /**
