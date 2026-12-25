@@ -33,6 +33,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -53,6 +54,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
@@ -198,55 +200,124 @@ fun TranslationField(
       }
     },
     body = {
-      Column(
-        modifier =
-          Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState()),
-      ) {
-        AndroidView(
-          modifier = Modifier.fillMaxWidth(),
-          factory = { context ->
-            DottedUnderlineTextView(context).apply {
-              this.tag = "output_textview_tag"
-              this.contentDescription = context.getString(R.string.a11y_output_textview)
-              this.text = text?.translated ?: ""
-              this.textSize = fontSize
-              this.setTextColor(textColor)
-              this.setTextIsSelectable(true)
-              this.customSelectionActionModeCallback = actionModeCallback
-              this.customInsertionActionModeCallback = actionModeCallback
-              this.underlineRanges = underlineRanges
-              this.wordHighlightColor = highlightColor
-              this.highlightRange = highlightRange
-              this.wordTapListener = onWordTap
-              this.wordTapMode = tapMode != OutputTapMode.None
-              actionModeCallback.setTextView(this)
-            }
-          },
-          update = { textView ->
-            textView.text = text?.translated ?: ""
-            textView.textSize = fontSize
-            textView.wordTapListener = onWordTap
-            // Toggle selection off/on before re-applying the selection callback,
-            // since leaving the mode re-enables selection.
-            textView.wordTapMode = tapMode != OutputTapMode.None
-            textView.customSelectionActionModeCallback = actionModeCallback
-            textView.underlineRanges = underlineRanges
-            textView.wordHighlightColor = highlightColor
-            textView.highlightRange = highlightRange
-            actionModeCallback.setTextView(textView)
-          },
-        )
-
-        if (text?.transliterated != null) {
-          TransliterationText(
-            text = text.transliterated,
-            mainStyle = textStyle,
-            modifier = Modifier.padding(top = 8.dp, bottom = 20.dp),
+      val translated = text?.translated ?: ""
+      val chunks = remember(translated) { outputChunks(translated) }
+      if (chunks.size <= 1) {
+        Column(
+          modifier =
+            Modifier
+              .fillMaxSize()
+              .verticalScroll(rememberScrollState()),
+        ) {
+          OutputTextView(
+            text = translated,
+            fontSize = fontSize,
+            textColor = textColor,
+            highlightColor = highlightColor,
+            underlineRanges = underlineRanges,
+            highlightRange = highlightRange,
+            tapMode = tapMode,
+            onWordTap = onWordTap,
+            actionModeCallback = actionModeCallback,
           )
+
+          if (text?.transliterated != null) {
+            TransliterationText(
+              text = text.transliterated,
+              mainStyle = textStyle,
+              modifier = Modifier.padding(top = 8.dp, bottom = 20.dp),
+            )
+          }
+        }
+      } else {
+        // A long translation in pieces: the list lays out only the pieces on screen. Offsets
+        // into the whole text (word taps, selections, underlines, the highlight) are moved
+        // into and out of each piece, so callers keep working with whole-text offsets.
+        LazyColumn(modifier = Modifier.fillMaxSize().testTag(OUTPUT_CHUNKS_TAG)) {
+          items(chunks.size) { index ->
+            val chunk = chunks[index]
+            val offset = chunk.first
+            val chunkCallback =
+              remember(onDictionaryLookup, onAlternatives, hasAlternatives, offset) {
+                DictionaryActionModeCallback(
+                  context,
+                  onDictionaryLookup,
+                  onAlternatives?.let { alternatives -> { start: Int, end: Int -> alternatives(start + offset, end + offset) } },
+                  hasAlternatives?.let { check -> { start: Int, end: Int -> check(start + offset, end + offset) } },
+                )
+              }
+            OutputTextView(
+              text = translated.substring(chunk),
+              fontSize = fontSize,
+              textColor = textColor,
+              highlightColor = highlightColor,
+              underlineRanges = underlineRanges.mapNotNull { it.shiftedInto(chunk) },
+              highlightRange = highlightRange?.shiftedInto(chunk),
+              tapMode = tapMode,
+              onWordTap = onWordTap?.let { tap -> { at: Int -> tap(at + offset) } },
+              actionModeCallback = chunkCallback,
+            )
+          }
+          if (text?.transliterated != null) {
+            item {
+              TransliterationText(
+                text = text.transliterated,
+                mainStyle = textStyle,
+                modifier = Modifier.padding(top = 8.dp, bottom = 20.dp),
+              )
+            }
+          }
         }
       }
+    },
+  )
+}
+
+/** The selectable output text view with the word-tap, underline and highlight hooks of [TranslationField]. */
+@Composable
+private fun OutputTextView(
+  text: String,
+  fontSize: Float,
+  textColor: Int,
+  highlightColor: Int,
+  underlineRanges: List<IntRange>,
+  highlightRange: IntRange?,
+  tapMode: OutputTapMode,
+  onWordTap: ((Int) -> Unit)?,
+  actionModeCallback: DictionaryActionModeCallback,
+) {
+  AndroidView(
+    modifier = Modifier.fillMaxWidth(),
+    factory = { context ->
+      DottedUnderlineTextView(context).apply {
+        this.tag = "output_textview_tag"
+        this.contentDescription = context.getString(R.string.a11y_output_textview)
+        this.text = text
+        this.textSize = fontSize
+        this.setTextColor(textColor)
+        this.setTextIsSelectable(true)
+        this.customSelectionActionModeCallback = actionModeCallback
+        this.customInsertionActionModeCallback = actionModeCallback
+        this.underlineRanges = underlineRanges
+        this.wordHighlightColor = highlightColor
+        this.highlightRange = highlightRange
+        this.wordTapListener = onWordTap
+        this.wordTapMode = tapMode != OutputTapMode.None
+        actionModeCallback.setTextView(this)
+      }
+    },
+    update = { textView ->
+      textView.text = text
+      textView.textSize = fontSize
+      textView.wordTapListener = onWordTap
+      // Toggle selection off/on before re-applying the selection callback,
+      // since leaving the mode re-enables selection.
+      textView.wordTapMode = tapMode != OutputTapMode.None
+      textView.customSelectionActionModeCallback = actionModeCallback
+      textView.underlineRanges = underlineRanges
+      textView.wordHighlightColor = highlightColor
+      textView.highlightRange = highlightRange
+      actionModeCallback.setTextView(textView)
     },
   )
 }
