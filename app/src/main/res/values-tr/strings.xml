@@ -92,6 +92,11 @@
     <string name="settings_adblock_support">Reklam engelleme</string>
     <string name="settings_about_get_help">Yardım al / sorun bildir</string>
     <string name="settings_logs_copied">Uygulama günlükleri panoya kopyalandı</string>
+    <string name="settings_help_title">Yardım al</string>
+    <string name="settings_help_logs_public">Uygulama günlükleri sorunu bulmaya yardım eder. Günlükler panoya kopyalanır ve sorun sayfası açılır. Sorun sayfası herkese açıktır: oraya yapıştırdığınızı herkes okuyabilir. Yapıştırmadan önce günlüklere göz atın.</string>
+    <string name="settings_help_copy_and_open">Günlükleri kopyala, sayfayı aç</string>
+    <string name="settings_help_open_only">Sayfayı günlüksüz aç</string>
+    <string name="settings_help_cancel">Vazgeç</string>
     <string name="settings_about_source">Kaynak kod</string>
     <string name="settings_about_upstream">Dayandığı uygulama: Offline Translator (David Ventura)</string>
     <string name="settings_about_support_upstream">Özgün geliştiriciyi destekle (David Ventura)</string>

@@ -123,6 +123,7 @@ import dev.davidv.translator.library.scan.lexicon.UserLexicon
 import dev.davidv.translator.localizedName
 import dev.davidv.translator.singleScript
 import dev.davidv.translator.ui.components.AppCard
+import dev.davidv.translator.ui.components.GetHelpDialog
 import dev.davidv.translator.ui.theme.LocalAppSurfaces
 import dev.davidv.translator.ui.theme.TranslatorTheme
 import kotlinx.coroutines.Dispatchers
@@ -709,6 +710,7 @@ fun SettingsScreen(
 ) {
   val context = LocalContext.current
   var showPermissionDialog by remember { mutableStateOf(false) }
+  var showGetHelp by remember { mutableStateOf(false) }
   var showNarrationSettings by rememberSaveable { mutableStateOf(false) }
   val accessibilityServiceShipped = BuildConfig.HAS_ACCESSIBILITY_SERVICE && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
   var accessibilityServiceOffered by remember { mutableStateOf(accessibilityServiceShipped && isAccessibilityServiceOffered(context)) }
@@ -1447,15 +1449,28 @@ fun SettingsScreen(
       AboutCard(
         onHowToUse = onHowToUse,
         onLicenses = onLicenses,
-        onGetHelp = {
-          val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-          clipboard.setPrimaryClip(ClipData.newPlainText("App logs", captureAppLogs()))
-          Toast.makeText(context, context.getString(R.string.settings_logs_copied), Toast.LENGTH_SHORT).show()
-          openLink(context, AboutLinks.ISSUES)
-        },
+        onGetHelp = { showGetHelp = true },
         onOpenLink = { url -> openLink(context, url) },
       )
     }
+  }
+
+  // The logs go to a public page only after the reader has been told so.
+  if (showGetHelp) {
+    GetHelpDialog(
+      onCopyAndOpen = {
+        showGetHelp = false
+        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        clipboard.setPrimaryClip(ClipData.newPlainText("App logs", captureAppLogs()))
+        Toast.makeText(context, context.getString(R.string.settings_logs_copied), Toast.LENGTH_SHORT).show()
+        openLink(context, AboutLinks.ISSUES)
+      },
+      onOpenOnly = {
+        showGetHelp = false
+        openLink(context, AboutLinks.ISSUES)
+      },
+      onDismiss = { showGetHelp = false },
+    )
   }
 
   // Permission explanation dialog
