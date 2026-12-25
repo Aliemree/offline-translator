@@ -283,6 +283,13 @@ def test_pack_licence_is_strictest_source_licence():
     assert ms.pack_licence(["CC-BY-4.0", "CC-BY-SA-4.0", "public-domain"]) == "CC-BY-SA-4.0"
 
 
+@pytest.mark.parametrize("licence", ["CC-BY-NC-4.0", "CC-BY-NC-SA-4.0", "CC-BY-ND-4.0", "unknown",
+                                     "All rights reserved", "CC-BY-SA-3.0"])
+def test_pack_licence_rejects_a_licence_outside_the_allow_list(licence):
+    with pytest.raises(SystemExit):
+        ms.pack_licence(["public-domain", licence])
+
+
 def test_own_data_record_url_does_not_name_a_branch():
     rec = ms.own_data_record(ms.CLOSED, TOOLS / "closed_class.tsv", "closed-class list")
     assert "/blob/" not in rec["url"] and "develop" not in rec["url"]
@@ -803,6 +810,28 @@ def test_langid_model_ships_with_its_scale_and_training_sources(tmp_path):
     text = (out / "LICENSES/SOURCES.txt").read_text(encoding="utf-8")
     assert "langid.bin" in text and training[0]["title"] in text
 
+
+
+@pytest.mark.parametrize("training", [
+    {"id": "wikipedia-fa-nc", "title": "NC metin", "license": "CC-BY-NC-SA-4.0",
+     "url": "https://example.invalid", "sha256": "ab" * 32},
+    {"id": "<wikt>", "title": "Vikisözlük, başka lisansla", "license": "CC-BY-4.0",
+     "url": "https://tr.wiktionary.org", "sha256": "cd" * 32},
+])
+def test_langid_training_source_outside_the_audit_stops_the_build(tmp_path, training):
+    """A training record under a licence the pack cannot carry, or one that
+    reuses a catalog id under another licence, never reaches the pack."""
+    training = dict(training)
+    if training["id"] == "<wikt>":
+        training["id"] = ms.WIKTIONARY
+    model = tmp_path / "langid.bin"
+    model.write_bytes(b"OTAI" + bytes(20))
+    (tmp_path / "langid.bin.json").write_text(json.dumps({"langidScale": 0.125}), encoding="utf-8")
+    result = merge(wiktionary=[{"arabic": "کتاب", "latin": "kitâb", "gloss": "kitap", "origin": "AR"}])
+    sources = json.loads((TOOLS / "sources.json").read_text(encoding="utf-8"))
+    with pytest.raises(SystemExit):
+        ms.write_build_input(result, sources, tmp_path / "out", created="2026-12-25",
+                             suffixes=TOOLS / "suffixes.tsv", langid=model, langid_sources=[training])
 
 def test_no_langid_means_no_model_entry(tmp_path):
     wikt = [{"arabic": "کتاب", "latin": "kitâb", "gloss": "kitap", "origin": "AR"}]

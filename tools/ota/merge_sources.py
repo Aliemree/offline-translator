@@ -549,6 +549,12 @@ def write_build_input(result: MergeResult, sources: dict, out: Path, created: st
                   key=lambda s: (TIER[s], s))
     model_sources = list(langid_sources or []) if langid else []
     for rec in model_sources:
+        known = catalog.get(rec["id"])
+        # A training record may name a lexicon source only under that source's
+        # own licence; otherwise the audited sources.json record would hide it.
+        if known is not None and known["license"] != rec["license"]:
+            raise SystemExit(f"training source {rec['id']!r} clashes with the catalog record "
+                             f"({rec['license']} vs {known['license']})")
         catalog.setdefault(rec["id"], rec)
     missing = [s for s in used if s not in catalog]
     if missing:
@@ -650,14 +656,19 @@ def write_build_input(result: MergeResult, sources: dict, out: Path, created: st
     return pack
 
 
+PACK_LICENCE_RANK = {"public-domain": 0, "CC0-1.0": 0, "CC-BY-4.0": 1, "CC-BY-SA-4.0": 2}
+
+
 def pack_licence(licences: list[str]) -> str:
     """The strictest of `licences`: CC-BY-SA-4.0 over CC-BY-4.0 over public
-    domain (the builder's allow-list)."""
-    if any(lic.startswith("CC-BY-SA") for lic in licences):
-        return "CC-BY-SA-4.0"
-    if any(lic.startswith("CC-BY") for lic in licences):
-        return "CC-BY-4.0"
-    return "public-domain"
+    domain. Only the exact ids in PACK_LICENCE_RANK are accepted; any other
+    licence (NonCommercial, NoDerivatives, unknown) stops the build, because the
+    pack can neither carry nor relicense it."""
+    unknown = sorted({lic for lic in licences if lic not in PACK_LICENCE_RANK})
+    if unknown:
+        raise SystemExit(f"licence not allowed in a lexicon pack: {unknown}")
+    rank = max((PACK_LICENCE_RANK[lic] for lic in licences), default=0)
+    return {0: "public-domain", 1: "CC-BY-4.0", 2: "CC-BY-SA-4.0"}[rank]
 
 
 def own_data_record(source_id: str, path: Path, what: str) -> dict:
