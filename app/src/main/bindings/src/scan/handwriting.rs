@@ -560,24 +560,28 @@ fn page_lines(boxes: &[DetectedTextBox], binary: &GrayImage) -> Vec<LineBox> {
 /// pair's line frame) by more than `MERGE_OVERLAP` times the smaller of the
 /// line height and the two heights.
 ///
-/// A box under half the width-weighted median height of the boxes it
-/// shares a row with is small (a comma, an i-dot, a speck, a small
-/// inserted word, an x-height word beside tall ones); the other boxes are
-/// lines. Each line links to its nearest row-sharing line on the right;
-/// linked lines form one row. The link is dropped only when that line's own
-/// nearest left line is another line clearly on a different row from this
-/// one (no overlap across, more than a line height apart): a tall box
-/// beside two lines (a drawing, a stamp, two unsplit lines) then joins only
-/// the nearer of them instead of chaining their rows together. A small box
-/// joins the row of the line it overlaps most across (the upper one on a
-/// tie), so a mark in the band where two rows touch neither joins the rows
-/// nor takes the place of a word's link to the next word. Small boxes that
-/// share a row with no line link to each other by the same rule.
+/// A box over `SPLIT_HEIGHT` line heights is tall (a drawing, a stamp, a
+/// photo, unsplit lines). A box under half the width-weighted median height
+/// of the boxes it shares a row with, tall boxes left out, is small (a
+/// comma, an i-dot, a speck, a small inserted word, an x-height word beside
+/// tall ones); the other boxes are lines. So a drawing beside short rows
+/// leaves their words lines. Each line links to its nearest row-sharing
+/// line on the right; linked lines form one row. The link is dropped only
+/// when that line's own nearest left line is another line clearly on a
+/// different row from this one (no overlap across, more than a line height
+/// apart): a tall box beside two lines then joins only the nearer of them
+/// instead of chaining their rows together. A small box joins the row of
+/// the line it overlaps most across (the upper one on a tie), a line that
+/// is not tall before a tall one, so a mark in the band where two rows
+/// touch neither joins the rows nor takes the place of a word's link to the
+/// next word, and a mark beside a stamp stays in its own row. Small boxes
+/// that share a row with no line link to each other by the same rule.
 ///
-/// Rows run top to bottom by the mean centre height of their lines (of all
-/// their boxes when they hold none), boxes in a row left to right. The
-/// final sort compares plain keys (row height, row, centre x), so it is a
-/// total order.
+/// Rows run top to bottom by the mean centre height of their lines that
+/// are not tall (of all their boxes when they hold none), so a tall box
+/// that joins a row does not move the row past its neighbours. Boxes in a
+/// row run left to right. The final sort compares plain keys (row height,
+/// row, centre x), so it is a total order.
 fn reading_order(lines: Vec<LineBox>) -> Vec<LineBox> {
     let n = lines.len();
     if n < 2 {
@@ -600,9 +604,10 @@ fn reading_order(lines: Vec<LineBox>) -> Vec<LineBox> {
                 .collect()
         })
         .collect();
+    let tall: Vec<bool> = heights.iter().map(|&h| h > SPLIT_HEIGHT * line_h).collect();
     let small: Vec<bool> = (0..n)
         .map(|i| {
-            let near = (0..n).filter(|&j| j == i || shares[i][j]);
+            let near = (0..n).filter(|&j| j == i || (shares[i][j] && !tall[j]));
             heights[i] < 0.5 * weighted_median(near.map(|j| (heights[j], frames[j].width)))
         })
         .collect();
@@ -644,8 +649,9 @@ fn reading_order(lines: Vec<LineBox>) -> Vec<LineBox> {
             .filter(|&j| is_line[j] && shares[i][j])
             .max_by(|&p, &q| {
                 let (gp, gq) = (&geometry[i][p], &geometry[i][q]);
-                gp.overlap
-                    .total_cmp(&gq.overlap)
+                tall[q]
+                    .cmp(&tall[p])
+                    .then(gp.overlap.total_cmp(&gq.overlap))
                     .then(gq.across.total_cmp(&gp.across))
                     .then(q.cmp(&p))
             });
@@ -660,7 +666,7 @@ fn reading_order(lines: Vec<LineBox>) -> Vec<LineBox> {
     let mut row_sum: Vec<(f32, u32, f32, u32)> = vec![(0.0, 0, 0.0, 0); n];
     for (i, b) in boxes.iter().enumerate() {
         let sum = &mut row_sum[rows.root(i)];
-        if is_line[i] {
+        if is_line[i] && !tall[i] {
             sum.0 += b.cy;
             sum.1 += 1;
         }
@@ -2570,6 +2576,74 @@ mod tests {
             let at = format!("seed {seed}");
             assert_word_order(&boxes, &paper(2480, 400), &expected, &at);
         }
+    }
+
+    #[test]
+    fn large_box_beside_word_rows_keeps_their_rows() {
+        // A drawing or photo box at the left, as tall as six rows of two
+        // 250 px words standing to its right. Words carry `row * 10 + word`
+        // as their score, the drawing 1000.
+        let expected: Vec<u32> = (0..6)
+            .flat_map(|row| (0..2).map(move |word| row * 10 + word))
+            .collect();
+        for (w, h) in [(800.0f32, 500.0f32), (1200.0, 600.0)] {
+            let mut boxes = vec![tilted(100.0 + w / 2.0, 400.0, w, h, 0.0, 1000.0)];
+            for row in 0..6 {
+                for word in 0..2 {
+                    let cx = 100.0 + w + 225.0 + word as f32 * 400.0;
+                    let cy = 175.0 + row as f32 * 90.0;
+                    let id = (row * 10 + word) as f32;
+                    boxes.push(tilted(cx, cy, 250.0, 60.0, 0.0, id));
+                }
+            }
+            let at = format!("drawing {w} x {h}");
+            assert_word_order(&boxes, &paper(2480, 900), &expected, &at);
+        }
+    }
+
+    #[test]
+    fn stamp_beside_line_boxes_keeps_their_rows() {
+        // A 700 x 450 px stamp at the left, five line boxes to its right
+        // (one per row, 400-1300 px wide, starting at x 900-960, 55-80 px
+        // tall, rows 90 px apart with up to 8 px of drift) and two full rows
+        // below it. Lines carry their row as the score, the stamp 1000.
+        let expected: Vec<u32> = (0..7).collect();
+        for seed in 0..200u32 {
+            let mut r = seed.wrapping_mul(2_654_435_761).wrapping_add(7);
+            let mut rnd = || {
+                r ^= r << 13;
+                r ^= r >> 17;
+                r ^= r << 5;
+                (r % 1000) as f32 / 1000.0
+            };
+            let mut boxes = vec![tilted(400.0, 400.0, 700.0, 450.0, 0.0, 1000.0)];
+            for row in 0..7 {
+                let cy = 220.0 + row as f32 * 90.0 + (rnd() - 0.5) * 16.0;
+                let h = 55.0 + rnd() * 25.0;
+                let (left, w) = if row < 5 {
+                    (900.0 + rnd() * 60.0, 400.0 + rnd() * 900.0)
+                } else {
+                    (60.0 + rnd() * 40.0, 2200.0)
+                };
+                boxes.push(tilted(left + w / 2.0, cy, w, h, 0.0, row as f32));
+            }
+            let at = format!("seed {seed}");
+            assert_word_order(&boxes, &paper(2480, 1000), &expected, &at);
+        }
+    }
+
+    #[test]
+    fn mark_beside_a_stamp_joins_its_own_row() {
+        // A comma-size mark after the fourth of five lines that stand to the
+        // right of a stamp: the mark ends the fourth row, not the row the
+        // stamp joins. Lines score `row * 10`, the mark 31, the stamp 1000.
+        let mut boxes = vec![tilted(400.0, 400.0, 700.0, 450.0, 0.0, 1000.0)];
+        for row in 0..5 {
+            let cy = 220.0 + row as f32 * 90.0;
+            boxes.push(tilted(1400.0, cy, 900.0, 70.0, 0.0, (row * 10) as f32));
+        }
+        boxes.push(tilted(2100.0, 500.0 + 20.0, 14.0, 16.0, 0.0, 31.0));
+        assert_word_order(&boxes, &paper(2480, 900), &[0, 10, 20, 30, 31, 40], "mark");
     }
 
     #[test]
