@@ -219,11 +219,12 @@ def redhouse_source(page: str) -> str:
 
 
 def select_holdout(candidates: list[dict], n: int, seed: int) -> tuple[set[str], list[dict]]:
-    """`n` distinct one-word headwords of `candidates`, drawn by `seed`,
-    and every candidate row under them."""
+    """`n` distinct one-word headwords of at least two letters (letter
+    names are no test of reading) of `candidates`, drawn by `seed`, and
+    every candidate row under them."""
     by_key: dict[str, list[dict]] = {}
     for r in candidates:
-        if " " not in r["arabic"].strip() and r["arabic"].strip():
+        if " " not in r["arabic"].strip() and len(match_key(r["arabic"])) >= 2:
             by_key.setdefault(leak_key(r["arabic"]), []).append(r)
     keys = sorted(by_key)
     chosen = sorted(random.Random(seed).sample(keys, min(n, len(keys)))) if n > 0 else []

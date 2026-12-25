@@ -95,6 +95,15 @@ def test_holdout_from_wiktionary_when_asked():
     assert len(result.entries) == 5 + 20
 
 
+def test_holdout_skips_one_letter_headwords():
+    wikt = [{"arabic": "آ", "latin": "medli elif", "gloss": "", "origin": ""},
+            {"arabic": "ب", "latin": "be", "gloss": "", "origin": ""},
+            {"arabic": "کتاب", "latin": "kitâb", "gloss": "", "origin": ""}]
+    result = ms.merge(redhouse=[], wiktionary=wikt, fallback=[], latin_counts={}, o2t={},
+                      kamus={}, holdout=10, seed=24, holdout_source="wiktionary")
+    assert [r["arabic"] for r in result.holdout] == ["کتاب"]
+
+
 def test_freq_formula_matches_spec():
     assert ms.freq(0) == 0
     assert ms.freq(1) == round(1000 * math.log(2))
