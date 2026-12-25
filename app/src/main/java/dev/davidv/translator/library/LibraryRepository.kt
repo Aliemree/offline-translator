@@ -19,8 +19,11 @@ import dev.davidv.translator.library.pdf.PdfOpener
 import dev.davidv.translator.library.scan.session.ScanFiles
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
@@ -28,6 +31,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONException
 import org.json.JSONObject
 import java.io.File
@@ -53,8 +57,13 @@ class LibraryRepository(
   private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
   private val documentTitle: (File) -> String? = { null },
   private val importLimitBytes: Long = MAX_IMPORT_BYTES,
+  private val importStepTimeoutMs: Long = IMPORT_STEP_TIMEOUT_MS,
 ) {
   private val bookDao get() = db.bookDao()
+
+  // Runs the native import steps that cannot be interrupted (cover drawing, title reading); an
+  // import that stops waiting for one leaves it here to finish and release its resources.
+  private val importSteps = CoroutineScope(SupervisorJob() + ioDispatcher)
 
   /** Serializes whole imports and orphan cleanup so cleanup never sees an import's uncommitted files. */
   private val storageLock = Mutex()
@@ -124,11 +133,14 @@ class LibraryRepository(
         is PdfOpenResult.PasswordProtected -> return ImportResult.PasswordProtected
         is PdfOpenResult.Unreadable, is PdfOpenResult.Empty -> return ImportResult.Unreadable
         is PdfOpenResult.Opened -> {
-          opened.document.use { document ->
-            pageCount = document.pageCount
-            hasCover = renderCover(document::renderPage, cover)
-          }
-          metadataTitle = documentTitle(tmp)
+          val document = opened.document
+          pageCount = document.pageCount
+          // A cover or title that is not ready in time is left out; the book is added without it.
+          // The step owns the document from here and closes it when its native call returns.
+          val coverStep = importSteps.async { document.use { renderCover(it::renderPage, cover) } }
+          hasCover = withTimeoutOrNull(importStepTimeoutMs) { coverStep.await() } ?: false
+          val titleStep = importSteps.async { documentTitle(tmp) }
+          metadataTitle = withTimeoutOrNull(importStepTimeoutMs) { titleStep.await() }
         }
       }
 

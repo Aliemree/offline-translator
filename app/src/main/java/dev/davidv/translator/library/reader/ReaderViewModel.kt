@@ -118,6 +118,9 @@ class ReaderViewModel(
   private var debounceJob: Job? = null
   private val writeMutex = Mutex()
 
+  private val guardLock = Any()
+  private var closed = false
+
   init {
     viewModelScope.launch { load() }
   }
@@ -140,7 +143,13 @@ class ReaderViewModel(
   private suspend fun loadDocument() {
     val book = repository.book(bookId)
     // Stored before the PDF is parsed: a native crash while opening or drawing leaves it behind.
-    openGuard?.let { guard -> withContext(Dispatchers.IO) { guard.markOpening(bookId) } }
+    // The flag is written under [guardLock] and never after onCleared, so a reader closed while
+    // this write was on its way leaves no flag behind.
+    openGuard?.let { guard ->
+      withContext(Dispatchers.IO) {
+        synchronized(guardLock) { if (!closed) guard.markOpening(bookId) }
+      }
+    }
     val opened = documents.acquire(bookId)
     if (book == null || opened !is PdfOpenResult.Opened) {
       // The row can vanish between the two reads; a lease taken for it is released.
@@ -296,7 +305,10 @@ class ReaderViewModel(
    * [persistScope]. The lease is released last; the UI that rendered from it is gone by now.
    */
   override fun onCleared() {
-    openGuard?.markClosed(bookId)
+    synchronized(guardLock) {
+      closed = true
+      openGuard?.markClosed(bookId)
+    }
     flushPosition()
     document?.close()
     document = null

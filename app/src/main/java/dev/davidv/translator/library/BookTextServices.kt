@@ -15,6 +15,7 @@ import dev.davidv.translator.library.scan.recognize.PrintedRecognizer
 import dev.davidv.translator.library.scan.recognize.ScanOriginMeta
 import dev.davidv.translator.library.scan.recognize.recognizerVersionOf
 import dev.davidv.translator.library.text.BookEngine
+import dev.davidv.translator.library.text.BookOutlineEntry
 import dev.davidv.translator.library.text.ChapterIndex
 import dev.davidv.translator.library.text.OcrModelPaths
 import dev.davidv.translator.library.text.PageExtractionException
@@ -36,7 +37,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
+import java.io.File
 import java.util.concurrent.CopyOnWriteArrayList
 
 /**
@@ -57,6 +60,7 @@ class BookTextServices(
   private val ottomanDetector: OttomanDetector? = null,
   val heavyWork: HeavyWorkQueue = HeavyWorkQueue(),
   private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+  private val openGuard: OpenGuard? = null,
 ) {
   val documents = SharedDocuments(library::open)
 
@@ -109,13 +113,34 @@ class BookTextServices(
    * @throws PageExtractionException when the book is not in the library.
    */
   suspend fun chapterIndex(bookId: String): ChapterIndex =
-    chapters.get(bookId) {
-      val book = library.book(bookId) ?: throw PageExtractionException("book $bookId is not in the library")
-      val file = library.bookFile(book)
-      withContext(ioDispatcher) {
-        ChapterIndex.read(engine, file, book.pageCount) { Log.w(TAG, "Outline of book $bookId could not be read", it) }
+    try {
+      chapters.get(bookId) {
+        val book = library.book(bookId) ?: throw PageExtractionException("book $bookId is not in the library")
+        val file = library.bookFile(book)
+        runInterruptible(ioDispatcher) {
+          try {
+            ChapterIndex(outlineOf(bookId, file), book.pageCount)
+          } catch (e: PageExtractionException) {
+            // A read that ran out of time is not kept: the book may have chapters once the engine is free.
+            if (e.timedOut) throw e
+            Log.w(TAG, "Outline of book $bookId could not be read", e)
+            ChapterIndex(emptyList(), book.pageCount)
+          }
+        }
       }
+    } catch (e: PageExtractionException) {
+      if (!e.timedOut) throw e
+      Log.w(TAG, "Outline of book $bookId timed out", e)
+      ChapterIndex(emptyList(), 0)
     }
+
+  private fun outlineOf(
+    bookId: String,
+    file: File,
+  ): List<BookOutlineEntry> {
+    val guard = openGuard ?: return engine.outline(file)
+    return guard.duringNativeWork(bookId) { engine.outline(file) }
+  }
 
   /**
    * The source language of [bookId], see [BookLanguageResolver]. Pages are sampled at prefetch
@@ -281,6 +306,7 @@ class BookTextServices(
       // A scan book's text layer is the app's own recognition, so it is trusted even on short pages.
       textLayerAuthoritative = BookOrigin.of(book.origin) != BookOrigin.IMPORTED,
       catalogTextLayer = catalogTextLayer(book),
+      openGuard = openGuard,
     )
   }
 

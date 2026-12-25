@@ -123,10 +123,77 @@ class TimeLimitedBookEngineTest {
       fail("expected a time-out")
     } catch (e: PageExtractionException) {
       assertEquals(FailureReason.FILE_UNREADABLE, e.reason)
+      assertTrue(e.timedOut)
     } finally {
       release.countDown()
     }
     assertTrue(TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start) < 2_000)
+  }
+
+  @Test
+  fun theLimitCountsFromTheStartOfTheCallNotFromTheRequest() {
+    // Three OCR requests at once share the single OCR worker: 3 x 120 ms of work, each within 250 ms.
+    val limited = TimeLimitedBookEngine(HangingEngine(release, workMs = 120), extractTimeoutMs = 250, ocrTimeoutMs = 250)
+    val failures = AtomicInteger()
+    val threads =
+      List(3) {
+        Thread {
+          val page = Bitmap.createBitmap(8, 8, Bitmap.Config.ARGB_8888)
+          try {
+            limited.ocrLines(page, "tr", null)
+          } catch (e: PageExtractionException) {
+            failures.incrementAndGet()
+          }
+        }.apply { start() }
+      }
+    threads.forEach { it.join(5_000) }
+    assertEquals(0, failures.get())
+  }
+
+  @Test
+  fun callsForOneFileRunOneAtATime() {
+    val hanging = HangingEngine(release, workMs = 100)
+    val limited = TimeLimitedBookEngine(hanging, extractTimeoutMs = 300, ocrTimeoutMs = 300)
+    val failures = AtomicInteger()
+    val threads =
+      List(2) { page ->
+        Thread {
+          try {
+            limited.pageLayouts(File("a.pdf"), listOf(page))
+          } catch (e: PageExtractionException) {
+            failures.incrementAndGet()
+          }
+        }.apply { start() }
+      }
+    threads.forEach { it.join(5_000) }
+    assertEquals(0, failures.get())
+    assertEquals(2, hanging.started.get())
+    assertEquals(1, hanging.maxInFlight.get())
+  }
+
+  @Test
+  fun anInterruptedCallerStopsWaitingAtOnce() {
+    val limited = TimeLimitedBookEngine(HangingEngine(release), extractTimeoutMs = 20_000, ocrTimeoutMs = 20_000)
+    val thrown = java.util.concurrent.atomic.AtomicReference<Throwable?>()
+    val caller =
+      Thread {
+        try {
+          limited.pageLayouts(File("a.pdf"), listOf(0))
+        } catch (t: Throwable) {
+          thrown.set(t)
+        }
+      }.apply { start() }
+    try {
+      Thread.sleep(100)
+      val start = System.nanoTime()
+      caller.interrupt()
+      caller.join(2_000)
+      assertFalse(caller.isAlive)
+      assertTrue(TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start) < 1_000)
+      assertTrue("thrown: ${thrown.get()}", thrown.get() is InterruptedException)
+    } finally {
+      release.countDown()
+    }
   }
 
   @Test

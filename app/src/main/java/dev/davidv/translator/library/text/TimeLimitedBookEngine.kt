@@ -4,12 +4,9 @@ import android.graphics.Bitmap
 import dev.davidv.translator.library.EXTRACT_TIMEOUT_MS
 import dev.davidv.translator.library.OCR_TIMEOUT_MS
 import java.io.File
-import java.util.concurrent.ExecutionException
-import java.util.concurrent.FutureTask
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
-import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicInteger
 
 /** Worker threads for text extraction and outlines; OCR has a single worker of its own. */
@@ -32,7 +29,13 @@ internal fun ocrTimeoutFor(
 /**
  * Bounds the time a page may spend in text extraction ([extractTimeoutMs] per requested page) or
  * OCR ([ocrTimeoutMs], scaled by [ocrTimeoutFor]). A call over its limit fails with
- * [PageExtractionException], so the page is reported unreadable and the book stays open.
+ * [PageExtractionException] ([PageExtractionException.timedOut] set), so the page is reported
+ * unreadable and the book stays open.
+ *
+ * A limit counts from the moment the native call starts on a worker, not from the request: a
+ * call that waits for a free worker, or for an earlier call on the same file, is not charged for
+ * that wait. Calls for one file (and every OCR call) run one at a time; a later one waits for the
+ * earlier one to end or pass its limit.
  *
  * Native code cannot be interrupted, so a call over its limit keeps running on its worker thread
  * until it returns, and its result is dropped. The work in flight is therefore bounded:
@@ -41,7 +44,13 @@ internal fun ocrTimeoutFor(
  * - while an overdue call for a file still runs, every new extraction of that file fails at once,
  *   so the native reader never runs a second call beside a stuck one on the same document and a
  *   retry adds no work; the file becomes readable again when the stuck call returns;
+ * - once every worker of a lane holds an overdue call, the lane refuses all calls, queued ones
+ *   included, until one of them returns;
  * - while an overdue OCR call still runs, new OCR fails at once, before the page bitmap is copied.
+ *
+ * An interrupted caller stops waiting at once with [InterruptedException] (a coroutine caller
+ * uses `runInterruptible`, so cancelling it frees its thread); a call that already started keeps
+ * its limit and is watched by the lane until it ends.
  *
  * OCR reads a private copy of the bitmap, which the worker frees when the native call ends: the
  * caller may recycle its own bitmap as soon as this call returns. An overdue OCR call still
@@ -94,14 +103,23 @@ class TimeLimitedBookEngine(
   }
 
   /**
-   * A fixed set of worker threads plus the keys of calls that passed their limit and still run.
-   * A key with such a call is refused, and so is every key once all workers hold one.
+   * A fixed set of worker threads. Every call of a key waits until no other call of that key is
+   * queued or running within its limit; a call past its limit is overdue until it returns. A key
+   * with an overdue call is refused, and so is every key once all workers hold one.
+   *
+   * All state is guarded by [lock]; every state change wakes the waiting callers, and a waiting
+   * caller wakes by itself at the nearest deadline of a running call, so overdue calls are found
+   * even when their own caller has left.
    */
   private class Lane(
     private val name: String,
     private val workers: Int,
   ) {
-    private val lock = Any()
+    private val lock = Object()
+
+    // The call of each key that is queued or running within its limit.
+    private val active = HashMap<String, Call>()
+    private val running = HashSet<Call>()
     private val overdue = HashMap<String, Int>()
     private var overdueTotal = 0
     private val executor =
@@ -115,8 +133,8 @@ class TimeLimitedBookEngine(
       what: String,
     ) {
       synchronized(lock) {
-        if (key in overdue) throw PageExtractionException("$what: an earlier call for this file is still running", reason = reason)
-        if (overdueTotal >= workers) throw PageExtractionException("$what: every worker is held by an overdue call", reason = reason)
+        sweep()
+        refuseIfStuck(key, reason, what)
       }
     }
 
@@ -128,81 +146,132 @@ class TimeLimitedBookEngine(
       onEnd: () -> Unit = {},
       block: () -> T,
     ): T {
+      val call = Call(key, TimeUnit.MILLISECONDS.toNanos(timeoutMs), onEnd, block)
       try {
-        requireFree(key, reason, what)
-      } catch (e: PageExtractionException) {
+        synchronized(lock) {
+          while (true) {
+            sweep()
+            refuseIfStuck(key, reason, what)
+            if (key !in active) break
+            waitForChange()
+          }
+          active[key] = call
+        }
+      } catch (e: Throwable) {
         onEnd()
         throw e
       }
-      val call = Call(key, onEnd, block)
-      executor.execute(call.task)
-      return try {
-        // Null only for a call abandoned before it started, which never reaches this line.
-        @Suppress("UNCHECKED_CAST")
-        call.task.get(timeoutMs, TimeUnit.MILLISECONDS) as T
-      } catch (e: TimeoutException) {
-        abandon(call)
-        throw PageExtractionException("$what took longer than $timeoutMs ms", e, reason)
+      executor.execute(call)
+      var dropped = false
+      try {
+        synchronized(lock) {
+          while (call.state != DONE) {
+            sweep()
+            if (call.late) {
+              throw PageExtractionException("$what took longer than $timeoutMs ms", reason = reason, timedOut = true)
+            }
+            if (call.state == QUEUED && overdueTotal >= workers) {
+              dropped = drop(call)
+              throw PageExtractionException("$what: every worker is held by an overdue call", reason = reason)
+            }
+            waitForChange()
+          }
+        }
       } catch (e: InterruptedException) {
-        abandon(call)
-        Thread.currentThread().interrupt()
-        throw PageExtractionException("$what was interrupted", e, reason)
-      } catch (e: ExecutionException) {
-        // The delegate's own typed failures (missing pack, unreadable page) reach the caller unchanged.
-        throw e.cause ?: e
+        // A queued call never starts; a running one keeps its limit and is swept like any other.
+        synchronized(lock) { if (call.state == QUEUED) dropped = drop(call) }
+        throw e
+      } finally {
+        if (dropped) onEnd()
+      }
+      call.error?.let { throw it }
+      @Suppress("UNCHECKED_CAST")
+      return call.value as T
+    }
+
+    private fun refuseIfStuck(
+      key: String,
+      reason: FailureReason,
+      what: String,
+    ) {
+      if (key in overdue) throw PageExtractionException("$what: an earlier call for this file is still running", reason = reason)
+      if (overdueTotal >= workers) throw PageExtractionException("$what: every worker is held by an overdue call", reason = reason)
+    }
+
+    // Marks every running call past its deadline as overdue.
+    private fun sweep() {
+      val now = System.nanoTime()
+      for (call in running) {
+        if (!call.late && now - call.deadline >= 0) {
+          call.late = true
+          if (active[call.key] === call) active.remove(call.key)
+          overdue[call.key] = (overdue[call.key] ?: 0) + 1
+          overdueTotal++
+          lock.notifyAll()
+        }
       }
     }
 
-    // A call still queued never starts; a running one is recorded as overdue until it returns.
-    private fun abandon(call: Call<*>) {
-      val neverStarted =
-        synchronized(lock) {
-          when (call.state) {
-            QUEUED -> {
-              call.state = DONE
-              true
-            }
-            RUNNING -> {
-              call.late = true
-              overdue[call.key] = (overdue[call.key] ?: 0) + 1
-              overdueTotal++
-              false
-            }
-            else -> false
-          }
-        }
-      if (neverStarted) call.onEnd()
+    // Waits for a state change, or until the nearest deadline of a running call.
+    private fun waitForChange() {
+      val now = System.nanoTime()
+      val nearest = running.filter { !it.late }.minOfOrNull { it.deadline - now }
+      if (nearest == null) {
+        lock.wait()
+      } else {
+        lock.wait(TimeUnit.NANOSECONDS.toMillis(nearest).coerceAtLeast(1))
+      }
     }
 
-    private inner class Call<T>(
+    // Removes a queued call before it starts; returns true so the caller runs its onEnd.
+    private fun drop(call: Call): Boolean {
+      call.state = DONE
+      if (active[call.key] === call) active.remove(call.key)
+      lock.notifyAll()
+      return true
+    }
+
+    private inner class Call(
       val key: String,
-      val onEnd: () -> Unit,
-      block: () -> T,
-    ) {
+      private val timeoutNanos: Long,
+      private val onEnd: () -> Unit,
+      private val block: () -> Any?,
+    ) : Runnable {
       var state = QUEUED
       var late = false
+      var deadline = 0L
+      var value: Any? = null
+      var error: Throwable? = null
 
-      val task: FutureTask<T?> =
-        FutureTask {
-          val start =
-            synchronized(lock) {
-              (state == QUEUED).also { if (it) state = RUNNING }
-            }
-          if (!start) return@FutureTask null
-          try {
-            block()
-          } finally {
-            synchronized(lock) {
-              state = DONE
-              if (late) {
-                val left = (overdue[key] ?: 1) - 1
-                if (left == 0) overdue.remove(key) else overdue[key] = left
-                overdueTotal--
-              }
-            }
-            onEnd()
-          }
+      override fun run() {
+        synchronized(lock) {
+          if (state != QUEUED) return
+          state = RUNNING
+          deadline = System.nanoTime() + timeoutNanos
+          running += this
+          lock.notifyAll()
         }
+        try {
+          value = block()
+        } catch (t: Throwable) {
+          // The delegate's own typed failures (missing pack, unreadable page) reach the caller unchanged.
+          error = t
+        } finally {
+          synchronized(lock) {
+            state = DONE
+            running -= this
+            if (late) {
+              val left = (overdue[key] ?: 1) - 1
+              if (left == 0) overdue.remove(key) else overdue[key] = left
+              overdueTotal--
+            } else if (active[key] === this) {
+              active.remove(key)
+            }
+            lock.notifyAll()
+          }
+          onEnd()
+        }
+      }
     }
   }
 

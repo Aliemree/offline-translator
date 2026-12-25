@@ -51,6 +51,14 @@ reset_display
 adb logcat -d > "$REPORT_DIR/logcat-library.txt" || true
 gate library "$REPORT_DIR/instrument-library.txt"
 
+# Malformed PDF corpus through the real import and reader paths.
+adb logcat -c
+adb shell am instrument -w -r -e package dev.davidv.translator.security "$RUNNER" \
+  | tee "$REPORT_DIR/instrument-security.txt"
+reset_display
+adb logcat -d > "$REPORT_DIR/logcat-security.txt" || true
+gate security "$REPORT_DIR/instrument-security.txt"
+
 adb logcat -c
 adb shell am instrument -w -r -e class dev.davidv.translator.ExampleInstrumentedTest "$RUNNER" \
   | tee "$REPORT_DIR/instrument-example.txt"

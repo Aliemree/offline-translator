@@ -40,6 +40,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import com.yalantis.ucrop.UCrop
+import dev.davidv.translator.DocumentTooLargeException
 import dev.davidv.translator.R
 import dev.davidv.translator.TranslatorMessage
 import dev.davidv.translator.copyDocumentUriToCache
@@ -342,8 +343,9 @@ fun rememberImageSourceActions(
                 ),
               )
             } catch (e: Exception) {
-              Log.e("FilePicker", "Failed to import document: $uri", e)
-              Toast.makeText(context, context.getString(R.string.image_open_failed), Toast.LENGTH_SHORT).show()
+              Log.e("FilePicker", "Failed to import document: ${e.javaClass.simpleName}")
+              val message = if (e is DocumentTooLargeException) R.string.document_too_large else R.string.image_open_failed
+              Toast.makeText(context, context.getString(message), Toast.LENGTH_SHORT).show()
             }
           }
         }

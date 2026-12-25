@@ -3,6 +3,7 @@ package dev.davidv.translator.library.text
 import android.database.sqlite.SQLiteException
 import android.graphics.Bitmap
 import android.util.Log
+import dev.davidv.translator.library.OpenGuard
 import dev.davidv.translator.library.data.PageTextDao
 import dev.davidv.translator.library.data.PageTextEntity
 import dev.davidv.translator.library.ottoman.AppLanguages
@@ -19,6 +20,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
@@ -63,6 +65,7 @@ class PageTextSource(
   private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
   private val textLayerAuthoritative: Boolean = false,
   private val catalogTextLayer: (pageIndex: Int) -> Boolean = { false },
+  private val openGuard: OpenGuard? = null,
 ) {
   /**
    * One shared extraction of a page. It runs in [scope], not in a caller, so a caller that leaves
@@ -276,7 +279,8 @@ class PageTextSource(
     // Two pages on each side let running heads that alternate between left and right pages
     // repeat on three pages.
     val indices = (pageIndex - NEIGHBOR_PAGES..pageIndex + NEIGHBOR_PAGES).filter { it in rendererSizes.indices }
-    val layouts = withContext(ioDispatcher) { engine.pageLayouts(bookFile, indices) }
+    // Interruptible, so an extraction every caller left stops waiting for the native call.
+    val layouts = runInterruptible(ioDispatcher) { nativeWork { engine.pageLayouts(bookFile, indices) } }
     val page =
       layouts.getOrNull(indices.indexOf(pageIndex))
         ?: throw PageExtractionException("page $pageIndex is missing from the extracted layouts")
@@ -311,6 +315,12 @@ class PageTextSource(
     // Lines without letters ("* * *", a lone year) stay visible but are not read or translated.
     val empty = ClassifiedPage(emptyList(), classified.furniture + classified.body)
     return textPage(pageIndex, page, empty, PageOrigin.EMPTY) to EMPTY_VERSION
+  }
+
+  /** Runs a native text call of this book under [openGuard], so a crash inside it is remembered. */
+  private fun <T> nativeWork(block: () -> T): T {
+    val guard = openGuard ?: return block()
+    return guard.duringNativeWork(bookId, block)
   }
 
   /** The cache version of an OCR result, by the model that read it. */
@@ -356,7 +366,7 @@ class PageTextSource(
         markStarted(extraction)
         val bitmap = render(pageIndex, size.width)
         try {
-          engine.ocrLines(bitmap, AppLanguages.ocrLanguage(language), models) to PixelSize(bitmap.width, bitmap.height)
+          nativeWork { engine.ocrLines(bitmap, AppLanguages.ocrLanguage(language), models) } to PixelSize(bitmap.width, bitmap.height)
         } finally {
           bitmap.recycle()
         }

@@ -18,8 +18,18 @@ const val OCR_TIMEOUT_MS = 30_000L
 /** Pages a book may have; a PDF declaring more is refused as unreadable. */
 const val MAX_PAGE_COUNT = 50_000
 
-/** Time opening a PDF and reading its page sizes may take before the file is refused as unreadable. */
+/**
+ * Time opening a PDF and reading its page sizes may take before the file is refused as
+ * unreadable, plus [OPEN_MS_PER_PAGE] for each page, so a long book on a slow or busy device is
+ * not refused for its length.
+ */
 const val OPEN_TIMEOUT_MS = 30_000L
+
+/** Extra open time per page; 50 000 pages add 100 s to [OPEN_TIMEOUT_MS]. */
+const val OPEN_MS_PER_PAGE = 2L
+
+/** Time drawing a book's cover, or reading its title, may take during import before it is skipped. */
+const val IMPORT_STEP_TIMEOUT_MS = 10_000L
 
 /**
  * Largest ratio between the long and the short edge of a page. Laid out at most

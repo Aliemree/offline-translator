@@ -136,4 +136,65 @@ class OpenGuardTest {
     runBlocking { kotlinx.coroutines.delay(200) }
     assertNull(viewModel.crashLoop.value)
   }
+
+  @Test
+  fun aCrashDuringTextExtractionAfterTheFirstDrawnPageIsReported() {
+    val guard = OpenGuard(prefs)
+    guard.markOpening("book-1")
+    guard.markRendered("book-1")
+
+    // The process ends inside the native call: the next process starts from what is stored now.
+    var next: OpenGuard? = null
+    guard.duringNativeWork("book-1") { next = OpenGuard(prefs) }
+
+    assertEquals("book-1", next!!.crashedLastTime())
+    assertFalse(next!!.mayAutoOpen("book-1"))
+    assertNull(OpenGuard(prefs).crashedLastTime())
+  }
+
+  @Test
+  fun aFailedNativeCallStillClearsItsFlag() {
+    val guard = OpenGuard(prefs)
+    runCatching { guard.duringNativeWork<Unit>("book-1") { throw IllegalStateException("unreadable page") } }
+
+    assertNull(OpenGuard(prefs).crashedLastTime())
+  }
+
+  @Test
+  fun theFlagStaysWhileAnotherCallOfTheBookRuns() {
+    val guard = OpenGuard(prefs)
+    var midway: String? = null
+    guard.duringNativeWork("book-1") {
+      guard.duringNativeWork("book-1") { }
+      midway = OpenGuard(prefs).crashedLastTime()
+    }
+
+    assertEquals("book-1", midway)
+    assertNull(OpenGuard(prefs).crashedLastTime())
+  }
+
+  @Test
+  fun aCompletedNativeCallOfTheCrashedBookClearsTheNotice() {
+    // What a native crash inside text extraction of book-1 leaves behind.
+    prefs.edit().putStringSet("native_work_books", setOf("book-1")).commit()
+    val guard = OpenGuard(prefs)
+    assertEquals("book-1", guard.crashedLastTime())
+    guard.markRendered("book-1")
+    assertEquals("a drawn page does not prove the text reads", "book-1", guard.crashedLastTime())
+
+    guard.duringNativeWork("book-1") { }
+
+    assertNull(guard.crashedLastTime())
+    assertNull(OpenGuard(prefs).crashedLastTime())
+  }
+
+  @Test
+  fun dismissRemovesALeftOverNativeWorkFlag() {
+    prefs.edit().putStringSet("native_work_books", setOf("book-1")).commit()
+    val guard = OpenGuard(prefs)
+    guard.dismiss()
+
+    assertNull(guard.crashedLastTime())
+    assertNull(OpenGuard(prefs).crashedLastTime())
+  }
 }

@@ -20,8 +20,11 @@ package dev.davidv.translator
 import android.content.Context
 import android.net.Uri
 import android.provider.OpenableColumns
+import dev.davidv.translator.library.MAX_IMPORT_BYTES
 import dev.davidv.translator.storage.scratchFiles
 import java.io.File
+import java.io.IOException
+import java.io.InputStream
 
 // Shared content-URI import helpers used by both the file picker
 // (ImageCaptureComponent) and shared-document intents (MainActivity →
@@ -79,18 +82,54 @@ internal fun documentFileExtension(
   }
 }
 
+/** The document is larger than the import limit; nothing of it is kept. */
+class DocumentTooLargeException : IOException("document is larger than the import limit")
+
+/**
+ * Copies the document at [uri] into a scratch file. A document over [limitBytes], declared or
+ * streamed, fails with [DocumentTooLargeException]; any failure removes the partial copy.
+ */
 internal fun copyDocumentUriToCache(
   context: Context,
   uri: Uri,
+  limitBytes: Long = MAX_IMPORT_BYTES,
 ): File {
+  val declared = runCatching { sizeBytesForUri(context, uri) }.getOrNull()
+  if (declared != null && declared > limitBytes) throw DocumentTooLargeException()
   val outputFile = scratchFiles(context).newFile("input_document_", documentFileExtension(context, uri))
-  context.contentResolver.openInputStream(uri).use { input ->
-    requireNotNull(input) { "Unable to open selected document" }
-    outputFile.outputStream().use { output ->
-      input.copyTo(output)
-    }
-  }
+  copyToFileLimited({ context.contentResolver.openInputStream(uri) }, outputFile, limitBytes)
   return outputFile
+}
+
+/**
+ * Writes the stream [open] returns into [target], counting bytes, so a stream that declares no
+ * size or never ends stops at [limitBytes] with [DocumentTooLargeException]. On any failure
+ * [target] is deleted.
+ */
+internal fun copyToFileLimited(
+  open: () -> InputStream?,
+  target: File,
+  limitBytes: Long,
+) {
+  try {
+    open().use { input ->
+      requireNotNull(input) { "Unable to open selected document" }
+      target.outputStream().use { output ->
+        val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+        var total = 0L
+        while (true) {
+          val read = input.read(buffer)
+          if (read < 0) break
+          total += read
+          if (total > limitBytes) throw DocumentTooLargeException()
+          output.write(buffer, 0, read)
+        }
+      }
+    }
+  } catch (t: Throwable) {
+    target.delete()
+    throw t
+  }
 }
 
 internal fun isImageUri(

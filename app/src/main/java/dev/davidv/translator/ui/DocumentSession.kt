@@ -20,7 +20,9 @@ package dev.davidv.translator.ui
 import android.content.Context
 import android.net.Uri
 import android.util.Log
+import android.widget.Toast
 import androidx.annotation.StringRes
+import dev.davidv.translator.DocumentTooLargeException
 import dev.davidv.translator.DocumentTranslationService
 import dev.davidv.translator.DocumentTranslationServiceState
 import dev.davidv.translator.FilePathManager
@@ -31,6 +33,7 @@ import dev.davidv.translator.TxtLayoutChoice
 import dev.davidv.translator.copyDocumentUriToCache
 import dev.davidv.translator.displayNameForUri
 import dev.davidv.translator.sizeBytesForUri
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -95,7 +98,8 @@ class DocumentSession(
     sizeBytes: Long,
     deleteAfterLoad: Boolean,
   ) {
-    Log.d("SetDocumentPath", "Selected document for translation: $displayName ($path)")
+    // The name and path can name the user's files, so only the file type is logged.
+    Log.d("SetDocumentPath", "Selected document for translation: .${File(path).extension}")
     _pendingDocument.value =
       PendingDocument(
         path = path,
@@ -120,8 +124,13 @@ class DocumentSession(
           sizeBytes = sizeBytesForUri(appContext, uri) ?: file.length(),
           deleteAfterLoad = true,
         )
+      } catch (e: CancellationException) {
+        throw e
       } catch (e: Exception) {
-        Log.e("SharedDocument", "Failed to import shared document: $uri", e)
+        // The URI and an exception message may name the user's folder and file; only the cause type is logged.
+        Log.e("SharedDocument", "Failed to import shared document: ${e.javaClass.simpleName}")
+        val message = if (e is DocumentTooLargeException) R.string.document_too_large else R.string.document_share_failed
+        Toast.makeText(appContext, appContext.getString(message), Toast.LENGTH_LONG).show()
       } finally {
         sharedImports.decrementAndGet()
       }

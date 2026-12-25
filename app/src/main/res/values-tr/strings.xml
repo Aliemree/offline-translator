@@ -696,6 +696,8 @@
     <string name="library_scan_drafts">Yarım kalan taramalar (%1$d)</string>
     <!-- PDF hardening: import limits, pages that cannot be drawn, crash-loop notice. -->
     <string name="library_error_too_large">Bu dosya 1 GB\'tan büyük. Kitaplığa eklenemez.</string>
+    <string name="document_too_large">Bu dosya 1 GB\'tan büyük, açılamıyor.</string>
+    <string name="document_share_failed">Paylaşılan dosya okunamadı.</string>
     <string name="library_warn_many_pages">Bu kitap 10 000 sayfadan uzun. Açılması ve okunması yavaş olabilir.</string>
     <string name="reader_page_render_failed">Bu sayfa çizilemedi.</string>
     <string name="crash_loop_book">Bu kitap son açılışta uygulamayı kapattı.</string>

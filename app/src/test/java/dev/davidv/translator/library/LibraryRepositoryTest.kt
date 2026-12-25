@@ -553,4 +553,48 @@ class LibraryRepositoryTest {
       assertEquals(name, expected, exclusions)
     }
   }
+
+  @Test
+  fun aCoverOrTitleThatNeverFinishesDoesNotHoldTheImport() =
+    runBlocking {
+      val release = CountDownLatch(1)
+      val closed = CountDownLatch(1)
+      val hangingDocument =
+        object : PdfDocumentHandle by FakeHandle() {
+          override suspend fun renderPage(
+            pageIndex: Int,
+            widthPx: Int,
+          ): Bitmap {
+            kotlinx.coroutines.awaitCancellation()
+          }
+
+          override fun close() = closed.countDown()
+        }
+      opener.result = { PdfOpenResult.Opened(hangingDocument) }
+      val bounded =
+        LibraryRepository(
+          booksDir,
+          db,
+          opener,
+          clock = { 1_000L },
+          documentTitle = {
+            release.await(10, TimeUnit.SECONDS)
+            "Geç Başlık"
+          },
+          importStepTimeoutMs = 100,
+        )
+      try {
+        val start = System.nanoTime()
+        val result = bounded.import({ ByteArrayInputStream(pdfBytes("hang")) }, "Kitap.pdf", null, "Başlıksız")
+        assertTrue("import took too long", TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start) < 3_000)
+
+        val book = bounded.book((result as ImportResult.Imported).bookId)!!
+        assertEquals("Kitap", book.title)
+        assertNull(book.coverFileName)
+        // The document stays with the cover step, which still runs: it is not closed under it.
+        assertEquals(1L, closed.count)
+      } finally {
+        release.countDown()
+      }
+    }
 }

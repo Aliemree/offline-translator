@@ -400,6 +400,15 @@ Kaynak: `.superpowers/sdd/2026-12-23-m3-m4-narration/` (defter, görev raporlar�
 - Sınır: `catch_unwind` C düzeyi abort'u ve yerel bellek taşmasını yakalamaz. "Çökmez" iddiası yalnız derlemdeki girdiler içindir.
 - Bekliyor: Tab A9'da OCR p95 süresi (sınır ölçümle ayarlanacak); Tab A9'da aşırı oranlı sayfa ve Flate bombası.
 
+### Task 17 düzeltme turu 2
+- Çökme koruması metin çıkarımını da kapsar: sayfa çizildikten sonra MuPDF ya da OCR içinde çöken kitap, sonraki açılışta kendiliğinden açılmaz; kitaplık uyarısı çıkar.
+- Kitaba dokunup hemen Geri'ye basmak artık yanlış "uygulamayı kapattı" uyarısı bırakmaz.
+- İçe aktarma takılmaz: kapak çizimi ve PDF başlığı 10 s'de bitmezse kitap kapaksız ya da dosya adıyla eklenir. PDF açılışı tek sayfada asılı kalsa da süre sınırında biter (30 s + sayfa başına 2 ms).
+- Paylaşılan belgeyi "Çevir" ile açma ve dosya seçici de 1 GB sınırını uygular; yarım dosya kalmaz, Türkçe uyarı çıkar. Bu yolların günlüğünde adres ve dosya adı yok.
+- Metin çıkarma süresi çağrı başladığında başlar; sırada beklemek sayılmaz. Aynı dosyanın çağrıları sırayla çalışır. Okuyucu kapanınca bekleyen iş parçacığı hemen serbest kalır. Süre aşımıyla boş kalan içindekiler saklanmaz.
+- CI: Rust `malformed_pdf` ve emülatörde `dev.davidv.translator.security` paketi (`MalformedPdfTest`) artık koşar.
+- Kabul edilen sınırlar (DECISIONS): 1:15'ten uzun sayfa gerilmiş çizilir; sayfa boyutları her açılışta yeniden okunur (veritabanında saklamak şema değişikliği ister).
+
 ## 2026-12-25 — Osmanlıca O2 Task 11: sözlük paket biçimi (Mac birim; cihaz değil)
 - `ota::lexicon`: `ota_lex_v1` paketini yazar ve açar. Dosyalar: `records.bin` (OTAR başlığı, konum dizini, uzunluk önekli kayıt), `forms.fst`, `phrases.fst`, `suffixes.tsv`, `manifest.json` (her dosyanın boyutu ve SHA-256'sı).
 - Okuyucu: bilinmeyen ana sürümü reddeder (`PackVersion`). Her özeti, uzunluğu ve FST değerini denetler. Ara sürümün kayıt sonuna eklediği alanları atlar. Açık bellek tahmini 15 MB'ı geçerse paketi açmaz.

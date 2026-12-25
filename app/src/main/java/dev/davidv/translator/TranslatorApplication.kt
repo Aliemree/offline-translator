@@ -399,6 +399,7 @@ class TranslatorApplication :
         },
         scope = appScope,
         ottomanDetector = OttomanDetector { text -> detectOttoman(text).label },
+        openGuard = openGuard,
       )
     val session =
       NarrationSession(

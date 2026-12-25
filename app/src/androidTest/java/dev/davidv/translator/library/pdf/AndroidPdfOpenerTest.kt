@@ -56,7 +56,7 @@ class AndroidPdfOpenerTest {
 
   @Test
   fun pageSizesOverTheOpenTimeLimitAreUnreadable() {
-    val result = runBlocking { AndroidPdfOpener(openTimeoutMs = 0).open(TestPdfs.uniform(context, 3)) }
+    val result = runBlocking { AndroidPdfOpener(openTimeoutMs = 0, openMsPerPage = 0).open(TestPdfs.uniform(context, 3)) }
     assertEquals(PdfOpenResult.Unreadable, result)
   }
 

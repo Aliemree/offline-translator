@@ -289,6 +289,8 @@ jobs:
             cargo test --manifest-path "$M" --features scan-eval --example ota_lex_build
             # Separate binary: it installs a counting global allocator.
             cargo test --manifest-path "$M" --test pdf_writer_memory
+            # Malformed PDF corpus: every native book call stays behind its panic guard.
+            cargo test --manifest-path "$M" --test malformed_pdf
             cargo run --manifest-path "$M" --features scan-eval \
               --example scan_eval -- --count 40 --seed 7 --tight 8 --out eval-data/scan --assert-targets
           '

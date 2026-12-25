@@ -1,6 +1,7 @@
 package dev.davidv.translator.library.reader
 
 import android.content.Context
+import android.content.SharedPreferences
 import android.graphics.Bitmap
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
@@ -9,6 +10,7 @@ import androidx.lifecycle.ViewModelStore
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.davidv.translator.library.LibraryRepository
+import dev.davidv.translator.library.OpenGuard
 import dev.davidv.translator.library.data.BookEntity
 import dev.davidv.translator.library.data.OkumaHaneDatabase
 import dev.davidv.translator.library.pdf.PageRegion
@@ -432,7 +434,76 @@ class ReaderViewModelTest {
     assertEquals(0.25f, position()!!.pageOffsetFraction, 0f)
   }
 
+  /**
+   * The reader closes while its opening flag is being written on the IO thread. The flag must not
+   * survive: a process that ends now would otherwise report this healthy book as crashing.
+   */
+  @Test
+  fun closingWhileTheOpeningFlagIsWrittenLeavesNoFlag() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val stored = context.getSharedPreferences("open-guard-race", Context.MODE_PRIVATE).apply { edit().clear().commit() }
+    val entered = CountDownLatch(1)
+    val proceed = CountDownLatch(1)
+    val guard = OpenGuard(BlockingFirstCommit(stored, entered, proceed))
+    val store = ViewModelStore()
+    val factory =
+      object : ViewModelProvider.Factory {
+        @Suppress("UNCHECKED_CAST")
+        override fun <T : ViewModel> create(modelClass: Class<T>): T =
+          ReaderViewModel(bookId, repo, documents, preferences, SavedStateHandle(), persistScope, openGuard = guard) as T
+      }
+    ViewModelProvider(store, factory)[ReaderViewModel::class.java]
+    val deadline = System.currentTimeMillis() + AWAIT_TIMEOUT_MS
+    while (entered.count > 0L) {
+      scheduler.runCurrent()
+      check(System.currentTimeMillis() < deadline) { "the opening flag was never written" }
+      entered.await(10, TimeUnit.MILLISECONDS)
+    }
+
+    val closer = Thread { store.clear() }.apply { start() }
+    // The write completes only once the closing reader has either finished or is waiting for it.
+    val closing = System.currentTimeMillis() + AWAIT_TIMEOUT_MS
+    while (closer.isAlive && closer.state != Thread.State.BLOCKED) {
+      check(System.currentTimeMillis() < closing) { "the reader never closed" }
+      Thread.sleep(5)
+    }
+    proceed.countDown()
+    closer.join(AWAIT_TIMEOUT_MS)
+
+    assertNull(stored.getString("opening_book", null))
+    assertNull(OpenGuard(stored).crashedLastTime())
+  }
+
   private companion object {
     const val AWAIT_TIMEOUT_MS = 5_000L
+  }
+}
+
+/** Preferences whose first commit signals [entered] and waits for [proceed], as a slow disk write does. */
+private class BlockingFirstCommit(
+  private val delegate: SharedPreferences,
+  private val entered: CountDownLatch,
+  private val proceed: CountDownLatch,
+) : SharedPreferences by delegate {
+  private val first = java.util.concurrent.atomic.AtomicBoolean(true)
+
+  override fun edit(): SharedPreferences.Editor {
+    val editor = delegate.edit()
+    return object : SharedPreferences.Editor by editor {
+      override fun putString(
+        key: String?,
+        value: String?,
+      ): SharedPreferences.Editor = apply { editor.putString(key, value) }
+
+      override fun remove(key: String?): SharedPreferences.Editor = apply { editor.remove(key) }
+
+      override fun commit(): Boolean {
+        if (first.getAndSet(false)) {
+          entered.countDown()
+          proceed.await(10, TimeUnit.SECONDS)
+        }
+        return editor.commit()
+      }
+    }
   }
 }

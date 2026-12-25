@@ -8,11 +8,15 @@ import android.os.ParcelFileDescriptor
 import dev.davidv.translator.library.MAX_BITMAP_EDGE
 import dev.davidv.translator.library.MAX_PAGE_ASPECT
 import dev.davidv.translator.library.MAX_PAGE_COUNT
+import dev.davidv.translator.library.OPEN_MS_PER_PAGE
 import dev.davidv.translator.library.OPEN_TIMEOUT_MS
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.completeWith
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 import java.io.IOException
 import java.util.concurrent.ExecutorService
@@ -65,44 +69,70 @@ private const val A4_WIDTH_PT = 595f
 private const val A4_HEIGHT_PT = 842f
 
 /**
- * Opens PDFs with the platform [PdfRenderer]. A file with more than [maxPageCount] pages, or
- * whose page sizes take longer than [openTimeoutMs] to read, is [PdfOpenResult.Unreadable].
+ * Opens PDFs with the platform [PdfRenderer]. A file with more than [maxPageCount] pages is
+ * [PdfOpenResult.Unreadable], and so is a file the renderer does not open and measure within
+ * [openTimeoutMs] plus [openMsPerPage] for each page.
+ *
+ * The limit holds even while one native call hangs: the caller stops waiting at the deadline and
+ * the worker thread, still inside the renderer, releases it when that call returns. The page-size
+ * loop also stops at the deadline, so an abandoned open ends after the page it is reading.
  */
 class AndroidPdfOpener(
   private val maxPageCount: Int = MAX_PAGE_COUNT,
   private val openTimeoutMs: Long = OPEN_TIMEOUT_MS,
+  private val openMsPerPage: Long = OPEN_MS_PER_PAGE,
 ) : PdfOpener {
+  private fun budgetMs(pageCount: Int): Long = openTimeoutMs + openMsPerPage * pageCount
+
   override suspend fun open(file: File): PdfOpenResult {
     var pfd: ParcelFileDescriptor? = null
     var renderer: PdfRenderer? = null
     var handle: AndroidPdfDocument? = null
     val executor = Executors.newSingleThreadExecutor()
     val dispatcher = executor.asCoroutineDispatcher()
+    val started = System.nanoTime()
     // Set only once the caller holds the opened document; until then this function owns the resources.
     var transferred = false
     try {
-      // The renderer is created, read and later used on the same single thread.
-      val result =
-        withContext(dispatcher) {
-          val descriptor = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
-          pfd = descriptor
-          val pdfRenderer = PdfRenderer(descriptor)
-          renderer = pdfRenderer
-          val pageCount = pdfRenderer.pageCount
-          if (pageCount == 0) return@withContext PdfOpenResult.Empty
-          // A page tree can declare millions of pages, or share one subtree many times; reading
-          // every page size of such a file would hold the import and the reader indefinitely.
-          if (pageCount > maxPageCount) return@withContext PdfOpenResult.Unreadable
-          val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(openTimeoutMs)
-          val sizes = ArrayList<PdfPageSize>(pageCount)
-          for (index in 0 until pageCount) {
-            if (System.nanoTime() > deadline) return@withContext PdfOpenResult.Unreadable
-            sizes += pdfRenderer.openPage(index).use { sanitizedPageSize(it.width.toFloat(), it.height.toFloat()) }
-          }
-          val opened = AndroidPdfDocument(descriptor, pdfRenderer, sizes, executor, dispatcher)
-          handle = opened
-          PdfOpenResult.Opened(opened)
+      // The renderer is created, read and later used on the same single thread. The caller waits
+      // [openTimeoutMs] for the page count, then for the rest of the budget of that count.
+      val counted = CompletableDeferred<Int>()
+      val outcome = CompletableDeferred<PdfOpenResult>()
+      executor.execute {
+        try {
+          outcome.completeWith(
+            runCatching {
+              run open@{
+                val descriptor = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
+                pfd = descriptor
+                val pdfRenderer = PdfRenderer(descriptor)
+                renderer = pdfRenderer
+                val pageCount = pdfRenderer.pageCount
+                counted.complete(pageCount)
+                if (pageCount == 0) return@open PdfOpenResult.Empty
+                // A page tree can declare millions of pages, or share one subtree many times;
+                // reading every page size of such a file would hold the import and the reader.
+                if (pageCount > maxPageCount) return@open PdfOpenResult.Unreadable
+                val deadline = started + TimeUnit.MILLISECONDS.toNanos(budgetMs(pageCount))
+                val sizes = ArrayList<PdfPageSize>(pageCount)
+                for (index in 0 until pageCount) {
+                  if (System.nanoTime() > deadline) return@open PdfOpenResult.Unreadable
+                  sizes += pdfRenderer.openPage(index).use { sanitizedPageSize(it.width.toFloat(), it.height.toFloat()) }
+                }
+                val opened = AndroidPdfDocument(descriptor, pdfRenderer, sizes, executor, dispatcher)
+                handle = opened
+                PdfOpenResult.Opened(opened)
+              }
+            },
+          )
+        } finally {
+          // A failure before the count is known ends the first wait at once.
+          counted.complete(0)
         }
+      }
+      val pageCount = withTimeoutOrNull(openTimeoutMs) { counted.await() } ?: return PdfOpenResult.Unreadable
+      val leftMs = budgetMs(pageCount.coerceAtMost(maxPageCount)) - TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started)
+      val result = if (outcome.isCompleted) outcome.await() else withTimeoutOrNull(leftMs) { outcome.await() } ?: PdfOpenResult.Unreadable
       if (result is PdfOpenResult.Opened) transferred = true
       return result
     } catch (e: CancellationException) {

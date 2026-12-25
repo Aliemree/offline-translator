@@ -115,3 +115,7 @@ Her madde bekliyor. Emülatör sonuçları cihaz kanıtı değildir. Sonuçlar `
 - [ ] Tab A9: 3×14400 pt sayfa ve Flate bombası Dosyalar'dan; okuyucu açılır, çökme yok — yalnız emülatörde doğrulandı, cihazda bekliyor
 - [ ] Tab A9: Dosyalar'dan açılan kitap çökünce, aynı dosya yeniden açıldığında okuyucu yerine kitaplık uyarısı — emülatörde doğrulandı, cihazda bekliyor
 - [ ] Tab A9: gerçek bellek taşmasında "Bu sayfa çizilemedi." ve kitabın açık kalması — bekliyor
+- [ ] Tab A9: 10 000+ sayfalık meşru kitap yük altında açılır (`OPEN_TIMEOUT_MS` 30 s + sayfa başına 2 ms); açılış süresi ölçülür — bekliyor
+- [ ] Tab A9: metin çıkarımında çöken kitap (sayfa çizildikten sonra) yeniden açılınca kitaplık uyarısı — yalnız birim testi, cihazda bekliyor
+- Bilinen sınır: görünüm 2666 px'ten genişse (büyük tablet yatay) sayfa genişliğe sığdırılınca en büyük yakınlaştırma 3'ün altında kalır; düzen genişliği 8000 px ile sınırlı (`MAX_LAYOUT_WIDTH_PX`).
+- Bilinen sınır: 1:15'ten uzun sayfa (fiş, webtoon şeridi) kısa kenarından gerilmiş çizilir.

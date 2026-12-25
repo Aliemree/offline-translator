@@ -113,6 +113,8 @@ class PageExtractionException(
   message: String,
   cause: Throwable? = null,
   val reason: FailureReason = FailureReason.FILE_UNREADABLE,
+  /** The call ran past its time limit; the same request may succeed later, so its result is not kept. */
+  val timedOut: Boolean = false,
 ) : Exception(message, cause)
 
 /** The translation engine failed for an installed language pair. */
