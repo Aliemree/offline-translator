@@ -292,14 +292,18 @@ class ReaderViewModel(
       openedMeta = after
       _currentPage.value = page
       savedStateHandle[KEY_PAGE] = page
-      _state.value =
-        ready.copy(
+      val scan = scanNote(book)
+      // From the state as it is now, not as it was when the reopen began: the bookmarks the
+      // repository moved to the new pages arrived meanwhile.
+      _state.update { current ->
+        ((current as? ReaderUiState.Ready) ?: ready).copy(
           pageSizes = handle.pageSizes,
           initialPageIndex = page,
           initialOffsetFraction = offset.coerceIn(0f, 1f),
           revision = book.textRevision,
-          scan = scanNote(book),
+          scan = scan,
         )
+      }
       persistScope.launch { write(page to offset) }
     } catch (e: Throwable) {
       if (document === handle) document = old

@@ -11,6 +11,7 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.davidv.translator.library.LibraryRepository
 import dev.davidv.translator.library.OpenGuard
+import dev.davidv.translator.library.ReplaceResult
 import dev.davidv.translator.library.data.BookEntity
 import dev.davidv.translator.library.data.OkumaHaneDatabase
 import dev.davidv.translator.library.pdf.PageRegion
@@ -493,6 +494,38 @@ class ReaderViewModelTest {
     assertTrue(vm.document !== before)
     // The old lease was released once the new document was in place.
     assertTrue(closes.get() >= 1)
+  }
+
+  @Test
+  fun rewrittenScanKeepsThePageAndBookmarksOnTheSameScanPage() {
+    val page = { scan: Int, textPages: Int, original: Boolean ->
+      dev.davidv.translator.library.scan.recognize.PdfPageMeta(scan, "TEXT", true, 0, original, textPages = textPages)
+    }
+    val old =
+      dev.davidv.translator.library.scan.recognize.ScanOriginMeta(
+        pdfPages = listOf(page(0, 1, false), page(1, 1, false), page(2, 1, false)),
+      )
+    runBlocking {
+      db.bookDao().setOrigin(bookId, "handwriting", old.encode())
+      repo.toggleBookmark(bookId, 2)
+    }
+    val vm = newViewModel()
+    val first = ready(vm)
+    awaitUntil { (vm.state.value as? ReaderUiState.Ready)?.bookmarks == setOf(2) }
+    vm.onVisiblePositionChanged(2, 0.5f)
+
+    // Scan page 1 now runs over two pages and gets its original: scan page 2 moves from 2 to 4.
+    val new = old.copy(pdfPages = listOf(page(0, 1, false), page(1, 2, true), page(2, 1, false)))
+    val temp = File(booksDir.parentFile, "rewrite.pdf").apply { writeBytes("%PDF-1.4 new".toByteArray()) }
+    runBlocking { assertEquals(ReplaceResult.Replaced, repo.replaceScanFile(bookId, temp, new.encode())) }
+
+    awaitUntil { (vm.state.value as? ReaderUiState.Ready)?.revision == first.revision + 1 }
+    awaitUntil { (vm.state.value as? ReaderUiState.Ready)?.bookmarks == setOf(4) }
+    val again = vm.state.value as ReaderUiState.Ready
+    assertEquals(4, again.initialPageIndex)
+    assertEquals(0.5f, again.initialOffsetFraction, 0f)
+    assertEquals(4, vm.currentPage.value)
+    awaitUntil { position()?.pageIndex == 4 }
   }
 
   @Test
