@@ -11,7 +11,7 @@ Usage:
 Inputs (UTF-8, tab-separated, header line):
   closed-class  arabic, latin, modern, safe_replace, origin  (default tools/ota/closed_class.tsv)
   redhouse    arabic, latin_scholarly, latin, gloss_en, ocr_level, page  (parse_redhouse.py)
-  wiktionary  arabic, latin, gloss, origin                              (parse_wiktionary.py)
+  wiktionary  arabic, latin, gloss, origin[, unsourced]                 (parse_wiktionary.py)
   fallback    arabic, latin                  rule-based Arabic spellings of Latin words
   latoc-freq  latin, count
   o2t         latin, modern                  one modern equivalent per row
@@ -32,16 +32,24 @@ Rules (spec 8.5, 19.1, 19.2, 19.4):
     closed-class word). The
     closed-class list is a hand-written list of the most frequent function
     words and `olmak`/`etmek` forms, whose dictionary pages describe a
-    rarer homograph (بو `bû` "koku" instead of `bu`).
+    rarer homograph (بو `bû` "koku" instead of `bu`). Its records come
+    first under their key; a different reading of the highest dictionary
+    source follows as a further record (او `ev`), never `safe_replace`. A
+    spelling with gaf (گه `geh`) keeps its own records and is not folded
+    into the closed-class word with kaf (که `ki`).
   - One-letter headwords (letter names) come only from the closed-class
     list (و `ve`).
   - `unverified`: fallback pairs always; Redhouse rows read `CHECK`; every
-    Redhouse row with `--redhouse-unverified` (sample error rate over 10 %).
+    Redhouse row with `--redhouse-unverified` (sample error rate over 10 %);
+    Vikisözlük rows whose page carries the `kaynaksız=e` mark (`unsourced`).
   - `freq = min(65535, round(1000 * ln(1 + count)))`, count per Latin form.
   - `modern`, at most 3: closed-class equivalent, Ottoman2Turkish
     equivalents, then the first short (at most 3 words) part of the Kâmûs
     definition, then the first short part of the Vikisözlük meaning of the
-    same reading, its first letter lowered when the reading is lower case.
+    same reading. Its first letter is lowered only when the reading is
+    lower case, no later word is capitalised and the word is written lower
+    case at least as often as capitalised inside the Vikisözlük meanings
+    (`lower_case_words`), so a name (Beyrut, Araplar) keeps its capital.
     A part naming the alphabet, a letter or a number is no equivalent.
   - `safe_replace` only for a one-word headword of at least three key
     letters, with one reading and one origin under its key, whose first
@@ -50,12 +58,20 @@ Rules (spec 8.5, 19.1, 19.2, 19.4):
     Vikisözlük meaning part is shown, never substituted: it is often the
     first sense or a translation, not a simplified equivalent.
   - `verified` means the source gives the spelling and reading as written
-    by its editors (closed-class list, Vikisözlük, Redhouse read `OK`); it
-    is not a check of the record against a text.
+    by its editors and, for Vikisözlük, that the entry is not marked
+    unsourced (closed-class list, sourced Vikisözlük pages, Redhouse read
+    `OK`); it is not a check of the record against a text.
   - Headwords with a space go to `phrases.tsv`.
-  - The pack is CC-BY-SA-4.0 when any Vikisözlük row reaches it, otherwise
-    public domain; attribution and `LICENSES/` come from `tools/ota/sources.json`
-    and the closed-class record (`closed_class_record`).
+  - `harmony` is empty when the variants of a reading disagree (`de,da`).
+  - The pack licence is the strictest licence among the sources it lists:
+    CC-BY-SA-4.0 when any listed source is CC-BY-SA, else CC-BY-4.0 when
+    any is CC-BY, else public domain. OkumaHane's own data (closed-class
+    list, suffix table) is listed with `OWN_DATA_LICENCE`; the suffix table
+    is in every pack. Attribution and `LICENSES/` come from
+    `tools/ota/sources.json` and the own-data records (`own_data_record`).
+  - S5a measurement and release are two builds: `--holdout 1000` gives the
+    pack S5a is measured against; `--holdout 0` gives the release pack,
+    which keeps the held-out headwords.
 
 Output is byte-stable: the same inputs give the same files in any row order.
 """
@@ -82,10 +98,16 @@ REDHOUSE_PART1 = "redhouse1890"
 REDHOUSE_PART2 = "redhouse1890-part2"
 WIKTIONARY = "trwiktionary-ota"
 FALLBACK = "fallback-pairs"
+SUFFIXES = "okumahane-suffixes"
+# Licence of OkumaHane's own data inside a pack (the repository copies are
+# GPL-3.0).
+OWN_DATA_LICENCE = "CC-BY-SA-4.0"
+OWN_DATA_LICENCE_TEXT = "CC BY-SA 4.0"
+REPO_URL = "https://github.com/Aliemree/offline-translator"
 # Printed page from which the body continues in Part 2 (sources.json).
 PART2_FIRST_PAGE = 1000
 
-TIER = {CLOSED: -1, REDHOUSE_PART1: 0, REDHOUSE_PART2: 0, WIKTIONARY: 1, FALLBACK: 2}
+TIER = {CLOSED: -1, REDHOUSE_PART1: 0, REDHOUSE_PART2: 0, WIKTIONARY: 1, FALLBACK: 2, SUFFIXES: 3}
 
 ENTRY_COLUMNS = [
     "key", "latin", "latin_scholarly", "pos", "origin", "harmony",
@@ -101,7 +123,8 @@ MAX_PHRASE_WORDS = 8
 MAX_UNSAFE_KEY_LETTERS = 2
 # A meaning part naming the alphabet, a letter or a number describes the
 # headword; it is no equivalent of it.
-NOT_EQUIVALENT = re.compile(r"\d|alfabe|\bharf|\bsayı", re.IGNORECASE)
+NOT_EQUIVALENT = re.compile(r"\d|alfabe|\bharf(?:ler)?(?:i|ı|in|ın)?\b|\bsayı(?:lar)?(?:sı|ı|ın|ları)?\b", re.IGNORECASE)
+GAF_LETTERS = set("گڭݣ")
 
 HARAKAT = set(range(0x064B, 0x0660)) | {0x0670, 0x0640, 0x200C, 0x200D}
 HAMZA_COMPOSE = {
@@ -216,7 +239,13 @@ def turkish_lower(text: str) -> str:
 
 def harmony(latin: str) -> str:
     """`BACK` or `FRONT` from the last vowel; empty when the last vowel is
-    long (â, û, î), whose suffix vowel depends on the consonant before it."""
+    long (â, û, î), whose suffix vowel depends on the consonant before it,
+    or when the comma-separated variants disagree (`de,da`)."""
+    found = {_harmony_one(v) for v in latin.split(",") if v.strip()}
+    return found.pop() if len(found) == 1 else ""
+
+
+def _harmony_one(latin: str) -> str:
     for c in reversed(latin.lower()):
         if c in LONG_VOWELS:
             return ""
@@ -225,6 +254,25 @@ def harmony(latin: str) -> str:
         if c in FRONT_VOWELS:
             return "FRONT"
     return ""
+
+
+def lower_case_words(glosses: list[str]) -> set[str]:
+    """Words (Turkish lower case) written lower case at least as often as
+    capitalised where a capital is not forced: after the first word of a
+    sentence part (split at `;`, `.`, `:`, `!`, `?`). A word met only at
+    the start of a part is not in the set, so its capital is kept."""
+    lower: dict[str, int] = {}
+    upper: dict[str, int] = {}
+    for g in glosses:
+        for part in re.split(r"[;.:!?]", g):
+            words = re.findall(r"[^\W\d_]+", part)
+            for i, w in enumerate(words):
+                if w[:1].islower():
+                    lower[w] = lower.get(w, 0) + 1
+                elif i > 0:
+                    k = turkish_lower(w)
+                    upper[k] = upper.get(k, 0) + 1
+    return {w for w, n in lower.items() if n >= upper.get(w, 0)}
 
 
 @dataclass
@@ -302,6 +350,7 @@ def merge(
 ) -> MergeResult:
     closed = list(closed or [])
     closed_keys = {leak_key(r["arabic"]) for r in closed}
+    known_lower = lower_case_words([r.get("gloss", "") for r in wiktionary])
     if holdout_source == "redhouse":
         candidates = [r for r in redhouse if r.get("ocr_level") == "OK"]
     elif holdout_source == "wiktionary":
@@ -324,7 +373,8 @@ def merge(
             origin=r.get("origin", ""),
         ))
     for r in wiktionary:
-        rows.append(Row(arabic=r["arabic"], latin=r["latin"], source=WIKTIONARY, verified=True,
+        rows.append(Row(arabic=r["arabic"], latin=r["latin"], source=WIKTIONARY,
+                        verified=r.get("unsourced", "0").strip() != "1",
                         gloss=r.get("gloss", ""), origin=r.get("origin", "")))
     for r in fallback:
         rows.append(Row(arabic=r["arabic"], latin=r["latin"], source=FALLBACK, verified=False))
@@ -351,6 +401,15 @@ def merge(
         row.arabic, row.latin = key, ",".join(v.strip() for v in latin.split(",") if v.strip())
         groups.setdefault(" ".join(match_key(w) for w in words), []).append(row)
 
+    # A gaf spelling folded onto a closed-class kaf word (گه geh onto که ki)
+    # is another word: it gets its own group under the same pack key.
+    for gkey in [k for k, g in groups.items() if any(r.source == CLOSED for r in g)]:
+        closed_forms = {r.arabic for r in groups[gkey] if r.source == CLOSED}
+        for r in list(groups[gkey]):
+            if r.source != CLOSED and r.arabic not in closed_forms and GAF_LETTERS & set(r.arabic):
+                groups[gkey].remove(r)
+                groups.setdefault(gkey + "\x01" + r.arabic, []).append(r)
+
     counts_fold = {}
     for latin, count in latin_counts.items():
         f = latin_fold(latin)
@@ -362,6 +421,7 @@ def merge(
 
     entries: list[Entry] = []
     phrases: list[Entry] = []
+    secondary_records = 0
     for gkey in sorted(groups):
         group = groups[gkey]
         top = min(TIER[r.source] for r in group)
@@ -369,19 +429,29 @@ def merge(
         for r in sorted(group, key=lambda r: (TIER[r.source], r.arabic, r.latin, r.gloss, r.source)):
             if TIER[r.source] == top:
                 readings.setdefault(latin_fold(r.latin), []).append(r)
-        # A closed-class word takes nothing from the dictionaries: their
-        # reading of the same letters is a homograph (بو bû "koku" folds
-        # onto bu).
-        for r in group if top != TIER[CLOSED] else []:
-            if TIER[r.source] != top and latin_fold(r.latin) in readings:
-                readings[latin_fold(r.latin)].append(r)
+        # A closed-class word takes nothing from the dictionaries for its own
+        # reading; a different reading of the best dictionary source (او ev
+        # beside o) follows as a further record that is never substituted.
+        secondary: dict[str, list[Row]] = {}
+        if top == TIER[CLOSED]:
+            rest = [r for r in group if r.source != CLOSED]
+            second = min((TIER[r.source] for r in rest), default=None)
+            for r in sorted(rest, key=lambda r: (r.arabic, r.latin, r.gloss, r.source)):
+                if TIER[r.source] == second and latin_fold(r.latin) not in readings:
+                    secondary.setdefault(latin_fold(r.latin), []).append(r)
+        else:
+            for r in group:
+                if TIER[r.source] != top and latin_fold(r.latin) in readings:
+                    readings[latin_fold(r.latin)].append(r)
         records = []
         origins = {r.origin for rs in readings.values() for r in rs if TIER[r.source] == top and r.origin}
         homograph = len(readings) > 1 or len(origins) > 1
-        for fold in sorted(readings)[:MAX_RECORDS_PER_KEY]:
-            rs = readings[fold]
+        ordered = [(f, readings[f], False) for f in sorted(readings)]
+        ordered += [(f, secondary[f], True) for f in sorted(secondary)]
+        for fold, rs, is_secondary in ordered[:MAX_RECORDS_PER_KEY]:
+            rs_top = TIER[rs[0].source]
             head = rs[0]
-            top_rows = [r for r in rs if TIER[r.source] == top]
+            top_rows = [r for r in rs if TIER[r.source] == rs_top]
             # Equivalents a reader may see substituted, then the shown-only ones.
             safe_modern: list[str] = [r.modern for r in rs if r.source == CLOSED and r.modern and r.safe]
             shown: list[str] = [r.modern for r in rs if r.source == CLOSED and r.modern and not r.safe]
@@ -394,8 +464,13 @@ def merge(
                 if r.source == WIKTIONARY and r.gloss:
                     short = short_part(r.gloss)
                     if short:
-                        # A later capitalised word marks a name ("Atlas Okyanusu").
-                        if head.latin[:1].islower() and not any(w[:1].isupper() for w in short.split()[1:]):
+                        # A later capitalised word marks a name ("Atlas
+                        # Okyanusu"); a first word not known in lower case
+                        # is a name too ("Beyrut").
+                        first = short.split()[0]
+                        if (head.latin[:1].islower()
+                                and not any(w[:1].isupper() for w in short.split()[1:])
+                                and turkish_lower(first) in known_lower):
                             short = turkish_lower(short[:1]) + short[1:]
                         shown.append(short)
             first_safe = bool(safe_modern)
@@ -417,7 +492,8 @@ def merge(
                 unverified=unverified,
             )
             entry.safe_replace = (
-                first_safe
+                not is_secondary
+                and first_safe
                 and " " not in modern[0]
                 and " " not in entry.key
                 and len(match_key(entry.key)) > MAX_UNSAFE_KEY_LETTERS
@@ -425,6 +501,7 @@ def merge(
                 and not unverified
             )
             records.append(entry)
+            secondary_records += is_secondary
         (phrases if " " in gkey else entries).extend(records)
 
     counts = {
@@ -437,6 +514,8 @@ def merge(
         "phrases_dropped_for_holdout": dropped_phrases,
         "one_letter_rows_dropped": dropped_letters,
         "verified": sum(not e.unverified for e in entries),
+        "unverified_wiktionary": sum(e.unverified and WIKTIONARY in e.source_ids for e in entries),
+        "closed_class_secondary": secondary_records,
         "safe_replace": sum(e.safe_replace for e in entries),
         "with_modern": sum(bool(e.modern) for e in entries),
         "by_source": {
@@ -454,8 +533,9 @@ def write_build_input(result: MergeResult, sources: dict, out: Path, created: st
     `sources.json` content."""
     out.mkdir(parents=True, exist_ok=True)
     catalog = {s["id"]: s for s in sources["sources"]}
-    catalog.setdefault(CLOSED, closed_class_record(TOOLS / "closed_class.tsv"))
-    used = sorted({s for e in result.entries + result.phrases for s in e.source_ids},
+    catalog.setdefault(CLOSED, own_data_record(CLOSED, TOOLS / "closed_class.tsv", "closed-class list"))
+    catalog[SUFFIXES] = own_data_record(SUFFIXES, Path(suffixes), "suffix table")
+    used = sorted({s for e in result.entries + result.phrases for s in e.source_ids} | {SUFFIXES},
                   key=lambda s: (TIER[s], s))
     missing = [s for s in used if s not in catalog]
     if missing:
@@ -470,20 +550,23 @@ def write_build_input(result: MergeResult, sources: dict, out: Path, created: st
             "1" if e.safe_replace else "0", "1" if e.unverified else "0",
         ]
 
-    order = lambda e: (" ".join(match_key(w) for w in e.key.split()), e.key, latin_fold(e.latin), e.latin)  # noqa: E731
+    # Under one pack key the closed-class records come first (the reader
+    # shows records in file order within one gaf mask).
+    order = lambda e: (" ".join(match_key(w) for w in e.key.split()), CLOSED not in e.source_ids,  # noqa: E731
+                       e.key, latin_fold(e.latin), e.latin)
     write_tsv(out / "entries.tsv", ENTRY_COLUMNS, [row(e, e.key) for e in sorted(result.entries, key=order)])
     write_tsv(out / "phrases.tsv", ["words"] + ENTRY_COLUMNS[1:], [row(e, e.key) for e in sorted(result.phrases, key=order)])
     shutil.copyfile(suffixes, out / "suffixes.tsv")
     write_tsv(out / "s5a.tsv", ["arabic", "latin", "latin_scholarly", "page"],
                [[r["arabic"], r["latin"], r.get("latin_scholarly", ""), r.get("page", "")] for r in result.holdout])
 
-    share_alike = WIKTIONARY in used
-    licence = "CC-BY-SA-4.0" if share_alike else "public-domain"
+    licence = pack_licence([catalog[s]["license"] for s in used])
+    share_alike = licence == "CC-BY-SA-4.0"
     lic_dir = out / "LICENSES"
     if lic_dir.exists():
         shutil.rmtree(lic_dir)
     lic_dir.mkdir()
-    lines = ["Ottoman lexicon pack (ota_lex_v1): sources and licences", ""]
+    lines = ["Ottoman lexicon pack (ota_lex_v1): sources and licences", "", f"Pack licence: {licence}", ""]
     attributions = []
     for s in used:
         rec = catalog[s]
@@ -494,20 +577,22 @@ def write_build_input(result: MergeResult, sources: dict, out: Path, created: st
             attributions.append(rec["attribution"])
         lines.append("")
     lines += [
-        "- suffixes.tsv (suffix table) and the closed-class rows of entries.tsv",
-        "  (source okumahane-closed-class): OkumaHane contributors. In this pack",
-        "  they are licensed CC-BY-SA-4.0 like the rest of the pack; the copies",
-        "  in the OkumaHane source repository are also available under GPL-3.0.",
+        "OkumaHane's own data in this pack (suffixes.tsv and the closed-class",
+        f"rows of entries.tsv): OkumaHane contributors, licensed {OWN_DATA_LICENCE}",
+        "here; the copies in the OkumaHane source repository are also available",
+        "under GPL-3.0.",
         "",
     ]
     (lic_dir / "SOURCES.txt").write_text("\n".join(lines), encoding="utf-8")
     extra = ["LICENSES/SOURCES.txt"]
     if share_alike:
+        sa_titles = [catalog[s]["title"] for s in used if catalog[s]["license"].startswith("CC-BY-SA")]
         (lic_dir / "CC-BY-SA-4.0.txt").write_text(
-            "This pack contains data adapted from Vikisözlük (tr.wiktionary.org) and is\n"
-            "licensed under the Creative Commons Attribution-ShareAlike 4.0 International\n"
-            "License: https://creativecommons.org/licenses/by-sa/4.0/legalcode\n\n"
-            + "\n".join(attributions) + "\n",
+            "This pack is licensed under the Creative Commons Attribution-ShareAlike 4.0\n"
+            "International License: https://creativecommons.org/licenses/by-sa/4.0/legalcode\n\n"
+            "Share-alike sources in this pack:\n"
+            + "".join(f"- {t}\n" for t in sa_titles)
+            + ("\n" + "\n".join(attributions) + "\n" if attributions else ""),
             encoding="utf-8",
         )
         extra.append("LICENSES/CC-BY-SA-4.0.txt")
@@ -520,7 +605,7 @@ def write_build_input(result: MergeResult, sources: dict, out: Path, created: st
         "version": "1.0.0",
         "created": created,
         "license": licence,
-        "attribution": attribution or "Public-domain sources; see LICENSES/SOURCES.txt.",
+        "attribution": attribution or "See LICENSES/SOURCES.txt.",
         "sources": [
             {"name": catalog[s]["title"], "license": catalog[s]["license"],
              "url": catalog[s]["url"], "sha256": catalog[s]["sha256"]}
@@ -535,17 +620,40 @@ def write_build_input(result: MergeResult, sources: dict, out: Path, created: st
     return pack
 
 
-def closed_class_record(path: Path) -> dict:
-    """Catalog record of the closed-class list. It is OkumaHane's own data,
-    not a downloaded source, so it is not in `sources.json` (the audit of
-    external sources); its SHA-256 is taken from the file merged."""
+def pack_licence(licences: list[str]) -> str:
+    """The strictest of `licences`: CC-BY-SA-4.0 over CC-BY-4.0 over public
+    domain (the builder's allow-list)."""
+    if any(lic.startswith("CC-BY-SA") for lic in licences):
+        return "CC-BY-SA-4.0"
+    if any(lic.startswith("CC-BY") for lic in licences):
+        return "CC-BY-4.0"
+    return "public-domain"
+
+
+def own_data_record(source_id: str, path: Path, what: str) -> dict:
+    """Catalog record of a file of OkumaHane's own data. It is no downloaded
+    source, so it is not in `sources.json` (the audit of external sources).
+    The URL names the repository and the title the file's path; the
+    SHA-256 of the file merged pins the content, which a branch link would
+    not."""
+    rel = Path(path).resolve()
+    try:
+        rel = rel.relative_to(TOOLS.parent.parent)
+    except ValueError:
+        rel = Path(path).name
     return {
-        "id": CLOSED,
-        "title": "OkumaHane closed-class list (tools/ota/closed_class.tsv)",
-        "url": "https://github.com/Aliemree/offline-translator/blob/develop/tools/ota/closed_class.tsv",
+        "id": source_id,
+        "title": f"OkumaHane {what} ({rel})",
+        "url": REPO_URL,
         "sha256": hashlib.sha256(Path(path).read_bytes()).hexdigest(),
-        "license": "CC-BY-SA-4.0",
+        "license": OWN_DATA_LICENCE,
+        "attribution": f"OkumaHane contributors, {what}, {OWN_DATA_LICENCE_TEXT}.",
     }
+
+
+def closed_class_record(path: Path) -> dict:
+    """Catalog record of the closed-class list (`own_data_record`)."""
+    return own_data_record(CLOSED, path, "closed-class list")
 
 
 def _read(path: str | None) -> list[dict]:

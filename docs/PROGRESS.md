@@ -447,6 +447,10 @@ Kaynak: `.superpowers/sdd/2026-12-23-m3-m4-narration/` (defter, görev raporlar�
 - Örnek: son derlemeden 256 kayıt (%5), ajan okuması, insan doğrulaması yok. Okunuş ve anlam hatası birlikte 9/256 = %3,5 (şüpheliler dahil %5,1).
 - Sıklık ağırlıklı ölçüm (5 doğru metin sayfası, insan doğrulaması yok, yalnız tam anahtar): kelime kapsamı 131/397 = %33,0. Kapsanan kelimede okunuş hatası %19,1, anlamla birlikte %21,4. %10 sınırının üstünde; hatanın çoğu iki kelime: ماده "mâde" (madde), علی "illî" (alâ). Sık 39 kelimelik listede doğru okunuş 19, yanlış 4, yok 16 (devlet, millet, kanun, hâl, zât, mal dahil).
 - Paket `ota_lex_v1.zip` 140 571 bayt, SHA-256 `f0d68670…3813`. Yüklenmedi. Öneri: eşsesli sık kelimeler ayrı bir metnin sıklık listesiyle düzeltilmeden yayınlanmasın (DECISIONS).
+- Düzeltme turu 2 (Mac; cihaz değil): paket lisansı listelenen kaynakların en sıkı lisansıdır; kendi verimiz CC-BY-SA olduğu için her paket CC-BY-SA-4.0. Okunuşlarda `&#39;` çözüldü, bilimsel harfler katlandı, yapay hece tiresi silindi. Vikisözlük'ün "kaynaksız" işaretli maddeleri doğrulanmamış sayılır (yayın paketinde 6 212 kaydın 3 783'ü). Kapalı sınıf kelimesi sözlüğün farklı okunuşunu ikinci kayıt olarak taşır (او ev); گه "geh" artık که "ki" değil. Adlar büyük harfle kalır (Beyrut, Araplar).
+- Testler: `pytest tools/ota` 106/106 (aynı testler eski kodla 30 kırmızı); `tools/ota` + `tools/eval/ota` 133 geçti, 1 atlandı, 1 xfail.
+- Ölçüm iki satır (5 doğru metin sayfası, insan doğrulaması yok): kapalı sınıf 66 kelime, hata 0 (iyimser: liste aynı turda yazıldı). Vikisözlük 65 kelime: okunuş hatası %38,5, anlamla %43,1. Önceki %19,1 iki kaynağı karıştırıyordu. Yayın kapısı Vikisözlük oranıyla: geçmedi.
+- İki derleme: ölçüm paketi S5a'sız (`09157fe6…05e3ed`, 141 367 bayt), yayın paketi S5a dahil (`b0eaa15e…3cd9`, 168 493 bayt). Yüklenmedi. Hangisinin yayınlanacağı ve yükleme kullanıcı kararı (`release-pending.md`).
 
 ## 2026-12-25 — Tarama Task 15: el yazısı değerlendirme aracı (Mac; cihaz değil)
 - `tools/eval/htr/make_synth.py` + `texts_pd_tr.txt` (kamu malı) + `models.sha256`; `examples/htr_eval.rs` (`scan-eval`); CI işi `htr-smoke`.

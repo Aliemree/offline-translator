@@ -2,7 +2,8 @@
 
 Usage: parse_wiktionary.py --dump trwiktionary-YYYYMMDD-pages-articles.xml.bz2 --out entries_wiktionary.tsv
 
-Output columns: arabic, latin, gloss, origin (tab-separated, header line).
+Output columns: arabic, latin, gloss, origin, unsourced (tab-separated,
+header line).
 
 Only the `== Osmanlı Türkçesi ==` (or `Osmanlıca`) section of a main
 namespace page is read. A row needs both an Arabic-script spelling and a
@@ -24,6 +25,15 @@ Latin reading written by an editor:
     (`===Köken N===` section, else the whole Ottoman section):
     `{{köken|ar|…}}`, `{{k|dil=ota|ar}}`, `{{kökenli|ota|ar|…}}` → AR,
     `fa` → FA, `tr`/`ota`/`otk` → TR.
+  - Reading text: HTML entities left in the wiki source (`&#39;`) are
+    decoded, scholarly letters folded to the plain Turkish alphabet
+    (`ā` → `â`, `ḥ` → `h`, `ñ` → `n`, `ô` → `o`), and a reading with any
+    other character (digit, `&`, `#`, `;`) gives no row. A hyphen inside a
+    one-word spelling's reading that has no space or apostrophe is a
+    syllable break the Arabic spelling does not have (`taal-lüm` for
+    تعلم) and is dropped; `'l-` article hyphens and izafet hyphens stay.
+  - Unsourced: `1` when the Ottoman section carries Vikisözlük's own
+    `{{düzenle|…|kaynaksız=e}}` mark (the entry cites no source).
 The text is CC BY-SA 4.0; the pack that carries these rows takes the same
 licence (merge_sources.py).
 """
@@ -50,6 +60,20 @@ HEAD = re.compile(r"\{\{\s*ota-[^|{}]*\|(?:\s*[^|{}=]*=[^|{}]*\|)*\s*([^|{}=]+?)
 # Declension and conjugation tables repeat the reading; they start no sense.
 HEAD_NOT = re.compile(r"\{\{\s*ota-(?:[^|{}]*-tablo|çekim)\s*\|")
 HEAD_BASLIK = re.compile(r"\{\{\s*başlık başı\s*\|\s*ota\s*\|([^|{}]*)[^{}]*\}\}")
+UNSOURCED = re.compile(r"\{\{\s*düzenle\s*\|[^{}]*kaynaksız\s*=\s*e\b")
+# Scholarly transcription letters and their plain Turkish-alphabet form.
+READING_FOLD = str.maketrans({
+    "\u2019": "'", "\u02bc": "'", "\u2018": "'", "\u02bf": "'", "\u02be": "'", "\u02c0": "'", "\u02c1": "'",
+    "ŋ": "n", "Ŋ": "N", "ñ": "n", "Ñ": "N",
+    "ā": "â", "Ā": "Â", "ī": "î", "Ī": "Î", "ū": "û", "Ū": "Û",
+    "ē": "e", "ê": "e", "Ê": "E", "ō": "o", "ô": "o", "Ô": "O",
+    "ḥ": "h", "Ḥ": "H", "ḫ": "h", "ṣ": "s", "Ṣ": "S", "ṭ": "t", "Ṭ": "T",
+    "ḍ": "d", "Ḍ": "D", "ż": "z", "Ż": "Z", "ẓ": "z", "Ẓ": "Z", "ẕ": "z",
+    "ḳ": "k", "Ḳ": "K", "ġ": "ğ", "ṯ": "s", "ḏ": "z",
+})
+# Everything a plain reading may contain: the Turkish alphabet (no q, w,
+# x), circumflex vowels, apostrophe, space, comma and hyphen.
+PLAIN_READING = re.compile(r"^[A-PR-VYZa-pr-vyzÇçĞğİıÖöŞşÜüÂâÎîÛû' ,-]+$")
 SKIP_POS = {"harf", "son ek", "ön ek", "ek"}
 KOKEN_N = re.compile(r"(?m)^===\s*Köken\s*\d+\s*===\s*$")
 OKUNUS = re.compile(r"\{\{\s*Osmanlı Türkçesi okunuş\s*\|([^|{}]+)")
@@ -59,7 +83,10 @@ ORIGINS = {"ar": "AR", "Arapça": "AR", "fa": "FA", "tr": "TR", "ota": "TR", "ot
 
 
 def _strip_markup(text: str) -> str:
-    t = re.sub(r"\{\{[^{}]*\}\}", "", text)
+    # The XML reader decodes one level of entities; an entity the editor
+    # typed into the wiki source (`&#39;`) is still encoded here.
+    t = html.unescape(text)
+    t = re.sub(r"\{\{[^{}]*\}\}", "", t)
     t = re.sub(r"\[\[(?:[^|\]]*\|)?([^\]]*)\]\]", r"\1", t)
     t = re.sub(r"'{2,}", "", t)
     t = re.sub(r"<[^>]+>", "", t)
@@ -76,14 +103,25 @@ def _section(text: str) -> str | None:
 
 
 def _clean_reading(text: str) -> str:
-    """The reading in plain Latin: soft hyphens dropped, typographic apostrophes and `ʿ`/`ʾ` as
-    `'`, sağır kef `ŋ` as `n`, and a capital inside a word (a typo such as
+    """The reading in plain Latin: soft hyphens dropped, typographic
+    apostrophes and `ʿ`/`ʾ` as `'`, scholarly letters folded
+    (`READING_FOLD`), and a capital inside a word (a typo such as
     `taayYün`) lowered; empty when it has fewer than two Latin letters or
-    any Arabic-script letter."""
-    t = _strip_markup(text).strip().replace("\u00ad", "").translate(str.maketrans("’ʼ‘ʿʾŋŊ", "'''''nN"))
+    any character outside `PLAIN_READING`."""
+    t = _strip_markup(text).strip().replace("\u00ad", "").translate(READING_FOLD)
     if any(c.isupper() for w in re.split(r"[\s-]+", t) for c in w[1:]):
         t = t.replace("I", "ı").replace("İ", "i").lower()
-    return t if len(LATIN_LETTER.findall(t)) >= 2 and not ARABIC.search(t) else ""
+    return t if len(LATIN_LETTER.findall(t)) >= 2 and PLAIN_READING.match(t) else ""
+
+
+def _reading_for(spelling: str, reading: str) -> str:
+    """`reading` as written for `spelling`: syllable hyphens dropped when
+    the spelling is one word (no space, no ZWNJ) and the reading has no
+    space or apostrophe, where a hyphen marks an izafet or the `'l-`
+    article."""
+    if " " in spelling or "\u200c" in spelling or " " in reading or "'" in reading:
+        return reading
+    return reading.replace("-", "")
 
 
 def _origin(text: str) -> str:
@@ -171,6 +209,7 @@ def parse_page(title: str, text: str) -> list[dict]:
                 spellings.append(s)
     if not spellings:
         return []
+    unsourced = "1" if UNSOURCED.search(body) else "0"
     readings: list[dict] = []
     for seg in _segments(body):
         origin = _origin(seg)
@@ -190,9 +229,11 @@ def parse_page(title: str, text: str) -> list[dict]:
                 d = _strip_markup(line[1:])
                 if d:
                     defs.append(d)
-        readings = [{"latin": title.strip(), "defs": defs, "origin": _origin(body)}]
+        latin = _clean_reading(title)
+        readings = [{"latin": latin, "defs": defs, "origin": _origin(body)}] if latin else []
     return [
-        {"arabic": s, "latin": r["latin"], "gloss": "; ".join(r["defs"]), "origin": r["origin"]}
+        {"arabic": s, "latin": _reading_for(s, r["latin"]), "gloss": "; ".join(r["defs"]),
+         "origin": r["origin"], "unsourced": unsourced}
         for r in readings
         for s in spellings
     ]
@@ -225,13 +266,13 @@ def pages(path: str):
                     buf.append(line)
 
 
-COLUMNS = ("arabic", "latin", "gloss", "origin")
+COLUMNS = ("arabic", "latin", "gloss", "origin", "unsourced")
 
 
 def write_rows(path, rows: list[dict]) -> None:
     """Sorted rows as plain tab-separated text (`tsvio.write_tsv`)."""
-    rows = sorted(rows, key=lambda r: tuple(r[k] for k in COLUMNS))
-    write_tsv(path, list(COLUMNS), [[r[k] for k in COLUMNS] for r in rows])
+    rows = sorted(rows, key=lambda r: tuple(r.get(k, "") for k in COLUMNS))
+    write_tsv(path, list(COLUMNS), [[r.get(k, "") for k in COLUMNS] for r in rows])
 
 
 def main(argv: list[str]) -> int:
