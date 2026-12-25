@@ -137,11 +137,12 @@
 
       </activity>
 
+      <!-- Upstream extra, off until Settings > Advanced turns it on (AdvancedComponents). -->
       <activity-alias
         android:name=".MainActivityBrowser"
         android:targetActivity=".MainActivity"
         android:exported="true"
-        android:enabled="true"
+        android:enabled="false"
         android:label="@string/translate_link">
         <!-- via 'open link' from browsers, URLCheck, and other URL handlers -->
         <intent-filter android:label="@string/translate_link">
@@ -272,8 +273,10 @@
             </intent-filter>
         </service>
 
+        <!-- Upstream extra, off until Settings > Advanced turns it on (AdvancedComponents). -->
         <service
             android:name=".screenTranslate.LiveScreenTileService"
+            android:enabled="false"
             android:exported="true"
             android:icon="@drawable/videocam"
             android:label="@string/live_tile_label"
@@ -303,9 +306,11 @@
             </intent-filter>
         </receiver>
 
+        <!-- Upstream translation API. Not exported: other apps cannot bind to it; the app itself
+             and its instrumented tests run under the same UID and still can. -->
         <service
             android:name=".AidlTranslationService"
-            android:exported="true">
+            android:exported="false">
             <intent-filter>
                 <action android:name="dev.davidv.translator.ITranslationService" />
             </intent-filter>
@@ -325,8 +330,11 @@
                 android:resource="@xml/tts_engine" />
         </service>
 
+        <!-- Assistant components: upstream extra, off until Settings > Advanced turns them on
+             (AdvancedComponents switches all three together). -->
         <service
             android:name=".assistantOverlay.TranslatorVoiceInteractionService"
+            android:enabled="false"
             android:exported="true"
             android:directBootAware="true"
             android:permission="android.permission.BIND_VOICE_INTERACTION">
@@ -342,12 +350,14 @@
              the interaction service. -->
         <service
             android:name=".assistantOverlay.TranslatorVoiceInteractionSessionService"
+            android:enabled="false"
             android:exported="true"
             android:directBootAware="true"
             android:permission="android.permission.BIND_VOICE_INTERACTION" />
 
         <service
             android:name=".assistantOverlay.TranslatorRecognitionService"
+            android:enabled="false"
             android:exported="true"
             android:directBootAware="true"
             android:permission="android.permission.BIND_SPEECH_RECOGNITION_SERVICE" />

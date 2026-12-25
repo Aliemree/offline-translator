@@ -31,21 +31,19 @@ class ManifestInventoryTest {
     mapOf(
       "dev.davidv.translator.MainActivity" to Exported(null, "launcher; shared images and documents, opened PDFs (size and MIME checked)"),
       "dev.davidv.translator.ProcessTextActivity" to Exported(null, "text selection menu, shared text, translate intent"),
-      "dev.davidv.translator.MainActivityBrowser" to Exported(null, "open-link handler; Settings > Advanced"),
+      "dev.davidv.translator.MainActivityBrowser" to Exported(null, "open-link handler; disabled until switched on in Settings > Advanced"),
       "dev.davidv.translator.TranslatorTtsDataActivity" to Exported(null, "system TTS engine contract"),
       "dev.davidv.translator.TranslatorTtsSettingsRelayActivity" to Exported(null, "system TTS engine settings entry"),
       "dev.davidv.translator.TranslatorTtsService" to Exported(null, "system TTS engine contract"),
       "dev.davidv.translator.BootReceiver" to
         Exported(null, "ignores every action but BOOT_COMPLETED; restores the user's settings effects"),
       "dev.davidv.translator.QuickTranslateTileService" to Exported(BIND_TILE, "quick settings tile"),
-      "dev.davidv.translator.screenTranslate.LiveScreenTileService" to Exported(BIND_TILE, "screen translation tile"),
+      "dev.davidv.translator.screenTranslate.LiveScreenTileService" to Exported(BIND_TILE, "screen translation tile; disabled until switched on in Settings > Advanced"),
       "dev.davidv.translator.library.narration.media.NarrationService" to
         Exported(null, "narration media session; untrusted controllers get only the page commands"),
       "androidx.media3.session.MediaButtonReceiver" to Exported(null, "headset play while the app is not running"),
-      "dev.davidv.translator.AidlTranslationService" to
-        Exported(null, "upstream translation API for other apps"),
       "dev.davidv.translator.assistantOverlay.TranslatorVoiceInteractionService" to
-        Exported("android.permission.BIND_VOICE_INTERACTION", "assistant; only the system binds"),
+        Exported("android.permission.BIND_VOICE_INTERACTION", "assistant; only the system binds; disabled until switched on in Settings > Advanced"),
       "dev.davidv.translator.assistantOverlay.TranslatorVoiceInteractionSessionService" to
         Exported("android.permission.BIND_VOICE_INTERACTION", "assistant session; only the system binds"),
       "dev.davidv.translator.assistantOverlay.TranslatorRecognitionService" to

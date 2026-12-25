@@ -175,13 +175,12 @@
   |---|---|---|
   | `MainActivity` | yok | korunur; başlatıcı, paylaşılan görsel/belge, "birlikte aç" PDF (boyut ve MIME denetimli; paylaşılan akış ve "birlikte aç" yalnız `content://` kabul eder, `file://` ile uygulamanın kendi dosyası okunamaz; `SendIntentStreamTest`) |
   | `ProcessTextActivity` | yok | korunur; metin seçimi, paylaşılan metin, TRANSLATE |
-  | `MainActivityBrowser` (alias) | yok | korunur; bağlantı açıcı, Ayarlar > Gelişmiş |
+  | `MainActivityBrowser` (alias) | yok | bağlantı açıcı; manifestte kapalı, Ayarlar > Gelişmiş anahtarıyla açılır (Task 5) |
   | `TranslatorTtsDataActivity`, `TranslatorTtsSettingsRelayActivity`, `TranslatorTtsService` | yok | sistem TTS sözleşmesi; korunur |
   | `BootReceiver` | yok | `onReceive` BOOT_COMPLETED dışındaki her eylemi yok sayar (`BootReceiverTest`); ayar etkilerini geri yükler |
-  | `QuickTranslateTileService`, `LiveScreenTileService` | `BIND_QUICK_SETTINGS_TILE` | sistem korumalı |
+  | `QuickTranslateTileService`, `LiveScreenTileService` | `BIND_QUICK_SETTINGS_TILE` | sistem korumalı; `LiveScreenTileService` manifestte kapalı, Gelişmiş anahtarıyla açılır (Task 5) |
   | `NarrationService`, `androidx.media3.session.MediaButtonReceiver` | yok | medya oturumu; güvenilir denetleyici (uygulama, sistem) bütün özel komutları alır, başka uygulamalar yalnız önceki/sonraki sayfa komutlarını |
-  | `AidlTranslationService` | yok | upstream çeviri API'si; dışa kapatma kullanıcı kararıdır ve Ayarlar > Gelişmiş görevindedir (Task 5). Kapanınca bu tablo değişmez: test yalnız açık olanları denetler |
-  | `TranslatorVoiceInteractionService` | `BIND_VOICE_INTERACTION` | sistem korumalı |
+  | `TranslatorVoiceInteractionService` | `BIND_VOICE_INTERACTION` | sistem korumalı; üç asistan bileşeni manifestte kapalı, Gelişmiş "Asistan olarak kullan" anahtarıyla birlikte açılır (Task 5) |
   | `TranslatorVoiceInteractionSessionService` | `BIND_VOICE_INTERACTION` (bu görevde eklendi) | yalnız sistem bağlanır; AOSP örnek asistanı da oturum hizmetini bu izinle korur |
   | `TranslatorRecognitionService` | `BIND_SPEECH_RECOGNITION_SERVICE` | sistem korumalı |
   | `TranslatorAccessibilityService` (`full`) | `BIND_ACCESSIBILITY_SERVICE` | sistem korumalı |
@@ -214,3 +213,15 @@
   | S2 Akis (uçtan uca) | yayın adayı `b0eaa15e…3cd9` | 298 satır (test bölümünün 8 036 satırından her 27.'si) | — | 0,680 | 0,667 | belirteç %5,9 / %31,8 / %62,3 | sözlük %15,2 + ek %7,0 belirteç | Apache-2.0, Akis Latin doğru metni; `arabic-v5` şerit yolu; 43 ms/satır |
 
   S5a kaynak dökümü: ek çözümlemesi 34 kelime (katlamalı CER 0,222), harf kuralı 987 kelime (0,304). Kelime doğruluğu %3,4 (katlamalı %13,1). WER S2 0,967 (katlamalı 0,953). S5a katlaması: Türkçe küçük harf + düzeltme işareti + kesme işareti; S2 ayrıca noktalamasız. (4) Kapı: S5a kapısı (hatalı OK ≤ %5) geçmedi; katlamalı CER hedefi (≤ %8) de tutmadı. Neden yapısal: S5a başlıkları ölçüm paketinden çıkarılmıştır, bu yüzden hiçbir S5a kelimesi baş kelime olarak okunamaz; OK yalnız ek çözümlemesinden gelir ve her S5a kelimesi aslında ekli değil bir baş kelimedir. Sistematik hata ayıklamayla bulunan üç kök neden düzeltildi (yukarıda (2)(a)–(c)); hatalı OK 9/14 → 1/2. Kalan yanlış OK `دونمک` "dûnumun" (doğrusu dönmek): ek tablosunda mastar ve fiil ekleri yok, م + ڭ zinciri geçerli bir isim çözümlemesidir. Öneri (Task 12 verisi, Task 16/20 öncesi): ek tablosuna -mak/-mek ve sık fiil eklerini, pakete fiil köklerini eklemek; olmazsa ek çözümlemesinde OK'u kök en az 3 harf olana sınırlamak. OK sayısı 2 olduğu için %50'nin güven aralığı çok geniştir; anlamlı bir hatalı OK ölçümü için gerçek metinden Latin doğru metinli bir kelime seti gerekir (S5b, insan doğrulayıcı yok). S2 CER'i OCR ve aktarım hatasının toplamıdır; Akis'te Arap doğru metni olmadığı için ikisi ayrılamaz. Akis test dosyası indirildi, SHA-256 LFS kaydıyla aynı (`1a903bdf…d5b6`); satır sayısı 8 036 (kaynak kaydında 8 037 yazıyor).
+- 2026-12-25 AIDL kapalı, upstream ekleri Ayarlar > Gelişmiş altında (M5–M7 Task 5). Bileşen karar tablosu:
+
+  | Bileşen / özellik | Önce | Şimdi | Ayar (varsayılan) |
+  |---|---|---|---|
+  | `AidlTranslationService` | dışa açık | `exported="false"`, kapatıldı — kullanıcı kararı | yok; uygulama ve aynı UID'li testler bağlanır |
+  | `MainActivityBrowser` (bağlantı açıcı) | açık | Gelişmiş, varsayılan kapalı | `registerAsBrowser` (`false`) |
+  | `LiveScreenTileService` (ekran çevirisi kutucuğu) | açık | Gelişmiş, varsayılan kapalı | `liveScreenTileEnabled` (`false`) |
+  | Asistan: `TranslatorVoiceInteractionService`, `…SessionService`, `TranslatorRecognitionService` | açık | Gelişmiş, varsayılan kapalı; üçü birlikte | `assistantEnabled` (`false`) |
+  | HTTP sunucusu (`TranslationApiService`, dışa kapalı) | Gelişmiş kartında | Gelişmiş, varsayılan kapalı | `httpServerEnabled` (`false`, değişmedi) |
+  | Web çevirmeni (reklam engelleme, tarama verisi) | üst düzey kart | Gelişmiş | değişmedi |
+
+  (1) Var olan "Gelişmiş" kartı kullanılır; ikinci bir bölüm yok. Upstream ekleri kartın sonunda, "Çevirmen uygulamasından gelen ek araçlar. Varsayılan kapalı." notunun altında üç grupta durur: Web çevirmeni, Ekran çevirisi, API sunucusu. Kısayol ve kısayol eylemi yalnız asistan açıkken görünür. El yazısı verisi kartı ve Lisanslar üst düzeyde kalır; Osmanlıca satırları geldiğinde de Gelişmiş'e girmez (Osmanlıca spec §17). (2) `AdvancedComponents.sync` açılışta (`launchAppEffects` ilk değeri) ve her anahtar değişiminde bileşen durumunu ayarla eşitler; yalnız farklı olan bileşen yazılır. `TranslatorApplication` değişmedi: eşitleme zaten `initializeServices` içindeki etkilerle açılışta çalışır. (3) Ayar göçü: `register_as_browser` kayıtlıysa korunur (kullanıcı seçimi); kayıt yoksa yeni varsayılan `false` geçerlidir. Upstream yalnız değişen anahtarı yazdığı için, tarayıcı anahtarına hiç dokunmamış bir kurulum güncellemeden sonra bağlantı açıcıyı kaybeder. Asistan ve kutucuk için önceki kullanıcı seçimi saklanmıyordu; güncellemeden sonra ikisi de kapalıdır ve sistem asistan seçimini düşürür. OkumaHane yayımlanmadığı için kabul edildi. (4) Dışarıdan bağlanma: `AidlTranslationServiceInstrumentedTest.otherAppsCannotReachTheService` kabuk UID'inden (`am start-service`) başlatmanın reddedildiğini ve kurulu paketin `exported=false` olduğunu doğrular; çeviri testleri paket içinden bağlanır. `ManifestInventoryTest` tablosundan AIDL satırı çıktı.

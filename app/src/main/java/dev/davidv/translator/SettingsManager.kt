@@ -160,6 +160,9 @@ class SettingsManager(
       prefs.getBoolean("live_camera_overlay_enabled", defaults.liveCameraOverlayEnabled)
     val registerAsBrowser =
       prefs.getBoolean("register_as_browser", defaults.registerAsBrowser)
+    val liveScreenTileEnabled =
+      prefs.getBoolean("live_screen_tile_enabled", defaults.liveScreenTileEnabled)
+    val assistantEnabled = prefs.getBoolean("assistant_enabled", defaults.assistantEnabled)
     val multiTargetEnabled =
       prefs.getBoolean("multi_target_enabled", defaults.multiTargetEnabled)
     val httpServerEnabled = prefs.getBoolean("http_server_enabled", defaults.httpServerEnabled)
@@ -218,6 +221,8 @@ class SettingsManager(
       translatePdfImages = translatePdfImages,
       liveCameraOverlayEnabled = liveCameraOverlayEnabled,
       registerAsBrowser = registerAsBrowser,
+      liveScreenTileEnabled = liveScreenTileEnabled,
+      assistantEnabled = assistantEnabled,
       assistantAction = assistantAction,
       multiTargetEnabled = multiTargetEnabled,
       httpServerEnabled = httpServerEnabled,
@@ -353,6 +358,12 @@ class SettingsManager(
       }
       if (newSettings.registerAsBrowser != currentSettings.registerAsBrowser) {
         putBoolean("register_as_browser", newSettings.registerAsBrowser)
+      }
+      if (newSettings.liveScreenTileEnabled != currentSettings.liveScreenTileEnabled) {
+        putBoolean("live_screen_tile_enabled", newSettings.liveScreenTileEnabled)
+      }
+      if (newSettings.assistantEnabled != currentSettings.assistantEnabled) {
+        putBoolean("assistant_enabled", newSettings.assistantEnabled)
       }
       if (newSettings.assistantAction != currentSettings.assistantAction) {
         putString("assistant_action", newSettings.assistantAction.name)

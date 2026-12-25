@@ -73,7 +73,11 @@ data class AppSettings(
   val clearWebTranslatorDataOnClose: Boolean = true,
   val translatePdfImages: Boolean = true,
   val liveCameraOverlayEnabled: Boolean = true,
-  val registerAsBrowser: Boolean = true,
+  // Upstream extras under Settings > Advanced; each is off until the reader turns it on. A value
+  // stored by an earlier version is kept, so an existing choice survives the update.
+  val registerAsBrowser: Boolean = false,
+  val liveScreenTileEnabled: Boolean = false,
+  val assistantEnabled: Boolean = false,
   val assistantAction: AssistantAction = AssistantAction.STILL_IMAGE,
   val multiTargetEnabled: Boolean = false,
   val httpServerEnabled: Boolean = false,

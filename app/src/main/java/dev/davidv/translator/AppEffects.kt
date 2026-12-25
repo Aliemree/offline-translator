@@ -17,10 +17,8 @@
 
 package dev.davidv.translator
 
-import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.speech.tts.TextToSpeech
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ProcessLifecycleOwner
@@ -77,23 +75,12 @@ fun launchAppEffects(
       .collect { catalogRepository.reloadIndex() }
   }
 
+  // The first value applies the stored choices at process start; later values follow the switches
+  // under Settings > Advanced.
   scope.launch {
     settings
-      .map { it.registerAsBrowser }
-      .distinctUntilChanged()
-      .collect { enabled ->
-        val desired =
-          if (enabled) {
-            PackageManager.COMPONENT_ENABLED_STATE_ENABLED
-          } else {
-            PackageManager.COMPONENT_ENABLED_STATE_DISABLED
-          }
-        context.packageManager.setComponentEnabledSetting(
-          ComponentName(context, "dev.davidv.translator.MainActivityBrowser"),
-          desired,
-          PackageManager.DONT_KILL_APP,
-        )
-      }
+      .distinctUntilChanged { old, new -> AdvancedFeature.entries.all { it.isOn(old) == it.isOn(new) } }
+      .collect { AdvancedComponents.sync(context, it) }
   }
 
   // Applied before the collector starts so a voice loaded right after startup

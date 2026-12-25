@@ -22,6 +22,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.ServiceConnection
 import android.os.IBinder
+import android.os.ParcelFileDescriptor
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.After
@@ -34,6 +35,10 @@ import org.junit.runner.RunWith
 import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.TimeUnit
 
+/**
+ * The translation API is not exported: these tests bind from inside the app's own UID, which a
+ * non-exported service still accepts, and check that a caller with another UID is refused.
+ */
 @RunWith(AndroidJUnit4::class)
 class AidlTranslationServiceInstrumentedTest {
   private sealed interface Reply {
@@ -96,6 +101,21 @@ class AidlTranslationServiceInstrumentedTest {
       },
     )
     return replies.poll(30, TimeUnit.SECONDS) ?: throw AssertionError("no reply")
+  }
+
+  @Test
+  fun otherAppsCannotReachTheService() {
+    val component = ComponentName(context.packageName, "dev.davidv.translator.AidlTranslationService")
+    assertFalse(context.packageManager.getServiceInfo(component, 0).exported)
+
+    // The shell runs as its own UID, like any other app on the device.
+    val output =
+      InstrumentationRegistry
+        .getInstrumentation()
+        .uiAutomation
+        .executeShellCommand("am start-service -n ${component.flattenToString()}")
+        .let { descriptor -> ParcelFileDescriptor.AutoCloseInputStream(descriptor).bufferedReader().use { it.readText() } }
+    assertTrue(output, output.contains("not exported", ignoreCase = true))
   }
 
   @Test

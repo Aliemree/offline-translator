@@ -43,6 +43,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
@@ -51,6 +52,7 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExposedDropdownMenuBox
 import androidx.compose.material3.ExposedDropdownMenuDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -77,6 +79,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
@@ -316,63 +321,267 @@ private fun LanguageDropdown(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun HttpServerCard(
+private fun HttpServerOptions(
   settings: AppSettings,
   onSettingsChange: ((AppSettings) -> AppSettings) -> Unit,
 ) {
-  AppCard(
+  Column(
     modifier = Modifier.fillMaxWidth().testTag("export-section:HttpServer"),
+    verticalArrangement = Arrangement.spacedBy(8.dp),
   ) {
-    Column(
-      modifier = Modifier.padding(16.dp),
-      verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-      Text(
-        text = stringResource(R.string.settings_http_server_title),
-        style = MaterialTheme.typography.headlineSmall,
-        color = MaterialTheme.colorScheme.primary,
-        modifier = Modifier.padding(bottom = 8.dp),
-      )
+    // Commit the port after a pause so per-keystroke edits don't rebind the
+    // running server (and briefly try to bind partial numbers like "5").
+    var portText by remember(settings.httpServerPort) { mutableStateOf(settings.httpServerPort.toString()) }
+    LaunchedEffect(portText) {
+      delay(500)
+      portText.toIntOrNull()?.takeIf { it in 1..65535 }?.let { port ->
+        if (port != settings.httpServerPort) onSettingsChange { it.copy(httpServerPort = port) }
+      }
+    }
 
-      // Commit the port after a pause so per-keystroke edits don't rebind the
-      // running server (and briefly try to bind partial numbers like "5").
-      var portText by remember(settings.httpServerPort) { mutableStateOf(settings.httpServerPort.toString()) }
-      LaunchedEffect(portText) {
-        delay(500)
-        portText.toIntOrNull()?.takeIf { it in 1..65535 }?.let { port ->
-          if (port != settings.httpServerPort) onSettingsChange { it.copy(httpServerPort = port) }
+    Text(
+      text = stringResource(R.string.settings_http_server_port),
+      style = MaterialTheme.typography.bodyMedium,
+      color = MaterialTheme.colorScheme.onSurface,
+    )
+    OutlinedTextField(
+      value = portText,
+      onValueChange = { input -> portText = input.filter { it.isDigit() }.take(5) },
+      modifier = Modifier.fillMaxWidth(),
+      singleLine = true,
+      keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+    )
+
+    Text(
+      text = stringResource(R.string.settings_http_server_bind),
+      style = MaterialTheme.typography.bodyMedium,
+      color = MaterialTheme.colorScheme.onSurface,
+    )
+    var bindExpanded by remember { mutableStateOf(false) }
+    ExposedDropdownMenuBox(
+      expanded = bindExpanded,
+      onExpandedChange = { bindExpanded = it },
+      modifier = Modifier.fillMaxWidth(),
+    ) {
+      OutlinedTextField(
+        value = stringResource(settings.httpServerBindMode.labelRes),
+        onValueChange = {},
+        readOnly = true,
+        trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = bindExpanded) },
+        modifier =
+          Modifier
+            .menuAnchor(MenuAnchorType.PrimaryNotEditable)
+            .fillMaxWidth(),
+        colors = ExposedDropdownMenuDefaults.outlinedTextFieldColors(),
+      )
+      ExposedDropdownMenu(
+        expanded = bindExpanded,
+        onDismissRequest = { bindExpanded = false },
+      ) {
+        HttpServerBindMode.entries.forEach { mode ->
+          DropdownMenuItem(
+            text = { Text(stringResource(mode.labelRes)) },
+            onClick = {
+              onSettingsChange { it.copy(httpServerBindMode = mode) }
+              bindExpanded = false
+            },
+          )
+        }
+      }
+    }
+  }
+}
+
+const val SETTINGS_ADVANCED_HEADER_TAG = "settings-advanced-header"
+const val SETTINGS_UPSTREAM_EXTRAS_TAG = "settings-upstream-extras"
+const val SETTINGS_SCREEN_TILE_SWITCH_TAG = "settings-screen-tile-switch"
+const val SETTINGS_ASSISTANT_SWITCH_TAG = "settings-assistant-switch"
+const val SETTINGS_BROWSER_SWITCH_TAG = "settings-browser-switch"
+const val SETTINGS_HTTP_SERVER_SWITCH_TAG = "settings-http-server-switch"
+
+/**
+ * A setting that turns on or off. The whole row is one switch target of at least 56 dp, so a tap
+ * on the label works as well as a tap on the switch, and TalkBack reads label, description and
+ * state as one item.
+ */
+@Composable
+private fun SwitchRow(
+  title: String,
+  checked: Boolean,
+  onCheckedChange: (Boolean) -> Unit,
+  modifier: Modifier = Modifier,
+  description: String? = null,
+) {
+  Row(
+    modifier =
+      modifier
+        .fillMaxWidth()
+        .heightIn(min = 56.dp)
+        .toggleable(value = checked, role = Role.Switch, onValueChange = onCheckedChange),
+    horizontalArrangement = Arrangement.SpaceBetween,
+    verticalAlignment = Alignment.CenterVertically,
+  ) {
+    Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+      Text(text = title, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurface)
+      if (description != null) {
+        Text(text = description, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+      }
+    }
+    Switch(checked = checked, onCheckedChange = null)
+  }
+}
+
+@Composable
+private fun ExtrasGroupTitle(text: String) {
+  Text(
+    text = text,
+    style = MaterialTheme.typography.titleMedium,
+    color = MaterialTheme.colorScheme.primary,
+    modifier = Modifier.padding(top = 12.dp).semantics { heading() },
+  )
+}
+
+/**
+ * Tools inherited from the upstream translator: the web translator and open-link handler, screen
+ * translation (tile, floating button, assistant) and the HTTP API server. Each is off on a new
+ * install; the switches drive [dev.davidv.translator.AdvancedComponents] through the app effects.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun UpstreamExtras(
+  settings: AppSettings,
+  catalog: LanguageCatalog,
+  adblockDownload: DownloadStatus?,
+  adblockInstalled: Boolean,
+  accessibilityServiceOffered: Boolean,
+  onSettingsChange: ((AppSettings) -> AppSettings) -> Unit,
+  onDownloadAdblockSupport: () -> Unit,
+  onCancelAdblockDownload: () -> Unit,
+  onDeleteAdblockSupport: () -> Unit,
+  onRequestAssistantRole: () -> Unit,
+) {
+  val context = LocalContext.current
+  Column(
+    modifier = Modifier.fillMaxWidth().testTag(SETTINGS_UPSTREAM_EXTRAS_TAG),
+    verticalArrangement = Arrangement.spacedBy(4.dp),
+  ) {
+    HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
+    Text(
+      text = stringResource(R.string.settings_advanced_note),
+      style = MaterialTheme.typography.bodyLarge,
+      color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+
+    ExtrasGroupTitle(stringResource(R.string.settings_web_translator))
+    SwitchRow(
+      title = stringResource(R.string.settings_register_browser),
+      description = stringResource(R.string.settings_register_browser_desc),
+      checked = settings.registerAsBrowser,
+      onCheckedChange = { checked -> onSettingsChange { it.copy(registerAsBrowser = checked) } },
+      modifier = Modifier.testTag(SETTINGS_BROWSER_SWITCH_TAG),
+    )
+    WebTranslatorAssetRow(
+      label = stringResource(R.string.settings_adblock_support),
+      secondaryLabel = formatSize(catalog.supportSizeBytesByKind("adblock")),
+      installed = adblockInstalled,
+      downloadStatus = adblockDownload,
+      onDownload = onDownloadAdblockSupport,
+      onDelete = onDeleteAdblockSupport,
+      onCancel = onCancelAdblockDownload,
+    )
+    SwitchRow(
+      title = stringResource(R.string.settings_clear_browsing),
+      description = stringResource(R.string.settings_clear_browsing_desc),
+      checked = settings.clearWebTranslatorDataOnClose,
+      onCheckedChange = { enabled -> onSettingsChange { it.copy(clearWebTranslatorDataOnClose = enabled) } },
+    )
+
+    ExtrasGroupTitle(stringResource(R.string.settings_screen_translation))
+    Text(
+      text = stringResource(R.string.settings_screen_translation_desc),
+      style = MaterialTheme.typography.bodyMedium,
+      color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    SwitchRow(
+      title = stringResource(R.string.settings_screen_tile),
+      checked = settings.liveScreenTileEnabled,
+      onCheckedChange = { checked -> onSettingsChange { it.copy(liveScreenTileEnabled = checked) } },
+      modifier = Modifier.testTag(SETTINGS_SCREEN_TILE_SWITCH_TAG),
+    )
+    if (accessibilityServiceOffered) {
+      Row(
+        modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        Column(modifier = Modifier.weight(1f)) {
+          Text(
+            text = stringResource(R.string.settings_floating_button),
+            style = MaterialTheme.typography.bodyLarge,
+            color = MaterialTheme.colorScheme.onSurface,
+          )
+          Text(
+            text = stringResource(R.string.settings_floating_button_desc),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+        }
+        TextButton(
+          onClick = {
+            context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+          },
+          modifier = Modifier.heightIn(min = 48.dp),
+        ) {
+          Text(stringResource(R.string.common_manage))
+        }
+      }
+    }
+    SwitchRow(
+      title = stringResource(R.string.settings_assistant_enable),
+      checked = settings.assistantEnabled,
+      onCheckedChange = { checked -> onSettingsChange { it.copy(assistantEnabled = checked) } },
+      modifier = Modifier.testTag(SETTINGS_ASSISTANT_SWITCH_TAG),
+    )
+    // The shortcut and its action only matter once the assistant components exist.
+    if (settings.assistantEnabled) {
+      Row(
+        modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        Column(modifier = Modifier.weight(1f)) {
+          Text(
+            text = stringResource(R.string.settings_shortcut),
+            style = MaterialTheme.typography.bodyLarge,
+            color = MaterialTheme.colorScheme.onSurface,
+          )
+          Text(
+            text = stringResource(R.string.settings_shortcut_desc),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+        }
+        TextButton(onClick = onRequestAssistantRole, modifier = Modifier.heightIn(min = 48.dp)) {
+          Text(stringResource(R.string.common_manage))
         }
       }
 
+      var assistantActionExpanded by remember { mutableStateOf(false) }
       Text(
-        text = stringResource(R.string.settings_http_server_port),
-        style = MaterialTheme.typography.bodyMedium,
+        text = stringResource(R.string.settings_on_shortcut),
+        style = MaterialTheme.typography.bodyLarge,
         color = MaterialTheme.colorScheme.onSurface,
       )
-      OutlinedTextField(
-        value = portText,
-        onValueChange = { input -> portText = input.filter { it.isDigit() }.take(5) },
-        modifier = Modifier.fillMaxWidth(),
-        singleLine = true,
-        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-      )
-
-      Text(
-        text = stringResource(R.string.settings_http_server_bind),
-        style = MaterialTheme.typography.bodyMedium,
-        color = MaterialTheme.colorScheme.onSurface,
-      )
-      var bindExpanded by remember { mutableStateOf(false) }
       ExposedDropdownMenuBox(
-        expanded = bindExpanded,
-        onExpandedChange = { bindExpanded = it },
+        expanded = assistantActionExpanded,
+        onExpandedChange = { assistantActionExpanded = it },
         modifier = Modifier.fillMaxWidth(),
       ) {
         OutlinedTextField(
-          value = stringResource(settings.httpServerBindMode.labelRes),
+          value = stringResource(settings.assistantAction.labelRes),
           onValueChange = {},
           readOnly = true,
-          trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = bindExpanded) },
+          trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = assistantActionExpanded) },
           modifier =
             Modifier
               .menuAnchor(MenuAnchorType.PrimaryNotEditable)
@@ -380,20 +589,32 @@ private fun HttpServerCard(
           colors = ExposedDropdownMenuDefaults.outlinedTextFieldColors(),
         )
         ExposedDropdownMenu(
-          expanded = bindExpanded,
-          onDismissRequest = { bindExpanded = false },
+          expanded = assistantActionExpanded,
+          onDismissRequest = { assistantActionExpanded = false },
         ) {
-          HttpServerBindMode.entries.forEach { mode ->
+          dev.davidv.translator.AssistantAction.entries.forEach { action ->
             DropdownMenuItem(
-              text = { Text(stringResource(mode.labelRes)) },
+              text = { Text(stringResource(action.labelRes)) },
               onClick = {
-                onSettingsChange { it.copy(httpServerBindMode = mode) }
-                bindExpanded = false
+                onSettingsChange { it.copy(assistantAction = action) }
+                assistantActionExpanded = false
               },
             )
           }
         }
       }
+    }
+
+    ExtrasGroupTitle(stringResource(R.string.settings_http_server_title))
+    SwitchRow(
+      title = stringResource(R.string.settings_http_server),
+      description = stringResource(R.string.settings_http_server_desc),
+      checked = settings.httpServerEnabled,
+      onCheckedChange = { checked -> onSettingsChange { it.copy(httpServerEnabled = checked) } },
+      modifier = Modifier.testTag(SETTINGS_HTTP_SERVER_SWITCH_TAG),
+    )
+    if (settings.httpServerEnabled) {
+      HttpServerOptions(settings = settings, onSettingsChange = onSettingsChange)
     }
   }
 }
@@ -626,57 +847,6 @@ fun SettingsScreen(
         }
       }
 
-      // Web Translator Section
-      AppCard(
-        modifier = Modifier.fillMaxWidth().testTag("export-section:Web Translator"),
-      ) {
-        Column(
-          modifier = Modifier.padding(16.dp),
-          verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-          Text(
-            text = stringResource(R.string.settings_web_translator),
-            style = MaterialTheme.typography.headlineSmall,
-            color = MaterialTheme.colorScheme.primary,
-          )
-
-          WebTranslatorAssetRow(
-            label = stringResource(R.string.settings_adblock_support),
-            secondaryLabel = formatSize(catalog.supportSizeBytesByKind("adblock")),
-            installed = adblockInstalled,
-            downloadStatus = adblockDownload,
-            onDownload = onDownloadAdblockSupport,
-            onDelete = onDeleteAdblockSupport,
-            onCancel = onCancelAdblockDownload,
-          )
-
-          Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-          ) {
-            Column(modifier = Modifier.weight(1f)) {
-              Text(
-                text = stringResource(R.string.settings_clear_browsing),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurface,
-              )
-              Text(
-                text = stringResource(R.string.settings_clear_browsing_desc),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-              )
-            }
-            Switch(
-              checked = settings.clearWebTranslatorDataOnClose,
-              onCheckedChange = { enabled ->
-                onSettingsChange { it.copy(clearWebTranslatorDataOnClose = enabled) }
-              },
-            )
-          }
-        }
-      }
-
       // Text to Speech Section
       AppCard(
         modifier = Modifier.fillMaxWidth().testTag("export-section:Text to speech"),
@@ -838,130 +1008,6 @@ fun SettingsScreen(
       }
 
       AppCard(
-        modifier = Modifier.fillMaxWidth().testTag("export-section:Screen translation"),
-      ) {
-        Column(
-          modifier = Modifier.padding(16.dp),
-          verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-          Text(
-            text = stringResource(R.string.settings_screen_translation),
-            style = MaterialTheme.typography.headlineSmall,
-            color = MaterialTheme.colorScheme.primary,
-          )
-
-          Text(
-            text = stringResource(R.string.settings_screen_translation_desc),
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-          )
-
-          if (accessibilityServiceOffered) {
-            Row(
-              modifier = Modifier.fillMaxWidth(),
-              horizontalArrangement = Arrangement.SpaceBetween,
-              verticalAlignment = Alignment.CenterVertically,
-            ) {
-              Column(modifier = Modifier.weight(1f)) {
-                Text(
-                  text = stringResource(R.string.settings_floating_button),
-                  style = MaterialTheme.typography.bodyMedium,
-                  color = MaterialTheme.colorScheme.onSurface,
-                )
-                Text(
-                  text = stringResource(R.string.settings_floating_button_desc),
-                  style = MaterialTheme.typography.bodySmall,
-                  color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-              }
-
-              TextButton(
-                onClick = {
-                  context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                },
-              ) {
-                Text(stringResource(R.string.common_manage))
-              }
-            }
-          }
-
-          Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-          ) {
-            Column(modifier = Modifier.weight(1f)) {
-              Text(
-                text = stringResource(R.string.settings_shortcut),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurface,
-              )
-              Text(
-                text = stringResource(R.string.settings_shortcut_desc),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-              )
-            }
-
-            TextButton(
-              onClick = {
-                val roleRequest = assistantRoleRequest(context)
-                if (roleRequest != null) {
-                  assistantRoleLauncher.launch(roleRequest)
-                } else {
-                  openAssistantSettings(context)
-                }
-              },
-            ) {
-              Text(stringResource(R.string.common_manage))
-            }
-          }
-
-          var assistantActionExpanded by remember { mutableStateOf(false) }
-
-          Text(
-            text = stringResource(R.string.settings_on_shortcut),
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurface,
-          )
-
-          ExposedDropdownMenuBox(
-            expanded = assistantActionExpanded,
-            onExpandedChange = { assistantActionExpanded = it },
-            modifier = Modifier.fillMaxWidth(),
-          ) {
-            OutlinedTextField(
-              value = stringResource(settings.assistantAction.labelRes),
-              onValueChange = {},
-              readOnly = true,
-              trailingIcon = {
-                ExposedDropdownMenuDefaults.TrailingIcon(expanded = assistantActionExpanded)
-              },
-              modifier =
-                Modifier
-                  .menuAnchor(MenuAnchorType.PrimaryNotEditable)
-                  .fillMaxWidth(),
-              colors = ExposedDropdownMenuDefaults.outlinedTextFieldColors(),
-            )
-            ExposedDropdownMenu(
-              expanded = assistantActionExpanded,
-              onDismissRequest = { assistantActionExpanded = false },
-            ) {
-              dev.davidv.translator.AssistantAction.entries.forEach { action ->
-                DropdownMenuItem(
-                  text = { Text(stringResource(action.labelRes)) },
-                  onClick = {
-                    onSettingsChange { it.copy(assistantAction = action) }
-                    assistantActionExpanded = false
-                  },
-                )
-              }
-            }
-          }
-        }
-      }
-
-      AppCard(
         modifier = Modifier.fillMaxWidth().testTag("export-section:Images"),
       ) {
         Column(
@@ -1066,7 +1112,9 @@ fun SettingsScreen(
             modifier =
               Modifier
                 .fillMaxWidth()
-                .clickable { advancedExpanded = !advancedExpanded },
+                .heightIn(min = 48.dp)
+                .clickable(role = Role.Button) { advancedExpanded = !advancedExpanded }
+                .testTag(SETTINGS_ADVANCED_HEADER_TAG),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
           ) {
@@ -1338,61 +1386,27 @@ fun SettingsScreen(
               )
             }
 
-            Row(
-              modifier = Modifier.fillMaxWidth(),
-              horizontalArrangement = Arrangement.SpaceBetween,
-              verticalAlignment = Alignment.CenterVertically,
-            ) {
-              Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
-                Text(
-                  text = stringResource(R.string.settings_register_browser),
-                  style = MaterialTheme.typography.bodyMedium,
-                  color = MaterialTheme.colorScheme.onSurface,
-                )
-                Text(
-                  text = stringResource(R.string.settings_register_browser_desc),
-                  style = MaterialTheme.typography.bodySmall,
-                  color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-              }
-              Switch(
-                checked = settings.registerAsBrowser,
-                onCheckedChange = { checked ->
-                  onSettingsChange { it.copy(registerAsBrowser = checked) }
-                },
-              )
-            }
-
-            Row(
-              modifier = Modifier.fillMaxWidth(),
-              horizontalArrangement = Arrangement.SpaceBetween,
-              verticalAlignment = Alignment.CenterVertically,
-            ) {
-              Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
-                Text(
-                  text = stringResource(R.string.settings_http_server),
-                  style = MaterialTheme.typography.bodyMedium,
-                  color = MaterialTheme.colorScheme.onSurface,
-                )
-                Text(
-                  text = stringResource(R.string.settings_http_server_desc),
-                  style = MaterialTheme.typography.bodySmall,
-                  color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-              }
-              Switch(
-                checked = settings.httpServerEnabled,
-                onCheckedChange = { checked ->
-                  onSettingsChange { it.copy(httpServerEnabled = checked) }
-                },
-              )
-            }
+            UpstreamExtras(
+              settings = settings,
+              catalog = catalog,
+              adblockDownload = adblockDownload,
+              adblockInstalled = adblockInstalled,
+              accessibilityServiceOffered = accessibilityServiceOffered,
+              onSettingsChange = onSettingsChange,
+              onDownloadAdblockSupport = onDownloadAdblockSupport,
+              onCancelAdblockDownload = onCancelAdblockDownload,
+              onDeleteAdblockSupport = onDeleteAdblockSupport,
+              onRequestAssistantRole = {
+                val roleRequest = assistantRoleRequest(context)
+                if (roleRequest != null) {
+                  assistantRoleLauncher.launch(roleRequest)
+                } else {
+                  openAssistantSettings(context)
+                }
+              },
+            )
           }
         }
-      }
-
-      if (settings.httpServerEnabled) {
-        HttpServerCard(settings = settings, onSettingsChange = onSettingsChange)
       }
 
       HandwritingDataCard()
