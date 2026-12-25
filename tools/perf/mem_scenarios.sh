@@ -9,8 +9,12 @@
 #     S4  Ottoman book + translation pane
 #     S5  OCR release: TRIM_MEMORY_RUNNING_CRITICAL in front, then TRIM_MEMORY_BACKGROUND
 #         after HOME. Start it with OCR loaded (a scanned page open in the reader). It passes
-#         only when the PSS drop reaches 80% of the OCR model size on disk AND the
-#         EngineMemoryGovernor log shows OCR among the released engines.
+#         only when the process stays alive through every measurement, the EngineMemoryGovernor
+#         log shows OCR among the released engines with no failed OCR release, AND the PSS drop
+#         reaches 80% of the OCR model size on disk. The size is that of every installed OCR
+#         model, not of the models loaded for the open page, and the drop also holds the
+#         translation and speech engines, so the 80% rule is only a coarse floor; the log line
+#         is the proof that OCR was released.
 #
 # S1-S4 sample `dumpsys meminfo <package>` once a second for DURATION seconds and keep the
 # highest TOTAL PSS. The scenario is driven either by DRIVER_DIR/<scenario>.sh (run in the
@@ -18,7 +22,8 @@
 # DURATION) or by a person on the device while the script counts down.
 #
 # Environment:
-#   DURATION      seconds per S1-S4 scenario without a driver (default 90)
+#   DURATION      seconds per S1-S4 scenario (default 90); a driver still running then is stopped
+#   MIN_SAMPLES   fewest meminfo samples an S1-S4 run needs to count (default 3)
 #   DRIVER_DIR    directory holding S1.sh..S5.sh drivers (optional)
 #   OUT           CSV file (default ./mem.csv); rows are appended, a header is written once
 #   BUDGET_MB     TOTAL PSS limit for S1-S4 (default 900)
@@ -32,6 +37,9 @@
 # S5 needs a freshly started process: the system refuses a trim level lower than the last one
 # it sent, and such a run is written as NOT_SENT.
 #
+# A driver passes when it exits 0, or when the script stopped it after DURATION. Any other exit,
+# a signal included, is DRIVER_FAILED.
+#
 # CSV columns: samples is the number of meminfo samples taken; peak_total_pss_mb,
 # peak_native_pss_mb and budget_mb are S1-S4 values and stay empty for S5, whose before/after
 # values are in the note.
@@ -41,7 +49,7 @@
 set -uo pipefail
 
 if [ $# -lt 2 ]; then
-  sed -n '2,40p' "$0" | sed 's/^# \{0,1\}//'
+  sed -n '2,50p' "$0" | sed 's/^# \{0,1\}//'
   exit 2
 fi
 SERIAL=$1
@@ -51,6 +59,7 @@ SCENARIOS=("$@")
 [ ${#SCENARIOS[@]} -eq 0 ] && SCENARIOS=(S1 S2 S3 S4 S5)
 
 DURATION=${DURATION:-90}
+MIN_SAMPLES=${MIN_SAMPLES:-3}
 OUT=${OUT:-./mem.csv}
 BUDGET_MB=${BUDGET_MB:-900}
 if [ -z "${ADB:-}" ]; then
@@ -70,6 +79,9 @@ sample() {
 }
 
 mb() { awk -v kb="$1" 'BEGIN { printf "%.1f", kb / 1024 }'; }
+
+# "<n> MB" for a measured value, "none" when the process was not running.
+mb_or_none() { if [ -n "$1" ]; then echo "$(mb "$1") MB"; else echo none; fi; }
 
 row() { echo "$(date '+%Y-%m-%dT%H:%M:%S'),$SERIAL,$1,$2,$3,$4,$5,$6,$7" >>"$OUT"; }
 
@@ -112,18 +124,22 @@ peak_scenario() {
     if [ -n "$driver_pid" ] && ! kill -0 "$driver_pid" 2>/dev/null; then break; fi
     sleep 1
   done
-  local driver_status=0
+  local driver_status=0 stopped=0
   if [ -n "$driver_pid" ]; then
-    kill "$driver_pid" 2>/dev/null
+    # Only a driver still running when DURATION ran out is stopped here; its SIGTERM status is
+    # then expected. A driver that ended earlier keeps its own status.
+    if ((s >= DURATION)) && kill "$driver_pid" 2>/dev/null; then stopped=1; fi
     wait "$driver_pid" 2>/dev/null
     driver_status=$?
   fi
   local verdict note="missing samples $missing"
-  # A status of 128 or more is the kill above, sent when DURATION ran out.
   local driver_failed=0
-  if [ "$driver_status" -ne 0 ] && [ "$driver_status" -lt 128 ]; then
+  if [ "$driver_status" -ne 0 ] && ! ((stopped && driver_status == 143)); then
     driver_failed=1
     note="$note; driver exit $driver_status"
+  elif [ -n "$driver_pid" ] && ((samples < MIN_SAMPLES)); then
+    driver_failed=1
+    note="$note; driver ended after $samples samples"
   fi
   if ((driver_failed)); then
     # A driver that stopped early did not run the scenario, so its peak is not a measurement.
@@ -142,8 +158,9 @@ peak_scenario() {
   echo "$name: peak TOTAL PSS $(mb $peak) MB (native $(mb $peak_native) MB), $samples samples, $verdict"
 }
 
-# Prints "<average_kb> <samples>" over three samples one second apart, so a single garbage
-# collection does not decide; the average is empty when the process was not running.
+# Prints "<samples> <average_kb>" over three samples one second apart, so a single garbage
+# collection does not decide. With no sample the line is "0" alone, so `read -r n avg` leaves
+# the average empty and a dead process is never read as 0 KB.
 settled() {
   local t=0 n=0 i total native
   for i in 1 2 3; do
@@ -151,7 +168,7 @@ settled() {
     if [ -n "${total:-}" ]; then t=$((t + total)); n=$((n + 1)); fi
     sleep 1
   done
-  if ((n > 0)); then echo "$((t / n)) $n"; else echo " 0"; fi
+  if ((n > 0)); then echo "$n $((t / n))"; else echo 0; fi
 }
 
 trim_scenario() {
@@ -162,9 +179,9 @@ trim_scenario() {
   fi
   local model before critical background n taken=0
   model=$(ocr_model_mb)
-  read -r before n <<<"$(settled)"
+  read -r n before <<<"$(settled)"
   taken=$((taken + n))
-  if [ -z "$before" ]; then
+  if [ -z "${before:-}" ]; then
     row S5 "$taken" "" "" "" NO_DATA "process not running"
     echo "S5: process not running"
     over=1
@@ -174,25 +191,36 @@ trim_scenario() {
   # The system keeps the last trim level of a process and refuses a lower one until the process
   # restarts, so a refusal makes the run void rather than a measurement.
   trim() { "${A[@]}" shell am send-trim-memory "$PKG" "$1" 2>&1 | grep -q Exception && refused="$refused $1"; }
-  # The governor log since this moment is the proof that OCR itself was released: the PSS drop
-  # also contains the translation and speech engines that RUNNING_CRITICAL frees.
+  # The governor log from this moment is the proof that OCR itself was released: the PSS drop
+  # also contains the translation and speech engines that RUNNING_CRITICAL frees. The window
+  # starts at the next whole device second and the trim is sent after it, so an earlier release
+  # (such as the OCR idle timer) in the same second is not counted.
   local since
-  since=$("${A[@]}" shell date "'+%m-%d %H:%M:%S.000'" | tr -d '\r')
+  since=$("${A[@]}" shell date +%s | tr -d '\r')
+  since=$((since + 1))
+  sleep 2
   trim RUNNING_CRITICAL
   sleep 5
-  read -r critical n <<<"$(settled)"
+  read -r n critical <<<"$(settled)"
   taken=$((taken + n))
-  local released
-  released=$("${A[@]}" shell logcat -d -T "'$since'" -s EngineMemoryGovernor:I 2>/dev/null | grep -c 'Released \[[^]]*OCR')
+  local log released failed
+  log=$("${A[@]}" shell logcat -d -T "$since.000" -s EngineMemoryGovernor:I 2>/dev/null)
+  released=$(grep -c 'Released \[[^]]*OCR' <<<"$log")
+  # execute() logs "Released [OCR]" even when releaseOcr() threw, so a failure line voids it.
+  failed=$(grep -c 'Releasing OCR failed' <<<"$log")
   # A background trim level is refused for a process in front, so the app goes behind HOME.
   "${A[@]}" shell input keyevent KEYCODE_HOME
   sleep 3
   trim BACKGROUND
   sleep 5
-  read -r background n <<<"$(settled)"
+  read -r n background <<<"$(settled)"
   taken=$((taken + n))
-  local low=${critical:-$before}
-  [ -n "$background" ] && ((background < low)) && low=$background
+  local low=$before died=""
+  # A process that is gone has no PSS; its absence is never read as a drop.
+  [ -z "${critical:-}" ] && died="$died RUNNING_CRITICAL"
+  [ -z "${background:-}" ] && died="$died BACKGROUND"
+  [ -n "${critical:-}" ] && ((critical < low)) && low=$critical
+  [ -n "${background:-}" ] && ((background < low)) && low=$background
   local drop_kb=$((before - low))
   local need=0
   [ -n "$model" ] && need=$(awk -v m="$model" 'BEGIN { printf "%d", m * 1024 * 0.8 }')
@@ -203,17 +231,23 @@ trim_scenario() {
   elif [ -n "$refused" ]; then
     verdict=NOT_SENT
     over=1
+  elif [ -n "$died" ]; then
+    verdict=PROCESS_DIED
+    over=1
   elif ((need <= 0)); then
     verdict=NO_MODEL_SIZE
     over=1
   elif ((released == 0)); then
     verdict=NO_OCR_RELEASE
     over=1
+  elif ((failed > 0)); then
+    verdict=OCR_RELEASE_FAILED
+    over=1
   elif ((drop_kb < need)); then
     verdict=SHORT
     over=1
   fi
-  local note="refused:${refused:- none}; before $(mb $before) MB; after RUNNING_CRITICAL $(mb ${critical:-0}) MB; after BACKGROUND $(mb ${background:-0}) MB; drop $(mb $drop_kb) MB; OCR models ${model:-unknown} MB; need $(mb $need) MB; governor OCR release lines $released"
+  local note="refused:${refused:- none}; no process after:${died:- none}; before $(mb $before) MB; after RUNNING_CRITICAL $(mb_or_none "${critical:-}"); after BACKGROUND $(mb_or_none "${background:-}"); drop $(mb $drop_kb) MB; OCR models ${model:-unknown} MB; need $(mb $need) MB; governor OCR release lines $released, failed $failed"
   row S5 "$taken" "" "" "" "$verdict" "$note"
   echo "S5: $note; $verdict"
 }
