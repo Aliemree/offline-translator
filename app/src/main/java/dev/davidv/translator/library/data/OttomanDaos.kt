@@ -45,10 +45,16 @@ abstract class OtaUserLexiconDao {
     now: Long,
   ): Int
 
+  @Query("SELECT COALESCE(MAX(updatedAt), 0) FROM ota_user_lexicon")
+  protected abstract suspend fun latestUpdate(): Long
+
   /**
    * Records the user's readings of [form]. A form already present takes the new readings and
    * counts one more use; the read and the write are one transaction, so two quick saves of the
    * same word count twice.
+   *
+   * The stored time is [now], raised to one past the latest stored time when [now] is not later,
+   * so every put raises [observeVersion] even within one millisecond or after the clock went back.
    */
   @Transaction
   open suspend fun put(
@@ -57,10 +63,11 @@ abstract class OtaUserLexiconDao {
     modern: String?,
     now: Long,
   ) {
+    val stamp = maxOf(now, latestUpdate() + 1)
     if (get(form) == null) {
-      insert(OtaUserLexiconEntity(form = form, latin = latin, modern = modern, count = 1, updatedAt = now))
+      insert(OtaUserLexiconEntity(form = form, latin = latin, modern = modern, count = 1, updatedAt = stamp))
     } else {
-      bump(form, latin, modern, now)
+      bump(form, latin, modern, stamp)
     }
   }
 
@@ -68,8 +75,10 @@ abstract class OtaUserLexiconDao {
   abstract suspend fun all(): List<OtaUserLexiconEntity>
 
   /**
-   * The latest [OtaUserLexiconEntity.updatedAt], 0 when the lexicon is empty. It changes on every
-   * put with a later time and on clear, so readers can key their caches on it.
+   * The latest [OtaUserLexiconEntity.updatedAt], 0 when the lexicon is empty. It rises on every
+   * put and drops to 0 on clear, so readers can key their caches on it. After a clear, a put with
+   * a clock set earlier than before the clear can repeat an old version; callers that cache across
+   * a clear drop their cache when the version reaches 0.
    */
   @Query("SELECT COALESCE(MAX(updatedAt), 0) FROM ota_user_lexicon")
   abstract fun observeVersion(): Flow<Long>

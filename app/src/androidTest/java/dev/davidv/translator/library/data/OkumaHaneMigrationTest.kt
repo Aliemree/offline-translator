@@ -305,6 +305,71 @@ class OkumaHaneMigrationTest {
     migrated.close()
   }
 
+  /**
+   * Rebuilds `scan_pages` and `user_words` as the first v3 schema (identity c1cc93b3) created
+   * them: no `quadQuality`, `pendingDeleteAt` or `display` columns. Devices that installed that
+   * build store user_version 3 with these tables.
+   */
+  private fun downgradeToFirstV3Tables(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+    db.execSQL("DROP TABLE scan_pages")
+    db.execSQL(
+      "CREATE TABLE IF NOT EXISTS `scan_pages` (`id` TEXT NOT NULL, `sessionId` TEXT NOT NULL, " +
+        "`position` INTEGER NOT NULL, `originalName` TEXT NOT NULL, `quadJson` TEXT, `quadSource` TEXT, " +
+        "`rotation` INTEGER NOT NULL, `colorMode` TEXT NOT NULL, `filterJson` TEXT NOT NULL, " +
+        "`processedName` TEXT, `processedVersion` INTEGER NOT NULL, `recognitionName` TEXT, " +
+        "`recognitionStatus` TEXT NOT NULL, `reviewState` TEXT NOT NULL, `pdfMode` TEXT, PRIMARY KEY(`id`), " +
+        "FOREIGN KEY(`sessionId`) REFERENCES `scan_sessions`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+    )
+    db.execSQL(
+      "CREATE INDEX IF NOT EXISTS `index_scan_pages_sessionId_position` ON `scan_pages` (`sessionId`, `position`)",
+    )
+    db.execSQL("DROP TABLE user_words")
+    db.execSQL(
+      "CREATE TABLE IF NOT EXISTS `user_words` (`word` TEXT NOT NULL, `source` TEXT NOT NULL, " +
+        "`createdAt` INTEGER NOT NULL, PRIMARY KEY(`word`))",
+    )
+  }
+
+  @Test
+  fun migratesFirstV3TablesToOttoman() {
+    helper.createDatabase(dbName, 3).apply {
+      downgradeToFirstV3Tables(this)
+      insertV2Library(this)
+      execSQL(
+        "INSERT INTO scan_sessions (id, title, kind, state, preset, keepOriginals, createdAt, updatedAt, bookId) " +
+          "VALUES ('s1', 'Tarama', 'DOCUMENT', 'DONE', 'BALANCED', 1, 1, 2, 'b1')",
+      )
+      execSQL(
+        "INSERT INTO scan_pages (id, sessionId, position, originalName, rotation, colorMode, filterJson, " +
+          "processedVersion, recognitionStatus, reviewState) " +
+          "VALUES ('p1', 's1', 0, 'orig_p1.jpg', 90, 'GRAY', '{}', 2, 'DONE', 'REVIEWED')",
+      )
+      execSQL("INSERT INTO user_words (word, source, createdAt) VALUES ('okumahane', 'ADDED', 5)")
+      close()
+    }
+
+    val migrated = helper.runMigrationsAndValidate(dbName, 4, true, MIGRATION_3_4)
+
+    migrated.query("SELECT originalName, rotation, quadQuality, pendingDeleteAt FROM scan_pages WHERE id = 'p1'").use {
+      assertTrue(it.moveToFirst())
+      assertEquals("orig_p1.jpg", it.getString(0))
+      assertEquals(90, it.getInt(1))
+      assertTrue(it.isNull(2))
+      assertTrue(it.isNull(3))
+    }
+    migrated.query("SELECT source, createdAt, display FROM user_words WHERE word = 'okumahane'").use {
+      assertTrue(it.moveToFirst())
+      assertEquals("ADDED", it.getString(0))
+      assertEquals(5, it.getLong(1))
+      assertTrue(it.isNull(2))
+    }
+    migrated.query("SELECT language FROM scan_sessions WHERE id = 's1'").use {
+      assertTrue(it.moveToFirst())
+      assertEquals("tr", it.getString(0))
+    }
+    migrated.close()
+  }
+
   @Test
   fun otaFixesCascadeOnBookDelete() =
     runBlocking {

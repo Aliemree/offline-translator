@@ -128,6 +128,21 @@ class OttomanDaoTest {
     }
 
   @Test
+  fun versionRisesOnSameOrEarlierTime() =
+    runTest {
+      val lexicon = db.otaUserLexiconDao()
+      lexicon.put("کتاب", "kitap", null, 9)
+
+      lexicon.put("کتاب", "kitab", null, 9)
+      assertEquals(10L, lexicon.observeVersion().first())
+
+      lexicon.put("قلم", "kalem", null, 3)
+      assertEquals(11L, lexicon.observeVersion().first())
+      assertEquals("kitab", lexicon.all().single { it.form == "کتاب" }.latin)
+      assertEquals(2, lexicon.all().single { it.form == "کتاب" }.count)
+    }
+
+  @Test
   fun settingsSetOttomanLayerAndTextTrust() =
     runTest {
       addBook("b1")

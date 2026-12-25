@@ -58,10 +58,17 @@ val MIGRATION_2_3: Migration =
  * Existing rows are only extended: `otaLayer` is null, `trustTextLayer` 0 and `language` `tr`, so
  * every book and scan reads as before. The `CREATE` statements are the ones Room exported in
  * schema 4, character for character, so the migrated database validates against the entities.
+ *
+ * Schema 3 gained `scan_pages.quadQuality`, `scan_pages.pendingDeleteAt` and `user_words.display`
+ * without a version bump, so a version-3 database may lack them; each one is added only when the
+ * table does not have it yet.
  */
 val MIGRATION_3_4: Migration =
   object : Migration(3, 4) {
     override fun migrate(db: SupportSQLiteDatabase) {
+      addColumnIfMissing(db, "scan_pages", "quadQuality", "TEXT")
+      addColumnIfMissing(db, "scan_pages", "pendingDeleteAt", "INTEGER")
+      addColumnIfMissing(db, "user_words", "display", "TEXT")
       db.execSQL("ALTER TABLE book_settings ADD COLUMN otaLayer TEXT")
       db.execSQL("ALTER TABLE book_settings ADD COLUMN trustTextLayer INTEGER NOT NULL DEFAULT 0")
       db.execSQL("ALTER TABLE scan_sessions ADD COLUMN language TEXT NOT NULL DEFAULT 'tr'")
@@ -82,3 +89,17 @@ val MIGRATION_3_4: Migration =
       )
     }
   }
+
+private fun addColumnIfMissing(
+  db: SupportSQLiteDatabase,
+  table: String,
+  column: String,
+  type: String,
+) {
+  val present =
+    db.query("PRAGMA table_info(`$table`)").use { c ->
+      val name = c.getColumnIndexOrThrow("name")
+      generateSequence { if (c.moveToNext()) c.getString(name) else null }.any { it == column }
+    }
+  if (!present) db.execSQL("ALTER TABLE `$table` ADD COLUMN `$column` $type")
+}
