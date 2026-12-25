@@ -340,7 +340,7 @@ pub(crate) const UPSTREAM_DIGIT_RULE_REV: &str = "3f0c4d122c6cde8bf5dab99076d926
 fn empty_line(strip: &DetectedTextBox) -> RecognizedTextLine {
     RecognizedTextLine {
         rect: strip.rect,
-        oriented_box: strip.oriented_box.clone(),
+        oriented_box: strip.oriented_box,
         text: String::new(),
         confidence: 0.0,
         source_code: None,
