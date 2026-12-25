@@ -9,19 +9,23 @@ import androidx.camera.core.resolutionselector.AspectRatioStrategy
 import androidx.camera.core.resolutionselector.ResolutionSelector
 import androidx.camera.core.resolutionselector.ResolutionStrategy
 import uniffi.bindings.QuadDetection
+import uniffi.bindings.QuadSource
 import uniffi.translator_align.DocumentPoint
 import uniffi.translator_align.DocumentQuad
+import uniffi.translator_align.QuadQuality
 import java.nio.ByteBuffer
 
 /**
  * One live outline: [detection] in pixels of a [frameWidth] × [frameHeight] camera frame that
- * must be turned clockwise by [rotationDegrees] to be upright as the screen shows it.
+ * must be turned clockwise by [rotationDegrees] to be upright as the screen shows it. [signature]
+ * is the content of the page inside a page outline, or null when there is no page or it is too even.
  */
 data class LiveQuad(
   val detection: QuadDetection,
   val frameWidth: Int,
   val frameHeight: Int,
   val rotationDegrees: Int,
+  val signature: PageSignature? = null,
 ) {
   /**
    * The outline in the coordinates of a view of [viewWidth] × [viewHeight] that shows the upright
@@ -59,7 +63,7 @@ data class LiveQuad(
  * from [useCase]: 640 × 480 YUV, keeping only the latest frame, so a slow engine drops frames
  * instead of queueing them. The camera delivers YUV without converting it; only an admitted
  * frame's brightness plane is turned into grey RGBA, which is all the classic detector reads.
- * [onQuad] receives every outline on the analysis thread.
+ * [onQuad] receives every outline, with the content signature of a page outline, on the analysis thread.
  *
  * [onTrouble] is told on the analysis thread when [engine] has failed [FAILURES_TO_REPORT] frames
  * in a row (true) and when it works again after that (false).
@@ -96,7 +100,9 @@ class LiveQuadAnalyzer(
         }
       if (failures >= FAILURES_TO_REPORT) onTrouble(false)
       failures = 0
-      onQuad(LiveQuad(detection, width, height, frame.imageInfo.rotationDegrees))
+      val page = detection.source != QuadSource.FALLBACK && detection.quality != QuadQuality.BAD
+      val signature = if (page) PageSignature.of(rgba, width, height, detection.quad) else null
+      onQuad(LiveQuad(detection, width, height, frame.imageInfo.rotationDegrees, signature))
     }
   }
 

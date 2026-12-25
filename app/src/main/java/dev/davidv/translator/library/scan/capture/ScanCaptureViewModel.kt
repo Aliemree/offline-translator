@@ -308,10 +308,6 @@ class ScanCaptureViewModel(
    */
   fun resume(sessionId: String) {
     opened = true
-    // The draft's last page may still be under the camera, also after the process was ended in
-    // the background; automatic capture waits until the page in view moves or leaves. A page being
-    // replaced is meant to be taken again.
-    if (replacePageId == null) autoShot.spendFirstPage()
     restoring =
       viewModelScope.launch {
         val found =
@@ -341,6 +337,10 @@ class ScanCaptureViewModel(
         }
         guarded {
           refreshPages(found)
+          // The draft's last page may still be under the camera, also after the process was ended
+          // in the background: the page in view counts as taken only when its content matches the
+          // last photo's. A page being replaced is meant to be taken again.
+          if (replacePageId == null) lastPhotoSignature(found.id)?.let(autoShot::spendFirstPageIfSame)
           if (replacePageId == null && savedState.get<Boolean>(KEY_PICK) != true && savedState.get<Boolean>(KEY_FROM_EDITOR) != true) {
             requeueUnchecked(found)
           }
@@ -361,6 +361,8 @@ class ScanCaptureViewModel(
   ) {
     // The new photo's outline comes first; the run stopped here starts again afterwards.
     stopProcessing()
+    // What the page in view looked like when the shutter spent it.
+    val shotSignature = autoShot.spentSignature
     viewModelScope.launch {
       mutableState.update { it.copy(busy = true) }
       var stored = false
@@ -395,6 +397,7 @@ class ScanCaptureViewModel(
         when (result) {
           is AddPageResult.Added -> {
             stored = true
+            if (replacePageId == null) rememberLastPhoto(current.id, result.page.id, shotSignature)
             guarded { refreshPages(current) }
             if (replacePageId != null) {
               // A check still waiting for the old photo no longer describes the page.
@@ -415,6 +418,32 @@ class ScanCaptureViewModel(
         scheduleProcessing()
       }
     }
+  }
+
+  /**
+   * Keeps what the page of the photo stored as [pageId] of [sessionId] looked like, so a reopened
+   * scan can tell whether the page in view is that page. Only the latest photo is kept.
+   */
+  private fun rememberLastPhoto(
+    sessionId: String,
+    pageId: String,
+    signature: PageSignature?,
+  ) {
+    val edit = prefs.edit()
+    if (signature == null) edit.remove(KEY_LAST_PHOTO) else edit.putString(KEY_LAST_PHOTO, "$sessionId|$pageId|${signature.encode()}")
+    edit.apply()
+  }
+
+  /**
+   * The content of draft [sessionId]'s last photo when it is still the draft's last page, or null
+   * when it is not known.
+   */
+  private fun lastPhotoSignature(sessionId: String): PageSignature? {
+    val parts = prefs.getString(KEY_LAST_PHOTO, null)?.split('|') ?: return null
+    if (parts.size != 3 || parts[0] != sessionId) return null
+    val lastPage = synchronized(lock) { rows.lastOrNull { it.pendingDeleteAt == null }?.id }
+    if (parts[1] != lastPage) return null
+    return PageSignature.decode(parts[2])
   }
 
   /** Imports picked images as pages in their order and reports what was skipped. */
@@ -895,6 +924,9 @@ class ScanCaptureViewModel(
     const val PREFS = "scan_capture"
     private const val KEY_ALWAYS_ACCEPT = "always_accept_quad"
     private const val KEY_AUTO_CAPTURE = "auto_capture"
+
+    /** Session, page and [PageSignature] of the latest stored camera photo, separated by '|'. */
+    private const val KEY_LAST_PHOTO = "auto_capture_last_photo"
     private const val KEY_IGNORE_RULING = "ignore_ruling"
     private const val KEY_PACK_OFFERED = "detect_pack_offered"
     private const val KEY_SESSION = "sessionId"

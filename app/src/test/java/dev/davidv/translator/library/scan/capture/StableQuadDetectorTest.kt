@@ -9,6 +9,8 @@ import uniffi.bindings.QuadSource
 import uniffi.translator_align.DocumentPoint
 import uniffi.translator_align.DocumentQuad
 import uniffi.translator_align.QuadQuality
+import kotlin.math.sin
+import kotlin.random.Random
 
 class StableQuadDetectorTest {
   private var now = 0L
@@ -30,15 +32,34 @@ class StableQuadDetectorTest {
     quality,
   )
 
+  /**
+   * The content signature of printed page [seed] as one frame sees it; [noise] (0..1) adds the
+   * change of light, sensor noise and outline error between two frames of the same page.
+   */
+  private fun content(
+    seed: Int,
+    noise: Float = 0.15f,
+    frame: Long = now,
+  ): PageSignature {
+    val page = Random(seed)
+    val shake = Random(frame * 7919 + seed)
+    return PageSignature(
+      ByteArray(PageSignature.CELLS) {
+        (page.nextInt(-90, 91) * (1 - noise) + shake.nextInt(-90, 91) * noise).toInt().toByte()
+      },
+    )
+  }
+
   /** Offers [quad] every 200 ms (5 frames per second) from now until [until] ms, both included; returns the trigger times. */
   private fun feed(
     until: Long,
     armed: (Long) -> Boolean = { true },
+    signature: (Long) -> PageSignature? = { null },
     quad: (Long) -> QuadDetection,
   ): List<Long> {
     val fired = ArrayList<Long>()
     while (now <= until) {
-      if (detector.offer(quad(now), armed(now))) fired += now
+      if (detector.offer(quad(now), armed(now), signature(now))) fired += now
       now += 200
     }
     now -= 200
@@ -181,7 +202,7 @@ class StableQuadDetectorTest {
     assertTrue(detector.stalled)
     // A new page in view is tried again.
     now += 200
-    assertEquals(listOf(12_200L), feed(15_000) { page(dx = 30f) })
+    assertEquals(listOf(12_200L), feed(15_000) { page(dx = 80f) })
     assertFalse(detector.stalled)
   }
 
@@ -206,39 +227,135 @@ class StableQuadDetectorTest {
     detector.captureStored()
     now += 200
     // The next page fails once and is tried again, as the count started over.
-    assertEquals(listOf(5_000L), feed(5_000) { page(dx = 30f) })
+    assertEquals(listOf(5_000L), feed(5_000) { page(dx = 80f) })
     detector.captureFailed(automatic = true, mayPass = true)
     now += 200
-    assertEquals(listOf(7_000L), feed(7_000) { page(dx = 30f) })
+    assertEquals(listOf(7_000L), feed(7_000) { page(dx = 80f) })
     detector.captureFailed(automatic = true, mayPass = true)
     now += 200
-    assertTrue(feed(9_000) { page(dx = 30f) }.isEmpty())
+    assertTrue(feed(9_000) { page(dx = 80f) }.isEmpty())
     assertTrue(detector.stalled)
     // The shutter's photo fails with a passing error: the page is given back to automatic capture.
     detector.userShot()
     detector.captureFailed(automatic = false, mayPass = true)
     assertFalse(detector.stalled)
     now += 200
-    assertEquals(listOf(11_000L), feed(12_000) { page(dx = 30f) })
+    assertEquals(listOf(11_000L), feed(12_000) { page(dx = 80f) })
   }
 
   @Test
-  fun firstPageSeenAfterResumeCountsAsTaken() {
-    detector.spendFirstPage()
-    assertEquals(emptyList<Long>(), feed(5_000) { page() })
+  fun handTremorAfterCaptureDoesNotTakeThePageAgain() {
+    // A hand-held tablet: after the photo the hand drifts back and forth by up to 10 px (2 % of
+    // the 500 px diagonal) for 20 s. Without content to compare, only the outline is known.
+    assertEquals(listOf(1_000L), feed(1_000) { page() })
+    detector.captureStored()
+    now += 200
+    val fired = feed(21_000) { t -> page(dx = 10f * sin(t / 700.0).toFloat()) }
+    assertEquals("the page taken is not taken again", emptyList<Long>(), fired)
     assertTrue(detector.pageSpent)
-    // Out of view for 600 ms, then a page comes back: it is a new one.
+  }
+
+  @Test
+  fun handTremorAfterAFullStorageFailureDoesNotTryAgain() {
+    assertEquals(listOf(1_000L), feed(1_000) { page() })
+    detector.captureFailed(automatic = true, mayPass = false)
     now += 200
-    feed(5_800) { page(source = QuadSource.FALLBACK) }
+    assertEquals(emptyList<Long>(), feed(21_000) { t -> page(dx = 10f * sin(t / 700.0).toFloat()) })
+    assertTrue(detector.stalled)
+  }
+
+  @Test
+  fun slowDriftOfTheSamePageIsFollowed() {
+    // The same printed page drifts 60 px (12 % of the diagonal) over 30 s; its content stays the
+    // same, so it stays the page taken.
+    assertEquals(listOf(1_000L), feed(1_000, signature = { content(5) }) { page() })
     now += 200
-    assertEquals(listOf(7_000L), feed(8_000) { page() })
+    val fired = feed(31_000, signature = { content(5) }) { t -> page(dx = 60f * (t - 1_200) / 30_000f) }
+    assertEquals(emptyList<Long>(), fired)
+    assertTrue(detector.pageSpent)
+  }
+
+  @Test
+  fun pageTurnedInPlaceIsTakenOnce() {
+    // A tablet on a stand: page 5 is taken, then page 6 lies exactly where page 5 was and the
+    // outline never leaves the view.
+    assertEquals(listOf(1_000L), feed(1_000, signature = { content(5) }) { page() })
+    now += 200
+    val fired = feed(10_000, signature = { t -> if (t < 4_000) content(5) else content(6) }) { page() }
+    // New content from 4 s, seen in two frames in a row (4.2 s), held still for 1 s.
+    assertEquals(listOf(5_200L), fired)
+  }
+
+  @Test
+  fun oneFrameOfOtherContentDoesNotMakeANewPage() {
+    assertEquals(listOf(1_000L), feed(1_000, signature = { content(5) }) { page() })
+    now += 200
+    // A shadow or a finger changes one frame at 3 s.
+    val fired = feed(10_000, signature = { t -> if (t == 3_000L) content(77) else content(5) }) { page() }
+    assertEquals(emptyList<Long>(), fired)
+  }
+
+  @Test
+  fun pageWhoseContentChangesWhileHeldIsNotTakenMidTurn() {
+    // Before the first photo: the outline is still, but the page is being turned (the content of
+    // every frame differs); the photo waits until the content is still for 1 s too.
+    val fired = feed(4_000, signature = { t -> if (t < 2_000) content(100 + (t / 200).toInt(), noise = 0f) else content(9) }) { page() }
+    assertEquals(listOf(3_000L), fired)
+  }
+
+  @Test
+  fun samePageAfterReopenIsNotTaken() {
+    // The scanner continues a scan whose last photo was page 5, and page 5 is still in view.
+    detector.spendFirstPageIfSame(content(5))
+    assertEquals(emptyList<Long>(), feed(8_000, signature = { content(5) }) { page() })
+    assertTrue(detector.pageSpent)
+  }
+
+  @Test
+  fun otherPageAfterReopenIsTaken() {
+    // Page 5 was the last photo; while the app was away the reader turned to page 6.
+    detector.spendFirstPageIfSame(content(5))
+    assertEquals(listOf(1_000L), feed(3_000, signature = { content(6) }) { page() })
+  }
+
+  @Test
+  fun pageWithoutContentAfterReopenIsNotStatedAsTaken() {
+    // Nothing shows that the page in view is the one taken, so it is not claimed as taken.
+    detector.spendFirstPageIfSame(content(5))
+    feed(400) { page() }
+    assertFalse(detector.pageSpent)
+  }
+
+  @Test
+  fun pageAlreadyInViewWhenTheDraftLoadsIsCompared() {
+    // Frames come before the draft is read; the page then in view is the one compared.
+    feed(400, signature = { content(5) }) { page() }
+    now += 200
+    detector.spendFirstPageIfSame(content(5))
+    assertTrue(detector.pageSpent)
+    assertEquals(emptyList<Long>(), feed(6_000, signature = { content(5) }) { page() })
+  }
+
+  @Test
+  fun samePageAfterReopenLaidDownLaterIsNotTaken() {
+    detector.spendFirstPageIfSame(content(5))
+    feed(1_000) { page(source = QuadSource.FALLBACK) }
+    now += 200
+    assertEquals(emptyList<Long>(), feed(5_000, signature = { content(5) }) { page() })
   }
 
   @Test
   fun resumeWithNoPageInViewTakesTheFirstPageLaidDown() {
-    detector.spendFirstPage()
+    detector.spendFirstPageIfSame(content(5))
     feed(1_000) { page(source = QuadSource.FALLBACK) }
     now += 200
-    assertEquals(listOf(2_200L), feed(3_000) { page() })
+    assertEquals(listOf(2_200L), feed(3_000, signature = { content(6) }) { page() })
+  }
+
+  @Test
+  fun spentPageKeepsTheSignatureOfThePhoto() {
+    feed(600, signature = { content(5) }) { page() }
+    detector.reset()
+    assertTrue(checkNotNull(detector.spentSignature).distance(content(5)) < PageSignature.SAME_PAGE)
   }
 }

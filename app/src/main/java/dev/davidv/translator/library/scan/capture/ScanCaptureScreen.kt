@@ -408,7 +408,12 @@ internal fun ScanCaptureScreen(
       liveQuad = page
       if (frame != null) {
         // Every outline is tracked, also while no photo can be taken, so a page turned meanwhile is seen.
-        val fire = autoShot.offer(frame.detection, armed = currentAutoCapture && currentCanShoot && currentAutoWorks)
+        val fire =
+          autoShot.offer(
+            frame.detection,
+            armed = currentAutoCapture && currentCanShoot && currentAutoWorks,
+            signature = frame.signature,
+          )
         pageSpent = autoShot.pageSpent
         autoStalled = autoShot.stalled
         if (fire) {

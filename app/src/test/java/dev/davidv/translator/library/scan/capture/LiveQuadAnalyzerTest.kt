@@ -66,13 +66,39 @@ class LiveQuadAnalyzerTest {
     assertEquals(2, quads.size)
   }
 
-  /** A 2 × 2 YUV frame as the camera delivers it; only the brightness plane is filled. */
-  private fun frame(): ImageProxy {
+  @Test
+  fun pageOutlineCarriesTheContentOfThePage() {
+    // A 64 × 64 frame whose left half is dark and right half light, all of it the page.
+    val size = 64
+    val bright = ByteArray(size * size) { i -> if (i % size < size / 2) 30 else 200.toByte() }
+    val whole = DocumentQuad(DocumentPoint(0f, 0f), DocumentPoint(64f, 0f), DocumentPoint(64f, 64f), DocumentPoint(0f, 64f))
+    var detection = QuadDetection(whole, QuadSource.CLASSIC, QuadQuality.GOOD)
+    val quads = ArrayList<LiveQuad>()
+    var now = 0L
+    val analyzer = LiveQuadAnalyzer(engine = { _, _, _ -> detection }, clock = { now }, onQuad = { quads += it })
+
+    analyzer.analyze(frame(size, bright))
+    detection = QuadDetection(whole, QuadSource.FALLBACK, QuadQuality.BAD)
+    now += 200
+    analyzer.analyze(frame(size, bright))
+
+    val page = checkNotNull(quads[0].signature) { "a page outline carries its content" }
+    assertEquals(0f, page.distance(checkNotNull(PageSignature.of(rgbaOf(bright), size, size, whole))), 1e-4f)
+    assertEquals("no page in view, no content", null, quads[1].signature)
+  }
+
+  private fun rgbaOf(grey: ByteArray) = ByteArray(grey.size * 4) { i -> if (i % 4 == 3) -1 else grey[i / 4] }
+
+  /** A [size] × [size] YUV frame as the camera delivers it; only the brightness plane is filled. */
+  private fun frame(
+    size: Int = 2,
+    brightness: ByteArray = byteArrayOf(1, 2, 3, 4),
+  ): ImageProxy {
     val plane =
       proxy<ImageProxy.PlaneProxy> { name ->
         when (name) {
-          "getBuffer" -> ByteBuffer.wrap(byteArrayOf(1, 2, 3, 4))
-          "getRowStride" -> 2
+          "getBuffer" -> ByteBuffer.wrap(brightness)
+          "getRowStride" -> size
           "getPixelStride" -> 1
           else -> null
         }
@@ -88,7 +114,7 @@ class LiveQuadAnalyzerTest {
     return proxy { name ->
       when (name) {
         "getPlanes" -> arrayOf(plane)
-        "getWidth", "getHeight" -> 2
+        "getWidth", "getHeight" -> size
         "getImageInfo" -> info
         "getFormat" -> ImageFormat.YUV_420_888
         else -> null

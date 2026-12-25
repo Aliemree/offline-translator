@@ -616,6 +616,40 @@ class ScanCaptureViewModelTest {
     assertTrue("a stored photo keeps the page spent", vm.autoShot.pageSpent)
   }
 
+  /** The live outline of a 290 × 390 px page (diagonal 487 px) moved [dx] px sideways. */
+  private fun livePage(dx: Float = 0f) =
+    QuadDetection(
+      DocumentQuad(
+        DocumentPoint(10f + dx, 10f),
+        DocumentPoint(300f + dx, 10f),
+        DocumentPoint(300f + dx, 400f),
+        DocumentPoint(10f + dx, 400f),
+      ),
+      QuadSource.CLASSIC,
+      QuadQuality.GOOD,
+    )
+
+  /** The content signature of printed page [seed]. */
+  private fun content(seed: Int): PageSignature {
+    val r = kotlin.random.Random(seed)
+    return PageSignature(ByteArray(PageSignature.CELLS) { r.nextInt(-90, 91).toByte() })
+  }
+
+  /**
+   * Takes page [seed] with the shutter as the scanner does (the page in view is spent with its
+   * content first) and returns the session once the photo is stored.
+   */
+  private fun shootPage(
+    vm: ScanCaptureViewModel,
+    seed: Int,
+    pages: Int,
+  ): String {
+    vm.autoShot.offer(livePage(), armed = false, signature = content(seed))
+    vm.autoShot.userShot()
+    capture(vm)
+    return vm.await { it.pageCount == pages && !it.busy && !it.detecting }.sessionId!!
+  }
+
   /**
    * Drives automatic capture as the scanner does, with a page held still under the camera for
    * 10 s at 5 frames per second; [write] makes each photo. Returns the message of each photo taken.
@@ -623,19 +657,15 @@ class ScanCaptureViewModelTest {
   private fun holdPageStill(
     vm: ScanCaptureViewModel,
     clock: LongArray,
+    signature: PageSignature? = null,
+    shift: (Long) -> Float = { 0f },
     write: (File) -> Unit,
   ): List<CaptureMessage?> {
-    val page =
-      QuadDetection(
-        DocumentQuad(DocumentPoint(10f, 10f), DocumentPoint(300f, 10f), DocumentPoint(300f, 400f), DocumentPoint(10f, 400f)),
-        QuadSource.CLASSIC,
-        QuadQuality.GOOD,
-      )
     val told = ArrayList<CaptureMessage?>()
     val end = clock[0] + 10_000
     while (clock[0] <= end) {
       val ready = vm.state.value.let { !it.busy && it.pendingQuad == null }
-      if (vm.autoShot.offer(page, armed = ready)) {
+      if (vm.autoShot.offer(livePage(shift(clock[0])), armed = ready, signature = signature)) {
         vm.autoShot.reset()
         vm.onCaptured(automatic = true, write = write)
         told += vm.await { !it.busy && (it.message != null || it.pendingQuad != null || it.pageCount > 0) }.message
@@ -679,9 +709,58 @@ class ScanCaptureViewModelTest {
     assertTrue(vm.autoShot.stalled)
   }
 
+  private fun reopen(
+    sessionId: String,
+    clock: LongArray,
+  ): ScanCaptureViewModel {
+    val reopened = ScanCaptureViewModel(repo, engine, heavy, DetectorPolicy(weightsLicenseVerified = false), prefs, clock = { clock[0] })
+    reopened.open(sessionId, ScanKind.DOCUMENT)
+    reopened.await { it.sessionId == sessionId && !it.busy && !it.detecting && it.pendingQuad == null }
+    return reopened
+  }
+
   @Test
-  fun reopenedDraftDoesNotTakeThePageStillInView() {
+  fun reopenedDraftDoesNotTakeTheSamePageStillInView() {
     // No outline check waits, so automatic capture is armed for the whole hold.
+    prefs.edit().putBoolean("always_accept_quad", true).commit()
+    val vm = newViewModel()
+    vm.startSession(ScanKind.DOCUMENT)
+    val sessionId = shootPage(vm, seed = 5, pages = 1)
+
+    val clock = longArrayOf(0L)
+    val reopened = reopen(sessionId, clock)
+    val bytes = jpeg()
+
+    assertEquals(
+      "the page taken last, still in view when the draft opens, is not taken again",
+      emptyList<CaptureMessage?>(),
+      holdPageStill(reopened, clock, signature = content(5)) { it.writeBytes(bytes) },
+    )
+    assertTrue("the page is told as taken", reopened.autoShot.pageSpent)
+    assertEquals(1, reopened.state.value.pageCount)
+  }
+
+  @Test
+  fun reopenedDraftTakesTheNextPageTurnedWhileAway() {
+    // Page 5 was taken last; while the app was away (a call, the process ended) the reader turned
+    // to page 6. It is not told as taken and automatic capture takes it.
+    prefs.edit().putBoolean("always_accept_quad", true).commit()
+    val vm = newViewModel()
+    vm.startSession(ScanKind.DOCUMENT)
+    val sessionId = shootPage(vm, seed = 5, pages = 1)
+
+    val clock = longArrayOf(0L)
+    val reopened = reopen(sessionId, clock)
+    val bytes = jpeg()
+
+    assertEquals(listOf<CaptureMessage?>(null), holdPageStill(reopened, clock, signature = content(6)) { it.writeBytes(bytes) })
+    assertEquals(2, reopened.state.value.pageCount)
+  }
+
+  @Test
+  fun reopenedDraftWithoutAStoredSignatureDoesNotClaimThePageTaken() {
+    // The last photo's content is not known (a page without content, or a draft from before
+    // signatures were kept): the page in view is not told as taken.
     prefs.edit().putBoolean("always_accept_quad", true).commit()
     val vm = newViewModel()
     vm.startSession(ScanKind.DOCUMENT)
@@ -689,21 +768,65 @@ class ScanCaptureViewModelTest {
     val sessionId = vm.await { it.pageCount == 1 && !it.busy && !it.detecting }.sessionId!!
 
     val clock = longArrayOf(0L)
-    val reopened = ScanCaptureViewModel(repo, engine, heavy, DetectorPolicy(weightsLicenseVerified = false), prefs, clock = { clock[0] })
-    reopened.open(sessionId, ScanKind.DOCUMENT)
-    reopened.await { it.sessionId == sessionId && it.pageCount == 1 }
+    val reopened = reopen(sessionId, clock)
+    reopened.autoShot.offer(livePage(), armed = false, signature = content(5))
+    assertFalse(reopened.autoShot.pageSpent)
+  }
+
+  @Test
+  fun draftThatCannotBeReadDoesNotClaimThePageTaken() {
+    val clock = longArrayOf(0L)
+    val vm = ScanCaptureViewModel(repo, engine, heavy, DetectorPolicy(weightsLicenseVerified = false), prefs, clock = { clock[0] })
+    vm.open("no-such-draft", ScanKind.DOCUMENT)
+    vm.await { it.message == CaptureMessage.WRITE_FAILED }
+    vm.autoShot.offer(livePage(), armed = false, signature = content(5))
+    assertFalse("the first page of the new, empty scan is not told as taken", vm.autoShot.pageSpent)
+  }
+
+  @Test
+  fun olderDraftAfterAnotherScanDoesNotClaimThePageTaken() {
+    // Draft A's last photo shows page 5; later draft B takes page 9. Only the latest photo is
+    // remembered, so on reopening A the page in view is compared with nothing and not claimed.
+    prefs.edit().putBoolean("always_accept_quad", true).commit()
+    val a = newViewModel()
+    a.startSession(ScanKind.DOCUMENT)
+    val first = shootPage(a, seed = 5, pages = 1)
+    val b = newViewModel()
+    b.startSession(ScanKind.DOCUMENT)
+    val second = shootPage(b, seed = 9, pages = 1)
+
+    val clock = longArrayOf(0L)
+    val reopenedA = reopen(first, clock)
+    reopenedA.autoShot.offer(livePage(), armed = false, signature = content(5))
+    assertFalse(reopenedA.autoShot.pageSpent)
+    // Draft B, the latest photo, still knows its page.
+    val reopenedB = reopen(second, clock)
+    reopenedB.autoShot.offer(livePage(), armed = false, signature = content(9))
+    assertTrue(reopenedB.autoShot.pageSpent)
+  }
+
+  @Test
+  fun fullStorageWithAShakingHandIsTriedOnce() {
+    // The tablet is held by hand: after the photo the page drifts back and forth by about 2 % of
+    // its diagonal. The drift does not make the page new, so the photo is not tried again.
+    val clock = longArrayOf(0L)
+    val full =
+      ScanRepository(
+        db = db,
+        scanRoot = File(tmp.root, "scan-full"),
+        booksDir = tmp.newFolder("books-full"),
+        stripper = MetadataStripper(TempFileJanitor(File(tmp.root, "okumahane-tmp"))),
+        usableSpace = { 0L },
+      )
+    val vm = ScanCaptureViewModel(full, engine, heavy, DetectorPolicy(weightsLicenseVerified = false), prefs, clock = { clock[0] })
+    vm.startSession(ScanKind.DOCUMENT)
     val bytes = jpeg()
 
-    reopened.await { !it.busy && !it.detecting && it.pendingQuad == null }
+    val told =
+      holdPageStill(vm, clock, shift = { t -> if (t < 1_200) 0f else 10f * kotlin.math.sin(t / 700.0).toFloat() }) { it.writeBytes(bytes) }
 
-    assertEquals(
-      "the page in view when the draft opens is not taken again",
-      emptyList<CaptureMessage?>(),
-      holdPageStill(reopened, clock) {
-        it.writeBytes(bytes)
-      },
-    )
-    assertEquals(1, reopened.state.value.pageCount)
+    assertEquals(listOf(CaptureMessage.NO_SPACE), told)
+    assertTrue(vm.autoShot.stalled)
   }
 
   @Test
