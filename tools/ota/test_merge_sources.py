@@ -164,6 +164,13 @@ def test_modern_order_o2t_then_kamus_then_wiktionary():
     assert result.entries[0].modern == ["bir", "kısa karşılık", "yeter"]
 
 
+def test_meaning_with_arabic_or_brackets_gives_no_modern():
+    wikt = [{"arabic": "اسنان", "latin": "esnân", "gloss": "(سن [sinn] C.); تصفیق اسنان", "origin": ""},
+            {"arabic": "بس", "latin": "bes", "gloss": "[[yeter]]", "origin": ""}]
+    result = merge(wiktionary=wikt)
+    assert {e.latin: e.modern for e in result.entries} == {"esnân": [], "bes": []}
+
+
 def test_kamus_long_definition_gives_no_modern():
     kamus = {"بس": "dört kelimelik uzun tanım"}
     result = merge(redhouse=redhouse_rows(1), kamus=kamus)

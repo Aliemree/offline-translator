@@ -152,8 +152,11 @@ def latin_fold(text: str) -> str:
 
 def short_part(text: str) -> str | None:
     """First part of a definition up to `;`, `,`, `.` or `:` when it has at
-    most `MAX_SHORT_WORDS` words; `None` otherwise."""
+    most `MAX_SHORT_WORDS` words and no Arabic-script letter, bracket or
+    wiki markup; `None` otherwise."""
     part = re.split(r"[;,.:]", text.strip(), maxsplit=1)[0].strip()
+    if re.search(r"[\u0600-\u06FF()\[\]{}=|<>]", part):
+        return None
     words = part.split()
     if not words or len(words) > MAX_SHORT_WORDS:
         return None
