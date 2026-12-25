@@ -451,9 +451,26 @@ class ReaderScreenTest {
     composeRule.waitUntil(TIMEOUT_MS) {
       composeRule.onAllNodes(SemanticsMatcher.expectValue(SemanticsProperties.TestTag, "reader-error")).fetchSemanticsNodes().isNotEmpty()
     }
-    composeRule.onNodeWithText(context.getString(R.string.reader_error_unreadable)).assertIsDisplayed()
-    composeRule.onNodeWithText(context.getString(R.string.reader_remove_from_library)).assertIsDisplayed().performClick()
+    composeRule.onNodeWithText(context.getString(R.string.library_error_unreadable)).assertIsDisplayed()
+    composeRule.onNodeWithText(context.getString(R.string.error_action_remove_from_library)).assertIsDisplayed().performClick()
     composeRule.runOnIdle { assertTrue(removeRequested) }
+  }
+
+  @Test
+  fun missingFileErrorCloseLeavesTheReader() {
+    val id = importBook(List(3) { TestPdfs.A4 })
+    runBlocking { assertTrue(repo.bookFile(repo.book(id)!!).delete()) }
+    var closed = false
+
+    showReader(viewModel(id), onBack = { closed = true })
+
+    composeRule.waitUntil(TIMEOUT_MS) {
+      composeRule.onAllNodes(
+        SemanticsMatcher.expectValue(SemanticsProperties.TestTag, "error-action-CLOSE"),
+      ).fetchSemanticsNodes().isNotEmpty()
+    }
+    composeRule.onNodeWithTag("error-action-CLOSE").assertHeightIsAtLeast(48.dp).performClick()
+    composeRule.runOnIdle { assertTrue(closed) }
   }
 
   @Test
@@ -500,8 +517,9 @@ class ReaderScreenTest {
   private fun showReader(
     vm: ReaderViewModel,
     onRemove: () -> Unit = {},
+    onBack: () -> Unit = {},
   ) {
-    composeRule.setContent { MaterialTheme { PageOnlyReader(vm, onRemove) } }
+    composeRule.setContent { MaterialTheme { PageOnlyReader(vm, onRemove, onBack) } }
   }
 
   /**
@@ -512,8 +530,9 @@ class ReaderScreenTest {
   private fun PageOnlyReader(
     vm: ReaderViewModel,
     onRemove: () -> Unit = {},
+    onBack: () -> Unit = {},
   ) {
-    ReaderScreen(vm, onBack = {}, onRemoveFromLibrary = onRemove, onOpenLanguageManager = {}, textViewModel = { _, _, _, _ -> null })
+    ReaderScreen(vm, onBack = onBack, onRemoveFromLibrary = onRemove, onOpenLanguageManager = {}, textViewModel = { _, _, _, _ -> null })
   }
 
   private fun waitForIndicator(expected: String) {

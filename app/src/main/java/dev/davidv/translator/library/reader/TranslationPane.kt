@@ -512,6 +512,7 @@ internal fun failureReasonText(reason: FailureReason): Int =
     FailureReason.OCR_FAILED -> R.string.pane_failure_ocr
     FailureReason.TRANSLATION_FAILED -> R.string.pane_failure_translation
     FailureReason.INTERNAL -> R.string.pane_failure_internal
+    FailureReason.ENGINE_STUCK -> R.string.pane_failure_engine_stuck
   }
 
 /** The sentence narration marks in the pane; see [TranslationPane]. */

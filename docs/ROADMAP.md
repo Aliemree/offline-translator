@@ -17,4 +17,5 @@
   - [ ] Açık iş (M5–M7 Task 11): upstream çevirmen yatay telefonda (360 dp yükseklik) giriş kartı algılanan dil önerisine yer bırakmaz; yazı 2,0'de telefonda dil satırı sıkışır. Düzen yeniden tasarlanmalı (DECISIONS).
   - [ ] Açık iş (Osmanlıca Task 19): açılış ekranından tarayıcıya dil ön seçimi (`scan?kind=&lang=`, test `scanRouteLangArgPreselectsOttoman`). M5–M7 Task 7 bunu yapmadı: `startSession` dil almıyor, `scan_sessions.language` Osmanlıca Task 8 (Room) işidir (preflight P11).
 - [ ] M7: güvenlik/lisans kontrolü, tam kabul testi, imzalı APK ve kullanım belgesi.
+  - [ ] Açık iş (M5–M7 Task 12): upstream çevirmende yapıştırmadan sonra giriş kartı eski dil adını gösterir (otomatik algılama Türkçe derken "İspanyolca"); Türkçe kaynak paketi yokken yapıştırılan Türkçe metin İspanyolca algılanır (DECISIONS, hata kataloğu (7)).
 Her aşamada plan, test sonuçları, gerçek cihazda test edilemeyen maddeler ve commit kanıtı kaydedilir.

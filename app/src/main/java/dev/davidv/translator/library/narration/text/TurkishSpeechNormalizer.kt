@@ -599,6 +599,12 @@ object TurkishSpeechNormalizer {
   private val half = Regex("""\s?½\s?""")
   private val quarterAfterNumber = Regex("""(?<=\d)([¼¾])""")
   private val quarter = Regex("""\s?([¼¾])\s?""")
+
+  // A unit right after a fraction ("2¼ km") would be left as letters once the fraction became
+  // words, since the unit rule needs a number before the unit; it is read here with the fraction.
+  private val fractionUnit =
+    Regex("""(?<=\d)([½¼¾])\s?(""" + unitWords.keys.joinToString("|") { Regex.escape(it) } + """)(?![\p{L}\p{N}])""")
+  private val fractionWords = mapOf("½" to " buçuk", "¼" to " tam dörtte bir", "¾" to " tam dörtte üç")
   private val rootBeforeNumber = Regex("""√\s?(?=\d)""")
 
   // § and ¶ are read before a number ("§ 12") or as a word of their own; elsewhere symbols drops them.
@@ -618,6 +624,7 @@ object TurkishSpeechNormalizer {
     var text = operatorBetweenNumbers.replace(s) { " " + operatorWords.getValue(it.groupValues[1][0]) + " " }
     text = plusMinus.replace(text, " artı eksi ")
     text = approximately.replace(text, " yaklaşık ")
+    text = fractionUnit.replace(text) { fractionWords.getValue(it.groupValues[1]) + " " + unitWords.getValue(it.groupValues[2]) }
     text = halfAfterNumber.replace(text, " buçuk")
     text = half.replace(text, " yarım ")
     text = quarterAfterNumber.replace(text) { if (it.value == "¼") " tam dörtte bir" else " tam dörtte üç" }

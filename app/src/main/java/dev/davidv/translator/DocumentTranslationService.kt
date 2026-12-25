@@ -262,9 +262,7 @@ class DocumentTranslationService : Service() {
         it.copy(errorMessage = e.message ?: getString(R.string.doc_translation_failed))
       }
     } finally {
-      if (request.deleteAfterLoad) {
-        inputFile.delete()
-      }
+      removeWorkFiles(inputFile, File(request.outputPath), request.deleteAfterLoad, cancelRequested.get())
       documentTranslationState.value?.let { state ->
         if (state.taskId == request.taskId) {
           updateNotification(state)
@@ -517,3 +515,18 @@ private data class DocumentTranslationRequest(
   val translatePdfImages: Boolean,
   val txtLayout: TxtLayoutChoice,
 )
+
+/**
+ * Removes what a finished or cancelled document translation leaves behind: the scratch copy of
+ * the input when it was made for this run, and the output when the run was cancelled, since a
+ * cancelled engine may have written part of it.
+ */
+internal fun removeWorkFiles(
+  input: File,
+  output: File,
+  deleteInput: Boolean,
+  cancelled: Boolean,
+) {
+  if (deleteInput) input.delete()
+  if (cancelled) output.delete()
+}

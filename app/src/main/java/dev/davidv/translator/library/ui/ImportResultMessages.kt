@@ -2,18 +2,24 @@ package dev.davidv.translator.library.ui
 
 import androidx.annotation.StringRes
 import dev.davidv.translator.R
+import dev.davidv.translator.errors.ErrorAction
+import dev.davidv.translator.errors.toUserError
 import dev.davidv.translator.library.ImportResult
 
-/** The message that explains [result] to the reader, or null when nothing needs to be said. */
+/**
+ * The message that explains [result] to the reader, or null when nothing needs to be said. Every
+ * failure and warning comes from the error catalog; a book already in the library is not an error.
+ */
 @StringRes
 fun messageFor(result: ImportResult): Int? =
   when (result) {
-    is ImportResult.Imported -> if (result.manyPages) R.string.library_warn_many_pages else null
     is ImportResult.AlreadyInLibrary -> R.string.library_already_added
-    ImportResult.NotPdf -> R.string.library_error_not_pdf
-    ImportResult.PasswordProtected -> R.string.library_error_password
-    ImportResult.Unreadable -> R.string.library_error_unreadable
-    ImportResult.InsufficientStorage -> R.string.library_error_storage
-    ImportResult.TooLarge -> R.string.library_error_too_large
-    is ImportResult.Failed -> R.string.library_error_failed
+    else -> result.toUserError()?.message
   }
+
+/**
+ * The button the import message for [result] carries, or null. Only an action that does more than
+ * close the message is offered: a full disk opens the storage settings.
+ */
+fun importMessageAction(result: ImportResult): ErrorAction? =
+  result.toUserError()?.actions?.firstOrNull()?.takeIf { it == ErrorAction.OPEN_STORAGE }

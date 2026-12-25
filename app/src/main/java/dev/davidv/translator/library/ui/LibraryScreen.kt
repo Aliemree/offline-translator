@@ -40,8 +40,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -76,6 +78,8 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.davidv.translator.R
+import dev.davidv.translator.errors.ErrorAction
+import dev.davidv.translator.errors.openStorageSettings
 import dev.davidv.translator.library.data.BookOrigin
 import dev.davidv.translator.library.narration.NarrationUiState
 import dev.davidv.translator.ui.components.FittingAlertDialog
@@ -219,7 +223,17 @@ internal fun LibraryEventsEffect(
         is LibraryEvent.OpenBook -> currentOpenBook(event.bookId)
         // showSnackbar suspends until dismissed; launching keeps later events, such as opening
         // a book, from waiting for it.
-        is LibraryEvent.ShowMessage -> launch { snackbarHost.showSnackbar(context.getString(event.messageRes)) }
+        is LibraryEvent.ShowMessage ->
+          launch {
+            val action = event.action
+            val result =
+              snackbarHost.showSnackbar(
+                message = context.getString(event.messageRes),
+                actionLabel = action?.let { context.getString(it.label) },
+                duration = if (action != null) SnackbarDuration.Long else SnackbarDuration.Short,
+              )
+            if (result == SnackbarResult.ActionPerformed && action == ErrorAction.OPEN_STORAGE) openStorageSettings(context)
+          }
       }
     }
   }
@@ -357,13 +371,13 @@ private fun CrashLoopDialog(
       TextButton(
         onClick = onClose,
         modifier = Modifier.sizeIn(minHeight = MIN_TOUCH_TARGET).testTag("crash-loop-close"),
-      ) { Text(stringResource(R.string.crash_loop_close)) }
+      ) { Text(stringResource(ErrorAction.CLOSE.label)) }
     },
     dismissButton = {
       TextButton(
         onClick = onRemove,
         modifier = Modifier.sizeIn(minHeight = MIN_TOUCH_TARGET).testTag("crash-loop-remove"),
-      ) { Text(stringResource(R.string.crash_loop_remove)) }
+      ) { Text(stringResource(ErrorAction.REMOVE_FROM_LIBRARY.label)) }
     },
     modifier = Modifier.testTag("crash-loop-dialog"),
   )

@@ -102,8 +102,10 @@ class MissingPackException(
 /**
  * Why a page's text or translation could not be made, as the reader names it to the user. The
  * exception text stays in the log only, so no English message or book text reaches the screen.
+ * [ENGINE_STUCK]: text reading or OCR is held by native calls past their time limit, and only a
+ * new process frees it.
  */
-enum class FailureReason { FILE_UNREADABLE, PASSWORD, OCR_FAILED, TRANSLATION_FAILED, INTERNAL }
+enum class FailureReason { FILE_UNREADABLE, PASSWORD, OCR_FAILED, TRANSLATION_FAILED, INTERNAL, ENGINE_STUCK }
 
 /**
  * Page text could not be read, either from the PDF text layer or by OCR; [reason] is what the

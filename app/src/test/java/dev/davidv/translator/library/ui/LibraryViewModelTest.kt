@@ -6,6 +6,7 @@ import android.net.Uri
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.davidv.translator.R
+import dev.davidv.translator.errors.ErrorAction
 import dev.davidv.translator.library.ImportResult
 import dev.davidv.translator.library.LibraryRepository
 import dev.davidv.translator.library.OpenGuard
@@ -277,6 +278,21 @@ class LibraryViewModelTest {
     assertEquals(R.string.library_error_unreadable, messageFor(ImportResult.Unreadable))
     assertEquals(R.string.library_error_storage, messageFor(ImportResult.InsufficientStorage))
     assertEquals(R.string.library_error_failed, messageFor(ImportResult.Failed(RuntimeException())))
+  }
+
+  @Test
+  fun onlyAFullDiskOffersAButtonOnTheImportMessage() {
+    assertEquals(ErrorAction.OPEN_STORAGE, importMessageAction(ImportResult.InsufficientStorage))
+    listOf(
+      ImportResult.Imported("x"),
+      ImportResult.Imported("x", manyPages = true),
+      ImportResult.AlreadyInLibrary("x"),
+      ImportResult.NotPdf,
+      ImportResult.PasswordProtected,
+      ImportResult.Unreadable,
+      ImportResult.TooLarge,
+      ImportResult.Failed(RuntimeException()),
+    ).forEach { assertNull("$it", importMessageAction(it)) }
   }
 
   @Test

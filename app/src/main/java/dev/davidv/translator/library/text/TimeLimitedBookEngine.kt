@@ -222,8 +222,16 @@ class TimeLimitedBookEngine(
       reason: FailureReason,
       what: String,
     ) {
-      if (key in overdue) throw PageExtractionException("$what: an earlier call for this file is still running", reason = reason)
-      if (overdueTotal >= workers) throw PageExtractionException("$what: every worker is held by an overdue call", reason = reason)
+      // OCR has one key, so an overdue OCR call holds OCR as a whole, like a lane whose every
+      // worker is held: neither frees up before the native calls return, which may be never, so
+      // the reader is asked to restart the app.
+      if (key in overdue) {
+        val stuck = if (key == OCR_KEY) FailureReason.ENGINE_STUCK else reason
+        throw PageExtractionException("$what: an earlier call for this file is still running", reason = stuck)
+      }
+      if (overdueTotal >= workers) {
+        throw PageExtractionException("$what: every worker is held by an overdue call", reason = FailureReason.ENGINE_STUCK)
+      }
     }
 
     // Marks every running call past its deadline as overdue.

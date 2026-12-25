@@ -12,10 +12,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.lazy.LazyColumn
@@ -23,7 +21,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -75,7 +72,6 @@ import androidx.compose.ui.semantics.toggleableState
 import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -86,6 +82,9 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.davidv.translator.Language
 import dev.davidv.translator.R
+import dev.davidv.translator.errors.ErrorAction
+import dev.davidv.translator.errors.ErrorView
+import dev.davidv.translator.errors.UserError
 import dev.davidv.translator.library.narration.ui.NarrationExitDialog
 import dev.davidv.translator.library.ottoman.AppLanguages
 import dev.davidv.translator.library.scan.review.UnverifiedNote
@@ -328,7 +327,7 @@ fun ReaderScreen(
       Box(Modifier.fillMaxSize().padding(padding)) {
         when (val s = state) {
           is ReaderUiState.Loading -> CircularProgressIndicator(Modifier.align(Alignment.Center))
-          is ReaderUiState.Error -> ReaderErrorView(s.reason, onRemoveFromLibrary, Modifier.align(Alignment.Center))
+          is ReaderUiState.Error -> ReaderErrorView(s.reason, leave, onRemoveFromLibrary, Modifier.align(Alignment.Center))
           is ReaderUiState.Ready ->
             key(s.revision) {
               val document = viewModel.document
@@ -936,24 +935,28 @@ private fun BookmarkList(
   }
 }
 
-/** Explains why the book cannot be shown and offers to remove it from the library. */
+/** Explains with the error catalog why the book cannot be shown; it can be closed or removed. */
 @Composable
 private fun ReaderErrorView(
   reason: ReaderError,
+  onClose: () -> Unit,
   onRemoveFromLibrary: () -> Unit,
   modifier: Modifier = Modifier,
 ) {
-  val message =
+  val error =
     when (reason) {
-      ReaderError.PasswordProtected -> R.string.reader_error_password
-      ReaderError.FileMissingOrUnreadable -> R.string.reader_error_unreadable
+      ReaderError.PasswordProtected -> UserError.PASSWORD_PDF
+      ReaderError.FileMissingOrUnreadable -> UserError.BROKEN_PDF
     }
-  Column(
-    modifier = modifier.padding(24.dp).testTag("reader-error"),
-    horizontalAlignment = Alignment.CenterHorizontally,
-  ) {
-    Text(stringResource(message), style = MaterialTheme.typography.bodyLarge, textAlign = TextAlign.Center)
-    Spacer(Modifier.height(16.dp))
-    Button(onClick = onRemoveFromLibrary) { Text(stringResource(R.string.reader_remove_from_library)) }
-  }
+  ErrorView(
+    error = error,
+    formatArgs = emptyList(),
+    onAction = { action ->
+      when (action) {
+        ErrorAction.REMOVE_FROM_LIBRARY -> onRemoveFromLibrary()
+        else -> onClose()
+      }
+    },
+    modifier = modifier.testTag("reader-error"),
+  )
 }

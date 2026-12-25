@@ -11,6 +11,8 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import dev.davidv.translator.R
 import dev.davidv.translator.TranslatorApplication
+import dev.davidv.translator.errors.ErrorAction
+import dev.davidv.translator.errors.UserError
 import dev.davidv.translator.library.ImportResult
 import dev.davidv.translator.library.LibraryRepository
 import dev.davidv.translator.library.OpenGuard
@@ -63,7 +65,7 @@ data class LibraryUiState(
 data class CrashLoopNotice(
   val bookId: String,
   val title: String,
-  @StringRes val messageRes: Int = R.string.crash_loop_book,
+  @StringRes val messageRes: Int = UserError.CRASH_LOOP_BOOK.message,
 )
 
 sealed interface LibraryEvent {
@@ -71,8 +73,10 @@ sealed interface LibraryEvent {
     val bookId: String,
   ) : LibraryEvent
 
+  /** [action], when given, is offered on the message; the message closes by itself otherwise. */
   data class ShowMessage(
     @StringRes val messageRes: Int,
+    val action: ErrorAction? = null,
   ) : LibraryEvent
 }
 
@@ -149,7 +153,7 @@ class LibraryViewModel(
     viewModelScope.launch {
       try {
         val result = repository.importUri(appContext, uri, fallbackTitle)
-        messageFor(result)?.let { eventChannel.send(LibraryEvent.ShowMessage(it)) }
+        messageFor(result)?.let { eventChannel.send(LibraryEvent.ShowMessage(it, importMessageAction(result))) }
         when (result) {
           is ImportResult.Imported -> openOrWarn(result.bookId)
           is ImportResult.AlreadyInLibrary -> openOrWarn(result.bookId)

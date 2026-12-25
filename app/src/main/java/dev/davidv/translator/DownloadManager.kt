@@ -20,6 +20,7 @@ package dev.davidv.translator
 import android.content.Context
 import android.util.Log
 import dev.davidv.translator.adblock.AdblockManager
+import dev.davidv.translator.errors.downloadFailureText
 import dev.davidv.translator.library.scan.lexicon.TurkishWordListPack
 import dev.davidv.translator.library.text.OcrQualityPack
 import kotlinx.coroutines.CancellationException
@@ -105,10 +106,8 @@ class DownloadManager(
       throw e
     } catch (e: Exception) {
       Log.e(TAG, "Failed ${request.id}", e)
-      val message = failureMessage(request, e)
-      // A digest mismatch deletes the download; saying so tells the user a retry is worthwhile.
-      val shown = if (e is PackDigestMismatchException) context.getString(R.string.download_failed_integrity, message) else message
-      fail(request.id, run, shown, isSecureConnectionFailure(e))
+      // The text names what failed and the fix for the cause; the exception stays in the log.
+      fail(request.id, run, downloadFailureText(context, failedDownloadName(request), e), isSecureConnectionFailure(e))
     } finally {
       synchronized(lock) {
         if (runs[request.id] === run) {
@@ -197,10 +196,7 @@ class DownloadManager(
     catalogRepository.reloadIndex()
   }
 
-  private fun failureMessage(
-    request: DownloadRequest,
-    error: Exception,
-  ): String =
+  private fun failedDownloadName(request: DownloadRequest): String =
     when (request) {
       is DownloadRequest.Core -> context.getString(R.string.download_failed_core, request.language.displayName)
       is DownloadRequest.Dictionary -> context.getString(R.string.download_failed_dictionary, request.language.displayName)
@@ -218,8 +214,7 @@ class DownloadManager(
         context.getString(R.string.download_failed_core, context.getString(R.string.download_ocr_quality_pack))
       DownloadRequest.WordList ->
         context.getString(R.string.download_failed_core, context.getString(R.string.wordlist_title))
-      DownloadRequest.Catalog ->
-        context.getString(R.string.download_catalog_failed, error.message ?: context.getString(R.string.download_unknown_error))
+      DownloadRequest.Catalog -> context.getString(R.string.download_failed_catalog)
     }
 
   private fun publish(

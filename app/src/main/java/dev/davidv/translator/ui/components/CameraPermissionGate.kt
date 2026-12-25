@@ -45,6 +45,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.core.app.ActivityCompat
@@ -53,6 +55,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import dev.davidv.translator.R
+import dev.davidv.translator.errors.UserError
 
 /** What the camera gate shows for the current permission state. */
 enum class CameraPermissionUi {
@@ -282,6 +285,16 @@ private fun GateExplanation(
     verticalArrangement = Arrangement.spacedBy(12.dp),
     horizontalAlignment = Alignment.CenterHorizontally,
   ) {
+    // After a refusal the gate first says so, in the catalog's words, before explaining again.
+    if (ui == CameraPermissionUi.RATIONALE || ui == CameraPermissionUi.SETTINGS_ONLY) {
+      Text(
+        text = stringResource(UserError.CAMERA_DENIED.message),
+        style = MaterialTheme.typography.titleMedium,
+        textAlign = TextAlign.Center,
+        color = MaterialTheme.colorScheme.onSurface,
+        modifier = Modifier.semantics { heading() },
+      )
+    }
     Text(
       text = rationale,
       style = MaterialTheme.typography.bodyLarge,

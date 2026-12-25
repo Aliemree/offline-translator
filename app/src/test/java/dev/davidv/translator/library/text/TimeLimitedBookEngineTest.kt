@@ -249,10 +249,10 @@ class TimeLimitedBookEngineTest {
       repeat(10) { visit ->
         listOf("a.pdf", "b.pdf", "c.pdf").forEach {
             name ->
-          expectUnreadable { limited.pageLayouts(File(name), listOf(visit)) }
+          expectRefused { limited.pageLayouts(File(name), listOf(visit)) }
         }
       }
-      repeat(10) { expectUnreadable { limited.outline(File("a.pdf")) } }
+      repeat(10) { expectRefused { limited.outline(File("a.pdf")) } }
       assertTrue("native calls started: ${hanging.started.get()}", hanging.started.get() <= EXTRACT_WORKERS)
       assertTrue("calls in flight: ${hanging.maxInFlight.get()}", hanging.maxInFlight.get() <= EXTRACT_WORKERS)
     } finally {
@@ -296,12 +296,13 @@ class TimeLimitedBookEngineTest {
     val limited = TimeLimitedBookEngine(hanging, extractTimeoutMs = 50, ocrTimeoutMs = 50)
     val page = Bitmap.createBitmap(8, 8, Bitmap.Config.ARGB_8888)
     try {
-      repeat(5) {
+      // The call past its limit is an OCR failure; every call it blocks asks for a restart.
+      repeat(5) { attempt ->
         try {
           limited.ocrLines(page, "tr", null)
           fail("expected OCR to fail")
         } catch (e: PageExtractionException) {
-          assertEquals(FailureReason.OCR_FAILED, e.reason)
+          assertEquals(if (attempt == 0) FailureReason.OCR_FAILED else FailureReason.ENGINE_STUCK, e.reason)
         }
       }
       assertEquals(1, hanging.started.get())
@@ -393,6 +394,34 @@ class TimeLimitedBookEngineTest {
     assertEquals(30_000L, ocrTimeoutFor(30_000L, 1000, 1000))
     assertEquals(30_000L, ocrTimeoutFor(30_000L, 2000, 2000))
     assertEquals(120_000L, ocrTimeoutFor(30_000L, 4000, 4000))
+  }
+
+  @Test
+  fun everyWorkerHeldAsksForARestart() {
+    val hanging = HangingEngine(release)
+    val limited = TimeLimitedBookEngine(hanging, extractTimeoutMs = 50, ocrTimeoutMs = 50)
+    try {
+      // Each file's own call runs past its limit: a page failure, not yet a stuck reader.
+      repeat(EXTRACT_WORKERS) { expectUnreadable { limited.pageLayouts(File("held-$it.pdf"), listOf(0)) } }
+      try {
+        limited.pageLayouts(File("other.pdf"), listOf(0))
+        fail("a lane with every worker held must refuse")
+      } catch (e: PageExtractionException) {
+        assertEquals(FailureReason.ENGINE_STUCK, e.reason)
+      }
+    } finally {
+      release.countDown()
+    }
+  }
+
+  // Refused for the file or for the whole lane; which one depends on how many workers are held.
+  private fun expectRefused(block: () -> Unit) {
+    try {
+      block()
+      fail("expected the call to be refused")
+    } catch (e: PageExtractionException) {
+      assertTrue("${e.reason}", e.reason == FailureReason.FILE_UNREADABLE || e.reason == FailureReason.ENGINE_STUCK)
+    }
   }
 
   private fun expectUnreadable(block: () -> Unit) {
