@@ -11,6 +11,7 @@ import dev.davidv.translator.library.data.ScanPageEntity
 import dev.davidv.translator.library.data.ScanSessionEntity
 import dev.davidv.translator.library.scan.engine.ScanEngine
 import dev.davidv.translator.library.scan.recognize.Availability
+import dev.davidv.translator.library.scan.recognize.ModeDecision
 import dev.davidv.translator.library.scan.recognize.PageRecognizer
 import dev.davidv.translator.library.scan.recognize.PdfModeRule
 import dev.davidv.translator.library.scan.recognize.PdfPageMeta
@@ -45,6 +46,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import uniffi.bindings.CancelToken
 import uniffi.bindings.PageEncoding
+import uniffi.bindings.PageWriteResult
 import uniffi.bindings.PdfMeta
 import uniffi.bindings.PdfPageInput
 import uniffi.bindings.PdfPageMode
@@ -219,13 +221,17 @@ class ScanExporter(
   ): ExportOptions {
     val meta = ScanOriginMeta.decode(book.originMeta)
     val pages = repo.pages(session.id).filter { it.pendingDeleteAt == null }
+    val chosen = meta?.pdfType?.let { name -> PdfType.entries.firstOrNull { it.name == name } }
     val overrides =
       meta
         ?.pdfPages
         .orEmpty()
         .mapNotNull { written ->
           val page = pages.getOrNull(written.scanPage) ?: return@mapNotNull null
-          val mode = PdfPageMode.entries.firstOrNull { it.name == written.mode } ?: return@mapNotNull null
+          // The user's own choice for the page when the book records it; a book written before
+          // the choices were recorded keeps the modes its pages were written in.
+          val name = if (chosen != null) written.requested ?: return@mapNotNull null else written.mode
+          val mode = PdfPageMode.entries.firstOrNull { it.name == name } ?: return@mapNotNull null
           page.id to mode
         }.toMap()
     return ExportOptions(
@@ -234,8 +240,11 @@ class ScanExporter(
       keepOriginals = true,
       addToLibrary = true,
       modeOverrides = overrides,
-      pdfType = PdfType.AUTO,
-      appendOriginals = meta?.pdfPages?.let { written -> written.isEmpty() || written.any { it.appendedOriginal } } ?: true,
+      pdfType = chosen ?: PdfType.AUTO,
+      appendOriginals =
+        meta?.appendOriginals
+          ?: meta?.pdfPages?.let { written -> written.isEmpty() || written.any { it.appendedOriginal } }
+          ?: true,
     )
   }
 
@@ -344,21 +353,35 @@ class ScanExporter(
           if (decision.mode == PdfPageMode.TEXT && paragraphs == null) {
             decision = PdfModeRule.decide(status, session.scanKind, recognized, review, null, text.font != null)
           }
+          collector.emit(ExportProgress.Page(index, total, ExportStage.WRITING))
+          val add: suspend (ModeDecision) -> PageWriteResult = { chosen ->
+            val asText = chosen.mode == PdfPageMode.TEXT
+            val input =
+              PdfPageInput(
+                processedPath = imageOf(page).path,
+                encoding = encodingOf(page.processedName),
+                mode = chosen.mode,
+                verified = review == ReviewState.REVIEWED,
+                recognizer = (recognized.takeIf { chosen.mode == PdfPageMode.HYBRID || asText })?.recognizerId,
+                recognized = recognized.takeIf { chosen.mode == PdfPageMode.HYBRID },
+                textParagraphs = if (asText) paragraphs.orEmpty() else emptyList(),
+                appendOriginal = asText && options.appendOriginals,
+              )
+            heavy.run(WorkPriority(HeavyWorkQueue.PRIORITY_VISIBLE_PAGE)) { stoppable(cancel) { pdf.addPage(input, cancel) } }
+          }
+          val result =
+            try {
+              add(decision)
+            } catch (e: ScanException.InvalidInput) {
+              // The writer refuses a Text page whose text holds a character the font cannot draw
+              // and leaves the document unchanged; the page then gets its automatic mode.
+              if (decision.mode != PdfPageMode.TEXT) throw e
+              Log.w(TAG, "Text page refused, written in its automatic mode")
+              decision = PdfModeRule.decide(status, session.scanKind, recognized, review, null, false)
+              add(decision)
+            }
           val asText = decision.mode == PdfPageMode.TEXT
           val layer = recognized.takeIf { decision.mode == PdfPageMode.HYBRID }
-          collector.emit(ExportProgress.Page(index, total, ExportStage.WRITING))
-          val input =
-            PdfPageInput(
-              processedPath = imageOf(page).path,
-              encoding = encodingOf(page.processedName),
-              mode = decision.mode,
-              verified = review == ReviewState.REVIEWED,
-              recognizer = (layer ?: recognized.takeIf { asText })?.recognizerId,
-              recognized = layer,
-              textParagraphs = if (asText) paragraphs.orEmpty() else emptyList(),
-              appendOriginal = asText && options.appendOriginals,
-            )
-          val result = heavy.run(WorkPriority(HeavyWorkQueue.PRIORITY_VISIBLE_PAGE)) { stoppable(cancel) { pdf.addPage(input, cancel) } }
           if (result.searchable) {
             searchable++
           } else if (wanted != PdfPageMode.IMAGE) {
@@ -376,6 +399,7 @@ class ScanExporter(
               appendedOriginal = appended,
               recognizerVersion = (layer ?: recognized.takeIf { asText })?.recognizerVersion?.takeIf { result.searchable },
               textPages = if (asText) (result.pdfPages.toInt() - if (appended) 1 else 0).coerceAtLeast(1) else 1,
+              requested = options.modeOverrides[page.id]?.name,
             )
         }
         heavy.run(WorkPriority(HeavyWorkQueue.PRIORITY_VISIBLE_PAGE)) { pdf.finish() }
@@ -398,6 +422,8 @@ class ScanExporter(
             pages = total,
             preset = options.preset.name,
             pageStamp = stamp.joinToString(","),
+            pdfType = options.pdfType.name,
+            appendOriginals = options.appendOriginals,
           )
         val result =
           if (target != null) {
@@ -501,7 +527,9 @@ class ScanExporter(
         try {
           heavy.run(WorkPriority(HeavyWorkQueue.PRIORITY_VISIBLE_PAGE)) {
             val (width, height) = imageSize(image)
+            val start = System.nanoTime()
             stoppable(cancel) { recognizer.recognize(ProcessedPage(page.id, image.path, width, height, index), cancel) }
+              .also { Log.i(TAG, "Page $index recognized by ${recognizer.id} in ${(System.nanoTime() - start) / 1_000_000} ms") }
           }.copy(recognizerId = recognizer.id, recognizerVersion = recognizer.version)
         } catch (e: CancellationException) {
           throw e

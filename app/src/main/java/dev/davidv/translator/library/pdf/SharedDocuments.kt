@@ -17,6 +17,7 @@ class SharedDocuments(
 ) {
   private class Entry(
     val document: PdfDocumentHandle,
+    val openedAt: Long,
   ) {
     var leases = 0
   }
@@ -34,9 +35,10 @@ class SharedDocuments(
     val bookLock = synchronized(lock) { opening.getOrPut(bookId) { Mutex() } }
     return bookLock.withLock {
       leaseExisting(bookId)?.let { return@withLock PdfOpenResult.Opened(it) }
+      val openedAt = System.nanoTime()
       when (val result = open(bookId)) {
         is PdfOpenResult.Opened -> {
-          val entry = Entry(result.document).apply { leases = 1 }
+          val entry = Entry(result.document, openedAt).apply { leases = 1 }
           synchronized(lock) { entries[bookId] = entry }
           PdfOpenResult.Opened(Lease(bookId, entry))
         }
@@ -46,11 +48,33 @@ class SharedDocuments(
   }
 
   /**
-   * Makes the next [acquire] of [bookId] open the book's file again, for a file replaced in place.
-   * Leases already taken keep the document they have; it closes when the last of them is released.
+   * Makes the next [acquire] of [bookId] open the book's file again, for a file replaced in place
+   * at [replacedAt] ([System.nanoTime]). Only a document whose opening started before that time is
+   * forgotten: one opened later may already read the new file and stays shared. Leases already
+   * taken keep the document they have; it closes when the last of them is released.
    */
-  fun forget(bookId: String) {
-    synchronized(lock) { entries.remove(bookId) }
+  fun forget(
+    bookId: String,
+    replacedAt: Long,
+  ) {
+    synchronized(lock) {
+      val entry = entries[bookId] ?: return
+      if (entry.openedAt < replacedAt) entries.remove(bookId)
+    }
+  }
+
+  /**
+   * Makes the next [acquire] of [bookId] open the book's file again when [lease] still holds the
+   * shared document; a document opened since, after the file was replaced, stays shared.
+   */
+  fun forget(
+    bookId: String,
+    lease: PdfDocumentHandle,
+  ) {
+    synchronized(lock) {
+      val entry = entries[bookId] ?: return
+      if ((lease as? Lease)?.holds(entry) == true) entries.remove(bookId)
+    }
   }
 
   /** Number of books with an open document. */
@@ -83,6 +107,8 @@ class SharedDocuments(
     private val entry: Entry,
   ) : PdfDocumentHandle {
     private val closed = AtomicBoolean(false)
+
+    fun holds(shared: Entry): Boolean = entry === shared
 
     override val pageCount: Int get() = entry.document.pageCount
 

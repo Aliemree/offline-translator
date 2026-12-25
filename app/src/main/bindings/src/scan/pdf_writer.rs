@@ -378,7 +378,7 @@ impl ScanPdfWriter {
     /// `append_original`, the page image. Refused with `InvalidInput`, and
     /// the document left unchanged, when the document has no text font, the
     /// page has no text or shows a character missing from
-    /// [`PdfMeta::text_glyphs`].
+    /// [`PdfMeta::text_glyphs`] or from the font itself.
     fn add_text_page(
         &self,
         page: &PdfPageInput,
@@ -914,7 +914,12 @@ fn embed_text_font(
     let embedded = translator::pdf_font_embed::embed_font(&mut scratch, &metrics, 0)
         .ok_or_else(|| invalid("text font cannot be embedded"))?;
     let mut glyphs = HashMap::with_capacity(chars.len() + 1);
+    // A character the font does not cover would be drawn as its empty .notdef box and drop out
+    // of the extracted text, so it is left unprepared and a page showing it is refused.
     for c in chars.iter().copied().chain([' ']) {
+        if !metrics.covers_char(c) {
+            continue;
+        }
         if let Some(info) = metrics.glyph_for(c) {
             let gid = embedded
                 .gid_remap
@@ -2684,6 +2689,24 @@ mod tests {
                 writer.add_page(text_page(&d.src, &["  "], false), token()),
                 Err(ScanError::InvalidInput { .. })
             ));
+            writer
+                .add_page(text_page(&d.src, &["cab"], false), token())
+                .unwrap();
+            assert_eq!(writer.finish().unwrap().page_count, 1);
+            assert_eq!(text_of(&d.out, 0), "cab");
+        }
+
+        #[test]
+        fn text_page_with_a_character_the_font_lacks_is_refused() {
+            let d = doc("text-uncovered");
+            // U+1F600 and U+E000 (private use) are in no text font.
+            let writer = create(&d, text_meta(Some(host_font()), "abc\u{1F600}\u{E000}"));
+            for text in ["ab\u{1F600}", "c\u{E000}"] {
+                assert!(matches!(
+                    writer.add_page(text_page(&d.src, &[text], false), token()),
+                    Err(ScanError::InvalidInput { .. })
+                ));
+            }
             writer
                 .add_page(text_page(&d.src, &["cab"], false), token())
                 .unwrap();

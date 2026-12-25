@@ -6,9 +6,13 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import dev.davidv.translator.library.data.BookEntity
 import dev.davidv.translator.library.data.OkumaHaneDatabase
 import dev.davidv.translator.library.data.ScanPageEntity
 import dev.davidv.translator.library.data.ScanSessionEntity
+import dev.davidv.translator.library.scan.export.ExportFailure
+import dev.davidv.translator.library.scan.export.ExportProgress
+import dev.davidv.translator.library.scan.export.ExportStage
 import dev.davidv.translator.library.scan.files.MetadataStripper
 import dev.davidv.translator.library.scan.lexicon.CorrectionMemory
 import dev.davidv.translator.library.scan.lexicon.SuggestionEngine
@@ -25,7 +29,11 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -592,5 +600,74 @@ class ReviewViewModelTest {
     assertEquals(emptyList<RecognizedLine>(), state.lines)
     vm.nextFlag()
     assertNull(vm.idle().selected)
+  }
+
+  private class FakeRewrite : ReviewRewrite {
+    val progress = MutableStateFlow<ExportProgress?>(null)
+    val cancelled = mutableListOf<String>()
+
+    override fun start(sessionId: String): Boolean {
+      progress.value = ExportProgress.Page(0, 1, ExportStage.WRITING)
+      return true
+    }
+
+    override fun progress(sessionId: String): Flow<ExportProgress?> = progress
+
+    override fun cancel(sessionId: String): Boolean {
+      cancelled += sessionId
+      progress.value = ExportProgress.Failed(ExportFailure.CANCELLED)
+      return true
+    }
+  }
+
+  private fun bookViewModel(rewrite: ReviewRewrite): ReviewViewModel {
+    addPage(0, recognized(listOf("Sevgili" to WordLevel.OK)))
+    runBlocking {
+      db.bookDao().insert(BookEntity("book-1", "Defter", "book-1.pdf", "sha", 1, 1, 0L, null, null))
+      db.scanSessionDao().update(repo.session(session.id)!!.copy(bookId = "book-1"))
+    }
+    return ReviewViewModel(
+      sessionId = session.id,
+      repo = repo,
+      suggestions = SuggestionEngine(memory, lexicon) { null },
+      lexicon = lexicon,
+      memory = memory,
+      pageImage = { _, _ -> null },
+      scope = scope,
+      rewriter = rewrite,
+    ).also { runBlocking { it.awaitIdle() } }
+  }
+
+  private fun ReviewViewModel.awaitRewrite(wanted: RewriteState): ReviewUiState =
+    runBlocking {
+      withTimeout(5_000) {
+        while (idle().rewrite != wanted) delay(10)
+      }
+      state.value
+    }
+
+  @Test
+  fun rewriteOnAFullDiskSaysSoAndAStopReturnsToIdle() {
+    val rewrite = FakeRewrite()
+    val vm = bookViewModel(rewrite)
+    assertTrue(vm.idle().hasBook)
+
+    vm.updatePdf()
+    vm.awaitRewrite(RewriteState.RUNNING)
+    rewrite.progress.value = ExportProgress.Failed(ExportFailure.NO_SPACE)
+    vm.awaitRewrite(RewriteState.NO_SPACE)
+    vm.rewriteShown()
+    vm.awaitRewrite(RewriteState.IDLE)
+
+    vm.updatePdf()
+    vm.awaitRewrite(RewriteState.RUNNING)
+    vm.cancelRewrite()
+    vm.awaitRewrite(RewriteState.IDLE)
+    assertEquals(listOf(session.id), rewrite.cancelled)
+
+    vm.updatePdf()
+    vm.awaitRewrite(RewriteState.RUNNING)
+    rewrite.progress.value = ExportProgress.Failed(ExportFailure.WRITE_FAILED)
+    vm.awaitRewrite(RewriteState.FAILED)
   }
 }

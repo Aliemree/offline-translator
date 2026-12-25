@@ -62,6 +62,7 @@ import uniffi.bindings.QualityPreset
 import uniffi.bindings.RecognizedLine
 import uniffi.bindings.RecognizedPage
 import uniffi.bindings.RecognizedWord
+import uniffi.bindings.ScanException
 import uniffi.bindings.TextDirection
 import uniffi.bindings.WordLevel
 import uniffi.translator_align.DocumentPoint
@@ -881,6 +882,88 @@ class ScanExporterTest {
       assertEquals(bookId, repo.session(id)!!.bookId)
       assertTrue(File(tmp.root, "rewrite").walkTopDown().none { it.isFile })
       assertEquals(1, library.observeBooksOnce().size)
+    }
+
+  @Test
+  fun rewriteKeepsTheTextChoiceOfAnUnreviewedExport() =
+    runBlocking {
+      val id = handwritingSession(2)
+      val recognizer = ScriptedRecognizer(mapOf(0 to scripted("Sevgili", "annem"), 1 to scripted("Çarşıya", "gittik")))
+      // Text with originals asked before any review: no page can be Text yet, so both are Hybrid.
+      val first =
+        handwriting(recognizer)
+          .export(id, options(keepOriginals = true).copy(pdfType = PdfType.TEXT, appendOriginals = true))
+          .toList()
+          .last()
+      val bookId = (first as ExportProgress.Done).result.bookId!!
+      val before = ScanOriginMeta.decode(library.book(bookId)!!.originMeta)!!
+      assertEquals(listOf("HYBRID", "HYBRID"), before.pdfPages.map { it.mode })
+      assertEquals(listOf(false, false), before.pdfPages.map { it.appendedOriginal })
+      assertEquals("TEXT", before.pdfType)
+      assertEquals(true, before.appendOriginals)
+
+      markReviewed(id, 0)
+      markReviewed(id, 1)
+      val rewritten = handwriting(recognizer).rewrite(id).toList().last()
+
+      assertTrue(rewritten is ExportProgress.Done)
+      val written = engine.writers.last()
+      assertEquals(listOf(PdfPageMode.TEXT, PdfPageMode.TEXT), written.pages.map { it.mode })
+      assertEquals(listOf(true, true), written.pages.map { it.appendOriginal })
+      val after = ScanOriginMeta.decode(library.book(bookId)!!.originMeta)!!
+      assertEquals(listOf("TEXT", "TEXT"), after.pdfPages.map { it.mode })
+      assertEquals(listOf(true, true), after.pdfPages.map { it.appendedOriginal })
+      assertEquals(4, library.book(bookId)!!.pageCount)
+      assertEquals("TEXT", after.pdfType)
+    }
+
+  @Test
+  fun rewriteKeepsAPageChoiceAndOriginalsLeftOut() =
+    runBlocking {
+      val id = handwritingSession(2)
+      val recognizer = ScriptedRecognizer(mapOf(0 to scripted("Sevgili", "annem"), 1 to scripted("Çarşıya", "gittik")))
+      val pageOne = repo.pages(id)[1].id
+      val options =
+        options(keepOriginals = true).copy(
+          pdfType = PdfType.AUTO,
+          appendOriginals = false,
+          modeOverrides = mapOf(pageOne to PdfPageMode.TEXT),
+        )
+      val bookId = (handwriting(recognizer).export(id, options).toList().last() as ExportProgress.Done).result.bookId!!
+      assertEquals("TEXT", ScanOriginMeta.decode(library.book(bookId)!!.originMeta)!!.pdfPages[1].requested)
+
+      markReviewed(id, 0)
+      markReviewed(id, 1)
+      handwriting(recognizer).rewrite(id).toList()
+
+      val written = engine.writers.last()
+      // Page 0 followed the document's automatic choice; page 1 was asked to be Text on its own.
+      assertEquals(listOf(PdfPageMode.HYBRID, PdfPageMode.TEXT), written.pages.map { it.mode })
+      assertEquals(listOf(false, false), written.pages.map { it.appendOriginal })
+    }
+
+  @Test
+  fun textPageTheWriterRefusesGetsItsAutomaticMode() =
+    runBlocking {
+      val id = handwritingSession(2)
+      val recognizer = ScriptedRecognizer(mapOf(0 to scripted("Sevgili", "annem"), 1 to scripted("Çarşıya", "gittik")))
+      handwriting(recognizer).export(id, options(addToLibrary = false).copy(pdfType = PdfType.AUTO)).toList()
+      markReviewed(id, 0)
+      markReviewed(id, 1)
+      // As the native writer for a character the font cannot draw: page 0's Text is refused.
+      engine.onAddPage = { page ->
+        if (page.mode == PdfPageMode.TEXT && page.textParagraphs.any { "annem" in it }) {
+          throw ScanException.InvalidInput("text page holds characters not prepared")
+        }
+      }
+
+      val done = handwriting(recognizer).export(id, options(addToLibrary = false).copy(pdfType = PdfType.TEXT)).toList().last()
+
+      assertTrue(done is ExportProgress.Done)
+      val written = engine.writers.last()
+      assertEquals(listOf(PdfPageMode.HYBRID, PdfPageMode.TEXT), written.pages.map { it.mode })
+      assertFalse(written.pages[0].appendOriginal)
+      assertTrue(written.pages[1].appendOriginal)
     }
 
   @Test

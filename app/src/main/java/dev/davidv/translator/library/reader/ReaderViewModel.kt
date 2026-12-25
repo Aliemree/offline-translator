@@ -23,6 +23,7 @@ import dev.davidv.translator.library.pdf.PdfOpenResult
 import dev.davidv.translator.library.pdf.PdfPageSize
 import dev.davidv.translator.library.pdf.SharedDocuments
 import dev.davidv.translator.library.scan.recognize.ScanOriginMeta
+import dev.davidv.translator.library.scan.recognize.pageFor
 import dev.davidv.translator.library.scan.recognize.scanPageOf
 import dev.davidv.translator.library.scan.recognize.unverified
 import kotlinx.coroutines.CancellationException
@@ -151,6 +152,9 @@ class ReaderViewModel(
   private val guardLock = Any()
   private var closed = false
 
+  // Origin data of the open file; a replaced file's pages are matched to it on reopen.
+  private var openedMeta: ScanOriginMeta? = null
+
   init {
     viewModelScope.launch { load() }
   }
@@ -201,6 +205,7 @@ class ReaderViewModel(
       val page = rawPage.coerceIn(0, (handle.pageCount - 1).coerceAtLeast(0))
       val offset = (if (savedPage != null) savedOffset else stored?.pageOffsetFraction) ?: 0f
       document = handle
+      openedMeta = ScanOriginMeta.decode(book.originMeta)
       _currentPage.value = page
       _state.value =
         ReaderUiState.Ready(
@@ -250,14 +255,23 @@ class ReaderViewModel(
   /**
    * Opens the replaced file of the book on the page being read. The shared document is told to
    * forget the old file first, so the new lease reads the new one; the old lease is released only
-   * after the screen has the new document (a render still running on it ends without a page). A
-   * page beyond the new page count moves to the last page.
+   * after the screen has the new document (a render still running on it ends without a page).
+   *
+   * A scan page whose corrected text now takes more or fewer pages moves every later page, so the
+   * page being read is carried over through the old and new origin data to the page that shows the
+   * same scan page, and stored there; the repository moved the stored position and bookmarks the
+   * same way. A page beyond the new page count moves to the last page.
    */
   private suspend fun reopen() {
     val ready = _state.value as? ReaderUiState.Ready ?: return
     val book = repository.book(bookId) ?: return
-    flushPosition()
-    documents.forget(bookId)
+    val offset =
+      synchronized(pendingLock) {
+        debounceJob?.cancel()
+        debounceJob = null
+        takePending()?.second
+      } ?: savedStateHandle.get<Float>(KEY_OFFSET) ?: 0f
+    document?.let { documents.forget(bookId, it) }
     val opened = documents.acquire(bookId)
     if (opened !is PdfOpenResult.Opened) {
       document?.close()
@@ -269,17 +283,24 @@ class ReaderViewModel(
     val old = document
     try {
       currentCoroutineContext().ensureActive()
-      val page = _currentPage.value.coerceIn(0, (handle.pageCount - 1).coerceAtLeast(0))
+      val before = openedMeta
+      val after = ScanOriginMeta.decode(book.originMeta)
+      val from = _currentPage.value
+      val moved = if (before != null && after != null) after.pageFor(before, from) else null
+      val page = (moved ?: from).coerceIn(0, (handle.pageCount - 1).coerceAtLeast(0))
       document = handle
+      openedMeta = after
       _currentPage.value = page
+      savedStateHandle[KEY_PAGE] = page
       _state.value =
         ready.copy(
           pageSizes = handle.pageSizes,
           initialPageIndex = page,
-          initialOffsetFraction = savedStateHandle.get<Float>(KEY_OFFSET)?.coerceIn(0f, 1f) ?: 0f,
+          initialOffsetFraction = offset.coerceIn(0f, 1f),
           revision = book.textRevision,
           scan = scanNote(book),
         )
+      persistScope.launch { write(page to offset) }
     } catch (e: Throwable) {
       if (document === handle) document = old
       handle.close()

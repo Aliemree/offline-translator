@@ -6,6 +6,8 @@ import android.database.sqlite.SQLiteException
 import android.graphics.Bitmap
 import android.net.Uri
 import android.provider.OpenableColumns
+import android.system.ErrnoException
+import android.system.Os
 import android.util.Log
 import androidx.room.withTransaction
 import dev.davidv.translator.library.data.BookEntity
@@ -16,6 +18,8 @@ import dev.davidv.translator.library.data.OkumaHaneDatabase
 import dev.davidv.translator.library.data.ReadingPositionEntity
 import dev.davidv.translator.library.pdf.PdfOpenResult
 import dev.davidv.translator.library.pdf.PdfOpener
+import dev.davidv.translator.library.scan.recognize.ScanOriginMeta
+import dev.davidv.translator.library.scan.recognize.pageFor
 import dev.davidv.translator.library.scan.session.ScanFiles
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
@@ -49,6 +53,7 @@ import java.util.concurrent.CopyOnWriteArrayList
  *
  * Files are stored as `<id>.pdf` with an optional `<id>_cover.png`. A book row exists only when
  * its PDF is fully written, so a failed or cancelled import leaves neither files nor rows.
+ * [renameFile] moves a rewritten file into place over the old one.
  */
 class LibraryRepository(
   private val booksDir: File,
@@ -59,6 +64,7 @@ class LibraryRepository(
   private val documentTitle: (File) -> String? = { null },
   private val importLimitBytes: Long = MAX_IMPORT_BYTES,
   private val importStepTimeoutMs: Long = IMPORT_STEP_TIMEOUT_MS,
+  private val renameFile: (from: File, to: File) -> Boolean = { from, to -> from.renameTo(to) },
 ) {
   private val bookDao get() = db.bookDao()
 
@@ -71,7 +77,7 @@ class LibraryRepository(
 
   private val deleteListeners = CopyOnWriteArrayList<suspend (bookId: String) -> Unit>()
 
-  private val replaceListeners = CopyOnWriteArrayList<suspend (bookId: String) -> Unit>()
+  private val replaceListeners = CopyOnWriteArrayList<suspend (bookId: String, replacedAt: Long) -> Unit>()
 
   /**
    * Calls [listener] after every [delete], whichever screen asked for it, so state kept for the
@@ -84,8 +90,10 @@ class LibraryRepository(
   /**
    * Calls [listener] after every successful [replaceScanFile], once the new file and its row are
    * stored, so state kept for the old file elsewhere (open documents, page text sources) is dropped.
+   * `replacedAt` is the [System.nanoTime] taken just before the new file moved into place: a
+   * document opened after it may already read the new file.
    */
-  fun addReplaceListener(listener: suspend (bookId: String) -> Unit) {
+  fun addReplaceListener(listener: suspend (bookId: String, replacedAt: Long) -> Unit) {
     replaceListeners += listener
   }
 
@@ -295,20 +303,29 @@ class LibraryRepository(
    * scan, keeping the book's id, title, file name, reading position and bookmarks.
    *
    * Under the storage lock the new file is hashed, opened for its page count, copied next to the
-   * book when it lies elsewhere, and synced. One database transaction then records its hash, size
-   * and page count (incrementing `textRevision`), sets [originMeta] when given, deletes the book's
-   * stored page text and translations, and as its last step renames the new file over the old one,
-   * so the row and the file change together: on any failure before the commit the old file and
-   * row stay byte for byte as they were. The cover is drawn again, then the replace listeners run.
-   * [tempFile] is consumed in every case.
+   * book when it lies elsewhere, and synced, and the old file gets a second name (a hard link, or a
+   * copy where links are not possible). One database transaction then records the new hash, size
+   * and page count (incrementing `textRevision`), sets [originMeta] when given, moves the reading
+   * position and bookmarks to the pages that now show the same scan pages, deletes the book's stored
+   * page text and translations, and as its last step renames the new file over the old one. When
+   * the transaction fails, the rename included, or its commit fails after the rename, the old file
+   * is put back from its second name, so the old file and row stay as they were. Only a process
+   * death between the rename and the commit leaves the new file under the old row. The cover is
+   * drawn again, then the replace listeners run. [tempFile] is consumed in every case.
    */
   suspend fun replaceScanFile(
     bookId: String,
     tempFile: File,
     originMeta: String? = null,
   ): ReplaceResult {
-    val result = withContext(ioDispatcher) { storageLock.withLock { replaceLocked(bookId, tempFile, originMeta) } }
-    if (result == ReplaceResult.Replaced) withContext(NonCancellable + ioDispatcher) { replaceListeners.forEach { it(bookId) } }
+    var replacedAt = 0L
+    val result =
+      withContext(ioDispatcher) {
+        storageLock.withLock { replaceLocked(bookId, tempFile, originMeta) { replacedAt = it } }
+      }
+    if (result == ReplaceResult.Replaced) {
+      withContext(NonCancellable + ioDispatcher) { replaceListeners.forEach { it(bookId, replacedAt) } }
+    }
     return result
   }
 
@@ -316,8 +333,10 @@ class LibraryRepository(
     bookId: String,
     tempFile: File,
     originMeta: String?,
+    onRenamed: (Long) -> Unit,
   ): ReplaceResult {
     val staged = File(booksDir, "$TMP_PREFIX${bookId}_replace.pdf")
+    val previous = File(booksDir, "$TMP_PREFIX${bookId}_previous.pdf")
     return try {
       val book = bookDao.getById(bookId) ?: return ReplaceResult.NotFound
       val sha =
@@ -333,16 +352,28 @@ class LibraryRepository(
       if (pageCount <= 0) return ReplaceResult.Unreadable
       RandomAccessFile(staged, "rw").use { it.fd.sync() }
       val target = bookFile(book)
+      previous.delete()
+      keepPrevious(target, previous)
       val replaced =
         withContext(NonCancellable) {
-          db.withTransaction {
-            if (bookDao.replaceFile(bookId, sha, staged.length(), pageCount) != 1) return@withTransaction false
-            if (originMeta != null) bookDao.setOrigin(bookId, book.origin, originMeta)
-            db.pageTextDao().deleteForBook(bookId)
-            db.segmentTranslationDao().deleteForBook(bookId)
-            // Last, so a failed rename rolls the row back and the old file stays.
-            if (!staged.renameTo(target)) throw IOException("Cannot move the new file into place")
-            true
+          try {
+            db.withTransaction {
+              if (bookDao.replaceFile(bookId, sha, staged.length(), pageCount) != 1) return@withTransaction false
+              if (originMeta != null) bookDao.setOrigin(bookId, book.origin, originMeta)
+              movePlaces(bookId, book.originMeta, originMeta, pageCount)
+              db.pageTextDao().deleteForBook(bookId)
+              db.segmentTranslationDao().deleteForBook(bookId)
+              // Last, so a failed rename rolls the row back and the old file stays.
+              onRenamed(System.nanoTime())
+              if (!renameFile(staged, target)) throw IOException("Cannot move the new file into place")
+              true
+            }
+          } catch (e: Exception) {
+            // The row rolled back; a new file already moved into place goes back to the old one.
+            if (!staged.exists() && previous.isFile && !previous.renameTo(target)) {
+              Log.e(TAG, "Old file of $bookId could not be put back")
+            }
+            throw e
           }
         }
       if (!replaced) return ReplaceResult.NotFound
@@ -364,7 +395,60 @@ class LibraryRepository(
       ReplaceResult.Failed(e)
     } finally {
       staged.delete()
+      previous.delete()
       tempFile.delete()
+    }
+  }
+
+  /** Gives [file] the second name [previous]: a hard link, or a copy where links fail. */
+  private fun keepPrevious(
+    file: File,
+    previous: File,
+  ) {
+    try {
+      Os.link(file.path, previous.path)
+      if (previous.isFile) return
+    } catch (e: ErrnoException) {
+      Log.i(TAG, "Hard link refused (${e.errno}); copying the old file")
+    } catch (e: RuntimeException) {
+      // Unit tests run without the platform's Os implementation.
+      Log.i(TAG, "Hard link unavailable; copying the old file")
+    }
+    file.copyTo(previous, overwrite = true)
+  }
+
+  /**
+   * Moves the reading position and bookmarks of [bookId] from the pages of its old file
+   * ([oldMeta]) to the pages of the new one ([newMeta]) that show the same scan pages: a Text page
+   * whose corrected text runs over more or fewer pages shifts every later page. A page neither
+   * data describes keeps its number within [pageCount]. The narration sentence is dropped when its
+   * page moves, as the page text it named is gone.
+   */
+  private suspend fun movePlaces(
+    bookId: String,
+    oldMeta: String?,
+    newMeta: String?,
+    pageCount: Int,
+  ) {
+    val old = ScanOriginMeta.decode(oldMeta)
+    val new = ScanOriginMeta.decode(newMeta)
+    val last = (pageCount - 1).coerceAtLeast(0)
+    val place: (Int) -> Int = { page ->
+      val moved = if (old != null && new != null) new.pageFor(old, page) else null
+      (moved ?: page).coerceIn(0, last)
+    }
+    val positions = db.readingPositionDao()
+    positions.get(bookId)?.let { position ->
+      val page = place(position.pageIndex)
+      if (page != position.pageIndex) {
+        positions.upsert(position.copy(pageIndex = page, segmentId = null, updatedAt = clock()))
+      }
+    }
+    val bookmarks = db.bookmarkDao()
+    val marks = bookmarks.list(bookId)
+    if (marks.any { place(it.pageIndex) != it.pageIndex }) {
+      bookmarks.deleteForBook(bookId)
+      marks.forEach { bookmarks.add(it.copy(id = 0, pageIndex = place(it.pageIndex))) }
     }
   }
 

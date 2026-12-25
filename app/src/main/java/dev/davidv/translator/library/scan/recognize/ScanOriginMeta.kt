@@ -14,6 +14,11 @@ import kotlinx.serialization.json.Json
  * from the same pages. [recognizer] and [recognizerVersion] name the recognizer of the first page
  * with text, null when no page has any; each page's own version is in [PdfPageMeta.recognizerVersion]. [pdfPages] lists the scan pages in PDF order; a
  * book written before this list existed has none, and all its pages read as images.
+ *
+ * [pdfType] (a `PdfType` name) and [appendOriginals] are what the user chose on the export screen,
+ * kept apart from the modes the pages were written in: a page asked to be Text is written in its
+ * automatic mode until it is reviewed, and writing the book again after a review must still honour
+ * the choice. Both are null for a book written before they were recorded.
  */
 @Serializable
 data class ScanOriginMeta(
@@ -25,6 +30,8 @@ data class ScanOriginMeta(
   val pages: Int = 0,
   val preset: String? = null,
   val pageStamp: String? = null,
+  val pdfType: String? = null,
+  val appendOriginals: Boolean? = null,
 ) {
   /**
    * Number of PDF pages [pdfPages] describe: per scan page its own pages ([PdfPageMeta.textPages]
@@ -62,7 +69,8 @@ data class ScanOriginMeta(
  * whether the original page image follows it as a PDF page of its own. [recognizerVersion] is the
  * [PageRecognizer.version] that read the page's text layer, null for a page without one or written
  * before it was recorded. [textPages] is the number of PDF pages the page's own content takes: more
- * than one only for a Text page whose text runs over.
+ * than one only for a Text page whose text runs over. [requested] is the mode the export asked for
+ * this page on its own (a `PdfPageMode` name), null when the page followed the document's choice.
  */
 @Serializable
 data class PdfPageMeta(
@@ -73,6 +81,7 @@ data class PdfPageMeta(
   val appendedOriginal: Boolean,
   val recognizerVersion: String? = null,
   val textPages: Int = 1,
+  val requested: String? = null,
 ) {
   /** PDF pages this scan page takes, its appended original included. */
   val span: Int get() = textPages.coerceAtLeast(1) + if (appendedOriginal) 1 else 0
@@ -94,6 +103,34 @@ fun ScanOriginMeta.recognizerVersionOf(pdfPage: Int): String? {
  * its appended original; null for a page this data does not describe.
  */
 fun ScanOriginMeta.scanPageOf(pdfPage: Int): Int? = ownPage(pdfPage)?.first?.scanPage
+
+/**
+ * The PDF page (0-based) that shows in this data what PDF page [pdfPage] of [old] showed, for a
+ * book written again: the same scan page at the same place among its text pages, its last text
+ * page when it now has fewer, or its appended original (else its last text page). Null when
+ * either data does not describe the page.
+ */
+fun ScanOriginMeta.pageFor(
+  old: ScanOriginMeta,
+  pdfPage: Int,
+): Int? {
+  val (before, offset) = old.ownPage(pdfPage) ?: return null
+  var start = 0
+  for (page in pdfPages) {
+    if (page.scanPage == before.scanPage) {
+      val own = page.textPages.coerceAtLeast(1)
+      val wasOriginal = offset >= before.textPages.coerceAtLeast(1)
+      return start +
+        when {
+          wasOriginal && page.appendedOriginal -> own
+          wasOriginal -> own - 1
+          else -> offset.coerceAtMost(own - 1)
+        }
+    }
+    start += page.span
+  }
+  return null
+}
 
 /** The scan page of [pdfPage] and the place of [pdfPage] among that scan page's PDF pages. */
 private fun ScanOriginMeta.ownPage(pdfPage: Int): Pair<PdfPageMeta, Int>? {

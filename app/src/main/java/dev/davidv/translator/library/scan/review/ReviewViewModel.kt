@@ -12,6 +12,7 @@ import dev.davidv.translator.TranslatorApplication
 import dev.davidv.translator.library.data.ScanPageEntity
 import dev.davidv.translator.library.data.ScanSessionEntity
 import dev.davidv.translator.library.scan.engine.ScanEngine
+import dev.davidv.translator.library.scan.export.ExportFailure
 import dev.davidv.translator.library.scan.export.ExportProgress
 import dev.davidv.translator.library.scan.lexicon.CerWer
 import dev.davidv.translator.library.scan.lexicon.CorrectionMemory
@@ -110,8 +111,11 @@ data class ReviewUiState(
     get() = selected?.let { lines.getOrNull(it.line)?.words?.getOrNull(it.word)?.quad }
 }
 
-/** Where writing the book's PDF again stands; [DONE] and [FAILED] last until the next request. */
-enum class RewriteState { IDLE, RUNNING, DONE, FAILED }
+/**
+ * Where writing the book's PDF again stands; [DONE], [FAILED] and [NO_SPACE] (the device's storage
+ * is too full for the new PDF) last until the next request. A stopped rewrite returns to [IDLE].
+ */
+enum class RewriteState { IDLE, RUNNING, DONE, FAILED, NO_SPACE }
 
 /** Writes a finished session's book again ([dev.davidv.translator.library.scan.export.ScanExportRunner.startRewrite]). */
 interface ReviewRewrite {
@@ -120,6 +124,9 @@ interface ReviewRewrite {
 
   /** Progress of [sessionId]'s export or rewrite, null while none ran. */
   fun progress(sessionId: String): Flow<ExportProgress?>
+
+  /** Stops the rewrite of [sessionId] while it can still be stopped; returns whether it was. */
+  fun cancel(sessionId: String): Boolean = false
 }
 
 /** Makes or finds the processed image of a page; null when it cannot be had. */
@@ -371,7 +378,12 @@ class ReviewViewModel(
             val next =
               when (progress) {
                 is ExportProgress.Done -> RewriteState.DONE
-                is ExportProgress.Failed -> RewriteState.FAILED
+                is ExportProgress.Failed ->
+                  when (progress.reason) {
+                    ExportFailure.NO_SPACE -> RewriteState.NO_SPACE
+                    ExportFailure.CANCELLED -> RewriteState.IDLE
+                    else -> RewriteState.FAILED
+                  }
                 else -> return@collect
               }
             enqueue {
@@ -383,10 +395,17 @@ class ReviewViewModel(
         }
     }
 
+  /** Stops the running rewrite; the book keeps its file. */
+  fun cancelRewrite() =
+    enqueue {
+      val owner = session ?: return@enqueue
+      if (rewrite == RewriteState.RUNNING) rewriter?.cancel(owner.id)
+    }
+
   /** Clears a finished rewrite's result after the screen showed it. */
   fun rewriteShown() =
     enqueue {
-      if (rewrite == RewriteState.DONE || rewrite == RewriteState.FAILED) {
+      if (rewrite == RewriteState.DONE || rewrite == RewriteState.FAILED || rewrite == RewriteState.NO_SPACE) {
         rewrite = RewriteState.IDLE
         publish()
       }
@@ -816,6 +835,8 @@ class ReviewViewModel(
                 override fun start(sessionId: String): Boolean = app.scanExports.startRewrite(sessionId)
 
                 override fun progress(sessionId: String): Flow<ExportProgress?> = app.scanExports.progress(sessionId)
+
+                override fun cancel(sessionId: String): Boolean = app.scanExports.cancel(sessionId)
               },
             textModeAvailable = { uniffi.bindings.textModeFont() != null },
           )

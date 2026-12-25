@@ -772,6 +772,7 @@
     <string name="scan_rewriting">PDF güncelleniyor…</string>
     <string name="scan_rewrite_done">Kitaplıktaki PDF düzeltmelerinizle güncellendi.</string>
     <string name="scan_rewrite_failed">PDF güncellenemedi. Kitap değişmedi.</string>
+    <string name="scan_rewrite_no_space">PDF\'i güncellemek için yer yok. Yer açıp yeniden deneyin; kitap değişmedi.</string>
     <string name="scan_review_updates_book">Düzeltmeler bu taramada saklanır. PDF\'i güncelle ile kitaba da geçer.</string>
     <string name="library_origin_scan">Tarama</string>
     <string name="library_origin_handwriting">El yazısı</string>

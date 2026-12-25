@@ -100,4 +100,10 @@ interface BookmarkDao {
     bookId: String,
     pageIndex: Int,
   )
+
+  @Query("SELECT * FROM bookmarks WHERE bookId = :bookId ORDER BY pageIndex ASC")
+  suspend fun list(bookId: String): List<BookmarkEntity>
+
+  @Query("DELETE FROM bookmarks WHERE bookId = :bookId")
+  suspend fun deleteForBook(bookId: String)
 }

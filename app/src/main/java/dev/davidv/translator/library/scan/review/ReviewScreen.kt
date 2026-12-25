@@ -1,5 +1,6 @@
 package dev.davidv.translator.library.scan.review
 
+import android.widget.Toast
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -70,6 +71,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -149,6 +151,7 @@ fun ReviewScreen(
     onDismissSaveError = viewModel::dismissSaveError,
     onUpdatePdf = viewModel::updatePdf,
     onRewriteShown = viewModel::rewriteShown,
+    onCancelRewrite = viewModel::cancelRewrite,
   )
 }
 
@@ -169,20 +172,27 @@ internal fun ReviewContent(
   onDismissSaveError: () -> Unit = {},
   onUpdatePdf: () -> Unit = {},
   onRewriteShown: () -> Unit = {},
+  onCancelRewrite: () -> Unit = {},
 ) {
   val snackbar = remember { SnackbarHostState() }
+  val context = LocalContext.current
+  val rewriteDone = stringResource(R.string.scan_rewrite_done)
   val rewriteFailed = stringResource(R.string.scan_rewrite_failed)
+  val noSpace = stringResource(R.string.scan_rewrite_no_space)
   val currentBack by rememberUpdatedState(onBack)
   LaunchedEffect(state.rewrite) {
     when (state.rewrite) {
       // The book now has the corrections: back to where the review was opened from, the reader
-      // that shows them or the export screen.
+      // that shows them or the export screen. The confirmation is a toast, so it stays on screen
+      // after the review closes.
       RewriteState.DONE -> {
+        Toast.makeText(context, rewriteDone, Toast.LENGTH_LONG).show()
         onRewriteShown()
         currentBack()
       }
-      RewriteState.FAILED -> {
-        snackbar.showSnackbar(rewriteFailed, withDismissAction = true, duration = SnackbarDuration.Long)
+      RewriteState.FAILED, RewriteState.NO_SPACE -> {
+        val message = if (state.rewrite == RewriteState.NO_SPACE) noSpace else rewriteFailed
+        snackbar.showSnackbar(message, withDismissAction = true, duration = SnackbarDuration.Long)
         onRewriteShown()
       }
       else -> Unit
@@ -221,7 +231,7 @@ internal fun ReviewContent(
           )
         else -> {
           ReviewHeader(state, onNextFlag, onGoToPage)
-          RewriteBar(state, onUpdatePdf)
+          RewriteBar(state, onUpdatePdf, onCancelRewrite)
           HorizontalDivider()
           BoxWithConstraints(Modifier.fillMaxSize()) {
             val sideBySide = splitsSideBySide(maxWidth.value, maxHeight.value)
@@ -270,6 +280,7 @@ internal fun ReviewContent(
 private fun RewriteBar(
   state: ReviewUiState,
   onUpdatePdf: () -> Unit,
+  onCancel: () -> Unit,
 ) {
   if (state.hasBook) {
     Row(
@@ -284,6 +295,9 @@ private fun RewriteBar(
           style = MaterialTheme.typography.bodyLarge,
           modifier = Modifier.weight(1f).testTag("review-rewriting"),
         )
+        TextButton(onClick = onCancel, modifier = Modifier.heightIn(min = 48.dp).testTag("review-rewrite-cancel")) {
+          Text(stringResource(R.string.scan_cancel))
+        }
       } else {
         Button(onClick = onUpdatePdf, modifier = Modifier.heightIn(min = 48.dp).testTag("review-update-pdf")) {
           Icon(painterResource(R.drawable.refresh), contentDescription = null, modifier = Modifier.size(18.dp))

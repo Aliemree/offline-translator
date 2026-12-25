@@ -17,9 +17,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.LiveRegionMode
-import androidx.compose.ui.semantics.liveRegion
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import dev.davidv.translator.R
 
@@ -27,7 +24,8 @@ import dev.davidv.translator.R
  * The note shown over a page whose text was read automatically from handwriting and that nobody
  * checked: on the reader's page and in its text pane. [onReview] opens the scan's review on that
  * page; without it (the scan session is gone) the note has no button. The note says it in words,
- * not by colour alone, and its button is at least 48 dp high.
+ * not by colour alone, and its button is at least 48 dp high. It is no live region: TalkBack reads it
+ * when it is reached, not again on every page turn of a book whose pages all carry it.
  */
 @Composable
 fun UnverifiedNote(
@@ -40,7 +38,6 @@ fun UnverifiedNote(
     modifier =
       modifier
         .fillMaxWidth()
-        .semantics { liveRegion = LiveRegionMode.Polite }
         .testTag("unverified-note"),
   ) {
     Row(

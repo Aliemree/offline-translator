@@ -65,6 +65,53 @@ class ScanOriginMetaTest {
   }
 
   @Test
+  fun pageForFollowsTheSameScanPageAcrossARewrite() {
+    // Old: 0 text of scan 0, 1 its original, 2 scan 1. New: scan 0 over three pages, original
+    // left out; scan 1 now with its original.
+    val old =
+      ScanOriginMeta(
+        pdfPages =
+          listOf(
+            PdfPageMeta(scanPage = 0, mode = "TEXT", verified = true, flagged = 0, appendedOriginal = true),
+            PdfPageMeta(scanPage = 1, mode = "HYBRID", verified = false, flagged = 0, appendedOriginal = false),
+          ),
+      )
+    val new =
+      ScanOriginMeta(
+        pdfPages =
+          listOf(
+            PdfPageMeta(scanPage = 0, mode = "TEXT", verified = true, flagged = 0, appendedOriginal = false, textPages = 3),
+            PdfPageMeta(scanPage = 1, mode = "TEXT", verified = true, flagged = 0, appendedOriginal = true),
+          ),
+      )
+    assertEquals(listOf(0, 2, 3, null), (0 until 4).map { new.pageFor(old, it) })
+    // Back: text pages beyond the old count land on its last text page, the original on its original.
+    assertEquals(listOf(0, 0, 0, 2, 2), (0 until 5).map { old.pageFor(new, it) })
+    assertNull(new.pageFor(old, -1))
+  }
+
+  @Test
+  fun exportChoicesRoundTripAndOlderMetaHasNone() {
+    val chosen =
+      meta.copy(
+        pdfType = "TEXT",
+        appendOriginals = true,
+        pdfPages = listOf(meta.pdfPages[0].copy(requested = "TEXT")),
+      )
+    val back = ScanOriginMeta.decode(chosen.encode())!!
+    assertEquals("TEXT", back.pdfType)
+    assertEquals(true, back.appendOriginals)
+    assertEquals("TEXT", back.pdfPages[0].requested)
+    val older =
+      ScanOriginMeta.decode(
+        """{"pdfPages":[{"scanPage":0,"mode":"HYBRID","verified":false,"flagged":0,"appendedOriginal":false}]}""",
+      )!!
+    assertNull(older.pdfType)
+    assertNull(older.appendOriginals)
+    assertNull(older.pdfPages[0].requested)
+  }
+
+  @Test
   fun roundTripKeepsTheSessionLinkTheLibraryReads() {
     val withSession = meta.copy(sessionId = "s-1", kind = "DOCUMENT", pages = 5, preset = "BALANCED", pageStamp = "a:1,b:2")
 

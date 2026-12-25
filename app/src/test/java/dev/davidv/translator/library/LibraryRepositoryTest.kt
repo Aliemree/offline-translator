@@ -1,5 +1,6 @@
 package dev.davidv.translator.library
 
+import android.database.sqlite.SQLiteFullException
 import android.graphics.Bitmap
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -13,6 +14,8 @@ import dev.davidv.translator.library.pdf.PdfDocumentHandle
 import dev.davidv.translator.library.pdf.PdfOpenResult
 import dev.davidv.translator.library.pdf.PdfOpener
 import dev.davidv.translator.library.pdf.PdfPageSize
+import dev.davidv.translator.library.scan.recognize.PdfPageMeta
+import dev.davidv.translator.library.scan.recognize.ScanOriginMeta
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
@@ -39,8 +42,9 @@ import java.io.InputStream
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
-private class FakeHandle : PdfDocumentHandle {
-  override val pageCount = 1
+private class FakeHandle(
+  override val pageCount: Int = 1,
+) : PdfDocumentHandle {
   override val pageSizes = listOf(PdfPageSize(595f, 842f))
 
   override suspend fun renderPage(
@@ -649,7 +653,7 @@ class LibraryRepositoryTest {
     runBlocking {
       val id = importedId(pdfBytes("a"))
       val heard = mutableListOf<Pair<String, Int>>()
-      repo.addReplaceListener { bookId -> heard += bookId to repo.book(bookId)!!.textRevision }
+      repo.addReplaceListener { bookId, _ -> heard += bookId to repo.book(bookId)!!.textRevision }
 
       repo.replaceScanFile(id, tempPdf("b"))
       // A failed replacement tells nobody.
@@ -676,6 +680,93 @@ class LibraryRepositoryTest {
       assertArrayEquals(pdfBytes("a"), repo.bookFile(before).readBytes())
       assertNotNull(db.pageTextDao().get(id, 0))
       assertEquals(setOf("$id.pdf", "${id}_cover.png"), files().toSet())
+    }
+
+  private fun replacingRepo(rename: (File, File) -> Boolean) =
+    LibraryRepository(booksDir, db, opener, clock = {
+      1_000L
+    }, renameFile = rename)
+
+  @Test
+  fun replaceKeepsOldFileAndRowWhenTheMoveFails() =
+    runBlocking {
+      val failing = replacingRepo { _, _ -> false }
+      val id =
+        failing.import(
+          { ByteArrayInputStream(pdfBytes("a")) },
+          "Kitap.pdf",
+          null,
+          "Kitap",
+        ).let { (it as ImportResult.Imported).bookId }
+      storeTextAndTranslation(id)
+      val before = failing.book(id)!!
+
+      val result = failing.replaceScanFile(id, tempPdf("b"), originMeta = "{\"pages\":1}")
+
+      assertTrue(result is ReplaceResult.Failed)
+      assertEquals(before, failing.book(id))
+      assertArrayEquals(pdfBytes("a"), failing.bookFile(before).readBytes())
+      assertNotNull(db.pageTextDao().get(id, 0))
+      assertEquals(setOf("$id.pdf", "${id}_cover.png"), files().toSet())
+    }
+
+  @Test
+  fun replacePutsOldFileBackWhenTheCommitFailsAfterTheMove() =
+    runBlocking {
+      // The new file moves into place, then the transaction fails as a full disk fails its commit.
+      val failing =
+        replacingRepo { from, to ->
+          check(from.renameTo(to))
+          throw SQLiteFullException("database or disk is full")
+        }
+      val id =
+        failing.import(
+          { ByteArrayInputStream(pdfBytes("a")) },
+          "Kitap.pdf",
+          null,
+          "Kitap",
+        ).let { (it as ImportResult.Imported).bookId }
+      failing.savePosition(id, 0, 0.5f)
+      val before = failing.book(id)!!
+      val heard = mutableListOf<String>()
+      failing.addReplaceListener { bookId, _ -> heard += bookId }
+
+      val result = failing.replaceScanFile(id, tempPdf("b"))
+
+      assertTrue((result as ReplaceResult.Failed).e is SQLiteFullException)
+      assertEquals(before, failing.book(id))
+      assertArrayEquals(pdfBytes("a"), failing.bookFile(before).readBytes())
+      assertEquals(0.5f, failing.position(id)!!.pageOffsetFraction)
+      assertTrue(heard.isEmpty())
+      assertEquals(setOf("$id.pdf", "${id}_cover.png"), files().toSet())
+    }
+
+  @Test
+  fun replaceMovesPositionAndBookmarksToTheSameScanPages() =
+    runBlocking {
+      val id = importedId(pdfBytes("old"))
+      // Old file: scan page 0 (text, original), scan page 1 (text, original).
+      val old =
+        ScanOriginMeta(
+          pdfPages =
+            listOf(
+              PdfPageMeta(scanPage = 0, mode = "TEXT", verified = true, flagged = 0, appendedOriginal = true),
+              PdfPageMeta(scanPage = 1, mode = "TEXT", verified = true, flagged = 0, appendedOriginal = true),
+            ),
+        )
+      db.bookDao().setOrigin(id, BookOrigin.HANDWRITING.dbValue, old.encode())
+      repo.savePosition(id, 2, 0.3f)
+      repo.toggleBookmark(id, 1)
+      repo.toggleBookmark(id, 3)
+      // The corrected text of scan page 0 now runs over two pages.
+      val new = old.copy(pdfPages = listOf(old.pdfPages[0].copy(textPages = 2), old.pdfPages[1]))
+      opener.result = { PdfOpenResult.Opened(FakeHandle(pageCount = 5)) }
+
+      assertEquals(ReplaceResult.Replaced, repo.replaceScanFile(id, tempPdf("new"), originMeta = new.encode()))
+
+      assertEquals(3, repo.position(id)!!.pageIndex)
+      assertEquals(0.3f, repo.position(id)!!.pageOffsetFraction)
+      assertEquals(listOf(2, 4), repo.observeBookmarks(id).first().map { it.pageIndex })
     }
 
   @Test

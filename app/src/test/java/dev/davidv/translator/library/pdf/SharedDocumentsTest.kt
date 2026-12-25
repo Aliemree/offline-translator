@@ -50,6 +50,38 @@ class SharedDocumentsTest {
     runBlocking { (documents.acquire(bookId) as PdfOpenResult.Opened).document }
 
   @Test
+  fun forgetAfterReplaceKeepsADocumentOpenedSince() {
+    val old = acquire()
+    val replacedAt = System.nanoTime()
+    // The reader reopens first: it forgets its own document and opens the new file.
+    documents.forget("book", old)
+    val reopened = acquire()
+    assertEquals(2, handles.size)
+    // The replace listener runs afterwards; the document opened after the replace stays shared.
+    documents.forget("book", replacedAt)
+    val background = acquire()
+    assertEquals(2, handles.size)
+    background.close()
+    reopened.close()
+    old.close()
+    assertEquals(listOf(1, 1), handles.map { it.closes })
+  }
+
+  @Test
+  fun forgetDropsOnlyADocumentOpenedBeforeTheReplace() {
+    val before = acquire()
+    documents.forget("book", System.nanoTime())
+    val after = acquire()
+    assertEquals(2, handles.size)
+    // A stale lease names a document that is no longer shared, so the new one stays.
+    documents.forget("book", before)
+    acquire().close()
+    assertEquals(2, handles.size)
+    after.close()
+    before.close()
+  }
+
+  @Test
   fun secondAcquireSharesOneDocument() {
     val first = acquire()
     val second = acquire()
