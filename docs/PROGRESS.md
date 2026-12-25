@@ -810,7 +810,7 @@ Kaynak: `.superpowers/sdd/2026-12-23-m3-m4-narration/` (defter, görev raporlar�
 - Bellek ajanının işi develop'ta: `PageBitmapCache.halve()/restore()` (04fff787), `EngineMemoryGovernor` ve `release_book_ocr_cache`. Önbellek katmanına dokunulmadı.
 - `MemoryBudgetTest` 5/5 (Robolectric; `android.util.LruCache` için). Sayfa önbelleği bellek sınıfı 192–512 MB'ta 16–64 MiB arasında kalır; yarılama tam geri gelir, iç içe yarılama aynı sayıda geri alma ister. Mutasyon (üst sınır 96 MiB, geri almada 1 bayt eksik) 4/5 kırmızı. `PageBitmapCacheTest` 3/3.
 - `tools/perf/mem_scenarios.sh <cihaz> <paket> [S1..S5]`: saniyede bir `dumpsys meminfo` TOTAL PSS ve Native Heap tepe değeri, CSV. Senaryo bir sürücü betiğiyle (`DRIVER_DIR/S<n>.sh`) ya da elle yürütülür. S5 sistemin reddettiği düzeyi NOT_SENT, hazırlığı başarısız sürücüyü DRIVER_FAILED yazar.
-- Ölçüm emülatör 5560'ta (3 GB RAM, `heapgrowthlimit` 192m; 4 GB'tan sıkı). 4 GB AVD çalışmıyordu; RAM yetersizliği yüzünden yenisi açılmadı.
+- Ölçüm emülatör 5560'ta (3 GB RAM, `heapgrowthlimit` 192m, x86_64). Değerler yol göstericidir; Tab A9 için üst sınır değildir (DECISIONS). 4 GB AVD çalışmıyordu; RAM yetersizliği yüzünden yenisi açılmadı.
 
 | Senaryo | Ne yapıldı | Tepe TOTAL PSS | Tepe Native | Bütçe | Sonuç |
 |---|---|---|---|---|---|
@@ -824,3 +824,4 @@ Kaynak: `.superpowers/sdd/2026-12-23-m3-m4-narration/` (defter, görev raporlar�
 - Aşım yok; kod düzeltmesi yok. CSV: `$S/m57/mem.csv`. Ekranlar: `~/OkumaHane-ekranlar/m5-m7/14-bellek` (5 PNG).
 - Gözlem: emülatörde S5 hazırlığında süreç ana ekranda açılınca çeviri (es, tr) ve ses motoru da yüklü bulundu (yeni süreçte ~300 MB). Bütçe içinde; nedeni bu görevde araştırılmadı.
 - Açık: S4 Osmanlıca lane'i paneli bitirince; Tab A9 değerleri TEST_PLAN'da bekliyor.
+- Düzeltme turu 1 (betik; cihaz değil): S1–S4'te erken biten sürücü `DRIVER_FAILED`; S5 OCR boyutu okunamazsa `NO_MODEL_SIZE` (iç dizin `run-as` ile, dış dizin `Documents/<paket>` ve `Android/data/<paket>/files`; ya da `OCR_MODEL_MB`), günlükte OCR bırakma satırı yoksa `NO_OCR_RELEASE`. S5 CSV satırı gerçek örnek sayısını yazar; tepe/bütçe sütunları S5'te boş, değerler notta. Sahte adb ile 5 yol denendi (NO_MODEL_SIZE, NO_OCR_RELEASE, OK ×2, DRIVER_FAILED); 5560'ta `date` + `logcat -T` + etiket araması ve `run-as du` (ocr 1740 KB, ppocr 5844 KB) doğrulandı. Tam S5 koşusu yeniden yapılmadı.
