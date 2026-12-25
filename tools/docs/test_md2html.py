@@ -90,6 +90,8 @@ class Md2HtmlTest(unittest.TestCase):
             "/etc/hosts",
             "../secret.png",
             "kullanim/../../x.png",
+            "kullanim/%2e%2e/x.png",
+            "kullanim/%2E%2E/%2e%2e/x.png",
             "data:image/png;base64,AAAA",
         ):
             with self.subTest(src=src):

@@ -5,7 +5,7 @@ Supported: headings (#, ##, ###), paragraphs, numbered lists (keeping their firs
 number) and bulleted lists,
 **bold**, images on their own line, and pipe tables. An image path must be
 relative and stay inside the guide's folder (no scheme, no leading slash, no
-".."), so printing the page never reads a remote or outside file. Every other character is
+"..", no percent-encoding), so printing the page never reads a remote or outside file. Every other character is
 HTML-escaped and kept as plain text, so unsupported syntax never turns into
 markup (no links, raw HTML, quotes or code blocks). Standard library only.
 
@@ -27,7 +27,9 @@ _BOLD = re.compile(r"\*\*(.+?)\*\*")
 def _image_src(src):
     """Return ``src`` when it is a relative path under the guide's folder, else raise ValueError."""
     parts = src.split("/")
-    if ":" in src or src.startswith("/") or "\\" in src or ".." in parts:
+    # A "%" is refused outright: a browser decodes "%2e%2e" to "..", which would
+    # step outside the guide folder past the literal segment check below.
+    if ":" in src or src.startswith("/") or "\\" in src or "%" in src or ".." in parts:
         raise ValueError("image path must be relative and under the guide folder: %r" % src)
     return src
 
