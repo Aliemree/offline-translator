@@ -152,3 +152,6 @@ Her madde bekliyor. Emülatör sonuçları cihaz kanıtı değildir. Sonuçlar `
 - [ ] Pil ve ısı: tarayıcı 10 dk açık, canlı çerçeve çalışırken pil düşüşü ve cihaz sıcaklığı — bekliyor
 - [ ] Otomatik çekim: elde tutulan sayfa 1 sn sabitken çekilir; aynı sayfa ikinci kez çekilmez; sayfa çevrilince 2 sn sonra yeni sayfa çekilir — bekliyor
 - [ ] Çizgili kâğıt ayarı: çizgili defter sayfası ayar açık ve kapalı okunur; çizgiler kelime sanılmıyor — bekliyor
+- [ ] ENGELLEYİCİ — gerçek kitapla otomatik çekim: (a) kitap sehpada/masada, tablet üstünde tutulur; sayfa çevrilince yeni sayfa çekilir, açık kitabın çerçevesi yerinde kalsa bile; (b) titreyen elde tutma; (c) el hızlıca kadrajdan geçerken "Bu sayfa çekildi" ipucu yeni sayfada yanlış kalmıyor — bekliyor
+- [ ] Depolama dolu iken otomatik çekim açık ve sayfa sabit: 10 sn'de tek deneme, ardından "Otomatik çekim şu an çalışmıyor" — bekliyor
+- [ ] Tarayıcı arka planda süreç kapatılıp geri gelince kadrajdaki sayfa ikinci kez çekilmiyor — bekliyor
