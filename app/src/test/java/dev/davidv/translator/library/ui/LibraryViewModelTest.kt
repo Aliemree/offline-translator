@@ -380,6 +380,45 @@ class LibraryViewModelTest {
     }
 
   @Test
+  fun openingABookWaitingForRemovalKeepsItAndOpensIt() =
+    runBlocking {
+      insertBook("a", "Bir")
+      File(booksDir, "a.pdf").writeText("%PDF")
+      val vm = newViewModel(undoWindowMs = 200L)
+      vm.await { it.items.size == 1 }
+      vm.deleteWithUndo("a")
+      assertEquals(LibraryEvent.Deleted("a", "Bir"), withTimeout(TIMEOUT_MS) { vm.events.first() })
+
+      // As the home screen's "Continue" does while the undo message is still up.
+      vm.requestOpen("a")
+
+      assertEquals(LibraryEvent.OpenBook("a"), withTimeout(TIMEOUT_MS) { vm.events.first() })
+      assertEquals(listOf("a"), vm.await { it.items.size == 1 }.items.map { it.id })
+      // The window passes and the message closes: the opened book stays.
+      delay(400L)
+      vm.finishDelete("a")
+      delay(100L)
+      assertTrue(db.bookDao().getById("a") != null)
+      assertTrue(File(booksDir, "a.pdf").isFile)
+    }
+
+  @Test
+  fun aBookHiddenByOneScreenIsHiddenOnAnotherThatSharesTheRemovals() =
+    runBlocking {
+      insertBook("a", "Bir")
+      insertBook("b", "İki")
+      val deletes = PendingBookDeletes(60_000L) { repo.delete(it) }
+      val library = LibraryViewModel(repo, "Untitled", deletes = deletes)
+      val other = LibraryViewModel(repo, "Untitled", deletes = deletes)
+      library.await { it.items.size == 2 }
+
+      library.deleteWithUndo("a")
+
+      assertEquals(listOf("b"), other.await { it.items.size == 1 }.items.map { it.id })
+      assertEquals(setOf("a"), deletes.hidden.value)
+    }
+
+  @Test
   fun renameChangesTheShownTitleAndIgnoresABlankName() {
     insertBook("a", "en_jekyll_hyde_stevenson")
     val vm = newViewModel()

@@ -22,10 +22,7 @@ import dev.davidv.translator.library.displayTitle
 import dev.davidv.translator.library.scan.session.ScanState
 import dev.davidv.translator.matchesSearch
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -37,11 +34,9 @@ import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import java.io.File
 import java.text.Collator
 import java.util.Locale
-import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.roundToInt
 
 data class LibraryItem(
@@ -154,11 +149,11 @@ class LibraryViewModel(
   private val commitScope: CoroutineScope? = null,
   private val undoWindowMs: Long = UNDO_WINDOW_MS,
   private val sortStore: LibrarySortStore? = null,
+  private val deletes: PendingBookDeletes = PendingBookDeletes(undoWindowMs) { repository.delete(it) },
 ) : ViewModel() {
   private val query = MutableStateFlow("")
   private val sort = MutableStateFlow(sortStore?.load() ?: LibrarySort.RECENT)
-  private val hidden = MutableStateFlow<Set<String>>(emptySet())
-  private val pendingDeletes = ConcurrentHashMap<String, Job>()
+  private val hidden = deletes.hidden
   private val titleCollator = Collator.getInstance(Locale.forLanguageTag("tr")).apply { strength = Collator.SECONDARY }
   private val _crashLoop = MutableStateFlow<CrashLoopNotice?>(null)
 
@@ -260,8 +255,10 @@ class LibraryViewModel(
   }
 
   // A book whose last opening ended the app is not reopened by adding its file again; the
-  // notice offers to close or remove it instead.
+  // notice offers to close or remove it instead. Opening a book whose removal waits for undo
+  // keeps it: the reader never opens a book that is deleted under it.
   private suspend fun openOrWarn(bookId: String) {
+    deletes.undo(bookId)
     if (openGuard == null || openGuard.mayAutoOpen(bookId)) {
       eventChannel.send(LibraryEvent.OpenBook(bookId))
       return
@@ -303,34 +300,20 @@ class LibraryViewModel(
    * by [finishDelete] or, at the latest, after the undo window; [undoDelete] cancels the removal.
    */
   fun deleteWithUndo(id: String) {
-    if (pendingDeletes.containsKey(id)) return
+    if (deletes.isPending(id)) return
     val title = state.value.items.firstOrNull { it.id == id }?.title ?: return
-    hidden.update { it + id }
-    pendingDeletes[id] =
-      (commitScope ?: viewModelScope).launch {
-        delay(undoWindowMs)
-        commitDelete(id)
-      }
+    if (!deletes.hide(id, commitScope ?: viewModelScope)) return
     viewModelScope.launch { eventChannel.send(LibraryEvent.Deleted(id, title)) }
   }
 
   /** Keeps the book whose delete is still waiting; a book already removed stays removed. */
   fun undoDelete(id: String) {
-    pendingDeletes.remove(id)?.cancel() ?: return
-    hidden.update { it - id }
+    deletes.undo(id)
   }
 
   /** Removes the hidden book now; called when its undo message closes without undo. */
   fun finishDelete(id: String) {
-    val waiting = pendingDeletes[id] ?: return
-    waiting.cancel()
-    (commitScope ?: viewModelScope).launch { commitDelete(id) }
-  }
-
-  private suspend fun commitDelete(id: String) {
-    if (pendingDeletes.remove(id) == null) return
-    withContext(NonCancellable) { repository.delete(id) }
-    hidden.update { it - id }
+    deletes.finish(id, commitScope ?: viewModelScope)
   }
 
   private fun toItem(entry: BookWithPosition): LibraryItem {
@@ -373,6 +356,7 @@ class LibraryViewModel(
             app.openGuard,
             commitScope = app.appScope,
             sortStore = LibrarySortStore.of(app),
+            deletes = PendingBookDeletes.shared(app.library),
           )
         }
       }

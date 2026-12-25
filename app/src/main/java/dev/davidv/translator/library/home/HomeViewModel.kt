@@ -13,9 +13,13 @@ import dev.davidv.translator.library.data.BookWithPosition
 import dev.davidv.translator.library.data.OkumaHaneDatabase
 import dev.davidv.translator.library.displayTitle
 import dev.davidv.translator.library.ui.LibraryViewModel
+import dev.davidv.translator.library.ui.PendingBookDeletes
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
@@ -47,17 +51,20 @@ data class ContinueState(
  * Picks the book for the home screen's "Continue" card: the most recently opened book whose file
  * is still on disk. A book removed from the library leaves the database flow, and a book whose
  * file is missing is skipped for the next opened one, so the card never opens a book that cannot
- * be read. Books never opened give no card.
+ * be read. Books never opened give no card. A book waiting for removal with undo ([hidden]) is
+ * skipped as if it were gone, so the card never opens a book about to be deleted.
  */
 class HomeViewModel(
   dao: BookDao,
   private val files: (BookEntity) -> File,
   private val covers: (BookEntity) -> File? = { null },
+  hidden: Flow<Set<String>> = flowOf(emptySet()),
 ) : ViewModel() {
   // One flow carries both values, so the screen never sees "loaded" without the book it found.
   val state: StateFlow<ContinueState> =
     dao
       .observeAll()
+      .combine(hidden) { books, gone -> books.filter { it.book.id !in gone } }
       .map { ContinueState(loaded = true, book = pick(it)) }
       // The file checks touch the disk.
       .flowOn(Dispatchers.IO)
@@ -85,7 +92,12 @@ class HomeViewModel(
       viewModelFactory {
         initializer {
           val app = this[APPLICATION_KEY] as TranslatorApplication
-          HomeViewModel(OkumaHaneDatabase.get(app).bookDao(), app.library::bookFile, app.library::coverFile)
+          HomeViewModel(
+            OkumaHaneDatabase.get(app).bookDao(),
+            app.library::bookFile,
+            app.library::coverFile,
+            PendingBookDeletes.shared(app.library).hidden,
+          )
         }
       }
   }

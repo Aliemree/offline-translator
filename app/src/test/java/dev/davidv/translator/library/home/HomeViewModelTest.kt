@@ -8,6 +8,7 @@ import dev.davidv.translator.library.data.OkumaHaneDatabase
 import dev.davidv.translator.library.data.ReadingPositionEntity
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -109,6 +110,18 @@ class HomeViewModelTest {
     val loaded = runBlocking { withTimeout(TIMEOUT_MS) { vm.state.first { it.loaded } } }
 
     assertNull(loaded.book)
+  }
+
+  @Test
+  fun aBookWaitingForRemovalIsSkippedAndComesBackOnUndo() {
+    insertBook("old", openedAt = 1_000L)
+    insertBook("new", openedAt = 5_000L)
+    val hidden = MutableStateFlow(setOf("new"))
+    val viewModel = HomeViewModel(db.bookDao(), files = { File(booksDir, it.fileName) }, hidden = hidden)
+
+    assertEquals("old", viewModel.await { it?.bookId == "old" }?.bookId)
+    hidden.value = emptySet()
+    assertEquals("new", viewModel.await { it?.bookId == "new" }?.bookId)
   }
 
   @Test
