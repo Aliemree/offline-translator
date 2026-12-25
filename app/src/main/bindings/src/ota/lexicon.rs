@@ -698,6 +698,12 @@ pub fn gaf_mask(word: &str) -> u8 {
         .fold(0, |mask, (i, (_, gaf))| mask | (u8::from(gaf) << i))
 }
 
+/// For each letter of `word`'s [`pack_key`], whether it was `گ` before
+/// folding (every position, not only the first [`GAF_MASK_LETTERS`]).
+pub fn gaf_letters(word: &str) -> Vec<bool> {
+    key_letters(word).map(|(_, gaf)| gaf).collect()
+}
+
 /// Letters of [`pack_key`], each with whether it was `گ` before folding.
 /// Ottoman print writes `گ` as `ک` or Arabic `ك` more often than not, so
 /// both letters share one key and the record keeps the difference.

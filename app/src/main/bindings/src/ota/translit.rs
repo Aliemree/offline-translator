@@ -24,7 +24,8 @@
 
 use super::detect::{QuoteKind, classify_sentence};
 use super::lexicon::{
-    Harmony, LexMatch, LexRecord, Lexicon, Origin, Suffix, SuffixHarmony, gaf_mask, pack_key,
+    Harmony, LexMatch, LexRecord, Lexicon, Origin, Suffix, SuffixHarmony, gaf_letters, gaf_mask,
+    pack_key,
 };
 use super::normalize::{fold_presentation_forms, key_form};
 use crate::scan::WordLevel;
@@ -167,7 +168,7 @@ pub fn has_pack_reading(lex: &Lexicon, word: &str) -> bool {
     let key = pack_key(word);
     !key.is_empty()
         && (!fitting(lex.records(word), gaf_mask(word)).is_empty()
-            || !analyses(lex, &key, gaf_mask(word)).is_empty())
+            || !analyses(lex, &key, &gaf_letters(word)).is_empty())
 }
 
 /// Transliterates one sentence given in logical order. `ocr` gives the
@@ -582,7 +583,7 @@ fn read_word(lex: &Lexicon, d: &mut Draft) {
         }
     }
     let key = pack_key(&d.surface);
-    let found = analyses(lex, &key, mask);
+    let found = analyses(lex, &key, &gaf_letters(&d.surface));
     if !found.is_empty() {
         let mut texts: Vec<&Analysis> = Vec::new();
         for a in &found {
@@ -591,7 +592,7 @@ fn read_word(lex: &Lexicon, d: &mut Draft) {
             }
         }
         let share = 1.0 / texts.len() as f32;
-        let ok = texts.len() == 1 && texts[0].stem_level == OtaLevel::Ok;
+        let ok = texts.len() == 1 && texts[0].stem_level == OtaLevel::Ok && !texts[0].one_letter;
         let cands: Vec<Cand> = texts
             .iter()
             .take(MAX_CANDIDATES)
@@ -800,14 +801,21 @@ struct Analysis {
     suffixes: Vec<String>,
     lex_id: Option<u32>,
     stem_level: OtaLevel,
+    /// The whole chain is one suffix of one letter (ی, ه, م, ڭ): the word may
+    /// as well be a headword the pack lacks (nisbe -î, final -e), which is a
+    /// second reading the analysis cannot see.
+    one_letter: bool,
 }
 
 /// Every reading of `key` as a headword stem (at least
 /// [`MIN_STEM_LETTERS`] letters, exact key only) followed by a chain of up
-/// to [`MAX_SUFFIXES`] suffixes. A suffix may follow the stem, or a suffix
-/// whose slot its `after` list names. Sorted by longer stem, then fewer
-/// suffixes, then stem frequency.
-fn analyses(lex: &Lexicon, key: &str, mask: u8) -> Vec<Analysis> {
+/// to [`MAX_SUFFIXES`] suffixes. A suffix may follow a suffix whose slot its
+/// `after` list names, and the stem unless it is [`pronominal_n`]; an empty
+/// list allows the stem only. `gaf`
+/// flags the key letters printed as `گ`: a stem must fit them and a suffix
+/// never covers one (its kaf letters are `ک` or `ڭ`). Sorted by longer
+/// stem, then fewer suffixes, then stem frequency.
+fn analyses(lex: &Lexicon, key: &str, gaf: &[bool]) -> Vec<Analysis> {
     let letters: Vec<char> = key.chars().collect();
     let table: Vec<(Vec<char>, &Suffix)> = lex
         .suffixes()
@@ -821,17 +829,15 @@ fn analyses(lex: &Lexicon, key: &str, mask: u8) -> Vec<Analysis> {
         let Some((LexMatch::Exact, records)) = lex.lookup(&stem) else {
             continue;
         };
-        let kafs = letters[..cut]
+        if gaf.get(cut..).is_some_and(|rest| rest.contains(&true)) {
+            continue;
+        }
+        let printed_stem: String = letters[..cut]
             .iter()
-            .filter(|&&c| c == '\u{06A9}')
-            .count()
-            .min(8);
-        let stem_mask = if kafs >= 8 {
-            mask
-        } else {
-            mask & ((1u8 << kafs) - 1)
-        };
-        let records = fitting(records, stem_mask);
+            .zip(gaf.iter().chain(std::iter::repeat(&false)))
+            .map(|(&c, &g)| if g { '\u{06AF}' } else { c })
+            .collect();
+        let records = fitting(records, gaf_mask(&printed_stem));
         if records.is_empty() {
             continue;
         }
@@ -864,6 +870,7 @@ fn analyses(lex: &Lexicon, key: &str, mask: u8) -> Vec<Analysis> {
                     suffixes: forms,
                     lex_id: lex.record_id(record),
                     stem_level,
+                    one_letter: chain.len() == 1 && chain[0].arabic.chars().count() == 1,
                 });
                 if out.len() >= MAX_ANALYSES {
                     break;
@@ -895,13 +902,24 @@ fn suffix_chains<'a>(
         return;
     }
     for (letters, suffix) in table {
-        let allowed = prev_slot.is_none_or(|p| suffix.after.contains(&p));
+        let allowed = match prev_slot {
+            Some(p) => suffix.after.contains(&p),
+            None => !pronominal_n(suffix),
+        };
         if allowed && rest.starts_with(letters) {
             chain.push(suffix);
             suffix_chains(&rest[letters.len()..], Some(suffix.slot), table, chain, out);
             chain.pop();
         }
     }
+}
+
+/// A case suffix with the pronominal `n` (-na, -nı, -nda, -ndan, -nın) that
+/// may follow a listed slot: Turkish puts that `n` only after a possessive,
+/// never straight after a stem. Every other suffix with a non-empty `after`
+/// list may follow the stem as well as the listed slots.
+fn pronominal_n(suffix: &Suffix) -> bool {
+    !suffix.after.is_empty() && suffix.latin.iter().all(|f| f.starts_with('n'))
 }
 
 /// The Latin form of `suffix` after `before`: the vowel class of the stem
@@ -1416,6 +1434,34 @@ mod tests {
         let t = &run(&e, "اولر").tokens[0];
         assert_eq!(chosen(t), "evler");
         assert_eq!(t.source, OtaSource::Morph);
+    }
+
+    #[test]
+    fn one_letter_suffix_reading_is_check() {
+        // A final ی, ه, م or ڭ is as often part of an unknown headword
+        // (nisbe -î, -e) as a suffix, so such a reading is never OK.
+        let (_p, e) = engine();
+        let t = &run(&e, "کتابی").tokens[0];
+        assert_eq!(t.source, OtaSource::Morph);
+        assert_eq!(chosen(t), "kitapı");
+        assert_eq!(t.level, OtaLevel::Check);
+        assert_eq!(run(&e, "اوده").tokens[0].level, OtaLevel::Ok);
+    }
+
+    #[test]
+    fn pronominal_n_suffix_needs_a_possessive_before_it() {
+        let (_p, e) = engine();
+        assert_eq!(run(&e, "کتابنه").tokens[0].source, OtaSource::Rule);
+        let t = &run(&e, "کتابینه").tokens[0];
+        assert_eq!((t.source, chosen(t)), (OtaSource::Morph, "kitapına"));
+    }
+
+    #[test]
+    fn printed_gaf_never_matches_a_kef_suffix() {
+        let (_p, e) = engine();
+        let t = &run(&e, "کتابکز").tokens[0];
+        assert_eq!((t.source, chosen(t)), (OtaSource::Morph, "kitapınız"));
+        assert_eq!(run(&e, "کتابگز").tokens[0].source, OtaSource::Rule);
     }
 
     #[test]

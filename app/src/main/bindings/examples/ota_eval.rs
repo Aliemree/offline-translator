@@ -13,6 +13,7 @@
 //!
 //! Usage: ota_eval --set DIR --mode ocr|translit|e2e --models DIR [--lex DIR]
 //!                 [--engine arabic-v5|ota-rec|baseline-ar] [--tune] [--latin-fold]
+//!                 [--limit N]
 //!                 [--label synthetic|public-domain|nc-local] --out report.json
 //!
 //! `--engine baseline-ar` (default) reads every page the way the reader's
@@ -71,6 +72,26 @@
 //! so no number leaves without its provenance. `set` is the set folder's
 //! name (after resolving `.` and `..`), or `unknown` when it has none.
 
+//
+// `--mode translit --lex DIR --set FILE.tsv` reads a word list with columns
+// `arabic` and `latin` (header line first; S5a) through `OtaEngine` and
+// compares each chosen reading with `latin`, lower-cased by Turkish rules.
+// Report fields: `wrong_ok_rate` (share of OK words whose reading is wrong,
+// compared circumflex- and apostrophe-folded; `_unfolded` without folding;
+// `wrong_ok_of_all_words` over every word, since few words may be OK),
+// `cer` / `cer_folded`, `word_accuracy` / `word_accuracy_folded`,
+// `ok_rate`, `check_rate`, `guess_rate`, `coverage` (share read by the user
+// list, a headword or a stem with suffixes; letter rules do not count),
+// `by_source` (count and folded CER per source) and `gate` (wrong OK ≤ 5 %,
+// folded CER target ≤ 8 %). `--models` is not needed.
+//
+// `--mode e2e --engine arabic-v5 --lex DIR --set DIR` reads every image of
+// the set on the strip path, transliterates every recognized line (word
+// levels passed on, so unreadable words show the placeholder `[?]`) and
+// compares the Latin text with the `.gt.txt` Latin ground truth, both
+// lower-cased by Turkish rules and punctuation-free; `cer_folded` also folds
+// circumflexes and apostrophes.
+
 #[path = "common/metrics.rs"]
 mod metrics;
 
@@ -83,7 +104,9 @@ use std::time::Instant;
 use bindings::book_ocr::restore_eastern_digit_runs;
 use bindings::ota::normalize::{eval_normalize, fold_latin_circumflex, fold_presentation_forms};
 use bindings::ota::ocr::{OK_THRESHOLD, OtaOcrModels, recognize_ottoman_page_with_gaps};
-use bindings::scan::{CancelToken, RecognizedPage, WordLevel};
+use bindings::ota::engine::OtaEngine;
+use bindings::ota::translit::{OcrWordSpan, OtaLevel, OtaSource, OtaToken};
+use bindings::scan::{CancelToken, RecognizedPage, RecognizedWord, WordLevel};
 use serde_json::{Value, json};
 use translator::PpocrScript;
 use translator_ocr::ppocr::{PpocrEngine, PpocrProfile, PpocrRecognizerSpec};
@@ -91,7 +114,13 @@ use translator_ocr::ppocr::{PpocrEngine, PpocrProfile, PpocrRecognizerSpec};
 const DETECTOR: &str = "PP-OCRv5_mobile_det_int8.mnn";
 const ARABIC_REC: &str = "arabic_PP-OCRv5_mobile_rec_infer_int8.mnn";
 const ARABIC_KEYS: &str = "arabic_PP-OCRv5_keys.txt";
-const LABELS: [&str; 3] = ["synthetic", "public-domain", "nc-local"];
+const LABELS: [&str; 5] = [
+    "synthetic",
+    "public-domain",
+    "cc-by-sa",
+    "apache-2.0",
+    "nc-local",
+];
 const SYNTHETIC_NOTE: &str = "sentetik CER iyimserdir";
 const NO_HUMAN_CHECK_NOTE: &str = "insan doğrulaması yok";
 /// Calibration target of the `Ok` level: at least this share of unflagged
@@ -99,6 +128,10 @@ const NO_HUMAN_CHECK_NOTE: &str = "insan doğrulaması yok";
 const CALIBRATION_TARGET: f64 = 0.95;
 const TUNE_FROM: u32 = 30;
 const TUNE_TO: u32 = 99;
+/// S5a gate: at most this share of OK words may be wrong.
+const WRONG_OK_GATE: f64 = 0.05;
+/// S5a target for the folded word CER.
+const CER_FOLDED_TARGET: f64 = 0.08;
 
 /// Letters that differ only by dots or a small stroke, after `eval_normalize`
 /// (which already merges `ك` into `ک` and `ي`/`ى` into `ی`), and the
@@ -147,6 +180,8 @@ struct Args {
     latin_fold: bool,
     tune: bool,
     label: Option<String>,
+    /// Read only the first N items of the set (by file name).
+    limit: Option<usize>,
     out: PathBuf,
 }
 
@@ -159,6 +194,7 @@ fn parse_args(argv: &[String]) -> Result<Args, String> {
     let mut latin_fold = false;
     let mut tune = false;
     let mut label = None;
+    let mut limit = None;
     let mut out = None;
     let mut it = argv.iter();
     while let Some(a) = it.next() {
@@ -170,6 +206,15 @@ fn parse_args(argv: &[String]) -> Result<Args, String> {
             "--out" => out = Some(PathBuf::from(value("--out")?)),
             "--latin-fold" => latin_fold = true,
             "--tune" => tune = true,
+            "--limit" => {
+                let v = value("--limit")?;
+                limit = Some(
+                    v.parse::<usize>()
+                        .ok()
+                        .filter(|&n| n > 0)
+                        .ok_or(format!("--limit needs a positive number, got {v}"))?,
+                );
+            }
             "--mode" => {
                 mode = Some(match value("--mode")?.as_str() {
                     "ocr" => Mode::Ocr,
@@ -199,12 +244,13 @@ fn parse_args(argv: &[String]) -> Result<Args, String> {
     Ok(Args {
         set: set.ok_or("--set is required")?,
         mode: mode.ok_or("--mode is required")?,
-        models: models.ok_or("--models is required")?,
+        models: models.unwrap_or_default(),
         lex,
         engine,
         latin_fold,
         tune,
         label,
+        limit,
         out: out.ok_or("--out is required")?,
     })
 }
@@ -212,19 +258,28 @@ fn parse_args(argv: &[String]) -> Result<Args, String> {
 /// Rejects the modes and engines whose recognizer or lexicon this build does
 /// not contain, so a run can never report a number it did not measure.
 fn check_available(args: &Args) -> Result<(), String> {
+    if args.mode != Mode::Translit && args.models.as_os_str().is_empty() {
+        return Err("--models is required".into());
+    }
     match args.mode {
         Mode::Ocr => {}
         Mode::Translit => {
-            return Err(
-                "--mode translit needs the Ottoman lexicon and transliteration engine, which this build does not contain"
-                    .into(),
-            );
+            if args.lex.is_none() {
+                return Err("--mode translit needs --lex (an unpacked lexicon pack)".into());
+            }
+            return Ok(());
         }
         Mode::E2e => {
-            return Err(
-                "--mode e2e needs the Ottoman transliteration engine, which this build does not contain"
-                    .into(),
-            );
+            if args.lex.is_none() {
+                return Err("--mode e2e needs --lex (an unpacked lexicon pack)".into());
+            }
+            if args.engine != Engine::ArabicV5 {
+                return Err("--mode e2e needs word levels; use --engine arabic-v5".into());
+            }
+            if args.tune {
+                return Err("--tune applies to --mode ocr only".into());
+            }
+            return Ok(());
         }
     }
     match args.engine {
@@ -685,6 +740,11 @@ enum Recognizer {
 
 fn run(args: &Args) -> Result<Value, String> {
     check_available(args)?;
+    match args.mode {
+        Mode::Ocr => {}
+        Mode::Translit => return run_translit(args),
+        Mode::E2e => return run_e2e(args),
+    }
     let (label, notes) = provenance(&args.set, args.label.as_deref())?;
     let (items, skipped) = list_items(&args.set)?;
     if items.is_empty() {
@@ -941,6 +1001,351 @@ fn confusion_json(groups: &BTreeMap<&'static str, GroupConfusion>) -> Value {
     Value::Object(out)
 }
 
+/// Lower case by Turkish rules (`I` → `ı`, `İ` → `i`).
+fn turkish_lower(s: &str) -> String {
+    s.chars()
+        .flat_map(|c| match c {
+            'I' => vec!['ı'],
+            'İ' => vec!['i'],
+            c => c.to_lowercase().collect(),
+        })
+        .collect()
+}
+
+/// Reading as compared without folding: Turkish lower case, words joined
+/// by single spaces.
+fn latin_plain(s: &str) -> String {
+    turkish_lower(s).split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// [`latin_plain`] with circumflexes and apostrophes dropped, which sources
+/// mark inconsistently (itilâf / itilaf, sanʼat / san'at / sanat).
+fn latin_folded(s: &str) -> String {
+    fold_latin_circumflex(&latin_plain(s))
+        .chars()
+        .filter(|c| !matches!(c, '\'' | '’' | '‘' | 'ʼ' | 'ʻ'))
+        .collect()
+}
+
+/// Latin text without punctuation, for comparing whole lines.
+fn latin_words(s: &str) -> String {
+    let kept: String = turkish_lower(s)
+        .chars()
+        .map(|c| {
+            if c.is_alphanumeric() || matches!(c, '\'' | '’' | 'ʼ' | '-') {
+                c
+            } else {
+                ' '
+            }
+        })
+        .collect();
+    kept.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn source_name(s: OtaSource) -> &'static str {
+    match s {
+        OtaSource::Lexicon => "lexicon",
+        OtaSource::Morph => "morph",
+        OtaSource::Rule => "rule",
+        OtaSource::User => "user",
+        OtaSource::Quote => "quote",
+        OtaSource::Number => "number",
+        OtaSource::Punct => "punct",
+    }
+}
+
+fn open_engine(lex: &Path) -> Result<std::sync::Arc<OtaEngine>, String> {
+    OtaEngine::open(lex.to_string_lossy().into_owned())
+        .map_err(|e| format!("{}: {e}", lex.display()))
+}
+
+#[derive(Default)]
+struct SourceTally {
+    words: usize,
+    gt_chars: usize,
+    edits_folded: usize,
+}
+
+/// `--mode translit`: S5a-style word list through the transliteration
+/// engine. The report holds numbers only, never a word.
+fn run_translit(args: &Args) -> Result<Value, String> {
+    let label = args
+        .label
+        .clone()
+        .ok_or("--mode translit needs --label (the word list has no manifest)")?;
+    let lex = args.lex.as_ref().ok_or("--mode translit needs --lex")?;
+    let text =
+        std::fs::read_to_string(&args.set).map_err(|e| format!("{}: {e}", args.set.display()))?;
+    let mut lines = text.lines();
+    let header: Vec<&str> = lines.next().unwrap_or("").split('\t').collect();
+    let col = |name: &str| {
+        header
+            .iter()
+            .position(|h| h.trim() == name)
+            .ok_or(format!("{}: no '{name}' column", args.set.display()))
+    };
+    let (ar_col, lat_col) = (col("arabic")?, col("latin")?);
+    let engine = open_engine(lex)?;
+    let (mut gts, mut hyps, mut gts_f, mut hyps_f) = (vec![], vec![], vec![], vec![]);
+    let (mut ok, mut check, mut guess, mut covered) = (0usize, 0usize, 0usize, 0usize);
+    let (mut ok_wrong, mut ok_wrong_unfolded) = (0usize, 0usize);
+    let (mut correct, mut correct_f, mut skipped) = (0usize, 0usize, 0usize);
+    let mut by_source: BTreeMap<&'static str, SourceTally> = BTreeMap::new();
+    let t = Instant::now();
+    for row in lines.filter(|l| !l.trim().is_empty()) {
+        if args.limit.is_some_and(|n| gts.len() >= n) {
+            break;
+        }
+        let cols: Vec<&str> = row.split('\t').collect();
+        let (Some(arabic), Some(latin)) = (cols.get(ar_col), cols.get(lat_col)) else {
+            skipped += 1;
+            continue;
+        };
+        if arabic.trim().is_empty() || latin.trim().is_empty() {
+            skipped += 1;
+            continue;
+        }
+        // A list entry is a word, never a quotation.
+        let s = engine.sentence(arabic.trim().to_string(), vec![], vec![], true);
+        let words: Vec<&OtaToken> = s
+            .tokens
+            .iter()
+            .filter(|t| t.source != OtaSource::Punct)
+            .collect();
+        let hyp = words
+            .iter()
+            .map(|t| {
+                t.latin
+                    .get(t.chosen as usize)
+                    .map_or("", |c| c.text.as_str())
+            })
+            .collect::<Vec<_>>()
+            .join(" ");
+        let level = words
+            .iter()
+            .map(|t| t.level)
+            .max()
+            .unwrap_or(OtaLevel::Guess);
+        let source = words.first().map_or(OtaSource::Rule, |t| t.source);
+        let (gt, hyp) = (latin_plain(latin), latin_plain(&hyp));
+        let (gt_f, hyp_f) = (latin_folded(latin), latin_folded(&hyp));
+        let right = gt == hyp;
+        let right_f = gt_f == hyp_f;
+        correct += usize::from(right);
+        correct_f += usize::from(right_f);
+        match level {
+            OtaLevel::Ok => {
+                ok += 1;
+                ok_wrong += usize::from(!right_f);
+                ok_wrong_unfolded += usize::from(!right);
+            }
+            OtaLevel::Check => check += 1,
+            OtaLevel::Guess => guess += 1,
+        }
+        if matches!(
+            source,
+            OtaSource::Lexicon | OtaSource::Morph | OtaSource::User
+        ) {
+            covered += 1;
+        }
+        let tally = by_source.entry(source_name(source)).or_default();
+        tally.words += 1;
+        tally.gt_chars += char_count(&gt_f);
+        let gt_chars: Vec<char> = gt_f.chars().collect();
+        let hyp_chars: Vec<char> = hyp_f.chars().collect();
+        tally.edits_folded += metrics::levenshtein(&gt_chars, &hyp_chars);
+        gts.push(gt);
+        hyps.push(hyp);
+        gts_f.push(gt_f);
+        hyps_f.push(hyp_f);
+    }
+    let n = gts.len();
+    if n == 0 {
+        return Err(format!("{}: no word with a Latin reading", args.set.display()));
+    }
+    let rate = |a: usize, b: usize| {
+        if b == 0 {
+            Value::Null
+        } else {
+            finite_or_null(a as f64 / b as f64)
+        }
+    };
+    let cer = set_rate(&gts, &hyps, metrics::cer, char_count);
+    let cer_folded = set_rate(&gts_f, &hyps_f, metrics::cer, char_count);
+    let wrong_ok = if ok == 0 {
+        f64::NAN
+    } else {
+        ok_wrong as f64 / ok as f64
+    };
+    let sources: serde_json::Map<String, Value> = by_source
+        .iter()
+        .map(|(name, t)| {
+            (
+                name.to_string(),
+                json!({
+                    "words": t.words,
+                    "cer_folded": rate(t.edits_folded, t.gt_chars),
+                }),
+            )
+        })
+        .collect();
+    let passed = ok > 0 && wrong_ok <= WRONG_OK_GATE;
+    Ok(json!({
+        "set": args.set.file_stem().and_then(|s| s.to_str()).unwrap_or("unknown"),
+        "mode": "translit",
+        "label": label,
+        "notes": [NO_HUMAN_CHECK_NOTE],
+        "items": n,
+        "skipped": skipped,
+        "lex": engine.lexicon_version(),
+        "ok_words": ok,
+        "wrong_ok_rate": finite_or_null(wrong_ok),
+        "wrong_ok_rate_unfolded": rate(ok_wrong_unfolded, ok),
+        "wrong_ok_of_all_words": rate(ok_wrong, n),
+        "wrong_ok_reason": if ok == 0 { json!("no word was read OK") } else { Value::Null },
+        "cer": finite_or_null(cer),
+        "cer_folded": finite_or_null(cer_folded),
+        "word_accuracy": rate(correct, n),
+        "word_accuracy_folded": rate(correct_f, n),
+        "ok_rate": rate(ok, n),
+        "check_rate": rate(check, n),
+        "guess_rate": rate(guess, n),
+        "coverage": rate(covered, n),
+        "by_source": sources,
+        "gate": {
+            "wrong_ok_max": WRONG_OK_GATE,
+            "cer_folded_target": CER_FOLDED_TARGET,
+            "wrong_ok_passed": passed,
+            "cer_folded_met": cer_folded <= CER_FOLDED_TARGET,
+            "passed": passed,
+        },
+        "ms_total": t.elapsed().as_secs_f64() * 1000.0,
+    }))
+}
+
+/// Recognized line as one sentence for the engine: words joined by single
+/// spaces, each word's level as a UTF-16 span.
+fn line_sentence(words: &[RecognizedWord]) -> (String, Vec<OcrWordSpan>) {
+    let mut text = String::new();
+    let mut spans = Vec::new();
+    let mut at = 0u32;
+    for w in words.iter().filter(|w| !w.text.trim().is_empty()) {
+        if !text.is_empty() {
+            text.push(' ');
+            at += 1;
+        }
+        let len = w.text.encode_utf16().count() as u32;
+        text.push_str(&w.text);
+        spans.push(OcrWordSpan {
+            start: at,
+            end: at + len,
+            level: w.level,
+        });
+        at += len;
+    }
+    (text, spans)
+}
+
+/// `--mode e2e`: page image → strip-path recognition → transliteration,
+/// compared with Latin ground truth. Numbers only in the report.
+fn run_e2e(args: &Args) -> Result<Value, String> {
+    let (label, notes) = provenance(&args.set, args.label.as_deref())?;
+    let lex = args.lex.as_ref().ok_or("--mode e2e needs --lex")?;
+    let (mut items, skipped) = list_items(&args.set)?;
+    if let Some(n) = args.limit {
+        items.truncate(n);
+    }
+    if items.is_empty() {
+        return Err(format!("{}: no image with a .gt.txt", args.set.display()));
+    }
+    let models = ota_models(&args.models)?;
+    let engine = open_engine(lex)?;
+    let (mut gts, mut hyps, mut gts_f, mut hyps_f) = (vec![], vec![], vec![], vec![]);
+    let mut times = Vec::new();
+    let mut per_item = Vec::new();
+    let mut levels: BTreeMap<&'static str, usize> = BTreeMap::new();
+    let mut sources: BTreeMap<&'static str, usize> = BTreeMap::new();
+    for item in &items {
+        let gt_raw =
+            std::fs::read_to_string(&item.gt).map_err(|e| format!("{}: {e}", item.gt.display()))?;
+        let t = Instant::now();
+        let (page, _gaps) = recognize_ottoman_page_with_gaps(
+            models.clone(),
+            item.image.to_string_lossy().into_owned(),
+            "ottoman-print".to_string(),
+            &CancelToken::new(),
+        )
+        .map_err(|e| format!("{}: {e}", item.image.display()))?;
+        let mut latin = Vec::new();
+        for line in &page.lines {
+            let (text, spans) = line_sentence(&line.words);
+            if text.is_empty() {
+                continue;
+            }
+            let s = engine.sentence(text, spans, vec![], false);
+            for tok in &s.tokens {
+                *sources.entry(source_name(tok.source)).or_default() += 1;
+                *levels
+                    .entry(match tok.level {
+                        OtaLevel::Ok => "ok",
+                        OtaLevel::Check => "check",
+                        OtaLevel::Guess => "guess",
+                    })
+                    .or_default() += 1;
+            }
+            latin.push(s.latin);
+        }
+        let ms = t.elapsed().as_secs_f64() * 1000.0;
+        times.push(ms);
+        let hyp_raw = latin.join(" ");
+        let (gt, hyp) = (latin_words(&gt_raw), latin_words(&hyp_raw));
+        let (gt_f, hyp_f) = (latin_folded(&gt), latin_folded(&hyp));
+        per_item.push(json!({
+            "file": item.image.file_name().and_then(|n| n.to_str()).unwrap_or(""),
+            "cer": finite_or_null(metrics::cer(&gt, &hyp)),
+            "cer_folded": finite_or_null(metrics::cer(&gt_f, &hyp_f)),
+            "lines": page.lines.len(),
+            "ms": ms,
+        }));
+        gts.push(gt);
+        hyps.push(hyp);
+        gts_f.push(gt_f);
+        hyps_f.push(hyp_f);
+    }
+    let tokens: usize = levels.values().sum();
+    let share = |m: &BTreeMap<&'static str, usize>| -> serde_json::Map<String, Value> {
+        m.iter()
+            .map(|(k, v)| {
+                (
+                    k.to_string(),
+                    finite_or_null(*v as f64 / tokens.max(1) as f64),
+                )
+            })
+            .collect()
+    };
+    Ok(json!({
+        "set": set_name(&args.set),
+        "mode": "e2e",
+        "engine": "arabic-v5",
+        "label": label,
+        "notes": notes,
+        "items": items.len(),
+        "skipped_without_gt": skipped,
+        "lex": engine.lexicon_version(),
+        "gt_chars": gts.iter().map(|g| char_count(g)).sum::<usize>(),
+        "cer": finite_or_null(set_rate(&gts, &hyps, metrics::cer, char_count)),
+        "wer": finite_or_null(set_rate(&gts, &hyps, metrics::wer, word_count)),
+        "cer_folded": finite_or_null(set_rate(&gts_f, &hyps_f, metrics::cer, char_count)),
+        "wer_folded": finite_or_null(set_rate(&gts_f, &hyps_f, metrics::wer, word_count)),
+        "tokens": tokens,
+        "token_levels": share(&levels),
+        "token_sources": share(&sources),
+        "ms_per_page": finite_or_null(mean(&times)),
+        "peak_rss_mb": peak_rss_mb().map(finite_or_null).unwrap_or(Value::Null),
+        "per_item": per_item,
+    }))
+}
+
 fn main() -> ExitCode {
     let argv: Vec<String> = std::env::args().skip(1).collect();
     let args = match parse_args(&argv) {
@@ -956,6 +1361,22 @@ fn main() -> ExitCode {
             if let Err(e) = std::fs::write(&args.out, text) {
                 eprintln!("ota_eval: {}: {e}", args.out.display());
                 return ExitCode::from(1);
+            }
+            if args.mode == Mode::Translit {
+                println!(
+                    "{} words, label {}: wrong OK {} CER {} CER(folded) {} OK {} CHECK {} GUESS {} coverage {} gate {}",
+                    report["items"],
+                    report["label"],
+                    report["wrong_ok_rate"],
+                    report["cer"],
+                    report["cer_folded"],
+                    report["ok_rate"],
+                    report["check_rate"],
+                    report["guess_rate"],
+                    report["coverage"],
+                    report["gate"]["passed"],
+                );
+                return ExitCode::SUCCESS;
             }
             println!(
                 "{} items, label {}: CER {} WER {} WER(joined) {} CER(folded) {} calibration {} flag rate {} ms/page {}{}",
@@ -999,6 +1420,9 @@ mod tests {
         for line in [
             "--set s --mode translit --models m --out o",
             "--set s --mode e2e --models m --out o",
+            "--set s --mode e2e --lex l --models m --out o",
+            "--set s --mode e2e --engine arabic-v5 --lex l --out o",
+            "--set s --mode ocr --out o",
             "--set s --mode ocr --engine ota-rec --models m --out o",
         ] {
             let args = parse_args(&argv(line)).expect("parses");
@@ -1019,6 +1443,48 @@ mod tests {
             parse_args(&argv("--set s --mode ocr --tune --models m --out o")).expect("parses");
         assert!(check_available(&args).is_err());
         assert!(parse_args(&argv("--set s --mode ocr --models m --out o --label mine")).is_err());
+    }
+
+    #[test]
+    fn translit_and_e2e_need_their_inputs_only() {
+        let args = parse_args(&argv("--set s.tsv --mode translit --lex l --out o")).expect("parses");
+        assert!(check_available(&args).is_ok());
+        let args = parse_args(&argv(
+            "--set s --mode e2e --engine arabic-v5 --lex l --models m --limit 5 --out o",
+        ))
+        .expect("parses");
+        assert_eq!(args.limit, Some(5));
+        assert!(check_available(&args).is_ok());
+        assert!(parse_args(&argv("--set s --mode ocr --models m --limit 0 --out o")).is_err());
+    }
+
+    #[test]
+    fn latin_comparison_folds_case_circumflex_and_apostrophe() {
+        assert_eq!(latin_plain(" İtilâf  Işık "), "itilâf ışık");
+        assert_eq!(latin_folded("San'at İtilâf"), "sanat itilaf");
+        assert_eq!(latin_words("Kitap, kalem; (devlet-i aliyye)."), "kitap kalem devlet-i aliyye");
+    }
+
+    #[test]
+    fn line_sentence_spans_are_utf16_word_bounds() {
+        use translator::doc_align::{DocumentPoint, DocumentQuad};
+        let p = DocumentPoint { x: 0.0, y: 0.0 };
+        let word = |text: &str, level| RecognizedWord {
+            text: text.to_string(),
+            quad: DocumentQuad {
+                top_left: p,
+                top_right: p,
+                bottom_right: p,
+                bottom_left: p,
+            },
+            confidence: 1.0,
+            level,
+        };
+        let (text, spans) =
+            line_sentence(&[word("کتاب", WordLevel::Ok), word(" ", WordLevel::Ok), word("قلم", WordLevel::Unreadable)]);
+        assert_eq!(text, "کتاب قلم");
+        assert_eq!(spans.len(), 2);
+        assert_eq!((spans[1].start, spans[1].end, spans[1].level), (5, 8, WordLevel::Unreadable));
     }
 
     #[test]
