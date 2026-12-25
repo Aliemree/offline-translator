@@ -41,7 +41,7 @@ val MIGRATION_2_3: Migration =
       )
       db.execSQL(
         "CREATE TABLE IF NOT EXISTS `user_words` (`word` TEXT NOT NULL, `source` TEXT NOT NULL, " +
-          "`createdAt` INTEGER NOT NULL, PRIMARY KEY(`word`))",
+          "`createdAt` INTEGER NOT NULL, `display` TEXT, PRIMARY KEY(`word`))",
       )
       db.execSQL(
         "CREATE TABLE IF NOT EXISTS `corrections` (`recognized` TEXT NOT NULL, " +

@@ -724,6 +724,12 @@
         <item quantity="other">%1$d words need checking</item>
     </plurals>
     <string name="review_no_flags">No words need checking</string>
+    <plurals name="review_flags_other_pages">
+        <item quantity="one">%1$d word on other pages needs checking</item>
+        <item quantity="other">%1$d words on other pages need checking</item>
+    </plurals>
+    <string name="review_changed">Saved</string>
+    <string name="review_undo">Undo</string>
     <string name="review_page_of">Page %1$d/%2$d</string>
     <string name="review_prev_page">Previous page</string>
     <string name="review_next_page">Next page</string>

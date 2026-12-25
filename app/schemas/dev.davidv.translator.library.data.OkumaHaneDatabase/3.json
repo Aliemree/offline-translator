@@ -2,7 +2,7 @@
   "formatVersion": 1,
   "database": {
     "version": 3,
-    "identityHash": "f10615503cde955fcf52611caf1df0a0",
+    "identityHash": "8986d10ac5047b4e8eae52d0c21bb121",
     "entities": [
       {
         "tableName": "books",
@@ -628,7 +628,7 @@
       },
       {
         "tableName": "user_words",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`word` TEXT NOT NULL, `source` TEXT NOT NULL, `createdAt` INTEGER NOT NULL, PRIMARY KEY(`word`))",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`word` TEXT NOT NULL, `source` TEXT NOT NULL, `createdAt` INTEGER NOT NULL, `display` TEXT, PRIMARY KEY(`word`))",
         "fields": [
           {
             "fieldPath": "word",
@@ -647,6 +647,11 @@
             "columnName": "createdAt",
             "affinity": "INTEGER",
             "notNull": true
+          },
+          {
+            "fieldPath": "display",
+            "columnName": "display",
+            "affinity": "TEXT"
           }
         ],
         "primaryKey": {
@@ -696,7 +701,7 @@
     ],
     "setupQueries": [
       "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
-      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, 'f10615503cde955fcf52611caf1df0a0')"
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '8986d10ac5047b4e8eae52d0c21bb121')"
     ]
   }
 }

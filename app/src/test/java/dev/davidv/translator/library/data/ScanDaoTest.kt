@@ -206,12 +206,16 @@ class ScanDaoTest {
   fun userWordUpsertKeepsFirstCreatedAt() =
     runTest {
       val dao = db.userWordDao()
-      dao.upsert(UserWordEntity("Okumahane", "ADDED", 5))
-      dao.upsert(UserWordEntity("Okumahane", "CORRECTED", 99))
+      dao.upsert(UserWordEntity("Okumahane", "ADDED", 5, "OkumaHane"))
+      dao.upsert(UserWordEntity("Okumahane", "CORRECTED", 99, "OKUMAHANE"))
 
       val stored = dao.all().single()
       assertEquals("CORRECTED", stored.source)
       assertEquals(5, stored.createdAt)
+      // The written form follows the last write; a write without one keeps it.
+      assertEquals("OKUMAHANE", stored.display)
+      dao.upsert(UserWordEntity("Okumahane", "ADDED", 100))
+      assertEquals("OKUMAHANE", dao.all().single().display)
       assertTrue(dao.contains("Okumahane"))
       assertFalse(dao.contains("yok"))
 

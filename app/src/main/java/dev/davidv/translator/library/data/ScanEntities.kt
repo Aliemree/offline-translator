@@ -85,12 +85,17 @@ data class ScanPageEntity(
   val pendingDeleteAt: Long? = null,
 )
 
-/** A word the user taught the recognizer; [source] is `ADDED` or `CORRECTED`. */
+/**
+ * A word the user taught the recognizer; [source] is `ADDED` or `CORRECTED`. [word] is the folded
+ * key; [display] is the word as the user last wrote it, shown in lists (null for rows that have
+ * none, which then show the key).
+ */
 @Entity(tableName = "user_words")
 data class UserWordEntity(
   @PrimaryKey val word: String,
   val source: String,
   val createdAt: Long,
+  val display: String? = null,
 )
 
 /** How often the user replaced the recognized text [recognized] with [corrected]. */

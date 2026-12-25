@@ -2,6 +2,7 @@ package dev.davidv.translator.library.scan.review
 
 import android.widget.Toast
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -14,15 +15,22 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
@@ -38,6 +46,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -57,6 +66,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -77,9 +87,11 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -109,11 +121,14 @@ import uniffi.bindings.WordLevel
 import uniffi.translator_align.DocumentQuad
 import java.util.Locale
 
-/** Underline of a word to check; it comes with a "?" mark, so colour is never the only sign. */
-private val CHECK_COLOR = Color(0xFFE0A100)
+/**
+ * Underline of a word to check; it comes with a "?" mark, so colour is never the only sign. Dark
+ * enough for the white "?" (4.5:1) and for the underline on a white page (3:1).
+ */
+internal val CHECK_COLOR = Color(0xFF8A6100)
 
 /** Dashed frame of an unreadable word; it comes with a "!" mark. */
-private val UNREADABLE_COLOR = Color(0xFFD32F2F)
+internal val UNREADABLE_COLOR = Color(0xFFD32F2F)
 
 private val MIN_TOUCH = 48.dp
 
@@ -152,10 +167,11 @@ fun ReviewScreen(
     onUpdatePdf = viewModel::updatePdf,
     onRewriteShown = viewModel::rewriteShown,
     onCancelRewrite = viewModel::cancelRewrite,
+    onUndo = viewModel::undo,
   )
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 internal fun ReviewContent(
   state: ReviewUiState,
@@ -173,8 +189,31 @@ internal fun ReviewContent(
   onUpdatePdf: () -> Unit = {},
   onRewriteShown: () -> Unit = {},
   onCancelRewrite: () -> Unit = {},
+  onUndo: (Int) -> Unit = {},
 ) {
   val snackbar = remember { SnackbarHostState() }
+  UndoOffer(state, snackbar, onUndo)
+  // "Next mark" tells TalkBack which word it chose; the word is read once it is selected.
+  var announceSelection by remember { mutableStateOf(false) }
+  var announcement by remember { mutableStateOf("") }
+  val checkMark = stringResource(R.string.review_check_word)
+  val unreadableMark = stringResource(R.string.review_unreadable_word)
+  LaunchedEffect(state.selected, state.page) {
+    val ref = state.selected ?: return@LaunchedEffect
+    if (!announceSelection) return@LaunchedEffect
+    announceSelection = false
+    val word = state.lines.getOrNull(ref.line)?.words?.getOrNull(ref.word) ?: return@LaunchedEffect
+    announcement =
+      when (word.level) {
+        WordLevel.CHECK -> "${word.text}, $checkMark"
+        WordLevel.UNREADABLE -> "${word.text}, $unreadableMark"
+        WordLevel.OK -> word.text
+      }
+  }
+  val nextFlag = {
+    announceSelection = true
+    onNextFlag()
+  }
   val context = LocalContext.current
   val rewriteDone = stringResource(R.string.scan_rewrite_done)
   val rewriteFailed = stringResource(R.string.scan_rewrite_failed)
@@ -226,7 +265,15 @@ internal fun ReviewContent(
       )
     },
   ) { padding ->
-    Column(Modifier.fillMaxSize().padding(padding)) {
+    // The keyboard takes its height from the panes, so the line being edited and its Apply button
+    // stay above it.
+    Column(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding).imePadding()) {
+      Box(
+        Modifier.size(1.dp).semantics {
+          liveRegion = LiveRegionMode.Polite
+          contentDescription = announcement
+        },
+      )
       when {
         !state.loaded -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
         state.missing ->
@@ -236,11 +283,17 @@ internal fun ReviewContent(
             modifier = Modifier.padding(16.dp).testTag("review-missing"),
           )
         else -> {
-          ReviewHeader(state, onNextFlag, onGoToPage)
+          ReviewHeader(state, nextFlag, onGoToPage)
           RewriteBar(state, onUpdatePdf, onCancelRewrite)
           HorizontalDivider()
+          val typing = WindowInsets.isImeVisible
+          // The arrangement follows the window without the keyboard, so typing never turns a
+          // portrait screen into side by side.
+          val keyboard = with(LocalDensity.current) { WindowInsets.ime.getBottom(this).toDp() }
           BoxWithConstraints(Modifier.fillMaxSize()) {
-            val sideBySide = splitsSideBySide(maxWidth.value, maxHeight.value)
+            val sideBySide = splitsSideBySide(maxWidth.value, maxHeight.value + keyboard.value)
+            // Stacked, the page image gives up most of its height while the keyboard is up.
+            val imageShare = if (typing && !sideBySide) IMAGE_SHARE_TYPING else IMAGE_SHARE
             // Both arrangements place the same two panes from the same call site, so a rotation that
             // switches between them keeps the panes' saved state (an open line editor, typed text).
             Layout(
@@ -253,7 +306,7 @@ internal fun ReviewContent(
               val width = constraints.maxWidth
               val height = constraints.maxHeight
               if (sideBySide) {
-                val first = (width * IMAGE_SHARE).toInt()
+                val first = (width * imageShare).toInt()
                 val image = measurables[0].measure(Constraints.fixed(first, height))
                 val text = measurables[1].measure(Constraints.fixed(width - first, height))
                 layout(width, height) {
@@ -261,7 +314,7 @@ internal fun ReviewContent(
                   text.place(first, 0)
                 }
               } else {
-                val first = (height * IMAGE_SHARE).toInt()
+                val first = (height * imageShare).toInt()
                 val image = measurables[0].measure(Constraints.fixed(width, first))
                 val text = measurables[1].measure(Constraints.fixed(width, height - first))
                 layout(width, height) {
@@ -274,6 +327,28 @@ internal fun ReviewContent(
         }
       }
     }
+  }
+}
+
+/**
+ * After each change, a snackbar offers to take it back ("Undo"). The change last offered is saved
+ * with the screen (with the review it belongs to), so a rotation does not offer it again.
+ */
+@Composable
+private fun UndoOffer(
+  state: ReviewUiState,
+  snackbar: SnackbarHostState,
+  onUndo: (Int) -> Unit,
+) {
+  val changed = stringResource(R.string.review_changed)
+  val undo = stringResource(R.string.review_undo)
+  var offered by rememberSaveable { mutableStateOf("${state.review}:${state.undo}") }
+  LaunchedEffect(state.review, state.undo) {
+    val key = "${state.review}:${state.undo}"
+    if (state.undo == 0 || key == offered) return@LaunchedEffect
+    offered = key
+    val result = snackbar.showSnackbar(changed, actionLabel = undo, duration = SnackbarDuration.Short)
+    if (result == SnackbarResult.ActionPerformed) onUndo(state.undo)
   }
 }
 
@@ -336,10 +411,11 @@ private fun ReviewHeader(
 ) {
   val page = stringResource(R.string.review_page_of, state.page + 1, state.pageCount)
   val flags =
-    if (state.flags > 0) {
-      pluralStringResource(R.plurals.review_flags_waiting, state.flags, state.flags)
-    } else {
-      stringResource(R.string.review_no_flags)
+    when {
+      state.flags > 0 -> pluralStringResource(R.plurals.review_flags_waiting, state.flags, state.flags)
+      // Nothing on this page, but the scan is not done: the count elsewhere says so.
+      state.totalFlags > 0 -> pluralStringResource(R.plurals.review_flags_other_pages, state.totalFlags, state.totalFlags)
+      else -> stringResource(R.string.review_no_flags)
     }
   // One row on a wide window; on a narrow one the buttons wrap under the status.
   FlowRow(
@@ -351,7 +427,13 @@ private fun ReviewHeader(
       Text(
         "$page · $flags",
         style = MaterialTheme.typography.titleMedium,
-        modifier = Modifier.semantics { heading() }.testTag("review-status"),
+        // Read again by TalkBack when it changes, as after "Correct" or a page change.
+        modifier =
+          Modifier
+            .semantics {
+              heading()
+              liveRegion = LiveRegionMode.Polite
+            }.testTag("review-status"),
       )
       if (state.hasRecognition) {
         Text(
@@ -500,6 +582,9 @@ private const val IMAGE_SHORT_SIDE = 1400
 
 /** Share of the window the page image takes, across or down; the text takes the rest. */
 private const val IMAGE_SHARE = 0.45f
+
+/** Share of the stacked page image while the keyboard is shown. */
+private const val IMAGE_SHARE_TYPING = 0.2f
 private const val MAX_ZOOM = 5f
 
 /** Where a page of [width] x [height] pixels sits in a pane of [pane] pixels: scale and top-left corner. */
@@ -575,16 +660,29 @@ private fun TextPane(
   onReplaceWord: (String) -> Unit,
   modifier: Modifier,
 ) {
-  var editing by rememberSaveable(state.page) { mutableStateOf<Int?>(null) }
+  // The open editor is saved with its page, so an editor restored while another page is shown
+  // (the process ended and the review opened elsewhere) never opens on that page's line.
+  var editPage by rememberSaveable { mutableIntStateOf(-1) }
+  var editLine by rememberSaveable { mutableIntStateOf(-1) }
+  val editing = editLine.takeIf { editPage == state.page && it >= 0 }
+
+  fun closeEditor() {
+    editPage = -1
+    editLine = -1
+  }
   // The editor closes when the review reports its line stored. The last report already handled is
-  // saved with the screen, so a report that arrives while the layout is rebuilt (rotation, side by
-  // side and stacked) still closes the restored editor, and an older one never closes a new editor.
+  // saved with the screen, with the review it came from, so a report that arrives while the layout
+  // is rebuilt (rotation, side by side and stacked) still closes the restored editor, an older one
+  // never closes a new editor, and the first report of a review made again after the process ended
+  // is not taken for an old one.
+  var handledReview by rememberSaveable { mutableStateOf(state.savedLine?.review ?: "") }
   var handledSave by rememberSaveable { mutableIntStateOf(state.savedLine?.seq ?: 0) }
   LaunchedEffect(state.savedLine) {
     val saved = state.savedLine ?: return@LaunchedEffect
-    if (saved.seq <= handledSave) return@LaunchedEffect
+    if (saved.review == handledReview && saved.seq <= handledSave) return@LaunchedEffect
+    handledReview = saved.review
     handledSave = saved.seq
-    if (saved.page == state.page && editing == saved.line) editing = null
+    if (saved.page == state.page && editing == saved.line) closeEditor()
   }
   val listState = rememberLazyListState()
   Column(modifier.padding(horizontal = 12.dp)) {
@@ -612,15 +710,25 @@ private fun TextPane(
       itemsIndexed(state.lines) { index, line ->
         if (editing == index) {
           LineEditor(
+            page = state.page,
             index = index,
             line = line,
             // The editor closes only once the line is stored; after a failed write the typed text
             // stays for another try.
             onApply = { text -> onEditLine(index, text) },
-            onCancel = { editing = null },
+            onCancel = { closeEditor() },
           )
         } else {
-          LineRow(index, line, selected, onSelectWord, onEdit = { editing = index })
+          LineRow(
+            index,
+            line,
+            selected,
+            onSelectWord,
+            onEdit = {
+              editPage = state.page
+              editLine = index
+            },
+          )
         }
         // The selected word's actions sit right under its line, so the word and its choices stay in view together.
         if (word != null && selected?.line == index) {
@@ -754,25 +862,40 @@ private fun WordChip(
 }
 
 /** One line as plain text in a standard text field; Apply replaces the line's words. */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun LineEditor(
+  page: Int,
   index: Int,
   line: RecognizedLine,
   onApply: (String) -> Unit,
   onCancel: () -> Unit,
 ) {
   val initial = ReviewText.lineText(line)
-  // Kept across a rotation or a recreated activity, so text being written is never lost.
-  var value by rememberSaveable(line, stateSaver = TextFieldValue.Saver) {
+  // Kept across a rotation or a recreated activity, so text being written is never lost; saved
+  // under the page and line it belongs to.
+  var value by rememberSaveable(page, line, key = "review-line-$page-$index", stateSaver = TextFieldValue.Saver) {
     mutableStateOf(TextFieldValue(initial, TextRange(initial.length)))
   }
-  Column(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+  // With the keyboard up, the whole editor (the field and its Apply button) is brought into view,
+  // not only the field.
+  val requester = remember { BringIntoViewRequester() }
+  var focused by remember { mutableStateOf(false) }
+  // Followed as the keyboard slides in, so the last request comes when its height is final.
+  val keyboard = WindowInsets.ime.getBottom(LocalDensity.current)
+  LaunchedEffect(focused, keyboard) {
+    if (focused && keyboard > 0) requester.bringIntoView()
+  }
+  Column(
+    Modifier.fillMaxWidth().bringIntoViewRequester(requester).padding(vertical = 4.dp),
+    verticalArrangement = Arrangement.spacedBy(4.dp),
+  ) {
     OutlinedTextField(
       value = value,
       onValueChange = { value = it },
       label = { Text(stringResource(R.string.review_line_field, index + 1)) },
       keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Text),
-      modifier = Modifier.fillMaxWidth().testTag("review-line-field-$index"),
+      modifier = Modifier.fillMaxWidth().onFocusChanged { focused = it.isFocused }.testTag("review-line-field-$index"),
     )
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
       TextButton(onClick = onCancel, modifier = Modifier.heightIn(min = MIN_TOUCH)) { Text(stringResource(R.string.common_cancel)) }

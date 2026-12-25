@@ -1,6 +1,7 @@
 package dev.davidv.translator.library.scan.review
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import uniffi.bindings.RecognizedLine
@@ -252,5 +253,15 @@ class ReviewTextTest {
   @Test
   fun lineTextJoinsWordsWithSpaces() {
     assertEquals("Bugün okla gittim", ReviewText.lineText(line))
+  }
+
+  @Test
+  fun aCorrectionLooksLikeTheWordItCorrects() {
+    assertTrue(ReviewText.looksLikeSameWord("Mebmet", "Mehmet"))
+    assertTrue(ReviewText.looksLikeSameWord("gelđi", "geldi"))
+    assertTrue(ReviewText.looksLikeSameWord("IŞIK", "ışık"))
+    assertFalse(ReviewText.looksLikeSameWord("gün", "çok"))
+    assertFalse(ReviewText.looksLikeSameWord("Bu", "Bugün"))
+    assertFalse(ReviewText.looksLikeSameWord("", "ev"))
   }
 }

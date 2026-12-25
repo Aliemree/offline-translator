@@ -1,5 +1,7 @@
 package dev.davidv.translator.library.scan.review
 
+import dev.davidv.translator.library.scan.lexicon.LocalAccuracy
+import dev.davidv.translator.library.scan.lexicon.TurkishText
 import uniffi.bindings.RecognizedLine
 import uniffi.bindings.RecognizedWord
 import uniffi.bindings.TextDirection
@@ -14,6 +16,21 @@ import uniffi.translator_align.DocumentQuad
 object ReviewText {
   /** Confidence of a word the user wrote or changed. */
   const val USER_CONFIDENCE = 1f
+
+  /**
+   * Whether [written] reads as a correction of [recognized] rather than another word: after
+   * [TurkishText.fold], their letter edit distance is at most half the longer word's length
+   * (at least 1). "Mebmet" and "Mehmet" pass; "gün" and "çok", or "Bu" and "Bugün", do not.
+   */
+  fun looksLikeSameWord(
+    recognized: String,
+    written: String,
+  ): Boolean {
+    val a = TurkishText.fold(recognized)
+    val b = TurkishText.fold(written)
+    if (a.isEmpty() || b.isEmpty()) return false
+    return LocalAccuracy.distance(a, b) <= maxOf(1, maxOf(a.length, b.length) / 2)
+  }
 
   /** The words of [line] in reading order, separated by single spaces. */
   fun lineText(line: RecognizedLine): String = line.words.joinToString(" ") { it.text }

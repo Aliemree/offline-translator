@@ -18,8 +18,9 @@ internal class InMemoryUserWords : UserWordDao() {
   override suspend fun setSource(
     word: String,
     source: String,
+    display: String?,
   ) {
-    rows[word]?.let { rows[word] = it.copy(source = source) }
+    rows[word]?.let { rows[word] = it.copy(source = source, display = display ?: it.display) }
   }
 
   override suspend fun all(): List<UserWordEntity> = rows.values.sortedWith(compareBy({ it.createdAt }, { it.word }))
@@ -51,6 +52,22 @@ internal class InMemoryCorrections : CorrectionDao() {
   ) {
     val key = recognized to corrected
     rows[key]?.let { rows[key] = it.copy(count = it.count + 1, lastUsedAt = now) }
+  }
+
+  override suspend fun decrement(
+    recognized: String,
+    corrected: String,
+  ) {
+    val key = recognized to corrected
+    rows[key]?.let { rows[key] = it.copy(count = it.count - 1) }
+  }
+
+  override suspend fun deleteUnused(
+    recognized: String,
+    corrected: String,
+  ) {
+    val key = recognized to corrected
+    if ((rows[key]?.count ?: 1) <= 0) rows.remove(key)
   }
 
   override suspend fun forRecognized(recognized: String): List<CorrectionEntity> =

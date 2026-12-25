@@ -495,6 +495,8 @@ class TranslatorApplication :
       try {
         val swept = tempFiles.sweep()
         if (swept > 0) Log.i("TranslatorApplication", "Removed $swept stale temp files")
+        // Page images of a handwriting review that the ended process could not delete.
+        dev.davidv.translator.library.scan.review.ReviewViewModel.clearStaleImages(cacheDir)
       } catch (e: CancellationException) {
         throw e
       } catch (e: Exception) {

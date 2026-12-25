@@ -12,15 +12,30 @@ class CorrectionMemory(
   private val dao: CorrectionDao,
   private val clock: () -> Long,
 ) {
-  /** Records that [recognized] was replaced by [corrected]; a blank or unchanged pair is ignored. */
+  /**
+   * Records that [recognized] was replaced by [corrected]; a blank or unchanged pair is ignored.
+   * Returns whether the pair was recorded, so it can be taken back with [forget].
+   */
   suspend fun record(
+    recognized: String,
+    corrected: String,
+  ): Boolean {
+    val key = TurkishText.fold(recognized)
+    val replacement = corrected.trim()
+    if (key.isEmpty() || replacement.isEmpty() || replacement == recognized.trim()) return false
+    dao.bump(key, replacement, clock())
+    return true
+  }
+
+  /** Takes back one [record] of the same pair; the pair is no longer offered once none is left. */
+  suspend fun forget(
     recognized: String,
     corrected: String,
   ) {
     val key = TurkishText.fold(recognized)
     val replacement = corrected.trim()
-    if (key.isEmpty() || replacement.isEmpty() || replacement == recognized.trim()) return
-    dao.bump(key, replacement, clock())
+    if (key.isEmpty() || replacement.isEmpty()) return
+    dao.unbump(key, replacement)
   }
 
   /** Earlier corrections of [recognized], most frequent first, then most recent. */

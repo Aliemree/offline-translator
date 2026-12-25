@@ -685,6 +685,12 @@
         <item quantity="other">%1$d kelime kontrol bekliyor</item>
     </plurals>
     <string name="review_no_flags">Kontrol bekleyen kelime yok</string>
+    <plurals name="review_flags_other_pages">
+        <item quantity="one">Diğer sayfalarda %1$d kelime kontrol bekliyor</item>
+        <item quantity="other">Diğer sayfalarda %1$d kelime kontrol bekliyor</item>
+    </plurals>
+    <string name="review_changed">Kaydedildi</string>
+    <string name="review_undo">Geri al</string>
     <string name="review_page_of">Sayfa %1$d/%2$d</string>
     <string name="review_prev_page">Önceki sayfa</string>
     <string name="review_next_page">Sonraki sayfa</string>

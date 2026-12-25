@@ -26,4 +26,30 @@ class UserLexiconTest {
       assertFalse(lexicon.contains("Kadıköy"))
       assertEquals(emptyList<String>(), lexicon.all())
     }
+
+  @Test
+  fun listsShowTheWordAsLastWrittenAndAddSaysWhetherItWasNew() =
+    runBlocking {
+      assertTrue(lexicon.add("Mehmet", UserLexicon.SOURCE_ADDED))
+      assertTrue(lexicon.add("İstanbul,", UserLexicon.SOURCE_CORRECTED))
+      assertFalse(lexicon.add("MEHMET", UserLexicon.SOURCE_CORRECTED))
+      // The key stays folded; the list shows the user's own spelling, without edge punctuation.
+      assertEquals(setOf("mehmet", "istanbul"), lexicon.all().toSet())
+      assertEquals(setOf("MEHMET", "İstanbul"), lexicon.written().toSet())
+      lexicon.remove("İstanbul")
+      assertEquals(listOf("MEHMET"), lexicon.written())
+    }
+
+  @Test
+  fun forgetTakesBackOneRecord() =
+    runBlocking {
+      val memory = CorrectionMemory(InMemoryCorrections()) { 1L }
+      assertTrue(memory.record("okla", "okula"))
+      assertTrue(memory.record("okla", "okula"))
+      assertFalse(memory.record("okla", "okla"))
+      memory.forget("okla", "okula")
+      assertEquals(listOf("okula"), memory.suggestions("okla"))
+      memory.forget("okla", "okula")
+      assertEquals(emptyList<String>(), memory.suggestions("okla"))
+    }
 }

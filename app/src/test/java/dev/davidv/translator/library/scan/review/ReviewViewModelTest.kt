@@ -1,5 +1,6 @@
 package dev.davidv.translator.library.scan.review
 
+import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.ViewModelStore
 import androidx.lifecycle.viewmodel.initializer
@@ -149,7 +150,10 @@ class ReviewViewModelTest {
     return row
   }
 
-  private fun viewModel(startPage: Int = 0): ReviewViewModel =
+  private fun viewModel(
+    startPage: Int = 0,
+    savedState: SavedStateHandle? = null,
+  ): ReviewViewModel =
     ReviewViewModel(
       sessionId = session.id,
       repo = repo,
@@ -159,6 +163,7 @@ class ReviewViewModelTest {
       startPage = startPage,
       pageImage = { _, _ -> null },
       scope = scope,
+      savedState = savedState,
     ).also { runBlocking { it.awaitIdle() } }
 
   private fun ReviewViewModel.idle(): ReviewUiState = runBlocking { awaitIdle() }.let { state.value }
@@ -417,10 +422,10 @@ class ReviewViewModelTest {
     vm.editLine(0, "okula ev")
     val stored = vm.idle()
     assertEquals("okula", stored.lines[0].words[0].text)
-    assertEquals(SavedLine(page = 0, line = 0, seq = 1), stored.savedLine)
+    assertEquals(SavedLine(review = stored.review, page = 0, line = 0, seq = 1), stored.savedLine)
     // Applying the same text again stores nothing new but still reports the line, so its editor closes.
     vm.editLine(0, "okula ev")
-    assertEquals(SavedLine(page = 0, line = 0, seq = 2), vm.idle().savedLine)
+    assertEquals(SavedLine(review = stored.review, page = 0, line = 0, seq = 2), vm.idle().savedLine)
   }
 
   @Test
@@ -698,5 +703,123 @@ class ReviewViewModelTest {
 
     assertTrue(rewrite.cancelled.isEmpty())
     assertEquals(RewriteState.RUNNING, vm.idle().rewrite)
+  }
+
+  @Test
+  fun reviewRebuiltAfterTheProcessEndedOpensOnTheSavedPage() {
+    addPage(0, recognized(listOf("a" to WordLevel.OK)))
+    addPage(1, recognized(listOf("b" to WordLevel.CHECK)))
+    addPage(2, recognized(listOf("c" to WordLevel.OK)))
+    val saved = SavedStateHandle()
+    val first = viewModel(startPage = 0, savedState = saved)
+    first.goToPage(2)
+    assertEquals(2, first.idle().page)
+    assertEquals(2, saved.get<Int>(ReviewViewModel.KEY_SHOWN))
+    // The route still says page 0; the page shown before wins.
+    val rebuilt = viewModel(startPage = 0, savedState = saved)
+    assertEquals(2, rebuilt.state.value.page)
+    assertEquals("c", rebuilt.state.value.lines[0].words[0].text)
+  }
+
+  @Test
+  fun savedLineNamesTheReviewItCameFrom() {
+    addPage(0, recognized(listOf("okla" to WordLevel.CHECK, "ev" to WordLevel.OK)))
+    val first = viewModel()
+    first.editLine(0, "okula ev")
+    val a = first.idle().savedLine!!
+    val second = viewModel()
+    second.editLine(0, "okul ev")
+    val b = second.idle().savedLine!!
+    // A review made again starts its count over, so the screen tells it apart by its name.
+    assertEquals(1, a.seq)
+    assertEquals(1, b.seq)
+    assertTrue(a.review != b.review)
+  }
+
+  @Test
+  fun mergeNextToAnInsertionRemembersNoPairs() {
+    addPage(0, recognized(listOf("Bu" to WordLevel.CHECK, "gün" to WordLevel.CHECK, "güzel" to WordLevel.OK)))
+    val vm = viewModel()
+    vm.editLine(0, "Bugün çok güzel")
+    assertEquals(listOf("Bugün", "çok", "güzel"), vm.idle().lines[0].words.map { it.text })
+    assertEquals(emptyList<String>(), runBlocking { memory.suggestions("gün") })
+    assertEquals(emptyList<String>(), runBlocking { memory.suggestions("Bu") })
+  }
+
+  @Test
+  fun undoTakesBackWordsStateMemoryAndNewDictionaryWords() {
+    val row = addPage(0, recognized(listOf("okla" to WordLevel.CHECK, "ev" to WordLevel.OK)))
+    runBlocking { lexicon.add("ev", UserLexicon.SOURCE_ADDED) }
+    val vm = viewModel()
+    assertEquals(0, vm.state.value.undo)
+    vm.selectWord(0, 0)
+    vm.replaceWord("okula")
+    val changed = vm.idle()
+    assertTrue(changed.undo > 0)
+    assertEquals(ReviewState.REVIEWED.name, reviewState(row))
+    assertEquals(listOf("okula"), runBlocking { memory.suggestions("okla") })
+    assertTrue(runBlocking { lexicon.contains("okula") })
+    vm.undo(changed.undo)
+    val undone = vm.idle()
+    assertEquals(0, undone.undo)
+    assertEquals("okla", undone.lines[0].words[0].text)
+    assertEquals(WordLevel.CHECK, undone.lines[0].words[0].level)
+    assertEquals(1, undone.flags)
+    assertEquals("okla", stored(row).lines[0].words[0].text)
+    assertEquals(WordLevel.CHECK, stored(row).lines[0].words[0].level)
+    assertEquals(ReviewState.NOT_REVIEWED.name, reviewState(row))
+    assertEquals(emptyList<String>(), runBlocking { memory.suggestions("okla") })
+    assertFalse(runBlocking { lexicon.contains("okula") })
+    // A word the dictionary had before the change stays.
+    assertTrue(runBlocking { lexicon.contains("ev") })
+  }
+
+  @Test
+  fun undoOfAnEarlierChangeDoesNothingAndTheLastOneReturnsToItsPage() {
+    val row = addPage(0, recognized(listOf("okla" to WordLevel.CHECK, "xq" to WordLevel.UNREADABLE)))
+    addPage(1, recognized(listOf("b" to WordLevel.OK)))
+    val vm = viewModel()
+    vm.selectWord(0, 0)
+    vm.confirm()
+    val first = vm.idle().undo
+    vm.selectWord(0, 1)
+    vm.confirm()
+    val second = vm.idle().undo
+    assertTrue(second > first)
+    vm.undo(first)
+    assertEquals(0, vm.idle().flags)
+    // The last change is taken back on the page it was made on, which is shown again.
+    vm.goToPage(1)
+    vm.undo(second)
+    val undone = vm.idle()
+    assertEquals(0, undone.page)
+    assertEquals(1, undone.flags)
+    assertEquals(WordLevel.UNREADABLE, stored(row).lines[0].words[1].level)
+    assertEquals(WordLevel.OK, stored(row).lines[0].words[0].level)
+    assertEquals(ReviewState.PARTIAL.name, reviewState(row))
+  }
+
+  @Test
+  fun otherPagesAreCountedButOnlyTheShownPageIsHeld() {
+    addPage(0, recognized(listOf("a" to WordLevel.CHECK)))
+    addPage(1, recognized(listOf("b" to WordLevel.OK)))
+    addPage(2, recognized(listOf("c" to WordLevel.CHECK, "d" to WordLevel.UNREADABLE)))
+    val vm = viewModel(startPage = 1)
+    val state = vm.state.value
+    assertEquals(1, state.page)
+    assertEquals(0, state.flags)
+    assertEquals(3, state.totalFlags)
+    // "Next mark" reads a page that is not held when it has marks.
+    vm.nextFlag()
+    val next = vm.idle()
+    assertEquals(2, next.page)
+    assertEquals(WordRef(0, 0), next.selected)
+    // A correction on a page shown again keeps the difference to its first reading.
+    vm.confirm()
+    vm.goToPage(0)
+    vm.goToPage(2)
+    vm.selectWord(0, 1)
+    vm.replaceWord("ev")
+    assertTrue(vm.idle().accuracy != null)
   }
 }

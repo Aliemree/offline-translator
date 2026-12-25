@@ -229,12 +229,32 @@ fun ExportSheet(
             if (progress is ExportProgress.Failed && progress.reason != ExportFailure.CANCELLED) {
               FailureNote(progress.reason)
             }
+            // A handwriting scan's recognized text stays reviewable from here whenever no finished
+            // result is shown, including after the app was closed.
+            if (onReview != null && state.kind == ScanKind.HANDWRITING && state.reviewablePages > 0) {
+              StoredTextReview(onReview)
+            }
             Options(state, viewModel)
           }
         }
       }
     }
   }
+}
+
+/** "Review text" for the text already recognized on the scan's pages, with where corrections go. */
+@Composable
+private fun StoredTextReview(onReview: () -> Unit) {
+  OutlinedButton(onClick = onReview, modifier = Modifier.fillMaxWidth().heightIn(min = MIN_TOUCH).testTag("export-review-stored")) {
+    Icon(painterResource(R.drawable.draw), contentDescription = null)
+    Spacer(Modifier.width(8.dp))
+    Text(stringResource(R.string.scan_review_text))
+  }
+  Text(
+    stringResource(R.string.scan_review_changes_scan_only),
+    style = MaterialTheme.typography.bodyMedium,
+    color = MaterialTheme.colorScheme.onSurfaceVariant,
+  )
 }
 
 @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)

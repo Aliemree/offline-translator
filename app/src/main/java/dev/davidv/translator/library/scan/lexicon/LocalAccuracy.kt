@@ -24,7 +24,7 @@ object LocalAccuracy {
     val correctedWords = words(corrected)
     val recognizedText = recognizedWords.joinToString(" ")
     val correctedText = correctedWords.joinToString(" ")
-    val cer = rate(editDistance(recognizedText.toList(), correctedText.toList()), correctedText.length, recognizedText.isEmpty())
+    val cer = rate(distance(recognizedText, correctedText), correctedText.length, recognizedText.isEmpty())
     val wer = rate(editDistance(recognizedWords, correctedWords), correctedWords.size, recognizedWords.isEmpty())
     return CerWer(cer, wer)
   }
@@ -42,6 +42,28 @@ object LocalAccuracy {
       otherEmpty -> 0.0
       else -> 1.0
     }
+
+  /** Letter edit distance (Levenshtein) between [a] and [b], on the characters without boxing them. */
+  fun distance(
+    a: String,
+    b: String,
+  ): Int {
+    if (a.length < b.length) return distance(b, a)
+    var previous = IntArray(b.length + 1) { it }
+    var current = IntArray(b.length + 1)
+    for (i in 1..a.length) {
+      current[0] = i
+      val c = a[i - 1]
+      for (j in 1..b.length) {
+        val substitution = previous[j - 1] + if (c == b[j - 1]) 0 else 1
+        current[j] = minOf(substitution, previous[j] + 1, current[j - 1] + 1)
+      }
+      val swap = previous
+      previous = current
+      current = swap
+    }
+    return previous[b.length]
+  }
 
   /** Levenshtein distance with two rows, so memory grows with the shorter side only. */
   private fun <T> editDistance(

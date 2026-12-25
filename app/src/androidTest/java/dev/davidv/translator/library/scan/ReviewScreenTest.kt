@@ -300,13 +300,66 @@ class ReviewScreenTest {
     // The write is still running while the activity is rebuilt; its report reaches the new screen.
     restoration.emulateSavedInstanceStateRestore()
     compose.onNodeWithTag("review-line-field-0").assertIsDisplayed()
-    state = state.copy(savedLine = SavedLine(page = state.page, line = 0, seq = 1))
+    state = state.copy(savedLine = SavedLine(review = "r1", page = state.page, line = 0, seq = 1))
     compose.waitForIdle()
     assertTrue(compose.onAllNodesWithTag("review-line-field-0").fetchSemanticsNodes().isEmpty())
     // An editor opened again is not closed by the report already handled, also after recreation.
     compose.onNodeWithTag("review-edit-0").performClick()
     restoration.emulateSavedInstanceStateRestore()
     compose.onNodeWithTag("review-line-field-0").assertIsDisplayed()
+  }
+
+  @Test
+  fun editorRestoredWhileAnotherPageIsShownStaysClosed() {
+    val restoration = StateRestorationTester(compose)
+    var state by mutableStateOf(staticState())
+    restoration.setContent {
+      Box(Modifier.requiredSize(1280.dp, 800.dp)) { ReviewContent(state, {}, { _, _ -> }, { _, _ -> }, {}, {}, {}, { _, _ -> }, {}, {}) }
+    }
+    compose.onNodeWithTag("review-edit-0").performClick()
+    compose.onNodeWithTag("review-line-field-0").performTextReplacement("Bugün okula gittim dün")
+    // The process ended; the review was opened again on another page than the one being edited.
+    state = state.copy(page = 0, selected = null)
+    restoration.emulateSavedInstanceStateRestore()
+    // The window is wider than a phone's screen, so the line's row is checked for being there.
+    compose.onNodeWithTag("review-edit-0").assertExists()
+    assertTrue(compose.onAllNodesWithTag("review-line-field-0").fetchSemanticsNodes().isEmpty())
+    // The editor belongs to its own page and opens there again.
+    state = state.copy(page = 1)
+    compose.onNodeWithTag("review-line-field-0").assertExists()
+  }
+
+  @Test
+  fun firstReportOfAReviewMadeAgainClosesTheEditor() {
+    val restoration = StateRestorationTester(compose)
+    var state by mutableStateOf(staticState().copy(savedLine = SavedLine(review = "old", page = 1, line = 2, seq = 4)))
+    restoration.setContent {
+      Box(Modifier.requiredSize(1280.dp, 800.dp)) { ReviewContent(state, {}, { _, _ -> }, { _, _ -> }, {}, {}, {}, { _, _ -> }, {}, {}) }
+    }
+    restoration.emulateSavedInstanceStateRestore()
+    // A new review counts its saves from 1 again.
+    state = state.copy(savedLine = null)
+    compose.onNodeWithTag("review-edit-0").performClick()
+    compose.onNodeWithTag("review-line-apply-0").performClick()
+    state = state.copy(savedLine = SavedLine(review = "new", page = 1, line = 0, seq = 1))
+    compose.waitForIdle()
+    assertTrue(compose.onAllNodesWithTag("review-line-field-0").fetchSemanticsNodes().isEmpty())
+  }
+
+  @Test
+  fun headerCountsMarksOnOtherPagesAndUndoIsOffered() {
+    var state by mutableStateOf(staticState().copy(selected = null, flags = 0, totalFlags = 12))
+    var undone = 0
+    compose.setContent {
+      ReviewContent(state, {}, { _, _ -> }, { _, _ -> }, {}, {}, {}, { _, _ -> }, {}, {}, onUndo = { undone = it })
+    }
+    val other = context.resources.getQuantityString(R.plurals.review_flags_other_pages, 12, 12)
+    val status = "${context.getString(R.string.review_page_of, 2, 4)} · $other"
+    compose.onNodeWithTag("review-status").assert(SemanticsMatcher.expectValue(SemanticsProperties.Text, listOf(AnnotatedString(status))))
+    state = state.copy(review = "r", undo = 3)
+    compose.onNodeWithText(string(R.string.review_undo)).performClick()
+    compose.waitForIdle()
+    assertEquals(3, undone)
   }
 
   @Test

@@ -266,6 +266,7 @@ class ScanExportRunner(
  * permitted font for Text pages exists on the device; [appendOriginals] puts each Text page's
  * original image after it. [interrupted] says that this draft's last export was cut off when the
  * app's process ended, so the screen tells the user once that the PDF was not made.
+ * [reviewablePages] counts the pages whose recognized text is stored, which the review can open.
  */
 data class ExportUiState(
   val loaded: Boolean = false,
@@ -293,6 +294,7 @@ data class ExportUiState(
   val textModeAvailable: Boolean = false,
   val appendOriginals: Boolean = true,
   val interrupted: Boolean = false,
+  val reviewablePages: Int = 0,
 ) {
   /**
    * Whether an export started now runs under the foreground service; see
@@ -486,6 +488,7 @@ class ExportViewModel(
           savedState.get<String>(KEY_TYPE)?.let { name -> PdfType.entries.firstOrNull { it.name == name } }
             ?.takeIf { type -> type != PdfType.TEXT || it.textModeAvailable } ?: PdfType.AUTO,
         appendOriginals = savedState[KEY_APPEND] ?: true,
+        reviewablePages = pages.count { it.recognitionStatus == RecognitionStatus.DONE.name && it.recognitionName != null },
       ).withCounts()
     }
     return session.id to pages

@@ -1717,7 +1717,7 @@ private fun HandwritingWordsDialog(
 ) {
   val scope = rememberCoroutineScope()
   var words by remember { mutableStateOf<List<String>?>(null) }
-  LaunchedEffect(lexicon) { words = lexicon.all() }
+  LaunchedEffect(lexicon) { words = lexicon.written() }
   AlertDialog(
     onDismissRequest = onDismiss,
     title = { Text(stringResource(R.string.settings_handwriting_words)) },
@@ -1742,7 +1742,7 @@ private fun HandwritingWordsDialog(
                     onClick = {
                       scope.launch {
                         lexicon.remove(word)
-                        words = lexicon.all()
+                        words = lexicon.written()
                       }
                     },
                     modifier = Modifier.testTag("settings-handwriting-word-remove-$word"),

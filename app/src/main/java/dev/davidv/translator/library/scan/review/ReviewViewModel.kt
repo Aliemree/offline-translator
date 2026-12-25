@@ -2,9 +2,11 @@ package dev.davidv.translator.library.scan.review
 
 import android.util.Log
 import androidx.lifecycle.ProcessLifecycleOwner
+import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
+import androidx.lifecycle.createSavedStateHandle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
@@ -56,8 +58,12 @@ import java.io.FileOutputStream
 import java.io.IOException
 import java.util.UUID
 
-/** Line [line] of page [page] was stored; [seq] grows with every stored line edit of the review. */
+/**
+ * Line [line] of page [page] was stored; [seq] grows with every stored line edit of the review
+ * [review] (one view model; a view model made again after the process ended starts a new one).
+ */
 data class SavedLine(
+  val review: String,
   val page: Int,
   val line: Int,
   val seq: Int,
@@ -78,6 +84,9 @@ data class WordRef(
  * change could not be written; the page then still shows what is stored. [stateSaveFailed] is true
  * when the words were stored but the page's review state could not be. [savedLine] names the last
  * line edit that was stored, so the screen closes that line's editor whatever composition is shown.
+ * [review] names this view model, so what the screen saved about an earlier one is told apart.
+ * [undo] is non-zero while the last change can be taken back with [ReviewViewModel.undo]; it grows
+ * with every change.
  * [hasBook] says that the session's PDF is a library book, which [ReviewViewModel.updatePdf] can
  * write again with the corrections; [rewrite] is where that stands. [textModeAvailable] says a
  * Text PDF can be made on this device.
@@ -103,6 +112,8 @@ data class ReviewUiState(
   val saveFailed: Boolean = false,
   val stateSaveFailed: Boolean = false,
   val savedLine: SavedLine? = null,
+  val review: String = "",
+  val undo: Int = 0,
   val hasBook: Boolean = false,
   val rewrite: RewriteState = RewriteState.IDLE,
   val rewriteStoppable: Boolean = false,
@@ -157,6 +168,13 @@ fun interface ReviewPageImage {
  * the correction memory and the words the user wrote to the user dictionary, both on the device
  * only; words the user did not touch are never added.
  *
+ * The last change can be taken back ([undo]): the page's words and review state as they were, and
+ * the correction memory and dictionary entries it made.
+ *
+ * Only the shown page's words are held; the other pages are read in the background for their mark
+ * counts, so a long session opens on its first page at once. The shown page is kept in
+ * [savedState], so a review rebuilt after the process ended opens on it again.
+ *
  * Actions run one after another in [scope], which outlives the screen: actions queued before the
  * screen closed still run, then the review's own images are released.
  */
@@ -171,6 +189,7 @@ class ReviewViewModel(
   scope: CoroutineScope? = null,
   private val rewriter: ReviewRewrite? = null,
   private val textModeAvailable: () -> Boolean = { false },
+  private val savedState: SavedStateHandle? = null,
 ) : ViewModel() {
   private val job: CompletableJob = SupervisorJob(scope?.coroutineContext?.get(Job))
   private val work = (scope ?: CoroutineScope(Dispatchers.Main.immediate)) + job
@@ -178,11 +197,43 @@ class ReviewViewModel(
   private val mutableState = MutableStateFlow(ReviewUiState())
   val state: StateFlow<ReviewUiState> = mutableState.asStateFlow()
 
+  /**
+   * One page of the session. [recognized] is held only while the page is shown ([held]); [flags]
+   * is its mark count once known, [firstText] its text when this review first read it, [text] and
+   * [accuracy] its current text and the difference between the two, worked out when it changes.
+   */
   private class PageData(
     var row: ScanPageEntity,
-    var recognized: RecognizedPage?,
-    val firstText: String?,
-  )
+  ) {
+    var recognized: RecognizedPage? = null
+    var held = false
+    var seen = false
+    var flags: Int? = null
+    var firstText: String? = null
+    var text: String? = null
+    var accuracy: CerWer? = null
+  }
+
+  /**
+   * What one change did, so [undo] can take it back: page [page]'s words and review state before
+   * it ([before] null when it wrote no page), and the memory pairs and new dictionary words it added.
+   */
+  private class Change(
+    val page: Int,
+    val before: RecognizedPage?,
+    val beforeState: String,
+  ) {
+    val memory = ArrayList<Pair<String, String>>()
+    val words = ArrayList<String>()
+
+    /** Takes over what [other], recorded earlier in the same change, learned. */
+    fun adopt(other: Change) {
+      memory += other.memory
+      words += other.words
+    }
+  }
+
+  private val reviewId = UUID.randomUUID().toString()
 
   private var session: ScanSessionEntity? = null
   private val pages = ArrayList<PageData>()
@@ -196,6 +247,12 @@ class ReviewViewModel(
   private var saveFailed = false
   private var stateSaveFailed = false
   private var savedLine: SavedLine? = null
+  private var counting: Job? = null
+
+  // The change being made by the running action, and the last finished one that can be undone.
+  private var recording: Change? = null
+  private var lastChange: Change? = null
+  private var changeSeq = 0
   private var rewrite = RewriteState.IDLE
 
   // Whether the running rewrite can still be stopped: not once the new PDF is checked and replaces
@@ -250,26 +307,47 @@ class ReviewViewModel(
   }
 
   /** "Correct": the selected word keeps its text and loses its mark. */
-  fun confirm() = enqueue { changeSelected(null) }
+  fun confirm() = enqueueChange { changeSelected(null) }
 
   /** Adds the selected word to the user dictionary and removes its mark. */
   fun addToDictionary() =
-    enqueue {
-      val word = selectedWord() ?: return@enqueue
+    enqueueChange {
+      val word = selectedWord() ?: return@enqueueChange
       // The dictionary learns the word only once its page is stored without the mark.
-      if (!changeSelected(null)) return@enqueue
-      lexicon.add(word, UserLexicon.SOURCE_ADDED)
+      if (!changeSelected(null)) return@enqueueChange
+      teach(word, UserLexicon.SOURCE_ADDED)
       select(selected)
     }
 
   /** Replaces the selected word by [s] (or confirms it when [s] is its own text) and remembers the correction. */
-  fun applySuggestion(s: Suggestion) = enqueue { replaceSelected(s.text) }
+  fun applySuggestion(s: Suggestion) = enqueueChange { replaceSelected(s.text) }
 
   /**
    * Replaces the selected word by the user's own [text] and remembers the correction. One word
    * keeps the box; several words share it, and the rest of the line stays as it is.
    */
-  fun replaceWord(text: String) = enqueue { replaceSelected(text) }
+  fun replaceWord(text: String) = enqueueChange { replaceSelected(text) }
+
+  /**
+   * Takes back the last change while [seq] ([ReviewUiState.undo]) still names it: its page gets
+   * back its words and review state (and is shown), and the correction memory and dictionary
+   * entries the change made are removed. A later change, or a failed write, leaves it as it is.
+   */
+  fun undo(seq: Int) =
+    enqueue {
+      val change = lastChange?.takeIf { seq == changeSeq } ?: return@enqueue
+      val before = change.before
+      if (before != null) {
+        if (change.page != current) show(change.page)
+        val data = pages.getOrNull(change.page) ?: return@enqueue
+        val state = ReviewState.entries.firstOrNull { it.name == change.beforeState } ?: ReviewState.NOT_REVIEWED
+        if (!store(data, before, state)) return@enqueue
+      }
+      change.memory.forEach { (was, now) -> memory.forget(was, now) }
+      change.words.forEach { lexicon.remove(it) }
+      lastChange = null
+      select(selected)
+    }
 
   /** Hides the "could not be saved" message. */
   fun dismissSaveError() =
@@ -292,7 +370,7 @@ class ReviewViewModel(
     val word = line.words.getOrNull(ref.word) ?: return
     val edited = ReviewText.splitWord(line, ref.word, tokens)
     if (!store(data, recognized.copy(lines = recognized.lines.replaced(ref.line, edited)))) return
-    memory.record(word.text, tokens.joinToString(" "))
+    remember(word.text, tokens.joinToString(" "))
     learnWords(tokens, line)
     select(ref)
   }
@@ -306,9 +384,9 @@ class ReviewViewModel(
   fun editLine(
     line: Int,
     text: String,
-  ) = enqueue {
+  ) = enqueueChange {
     if (applyLineEdit(line, text)) {
-      savedLine = SavedLine(current, line, (savedLine?.seq ?: 0) + 1)
+      savedLine = SavedLine(reviewId, current, line, (savedLine?.seq ?: 0) + 1)
       publish()
     }
   }
@@ -331,10 +409,14 @@ class ReviewViewModel(
       val replaced = before.subList(gap.oldStart, gap.oldEnd)
       // Recognized words written as other words one for one, or one word written as several, are
       // corrections worth offering again; a merge, an insertion or a removal says nothing about
-      // how one word is misread.
+      // how one word is misread. Several words for as many can also be a merge next to an
+      // insertion ("Bu gün" written "Bugün çok"), so those pairs count only when every one reads
+      // as the same word.
+      val pairs = replaced.zip(written)
       when {
-        written.size == replaced.size -> replaced.zip(written).forEach { (was, now) -> if (was != now) memory.record(was, now) }
-        replaced.size == 1 && written.isNotEmpty() -> memory.record(replaced[0], written.joinToString(" "))
+        replaced.size == 1 && written.isNotEmpty() -> remember(replaced[0], written.joinToString(" "))
+        written.size == replaced.size && pairs.all { (was, now) -> was == now || ReviewText.looksLikeSameWord(was, now) } ->
+          pairs.forEach { (was, now) -> if (was != now) remember(was, now) }
       }
       learnWords(written, old)
     }
@@ -347,15 +429,23 @@ class ReviewViewModel(
   fun nextFlag() =
     enqueue {
       val count = pages.size
-      if (count == 0) return@enqueue
+      val owner = session
+      if (count == 0 || owner == null) return@enqueue
       val start = selected
       for (step in 0..count) {
         val index = (current + step) % count
-        val lines = pages[index].recognized?.lines ?: continue
+        val data = pages[index]
+        // The shown page's words are held; another page is read only when it may have marks.
+        val page =
+          when {
+            data.held -> data.recognized
+            data.flags == 0 -> null
+            else -> readRecognition(owner, data.row)
+          } ?: continue
         val after = if (step == 0) start else null
-        val found = firstFlag(lines, after) ?: if (step == count) firstFlag(lines, null) else null
+        val found = firstFlag(page.lines, after) ?: if (step == count) firstFlag(page.lines, null) else null
         if (found != null) {
-          if (index != current) show(index)
+          if (index != current) show(index, page)
           select(found)
           return@enqueue
         }
@@ -432,8 +522,15 @@ class ReviewViewModel(
       }
     }
 
-  /** Waits until every action queued before this call has run. */
+  /** Waits until the pages' marks are counted and every action queued before this call has run. */
   suspend fun awaitIdle() {
+    drain()
+    // The count started by the load queues its results; they run before the second drain ends.
+    counting?.join()
+    drain()
+  }
+
+  private suspend fun drain() {
     val done = CompletableDeferred<Unit>()
     actions.send { done.complete(Unit) }
     done.await()
@@ -444,6 +541,7 @@ class ReviewViewModel(
     // the shown page is no longer needed.
     actions.close()
     imageJob?.cancel()
+    counting?.cancel()
     job.complete()
   }
 
@@ -453,19 +551,85 @@ class ReviewViewModel(
     actions.trySend(action)
   }
 
+  /** Queues a user's change; what it stores and learns is kept as the change [undo] takes back. */
+  private fun enqueueChange(action: suspend () -> Unit) =
+    enqueue {
+      recording = null
+      changing = true
+      try {
+        action()
+      } finally {
+        changing = false
+        val change = recording
+        recording = null
+        if (change != null) {
+          lastChange = change
+          changeSeq++
+          publish()
+        }
+      }
+    }
+
+  private var changing = false
+
+  /** The record of the running change, made on first use; null outside a change. */
+  private fun change(): Change? = if (changing) recording ?: Change(current, null, "").also { recording = it } else null
+
+  /** [CorrectionMemory.record] that the running change can take back. */
+  private suspend fun remember(
+    recognized: String,
+    corrected: String,
+  ) {
+    if (memory.record(recognized, corrected)) change()?.memory?.add(recognized to corrected)
+  }
+
+  /** [UserLexicon.add]; a word new to the dictionary is taken back with the running change. */
+  private suspend fun teach(
+    word: String,
+    source: String,
+  ) {
+    if (lexicon.add(word, source)) change()?.words?.add(word)
+  }
+
   private suspend fun load(startPage: Int) {
     val found = repo.session(sessionId)
     if (found == null) {
-      mutableState.value = ReviewUiState(loaded = true, missing = true)
+      mutableState.value = ReviewUiState(loaded = true, missing = true, review = reviewId)
       return
     }
     session = found
     textMode = withContext(Dispatchers.IO) { runCatching(textModeAvailable).getOrDefault(false) }
-    for (row in repo.pages(sessionId).filter { it.pendingDeleteAt == null }) {
-      val recognized = readRecognition(found, row)
-      pages += PageData(row, recognized, recognized?.let(::pageText))
-    }
-    show(startPage.coerceIn(0, (pages.size - 1).coerceAtLeast(0)))
+    repo.pages(sessionId).filter { it.pendingDeleteAt == null }.forEach { pages += PageData(it) }
+    // The page shown before the process ended wins over the page the review was opened on.
+    val first = savedState?.get<Int>(KEY_SHOWN) ?: startPage
+    show(first.coerceIn(0, (pages.size - 1).coerceAtLeast(0)))
+    countMarks(found)
+  }
+
+  /**
+   * Reads every page not yet read, one after another off the main thread, for its mark count and
+   * first text; only those are kept. A page read meanwhile by the review keeps what it read.
+   */
+  private fun countMarks(owner: ScanSessionEntity) {
+    val rows = pages.withIndex().filter { !it.value.seen }.map { it.index to it.value.row }
+    if (rows.isEmpty()) return
+    counting =
+      work.launch {
+        for ((index, row) in rows) {
+          val recognized = readRecognition(owner, row)
+          val flags = flagCount(recognized)
+          val text = recognized?.let(::pageText)
+          enqueue {
+            val data = pages.getOrNull(index)
+            if (data != null && data.row.id == row.id && !data.seen) {
+              data.seen = true
+              data.firstText = text
+              data.flags = flags
+              publish()
+            }
+          }
+        }
+      }
   }
 
   private suspend fun readRecognition(
@@ -486,14 +650,47 @@ class ReviewViewModel(
     }
   }
 
-  private suspend fun show(index: Int) {
+  /** Shows page [index]; [read] is its recognition when the caller just read it. */
+  private suspend fun show(
+    index: Int,
+    read: RecognizedPage? = null,
+  ) {
+    // Only the shown page's words stay in memory.
+    pages.getOrNull(current)?.takeIf { current != index }?.let {
+      it.recognized = null
+      it.held = false
+    }
     current = index
+    savedState?.set(KEY_SHOWN, index)
     selected = null
     shownSuggestions = emptyList()
     inDictionary = false
     val data = pages.getOrNull(index)
+    val owner = session
+    if (data != null && owner != null && !data.held) {
+      val recognized = read ?: readRecognition(owner, data.row)
+      data.recognized = recognized
+      data.held = true
+      if (!data.seen) {
+        data.seen = true
+        data.firstText = recognized?.let(::pageText)
+      }
+      textChanged(data)
+    }
     loadImage(data)
     publish()
+  }
+
+  /** Works out [data]'s mark count, text and accuracy from its words, off the main thread. */
+  private suspend fun textChanged(data: PageData) {
+    val recognized = data.recognized
+    data.flags = flagCount(recognized)
+    val text = recognized?.let(::pageText)
+    if (text == data.text && data.accuracy != null) return
+    data.text = text
+    val first = data.firstText
+    data.accuracy =
+      if (text != null && first != null && text != first) withContext(Dispatchers.Default) { LocalAccuracy.compute(first, text) } else null
   }
 
   private fun loadImage(data: PageData?) {
@@ -579,8 +776,8 @@ class ReviewViewModel(
     recognized: String,
     corrected: String,
   ) {
-    memory.record(recognized, corrected)
-    lexicon.add(corrected, UserLexicon.SOURCE_CORRECTED)
+    remember(recognized, corrected)
+    teach(corrected, UserLexicon.SOURCE_CORRECTED)
   }
 
   /** Adds to the user dictionary the [written] words that [line] did not already hold as they are. */
@@ -589,22 +786,27 @@ class ReviewViewModel(
     line: RecognizedLine,
   ) {
     val untouched = line.words.mapTo(HashSet()) { it.text }
-    written.filter { it !in untouched }.forEach { lexicon.add(it, UserLexicon.SOURCE_CORRECTED) }
+    written.filter { it !in untouched }.forEach { teach(it, UserLexicon.SOURCE_CORRECTED) }
   }
 
   /**
-   * Writes [page] as [data]'s words to its recognition file and then sets its review state, both
-   * to the end even when the screen closes meanwhile. The words shown change only when the file
-   * was written; on failure they stay as stored, [ReviewUiState.saveFailed] is set and false is
-   * returned. When the words were written but the review state could not be (a full database),
-   * the new words are shown, [ReviewUiState.stateSaveFailed] is set and true is returned.
+   * Writes [page] as [data]'s words to its recognition file and then sets its review state
+   * ([reviewState], else by its marks), both to the end even when the screen closes meanwhile.
+   * The words shown change only when the file was written; on failure they stay as stored,
+   * [ReviewUiState.saveFailed] is set and false is returned. When the words were written but the
+   * review state could not be (a full database), the new words are shown,
+   * [ReviewUiState.stateSaveFailed] is set and true is returned. Within a change, the first write
+   * keeps the page as it was, for [undo].
    */
   private suspend fun store(
     data: PageData,
     page: RecognizedPage,
+    reviewState: ReviewState? = null,
   ): Boolean {
     val owner = session ?: return false
     val name = data.row.recognitionName ?: return false
+    val before = data.recognized
+    val beforeState = data.row.reviewState
     var stateFailed = false
     val written =
       withContext(NonCancellable) {
@@ -614,9 +816,13 @@ class ReviewViewModel(
           Log.w(TAG, "Review change not saved: ${e.javaClass.simpleName}")
           return@withContext false
         }
+        if (changing && recording?.before == null && before != null) {
+          recording = Change(pages.indexOf(data), before, beforeState).also { new -> recording?.let { new.adopt(it) } }
+        }
         data.recognized = page
+        textChanged(data)
         try {
-          setReviewState(data, if (flagCount(data) == 0) ReviewState.REVIEWED else ReviewState.PARTIAL)
+          setReviewState(data, reviewState ?: if (flagCount(page) == 0) ReviewState.REVIEWED else ReviewState.PARTIAL)
         } catch (e: Exception) {
           Log.w(TAG, "Review state not saved: ${e.javaClass.simpleName}")
           stateFailed = true
@@ -643,8 +849,6 @@ class ReviewViewModel(
   private fun publish() {
     val data = pages.getOrNull(current)
     val recognized = data?.recognized
-    val text = recognized?.let(::pageText)
-    val first = data?.firstText
     mutableState.value =
       ReviewUiState(
         loaded = true,
@@ -659,13 +863,15 @@ class ReviewViewModel(
         selected = selected,
         suggestions = shownSuggestions,
         inDictionary = inDictionary,
-        flags = data?.let(::flagCount) ?: 0,
-        totalFlags = pages.sumOf(::flagCount),
+        flags = data?.flags ?: 0,
+        totalFlags = pages.sumOf { it.flags ?: 0 },
         reviewState = data?.row?.reviewState?.let { s -> ReviewState.entries.firstOrNull { it.name == s } } ?: ReviewState.NOT_REVIEWED,
-        accuracy = if (text != null && first != null && text != first) LocalAccuracy.compute(first, text) else null,
+        accuracy = data?.accuracy,
         saveFailed = saveFailed,
         stateSaveFailed = stateSaveFailed,
         savedLine = savedLine,
+        review = reviewId,
+        undo = if (lastChange != null) changeSeq else 0,
         hasBook = session?.bookId != null && rewriter != null,
         rewrite = rewrite,
         rewriteStoppable = rewriteStoppable,
@@ -684,9 +890,12 @@ class ReviewViewModel(
     /** Route argument with the page to open first (0-based). */
     const val KEY_PAGE = "page"
 
+    /** Saved state: the page shown last (0-based), restored after the process ended. */
+    internal const val KEY_SHOWN = "review_shown_page"
+
     fun isFlag(level: WordLevel): Boolean = level != WordLevel.OK
 
-    private fun flagCount(data: PageData): Int = data.recognized?.lines?.sumOf { line -> line.words.count { isFlag(it.level) } } ?: 0
+    private fun flagCount(page: RecognizedPage?): Int = page?.lines?.sumOf { line -> line.words.count { isFlag(it.level) } } ?: 0
 
     private fun pageText(page: RecognizedPage): String = page.lines.joinToString("\n") { ReviewText.lineText(it) }
 
@@ -821,6 +1030,12 @@ class ReviewViewModel(
     /** Directory under the app's cache for page images made only for a review. */
     private const val REBUILT_DIR = "review-pages"
 
+    /**
+     * Deletes the page images a review left behind when the process ended before it closed. Call
+     * at app start, before any review runs; a review's own first image does the same otherwise.
+     */
+    fun clearStaleImages(cacheDir: File) = clearStaleRebuilt(cacheDir)
+
     private var staleCleared = false
 
     /**
@@ -861,6 +1076,7 @@ class ReviewViewModel(
                 override fun cancel(sessionId: String): Boolean = app.scanExports.cancel(sessionId)
               },
             textModeAvailable = { uniffi.bindings.textModeFont() != null },
+            savedState = createSavedStateHandle(),
           )
         }
       }

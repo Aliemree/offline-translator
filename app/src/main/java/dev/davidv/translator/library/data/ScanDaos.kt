@@ -138,19 +138,20 @@ abstract class UserWordDao {
   @Insert(onConflict = OnConflictStrategy.IGNORE)
   protected abstract suspend fun insertIfAbsent(word: UserWordEntity): Long
 
-  @Query("UPDATE user_words SET source = :source WHERE word = :word")
+  @Query("UPDATE user_words SET source = :source, display = COALESCE(:display, display) WHERE word = :word")
   protected abstract suspend fun setSource(
     word: String,
     source: String,
+    display: String?,
   )
 
   /**
-   * Adds [word] or, when it is already stored, updates only its source. The first `createdAt` is
-   * kept so the word keeps its original place in time-ordered lists.
+   * Adds [word] or, when it is already stored, updates only its source and its written form. The
+   * first `createdAt` is kept so the word keeps its original place in time-ordered lists.
    */
   @Transaction
   open suspend fun upsert(word: UserWordEntity) {
-    if (insertIfAbsent(word) == -1L) setSource(word.word, word.source)
+    if (insertIfAbsent(word) == -1L) setSource(word.word, word.source, word.display)
   }
 
   @Query("SELECT * FROM user_words ORDER BY createdAt, word")
@@ -181,6 +182,28 @@ abstract class CorrectionDao {
     corrected: String,
     now: Long,
   )
+
+  @Query("UPDATE corrections SET count = count - 1 WHERE recognized = :recognized AND corrected = :corrected")
+  protected abstract suspend fun decrement(
+    recognized: String,
+    corrected: String,
+  )
+
+  @Query("DELETE FROM corrections WHERE recognized = :recognized AND corrected = :corrected AND count <= 0")
+  protected abstract suspend fun deleteUnused(
+    recognized: String,
+    corrected: String,
+  )
+
+  /** Takes back one replacement of [recognized] by [corrected]; the pair goes when none is left. */
+  @Transaction
+  open suspend fun unbump(
+    recognized: String,
+    corrected: String,
+  ) {
+    decrement(recognized, corrected)
+    deleteUnused(recognized, corrected)
+  }
 
   /** Records one more replacement of [recognized] by [corrected] at [now]. */
   @Transaction
