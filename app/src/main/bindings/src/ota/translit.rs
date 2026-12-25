@@ -194,7 +194,8 @@ pub fn has_pack_reading(lex: &Lexicon, word: &str) -> bool {
 /// replace a token's text in one layer; a Latin override also becomes the
 /// token's chosen candidate. The modern layer is the Latin layer with
 /// words simplified by [`modern_layer`]; `modern_replaced` lists the tokens
-/// whose modern text differs from their Latin text.
+/// whose modern text differs from their Latin text, ignoring case: a
+/// case-only override is not a simplification.
 pub fn transliterate(
     lex: &Lexicon,
     user: &UserLexicon,
@@ -275,7 +276,7 @@ pub fn transliterate(
         quoted,
     );
     let modern_replaced: Vec<u32> = (0..tokens.len())
-        .filter(|&i| modern_list[i] != latin_texts[i])
+        .filter(|&i| turkish_lower(&modern_list[i]) != turkish_lower(&latin_texts[i]))
         .map(|i| i as u32)
         .collect();
     let (latin, latin_ranges) = render(text, &pieces, &tokens, &latin_texts, quoted);
@@ -564,7 +565,7 @@ fn record_cand(lex: &Lexicon, record: &LexRecord, k: usize, score: f32) -> Cand 
 
 /// Whether a record comes from the closed-class list: hand-checked readings
 /// of the most frequent function words.
-fn is_closed_class(lex: &Lexicon, record: &LexRecord) -> bool {
+pub(super) fn is_closed_class(lex: &Lexicon, record: &LexRecord) -> bool {
     record
         .source_ids
         .iter()

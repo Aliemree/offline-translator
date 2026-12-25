@@ -17,14 +17,21 @@
 //! Where the new stem's own properties would decide it (final p/ç/t/k
 //! voicing, a dropped narrow vowel, loans that take front suffixes, buffer
 //! consonants), the word keeps its Latin text: no replacement is better
-//! than a wrong one.
+//! than a wrong one. A stem from the closed-class list (function words and
+//! inflected verbs such as etdi, oldı, edüp) takes no suffix at all: what
+//! follows it is a further verb ending or an enclitic (ettiği, edip de),
+//! which the suffix table cannot form. A bare `ده` may be the conjunction
+//! `de` written joined (kitabda = kitapta or kitap da), and `کی` after it the
+//! conjunction `ki`; a chain with either keeps the Latin text, except `کی`
+//! after the pronominal locative `نده` (kitabındaki).
 
 use super::lexicon::{
     Harmony, LexMatch, LexRecord, Lexicon, MAX_PHRASE_WORDS, Origin, Suffix, gaf_letters, gaf_mask,
     pack_key,
 };
 use super::translit::{
-    OtaSource, OtaToken, UserLexEntry, UserLexicon, Vowel, analyses, is_latin_vowel, pick_form,
+    OtaSource, OtaToken, UserLexEntry, UserLexicon, Vowel, analyses, is_closed_class,
+    is_latin_vowel, pick_form,
 };
 use std::collections::BTreeMap;
 
@@ -197,6 +204,9 @@ fn replace_word(lex: &Lexicon, t: &OtaToken, word: &str) -> Option<String> {
         return replacement(record).map(str::to_string);
     }
     let record = lex.record(id)?;
+    if is_closed_class(lex, record) {
+        return None;
+    }
     let stem = replacement(record)?;
     let analysis = analyses(lex, &pack_key(word), &gaf_letters(word))
         .into_iter()
@@ -215,6 +225,9 @@ fn replace_word(lex: &Lexicon, t: &OtaToken, word: &str) -> Option<String> {
 /// notes).
 fn with_suffixes(stem: &str, harmony: Harmony, chain: &[&Suffix]) -> Option<String> {
     let first = chain.first()?;
+    if has_conjunction(chain) {
+        return None;
+    }
     if stem.is_empty()
         || !stem.chars().all(char::is_alphabetic)
         || stem.chars().next().is_some_and(char::is_uppercase)
@@ -258,6 +271,14 @@ fn with_suffixes(stem: &str, harmony: Harmony, chain: &[&Suffix]) -> Option<Stri
     Some(text)
 }
 
+/// A chain that may hold the conjunction `de` or `ki` written joined: a
+/// bare `ده`, or a `کی` not after the pronominal locative `نده`.
+fn has_conjunction(chain: &[&Suffix]) -> bool {
+    chain.iter().enumerate().any(|(k, s)| {
+        s.arabic == "ده" || (s.arabic == "کی" && (k == 0 || chain[k - 1].arabic != "نده"))
+    })
+}
+
 /// Stems whose suffix vowels Turkish does not take from the last vowel in
 /// every word: a circumflexed last vowel (hâl → hâli), a back vowel before
 /// a final l (hayal → hayaller), a doubled vowel (saat → saati) and a final
@@ -295,7 +316,9 @@ mod tests {
     use super::*;
     use crate::ota::engine::OtaEngine;
     use crate::ota::lexicon::{ManifestInput, SourceInfo, parse_suffixes, write_pack};
-    use crate::ota::translit::{OtaLayerKind, OtaSentence, OtaSource, TokenOverride, UserLexEntry};
+    use crate::ota::translit::{
+        CLOSED_CLASS_SOURCE, OtaLayerKind, OtaSentence, OtaSource, TokenOverride, UserLexEntry,
+    };
     use std::path::PathBuf;
     use std::sync::Arc;
 
@@ -350,6 +373,16 @@ mod tests {
             ("دنیا".into(), rec("dünyâ", Origin::Ar, &["dünya"], true)),
             ("مکتب".into(), rec("mekteb", Origin::Ar, &["okul"], true)),
         ];
+        // Inflected verbs from the closed-class list (source id 2).
+        let closed = |latin: &str, modern: &str| {
+            let mut r = rec(latin, Origin::Tr, &[modern], true);
+            r.source_ids = vec![2];
+            r
+        };
+        let mut entries = entries;
+        entries.push(("ایتدی".into(), closed("etdi", "etti")));
+        entries.push(("ایدوب".into(), closed("edüp", "edip")));
+        entries.push(("اولدی".into(), closed("oldı", "oldu")));
         // The phrase's second reading is one word long, as a word's reading
         // would be: a phrase record must still never replace a single word.
         let mut hukumet_seniyye = rec("hükûmet-i seniyye", Origin::Ar, &["Osmanlı hükümeti"], true);
@@ -374,7 +407,11 @@ mod tests {
             created: "2026-12-25T00:00:00Z".to_string(),
             license: "CC-BY-SA-4.0".to_string(),
             attribution: "Test".to_string(),
-            sources: vec![source("Vikisözlük"), source(KAMUS)],
+            sources: vec![
+                source("Vikisözlük"),
+                source(KAMUS),
+                source(&format!("{CLOSED_CLASS_SOURCE} (test)")),
+            ],
             extra_files: vec![],
             langid_scale: None,
         };
@@ -465,6 +502,49 @@ mod tests {
         );
         assert_eq!(s.latin, "Hükûmet-i kitap");
         assert_eq!(s.modern, s.latin);
+    }
+
+    #[test]
+    fn inflected_verb_takes_no_suffix() {
+        let (_p, e) = engine();
+        assert_eq!(run(&e, "ایتدی").modern, "Etti");
+        assert_eq!(run(&e, "ایدوب").modern, "Edip");
+        // ettiği, ettiğinin, olduğu, edip de: the suffix table would make
+        // ettiki, ettinnin, olduki and edipte.
+        for word in ["ایتدیکی", "ایتدیکنک", "اولدیکی", "ایدوبده"] {
+            let s = run(&e, word);
+            assert_eq!(s.modern, s.latin, "{word}");
+            assert!(s.modern_replaced.is_empty(), "{word}");
+        }
+    }
+
+    #[test]
+    fn joined_conjunction_keeps_latin() {
+        let (_p, e) = engine();
+        // dünyada or dünya da: a bare ده may be the conjunction.
+        let s = run(&e, "دنیاده");
+        assert_eq!(s.modern, s.latin);
+        assert!(s.modern_replaced.is_empty());
+        let s = run(&e, "دنیادهکی");
+        assert_eq!(s.modern, s.latin);
+        assert!(s.modern_replaced.is_empty());
+    }
+
+    #[test]
+    fn case_only_override_is_not_replaced() {
+        let (_p, e) = engine();
+        let s = e.sentence(
+            "کتاب کتاب".to_string(),
+            vec![],
+            vec![TokenOverride {
+                token: 1,
+                layer: OtaLayerKind::Modern,
+                text: "Kitap".to_string(),
+            }],
+            false,
+        );
+        assert_eq!(s.modern, "Kitap Kitap");
+        assert!(s.modern_replaced.is_empty());
     }
 
     #[test]
@@ -575,6 +655,30 @@ mod tests {
     fn real_pack_replacements_match_changed_tokens() {
         let dir = std::env::var("OKUMAHANE_OTA_LEX").expect("OKUMAHANE_OTA_LEX=<pack dir>");
         let e = OtaEngine::open(dir).unwrap();
+        // Checked by hand against present-day Turkish: the expected modern
+        // word, or `None` where the word must keep its Latin text.
+        let expected: [(&str, Option<&str>); 10] = [
+            ("ایتدی", Some("Etti")),
+            ("ایدوب", Some("Edip")),
+            ("اولدیغی", Some("Olduğu")),
+            ("اولدقده", Some("Olduğunda")),
+            ("ایتدیکی", None),
+            ("ایتدیکنک", None),
+            ("ایتدیکنده", None),
+            ("اولدیکی", None),
+            ("اولدییی", None),
+            ("ایدوبده", None),
+        ];
+        for (word, want) in expected {
+            let s = run(&e, word);
+            match want {
+                Some(want) => assert_eq!(s.modern, want, "{word}"),
+                None => {
+                    assert_eq!(s.modern, s.latin, "{word}");
+                    assert!(s.modern_replaced.is_empty(), "{word}");
+                }
+            }
+        }
         let tsv = std::fs::read_to_string(concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/../../test/resources/ota/langid_acceptance.tsv"
