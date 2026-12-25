@@ -43,10 +43,12 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -90,6 +92,7 @@ import dev.davidv.translator.library.ottoman.AppLanguages
 import dev.davidv.translator.library.scan.review.UnverifiedNote
 import dev.davidv.translator.library.translate.BookTextViewModel
 import dev.davidv.translator.library.translate.PackDownload
+import dev.davidv.translator.library.translate.PaneState
 import dev.davidv.translator.library.translate.SegmentSelection
 import dev.davidv.translator.library.translate.ViewMode
 import dev.davidv.translator.library.translate.effectiveViewMode
@@ -106,8 +109,11 @@ private const val NARRATION_BAR_MAX_SHARE = 0.35f
 /** How long a narration page turn waits for the page panel to apply it before focusing the sentence. */
 private const val PAGE_TURN_WAIT_MS = 1_000L
 
-/** Below this width the top bar keeps only the main actions and moves the rest into a menu. */
-private val COMPACT_TOP_BAR_WIDTH = 600.dp
+/**
+ * Below this width the top bar keeps only the main actions and moves the rest into a menu. Seven
+ * actions take about 340 dp; at this width the book title keeps room beside them.
+ */
+private val COMPACT_TOP_BAR_WIDTH = 700.dp
 
 /**
  * Reader for one book: the zoomable document beside or above the text pane ([ReaderLayout]), page
@@ -150,6 +156,7 @@ fun ReaderScreen(
   onStopReading: () -> Unit = {},
   narration: ReaderNarrationPorts? = null,
   onReview: ((sessionId: String, scanPage: Int) -> Unit)? = null,
+  pageLines: (suspend (bookId: String, indices: List<Int>) -> List<List<String>>)? = null,
   textViewModel: @Composable (bookId: String, pageCount: Int, initialPage: Int, revision: Int) -> BookTextViewModel? =
     { bookId, pageCount, initialPage, revision ->
       // Qualified because the viewModel parameter hides the function of the same name. A file
@@ -166,6 +173,14 @@ fun ReaderScreen(
   var showBookmarks by rememberSaveable { mutableStateOf(false) }
   var showLanguages by rememberSaveable { mutableStateOf(false) }
   var showToc by rememberSaveable { mutableStateOf(false) }
+  var showSearch by rememberSaveable { mutableStateOf(false) }
+  var showTextSize by rememberSaveable { mutableStateOf(false) }
+  // The words of the search result the reader went to; the pane marks the sentence that holds them.
+  var searchFound by rememberSaveable { mutableStateOf<String?>(null) }
+  val readerPrefs = rememberReaderPreferences()
+  var paneTextScale by rememberSaveable { mutableFloatStateOf(readerPrefs.paneTextScale) }
+  var rowShare by rememberSaveable { mutableFloatStateOf(readerPrefs.rowShare) }
+  var columnShare by rememberSaveable { mutableFloatStateOf(readerPrefs.columnShare) }
   val toc by viewModel.toc.collectAsStateWithLifecycle()
   val stopReading by rememberUpdatedState(onStopReading)
   val activity = LocalContext.current.findActivity()
@@ -320,6 +335,8 @@ fun ReaderScreen(
                 },
                 onToggleNight = viewModel::toggleNightMode,
                 onToggleFit = viewModel::toggleFitMode,
+                onSearch = if (pageLines != null) ({ showSearch = true }) else null,
+                onTextSize = if (text != null) ({ showTextSize = true }) else null,
               )
             }
           },
@@ -350,6 +367,13 @@ fun ReaderScreen(
                   }
                 ReaderLayout(
                   mode = mode,
+                  rowShare = rowShare,
+                  columnShare = columnShare,
+                  onShareChange = { row, share -> if (row) rowShare = share else columnShare = share },
+                  onShareCommit = {
+                    readerPrefs.rowShare = rowShare
+                    readerPrefs.columnShare = columnShare
+                  },
                   original = { originalModifier ->
                     Column(originalModifier) {
                       // Beside or above the pane on the same page, the pane's note says it once.
@@ -414,6 +438,8 @@ fun ReaderScreen(
                           narrated = narrated,
                           follow = following,
                           onUserInteraction = userInteraction,
+                          textScale = paneTextScale,
+                          searchFound = searchFound,
                         )
                       }
                     }
@@ -464,6 +490,30 @@ fun ReaderScreen(
       onDismiss = { showToc = false },
     )
   }
+  if (ready != null && showSearch && pageLines != null) {
+    val search =
+      remember(ready.bookId, ready.pageSizes.size) { BookSearch(ready.pageSizes.size) { pages -> pageLines(ready.bookId, pages) } }
+    ReaderSearchSheet(
+      search = search,
+      onGo = { page, query ->
+        userInteraction()
+        searchFound = query
+        viewModel.requestPage(page)
+        showSearch = false
+      },
+      onDismiss = { showSearch = false },
+    )
+  }
+  if (showTextSize) {
+    PaneTextSizeDialog(
+      scale = paneTextScale,
+      onChange = { scale ->
+        paneTextScale = scale
+        readerPrefs.paneTextScale = scale
+      },
+      onDismiss = { showTextSize = false },
+    )
+  }
   if (ready != null && showBookmarks) {
     ModalBottomSheet(
       onDismissRequest = { showBookmarks = false },
@@ -503,6 +553,8 @@ private fun ReaderPane(
   narrated: NarratedSentence? = null,
   follow: Boolean = false,
   onUserInteraction: () -> Unit = {},
+  textScale: Float = PaneDisplay.DEFAULT_TEXT_SCALE,
+  searchFound: String? = null,
 ) {
   val pane by text.pane.collectAsStateWithLifecycle()
   val panePage by text.panePage.collectAsStateWithLifecycle()
@@ -522,39 +574,45 @@ private fun ReaderPane(
       onDismiss = { showGoTo = false },
     )
   }
-  TranslationPane(
-    state = pane,
-    panePage = panePage,
-    readerPage = readerPage,
-    pageCount = pageCount,
-    selectedId = selection?.segmentId,
-    onSelect = onSelect,
-    onShowPage = onTurnPage,
-    onPageLabelClick = { showGoTo = true },
-    onSync = onSync,
-    onRetry = text::retry,
-    onDownloadPack = text::downloadTranslationPack,
-    onDownloadOcrPack = text::downloadOcrPack,
-    onDownloadQualityPack = text::downloadOcrQualityPack,
-    onChooseLanguage = onChooseLanguage,
-    modifier = modifier,
-    showOcrPrompt = ocrPrompt,
-    onDismissOcrPrompt = text::dismissOcrPrompt,
-    showOttomanNote = ottomanNote,
-    onDismissOttomanNote = text::dismissOttomanNote,
-    languageName = languageName,
-    packDownload = packDownload,
-    pairs = pairs,
-    narratedId = narrated?.item?.segmentId,
-    narrationPreparing = narrated?.preparing ?: false,
-    follow = follow,
-    onUserScroll = onUserInteraction,
-    packActions = rememberPackActions(text, onOpenLanguageManager),
-    onReadWithoutTranslation = { text.setSourceLanguage(AppLanguages.OTTOMAN, translate = false) },
-    onStayOnPage = text::hidePaneForSession,
-    onUseTextLayer = text::useTextLayer,
-    onReadFromImage = text::readFromImage,
-  )
+  // A search result marks the first sentence on the pane page that holds the searched words.
+  val found =
+    (pane as? PaneState.Ready)?.takeIf { searchFound != null }?.segments?.firstOrNull { BookSearch.matches(it.source, searchFound!!) }?.id
+  CompositionLocalProvider(LocalDensity provides scaledFont(LocalDensity.current, textScale)) {
+    TranslationPane(
+      highlightedSegmentId = found,
+      state = pane,
+      panePage = panePage,
+      readerPage = readerPage,
+      pageCount = pageCount,
+      selectedId = selection?.segmentId,
+      onSelect = onSelect,
+      onShowPage = onTurnPage,
+      onPageLabelClick = { showGoTo = true },
+      onSync = onSync,
+      onRetry = text::retry,
+      onDownloadPack = text::downloadTranslationPack,
+      onDownloadOcrPack = text::downloadOcrPack,
+      onDownloadQualityPack = text::downloadOcrQualityPack,
+      onChooseLanguage = onChooseLanguage,
+      modifier = modifier,
+      showOcrPrompt = ocrPrompt,
+      onDismissOcrPrompt = text::dismissOcrPrompt,
+      showOttomanNote = ottomanNote,
+      onDismissOttomanNote = text::dismissOttomanNote,
+      languageName = languageName,
+      packDownload = packDownload,
+      pairs = pairs,
+      narratedId = narrated?.item?.segmentId,
+      narrationPreparing = narrated?.preparing ?: false,
+      follow = follow,
+      onUserScroll = onUserInteraction,
+      packActions = rememberPackActions(text, onOpenLanguageManager),
+      onReadWithoutTranslation = { text.setSourceLanguage(AppLanguages.OTTOMAN, translate = false) },
+      onStayOnPage = text::hidePaneForSession,
+      onUseTextLayer = text::useTextLayer,
+      onReadFromImage = text::readFromImage,
+    )
+  }
 }
 
 @Composable
@@ -749,12 +807,24 @@ private fun ReaderActions(
   onShowToc: () -> Unit,
   onToggleNight: () -> Unit,
   onToggleFit: () -> Unit,
+  onSearch: (() -> Unit)? = null,
+  onTextSize: (() -> Unit)? = null,
 ) {
   // The fit control names the mode it switches to, so its label always describes what a tap does.
   val toPage = ready.fitMode == FitMode.Width
   val fitIcon = if (toPage) R.drawable.fit_page else R.drawable.fit_width
   val fitLabel = stringResource(if (toPage) R.string.reader_fit_page else R.string.reader_fit_width)
   if (!compact) {
+    if (onSearch != null) {
+      IconButton(onClick = onSearch, modifier = Modifier.testTag("reader-search")) {
+        Icon(painterResource(R.drawable.search), contentDescription = stringResource(R.string.reader_search))
+      }
+    }
+    if (onTextSize != null) {
+      IconButton(onClick = onTextSize, modifier = Modifier.testTag("reader-text-size")) {
+        Icon(painterResource(R.drawable.text_size), contentDescription = stringResource(R.string.reader_text_size))
+      }
+    }
     IconButton(onClick = onShowToc, modifier = Modifier.testTag("reader-toc-button")) {
       Icon(painterResource(R.drawable.toc), contentDescription = stringResource(R.string.reader_toc))
     }
@@ -791,6 +861,28 @@ private fun ReaderActions(
       Icon(painterResource(R.drawable.more_vert), contentDescription = stringResource(R.string.reader_more_actions))
     }
     DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+      if (onSearch != null) {
+        DropdownMenuItem(
+          text = { Text(stringResource(R.string.reader_search)) },
+          onClick = {
+            open = false
+            onSearch()
+          },
+          leadingIcon = { Icon(painterResource(R.drawable.search), contentDescription = null) },
+          modifier = Modifier.testTag("reader-search"),
+        )
+      }
+      if (onTextSize != null) {
+        DropdownMenuItem(
+          text = { Text(stringResource(R.string.reader_text_size)) },
+          onClick = {
+            open = false
+            onTextSize()
+          },
+          leadingIcon = { Icon(painterResource(R.drawable.text_size), contentDescription = null) },
+          modifier = Modifier.testTag("reader-text-size"),
+        )
+      }
       DropdownMenuItem(
         text = { Text(stringResource(R.string.reader_toc)) },
         onClick = {
@@ -950,6 +1042,13 @@ private fun BookmarkList(
       }
     }
   }
+}
+
+/** The reader's stored display choices; read once per screen. */
+@Composable
+private fun rememberReaderPreferences(): ReaderPreferences {
+  val context = LocalContext.current
+  return remember(context) { ReaderPreferences(context) }
 }
 
 /**

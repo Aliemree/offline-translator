@@ -19,6 +19,21 @@ class ReaderPreferences(
     get() = prefs.getString(KEY_FIT_MODE, null)?.let { stored -> FitMode.entries.firstOrNull { it.name == stored } } ?: FitMode.Width
     set(value) = prefs.edit { putString(KEY_FIT_MODE, value.name) }
 
+  /** Text size factor of the translation pane, one of [PaneDisplay.TEXT_SCALES]. */
+  var paneTextScale: Float
+    get() = PaneDisplay.nearestScale(prefs.getFloat(KEY_PANE_TEXT_SCALE, PaneDisplay.DEFAULT_TEXT_SCALE))
+    set(value) = prefs.edit { putFloat(KEY_PANE_TEXT_SCALE, PaneDisplay.nearestScale(value)) }
+
+  /** Share of the width the page takes beside the pane. */
+  var rowShare: Float
+    get() = PaneDisplay.clampShare(prefs.getFloat(KEY_ROW_SHARE, PaneDisplay.DEFAULT_ROW_SHARE), PaneDisplay.DEFAULT_ROW_SHARE)
+    set(value) = prefs.edit { putFloat(KEY_ROW_SHARE, PaneDisplay.clampShare(value, PaneDisplay.DEFAULT_ROW_SHARE)) }
+
+  /** Share of the height the page takes above the pane. */
+  var columnShare: Float
+    get() = PaneDisplay.clampShare(prefs.getFloat(KEY_COLUMN_SHARE, PaneDisplay.DEFAULT_COLUMN_SHARE), PaneDisplay.DEFAULT_COLUMN_SHARE)
+    set(value) = prefs.edit { putFloat(KEY_COLUMN_SHARE, PaneDisplay.clampShare(value, PaneDisplay.DEFAULT_COLUMN_SHARE)) }
+
   /** Whether the "OCR would read this book better" suggestion was already handled for [bookId]. */
   fun ocrPromptDone(bookId: String): Boolean = bookId in prefs.getStringSet(KEY_OCR_PROMPT_DONE, null).orEmpty()
 
@@ -33,5 +48,8 @@ class ReaderPreferences(
     const val KEY_NIGHT_MODE = "night_mode"
     const val KEY_FIT_MODE = "fit_mode"
     const val KEY_OCR_PROMPT_DONE = "ocr_prompt_done"
+    const val KEY_PANE_TEXT_SCALE = "pane_text_scale"
+    const val KEY_ROW_SHARE = "row_share"
+    const val KEY_COLUMN_SHARE = "column_share"
   }
 }

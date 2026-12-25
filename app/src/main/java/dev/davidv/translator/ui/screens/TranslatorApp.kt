@@ -1188,6 +1188,7 @@ fun TranslatorApp(
                 viewModel = androidx.lifecycle.viewmodel.compose.viewModel<ReaderViewModel>(factory = ReaderViewModel.factory(bookId)),
                 onBack = { navController.popBackStack() },
                 onOpenLanguageManager = { navController.navigate("language_manager") },
+                pageLines = app.bookText::pageLines,
                 languages = readerCatalog.languageList,
                 onStopReading = app::releaseBookOcrWhenIdle,
                 narration = rememberReaderNarration(),

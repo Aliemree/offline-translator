@@ -32,6 +32,7 @@ import dev.davidv.translator.library.text.PageStage
 import dev.davidv.translator.library.text.PageTextSource
 import dev.davidv.translator.library.text.Segment
 import dev.davidv.translator.library.text.watchedOutline
+import dev.davidv.translator.library.text.watchedPageLayouts
 import dev.davidv.translator.library.translate.BookLanguage
 import dev.davidv.translator.library.translate.BookLanguageResolver
 import dev.davidv.translator.library.translate.BookTextAccess
@@ -163,6 +164,22 @@ class BookTextServices(
       Log.w(TAG, "Outline of book $bookId timed out", e)
       null
     }
+
+  /**
+   * The text-layer lines of the pages [indices] of [bookId], in the same order, read without OCR, as
+   * the in-book search reads them. A page without a text layer (an unrecognized scan) has none.
+   *
+   * @throws PageExtractionException when the book is not in the library or a page cannot be read.
+   */
+  suspend fun pageLines(
+    bookId: String,
+    indices: List<Int>,
+  ): List<List<String>> {
+    val book = library.book(bookId) ?: throw PageExtractionException("book $bookId is not in the library")
+    val file = library.bookFile(book)
+    val layouts = runInterruptible(ioDispatcher) { engine.watchedPageLayouts(file, indices, openGuard?.nativeCall(bookId)) }
+    return layouts.map { page -> page.blocks.flatMap { block -> block.lines.map { it.text } } }
+  }
 
   /**
    * The table of contents of [bookId] for a book of [pageCount] pages, the page count of the
