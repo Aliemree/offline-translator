@@ -106,6 +106,128 @@ class OkumaHaneMigrationTest {
   private fun v2Snapshot(db: androidx.sqlite.db.SupportSQLiteDatabase): Map<String, List<List<String?>>> =
     v2Columns.mapValues { (table, columns) -> dump(db, table, columns) }
 
+  private fun columns(
+    db: androidx.sqlite.db.SupportSQLiteDatabase,
+    table: String,
+  ): Set<String> =
+    db.query("PRAGMA table_info(`$table`)").use { c ->
+      val name = c.getColumnIndexOrThrow("name")
+      buildSet { while (c.moveToNext()) add(c.getString(name)) }
+    }
+
+  /**
+   * The release path: a v2 library with books, reading positions, bookmarks, settings, page text
+   * and translations goes through every exported schema (2, 3, 4), each step validated against
+   * its json, and keeps every row byte for byte; the app's DAOs then read it back.
+   */
+  @Test
+  fun migrates2To4StepByStepKeepingLibrary() =
+    runBlocking {
+      val before =
+        helper.createDatabase(dbName, 2).run {
+          insertV2Library(this)
+          v2Snapshot(this).also { close() }
+        }
+      assertTrue(before.values.all { it.isNotEmpty() })
+
+      helper.runMigrationsAndValidate(dbName, 3, true, MIGRATION_2_3).apply {
+        assertEquals(before, v2Snapshot(this))
+        assertTrue(columns(this, "user_words").containsAll(listOf("word", "source", "createdAt", "display")))
+        assertTrue(columns(this, "scan_pages").containsAll(listOf("quadQuality", "pendingDeleteAt")))
+        close()
+      }
+      helper.runMigrationsAndValidate(dbName, 4, true, MIGRATION_3_4).apply {
+        assertEquals(before, v2Snapshot(this))
+        close()
+      }
+
+      val context = InstrumentationRegistry.getInstrumentation().targetContext
+      val db =
+        Room
+          .databaseBuilder(context, OkumaHaneDatabase::class.java, dbName)
+          .openHelperFactory(FrameworkSQLiteOpenHelperFactory())
+          .addMigrations(MIGRATION_2_3, MIGRATION_3_4)
+          .build()
+      try {
+        assertEquals("Kitap Bir", db.bookDao().getById("b1")?.title)
+        assertEquals("imported", db.bookDao().getById("b2")?.origin)
+        db.readingPositionDao().get("b1").let {
+          assertEquals(7, it?.pageIndex)
+          assertEquals(0.375f, it?.pageOffsetFraction)
+          assertEquals("p7:s3", it?.segmentId)
+        }
+        assertEquals(listOf(4, 9), db.bookmarkDao().list("b1").map { it.pageIndex }.sorted())
+        db.bookSettingsDao().get("b1").let {
+          assertEquals("piper-tr|tr_TR-dfki-medium", it?.voiceName)
+          assertNull(it?.otaLayer)
+        }
+        assertEquals("{\"segments\":[\"Hello.\"]}", db.pageTextDao().get("b1", 7)?.json)
+        assertEquals(
+          listOf("Merhaba.", "Şöyle ğüzel ıı."),
+          db.segmentTranslationDao().find("b1", 7, "en>tr", "v1").sortedBy { it.segmentIndex }.map { it.text },
+        )
+      } finally {
+        db.close()
+        context.deleteDatabase(dbName)
+      }
+    }
+
+  @Test
+  fun migrates2To4InOneOpenKeepingLibrary() {
+    val before =
+      helper.createDatabase(dbName, 2).run {
+        insertV2Library(this)
+        v2Snapshot(this).also { close() }
+      }
+
+    val migrated = helper.runMigrationsAndValidate(dbName, 4, true, MIGRATION_2_3, MIGRATION_3_4)
+
+    assertEquals(before, v2Snapshot(migrated))
+    migrated.close()
+  }
+
+  /** Every exported schema in turn, from the first one: 1 -> 2 (auto) -> 3 -> 4, each validated. */
+  @Test
+  fun migrates1To4StepByStep() {
+    helper.createDatabase(dbName, 1).apply {
+      execSQL(
+        "INSERT INTO books (id, title, fileName, sha256, fileSizeBytes, pageCount, addedAt, lastOpenedAt, coverFileName) " +
+          "VALUES ('b1', 'Kitap', 'b1.pdf', 'sha', 2048, 12, 5, NULL, NULL)",
+      )
+      execSQL(
+        "INSERT INTO reading_positions (bookId, pageIndex, pageOffsetFraction, segmentId, updatedAt) " +
+          "VALUES ('b1', 2, 0.5, 'p2:s1', 9)",
+      )
+      execSQL("INSERT INTO bookmarks (bookId, pageIndex, createdAt) VALUES ('b1', 4, 7)")
+      close()
+    }
+    val v1Tables =
+      linkedMapOf(
+        "books" to v2Columns.getValue("books"),
+        "reading_positions" to v2Columns.getValue("reading_positions"),
+        "bookmarks" to v2Columns.getValue("bookmarks"),
+      )
+    val expected =
+      listOf(
+        listOf(listOf("b1", "Kitap", "b1.pdf", "sha", "2048", "12", "5", null, null)),
+        listOf(listOf("b1", "2", "0.5", "p2:s1", "9")),
+        listOf(listOf("1", "b1", "4", "7")),
+      )
+
+    helper.runMigrationsAndValidate(dbName, 2, true).apply {
+      assertEquals(expected, v1Tables.map { (t, c) -> dump(this, t, c) })
+      close()
+    }
+    helper.runMigrationsAndValidate(dbName, 3, true, MIGRATION_2_3).apply {
+      assertEquals(expected, v1Tables.map { (t, c) -> dump(this, t, c) })
+      close()
+    }
+    helper.runMigrationsAndValidate(dbName, 4, true, MIGRATION_3_4).apply {
+      assertEquals(expected, v1Tables.map { (t, c) -> dump(this, t, c) })
+      close()
+    }
+  }
+
   @Test
   fun migrates2To3KeepingBooksAndAddingOrigin() {
     val before =
