@@ -34,13 +34,15 @@ impl OtaEngine {
         }))
     }
 
-    /// An engine without a lexicon pack: words are read by the spelling
-    /// rules and the user's own entries only, so no reading is `Ok` unless
-    /// the user gave it, and [`OtaEngine::lexicon_version`] is empty.
+    /// An engine without a lexicon pack: the built-in closed-class list
+    /// ([`Lexicon::builtin`]) reads the function words and `olmak`/`etmek`
+    /// forms, the user's own entries come next, and every other word is
+    /// read by the spelling rules, never `Ok`. [`OtaEngine::lexicon_version`]
+    /// is empty.
     #[uniffi::constructor]
     pub fn rules_only() -> Arc<Self> {
         Arc::new(OtaEngine {
-            lexicon: Lexicon::empty(),
+            lexicon: Lexicon::builtin(),
             user: RwLock::new(UserLexicon::new()),
             placeholder: RwLock::new(DEFAULT_PLACEHOLDER.to_string()),
         })
@@ -143,7 +145,7 @@ mod tests {
         let engine = OtaEngine::rules_only();
         assert_eq!(engine.lexicon_version(), "");
         assert!(!engine.has_language_model());
-        let sentence = engine.sentence("بو کتاب".to_string(), vec![], vec![], false);
+        let sentence = engine.sentence("مکتب کتاب".to_string(), vec![], vec![], false);
         let words: Vec<_> = sentence
             .tokens
             .iter()
@@ -151,9 +153,59 @@ mod tests {
             .collect();
         assert_eq!(words.len(), 2);
         assert!(words.iter().all(|t| !t.latin.is_empty()), "{sentence:?}");
-        assert!(words.iter().all(|t| t.level != super::super::translit::OtaLevel::Ok));
+        assert!(
+            words
+                .iter()
+                .all(|t| t.level != super::super::translit::OtaLevel::Ok)
+        );
         assert!(!sentence.latin.trim().is_empty());
         assert!(engine.lookup("کتاب".to_string()).is_empty());
+    }
+
+    /// Without a pack the most common function words and verb forms still
+    /// get their hand-checked reading, not a letter-rule guess.
+    #[test]
+    fn rules_only_reads_the_closed_class() {
+        let engine = OtaEngine::rules_only();
+        assert_eq!(engine.lexicon_version(), "");
+        for (word, want) in [
+            ("و", "ve"),
+            ("بو", "bu"),
+            ("بر", "bir"),
+            ("اولمق", "olmak"),
+            ("اولدی", "oldı"),
+            ("ایتمک", "etmek"),
+            ("اولور", "olur"),
+            ("ایکی", "iki"),
+        ] {
+            let s = engine.sentence(format!("کتاب {word}"), vec![], vec![], false);
+            let token = s
+                .tokens
+                .iter()
+                .find(|t| t.source != super::super::translit::OtaSource::Punct && t.src_start > 0)
+                .expect("second word");
+            let chosen = &token.latin[token.chosen as usize].text;
+            assert_eq!(chosen, want, "{word}: {s:?}");
+        }
+    }
+
+    /// The built-in list keeps the pack builder's rules: each row is one
+    /// record of the closed-class source, a spelling with two readings
+    /// keeps both in list order, and no short key may be replaced.
+    #[test]
+    fn builtin_lexicon_holds_every_closed_class_row() {
+        let lex = Lexicon::builtin();
+        assert_eq!(lex.version(), "");
+        assert_eq!(lex.records("بو")[0].latin, ["bu"]);
+        let ben: Vec<_> = lex
+            .records("بن")
+            .iter()
+            .map(|r| r.latin[0].as_str())
+            .collect();
+        assert_eq!(ben, ["ben", "bin"]);
+        assert!(lex.records("و").iter().all(|r| !r.safe_replace));
+        assert!(lex.records("اولمق").iter().all(|r| r.safe_replace));
+        assert!(!lex.suffixes().is_empty());
     }
 
     /// The user's own entries are read without a pack too.

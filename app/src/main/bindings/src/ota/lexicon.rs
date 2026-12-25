@@ -39,6 +39,7 @@ use sha2::{Digest, Sha256};
 
 use super::langid::{self, LangId};
 use super::normalize::{fold_presentation_forms, key_form};
+use super::translit::CLOSED_CLASS_SOURCE;
 
 /// Major format version this reader understands.
 pub const FORMAT_MAJOR: u16 = 1;
@@ -75,6 +76,20 @@ const HEADER_LEN: usize = 12;
 const MIN_RECORD_LEN: usize = 12;
 const MAX_MANIFEST_BYTES: u64 = 1024 * 1024;
 const SUFFIX_HEADER: &str = "arabic\tlatin\tharmony\tslot\tafter";
+const CLOSED_CLASS_HEADER: &str = "arabic\tlatin\tmodern\tsafe_replace\torigin\tambiguous";
+/// OkumaHane's closed-class list and suffix table, the same files every
+/// pack is built from; [`Lexicon::builtin`] reads them.
+const BUILTIN_CLOSED_CLASS: &str = include_str!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../../../../tools/ota/closed_class.tsv"
+));
+const BUILTIN_SUFFIXES: &str = include_str!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../../../../tools/ota/suffixes.tsv"
+));
+/// A key of at most this many letters never takes `safe_replace`, as in
+/// the pack builder (`merge_sources.MAX_UNSAFE_KEY_LETTERS`).
+const MAX_UNSAFE_KEY_LETTERS: usize = 2;
 
 const FLAG_SAFE_REPLACE: u8 = 1;
 const FLAG_UNVERIFIED: u8 = 1 << 1;
@@ -240,6 +255,57 @@ impl Lexicon {
             langid: None,
             memory_bytes: 0,
         }
+    }
+
+    /// The lexicon the reader has while no pack is installed: OkumaHane's
+    /// own closed-class list (`tools/ota/closed_class.tsv`, the function
+    /// words and `olmak`/`etmek` forms) and suffix table
+    /// (`tools/ota/suffixes.tsv`), both built into the library. Its version
+    /// is empty, so callers can tell it from a pack; other words are read
+    /// by the spelling rules.
+    pub fn builtin() -> Lexicon {
+        let rows = parse_closed_class(BUILTIN_CLOSED_CLASS)
+            .expect("the built-in closed-class list is well formed");
+        let suffixes =
+            parse_suffixes(BUILTIN_SUFFIXES).expect("the built-in suffix table is well formed");
+        Lexicon::in_memory(
+            &rows,
+            suffixes,
+            vec![format!(
+                "{CLOSED_CLASS_SOURCE} (tools/ota/closed_class.tsv)"
+            )],
+        )
+        .expect("the built-in closed-class list fits the pack format")
+    }
+
+    /// A lexicon held in memory only, keyed like [`write_pack`] keys a pack:
+    /// each entry under the [`pack_key`] of its word, kaf spellings first.
+    fn in_memory(
+        entries: &[(String, LexRecord)],
+        suffixes: Vec<Suffix>,
+        sources: Vec<String>,
+    ) -> io::Result<Lexicon> {
+        let mut keys: BTreeMap<String, Vec<LexRecord>> = BTreeMap::new();
+        for (word, record) in entries {
+            let mut record = record.clone();
+            record.gaf_mask = gaf_mask(word);
+            keys.entry(pack_key(word)).or_default().push(record);
+        }
+        let mut records = Vec::new();
+        let forms = Map::new(build_map(&keys, &mut records)?).map_err(io::Error::other)?;
+        let memory_bytes = records.iter().map(record_heap).sum::<usize>()
+            + heap_block(forms.as_fst().as_bytes().len());
+        Ok(Lexicon {
+            version: String::new(),
+            sources,
+            records,
+            forms,
+            phrases: Map::default(),
+            max_phrase_words: 0,
+            suffixes,
+            langid: None,
+            memory_bytes,
+        })
     }
 
     /// Records of one word and how they were found; `None` when the word is
@@ -489,9 +555,7 @@ fn open_with_limit(dir: &Path, limit: usize) -> Result<Lexicon, OtaError> {
         + suffix_bytes
         + vec_heap(&sources)
         + heap_block(version.capacity())
-        + langid
-            .as_ref()
-            .map_or(0, |m| heap_block(m.memory_bytes()));
+        + langid.as_ref().map_or(0, |m| heap_block(m.memory_bytes()));
     if memory_bytes > limit {
         return Err(too_big());
     }
@@ -662,6 +726,87 @@ pub fn write_pack(
 /// uses it through [`Lexicon::open`].
 pub fn parse_records(bytes: &[u8]) -> Result<Vec<LexRecord>, OtaError> {
     decode_records(bytes, MAX_OPEN_BYTES).map(|(records, _)| records)
+}
+
+/// Parses `closed_class.tsv` (arabic, latin, modern, safe_replace, origin,
+/// ambiguous) into one record per row, as the pack builder makes them: the
+/// comma list of readings, at most one modern equivalent, the harmony of
+/// the readings' last vowel (unknown when they disagree or it is long),
+/// source id 0 and frequency 0. `safe_replace` needs the column, a
+/// one-word equivalent, a key longer than [`MAX_UNSAFE_KEY_LETTERS`] and
+/// no second reading of the spelling (`ambiguous`).
+fn parse_closed_class(text: &str) -> Result<Vec<(String, LexRecord)>, OtaError> {
+    let mut lines = text.lines().map(|l| l.strip_suffix('\r').unwrap_or(l));
+    if lines.next() != Some(CLOSED_CLASS_HEADER) {
+        return Err(corrupt("closed_class.tsv has no header"));
+    }
+    let mut out = Vec::new();
+    for line in lines.filter(|l| !l.is_empty()) {
+        let cols: Vec<&str> = line.split('\t').collect();
+        let [arabic, latin, modern, safe, origin, ambiguous] = cols[..] else {
+            return Err(corrupt("a closed_class.tsv row does not have six columns"));
+        };
+        let latin: Vec<String> = latin.split(',').map(str::to_string).collect();
+        if arabic.is_empty() || latin.iter().any(String::is_empty) {
+            return Err(corrupt(
+                "a closed_class.tsv row has an empty spelling or reading",
+            ));
+        }
+        let origin = match origin {
+            "AR" => Origin::Ar,
+            "FA" => Origin::Fa,
+            "TR" => Origin::Tr,
+            _ => Origin::Unknown,
+        };
+        let modern: Vec<String> = if modern.is_empty() {
+            Vec::new()
+        } else {
+            vec![modern.to_string()]
+        };
+        let safe_replace = safe == "1"
+            && ambiguous != "1"
+            && modern.first().is_some_and(|m| !m.contains(' '))
+            && pack_key(arabic).chars().count() > MAX_UNSAFE_KEY_LETTERS;
+        let record = LexRecord {
+            harmony: harmony_of(&latin),
+            latin,
+            latin_scholarly: None,
+            pos: None,
+            origin,
+            freq: 0,
+            modern,
+            gloss: String::new(),
+            source_ids: vec![0],
+            safe_replace,
+            unverified: false,
+            gaf_mask: 0,
+        };
+        out.push((arabic.to_string(), record));
+    }
+    Ok(out)
+}
+
+/// Vowel class of the last vowel shared by every reading; unknown when the
+/// readings disagree or the last vowel is long (`â`, `î`, `û`), whose
+/// suffix vowel depends on the consonant before it.
+fn harmony_of(latin: &[String]) -> Harmony {
+    let one = |reading: &str| {
+        for c in reading.chars().rev().flat_map(char::to_lowercase) {
+            match c {
+                'â' | 'î' | 'û' => return Harmony::Unknown,
+                'a' | 'ı' | 'o' | 'u' => return Harmony::Back,
+                'e' | 'i' | 'ö' | 'ü' => return Harmony::Front,
+                _ => {}
+            }
+        }
+        Harmony::Unknown
+    };
+    let first = latin.first().map_or(Harmony::Unknown, |r| one(r));
+    if latin.iter().all(|r| one(r) == first) {
+        first
+    } else {
+        Harmony::Unknown
+    }
 }
 
 /// Parses `suffixes.tsv`: a header line, then one suffix per non-empty
@@ -1355,7 +1500,10 @@ mod tests {
                 .collect()
         };
         let mut rows = 0;
-        for row in tsv.lines().filter(|r| !r.trim().is_empty() && !r.starts_with('#')) {
+        for row in tsv
+            .lines()
+            .filter(|r| !r.trim().is_empty() && !r.starts_with('#'))
+        {
             let cols: Vec<&str> = row.split('\t').collect();
             assert_eq!(pack_key(&text(cols[0])), text(cols[1]), "{}", cols[2]);
             rows += 1;

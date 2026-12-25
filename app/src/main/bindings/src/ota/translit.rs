@@ -147,6 +147,10 @@ pub type UserLexicon = BTreeMap<String, UserLexEntry>;
 pub const CLOSED_CLASS_SOURCE: &str = "OkumaHane closed-class list";
 
 const MAX_CANDIDATES: usize = 4;
+/// A stem of at most this many key letters without evidence yields to the
+/// letter-rule reading when a suffix analysis needs it; one letter more is
+/// allowed when the suffix is a single letter (see `read_word`).
+const SHORT_STEM_LETTERS: usize = 2;
 /// Best share a headword reading needs to be OK without a look.
 const OK_SHARE: f32 = 0.75;
 /// Score factor of a reading with an added izafet ending.
@@ -892,6 +896,41 @@ fn read_word(lex: &Lexicon, d: &mut Draft) {
             && texts[0].stem_level == OtaLevel::Ok
             && !texts[0].one_letter
             && !texts[0].doubtful;
+        // A stem of two letters, or three before a one-letter suffix, without
+        // evidence (no closed-class row, no frequency) is often a different
+        // word cut in two (ایکی "eyk-i" for iki, کلدی "kal-dı" for geldi): the
+        // plain letter reading goes first, as a guess, and the analyses stay
+        // as options. Longer stems (قلم-لر, بزم-لر) keep their analysis.
+        let short = texts[0].stem_letters <= SHORT_STEM_LETTERS
+            || (texts[0].stem_letters == SHORT_STEM_LETTERS + 1 && texts[0].one_letter);
+        if !ok && short && texts[0].stem_level != OtaLevel::Ok {
+            if let Some(rule) = rule_readings(&d.surface).into_iter().next() {
+                if turkish_lower(&texts[0].text) != turkish_lower(&rule) {
+                    let mut cands = vec![plain(rule.clone(), 1.0)];
+                    for a in texts
+                        .iter()
+                        .filter(|a| a.text != rule)
+                        .take(MAX_CANDIDATES - 1)
+                    {
+                        cands.push(Cand {
+                            c: OtaCandidate {
+                                text: a.text.clone(),
+                                score: 0.0,
+                                stem: Some(a.stem.clone()),
+                                suffixes: a.suffixes.clone(),
+                                lex_id: a.lex_id,
+                            },
+                            unverified: false,
+                            trusted: true,
+                            closed: false,
+                            reading: 0,
+                        });
+                    }
+                    d.set(OtaSource::Rule, OtaLevel::Guess, cands);
+                    return;
+                }
+            }
+        }
         let all: Vec<String> = texts.iter().map(|a| a.text.clone()).collect();
         let rule = (!ok)
             .then(|| rule_readings(&d.surface).into_iter().next())
@@ -2959,6 +2998,27 @@ mod tests {
             assert_eq!((chosen(t), t.level), (want, OtaLevel::Check), "{text}");
             let other = if want == "Ali" { "alâ" } else { "Ali" };
             assert!(texts_of(t).contains(&other.to_string()), "{text}");
+        }
+    }
+
+    /// A short stem with no evidence does not turn a plain word into a
+    /// stem and suffix: ایکی stays the letter reading "iki" first, and the
+    /// analysis "eyki" is only an option.
+    #[test]
+    fn short_unproven_stem_does_not_outrank_the_letter_reading() {
+        let (_p, e) = engine_with(vec![
+            ("ایک", rec("eyk", Origin::Ar, Harmony::Front, 0)),
+            ("کل", rec("kal", Origin::Ar, Harmony::Back, 0)),
+        ]);
+        for (word, analysis) in [("ایکی", "eyki"), ("کلدی", "kaldı")] {
+            let t = &run(&e, &format!("کتاب {word}")).tokens[1];
+            assert_eq!(
+                (t.source, t.level),
+                (OtaSource::Rule, OtaLevel::Guess),
+                "{t:?}"
+            );
+            assert_ne!(turkish_lower(chosen(t)), analysis, "{t:?}");
+            assert!(texts_of(t).iter().any(|x| x == analysis), "{t:?}");
         }
     }
 
