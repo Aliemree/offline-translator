@@ -96,8 +96,9 @@ class ScanOriginMetaTest {
     assertTrue(PrintedRecognizer.readByCatalog(PrintedRecognizer.CATALOG_VERSION))
     assertTrue(PrintedRecognizer.readByCatalog("catalog"))
     assertTrue(PrintedRecognizer.readByCatalog("ppocr-catalog"))
-    // Pages stored before the digit runs were put in reading order are not reused.
-    assertFalse(PrintedRecognizer.CATALOG_VERSION in setOf("catalog", "ppocr-catalog"))
+    assertTrue(PrintedRecognizer.readByCatalog("catalog-2"))
+    // Pages stored under earlier digit-run reading rules are not reused.
+    assertFalse(PrintedRecognizer.CATALOG_VERSION in setOf("catalog", "ppocr-catalog", "catalog-2"))
     assertFalse(PrintedRecognizer.readByCatalog("latin-v5:7340032"))
     assertFalse(PrintedRecognizer.readByCatalog(null))
   }

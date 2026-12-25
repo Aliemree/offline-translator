@@ -85,8 +85,12 @@ static OTA_ENGINE: Mutex<Option<(OtaOcrModels, Arc<PpocrEngine>)>> = Mutex::new(
 static RELEASES: AtomicU64 = AtomicU64::new(0);
 
 /// Held while an engine loads, so two calls for the same models load it
-/// once: the second waits here and then takes the cached engine, and peak
-/// memory stays at one engine. `release_engine` does not take it.
+/// once: the second waits here and then takes the cached engine. This holds
+/// unless `release_engine` runs during the load (the loaded engine is then
+/// not cached and a waiter loads its own) or a call asks for other models
+/// (it replaces the cache while older engines are still in use). A waiter
+/// checks its cancel token once it holds the lock, not while it waits.
+/// `release_engine` does not take it.
 static LOADING: Mutex<()> = Mutex::new(());
 
 /// Drops the cached engine so its models leave memory. It does not wait for
@@ -159,7 +163,7 @@ pub fn recognize_ottoman_page_with_gaps(
     cancel: &CancelToken,
 ) -> Result<(RecognizedPage, Vec<Vec<bool>>), ScanError> {
     cancel.check()?;
-    let engine = ota_engine(&models)?;
+    let engine = ota_engine(&models, cancel)?;
     let decoded = decode_processed(Path::new(&image_path))?;
     let (width, height) = (decoded.width(), decoded.height());
     let image = match decoded {
@@ -217,7 +221,7 @@ fn cached_engine(models: &OtaOcrModels) -> Option<Arc<PpocrEngine>> {
         .map(|(_, engine)| engine.clone())
 }
 
-fn ota_engine(models: &OtaOcrModels) -> Result<Arc<PpocrEngine>, ScanError> {
+fn ota_engine(models: &OtaOcrModels, cancel: &CancelToken) -> Result<Arc<PpocrEngine>, ScanError> {
     if let Some(engine) = cached_engine(models) {
         return Ok(engine);
     }
@@ -233,6 +237,7 @@ fn ota_engine(models: &OtaOcrModels) -> Result<Arc<PpocrEngine>, ScanError> {
     if let Some(engine) = cached_engine(models) {
         return Ok(engine);
     }
+    cancel.check()?;
     let releases = RELEASES.load(Ordering::SeqCst);
     let threads = translator::cpu::read_cpu_topology()
         .map(|t| t.performance_cores())
@@ -1279,6 +1284,33 @@ mod tests {
     }
 
     #[test]
+    fn cancel_while_waiting_for_a_load_returns_cancelled() {
+        let dir = std::env::temp_dir().join(format!("ota-wait-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("dir");
+        let file = |name: &str| {
+            let path = dir.join(name);
+            std::fs::write(&path, b"not a model").expect("write");
+            path.to_string_lossy().into_owned()
+        };
+        let models = OtaOcrModels {
+            detector: file("det.onnx"),
+            recognizer: file("rec.onnx"),
+            keys: file("keys.txt"),
+        };
+        let cancel = CancelToken::new();
+        let held = LOADING.lock().unwrap_or_else(PoisonError::into_inner);
+        let waiter = {
+            let cancel = cancel.clone();
+            std::thread::spawn(move || ota_engine(&models, &cancel).map(|_| ()))
+        };
+        cancel.cancel();
+        drop(held);
+        let result = waiter.join().expect("join");
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(matches!(result, Err(ScanError::Cancelled)), "{result:?}");
+    }
+
+    #[test]
     fn cancel_between_lines() {
         let boxes = vec![rect_box(0, 0, 100, 20), rect_box(0, 30, 100, 50)];
         let strip = || {
@@ -1597,7 +1629,7 @@ mod tests {
             recognizer: find("arabic_PP-OCRv5_mobile_rec_infer_int8.mnn"),
             keys: find("arabic_PP-OCRv5_keys.txt"),
         };
-        let engine = ota_engine(&models).expect("engine");
+        let engine = ota_engine(&models, &CancelToken::new()).expect("engine");
         let dirs = std::env::var("OKUMAHANE_OTA_LINES").expect("OKUMAHANE_OTA_LINES");
         for dir in dirs.split(':').map(PathBuf::from) {
             let gt = eval_normalize(&std::fs::read_to_string(dir.join("line.gt.txt")).unwrap());

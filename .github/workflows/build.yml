@@ -378,7 +378,7 @@ jobs:
             if engine == "arabic-v5":
                 # Word levels exist on the strip path.
                 assert report["words"] > 0 and report["flag_rate"] is not None, report["words"]
-            print(engine, {k: report[k] for k in ("cer", "wer", "cer_folded", "ms_per_page", "no_boxes", "empty_hyp", "calibration", "flag_rate", "digits")})
+            print(engine, {k: report.get(k) for k in ("cer", "wer", "cer_folded", "ms_per_page", "no_boxes", "empty_hyp", "calibration", "flag_rate", "digits")})
         EOF
 
     - name: Upload Ottoman smoke report

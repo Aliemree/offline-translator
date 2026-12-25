@@ -58,10 +58,10 @@ class PrintedRecognizer(
      * under an older catalog version are recognized again instead of reused, so one document never
      * mixes both digit orders.
      */
-    const val CATALOG_VERSION = "catalog-2"
+    const val CATALOG_VERSION = "catalog-3"
 
-    /** Catalog versions stored before the digit runs were put in reading order. */
-    private val OLDER_CATALOG_VERSIONS = setOf("catalog", "ppocr-catalog")
+    /** Catalog versions stored under earlier digit-run reading rules. */
+    private val OLDER_CATALOG_VERSIONS = setOf("catalog", "ppocr-catalog", "catalog-2")
 
     /** True when [version], a stored recognizer version, says the catalog recognizer read the text. */
     fun readByCatalog(version: String?): Boolean = version == CATALOG_VERSION || version in OLDER_CATALOG_VERSIONS
