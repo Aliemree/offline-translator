@@ -1493,7 +1493,9 @@ mod tests {
     #[test]
     fn default_unreadable_boundary_is_inclusive_at_the_threshold() {
         // A word at the threshold is shown for checking and one just below it
-        // is unreadable; a word list hit moves the boundary down by its step.
+        // is unreadable. A word list hit moves the boundary down by its step;
+        // 0.34 and 0.32 bracket the shifted cut, since the f32 sum at the cut
+        // itself is not exact.
         let o = default_handwriting_options();
         assert_eq!(word_level(0.43, false, None, o), WordLevel::Check);
         assert_eq!(word_level(0.4299, false, None, o), WordLevel::Unreadable);

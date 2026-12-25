@@ -18,6 +18,7 @@ import dev.davidv.translator.library.scan.recognize.PdfPageMeta
 import dev.davidv.translator.library.scan.recognize.ProcessedPage
 import dev.davidv.translator.library.scan.recognize.RecognizedPageJson
 import dev.davidv.translator.library.scan.recognize.ScanOriginMeta
+import dev.davidv.translator.library.scan.review.ReviewText
 import dev.davidv.translator.library.scan.session.OutlineResult
 import dev.davidv.translator.library.scan.session.PageOutlines
 import dev.davidv.translator.library.scan.session.RecognitionStatus
@@ -486,7 +487,8 @@ class ScanExporter(
      * this image by [recognizer] at its current [PageRecognizer.version], else a new one from
      * [recognizer], which is stored with the page under the recognizer's id and version. A stored
      * result (words or no text) of another recognizer or version is kept only while [recognizer]
-     * cannot run or when the user changed the page in review (reviewed or partly reviewed), so a
+     * cannot run or when the user changed the page in review (reviewed or partly reviewed, or a word
+     * carries [ReviewText.USER_CONFIDENCE]), so a
      * new model, threshold or word list never replaces the user's corrections. Without a
      * recognizer, or when it needs a pack, the page has none; a recognizer error is recorded as
      * [RecognitionStatus.FAILED] and the export goes on. Cancelling the export cancels the
@@ -513,9 +515,13 @@ class ScanExporter(
       if (earlier != null && storedStatus != null) {
         // A result of another recognizer or model is read again once that one can run; a page
         // the user corrected in review keeps its words, and so does every page while no
-        // recognizer can run.
+        // recognizer can run. A word with the user's confidence also marks the page corrected, so
+        // an edit whose review-state update failed (a full disk) is not replaced either.
         val current = recognizer != null && earlier.recognizerId == recognizer.id && earlier.recognizerVersion == recognizer.version
-        val corrected = page.reviewState == ReviewState.REVIEWED.name || page.reviewState == ReviewState.PARTIAL.name
+        val corrected =
+          page.reviewState == ReviewState.REVIEWED.name ||
+            page.reviewState == ReviewState.PARTIAL.name ||
+            earlier.lines.any { line -> line.words.any { it.confidence == ReviewText.USER_CONFIDENCE } }
         if (current || availability != Availability.Ready || corrected) {
           return Recognition(page, earlier.takeIf { storedStatus == RecognitionStatus.DONE }, storedStatus)
         }

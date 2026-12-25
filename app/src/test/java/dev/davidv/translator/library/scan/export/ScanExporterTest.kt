@@ -18,6 +18,7 @@ import dev.davidv.translator.library.scan.recognize.Availability
 import dev.davidv.translator.library.scan.recognize.PageRecognizer
 import dev.davidv.translator.library.scan.recognize.RecognizedPageJson
 import dev.davidv.translator.library.scan.recognize.ScanOriginMeta
+import dev.davidv.translator.library.scan.review.ReviewText
 import dev.davidv.translator.library.scan.session.AddPageResult
 import dev.davidv.translator.library.scan.session.RecognitionStatus
 import dev.davidv.translator.library.scan.session.ReviewState
@@ -792,6 +793,28 @@ class ScanExporterTest {
 
       assertTrue(withList.calls.isEmpty())
       assertEquals(listOf("Ayşe'ye mektup"), layerWords())
+    }
+
+  @Test
+  fun pageWithAUserWordKeepsItsWordsWhenItsReviewStateWasNotStored() =
+    runBlocking {
+      val id = sessionWithPages(1)
+      val first = ScriptedRecognizer(mapOf(0 to scripted("eski", "metin")), version = "latin-v5:1;t=0.8/0.45")
+      recognizing(first).export(id, auto(addToLibrary = false)).toList()
+      val row = repo.pages(id).single()
+      val file = repo.files.recognition(repo.session(id)!!, row.recognitionName!!)
+      val page = RecognizedPageJson.decode(file.readText())
+      val line = page.lines.single()
+      val userWord = line.words[0].copy(text = "düzeltilmiş", confidence = ReviewText.USER_CONFIDENCE)
+      val edited = page.copy(lines = listOf(line.copy(words = listOf(userWord) + line.words.drop(1))))
+      file.writeText(RecognizedPageJson.encode(edited))
+      assertEquals(ReviewState.NOT_REVIEWED.name, repo.pages(id).single().reviewState)
+
+      val withList = ScriptedRecognizer(mapOf(0 to scripted("yeni")), version = "latin-v5:1;t=0.8/0.45;w=16050330")
+      recognizing(withList).export(id, auto(addToLibrary = false)).toList()
+
+      assertTrue(withList.calls.isEmpty())
+      assertEquals(listOf("düzeltilmiş metin"), layerWords())
     }
 
   @Test
