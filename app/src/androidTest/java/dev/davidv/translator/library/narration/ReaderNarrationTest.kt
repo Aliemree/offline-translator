@@ -1154,7 +1154,7 @@ class ReaderNarrationTest {
             onRemoveFromLibrary = {},
             onOpenLanguageManager = {},
             narration = ports ?: rememberReaderNarration(),
-            textViewModel = { _, _, _ -> text },
+            textViewModel = { _, _, _, _ -> text },
           )
         }
       }

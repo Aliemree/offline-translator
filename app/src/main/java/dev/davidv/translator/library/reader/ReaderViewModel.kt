@@ -15,11 +15,16 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import dev.davidv.translator.TranslatorApplication
 import dev.davidv.translator.library.LibraryRepository
 import dev.davidv.translator.library.OpenGuard
+import dev.davidv.translator.library.data.BookEntity
+import dev.davidv.translator.library.data.BookOrigin
 import dev.davidv.translator.library.displayTitle
 import dev.davidv.translator.library.pdf.PdfDocumentHandle
 import dev.davidv.translator.library.pdf.PdfOpenResult
 import dev.davidv.translator.library.pdf.PdfPageSize
 import dev.davidv.translator.library.pdf.SharedDocuments
+import dev.davidv.translator.library.scan.recognize.ScanOriginMeta
+import dev.davidv.translator.library.scan.recognize.scanPageOf
+import dev.davidv.translator.library.scan.recognize.unverified
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -33,6 +38,9 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -60,6 +68,8 @@ sealed interface ReaderUiState {
     val bookmarks: Set<Int>,
     val nightMode: Boolean,
     val fitMode: FitMode,
+    val revision: Int = 0,
+    val scan: ScanNote? = null,
   ) : ReaderUiState
 
   data class Error(
@@ -68,11 +78,30 @@ sealed interface ReaderUiState {
 }
 
 /**
+ * What the reader knows about a book read from handwriting: its origin data ([meta]) and the
+ * scan session whose review can correct it ([reviewSessionId], null once the session is gone).
+ */
+data class ScanNote(
+  val meta: ScanOriginMeta,
+  val reviewSessionId: String?,
+) {
+  /** True when PDF page [pdfPage] shows recognized handwriting nobody checked. */
+  fun unverified(pdfPage: Int): Boolean = meta.unverified(pdfPage)
+
+  /** The scan page of PDF page [pdfPage], where its review starts. */
+  fun scanPage(pdfPage: Int): Int = meta.scanPageOf(pdfPage) ?: 0
+}
+
+/**
  * Holds one open book: a lease on the book's shared document, the reading position and the page
  * flow. Background text work renders from the same document through [documents].
  *
  * [currentPage] is the only source of truth for the page being read. Other components, such as
  * narration, follow it and move the reader with [requestPage].
+ *
+ * When the book's file is replaced in place (a new `textRevision`, after a scan review), the
+ * document is opened again on the page being read: the old lease is released first, so the shared
+ * document is opened from the new file.
  *
  * The position is written at most once per [POSITION_DEBOUNCE_MS] burst. [flushPosition] and
  * [onCleared] write a pending value at once. Every write, debounced or not, runs on
@@ -87,6 +116,7 @@ class ReaderViewModel(
   private val savedStateHandle: SavedStateHandle,
   private val persistScope: CoroutineScope = ProcessLifecycleOwner.get().lifecycleScope,
   private val openGuard: OpenGuard? = null,
+  private val reviewSessionExists: suspend (sessionId: String) -> Boolean = { false },
 ) : ViewModel() {
   private val _state = MutableStateFlow<ReaderUiState>(ReaderUiState.Loading)
   val state: StateFlow<ReaderUiState> = _state.asStateFlow()
@@ -182,6 +212,8 @@ class ReaderViewModel(
           bookmarks = emptySet(),
           nightMode = preferences.nightMode,
           fitMode = preferences.fitMode,
+          revision = book.textRevision,
+          scan = scanNote(book),
         )
     } catch (e: Throwable) {
       // The state is not Ready when this runs, so the lease is released here and not left
@@ -196,6 +228,64 @@ class ReaderViewModel(
         _state.update { if (it is ReaderUiState.Ready) it.copy(bookmarks = pages) else it }
       }
     }
+    viewModelScope.launch {
+      repository
+        .observeBook(bookId)
+        .filterNotNull()
+        .map { it.textRevision }
+        .distinctUntilChanged()
+        // Compared with the revision on screen, so a replacement made while the book opened counts.
+        .collect { revision -> if ((_state.value as? ReaderUiState.Ready)?.revision != revision) reopen() }
+    }
+  }
+
+  /** The handwriting note data of [book]; null for a book not read from handwriting. */
+  private suspend fun scanNote(book: BookEntity): ScanNote? {
+    if (BookOrigin.of(book.origin) != BookOrigin.HANDWRITING) return null
+    val meta = ScanOriginMeta.decode(book.originMeta) ?: return null
+    val session = meta.sessionId?.takeIf { id -> runCatching { reviewSessionExists(id) }.getOrDefault(false) }
+    return ScanNote(meta, session)
+  }
+
+  /**
+   * Opens the replaced file of the book on the page being read. The shared document is told to
+   * forget the old file first, so the new lease reads the new one; the old lease is released only
+   * after the screen has the new document (a render still running on it ends without a page). A
+   * page beyond the new page count moves to the last page.
+   */
+  private suspend fun reopen() {
+    val ready = _state.value as? ReaderUiState.Ready ?: return
+    val book = repository.book(bookId) ?: return
+    flushPosition()
+    documents.forget(bookId)
+    val opened = documents.acquire(bookId)
+    if (opened !is PdfOpenResult.Opened) {
+      document?.close()
+      document = null
+      _state.value = ReaderUiState.Error(ReaderError.FileMissingOrUnreadable)
+      return
+    }
+    val handle = opened.document
+    val old = document
+    try {
+      currentCoroutineContext().ensureActive()
+      val page = _currentPage.value.coerceIn(0, (handle.pageCount - 1).coerceAtLeast(0))
+      document = handle
+      _currentPage.value = page
+      _state.value =
+        ready.copy(
+          pageSizes = handle.pageSizes,
+          initialPageIndex = page,
+          initialOffsetFraction = savedStateHandle.get<Float>(KEY_OFFSET)?.coerceIn(0f, 1f) ?: 0f,
+          revision = book.textRevision,
+          scan = scanNote(book),
+        )
+    } catch (e: Throwable) {
+      if (document === handle) document = old
+      handle.close()
+      throw e
+    }
+    old?.close()
   }
 
   /**
@@ -332,6 +422,7 @@ class ReaderViewModel(
             ReaderPreferences(app),
             createSavedStateHandle(),
             openGuard = app.openGuard,
+            reviewSessionExists = { id -> app.scanRepository.session(id) != null },
           )
         }
       }

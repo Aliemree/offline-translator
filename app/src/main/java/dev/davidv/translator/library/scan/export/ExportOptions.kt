@@ -8,13 +8,16 @@ import java.io.File
 /**
  * The PDF type the user chose for the whole document. [AUTO] lets each page's recognition decide
  * ([dev.davidv.translator.library.scan.recognize.PdfModeRule]); [IMAGE] writes every page as a
- * picture without recognizing it; [HYBRID] asks for a text layer on every page.
+ * picture without recognizing it; [HYBRID] asks for a text layer on every page; [TEXT] writes each
+ * reviewed page as plain text and every other page in its automatic mode.
  */
-enum class PdfType { AUTO, IMAGE, HYBRID }
+enum class PdfType { AUTO, IMAGE, HYBRID, TEXT }
 
 /**
  * What the user chose for one PDF export. [pdfType] applies to every page; [modeOverrides] maps a
  * page id to the PDF page type of that page and wins over [pdfType] and the page's own choice.
+ * [appendOriginals] puts the page image after each Text page, so the handwriting itself stays in
+ * the PDF.
  */
 data class ExportOptions(
   val title: String,
@@ -23,6 +26,7 @@ data class ExportOptions(
   val addToLibrary: Boolean,
   val modeOverrides: Map<String, PdfPageMode> = emptyMap(),
   val pdfType: PdfType = PdfType.IMAGE,
+  val appendOriginals: Boolean = true,
 )
 
 /** Step of an export that a [ExportProgress.Page] reports. */

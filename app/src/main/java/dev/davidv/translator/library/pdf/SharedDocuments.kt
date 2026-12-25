@@ -45,6 +45,14 @@ class SharedDocuments(
     }
   }
 
+  /**
+   * Makes the next [acquire] of [bookId] open the book's file again, for a file replaced in place.
+   * Leases already taken keep the document they have; it closes when the last of them is released.
+   */
+  fun forget(bookId: String) {
+    synchronized(lock) { entries.remove(bookId) }
+  }
+
   /** Number of books with an open document. */
   fun openCount(): Int = synchronized(lock) { entries.size }
 

@@ -41,6 +41,30 @@ class ScanOriginMetaTest {
   }
 
   @Test
+  fun textRunningOverPagesKeepsLaterPagesInPlace() {
+    val long =
+      ScanOriginMeta(
+        pdfPages =
+          listOf(
+            // Scan page 0: Text over two PDF pages, then its original.
+            PdfPageMeta(scanPage = 0, mode = "TEXT", verified = false, flagged = 0, appendedOriginal = true, textPages = 2),
+            PdfPageMeta(scanPage = 1, mode = "HYBRID", verified = false, flagged = 0, appendedOriginal = false),
+          ),
+      )
+    assertEquals(4, long.pdfPageCount)
+    assertEquals(listOf(true, true, false, true), (0 until 4).map { long.unverified(it) })
+    assertEquals(listOf(0, 0, 0, 1, null), (0 until 5).map { long.scanPageOf(it) })
+    assertNull(long.scanPageOf(-1))
+    // Origin data written before the count existed reads as one page each.
+    assertEquals(
+      1,
+      ScanOriginMeta.decode(
+        """{"pdfPages":[{"scanPage":0,"mode":"TEXT","verified":true,"flagged":0,"appendedOriginal":false}]}""",
+      )!!.pdfPageCount,
+    )
+  }
+
+  @Test
   fun roundTripKeepsTheSessionLinkTheLibraryReads() {
     val withSession = meta.copy(sessionId = "s-1", kind = "DOCUMENT", pages = 5, preset = "BALANCED", pageStamp = "a:1,b:2")
 

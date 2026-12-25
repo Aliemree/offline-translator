@@ -326,15 +326,20 @@ private fun PdfTypeChoice(
   ) {
     // Without a recognizer for these pages no page can get text, so Hybrid cannot be asked for.
     val unsupported = state.recognition == Availability.Unsupported
-    for ((type, label) in listOf(
-      PdfType.AUTO to R.string.scan_pdf_auto,
-      PdfType.IMAGE to R.string.scan_pdf_image,
-      PdfType.HYBRID to R.string.scan_pdf_hybrid,
-    )) {
+    // Text pages hold reviewed handwriting only, so the choice is offered for handwriting scans.
+    val types =
+      listOfNotNull(
+        PdfType.AUTO to R.string.scan_pdf_auto,
+        PdfType.IMAGE to R.string.scan_pdf_image,
+        PdfType.HYBRID to R.string.scan_pdf_hybrid,
+        (PdfType.TEXT to R.string.scan_pdf_text).takeIf { state.kind == ScanKind.HANDWRITING },
+      )
+    for ((type, label) in types) {
       val selected = state.pdfType == type
+      val textOff = type == PdfType.TEXT && (!state.textModeAvailable || unsupported)
       FilterChip(
         selected = selected,
-        enabled = !(unsupported && type == PdfType.HYBRID && !selected),
+        enabled = !(unsupported && type == PdfType.HYBRID && !selected) && !(textOff && !selected),
         onClick = { viewModel.setPdfType(type) },
         label = { Text(stringResource(label), style = MaterialTheme.typography.bodyLarge) },
         leadingIcon =
@@ -363,6 +368,31 @@ private fun PdfTypeChoice(
       style = MaterialTheme.typography.bodyMedium,
       color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
+  }
+  if (state.kind == ScanKind.HANDWRITING && !state.textModeAvailable) {
+    Text(
+      stringResource(R.string.scan_text_mode_unavailable),
+      style = MaterialTheme.typography.bodyMedium,
+      color = MaterialTheme.colorScheme.onSurfaceVariant,
+      modifier = Modifier.testTag("export-text-unavailable"),
+    )
+  }
+  if (state.pdfType == PdfType.TEXT) {
+    Text(stringResource(R.string.scan_text_mode_hint), style = MaterialTheme.typography.bodyMedium)
+    SwitchRow(
+      text = stringResource(R.string.scan_append_originals),
+      checked = state.appendOriginals,
+      onChange = viewModel::setAppendOriginals,
+      tag = "export-append-originals",
+    )
+    if (!state.appendOriginals) {
+      Text(
+        stringResource(R.string.scan_append_originals_off_warning),
+        style = MaterialTheme.typography.bodyMedium,
+        color = MaterialTheme.colorScheme.error,
+        modifier = Modifier.testTag("export-append-originals-warning"),
+      )
+    }
   }
   if (state.pageCount > 0 && (state.pdfType == PdfType.IMAGE || state.recognition != null)) {
     Text(

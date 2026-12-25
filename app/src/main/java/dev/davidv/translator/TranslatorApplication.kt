@@ -180,6 +180,10 @@ class TranslatorApplication :
         clock = System::currentTimeMillis,
         subject = getString(R.string.scan_pdf_subject),
         recognizers = ::scanRecognizer,
+        unverifiedSubject = getString(R.string.scan_pdf_subject_unverified),
+        textFont = { uniffi.bindings.textModeFont() },
+        // Scratch space swept at startup; the finished file is copied beside the book.
+        rewriteDir = File(cacheDir, "okumahane-tmp/rewrite"),
       )
     ScanExportRunner(exporter, appScope, ScanExportService.foreground(this))
   }

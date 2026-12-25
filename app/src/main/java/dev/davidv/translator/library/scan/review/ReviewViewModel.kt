@@ -12,6 +12,7 @@ import dev.davidv.translator.TranslatorApplication
 import dev.davidv.translator.library.data.ScanPageEntity
 import dev.davidv.translator.library.data.ScanSessionEntity
 import dev.davidv.translator.library.scan.engine.ScanEngine
+import dev.davidv.translator.library.scan.export.ExportProgress
 import dev.davidv.translator.library.scan.lexicon.CerWer
 import dev.davidv.translator.library.scan.lexicon.CorrectionMemory
 import dev.davidv.translator.library.scan.lexicon.LocalAccuracy
@@ -37,6 +38,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -74,6 +76,9 @@ data class WordRef(
  * change could not be written; the page then still shows what is stored. [stateSaveFailed] is true
  * when the words were stored but the page's review state could not be. [savedLine] names the last
  * line edit that was stored, so the screen closes that line's editor whatever composition is shown.
+ * [hasBook] says that the session's PDF is a library book, which [ReviewViewModel.updatePdf] can
+ * write again with the corrections; [rewrite] is where that stands. [textModeAvailable] says a
+ * Text PDF can be made on this device.
  */
 data class ReviewUiState(
   val loaded: Boolean = false,
@@ -96,10 +101,25 @@ data class ReviewUiState(
   val saveFailed: Boolean = false,
   val stateSaveFailed: Boolean = false,
   val savedLine: SavedLine? = null,
+  val hasBook: Boolean = false,
+  val rewrite: RewriteState = RewriteState.IDLE,
+  val textModeAvailable: Boolean = false,
 ) {
   /** The box of the selected word, for the highlight on the image. */
   val selectedQuad: DocumentQuad?
     get() = selected?.let { lines.getOrNull(it.line)?.words?.getOrNull(it.word)?.quad }
+}
+
+/** Where writing the book's PDF again stands; [DONE] and [FAILED] last until the next request. */
+enum class RewriteState { IDLE, RUNNING, DONE, FAILED }
+
+/** Writes a finished session's book again ([dev.davidv.translator.library.scan.export.ScanExportRunner.startRewrite]). */
+interface ReviewRewrite {
+  /** Starts the rewrite of [sessionId]; false when an export or rewrite of it already runs. */
+  fun start(sessionId: String): Boolean
+
+  /** Progress of [sessionId]'s export or rewrite, null while none ran. */
+  fun progress(sessionId: String): Flow<ExportProgress?>
 }
 
 /** Makes or finds the processed image of a page; null when it cannot be had. */
@@ -139,6 +159,8 @@ class ReviewViewModel(
   startPage: Int = 0,
   private val pageImage: ReviewPageImage = ReviewPageImage { _, page -> existingProcessed(repo, page) },
   scope: CoroutineScope? = null,
+  private val rewriter: ReviewRewrite? = null,
+  private val textModeAvailable: () -> Boolean = { false },
 ) : ViewModel() {
   private val job: CompletableJob = SupervisorJob(scope?.coroutineContext?.get(Job))
   private val work = (scope ?: CoroutineScope(Dispatchers.Main.immediate)) + job
@@ -164,6 +186,9 @@ class ReviewViewModel(
   private var saveFailed = false
   private var stateSaveFailed = false
   private var savedLine: SavedLine? = null
+  private var rewrite = RewriteState.IDLE
+  private var rewriteJob: Job? = null
+  private var textMode = false
 
   init {
     work.launch {
@@ -326,6 +351,47 @@ class ReviewViewModel(
 
   fun goToPage(n: Int) = enqueue { if (n in pages.indices && n != current) show(n) else publish() }
 
+  /**
+   * Writes the session's library book again with every correction stored so far and replaces its
+   * file; the reader then shows the corrected text. Runs after the actions queued before it, in the
+   * app's export runner, so leaving the screen does not stop it.
+   */
+  fun updatePdf() =
+    enqueue {
+      val owner = session ?: return@enqueue
+      val runner = rewriter ?: return@enqueue
+      if (owner.bookId == null || rewrite == RewriteState.RUNNING) return@enqueue
+      if (!runner.start(owner.id)) return@enqueue
+      rewrite = RewriteState.RUNNING
+      publish()
+      rewriteJob?.cancel()
+      rewriteJob =
+        work.launch {
+          runner.progress(owner.id).collect { progress ->
+            val next =
+              when (progress) {
+                is ExportProgress.Done -> RewriteState.DONE
+                is ExportProgress.Failed -> RewriteState.FAILED
+                else -> return@collect
+              }
+            enqueue {
+              rewrite = next
+              publish()
+            }
+            rewriteJob?.cancel()
+          }
+        }
+    }
+
+  /** Clears a finished rewrite's result after the screen showed it. */
+  fun rewriteShown() =
+    enqueue {
+      if (rewrite == RewriteState.DONE || rewrite == RewriteState.FAILED) {
+        rewrite = RewriteState.IDLE
+        publish()
+      }
+    }
+
   /** Waits until every action queued before this call has run. */
   suspend fun awaitIdle() {
     val done = CompletableDeferred<Unit>()
@@ -354,6 +420,7 @@ class ReviewViewModel(
       return
     }
     session = found
+    textMode = withContext(Dispatchers.IO) { runCatching(textModeAvailable).getOrDefault(false) }
     for (row in repo.pages(sessionId).filter { it.pendingDeleteAt == null }) {
       val recognized = readRecognition(found, row)
       pages += PageData(row, recognized, recognized?.let(::pageText))
@@ -559,6 +626,9 @@ class ReviewViewModel(
         saveFailed = saveFailed,
         stateSaveFailed = stateSaveFailed,
         savedLine = savedLine,
+        hasBook = session?.bookId != null && rewriter != null,
+        rewrite = rewrite,
+        textModeAvailable = textMode,
       )
   }
 
@@ -741,6 +811,13 @@ class ReviewViewModel(
             pageImage = processedOrRebuilt(app.scanRepository, app.scanEngine, app.bookText.heavyWork, app.cacheDir),
             // Corrections queued before the screen closes are still written.
             scope = ProcessLifecycleOwner.get().lifecycleScope,
+            rewriter =
+              object : ReviewRewrite {
+                override fun start(sessionId: String): Boolean = app.scanExports.startRewrite(sessionId)
+
+                override fun progress(sessionId: String): Flow<ExportProgress?> = app.scanExports.progress(sessionId)
+              },
+            textModeAvailable = { uniffi.bindings.textModeFont() != null },
           )
         }
       }

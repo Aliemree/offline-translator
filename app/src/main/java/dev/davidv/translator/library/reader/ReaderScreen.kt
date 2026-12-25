@@ -48,6 +48,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -83,6 +84,7 @@ import dev.davidv.translator.Language
 import dev.davidv.translator.R
 import dev.davidv.translator.library.narration.ui.NarrationExitDialog
 import dev.davidv.translator.library.ottoman.AppLanguages
+import dev.davidv.translator.library.scan.review.UnverifiedNote
 import dev.davidv.translator.library.translate.BookTextViewModel
 import dev.davidv.translator.library.translate.PackDownload
 import dev.davidv.translator.library.translate.SegmentSelection
@@ -143,13 +145,16 @@ fun ReaderScreen(
   languages: List<Language> = emptyList(),
   onStopReading: () -> Unit = {},
   narration: ReaderNarrationPorts? = null,
-  textViewModel: @Composable (bookId: String, pageCount: Int, initialPage: Int) -> BookTextViewModel? = { bookId, pageCount, initialPage ->
-    // Qualified because the viewModel parameter hides the function of the same name.
-    androidx.lifecycle.viewmodel.compose.viewModel<BookTextViewModel>(
-      key = "text-$bookId",
-      factory = BookTextViewModel.factory(bookId, pageCount, initialPage),
-    )
-  },
+  onReview: ((sessionId: String, scanPage: Int) -> Unit)? = null,
+  textViewModel: @Composable (bookId: String, pageCount: Int, initialPage: Int, revision: Int) -> BookTextViewModel? =
+    { bookId, pageCount, initialPage, revision ->
+      // Qualified because the viewModel parameter hides the function of the same name. A file
+      // replaced in place (new revision) gets a text model of its own.
+      androidx.lifecycle.viewmodel.compose.viewModel<BookTextViewModel>(
+        key = "text-$bookId-$revision",
+        factory = BookTextViewModel.factory(bookId, pageCount, initialPage),
+      )
+    },
 ) {
   val state by viewModel.state.collectAsStateWithLifecycle()
   val currentPage by viewModel.currentPage.collectAsStateWithLifecycle()
@@ -163,7 +168,7 @@ fun ReaderScreen(
     if (activity?.isChangingConfigurations != true) stopReading()
   }
   val ready = state as? ReaderUiState.Ready
-  val text = ready?.let { textViewModel(it.bookId, it.pageSizes.size, it.initialPageIndex) }
+  val text = ready?.let { textViewModel(it.bookId, it.pageSizes.size, it.initialPageIndex, it.revision) }
   val settings = text?.settings?.collectAsStateWithLifecycle()?.value
   val paneState = text?.pane?.collectAsStateWithLifecycle()?.value
   val mode = if (text == null || paneState == null) ViewMode.ORIGINAL else effectiveViewMode(settings, paneState)
@@ -311,71 +316,94 @@ fun ReaderScreen(
         when (val s = state) {
           is ReaderUiState.Loading -> CircularProgressIndicator(Modifier.align(Alignment.Center))
           is ReaderUiState.Error -> ReaderErrorView(s.reason, onRemoveFromLibrary, Modifier.align(Alignment.Center))
-          is ReaderUiState.Ready -> {
-            val document = viewModel.document
-            if (document != null) {
-              val selection = text?.selection?.collectAsStateWithLifecycle()?.value
-              ReaderLayout(
-                mode = mode,
-                original = { originalModifier ->
-                  ZoomableDocument(
-                    document = document,
-                    pageSizes = s.pageSizes,
-                    initialPageIndex = s.initialPageIndex,
-                    initialOffsetFraction = s.initialOffsetFraction,
-                    nightMode = s.nightMode,
-                    fitMode = s.fitMode,
-                    pageRequest = pageRequest,
-                    onPageRequestApplied = viewModel::onPageRequestApplied,
-                    onVisiblePositionChanged = viewModel::onVisiblePositionChanged,
-                    modifier =
-                      originalModifier.background(if (s.nightMode) NIGHT_BACKGROUND else MaterialTheme.colorScheme.surfaceVariant),
-                    highlights = selection?.rectsByPage.orEmpty(),
-                    narrationHighlights = narrationHighlights,
-                    focusRequests = viewModel.focusRequests,
-                    onUserScroll = userInteraction,
-                    onPageRendered = viewModel::onPageRendered,
-                  )
-                },
-                pane = { paneModifier ->
-                  if (text != null) {
-                    ReaderPane(
-                      text = text,
-                      readerPage = currentPage,
-                      pageCount = s.pageSizes.size,
-                      selection = selection,
-                      languages = languages,
-                      onSelect = { id ->
-                        // A chosen sentence stays in view; following would move it away.
-                        userInteraction()
-                        text.select(id)
-                        // The page is scrolled only while it is on screen beside the pane.
-                        val boxes = text.selection.value?.rectsByPage.orEmpty()
-                        if (mode == ViewMode.BOTH) focusTarget(boxes, text.panePage.value)?.let(viewModel::requestFocus)
-                      },
-                      onSync = {
-                        userInteraction()
-                        viewModel.requestPage(text.panePage.value)
-                      },
-                      onTurnPage = { page ->
-                        userInteraction()
-                        viewModel.requestPage(page)
-                      },
-                      onOpenLanguageManager = onOpenLanguageManager,
-                      onChooseLanguage = { showLanguages = true },
-                      // Beside the page ("İkisi") a translation stands over its source; alone, the
-                      // pane reads like a book.
-                      pairs = mode == ViewMode.BOTH,
-                      modifier = paneModifier,
-                      narrated = narrated,
-                      follow = following,
-                      onUserInteraction = userInteraction,
-                    )
+          is ReaderUiState.Ready ->
+            key(s.revision) {
+              val document = viewModel.document
+              if (document != null) {
+                val selection = text?.selection?.collectAsStateWithLifecycle()?.value
+                // Handwriting nobody checked is marked on its page and in the pane, with the way to
+                // review it while the scan session is kept.
+                val scan = s.scan
+                val review =
+                  { page: Int ->
+                    val session = scan?.reviewSessionId
+                    if (scan != null && session != null && onReview != null) {
+                      { onReview(session, scan.scanPage(page)) }
+                    } else {
+                      null
+                    }
                   }
-                },
-              )
+                ReaderLayout(
+                  mode = mode,
+                  original = { originalModifier ->
+                    Column(originalModifier) {
+                      if (scan != null && scan.unverified(currentPage)) UnverifiedNote(onReview = review(currentPage))
+                      ZoomableDocument(
+                        document = document,
+                        pageSizes = s.pageSizes,
+                        initialPageIndex = s.initialPageIndex,
+                        initialOffsetFraction = s.initialOffsetFraction,
+                        nightMode = s.nightMode,
+                        fitMode = s.fitMode,
+                        pageRequest = pageRequest,
+                        onPageRequestApplied = viewModel::onPageRequestApplied,
+                        onVisiblePositionChanged = viewModel::onVisiblePositionChanged,
+                        modifier =
+                          Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                            .background(if (s.nightMode) NIGHT_BACKGROUND else MaterialTheme.colorScheme.surfaceVariant),
+                        highlights = selection?.rectsByPage.orEmpty(),
+                        narrationHighlights = narrationHighlights,
+                        focusRequests = viewModel.focusRequests,
+                        onUserScroll = userInteraction,
+                        onPageRendered = viewModel::onPageRendered,
+                      )
+                    }
+                  },
+                  pane = { paneModifier ->
+                    if (text != null) {
+                      val panePage by text.panePage.collectAsStateWithLifecycle()
+                      Column(paneModifier) {
+                        if (scan != null && scan.unverified(panePage)) UnverifiedNote(onReview = review(panePage))
+                        ReaderPane(
+                          text = text,
+                          readerPage = currentPage,
+                          pageCount = s.pageSizes.size,
+                          selection = selection,
+                          languages = languages,
+                          onSelect = { id ->
+                            // A chosen sentence stays in view; following would move it away.
+                            userInteraction()
+                            text.select(id)
+                            // The page is scrolled only while it is on screen beside the pane.
+                            val boxes = text.selection.value?.rectsByPage.orEmpty()
+                            if (mode == ViewMode.BOTH) focusTarget(boxes, text.panePage.value)?.let(viewModel::requestFocus)
+                          },
+                          onSync = {
+                            userInteraction()
+                            viewModel.requestPage(text.panePage.value)
+                          },
+                          onTurnPage = { page ->
+                            userInteraction()
+                            viewModel.requestPage(page)
+                          },
+                          onOpenLanguageManager = onOpenLanguageManager,
+                          onChooseLanguage = { showLanguages = true },
+                          // Beside the page ("İkisi") a translation stands over its source; alone, the
+                          // pane reads like a book.
+                          pairs = mode == ViewMode.BOTH,
+                          modifier = Modifier.weight(1f).fillMaxWidth(),
+                          narrated = narrated,
+                          follow = following,
+                          onUserInteraction = userInteraction,
+                        )
+                      }
+                    }
+                  },
+                )
+              }
             }
-          }
         }
       }
     }

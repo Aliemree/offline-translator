@@ -92,7 +92,10 @@ class BookTextServices(
     library.addDeleteListener(::evict)
     // A file replaced in place (a scan written again after review) is read afresh: its page text
     // source, language, chapters and kept document belong to the old file.
-    library.addReplaceListener(::evict)
+    library.addReplaceListener { bookId ->
+      documents.forget(bookId)
+      evict(bookId)
+    }
   }
 
   /** The translation repository of [bookId]; its calls run through [heavyWork]. */

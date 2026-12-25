@@ -777,6 +777,121 @@ class ScanExporterTest {
       assertEquals(listOf("gözden geçti"), layerWords())
     }
 
+  // ---- Text mode and rewrite -----------------------------------------------------------
+
+  private suspend fun handwritingSession(count: Int): String {
+    val session = repo.createSession(ScanKind.HANDWRITING, "Mektup")
+    repeat(count) { index ->
+      assertTrue(repo.addCapturedPage(session.id) { it.writeBytes(jpeg(40 + index * 30)) } is AddPageResult.Added)
+    }
+    return session.id
+  }
+
+  private fun handwriting(
+    recognizer: PageRecognizer,
+    font: String? = "/system/fonts/Roboto-Regular.ttf",
+  ) = ScanExporter(
+    repo = repo,
+    library = library,
+    engine = engine,
+    heavy = HeavyWorkQueue(),
+    files = repo.files,
+    clock = { 1_766_500_000_000L },
+    subject = "Scanned",
+    recognizers = { kind -> recognizer.takeIf { kind == ScanKind.HANDWRITING } },
+    unverifiedSubject = "Unverified",
+    textFont = { font },
+    rewriteDir = File(tmp.root, "rewrite"),
+  )
+
+  private suspend fun markReviewed(
+    id: String,
+    index: Int,
+  ) {
+    val row = repo.pages(id)[index]
+    db.scanPageDao().update(row.copy(reviewState = ReviewState.REVIEWED.name))
+  }
+
+  @Test
+  fun textModeOnlyWithFontAndReview() =
+    runBlocking {
+      val id = handwritingSession(2)
+      val recognizer = ScriptedRecognizer(mapOf(0 to scripted("Sevgili", "annem"), 1 to scripted("Çarşıya", "gittik")))
+      // The first run reads both pages; only page 0 is then reviewed.
+      handwriting(recognizer).export(id, options(addToLibrary = false).copy(pdfType = PdfType.AUTO)).toList()
+      markReviewed(id, 0)
+
+      handwriting(recognizer).export(id, options(addToLibrary = false).copy(pdfType = PdfType.TEXT)).toList()
+      val written = engine.writers.last()
+      assertEquals(listOf(PdfPageMode.TEXT, PdfPageMode.HYBRID), written.pages.map { it.mode })
+      assertEquals(listOf("Sevgili annem"), written.pages[0].textParagraphs)
+      assertTrue(written.pages[0].appendOriginal)
+      assertEquals("/system/fonts/Roboto-Regular.ttf", written.meta.textFont)
+      assertEquals("Sevgili annem".toSortedSet(), written.meta.textGlyphs!!.toSortedSet())
+      // Page 1 is not reviewed, so the PDF says its text is not verified.
+      assertEquals("Unverified", written.meta.subject)
+
+      // Without a permitted font no page is Text and no font is named.
+      handwriting(recognizer, font = null).export(id, options(addToLibrary = false).copy(pdfType = PdfType.TEXT)).toList()
+      assertEquals(listOf(PdfPageMode.HYBRID, PdfPageMode.HYBRID), engine.writers.last().pages.map { it.mode })
+      assertNull(engine.writers.last().meta.textFont)
+
+      // Originals left out on request.
+      handwriting(recognizer).export(id, options(addToLibrary = false).copy(pdfType = PdfType.TEXT, appendOriginals = false)).toList()
+      assertFalse(engine.writers.last().pages[0].appendOriginal)
+    }
+
+  @Test
+  fun rewriteMarksReviewedPagesVerified() =
+    runBlocking {
+      val id = handwritingSession(2)
+      val recognizer = ScriptedRecognizer(mapOf(0 to scripted("Sevgili", "anem"), 1 to scripted("Çarşıya", "gittik")))
+      val first = handwriting(recognizer).export(id, options(keepOriginals = true).copy(pdfType = PdfType.AUTO)).toList().last()
+      val bookId = (first as ExportProgress.Done).result.bookId!!
+      val before = library.book(bookId)!!
+      library.savePosition(bookId, 1, 0.4f)
+      val meta = ScanOriginMeta.decode(before.originMeta)!!
+      assertEquals(listOf(false, false), meta.pdfPages.map { it.verified })
+      assertEquals(ScanState.DONE.name, state(id))
+
+      // The user corrects page 0 in the review: its recognition file changes and it is reviewed.
+      val session = repo.session(id)!!
+      val row = repo.pages(id)[0]
+      val file = repo.files.recognition(session, row.recognitionName!!)
+      file.writeText(RecognizedPageJson.encode(scripted("Sevgili", "annem")))
+      markReviewed(id, 0)
+
+      val rewritten = handwriting(recognizer).rewrite(id).toList()
+
+      val done = rewritten.last() as ExportProgress.Done
+      assertEquals(bookId, done.result.bookId)
+      val after = library.book(bookId)!!
+      assertEquals(before.textRevision + 1, after.textRevision)
+      assertEquals(before.title, after.title)
+      assertEquals(1, library.position(bookId)!!.pageIndex)
+      val newMeta = ScanOriginMeta.decode(after.originMeta)!!
+      assertEquals(listOf(true, false), newMeta.pdfPages.map { it.verified })
+      assertEquals(listOf("HYBRID", "HYBRID"), newMeta.pdfPages.map { it.mode })
+      assertEquals(id, newMeta.sessionId)
+      // The corrected words are in the new file; nothing was recognized again.
+      assertTrue(library.bookFile(after).readText().contains("Sevgili annem"))
+      assertEquals(2, recognizer.calls.size)
+      // The session stays finished with its book, and the rewrite leaves no file behind.
+      assertEquals(ScanState.DONE.name, state(id))
+      assertEquals(bookId, repo.session(id)!!.bookId)
+      assertTrue(File(tmp.root, "rewrite").walkTopDown().none { it.isFile })
+      assertEquals(1, library.observeBooksOnce().size)
+    }
+
+  @Test
+  fun rewriteWithoutBookFails() =
+    runBlocking {
+      val id = handwritingSession(1)
+      val result = handwriting(ScriptedRecognizer(emptyMap())).rewrite(id).toList()
+      assertEquals(ExportProgress.Failed(ExportFailure.SESSION_GONE), result.last())
+      assertEquals(ScanState.DRAFT.name, state(id))
+    }
+
   @Test
   fun singleLetterNoiseKeepsThePageAPicture() =
     runBlocking {

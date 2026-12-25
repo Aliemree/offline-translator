@@ -34,6 +34,7 @@ import kotlinx.coroutines.test.setMain
 import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -472,6 +473,50 @@ class ReaderViewModelTest {
 
     assertNull(stored.getString("opening_book", null))
     assertNull(OpenGuard(stored).crashedLastTime())
+  }
+
+  @Test
+  fun replacedFileReopensOnTheSamePageWithTheNewDocument() {
+    val vm = newViewModel()
+    val first = ready(vm)
+    vm.onVisiblePositionChanged(4, 0.3f)
+    val before = vm.document
+    val opened = opens.get()
+
+    runBlocking { db.bookDao().replaceFile(bookId, "sha-new", 9, 10) }
+
+    awaitUntil { (vm.state.value as? ReaderUiState.Ready)?.revision == first.revision + 1 }
+    val again = vm.state.value as ReaderUiState.Ready
+    assertEquals(4, again.initialPageIndex)
+    assertEquals(4, vm.currentPage.value)
+    assertEquals(opened + 1, opens.get())
+    assertTrue(vm.document !== before)
+    // The old lease was released once the new document was in place.
+    assertTrue(closes.get() >= 1)
+  }
+
+  @Test
+  fun handwritingBookExposesUnverifiedPagesAndItsReview() {
+    val meta =
+      dev.davidv.translator.library.scan.recognize.ScanOriginMeta(
+        sessionId = "s-1",
+        pdfPages =
+          listOf(
+            dev.davidv.translator.library.scan.recognize.PdfPageMeta(0, "HYBRID", verified = false, flagged = 2, appendedOriginal = false),
+            dev.davidv.translator.library.scan.recognize.PdfPageMeta(1, "HYBRID", verified = true, flagged = 0, appendedOriginal = false),
+          ),
+      )
+    runBlocking { db.bookDao().setOrigin(bookId, "handwriting", meta.encode()) }
+    val vm =
+      ReaderViewModel(bookId, repo, documents, preferences, SavedStateHandle(), persistScope, reviewSessionExists = { it == "s-1" })
+    val scan = ready(vm).scan!!
+    assertEquals("s-1", scan.reviewSessionId)
+    assertTrue(scan.unverified(0))
+    assertFalse(scan.unverified(1))
+    assertEquals(1, scan.scanPage(1))
+    // A book that is not from handwriting has no note.
+    runBlocking { db.bookDao().setOrigin(bookId, "scan", meta.encode()) }
+    assertNull(ready(newViewModel()).scan)
   }
 
   private companion object {

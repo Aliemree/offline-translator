@@ -4,6 +4,7 @@ import android.graphics.BitmapFactory
 import android.util.Log
 import dev.davidv.translator.library.ImportResult
 import dev.davidv.translator.library.LibraryRepository
+import dev.davidv.translator.library.ReplaceResult
 import dev.davidv.translator.library.data.BookEntity
 import dev.davidv.translator.library.data.BookOrigin
 import dev.davidv.translator.library.data.ScanPageEntity
@@ -47,6 +48,7 @@ import uniffi.bindings.PageEncoding
 import uniffi.bindings.PdfMeta
 import uniffi.bindings.PdfPageInput
 import uniffi.bindings.PdfPageMode
+import uniffi.bindings.QualityPreset
 import uniffi.bindings.RecognizedPage
 import uniffi.bindings.ScanException
 import uniffi.bindings.ScanPdfWriterInterface
@@ -86,9 +88,21 @@ import java.util.concurrent.atomic.AtomicBoolean
  * ([PdfPageMeta.recognizerVersion]); its document-level [ScanOriginMeta.recognizerVersion] names
  * the first such page's.
  *
+ * A page the user asked to be Text (the document's [PdfType.TEXT] or the page's own choice) is
+ * written as a Text page only when a permitted font exists ([textFont]) and the user reviewed the
+ * page; its verified text ([TextParagraphs]) then shows as plain text, with the page image after
+ * it when [ExportOptions.appendOriginals] is on. Every other page gets its automatic mode. The
+ * text of all Text pages is gathered before the first page is written, so the font is embedded
+ * once.
+ *
+ * [rewrite] writes the book of a finished session again with the options it was made with, after
+ * the user reviewed its text, and replaces the book's file in place
+ * ([LibraryRepository.replaceScanFile]); the book keeps its id and reading position.
+ *
  * Processing, recognition, page encoding and the check run one at a time on [heavy] at
  * [HeavyWorkQueue.PRIORITY_VISIBLE_PAGE], so the export never runs next to page OCR or
- * narration work. [subject] is the PDF's `/Subject` text, taken from the app's resources.
+ * narration work. [subject] is the PDF's `/Subject` text, taken from the app's resources;
+ * [unverifiedSubject] replaces it for handwriting whose text nobody checked yet.
  */
 class ScanExporter(
   private val repo: ScanRepository,
@@ -99,6 +113,9 @@ class ScanExporter(
   private val clock: () -> Long,
   private val subject: String? = null,
   private val recognizers: (ScanKind) -> PageRecognizer? = { null },
+  private val unverifiedSubject: String? = subject,
+  private val textFont: () -> String? = { null },
+  private val rewriteDir: File = File(files.root, REWRITE_DIR),
 ) {
   private val outlines = PageOutlines(repo, engine, heavy) { false }
 
@@ -150,6 +167,78 @@ class ScanExporter(
       emit(outcome)
     }
 
+  /**
+   * Writes the book of finished session [sessionId] again from its originals and (reviewed)
+   * recognition, with the preset, page modes and appended originals its origin data records, and
+   * replaces the book's file in place. Pages the user reviewed are marked verified. Nothing is
+   * recognized again: a page keeps the words stored with it. Fails with
+   * [ExportFailure.SESSION_GONE] when the session has no book any more.
+   */
+  fun rewrite(sessionId: String): Flow<ExportProgress> =
+    flow {
+      var run: Run? = null
+      val progress =
+        FlowCollector<ExportProgress> { value ->
+          try {
+            emit(value)
+          } catch (e: Throwable) {
+            throw CollectorFailure(e)
+          }
+        }
+      val outcome =
+        try {
+          repo.awaitStartupRepair()
+          val session = repo.session(sessionId)
+          val book = session?.bookId?.let { library.book(it) }
+          if (session == null || book == null) {
+            ExportProgress.Failed(ExportFailure.SESSION_GONE)
+          } else {
+            val started = Run(session, rewriteOptions(session, book), target = book).also { run = it }
+            started.execute(progress)
+          }
+        } catch (e: CollectorFailure) {
+          withContext(NonCancellable) { run?.cleanUp() }
+          throw e.cause
+        } catch (e: CancellationException) {
+          withContext(NonCancellable) { run?.cleanUp() }
+          if (!currentCoroutineContext().isActive) throw e
+          Log.w(TAG, "Scan rewrite failed: ${e.javaClass.simpleName}")
+          ExportProgress.Failed(ExportFailure.WRITE_FAILED)
+        } catch (e: Exception) {
+          Log.w(TAG, "Scan rewrite failed: ${e.javaClass.simpleName}")
+          ExportProgress.Failed(if (e.isNoSpace()) ExportFailure.NO_SPACE else ExportFailure.WRITE_FAILED)
+        }
+      withContext(NonCancellable) { run?.cleanUp() }
+      emit(outcome)
+    }
+
+  /** The options [book] was written with, read from its origin data. */
+  private suspend fun rewriteOptions(
+    session: ScanSessionEntity,
+    book: BookEntity,
+  ): ExportOptions {
+    val meta = ScanOriginMeta.decode(book.originMeta)
+    val pages = repo.pages(session.id).filter { it.pendingDeleteAt == null }
+    val overrides =
+      meta
+        ?.pdfPages
+        .orEmpty()
+        .mapNotNull { written ->
+          val page = pages.getOrNull(written.scanPage) ?: return@mapNotNull null
+          val mode = PdfPageMode.entries.firstOrNull { it.name == written.mode } ?: return@mapNotNull null
+          page.id to mode
+        }.toMap()
+    return ExportOptions(
+      title = book.title,
+      preset = QualityPreset.entries.firstOrNull { it.name == meta?.preset } ?: QualityPreset.BALANCED,
+      keepOriginals = true,
+      addToLibrary = true,
+      modeOverrides = overrides,
+      pdfType = PdfType.AUTO,
+      appendOriginals = meta?.pdfPages?.let { written -> written.isEmpty() || written.any { it.appendedOriginal } } ?: true,
+    )
+  }
+
   private suspend fun existingBook(
     session: ScanSessionEntity,
     bookId: String,
@@ -160,14 +249,27 @@ class ScanExporter(
     return ExportProgress.Done(result)
   }
 
-  /** One export of one session; [cleanUp] undoes everything it wrote. */
+  /**
+   * One export of one session; [cleanUp] undoes everything it wrote. With [target] it is a rewrite
+   * of that book: the session is finished, so pages are neither changed nor recognized, processed
+   * images missing from the session are made in [rewriteDir] and deleted afterwards, and the PDF
+   * replaces the book's file.
+   */
   private inner class Run(
     private val session: ScanSessionEntity,
     private val options: ExportOptions,
+    private val target: BookEntity? = null,
   ) {
-    private val output = File(files.sessionDir(session.id), OUTPUT_NAME)
+    private val output =
+      if (target == null) File(files.sessionDir(session.id), OUTPUT_NAME) else File(rewriteDir, "${session.id}.pdf")
+    private val rebuiltDir = File(rewriteDir, session.id)
     private var writer: ScanPdfWriterInterface? = null
     private var token: CancelToken? = null
+
+    /** Processed images made for a rewrite, by page id. */
+    private val rebuilt = HashMap<String, File>()
+
+    private fun imageOf(page: ScanPageEntity): File = rebuilt[page.id] ?: files.processed(session.id, page.processedName!!)
 
     suspend fun execute(collector: FlowCollector<ExportProgress>): ExportProgress {
       val started = clock()
@@ -177,6 +279,13 @@ class ScanExporter(
       val total = initial.size
       val pages = initial.toMutableList()
 
+      if (target != null) {
+        // The new file is about as large as the book's; it is copied once more beside the book, and
+        // the pages' processed images are made again while it is written.
+        withContext(NonCancellable + Dispatchers.IO) { rebuiltDir.mkdirs() }
+        if (!repo.hasSpaceFor(target.fileSizeBytes * 3)) return ExportProgress.Failed(ExportFailure.NO_SPACE)
+        return write(pages, total, started, collector)
+      }
       // The estimate needs processed pages, so the first ones are made before anything is written.
       val sampled = minOf(ESTIMATE_SAMPLE, total)
       for (index in 0 until sampled) {
@@ -192,14 +301,24 @@ class ScanExporter(
       val imageBytes = (0 until sampled).sumOf { index -> processedBytes(pages[index]) } / sampled
       val unprocessed = (sampled until total).count { index -> !hasProcessedFile(pages[index]) }
       if (!repo.hasSpaceFor(pdfBytes + imageBytes * unprocessed)) return ExportProgress.Failed(ExportFailure.NO_SPACE)
+      return write(pages, total, started, collector)
+    }
 
+    /** Writes [pages] into [output] and delivers the result; the space check has passed. */
+    private suspend fun write(
+      pages: MutableList<ScanPageEntity>,
+      total: Int,
+      started: Long,
+      collector: FlowCollector<ExportProgress>,
+    ): ExportProgress {
       withContext(NonCancellable) { output.delete() }
       val cancel = engine.newCancelToken().also { token = it }
-      val recognizer = recognizers(session.scanKind)
+      val recognizer = if (target == null) recognizers(session.scanKind) else null
+      val text = textPages(pages)
       run {
         val pdf =
           withContext(NonCancellable) {
-            engine.openWriter(output.path, meta(), options.preset)
+            engine.openWriter(output.path, meta(pages, text), options.preset)
           }.also { writer = it }
         var unsearchable = 0
         var searchable = 0
@@ -218,18 +337,26 @@ class ScanExporter(
           }
           pages[index] = page
           val review = ReviewState.entries.firstOrNull { it.name == page.reviewState } ?: ReviewState.NOT_REVIEWED
-          // Text pages are written from T17 on; until then the rule never picks Text.
-          val decision = PdfModeRule.decide(status, session.scanKind, recognized, review, wanted, textModeAvailable = false)
+          val paragraphs = text.paragraphs[page.id]
+          var decision = PdfModeRule.decide(status, session.scanKind, recognized, review, wanted, text.font != null)
+          // Text is written only for a page whose reviewed text was prepared; any other page asked
+          // to be Text gets its automatic mode.
+          if (decision.mode == PdfPageMode.TEXT && paragraphs == null) {
+            decision = PdfModeRule.decide(status, session.scanKind, recognized, review, null, text.font != null)
+          }
+          val asText = decision.mode == PdfPageMode.TEXT
           val layer = recognized.takeIf { decision.mode == PdfPageMode.HYBRID }
           collector.emit(ExportProgress.Page(index, total, ExportStage.WRITING))
           val input =
             PdfPageInput(
-              processedPath = files.processed(session.id, page.processedName!!).path,
+              processedPath = imageOf(page).path,
               encoding = encodingOf(page.processedName),
               mode = decision.mode,
               verified = review == ReviewState.REVIEWED,
-              recognizer = layer?.recognizerId,
+              recognizer = (layer ?: recognized.takeIf { asText })?.recognizerId,
               recognized = layer,
+              textParagraphs = if (asText) paragraphs.orEmpty() else emptyList(),
+              appendOriginal = asText && options.appendOriginals,
             )
           val result = heavy.run(WorkPriority(HeavyWorkQueue.PRIORITY_VISIBLE_PAGE)) { stoppable(cancel) { pdf.addPage(input, cancel) } }
           if (result.searchable) {
@@ -238,6 +365,7 @@ class ScanExporter(
             unsearchable++
           }
           if (layer != null && used == null) used = layer
+          val appended = asText && options.appendOriginals
           written +=
             PdfPageMeta(
               scanPage = index,
@@ -245,14 +373,15 @@ class ScanExporter(
               mode = if (result.searchable) decision.mode.name else PdfPageMode.IMAGE.name,
               verified = review == ReviewState.REVIEWED,
               flagged = recognized?.let(PdfModeRule::flaggedWords) ?: 0,
-              appendedOriginal = false,
-              recognizerVersion = layer?.recognizerVersion?.takeIf { result.searchable },
+              appendedOriginal = appended,
+              recognizerVersion = (layer ?: recognized.takeIf { asText })?.recognizerVersion?.takeIf { result.searchable },
+              textPages = if (asText) (result.pdfPages.toInt() - if (appended) 1 else 0).coerceAtLeast(1) else 1,
             )
         }
         heavy.run(WorkPriority(HeavyWorkQueue.PRIORITY_VISIBLE_PAGE)) { pdf.finish() }
         collector.emit(ExportProgress.Page(total, total, ExportStage.VERIFYING))
         try {
-          heavy.run(WorkPriority(HeavyWorkQueue.PRIORITY_VISIBLE_PAGE)) { engine.verifyPdf(output.path, total) }
+          heavy.run(WorkPriority(HeavyWorkQueue.PRIORITY_VISIBLE_PAGE)) { engine.verifyPdf(output.path, pdfPageTotal(written)) }
         } catch (e: ScanException) {
           if (e is ScanException.Cancelled) throw CancellationException("export cancelled")
           Log.w(TAG, "Scan export check failed: ${e.javaClass.simpleName}")
@@ -270,10 +399,42 @@ class ScanExporter(
             preset = options.preset.name,
             pageStamp = stamp.joinToString(","),
           )
-        val result = deliver(total, unsearchable, searchable, stamp, origin)
+        val result =
+          if (target != null) {
+            replace(
+              target,
+              total,
+              unsearchable,
+              searchable,
+              stamp,
+              origin,
+            )
+          } else {
+            deliver(total, unsearchable, searchable, stamp, origin)
+          }
         Log.i(TAG, "Scan export of $total pages ($searchable with text, $unsearchable without) took ${clock() - started} ms")
         return result
       }
+    }
+
+    /**
+     * The verified text of every page that may be written as Text: a page asked to be Text that
+     * the user reviewed and whose recognition of its current image is stored with words. Empty, and
+     * no font is looked up, when no page asks for Text.
+     */
+    private suspend fun textPages(pages: List<ScanPageEntity>): PreparedText {
+      val candidates = pages.filter { wantedMode(it) == PdfPageMode.TEXT && it.reviewState == ReviewState.REVIEWED.name }
+      if (candidates.isEmpty()) return PreparedText(null, emptyMap())
+      val font = withContext(Dispatchers.IO) { textFont() } ?: return PreparedText(null, emptyMap())
+      val paragraphs = HashMap<String, List<String>>()
+      for (page in candidates) {
+        val name = ScanFiles.recognitionName(page.id, page.processedVersion)
+        if (page.recognitionName != name || page.recognitionStatus != RecognitionStatus.DONE.name) continue
+        val recognized = stored(files.recognition(session, name)) ?: continue
+        val text = TextParagraphs.of(recognized)
+        if (text.isNotEmpty()) paragraphs[page.id] = text
+      }
+      return PreparedText(font, paragraphs)
     }
 
     /**
@@ -287,6 +448,7 @@ class ScanExporter(
           PdfType.AUTO -> null
           PdfType.IMAGE -> PdfPageMode.IMAGE
           PdfType.HYBRID -> PdfPageMode.HYBRID
+          PdfType.TEXT -> PdfPageMode.TEXT
         }
 
     /**
@@ -307,7 +469,7 @@ class ScanExporter(
       cancel: CancelToken,
     ): Recognition {
       val name = ScanFiles.recognitionName(page.id, page.processedVersion)
-      val file = File(files.sessionDir(session.id), name)
+      val file = files.recognition(session, name)
       val storedStatus = RecognitionStatus.entries.firstOrNull { it.name == page.recognitionStatus }
       val earlier =
         if (page.recognitionName == name && (storedStatus == RecognitionStatus.DONE || storedStatus == RecognitionStatus.NO_TEXT)) {
@@ -324,14 +486,17 @@ class ScanExporter(
           return Recognition(page, earlier.takeIf { storedStatus == RecognitionStatus.DONE }, storedStatus)
         }
       }
-      if (recognizer == null) return Recognition(page, null, RecognitionStatus.NONE)
+      if (recognizer == null) {
+        // A rewrite reads no page again; a page without a stored recognition stays a picture.
+        return Recognition(page, null, RecognitionStatus.NONE)
+      }
       when (availability) {
         Availability.Ready -> Unit
         is Availability.NeedsPack -> return Recognition(record(page, null, RecognitionStatus.NO_PACK), null, RecognitionStatus.NO_PACK)
         Availability.Unsupported, null -> return Recognition(page, null, RecognitionStatus.NONE)
       }
       collector.emit(ExportProgress.Page(index, total, ExportStage.RECOGNIZING))
-      val image = files.processed(session.id, page.processedName!!)
+      val image = imageOf(page)
       val recognized =
         try {
           heavy.run(WorkPriority(HeavyWorkQueue.PRIORITY_VISIBLE_PAGE)) {
@@ -428,6 +593,42 @@ class ScanExporter(
     }
 
     /**
+     * Replaces [book]'s file with the written PDF and stores the new origin data with it. Not
+     * cancelled: once the file replaced the book's, the rewrite is done.
+     */
+    private suspend fun replace(
+      book: BookEntity,
+      total: Int,
+      unsearchable: Int,
+      searchable: Int,
+      stamp: List<String>,
+      origin: ScanOriginMeta,
+    ): ExportProgress {
+      currentCoroutineContext().ensureActive()
+      return withContext(NonCancellable) {
+        when (val replaced = library.replaceScanFile(book.id, output, origin.encode())) {
+          ReplaceResult.Replaced ->
+            ExportProgress.Done(
+              ExportResult(
+                book.id,
+                library.bookFile(book),
+                total,
+                unsearchable,
+                alreadyInLibrary = false,
+                pageStamp = stamp,
+                searchablePages = searchable,
+                title = book.title,
+              ),
+            )
+          ReplaceResult.NotFound -> ExportProgress.Failed(ExportFailure.SESSION_GONE)
+          is ReplaceResult.Failed ->
+            ExportProgress.Failed(if (replaced.e.isNoSpace()) ExportFailure.NO_SPACE else ExportFailure.WRITE_FAILED)
+          ReplaceResult.Unreadable -> ExportProgress.Failed(ExportFailure.VERIFY_FAILED)
+        }
+      }
+    }
+
+    /**
      * Ends the session with its book [bookId]. The book is in the library already, so a failure
      * here is logged and the export still counts as done: a session left `EXPORTING` returns to a
      * draft at the next start, and its next export finds this book ([LibraryRepository.scanBook]).
@@ -453,6 +654,7 @@ class ScanExporter(
       var current = repo.page(page.id) ?: return null
       if (current.processedName != null && files.processed(session.id, current.processedName!!).isFile) return current
       collector.emit(ExportProgress.Page(index, total, ExportStage.PROCESSING))
+      if (target != null) return rebuild(current)
       if (current.quadJson == null) {
         when (val found = outlines.findAndStore(current)) {
           is OutlineResult.Stored -> current = found.page
@@ -480,6 +682,24 @@ class ScanExporter(
       return stored.takeIf { files.processed(session.id, processed).isFile }
     }
 
+    /**
+     * [page] of a finished session with its processed image made again from its original with the
+     * stored settings into [rebuiltDir], so the stored words still fit it; the page row is not
+     * changed. Null when the image cannot be made.
+     */
+    private suspend fun rebuild(page: ScanPageEntity): ScanPageEntity? {
+      val (request, name) = processRequest(files, session, page) ?: return null
+      if (name != page.processedName) return null
+      val out = File(rebuiltDir, name)
+      val cancel = engine.newCancelToken()
+      heavy.run(WorkPriority(HeavyWorkQueue.PRIORITY_VISIBLE_PAGE)) {
+        stoppable(cancel) { engine.processPage(request.copy(outputPath = out.path), cancel) }
+      }
+      if (!out.isFile) return null
+      rebuilt[page.id] = out
+      return page
+    }
+
     private fun hasProcessedFile(page: ScanPageEntity): Boolean = page.processedName?.let { files.processed(session.id, it).isFile } == true
 
     private fun processedBytes(page: ScanPageEntity): Long = page.processedName?.let { files.processed(session.id, it).length() } ?: 0
@@ -489,13 +709,26 @@ class ScanExporter(
         engine.estimatePageBytes(files.processed(session.id, page.processedName!!).path, encodingOf(page.processedName), options.preset)
       }
 
-    private fun meta(): PdfMeta =
-      PdfMeta(
+    /**
+     * The document information: the unverified subject for handwriting with a page whose text may
+     * be written and that nobody reviewed, and the Text page font with every character of [text].
+     */
+    private fun meta(
+      pages: List<ScanPageEntity>,
+      text: PreparedText,
+    ): PdfMeta {
+      val unverified =
+        session.scanKind == ScanKind.HANDWRITING &&
+          pages.any { it.reviewState != ReviewState.REVIEWED.name && wantedMode(it) != PdfPageMode.IMAGE }
+      return PdfMeta(
         title = options.title,
         createdAtEpochS = clock() / 1000,
         origin = if (session.scanKind == ScanKind.HANDWRITING) BookOrigin.HANDWRITING.dbValue else BookOrigin.SCAN.dbValue,
-        subject = subject,
+        subject = if (unverified) unverifiedSubject else subject,
+        textFont = text.font.takeIf { text.paragraphs.isNotEmpty() },
+        textGlyphs = TextParagraphs.glyphs(text.paragraphs.values).takeIf { text.paragraphs.isNotEmpty() },
       )
+    }
 
     /** True when [book]'s origin data says it was made from the pages of [stamp]. */
     private fun madeFrom(
@@ -513,6 +746,7 @@ class ScanExporter(
       quietly("delete") {
         output.delete()
         File(output.path + ScanFiles.PART_SUFFIX).delete()
+        if (target != null) rebuiltDir.deleteRecursively()
       }
       quietly("state") {
         if (repo.session(session.id)?.state == ScanState.EXPORTING.name) repo.setState(session.id, ScanState.DRAFT)
@@ -571,6 +805,9 @@ class ScanExporter(
     /** Bytes a page's invisible text layer adds to the PDF, about. */
     const val TEXT_LAYER_BYTES = 2048L
 
+    /** Directory under the scan root where a rewrite writes its PDF and remade page images. */
+    const val REWRITE_DIR = "rewrite"
+
     /** Black and white pages are stored as bilevel PNGs, every other mode as JPEG. */
     private fun encodingOf(processedName: String?): PageEncoding =
       if (processedName?.endsWith(".png") == true) PageEncoding.BILEVEL else PageEncoding.JPEG
@@ -584,6 +821,15 @@ class ScanExporter(
 private class CollectorFailure(
   override val cause: Throwable,
 ) : Throwable(cause)
+
+/** The Text page font ([font], null without one) and the verified paragraphs by page id. */
+private class PreparedText(
+  val font: String?,
+  val paragraphs: Map<String, List<String>>,
+)
+
+/** Number of PDF pages [written] describes. */
+private fun pdfPageTotal(written: List<PdfPageMeta>): Int = written.sumOf { it.textPages + if (it.appendedOriginal) 1 else 0 }
 
 /** A page row with the recognition the export uses for it. */
 private class Recognition(

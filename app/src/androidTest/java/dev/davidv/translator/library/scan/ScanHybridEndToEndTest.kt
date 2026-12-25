@@ -267,7 +267,7 @@ class ScanHybridEndToEndTest {
             onRemoveFromLibrary = {},
             onOpenLanguageManager = {},
             narration = rememberReaderNarration(),
-            textViewModel = { _, _, _ -> text },
+            textViewModel = { _, _, _, _ -> text },
           )
         }
       }

@@ -216,8 +216,17 @@ class FakePdfWriter(
         part.delete()
         throw ScanException.Io("fake write failure")
       }
+      if (page.mode == PdfPageMode.TEXT) {
+        // As the native writer: a Text page needs the document's font and text of its own.
+        if (meta.textFont == null) throw ScanException.InvalidInput("text pages need a font")
+        if (page.textParagraphs.all { it.isBlank() }) throw ScanException.InvalidInput("text page has no text")
+        val glyphs = meta.textGlyphs.orEmpty()
+        if (page.textParagraphs.any { p -> p.any { !it.isWhitespace() && it !in glyphs } }) {
+          throw ScanException.InvalidInput("text page holds characters not prepared")
+        }
+      }
       added += page
-      return PageWriteResult(1u, source.length().toULong(), hasTextLayer(page))
+      return PageWriteResult(pdfPages(page).toUInt(), source.length().toULong(), hasTextLayer(page))
     }
   }
 
@@ -228,10 +237,14 @@ class FakePdfWriter(
     closed = true
     val text =
       buildString {
-        append(HEADER).append(' ').append(added.size).append('\n')
+        append(HEADER).append(' ').append(added.sumOf(::pdfPages)).append('\n')
         append(meta.title).append('\n')
         added.forEach { page ->
           append(File(page.processedPath).name).append(' ').append(page.mode.name)
+          if (page.mode == PdfPageMode.TEXT) {
+            append(' ').append(page.textParagraphs.joinToString(" "))
+            if (page.appendOriginal) append(" +original")
+          }
           // The words of the text layer, so a test can read what the PDF would hold.
           page.recognized?.takeIf { hasTextLayer(page) }?.let { rec ->
             append(' ').append(
@@ -247,12 +260,16 @@ class FakePdfWriter(
       }
     part.writeText(text)
     if (!part.renameTo(output)) throw ScanException.Io("rename failed")
-    return PdfWriteSummary(added.size.toUInt(), output.length().toULong(), added.count(::hasTextLayer).toUInt())
+    return PdfWriteSummary(added.sumOf(::pdfPages).toUInt(), output.length().toULong(), added.count(::hasTextLayer).toUInt())
   }
 
-  /** A Hybrid page with a readable word gets a text layer, as the native writer decides. */
+  /** PDF pages one input takes: one, and one more for a Text page's appended original. */
+  private fun pdfPages(page: PdfPageInput): Int = if (page.mode == PdfPageMode.TEXT && page.appendOriginal) 2 else 1
+
+  /** A Hybrid page with a readable word, or a Text page, gets text, as the native writer decides. */
   private fun hasTextLayer(page: PdfPageInput): Boolean =
-    page.mode == PdfPageMode.HYBRID &&
+    page.mode == PdfPageMode.TEXT ||
+      page.mode == PdfPageMode.HYBRID &&
       page.recognized?.lines.orEmpty().any { line -> line.words.any { it.level != WordLevel.UNREADABLE && it.text.isNotBlank() } }
 
   @Synchronized

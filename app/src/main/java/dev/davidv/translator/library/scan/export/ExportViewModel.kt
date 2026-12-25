@@ -90,6 +90,18 @@ class ScanExportRunner(
   fun start(
     sessionId: String,
     options: ExportOptions,
+  ): Boolean = launch(sessionId) { exporter.export(sessionId, options) }
+
+  /**
+   * Writes the book of finished session [sessionId] again after a review ([ScanExporter.rewrite]),
+   * unless an export or rewrite of it already runs; returns whether it started. Its progress is
+   * [progress] of the same session.
+   */
+  fun startRewrite(sessionId: String): Boolean = launch(sessionId) { exporter.rewrite(sessionId) }
+
+  private fun launch(
+    sessionId: String,
+    work: () -> Flow<ExportProgress>,
   ): Boolean =
     synchronized(jobs) {
       if (jobs[sessionId]?.isActive == true) return false
@@ -100,7 +112,7 @@ class ScanExportRunner(
       val job =
         scope.launch {
           try {
-            exporter.export(sessionId, options).collect { publish(sessionId, it) }
+            work().collect { publish(sessionId, it) }
           } catch (e: CancellationException) {
             if (isActive) {
               // Not a stop: an error the export reported as a cancellation.
@@ -192,7 +204,9 @@ class ScanExportRunner(
  * is true while the session is still a draft (a new PDF can be made from it), false once an export
  * finished it into the library or it was deleted. [sessionKept] is true while the session row
  * exists, so its recognized text can still be reviewed (an export into the library without the
- * originals removes it), and null until the first look at the row.
+ * originals removes it), and null until the first look at the row. [textModeAvailable] says that a
+ * permitted font for Text pages exists on the device; [appendOriginals] puts each Text page's
+ * original image after it.
  */
 data class ExportUiState(
   val loaded: Boolean = false,
@@ -217,6 +231,8 @@ data class ExportUiState(
   val upgradeBytes: Long? = null,
   val textPages: Int = 0,
   val imagePages: Int = 0,
+  val textModeAvailable: Boolean = false,
+  val appendOriginals: Boolean = true,
 ) {
   /** Estimated PDF size with [preset], text layers included; null while unknown. */
   fun estimate(preset: QualityPreset): Long? = estimates[preset]?.let { it + textPages * ScanExporter.TEXT_LAYER_BYTES }
@@ -267,6 +283,7 @@ class ExportViewModel(
   private val savedState: SavedStateHandle,
   private val packs: RecognitionPacks? = null,
   private val writeScope: CoroutineScope? = null,
+  private val textModeAvailable: () -> Boolean = { false },
 ) : ViewModel() {
   private val mutableState = MutableStateFlow(ExportUiState())
   val state: StateFlow<ExportUiState> = mutableState.asStateFlow()
@@ -292,6 +309,9 @@ class ExportViewModel(
       // Progress is followed on its own: the size estimates below wait behind the export's own
       // jobs on the heavy-work queue and must not hold the progress back.
       launch { runner.progress(sessionId).collectLatest { p -> mutableState.update { it.copy(progress = p) } } }
+      // Read before the options, so a Text choice is never restored where it cannot be written.
+      val available = withContext(Dispatchers.IO) { textModeAvailable() }
+      mutableState.update { it.copy(textModeAvailable = available) }
       load()?.let { (session, pages) ->
         launch { estimate(session, pages.mapNotNull { it.processedName }, pages.size) }
         packs?.let { recognition -> launch { followRecognition(recognition) } }
@@ -377,7 +397,10 @@ class ExportViewModel(
         pageCount = pages.size,
         originalsBytes = originals,
         draft = session.state == ScanState.DRAFT.name,
-        pdfType = savedState.get<String>(KEY_TYPE)?.let { name -> PdfType.entries.firstOrNull { it.name == name } } ?: PdfType.AUTO,
+        pdfType =
+          savedState.get<String>(KEY_TYPE)?.let { name -> PdfType.entries.firstOrNull { it.name == name } }
+            ?.takeIf { type -> type != PdfType.TEXT || it.textModeAvailable } ?: PdfType.AUTO,
+        appendOriginals = savedState[KEY_APPEND] ?: true,
       ).withCounts()
     }
     return session.id to pages
@@ -468,6 +491,11 @@ class ExportViewModel(
     mutableState.update { it.copy(packNotListed = !queued) }
   }
 
+  fun setAppendOriginals(append: Boolean) {
+    savedState[KEY_APPEND] = append
+    mutableState.update { it.copy(appendOriginals = append) }
+  }
+
   fun setKeepOriginals(keep: Boolean) {
     savedState[KEY_KEEP] = keep
     mutableState.update { it.copy(keepOriginals = keep) }
@@ -484,7 +512,17 @@ class ExportViewModel(
     titleSave?.cancel()
     unsavedTitle = title
     storeTitle(writeScope ?: viewModelScope)
-    runner.start(sessionId, ExportOptions(title, current.preset, current.keepOriginals, current.addToLibrary, pdfType = current.pdfType))
+    runner.start(
+      sessionId,
+      ExportOptions(
+        title,
+        current.preset,
+        current.keepOriginals,
+        current.addToLibrary,
+        pdfType = current.pdfType,
+        appendOriginals = current.appendOriginals,
+      ),
+    )
   }
 
   fun cancel() {
@@ -565,6 +603,7 @@ class ExportViewModel(
     private const val KEY_KEEP = "export_keep"
     private const val KEY_LIBRARY = "export_library"
     private const val KEY_TYPE = "export_pdf_type"
+    private const val KEY_APPEND = "export_append_originals"
 
     /** A file name made of [title] without path or reserved characters, ending in `.pdf`. */
     internal fun shareFileName(title: String): String {
@@ -598,6 +637,7 @@ class ExportViewModel(
             savedState = createSavedStateHandle(),
             packs = app.scanRecognitionPacks,
             writeScope = app.appScope,
+            textModeAvailable = { uniffi.bindings.textModeFont() != null },
           )
         }
       }

@@ -48,6 +48,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -146,6 +147,8 @@ fun ReviewScreen(
     onGoToPage = viewModel::goToPage,
     onReplaceWord = viewModel::replaceWord,
     onDismissSaveError = viewModel::dismissSaveError,
+    onUpdatePdf = viewModel::updatePdf,
+    onRewriteShown = viewModel::rewriteShown,
   )
 }
 
@@ -164,8 +167,27 @@ internal fun ReviewContent(
   onGoToPage: (Int) -> Unit,
   onReplaceWord: (String) -> Unit = {},
   onDismissSaveError: () -> Unit = {},
+  onUpdatePdf: () -> Unit = {},
+  onRewriteShown: () -> Unit = {},
 ) {
   val snackbar = remember { SnackbarHostState() }
+  val rewriteFailed = stringResource(R.string.scan_rewrite_failed)
+  val currentBack by rememberUpdatedState(onBack)
+  LaunchedEffect(state.rewrite) {
+    when (state.rewrite) {
+      // The book now has the corrections: back to where the review was opened from, the reader
+      // that shows them or the export screen.
+      RewriteState.DONE -> {
+        onRewriteShown()
+        currentBack()
+      }
+      RewriteState.FAILED -> {
+        snackbar.showSnackbar(rewriteFailed, withDismissAction = true, duration = SnackbarDuration.Long)
+        onRewriteShown()
+      }
+      else -> Unit
+    }
+  }
   val saveFailed = stringResource(R.string.review_save_failed)
   val stateSaveFailed = stringResource(R.string.review_state_save_failed)
   LaunchedEffect(state.saveFailed, state.stateSaveFailed) {
@@ -199,6 +221,7 @@ internal fun ReviewContent(
           )
         else -> {
           ReviewHeader(state, onNextFlag, onGoToPage)
+          RewriteBar(state, onUpdatePdf)
           HorizontalDivider()
           BoxWithConstraints(Modifier.fillMaxSize()) {
             val sideBySide = splitsSideBySide(maxWidth.value, maxHeight.value)
@@ -235,6 +258,47 @@ internal fun ReviewContent(
         }
       }
     }
+  }
+}
+
+/**
+ * For a session whose PDF is a library book, "Update PDF" (its progress while it runs) writes the
+ * book again with the corrections. For a draft, a reviewed page without marks says that a Text PDF
+ * can be made of it.
+ */
+@Composable
+private fun RewriteBar(
+  state: ReviewUiState,
+  onUpdatePdf: () -> Unit,
+) {
+  if (state.hasBook) {
+    Row(
+      Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+      if (state.rewrite == RewriteState.RUNNING) {
+        CircularProgressIndicator(Modifier.size(24.dp))
+        Text(
+          stringResource(R.string.scan_rewriting),
+          style = MaterialTheme.typography.bodyLarge,
+          modifier = Modifier.weight(1f).testTag("review-rewriting"),
+        )
+      } else {
+        Button(onClick = onUpdatePdf, modifier = Modifier.heightIn(min = 48.dp).testTag("review-update-pdf")) {
+          Icon(painterResource(R.drawable.refresh), contentDescription = null, modifier = Modifier.size(18.dp))
+          Spacer(Modifier.width(8.dp))
+          Text(stringResource(R.string.scan_rewrite_pdf))
+        }
+      }
+    }
+  } else if (state.textModeAvailable && state.reviewState == ReviewState.REVIEWED && state.flags == 0) {
+    Text(
+      stringResource(R.string.scan_text_mode_suggested),
+      style = MaterialTheme.typography.bodyMedium,
+      color = MaterialTheme.colorScheme.onSurfaceVariant,
+      modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp).testTag("review-text-suggested"),
+    )
   }
 }
 

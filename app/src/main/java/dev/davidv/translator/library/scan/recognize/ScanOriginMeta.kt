@@ -26,8 +26,11 @@ data class ScanOriginMeta(
   val preset: String? = null,
   val pageStamp: String? = null,
 ) {
-  /** Number of PDF pages [pdfPages] describe: one per scan page, two when its original follows it. */
-  val pdfPageCount: Int get() = pdfPages.sumOf { if (it.appendedOriginal) 2 else 1 }
+  /**
+   * Number of PDF pages [pdfPages] describe: per scan page its own pages ([PdfPageMeta.textPages]
+   * for a Text page that runs over, else one) and one more when its original follows them.
+   */
+  val pdfPageCount: Int get() = pdfPages.sumOf { it.span }
 
   fun encode(): String = json.encodeToString(serializer(), this)
 
@@ -58,7 +61,8 @@ data class ScanOriginMeta(
  * [flagged] the number of its words marked for checking or unreadable, and [appendedOriginal]
  * whether the original page image follows it as a PDF page of its own. [recognizerVersion] is the
  * [PageRecognizer.version] that read the page's text layer, null for a page without one or written
- * before it was recorded.
+ * before it was recorded. [textPages] is the number of PDF pages the page's own content takes: more
+ * than one only for a Text page whose text runs over.
  */
 @Serializable
 data class PdfPageMeta(
@@ -68,7 +72,11 @@ data class PdfPageMeta(
   val flagged: Int,
   val appendedOriginal: Boolean,
   val recognizerVersion: String? = null,
-)
+  val textPages: Int = 1,
+) {
+  /** PDF pages this scan page takes, its appended original included. */
+  val span: Int get() = textPages.coerceAtLeast(1) + if (appendedOriginal) 1 else 0
+}
 
 /**
  * The recognizer version of the text layer on PDF page [pdfPage] (0-based): the page's own, else
@@ -76,12 +84,24 @@ data class PdfPageMeta(
  * or a page this data does not describe.
  */
 fun ScanOriginMeta.recognizerVersionOf(pdfPage: Int): String? {
+  val (page, offset) = ownPage(pdfPage) ?: return null
+  if (offset >= page.textPages.coerceAtLeast(1)) return null
+  return if (page.mode == IMAGE_MODE) null else page.recognizerVersion ?: recognizerVersion
+}
+
+/**
+ * The scan page shown on PDF page [pdfPage] (0-based): its text, the pages its text runs over or
+ * its appended original; null for a page this data does not describe.
+ */
+fun ScanOriginMeta.scanPageOf(pdfPage: Int): Int? = ownPage(pdfPage)?.first?.scanPage
+
+/** The scan page of [pdfPage] and the place of [pdfPage] among that scan page's PDF pages. */
+private fun ScanOriginMeta.ownPage(pdfPage: Int): Pair<PdfPageMeta, Int>? {
   if (pdfPage < 0) return null
   var start = 0
   for (page in pdfPages) {
-    if (pdfPage == start) return if (page.mode == IMAGE_MODE) null else page.recognizerVersion ?: recognizerVersion
-    start += if (page.appendedOriginal) 2 else 1
-    if (pdfPage < start) return null
+    if (pdfPage < start + page.span) return page to (pdfPage - start)
+    start += page.span
   }
   return null
 }
@@ -92,14 +112,9 @@ fun ScanOriginMeta.recognizerVersionOf(pdfPage: Int): String? {
  * it is never unverified; neither is a page this data does not describe.
  */
 fun ScanOriginMeta.unverified(pdfPage: Int): Boolean {
-  if (pdfPage < 0) return false
-  var start = 0
-  for (page in pdfPages) {
-    if (pdfPage == start) return page.mode != IMAGE_MODE && !page.verified
-    start += if (page.appendedOriginal) 2 else 1
-    if (pdfPage < start) return false
-  }
-  return false
+  val (page, offset) = ownPage(pdfPage) ?: return false
+  if (offset >= page.textPages.coerceAtLeast(1)) return false
+  return page.mode != IMAGE_MODE && !page.verified
 }
 
 private const val IMAGE_MODE = "IMAGE"

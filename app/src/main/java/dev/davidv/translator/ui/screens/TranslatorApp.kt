@@ -1055,6 +1055,7 @@ fun TranslatorApp(
                 languages = readerCatalog.languageList,
                 onStopReading = app::releaseBookOcrWhenIdle,
                 narration = rememberReaderNarration(),
+                onReview = { sessionId, page -> navController.navigate("scan/$sessionId/review?${ReviewViewModel.KEY_PAGE}=$page") },
                 onRemoveFromLibrary = {
                   scope.launch {
                     app.library.delete(bookId)
