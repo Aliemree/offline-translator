@@ -399,3 +399,12 @@ Kaynak: `.superpowers/sdd/2026-12-23-m3-m4-narration/` (defter, görev raporlar�
 - Tur (emulator-5560, `~/OkumaHane-ekranlar/m5-m7/17-bozuk-pdf/duzeltme-1/`): kitap Dosyalar'dan (`ACTION_VIEW`) açıldı; açılışta kalan çökme bayrağıyla aynı dosya yeniden açılınca okuyucu açılmadı, kitaplık "Bu kitap son açılışta uygulamayı kapattı." uyarısını gösterdi. Bayrak `run-as` ile yazıldı: küçük PDF `am crash` gelmeden çiziliyor. Ana bilgisayar yükü 50–64 iken emülatörde süreç başlatma zaman aşımı ve bir ANR görüldü; ANR kaydı okunamadı (root yok).
 - Sınır: `catch_unwind` C düzeyi abort'u ve yerel bellek taşmasını yakalamaz. "Çökmez" iddiası yalnız derlemdeki girdiler içindir.
 - Bekliyor: Tab A9'da OCR p95 süresi (sınır ölçümle ayarlanacak); Tab A9'da aşırı oranlı sayfa ve Flate bombası.
+
+## 2026-12-25 — Osmanlıca O2 Task 11: sözlük paket biçimi (Mac birim; cihaz değil)
+- `ota::lexicon`: `ota_lex_v1` paketini yazar ve açar. Dosyalar: `records.bin` (OTAR başlığı, konum dizini, uzunluk önekli kayıt), `forms.fst`, `phrases.fst`, `suffixes.tsv`, `manifest.json` (her dosyanın boyutu ve SHA-256'sı).
+- Okuyucu: bilinmeyen ana sürümü reddeder (`PackVersion`). Her özeti, uzunluğu ve FST değerini denetler. Ara sürümün kayıt sonuna eklediği alanları atlar. Açık bellek tahmini 15 MB'ı geçerse paketi açmaz.
+- `ota_lex_build` örneği: TSV girdiden paket dizini ve tekrarlanabilir zip üretir (sabit sıra, 1980-01-01 tarihi, deflate).
+- Testler (Mac): `ota::lexicon` 12/12 (önce 12/12 kırmızı); `ota::` 89 geçti / 2 yok sayıldı; varsayılan özelliklerle `ota::lexicon` 12/12; `ota_lex_build` örnek testi 2/2. Clippy kendi kodda temiz (başka dosyalardaki eski uyarılar ayrık). `Cargo.lock` yeni paket 0.
+- Zip dışarıdan doğrulandı: `unzip -t` ve Python `zipfile` hatasız.
+- Ölçek denemesi (sentetik, gerçek sözlük değil, tahmin): 30 000 rastgele kayıt → açık bellek tahmini 7,2 MB, zip 0,68 MB. Gerçek sözlük Task 12'de ölçülür.
+- CI: `ota_lex_build` örnek testi Rust adımına eklendi. Push yapılmadı.
