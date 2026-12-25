@@ -953,6 +953,7 @@ fun TranslatorApp(
                     .fillMaxSize()
                     .navigationBarsPadding()
                     .imePadding(),
+                topBar = { LanguageManagerTopBar(onBack = { navController.popBackStack() }) },
               ) { padding ->
                 Box(modifier = Modifier.padding(padding)) {
                   LanguageAssetManagerScreen(
