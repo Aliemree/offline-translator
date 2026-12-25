@@ -586,3 +586,21 @@ Kaynak: `.superpowers/sdd/2026-12-23-m3-m4-narration/` (defter, görev raporlar�
 - Emülatör 5558 (yerel arm64 `.so`): `HandwritingEndToEndTest` 4/4 (not → İncele → düzelt → PDF'i güncelle → not yok, aynı kitap ve konum; yeniden açılış yeni metni okur; Metin PDF'i doğrulanmış metni okur, 2 PDF sayfası; orijinaller `books/<id>_orig` altında kalır, geçici dosya kalmaz). Gerileme: ScanHybridEndToEnd, ScanImagePdfEndToEnd, ReviewScreen, ReaderScreen 34/34.
 - Tur (5558, tablet yatay + telefon dikey, yazı 1,3; ekranlar `~/OkumaHane-ekranlar/te/task17/`): Metin çipi, orijinal eki anahtarı ve kapalıyken uyarı; okuyucuda not ve "İncele"; inceleme → "PDF'i güncelle" (2 sayfa, 855 ms, emülatör) → okuyucuya dönüş, konum korundu. Turda düzeltilen: (1) "İkisi" görünümünde aynı sayfa için iki not vardı (telefonda ekranın ~%25'i) → tek not; (2) inceleme ve dışa aktarma ekranı "kitap eski metni korur" diyordu → kitabı olan oturumda "PDF'i güncelle ile kitaba da geçer".
 - Ölçülmedi: el yazısı tanıma sayfa başı ms (bu turda tanıma önceden yapılmıştı); Tab A9'da yeniden yazma süresi ve bellek. Push yok.
+
+### Task 17 düzeltme turu 1 (Mac birim + emülatör 5558; cihaz değil; Tab A9 bekliyor)
+- Düzeltilen: İncelemeden önce seçilen "Metin + orijinal" "PDF'i güncelle"de kayboluyordu; seçim artık kaynak bilgisinde saklanır ve yeniden yazmada uygulanır. Yazı tipinin çizmediği karakter Metin sayfasını reddeder, sayfa Hibrit yazılır. Değiştirmede eski dosya ikinci adla tutulur; taşıma ya da commit başarısız olursa geri konur. Okuma konumu ve yer imleri aynı tarama sayfasına taşınır (okuyucu açıkken de). İnceleme: yer yoksa ayrı ileti, güncellerken "İptal", başarıda kısa bildirim. Not artık canlı bölge değil.
+- Testler: Rust `scan::` 131/0 (6 yok sayılan; yeni: yazı tipinde olmayan karakter reddi). Birim `library.*` 1425/0 + okuyucu 22/22 (yeni testler: seçim korunur ×2, Metin reddinde otomatik kip, taşıma ve commit hatasında eski dosya, yer imi/konum taşıma, belge unutma ×2, `pageFor`, inceleme yer yok/iptal, okuyucuda taşınan yer imi). Okuyucu testi düzeltmeden önce kırmızı görüldü. Emülatör 5558: `HandwritingEndToEndTest` + `ReviewScreenTest` 10/10.
+- E1 turu (5558; ekranlar `~/OkumaHane-ekranlar/E1/`): galeriden 3 sentetik el yazısı sayfası (`eval-data/htr/s500` 0008, 0006, 0002) → "Metin + Orijinal sayfaları ekle" → tanıma ilerlemesi → incelemeden dışa aktarma (3 Hibrit) → okuyucuda not → İncele → Sonraki işaret, Doğru, Sözlüğe ekle ("Sözlüğünüzde"), düzeltme ve öneri şeridi ("Yavaşça, önceki düzeltmeniz") → PDF'i güncelle (İptal görünür, bildirim çıkar) → 4 sayfa: incelenen sayfa Metin + orijinal, notsuz; diğerlerinde not sürer → Ayarlar'da sözlükten kelime silme ve "El yazısı verilerini sil". İnceleme tablet yatay (yan yana), tablet dikey, telefon dikey (alt alta) ve telefon yatayda, yazı 1,3.
+- Turda bulunan ve düzeltilen: yeniden açılan okuyucu yer imini eski sayfada gösteriyordu (veritabanı doğruydu) → 1e32f7d2. Yeni APK ile ikinci güncellemede doğrulandı: okuyucu açıkken kitap 4 → 5 sayfa oldu, yer imi ve okunan sayfa 4/4'ten 5/5'e, aynı tarama sayfasına taşındı (`E1/44`, `E1/45`).
+- Açık bulgu (düzeltilmedi): telefon yatay + yazı 1,3'te inceleme başlığı ekranın yarısından çoğunu alır; "Doğru" kaydırmadan görünmez. Cihazda Os.link SELinux ile reddediliyor (errno 13); eski dosya her zaman kopyalanır.
+- Bench (emülatör arm64, cihaz değil): el yazısı tanıma sayfa başı 1242 / 794 / 355 ms (3 sayfa, ort. 797 ms); 3 sayfalık dışa aktarma 2842 ms; yeniden yazma (tanımasız) 1160 ms. Aynı sayfalarda CER/WER: 0008 (dokunulmadı) 0,031 / 0,250, 17 işaret; 0006 (incelendi, düzeltme yok) 0 / 0, 6 işaret; 0002 (2 kelime düzeltildi, değer düzeltmeden sonra) 0,056 / 0,344, 23 işaret. Sentetik CER iyimserdir.
+- Task 15 ölçüm tablosu (Mac, sentetik, `--seed 11` setinin ilk 60 sayfası, yük altında, cihaz değil):
+
+  | Paket | CER | WER | Kalibrasyon | Süre | Durum |
+  |---|---|---|---|---|---|
+  | Latin v5 | 0,066 | 0,308 | 0,862 | ~32 s/sayfa (Mac, yük 110–160) | ölçüldü (60/500) |
+  | v6 small | 0,062 | 0,307 | 0,842 | ~32 s/sayfa | ölçüldü (60/500) |
+  | Latin v5 / v6 small, 500 sayfa `--tune` | — | — | — | — | bekliyor (Task 20) |
+  | Tab A9 sayfa başı tanıma | — | — | — | — | bekliyor |
+  | Gerçek el yazısı (kullanıcı) | — | — | — | — | bekliyor |
+
