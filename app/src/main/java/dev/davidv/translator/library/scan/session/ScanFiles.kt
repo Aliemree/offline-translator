@@ -1,5 +1,6 @@
 package dev.davidv.translator.library.scan.session
 
+import dev.davidv.translator.library.data.ScanPageEntity
 import dev.davidv.translator.library.data.ScanSessionEntity
 import java.io.File
 
@@ -92,6 +93,14 @@ class ScanFiles(
       pageId: String,
       processedVersion: Int,
     ): String = plainName("$RECOGNITION_PREFIX${pageId}_v$processedVersion.json")
+
+    /**
+     * Whether [page] has finished recognized words stored under the name of its current processed
+     * image, the only words the review and the exporter use.
+     */
+    fun hasCurrentRecognition(page: ScanPageEntity): Boolean =
+      page.recognitionStatus == RecognitionStatus.DONE.name &&
+        page.recognitionName == recognitionName(page.id, page.processedVersion)
 
     private fun plainName(name: String): String {
       require(name.isNotEmpty() && name != "." && name != ".." && '/' !in name && '\\' !in name && '\u0000' !in name) {

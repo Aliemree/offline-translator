@@ -385,7 +385,14 @@ class ExportViewModel(
       dropStaleResult()
       // Progress is followed on its own: the size estimates below wait behind the export's own
       // jobs on the heavy-work queue and must not hold the progress back.
-      launch { runner.progress(sessionId).collectLatest { p -> mutableState.update { it.copy(progress = p) } } }
+      launch {
+        runner.progress(sessionId).collectLatest { p ->
+          mutableState.update { it.copy(progress = p) }
+          // A stopped, failed or finished export may have stored recognized pages since the screen
+          // opened; the review entry counts them again.
+          if (p !is ExportProgress.Page) countReviewable()
+        }
+      }
       // Read before the options, so a Text choice is never restored where it cannot be written.
       val available = withContext(Dispatchers.IO) { textModeAvailable() }
       mutableState.update { it.copy(textModeAvailable = available) }
@@ -458,6 +465,13 @@ class ExportViewModel(
     }
   }
 
+  /** Counts again the pages whose recognized words the review can open. */
+  private suspend fun countReviewable() {
+    if (repo.session(sessionId) == null) return
+    val count = repo.pages(sessionId).filter { it.pendingDeleteAt == null }.count(ScanFiles::hasCurrentRecognition)
+    mutableState.update { it.copy(reviewablePages = count) }
+  }
+
   /** Reads the session into the state; returns it with its pages, or null when it is gone. */
   private suspend fun load(): Pair<String, List<ScanPageEntity>>? {
     val session = repo.session(sessionId)
@@ -488,7 +502,7 @@ class ExportViewModel(
           savedState.get<String>(KEY_TYPE)?.let { name -> PdfType.entries.firstOrNull { it.name == name } }
             ?.takeIf { type -> type != PdfType.TEXT || it.textModeAvailable } ?: PdfType.AUTO,
         appendOriginals = savedState[KEY_APPEND] ?: true,
-        reviewablePages = pages.count { it.recognitionStatus == RecognitionStatus.DONE.name && it.recognitionName != null },
+        reviewablePages = pages.count(ScanFiles::hasCurrentRecognition),
       ).withCounts()
     }
     return session.id to pages

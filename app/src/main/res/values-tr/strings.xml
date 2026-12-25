@@ -691,6 +691,7 @@
         <item quantity="other">%1$d kelime kontrol bekliyor</item>
     </plurals>
     <string name="review_no_flags">Kontrol bekleyen kelime yok</string>
+    <string name="review_counting_flags">Diğer sayfalardaki işaretler sayılıyor…</string>
     <plurals name="review_flags_other_pages">
         <item quantity="one">Diğer sayfalarda %1$d kelime kontrol bekliyor</item>
         <item quantity="other">Diğer sayfalarda %1$d kelime kontrol bekliyor</item>

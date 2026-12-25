@@ -24,7 +24,6 @@ import dev.davidv.translator.library.scan.lexicon.Suggestion
 import dev.davidv.translator.library.scan.lexicon.SuggestionEngine
 import dev.davidv.translator.library.scan.lexicon.UserLexicon
 import dev.davidv.translator.library.scan.recognize.RecognizedPageJson
-import dev.davidv.translator.library.scan.session.RecognitionStatus
 import dev.davidv.translator.library.scan.session.ReviewState
 import dev.davidv.translator.library.scan.session.ScanFiles
 import dev.davidv.translator.library.scan.session.ScanRepository
@@ -79,14 +78,17 @@ data class WordRef(
  * What the review screen shows. [page] is 0-based of [pageCount]; [lines] are the shown page's
  * words with boxes in processed-page pixels of [width] x [height], drawn over [image] (null while it
  * is made, or when it cannot be). [flags] counts the page's words still marked Check or Unreadable,
- * [totalFlags] those of every page. [accuracy] is the difference between the page's first reading
+ * [totalFlags] those of every page counted so far; [counting] is true while some page is not counted
+ * yet, so [totalFlags] may still grow. [accuracy] is the difference between the page's first reading
  * in this review and its current text, null until the text changed. [saveFailed] is true after a
  * change could not be written; the page then still shows what is stored. [stateSaveFailed] is true
  * when the words were stored but the page's review state could not be. [savedLine] names the last
  * line edit that was stored, so the screen closes that line's editor whatever composition is shown.
  * [review] names this view model, so what the screen saved about an earlier one is told apart.
  * [undo] is non-zero while the last change can be taken back with [ReviewViewModel.undo]; it grows
- * with every change.
+ * with every change, and again when taking a change back failed, so it is offered anew.
+ * [flagJump] grows with every finished [ReviewViewModel.nextFlag]; [flagFound] says whether that one
+ * selected a marked word.
  * [hasBook] says that the session's PDF is a library book, which [ReviewViewModel.updatePdf] can
  * write again with the corrections; [rewrite] is where that stands. [textModeAvailable] says a
  * Text PDF can be made on this device.
@@ -107,6 +109,7 @@ data class ReviewUiState(
   val inDictionary: Boolean = false,
   val flags: Int = 0,
   val totalFlags: Int = 0,
+  val counting: Boolean = false,
   val reviewState: ReviewState = ReviewState.NOT_REVIEWED,
   val accuracy: CerWer? = null,
   val saveFailed: Boolean = false,
@@ -114,6 +117,8 @@ data class ReviewUiState(
   val savedLine: SavedLine? = null,
   val review: String = "",
   val undo: Int = 0,
+  val flagJump: Int = 0,
+  val flagFound: Boolean = false,
   val hasBook: Boolean = false,
   val rewrite: RewriteState = RewriteState.IDLE,
   val rewriteStoppable: Boolean = false,
@@ -248,6 +253,8 @@ class ReviewViewModel(
   private var stateSaveFailed = false
   private var savedLine: SavedLine? = null
   private var counting: Job? = null
+  private var flagJump = 0
+  private var flagFound = false
 
   // The change being made by the running action, and the last finished one that can be undone.
   private var recording: Change? = null
@@ -341,7 +348,12 @@ class ReviewViewModel(
         if (change.page != current) show(change.page)
         val data = pages.getOrNull(change.page) ?: return@enqueue
         val state = ReviewState.entries.firstOrNull { it.name == change.beforeState } ?: ReviewState.NOT_REVIEWED
-        if (!store(data, before, state)) return@enqueue
+        if (!store(data, before, state)) {
+          // The change stays and is offered again, so the reader can retry once there is space.
+          changeSeq++
+          publish()
+          return@enqueue
+        }
       }
       change.memory.forEach { (was, now) -> memory.forget(was, now) }
       change.words.forEach { lexicon.remove(it) }
@@ -432,6 +444,8 @@ class ReviewViewModel(
       val owner = session
       if (count == 0 || owner == null) return@enqueue
       val start = selected
+      flagJump++
+      flagFound = false
       for (step in 0..count) {
         val index = (current + step) % count
         val data = pages[index]
@@ -446,11 +460,13 @@ class ReviewViewModel(
         val found = firstFlag(page.lines, after) ?: if (step == count) firstFlag(page.lines, null) else null
         if (found != null) {
           if (index != current) show(index, page)
+          flagFound = true
           select(found)
           return@enqueue
         }
         if (step == count) break
       }
+      publish()
     }
 
   fun goToPage(n: Int) = enqueue { if (n in pages.indices && n != current) show(n) else publish() }
@@ -608,7 +624,9 @@ class ReviewViewModel(
 
   /**
    * Reads every page not yet read, one after another off the main thread, for its mark count and
-   * first text; only those are kept. A page read meanwhile by the review keeps what it read.
+   * first text; only those are kept. A page read meanwhile by the review keeps what it read. The
+   * screen hears of the counts once, when the last page is counted, so the status does not change
+   * (and is not read out) with every page.
    */
   private fun countMarks(owner: ScanSessionEntity) {
     val rows = pages.withIndex().filter { !it.value.seen }.map { it.index to it.value.row }
@@ -625,7 +643,7 @@ class ReviewViewModel(
               data.seen = true
               data.firstText = text
               data.flags = flags
-              publish()
+              if (pages.none { it.flags == null }) publish()
             }
           }
         }
@@ -636,8 +654,7 @@ class ReviewViewModel(
     session: ScanSessionEntity,
     row: ScanPageEntity,
   ): RecognizedPage? {
-    val name = row.recognitionName ?: return null
-    if (row.recognitionStatus != RecognitionStatus.DONE.name || name != ScanFiles.recognitionName(row.id, row.processedVersion)) return null
+    val name = row.recognitionName?.takeIf { ScanFiles.hasCurrentRecognition(row) } ?: return null
     return withContext(Dispatchers.IO) {
       try {
         RecognizedPageJson.decode(repo.files.recognition(session, name).readText())
@@ -865,6 +882,7 @@ class ReviewViewModel(
         inDictionary = inDictionary,
         flags = data?.flags ?: 0,
         totalFlags = pages.sumOf { it.flags ?: 0 },
+        counting = pages.any { it.flags == null },
         reviewState = data?.row?.reviewState?.let { s -> ReviewState.entries.firstOrNull { it.name == s } } ?: ReviewState.NOT_REVIEWED,
         accuracy = data?.accuracy,
         saveFailed = saveFailed,
@@ -872,6 +890,8 @@ class ReviewViewModel(
         savedLine = savedLine,
         review = reviewId,
         undo = if (lastChange != null) changeSeq else 0,
+        flagJump = flagJump,
+        flagFound = flagFound,
         hasBook = session?.bookId != null && rewriter != null,
         rewrite = rewrite,
         rewriteStoppable = rewriteStoppable,

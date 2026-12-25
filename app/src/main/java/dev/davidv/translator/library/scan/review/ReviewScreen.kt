@@ -83,6 +83,7 @@ import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
@@ -193,26 +194,27 @@ internal fun ReviewContent(
 ) {
   val snackbar = remember { SnackbarHostState() }
   UndoOffer(state, snackbar, onUndo)
-  // "Next mark" tells TalkBack which word it chose; the word is read once it is selected.
-  var announceSelection by remember { mutableStateOf(false) }
-  var announcement by remember { mutableStateOf("") }
+  // Each finished "Next mark" tells TalkBack the word it chose, or that no mark is left; the
+  // announcement is made once per result, also when it names the same word as before.
+  val view = LocalView.current
   val checkMark = stringResource(R.string.review_check_word)
   val unreadableMark = stringResource(R.string.review_unreadable_word)
-  LaunchedEffect(state.selected, state.page) {
-    val ref = state.selected ?: return@LaunchedEffect
-    if (!announceSelection) return@LaunchedEffect
-    announceSelection = false
-    val word = state.lines.getOrNull(ref.line)?.words?.getOrNull(ref.word) ?: return@LaunchedEffect
-    announcement =
-      when (word.level) {
+  val noMarks = stringResource(R.string.review_no_flags)
+  var announcedJump by remember { mutableStateOf("${state.review}:${state.flagJump}") }
+  LaunchedEffect(state.review, state.flagJump) {
+    val key = "${state.review}:${state.flagJump}"
+    if (state.flagJump == 0 || key == announcedJump) return@LaunchedEffect
+    announcedJump = key
+    val word = state.selected?.takeIf { state.flagFound }?.let { state.lines.getOrNull(it.line)?.words?.getOrNull(it.word) }
+    val text =
+      when (word?.level) {
+        null -> noMarks
         WordLevel.CHECK -> "${word.text}, $checkMark"
         WordLevel.UNREADABLE -> "${word.text}, $unreadableMark"
         WordLevel.OK -> word.text
       }
-  }
-  val nextFlag = {
-    announceSelection = true
-    onNextFlag()
+    @Suppress("DEPRECATION")
+    view.announceForAccessibility(text)
   }
   val context = LocalContext.current
   val rewriteDone = stringResource(R.string.scan_rewrite_done)
@@ -268,12 +270,6 @@ internal fun ReviewContent(
     // The keyboard takes its height from the panes, so the line being edited and its Apply button
     // stay above it.
     Column(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding).imePadding()) {
-      Box(
-        Modifier.size(1.dp).semantics {
-          liveRegion = LiveRegionMode.Polite
-          contentDescription = announcement
-        },
-      )
       when {
         !state.loaded -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
         state.missing ->
@@ -283,10 +279,12 @@ internal fun ReviewContent(
             modifier = Modifier.padding(16.dp).testTag("review-missing"),
           )
         else -> {
-          ReviewHeader(state, nextFlag, onGoToPage)
-          RewriteBar(state, onUpdatePdf, onCancelRewrite)
-          HorizontalDivider()
+          // While the keyboard is up the header shrinks to its status line, so the line editor and
+          // its Apply button keep room above the keyboard at large font sizes.
           val typing = WindowInsets.isImeVisible
+          ReviewHeader(state, onNextFlag, onGoToPage, compact = typing)
+          if (!typing) RewriteBar(state, onUpdatePdf, onCancelRewrite)
+          HorizontalDivider()
           // The arrangement follows the window without the keyboard, so typing never turns a
           // portrait screen into side by side.
           val keyboard = with(LocalDensity.current) { WindowInsets.ime.getBottom(this).toDp() }
@@ -331,8 +329,9 @@ internal fun ReviewContent(
 }
 
 /**
- * After each change, a snackbar offers to take it back ("Undo"). The change last offered is saved
- * with the screen (with the review it belongs to), so a rotation does not offer it again.
+ * After each change, a snackbar offers to take it back ("Undo") until it is dismissed or the next
+ * change comes. The offer is remembered only for this composition, so after a rotation the same
+ * change is offered again; a failed undo publishes a new [ReviewUiState.undo] and is offered anew.
  */
 @Composable
 private fun UndoOffer(
@@ -342,12 +341,12 @@ private fun UndoOffer(
 ) {
   val changed = stringResource(R.string.review_changed)
   val undo = stringResource(R.string.review_undo)
-  var offered by rememberSaveable { mutableStateOf("${state.review}:${state.undo}") }
+  var offered by remember { mutableStateOf("") }
   LaunchedEffect(state.review, state.undo) {
     val key = "${state.review}:${state.undo}"
     if (state.undo == 0 || key == offered) return@LaunchedEffect
     offered = key
-    val result = snackbar.showSnackbar(changed, actionLabel = undo, duration = SnackbarDuration.Short)
+    val result = snackbar.showSnackbar(changed, actionLabel = undo, withDismissAction = true, duration = SnackbarDuration.Long)
     if (result == SnackbarResult.ActionPerformed) onUndo(state.undo)
   }
 }
@@ -401,18 +400,24 @@ private fun RewriteBar(
   }
 }
 
-/** "Page 2/4 · 7 words need checking", the page's review state, the page buttons and "Next mark". */
+/**
+ * "Page 2/4 · 7 words need checking", the page's review state, the page buttons and "Next mark";
+ * [compact] shows the status line only. While other pages are still being counted, a page without
+ * marks says so instead of "no marks", and "Next mark" stays on, since it reads those pages itself.
+ */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ReviewHeader(
   state: ReviewUiState,
   onNextFlag: () -> Unit,
   onGoToPage: (Int) -> Unit,
+  compact: Boolean = false,
 ) {
   val page = stringResource(R.string.review_page_of, state.page + 1, state.pageCount)
   val flags =
     when {
       state.flags > 0 -> pluralStringResource(R.plurals.review_flags_waiting, state.flags, state.flags)
+      state.counting -> stringResource(R.string.review_counting_flags)
       // Nothing on this page, but the scan is not done: the count elsewhere says so.
       state.totalFlags > 0 -> pluralStringResource(R.plurals.review_flags_other_pages, state.totalFlags, state.totalFlags)
       else -> stringResource(R.string.review_no_flags)
@@ -435,7 +440,7 @@ private fun ReviewHeader(
               liveRegion = LiveRegionMode.Polite
             }.testTag("review-status"),
       )
-      if (state.hasRecognition) {
+      if (state.hasRecognition && !compact) {
         Text(
           stringResource(reviewStateLabel(state.reviewState, state.flags)),
           style = MaterialTheme.typography.bodyMedium,
@@ -451,6 +456,7 @@ private fun ReviewHeader(
         )
       }
     }
+    if (compact) return@FlowRow
     Row(Modifier.align(Alignment.CenterVertically), verticalAlignment = Alignment.CenterVertically) {
       IconButton(onClick = { onGoToPage(state.page - 1) }, enabled = state.page > 0, modifier = Modifier.testTag("review-prev")) {
         Icon(painterResource(R.drawable.chevron_left), contentDescription = stringResource(R.string.review_prev_page))
@@ -465,7 +471,7 @@ private fun ReviewHeader(
       Spacer(Modifier.width(8.dp))
       FilledTonalButton(
         onClick = onNextFlag,
-        enabled = state.totalFlags > 0,
+        enabled = state.totalFlags > 0 || state.counting,
         modifier = Modifier.heightIn(min = MIN_TOUCH).testTag("review-next-flag"),
       ) {
         Icon(painterResource(R.drawable.skip_next), contentDescription = null, modifier = Modifier.size(18.dp))

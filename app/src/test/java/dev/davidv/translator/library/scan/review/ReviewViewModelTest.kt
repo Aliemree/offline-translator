@@ -33,6 +33,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.After
@@ -54,6 +55,7 @@ import uniffi.bindings.WordLevel
 import uniffi.translator_align.DocumentPoint
 import uniffi.translator_align.DocumentQuad
 import java.io.File
+import java.util.Collections
 
 @RunWith(AndroidJUnit4::class)
 @Config(sdk = [34])
@@ -821,5 +823,85 @@ class ReviewViewModelTest {
     vm.selectWord(0, 1)
     vm.replaceWord("ev")
     assertTrue(vm.idle().accuracy != null)
+    // A page left is read again from storage when shown again, so its words were not held.
+    vm.goToPage(0)
+    vm.idle()
+    File(repo.files.sessionDir(session.id), ScanFiles.recognitionName("p2", 1))
+      .writeText(RecognizedPageJson.encode(recognized(listOf("yeni" to WordLevel.OK))))
+    vm.goToPage(2)
+    assertEquals("yeni", vm.idle().lines[0].words[0].text)
+  }
+
+  @Test
+  fun markCountReachesTheScreenOnceWhenEveryPageIsCounted() {
+    addPage(0, recognized(listOf("a" to WordLevel.OK)))
+    for (i in 1..6) addPage(i, recognized(listOf("w$i" to WordLevel.CHECK)))
+    val seen = Collections.synchronizedList(ArrayList<ReviewUiState>())
+    val vm =
+      ReviewViewModel(
+        sessionId = session.id,
+        repo = repo,
+        suggestions = SuggestionEngine(memory, lexicon) { null },
+        lexicon = lexicon,
+        memory = memory,
+        pageImage = { _, _ -> null },
+        scope = scope,
+      )
+    val watcher = scope.launch(Dispatchers.Unconfined) { vm.state.collect { seen += it } }
+    val done = vm.idle()
+    watcher.cancel()
+    assertFalse(done.counting)
+    assertEquals(6, done.totalFlags)
+    val loaded = synchronized(seen) { seen.filter { it.loaded } }
+    // Until every page is counted the state says so, so a partial total is never shown as final.
+    assertTrue(loaded.all { it.counting || it.totalFlags == 6 })
+  }
+
+  @Test
+  fun everyNextMarkResultIsReportedEvenWithoutANewSelection() {
+    addPage(0, recognized(listOf("okla" to WordLevel.CHECK, "ev" to WordLevel.OK)))
+    val vm = viewModel()
+    assertEquals(0, vm.state.value.flagJump)
+    vm.nextFlag()
+    val first = vm.idle()
+    assertEquals(WordRef(0, 0), first.selected)
+    assertTrue(first.flagFound)
+    // The only mark again: the selection stays, but the result is a new one.
+    vm.nextFlag()
+    val again = vm.idle()
+    assertEquals(WordRef(0, 0), again.selected)
+    assertTrue(again.flagFound)
+    assertTrue(again.flagJump > first.flagJump)
+    vm.confirm()
+    vm.nextFlag()
+    val none = vm.idle()
+    assertFalse(none.flagFound)
+    assertTrue(none.flagJump > again.flagJump)
+  }
+
+  @Test
+  fun failedUndoIsOfferedAgainAndWorksOnceThereIsSpace() {
+    val row = addPage(0, recognized(listOf("okla" to WordLevel.CHECK, "ev" to WordLevel.OK)))
+    val vm = viewModel()
+    vm.selectWord(0, 0)
+    vm.replaceWord("okula")
+    val changed = vm.idle()
+    // A directory where the temporary file must go makes every write fail, as a full disk does.
+    val part = File(repo.files.sessionDir(session.id), row.recognitionName + ScanFiles.PART_SUFFIX)
+    File(part, "blocker").apply { parentFile!!.mkdirs() }.writeText("x")
+    vm.undo(changed.undo)
+    val failed = vm.idle()
+    assertTrue(failed.saveFailed)
+    assertTrue(failed.undo > changed.undo)
+    assertEquals("okula", stored(row).lines[0].words[0].text)
+    vm.dismissSaveError()
+    part.deleteRecursively()
+    // The earlier offer no longer names the change; the new one does.
+    vm.undo(changed.undo)
+    assertEquals("okula", vm.idle().lines[0].words[0].text)
+    vm.undo(failed.undo)
+    val undone = vm.idle()
+    assertEquals(0, undone.undo)
+    assertEquals("okla", stored(row).lines[0].words[0].text)
   }
 }

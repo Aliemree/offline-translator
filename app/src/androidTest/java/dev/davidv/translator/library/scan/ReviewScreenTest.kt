@@ -23,6 +23,8 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -360,6 +362,22 @@ class ReviewScreenTest {
     compose.onNodeWithText(string(R.string.review_undo)).performClick()
     compose.waitForIdle()
     assertEquals(3, undone)
+  }
+
+  @Test
+  fun pageWithoutMarksWhileOthersAreCountedSaysSoAndKeepsNextMarkOn() {
+    var state by mutableStateOf(staticState().copy(selected = null, flags = 0, totalFlags = 0, counting = true))
+    compose.setContent {
+      ReviewContent(state, {}, { _, _ -> }, { _, _ -> }, {}, {}, {}, { _, _ -> }, {}, {})
+    }
+    val counting = "${context.getString(R.string.review_page_of, 2, 4)} · ${string(R.string.review_counting_flags)}"
+    compose.onNodeWithTag("review-status").assert(SemanticsMatcher.expectValue(SemanticsProperties.Text, listOf(AnnotatedString(counting))))
+    compose.onNodeWithTag("review-next-flag").assertIsEnabled()
+    // Counted, and no marks anywhere: the scan is done and "Next mark" has nothing to find.
+    state = state.copy(counting = false)
+    val none = "${context.getString(R.string.review_page_of, 2, 4)} · ${string(R.string.review_no_flags)}"
+    compose.onNodeWithTag("review-status").assert(SemanticsMatcher.expectValue(SemanticsProperties.Text, listOf(AnnotatedString(none))))
+    compose.onNodeWithTag("review-next-flag").assertIsNotEnabled()
   }
 
   @Test

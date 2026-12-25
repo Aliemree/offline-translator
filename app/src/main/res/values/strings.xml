@@ -730,6 +730,7 @@
         <item quantity="other">%1$d words need checking</item>
     </plurals>
     <string name="review_no_flags">No words need checking</string>
+    <string name="review_counting_flags">Counting marks on the other pages…</string>
     <plurals name="review_flags_other_pages">
         <item quantity="one">%1$d word on other pages needs checking</item>
         <item quantity="other">%1$d words on other pages need checking</item>

@@ -766,3 +766,12 @@ Kaynak: `.superpowers/sdd/2026-12-23-m3-m4-narration/` (defter, görev raporlar�
   2. `adb -s <TabA9> exec-out run-as dev.aliemree.okumahane tar -cf - databases > okumahane-db-yedek.tar`
   3. Yedeğin boş olmadığını denetle (`tar -tf okumahane-db-yedek.tar`), sonra APK'yı kur.
   4. Kitaplık açılmazsa: yedek elde, `adb shell run-as dev.aliemree.okumahane mv databases/okumahane.db databases/okumahane.db.eski-v3` (5560'taki gibi; silme yok). Eski dosyadan veri aktarımı ayrı iştir; denenmedi.
+
+## 2026-12-25 — TE Task 16 inceleme düzeltmeleri, tur 5 (birim + emülatör 5558; cihaz değil; Tab A9 bekliyor)
+
+- Sayım sürerken başlık "Diğer sayfalardaki işaretler sayılıyor…" der; "Sonraki işaret" açık kalır. Sayım sonucu ekrana bir kez gelir; durum satırı sayfa sayfa yeniden okunmaz.
+- "Sonraki işaret" her sonucu TalkBack'e bir kez söyler (aynı kelime de, "işaret yok" da). Görünmez 1 dp düğüm kaldırıldı.
+- "Geri al" uzun süre ve kapatma düğmesiyle görünür; döndürmeden sonra yeniden sunulur; başarısız geri alma yeniden sunulur.
+- Klavye açıkken başlık tek satıra iner, "PDF'i güncelle" gizlenir. 5558 yatay, yazı 1.3 ve 2.0: alan ve "Uygula" klavyenin üstünde (`~/OkumaHane-ekranlar/te/task16-fr5`). Yazı 2.0'da "Uygula"nın alt kenarı klavyeye değiyor; dokunma çalışıyor.
+- Dışa aktarma ekranı "Metni incele" sayısını incelemeyle aynı kuralla sayar ve dışa aktarma bitince, durunca ya da hata verince yeniden sayar.
+- Room v3 bu turda değişmedi. Önceki turdaki `user_words.display` sütunu yüzünden Tab A9'daki eski v3 veritabanı açılmaz: kurulumdan önce yukarıdaki yedekleme adımları uygulanır. Bekliyor: Tab A9, TalkBack ile kulakla deneme, telefon dikey turu.
