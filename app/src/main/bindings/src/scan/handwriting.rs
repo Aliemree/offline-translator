@@ -218,55 +218,100 @@ fn recognition_copy(decoded: DynamicImage, remove_rules: bool) -> DynamicImage {
 /// exactly the ink runs at least as long as the element, so runs are
 /// measured directly. Row-major, one flag per pixel.
 ///
-/// A horizontal line spans at least a third of the page width, measured on
-/// ink thickened by one row up and down so a slightly tilted ruled line
-/// still forms one run. Within such a run only the row's own ink segments
-/// of at least `min_h_run / 16` pixels are marked: the steps of a tilted
-/// rule are long, while letter strokes that touch the rule from the row
-/// above or below are short and stay. A strike-through or underline
-/// shorter than a third of the page width is not a rule and stays; a longer
-/// one is removed like a rule. Vertical lines (margins, squared paper) span
-/// at least an eighth of the page height.
+/// A horizontal line is followed from row to row: ink segments of one row
+/// at least `min_h_run / 32` (and 16) pixels long are chained to the
+/// segments of the next row that touch them, also diagonally, so a tilted
+/// rule, whose rows are steps of 1/tan(tilt) pixels, forms one chain up to
+/// a tilt of about 2° on a 2480 px wide page. A chain spanning at least a
+/// third of the page width is a rule and all its segments are marked, with
+/// the shorter last step where it runs off the page side. Letter strokes
+/// that touch the rule are short segments, outside any chain, and stay; a
+/// letter's horizontal stroke at least `min_own_run` long resting on the
+/// rule joins the chain, rows above it too, and is removed. A
+/// strike-through or underline shorter than a third of the page width is
+/// not a rule and stays; a longer one is removed like a rule. Vertical
+/// lines (margins, squared paper) are single ink runs of at least an
+/// eighth of the page height.
 fn rule_pixels(binary: &GrayImage) -> Vec<bool> {
     let (w, h) = binary.dimensions();
     let (wu, hu) = (w as usize, h as usize);
     let ink: Vec<bool> = binary.pixels().map(|p| p[0] == 0).collect();
     let mut rule = vec![false; wu * hu];
     let min_h_run = (w / 3).max(40) as usize;
-    let min_own_run = (min_h_run / 16).max(16);
+    let min_own_run = (min_h_run / 32).max(16);
     let min_v_run = (h / 8).max(40) as usize;
+    // Long segments as (row, start, end), row-major; `row_start[y]` is the
+    // first segment of row `y`.
+    let mut segs: Vec<(usize, usize, usize)> = Vec::new();
+    let mut row_start = Vec::with_capacity(hu + 1);
     for y in 0..hu {
-        let own = |x: usize| ink[y * wu + x];
-        let thick = |x: usize| {
-            own(x) || (y > 0 && ink[(y - 1) * wu + x]) || (y + 1 < hu && ink[(y + 1) * wu + x])
-        };
+        row_start.push(segs.len());
         let mut x = 0;
         while x < wu {
-            if !thick(x) {
+            if !ink[y * wu + x] {
                 x += 1;
                 continue;
             }
             let start = x;
-            while x < wu && thick(x) {
+            while x < wu && ink[y * wu + x] {
                 x += 1;
             }
-            if x - start < min_h_run {
-                continue;
+            if x - start >= min_own_run {
+                segs.push((y, start, x));
             }
-            let mut i = start;
-            while i < x {
-                if !own(i) {
-                    i += 1;
-                    continue;
-                }
-                let seg = i;
-                while i < x && own(i) {
-                    i += 1;
-                }
-                if i - seg >= min_own_run {
-                    rule[y * wu + seg..y * wu + i].fill(true);
-                }
+        }
+    }
+    row_start.push(segs.len());
+    let mut chains = UnionFind::new(segs.len());
+    for y in 1..hu {
+        let (mut i, mut j) = (row_start[y - 1], row_start[y]);
+        while i < row_start[y] && j < row_start[y + 1] {
+            let ((_, a0, a1), (_, b0, b1)) = (segs[i], segs[j]);
+            if a0 <= b1 && b0 <= a1 {
+                chains.union(i, j);
             }
+            if a1 < b1 {
+                i += 1;
+            } else {
+                j += 1;
+            }
+        }
+    }
+    let mut extent = vec![(usize::MAX, 0usize); segs.len()];
+    for (k, &(_, x0, x1)) in segs.iter().enumerate() {
+        let e = &mut extent[chains.root(k)];
+        *e = (e.0.min(x0), e.1.max(x1));
+    }
+    for (k, &(y, x0, x1)) in segs.iter().enumerate() {
+        let (lo, hi) = extent[chains.root(k)];
+        if hi - lo >= min_h_run {
+            rule[y * wu + x0..y * wu + x1].fill(true);
+        }
+    }
+    // The last step of a tilted rule at the page side can be shorter than
+    // `min_own_run`: an ink run touching the side whose inner end touches a
+    // rule pixel on the next or previous row is part of that rule. A letter
+    // stroke at the very page side resting on a rule loses its bottom row.
+    for y in 0..hu {
+        let row = &ink[y * wu..(y + 1) * wu];
+        let left_end = row.iter().position(|&i| !i).unwrap_or(wu);
+        let right_start = row.iter().rposition(|&i| !i).map_or(0, |x| x + 1);
+        let continues = |x: usize| {
+            [y.wrapping_sub(1), y + 1]
+                .into_iter()
+                .filter(|&ny| ny < hu)
+                .any(|ny| rule[ny * wu + x])
+        };
+        let left = left_end > 0 && left_end < min_own_run && continues(left_end);
+        let right = right_start > 0
+            && right_start < wu
+            && wu - right_start < min_own_run
+            && continues(right_start - 1);
+        if left {
+            rule[y * wu..y * wu + left_end].fill(true);
+        }
+        if right {
+            rule[y * wu + right_start..(y + 1) * wu].fill(true);
         }
     }
     for x in 0..wu {
@@ -397,13 +442,15 @@ fn page_lines(boxes: &[DetectedTextBox], binary: &GrayImage) -> Vec<LineBox> {
     reading_order(lines)
 }
 
-/// Lines grouped into rows and put in reading order. Each line links to its
-/// nearest line to the right (along the pair's line frame) that shares its
-/// row, that is, overlaps it across the line by more than `MERGE_OVERLAP`
-/// median heights; linked lines form one row. Rows run top to bottom by
-/// their mean centre height, lines in a row left to right. Linking only to
-/// the nearest right neighbour keeps a drifting row together without
-/// chaining it to the row below. The final sort compares plain keys (row
+/// Lines grouped into rows and put in reading order. Two lines link when
+/// each is the other's nearest neighbour on that side (along the pair's
+/// line frame) among the lines that share its row, that is, overlap it
+/// across the line by more than `MERGE_OVERLAP` median heights; linked
+/// lines form one row. Rows run top to bottom by their mean centre height,
+/// lines in a row left to right. Linking only mutual nearest neighbours
+/// keeps a drifting row together without chaining it to the row below, and
+/// a tall box beside two lines (a drawing, a stamp, two unsplit lines)
+/// joins only the nearer of them. The final sort compares plain keys (row
 /// height, row, centre x), so it is a total order.
 fn reading_order(lines: Vec<LineBox>) -> Vec<LineBox> {
     let n = lines.len();
@@ -412,20 +459,22 @@ fn reading_order(lines: Vec<LineBox>) -> Vec<LineBox> {
     }
     let median = median_height(lines.iter().map(|l| &l.text_box)).max(1.0);
     let boxes: Vec<&OrientedRect> = lines.iter().map(|l| &l.text_box.oriented_box).collect();
-    let mut rows = UnionFind::new(n);
-    for i in 0..n {
-        let next = (0..n)
+    let nearest = |i: usize, right: bool| -> Option<usize> {
+        (0..n)
             .filter(|&j| j != i)
             .filter_map(|j| {
                 let g = pair_geometry(boxes[i], boxes[j]);
-                (g.along > 0.0 && g.overlap > MERGE_OVERLAP * median).then_some((
-                    j,
-                    g.gap,
-                    g.across.abs(),
-                ))
+                let side = if right { g.along > 0.0 } else { g.along < 0.0 };
+                (side && g.overlap > MERGE_OVERLAP * median).then_some((j, g.gap, g.across.abs()))
             })
-            .min_by(|a, b| a.1.total_cmp(&b.1).then(a.2.total_cmp(&b.2)));
-        if let Some((j, _, _)) = next {
+            .min_by(|a, b| a.1.total_cmp(&b.1).then(a.2.total_cmp(&b.2)))
+            .map(|(j, _, _)| j)
+    };
+    let mut rows = UnionFind::new(n);
+    for i in 0..n {
+        if let Some(j) = nearest(i, true)
+            && nearest(j, false) == Some(i)
+        {
             rows.union(i, j);
         }
     }
@@ -479,9 +528,34 @@ impl UnionFind {
     }
 }
 
+/// `o` described with its angle in [-π/4, π/4]. The detector reports a
+/// contour more than three times taller than wide (a lone `1`, `l` or `!`)
+/// a quarter turn round, with width and height swapped; turning it back
+/// makes width run along the text line, so the angles of boxes on one line
+/// can be averaged and heights compared. The rectangle itself is the same.
+/// Lines are taken to run across the page, as everywhere in line repair.
+fn line_frame(o: &OrientedRect) -> OrientedRect {
+    use std::f32::consts::{FRAC_PI_2, FRAC_PI_4, PI};
+    let mut angle = o.angle_radians.rem_euclid(PI);
+    let (mut width, mut height) = (o.width, o.height);
+    if angle > PI - FRAC_PI_4 {
+        angle -= PI;
+    } else if angle > FRAC_PI_4 {
+        angle -= FRAC_PI_2;
+        std::mem::swap(&mut width, &mut height);
+    }
+    OrientedRect {
+        width,
+        height,
+        angle_radians: angle,
+        ..*o
+    }
+}
+
 /// Position of box `b` relative to box `a` in the pair's own line frame
-/// (the width-weighted mean of their angles), so slanted lines are measured
-/// along and across their slant rather than on axis-aligned boxes.
+/// (the width-weighted mean of their [`line_frame`] angles), so slanted
+/// lines are measured along and across their slant rather than on
+/// axis-aligned boxes.
 struct PairGeometry {
     /// Signed distance from `a`'s centre to `b`'s along the line.
     along: f32,
@@ -496,6 +570,7 @@ struct PairGeometry {
 }
 
 fn pair_geometry(a: &OrientedRect, b: &OrientedRect) -> PairGeometry {
+    let (a, b) = (line_frame(a), line_frame(b));
     let w = a.width + b.width;
     let angle = if w > 0.0 {
         (a.width * a.angle_radians + b.width * b.angle_radians) / w
@@ -540,7 +615,7 @@ pub(crate) fn merge_and_split_lines(boxes: &[DetectedTextBox], binary: &GrayImag
 }
 
 fn median_height<'a>(boxes: impl Iterator<Item = &'a DetectedTextBox>) -> f32 {
-    let mut heights: Vec<f32> = boxes.map(|b| b.oriented_box.height).collect();
+    let mut heights: Vec<f32> = boxes.map(|b| line_frame(&b.oriented_box).height).collect();
     if heights.is_empty() {
         return 0.0;
     }
@@ -581,12 +656,14 @@ fn merge_boxes(boxes: &[DetectedTextBox], median: f32) -> Vec<DetectedTextBox> {
         .collect()
 }
 
-/// Box around `members` along their width-weighted mean angle; no contour.
+/// Box around `members` along their width-weighted mean [`line_frame`]
+/// angle; no contour.
 fn union_box<'a>(members: impl Iterator<Item = &'a DetectedTextBox> + Clone) -> DetectedTextBox {
     let (mut wsum, mut asum) = (0f32, 0f32);
     for m in members.clone() {
-        wsum += m.oriented_box.width;
-        asum += m.oriented_box.width * m.oriented_box.angle_radians;
+        let o = line_frame(&m.oriented_box);
+        wsum += o.width;
+        asum += o.width * o.angle_radians;
     }
     let angle = if wsum > 0.0 { asum / wsum } else { 0.0 };
     let (sin, cos) = angle.sin_cos();
@@ -632,9 +709,9 @@ fn synthetic_box(oriented: OrientedRect, score: f32) -> DetectedTextBox {
 /// whole median-height lines) takes the emptiest row within half a median
 /// height of it; a boundary without a row of at most `SPLIT_ROW_INK` of the
 /// fullest row's ink is not cut, so a single tall word stays whole. Pieces
-/// keep the box's angle and length.
+/// keep the box's angle and length, in its [`line_frame`].
 fn split_tall(b: &DetectedTextBox, binary: &GrayImage, median: f32) -> Vec<DetectedTextBox> {
-    let o = b.oriented_box;
+    let o = line_frame(&b.oriented_box);
     if o.height <= SPLIT_HEIGHT * median || o.width <= 0.0 {
         return vec![b.clone()];
     }
@@ -1036,8 +1113,8 @@ where
 }
 
 /// Reads every line strip with `recognize`, checking `cancel` before each
-/// line and each piece of a line. `boxes` and `strips` are 1:1; a box without a strip, or a strip
-/// without letters, keeps a line with no words.
+/// line and each piece of a line. `boxes` and `strips` are 1:1; a box
+/// without a strip, or a strip without letters, keeps a line with no words.
 fn recognize_strips<F>(
     boxes: &[DetectedTextBox],
     strips: Vec<Option<DewarpedStrip>>,
@@ -1817,6 +1894,122 @@ mod tests {
                 .collect();
             assert_eq!(ids, expected, "seed {seed}");
         }
+    }
+
+    #[test]
+    fn tilted_rules_are_removed_and_short_strokes_stay() {
+        // One rule across a 2480 px page per case, tilted as a corrected
+        // phone photo of a ruled notebook often is, with letters standing
+        // on it and a short strike-through above it.
+        for (deg, thick) in [
+            (0.0f32, 1u32),
+            (0.2, 1),
+            (0.5, 1),
+            (0.5, 3),
+            (1.0, 1),
+            (1.0, 3),
+            (1.0, 5),
+            (2.0, 3),
+        ] {
+            let (w, h) = (2480u32, 200u32);
+            let mut page = paper(w, h);
+            let slope = deg.to_radians().tan();
+            let rule_y = |x: u32| 60 + (x as f32 * slope) as u32;
+            for x in 0..w {
+                ink(&mut page, x, rule_y(x), x + 1, rule_y(x) + thick);
+            }
+            let rule_only = page.clone();
+            // 6 px letter strokes standing on the rule near the left end.
+            for x in (100..400).step_by(14) {
+                ink(&mut page, x, rule_y(x) - 25, x + 6, rule_y(x));
+            }
+            ink(&mut page, 1200, 20, 1400, 23);
+            let rule = rule_pixels(&page);
+            let left = |x: u32, y: u32| page.get_pixel(x, y)[0] == 0 && !rule[(y * w + x) as usize];
+            let rule_left = (0..w)
+                .filter(|&x| (0..h).any(|y| rule_only.get_pixel(x, y)[0] == 0 && left(x, y)))
+                .count();
+            assert_eq!(
+                rule_left, 0,
+                "{deg}° {thick} px: rule left in {rule_left} columns"
+            );
+            assert!(
+                (100..400)
+                    .step_by(14)
+                    .all(|x| (1..25).all(|d| left(x + 2, rule_y(x) - d))),
+                "{deg}° {thick} px: letter stroke removed"
+            );
+            assert!(
+                (1200..1400).all(|x| left(x, 21)),
+                "{deg}° {thick} px: strike-through removed"
+            );
+        }
+    }
+
+    #[test]
+    fn tall_box_beside_two_lines_keeps_their_order() {
+        // Three lines on the left and, to their right, a box as tall as two
+        // lines (a drawing, a stamp, two lines without a gap between them)
+        // level with the first two. Scores identify the boxes.
+        let lines = vec![
+            LineBox {
+                text_box: tilted(500.0, 200.0, 800.0, 50.0, 0.0, 1.0),
+            },
+            LineBox {
+                text_box: tilted(400.0, 280.0, 600.0, 50.0, 0.0, 2.0),
+            },
+            LineBox {
+                text_box: tilted(500.0, 360.0, 800.0, 50.0, 0.0, 3.0),
+            },
+            LineBox {
+                text_box: tilted(1500.0, 240.0, 400.0, 120.0, 0.0, 9.0),
+            },
+        ];
+        let ids = |lines: Vec<LineBox>| -> Vec<u32> {
+            reading_order(lines)
+                .iter()
+                .map(|l| l.text_box.score as u32)
+                .collect()
+        };
+        assert_eq!(ids(lines.clone()), [1, 9, 2, 3]);
+        let mut reversed = lines;
+        reversed.reverse();
+        assert_eq!(ids(reversed), [1, 9, 2, 3]);
+    }
+
+    #[test]
+    fn quarter_turned_digit_box_joins_its_line() {
+        // A numbered list: each lone `1` comes from the detector as a tall
+        // contour reported a quarter turn round (width 70 along 90°, height
+        // 22), beside its 0° text box.
+        let page = paper(1400, 600);
+        let mut boxes = Vec::new();
+        for (i, cy) in [200.0f32, 300.0, 400.0].into_iter().enumerate() {
+            boxes.push(tilted(
+                160.0,
+                cy + 3.0,
+                70.0,
+                22.0,
+                90.0,
+                0.5 + i as f32 * 0.01,
+            ));
+            boxes.push(tilted(700.0, cy, 1000.0, 60.0, 0.0, 0.9));
+        }
+        let lines = page_lines(&boxes, &page);
+        let found: Vec<OrientedRect> = lines.iter().map(|l| l.text_box.oriented_box).collect();
+        assert_eq!(lines.len(), 3, "{found:?}");
+        for (o, cy) in found.iter().zip([200.0f32, 300.0, 400.0]) {
+            assert!(o.angle_radians.abs() < 1e-6, "{found:?}");
+            assert!((o.cy - cy).abs() < 5.0, "{found:?}");
+            let r = o.to_aabb();
+            assert!(r.left <= 150 && r.right >= 1195, "{found:?}");
+        }
+        // Boxes on either side of the ±90° wrap are measured on one axis.
+        let up = tilted(100.0, 100.0, 70.0, 22.0, 89.0, 0.9).oriented_box;
+        let down = tilted(140.0, 100.0, 70.0, 22.0, -89.0, 0.9).oriented_box;
+        let g = pair_geometry(&up, &down);
+        assert!((g.along - 40.0).abs() < 2.0 && g.across.abs() < 2.0);
+        assert!(g.overlap > 60.0 && g.gap < 20.0);
     }
 
     /// Writes a one-page PDF with `text` set in the TrueType font `font`.
