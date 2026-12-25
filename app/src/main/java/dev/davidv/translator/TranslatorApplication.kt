@@ -244,10 +244,10 @@ class TranslatorApplication :
   val bookEngine: BookEngine by lazy { TimeLimitedBookEngine(GovernedBookEngine(nativeBookEngine, engineGovernor)) }
 
   /**
-   * Remembers the book being opened or read by native code; see [OpenGuard]. The previous
-   * process's exit record decides whether a book left over in it is reported as a crash.
+   * Remembers the book being opened or read by native code; see [OpenGuard]. The exit record of
+   * the process that stored a left-over book decides whether it is reported as a crash.
    */
-  val openGuard: OpenGuard by lazy { OpenGuard(getSharedPreferences("open_guard", MODE_PRIVATE), LastExit.of(this)) }
+  val openGuard: OpenGuard by lazy { OpenGuard(getSharedPreferences("open_guard", MODE_PRIVATE), LastExit.records(this)) }
 
   // Looked up again only after a catalog publish or a pack file change.
   private val qualityModels by lazy { RevisionCache<Unit, OcrModelPaths?> { catalogRepository.revision } }

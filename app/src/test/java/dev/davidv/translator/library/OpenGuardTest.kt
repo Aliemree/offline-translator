@@ -213,7 +213,7 @@ class OpenGuardTest {
     try {
       runCatching { engine.watchedPageLayouts(File("a.pdf"), listOf(0), guard.nativeCall("book-1")) }
       // The caller has given up; the process dies while MuPDF still runs on the worker.
-      assertEquals("book-1", OpenGuard(prefs, LastExit.CRASH).crashedLastTime())
+      assertEquals("book-1", OpenGuard(prefs, exitsAre(LastExit.CRASH)).crashedLastTime())
     } finally {
       release.countDown()
     }
@@ -231,7 +231,7 @@ class OpenGuardTest {
       caller.interrupt()
       caller.join(2_000)
       assertFalse(caller.isAlive)
-      assertEquals("book-1", OpenGuard(prefs, LastExit.CRASH).crashedLastTime())
+      assertEquals("book-1", OpenGuard(prefs, exitsAre(LastExit.CRASH)).crashedLastTime())
     } finally {
       release.countDown()
     }
@@ -245,39 +245,159 @@ class OpenGuardTest {
     runCatching { engine.watchedPageLayouts(File("a.pdf"), listOf(0), guard.nativeCall("book-1")) }
     release.countDown()
     val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
-    while (OpenGuard(prefs, LastExit.CRASH).crashedLastTime() != null && System.nanoTime() < deadline) Thread.sleep(10)
-    assertNull(OpenGuard(prefs, LastExit.CRASH).crashedLastTime())
+    while (OpenGuard(prefs, exitsAre(LastExit.CRASH)).crashedLastTime() != null && System.nanoTime() < deadline) Thread.sleep(10)
+    assertNull(OpenGuard(prefs, exitsAre(LastExit.CRASH)).crashedLastTime())
   }
 
   @Test
   fun aKillThatIsNotACrashIsNotReported() {
     // Native work and an opening were in flight when the system ended the process
     // (low memory in the background, force-stop, app update).
-    prefs.edit().putStringSet("native_work_books", setOf("book-1")).putString("opening_book", "book-2").commit()
+    val ended = OpenGuard(prefs, pid = A)
+    ended.markOpening("book-2")
+    ended.nativeCall("book-1").started()
 
-    assertNull(OpenGuard(prefs, LastExit.NOT_A_CRASH).crashedLastTime())
-    assertNull("the stale flags are gone", OpenGuard(prefs, LastExit.CRASH).crashedLastTime())
+    assertNull(OpenGuard(prefs, exits(A to LastExit.NOT_A_CRASH), pid = B).crashedLastTime())
+    assertNull("the stale flags are gone", OpenGuard(prefs, exitsAre(LastExit.CRASH), pid = C).crashedLastTime())
   }
 
   @Test
   fun aNativeCrashInsideTextWorkIsReported() {
-    prefs.edit().putStringSet("native_work_books", setOf("book-1")).commit()
+    OpenGuard(prefs, pid = A).nativeCall("book-1").started()
 
-    assertEquals("book-1", OpenGuard(prefs, LastExit.CRASH).crashedLastTime())
+    assertEquals("book-1", OpenGuard(prefs, exits(A to LastExit.CRASH), pid = B).crashedLastTime())
   }
 
   @Test
   fun anUnknownExitIsReportedAsACrash() {
+    OpenGuard(prefs, pid = A).nativeCall("book-1").started()
+
+    assertEquals("book-1", OpenGuard(prefs, exits(A to LastExit.UNKNOWN), pid = B).crashedLastTime())
+  }
+
+  @Test
+  fun aFlagWithoutAnOwnerIsReportedWhateverTheExits() {
+    // Stored by an earlier version of the app, which did not record the writing process.
     prefs.edit().putStringSet("native_work_books", setOf("book-1")).commit()
 
-    assertEquals("book-1", OpenGuard(prefs, LastExit.UNKNOWN).crashedLastTime())
+    assertEquals("book-1", OpenGuard(prefs, exitsAre(LastExit.NOT_A_CRASH), pid = B).crashedLastTime())
+  }
+
+  @Test
+  fun aLaterBackgroundProcessThatEndedNormallyKeepsTheCrash() {
+    // A: MuPDF segfaults inside text extraction of book-1.
+    OpenGuard(prefs, pid = A).nativeCall("book-1").started()
+    // B: started in the background (boot, a bound TTS service), did no native work, was reclaimed.
+    val background = OpenGuard(prefs, exits(A to LastExit.CRASH), pid = B)
+    assertEquals("book-1", background.crashedLastTime())
+
+    // C: the user opens the app; the newest exit record is B's, which is not a crash.
+    val next = OpenGuard(prefs, exits(A to LastExit.CRASH, B to LastExit.NOT_A_CRASH), pid = C)
+    assertEquals("book-1", next.crashedLastTime())
+    assertFalse(next.mayAutoOpen("book-1"))
+  }
+
+  @Test
+  fun aLaterProcessDoingItsOwnNativeWorkKeepsTheCrash() {
+    OpenGuard(prefs, pid = A).nativeCall("book-1").started()
+    val background = OpenGuard(prefs, exits(A to LastExit.CRASH), pid = B)
+    // B narrates another book in the background: its own text work starts and ends.
+    background.duringNativeWork("book-2") { }
+
+    val next = OpenGuard(prefs, exits(A to LastExit.CRASH, B to LastExit.NOT_A_CRASH), pid = C)
+    assertEquals("book-1", next.crashedLastTime())
+  }
+
+  @Test
+  fun aLaterProcessOpeningAnotherBookKeepsTheCrash() {
+    OpenGuard(prefs, pid = A).markOpening("book-1")
+    val later = OpenGuard(prefs, exits(A to LastExit.CRASH), pid = B)
+    later.markOpening("book-2")
+    later.markRendered("book-2")
+    later.markClosed("book-2")
+
+    val next = OpenGuard(prefs, exits(A to LastExit.CRASH, B to LastExit.NOT_A_CRASH), pid = C)
+    assertEquals("book-1", next.crashedLastTime())
+  }
+
+  @Test
+  fun aLaterProcessKilledInsideItsOwnWorkDoesNotHideTheEarlierCrash() {
+    OpenGuard(prefs, pid = A).nativeCall("book-1").started()
+    // B is reclaimed in the background while its own text work on book-2 runs.
+    OpenGuard(prefs, exits(A to LastExit.CRASH), pid = B).nativeCall("book-2").started()
+
+    val next = OpenGuard(prefs, exits(A to LastExit.CRASH, B to LastExit.NOT_A_CRASH), pid = C)
+    assertEquals("book-1", next.crashedLastTime())
+  }
+
+  @Test
+  fun theFlaggedProcessEndingNormallyDropsTheFlagEvenAfterALaterCrash() {
+    OpenGuard(prefs, pid = A).nativeCall("book-1").started()
+    // B held no flag; its crash says nothing about book-1.
+    OpenGuard(prefs, exits(A to LastExit.NOT_A_CRASH), pid = B)
+
+    assertNull(OpenGuard(prefs, exits(A to LastExit.NOT_A_CRASH, B to LastExit.CRASH), pid = C).crashedLastTime())
+  }
+
+  @Test
+  fun theNewestCrashIsReportedAndOneDismissClearsAll() {
+    OpenGuard(prefs, pid = A, startedAt = 1_000L).nativeCall("book-1").started()
+    OpenGuard(prefs, exits(A to LastExit.CRASH), pid = B, startedAt = 2_000L).markOpening("book-2")
+
+    val next = OpenGuard(prefs, exits(A to LastExit.CRASH, B to LastExit.CRASH), pid = C)
+    assertEquals("book-2", next.crashedLastTime())
+    next.dismiss()
+
+    assertNull(OpenGuard(prefs, exitsAre(LastExit.CRASH), pid = D).crashedLastTime())
+  }
+
+  @Test
+  fun aNoticeNotDismissedIsReportedAgainInTheNextProcess() {
+    OpenGuard(prefs, pid = A).markOpening("book-1")
+    OpenGuard(prefs, exits(A to LastExit.CRASH), pid = B)
+
+    assertEquals("book-1", OpenGuard(prefs, exits(A to LastExit.CRASH), pid = C).crashedLastTime())
+  }
+
+  @Test
+  fun theSameStageSucceedingInALaterProcessClearsTheNotice() {
+    OpenGuard(prefs, pid = A).nativeCall("book-1").started()
+    val later = OpenGuard(prefs, exits(A to LastExit.CRASH), pid = B)
+    later.duringNativeWork("book-1") { }
+    assertNull(later.crashedLastTime())
+
+    assertNull(OpenGuard(prefs, exits(A to LastExit.CRASH, B to LastExit.NOT_A_CRASH), pid = C).crashedLastTime())
+  }
+
+  @Test
+  fun theExitOfTheFlaggedProcessIsLookedUpByItsPidAndStart() {
+    val asked = mutableListOf<Pair<Int, Long>>()
+    OpenGuard(prefs, pid = A, startedAt = 5_000L).markOpening("book-1")
+
+    OpenGuard(prefs, { pid, startedAt -> LastExit.CRASH.also { asked += pid to startedAt } }, pid = B, startedAt = 9_000L)
+
+    assertEquals(listOf(A to 5_000L), asked)
+  }
+
+  private fun exitsAre(verdict: LastExit) = ProcessExits { _, _ -> verdict }
+
+  private fun exits(vararg verdicts: Pair<Int, LastExit>): ProcessExits {
+    val byPid = verdicts.toMap()
+    return ProcessExits { pid, _ -> byPid[pid] ?: LastExit.UNKNOWN }
   }
 
   private fun awaitStored(bookId: String) {
     val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
-    while (prefs.getStringSet("native_work_books", null)?.contains(bookId) != true) {
+    while (prefs.all.none { (key, value) -> key.startsWith("native_work_books") && (value as? Set<*>)?.contains(bookId) == true }) {
       assertTrue("native call never started", System.nanoTime() < deadline)
       Thread.sleep(10)
     }
+  }
+
+  private companion object {
+    const val A = 101
+    const val B = 102
+    const val C = 103
+    const val D = 104
   }
 }

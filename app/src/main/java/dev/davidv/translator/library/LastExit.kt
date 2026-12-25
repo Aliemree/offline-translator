@@ -7,9 +7,9 @@ import android.content.Context
 import android.os.Build
 import androidx.annotation.RequiresApi
 
-/** How the previous process of the app ended, as far as the system records it. */
+/** How an earlier process of the app ended, as far as the system records it. */
 enum class LastExit {
-  /** Native or Java crash, ANR, or a kill for memory or resource use while the app was on screen. */
+  /** Native or Java crash, ANR, or a kill for memory or resource use while the app was in use. */
   CRASH,
 
   /** Ended by the system or the user for a reason that is not the app's fault. */
@@ -20,31 +20,49 @@ enum class LastExit {
   ;
 
   companion object {
-    /** Reads the newest exit record of the app's main process (API 30+). Never throws. */
-    fun of(context: Context): LastExit {
-      if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return UNKNOWN
-      return try {
-        fromRecords(context)
-      } catch (e: RuntimeException) {
-        UNKNOWN
+    /**
+     * The exit records of the app's earlier processes (API 30+); below API 30 every process is
+     * [UNKNOWN]. A lookup never throws.
+     */
+    fun records(context: Context): ProcessExits {
+      if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return ProcessExits.UNKNOWN
+      return ProcessExits { pid, startedAt ->
+        try {
+          fromRecords(context, pid, startedAt)
+        } catch (e: RuntimeException) {
+          UNKNOWN
+        }
       }
     }
 
+    /**
+     * Only records of [pid] written at or after [startedAt] belong to that process: an earlier
+     * record with the same pid is a process that died before it started. The first of them is the
+     * process's own exit. A later one means the pid was reused, so it can only make the verdict
+     * stricter: any crash among them counts, so a pid reused by a process that ended normally
+     * never hides a crash.
+     */
     @RequiresApi(Build.VERSION_CODES.R)
-    private fun fromRecords(context: Context): LastExit {
+    private fun fromRecords(
+      context: Context,
+      pid: Int,
+      startedAt: Long,
+    ): LastExit {
+      if (pid <= 0) return UNKNOWN
       val manager = context.getSystemService(ActivityManager::class.java) ?: return UNKNOWN
-      val info =
+      val verdicts =
         manager
-          .getHistoricalProcessExitReasons(context.packageName, 0, MAX_RECORDS)
-          .filter { it.processName == null || it.processName == context.packageName }
-          .maxByOrNull { it.timestamp } ?: return UNKNOWN
-      return classify(info.reason, info.importance)
+          .getHistoricalProcessExitReasons(context.packageName, pid, 0)
+          .filter { it.pid == pid && it.timestamp >= startedAt }
+          .sortedBy { it.timestamp }
+          .map { classify(it.reason, it.importance) }
+      return if (CRASH in verdicts) CRASH else verdicts.firstOrNull() ?: UNKNOWN
     }
 
     /**
-     * A low-memory kill counts only while the app was in the foreground: the system then ended
-     * the app the user was using, which a page that exhausts memory does. In the background it
-     * is ordinary process reclaim.
+     * A low-memory kill counts while the user could notice the app: on screen, visible in
+     * multi-window, or narrating as a foreground service with the screen off. A page that
+     * exhausts memory then ends the app being used. In the background it is ordinary reclaim.
      */
     @RequiresApi(Build.VERSION_CODES.R)
     internal fun classify(
@@ -59,11 +77,23 @@ enum class LastExit {
         ApplicationExitInfo.REASON_INITIALIZATION_FAILURE,
         -> CRASH
         ApplicationExitInfo.REASON_LOW_MEMORY ->
-          if (importance <= RunningAppProcessInfo.IMPORTANCE_FOREGROUND) CRASH else NOT_A_CRASH
+          if (importance <= RunningAppProcessInfo.IMPORTANCE_PERCEPTIBLE) CRASH else NOT_A_CRASH
         ApplicationExitInfo.REASON_UNKNOWN -> UNKNOWN
         else -> NOT_A_CRASH
       }
+  }
+}
 
-    private const val MAX_RECORDS = 4
+/** How one earlier process of the app ended. */
+fun interface ProcessExits {
+  /** The exit of the process [pid] that started at [startedAt] (wall-clock milliseconds). */
+  fun of(
+    pid: Int,
+    startedAt: Long,
+  ): LastExit
+
+  companion object {
+    /** No exit is known: every left-over flag counts as a possible crash. */
+    val UNKNOWN = ProcessExits { _, _ -> LastExit.UNKNOWN }
   }
 }

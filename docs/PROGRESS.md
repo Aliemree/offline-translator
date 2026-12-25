@@ -415,6 +415,12 @@ Kaynak: `.superpowers/sdd/2026-12-23-m3-m4-narration/` (defter, görev raporlar�
 - Testler (Mac, Robolectric): `LastExitTest` 9, `OpenGuardTest` 17, `TimeLimitedBookEngineTest` 19 geçti. `library.*` 1414/1414. Kırmızı: süre aşımı sonrası bayrak `null` (eski kod), yeni testler önce derlenmedi.
 - Bekliyor: emülatörde gerçek yerel çökme turu, Tab A9.
 
+### Task 17 bekleyen bulgular, tur 2
+- Gerçek çökmenin işareti artık sonraki bir arka plan sürecinin olağan kapanışıyla silinmez. Karar, işareti yazan sürecin kendi çıkış kaydından verilir (pid ve başlangıç zamanı ile). Her süreç işaretlerini kendi anahtarına yazar; sonraki süreç onları ezemez.
+- Ekran kapalıyken sesli okuma (ön plan hizmeti) ya da çoklu pencerede görünürken bellek için kapatma çökme sayılır.
+- Testler (Mac, Robolectric): `LastExitTest` 17, `OpenGuardTest` 27 geçti; `ReaderViewModelTest` 21, `LibraryViewModelTest` 10, `TimeLimitedBookEngineTest` 19 geçti. `library.*` 1443/1443. Kırmızı (eski kod): A çöktü + B olağan kapandı → `NOT_A_CRASH`; ön plan hizmetinde bellek için kapatma → `NOT_A_CRASH`.
+- Bekliyor: emülatörde gerçek yerel çökme turu, Tab A9.
+
 ## 2026-12-25 — Osmanlıca O2 Task 11: sözlük paket biçimi (Mac birim; cihaz değil)
 - `ota::lexicon`: `ota_lex_v1` paketini yazar ve açar. Dosyalar: `records.bin` (OTAR başlığı, konum dizini, uzunluk önekli kayıt), `forms.fst`, `phrases.fst`, `suffixes.tsv`, `manifest.json` (her dosyanın boyutu ve SHA-256'sı).
 - Okuyucu: bilinmeyen ana sürümü reddeder (`PackVersion`). Her özeti, uzunluğu ve FST değerini denetler. Ara sürümün kayıt sonuna eklediği alanları atlar. Açık bellek tahmini 15 MB'ı geçerse paketi açmaz.

@@ -471,7 +471,7 @@ class ReaderViewModelTest {
     proceed.countDown()
     closer.join(AWAIT_TIMEOUT_MS)
 
-    assertNull(stored.getString("opening_book", null))
+    assertTrue(stored.all.keys.none { it.startsWith("opening_book") })
     assertNull(OpenGuard(stored).crashedLastTime())
   }
 
