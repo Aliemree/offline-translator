@@ -224,7 +224,10 @@ class EngineMemoryGovernor(
           listOf(HeavyEngine.OCR)
         else -> emptyList()
       }
-    if (engines.isNotEmpty()) scope.launch { engines.forEach(::releaseIfIdle) }
+    // The trim level in the log line tells a trim release apart from an idle-timer release.
+    if (engines.isNotEmpty()) {
+      scope.launch { engines.forEach { engine -> execute(synchronized(lock) { planIdleRelease(engine) }, "trim level $level") } }
+    }
   }
 
   /** Engines that may hold memory now; for tests and diagnostics. */
@@ -346,7 +349,10 @@ class EngineMemoryGovernor(
       HeavyEngine.TRANSLATION -> translationIdleMillis
     }
 
-  private fun execute(plan: Release?) {
+  private fun execute(
+    plan: Release?,
+    cause: String? = null,
+  ) {
     if (plan == null) return
     try {
       if (HeavyEngine.OCR in plan.engines) attempt("OCR") { releaser.releaseOcr() }
@@ -357,7 +363,8 @@ class EngineMemoryGovernor(
       }
       // A translation eviction already dropped the voice.
       if (HeavyEngine.SPEECH in plan.engines && plan.languages.isEmpty() && !plan.all) attempt("SPEECH") { releaser.releaseSpeech() }
-      log("Released ${plan.engines} ${plan.languages}; native heap ${nativeBytes() / MIB} MiB", null)
+      val on = if (cause == null) "" else " on $cause"
+      log("Released ${plan.engines} ${plan.languages}$on; native heap ${nativeBytes() / MIB} MiB", null)
     } finally {
       synchronized(lock) {
         releasing -= plan.engines

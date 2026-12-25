@@ -9,12 +9,12 @@
 #     S4  Ottoman book + translation pane
 #     S5  OCR release: TRIM_MEMORY_RUNNING_CRITICAL in front, then TRIM_MEMORY_BACKGROUND
 #         after HOME. Start it with OCR loaded (a scanned page open in the reader). It passes
-#         only when the process stays alive through every measurement, the EngineMemoryGovernor
-#         log shows OCR among the released engines with no failed OCR release, AND the PSS drop
-#         reaches 80% of the OCR model size on disk. The size is that of every installed OCR
-#         model, not of the models loaded for the open page, and the drop also holds the
-#         translation and speech engines, so the 80% rule is only a coarse floor; the log line
-#         is the proof that OCR was released.
+#         only when the same process (one PID) stays alive through every measurement, the
+#         EngineMemoryGovernor log shows OCR released "on trim level 15" (not by its idle timer)
+#         with no failed OCR release, AND the PSS drop reaches 80% of the OCR model size on
+#         disk. The size is that of every installed OCR model, not of the models loaded for the
+#         open page, and the drop also holds the translation and speech engines, so the 80% rule
+#         is only a coarse floor; the log line is the proof that OCR was released.
 #
 # S1-S4 sample `dumpsys meminfo <package>` once a second for DURATION seconds and keep the
 # highest TOTAL PSS. The scenario is driven either by DRIVER_DIR/<scenario>.sh (run in the
@@ -38,7 +38,8 @@
 # it sent, and such a run is written as NOT_SENT.
 #
 # A driver passes when it exits 0, or when the script stopped it after DURATION. Any other exit,
-# a signal included, is DRIVER_FAILED.
+# a signal included, is DRIVER_FAILED. An S1-S4 driver runs in its own process group, and the
+# whole group is stopped when sampling ends, so no command it started drives the next scenario.
 #
 # CSV columns: samples is the number of meminfo samples taken; peak_total_pss_mb,
 # peak_native_pss_mb and budget_mb are S1-S4 values and stay empty for S5, whose before/after
@@ -107,8 +108,11 @@ peak_scenario() {
   local name=$1 driver="" driver_pid="" peak=0 peak_native=0 samples=0 missing=0 s total native
   [ -n "${DRIVER_DIR:-}" ] && [ -x "$DRIVER_DIR/$name.sh" ] && driver="$DRIVER_DIR/$name.sh"
   if [ -n "$driver" ]; then
+    # Job control gives the background driver its own process group, whose id is its PID.
+    set -m
     "$driver" "$SERIAL" "$PKG" &
     driver_pid=$!
+    set +m
   else
     echo "$name: drive the scenario on the device now; sampling for $DURATION s"
   fi
@@ -128,9 +132,11 @@ peak_scenario() {
   if [ -n "$driver_pid" ]; then
     # Only a driver still running when DURATION ran out is stopped here; its SIGTERM status is
     # then expected. A driver that ended earlier keeps its own status.
-    if ((s >= DURATION)) && kill "$driver_pid" 2>/dev/null; then stopped=1; fi
+    if ((s >= DURATION)) && kill -- "-$driver_pid" 2>/dev/null; then stopped=1; fi
     wait "$driver_pid" 2>/dev/null
     driver_status=$?
+    # Commands the driver started and left behind belong to its group and end with it.
+    kill -- "-$driver_pid" 2>/dev/null
   fi
   local verdict note="missing samples $missing"
   local driver_failed=0
@@ -177,8 +183,9 @@ trim_scenario() {
   if [ -n "${DRIVER_DIR:-}" ] && [ -x "$DRIVER_DIR/S5.sh" ]; then
     "$DRIVER_DIR/S5.sh" "$SERIAL" "$PKG" || prep=$?
   fi
-  local model before critical background n taken=0
+  local model before critical background n taken=0 pid_before pid_after
   model=$(ocr_model_mb)
+  pid_before=$("${A[@]}" shell pidof "$PKG" 2>/dev/null | tr -d '\r')
   read -r n before <<<"$(settled)"
   taken=$((taken + n))
   if [ -z "${before:-}" ]; then
@@ -190,22 +197,30 @@ trim_scenario() {
   local refused=""
   # The system keeps the last trim level of a process and refuses a lower one until the process
   # restarts, so a refusal makes the run void rather than a measurement.
-  trim() { "${A[@]}" shell am send-trim-memory "$PKG" "$1" 2>&1 | grep -q Exception && refused="$refused $1"; }
+  # `am send-trim-memory` prints nothing when the trim is delivered, so any output (an exception
+  # or "Unknown error: failed to set trim level") is a refusal.
+  trim() {
+    local said
+    said=$("${A[@]}" shell am send-trim-memory "$PKG" "$1" 2>&1 | tr -d '\r')
+    [ -n "$said" ] && refused="$refused $1"
+  }
   # The governor log from this moment is the proof that OCR itself was released: the PSS drop
-  # also contains the translation and speech engines that RUNNING_CRITICAL frees. The window
-  # starts at the next whole device second and the trim is sent after it, so an earlier release
-  # (such as the OCR idle timer) in the same second is not counted.
-  local since
-  since=$("${A[@]}" shell date +%s | tr -d '\r')
-  since=$((since + 1))
+  # also contains the translation and speech engines that RUNNING_CRITICAL frees. Only a line
+  # that names trim level 15 (RUNNING_CRITICAL) counts, so an OCR idle-timer release in the
+  # window is never read as the trim's. The window starts at the next whole device second.
+  local since clock_ok=1
+  since=$("${A[@]}" shell date +%s 2>/dev/null | tr -d '\r')
+  # An unread clock would open the window at epoch 1 and take in the whole log buffer.
+  if [[ "$since" =~ ^[0-9]+$ ]] && ((since > 0)); then since=$((since + 1)); else clock_ok=0; since=""; fi
   sleep 2
   trim RUNNING_CRITICAL
   sleep 5
   read -r n critical <<<"$(settled)"
   taken=$((taken + n))
   local log released failed
-  log=$("${A[@]}" shell logcat -d -T "$since.000" -s EngineMemoryGovernor:I 2>/dev/null)
-  released=$(grep -c 'Released \[[^]]*OCR' <<<"$log")
+  log=""
+  ((clock_ok)) && log=$("${A[@]}" shell logcat -d -T "$since.000" -s EngineMemoryGovernor:I 2>/dev/null)
+  released=$(grep -c 'Released \[[^]]*OCR[^]]*\] \[[^]]*\] on trim level 15;' <<<"$log")
   # execute() logs "Released [OCR]" even when releaseOcr() threw, so a failure line voids it.
   failed=$(grep -c 'Releasing OCR failed' <<<"$log")
   # A background trim level is refused for a process in front, so the app goes behind HOME.
@@ -215,18 +230,24 @@ trim_scenario() {
   sleep 5
   read -r n background <<<"$(settled)"
   taken=$((taken + n))
+  pid_after=$("${A[@]}" shell pidof "$PKG" 2>/dev/null | tr -d '\r')
   local low=$before died=""
-  # A process that is gone has no PSS; its absence is never read as a drop.
+  # A process that is gone has no PSS; its absence is never read as a drop. A restarted process
+  # starts small, so a changed PID voids every sample after the first.
   [ -z "${critical:-}" ] && died="$died RUNNING_CRITICAL"
   [ -z "${background:-}" ] && died="$died BACKGROUND"
   [ -n "${critical:-}" ] && ((critical < low)) && low=$critical
   [ -n "${background:-}" ] && ((background < low)) && low=$background
+  [ -z "$died" ] && [ "$pid_before" != "$pid_after" ] && died=" restart (pid ${pid_before:-none} -> ${pid_after:-none})"
   local drop_kb=$((before - low))
   local need=0
   [ -n "$model" ] && need=$(awk -v m="$model" 'BEGIN { printf "%d", m * 1024 * 0.8 }')
   local verdict=OK
   if ((prep != 0)); then
     verdict=DRIVER_FAILED
+    over=1
+  elif ((!clock_ok)); then
+    verdict=NO_CLOCK
     over=1
   elif [ -n "$refused" ]; then
     verdict=NOT_SENT

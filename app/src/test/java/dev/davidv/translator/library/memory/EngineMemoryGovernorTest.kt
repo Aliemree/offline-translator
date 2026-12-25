@@ -428,6 +428,23 @@ class EngineMemoryGovernorTest {
     }
 
   @Test
+  fun aTrimReleaseNamesItsLevelAndAnIdleReleaseDoesNot() =
+    runTest {
+      val lines = mutableListOf<String>()
+      val governor =
+        EngineMemoryGovernor(releaser, backgroundScope, 930 * MIB, { 0L }, ocrIdleMillis = 20_000, log = { message, _ -> lines += message })
+      governor.use(OCR) { }
+      advanceTimeBy(20_001)
+      runCurrent()
+      governor.use(OCR) { }
+      governor.onTrimMemory(ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN)
+      runCurrent()
+      assertEquals(2, lines.size)
+      assertTrue(lines[0], lines[0].startsWith("Released [OCR] [];"))
+      assertTrue(lines[1], lines[1].startsWith("Released [OCR] [] on trim level ${ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN};"))
+    }
+
+  @Test
   fun aFailingReleaseIsContained() =
     runTest {
       val failing =
