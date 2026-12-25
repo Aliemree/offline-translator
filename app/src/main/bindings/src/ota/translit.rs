@@ -1,0 +1,1666 @@
+//! Deterministic Latin transliteration of one Ottoman sentence.
+//!
+//! Every word goes through the first layer that has a reading for it, in
+//! this order: the user's own entries, a fixed phrase of the pack, the
+//! pack's headwords, stem + suffix analysis, letter rules. A lower layer
+//! runs only when every higher one found nothing, and the layer is kept in
+//! [`OtaToken::source`]. Scores, the "close candidates" threshold and the
+//! trust levels follow the design's scoring rule:
+//!
+//! | Case | Level |
+//! |---|---|
+//! | user entry or user override | OK |
+//! | headword, one candidate or best share ≥ 0.75 | OK |
+//! | headword, best share < 0.75 | CHECK |
+//! | chosen reading marked unverified | at best CHECK |
+//! | stem + suffixes, stem OK and one reading | OK |
+//! | stem + suffixes, several readings or stem CHECK | CHECK |
+//! | izafet ending offered | CHECK |
+//! | letter rules | GUESS |
+//! | OCR level CHECK | at best CHECK |
+//!
+//! Nothing reads a clock, a random source or iterates a hash map, so the
+//! same input always gives the same sentence.
+
+use super::detect::{QuoteKind, classify_sentence};
+use super::lexicon::{
+    Harmony, LexMatch, LexRecord, Lexicon, Origin, Suffix, SuffixHarmony, gaf_mask, pack_key,
+};
+use super::normalize::{fold_presentation_forms, key_form};
+use crate::scan::WordLevel;
+use std::collections::BTreeMap;
+
+/// Which layer produced a token's reading.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum OtaSource {
+    Lexicon,
+    Morph,
+    Rule,
+    User,
+    /// Copied as written: a quoted Arabic or Persian sentence, or a word in
+    /// another script (a French name in an Ottoman line).
+    Quote,
+    Number,
+    Punct,
+}
+
+/// How far a token's reading can be trusted; ordered from most to least.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, uniffi::Enum)]
+pub enum OtaLevel {
+    Ok,
+    Check,
+    Guess,
+}
+
+/// One Latin reading of a token. `score` is its share among the token's
+/// candidates (0–1). `stem` and `suffixes` are set for a stem + suffix
+/// reading; `lex_id` names the pack record ([`Lexicon::record`]) the reading
+/// came from.
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct OtaCandidate {
+    pub text: String,
+    pub score: f32,
+    pub stem: Option<String>,
+    pub suffixes: Vec<String>,
+    pub lex_id: Option<u32>,
+}
+
+/// One word, number or punctuation mark of the sentence. `src_start` and
+/// `src_end` are UTF-16 offsets into the sentence text; `form` is the
+/// word's key form. `latin` holds at most four candidates, best first, and
+/// is empty for an unreadable word.
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct OtaToken {
+    pub index: u32,
+    pub src_start: u32,
+    pub src_end: u32,
+    pub form: String,
+    pub latin: Vec<OtaCandidate>,
+    pub chosen: u32,
+    pub source: OtaSource,
+    pub level: OtaLevel,
+    pub ocr_level: WordLevel,
+}
+
+/// Where token `token` stands in a layer's text, as UTF-16 offsets.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
+pub struct TextRange {
+    pub token: u32,
+    pub start: u32,
+    pub end: u32,
+}
+
+/// A transliterated sentence. Each layer text has exactly one range per
+/// token, in token order (an empty range for a token that shows nothing).
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct OtaSentence {
+    pub tokens: Vec<OtaToken>,
+    pub latin: String,
+    pub latin_ranges: Vec<TextRange>,
+    pub modern: String,
+    pub modern_ranges: Vec<TextRange>,
+    pub modern_replaced: Vec<u32>,
+    pub quote: QuoteKind,
+}
+
+/// Recognition level of a stretch of the sentence (UTF-16 offsets).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
+pub struct OcrWordSpan {
+    pub start: u32,
+    pub end: u32,
+    pub level: WordLevel,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum OtaLayerKind {
+    Latin,
+    Modern,
+}
+
+/// The user's correction of one token in one layer.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct TokenOverride {
+    pub token: u32,
+    pub layer: OtaLayerKind,
+    pub text: String,
+}
+
+/// The user's own reading of a word form.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct UserLexEntry {
+    pub form: String,
+    pub latin: Option<String>,
+    pub modern: Option<String>,
+}
+
+/// User entries keyed by the [`pack_key`] of their form.
+pub type UserLexicon = BTreeMap<String, UserLexEntry>;
+
+const MAX_CANDIDATES: usize = 4;
+/// Best share a headword reading needs to be OK without a look.
+const OK_SHARE: f32 = 0.75;
+/// Score factor of a reading with an added izafet ending.
+const IZAFET_FACTOR: f32 = 0.6;
+/// Shortest stem the suffix analysis accepts, in key letters; one-letter
+/// stems would split almost any word.
+const MIN_STEM_LETTERS: usize = 2;
+const MAX_SUFFIXES: usize = 4;
+/// Analyses kept per word; the suffix table allows only a few per split.
+const MAX_ANALYSES: usize = 64;
+
+/// User entries from a list: keyed by [`pack_key`], entries with an empty
+/// form dropped, a later entry for the same key replacing an earlier one.
+pub fn user_lexicon(entries: Vec<UserLexEntry>) -> UserLexicon {
+    let mut map = UserLexicon::new();
+    for entry in entries {
+        let key = pack_key(&entry.form);
+        if !key.is_empty() {
+            map.insert(key, entry);
+        }
+    }
+    map
+}
+
+/// Whether `word` has a reading from the pack: as a headword, or as a stem
+/// with suffixes. Letter rules do not count.
+pub fn has_pack_reading(lex: &Lexicon, word: &str) -> bool {
+    let key = pack_key(word);
+    !key.is_empty()
+        && (!fitting(lex.records(word), gaf_mask(word)).is_empty()
+            || !analyses(lex, &key, gaf_mask(word)).is_empty())
+}
+
+/// Transliterates one sentence given in logical order. `ocr` gives the
+/// recognition level of stretches of `text`; a token takes the worst level
+/// of the spans it overlaps (OK when none does). An unreadable word gets no
+/// candidate and shows `placeholder`. A sentence classified as an Arabic or
+/// Persian quotation is copied as written unless `quote_off`. `overrides`
+/// replace a token's text in one layer; a Latin override also becomes the
+/// token's chosen candidate. The modern layer equals the Latin layer apart
+/// from modern-layer overrides.
+pub fn transliterate(
+    lex: &Lexicon,
+    user: &UserLexicon,
+    placeholder: &str,
+    text: &str,
+    ocr: &[OcrWordSpan],
+    overrides: &[TokenOverride],
+    quote_off: bool,
+) -> OtaSentence {
+    let pieces = split(text);
+    let quote = classify_sentence(text.to_string());
+    let quoted = quote != QuoteKind::None && !quote_off;
+    let mut drafts: Vec<Draft> = pieces
+        .iter()
+        .map(|p| Draft::new(text, p, ocr_level(ocr, p)))
+        .collect();
+    if quoted {
+        for d in &mut drafts {
+            let cands = if d.ocr == WordLevel::Unreadable {
+                Vec::new()
+            } else {
+                vec![plain(d.surface.clone(), 1.0)]
+            };
+            d.set(OtaSource::Quote, OtaLevel::Ok, cands);
+        }
+    } else {
+        read_words(lex, user, &mut drafts);
+        add_izafet(&mut drafts);
+    }
+    let mut tokens: Vec<OtaToken> = drafts
+        .into_iter()
+        .enumerate()
+        .map(|(i, d)| d.into_token(i))
+        .collect();
+    let mut modern_texts: BTreeMap<u32, String> = BTreeMap::new();
+    for o in overrides {
+        let Some(t) = tokens.get_mut(o.token as usize) else {
+            continue;
+        };
+        match o.layer {
+            OtaLayerKind::Latin => apply_override(t, &o.text),
+            OtaLayerKind::Modern => {
+                modern_texts.insert(o.token, o.text.clone());
+            }
+        }
+    }
+    let latin_texts: Vec<String> = tokens.iter().map(|t| shown(t, placeholder)).collect();
+    let modern_list: Vec<String> = latin_texts
+        .iter()
+        .enumerate()
+        .map(|(i, s)| {
+            modern_texts
+                .get(&(i as u32))
+                .cloned()
+                .unwrap_or_else(|| s.clone())
+        })
+        .collect();
+    let (latin, latin_ranges) = render(text, &pieces, &tokens, &latin_texts, quoted);
+    let (modern, modern_ranges) = render(text, &pieces, &tokens, &modern_list, quoted);
+    for t in &mut tokens {
+        t.latin.truncate(MAX_CANDIDATES);
+    }
+    OtaSentence {
+        tokens,
+        latin,
+        latin_ranges,
+        modern,
+        modern_ranges,
+        modern_replaced: Vec::new(),
+        quote,
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    Word,
+    Number,
+    Punct,
+}
+
+/// A token's place in the sentence: byte and UTF-16 bounds.
+#[derive(Debug, Clone, Copy)]
+struct Piece {
+    kind: Kind,
+    start: usize,
+    end: usize,
+    start16: u32,
+    end16: u32,
+}
+
+fn is_digit(c: char) -> bool {
+    c.is_ascii_digit()
+        || ('\u{0660}'..='\u{0669}').contains(&c)
+        || ('\u{06F0}'..='\u{06F9}').contains(&c)
+}
+
+/// Marks and joiners that belong to the word they sit in.
+fn is_word_mark(c: char) -> bool {
+    matches!(c,
+        '\u{0610}'..='\u{061A}' | '\u{064B}'..='\u{065F}' | '\u{0670}'
+        | '\u{06D6}'..='\u{06ED}' | '\u{0640}' | '\u{200C}' | '\u{200D}')
+}
+
+fn is_arabic_letter(c: char) -> bool {
+    (('\u{0620}'..='\u{064A}').contains(&c)
+        || ('\u{066E}'..='\u{06D3}').contains(&c)
+        || ('\u{06FA}'..='\u{06FF}').contains(&c)
+        || ('\u{0750}'..='\u{077F}').contains(&c)
+        || ('\u{FB50}'..='\u{FDFF}').contains(&c)
+        || ('\u{FE70}'..='\u{FEFF}').contains(&c))
+        && c != '\u{0640}'
+}
+
+/// Splits `text` into words, digit runs (with `٫` `٬` `/` between digits)
+/// and single punctuation marks; whitespace separates and is not a token.
+fn split(text: &str) -> Vec<Piece> {
+    let chars: Vec<(usize, char)> = text.char_indices().collect();
+    let mut offsets16 = Vec::with_capacity(chars.len() + 1);
+    let mut u = 0u32;
+    for &(_, c) in &chars {
+        offsets16.push(u);
+        u += c.len_utf16() as u32;
+    }
+    offsets16.push(u);
+    let byte_at = |i: usize| chars.get(i).map_or(text.len(), |&(b, _)| b);
+    let kind_of = |i: usize| -> Option<Kind> {
+        let c = chars[i].1;
+        if c.is_whitespace() {
+            None
+        } else if is_digit(c) {
+            Some(Kind::Number)
+        } else if c.is_alphanumeric() || is_word_mark(c) {
+            Some(Kind::Word)
+        } else {
+            Some(Kind::Punct)
+        }
+    };
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < chars.len() {
+        let Some(kind) = kind_of(i) else {
+            i += 1;
+            continue;
+        };
+        let mut j = i + 1;
+        match kind {
+            Kind::Punct => {}
+            Kind::Word => {
+                while j < chars.len() && kind_of(j) == Some(Kind::Word) {
+                    j += 1;
+                }
+            }
+            Kind::Number => loop {
+                if j < chars.len() && kind_of(j) == Some(Kind::Number) {
+                    j += 1;
+                } else if j + 1 < chars.len()
+                    && matches!(chars[j].1, '٫' | '٬' | '/')
+                    && is_digit(chars[j + 1].1)
+                {
+                    j += 2;
+                } else {
+                    break;
+                }
+            },
+        }
+        out.push(Piece {
+            kind,
+            start: byte_at(i),
+            end: byte_at(j),
+            start16: offsets16[i],
+            end16: offsets16[j],
+        });
+        i = j;
+    }
+    out
+}
+
+fn ocr_level(spans: &[OcrWordSpan], p: &Piece) -> WordLevel {
+    let rank = |l: WordLevel| match l {
+        WordLevel::Ok => 0,
+        WordLevel::Check => 1,
+        WordLevel::Unreadable => 2,
+    };
+    spans
+        .iter()
+        .filter(|s| s.start < p.end16 && s.end > p.start16)
+        .map(|s| s.level)
+        .max_by_key(|&l| rank(l))
+        .unwrap_or(WordLevel::Ok)
+}
+
+/// A candidate with what the level rule needs to know about it.
+#[derive(Debug, Clone)]
+struct Cand {
+    c: OtaCandidate,
+    unverified: bool,
+}
+
+fn plain(text: String, score: f32) -> Cand {
+    Cand {
+        c: OtaCandidate {
+            text,
+            score,
+            stem: None,
+            suffixes: Vec::new(),
+            lex_id: None,
+        },
+        unverified: false,
+    }
+}
+
+/// Facts the izafet pass needs about a headword token.
+#[derive(Debug, Clone, Copy)]
+struct HeadInfo {
+    origin: Origin,
+    harmony: Harmony,
+    /// The key ends in a consonant letter, where the izafet vowel is not written.
+    unwritten_ending: bool,
+}
+
+struct Draft {
+    piece: Piece,
+    surface: String,
+    form: String,
+    cands: Vec<Cand>,
+    source: OtaSource,
+    level: OtaLevel,
+    ocr: WordLevel,
+    assigned: bool,
+    head: Option<HeadInfo>,
+}
+
+impl Draft {
+    fn new(text: &str, piece: &Piece, ocr: WordLevel) -> Draft {
+        let surface = text[piece.start..piece.end].to_string();
+        let form = match piece.kind {
+            Kind::Word => key_form(&fold_presentation_forms(&surface)),
+            _ => surface.clone(),
+        };
+        Draft {
+            piece: *piece,
+            surface,
+            form,
+            cands: Vec::new(),
+            source: OtaSource::Rule,
+            level: OtaLevel::Guess,
+            ocr,
+            assigned: false,
+            head: None,
+        }
+    }
+
+    fn set(&mut self, source: OtaSource, level: OtaLevel, cands: Vec<Cand>) {
+        self.source = source;
+        self.level = level;
+        self.cands = cands;
+        self.assigned = true;
+    }
+
+    fn is_arabic_word(&self) -> bool {
+        self.piece.kind == Kind::Word && self.surface.chars().any(is_arabic_letter)
+    }
+
+    fn into_token(self, index: usize) -> OtaToken {
+        let mut level = self.level;
+        if self.ocr != WordLevel::Ok {
+            level = level.max(OtaLevel::Check);
+        }
+        OtaToken {
+            index: index as u32,
+            src_start: self.piece.start16,
+            src_end: self.piece.end16,
+            form: self.form,
+            latin: self.cands.into_iter().map(|c| c.c).collect(),
+            chosen: 0,
+            source: self.source,
+            level,
+            ocr_level: self.ocr,
+        }
+    }
+}
+
+/// Reads every token outside a quotation, layer by layer.
+fn read_words(lex: &Lexicon, user: &UserLexicon, drafts: &mut [Draft]) {
+    for d in drafts.iter_mut() {
+        match d.piece.kind {
+            Kind::Number => {
+                let text = latin_number(&d.surface);
+                d.set(OtaSource::Number, OtaLevel::Ok, vec![plain(text, 1.0)]);
+            }
+            Kind::Punct => {
+                let text = latin_punct(&d.surface);
+                d.set(OtaSource::Punct, OtaLevel::Ok, vec![plain(text, 1.0)]);
+            }
+            Kind::Word if d.ocr == WordLevel::Unreadable => {
+                // No reading is made up for a word the recognizer could not read.
+                d.set(OtaSource::Rule, OtaLevel::Check, Vec::new());
+            }
+            Kind::Word if !d.is_arabic_word() => {
+                let surface = d.surface.clone();
+                d.set(OtaSource::Quote, OtaLevel::Ok, vec![plain(surface, 1.0)]);
+            }
+            Kind::Word => {
+                if let Some(latin) = user
+                    .get(&pack_key(&d.surface))
+                    .and_then(|e| e.latin.clone())
+                    && !latin.trim().is_empty()
+                {
+                    d.set(OtaSource::User, OtaLevel::Ok, vec![plain(latin, 1.0)]);
+                }
+            }
+        }
+    }
+    let mut i = 0;
+    while i < drafts.len() {
+        if drafts[i].assigned {
+            i += 1;
+            continue;
+        }
+        let run_end = (i..drafts.len())
+            .find(|&j| drafts[j].assigned)
+            .unwrap_or(drafts.len());
+        let forms: Vec<&str> = drafts[i..run_end]
+            .iter()
+            .map(|d| d.surface.as_str())
+            .collect();
+        if let Some((n, records)) = lex.phrase(&forms) {
+            read_phrase(lex, &mut drafts[i..i + n], records);
+            i += n;
+            continue;
+        }
+        read_word(lex, &mut drafts[i]);
+        i += 1;
+    }
+}
+
+/// Spreads a fixed phrase's readings over its words: the reading's i-th
+/// space-separated part goes to the i-th word; a reading with another part
+/// count goes whole to the first word and the others show nothing.
+fn read_phrase(lex: &Lexicon, words: &mut [Draft], records: &[LexRecord]) {
+    let shares = shares(records);
+    let level = lexicon_level(&shares, records.first().is_some_and(|r| r.unverified));
+    let n = words.len();
+    let mut per_word: Vec<Vec<Cand>> = vec![Vec::new(); n];
+    for (record, share) in records.iter().zip(&shares) {
+        let reading = &record.latin[0];
+        let parts: Vec<&str> = reading.split_whitespace().collect();
+        for (k, list) in per_word.iter_mut().enumerate() {
+            let part = if parts.len() == n {
+                parts[k].to_string()
+            } else if k == 0 {
+                reading.clone()
+            } else {
+                String::new()
+            };
+            let mut cand = plain(part, *share);
+            cand.c.lex_id = lex.record_id(record);
+            cand.unverified = record.unverified;
+            list.push(cand);
+        }
+    }
+    for (d, cands) in words.iter_mut().zip(per_word) {
+        let cands = merge(cands);
+        let level = level.max(chosen_cap(&cands));
+        d.set(OtaSource::Lexicon, level, cands);
+    }
+}
+
+fn read_word(lex: &Lexicon, d: &mut Draft) {
+    let mask = gaf_mask(&d.surface);
+    if let Some((kind, records)) = lex.lookup(&d.surface) {
+        let records = fitting(records, mask);
+        if !records.is_empty() {
+            let shares = shares(&records);
+            let mut cands = Vec::new();
+            for (record, share) in records.iter().zip(&shares) {
+                for (k, reading) in record.latin.iter().enumerate() {
+                    let mut cand = plain(reading.clone(), if k == 0 { *share } else { 0.0 });
+                    cand.c.lex_id = lex.record_id(record);
+                    cand.unverified = record.unverified;
+                    cands.push(cand);
+                }
+            }
+            let cands = merge(cands);
+            let mut level =
+                lexicon_level(&cands.iter().map(|c| c.c.score).collect::<Vec<_>>(), false)
+                    .max(chosen_cap(&cands));
+            if kind == LexMatch::Fallback {
+                // A respelled key may belong to another word.
+                level = level.max(OtaLevel::Check);
+            } else {
+                let best = records[0];
+                d.head = Some(HeadInfo {
+                    origin: best.origin,
+                    harmony: best.harmony,
+                    unwritten_ending: !pack_key(&d.surface)
+                        .ends_with(['ا', 'آ', 'و', 'ی', 'ه', 'ئ', 'ء']),
+                });
+            }
+            d.set(OtaSource::Lexicon, level, cands);
+            return;
+        }
+    }
+    let key = pack_key(&d.surface);
+    let found = analyses(lex, &key, mask);
+    if !found.is_empty() {
+        let mut texts: Vec<&Analysis> = Vec::new();
+        for a in &found {
+            if !texts.iter().any(|t| t.text == a.text) {
+                texts.push(a);
+            }
+        }
+        let share = 1.0 / texts.len() as f32;
+        let ok = texts.len() == 1 && texts[0].stem_level == OtaLevel::Ok;
+        let cands: Vec<Cand> = texts
+            .iter()
+            .take(MAX_CANDIDATES)
+            .map(|a| Cand {
+                c: OtaCandidate {
+                    text: a.text.clone(),
+                    score: share,
+                    stem: Some(a.stem.clone()),
+                    suffixes: a.suffixes.clone(),
+                    lex_id: a.lex_id,
+                },
+                unverified: false,
+            })
+            .collect();
+        let level = if ok { OtaLevel::Ok } else { OtaLevel::Check };
+        d.set(OtaSource::Morph, level, cands);
+        return;
+    }
+    let readings = rule_readings(&d.surface);
+    let share = 1.0 / readings.len().max(1) as f32;
+    let cands = readings.into_iter().map(|r| plain(r, share)).collect();
+    d.set(OtaSource::Rule, OtaLevel::Guess, cands);
+}
+
+/// Records whose headword fits the word's `گ` letters; a printed `گ` never
+/// matches a `ک` headword.
+fn fitting(records: &[LexRecord], mask: u8) -> Vec<&LexRecord> {
+    records.iter().filter(|r| r.fits_gaf(mask)).collect()
+}
+
+/// `freq_i / Σ freq`; equal shares when every frequency is zero.
+fn shares<R: std::borrow::Borrow<LexRecord>>(records: &[R]) -> Vec<f32> {
+    let total: f64 = records.iter().map(|r| f64::from(r.borrow().freq)).sum();
+    records
+        .iter()
+        .map(|r| {
+            if total > 0.0 {
+                (f64::from(r.borrow().freq) / total) as f32
+            } else {
+                1.0 / records.len() as f32
+            }
+        })
+        .collect()
+}
+
+/// OK for a single candidate or a best share of at least [`OK_SHARE`],
+/// CHECK otherwise or when `unverified`.
+fn lexicon_level(scores: &[f32], unverified: bool) -> OtaLevel {
+    let live = scores.iter().filter(|&&s| s > 0.0).count();
+    let best = scores.iter().copied().fold(0.0f32, f32::max);
+    if unverified || (live > 1 && best < OK_SHARE) {
+        OtaLevel::Check
+    } else {
+        OtaLevel::Ok
+    }
+}
+
+/// CHECK when the best candidate's record is marked unverified.
+fn chosen_cap(cands: &[Cand]) -> OtaLevel {
+    if cands.first().is_some_and(|c| c.unverified) {
+        OtaLevel::Check
+    } else {
+        OtaLevel::Ok
+    }
+}
+
+/// Joins candidates with the same text (adding their scores, keeping the
+/// first one's record), then sorts by score, best first; ties keep pack
+/// order.
+fn merge(cands: Vec<Cand>) -> Vec<Cand> {
+    let mut out: Vec<Cand> = Vec::new();
+    for c in cands {
+        if let Some(seen) = out.iter_mut().find(|o| o.c.text == c.c.text) {
+            seen.c.score += c.c.score;
+            seen.unverified &= c.unverified;
+        } else {
+            out.push(c);
+        }
+    }
+    out.sort_by(|a, b| b.c.score.total_cmp(&a.c.score));
+    out
+}
+
+/// Offers the izafet ending on a headword followed by another headword when
+/// both come from Arabic, Persian or a mix and the first ends in a consonant
+/// letter: every reading gets an "-ı/-i/-u/-ü" twin scored
+/// [`IZAFET_FACTOR`] times its own, then the scores are shared out again.
+/// The plain reading stays first; the token becomes CHECK.
+fn add_izafet(drafts: &mut [Draft]) {
+    let foreign = |o: Origin| matches!(o, Origin::Ar | Origin::Fa | Origin::Mix);
+    for i in 0..drafts.len().saturating_sub(1) {
+        let (Some(a), Some(b)) = (drafts[i].head, drafts[i + 1].head) else {
+            continue;
+        };
+        if drafts[i].source != OtaSource::Lexicon
+            || drafts[i + 1].source != OtaSource::Lexicon
+            || !foreign(a.origin)
+            || !foreign(b.origin)
+            || !a.unwritten_ending
+        {
+            continue;
+        }
+        let d = &mut drafts[i];
+        let mut cands = d.cands.clone();
+        for c in &d.cands {
+            let mut twin = c.clone();
+            twin.c.text = izafet_text(&c.c.text, a.harmony);
+            twin.c.score *= IZAFET_FACTOR;
+            cands.push(twin);
+        }
+        let total: f32 = cands.iter().map(|c| c.c.score).sum();
+        if total > 0.0 {
+            for c in &mut cands {
+                c.c.score /= total;
+            }
+        }
+        d.cands = merge(cands);
+        d.level = d.level.max(OtaLevel::Check);
+    }
+}
+
+fn izafet_text(reading: &str, harmony: Harmony) -> String {
+    let vowel = Vowel::of(reading, harmony);
+    let buffer = if reading.ends_with(is_latin_vowel) {
+        "y"
+    } else {
+        ""
+    };
+    format!("{reading}-{buffer}{}", vowel.narrow())
+}
+
+/// Vowel class that decides suffix vowels: front/back and rounded or not.
+#[derive(Debug, Clone, Copy)]
+struct Vowel {
+    back: bool,
+    round: bool,
+}
+
+impl Vowel {
+    /// From the last vowel of `latin`; a record's back/front mark wins over
+    /// the letters (Arabic loans such as saat, hayal take front suffixes).
+    fn of(latin: &str, harmony: Harmony) -> Vowel {
+        let last = latin.chars().rev().find(|&c| is_latin_vowel(c));
+        let (back, round) = match last.map(|c| c.to_lowercase().next().unwrap_or(c)) {
+            Some('a' | 'â' | 'ı') => (true, false),
+            Some('o' | 'u' | 'û') => (true, true),
+            Some('ö' | 'ü') => (false, true),
+            _ => (false, false),
+        };
+        let back = match harmony {
+            Harmony::Back => true,
+            Harmony::Front => false,
+            Harmony::Unknown => back,
+        };
+        Vowel { back, round }
+    }
+
+    fn wide(self) -> char {
+        if self.back { 'a' } else { 'e' }
+    }
+
+    fn narrow(self) -> char {
+        match (self.back, self.round) {
+            (true, false) => 'ı',
+            (false, false) => 'i',
+            (true, true) => 'u',
+            (false, true) => 'ü',
+        }
+    }
+}
+
+fn is_latin_vowel(c: char) -> bool {
+    matches!(
+        c,
+        'a' | 'e'
+            | 'ı'
+            | 'i'
+            | 'o'
+            | 'ö'
+            | 'u'
+            | 'ü'
+            | 'â'
+            | 'î'
+            | 'û'
+            | 'A'
+            | 'E'
+            | 'I'
+            | 'İ'
+            | 'O'
+            | 'Ö'
+            | 'U'
+            | 'Ü'
+            | 'Â'
+            | 'Î'
+            | 'Û'
+    )
+}
+
+/// One stem + suffix reading of a word.
+#[derive(Debug, Clone)]
+struct Analysis {
+    stem_letters: usize,
+    stem_freq: u16,
+    text: String,
+    stem: String,
+    suffixes: Vec<String>,
+    lex_id: Option<u32>,
+    stem_level: OtaLevel,
+}
+
+/// Every reading of `key` as a headword stem (at least
+/// [`MIN_STEM_LETTERS`] letters, exact key only) followed by a chain of up
+/// to [`MAX_SUFFIXES`] suffixes. A suffix may follow the stem, or a suffix
+/// whose slot its `after` list names. Sorted by longer stem, then fewer
+/// suffixes, then stem frequency.
+fn analyses(lex: &Lexicon, key: &str, mask: u8) -> Vec<Analysis> {
+    let letters: Vec<char> = key.chars().collect();
+    let table: Vec<(Vec<char>, &Suffix)> = lex
+        .suffixes()
+        .iter()
+        .map(|s| (pack_key(&s.arabic).chars().collect(), s))
+        .filter(|(k, _): &(Vec<char>, &Suffix)| !k.is_empty())
+        .collect();
+    let mut out = Vec::new();
+    for cut in (MIN_STEM_LETTERS..letters.len()).rev() {
+        let stem: String = letters[..cut].iter().collect();
+        let Some((LexMatch::Exact, records)) = lex.lookup(&stem) else {
+            continue;
+        };
+        let kafs = letters[..cut]
+            .iter()
+            .filter(|&&c| c == '\u{06A9}')
+            .count()
+            .min(8);
+        let stem_mask = if kafs >= 8 {
+            mask
+        } else {
+            mask & ((1u8 << kafs) - 1)
+        };
+        let records = fitting(records, stem_mask);
+        if records.is_empty() {
+            continue;
+        }
+        let mut chains = Vec::new();
+        suffix_chains(&letters[cut..], None, &table, &mut Vec::new(), &mut chains);
+        if chains.is_empty() {
+            continue;
+        }
+        let stem_shares = shares(&records);
+        let stem_level = lexicon_level(&stem_shares, records[0].unverified);
+        for record in &records {
+            for chain in &chains {
+                let stem_text = record.latin[0].clone();
+                let mut vowel = Vowel::of(&stem_text, record.harmony);
+                let mut text = stem_text.clone();
+                let mut forms = Vec::new();
+                for s in chain {
+                    let form = pick_form(s, vowel, &text);
+                    text.push_str(&form);
+                    if form.chars().any(is_latin_vowel) {
+                        vowel = Vowel::of(&form, Harmony::Unknown);
+                    }
+                    forms.push(form);
+                }
+                out.push(Analysis {
+                    stem_letters: cut,
+                    stem_freq: record.freq,
+                    text,
+                    stem: stem_text,
+                    suffixes: forms,
+                    lex_id: lex.record_id(record),
+                    stem_level,
+                });
+                if out.len() >= MAX_ANALYSES {
+                    break;
+                }
+            }
+        }
+    }
+    out.sort_by(|a, b| {
+        b.stem_letters
+            .cmp(&a.stem_letters)
+            .then(a.suffixes.len().cmp(&b.suffixes.len()))
+            .then(b.stem_freq.cmp(&a.stem_freq))
+    });
+    out
+}
+
+fn suffix_chains<'a>(
+    rest: &[char],
+    prev_slot: Option<u8>,
+    table: &[(Vec<char>, &'a Suffix)],
+    chain: &mut Vec<&'a Suffix>,
+    out: &mut Vec<Vec<&'a Suffix>>,
+) {
+    if rest.is_empty() {
+        out.push(chain.clone());
+        return;
+    }
+    if chain.len() >= MAX_SUFFIXES || out.len() >= MAX_ANALYSES {
+        return;
+    }
+    for (letters, suffix) in table {
+        let allowed = prev_slot.is_none_or(|p| suffix.after.contains(&p));
+        if allowed && rest.starts_with(letters) {
+            chain.push(suffix);
+            suffix_chains(&rest[letters.len()..], Some(suffix.slot), table, chain, out);
+            chain.pop();
+        }
+    }
+}
+
+/// The Latin form of `suffix` after `before`: the vowel class of the stem
+/// or the previous suffix picks a/e (A2) or ı/i/u/ü (I4); after a vowel a
+/// form without a leading vowel is preferred (-m, -n), after a consonant
+/// one with it (-ım); after a voiceless consonant a t-/ç- form, otherwise
+/// d-/c-.
+fn pick_form(suffix: &Suffix, vowel: Vowel, before: &str) -> String {
+    let want = match suffix.harmony {
+        SuffixHarmony::A2 => Some(vowel.wide()),
+        SuffixHarmony::I4 => Some(vowel.narrow()),
+        SuffixHarmony::None => None,
+    };
+    let mut forms: Vec<&String> = suffix
+        .latin
+        .iter()
+        .filter(|f| match (want, f.chars().find(|&c| is_latin_vowel(c))) {
+            (Some(w), Some(v)) => v == w,
+            _ => true,
+        })
+        .collect();
+    let starts_vowel = |f: &&String| f.chars().next().is_some_and(is_latin_vowel);
+    let after_vowel = before.chars().last().is_some_and(is_latin_vowel);
+    let preferred: Vec<&String> = forms
+        .iter()
+        .copied()
+        .filter(|f| starts_vowel(f) != after_vowel)
+        .collect();
+    if !preferred.is_empty() {
+        forms = preferred;
+    }
+    let voiceless = before
+        .chars()
+        .last()
+        .is_some_and(|c| matches!(c, 'ç' | 'f' | 'h' | 'k' | 'p' | 's' | 'ş' | 't'));
+    let voiced: Vec<&String> = forms
+        .iter()
+        .copied()
+        .filter(|f| match f.chars().next() {
+            Some('t' | 'ç') => voiceless,
+            Some('d' | 'c') => !voiceless,
+            _ => true,
+        })
+        .collect();
+    if !voiced.is_empty() {
+        forms = voiced;
+    }
+    forms.first().map_or_else(String::new, |f| (*f).clone())
+}
+
+/// Letter-rule readings, at most [`MAX_CANDIDATES`], distinct, in this
+/// order: unwritten vowels as a/e, as ı/i, then both again with the second
+/// reading of و (o/ö for u/ü) and ی (ı↔i). A word with any of ق ص ض ط ظ غ
+/// خ takes back vowels, otherwise front ones.
+fn rule_readings(word: &str) -> Vec<String> {
+    let letters: Vec<char> = key_form(&fold_presentation_forms(word))
+        .chars()
+        .map(|c| match c {
+            '\u{06C0}' | '\u{0629}' => 'ه',
+            '\u{0623}' | '\u{0625}' | '\u{0671}' => 'ا',
+            '\u{0763}' => 'ڭ',
+            c => c,
+        })
+        .filter(|&c| is_arabic_letter(c))
+        .collect();
+    let back = letters
+        .iter()
+        .any(|c| matches!(c, 'ق' | 'ص' | 'ض' | 'ط' | 'ظ' | 'غ' | 'خ'));
+    let mut out: Vec<String> = Vec::new();
+    for (wide, second) in [(true, false), (false, false), (true, true), (false, true)] {
+        let reading = rule_reading(&letters, back, wide, second);
+        if !reading.is_empty() && !out.contains(&reading) {
+            out.push(reading);
+        }
+    }
+    if out.is_empty() {
+        out.push(String::new());
+    }
+    out
+}
+
+fn rule_reading(letters: &[char], back: bool, wide: bool, second: bool) -> String {
+    let inserted = match (wide, back) {
+        (true, true) => 'a',
+        (true, false) => 'e',
+        (false, true) => 'ı',
+        (false, false) => 'i',
+    };
+    let (u_vowel, o_vowel) = if back { ('u', 'o') } else { ('ü', 'ö') };
+    let (i_vowel, i_other) = if back { ('ı', 'i') } else { ('i', 'ı') };
+    let mut out = String::new();
+    // Whether the last sound written is a consonant, so the next consonant
+    // needs an unwritten vowel before it.
+    let mut after_consonant = false;
+    let mut after_vowel_letter = false;
+    let last = letters.len().saturating_sub(1);
+    for (i, &c) in letters.iter().enumerate() {
+        let next = letters.get(i + 1).copied();
+        let vowel = |out: &mut String, v: char| {
+            out.push(v);
+        };
+        match c {
+            'ا' | 'آ' => {
+                if i == 0 && matches!(next, Some('و' | 'ی')) {
+                    after_consonant = false;
+                    after_vowel_letter = false;
+                    continue;
+                }
+                vowel(&mut out, if i == 0 { inserted } else { 'a' });
+                after_consonant = false;
+                after_vowel_letter = true;
+                continue;
+            }
+            'ع' if i == 0 => {
+                vowel(&mut out, inserted);
+                after_consonant = false;
+                after_vowel_letter = true;
+                continue;
+            }
+            'و' if i > 0 && !after_vowel_letter => {
+                vowel(&mut out, if second { o_vowel } else { u_vowel });
+                after_consonant = false;
+                after_vowel_letter = true;
+                continue;
+            }
+            'ی' if i > 0 && (!after_vowel_letter || i == last) => {
+                vowel(&mut out, if second { i_other } else { i_vowel });
+                after_consonant = false;
+                after_vowel_letter = true;
+                continue;
+            }
+            'ه' if i > 0 && i == last => {
+                vowel(&mut out, if back { 'a' } else { 'e' });
+                after_consonant = false;
+                after_vowel_letter = true;
+                continue;
+            }
+            'ء' if i == last => continue,
+            _ => {}
+        }
+        let sound = match c {
+            'ب' => "b",
+            'پ' => "p",
+            'ت' => "t",
+            'ث' => "s",
+            'ج' => "c",
+            'چ' => "ç",
+            'ح' | 'خ' | 'ه' => "h",
+            'د' => "d",
+            'ذ' | 'ز' | 'ض' | 'ظ' => "z",
+            'ر' => "r",
+            'ژ' => "j",
+            'س' | 'ص' => "s",
+            'ش' => "ş",
+            'ط' => "t",
+            'غ' if i == 0 => "g",
+            'غ' => "ğ",
+            'ف' => "f",
+            'ق' | 'ک' => "k",
+            'گ' => "g",
+            'ڭ' => "n",
+            'ل' => "l",
+            'م' => "m",
+            'ن' => "n",
+            'و' | 'ۋ' => "v",
+            'ی' => "y",
+            'ع' | 'ء' | 'ئ' | 'ؤ' => "'",
+            _ => "",
+        };
+        if sound.is_empty() {
+            continue;
+        }
+        if after_consonant && sound != "'" {
+            out.push(inserted);
+        }
+        out.push_str(sound);
+        after_consonant = true;
+        after_vowel_letter = false;
+    }
+    out
+}
+
+fn latin_number(surface: &str) -> String {
+    surface
+        .chars()
+        .map(|c| match c {
+            '\u{0660}'..='\u{0669}' => char::from(b'0' + (c as u32 - 0x0660) as u8),
+            '\u{06F0}'..='\u{06F9}' => char::from(b'0' + (c as u32 - 0x06F0) as u8),
+            '٫' => ',',
+            '٬' => '.',
+            c => c,
+        })
+        .collect()
+}
+
+fn latin_punct(surface: &str) -> String {
+    surface
+        .chars()
+        .map(|c| match c {
+            '،' => ',',
+            '؛' => ';',
+            '؟' => '?',
+            '۔' => '.',
+            '٪' => '%',
+            c => c,
+        })
+        .collect()
+}
+
+/// Makes `text` the token's chosen reading: an equal candidate is selected,
+/// another text goes first. The token becomes the user's, OK.
+fn apply_override(t: &mut OtaToken, text: &str) {
+    if let Some(i) = t.latin.iter().position(|c| c.text == text) {
+        t.chosen = i as u32;
+    } else {
+        t.latin.insert(
+            0,
+            OtaCandidate {
+                text: text.to_string(),
+                score: 1.0,
+                stem: None,
+                suffixes: Vec::new(),
+                lex_id: None,
+            },
+        );
+        t.latin.truncate(MAX_CANDIDATES);
+        t.chosen = 0;
+    }
+    t.source = OtaSource::User;
+    t.level = OtaLevel::Ok;
+}
+
+/// What a token shows in the Latin layer: its chosen reading, or the
+/// placeholder for an unreadable word without one.
+fn shown(t: &OtaToken, placeholder: &str) -> String {
+    match t.latin.get(t.chosen as usize) {
+        Some(c) => c.text.clone(),
+        None if t.ocr_level == WordLevel::Unreadable => placeholder.to_string(),
+        None => String::new(),
+    }
+}
+
+fn closes(s: &str) -> bool {
+    matches!(
+        s,
+        "," | ";" | "?" | "." | ":" | "!" | ")" | "]" | "»" | "”" | "’" | "%" | "…"
+    )
+}
+
+fn opens(s: &str) -> bool {
+    matches!(s, "(" | "[" | "«" | "“" | "‘")
+}
+
+/// Joins token texts into a layer text with one range per token. A quoted
+/// sentence keeps the original gaps; otherwise a gap with whitespace is one
+/// space, except before closing and after opening punctuation, and a token
+/// that shows nothing adds no space. The first word of the sentence (when
+/// no number precedes it) starts with a capital, by Turkish rules.
+fn render(
+    text: &str,
+    pieces: &[Piece],
+    tokens: &[OtaToken],
+    texts: &[String],
+    verbatim: bool,
+) -> (String, Vec<TextRange>) {
+    let mut out = String::new();
+    let mut len16 = 0u32;
+    let mut ranges = Vec::with_capacity(texts.len());
+    let mut prev: Option<(usize, &str)> = None;
+    for (i, shown) in texts.iter().enumerate() {
+        if let Some((prev_end, prev_text)) = prev
+            && !shown.is_empty()
+        {
+            let gap = &text[prev_end..pieces[i].start];
+            let sep = if verbatim {
+                gap
+            } else if gap.chars().any(char::is_whitespace) && !closes(shown) && !opens(prev_text) {
+                " "
+            } else {
+                ""
+            };
+            out.push_str(sep);
+            len16 += sep.encode_utf16().count() as u32;
+        }
+        let start = len16;
+        out.push_str(shown);
+        len16 += shown.encode_utf16().count() as u32;
+        ranges.push(TextRange {
+            token: i as u32,
+            start,
+            end: len16,
+        });
+        if !shown.is_empty() {
+            prev = Some((pieces[i].end, shown.as_str()));
+        }
+    }
+    if !verbatim {
+        capitalize_start(&mut out, tokens, &ranges);
+    }
+    (out, ranges)
+}
+
+fn capitalize_start(out: &mut String, tokens: &[OtaToken], ranges: &[TextRange]) {
+    let Some((t, r)) = tokens
+        .iter()
+        .zip(ranges)
+        .find(|(t, r)| t.source != OtaSource::Punct && r.end > r.start)
+    else {
+        return;
+    };
+    let word = matches!(
+        t.source,
+        OtaSource::Lexicon | OtaSource::Morph | OtaSource::Rule | OtaSource::User
+    );
+    if !word || t.latin.is_empty() {
+        return;
+    }
+    let byte = out
+        .char_indices()
+        .scan(0u32, |u, (b, c)| {
+            let at = *u;
+            *u += c.len_utf16() as u32;
+            Some((at, b, c))
+        })
+        .find(|&(at, _, _)| at == r.start);
+    let Some((_, b, c)) = byte else {
+        return;
+    };
+    let upper = match c {
+        'i' => 'İ',
+        'ı' => 'I',
+        c => {
+            let mut up = c.to_uppercase();
+            match (up.next(), up.next()) {
+                (Some(u), None) if u.len_utf16() == c.len_utf16() => u,
+                _ => return,
+            }
+        }
+    };
+    out.replace_range(b..b + c.len_utf8(), upper.encode_utf8(&mut [0; 4]));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ota::engine::OtaEngine;
+    use crate::ota::lexicon::{
+        Harmony, LexRecord, ManifestInput, Origin, SourceInfo, parse_suffixes, write_pack,
+    };
+    use std::path::PathBuf;
+    use std::sync::Arc;
+
+    fn rec(latin: &str, origin: Origin, harmony: Harmony, freq: u16) -> LexRecord {
+        LexRecord {
+            latin: vec![latin.to_string()],
+            latin_scholarly: None,
+            pos: None,
+            origin,
+            harmony,
+            freq,
+            modern: vec![],
+            gloss: String::new(),
+            source_ids: vec![0],
+            safe_replace: false,
+            unverified: false,
+            gaf_mask: 0,
+        }
+    }
+
+    struct Pack(PathBuf);
+
+    impl Drop for Pack {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    /// A small pack with the shipped suffix table.
+    fn engine() -> (Pack, Arc<OtaEngine>) {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        static N: AtomicUsize = AtomicUsize::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "ota-translit-{}-{}",
+            std::process::id(),
+            N.fetch_add(1, Ordering::SeqCst)
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        let e = |w: &str, r: LexRecord| (w.to_string(), r);
+        let mut nama = rec("name", Origin::Fa, Harmony::Unknown, 50);
+        nama.unverified = true;
+        let entries = vec![
+            e("کتاب", rec("kitap", Origin::Ar, Harmony::Unknown, 100)),
+            e("او", rec("ev", Origin::Tr, Harmony::Unknown, 100)),
+            e("ساعت", rec("saat", Origin::Ar, Harmony::Front, 100)),
+            e("خیال", rec("hayal", Origin::Ar, Harmony::Front, 100)),
+            e("قلم", rec("kalem", Origin::Ar, Harmony::Unknown, 600)),
+            e("قلم", rec("kalam", Origin::Ar, Harmony::Unknown, 400)),
+            e("دولت", rec("devlet", Origin::Ar, Harmony::Unknown, 100)),
+            e("علیه", rec("aliyye", Origin::Ar, Harmony::Unknown, 100)),
+            e("ایش", rec("iş", Origin::Tr, Harmony::Unknown, 100)),
+            e("نامه", nama),
+        ];
+        let phrases = vec![(
+            vec!["دولت".to_string(), "علیه".to_string()],
+            rec("devlet-i aliyye", Origin::Mix, Harmony::Unknown, 100),
+        )];
+        let table = std::fs::read_to_string(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../../tools/ota/suffixes.tsv"
+        ))
+        .expect("shipped suffix table");
+        let suffixes = parse_suffixes(&table).unwrap();
+        let manifest = ManifestInput {
+            version: "test-1".to_string(),
+            created: "2026-12-25T00:00:00Z".to_string(),
+            license: "CC-BY-SA-4.0".to_string(),
+            attribution: "Test".to_string(),
+            sources: vec![SourceInfo {
+                name: "Test".to_string(),
+                license: "CC-BY-SA-4.0".to_string(),
+                url: "https://example.org".to_string(),
+                sha256: "00".repeat(32),
+            }],
+            extra_files: vec![],
+        };
+        write_pack(&entries, &phrases, &suffixes, &manifest, &dir).unwrap();
+        let engine = OtaEngine::open(dir.to_string_lossy().into_owned()).unwrap();
+        engine.set_placeholder("[okunamadı]".to_string());
+        (Pack(dir), engine)
+    }
+
+    fn run(engine: &OtaEngine, text: &str) -> OtaSentence {
+        engine.sentence(text.to_string(), vec![], vec![], false)
+    }
+
+    fn chosen(t: &OtaToken) -> &str {
+        t.latin
+            .get(t.chosen as usize)
+            .map_or("", |c| c.text.as_str())
+    }
+
+    fn utf16_slice(s: &str, start: u32, end: u32) -> String {
+        let units: Vec<u16> = s.encode_utf16().collect();
+        String::from_utf16(&units[start as usize..end as usize]).unwrap()
+    }
+
+    #[test]
+    fn single_lexicon_candidate_is_ok() {
+        let (_p, e) = engine();
+        let s = run(&e, "کتاب");
+        assert_eq!(s.tokens.len(), 1);
+        let t = &s.tokens[0];
+        assert_eq!(chosen(t), "kitap");
+        assert_eq!(t.source, OtaSource::Lexicon);
+        assert_eq!(t.level, OtaLevel::Ok);
+        assert_eq!(t.latin.len(), 1);
+        assert!(t.latin[0].lex_id.is_some());
+        assert_eq!(s.latin, "Kitap");
+    }
+
+    #[test]
+    fn close_candidates_are_check_with_options() {
+        let (_p, e) = engine();
+        let t = &run(&e, "قلم").tokens[0];
+        assert_eq!(t.level, OtaLevel::Check);
+        let texts: Vec<&str> = t.latin.iter().map(|c| c.text.as_str()).collect();
+        assert_eq!(texts, ["kalem", "kalam"]);
+        assert!((t.latin[0].score - 0.6).abs() < 1e-6);
+        assert!((t.latin[1].score - 0.4).abs() < 1e-6);
+        assert_eq!(t.chosen, 0);
+    }
+
+    #[test]
+    fn unverified_record_caps_at_check() {
+        let (_p, e) = engine();
+        let t = &run(&e, "نامه").tokens[0];
+        assert_eq!(chosen(t), "name");
+        assert_eq!(t.latin.len(), 1);
+        assert_eq!(t.level, OtaLevel::Check);
+    }
+
+    #[test]
+    fn user_entry_beats_lexicon() {
+        let (_p, e) = engine();
+        e.set_user_lexicon(vec![UserLexEntry {
+            form: "قلم".to_string(),
+            latin: Some("kalemlik".to_string()),
+            modern: None,
+        }]);
+        let t = &run(&e, "قلم").tokens[0];
+        assert_eq!(chosen(t), "kalemlik");
+        assert_eq!(t.source, OtaSource::User);
+        assert_eq!(t.level, OtaLevel::Ok);
+        // An entry that only gives a modern word leaves the Latin reading to the pack.
+        e.set_user_lexicon(vec![UserLexEntry {
+            form: "قلم".to_string(),
+            latin: None,
+            modern: Some("kalem".to_string()),
+        }]);
+        assert_eq!(run(&e, "قلم").tokens[0].source, OtaSource::Lexicon);
+    }
+
+    #[test]
+    fn morph_plural_harmony_back_and_front() {
+        let (_p, e) = engine();
+        let t = &run(&e, "کتابلر").tokens[0];
+        assert_eq!(chosen(t), "kitaplar");
+        assert_eq!(t.source, OtaSource::Morph);
+        assert_eq!(t.level, OtaLevel::Ok);
+        assert_eq!(t.latin[0].stem.as_deref(), Some("kitap"));
+        assert_eq!(t.latin[0].suffixes, ["lar"]);
+        let t = &run(&e, "اولر").tokens[0];
+        assert_eq!(chosen(t), "evler");
+        assert_eq!(t.source, OtaSource::Morph);
+    }
+
+    #[test]
+    fn arabic_root_harmony_exception() {
+        let (_p, e) = engine();
+        assert_eq!(chosen(&run(&e, "ساعتلر").tokens[0]), "saatler");
+        assert_eq!(chosen(&run(&e, "خیاللر").tokens[0]), "hayaller");
+    }
+
+    #[test]
+    fn izafet_candidate_is_check_and_penalized() {
+        let (_p, e) = engine();
+        let s = run(&e, "ساعت کتاب");
+        let t = &s.tokens[0];
+        assert_eq!(t.level, OtaLevel::Check);
+        assert_eq!(chosen(t), "saat");
+        let izafet = t
+            .latin
+            .iter()
+            .find(|c| c.text == "saat-i")
+            .expect("izafet option");
+        assert!((izafet.score / t.latin[0].score - 0.6).abs() < 1e-5);
+        assert_eq!(s.tokens[1].level, OtaLevel::Ok);
+        // No izafet before a word that is not in the pack: its origin is unknown.
+        let s = run(&e, "ساعت قورتلش");
+        assert!(s.tokens[0].latin.iter().all(|c| !c.text.contains('-')));
+        assert_eq!(s.tokens[0].level, OtaLevel::Ok);
+    }
+
+    #[test]
+    fn fixed_phrase_beats_izafet() {
+        let (_p, e) = engine();
+        let s = run(&e, "دولت علیه");
+        assert_eq!(s.tokens.len(), 2);
+        assert_eq!(chosen(&s.tokens[0]), "devlet-i");
+        assert_eq!(chosen(&s.tokens[1]), "aliyye");
+        for t in &s.tokens {
+            assert_eq!(t.level, OtaLevel::Ok);
+            assert_eq!(t.source, OtaSource::Lexicon);
+        }
+        assert_eq!(s.latin, "Devlet-i aliyye");
+    }
+
+    #[test]
+    fn rule_fallback_is_guess_with_max_four() {
+        let (_p, e) = engine();
+        for word in ["قورتلش", "سوزلکی", "سنه", "ب"] {
+            let t = &run(&e, word).tokens[0];
+            assert_eq!(t.source, OtaSource::Rule, "{word}");
+            assert_eq!(t.level, OtaLevel::Guess, "{word}");
+            assert!((1..=4).contains(&t.latin.len()), "{word}: {:?}", t.latin);
+            let mut texts: Vec<&str> = t.latin.iter().map(|c| c.text.as_str()).collect();
+            texts.dedup();
+            assert_eq!(texts.len(), t.latin.len(), "{word}");
+            let sum: f32 = t.latin.iter().map(|c| c.score).sum();
+            assert!((sum - 1.0).abs() < 1e-5);
+        }
+        let t = &run(&e, "سوزلکی").tokens[0];
+        assert_eq!(t.latin.len(), 4);
+        // Back letters (ق) give back vowels; none give front ones.
+        assert_eq!(chosen(&run(&e, "قرت").tokens[0]), "karat");
+        assert_eq!(chosen(&run(&e, "سنه").tokens[0]), "sene");
+    }
+
+    #[test]
+    fn numbers_and_punctuation_converted() {
+        let (_p, e) = engine();
+        let s = run(&e, "سنه ١٣٢٦ ، کتاب ؟ ۱۲ ؛ قلم ۔");
+        let kinds: Vec<OtaSource> = s.tokens.iter().map(|t| t.source).collect();
+        assert_eq!(
+            kinds,
+            [
+                OtaSource::Rule,
+                OtaSource::Number,
+                OtaSource::Punct,
+                OtaSource::Lexicon,
+                OtaSource::Punct,
+                OtaSource::Number,
+                OtaSource::Punct,
+                OtaSource::Lexicon,
+                OtaSource::Punct,
+            ]
+        );
+        let texts: Vec<&str> = s.tokens.iter().map(chosen).collect();
+        assert_eq!(
+            texts,
+            ["sene", "1326", ",", "kitap", "?", "12", ";", "kalem", "."]
+        );
+        assert_eq!(s.latin, "Sene 1326, kitap? 12; kalem.");
+        assert!(s.tokens[1].level == OtaLevel::Ok && s.tokens[2].level == OtaLevel::Ok);
+    }
+
+    const AYAH: &str = "قال رسول الله صلى الله عليه وسلم إنما الأعمال بالنيات";
+
+    #[test]
+    fn quote_sentence_not_transcribed() {
+        let (_p, e) = engine();
+        let s = run(&e, AYAH);
+        assert_eq!(s.quote, QuoteKind::Arabic);
+        assert_eq!(s.latin, AYAH);
+        assert!(s.tokens.iter().all(|t| t.source == OtaSource::Quote));
+        assert_eq!(s.tokens.len(), 10);
+    }
+
+    #[test]
+    fn quote_off_transcribes() {
+        let (_p, e) = engine();
+        let s = e.sentence(AYAH.to_string(), vec![], vec![], true);
+        assert_eq!(s.quote, QuoteKind::Arabic);
+        assert!(s.tokens.iter().all(|t| t.source != OtaSource::Quote));
+        assert!(
+            !s.latin
+                .chars()
+                .any(|c| ('\u{0600}'..='\u{06FF}').contains(&c))
+        );
+    }
+
+    #[test]
+    fn unreadable_word_gets_placeholder_not_guess() {
+        let (_p, e) = engine();
+        let text = "کتاب قورتلش قلم";
+        let ocr = vec![
+            OcrWordSpan {
+                start: 0,
+                end: 4,
+                level: WordLevel::Ok,
+            },
+            OcrWordSpan {
+                start: 5,
+                end: 11,
+                level: WordLevel::Unreadable,
+            },
+            OcrWordSpan {
+                start: 12,
+                end: 15,
+                level: WordLevel::Check,
+            },
+        ];
+        let s = e.sentence(text.to_string(), ocr, vec![], false);
+        let t = &s.tokens[1];
+        assert_eq!(t.ocr_level, WordLevel::Unreadable);
+        assert!(t.latin.is_empty());
+        assert_ne!(t.level, OtaLevel::Guess);
+        assert_eq!(s.latin, "Kitap [okunamadı] kalem");
+        // An OCR check caps a lexicon reading at CHECK.
+        assert_eq!(s.tokens[2].ocr_level, WordLevel::Check);
+        assert_eq!(s.tokens[2].level, OtaLevel::Check);
+        assert_eq!(s.tokens[0].level, OtaLevel::Ok);
+    }
+
+    #[test]
+    fn overrides_replace_chosen_text() {
+        let (_p, e) = engine();
+        let over = |token, layer, text: &str| TokenOverride {
+            token,
+            layer,
+            text: text.to_string(),
+        };
+        let s = e.sentence(
+            "کتاب قلم".to_string(),
+            vec![],
+            vec![over(1, OtaLayerKind::Latin, "kalemi")],
+            false,
+        );
+        assert_eq!(chosen(&s.tokens[1]), "kalemi");
+        assert_eq!(s.tokens[1].source, OtaSource::User);
+        assert_eq!(s.tokens[1].level, OtaLevel::Ok);
+        assert_eq!(s.latin, "Kitap kalemi");
+        assert_eq!(s.modern, "Kitap kalemi");
+        // An override equal to a candidate selects it.
+        let s = e.sentence(
+            "قلم".to_string(),
+            vec![],
+            vec![over(0, OtaLayerKind::Latin, "kalam")],
+            false,
+        );
+        assert_eq!(s.tokens[0].latin.len(), 2);
+        assert_eq!(chosen(&s.tokens[0]), "kalam");
+        // A modern-layer override leaves the Latin layer as it was.
+        let s = e.sentence(
+            "کتاب قلم".to_string(),
+            vec![],
+            vec![over(0, OtaLayerKind::Modern, "yazı")],
+            false,
+        );
+        assert_eq!(s.latin, "Kitap kalem");
+        assert_eq!(s.modern, "Yazı kalem");
+        assert_eq!(chosen(&s.tokens[0]), "kitap");
+    }
+
+    #[test]
+    fn sentence_start_capitalized_with_turkish_i() {
+        let (_p, e) = engine();
+        assert_eq!(run(&e, "ایش کتاب").latin, "İş kitap");
+        // A number at the start is the sentence start: nothing is raised.
+        assert_eq!(run(&e, "١٣٢٦ ایش").latin, "1326 iş");
+    }
+
+    #[test]
+    fn ranges_cover_each_token_once() {
+        let (_p, e) = engine();
+        let text = "سنه ١٣٢٦ ، دولت علیه کتابلر ؟";
+        let s = run(&e, text);
+        for (layer, ranges) in [(&s.latin, &s.latin_ranges), (&s.modern, &s.modern_ranges)] {
+            assert_eq!(ranges.len(), s.tokens.len());
+            let mut last_end = 0;
+            for (i, r) in ranges.iter().enumerate() {
+                assert_eq!(r.token as usize, i);
+                assert!(r.start >= last_end && r.end >= r.start);
+                last_end = r.end;
+                let shown = utf16_slice(layer, r.start, r.end);
+                assert_eq!(shown.to_lowercase(), chosen(&s.tokens[i]).to_lowercase());
+            }
+        }
+        let mut src_end = 0;
+        for t in &s.tokens {
+            assert!(t.src_start >= src_end && t.src_end > t.src_start);
+            src_end = t.src_end;
+        }
+        assert_eq!(
+            utf16_slice(text, s.tokens[1].src_start, s.tokens[1].src_end),
+            "١٣٢٦"
+        );
+        assert!(s.modern_replaced.is_empty());
+    }
+
+    #[test]
+    fn same_input_same_output() {
+        let (_p, e) = engine();
+        let text = "سنه ١٣٢٦ ، ساعت کتاب قورتلش دولت علیه قلم اولر ؟";
+        let a = run(&e, text);
+        let b = run(&e, text);
+        assert_eq!(a, b);
+        let (_q, f) = engine();
+        assert_eq!(a, run(&f, text));
+    }
+
+    #[test]
+    fn engine_reports_version_and_hit_rate() {
+        let (_p, e) = engine();
+        assert_eq!(e.lexicon_version(), "test-1");
+        let words = ["کتاب", "کتابلر", "قورتلش", "قلم"]
+            .map(String::from)
+            .to_vec();
+        assert!((e.hit_rate(words) - 0.75).abs() < 1e-6);
+        assert_eq!(e.hit_rate(vec![]), 0.0);
+    }
+}

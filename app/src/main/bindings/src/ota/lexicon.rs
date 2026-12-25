@@ -304,6 +304,26 @@ impl Lexicon {
         self.memory_bytes
     }
 
+    /// Position of `record` in this pack's record list; `None` when `record`
+    /// is not one of this pack's records. Records handed out by
+    /// [`Lexicon::lookup`] and [`Lexicon::phrase`] are always found, so the
+    /// id names one reading for later look-ups (meaning, modern words).
+    pub fn record_id(&self, record: &LexRecord) -> Option<u32> {
+        let size = std::mem::size_of::<LexRecord>();
+        let offset =
+            (record as *const LexRecord as usize).checked_sub(self.records.as_ptr() as usize)?;
+        let index = offset / size;
+        if offset % size != 0 || index >= self.records.len() {
+            return None;
+        }
+        u32::try_from(index).ok()
+    }
+
+    /// Record `id` as returned by [`Lexicon::record_id`].
+    pub fn record(&self, id: u32) -> Option<&LexRecord> {
+        self.records.get(usize::try_from(id).ok()?)
+    }
+
     /// Records of one FST value. Every value was checked against the record
     /// count in `open_map`, so the range is always in bounds.
     fn range(&self, value: u64) -> &[LexRecord] {
