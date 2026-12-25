@@ -486,3 +486,11 @@ Kaynak: `.superpowers/sdd/2026-12-23-m3-m4-narration/` (defter, görev raporlar�
 - Yeşil kanıt: `LongProcessTextTest` 12/12; emulator-5560 (emülatör, cihaz değil) uzun metin testi açılış + çeviri + döndürme ile yeşil (son koşu: açılış 2,9 s, döndürme 1,8 s; metin diziliminde 100 ms üstü bekleme 0; eksik numara 2/913).
 - Bilgi: yüklü ana bilgisayarda (yük 20–120) açılış ve döndürmede 0,8–2,4 s ana iş parçacığı beklemeleri görüldü; örneklerin çoğu metin diziliminde değil. Biri 2 000 karakterlik parçanın dizilimindeydi. Gerçek süre Tab A9'da ölçülecek.
 - Tur (`~/OkumaHane-ekranlar/m5-m7/04-pano/duzeltme-1/`, yazı 1,3, Türkçe): tablet yatay ve dikey, telefon dikey ve yatay. Uzun girişte kalem simgesi her ekranda görünür; düğme kısa açılır pencerede kaydırma dışında kalır. Simgeye dokununca düzenleme alanı açılır. Geçersiz ANR ekranı `14-gecersiz-anr-...` adını aldı.
+
+## 2026-12-25 M7.4 Lisans envanteri ve Lisanslar ekranı (Task 19)
+- Commit'ler: 412702ac, 999415fd, 320efe74. Ayarlar > Hakkında > Lisanslar; 38 bileşen, lisans metinleri APK asset'i (ağsız). `docs/THIRD_PARTY.md` aynı envanter. Room değişikliği yok.
+- Kırmızı → yeşil: `LicenseIndexTest` 5/7 kırmızı (asset yok) → 7/7 yeşil. Ayrık çalışma ağacında licenses + security + ui birim testleri 64/64 ve `detektHardcodedStrings` yeşil; ktlint 0.
+- Enstrümantasyon emulator-5560 (emülatör, cihaz değil): `LicensesScreenTest` 2/2 (`opensFromSettingsShowsTurkishTitlesAndText`, `worksOffline` uçak modunda).
+- Tur `~/OkumaHane-ekranlar/m5-m7/19-lisanslar/`, uçak modu, Türkçe: tablet yatay (iki bölme), tablet dikey, telefon dikey yazı 1,3. Bulunan iki hata kapatıldı (320efe74): doğrulanamayan satırda "Lisans doğrulanamadı" iki kez yazıyordu; açıklama metinleri telefonda satır ortasında kırılıyordu.
+- Doğrulanamayan 5 bileşen (tarkka, mucab-data, docaligner-weights, other-voices, ocr-finetunes) kullanıcıya soruldu; DECISIONS'ta. hunspell-tr lisansı MPL-2.0 çıktı (plan MIT diyordu).
+- Bekliyor: Tab A9'da Lisanslar ekranı turu.
