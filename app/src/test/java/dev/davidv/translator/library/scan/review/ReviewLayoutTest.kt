@@ -14,6 +14,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -289,6 +290,8 @@ class ReviewLayoutTest {
 
   /** The line editor on a short window: its field, Apply, Cancel and "Close keyboard" above the keyboard. */
   private fun assertLineEditorShown(index: Int = 0) {
+    // The compact row keeps the same field, so the reader's focus and keyboard stay with it.
+    compose.onNodeWithTag("review-line-field-$index").assertIsFocused()
     assertWhollyShown("review-line-field-$index")
     assertWhollyShown("review-line-apply-$index")
     assertWhollyShown("review-line-cancel-$index")

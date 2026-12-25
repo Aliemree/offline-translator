@@ -966,7 +966,7 @@ private fun TextPane(
           )
         }
         // Inside the text pane, so the hint never takes height from the page image.
-        if (showWordListHint && onGetWordList != null) {
+        if (showWordListHint) {
           item { WordListHint(onGetWordList) }
         }
       }
@@ -1186,33 +1186,35 @@ private fun LineEditor(
       Text(stringResource(R.string.review_edit_apply))
     }
   }
-  if (compact) {
+  // One tree for both arrangements: the field keeps its place, so switching to the compact row
+  // as the keyboard comes up keeps its focus and the keyboard open.
+  Column(
+    Modifier.fillMaxWidth().bringIntoViewRequester(requester).padding(vertical = if (compact) 0.dp else 4.dp),
+    verticalArrangement = Arrangement.spacedBy(4.dp),
+  ) {
     Row(
-      Modifier.fillMaxWidth().bringIntoViewRequester(requester),
+      Modifier.fillMaxWidth(),
       horizontalArrangement = Arrangement.spacedBy(4.dp),
       verticalAlignment = Alignment.CenterVertically,
     ) {
       field(Modifier.weight(1f))
-      cancel()
-      apply()
-      // The keyboard's own close key differs between keyboards and is missing on some; the editor
-      // and its typed text stay open.
-      TextButton(
-        onClick = {
-          softKeyboard?.hide()
-          focus.clearFocus()
-        },
-        modifier = Modifier.heightIn(min = MIN_TOUCH).widthIn(min = MIN_TOUCH).testTag("review-line-close-keyboard-$index"),
-      ) {
-        Text(stringResource(R.string.review_close_keyboard))
+      if (compact) {
+        cancel()
+        apply()
+        // The keyboard's own close key differs between keyboards and is missing on some; the editor
+        // and its typed text stay open.
+        TextButton(
+          onClick = {
+            softKeyboard?.hide()
+            focus.clearFocus()
+          },
+          modifier = Modifier.heightIn(min = MIN_TOUCH).widthIn(min = MIN_TOUCH).testTag("review-line-close-keyboard-$index"),
+        ) {
+          Text(stringResource(R.string.review_close_keyboard))
+        }
       }
     }
-  } else {
-    Column(
-      Modifier.fillMaxWidth().bringIntoViewRequester(requester).padding(vertical = 4.dp),
-      verticalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-      field(Modifier.fillMaxWidth())
+    if (!compact) {
       Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
         cancel()
         Spacer(Modifier.width(8.dp))
