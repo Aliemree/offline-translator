@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Convert the user-guide Markdown subset to a standalone HTML page.
 
-Supported: headings (#, ##, ###), paragraphs, numbered and bulleted lists,
+Supported: headings (#, ##, ###), paragraphs, numbered lists (keeping their first
+number) and bulleted lists,
 **bold**, images on their own line, and pipe tables. Every other character is
 HTML-escaped and kept as plain text, so unsupported syntax never turns into
 markup (no links, raw HTML, quotes or code blocks). Standard library only.
@@ -14,7 +15,8 @@ import re
 import sys
 
 _HEADING = re.compile(r"^(#{1,3})\s+(.*)$")
-_OL = re.compile(r"^\d+\.\s+(.*)$")
+_OL = re.compile(r"^(?:\d+)\.\s+(.*)$")
+_OL_NUMBER = re.compile(r"^(\d+)\.")
 _UL = re.compile(r"^[-*]\s+(.*)$")
 _IMAGE = re.compile(r"^!\[([^\]]*)\]\(([^)\s]+)\)$")
 _TABLE_SEP = re.compile(r"^\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)*\|?$")
@@ -89,7 +91,13 @@ def convert(md):
                 while i < len(lines) and pattern.match(lines[i].strip()):
                     items.append("<li>%s</li>" % _inline(pattern.match(lines[i].strip()).group(1)))
                     i += 1
-                out.append("<%s>\n%s\n</%s>" % (tag, "\n".join(items), tag))
+                opening = tag
+                if tag == "ol":
+                    # A list split by an image keeps counting from its first written number.
+                    first = int(_OL_NUMBER.match(line).group(1))
+                    if first != 1:
+                        opening = 'ol start="%d"' % first
+                out.append("<%s>\n%s\n</%s>" % (opening, "\n".join(items), tag))
                 break
         else:
             para = []

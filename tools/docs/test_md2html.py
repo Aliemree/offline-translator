@@ -51,6 +51,12 @@ class Md2HtmlTest(unittest.TestCase):
         self.assertIn("<td>Paketi indirin</td>", html)
         self.assertNotIn("|---|", html)
 
+    def test_numbered_list_continues_after_image(self):
+        md = "1. Bir\n2. İki\n\n![Ekran](a.png)\n\n3. Üç\n4. Dört"
+        html = md2html.convert(md)
+        self.assertIn("<ol>\n<li>Bir</li>", html)
+        self.assertIn('<ol start="3">\n<li>Üç</li>', html)
+
     def test_turkish_characters_preserved(self):
         text = "ğüşıöçİĞÜŞÖÇ"
         with tempfile.TemporaryDirectory() as tmp:
