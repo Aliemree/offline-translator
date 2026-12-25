@@ -37,6 +37,7 @@ use fst::raw::{Fst, Node, Output};
 use fst::{Map, MapBuilder, Streamer};
 use sha2::{Digest, Sha256};
 
+use super::langid::{self, LangId};
 use super::normalize::{fold_presentation_forms, key_form};
 
 /// Major format version this reader understands.
@@ -189,7 +190,9 @@ pub struct SourceInfo {
 /// read from the clock, so the same input yields the same bytes.
 /// `extra_files` are copied into the pack under their relative name
 /// (`langid.bin`, `LICENSES/…`) and digested like every other file.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// `langid_scale` is the weight scale of `langid.bin`, written as
+/// `langid.scale`; it is required exactly when `langid.bin` is listed.
+#[derive(Debug, Clone, PartialEq)]
 pub struct ManifestInput {
     pub version: String,
     pub created: String,
@@ -197,6 +200,7 @@ pub struct ManifestInput {
     pub attribution: String,
     pub sources: Vec<SourceInfo>,
     pub extra_files: Vec<(String, PathBuf)>,
+    pub langid_scale: Option<f32>,
 }
 
 /// An open lexicon pack.
@@ -208,7 +212,7 @@ pub struct Lexicon {
     phrases: Map<Vec<u8>>,
     max_phrase_words: usize,
     suffixes: Vec<Suffix>,
-    langid: Option<(PathBuf, String)>,
+    langid: Option<LangId>,
     memory_bytes: usize,
 }
 
@@ -285,17 +289,11 @@ impl Lexicon {
         &self.version
     }
 
-    /// Path of `langid.bin` when the manifest lists it. [`Lexicon::open`]
-    /// checked its digest, but the file is read later and may have changed
-    /// since: its reader must compare it with [`Lexicon::langid_sha256`]
-    /// (or check every length and bound itself) before trusting it.
-    pub fn langid_path(&self) -> Option<PathBuf> {
-        self.langid.as_ref().map(|(path, _)| path.clone())
-    }
-
-    /// Lower-case hex SHA-256 the manifest lists for `langid.bin`.
-    pub fn langid_sha256(&self) -> Option<&str> {
-        self.langid.as_ref().map(|(_, digest)| digest.as_str())
+    /// The language model of the pack, when the manifest lists
+    /// `langid.bin`. It was parsed from the same bytes whose digest
+    /// [`Lexicon::open`] checked.
+    pub fn langid(&self) -> Option<&LangId> {
+        self.langid.as_ref()
     }
 
     /// Estimated heap held by this value: every allocation's capacity,
@@ -400,12 +398,12 @@ fn open_with_limit(dir: &Path, limit: usize) -> Result<Lexicon, OtaError> {
         }
         let mismatch = || corrupt(&format!("{name} does not match manifest.json"));
         let expected = digest.to_ascii_lowercase();
-        let Some(core_name) = [RECORDS, FORMS, PHRASES, SUFFIXES]
+        let Some(core_name) = [RECORDS, FORMS, PHRASES, SUFFIXES, LANGID]
             .into_iter()
             .find(|c| *c == name)
         else {
-            // Licence texts and langid.bin are only checked here; hashing
-            // them in chunks keeps them out of memory.
+            // Licence texts are only checked here; hashing them in chunks
+            // keeps them out of memory.
             if hash_bounded(&dir.join(name), size)? != (size, expected) {
                 return Err(mismatch());
             }
@@ -421,11 +419,10 @@ fn open_with_limit(dir: &Path, limit: usize) -> Result<Lexicon, OtaError> {
         }
         core.insert(core_name, bytes);
     }
-    let langid = files
-        .get(LANGID)
-        .and_then(|e| e.get("sha256"))
-        .and_then(serde_json::Value::as_str)
-        .map(|d| (dir.join(LANGID), d.to_ascii_lowercase()));
+    let langid = match core.remove(LANGID) {
+        Some(bytes) => Some(LangId::from_bytes(&bytes, langid::manifest_scale(&manifest)?)?),
+        None => None,
+    };
     let mut take = |name: &str| core.remove(name).unwrap_or_default();
 
     // records.bin is held while its records are decoded, beside the other
@@ -465,9 +462,9 @@ fn open_with_limit(dir: &Path, limit: usize) -> Result<Lexicon, OtaError> {
         + suffix_bytes
         + vec_heap(&sources)
         + heap_block(version.capacity())
-        + langid.as_ref().map_or(0, |(path, digest)| {
-            heap_block(path.capacity()) + heap_block(digest.capacity())
-        });
+        + langid
+            .as_ref()
+            .map_or(0, |m| heap_block(m.memory_bytes()));
     if memory_bytes > limit {
         return Err(too_big());
     }
@@ -565,6 +562,14 @@ pub fn write_pack(
     if extra.windows(2).any(|w| w[0].0 == w[1].0) {
         return Err(invalid("an extra file is listed twice"));
     }
+    match (extra.iter().find(|e| e.0 == LANGID), manifest.langid_scale) {
+        (Some((_, bytes)), Some(scale)) => {
+            LangId::from_bytes(bytes, scale)
+                .map_err(|e| invalid(&format!("langid.bin with its scale: {e}")))?;
+        }
+        (None, None) => {}
+        _ => return Err(invalid("langid.bin and its scale go together")),
+    }
 
     let mut ordered: Vec<LexRecord> = Vec::new();
     let forms_fst = build_map(&forms, &mut ordered)?;
@@ -603,7 +608,7 @@ pub fn write_pack(
             })
         })
         .collect();
-    let json = serde_json::json!({
+    let mut json = serde_json::json!({
         "attribution": manifest.attribution,
         "counts": {
             "forms": forms.len(),
@@ -618,6 +623,9 @@ pub fn write_pack(
         "sources": sources,
         "version": manifest.version,
     });
+    if let (Some(scale), Some(map)) = (manifest.langid_scale, json.as_object_mut()) {
+        map.insert("langid".to_string(), serde_json::json!({ "scale": scale }));
+    }
     let mut text = serde_json::to_string_pretty(&json).map_err(io::Error::other)?;
     text.push('\n');
     fs::write(out.join(MANIFEST), text)
@@ -856,7 +864,7 @@ fn invalid(reason: &str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidInput, reason.to_string())
 }
 
-fn sha256_hex(bytes: &[u8]) -> String {
+pub(crate) fn sha256_hex(bytes: &[u8]) -> String {
     use std::fmt::Write as _;
     Sha256::digest(bytes)
         .iter()
@@ -1349,6 +1357,7 @@ mod tests {
                 },
             ],
             extra_files: vec![],
+            langid_scale: None,
         }
     }
 
@@ -1819,28 +1828,64 @@ mod tests {
         assert_eq!(lex.source_name(1), "Vikisözlük");
         assert_eq!(lex.source_name(9), "");
         assert_eq!(lex.version(), "test-1");
-        assert_eq!(lex.langid_path(), None);
+        assert!(lex.langid().is_none());
         assert!(lex.memory_bytes() > 0 && lex.memory_bytes() <= MAX_OPEN_BYTES);
     }
 
     #[test]
     fn langid_and_licence_files_are_digested_and_exposed() {
         let src = TempDir::new("extra-src");
-        fs::write(src.0.join("langid.bin"), b"OTAI-model").unwrap();
+        let model = crate::ota::langid::tests::tiny_model();
+        fs::write(src.0.join("langid.bin"), model.to_bytes()).unwrap();
         fs::write(src.0.join("wiki.txt"), b"CC-BY-SA attribution").unwrap();
         let mut m = manifest();
         m.extra_files = vec![
             (LANGID.to_string(), src.0.join("langid.bin")),
             ("LICENSES/wiki.txt".to_string(), src.0.join("wiki.txt")),
         ];
+        m.langid_scale = Some(model.scale());
         let t = TempDir::new("extra");
         let (entries, phrases) = sample();
         write_pack(&entries, &phrases, &suffixes(), &m, &t.0).unwrap();
         let lex = Lexicon::open(&t.0).unwrap();
-        assert_eq!(lex.langid_path(), Some(t.0.join(LANGID)));
-        assert_eq!(lex.langid_sha256(), Some(sha_hex(b"OTAI-model").as_str()));
+        assert_eq!(lex.langid(), Some(&model));
+        assert_eq!(LangId::open(&t.0.join(LANGID)).unwrap(), model);
 
         fs::write(t.0.join("LICENSES/wiki.txt"), b"changed").unwrap();
+        assert!(matches!(
+            Lexicon::open(&t.0),
+            Err(OtaError::PackCorrupt { .. })
+        ));
+    }
+
+    #[test]
+    fn langid_needs_its_scale_and_a_valid_body() {
+        let src = TempDir::new("langid-src");
+        let model = crate::ota::langid::tests::tiny_model();
+        fs::write(src.0.join("langid.bin"), model.to_bytes()).unwrap();
+        fs::write(src.0.join("bad.bin"), b"OTAI-model").unwrap();
+        let (entries, phrases) = sample();
+        let mut m = manifest();
+        m.extra_files = vec![(LANGID.to_string(), src.0.join("langid.bin"))];
+        let t = TempDir::new("langid-noscale");
+        assert!(write_pack(&entries, &phrases, &suffixes(), &m, &t.0).is_err());
+        m.extra_files = vec![(LANGID.to_string(), src.0.join("bad.bin"))];
+        m.langid_scale = Some(model.scale());
+        assert!(write_pack(&entries, &phrases, &suffixes(), &m, &t.0).is_err());
+        m.extra_files.clear();
+        assert!(write_pack(&entries, &phrases, &suffixes(), &m, &t.0).is_err());
+
+        // A digest-matching langid.bin with a broken body fails the pack.
+        m.extra_files = vec![(LANGID.to_string(), src.0.join("langid.bin"))];
+        write_pack(&entries, &phrases, &suffixes(), &m, &t.0).unwrap();
+        let mut bytes = model.to_bytes();
+        bytes[0] = b'X';
+        fs::write(t.0.join(LANGID), &bytes).unwrap();
+        let path = t.0.join(MANIFEST);
+        let mut json: serde_json::Value =
+            serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        json["files"][LANGID]["sha256"] = serde_json::json!(sha_hex(&bytes));
+        fs::write(&path, json.to_string()).unwrap();
         assert!(matches!(
             Lexicon::open(&t.0),
             Err(OtaError::PackCorrupt { .. })

@@ -26,7 +26,7 @@
 //! Nothing reads a clock, a random source or iterates a hash map, so the
 //! same input always gives the same sentence.
 
-use super::detect::{QuoteKind, classify_sentence};
+use super::detect::{QuoteKind, classify_sentence_with_model};
 use super::lexicon::{
     Harmony, LexMatch, LexRecord, Lexicon, MAX_PHRASE_WORDS, Origin, Suffix, SuffixHarmony,
     gaf_letters, gaf_mask, pack_key,
@@ -188,7 +188,8 @@ pub fn has_pack_reading(lex: &Lexicon, word: &str) -> bool {
 /// recognition level of stretches of `text`; a token takes the worst level
 /// of the spans it overlaps (OK when none does). An unreadable word gets no
 /// candidate and shows `placeholder`. A sentence classified as an Arabic or
-/// Persian quotation is copied as written unless `quote_off`. `overrides`
+/// Persian quotation (by the rules, and by the pack's language model when
+/// the rules leave it undecided) is copied as written unless `quote_off`. `overrides`
 /// replace a token's text in one layer; a Latin override also becomes the
 /// token's chosen candidate. The modern layer equals the Latin layer apart
 /// from modern-layer overrides.
@@ -202,7 +203,7 @@ pub fn transliterate(
     quote_off: bool,
 ) -> OtaSentence {
     let pieces = split(text);
-    let mut quote = classify_sentence(text.to_string());
+    let mut quote = classify_sentence_with_model(text, lex.langid());
     let mut drafts: Vec<Draft> = pieces
         .iter()
         .map(|p| Draft::new(text, p, ocr_level(ocr, p)))
@@ -1904,6 +1905,7 @@ mod tests {
                 },
             ],
             extra_files: vec![],
+            langid_scale: None,
         };
         write_pack(&entries, &phrases, &suffixes, &manifest, &dir).unwrap();
         let engine = OtaEngine::open(dir.to_string_lossy().into_owned()).unwrap();

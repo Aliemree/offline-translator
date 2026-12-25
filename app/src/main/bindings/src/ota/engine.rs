@@ -1,6 +1,7 @@
 //! The transliteration engine as one object for the app: an open lexicon
 //! pack, the user's own entries and the placeholder text of unreadable words.
 
+use super::detect::{OtaDetection, QuoteKind, classify_sentence_with_model, detect_with_model};
 use super::lexicon::{Lexicon, OtaError};
 use super::translit::{
     OcrWordSpan, OtaSentence, TokenOverride, UserLexEntry, UserLexicon, has_pack_reading,
@@ -64,6 +65,25 @@ impl OtaEngine {
         )
     }
 
+    /// Language of `text`: the rules first, then the pack's n-gram model
+    /// for text they leave undecided (see [`detect_with_model`]). Without
+    /// `langid.bin` in the pack this equals `detect_ottoman`.
+    pub fn detect(&self, text: String) -> OtaDetection {
+        detect_with_model(&text, self.lexicon.langid())
+    }
+
+    /// Quotation class of one sentence with the pack's n-gram model (see
+    /// [`classify_sentence_with_model`]); the class [`OtaEngine::sentence`]
+    /// uses.
+    pub fn quote_kind(&self, text: String) -> QuoteKind {
+        classify_sentence_with_model(&text, self.lexicon.langid())
+    }
+
+    /// Whether the open pack carries the n-gram language model.
+    pub fn has_language_model(&self) -> bool {
+        self.lexicon.langid().is_some()
+    }
+
     /// Data version of the open pack.
     pub fn lexicon_version(&self) -> String {
         self.lexicon.version().to_string()
@@ -90,5 +110,47 @@ impl OtaEngine {
             })
             .count();
         hits as f32 / words.len() as f32
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ota::detect::{OtaLabel, detect_ottoman};
+
+    /// Held-out acceptance set with the real pack: every row gets its
+    /// expected label, except rows the rules decide another way (a rule
+    /// decision always stands); those are listed by name so a new one fails.
+    #[test]
+    #[ignore = "needs a lexicon pack with langid.bin: OKUMAHANE_OTA_LEX=<pack dir>"]
+    fn acceptance_set_gets_expected_labels() {
+        let dir = std::env::var("OKUMAHANE_OTA_LEX").expect("OKUMAHANE_OTA_LEX=<pack dir>");
+        let engine = OtaEngine::open(dir).unwrap();
+        assert!(engine.has_language_model());
+        let tsv = std::fs::read_to_string(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../test/resources/ota/langid_acceptance.tsv"
+        ))
+        .unwrap();
+        let mut rule_limits = Vec::new();
+        let mut rows = 0;
+        for row in tsv
+            .lines()
+            .filter(|r| !r.trim().is_empty() && !r.starts_with('#'))
+        {
+            let cols: Vec<&str> = row.split('\t').collect();
+            let (expected, name, text) = (cols[0], cols[2], cols[3]);
+            let rule = detect_ottoman(text.to_string()).label;
+            let got = engine.detect(text.to_string()).label;
+            if rule != OtaLabel::Undecided && format!("{rule:?}") != expected {
+                assert_eq!(got, rule, "{name}");
+                rule_limits.push(name.to_string());
+            } else {
+                assert_eq!(format!("{got:?}"), expected, "{name}");
+            }
+            rows += 1;
+        }
+        assert_eq!(rows, 13);
+        assert_eq!(rule_limits, vec!["fa-unlisted-de-nozwnj".to_string()]);
     }
 }

@@ -49,6 +49,10 @@ required-features = ["scan-eval", "ota"]
 name = "ota_lex_build"
 required-features = ["scan-eval", "ota"]
 
+[[example]]
+name = "ota_langid_build"
+required-features = ["scan-eval", "ota"]
+
 [dependencies]
 adblock = { version = "0.12.2", default-features = false, features = ["full-regex-handling", "embedded-domain-resolver"] }
 serde_json = "1"

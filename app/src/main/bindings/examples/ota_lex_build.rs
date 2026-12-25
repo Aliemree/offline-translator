@@ -15,7 +15,9 @@
 //! - `sources.json`: `{"version", "created", "license", "attribution",
 //!   "sources": [{"name", "license", "url", "sha256"}], "extraFiles": [..]}`;
 //!   `extraFiles` are paths relative to `--in` (`langid.bin`,
-//!   `LICENSES/...`) copied into the pack under the same name.
+//!   `LICENSES/...`) copied into the pack under the same name. With
+//!   `langid.bin`, `"langidScale"` gives its weight scale (printed by
+//!   `ota_langid_build`); the manifest lists it as `langid.scale`.
 //!
 //! Licences: the pack licence and every source licence must be on
 //! [`licence_allowed`]'s list (public domain, CC0, CC-BY, CC-BY-SA); any
@@ -241,6 +243,14 @@ fn parse_sources(text: &str, input: &Path) -> Result<ManifestInput, String> {
         attribution: field(&v, "attribution")?,
         sources,
         extra_files,
+        langid_scale: match v.get("langidScale") {
+            None => None,
+            Some(x) => Some(
+                x.as_f64()
+                    .ok_or("sources.json: \"langidScale\" is not a number")?
+                    as f32,
+            ),
+        },
     })
 }
 

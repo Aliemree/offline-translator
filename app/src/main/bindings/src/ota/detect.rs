@@ -2,7 +2,11 @@
 //! Persian, Arabic, Urdu) and quotation classes for single sentences.
 //!
 //! The rules need no pack. They count cue words; a text that the rules
-//! cannot decide is reported as `Undecided`, never guessed.
+//! cannot decide is reported as `Undecided`, never guessed. When the
+//! lexicon pack carries the n-gram model (`langid.bin`), it decides text
+//! the rules leave undecided; a rule decision always stands.
+
+use super::langid::LangId;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
 pub enum OtaLabel {
@@ -58,6 +62,11 @@ const MIN_QUOTE_CUE_PERCENT: usize = 60;
 const MIN_QUOTE_WORDS: usize = 3;
 /// Fewest Persian cue words in a Persian quote.
 const MIN_PERSIAN_QUOTE_CUES: usize = 2;
+/// Fewest words for a model decision on rule-undecided text.
+const MIN_MODEL_WORDS: u32 = 3;
+/// Least lead, in nats per n-gram, of the model's class over the next one
+/// before an undecided text or sentence takes it.
+const MIN_MODEL_MARGIN: f32 = 0.05;
 
 const ZWNJ: char = '\u{200C}';
 
@@ -336,11 +345,17 @@ pub fn detect_ottoman(text: String) -> OtaDetection {
 ///   به هر حال) carry no Persian cue.
 #[uniffi::export]
 pub fn classify_sentence(text: String) -> QuoteKind {
-    let text = super::normalize::fold_presentation_forms(&text);
+    sentence_rule(&text).0
+}
+
+/// The rule class of one sentence, and whether the rules left it
+/// undecided (see [`classify_sentence_with_model`]).
+fn sentence_rule(text: &str) -> (QuoteKind, bool) {
+    let text = super::normalize::fold_presentation_forms(text);
     let words = words(&text);
     let n = words.len();
     if n < MIN_QUOTE_WORDS || !is_arabic_script(&text) || is_ottoman_predicate(&words[n - 1].key) {
-        return QuoteKind::None;
+        return (QuoteKind::None, false);
     }
     let (mut cued, mut ott, mut fa, mut ar) = (0usize, 0usize, 0usize, 0usize);
     for i in 0..n {
@@ -354,18 +369,59 @@ pub fn classify_sentence(text: String) -> QuoteKind {
     }
     let (letters, marked) = vowelled_letters(&text);
     if letters > 0 && marked * 100 >= MIN_HARAKAT_PERCENT * letters {
-        return if ar == 0 || (ott > 0 && ott * 100 >= MIN_VOWELLED_OTTOMAN_PERCENT * cued) {
+        let kind = if ar == 0 || (ott > 0 && ott * 100 >= MIN_VOWELLED_OTTOMAN_PERCENT * cued) {
             QuoteKind::None
         } else {
             QuoteKind::Arabic
         };
+        return (kind, false);
     }
     if ar * 100 >= MIN_QUOTE_CUE_PERCENT * n && ar > fa + ott {
-        QuoteKind::Arabic
+        (QuoteKind::Arabic, false)
     } else if fa >= MIN_PERSIAN_QUOTE_CUES && fa * 100 >= MIN_QUOTE_CUE_PERCENT * cued && fa > ar {
-        QuoteKind::Persian
+        (QuoteKind::Persian, false)
     } else {
-        QuoteKind::None
+        (QuoteKind::None, ott == 0 && ar + fa > 0)
+    }
+}
+
+/// [`detect_ottoman`] with the n-gram model as level 3. A rule decision
+/// (any label but `Undecided`) always stands. An undecided text of at least
+/// 3 words takes the model's class when the model leads the next class by
+/// at least [`MIN_MODEL_MARGIN`] nats per n-gram; otherwise it stays
+/// `Undecided`. Without a model this is [`detect_ottoman`].
+pub fn detect_with_model(text: &str, model: Option<&LangId>) -> OtaDetection {
+    let d = detect_ottoman(text.to_string());
+    let Some(model) = model else {
+        return d;
+    };
+    if d.label != OtaLabel::Undecided || d.words < MIN_MODEL_WORDS {
+        return d;
+    }
+    match model.classify(text) {
+        (label, margin) if label != OtaLabel::Undecided && margin >= MIN_MODEL_MARGIN => {
+            OtaDetection { label, ..d }
+        }
+        _ => d,
+    }
+}
+
+/// [`classify_sentence`] with the n-gram model for undecided sentences.
+/// A sentence is undecided when the rules return `None` only because the
+/// Arabic or Persian cue words fall short of the quote shares: it has at
+/// least 3 words, at least one Arabic or Persian cue word, no Ottoman cue
+/// word and no vowel marks deciding it. Such a sentence is an Arabic or
+/// Persian quote when the model says so with at least
+/// [`MIN_MODEL_MARGIN`]; every other sentence keeps the rule result.
+pub fn classify_sentence_with_model(text: &str, model: Option<&LangId>) -> QuoteKind {
+    let (kind, undecided) = sentence_rule(text);
+    let Some(model) = model.filter(|_| undecided) else {
+        return kind;
+    };
+    match model.classify(text) {
+        (OtaLabel::Arabic, margin) if margin >= MIN_MODEL_MARGIN => QuoteKind::Arabic,
+        (OtaLabel::Persian, margin) if margin >= MIN_MODEL_MARGIN => QuoteKind::Persian,
+        _ => kind,
     }
 }
 
@@ -1331,5 +1387,86 @@ mod tests {
         assert_eq!(classify_sentence("بِسْمِ اللّٰهِ".to_string()), QuoteKind::None);
         assert_eq!(classify_sentence("الحمد لله".to_string()), QuoteKind::None);
         assert_eq!(classify_sentence("دل را".to_string()), QuoteKind::None);
+    }
+
+    #[test]
+    fn undecided_rule_falls_back_to_model() {
+        let m = crate::ota::langid::tests::tiny_model();
+        // Fewer than 20 words: the rules leave it undecided.
+        let text = "است می‌کند را نیست خواهد بود شده‌اند";
+        assert_eq!(label(text), OtaLabel::Undecided);
+        assert_eq!(detect_with_model(text, None).label, OtaLabel::Undecided);
+        let d = detect_with_model(text, Some(&m));
+        assert_eq!(d.label, OtaLabel::Persian, "{d:?}");
+        assert_eq!(d.words, detect_ottoman(text.to_string()).words);
+        assert_eq!(
+            detect_with_model("الذي التي في على كانت", Some(&m)).label,
+            OtaLabel::Arabic
+        );
+        assert_eq!(
+            detect_with_model("hello world", Some(&m)).label,
+            OtaLabel::NotArabicScript
+        );
+        // Too few words for the model as well.
+        assert_eq!(
+            detect_with_model("است را", Some(&m)).label,
+            OtaLabel::Undecided
+        );
+    }
+
+    #[test]
+    fn rule_decision_not_overridden_by_model() {
+        // A model taught the wrong way round: Ottoman text as Persian and
+        // Persian text as Ottoman.
+        let mut t = crate::ota::langid::LangIdTrainer::new();
+        t.add(OtaLabel::Persian, OTTOMAN_KANUN);
+        t.add(OtaLabel::Ottoman, PERSIAN_GULISTAN);
+        t.add(OtaLabel::Arabic, URDU_SYNTHETIC);
+        t.add(OtaLabel::Urdu, ARABIC_SYNTHETIC);
+        let m = t.build(0.5).unwrap();
+        assert_eq!(m.classify(OTTOMAN_KANUN).0, OtaLabel::Persian);
+        assert_eq!(m.classify(PERSIAN_GULISTAN).0, OtaLabel::Ottoman);
+        for (text, rule) in [
+            (OTTOMAN_KANUN, OtaLabel::Ottoman),
+            (PERSIAN_GULISTAN, OtaLabel::Persian),
+            (ARABIC_SYNTHETIC, OtaLabel::Arabic),
+            (URDU_SYNTHETIC, OtaLabel::Urdu),
+        ] {
+            assert_eq!(detect_with_model(text, Some(&m)), detect_ottoman(text.to_string()));
+            assert_eq!(detect_with_model(text, Some(&m)).label, rule);
+        }
+    }
+
+    #[test]
+    fn undecided_sentence_uses_model() {
+        let m = crate::ota::langid::tests::tiny_model();
+        // Two Arabic cue words of five: below the rule's 60 %, no Ottoman cue.
+        let s = "المدينة الدولة حسن کتاب مکتب";
+        assert_eq!(classify_sentence(s.to_string()), QuoteKind::None);
+        assert_eq!(classify_sentence_with_model(s, Some(&m)), QuoteKind::Arabic);
+        assert_eq!(classify_sentence_with_model(s, None), QuoteKind::None);
+    }
+
+    #[test]
+    fn decided_sentence_not_overridden_by_model() {
+        let m = crate::ota::langid::tests::tiny_model();
+        // An Ottoman verb at the end decides None, whatever the model says.
+        let s = "في المدينة كانت الدولة على اولدی";
+        assert_eq!(classify_sentence(s.to_string()), QuoteKind::None);
+        assert_eq!(classify_sentence_with_model(s, Some(&m)), QuoteKind::None);
+        // An Ottoman cue word keeps a sentence Ottoman.
+        let s = "المدينة الدولة کتاب ایچون یازیلان";
+        assert_eq!(classify_sentence(s.to_string()), QuoteKind::None);
+        assert_eq!(m.classify(s).0, OtaLabel::Arabic);
+        assert_eq!(classify_sentence_with_model(s, Some(&m)), QuoteKind::None);
+        // A rule quote stays a quote.
+        let s = "قال رسول الله صلى الله عليه وسلم إنما الأعمال بالنيات";
+        let mut t = crate::ota::langid::LangIdTrainer::new();
+        t.add(OtaLabel::Ottoman, s);
+        t.add(OtaLabel::Persian, "است را");
+        t.add(OtaLabel::Arabic, "اولدی");
+        t.add(OtaLabel::Urdu, "ہے");
+        let wrong = t.build(0.5).unwrap();
+        assert_eq!(classify_sentence_with_model(s, Some(&wrong)), QuoteKind::Arabic);
     }
 }
