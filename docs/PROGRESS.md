@@ -846,6 +846,51 @@ Kaynak: `.superpowers/sdd/2026-12-23-m3-m4-narration/` (defter, görev raporlar�
 - Tur (5558, emülatör, cihaz değil; `~/OkumaHane-ekranlar/osmanlica/O1/`, 10 ekran): Rübâb-ı Şikeste s.28 (IA 1910, gizli OCR katmanı kapıda reddedildi) tablet yatay ve telefon dikey; 82 kelime kontrol bekliyor; "Yeniden tanı" sayfayı yeniden OCR'ladı; yazı 2,0 ve uçak modunda akış çalıştı. Turda bulunan hata: telefonda sabit notlar metne bir satır bırakıyordu → notlar listeyle birlikte kayıyor (ff59a5dd).
 - Bekliyor: üç sentetik PDF ve 3 S3 sayfasıyla tam O1 turu, tablet yan yana/telefon alt alta karşılaştırması, TalkBack sesli tur, O1 ölçümleri (algılama doğruluğu, kapı oranları — Step 6), Tab A9.
 
+### Osmanlıca Task 10 düzeltme turu 1 ve O1 kanıtı (Mac birim/Robolectric + Mac Rust ölçüm + emülatör 5558; cihaz değil; Tab A9 bekliyor)
+- Commitler: bbe1a0c5 (düzeltmeler + gerçek yol testleri), 4b785069 (bbe1a0c5'te sıfır bağlamla yanlış yere konan `BookTextServices` satırları ve 6 dize düzeltildi; arada HEAD derlenmiyordu), 445a6450 (yuvarlak işaret rozeti, tur bulgusu), 5b93013d (ktlint).
+- "Metin katmanını kullan" artık her zaman işe yarar: panel sayfasının saklı okuması ve "Yeniden tanı" isteği düşer (`PageTextSource.readFromLayer`); zorla okunmuş sayfa da katmandan okunur. Seçim bütün kitap için geçerli olduğundan önce onay penceresi açılır. Seçimle gösterilen reddedilmiş katmanda kısa not ve "Görüntüden oku" (geri alma) vardır.
+- Harfi olmayan, bütün glifleri Özel Kullanım Alanına düşmüş metin katmanı (bozuk ToUnicode) önceden **boş sayfa** olarak görünüyordu; artık Osmanlıca tanıyıcıya gider, kapı sonucu `emptyLayer` ile saklanır, "Metin katmanını kullan" önerilmez (gösterecek harf yok), güvenilen kitapta da OCR kalır. Gerçek yol testi bulduğu hata.
+- "Yeniden tanı": hata yakalanır (kitap dosyası kaybolunca uygulama çökmez), tanıyıcı yoksa dosyaları indirilir, komşu sayfalar da yeniden hazırlanır. Özetteki sayı panelde çizilen işaret sayısıdır; dizeler çoğul biçimli; alıntı notu Latin katman yokken yalnız "Arapça alıntı" / "Farsça alıntı" der; işaret simgesi kendi renginde yuvarlak rozet içindedir. Kelime düzeyleri sayfa penceresi başına bir kez dizinlenir (ikili arama).
+- Testler: Mac birim `library.*` 1681/0 (gate değişiklikleri sonrası). Yeni/kırmızı-önce: `PageTextSourceTest` +5 (readFromLayer 2 ve harfsiz katman 3; uygulamadan önce 2+3 kırmızı), `BookTextViewModelTest` +7 (mutasyonla 5 kırmızı: sayı, indirme, katman notu, panel sayfası, yakalanmayan hata), `OttomanTextGateTest` +2, `OttomanSegmentViewTest` dizin testi. Emülatör 5558: `OttomanReadingEndToEndTest` 4/4 (androidTest varlıkları: dijital, taranmış sayfa üstünde gizli katman, bozuk ToUnicode, taranmış; `BookTextServices` + yerel çıkarıcı + betikli tanıyıcı; ilk koşuda bozuk ToUnicode sayfası boş çıktı → yukarıdaki düzeltme), `OttomanOriginalLayerTest` 7/7. ktlint kendi dosyalarda 0.
+
+#### O1 ölçümü (a): algılama doğruluğu (Mac, yerel metin, insan doğrulaması yok)
+Uygulamanın yolu kural algılayıcısıdır (`detectOttoman`); n-gram modeli sözlük paketindedir ve paket yayınlanmadı. Girdi Task 14 test kümeleri: paragraf `test_par.tsv` (SHA-256 `bc17d79d…de1a`), satır `test_line.tsv` (`bf327466…b58a`), model `langid.bin` (`ad53e094…a4d5`); bugünkü ağaçla yeniden koşuldu (`ota_langid_build --measure`), Task 14 kural sayılarıyla bire bir aynı.
+
+| Küme | Satır | Kural: doğru | Kararsız | Yanlış | Kural + model (paket yok) |
+|---|---|---|---|---|---|
+| Paragraf, tümü | 4 171 | %86,6 | %13,0 | %0,4 | %99,4 doğru |
+| Paragraf Farsça (Vikipedi) | 1 400 | %69,4 | %29,9 | %0,7 | %98,9 |
+| Paragraf Arapça (Vikipedi) | 1 201 | %97,3 | %2,7 | %0 | %100 |
+| Paragraf Urduca (Vikipedi) | 1 361 | %97,1 | %2,6 | %0,3 | %99,6 |
+| Paragraf Osmanlıca S1 | 59 | %91,5 | %8,5 | %0 | — |
+| Paragraf Osmanlıca S3 | 5 | %100 | %0 | %0 | — |
+| Paragraf Osmanlıca IA OCR katmanı | 145 | %62,8 | %34,5 | %2,8 | — |
+| Tek satır, tümü | 7 436 | %15,9 | %84,0 | %0,1 | %96,7 |
+| Tek satır Osmanlıca (S1+S3+IA) | 1 106 | %0 | %99,9 | %0,1 | %94,6 |
+
+Paragraf hedefi (≥ %95 doğru) kural yolunda **tutmuyor** (%86,6); kararsız paragraf oy vermez, yanlış oran %0,4. Kitap düzeyi benzetimi (her dilde 1 000 kez rastgele 8 paragraf, harf ağırlıklı oy, karar için ⅔ çoğunluk; uygulamanın oylamasının basitleştirilmiş hâli, paragraflar kitaplar arasından karışık çekildi): Osmanlıca %99,6 doğru / %0,4 karar yok / %0 yanlış; Farsça %99,9 / %0,1 / %0; Arapça ve Urduca %100. Tek satır kural yolunda karar vermez (tasarım: kısa metin kararsız kalır).
+
+#### O1 ölçümü (b): kalite kapısı yönlendirmesi (emülatör 5558, gerçek yol, cihaz değil)
+`OttomanGateMeasurementTest`: 16 PDF, gerçek çıkarım + kapı + saklanan satır; tanıyıcı tek kelime okuyan bir koçan (yalnız yönlendirme ölçülür), sözlük paketi yok. IA kitaplarında en çok 100 sayfa eşit aralıklı.
+
+| Sınıf | PDF | Sayfa | OCR'a giden | Katman kalan |
+|---|---|---|---|---|
+| Bozuk: IA taraması üstünde eski OCR katmanı (İntibâh, Mecelle, Rübâb) | 3 | 255 | 255 (%100) | 0 |
+| Bozuk: sentetik, taranmış sayfa üstünde gizli katman (3 yazı tipi) | 3 | 15 | 15 (%100) | 0 |
+| Bozuk: sentetik bozuk ToUnicode, harfsiz katman (3 yazı tipi) | 3 | 15 | 15 (%100) | 0 |
+| Sağlam: sentetik dijital, taban harf ToUnicode (3 yazı tipi) | 3 | 15 | 0 (%0) | 15 |
+| Sağlam: sentetik sunum biçimli ToUnicode (3 yazı tipi) | 3 | 15 | 0 (%0) | 15 |
+| Katmansız/harfsiz görüntü sayfası (IA 13 sayfa + Takvîm 3) | — | 16 | 16 (kapı sorulmaz) | — |
+
+Bozuk sayfaların %100'ü OCR'a gitti (hedef ≥ %90); sağlam sayfaların %0'ı gereksiz OCR'a gitti (hedef ≤ %5). **Eşik değişmedi.** Sınırlar: sağlam sınıf yalnız sentetiktir (sentetik iyimserdir; gerçek doğuştan dijital Osmanlıca PDF yerel derlemde yok); IA sayfalarını görüntü üstündeki katman kuralı zaten reddeder (tasarım). Bu kural olmasa da harf sinyalleri (Arap payı, PUA, tek harf parçası; 20 kelime alt sınırı sayılmadan) IA sayfalarının 230/255'ini (%90,2) düşürürdü. Sentetik metin Vikikaynak kamu malı kanunları, Amiri/Noto Naskh/Scheherazade yazı tipleri; IA kitaplarının kaynak ve SHA-256'sı derlem MANIFEST'inde; dosyalar depoda değil.
+
+#### O1 turu (emülatör 5558, 1340×800 tablet yatay ve 720×1280/320 dpi telefon dikey; cihaz değil; `~/OkumaHane-ekranlar/osmanlica/O1/` 10–38)
+- Kitaplığa eklendi: tek sayfalık dijital, gizli katmanlı, taranmış sentetik PDF ve 3 sayfalık bozuk ToUnicode PDF; S3 sayfaları Rübâb s.28 (önceki tur), Mecelle s.40, İntibâh s.190 (gerçek Arapça v5 tanıyıcı).
+- Görülen: algılama notu "Bu kitap Osmanlıca olarak algılandı." (17, 30); Kitap dili listesinde "Osmanlıca (Arap harfli)" ikinci sırada (16); dijital PDF'te RTL Orijinal, tablet yan yana (15); gizli katmanda kapı notu + "Metin katmanını kullan" + onay penceresi (18, 19) → katman ve "seçiminizle gösteriliyor" notu (20) → "Görüntüden oku" ile geri (21); "Yeniden tanı" (22, 23) ve zorla okunan sayfada "Metin katmanını kullan" katmanı gösterdi (24); bozuk ToUnicode'da dil algılanamadı → elle Osmanlıca → OCR, kapı notu düğmesiz (25, 26); taranmış sayfada işaretler ve özet (27); telefon dikey alt alta (32, 33), yazı 2,0 (34); uçak modunda sonraki sayfa OCR'la okundu (35); yuvarlak rozetler (38).
+- Tur bulguları: (1, düzeltildi 445a6450) "!" rozeti ince bir şeritti. (2, açık) Çeviri açık kitapta ilk ekran "Osmanlıca çeviri henüz yok" uyarısıdır; algılama notu yalnız doğrudan açılışta görünür, kitaplıktan açılan ilk kitapta görünmedi (12). (3, açık) Telefon dikey yazı 2,0'de notlar bölmenin çoğunu alır; metin için kaydırmak ya da bölme çizgisini sürüklemek gerekir (34). (4) Harfsiz (bozuk ToUnicode) ve katmansız taranmış kitapta dil algılanamaz; kullanıcı Osmanlıcayı elle seçer (25). (5) Gerçek sayfada alıntı notu bu turda görülmedi (Mecelle s.38–41 ve İntibâh s.190 ekrandaki cümlelerde alıntı yok); alıntı notu birim + Compose testlerinde.
+- TalkBack: emülatörde açıldı (36, 37), ama dokunma ile kelime odağı alınamadı ve ses duyulamadı; işaretli kelimenin etiketi (`kontrol et` / `okunamadı`) erişilebilirlik ağacında doğrulandı. **Sesli TalkBack denetimi Tab A9'da bekliyor.**
+- Bekliyor: Tab A9 turu, sesli TalkBack, gerçek sayfada alıntı notu.
+
 ## 2026-12-25 — Boşluk dalgası G (G1–G12): kitaplık, okuyucu, paylaşım, Hakkında (Mac birim/Robolectric + emülatör 5560; cihaz değil; Tab A9 bekliyor)
 - G1 kitaplık: silme onayı + "Geri al" (uzun bildirim; kapanınca ya da en geç 30 sn sonra uygulama kapsamında silinir), "⋮" menüsünde yeniden adlandır/sil, sıralama (son okunan / ada göre (Türkçe sıralama) / eklenme tarihi, hatırlanır), boş arama "… ile eşleşen kitap yok". Ana ekran ve Kitaplık aynı bileşenleri kullanır. Room şeması değişmedi (yalnız `UPDATE books SET title` sorgusu).
 - G2 okuyucu: "Kitapta ara" (metin katmanı, 8 sayfalık gruplar, en çok 200 sonuç; okunmamış taranmış sayfa aranamaz ve boş sonuç bunu söyler), sonuca gidince bölme o cümleyi işaretler; "Yazı boyutu" %85–%200; sayfa/metin bölme çizgisi sürüklenir (%25–%75, ekran okuyucu kaydırıcı). İkisi de saklanır. Üst çubuk 700 dp altında menüye geçer (önce 600 dp).
