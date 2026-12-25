@@ -21,6 +21,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.ServiceConnection
+import android.os.Build
 import android.os.IBinder
 import android.os.ParcelFileDescriptor
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -29,6 +30,7 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -87,6 +89,9 @@ class AidlTranslationServiceInstrumentedTest {
     context.unbindService(connection)
   }
 
+  private fun read(descriptor: ParcelFileDescriptor): String =
+    ParcelFileDescriptor.AutoCloseInputStream(descriptor).bufferedReader().use { it.readText() }
+
   private fun call(request: (ITranslationCallback) -> Unit): Reply {
     val replies = ArrayBlockingQueue<Reply>(1)
     request(
@@ -108,13 +113,16 @@ class AidlTranslationServiceInstrumentedTest {
     val component = ComponentName(context.packageName, "dev.davidv.translator.AidlTranslationService")
     assertFalse(context.packageManager.getServiceInfo(component, 0).exported)
 
-    // The shell runs as its own UID, like any other app on the device.
-    val output =
+    // The shell runs as its own UID, like any other app on the device. The refusal is printed on
+    // standard error, which only the three-stream shell call returns (API 31+).
+    assumeTrue(Build.VERSION.SDK_INT >= Build.VERSION_CODES.S)
+    val (stdout, stdin, stderr) =
       InstrumentationRegistry
         .getInstrumentation()
         .uiAutomation
-        .executeShellCommand("am start-service -n ${component.flattenToString()}")
-        .let { descriptor -> ParcelFileDescriptor.AutoCloseInputStream(descriptor).bufferedReader().use { it.readText() } }
+        .executeShellCommandRwe("am start-service -n ${component.flattenToString()}")
+    stdin.close()
+    val output = listOf(stdout, stderr).joinToString("\n") { read(it) }
     assertTrue(output, output.contains("not exported", ignoreCase = true))
   }
 
