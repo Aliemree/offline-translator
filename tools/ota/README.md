@@ -29,10 +29,13 @@ $PY tools/ota/parse_wiktionary.py --dump $W/trwiktionary-20261201-pages-articles
 $PY tools/ota/parse_redhouse.py --pages $W/redhouse/pages --ocr-json $W/redhouse/ocr \
     --out $W/entries_redhouse.tsv
 
-# 3. Merge, hold out S5a, write the builder input
-$PY tools/ota/merge_sources.py --redhouse $W/entries_redhouse.tsv \
-    --wiktionary $W/entries_wiktionary.tsv --holdout-seed 24 --holdout 2000 \
+# 3. Merge, hold out S5a, write the builder input. ota_lex_v1 was built
+#    without Redhouse rows (DECISIONS 2026-12-25, Task 12):
+$PY tools/ota/merge_sources.py --wiktionary $W/entries_wiktionary.tsv \
+    --holdout-source wiktionary --holdout 1000 --holdout-seed 24 \
     --created 2026-12-25 --out $W/lex-in
+#    With Redhouse rows (spec 19.2 S5a):
+#    --redhouse $W/entries_redhouse.tsv --holdout-source redhouse --holdout 2000
 
 # 4. Build the pack (deterministic zip; summary with size and SHA-256 on stdout)
 cargo run --release --no-default-features --features scan-eval,ota \
