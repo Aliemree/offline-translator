@@ -8,6 +8,8 @@ pub mod book_extract;
 #[cfg(feature = "ppocr")]
 pub mod book_ocr;
 pub mod book_translate;
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+mod log_policy;
 #[cfg(feature = "tts")]
 mod espeak_data;
 #[cfg(feature = "http")]
@@ -41,21 +43,27 @@ mod bitmap_jni;
 /// after the first successful registration).
 #[cfg(target_os = "android")]
 pub(crate) fn init_logging() {
-    // Default Info, but Debug for our own crates. Without the
-    // per-target filter, third-party crates like `xml5ever` flood the
-    // log at Debug ("got character l" per char) and bury anything
-    // useful.
+    // The filter and ceiling come from `log_policy`: dev-profile builds keep
+    // `info`; APK builds (always `--release`) log failures only and never the
+    // text-bearing `info` lines of upstream crates.
+    let debug = cfg!(debug_assertions);
     let filter = android_logger::FilterBuilder::new()
-        .parse("info,translator=info,bindings=info")
+        .parse(log_policy::filter_spec(debug))
         .build();
     android_logger::init_once(
         android_logger::Config::default()
-            .with_max_level(log::LevelFilter::Info)
+            .with_max_level(log_policy::max_level(debug))
             .with_filter(filter)
             .with_tag("rust-bindings"),
     );
-    std::panic::set_hook(Box::new(|info| {
-        log::error!("rust panic: {info}");
+    std::panic::set_hook(Box::new(move |info| {
+        let message = info
+            .payload()
+            .downcast_ref::<&str>()
+            .copied()
+            .or_else(|| info.payload().downcast_ref::<String>().map(String::as_str))
+            .unwrap_or("non-string payload");
+        log::error!("{}", log_policy::panic_record(info.location(), &message, debug));
     }));
 }
 

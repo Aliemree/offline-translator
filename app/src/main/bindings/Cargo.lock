@@ -221,6 +221,7 @@ version = "0.1.0"
 dependencies = [
  "adblock",
  "android_logger",
+ "env_filter",
  "fax",
  "flate2",
  "fst",

@@ -82,6 +82,8 @@ serde = { version = "1", features = ["derive"] }
 ttf-parser = "0.25"
 # Deflates the lexicon pack zip in `ota_lex_build`; already built for lopdf.
 flate2 = "1"
+# Parses the logger filter in tests with the same crate android_logger uses.
+env_filter = { version = "0.1", default-features = false }
 
 [dependencies.translator]
 default-features = false
