@@ -45,6 +45,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.IntOffset
@@ -133,7 +134,8 @@ fun ZoomableImageViewer(
       modifier =
         Modifier
           .fillMaxSize()
-          .background(Color.Black),
+          .background(Color.Black)
+          .testTag("image-viewer"),
     ) {
       Box(
         modifier =

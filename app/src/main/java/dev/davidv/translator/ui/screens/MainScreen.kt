@@ -95,6 +95,7 @@ import dev.davidv.translator.ui.components.ClearInput
 import dev.davidv.translator.ui.components.DetectedLanguageSection
 import dev.davidv.translator.ui.components.DetectedRegions
 import dev.davidv.translator.ui.components.DictionaryBottomSheet
+import dev.davidv.translator.ui.components.FullScreenImageButton
 import dev.davidv.translator.ui.components.ImageDisplaySection
 import dev.davidv.translator.ui.components.ImageWordSelection
 import dev.davidv.translator.ui.components.InputSection
@@ -107,7 +108,6 @@ import dev.davidv.translator.ui.components.SplitHandle
 import dev.davidv.translator.ui.components.StyledTextFieldFocusController
 import dev.davidv.translator.ui.components.TargetTabsHeader
 import dev.davidv.translator.ui.components.TranslationField
-import dev.davidv.translator.ui.components.ZoomableImageViewer
 import dev.davidv.translator.ui.components.rememberImageSourceActions
 import dev.davidv.translator.ui.components.wordAt
 import dev.davidv.translator.ui.components.wordRangeAt
@@ -169,7 +169,6 @@ fun MainScreen(
   pendingSharedImage: Flow<dev.davidv.translator.ui.components.IncomingImage>? = null,
   isAutoSource: Boolean = false,
 ) {
-  var showFullScreenImage by remember { mutableStateOf(false) }
   var alternativesTarget by remember { mutableStateOf<AlternativesTarget?>(null) }
   var outputTapMode by remember { mutableStateOf(OutputTapMode.None) }
   var inputDictMode by remember { mutableStateOf(false) }
@@ -390,16 +389,8 @@ fun MainScreen(
                       onClick = { showOriginal = !showOriginal },
                     )
                   }
-                  // The full-screen viewer zooms the image, for small print and for readers
-                  // with low vision.
                   if (originalImage != null) {
-                    ActionPillButton(
-                      iconRes = R.drawable.open_in_full,
-                      contentDescription = stringResource(R.string.a11y_open_image_full_screen),
-                      showBackdrop = true,
-                      modifier = Modifier.testTag("image-full-screen"),
-                      onClick = { showFullScreenImage = true },
-                    )
+                    FullScreenImageButton(displayImage, originalImage, imageWordSelection, onMessage)
                   }
                   ShareImage(onMessage)
                   ClearInput(
@@ -635,26 +626,6 @@ fun MainScreen(
         }
       }
     }
-  }
-
-  // Full screen image viewer
-  if (showFullScreenImage && displayImage != null && originalImage != null) {
-    ZoomableImageViewer(
-      bitmap = displayImage,
-      originalBitmap = originalImage,
-      wordSelection = imageWordSelection,
-      onDismiss = { showFullScreenImage = false },
-      onShare = {
-        onMessage(TranslatorMessage.ShareTranslatedImage)
-      },
-      onDictionaryLookup = { word, language ->
-        onMessage(TranslatorMessage.DictionaryLookup(word, language))
-      },
-      onEditAsText = { text, language ->
-        showFullScreenImage = false
-        onMessage(TranslatorMessage.EditAsText(text, language))
-      },
-    )
   }
 
   alternativesTarget?.let { target ->
