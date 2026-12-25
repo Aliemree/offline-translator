@@ -26,8 +26,11 @@ object ReviewText {
    * them, new words take the boxes of the old words they replace one for one when the counts match
    * (a word the user changed becomes [WordLevel.OK]), else they share the span of those words (the
    * gap between the neighbours when they replace none) in proportion to their letter counts, in
-   * reading order (from the right on a right-to-left line), all [WordLevel.OK]. When no word stayed
-   * and the count changed, the new words share the line's own box. An empty edit leaves the line
+   * reading order (from the right on a right-to-left line), all [WordLevel.OK]. An inserted word's
+   * gap narrower than its letters at the line's average letter width (neighbours that touch or
+   * overlap, a word at the line's edge) is widened to that width around its middle, within the
+   * line, so every new word has a box that can be tapped and holds its text in the PDF. When no
+   * word stayed and the count changed, the new words share the line's own box. An empty edit leaves the line
    * without words; its box stays.
    */
   fun applyLineEdit(
@@ -51,7 +54,7 @@ object ReviewText {
         when {
           written.isEmpty() -> emptyList()
           written.size == replaced.size -> replaceInPlace(replaced, written)
-          else -> spread(span(original, gap.oldStart, gap.oldEnd), written, rightToLeft)
+          else -> spread(span(original, gap.oldStart, gap.oldEnd, written.sumOf { it.length }), written, rightToLeft)
         }
       oldAt = gap.oldEnd
     }
@@ -137,12 +140,16 @@ object ReviewText {
   /**
    * The box covering words [from] until [to] of [line], from the first word's leading edge to the
    * last word's trailing edge; with no words, the gap between word [from] - 1 and word [from]
-   * (the line's own ends where there is no neighbour).
+   * (the line's own ends where there is no neighbour). A gap narrower than [letters] letters at the
+   * line's average letter width, and any inverted box, becomes that width around its middle, kept
+   * inside the line and overlapping the neighbours as needed; the ink of replaced words is kept as
+   * it is.
    */
   private fun span(
     line: RecognizedLine,
     from: Int,
     to: Int,
+    letters: Int,
   ): DocumentQuad {
     val words = line.words
     val rightToLeft = line.direction == TextDirection.RTL
@@ -162,7 +169,19 @@ object ReviewText {
       left = leftNeighbour?.let { it.topRight to it.bottomRight } ?: (line.quad.topLeft to line.quad.bottomLeft)
       right = rightNeighbour?.let { it.topLeft to it.bottomLeft } ?: (line.quad.topRight to line.quad.bottomRight)
     }
-    return DocumentQuad(topLeft = left.first, topRight = right.first, bottomRight = right.second, bottomLeft = left.second)
+    val lineLeft = (line.quad.topLeft.x + line.quad.bottomLeft.x) / 2f
+    val lineWidth = (line.quad.topRight.x + line.quad.bottomRight.x) / 2f - lineLeft
+    val spanLeft = (left.first.x + left.second.x) / 2f
+    val spanRight = (right.first.x + right.second.x) / 2f
+    // Average advance of one character (spaces included) of the recognized line.
+    val pitch = lineWidth / lineText(line).length.coerceAtLeast(1)
+    val needed = minOf(lineWidth, letters * pitch)
+    val wideEnough = if (from < to) spanRight >= spanLeft else spanRight - spanLeft >= needed
+    if (wideEnough || lineWidth <= 0f) {
+      return DocumentQuad(topLeft = left.first, topRight = right.first, bottomRight = right.second, bottomLeft = left.second)
+    }
+    val start = ((spanLeft + spanRight) / 2f - needed / 2f).coerceIn(lineLeft, lineLeft + lineWidth - needed)
+    return slice(line.quad, (start - lineLeft) / lineWidth, (start + needed - lineLeft) / lineWidth)
   }
 
   /** [tokens] laid along [line] in shares proportional to their lengths. */

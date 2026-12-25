@@ -401,14 +401,29 @@ class ReviewViewModelTest {
     val vm = viewModel()
     val part = File(repo.files.sessionDir(session.id), row.recognitionName + ScanFiles.PART_SUFFIX)
     File(part, "blocker").apply { parentFile!!.mkdirs() }.writeText("x")
-    var saved = 0
-    vm.editLine(0, "okula ev") { saved++ }
-    assertTrue(vm.idle().saveFailed)
-    assertEquals(0, saved)
+    vm.editLine(0, "okula ev")
+    val failed = vm.idle()
+    assertTrue(failed.saveFailed)
+    assertNull(failed.savedLine)
     part.deleteRecursively()
-    vm.editLine(0, "okula ev") { saved++ }
-    assertEquals("okula", vm.idle().lines[0].words[0].text)
-    assertEquals(1, saved)
+    vm.editLine(0, "okula ev")
+    val stored = vm.idle()
+    assertEquals("okula", stored.lines[0].words[0].text)
+    assertEquals(SavedLine(page = 0, line = 0, seq = 1), stored.savedLine)
+    // Applying the same text again stores nothing new but still reports the line, so its editor closes.
+    vm.editLine(0, "okula ev")
+    assertEquals(SavedLine(page = 0, line = 0, seq = 2), vm.idle().savedLine)
+  }
+
+  @Test
+  fun lineEditFixingNeighbouringWordsRemembersEachOne() {
+    addPage(0, recognized(listOf("Mebmet" to WordLevel.CHECK, "gelđi" to WordLevel.CHECK, "bugün" to WordLevel.OK)))
+    val vm = viewModel()
+    vm.editLine(0, "Mehmet geldi bugün")
+    assertEquals(listOf("Mehmet", "geldi", "bugün"), vm.idle().lines[0].words.map { it.text })
+    assertEquals(listOf("Mehmet"), runBlocking { memory.suggestions("Mebmet") })
+    assertEquals(listOf("geldi"), runBlocking { memory.suggestions("gelđi") })
+    assertEquals(emptyList<String>(), runBlocking { memory.suggestions("bugün") })
   }
 
   @Test
@@ -435,8 +450,12 @@ class ReviewViewModelTest {
     )
     vm.confirm()
     val state = vm.idle()
-    assertTrue(state.saveFailed)
+    // The words were stored: the message must not ask the user to do the correction again.
+    assertFalse(state.saveFailed)
+    assertTrue(state.stateSaveFailed)
     assertEquals(WordLevel.OK, state.lines[0].words[0].level)
+    vm.dismissSaveError()
+    assertFalse(vm.idle().stateSaveFailed)
   }
 
   @Test

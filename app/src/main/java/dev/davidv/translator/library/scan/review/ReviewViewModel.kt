@@ -52,6 +52,13 @@ import java.io.FileOutputStream
 import java.io.IOException
 import java.util.UUID
 
+/** Line [line] of page [page] was stored; [seq] grows with every stored line edit of the review. */
+data class SavedLine(
+  val page: Int,
+  val line: Int,
+  val seq: Int,
+)
+
 /** A word on the shown page: its line and its place in that line. */
 data class WordRef(
   val line: Int,
@@ -64,7 +71,9 @@ data class WordRef(
  * is made, or when it cannot be). [flags] counts the page's words still marked Check or Unreadable,
  * [totalFlags] those of every page. [accuracy] is the difference between the page's first reading
  * in this review and its current text, null until the text changed. [saveFailed] is true after a
- * change could not be written; the page then still shows what is stored.
+ * change could not be written; the page then still shows what is stored. [stateSaveFailed] is true
+ * when the words were stored but the page's review state could not be. [savedLine] names the last
+ * line edit that was stored, so the screen closes that line's editor whatever composition is shown.
  */
 data class ReviewUiState(
   val loaded: Boolean = false,
@@ -85,6 +94,8 @@ data class ReviewUiState(
   val reviewState: ReviewState = ReviewState.NOT_REVIEWED,
   val accuracy: CerWer? = null,
   val saveFailed: Boolean = false,
+  val stateSaveFailed: Boolean = false,
+  val savedLine: SavedLine? = null,
 ) {
   /** The box of the selected word, for the highlight on the image. */
   val selectedQuad: DocumentQuad?
@@ -151,7 +162,8 @@ class ReviewViewModel(
   private var imageLoading = false
   private var imageJob: Job? = null
   private var saveFailed = false
-  private var stateFailed = false
+  private var stateSaveFailed = false
+  private var savedLine: SavedLine? = null
 
   init {
     work.launch {
@@ -224,6 +236,7 @@ class ReviewViewModel(
   fun dismissSaveError() =
     enqueue {
       saveFailed = false
+      stateSaveFailed = false
       publish()
     }
 
@@ -246,15 +259,20 @@ class ReviewViewModel(
   }
 
   /**
-   * Replaces line [line] of the shown page by [text] ([ReviewText.applyLineEdit]). [onSaved] runs
-   * in the review's queue once the line is stored (or nothing needed storing), never after a failed
-   * write, so the screen can keep the typed text for another try.
+   * Replaces line [line] of the shown page by [text] ([ReviewText.applyLineEdit]). Once the line is
+   * stored (or nothing needed storing), [ReviewUiState.savedLine] names it with a new sequence
+   * number; after a failed write it does not change, so the screen keeps the typed text for
+   * another try.
    */
   fun editLine(
     line: Int,
     text: String,
-    onSaved: () -> Unit = {},
-  ) = enqueue { if (applyLineEdit(line, text)) onSaved() }
+  ) = enqueue {
+    if (applyLineEdit(line, text)) {
+      savedLine = SavedLine(current, line, (savedLine?.seq ?: 0) + 1)
+      publish()
+    }
+  }
 
   /** False only when the change could not be written. */
   private suspend fun applyLineEdit(
@@ -271,9 +289,14 @@ class ReviewViewModel(
     val after = edited.words.map { it.text }
     for (gap in ReviewText.gaps(before, after)) {
       val written = after.subList(gap.newStart, gap.newEnd)
-      // Only one recognized word written as other text is a correction worth offering again; a
-      // merge, an insertion or a removal says nothing about how one word is misread.
-      if (gap.oldEnd - gap.oldStart == 1 && written.isNotEmpty()) memory.record(before[gap.oldStart], written.joinToString(" "))
+      val replaced = before.subList(gap.oldStart, gap.oldEnd)
+      // Recognized words written as other words one for one, or one word written as several, are
+      // corrections worth offering again; a merge, an insertion or a removal says nothing about
+      // how one word is misread.
+      when {
+        written.size == replaced.size -> replaced.zip(written).forEach { (was, now) -> if (was != now) memory.record(was, now) }
+        replaced.size == 1 && written.isNotEmpty() -> memory.record(replaced[0], written.joinToString(" "))
+      }
       learnWords(written, old)
     }
     val keep = selected?.takeIf { it.line != line || it.word < edited.words.size }
@@ -467,7 +490,7 @@ class ReviewViewModel(
    * to the end even when the screen closes meanwhile. The words shown change only when the file
    * was written; on failure they stay as stored, [ReviewUiState.saveFailed] is set and false is
    * returned. When the words were written but the review state could not be (a full database),
-   * the new words are shown, [ReviewUiState.saveFailed] is set and true is returned.
+   * the new words are shown, [ReviewUiState.stateSaveFailed] is set and true is returned.
    */
   private suspend fun store(
     data: PageData,
@@ -475,6 +498,7 @@ class ReviewViewModel(
   ): Boolean {
     val owner = session ?: return false
     val name = data.row.recognitionName ?: return false
+    var stateFailed = false
     val written =
       withContext(NonCancellable) {
         try {
@@ -492,9 +516,9 @@ class ReviewViewModel(
         }
         true
       }
-    saveFailed = !written || stateFailed
-    stateFailed = false
-    if (saveFailed) publish()
+    saveFailed = !written
+    stateSaveFailed = written && stateFailed
+    if (saveFailed || stateSaveFailed) publish()
     return written
   }
 
@@ -533,6 +557,8 @@ class ReviewViewModel(
         reviewState = data?.row?.reviewState?.let { s -> ReviewState.entries.firstOrNull { it.name == s } } ?: ReviewState.NOT_REVIEWED,
         accuracy = if (text != null && first != null && text != first) LocalAccuracy.compute(first, text) else null,
         saveFailed = saveFailed,
+        stateSaveFailed = stateSaveFailed,
+        savedLine = savedLine,
       )
   }
 

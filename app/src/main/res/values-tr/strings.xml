@@ -678,6 +678,7 @@
     <string name="review_state_reviewed">İncelendi</string>
     <string name="review_state_no_marks">İşaret yok</string>
     <string name="review_save_failed">Kaydedilemedi. Cihazda yer açıp yeniden deneyin.</string>
+    <string name="review_state_save_failed">Düzeltme kaydedildi; sayfa durumu güncellenemedi. Cihazda yer açın.</string>
     <string name="scan_review_changes_scan_only">Düzeltmeler bu taramada saklanır. Bundan önce yapılmış PDF ya da kitap eski metni korur.</string>
     <string name="scan_review_unavailable">Özgün görüntüler saklanmadığı için bu metin artık incelenemez.</string>
     <string name="review_local_accuracy">Tanıma ile düzeltmeleriniz arasındaki fark: harflerde %%%1$s, kelimelerde %%%2$s</string>

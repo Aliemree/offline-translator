@@ -45,6 +45,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -158,7 +159,7 @@ internal fun ReviewContent(
   onCorrect: () -> Unit,
   onAddToDictionary: () -> Unit,
   onPick: (Suggestion) -> Unit,
-  onEditLine: (Int, String, () -> Unit) -> Unit,
+  onEditLine: (Int, String) -> Unit,
   onNextFlag: () -> Unit,
   onGoToPage: (Int) -> Unit,
   onReplaceWord: (String) -> Unit = {},
@@ -166,9 +167,11 @@ internal fun ReviewContent(
 ) {
   val snackbar = remember { SnackbarHostState() }
   val saveFailed = stringResource(R.string.review_save_failed)
-  LaunchedEffect(state.saveFailed) {
-    if (state.saveFailed) {
-      snackbar.showSnackbar(saveFailed, withDismissAction = true, duration = SnackbarDuration.Long)
+  val stateSaveFailed = stringResource(R.string.review_state_save_failed)
+  LaunchedEffect(state.saveFailed, state.stateSaveFailed) {
+    if (state.saveFailed || state.stateSaveFailed) {
+      val message = if (state.saveFailed) saveFailed else stateSaveFailed
+      snackbar.showSnackbar(message, withDismissAction = true, duration = SnackbarDuration.Long)
       onDismissSaveError()
     }
   }
@@ -479,11 +482,21 @@ private fun TextPane(
   onCorrect: () -> Unit,
   onAddToDictionary: () -> Unit,
   onPick: (Suggestion) -> Unit,
-  onEditLine: (Int, String, () -> Unit) -> Unit,
+  onEditLine: (Int, String) -> Unit,
   onReplaceWord: (String) -> Unit,
   modifier: Modifier,
 ) {
   var editing by rememberSaveable(state.page) { mutableStateOf<Int?>(null) }
+  // The editor closes when the review reports its line stored. The last report already handled is
+  // saved with the screen, so a report that arrives while the layout is rebuilt (rotation, side by
+  // side and stacked) still closes the restored editor, and an older one never closes a new editor.
+  var handledSave by rememberSaveable { mutableIntStateOf(state.savedLine?.seq ?: 0) }
+  LaunchedEffect(state.savedLine) {
+    val saved = state.savedLine ?: return@LaunchedEffect
+    if (saved.seq <= handledSave) return@LaunchedEffect
+    handledSave = saved.seq
+    if (saved.page == state.page && editing == saved.line) editing = null
+  }
   val listState = rememberLazyListState()
   Column(modifier.padding(horizontal = 12.dp)) {
     if (!state.hasRecognition) {
@@ -514,7 +527,7 @@ private fun TextPane(
             line = line,
             // The editor closes only once the line is stored; after a failed write the typed text
             // stays for another try.
-            onApply = { text -> onEditLine(index, text) { if (editing == index) editing = null } },
+            onApply = { text -> onEditLine(index, text) },
             onCancel = { editing = null },
           )
         } else {

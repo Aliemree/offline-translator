@@ -1,6 +1,7 @@
 package dev.davidv.translator.library.scan.review
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import uniffi.bindings.RecognizedLine
 import uniffi.bindings.RecognizedWord
@@ -84,8 +85,66 @@ class ReviewTextTest {
     assertEquals(listOf("Bugün", "okla", "de", "gittim"), edited.words.map { it.text })
     assertEquals(line.words[1], edited.words[1])
     assertEquals(line.words[2], edited.words[3])
-    assertEquals(250f, edited.words[2].quad.topLeft.x, 1e-3f)
-    assertEquals(260f, edited.words[2].quad.topRight.x, 1e-3f)
+    // The 10 px gap is narrower than two letters at the line's 300 / 17 px per character, so "de"
+    // takes that width around the gap's middle (255).
+    val width = 2 * 300f / 17
+    assertEquals(255f - width / 2, edited.words[2].quad.topLeft.x, 1e-3f)
+    assertEquals(255f + width / 2, edited.words[2].quad.topRight.x, 1e-3f)
+  }
+
+  @Test
+  fun insertedWordInAWideGapTakesTheGap() {
+    val wide = line.copy(words = listOf(line.words[0], line.words[2].copy(quad = rect(300f, 50f, 400f, 80f))))
+    val edited = ReviewText.applyLineEdit(wide, "Bugün de gittim")
+    assertEquals(170f, edited.words[1].quad.topLeft.x, 1e-3f)
+    assertEquals(300f, edited.words[1].quad.topRight.x, 1e-3f)
+  }
+
+  /** "a b c" on a 300 px line from x = 100 whose words' boxes are given as (left, right). */
+  private fun abc(vararg boxes: Pair<Float, Float>) =
+    line.copy(
+      words = listOf("a", "b", "c").zip(boxes) { text, (l, r) -> RecognizedWord(text, rect(l, 50f, r, 80f), 0.9f, WordLevel.OK) },
+    )
+
+  private fun assertTappable(
+    word: RecognizedWord,
+    minWidth: Float,
+  ) {
+    val q = word.quad
+    assertTrue("${word.text}: ${q.topLeft.x}..${q.topRight.x}", q.topRight.x - q.topLeft.x >= minWidth - 1e-3f)
+    assertTrue(q.bottomRight.x - q.bottomLeft.x >= minWidth - 1e-3f)
+    assertTrue(q.topLeft.x >= 100f - 1e-3f && q.topRight.x <= 400f + 1e-3f)
+    assertEquals(50f, q.topLeft.y, 1e-3f)
+    assertEquals(80f, q.bottomRight.y, 1e-3f)
+  }
+
+  @Test
+  fun wordsInsertedBetweenTouchingWordsGetABox() {
+    // Same word count: "x" goes before "a", "y" between "a" and "b"; "c" is removed.
+    val edited = ReviewText.applyLineEdit(abc(100f to 200f, 200f to 300f, 300f to 400f), "x a y b")
+    assertEquals(listOf("x", "a", "y", "b"), edited.words.map { it.text })
+    // One character of "a b c" is 60 px.
+    edited.words.filter { it.text == "x" || it.text == "y" }.forEach { assertTappable(it, 60f) }
+    // "x" sits at the line's left edge, where "a" starts.
+    assertEquals(100f, edited.words[0].quad.topLeft.x, 1e-3f)
+    assertEquals(170f, edited.words[2].quad.topLeft.x, 1e-3f)
+  }
+
+  @Test
+  fun wordInsertedBetweenOverlappingWordsIsNotInverted() {
+    val edited = ReviewText.applyLineEdit(abc(100f to 220f, 190f to 300f, 300f to 400f), "a yy b c")
+    val inserted = edited.words[1]
+    assertEquals("yy", inserted.text)
+    assertTappable(inserted, 120f)
+    // Centred on the overlap's middle (205), 120 px wide.
+    assertEquals(145f, inserted.quad.topLeft.x, 1e-3f)
+  }
+
+  @Test
+  fun wordInsertedAtTheEndOfAFullLineStaysInsideTheLine() {
+    val edited = ReviewText.applyLineEdit(abc(100f to 200f, 200f to 300f, 300f to 400f), "a b c z")
+    assertTappable(edited.words[3], 60f)
+    assertEquals(400f, edited.words[3].quad.topRight.x, 1e-3f)
   }
 
   @Test
@@ -163,11 +222,13 @@ class ReviewTextTest {
     // "hava" and "güzel" were not touched: same box, same mark.
     assertEquals(words[2], edited.words[1])
     assertEquals(words[3], edited.words[3])
-    // "Bugün" covers "Bu gün"; "çok" takes the gap between "hava" and "güzel".
+    // "Bugün" covers "Bu gün"; "çok" is centred on the 10 px gap between "hava" and "güzel" and,
+    // as that gap is narrower than three letters of the line (300 / 17 px each), takes that width.
     assertEquals(100f, edited.words[0].quad.topLeft.x, 1e-3f)
     assertEquals(190f, edited.words[0].quad.topRight.x, 1e-3f)
-    assertEquals(260f, edited.words[2].quad.topLeft.x, 1e-3f)
-    assertEquals(270f, edited.words[2].quad.topRight.x, 1e-3f)
+    val width = 3 * 300f / 17
+    assertEquals(265f - width / 2, edited.words[2].quad.topLeft.x, 1e-3f)
+    assertEquals(265f + width / 2, edited.words[2].quad.topRight.x, 1e-3f)
   }
 
   @Test
