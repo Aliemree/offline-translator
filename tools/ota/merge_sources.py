@@ -9,7 +9,7 @@ Usage:
                    --out DIR
 
 Inputs (UTF-8, tab-separated, header line):
-  closed-class  arabic, latin, modern, safe_replace, origin  (default tools/ota/closed_class.tsv)
+  closed-class  arabic, latin, modern, safe_replace, origin, ambiguous  (default tools/ota/closed_class.tsv)
   redhouse    arabic, latin_scholarly, latin, gloss_en, ocr_level, page  (parse_redhouse.py)
   wiktionary  arabic, latin, gloss, origin[, unsourced]                 (parse_wiktionary.py)
   fallback    arabic, latin                  rule-based Arabic spellings of Latin words
@@ -37,6 +37,12 @@ Rules (spec 8.5, 19.1, 19.2, 19.4):
     source follows as a further record (او `ev`), never `safe_replace`. A
     spelling with gaf (گه `geh`) keeps its own records and is not folded
     into the closed-class word with kaf (که `ki`).
+  - A spelling with another plausible Ottoman reading (بن `ben`/`bin`, سن
+    `sen`/`sinn`) has one closed-class row per reading, each marked
+    `ambiguous`; each row becomes its own record, in list order (the
+    reader shows the first one and never marks such a word OK unless the
+    context decides it). The marker must be on every row of a spelling
+    with two rows and on no spelling with one (`check_ambiguous`).
   - One-letter headwords (letter names) come only from the closed-class
     list (و `ve`).
   - `unverified`: fallback pairs always; Redhouse rows read `CHECK`; every
@@ -344,6 +350,8 @@ class Row:
     origin: str = ""
     modern: str = ""
     safe: bool = False
+    # Place in the closed-class list; orders the records of one spelling.
+    rank: int = 0
 
 
 @dataclass
@@ -360,6 +368,7 @@ class Entry:
     source_ids: list[str] = field(default_factory=list)
     safe_replace: bool = False
     unverified: bool = False
+    rank: int = 0
 
 
 @dataclass
@@ -368,6 +377,21 @@ class MergeResult:
     phrases: list[Entry]
     holdout: list[dict]
     counts: dict
+
+
+def check_ambiguous(closed: list[dict]) -> None:
+    """Raises ValueError unless the `ambiguous` marker of the closed-class
+    rows matches them: set on every row of a spelling listed with two or
+    more readings, and on no spelling listed once."""
+    rows: dict[str, list[dict]] = {}
+    for r in closed:
+        rows.setdefault(match_key(r["arabic"]), []).append(r)
+    for key, group in rows.items():
+        marked = [r.get("ambiguous", "0").strip() == "1" for r in group]
+        if len(group) > 1 and not all(marked):
+            raise ValueError(f"closed-class {key}: {len(group)} rows, each needs ambiguous=1")
+        if len(group) == 1 and marked[0]:
+            raise ValueError(f"closed-class {key}: ambiguous=1 needs a row per reading")
 
 
 def redhouse_source(page: str) -> str:
@@ -407,6 +431,7 @@ def merge(
     closed: list[dict] | None = None,
 ) -> MergeResult:
     closed = list(closed or [])
+    check_ambiguous(closed)
     closed_keys = {leak_key(r["arabic"]) for r in closed}
     known_lower = lower_case_words([r.get("gloss", "") for r in wiktionary])
     if holdout_source == "redhouse":
@@ -419,10 +444,10 @@ def merge(
     held, holdout_rows = select_holdout(candidates, holdout, seed)
 
     rows: list[Row] = []
-    for r in closed:
+    for rank, r in enumerate(closed):
         rows.append(Row(arabic=r["arabic"], latin=r["latin"], source=CLOSED, verified=True,
                         origin=r.get("origin", ""), modern=r.get("modern", "").strip(),
-                        safe=r.get("safe_replace", "0").strip() == "1"))
+                        safe=r.get("safe_replace", "0").strip() == "1", rank=rank))
     for r in redhouse:
         rows.append(Row(
             arabic=r["arabic"], latin=r["latin"], source=redhouse_source(r.get("page", "")),
@@ -521,7 +546,9 @@ def merge(
         records = []
         origins = {r.origin for rs in readings.values() for r in rs if TIER[r.source] == top and r.origin}
         homograph = len(readings) > 1 or len(origins) > 1
-        ordered = [(f, readings[f], False) for f in sorted(readings)]
+        # Closed-class readings keep their list order (bir before ber).
+        ordered = [(f, readings[f], False) for f in sorted(
+            readings, key=lambda f: (min(r.rank for r in readings[f]), f) if top == TIER[CLOSED] else (0, f))]
         ordered += [(f, secondary[f], True) for f in sorted(secondary)]
         for fold, rs, is_secondary in ordered[:MAX_RECORDS_PER_KEY]:
             rs_top = TIER[rs[0].source]
@@ -565,6 +592,7 @@ def merge(
                 gloss=gloss,
                 source_ids=sorted({r.source for r in rs}, key=lambda s: (TIER[s], s)),
                 unverified=unverified,
+                rank=min(r.rank for r in rs) if rs_top == TIER[CLOSED] else 0,
             )
             entry.safe_replace = (
                 not is_secondary
@@ -653,7 +681,7 @@ def write_build_input(result: MergeResult, sources: dict, out: Path, created: st
     # Under one pack key the closed-class records come first (the reader
     # shows records in file order within one gaf mask).
     order = lambda e: (" ".join(match_key(w) for w in e.key.split()), CLOSED not in e.source_ids,  # noqa: E731
-                       e.key, latin_fold(e.latin), e.latin)
+                       e.rank, e.key, latin_fold(e.latin), e.latin)
     write_tsv(out / "entries.tsv", ENTRY_COLUMNS, [row(e, e.key) for e in sorted(result.entries, key=order)])
     write_tsv(out / "phrases.tsv", ["words"] + ENTRY_COLUMNS[1:], [row(e, e.key) for e in sorted(result.phrases, key=order)])
     shutil.copyfile(suffixes, out / "suffixes.tsv")

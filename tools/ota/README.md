@@ -89,8 +89,13 @@ $PY -m pytest tools/ota
 empty: the stem only).
 
 `closed_class.tsv` columns: `arabic`, `latin` (comma list), `modern`,
-`safe_replace` (`1`: the modern form may replace the word), `origin`. Keys
-of two letters or fewer never get `safe_replace`, whatever the column says.
+`safe_replace` (`1`: the modern form may replace the word), `origin`,
+`ambiguous`. Keys of two letters or fewer never get `safe_replace`, whatever
+the column says. A spelling with another plausible Ottoman reading (بن
+ben/bin, بر bir/ber, سن sen/sinn, علی Ali/alâ, دها daha/dehâ) has one row
+per reading, the usual reading first, each with `ambiguous` = `1`; every row
+becomes its own record, so the reader shows the first reading as CHECK with
+the others on offer unless the context decides the word.
 
 Known limits of `parse_redhouse.py` (not used in `ota_lex_v1`; fix when the
 Redhouse path is turned on): digraphs (`sh`, `kh`, `th`, `dh`) are replaced

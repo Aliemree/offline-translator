@@ -1,88 +1,93 @@
-arabic	latin	modern	safe_replace	origin
-و	ve	ve	0	AR
-ایله	ile,eyle	ile	0	TR
-بو	bu	bu	0	TR
-شو	şu	şu	0	TR
-او	o	o	0	TR
-بر	bir,ber	bir	0	TR
-نه	ne	ne	0	TR
-که	ki	ki	0	FA
-ایچون	içün	için	1	TR
-ایچین	için	için	1	TR
-دخی	dahi	dahi	1	TR
-ده	de,da	de	0	TR
-بن	ben,bin	ben	0	TR
-بز	biz	biz	0	TR
-هر	her	her	0	FA
-ایدی	idi	idi	1	TR
-ایسه	ise	ise	1	TR
-ایکن	iken	iken	1	TR
-اولمق	olmak	olmak	1	TR
-اولور	olur	olur	1	TR
-اولان	olan	olan	1	TR
-اولدی	oldı	oldu	1	TR
-اولمش	olmuş	olmuş	1	TR
-اولوب	olup	olup	1	TR
-اولماز	olmaz	olmaz	1	TR
-اولسه	olsa	olsa	1	TR
-اولنور	olunur	olunur	1	TR
-اولنان	olunan	olunan	1	TR
-اولهرق	olarak	olarak	1	TR
-اولدیغی	olduğı	olduğu	1	TR
-اولدیغندن	olduğundan	olduğundan	1	TR
-اولدقده	oldukda	olduğunda	1	TR
-اولمسی	olması	olması	1	TR
-ایتمک	etmek	etmek	1	TR
-ایدر	eder	eder	1	TR
-ایدن	eden	eden	1	TR
-ایتدی	etdi	etti	1	TR
-ایتمش	etmiş	etmiş	1	TR
-ایدوب	edüp	edip	1	TR
-ایدرک	ederek	ederek	1	TR
-ایتمسی	etmesi	etmesi	1	TR
-ایتمز	etmez	etmez	1	TR
-ایدیلور	edilür	edilir	1	TR
-ایدهجک	edecek	edecek	1	TR
-در	dır,dir,dur,dür,der	dır	0	TR
-دیر	dir,dır,dur,dür	dir	0	TR
-کوره	göre	göre	0	TR
-اکا	aña	ona	0	TR
-کبی	gibi	gibi	0	TR
-کلدی	geldi	geldi	0	TR
-کلمک	gelmek	gelmek	0	TR
-کلور	gelür	gelir	0	TR
-اولمز	olmaz	olmaz	0	TR
-دیمک	demek	demek	0	TR
-آلدی	aldı	aldı	0	TR
-بزم	bizim	bizim	0	TR
-کندی	kendi	kendi	0	TR
-دکل	değil	değil	0	TR
-صکره	sonra	sonra	0	TR
-اوزره	üzre	üzere	0	TR
-آنجق	ancak	ancak	0	TR
-آدم	adam	adam	0	AR
-دین	dîn	din	0	AR
-یعنی	yani	yani	0	AR
-قدر	kadar	kadar	0	AR
-شی	şey	şey	0	AR
-حتی	hattâ	hatta	0	AR
-فقط	fakat	fakat	0	AR
-اکر	eğer	eğer	0	FA
-چونکه	çünki	çünkü	0	FA
-بویله	böyle	böyle	0	TR
-شویله	şöyle	şöyle	0	TR
-علی	Ali,alâ		0	AR
-الله	Allah	Allah	0	AR
-اله	ile	ile	0	TR
-له	le,la		0	TR
-دیو	diye	diye	0	TR
-ایمش	imiş	imiş	0	TR
-سن	sen	sen	0	TR
-دها	daha	daha	0	TR
-وار	var	var	0	TR
-یوق	yok	yok	0	TR
-هم	hem	hem	0	FA
-قلم	kalem	kalem	0	AR
-بک	bey	bey	0	TR
-بکا	baña	bana	0	TR
-سکا	saña	sana	0	TR
+arabic	latin	modern	safe_replace	origin	ambiguous
+و	ve	ve	0	AR	0
+ایله	ile,eyle	ile	0	TR	0
+بو	bu	bu	0	TR	0
+شو	şu	şu	0	TR	0
+او	o	o	0	TR	0
+بر	bir	bir	0	TR	1
+بر	ber		0	FA	1
+نه	ne	ne	0	TR	0
+که	ki	ki	0	FA	0
+ایچون	içün	için	1	TR	0
+ایچین	için	için	1	TR	0
+دخی	dahi	dahi	1	TR	0
+ده	de,da	de	0	TR	0
+بن	ben	ben	0	TR	1
+بن	bin	oğlu	0	AR	1
+بز	biz	biz	0	TR	0
+هر	her	her	0	FA	0
+ایدی	idi	idi	1	TR	0
+ایسه	ise	ise	1	TR	0
+ایکن	iken	iken	1	TR	0
+اولمق	olmak	olmak	1	TR	0
+اولور	olur	olur	1	TR	0
+اولان	olan	olan	1	TR	0
+اولدی	oldı	oldu	1	TR	0
+اولمش	olmuş	olmuş	1	TR	0
+اولوب	olup	olup	1	TR	0
+اولماز	olmaz	olmaz	1	TR	0
+اولسه	olsa	olsa	1	TR	0
+اولنور	olunur	olunur	1	TR	0
+اولنان	olunan	olunan	1	TR	0
+اولهرق	olarak	olarak	1	TR	0
+اولدیغی	olduğı	olduğu	1	TR	0
+اولدیغندن	olduğundan	olduğundan	1	TR	0
+اولدقده	oldukda	olduğunda	1	TR	0
+اولمسی	olması	olması	1	TR	0
+ایتمک	etmek	etmek	1	TR	0
+ایدر	eder	eder	1	TR	0
+ایدن	eden	eden	1	TR	0
+ایتدی	etdi	etti	1	TR	0
+ایتمش	etmiş	etmiş	1	TR	0
+ایدوب	edüp	edip	1	TR	0
+ایدرک	ederek	ederek	1	TR	0
+ایتمسی	etmesi	etmesi	1	TR	0
+ایتمز	etmez	etmez	1	TR	0
+ایدیلور	edilür	edilir	1	TR	0
+ایدهجک	edecek	edecek	1	TR	0
+در	dır,dir,dur,dür,der	dır	0	TR	0
+دیر	dir,dır,dur,dür	dir	0	TR	0
+کوره	göre	göre	0	TR	0
+اکا	aña	ona	0	TR	0
+کبی	gibi	gibi	0	TR	0
+کلدی	geldi	geldi	0	TR	0
+کلمک	gelmek	gelmek	0	TR	0
+کلور	gelür	gelir	0	TR	0
+اولمز	olmaz	olmaz	0	TR	0
+دیمک	demek	demek	0	TR	0
+آلدی	aldı	aldı	0	TR	0
+بزم	bizim	bizim	0	TR	0
+کندی	kendi	kendi	0	TR	0
+دکل	değil	değil	0	TR	0
+صکره	sonra	sonra	0	TR	0
+اوزره	üzre	üzere	0	TR	0
+آنجق	ancak	ancak	0	TR	0
+آدم	adam	adam	0	AR	0
+دین	dîn	din	0	AR	0
+یعنی	yani	yani	0	AR	0
+قدر	kadar	kadar	0	AR	0
+شی	şey	şey	0	AR	0
+حتی	hattâ	hatta	0	AR	0
+فقط	fakat	fakat	0	AR	0
+اکر	eğer	eğer	0	FA	0
+چونکه	çünki	çünkü	0	FA	0
+بویله	böyle	böyle	0	TR	0
+شویله	şöyle	şöyle	0	TR	0
+علی	Ali		0	AR	1
+علی	alâ		0	AR	1
+الله	Allah	Allah	0	AR	0
+اله	ile	ile	0	TR	0
+له	le,la		0	TR	0
+دیو	diye	diye	0	TR	0
+ایمش	imiş	imiş	0	TR	0
+سن	sen	sen	0	TR	1
+سن	sinn	yaş	0	AR	1
+دها	daha	daha	0	TR	1
+دها	dehâ	dâhîlik	0	AR	1
+وار	var	var	0	TR	0
+یوق	yok	yok	0	TR	0
+هم	hem	hem	0	FA	0
+قلم	kalem	kalem	0	AR	0
+بک	bey	bey	0	TR	0
+بکا	baña	bana	0	TR	0
+سکا	saña	sana	0	TR	0

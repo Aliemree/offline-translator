@@ -776,7 +776,7 @@ fn drop_final_hamza(letters: &mut Vec<(char, bool)>) {
 /// `key` without its izafet ending after a long vowel: a final `ئ`
 /// (`دریائ` → `دریا`), or a final `ی` after `ا` or `و` (`دریای` → `دریا`);
 /// `None` when nothing would be left but one letter.
-fn izafet_stem(key: &str) -> Option<&str> {
+pub(crate) fn izafet_stem(key: &str) -> Option<&str> {
     let stem = key.strip_suffix('\u{0626}').or_else(|| {
         key.strip_suffix('\u{06CC}')
             .filter(|s| s.ends_with('\u{0627}') || s.ends_with('\u{0648}'))

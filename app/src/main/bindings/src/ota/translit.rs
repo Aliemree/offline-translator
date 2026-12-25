@@ -29,7 +29,7 @@
 use super::detect::{QuoteKind, classify_sentence_with_model};
 use super::lexicon::{
     Harmony, LexMatch, LexRecord, Lexicon, MAX_PHRASE_WORDS, Origin, Suffix, SuffixHarmony,
-    gaf_letters, gaf_mask, pack_key,
+    gaf_letters, gaf_mask, izafet_stem, pack_key,
 };
 use super::normalize::{fold_presentation_forms, key_form};
 use super::simplify::modern_layer;
@@ -237,7 +237,7 @@ pub fn transliterate(
             quoted = true;
             copy_as_quote(&mut drafts);
         } else {
-            mark_context_homographs(&mut drafts);
+            mark_context_homographs(lex, &mut drafts);
             harmonize_enclitics(&mut drafts, &latin_over);
             mark_atf_vav(&mut drafts, &latin_over);
             mark_line_end_eyle(&mut drafts);
@@ -616,6 +616,12 @@ struct Draft {
     ocr: WordLevel,
     assigned: bool,
     head: Option<HeadInfo>,
+    /// The closed-class list gives the word two or more readings (بن ben,
+    /// bin): CHECK unless a context pass settles it.
+    ambiguous: bool,
+    /// Level of an [`Draft::ambiguous`] word once the context settles which
+    /// reading it is.
+    settled: OtaLevel,
 }
 
 impl Draft {
@@ -635,6 +641,8 @@ impl Draft {
             ocr,
             assigned: false,
             head: None,
+            ambiguous: false,
+            settled: OtaLevel::Guess,
         }
     }
 
@@ -799,22 +807,52 @@ fn read_phrase(lex: &Lexicon, words: &mut [Draft], records: &[LexRecord]) -> boo
 fn read_word(lex: &Lexicon, d: &mut Draft) {
     let mask = gaf_mask(&d.surface);
     if let Some((kind, records)) = lex.lookup(&d.surface) {
-        let records = fitting(records, mask);
+        let mut records = fitting(records, mask);
+        let key = pack_key(&d.surface);
+        // Found without its izafet ending (دهای → دها): only an Arabic,
+        // Persian or mixed word takes the Persian izafet, so when the stem
+        // has such a record the Turkish ones (the closed-class daha) give
+        // way, and the readings show the ending ("dehâ-yı").
+        let foreign = |r: &&LexRecord| matches!(r.origin, Origin::Ar | Origin::Fa | Origin::Mix);
+        let izafet = kind == LexMatch::Fallback
+            && izafet_stem(&key)
+                .is_some_and(|stem| lex.lookup(stem).is_some_and(|(k, _)| k == LexMatch::Exact))
+            && records.iter().any(foreign);
+        if izafet {
+            records.retain(foreign);
+        }
         if !records.is_empty() {
             let shares = shares(&records);
             let mut cands = Vec::new();
             for (record, share) in records.iter().zip(&shares) {
                 for k in 0..record.latin.len() {
                     let score = if k == 0 { *share } else { 0.0 };
-                    cands.push(record_cand(lex, record, k, score));
+                    let mut cand = record_cand(lex, record, k, score);
+                    if izafet {
+                        cand.c.text = izafet_text(&cand.c.text, record.harmony);
+                    }
+                    cands.push(cand);
                 }
             }
             let mut cands = merge(cands);
+            if izafet {
+                // The plain reading stays on offer: the ی may be no izafet.
+                let mut plain_cand = cands[0].clone();
+                plain_cand.c.text = records[0].latin[0].clone();
+                plain_cand.c.score = 0.0;
+                cands.push(plain_cand);
+            }
+            let ambiguous = records.iter().filter(|r| is_closed_class(lex, r)).count() > 1;
+            let mut settled = chosen_cap(&cands);
             let mut level =
                 lexicon_level(&cands.iter().map(|c| c.c.score).collect::<Vec<_>>(), false)
-                    .max(chosen_cap(&cands));
+                    .max(settled);
+            if ambiguous {
+                level = level.max(OtaLevel::Check);
+            }
             if cands.first().is_some_and(|c| capitalised(&c.c.text)) {
                 level = level.max(OtaLevel::Check);
+                settled = settled.max(OtaLevel::Check);
                 let lower = turkish_lower(&cands[0].c.text);
                 if !cands.iter().any(|c| c.c.text == lower) {
                     let mut twin = cands[0].clone();
@@ -826,16 +864,18 @@ fn read_word(lex: &Lexicon, d: &mut Draft) {
             if kind == LexMatch::Fallback {
                 // A respelled key may belong to another word.
                 level = level.max(OtaLevel::Check);
+                settled = settled.max(OtaLevel::Check);
             } else {
                 let best = records[0];
                 d.head = Some(HeadInfo {
                     origin: best.origin,
                     harmony: best.harmony,
-                    unwritten_ending: !pack_key(&d.surface)
-                        .ends_with(['ا', 'آ', 'و', 'ی', 'ه', 'ئ', 'ء']),
+                    unwritten_ending: !key.ends_with(['ا', 'آ', 'و', 'ی', 'ه', 'ئ', 'ء']),
                 });
             }
             d.set(OtaSource::Lexicon, level, cands);
+            d.ambiguous = ambiguous;
+            d.settled = settled;
             return;
         }
     }
@@ -852,13 +892,12 @@ fn read_word(lex: &Lexicon, d: &mut Draft) {
             && texts[0].stem_level == OtaLevel::Ok
             && !texts[0].one_letter
             && !texts[0].doubtful;
-        // A reading that is not OK keeps the best letter-rule reading on
-        // offer, in case the stem is the wrong word.
-        texts.truncate(if ok {
-            MAX_CANDIDATES
-        } else {
-            MAX_CANDIDATES - 1
-        });
+        let all: Vec<String> = texts.iter().map(|a| a.text.clone()).collect();
+        let rule = (!ok)
+            .then(|| rule_readings(&d.surface).into_iter().next())
+            .flatten();
+        let (keep, rule) = morph_keep(&all, rule);
+        texts.truncate(keep);
         let share = 1.0 / texts.len() as f32;
         let mut cands: Vec<Cand> = texts
             .iter()
@@ -876,10 +915,7 @@ fn read_word(lex: &Lexicon, d: &mut Draft) {
                 reading: 0,
             })
             .collect();
-        if !ok
-            && let Some(rule) = rule_readings(&d.surface).into_iter().next()
-            && !cands.iter().any(|c| c.c.text == rule)
-        {
+        if let Some(rule) = rule {
             cands.push(plain(rule, 0.0));
         }
         let level = if ok { OtaLevel::Ok } else { OtaLevel::Check };
@@ -890,6 +926,19 @@ fn read_word(lex: &Lexicon, d: &mut Draft) {
     let share = 1.0 / readings.len().max(1) as f32;
     let cands = readings.into_iter().map(|r| plain(r, share)).collect();
     d.set(OtaSource::Rule, OtaLevel::Guess, cands);
+}
+
+/// How many of the distinct analysis readings `texts` a word keeps, and the
+/// letter-rule reading `rule` (offered when the analysis is not OK, in case
+/// the stem is the wrong word) still to append after them.
+/// A rule reading already among the first [`MAX_CANDIDATES`] readings is
+/// not added again and takes no slot.
+fn morph_keep(texts: &[String], rule: Option<String>) -> (usize, Option<String>) {
+    let all = MAX_CANDIDATES.min(texts.len());
+    match rule.filter(|r| !texts[..all].contains(r)) {
+        Some(rule) => ((MAX_CANDIDATES - 1).min(texts.len()), Some(rule)),
+        None => (all, None),
+    }
 }
 
 /// Records whose headword fits the word's `گ` letters; a printed `گ` never
@@ -1046,6 +1095,11 @@ fn harmonize_enclitics(drafts: &mut [Draft], latin_over: &BTreeMap<usize, String
         }
         let prev = context_reading(drafts, i - 1, latin_over);
         let d = &mut drafts[i];
+        if d.ambiguous {
+            // Two closed-class rows are two words (daha, dehâ), not the
+            // vowel variants of one.
+            continue;
+        }
         let closed: Vec<usize> = (0..d.cands.len()).filter(|&k| d.cands[k].closed).collect();
         let Some(frame) = closed
             .first()
@@ -1128,6 +1182,50 @@ fn prefer(d: &mut Draft, text: &str) {
     d.level = d.level.max(OtaLevel::Check);
 }
 
+/// Moves the candidate with `text` to the chosen place, trading scores
+/// with the candidate there, and gives an [`Draft::ambiguous`] word the
+/// level it has once its reading is known. Nothing changes when no
+/// candidate has `text`.
+fn settle(d: &mut Draft, text: &str) {
+    if !d.ambiguous || !d.cands.iter().any(|c| c.c.text == text) {
+        return;
+    }
+    let level = d.settled;
+    prefer(d, text);
+    d.level = level;
+}
+
+/// Whether `d` is a Turkish word in lower case: a headword of Turkish origin
+/// with one reading on the closed-class list or a Turkish dictionary
+/// reading. بن "bin" and بر "ber" only stand before an Arabic or Persian
+/// word (a name, mûceb, karar), so such a word after them rules those out.
+fn turkish_neighbour(d: &Draft) -> bool {
+    d.piece.kind == Kind::Word
+        && d.source == OtaSource::Lexicon
+        && !d.ambiguous
+        && d.head.is_some_and(|h| h.origin == Origin::Tr)
+        && d.cands.first().is_some_and(|c| !capitalised(&c.c.text))
+}
+
+/// Whether `d` carries the Arabic article ال: its key starts with ال and
+/// either the word is a headword of Arabic or Persian origin (الحاصل) or
+/// what follows the article is one (ال + خصوص). A Turkish word that starts
+/// with the letters ال (الوب alup, التی altı) is neither.
+fn arabic_article(lex: &Lexicon, d: &Draft) -> bool {
+    let key = pack_key(&d.surface);
+    let Some(rest) = key
+        .strip_prefix("ال")
+        .filter(|r| r.chars().nth(1).is_some())
+    else {
+        return false;
+    };
+    let foreign = |o: Origin| matches!(o, Origin::Ar | Origin::Fa | Origin::Mix);
+    (d.source == OtaSource::Lexicon && d.head.is_some_and(|h| foreign(h.origin)))
+        || lex.lookup(rest).is_some_and(|(kind, records)| {
+            kind == LexMatch::Exact && records.iter().any(|r| foreign(r.origin))
+        })
+}
+
 /// Whether `d` looks like part of a name: a pack headword of Arabic or
 /// Persian origin, or one read with a capital. A word only the letter rules
 /// read does not count; in a noisy text layer most of them are fragments.
@@ -1141,12 +1239,17 @@ fn name_side(d: &Draft) -> bool {
 /// Closed-class homographs whose reading the next or previous word decides
 /// (each only when the pack lists both readings for the word):
 /// - بن "bin" (son of) between two name-like words ([`name_side`]),
-///   "Ömer bin Hattâb"; before a name-like word it stays "ben" but CHECK.
-/// - بر "ber" before [`BER_BEFORE`] (bermûceb, ber vech-i âtî).
-/// - علی "alâ" after بناء (binâen alâ), before a word with the article ال
-///   (alâ'l-husûs) or before [`ALA_BEFORE`] (alâ zâlik); else the name
-///   "Ali" (Ali Bey, Ali'nin).
-fn mark_context_homographs(drafts: &mut [Draft]) {
+///   "Ömer bin Hattâb"; before a name-like word it stays "ben" but CHECK;
+///   before a Turkish word ([`turkish_neighbour`]) it is "ben", settled.
+/// - بر "ber" before [`BER_BEFORE`] (bermûceb, ber vech-i âtî); before a
+///   Turkish word it is "bir", settled.
+/// - علی "alâ" after بناء (binâen alâ), before a word with the Arabic
+///   article ([`arabic_article`], alâ'l-husûs) or before [`ALA_BEFORE`]
+///   (alâ zâlik); else the name "Ali" (Ali Bey, Ali'nin).
+///
+/// Every other choice here, and every [`Draft::ambiguous`] word no rule
+/// settles, stays CHECK with all its readings on offer.
+fn mark_context_homographs(lex: &Lexicon, drafts: &mut [Draft]) {
     for i in 0..drafts.len() {
         if drafts[i].source != OtaSource::Lexicon {
             continue;
@@ -1158,6 +1261,15 @@ fn mark_context_homographs(drafts: &mut [Draft]) {
             .filter(|d| d.piece.kind == Kind::Word);
         let key = pack_key(&drafts[i].surface);
         let next_key = next.map(|d| pack_key(&d.surface));
+        let settled = match key.as_str() {
+            "بن" if next.is_some_and(turkish_neighbour) => Some("ben"),
+            "بر" if next.is_some_and(turkish_neighbour) => Some("bir"),
+            _ => None,
+        };
+        if let Some(text) = settled {
+            settle(&mut drafts[i], text);
+            continue;
+        }
         let want = match key.as_str() {
             "بن" if next.is_some_and(name_side) => Some(if prev.is_some_and(name_side) {
                 "bin"
@@ -1167,9 +1279,8 @@ fn mark_context_homographs(drafts: &mut [Draft]) {
             "بر" if next_key.as_deref().is_some_and(|k| BER_BEFORE.contains(&k)) => Some("ber"),
             "علی" => {
                 let after_bina = prev.is_some_and(|d| pack_key(&d.surface).starts_with("بنا"));
-                let ala_next = next_key
-                    .as_deref()
-                    .is_some_and(|k| k.starts_with("ال") || ALA_BEFORE.contains(&k));
+                let ala_next = next.is_some_and(|d| arabic_article(lex, d))
+                    || next_key.as_deref().is_some_and(|k| ALA_BEFORE.contains(&k));
                 Some(if after_bina || ala_next {
                     "alâ"
                 } else {
@@ -1192,7 +1303,9 @@ fn mark_context_homographs(drafts: &mut [Draft]) {
 fn atf_side(d: &Draft) -> bool {
     d.piece.kind == Kind::Word
         && d.is_arabic_word()
-        && (d.source == OtaSource::Rule || d.head.is_some_and(|h| h.origin != Origin::Tr))
+        && (d.source == OtaSource::Rule
+            || d.ambiguous
+            || d.head.is_some_and(|h| h.origin != Origin::Tr))
 }
 
 /// The conjunction و between two words that are not Turkish may be the
@@ -1998,8 +2111,21 @@ mod tests {
         }
     }
 
+    /// A closed-class record of `origin` with `latin` as its readings.
+    fn closed_rec(latin: &[&str], origin: Origin) -> LexRecord {
+        let mut r = rec(latin[0], origin, Harmony::Unknown, 0);
+        r.latin = latin.iter().map(|s| s.to_string()).collect();
+        r.source_ids = vec![1];
+        r
+    }
+
     /// A small pack with the shipped suffix table.
     fn engine() -> (Pack, Arc<OtaEngine>) {
+        engine_with(Vec::new())
+    }
+
+    /// [`engine`] with `extra` headwords added.
+    fn engine_with(extra: Vec<(&str, LexRecord)>) -> (Pack, Arc<OtaEngine>) {
         use std::sync::atomic::{AtomicUsize, Ordering};
         static N: AtomicUsize = AtomicUsize::new(0);
         let dir = std::env::temp_dir().join(format!(
@@ -2011,16 +2137,11 @@ mod tests {
         let e = |w: &str, r: LexRecord| (w.to_string(), r);
         let mut nama = rec("name", Origin::Fa, Harmony::Unknown, 50);
         nama.unverified = true;
-        let closed_of = |latin: &[&str], origin: Origin| {
-            let mut r = rec(latin[0], origin, Harmony::Unknown, 0);
-            r.latin = latin.iter().map(|s| s.to_string()).collect();
-            r.source_ids = vec![1];
-            r
-        };
+        let closed_of = closed_rec;
         let closed = |latin: &[&str]| closed_of(latin, Origin::Tr);
         let mut hukm = rec("hükm", Origin::Ar, Harmony::Unknown, 100);
         hukm.latin = vec!["hükm".to_string(), "hakem".to_string(), "hikem".to_string()];
-        let entries = vec![
+        let mut entries = vec![
             e("کتاب", rec("kitap", Origin::Ar, Harmony::Unknown, 100)),
             e("او", rec("ev", Origin::Tr, Harmony::Unknown, 100)),
             e("ساعت", rec("saat", Origin::Ar, Harmony::Front, 100)),
@@ -2054,9 +2175,17 @@ mod tests {
             e("و", closed_of(&["ve"], Origin::Ar)),
             e("ایله", closed(&["ile", "eyle"])),
             e("بویله", closed(&["böyle"])),
-            e("بر", closed(&["bir", "ber"])),
-            e("بن", closed(&["ben", "bin"])),
-            e("علی", closed_of(&["Ali", "alâ"], Origin::Ar)),
+            e("بر", closed(&["bir"])),
+            e("بر", closed_of(&["ber"], Origin::Fa)),
+            e("بن", closed(&["ben"])),
+            e("بن", closed_of(&["bin"], Origin::Ar)),
+            e("دها", closed(&["daha"])),
+            e("دها", closed_of(&["dehâ"], Origin::Ar)),
+            e("عالی", rec("âlî", Origin::Ar, Harmony::Unknown, 100)),
+            e("سال", rec("sâl", Origin::Fa, Harmony::Unknown, 100)),
+            e("خصوص", rec("husûs", Origin::Ar, Harmony::Unknown, 100)),
+            e("علی", closed_of(&["Ali"], Origin::Ar)),
+            e("علی", closed_of(&["alâ"], Origin::Ar)),
             e("علی", rec("illî", Origin::Ar, Harmony::Unknown, 0)),
             e("الله", closed_of(&["Allah"], Origin::Ar)),
             e("ال", rec("el", Origin::Tr, Harmony::Front, 100)),
@@ -2072,6 +2201,7 @@ mod tests {
             e("ذلک", rec("zâlik", Origin::Ar, Harmony::Unknown, 100)),
             e("بناء", rec("binâen", Origin::Ar, Harmony::Unknown, 100)),
         ];
+        entries.extend(extra.into_iter().map(|(w, r)| e(w, r)));
         let phrase = |words: &[&str], r: LexRecord| {
             (words.iter().map(|w| w.to_string()).collect::<Vec<_>>(), r)
         };
@@ -2698,12 +2828,15 @@ mod tests {
             assert_eq!((chosen(t), t.level), ("bin", OtaLevel::Check), "{text}");
             assert!(texts_of(t).contains(&"ben".to_string()), "{text}");
         }
+        // A Turkish word after بن rules out "bin": "ben" is OK.
         let t = &run(&e, "بن بو کتاب").tokens[0];
         assert_eq!((chosen(t), t.level), ("ben", OtaLevel::Ok));
         // Words only the letter rules read (text-layer fragments) are no
-        // name: بن stays "ben" and OK between them.
+        // name, but they rule nothing out either: "ben", CHECK, "bin" on
+        // offer.
         let t = &run(&e, "سسس بن ککک").tokens[1];
-        assert_eq!((chosen(t), t.level), ("ben", OtaLevel::Ok));
+        assert_eq!((chosen(t), t.level), ("ben", OtaLevel::Check));
+        assert!(texts_of(t).contains(&"bin".to_string()));
     }
 
     #[test]
@@ -2714,8 +2847,101 @@ mod tests {
             assert_eq!((chosen(t), t.level), ("ber", OtaLevel::Check), "{text}");
             assert!(texts_of(t).contains(&"bir".to_string()), "{text}");
         }
+        // An Arabic word after بر decides nothing; a Turkish one rules out
+        // "ber".
         let t = &run(&e, "بر کتاب").tokens[0];
+        assert_eq!((chosen(t), t.level), ("bir", OtaLevel::Check));
+        assert!(texts_of(t).contains(&"ber".to_string()));
+        let t = &run(&e, "بر ایش").tokens[0];
         assert_eq!((chosen(t), t.level), ("bir", OtaLevel::Ok));
+    }
+
+    /// سن "sen" and "sinn", as the closed-class list gives them.
+    fn sinn() -> Vec<(&'static str, LexRecord)> {
+        vec![
+            ("سن", closed_rec(&["sen"], Origin::Tr)),
+            ("سن", closed_rec(&["sinn"], Origin::Ar)),
+        ]
+    }
+
+    #[test]
+    fn ambiguous_closed_word_is_check_with_every_reading() {
+        let (_p, e) = engine_with(sinn());
+        for (text, at, readings) in [
+            ("سن رشده واصل اولدی", 0, ["sen", "sinn"]),
+            ("سن و سال", 0, ["sen", "sinn"]),
+            ("سسس بن ککک", 1, ["ben", "bin"]),
+            ("دها", 0, ["daha", "dehâ"]),
+            // After a front vowel: daha and dehâ are two words, not the
+            // vowel variants of one.
+            ("ایش دها", 1, ["daha", "dehâ"]),
+            ("بر کتاب", 0, ["bir", "ber"]),
+        ] {
+            let t = &run(&e, text).tokens[at];
+            assert_eq!(
+                (t.source, chosen(t), t.level),
+                (OtaSource::Lexicon, readings[0], OtaLevel::Check),
+                "{text}"
+            );
+            for r in readings {
+                assert!(texts_of(t).contains(&r.to_string()), "{text}: {r}");
+            }
+        }
+    }
+
+    #[test]
+    fn ambiguous_word_may_be_an_atf_side() {
+        let (_p, e) = engine_with(sinn());
+        // sinn ü sâl: سن may be Arabic, so و is not settled as "ve".
+        let s = run(&e, "سن و سال");
+        let t = &s.tokens[1];
+        assert_eq!((chosen(t), t.level), ("ve", OtaLevel::Check));
+        assert!(texts_of(t).contains(&"ü".to_string()), "{:?}", texts_of(t));
+    }
+
+    #[test]
+    fn izafet_ending_reads_the_dictionary_word_not_a_turkish_closed_one() {
+        let (_p, e) = engine();
+        let s = run(&e, "دهای عالی");
+        let t = &s.tokens[0];
+        assert_eq!((chosen(t), t.level), ("dehâ-yı", OtaLevel::Check));
+        assert!(
+            !texts_of(t).contains(&"daha".to_string()),
+            "{:?}",
+            texts_of(t)
+        );
+        assert_eq!(chosen(&s.tokens[1]), "âlî");
+        // A Turkish word takes no izafet: اوی stays "ev".
+        assert_eq!(chosen(&run(&e, "اوی").tokens[0]), "ev");
+    }
+
+    #[test]
+    fn ali_before_a_turkish_word_with_al_is_the_name() {
+        let (_p, e) = engine();
+        let t = &run(&e, "علی الوب کیتدی").tokens[0];
+        assert_eq!((chosen(t), t.level), ("Ali", OtaLevel::Check));
+        assert!(texts_of(t).contains(&"alâ".to_string()));
+        // The Arabic article on a known Arabic word still reads "alâ".
+        let t = &run(&e, "علی الخصوص بو").tokens[0];
+        assert_eq!(chosen(t), "alâ");
+    }
+
+    #[test]
+    fn morph_keeps_every_slot_the_rule_reading_does_not_need() {
+        let texts: Vec<String> = ["a", "b", "c", "d", "e"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        // A new rule reading takes the last slot.
+        assert_eq!(morph_keep(&texts, Some("x".into())), (3, Some("x".into())));
+        // No rule reading, or one already listed: all four slots stay.
+        assert_eq!(morph_keep(&texts, None), (4, None));
+        assert_eq!(morph_keep(&texts, Some("a".into())), (4, None));
+        assert_eq!(morph_keep(&texts, Some("d".into())), (4, None));
+        assert_eq!(
+            morph_keep(&texts[..2], Some("x".into())),
+            (2, Some("x".into()))
+        );
     }
 
     #[test]
@@ -2770,6 +2996,26 @@ mod tests {
             let s = run(&e, text);
             assert_eq!(chosen(&s.tokens[at]), want, "{text}");
         }
+    }
+
+    #[test]
+    #[ignore = "needs the release lexicon pack: OKUMAHANE_OTA_LEX=<pack dir>"]
+    fn real_pack_never_marks_an_undecided_homograph_ok() {
+        let dir = std::env::var("OKUMAHANE_OTA_LEX").expect("OKUMAHANE_OTA_LEX=<pack dir>");
+        let e = OtaEngine::open(dir).unwrap();
+        for (text, at, first, other) in [
+            ("عمر بن خطاب", 1, "ben", "bin"),
+            ("سن رشده واصل اولدی", 0, "sen", "sinn"),
+            ("سن و سال", 0, "sen", "sinn"),
+        ] {
+            let t = &run(&e, text).tokens[at];
+            assert_eq!((chosen(t), t.level), (first, OtaLevel::Check), "{text}");
+            assert!(texts_of(t).contains(&other.to_string()), "{text}");
+        }
+        let t = &run(&e, "دهای عالی").tokens[0];
+        assert_eq!(chosen(t), "dehâ-yı");
+        let t = &run(&e, "علی الوب کیتدی").tokens[0];
+        assert_eq!(chosen(t), "Ali");
     }
 
     #[test]

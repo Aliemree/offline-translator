@@ -986,7 +986,7 @@ def test_two_word_compound_read_as_one_word_splits_at_a_known_reading():
 # ground-truth page) and the Mecelle: the curated list reads them first.
 @pytest.mark.parametrize("arabic,first", [
     ("و", "ve"), ("بو", "bu"), ("شو", "şu"), ("ایله", "ile,eyle"), ("ایچون", "içün"),
-    ("در", "dır,dir,dur,dür,der"), ("بن", "ben,bin"), ("بر", "bir,ber"), ("علی", "Ali,alâ"),
+    ("در", "dır,dir,dur,dür,der"), ("بن", "ben"), ("بر", "bir"), ("علی", "Ali"),
     ("الله", "Allah"), ("اله", "ile"), ("له", "le,la"), ("دیو", "diye"),
     ("ایمش", "imiş"), ("سن", "sen"), ("دها", "daha"), ("وار", "var"), ("یوق", "yok"),
     ("هم", "hem"), ("قلم", "kalem"), ("بک", "bey"), ("کبی", "gibi"), ("دکل", "değil"),
@@ -1010,3 +1010,40 @@ def test_final_hamza_reading_of_a_closed_word_adds_no_second_record():
     rows = [{"arabic": "شیء", "latin": "şey'", "gloss": "nesne", "origin": "AR", "unsourced": "0"}]
     result = merge_closed(rows)
     assert [e.latin for e in result.entries if ms.match_key(e.key) == "شی"] == ["şey"]
+
+
+# A spelling with another plausible Ottoman reading (بن ben/bin, سن sen/sinn)
+# has one closed-class row per reading, each marked ambiguous: every reading
+# becomes its own record, so no single reading is OK without context.
+@pytest.mark.parametrize("arabic,readings", [
+    ("بن", ["ben", "bin"]), ("بر", ["bir", "ber"]), ("سن", ["sen", "sinn"]),
+    ("علی", ["Ali", "alâ", "illî"]), ("دها", ["daha", "dehâ"]),
+])
+def test_ambiguous_closed_word_has_one_record_per_reading_listed_order(arabic, readings):
+    rows = [{"arabic": "علی", "latin": "illî", "gloss": "", "origin": "AR", "unsourced": "1"},
+            {"arabic": "دها", "latin": "dehâ", "gloss": "dâhîlik", "origin": "AR", "unsourced": "0"}]
+    records = by_key(merge_closed(rows))[arabic]
+    assert [e.latin for e in records] == readings
+    closed = [e for e in records if ms.CLOSED in e.source_ids]
+    assert len(closed) >= 2
+
+
+def test_ambiguous_closed_records_are_written_in_list_order(tmp_path):
+    result = merge_closed()
+    sources = {"sources": [ms.closed_class_record(TOOLS / "closed_class.tsv")]}
+    ms.write_build_input(result, sources, tmp_path, "2026-12-25", TOOLS / "suffixes.tsv")
+    rows = [line.split("\t") for line in (tmp_path / "entries.tsv").read_text(encoding="utf-8").splitlines()[1:]]
+    assert [r[1] for r in rows if r[0] == "بر"] == ["bir", "ber"]
+    assert [r[1] for r in rows if r[0] == "سن"] == ["sen", "sinn"]
+
+
+def test_ambiguous_marker_must_match_the_rows():
+    row = lambda arabic, latin, amb: {"arabic": arabic, "latin": latin, "modern": "", "safe_replace": "0",  # noqa: E731
+                                      "origin": "TR", "ambiguous": amb}
+    # Two readings of one spelling without the marker.
+    with pytest.raises(ValueError, match="ambiguous"):
+        merge_closed(closed=[row("سن", "sen", "0"), row("سن", "sinn", "0")])
+    # The marker on a spelling with one reading.
+    with pytest.raises(ValueError, match="ambiguous"):
+        merge_closed(closed=[row("سن", "sen", "1")])
+    merge_closed(closed=[row("سن", "sen", "1"), row("سن", "sinn", "1")])

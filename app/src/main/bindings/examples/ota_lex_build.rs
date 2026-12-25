@@ -194,18 +194,41 @@ fn is_share_alike(licence: &str) -> bool {
     licence.trim().to_ascii_lowercase().starts_with("cc-by-sa")
 }
 
+/// Version of a licence id ("CC-BY-SA-4.0" → [4, 0]); `None` without one.
+fn licence_version(licence: &str) -> Option<Vec<u32>> {
+    let l = licence.trim().to_ascii_lowercase();
+    let v = l.rsplit('-').next()?;
+    if !v.starts_with(|c: char| c.is_ascii_digit()) {
+        return None;
+    }
+    v.split('.').map(|p| p.parse().ok()).collect()
+}
+
+/// Whether a CC-BY-SA `pack` may carry a CC-BY-SA `source`: share-alike
+/// lets an adaptation take the same or a later version, never an earlier
+/// one, so both need a version and the pack's must be at least the
+/// source's.
+fn share_alike_version_fits(pack: &str, source: &str) -> bool {
+    match (licence_version(pack), licence_version(source)) {
+        (Some(p), Some(s)) => p >= s,
+        _ => false,
+    }
+}
+
 /// Refuses a pack licence that drops a condition one of its sources sets:
-/// a CC-BY-SA source needs a CC-BY-SA pack, and a CC-BY source a CC-BY or
-/// CC-BY-SA pack (not CC0 or public domain). Public-domain and CC0
-/// sources fit any allowed pack licence.
+/// a CC-BY-SA source needs a CC-BY-SA pack of the same or a later version,
+/// and a CC-BY source a CC-BY or CC-BY-SA pack (not CC0 or public domain).
+/// Public-domain and CC0 sources fit any allowed pack licence.
 fn check_pack_covers_sources<'a>(
     pack: &str,
     sources: impl Iterator<Item = &'a str>,
 ) -> Result<(), String> {
     for source in sources {
-        if is_share_alike(source) && !is_share_alike(pack) {
+        if is_share_alike(source)
+            && (!is_share_alike(pack) || !share_alike_version_fits(pack, source))
+        {
             return Err(format!(
-                "sources.json: share-alike source {source:?} needs a CC-BY-SA pack licence, not {pack:?}"
+                "sources.json: share-alike source {source:?} needs a CC-BY-SA pack licence of the same or a later version, not {pack:?}"
             ));
         }
         if needs_attribution(source) && !needs_attribution(pack) {
@@ -284,8 +307,7 @@ fn parse_sources(text: &str, input: &Path) -> Result<ManifestInput, String> {
             None => None,
             Some(x) => Some(
                 x.as_f64()
-                    .ok_or("sources.json: \"langidScale\" is not a number")?
-                    as f32,
+                    .ok_or("sources.json: \"langidScale\" is not a number")? as f32,
             ),
         },
     })
@@ -670,7 +692,14 @@ mod tests {
         )
         .unwrap_err();
         assert!(err.contains("LICENSES/CC-BY-SA-4.0.txt"), "{err}");
+        // A share-alike source cannot go into an older share-alike version.
+        let sa3 = "LICENSES/CC-BY-SA-3.0.txt";
+        let err = build_with("sa-down", "CC-BY-SA-3.0", "CC-BY-SA-4.0", &[sa3, sa]).unwrap_err();
+        assert!(err.contains("share-alike"), "{err}");
+        let err = build_with("sa-nover", "CC-BY-SA", "CC-BY-SA-4.0", &[sa]).unwrap_err();
+        assert!(err.contains("share-alike"), "{err}");
         // Compatible combinations build.
+        build_with("sa-up", "CC-BY-SA-4.0", "CC-BY-SA-3.0", &[sa, sa3]).unwrap();
         build_with("sa-ok", "CC-BY-SA-4.0", "CC-BY-SA-4.0", &[sa]).unwrap();
         build_with("by-in-sa-ok", "CC-BY-SA-4.0", "CC-BY-4.0", &[sa, by]).unwrap();
         build_with("by-ok", "CC-BY-4.0", "CC0-1.0", &[by]).unwrap();
