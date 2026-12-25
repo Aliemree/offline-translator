@@ -34,8 +34,9 @@
 //!   pairs it with the same ground-truth word. `flag_rate` is the share of
 //!   words marked `Check` or `Unreadable`, `unreadable_rate` of `Unreadable`.
 //!   Levels come from `word_level` with the thresholds of the run.
-//! - `ms_per_page`: processing plus recognition, mean over the pages after
-//!   the first (the first page also loads the models: `first_page_ms`).
+//! - `ms_per_page`: processing plus recognition, mean over the read pages
+//!   after the first one read (that page also loads the models:
+//!   `first_page_ms`).
 //!
 //! `--tune` adds `tune`: for every `Ok` threshold from 0.50 to 0.95 (step
 //! 0.01) the precision of the unflagged words and the flag rate, the
@@ -592,11 +593,16 @@ fn read_page(
     ))
 }
 
-/// Scratch folder of one run, removed on every exit path.
+/// Scratch folder of one run, removed on normal exit and on every error
+/// path; a folder left by an interrupted run is removed when the next run
+/// starts.
 struct WorkDir(PathBuf);
 
 impl WorkDir {
     fn create(path: PathBuf) -> Result<Self, String> {
+        if path.is_dir() {
+            std::fs::remove_dir_all(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+        }
         std::fs::create_dir_all(&path).map_err(|e| format!("{}: {e}", path.display()))?;
         Ok(Self(path))
     }
@@ -698,6 +704,9 @@ fn run(args: Args) -> Result<(), String> {
     let (mut page_chars, mut page_char_edits) = (0usize, 0usize);
     let mut per_page = Vec::new();
     let mut page_ms = Vec::new();
+    // Time of the first page read; it includes loading the models and is
+    // kept out of `page_ms`.
+    let mut first_ms: Option<f64> = None;
     let mut process_ms = Vec::new();
     let mut recognize_ms = Vec::new();
     let mut failed = 0usize;
@@ -727,7 +736,9 @@ fn run(args: Args) -> Result<(), String> {
             Some(q) => Ok(q),
             None => {
                 if manifest.is_some() {
-                    eprintln!("{name}: warning: not in manifest.json, whole photo used as the page quad");
+                    eprintln!(
+                        "{name}: warning: not in manifest.json, whole photo used as the page quad"
+                    );
                 }
                 frame_quad(image)
             }
@@ -737,7 +748,9 @@ fn run(args: Args) -> Result<(), String> {
             Ok((hyp, p, r)) => {
                 process_ms.push(p);
                 recognize_ms.push(r);
-                if n > 0 {
+                if first_ms.is_none() {
+                    first_ms = Some(p + r);
+                } else {
                     page_ms.push(p + r);
                 }
                 (hyp, None, p + r)
@@ -894,12 +907,8 @@ fn run(args: Args) -> Result<(), String> {
     put_number(
         &mut report,
         "first_page_ms",
-        per_page
-            .first()
-            .and_then(|p| p.get("ms"))
-            .and_then(Value::as_f64)
-            .unwrap_or(f64::NAN),
-        "first page failed",
+        first_ms.unwrap_or(f64::NAN),
+        "no page read",
     );
     put_number(&mut report, "process_ms", mean(&process_ms), "no page read");
     put_number(
@@ -1153,5 +1162,17 @@ mod tests {
         let t = tune(&scored(0.9, false, false, 5), opts(0.80, 0.45));
         assert_eq!(t.ok_threshold, None);
         assert!(t.grid.iter().all(|g| g.1 == 0.0 || g.1.is_nan()));
+    }
+
+    #[test]
+    fn work_dir_clears_a_leftover_folder_and_is_removed_on_drop() {
+        let path = std::env::temp_dir().join(format!("htr_eval_work_{}", std::process::id()));
+        std::fs::create_dir_all(&path).unwrap();
+        std::fs::write(path.join("processed.jpg"), b"stale").unwrap();
+        let work = WorkDir::create(path.clone()).unwrap();
+        assert!(path.is_dir());
+        assert!(!path.join("processed.jpg").exists());
+        drop(work);
+        assert!(!path.exists());
     }
 }

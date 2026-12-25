@@ -406,7 +406,9 @@ jobs:
     needs: build
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
-    timeout-minutes: 75
+    # Above the sum of the step limits (30 + 10 + 15 + 60 = 115), so a
+    # stalled step fails under its own name before the job limit.
+    timeout-minutes: 125
     permissions:
       contents: read
       packages: read
@@ -440,6 +442,7 @@ jobs:
         password: ${{ secrets.GITHUB_TOKEN }}
 
     - name: Pull or build image
+      timeout-minutes: 30
       run: |
         TAG=${{ steps.img.outputs.tag }}
         if ! docker pull "$TAG" 2>/dev/null; then
@@ -449,14 +452,14 @@ jobs:
     # The generator downloads its pinned OFL fonts (size and SHA-256 checked)
     # before pytest, which builds its own test fonts.
     - name: Synthetic handwriting set and generator tests
-      timeout-minutes: 15
+      timeout-minutes: 10
       run: |
         python -m pip install pillow==13.0.0 fonttools==4.69.1 pytest==9.2.0
         python tools/eval/htr/make_synth.py --count 50 --seed 3 --out eval-data/htr/smoke
         python -m pytest tools/eval/htr -q
 
     - name: Download and verify the Latin recognition models
-      timeout-minutes: 20
+      timeout-minutes: 15
       run: |
         mkdir -p eval-data/htr/models
         python - <<'EOF' > eval-data/htr/models/SHA256SUMS
@@ -474,12 +477,14 @@ jobs:
         sha256sum -c SHA256SUMS.check
 
     # A step limit below the job limit names the stalled step in the log.
+    # Cargo retries registry and git fetches on network and TLS failures.
     - name: Metric tests and the handwriting path on the synthetic set
       timeout-minutes: 60
       run: |
         docker run --rm \
           -v ${{ github.workspace }}:/build/build/dev.davidv.translator/ \
           -e CARGO_TARGET_DIR=/build/build/dev.davidv.translator/app/src/main/bindings/target/host \
+          -e CARGO_NET_RETRY=10 -e CARGO_HTTP_TIMEOUT=60 \
           --user $(id -u):$(id -g) \
           ${{ steps.img.outputs.tag }} \
           bash -euo pipefail -c '

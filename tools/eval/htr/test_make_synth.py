@@ -164,8 +164,13 @@ def test_download_retries_transient_failures_and_leaves_out_a_dead_font(tmp_path
         def __exit__(self, *exc):
             return False
 
-        def read(self):
-            return payload
+        def __init__(self):
+            self.left = payload
+
+        def read(self, n=-1):
+            n = len(self.left) if n < 0 else n
+            chunk, self.left = self.left[:n], self.left[n:]
+            return chunk
 
     def fake_urlopen(request, timeout, context):
         name = request.full_url.rsplit("/", 1)[1]
@@ -184,3 +189,96 @@ def test_download_retries_transient_failures_and_leaves_out_a_dead_font(tmp_path
     assert "--font-dir" in refused[0]["reason"]
     # Two waits for good.ttf, then the full back-off for dead.ttf.
     assert sleeps == [2, 5, 2, 5, 10]
+
+
+def test_refuses_an_out_folder_that_is_not_a_generated_set(tmp_path, box_fonts):
+    out = tmp_path / "htr"
+    out.mkdir()
+    stray = out / "fonts.txt"
+    stray.write_text("keep", encoding="utf-8")
+    with pytest.raises(make_synth.SynthError, match="not a generated set"):
+        run(out, box_fonts, count=1)
+    assert stray.read_text(encoding="utf-8") == "keep"
+    assert not (tmp_path / "htr.part").exists()
+    # A file in place of the folder is refused the same way.
+    target = tmp_path / "file"
+    target.write_text("keep", encoding="utf-8")
+    with pytest.raises(make_synth.SynthError, match="not a generated set"):
+        run(target, box_fonts, count=1)
+    assert target.read_text(encoding="utf-8") == "keep"
+
+
+def test_replaces_an_empty_folder_and_an_older_set(tmp_path, box_fonts):
+    out = tmp_path / "set"
+    out.mkdir()
+    run(out, box_fonts, count=1)
+    run(out, box_fonts, count=2)
+    manifest = json.loads((out / "manifest.json").read_text(encoding="utf-8"))
+    assert manifest["count"] == 2
+
+
+class _Body:
+    def __init__(self, data, chunk=None, on_read=None):
+        self.data, self.chunk, self.on_read = data, chunk, on_read
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def read(self, n=-1):
+        if self.on_read:
+            self.on_read()
+        n = len(self.data) if n < 0 else n
+        if self.chunk:
+            n = min(n, self.chunk)
+        out, self.data = self.data[:n], self.data[n:]
+        return out
+
+
+def _entry(payload):
+    return {"file": "f.ttf", "url": "https://example.invalid/f.ttf",
+            "sizeBytes": len(payload), "sha256": make_synth.hashlib.sha256(payload).hexdigest()}
+
+
+def test_download_retries_a_body_that_does_not_match_the_pin(tmp_path, monkeypatch):
+    payload = b"font-bytes"
+    bodies = [payload[:4], b"x" * len(payload), payload]
+    sleeps = []
+    monkeypatch.setattr(make_synth.urllib.request, "urlopen", lambda r, timeout, context: _Body(bodies.pop(0)))
+    monkeypatch.setattr(make_synth.time, "sleep", sleeps.append)
+    assert make_synth.fetch_font(_entry(payload), tmp_path).read_bytes() == payload
+    assert sleeps == [2, 5]
+
+
+def test_download_attempt_has_an_overall_deadline(tmp_path, monkeypatch):
+    payload = b"font-bytes"
+    clock = {"t": 0.0}
+
+    def tick():
+        clock["t"] += 7.0
+
+    monkeypatch.setattr(make_synth.time, "monotonic", lambda: clock["t"])
+    monkeypatch.setattr(make_synth.time, "sleep", lambda s: None)
+    monkeypatch.setattr(make_synth.urllib.request, "urlopen",
+                        lambda r, timeout, context: _Body(payload * 100, chunk=1, on_read=tick))
+    entry = {**_entry(payload * 100)}
+    with pytest.raises(make_synth.SynthError, match="longer than"):
+        make_synth.fetch_font(entry, tmp_path)
+    assert not (tmp_path / "f.ttf").exists()
+
+
+def test_require_all_fonts_stops_on_a_refused_download(tmp_path, monkeypatch):
+    import ssl
+
+    def dead(request, timeout, context):
+        raise ssl.SSLError("certificate verify failed")
+
+    monkeypatch.setattr(make_synth.urllib.request, "urlopen", dead)
+    monkeypatch.setattr(make_synth.time, "sleep", lambda s: None)
+    monkeypatch.setattr(make_synth, "FONTS", [_entry(b"one"), {**_entry(b"two"), "file": "g.ttf"}])
+    with pytest.raises(make_synth.SynthError, match="--require-all-fonts"):
+        make_synth.main(["--count", "1", "--seed", "1", "--out", str(tmp_path / "set"),
+                         "--font-dir", str(tmp_path / "fonts"), "--require-all-fonts"])
+    assert not (tmp_path / "set").exists()

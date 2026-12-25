@@ -27,8 +27,13 @@ The set is written to <out>.part and renamed to <out> only after
 manifest.json exists, so an interrupted run leaves no set that looks
 complete. A pinned font that cannot be downloaded after four attempts is
 listed under refusedFonts with the reason and the run goes on while at
-least four fonts are left.
-The same arguments give byte-identical output on the same Pillow build.
+least four fonts are left; --require-all-fonts stops the run instead.
+An existing <out> is replaced only when it is empty or holds a set from
+this generator (manifest.json with label "synthetic"); any other folder
+is refused before the first page is drawn.
+The same arguments and the same set of downloaded fonts give
+byte-identical output on the same Pillow build; a measurement that must
+be repeatable passes --require-all-fonts.
 
 Synthetic recognition scores are optimistic: the letters come from digital
 fonts, not from a hand, so real accuracy is a matter for the device test.
@@ -63,6 +68,7 @@ MIN_FONTS = 4
 RETRY_DELAYS_S = (2, 5, 10)
 # Per socket operation (connect or one read), not for the whole file.
 DOWNLOAD_TIMEOUT_S = 60
+DOWNLOAD_CHUNK = 64 * 1024
 NOTE = (
     "sentetik CER iyimserdir; harfler dijital el yazısı yazı tiplerinden gelir, "
     "gerçek doğruluk cihazda kullanıcı testiyle ölçülür"
@@ -159,10 +165,36 @@ def _ssl_context():
     return ssl.create_default_context(cafile=certifi.where())
 
 
+class _BadBody(Exception):
+    """A complete response whose size or digest differs from the pin."""
+
+
+def _download(url, limit):
+    """The body of `url`, read in chunks; raises TimeoutError once the
+    attempt passes DOWNLOAD_TIMEOUT_S in total, so a server that trickles
+    bytes cannot hold one attempt open past the per-read socket timeout, and
+    _BadBody once the body grows past `limit` bytes."""
+    deadline = time.monotonic() + DOWNLOAD_TIMEOUT_S
+    request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+    chunks, size = [], 0
+    with urllib.request.urlopen(request, timeout=DOWNLOAD_TIMEOUT_S, context=_ssl_context()) as response:
+        while True:
+            if time.monotonic() > deadline:
+                raise TimeoutError(f"download took longer than {DOWNLOAD_TIMEOUT_S} s")
+            chunk = response.read(DOWNLOAD_CHUNK)
+            if not chunk:
+                return b"".join(chunks)
+            size += len(chunk)
+            if size > limit:
+                raise _BadBody(f"body longer than the pinned {limit} bytes")
+            chunks.append(chunk)
+
+
 def fetch_font(entry, font_dir):
     """The verified local copy of a FONTS entry, downloaded when absent.
-    Every network, TLS and HTTP failure is retried after RETRY_DELAYS_S;
-    the last one raises SynthError."""
+    Every network, TLS and HTTP failure and every body whose size or
+    SHA-256 differs from the pin is retried after RETRY_DELAYS_S; the last
+    one raises SynthError."""
     target = Path(font_dir) / entry["file"]
     if target.is_file() and hashlib.sha256(target.read_bytes()).hexdigest() == entry["sha256"]:
         return target
@@ -172,11 +204,12 @@ def fetch_font(entry, font_dir):
         if delay:
             time.sleep(delay)
         try:
-            request = urllib.request.Request(entry["url"], headers={"User-Agent": USER_AGENT})
-            with urllib.request.urlopen(request, timeout=DOWNLOAD_TIMEOUT_S, context=_ssl_context()) as response:
-                data = response.read()
+            data = _download(entry["url"], entry["sizeBytes"])
+            digest = hashlib.sha256(data).hexdigest()
+            if len(data) != entry["sizeBytes"] or digest != entry["sha256"]:
+                raise _BadBody(f"size {len(data)} sha256 {digest} does not match the pinned font")
             break
-        except (OSError, http.client.HTTPException) as error:
+        except (OSError, http.client.HTTPException, _BadBody) as error:
             last = error
     else:
         hint = ""
@@ -185,9 +218,6 @@ def fetch_font(entry, font_dir):
                     "of the python.org build or 'pip install certifi', or put the fonts in --font-dir "
                     "or pass local files with --font)")
         raise SynthError(f"{entry['file']}: download failed: {last!r}{hint}")
-    digest = hashlib.sha256(data).hexdigest()
-    if len(data) != entry["sizeBytes"] or digest != entry["sha256"]:
-        raise SynthError(f"{entry['file']}: size {len(data)} sha256 {digest} does not match the pinned font")
     part = target.with_suffix(target.suffix + ".part")
     part.write_bytes(data)
     part.replace(target)
@@ -422,11 +452,32 @@ def make_page(rng, words, start, entry):
     return photo, gt, i, fields
 
 
+def check_replaceable(path):
+    """Raises SynthError unless `path` is absent, an empty folder or a set
+    written by this generator, so a mistyped --out never deletes fonts,
+    models or unrelated files."""
+    path = Path(path)
+    if not path.exists() and not path.is_symlink():
+        return
+    if path.is_symlink() or not path.is_dir():
+        raise SynthError(f"{path} exists and is not a generated set")
+    if not any(path.iterdir()):
+        return
+    try:
+        label = json.loads((path / "manifest.json").read_text(encoding="utf-8")).get("label")
+    except (OSError, ValueError, AttributeError):
+        label = None
+    if label != "synthetic":
+        raise SynthError(f"{path} exists and is not a generated set")
+
+
 def generate(count, seed, out, font_entries, download_refused=()):
     """Writes the set into `<out>.part` and renames it to `out` only after
     manifest.json is written, so an interrupted run never leaves a set that
-    looks complete; an older set at `out` is replaced only then."""
+    looks complete; an older set at `out` is replaced only then, and only
+    when check_replaceable accepts it."""
     out = Path(out)
+    check_replaceable(out)
     groups = load_text_groups(TEXTS)
     needed = set(TURKISH_GLYPHS)
     for g in groups:
@@ -476,6 +527,7 @@ def generate(count, seed, out, font_entries, download_refused=()):
     }
     (out / "manifest.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
     if final.exists():
+        check_replaceable(final)
         shutil.rmtree(final)
     out.rename(final)
     return manifest
@@ -488,9 +540,12 @@ def main(argv=None):
     parser.add_argument("--out", required=True)
     parser.add_argument("--font", action="append", default=[], help="local font file; replaces the pinned list")
     parser.add_argument("--font-dir", default=str(DEFAULT_FONT_DIR))
+    parser.add_argument("--require-all-fonts", action="store_true",
+                        help="fail when a pinned font cannot be downloaded, for repeatable measurement sets")
     args = parser.parse_args(argv)
     if args.count < 1:
         raise SynthError("--count must be at least 1")
+    check_replaceable(args.out)
     if args.font:
         entries = []
         for path in args.font:
@@ -500,6 +555,9 @@ def main(argv=None):
         download_refused = []
     else:
         entries, download_refused = fetch_fonts(FONTS, args.font_dir)
+        if args.require_all_fonts and download_refused:
+            detail = "; ".join(r["reason"] for r in download_refused)
+            raise SynthError(f"--require-all-fonts: {len(download_refused)} pinned fonts not downloaded ({detail})")
         if len(entries) < MIN_FONTS:
             detail = "; ".join(r["reason"] for r in download_refused)
             raise SynthError(f"{len(entries)} fonts downloaded, at least {MIN_FONTS} needed ({detail})")
