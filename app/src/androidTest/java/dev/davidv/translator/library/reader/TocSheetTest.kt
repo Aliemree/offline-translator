@@ -4,6 +4,10 @@ import android.os.SystemClock
 import android.util.Log
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
@@ -32,6 +36,7 @@ import dev.davidv.translator.TranslatorApplication
 import dev.davidv.translator.library.ImportResult
 import dev.davidv.translator.library.OutlinedPdf
 import dev.davidv.translator.library.OutlinedPdf.Entry
+import dev.davidv.translator.library.text.BookOutlineEntry
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -133,25 +138,52 @@ class TocSheetTest {
 
   @Test
   fun hugeOutlineIsLazyAndFast() {
-    val outline = (0 until 2_000).map { Entry("Kısım ${it + 1}", it / 4) }
-    val book = importBook(500, outline)
-    val vm = show(book)
-    waitForToc(vm) { it is TocModel.Outline }
+    // The sheet alone, so the time is the contents' own: building the model from 2 000 entries,
+    // composing the list and its first frame, without a book rendering behind it.
+    val entries = (0 until 2_000).map { BookOutlineEntry("Kısım ${it + 1}", it / 4, 0) }
+    var open by mutableStateOf(false)
+    var model: TocModel? = null
+    composeRule.setContent {
+      MaterialTheme {
+        if (open) {
+          val toc = remember { buildToc(entries, pageCount = 500).also { model = it } }
+          TocSheet(toc, currentPage = 0, onGo = {}, onDismiss = { open = false })
+        }
+      }
+    }
+    composeRule.waitForIdle()
 
     val started = SystemClock.elapsedRealtime()
-    openToc()
-    composeRule.onNodeWithTag("toc-item-0").assertIsDisplayed()
+    composeRule.runOnUiThread { open = true }
+    composeRule.waitUntil(TIMEOUT_MS) { hasTag("toc-item-3") }
     val elapsed = SystemClock.elapsedRealtime() - started
-    Log.i(TAG, "Contents with 2 000 entries opened in $elapsed ms")
+    Log.i(TAG, "Contents with 2 000 entries composed in $elapsed ms")
     assertTrue("Contents took $elapsed ms", elapsed <= OPEN_LIMIT_MS)
+    // Page 1 holds four entries; the last of them is the current one.
+    composeRule.onNodeWithTag("toc-item-3").assertIsDisplayed().assertIsSelected()
 
-    // Only the rows on screen are composed.
+    // Only the rows on screen are composed, and the list ends at the cap.
     val composed = composeRule.onAllNodes(IS_TOC_ROW).fetchSemanticsNodes().size
     assertTrue("$composed rows composed", composed < 60)
-    // The list ends at the cap.
+    assertEquals(MAX_TOC_ITEMS, (model as TocModel.Outline).items.size)
     composeRule.onNodeWithTag("reader-toc").performScrollToIndex(MAX_TOC_ITEMS - 1)
     composeRule.onNodeWithTag("toc-item-${MAX_TOC_ITEMS - 1}").assertIsDisplayed()
     assertTrue(!hasTag("toc-item-$MAX_TOC_ITEMS"))
+  }
+
+  @Test
+  fun hugeOutlineFromTheBookOpensInTheReader() {
+    val outline = (0 until 2_000).map { Entry("Kısım ${it + 1}", it / 4) }
+    val book = importBook(500, outline)
+    val vm = show(book, openAt = 300)
+    waitForToc(vm) { it is TocModel.Outline }
+    assertEquals(MAX_TOC_ITEMS, (vm.toc.value as TocModel.Outline).items.size)
+
+    openToc()
+    // Page 301 is past the last kept entry (page 250), so the last row is the current one.
+    composeRule.onNodeWithTag("toc-item-${MAX_TOC_ITEMS - 1}").assertIsDisplayed().assertIsSelected()
+    composeRule.onNodeWithTag("toc-item-${MAX_TOC_ITEMS - 1}").performClick()
+    waitForIndicator("250 / 500")
   }
 
   @Test
