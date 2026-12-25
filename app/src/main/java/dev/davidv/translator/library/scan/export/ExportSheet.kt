@@ -80,6 +80,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import dev.davidv.translator.R
 import dev.davidv.translator.library.scan.recognize.Availability
+import dev.davidv.translator.library.scan.session.ScanKind
 import kotlinx.coroutines.launch
 import uniffi.bindings.QualityPreset
 import java.io.File
@@ -106,6 +107,7 @@ fun ExportSheet(
   onBack: () -> Unit,
   onOpenBook: (String) -> Unit,
   onFinished: () -> Unit = onBack,
+  onReview: (() -> Unit)? = null,
   viewModel: ExportViewModel = viewModel(key = "export-$sessionId", factory = ExportViewModel.factory(sessionId)),
 ) {
   val state by viewModel.state.collectAsStateWithLifecycle()
@@ -210,6 +212,8 @@ fun ExportSheet(
               onSave = { saveLauncher.launch(ExportViewModel.shareFileName(viewModel.finishedTitle())) },
               onShare = share,
               onAgain = if (state.draft) viewModel::reset else null,
+              // Handwriting read into text can be checked word by word; a picture-only PDF has nothing to review.
+              onReview = onReview.takeIf { state.kind == ScanKind.HANDWRITING && progress.result.searchablePages > 0 },
             )
           is ExportProgress.Failed, null -> {
             if (progress is ExportProgress.Failed && progress.reason != ExportFailure.CANCELLED) {
@@ -539,6 +543,7 @@ private fun Finished(
   onSave: () -> Unit,
   onShare: () -> Unit,
   onAgain: (() -> Unit)?,
+  onReview: (() -> Unit)? = null,
 ) {
   Card(
     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
@@ -578,6 +583,13 @@ private fun Finished(
       Icon(painterResource(R.drawable.chrome_reader_mode), contentDescription = null)
       Spacer(Modifier.width(8.dp))
       Text(stringResource(R.string.scan_export_open_book), style = MaterialTheme.typography.titleMedium)
+    }
+  }
+  onReview?.let { review ->
+    OutlinedButton(onClick = review, modifier = Modifier.fillMaxWidth().heightIn(min = MIN_TOUCH).testTag("export-review")) {
+      Icon(painterResource(R.drawable.draw), contentDescription = null)
+      Spacer(Modifier.width(8.dp))
+      Text(stringResource(R.string.scan_review_text))
     }
   }
   Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {

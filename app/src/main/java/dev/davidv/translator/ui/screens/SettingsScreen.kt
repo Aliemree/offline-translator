@@ -53,6 +53,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MenuAnchorType
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
@@ -93,6 +94,7 @@ import dev.davidv.translator.ReadonlyModalOutputAlignment
 import dev.davidv.translator.ReadonlyPopupSize
 import dev.davidv.translator.Script
 import dev.davidv.translator.StoredSource
+import dev.davidv.translator.TranslatorApplication
 import dev.davidv.translator.accessibilityOverlay.isAccessibilityServiceOffered
 import dev.davidv.translator.accessibilityOverlay.setAccessibilityServiceOffered
 import dev.davidv.translator.inFlightProgress
@@ -1389,6 +1391,8 @@ fun SettingsScreen(
         HttpServerCard(settings = settings, onSettingsChange = onSettingsChange)
       }
 
+      HandwritingDataCard()
+
       AboutCard(
         onHowToUse = onHowToUse,
         onGetHelp = {
@@ -1443,6 +1447,64 @@ fun SettingsScreen(
 
   if (showNarrationSettings) {
     VoiceSettingsRoute(bookId = null, onDismiss = { showNarrationSettings = false })
+  }
+}
+
+/**
+ * "Delete handwriting data": removes the user's handwriting dictionary and correction memory after a
+ * confirmation. Both live only in the app's database on this device.
+ */
+@Composable
+private fun HandwritingDataCard() {
+  val context = LocalContext.current
+  val app = context.applicationContext as? TranslatorApplication
+  val scope = rememberCoroutineScope()
+  var confirming by rememberSaveable { mutableStateOf(false) }
+  val done = stringResource(R.string.settings_clear_handwriting_data_done)
+  AppCard(modifier = Modifier.fillMaxWidth().testTag("settings-handwriting-data")) {
+    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+      Text(
+        text = stringResource(R.string.scan_kind_handwriting),
+        style = MaterialTheme.typography.headlineSmall,
+        color = MaterialTheme.colorScheme.primary,
+      )
+      Text(
+        text = stringResource(R.string.settings_clear_handwriting_data_desc),
+        style = MaterialTheme.typography.bodyMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+      )
+      OutlinedButton(
+        onClick = { confirming = true },
+        enabled = app != null,
+        modifier = Modifier.heightIn(min = 48.dp).testTag("settings-clear-handwriting-data"),
+      ) {
+        Text(stringResource(R.string.settings_clear_handwriting_data))
+      }
+    }
+  }
+  if (confirming && app != null) {
+    AlertDialog(
+      onDismissRequest = { confirming = false },
+      title = { Text(stringResource(R.string.settings_clear_handwriting_data)) },
+      text = { Text(stringResource(R.string.settings_clear_handwriting_data_confirm)) },
+      confirmButton = {
+        TextButton(
+          onClick = {
+            confirming = false
+            scope.launch {
+              app.clearHandwritingData()
+              Toast.makeText(context, done, Toast.LENGTH_SHORT).show()
+            }
+          },
+          modifier = Modifier.testTag("settings-clear-handwriting-confirm"),
+        ) {
+          Text(stringResource(R.string.settings_clear_handwriting_data_action))
+        }
+      },
+      dismissButton = {
+        TextButton(onClick = { confirming = false }) { Text(stringResource(R.string.common_cancel)) }
+      },
+    )
   }
 }
 

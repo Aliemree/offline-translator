@@ -1,0 +1,618 @@
+package dev.davidv.translator.library.scan.review
+
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.drawText
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import dev.davidv.translator.R
+import dev.davidv.translator.library.reader.splitsSideBySide
+import dev.davidv.translator.library.scan.editor.decodePageSmooth
+import dev.davidv.translator.library.scan.lexicon.Suggestion
+import dev.davidv.translator.library.scan.session.ReviewState
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import uniffi.bindings.RecognizedLine
+import uniffi.bindings.RecognizedWord
+import uniffi.bindings.WordLevel
+import uniffi.translator_align.DocumentQuad
+import java.util.Locale
+
+/** Underline of a word to check; it comes with a "?" mark, so colour is never the only sign. */
+private val CHECK_COLOR = Color(0xFFE0A100)
+
+/** Dashed frame of an unreadable word; it comes with a "!" mark. */
+private val UNREADABLE_COLOR = Color(0xFFD32F2F)
+
+private val MIN_TOUCH = 48.dp
+
+/**
+ * The handwriting review screen: the page image and its recognized text, side by side on a wide or
+ * landscape window and stacked (image 45 %, text 55 %) otherwise, by the reader's own rule.
+ *
+ * A word tapped in the text is highlighted on the image, and a word tapped on the image is selected
+ * in the text. Words to check have an underline and a "?" mark, unreadable words a dashed frame and
+ * a "!" mark; TalkBack reads "check" or "unreadable" with them. The selected word offers its
+ * suggestions, "Correct" and "Add to dictionary"; a line is edited as plain text in a standard text
+ * field (select, copy and paste work as everywhere). The header shows the page, how many words
+ * still need checking, the page's review state, the page buttons and "Next mark".
+ */
+@Composable
+fun ReviewScreen(
+  sessionId: String,
+  startPage: Int,
+  onBack: () -> Unit,
+  viewModel: ReviewViewModel = viewModel(key = "review-$sessionId", factory = ReviewViewModel.factory(sessionId, startPage)),
+) {
+  val state by viewModel.state.collectAsStateWithLifecycle()
+  ReviewContent(
+    state = state,
+    onBack = onBack,
+    onSelectWord = viewModel::selectWord,
+    onSelectBox = viewModel::selectBox,
+    onCorrect = viewModel::confirm,
+    onAddToDictionary = viewModel::addToDictionary,
+    onPick = viewModel::applySuggestion,
+    onEditLine = viewModel::editLine,
+    onNextFlag = viewModel::nextFlag,
+    onGoToPage = viewModel::goToPage,
+  )
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun ReviewContent(
+  state: ReviewUiState,
+  onBack: () -> Unit,
+  onSelectWord: (Int, Int) -> Unit,
+  onSelectBox: (Float, Float) -> Unit,
+  onCorrect: () -> Unit,
+  onAddToDictionary: () -> Unit,
+  onPick: (Suggestion) -> Unit,
+  onEditLine: (Int, String) -> Unit,
+  onNextFlag: () -> Unit,
+  onGoToPage: (Int) -> Unit,
+) {
+  Scaffold(
+    topBar = {
+      TopAppBar(
+        title = { Text(stringResource(R.string.review_title)) },
+        navigationIcon = {
+          IconButton(onClick = onBack, modifier = Modifier.testTag("review-back")) {
+            Icon(painterResource(R.drawable.arrow_back), contentDescription = stringResource(R.string.a11y_back))
+          }
+        },
+      )
+    },
+  ) { padding ->
+    Column(Modifier.fillMaxSize().padding(padding)) {
+      when {
+        !state.loaded -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+        state.missing ->
+          Text(
+            stringResource(R.string.review_session_gone),
+            style = MaterialTheme.typography.bodyLarge,
+            modifier = Modifier.padding(16.dp).testTag("review-missing"),
+          )
+        else -> {
+          ReviewHeader(state, onNextFlag, onGoToPage)
+          HorizontalDivider()
+          BoxWithConstraints(Modifier.fillMaxSize()) {
+            val image: @Composable (Modifier) -> Unit = { modifier -> PageImagePane(state, onSelectBox, modifier) }
+            val text: @Composable (Modifier) -> Unit = { modifier ->
+              TextPane(state, onSelectWord, onCorrect, onAddToDictionary, onPick, onEditLine, modifier)
+            }
+            if (splitsSideBySide(maxWidth.value, maxHeight.value)) {
+              Row(Modifier.fillMaxSize().testTag("review-side-by-side")) {
+                image(Modifier.weight(0.45f).fillMaxHeight())
+                text(Modifier.weight(0.55f).fillMaxHeight())
+              }
+            } else {
+              Column(Modifier.fillMaxSize().testTag("review-stacked")) {
+                image(Modifier.weight(0.45f).fillMaxWidth())
+                text(Modifier.weight(0.55f).fillMaxWidth())
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+/** "Page 2/4 · 7 words need checking", the page's review state, the page buttons and "Next mark". */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ReviewHeader(
+  state: ReviewUiState,
+  onNextFlag: () -> Unit,
+  onGoToPage: (Int) -> Unit,
+) {
+  Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+    val page = stringResource(R.string.review_page_of, state.page + 1, state.pageCount)
+    val flags =
+      if (state.flags > 0) {
+        stringResource(R.string.review_flags_waiting, state.flags)
+      } else {
+        stringResource(R.string.review_no_flags)
+      }
+    Text(
+      "$page · $flags",
+      style = MaterialTheme.typography.titleMedium,
+      modifier = Modifier.semantics { heading() }.testTag("review-status"),
+    )
+    if (state.hasRecognition) {
+      Text(
+        stringResource(reviewStateLabel(state.reviewState)),
+        style = MaterialTheme.typography.bodyMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.testTag("review-page-state"),
+      )
+    }
+    FlowRow(
+      horizontalArrangement = Arrangement.spacedBy(8.dp),
+      verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+      IconButton(onClick = { onGoToPage(state.page - 1) }, enabled = state.page > 0, modifier = Modifier.testTag("review-prev")) {
+        Icon(painterResource(R.drawable.chevron_left), contentDescription = stringResource(R.string.review_prev_page))
+      }
+      IconButton(
+        onClick = { onGoToPage(state.page + 1) },
+        enabled = state.page < state.pageCount - 1,
+        modifier = Modifier.testTag("review-next"),
+      ) {
+        Icon(painterResource(R.drawable.chevron_right), contentDescription = stringResource(R.string.review_next_page))
+      }
+      FilledTonalButton(
+        onClick = onNextFlag,
+        enabled = state.totalFlags > 0,
+        modifier = Modifier.heightIn(min = MIN_TOUCH).testTag("review-next-flag"),
+      ) {
+        Icon(painterResource(R.drawable.skip_next), contentDescription = null, modifier = Modifier.size(18.dp))
+        Spacer(Modifier.width(8.dp))
+        Text(stringResource(R.string.review_next_flag))
+      }
+    }
+  }
+}
+
+internal fun reviewStateLabel(state: ReviewState): Int =
+  when (state) {
+    ReviewState.NOT_REVIEWED -> R.string.review_state_not_reviewed
+    ReviewState.PARTIAL -> R.string.review_state_partial
+    ReviewState.REVIEWED -> R.string.review_state_reviewed
+  }
+
+/**
+ * The processed page with the word marks and the selected word's box, fitted to the pane. Two
+ * fingers zoom (up to 5x) and pan; a tap selects the word under it.
+ */
+@Composable
+private fun PageImagePane(
+  state: ReviewUiState,
+  onSelectBox: (Float, Float) -> Unit,
+  modifier: Modifier,
+) {
+  val file = state.image
+  var bitmap by remember(file) { mutableStateOf<ImageBitmap?>(null) }
+  var failed by remember(file) { mutableStateOf(false) }
+  LaunchedEffect(file) {
+    if (file == null) return@LaunchedEffect
+    val decoded = withContext(Dispatchers.IO) { decodePageSmooth(file, IMAGE_SHORT_SIDE) }
+    bitmap = decoded?.asImageBitmap()
+    failed = decoded == null
+  }
+  var scale by remember(file) { mutableFloatStateOf(1f) }
+  var offset by remember(file) { mutableStateOf(Offset.Zero) }
+  var size by remember { mutableStateOf(IntSize.Zero) }
+  val measurer = rememberTextMeasurer()
+  val markStyle = TextStyle(fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color.White)
+  val selectedColor = MaterialTheme.colorScheme.primary
+  val description = stringResource(R.string.review_page_image)
+  Box(
+    modifier
+      .clipToBounds()
+      .background(MaterialTheme.colorScheme.surfaceContainerHighest)
+      .onSizeChanged { size = it }
+      .pointerInput(file) {
+        detectTransformGestures { _, pan, zoom, _ ->
+          scale = (scale * zoom).coerceIn(1f, MAX_ZOOM)
+          val maxX = (scale - 1f) * size.width / 2f
+          val maxY = (scale - 1f) * size.height / 2f
+          offset = Offset((offset.x + pan.x).coerceIn(-maxX, maxX), (offset.y + pan.y).coerceIn(-maxY, maxY))
+        }
+      }.pointerInput(file, state.width, state.height) {
+        detectTapGestures { tap ->
+          val fit = fit(size, state.width, state.height) ?: return@detectTapGestures
+          // Undo the zoom (around the pane's centre) and the pan, then the fit.
+          val cx = size.width / 2f
+          val cy = size.height / 2f
+          val x = (tap.x - cx - offset.x) / scale + cx
+          val y = (tap.y - cy - offset.y) / scale + cy
+          onSelectBox((x - fit.left) / fit.scale, (y - fit.top) / fit.scale)
+        }
+      }.semantics { contentDescription = description }
+      .testTag("review-image"),
+    contentAlignment = Alignment.Center,
+  ) {
+    val image = bitmap
+    when {
+      !state.hasRecognition -> Unit
+      image != null ->
+        Canvas(
+          Modifier.fillMaxSize().graphicsLayer {
+            scaleX = scale
+            scaleY = scale
+            translationX = offset.x
+            translationY = offset.y
+          },
+        ) {
+          val fit = fit(IntSize(this.size.width.toInt(), this.size.height.toInt()), state.width, state.height) ?: return@Canvas
+          drawImage(
+            image,
+            dstOffset = androidx.compose.ui.unit.IntOffset(fit.left.toInt(), fit.top.toInt()),
+            dstSize = IntSize((state.width * fit.scale).toInt(), (state.height * fit.scale).toInt()),
+          )
+          for (line in state.lines) {
+            for (word in line.words) drawMark(word, fit, measurer, markStyle)
+          }
+          state.selectedQuad?.let { quad ->
+            val path = quadPath(quad, fit)
+            drawPath(path, selectedColor.copy(alpha = 0.25f))
+            drawPath(path, selectedColor, style = Stroke(width = 3.dp.toPx()))
+          }
+        }
+      failed || (file == null && !state.imageLoading) ->
+        Text(
+          stringResource(R.string.review_image_unavailable),
+          style = MaterialTheme.typography.bodyMedium,
+          modifier = Modifier.padding(16.dp).testTag("review-image-unavailable"),
+        )
+      else -> CircularProgressIndicator()
+    }
+  }
+}
+
+private const val IMAGE_SHORT_SIDE = 1400
+private const val MAX_ZOOM = 5f
+
+/** Where a page of [width] x [height] pixels sits in a pane of [pane] pixels: scale and top-left corner. */
+private class Fit(
+  val scale: Float,
+  val left: Float,
+  val top: Float,
+)
+
+private fun fit(
+  pane: IntSize,
+  width: Int,
+  height: Int,
+): Fit? {
+  if (width <= 0 || height <= 0 || pane.width <= 0 || pane.height <= 0) return null
+  val scale = minOf(pane.width.toFloat() / width, pane.height.toFloat() / height)
+  return Fit(scale, (pane.width - width * scale) / 2f, (pane.height - height * scale) / 2f)
+}
+
+private fun quadPath(
+  quad: DocumentQuad,
+  fit: Fit,
+): Path =
+  Path().apply {
+    val points = listOf(quad.topLeft, quad.topRight, quad.bottomRight, quad.bottomLeft)
+    points.forEachIndexed { i, p ->
+      val x = fit.left + p.x * fit.scale
+      val y = fit.top + p.y * fit.scale
+      if (i == 0) moveTo(x, y) else lineTo(x, y)
+    }
+    close()
+  }
+
+/** A Check word's underline or an Unreadable word's dashed frame, each with its "?" or "!" badge. */
+private fun DrawScope.drawMark(
+  word: RecognizedWord,
+  fit: Fit,
+  measurer: androidx.compose.ui.text.TextMeasurer,
+  style: TextStyle,
+) {
+  if (word.level == WordLevel.OK) return
+  val q = word.quad
+
+  fun px(p: uniffi.translator_align.DocumentPoint) = Offset(fit.left + p.x * fit.scale, fit.top + p.y * fit.scale)
+  val color: Color
+  val mark: String
+  if (word.level == WordLevel.CHECK) {
+    color = CHECK_COLOR
+    mark = "?"
+    drawLine(color, px(q.bottomLeft), px(q.bottomRight), strokeWidth = 3.dp.toPx())
+  } else {
+    color = UNREADABLE_COLOR
+    mark = "!"
+    drawPath(quadPath(q, fit), color, style = Stroke(width = 2.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(10f, 6f))))
+  }
+  val radius = 8.dp.toPx()
+  val corner = px(q.topRight)
+  drawCircle(color, radius, corner)
+  val layout = measurer.measure(mark, style)
+  drawText(layout, topLeft = Offset(corner.x - layout.size.width / 2f, corner.y - layout.size.height / 2f))
+}
+
+/** The suggestion strip of the selected word (or a hint), the lines of words and the page's local error rate. */
+@Composable
+private fun TextPane(
+  state: ReviewUiState,
+  onSelectWord: (Int, Int) -> Unit,
+  onCorrect: () -> Unit,
+  onAddToDictionary: () -> Unit,
+  onPick: (Suggestion) -> Unit,
+  onEditLine: (Int, String) -> Unit,
+  modifier: Modifier,
+) {
+  var editing by rememberSaveable(state.page) { mutableStateOf<Int?>(null) }
+  val listState = rememberLazyListState()
+  Column(modifier.padding(horizontal = 12.dp)) {
+    if (!state.hasRecognition) {
+      Text(
+        stringResource(R.string.review_no_text),
+        style = MaterialTheme.typography.bodyLarge,
+        modifier = Modifier.padding(vertical = 16.dp).testTag("review-no-text"),
+      )
+      return@Column
+    }
+    val selected = state.selected
+    val word = selected?.let { state.lines.getOrNull(it.line)?.words?.getOrNull(it.word) }
+    LazyColumn(Modifier.weight(1f).fillMaxWidth().testTag("review-lines"), state = listState) {
+      if (word == null) {
+        item {
+          Text(
+            stringResource(R.string.review_tap_hint),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(vertical = 8.dp),
+          )
+        }
+      }
+      itemsIndexed(state.lines) { index, line ->
+        if (editing == index) {
+          LineEditor(
+            index = index,
+            line = line,
+            onApply = { text ->
+              onEditLine(index, text)
+              editing = null
+            },
+            onCancel = { editing = null },
+          )
+        } else {
+          LineRow(index, line, selected, onSelectWord, onEdit = { editing = index })
+        }
+        // The selected word's actions sit right under its line, so the word and its choices stay in view together.
+        if (word != null && selected?.line == index) {
+          SuggestionStrip(
+            word = word.text,
+            suggestions = state.suggestions,
+            inDictionary = state.inDictionary,
+            onPick = onPick,
+            onCorrect = onCorrect,
+            onAddToDictionary = onAddToDictionary,
+            modifier = Modifier.padding(vertical = 8.dp),
+          )
+        }
+      }
+      state.accuracy?.let { accuracy ->
+        item {
+          Text(
+            stringResource(R.string.review_local_accuracy, percent(accuracy.cer), percent(accuracy.wer)),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(vertical = 12.dp).testTag("review-accuracy"),
+          )
+        }
+      }
+    }
+  }
+  // A word selected on the image (or by "Next mark") scrolls its line into view.
+  val selectedLine = state.selected?.line
+  LaunchedEffect(selectedLine) {
+    if (selectedLine != null) listState.animateScrollToItem(selectedLine)
+  }
+}
+
+private fun percent(rate: Double): String = String.format(Locale.getDefault(), "%.1f", rate * 100)
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun LineRow(
+  index: Int,
+  line: RecognizedLine,
+  selected: WordRef?,
+  onSelectWord: (Int, Int) -> Unit,
+  onEdit: () -> Unit,
+) {
+  Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+    FlowRow(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+      line.words.forEachIndexed { w, word ->
+        WordChip(word, selected == WordRef(index, w), onClick = { onSelectWord(index, w) }, tag = "review-word-$index-$w")
+      }
+    }
+    IconButton(onClick = onEdit, modifier = Modifier.testTag("review-edit-$index")) {
+      Icon(painterResource(R.drawable.draw), contentDescription = stringResource(R.string.review_edit_line, index + 1))
+    }
+  }
+}
+
+@Composable
+private fun WordChip(
+  word: RecognizedWord,
+  isSelected: Boolean,
+  onClick: () -> Unit,
+  tag: String,
+) {
+  val check = stringResource(R.string.review_check_word)
+  val unreadable = stringResource(R.string.review_unreadable_word)
+  val mark =
+    when (word.level) {
+      WordLevel.CHECK -> check
+      WordLevel.UNREADABLE -> unreadable
+      WordLevel.OK -> null
+    }
+  val background = if (isSelected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent
+  Row(
+    Modifier
+      .heightIn(min = MIN_TOUCH)
+      .clip(RoundedCornerShape(8.dp))
+      .background(background)
+      .drawBehind {
+        if (word.level == WordLevel.UNREADABLE) {
+          drawRoundRect(
+            UNREADABLE_COLOR,
+            topLeft = Offset(2f, 6.dp.toPx()),
+            size = Size(size.width - 4f, size.height - 12.dp.toPx()),
+            cornerRadius = CornerRadius(6.dp.toPx()),
+            style = Stroke(width = 2.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(10f, 6f))),
+          )
+        }
+      }.clickable(role = Role.Button, onClick = onClick)
+      .semantics(mergeDescendants = true) {
+        contentDescription = if (mark != null) "${word.text}, $mark" else word.text
+        if (mark != null) stateDescription = mark
+        selected = isSelected
+      }.padding(horizontal = 8.dp)
+      .testTag(tag),
+    verticalAlignment = Alignment.CenterVertically,
+  ) {
+    Text(
+      word.text,
+      style = MaterialTheme.typography.bodyLarge.copy(fontSize = 18.sp),
+      modifier =
+        if (word.level == WordLevel.CHECK) {
+          Modifier.drawBehind {
+            val y = size.height + 1.dp.toPx()
+            drawLine(CHECK_COLOR, Offset(0f, y), Offset(size.width, y), strokeWidth = 3.dp.toPx())
+          }
+        } else {
+          Modifier
+        },
+    )
+    if (word.level != WordLevel.OK) {
+      Spacer(Modifier.width(2.dp))
+      Surface(
+        shape = RoundedCornerShape(50),
+        color = if (word.level == WordLevel.CHECK) CHECK_COLOR else UNREADABLE_COLOR,
+        modifier = Modifier.size(18.dp),
+      ) {
+        Box(contentAlignment = Alignment.Center) {
+          Text(if (word.level == WordLevel.CHECK) "?" else "!", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+        }
+      }
+    }
+  }
+}
+
+/** One line as plain text in a standard text field; Apply replaces the line's words. */
+@Composable
+private fun LineEditor(
+  index: Int,
+  line: RecognizedLine,
+  onApply: (String) -> Unit,
+  onCancel: () -> Unit,
+) {
+  val initial = ReviewText.lineText(line)
+  var value by remember(line) { mutableStateOf(TextFieldValue(initial, TextRange(initial.length))) }
+  Column(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+    OutlinedTextField(
+      value = value,
+      onValueChange = { value = it },
+      label = { Text(stringResource(R.string.review_line_field, index + 1)) },
+      keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Text),
+      modifier = Modifier.fillMaxWidth().testTag("review-line-field-$index"),
+    )
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+      TextButton(onClick = onCancel, modifier = Modifier.heightIn(min = MIN_TOUCH)) { Text(stringResource(R.string.common_cancel)) }
+      Spacer(Modifier.width(8.dp))
+      Button(onClick = { onApply(value.text) }, modifier = Modifier.heightIn(min = MIN_TOUCH).testTag("review-line-apply-$index")) {
+        Text(stringResource(R.string.review_edit_apply))
+      }
+    }
+  }
+}

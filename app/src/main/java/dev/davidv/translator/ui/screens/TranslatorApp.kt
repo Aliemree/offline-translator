@@ -101,6 +101,8 @@ import dev.davidv.translator.library.scan.capture.ScanDraftsScreen
 import dev.davidv.translator.library.scan.editor.PageEditorScreen
 import dev.davidv.translator.library.scan.editor.PagePreviewScreen
 import dev.davidv.translator.library.scan.export.ExportSheet
+import dev.davidv.translator.library.scan.review.ReviewScreen
+import dev.davidv.translator.library.scan.review.ReviewViewModel
 import dev.davidv.translator.library.scan.session.ScanKind
 import dev.davidv.translator.library.scan.session.ScanState
 import dev.davidv.translator.library.ui.LibraryScreen
@@ -1007,11 +1009,30 @@ fun TranslatorApp(
               ExportSheet(
                 sessionId = sessionId,
                 onBack = { navController.popBackStack() },
+                onReview = { navController.navigate("scan/$sessionId/review") },
                 onOpenBook = { bookId ->
                   navController.navigate("reader/$bookId") { popUpTo("library") }
                 },
                 // The session went into the library: its editor has no pages left to go back to.
                 onFinished = { if (!navController.popBackStack("library", inclusive = false)) navController.navigate("library") },
+              )
+            }
+            // Handwriting review of a session's recognized pages, from "page" (0-based).
+            composable(
+              "scan/{sessionId}/review?${ReviewViewModel.KEY_PAGE}={${ReviewViewModel.KEY_PAGE}}",
+              arguments =
+                listOf(
+                  navArgument(ReviewViewModel.KEY_PAGE) {
+                    type = NavType.IntType
+                    defaultValue = 0
+                  },
+                ),
+            ) { entry ->
+              val sessionId = entry.arguments?.getString("sessionId") ?: return@composable
+              ReviewScreen(
+                sessionId = sessionId,
+                startPage = entry.arguments?.getInt(ReviewViewModel.KEY_PAGE) ?: 0,
+                onBack = { navController.popBackStack() },
               )
             }
             composable("scan/{sessionId}/pages/{pageId}") { entry ->
