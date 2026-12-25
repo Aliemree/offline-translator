@@ -441,6 +441,12 @@ Kaynak: `.superpowers/sdd/2026-12-23-m3-m4-narration/` (defter, görev raporlar�
 - Redhouse 1890: tek sayfa yoklaması 32 maddeden 1 ayrık baş kelime verdi, o da yanlış. Sıfır atış OCR yolu bu sürümde kullanılamaz (DECISIONS).
 - Paket `ota_lex_v1.zip` 146 993 bayt, SHA-256 `e2799d00…05a1`, CC-BY-SA-4.0. İki derleme aynı bayt. Yüklenmedi; `pack_digests.json` değişmedi. Kullanıcı onayı bekliyor.
 - Bekliyor: Release onayı; `langid.bin` (Task 14) pakete girince yeni özet; S5a ölçümü (Task 13).
+- Düzeltme turu 1 (Mac; cihaz değil): kapalı sınıf listesi (`closed_class.tsv`, 44 satır) Vikisözlük'ün önüne geçer (بو artık "bu", ده "de/da", و "ve"). Harf adları paketten çıktı. Vikisözlük anlamı gösterilir, yerine konmaz: `safe_replace` 3 408 → 33 (hepsi kapalı sınıf). Her okunuş kendi anlamıyla ayrı kayıt; `{{ota-eylem|baş=…|gelmek}}` "baş" okuma hatası düzeldi. S5a kelimesi geçen 130 tamlama da çıktı; S5a yeniden seçildi (1 000 anahtar). Python ve Rust anahtar katlaması ortak vektörle sınanır (`pack_keys.tsv`).
+- `verified` yalnız kaynağın editör yazısı olduğunu gösterir; metne karşı denetim değildir. "Doğrulanmamış 0" bir ölçüm değildi.
+- Testler: `pytest tools/ota` 77/77 (aynı testler eski kodla 22 kırmızı); Rust `ota::lexicon` 19 geçti / 1 yok sayıldı (`pack_key_matches_shared_tsv` dahil).
+- Örnek: son derlemeden 256 kayıt (%5), ajan okuması, insan doğrulaması yok. Okunuş ve anlam hatası birlikte 9/256 = %3,5 (şüpheliler dahil %5,1).
+- Sıklık ağırlıklı ölçüm (5 doğru metin sayfası, insan doğrulaması yok, yalnız tam anahtar): kelime kapsamı 131/397 = %33,0. Kapsanan kelimede okunuş hatası %19,1, anlamla birlikte %21,4. %10 sınırının üstünde; hatanın çoğu iki kelime: ماده "mâde" (madde), علی "illî" (alâ). Sık 39 kelimelik listede doğru okunuş 19, yanlış 4, yok 16 (devlet, millet, kanun, hâl, zât, mal dahil).
+- Paket `ota_lex_v1.zip` 140 571 bayt, SHA-256 `f0d68670…3813`. Yüklenmedi. Öneri: eşsesli sık kelimeler ayrı bir metnin sıklık listesiyle düzeltilmeden yayınlanmasın (DECISIONS).
 
 ## 2026-12-25 — Tarama Task 15: el yazısı değerlendirme aracı (Mac; cihaz değil)
 - `tools/eval/htr/make_synth.py` + `texts_pd_tr.txt` (kamu malı) + `models.sha256`; `examples/htr_eval.rs` (`scan-eval`); CI işi `htr-smoke`.

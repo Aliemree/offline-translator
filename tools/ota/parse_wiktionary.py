@@ -11,12 +11,19 @@ Latin reading written by an editor:
     `{{l|ota|...}}` spellings under `Yazılışlar` (links unwrapped); a
     spelling with any character outside the Arabic script is dropped.
   - Latin: the first argument of an `{{ota-...|reading}}` head template,
-    `tr=` of a head template or `{{Osmanlı Türkçesi okunuş|reading}}`; when
-    the title is Latin and no template gives a reading, the title itself.
-  - Gloss: the first two `#` definition lines, links and templates removed,
-    joined with `; `.
-  - Origin: `{{köken|ar|...}}` / `{{köken|ota|ar|...}}` → AR, `fa` → FA,
-    `tr`/`ota`/`otk` → TR.
+    `tr=` of a `{{başlık başı|ota|…}}` head or `{{Osmanlı Türkçesi
+    okunuş|reading}}`; when the title is Latin and no template gives a
+    reading, the title itself. Letter and affix heads (`harf`, `son ek`)
+    give no row. Links such as `{{l|ota|…|tr=…}}` under synonyms are not
+    readings.
+  - Every reading is its own row with the meaning written under its own
+    head: the first two `#` definition lines after that head, links and
+    templates removed, joined with `; `. A head without definitions gives
+    a row only when the page has no head with definitions.
+  - Origin: the first etymology template of the reading's etymology
+    (`===Köken N===` section, else the whole Ottoman section):
+    `{{köken|ar|…}}`, `{{k|dil=ota|ar}}`, `{{kökenli|ota|ar|…}}` → AR,
+    `fa` → FA, `tr`/`ota`/`otk` → TR.
 The text is CC BY-SA 4.0; the pack that carries these rows takes the same
 licence (merge_sources.py).
 """
@@ -29,18 +36,26 @@ import html
 import re
 import sys
 
+from tsvio import write_tsv
+
 ARABIC = re.compile(r"[؀-ۿﭐ-﷿ﹰ-﻿]")
 # A spelling: Arabic-script letters, spaces and joiners only.
 ARABIC_ONLY = re.compile(r"^[\u0600-\u06FF\uFB50-\uFDFF\uFE70-\uFEFF\u200C\u200D ]*[\u0600-\u06FF\uFB50-\uFDFF\uFE70-\uFEFF][\u0600-\u06FF\uFB50-\uFDFF\uFE70-\uFEFF\u200C\u200D ]*$")
 LATIN_LETTER = re.compile(r"[A-Za-zÇçĞğİıÖöŞşÜüÂâÎîÛû]")
 SECTION = re.compile(r"(?m)^==\s*(?:\[\[)?(Osmanlı Türkçesi|Osmanlıca)(?:\]\])?\s*==\s*$")
 LEVEL2 = re.compile(r"(?m)^==[^=].*==\s*$")
-HEAD = re.compile(r"\{\{\s*ota-[^|{}]*\|([^|{}=]+)")
-HEAD_TR = re.compile(r"\{\{[^{}]*\|\s*tr\s*=\s*([^|{}]+)")
+# The reading is the first positional argument: `{{ota-eylem|baş=گلمك|gelmek}}`
+# reads `gelmek`, not the `baş=` spelling.
+HEAD = re.compile(r"\{\{\s*ota-[^|{}]*\|(?:\s*[^|{}=]*=[^|{}]*\|)*\s*([^|{}=]+?)\s*(?:\||\}\})")
+# Declension and conjugation tables repeat the reading; they start no sense.
+HEAD_NOT = re.compile(r"\{\{\s*ota-(?:[^|{}]*-tablo|çekim)\s*\|")
+HEAD_BASLIK = re.compile(r"\{\{\s*başlık başı\s*\|\s*ota\s*\|([^|{}]*)[^{}]*\}\}")
+SKIP_POS = {"harf", "son ek", "ön ek", "ek"}
+KOKEN_N = re.compile(r"(?m)^===\s*Köken\s*\d+\s*===\s*$")
 OKUNUS = re.compile(r"\{\{\s*Osmanlı Türkçesi okunuş\s*\|([^|{}]+)")
 SPELLING = re.compile(r"\{\{\s*l\s*\|\s*ota\s*\|([^|{}]+)")
-ORIGIN = re.compile(r"\{\{\s*köken\s*\|(?:\s*ota\s*\|)?\s*([a-z]{2,3})\b")
-ORIGINS = {"ar": "AR", "fa": "FA", "tr": "TR", "ota": "TR", "otk": "TR"}
+ORIGIN_TEMPLATE = re.compile(r"\{\{\s*(köken|k|kökenli|devralınan)\s*\|([^{}]*)\}\}")
+ORIGINS = {"ar": "AR", "Arapça": "AR", "fa": "FA", "tr": "TR", "ota": "TR", "otk": "TR", "trk": "TR"}
 
 
 def _strip_markup(text: str) -> str:
@@ -61,25 +76,90 @@ def _section(text: str) -> str | None:
 
 
 def _clean_reading(text: str) -> str:
-    """The reading in plain Latin: typographic apostrophes and `ʿ`/`ʾ` as
+    """The reading in plain Latin: soft hyphens dropped, typographic apostrophes and `ʿ`/`ʾ` as
     `'`, sağır kef `ŋ` as `n`, and a capital inside a word (a typo such as
     `taayYün`) lowered; empty when it has fewer than two Latin letters or
     any Arabic-script letter."""
-    t = _strip_markup(text).strip().translate(str.maketrans("’ʼ‘ʿʾŋŊ", "'''''nN"))
+    t = _strip_markup(text).strip().replace("\u00ad", "").translate(str.maketrans("’ʼ‘ʿʾŋŊ", "'''''nN"))
     if any(c.isupper() for w in re.split(r"[\s-]+", t) for c in w[1:]):
         t = t.replace("I", "ı").replace("İ", "i").lower()
     return t if len(LATIN_LETTER.findall(t)) >= 2 and not ARABIC.search(t) else ""
+
+
+def _origin(text: str) -> str:
+    """Origin of the first etymology template in `text`: `{{köken|ar|…}}`,
+    `{{k|dil=ota|fa}}`, `{{kökenli|ota|ar|…}}`, `{{devralınan|ota|trk-pro|…}}`
+    → AR, FA or TR."""
+    for m in ORIGIN_TEMPLATE.finditer(text):
+        args = [a.strip() for a in m.group(2).split("|") if "=" not in a]
+        if m.group(1) in ("kökenli", "devralınan"):
+            args = args[1:]
+        for a in args[:1]:
+            code = ORIGINS.get(a) or ORIGINS.get(a.split("-")[0])
+            if code:
+                return code
+    return ""
+
+
+def _segments(body: str) -> list[str]:
+    """`body` split at numbered etymology headings (`===Köken 1===`); the
+    whole body when there are none."""
+    starts = [m.start() for m in KOKEN_N.finditer(body)]
+    if not starts:
+        return [body]
+    return [body[: starts[0]]] + [body[a:b] for a, b in zip(starts, starts[1:] + [len(body)])]
+
+
+def _head_reading(line: str) -> tuple[str, bool] | None:
+    """(reading, skip) of a head template on `line`: `{{ota-ad|reading}}`,
+    `{{başlık başı|ota|pos|tr=reading}}` or `{{Osmanlı Türkçesi okunuş|…}}`.
+    `skip` marks a letter or affix head, whose definitions are no word
+    meaning. `None` when the line has no head template."""
+    m = HEAD.search(line)
+    if m and not HEAD_NOT.match(m.group(0)):
+        return m.group(1), False
+    m = HEAD_BASLIK.search(line)
+    if m:
+        tr = re.search(r"\|\s*tr\s*=\s*([^|{}]+)", m.group(0))
+        skip = m.group(1).strip() in SKIP_POS
+        return (tr.group(1) if tr else ""), skip
+    m = OKUNUS.search(line)
+    if m:
+        return m.group(1), False
+    return None
+
+
+def _blocks(segment: str) -> list[dict]:
+    """Readings of one etymology, each with the `#` definition lines that
+    follow its head template (at most two)."""
+    blocks: list[dict] = []
+    current: dict | None = None
+    for line in segment.splitlines():
+        head = _head_reading(line)
+        if head is not None:
+            raw, skip = head
+            reading = _clean_reading(raw) if raw else ""
+            if skip or not reading or reading.startswith("-"):
+                current = None
+            elif current is not None and current["latin"] == reading:
+                pass
+            else:
+                current = next((b for b in blocks if b["latin"] == reading), None)
+                if current is None:
+                    current = {"latin": reading, "defs": []}
+                    blocks.append(current)
+            continue
+        if current is not None and re.match(r"^#(?![:*#])", line) and len(current["defs"]) < 2:
+            d = _strip_markup(line[1:])
+            if d:
+                current["defs"].append(d)
+    return blocks
 
 
 def parse_page(title: str, text: str) -> list[dict]:
     body = _section(text)
     if body is None:
         return []
-    readings = []
-    for m in list(HEAD.finditer(body)) + list(OKUNUS.finditer(body)) + list(HEAD_TR.finditer(body)):
-        r = _clean_reading(m.group(1))
-        if r and r not in readings:
-            readings.append(r)
     title_arabic = bool(ARABIC.search(title))
     if title_arabic:
         spellings = [title.strip()] if ARABIC_ONLY.match(title.strip()) else []
@@ -89,24 +169,31 @@ def parse_page(title: str, text: str) -> list[dict]:
             s = _strip_markup(m.group(1))
             if ARABIC_ONLY.match(s) and s not in spellings:
                 spellings.append(s)
-        if not readings and LATIN_LETTER.search(title):
-            readings = [title.strip()]
-    if not spellings or not readings:
+    if not spellings:
         return []
-    defs = []
-    for line in body.splitlines():
-        if re.match(r"^#(?![:*#])", line):
-            d = _strip_markup(line[1:])
-            if d:
-                defs.append(d)
-        if len(defs) == 2:
-            break
-    origin = ""
-    m = ORIGIN.search(body)
-    if m:
-        origin = ORIGINS.get(m.group(1), "")
+    readings: list[dict] = []
+    for seg in _segments(body):
+        origin = _origin(seg)
+        for b in _blocks(seg):
+            known = next((r for r in readings if r["latin"] == b["latin"]), None)
+            if known is None:
+                readings.append({"latin": b["latin"], "defs": b["defs"], "origin": origin})
+            else:
+                known["defs"] = (known["defs"] + b["defs"])[:2]
+                known["origin"] = known["origin"] or origin
+    with_defs = [r for r in readings if r["defs"]]
+    readings = with_defs or readings[:1]
+    if not readings and not title_arabic and LATIN_LETTER.search(title):
+        defs = []
+        for line in body.splitlines():
+            if re.match(r"^#(?![:*#])", line) and len(defs) < 2:
+                d = _strip_markup(line[1:])
+                if d:
+                    defs.append(d)
+        readings = [{"latin": title.strip(), "defs": defs, "origin": _origin(body)}]
     return [
-        {"arabic": s, "latin": readings[0], "gloss": "; ".join(defs), "origin": origin}
+        {"arabic": s, "latin": r["latin"], "gloss": "; ".join(r["defs"]), "origin": r["origin"]}
+        for r in readings
         for s in spellings
     ]
 
@@ -142,13 +229,9 @@ COLUMNS = ("arabic", "latin", "gloss", "origin")
 
 
 def write_rows(path, rows: list[dict]) -> None:
-    """Sorted rows as plain tab-separated text (no quoting; tabs and line
-    breaks inside a field become one space)."""
+    """Sorted rows as plain tab-separated text (`tsvio.write_tsv`)."""
     rows = sorted(rows, key=lambda r: tuple(r[k] for k in COLUMNS))
-    lines = ["\t".join(COLUMNS)]
-    lines += ["\t".join(re.sub(r"[\t\r\n]+", " ", r[k]).strip() for k in COLUMNS) for r in rows]
-    with open(path, "w", encoding="utf-8", newline="") as f:
-        f.write("\n".join(lines) + "\n")
+    write_tsv(path, list(COLUMNS), [[r[k] for k in COLUMNS] for r in rows])
 
 
 def main(argv: list[str]) -> int:

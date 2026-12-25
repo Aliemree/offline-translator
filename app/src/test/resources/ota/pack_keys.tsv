@@ -1,0 +1,36 @@
+# Shared test vector: word (code points) -> ota::lexicon::pack_key (code points).
+# Read by the Rust test pack_key_matches_shared_tsv and by tools/ota
+# test_pack_key_matches_shared_vectors, so the merge tool keys words as the pack does.
+# Columns: word, key, note.
+06A9 062A 0627 0628	06A9 062A 0627 0628	plain
+0643 062A 0627 0628 064A	06A9 062A 0627 0628 06CC	arabic kaf and ye
+0645 0648 0644 0649	0645 0648 0644 06CC	alef maksura
+0643 0650 062A 064E 0627 0628 064C	06A9 062A 0627 0628	harakat
+0631 062D 0645 0670 0646	0631 062D 0645 0646	superscript alef
+06A9 062A 0640 0640 0640 0627 0628	06A9 062A 0627 0628	tatweel
+06A9 062A 0627 0628 200C 0644 0631	06A9 062A 0627 0628 0644 0631	zwnj
+0647 200D 0627	0647 0627	zwj
+0627 0653 062F 0645	0622 062F 0645	combining madda
+0627 0654 0645 0631	0627 0645 0631	combining hamza above alef
+0627 0655 0633 0644 0627 0645	0627 0633 0644 0627 0645	combining hamza below alef
+0645 0648 0654 0645 0646	0645 0624 0645 0646	hamza over waw
+062E 0627 0646 0647 0654	062E 0627 0646 0647	izafet hamza on he
+062E 0627 0646 0647 200C 0654	062E 0627 0646 0647	izafet hamza after zwnj
+062E 0627 0646 0647 0640 0654	062E 0627 0646 0647	izafet hamza after tatweel
+062E 0627 0646 06C0	062E 0627 0646 0647	precomposed izafet
+0645 062F 0631 0633 0629	0645 062F 0631 0633 0647	teh marbuta
+0623 0645 0631 0020 0625 0633 0644 0627 0645 0020 0671 0644 0644 0647	0627 0645 0631 0020 0627 0633 0644 0627 0645 0020 0627 0644 0644 0647	hamza alef forms
+0622 062F 0645	0622 062F 0645	madda kept
+0642 0627 0626 0644	0642 0627 0626 0644	ye hamza kept
+06AF 0648 0632 0644	06A9 0648 0632 0644	gaf folds to kaf
+062F 06AD 0632	062F 06A9 0632	sagir kef
+062F 0763 0632	062F 06A9 0632	sagir kef ext
+06F1 06F2 06F9 06F3	0661 0662 0669 0663	persian digits
+0661 0662 0669 0663	0661 0662 0669 0663	arabic-indic digits
+FEDB FE98 FE8E FE91	06A9 062A 0627 0628	presentation forms
+FEFB	0644 0627	lam-alef ligature
+FDF2	0627 0644 0644 0647	allah ligature
+FE70		isolated fathatan form
+0675	0675	high hamza alef kept
+06C1 0654	06C2	heh goal hamza
+06D2 0654	06D3	yeh barree hamza

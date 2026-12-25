@@ -187,13 +187,13 @@ def test_kamus_long_definition_gives_no_modern():
 
 
 def test_safe_replace_only_single_word_verified():
-    rows = redhouse_rows(3)
-    o2t = {"bes0": ["tek"], "bes1": ["iki kelime"]}
+    rows = redhouse_rows(3, start=1)
+    o2t = {"bes1": ["tek"], "bes2": ["iki kelime"]}
     rows[2]["ocr_level"] = "CHECK"
-    o2t["bes2"] = ["tek"]
+    o2t["bes3"] = ["tek"]
     result = merge(redhouse=rows, o2t=o2t)
     flags = {e.latin: e.safe_replace for e in result.entries}
-    assert flags == {"bes0": True, "bes1": False, "bes2": False}
+    assert flags == {"bes1": True, "bes2": False, "bes3": False}
 
 
 def test_holdout_keys_removed_from_all_sources():
@@ -227,10 +227,10 @@ def test_wiktionary_tsv_keeps_quotes_plain(tmp_path):
 def test_phrase_over_eight_words_dropped():
     long = " ".join(["کلمه"] * 9)
     wikt = [{"arabic": long, "latin": "x y", "gloss": "", "origin": ""},
-            {"arabic": "ب َ", "latin": "be", "gloss": "", "origin": ""}]
+            {"arabic": "بس َ", "latin": "bes", "gloss": "", "origin": ""}]
     result = merge(wiktionary=wikt)
     assert result.phrases == []
-    assert [e.key for e in result.entries] == ["ب"]
+    assert [e.key for e in result.entries] == ["بس"]
 
 
 def test_phrase_rows_go_to_phrases():
@@ -428,3 +428,231 @@ def test_wiktionary_reading_in_plain_latin(written, plain):
 
 def test_wiktionary_skips_page_without_ottoman_section():
     assert pw.parse_page("book", "== {{dil|İngilizce}} ==\n# [[kitap]]\n") == []
+
+
+# closed-class list, homographs, letter names, shown-only meanings
+
+
+def closed_rows():
+    return ms._read(str(TOOLS / "closed_class.tsv"))
+
+
+def merge_closed(wiktionary=(), o2t=None, closed=None, holdout=0, seed=24, holdout_source="redhouse"):
+    return ms.merge(redhouse=[], wiktionary=list(wiktionary), fallback=[], latin_counts={}, o2t=o2t or {},
+                    kamus={}, holdout=holdout, seed=seed, holdout_source=holdout_source,
+                    closed=closed_rows() if closed is None else closed)
+
+
+def by_key(result):
+    out = {}
+    for e in result.entries:
+        out.setdefault(e.key, []).append(e)
+    return out
+
+
+def test_closed_class_beats_wiktionary_homograph():
+    wikt = [{"arabic": "بو", "latin": "bû", "gloss": "koku", "origin": "FA"},
+            {"arabic": "ده", "latin": "dih", "gloss": "köy", "origin": "FA"},
+            {"arabic": "ایله", "latin": "ile", "gloss": "ile, birlikte", "origin": "TR"}]
+    keys = by_key(merge_closed(wikt))
+    assert [(e.latin, e.modern) for e in keys["بو"]] == [("bu", ["bu"])]
+    assert [e.latin for e in keys["ده"]] == ["de,da"]
+    assert [(e.source_ids, e.gloss) for e in keys["ایله"]] == [([ms.CLOSED], "")]
+
+
+def test_short_keys_never_safe_replace():
+    keys = by_key(merge_closed())
+    for word in ["و", "بو", "او", "ده", "بن", "که"]:
+        assert not keys[word][0].safe_replace, word
+    assert keys["ایله"][0].safe_replace
+    assert keys["اولدی"][0].modern == ["oldu"] and keys["اولدی"][0].safe_replace
+
+
+def test_homograph_never_safe_replace():
+    wikt = [{"arabic": "کلمه", "latin": "kelime", "gloss": "söz", "origin": "AR"},
+            {"arabic": "کلمه", "latin": "gülme", "gloss": "gülmek", "origin": "TR"},
+            {"arabic": "قلمی", "latin": "kalemî", "gloss": "yazı", "origin": "AR"},
+            {"arabic": "قلمی", "latin": "kalemî", "gloss": "kalem", "origin": "FA"}]
+    o2t = {"kelime": ["söz"], "gülme": ["gülme"], "kalemi": ["yazılı"]}
+    keys = by_key(merge_closed(wikt, o2t=o2t, closed=[]))
+    assert {e.latin: e.safe_replace for e in keys["کلمه"]} == {"kelime": False, "gülme": False}
+    assert [e.safe_replace for e in keys["قلمی"]] == [False]
+
+
+def test_one_letter_headwords_only_from_closed_class():
+    wikt = [{"arabic": "ا", "latin": "elif", "gloss": "elif", "origin": ""},
+            {"arabic": "و", "latin": "vav", "gloss": "Osmanlı alfabesindeki 29. harf", "origin": ""},
+            {"arabic": "ه", "latin": "he", "gloss": "h", "origin": ""}]
+    keys = by_key(merge_closed(wikt))
+    assert "ا" not in keys and "ه" not in keys
+    assert [(e.latin, e.modern) for e in keys["و"]] == [("ve", ["ve"])]
+    assert merge_closed(wikt).counts["one_letter_rows_dropped"] == 3
+
+
+def test_wiktionary_meaning_shown_never_safe_replace():
+    wikt = [{"arabic": "نوین", "latin": "nevîn", "gloss": "Yeni", "origin": "FA"},
+            {"arabic": "ابیض", "latin": "ebyaz", "gloss": "Beyaz; ak", "origin": "AR"},
+            {"arabic": "استانبول", "latin": "İstanbul", "gloss": "İstanbul", "origin": ""}]
+    keys = by_key(merge_closed(wikt, closed=[]))
+    assert [(e.modern, e.safe_replace) for e in keys["نوین"]] == [(["yeni"], False)]
+    assert keys["ابیض"][0].modern == ["beyaz"]
+    assert keys["استانبول"][0].modern == ["İstanbul"]
+
+
+@pytest.mark.parametrize("gloss", ["Osmanlı alfabesindeki 29. harf", "29", "sıra sayısı", "harf adı"])
+def test_alphabet_and_number_meanings_are_no_equivalent(gloss):
+    assert ms.short_part(gloss) is None
+
+
+def test_closed_class_never_held_out():
+    wikt = [{"arabic": "ک" + "ت" * (i + 1), "latin": f"kit{i}", "gloss": "", "origin": ""} for i in range(5)]
+    wikt.append({"arabic": "ایله", "latin": "ile", "gloss": "", "origin": ""})
+    result = merge_closed(wikt, holdout=100, holdout_source="wiktionary")
+    assert "ایله" not in {r["arabic"] for r in result.holdout}
+    assert len(result.holdout) == 5
+
+
+def test_phrases_with_a_held_out_word_dropped():
+    wikt = [{"arabic": "ک" + "ت" * (i + 1), "latin": f"kit{i}", "gloss": "", "origin": ""} for i in range(10)]
+    phrases = [{"arabic": "احقاق " + r["arabic"], "latin": "ihkâk-ı " + r["latin"], "gloss": "", "origin": ""}
+               for r in wikt]
+    result = merge_closed(wikt + phrases, closed=[], holdout=4, holdout_source="wiktionary")
+    held = {ms.leak_key(r["arabic"]) for r in result.holdout}
+    assert len(result.phrases) == 6
+    assert not any(ms.leak_key(w) in held for p in result.phrases for w in p.key.split())
+    assert result.counts["phrases_dropped_for_holdout"] == 4
+
+
+def test_missing_column_names_file_and_line(tmp_path):
+    bad = tmp_path / "w.tsv"
+    bad.write_text("arabic\tlatin\tgloss\torigin\nکتاب\tkitâb\tkitap\t\nکتاب\n", encoding="utf-8")
+    with pytest.raises(SystemExit, match=r"w\.tsv:3"):
+        ms._read(str(bad))
+
+
+def test_pack_sources_name_own_data_licence(tmp_path):
+    wikt = [{"arabic": "كتاب", "latin": "kitâb", "gloss": "kitap", "origin": "AR"}]
+    sources = json.loads((TOOLS / "sources.json").read_text(encoding="utf-8"))
+    ms.write_build_input(merge_closed(wikt), sources, tmp_path, "2026-12-25", TOOLS / "suffixes.tsv")
+    text = (tmp_path / "LICENSES" / "SOURCES.txt").read_text(encoding="utf-8")
+    assert "GPL-3.0." not in text.replace("also available under GPL-3.0.", "")
+    assert "suffixes.tsv" in text and "licensed CC-BY-SA-4.0" in text
+    pack = json.loads((tmp_path / "sources.json").read_text(encoding="utf-8"))
+    assert {s["license"] for s in pack["sources"]} == {"CC-BY-SA-4.0"}
+
+
+def test_pack_key_matches_shared_vectors():
+    """The Python key equals `ota::lexicon::pack_key` on the vectors the
+    Rust test `pack_key_matches_shared_tsv` reads, so S5a cannot leak through
+    a folding difference between the two."""
+    path = TOOLS.parent.parent / "app/src/test/resources/ota/pack_keys.tsv"
+    rows = [line.split("\t") for line in path.read_text(encoding="utf-8").splitlines()
+            if line.strip() and not line.startswith("#")]
+    assert len(rows) >= 20
+    hex_text = lambda h: "".join(chr(int(c, 16)) for c in h.split())  # noqa: E731
+    for word, key, _note in rows:
+        assert ms.match_key(hex_text(word)) == hex_text(key), word
+
+
+# parse_wiktionary per etymology
+
+
+WIKT_DUR = """==Osmanlı Türkçesi==
+
+===Köken 1===
+{{k|ar|dil=ota}} {{l|ar|دُرّ}}
+====Ad====
+{{ota-ad|dürr}}
+# [[inci]]
+
+====Eş anlamlılar====
+* {{l|ota|اینجی|tr=inci}}
+
+===Köken 2===
+{{k|fa|dil=ota}} {{l|ar|در}}
+
+====Ad====
+{{ota-ad|der}}
+# {{t|mimarlık|dil=ota}} [[kapı]]
+
+===Köken 3===
+
+===Son ek===
+{{başlık başı|ota|son ek|baş=ـدر|tr=-dır|tr2=-dir}}
+# [[-dır]], [[-dir]]
+"""
+
+WIKT_O = """==Osmanlı Türkçesi==
+
+===Köken 1===
+{{k|dil=ota|otk}} {{l|otk|𐰆𐰞|tr=ol}}.
+
+====Adıl====
+{{başlık başı|ota|adıl|tr=o}}
+# {{t|dil=ota|şahıs zamirleri}} [[o]]
+#:{{örnek|dil=ota|'''او''' نه دیدی؟ — '''O''' ne dedi?}}
+
+===Köken 2===
+{{k|dil=ota|otk}} {{l|otk|𐰋|tr=eb}}.
+
+====Ad====
+{{ota-ad|ev}}
+# {{t|dil=ota|mimarlık}} [[ev]]
+
+====Çekimleme====
+{{ota-ad-tablo|ev}}
+"""
+
+
+def test_wiktionary_each_etymology_own_reading_and_meaning():
+    assert pw.parse_page("در", WIKT_DUR) == [
+        {"arabic": "در", "latin": "dürr", "gloss": "inci", "origin": "AR"},
+        {"arabic": "در", "latin": "der", "gloss": "kapı", "origin": "FA"},
+    ]
+    # The one-letter reading `o` is refused (as `ç` is); the closed-class
+    # list gives او `o`. `ev` keeps its own meaning, not the first sense.
+    assert pw.parse_page("او", WIKT_O) == [
+        {"arabic": "او", "latin": "ev", "gloss": "ev", "origin": "TR"},
+    ]
+
+
+def test_wiktionary_letter_head_gives_no_row():
+    page = "==Osmanlı Türkçesi==\n===Harf===\n{{başlık başı|ota|harf|baş=ـا / ا|tr=elif}}\n# [[elif]]\n"
+    assert pw.parse_page("ا", page) == []
+
+
+def test_wiktionary_homograph_page_turns_off_safe_replace():
+    rows = pw.parse_page("در", WIKT_DUR)
+    result = merge_closed(rows, o2t={"durr": ["inci"], "der": ["kapı"]}, closed=[])
+    assert [(e.latin, e.safe_replace) for e in result.entries] == [("der", False), ("dürr", False)]
+
+
+def test_shown_meaning_lowered_the_turkish_way():
+    wikt = [{"arabic": "حکمت", "latin": "hikmet", "gloss": "İnsan; bilgi", "origin": "AR"},
+            {"arabic": "قلمی", "latin": "kalemî", "gloss": "Işık", "origin": "AR"}]
+    keys = by_key(merge_closed(wikt, closed=[]))
+    assert keys["حکمت"][0].modern == ["insan"]
+    assert keys["قلمی"][0].modern == ["ışık"]
+
+
+def test_wiktionary_reading_drops_soft_hyphen():
+    page = "==Osmanlı Türkçesi==\n===Ad===\n{{ota-ad|hik­met}}\n# bilgelik\n"
+    assert pw.parse_page("حکمت", page)[0]["latin"] == "hikmet"
+
+
+def test_coverage_counts_words_without_punctuation():
+    import lex_coverage as cv
+    entries = [{"key": "کتاب", "latin": "kitâb", "modern": "kitap"}]
+    out = cv.coverage(entries, ["كتاب، کتاب؛ قلم ١٢"], top=5)
+    assert (out["tokens"], out["coveredTokens"], out["types"]) == (3, 2, 2)
+    assert out["topUncovered"] == [["قلم", 1]]
+
+
+def test_wiktionary_head_reading_is_first_positional_argument():
+    page = "==Osmanlı Türkçesi==\n===Köken===\n{{devralınan|ota|trk-pro|*kẹl-}}.\n===Eylem===\n{{ota-eylem|baş=گلمك|gelmek}}\n# [[gelmek]]\n"
+    assert pw.parse_page("كلمك", page) == [{"arabic": "كلمك", "latin": "gelmek", "gloss": "gelmek", "origin": "TR"}]
+
+
+def test_shown_meaning_keeps_capital_of_a_name():
+    wikt = [{"arabic": "بحر اطلسی", "latin": "bahr-i atlasî", "gloss": "Atlas Okyanusu", "origin": "AR"}]
+    assert merge_closed(wikt, closed=[]).phrases[0].modern == ["Atlas Okyanusu"]

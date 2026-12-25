@@ -11,9 +11,14 @@ of the repository (`eval-data/ota/` or a scratch directory).
 | Vikisözlük Osmanlı Türkçesi (CC BY-SA 4.0) | Arabic spelling ↔ reading, Turkish meaning | yes; pack becomes CC-BY-SA-4.0 with attribution |
 | Ottoman2Turkish (HF, licence only in card metadata) | modern equivalents | no, until its definitions' source is known |
 | LATOC (Zenodo, no text) | frequency | no text available |
+| `closed_class.tsv` (OkumaHane) | function words, `olmak`/`etmek` forms | yes; highest priority |
 
-Priority for one key: Redhouse > Vikisözlük > fallback pair. The S5a
-held-out headwords are removed from every source (`merge_sources.py`).
+Priority for one key: closed-class list > Redhouse > Vikisözlük > fallback
+pair. The S5a held-out headwords are removed from every source, phrases
+included (`merge_sources.py`). `verified` only says the source gives the
+spelling and reading as its editors wrote them; it is not a check against
+a text. Vikisözlük meanings are shown, never substituted (`safe_replace`
+comes from the closed-class list, Ottoman2Turkish or Kâmûs only).
 
 ## Commands
 
@@ -37,11 +42,17 @@ $PY tools/ota/merge_sources.py --wiktionary $W/entries_wiktionary.tsv \
 #    With Redhouse rows (spec 19.2 S5a):
 #    --redhouse $W/entries_redhouse.tsv --holdout-source redhouse --holdout 2000
 
-# 4. Build the pack (deterministic zip; summary with size and SHA-256 on stdout)
-cargo run --release --no-default-features --features scan-eval,ota \
+# 4. Build the pack (deterministic zip; summary with size and SHA-256 on stdout).
+#    Run from the repository root; Cargo.toml is in app/src/main/bindings.
+cargo run --release --manifest-path app/src/main/bindings/Cargo.toml \
+    --no-default-features --features scan-eval,ota \
     --example ota_lex_build -- --in $W/lex-in --out $W/release
 
-# Tests
+# 5. Token coverage on Arabic-script text (exact key only, a lower bound)
+$PY tools/ota/lex_coverage.py --lex $W/lex-in eval-data/ota/s3/*.gt.txt
+
+# Tests (the key-folding vectors are shared with the Rust test
+# ota::lexicon::tests::pack_key_matches_shared_tsv)
 $PY -m pytest tools/ota
 ```
 
@@ -49,3 +60,12 @@ $PY -m pytest tools/ota
 `harmony` (`A2`, `I4`, `NONE`), `slot` (1 plural, 2 possessive, 3 case,
 4 copula and `ki`, 5 question) and `after` (slots the suffix may follow;
 empty: the stem only).
+
+`closed_class.tsv` columns: `arabic`, `latin` (comma list), `modern`,
+`safe_replace` (`1`: the modern form may replace the word), `origin`. Keys
+of two letters or fewer never get `safe_replace`, whatever the column says.
+
+Known limits of `parse_redhouse.py` (not used in `ota_lex_v1`; fix when the
+Redhouse path is turned on): digraphs (`sh`, `kh`, `th`, `dh`) are replaced
+also across a syllable boundary and in capitalised form (`Sh`) not at all;
+words in `CIRCUMFLEX_WORDS` come back in lower case.

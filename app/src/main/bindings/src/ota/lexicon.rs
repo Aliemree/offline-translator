@@ -1244,6 +1244,30 @@ fn record_heap(r: &LexRecord) -> usize {
 mod tests {
     use super::*;
 
+    /// `pack_key` equals the vector the lexicon merge tool
+    /// (`tools/ota/merge_sources.py`) is tested against, so the S5a held-out
+    /// words the tool removes are the ones the pack could answer.
+    #[test]
+    fn pack_key_matches_shared_tsv() {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../test/resources/ota/pack_keys.tsv"
+        );
+        let tsv = std::fs::read_to_string(path).expect("shared pack-key vector");
+        let text = |h: &str| -> String {
+            h.split_whitespace()
+                .map(|c| char::from_u32(u32::from_str_radix(c, 16).unwrap()).unwrap())
+                .collect()
+        };
+        let mut rows = 0;
+        for row in tsv.lines().filter(|r| !r.trim().is_empty() && !r.starts_with('#')) {
+            let cols: Vec<&str> = row.split('\t').collect();
+            assert_eq!(pack_key(&text(cols[0])), text(cols[1]), "{}", cols[2]);
+            rows += 1;
+        }
+        assert!(rows >= 20);
+    }
+
     fn rec(latin: &str, gloss: &str) -> LexRecord {
         LexRecord {
             latin: vec![latin.to_string()],

@@ -33,6 +33,8 @@ import sys
 import unicodedata
 from pathlib import Path
 
+from tsvio import write_tsv
+
 # Single letters, after NFC. Both the academic scheme (ḳ ḥ ṣ ż ṭ ẓ ḍ) and
 # Redhouse's 1890 marks (macron and breve vowels) are covered.
 LETTERS = {
@@ -160,8 +162,7 @@ def main(argv: list[str]) -> int:
             print(f"skip {jf.name}: no page image", file=sys.stderr)
             continue
         rows.extend(entries_from_page(json.loads(jf.read_text(encoding="utf-8"))))
-    lines = ["\t".join(COLUMNS)] + ["\t".join(re.sub(r"[\t\r\n]+", " ", str(r[c])).strip() for c in COLUMNS) for r in rows]
-    Path(a.out).write_text("\n".join(lines) + "\n", encoding="utf-8")
+    write_tsv(a.out, list(COLUMNS), [[str(r[c]) for c in COLUMNS] for r in rows])
     print(f"entries {len(rows)}", file=sys.stderr)
     return 0
 
