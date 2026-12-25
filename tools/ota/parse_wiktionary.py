@@ -24,7 +24,6 @@ from __future__ import annotations
 
 import argparse
 import bz2
-import csv
 import html
 import re
 import sys
@@ -132,6 +131,19 @@ def pages(path: str):
                     buf.append(line)
 
 
+COLUMNS = ("arabic", "latin", "gloss", "origin")
+
+
+def write_rows(path, rows: list[dict]) -> None:
+    """Sorted rows as plain tab-separated text (no quoting; tabs and line
+    breaks inside a field become one space)."""
+    rows = sorted(rows, key=lambda r: tuple(r[k] for k in COLUMNS))
+    lines = ["\t".join(COLUMNS)]
+    lines += ["\t".join(re.sub(r"[\t\r\n]+", " ", r[k]).strip() for k in COLUMNS) for r in rows]
+    with open(path, "w", encoding="utf-8", newline="") as f:
+        f.write("\n".join(lines) + "\n")
+
+
 def main(argv: list[str]) -> int:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--dump", required=True)
@@ -144,12 +156,7 @@ def main(argv: list[str]) -> int:
             continue
         sections += 1
         rows.extend(parse_page(title, text))
-    rows.sort(key=lambda r: (r["arabic"], r["latin"], r["gloss"], r["origin"]))
-    with open(a.out, "w", encoding="utf-8", newline="") as f:
-        w = csv.writer(f, delimiter="\t", lineterminator="\n", quoting=csv.QUOTE_NONE, escapechar="\\")
-        w.writerow(["arabic", "latin", "gloss", "origin"])
-        for r in rows:
-            w.writerow([re.sub(r"[\t\r\n\\]+", " ", r[k]) for k in ("arabic", "latin", "gloss", "origin")])
+    write_rows(a.out, rows)
     print(f"sections {sections} rows {len(rows)}", file=sys.stderr)
     return 0
 

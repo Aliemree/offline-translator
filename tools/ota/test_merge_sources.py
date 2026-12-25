@@ -193,6 +193,21 @@ def test_holdout_keys_removed_from_all_sources():
     assert not {ms.leak_key(w) for w in held} & pack_keys(result)
 
 
+def test_variant_readings_become_a_clean_list(tmp_path):
+    wikt = [{"arabic": "آناطولی", "latin": "Anadolı, Anadolu", "gloss": "Anadolu", "origin": ""}]
+    result = merge(wiktionary=wikt)
+    sources = json.loads((TOOLS / "sources.json").read_text(encoding="utf-8"))
+    ms.write_build_input(result, sources, tmp_path, created="2026-12-25", suffixes=TOOLS / "suffixes.tsv")
+    row = (tmp_path / "entries.tsv").read_text(encoding="utf-8").splitlines()[1].split("\t")
+    assert row[1] == "Anadolı,Anadolu"
+
+
+def test_wiktionary_tsv_keeps_quotes_plain(tmp_path):
+    out = tmp_path / "w.tsv"
+    pw.write_rows(out, [{"arabic": "آ", "latin": "medli elif", "gloss": 'sesi "a"', "origin": ""}])
+    assert out.read_text(encoding="utf-8").splitlines()[1].split("\t")[2] == 'sesi "a"'
+
+
 def test_phrase_rows_go_to_phrases():
     wikt = [{"arabic": "ملت اسلام", "latin": "millet-i islâm", "gloss": "", "origin": ""}]
     result = merge(wiktionary=wikt)

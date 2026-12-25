@@ -273,7 +273,7 @@ def merge(
             dropped += 1
             continue
         key = " ".join(key_form(w) for w in words)
-        row.arabic, row.latin = key, latin
+        row.arabic, row.latin = key, ",".join(v.strip() for v in latin.split(",") if v.strip())
         groups.setdefault(" ".join(match_key(w) for w in words), []).append(row)
 
     counts_fold = {}

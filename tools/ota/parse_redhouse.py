@@ -27,7 +27,6 @@ apart. A leading `ʿ` is dropped; inside a word it becomes `'`.
 from __future__ import annotations
 
 import argparse
-import csv
 import json
 import re
 import sys
@@ -161,11 +160,8 @@ def main(argv: list[str]) -> int:
             print(f"skip {jf.name}: no page image", file=sys.stderr)
             continue
         rows.extend(entries_from_page(json.loads(jf.read_text(encoding="utf-8"))))
-    with open(a.out, "w", encoding="utf-8", newline="") as f:
-        w = csv.writer(f, delimiter="\t", lineterminator="\n", quoting=csv.QUOTE_NONE, escapechar="\\")
-        w.writerow(COLUMNS)
-        for r in rows:
-            w.writerow([re.sub(r"[\t\r\n\\]+", " ", str(r[c])) for c in COLUMNS])
+    lines = ["\t".join(COLUMNS)] + ["\t".join(re.sub(r"[\t\r\n]+", " ", str(r[c])).strip() for c in COLUMNS) for r in rows]
+    Path(a.out).write_text("\n".join(lines) + "\n", encoding="utf-8")
     print(f"entries {len(rows)}", file=sys.stderr)
     return 0
 
