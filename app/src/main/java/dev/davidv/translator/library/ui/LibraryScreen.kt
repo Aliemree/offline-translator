@@ -176,18 +176,21 @@ fun LibraryScreen(
       if (onOpenScanDrafts != null && state.scanDrafts > 0 && queryText.isBlank()) {
         ScanDraftsRow(state.scanDrafts, onOpenScanDrafts)
       }
-      if (state.isEmpty) {
-        EmptyLibrary(
-          importing = state.importing,
-          onAddBook = { pickBook() },
-          modifier = Modifier.fillMaxSize(),
-        )
-      } else {
-        BookCollection(
-          items = state.items,
-          onOpen = openBook,
-          onDelete = { pendingDelete = it },
-        )
+      // Before the book list has been read once, neither the empty library nor a list is shown.
+      when {
+        !state.loaded -> Unit
+        state.isEmpty ->
+          EmptyLibrary(
+            importing = state.importing,
+            onAddBook = { pickBook() },
+            modifier = Modifier.fillMaxSize(),
+          )
+        else ->
+          BookCollection(
+            items = state.items,
+            onOpen = openBook,
+            onDelete = { pendingDelete = it },
+          )
       }
     }
   }

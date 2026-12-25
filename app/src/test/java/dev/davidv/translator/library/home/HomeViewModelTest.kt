@@ -109,7 +109,14 @@ class HomeViewModelTest {
     val loaded = runBlocking { withTimeout(TIMEOUT_MS) { vm.state.first { it.loaded } } }
 
     assertNull(loaded.book)
-    assertEquals(ContinueState(loaded = false, book = null), ContinueState())
+  }
+
+  @Test
+  fun firstStateIsNotLoaded() {
+    insertBook("opened", openedAt = 1L)
+
+    // The flow has not read the database yet: the card must not say "no book".
+    assertEquals(false, newViewModel().state.value.loaded)
   }
 
   private companion object {

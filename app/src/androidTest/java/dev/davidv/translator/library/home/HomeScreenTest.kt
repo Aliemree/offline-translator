@@ -23,6 +23,7 @@ import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -312,6 +313,45 @@ class HomeScreenTest {
     assertEquals(listOf("cancel-pair", "retry-voice"), clicks)
     assertTrue(heightDp("home-pack-download-cancel") >= 48f)
     assertTrue(heightDp("home-pack-voice-retry") >= 48f)
+  }
+
+  @Test
+  fun voiceDownloadStaysOnTheCardAfterThePairIsInstalled() {
+    val voice = mutableStateOf(PackDownload(17_000_000L, progress = 0.3f))
+    composeRule.setContent {
+      Sized(PHONE) { Home(continueBook = null, library = LibraryUiState(isEmpty = true), packOffer = PackOffer(null, voice.value)) }
+    }
+    composeRule.onNode(hasText(context.getString(R.string.home_voice_title))).assertIsDisplayed()
+    composeRule.onNode(hasText(context.getString(R.string.home_voice_downloading_percent, 30))).assertIsDisplayed()
+    // The pair is installed: no translation explanation and no language list on this card.
+    assertEquals(0, composeRule.onAllNodes(hasText(context.getString(R.string.home_pack_title))).fetchSemanticsNodes().size)
+    assertEquals(0, composeRule.onAllNodes(hasText(context.getString(R.string.home_pack_body))).fetchSemanticsNodes().size)
+    assertEquals(0, composeRule.onAllNodesWithTag("home-pack-other").fetchSemanticsNodes().size)
+    composeRule.onNodeWithTag("home-pack-voice-cancel").performClick()
+    composeRule.runOnIdle { voice.value = PackDownload(17_000_000L, failed = true) }
+    composeRule.onNodeWithTag("home-pack-voice-failed").assertIsDisplayed()
+    composeRule.onNodeWithTag("home-pack-voice-retry").performClick()
+    assertEquals(listOf("cancel-voice", "retry-voice"), clicks)
+  }
+
+  @Test
+  fun arrowTextsHaveSpokenNames() {
+    val offer = mutableStateOf(OFFER)
+    composeRule.setContent {
+      Sized(TABLET) { Home(continueBook = null, library = LibraryUiState(isEmpty = true), packOffer = offer.value) }
+    }
+    // A screen reader hears words, not the arrow the screen shows.
+    composeRule.onNode(hasContentDescription(context.getString(R.string.home_pack_body_spoken))).assertIsDisplayed()
+    composeRule
+      .onNode(hasTestTag("home-pack-download") and hasContentDescription(context.getString(R.string.home_pack_download_pair_spoken)))
+      .assertIsDisplayed()
+    composeRule.runOnIdle { offer.value = OFFER.copy(pair = PackDownload(30_670_000L, progress = 0.42f)) }
+    composeRule.onNode(hasContentDescription(context.getString(R.string.home_pack_downloading_percent_spoken, 42))).assertIsDisplayed()
+    composeRule.runOnIdle { offer.value = OFFER.copy(pair = PackDownload(30_670_000L, failed = true)) }
+    composeRule.onNode(hasContentDescription(context.getString(R.string.home_pack_failed_spoken))).assertIsDisplayed()
+    for (spoken in listOf(R.string.home_pack_body_spoken, R.string.home_pack_failed_spoken, R.string.home_download_confirm_title_spoken)) {
+      assertTrue(context.getString(spoken), '\u2192' !in context.getString(spoken))
+    }
   }
 
   @Test

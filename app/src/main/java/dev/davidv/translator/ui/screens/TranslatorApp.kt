@@ -715,6 +715,8 @@ fun TranslatorApp(
               val turkish = homeCatalog.languageByCode(TURKISH_CODE)
               // The default Turkish voice and its size, or null once a Turkish voice is installed.
               // The catalog calls go into native code, so they run off the main thread.
+              // The pack card waits for the first lookup, so its voice row never appears after it.
+              var turkishVoiceLooked by remember { mutableStateOf(false) }
               val turkishVoice by produceState<Pair<String, Long>?>(null, homeCatalog) {
                 value =
                   withContext(Dispatchers.IO) {
@@ -725,7 +727,12 @@ fun TranslatorApp(
                       packId to homeCatalog.sizeBytesForFeature(TURKISH_CODE, Feature.TTS)
                     }
                   }
+                turkishVoiceLooked = true
               }
+              val voiceDownload =
+                turkish?.let { language ->
+                  turkishVoice?.let { (packId, size) -> packDownload(size, downloads[DownloadId.Tts(language, packId)]) }
+                }
               withTopLevelNav(true) {
                 HomeScreen(
                   onOpenBook = { bookId -> navController.navigate("reader/$bookId") },
@@ -734,19 +741,21 @@ fun TranslatorApp(
                   onSettings = { navController.navigate("settings") },
                   packOffer =
                     if (selection is MainSelection.Ready) {
-                      null
+                      // A voice download started from the card keeps its progress, stop button and
+                      // failure message after the pair is installed, until the voice is installed.
+                      voiceDownload
+                        ?.takeIf { it.progress != null || it.failed }
+                        ?.let { PackOffer(pair = null, voice = it) }
                     } else {
                       PackOffer(
                         pair =
                           turkish?.let {
                             packDownload(homeCatalog.sizeBytesForFeature(it.code, Feature.CORE), downloads[DownloadId.Core(it)])
                           },
-                        voice =
-                          turkish?.let { language ->
-                            turkishVoice?.let { (packId, size) -> packDownload(size, downloads[DownloadId.Tts(language, packId)]) }
-                          },
+                        voice = voiceDownload,
                       )
                     },
+                  packOfferLoaded = turkishVoiceLooked,
                   onDownloadPair = { turkish?.let { downloadManager.enqueue(DownloadRequest.Core(it)) } },
                   onCancelPair = { turkish?.let { downloadManager.cancel(DownloadId.Core(it)) } },
                   onDownloadVoice = {

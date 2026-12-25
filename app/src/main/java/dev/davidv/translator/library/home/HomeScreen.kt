@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -56,12 +57,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.isTraversalGroup
 import androidx.compose.ui.semantics.semantics
@@ -154,6 +157,7 @@ fun HomeScreen(
   onChooseLanguage: () -> Unit,
   nowPlaying: NarrationUiState?,
   onPlayPause: () -> Unit,
+  packOfferLoaded: Boolean = true,
 ) {
   val libraryViewModel = viewModel<LibraryViewModel>(factory = LibraryViewModel.factory())
   val homeViewModel = viewModel<HomeViewModel>(factory = HomeViewModel.factory())
@@ -178,8 +182,9 @@ fun HomeScreen(
   Box(Modifier.fillMaxSize()) {
     HomeContent(
       continueBook = continueState.book,
-      // The welcome, the empty library and the pack card's place wait for both lists.
-      library = library.copy(loaded = library.loaded && continueState.loaded),
+      // The welcome, the empty library and the pack card wait for both lists and for the pack
+      // lookup, so no card or row appears later and moves the buttons under the reader's finger.
+      library = library.copy(loaded = library.loaded && continueState.loaded && packOfferLoaded),
       queryText = queryText,
       onQueryChange = {
         queryText = it
@@ -216,6 +221,8 @@ fun HomeScreen(
   if (choice != null && pending != null) {
     DownloadConfirmDialog(
       title = stringResource(if (choice == PackChoice.PAIR) R.string.home_download_confirm_title else R.string.home_voice_confirm_title),
+      spokenTitle =
+        stringResource(if (choice == PackChoice.PAIR) R.string.home_download_confirm_title_spoken else R.string.home_voice_confirm_title),
       sizeBytes = pending.sizeBytes,
       onConfirm = {
         confirmDownload = null
@@ -497,7 +504,9 @@ private class PackActions(
  * Says that translation needs a language pack while reading does not, and offers the English →
  * Turkish pack, the Turkish voice and the full language list. At large type the buttons come
  * before the explanation on screen so they stay on the first screen; a screen reader still reads
- * the explanation first (traversal order).
+ * the explanation first (traversal order). Without a pair offer, the card only follows a Turkish
+ * voice download that started before the pair was installed: its own title, no explanation.
+ * Texts with an arrow carry a spoken description, so a screen reader does not read the arrow.
  */
 @Composable
 private fun PackCard(
@@ -506,6 +515,9 @@ private fun PackCard(
   actions: PackActions,
   modifier: Modifier,
 ) {
+  // The pair offer is missing only once a pair is installed (or the catalog lacks Turkish, when
+  // there is no voice offer either).
+  val voiceOnly = offer.pair == null && offer.voice != null
   Surface(
     color = MaterialTheme.colorScheme.tertiaryContainer,
     contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
@@ -520,17 +532,24 @@ private fun PackCard(
         Icon(painterResource(R.drawable.info), contentDescription = null)
         Spacer(Modifier.width(10.dp))
         Text(
-          stringResource(R.string.home_pack_title),
+          stringResource(if (voiceOnly) R.string.home_voice_title else R.string.home_pack_title),
           style = MaterialTheme.typography.titleMedium,
           modifier = Modifier.semantics { heading() },
         )
       }
+      val bodySpoken = stringResource(R.string.home_pack_body_spoken)
       val body: @Composable () -> Unit = {
-        Text(
-          stringResource(R.string.home_pack_body),
-          style = MaterialTheme.typography.bodyLarge,
-          modifier = Modifier.semantics { traversalIndex = 1f },
-        )
+        if (!voiceOnly) {
+          Text(
+            stringResource(R.string.home_pack_body),
+            style = MaterialTheme.typography.bodyLarge,
+            modifier =
+              Modifier.semantics {
+                traversalIndex = 1f
+                contentDescription = bodySpoken
+              },
+          )
+        }
       }
       if (!largeType) body()
       Column(Modifier.semantics { traversalIndex = 2f }, verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -541,6 +560,12 @@ private fun PackCard(
             startLabel = R.string.home_pack_download_pair,
             progressLabel = R.string.home_pack_downloading_percent,
             failedLabel = R.string.home_pack_failed,
+            spokenLabels =
+              SpokenLabels(
+                R.string.home_pack_download_pair_spoken,
+                R.string.home_pack_downloading_percent_spoken,
+                R.string.home_pack_failed_spoken,
+              ),
             onStart = actions.downloadPair,
             onCancel = actions.cancelPair,
             onRetry = actions.retryPair,
@@ -558,11 +583,13 @@ private fun PackCard(
             onRetry = actions.retryVoice,
           )
         }
-        TextButton(
-          onClick = actions.chooseLanguage,
-          modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("home-pack-other"),
-        ) {
-          Text(stringResource(R.string.home_pack_other), style = MaterialTheme.typography.titleSmall)
+        if (!voiceOnly) {
+          TextButton(
+            onClick = actions.chooseLanguage,
+            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("home-pack-other"),
+          ) {
+            Text(stringResource(R.string.home_pack_other), style = MaterialTheme.typography.titleSmall)
+          }
         }
       }
       if (largeType) body()
@@ -570,9 +597,17 @@ private fun PackCard(
   }
 }
 
+/** What a screen reader says for the start, progress and failure texts of a download row. */
+private class SpokenLabels(
+  @StringRes val start: Int,
+  @StringRes val progress: Int,
+  @StringRes val failed: Int,
+)
+
 /**
  * One download of the pack card: the start button; while it runs, the percentage, a progress bar
  * and a stop button; after a failure, a message that stays on the card and a retry button.
+ * [spokenLabels] replace the visible texts for a screen reader; without them it reads those texts.
  */
 @Composable
 private fun PackDownloadRow(
@@ -584,27 +619,34 @@ private fun PackDownloadRow(
   onStart: () -> Unit,
   onCancel: () -> Unit,
   onRetry: () -> Unit,
+  spokenLabels: SpokenLabels? = null,
 ) {
   val progress = download.progress
+  val spoken: (String?) -> Modifier = { text -> if (text == null) Modifier else Modifier.semantics { contentDescription = text } }
   when {
-    progress != null ->
+    progress != null -> {
+      val percent = (progress * FULL_PERCENT).roundToInt()
+      val spokenProgress = spokenLabels?.let { stringResource(it.progress, percent) }
       Column(Modifier.fillMaxWidth().testTag("$tag-progress"), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text(
-          stringResource(progressLabel, (progress * FULL_PERCENT).roundToInt()),
+          stringResource(progressLabel, percent),
           style = MaterialTheme.typography.titleSmall,
+          modifier = spoken(spokenProgress),
         )
         LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth())
         OutlinedButton(onClick = onCancel, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("$tag-cancel")) {
           Text(stringResource(R.string.home_pack_cancel), style = MaterialTheme.typography.titleSmall)
         }
       }
-    download.failed ->
+    }
+    download.failed -> {
+      val spokenFailed = spokenLabels?.let { stringResource(it.failed) }
       Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text(
           stringResource(failedLabel),
           style = MaterialTheme.typography.bodyLarge,
           color = MaterialTheme.colorScheme.error,
-          modifier = Modifier.testTag("$tag-failed"),
+          modifier = Modifier.testTag("$tag-failed").then(spoken(spokenFailed)),
         )
         OutlinedButton(onClick = onRetry, modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).testTag("$tag-retry")) {
           Icon(painterResource(R.drawable.download), contentDescription = null)
@@ -612,12 +654,20 @@ private fun PackDownloadRow(
           Text(stringResource(R.string.home_pack_retry), style = MaterialTheme.typography.titleSmall)
         }
       }
-    else ->
+    }
+    else -> {
+      val spokenStart = spokenLabels?.let { stringResource(it.start) }
       OutlinedButton(onClick = onStart, modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).testTag(tag)) {
         Icon(painterResource(R.drawable.download), contentDescription = null)
         Spacer(Modifier.width(8.dp))
-        Text(stringResource(startLabel), style = MaterialTheme.typography.titleSmall, textAlign = TextAlign.Center)
+        Text(
+          stringResource(startLabel),
+          style = MaterialTheme.typography.titleSmall,
+          textAlign = TextAlign.Center,
+          modifier = spoken(spokenStart),
+        )
       }
+    }
   }
 }
 
@@ -629,13 +679,14 @@ private fun PackDownloadRow(
 @Composable
 private fun DownloadConfirmDialog(
   title: String,
+  spokenTitle: String,
   sizeBytes: Long,
   onConfirm: () -> Unit,
   onDismiss: () -> Unit,
 ) {
   AlertDialog(
     onDismissRequest = onDismiss,
-    title = { Text(title) },
+    title = { Text(title, modifier = Modifier.semantics { contentDescription = spokenTitle }) },
     text = {
       Text(
         stringResource(R.string.home_download_confirm_body, formatMegabytes(sizeBytes)),
@@ -703,14 +754,23 @@ fun TopLevelNavigation(
         ) { content() }
       }
     } else {
+      val density = LocalDensity.current
+      var barHeight by remember { mutableStateOf(0.dp) }
       Column(Modifier.fillMaxSize()) {
         Box(
           Modifier
             .weight(1f)
             .fillMaxWidth()
-            .consumeWindowInsets(WindowInsets.navigationBars.only(WindowInsetsSides.Bottom)),
+            .consumeWindowInsets(WindowInsets.navigationBars.only(WindowInsetsSides.Bottom))
+            // The keyboard covers the bar too: the content pads only for the part of the
+            // keyboard above the bar, not for the bar's height a second time.
+            .consumeWindowInsets(PaddingValues(bottom = barHeight)),
         ) { content() }
-        NavigationBar(Modifier.testTag("nav-bar")) {
+        NavigationBar(
+          Modifier
+            .testTag("nav-bar")
+            .onSizeChanged { barHeight = with(density) { it.height.toDp() } },
+        ) {
           NavigationBarItem(
             selected = libraryTabSelected,
             onClick = onLibrary,

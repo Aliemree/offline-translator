@@ -258,7 +258,14 @@ class LibraryViewModelTest {
     val loaded = vm.await { it.loaded }
     assertEquals(false, loaded.isEmpty)
     assertEquals(listOf("b1"), loaded.items.map { it.id })
-    assertEquals(false, LibraryUiState(loaded = false).loaded)
+  }
+
+  @Test
+  fun firstStateIsNotLoaded() {
+    insertBook("b1", "Kitap")
+
+    // The flow has not read the database yet: the screen must not say the library is empty.
+    assertEquals(false, newViewModel().state.value.loaded)
   }
 
   @Test

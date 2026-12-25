@@ -822,6 +822,12 @@
     <string name="home_pack_download_voice">Türkçe sesi indir</string>
     <string name="home_pack_other">Başka dil seç</string>
     <string name="home_download_confirm_title">İngilizce → Türkçe indirilsin mi?</string>
+    <string name="home_voice_title">Türkçe sesli okuma</string>
+    <string name="home_pack_body_spoken">Kitap okumak için paket gerekmez. Çeviri için İngilizceden Türkçeye çeviri paketini indirin. Türkçe sesli okuma ayrı bir pakettir. İndirmeden önce boyut gösterilir.</string>
+    <string name="home_pack_download_pair_spoken">İngilizceden Türkçeye çeviri paketini indir</string>
+    <string name="home_pack_downloading_percent_spoken">İngilizceden Türkçeye çeviri paketi iniyor: yüzde %1$d</string>
+    <string name="home_pack_failed_spoken">İngilizceden Türkçeye çeviri paketi indirilemedi. İnternet bağlantısını ve boş alanı denetleyip yeniden deneyin.</string>
+    <string name="home_download_confirm_title_spoken">İngilizceden Türkçeye çeviri paketi indirilsin mi?</string>
     <string name="home_download_confirm_body">Boyut: %1$s. İndirme internet kullanır; mobil veride operatörünüz ücret alabilir. Wi-Fi önerilir.</string>
     <string name="home_download_confirm">İndir</string>
     <string name="okumahane_packs">OkumaHane paketleri</string>
