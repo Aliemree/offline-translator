@@ -53,6 +53,12 @@
     <string name="settings_background_mode">Metnin yerine şunu koy</string>
     <string name="settings_min_confidence">Min. güven: %1$d%%</string>
     <string name="settings_max_image_size">Maks. görsel boyutu: %1$dpx</string>
+    <string name="settings_popup_size_name">Pencere boyutu</string>
+    <string name="settings_popup_size_value_expanded">Genişletilmiş</string>
+    <string name="settings_min_confidence_name">Min. güven</string>
+    <string name="settings_max_image_size_name">Maks. görsel boyutu</string>
+    <string name="settings_value_percent">%%%1$d</string>
+    <string name="settings_value_pixels">%1$dpx</string>
     <string name="settings_advanced">Gelişmiş</string>
     <string name="settings_advanced_note">Uzman kullanıcılar için ek araçlar. Hepsi kapalı başlar; okumak için gerekmez.</string>
     <string name="settings_advanced_contents">Web çevirmeni, ekran çevirisi, asistan, sunucu</string>

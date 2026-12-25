@@ -146,15 +146,21 @@ class ContrastTest {
     val pane =
       schemes().flatMap { s ->
         val c = s.colors
-        listOf("surface" to c.surface, "ekran" to s.surfaces.screen, "kart" to s.surfaces.card).flatMap { (name, bg) ->
-          val pending = c.tertiaryContainer.copy(alpha = PENDING_NARRATION_ALPHA).compositeOverOpaque(bg)
+        // The narrated and selected rows paint an opaque container, so the surface under them
+        // does not change their contrast; the pending row is translucent and is checked per surface.
+        val opaque =
           listOf(
-            Pair("${s.name} metin anlatılan/$name", c.onTertiaryContainer, c.tertiaryContainer),
-            Pair("${s.name} metin seçili/$name", c.onSecondaryContainer, c.secondaryContainer),
-            Pair("${s.name} metin hazırlanan/$name", c.onSurface, pending),
-            Pair("${s.name} metin hazırlanan ikincil/$name", c.onSurfaceVariant, pending),
+            Pair("${s.name} metin anlatılan", c.onTertiaryContainer, c.tertiaryContainer),
+            Pair("${s.name} metin seçili", c.onSecondaryContainer, c.secondaryContainer),
           )
-        }
+        opaque +
+          listOf("surface" to c.surface, "ekran" to s.surfaces.screen, "kart" to s.surfaces.card).flatMap { (name, bg) ->
+            val pending = c.tertiaryContainer.copy(alpha = PENDING_NARRATION_ALPHA).compositeOverOpaque(bg)
+            listOf(
+              Pair("${s.name} metin hazırlanan/$name", c.onSurface, pending),
+              Pair("${s.name} metin hazırlanan ikincil/$name", c.onSurfaceVariant, pending),
+            )
+          }
       }
     // The narrated band itself must show on the paper without telling colors apart.
     val visible =

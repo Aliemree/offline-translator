@@ -83,10 +83,8 @@ private val RegularDimens =
     sectionSpacing = 12.dp,
     cardPaddingStart = 20.dp,
     cardPaddingEnd = 8.dp,
-    // Tool and source buttons reserve a 48 dp touch slot around a smaller drawn button; the card
-    // padding gives back that margin, so the buttons are drawn where they were.
-    cardPaddingTop = 0.dp,
-    cardPaddingBottom = 2.dp,
+    cardPaddingTop = 8.dp,
+    cardPaddingBottom = 12.dp,
     cardHeaderMinHeight = 40.dp,
     cardBodyPaddingTop = 4.dp,
     cardBodyPaddingEnd = 12.dp,

@@ -214,6 +214,9 @@ fun rememberSpeechInput(
   }
 }
 
+/** The drawn size of an [ActionPillButton]; its layout reserves the 48 dp minimum touch slot around it. */
+val ActionPillButtonSize = 36.dp
+
 @Composable
 fun ActionPillButton(
   iconRes: Int,
@@ -232,7 +235,7 @@ fun ActionPillButton(
       IconButton(
         onClick = onClick,
         enabled = enabled,
-        modifier = Modifier.minimumInteractiveComponentSize().size(36.dp),
+        modifier = Modifier.minimumInteractiveComponentSize().size(ActionPillButtonSize),
       ) {
         Icon(
           painterResource(id = iconRes),
@@ -245,7 +248,7 @@ fun ActionPillButton(
     IconButton(
       onClick = onClick,
       enabled = enabled,
-      modifier = modifier.minimumInteractiveComponentSize().size(36.dp),
+      modifier = modifier.minimumInteractiveComponentSize().size(ActionPillButtonSize),
     ) {
       Icon(
         painterResource(id = iconRes),

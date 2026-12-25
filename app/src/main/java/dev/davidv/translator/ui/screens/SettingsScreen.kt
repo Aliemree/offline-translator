@@ -35,6 +35,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -84,6 +85,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
@@ -434,6 +436,31 @@ private fun SwitchRow(
         Text(text = description, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
       }
     }
+    Switch(checked = checked, onCheckedChange = null)
+  }
+}
+
+/**
+ * A settings row that turns one setting on or off. The whole row is the switch target, at least
+ * 48 dp tall, so a tap on the label toggles the setting and a screen reader reads the label and
+ * the state as one switch; the drawn [Switch] only shows the state.
+ */
+@Composable
+private fun SettingsSwitchRow(
+  checked: Boolean,
+  onCheckedChange: (Boolean) -> Unit,
+  content: @Composable RowScope.() -> Unit,
+) {
+  Row(
+    modifier =
+      Modifier
+        .fillMaxWidth()
+        .heightIn(min = 48.dp)
+        .toggleable(value = checked, role = Role.Switch, onValueChange = onCheckedChange),
+    horizontalArrangement = Arrangement.SpaceBetween,
+    verticalAlignment = Alignment.CenterVertically,
+  ) {
+    content()
     Switch(checked = checked, onCheckedChange = null)
   }
 }
@@ -855,33 +882,24 @@ fun SettingsScreen(
             )
           }
 
-          Row(
-            modifier =
-              Modifier
-                .fillMaxWidth()
-                .heightIn(min = 48.dp)
-                .toggleable(
-                  value = settings.tapToTranslateEnabled,
-                  role = Role.Switch,
-                  onValueChange = { checked ->
-                    if (checked) {
-                      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-                        androidx.core.content.ContextCompat.checkSelfPermission(
-                          context,
-                          android.Manifest.permission.POST_NOTIFICATIONS,
-                        ) != android.content.pm.PackageManager.PERMISSION_GRANTED
-                      ) {
-                        notificationPermissionLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS)
-                      } else {
-                        onSettingsChange { it.copy(tapToTranslateEnabled = true) }
-                      }
-                    } else {
-                      onSettingsChange { it.copy(tapToTranslateEnabled = false) }
-                    }
-                  },
-                ),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
+          SettingsSwitchRow(
+            checked = settings.tapToTranslateEnabled,
+            onCheckedChange = { checked ->
+              if (checked) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                  androidx.core.content.ContextCompat.checkSelfPermission(
+                    context,
+                    android.Manifest.permission.POST_NOTIFICATIONS,
+                  ) != android.content.pm.PackageManager.PERMISSION_GRANTED
+                ) {
+                  notificationPermissionLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+                } else {
+                  onSettingsChange { it.copy(tapToTranslateEnabled = true) }
+                }
+              } else {
+                onSettingsChange { it.copy(tapToTranslateEnabled = false) }
+              }
+            },
           ) {
             Column(modifier = Modifier.weight(1f)) {
               Text(
@@ -895,11 +913,6 @@ fun SettingsScreen(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
               )
             }
-
-            Switch(
-              checked = settings.tapToTranslateEnabled,
-              onCheckedChange = null,
-            )
           }
         }
       }
@@ -918,30 +931,17 @@ fun SettingsScreen(
             color = MaterialTheme.colorScheme.primary,
           )
 
-          Row(
-            modifier =
-              Modifier
-                .fillMaxWidth()
-                .heightIn(min = 48.dp)
-                .toggleable(
-                  value = settings.ttsReadUrlsAndHashtags,
-                  role = Role.Switch,
-                  onValueChange = { enabled ->
-                    onSettingsChange { it.copy(ttsReadUrlsAndHashtags = enabled) }
-                  },
-                ),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
+          SettingsSwitchRow(
+            checked = settings.ttsReadUrlsAndHashtags,
+            onCheckedChange = { enabled ->
+              onSettingsChange { it.copy(ttsReadUrlsAndHashtags = enabled) }
+            },
           ) {
             Text(
               text = stringResource(R.string.settings_tts_read_urls_hashtags),
               style = MaterialTheme.typography.bodyMedium,
               color = MaterialTheme.colorScheme.onSurface,
               modifier = Modifier.weight(1f).padding(end = 8.dp),
-            )
-            Switch(
-              checked = settings.ttsReadUrlsAndHashtags,
-              onCheckedChange = null,
             )
           }
 
@@ -985,20 +985,11 @@ fun SettingsScreen(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
           )
 
-          Row(
-            modifier =
-              Modifier
-                .fillMaxWidth()
-                .heightIn(min = 48.dp)
-                .toggleable(
-                  value = settings.onlyShowOutputOnReadonlyModal,
-                  role = Role.Switch,
-                  onValueChange = { checked ->
-                    onSettingsChange { it.copy(onlyShowOutputOnReadonlyModal = checked) }
-                  },
-                ),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
+          SettingsSwitchRow(
+            checked = settings.onlyShowOutputOnReadonlyModal,
+            onCheckedChange = { checked ->
+              onSettingsChange { it.copy(onlyShowOutputOnReadonlyModal = checked) }
+            },
           ) {
             Column(modifier = Modifier.weight(1f)) {
               Text(
@@ -1007,11 +998,6 @@ fun SettingsScreen(
                 color = MaterialTheme.colorScheme.onSurface,
               )
             }
-
-            Switch(
-              checked = settings.onlyShowOutputOnReadonlyModal,
-              onCheckedChange = null,
-            )
           }
 
           var readonlyModalAlignmentExpanded by remember { mutableStateOf(false) }
@@ -1062,6 +1048,12 @@ fun SettingsScreen(
               is ReadonlyPopupSize.Fraction -> stringResource(R.string.settings_popup_size, (size.heightFactor * 100).roundToInt())
               ReadonlyPopupSize.Expanded -> stringResource(R.string.settings_popup_size_expanded)
             }
+          val popupSizeName = stringResource(R.string.settings_popup_size_name)
+          val popupSizeValue =
+            when (val size = settings.readonlyPopupSize) {
+              is ReadonlyPopupSize.Fraction -> stringResource(R.string.settings_value_percent, (size.heightFactor * 100).roundToInt())
+              ReadonlyPopupSize.Expanded -> stringResource(R.string.settings_popup_size_value_expanded)
+            }
           Text(
             text = popupSizeLabel,
             style = MaterialTheme.typography.bodyMedium,
@@ -1076,8 +1068,13 @@ fun SettingsScreen(
             },
             valueRange = ReadonlyPopupSize.SLIDER_RANGE,
             steps = ReadonlyPopupSize.SLIDER_STEPS,
-            // The label above is a separate text; the slider carries it so a screen reader names it.
-            modifier = Modifier.fillMaxWidth().semantics { contentDescription = popupSizeLabel },
+            // The label above is a separate text; the slider carries its name and, as its state, the
+            // value, so a screen reader names it once and reads the value once.
+            modifier =
+              Modifier.fillMaxWidth().semantics {
+                contentDescription = popupSizeName
+                stateDescription = popupSizeValue
+              },
           )
         }
       }
@@ -1144,7 +1141,8 @@ fun SettingsScreen(
             color = MaterialTheme.colorScheme.onSurface,
           )
 
-          val minConfidenceLabel = stringResource(R.string.settings_min_confidence, settings.minConfidence)
+          val minConfidenceName = stringResource(R.string.settings_min_confidence_name)
+          val minConfidenceValue = stringResource(R.string.settings_value_percent, settings.minConfidence)
           Slider(
             value = settings.minConfidence.toFloat(),
             onValueChange = { value ->
@@ -1152,7 +1150,11 @@ fun SettingsScreen(
             },
             valueRange = 70f..100f,
             steps = 5,
-            modifier = Modifier.fillMaxWidth().semantics { contentDescription = minConfidenceLabel },
+            modifier =
+              Modifier.fillMaxWidth().semantics {
+                contentDescription = minConfidenceName
+                stateDescription = minConfidenceValue
+              },
           )
 
           // Max Image Size Slider
@@ -1162,7 +1164,8 @@ fun SettingsScreen(
             color = MaterialTheme.colorScheme.onSurface,
           )
 
-          val maxImageSizeLabel = stringResource(R.string.settings_max_image_size, settings.maxImageSize)
+          val maxImageSizeName = stringResource(R.string.settings_max_image_size_name)
+          val maxImageSizeValue = stringResource(R.string.settings_value_pixels, settings.maxImageSize)
           Slider(
             value = settings.maxImageSize.toFloat(),
             onValueChange = { value ->
@@ -1170,7 +1173,11 @@ fun SettingsScreen(
             },
             valueRange = 1300f..2000f,
             steps = 6,
-            modifier = Modifier.fillMaxWidth().semantics { contentDescription = maxImageSizeLabel },
+            modifier =
+              Modifier.fillMaxWidth().semantics {
+                contentDescription = maxImageSizeName
+                stateDescription = maxImageSizeValue
+              },
           )
         }
       }
@@ -1241,37 +1248,28 @@ fun SettingsScreen(
             )
 
             // External Storage Toggle
-            Row(
-              modifier =
-                Modifier
-                  .fillMaxWidth()
-                  .heightIn(min = 48.dp)
-                  .toggleable(
-                    value = settings.useExternalStorage,
-                    role = Role.Switch,
-                    onValueChange = { checked ->
-                      if (checked) {
-                        if (PermissionHelper.hasExternalStoragePermission(context)) {
-                          onSettingsChange { it.copy(useExternalStorage = true) }
-                        } else if (PermissionHelper.needsSpecialPermissionIntent()) {
-                          // Android 11+ - Show dialog first, then launch Settings
-                          showPermissionDialog = true
-                        } else {
-                          // Android 10 and below - Request runtime permissions
-                          val permissions = PermissionHelper.getExternalStoragePermissions()
-                          if (permissions.isNotEmpty()) {
-                            permissionLauncher.launch(permissions)
-                          } else {
-                            onSettingsChange { it.copy(useExternalStorage = true) }
-                          }
-                        }
-                      } else {
-                        onSettingsChange { it.copy(useExternalStorage = false) }
-                      }
-                    },
-                  ),
-              horizontalArrangement = Arrangement.SpaceBetween,
-              verticalAlignment = Alignment.CenterVertically,
+            SettingsSwitchRow(
+              checked = settings.useExternalStorage,
+              onCheckedChange = { checked ->
+                if (checked) {
+                  if (PermissionHelper.hasExternalStoragePermission(context)) {
+                    onSettingsChange { it.copy(useExternalStorage = true) }
+                  } else if (PermissionHelper.needsSpecialPermissionIntent()) {
+                    // Android 11+ - Show dialog first, then launch Settings
+                    showPermissionDialog = true
+                  } else {
+                    // Android 10 and below - Request runtime permissions
+                    val permissions = PermissionHelper.getExternalStoragePermissions()
+                    if (permissions.isNotEmpty()) {
+                      permissionLauncher.launch(permissions)
+                    } else {
+                      onSettingsChange { it.copy(useExternalStorage = true) }
+                    }
+                  }
+                } else {
+                  onSettingsChange { it.copy(useExternalStorage = false) }
+                }
+              },
             ) {
               Text(
                 text = stringResource(R.string.settings_external_storage),
@@ -1279,28 +1277,14 @@ fun SettingsScreen(
                 color = MaterialTheme.colorScheme.onSurface,
                 modifier = Modifier.weight(1f).padding(end = 8.dp),
               )
-
-              Switch(
-                checked = settings.useExternalStorage,
-                onCheckedChange = null,
-              )
             }
 
             // Disable CLD Toggle
-            Row(
-              modifier =
-                Modifier
-                  .fillMaxWidth()
-                  .heightIn(min = 48.dp)
-                  .toggleable(
-                    value = settings.disableCLD,
-                    role = Role.Switch,
-                    onValueChange = { checked ->
-                      onSettingsChange { it.copy(disableCLD = checked) }
-                    },
-                  ),
-              horizontalArrangement = Arrangement.SpaceBetween,
-              verticalAlignment = Alignment.CenterVertically,
+            SettingsSwitchRow(
+              checked = settings.disableCLD,
+              onCheckedChange = { checked ->
+                onSettingsChange { it.copy(disableCLD = checked) }
+              },
             ) {
               Text(
                 text = stringResource(R.string.settings_disable_autodetect),
@@ -1308,29 +1292,15 @@ fun SettingsScreen(
                 color = MaterialTheme.colorScheme.onSurface,
                 modifier = Modifier.weight(1f).padding(end = 8.dp),
               )
-
-              Switch(
-                checked = settings.disableCLD,
-                onCheckedChange = null,
-              )
             }
 
             if (accessibilityServiceShipped) {
-              Row(
-                modifier =
-                  Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 48.dp)
-                    .toggleable(
-                      value = accessibilityServiceOffered,
-                      role = Role.Switch,
-                      onValueChange = { checked ->
-                        setAccessibilityServiceOffered(context, checked)
-                        accessibilityServiceOffered = checked
-                      },
-                    ),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
+              SettingsSwitchRow(
+                checked = accessibilityServiceOffered,
+                onCheckedChange = { checked ->
+                  setAccessibilityServiceOffered(context, checked)
+                  accessibilityServiceOffered = checked
+                },
               ) {
                 Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
                   Text(
@@ -1344,29 +1314,15 @@ fun SettingsScreen(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                   )
                 }
-
-                Switch(
-                  checked = accessibilityServiceOffered,
-                  onCheckedChange = null,
-                )
               }
             }
 
             // Experimental screen-translate entry in the input source row
-            Row(
-              modifier =
-                Modifier
-                  .fillMaxWidth()
-                  .heightIn(min = 48.dp)
-                  .toggleable(
-                    value = settings.experimentalScreenTranslate,
-                    role = Role.Switch,
-                    onValueChange = { checked ->
-                      onSettingsChange { it.copy(experimentalScreenTranslate = checked) }
-                    },
-                  ),
-              horizontalArrangement = Arrangement.SpaceBetween,
-              verticalAlignment = Alignment.CenterVertically,
+            SettingsSwitchRow(
+              checked = settings.experimentalScreenTranslate,
+              onCheckedChange = { checked ->
+                onSettingsChange { it.copy(experimentalScreenTranslate = checked) }
+              },
             ) {
               Text(
                 text = stringResource(R.string.settings_experimental_screen_translate),
@@ -1374,28 +1330,14 @@ fun SettingsScreen(
                 color = MaterialTheme.colorScheme.onSurface,
                 modifier = Modifier.weight(1f).padding(end = 8.dp),
               )
-
-              Switch(
-                checked = settings.experimentalScreenTranslate,
-                onCheckedChange = null,
-              )
             }
 
             // Multiple target languages (tabbed output)
-            Row(
-              modifier =
-                Modifier
-                  .fillMaxWidth()
-                  .heightIn(min = 48.dp)
-                  .toggleable(
-                    value = settings.multiTargetEnabled,
-                    role = Role.Switch,
-                    onValueChange = { checked ->
-                      onSettingsChange { it.copy(multiTargetEnabled = checked) }
-                    },
-                  ),
-              horizontalArrangement = Arrangement.SpaceBetween,
-              verticalAlignment = Alignment.CenterVertically,
+            SettingsSwitchRow(
+              checked = settings.multiTargetEnabled,
+              onCheckedChange = { checked ->
+                onSettingsChange { it.copy(multiTargetEnabled = checked) }
+              },
             ) {
               Text(
                 text = stringResource(R.string.settings_multi_target),
@@ -1403,28 +1345,14 @@ fun SettingsScreen(
                 color = MaterialTheme.colorScheme.onSurface,
                 modifier = Modifier.weight(1f).padding(end = 8.dp),
               )
-
-              Switch(
-                checked = settings.multiTargetEnabled,
-                onCheckedChange = null,
-              )
             }
 
             // Show Transliteration for Output Toggle
-            Row(
-              modifier =
-                Modifier
-                  .fillMaxWidth()
-                  .heightIn(min = 48.dp)
-                  .toggleable(
-                    value = settings.enableOutputTransliteration,
-                    role = Role.Switch,
-                    onValueChange = { checked ->
-                      onSettingsChange { it.copy(enableOutputTransliteration = checked) }
-                    },
-                  ),
-              horizontalArrangement = Arrangement.SpaceBetween,
-              verticalAlignment = Alignment.CenterVertically,
+            SettingsSwitchRow(
+              checked = settings.enableOutputTransliteration,
+              onCheckedChange = { checked ->
+                onSettingsChange { it.copy(enableOutputTransliteration = checked) }
+              },
             ) {
               Text(
                 text = stringResource(R.string.settings_translit_output),
@@ -1432,28 +1360,14 @@ fun SettingsScreen(
                 color = MaterialTheme.colorScheme.onSurface,
                 modifier = Modifier.weight(1f).padding(end = 8.dp),
               )
-
-              Switch(
-                checked = settings.enableOutputTransliteration,
-                onCheckedChange = null,
-              )
             }
 
             // Show Transliteration on Input Toggle
-            Row(
-              modifier =
-                Modifier
-                  .fillMaxWidth()
-                  .heightIn(min = 48.dp)
-                  .toggleable(
-                    value = settings.showTransliterationOnInput,
-                    role = Role.Switch,
-                    onValueChange = { checked ->
-                      onSettingsChange { it.copy(showTransliterationOnInput = checked) }
-                    },
-                  ),
-              horizontalArrangement = Arrangement.SpaceBetween,
-              verticalAlignment = Alignment.CenterVertically,
+            SettingsSwitchRow(
+              checked = settings.showTransliterationOnInput,
+              onCheckedChange = { checked ->
+                onSettingsChange { it.copy(showTransliterationOnInput = checked) }
+              },
             ) {
               Text(
                 text = stringResource(R.string.settings_translit_input),
@@ -1461,28 +1375,14 @@ fun SettingsScreen(
                 color = MaterialTheme.colorScheme.onSurface,
                 modifier = Modifier.weight(1f).padding(end = 8.dp),
               )
-
-              Switch(
-                checked = settings.showTransliterationOnInput,
-                onCheckedChange = null,
-              )
             }
 
             // Add Spaces for Japanese Transliteration Toggle
-            Row(
-              modifier =
-                Modifier
-                  .fillMaxWidth()
-                  .heightIn(min = 48.dp)
-                  .toggleable(
-                    value = settings.addSpacesForJapaneseTransliteration,
-                    role = Role.Switch,
-                    onValueChange = { checked ->
-                      onSettingsChange { it.copy(addSpacesForJapaneseTransliteration = checked) }
-                    },
-                  ),
-              horizontalArrangement = Arrangement.SpaceBetween,
-              verticalAlignment = Alignment.CenterVertically,
+            SettingsSwitchRow(
+              checked = settings.addSpacesForJapaneseTransliteration,
+              onCheckedChange = { checked ->
+                onSettingsChange { it.copy(addSpacesForJapaneseTransliteration = checked) }
+              },
             ) {
               Text(
                 text = stringResource(R.string.settings_translit_japanese_spaces),
@@ -1490,28 +1390,14 @@ fun SettingsScreen(
                 color = MaterialTheme.colorScheme.onSurface,
                 modifier = Modifier.weight(1f).padding(end = 8.dp),
               )
-
-              Switch(
-                checked = settings.addSpacesForJapaneseTransliteration,
-                onCheckedChange = null,
-              )
             }
 
             // Translate images embedded in PDFs
-            Row(
-              modifier =
-                Modifier
-                  .fillMaxWidth()
-                  .heightIn(min = 48.dp)
-                  .toggleable(
-                    value = settings.translatePdfImages,
-                    role = Role.Switch,
-                    onValueChange = { checked ->
-                      onSettingsChange { it.copy(translatePdfImages = checked) }
-                    },
-                  ),
-              horizontalArrangement = Arrangement.SpaceBetween,
-              verticalAlignment = Alignment.CenterVertically,
+            SettingsSwitchRow(
+              checked = settings.translatePdfImages,
+              onCheckedChange = { checked ->
+                onSettingsChange { it.copy(translatePdfImages = checked) }
+              },
             ) {
               Text(
                 text = stringResource(R.string.settings_translate_pdf_images),
@@ -1519,36 +1405,19 @@ fun SettingsScreen(
                 color = MaterialTheme.colorScheme.onSurface,
                 modifier = Modifier.weight(1f).padding(end = 8.dp),
               )
-              Switch(
-                checked = settings.translatePdfImages,
-                onCheckedChange = null,
-              )
             }
 
-            Row(
-              modifier =
-                Modifier
-                  .fillMaxWidth()
-                  .heightIn(min = 48.dp)
-                  .toggleable(
-                    value = settings.liveCameraOverlayEnabled,
-                    role = Role.Switch,
-                    onValueChange = { checked ->
-                      onSettingsChange { it.copy(liveCameraOverlayEnabled = checked) }
-                    },
-                  ),
-              horizontalArrangement = Arrangement.SpaceBetween,
-              verticalAlignment = Alignment.CenterVertically,
+            SettingsSwitchRow(
+              checked = settings.liveCameraOverlayEnabled,
+              onCheckedChange = { checked ->
+                onSettingsChange { it.copy(liveCameraOverlayEnabled = checked) }
+              },
             ) {
               Text(
                 text = stringResource(R.string.settings_camera_live_default),
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurface,
                 modifier = Modifier.weight(1f).padding(end = 8.dp),
-              )
-              Switch(
-                checked = settings.liveCameraOverlayEnabled,
-                onCheckedChange = null,
               )
             }
 

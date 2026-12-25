@@ -134,7 +134,12 @@ class A11yAuditTest(
     val delegate = ViewCompat.getAccessibilityDelegate(view) ?: error("no accessibility delegate")
     compose.runOnUiThread {
       // The setter is internal to Compose; its JVM name carries the module suffix.
-      val force = delegate.javaClass.methods.first { it.name.startsWith("setAccessibilityForceEnabledForTesting") }
+      val force =
+        delegate.javaClass.methods.firstOrNull { it.name.startsWith(FORCE_ACCESSIBILITY) }
+          ?: error(
+            "${delegate.javaClass.name} has no $FORCE_ACCESSIBILITY* method; Compose UI ${composeUiVersion()} " +
+              "changed this internal test hook, and the focus-order test needs a new one",
+          )
       force.invoke(delegate, true)
       view.invalidate()
     }
@@ -165,6 +170,13 @@ class A11yAuditTest(
     return order.mapNotNull { labels[it]?.takeIf(String::isNotEmpty) }
   }
 
+  /** The Compose UI version from the library's version file in the APK, or "unknown" without one. */
+  private fun composeUiVersion(): String =
+    javaClass.classLoader
+      ?.getResourceAsStream("META-INF/androidx.compose.ui_ui.version")
+      ?.use { it.bufferedReader().readText().trim() }
+      ?: "unknown"
+
   private fun composeView(view: View): View? {
     if (view.javaClass.name.endsWith("AndroidComposeView")) return view
     if (view is ViewGroup) {
@@ -176,6 +188,7 @@ class A11yAuditTest(
   companion object {
     private const val TAG = "A11yAuditTest"
     private const val FINDINGS = "a11y-findings.txt"
+    private const val FORCE_ACCESSIBILITY = "setAccessibilityForceEnabledForTesting"
     private const val TRAVERSAL_BEFORE = "android.view.accessibility.extra.EXTRA_DATA_TEST_TRAVERSALBEFORE_VAL"
     private const val NONE = -1
     private const val LINES = 4

@@ -32,8 +32,10 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.davidv.translator.ui.theme.AppLayout
@@ -86,6 +88,7 @@ fun TranslationCard(
           )
         }
         Row(
+          modifier = Modifier.overlapPadding(slotOverflow(dimens.toolButtonSize).coerceAtMost(dimens.cardPaddingTop)),
           horizontalArrangement = Arrangement.spacedBy(2.dp),
           verticalAlignment = Alignment.CenterVertically,
           content = tools,
@@ -107,8 +110,28 @@ fun TranslationCard(
           modifier = Modifier.padding(end = 12.dp, top = 4.dp, bottom = 4.dp),
           color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
         )
-        footer()
+        Box(modifier = Modifier.overlapPadding(slotOverflow(ActionPillButtonSize).coerceAtMost(dimens.cardPaddingBottom))) {
+          footer()
+        }
       }
     }
   }
 }
+
+/** How far a 48 dp touch slot reaches past a button drawn at [drawn] size, on each side. */
+private fun slotOverflow(drawn: Dp): Dp = ((MIN_TOUCH_SLOT - drawn) / 2).coerceAtLeast(0.dp)
+
+private val MIN_TOUCH_SLOT = 48.dp
+
+/**
+ * Lays the content out [inset] shorter at the top and at the bottom and draws it [inset] higher, so
+ * the 48 dp touch slots of a button row reach into the card padding around it. The row then takes
+ * the height of its drawn buttons, and the buttons and the card padding stay where they are.
+ */
+private fun Modifier.overlapPadding(inset: Dp): Modifier =
+  layout { measurable, constraints ->
+    val px = inset.roundToPx()
+    val placeable = measurable.measure(constraints)
+    val height = (placeable.height - 2 * px).coerceAtLeast(0)
+    layout(placeable.width, height) { placeable.place(0, -px) }
+  }

@@ -64,6 +64,12 @@
     <string name="settings_background_mode">Replace text with</string>
     <string name="settings_min_confidence">Min Confidence: %1$d%%</string>
     <string name="settings_max_image_size">Max Image Size: %1$dpx</string>
+    <string name="settings_popup_size_name">Popup size</string>
+    <string name="settings_popup_size_value_expanded">Expanded</string>
+    <string name="settings_min_confidence_name">Min Confidence</string>
+    <string name="settings_max_image_size_name">Max Image Size</string>
+    <string name="settings_value_percent">%1$d%%</string>
+    <string name="settings_value_pixels">%1$dpx</string>
     <string name="settings_advanced">Advanced</string>
     <string name="settings_advanced_note">Extra tools for experienced users. All start switched off; reading does not need them.</string>
     <string name="settings_advanced_contents">Web translator, screen translation, assistant, server</string>

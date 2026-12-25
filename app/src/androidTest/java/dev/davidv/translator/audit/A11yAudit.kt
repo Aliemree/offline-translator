@@ -10,7 +10,13 @@ import dev.davidv.translator.audit.LayoutRules.label
 
 /** What a screen reader user meets on one node. */
 enum class A11yRule {
-  /** A control whose touch area is under 48 × 48 dp. */
+  /**
+   * A control whose layout slot is under 48 × 48 dp: the larger of its semantic bounds and its
+   * layout node's size. The layout size counts every outer modifier, padding included, so the rule
+   * proves the slot a control takes, not its touch area; a small clickable inside outer padding
+   * passes. Material's minimum interactive size is such a slot, and Compose extends the touch area
+   * into it.
+   */
   TOUCH_TARGET_UNDER_48DP,
 
   /** A control a screen reader reaches but cannot name: no text, no description. */
@@ -94,6 +100,7 @@ object A11yAudit {
   /** At least part of the node is drawn; a node scrolled fully away is checked where it shows. */
   private fun SemanticsNode.isShown(): Boolean = boundsInWindow.width > 0f && boundsInWindow.height > 0f
 
+  /** The layout slot rule of [A11yRule.TOUCH_TARGET_UNDER_48DP]; outer padding counts toward the slot. */
   private fun SemanticsNode.isSmall(density: Float): Boolean {
     val min = (MIN_TOUCH_DP - TOLERANCE_DP) * density
     val width = maxOf(size.width, layoutInfo.width)
