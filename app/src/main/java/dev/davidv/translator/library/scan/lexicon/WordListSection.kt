@@ -157,6 +157,8 @@ fun TurkishWordListPackSection(
     onDownload = { downloadManager.enqueue(DownloadRequest.WordList) },
     onCancel = { downloadManager.cancel(DownloadId.WordList) },
     onDelete = {
+      // A failure of an earlier attempt says nothing about the list just deleted.
+      downloadManager.cancel(DownloadId.WordList)
       store.delete()
       deletions++
     },
