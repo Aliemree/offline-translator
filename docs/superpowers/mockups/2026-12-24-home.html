@@ -10,16 +10,20 @@
   Görünüm seçimi adres parametreleriyle yapılır:
     ?d=pp|pl|tp|tl   telefon dikey, telefon yatay, tablet dikey, tablet yatay
     &s=normal|empty|nopack   dolu kitaplık, boş kitaplık, dil paketi yok (ilk açılış)
-    &fs=1|1.3|2      yazı ölçeği
+    &fs=1|1.3|1.5|2  yazı ölçeği
     &h=<dp>          tam boy görüntü için kaydırılan içeriği açan yükseklik
   Görünüm boyutu pencereden değil bu tablodan gelir; dar pencerede de 360 dp genişlik birebir çizilir.
+  Sistem çubukları çizilir ve uygulama alanından düşülür: durum çubuğu 24 dp, üç düğmeli gezinti 48 dp
+  (telefon yatayda sağda, diğerlerinde altta). Tablet yatay 1006×600 ekranda uygulamaya 1006×528 kalır.
   Parametre yoksa tüm görünümler küçültülmüş çerçevelerde yan yana gösterilir.
   Renk adları Material 3 rollerine karşılık gelir (Task 7 MaterialTheme renklerini kullanır):
     --primary=primary (Purple40), --on-primary=onPrimary, --pc=primaryContainer, --on-pc=onPrimaryContainer,
     --screen=LocalAppSurfaces.screen, --card=LocalAppSurfaces.card, --text=onSurface, --muted=onSurfaceVariant.
   Yerleşim kuralı okuyucunun kuralıyla aynıdır: genişlik ≥ 840 dp veya genişlik > yükseklik → iki bölme + yan gezinti rayı;
   değilse tek sütun + alt gezinti. Yatay ama yükseklik < 480 dp ise (telefon yatay) ray + tek kaydırılan sütun:
-  iki bölmede "Okumaya devam et" düğmesi ilk ekrana sığmaz.
+  iki bölmede "Okumaya devam et" düğmesi ilk ekrana sığmaz. İki bölmede hızlı eylemler bölmelerin üstünde sabit bir
+  şerittir; kitaplık kaydırılsa da ve büyük yazıda da ilk ekranda kalır.
+  Büyük yazı eşiği 1,5'tir (DECISIONS kural 3).
 -->
 <style>
 :root {
@@ -47,9 +51,10 @@ svg.i { width: 24px; height: 24px; flex: none; fill: currentColor; }
 
 /* Uygulama çerçevesi */
 .app { display: grid; height: var(--vh, 100vh); width: var(--vw, 100vw); overflow: hidden; background: var(--screen); }
-.app.narrow { grid-template-rows: auto 1fr auto auto; }
-.app.wide { grid-template-columns: auto 1fr; }
-.wide .main { display: grid; grid-template-rows: auto 1fr auto; min-width: 0; min-height: 0; }
+.app.narrow { grid-template-rows: auto 1fr auto auto; grid-template-columns: minmax(0, 1fr); }
+.app.wide { grid-template-columns: auto minmax(0, 1fr); }
+.wide .main { display: grid; grid-template-rows: auto 1fr auto; grid-template-columns: minmax(0, 1fr); min-width: 0; min-height: 0; }
+.wide .main.with-strip { grid-template-rows: auto auto 1fr auto; }
 
 .topbar { display: flex; align-items: center; gap: 8px; min-height: 64px; padding: 8px 8px 8px 16px; background: var(--screen); }
 .topbar h1 { --sz: 22; margin: 0; flex: 1; font-weight: 600; min-width: 0; overflow-wrap: break-word; }
@@ -141,21 +146,47 @@ svg.i { width: 24px; height: 24px; flex: none; fill: currentColor; }
 .short.big2 .cont { grid-template-columns: auto 1fr; }
 .short.big2 .cont .btn-filled { grid-column: 1 / -1; }
 
-/* Büyük yazı (fontScale ≥ 1,5): kelime ortasından bölme yok. Süs kapakları gizlenir, metin tüm genişliği alır;
-   Ayarlar yalnız simge olur (erişilebilir adı "Ayarlar" kalır); dar ekranda sesli okuma düğmeleri metnin altına iner. */
+/* Büyük yazı (fontScale ≥ 1,5): kelime ortasından bölme yok. Süs kapakları ve yazar satırı gizlenir, metin tüm genişliği alır;
+   "Ayarlar" yazısı kalır, uygulama adı tek satırda üç noktayla kısalır. */
 .big2 .cont { grid-template-columns: 1fr; }
 .big2 .cover { display: none; }
-.big2 .topbar .btn-text span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
-.big2 .topbar .btn-text { padding: 0; width: 48px; justify-content: center; }
-.narrow.big2 .np { flex-wrap: wrap; }
-.narrow.big2 .np > .grow { flex-basis: 100%; }
-.narrow.big2 .np .btn-text { flex: 1; justify-content: center; }
+.big2 .topbar .btn-text { flex: none; padding: 0 12px; }
 
 /* Alçak ekranda sesli okuma çubuğu iki satırı aşmaz; uzun başlık üç noktayla kısalır. */
 .short .np .grow p { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.short.big2 .np { flex-wrap: nowrap; }
-.short.big2 .np > .grow { flex-basis: auto; }
-.short.big2 .np .btn-text { flex: none; }
+
+/* Sistem çubukları (yalnız görsel; uygulama alanına dahil değil) */
+.device { display: grid; background: #000; }
+.device.bottom { grid-template-rows: 24px auto 48px; grid-template-columns: minmax(0, 1fr); }
+.device.side { grid-template-rows: 24px auto; grid-template-columns: minmax(0, 1fr) 48px; }
+.device.side .sysbar.status { grid-column: 1 / -1; }
+.sysbar { background: #1c1b1f; color: #e6e1e5; font: 600 12px var(--font); display: flex; align-items: center; justify-content: space-between; padding: 0 12px; }
+.sysbar.nav { justify-content: space-evenly; }
+.device.side .sysbar.nav { flex-direction: column; padding: 12px 0; }
+.sysbar.nav i { display: block; width: 16px; height: 16px; border: 2px solid #e6e1e5; border-radius: 3px; }
+.sysbar.nav i:nth-child(2) { border-radius: 50%; }
+
+/* Eylem şeridi: iki bölmede bölmelerin üstünde sabit; her yazı ölçeğinde ilk ekranda. */
+.strip { padding: 4px 16px 8px; }
+.strip .actions { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.strip .act { flex-direction: row; justify-content: center; min-height: 56px; padding: 4px 12px; text-align: left; }
+.strip .act svg.i { width: 28px; height: 28px; }
+
+/* Büyük yazı: kitap adı en çok iki satır; devam kartında sıra ad → düğme → ilerleme. */
+.big2 .cont .book-title { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.big2 .cont { gap: 12px; padding: 12px 16px; }
+.big2 .topbar h1 { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* Büyük yazıda sesli okuma çubuğu tek satırdır; kitap adı üç noktayla kısalır. */
+.big2 .np { flex-wrap: nowrap; min-height: 56px; padding-top: 4px; padding-bottom: 4px; }
+.big2 .np .grow p { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* Etkileşimli öğeler gerçek düğme/giriş alanıdır; satırın ana hedefi ile "Diğer işlemler" ayrı odaktır. */
+button.row-main { all: unset; display: flex; align-items: center; gap: 12px; flex: 1; min-width: 0; min-height: 48px; cursor: pointer; }
+button.row-main:focus-visible, .navitem:focus-visible, .search input:focus-visible { outline: 3px solid var(--text); outline-offset: 2px; }
+.search input { flex: 1; min-width: 0; min-height: 48px; border: 0; background: transparent; font: inherit; color: var(--text); }
+.search input::placeholder { color: var(--muted); opacity: 1; }
+button.navitem { border: 0; background: transparent; font-family: inherit; }
+button.row { border: 0; width: 100%; text-align: left; font-family: inherit; }
 
 /* Galeri */
 .gallery { padding: 24px; display: flex; flex-wrap: wrap; gap: 32px; align-items: flex-start; background: #ddd; min-height: 100%; }
@@ -190,7 +221,10 @@ svg.i { width: 24px; height: 24px; flex: none; fill: currentColor; }
   var q = new URLSearchParams(location.search);
   var device = q.get('d');
   var root = document.getElementById('root');
+  // Ekran boyutu (dp) ve sistem gezinti çubuğunun yeri. Durum çubuğu 24 dp, gezinti 48 dp.
   var sizes = { pp: [360, 640], pl: [640, 360], tp: [600, 1006], tl: [1006, 600] };
+  var navSide = { pl: true };
+  var big = false;
 
   function ic(id, label) {
     return '<svg class="i" ' + (label ? 'role="img" aria-label="' + label + '"' : 'aria-hidden="true"') + '><use href="#ic-' + id + '"/></svg>';
@@ -211,19 +245,27 @@ svg.i { width: 24px; height: 24px; flex: none; fill: currentColor; }
   function cover(b, small) {
     return '<div class="cover ' + b.c + (small ? ' sm' : '') + '" aria-hidden="true">' + b.t + '</div>';
   }
+  // İlerleme metni kitaplık satırıyla aynı dizedir (library_pages_progress): "Sayfa N / M · %P".
+  function progressText(b) {
+    return 'Sayfa ' + b.cur + ' / ' + b.all + ' · %' + Math.round(b.cur * 100 / b.all);
+  }
   function continueCard() {
     var b = books[0];
     var pct = Math.round(b.cur * 100 / b.all);
+    var title = '<p class="sp book-title" style="--sz:20">' + b.t + '</p>';
+    var prog = '<p class="sp progress-label" style="--sz:17">' + progressText(b) + '</p>' +
+      '<div class="bar" role="progressbar" aria-valuenow="' + pct + '" aria-valuemin="0" aria-valuemax="100"><i style="width:' + pct + '%"></i></div>';
+    var button = '<button class="btn-filled sp" style="--sz:18" type="button">' + ic('play') + '<span>Okumaya devam et</span></button>';
+    if (big) {
+      // Büyük yazıda başlık etiketi ve yazar gizlenir, düğme ilerlemenin önüne geçer: ana düğme kısa ekranda da ilk ekranda kalır.
+      return '<section class="card cont" aria-label="Devam et">' + title + button + '<div>' + prog + '</div></section>';
+    }
     return '<section class="card cont" aria-label="Devam et">' + cover(b) +
-      '<div><p class="sp kicker" style="--sz:15">Devam et</p>' +
-      '<p class="sp book-title" style="--sz:20">' + b.t + '</p>' +
-      '<p class="sp author" style="--sz:16">' + b.a + '</p>' +
-      '<p class="sp progress-label" style="--sz:17">%' + pct + ' · Sayfa ' + b.cur + '</p>' +
-      '<div class="bar" role="progressbar" aria-valuenow="' + pct + '" aria-valuemin="0" aria-valuemax="100"><i style="width:' + pct + '%"></i></div></div>' +
-      '<button class="btn-filled sp" style="--sz:18" type="button">' + ic('play') + '<span>Okumaya devam et</span></button></section>';
+      '<div><p class="sp kicker" style="--sz:15">Devam et</p>' + title +
+      '<p class="sp author" style="--sz:16">' + b.a + '</p>' + prog + '</div>' + button + '</section>';
   }
-  function actions() {
-    return '<section class="stack" style="gap:12px" aria-label="Hızlı eylemler">' +
+  function actions(strip) {
+    return '<section class="' + (strip ? 'strip' : 'stack') + '" style="gap:12px" aria-label="Hızlı eylemler">' +
       '<div class="actions">' +
       '<button class="act sp" style="--sz:17" type="button">' + ic('book-add') + '<span>Kitap ekle</span></button>' +
       '<button class="act sp" style="--sz:17" type="button">' + ic('scan') + '<span>Belge tara</span></button>' +
@@ -231,23 +273,24 @@ svg.i { width: 24px; height: 24px; flex: none; fill: currentColor; }
       '</div></section>';
   }
   function draftsRow() {
-    return '<div class="row" role="button" tabindex="0">' + ic('drafts') +
-      '<div class="grow"><p class="sp row-title" style="--sz:17">Yarım kalan taramalar (2)</p>' +
-      '<p class="sp row-sub" style="--sz:15">Kaldığınız yerden sürdürün</p></div>' +
-      '<span class="icon-btn">' + ic('chevron') + '</span></div>';
+    return '<button class="row" type="button">' + ic('drafts') +
+      '<span class="grow"><span class="sp row-title" style="--sz:17;display:block">Yarım kalan taramalar (2)</span>' +
+      '<span class="sp row-sub" style="--sz:15;display:block">Kaldığınız yerden sürdürün</span></span>' +
+      '<span class="icon-btn" aria-hidden="true">' + ic('chevron') + '</span></button>';
   }
   function libraryHeader() {
     return '<h2 class="sp sec-title" style="--sz:20">Kitaplık</h2>' +
-      '<div class="search sp" style="--sz:17" role="search">' + ic('search') + '<span>Kitaplarda ara</span></div>';
+      '<div class="search sp" style="--sz:17" role="search">' + ic('search') +
+      '<input type="search" placeholder="Kitaplarda ara" aria-label="Kitaplarda ara"></div>';
   }
   function bookRow(b) {
-    var pct = Math.round(b.cur * 100 / b.all);
-    var sub = b.cur > 0 ? 'Sayfa ' + b.cur + ' / ' + b.all + ' · %' + pct : b.all + ' sayfa · Başlanmadı';
-    return '<div class="row" role="button" tabindex="0">' + cover(b, true) +
-      '<div class="grow"><p class="sp row-title" style="--sz:17">' + b.t + '</p>' +
-      (b.a ? '<p class="sp row-sub" style="--sz:15">' + b.a + '</p>' : '') +
-      '<p class="sp row-sub" style="--sz:15">' + sub + '</p>' +
-      (b.origin ? '<span class="sp badge" style="--sz:13">' + b.origin + '</span>' : '') + '</div>' +
+    var sub = b.cur > 0 ? progressText(b) : b.all + ' sayfa · Başlanmadı';
+    // Satırın ana hedefi (kitabı aç) ile "Diğer işlemler" kardeş düğmelerdir; iç içe etkileşimli öğe yoktur.
+    return '<div class="row"><button class="row-main" type="button">' + cover(b, true) +
+      '<span class="grow"><span class="sp row-title" style="--sz:17;display:block">' + b.t + '</span>' +
+      (b.a ? '<span class="sp row-sub" style="--sz:15;display:block">' + b.a + '</span>' : '') +
+      '<span class="sp row-sub" style="--sz:15;display:block">' + sub + '</span>' +
+      (b.origin ? '<span class="sp badge" style="--sz:13">' + b.origin + '</span>' : '') + '</span></button>' +
       '<button class="icon-btn" type="button">' + ic('more', 'Diğer işlemler: ' + b.t) + '</button></div>';
   }
   function library() {
@@ -268,28 +311,34 @@ svg.i { width: 24px; height: 24px; flex: none; fill: currentColor; }
   function packNotice() {
     return '<section class="notice" aria-label="Dil paketi gerekli">' +
       '<h2 class="sp" style="--sz:19">' + ic('info') + '<span>Çeviri için dil paketi gerekli</span></h2>' +
-      '<p class="sp" style="--sz:16">Kitap okumak için paket gerekmez. Çeviri ve Türkçe sesli okuma için İngilizce → Türkçe paketini indirin.</p>' +
+      '<p class="sp" style="--sz:16">Kitap okumak için paket gerekmez. Çeviri için İngilizce → Türkçe paketini indirin. ' +
+      'Türkçe sesli okuma ayrı bir pakettir. İndirmeden önce boyut ve bağlantı türü gösterilir.</p>' +
       '<button class="btn-outline sp" style="--sz:17" type="button">' + ic('download') + '<span>İngilizce → Türkçe indir</span></button>' +
+      '<button class="btn-outline sp" style="--sz:17" type="button">' + ic('download') + '<span>Türkçe sesi indir</span></button>' +
       '<button class="btn-text sp" style="--sz:17;width:100%;justify-content:center;color:var(--warn-text);margin-top:4px" type="button">Başka dil seç</button></section>';
   }
   function nowPlaying() {
     return '<div class="np" role="region" aria-label="Sesli okuma">' +
-      '<div class="grow"><p class="sp row-title" style="--sz:16;color:#fff">Sesli okunuyor</p>' +
-      '<p class="sp row-sub" style="--sz:15">Dr. Jekyll ve Mr. Hyde</p></div>' +
+      (big ? '<div class="grow"><p class="sp row-title" style="--sz:16;color:#fff">Sesli: Dr. Jekyll ve Mr. Hyde</p></div>'
+           : '<div class="grow"><p class="sp row-title" style="--sz:16;color:#fff">Sesli okunuyor</p>' +
+             '<p class="sp row-sub" style="--sz:15">Dr. Jekyll ve Mr. Hyde</p></div>') +
       '<button class="icon-btn" type="button">' + ic('pause', 'Duraklat') + '</button>' +
       '<button class="btn-text sp" style="--sz:16" type="button">Kitabı aç</button></div>';
   }
   function nav(kind) {
-    var items = '<div class="navitem on sp" style="--sz:15" aria-current="page"><span class="pill">' + ic('library') + '</span><span>Kitaplık</span></div>' +
-      '<div class="navitem sp" style="--sz:15"><span class="pill">' + ic('translate') + '</span><span>Çevir</span></div>';
+    // Task 7: Material NavigationBar / NavigationRail öğeleri; burada düğme + aria-current ile aynı anlam.
+    var items = '<button class="navitem on sp" style="--sz:15" type="button" aria-current="page"><span class="pill">' + ic('library') + '</span><span>Kitaplık</span></button>' +
+      '<button class="navitem sp" style="--sz:15" type="button"><span class="pill">' + ic('translate') + '</span><span>Çevir</span></button>';
     return kind === 'rail' ? '<nav class="rail" aria-label="Ana gezinti">' + items + '</nav>'
                            : '<nav class="bottomnav" aria-label="Ana gezinti">' + items + '</nav>';
   }
 
-  function leftContent(state) {
-    if (state === 'normal') return continueCard() + actions() + draftsRow();
-    if (state === 'empty') return welcome() + actions();
-    return packNotice() + welcome() + actions();
+  // withActions false: eylemler iki bölmenin üstündeki şeritte.
+  function leftContent(state, withActions) {
+    var a = withActions ? actions(false) : '';
+    if (state === 'normal') return continueCard() + a + draftsRow();
+    if (state === 'empty') return welcome() + a;
+    return packNotice() + welcome() + a;
   }
   function rightContent(state) {
     return state === 'normal' ? library() : emptyLibrary();
@@ -298,28 +347,36 @@ svg.i { width: 24px; height: 24px; flex: none; fill: currentColor; }
   function render(d, state, fs) {
     document.documentElement.style.setProperty('--fs', fs);
     var size = sizes[d] || [window.innerWidth, window.innerHeight];
-    var w = size[0], h = parseInt(q.get('h'), 10) || size[1];
+    var sw = size[0], sh = parseInt(q.get('h'), 10) || size[1];
+    var side = !!navSide[d];
+    // Uygulama alanı = ekran − durum çubuğu (24) − gezinti çubuğu (48, altta ya da yanda).
+    var w = side ? sw - 48 : sw, h = side ? sh - 24 : sh - 72;
     document.documentElement.style.setProperty('--vw', w + 'px');
     document.documentElement.style.setProperty('--vh', h + 'px');
     var wide = w >= 840 || w > h;
     var playing = state === 'normal';
-    var big = parseFloat(fs) >= 2;
+    big = parseFloat(fs) >= 1.5;
+    var app;
     if (!wide) {
-      root.innerHTML = '<div class="app narrow' + (big ? ' big2' : '') + '">' + topbar() +
-        '<main class="scroll"><div class="stack">' + leftContent(state) + rightContent(state) + '</div></main>' +
+      app = '<div class="app narrow' + (big ? ' big2' : '') + '">' + topbar() +
+        '<main class="scroll"><div class="stack">' + leftContent(state, true) + rightContent(state) + '</div></main>' +
         (playing ? nowPlaying() : '<div></div>') + nav('bottom') + '</div>';
     } else if (h < 480) {
-      root.innerHTML = '<div class="app wide short' + (big ? ' big2' : '') + '">' + nav('rail') +
+      app = '<div class="app wide short' + (big ? ' big2' : '') + '">' + nav('rail') +
         '<div class="main">' + topbar() +
-        '<main class="scroll"><div class="stack">' + leftContent(state) + rightContent(state) + '</div></main>' +
+        '<main class="scroll"><div class="stack">' + leftContent(state, true) + rightContent(state) + '</div></main>' +
         (playing ? nowPlaying() : '<div></div>') + '</div></div>';
     } else {
-      root.innerHTML = '<div class="app wide' + (big ? ' big2' : '') + '">' + nav('rail') +
-        '<div class="main">' + topbar() +
-        '<div class="panes"><main class="scroll"><div class="stack">' + leftContent(state) + '</div></main>' +
+      app = '<div class="app wide' + (big ? ' big2' : '') + '">' + nav('rail') +
+        '<div class="main with-strip">' + topbar() + actions(true) +
+        '<div class="panes"><main class="scroll"><div class="stack">' + leftContent(state, false) + '</div></main>' +
         '<section class="scroll" aria-label="Kitaplık"><div class="stack">' + rightContent(state) + '</div></section></div>' +
         (playing ? nowPlaying() : '<div></div>') + '</div></div>';
     }
+    var status = '<div class="sysbar status" aria-hidden="true"><span>12:30</span><span>%80</span></div>';
+    var navbar = '<div class="sysbar nav" aria-hidden="true"><i></i><i></i><i></i></div>';
+    root.innerHTML = '<div class="device ' + (side ? 'side' : 'bottom') + '" style="width:' + sw + 'px;height:' + sh + 'px">' +
+      status + app + navbar + '</div>';
   }
 
   if (device) {
@@ -332,6 +389,7 @@ svg.i { width: 24px; height: 24px; flex: none; fill: currentColor; }
     ['tl', 'normal', '1', 'Tablet yatay 1006×600'], ['tp', 'normal', '1', 'Tablet dikey 600×1006'],
     ['pp', 'normal', '1', 'Telefon dikey 360×640'], ['pl', 'normal', '1', 'Telefon yatay 640×360'],
     ['pp', 'normal', '2', 'Telefon dikey, yazı 2,0'], ['tl', 'normal', '2', 'Tablet yatay, yazı 2,0'],
+    ['pl', 'normal', '2', 'Telefon yatay, yazı 2,0'], ['tl', 'normal', '1.5', 'Tablet yatay, yazı 1,5'],
     ['pp', 'empty', '1', 'Boş kitaplık'], ['tl', 'empty', '1', 'Boş kitaplık, tablet yatay'],
     ['pp', 'nopack', '1', 'Dil paketi yok (ilk açılış)'], ['tl', 'nopack', '1', 'Dil paketi yok, tablet yatay']
   ];
