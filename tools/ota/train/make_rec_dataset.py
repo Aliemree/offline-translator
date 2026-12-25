@@ -7,16 +7,22 @@ Usage:
                       --out DIR --manifest data_manifest.json
                       [--seed S] [--keys FILE] [--s3-manifest FILE]
                       [--exclude-text FILE ...] [--forbid-images DIR ...]
-                      [--val-share 0.02]
+                      [--allow-other-s3-manifest] [--val-share 0.02]
 
-`--s3-manifest` defaults to eval-data/ota/s3/manifest.json and
-`--exclude-text` to tools/eval/ota/texts_pd_ota.txt (the S1 texts); a run
-cannot leave them out. Every S3 ground-truth file named in the manifest must
-exist locally with the manifest's SHA-256, otherwise the build stops. An
-`--out` folder that is not empty must hold an earlier data_manifest.json.
+The S3 set (`--s3-manifest`, default eval-data/ota/s3/manifest.json) and the
+S1 texts (tools/eval/ota/texts_pd_ota.txt) are always excluded: every
+`--exclude-text` file is added to the S1 texts, never in their place. Every
+S3 ground-truth file named in the manifest must exist locally with the
+manifest's SHA-256, and the manifest must yield at least one ground-truth
+line, otherwise the build stops. A manifest other than the repository's is
+refused unless `--allow-other-s3-manifest` is given; the data manifest
+records that override. An `--out` folder that is not empty must hold the
+marker of an earlier build (`.make_rec_dataset`) or its data_manifest.json.
 
 Inputs. Every folder source (`--akis-train`, `--kraken-pseudo`, `--source`)
-holds `source.json` ({id, license, split, url, sha256?, note?}) and
+holds `source.json` ({id, license, split, url, sha256, note?}; `split` and
+`sha256`, the digest of the upstream file the folder was made from, are
+required) and
 `NNNN.png` / `NNNN.gt.txt` pairs whose text is the logical Arabic-script
 line. `--synthetic N` draws N line images from `--texts` files (header lines
 `## id | title | url | licence`, then one text line per line) with the
@@ -27,20 +33,31 @@ What never enters (checked, not assumed):
 - a source whose licence is not CC0, Apache-2.0, CC-BY or public domain
   (NC, ND, SA and unknown are refused; synthetic images carry the licence of
   their text);
-- a source named s1/s2/s3/s4 or marked split "test", and the Akis test
-  parquet by its SHA-256;
+- a source named s1/s2/s3/s4 or marked split "test", a source.json without
+  `split` or `sha256`, and the Akis test parquet by its SHA-256;
 - an image whose SHA-256 is an S3 page (`--s3-manifest`) or lies in a
-  `--forbid-images` folder (e.g. the S2 Akis rows);
-- a line that repeats S3 ground truth or an `--exclude-text` line (S1 texts):
-  whole line, or four consecutive words in common, compared after harakat,
-  tatweel and joiners are removed and digits and the kef and ye variants are
-  unified (the `ota::normalize::key_form` rule).
+  `--forbid-images` folder. The S2 Akis rows have no repository manifest
+  (they are read from the test parquet at measurement time), so their
+  digests cannot be loaded by default; `--akis-train` therefore requires
+  `--forbid-images` with the local S2 row images;
+- a line that repeats S3 ground truth or S1/`--exclude-text` text: the whole
+  line, four consecutive words in common, a three-word label that appears as
+  three consecutive words of an evaluation line, or a label of at least 12
+  characters that appears inside an evaluation line. Labels of one or two
+  words shorter than 12 characters may match evaluation text and are kept.
+  Words are compared in the `ota::normalize::eval_normalize` form:
+  `key_form` (a combining madda or hamza composes with the letter before,
+  then harakat, tatweel and joiners are removed, kef and ye variants and
+  extended digits are unified) plus ASCII digits and `,` `;` `?` read as
+  their Arabic forms.
 
 Labels. The character set is `--keys` (upstream `arabic_PP-OCRv5_keys.txt`,
 no new class); ZWNJ/ZWJ are removed, a line with any other character outside
-the keys is dropped, `ي`/`ى` become `ی` and `ك` becomes `ک` (one class per
-glyph, as `ota::normalize::key_form` folds them), and a line longer than 25 characters (PaddleOCR
-`max_text_length`) is dropped. Labels are written in visual order, the order
+the keys is dropped, `ي`/`ى` become `ی`, `ك` becomes `ک`, and a combining
+madda or hamza after a letter that has a precomposed form becomes that form
+(`ا`+U+0653 → `آ`, `ی`+U+0654 → `ئ`, `ه`+U+0654 → `ۀ`), so one glyph is one
+class as `ota::normalize::key_form` folds them; a line longer than 25
+characters (PaddleOCR `max_text_length`) is dropped. Labels are written in visual order, the order
 the recognizer reads the strip from left to right (the base model emits
 this order and the runtime turns it back, translator-ocr
 `reverse_visual_to_logical` plus the app's digit-run restore): Arabic
@@ -75,6 +92,8 @@ MANIFEST_NAME = "data_manifest.json"
 
 MAX_LABEL = 25
 SHINGLE = 4
+SHORT_SHINGLE = 3
+MARKER_NAME = ".make_rec_dataset"
 # SHA-256 of data/test-00000-of-00001.parquet, OttomanNLP/Akis-Ottoman-Dataset@bb9fd3d2
 # (tools/ota/sources.json, id akis-test).
 AKIS_TEST_SHA256 = "1a903bdf03bb0223139566594adb76c5c3106ca10f2978b3cf3728fb6fffd5b6"
@@ -90,12 +109,26 @@ EVAL_SET_IDS = {"s1", "s2", "s3", "s4", "s5a", "s5b", "s6"}
 INVISIBLE = {"\u200c", "\u200d", "\u200e", "\u200f", "\ufeff"}
 # Kef and ye variants share one class, as in ota::normalize::key_form.
 LETTER_FOLD = str.maketrans({"\u0643": "\u06a9", "\u064a": "\u06cc", "\u0649": "\u06cc"})
-# Comparison form of evaluation text (ota::normalize::key_form): harakat,
-# superscript alef, tatweel, joiners and direction marks removed, extended
-# Arabic-Indic digits mapped to Arabic-Indic digits.
-MATCH_FORM = {c: None for c in list(range(0x064B, 0x0660)) + [0x0670, 0x0640]}
-MATCH_FORM.update({ord(ch): None for ch in INVISIBLE})
-MATCH_FORM.update({0x06F0 + d: 0x0660 + d for d in range(10)})
+HAMZA_MARKS = {"\u0653", "\u0654", "\u0655"}
+# Precomposed letter for a key-form base and a combining madda or hamza
+# (ota::normalize::compose_hamza).
+COMPOSE_HAMZA = {
+    ("\u0627", "\u0653"): "\u0622",
+    ("\u0627", "\u0654"): "\u0623",
+    ("\u0627", "\u0655"): "\u0625",
+    ("\u0648", "\u0654"): "\u0624",
+    ("\u06cc", "\u0654"): "\u0626",
+    ("\u0647", "\u0654"): "\u06c0",
+    ("\u06d5", "\u0654"): "\u06c0",
+    ("\u06c1", "\u0654"): "\u06c2",
+    ("\u06d2", "\u0654"): "\u06d3",
+}
+# Characters key_form removes; a madda or hamza after them still composes
+# with the letter before them.
+KEY_DROPPED = {chr(c) for c in range(0x064B, 0x0660)} | {"\u0670", "\u0640", "\u200c", "\u200d"}
+# ASCII digits and punctuation read as Arabic (ota::normalize::eval_normalize).
+ARABIC_FORM = {ord(str(d)): chr(0x0660 + d) for d in range(10)}
+ARABIC_FORM.update({ord(","): "\u060c", ord(";"): "\u061b", ord("?"): "\u061f"})
 SYNTH_NOTE = (
     "sentetik satırlar iyimserdir: temiz dijital yazı tipleri, HarfBuzz şekillendirmesi, "
     "basit kâğıt ve mürekkep bozulması; gerçek baskı ve tarama hataları yok"
@@ -160,9 +193,48 @@ def load_keys(path):
     return data, keys
 
 
+def compose_marks(text):
+    """`text` with each combining madda or hamza (U+0653–U+0655) joined to the
+    letter before it when that pair has a precomposed form, as
+    `ota::normalize::key_form` composes them; harakat, tatweel and joiners
+    between the letter and the mark stay and do not block the composition.
+    Expects kef and ye already folded."""
+    out, base = [], None
+    for ch in text:
+        if ch in HAMZA_MARKS:
+            composed = COMPOSE_HAMZA.get((out[base], ch)) if base is not None else None
+            if composed:
+                out[base] = composed
+                continue
+            out.append(ch)
+            continue
+        out.append(ch)
+        if ch not in KEY_DROPPED:
+            base = len(out) - 1
+    return "".join(out)
+
+
+def key_form(word):
+    """Python twin of `ota::normalize::key_form`."""
+    out = []
+    for ch in word.translate(LETTER_FOLD):
+        if ch in HAMZA_MARKS:
+            if out:
+                composed = COMPOSE_HAMZA.get((out[-1], ch))
+                if composed:
+                    out[-1] = composed
+            continue
+        if ch in KEY_DROPPED:
+            continue
+        if "\u06f0" <= ch <= "\u06f9":
+            ch = chr(ord(ch) - 0x06F0 + 0x0660)
+        out.append(ch)
+    return "".join(out)
+
+
 def clean_label(text, keys):
     """(label or None, reason) for one logical line."""
-    text = "".join(ch for ch in text.strip() if ch not in INVISIBLE).translate(LETTER_FOLD)
+    text = compose_marks("".join(ch for ch in text.strip() if ch not in INVISIBLE).translate(LETTER_FOLD))
     text = re.sub(r"\s+", " ", text).strip()
     if not text:
         return None, "empty"
@@ -181,17 +253,19 @@ def _words(text):
 
 
 def _match_words(text):
-    """Words of `text` in comparison form: harakat, tatweel and joiners
-    removed, digits and the kef and ye variants unified."""
-    return [w for w in _words(text.translate(MATCH_FORM).translate(LETTER_FOLD)) if w]
+    """Words of `text` in the `ota::normalize::eval_normalize` form; direction
+    marks and the BOM are removed as well."""
+    words = (key_form(w).translate(ARABIC_FORM) for w in _words(text))
+    return [w for w in words if w]
 
 
 class Excluded:
-    """Lines and four-word shingles of evaluation text."""
+    """Lines and three- and four-word shingles of evaluation text."""
 
     def __init__(self):
         self.lines = {}
         self.shingles = {}
+        self.short_shingles = {}
 
     def add(self, text, tag):
         words = _match_words(text)
@@ -200,6 +274,8 @@ class Excluded:
         self.lines.setdefault(" ".join(words), tag)
         for i in range(len(words) - SHINGLE + 1):
             self.shingles.setdefault(tuple(words[i : i + SHINGLE]), tag)
+        for i in range(len(words) - SHORT_SHINGLE + 1):
+            self.short_shingles.setdefault(tuple(words[i : i + SHORT_SHINGLE]), tag)
 
     def hit(self, text):
         words = _match_words(text)
@@ -210,6 +286,10 @@ class Excluded:
             for line, tag in self.lines.items():
                 if joined in line:
                     return tag
+        if len(words) == SHORT_SHINGLE:
+            tag = self.short_shingles.get(tuple(words))
+            if tag:
+                return tag
         for i in range(len(words) - SHINGLE + 1):
             tag = self.shingles.get(tuple(words[i : i + SHINGLE]))
             if tag:
@@ -245,6 +325,8 @@ def load_s3(manifest_path, excluded):
             if line.strip():
                 excluded.add(line, "s3Text")
                 lines += 1
+    if lines == 0:
+        raise DatasetError(f"{manifest_path}: S3 manifest yields no ground-truth line; the S3 text exclusion would be empty")
     return hashes, lines
 
 
@@ -270,7 +352,10 @@ def read_source(folder, role):
     sid = str(meta.get("id", folder.name))
     if sid.lower() in EVAL_SET_IDS:
         raise DatasetError(f"{folder}: {sid} is an evaluation set and never enters training")
-    if str(meta.get("split", "train")).lower() == "test":
+    for field in ("split", "sha256"):
+        if not str(meta.get(field) or "").strip():
+            raise DatasetError(f"{folder}: source.json needs {field!r}; the test-split guard reads it")
+    if str(meta["split"]).lower() == "test":
         raise DatasetError(f"{folder}: a test split never enters training")
     if meta.get("sha256") == AKIS_TEST_SHA256:
         raise DatasetError(f"{folder}: the Akis test parquet never enters training")
@@ -427,18 +512,37 @@ def render_synthetic(count, texts, fonts, keys, excluded, seed, out_dir):
 # ---------------------------------------------------------------- build
 
 
+def _exclude_texts(extra):
+    """The S1 texts first, then every extra file once."""
+    paths, seen = [], set()
+    for path in [str(DEFAULT_S1_TEXTS)] + list(extra or []):
+        key = Path(path).resolve()
+        if key not in seen:
+            seen.add(key)
+            paths.append(path)
+    return paths
+
+
 def build(args):
     out = Path(args.out)
     if out.exists():
         if not out.is_dir():
             raise DatasetError(f"{out}: --out is not a folder")
-        if any(out.iterdir()) and not (out / MANIFEST_NAME).is_file():
-            raise DatasetError(f"{out}: not empty and holds no {MANIFEST_NAME}; refusing to replace it")
+        earlier = (out / MARKER_NAME).is_file() or (out / MANIFEST_NAME).is_file()
+        if any(out.iterdir()) and not earlier:
+            raise DatasetError(f"{out}: not empty and holds no earlier build; refusing to replace it")
+    if args.akis_train and not args.forbid_images:
+        raise DatasetError("--akis-train needs --forbid-images with the S2 Akis row images (no repository S2 manifest)")
+    s3_override = Path(args.s3_manifest).resolve() != Path(DEFAULT_S3_MANIFEST).resolve()
+    if s3_override and not args.allow_other_s3_manifest:
+        raise DatasetError(
+            f"{args.s3_manifest}: not the repository S3 manifest; pass --allow-other-s3-manifest to use it"
+        )
     keys_bytes, keys = load_keys(args.keys)
 
     excluded = Excluded()
     s3_hashes, s3_lines = load_s3(args.s3_manifest, excluded)
-    exclude_texts = args.exclude_text or [str(DEFAULT_S1_TEXTS)]
+    exclude_texts = _exclude_texts(args.exclude_text)
     for path in exclude_texts:
         if not Path(path).is_file():
             raise DatasetError(f"{path}: exclusion text not found")
@@ -446,6 +550,7 @@ def build(args):
     if out.exists():
         shutil.rmtree(out)
     out.mkdir(parents=True)
+    (out / MARKER_NAME).write_text("make_rec_dataset.py output\n", encoding="utf-8")
     forbidden_images = set()
     for folder in args.forbid_images or []:
         for path in sorted(Path(folder).rglob("*")):
@@ -519,11 +624,15 @@ def build(args):
         "synthetic": synth_report,
         "excluded": {
             "s3Manifest": str(args.s3_manifest),
+            "s3ManifestOverride": s3_override,
             "s3Images": len(s3_hashes),
             "s3Lines": s3_lines,
             "excludeText": [Path(p).name for p in exclude_texts],
             "forbiddenImages": len(forbidden_images),
-            "rule": f"whole line or {SHINGLE} consecutive words shared with evaluation text",
+            "rule": (
+                f"eval_normalize form; whole line, {SHINGLE} consecutive words, a {SHORT_SHINGLE}-word label "
+                "inside an evaluation line, or a label of 12+ characters inside an evaluation line"
+            ),
         },
         "listsSha256": lists_sha,
     }
@@ -545,7 +654,8 @@ def parse_args(argv):
     p.add_argument("--seed", type=int, default=2025)
     p.add_argument("--keys", default=str(DEFAULT_KEYS))
     p.add_argument("--s3-manifest", default=str(DEFAULT_S3_MANIFEST))
-    p.add_argument("--exclude-text", action="append")
+    p.add_argument("--exclude-text", action="append", help="added to the S1 texts, never in their place")
+    p.add_argument("--allow-other-s3-manifest", action="store_true")
     p.add_argument("--forbid-images", action="append")
     p.add_argument("--val-share", type=float, default=0.02)
     return p.parse_args(argv)

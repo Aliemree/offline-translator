@@ -24,7 +24,13 @@ def make_source(root, source_id, licence, lines, split="train", extra=None):
     NNNN.png / NNNN.gt.txt pairs."""
     folder = root / source_id
     folder.mkdir(parents=True)
-    meta = {"id": source_id, "license": licence, "split": split, "url": "https://example.org/" + source_id}
+    meta = {
+        "id": source_id,
+        "license": licence,
+        "split": split,
+        "url": "https://example.org/" + source_id,
+        "sha256": hashlib.sha256(source_id.encode()).hexdigest(),
+    }
     meta.update(extra or {})
     (folder / "source.json").write_text(json.dumps(meta), encoding="utf-8")
     for i, text in enumerate(lines):
@@ -34,7 +40,7 @@ def make_source(root, source_id, licence, lines, split="train", extra=None):
     return folder
 
 
-def s3_manifest(root, image_hashes=(), gt_lines=()):
+def s3_manifest(root, image_hashes=(), gt_lines=("دولت علیه عثمانیه",)):
     """A minimal S3 manifest with one ground-truth page and its SHA-256."""
     root.mkdir(parents=True, exist_ok=True)
     gt = root / "page.gt.txt"
@@ -49,7 +55,7 @@ def s3_manifest(root, image_hashes=(), gt_lines=()):
 
 
 def build(tmp_path, *, sources=(), akis=None, kraken=None, s3=None, seed=7, out="out", synthetic=0, texts=None, fonts=(),
-          exclude=()):
+          exclude=(), forbid=()):
     out_dir = tmp_path / out
     if s3 is None:
         # The repository manifest names local-only ground-truth files; tests
@@ -61,25 +67,46 @@ def build(tmp_path, *, sources=(), akis=None, kraken=None, s3=None, seed=7, out=
         + (["--akis-train", str(akis)] if akis else [])
         + (["--kraken-pseudo", str(kraken)] if kraken else [])
         + [a for s in sources for a in ("--source", str(s))]
-        + ["--s3-manifest", str(s3)]
+        + ["--s3-manifest", str(s3), "--allow-other-s3-manifest"]
         + (["--texts", str(texts)] if texts else [])
         + [a for f in fonts for a in ("--font", str(f))]
         + [a for e in exclude for a in ("--exclude-text", str(e))]
+        + [a for f in forbid for a in ("--forbid-images", str(f))]
     )
     return mrd.build(args), out_dir
 
 
 def test_akis_test_split_never_in_training(tmp_path):
+    rows = tmp_path / "s2-rows"
+    rows.mkdir()
     akis = make_source(tmp_path / "in", "akis", "Apache-2.0", ["کتاب"], split="test")
     with pytest.raises(mrd.DatasetError, match="test split"):
-        build(tmp_path, akis=akis)
+        build(tmp_path, akis=akis, forbid=[rows])
 
     # The test parquet is refused by its digest even when its folder claims "train".
     disguised = make_source(
         tmp_path / "in2", "akis-copy", "Apache-2.0", ["کتاب"], extra={"sha256": mrd.AKIS_TEST_SHA256}
     )
     with pytest.raises(mrd.DatasetError, match="Akis test"):
-        build(tmp_path, akis=disguised, out="out2")
+        build(tmp_path, akis=disguised, out="out2", forbid=[rows])
+
+    # A folder that leaves out split or sha256 is refused, not read as "train".
+    for i, field in enumerate(("split", "sha256")):
+        bare = make_source(tmp_path / f"in-bare-{field}", "akis", "Apache-2.0", ["کتاب"])
+        meta = json.loads((bare / "source.json").read_text(encoding="utf-8"))
+        del meta[field]
+        (bare / "source.json").write_text(json.dumps(meta), encoding="utf-8")
+        with pytest.raises(mrd.DatasetError, match=field):
+            build(tmp_path, sources=[bare], out=f"out-bare-{i}")
+
+    # --akis-train cannot run without the S2 row images to block.
+    ok = make_source(tmp_path / "in3", "akis-train", "Apache-2.0", ["کتاب"])
+    with pytest.raises(mrd.DatasetError, match="forbid-images"):
+        build(tmp_path, akis=ok, out="out3")
+    # Rows whose images are S2 rows are dropped.
+    (rows / "row.png").write_bytes((ok / "0000.png").read_bytes())
+    report, _ = build(tmp_path, akis=ok, out="out4", forbid=[rows])
+    assert report["sources"][0]["dropped"] == {"forbiddenImage": 1}
 
 
 def test_s3_pages_and_text_never_in_training(tmp_path):
@@ -115,6 +142,49 @@ def test_default_run_excludes_s3_and_s1_text(tmp_path, monkeypatch):
     assert report["excluded"]["excludeText"] == ["s1.txt"]
 
 
+def test_extra_exclude_text_adds_to_s1_never_replaces_it(tmp_path, monkeypatch):
+    s3 = s3_manifest(tmp_path / "s3")
+    s1 = tmp_path / "s1.txt"
+    s1.write_text("## s1 | t | u | public-domain\nبو کتاب کوزلدر\n", encoding="utf-8")
+    other = tmp_path / "other.txt"
+    other.write_text("حریت فکر\n", encoding="utf-8")
+    empty = tmp_path / "empty.txt"
+    empty.write_text("", encoding="utf-8")
+    monkeypatch.setattr(mrd, "DEFAULT_S3_MANIFEST", s3)
+    monkeypatch.setattr(mrd, "DEFAULT_S1_TEXTS", s1)
+    src = make_source(tmp_path / "in", "pd", "public-domain", ["بو کتاب کوزلدر", "حریت فکر", "دولت"])
+    out = tmp_path / "out"
+    for extra in (["--exclude-text", str(other)], ["--exclude-text", str(empty)], ["--exclude-text", str(s1)]):
+        args = mrd.parse_args(
+            ["--out", str(out), "--manifest", str(out / "data_manifest.json"), "--source", str(src)] + extra
+        )
+        report = mrd.build(args)
+        assert report["sources"][0]["dropped"]["s1Text"] >= 1
+        assert report["excluded"]["excludeText"][0] == "s1.txt"
+    assert report["excluded"]["excludeText"] == ["s1.txt"]  # the same file is read once
+
+
+def test_s3_manifest_must_be_the_repository_one_and_not_empty(tmp_path, monkeypatch):
+    src = make_source(tmp_path / "in", "pd", "public-domain", ["دولت"])
+    other = s3_manifest(tmp_path / "s3-other")
+    out = tmp_path / "out"
+    base = ["--out", str(out), "--manifest", str(out / "data_manifest.json"), "--source", str(src)]
+    with pytest.raises(mrd.DatasetError, match="allow-other-s3-manifest"):
+        mrd.build(mrd.parse_args(base + ["--s3-manifest", str(other)]))
+    report = mrd.build(mrd.parse_args(base + ["--s3-manifest", str(other), "--allow-other-s3-manifest"]))
+    assert report["excluded"]["s3ManifestOverride"] is True
+
+    # A manifest with no ground-truth line stops the build, override or not.
+    empty = tmp_path / "s3-empty"
+    empty.mkdir()
+    (empty / "manifest.json").write_text(json.dumps({"items": [], "groundTruth": []}), encoding="utf-8")
+    monkeypatch.setattr(mrd, "DEFAULT_S3_MANIFEST", empty / "manifest.json")
+    with pytest.raises(mrd.DatasetError, match="no ground-truth line"):
+        mrd.build(mrd.parse_args(base))
+    with pytest.raises(mrd.DatasetError, match="no ground-truth line"):
+        build(tmp_path, sources=[src], s3=empty / "manifest.json", out="out2")
+
+
 def test_missing_or_changed_s3_ground_truth_stops_the_build(tmp_path):
     src = make_source(tmp_path / "in", "pd", "public-domain", ["دولت"])
     manifest = s3_manifest(tmp_path / "s3", gt_lines=["شك ایله یقین زائل اولماز"])
@@ -146,6 +216,44 @@ def test_exclusion_and_labels_fold_kef_and_ye_variants(tmp_path):
     assert labels == sorted([mrd.to_visual("کتابی"), mrd.to_visual("مبنی")])
 
 
+def test_exclusion_and_labels_compose_madda_and_hamza_like_key_form(tmp_path):
+    hamza, madda = "\u0654", "\u0653"
+    excluded = mrd.Excluded()
+    excluded.add("بو مسئله ایله اولور", "s3Text")
+    excluded.add("آمرلر", "s3Text")
+    excluded.add("خانه" + hamza + " دولت علیه ده 12, نه?", "s1Text")
+    # Decomposed ی+hamza is the same word as ئ; ا+madda is آ.
+    assert excluded.hit("بو مسی" + hamza + "له ایله اولور") == "s3Text"
+    assert excluded.hit("ا" + madda + "مرلر") == "s3Text"
+    # ۀ matches ه+hamza; ASCII digits and punctuation read as Arabic.
+    assert excluded.hit("خانۀ دولت علیه ده ١٢، نه؟") == "s1Text"
+    assert mrd.key_form("ه" + "\u0640" + hamza) == "ۀ"  # tatweel does not block composition
+    assert mrd.key_form("مسی" + hamza + "له") == "مسئله"
+
+    src = make_source(tmp_path / "in", "pd", "public-domain", ["ا" + madda + "ثار", "خانه" + hamza, "مسی" + hamza + "له"])
+    _, out = build(tmp_path, sources=[src])
+    labels = sorted(
+        row.split("\t", 1)[1]
+        for name in ("train_list.txt", "val_list.txt")
+        for row in (out / name).read_text(encoding="utf-8").splitlines()
+    )
+    assert labels == sorted(mrd.to_visual(w) for w in ("آثار", "خانۀ", "مسئله"))
+    assert not any(ch in label for label in labels for ch in (hamza, madda))
+
+
+def test_short_label_inside_evaluation_line_is_excluded():
+    excluded = mrd.Excluded()
+    excluded.add("شك ایله یقین زائل اولماز دیرلر", "s3Text")
+    excluded.add("کوردی که او بر ده ایدی", "s3Text")
+    # Three consecutive words under 12 characters: neither the 4-word nor the
+    # substring check reaches them.
+    assert excluded.hit("او بر ده") == "s3Text"
+    assert excluded.hit("که او بر") == "s3Text"
+    assert excluded.hit("یقین زائل کتاب") is None
+    # One or two words under 12 characters stay: common words would empty the set.
+    assert excluded.hit("ایله یقین") is None
+
+
 def test_out_folder_without_manifest_is_not_replaced(tmp_path):
     src = make_source(tmp_path / "in", "pd", "public-domain", ["دولت"])
     foreign = tmp_path / "out"
@@ -159,6 +267,16 @@ def test_out_folder_without_manifest_is_not_replaced(tmp_path):
     build(tmp_path, sources=[src])
     report, _ = build(tmp_path, sources=[src])
     assert report["counts"]["train"] + report["counts"]["val"] == 1
+
+    # A build whose --manifest lies outside --out is still recognised by its marker.
+    out = tmp_path / "out-m"
+    outside = tmp_path / "manifests" / "m.json"
+    for _ in range(2):
+        mrd.build(mrd.parse_args(
+            ["--out", str(out), "--manifest", str(outside), "--source", str(src), "--keys", str(UPSTREAM_KEYS),
+             "--s3-manifest", str(tmp_path / "s3-empty-out" / "manifest.json"), "--allow-other-s3-manifest"]
+        ))
+    assert (out / mrd.MARKER_NAME).is_file() and not (out / "data_manifest.json").exists()
 
 
 @pytest.mark.parametrize(

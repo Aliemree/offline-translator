@@ -13,11 +13,11 @@ kodu (PaddleOCR) yalnız iş klasöründe çalışır.
 | `ota_rec_finetune.yml` | PaddleOCR v3.3.0 `arabic_PP-OCRv5_mobile_rec.yaml` tabanlı CPU ince ayar yapılandırması |
 | `train.sh` | 4 iş parçacıklı, kaldığı yerden süren eğitim; tüm `-o` ayarları tek listede birleşir |
 | `convert.sh` | Paddle çıkarım modeli → ONNX (opset 14) → MNN int8 ağırlık |
+| `MODEL_CARD.md.tmpl` | paket model kartı şablonu |
 
 `train.sh`, `convert.sh` ve `ota_rec_finetune.yml` depo dışındaki bir iş klasörüne kopyalanıp
 orada çalıştırılır. İki betik kendi klasörüne geçer ve `venv/bin` kullanır; depo içinde
 çalıştırılırsa durur. Ağırlıklar, `data/` ve `export/` depoya girmez.
-| `MODEL_CARD.md.tmpl` | paket model kartı şablonu |
 
 ## Sabit sürümler
 
