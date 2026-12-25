@@ -380,6 +380,131 @@ class ReviewViewModelTest {
   }
 
   @Test
+  fun lineEditWithSameWordCountRemembersNoShiftedWords() {
+    addPage(0, recognized(listOf("Bu" to WordLevel.OK, "gün" to WordLevel.CHECK, "hava" to WordLevel.CHECK, "güzel" to WordLevel.OK)))
+    val vm = viewModel()
+    vm.editLine(0, "Bugün hava çok güzel")
+    val edited = vm.idle().lines[0].words
+    assertEquals(listOf("Bugün", "hava", "çok", "güzel"), edited.map { it.text })
+    assertEquals(rect(290f, 100f, 390f, 140f), edited[1].quad)
+    assertEquals(WordLevel.CHECK, edited[1].level)
+    assertEquals(rect(410f, 100f, 510f, 140f), edited[3].quad)
+    // A merge and an insertion say nothing about how one word is misread.
+    assertEquals(emptyList<String>(), runBlocking { memory.suggestions("gün") })
+    assertEquals(emptyList<String>(), runBlocking { memory.suggestions("hava") })
+    assertEquals(setOf("bugün", "çok"), runBlocking { lexicon.all() }.toSet())
+  }
+
+  @Test
+  fun lineEditorIsToldOnlyAboutAStoredLine() {
+    val row = addPage(0, recognized(listOf("okla" to WordLevel.CHECK, "ev" to WordLevel.OK)))
+    val vm = viewModel()
+    val part = File(repo.files.sessionDir(session.id), row.recognitionName + ScanFiles.PART_SUFFIX)
+    File(part, "blocker").apply { parentFile!!.mkdirs() }.writeText("x")
+    var saved = 0
+    vm.editLine(0, "okula ev") { saved++ }
+    assertTrue(vm.idle().saveFailed)
+    assertEquals(0, saved)
+    part.deleteRecursively()
+    vm.editLine(0, "okula ev") { saved++ }
+    assertEquals("okula", vm.idle().lines[0].words[0].text)
+    assertEquals(1, saved)
+  }
+
+  @Test
+  fun failedWriteAddsNothingToTheDictionary() {
+    val row = addPage(0, recognized(listOf("Hasan'ın" to WordLevel.CHECK)))
+    val vm = viewModel()
+    val part = File(repo.files.sessionDir(session.id), row.recognitionName + ScanFiles.PART_SUFFIX)
+    File(part, "blocker").apply { parentFile!!.mkdirs() }.writeText("x")
+    vm.selectWord(0, 0)
+    vm.addToDictionary()
+    assertTrue(vm.idle().saveFailed)
+    assertFalse(runBlocking { lexicon.contains("Hasan'ın") })
+  }
+
+  @Test
+  fun reviewStateFailureIsShownWithTheStoredWords() {
+    addPage(0, recognized(listOf("okla" to WordLevel.CHECK)))
+    val vm = viewModel()
+    vm.selectWord(0, 0)
+    vm.idle()
+    // The words file can still be written; the database refuses the page update, as a full one does.
+    db.openHelper.writableDatabase.execSQL(
+      "CREATE TRIGGER refuse_page_update BEFORE UPDATE ON scan_pages BEGIN SELECT RAISE(ABORT, 'full'); END",
+    )
+    vm.confirm()
+    val state = vm.idle()
+    assertTrue(state.saveFailed)
+    assertEquals(WordLevel.OK, state.lines[0].words[0].level)
+  }
+
+  @Test
+  fun imagesAreReleasedOnlyAfterTheirWorkEndsAndNoneStartAfterClose() {
+    addPage(0, recognized(listOf("a" to WordLevel.OK)))
+    addPage(1, recognized(listOf("b" to WordLevel.OK)))
+    val started = java.util.concurrent.atomic.AtomicInteger()
+    val finished = java.util.concurrent.atomic.AtomicBoolean(false)
+    val finishedAtRelease = java.util.concurrent.atomic.AtomicReference<Boolean?>(null)
+    val running = java.util.concurrent.CountDownLatch(1)
+    val images =
+      object : ReviewPageImage {
+        override suspend fun image(
+          session: ScanSessionEntity,
+          page: ScanPageEntity,
+        ): File? {
+          started.incrementAndGet()
+          running.countDown()
+          // Like a native step that sees the cancel token only when it ends.
+          kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) { kotlinx.coroutines.delay(300) }
+          finished.set(true)
+          return null
+        }
+
+        override fun release() {
+          finishedAtRelease.set(finished.get())
+        }
+      }
+    // Holds the action queue inside a selection, so the page change is still queued at the close.
+    val inSelect = java.util.concurrent.CountDownLatch(1)
+    val gate = java.util.concurrent.CountDownLatch(1)
+    val store = ViewModelStore()
+    val vm =
+      ViewModelProvider(
+        store,
+        viewModelFactory {
+          initializer {
+            ReviewViewModel(
+              sessionId = session.id,
+              repo = repo,
+              suggestions =
+                SuggestionEngine(memory, lexicon) {
+                  inSelect.countDown()
+                  gate.await(5, java.util.concurrent.TimeUnit.SECONDS)
+                  null
+                },
+              lexicon = lexicon,
+              memory = memory,
+              pageImage = images,
+              scope = scope,
+            )
+          }
+        },
+      )[ReviewViewModel::class.java]
+    assertTrue(running.await(5, java.util.concurrent.TimeUnit.SECONDS))
+    vm.selectWord(0, 0)
+    assertTrue(inSelect.await(5, java.util.concurrent.TimeUnit.SECONDS))
+    vm.goToPage(1)
+    store.clear()
+    gate.countDown()
+    val deadline = System.currentTimeMillis() + 5_000
+    while (finishedAtRelease.get() == null && System.currentTimeMillis() < deadline) Thread.sleep(20)
+    assertEquals(true, finishedAtRelease.get())
+    // The page change queued before the close made no image.
+    assertEquals(1, started.get())
+  }
+
+  @Test
   fun failedWriteLeavesPageAndMemoryUnchanged() {
     val row = addPage(0, recognized(listOf("okla" to WordLevel.CHECK, "ev" to WordLevel.OK)))
     val vm = viewModel()

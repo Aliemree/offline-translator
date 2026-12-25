@@ -191,8 +191,8 @@ class ScanExportRunner(
  * quality pack while recognition is ready without it and it can be fetched, else null. [draft]
  * is true while the session is still a draft (a new PDF can be made from it), false once an export
  * finished it into the library or it was deleted. [sessionKept] is true while the session row
- * exists, so its recognized text can still be reviewed; an export into the library without the
- * originals removes it.
+ * exists, so its recognized text can still be reviewed (an export into the library without the
+ * originals removes it), and null until the first look at the row.
  */
 data class ExportUiState(
   val loaded: Boolean = false,
@@ -207,7 +207,7 @@ data class ExportUiState(
   val originalsBytes: Long = 0,
   val progress: ExportProgress? = null,
   val draft: Boolean = false,
-  val sessionKept: Boolean = false,
+  val sessionKept: Boolean? = null,
   val pdfType: PdfType = PdfType.AUTO,
   val recognition: Availability? = null,
   val packProgress: Float? = null,

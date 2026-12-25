@@ -158,7 +158,7 @@ internal fun ReviewContent(
   onCorrect: () -> Unit,
   onAddToDictionary: () -> Unit,
   onPick: (Suggestion) -> Unit,
-  onEditLine: (Int, String) -> Unit,
+  onEditLine: (Int, String, () -> Unit) -> Unit,
   onNextFlag: () -> Unit,
   onGoToPage: (Int) -> Unit,
   onReplaceWord: (String) -> Unit = {},
@@ -479,7 +479,7 @@ private fun TextPane(
   onCorrect: () -> Unit,
   onAddToDictionary: () -> Unit,
   onPick: (Suggestion) -> Unit,
-  onEditLine: (Int, String) -> Unit,
+  onEditLine: (Int, String, () -> Unit) -> Unit,
   onReplaceWord: (String) -> Unit,
   modifier: Modifier,
 ) {
@@ -512,10 +512,9 @@ private fun TextPane(
           LineEditor(
             index = index,
             line = line,
-            onApply = { text ->
-              onEditLine(index, text)
-              editing = null
-            },
+            // The editor closes only once the line is stored; after a failed write the typed text
+            // stays for another try.
+            onApply = { text -> onEditLine(index, text) { if (editing == index) editing = null } },
             onCancel = { editing = null },
           )
         } else {

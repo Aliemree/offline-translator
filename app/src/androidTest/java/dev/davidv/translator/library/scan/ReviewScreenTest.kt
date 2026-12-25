@@ -252,7 +252,7 @@ class ReviewScreenTest {
     compose.setContent {
       // Window sizes of a landscape tablet and a portrait phone, laid out whole whatever this device's screen is.
       val modifier = if (tablet) Modifier.requiredSize(1280.dp, 800.dp) else Modifier.requiredSize(411.dp, 891.dp)
-      Box(modifier) { ReviewContent(staticState(), {}, { _, _ -> }, { _, _ -> }, {}, {}, {}, { _, _ -> }, {}, {}) }
+      Box(modifier) { ReviewContent(staticState(), {}, { _, _ -> }, { _, _ -> }, {}, {}, {}, { _, _, _ -> }, {}, {}) }
     }
     compose.onNodeWithTag("review-side-by-side").assertIsDisplayed()
     assertTrue(compose.onAllNodesWithTag("review-stacked").fetchSemanticsNodes().isEmpty())
@@ -267,7 +267,7 @@ class ReviewScreenTest {
     var tablet by mutableStateOf(true)
     restoration.setContent {
       val modifier = if (tablet) Modifier.requiredSize(1280.dp, 800.dp) else Modifier.requiredSize(800.dp, 1280.dp)
-      Box(modifier) { ReviewContent(staticState(), {}, { _, _ -> }, { _, _ -> }, {}, {}, {}, { _, _ -> }, {}, {}) }
+      Box(modifier) { ReviewContent(staticState(), {}, { _, _ -> }, { _, _ -> }, {}, {}, {}, { _, _, _ -> }, {}, {}) }
     }
     compose.onNodeWithTag("review-edit-0").performClick()
     compose.onNodeWithTag("review-line-field-0").performTextReplacement("Bugün okula gittim dün")
@@ -289,7 +289,9 @@ class ReviewScreenTest {
     compose.setContent {
       val density = LocalDensity.current
       CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale = 2f)) {
-        Box(Modifier.size(360.dp, 740.dp)) { ReviewContent(staticState(), {}, { _, _ -> }, { _, _ -> }, {}, {}, {}, { _, _ -> }, {}, {}) }
+        Box(
+          Modifier.size(360.dp, 740.dp),
+        ) { ReviewContent(staticState(), {}, { _, _ -> }, { _, _ -> }, {}, {}, {}, { _, _, _ -> }, {}, {}) }
       }
     }
     for (tag in listOf("review-status", "review-next-flag")) {

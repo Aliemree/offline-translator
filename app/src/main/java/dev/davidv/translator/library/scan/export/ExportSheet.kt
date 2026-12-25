@@ -214,8 +214,13 @@ fun ExportSheet(
               onAgain = if (state.draft) viewModel::reset else null,
               // Handwriting read into text can be checked word by word while the scan is kept; a
               // picture-only PDF has nothing to review.
-              reviewable = onReview != null && state.kind == ScanKind.HANDWRITING && progress.result.searchablePages > 0,
-              onReview = onReview.takeIf { state.sessionKept },
+              // Neither the button nor the "cannot be reviewed" note shows before the session row is known.
+              reviewable =
+                onReview != null &&
+                  state.sessionKept != null &&
+                  state.kind == ScanKind.HANDWRITING &&
+                  progress.result.searchablePages > 0,
+              onReview = onReview.takeIf { state.sessionKept == true },
             )
           is ExportProgress.Failed, null -> {
             if (progress is ExportProgress.Failed && progress.reason != ExportFailure.CANCELLED) {

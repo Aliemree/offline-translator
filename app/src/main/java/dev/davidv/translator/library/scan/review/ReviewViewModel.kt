@@ -151,6 +151,7 @@ class ReviewViewModel(
   private var imageLoading = false
   private var imageJob: Job? = null
   private var saveFailed = false
+  private var stateFailed = false
 
   init {
     work.launch {
@@ -164,8 +165,12 @@ class ReviewViewModel(
           Log.w(TAG, "Review action failed: ${e.javaClass.simpleName}")
         }
       }
-      // The queue is closed and drained: the screen is gone.
-      withContext(NonCancellable) { pageImage.release() }
+      // The queue is closed and drained: the screen is gone. A page image still being made
+      // (cancelled, finishing its native step) ends first, so release removes everything it wrote.
+      withContext(NonCancellable) {
+        imageJob?.join()
+        pageImage.release()
+      }
     }
     enqueue { load(startPage) }
   }
@@ -200,8 +205,10 @@ class ReviewViewModel(
   fun addToDictionary() =
     enqueue {
       val word = selectedWord() ?: return@enqueue
+      // The dictionary learns the word only once its page is stored without the mark.
+      if (!changeSelected(null)) return@enqueue
       lexicon.add(word, UserLexicon.SOURCE_ADDED)
-      changeSelected(null)
+      select(selected)
     }
 
   /** Replaces the selected word by [s] (or confirms it when [s] is its own text) and remembers the correction. */
@@ -238,36 +245,40 @@ class ReviewViewModel(
     select(ref)
   }
 
-  /** Replaces line [line] of the shown page by [text] ([ReviewText.applyLineEdit]). */
+  /**
+   * Replaces line [line] of the shown page by [text] ([ReviewText.applyLineEdit]). [onSaved] runs
+   * in the review's queue once the line is stored (or nothing needed storing), never after a failed
+   * write, so the screen can keep the typed text for another try.
+   */
   fun editLine(
     line: Int,
     text: String,
-  ) = enqueue { applyLineEdit(line, text) }
+    onSaved: () -> Unit = {},
+  ) = enqueue { if (applyLineEdit(line, text)) onSaved() }
 
+  /** False only when the change could not be written. */
   private suspend fun applyLineEdit(
     line: Int,
     text: String,
-  ) {
-    val data = pages.getOrNull(current) ?: return
-    val recognized = data.recognized ?: return
-    val old = recognized.lines.getOrNull(line) ?: return
+  ): Boolean {
+    val data = pages.getOrNull(current) ?: return true
+    val recognized = data.recognized ?: return true
+    val old = recognized.lines.getOrNull(line) ?: return true
     val edited = ReviewText.applyLineEdit(old, text)
-    if (edited == old) return
-    if (!store(data, recognized.copy(lines = recognized.lines.replaced(line, edited)))) return
-    if (edited.words.size == old.words.size) {
-      old.words.zip(edited.words).filter { (a, b) -> a.text != b.text }.forEach { (a, b) -> learn(a.text, b.text) }
-    } else {
-      val before = old.words.map { it.text }
-      val after = edited.words.map { it.text }
-      for (gap in ReviewText.gaps(before, after)) {
-        val written = after.subList(gap.newStart, gap.newEnd)
-        // One recognized word written as other words is a correction worth offering again.
-        if (gap.oldEnd - gap.oldStart == 1 && written.isNotEmpty()) memory.record(before[gap.oldStart], written.joinToString(" "))
-        learnWords(written, old)
-      }
+    if (edited == old) return true
+    if (!store(data, recognized.copy(lines = recognized.lines.replaced(line, edited)))) return false
+    val before = old.words.map { it.text }
+    val after = edited.words.map { it.text }
+    for (gap in ReviewText.gaps(before, after)) {
+      val written = after.subList(gap.newStart, gap.newEnd)
+      // Only one recognized word written as other text is a correction worth offering again; a
+      // merge, an insertion or a removal says nothing about how one word is misread.
+      if (gap.oldEnd - gap.oldStart == 1 && written.isNotEmpty()) memory.record(before[gap.oldStart], written.joinToString(" "))
+      learnWords(written, old)
     }
     val keep = selected?.takeIf { it.line != line || it.word < edited.words.size }
     select(keep)
+    return true
   }
 
   /** Selects the next marked word after the selection, on this page and then on the following pages, wrapping around. */
@@ -359,7 +370,8 @@ class ReviewViewModel(
     imageJob?.cancel()
     image = null
     val owner = session
-    if (data == null || data.recognized == null || owner == null) {
+    // After the screen closed, a page change still queued needs no image.
+    if (data == null || data.recognized == null || owner == null || actions.isClosedForSend) {
       imageLoading = false
       return
     }
@@ -402,13 +414,17 @@ class ReviewViewModel(
     return pages.getOrNull(current)?.recognized?.lines?.getOrNull(ref.line)?.words?.getOrNull(ref.word)?.text
   }
 
-  /** Marks the selected word as checked and, when [replacement] differs, gives it that text. */
-  private suspend fun changeSelected(replacement: String?) {
-    val ref = selected ?: return
-    val data = pages.getOrNull(current) ?: return
-    val recognized = data.recognized ?: return
-    val line = recognized.lines.getOrNull(ref.line) ?: return
-    val word = line.words.getOrNull(ref.word) ?: return
+  /**
+   * Marks the selected word as checked and, when [replacement] differs, gives it that text. True
+   * when the word is stored that way (or already was), false when nothing is selected or the write
+   * failed.
+   */
+  private suspend fun changeSelected(replacement: String?): Boolean {
+    val ref = selected ?: return false
+    val data = pages.getOrNull(current) ?: return false
+    val recognized = data.recognized ?: return false
+    val line = recognized.lines.getOrNull(ref.line) ?: return false
+    val word = line.words.getOrNull(ref.word) ?: return false
     val text = replacement?.trim()?.takeIf { it.isNotEmpty() } ?: word.text
     val changed = text != word.text
     val updated =
@@ -419,12 +435,13 @@ class ReviewViewModel(
       }
     if (updated == word) {
       select(ref)
-      return
+      return true
     }
     val edited = line.copy(words = line.words.replaced(ref.word, updated))
-    if (!store(data, recognized.copy(lines = recognized.lines.replaced(ref.line, edited)))) return
+    if (!store(data, recognized.copy(lines = recognized.lines.replaced(ref.line, edited)))) return false
     if (changed) learn(word.text, text)
     select(ref)
+    return true
   }
 
   /** Remembers that [recognized] was corrected to [corrected]. */
@@ -449,7 +466,8 @@ class ReviewViewModel(
    * Writes [page] as [data]'s words to its recognition file and then sets its review state, both
    * to the end even when the screen closes meanwhile. The words shown change only when the file
    * was written; on failure they stay as stored, [ReviewUiState.saveFailed] is set and false is
-   * returned.
+   * returned. When the words were written but the review state could not be (a full database),
+   * the new words are shown, [ReviewUiState.saveFailed] is set and true is returned.
    */
   private suspend fun store(
     data: PageData,
@@ -466,11 +484,17 @@ class ReviewViewModel(
           return@withContext false
         }
         data.recognized = page
-        setReviewState(data, if (flagCount(data) == 0) ReviewState.REVIEWED else ReviewState.PARTIAL)
+        try {
+          setReviewState(data, if (flagCount(data) == 0) ReviewState.REVIEWED else ReviewState.PARTIAL)
+        } catch (e: Exception) {
+          Log.w(TAG, "Review state not saved: ${e.javaClass.simpleName}")
+          stateFailed = true
+        }
         true
       }
-    saveFailed = !written
-    if (!written) publish()
+    saveFailed = !written || stateFailed
+    stateFailed = false
+    if (saveFailed) publish()
     return written
   }
 
@@ -629,7 +653,10 @@ class ReviewViewModel(
           if (name != page.processedName) return null
           val target = File(dir, name)
           if (target.isFile) return target
-          withContext(Dispatchers.IO) { dir.mkdirs() }
+          withContext(Dispatchers.IO) {
+            clearStaleRebuilt(cacheDir)
+            dir.mkdirs()
+          }
           val cancel = engine.newCancelToken()
           coroutineScope {
             val run =
@@ -656,6 +683,20 @@ class ReviewViewModel(
 
     /** Directory under the app's cache for page images made only for a review. */
     private const val REBUILT_DIR = "review-pages"
+
+    private var staleCleared = false
+
+    /**
+     * Deletes every review's page images once per process, before this process makes its first
+     * one. What is there then was left by a process that ended before its review could release
+     * them (killed for memory), and no review of this process can own any of it yet.
+     */
+    @Synchronized
+    private fun clearStaleRebuilt(cacheDir: File) {
+      if (staleCleared) return
+      File(cacheDir, REBUILT_DIR).deleteRecursively()
+      staleCleared = true
+    }
 
     fun factory(
       sessionId: String,

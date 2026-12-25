@@ -21,14 +21,14 @@ object ReviewText {
   /**
    * [original] with its text replaced by [edited], split into words at whitespace.
    *
-   * With as many words as before, each word keeps its box: a changed word takes the new text and
-   * becomes [WordLevel.OK] (the user wrote it), an unchanged word keeps its level. With a
-   * different number of words, the words found unchanged in both ([gaps]) keep their text, box and
-   * level. Between them, new words take the boxes of the old words they replace one for one when
-   * the counts match, else they share the span of those words (the gap between the neighbours when
-   * they replace none) in proportion to their letter counts, in reading order (from the right on a
-   * right-to-left line); all are [WordLevel.OK]. When no word stayed, the new words share the
-   * line's own box. An empty edit leaves the line without words; its box stays.
+   * The words found unchanged in both ([gaps]) keep their text, box and level, whatever the word
+   * counts, so a word merged, inserted or removed elsewhere never moves a mark or a box. Between
+   * them, new words take the boxes of the old words they replace one for one when the counts match
+   * (a word the user changed becomes [WordLevel.OK]), else they share the span of those words (the
+   * gap between the neighbours when they replace none) in proportion to their letter counts, in
+   * reading order (from the right on a right-to-left line), all [WordLevel.OK]. When no word stayed
+   * and the count changed, the new words share the line's own box. An empty edit leaves the line
+   * without words; its box stays.
    */
   fun applyLineEdit(
     original: RecognizedLine,
@@ -36,10 +36,9 @@ object ReviewText {
   ): RecognizedLine {
     val tokens = tokens(edited)
     val old = original.words
-    if (tokens.size == old.size) return original.copy(words = replaceInPlace(old, tokens))
     val gaps = gaps(old.map { it.text }, tokens)
     val rightToLeft = original.direction == TextDirection.RTL
-    if (gaps.size == 1 && gaps[0].oldStart == 0 && gaps[0].oldEnd == old.size) {
+    if (tokens.size != old.size && gaps.size == 1 && gaps[0].oldStart == 0 && gaps[0].oldEnd == old.size) {
       return original.copy(words = spread(original.quad, tokens, rightToLeft))
     }
     val words = ArrayList<RecognizedWord>(tokens.size)

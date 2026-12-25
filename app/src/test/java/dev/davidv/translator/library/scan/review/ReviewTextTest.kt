@@ -150,6 +150,45 @@ class ReviewTextTest {
   }
 
   @Test
+  fun mergeAndInsertWithSameWordCountKeepUntouchedWords() {
+    val words =
+      listOf(
+        RecognizedWord("Bu", rect(100f, 50f, 130f, 80f), 0.9f, WordLevel.OK),
+        RecognizedWord("gün", rect(140f, 50f, 190f, 80f), 0.5f, WordLevel.CHECK),
+        RecognizedWord("hava", rect(200f, 50f, 260f, 80f), 0.5f, WordLevel.CHECK),
+        RecognizedWord("güzel", rect(270f, 50f, 350f, 80f), 0.9f, WordLevel.OK),
+      )
+    val edited = ReviewText.applyLineEdit(line.copy(words = words), "Bugün hava çok güzel")
+    assertEquals(listOf("Bugün", "hava", "çok", "güzel"), edited.words.map { it.text })
+    // "hava" and "güzel" were not touched: same box, same mark.
+    assertEquals(words[2], edited.words[1])
+    assertEquals(words[3], edited.words[3])
+    // "Bugün" covers "Bu gün"; "çok" takes the gap between "hava" and "güzel".
+    assertEquals(100f, edited.words[0].quad.topLeft.x, 1e-3f)
+    assertEquals(190f, edited.words[0].quad.topRight.x, 1e-3f)
+    assertEquals(260f, edited.words[2].quad.topLeft.x, 1e-3f)
+    assertEquals(270f, edited.words[2].quad.topRight.x, 1e-3f)
+  }
+
+  @Test
+  fun wordsShiftedByARemovalKeepTheirMarks() {
+    val words =
+      listOf(
+        RecognizedWord("ı", rect(100f, 50f, 110f, 80f), 0.3f, WordLevel.UNREADABLE),
+        RecognizedWord("Ali", rect(120f, 50f, 170f, 80f), 0.9f, WordLevel.OK),
+        RecognizedWord("geldi", rect(180f, 50f, 250f, 80f), 0.5f, WordLevel.CHECK),
+      )
+    val edited = ReviewText.applyLineEdit(line.copy(words = words), "Ali geldi dün")
+    assertEquals(listOf("Ali", "geldi", "dün"), edited.words.map { it.text })
+    assertEquals(words[1], edited.words[0])
+    assertEquals(words[2], edited.words[1])
+    assertEquals(WordLevel.OK, edited.words[2].level)
+    // "dün" follows "geldi" up to the line's end.
+    assertEquals(250f, edited.words[2].quad.topLeft.x, 1e-3f)
+    assertEquals(400f, edited.words[2].quad.topRight.x, 1e-3f)
+  }
+
+  @Test
   fun lineTextJoinsWordsWithSpaces() {
     assertEquals("Bugün okla gittim", ReviewText.lineText(line))
   }
