@@ -20,6 +20,7 @@ import dev.davidv.translator.library.pdf.PdfOpenResult
 import dev.davidv.translator.library.pdf.PdfOpener
 import dev.davidv.translator.library.pdf.PdfPageSize
 import dev.davidv.translator.library.pdf.SharedDocuments
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -615,14 +616,23 @@ class ReaderViewModelTest {
 
     val outline = TocModel.Outline(listOf(TocItem("Bir", 0, 0, false), TocItem("İki", 6, 0, false)))
     val attempts = AtomicInteger()
+    val reread = CompletableDeferred<Unit>()
     val busy =
       ReaderViewModel(bookId, repo, documents, preferences, SavedStateHandle(), persistScope, loadToc = { _, pages ->
-        if (attempts.incrementAndGet() == 1) unavailableToc(pages) else outline
+        if (attempts.incrementAndGet() == 1) {
+          unavailableToc(pages)
+        } else {
+          reread.await()
+          outline
+        }
       })
     ready(busy)
     awaitUntil { busy.toc.value != null }
     assertEquals(unavailableToc(10), busy.toc.value)
     busy.onTocOpened()
+    // While the outline is read again the sheet shows its progress row, not the old "cannot be read" note.
+    assertNull(busy.toc.value)
+    reread.complete(Unit)
     awaitUntil { busy.toc.value == outline }
   }
 

@@ -60,6 +60,19 @@ class TocModelTest {
   }
 
   @Test
+  fun unicodeLineAndParagraphSeparatorsBecomeSpaces() {
+    // The one-line chapter line under the book title shows the whole title, not only its first line.
+    val items =
+      outline(
+        buildToc(
+          listOf(entry("Birinci\u2028Bölüm", 0), entry("İkinci\u2029Bölüm\u0085Son", 3), entry("Üçüncü\u00A0\u3000Bölüm", 6)),
+          pageCount = 10,
+        ),
+      )
+    assertEquals(listOf("Birinci Bölüm", "İkinci Bölüm Son", "Üçüncü Bölüm"), items.map { it.title })
+  }
+
+  @Test
   fun duplicateTitleOnAnotherPageIsKept() {
     val items = outline(buildToc(listOf(entry("Notlar", 2), entry("Notlar", 8)), pageCount = 10))
     assertEquals(listOf(2, 8), items.map { it.pageIndex })

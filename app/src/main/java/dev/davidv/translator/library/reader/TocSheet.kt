@@ -71,9 +71,12 @@ fun TocSheet(
   val current = remember(model, currentPage) { model?.let { currentTocIndex(it, currentPage) } }
   // The note above page ranges is the list's first row, so the rows that follow shift by one.
   val leading = if (model is TocModel.PageRanges) 1 else 0
-  // A new list state per model: the first visible row is worked out for the rows now shown.
+  // A new list state per model: the first visible row is worked out for the rows now shown. It is
+  // saved, so the scroll position stays across rotation.
   val listState =
-    remember(model) { LazyListState(firstVisibleItemIndex = ((current ?: 0) + leading - ROWS_ABOVE_CURRENT).coerceAtLeast(0)) }
+    rememberSaveable(model, saver = LazyListState.Saver) {
+      LazyListState(firstVisibleItemIndex = ((current ?: 0) + leading - ROWS_ABOVE_CURRENT).coerceAtLeast(0))
+    }
   ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
     Column(Modifier.fillMaxWidth()) {
       Text(

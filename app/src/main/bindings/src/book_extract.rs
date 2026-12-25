@@ -172,7 +172,8 @@ fn book_outline_unguarded(path: String) -> Result<Vec<OutlineEntry>, BookExtract
         }
         return outline_entries(&pdf, page_count);
     }
-    // Only PDF outlines are checked before loading; other formats keep MuPDF's own limits.
+    // Not reached in the app: mupdf is built without its EPUB/HTML handlers and import takes only
+    // PDF files. Other formats would keep MuPDF's own nesting limits.
     outline_entries(&doc, page_count)
 }
 

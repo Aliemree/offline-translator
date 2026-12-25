@@ -285,7 +285,11 @@ class ReaderViewModel(
   fun onTocOpened() {
     val count = document?.pageCount ?: return
     val unavailable = (_toc.value as? TocModel.PageRanges)?.outlineUnavailable == true
-    if (unavailable && tocJob?.isActive != true) loadTableOfContents(count)
+    if (unavailable && tocJob?.isActive != true) {
+      // No model while the outline is read again, so the sheet shows its progress row.
+      _toc.value = null
+      loadTableOfContents(count)
+    }
   }
 
   /** The handwriting note data of [book]; null for a book not read from handwriting. */

@@ -15,8 +15,12 @@ private const val SMALL_BOOK_STEP = 10
 private const val MEDIUM_BOOK_STEP = 25
 private const val LARGE_BOOK_STEP = 50
 
-/** A heading broken over lines in the book keeps its words apart in a one-line row. */
-private val WHITESPACE = Regex("\\s+")
+/**
+ * A heading broken over lines in the book keeps its words apart in a one-line row. Unicode line,
+ * paragraph and space separators and NEL count as well as ASCII whitespace, so the one-line
+ * chapter line under the book title shows the whole title.
+ */
+private val WHITESPACE = Regex("[\\s\\p{Z}\\u0085]+")
 
 /**
  * Explicit direction marks, embeddings, overrides and isolates. A title from the book may not

@@ -124,7 +124,10 @@ class BookTextServices(
    */
   suspend fun chapterIndex(bookId: String): ChapterIndex = readChapterIndex(bookId) ?: ChapterIndex(emptyList(), 0)
 
-  /** The chapters of [bookId] as [chapterIndex] reads them, or null when the read timed out. */
+  /**
+   * The chapters of [bookId] as [chapterIndex] reads them, or null when the read timed out. Any
+   * other engine failure (a damaged outline, an open error) is kept as a book without chapters.
+   */
   private suspend fun readChapterIndex(bookId: String): ChapterIndex? =
     try {
       chapters.get(bookId) {
