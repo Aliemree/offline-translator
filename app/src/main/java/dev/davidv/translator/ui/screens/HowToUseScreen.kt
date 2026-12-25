@@ -64,6 +64,37 @@ private data class TipSection(
 private val sections =
   listOf(
     TipSection(
+      titleRes = R.string.howto_section_reading,
+      tips =
+        listOf(
+          Tip(
+            iconRes = R.drawable.dictionary_book,
+            titleRes = R.string.howto_book_add_title,
+            bodyRes = R.string.howto_book_add_body,
+          ),
+          Tip(
+            iconRes = R.drawable.fit_page,
+            titleRes = R.string.howto_book_read_title,
+            bodyRes = R.string.howto_book_read_body,
+          ),
+          Tip(
+            iconRes = R.drawable.ic_translate_button,
+            titleRes = R.string.howto_book_translation_title,
+            bodyRes = R.string.howto_book_translation_body,
+          ),
+          Tip(
+            iconRes = R.drawable.play_arrow,
+            titleRes = R.string.howto_book_listen_title,
+            bodyRes = R.string.howto_book_listen_body,
+          ),
+          Tip(
+            iconRes = R.drawable.document_scanner,
+            titleRes = R.string.howto_book_scan_title,
+            bodyRes = R.string.howto_book_scan_body,
+          ),
+        ),
+    ),
+    TipSection(
       titleRes = R.string.howto_section_other_apps,
       tips =
         listOf(

@@ -279,6 +279,17 @@
     <string name="howto_alt_body">Tap the alternatives button, then tap on any word to replace it. The model may provide some alternatives, otherwise, you can fill in your own. The rest of the sentence re-translates to match.</string>
     <string name="howto_voice_title">Change voice or speed</string>
     <string name="howto_voice_body">Long-press the play button to pick a different voice or adjust playback speed.</string>
+    <string name="howto_section_reading">Reading books</string>
+    <string name="howto_book_add_title">Add a book</string>
+    <string name="howto_book_add_body">Tap the book button at the top to open the Library, then tap \"Add PDF\" and choose your book.</string>
+    <string name="howto_book_read_title">Read and turn pages</string>
+    <string name="howto_book_read_body">Tap a book to open it. Scroll the page up, or tap the › button at the bottom, for the next page. The book opens where you left off.</string>
+    <string name="howto_book_translation_title">See the translation</string>
+    <string name="howto_book_translation_body">Tap \"View\" and choose Original, Translation or Both.</string>
+    <string name="howto_book_listen_title">Listen to the book</string>
+    <string name="howto_book_listen_body">Tap \"Read aloud\" to hear the page. Tap \"Pause\" to stop.</string>
+    <string name="howto_book_scan_title">Scan a document or handwriting</string>
+    <string name="howto_book_scan_body">In the Library, tap \"Scan\", choose Document or Handwriting, take photos of the pages, then tap \"Make PDF\".</string>
 
     <!-- feature row labels -->
     <string name="feature_translation">Translation</string>

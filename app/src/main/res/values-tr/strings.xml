@@ -245,6 +245,17 @@
     <string name="howto_alt_body">Alternatifler düğmesine, ardından değiştirmek istediğin herhangi bir kelimeye dokun. Model bazı alternatifler sunabilir, sunmazsa kendin yazabilirsin. Cümlenin geri kalanı uyması için yeniden çevrilir.</string>
     <string name="howto_voice_title">Sesi ya da hızı değiştir</string>
     <string name="howto_voice_body">Farklı bir ses seçmek ya da oynatma hızını ayarlamak için oynat düğmesine basılı tut.</string>
+    <string name="howto_section_reading">Kitap okuma</string>
+    <string name="howto_book_add_title">Kitap ekleyin</string>
+    <string name="howto_book_add_body">Üstteki kitap düğmesine dokunup Kitaplık\'ı açın. Sonra \"PDF ekle\"ye dokunup kitabınızı seçin.</string>
+    <string name="howto_book_read_title">Okuyun ve sayfa çevirin</string>
+    <string name="howto_book_read_body">Açmak için kitaba dokunun. Sonraki sayfa için sayfayı yukarı kaydırın ya da alttaki › düğmesine dokunun. Kitap kaldığınız yerden açılır.</string>
+    <string name="howto_book_translation_title">Çeviriyi görün</string>
+    <string name="howto_book_translation_body">\"Görünüm\"e dokunun. Orijinal, Çeviri ya da İkisi\'ni seçin.</string>
+    <string name="howto_book_listen_title">Kitabı dinleyin</string>
+    <string name="howto_book_listen_body">Sayfayı dinlemek için \"Sesli oku\"ya dokunun. Durdurmak için \"Duraklat\"a dokunun.</string>
+    <string name="howto_book_scan_title">Belge ya da el yazısı tarayın</string>
+    <string name="howto_book_scan_body">Kitaplık\'ta \"Tara\"ya dokunun. Belge ya da El yazısı\'nı seçin. Sayfaların fotoğrafını çekin, sonra \"PDF yap\"a dokunun.</string>
     <!-- feature row labels -->
     <string name="feature_translation">Çeviri</string>
     <string name="feature_dictionary">Sözlük</string>
