@@ -11,7 +11,9 @@ Latin reading written by an editor:
   - Arabic: the page title when it is in Arabic script, else the
     `{{l|ota|...}}` spellings under `Yazılışlar` (links unwrapped); a
     spelling with any character outside the Arabic script is dropped.
-  - Latin: the first argument of an `{{ota-...|reading}}` head template,
+  - Latin: the first `tr=` or non-Arabic positional argument of an
+    `{{ota-...|reading}}` head template before any inflection keyword
+    (`{{ota-ad|tr=zenb|plural|ذنوب|f1|tr=zünūb}}` reads `zenb`),
     `tr=` of a `{{başlık başı|ota|…}}` head or `{{Osmanlı Türkçesi
     okunuş|reading}}`; when the title is Latin and no template gives a
     reading, the title itself. Letter and affix heads (`harf`, `son ek`)
@@ -33,7 +35,10 @@ Latin reading written by an editor:
     syllable break the Arabic spelling does not have (`taal-lüm` for
     تعلم) and is dropped; `'l-` article hyphens and izafet hyphens stay.
   - Unsourced: `1` when the Ottoman section carries Vikisözlük's own
-    `{{düzenle|…|kaynaksız=e}}` mark (the entry cites no source).
+    `{{düzenle|…|kaynaksız=e}}` mark (the entry cites no source), or when
+    the reading's first letter cannot come from the spelling's first letter
+    (`نفرت` read `refret`; `_fits_spelling`). Merged rows with `1` are
+    unverified.
 The text is CC BY-SA 4.0; the pack that carries these rows takes the same
 licence (merge_sources.py).
 """
@@ -54,9 +59,11 @@ ARABIC_ONLY = re.compile(r"^[\u0600-\u06FF\uFB50-\uFDFF\uFE70-\uFEFF\u200C\u200D
 LATIN_LETTER = re.compile(r"[A-Za-zÇçĞğİıÖöŞşÜüÂâÎîÛû]")
 SECTION = re.compile(r"(?m)^==\s*(?:\[\[)?(Osmanlı Türkçesi|Osmanlıca)(?:\]\])?\s*==\s*$")
 LEVEL2 = re.compile(r"(?m)^==[^=].*==\s*$")
-# The reading is the first positional argument: `{{ota-eylem|baş=گلمك|gelmek}}`
-# reads `gelmek`, not the `baş=` spelling.
-HEAD = re.compile(r"\{\{\s*ota-[^|{}]*\|(?:\s*[^|{}=]*=[^|{}]*\|)*\s*([^|{}=]+?)\s*(?:\||\}\})")
+# An `ota-*` head template with its arguments (`_ota_head_reading` reads them).
+HEAD = re.compile(r"\{\{\s*ota-[^|{}]*(?:\|[^{}]*)?\}\}")
+# Positional arguments that start an inflection part (`plural|ذنوب|f1|tr=…`):
+# the head's own reading comes before them.
+HEAD_KEYWORD = re.compile(r"^(?:plural|pl|çoğul|ç\d*|f\d+|g\d*|head|sg|tekil)$")
 # Declension and conjugation tables repeat the reading; they start no sense.
 HEAD_NOT = re.compile(r"\{\{\s*ota-(?:[^|{}]*-tablo|çekim)\s*\|")
 HEAD_BASLIK = re.compile(r"\{\{\s*başlık başı\s*\|\s*ota\s*\|([^|{}]*)[^{}]*\}\}")
@@ -124,6 +131,41 @@ def _reading_for(spelling: str, reading: str) -> str:
     return reading.replace("-", "")
 
 
+# Latin letters a reading may start with, by the first letter of its Arabic
+# spelling (after `merge_sources.key_form`-style folding of Arabic kaf/ye).
+# A long vowel counts as its short one and `'` is skipped.
+VOWELS = "aeıioöuü"
+FIRST_LETTER = {
+    "ا": VOWELS, "آ": "a", "أ": VOWELS, "إ": "ie", "ع": VOWELS, "ء": VOWELS, "ئ": VOWELS + "y",
+    "ب": "bp", "پ": "p", "ت": "td", "ث": "s", "ج": "cç", "چ": "ç", "ح": "h", "خ": "h",
+    "د": "dt", "ذ": "z", "ر": "r", "ز": "z", "ژ": "j", "س": "s", "ش": "ş", "ص": "s",
+    "ض": "zd", "ط": "td", "ظ": "z", "غ": "gğ", "ف": "f", "ق": "k", "ك": "kgğn",
+    "ک": "kgğn", "گ": "g", "ڭ": "kgn", "ل": "l", "م": "m", "ن": "n", "و": "vouöü",
+    "ه": "he", "ة": "h", "ی": "yiı", "ي": "yiı", "ى": "yiı",
+}
+PLAIN_VOWEL = str.maketrans("âîû", "aiu")
+
+
+def _fits_spelling(spelling: str, reading: str) -> bool:
+    """Whether every comma-separated variant of `reading` can be read from
+    `spelling` by its first letter: word by word (space-separated) when
+    both have the same number of words, else the first word only. A word
+    with the article `ال` assimilates (`ümmü'l-habâis`), so it is not
+    checked; a first letter outside `FIRST_LETTER` passes."""
+    arabic = spelling.split()
+    for variant in reading.split(","):
+        latin = variant.lower().translate(PLAIN_VOWEL).split()
+        pairs = list(zip(arabic, latin)) if len(arabic) == len(latin) else list(zip(arabic[:1], latin[:1]))
+        for a, l in pairs:
+            letters = [c for c in a if c in FIRST_LETTER]
+            first = l.lstrip("'")[:1]
+            if a.startswith("ال") or not letters or not first:
+                continue
+            if first not in FIRST_LETTER[letters[0]]:
+                return False
+    return True
+
+
 def _origin(text: str) -> str:
     """Origin of the first etymology template in `text`: `{{köken|ar|…}}`,
     `{{k|dil=ota|fa}}`, `{{kökenli|ota|ar|…}}`, `{{devralınan|ota|trk-pro|…}}`
@@ -148,14 +190,37 @@ def _segments(body: str) -> list[str]:
     return [body[: starts[0]]] + [body[a:b] for a, b in zip(starts, starts[1:] + [len(body)])]
 
 
+def _ota_head_reading(template: str) -> str:
+    """Reading of an `ota-*` head template: the first `tr=` or the first
+    positional argument that is not in Arabic script, whichever comes first,
+    read up to the first inflection keyword (`plural`, `f1`, …), after which
+    `tr=` belongs to an inflected form. Other named arguments (`baş=`,
+    `pl=`) are skipped. Empty when the head gives no reading."""
+    for arg in template.strip("{}").split("|")[1:]:
+        name, eq, value = arg.partition("=")
+        if eq:
+            if name.strip() == "tr" and value.strip():
+                return value.strip()
+            continue
+        arg = arg.strip()
+        if not arg or ARABIC.search(arg):
+            continue
+        if HEAD_KEYWORD.match(arg):
+            break
+        return arg
+    return ""
+
+
 def _head_reading(line: str) -> tuple[str, bool] | None:
     """(reading, skip) of a head template on `line`: `{{ota-ad|reading}}`,
-    `{{başlık başı|ota|pos|tr=reading}}` or `{{Osmanlı Türkçesi okunuş|…}}`.
-    `skip` marks a letter or affix head, whose definitions are no word
-    meaning. `None` when the line has no head template."""
+    `{{ota-ad|tr=reading|plural|…}}`, `{{başlık başı|ota|pos|tr=reading}}`
+    or `{{Osmanlı Türkçesi okunuş|…}}`. `skip` marks a letter or affix
+    head, whose definitions are no word meaning. `None` when the line has
+    no head template; an empty reading when the head gives none (its
+    definitions then belong to no reading)."""
     m = HEAD.search(line)
     if m and not HEAD_NOT.match(m.group(0)):
-        return m.group(1), False
+        return _ota_head_reading(m.group(0)), False
     m = HEAD_BASLIK.search(line)
     if m:
         tr = re.search(r"\|\s*tr\s*=\s*([^|{}]+)", m.group(0))
@@ -233,7 +298,7 @@ def parse_page(title: str, text: str) -> list[dict]:
         readings = [{"latin": latin, "defs": defs, "origin": _origin(body)}] if latin else []
     return [
         {"arabic": s, "latin": _reading_for(s, r["latin"]), "gloss": "; ".join(r["defs"]),
-         "origin": r["origin"], "unsourced": unsourced}
+         "origin": r["origin"], "unsourced": unsourced if _fits_spelling(s, r["latin"]) else "1"}
         for r in readings
         for s in spellings
     ]

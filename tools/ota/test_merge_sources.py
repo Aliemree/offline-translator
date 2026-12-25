@@ -752,7 +752,7 @@ def test_unsourced_wiktionary_rows_are_unverified():
     keys = by_key(merge_closed(rows, closed=[]))
     assert [e.unverified for e in keys["کتاب"]] == [True]
     assert [e.unverified for e in keys["در"]] == [False, False]
-    assert merge_closed(rows, closed=[]).counts["unverified_wiktionary"] == 1
+    assert merge_closed(rows, closed=[]).counts["unverified_wiktionary_entries"] == 1
 
 
 def test_closed_class_word_keeps_dictionary_reading_as_second_record(tmp_path):
@@ -841,3 +841,79 @@ def test_no_langid_means_no_model_entry(tmp_path):
     pack = json.loads((tmp_path / "sources.json").read_text(encoding="utf-8"))
     assert "langid.bin" not in pack["extraFiles"]
     assert "langidScale" not in pack
+
+
+def test_merged_record_harmony_covers_every_variant():
+    """The harmony field of a merged record is computed over all of its
+    comma-separated readings: `ده` "de,da" carries no harmony, so the
+    suffix analyser does not force front suffixes on "da"."""
+    keys = by_key(merge_closed())
+    assert keys["ده"][0].latin == "de,da"
+    assert keys["ده"][0].harmony == ""
+    assert keys["بو"][0].harmony == "BACK"
+
+
+def _ota(title: str, heads: str) -> list[dict]:
+    return pw.parse_page(title, "==Osmanlı Türkçesi==\n===Ad===\n" + heads)
+
+
+def test_named_tr_is_the_head_reading():
+    """`tr=` before the inflection keywords is the head's reading; Arabic
+    positional arguments and keywords such as `plural`/`f1` are not."""
+    rows = _ota("ذنب", "{{ota-ad|tr=zenb|plural|ذنوب|f1|tr=zünūb}}\n# günah\n")
+    assert [(r["latin"], r["gloss"]) for r in rows] == [("zenb", "günah")]
+    rows = _ota("ذنوب", "{{ota-ad|ذنوب|tr=zünûb}}\n# günahlar\n")
+    assert [r["latin"] for r in rows] == ["zünûb"]
+    assert [r["latin"] for r in _ota("قلم", "{{ota-ad|kalem|plural|اقلام}}\n# kalem\n")] == ["kalem"]
+    assert [r["latin"] for r in _ota("عظم", "{{ota-ad|azim|pl=عظام}}\n# kemik\n")] == ["azim"]
+    assert [r["latin"] for r in _ota("وهاب", "{{ota-özel ad|tr=vehhâb}}\n# Allah\n")] == ["vehhâb"]
+
+
+def test_head_with_only_named_reading_starts_its_own_block():
+    """`{{ota-sıfat|tr=…}}` is a head: its definitions belong to its own
+    reading, not to the previous head's."""
+    rows = _ota("کبیر", "{{ota-ad|kebîr}}\n# büyüklük\n===Sıfat===\n{{ota-sıfat|tr=kibr}}\n# büyük\n")
+    assert sorted((r["latin"], r["gloss"]) for r in rows) == [("kebîr", "büyüklük"), ("kibr", "büyük")]
+    # A head with no reading at all ends the previous block too.
+    rows = _ota("کبیر", "{{ota-ad|kebîr}}\n# büyüklük\n{{ota-sıfat|ذنوب}}\n# başka\n")
+    assert [(r["latin"], r["gloss"]) for r in rows] == [("kebîr", "büyüklük")]
+
+
+@pytest.mark.parametrize("title,reading,unverified", [
+    ("نفرت", "refret", True),
+    ("عابرات", "bagza", True),
+    ("قوز", "hazân", True),
+    ("نفرت", "nefret", False),
+    ("عشق", "aşk", False),
+    ("ادب", "edeb", False),
+    ("قلم", "kalem", False),
+    ("کوزل", "güzel", False),
+    ("ثمره", "semere", False),
+    ("ضرر", "zarar", False),
+    ("ایچون", "içün", False),
+    ("و", "ve", False),
+    ("سیه چاک", "siyeh çâk", False),
+    ("سیه چاک", "neçâk", True),
+    ("ام الخبائث", "ümmü'l-habâis", False),
+    ("الصحابة", "Sahabe", False),
+    ("اختر دنباله دار", "ahter-i dünbâledâr", False),
+    ("روم\u200cایلی", "Rumeli, Rumili", False),
+    ("نفرت", "nefret, refret", True),
+])
+def test_reading_that_does_not_fit_the_spelling_is_unverified(title, reading, unverified):
+    """A reading whose first letter cannot come from the spelling's first
+    letter (word by word when both have the same number of words) is marked
+    unverified, even on a sourced page."""
+    rows = _ota(title, "{{ota-ad|" + reading + "}}\n# anlam\n")
+    assert [r["unsourced"] for r in rows] == ["1" if unverified else "0"]
+
+
+def test_unverified_share_counts_entries_and_phrases_with_their_own_totals():
+    rows = [
+        {"arabic": "کتاب", "latin": "kitâb", "gloss": "kitap", "origin": "AR", "unsourced": "1"},
+        {"arabic": "قلم", "latin": "kalem", "gloss": "kalem", "origin": "AR", "unsourced": "0"},
+        {"arabic": "اخذ و عطا", "latin": "ahz u atâ", "gloss": "alışveriş", "origin": "AR", "unsourced": "1"},
+    ]
+    c = merge_closed(rows, closed=[]).counts
+    assert (c["unverified_wiktionary_entries"], c["wiktionary_entries"]) == (1, 2)
+    assert (c["unverified_wiktionary_phrases"], c["wiktionary_phrases"]) == (1, 1)
