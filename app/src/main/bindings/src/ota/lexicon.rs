@@ -15,6 +15,11 @@
 //! LICENSES/…      optional licence and attribution texts
 //! ```
 //!
+//! Keys are [`pack_key`] forms of the headword: [`key_form`] after folding
+//! presentation forms, the izafet hamza (`ۀ`, `هٔ` → `ه`), hamza on alef
+//! (`أ`, `إ`, `ٱ` → `ا`) and sağır kef (`ڭ`, `ݣ` → `ک`). Lookups fold the
+//! same way and then try fallbacks (see [`Lexicon::records`]).
+//!
 //! All integers are little-endian, texts are UTF-8 with a `u16` byte length,
 //! arrays carry a `u8` item count. A minor version may only append fields to
 //! the end of a record; this reader skips them. An unknown major version is
@@ -26,10 +31,11 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
+use fst::raw::{Fst, Node, Output};
 use fst::{Map, MapBuilder, Streamer};
 use sha2::{Digest, Sha256};
 
-use super::normalize::key_form;
+use super::normalize::{fold_presentation_forms, key_form};
 
 /// Major format version this reader understands.
 pub const FORMAT_MAJOR: u16 = 1;
@@ -40,6 +46,15 @@ pub const FORMAT_MINOR: u16 = 0;
 pub const MAX_OPEN_BYTES: usize = 15 * 1024 * 1024;
 /// Most `modern` equivalents per record.
 pub const MAX_MODERN: usize = 3;
+/// Most words in one fixed phrase. Lookup cost grows with this length, so
+/// the writer refuses longer phrases and the reader refuses a pack that
+/// holds one.
+pub const MAX_PHRASE_WORDS: usize = 8;
+/// Most files a manifest may list.
+pub const MAX_PACK_FILES: usize = 64;
+/// Most `ک`/`گ` letters in a word for which [`Lexicon::records`] tries the
+/// other letter; each one doubles the number of lookups.
+const MAX_KAF_VARIANTS: usize = 4;
 
 pub const MANIFEST: &str = "manifest.json";
 pub const RECORDS: &str = "records.bin";
@@ -161,7 +176,7 @@ pub struct Lexicon {
     phrases: Map<Vec<u8>>,
     max_phrase_words: usize,
     suffixes: Vec<Suffix>,
-    langid: Option<PathBuf>,
+    langid: Option<(PathBuf, String)>,
     memory_bytes: usize,
 }
 
@@ -171,151 +186,57 @@ impl Lexicon {
     /// every file is read once and parsed from those same bytes. Nothing is
     /// kept open: deleting the pack afterwards does not affect this value.
     pub fn open(dir: &Path) -> Result<Lexicon, OtaError> {
-        let manifest_bytes = read_bounded(&dir.join(MANIFEST), MAX_MANIFEST_BYTES)?;
-        let manifest: serde_json::Value = serde_json::from_slice(&manifest_bytes)
-            .map_err(|_| corrupt("manifest.json is not JSON"))?;
-        let format = manifest
-            .get("formatVersion")
-            .and_then(serde_json::Value::as_str)
-            .ok_or_else(|| corrupt("manifest.json has no formatVersion"))?;
-        if format.split('.').next() != Some("1") {
-            return Err(OtaError::PackVersion {
-                found: format.to_string(),
-            });
-        }
-        let version = manifest
-            .get("version")
-            .and_then(serde_json::Value::as_str)
-            .ok_or_else(|| corrupt("manifest.json has no version"))?
-            .to_string();
-        let sources = manifest
-            .get("sources")
-            .and_then(serde_json::Value::as_array)
-            .ok_or_else(|| corrupt("manifest.json has no sources"))?
-            .iter()
-            .map(|s| {
-                s.get("name")
-                    .and_then(serde_json::Value::as_str)
-                    .map(str::to_string)
-                    .ok_or_else(|| corrupt("a source has no name"))
-            })
-            .collect::<Result<Vec<String>, OtaError>>()?;
-        if sources.len() > 256 {
-            return Err(corrupt("more than 256 sources"));
-        }
-        let files = manifest
-            .get("files")
-            .and_then(serde_json::Value::as_object)
-            .ok_or_else(|| corrupt("manifest.json has no file list"))?;
-        for required in [RECORDS, FORMS, PHRASES, SUFFIXES] {
-            if !files.contains_key(required) {
-                return Err(corrupt(&format!("manifest.json does not list {required}")));
-            }
-        }
-
-        let mut core: BTreeMap<&str, Vec<u8>> = BTreeMap::new();
-        let mut held = 0usize;
-        for (name, entry) in files {
-            if !is_safe_name(name) {
-                return Err(corrupt("manifest.json lists a file outside the pack"));
-            }
-            let size = entry
-                .get("size")
-                .and_then(serde_json::Value::as_u64)
-                .ok_or_else(|| corrupt("a file entry has no size"))?;
-            let digest = entry
-                .get("sha256")
-                .and_then(serde_json::Value::as_str)
-                .ok_or_else(|| corrupt("a file entry has no sha256"))?;
-            if size > MAX_OPEN_BYTES as u64 {
-                return Err(corrupt("a pack file is larger than the open limit"));
-            }
-            let bytes = read_bounded(&dir.join(name), size)?;
-            if bytes.len() as u64 != size || sha256_hex(&bytes) != digest.to_ascii_lowercase() {
-                return Err(corrupt(&format!("{name} does not match manifest.json")));
-            }
-            if let Some(core_name) = [RECORDS, FORMS, PHRASES, SUFFIXES]
-                .into_iter()
-                .find(|c| *c == name)
-            {
-                held += bytes.len();
-                if held > MAX_OPEN_BYTES {
-                    return Err(corrupt("pack needs more than 15 MB when open"));
-                }
-                core.insert(core_name, bytes);
-            }
-        }
-        let langid = files.contains_key(LANGID).then(|| dir.join(LANGID));
-        let mut take = |name: &str| core.remove(name).unwrap_or_default();
-
-        let (records, record_bytes) = decode_records(&take(RECORDS))?;
-        let forms = open_map(take(FORMS), FORMS, records.len())?;
-        let phrases = open_map(take(PHRASES), PHRASES, records.len())?;
-        let max_phrase_words = longest_phrase(&phrases)?;
-        let suffix_text =
-            String::from_utf8(take(SUFFIXES)).map_err(|_| corrupt("suffixes.tsv is not UTF-8"))?;
-        let suffixes = parse_suffixes(&suffix_text)?;
-        if records
-            .iter()
-            .flat_map(|r| &r.source_ids)
-            .any(|&id| usize::from(id) >= sources.len())
-        {
-            return Err(corrupt("a record names a source the manifest lacks"));
-        }
-
-        let suffix_bytes: usize = suffixes
-            .iter()
-            .map(|s| {
-                std::mem::size_of::<Suffix>()
-                    + s.arabic.len()
-                    + s.latin
-                        .iter()
-                        .map(|l| STRING_OVERHEAD + l.len())
-                        .sum::<usize>()
-                    + s.after.len()
-            })
-            .sum();
-        let memory_bytes = record_bytes
-            + forms.as_fst().as_bytes().len()
-            + phrases.as_fst().as_bytes().len()
-            + suffix_bytes;
-        if memory_bytes > MAX_OPEN_BYTES {
-            return Err(corrupt("pack needs more than 15 MB when open"));
-        }
-        Ok(Lexicon {
-            version,
-            sources,
-            records,
-            forms,
-            phrases,
-            max_phrase_words,
-            suffixes,
-            langid,
-            memory_bytes,
-        })
+        open_with_limit(dir, MAX_OPEN_BYTES)
     }
 
-    /// Records of one word, after [`key_form`]; empty when the word is not
-    /// in the pack.
+    /// Records of one word; empty when the word is not in the pack. The
+    /// word is looked up as its [`pack_key`]; when that misses, the lookup
+    /// tries, in this order and keeping the first hit: the key without a
+    /// word-final izafet `ئ`, then each `ک` read as `گ` and each `گ` as `ک`
+    /// (print often writes gaf as kaf; at most [`MAX_KAF_VARIANTS`] letters
+    /// vary). An exact key always wins over a fallback.
     pub fn records(&self, form: &str) -> &[LexRecord] {
-        self.forms
-            .get(key_form(form))
+        let key = pack_key(form);
+        if let Some(v) = self.forms.get(&key) {
+            return self.range(v);
+        }
+        let mut bases = vec![key.clone()];
+        if let Some(stem) = strip_izafet_yeh(&key) {
+            if let Some(v) = self.forms.get(stem) {
+                return self.range(v);
+            }
+            bases.push(stem.to_string());
+        }
+        bases
+            .iter()
+            .flat_map(|b| kaf_variants(b))
+            .find_map(|k| self.forms.get(k))
             .map_or(&[], |v| self.range(v))
     }
 
     /// Longest fixed phrase that starts at `forms[0]`: its word count and
-    /// records. Phrases have two words or more.
+    /// records. Phrases have two to [`MAX_PHRASE_WORDS`] words. Each word is
+    /// matched as its [`pack_key`] or, failing that, without a word-final
+    /// izafet `ئ`; the `ک` fallback of [`Lexicon::records`] is not tried.
+    /// The FST is walked word by word, so the cost is linear in the words
+    /// read and no prefix is joined twice.
     pub fn phrase(&self, forms: &[&str]) -> Option<(usize, &[LexRecord])> {
         let longest = forms.len().min(self.max_phrase_words);
         if longest < 2 {
             return None;
         }
-        let keys: Vec<String> = forms[..longest].iter().map(|f| key_form(f)).collect();
-        (2..=longest).rev().find_map(|n| {
-            self.phrases
-                .get(keys[..n].join(" "))
-                .map(|v| (n, self.range(v)))
-        })
+        let words: Vec<Vec<String>> = forms[..longest]
+            .iter()
+            .map(|f| {
+                let key = pack_key(f);
+                let stem = strip_izafet_yeh(&key).map(str::to_string);
+                std::iter::once(key).chain(stem).collect()
+            })
+            .collect();
+        let fst = self.phrases.as_fst();
+        let mut best: Option<(usize, u64)> = None;
+        walk_phrase(fst, fst.root(), Output::zero(), &words, 0, &mut best);
+        best.map(|(n, v)| (n, self.range(v)))
     }
 
     pub fn suffixes(&self) -> &[Suffix] {
@@ -332,13 +253,21 @@ impl Lexicon {
         &self.version
     }
 
-    /// Path of `langid.bin` when the manifest lists it (its digest was
-    /// checked by [`Lexicon::open`]).
+    /// Path of `langid.bin` when the manifest lists it. [`Lexicon::open`]
+    /// checked its digest, but the file is read later and may have changed
+    /// since: its reader must compare it with [`Lexicon::langid_sha256`]
+    /// (or check every length and bound itself) before trusting it.
     pub fn langid_path(&self) -> Option<PathBuf> {
-        self.langid.clone()
+        self.langid.as_ref().map(|(path, _)| path.clone())
     }
 
-    /// Estimated heap held by this value; at most [`MAX_OPEN_BYTES`].
+    /// Lower-case hex SHA-256 the manifest lists for `langid.bin`.
+    pub fn langid_sha256(&self) -> Option<&str> {
+        self.langid.as_ref().map(|(_, digest)| digest.as_str())
+    }
+
+    /// Estimated heap held by this value: every allocation's capacity,
+    /// rounded up to [`HEAP_GRAIN`] bytes; at most [`MAX_OPEN_BYTES`].
     pub fn memory_bytes(&self) -> usize {
         self.memory_bytes
     }
@@ -351,15 +280,168 @@ impl Lexicon {
     }
 }
 
+/// [`Lexicon::open`] with `limit` in place of [`MAX_OPEN_BYTES`]. The limit
+/// bounds both the heap the open value keeps and the peak while opening:
+/// the core files' bytes plus the records decoded from them.
+fn open_with_limit(dir: &Path, limit: usize) -> Result<Lexicon, OtaError> {
+    let manifest_bytes = read_bounded(&dir.join(MANIFEST), MAX_MANIFEST_BYTES)?;
+    let manifest: serde_json::Value = serde_json::from_slice(&manifest_bytes)
+        .map_err(|_| corrupt("manifest.json is not JSON"))?;
+    let format = manifest
+        .get("formatVersion")
+        .and_then(serde_json::Value::as_str)
+        .ok_or_else(|| corrupt("manifest.json has no formatVersion"))?;
+    if format.split('.').next() != Some("1") {
+        return Err(OtaError::PackVersion {
+            found: format.to_string(),
+        });
+    }
+    let version = manifest
+        .get("version")
+        .and_then(serde_json::Value::as_str)
+        .ok_or_else(|| corrupt("manifest.json has no version"))?
+        .to_string();
+    let sources = manifest
+        .get("sources")
+        .and_then(serde_json::Value::as_array)
+        .ok_or_else(|| corrupt("manifest.json has no sources"))?
+        .iter()
+        .map(|s| {
+            s.get("name")
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_string)
+                .ok_or_else(|| corrupt("a source has no name"))
+        })
+        .collect::<Result<Vec<String>, OtaError>>()?;
+    if sources.len() > 256 {
+        return Err(corrupt("more than 256 sources"));
+    }
+    let files = manifest
+        .get("files")
+        .and_then(serde_json::Value::as_object)
+        .ok_or_else(|| corrupt("manifest.json has no file list"))?;
+    for required in [RECORDS, FORMS, PHRASES, SUFFIXES] {
+        if !files.contains_key(required) {
+            return Err(corrupt(&format!("manifest.json does not list {required}")));
+        }
+    }
+    if files.len() > MAX_PACK_FILES {
+        return Err(corrupt("manifest.json lists too many files"));
+    }
+
+    let mut core: BTreeMap<&str, Vec<u8>> = BTreeMap::new();
+    let mut held = 0usize;
+    for (name, entry) in files {
+        if !is_safe_name(name) {
+            return Err(corrupt("manifest.json lists a file outside the pack"));
+        }
+        let size = entry
+            .get("size")
+            .and_then(serde_json::Value::as_u64)
+            .ok_or_else(|| corrupt("a file entry has no size"))?;
+        let digest = entry
+            .get("sha256")
+            .and_then(serde_json::Value::as_str)
+            .ok_or_else(|| corrupt("a file entry has no sha256"))?;
+        if size > MAX_OPEN_BYTES as u64 {
+            return Err(corrupt("a pack file is larger than the open limit"));
+        }
+        let mismatch = || corrupt(&format!("{name} does not match manifest.json"));
+        let expected = digest.to_ascii_lowercase();
+        let Some(core_name) = [RECORDS, FORMS, PHRASES, SUFFIXES]
+            .into_iter()
+            .find(|c| *c == name)
+        else {
+            // Licence texts and langid.bin are only checked here; hashing
+            // them in chunks keeps them out of memory.
+            if hash_bounded(&dir.join(name), size)? != (size, expected) {
+                return Err(mismatch());
+            }
+            continue;
+        };
+        held += usize::try_from(size).unwrap_or(usize::MAX);
+        if held > limit {
+            return Err(too_big());
+        }
+        let bytes = read_bounded(&dir.join(name), size)?;
+        if bytes.len() as u64 != size || sha256_hex(&bytes) != expected {
+            return Err(mismatch());
+        }
+        core.insert(core_name, bytes);
+    }
+    let langid = files
+        .get(LANGID)
+        .and_then(|e| e.get("sha256"))
+        .and_then(serde_json::Value::as_str)
+        .map(|d| (dir.join(LANGID), d.to_ascii_lowercase()));
+    let mut take = |name: &str| core.remove(name).unwrap_or_default();
+
+    // records.bin is held while its records are decoded, beside the other
+    // core files, so the decoded heap may use what the files leave over.
+    let records_bin = take(RECORDS);
+    let (records, record_bytes) = decode_records(&records_bin, limit - held)?;
+    drop(records_bin);
+    let forms = open_map(take(FORMS), FORMS, records.len())?;
+    let phrases = open_map(take(PHRASES), PHRASES, records.len())?;
+    let max_phrase_words = longest_phrase(&phrases)?;
+    if max_phrase_words > MAX_PHRASE_WORDS {
+        return Err(corrupt("phrases.fst holds a phrase longer than the limit"));
+    }
+    let suffix_text =
+        String::from_utf8(take(SUFFIXES)).map_err(|_| corrupt("suffixes.tsv is not UTF-8"))?;
+    let suffixes = parse_suffixes(&suffix_text)?;
+    if records
+        .iter()
+        .flat_map(|r| &r.source_ids)
+        .any(|&id| usize::from(id) >= sources.len())
+    {
+        return Err(corrupt("a record names a source the manifest lacks"));
+    }
+
+    let suffix_bytes: usize = heap_block(suffixes.capacity() * std::mem::size_of::<Suffix>())
+        + suffixes
+            .iter()
+            .map(|s| {
+                heap_block(s.arabic.capacity())
+                    + vec_heap(&s.latin)
+                    + heap_block(s.after.capacity())
+            })
+            .sum::<usize>();
+    let memory_bytes = record_bytes
+        + heap_block(forms.as_fst().as_bytes().len())
+        + heap_block(phrases.as_fst().as_bytes().len())
+        + suffix_bytes
+        + vec_heap(&sources)
+        + heap_block(version.capacity())
+        + langid.as_ref().map_or(0, |(path, digest)| {
+            heap_block(path.capacity()) + heap_block(digest.capacity())
+        });
+    if memory_bytes > limit {
+        return Err(too_big());
+    }
+    Ok(Lexicon {
+        version,
+        sources,
+        records,
+        forms,
+        phrases,
+        max_phrase_words,
+        suffixes,
+        langid,
+        memory_bytes,
+    })
+}
+
 /// Writes a pack to `out` (created if missing). `entries` are keyed by word
-/// and `phrases` by their words; both go through [`key_form`]. Records of
+/// and `phrases` by their words; both go through [`pack_key`]. Records of
 /// one key keep their input order and lie next to each other in
 /// `records.bin`; keys are written in byte order. The same input always
 /// yields the same bytes: nothing reads the clock or iterates a hash map.
 /// Input the format cannot hold (over-long texts, more than 255 items or
-/// records per key, a one-word phrase, an unknown source id, an invalid
-/// suffix row, a file name outside the pack) is refused with
-/// `InvalidInput` before anything is written.
+/// records per key, a one-word phrase or one over [`MAX_PHRASE_WORDS`], a
+/// record without a Latin reading or with an empty `latin`/`modern` item, an
+/// unknown source id, an invalid suffix row, a file name outside the pack)
+/// is refused with `InvalidInput` before anything is written.
 pub fn write_pack(
     entries: &[(String, LexRecord)],
     phrases: &[(Vec<String>, LexRecord)],
@@ -369,7 +451,7 @@ pub fn write_pack(
 ) -> io::Result<()> {
     let mut forms: BTreeMap<String, Vec<&LexRecord>> = BTreeMap::new();
     for (word, record) in entries {
-        let key = key_form(word);
+        let key = pack_key(word);
         if key.is_empty() || key.contains(char::is_whitespace) {
             return Err(invalid(&format!(
                 "entry key {word:?} is empty or has a space"
@@ -379,13 +461,15 @@ pub fn write_pack(
     }
     let mut phrase_keys: BTreeMap<String, Vec<&LexRecord>> = BTreeMap::new();
     for (words, record) in phrases {
-        let keys: Vec<String> = words.iter().map(|w| key_form(w)).collect();
-        if keys.len() < 2
+        let keys: Vec<String> = words.iter().map(|w| pack_key(w)).collect();
+        if !(2..=MAX_PHRASE_WORDS).contains(&keys.len())
             || keys
                 .iter()
                 .any(|k| k.is_empty() || k.contains(char::is_whitespace))
         {
-            return Err(invalid("a phrase needs two or more words without spaces"));
+            return Err(invalid(&format!(
+                "a phrase needs 2 to {MAX_PHRASE_WORDS} words without spaces"
+            )));
         }
         phrase_keys.entry(keys.join(" ")).or_default().push(record);
     }
@@ -401,9 +485,15 @@ pub fn write_pack(
         {
             return Err(invalid("a record names a source the manifest lacks"));
         }
+        if let Some(reason) = reading_problem(&record.latin, &record.modern) {
+            return Err(invalid(reason));
+        }
     }
     if manifest.sources.len() > 256 {
         return Err(invalid("more than 256 sources"));
+    }
+    if manifest.extra_files.len() + 4 > MAX_PACK_FILES {
+        return Err(invalid("too many extra files"));
     }
     let suffix_text = render_suffixes(suffixes)?;
     let mut extra: Vec<(&str, Vec<u8>)> = Vec::new();
@@ -479,7 +569,7 @@ pub fn write_pack(
 /// Decodes a whole `records.bin`. Exposed for tools and tests; the reader
 /// uses it through [`Lexicon::open`].
 pub fn parse_records(bytes: &[u8]) -> Result<Vec<LexRecord>, OtaError> {
-    decode_records(bytes).map(|(records, _)| records)
+    decode_records(bytes, MAX_OPEN_BYTES).map(|(records, _)| records)
 }
 
 /// Parses `suffixes.tsv`: a header line, then one suffix per non-empty
@@ -526,8 +616,143 @@ pub fn parse_suffixes(text: &str) -> Result<Vec<Suffix>, OtaError> {
     Ok(out)
 }
 
-/// Heap of one `String` beside its bytes, for the open-memory estimate.
-const STRING_OVERHEAD: usize = std::mem::size_of::<String>();
+/// Granule the open-memory estimate rounds every heap block up to. Common
+/// allocators (jemalloc, Scudo, macOS malloc) hand out small blocks in
+/// 16-byte steps; larger size classes waste more, which this does not count.
+pub const HEAP_GRAIN: usize = 16;
+
+/// Key a headword is stored under and a looked-up word is searched as:
+/// [`key_form`] of the word with presentation forms folded, then the izafet
+/// hamza (`ۀ`, which `key_form` makes from `هٔ`) as `ه`, hamza on alef
+/// (`أ`, `إ`, wasla `ٱ`) as `ا`, and sağır kef (`ڭ`, `ݣ`) as `ک`. Ottoman
+/// print and OCR use these forms of the same word, while the dictionaries
+/// list the plain one; sağır kef is a dotted kef that print mostly omits.
+pub fn pack_key(word: &str) -> String {
+    key_form(&fold_presentation_forms(word))
+        .chars()
+        .map(|c| match c {
+            '\u{06C0}' => '\u{0647}',
+            '\u{0623}' | '\u{0625}' | '\u{0671}' => '\u{0627}',
+            '\u{06AD}' | '\u{0763}' => '\u{06A9}',
+            c => c,
+        })
+        .collect()
+}
+
+/// `key` without a word-final `ئ`, the izafet mark after a long vowel
+/// (`دریائ` → `دریا`); `None` when nothing would be left but one letter.
+fn strip_izafet_yeh(key: &str) -> Option<&str> {
+    key.strip_suffix('\u{0626}')
+        .filter(|stem| stem.chars().nth(1).is_some())
+}
+
+/// Every spelling of `key` with each `ک` or `گ` swapped or kept, except
+/// `key` itself, fewest swaps first; empty when `key` has none of them or
+/// more than [`MAX_KAF_VARIANTS`].
+fn kaf_variants(key: &str) -> Vec<String> {
+    const KAF: char = '\u{06A9}';
+    const GAF: char = '\u{06AF}';
+    let chars: Vec<char> = key.chars().collect();
+    let at: Vec<usize> = (0..chars.len())
+        .filter(|&i| chars[i] == KAF || chars[i] == GAF)
+        .collect();
+    if at.is_empty() || at.len() > MAX_KAF_VARIANTS {
+        return Vec::new();
+    }
+    let mut masks: Vec<u32> = (1..1u32 << at.len()).collect();
+    masks.sort_by_key(|m| (m.count_ones(), *m));
+    masks
+        .into_iter()
+        .map(|mask| {
+            let mut out = chars.clone();
+            for (bit, &i) in at.iter().enumerate() {
+                if mask & (1 << bit) != 0 {
+                    out[i] = if out[i] == KAF { GAF } else { KAF };
+                }
+            }
+            out.into_iter().collect()
+        })
+        .collect()
+}
+
+/// Follows `bytes` from `node`; `None` when the FST has no such path.
+fn follow<'f>(
+    fst: &'f Fst<Vec<u8>>,
+    mut node: Node<'f>,
+    mut out: Output,
+    bytes: &[u8],
+) -> Option<(Node<'f>, Output)> {
+    for &b in bytes {
+        let t = node.transition(node.find_input(b)?);
+        out = out.cat(t.out);
+        node = fst.node(t.addr);
+    }
+    Some((node, out))
+}
+
+/// Depth-first walk of `phrases.fst` from word `i`: each word is one of its
+/// candidate keys, words are joined by one space. Keeps in `best` the most
+/// words (two or more) that end on a final state, and the first such match
+/// found for that count.
+fn walk_phrase<'f>(
+    fst: &'f Fst<Vec<u8>>,
+    node: Node<'f>,
+    out: Output,
+    words: &[Vec<String>],
+    i: usize,
+    best: &mut Option<(usize, u64)>,
+) {
+    for candidate in &words[i] {
+        let start = if i == 0 {
+            Some((node, out))
+        } else {
+            follow(fst, node, out, b" ")
+        };
+        let Some((next, next_out)) =
+            start.and_then(|(n, o)| follow(fst, n, o, candidate.as_bytes()))
+        else {
+            continue;
+        };
+        let n = i + 1;
+        if n >= 2 && next.is_final() && best.is_none_or(|(b, _)| n > b) {
+            *best = Some((n, next_out.cat(next.final_output()).value()));
+        }
+        if n < words.len() {
+            walk_phrase(fst, next, next_out, words, n, best);
+        }
+    }
+}
+
+/// Heap the allocator hands out for a block of `bytes`.
+fn heap_block(bytes: usize) -> usize {
+    if bytes == 0 {
+        0
+    } else {
+        bytes.next_multiple_of(HEAP_GRAIN)
+    }
+}
+
+/// Heap of a `Vec<String>`: its buffer and every string's buffer.
+fn vec_heap(v: &Vec<String>) -> usize {
+    heap_block(v.capacity() * std::mem::size_of::<String>())
+        + v.iter().map(|s| heap_block(s.capacity())).sum::<usize>()
+}
+
+/// Why a record's readings cannot be used: no Latin reading, or an empty
+/// item that a consumer would show as an empty word.
+fn reading_problem(latin: &[String], modern: &[String]) -> Option<&'static str> {
+    if latin.is_empty() {
+        Some("a record has no Latin reading")
+    } else if latin.iter().chain(modern).any(String::is_empty) {
+        Some("a record has an empty Latin or modern item")
+    } else {
+        None
+    }
+}
+
+fn too_big() -> OtaError {
+    corrupt("pack needs more than 15 MB when open")
+}
 
 fn corrupt(reason: &str) -> OtaError {
     OtaError::PackCorrupt {
@@ -558,6 +783,35 @@ fn is_safe_name(name: &str) -> bool {
         && name
             .split('/')
             .all(|c| !c.is_empty() && c != "." && c != "..")
+}
+
+/// Byte count and lower-case hex SHA-256 of at most `limit + 1` bytes of
+/// `path`, read in 64 KiB chunks.
+fn hash_bounded(path: &Path, limit: u64) -> Result<(u64, String), OtaError> {
+    use std::fmt::Write as _;
+    use std::io::Read as _;
+    let io_err = |e: io::Error| OtaError::Io {
+        reason: e.kind().to_string(),
+    };
+    let mut file = fs::File::open(path)
+        .map_err(io_err)?
+        .take(limit.saturating_add(1));
+    let mut hasher = Sha256::new();
+    let mut buf = vec![0u8; 64 * 1024];
+    let mut total = 0u64;
+    loop {
+        let n = file.read(&mut buf).map_err(io_err)?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buf[..n]);
+        total += n as u64;
+    }
+    let hex = hasher.finalize().iter().fold(String::new(), |mut s, b| {
+        let _ = write!(s, "{b:02x}");
+        s
+    });
+    Ok((total, hex))
 }
 
 /// Reads at most `limit` bytes; a longer file is damaged, not truncated.
@@ -795,16 +1049,23 @@ impl<'a> Cursor<'a> {
         String::from_utf8(self.take(len)?.to_vec()).map_err(|_| corrupt("a text is not UTF-8"))
     }
 
+    /// A counted list of texts. The vector is allocated at its exact length
+    /// so the open-memory estimate matches the heap it takes.
     fn texts(&mut self) -> Result<Vec<String>, OtaError> {
-        let n = self.u8()?;
-        (0..n).map(|_| self.text()).collect()
+        let n = usize::from(self.u8()?);
+        let mut out = Vec::with_capacity(n);
+        for _ in 0..n {
+            out.push(self.text()?);
+        }
+        Ok(out)
     }
 }
 
 /// Decodes `records.bin` and estimates the heap the records hold. The
-/// record count is checked against the file length before any allocation,
-/// and decoding stops once the estimate passes [`MAX_OPEN_BYTES`].
-fn decode_records(bytes: &[u8]) -> Result<(Vec<LexRecord>, usize), OtaError> {
+/// record count is checked against the file length, and the record array
+/// against `budget`, before any allocation; decoding stops once the
+/// estimate passes `budget`.
+fn decode_records(bytes: &[u8], budget: usize) -> Result<(Vec<LexRecord>, usize), OtaError> {
     let mut head = Cursor { bytes, pos: 0 };
     if head.take(4).ok() != Some(&RECORDS_MAGIC[..]) {
         return Err(corrupt("records.bin has no OTAR header"));
@@ -820,9 +1081,11 @@ fn decode_records(bytes: &[u8]) -> Result<(Vec<LexRecord>, usize), OtaError> {
     if count > (bytes.len() - HEADER_LEN) / (4 + MIN_RECORD_LEN) {
         return Err(corrupt("records.bin is shorter than its record count"));
     }
-    let mut records =
-        Vec::with_capacity(count.min(MAX_OPEN_BYTES / std::mem::size_of::<LexRecord>()));
-    let mut heap = 0usize;
+    let mut heap = heap_block(count * std::mem::size_of::<LexRecord>());
+    if heap > budget {
+        return Err(too_big());
+    }
+    let mut records = Vec::with_capacity(count);
     for _ in 0..count {
         let offset = head.u32()? as usize;
         let mut at = Cursor { bytes, pos: offset };
@@ -865,6 +1128,9 @@ fn decode_records(bytes: &[u8]) -> Result<(Vec<LexRecord>, usize), OtaError> {
         if modern.len() > MAX_MODERN {
             return Err(corrupt("a record has more than 3 modern equivalents"));
         }
+        if let Some(reason) = reading_problem(&latin, &modern) {
+            return Err(corrupt(reason));
+        }
         let gloss = r.text()?;
         let n = usize::from(r.u8()?);
         let source_ids = r.take(n)?.to_vec();
@@ -883,22 +1149,23 @@ fn decode_records(bytes: &[u8]) -> Result<(Vec<LexRecord>, usize), OtaError> {
             unverified: flags & FLAG_UNVERIFIED != 0,
         };
         heap += record_heap(&record);
-        if heap > MAX_OPEN_BYTES {
-            return Err(corrupt("pack needs more than 15 MB when open"));
+        if heap > budget {
+            return Err(too_big());
         }
         records.push(record);
     }
     Ok((records, heap))
 }
 
+/// Heap one record owns outside the record array.
 fn record_heap(r: &LexRecord) -> usize {
-    let text = |s: &String| STRING_OVERHEAD + s.len();
-    std::mem::size_of::<LexRecord>()
-        + r.latin.iter().map(text).sum::<usize>()
-        + r.latin_scholarly.as_ref().map_or(0, text)
-        + r.modern.iter().map(text).sum::<usize>()
-        + r.gloss.len()
-        + r.source_ids.len()
+    vec_heap(&r.latin)
+        + r.latin_scholarly
+            .as_ref()
+            .map_or(0, |s| heap_block(s.capacity()))
+        + vec_heap(&r.modern)
+        + heap_block(r.gloss.capacity())
+        + heap_block(r.source_ids.capacity())
 }
 
 #[cfg(test)]
@@ -1061,6 +1328,279 @@ mod tests {
         }
     }
 
+    /// Counts the heap this thread allocates while [`counting::measure`]
+    /// runs; other threads and other times are not counted.
+    mod counting {
+        use std::alloc::{GlobalAlloc, Layout, System};
+        use std::cell::Cell;
+
+        thread_local! {
+            static ON: Cell<bool> = const { Cell::new(false) };
+            static LIVE: Cell<isize> = const { Cell::new(0) };
+            static PEAK: Cell<isize> = const { Cell::new(0) };
+        }
+
+        fn add(n: isize) {
+            let _ = ON.try_with(|on| {
+                if on.get() {
+                    let live = LIVE.with(|l| {
+                        l.set(l.get() + n);
+                        l.get()
+                    });
+                    PEAK.with(|p| p.set(p.get().max(live)));
+                }
+            });
+        }
+
+        struct Counting;
+
+        // SAFETY: forwards every call to the system allocator unchanged.
+        unsafe impl GlobalAlloc for Counting {
+            unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+                let p = unsafe { System.alloc(layout) };
+                if !p.is_null() {
+                    add(layout.size() as isize);
+                }
+                p
+            }
+
+            unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+                unsafe { System.dealloc(ptr, layout) };
+                add(-(layout.size() as isize));
+            }
+        }
+
+        #[global_allocator]
+        static COUNTING: Counting = Counting;
+
+        /// Runs `f`; returns its value, the bytes still allocated when it
+        /// returns, and the most bytes allocated at any time during it.
+        pub fn measure<T>(f: impl FnOnce() -> T) -> (T, usize, usize) {
+            LIVE.with(|l| l.set(0));
+            PEAK.with(|p| p.set(0));
+            ON.with(|on| on.set(true));
+            let value = f();
+            ON.with(|on| on.set(false));
+            let live = LIVE.with(Cell::get).max(0) as usize;
+            let peak = PEAK.with(Cell::get).max(0) as usize;
+            (value, live, peak)
+        }
+    }
+
+    /// `n` synthetic records spread over `n / 2` keys, with one- and
+    /// two-item reading lists like the real lexicon's.
+    fn synthetic(n: usize) -> Entries {
+        let letters: Vec<char> = "ابتثجحخدذرزسشصضطظعغفقکگلمنوهی".chars().collect();
+        (0..n)
+            .map(|i| {
+                let mut key = String::new();
+                let mut k = i / 2 + 1;
+                while k > 0 {
+                    key.push(letters[k % letters.len()]);
+                    k /= letters.len();
+                }
+                let mut r = rec(&format!("okunuş{i}"), &"anlam ".repeat(1 + i % 5));
+                if i % 3 == 0 {
+                    r.latin.push(format!("ikinci{i}"));
+                    r.modern = vec![format!("bugün{i}")];
+                    r.latin_scholarly = Some(format!("ḳ{i}"));
+                }
+                (key, r)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn open_memory_estimate_covers_the_measured_heap() {
+        let t = TempDir::new("memory");
+        let (_, phrases) = sample();
+        write_pack(&synthetic(6000), &phrases, &suffixes(), &manifest(), &t.0).unwrap();
+        let core: usize = [RECORDS, FORMS, PHRASES, SUFFIXES]
+            .iter()
+            .map(|n| fs::metadata(t.0.join(n)).unwrap().len() as usize)
+            .sum();
+
+        let (lex, live, peak) = counting::measure(|| Lexicon::open(&t.0).unwrap());
+        let estimate = lex.memory_bytes();
+        eprintln!("estimate {estimate} live {live} peak {peak} core files {core}");
+        // The estimate never undercounts what the open value holds, and its
+        // rounding adds at most a third.
+        assert!(live <= estimate, "live {live} > estimate {estimate}");
+        assert!(
+            estimate * 3 <= live * 4,
+            "estimate {estimate} vs live {live}"
+        );
+        // The peak is the files being decoded plus what is kept, plus the
+        // manifest and small parser buffers.
+        assert!(
+            peak <= core + estimate + 64 * 1024,
+            "peak {peak} > core {core} + estimate {estimate}"
+        );
+        drop(lex);
+
+        // The limit bounds the peak, not only what is kept.
+        assert!(matches!(
+            open_with_limit(&t.0, estimate),
+            Err(OtaError::PackCorrupt { .. })
+        ));
+        assert!(open_with_limit(&t.0, core + estimate).is_ok());
+    }
+
+    /// Measures a pack built elsewhere: `OTA_LEX_PROBE=<pack dir>`.
+    #[test]
+    #[ignore = "needs OTA_LEX_PROBE pointing at a built pack"]
+    fn probe_open_memory() {
+        let dir = PathBuf::from(std::env::var("OTA_LEX_PROBE").unwrap());
+        let (lex, live, peak) = counting::measure(|| Lexicon::open(&dir).unwrap());
+        eprintln!("estimate {} live {live} peak {peak}", lex.memory_bytes());
+        assert!(live <= lex.memory_bytes());
+    }
+
+    #[test]
+    fn real_print_spellings_find_the_headword() {
+        let entries: Entries = vec![
+            ("خانه".into(), rec("hâne", "house")),
+            ("امر".into(), rec("emr", "order")),
+            ("ایله".into(), rec("ile", "with")),
+            ("گوزل".into(), rec("güzel", "beautiful")),
+            ("دکل".into(), rec("değil", "not")),
+            ("سکز".into(), rec("sekiz", "eight")),
+            ("و".into(), rec("ve", "and")),
+            ("دریا".into(), rec("deryâ", "sea")),
+            ("کل".into(), rec("kül", "ash")),
+            ("گل".into(), rec("gül", "rose")),
+            ("دڭز".into(), rec("deniz", "sea")),
+        ];
+        let phrases: Phrases = vec![(
+            vec!["مجله".into(), "احکام".into()],
+            rec("mecelle-i ahkâm", "code"),
+        )];
+        let t = TempDir::new("spellings");
+        write_pack(&entries, &phrases, &suffixes(), &manifest(), &t.0).unwrap();
+        let lex = Lexicon::open(&t.0).unwrap();
+        let latin = |w: &str| lex.records(w).first().map(|r| r.latin[0].clone());
+        let cases = [
+            // izafet hamza, combining and precomposed
+            ("خانه\u{0654}", "hâne"),
+            ("خانۀ", "hâne"),
+            // presentation forms
+            ("\u{FEA7}\u{FE8E}\u{FEE7}\u{FEEA}", "hâne"),
+            ("\u{FEB3}\u{FEDC}\u{FEB0}", "sekiz"),
+            ("\u{FEED}", "ve"),
+            // hamza on alef
+            ("أمر", "emr"),
+            ("إيله", "ile"),
+            // gaf printed as Arabic or Persian kaf
+            ("كوزل", "güzel"),
+            ("کوزل", "güzel"),
+            // sağır kef either way
+            ("دڭل", "değil"),
+            ("دكل", "değil"),
+            ("دکز", "deniz"),
+            // izafet yeh after a long vowel
+            ("دریائ", "deryâ"),
+            ("دریا\u{06CC}\u{0654}", "deryâ"),
+            // the exact key wins over a kaf/gaf fallback
+            ("کل", "kül"),
+            ("گل", "gül"),
+            ("كل", "kül"),
+        ];
+        for (word, want) in cases {
+            assert_eq!(latin(word).as_deref(), Some(want), "{word:?}");
+        }
+        assert!(lex.records("ئ").is_empty());
+
+        for words in [
+            ["مجله", "احکام"],
+            ["مجله\u{0654}", "احکام"],
+            ["مجلۀ", "احكام"],
+            ["\u{FEE3}\u{FEA0}\u{FEE0}\u{FEEA}", "احکام"],
+        ] {
+            let (n, recs) = lex.phrase(&[words[0], words[1], "قلم"]).unwrap();
+            assert_eq!(
+                (n, recs[0].latin[0].as_str()),
+                (2, "mecelle-i ahkâm"),
+                "{words:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn phrase_length_is_bounded() {
+        let (entries, _) = sample();
+        let m = manifest();
+        let t = TempDir::new("phrase-len");
+        let words = |n: usize| -> Vec<String> {
+            (0..n).map(|i| format!("ب{}", "ت".repeat(i + 1))).collect()
+        };
+        let max = vec![(words(MAX_PHRASE_WORDS), rec("uzun", "long"))];
+        write_pack(&entries, &max, &suffixes(), &m, &t.0).unwrap();
+        let lex = Lexicon::open(&t.0).unwrap();
+        let w = words(MAX_PHRASE_WORDS);
+        let mut page: Vec<&str> = w.iter().map(String::as_str).collect();
+        page.extend(std::iter::repeat_n("کتاب", 3000));
+        assert_eq!(lex.phrase(&page).unwrap().0, MAX_PHRASE_WORDS);
+
+        let over = vec![(words(MAX_PHRASE_WORDS + 1), rec("uzun", "long"))];
+        assert!(write_pack(&entries, &over, &suffixes(), &m, &t.0).is_err());
+
+        // A phrases.fst with a longer key behind a matching digest.
+        let key = words(MAX_PHRASE_WORDS + 1).join(" ");
+        let mut b = MapBuilder::memory();
+        b.insert(key, 1).unwrap();
+        replace_digested(&t.0, PHRASES, &b.into_inner().unwrap());
+        assert!(matches!(
+            Lexicon::open(&t.0),
+            Err(OtaError::PackCorrupt { .. })
+        ));
+    }
+
+    #[test]
+    fn records_without_a_latin_reading_are_refused() {
+        let (_, phrases) = sample();
+        let m = manifest();
+        let t = TempDir::new("no-latin");
+        for (latin, modern) in [
+            (vec![], vec![]),
+            (vec!["".to_string(), "".to_string()], vec![]),
+            (vec!["kalem".to_string(), "".to_string()], vec![]),
+            (vec!["kalem".to_string()], vec!["".to_string()]),
+        ] {
+            let mut r = rec("x", "y");
+            r.latin = latin;
+            r.modern = modern;
+            let bad = vec![("ا".to_string(), r.clone())];
+            assert!(write_pack(&bad, &phrases, &suffixes(), &m, &t.0).is_err());
+
+            let built = build("no-latin-read");
+            let mut all = parse_records(&fs::read(built.0.join(RECORDS)).unwrap()).unwrap();
+            all[0] = r;
+            replace_digested(&built.0, RECORDS, &encode_records(&all, 0, &[]).unwrap());
+            assert!(matches!(
+                Lexicon::open(&built.0),
+                Err(OtaError::PackCorrupt { .. })
+            ));
+        }
+    }
+
+    #[test]
+    fn manifest_with_too_many_files_is_refused() {
+        let t = build("many-files");
+        let path = t.0.join(MANIFEST);
+        let mut m: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        for i in 0..MAX_PACK_FILES {
+            let name = format!("LICENSES/{i}.txt");
+            fs::create_dir_all(t.0.join("LICENSES")).unwrap();
+            fs::write(t.0.join(&name), b"x").unwrap();
+            m["files"][name] = serde_json::json!({"size": 1, "sha256": sha_hex(b"x")});
+        }
+        fs::write(&path, serde_json::to_vec(&m).unwrap()).unwrap();
+        assert!(matches!(
+            Lexicon::open(&t.0),
+            Err(OtaError::PackCorrupt { .. })
+        ));
+    }
+
     #[test]
     fn round_trip_records_and_phrases() {
         let t = build("roundtrip");
@@ -1104,6 +1644,7 @@ mod tests {
         write_pack(&entries, &phrases, &suffixes(), &m, &t.0).unwrap();
         let lex = Lexicon::open(&t.0).unwrap();
         assert_eq!(lex.langid_path(), Some(t.0.join(LANGID)));
+        assert_eq!(lex.langid_sha256(), Some(sha_hex(b"OTAI-model").as_str()));
 
         fs::write(t.0.join("LICENSES/wiki.txt"), b"changed").unwrap();
         assert!(matches!(
@@ -1152,7 +1693,7 @@ mod tests {
         let t = build("contiguous");
         let records = parse_records(&fs::read(t.0.join(RECORDS)).unwrap()).unwrap();
         let forms = Map::new(fs::read(t.0.join(FORMS)).unwrap()).unwrap();
-        let value = forms.get(key_form("قلم")).unwrap();
+        let value = forms.get(pack_key("قلم")).unwrap();
         let (first, count) = ((value >> 8) as usize, (value & 0xFF) as usize);
         assert_eq!(count, 2);
         // Input order kept within the key: "kalem" was given before "kalam".
@@ -1277,7 +1818,8 @@ mod tests {
         // Damaged files behind a matching digest reach the reader's parsers.
         for name in [RECORDS, FORMS, PHRASES, SUFFIXES] {
             let original = fs::read(t.0.join(name)).unwrap();
-            for round in 0..50 {
+            let rounds = if name.ends_with(".fst") { 600 } else { 100 };
+            for round in 0..rounds {
                 let mut bytes = original.clone();
                 if round % 3 == 0 {
                     bytes.truncate(rng.below(bytes.len()));

@@ -406,8 +406,17 @@ Kaynak: `.superpowers/sdd/2026-12-23-m3-m4-narration/` (defter, görev raporlar�
 - `ota_lex_build` örneği: TSV girdiden paket dizini ve tekrarlanabilir zip üretir (sabit sıra, 1980-01-01 tarihi, deflate).
 - Testler (Mac): `ota::lexicon` 12/12 (önce 12/12 kırmızı); `ota::` 89 geçti / 2 yok sayıldı; varsayılan özelliklerle `ota::lexicon` 12/12; `ota_lex_build` örnek testi 2/2. Clippy kendi kodda temiz (başka dosyalardaki eski uyarılar ayrık). `Cargo.lock` yeni paket 0.
 - Zip dışarıdan doğrulandı: `unzip -t` ve Python `zipfile` hatasız.
-- Ölçek denemesi (sentetik, gerçek sözlük değil, tahmin): 30 000 rastgele kayıt → açık bellek tahmini 7,2 MB, zip 0,68 MB. Gerçek sözlük Task 12'de ölçülür.
+- Ölçek denemesi (sentetik, gerçek sözlük değil): 30 000 rastgele kayıt, zip 0,68 MB. Açık bellek: ilk turdaki "tahmin 7,2 MB" yanlıştı; sayan ayırıcıyla ölçülen canlı bellek 11,4 MB, açılış tepesi 13,5 MB idi. Düzeltme turu 1 sonrası (aşağıda) aynı pakette ölçüm: tahmin 8,98 MB, canlı 7,44 MB, tepe 9,55 MB. Gerçek sözlük Task 12'de ölçülür.
 - CI: `ota_lex_build` örnek testi Rust adımına eklendi. Push yapılmadı.
+
+### Task 11 düzeltme turu 1
+- Bellek: okuma listeleri tam kapasiteyle ayrılır (eskiden 1 öğe için 4 yer). Tahmin her yığın bloğunu kapasitesiyle ve 16 bayta yuvarlayarak sayar. 15 MB sınırı artık açılış tepesini de kapsar: çekirdek dosyaların baytları + çözülen kayıtlar. Test sayan bir ayırıcıyla ölçer: canlı ≤ tahmin ≤ canlı × 4/3, tepe ≤ dosyalar + tahmin + 64 KB.
+- Kalıplaşmış tamlama en çok 8 kelime (`MAX_PHRASE_WORDS`). Yazıcı uzununu, okuyucu uzun anahtarlı paketi reddeder. Arama FST'yi kelime kelime gezer; maliyet okunan kelimeyle doğrusal.
+- Arama anahtarı `pack_key`: sunum biçimleri, izafet hemzesi (ۀ, هٔ → ه), elif üstü/altı hemze (أ, إ, ٱ → ا) ve sağır kef (ڭ → ک) katlanır. Bulunamazsa sonda izafet `ئ` atılır, sonra ک/گ değişimi denenir; tam eşleşme her zaman önce gelir. Gerçek biçim testi: خانهٔ, خانۀ, مجلهٔ احکام, أمر, إيله, كوزل → گوزل, دڭل → دکل, sunum biçimleri.
+- Okuma listesi boş kayıt (latin yok, boş latin/modern öğe) yazıcıda ve okuyucuda reddedilir.
+- Manifest en çok 64 dosya listeler; lisans ve `langid.bin` parça parça özetlenir, belleğe alınmaz. `langid_sha256()` eklendi: langid okuyucusu (Task 14) dosyayı okurken özeti yeniden denetlemeli.
+- `ota_lex_build`: NC/ND ve listede olmayan lisans reddedilir (izinli: kamu malı, CC0, CC-BY, CC-BY-SA). CC-BY lisansında `LICENSES/` dosyası zorunlu. ASCII olmayan zip adlarında UTF-8 bayrağı var.
+- Testler (Mac): `ota::lexicon` 17 geçti / 1 yok sayıldı (ölçüm sondası); `ota::` 94 geçti / 3 yok sayıldı; varsayılan özelliklerle `ota::lexicon` 17; `ota_lex_build` örnek testi 5/5. Kasıtlı bozma denemesi (sınır, izafet katlama, latin denetimi, yuvarlama kaldırıldı) 4 testi kırdı. Clippy kendi dosyalarda temiz. Cihaz testi yok.
 
 ## 2026-12-25 — Tarama Task 15: el yazısı değerlendirme aracı (Mac; cihaz değil)
 - `tools/eval/htr/make_synth.py` + `texts_pd_tr.txt` (kamu malı) + `models.sha256`; `examples/htr_eval.rs` (`scan-eval`); CI işi `htr-smoke`.

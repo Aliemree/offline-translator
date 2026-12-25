@@ -17,9 +17,15 @@
 //!   `extraFiles` are paths relative to `--in` (`langid.bin`,
 //!   `LICENSES/...`) copied into the pack under the same name.
 //!
+//! Licences: the pack licence and every source licence must be on
+//! [`licence_allowed`]'s list (public domain, CC0, CC-BY, CC-BY-SA); any
+//! NonCommercial or NoDerivatives licence is refused. When a licence needs
+//! attribution (CC-BY, CC-BY-SA), `extraFiles` must hold a `LICENSES/` file.
+//!
 //! Output: `OUT/ota_lex_v1/` and `OUT/ota_lex_v1.zip`. The zip holds the
 //! directory's files in byte order of their names, deflated, each with the
-//! DOS time 1980-01-01 00:00, so the same input gives the same zip. A JSON
+//! DOS time 1980-01-01 00:00, so the same input gives the same zip. Names
+//! that are not ASCII carry the UTF-8 flag (general purpose bit 11). A JSON
 //! summary (file name, size, SHA-256, counts) goes to stdout.
 
 use std::fs;
@@ -155,6 +161,28 @@ fn parse_entries(text: &str, first: &str) -> Result<Vec<(String, LexRecord)>, St
     Ok(out)
 }
 
+/// Whether a pack may carry data under `licence` (an SPDX-style id, any
+/// case): public domain, CC0, CC-BY or CC-BY-SA. NonCommercial and
+/// NoDerivatives variants are not on the list.
+fn licence_allowed(licence: &str) -> bool {
+    let l = licence.trim().to_ascii_lowercase();
+    if l.contains("nc") || l.contains("noncommercial") || l.contains("-nd") {
+        return false;
+    }
+    let versioned = |base: &str| {
+        l == base
+            || l.strip_prefix(base)
+                .and_then(|v| v.strip_prefix('-'))
+                .is_some_and(|v| !v.is_empty() && v.chars().all(|c| c.is_ascii_digit() || c == '.'))
+    };
+    l == "public-domain" || versioned("cc0") || versioned("cc-by") || versioned("cc-by-sa")
+}
+
+/// Whether `licence` requires attribution in the pack.
+fn needs_attribution(licence: &str) -> bool {
+    licence.trim().to_ascii_lowercase().starts_with("cc-by")
+}
+
 fn parse_sources(text: &str, input: &Path) -> Result<ManifestInput, String> {
     let v: serde_json::Value =
         serde_json::from_str(text).map_err(|e| format!("sources.json: {e}"))?;
@@ -192,17 +220,30 @@ fn parse_sources(text: &str, input: &Path) -> Result<ManifestInput, String> {
             })
             .collect::<Result<Vec<_>, String>>()?,
     };
+    let license = field(&v, "license")?;
+    let licences = std::iter::once(&license).chain(sources.iter().map(|s| &s.license));
+    if let Some(bad) = licences.clone().find(|l| !licence_allowed(l)) {
+        return Err(format!(
+            "sources.json: licence {bad:?} is not allowed in a pack (public-domain, CC0, CC-BY, CC-BY-SA only)"
+        ));
+    }
+    let has_licence_file = extra_files
+        .iter()
+        .any(|(name, _)| name.starts_with("LICENSES/"));
+    if licences.clone().any(|l| needs_attribution(l)) && !has_licence_file {
+        return Err("sources.json: a CC-BY licence needs a LICENSES/ file in extraFiles".into());
+    }
     Ok(ManifestInput {
         version: field(&v, "version")?,
         created: field(&v, "created")?,
-        license: field(&v, "license")?,
+        license,
         attribution: field(&v, "attribution")?,
         sources,
         extra_files,
     })
 }
 
-/// Relative paths ('/'-separated) of every file under `dir`, in byte order.
+/// Relative paths ('/'-separated) of every file under `dir`, unsorted.
 fn list_files(dir: &Path, prefix: &str, out: &mut Vec<String>) -> io::Result<()> {
     for entry in fs::read_dir(dir)? {
         let entry = entry?;
@@ -221,12 +262,12 @@ fn list_files(dir: &Path, prefix: &str, out: &mut Vec<String>) -> io::Result<()>
             out.push(rel);
         }
     }
-    out.sort();
     Ok(())
 }
 
 /// A zip of `files` (name, bytes) in the given order: deflated, no data
-/// descriptors, every entry dated 1980-01-01 00:00, no extra fields.
+/// descriptors, every entry dated 1980-01-01 00:00, no extra fields, and the
+/// UTF-8 flag on every name that is not ASCII.
 fn write_zip(files: &[(String, Vec<u8>)]) -> io::Result<Vec<u8>> {
     const DOS_TIME: u16 = 0;
     const DOS_DATE: u16 = (1 << 5) | 1;
@@ -243,9 +284,10 @@ fn write_zip(files: &[(String, Vec<u8>)]) -> io::Result<Vec<u8>> {
         let (csize, usize_, offset) = (small(data.len())?, small(bytes.len())?, small(out.len())?);
         let name_len =
             u16::try_from(name.len()).map_err(|_| io::Error::other("zip entry name too long"))?;
+        let flags: u16 = if name.is_ascii() { 0 } else { 1 << 11 }; // UTF-8 name
         let fixed = |buf: &mut Vec<u8>| {
             buf.extend_from_slice(&20u16.to_le_bytes()); // version needed
-            buf.extend_from_slice(&0u16.to_le_bytes()); // flags
+            buf.extend_from_slice(&flags.to_le_bytes());
             buf.extend_from_slice(&8u16.to_le_bytes()); // deflate
             buf.extend_from_slice(&DOS_TIME.to_le_bytes());
             buf.extend_from_slice(&DOS_DATE.to_le_bytes());
@@ -315,6 +357,7 @@ fn build(input: &Path, out: &Path) -> Result<serde_json::Value, String> {
 
     let mut names = Vec::new();
     list_files(&dir, "", &mut names).map_err(|e| e.to_string())?;
+    names.sort();
     let files = names
         .iter()
         .map(|n| Ok((format!("{PACK}/{n}"), fs::read(dir.join(n))?)))
@@ -476,6 +519,89 @@ mod tests {
         );
         assert!(
             parse_entries(&format!("{HEADER}\nا\ta\t\t\t\t\t0\t\tg\t0\t2\t0\n"), "key").is_err()
+        );
+    }
+
+    #[test]
+    fn licences_outside_the_allow_list_are_refused() {
+        for ok in [
+            "public-domain",
+            "CC0-1.0",
+            "CC-BY-4.0",
+            "cc-by-sa-4.0",
+            "CC-BY-SA-3.0",
+        ] {
+            assert!(licence_allowed(ok), "{ok}");
+        }
+        for bad in [
+            "CC-BY-NC-4.0",
+            "CC-BY-NC-SA-4.0",
+            "CC-BY-ND-4.0",
+            "NonCommercial",
+            "Apache-2.0",
+            "proprietary",
+            "",
+        ] {
+            assert!(!licence_allowed(bad), "{bad}");
+        }
+
+        let t = input("nc");
+        let path = t.0.join("sources.json");
+        let text = fs::read_to_string(&path).unwrap();
+        fs::write(
+            &path,
+            text.replacen("\"public-domain\"", "\"CC-BY-NC-4.0\"", 1),
+        )
+        .unwrap();
+        let out = TempDir::new("nc-out");
+        let err = build(&t.0, &out.0).unwrap_err();
+        assert!(err.contains("CC-BY-NC-4.0"), "{err}");
+
+        // CC-BY-SA without a LICENSES/ attribution file.
+        let t = input("no-attribution");
+        let path = t.0.join("sources.json");
+        let text = fs::read_to_string(&path).unwrap();
+        fs::write(&path, text.replace("\"LICENSES/wiktionary.txt\"", "")).unwrap();
+        let err = build(&t.0, &out.0).unwrap_err();
+        assert!(err.contains("LICENSES/"), "{err}");
+    }
+
+    #[test]
+    fn empty_latin_items_are_refused() {
+        for latin in ["", "kalem,"] {
+            let t = input("latin");
+            let path = t.0.join("entries.tsv");
+            let text = fs::read_to_string(&path).unwrap();
+            fs::write(
+                &path,
+                text.replacen("\tkalam\t", &format!("\t{latin}\t"), 1),
+            )
+            .unwrap();
+            let out = TempDir::new("latin-out");
+            assert!(build(&t.0, &out.0).is_err(), "{latin:?} accepted");
+        }
+    }
+
+    #[test]
+    fn non_ascii_names_carry_the_utf8_flag() {
+        let zip = write_zip(&[
+            ("a.txt".to_string(), b"x".to_vec()),
+            ("LICENSES/vikisözlük.txt".to_string(), b"y".to_vec()),
+        ])
+        .unwrap();
+        let mut flags = Vec::new();
+        let mut at = 0;
+        while u32_at(&zip, at) == 0x0403_4b50 {
+            flags.push(u16_at(&zip, at + 6));
+            at += 30 + u16_at(&zip, at + 26) + u32_at(&zip, at + 18);
+        }
+        assert_eq!(flags, vec![0, 1 << 11]);
+        let eocd = zip.len() - 22;
+        let cd = u32_at(&zip, eocd + 16);
+        let second = cd + 46 + u16_at(&zip, cd + 28);
+        assert_eq!(
+            (u16_at(&zip, cd + 8), u16_at(&zip, second + 8)),
+            (0, 1 << 11)
         );
     }
 
