@@ -10,7 +10,7 @@ import java.io.File
 
 /**
  * The optional Turkish word list of the handwriting recognizer: every word form of the hunspell-tr
- * dictionary (MIT, built on the TS Corpus word list, CC BY 4.0), folded and stored as an `fst` set. With it installed, a recognized word found in
+ * dictionary (Turkish Data Depository, MIT), folded and stored as an `fst` set. With it installed, a recognized word found in
  * the list is trusted more, a word missing from it is flagged sooner, and the review screen offers
  * listed forms with Turkish letters (`cars` → `çarşı`).
  *
