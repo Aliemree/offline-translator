@@ -148,8 +148,6 @@
     <string name="download_failed_repair">சரிசெய்தல் டவுன்லோடு தோல்வியடைந்தது</string>
     <string name="download_catalog_unavailable">பட்டியல் கிடைக்கவில்லை</string>
     <string name="download_catalog_save_failed">பட்டியலைச் சேமிக்க முடியவில்லை</string>
-    <string name="download_unknown_error">தெரியாத பிழை</string>
-    <string name="download_catalog_failed">பட்டியலை டவுன்லோடு செய்ய முடியவில்லை: %1$s</string>
     <string name="download_notif_channel_name">டவுன்லோடுகள்</string>
     <string name="download_notif_channel_desc">மொழித் தரவு டவுன்லோடு ஆகும்போது முன்னேற்றத்தைக் காட்டும்</string>
     <string name="download_notif_title">மொழிகளை டவுன்லோடு செய்கிறது</string>

@@ -17,6 +17,7 @@ import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -32,7 +33,8 @@ import kotlin.concurrent.thread
 
 /**
  * A long job stopped by the reader leaves no half-written file behind: a pack download, a book
- * import, the scratch copy a document translation reads and the output it was writing. OCR is not
+ * import, the scratch copy a document translation reads and the partial output it was writing,
+ * without touching an earlier finished translation of the same name. OCR is not
  * here because it reads a bitmap in memory and writes no file.
  */
 @RunWith(AndroidJUnit4::class)
@@ -123,25 +125,48 @@ class CancelLeavesNoPartialFilesTest {
   }
 
   @Test
-  fun cancelledDocumentTranslationRemovesItsOutputAndInput() {
+  fun cancelledDocumentTranslationRemovesItsPartialOutputAndInput() {
     val input = File(root, "input_document_2.pdf").apply { writeBytes(ByteArray(CHUNK_BYTES)) }
-    val output =
-      File(root, "translated_documents/out.pdf").apply {
-        parentFile?.mkdirs()
-        writeBytes(ByteArray(CHUNK_BYTES))
-      }
-    removeWorkFiles(input, output, deleteInput = true, cancelled = true)
+    val output = File(root, "translated_documents/book_tr.pdf")
+    val partial = partialOutputFile(output, taskId = 2)
+    partial.parentFile?.mkdirs()
+    partial.writeBytes(ByteArray(CHUNK_BYTES))
+    removeWorkFiles(input, partial, deleteInput = true)
     assertFalse("scratch input left behind", input.exists())
-    assertFalse("partial output left behind", output.exists())
+    assertFalse("partial output left behind", partial.exists())
+    assertFalse("a cancelled run published its output", output.exists())
   }
 
   @Test
-  fun finishedDocumentTranslationKeepsItsOutput() {
-    val input = File(root, "input_document_3.pdf").apply { writeBytes(ByteArray(CHUNK_BYTES)) }
-    val output = File(root, "out.pdf").apply { writeBytes(ByteArray(CHUNK_BYTES)) }
-    removeWorkFiles(input, output, deleteInput = true, cancelled = false)
+  fun cancelledRerunKeepsTheEarlierFinishedTranslation() {
+    val output =
+      File(root, "translated_documents/book_tr.pdf").apply {
+        parentFile?.mkdirs()
+        writeText("finished")
+      }
+    val partial = partialOutputFile(output, taskId = 3).apply { writeText("half") }
+    removeWorkFiles(File(root, "input_document_3.pdf"), partial, deleteInput = true)
+    assertEquals("finished", output.readText())
+  }
+
+  @Test
+  fun runsWriteToTheirOwnPartialFiles() {
+    val output = File(root, "book_tr.pdf")
+    assertNotEquals(partialOutputFile(output, taskId = 4), partialOutputFile(output, taskId = 5))
+    assertEquals("pdf", partialOutputFile(output, taskId = 4).extension)
+    assertEquals(output.parentFile, partialOutputFile(output, taskId = 4).parentFile)
+  }
+
+  @Test
+  fun finishedDocumentTranslationReplacesTheEarlierResult() {
+    val input = File(root, "input_document_6.pdf").apply { writeBytes(ByteArray(CHUNK_BYTES)) }
+    val output = File(root, "book_tr.pdf").apply { writeText("old") }
+    val partial = partialOutputFile(output, taskId = 6).apply { writeText("new") }
+    assertEquals(output, publishOutput(partial, output))
+    removeWorkFiles(input, partial, deleteInput = true)
     assertFalse(input.exists())
-    assertTrue("a finished translation lost its output", output.exists())
+    assertEquals("a finished translation lost its output", "new", output.readText())
+    assertFalse(partial.exists())
   }
 
   private fun awaitTrue(

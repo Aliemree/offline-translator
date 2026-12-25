@@ -148,8 +148,6 @@
     <string name="download_failed_repair">ดาวน์โหลดการซ่อมแซมไม่สำเร็จ</string>
     <string name="download_catalog_unavailable">แคตตาล็อกไม่พร้อมใช้งาน</string>
     <string name="download_catalog_save_failed">บันทึกแคตตาล็อกไม่สำเร็จ</string>
-    <string name="download_unknown_error">ข้อผิดพลาดที่ไม่รู้จัก</string>
-    <string name="download_catalog_failed">ดาวน์โหลดแคตตาล็อกไม่สำเร็จ: %1$s</string>
     <string name="download_notif_channel_name">การดาวน์โหลด</string>
     <string name="download_notif_channel_desc">แสดงความคืบหน้าขณะดาวน์โหลดข้อมูลภาษา</string>
     <string name="download_notif_title">กำลังดาวน์โหลดภาษา</string>

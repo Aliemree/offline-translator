@@ -148,8 +148,6 @@
     <string name="download_failed_repair">دانلود تعمیر ناموفق بود</string>
     <string name="download_catalog_unavailable">کاتالوگ در دسترس نیست</string>
     <string name="download_catalog_save_failed">ذخیره کاتالوگ ناموفق بود</string>
-    <string name="download_unknown_error">خطای ناشناخته</string>
-    <string name="download_catalog_failed">دانلود کاتالوگ ناموفق بود: %1$s</string>
     <string name="download_notif_channel_name">دانلودها</string>
     <string name="download_notif_channel_desc">پیشرفت را هنگام دانلود داده‌های زبان نمایش می‌دهد</string>
     <string name="download_notif_title">در حال دانلود زبان‌ها</string>

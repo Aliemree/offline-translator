@@ -14,13 +14,16 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
+import java.io.EOFException
 import java.io.FileNotFoundException
 import java.io.IOException
 import java.net.ConnectException
+import java.net.ProtocolException
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
 import java.security.cert.CertificateExpiredException
 import java.util.Locale
+import java.util.zip.ZipException
 import javax.net.ssl.SSLException
 import javax.net.ssl.SSLHandshakeException
 
@@ -140,9 +143,33 @@ class UserErrorsTest {
   }
 
   @Test
-  fun otherFailuresUseTheGeneralDownloadMessage() {
-    assertEquals(UserError.DOWNLOAD_FAILED, downloadErrorOf(IOException("Failed to move a.tmp to a")))
-    assertEquals(UserError.DOWNLOAD_FAILED, downloadErrorOf(IllegalStateException("Catalog has nothing to download")))
+  fun otherNetworkFailuresUseTheGeneralDownloadMessage() {
+    assertEquals(UserError.DOWNLOAD_FAILED, downloadErrorOf(EOFException("unexpected end of stream")))
+    assertEquals(UserError.DOWNLOAD_FAILED, downloadErrorOf(IOException("download", ProtocolException("too many redirects"))))
+  }
+
+  @Test
+  fun localFailuresGiveNoNetworkAdvice() {
+    val local =
+      listOf(
+        IOException("Failed to move a.tmp to a"),
+        IllegalStateException("Catalog has nothing to download"),
+        ZipException("invalid entry size"),
+        FileNotFoundException("/data/user/0/x/pack.bin.tmp: open failed: EACCES (Permission denied)"),
+        FileNotFoundException("/storage/emulated/0/x/pack.bin: open failed: EROFS (Read-only file system)"),
+      )
+    for (error in local) assertEquals(error.toString(), UserError.DOWNLOAD_NOT_INSTALLED, downloadErrorOf(error))
+    val text = UserError.DOWNLOAD_NOT_INSTALLED.text(turkish)
+    assertFalse(text, text.contains("İnternet"))
+    assertFalse(text, text.contains("sunucu"))
+  }
+
+  @Test
+  fun aBookWithoutItsFileIsNotCalledDamaged() {
+    val text = UserError.BOOK_FILE_MISSING.text(turkish)
+    assertTrue(text, text.contains("bulunamadı"))
+    assertNotEquals(UserError.BROKEN_PDF.text(turkish), text)
+    assertEquals(listOf(ErrorAction.CLOSE, ErrorAction.REMOVE_FROM_LIBRARY), UserError.BOOK_FILE_MISSING.actions)
   }
 
   @Test

@@ -144,8 +144,6 @@
     <string name="download_failed_repair">मरम्मत डाउनलोड विफल</string>
     <string name="download_catalog_unavailable">कैटलॉग उपलब्ध नहीं</string>
     <string name="download_catalog_save_failed">कैटलॉग सहेजने में विफल</string>
-    <string name="download_unknown_error">अज्ञात त्रुटि</string>
-    <string name="download_catalog_failed">कैटलॉग डाउनलोड करने में विफल: %1$s</string>
     <string name="download_notif_channel_name">डाउनलोड</string>
     <string name="download_notif_channel_desc">भाषा डेटा डाउनलोड होते समय प्रगति दिखाता है</string>
     <string name="download_notif_title">भाषाएं डाउनलोड हो रही हैं</string>

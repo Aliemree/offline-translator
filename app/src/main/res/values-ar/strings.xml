@@ -135,8 +135,6 @@
     <string name="download_failed_repair">فشل تنزيل الإصلاح</string>
     <string name="download_catalog_unavailable">الفهرس المفصل غير متاح</string>
     <string name="download_catalog_save_failed">تعذّر حفظ الفهرس المفصل</string>
-    <string name="download_unknown_error">خطأ غير معروف</string>
-    <string name="download_catalog_failed">تعذّر تنزيل الفهرس المفصل: %1$s</string>
     <string name="download_notif_channel_name">التنزيلات</string>
     <string name="download_notif_channel_desc">يعرض التقدّم أثناء تنزيل بيانات اللغة</string>
     <string name="download_notif_title">يُنزِّل اللغات</string>

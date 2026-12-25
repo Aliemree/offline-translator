@@ -141,8 +141,6 @@
     <string name="download_failed_repair">Paranduse allalaadimine ei õnnestunud</string>
     <string name="download_catalog_unavailable">Kataloog pole saadaval</string>
     <string name="download_catalog_save_failed">Kataloogi salvestamine ei õnnestunud</string>
-    <string name="download_unknown_error">Tundmatu viga</string>
-    <string name="download_catalog_failed">Kataloogi allalaadimine ei õnnestunud: %1$s</string>
     <string name="doc_progress_preparing">Valmistan faili ette</string>
     <string name="doc_notif_channel_desc">Näitab dokumentide tõlkimise edenemist</string>
     <string name="doc_notif_channel_name">Dokumentide tõlge</string>

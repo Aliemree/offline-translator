@@ -139,8 +139,6 @@
     <string name="download_failed_repair">Unduhan perbaikan gagal</string>
     <string name="download_catalog_unavailable">Katalog tidak tersedia</string>
     <string name="download_catalog_save_failed">Gagal menyimpan katalog</string>
-    <string name="download_unknown_error">Kesalahan tidak diketahui</string>
-    <string name="download_catalog_failed">Gagal mengunduh katalog: %1$s</string>
     <string name="download_notif_channel_name">Unduhan</string>
     <string name="download_notif_channel_desc">Menampilkan kemajuan saat data bahasa diunduh</string>
     <string name="download_notif_title">Mengunduh bahasa</string>

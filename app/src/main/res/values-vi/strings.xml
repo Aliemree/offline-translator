@@ -148,8 +148,6 @@
     <string name="download_failed_repair">Tải bản sửa thất bại</string>
     <string name="download_catalog_unavailable">Danh mục không khả dụng</string>
     <string name="download_catalog_save_failed">Không lưu được danh mục</string>
-    <string name="download_unknown_error">Lỗi không xác định</string>
-    <string name="download_catalog_failed">Không tải được danh mục: %1$s</string>
     <string name="download_notif_channel_name">Tải xuống</string>
     <string name="download_notif_channel_desc">Hiển thị tiến trình khi tải dữ liệu ngôn ngữ</string>
     <string name="download_notif_title">Đang tải ngôn ngữ</string>

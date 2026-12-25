@@ -148,8 +148,6 @@
     <string name="download_failed_repair">ದುರಸ್ತಿ ಡೌನ್‌ಲೋಡ್ ವಿಫಲವಾಯಿತು</string>
     <string name="download_catalog_unavailable">ಕ್ಯಾಟಲಾಗ್ ಲಭ್ಯವಿಲ್ಲ</string>
     <string name="download_catalog_save_failed">ಕ್ಯಾಟಲಾಗ್ ಉಳಿಸಲು ವಿಫಲವಾಯಿತು</string>
-    <string name="download_unknown_error">ಗೊತ್ತಿಲ್ಲದ ದೋಷ</string>
-    <string name="download_catalog_failed">ಕ್ಯಾಟಲಾಗ್ ಡೌನ್‌ಲೋಡ್ ವಿಫಲವಾಯಿತು: %1$s</string>
     <string name="download_notif_channel_name">ಡೌನ್‌ಲೋಡ್‌ಗಳು</string>
     <string name="download_notif_channel_desc">ಭಾಷಾ ಡೇಟಾ ಡೌನ್‌ಲೋಡ್ ಆಗುವಾಗ ಪ್ರಗತಿಯನ್ನು ತೋರಿಸುತ್ತದೆ</string>
     <string name="download_notif_title">ಭಾಷೆಗಳನ್ನು ಡೌನ್‌ಲೋಡ್ ಮಾಡಲಾಗುತ್ತಿದೆ</string>

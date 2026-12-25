@@ -196,8 +196,6 @@
     <string name="download_failed_repair">Repair download failed</string>
     <string name="download_catalog_unavailable">Catalog unavailable</string>
     <string name="download_catalog_save_failed">Failed to save catalog</string>
-    <string name="download_unknown_error">Unknown error</string>
-    <string name="download_catalog_failed">Failed to download catalog: %1$s</string>
     <string name="download_notif_channel_name">Downloads</string>
     <string name="download_notif_channel_desc">Shows progress while language data downloads</string>
     <string name="download_notif_title">Downloading languages</string>
@@ -770,11 +768,11 @@
     <string name="settings_clear_handwriting_data_confirm">Delete your handwriting dictionary and correction memory? This cannot be undone.</string>
     <string name="settings_clear_handwriting_data_action">Delete</string>
     <string name="settings_clear_handwriting_data_done">Handwriting data deleted</string>
-    <string name="scan_export_cancelling">Stopping…</string>
     <string name="settings_handwriting_words">Dictionary words</string>
     <string name="settings_handwriting_words_desc">Words you added or wrote as corrections. The recognizer treats them as known words.</string>
     <string name="settings_handwriting_words_empty">Your dictionary is empty.</string>
     <string name="settings_handwriting_word_remove">Remove: %1$s</string>
+    <string name="scan_export_cancelling">Stopping…</string>
     <string name="scan_export_cancelling_hint">The page in progress finishes first. This can take up to half a minute.</string>
     <string name="scan_export_notification">Making PDF</string>
     <string name="scan_cancel">Cancel</string>
@@ -862,6 +860,8 @@
     <string name="error_ocr_unreadable">The writing on this page could not be read.</string>
     <string name="error_pack_digest_mismatch">The downloaded pack is damaged. Download it again.</string>
     <string name="error_engine_stuck">Page reading has stopped responding. Close the app and open it again.</string>
+    <string name="error_book_file_missing">The book\'s file is missing or no longer opens. Remove the book and add it again.</string>
+    <string name="error_download_not_installed">The pack could not be set up. Try again.</string>
     <string name="download_failed_with_reason" translatable="false">%1$s. %2$s</string>
     <string name="download_failed_catalog">The language list could not be downloaded</string>
     <string name="pane_failure_engine_stuck">page reading stopped responding. Close the app and open it again.</string>

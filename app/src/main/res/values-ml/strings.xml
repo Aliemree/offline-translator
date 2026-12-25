@@ -148,8 +148,6 @@
     <string name="download_failed_repair">നന്നാക്കൽ ഡൗൺലോഡ് പരാജയപ്പെട്ടു</string>
     <string name="download_catalog_unavailable">കാറ്റലോഗ് ലഭ്യമല്ല</string>
     <string name="download_catalog_save_failed">കാറ്റലോഗ് സേവ് ചെയ്യാനായില്ല</string>
-    <string name="download_unknown_error">അജ്ഞാത പിശക്</string>
-    <string name="download_catalog_failed">കാറ്റലോഗ് ഡൗൺലോഡ് ചെയ്യാനായില്ല: %1$s</string>
     <string name="download_notif_channel_name">ഡൗൺലോഡുകൾ</string>
     <string name="download_notif_channel_desc">ഭാഷാ ഡാറ്റ ഡൗൺലോഡ് ചെയ്യുമ്പോൾ പുരോഗതി കാണിക്കുന്നു</string>
     <string name="download_notif_title">ഭാഷകൾ ഡൗൺലോഡ് ചെയ്യുന്നു</string>

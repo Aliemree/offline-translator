@@ -144,8 +144,6 @@
     <string name="download_failed_repair">修復のダウンロードに失敗しました</string>
     <string name="download_catalog_unavailable">カタログを利用できません</string>
     <string name="download_catalog_save_failed">カタログを保存できませんでした</string>
-    <string name="download_unknown_error">不明なエラー</string>
-    <string name="download_catalog_failed">カタログのダウンロードに失敗しました: %1$s</string>
     <string name="download_notif_channel_name">ダウンロード</string>
     <string name="download_notif_channel_desc">言語データのダウンロード中に進捗を表示します</string>
     <string name="download_notif_title">言語をダウンロード中</string>

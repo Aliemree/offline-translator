@@ -176,8 +176,6 @@
     <string name="download_failed_repair">Onarım indirmesi başarısız oldu</string>
     <string name="download_catalog_unavailable">Katalog kullanılamıyor</string>
     <string name="download_catalog_save_failed">Katalog kaydedilemedi</string>
-    <string name="download_unknown_error">Bilinmeyen hata</string>
-    <string name="download_catalog_failed">Katalog indirilemedi: %1$s</string>
     <string name="download_notif_channel_name">İndirmeler</string>
     <string name="download_notif_channel_desc">Dil verileri indirilirken ilerlemeyi gösterir</string>
     <string name="download_notif_title">Diller indiriliyor</string>
@@ -731,11 +729,11 @@
     <string name="settings_clear_handwriting_data_confirm">El yazısı sözlüğünüz ve düzeltme belleğiniz silinsin mi? Bu geri alınamaz.</string>
     <string name="settings_clear_handwriting_data_action">Sil</string>
     <string name="settings_clear_handwriting_data_done">El yazısı verileri silindi</string>
-    <string name="scan_export_cancelling">Durduruluyor…</string>
     <string name="settings_handwriting_words">Sözlükteki kelimeler</string>
     <string name="settings_handwriting_words_desc">Eklediğiniz ya da düzeltme olarak yazdığınız kelimeler. Tanıyıcı bunları bilinen kelime sayar.</string>
     <string name="settings_handwriting_words_empty">Sözlüğünüz boş.</string>
     <string name="settings_handwriting_word_remove">Sil: %1$s</string>
+    <string name="scan_export_cancelling">Durduruluyor…</string>
     <string name="scan_export_cancelling_hint">Önce işlenen sayfa bitiyor. Bu, yarım dakika kadar sürebilir.</string>
     <string name="scan_export_notification">PDF yapılıyor</string>
     <string name="scan_cancel">İptal</string>
@@ -823,6 +821,8 @@
     <string name="error_ocr_unreadable">Bu sayfadaki yazı okunamadı.</string>
     <string name="error_pack_digest_mismatch">İndirilen paket bozuk. Yeniden indirin.</string>
     <string name="error_engine_stuck">Sayfa okuma yanıt vermiyor. Uygulamayı kapatıp yeniden açın.</string>
+    <string name="error_book_file_missing">Kitabın dosyası bulunamadı ya da artık açılmıyor. Kitabı kaldırıp yeniden ekleyin.</string>
+    <string name="error_download_not_installed">Paket kurulamadı. Yeniden deneyin.</string>
     <string name="download_failed_catalog">Dil listesi indirilemedi</string>
     <string name="pane_failure_engine_stuck">sayfa okuma yanıt vermiyor. Uygulamayı kapatıp yeniden açın.</string>
     <string name="settings_inference_threads">Çeviri iş parçacıkları</string>

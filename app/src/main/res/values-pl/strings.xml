@@ -131,8 +131,6 @@
     <string name="download_failed_repair">Pobieranie naprawy nie powiodło się</string>
     <string name="download_catalog_unavailable">Katalog niedostępny</string>
     <string name="download_catalog_save_failed">Nie udało się zapisać katalogu</string>
-    <string name="download_unknown_error">Nieznany błąd</string>
-    <string name="download_catalog_failed">Nie udało się pobrać katalogu: %1$s</string>
     <!-- assistant overlay status -->
     <string name="assistant_invoke_prompt">Wywołaj tego asystenta na tekście, aby go przetłumaczyć</string>
     <string name="assistant_collecting_context">Zbieranie kontekstu ekranu…</string>

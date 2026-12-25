@@ -144,8 +144,6 @@
     <string name="download_failed_repair">Échec du téléchargement de réparation</string>
     <string name="download_catalog_unavailable">Catalogue indisponible</string>
     <string name="download_catalog_save_failed">Échec de l\'enregistrement du catalogue</string>
-    <string name="download_unknown_error">Erreur inconnue</string>
-    <string name="download_catalog_failed">Échec du téléchargement du catalogue : %1$s</string>
     <string name="download_notif_channel_name">Téléchargements</string>
     <string name="download_notif_channel_desc">Affiche la progression pendant le téléchargement des données de langue</string>
     <string name="download_notif_title">Téléchargement des langues</string>

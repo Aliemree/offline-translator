@@ -451,7 +451,7 @@ class ReaderScreenTest {
     composeRule.waitUntil(TIMEOUT_MS) {
       composeRule.onAllNodes(SemanticsMatcher.expectValue(SemanticsProperties.TestTag, "reader-error")).fetchSemanticsNodes().isNotEmpty()
     }
-    composeRule.onNodeWithText(context.getString(R.string.library_error_unreadable)).assertIsDisplayed()
+    composeRule.onNodeWithText(context.getString(R.string.error_book_file_missing)).assertIsDisplayed()
     composeRule.onNodeWithText(context.getString(R.string.error_action_remove_from_library)).assertIsDisplayed().performClick()
     composeRule.runOnIdle { assertTrue(removeRequested) }
   }

@@ -144,8 +144,6 @@
     <string name="download_failed_repair">مرمت ڈاؤن لوڈ ناکام</string>
     <string name="download_catalog_unavailable">کیٹلاگ دستیاب نہیں</string>
     <string name="download_catalog_save_failed">کیٹلاگ محفوظ کرنے میں ناکامی</string>
-    <string name="download_unknown_error">نامعلوم خرابی</string>
-    <string name="download_catalog_failed">کیٹلاگ ڈاؤن لوڈ کرنے میں ناکامی: %1$s</string>
     <string name="download_notif_channel_name">ڈاؤن لوڈز</string>
     <string name="download_notif_channel_desc">زبان کا ڈیٹا ڈاؤن لوڈ ہوتے وقت پیش رفت دکھاتا ہے</string>
     <string name="download_notif_title">زبانیں ڈاؤن لوڈ ہو رہی ہیں</string>

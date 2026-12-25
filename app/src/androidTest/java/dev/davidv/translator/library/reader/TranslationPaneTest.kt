@@ -88,6 +88,7 @@ class TranslationPaneTest {
     var packCancels = 0
     var packRetries = 0
     var languageManagerOpens = 0
+    var stayOnPage = 0
   }
 
   private class FakeClipboard : ClipboardManager {
@@ -158,6 +159,7 @@ class TranslationPaneTest {
             highlightedSegmentId = highlightedSegmentId,
             pairs = pairs,
             onPageLabelClick = { calls.labelClicks++ },
+            onStayOnPage = { calls.stayOnPage++ },
           )
         }
       }
@@ -515,6 +517,18 @@ class TranslationPaneTest {
     val reason = context.getString(R.string.pane_failure_translation)
     rule.onNodeWithText(context.getString(R.string.pane_translation_failed, reason)).assertIsDisplayed()
     rule.onNodeWithText("Original.").assertIsDisplayed()
+    rule.onNodeWithTag("pane-retry").performClick()
+    assertEquals(1, calls.retries)
+  }
+
+  @Test
+  fun unreadableScanShowsTheCatalogMessageAndStaysOnThePage() {
+    val calls = show(PaneState.Failed(0, FailureReason.OCR_FAILED, emptyList()))
+
+    rule.onNodeWithText(context.getString(R.string.error_ocr_unreadable)).assertIsDisplayed()
+    rule.onNodeWithText(context.getString(R.string.error_action_stay_on_page)).assertIsDisplayed()
+    rule.onNodeWithTag("pane-stay-on-page").assertHeightIsAtLeast(48.dp).performClick()
+    assertEquals(1, calls.stayOnPage)
     rule.onNodeWithTag("pane-retry").performClick()
     assertEquals(1, calls.retries)
   }

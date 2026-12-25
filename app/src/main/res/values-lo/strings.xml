@@ -139,8 +139,6 @@
     <string name="download_failed_repair">ດາວໂຫຼດໄຟລ໌ສ້ອມແປງບໍ່ສຳເລັດ</string>
     <string name="download_catalog_unavailable">ບໍ່ມີແຄັດຕາລັອກ</string>
     <string name="download_catalog_save_failed">ບັນທຶກແຄັດຕາລັອກບໍ່ສຳເລັດ</string>
-    <string name="download_unknown_error">ເກີດຂໍ້ຜິດພາດທີ່ບໍ່ຮູ້ຈັກ</string>
-    <string name="download_catalog_failed">ດາວໂຫຼດແຄັດຕາລັອກບໍ່ສຳເລັດ: %1$s</string>
     <string name="download_notif_channel_name">ການດາວໂຫຼດ</string>
     <string name="download_notif_channel_desc">ສະແດງຄວາມຄືບໜ້າລະຫວ່າງການດາວໂຫຼດຂໍ້ມູນພາສາ</string>
     <string name="download_notif_title">ກຳລັງດາວໂຫຼດພາສາ</string>

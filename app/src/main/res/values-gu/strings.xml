@@ -148,8 +148,6 @@
     <string name="download_failed_repair">સમારકામ ડાઉનલોડ નિષ્ફળ</string>
     <string name="download_catalog_unavailable">કૅટલૉગ ઉપલબ્ધ નથી</string>
     <string name="download_catalog_save_failed">કૅટલૉગ સાચવવામાં નિષ્ફળ</string>
-    <string name="download_unknown_error">અજાણી ભૂલ</string>
-    <string name="download_catalog_failed">કૅટલૉગ ડાઉનલોડ કરવામાં નિષ્ફળ: %1$s</string>
     <string name="download_notif_channel_name">ડાઉનલોડ</string>
     <string name="download_notif_channel_desc">ભાષાનો ડેટા ડાઉનલોડ થાય ત્યારે પ્રગતિ બતાવે છે</string>
     <string name="download_notif_title">ભાષાઓ ડાઉનલોડ થઈ રહી છે</string>

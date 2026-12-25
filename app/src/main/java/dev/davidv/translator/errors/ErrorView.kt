@@ -72,13 +72,15 @@ private val MAX_WIDTH = 600.dp
 
 /**
  * Opens the system's storage settings for [ErrorAction.OPEN_STORAGE]; a device without that page
- * gets the general settings page instead.
+ * gets the general settings page instead. A locked-down device with neither page opens nothing,
+ * and the message that offered the action stays the reader's guide. Returns whether a page opened.
  */
-fun openStorageSettings(context: Context) {
-  val storage = Intent(Settings.ACTION_INTERNAL_STORAGE_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-  try {
-    context.startActivity(storage)
-  } catch (_: ActivityNotFoundException) {
-    context.startActivity(Intent(Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+fun openStorageSettings(context: Context): Boolean =
+  listOf(Settings.ACTION_INTERNAL_STORAGE_SETTINGS, Settings.ACTION_SETTINGS).any { action ->
+    try {
+      context.startActivity(Intent(action).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+      true
+    } catch (_: ActivityNotFoundException) {
+      false
+    }
   }
-}

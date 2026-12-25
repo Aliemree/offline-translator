@@ -144,8 +144,6 @@
     <string name="download_failed_repair">Korjauksen lataus epäonnistui</string>
     <string name="download_catalog_unavailable">Luettelo ei ole saatavilla</string>
     <string name="download_catalog_save_failed">Luettelon tallentaminen epäonnistui</string>
-    <string name="download_unknown_error">Tuntematon virhe</string>
-    <string name="download_catalog_failed">Luettelon lataaminen epäonnistui: %1$s</string>
     <string name="download_notif_channel_name">Lataukset</string>
     <string name="download_notif_channel_desc">Näyttää edistymisen kielitietoja ladattaessa</string>
     <string name="download_notif_title">Ladataan kieliä</string>

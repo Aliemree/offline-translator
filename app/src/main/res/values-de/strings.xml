@@ -144,8 +144,6 @@
     <string name="download_failed_repair">Reparatur-Download fehlgeschlagen</string>
     <string name="download_catalog_unavailable">Katalog nicht verfügbar</string>
     <string name="download_catalog_save_failed">Katalog konnte nicht gespeichert werden</string>
-    <string name="download_unknown_error">Unbekannter Fehler</string>
-    <string name="download_catalog_failed">Katalog konnte nicht heruntergeladen werden: %1$s</string>
     <string name="download_notif_channel_name">Downloads</string>
     <string name="download_notif_channel_desc">Zeigt den Fortschritt beim Herunterladen von Sprachdaten</string>
     <string name="download_notif_title">Sprachen werden heruntergeladen</string>

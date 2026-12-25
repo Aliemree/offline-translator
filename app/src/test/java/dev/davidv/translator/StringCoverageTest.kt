@@ -70,18 +70,29 @@ class StringCoverageTest {
 
   @Test
   fun turkishKeepsTheEnglishFormatArguments() {
-    val placeholder = Regex("""%(\d+\$)?[sdf]""")
     val mismatched =
       turkish.mapNotNull { (key, tr) ->
         val en = english[key] ?: return@mapNotNull null
-        val enArgs = en.texts.flatMap { text -> placeholder.findAll(text).map { it.value } }.toSet()
-        val trArgs = tr.texts.flatMap { text -> placeholder.findAll(text).map { it.value } }.toSet()
+        val enArgs = en.texts.flatMap(::formatArguments).toSet()
+        val trArgs = tr.texts.flatMap(::formatArguments).toSet()
         key.takeIf { enArgs != trArgs }
       }
     assertEquals("Turkish entries whose format arguments differ from English", emptyList<String>(), mismatched)
   }
 
+  @Test
+  fun formatArgumentsIncludeWidthAndPrecision() {
+    assertEquals(listOf("%1\$.1f", "%.0f", "%2\$s", "%05d", "%x"), formatArguments("%1\$.1f %.0f %2\$s %05d %x"))
+    assertEquals(listOf("%1\$d"), formatArguments("%%%1\$d / 100% done"))
+  }
+
+  // The format arguments of [text], with their position, flags, width and precision; an escaped
+  // percent sign ("%%") is not one. A space flag is left out so plain text such as "50% done"
+  // does not read as an argument.
+  private fun formatArguments(text: String): List<String> = PLACEHOLDER.findAll(text.replace("%%", "")).map { it.value }.toList()
+
   private companion object {
+    val PLACEHOLDER = Regex("""%(\d+\$)?[-#+0,(]*\d*(\.\d+)?[sdfx]""")
     val RESOURCE_TAGS = setOf("string", "plurals", "string-array")
     val OKUMAHANE_FOLDERS = listOf("library", "errors", "storage", "licenses")
     const val MIN_EXPECTED_KEYS = 100

@@ -18,6 +18,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -96,6 +98,8 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import dev.davidv.translator.Language
 import dev.davidv.translator.R
+import dev.davidv.translator.errors.ErrorAction
+import dev.davidv.translator.errors.UserError
 import dev.davidv.translator.library.ottoman.AppLanguages
 import dev.davidv.translator.library.text.FailureReason
 import dev.davidv.translator.library.text.MissingPackKind
@@ -176,7 +180,9 @@ private fun Modifier.touchTarget(): Modifier = sizeIn(minWidth = MIN_TOUCH_TARGE
  * [showOttomanNote] says once that the book was detected as Ottoman Turkish; its "Change" opens
  * the language choice ([onChooseLanguage]). [onReadWithoutTranslation] keeps the book's Ottoman
  * language but stops translating it; the Ottoman notice offers it, since no Ottoman translation
- * exists and the language choice alone would lead back to the same notice.
+ * exists and the language choice alone would lead back to the same notice. A scanned page whose
+ * writing OCR could not read shows the catalog's [UserError.OCR_UNREADABLE] message; its
+ * [ErrorAction.STAY_ON_PAGE] runs [onStayOnPage], which leaves the page image alone on screen.
  */
 @Composable
 fun TranslationPane(
@@ -209,6 +215,7 @@ fun TranslationPane(
   follow: Boolean = false,
   onUserScroll: () -> Unit = {},
   onReadWithoutTranslation: (() -> Unit)? = null,
+  onStayOnPage: (() -> Unit)? = null,
 ) {
   val userScroll by rememberUpdatedState(onUserScroll)
   val ownScrolls = remember { OwnScrolls() }
@@ -261,6 +268,7 @@ fun TranslationPane(
         PaneNarration(narratedId, narrationPreparing, follow),
         PaneScrolls(ownScrolls) { userScroll() },
         onReadWithoutTranslation,
+        onStayOnPage,
       )
     }
     HorizontalDivider()
@@ -287,6 +295,7 @@ private fun PaneContent(
   narration: PaneNarration,
   scrolls: PaneScrolls,
   onReadWithoutTranslation: (() -> Unit)?,
+  onStayOnPage: (() -> Unit)?,
 ) {
   val list = SentenceListActions(selectedId, highlightedId, pairs, onSelect, onRetry, narration, scrolls)
   when (state) {
@@ -353,13 +362,21 @@ private fun PaneContent(
       }
     is PaneState.Failed ->
       Column(Modifier.fillMaxSize()) {
+        val unreadable = state.step == FailedStep.PAGE_TEXT && state.reason == FailureReason.OCR_FAILED
         val message =
-          when (state.step) {
-            FailedStep.LANGUAGE -> stringResource(R.string.pane_language_failed)
-            FailedStep.PAGE_TEXT -> stringResource(R.string.pane_page_text_failed, stringResource(failureReasonText(state.reason)))
-            FailedStep.TRANSLATION -> stringResource(R.string.pane_translation_failed, stringResource(failureReasonText(state.reason)))
+          when {
+            unreadable -> stringResource(UserError.OCR_UNREADABLE.message)
+            state.step == FailedStep.LANGUAGE -> stringResource(R.string.pane_language_failed)
+            state.step == FailedStep.PAGE_TEXT ->
+              stringResource(R.string.pane_page_text_failed, stringResource(failureReasonText(state.reason)))
+            else -> stringResource(R.string.pane_translation_failed, stringResource(failureReasonText(state.reason)))
           }
         Banner(message, Modifier.testTag("pane-error")) {
+          if (unreadable && onStayOnPage != null) {
+            TextButton(onClick = onStayOnPage, modifier = Modifier.testTag("pane-stay-on-page").touchTarget()) {
+              Text(stringResource(ErrorAction.STAY_ON_PAGE.label))
+            }
+          }
           if (state.step == FailedStep.LANGUAGE) {
             TextButton(onClick = onChooseLanguage, modifier = Modifier.testTag("pane-choose-language").touchTarget()) {
               Text(stringResource(R.string.pane_choose_language))
@@ -1006,6 +1023,7 @@ private fun OttomanNote(
  * A message with its actions below it, so long text and large fonts never push a button away. A
  * banner without [actions] is a note only.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun Banner(
   message: String,
@@ -1015,7 +1033,8 @@ private fun Banner(
   Surface(color = MaterialTheme.colorScheme.secondaryContainer, modifier = modifier.fillMaxWidth()) {
     Column(Modifier.padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = if (actions == null) 8.dp else 0.dp)) {
       Text(message, style = MaterialTheme.typography.bodyMedium)
-      if (actions != null) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) { actions() }
+      // The actions wrap to a new line when a narrow pane or a large font leaves no room beside each other.
+      if (actions != null) FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) { actions() }
     }
   }
 }

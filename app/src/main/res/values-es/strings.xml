@@ -144,8 +144,6 @@
     <string name="download_failed_repair">Falló la descarga de reparación</string>
     <string name="download_catalog_unavailable">Catálogo no disponible</string>
     <string name="download_catalog_save_failed">No se pudo guardar el catálogo</string>
-    <string name="download_unknown_error">Error desconocido</string>
-    <string name="download_catalog_failed">No se pudo descargar el catálogo: %1$s</string>
     <string name="download_notif_channel_name">Descargas</string>
     <string name="download_notif_channel_desc">Muestra el progreso mientras se descargan los datos de idioma</string>
     <string name="download_notif_title">Descargando idiomas</string>

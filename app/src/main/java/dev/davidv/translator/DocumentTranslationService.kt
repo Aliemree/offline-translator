@@ -81,7 +81,10 @@ data class DocumentTranslationServiceState(
 class DocumentTranslationService : Service() {
   private val serviceScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
   private var translationJob: Job? = null
-  private val cancelRequested = AtomicBoolean(false)
+
+  // The cancel flag of the run that started last. Each run keeps its own flag, so a run started
+  // right after a cancel cannot clear the cancel an earlier run still has to see.
+  @Volatile private var activeCancel: AtomicBoolean? = null
 
   companion object {
     private const val ACTION_START = "dev.davidv.translator.action.START_DOCUMENT_TRANSLATION"
@@ -173,13 +176,14 @@ class DocumentTranslationService : Service() {
     val request = intent.toTranslationRequest() ?: return START_NOT_STICKY
 
     ensureChannel()
-    cancelRequested.set(false)
+    val cancelled = AtomicBoolean(false)
+    activeCancel = cancelled
     startForegroundCompat(buildNotification(request.initialState()))
 
     translationJob?.cancel()
     translationJob =
       serviceScope.launch {
-        translateDocument(request)
+        translateDocument(request, cancelled)
       }
 
     return START_NOT_STICKY
@@ -191,9 +195,16 @@ class DocumentTranslationService : Service() {
     super.onDestroy()
   }
 
-  private suspend fun translateDocument(request: DocumentTranslationRequest) {
+  private suspend fun translateDocument(
+    request: DocumentTranslationRequest,
+    cancelRequested: AtomicBoolean,
+  ) {
     val app = application as TranslatorApplication
     val inputFile = File(request.inputPath)
+    val outputFile = File(request.outputPath)
+    // The engine writes to a file of this run only; the output name is taken only on success, so
+    // a cancelled or failed run never leaves part of a file there or replaces an earlier result.
+    val partialFile = partialOutputFile(outputFile, request.taskId)
     try {
       val catalog = app.catalogRepository.catalog.value
       val from = catalog.languageByCode(request.fromCode) ?: throw IllegalStateException("Source language unavailable")
@@ -209,7 +220,7 @@ class DocumentTranslationService : Service() {
           result =
             app.translationCoordinator.translateDocumentPath(
               inputPath = request.inputPath,
-              outputPath = request.outputPath,
+              outputPath = partialFile.absolutePath,
               from = from,
               to = to,
               translatePdfImages = request.translatePdfImages,
@@ -229,6 +240,10 @@ class DocumentTranslationService : Service() {
       if (!coroutineContext.isActive) return
 
       requireNotNull(result)
+        .mapCatching {
+          publishOutput(partialFile, outputFile)?.absolutePath
+            ?: throw IllegalStateException(getString(R.string.doc_translation_failed))
+        }
         .onSuccess { outputPath ->
           updateState(request.taskId) {
             it.copy(
@@ -262,7 +277,7 @@ class DocumentTranslationService : Service() {
         it.copy(errorMessage = e.message ?: getString(R.string.doc_translation_failed))
       }
     } finally {
-      removeWorkFiles(inputFile, File(request.outputPath), request.deleteAfterLoad, cancelRequested.get())
+      removeWorkFiles(inputFile, partialFile, request.deleteAfterLoad)
       documentTranslationState.value?.let { state ->
         if (state.taskId == request.taskId) {
           updateNotification(state)
@@ -274,7 +289,7 @@ class DocumentTranslationService : Service() {
   }
 
   private fun cancelDocumentTranslation() {
-    cancelRequested.set(true)
+    activeCancel?.set(true)
     // Push the cancel into the engine so slimt's workers abort the in-flight
     // single-batch translation within ~one batch (the `isCancelled` flag is
     // only polled at coarse pre-phase checkpoints now).
@@ -517,16 +532,37 @@ private data class DocumentTranslationRequest(
 )
 
 /**
- * Removes what a finished or cancelled document translation leaves behind: the scratch copy of
- * the input when it was made for this run, and the output when the run was cancelled, since a
- * cancelled engine may have written part of it.
+ * The file run [taskId] writes before its result becomes [output]: beside it, with the same
+ * extension, and a name no other run uses.
+ */
+internal fun partialOutputFile(
+  output: File,
+  taskId: Long,
+): File {
+  val name = if (output.extension.isEmpty()) "${output.name}.part-$taskId" else "${output.nameWithoutExtension}.part-$taskId.${output.extension}"
+  return File(output.parentFile, name)
+}
+
+/**
+ * Moves a finished run's [partial] file to [output] in one rename, replacing an earlier result of
+ * that name, and returns [output]; null when the rename failed. Both are in one folder, so the
+ * rename is atomic on Android's file systems.
+ */
+internal fun publishOutput(
+  partial: File,
+  output: File,
+): File? = output.takeIf { partial.renameTo(it) }
+
+/**
+ * Removes what a document translation leaves behind however it ended: the scratch copy of the
+ * input when it was made for this run, and the run's [partial] output, which only a successful
+ * run has already moved to its final name.
  */
 internal fun removeWorkFiles(
   input: File,
-  output: File,
+  partial: File,
   deleteInput: Boolean,
-  cancelled: Boolean,
 ) {
   if (deleteInput) input.delete()
-  if (cancelled) output.delete()
+  partial.delete()
 }

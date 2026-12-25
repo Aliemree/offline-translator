@@ -144,8 +144,6 @@
     <string name="download_failed_repair">Не удалось скачать восстановление</string>
     <string name="download_catalog_unavailable">Каталог недоступен</string>
     <string name="download_catalog_save_failed">Не удалось сохранить каталог</string>
-    <string name="download_unknown_error">Неизвестная ошибка</string>
-    <string name="download_catalog_failed">Не удалось скачать каталог: %1$s</string>
     <string name="download_notif_channel_name">Загрузки</string>
     <string name="download_notif_channel_desc">Показывает ход загрузки языковых данных</string>
     <string name="download_notif_title">Скачивание языков</string>

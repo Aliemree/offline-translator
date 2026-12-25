@@ -148,8 +148,6 @@
     <string name="download_failed_repair">మరమ్మతు డౌన్‌లోడ్ విఫలమైంది</string>
     <string name="download_catalog_unavailable">కేటలాగ్ అందుబాటులో లేదు</string>
     <string name="download_catalog_save_failed">కేటలాగ్‌ను సేవ్ చేయడం విఫలమైంది</string>
-    <string name="download_unknown_error">తెలియని లోపం</string>
-    <string name="download_catalog_failed">కేటలాగ్‌ను డౌన్‌లోడ్ చేయడం విఫలమైంది: %1$s</string>
     <string name="download_notif_channel_name">డౌన్‌లోడ్‌లు</string>
     <string name="download_notif_channel_desc">భాషా డేటా డౌన్‌లోడ్ అవుతున్నప్పుడు పురోగతిని చూపిస్తుంది</string>
     <string name="download_notif_title">భాషలను డౌన్‌లోడ్ చేస్తోంది</string>

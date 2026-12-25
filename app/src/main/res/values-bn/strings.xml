@@ -144,8 +144,6 @@
     <string name="download_failed_repair">মেরামত ডাউনলোড ব্যর্থ</string>
     <string name="download_catalog_unavailable">ক্যাটালগ পাওয়া যাচ্ছে না</string>
     <string name="download_catalog_save_failed">ক্যাটালগ সংরক্ষণ করতে ব্যর্থ</string>
-    <string name="download_unknown_error">অজানা সমস্যা</string>
-    <string name="download_catalog_failed">ক্যাটালগ ডাউনলোড করতে ব্যর্থ: %1$s</string>
     <string name="download_notif_channel_name">ডাউনলোড</string>
     <string name="download_notif_channel_desc">ভাষার ডেটা ডাউনলোড হওয়ার সময় অগ্রগতি দেখায়</string>
     <string name="download_notif_title">ভাষা ডাউনলোড হচ্ছে</string>

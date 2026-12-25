@@ -6,8 +6,10 @@ import dev.davidv.translator.PackDigestMismatchException
 import dev.davidv.translator.R
 import dev.davidv.translator.isSecureConnectionFailure
 import dev.davidv.translator.library.ImportResult
+import java.io.EOFException
 import java.io.FileNotFoundException
 import java.io.IOException
+import java.io.InterruptedIOException
 import java.net.ConnectException
 import java.net.NoRouteToHostException
 import java.net.SocketException
@@ -39,6 +41,9 @@ enum class UserError(
 ) {
   BROKEN_PDF(R.string.library_error_unreadable, listOf(ErrorAction.CLOSE, ErrorAction.REMOVE_FROM_LIBRARY)),
 
+  /** A library book whose stored file is gone or no longer opens. */
+  BOOK_FILE_MISSING(R.string.error_book_file_missing, listOf(ErrorAction.CLOSE, ErrorAction.REMOVE_FROM_LIBRARY)),
+
   // Removing stays available in the reader: a book stored before its password was set cannot
   // be read until a copy without one is added.
   PASSWORD_PDF(R.string.library_error_password, listOf(ErrorAction.CLOSE, ErrorAction.REMOVE_FROM_LIBRARY)),
@@ -50,6 +55,9 @@ enum class UserError(
   DOWNLOAD_NO_NETWORK(R.string.error_download_no_network, listOf(ErrorAction.RETRY, ErrorAction.CLOSE)),
   DOWNLOAD_SECURE_CONNECTION(R.string.error_download_secure_connection, listOf(ErrorAction.RETRY, ErrorAction.CLOSE)),
   DOWNLOAD_SERVER(R.string.error_download_server, listOf(ErrorAction.RETRY, ErrorAction.CLOSE)),
+
+  /** A download that failed for a reason the network does not explain, such as a local write. */
+  DOWNLOAD_NOT_INSTALLED(R.string.error_download_not_installed, listOf(ErrorAction.RETRY, ErrorAction.CLOSE)),
   CAMERA_DENIED(R.string.error_camera_denied, listOf(ErrorAction.OPEN_SETTINGS, ErrorAction.CLOSE)),
   PAGE_HEAVY(R.string.error_page_heavy, listOf(ErrorAction.STAY_ON_PAGE)),
   OCR_UNREADABLE(R.string.error_ocr_unreadable, listOf(ErrorAction.STAY_ON_PAGE)),
@@ -81,7 +89,8 @@ fun ImportResult.toUserError(): UserError? =
  * The catalog error for a failed pack or catalog download. The cause chain decides: a damaged
  * file, a secure connection that could not be set up (a wrong device date, a Wi-Fi network that
  * intercepts traffic), a full disk, a missing network, and a server that refused the request each
- * have their own fix. Anything else is the general download failure.
+ * have their own fix. Any other network failure is the general download failure, which asks to
+ * check the connection; a failure with no network cause gets a message that gives no network advice.
  */
 fun downloadErrorOf(error: Throwable): UserError {
   val chain = generateSequence(error) { it.cause.takeIf { cause -> cause !== it } }.take(MAX_CAUSE_DEPTH).toList()
@@ -93,7 +102,8 @@ fun downloadErrorOf(error: Throwable): UserError {
       UserError.DOWNLOAD_NO_NETWORK
     chain.any { it is SocketTimeoutException || it is SocketException || it is SSLException } -> UserError.DOWNLOAD_NO_NETWORK
     chain.any(::isServerRefusal) -> UserError.DOWNLOAD_SERVER
-    else -> UserError.DOWNLOAD_FAILED
+    chain.any(::isNetworkFailure) -> UserError.DOWNLOAD_FAILED
+    else -> UserError.DOWNLOAD_NOT_INSTALLED
   }
 }
 
@@ -111,10 +121,24 @@ fun downloadFailureText(
 // whose message repeats it; the message is the one form both carry.
 private fun isOutOfSpace(error: Throwable): Boolean = error.message?.let { "ENOSPC" in it || "No space left" in it } == true
 
-// HttpURLConnection reports 404 and 410 as FileNotFoundException and every other error status in
-// an IOException that names the response code.
+// HttpURLConnection reports 404 and 410 as a FileNotFoundException whose message is the URL, and
+// every other error status in an IOException that names the response code. A file stream's
+// FileNotFoundException names a local path instead and is a local failure.
 private fun isServerRefusal(error: Throwable): Boolean =
-  error is FileNotFoundException || (error is IOException && error.message?.startsWith(HTTP_STATUS_PREFIX) == true)
+  when (error) {
+    is FileNotFoundException -> error.message?.let { URL_PREFIXES.any(it::startsWith) } == true
+    is IOException -> error.message?.startsWith(HTTP_STATUS_PREFIX) == true
+    else -> false
+  }
+
+// A stream that ended early or stopped, or any failure of the platform's network classes.
+private fun isNetworkFailure(error: Throwable): Boolean =
+  error is EOFException ||
+    error is InterruptedIOException ||
+    NETWORK_PACKAGES.any { error.javaClass.name.startsWith(it) }
+
+private val URL_PREFIXES = listOf("http://", "https://")
+private val NETWORK_PACKAGES = listOf("java.net.", "javax.net.")
 
 private const val HTTP_STATUS_PREFIX = "Server returned HTTP response code"
 private const val MAX_CAUSE_DEPTH = 8

@@ -144,8 +144,6 @@
     <string name="download_failed_repair">Nedladdning av reparation misslyckades</string>
     <string name="download_catalog_unavailable">Katalogen är inte tillgänglig</string>
     <string name="download_catalog_save_failed">Det gick inte att spara katalogen</string>
-    <string name="download_unknown_error">Okänt fel</string>
-    <string name="download_catalog_failed">Det gick inte att ladda ner katalogen: %1$s</string>
     <string name="download_notif_channel_name">Nedladdningar</string>
     <string name="download_notif_channel_desc">Visar förlopp medan språkdata laddas ner</string>
     <string name="download_notif_title">Laddar ner språk</string>

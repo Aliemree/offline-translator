@@ -137,8 +137,6 @@
     <string name="download_failed_repair">修复下载失败</string>
     <string name="download_catalog_unavailable">目录不可用</string>
     <string name="download_catalog_save_failed">保存目录失败</string>
-    <string name="download_unknown_error">未知错误</string>
-    <string name="download_catalog_failed">下载目录失败：%1$s</string>
     <string name="download_notif_channel_name">下载</string>
     <string name="download_notif_channel_desc">下载语言数据时显示进度</string>
     <string name="download_notif_title">正在下载语言</string>

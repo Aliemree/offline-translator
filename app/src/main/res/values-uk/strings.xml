@@ -148,8 +148,6 @@
     <string name="download_failed_repair">Не вдалося завантажити відновлення</string>
     <string name="download_catalog_unavailable">Каталог недоступний</string>
     <string name="download_catalog_save_failed">Не вдалося зберегти каталог</string>
-    <string name="download_unknown_error">Невідома помилка</string>
-    <string name="download_catalog_failed">Не вдалося завантажити каталог: %1$s</string>
     <string name="download_notif_channel_name">Завантаження</string>
     <string name="download_notif_channel_desc">Показує прогрес завантаження мовних даних</string>
     <string name="download_notif_title">Завантаження мов</string>

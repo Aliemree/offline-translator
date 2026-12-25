@@ -148,8 +148,6 @@
     <string name="download_failed_repair">修復下載失敗</string>
     <string name="download_catalog_unavailable">目錄無法使用</string>
     <string name="download_catalog_save_failed">儲存目錄失敗</string>
-    <string name="download_unknown_error">未知錯誤</string>
-    <string name="download_catalog_failed">下載目錄失敗：%1$s</string>
     <string name="download_notif_channel_name">下載</string>
     <string name="download_notif_channel_desc">下載語言資料時顯示進度</string>
     <string name="download_notif_title">正在下載語言</string>
