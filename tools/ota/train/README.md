@@ -63,6 +63,9 @@ ota_eval --set <S2 Akis> --mode e2e --engine arabic-v5 --models <klasör> --lex 
 metin (FSEK md. 31: kanun, muahede, nizamname, beyanname), anonim halk metni ya da `PD-old`.
 Tevfik Fikret sayfaları çıkarıldı (Rübâb-ı Şikeste bir S3 eseridir); Kürtçe, kişi ve yardım
 sayfaları çıkarıldı. Yazarı doğrulanamayan 63 sayfa girmedi. Dosya ve seçim listesi depoya girmez.
+Wikisource aktarımları sitede CC BY-SA 4.0 ile sunulur; dosyadaki `public-domain` etiketi
+yukarıdaki kurala göre elle verilmiştir ve `make_rec_dataset.py` bu etiketi denetlemez.
+Gerekçe ve dağıtım koşulu model kartında (`MODEL_CARD.md.tmpl`) yazılıdır.
 
 Etiketler görsel sıradadır (şeritte soldan sağa; Latin ve rakam koşuları kendi sırasında);
 taban model de bu sırayı verir, çalışma zamanı geri çevirir. Eğitim sözlüğü `dict.txt` adını
