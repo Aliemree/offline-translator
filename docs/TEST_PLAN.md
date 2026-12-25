@@ -155,3 +155,14 @@ Her madde bekliyor. Emülatör sonuçları cihaz kanıtı değildir. Sonuçlar `
 - [ ] ENGELLEYİCİ — gerçek kitapla otomatik çekim: (a) kitap sehpada/masada, tablet üstünde tutulur; sayfa çevrilince yeni sayfa çekilir, açık kitabın çerçevesi yerinde kalsa bile; (b) titreyen elde tutma; (c) el hızlıca kadrajdan geçerken "Bu sayfa çekildi" ipucu yeni sayfada yanlış kalmıyor — bekliyor
 - [ ] Depolama dolu iken otomatik çekim açık ve sayfa sabit: 10 sn'de tek deneme, ardından "Otomatik çekim şu an çalışmıyor" — bekliyor
 - [ ] Tarayıcı arka planda süreç kapatılıp geri gelince kadrajdaki sayfa ikinci kez çekilmiyor — bekliyor
+
+## TE Task 20 — tarama ve el yazısı, yalnız cihazda (Galaxy Tab A9 ve bir telefon; her biri bekliyor)
+Emülatör sonucu cihaz sonucu sayılmaz. Sentetik el yazısı sayıları (PROGRESS, `htr_eval`) gerçek el yazısı sonucu sayılmaz.
+- [ ] Gerçek kamera, Tab A9 ve telefon: odak, loş ışık, gölge, kâğıt türleri (beyaz, sarı, çizgili, ince); köşe algılama başarısı; deklanşörden onaya gecikme — bekliyor
+- [ ] Samsung CameraX tuhaflıkları (Tab A9): önizleme yönü, çekim çözünürlüğü, ses tuşuyla deklanşör; kamera açılamazsa galeri yolu — bekliyor
+- [ ] Gerçek el yazısı (kullanıcının kendi sayfası; veri cihazda kalır, paylaşılmaz): doğruluk, işaret kalibrasyonu, inceleme akıcılığı — bekliyor (yayın öncesi kapı: TE Task 17 listesi)
+- [ ] Performans tablosu (`ScanBenchActivity`): sayfa başı işleme ve tanıma ms, canlı çerçeve medyanı; 50 sayfalık oturumda tepe PSS, ısı ve pil düşüşü — bekliyor
+- [ ] Oluşan Görüntü/Hibrit/Metin PDF'i Samsung Notes ve Google Drive PDF görüntüleyicide: açılır, kelime aranır ve seçilir — bekliyor
+- [ ] Telefon yatay, yazı 1,3: inceleme ekranında başlık ve "PDF'i güncelle" tek satırda; sayfa ve metin yüksekliğin çoğunu alır; yazarken "Klavyeyi kapat" klavyeyi kapatır — emülatör 5556 (telefon boyutu) ve 5558'de doğrulandı, gerçek telefonda bekliyor. Bilinen açık: telefon yatayda klavye açıkken kelime alanı görünmez (PROGRESS T20-1)
+- [ ] İncelemede kelime yazıp "Doğru"ya dokunmak yazılan kelimeyi saklar — birim + emülatör 5556 turu ve 5558 testi, cihazda bekliyor
+- [ ] Uçak modunda baştan sona akış (tarayıcı → düzenleyici → dışa aktarma → okuyucu → inceleme), Tab A9 — bekliyor

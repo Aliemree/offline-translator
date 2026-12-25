@@ -2,6 +2,13 @@
 
 Son güncelleme: 2026-12-23. Bu dosya bağlam sıkıştırması veya yeni oturum sonrası işin kaldığı yerden sürmesi içindir. Önce bunu, sonra `docs/PROGRESS.md` ve `docs/DECISIONS.md`'yi oku.
 
+## TARAMA (TE) BİTİŞ — 2026-12-25 (Tarama Task 20; push yok)
+- TE Task 1–20 kodu yerelde; push yapılmadı. Kanıt: PROGRESS "Tarama Task 20"; cihaz listesi TEST_PLAN "TE Task 20".
+- Push öncesi zorunlu: (1) APK boyut kapısı yerel ölçümde +791 944 B (sınır 409 600 B). `scan`/`ota` özellikleriyle ve özelliksiz strip edilmiş arm64 `libbindings.so` ölç; `docs/apk-size-baseline.txt` kabul satırını ölçümle güncelle ya da küçült. (2) HEAD'de `library/BookTextServices.kt` derlenmez ve `OttomanTextGateTest.kt` ktlint'i bozar (bbe1a0c5, Osmanlıca hattı). (3) Tüm dal incelemesi ve temizlik dalgası (kullanıcı kuralı). (4) Push sonrası ilk `htr-smoke` CI süresi/sonucu PROGRESS'e (Task 15 devri).
+- Açık tur bulgusu: telefon yatayda klavye açıkken inceleme ekranında kelime alanı görünmez (T20-1).
+- Sonraki adım: Osmanlıca tasarımı ve kalan Osmanlıca görevleri. M5–M7 ilişkisi: `CameraPermissionGate`, `TempFileJanitor` ve paket özet tablosu (`pack_digests.json`) M5.3/M7.3'te yeniden kullanılır; yeni tarama ekranları (tarayıcı, düzenleyici, dışa aktarma, inceleme, yarım kalan taramalar) M6.1 ekran matrisine, yeni bileşenler (hunspell-tr sözlüğü, Latin v5 tanıyıcı kullanımı) M7.4 lisans envanterine girer.
+- Emülatör notu: 5558 birden çok hat tarafından kilitsiz sürülebiliyor; UI turu için boş bir AVD (t14 → 5556) açıp `emu-lock.sh` ile tutmak daha güvenli. t14'e Latin v5 modelleri `exec-in run-as` ile kopyalandı (özet doğrulandı).
+
 ## DURAKLATMA — 2026-12-24 ~11:30 (kullanıcı interneti kesti; EN GÜNCEL — önce bunu oku)
 - Her şey güvenli durduruldu: iki iş akışı TaskStop ile durdu, cron silindi, emülatörler (5556/5558) ve Gradle/cargo kapatıldı. Push yok (son push a49eb7d).
 - Devam komutu (aynı oturumda): `Workflow({scriptPath, resumeFromRunId})` — biten ajanlar önbellekten gelir, yarım kalan ajan baştan koşar.

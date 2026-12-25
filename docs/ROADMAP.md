@@ -18,4 +18,8 @@
   - [ ] Açık iş (Osmanlıca Task 19): açılış ekranından tarayıcıya dil ön seçimi (`scan?kind=&lang=`, test `scanRouteLangArgPreselectsOttoman`). M5–M7 Task 7 bunu yapmadı: `startSession` dil almıyor, `scan_sessions.language` Osmanlıca Task 8 (Room) işidir (preflight P11).
 - [ ] M7: güvenlik/lisans kontrolü, tam kabul testi, imzalı APK ve kullanım belgesi.
   - [ ] Açık iş (M5–M7 Task 12): upstream çevirmende yapıştırmadan sonra giriş kartı eski dil adını gösterir (otomatik algılama Türkçe derken "İspanyolca"); Türkçe kaynak paketi yokken yapıştırılan Türkçe metin İspanyolca algılanır (DECISIONS, hata kataloğu (7)).
+- [ ] TE: belge tarayıcı ve el yazısı (Tarama Task 1–20).
+  - [x] Kod ve yerel kanıt: birim 2005/0, Rust `scan::` 148/0, emülatör turu (PROGRESS, Tarama Task 20).
+  - [ ] Push + CI (`build`, APK boyut kapısı, `rust-host`, `htr-smoke`, `emulator-tests`) — bekliyor; APK boyut kapısı yerel ölçümde aşılıyor (HANDOFF).
+  - [ ] Cihaz kabulü (TEST_PLAN, "TE Task 20" listesi) — bekliyor.
 Her aşamada plan, test sonuçları, gerçek cihazda test edilemeyen maddeler ve commit kanıtı kaydedilir.
