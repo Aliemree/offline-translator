@@ -4,7 +4,8 @@ Usage:
   merge_sources.py [--redhouse entries_redhouse.tsv] [--wiktionary entries_wiktionary.tsv]
                    [--fallback pairs.tsv] [--latoc-freq counts.tsv] [--o2t o2t.tsv]
                    [--kamus kamus.tsv] [--redhouse-unverified]
-                   [--holdout-seed 24] [--holdout 2000] [--created YYYY-MM-DD]
+                   [--holdout-seed 24] [--holdout 2000] [--holdout-source redhouse|wiktionary]
+                   [--created YYYY-MM-DD]
                    --out DIR
 
 Inputs (UTF-8, tab-separated, header line):
@@ -17,7 +18,9 @@ Inputs (UTF-8, tab-separated, header line):
 
 Rules (spec 8.5, 19.1, 19.2, 19.4):
   - S5a: `--holdout` distinct headwords drawn with `random.Random(seed)` from
-    the Redhouse rows whose headword was read `OK`. They go to `DIR/s5a.tsv`
+    the Redhouse rows whose headword was read `OK` (`--holdout-source
+    wiktionary`: from the Vikisözlük rows, whose spelling and reading are
+    both editor-written). They go to `DIR/s5a.tsv`
     and every row of every source whose headword folds to the same key
     (`leak_key`) is dropped, so the pack never answers them from memory.
   - Source priority Redhouse > Vikisözlük > fallback pair: for one key only
@@ -210,16 +213,18 @@ def redhouse_source(page: str) -> str:
         return REDHOUSE_PART1
 
 
-def select_holdout(redhouse: list[dict], n: int, seed: int) -> tuple[set[str], list[dict]]:
+def select_holdout(candidates: list[dict], n: int, seed: int) -> tuple[set[str], list[dict]]:
+    """`n` distinct one-word headwords of `candidates`, drawn by `seed`,
+    and every candidate row under them."""
     by_key: dict[str, list[dict]] = {}
-    for r in redhouse:
-        if r.get("ocr_level") == "OK" and " " not in r["arabic"].strip() and r["arabic"].strip():
+    for r in candidates:
+        if " " not in r["arabic"].strip() and r["arabic"].strip():
             by_key.setdefault(leak_key(r["arabic"]), []).append(r)
     keys = sorted(by_key)
     chosen = sorted(random.Random(seed).sample(keys, min(n, len(keys)))) if n > 0 else []
     rows = []
     for k in chosen:
-        rows.extend(sorted(by_key[k], key=lambda r: (r["arabic"], r["latin"], r.get("page", ""))))
+        rows.extend(sorted(by_key[k], key=lambda r: (r["arabic"], r["latin"], r.get("page", ""), r.get("gloss", ""))))
     return set(chosen), rows
 
 
@@ -233,8 +238,15 @@ def merge(
     holdout: int,
     seed: int,
     redhouse_unverified: bool = False,
+    holdout_source: str = "redhouse",
 ) -> MergeResult:
-    held, holdout_rows = select_holdout(redhouse, holdout, seed)
+    if holdout_source == "redhouse":
+        candidates = [r for r in redhouse if r.get("ocr_level") == "OK"]
+    elif holdout_source == "wiktionary":
+        candidates = list(wiktionary)
+    else:
+        raise ValueError(f"unknown holdout source {holdout_source!r}")
+    held, holdout_rows = select_holdout(candidates, holdout, seed)
 
     rows: list[Row] = []
     for r in redhouse:
@@ -326,6 +338,7 @@ def merge(
     counts = {
         "entries": len(entries),
         "phrases": len(phrases),
+        "holdout_source": holdout_source,
         "holdout_keys": len(held),
         "holdout_rows": len(holdout_rows),
         "rows_dropped_for_holdout": dropped,
@@ -448,6 +461,7 @@ def main(argv: list[str]) -> int:
     p.add_argument("--redhouse-unverified", action="store_true")
     p.add_argument("--holdout-seed", type=int, default=24)
     p.add_argument("--holdout", type=int, default=2000)
+    p.add_argument("--holdout-source", choices=["redhouse", "wiktionary"], default="redhouse")
     p.add_argument("--created", default="1970-01-01")
     p.add_argument("--sources", default=str(TOOLS / "sources.json"))
     p.add_argument("--suffixes", default=str(TOOLS / "suffixes.tsv"))
@@ -466,6 +480,7 @@ def main(argv: list[str]) -> int:
         holdout=a.holdout,
         seed=a.holdout_seed,
         redhouse_unverified=a.redhouse_unverified,
+        holdout_source=a.holdout_source,
     )
     sources = json.loads(Path(a.sources).read_text(encoding="utf-8"))
     write_build_input(result, sources, Path(a.out), a.created, Path(a.suffixes))

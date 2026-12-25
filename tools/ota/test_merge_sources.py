@@ -83,6 +83,18 @@ def test_holdout_takes_only_ok_redhouse_rows():
     assert all(r["ocr_level"] == "OK" for r in result.holdout)
 
 
+def test_holdout_from_wiktionary_when_asked():
+    wikt = [{"arabic": "ک" + "ت" * (i + 1), "latin": f"kit{i}", "gloss": "", "origin": ""} for i in range(30)]
+    wikt.append({"arabic": "ملت اسلام", "latin": "millet-i islâm", "gloss": "", "origin": ""})
+    result = ms.merge(redhouse=redhouse_rows(5), wiktionary=wikt, fallback=[], latin_counts={}, o2t={},
+                      kamus={}, holdout=10, seed=24, holdout_source="wiktionary")
+    held = {ms.leak_key(r["arabic"]) for r in result.holdout}
+    assert len(held) == 10
+    assert all(r["latin"].startswith("kit") for r in result.holdout)
+    assert not held & pack_keys(result)
+    assert len(result.entries) == 5 + 20
+
+
 def test_freq_formula_matches_spec():
     assert ms.freq(0) == 0
     assert ms.freq(1) == round(1000 * math.log(2))
