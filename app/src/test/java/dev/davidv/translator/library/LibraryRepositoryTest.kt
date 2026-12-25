@@ -207,7 +207,10 @@ class LibraryRepositoryTest {
   @Test
   fun insufficientStorageWhenHintExceedsSpace() =
     runBlocking {
-      assertEquals(ImportResult.InsufficientStorage, import(pdfBytes(), sizeHint = Long.MAX_VALUE / 2))
+      // The size limit is lifted, so only the free space can refuse the declared size.
+      val unlimited = LibraryRepository(booksDir, db, opener, importLimitBytes = Long.MAX_VALUE)
+      val result = unlimited.import({ ByteArrayInputStream(pdfBytes()) }, "Kitap Adı.PDF", Long.MAX_VALUE / 2, "Başlıksız")
+      assertEquals(ImportResult.InsufficientStorage, result)
       assertTrue(files().isEmpty())
     }
 

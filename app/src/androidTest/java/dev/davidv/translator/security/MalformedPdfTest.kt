@@ -137,9 +137,32 @@ class MalformedPdfTest {
   }
 
   @Test
+  fun extremeAspectPageOpensInTheReader() {
+    // A 3 x 14400 pt page box laid out in the reader, where an unbounded page height overflows the layout.
+    viewInReader(MalformedPdfCorpus.EXTREME_ASPECT)
+    composeRule.waitForIdle()
+    SystemClock.sleep(SETTLE_MS)
+    composeRule.onNodeWithTag("page-0").assertExists()
+  }
+
+  @Test
   fun externalLinkNeedsConfirmation() {
+    viewInReader(MalformedPdfCorpus.LINKED)
+    // Monitors start after the reader is open: the typed monitor would also catch the test's own content:// launch.
     val externalStarts = monitorExternalViews()
-    val file = File(shareDir, "link-$salt.pdf").apply { writeBytes(MalformedPdfCorpus.build(MalformedPdfCorpus.LINKED, salt).bytes) }
+    // The link annotation covers the whole page, so any tap on the page lands on it.
+    composeRule.onNodeWithTag("page-0").performClick()
+    composeRule.waitForIdle()
+    SystemClock.sleep(SETTLE_MS)
+    composeRule.onNodeWithTag("page-0").performClick()
+    SystemClock.sleep(SETTLE_MS)
+
+    assertEquals("a link opened without confirmation", 0, externalStarts.sumOf { it.hits })
+  }
+
+  /** Opens corpus entry [name] from another app, as Files does, and waits for its first page in the reader. */
+  private fun viewInReader(name: String) {
+    val file = File(shareDir, "$name-$salt.pdf").apply { writeBytes(MalformedPdfCorpus.build(name, salt).bytes) }
     val uri: Uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
     val intent =
       Intent(context, MainActivity::class.java)
@@ -151,14 +174,6 @@ class MalformedPdfTest {
     val indicator = context.getString(R.string.reader_page_indicator, 1, 1)
     composeRule.waitUntil(TIMEOUT_MS) { count { composeRule.onAllNodesWithText(indicator).fetchSemanticsNodes().size } > 0 }
     composeRule.waitUntil(TIMEOUT_MS) { count { composeRule.onAllNodesWithTag("page-0").fetchSemanticsNodes().size } > 0 }
-    // The link annotation covers the whole page, so any tap on the page lands on it.
-    composeRule.onNodeWithTag("page-0").performClick()
-    composeRule.waitForIdle()
-    SystemClock.sleep(SETTLE_MS)
-    composeRule.onNodeWithTag("page-0").performClick()
-    SystemClock.sleep(SETTLE_MS)
-
-    assertEquals("a link opened without confirmation", 0, externalStarts.sumOf { it.hits })
   }
 
   private fun import(entry: MalformedPdfCorpus.Entry): ImportResult =
@@ -194,11 +209,19 @@ class MalformedPdfTest {
     }
   }
 
-  /** Blocking monitors for any view intent with a web, file or content address. */
+  /**
+   * Blocking monitors for any view intent with a web, file or content address, with or without a
+   * MIME type: a filter that names no type never matches an intent that carries one.
+   */
   private fun monitorExternalViews(): List<Instrumentation.ActivityMonitor> =
-    listOf("http", "https", "file", "content", "mailto").map { scheme ->
-      val filter = IntentFilter(Intent.ACTION_VIEW).apply { addDataScheme(scheme) }
-      instrumentation.addMonitor(filter, null, true).also { monitors += it }
+    listOf("http", "https", "file", "content", "mailto").flatMap { scheme ->
+      listOf(
+        IntentFilter(Intent.ACTION_VIEW).apply { addDataScheme(scheme) },
+        IntentFilter(Intent.ACTION_VIEW).apply {
+          addDataScheme(scheme)
+          addDataType("*/*")
+        },
+      ).map { filter -> instrumentation.addMonitor(filter, null, true).also { monitors += it } }
     }
 
   private fun localized(locale: Locale): Context =

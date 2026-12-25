@@ -358,21 +358,11 @@ Kaynak: `.superpowers/sdd/2026-12-23-m3-m4-narration/` (defter, görev raporlar�
 
 ## 2026-12-25 — Osmanlıca O1 Task 7 düzeltme turu 2 (Mac birim + Mac model ölçümü; cihaz değil; Tab A9 bekliyor)
 - Düzeltildi: Arap-Hint/Farsça rakamlı aralıkta iki sayı yer değiştiriyordu (basılı `١٣٢٦-١٣٢٧` metinde `١٣٢٧-١٣٢٦` çıkıyordu). Tire bu rakamları artık tek koşuda birleştirmez: `book_ocr`, tarayıcı `rtl_reorder` ve şerit yolu. ASCII aralık tek koşu kalır. Yeni testler önce kırmızıydı (3 test), sonra yeşil.
-- Düzeltildi: aynı modellerle iki çağrı motoru bir kez yükler (yükleme kilidi). Yükleme sırasında bırakma ya da başka model gelirse ikinci motor yüklenebilir (düzeltme turu 3).
+- Düzeltildi: aynı modellerle iki çağrı motoru bir kez yükler (yükleme kilidi; bellek tepesi tek motor).
 - Ölçüldü: 960 px parça kesimi kuralı gerçek baskıda (Takvîm-i Vekâyi s. 1, kamu malı, yerel). 19 geniş şerit, 19 kesim: 18 "boşluk" kararı gerçekten boş yerde (sütun arası, süs), 1 "bitişik" kararı iki nokta üst üste ile kelime arasında; orada boşluk kayboldu. Yanlış eklenen boşluk görülmedi. Bütün geniş şeritler iki sütunun birleşmesinden geldi; sütun içi geniş satır yok. Bulgu: satır birleştirme iki sütunu tek satır yapıyor (user-questions 27).
 - AÇIK: IoU kapısı satır 8'de 0,570 (user-questions 23); kalibrasyon (24); denetleyici onayı (28).
 - Testler (Mac): `ota:: book_ocr scan::` 199 geçti / 9 yok sayıldı; `ota_eval` 22; clippy kendi kodda temiz; rustfmt temiz. Yok sayılan sentetik satır testi bilinen satır 8 hatasıyla kırmızı (0,570).
 - Ölçüm (Mac, release; sentetik CER iyimserdir; S3 insan doğrulaması yok): düzeltme turu 1 ile aynı. S1 taban 0,178 / şerit 0,179; S3 taban 0,165 / şerit 0,171; rakam geri çağırımı S1 0,705 / 0,695, S3 0,951 / 0,902. Setlerde Arap-Hint aralık az (S1 2, S3 0); aralık kuralı bu sayılarla gösterilemez.
-
-## 2026-12-25 — Osmanlıca O1 Task 7 düzeltme turu 3 (Mac birim; cihaz değil; Tab A9 bekliyor)
-- Düzeltildi: tur 2 aralık kuralından sonra önbellek sürümleri yükseldi: `NORMALIZER_REVISION` 11, katalog `catalog-3`. Eski sayfalar bir kez yeniden çıkarılır (DECISIONS).
-- Düzeltildi: motor yüklemesini bekleyen çağrı kilidi alınca iptali denetler. Belge düzeltildi: yükleme sırasında bırakma ya da başka model gelirse tek motor garantisi yok.
-- CI: Osmanlıca adımının çıktı satırı eksik anahtarda `None` yazar, KeyError vermez. İkinci `arabic-v5` koşusu yalnız yerelde koştu; push yapılmadı.
-- Testler (Mac): `ota:: book_ocr scan::` 205 geçti / 9 yok sayıldı; yeni iptal testi düzeltme yokken kırmızıydı (`Model` hatası döndü). `ota_eval` 22; clippy kendi kodda temiz; rustfmt temiz. Kotlin (temiz çalışma kopyası): `ScanOriginMetaTest` 5/5, `PageTextSourceTest` 39/39 yeşil.
-- Ölçüm değişmedi; OCR çıktısı değişmedi. S1 taban 0,178 / şerit 0,179; S3 taban 0,165 / şerit 0,171. Sentetik CER iyimserdir; S3 insan doğrulaması yok.
-- AÇIK: IoU kapısı (user-questions 23), kalibrasyon (24), denetleyici onayı (28), basılı rakam aralığı doğrulaması (26).
-- Task 9 giriş kapısı: sütun koruması ve ortak `scan::handwriting` satır birleştirmesine geçiş (user-questions 27/28). O gelmeden `recognize_ottoman_page` arayüze bağlanmaz.
-- Bekliyor: ilk push sonrası CI'da Osmanlıca adımının süresi; Tab A9.
 
 ## 2026-12-25 — M5–M7 Task 17: bozuk PDF'e karşı sertleştirme (birim + emülatör kanıtı; Tab A9 bekliyor)
 - 1 GB üstü dosya kitaplığa eklenmez ("Bu dosya 1 GB'tan büyük. Kitaplığa eklenemez."); boyutu bildirilmeyen akış sınırda kesilir, yarım dosya kalmaz. 10 000 sayfa üstü kitap uyarıyla eklenir.
@@ -386,3 +376,16 @@ Kaynak: `.superpowers/sdd/2026-12-23-m3-m4-narration/` (defter, görev raporlar�
 - Tur (`~/OkumaHane-ekranlar/m5-m7/17-bozuk-pdf/`, tablet yatay + telefon dikey yazı 1,3): Dosyalar'dan kesik ve sıfır sayfalı PDF → Türkçe uyarı, kitaplık bozulmadı; dev medya kutulu PDF açıldı; `am crash` ile açılışta çökme → yeniden açılışta uyarı; "Kapat" bayrağı sildi, sonraki açılışta uyarı yok; telefonda "Kitaplıktan kaldır" kitabı sildi.
 - Tur bulgusu (başka görev): kitaplık ilk yüklenirken bir an "Henüz kitap yok" görünür (`LibraryUiState` varsayılanı boş). Task 7/12'ye taşındı.
 - Bekliyor: Tab A9'da gerçek bozuk PDF ve bellek taşması; gerçek kullanıcı kitabıyla çökme döngüsü.
+
+### Task 17 düzeltme turu 1
+- Takılan yerel çağrılar artık iş parçacığı biriktirmez: çıkarma en çok 2, OCR 1 iş parçacığında. Takılan çağrı bitene dek aynı dosyanın yeni isteği ve yeni OCR hemen "okunamadı" döner.
+- Çökme döngüsü koruması bütün kendiliğinden açma yollarında: Dosyalar'dan açma, aynı dosyayı yeniden ekleme, `EXTRA_OPEN_BOOK`. Bayrak varsa okuyucu yerine kitaplık ve uyarı açılır.
+- Aşırı en/boy oranlı sayfa (3×14400 pt) okuyucuyu kapatmaz: oran 1:15 ile sınırlı, yakınlaştırma en çok 8000 px genişlik.
+- 50 000 sayfa üstü PDF ve 30 s içinde açılamayan PDF "okunamıyor". 1 GB üstü dosya, yer olmasa da "çok büyük" uyarısı alır.
+- Çıkarma sınırı istenen sayfa başına 10 s; OCR sınırı 4 MP üstünde sayfa alanıyla büyür.
+- Günlüğe kitap adresi yazılmaz.
+- Derlem 14 öğe (Kotlin ve Rust aynı): yeni öğeler Flate bombası (128 MiB boşluk, ~128 KiB), 100 000×100 000 görüntü, şifreli PDF, sayfa ağacı DAG bombası (2^24 sayfa), 3×14400 pt sayfa. Dış bağlantı izleyicisi MIME türlü niyetleri de yakalar.
+- Kanıt: `library.*` birim testleri 1317/1317 yeşil (`TimeLimitedBookEngineTest` 11, `PdfImportLimitsTest` 10, `LibraryViewModelTest` yeni çökme döngüsü testi). Kırmızı kanıtı: aşırı oran testi eski kenar sınırıyla `Can't represent a width of 8400 and height of 126000` verdi. Rust `malformed_pdf` 5/5 (şifreli → `NeedsPassword`; Flate bombası metni okunur). Emülatör (emulator-5560, cihaz değil): `MalformedPdfTest` 5/5 ve `AndroidPdfOpenerTest` dahil 16/16, çökme günlüğü boş.
+- Tur (emulator-5560, `~/OkumaHane-ekranlar/m5-m7/17-bozuk-pdf/duzeltme-1/`): kitap Dosyalar'dan (`ACTION_VIEW`) açıldı; açılışta kalan çökme bayrağıyla aynı dosya yeniden açılınca okuyucu açılmadı, kitaplık "Bu kitap son açılışta uygulamayı kapattı." uyarısını gösterdi. Bayrak `run-as` ile yazıldı: küçük PDF `am crash` gelmeden çiziliyor. Ana bilgisayar yükü 50–64 iken emülatörde süreç başlatma zaman aşımı ve bir ANR görüldü; ANR kaydı okunamadı (root yok).
+- Sınır: `catch_unwind` C düzeyi abort'u ve yerel bellek taşmasını yakalamaz. "Çökmez" iddiası yalnız derlemdeki girdiler içindir.
+- Bekliyor: Tab A9'da OCR p95 süresi (sınır ölçümle ayarlanacak); Tab A9'da aşırı oranlı sayfa ve Flate bombası.

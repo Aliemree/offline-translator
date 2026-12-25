@@ -55,15 +55,24 @@ fun fitWidthPx(
   }
 
 /**
+ * Widest a page is laid out. Up to 8191 px wide, Compose constraints allow a page 262 143 px
+ * tall, which a page within [dev.davidv.translator.library.MAX_PAGE_ASPECT] never exceeds; a
+ * wider page would leave room for only 65 535 px.
+ */
+const val MAX_LAYOUT_WIDTH_PX = 8000
+
+/**
  * Largest zoom at which the widest page, [widestFitWidthPx] wide at zoom 1, is at most [MAX_ZOOM]
- * viewport widths wide. Fit-width pages give exactly [MAX_ZOOM]; smaller fit-page pages give more.
+ * viewport widths and [MAX_LAYOUT_WIDTH_PX] wide. Fit-width pages give [MAX_ZOOM] on any viewport
+ * up to 2666 px wide; smaller fit-page pages give more.
  */
 fun maxZoomFor(
   widestFitWidthPx: Int,
   viewportWidthPx: Int,
 ): Float {
   if (widestFitWidthPx <= 0) return MAX_ZOOM
-  return (MAX_ZOOM * viewportWidthPx / widestFitWidthPx).coerceAtLeast(MIN_ZOOM)
+  val widest = minOf(MAX_ZOOM * viewportWidthPx, MAX_LAYOUT_WIDTH_PX.toFloat())
+  return (widest / widestFitWidthPx).coerceAtLeast(MIN_ZOOM)
 }
 
 /** Width of the scrollable document: the widest page at [zoom], and never less than the viewport. */

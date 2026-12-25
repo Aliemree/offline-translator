@@ -400,6 +400,7 @@ fun TranslatorApp(
   val languageMetadata by viewModel.languageMetadataManager.metadata.collectAsState()
   val languageState by viewModel.languageStateManager.languageState.collectAsState()
   val downloadManager = (context.applicationContext as dev.davidv.translator.TranslatorApplication).downloadManager
+  val openGuard = (context.applicationContext as dev.davidv.translator.TranslatorApplication).openGuard
   val downloads by downloadManager.state.collectAsState()
   val isImageProcessing by translation.isImageProcessing.collectAsState()
   val ttsVoicesByLanguage by viewModel.speech.ttsVoices.collectAsState()
@@ -524,7 +525,11 @@ fun TranslatorApp(
         popUpTo(navController.graph.findStartDestination().id)
         launchSingleTop = true
       }
-      navController.navigate("reader/$bookId")
+      // A book whose last opening ended the app is not opened by an intent or an import; the
+      // library asks the reader to close the notice or remove the book instead.
+      if (openGuard.mayAutoOpen(bookId)) {
+        navController.navigate("reader/$bookId")
+      }
     }
   }
 

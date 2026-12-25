@@ -1,6 +1,7 @@
 package dev.davidv.translator.library
 
 import android.graphics.Bitmap
+import androidx.compose.ui.unit.Constraints
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.davidv.translator.R
@@ -12,6 +13,10 @@ import dev.davidv.translator.library.pdf.PdfOpener
 import dev.davidv.translator.library.pdf.PdfPageSize
 import dev.davidv.translator.library.pdf.cappedBitmapSize
 import dev.davidv.translator.library.pdf.sanitizedPageSize
+import dev.davidv.translator.library.reader.FitMode
+import dev.davidv.translator.library.reader.fitWidthPx
+import dev.davidv.translator.library.reader.maxZoomFor
+import dev.davidv.translator.library.reader.pageHeightPx
 import dev.davidv.translator.library.ui.messageFor
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -25,6 +30,7 @@ import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
 import java.io.InputStream
+import kotlin.math.roundToInt
 
 private class CountHandle(
   override val pageCount: Int,
@@ -166,4 +172,33 @@ class PdfImportLimitsTest {
     assertEquals(PdfPageSize(595f, 842f), sanitizedPageSize(-5f, 10f))
     assertEquals(PdfPageSize(595f, 842f), sanitizedPageSize(Float.POSITIVE_INFINITY, 10f))
   }
+
+  @Test
+  fun extremePageBoxesAreWidenedToTheAspectLimit() {
+    assertEquals(PdfPageSize(14400f / MAX_PAGE_ASPECT, 14400f), sanitizedPageSize(3f, 14400f))
+    assertEquals(PdfPageSize(14400f, 14400f / MAX_PAGE_ASPECT), sanitizedPageSize(14400f, 3f))
+    assertEquals(PdfPageSize(100f, 100f * MAX_PAGE_ASPECT), sanitizedPageSize(100f, 100f * MAX_PAGE_ASPECT))
+  }
+
+  @Test
+  fun theNarrowestPageFitsComposeConstraintsAtFullZoom() {
+    val page = sanitizedPageSize(3f, 14400f)
+    // Phone and tablet viewports up to a 2800 px landscape tablet, at the largest zoom.
+    for (viewport in listOf(720, 1080, 1600, 2800)) {
+      for (mode in FitMode.entries) {
+        val fit = fitWidthPx(mode, page, viewport, viewport)
+        val width = (fit * maxZoomFor(fit, viewport)).roundToInt()
+        val height = pageHeightPx(page, width.toFloat()).roundToInt()
+        Constraints.fixed(width, height)
+      }
+    }
+  }
+
+  @Test
+  fun aFileOverTheLimitIsTooLargeEvenWithoutSpace() =
+    runBlocking {
+      // The limit is far beyond the free space of any test machine, so the space check would refuse it first.
+      val result = repo.import({ SizedPdfStream(10) }, "big.pdf", Long.MAX_VALUE / 2, "x")
+      assertEquals(ImportResult.TooLarge, result)
+    }
 }

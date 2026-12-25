@@ -49,6 +49,18 @@ class AndroidPdfOpenerTest {
   }
 
   @Test
+  fun moreThanTheMaximumPageCountIsUnreadable() {
+    val result = runBlocking { AndroidPdfOpener(maxPageCount = 2).open(TestPdfs.uniform(context, 3)) }
+    assertEquals(PdfOpenResult.Unreadable, result)
+  }
+
+  @Test
+  fun pageSizesOverTheOpenTimeLimitAreUnreadable() {
+    val result = runBlocking { AndroidPdfOpener(openTimeoutMs = 0).open(TestPdfs.uniform(context, 3)) }
+    assertEquals(PdfOpenResult.Unreadable, result)
+  }
+
+  @Test
   fun mixedPageSizesReported() {
     val landscape = PdfPageSize(842f, 595f)
     val doc = openDoc(TestPdfs.create(context, listOf(TestPdfs.A4, landscape, TestPdfs.A4)))

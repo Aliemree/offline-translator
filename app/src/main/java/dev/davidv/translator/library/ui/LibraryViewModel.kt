@@ -148,14 +148,25 @@ class LibraryViewModel(
         val result = repository.importUri(appContext, uri, fallbackTitle)
         messageFor(result)?.let { eventChannel.send(LibraryEvent.ShowMessage(it)) }
         when (result) {
-          is ImportResult.Imported -> eventChannel.send(LibraryEvent.OpenBook(result.bookId))
-          is ImportResult.AlreadyInLibrary -> eventChannel.send(LibraryEvent.OpenBook(result.bookId))
+          is ImportResult.Imported -> openOrWarn(result.bookId)
+          is ImportResult.AlreadyInLibrary -> openOrWarn(result.bookId)
           else -> Unit
         }
       } finally {
         importing.value = false
       }
     }
+  }
+
+  // A book whose last opening ended the app is not reopened by adding its file again; the
+  // notice offers to close or remove it instead.
+  private suspend fun openOrWarn(bookId: String) {
+    if (openGuard == null || openGuard.mayAutoOpen(bookId)) {
+      eventChannel.send(LibraryEvent.OpenBook(bookId))
+      return
+    }
+    val book = repository.book(bookId) ?: return
+    _crashLoop.value = CrashLoopNotice(bookId, displayTitle(book.title))
   }
 
   fun delete(id: String) {

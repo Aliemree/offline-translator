@@ -14,3 +14,17 @@ const val EXTRACT_TIMEOUT_MS = 10_000L
 
 /** Time OCR of one page may take before the page is reported unreadable. */
 const val OCR_TIMEOUT_MS = 30_000L
+
+/** Pages a book may have; a PDF declaring more is refused as unreadable. */
+const val MAX_PAGE_COUNT = 50_000
+
+/** Time opening a PDF and reading its page sizes may take before the file is refused as unreadable. */
+const val OPEN_TIMEOUT_MS = 30_000L
+
+/**
+ * Largest ratio between the long and the short edge of a page. Laid out at most
+ * [dev.davidv.translator.library.reader.MAX_LAYOUT_WIDTH_PX] wide, a page this narrow stays below
+ * the 262 143 px height that Compose constraints allow at that width; a more extreme page box is
+ * widened to it.
+ */
+const val MAX_PAGE_ASPECT = 15f

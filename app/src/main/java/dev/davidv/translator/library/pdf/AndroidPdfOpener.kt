@@ -6,6 +6,9 @@ import android.graphics.Matrix
 import android.graphics.pdf.PdfRenderer
 import android.os.ParcelFileDescriptor
 import dev.davidv.translator.library.MAX_BITMAP_EDGE
+import dev.davidv.translator.library.MAX_PAGE_ASPECT
+import dev.davidv.translator.library.MAX_PAGE_COUNT
+import dev.davidv.translator.library.OPEN_TIMEOUT_MS
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.asCoroutineDispatcher
@@ -14,6 +17,7 @@ import java.io.File
 import java.io.IOException
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.max
 import kotlin.math.roundToInt
@@ -40,21 +44,34 @@ fun cappedBitmapSize(
 
 /**
  * The page size the renderer reported, or A4 when it is zero, negative or not finite. A damaged
- * page box must not turn layout arithmetic into a division by zero or an endless page.
+ * page box must not turn layout arithmetic into a division by zero or an endless page, so a page
+ * more than [MAX_PAGE_ASPECT] times longer than wide (or wider than long) has its short edge
+ * widened to that ratio; the page is then drawn stretched along its short edge.
  */
 fun sanitizedPageSize(
   widthPt: Float,
   heightPt: Float,
 ): PdfPageSize {
   val valid = widthPt.isFinite() && heightPt.isFinite() && widthPt > 0f && heightPt > 0f
-  return if (valid) PdfPageSize(widthPt, heightPt) else PdfPageSize(A4_WIDTH_PT, A4_HEIGHT_PT)
+  if (!valid) return PdfPageSize(A4_WIDTH_PT, A4_HEIGHT_PT)
+  return when {
+    heightPt > widthPt * MAX_PAGE_ASPECT -> PdfPageSize(heightPt / MAX_PAGE_ASPECT, heightPt)
+    widthPt > heightPt * MAX_PAGE_ASPECT -> PdfPageSize(widthPt, widthPt / MAX_PAGE_ASPECT)
+    else -> PdfPageSize(widthPt, heightPt)
+  }
 }
 
 private const val A4_WIDTH_PT = 595f
 private const val A4_HEIGHT_PT = 842f
 
-/** Opens PDFs with the platform [PdfRenderer]. */
-class AndroidPdfOpener : PdfOpener {
+/**
+ * Opens PDFs with the platform [PdfRenderer]. A file with more than [maxPageCount] pages, or
+ * whose page sizes take longer than [openTimeoutMs] to read, is [PdfOpenResult.Unreadable].
+ */
+class AndroidPdfOpener(
+  private val maxPageCount: Int = MAX_PAGE_COUNT,
+  private val openTimeoutMs: Long = OPEN_TIMEOUT_MS,
+) : PdfOpener {
   override suspend fun open(file: File): PdfOpenResult {
     var pfd: ParcelFileDescriptor? = null
     var renderer: PdfRenderer? = null
@@ -71,11 +88,17 @@ class AndroidPdfOpener : PdfOpener {
           pfd = descriptor
           val pdfRenderer = PdfRenderer(descriptor)
           renderer = pdfRenderer
-          if (pdfRenderer.pageCount == 0) return@withContext PdfOpenResult.Empty
-          val sizes =
-            List(pdfRenderer.pageCount) { index ->
-              pdfRenderer.openPage(index).use { sanitizedPageSize(it.width.toFloat(), it.height.toFloat()) }
-            }
+          val pageCount = pdfRenderer.pageCount
+          if (pageCount == 0) return@withContext PdfOpenResult.Empty
+          // A page tree can declare millions of pages, or share one subtree many times; reading
+          // every page size of such a file would hold the import and the reader indefinitely.
+          if (pageCount > maxPageCount) return@withContext PdfOpenResult.Unreadable
+          val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(openTimeoutMs)
+          val sizes = ArrayList<PdfPageSize>(pageCount)
+          for (index in 0 until pageCount) {
+            if (System.nanoTime() > deadline) return@withContext PdfOpenResult.Unreadable
+            sizes += pdfRenderer.openPage(index).use { sanitizedPageSize(it.width.toFloat(), it.height.toFloat()) }
+          }
           val opened = AndroidPdfDocument(descriptor, pdfRenderer, sizes, executor, dispatcher)
           handle = opened
           PdfOpenResult.Opened(opened)
@@ -88,10 +111,6 @@ class AndroidPdfOpener : PdfOpener {
     } catch (e: SecurityException) {
       return PdfOpenResult.PasswordProtected
     } catch (e: IOException) {
-      return PdfOpenResult.Unreadable
-    } catch (e: IllegalArgumentException) {
-      return PdfOpenResult.Unreadable
-    } catch (e: IllegalStateException) {
       return PdfOpenResult.Unreadable
     } catch (e: RuntimeException) {
       // Any other failure of the platform parser on a damaged file is an unreadable file.

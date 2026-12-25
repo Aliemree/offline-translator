@@ -8,6 +8,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.davidv.translator.R
 import dev.davidv.translator.library.ImportResult
 import dev.davidv.translator.library.LibraryRepository
+import dev.davidv.translator.library.OpenGuard
 import dev.davidv.translator.library.data.BookEntity
 import dev.davidv.translator.library.data.OkumaHaneDatabase
 import dev.davidv.translator.library.data.ReadingPositionEntity
@@ -199,6 +200,34 @@ class LibraryViewModelTest {
       val events = withTimeout(TIMEOUT_MS) { vm.events.take(2).toList() }
       assertEquals(LibraryEvent.ShowMessage(R.string.library_already_added), events[0])
       assertEquals(LibraryEvent.OpenBook(bookId), events[1])
+    }
+
+  @Test
+  fun addingTheBookThatEndedTheAppAgainShowsTheNoticeInsteadOfOpening() =
+    runBlocking {
+      val uri = pdfUri("a.pdf")
+      val bookId = (newViewModel().also { it.import(context, uri) }.events.first() as LibraryEvent.OpenBook).bookId
+      val prefs = context.getSharedPreferences("open-guard-library-test", Context.MODE_PRIVATE)
+      prefs.edit().clear().commit()
+      // The last process ended while this book was opening.
+      OpenGuard(prefs).markOpening(bookId)
+      val guard = OpenGuard(prefs)
+      val vm = LibraryViewModel(repo, "Untitled", openGuard = guard)
+      withTimeout(TIMEOUT_MS) { vm.crashLoop.first { it != null } }
+      vm.dismissCrashLoop()
+      // Closing the notice lets the reader open the book by choice.
+      vm.import(context, uri)
+      assertEquals(LibraryEvent.ShowMessage(R.string.library_already_added), withTimeout(TIMEOUT_MS) { vm.events.first() })
+      assertEquals(LibraryEvent.OpenBook(bookId), withTimeout(TIMEOUT_MS) { vm.events.first() })
+
+      OpenGuard(prefs).markOpening(bookId)
+      val again = LibraryViewModel(repo, "Untitled", openGuard = OpenGuard(prefs))
+      withTimeout(TIMEOUT_MS) { again.crashLoop.first { it != null } }
+      again.import(context, uri)
+      assertEquals(LibraryEvent.ShowMessage(R.string.library_already_added), withTimeout(TIMEOUT_MS) { again.events.first() })
+      again.await { !it.importing }
+      assertEquals(bookId, again.crashLoop.value?.bookId)
+      assertTrue("no open event", runCatching { withTimeout(300) { again.events.first() } }.isFailure)
     }
 
   @Test

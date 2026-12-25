@@ -25,6 +25,10 @@ struct OnePage<'a> {
     catalog_extra: &'a str,
     extra: Vec<String>,
     xref_shift: usize,
+    content_prefix: &'a str,
+    resources_extra: &'a str,
+    content_stream: Option<Vec<u8>>,
+    trailer_extra: String,
 }
 
 impl Default for OnePage<'_> {
@@ -37,61 +41,190 @@ impl Default for OnePage<'_> {
             catalog_extra: "",
             extra: Vec::new(),
             xref_shift: 0,
+            content_prefix: "",
+            resources_extra: "",
+            content_stream: None,
+            trailer_extra: String::new(),
         }
     }
 }
 
-/// Writes `objects` numbered from 1 with a cross-reference table; `xref_shift` moves every offset.
-fn pdf(objects: &[String], xref_shift: usize) -> Vec<u8> {
-    let mut out = String::from("%PDF-1.7\n%\u{e2}\u{e3}\u{cf}\u{d3}\n");
-    // Offsets count bytes; every object body is ASCII, only the binary comment is not.
-    let header_extra = out.len() - out.chars().count();
+/// Writes `objects` numbered from 1 with a cross-reference table; `xref_shift` moves every
+/// offset and `trailer_extra` is added to the trailer dictionary. Bodies are raw bytes, so a
+/// compressed stream keeps its binary content.
+fn pdf_bytes(objects: &[Vec<u8>], xref_shift: usize, trailer_extra: &str) -> Vec<u8> {
+    let mut out: Vec<u8> = b"%PDF-1.7\n%\xe2\xe3\xcf\xd3\n".to_vec();
     let mut offsets = Vec::new();
     for (i, body) in objects.iter().enumerate() {
-        offsets.push(out.len() - header_extra);
-        write!(out, "{} 0 obj\n{body}\nendobj\n", i + 1).unwrap();
+        offsets.push(out.len());
+        out.extend_from_slice(format!("{} 0 obj\n", i + 1).as_bytes());
+        out.extend_from_slice(body);
+        out.extend_from_slice(b"\nendobj\n");
     }
-    let xref = out.len() - header_extra;
-    write!(out, "xref\n0 {}\n0000000000 65535 f \n", objects.len() + 1).unwrap();
+    let xref = out.len();
+    let mut tail = format!("xref\n0 {}\n0000000000 65535 f \n", objects.len() + 1);
     for offset in offsets {
-        writeln!(out, "{:010} 00000 n ", offset + xref_shift).unwrap();
+        writeln!(tail, "{:010} 00000 n ", offset + xref_shift).unwrap();
     }
     write!(
-        out,
-        "trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{}\n%%EOF\n",
+        tail,
+        "trailer\n<< /Size {} /Root 1 0 R{trailer_extra} >>\nstartxref\n{}\n%%EOF\n",
         objects.len() + 1,
         xref + xref_shift
     )
     .unwrap();
-    // Latin-1 encoding of the header comment, as the Kotlin corpus writes it.
-    out.chars().map(|c| c as u32 as u8).collect()
+    out.extend_from_slice(tail.as_bytes());
+    out
+}
+
+/// [`pdf_bytes`] for text objects.
+fn pdf(objects: &[String], xref_shift: usize) -> Vec<u8> {
+    let bodies: Vec<Vec<u8>> = objects.iter().map(|o| o.as_bytes().to_vec()).collect();
+    pdf_bytes(&bodies, xref_shift, "")
+}
+
+fn content() -> String {
+    format!("BT /F1 24 Tf 72 700 Td ({PAGE_TEXT}) Tj ET")
 }
 
 fn one_page(p: OnePage) -> Vec<u8> {
     let font_id = 5 + p.extra.len();
-    let content = format!("BT /F1 24 Tf 72 700 Td ({PAGE_TEXT}) Tj ET");
+    let content = format!("{}{}", p.content_prefix, content());
     let annots = p
         .annots
         .map(|a| format!(" /Annots {a}"))
         .unwrap_or_default();
     let page = format!(
-        "<< /Type /Page /Parent 2 0 R /MediaBox {} /Contents 4 0 R /Resources << /Font << /F1 {font_id} 0 R >> >>{annots} {} >>",
-        p.media_box, p.extra_page_entry
+        "<< /Type /Page /Parent 2 0 R /MediaBox {} /Contents 4 0 R /Resources << /Font << /F1 {font_id} 0 R >>{} >>{annots} {} >>",
+        p.media_box, p.resources_extra, p.extra_page_entry
     );
     let length = p
         .content_length
         .map(str::to_owned)
         .unwrap_or_else(|| content.len().to_string());
-    let stream = format!("<< /Length {length} >>\nstream\n{content}\nendstream");
+    let stream = p.content_stream.unwrap_or_else(|| {
+        format!("<< /Length {length} >>\nstream\n{content}\nendstream").into_bytes()
+    });
     let mut objects = vec![
-        format!("<< /Type /Catalog /Pages 2 0 R {}>>", p.catalog_extra),
-        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_owned(),
-        page,
+        format!("<< /Type /Catalog /Pages 2 0 R {}>>", p.catalog_extra).into_bytes(),
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_vec(),
+        page.into_bytes(),
         stream,
     ];
-    objects.extend(p.extra);
+    objects.extend(p.extra.into_iter().map(String::into_bytes));
+    objects.push(b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_vec());
+    pdf_bytes(&objects, p.xref_shift, &p.trailer_extra)
+}
+
+const BOMB_BYTES: usize = 128 << 20;
+const DAG_LEVELS: u32 = 24;
+
+/// Writes bits least significant first, as DEFLATE packs them.
+struct Bits {
+    out: Vec<u8>,
+    acc: u32,
+    n: u32,
+}
+
+impl Bits {
+    fn put(&mut self, value: u32, count: u32) {
+        self.acc |= value << self.n;
+        self.n += count;
+        while self.n >= 8 {
+            self.out.push(self.acc as u8);
+            self.acc >>= 8;
+            self.n -= 8;
+        }
+    }
+
+    /// A Huffman code, which DEFLATE stores most significant bit first.
+    fn code(&mut self, code: u32, len: u32) {
+        self.put(code.reverse_bits() >> (32 - len), len);
+    }
+
+    /// A literal byte below 144 in the fixed Huffman table.
+    fn literal(&mut self, byte: u8) {
+        self.code(0x30 + u32::from(byte), 8);
+    }
+}
+
+/// A zlib stream of one fixed-Huffman block: [`BOMB_BYTES`] spaces as repeated 258-byte matches,
+/// then `tail`. It inflates about a thousand times; no compression crate is needed.
+fn zlib_bomb(tail: &[u8]) -> Vec<u8> {
+    let matches = (BOMB_BYTES - 1) / 258;
+    let mut bits = Bits {
+        out: vec![0x78, 0x01],
+        acc: 0,
+        n: 0,
+    };
+    bits.put(1, 1); // final block
+    bits.put(1, 2); // fixed Huffman codes
+    bits.literal(b' ');
+    for _ in 0..matches {
+        bits.code(0xC5, 8); // length 258 (symbol 285)
+        bits.code(0, 5); // distance 1
+    }
+    for &byte in tail {
+        bits.literal(byte);
+    }
+    bits.code(0, 7); // end of block
+    bits.put(0, 7); // pad to a byte boundary
+    let mut out = bits.out;
+    let (mut a, mut b) = (1u32, 0u32);
+    let spaces = 1 + matches * 258;
+    for _ in 0..spaces {
+        a = (a + u32::from(b' ')) % 65521;
+        b = (b + a) % 65521;
+    }
+    for &byte in tail {
+        a = (a + u32::from(byte)) % 65521;
+        b = (b + a) % 65521;
+    }
+    out.extend_from_slice(&((b << 16) | a).to_be_bytes());
+    out
+}
+
+fn flate_bomb() -> Vec<u8> {
+    let data = zlib_bomb(content().as_bytes());
+    let mut stream = format!(
+        "<< /Length {} /Filter /FlateDecode >>\nstream\n",
+        data.len()
+    )
+    .into_bytes();
+    stream.extend_from_slice(&data);
+    stream.extend_from_slice(b"\nendstream");
+    stream
+}
+
+/// A page tree of [`DAG_LEVELS`] levels in which every node lists the same child twice.
+fn page_tree_dag() -> Vec<u8> {
+    let first_node = 2;
+    let page_id = first_node + DAG_LEVELS;
+    let mut objects = vec![format!("<< /Type /Catalog /Pages {first_node} 0 R >>")];
+    for level in 0..DAG_LEVELS {
+        let child = if level == DAG_LEVELS - 1 {
+            page_id
+        } else {
+            first_node + level + 1
+        };
+        objects.push(format!(
+            "<< /Type /Pages /Kids [{child} 0 R {child} 0 R] /Count {} >>",
+            1u64 << (DAG_LEVELS - level)
+        ));
+    }
+    objects.push(format!(
+        "<< /Type /Page /Parent {} 0 R /MediaBox [0 0 612 792] /Contents {} 0 R /Resources << /Font << /F1 {} 0 R >> >> >>",
+        page_id - 1,
+        page_id + 1,
+        page_id + 2
+    ));
+    let content = content();
+    objects.push(format!(
+        "<< /Length {} >>\nstream\n{content}\nendstream",
+        content.len()
+    ));
     objects.push("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_owned());
-    pdf(&objects, p.xref_shift)
+    pdf(&objects, 0)
 }
 
 fn link_annotation() -> String {
@@ -185,11 +318,56 @@ fn corpus() -> Vec<(&'static str, Vec<u8>)> {
                 ..Default::default()
             }),
         ),
+        (
+            "flate-bomb",
+            one_page(OnePage {
+                content_stream: Some(flate_bomb()),
+                ..Default::default()
+            }),
+        ),
+        (
+            "huge-image",
+            one_page(OnePage {
+                content_prefix: "q 612 0 0 792 0 0 cm /Im1 Do Q ",
+                resources_extra: " /XObject << /Im1 5 0 R >>",
+                extra: vec![
+                    "<< /Type /XObject /Subtype /Image /Width 100000 /Height 100000 /ColorSpace /DeviceGray /BitsPerComponent 8 /Length 4 >>\nstream\n\0\0\0\0\nendstream".to_owned(),
+                ],
+                ..Default::default()
+            }),
+        ),
+        (
+            "encrypted",
+            one_page(OnePage {
+                extra: vec![format!(
+                    "<< /Filter /Standard /V 1 /R 2 /O <{}> /U <{}> /P -44 >>",
+                    "ab".repeat(32),
+                    "cd".repeat(32)
+                )],
+                trailer_extra: format!(
+                    " /Encrypt 5 0 R /ID [<{0}> <{0}>]",
+                    "01".repeat(16)
+                ),
+                ..Default::default()
+            }),
+        ),
+        ("page-tree-dag", page_tree_dag()),
+        (
+            "extreme-aspect",
+            one_page(OnePage {
+                media_box: "[0 0 3 14400]",
+                ..Default::default()
+            }),
+        ),
     ]
 }
 
 fn write_corpus() -> Vec<(&'static str, PathBuf)> {
-    let dir = std::env::temp_dir().join(format!("okumahane-malformed-{}", std::process::id()));
+    // Tests run in parallel; each gets its own directory so none reads a file another is writing.
+    static CALLS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let call = CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let dir =
+        std::env::temp_dir().join(format!("okumahane-malformed-{}-{call}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     corpus()
         .into_iter()
@@ -215,6 +393,21 @@ fn every_reader_entry_point_returns_for_every_corpus_file() {
 }
 
 #[test]
+fn an_encrypted_book_needs_a_password() {
+    let files = write_corpus();
+    let (_, path) = files.iter().find(|(n, _)| *n == "encrypted").unwrap();
+    let result = page_layouts(path.to_string_lossy().into_owned(), vec![0]);
+    assert!(
+        matches!(
+            result,
+            Err(bindings::book_extract::BookExtractError::NeedsPassword)
+        ),
+        "encrypted: {:?}",
+        result.err()
+    );
+}
+
+#[test]
 fn damage_that_cannot_be_repaired_is_an_error() {
     let files = write_corpus();
     for name in ["zero-pages", "cyclic-pages"] {
@@ -232,6 +425,7 @@ fn readable_pages_keep_their_text() {
         "huge-media-box",
         "external-link",
         "active-content",
+        "flate-bomb",
     ] {
         let (_, path) = files.iter().find(|(n, _)| *n == name).unwrap();
         let pages = page_layouts(path.to_string_lossy().into_owned(), vec![0])

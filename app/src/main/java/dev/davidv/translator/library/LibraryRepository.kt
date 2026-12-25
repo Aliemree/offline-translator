@@ -97,11 +97,12 @@ class LibraryRepository(
   ): ImportResult {
     // usableSpace is 0 for a path that does not exist yet, so the directory is created first.
     booksDir.mkdirs()
+    // A declared size over the limit is refused before a byte is copied, and before the space
+    // check: freeing space would not make such a file importable.
+    if (sizeHintBytes != null && sizeHintBytes > importLimitBytes) return ImportResult.TooLarge
     if (sizeHintBytes != null && booksDir.usableSpace < sizeHintBytes + MIN_FREE_BYTES) {
       return ImportResult.InsufficientStorage
     }
-    // A declared size over the limit is refused before a byte is copied.
-    if (sizeHintBytes != null && sizeHintBytes > importLimitBytes) return ImportResult.TooLarge
     val id = UUID.randomUUID().toString()
     val tmp = File(booksDir, "$TMP_PREFIX$id.pdf")
     val pdf = File(booksDir, "$id.pdf")

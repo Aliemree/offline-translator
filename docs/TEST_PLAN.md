@@ -111,4 +111,7 @@ Her madde bekliyor. Emülatör sonuçları cihaz kanıtı değildir. Sonuçlar `
 - [ ] El yazısı taramasında dışa aktarma: "El yazısı tanıma henüz yok" notu, Hibrit seçilemez, kalite paketi önerisi yok — emülatör 5558'de geçti, Tab A9 bekliyor
 - [ ] Paket indirme listesinde yokken (eski/bozuk liste): metin listenin yeniden indirildiğini söyler; liste bitince "Tekrar dene" paketi bulur — yalnız birim testi, cihazda bekliyor
 - [ ] Tab A9: derlemden 3 bozuk PDF Dosyalar'dan; Türkçe uyarı, çökme yok; dev medya kutulu sayfada bellek — bekliyor
+- [ ] Tab A9: her OCR motoru için sayfa başına OCR p95 süresi; `OCR_TIMEOUT_MS` bu ölçümle ayarlanır — bekliyor
+- [ ] Tab A9: 3×14400 pt sayfa ve Flate bombası Dosyalar'dan; okuyucu açılır, çökme yok — yalnız emülatörde doğrulandı, cihazda bekliyor
+- [ ] Tab A9: Dosyalar'dan açılan kitap çökünce, aynı dosya yeniden açıldığında okuyucu yerine kitaplık uyarısı — emülatörde doğrulandı, cihazda bekliyor
 - [ ] Tab A9: gerçek bellek taşmasında "Bu sayfa çizilemedi." ve kitabın açık kalması — bekliyor

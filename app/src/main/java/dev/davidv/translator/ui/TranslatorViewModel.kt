@@ -204,7 +204,8 @@ class TranslatorViewModel(
     viewModelScope.launch {
       val library = (applicationContext as TranslatorApplication).library
       val result = library.importUri(applicationContext, uri, applicationContext.getString(R.string.library_untitled))
-      if (result is ImportResult.Failed) Log.w("TranslatorViewModel", "PDF import failed: $uri", result.cause)
+      // The URI names the user's folder and file, and an exception message may repeat it; only the cause type is logged.
+      if (result is ImportResult.Failed) Log.w("TranslatorViewModel", "PDF import failed: ${result.cause.javaClass.simpleName}")
       messageFor(result)?.let { Toast.makeText(applicationContext, applicationContext.getString(it), Toast.LENGTH_LONG).show() }
       when (result) {
         is ImportResult.Imported -> _openBookRequests.send(result.bookId)

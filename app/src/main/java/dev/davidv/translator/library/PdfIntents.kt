@@ -37,14 +37,14 @@ internal fun isPdfUri(
     try {
       context.contentResolver.getType(uri)
     } catch (e: Exception) {
-      Log.w("PdfIntents", "Cannot read the type of $uri", e)
+      Log.w("PdfIntents", "Cannot read the type of a shared file: ${e.javaClass.simpleName}")
       null
     }
   return looksLikePdf(declaredType, providerType) {
     try {
       displayNameForUri(context, uri)
     } catch (e: Exception) {
-      Log.w("PdfIntents", "Cannot read the name of $uri", e)
+      Log.w("PdfIntents", "Cannot read the name of a shared file: ${e.javaClass.simpleName}")
       null
     }
   }

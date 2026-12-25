@@ -63,6 +63,8 @@ class ReaderGeometryTest {
     assertEquals(3f * 1340f / 565f, maxZoomFor(565, 1340), 0.0001f)
     assertEquals(3f, maxZoomFor(0, 1340), 0.0001f)
     assertEquals(1f, maxZoomFor(5000, 1000), 0.0001f)
+    // A 2800 px landscape viewport stops at the layout width cap instead of three viewport widths.
+    assertEquals(MAX_LAYOUT_WIDTH_PX / 2800f, maxZoomFor(2800, 2800), 0.0001f)
   }
 
   @Test
