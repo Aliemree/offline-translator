@@ -1,5 +1,9 @@
 package dev.davidv.translator.library.scan.lexicon
 
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
 /** One proposed text for a recognized word and where it came from. */
 data class Suggestion(
   val text: String,
@@ -19,7 +23,8 @@ fun interface WordLookup {
  * itself, the user's earlier corrections of it (most frequent first), its Turkish letter swaps
  * ([TurkishText.toggles]) found in the user's dictionary, then those found in the word list
  * ([wordList], null while no list is installed). Each text appears once, under its first source,
- * and at most [MAX_SUGGESTIONS] are returned.
+ * and at most [MAX_SUGGESTIONS] are returned. The word list is opened and searched on
+ * [lookupDispatcher], since its first use reads the list file into memory.
  *
  * Suggestions are only offered: nothing here changes the page, and the review screen applies one
  * only when the user picks it.
@@ -27,6 +32,7 @@ fun interface WordLookup {
 class SuggestionEngine(
   private val memory: CorrectionMemory,
   private val lexicon: UserLexicon,
+  private val lookupDispatcher: CoroutineDispatcher = Dispatchers.Default,
   private val wordList: () -> WordLookup?,
 ) {
   suspend fun suggest(recognized: String): List<Suggestion> {
@@ -47,12 +53,12 @@ class SuggestionEngine(
     for (variant in variants) {
       if (lexicon.contains(variant) && offer(variant, SuggestionSource.USER_WORD)) return out.values.toList()
     }
-    val list = wordList()
-    if (list != null) {
-      for (variant in variants) {
-        if (list.contains(variant) && offer(variant, SuggestionSource.WORD_LIST)) return out.values.toList()
+    val listed =
+      withContext(lookupDispatcher) {
+        val list = wordList() ?: return@withContext emptyList()
+        variants.filter { it !in out && list.contains(it) }.take(MAX_SUGGESTIONS)
       }
-    }
+    for (variant in listed) if (offer(variant, SuggestionSource.WORD_LIST)) return out.values.toList()
     return out.values.toList()
   }
 

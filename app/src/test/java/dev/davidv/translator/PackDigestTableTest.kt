@@ -1,5 +1,6 @@
 package dev.davidv.translator
 
+import dev.davidv.translator.library.scan.lexicon.TurkishWordListPack
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -63,8 +64,24 @@ class PackDigestTableTest {
     assertTrue(rows.isNotEmpty())
     for (row in rows) {
       val url = row["url"]!!.jsonPrimitive.content
+      if (url.startsWith(APP_RELEASES)) continue
       assertEquals(url, catalogSizes[url], row["sizeBytes"]!!.jsonPrimitive.long)
     }
+  }
+
+  // The app's own packs come from the project's releases, not from the catalog; their size and
+  // digest are pinned in the table and in the code that downloads them.
+  @Test
+  fun appReleaseEntriesAreTheAppsOwnPacks() {
+    val releaseRows = rows.filter { it["url"]!!.jsonPrimitive.content.startsWith(APP_RELEASES) }
+    assertEquals(
+      listOf(TurkishWordListPack.URL to TurkishWordListPack.SIZE_BYTES),
+      releaseRows.map { it["url"]!!.jsonPrimitive.content to it["sizeBytes"]!!.jsonPrimitive.long },
+    )
+  }
+
+  private companion object {
+    const val APP_RELEASES = "https://github.com/Aliemree/offline-translator/releases/download/"
   }
 
   @Test

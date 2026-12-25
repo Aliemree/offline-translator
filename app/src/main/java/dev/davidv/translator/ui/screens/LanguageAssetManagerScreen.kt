@@ -657,6 +657,7 @@ fun LanguageAssetManagerScreen(
   downloadManager: DownloadManager,
   listHeader: (@Composable () -> Unit)? = null,
   pinnedLanguageCode: String? = null,
+  appPacks: (@Composable () -> Unit)? = null,
 ) {
   val dimens = AppLayout.dimens
   val catalog by languageStateManager.catalog.collectAsState()
@@ -849,6 +850,10 @@ fun LanguageAssetManagerScreen(
       ) {
         if (listHeader != null) {
           item(key = "list-header") { listHeader() }
+        }
+        // App packs are not languages: they stay out of filtered results.
+        if (appPacks != null && normalizedFilter.isEmpty()) {
+          item(key = "app-packs") { appPacks() }
         }
         itemsIndexed(rows, key = { _, row -> row.language.code }) { index, row ->
           val expanded = expandedLanguages[row.language.code] == true

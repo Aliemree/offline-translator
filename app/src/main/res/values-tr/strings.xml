@@ -818,4 +818,12 @@
     <string name="home_download_confirm_title">İngilizce → Türkçe indirilsin mi?</string>
     <string name="home_download_confirm_body">Boyut: %1$s. İndirme internet kullanır; mobil veride operatörünüz ücret alabilir. Wi-Fi önerilir.</string>
     <string name="home_download_confirm">İndir</string>
+    <string name="okumahane_packs">OkumaHane paketleri</string>
+    <string name="wordlist_title">Türkçe el yazısı sözlüğü</string>
+    <string name="wordlist_body">El yazısı incelemesinde Türkçe sözcükleri tanır; ç, ş ve ı gibi harfler için öneri sunar.</string>
+    <string name="wordlist_size">%1$s indirme</string>
+    <string name="wordlist_installed">Yüklü · %1$s</string>
+    <string name="wordlist_progress">İndiriliyor: %%%1$d / %2$s</string>
+    <string name="wordlist_retry">Tekrar dene</string>
+    <string name="wordlist_attribution">Sözcük listesi: hunspell-tr, MIT lisansı</string>
 </resources>

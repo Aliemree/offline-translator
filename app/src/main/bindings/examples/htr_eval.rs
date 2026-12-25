@@ -4,7 +4,7 @@
 //!
 //! Usage: htr_eval --set DIR --models DIR [--rec v5|v6small]
 //!                 [--thresholds OK,UNREADABLE] [--tune] [--limit N]
-//!                 [--allow-unlabelled] --out report.json
+//!                 [--lexicon WORDS.fst] [--allow-unlabelled] --out report.json
 //!
 //! Every `page_NNNN.jpg` (or `.png`) with a `page_NNNN.gt.txt` next to it is
 //! processed as the scanner processes a colour page (`process_page`,
@@ -33,7 +33,11 @@
 //!   recognized word is correct when the word alignment of its paired line
 //!   pairs it with the same ground-truth word. `flag_rate` is the share of
 //!   words marked `Check` or `Unreadable`, `unreadable_rate` of `Unreadable`.
-//!   Levels come from `word_level` with the thresholds of the run.
+//!   Levels come from `word_level` with the thresholds of the run. With
+//!   `--lexicon` every word carries the word list evidence the app gives it
+//!   with that list installed (`lexicon_evidence`, no user words), so the
+//!   levels, `calibration` and `tune` measure the list's effect; the report
+//!   then holds `lexicon` (word form count) and `lexicon_hit_rate`.
 //! - `ms_per_page`: processing plus recognition, mean over the read pages
 //!   after the first one read (that page also loads the models:
 //!   `first_page_ms`).
@@ -58,8 +62,9 @@ use std::time::Instant;
 
 use bindings::book_ocr::LatinV5Models;
 use bindings::scan::{
-    CancelToken, ColorMode, FilterParams, HandwritingOptions, ProcessRequest, WordLevel,
-    default_handwriting_options, process_page, recognize_handwriting_page, word_level,
+    CancelToken, ColorMode, FilterParams, HandwritingOptions, ProcessRequest, WordLevel, WordList,
+    default_handwriting_options, lexicon_evidence, process_page, recognize_handwriting_page,
+    word_level,
 };
 use serde_json::{Value, json};
 use translator::doc_align::{DocumentPoint, DocumentQuad};
@@ -81,6 +86,8 @@ struct HypWord {
     text: String,
     confidence: f32,
     gap_suspect: bool,
+    /// Word list evidence; `None` without `--lexicon`.
+    lexicon_hit: Option<bool>,
 }
 
 /// A recognized word with its outcome against the ground truth.
@@ -88,6 +95,7 @@ struct HypWord {
 struct WordScore {
     confidence: f32,
     gap_suspect: bool,
+    lexicon_hit: Option<bool>,
     correct: bool,
 }
 
@@ -250,6 +258,7 @@ fn score_page(gt_lines: &[String], hyp_lines: &[Vec<HypWord>]) -> PageScore {
                     score.words.push(WordScore {
                         confidence: word.confidence,
                         gap_suspect: word.gap_suspect,
+                        lexicon_hit: word.lexicon_hit,
                         correct: ok,
                     });
                 }
@@ -265,6 +274,7 @@ fn score_page(gt_lines: &[String], hyp_lines: &[Vec<HypWord>]) -> PageScore {
                 score.words.extend(hyp_lines[j].iter().map(|w| WordScore {
                     confidence: w.confidence,
                     gap_suspect: w.gap_suspect,
+                    lexicon_hit: w.lexicon_hit,
                     correct: false,
                 }));
             }
@@ -275,7 +285,7 @@ fn score_page(gt_lines: &[String], hyp_lines: &[Vec<HypWord>]) -> PageScore {
 }
 
 fn level_of(word: &WordScore, options: HandwritingOptions) -> WordLevel {
-    word_level(word.confidence, word.gap_suspect, None, options)
+    word_level(word.confidence, word.gap_suspect, word.lexicon_hit, options)
 }
 
 /// Levels of `words` under `options`, summarised.
@@ -360,12 +370,14 @@ struct Args {
     thresholds: Option<(f32, f32)>,
     tune: bool,
     limit: Option<usize>,
+    lexicon: Option<PathBuf>,
     allow_unlabelled: bool,
     out: PathBuf,
 }
 
 const USAGE: &str = "usage: htr_eval --set DIR --models DIR [--rec v5|v6small] \
-[--thresholds OK,UNREADABLE] [--tune] [--limit N] [--allow-unlabelled] --out report.json";
+[--thresholds OK,UNREADABLE] [--tune] [--limit N] [--lexicon WORDS.fst] [--allow-unlabelled] \
+--out report.json";
 
 fn parse_args() -> Result<Args, String> {
     let mut set = None;
@@ -374,6 +386,7 @@ fn parse_args() -> Result<Args, String> {
     let mut rec = "v5".to_string();
     let mut thresholds = None;
     let mut tune = false;
+    let mut lexicon = None;
     let mut limit = None;
     let mut allow_unlabelled = false;
     let mut it = std::env::args().skip(1);
@@ -385,6 +398,7 @@ fn parse_args() -> Result<Args, String> {
             "--out" => out = Some(PathBuf::from(value("--out")?)),
             "--rec" => rec = value("--rec")?,
             "--tune" => tune = true,
+            "--lexicon" => lexicon = Some(PathBuf::from(value("--lexicon")?)),
             "--allow-unlabelled" => allow_unlabelled = true,
             "--limit" => {
                 limit = Some(
@@ -425,6 +439,7 @@ fn parse_args() -> Result<Args, String> {
         thresholds,
         tune,
         limit,
+        lexicon,
         allow_unlabelled,
     })
 }
@@ -538,6 +553,7 @@ fn read_page(
     processed: &Path,
     models: &LatinV5Models,
     base: HandwritingOptions,
+    lexicon: Option<&WordList>,
 ) -> Result<(Vec<Vec<HypWord>>, f64, f64), String> {
     let start = Instant::now();
     process_page(
@@ -566,11 +582,13 @@ fn read_page(
         models.clone(),
         processed.to_string_lossy().into_owned(),
         raw,
+        None,
         Vec::new(),
         CancelToken::new(),
     )
     .map_err(|e| format!("recognize_handwriting_page: {e}"))?;
     let done = Instant::now();
+    let no_user_words = std::collections::HashSet::new();
     let lines = page
         .lines
         .into_iter()
@@ -580,6 +598,7 @@ fn read_page(
                 .map(|w| HypWord {
                     gap_suspect: w.level != WordLevel::Ok,
                     confidence: w.confidence,
+                    lexicon_hit: lexicon_evidence(&w.text, &no_user_words, lexicon),
                     text: w.text,
                 })
                 .collect::<Vec<_>>()
@@ -649,6 +668,13 @@ fn mean(values: &[f64]) -> f64 {
 
 fn run(args: Args) -> Result<(), String> {
     let models = models_for(&args.models, &args.rec)?;
+    let word_list = match &args.lexicon {
+        Some(path) => Some(
+            WordList::open(path.to_string_lossy().into_owned())
+                .map_err(|e| format!("{}: {e}", path.display()))?,
+        ),
+        None => None,
+    };
     let mut options = default_handwriting_options();
     if let Some((ok, unreadable)) = args.thresholds {
         options.ok_threshold = ok;
@@ -743,7 +769,7 @@ fn run(args: Args) -> Result<(), String> {
                 frame_quad(image)
             }
         };
-        let read = quad.and_then(|quad| read_page(image, quad, &processed, &models, options));
+        let read = quad.and_then(|quad| read_page(image, quad, &processed, &models, options, word_list.as_deref()));
         let (hyp, error, ms) = match read {
             Ok((hyp, p, r)) => {
                 process_ms.push(p);
@@ -839,6 +865,22 @@ fn run(args: Args) -> Result<(), String> {
         ),
     );
     report.insert("rec".into(), json!(args.rec));
+    if let Some(list) = &word_list {
+        let evidence: Vec<bool> = total.words.iter().filter_map(|w| w.lexicon_hit).collect();
+        let hits = evidence.iter().filter(|&&hit| hit).count();
+        report.insert("lexicon".into(), json!(list.len()));
+        report.insert(
+            "lexicon_hit_rate".into(),
+            if evidence.is_empty() {
+                Value::Null
+            } else {
+                json!(hits as f64 / evidence.len() as f64)
+            },
+        );
+        if evidence.is_empty() {
+            report.insert("lexicon_hit_rate_reason".into(), json!("no word with letters"));
+        }
+    }
     report.insert(
         "thresholds".into(),
         json!({"ok": decimal(options.ok_threshold), "unreadable": decimal(options.unreadable_threshold),
@@ -1002,6 +1044,7 @@ mod tests {
                 text: w.to_string(),
                 confidence: 0.9,
                 gap_suspect: false,
+                lexicon_hit: None,
             })
             .collect()
     }
@@ -1092,6 +1135,7 @@ mod tests {
             WordScore {
                 confidence,
                 gap_suspect,
+                lexicon_hit: None,
                 correct,
             };
             n

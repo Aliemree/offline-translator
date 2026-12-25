@@ -14,6 +14,7 @@ import dev.davidv.translator.library.text.OcrQualityPack
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
+import uniffi.bindings.WordList
 import uniffi.bindings.defaultHandwritingOptions
 
 /** What the export screen needs to know about text recognition and its pack. */
@@ -67,6 +68,8 @@ class ScanRecognition(
   private val downloads: DownloadManager,
   private val governor: EngineMemoryGovernor,
   private val userWords: suspend () -> List<String> = { emptyList() },
+  private val wordList: () -> WordList? = { null },
+  private val wordListBytes: () -> Long = { 0L },
 ) : RecognitionPacks {
   fun recognizer(kind: ScanKind): PageRecognizer? =
     when (kind) {
@@ -86,6 +89,8 @@ class ScanRecognition(
           userWords = userWords,
           packBytes = ::packBytes,
           governed = { call -> governor.use(HeavyEngine.OCR) { call() } },
+          wordList = wordList,
+          wordListBytes = wordListBytes,
         )
     }
 

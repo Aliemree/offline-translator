@@ -42,6 +42,10 @@ name = "htr_eval"
 required-features = ["scan-eval"]
 
 [[example]]
+name = "wordlist_fst"
+required-features = ["scan-eval"]
+
+[[example]]
 name = "ota_eval"
 required-features = ["scan-eval", "ota"]
 

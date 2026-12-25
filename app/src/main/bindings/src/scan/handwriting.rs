@@ -28,6 +28,7 @@ use super::pdf_writer::decode_processed;
 use super::recognize::scan_error;
 use super::recognized::{RecognizedLine, RecognizedPage, RecognizedWord, TextDirection, WordLevel};
 use super::split::{StripChunk, split_strip_on_whitespace};
+use super::wordlist::WordList;
 use super::{CancelToken, ScanError};
 use crate::book_ocr::{LatinV5Models, latin_v5_engine};
 
@@ -119,10 +120,11 @@ pub fn word_level(
 /// Recognises the handwriting on a processed page.
 ///
 /// Lines come back top to bottom, words left to right with boxes in
-/// processed-page pixels. `user_words` is the user's own word list: a word
-/// found in it (Turkish case folding, edge punctuation ignored) counts as a
-/// word list hit; a word missing from it is not a miss, since the list is
-/// not a dictionary. `cancel` is checked between stages, between lines and
+/// processed-page pixels. Word list evidence (see [`lexicon_evidence`]): a
+/// word in `user_words`, the user's own words, or in `lexicon`, the Turkish
+/// word list pack, is a hit (Turkish case folding, edge punctuation ignored);
+/// a word with letters missing from `lexicon` is a miss. Without `lexicon`
+/// there is no miss, since the user's words are not a dictionary. `cancel` is checked between stages, between lines and
 /// between the pieces of a line. Engine load and the full-page text
 /// detection cannot be interrupted, so a cancel during them takes effect
 /// when they finish; the caller should show the cancel as pending at once.
@@ -131,6 +133,7 @@ pub fn recognize_handwriting_page(
     models: LatinV5Models,
     processed_path: String,
     options: HandwritingOptions,
+    lexicon: Option<Arc<WordList>>,
     user_words: Vec<String>,
     cancel: Arc<CancelToken>,
 ) -> Result<RecognizedPage, ScanError> {
@@ -156,8 +159,8 @@ pub fn recognize_handwriting_page(
     let strips = engine.dewarp_strips(&image, &detected, None);
     drop(image);
     let known = user_word_set(&user_words);
-    let lexicon = |word: &str| known.contains(&fold_word(word)).then_some(true);
-    let lines = recognize_strips(&detected, strips, &options, &lexicon, &cancel, |strip| {
+    let evidence = |word: &str| lexicon_evidence(word, &known, lexicon.as_deref());
+    let lines = recognize_strips(&detected, strips, &options, &evidence, &cancel, |strip| {
         engine
             .recognize_strip_firings(strip, PpocrScript::Latin)
             .map_err(|_| engine_failed())
@@ -1292,7 +1295,7 @@ fn line(words: Vec<RecognizedWord>, line_confidence: f32, quad: DocumentQuad) ->
 /// leading or trailing punctuation. The form never holds U+0307 (combining dot
 /// above), and `I` followed by that dot folds like `İ`, so the key is the one
 /// the app's `TurkishText.fold` stores for the user's words.
-fn fold_word(word: &str) -> String {
+pub(crate) fn fold_word(word: &str) -> String {
     let trimmed = word.trim_matches(|c: char| !c.is_alphanumeric());
     let mut out = String::with_capacity(trimmed.len());
     let mut chars = trimmed.chars().peekable();
@@ -1309,6 +1312,25 @@ fn fold_word(word: &str) -> String {
         }
     }
     out
+}
+
+/// Word list evidence for one recognized word: `Some(true)` when its folded
+/// form is one of the user's words (`known`) or in `list`, `Some(false)` when
+/// `list` is given and lacks it, `None` otherwise. A word without letters
+/// (a number, a lone mark) gives `None`: a word list says nothing about it.
+pub fn lexicon_evidence(
+    word: &str,
+    known: &std::collections::HashSet<String>,
+    list: Option<&WordList>,
+) -> Option<bool> {
+    let key = fold_word(word);
+    if !key.chars().any(char::is_alphabetic) {
+        return None;
+    }
+    if known.contains(&key) {
+        return Some(true);
+    }
+    list.map(|l| l.contains_folded(&key))
 }
 
 fn user_word_set(words: &[String]) -> std::collections::HashSet<String> {
@@ -1713,6 +1735,36 @@ mod tests {
             WordLevel::Unreadable
         );
         assert_eq!(word_level(0.85, false, Some(false), o), WordLevel::Check);
+    }
+
+    #[test]
+    fn lexicon_hit_raises_and_lowers_confidence() {
+        let o = options();
+        assert_eq!(word_level(0.75, false, None, o), WordLevel::Check);
+        assert_eq!(word_level(0.75, false, Some(true), o), WordLevel::Ok);
+        assert_eq!(word_level(0.50, false, None, o), WordLevel::Check);
+        assert_eq!(word_level(0.50, false, Some(false), o), WordLevel::Unreadable);
+    }
+
+    #[test]
+    fn lexicon_evidence_combines_user_words_and_word_list() {
+        let dir = std::env::temp_dir().join(format!("hw-evidence-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("list.fst");
+        std::fs::write(&path, super::super::build_word_list(["gittik", "çarşıya"]).unwrap()).unwrap();
+        let list = WordList::open(path.to_string_lossy().into_owned()).unwrap();
+        std::fs::remove_dir_all(&dir).ok();
+        let known = user_word_set(&["Zeynep".to_string()]);
+        let none = std::collections::HashSet::new();
+
+        assert_eq!(lexicon_evidence("Gittik.", &none, Some(&list)), Some(true));
+        assert_eq!(lexicon_evidence("ÇARŞIYA", &none, Some(&list)), Some(true));
+        assert_eq!(lexicon_evidence("gitdik", &none, Some(&list)), Some(false));
+        assert_eq!(lexicon_evidence("zeynep", &known, Some(&list)), Some(true));
+        assert_eq!(lexicon_evidence("zeynep", &known, None), Some(true));
+        assert_eq!(lexicon_evidence("gitdik", &known, None), None);
+        assert_eq!(lexicon_evidence("1290", &none, Some(&list)), None);
+        assert_eq!(lexicon_evidence("—", &none, Some(&list)), None);
     }
 
     #[test]
@@ -2412,6 +2464,7 @@ mod tests {
             models,
             png.to_string_lossy().into_owned(),
             default_handwriting_options(),
+            None,
             Vec::new(),
             CancelToken::new(),
         )

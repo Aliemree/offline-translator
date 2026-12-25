@@ -20,10 +20,11 @@ pub(crate) mod split;
 #[cfg(any(test, feature = "scan-eval"))]
 pub mod synth;
 pub(crate) mod text_layer;
+pub mod wordlist;
 
 pub use detect::{QuadDetection, QuadSource, detect_page_quad, detect_quad_rgba};
 pub use handwriting::{
-    HANDWRITING_RECOGNIZER_ID, HandwritingOptions, default_handwriting_options,
+    HANDWRITING_RECOGNIZER_ID, HandwritingOptions, default_handwriting_options, lexicon_evidence,
     recognize_handwriting_page, word_level,
 };
 pub use enhance::{
@@ -37,6 +38,7 @@ pub use pdf_writer::{
 };
 pub use recognize::{PRINTED_RECOGNIZER_ID, recognize_printed_page};
 pub use recognized::{RecognizedLine, RecognizedPage, RecognizedWord, TextDirection, WordLevel};
+pub use wordlist::{WordList, build_word_list};
 
 /// Cooperative cancellation flag shared between the caller and a running scan
 /// operation. Long operations poll it between stages and inside their row

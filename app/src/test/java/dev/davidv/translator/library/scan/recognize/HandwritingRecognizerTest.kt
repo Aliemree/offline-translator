@@ -38,6 +38,18 @@ class HandwritingRecognizerTest {
   }
 
   @Test
+  fun versionNamesTheInstalledWordList() {
+    val rec = tmp.newFile("rec.mnn").apply { writeBytes(ByteArray(1234)) }
+    val models = OcrModelPaths(detector = "det.mnn", recognizer = rec.path, keys = "keys.txt")
+    var listBytes = 0L
+    val recognizer =
+      HandwritingRecognizer(models = { models }, options = { options }, userWords = { emptyList() }, wordListBytes = { listBytes })
+    assertEquals("latin-v5:1234;t=0.8/0.45", recognizer.version)
+    listBytes = 16_053_483L
+    assertEquals("latin-v5:1234;t=0.8/0.45;w=16053483", recognizer.version)
+  }
+
+  @Test
   fun passesTheUserWordsAndOptionsToTheNativeCall() {
     val models = OcrModelPaths(detector = "det.mnn", recognizer = "rec.mnn", keys = "keys.txt")
     var seen: Triple<LatinV5Models, String, List<String>>? = null
@@ -52,8 +64,9 @@ class HandwritingRecognizerTest {
           governedCalls++
           call()
         },
-        native = { m, path, o, words, _ ->
+        native = { m, path, o, list, words, _ ->
           assertEquals(options, o)
+          assertEquals(null, list)
           seen = Triple(m, path, words)
           page
         },

@@ -20,6 +20,7 @@ package dev.davidv.translator
 import android.content.Context
 import android.util.Log
 import dev.davidv.translator.adblock.AdblockManager
+import dev.davidv.translator.library.scan.lexicon.TurkishWordListPack
 import dev.davidv.translator.library.text.OcrQualityPack
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -96,6 +97,7 @@ class DownloadManager(
           ttsLanguageLocks.getOrPut(request.language.code) { Mutex() }.withLock { install(request, run) }
         DownloadRequest.Catalog -> fetchCatalog(run)
         DownloadRequest.OcrQuality -> installOcrQuality(run)
+        DownloadRequest.WordList -> installWordList(run)
         else -> install(request, run)
       }
       Log.i(TAG, "Completed ${request.id}")
@@ -149,6 +151,7 @@ class DownloadManager(
       DownloadRequest.Repair -> catalog.planRepair()
       DownloadRequest.Catalog -> error("The catalog index is fetched, not planned")
       DownloadRequest.OcrQuality -> error("The OCR quality pack is fetched, not planned")
+      DownloadRequest.WordList -> error("The word list is fetched, not planned")
     }
 
   // The files come from the catalog entry but are not part of any install plan, so each is
@@ -175,6 +178,15 @@ class DownloadManager(
       catalogRepository.markFilesChanged()
     }
     Log.i(TAG, "Installed OCR quality pack into $baseDir")
+  }
+
+  // The list is not in the catalog; its URL, size and digest are fixed in the app, so the digest
+  // table check of the downloader is what lets it be installed.
+  private suspend fun installWordList(run: Job) {
+    publish(DownloadId.WordList, run, DownloadStatus.Running(0, TurkishWordListPack.SIZE_BYTES))
+    val baseDir = File(catalogRepository.catalog.value.baseDir)
+    TurkishWordListPack.download(installer.downloader, baseDir, { bytes -> addProgress(DownloadId.WordList, run, bytes) })
+    Log.i(TAG, "Installed the Turkish word list")
   }
 
   private suspend fun fetchCatalog(run: Job) {
@@ -204,6 +216,8 @@ class DownloadManager(
       DownloadRequest.Repair -> context.getString(R.string.download_failed_repair)
       DownloadRequest.OcrQuality ->
         context.getString(R.string.download_failed_core, context.getString(R.string.download_ocr_quality_pack))
+      DownloadRequest.WordList ->
+        context.getString(R.string.download_failed_core, context.getString(R.string.wordlist_title))
       DownloadRequest.Catalog ->
         context.getString(R.string.download_catalog_failed, error.message ?: context.getString(R.string.download_unknown_error))
     }

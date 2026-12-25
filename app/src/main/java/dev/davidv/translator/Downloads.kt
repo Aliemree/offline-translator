@@ -54,6 +54,9 @@ sealed interface DownloadId {
   /** The Latin v5 OCR recognizer and keys fetched outside the catalog's install plan. */
   data object OcrQuality : DownloadId
 
+  /** The Turkish handwriting word list, fetched from the project's release outside the catalog. */
+  data object WordList : DownloadId
+
   data class Support(
     val kind: SupportKind,
   ) : DownloadId
@@ -113,6 +116,10 @@ sealed interface DownloadRequest {
 
   data object OcrQuality : DownloadRequest {
     override val id: DownloadId get() = DownloadId.OcrQuality
+  }
+
+  data object WordList : DownloadRequest {
+    override val id: DownloadId get() = DownloadId.WordList
   }
 
   data class Support(

@@ -111,6 +111,7 @@ import dev.davidv.translator.library.scan.capture.ScanDraftsScreen
 import dev.davidv.translator.library.scan.editor.PageEditorScreen
 import dev.davidv.translator.library.scan.editor.PagePreviewScreen
 import dev.davidv.translator.library.scan.export.ExportSheet
+import dev.davidv.translator.library.scan.lexicon.TurkishWordListPackSection
 import dev.davidv.translator.library.scan.review.ReviewScreen
 import dev.davidv.translator.library.scan.review.ReviewViewModel
 import dev.davidv.translator.library.scan.session.ScanKind
@@ -912,6 +913,12 @@ fun TranslatorApp(
                     languageMetadataManager = viewModel.languageMetadataManager,
                     settingsManager = viewModel.settingsManager,
                     downloadManager = downloadManager,
+                    appPacks = {
+                      TurkishWordListPackSection(
+                        downloadManager = downloadManager,
+                        store = (context.applicationContext as dev.davidv.translator.TranslatorApplication).turkishWordList,
+                      )
+                    },
                   )
                 }
               }

@@ -6,6 +6,7 @@ import uniffi.bindings.CancelToken
 import uniffi.bindings.HandwritingOptions
 import uniffi.bindings.LatinV5Models
 import uniffi.bindings.RecognizedPage
+import uniffi.bindings.WordList
 import uniffi.bindings.recognizeHandwritingPage
 import java.io.File
 
@@ -15,13 +16,16 @@ import java.io.File
  *
  * Every word comes back with a level from [options]' thresholds; the review screen shows the
  * doubtful ones. The user's own words ([userWords], from the user dictionary) count as known words
- * while a page is read, so a name the user added is not flagged again. Without the quality pack the
+ * while a page is read, so a name the user added is not flagged again. With the Turkish word list
+ * installed ([wordList]), a word found in it is trusted more and a word with letters missing from it
+ * is flagged sooner; without it the recognizer reads pages the same way, minus that evidence. Without the quality pack the
  * recognizer needs it first ([Availability.NeedsPack], [packBytes] its download size, 0 when
  * unknown). [governed] wraps the native call, so the app's engine memory budget counts the models
  * while they are loaded.
  *
- * [version] names the recognizer model by its file size and the two thresholds, so a stored result
- * read with another model or other thresholds is read again rather than reused.
+ * [version] names the recognizer model by its file size, the two thresholds and, when installed, the
+ * word list by its size ([wordListBytes]), so a stored result read with another model, other
+ * thresholds or another word list is read again rather than reused.
  */
 class HandwritingRecognizer(
   private val models: () -> OcrModelPaths?,
@@ -29,16 +33,21 @@ class HandwritingRecognizer(
   private val userWords: suspend () -> List<String>,
   private val packBytes: () -> Long = { 0L },
   private val governed: (() -> RecognizedPage) -> RecognizedPage = { it() },
-  private val native: (LatinV5Models, String, HandwritingOptions, List<String>, CancelToken) -> RecognizedPage = ::recognizeHandwritingPage,
+  private val wordList: () -> WordList? = { null },
+  private val wordListBytes: () -> Long = { 0L },
+  private val native: (LatinV5Models, String, HandwritingOptions, WordList?, List<String>, CancelToken) -> RecognizedPage =
+    ::recognizeHandwritingPage,
 ) : PageRecognizer {
   override val id: String = ID
 
-  /** `latin-v5:<recognizer file size>;t=<ok threshold>/<unreadable threshold>`. */
+  /** `latin-v5:<recognizer file size>;t=<ok threshold>/<unreadable threshold>[;w=<word list size>]`. */
   override val version: String
     get() {
       val size = models()?.let { File(it.recognizer).length() } ?: 0L
       val current = options()
-      return "$LATIN_V5_PREFIX$size;t=${current.okThreshold}/${current.unreadableThreshold}"
+      val list = wordListBytes()
+      val listPart = if (list > 0) ";w=$list" else ""
+      return "$LATIN_V5_PREFIX$size;t=${current.okThreshold}/${current.unreadableThreshold}$listPart"
     }
 
   override fun availability(): Availability =
@@ -52,7 +61,8 @@ class HandwritingRecognizer(
     val latinV5 = LatinV5Models(detectorPath = paths.detector, recognizerPath = paths.recognizer, keysPath = paths.keys)
     val words = userWords()
     val current = options()
-    return governed { native(latinV5, page.path, current, words, cancel) }
+    val list = wordList()
+    return governed { native(latinV5, page.path, current, list, words, cancel) }
   }
 
   companion object {

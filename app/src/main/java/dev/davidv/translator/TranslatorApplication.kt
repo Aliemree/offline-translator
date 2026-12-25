@@ -65,7 +65,9 @@ import dev.davidv.translator.library.scan.export.ScanExporter
 import dev.davidv.translator.library.scan.files.MetadataStripper
 import dev.davidv.translator.library.scan.lexicon.CorrectionMemory
 import dev.davidv.translator.library.scan.lexicon.SuggestionEngine
+import dev.davidv.translator.library.scan.lexicon.TurkishWordListStore
 import dev.davidv.translator.library.scan.lexicon.UserLexicon
+import dev.davidv.translator.library.scan.lexicon.WordLookup
 import dev.davidv.translator.library.scan.recognize.Availability
 import dev.davidv.translator.library.scan.recognize.PageRecognizer
 import dev.davidv.translator.library.scan.recognize.RecognitionPacks
@@ -89,6 +91,7 @@ import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import uniffi.bindings.WordList
 import uniffi.bindings.detectOttoman
 import java.io.File
 
@@ -134,7 +137,14 @@ class TranslatorApplication :
       downloads = downloadManager,
       governor = engineGovernor,
       userWords = { handwritingWords.all() },
+      wordList = { turkishWordList.get() as? WordList },
+      wordListBytes = turkishWordList::installedBytes,
     )
+  }
+
+  /** The optional Turkish word list of the handwriting recognizer, installed from the language manager. */
+  val turkishWordList: TurkishWordListStore by lazy {
+    TurkishWordListStore(baseDir = { File(catalogRepository.catalog.value.baseDir) }, open = { path -> WordList.open(path) })
   }
 
   /** Words the user taught the handwriting recognizer; kept in the app database on the device. */
@@ -145,8 +155,14 @@ class TranslatorApplication :
     CorrectionMemory(OkumaHaneDatabase.get(this).correctionDao(), System::currentTimeMillis)
   }
 
-  /** Suggestions on the handwriting review screen; no word list is installed yet. */
-  val handwritingSuggestions: SuggestionEngine by lazy { SuggestionEngine(handwritingCorrections, handwritingWords) { null } }
+  /** Suggestions on the handwriting review screen, with listed forms once the Turkish word list is installed. */
+  val handwritingSuggestions: SuggestionEngine by lazy {
+    SuggestionEngine(
+      memory = handwritingCorrections,
+      lexicon = handwritingWords,
+      wordList = { turkishWordList.get()?.let { list -> WordLookup { word -> list.contains(word) } } },
+    )
+  }
 
   /** Deletes the user's handwriting dictionary and correction memory ("Delete handwriting data"). */
   suspend fun clearHandwritingData() {

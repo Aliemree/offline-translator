@@ -857,4 +857,12 @@
     <string name="home_download_confirm_title">Download English → Turkish?</string>
     <string name="home_download_confirm_body">Size: %1$s. The download uses the internet; on mobile data your operator may charge for it. Wi-Fi is recommended.</string>
     <string name="home_download_confirm">Download</string>
+    <string name="okumahane_packs">OkumaHane packs</string>
+    <string name="wordlist_title">Turkish handwriting dictionary</string>
+    <string name="wordlist_body">Lets handwriting review recognise Turkish words and suggest letters such as ç, ş and ı.</string>
+    <string name="wordlist_size">%1$s download</string>
+    <string name="wordlist_installed">Installed · %1$s</string>
+    <string name="wordlist_progress">Downloading %1$d%% of %2$s</string>
+    <string name="wordlist_retry">Try again</string>
+    <string name="wordlist_attribution">Word list: hunspell-tr, MIT license</string>
 </resources>
