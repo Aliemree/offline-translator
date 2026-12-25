@@ -34,3 +34,9 @@ FE70		isolated fathatan form
 0675	0675	high hamza alef kept
 06C1 0654	06C2	heh goal hamza
 06D2 0654	06D3	yeh barree hamza
+0627 0634 06CC 0627 0621	0627 0634 06CC 0627	final hamza after alef
+0634 06CC 0621	0634 06CC	final hamza after ye
+0627 0634 06CC 0627 0621 0020 0648	0627 0634 06CC 0627 0020 0648	final hamza ends a phrase word
+0645 0627 0621	0645 0627 0621	final hamza kept after a one-letter stem
+0645 0621 0646	0645 0621 0646	medial hamza kept
+0633 0648 0621	0633 0648 0621	final hamza kept after waw

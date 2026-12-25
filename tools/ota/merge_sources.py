@@ -191,8 +191,20 @@ def key_form(word: str) -> str:
 
 
 def match_key(word: str) -> str:
-    """The key `ota::lexicon::pack_key` stores `word` under."""
-    return "".join(PACK_FOLD.get(c, c) for c in key_form(word))
+    """The key `ota::lexicon::pack_key` stores `word` under: `key_form`, the
+    pack folds, and a word-final `ء` dropped after `ا` with at least two
+    letters before it or after `ی` with at least one (`اشیاء` → `اشیا`,
+    `شیء` → `شی`, `ماء` kept)."""
+    folded = "".join(PACK_FOLD.get(c, c) for c in key_form(word))
+    return " ".join(_drop_final_hamza(w) for w in folded.split(" "))
+
+
+def _drop_final_hamza(word: str) -> str:
+    if word.endswith("ء") and len(word) >= 2:
+        before = len(word) - 1
+        if (word[-2] == "ا" and before >= 3) or (word[-2] == "ی" and before >= 2):
+            return word[:-1]
+    return word
 
 
 def leak_key(word: str) -> str:

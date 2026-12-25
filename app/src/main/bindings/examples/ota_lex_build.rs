@@ -21,8 +21,11 @@
 //!
 //! Licences: the pack licence and every source licence must be on
 //! [`licence_allowed`]'s list (public domain, CC0, CC-BY, CC-BY-SA); any
-//! NonCommercial or NoDerivatives licence is refused. When a licence needs
-//! attribution (CC-BY, CC-BY-SA), `extraFiles` must hold a `LICENSES/` file.
+//! NonCommercial or NoDerivatives licence is refused. The pack licence must
+//! keep every source's conditions: a CC-BY-SA source needs a CC-BY-SA pack,
+//! a CC-BY source a CC-BY or CC-BY-SA pack. Each licence that needs
+//! attribution (CC-BY, CC-BY-SA) needs its text as `LICENSES/<licence>.txt`
+//! in `extraFiles`.
 //!
 //! Output: `OUT/ota_lex_v1/` and `OUT/ota_lex_v1.zip`. The zip holds the
 //! directory's files in byte order of their names, deflated, each with the
@@ -186,6 +189,34 @@ fn needs_attribution(licence: &str) -> bool {
     licence.trim().to_ascii_lowercase().starts_with("cc-by")
 }
 
+/// Whether `licence` is share-alike (CC-BY-SA, any version).
+fn is_share_alike(licence: &str) -> bool {
+    licence.trim().to_ascii_lowercase().starts_with("cc-by-sa")
+}
+
+/// Refuses a pack licence that drops a condition one of its sources sets:
+/// a CC-BY-SA source needs a CC-BY-SA pack, and a CC-BY source a CC-BY or
+/// CC-BY-SA pack (not CC0 or public domain). Public-domain and CC0
+/// sources fit any allowed pack licence.
+fn check_pack_covers_sources<'a>(
+    pack: &str,
+    sources: impl Iterator<Item = &'a str>,
+) -> Result<(), String> {
+    for source in sources {
+        if is_share_alike(source) && !is_share_alike(pack) {
+            return Err(format!(
+                "sources.json: share-alike source {source:?} needs a CC-BY-SA pack licence, not {pack:?}"
+            ));
+        }
+        if needs_attribution(source) && !needs_attribution(pack) {
+            return Err(format!(
+                "sources.json: attribution source {source:?} needs a CC-BY or CC-BY-SA pack licence, not {pack:?}"
+            ));
+        }
+    }
+    Ok(())
+}
+
 fn parse_sources(text: &str, input: &Path) -> Result<ManifestInput, String> {
     let v: serde_json::Value =
         serde_json::from_str(text).map_err(|e| format!("sources.json: {e}"))?;
@@ -230,11 +261,17 @@ fn parse_sources(text: &str, input: &Path) -> Result<ManifestInput, String> {
             "sources.json: licence {bad:?} is not allowed in a pack (public-domain, CC0, CC-BY, CC-BY-SA only)"
         ));
     }
-    let has_licence_file = extra_files
-        .iter()
-        .any(|(name, _)| name.starts_with("LICENSES/"));
-    if licences.clone().any(|l| needs_attribution(l)) && !has_licence_file {
-        return Err("sources.json: a CC-BY licence needs a LICENSES/ file in extraFiles".into());
+    check_pack_covers_sources(&license, sources.iter().map(|s| s.license.as_str()))?;
+    for l in licences.filter(|l| needs_attribution(l)) {
+        let want = format!("LICENSES/{}.txt", l.trim());
+        if !extra_files
+            .iter()
+            .any(|(name, _)| name.eq_ignore_ascii_case(&want))
+        {
+            return Err(format!(
+                "sources.json: licence {l:?} needs its text as {want} in extraFiles"
+            ));
+        }
     }
     Ok(ManifestInput {
         version: field(&v, "version")?,
@@ -470,8 +507,8 @@ mod tests {
         .unwrap();
         fs::create_dir_all(t.0.join("LICENSES")).unwrap();
         fs::write(
-            t.0.join("LICENSES/wiktionary.txt"),
-            "CC-BY-SA-4.0 attribution",
+            t.0.join("LICENSES/CC-BY-SA-4.0.txt"),
+            "CC-BY-SA-4.0 licence text",
         )
         .unwrap();
         fs::write(
@@ -482,7 +519,7 @@ mod tests {
                   {"name": "Redhouse 1890", "license": "public-domain", "url": "https://archive.org/x", "sha256": "ab"},
                   {"name": "Vikisözlük", "license": "CC-BY-SA-4.0", "url": "https://tr.wiktionary.org", "sha256": "cd"}
                 ],
-                "extraFiles": ["LICENSES/wiktionary.txt"]}"#,
+                "extraFiles": ["LICENSES/CC-BY-SA-4.0.txt"]}"#,
         )
         .unwrap();
         t
@@ -572,9 +609,72 @@ mod tests {
         let t = input("no-attribution");
         let path = t.0.join("sources.json");
         let text = fs::read_to_string(&path).unwrap();
-        fs::write(&path, text.replace("\"LICENSES/wiktionary.txt\"", "")).unwrap();
+        fs::write(&path, text.replace("\"LICENSES/CC-BY-SA-4.0.txt\"", "")).unwrap();
         let err = build(&t.0, &out.0).unwrap_err();
         assert!(err.contains("LICENSES/"), "{err}");
+    }
+
+    /// Rewrites the fixture's `sources.json` with `pack` as the pack
+    /// licence, `source` as the Vikisözlük source's licence and `files` as
+    /// `extraFiles` (each written under the input), then builds it.
+    fn build_with(tag: &str, pack: &str, source: &str, files: &[&str]) -> Result<(), String> {
+        let t = input(tag);
+        for f in files {
+            fs::write(t.0.join(f), "licence text").unwrap();
+        }
+        let list = files
+            .iter()
+            .map(|f| format!("\"{f}\""))
+            .collect::<Vec<_>>()
+            .join(", ");
+        fs::write(
+            t.0.join("sources.json"),
+            format!(
+                r#"{{"version": "test", "created": "2026-12-25", "license": "{pack}",
+                    "attribution": "Vikisözlük contributors",
+                    "sources": [
+                      {{"name": "Redhouse 1890", "license": "public-domain", "url": "https://archive.org/x", "sha256": "ab"}},
+                      {{"name": "Vikisözlük", "license": "{source}", "url": "https://tr.wiktionary.org", "sha256": "cd"}}
+                    ],
+                    "extraFiles": [{list}]}}"#
+            ),
+        )
+        .unwrap();
+        let out = TempDir::new(&format!("{tag}-out"));
+        build(&t.0, &out.0).map(|_| ())
+    }
+
+    #[test]
+    fn pack_licence_must_cover_its_sources() {
+        let sa = "LICENSES/CC-BY-SA-4.0.txt";
+        let by = "LICENSES/CC-BY-4.0.txt";
+        // Share-alike data cannot be relabelled CC0, public domain or CC-BY.
+        for pack in ["CC0-1.0", "public-domain", "CC-BY-4.0"] {
+            let err = build_with("sa-src", pack, "CC-BY-SA-4.0", &[sa, by]).unwrap_err();
+            assert!(err.contains("share-alike"), "{pack}: {err}");
+        }
+        // Attribution data cannot be relabelled CC0 or public domain.
+        for pack in ["CC0-1.0", "public-domain"] {
+            let err = build_with("by-src", pack, "CC-BY-4.0", &[by]).unwrap_err();
+            assert!(err.contains("attribution"), "{pack}: {err}");
+        }
+        // Each attribution licence needs its own text: a CC-BY-SA file does
+        // not stand in for CC-BY, and any LICENSES/ file is not enough.
+        let err = build_with("by-in-sa", "CC-BY-SA-4.0", "CC-BY-4.0", &[sa]).unwrap_err();
+        assert!(err.contains("LICENSES/CC-BY-4.0.txt"), "{err}");
+        let err = build_with(
+            "any-file",
+            "CC-BY-SA-4.0",
+            "CC-BY-SA-4.0",
+            &["LICENSES/x.txt"],
+        )
+        .unwrap_err();
+        assert!(err.contains("LICENSES/CC-BY-SA-4.0.txt"), "{err}");
+        // Compatible combinations build.
+        build_with("sa-ok", "CC-BY-SA-4.0", "CC-BY-SA-4.0", &[sa]).unwrap();
+        build_with("by-in-sa-ok", "CC-BY-SA-4.0", "CC-BY-4.0", &[sa, by]).unwrap();
+        build_with("by-ok", "CC-BY-4.0", "CC0-1.0", &[by]).unwrap();
+        build_with("pd-ok", "CC0-1.0", "public-domain", &[]).unwrap();
     }
 
     #[test]
@@ -654,7 +754,7 @@ mod tests {
         assert_eq!(
             names,
             [
-                "ota_lex_v1/LICENSES/wiktionary.txt",
+                "ota_lex_v1/LICENSES/CC-BY-SA-4.0.txt",
                 "ota_lex_v1/forms.fst",
                 "ota_lex_v1/manifest.json",
                 "ota_lex_v1/phrases.fst",

@@ -692,6 +692,11 @@ pub const HEAP_GRAIN: usize = 16;
 /// (`أ`, `إ`, wasla `ٱ`) as `ا`, and sağır kef (`ڭ`, `ݣ`) as `ک`. Ottoman
 /// print and OCR use these forms of the same word, while the dictionaries
 /// list the plain one; sağır kef is a dotted kef that print mostly omits.
+/// A word-final hamza (`ء`) after a long vowel is dropped: after `ا` with
+/// at least two letters before it (`اشیاء` → `اشیا`, but `ماء` stays), and
+/// after `ی` with a letter before it (`شیء` → `شی`). Print leaves out the
+/// final hamza of Arabic plurals and verbal nouns that dictionaries keep,
+/// and the other way round; each word of a phrase key is folded alike.
 pub fn pack_key(word: &str) -> String {
     key_letters(word).map(|(c, _)| c).collect()
 }
@@ -716,7 +721,7 @@ pub fn gaf_letters(word: &str) -> Vec<bool> {
 /// Ottoman print writes `گ` as `ک` or Arabic `ك` more often than not, so
 /// both letters share one key and the record keeps the difference.
 fn key_letters(word: &str) -> impl Iterator<Item = (char, bool)> {
-    key_form(&fold_presentation_forms(word))
+    let mut letters = key_form(&fold_presentation_forms(word))
         .chars()
         .map(|c| match c {
             '\u{06C0}' | '\u{0629}' => ('\u{0647}', false),
@@ -725,8 +730,37 @@ fn key_letters(word: &str) -> impl Iterator<Item = (char, bool)> {
             '\u{06AF}' => ('\u{06A9}', true),
             c => (c, false),
         })
-        .collect::<Vec<_>>()
-        .into_iter()
+        .collect::<Vec<_>>();
+    drop_final_hamza(&mut letters);
+    letters.into_iter()
+}
+
+/// Removes each word-final `ء` that [`pack_key`] folds away: after `ا`
+/// preceded by at least two letters of the word, or after `ی` preceded by
+/// at least one.
+fn drop_final_hamza(letters: &mut Vec<(char, bool)>) {
+    const HAMZA: char = '\u{0621}';
+    let mut i = 0;
+    while i < letters.len() {
+        let word_end = letters.get(i + 1).is_none_or(|&(c, _)| c.is_whitespace());
+        if letters[i].0 == HAMZA && word_end {
+            let start = letters[..i]
+                .iter()
+                .rposition(|&(c, _)| c.is_whitespace())
+                .map_or(0, |p| p + 1);
+            let before = i - start;
+            let fold = match i.checked_sub(1).map(|p| letters[p].0) {
+                Some('\u{0627}') => before >= 3,
+                Some('\u{06CC}') => before >= 2,
+                _ => false,
+            };
+            if fold {
+                letters.remove(i);
+                continue;
+            }
+        }
+        i += 1;
+    }
 }
 
 /// `key` without its izafet ending after a long vowel: a final `ئ`
@@ -1612,6 +1646,11 @@ mod tests {
             ("آدم".into(), rec("âdem", "man")),
             ("ماده".into(), rec("madde", "matter")),
             ("صنعت".into(), rec("san'at", "art")),
+            ("اشیاء".into(), rec("eşyâ", "things")),
+            ("علماء".into(), rec("ulemâ", "scholars")),
+            ("اجراء".into(), rec("icrâ", "execution")),
+            ("انشا".into(), rec("inşâ", "composition")),
+            ("شی".into(), rec("şey", "thing")),
         ];
         let phrases: Phrases = vec![
             (
@@ -1654,6 +1693,17 @@ mod tests {
             ("ادم", "âdem"),
             // teh marbuta for final he
             ("مادة", "madde"),
+            // final hamza after a long vowel: print drops it where the
+            // dictionary keeps it, and the other way round
+            ("اشیا", "eşyâ"),
+            ("اشیاء", "eşyâ"),
+            ("علما", "ulemâ"),
+            ("علمای", "ulemâ"),
+            ("اجرا", "icrâ"),
+            ("اجرای", "icrâ"),
+            ("انشاء", "inşâ"),
+            ("شیء", "şey"),
+            ("شیئ", "şey"),
         ];
         for (word, want) in cases {
             assert_eq!(latin(word).as_deref(), Some(want), "{word:?}");
