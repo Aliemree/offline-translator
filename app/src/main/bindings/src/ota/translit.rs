@@ -203,31 +203,33 @@ pub fn transliterate(
 ) -> OtaSentence {
     let pieces = split(text);
     let mut quote = classify_sentence(text.to_string());
-    let mut quoted = quote != QuoteKind::None && !quote_off;
     let mut drafts: Vec<Draft> = pieces
         .iter()
         .map(|p| Draft::new(text, p, ocr_level(ocr, p)))
         .collect();
+    if quote == QuoteKind::Arabic && !quote_off && drafts.iter().any(|d| turkish_word(lex, d)) {
+        // A Turkish word makes the line Ottoman, whatever its Arabic share.
+        quote = QuoteKind::None;
+    }
+    let mut quoted = quote != QuoteKind::None && !quote_off;
+    // Latin overrides by token, so the context passes read the user's text.
+    let latin_over: BTreeMap<usize, String> = overrides
+        .iter()
+        .filter(|o| o.layer == OtaLayerKind::Latin && !o.text.trim().is_empty())
+        .map(|o| (o.token as usize, o.text.clone()))
+        .collect();
     if quoted {
-        for d in &mut drafts {
-            let cands = if d.ocr == WordLevel::Unreadable {
-                Vec::new()
-            } else {
-                vec![plain(d.surface.clone(), 1.0)]
-            };
-            d.set(OtaSource::Quote, OtaLevel::Ok, cands);
-        }
+        copy_as_quote(&mut drafts);
     } else {
         read_words(lex, user, &mut drafts);
-        if !quote_off && arabic_maxim(&drafts) {
+        if !quote_off && arabic_maxim(lex, &drafts) {
             quote = QuoteKind::Arabic;
             quoted = true;
-            for d in &mut drafts {
-                let cands = vec![plain(d.surface.clone(), 1.0)];
-                d.set(OtaSource::Quote, OtaLevel::Check, cands);
-            }
+            copy_as_quote(&mut drafts);
         } else {
-            harmonize_enclitics(&mut drafts);
+            harmonize_enclitics(&mut drafts, &latin_over);
+            mark_atf_vav(&mut drafts, &latin_over);
+            mark_line_end_eyle(&mut drafts);
             add_izafet(&mut drafts);
         }
     }
@@ -270,6 +272,53 @@ pub fn transliterate(
         modern_replaced: Vec::new(),
         quote,
     }
+}
+
+/// Copies every token as written. A word is CHECK: the quote decision is a
+/// classifier's, and a misjudged Ottoman line would show untransliterated.
+fn copy_as_quote(drafts: &mut [Draft]) {
+    for d in drafts {
+        let cands = if d.ocr == WordLevel::Unreadable {
+            Vec::new()
+        } else {
+            vec![plain(d.surface.clone(), 1.0)]
+        };
+        let level = if d.piece.kind == Kind::Word {
+            OtaLevel::Check
+        } else {
+            OtaLevel::Ok
+        };
+        d.set(OtaSource::Quote, level, cands);
+    }
+}
+
+/// Letters Arabic does not write: a word with one is Turkish or Persian.
+fn has_turkish_letter(word: &str) -> bool {
+    word.chars()
+        .any(|c| matches!(c, 'پ' | 'چ' | 'ژ' | 'گ' | 'ڭ' | '\u{0763}'))
+}
+
+/// Closed-class Turkish words that are also common Arabic words (او "or",
+/// بن "son of", در "pearl"), so they say nothing about the line.
+const ARABIC_HOMOGRAPHS: [&str; 3] = ["او", "بن", "در"];
+
+/// Whether `d` shows the line is Turkish: a letter Arabic does not write,
+/// or a Turkish closed-class word (بو, بویله) that is not also Arabic.
+fn turkish_word(lex: &Lexicon, d: &Draft) -> bool {
+    if !d.is_arabic_word() {
+        return false;
+    }
+    if has_turkish_letter(&d.surface) {
+        return true;
+    }
+    let key = pack_key(&d.surface);
+    !ARABIC_HOMOGRAPHS.contains(&key.as_str())
+        && lex.lookup(&d.surface).is_some_and(|(kind, records)| {
+            kind == LexMatch::Exact
+                && records
+                    .iter()
+                    .any(|r| r.origin == Origin::Tr && is_closed_class(lex, r))
+        })
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -623,15 +672,20 @@ fn read_words(lex: &Lexicon, user: &UserLexicon, drafts: &mut [Draft]) {
 
 /// Spreads a fixed phrase's readings over its words: the reading's i-th
 /// space-separated part goes to the i-th word; a reading with another part
-/// count goes whole to the first word and the others show nothing.
+/// count goes whole to the first word and the others show nothing. Such a
+/// split is not the pack's own, so every word of the phrase is CHECK then,
+/// as it is when the best record has no evidence ([`record_trusted`]).
 fn read_phrase(lex: &Lexicon, words: &mut [Draft], records: &[LexRecord]) {
     let shares = shares(records);
-    let level = lexicon_level(&shares, false);
+    let mut level = lexicon_level(&shares, false);
     let n = words.len();
     let mut per_word: Vec<Vec<Cand>> = vec![Vec::new(); n];
     for (record, share) in records.iter().zip(&shares) {
         let reading = &record.latin[0];
         let parts: Vec<&str> = reading.split_whitespace().collect();
+        if parts.len() != n {
+            level = OtaLevel::Check;
+        }
         for (k, list) in per_word.iter_mut().enumerate() {
             let part = if parts.len() == n {
                 parts[k].to_string()
@@ -643,6 +697,7 @@ fn read_phrase(lex: &Lexicon, words: &mut [Draft], records: &[LexRecord]) {
             let mut cand = plain(part, *share);
             cand.c.lex_id = lex.record_id(record);
             cand.unverified = record.unverified;
+            cand.trusted = record_trusted(lex, record);
             cand.closed = is_closed_class(lex, record);
             list.push(cand);
         }
@@ -800,25 +855,44 @@ fn merge(cands: Vec<Cand>) -> Vec<Cand> {
     out
 }
 
-/// A short line of Arabic words no layer could read, at least one with an
-/// Arabic mark (the article ال, tanwin or ة): a maxim such as the Mecelle's
-/// "الامور بمقاصدها", which is quoted, not read by letter rules.
-fn arabic_maxim(drafts: &[Draft]) -> bool {
+/// Arabic particles a maxim may hold although the pack reads them.
+const ARABIC_PARTICLES: [&str; 10] = ["و", "لا", "فی", "من", "علی", "الی", "عن", "ما", "ان", "ثم"];
+
+/// Endings of Turkish verbs, copula and plural (-dı, -mış, -dır, -lar).
+const TURKISH_ENDINGS: [&str; 4] = ["دی", "مش", "در", "لر"];
+
+/// A short line of Arabic words no layer could read apart from Arabic
+/// particles, with an Arabic mark (the article ال, tanwin, ة or the
+/// negation لا): a maxim such as the Mecelle's "الامور بمقاصدها" or
+/// "لا ضرر و لا ضرار", which is quoted, not read by letter rules. A word
+/// with a letter Arabic does not write or a Turkish ending makes the line
+/// Ottoman (الحاصل مسئله حل اولندی).
+fn arabic_maxim(lex: &Lexicon, drafts: &[Draft]) -> bool {
     let words: Vec<&Draft> = drafts
         .iter()
         .filter(|d| d.piece.kind == Kind::Word)
         .collect();
+    let particle = |d: &Draft| ARABIC_PARTICLES.contains(&d.form.as_str());
     let arabic_mark = |d: &Draft| {
         let key: Vec<char> = d.form.chars().collect();
         (key.len() >= 4 && key[0] == 'ا' && key[1] == 'ل')
+            || d.form == "لا"
             || d.surface
                 .chars()
                 .any(|c| matches!(c, '\u{064B}'..='\u{064D}' | 'ة'))
     };
+    let turkish = |d: &Draft| {
+        turkish_word(lex, d)
+            || (d.form.chars().count() > 2 && TURKISH_ENDINGS.iter().any(|e| d.form.ends_with(e)))
+    };
     (2..=MAX_MAXIM_WORDS).contains(&words.len())
         && words.iter().all(|d| {
-            d.is_arabic_word() && d.source == OtaSource::Rule && d.ocr != WordLevel::Unreadable
+            d.is_arabic_word()
+                && d.ocr != WordLevel::Unreadable
+                && (d.source == OtaSource::Rule || particle(d))
+                && !turkish(d)
         })
+        && words.iter().any(|d| d.source == OtaSource::Rule)
         && words.iter().any(|d| arabic_mark(d))
 }
 
@@ -840,22 +914,39 @@ fn enclitic_frame(text: &str) -> Option<String> {
     )
 }
 
+/// The reading a context pass sees for `drafts[i]`, with its harmony mark
+/// and whether it is settled (OK or the user's): the user's Latin override
+/// when there is one, else the best candidate.
+fn context_reading(
+    drafts: &[Draft],
+    i: usize,
+    latin_over: &BTreeMap<usize, String>,
+) -> Option<(String, Harmony, bool)> {
+    if let Some(text) = latin_over.get(&i) {
+        return Some((text.clone(), Harmony::Unknown, true));
+    }
+    let d = &drafts[i];
+    let harmony = d.head.map_or(Harmony::Unknown, |h| h.harmony);
+    d.cands
+        .first()
+        .map(|c| (c.c.text.clone(), harmony, d.level == OtaLevel::Ok))
+}
+
 /// A closed-class word whose readings differ only by vowel (ده "de, da",
 /// the copula در "dır, dir, dur, dür") takes the vowel of the word before
-/// it: of its readings with the wide or narrow vowel that the previous
-/// reading's last vowel calls for, the one listed first in the record
-/// trades scores with the first closed-class candidate and takes its place.
-/// After a word that is not OK the vowel is uncertain too: CHECK.
-fn harmonize_enclitics(drafts: &mut [Draft]) {
+/// it (the user's override of that word when there is one): of its
+/// readings with the wide or narrow vowel that the previous reading's last
+/// vowel calls for, the one listed first in the record takes the chosen
+/// place (the top candidate's when that is a vowel variant too, else the
+/// first closed-class candidate's) and trades scores with it. After a word
+/// that is not OK, or that has no reading, the vowel is uncertain: CHECK.
+fn harmonize_enclitics(drafts: &mut [Draft], latin_over: &BTreeMap<usize, String>) {
     for i in 1..drafts.len() {
-        let (before, rest) = drafts.split_at_mut(i);
-        let (prev, d) = (&before[i - 1], &mut rest[0]);
-        if d.source != OtaSource::Lexicon || prev.piece.kind != Kind::Word {
+        if drafts[i].source != OtaSource::Lexicon || drafts[i - 1].piece.kind != Kind::Word {
             continue;
         }
-        let Some(prev_text) = prev.cands.first().map(|c| c.c.text.clone()) else {
-            continue;
-        };
+        let prev = context_reading(drafts, i - 1, latin_over);
+        let d = &mut drafts[i];
         let closed: Vec<usize> = (0..d.cands.len()).filter(|&k| d.cands[k].closed).collect();
         let Some(frame) = closed
             .first()
@@ -863,14 +954,16 @@ fn harmonize_enclitics(drafts: &mut [Draft]) {
         else {
             continue;
         };
-        if closed.len() < 2
-            || !closed
-                .iter()
-                .all(|&k| enclitic_frame(&d.cands[k].c.text).as_deref() == Some(frame.as_str()))
-        {
+        let same_frame = |d: &Draft, k: usize| {
+            enclitic_frame(&d.cands[k].c.text).as_deref() == Some(frame.as_str())
+        };
+        if closed.len() < 2 || !closed.iter().all(|&k| same_frame(d, k)) {
             continue;
         }
-        let harmony = prev.head.map_or(Harmony::Unknown, |h| h.harmony);
+        let Some((prev_text, harmony, settled)) = prev else {
+            d.level = d.level.max(OtaLevel::Check);
+            continue;
+        };
         let vowel = Vowel::of(&prev_text, harmony);
         let wanted = [vowel.wide(), vowel.narrow()];
         let Some(pick) = closed
@@ -888,15 +981,77 @@ fn harmonize_enclitics(drafts: &mut [Draft]) {
         else {
             continue;
         };
-        let first = closed[0];
-        if pick != first {
-            let score = d.cands[first].c.score;
-            d.cands[first].c.score = d.cands[pick].c.score;
+        let target = if same_frame(d, 0) { 0 } else { closed[0] };
+        if pick != target {
+            let score = d.cands[target].c.score;
+            d.cands[target].c.score = d.cands[pick].c.score;
             let mut picked = d.cands.remove(pick);
             picked.c.score = score;
-            d.cands.insert(first, picked);
+            d.cands.insert(target, picked);
         }
-        if prev.level != OtaLevel::Ok {
+        if !settled {
+            d.level = d.level.max(OtaLevel::Check);
+        }
+    }
+}
+
+/// Whether a word may stand on one side of a Persian atf vav: its headword
+/// is not Turkish (Arabic, Persian, mixed or of unknown origin), or no layer
+/// could read it.
+fn atf_side(d: &Draft) -> bool {
+    d.piece.kind == Kind::Word
+        && d.is_arabic_word()
+        && (d.source == OtaSource::Rule || d.head.is_some_and(|h| h.origin != Origin::Tr))
+}
+
+/// The conjunction و between two words that are not Turkish may be the
+/// Persian atf vav "ü/u" (hayâl ü his, aşk u mahabbet) instead of "ve":
+/// CHECK, with both atf readings after "ve", the one the previous word's
+/// last vowel calls for first (back "u", front "ü"; "vu/vü" after a vowel,
+/// nâme vü). Loans with a palatal ending (hayâl ü) break the vowel rule,
+/// so the other vowel stays on offer.
+fn mark_atf_vav(drafts: &mut [Draft], latin_over: &BTreeMap<usize, String>) {
+    for i in 1..drafts.len().saturating_sub(1) {
+        let d = &drafts[i];
+        if d.form != "و"
+            || d.source != OtaSource::Lexicon
+            || d.cands.first().is_none_or(|c| c.c.text != "ve")
+            || !atf_side(&drafts[i - 1])
+            || !atf_side(&drafts[i + 1])
+        {
+            continue;
+        }
+        let Some((prev_text, harmony, _)) = context_reading(drafts, i - 1, latin_over) else {
+            continue;
+        };
+        let back = Vowel::of(&prev_text, harmony).back;
+        let glide = if prev_text.ends_with(is_latin_vowel) {
+            "v"
+        } else {
+            ""
+        };
+        let vowels = if back { ["u", "ü"] } else { ["ü", "u"] };
+        let d = &mut drafts[i];
+        for (k, v) in vowels.iter().enumerate() {
+            let atf = format!("{glide}{v}");
+            if !d.cands.iter().any(|c| c.c.text == atf) {
+                let mut twin = d.cands[0].clone();
+                twin.c.text = atf;
+                twin.c.score = 0.0;
+                d.cands.insert(1 + k, twin);
+            }
+        }
+        d.level = d.level.max(OtaLevel::Check);
+    }
+}
+
+/// ایله "ile" is also "eyle", the imperative of eylemek (عفو ایله "afv
+/// eyle"), which ends its line: there the reading is CHECK.
+fn mark_line_end_eyle(drafts: &mut [Draft]) {
+    let last_word = drafts.iter().rposition(|d| d.piece.kind == Kind::Word);
+    if let Some(i) = last_word {
+        let d = &mut drafts[i];
+        if d.source == OtaSource::Lexicon && d.cands.iter().any(|c| c.c.text == "eyle") {
             d.level = d.level.max(OtaLevel::Check);
         }
     }
@@ -1037,13 +1192,40 @@ struct Analysis {
     doubtful: bool,
 }
 
-/// Whether `latin` ends in two consonant letters (şehr, hükm, dost).
-fn ends_in_two_consonants(latin: &str) -> bool {
-    let tail: Vec<char> = latin.chars().rev().take(2).collect();
-    tail.len() == 2
-        && tail
-            .iter()
-            .all(|&c| c.is_alphabetic() && !is_latin_vowel(c))
+/// How an Arabic or Persian stem ending in two consonants is spoken before
+/// a consonant suffix.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Coda {
+    /// Turkish keeps the cluster: a sonorant before an obstruent (harf,
+    /// dost's s+t, bülend) or s/ş/f/h before t/k (aşk, taht, behişt).
+    Kept,
+    /// Turkish breaks the cluster with a narrow vowel (şehr → şehir, hükm
+    /// → hüküm, bahs → bahis, ilm → ilim).
+    Vowel,
+    /// A doubled consonant is spoken single (fenn → fen, hakk → hak).
+    Geminate,
+}
+
+/// The coda class of `latin` when it ends in two consonant letters.
+fn final_coda(latin: &str) -> Option<Coda> {
+    let mut tail = latin.chars().rev();
+    let (Some(last), Some(first)) = (tail.next(), tail.next()) else {
+        return None;
+    };
+    let consonant = |c: char| c.is_alphabetic() && !is_latin_vowel(c);
+    if !consonant(first) || !consonant(last) {
+        return None;
+    }
+    let obstruent = |c: char| "bcçdfgğhjkpsştvz".contains(c);
+    Some(if first == last {
+        Coda::Geminate
+    } else if ("rlny".contains(first) && obstruent(last))
+        || ("sşfh".contains(first) && "tk".contains(last))
+    {
+        Coda::Kept
+    } else {
+        Coda::Vowel
+    })
 }
 
 /// `latin` with the narrow vowel of its last vowel put before its last
@@ -1118,7 +1300,14 @@ fn analyses(lex: &Lexicon, key: &str, gaf: &[bool]) -> Vec<Analysis> {
                     text.push_str(joint);
                     let mut forms = Vec::new();
                     for s in chain {
-                        let form = pick_form(s, vowel, &text);
+                        // The apostrophe joint is no sound: the first suffix
+                        // follows the stem's last letter.
+                        let before = if forms.is_empty() {
+                            stem_shown.as_str()
+                        } else {
+                            text.as_str()
+                        };
+                        let form = pick_form(s, vowel, before);
                         text.push_str(&form);
                         if form.chars().any(is_latin_vowel) {
                             vowel = Vowel::of(&form, Harmony::Unknown);
@@ -1152,11 +1341,12 @@ fn analyses(lex: &Lexicon, key: &str, gaf: &[bool]) -> Vec<Analysis> {
 /// How the stem is written before `chain`, best first, as (stem text,
 /// joint before the first suffix, doubtful). A capitalised stem keeps its
 /// capital and takes an apostrophe (Âdem'ler), with the lower-case word
-/// (âdemler) as second reading. An Arabic or Persian stem ending in two
-/// consonants takes the narrow vowel before a consonant suffix (şehirde),
-/// with the written form (şehrde) as second reading; any stem ending in
-/// two consonants before a consonant suffix is doubtful (dostlar, but
-/// şehirler).
+/// (âdemler) as second reading. Before a consonant suffix an Arabic or
+/// Persian stem ending in two consonants is spoken by its [`Coda`]: a
+/// broken cluster takes the narrow vowel (şehirde), a doubled consonant
+/// is spoken single (fenler), each with the written form second; a kept
+/// cluster stays as written (aşkta, tahtlar). Any stem ending in two
+/// consonants before a consonant suffix is doubtful.
 fn stem_forms(
     record: &LexRecord,
     chain: &[&Suffix],
@@ -1174,16 +1364,27 @@ fn stem_forms(
             .and_then(|f| f.chars().next())
             .is_some_and(|c| !is_latin_vowel(c))
     });
-    if consonant_suffix && ends_in_two_consonants(stem) {
-        if matches!(record.origin, Origin::Ar | Origin::Fa | Origin::Mix) {
-            return vec![
-                (with_epenthesis(stem, record.harmony), "", true),
-                (stem.to_string(), "", true),
-            ];
-        }
-        return vec![(stem.to_string(), "", true)];
+    let coda = if consonant_suffix {
+        final_coda(stem)
+    } else {
+        None
+    };
+    let Some(coda) = coda else {
+        return vec![(stem.to_string(), "", false)];
+    };
+    let written = (stem.to_string(), "", true);
+    if !matches!(record.origin, Origin::Ar | Origin::Fa | Origin::Mix) {
+        return vec![written];
     }
-    vec![(stem.to_string(), "", false)]
+    match coda {
+        Coda::Kept => vec![written],
+        Coda::Vowel => vec![(with_epenthesis(stem, record.harmony), "", true), written],
+        Coda::Geminate => {
+            let mut single: Vec<char> = stem.chars().collect();
+            single.pop();
+            vec![(single.into_iter().collect(), "", true), written]
+        }
+    }
 }
 
 fn suffix_chains<'a>(
@@ -1429,7 +1630,8 @@ fn latin_punct(surface: &str) -> String {
 }
 
 /// Makes `text` the token's chosen reading: an equal candidate is selected,
-/// another text goes first. The token becomes the user's, OK.
+/// another text goes first and the scores are shared out again. The token
+/// becomes the user's, OK.
 fn apply_override(t: &mut OtaToken, text: &str) {
     if let Some(i) = t.latin.iter().position(|c| c.text == text) {
         t.chosen = i as u32;
@@ -1445,6 +1647,12 @@ fn apply_override(t: &mut OtaToken, text: &str) {
             },
         );
         t.latin.truncate(MAX_CANDIDATES);
+        let total: f32 = t.latin.iter().map(|c| c.score).sum();
+        if total > 0.0 {
+            for c in &mut t.latin {
+                c.score /= total;
+            }
+        }
         t.chosen = 0;
     }
     t.source = OtaSource::User;
@@ -1609,12 +1817,13 @@ mod tests {
         let e = |w: &str, r: LexRecord| (w.to_string(), r);
         let mut nama = rec("name", Origin::Fa, Harmony::Unknown, 50);
         nama.unverified = true;
-        let closed = |latin: &[&str]| {
-            let mut r = rec(latin[0], Origin::Tr, Harmony::Unknown, 0);
+        let closed_of = |latin: &[&str], origin: Origin| {
+            let mut r = rec(latin[0], origin, Harmony::Unknown, 0);
             r.latin = latin.iter().map(|s| s.to_string()).collect();
             r.source_ids = vec![1];
             r
         };
+        let closed = |latin: &[&str]| closed_of(latin, Origin::Tr);
         let mut hukm = rec("hükm", Origin::Ar, Harmony::Unknown, 100);
         hukm.latin = vec!["hükm".to_string(), "hakem".to_string(), "hikem".to_string()];
         let entries = vec![
@@ -1637,11 +1846,38 @@ mod tests {
             e("آدم", rec("Âdem", Origin::Ar, Harmony::Unknown, 100)),
             e("شهر", rec("şehr", Origin::Fa, Harmony::Unknown, 100)),
             e("حکم", hukm),
+            e("بحث", rec("bahs", Origin::Ar, Harmony::Front, 100)),
+            e("تخت", rec("taht", Origin::Fa, Harmony::Unknown, 100)),
+            e("فن", rec("fenn", Origin::Ar, Harmony::Unknown, 100)),
+            e("دوست", rec("dost", Origin::Fa, Harmony::Unknown, 100)),
+            e("عشق", rec("aşk", Origin::Ar, Harmony::Unknown, 100)),
+            e("رد", rec("redd", Origin::Ar, Harmony::Unknown, 100)),
+            e("ترک", rec("terk", Origin::Ar, Harmony::Unknown, 100)),
+            e("ترک", rec("Türk", Origin::Tr, Harmony::Unknown, 50)),
+            e("حس", rec("his", Origin::Ar, Harmony::Unknown, 100)),
+            e("محبت", rec("mahabbet", Origin::Ar, Harmony::Unknown, 100)),
+            e("عفو", rec("afv", Origin::Ar, Harmony::Unknown, 100)),
+            e("و", closed_of(&["ve"], Origin::Ar)),
+            e("ایله", closed(&["ile", "eyle"])),
+            e("بویله", closed(&["böyle"])),
         ];
-        let phrases = vec![(
-            vec!["دولت".to_string(), "علیه".to_string()],
-            rec("devlet-i aliyye", Origin::Mix, Harmony::Unknown, 100),
-        )];
+        let phrase = |words: &[&str], r: LexRecord| {
+            (words.iter().map(|w| w.to_string()).collect::<Vec<_>>(), r)
+        };
+        let phrases = vec![
+            phrase(
+                &["دولت", "علیه"],
+                rec("devlet-i aliyye", Origin::Mix, Harmony::Unknown, 100),
+            ),
+            phrase(
+                &["اخذ", "و", "عطا"],
+                rec("ahz ü i'tâ", Origin::Ar, Harmony::Unknown, 0),
+            ),
+            phrase(
+                &["اقصای", "شرق"],
+                rec("Aksâ -yı şark", Origin::Ar, Harmony::Unknown, 100),
+            ),
+        ];
         let table = std::fs::read_to_string(concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/../../../../tools/ota/suffixes.tsv"
@@ -1888,6 +2124,8 @@ mod tests {
         assert_eq!(s.latin, AYAH);
         assert!(s.tokens.iter().all(|t| t.source == OtaSource::Quote));
         assert_eq!(s.tokens.len(), 10);
+        // The quote decision is a classifier's: a copied word is never OK.
+        assert!(s.tokens.iter().all(|t| t.level == OtaLevel::Check));
     }
 
     #[test]
@@ -2148,6 +2386,165 @@ mod tests {
         assert_eq!(run(&e, "کتاب قلم").quote, QuoteKind::None);
         let s = e.sentence(text.to_string(), vec![], vec![], true);
         assert!(s.tokens.iter().all(|t| t.source == OtaSource::Rule));
+    }
+
+    fn texts(t: &OtaToken) -> Vec<&str> {
+        t.latin.iter().map(|c| c.text.as_str()).collect()
+    }
+
+    #[test]
+    fn loan_stem_vowel_only_where_turkish_breaks_the_cluster() {
+        let (_p, e) = engine();
+        for (word, want, written) in [
+            ("شهرده", "şehirde", "şehrde"),
+            ("حکمده", "hükümde", "hükmde"),
+            ("بحثلر", "bahisler", "bahsler"),
+            ("تختلر", "tahtlar", ""),
+            ("دوستلر", "dostlar", ""),
+            ("عشقده", "aşkta", ""),
+            ("فنلر", "fenler", "fennler"),
+            ("ردده", "redde", "reddde"),
+        ] {
+            let t = &run(&e, word).tokens[0];
+            assert_eq!((t.source, chosen(t)), (OtaSource::Morph, want), "{word}");
+            assert_eq!(t.level, OtaLevel::Check, "{word}");
+            if !written.is_empty() {
+                assert!(texts(t).contains(&written), "{word}: {:?}", texts(t));
+            }
+        }
+        // A kept cluster gets no vowel at all, a doubled consonant none either.
+        for (word, wrong) in [
+            ("تختلر", "tahıtlar"),
+            ("عشقده", "aşıkta"),
+            ("فنلر", "feninler"),
+            ("ردده", "redidde"),
+        ] {
+            assert!(!texts(&run(&e, word).tokens[0]).contains(&wrong), "{word}");
+        }
+    }
+
+    #[test]
+    fn suffix_after_a_capitalised_stem_follows_the_stem_sound() {
+        let (_p, e) = engine();
+        let t = &run(&e, "ترکده").tokens[0];
+        assert_eq!(chosen(t), "terkte");
+        assert!(texts(t).contains(&"Türk'te"), "{:?}", texts(t));
+        assert!(!texts(t).contains(&"Türk'de"));
+    }
+
+    #[test]
+    fn joined_copula_written_with_dal_re_is_a_suffix() {
+        let (_p, e) = engine();
+        let t = &run(&e, "کتابدر").tokens[0];
+        assert_eq!((t.source, chosen(t)), (OtaSource::Morph, "kitaptır"));
+        assert_eq!(chosen(&run(&e, "شهردر").tokens[0]), "şehirdir");
+    }
+
+    #[test]
+    fn phrase_without_evidence_or_with_another_split_is_check() {
+        let (_p, e) = engine();
+        let s = run(&e, "اخذ و عطا");
+        assert_eq!(s.tokens.len(), 3);
+        let shown: Vec<&str> = s.tokens.iter().map(chosen).collect();
+        assert_eq!(shown, ["ahz", "ü", "i'tâ"]);
+        for t in &s.tokens {
+            assert_eq!((t.source, t.level), (OtaSource::Lexicon, OtaLevel::Check));
+        }
+        // Three parts on two words: the whole reading on the first word, the
+        // second shows nothing, and neither is OK.
+        let s = run(&e, "اقصای شرق");
+        assert_eq!(chosen(&s.tokens[0]), "Aksâ -yı şark");
+        assert_eq!(chosen(&s.tokens[1]), "");
+        assert!(s.tokens.iter().all(|t| t.level == OtaLevel::Check));
+    }
+
+    #[test]
+    fn ottoman_lines_are_not_copied_as_arabic() {
+        let (_p, e) = engine();
+        for text in [
+            "الحاصل مسئله حل اولندی",
+            "فی الحقیقه بویله",
+            "علی الخصوص بو",
+        ] {
+            let s = run(&e, text);
+            assert_eq!(s.quote, QuoteKind::None, "{text}");
+            assert!(
+                s.tokens.iter().all(|t| t.source != OtaSource::Quote),
+                "{text}"
+            );
+            assert!(
+                !s.latin
+                    .chars()
+                    .any(|c| ('\u{0600}'..='\u{06FF}').contains(&c)),
+                "{text}: {}",
+                s.latin
+            );
+        }
+        let text = "لا ضرر و لا ضرار";
+        let s = run(&e, text);
+        assert_eq!(s.quote, QuoteKind::Arabic);
+        assert_eq!(s.latin, text);
+        assert!(
+            s.tokens
+                .iter()
+                .all(|t| (t.source, t.level) == (OtaSource::Quote, OtaLevel::Check))
+        );
+    }
+
+    #[test]
+    fn vav_between_loan_words_offers_the_atf_reading() {
+        let (_p, e) = engine();
+        let t = &run(&e, "خیال و حس").tokens[1];
+        assert_eq!((chosen(t), t.level), ("ve", OtaLevel::Check));
+        assert_eq!(texts(t)[1..], ["ü", "u"]);
+        let t = &run(&e, "عشق و محبت").tokens[1];
+        assert_eq!(texts(t)[1..], ["u", "ü"]);
+        // A Turkish word on one side: plain "ve".
+        let t = &run(&e, "او و کتاب").tokens[1];
+        assert_eq!((texts(t), t.level), (vec!["ve"], OtaLevel::Ok));
+    }
+
+    #[test]
+    fn eyle_reading_makes_a_line_final_ile_check() {
+        let (_p, e) = engine();
+        let t = &run(&e, "عفو ایله").tokens[1];
+        assert_eq!((chosen(t), t.level), ("ile", OtaLevel::Check));
+        assert!(texts(t).contains(&"eyle"));
+        let t = &run(&e, "کتاب ایله قلم").tokens[1];
+        assert_eq!((chosen(t), t.level), ("ile", OtaLevel::Ok));
+    }
+
+    #[test]
+    fn override_scores_are_shared_out_again() {
+        let (_p, e) = engine();
+        let s = e.sentence(
+            "قلم".to_string(),
+            vec![],
+            vec![over(0, OtaLayerKind::Latin, "kalemi")],
+            false,
+        );
+        let sum: f32 = s.tokens[0].latin.iter().map(|c| c.score).sum();
+        assert!((sum - 1.0).abs() < 1e-5, "{sum}");
+    }
+
+    #[test]
+    fn enclitic_vowel_follows_an_override_and_is_check_after_an_unreadable_word() {
+        let (_p, e) = engine();
+        assert_eq!(chosen(&run(&e, "ایش ده").tokens[1]), "de");
+        let s = e.sentence(
+            "ایش ده".to_string(),
+            vec![],
+            vec![over(0, OtaLayerKind::Latin, "yol")],
+            false,
+        );
+        assert_eq!(s.latin, "Yol da");
+        let ocr = vec![OcrWordSpan {
+            start: 0,
+            end: 6,
+            level: WordLevel::Unreadable,
+        }];
+        let s = e.sentence("قورتلش ده".to_string(), ocr, vec![], false);
+        assert_eq!(s.tokens[1].level, OtaLevel::Check);
     }
 
     #[test]

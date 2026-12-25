@@ -436,8 +436,10 @@ def merge(
         if top == TIER[CLOSED]:
             rest = [r for r in group if r.source != CLOSED]
             second = min((TIER[r.source] for r in rest), default=None)
+            # Every listed reading counts: ایله "ile,eyle" already holds "ile".
+            listed = {latin_fold(p.strip()) for rs in readings.values() for r in rs for p in r.latin.split(",")}
             for r in sorted(rest, key=lambda r: (r.arabic, r.latin, r.gloss, r.source)):
-                if TIER[r.source] == second and latin_fold(r.latin) not in readings:
+                if TIER[r.source] == second and latin_fold(r.latin) not in readings and latin_fold(r.latin) not in listed:
                     secondary.setdefault(latin_fold(r.latin), []).append(r)
         else:
             for r in group:

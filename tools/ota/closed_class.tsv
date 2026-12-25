@@ -1,6 +1,6 @@
 arabic	latin	modern	safe_replace	origin
 و	ve	ve	0	AR
-ایله	ile	ile	1	TR
+ایله	ile,eyle	ile	0	TR
 بو	bu	bu	0	TR
 شو	şu	şu	0	TR
 او	o	o	0	TR
@@ -69,3 +69,5 @@ arabic	latin	modern	safe_replace	origin
 فقط	fakat	fakat	0	AR
 اکر	eğer	eğer	0	FA
 چونکه	çünki	çünkü	0	FA
+بویله	böyle	böyle	0	TR
+شویله	şöyle	şöyle	0	TR

@@ -102,6 +102,7 @@ use std::process::ExitCode;
 use std::time::Instant;
 
 use bindings::book_ocr::restore_eastern_digit_runs;
+use bindings::ota::detect::QuoteKind;
 use bindings::ota::normalize::{eval_normalize, fold_latin_circumflex, fold_presentation_forms};
 use bindings::ota::ocr::{OK_THRESHOLD, OtaOcrModels, recognize_ottoman_page_with_gaps};
 use bindings::ota::engine::OtaEngine;
@@ -1300,6 +1301,8 @@ fn run_e2e(args: &Args) -> Result<Value, String> {
     let mut levels: BTreeMap<&'static str, usize> = BTreeMap::new();
     let mut word_levels: BTreeMap<&'static str, usize> = BTreeMap::new();
     let mut sources: BTreeMap<&'static str, usize> = BTreeMap::new();
+    // Lines copied as an Arabic or Persian quotation instead of read.
+    let (mut lines_read, mut quote_lines) = (0usize, 0usize);
     for item in &items {
         let gt_raw =
             std::fs::read_to_string(&item.gt).map_err(|e| format!("{}: {e}", item.gt.display()))?;
@@ -1318,6 +1321,10 @@ fn run_e2e(args: &Args) -> Result<Value, String> {
                 continue;
             }
             let s = engine.sentence(text, spans, vec![], false);
+            lines_read += 1;
+            if s.quote != QuoteKind::None {
+                quote_lines += 1;
+            }
             for tok in &s.tokens {
                 let level = match tok.level {
                     OtaLevel::Ok => "ok",
@@ -1384,6 +1391,8 @@ fn run_e2e(args: &Args) -> Result<Value, String> {
         "token_sources": share(&sources, tokens),
         "word_tokens": words,
         "word_levels": share(&word_levels, words),
+        "lines_read": lines_read,
+        "quote_lines": quote_lines,
         "ms_per_page": finite_or_null(mean(&times)),
         "peak_rss_mb": peak_rss_mb().map(finite_or_null).unwrap_or(Value::Null),
         "per_item": per_item,
@@ -1424,7 +1433,7 @@ fn main() -> ExitCode {
             }
             if args.mode == Mode::E2e {
                 println!(
-                    "{} items, label {}: CER {} WER {} CER(folded) {} WER(folded) {} word levels {} ms/page {}",
+                    "{} items, label {}: CER {} WER {} CER(folded) {} WER(folded) {} word levels {} quote lines {}/{} ms/page {}",
                     report["items"],
                     report["label"],
                     report["cer"],
@@ -1432,6 +1441,8 @@ fn main() -> ExitCode {
                     report["cer_folded"],
                     report["wer_folded"],
                     report["word_levels"],
+                    report["quote_lines"],
+                    report["lines_read"],
                     report["ms_per_page"],
                 );
                 return ExitCode::SUCCESS;
@@ -1547,7 +1558,6 @@ mod tests {
 
     #[test]
     fn continued_line_loses_only_the_engine_capital() {
-        use bindings::ota::detect::QuoteKind;
         use bindings::ota::translit::{OtaCandidate, TextRange};
         let sentence = |latin: &str, reading: &str| {
             let n = latin.split(' ').next().unwrap().encode_utf16().count() as u32;

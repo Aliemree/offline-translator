@@ -488,7 +488,8 @@ def test_short_keys_never_safe_replace():
     keys = by_key(merge_closed())
     for word in ["و", "بو", "او", "ده", "بن", "که"]:
         assert not keys[word][0].safe_replace, word
-    assert keys["ایله"][0].safe_replace
+    # ایله is also "eyle" (imperative of eylemek): never replaced.
+    assert not keys["ایله"][0].safe_replace
     assert keys["اولدی"][0].modern == ["oldu"] and keys["اولدی"][0].safe_replace
 
 
