@@ -580,3 +580,12 @@ jobs:
         path: emulator-reports/
         if-no-files-found: ignore
         retention-days: 30
+
+    - name: Upload screen matrix screenshots
+      if: ${{ always() }}
+      uses: actions/upload-artifact@v4
+      with:
+        name: screen-matrix
+        path: emulator-reports/audit/
+        if-no-files-found: ignore
+        retention-days: 30

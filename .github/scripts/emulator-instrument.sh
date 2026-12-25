@@ -51,6 +51,19 @@ reset_display
 adb logcat -d > "$REPORT_DIR/logcat-library.txt" || true
 gate library "$REPORT_DIR/instrument-library.txt"
 
+# Screen matrix: every screen in four window sizes at three font scales. The layout rules gate;
+# the screenshots and the findings list are kept as an artifact.
+adb logcat -c
+adb shell am instrument -w -r -e package dev.davidv.translator.audit "$RUNNER" \
+  | tee "$REPORT_DIR/instrument-audit.txt"
+reset_display
+adb shell settings put system font_scale 1.0 || true
+adb logcat -d > "$REPORT_DIR/logcat-audit.txt" || true
+mkdir -p "$REPORT_DIR/audit"
+adb exec-out run-as dev.aliemree.okumahane tar c files/audit > "$REPORT_DIR/audit/audit.tar" || true
+(cd "$REPORT_DIR/audit" && tar xf audit.tar && rm -f audit.tar) || true
+gate audit "$REPORT_DIR/instrument-audit.txt"
+
 # Malformed PDF corpus through the real import and reader paths.
 adb logcat -c
 adb shell am instrument -w -r -e package dev.davidv.translator.security "$RUNNER" \
