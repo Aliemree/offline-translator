@@ -225,6 +225,23 @@ impl Lexicon {
         open_with_limit(dir, MAX_OPEN_BYTES)
     }
 
+    /// A lexicon without records, phrases, suffixes or language model and
+    /// with an empty version: what the reader has while no pack is
+    /// installed. Every word is then read by the spelling rules alone.
+    pub fn empty() -> Lexicon {
+        Lexicon {
+            version: String::new(),
+            sources: Vec::new(),
+            records: Vec::new(),
+            forms: Map::default(),
+            phrases: Map::default(),
+            max_phrase_words: 0,
+            suffixes: Vec::new(),
+            langid: None,
+            memory_bytes: 0,
+        }
+    }
+
     /// Records of one word and how they were found; `None` when the word is
     /// not in the pack. The word is looked up as its [`pack_key`], so `ک`
     /// and `گ` find the same records (kaf-spelled headwords first). When

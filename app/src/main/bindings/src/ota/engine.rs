@@ -34,6 +34,18 @@ impl OtaEngine {
         }))
     }
 
+    /// An engine without a lexicon pack: words are read by the spelling
+    /// rules and the user's own entries only, so no reading is `Ok` unless
+    /// the user gave it, and [`OtaEngine::lexicon_version`] is empty.
+    #[uniffi::constructor]
+    pub fn rules_only() -> Arc<Self> {
+        Arc::new(OtaEngine {
+            lexicon: Lexicon::empty(),
+            user: RwLock::new(UserLexicon::new()),
+            placeholder: RwLock::new(DEFAULT_PLACEHOLDER.to_string()),
+        })
+    }
+
     /// Replaces the user's entries; a later entry for the same form wins.
     pub fn set_user_lexicon(&self, entries: Vec<UserLexEntry>) {
         let map = user_lexicon(entries);
@@ -123,6 +135,40 @@ impl OtaEngine {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Without a pack the engine still reads every word by the spelling
+    /// rules, and none of those readings is trusted as OK.
+    #[test]
+    fn rules_only_engine_reads_without_a_pack() {
+        let engine = OtaEngine::rules_only();
+        assert_eq!(engine.lexicon_version(), "");
+        assert!(!engine.has_language_model());
+        let sentence = engine.sentence("بو کتاب".to_string(), vec![], vec![], false);
+        let words: Vec<_> = sentence
+            .tokens
+            .iter()
+            .filter(|t| t.source != super::super::translit::OtaSource::Punct)
+            .collect();
+        assert_eq!(words.len(), 2);
+        assert!(words.iter().all(|t| !t.latin.is_empty()), "{sentence:?}");
+        assert!(words.iter().all(|t| t.level != super::super::translit::OtaLevel::Ok));
+        assert!(!sentence.latin.trim().is_empty());
+        assert!(engine.lookup("کتاب".to_string()).is_empty());
+    }
+
+    /// The user's own entries are read without a pack too.
+    #[test]
+    fn rules_only_engine_uses_user_entries() {
+        let engine = OtaEngine::rules_only();
+        engine.set_user_lexicon(vec![UserLexEntry {
+            form: "کتاب".to_string(),
+            latin: Some("kitâb".to_string()),
+            modern: None,
+        }]);
+        let sentence = engine.sentence("کتاب".to_string(), vec![], vec![], false);
+        // The first word of a sentence is capitalised.
+        assert_eq!(sentence.latin, "Kitâb");
+    }
 
     /// Acceptance set with the real pack: every row, including the
     /// rows the rules alone leave undecided or label wrongly, gets its
