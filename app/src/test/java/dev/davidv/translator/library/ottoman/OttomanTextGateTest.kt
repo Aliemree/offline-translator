@@ -215,7 +215,9 @@ class OttomanTextGateTest {
     assertFalse(OttomanTextGate.isUnmappedLayer(listOf(unmapped + " و")))
     // A few ornaments beside page numbers and rules are not a lost font map.
     assertFalse(OttomanTextGate.isUnmappedLayer(listOf("\uE001 \uE002 * * * 12", "")))
-    assertFalse(OttomanTextGate.isUnmappedLayer(listOf("\uE001\uE002\uE003\uE004\uE005\uE006\uE007\uE008\uE009\uE00A", "1 2 3 4 5 6 7 8 9 10 11 12")))
+    // Unmapped glyphs that are fewer than half of the visible characters are not a lost font map.
+    val ornaments = "\uE001\uE002\uE003\uE004\uE005\uE006\uE007\uE008\uE009\uE00A"
+    assertFalse(OttomanTextGate.isUnmappedLayer(listOf(ornaments, "1 2 3 4 5 6 7 8 9 10 11 12")))
     assertFalse(OttomanTextGate.isUnmappedLayer(emptyList()))
   }
 
