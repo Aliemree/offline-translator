@@ -195,8 +195,10 @@ private fun Modifier.touchTarget(): Modifier = sizeIn(minWidth = MIN_TOUCH_TARGE
  * recognizer's marks ([OttomanText]), a summary of a recognized page ([OttomanPageSummary]), and,
  * where the page's text layer was rejected by the quality gate, a note whose action asks first and
  * then runs [onUseTextLayer], which applies to the whole book. A page that shows a rejected layer
- * because of that choice says so and offers [onReadFromImage], which undoes it. An Arabic or
- * Persian quotation is labelled as such.
+ * because of that choice says so and offers [onReadFromImage], which undoes it; one shown for any
+ * other reason is called unreliable. A page the user asked to recognize again while its layer
+ * passed the gate offers [onReadFromLayer], which goes back to that layer. An Arabic or Persian
+ * quotation is labelled as such.
  */
 @Composable
 fun TranslationPane(
@@ -232,6 +234,7 @@ fun TranslationPane(
   onStayOnPage: (() -> Unit)? = null,
   onUseTextLayer: () -> Unit = {},
   onReadFromImage: () -> Unit = {},
+  onReadFromLayer: () -> Unit = {},
 ) {
   val userScroll by rememberUpdatedState(onUserScroll)
   val ownScrolls = remember { OwnScrolls() }
@@ -285,7 +288,7 @@ fun TranslationPane(
         PaneScrolls(ownScrolls) { userScroll() },
         onReadWithoutTranslation,
         onStayOnPage,
-        OttomanLayerActions(onUseTextLayer, onReadFromImage),
+        OttomanLayerActions(onUseTextLayer, onReadFromImage, onReadFromLayer),
       )
     }
     HorizontalDivider()
@@ -358,7 +361,7 @@ private fun PaneContent(
         val ota = state.ota
         // The Ottoman notes scroll with the sentences, so a phone keeps the text on screen.
         val header: (@Composable () -> Unit)? =
-          if (ota != null && (ota.gateRejected || ota.recognized || ota.layerKept)) {
+          if (ota != null && (ota.gateRejected || ota.recognized || ota.layerKept || ota.layerUntrusted)) {
             { OttomanPageNotes(ota, layerActions) }
           } else {
             null
@@ -608,18 +611,23 @@ private class PaneScrolls(
 /** List key of the notes above the sentences; sentence ids never take this form. */
 private const val PANE_HEADER_KEY = "pane-header"
 
-/** What the notes of an Ottoman page run: keep the book's text layers, or read such pages from their image again. */
+/**
+ * What the notes of an Ottoman page run: keep the book's text layers, read such pages from their
+ * image again, or read a page recognized at the user's request from its layer again.
+ */
 private class OttomanLayerActions(
   val onUseTextLayer: () -> Unit,
   val onReadFromImage: () -> Unit,
+  val onReadFromLayer: () -> Unit,
 )
 
 /**
  * The notes of a page of an Ottoman book: the gate note with "Metin katmanını kullan" when the
  * page's text layer was rejected (without the action when the layer has no letter to show), the
- * note with "Görüntüden oku" when a rejected layer is shown by the book's choice, and the summary
- * of a recognized page. The text layer choice covers the whole book, so it is confirmed in a
- * dialog that says how to undo it.
+ * note with "Görüntüden oku" when a rejected layer is shown by the book's choice, a note that a
+ * rejected layer shown for any other reason is unreliable, the note with "Metin katmanından oku"
+ * on a page recognized again at the user's request, and the summary of a recognized page. The
+ * text layer choice covers the whole book, so it is confirmed in a dialog that says how to undo it.
  */
 @Composable
 private fun OttomanPageNotes(
@@ -644,6 +652,16 @@ private fun OttomanPageNotes(
       Banner(stringResource(R.string.ota_layer_kept_note), Modifier.testTag("pane-ota-layer-kept")) {
         TextButton(onClick = actions.onReadFromImage, modifier = Modifier.testTag("pane-read-from-image").touchTarget()) {
           Text(stringResource(R.string.ota_read_from_image))
+        }
+      }
+    }
+    if (ota.layerUntrusted) {
+      Banner(stringResource(R.string.ota_layer_untrusted_note), Modifier.testTag("pane-ota-layer-untrusted"))
+    }
+    if (ota.readOnRequest) {
+      Banner(stringResource(R.string.ota_read_on_request_note), Modifier.testTag("pane-ota-read-on-request")) {
+        TextButton(onClick = actions.onReadFromLayer, modifier = Modifier.testTag("pane-read-from-layer").touchTarget()) {
+          Text(stringResource(R.string.ota_read_from_layer))
         }
       }
     }

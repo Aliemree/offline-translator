@@ -1169,6 +1169,79 @@ class PageTextSourceTest {
   }
 
   @Test
+  fun unmappedBodyUnderALatinRunningHeadIsReadFromTheImage() {
+    // A typeset book whose body font lost its map, with a running head set in a working font.
+    for (i in 0 until 3) {
+      engine.layouts[i] =
+        layout(
+          i,
+          listOf(line("MECELLE-I AHKAM-I ADLIYYE", y = 40f)) + privateUseLines.mapIndexed { n, text -> line(text, y = 200f + n * 14f) },
+        )
+    }
+    val source = source(List(3) { A4 }, ottoman = ottomanReader())
+
+    val page = pageText(source, 1, AppLanguages.OTTOMAN)
+
+    assertEquals(PageOrigin.OCR, page.origin)
+    assertTrue(page.gate!!.emptyLayer)
+    assertEquals(1, ottomanRecognizer.calls.size)
+  }
+
+  @Test
+  fun shortUnmappedTitleIsReadFromTheImage() {
+    ottomanTextPage(0, listOf("\uE001\uE002\uE003 \uE004\uE005"))
+
+    val page = pageText(source(List(1) { A4 }, ottoman = ottomanReader()), 0, AppLanguages.OTTOMAN)
+
+    assertEquals(PageOrigin.OCR, page.origin)
+    assertTrue(page.gate!!.emptyLayer)
+  }
+
+  @Test
+  fun ornamentFrameOfRepeatedGlyphsStaysAnEmptyPage() {
+    // A frame drawn from two ornament glyphs of a font without a map is no text to recognize.
+    ottomanTextPage(0, List(4) { "\uE0A0\uE0A1".repeat(10) })
+    ottomanRecognizer.ready = false
+
+    val page = pageText(source(List(1) { A4 }, ottoman = ottomanReader()), 0, AppLanguages.OTTOMAN)
+
+    assertEquals(PageOrigin.EMPTY, page.origin)
+    assertTrue(ottomanRecognizer.calls.isEmpty())
+  }
+
+  @Test
+  fun layerTheAppWroteFromAScanIsKeptWithoutTheGate() {
+    // The app's own reading of a scan, corrected in review, lies over the page image.
+    ottomanTextPage(0, imageCoverage = 0.95f)
+    val source = source(List(1) { A4 }, authoritative = true, ottoman = ottomanReader())
+
+    val page = pageText(source, 0, AppLanguages.OTTOMAN)
+
+    assertEquals(PageOrigin.TEXT, page.origin)
+    assertNull(page.gate)
+    assertTrue(ottomanRecognizer.calls.isEmpty())
+    assertEquals(3, page.lines.size)
+  }
+
+  @Test
+  fun recognizeAgainOnASoundLayerCanReturnToTheLayer() {
+    ottomanTextPage(0)
+    val source = source(List(1) { A4 }, ottoman = ottomanReader())
+    assertFalse(pageText(source, 0, AppLanguages.OTTOMAN).readOnRequest)
+
+    runBlocking { source.recognizeAgain(0) }
+    val forced = pageText(source, 0, AppLanguages.OTTOMAN)
+    assertEquals(PageOrigin.OCR, forced.origin)
+    assertTrue(forced.readOnRequest)
+
+    runBlocking { source.readFromLayer(0) }
+    val back = pageText(source, 0, AppLanguages.OTTOMAN)
+    assertEquals(PageOrigin.TEXT, back.origin)
+    assertTrue(back.gate!!.passed)
+    assertFalse(back.readOnRequest)
+  }
+
+  @Test
   fun readFromLayerReplacesARecognizeAgainReadingWithTheTrustedLayer() {
     ottomanTextPage(0, listOf("Devlet-i Aliyye hiçbir zaman ayrılmaz bir bütündür ve okunur."), imageCoverage = 0.9f)
     val source = source(List(1) { A4 }, ottoman = ottomanReader())

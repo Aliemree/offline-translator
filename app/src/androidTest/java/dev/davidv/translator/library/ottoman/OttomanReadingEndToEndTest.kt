@@ -75,6 +75,8 @@ import java.util.UUID
  * - `ota_broken_tounicode.pdf`: the typeset page with every letter mapped into the Private Use
  *   Area: a layer without letters, read from the page image and never offered.
  * - `ota_scanned.pdf`: the same page as an image only.
+ * - `ota_broken_latin_head.pdf`: three such pages without letters under a running head in a
+ *   working Latin font; the head is furniture and does not make the body readable.
  */
 @RunWith(AndroidJUnit4::class)
 class OttomanReadingEndToEndTest {
@@ -203,6 +205,42 @@ class OttomanReadingEndToEndTest {
   }
 
   @Test
+  fun soundLayerRecognizedAgainGoesBackToItsLayer() {
+    val id = importAsset("ota/ota_digital.pdf")
+    val text = show(id)
+    val layer = awaitReady(text) { it.ota?.recognized == false }
+
+    rule.runOnIdle { text.recognizeAgain() }
+    awaitReady(text) { it.ota?.recognized == true }
+    assertEquals(listOf(0), recognizer.calls)
+    // The layer passed the gate, so only the note of the user's request offers the way back.
+    rule.onNodeWithTag("pane-ota-gate").assertDoesNotExist()
+    waitForTag("pane-ota-read-on-request")
+
+    rule.onNodeWithTag("pane-read-from-layer").performClick()
+    val back = awaitReady(text) { it.ota?.recognized == false }
+    assertEquals(layer.segments.map { it.source }, back.segments.map { it.source })
+    val stored = storedPage(id)
+    assertEquals(PageOrigin.TEXT, stored.origin)
+    assertEquals(true, stored.gate?.passed)
+    assertEquals(1, recognizer.calls.size)
+    rule.onNodeWithTag("pane-ota-read-on-request").assertDoesNotExist()
+  }
+
+  @Test
+  fun layerWithoutLettersUnderALatinRunningHeadIsReadFromTheImage() {
+    val id = importAsset("ota/ota_broken_latin_head.pdf")
+    val text = show(id)
+
+    val ready = awaitReady(text) { it.ota?.recognized == true }
+    // Other pages of the book may be read as well; the pane page is read from its image.
+    assertTrue(0 in recognizer.calls)
+    assertEquals(RECOGNIZED_TEXT, ready.segments.joinToString(" ") { it.source })
+    assertEquals(true, storedPage(id).gate?.emptyLayer)
+    rule.onNodeWithTag("pane-use-text-layer").assertDoesNotExist()
+  }
+
+  @Test
   fun scannedPageShowsMarksWithIcons() {
     val id = importAsset("ota/ota_scanned.pdf")
     val text = show(id)
@@ -269,6 +307,7 @@ class OttomanReadingEndToEndTest {
           pairs = false,
           onUseTextLayer = text::useTextLayer,
           onReadFromImage = text::readFromImage,
+          onReadFromLayer = text::readFromLayer,
         )
       }
     }

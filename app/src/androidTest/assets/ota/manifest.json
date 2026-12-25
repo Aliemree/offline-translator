@@ -6,7 +6,8 @@
     "ota_digital.pdf": "visual-order text layer; ToUnicode gives base letters, lam-alef as two letters",
     "ota_broken_tounicode.pdf": "ota_digital.pdf with 131 ToUnicode destinations moved to U+E000 upwards",
     "ota_scanned.pdf": "same pages as 150 dpi JPEG images, no text layer",
-    "ota_hidden_layer.pdf": "ota_scanned.pdf with the text layer of ota_digital.pdf over its page image, like a library scan with a hidden OCR layer"
+    "ota_hidden_layer.pdf": "ota_scanned.pdf with the text layer of ota_digital.pdf over its page image, like a library scan with a hidden OCR layer",
+    "ota_broken_latin_head.pdf": "3 pages: ota_broken_tounicode.pdf generated with --pages 3, each page with the running head 'MECELLE-I AHKAM-I ADLIYYE' in Helvetica (a working font map) on top"
   },
   "pages": 1,
   "font": {
@@ -40,7 +41,7 @@
       }
     ]
   },
-  "regenerate": "tools/eval/ota/make_synth_pdf.py --out DIR --pages 1 (ota_visual_forms.pdf and the duplicate .gt.txt files left out); ota_hidden_layer.pdf: pypdf PdfWriter(clone_from=ota_scanned.pdf), page 1 merge_page(ota_digital.pdf page 1)",
+  "regenerate": "tools/eval/ota/make_synth_pdf.py --out DIR --pages 1 (ota_visual_forms.pdf and the duplicate .gt.txt files left out); ota_hidden_layer.pdf: pypdf PdfWriter(clone_from=ota_scanned.pdf), page 1 merge_page(ota_digital.pdf page 1); ota_broken_latin_head.pdf: make_synth_pdf.py --pages 3, then each page of ota_broken_tounicode.pdf merge_page(a reportlab page with Helvetica 9 pt centred 24 pt below the top)",
   "licence": {
     "text": "public domain law texts (Wikisource transcriptions, links in texts.groups)",
     "font": "Amiri, SIL Open Font License 1.1; an embedded subset in the PDFs"

@@ -14,18 +14,22 @@ fun String.uppercaseForUi(locale: Locale = Locale.getDefault()): String = upperc
 /**
  * Search key of [text]: lower case with the dotted and dotless i forms (İ, I, ı, i) merged
  * and diacritics removed, so "ingiliz" finds "İngilizce", "turk" finds "Türkçe" and "INGILIZCE"
- * finds "İngilizce" whatever the device language is.
+ * finds "İngilizce" whatever the device language is. In Arabic script the Arabic and Persian
+ * forms of kaf and yeh are merged (an Ottoman layer and a Persian or Arabic keyboard mix them),
+ * vowel marks are removed and the zero-width non-joiner and the kashida are dropped. Every
+ * character folds to at most one character before the vowel marks are removed.
  */
 fun searchFold(text: String): String {
   val dotless =
     buildString(text.length) {
       for (c in text) {
-        append(
-          when (c) {
-            'İ', 'I', 'ı' -> 'i'
-            else -> c
-          },
-        )
+        when (c) {
+          'İ', 'I', 'ı' -> append('i')
+          '\u0643' -> append('\u06A9')
+          '\u064A', '\u0649' -> append('\u06CC')
+          '\u200C', '\u0640' -> Unit
+          else -> append(c)
+        }
       }
     }
   val decomposed = Normalizer.normalize(dotless.lowercase(Locale.ROOT), Normalizer.Form.NFD)

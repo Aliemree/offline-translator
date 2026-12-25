@@ -254,6 +254,47 @@ class OttomanOriginalLayerTest {
   }
 
   @Test
+  fun rejectedLayerShownWithoutTheBooksChoiceIsCalledUnreliable() {
+    val segments = sentences(listOf("بو کتاب غایت گوزلدر."), PageOrigin.TEXT)
+    show(ready(segments, OtaPageInfo(recognized = false, checkWords = 0, gateRejected = false, layerUntrusted = true)))
+
+    rule.onNodeWithText(context.getString(R.string.ota_layer_untrusted_note)).assertIsDisplayed()
+    rule.onNodeWithTag("pane-read-from-image").assertDoesNotExist()
+    rule.onNodeWithTag("pane-use-text-layer").assertDoesNotExist()
+  }
+
+  @Test
+  fun pageRecognizedOnRequestOffersItsLayerBack() {
+    var back = 0
+    val segments = sentences(listOf("بو کتاب غایت گوزلدر."), PageOrigin.OCR)
+    rule.setContent {
+      MaterialTheme {
+        TranslationPane(
+          state = ready(segments, OtaPageInfo(recognized = true, checkWords = 0, gateRejected = false, readOnRequest = true)),
+          panePage = 0,
+          readerPage = 0,
+          pageCount = 3,
+          selectedId = null,
+          onSelect = {},
+          onShowPage = {},
+          onSync = {},
+          onRetry = {},
+          onDownloadPack = {},
+          onDownloadOcrPack = {},
+          onDownloadQualityPack = {},
+          onChooseLanguage = {},
+          pairs = false,
+          onReadFromLayer = { back++ },
+        )
+      }
+    }
+
+    rule.onNodeWithText(context.getString(R.string.ota_read_on_request_note)).assertIsDisplayed()
+    rule.onNodeWithTag("pane-read-from-layer").assertHeightIsAtLeast(48.dp).performClick()
+    assertEquals(1, back)
+  }
+
+  @Test
   fun detectedNoteShownOnce() {
     var noteShown by mutableStateOf(true)
     val segments = sentences(listOf("بو کتاب غایت گوزلدر."), PageOrigin.TEXT)

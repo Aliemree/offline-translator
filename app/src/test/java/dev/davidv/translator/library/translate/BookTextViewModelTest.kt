@@ -176,7 +176,18 @@ class BookTextViewModelTest {
       trustPages += pageIndex
     }
 
-    override suspend fun trustsTextLayer(): Boolean = trusted
+    override suspend fun trustsTextLayer(): Boolean {
+      trustReads.incrementAndGet()
+      return trusted
+    }
+
+    /** Pages handed to [readFromLayer]. */
+    val layerPages: MutableList<Int> = Collections.synchronizedList(mutableListOf())
+    val trustReads = java.util.concurrent.atomic.AtomicInteger()
+
+    override suspend fun readFromLayer(pageIndex: Int) {
+      layerPages += pageIndex
+    }
 
     override suspend fun language(): BookLanguage {
       languageGate?.await()
@@ -1016,6 +1027,51 @@ class BookTextViewModelTest {
     val vm = viewModel()
 
     assertEquals(false, vm.awaitReady(0).ota?.layerKept)
+  }
+
+  @Test
+  fun pageRecognizedAgainOverASoundLayerOffersTheLayerBack() {
+    access.detected = BookLanguage("ota", false)
+    storePaneShown()
+    val sound = GateResult(arabicShare = 1f, badShare = 0f, lexiconHit = null, passed = true)
+    access.pages[0] = ottomanOcrPage(0).copy(gate = sound, readOnRequest = true)
+    val vm = viewModel()
+
+    val info = vm.awaitReady(0).ota!!
+    assertTrue(info.readOnRequest)
+    assertFalse(info.gateRejected)
+
+    access.pages[0] = page(0, "بو کتاب گوزلدر.").copy(gate = sound)
+    vm.readFromLayer()
+    awaitUntil { vm.pane.value.let { it is PaneState.Ready && it.ota?.recognized == false } }
+    assertEquals(listOf(0), access.layerPages.toList())
+  }
+
+  @Test
+  fun rejectedLayerShownWithoutTrustSaysItIsUnreliable() {
+    access.detected = BookLanguage("ota", false)
+    storePaneShown()
+    // The recognizer read no word, so the rejected layer stays on the page.
+    access.pages[0] = page(0, "بو کتاب گوزلدر.").copy(gate = ottomanOcrPage(0).gate)
+    val vm = viewModel()
+
+    val info = vm.awaitReady(0).ota!!
+    assertTrue(info.layerUntrusted)
+    assertFalse(info.layerKept)
+  }
+
+  @Test
+  fun trustChoiceIsReadOncePerChoice() {
+    access.detected = BookLanguage("ota", false)
+    storePaneShown()
+    access.trusted = true
+    for (i in 0 until PAGES) access.pages[i] = page(i, "بو کتاب گوزلدر.").copy(gate = ottomanOcrPage(i).gate)
+    val vm = viewModel()
+    vm.awaitReady(0)
+    vm.showPanePage(1)
+    vm.awaitReady(1)
+
+    assertEquals(1, access.trustReads.get())
   }
 
   @Test

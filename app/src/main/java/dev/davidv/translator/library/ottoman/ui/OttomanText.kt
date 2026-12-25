@@ -116,15 +116,18 @@ fun OttomanText(
       markedText(text, marks) { level -> " (" + (if (level == WordLevel.UNREADABLE) unreadableLabel else checkLabel) + ")" }.text
     }
   val annotated =
-    buildAnnotatedString {
-      withStyle(SpanStyle(localeList = LocaleList("ar"))) { append(shown.text) }
-      shown.symbolAt.forEachIndexed { i, at ->
-        val markColor = colors[shown.kept[i]] ?: return@forEachIndexed
-        addStyle(
-          SpanStyle(color = badgeText, fontWeight = FontWeight.Bold, baselineShift = BaselineShift.Superscript),
-          at,
-          at + 1,
-        )
+    remember(shown, colors, badgeText) {
+      buildAnnotatedString {
+        withStyle(SpanStyle(localeList = LocaleList("ar"))) { append(shown.text) }
+        shown.symbolAt.forEachIndexed { i, at ->
+          // Only a marked word carries a badge symbol.
+          if (colors[shown.kept[i]] == null) return@forEachIndexed
+          addStyle(
+            SpanStyle(color = badgeText, fontWeight = FontWeight.Bold, baselineShift = BaselineShift.Superscript),
+            at,
+            at + 1,
+          )
+        }
       }
     }
   var layout by remember { mutableStateOf<TextLayoutResult?>(null) }

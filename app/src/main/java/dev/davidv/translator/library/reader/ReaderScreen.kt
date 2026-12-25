@@ -627,6 +627,7 @@ private fun ReaderPane(
       onStayOnPage = text::hidePaneForSession,
       onUseTextLayer = text::useTextLayer,
       onReadFromImage = text::readFromImage,
+      onReadFromLayer = text::readFromLayer,
     )
   }
 }

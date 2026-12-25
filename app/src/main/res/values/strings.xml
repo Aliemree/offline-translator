@@ -1,4 +1,4 @@
-<resources>
+<resources xmlns:tools="http://schemas.android.com/tools">
     <string name="app_name" translatable="false">OkumaHane</string>
     <string name="stop">Stop</string>
     <string name="pause">Pause</string>
@@ -557,16 +557,20 @@
     <string name="ota_gate_note">The text layer of this page is broken. The page was read from the image.</string>
     <string name="ota_use_text_layer">Use the text layer</string>
     <string name="ota_recognize_again">Recognize again</string>
-    <string name="ota_quote_arabic">Arabic quotation — not transcribed</string>
-    <string name="ota_quote_persian">Persian quotation — not transcribed</string>
+    <!-- The full quotation labels are used once the pane shows a Latin transcription. -->
+    <string name="ota_quote_arabic" tools:ignore="UnusedResources">Arabic quotation — not transcribed</string>
+    <string name="ota_quote_persian" tools:ignore="UnusedResources">Persian quotation — not transcribed</string>
     <string name="ota_mark_check">check</string>
     <string name="ota_mark_unreadable">unreadable</string>
     <string name="ota_quote_arabic_plain">Arabic quotation</string>
     <string name="ota_quote_persian_plain">Persian quotation</string>
     <string name="ota_use_text_layer_title">Use the text layer for this book?</string>
-    <string name="ota_use_text_layer_message">Every page of this book will be read from its text layer, also where the layer looks broken. Letters may then be wrong on those pages. You can undo this from the note on such a page.</string>
+    <string name="ota_use_text_layer_message">Pages whose text layer failed the quality check will also be read from the layer. Letters may then be wrong on those pages. Other pages you recognized again, and layers without letters, are still read from the image. You can undo this from the note on such a page.</string>
     <string name="ota_layer_kept_note">The text layer of this page failed the quality check. It is shown because you chose the text layer for this book.</string>
     <string name="ota_read_from_image">Read from the image</string>
+    <string name="ota_layer_untrusted_note">The text layer of this page failed the quality check. Letters may be wrong.</string>
+    <string name="ota_read_on_request_note">This page was read again from the image at your request.</string>
+    <string name="ota_read_from_layer">Read from the text layer</string>
     <string name="pane_ocr_recommended">This book reads better with the OCR pack installed.</string>
     <string name="pane_language_unknown">The book\'s language couldn\'t be detected.</string>
     <string name="pane_choose_language">Choose language</string>

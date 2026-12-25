@@ -53,4 +53,16 @@ class TextFoldingTest {
   fun `any field can match`() {
     assertTrue(matchesSearch("engl", "İngilizce", "English", "en"))
   }
+
+  @Test
+  fun `Arabic and Persian letter forms of an Ottoman text match each other`() {
+    // Persian keyboard kaf and yeh against a layer with Arabic kaf and Persian yeh, and back.
+    assertTrue(matchesSearch("ممالک", "ممالك"))
+    assertTrue(matchesSearch("عثمانيه", "دولت عثمانیه"))
+    assertTrue(matchesSearch("عيسى", "عیسی"))
+    // A zero-width non-joiner and a kashida do not change the word.
+    assertTrue(matchesSearch("میشود", "می\u200Cشود"))
+    assertTrue(matchesSearch("دولت", "دولـــت"))
+    assertEquals("کی", searchFold("ك\u200Cي"))
+  }
 }

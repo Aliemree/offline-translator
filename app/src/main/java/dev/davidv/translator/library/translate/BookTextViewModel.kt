@@ -133,6 +133,9 @@ class BookTextViewModel(
   private var planJob: Job? = null
   private var ocrPromptHandled = false
 
+  // The book's text layer choice, read once and then kept in step with [setTrust].
+  private var trustChoice: Boolean? = null
+
   // Whether the quality pack is installed, read once per session and again after a pack change.
   private var qualityInstalled: Boolean? = null
 
@@ -279,8 +282,29 @@ class BookTextViewModel(
         Log.w(TAG, "Text layer choice was not applied", e)
         return@launch
       }
+      trustChoice = trust
       cache.clear()
       replan()
+    }
+  }
+
+  /**
+   * Undoes [recognizeAgain] on the pane page: the page is read as the book's choice says, from its
+   * text layer when that passes the gate or is trusted. The neighbouring pages are prepared again too.
+   */
+  fun readFromLayer() {
+    val page = _panePage.value
+    viewModelScope.launch {
+      try {
+        text.readFromLayer(page)
+      } catch (e: CancellationException) {
+        throw e
+      } catch (e: Exception) {
+        Log.w(TAG, "Page $page could not be read from its layer", e)
+        return@launch
+      }
+      for (index in page - 1..page + 1) cache.remove(index)
+      if (page == _panePage.value) replan()
     }
   }
 
@@ -651,23 +675,29 @@ class BookTextViewModel(
   ): OtaPageInfo {
     val recognized = page.origin == PageOrigin.OCR
     val rejected = page.gate?.passed == false
-    val layerKept =
-      !recognized && rejected && !page.ocrRecommended &&
-        try {
-          text.trustsTextLayer()
-        } catch (e: CancellationException) {
-          throw e
-        } catch (e: Exception) {
-          Log.w(TAG, "Text layer choice could not be read", e)
-          false
-        }
+    val shownRejected = !recognized && rejected
+    val layerKept = shownRejected && !page.ocrRecommended && trustsLayer()
     return OtaPageInfo(
       recognized = recognized,
       checkWords = if (recognized) shown.sumOf { it.ota?.originalMarks?.size ?: 0 } else 0,
       gateRejected = recognized && rejected,
       layerKept = layerKept,
       layerUsable = page.gate?.emptyLayer != true,
+      layerUntrusted = shownRejected && !layerKept,
+      readOnRequest = recognized && page.readOnRequest && !rejected,
     )
+  }
+
+  private suspend fun trustsLayer(): Boolean {
+    trustChoice?.let { return it }
+    return try {
+      text.trustsTextLayer().also { trustChoice = it }
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      Log.w(TAG, "Text layer choice could not be read", e)
+      false
+    }
   }
 
   private fun merge(

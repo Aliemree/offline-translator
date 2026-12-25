@@ -41,7 +41,9 @@ data class PaneSegment(
  * and [gateRejected] true when the page has a text layer the quality gate rejected, which the user
  * may choose to use instead unless [layerUsable] is false (a layer without a single letter).
  * [layerKept] is true when the page shows such a rejected layer because the book trusts its text
- * layers, a choice the user may undo.
+ * layers, a choice the user may undo. [layerUntrusted] is true when the page shows a rejected layer
+ * for any other reason (no recognizer, or one that read no word). [readOnRequest] is true when the
+ * user asked to recognize a page whose layer passed the gate, which the user may undo.
  */
 data class OtaPageInfo(
   val recognized: Boolean,
@@ -49,6 +51,8 @@ data class OtaPageInfo(
   val gateRejected: Boolean,
   val layerKept: Boolean = false,
   val layerUsable: Boolean = true,
+  val layerUntrusted: Boolean = false,
+  val readOnRequest: Boolean = false,
 )
 
 sealed interface PaneState {

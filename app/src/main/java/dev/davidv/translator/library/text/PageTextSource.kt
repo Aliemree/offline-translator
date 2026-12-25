@@ -451,11 +451,15 @@ class PageTextSource(
    * A page of an Ottoman book. A typeset Latin layer ([OttomanTextGate.isLatinLayer]: a modern
    * preface, a transcription) is kept as the page's text without a gate result. Any other text
    * layer with letters is checked by [OttomanTextGate]; it is kept when it passes or the book
-   * trusts its text layer. The user's recognize-again request overrides both. Otherwise the page image is read by the Ottoman recognizer; without a recognizer
-   * the layer is kept and OCR is suggested. A page without letters that is mostly image, whose
-   * layer holds only glyphs its font maps to no letter ([OttomanTextGate.isUnmappedLayer]; stored
-   * with a failed gate result even when the book trusts its layers), or that the user asked to
-   * recognize again needs the recognizer, else the Ottoman OCR pack ("ota") is reported missing.
+   * trusts its text layer. A book the app wrote from a scan keeps a layer with a word unchecked: it
+   * is the app's own reading. The user's recognize-again request overrides all of these; its OCR
+   * reading is marked [PageText.readOnRequest] so the reader can offer the layer back. Otherwise
+   * the page image is read by the Ottoman recognizer; without a recognizer the layer is kept and
+   * OCR is suggested. A page without letters in its body that is mostly image, whose body holds
+   * only glyphs its font maps to no letter ([OttomanTextGate.isUnmappedLayer]; stored with a failed
+   * gate result even when the book trusts its layers), or that the user asked to recognize again
+   * needs the recognizer, else the Ottoman OCR pack ("ota") is reported missing. A body without
+   * letters and without such glyphs (an ornament frame) is an empty page.
    */
   private suspend fun extractOttoman(
     pageIndex: Int,
@@ -475,6 +479,8 @@ class PageTextSource(
     val ready = withContext(ioDispatcher) { reader.ready() }
     if (classified.body.letterCount() > 0) {
       val text = textPage(pageIndex, page, classified, PageOrigin.TEXT)
+      // The app's own reading of a scan, as corrected in review, lies over the page image by design.
+      if (!forced && textLayerAuthoritative && classified.body.hasWord()) return text to TEXT_VERSION
       if (!forced && OttomanTextGate.isLatinLayer(text, overImage)) return text to TEXT_VERSION
       val gate = withContext(ioDispatcher) { OttomanTextGate.check(text, overImage, reader.lexiconHitRate()) }
       if ((gate.passed || reader.trustTextLayer()) && !forced) return text.copy(gate = gate) to TEXT_VERSION
@@ -482,11 +488,14 @@ class PageTextSource(
       val ocr = ottomanOcrPage(pageIndex, page, extraction, reader)
       // A recognizer that reads no word loses nothing it could replace: the layer stays.
       if (!ocr.lines.hasWord()) return text.copy(gate = gate) to TEXT_OCR_CHECKED_VERSION
-      return ocr.copy(gate = gate) to if (forced) OCR_OTTOMAN_FORCED_VERSION else OCR_OTTOMAN_VERSION
+      return ocr.copy(gate = gate, readOnRequest = forced) to if (forced) OCR_OTTOMAN_FORCED_VERSION else OCR_OTTOMAN_VERSION
     }
     // A layer whose font map moved every letter out of Unicode has glyphs but no letters; neither
-    // the gate nor trust can make it readable, so only the page image is left.
-    val unmapped = OttomanTextGate.isUnmappedLayer(page.blocks.flatMap { block -> block.lines.map { it.text } })
+    // the gate nor trust can make it readable, so only the page image is left. The body has no
+    // letter here, so lines with letters are furniture (a running head in a working font) and do
+    // not show that the body's font map works.
+    val rawLines = page.blocks.flatMap { block -> block.lines.map { it.text } }
+    val unmapped = OttomanTextGate.isUnmappedLayer(rawLines.filter { line -> line.none(Char::isLetter) })
     if (overImage || forced || unmapped) {
       // The Ottoman recognizer is asked for as "ota": the catalog's Arabic OCR offer installs another recognizer.
       if (!ready) throw MissingPackException(MissingPackKind.OCR, AppLanguages.OTTOMAN)

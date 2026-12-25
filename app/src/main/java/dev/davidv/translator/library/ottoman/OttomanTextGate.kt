@@ -106,17 +106,25 @@ object OttomanTextGate {
   }
 
   /** Fewest unmapped glyphs for [isUnmappedLayer], so a stray ornament never makes a page unreadable. */
-  const val MIN_UNMAPPED_GLYPHS = 10
+  const val MIN_UNMAPPED_GLYPHS = 4
+
+  /**
+   * Fewest different unmapped glyphs for [isUnmappedLayer]. Lost letters take many forms even in a
+   * short title; an ornament frame or rule repeats one or two glyphs.
+   */
+  const val MIN_UNMAPPED_KINDS = 4
 
   /**
    * True when the raw text layer [lines] holds no letter but at least [MIN_UNMAPPED_GLYPHS] glyphs
-   * that map to no character (private use characters and U+FFFD), and these are at least half of
-   * its visible characters: a font map that moved every letter out of Unicode. Text cleanup leaves
-   * such a page without letters, so it would otherwise read as an empty page.
+   * of at least [MIN_UNMAPPED_KINDS] kinds that map to no character (private use characters and
+   * U+FFFD), and these are at least half of its visible characters: a font map that moved every
+   * letter out of Unicode. Text cleanup leaves such a page without letters, so it would otherwise
+   * read as an empty page.
    */
   fun isUnmappedLayer(lines: List<String>): Boolean {
     var visible = 0
     var bad = 0
+    val kinds = HashSet<Int>()
     for (text in lines) {
       var i = 0
       while (i < text.length) {
@@ -125,10 +133,13 @@ object OttomanTextGate {
         if (Character.isWhitespace(codePoint)) continue
         if (Character.isLetter(codePoint)) return false
         visible++
-        if (codePoint == REPLACEMENT_CHARACTER || Character.getType(codePoint) == Character.PRIVATE_USE.toInt()) bad++
+        if (codePoint == REPLACEMENT_CHARACTER || Character.getType(codePoint) == Character.PRIVATE_USE.toInt()) {
+          bad++
+          kinds += codePoint
+        }
       }
     }
-    return bad >= MIN_UNMAPPED_GLYPHS && 2 * bad >= visible
+    return bad >= MIN_UNMAPPED_GLYPHS && kinds.size >= MIN_UNMAPPED_KINDS && 2 * bad >= visible
   }
 
   /** The gate result of a layer for which [isUnmappedLayer] is true. */

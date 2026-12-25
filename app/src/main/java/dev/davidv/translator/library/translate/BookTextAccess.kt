@@ -39,6 +39,9 @@ interface BookTextAccess {
     pageIndex: Int,
   ) {}
 
+  /** See [dev.davidv.translator.library.text.PageTextSource.readFromLayer]. */
+  suspend fun readFromLayer(pageIndex: Int) {}
+
   /** Whether the book keeps its text layers where the Ottoman quality gate rejects them. */
   suspend fun trustsTextLayer(): Boolean = false
 

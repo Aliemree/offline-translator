@@ -374,6 +374,8 @@ class BookTextServices(
         if (trust) pageTextSource(bookId).readFromLayer(pageIndex)
       }
 
+      override suspend fun readFromLayer(pageIndex: Int) = pageTextSource(bookId).readFromLayer(pageIndex)
+
       override suspend fun trustsTextLayer(): Boolean = trustsTextLayer(bookId)
 
       override suspend fun language(): BookLanguage = bookLanguage(bookId)

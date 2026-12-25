@@ -66,6 +66,9 @@ data class TextLine(
  * [wordLevels] holds the recognizer's confidence for words of an Ottoman OCR page, null when the
  * recognizer gives none. [gate] is the Ottoman text-layer quality result, null when the gate did
  * not run. Both fields are optional so text stored before them still decodes.
+ *
+ * [readOnRequest] is true for an Ottoman page the user asked to recognize again while its text
+ * layer held letters, so the reader can offer to go back to that layer.
  */
 @Serializable
 data class PageText(
@@ -79,6 +82,7 @@ data class PageText(
   val textDamaged: Boolean = false,
   val wordLevels: List<WordLevelSpan>? = null,
   val gate: GateResult? = null,
+  val readOnRequest: Boolean = false,
 )
 
 /**

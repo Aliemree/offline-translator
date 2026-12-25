@@ -222,6 +222,14 @@ class OttomanTextGateTest {
   }
 
   @Test
+  fun unmappedLayerNeedsGlyphsOfSeveralKinds() {
+    // A short title in a font without a map: few glyphs, each a different letter form.
+    assertTrue(OttomanTextGate.isUnmappedLayer(listOf("\uE001\uE002\uE003 \uE004\uE005")))
+    // A frame of two repeated ornament glyphs is no text, however many glyphs it has.
+    assertFalse(OttomanTextGate.isUnmappedLayer(List(4) { "\uE0A0\uE0A1".repeat(10) }))
+  }
+
+  @Test
   fun unmappedGateResultCannotBeTrustedIntoText() {
     val gate = OttomanTextGate.unmapped(overPageImage = false)
     assertFalse(gate.passed)
