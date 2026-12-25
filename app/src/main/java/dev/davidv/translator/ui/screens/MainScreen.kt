@@ -390,6 +390,17 @@ fun MainScreen(
                       onClick = { showOriginal = !showOriginal },
                     )
                   }
+                  // The full-screen viewer zooms the image, for small print and for readers
+                  // with low vision.
+                  if (originalImage != null) {
+                    ActionPillButton(
+                      iconRes = R.drawable.open_in_full,
+                      contentDescription = stringResource(R.string.a11y_open_image_full_screen),
+                      showBackdrop = true,
+                      modifier = Modifier.testTag("image-full-screen"),
+                      onClick = { showFullScreenImage = true },
+                    )
+                  }
                   ShareImage(onMessage)
                   ClearInput(
                     onMessage = onMessage,

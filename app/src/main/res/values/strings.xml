@@ -394,6 +394,7 @@
     <string name="a11y_download_feature">Download Feature</string>
     <string name="a11y_show_translated_image">Show translated image</string>
     <string name="a11y_show_original_image">Show original image</string>
+    <string name="a11y_open_image_full_screen">Open the image full screen</string>
     <string name="a11y_stop_audio">Stop audio</string>
     <string name="a11y_speak_input">Speak input</string>
     <string name="a11y_speak_translation">Speak translation</string>

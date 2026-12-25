@@ -356,6 +356,7 @@
     <string name="a11y_download_feature">Özelliği indir</string>
     <string name="a11y_show_translated_image">Çevrilmiş görseli göster</string>
     <string name="a11y_show_original_image">Özgün görseli göster</string>
+    <string name="a11y_open_image_full_screen">Resmi tam ekranda aç</string>
     <string name="a11y_stop_audio">Sesi durdur</string>
     <string name="a11y_speak_input">Girişi sesli oku</string>
     <string name="a11y_speak_translation">Çeviriyi sesli oku</string>

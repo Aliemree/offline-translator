@@ -189,12 +189,8 @@ fun ZoomableImageViewer(
               } else {
                 stringResource(R.string.a11y_show_original_image)
               },
-            tint =
-              if (showOriginal) {
-                MaterialTheme.colorScheme.primary
-              } else {
-                MaterialTheme.colorScheme.onSurface.copy(alpha = 0.8f)
-              },
+            // The viewer is always black, so the controls are light in both themes.
+            tint = if (showOriginal) MaterialTheme.colorScheme.inversePrimary else VIEWER_CONTROL_TINT,
           )
         }
 
@@ -205,7 +201,7 @@ fun ZoomableImageViewer(
           Icon(
             painterResource(id = R.drawable.share),
             contentDescription = stringResource(R.string.a11y_share_image),
-            tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.8f),
+            tint = VIEWER_CONTROL_TINT,
           )
         }
       }
@@ -221,9 +217,12 @@ fun ZoomableImageViewer(
         Icon(
           painterResource(id = R.drawable.arrow_back),
           contentDescription = stringResource(R.string.a11y_close_fullscreen),
-          tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.8f),
+          tint = VIEWER_CONTROL_TINT,
         )
       }
     }
   }
 }
+
+/** Light enough on the viewer's black background in the light and the dark theme. */
+private val VIEWER_CONTROL_TINT = Color.White.copy(alpha = 0.9f)
