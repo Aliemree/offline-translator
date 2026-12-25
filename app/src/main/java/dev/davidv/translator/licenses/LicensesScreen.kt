@@ -193,11 +193,13 @@ private fun LicenseRow(
       fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
       color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
     )
-    Text(
-      text = stringResource(R.string.licenses_license_label, item.license),
-      style = MaterialTheme.typography.bodyMedium,
-      color = MaterialTheme.colorScheme.onSurfaceVariant,
-    )
+    if (showsLicenseName(item)) {
+      Text(
+        text = stringResource(R.string.licenses_license_label, item.license),
+        style = MaterialTheme.typography.bodyMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+      )
+    }
     if (!item.verified) {
       Text(
         text = stringResource(R.string.licenses_unverified),
@@ -235,7 +237,9 @@ private fun LicenseText(
           style = MaterialTheme.typography.titleLarge,
           modifier = Modifier.semantics { heading() },
         )
-        Text(stringResource(R.string.licenses_license_label, item.license), style = MaterialTheme.typography.bodyLarge)
+        if (showsLicenseName(item)) {
+          Text(stringResource(R.string.licenses_license_label, item.license), style = MaterialTheme.typography.bodyLarge)
+        }
         Text(
           text = stringResource(if (item.verified) R.string.licenses_verified else R.string.licenses_unverified),
           style = MaterialTheme.typography.bodyMedium,
@@ -256,3 +260,9 @@ private fun LicenseText(
     }
   }
 }
+
+/** An unverified entry whose license field only repeats "could not be verified" shows that once, as the status line. */
+private fun showsLicenseName(item: LicenseItem): Boolean = item.verified || item.license != UNVERIFIED_LICENSE
+
+/** The license field of an entry with no license information at all; see the inventory in index.json. */
+private const val UNVERIFIED_LICENSE = "Lisans doğrulanamadı"

@@ -17,13 +17,9 @@ OUT = ROOT / "app/src/main/assets/licenses/rust-crates.txt"
 
 HEADER = """Rust kütüphaneleri (crate) / Rust crates
 
-Uygulamanın yerel kütüphanesine (libbindings.so) bağlanan Rust kütüphaneleri ve her birinin
-kendi Cargo.toml dosyasında yazdığı lisans. "A OR B" iki lisanstan birinin seçilebildiğini
-gösterir. MIT, Apache-2.0, MPL-2.0, AGPL-3.0, Unicode-3.0 ve diğer lisansların tam metni
-Lisanslar ekranında ayrı satırlarda yer alır. Liste tools/licenses/rust-crates.py ile üretilir.
+Uygulamanın yerel kütüphanesine (libbindings.so) bağlanan Rust kütüphaneleri ve her birinin kendi Cargo.toml dosyasında yazdığı lisans. "A OR B" iki lisanstan birinin seçilebildiğini gösterir. MIT, Apache-2.0, MPL-2.0, AGPL-3.0, Unicode-3.0 ve diğer lisansların tam metni Lisanslar ekranında ayrı satırlarda yer alır. Liste tools/licenses/rust-crates.py ile üretilir.
 
-The Rust crates linked into the app's native library and the license each declares in its
-own Cargo.toml.
+The Rust crates linked into the app's native library and the license each declares in its own Cargo.toml.
 
 """
 

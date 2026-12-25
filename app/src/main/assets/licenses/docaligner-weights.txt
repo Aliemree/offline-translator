@@ -1,11 +1,5 @@
 DocAligner model ağırlıkları — lisans doğrulanamadı / license could not be verified
 
-Belge kenarı bulan öğrenilmiş model (support-doc_detect-v1). DocAligner kodu Apache-2.0
-lisanslıdır (https://github.com/DocsaidLab/DocAligner, LICENSE). Ağırlıklar (*.onnx) GitHub
-sürüm ekleri olarak yayımlanır; ayrı bir ağırlık lisansı ya da model kartı yoktur ve eğitim
-verisi yazılı değildir. Bu yüzden ağırlıkların lisansı doğrulanamadı. Uygulama bu paketi
-önermez; tarayıcı varsayılan olarak klasik kenar bulucuyu kullanır.
+Belge kenarı bulan öğrenilmiş model (support-doc_detect-v1). DocAligner kodu Apache-2.0 lisanslıdır (https://github.com/DocsaidLab/DocAligner, LICENSE). Ağırlıklar (*.onnx) GitHub sürüm ekleri olarak yayımlanır; ayrı bir ağırlık lisansı ya da model kartı yoktur ve eğitim verisi yazılı değildir. Bu yüzden ağırlıkların lisansı doğrulanamadı. Uygulama bu paketi önermez; tarayıcı varsayılan olarak klasik kenar bulucuyu kullanır.
 
-The DocAligner code is Apache-2.0, but the published weights have no license or model card and
-no stated training data. The app does not offer this pack; the scanner uses the classic edge
-detector by default.
+The DocAligner code is Apache-2.0, but the published weights have no license or model card and no stated training data. The app does not offer this pack; the scanner uses the classic edge detector by default.

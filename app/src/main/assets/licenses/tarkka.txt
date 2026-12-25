@@ -1,10 +1,5 @@
 Tarkka — lisans doğrulanamadı / license could not be verified
 
-Tarkka, sözlük dosyalarını okuyan kütüphanedir ve uygulamanın yerel kütüphanesine bağlanır.
-Kaynak deposunda (https://github.com/DavidVentura/tarkka, commit 29806be) lisans dosyası
-yoktur ve Cargo.toml dosyasında lisans alanı yazılı değildir. GitHub da depo için bir lisans
-tanımaz. Bu yüzden lisans doğrulanamadı. Bileşen gizlenmez; durum kullanıcıya sorulmuştur.
+Tarkka, sözlük dosyalarını okuyan kütüphanedir ve uygulamanın yerel kütüphanesine bağlanır. Kaynak deposunda (https://github.com/DavidVentura/tarkka, commit 29806be) lisans dosyası yoktur ve Cargo.toml dosyasında lisans alanı yazılı değildir. GitHub da depo için bir lisans tanımaz. Bu yüzden lisans doğrulanamadı. Bileşen gizlenmez; durum kullanıcıya sorulmuştur.
 
-Tarkka reads the dictionary files and is linked into the app's native library. Its source
-repository has no LICENSE file and its Cargo.toml declares no license, so its license could
-not be verified.
+Tarkka reads the dictionary files and is linked into the app's native library. Its source repository has no LICENSE file and its Cargo.toml declares no license, so its license could not be verified.

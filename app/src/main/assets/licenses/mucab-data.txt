@@ -1,10 +1,5 @@
 Japonca okuma verisi (mucab.bin) — lisans doğrulanamadı / license could not be verified
 
-"support-ja-mucab" paketi Japonca metni seslendirmeden önce kelimelere ayırır. Kullanıcı
-Japonca ses paketini indirirse gelir; uygulamaya gömülü değildir. mucab'ın README dosyası
-verinin MeCab sözlüklerinden (mecab-ipadic-2.7.0-20070801 ve unidic-mecab-2.1.2) üretildiğini
-yazar, ama yayınlanan mucab.bin dosyasının hangisinden üretildiği yazılı değildir. İki sözlüğün
-lisansı farklıdır. Bu yüzden lisans doğrulanamadı.
+"support-ja-mucab" paketi Japonca metni seslendirmeden önce kelimelere ayırır. Kullanıcı Japonca ses paketini indirirse gelir; uygulamaya gömülü değildir. mucab'ın README dosyası verinin MeCab sözlüklerinden (mecab-ipadic-2.7.0-20070801 ve unidic-mecab-2.1.2) üretildiğini yazar, ama yayınlanan mucab.bin dosyasının hangisinden üretildiği yazılı değildir. İki sözlüğün lisansı farklıdır. Bu yüzden lisans doğrulanamadı.
 
-The Japanese tokenizer data is built from MeCab dictionaries (IPADIC or UniDic); the published
-file does not say which one, and their licenses differ, so its license could not be verified.
+The Japanese tokenizer data is built from MeCab dictionaries (IPADIC or UniDic); the published file does not say which one, and their licenses differ, so its license could not be verified.

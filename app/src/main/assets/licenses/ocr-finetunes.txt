@@ -1,13 +1,5 @@
 Upstream'in eğittiği OCR modelleri — lisans doğrulanamadı / license could not be verified
 
-Katalogdaki bazı OCR modelleri PaddleOCR'un yayımladığı modeller değildir; upstream
-(offline-translator) tarafından ince ayarlanmış ya da eğitilmiştir: PP-OCRv6 tiny/small
-tanıyıcıları (Latin, Çince-Japonca), Gürcüce, İbranice ve Hint yazıları tanıyıcıları ile
-mürekkep (ink_*) modelleri. Kullanıcı ilgili dilin OCR paketini indirirse gelirler. Bu
-modellerin lisansı ve eğitim verisi katalogda ya da bir model kartında yazılı değildir. Bu
-yüzden lisansları doğrulanamadı. PaddleOCR'un kendi yayımladığı PP-OCRv5 modelleri ayrı
-satırdadır (Apache-2.0).
+Katalogdaki bazı OCR modelleri PaddleOCR'un yayımladığı modeller değildir; upstream (offline-translator) tarafından ince ayarlanmış ya da eğitilmiştir: PP-OCRv6 tiny/small tanıyıcıları (Latin, Çince-Japonca), Gürcüce, İbranice ve Hint yazıları tanıyıcıları ile mürekkep (ink_*) modelleri. Kullanıcı ilgili dilin OCR paketini indirirse gelirler. Bu modellerin lisansı ve eğitim verisi katalogda ya da bir model kartında yazılı değildir. Bu yüzden lisansları doğrulanamadı. PaddleOCR'un kendi yayımladığı PP-OCRv5 modelleri ayrı satırdadır (Apache-2.0).
 
-Some OCR models in the catalog are upstream fine-tunes (PP-OCRv6 tiny/small, Georgian, Hebrew,
-Indic recognizers and the ink models). No license or training data statement was found for
-them, so their license could not be verified.
+Some OCR models in the catalog are upstream fine-tunes (PP-OCRv6 tiny/small, Georgian, Hebrew, Indic recognizers and the ink models). No license or training data statement was found for them, so their license could not be verified.

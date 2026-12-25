@@ -1,14 +1,7 @@
 Diğer dillerin ses modelleri — lisans ses başına doğrulanmadı / per-voice licenses not verified
 
-Katalogda Türkçe dışındaki diller için Piper, Coqui, Cotovia, Mimic 3, Glow-TTS ve Sherpa ses
-modelleri vardır. Hiçbiri uygulamaya gömülü değildir; kullanıcı bir dilin sesini indirirse
-gelir. Her sesin lisansı kendi model kartında yazılıdır ve sesten sese değişir (ör. CC0,
-CC BY 4.0, CC BY-NC-SA 4.0, MIT). Bu sürümde bu seslerin model kartları tek tek okunmadı; bu
-yüzden lisansları doğrulanamadı.
+Katalogda Türkçe dışındaki diller için Piper, Coqui, Cotovia, Mimic 3, Glow-TTS ve Sherpa ses modelleri vardır. Hiçbiri uygulamaya gömülü değildir; kullanıcı bir dilin sesini indirirse gelir. Her sesin lisansı kendi model kartında yazılıdır ve sesten sese değişir (ör. CC0, CC BY 4.0, CC BY-NC-SA 4.0, MIT). Bu sürümde bu seslerin model kartları tek tek okunmadı; bu yüzden lisansları doğrulanamadı.
 
-Doğrulanan sesler ayrı satırlardadır: Türkçe tr_TR-dfki-medium (CC BY-NC-SA 4.0), MMS sesleri
-(CC BY-NC 4.0) ve Kokoro (Apache-2.0).
+Doğrulanan sesler ayrı satırlardadır: Türkçe tr_TR-dfki-medium (CC BY-NC-SA 4.0), MMS sesleri (CC BY-NC 4.0) ve Kokoro (Apache-2.0).
 
-Voice models for languages other than Turkish are downloaded only on request. Each voice has
-its own model card license, which varies by voice; these cards were not read one by one, so
-their licenses are not verified. Verified voices have their own entries.
+Voice models for languages other than Turkish are downloaded only on request. Each voice has its own model card license, which varies by voice; these cards were not read one by one, so their licenses are not verified. Verified voices have their own entries.

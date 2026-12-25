@@ -1,7 +1,6 @@
 MuPDF içindeki üçüncü taraf kütüphaneler / Third-party libraries built into MuPDF
 
-Aşağıdaki metinler MuPDF kaynak ağacındaki (mupdf-rs commit 6f695fa, mupdf-sys/mupdf/thirdparty)
-her kütüphanenin kendi lisans dosyasından aynen alınmıştır.
+Aşağıdaki metinler MuPDF kaynak ağacındaki (mupdf-rs commit 6f695fa, mupdf-sys/mupdf/thirdparty) her kütüphanenin kendi lisans dosyasından aynen alınmıştır.
 
 ==================================================================
 brotli (LICENSE)
