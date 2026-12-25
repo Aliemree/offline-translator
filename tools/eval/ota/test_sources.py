@@ -145,10 +145,6 @@ def test_local_s3_files_match_their_recorded_hashes():
         pytest.skip("S3 files are not present locally")
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="S3 ground truth covers 5 pages; the O5 S3 gate needs at least 30",
-)
 def test_s3_ground_truth_reaches_the_gate_size():
     manifest = json.loads(S3_MANIFEST.read_text(encoding="utf-8"))
     assert len(manifest["groundTruth"]) >= 30

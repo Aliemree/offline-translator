@@ -618,6 +618,231 @@
    "file": "rubab_p029.gt.txt",
    "sha256": "1b5e673bae667c08a4130e6bd8651eb34f2505807e605def02d8c12927ab2ce2",
    "imageSha256": "9109de6004f1eddb506254b19bb3d4cef6be8e7280297291d9ca3b94ca07ed68"
+  },
+  {
+   "itemId": "hlasaihmayun00ahmeuoft",
+   "page": 80,
+   "fromOcrDraft": false,
+   "reading": "ajan okuması: sayfa görüntüsü",
+   "file": "hulasa_p080.gt.txt",
+   "sha256": "2e295348df8da35beaea4a1caf24f6acfd6efd98492f50296fb6520bb9980c1b",
+   "imageSha256": "244d53c086af311586bf89777d16b80506782508f0b70141b5ed2c6bcf9ac76c"
+  },
+  {
+   "itemId": "hlasaihmayun00ahmeuoft",
+   "page": 120,
+   "fromOcrDraft": false,
+   "reading": "ajan okuması: sayfa görüntüsü",
+   "file": "hulasa_p120.gt.txt",
+   "sha256": "81d1d9378005a1c0873b41410792f43558fc33d37210f8be0f670c3e85b8b4d3",
+   "imageSha256": "ece93cc5d39729f63060671035c0d01420ef2f4b7d10286b858f89425d944c93"
+  },
+  {
+   "itemId": "hlasaihmayun00ahmeuoft",
+   "page": 160,
+   "fromOcrDraft": false,
+   "reading": "ajan okuması: sayfa görüntüsü",
+   "file": "hulasa_p160.gt.txt",
+   "sha256": "3c2f6e5dc579b34f525fce8a627ea85e04ea3c5e5ede293e16987ed352bf750d",
+   "imageSha256": "416669b3715b2fe4522a515631fc4248fb01d9e5180bd792959904e4bbc486e9"
+  },
+  {
+   "itemId": "hlasaihmayun00ahmeuoft",
+   "page": 200,
+   "fromOcrDraft": false,
+   "reading": "ajan okuması: sayfa görüntüsü",
+   "file": "hulasa_p200.gt.txt",
+   "sha256": "326c84765acaf70382eb7d3fb4f21135e83a0ac6de92049f5f70ebc58d02e181",
+   "imageSha256": "0c2beb852e11cce0cd86b85960b8b0d06100ab584167957a69a05178aec223ab"
+  },
+  {
+   "itemId": "hlasaihmayun00ahmeuoft",
+   "page": 250,
+   "fromOcrDraft": false,
+   "reading": "ajan okuması: sayfa görüntüsü",
+   "file": "hulasa_p250.gt.txt",
+   "sha256": "71a646bd0bc7dd751736fa064cf64f2c50e1777a6063deec438ac64a6d98237e",
+   "imageSha256": "b39dbeb9dc76671babe3e177b7ef01ded343bf73a51a17ba82e77961eeae2d61"
+  },
+  {
+   "itemId": "ntibhnam00namkuoft",
+   "page": 20,
+   "fromOcrDraft": false,
+   "reading": "ajan okuması: sayfa görüntüsü",
+   "file": "intibah_p020.gt.txt",
+   "sha256": "466f6a42b829362419a571a0bc7de1b9197320f84cda25ac8176dde49fca72b2",
+   "imageSha256": "ff428a4e72a9d5bbeaab04bfcb08cd69e84bec7390810fde2ab37f4e79a9b82f"
+  },
+  {
+   "itemId": "ntibhnam00namkuoft",
+   "page": 40,
+   "fromOcrDraft": false,
+   "reading": "ajan okuması: sayfa görüntüsü",
+   "file": "intibah_p040.gt.txt",
+   "sha256": "afe3840d990bf45f6610d50c492b241ea3e0de08fe762069f8039a5742b3adcf",
+   "imageSha256": "d7cfc6558a0295fbd68373a91d3373a4d9a00c6d1fff0209f61887d4765a2794"
+  },
+  {
+   "itemId": "ntibhnam00namkuoft",
+   "page": 70,
+   "fromOcrDraft": false,
+   "reading": "ajan okuması: sayfa görüntüsü",
+   "file": "intibah_p070.gt.txt",
+   "sha256": "d4ab86996b2a43ceec2b1dd036310783220ea53ec1d4e8fddcc7ade626dc9fb8",
+   "imageSha256": "997fbd1caec11d7d8b2cdd2792618a5a34adddfea0a925cdf28f5a73e0da9a72"
+  },
+  {
+   "itemId": "ntibhnam00namkuoft",
+   "page": 100,
+   "fromOcrDraft": false,
+   "reading": "ajan okuması: sayfa görüntüsü",
+   "file": "intibah_p100.gt.txt",
+   "sha256": "9cde4bb5adc3140195fd7a2885f9a5fe70662e1fd6d12a444c26b67618eb337f",
+   "imageSha256": "303c5c54ea7453c5e28154aee9af2b2157a240aae5533538afa71ea92fb1b3bf"
+  },
+  {
+   "itemId": "ntibhnam00namkuoft",
+   "page": 130,
+   "fromOcrDraft": false,
+   "reading": "ajan okuması: sayfa görüntüsü",
+   "file": "intibah_p130.gt.txt",
+   "sha256": "4de8aa7bae4f44e3d2b1699c043146f3f122fb81992d7e37653804db71dea835",
+   "imageSha256": "4e363690946c325576262f79b8f5c3a3b8052ab3319084d8d7386527f0a68b22"
+  },
+  {
+   "itemId": "mecelleyiahkmiad00turk",
+   "page": 39,
+   "fromOcrDraft": false,
+   "reading": "ajan okuması: sayfa görüntüsü; OCR taslağı okumadan önce görüldü, başlangıç metni olarak kullanılmadı",
+   "file": "mecelle_p039.gt.txt",
+   "sha256": "cc6da32ac2229abe242bd153409a69c6108635d5534737c703e8d976241b67fa",
+   "imageSha256": "5f229af79c5dbe33c01c4a03b7949ffc44d866689570c10e446f75b45409b6d8"
+  },
+  {
+   "itemId": "mecelleyiahkmiad00turk",
+   "page": 43,
+   "fromOcrDraft": false,
+   "reading": "ajan okuması: sayfa görüntüsü + Latin harfli okuma yardımı (yalnız yerel, depoda yok)",
+   "file": "mecelle_p043.gt.txt",
+   "sha256": "3aeada70a9b5b749b7f5e3b56d6bddfedc2bdfc71b0559cf5a79fe57b87acbf7",
+   "imageSha256": "1e61752a5ee6bf603e913b4849f32cb3a44dd3a220d3b704f5ac59d4700124f2"
+  },
+  {
+   "itemId": "mecelleyiahkmiad00turk",
+   "page": 44,
+   "fromOcrDraft": false,
+   "reading": "ajan okuması: sayfa görüntüsü + Latin harfli okuma yardımı (yalnız yerel, depoda yok)",
+   "file": "mecelle_p044.gt.txt",
+   "sha256": "78854005cbb2a694dd0ef7c7dd4a080f4bef8967816b5fd452e71cd4f96fbab6",
+   "imageSha256": "89d6461d33cd84e6c2244097a64b71e074f7bbcc5e6d44143ba4e681f8c7436e"
+  },
+  {
+   "itemId": "mecelleyiahkmiad00turk",
+   "page": 45,
+   "fromOcrDraft": false,
+   "reading": "ajan okuması: sayfa görüntüsü + Latin harfli okuma yardımı (yalnız yerel, depoda yok)",
+   "file": "mecelle_p045.gt.txt",
+   "sha256": "f2279c65d764d3a941b64f9e0d409b3d5fdff3040b0527e67320055aca66cef5",
+   "imageSha256": "02cda051706ec29d7337bacc42e3395ca70223d33e4455e28b0d67ad1bfcc3f6"
+  },
+  {
+   "itemId": "mecelleyiahkmiad00turk",
+   "page": 46,
+   "fromOcrDraft": false,
+   "reading": "ajan okuması: sayfa görüntüsü + Latin harfli okuma yardımı (yalnız yerel, depoda yok)",
+   "file": "mecelle_p046.gt.txt",
+   "sha256": "581a2ad6be5f5727da540ed9438f048bcce8aa51833298c6788e8291b4f41498",
+   "imageSha256": "96bbd8a7c092bbf3b7acfb4873c7fb7ed34795a42e0f5b8fe6598940627a214f"
+  },
+  {
+   "itemId": "mecelleyiahkmiad00turk",
+   "page": 47,
+   "fromOcrDraft": false,
+   "reading": "ajan okuması: sayfa görüntüsü + Latin harfli okuma yardımı (yalnız yerel, depoda yok)",
+   "file": "mecelle_p047.gt.txt",
+   "sha256": "48fb7ac0ab6261a74ae17e3957b72dd366fadadc2b8b7d75bf03cb492f064136",
+   "imageSha256": "efdb83987164882f2439dc29895c241a1e21a1f09b88b60792a182d8b91767de"
+  },
+  {
+   "itemId": "mecelleyiahkmiad00turk",
+   "page": 48,
+   "fromOcrDraft": false,
+   "reading": "ajan okuması: sayfa görüntüsü + Latin harfli okuma yardımı (yalnız yerel, depoda yok)",
+   "file": "mecelle_p048.gt.txt",
+   "sha256": "115fc2fadf241aaf0105ac3cc7ab0837d48d54d10de35ca69a40aeeb5b658b7e",
+   "imageSha256": "e40bd45d46362113e666a1183ab6b0726469236fef1b8277b496e6b75071bada"
+  },
+  {
+   "itemId": "rbbiikeste00fikruoft",
+   "page": 28,
+   "fromOcrDraft": false,
+   "reading": "ajan okuması: sayfa görüntüsü + Vikikaynak Latin metni (tr.wikisource.org/wiki/Rübâb-ı_Şikeste/Zekâ, …/Balıkçılar); OCR taslağı okumadan önce görüldü, başlangıç metni olarak kullanılmadı",
+   "file": "rubab_p028.gt.txt",
+   "sha256": "4b6f225612c36def8660830a54a6a4856ec15b406cf82c93ab5ee25e330b3c99",
+   "imageSha256": "7c07cb1471b7c4b5b679a4f7804c7c8a56939ffee3865fca7af8898c17c9fd58"
+  },
+  {
+   "itemId": "rbbiikeste00fikruoft",
+   "page": 30,
+   "fromOcrDraft": false,
+   "reading": "ajan okuması: sayfa görüntüsü + Vikikaynak Latin metni (tr.wikisource.org/wiki/Rübâb-ı_Şikeste/Zekâ, …/Balıkçılar)",
+   "file": "rubab_p030.gt.txt",
+   "sha256": "92942a7d573992b504c386afffb0cfe9809528b04572a8f8c0e148088de12791",
+   "imageSha256": "d525eeda0632401a65424174e427bd3da88638d1ee21cf9294b4c5fa4ca44ffc"
+  },
+  {
+   "itemId": "rbbiikeste00fikruoft",
+   "page": 31,
+   "fromOcrDraft": false,
+   "reading": "ajan okuması: sayfa görüntüsü + Vikikaynak Latin metni (tr.wikisource.org/wiki/Rübâb-ı_Şikeste/Zekâ, …/Balıkçılar)",
+   "file": "rubab_p031.gt.txt",
+   "sha256": "b7673d4f451f3d35632149ac9c11ede367ade23a56b3cbe831c42cce6cf2e4d9",
+   "imageSha256": "698d6578558b683beefae29e6b6e3dfaaa0f41d50e1af5c7a23f80d854dd01d4"
+  },
+  {
+   "itemId": "rbbiikeste00fikruoft",
+   "page": 60,
+   "fromOcrDraft": false,
+   "reading": "ajan okuması: sayfa görüntüsü",
+   "file": "rubab_p060.gt.txt",
+   "sha256": "76d6086803f53de818492d1de7cecf9f433bdebd8cb41b8b42b97a659fb2a37e",
+   "imageSha256": "920a859d133cba2bca0cd2188e9a0de59c593f56ddaee7659e9968cbbdc31f90"
+  },
+  {
+   "itemId": "rbbiikeste00fikruoft",
+   "page": 62,
+   "fromOcrDraft": false,
+   "reading": "ajan okuması: sayfa görüntüsü",
+   "file": "rubab_p062.gt.txt",
+   "sha256": "9bdeffea1c499cc6a99dabb6323b2485c3cd417104731dc9cdced185358fe793",
+   "imageSha256": "fc45648ccf64cdd1befe0af4a2a138f9d21ed61be601a75d7b143318426dc560"
+  },
+  {
+   "itemId": "rbbiikeste00fikruoft",
+   "page": 64,
+   "fromOcrDraft": false,
+   "reading": "ajan okuması: sayfa görüntüsü",
+   "file": "rubab_p064.gt.txt",
+   "sha256": "1ba46c534f10eb3495eb1f6a77b44cc08f333b6151e08793d845d59bc3299089",
+   "imageSha256": "45b0c50a3ec3075044fc09b3adf12c1672df10520656894c88edd60dcb1a5865"
+  },
+  {
+   "itemId": "rbbiikeste00fikruoft",
+   "page": 66,
+   "fromOcrDraft": false,
+   "reading": "ajan okuması: sayfa görüntüsü",
+   "file": "rubab_p066.gt.txt",
+   "sha256": "23b642e5ca8222f7cf59f9e6a8b8790fdc4b6d5c47e994ef2ca5dddd6685c0e1",
+   "imageSha256": "8eaf99b2a3f10c9f0520a0514670b73fb8f82dd584340375778ad93c39581438"
+  },
+  {
+   "itemId": "rbbiikeste00fikruoft",
+   "page": 68,
+   "fromOcrDraft": false,
+   "reading": "ajan okuması: sayfa görüntüsü",
+   "file": "rubab_p068.gt.txt",
+   "sha256": "37e609f53315c57a75f177b6673a839b920700342e56632c92588d87eba2dcd2",
+   "imageSha256": "13312e773cda537946e25b6d0897a9f92ec272065eb115663b7716aa798507a6"
   }
  ],
  "imageSha256Of": "Render komutunun ürettiği PNG (poppler 26.06.0). Başka poppler sürümü farklı bayt verebilir; sha256 alanı kaynak PDF'in özetidir.",
