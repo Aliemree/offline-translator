@@ -26,12 +26,16 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -39,6 +43,7 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
@@ -126,6 +131,7 @@ fun LibraryScreen(
     onOpenBook(id)
   }
   var pendingDelete by rememberSaveable { mutableStateOf<String?>(null) }
+  var pendingRename by rememberSaveable { mutableStateOf<String?>(null) }
   var queryText by rememberSaveable { mutableStateOf(state.query) }
   val pickBook = rememberBookPicker(viewModel)
 
@@ -161,6 +167,7 @@ fun LibraryScreen(
         },
         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
       )
+      if (state.loaded && !state.isEmpty) LibrarySortRow(state.sort, viewModel::setSort, Modifier.padding(horizontal = 16.dp))
       if (state.importing) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp).testTag("library-importing")) {
           Text(stringResource(R.string.library_importing), style = MaterialTheme.typography.bodyMedium)
@@ -180,17 +187,98 @@ fun LibraryScreen(
             onAddBook = { pickBook() },
             modifier = Modifier.fillMaxSize(),
           )
+        state.noMatches -> NoMatches(queryText, Modifier.padding(16.dp))
         else ->
           BookCollection(
             items = state.items,
             onOpen = openBook,
             onDelete = { pendingDelete = it },
+            onRename = { pendingRename = it },
+            sort = state.sort,
           )
       }
     }
   }
 
-  LibraryDialogs(viewModel, state.items, pendingDelete, onPendingDeleteChange = { pendingDelete = it })
+  LibraryDialogs(
+    viewModel,
+    state.items,
+    pendingDelete,
+    onPendingDeleteChange = { pendingDelete = it },
+    pendingRename = pendingRename,
+    onPendingRenameChange = { pendingRename = it },
+  )
+}
+
+/** "Sırala: <order>" with a menu of the orders; at least 48 dp high. */
+@Composable
+internal fun LibrarySortRow(
+  sort: LibrarySort,
+  onSort: (LibrarySort) -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  var open by remember { mutableStateOf(false) }
+  Box(modifier) {
+    TextButton(
+      onClick = { open = true },
+      modifier = Modifier.sizeIn(minHeight = MIN_TOUCH_TARGET).testTag("library-sort"),
+    ) {
+      Text(stringResource(R.string.library_sort_label, stringResource(sortLabel(sort))), maxLines = 2)
+      Icon(painterResource(R.drawable.expandmore), contentDescription = null)
+    }
+    DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+      LibrarySort.entries.forEach { order ->
+        DropdownMenuItem(
+          text = { Text(stringResource(sortLabel(order))) },
+          onClick = {
+            open = false
+            onSort(order)
+          },
+          leadingIcon = { RadioButton(selected = order == sort, onClick = null) },
+          modifier = Modifier.heightIn(min = MIN_TOUCH_TARGET).testTag("library-sort-${order.name.lowercase()}"),
+        )
+      }
+    }
+  }
+}
+
+private fun sortLabel(sort: LibrarySort): Int =
+  when (sort) {
+    LibrarySort.RECENT -> R.string.library_sort_recent
+    LibrarySort.TITLE -> R.string.library_sort_title
+    LibrarySort.ADDED -> R.string.library_sort_added
+  }
+
+/**
+ * Runs [scroll] when [key] changes after the first composition. The last key is saved with the
+ * screen, so a rotation keeps the reader's scroll position.
+ */
+@Composable
+internal fun ScrollToTopOnChange(
+  key: LibrarySort?,
+  scroll: suspend () -> Unit,
+) {
+  var shown by rememberSaveable { mutableStateOf(key) }
+  LaunchedEffect(key) {
+    if (key != shown) {
+      shown = key
+      scroll()
+    }
+  }
+}
+
+/** Says that the search for [query] found no book, so an empty list is not read as an empty library. */
+@Composable
+internal fun NoMatches(
+  query: String,
+  modifier: Modifier = Modifier,
+) {
+  Text(
+    stringResource(R.string.library_no_matches, query.trim()),
+    style = MaterialTheme.typography.bodyLarge,
+    textAlign = TextAlign.Center,
+    modifier = modifier.fillMaxWidth().testTag("library-no-matches"),
+  )
 }
 
 /**
@@ -221,6 +309,19 @@ internal fun LibraryEventsEffect(
     viewModel.events.collect { event ->
       when (event) {
         is LibraryEvent.OpenBook -> currentOpenBook(event.bookId)
+        // The book is gone from the list already; it is removed for good when the message closes
+        // without undo.
+        is LibraryEvent.Deleted ->
+          launch {
+            val result =
+              snackbarHost.showSnackbar(
+                message = context.getString(R.string.library_deleted, event.title),
+                actionLabel = context.getString(R.string.library_undo),
+                withDismissAction = true,
+                duration = SnackbarDuration.Long,
+              )
+            if (result == SnackbarResult.ActionPerformed) viewModel.undoDelete(event.bookId) else viewModel.finishDelete(event.bookId)
+          }
         // showSnackbar suspends until dismissed; launching keeps later events, such as opening
         // a book, from waiting for it.
         is LibraryEvent.ShowMessage ->
@@ -314,8 +415,9 @@ private const val ACTION_CHROME_DP = 56f
 private const val BAR_CHROME_DP = 80f
 
 /**
- * The delete confirmation for the book [pendingDelete] names, and the notice about a book whose
- * last opening ended the app.
+ * The delete confirmation for the book [pendingDelete] names, the rename dialog for the book
+ * [pendingRename] names, and the notice about a book whose last opening ended the app. A confirmed
+ * delete hides the book and offers undo before the book is removed.
  */
 @Composable
 internal fun LibraryDialogs(
@@ -323,7 +425,21 @@ internal fun LibraryDialogs(
   items: List<LibraryItem>,
   pendingDelete: String?,
   onPendingDeleteChange: (String?) -> Unit,
+  pendingRename: String? = null,
+  onPendingRenameChange: (String?) -> Unit = {},
 ) {
+  val renameTarget = items.firstOrNull { it.id == pendingRename }
+  if (pendingRename != null && renameTarget == null) onPendingRenameChange(null)
+  if (renameTarget != null) {
+    RenameDialog(
+      current = renameTarget.title,
+      onRename = { title ->
+        viewModel.rename(renameTarget.id, title)
+        onPendingRenameChange(null)
+      },
+      onDismiss = { onPendingRenameChange(null) },
+    )
+  }
   val target = items.firstOrNull { it.id == pendingDelete }
   if (pendingDelete != null && target == null) onPendingDeleteChange(null)
   if (target != null) {
@@ -338,7 +454,7 @@ internal fun LibraryDialogs(
         ) { Text(stringResource(R.string.library_cancel)) }
         TextButton(
           onClick = {
-            viewModel.delete(target.id)
+            viewModel.deleteWithUndo(target.id)
             onPendingDeleteChange(null)
           },
           modifier = Modifier.sizeIn(minHeight = MIN_TOUCH_TARGET).testTag("library-delete-confirm"),
@@ -351,6 +467,42 @@ internal fun LibraryDialogs(
   crashLoop?.let { notice ->
     CrashLoopDialog(notice, onClose = viewModel::dismissCrashLoop, onRemove = viewModel::removeCrashLoopBook)
   }
+}
+
+/** Asks for a new title, starting from [current]; "Kaydet" is off while the field is blank. */
+@Composable
+private fun RenameDialog(
+  current: String,
+  onRename: (String) -> Unit,
+  onDismiss: () -> Unit,
+) {
+  var text by rememberSaveable(current) { mutableStateOf(current) }
+  FittingAlertDialog(
+    onDismissRequest = onDismiss,
+    title = stringResource(R.string.library_rename_title),
+    text = {
+      OutlinedTextField(
+        value = text,
+        onValueChange = { text = it },
+        label = { Text(stringResource(R.string.library_rename_label)) },
+        singleLine = true,
+        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+        keyboardActions = KeyboardActions(onDone = { if (text.isNotBlank()) onRename(text) }),
+        modifier = Modifier.fillMaxWidth().testTag("library-rename-field"),
+      )
+    },
+    buttons = {
+      TextButton(
+        onClick = onDismiss,
+        modifier = Modifier.sizeIn(minHeight = MIN_TOUCH_TARGET).testTag("library-rename-cancel"),
+      ) { Text(stringResource(R.string.library_cancel)) }
+      TextButton(
+        onClick = { onRename(text) },
+        enabled = text.isNotBlank(),
+        modifier = Modifier.sizeIn(minHeight = MIN_TOUCH_TARGET).testTag("library-rename-confirm"),
+      ) { Text(stringResource(R.string.library_rename_save)) }
+    },
+  )
 }
 
 /**
@@ -416,7 +568,17 @@ internal fun BookCollection(
   items: List<LibraryItem>,
   onOpen: (String) -> Unit,
   onDelete: (String) -> Unit,
+  onRename: ((String) -> Unit)? = null,
+  sort: LibrarySort? = null,
 ) {
+  val listState = rememberLazyListState()
+  val gridState = rememberLazyGridState()
+  // A new order starts at its first book; a list keyed by book would otherwise keep the book that
+  // was on top in view and move the new first books above the screen.
+  ScrollToTopOnChange(sort) {
+    listState.scrollToItem(0)
+    gridState.scrollToItem(0)
+  }
   // Larger text needs wider cells, so the title and the delete button keep room on one row; the
   // growth stops at 1.5x so very large font scales still leave more than one column on tablets.
   val cellMinWidth = GRID_CELL_MIN_WIDTH * LocalDensity.current.fontScale.coerceIn(1f, GRID_CELL_MAX_FONT_SCALE)
@@ -424,23 +586,25 @@ internal fun BookCollection(
     if (maxWidth >= GRID_MIN_WIDTH) {
       LazyVerticalGrid(
         columns = GridCells.Adaptive(cellMinWidth),
+        state = gridState,
         contentPadding = PaddingValues(16.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
         modifier = Modifier.fillMaxSize(),
       ) {
         items(items, key = { it.id }) { item ->
-          GridCard(item, onClick = { onOpen(item.id) }, onDelete = { onDelete(item.id) })
+          GridCard(item, onClick = { onOpen(item.id) }, onDelete = { onDelete(item.id) }, onRename = onRename?.let { { it(item.id) } })
         }
       }
     } else {
       LazyColumn(
+        state = listState,
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
         modifier = Modifier.fillMaxSize(),
       ) {
         items(items, key = { it.id }) { item ->
-          ListCard(item, onClick = { onOpen(item.id) }, onDelete = { onDelete(item.id) })
+          ListCard(item, onClick = { onOpen(item.id) }, onDelete = { onDelete(item.id) }, onRename = onRename?.let { { it(item.id) } })
         }
       }
     }
@@ -452,6 +616,7 @@ internal fun ListCard(
   item: LibraryItem,
   onClick: () -> Unit,
   onDelete: () -> Unit,
+  onRename: (() -> Unit)? = null,
 ) {
   Card(onClick = onClick, modifier = Modifier.fillMaxWidth().testTag("library-item-${item.id}")) {
     Row(Modifier.padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -459,7 +624,7 @@ internal fun ListCard(
       Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
         BookTexts(item)
       }
-      DeleteButton(item.id, onDelete)
+      BookActions(item, onDelete, onRename)
     }
   }
 }
@@ -469,13 +634,14 @@ private fun GridCard(
   item: LibraryItem,
   onClick: () -> Unit,
   onDelete: () -> Unit,
+  onRename: (() -> Unit)?,
 ) {
   Card(onClick = onClick, modifier = Modifier.fillMaxWidth().testTag("library-item-${item.id}")) {
     Column(Modifier.padding(8.dp)) {
       Cover(item.coverFile, Modifier.fillMaxWidth().height(GRID_COVER_HEIGHT))
       Row(verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) { BookTexts(item) }
-        DeleteButton(item.id, onDelete)
+        BookActions(item, onDelete, onRename)
       }
     }
   }
@@ -552,16 +718,53 @@ private fun BookTexts(item: LibraryItem) {
   )
 }
 
+/**
+ * The delete button, or, when the book can be renamed, a "more" button whose menu offers rename and
+ * delete. Both are full 48 dp targets and are named for screen readers with the book's title.
+ */
 @Composable
-private fun DeleteButton(
-  id: String,
+private fun BookActions(
+  item: LibraryItem,
   onDelete: () -> Unit,
+  onRename: (() -> Unit)?,
 ) {
-  IconButton(
-    onClick = onDelete,
-    modifier = Modifier.sizeIn(minWidth = MIN_TOUCH_TARGET, minHeight = MIN_TOUCH_TARGET).testTag("library-delete-$id"),
-  ) {
-    Icon(painterResource(R.drawable.delete), contentDescription = stringResource(R.string.library_delete))
+  if (onRename == null) {
+    IconButton(
+      onClick = onDelete,
+      modifier = Modifier.sizeIn(minWidth = MIN_TOUCH_TARGET, minHeight = MIN_TOUCH_TARGET).testTag("library-delete-${item.id}"),
+    ) {
+      Icon(painterResource(R.drawable.delete), contentDescription = stringResource(R.string.library_delete))
+    }
+    return
+  }
+  var open by remember { mutableStateOf(false) }
+  Box {
+    IconButton(
+      onClick = { open = true },
+      modifier = Modifier.sizeIn(minWidth = MIN_TOUCH_TARGET, minHeight = MIN_TOUCH_TARGET).testTag("library-more-${item.id}"),
+    ) {
+      Icon(painterResource(R.drawable.more_vert), contentDescription = stringResource(R.string.library_book_actions, item.title))
+    }
+    DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+      DropdownMenuItem(
+        text = { Text(stringResource(R.string.library_rename)) },
+        onClick = {
+          open = false
+          onRename()
+        },
+        leadingIcon = { Icon(painterResource(R.drawable.edit_text), contentDescription = null) },
+        modifier = Modifier.heightIn(min = MIN_TOUCH_TARGET).testTag("library-rename-${item.id}"),
+      )
+      DropdownMenuItem(
+        text = { Text(stringResource(R.string.library_delete)) },
+        onClick = {
+          open = false
+          onDelete()
+        },
+        leadingIcon = { Icon(painterResource(R.drawable.delete), contentDescription = null) },
+        modifier = Modifier.heightIn(min = MIN_TOUCH_TARGET).testTag("library-delete-${item.id}"),
+      )
+    }
   }
 }
 

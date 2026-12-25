@@ -19,8 +19,11 @@ import dev.davidv.translator.library.pdf.PdfOpenResult
 import dev.davidv.translator.library.pdf.PdfOpener
 import dev.davidv.translator.library.pdf.PdfPageSize
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.take
 import kotlinx.coroutines.flow.toList
@@ -100,7 +103,16 @@ class LibraryViewModelTest {
     Dispatchers.resetMain()
   }
 
-  private fun newViewModel() = LibraryViewModel(repo, "Untitled")
+  private fun newViewModel(
+    undoWindowMs: Long = 60_000L,
+    sortStore: LibrarySortStore? = null,
+  ) = LibraryViewModel(
+    repo,
+    "Untitled",
+    commitScope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
+    undoWindowMs = undoWindowMs,
+    sortStore = sortStore,
+  )
 
   private fun insertBook(
     id: String,
@@ -317,6 +329,112 @@ class LibraryViewModelTest {
     vm.delete("a")
 
     assertEquals(listOf("b"), vm.await { it.items.size == 1 }.items.map { it.id })
+  }
+
+  @Test
+  fun deleteWithUndoHidesTheBookAndUndoBringsItBackWithItsFile() =
+    runBlocking {
+      insertBook("a", "Bir")
+      insertBook("b", "İki")
+      File(booksDir, "a.pdf").writeText("%PDF")
+      val vm = newViewModel(undoWindowMs = 60_000L)
+      vm.await { it.items.size == 2 }
+
+      vm.deleteWithUndo("a")
+
+      assertEquals(listOf("b"), vm.await { it.items.size == 1 }.items.map { it.id })
+      assertEquals(LibraryEvent.Deleted("a", "Bir"), withTimeout(TIMEOUT_MS) { vm.events.first() })
+      vm.undoDelete("a")
+      assertEquals(setOf("a", "b"), vm.await { it.items.size == 2 }.items.map { it.id }.toSet())
+      vm.finishDelete("a")
+      assertTrue(File(booksDir, "a.pdf").isFile)
+      assertTrue(db.bookDao().getById("a") != null)
+    }
+
+  @Test
+  fun deleteWithUndoRemovesTheBookOnceTheMessageCloses() =
+    runBlocking {
+      insertBook("a", "Bir")
+      File(booksDir, "a.pdf").writeText("%PDF")
+      val vm = newViewModel(undoWindowMs = 60_000L)
+      vm.await { it.items.size == 1 }
+
+      vm.deleteWithUndo("a")
+      vm.finishDelete("a")
+
+      withTimeout(TIMEOUT_MS) { while (db.bookDao().getById("a") != null) delay(10) }
+      withTimeout(TIMEOUT_MS) { while (File(booksDir, "a.pdf").exists()) delay(10) }
+      assertTrue(vm.await { it.isEmpty }.items.isEmpty())
+    }
+
+  @Test
+  fun deleteWithUndoRemovesTheBookAfterTheWindowWithoutTheMessage() =
+    runBlocking {
+      insertBook("a", "Bir")
+      val vm = newViewModel(undoWindowMs = 50L)
+      vm.await { it.items.size == 1 }
+
+      vm.deleteWithUndo("a")
+
+      withTimeout(TIMEOUT_MS) { while (db.bookDao().getById("a") != null) delay(10) }
+    }
+
+  @Test
+  fun renameChangesTheShownTitleAndIgnoresABlankName() {
+    insertBook("a", "en_jekyll_hyde_stevenson")
+    val vm = newViewModel()
+    vm.await { it.items.size == 1 }
+
+    vm.rename("a", "  Dr. Jekyll ve Bay Hyde  ")
+    assertEquals("Dr. Jekyll ve Bay Hyde", vm.await { it.items.single().title.startsWith("Dr.") }.items.single().title)
+
+    vm.rename("a", "   ")
+    runBlocking { delay(100) }
+    assertEquals("Dr. Jekyll ve Bay Hyde", runBlocking { db.bookDao().getById("a")!!.title })
+  }
+
+  @Test
+  fun sortOrdersByLastReadTitleOrAddedAndIsRemembered() {
+    runBlocking {
+      db.bookDao().insert(BookEntity("old", "Çalıkuşu", "old.pdf", "s1", 1, 10, addedAt = 1L, lastOpenedAt = 500L, coverFileName = null))
+      db.bookDao().insert(BookEntity("new", "Ankara", "new.pdf", "s2", 1, 10, addedAt = 3L, lastOpenedAt = null, coverFileName = null))
+      db.bookDao().insert(BookEntity("mid", "Zübük", "mid.pdf", "s3", 1, 10, addedAt = 2L, lastOpenedAt = 900L, coverFileName = null))
+    }
+    val store = MemorySortStore()
+    val vm = newViewModel(sortStore = store)
+    assertEquals(listOf("mid", "old", "new"), vm.await { it.items.size == 3 }.items.map { it.id })
+
+    vm.setSort(LibrarySort.TITLE)
+    assertEquals(listOf("new", "old", "mid"), vm.await { it.sort == LibrarySort.TITLE }.items.map { it.id })
+
+    vm.setSort(LibrarySort.ADDED)
+    assertEquals(listOf("new", "mid", "old"), vm.await { it.sort == LibrarySort.ADDED }.items.map { it.id })
+    assertEquals(LibrarySort.ADDED, store.value)
+    assertEquals(LibrarySort.ADDED, newViewModel(sortStore = store).await { it.items.size == 3 }.sort)
+  }
+
+  @Test
+  fun aSearchThatFindsNothingSaysSo() {
+    insertBook("a", "Sefiller")
+    val vm = newViewModel()
+    assertFalse(vm.await { it.items.size == 1 }.noMatches)
+
+    vm.setQuery("savaş")
+
+    val state = vm.await { it.query == "savaş" }
+    assertTrue(state.items.isEmpty())
+    assertTrue(state.noMatches)
+    assertFalse(state.isEmpty)
+  }
+
+  private class MemorySortStore : LibrarySortStore {
+    var value: LibrarySort? = null
+
+    override fun load(): LibrarySort? = value
+
+    override fun save(sort: LibrarySort) {
+      value = sort
+    }
   }
 
   private companion object {

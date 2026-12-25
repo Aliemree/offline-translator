@@ -34,6 +34,13 @@ interface BookDao {
   @Query("DELETE FROM books WHERE id = :id")
   suspend fun deleteById(id: String)
 
+  /** Sets the title the library shows for the book; the file and its metadata are unchanged. */
+  @Query("UPDATE books SET title = :title WHERE id = :id")
+  suspend fun rename(
+    id: String,
+    title: String,
+  )
+
   @Query("UPDATE books SET lastOpenedAt = :at WHERE id = :id")
   suspend fun markOpened(
     id: String,

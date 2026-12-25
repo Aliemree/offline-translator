@@ -275,6 +275,15 @@ class LibraryRepository(
 
   suspend fun book(id: String): BookEntity? = bookDao.getById(id)
 
+  /** Gives the book the title [title], trimmed; a blank title leaves the book unchanged. */
+  suspend fun rename(
+    id: String,
+    title: String,
+  ) {
+    val trimmed = title.trim()
+    if (trimmed.isNotEmpty()) bookDao.rename(id, trimmed)
+  }
+
   /**
    * The book's row as it changes, null once the book is deleted. A new `textRevision` means the
    * file was replaced in place and a reader of the old file should reopen it.

@@ -19,9 +19,11 @@ import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.assertWidthIsAtLeast
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
@@ -36,6 +38,7 @@ import dev.davidv.translator.library.data.ReadingPositionEntity
 import dev.davidv.translator.library.pdf.AndroidPdfOpener
 import kotlinx.coroutines.runBlocking
 import org.junit.After
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -151,20 +154,71 @@ class LibraryScreenTest {
   }
 
   @Test
-  fun deleteRequiresConfirmation() {
+  fun deleteRequiresConfirmationAndOffersUndo() {
     insertBook("a", "Sefiller")
     show()
     composeRule.waitUntil(TIMEOUT_MS) { exists("library-item-a") }
 
+    composeRule.onNodeWithTag("library-more-a").performClick()
     composeRule.onNodeWithTag("library-delete-a").performClick()
     composeRule.onNodeWithText(context.getString(R.string.library_delete_message, "Sefiller")).assertIsDisplayed()
     composeRule.onNodeWithTag("library-delete-cancel").performClick()
     composeRule.onNodeWithTag("library-item-a").assertIsDisplayed()
 
+    composeRule.onNodeWithTag("library-more-a").performClick()
     composeRule.onNodeWithTag("library-delete-a").performClick()
     composeRule.onNodeWithTag("library-delete-confirm").performClick()
     composeRule.waitUntil(TIMEOUT_MS) { !exists("library-item-a") }
-    assertTrue(runBlocking { repo.book("a") } == null)
+    composeRule.onNodeWithText(context.getString(R.string.library_undo)).performClick()
+    composeRule.waitUntil(TIMEOUT_MS) { exists("library-item-a") }
+    assertTrue(runBlocking { repo.book("a") } != null)
+
+    composeRule.onNodeWithTag("library-more-a").performClick()
+    composeRule.onNodeWithTag("library-delete-a").performClick()
+    composeRule.onNodeWithTag("library-delete-confirm").performClick()
+    composeRule.waitUntil(TIMEOUT_MS) { !exists("library-item-a") }
+    // The undo message closes by itself after its long duration; only then is the book removed.
+    assertTrue(runBlocking { repo.book("a") } != null)
+    composeRule.waitUntil(SNACKBAR_CLOSE_MS) { runBlocking { repo.book("a") } == null }
+  }
+
+  @Test
+  fun renameChangesTheTitle() {
+    insertBook("a", "en_sefiller_hugo")
+    show()
+    composeRule.waitUntil(TIMEOUT_MS) { exists("library-item-a") }
+
+    composeRule.onNodeWithTag("library-more-a").performClick()
+    composeRule.onNodeWithTag("library-rename-a").performClick()
+    composeRule.onNodeWithTag("library-rename-field").performTextClearance()
+    composeRule.onNodeWithTag("library-rename-confirm").assertIsNotEnabled()
+    composeRule.onNodeWithTag("library-rename-field").performTextInput("Sefiller")
+    composeRule.onNodeWithTag("library-rename-confirm").performClick()
+
+    composeRule.waitUntil(TIMEOUT_MS) { composeRule.onAllNodesWithText("Sefiller").fetchSemanticsNodes().isNotEmpty() }
+    assertEquals("Sefiller", runBlocking { repo.book("a")?.title })
+  }
+
+  @Test
+  fun sortMenuOrdersByTitleAndEmptySearchSaysSo() {
+    insertBook("a", "Zübük")
+    insertBook("b", "Ankara")
+    show()
+    composeRule.waitUntil(TIMEOUT_MS) { exists("library-item-a") && exists("library-item-b") }
+
+    composeRule.onNodeWithTag("library-sort").assertHeightIsAtLeast(48.dp).performClick()
+    composeRule.onNodeWithTag("library-sort-title").performClick()
+    composeRule.onNodeWithTag("library-sort").assertTextContains(context.getString(R.string.library_sort_title), substring = true)
+    // Reading order: a higher row first, then the left cell of a grid row.
+    composeRule.waitUntil(TIMEOUT_MS) {
+      val a = composeRule.onNodeWithTag("library-item-a").fetchSemanticsNode().positionInRoot
+      val b = composeRule.onNodeWithTag("library-item-b").fetchSemanticsNode().positionInRoot
+      b.y < a.y || (b.y == a.y && b.x < a.x)
+    }
+
+    composeRule.onNodeWithTag("library-search").performTextInput("savaş")
+    composeRule.waitUntil(TIMEOUT_MS) { exists("library-no-matches") }
+    composeRule.onNodeWithText(context.getString(R.string.library_no_matches, "savaş")).assertIsDisplayed()
   }
 
   @Test
@@ -193,7 +247,7 @@ class LibraryScreenTest {
     composeRule.waitUntil(TIMEOUT_MS) { exists("library-item-a") }
 
     composeRule.onNodeWithTag("library-import").assertIsDisplayed().assertHasClickAction().assertIsEnabled()
-    composeRule.onNodeWithTag("library-delete-a").assertIsDisplayed().assertHasClickAction()
+    composeRule.onNodeWithTag("library-more-a").assertIsDisplayed().assertHasClickAction()
   }
 
   @Test
@@ -203,7 +257,7 @@ class LibraryScreenTest {
     composeRule.waitUntil(TIMEOUT_MS) { exists("library-item-a") }
 
     composeRule
-      .onNodeWithTag("library-delete-a")
+      .onNodeWithTag("library-more-a")
       .assertWidthIsAtLeast(48.dp)
       .assertHeightIsAtLeast(48.dp)
   }
@@ -224,7 +278,7 @@ class LibraryScreenTest {
     // At font scale 2 the minimum cell width is 160dp x 1.5; the unscaled 160dp would give 185dp cells here.
     val card = composeRule.onNodeWithTag("library-item-a").fetchSemanticsNode().boundsInRoot
     assertTrue("Grid cell is ${card.width / densityPx} dp wide", card.width >= 240f * densityPx)
-    val delete = composeRule.onNodeWithTag("library-delete-a").fetchSemanticsNode().boundsInRoot
+    val delete = composeRule.onNodeWithTag("library-more-a").fetchSemanticsNode().boundsInRoot
     assertTrue("Delete button $delete is outside the card $card", delete.left >= card.left && delete.right <= card.right)
   }
 
@@ -250,5 +304,8 @@ class LibraryScreenTest {
   private companion object {
     const val TIMEOUT_MS = 10_000L
     const val SNACKBAR_FREE_TIMEOUT_MS = 2_000L
+
+    // A long snackbar stays 10 s; the margin covers a slow emulator.
+    const val SNACKBAR_CLOSE_MS = 25_000L
   }
 }

@@ -86,9 +86,12 @@ import dev.davidv.translator.library.ui.LibraryDialogs
 import dev.davidv.translator.library.ui.LibraryEventsEffect
 import dev.davidv.translator.library.ui.LibraryItem
 import dev.davidv.translator.library.ui.LibrarySearchField
+import dev.davidv.translator.library.ui.LibrarySort
+import dev.davidv.translator.library.ui.LibrarySortRow
 import dev.davidv.translator.library.ui.LibraryUiState
 import dev.davidv.translator.library.ui.LibraryViewModel
 import dev.davidv.translator.library.ui.ListCard
+import dev.davidv.translator.library.ui.NoMatches
 import dev.davidv.translator.library.ui.NowPlayingBar
 import dev.davidv.translator.library.ui.ScanDraftsRow
 import dev.davidv.translator.library.ui.rememberBookPicker
@@ -175,6 +178,7 @@ fun HomeScreen(
     onOpenBook(id)
   }
   var pendingDelete by rememberSaveable { mutableStateOf<String?>(null) }
+  var pendingRename by rememberSaveable { mutableStateOf<String?>(null) }
   var queryText by rememberSaveable { mutableStateOf(library.query) }
   var confirmDownload by rememberSaveable { mutableStateOf<PackChoice?>(null) }
   val pickBook = rememberBookPicker(libraryViewModel)
@@ -200,6 +204,8 @@ fun HomeScreen(
       onContinue = libraryViewModel::requestOpen,
       onOpenBook = openBook,
       onDeleteBook = { pendingDelete = it },
+      onRenameBook = { pendingRename = it },
+      onSortChange = libraryViewModel::setSort,
       onAddBook = pickBook,
       onScanDocument = { onScan(ScanKind.DOCUMENT) },
       onHandwriting = { onScan(ScanKind.HANDWRITING) },
@@ -216,7 +222,14 @@ fun HomeScreen(
     SnackbarHost(snackbarHost, Modifier.align(Alignment.BottomCenter).navigationBarsPadding())
   }
 
-  LibraryDialogs(libraryViewModel, library.items, pendingDelete, onPendingDeleteChange = { pendingDelete = it })
+  LibraryDialogs(
+    libraryViewModel,
+    library.items,
+    pendingDelete,
+    onPendingDeleteChange = { pendingDelete = it },
+    pendingRename = pendingRename,
+    onPendingRenameChange = { pendingRename = it },
+  )
 
   val choice = confirmDownload
   val pending = if (choice == PackChoice.PAIR) packOffer?.pair else packOffer?.voice
@@ -266,6 +279,8 @@ fun HomeContent(
   onCancelVoice: () -> Unit,
   onRetryVoice: () -> Unit,
   onChooseLanguage: () -> Unit,
+  onRenameBook: ((String) -> Unit)? = null,
+  onSortChange: (LibrarySort) -> Unit = {},
 ) {
   val largeType = LocalDensity.current.fontScale >= LARGE_TYPE_FONT_SCALE
   // Until the book list has been read once, nothing that depends on it is shown: no welcome, no
@@ -338,11 +353,18 @@ fun HomeContent(
             Column(Modifier.weight(0.54f).fillMaxHeight()) {
               LibraryHeader(Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp))
               if (loaded) {
-                LibraryBody(library, queryText, onQueryChange)
-                if (library.isEmpty) {
-                  EmptyLibraryCard(Modifier.padding(16.dp))
-                } else {
-                  BookCollection(items = library.items, onOpen = onOpenBook, onDelete = onDeleteBook)
+                LibraryBody(library, queryText, onQueryChange, onSortChange)
+                when {
+                  library.isEmpty -> EmptyLibraryCard(Modifier.padding(16.dp))
+                  library.noMatches -> NoMatches(queryText, Modifier.padding(16.dp))
+                  else ->
+                    BookCollection(
+                      items = library.items,
+                      onOpen = onOpenBook,
+                      onDelete = onDeleteBook,
+                      onRename = onRenameBook,
+                      sort = library.sort,
+                    )
                 }
               }
             }
@@ -372,15 +394,22 @@ fun HomeContent(
           item(key = LIBRARY_ITEM_KEY) {
             Column {
               LibraryHeader(Modifier.padding(horizontal = 16.dp))
-              if (loaded) LibraryBody(library, queryText, onQueryChange, onSearchFocused)
+              if (loaded) LibraryBody(library, queryText, onQueryChange, onSortChange, onSearchFocused)
             }
           }
           if (loaded && library.isEmpty) {
             item(key = "empty") { EmptyLibraryCard(Modifier.padding(horizontal = 16.dp)) }
+          } else if (loaded && library.noMatches) {
+            item(key = "no-matches") { NoMatches(queryText, Modifier.padding(horizontal = 16.dp)) }
           } else if (loaded) {
             items(library.items, key = { "book-${it.id}" }) { item: LibraryItem ->
               Box(Modifier.padding(horizontal = 16.dp)) {
-                ListCard(item, onClick = { onOpenBook(item.id) }, onDelete = { onDeleteBook(item.id) })
+                ListCard(
+                  item,
+                  onClick = { onOpenBook(item.id) },
+                  onDelete = { onDeleteBook(item.id) },
+                  onRename = onRenameBook?.let { rename -> { rename(item.id) } },
+                )
               }
             }
           }
@@ -432,6 +461,7 @@ private fun LibraryBody(
   library: LibraryUiState,
   queryText: String,
   onQueryChange: (String) -> Unit,
+  onSortChange: (LibrarySort) -> Unit,
   onSearchFocused: () -> Unit = {},
 ) {
   if (!library.isEmpty) {
@@ -444,6 +474,7 @@ private fun LibraryBody(
           .padding(horizontal = 16.dp, vertical = 8.dp)
           .onFocusChanged { if (it.isFocused) onSearchFocused() },
     )
+    LibrarySortRow(library.sort, onSortChange, Modifier.padding(horizontal = 16.dp))
   }
   if (library.importing) {
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp).testTag("library-importing")) {
