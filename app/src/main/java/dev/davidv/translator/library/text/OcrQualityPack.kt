@@ -48,13 +48,7 @@ object OcrQualityPack {
     if (files.isEmpty()) return null
     val (recognizer, keys) = files.map { File(baseDir, it.installPath) to it.sizeBytes }
     if (!recognizer.isComplete() || !keys.isComplete()) return null
-    val detector =
-      packFiles(indexJson, DETECTOR_PACK_ID)
-        .filter { it.role == DETECTOR_ROLE }
-        .sortedByDescending { it.priority }
-        .map { File(baseDir, it.entry.installPath) }
-        .firstOrNull(File::isFile)
-        ?: return null
+    val detector = installedDetector(indexJson, baseDir) ?: return null
     return OcrModelPaths(
       detector = detector.absolutePath,
       recognizer = recognizer.first.absolutePath,
@@ -62,15 +56,31 @@ object OcrQualityPack {
     )
   }
 
+  /**
+   * The highest-priority detector of [DETECTOR_PACK_ID] on disk under [baseDir], the detector the
+   * catalog engine would load; null when none is installed.
+   */
+  internal fun installedDetector(
+    indexJson: String,
+    baseDir: File,
+  ): File? =
+    packFiles(indexJson, DETECTOR_PACK_ID)
+      .filter { it.role == DETECTOR_ROLE }
+      .sortedByDescending { it.priority }
+      .map { File(baseDir, it.entry.installPath) }
+      .firstOrNull(File::isFile)
+
   private fun Pair<File, Long>.isComplete(): Boolean = first.isFile && first.length() == second
 
-  private class PackFile(
+  /** One file entry of a catalog pack, with its role and priority. */
+  internal class PackFile(
     val entry: CatalogFileEntry,
     val role: String?,
     val priority: Int,
   )
 
-  private fun packFiles(
+  /** The file entries of catalog pack [packId]; empty when the index is unreadable or lacks it. */
+  internal fun packFiles(
     indexJson: String,
     packId: String,
   ): List<PackFile> {

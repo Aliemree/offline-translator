@@ -5,6 +5,7 @@ import dev.davidv.translator.DownloadRequest
 import dev.davidv.translator.DownloadStatus
 import dev.davidv.translator.Feature
 import dev.davidv.translator.LanguageCatalog
+import dev.davidv.translator.library.ottoman.AppLanguages
 import dev.davidv.translator.library.text.MissingPackKind
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -28,7 +29,8 @@ class CatalogPanePacks(
     val parts =
       when (kind) {
         MissingPackKind.TRANSLATION -> translationParts(current, sourceLanguage)
-        MissingPackKind.OCR -> ocrParts(current, sourceLanguage)
+        // Ottoman Turkish is read with the Arabic recognizer, so its OCR part is the Arabic pack.
+        MissingPackKind.OCR -> ocrParts(current, AppLanguages.ocrLanguage(sourceLanguage) ?: sourceLanguage)
       } ?: return null
     return PackOffer(kind, sourceLanguage, parts)
   }

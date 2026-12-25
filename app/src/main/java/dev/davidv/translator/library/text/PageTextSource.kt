@@ -3,12 +3,18 @@ package dev.davidv.translator.library.text
 import android.database.sqlite.SQLiteException
 import android.graphics.Bitmap
 import android.util.Log
+import dev.davidv.translator.library.OCR_TIMEOUT_MS
 import dev.davidv.translator.library.OpenGuard
 import dev.davidv.translator.library.data.PageTextDao
 import dev.davidv.translator.library.data.PageTextEntity
 import dev.davidv.translator.library.ottoman.AppLanguages
+import dev.davidv.translator.library.ottoman.OttomanPageOcr
+import dev.davidv.translator.library.ottoman.OttomanPageReader
+import dev.davidv.translator.library.ottoman.OttomanTextGate
 import dev.davidv.translator.library.pdf.PdfPageSize
 import dev.davidv.translator.library.reader.PdfRect
+import dev.davidv.translator.library.scan.recognize.Availability
+import dev.davidv.translator.library.scan.recognize.ProcessedPage
 import dev.davidv.translator.library.translate.HeavyWorkQueue
 import dev.davidv.translator.library.translate.WorkPriority
 import kotlinx.coroutines.CancellationException
@@ -19,12 +25,17 @@ import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
+import uniffi.bindings.RecognizedPage
+import uniffi.bindings.ScanException
 import java.io.File
+import java.util.concurrent.atomic.AtomicBoolean
 
 /** A long step of a page extraction that callers may show while they wait. */
 enum class PageStage { OCR, }
@@ -51,6 +62,12 @@ const val SCANNED_IMAGE_COVERAGE = 0.5f
  * drawn page; OCR boxes are measured on a rendered bitmap and already match it. OCR runs through
  * [queue], so it never overlaps other heavy work. Extractions run in [scope] (an application-wide
  * supervisor scope), so finished work is stored even when the caller that asked for it is gone.
+ *
+ * With [ottoman], pages of an Ottoman book ("ota") take their own path: a text layer is kept when
+ * it passes [OttomanTextGate] or the book trusts its text layer, and is otherwise read from the
+ * page image by the Ottoman recognizer, as is every image page. Both carry the gate result; OCR
+ * pages carry word levels. Such pages are cached under the recognizer choice (`:ota:<id>`), so
+ * installing another recognizer reads them again.
  */
 class PageTextSource(
   private val bookId: String,
@@ -66,6 +83,7 @@ class PageTextSource(
   private val textLayerAuthoritative: Boolean = false,
   private val catalogTextLayer: (pageIndex: Int) -> Boolean = { false },
   private val openGuard: OpenGuard? = null,
+  private val ottoman: OttomanPageReader? = null,
 ) {
   /**
    * One shared extraction of a page. It runs in [scope], not in a caller, so a caller that leaves
@@ -90,8 +108,26 @@ class PageTextSource(
   private val lock = Any()
   private val inFlight = HashMap<Int, Extraction>()
 
+  // Pages the user asked to recognize again; the next Ottoman extraction of each reads its image.
+  private val forcedOcr = HashSet<Int>()
+
   /** Number of pages of the book, as the renderer counts them. */
   val pageCount: Int get() = rendererSizes.size
+
+  /**
+   * Drops the stored text of [pageIndex] and makes the next extraction of the page in an Ottoman
+   * book read its image with the Ottoman recognizer, whatever its text layer holds. In other books
+   * the page is only extracted again.
+   */
+  suspend fun recognizeAgain(pageIndex: Int) {
+    if (pageIndex !in rendererSizes.indices) return
+    synchronized(lock) { forcedOcr.add(pageIndex) }
+    try {
+      withContext(ioDispatcher) { dao.delete(bookId, pageIndex) }
+    } catch (e: SQLiteException) {
+      Log.w(TAG, "Stored text of page $pageIndex was not dropped", e)
+    }
+  }
 
   /**
    * Text of page [pageIndex]. [bookLanguage] may be any tag ("tr-TR", "zh-Hant"); it is used in
@@ -209,9 +245,10 @@ class PageTextSource(
   ): PageText {
     try {
       val language = extraction.language
-      return cached(pageIndex, language)
+      val variant = ottomanVariant(language)
+      return cached(pageIndex, language, variant)
         ?: extract(pageIndex, language, extraction).let { (page, base) ->
-          store(page, version(base, language))
+          store(page, version(base, language) + variant)
           page
         }
     } finally {
@@ -239,20 +276,61 @@ class PageTextSource(
   private suspend fun cached(
     pageIndex: Int,
     language: String?,
+    variant: String,
   ): PageText? {
     val row = dao.get(bookId, pageIndex) ?: return null
-    val base = row.extractorVersion.substringBefore(VARIANT_SEPARATOR)
-    val variantFits = language == null || row.extractorVersion == version(base, language)
+    val base = row.extractorVersion.substringBefore(VARIANT_SEPARATOR).substringBefore(OTTOMAN_VARIANT)
+    val variantFits = language == null || row.extractorVersion == version(base, language) + variant
+    if (!variantFits) return null
+    if (isOttomanMode(language)) {
+      if (base !in OTTOMAN_VERSIONS) return null
+      val page = decode(row.json, pageIndex) ?: return null
+      return page.takeIf { followsTrustChoice(it, base) }
+    }
     val current =
       when (base) {
         TEXT_VERSION -> !readsAgain(pageIndex, language)
-        EMPTY_VERSION, OCR_LATIN_V5_VERSION, TEXT_OCR_CHECKED_VERSION -> true
+        EMPTY_VERSION, OCR_LATIN_V5_VERSION, TEXT_OCR_CHECKED_VERSION, OCR_OTTOMAN_VERSION -> true
         TEXT_WITHOUT_OCR_VERSION -> !withContext(ioDispatcher) { engine.ocrReady() }
         OCR_DEFAULT_VERSION -> ocrModelsFor(language) == null
         else -> false
       }
-    if (!variantFits || !current) return null
+    if (!current) return null
     return decode(row.json, pageIndex)
+  }
+
+  /**
+   * False when a stored Ottoman page no longer matches the book's trust choice: a layer the gate
+   * rejected was replaced by OCR but is trusted now, or was kept by trust but no longer is.
+   */
+  private suspend fun followsTrustChoice(
+    page: PageText,
+    base: String,
+  ): Boolean {
+    val gate = page.gate ?: return true
+    if (gate.passed) return true
+    val trusted = ottoman?.trustTextLayer?.invoke() ?: false
+    return when (base) {
+      OCR_OTTOMAN_VERSION -> !trusted
+      TEXT_VERSION -> trusted
+      else -> true
+    }
+  }
+
+  private fun isOttomanMode(language: String?): Boolean = ottoman != null && AppLanguages.isOttoman(language)
+
+  /**
+   * The cache variant of Ottoman pages: the id of the recognizer that reads them now, or `none`;
+   * empty for any other page.
+   */
+  private suspend fun ottomanVariant(language: String?): String {
+    val reader = ottoman
+    if (reader == null || !AppLanguages.isOttoman(language)) return ""
+    val id =
+      withContext(ioDispatcher) {
+        if (reader.recognizer.availability() == Availability.Ready) reader.recognizer.version.substringBefore(':') else NO_RECOGNIZER
+      }
+    return OTTOMAN_VARIANT + id
   }
 
   private fun decode(
@@ -276,6 +354,8 @@ class PageTextSource(
     language: String?,
     extraction: Extraction,
   ): Pair<PageText, String> {
+    val reader = ottoman
+    if (reader != null && AppLanguages.isOttoman(language)) return extractOttoman(pageIndex, language, extraction, reader)
     // Two pages on each side let running heads that alternate between left and right pages
     // repeat on three pages.
     val indices = (pageIndex - NEIGHBOR_PAGES..pageIndex + NEIGHBOR_PAGES).filter { it in rendererSizes.indices }
@@ -315,6 +395,129 @@ class PageTextSource(
     // Lines without letters ("* * *", a lone year) stay visible but are not read or translated.
     val empty = ClassifiedPage(emptyList(), classified.furniture + classified.body)
     return textPage(pageIndex, page, empty, PageOrigin.EMPTY) to EMPTY_VERSION
+  }
+
+  /**
+   * A page of an Ottoman book. A text layer with letters is checked by [OttomanTextGate]; it is
+   * kept when it passes or the book trusts its text layer, unless the user asked to recognize the
+   * page again. Otherwise the page image is read by the Ottoman recognizer; without a recognizer
+   * the layer is kept and OCR is suggested. A page without letters that is mostly image (or that
+   * the user asked to recognize again) needs the recognizer, else the Arabic OCR pack is reported
+   * missing.
+   */
+  private suspend fun extractOttoman(
+    pageIndex: Int,
+    language: String?,
+    extraction: Extraction,
+    reader: OttomanPageReader,
+  ): Pair<PageText, String> {
+    val indices = (pageIndex - NEIGHBOR_PAGES..pageIndex + NEIGHBOR_PAGES).filter { it in rendererSizes.indices }
+    val layouts = runInterruptible(ioDispatcher) { engine.watchedPageLayouts(bookFile, indices, nativeCall()) }
+    val page =
+      layouts.getOrNull(indices.indexOf(pageIndex))
+        ?: throw PageExtractionException("page $pageIndex is missing from the extracted layouts")
+    val neighbors = layouts.filter { it !== page }
+    val classified = PageFurniture.classify(page, neighbors, PageOrigin.TEXT, language)
+    val overImage = page.imageCoverage >= SCANNED_IMAGE_COVERAGE
+    val forced = synchronized(lock) { forcedOcr.remove(pageIndex) }
+    val ready = withContext(ioDispatcher) { reader.recognizer.availability() == Availability.Ready }
+    if (classified.body.letterCount() > 0) {
+      val text = textPage(pageIndex, page, classified, PageOrigin.TEXT)
+      val gate = withContext(ioDispatcher) { OttomanTextGate.check(text, overImage, reader.lexiconHitRate()) }
+      if ((gate.passed || reader.trustTextLayer()) && !forced) return text.copy(gate = gate) to TEXT_VERSION
+      if (!ready) return text.copy(gate = gate, ocrRecommended = true) to TEXT_WITHOUT_OCR_VERSION
+      val ocr = ottomanOcrPage(pageIndex, page, extraction, reader)
+      // A recognizer that reads no word loses nothing it could replace: the layer stays.
+      if (!ocr.lines.hasWord()) return text.copy(gate = gate) to TEXT_OCR_CHECKED_VERSION
+      return ocr.copy(gate = gate) to OCR_OTTOMAN_VERSION
+    }
+    if (overImage || forced) {
+      if (!ready) throw MissingPackException(MissingPackKind.OCR, AppLanguages.ocrLanguage(language))
+      return ottomanOcrPage(pageIndex, page, extraction, reader) to OCR_OTTOMAN_VERSION
+    }
+    val empty = ClassifiedPage(emptyList(), classified.furniture + classified.body)
+    return textPage(pageIndex, page, empty, PageOrigin.EMPTY) to EMPTY_VERSION
+  }
+
+  /**
+   * Reads page [pageIndex] from its rendered image with the Ottoman recognizer, on [queue]. The
+   * image is written to a private file for the native reader and removed afterwards. The call is
+   * stopped through its cancel token after its time limit (twice the book OCR limit, scaled by
+   * page size), and then reported as timed out.
+   */
+  private suspend fun ottomanOcrPage(
+    pageIndex: Int,
+    page: RawPageLayout,
+    extraction: Extraction,
+    reader: OttomanPageReader,
+  ): PageText {
+    reportStage(extraction, PageStage.OCR)
+    val renderer = rendererSizes[pageIndex]
+    val size = PageGeometry.ocrRenderSize(renderer, page.imagePxPerPt)
+    val recognized =
+      queue.run(extraction.priority) {
+        markStarted(extraction)
+        val image = withContext(ioDispatcher) { File.createTempFile(OTTOMAN_IMAGE_PREFIX, ".jpg", reader.imageDir.apply { mkdirs() }) }
+        try {
+          val bitmap = render(pageIndex, size.width)
+          val pixels =
+            try {
+              withContext(
+                ioDispatcher,
+              ) { image.outputStream().use { bitmap.compress(Bitmap.CompressFormat.JPEG, OTTOMAN_JPEG_QUALITY, it) } }
+              PixelSize(bitmap.width, bitmap.height)
+            } finally {
+              bitmap.recycle()
+            }
+          val processed = ProcessedPage("$bookId:$pageIndex", image.path, pixels.width, pixels.height, pageIndex)
+          recognizeOttoman(reader, processed, ocrTimeoutFor(OTTOMAN_OCR_TIMEOUT_MS, pixels.width, pixels.height))
+        } finally {
+          withContext(ioDispatcher) { image.delete() }
+        }
+      }
+    val width = recognized.width.toFloat()
+    val height = recognized.height.toFloat()
+    if (width <= 0f || height <= 0f) {
+      throw PageExtractionException(
+        "Ottoman OCR of page $pageIndex has no size",
+        reason = FailureReason.OCR_FAILED,
+      )
+    }
+    return OttomanPageOcr.toPageText(recognized, pageIndex, PageTransform(renderer.widthPt / width, renderer.heightPt / height))
+  }
+
+  private suspend fun recognizeOttoman(
+    reader: OttomanPageReader,
+    page: ProcessedPage,
+    timeoutMs: Long,
+  ): RecognizedPage {
+    val cancel = reader.newCancelToken()
+    val timedOut = AtomicBoolean(false)
+    val watchdog =
+      scope.launch {
+        delay(timeoutMs)
+        timedOut.set(true)
+        cancel.cancel()
+      }
+    val watch = nativeCall()
+    try {
+      return withContext(ioDispatcher) {
+        watch?.started()
+        var completed = false
+        try {
+          reader.recognizer.recognize(page, cancel).also { completed = true }
+        } finally {
+          watch?.ended(completed)
+        }
+      }
+    } catch (e: ScanException) {
+      if (e is ScanException.Cancelled && timedOut.get()) {
+        throw PageExtractionException("Ottoman OCR took longer than $timeoutMs ms", e, FailureReason.OCR_FAILED, timedOut = true)
+      }
+      throw PageExtractionException("Ottoman OCR failed", e, FailureReason.OCR_FAILED)
+    } finally {
+      watchdog.cancel()
+    }
   }
 
   /**
@@ -450,6 +653,22 @@ class PageTextSource(
     const val TEXT_OCR_CHECKED_VERSION = "text-$NORMALIZER_REVISION-ocr-checked"
     const val OCR_MODEL_LATIN_V5 = "latin-v5"
     const val OCR_MODEL_DEFAULT = "default"
+
+    /** A page of an Ottoman book read by the Ottoman recognizer. */
+    const val OCR_OTTOMAN_VERSION = "ocr-$NORMALIZER_REVISION-ota"
+
+    /** Base versions an Ottoman page may be stored under. */
+    private val OTTOMAN_VERSIONS =
+      setOf(TEXT_VERSION, OCR_OTTOMAN_VERSION, TEXT_WITHOUT_OCR_VERSION, TEXT_OCR_CHECKED_VERSION, EMPTY_VERSION)
+
+    /** Separates an Ottoman page's base version from the id of the recognizer choice it was read under. */
+    private const val OTTOMAN_VARIANT = ":ota:"
+    private const val NO_RECOGNIZER = "none"
+    private const val OTTOMAN_IMAGE_PREFIX = "ota-page"
+    private const val OTTOMAN_JPEG_QUALITY = 95
+
+    /** The strip recognizer reads each line on its own, so it gets twice the book OCR limit. */
+    private const val OTTOMAN_OCR_TIMEOUT_MS = 2 * OCR_TIMEOUT_MS
 
     private const val TAG = "PageTextSource"
     private const val NEIGHBOR_PAGES = 2

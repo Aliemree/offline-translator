@@ -1,5 +1,6 @@
 package dev.davidv.translator
 
+import dev.davidv.translator.library.ottoman.OttomanPacks
 import dev.davidv.translator.library.scan.lexicon.TurkishWordListPack
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -59,13 +60,23 @@ class PackDigestTableTest {
     return seen
   }
 
+  /**
+   * The app's own release files: the Turkish word list and every published Ottoman pack file. Only
+   * the project's release URL prefix is accepted here.
+   */
+  private val appOwnedFiles: List<Pair<String, Long>> =
+    listOf(TurkishWordListPack.URL to TurkishWordListPack.SIZE_BYTES) +
+      OttomanPacks.RELEASED_FILES.map { it.url to it.sizeBytes }
+
   @Test
   fun everyTableEntryExistsInCatalogWithSameSize() {
     assertTrue(rows.isNotEmpty())
+    val owned = appOwnedFiles.toMap()
     for (row in rows) {
       val url = row["url"]!!.jsonPrimitive.content
-      if (url.startsWith(APP_RELEASES)) continue
-      assertEquals(url, catalogSizes[url], row["sizeBytes"]!!.jsonPrimitive.long)
+      val size = row["sizeBytes"]!!.jsonPrimitive.long
+      val expected = catalogSizes[url] ?: owned[url]
+      assertEquals("$url is neither in the catalog nor an app-owned release file", expected, size)
     }
   }
 
@@ -75,9 +86,41 @@ class PackDigestTableTest {
   fun appReleaseEntriesAreTheAppsOwnPacks() {
     val releaseRows = rows.filter { it["url"]!!.jsonPrimitive.content.startsWith(APP_RELEASES) }
     assertEquals(
-      listOf(TurkishWordListPack.URL to TurkishWordListPack.SIZE_BYTES),
+      appOwnedFiles.sortedBy { it.first },
       releaseRows.map { it["url"]!!.jsonPrimitive.content to it["sizeBytes"]!!.jsonPrimitive.long },
     )
+  }
+
+  @Test
+  fun appOwnedOttomanPackUrlsWhitelisted() {
+    assertEquals(APP_RELEASES, OttomanPacks.RELEASES)
+    for ((url, size) in appOwnedFiles) {
+      assertTrue(url, url.startsWith(APP_RELEASES))
+      assertTrue(url, url !in catalogSizes)
+      assertTrue(url, size > 0)
+    }
+    // A table row outside the catalog must be on the app-owned list.
+    val owned = appOwnedFiles.map { it.first }.toSet()
+    for (row in rows) {
+      val url = row["url"]!!.jsonPrimitive.content
+      assertTrue(url, url in catalogSizes || url in owned)
+    }
+  }
+
+  @Test
+  fun coversArabicOcrPack() {
+    val table = PackDigests.parse(tableJson)
+    for (id in closure(listOf(OttomanPacks.CATALOG_ARABIC_PACK_ID))) {
+      for (file in (packs[id]!!.jsonObject["files"] as JsonArray).map { it.jsonObject }) {
+        val url = file["url"]!!.jsonPrimitive.content
+        assertTrue("$id: $url", table.expected(url, file["sizeBytes"]!!.jsonPrimitive.long) != null)
+      }
+    }
+    val arabic =
+      (packs[OttomanPacks.CATALOG_ARABIC_PACK_ID]!!.jsonObject["files"] as JsonArray).map {
+        it.jsonObject["sizeBytes"]!!.jsonPrimitive.long
+      }
+    assertEquals(listOf(2_178_136L, 2_369L), arabic)
   }
 
   private companion object {

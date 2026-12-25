@@ -1,0 +1,162 @@
+package dev.davidv.translator.library.ottoman
+
+import dev.davidv.translator.library.scan.recognize.Availability
+import dev.davidv.translator.library.scan.recognize.ProcessedPage
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import uniffi.bindings.CancelToken
+import uniffi.bindings.NoHandle
+import uniffi.bindings.OtaOcrModels
+import uniffi.bindings.RecognizedPage
+import uniffi.bindings.ScanException
+import java.io.File
+
+class OttomanPacksTest {
+  @get:Rule
+  val tmp = TemporaryFolder()
+
+  private val catalogArabic = OtaOcrModels("/c/det.mnn", "/c/arabic_rec.mnn", "/c/arabic_keys.txt")
+
+  private fun installFineTuned(base: File) {
+    val dir = OttomanPacks.packDir(base, OttomanPacks.REC_PACK_ID).apply { mkdirs() }
+    File(dir, OttomanPacks.RECOGNIZER_FILE).writeBytes(ByteArray(10))
+    File(dir, OttomanPacks.KEYS_FILE).writeText("ا\nب\n")
+  }
+
+  @Test
+  fun fineTunedPackPreferredOverCatalogArabic() {
+    val base = tmp.newFolder()
+    installFineTuned(base)
+
+    val choice = OttomanPacks.recognizer(base, { catalogArabic })!!
+
+    assertEquals(OttomanPacks.FINE_TUNED_ID, choice.id)
+    val dir = File(base, "okumahane/ota/okumahane-ota-rec-v1")
+    assertEquals(File(dir, OttomanPacks.RECOGNIZER_FILE).absolutePath, choice.models.recognizer)
+    assertEquals(File(dir, OttomanPacks.KEYS_FILE).absolutePath, choice.models.keys)
+    assertEquals(catalogArabic.detector, choice.models.detector)
+  }
+
+  @Test
+  fun catalogArabicWhenNoFineTuned() {
+    val choice = OttomanPacks.recognizer(tmp.newFolder(), { catalogArabic })!!
+
+    assertEquals(OttomanPacks.ARABIC_V5_ID, choice.id)
+    assertEquals(catalogArabic, choice.models)
+  }
+
+  @Test
+  fun incompleteFineTunedPackFallsBackToCatalogArabic() {
+    val base = tmp.newFolder()
+    val dir = OttomanPacks.packDir(base, OttomanPacks.REC_PACK_ID).apply { mkdirs() }
+    File(dir, OttomanPacks.RECOGNIZER_FILE).writeBytes(ByteArray(10))
+
+    assertEquals(OttomanPacks.ARABIC_V5_ID, OttomanPacks.recognizer(base, { catalogArabic })!!.id)
+  }
+
+  @Test
+  fun noneWhenNothingInstalled() {
+    val base = tmp.newFolder()
+    assertNull(OttomanPacks.recognizer(base, { null }))
+    // A fine-tuned recognizer without any detector cannot run either.
+    installFineTuned(base)
+    assertNull(OttomanPacks.recognizer(base, { null }))
+  }
+
+  @Test
+  fun catalogArabicNeedsEveryFileAtItsCatalogSize() {
+    val base = tmp.newFolder()
+
+    fun put(
+      path: String,
+      size: Int,
+    ) = File(base, path).apply { parentFile!!.mkdirs() }.writeBytes(ByteArray(size))
+
+    assertNull(OttomanPacks.catalogArabic(INDEX, base))
+    put("ppocr/PP-OCRv5/det.mnn", 4)
+    put("ppocr/PP-OCRv5/arabic_rec.mnn", 6)
+    assertNull(OttomanPacks.catalogArabic(INDEX, base))
+    put("ppocr/PP-OCRv5/arabic_keys.txt", 2)
+    assertNull("a short download is not installed", OttomanPacks.catalogArabic(INDEX, base))
+    put("ppocr/PP-OCRv5/arabic_keys.txt", 3)
+
+    val models = OttomanPacks.catalogArabic(INDEX, base)!!
+    assertEquals(File(base, "ppocr/PP-OCRv5/det.mnn").absolutePath, models.detector)
+    assertEquals(File(base, "ppocr/PP-OCRv5/arabic_rec.mnn").absolutePath, models.recognizer)
+    assertEquals(File(base, "ppocr/PP-OCRv5/arabic_keys.txt").absolutePath, models.keys)
+    assertNull(OttomanPacks.catalogArabic("not json", base))
+  }
+
+  @Test
+  fun noOttomanPackIsOfferedBeforeItsRelease() {
+    assertTrue(OttomanPacks.RELEASED_FILES.isEmpty())
+    for (file in OttomanPacks.RELEASED_FILES) assertTrue(file.url.startsWith(OttomanPacks.RELEASES))
+  }
+
+  @Test
+  fun recognizerNeedsTheArabicPackWithoutAChoice() {
+    val recognizer = OttomanPrintedRecognizer(choice = { null }, arabicPackBytes = { 2_180_505L })
+
+    assertEquals("ottoman-print", recognizer.id)
+    assertEquals(
+      Availability.NeedsPack("ocr-ppocr-arabic", 2_180_505L),
+      recognizer.availability(),
+    )
+    try {
+      runBlocking { recognizer.recognize(ProcessedPage("p", "/x.jpg", 1, 1), FakeToken()) }
+      fail("recognition without a recognizer must fail")
+    } catch (e: ScanException) {
+      // Expected: nothing to read the page with.
+    }
+  }
+
+  @Test
+  fun recognizerVersionNamesChoiceAndRecognizerSize() {
+    val rec = tmp.newFile("rec.mnn").apply { writeBytes(ByteArray(1234)) }
+    val choice = RecognizerChoice(OtaOcrModels("/det.mnn", rec.absolutePath, "/keys.txt"), OttomanPacks.ARABIC_V5_ID)
+    var called: Triple<OtaOcrModels, String, String>? = null
+    val recognizer =
+      OttomanPrintedRecognizer(
+        choice = { choice },
+        arabicPackBytes = { 0L },
+        native = { models, path, id, _ ->
+          called = Triple(models, path, id)
+          RecognizedPage(id, "ota-strip-1:rec", 10u, 10u, emptyList())
+        },
+      )
+
+    assertEquals("arabic-v5:1234", recognizer.version)
+    assertEquals(Availability.Ready, recognizer.availability())
+    val page = runBlocking { recognizer.recognize(ProcessedPage("p", "/x.jpg", 10, 10), FakeToken()) }
+    assertEquals(Triple(choice.models, "/x.jpg", "ottoman-print"), called)
+    // The stored version names the model that read the page, as the reader's cache key does.
+    assertEquals("arabic-v5:1234", page.recognizerVersion)
+  }
+
+  private class FakeToken : CancelToken(NoHandle) {
+    override fun cancel() = Unit
+
+    override fun isCancelled(): Boolean = false
+  }
+
+  private companion object {
+    val INDEX =
+      """
+      {"packs": {
+        "ocr-ppocr-detector": {"files": [
+          {"name": "det.mnn", "sizeBytes": 4, "installPath": "ppocr/PP-OCRv5/det.mnn", "url": "https://x/det.mnn", "role": "detector", "priority": 0}
+        ]},
+        "ocr-ppocr-arabic": {"files": [
+          {"name": "arabic_rec.mnn", "sizeBytes": 6, "installPath": "ppocr/PP-OCRv5/arabic_rec.mnn", "url": "https://x/rec", "role": "recognizer", "priority": 0},
+          {"name": "arabic_keys.txt", "sizeBytes": 3, "installPath": "ppocr/PP-OCRv5/arabic_keys.txt", "url": "https://x/keys", "role": "keys", "priority": 0}
+        ], "dependsOn": ["ocr-ppocr-detector"]}
+      }}
+      """.trimIndent()
+  }
+}

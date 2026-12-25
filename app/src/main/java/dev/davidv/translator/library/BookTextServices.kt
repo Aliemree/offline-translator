@@ -1,5 +1,6 @@
 package dev.davidv.translator.library
 
+import android.database.sqlite.SQLiteException
 import android.util.Log
 import dev.davidv.translator.library.data.BookEntity
 import dev.davidv.translator.library.data.BookOrigin
@@ -7,6 +8,7 @@ import dev.davidv.translator.library.data.BookSettingsDao
 import dev.davidv.translator.library.data.PageTextDao
 import dev.davidv.translator.library.data.SegmentTranslationDao
 import dev.davidv.translator.library.ottoman.OttomanDetector
+import dev.davidv.translator.library.ottoman.OttomanPageReader
 import dev.davidv.translator.library.pdf.DocumentKeeper
 import dev.davidv.translator.library.pdf.DocumentUnavailableException
 import dev.davidv.translator.library.pdf.PdfDocumentHandle
@@ -14,6 +16,7 @@ import dev.davidv.translator.library.pdf.SharedDocuments
 import dev.davidv.translator.library.reader.TocModel
 import dev.davidv.translator.library.reader.buildToc
 import dev.davidv.translator.library.reader.unavailableToc
+import dev.davidv.translator.library.scan.recognize.PageRecognizer
 import dev.davidv.translator.library.scan.recognize.PrintedRecognizer
 import dev.davidv.translator.library.scan.recognize.ScanOriginMeta
 import dev.davidv.translator.library.scan.recognize.recognizerVersionOf
@@ -43,6 +46,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
+import uniffi.bindings.CancelToken
 import java.io.File
 import java.util.concurrent.CopyOnWriteArrayList
 
@@ -51,6 +55,10 @@ import java.util.concurrent.CopyOnWriteArrayList
  * queue, one open document per book ([documents]) and one [PageTextSource] and
  * [TranslationRepository] per book, so no screen builds its own and two heavy jobs never run
  * together.
+ *
+ * With [ottomanRecognizer] and [ottomanImageDir], pages of books in Ottoman Turkish go through the
+ * text-layer gate and the Ottoman recognizer (see [PageTextSource]); the book's trust choice is
+ * read from its settings.
  */
 class BookTextServices(
   private val library: LibraryRepository,
@@ -65,6 +73,9 @@ class BookTextServices(
   val heavyWork: HeavyWorkQueue = HeavyWorkQueue(),
   private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
   private val openGuard: OpenGuard? = null,
+  private val ottomanRecognizer: PageRecognizer? = null,
+  private val ottomanImageDir: File? = null,
+  private val newCancelToken: () -> CancelToken = { CancelToken() },
 ) {
   val documents = SharedDocuments(library::open)
 
@@ -349,8 +360,29 @@ class BookTextServices(
       textLayerAuthoritative = BookOrigin.of(book.origin) != BookOrigin.IMPORTED,
       catalogTextLayer = catalogTextLayer(book),
       openGuard = openGuard,
+      ottoman = ottomanReader(bookId),
     )
   }
+
+  private fun ottomanReader(bookId: String): OttomanPageReader? {
+    val recognizer = ottomanRecognizer ?: return null
+    val imageDir = ottomanImageDir ?: return null
+    return OttomanPageReader(
+      recognizer = recognizer,
+      trustTextLayer = { trustsTextLayer(bookId) },
+      imageDir = imageDir,
+      newCancelToken = newCancelToken,
+    )
+  }
+
+  /** The book's choice to keep text layers the gate rejects; an unreadable setting counts as no. */
+  private suspend fun trustsTextLayer(bookId: String): Boolean =
+    try {
+      withContext(ioDispatcher) { bookSettingsDao.get(bookId)?.trustTextLayer == true }
+    } catch (e: SQLiteException) {
+      Log.w(TAG, "Text layer choice of book $bookId could not be read", e)
+      false
+    }
 
   /**
    * Which pages of [book] carry a text layer read by the catalog recognizer, from its scan origin

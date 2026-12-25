@@ -7,7 +7,13 @@ import dev.davidv.translator.library.data.BookEntity
 import dev.davidv.translator.library.data.OkumaHaneDatabase
 import dev.davidv.translator.library.data.PageTextDao
 import dev.davidv.translator.library.data.PageTextEntity
+import dev.davidv.translator.library.ottoman.AppLanguages
+import dev.davidv.translator.library.ottoman.OttomanPageReader
 import dev.davidv.translator.library.pdf.PdfPageSize
+import dev.davidv.translator.library.scan.recognize.Availability
+import dev.davidv.translator.library.scan.recognize.PageRecognizer
+import dev.davidv.translator.library.scan.recognize.ProcessedPage
+import dev.davidv.translator.library.scan.testing.FakeCancelToken
 import dev.davidv.translator.library.translate.HeavyWorkQueue
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -28,9 +34,19 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
+import uniffi.bindings.CancelToken
+import uniffi.bindings.RecognizedLine
+import uniffi.bindings.RecognizedPage
+import uniffi.bindings.RecognizedWord
+import uniffi.bindings.TextDirection
+import uniffi.bindings.WordLevel
+import uniffi.translator_align.DocumentPoint
+import uniffi.translator_align.DocumentQuad
 import java.io.File
 import java.util.Collections
 import kotlin.math.roundToInt
@@ -64,8 +80,10 @@ class PageTextSourceTest {
     sizes: List<PdfPageSize> = List(5) { A4 },
     authoritative: Boolean = false,
     catalogLayer: Boolean = false,
+    ottoman: OttomanPageReader? = null,
+    bookId: String = BOOK,
   ) = PageTextSource(
-    bookId = BOOK,
+    bookId = bookId,
     bookFile = File("$BOOK.pdf"),
     rendererSizes = sizes,
     engine = engine,
@@ -81,6 +99,7 @@ class PageTextSourceTest {
     scope = scope,
     textLayerAuthoritative = authoritative,
     catalogTextLayer = { catalogLayer },
+    ottoman = ottoman,
   )
 
   /** A line of [text] at ([x], [y]) in points, 6 pt per character and 12 pt high. */
@@ -733,6 +752,222 @@ class PageTextSourceTest {
     assertEquals(PageOrigin.TEXT, page.origin)
     assertEquals("كتاب سنة 1290", page.lines.single().text)
     assertTrue(engine.ocrCalls.isEmpty())
+  }
+
+  /** Reads every page as two Ottoman words; [ready] false asks for the Arabic OCR pack. */
+  private class FakeOttomanRecognizer : PageRecognizer {
+    @Volatile var ready = true
+    val calls: MutableList<ProcessedPage> = Collections.synchronizedList(mutableListOf())
+
+    override val id: String = "ottoman-print"
+    override val version: String = "arabic-v5:2178136"
+
+    override fun availability(): Availability = if (ready) Availability.Ready else Availability.NeedsPack("ocr-ppocr-arabic", 7L)
+
+    override suspend fun recognize(
+      page: ProcessedPage,
+      cancel: CancelToken,
+    ): RecognizedPage {
+      assertTrue("the page image is on disk while it is read", File(page.path).isFile)
+      calls += page
+      val w = page.width.toFloat()
+
+      fun quad(
+        l: Float,
+        r: Float,
+      ) = DocumentQuad(DocumentPoint(l, 100f), DocumentPoint(r, 100f), DocumentPoint(r, 160f), DocumentPoint(l, 160f))
+      val words =
+        listOf(
+          RecognizedWord("دولت", quad(0.7f * w, 0.9f * w), 0.95f, WordLevel.OK),
+          RecognizedWord("عثمانیه", quad(0.3f * w, 0.65f * w), 0.6f, WordLevel.CHECK),
+        )
+      val line = RecognizedLine(words, TextDirection.RTL, "Arab", 0.6f, quad(0.3f * w, 0.9f * w))
+      return RecognizedPage(id, version, page.width.toUInt(), page.height.toUInt(), listOf(line))
+    }
+  }
+
+  @get:Rule
+  val tmp = TemporaryFolder()
+
+  private val ottomanRecognizer = FakeOttomanRecognizer()
+
+  @Volatile private var trustTextLayer = false
+
+  private fun ottomanReader() =
+    OttomanPageReader(
+      recognizer = ottomanRecognizer,
+      trustTextLayer = { trustTextLayer },
+      imageDir = tmp.root,
+      newCancelToken = { FakeCancelToken() },
+    )
+
+  private val ottomanLines =
+    listOf(
+      "دولت عثمانیه هر نه صورتله اولور ایسه اولسون",
+      "هیچ بر وقتده تفریقی قابل اولمیان ممالک",
+      "و اقطاع حاضره سی ایله بر کل اولوب",
+    )
+
+  private fun ottomanTextPage(
+    index: Int,
+    texts: List<String> = ottomanLines,
+    imageCoverage: Float = 0f,
+  ) {
+    engine.layouts[index] =
+      layout(
+        index,
+        texts.mapIndexed {
+            i,
+            text,
+          ->
+          line(text, y = 200f + i * 14f)
+        },
+        imageCoverage, imagePxPerPt = 300f / 72f,
+      )
+  }
+
+  @Test
+  fun ottomanGateFailRoutesToOcr() {
+    // An earlier OCR's Latin guess over the page image: the gate rejects it.
+    ottomanTextPage(0, listOf("Devlet-i Aliyye hiçbir zaman ayrılmaz bir bütündür ve okunur."), imageCoverage = 0.9f)
+
+    val page = pageText(source(List(1) { A4 }, ottoman = ottomanReader()), 0, AppLanguages.OTTOMAN)
+
+    assertEquals(PageOrigin.OCR, page.origin)
+    assertEquals(1, ottomanRecognizer.calls.size)
+    assertTrue(engine.ocrCalls.isEmpty())
+    assertEquals(false, page.gate!!.passed)
+    assertEquals("دولت عثمانیه", page.lines.single().text)
+    assertEquals(listOf("OK", "CHECK"), page.wordLevels!!.map { it.level })
+    assertEquals("ota:arabic-v5", page.ocrModel)
+    assertTrue("the page image is removed after reading", tmp.root.listFiles()!!.isEmpty())
+  }
+
+  @Test
+  fun trustTextLayerSkipsGate() {
+    ottomanTextPage(0, listOf("Devlet-i Aliyye hiçbir zaman ayrılmaz bir bütündür ve okunur."), imageCoverage = 0.9f)
+    trustTextLayer = true
+
+    val page = pageText(source(List(1) { A4 }, ottoman = ottomanReader()), 0, AppLanguages.OTTOMAN)
+
+    assertEquals(PageOrigin.TEXT, page.origin)
+    assertTrue(ottomanRecognizer.calls.isEmpty())
+    assertEquals(false, page.gate!!.passed)
+  }
+
+  @Test
+  fun ottomanTextLayerPassingGateIsKept() {
+    ottomanTextPage(0)
+
+    val page = pageText(source(List(1) { A4 }, ottoman = ottomanReader()), 0, AppLanguages.OTTOMAN)
+
+    assertEquals(PageOrigin.TEXT, page.origin)
+    assertTrue(page.gate!!.passed)
+    assertTrue(ottomanRecognizer.calls.isEmpty())
+  }
+
+  @Test
+  fun ottomanImagePageUsesOttomanRecognizer() {
+    engine.layouts[0] = layout(0, emptyList(), imageCoverage = 0.95f, imagePxPerPt = 300f / 72f)
+
+    val page = pageText(source(List(1) { A4 }, ottoman = ottomanReader()), 0, AppLanguages.OTTOMAN)
+
+    assertEquals(PageOrigin.OCR, page.origin)
+    assertEquals(1, ottomanRecognizer.calls.size)
+    assertTrue(engine.ocrCalls.isEmpty())
+    assertNull(page.gate)
+    // Boxes are in PDF points of the rendered page.
+    val line = page.lines.single()
+    assertEquals(0.3f * A4.widthPt, line.rect.left, 1f)
+    assertEquals(0.9f * A4.widthPt, line.rect.right, 1f)
+  }
+
+  @Test
+  fun ottomanImagePageWithoutRecognizerAsksForTheArabicOcrPack() {
+    engine.layouts[0] = layout(0, emptyList(), imageCoverage = 0.95f)
+    ottomanRecognizer.ready = false
+
+    try {
+      pageText(source(List(1) { A4 }, ottoman = ottomanReader()), 0, AppLanguages.OTTOMAN)
+      fail("an image page without the Arabic recognizer must ask for its pack")
+    } catch (e: MissingPackException) {
+      assertEquals(MissingPackKind.OCR, e.kind)
+      assertEquals("ar", e.sourceLanguage)
+    }
+    assertTrue(ottomanRecognizer.calls.isEmpty())
+  }
+
+  @Test
+  fun gateFailWithoutRecognizerKeepsLayerAndSuggestsOcr() {
+    ottomanTextPage(0, listOf("Devlet-i Aliyye hiçbir zaman ayrılmaz bir bütündür ve okunur."), imageCoverage = 0.9f)
+    ottomanRecognizer.ready = false
+    val source = source(List(1) { A4 }, ottoman = ottomanReader())
+
+    val kept = pageText(source, 0, AppLanguages.OTTOMAN)
+    assertEquals(PageOrigin.TEXT, kept.origin)
+    assertTrue(kept.ocrRecommended)
+    assertEquals(false, kept.gate!!.passed)
+
+    // Once the recognizer is installed the stored layer is not reused.
+    ottomanRecognizer.ready = true
+    assertEquals(PageOrigin.OCR, pageText(source, 0, AppLanguages.OTTOMAN).origin)
+  }
+
+  @Test
+  fun recognizeAgainForcesOcr() {
+    ottomanTextPage(0)
+    val source = source(List(1) { A4 }, ottoman = ottomanReader())
+    assertEquals(PageOrigin.TEXT, pageText(source, 0, AppLanguages.OTTOMAN).origin)
+
+    runBlocking { source.recognizeAgain(0) }
+    val again = pageText(source, 0, AppLanguages.OTTOMAN)
+
+    assertEquals(PageOrigin.OCR, again.origin)
+    assertTrue(again.gate!!.passed)
+    assertEquals(1, ottomanRecognizer.calls.size)
+    // The new reading is cached: the next visit does not read the page again.
+    assertEquals(PageOrigin.OCR, pageText(source, 0, AppLanguages.OTTOMAN).origin)
+    assertEquals(1, ottomanRecognizer.calls.size)
+  }
+
+  @Test
+  fun trustChoiceChangesCachedOttomanPage() {
+    ottomanTextPage(0, listOf("Devlet-i Aliyye hiçbir zaman ayrılmaz bir bütündür ve okunur."), imageCoverage = 0.9f)
+    val source = source(List(1) { A4 }, ottoman = ottomanReader())
+    assertEquals(PageOrigin.OCR, pageText(source, 0, AppLanguages.OTTOMAN).origin)
+
+    trustTextLayer = true
+    assertEquals(PageOrigin.TEXT, pageText(source, 0, AppLanguages.OTTOMAN).origin)
+
+    trustTextLayer = false
+    assertEquals(PageOrigin.OCR, pageText(source, 0, AppLanguages.OTTOMAN).origin)
+    assertEquals(2, ottomanRecognizer.calls.size)
+  }
+
+  @Test
+  fun nonOttomanBookUnchanged() {
+    val other = "book-2"
+    runBlocking { db.bookDao().insert(BookEntity(other, "Kitap", "$other.pdf", "sha-2", 1, 5, 0, null, null)) }
+    textBook(2)
+    engine.layouts[2] = layout(2, emptyList(), imageCoverage = 0.95f, imagePxPerPt = 300f / 72f)
+    engine.ocrResult = { ocrLines() }
+
+    fun run(
+      bookId: String,
+      ottoman: OttomanPageReader?,
+    ): List<Any> {
+      engine.layoutCalls.clear()
+      engine.ocrCalls.clear()
+      val source = source(List(3) { A4 }, ottoman = ottoman, bookId = bookId)
+      val texts = listOf(pageText(source, 0, "tr"), pageText(source, 2, "de"), pageText(source, 0, "tr"), pageText(source, 1, null))
+      return listOf(engine.layoutCalls.toList(), engine.ocrCalls.toList(), texts)
+    }
+
+    val without = run(BOOK, null)
+    val with = run(other, ottomanReader())
+
+    assertEquals(without, with)
+    assertTrue(ottomanRecognizer.calls.isEmpty())
   }
 
   private companion object {

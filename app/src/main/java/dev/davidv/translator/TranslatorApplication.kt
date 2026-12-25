@@ -54,6 +54,8 @@ import dev.davidv.translator.library.narration.audio.AudioSinkFactory
 import dev.davidv.translator.library.narration.audio.AudioTrackSink
 import dev.davidv.translator.library.ottoman.AppLanguages
 import dev.davidv.translator.library.ottoman.OttomanDetector
+import dev.davidv.translator.library.ottoman.OttomanPacks
+import dev.davidv.translator.library.ottoman.OttomanPrintedRecognizer
 import dev.davidv.translator.library.pdf.AndroidPdfOpener
 import dev.davidv.translator.library.pdf.nativeDocumentTitle
 import dev.davidv.translator.library.scan.engine.DelegatingScanEngine
@@ -91,6 +93,7 @@ import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import uniffi.bindings.OtaOcrModels
 import uniffi.bindings.WordList
 import uniffi.bindings.detectOttoman
 import java.io.File
@@ -281,6 +284,27 @@ class TranslatorApplication :
   fun ocrQualityModels(): OcrModelPaths? =
     qualityModels.get(Unit) { OcrQualityPack.models(catalogRepository.currentIndexJson(), File(catalogRepository.catalog.value.baseDir)) }
 
+  // The catalog's Arabic recognizer is looked up again only after a catalog publish or a pack file change.
+  private val catalogArabicModels by lazy { RevisionCache<Unit, OtaOcrModels?> { catalogRepository.revision } }
+
+  /**
+   * Printed Ottoman recognition for the reader: the fine-tuned pack under the app's files when
+   * installed, otherwise the catalog's Arabic recognizer; see [OttomanPacks.recognizer].
+   */
+  private val ottomanRecognizer: OttomanPrintedRecognizer by lazy {
+    OttomanPrintedRecognizer(
+      choice = {
+        OttomanPacks.recognizer(filesDir, {
+          catalogArabicModels.get(Unit) {
+            OttomanPacks.catalogArabic(catalogRepository.currentIndexJson(), File(catalogRepository.catalog.value.baseDir))
+          }
+        })
+      },
+      arabicPackBytes = { OttomanPacks.catalogArabicBytes(catalogRepository.currentIndexJson()) },
+      governed = { call -> engineGovernor.use(HeavyEngine.OCR) { call() } },
+    )
+  }
+
   /** App-private scratch files under `cacheDir/okumahane-tmp`; leftovers are swept at startup. */
   val tempFiles: TempFileJanitor by lazy { TempFileJanitor(File(cacheDir, "okumahane-tmp")) }
 
@@ -461,6 +485,9 @@ class TranslatorApplication :
         scope = appScope,
         ottomanDetector = OttomanDetector { text -> detectOttoman(text).label },
         openGuard = openGuard,
+        ottomanRecognizer = ottomanRecognizer,
+        // Page images for the Ottoman recognizer live with the other scratch files, so a leftover is swept.
+        ottomanImageDir = File(cacheDir, "okumahane-tmp"),
       )
     val session =
       NarrationSession(
