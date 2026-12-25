@@ -148,12 +148,14 @@ fun OttomanText(
           shown.symbolAt.forEachIndexed { i, at ->
             val markColor = colors[shown.kept[i]] ?: return@forEachIndexed
             val box = result.getBoundingBox(at)
-            val pad = 1.5.dp.toPx()
+            // At least as wide as high, so a narrow "!" gets a round badge like "?".
+            val height = box.height * BADGE_HEIGHT
+            val width = maxOf(box.width + 2 * 1.5.dp.toPx(), height)
             drawRoundRect(
               color = markColor,
-              topLeft = Offset(box.left - pad, box.top + box.height * BADGE_TOP),
-              size = Size(box.width + 2 * pad, box.height * BADGE_HEIGHT),
-              cornerRadius = CornerRadius(box.width),
+              topLeft = Offset(box.center.x - width / 2, box.top + box.height * BADGE_TOP),
+              size = Size(width, height),
+              cornerRadius = CornerRadius(height / 2),
             )
           }
           shown.ranges.forEachIndexed { i, range ->
