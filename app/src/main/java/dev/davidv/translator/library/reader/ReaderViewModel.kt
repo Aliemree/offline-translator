@@ -118,6 +118,7 @@ class ReaderViewModel(
   private val persistScope: CoroutineScope = ProcessLifecycleOwner.get().lifecycleScope,
   private val openGuard: OpenGuard? = null,
   private val reviewSessionExists: suspend (sessionId: String) -> Boolean = { false },
+  private val loadToc: (suspend (bookId: String, pageCount: Int) -> TocModel)? = null,
 ) : ViewModel() {
   private val _state = MutableStateFlow<ReaderUiState>(ReaderUiState.Loading)
   val state: StateFlow<ReaderUiState> = _state.asStateFlow()
@@ -138,6 +139,15 @@ class ReaderViewModel(
 
   /** Boxes the reader should scroll into view, such as the first box of a sentence chosen in the pane. */
   val focusRequests: Flow<FocusTarget> = focuses.receiveAsFlow()
+
+  private val _toc = MutableStateFlow<TocModel?>(null)
+
+  /**
+   * The table of contents of the open document, null until it is known. A book whose outline is
+   * missing or cannot be read gets page ranges, so the contents sheet always has rows.
+   */
+  val toc: StateFlow<TocModel?> = _toc.asStateFlow()
+  private var tocJob: Job? = null
 
   /** Set only while [state] is Ready; the lease is released in [onCleared]. */
   @Volatile
@@ -227,6 +237,7 @@ class ReaderViewModel(
       handle.close()
       throw e
     }
+    loadTableOfContents(handle.pageCount)
     viewModelScope.launch {
       repository.observeBookmarks(bookId).collect { rows ->
         val pages = rows.map { it.pageIndex }.toSet()
@@ -242,6 +253,37 @@ class ReaderViewModel(
         // Compared with the revision on screen, so a replacement made while the book opened counts.
         .collect { revision -> if ((_state.value as? ReaderUiState.Ready)?.revision != revision) reopen() }
     }
+  }
+
+  /**
+   * Reads the table of contents for a document of [pageCount] pages, replacing a read still running
+   * for an older file. The outline is read off the main thread by [loadToc]; any failure falls
+   * back to page ranges.
+   */
+  private fun loadTableOfContents(pageCount: Int) {
+    tocJob?.cancel()
+    tocJob =
+      viewModelScope.launch {
+        val model =
+          try {
+            loadToc?.invoke(bookId, pageCount)
+          } catch (e: CancellationException) {
+            throw e
+          } catch (e: Exception) {
+            Log.w(TAG, "Table of contents could not be read", e)
+            null
+          }
+        _toc.value = model ?: buildToc(emptyList(), pageCount)
+      }
+  }
+
+  /**
+   * The contents sheet was opened. Page ranges shown because the outline could not be read in
+   * time are read again, so a book whose engine was busy at opening still gets its chapters.
+   */
+  fun onTocOpened() {
+    val count = document?.pageCount ?: return
+    if (_toc.value is TocModel.PageRanges && tocJob?.isActive != true) loadTableOfContents(count)
   }
 
   /** The handwriting note data of [book]; null for a book not read from handwriting. */
@@ -314,6 +356,7 @@ class ReaderViewModel(
         )
       }
       persistScope.launch { write(page to offset) }
+      loadTableOfContents(handle.pageCount)
     } catch (e: Throwable) {
       if (document === handle) document = old
       handle.close()
@@ -457,6 +500,7 @@ class ReaderViewModel(
             createSavedStateHandle(),
             openGuard = app.openGuard,
             reviewSessionExists = { id -> app.scanRepository.session(id) != null },
+            loadToc = { id, pages -> app.bookText.tableOfContents(id, pages) },
           )
         }
       }

@@ -74,6 +74,7 @@ import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogWindowProvider
@@ -108,11 +109,12 @@ private val COMPACT_TOP_BAR_WIDTH = 600.dp
 
 /**
  * Reader for one book: the zoomable document beside or above the text pane ([ReaderLayout]), page
- * indicator, view selector with the book language choice, go-to-page dialog, bookmarks and night
- * mode. The position is flushed when the screen stops, so leaving the app never loses it, and
- * [onStopReading] runs then too (not for a configuration change such as rotation), so the app
- * can give back memory held for the book. Below [COMPACT_TOP_BAR_WIDTH] the bookmark list, fit
- * mode and night mode move into an overflow menu, so the top bar fits a phone.
+ * indicator, view selector with the book language choice, go-to-page dialog, contents ([TocSheet],
+ * with the chapter being read under the title), bookmarks and night mode. The position is flushed
+ * when the screen stops, so leaving the app never loses it, and [onStopReading] runs then too
+ * (not for a configuration change such as rotation), so the app can give back memory held for the
+ * book. Below [COMPACT_TOP_BAR_WIDTH] the contents, bookmark list, fit mode and night mode move
+ * into an overflow menu, so the top bar fits a phone.
  *
  * [textViewModel] supplies the pane's view model once the book is open, starting on the page the
  * reader opens on; a null result shows the page alone, without the pane or the view selector. The pane follows the reader's page and its
@@ -161,6 +163,8 @@ fun ReaderScreen(
   var showGoTo by rememberSaveable { mutableStateOf(false) }
   var showBookmarks by rememberSaveable { mutableStateOf(false) }
   var showLanguages by rememberSaveable { mutableStateOf(false) }
+  var showToc by rememberSaveable { mutableStateOf(false) }
+  val toc by viewModel.toc.collectAsStateWithLifecycle()
   val stopReading by rememberUpdatedState(onStopReading)
   val activity = LocalContext.current.findActivity()
   LifecycleEventEffect(Lifecycle.Event.ON_STOP) {
@@ -276,7 +280,7 @@ fun ReaderScreen(
       topBar = {
         TopAppBar(
           title = {
-            if (ready != null) Text(ready.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (ready != null) ReaderTitle(ready.title, chapterAt(toc, currentPage))
           },
           navigationIcon = {
             IconButton(onClick = leave) {
@@ -304,6 +308,10 @@ fun ReaderScreen(
                 bookmarked = currentPage in ready.bookmarks,
                 onToggleBookmark = { viewModel.toggleBookmark(currentPage) },
                 onShowBookmarks = { showBookmarks = true },
+                onShowToc = {
+                  viewModel.onTocOpened()
+                  showToc = true
+                },
                 onToggleNight = viewModel::toggleNightMode,
                 onToggleFit = viewModel::toggleFitMode,
               )
@@ -433,6 +441,21 @@ fun ReaderScreen(
       onDismiss = { showLanguages = false },
       currentLanguage = settings?.sourceLanguage,
       currentTranslate = settings?.translate ?: true,
+    )
+  }
+  val contents = toc
+  if (ready != null && showToc && contents != null) {
+    // A jump from the contents is the user's own page change: following narration stops and the
+    // narration bar offers to follow again, as for a bookmark or the go-to-page dialog.
+    TocSheet(
+      model = contents,
+      currentPage = currentPage,
+      onGo = { page ->
+        userInteraction()
+        viewModel.requestPage(page)
+        showToc = false
+      },
+      onDismiss = { showToc = false },
     )
   }
   if (ready != null && showBookmarks) {
@@ -636,8 +659,45 @@ private fun viewModeLabel(
   }
 
 /**
- * Fit mode, bookmark, bookmark list and night mode. When [compact], only the bookmark toggle
- * stays in the bar; the others are items of an overflow menu with the same test tags.
+ * The book title and, under it, the title of the chapter being read when the book has an outline.
+ * A right-to-left chapter title, such as an Ottoman one, is laid out from the right.
+ */
+@Composable
+private fun ReaderTitle(
+  title: String,
+  chapter: TocItem?,
+) {
+  Column {
+    Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    if (chapter != null) {
+      Text(
+        chapter.title.trim(),
+        style =
+          MaterialTheme.typography.bodySmall.copy(
+            textDirection = if (chapter.rtl) TextDirection.Rtl else TextDirection.Content,
+          ),
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        modifier = Modifier.testTag("reader-chapter"),
+      )
+    }
+  }
+}
+
+/** The outline entry holding [page], or null for a book without an outline or a blank title. */
+private fun chapterAt(
+  toc: TocModel?,
+  page: Int,
+): TocItem? {
+  val outline = toc as? TocModel.Outline ?: return null
+  return currentTocIndex(outline, page)?.let { outline.items[it] }?.takeIf { it.title.isNotBlank() }
+}
+
+/**
+ * Contents, fit mode, bookmark, bookmark list and night mode. When [compact], only the bookmark
+ * toggle stays in the bar; the others are items of an overflow menu with the same test tags, the
+ * contents first.
  */
 @Composable
 private fun ReaderActions(
@@ -646,6 +706,7 @@ private fun ReaderActions(
   bookmarked: Boolean,
   onToggleBookmark: () -> Unit,
   onShowBookmarks: () -> Unit,
+  onShowToc: () -> Unit,
   onToggleNight: () -> Unit,
   onToggleFit: () -> Unit,
 ) {
@@ -654,6 +715,9 @@ private fun ReaderActions(
   val fitIcon = if (toPage) R.drawable.fit_page else R.drawable.fit_width
   val fitLabel = stringResource(if (toPage) R.string.reader_fit_page else R.string.reader_fit_width)
   if (!compact) {
+    IconButton(onClick = onShowToc, modifier = Modifier.testTag("reader-toc-button")) {
+      Icon(painterResource(R.drawable.toc), contentDescription = stringResource(R.string.reader_toc))
+    }
     IconButton(onClick = onToggleFit, modifier = Modifier.testTag("reader-fit")) {
       Icon(painterResource(fitIcon), contentDescription = fitLabel)
     }
@@ -687,6 +751,15 @@ private fun ReaderActions(
       Icon(painterResource(R.drawable.more_vert), contentDescription = stringResource(R.string.reader_more_actions))
     }
     DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+      DropdownMenuItem(
+        text = { Text(stringResource(R.string.reader_toc)) },
+        onClick = {
+          open = false
+          onShowToc()
+        },
+        leadingIcon = { Icon(painterResource(R.drawable.toc), contentDescription = null) },
+        modifier = Modifier.testTag("reader-toc-button"),
+      )
       DropdownMenuItem(
         text = { Text(stringResource(R.string.reader_bookmarks)) },
         onClick = {
@@ -757,7 +830,7 @@ private fun PageIndicator(
  * its buttons stay on screen while the keyboard is open.
  */
 @Composable
-private fun GoToPageDialog(
+internal fun GoToPageDialog(
   pageCount: Int,
   onGo: (Int) -> Unit,
   onDismiss: () -> Unit,

@@ -570,6 +570,34 @@ class ReaderViewModelTest {
     assertNull(ready(newViewModel()).scan)
   }
 
+  @Test
+  fun tableOfContentsLoadsForTheOpenDocument() {
+    val asked = AtomicReference<Pair<String, Int>>()
+    val outline =
+      TocModel.Outline(listOf(TocItem("Bir", 0, 0, false), TocItem("İki", 6, 0, false)))
+    val vm =
+      ReaderViewModel(bookId, repo, documents, preferences, SavedStateHandle(), persistScope, loadToc = { id, pages ->
+        asked.set(id to pages)
+        outline
+      })
+    ready(vm)
+    awaitUntil { vm.toc.value != null }
+    assertEquals(outline, vm.toc.value)
+    // The page count is the open document's, not the stored one.
+    assertEquals(bookId to 10, asked.get())
+  }
+
+  @Test
+  fun tableOfContentsFallsBackToPageRangesWhenTheOutlineFails() {
+    val vm =
+      ReaderViewModel(bookId, repo, documents, preferences, SavedStateHandle(), persistScope, loadToc = { _, _ ->
+        throw dev.davidv.translator.library.text.PageExtractionException("outline")
+      })
+    ready(vm)
+    awaitUntil { vm.toc.value != null }
+    assertEquals(TocModel.PageRanges(listOf(0..9)), vm.toc.value)
+  }
+
   private companion object {
     const val AWAIT_TIMEOUT_MS = 5_000L
   }

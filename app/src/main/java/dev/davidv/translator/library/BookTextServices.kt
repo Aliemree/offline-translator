@@ -11,6 +11,8 @@ import dev.davidv.translator.library.pdf.DocumentKeeper
 import dev.davidv.translator.library.pdf.DocumentUnavailableException
 import dev.davidv.translator.library.pdf.PdfDocumentHandle
 import dev.davidv.translator.library.pdf.SharedDocuments
+import dev.davidv.translator.library.reader.TocModel
+import dev.davidv.translator.library.reader.buildToc
 import dev.davidv.translator.library.scan.recognize.PrintedRecognizer
 import dev.davidv.translator.library.scan.recognize.ScanOriginMeta
 import dev.davidv.translator.library.scan.recognize.recognizerVersionOf
@@ -140,6 +142,28 @@ class BookTextServices(
       Log.w(TAG, "Outline of book $bookId timed out", e)
       ChapterIndex(emptyList(), 0)
     }
+
+  /**
+   * The table of contents of [bookId] for a book of [pageCount] pages, the page count of the
+   * document on screen: its outline, or page ranges when the book has no usable outline or the
+   * outline cannot be read now.
+   *
+   * @throws PageExtractionException when the book is not in the library.
+   */
+  suspend fun tableOfContents(
+    bookId: String,
+    pageCount: Int,
+  ): TocModel = buildToc(chapterIndex(bookId).entries, pageCount)
+
+  /**
+   * The table of contents of [bookId], sized by the page count the library stores for it.
+   *
+   * @throws PageExtractionException when the book is not in the library.
+   */
+  suspend fun tableOfContents(bookId: String): TocModel {
+    val book = library.book(bookId) ?: throw PageExtractionException("book $bookId is not in the library")
+    return tableOfContents(bookId, book.pageCount)
+  }
 
   private fun outlineOf(
     bookId: String,

@@ -21,7 +21,15 @@ class ChapterIndex(
   entries: List<BookOutlineEntry>,
   private val pageCount: Int,
 ) {
-  private val starts: List<Int> = chapterStarts(entries.filter { it.pageIndex in 0 until pageCount })
+  private val inBook: List<BookOutlineEntry> = entries.filter { it.pageIndex in 0 until pageCount }
+
+  /**
+   * The outline entries that point at a page of the book and sit at most [MAX_DEPTH] levels deep,
+   * in the order the book lists them. A table of contents is built from these.
+   */
+  val entries: List<BookOutlineEntry> = inBook.filter { it.depth in 0..MAX_DEPTH }
+
+  private val starts: List<Int> = chapterStarts(inBook)
 
   val available: Boolean get() = starts.size >= 2
 
@@ -37,6 +45,9 @@ class ChapterIndex(
   }
 
   companion object {
+    /** Deepest outline level offered as a table-of-contents entry; deeper levels are sub-sections. */
+    const val MAX_DEPTH = 3
+
     /**
      * Chapters of [file] from [engine]'s outline. An outline that cannot be read gives a book
      * without chapters: a missing table of contents never stops the book from being read.

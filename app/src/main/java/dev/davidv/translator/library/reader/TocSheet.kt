@@ -1,0 +1,173 @@
+package dev.davidv.translator.library.reader
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDirection
+import androidx.compose.ui.unit.dp
+import dev.davidv.translator.R
+
+/** Indent per outline level, so sections sit under their chapter. */
+private val DEPTH_INDENT = 16.dp
+
+/** Rows shown above the current one when the sheet opens, so it does not sit at the very top. */
+private const val ROWS_ABOVE_CURRENT = 2
+
+/**
+ * The reader's table of contents as a bottom sheet. An [TocModel.Outline] lists the book's own
+ * entries, indented by level; [TocModel.PageRanges] lists page ranges under a note that the book
+ * has no contents, with a button that opens the go-to-page dialog. The row holding [currentPage]
+ * is marked (bold, tinted and announced as selected) and scrolled into view when the sheet opens.
+ * Every row is at least 48 dp high. [onGo] receives the 0-based page of the chosen row.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun TocSheet(
+  model: TocModel,
+  currentPage: Int,
+  onGo: (Int) -> Unit,
+  onDismiss: () -> Unit,
+) {
+  var showGoTo by rememberSaveable { mutableStateOf(false) }
+  val current = remember(model, currentPage) { currentTocIndex(model, currentPage) }
+  // The note above page ranges is the list's first row, so the rows that follow shift by one.
+  val leading = if (model is TocModel.PageRanges) 1 else 0
+  val listState = rememberLazyListState(initialFirstVisibleItemIndex = ((current ?: 0) + leading - ROWS_ABOVE_CURRENT).coerceAtLeast(0))
+  ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+    Column(Modifier.fillMaxWidth()) {
+      Text(
+        stringResource(R.string.reader_toc),
+        style = MaterialTheme.typography.titleMedium,
+        modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp).semantics { heading() },
+      )
+      LazyColumn(state = listState, modifier = Modifier.fillMaxWidth().testTag("reader-toc")) {
+        when (model) {
+          is TocModel.Outline ->
+            itemsIndexed(model.items, key = { index, _ -> index }) { index, item ->
+              val title = item.title.takeIf { it.isNotBlank() }?.trim()
+              TocRow(
+                index = index,
+                title = title ?: stringResource(R.string.toc_page, item.pageIndex + 1),
+                page = if (title != null) item.pageIndex + 1 else null,
+                depth = item.depth,
+                rtl = item.rtl,
+                selected = index == current,
+                onClick = { onGo(item.pageIndex) },
+              )
+            }
+          is TocModel.PageRanges -> {
+            item(key = "note") { NoOutlineNote(onGoToPage = { showGoTo = true }) }
+            itemsIndexed(model.ranges, key = { index, _ -> index }) { index, range ->
+              TocRow(
+                index = index,
+                title = stringResource(R.string.toc_range, range.first + 1, range.last + 1),
+                page = null,
+                depth = 0,
+                rtl = false,
+                selected = index == current,
+                onClick = { onGo(range.first) },
+              )
+            }
+          }
+        }
+      }
+    }
+  }
+  if (showGoTo) {
+    GoToPageDialog(
+      pageCount = (model as? TocModel.PageRanges)?.ranges?.lastOrNull()?.last?.plus(1) ?: 1,
+      onGo = { page ->
+        showGoTo = false
+        onGo(page - 1)
+      },
+      onDismiss = { showGoTo = false },
+    )
+  }
+}
+
+@Composable
+private fun NoOutlineNote(onGoToPage: () -> Unit) {
+  Column(
+    Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 8.dp),
+    verticalArrangement = Arrangement.spacedBy(8.dp),
+  ) {
+    Text(stringResource(R.string.toc_no_outline), style = MaterialTheme.typography.bodyMedium)
+    OutlinedButton(onClick = onGoToPage, modifier = Modifier.heightIn(min = 48.dp).testTag("toc-go-to-page")) {
+      Text(stringResource(R.string.reader_go_to_page))
+    }
+  }
+}
+
+/**
+ * One contents row. A right-to-left [title] is laid out from the right; the 1-based [page], when
+ * given, stands at the row's end and is read out as "Page N".
+ */
+@Composable
+private fun TocRow(
+  index: Int,
+  title: String,
+  page: Int?,
+  depth: Int,
+  rtl: Boolean,
+  selected: Boolean,
+  onClick: () -> Unit,
+) {
+  val pageLabel = page?.let { stringResource(R.string.toc_page, it) }
+  val base = if (depth == 0) MaterialTheme.typography.bodyLarge else MaterialTheme.typography.bodyMedium
+  val style = base.copy(textDirection = if (rtl) TextDirection.Rtl else TextDirection.Content)
+  Row(
+    verticalAlignment = Alignment.CenterVertically,
+    modifier =
+      Modifier
+        .fillMaxWidth()
+        .heightIn(min = 48.dp)
+        .selectable(selected = selected, onClick = onClick)
+        .then(if (selected) Modifier.background(MaterialTheme.colorScheme.secondaryContainer) else Modifier)
+        .padding(start = 24.dp + DEPTH_INDENT * depth, end = 24.dp, top = 8.dp, bottom = 8.dp)
+        .testTag("toc-item-$index"),
+  ) {
+    Text(
+      title,
+      style = style,
+      fontWeight = if (selected) FontWeight.Bold else null,
+      color = if (selected) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurface,
+      modifier = Modifier.weight(1f),
+    )
+    if (page != null && pageLabel != null) {
+      Text(
+        page.toString(),
+        style = MaterialTheme.typography.labelLarge,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(start = 16.dp).semantics { contentDescription = pageLabel },
+      )
+    }
+  }
+}

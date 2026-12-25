@@ -37,6 +37,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.unit.Density
@@ -291,6 +292,36 @@ class ReaderNarrationTest {
     assertEquals(0, reader.currentPage.value)
     rule.onNodeWithTag("narration-chip").performClick()
     waitUntil { reader.currentPage.value == 1 }
+  }
+
+  @Test
+  fun tocJumpWhileNarratingKeepsNarrationAndOffersToFollow() {
+    longSentence = { true }
+    val book = importBook()
+    val (reader, _) = show(book)
+    play()
+    waitUntil { heard(book) != null }
+    val narratedPage = heard(book)!!.pageIndex
+
+    // A jump from the contents is the reader's own page change, like a bookmark.
+    waitForTag("reader-toc-button")
+    rule.onNodeWithTag("reader-toc-button").performClick()
+    waitForTag("toc-go-to-page")
+    rule.onNodeWithTag("toc-go-to-page").performClick()
+    waitForTag("reader-goto")
+    rule.onNodeWithTag("reader-goto").performTextReplacement("3")
+    rule.onNodeWithTag("reader-goto-confirm").performClick()
+    waitUntil { reader.currentPage.value == 2 }
+
+    // Narration goes on where it was, and the bar offers to follow it again.
+    waitForTag("narration-chip")
+    rule.onNodeWithTag("narration-chip").assert(hasText(context.getString(R.string.narration_follow)))
+    assertEquals(narratedPage, heard(book)?.pageIndex)
+    assertTrue(session.state.value.snapshot.status in PLAYING)
+    assertEquals("the reader must stay on the page chosen", 2, settledPage(reader))
+
+    rule.onNodeWithTag("narration-chip").performClick()
+    waitUntil { reader.currentPage.value == narratedPage }
   }
 
   @Test

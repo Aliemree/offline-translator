@@ -116,4 +116,25 @@ class ChapterIndexTest {
     assertFalse(index.available)
     assertFalse(failed)
   }
+
+  @Test
+  fun entriesExposeValidItemsOnly() {
+    val index =
+      ChapterIndex(
+        listOf(
+          entry("Önsöz", 0, 0),
+          entry("Dışarıda", 12, 0),
+          entry("Eksi", -1, 0),
+          entry("1", 2, 1),
+          entry("Çok derin", 3, 4),
+          entry("1.1.1", 3, 3),
+          entry("Son", 9, 0),
+        ),
+        pageCount = 10,
+      )
+    assertEquals(
+      listOf(entry("Önsöz", 0, 0), entry("1", 2, 1), entry("1.1.1", 3, 3), entry("Son", 9, 0)),
+      index.entries,
+    )
+  }
 }

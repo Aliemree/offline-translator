@@ -396,6 +396,10 @@
     <string name="ota_detected_note">Bu kitap Osmanlıca olarak algılandı.</string>
     <string name="ota_detected_change">Değiştir</string>
     <string name="reader_more_actions">Diğer seçenekler</string>
+    <string name="reader_toc">İçindekiler</string>
+    <string name="toc_no_outline">Bu kitapta içindekiler yok. Sayfa aralıkları:</string>
+    <string name="toc_page">Sayfa %1$d</string>
+    <string name="toc_range">Sayfa %1$d–%2$d</string>
     <string name="library_title">Kitaplık</string>
     <string name="library_now_playing">Sesli okunuyor</string>
     <string name="library_now_paused">Sesli okuma duraklatıldı</string>
