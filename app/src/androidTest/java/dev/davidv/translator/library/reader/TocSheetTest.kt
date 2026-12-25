@@ -16,6 +16,9 @@ import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -211,6 +214,13 @@ class TocSheetTest {
     composeRule.onNodeWithTag("reader-chapter").assertTextEquals("فصل اول")
     val items = (vm.toc.value as TocModel.Outline).items
     assertEquals(listOf(true, true), items.map { it.rtl })
+
+    // A right-to-left row reads from the right: its page number stands left of the title.
+    openToc()
+    val inRow = hasAnyAncestor(hasTestTag("toc-item-1"))
+    val title = composeRule.onNode(hasText("فصل اول") and inRow, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+    val number = composeRule.onNode(hasText("5") and inRow, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+    assertTrue("number $number, title $title", number.right <= title.left)
   }
 
   private fun importBook(

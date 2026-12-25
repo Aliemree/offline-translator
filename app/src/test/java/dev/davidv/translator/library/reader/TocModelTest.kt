@@ -40,10 +40,23 @@ class TocModelTest {
         entry("C", 6),
       )
     val items = outline(buildToc(entries, pageCount = 10))
-    assertEquals(listOf("A", "  ", "C"), items.map { it.title })
+    assertEquals(listOf("A", "", "C"), items.map { it.title })
     assertEquals(listOf(0, 3, 6), items.map { it.pageIndex })
     // A blank title stays blank; the sheet shows "Page N" for it.
     assertTrue(items[1].title.isBlank())
+  }
+
+  @Test
+  fun lineBreaksInTitlesBecomeSpaces() {
+    // Outline titles copied from a multi-line heading keep their words apart.
+    val items =
+      outline(
+        buildToc(
+          listOf(entry("The Strange Case\rOf Dr. Jekyll\r\nAnd Mr. Hyde", 0), entry("  FULL STATEMENT OF\nTHE CASE \t", 5)),
+          pageCount = 10,
+        ),
+      )
+    assertEquals(listOf("The Strange Case Of Dr. Jekyll And Mr. Hyde", "FULL STATEMENT OF THE CASE"), items.map { it.title })
   }
 
   @Test

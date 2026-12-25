@@ -4,9 +4,8 @@
     android:autoMirrored="true"
     android:viewportWidth="960"
     android:viewportHeight="960">
-    <group android:translateY="960">
-        <path
-            android:fillColor="#FF000000"
-            android:pathData="M120,-600v-80h560v80H120Zm0,160v-80h560v80H120Zm0,160v-80h560v80H120ZM800,-600q-17,0 -28.5,-11.5T760,-640q0,-17 11.5,-28.5T800,-680q17,0 28.5,11.5T840,-640q0,17 -11.5,28.5T800,-600ZM800,-440q-17,0 -28.5,-11.5T760,-480q0,-17 11.5,-28.5T800,-520q17,0 28.5,11.5T840,-480q0,17 -11.5,28.5T800,-440ZM800,-280q-17,0 -28.5,-11.5T760,-320q0,-17 11.5,-28.5T800,-360q17,0 28.5,11.5T840,-320q0,17 -11.5,28.5T800,-280Z" />
-    </group>
+    <!-- An outline: two chapter lines with indented section lines under the first. -->
+    <path
+        android:fillColor="#FF000000"
+        android:pathData="M120,200h720v80H120Z M280,360h560v80H280Z M280,520h560v80H280Z M120,680h720v80H120Z" />
 </vector>

@@ -18,6 +18,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -25,13 +26,16 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDirection
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import dev.davidv.translator.R
 
@@ -72,7 +76,7 @@ fun TocSheet(
         when (model) {
           is TocModel.Outline ->
             itemsIndexed(model.items, key = { index, _ -> index }) { index, item ->
-              val title = item.title.takeIf { it.isNotBlank() }?.trim()
+              val title = item.title.takeIf { it.isNotBlank() }
               TocRow(
                 index = index,
                 title = title ?: stringResource(R.string.toc_page, item.pageIndex + 1),
@@ -127,8 +131,9 @@ private fun NoOutlineNote(onGoToPage: () -> Unit) {
 }
 
 /**
- * One contents row. A right-to-left [title] is laid out from the right; the 1-based [page], when
- * given, stands at the row's end and is read out as "Page N".
+ * One contents row. A right-to-left [title] lays out the whole row from the right: the title and
+ * its indent start at the right edge and the page number stands at the left. The 1-based [page],
+ * when given, is read out as "Page N".
  */
 @Composable
 private fun TocRow(
@@ -143,6 +148,23 @@ private fun TocRow(
   val pageLabel = page?.let { stringResource(R.string.toc_page, it) }
   val base = if (depth == 0) MaterialTheme.typography.bodyLarge else MaterialTheme.typography.bodyMedium
   val style = base.copy(textDirection = if (rtl) TextDirection.Rtl else TextDirection.Content)
+  val direction = if (rtl) LayoutDirection.Rtl else LocalLayoutDirection.current
+  CompositionLocalProvider(LocalLayoutDirection provides direction) {
+    TocRowContent(index, title, page, pageLabel, depth, style, selected, onClick)
+  }
+}
+
+@Composable
+private fun TocRowContent(
+  index: Int,
+  title: String,
+  page: Int?,
+  pageLabel: String?,
+  depth: Int,
+  style: TextStyle,
+  selected: Boolean,
+  onClick: () -> Unit,
+) {
   Row(
     verticalAlignment = Alignment.CenterVertically,
     modifier =

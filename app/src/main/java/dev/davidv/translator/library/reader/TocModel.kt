@@ -12,10 +12,14 @@ private const val SMALL_BOOK_STEP = 10
 private const val MEDIUM_BOOK_STEP = 25
 private const val LARGE_BOOK_STEP = 50
 
+/** A heading broken over lines in the book keeps its words apart in a one-line row. */
+private val WHITESPACE = Regex("\\s+")
+
 /**
- * One table-of-contents row: [pageIndex] is 0-based and [depth] 0 for a top-level entry. A blank
- * [title] is kept as it is; the sheet names such a row by its page. [rtl] is true when the title
- * starts in a right-to-left script, such as an Ottoman Turkish title in Arabic letters.
+ * One table-of-contents row: [pageIndex] is 0-based and [depth] 0 for a top-level entry. [title]
+ * has its line breaks and runs of spaces turned into single spaces; a title left empty is kept,
+ * and the sheet names such a row by its page. [rtl] is true when the title starts in a
+ * right-to-left script, such as an Ottoman Turkish title in Arabic letters.
  */
 data class TocItem(
   val title: String,
@@ -39,9 +43,9 @@ sealed interface TocModel {
 /**
  * Builds the table of contents of a book with [pageCount] pages from its outline [entries].
  *
- * Entries that point outside the book or sit deeper than [ChapterIndex.MAX_DEPTH] are dropped, a
- * repeated (title, page) pair is listed once and at most [MAX_TOC_ITEMS] entries are kept, in the
- * order the book lists them. With fewer than two entries left the book is split into page ranges
+ * Entries that point outside the book or sit deeper than [ChapterIndex.MAX_DEPTH] are dropped,
+ * titles are put on one line, a repeated (title, page) pair is listed once and at most
+ * [MAX_TOC_ITEMS] entries are kept, in the order the book lists them. With fewer than two entries left the book is split into page ranges
  * instead: 10 pages each up to 100 pages, 25 up to 500 and 50 beyond.
  */
 fun buildToc(
@@ -53,8 +57,9 @@ fun buildToc(
   for (entry in entries) {
     if (items.size == MAX_TOC_ITEMS) break
     if (entry.pageIndex !in 0 until pageCount || entry.depth !in 0..ChapterIndex.MAX_DEPTH) continue
-    if (!seen.add(entry.title.trim() to entry.pageIndex)) continue
-    items += TocItem(entry.title, entry.pageIndex, entry.depth, startsRightToLeft(entry.title))
+    val title = entry.title.replace(WHITESPACE, " ").trim()
+    if (!seen.add(title to entry.pageIndex)) continue
+    items += TocItem(title, entry.pageIndex, entry.depth, startsRightToLeft(title))
   }
   return if (items.size >= 2) TocModel.Outline(items) else TocModel.PageRanges(pageRanges(pageCount))
 }

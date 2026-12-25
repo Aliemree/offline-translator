@@ -671,7 +671,7 @@ private fun ReaderTitle(
     Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis)
     if (chapter != null) {
       Text(
-        chapter.title.trim(),
+        chapter.title,
         style =
           MaterialTheme.typography.bodySmall.copy(
             textDirection = if (chapter.rtl) TextDirection.Rtl else TextDirection.Content,
