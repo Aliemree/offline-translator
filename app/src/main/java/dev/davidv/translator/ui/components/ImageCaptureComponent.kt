@@ -46,6 +46,7 @@ import dev.davidv.translator.TranslatorMessage
 import dev.davidv.translator.copyDocumentUriToCache
 import dev.davidv.translator.displayNameForUri
 import dev.davidv.translator.isImageUri
+import dev.davidv.translator.library.scan.DetectorPolicy
 import dev.davidv.translator.sizeBytesForUri
 import dev.davidv.translator.storage.isCameraCaptureUri
 import dev.davidv.translator.storage.scratchFiles
@@ -150,7 +151,8 @@ private fun shouldStartInDocAlign(
   val isPhotoMime = mime == "image/jpeg" || mime == "image/jpg" || mime == "image/heic" || mime == "image/heif"
   if (!isPhotoMime) return false
   val catalog = (context.applicationContext as dev.davidv.translator.TranslatorApplication).catalogRepository.catalog.value
-  return catalog.supportInstalledByKind("doc_detect")
+  // The document aligner runs only with weights whose licence is verified (DetectorPolicy).
+  return DetectorPolicy.PRODUCTION.useModel(catalog.supportInstalledByKind(DetectorPolicy.DOC_DETECT_KIND))
 }
 
 // The image/document entry points a caller can trigger (from the input source

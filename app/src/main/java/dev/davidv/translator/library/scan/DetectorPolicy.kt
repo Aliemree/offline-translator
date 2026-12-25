@@ -11,6 +11,9 @@ class DetectorPolicy(val weightsLicenseVerified: Boolean) {
   fun offerPack(): Boolean = weightsLicenseVerified
 
   companion object {
+    /** Catalog kind of the document outline detector pack. */
+    const val DOC_DETECT_KIND = "doc_detect"
+
     const val DOC_ALIGNER_WEIGHTS_LICENSE_VERIFIED: Boolean = false
 
     val PRODUCTION = DetectorPolicy(DOC_ALIGNER_WEIGHTS_LICENSE_VERIFIED)

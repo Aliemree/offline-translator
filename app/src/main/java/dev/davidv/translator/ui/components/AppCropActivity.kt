@@ -45,6 +45,7 @@ import com.yalantis.ucrop.UCropActivity
 import com.yalantis.ucrop.callback.OverlayViewChangeListener
 import com.yalantis.ucrop.view.OverlayView
 import com.yalantis.ucrop.view.UCropView
+import dev.davidv.translator.library.scan.DetectorPolicy
 import kotlin.math.abs
 import kotlin.math.min
 import kotlin.math.pow
@@ -134,7 +135,8 @@ class AppCropActivity : UCropActivity() {
   private fun installModeSwitchButton() {
     val photobox = findViewById<ViewGroup>(R.id.ucrop_photobox) as? RelativeLayout ?: return
     val catalog = (application as dev.davidv.translator.TranslatorApplication).catalogRepository.catalog.value
-    if (!catalog.supportInstalledByKind("doc_detect")) return
+    // The document aligner runs only with weights whose licence is verified (DetectorPolicy).
+    if (!DetectorPolicy.PRODUCTION.useModel(catalog.supportInstalledByKind(DetectorPolicy.DOC_DETECT_KIND))) return
     val sizePx =
       TypedValue.applyDimension(
         TypedValue.COMPLEX_UNIT_DIP,
