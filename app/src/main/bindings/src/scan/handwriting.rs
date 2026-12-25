@@ -551,31 +551,39 @@ fn page_lines(boxes: &[DetectedTextBox], binary: &GrayImage) -> Vec<LineBox> {
     reading_order(lines)
 }
 
-/// Lines grouped into rows and put in reading order. Two lines share a row
-/// when they overlap across the line (in the pair's line frame) by more
-/// than `MERGE_OVERLAP` times the smaller of the median height and the two
-/// heights, so an x-height word ("ve", "bu") still shares the row of its
-/// taller neighbours. Each line links to its nearest row-sharing neighbour
-/// on the right; linked lines form one row. The link is dropped only when
-/// that neighbour's own nearest left neighbour is another line clearly on a
-/// different row from this one (no overlap across, more than a median
-/// height apart): a tall box beside two lines (a drawing, a stamp, two
-/// unsplit lines) then joins only the nearer of them instead of chaining
-/// their rows together, while a drifting row with a short word in it stays
-/// one row. A short box in the band where two rows touch (a comma, a small
-/// inserted word) shares a row with both by that measure; when its links
-/// join two rows whose lines stand one over the other, it is kept to one
-/// of them and the links are made again. Rows run top to bottom by their
-/// mean centre height, lines in a row left to right. The final sort compares plain keys (row height, row,
-/// centre x), so it is a total order.
+/// Lines grouped into rows and put in reading order. Heights are measured
+/// in each box's line frame; the line height is [`median_height`] of the
+/// boxes. Two boxes share a row when they overlap across the line (in the
+/// pair's line frame) by more than `MERGE_OVERLAP` times the smaller of the
+/// line height and the two heights.
+///
+/// A box under half the width-weighted median height of the boxes it
+/// shares a row with is small (a comma, an i-dot, a speck, a small
+/// inserted word, an x-height word beside tall ones); the other boxes are
+/// lines. Each line links to its nearest row-sharing line on the right;
+/// linked lines form one row. The link is dropped only when that line's own
+/// nearest left line is another line clearly on a different row from this
+/// one (no overlap across, more than a line height apart): a tall box
+/// beside two lines (a drawing, a stamp, two unsplit lines) then joins only
+/// the nearer of them instead of chaining their rows together. A small box
+/// joins the row of the line it overlaps most across (the upper one on a
+/// tie), so a mark in the band where two rows touch neither joins the rows
+/// nor takes the place of a word's link to the next word. Small boxes that
+/// share a row with no line link to each other by the same rule.
+///
+/// Rows run top to bottom by the mean centre height of their lines (of all
+/// their boxes when they hold none), boxes in a row left to right. The
+/// final sort compares plain keys (row height, row, centre x), so it is a
+/// total order.
 fn reading_order(lines: Vec<LineBox>) -> Vec<LineBox> {
     let n = lines.len();
     if n < 2 {
         return lines;
     }
-    let median = median_height(lines.iter().map(|l| &l.text_box)).max(1.0);
     let boxes: Vec<&OrientedRect> = lines.iter().map(|l| &l.text_box.oriented_box).collect();
-    let heights: Vec<f32> = boxes.iter().map(|b| line_frame(b).height).collect();
+    let frames: Vec<OrientedRect> = boxes.iter().map(|b| line_frame(b)).collect();
+    let heights: Vec<f32> = frames.iter().map(|f| f.height).collect();
+    let line_h = median_height(lines.iter().map(|l| &l.text_box)).max(1.0);
     let geometry: Vec<Vec<PairGeometry>> = (0..n)
         .map(|i| (0..n).map(|j| pair_geometry(boxes[i], boxes[j])).collect())
         .collect();
@@ -583,124 +591,90 @@ fn reading_order(lines: Vec<LineBox>) -> Vec<LineBox> {
         .map(|i| {
             (0..n)
                 .map(|j| {
-                    let scale = median.min(heights[i].min(heights[j]).max(1.0));
+                    let scale = line_h.min(heights[i].min(heights[j]).max(1.0));
                     i != j && geometry[i][j].overlap > MERGE_OVERLAP * scale
                 })
                 .collect()
         })
         .collect();
-    // Row links: each line to its nearest row-sharing neighbour on the
-    // right, unless that neighbour's own nearest left neighbour is clearly
-    // on another row. `anchor` narrows which boxes share a row (below).
-    let links = |anchor: &[Option<usize>]| -> Vec<(usize, usize)> {
-        let share_row = |i: usize, j: usize| {
-            if !shares[i][j] {
-                return false;
-            }
-            if anchor[i].is_none() && anchor[j].is_none() {
-                return true;
-            }
-            let (ri, rj) = (anchor[i].unwrap_or(i), anchor[j].unwrap_or(j));
-            ri == rj || shares[ri][rj]
-        };
+    let small: Vec<bool> = (0..n)
+        .map(|i| {
+            let near = (0..n).filter(|&j| j == i || shares[i][j]);
+            heights[i] < 0.5 * weighted_median(near.map(|j| (heights[j], frames[j].width)))
+        })
+        .collect();
+    // Each box of `set` to its nearest row-sharing box of `set` on the
+    // right, unless that box's own nearest left box of `set` is clearly on
+    // another row.
+    let links = |set: &[bool]| -> Vec<(usize, usize)> {
         let nearest = |i: usize, right: bool| -> Option<usize> {
             (0..n)
-                .filter(|&j| j != i)
+                .filter(|&j| j != i && set[j] && shares[i][j])
                 .filter_map(|j| {
                     let g = &geometry[i][j];
                     let side = if right { g.along > 0.0 } else { g.along < 0.0 };
-                    (side && share_row(i, j)).then_some((j, g.gap, g.across.abs()))
+                    side.then_some((j, g.gap, g.across.abs()))
                 })
                 .min_by(|a, b| a.1.total_cmp(&b.1).then(a.2.total_cmp(&b.2)))
                 .map(|(j, _, _)| j)
         };
         (0..n)
+            .filter(|&i| set[i])
             .filter_map(|i| {
                 let j = nearest(i, true)?;
                 let other_row = nearest(j, false).filter(|&k| k != i).is_some_and(|k| {
                     let g = &geometry[i][k];
-                    g.overlap <= 0.0 && g.across.abs() > median
+                    g.overlap <= 0.0 && g.across.abs() > line_h
                 });
                 (!other_row).then_some((i, j))
             })
             .collect()
     };
-    // A row whose full-height lines include two that stand one over the
-    // other along the line without sharing a row is two rows joined. Boxes
-    // shorter than the median that link only to each other form a run (a
-    // comma, two dots, a small inserted word); a run in such a row whose
-    // other links reach lines that do not share a row with each other
-    // joined those rows through the band where they touch. Each box of the
-    // run is anchored to the reached line it overlaps most (the upper one
-    // on a tie), and the links are made again, so that the lines of the
-    // other row link past it. An anchored box counts as its anchor's line
-    // in the next pass.
-    let short = |i: usize| heights[i] < median;
-    let mut anchor: Vec<Option<usize>> = vec![None; n];
-    let mut rows = loop {
-        let pass = links(&anchor);
-        let mut rows = UnionFind::new(n);
-        let mut runs = UnionFind::new(n);
-        let free_box: Vec<bool> = (0..n).map(|i| short(i) && anchor[i].is_none()).collect();
-        let free = |i: usize| free_box[i];
-        for &(i, j) in &pass {
-            rows.union(i, j);
-            if free(i) && free(j) {
-                runs.union(i, j);
-            }
-        }
-        let mut reached: Vec<Vec<usize>> = vec![Vec::new(); n];
-        for &(i, j) in &pass {
-            for (a, b) in [(i, j), (j, i)] {
-                if free(a) && !free(b) {
-                    let r = runs.root(a);
-                    reached[r].push(anchor[b].unwrap_or(b));
-                }
-            }
-        }
-        let mut stacked = vec![false; n];
-        for p in (0..n).filter(|&p| !short(p)) {
-            for q in (p + 1..n).filter(|&q| !short(q)) {
-                if !shares[p][q] && geometry[p][q].gap < 0.0 && rows.root(p) == rows.root(q) {
-                    let r = rows.root(p);
-                    stacked[r] = true;
-                }
-            }
-        }
-        let mut changed = false;
-        for i in (0..n).filter(|&i| free(i) && stacked[rows.root(i)]) {
-            let lines_reached = &reached[runs.root(i)];
-            let joins_rows = lines_reached
-                .iter()
-                .any(|&p| lines_reached.iter().any(|&q| !shares[p][q]));
-            if !joins_rows {
-                continue;
-            }
-            anchor[i] = lines_reached.iter().copied().max_by(|&p, &q| {
+    let mut rows = UnionFind::new(n);
+    let is_line: Vec<bool> = small.iter().map(|&s| !s).collect();
+    for (i, j) in links(&is_line) {
+        rows.union(i, j);
+    }
+    let mut alone = vec![false; n];
+    for i in (0..n).filter(|&i| small[i]) {
+        let host = (0..n)
+            .filter(|&j| is_line[j] && shares[i][j])
+            .max_by(|&p, &q| {
                 let (gp, gq) = (&geometry[i][p], &geometry[i][q]);
                 gp.overlap
                     .total_cmp(&gq.overlap)
                     .then(gq.across.total_cmp(&gp.across))
                     .then(q.cmp(&p))
             });
-            changed = true;
+        match host {
+            Some(j) => rows.union(i, j),
+            None => alone[i] = true,
         }
-        if !changed {
-            break rows;
-        }
-    };
-    let mut row_sum: Vec<(f32, u32)> = vec![(0.0, 0); n];
+    }
+    for (i, j) in links(&alone) {
+        rows.union(i, j);
+    }
+    let mut row_sum: Vec<(f32, u32, f32, u32)> = vec![(0.0, 0, 0.0, 0); n];
     for (i, b) in boxes.iter().enumerate() {
-        let r = rows.root(i);
-        row_sum[r].0 += b.cy;
-        row_sum[r].1 += 1;
+        let sum = &mut row_sum[rows.root(i)];
+        if is_line[i] {
+            sum.0 += b.cy;
+            sum.1 += 1;
+        }
+        sum.2 += b.cy;
+        sum.3 += 1;
     }
     let mut keyed: Vec<(f32, usize, f32, LineBox)> = lines
         .into_iter()
         .enumerate()
         .map(|(i, line)| {
             let r = rows.root(i);
-            let row_cy = row_sum[r].0 / row_sum[r].1 as f32;
+            let (line_sum, line_count, all_sum, all_count) = row_sum[r];
+            let row_cy = if line_count > 0 {
+                line_sum / line_count as f32
+            } else {
+                all_sum / all_count as f32
+            };
             let cx = line.text_box.oriented_box.cx;
             (row_cy, r, cx, line)
         })
@@ -711,6 +685,23 @@ fn reading_order(lines: Vec<LineBox>) -> Vec<LineBox> {
             .then(a.2.total_cmp(&b.2))
     });
     keyed.into_iter().map(|(_, _, _, line)| line).collect()
+}
+
+/// Median of the `(value, weight)` pairs weighted by `weight`: the first
+/// value, in rising order, at which the running weight reaches half the
+/// total. Zero for no pairs.
+fn weighted_median(pairs: impl Iterator<Item = (f32, f32)>) -> f32 {
+    let mut pairs: Vec<(f32, f32)> = pairs.collect();
+    pairs.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let half = pairs.iter().map(|p| p.1.max(0.0)).sum::<f32>() * 0.5;
+    let mut sum = 0.0;
+    for &(value, weight) in &pairs {
+        sum += weight.max(0.0);
+        if sum >= half {
+            return value;
+        }
+    }
+    pairs.last().map_or(0.0, |p| p.0)
 }
 
 /// Disjoint sets over `0..n` with path halving.
@@ -807,8 +798,8 @@ fn pair_geometry(a: &OrientedRect, b: &OrientedRect) -> PairGeometry {
 /// gap along the line is under `MERGE_GAP` median heights join into one
 /// line; a joined line that is again too tall is cut once more. All of it is
 /// measured in the boxes' line frame, so slanted lines neither merge with
-/// their neighbours nor escape a split. The median comes from the input
-/// boxes.
+/// their neighbours nor escape a split. The median is [`median_height`] of
+/// the input boxes.
 pub(crate) fn merge_and_split_lines(boxes: &[DetectedTextBox], binary: &GrayImage) -> Vec<LineBox> {
     if boxes.is_empty() {
         return Vec::new();
@@ -825,13 +816,14 @@ pub(crate) fn merge_and_split_lines(boxes: &[DetectedTextBox], binary: &GrayImag
         .collect()
 }
 
+/// Median line-frame height of `boxes` weighted by their width along the
+/// line, so that dots, commas and specks do not set it even when they
+/// outnumber the words. Zero for no boxes.
 fn median_height<'a>(boxes: impl Iterator<Item = &'a DetectedTextBox>) -> f32 {
-    let mut heights: Vec<f32> = boxes.map(|b| line_frame(&b.oriented_box).height).collect();
-    if heights.is_empty() {
-        return 0.0;
-    }
-    heights.sort_by(f32::total_cmp);
-    heights[heights.len() / 2]
+    weighted_median(boxes.map(|b| {
+        let frame = line_frame(&b.oriented_box);
+        (frame.height, frame.width)
+    }))
 }
 
 /// Groups boxes on one baseline (union of all pairs that meet the merge
@@ -2346,15 +2338,127 @@ mod tests {
         );
     }
 
+    /// Scores below 1000 (the words) in the order `reading_order` and
+    /// `page_lines` give for `boxes`, for the input order and its reverse;
+    /// each must equal `expected`.
+    fn assert_word_order(boxes: &[DetectedTextBox], page: &GrayImage, expected: &[u32], at: &str) {
+        let words = |lines: Vec<LineBox>| -> Vec<u32> {
+            lines
+                .iter()
+                .map(|l| l.text_box.score as u32)
+                .filter(|&id| id < 1000)
+                .collect()
+        };
+        for input in [boxes.to_vec(), boxes.iter().rev().cloned().collect()] {
+            let lines = input
+                .iter()
+                .cloned()
+                .map(|text_box| LineBox { text_box })
+                .collect();
+            assert_eq!(words(reading_order(lines)), expected, "reading_order {at}");
+            assert_eq!(words(page_lines(&input, page)), expected, "page_lines {at}");
+        }
+    }
+
     #[test]
     fn touching_word_rows_with_marks_keep_their_rows() {
-        // Ten rows of five word boxes, 110 px tall, neighbouring rows
-        // overlapping by 5-15 px, with comma-size marks in the bands
+        // Ten rows of five word boxes with comma-size marks in the bands
         // between rows. Words carry `row * 10 + word` as their score, marks
         // 1000 and up; the words must come out row by row whatever row the
-        // marks join.
-        for seed in 0..300u32 {
-            let mut r = seed.wrapping_mul(2_654_435_761).wrapping_add(7);
+        // marks join. Two kinds of page: 110 px words with one x-height word
+        // (50 px, sitting low on the row) per row and neighbouring rows
+        // overlapping by 5-15 px; and words of 55-90 px on rows 70-80 px
+        // apart, so tall words reach into the next row.
+        for mixed in [false, true] {
+            for seed in 0..300u32 {
+                let mut r = seed.wrapping_mul(2_654_435_761).wrapping_add(7);
+                let mut rnd = || {
+                    r ^= r << 13;
+                    r ^= r >> 17;
+                    r ^= r << 5;
+                    (r % 1000) as f32 / 1000.0
+                };
+                let pitch = 70.0 + rnd() * 10.0;
+                let mut boxes = Vec::new();
+                let mut row_cy = 120.0;
+                for row in 0..10 {
+                    let low = (rnd() * 5.0) as usize;
+                    for word in 0..5 {
+                        let cx = 200.0 + word as f32 * 450.0 + rnd() * 20.0;
+                        let id = (row * 10 + word) as f32;
+                        let (cy, w, h) = if mixed {
+                            (row_cy + (rnd() - 0.5) * 10.0, 220.0, 55.0 + rnd() * 35.0)
+                        } else if word == low {
+                            (row_cy + 20.0, 100.0, 50.0)
+                        } else {
+                            (row_cy, 220.0, 110.0)
+                        };
+                        boxes.push(tilted(cx, cy, w, h, 0.0, id));
+                    }
+                    if row < 9 {
+                        let step = if mixed {
+                            pitch
+                        } else {
+                            110.0 - 5.0 - rnd() * 10.0
+                        };
+                        for m in 0..(rnd() * 3.0) as usize {
+                            let x = 150.0 + rnd() * 2200.0;
+                            let y = row_cy + step * 0.5 + (rnd() - 0.5) * 6.0;
+                            boxes.push(tilted(x, y, 14.0, 16.0, 0.0, (1000 + row * 10 + m) as f32));
+                        }
+                        row_cy += step;
+                    }
+                }
+                for i in (1..boxes.len()).rev() {
+                    let j = (rnd() * (i + 1) as f32) as usize;
+                    boxes.swap(i, j.min(i));
+                }
+                let expected: Vec<u32> = (0..10)
+                    .flat_map(|row| (0..5).map(move |word| row * 10 + word))
+                    .collect();
+                let at = format!("mixed {mixed} seed {seed}");
+                assert_word_order(&boxes, &paper(2480, 1400), &expected, &at);
+            }
+        }
+    }
+
+    #[test]
+    fn mark_between_rows_of_tall_and_short_words_keeps_their_rows() {
+        // Two rows of five words 80 px apart, heights alternating between
+        // 90 px and 60 px so that only some words of the two rows stand one
+        // over the other, and one comma-size mark in the band between them
+        // at each place along the rows.
+        let heights = [90.0f32, 60.0, 90.0, 60.0, 90.0];
+        let expected: Vec<u32> = (0..2)
+            .flat_map(|row| (0..5).map(move |word| row * 10 + word))
+            .collect();
+        for step in 0..19 {
+            let mark_x = 150.0 + step as f32 * 100.0;
+            let mut boxes = Vec::new();
+            for row in 0..2 {
+                for word in 0..5 {
+                    let cx = 200.0 + word as f32 * 400.0;
+                    let cy = 100.0 + row as f32 * 80.0;
+                    let id = (row * 10 + word) as f32;
+                    boxes.push(tilted(cx, cy, 220.0, heights[(word + row) % 5], 0.0, id));
+                }
+            }
+            boxes.push(tilted(mark_x, 140.0, 14.0, 16.0, 0.0, 1000.0));
+            let at = format!("mark at x {mark_x}");
+            assert_word_order(&boxes, &paper(2480, 400), &expected, &at);
+        }
+    }
+
+    #[test]
+    fn specks_outnumbering_words_between_rows_keep_their_rows() {
+        // Two rows of six 104 px words overlapping by 4 px across, with 8-21
+        // specks of 10 x 10 px in the band between them: more specks than
+        // words, so the plain median height is a speck's.
+        let expected: Vec<u32> = (0..2)
+            .flat_map(|row| (0..6).map(move |word| row * 10 + word))
+            .collect();
+        for seed in 1..100u32 {
+            let mut r = seed.wrapping_mul(2_654_435_761);
             let mut rnd = || {
                 r ^= r << 13;
                 r ^= r >> 17;
@@ -2362,45 +2466,20 @@ mod tests {
                 (r % 1000) as f32 / 1000.0
             };
             let mut boxes = Vec::new();
-            let mut row_cy = 120.0;
-            for row in 0..10 {
-                for word in 0..5 {
-                    let cx = 200.0 + word as f32 * 450.0 + rnd() * 20.0;
+            for row in 0..2 {
+                for word in 0..6 {
+                    let cx = 100.0 + word as f32 * 330.0;
+                    let cy = 100.0 + row as f32 * 100.0;
                     let id = (row * 10 + word) as f32;
-                    boxes.push(tilted(cx, row_cy, 220.0, 110.0, 0.0, id));
-                }
-                if row < 9 {
-                    let step = 110.0 - 5.0 - rnd() * 10.0;
-                    for m in 0..(rnd() * 3.0) as u32 {
-                        let x = 150.0 + rnd() * 2200.0;
-                        let y = row_cy + step * 0.5 + (rnd() - 0.5) * 6.0;
-                        boxes.push(tilted(x, y, 14.0, 16.0, 0.0, (1000 + row * 10 + m) as f32));
-                    }
-                    row_cy += step;
+                    boxes.push(tilted(cx, cy, 130.0, 104.0, 0.0, id));
                 }
             }
-            for i in (1..boxes.len()).rev() {
-                let j = (rnd() * (i + 1) as f32) as usize;
-                boxes.swap(i, j.min(i));
+            for m in 0..8 + (rnd() * 14.0) as u32 {
+                let x = 60.0 + rnd() * 1800.0;
+                boxes.push(tilted(x, 150.0, 10.0, 10.0, 0.0, (1000 + m) as f32));
             }
-            let page = paper(2480, 1400);
-            let words = |lines: Vec<LineBox>| -> Vec<u32> {
-                lines
-                    .iter()
-                    .map(|l| l.text_box.score as u32)
-                    .filter(|&id| id < 1000)
-                    .collect()
-            };
-            let expected: Vec<u32> = (0..10)
-                .flat_map(|row| (0..5).map(move |word| row * 10 + word))
-                .collect();
-            let lines = boxes
-                .iter()
-                .cloned()
-                .map(|text_box| LineBox { text_box })
-                .collect();
-            assert_eq!(words(reading_order(lines)), expected, "seed {seed}");
-            assert_eq!(words(page_lines(&boxes, &page)), expected, "seed {seed}");
+            let at = format!("seed {seed}");
+            assert_word_order(&boxes, &paper(2480, 400), &expected, &at);
         }
     }
 
