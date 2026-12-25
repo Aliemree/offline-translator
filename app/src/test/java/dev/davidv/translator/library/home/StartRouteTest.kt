@@ -2,6 +2,7 @@ package dev.davidv.translator.library.home
 
 import dev.davidv.translator.library.scan.session.ScanKind
 import dev.davidv.translator.ui.screens.StartScreen
+import dev.davidv.translator.ui.screens.formatMegabytes
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
@@ -62,5 +63,12 @@ class StartRouteTest {
     assertEquals(false, homeTwoPane(600f, 934f))
     assertEquals(false, homeTwoPane(360f, 568f))
     assertEquals(false, homeTwoPane(512f, 336f))
+  }
+
+  @Test
+  fun packSizeMatchesTheLanguageSetup() {
+    // The setup screen shows the Turkish pack of 30 670 000 bytes as "29 MB"; the confirmation must too.
+    assertEquals("29 MB", formatMegabytes(30_670_000L))
+    assertEquals("<1 MB", formatMegabytes(500_000L))
   }
 }

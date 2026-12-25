@@ -325,7 +325,8 @@ private fun SetupHint(
   }
 }
 
-private fun formatMegabytes(sizeBytes: Long): String {
+/** Pack size in rounded binary megabytes; every screen that offers a pack shows it this way. */
+internal fun formatMegabytes(sizeBytes: Long): String {
   val mib = sizeBytes / (1024f * 1024f)
   return if (mib < 1f) "<1 MB" else "${mib.roundToInt()} MB"
 }

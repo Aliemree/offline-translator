@@ -1,6 +1,5 @@
 package dev.davidv.translator.library.home
 
-import android.text.format.Formatter
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -83,6 +82,7 @@ import dev.davidv.translator.library.ui.ListCard
 import dev.davidv.translator.library.ui.NowPlayingBar
 import dev.davidv.translator.library.ui.ScanDraftsRow
 import dev.davidv.translator.library.ui.rememberBookPicker
+import dev.davidv.translator.ui.screens.formatMegabytes
 
 /** Font scale from which the home screen switches to its large-type arrangement. */
 const val LARGE_TYPE_FONT_SCALE = 1.5f
@@ -499,13 +499,12 @@ private fun DownloadConfirmDialog(
   onConfirm: () -> Unit,
   onDismiss: () -> Unit,
 ) {
-  val context = LocalContext.current
   AlertDialog(
     onDismissRequest = onDismiss,
     title = { Text(stringResource(R.string.home_download_confirm_title)) },
     text = {
       Text(
-        stringResource(R.string.home_download_confirm_body, Formatter.formatShortFileSize(context, sizeBytes)),
+        stringResource(R.string.home_download_confirm_body, formatMegabytes(sizeBytes)),
         style = MaterialTheme.typography.bodyLarge,
       )
     },
