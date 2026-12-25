@@ -801,6 +801,8 @@
     <string name="review_correct">Correct</string>
     <string name="review_add_to_dictionary">Add to dictionary</string>
     <string name="review_in_dictionary">In your dictionary</string>
+    <string name="review_save_written">Save what I wrote</string>
+    <string name="review_add_written_to_dictionary">Add “%1$s” to dictionary</string>
     <string name="review_check_word">check</string>
     <string name="review_unreadable_word">unreadable</string>
     <string name="review_state_not_reviewed">Not reviewed</string>

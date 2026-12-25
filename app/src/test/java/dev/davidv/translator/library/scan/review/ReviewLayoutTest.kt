@@ -1,16 +1,30 @@
 package dev.davidv.translator.library.scan.review
 
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.davidv.translator.library.scan.lexicon.Suggestion
 import dev.davidv.translator.library.scan.lexicon.SuggestionSource
@@ -21,6 +35,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 import uniffi.bindings.RecognizedLine
 import uniffi.bindings.RecognizedWord
 import uniffi.bindings.TextDirection
@@ -29,12 +44,15 @@ import uniffi.translator_align.DocumentPoint
 import uniffi.translator_align.DocumentQuad
 
 /**
- * The review keeps a written correction when "Correct" is tapped, and on a short window (a phone
- * held sideways, large font) its header and "Update PDF" share one row, so the page and its text
- * keep most of the height.
+ * The review keeps a written correction when "Correct" or "Add to dictionary" is tapped. On a short
+ * window (a phone held sideways, large font) its header and "Update PDF" share one row, so the page
+ * and its text keep most of the height, and while typing there the word field, Apply and "Close
+ * keyboard" stay in view above the keyboard.
  */
 @RunWith(AndroidJUnit4::class)
 @Config(sdk = [34])
+// Real text measurement, so widths at large font sizes are the ones a device lays out.
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
 class ReviewLayoutTest {
   @get:Rule
   val compose = createComposeRule()
@@ -75,27 +93,72 @@ class ReviewLayoutTest {
 
   private val calls = mutableListOf<String>()
 
-  private fun show(fontScale: Float = 1f) {
+  /** Height the soft keyboard takes from the window, in dp; while set, the screen is typing. */
+  private var keyboardHeight by mutableStateOf<Int?>(null)
+
+  /** Shows the review at [fontScale], with the window height less [keyboardHeight] while that is set. */
+  private fun show(
+    fontScale: Float = 1f,
+    shown: ReviewUiState = state,
+  ) {
     compose.setContent {
       val density = LocalDensity.current
+      val window = LocalConfiguration.current.screenHeightDp
+      val keyboard = keyboardHeight
       CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale)) {
-        ReviewContent(
-          state = state,
-          onBack = {},
-          onSelectWord = { _, _ -> },
-          onSelectBox = { _, _ -> },
-          onCorrect = { calls += "correct" },
-          onAddToDictionary = { calls += "dictionary" },
-          onPick = { calls += "pick:${it.text}" },
-          onEditLine = { _, _ -> },
-          onNextFlag = {},
-          onGoToPage = {},
-          onReplaceWord = { calls += "replace:$it" },
-          // Robolectric reports the soft keyboard as shown; these tests look at the screen without it.
-          typing = false,
-        )
+        Box((if (keyboard == null) Modifier else Modifier.fillMaxWidth().height((window - keyboard).dp)).testTag(WINDOW)) {
+          Content(shown, typing = keyboard != null)
+        }
       }
     }
+  }
+
+  /** Taps the word field, as the reader does, then lets the keyboard of [height] dp come up. */
+  private fun startTyping(height: Int) {
+    compose.onNodeWithTag("review-word-field").performScrollTo().performClick()
+    keyboardHeight = height
+    compose.waitForIdle()
+  }
+
+  @Composable
+  private fun Content(
+    shown: ReviewUiState,
+    typing: Boolean,
+  ) {
+    ReviewContent(
+      state = shown,
+      onBack = {},
+      onSelectWord = { _, _ -> },
+      onSelectBox = { _, _ -> },
+      onCorrect = { calls += "correct" },
+      onAddToDictionary = { calls += "dictionary" },
+      onPick = { calls += "pick:${it.text}" },
+      onEditLine = { _, _ -> },
+      onNextFlag = {},
+      onGoToPage = {},
+      onReplaceWord = { calls += "replace:$it" },
+      // Robolectric reports the soft keyboard as shown; the tests say themselves whether it is.
+      typing = typing,
+      onAddWordToDictionary = { calls += "dictionary:$it" },
+    )
+  }
+
+  /**
+   * Asserts that the node tagged [tag] lies wholly inside the part of the window the review has.
+   * Its own position and size are compared, not its bounds clipped by a parent, so a control cut
+   * off at the edge of a scrolling row or pane fails.
+   */
+  private fun assertWhollyShown(tag: String) {
+    val window = compose.onNodeWithTag(WINDOW).fetchSemanticsNode()
+    val node = compose.onNodeWithTag(tag).assertIsDisplayed().fetchSemanticsNode()
+    val left = node.positionInRoot.x - window.positionInRoot.x
+    val top = node.positionInRoot.y - window.positionInRoot.y
+    val right = left + node.size.width
+    val bottom = top + node.size.height
+    assertTrue(
+      "$tag at ($left, $top, $right, $bottom) px, window ${window.size}",
+      left >= 0f && top >= 0f && right <= window.size.width && bottom <= window.size.height,
+    )
   }
 
   @Test
@@ -104,6 +167,33 @@ class ReviewLayoutTest {
     compose.onNodeWithTag("review-word-field").performScrollTo().performTextReplacement("okul")
     compose.onNodeWithTag("review-correct").performScrollTo().performClick()
     assertEquals(listOf("replace:okul"), calls)
+  }
+
+  @Test
+  fun correctSaysItSavesTheWrittenWord() {
+    show()
+    compose.onNodeWithTag("review-word-field").performScrollTo().performTextReplacement("okul")
+    compose.onNodeWithTag("review-correct").assertTextEquals("Save what I wrote")
+  }
+
+  @Test
+  fun addToDictionaryAfterWritingAWordAddsTheWrittenWord() {
+    show()
+    compose.onNodeWithTag("review-word-field").performScrollTo().performTextReplacement("okul")
+    val button = compose.onNodeWithTag("review-add-to-dictionary").performScrollTo()
+    assertEquals(
+      listOf("Add “okul” to dictionary"),
+      button.fetchSemanticsNode().config[SemanticsProperties.ContentDescription],
+    )
+    button.performClick()
+    assertEquals(listOf("dictionary:okul"), calls)
+  }
+
+  @Test
+  fun addToDictionaryOnTheUnchangedWordAddsIt() {
+    show()
+    compose.onNodeWithTag("review-add-to-dictionary").performScrollTo().performClick()
+    assertEquals(listOf("dictionary"), calls)
   }
 
   @Test
@@ -149,5 +239,56 @@ class ReviewLayoutTest {
     compose.onNodeWithTag("review-page-state").assertIsDisplayed()
     compose.onNodeWithTag("review-scan-only-note").assertIsDisplayed()
     compose.onNodeWithTag("review-update-pdf").assertIsDisplayed()
+  }
+
+  @Test
+  @Config(qualifiers = "w872dp-h392dp-land")
+  fun phoneLandscapeTypingKeepsTheWordFieldAboveTheKeyboard() {
+    show(fontScale = 1.3f)
+    startTyping(200)
+    assertWhollyShown("review-word-field")
+    assertWhollyShown("review-word-apply")
+    assertWhollyShown("review-close-keyboard")
+    // The top bar and the page image give way while typing on the short window.
+    assertTrue(compose.onAllNodesWithTag("review-back").fetchSemanticsNodes().isEmpty())
+  }
+
+  @Test
+  @Config(qualifiers = "w780dp-h360dp-land")
+  fun smallPhoneLandscapeTypingKeepsTheWordFieldAboveTheKeyboard() {
+    show(fontScale = 1.3f)
+    startTyping(180)
+    assertWhollyShown("review-word-field")
+    assertWhollyShown("review-word-apply")
+    assertWhollyShown("review-close-keyboard")
+  }
+
+  @Test
+  @Config(qualifiers = "w640dp-h360dp-land")
+  fun shortWindowKeepsUpdatePdfInViewAtLargeFont() {
+    show(fontScale = 1.3f)
+    assertWhollyShown("review-update-pdf")
+    assertWhollyShown("review-status")
+  }
+
+  @Test
+  @Config(qualifiers = "w640dp-h360dp-land")
+  fun shortWindowKeepsUpdatePdfInViewAtTheLargestFont() {
+    show(fontScale = 2f)
+    assertWhollyShown("review-update-pdf")
+  }
+
+  @Test
+  @Config(qualifiers = "w640dp-h360dp-land")
+  fun shortWindowShowsThePageStateAndReadsWhereCorrectionsGo() {
+    show(fontScale = 1.3f)
+    val label = compose.onNodeWithTag("review-page-state").assertIsDisplayed()
+    val description = label.fetchSemanticsNode().config[SemanticsProperties.ContentDescription].single()
+    assertTrue(description, description.startsWith("Partly reviewed"))
+    assertTrue(description, description.contains("Update PDF"))
+  }
+
+  private companion object {
+    const val WINDOW = "test-window"
   }
 }

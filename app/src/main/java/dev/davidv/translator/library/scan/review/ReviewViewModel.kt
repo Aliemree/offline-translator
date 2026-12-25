@@ -326,6 +326,19 @@ class ReviewViewModel(
       select(selected)
     }
 
+  /**
+   * "Add to dictionary" with the reader's own [text] written in place of the selected word: the
+   * word is replaced by it and the dictionary learns the written word, never the recognized one.
+   */
+  fun addWordToDictionary(text: String) =
+    enqueueChange {
+      val written = text.trim().takeIf { it.isNotEmpty() } ?: return@enqueueChange
+      // The dictionary learns the words only once the page holding them is stored.
+      if (!replaceSelected(written)) return@enqueueChange
+      ReviewText.tokens(written).forEach { teach(it, UserLexicon.SOURCE_ADDED) }
+      select(selected)
+    }
+
   /** Replaces the selected word by [s] (or confirms it when [s] is its own text) and remembers the correction. */
   fun applySuggestion(s: Suggestion) = enqueueChange { replaceSelected(s.text) }
 
@@ -369,22 +382,21 @@ class ReviewViewModel(
       publish()
     }
 
-  private suspend fun replaceSelected(text: String) {
+  /** False when nothing was replaced: no word is selected or the change could not be written. */
+  private suspend fun replaceSelected(text: String): Boolean {
     val tokens = ReviewText.tokens(text)
     val ref = selected
-    if (tokens.size <= 1 || ref == null) {
-      changeSelected(text)
-      return
-    }
-    val data = pages.getOrNull(current) ?: return
-    val recognized = data.recognized ?: return
-    val line = recognized.lines.getOrNull(ref.line) ?: return
-    val word = line.words.getOrNull(ref.word) ?: return
+    if (tokens.size <= 1 || ref == null) return changeSelected(text)
+    val data = pages.getOrNull(current) ?: return false
+    val recognized = data.recognized ?: return false
+    val line = recognized.lines.getOrNull(ref.line) ?: return false
+    val word = line.words.getOrNull(ref.word) ?: return false
     val edited = ReviewText.splitWord(line, ref.word, tokens)
-    if (!store(data, recognized.copy(lines = recognized.lines.replaced(ref.line, edited)))) return
+    if (!store(data, recognized.copy(lines = recognized.lines.replaced(ref.line, edited)))) return false
     remember(word.text, tokens.joinToString(" "))
     learnWords(tokens, line)
     select(ref)
+    return true
   }
 
   /**

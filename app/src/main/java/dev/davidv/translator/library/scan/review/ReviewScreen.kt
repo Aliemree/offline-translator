@@ -70,10 +70,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
@@ -85,6 +87,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
@@ -109,6 +112,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
@@ -175,6 +179,7 @@ fun ReviewScreen(
     onSelectBox = viewModel::selectBox,
     onCorrect = viewModel::confirm,
     onAddToDictionary = viewModel::addToDictionary,
+    onAddWordToDictionary = viewModel::addWordToDictionary,
     onPick = viewModel::applySuggestion,
     onEditLine = viewModel::editLine,
     onNextFlag = viewModel::nextFlag,
@@ -210,6 +215,7 @@ internal fun ReviewContent(
   onGetWordList: (() -> Unit)? = null,
   onUndo: (Int) -> Unit = {},
   typing: Boolean = WindowInsets.isImeVisible,
+  onAddWordToDictionary: (String) -> Unit = {},
 ) {
   val snackbar = remember { SnackbarHostState() }
   UndoOffer(state, snackbar, onUndo)
@@ -273,17 +279,23 @@ internal fun ReviewContent(
       onDismissSaveError()
     }
   }
+  // On a short window (a phone held sideways) the keyboard leaves only a strip of the screen; while
+  // typing there, the top bar and the page image give way, so the word field, its Apply button and
+  // "Close keyboard" stay in view above the keyboard.
+  val compactTyping = typing && LocalConfiguration.current.screenHeightDp < SHORT_WINDOW.value
   Scaffold(
     snackbarHost = { SnackbarHost(snackbar, Modifier.testTag("review-snackbar")) },
     topBar = {
-      TopAppBar(
-        title = { Text(stringResource(R.string.review_title)) },
-        navigationIcon = {
-          IconButton(onClick = onBack, modifier = Modifier.testTag("review-back")) {
-            Icon(painterResource(R.drawable.arrow_back), contentDescription = stringResource(R.string.a11y_back))
-          }
-        },
-      )
+      if (!compactTyping) {
+        TopAppBar(
+          title = { Text(stringResource(R.string.review_title)) },
+          navigationIcon = {
+            IconButton(onClick = onBack, modifier = Modifier.testTag("review-back")) {
+              Icon(painterResource(R.drawable.arrow_back), contentDescription = stringResource(R.string.a11y_back))
+            }
+          },
+        )
+      }
     },
   ) { padding ->
     // The keyboard takes its height from the panes, so the line being edited and its Apply button
@@ -311,10 +323,18 @@ internal fun ReviewContent(
                 else -> HeaderMode.FULL
               }
             Column(Modifier.fillMaxSize()) {
-              ReviewHeader(state, onNextFlag, onGoToPage, mode, onUpdatePdf, onCancelRewrite)
+              ReviewHeader(state, onNextFlag, onGoToPage, mode, onUpdatePdf, onCancelRewrite, compactTyping)
               if (mode == HeaderMode.FULL) RewriteBar(state, onUpdatePdf, onCancelRewrite)
               HorizontalDivider()
-              ReviewPanes(state, typing, keyboard, onSelectBox, onSelectWord, onCorrect, onAddToDictionary, onPick, onEditLine, onReplaceWord, onGetWordList)
+              ReviewPanes(
+                state,
+                typing,
+                compactTyping,
+                keyboard,
+                onSelectBox,
+                onSelectWord,
+                PaneActions(onCorrect, onAddToDictionary, onAddWordToDictionary, onPick, onEditLine, onReplaceWord, onGetWordList),
+              )
             }
           }
       }
@@ -327,7 +347,10 @@ private enum class HeaderMode {
   /** Status, page state, the note on where corrections go, page buttons and "Next mark". */
   FULL,
 
-  /** Status, page buttons, "Next mark" and "Update PDF" in one row, for a short window. */
+  /**
+   * Status with the page's review state under it, the page buttons and "Next mark" in a row that
+   * scrolls sideways, and "Update PDF" kept at its end, for a short window.
+   */
   ONE_ROW,
 
   /** Status and "Close keyboard" while the keyboard is up. */
@@ -337,20 +360,33 @@ private enum class HeaderMode {
 /** Below this content height (without the keyboard) the header takes one row. */
 private val SHORT_WINDOW = 480.dp
 
-/** The page image and its text, side by side or stacked by the reader's rule. */
+/** Width of the fade that shows the one-row header scrolls on. */
+private val SCROLL_FADE = 32.dp
+
+/** What the text pane can do with the selected word and the page's lines. */
+private class PaneActions(
+  val onCorrect: () -> Unit,
+  val onAddToDictionary: () -> Unit,
+  val onAddWordToDictionary: (String) -> Unit,
+  val onPick: (Suggestion) -> Unit,
+  val onEditLine: (Int, String) -> Unit,
+  val onReplaceWord: (String) -> Unit,
+  val onGetWordList: (() -> Unit)?,
+)
+
+/**
+ * The page image and its text, side by side or stacked by the reader's rule. With [compactTyping]
+ * the text takes the whole pane and the image is laid out with no size, so it keeps its state.
+ */
 @Composable
 private fun ReviewPanes(
   state: ReviewUiState,
   typing: Boolean,
+  compactTyping: Boolean,
   keyboard: Dp,
   onSelectBox: (Float, Float) -> Unit,
   onSelectWord: (Int, Int) -> Unit,
-  onCorrect: () -> Unit,
-  onAddToDictionary: () -> Unit,
-  onPick: (Suggestion) -> Unit,
-  onEditLine: (Int, String) -> Unit,
-  onReplaceWord: (String) -> Unit,
-  onGetWordList: (() -> Unit)?,
+  actions: PaneActions,
 ) {
   // The arrangement follows the window without the keyboard, so typing never turns a
   // portrait screen into side by side.
@@ -363,13 +399,20 @@ private fun ReviewPanes(
     Layout(
       content = {
         PageImagePane(state, onSelectBox, Modifier)
-        TextPane(state, onSelectWord, onCorrect, onAddToDictionary, onPick, onEditLine, onReplaceWord, onGetWordList, Modifier)
+        TextPane(state, onSelectWord, actions, Modifier)
       },
       modifier = Modifier.fillMaxSize().testTag(if (sideBySide) "review-side-by-side" else "review-stacked"),
     ) { measurables, constraints ->
       val width = constraints.maxWidth
       val height = constraints.maxHeight
-      if (sideBySide) {
+      if (compactTyping) {
+        val image = measurables[0].measure(Constraints.fixed(0, 0))
+        val text = measurables[1].measure(Constraints.fixed(width, height))
+        layout(width, height) {
+          image.place(0, 0)
+          text.place(0, 0)
+        }
+      } else if (sideBySide) {
         val first = (width * imageShare).toInt()
         val image = measurables[0].measure(Constraints.fixed(first, height))
         val text = measurables[1].measure(Constraints.fixed(width - first, height))
@@ -499,9 +542,9 @@ private fun WordListHint(onGetWordList: () -> Unit) {
 
 /**
  * "Page 2/4 · 7 words need checking", the page's review state, the page buttons and "Next mark".
- * In [HeaderMode.ONE_ROW] the status, the page buttons, "Next mark" and "Update PDF" share one row
- * that scrolls sideways when it does not fit; in [HeaderMode.TYPING] only the status line and
- * "Close keyboard" are shown. While other pages are still being counted, a page without marks says
+ * In [HeaderMode.ONE_ROW] the status, the page buttons and "Next mark" share one row that scrolls
+ * sideways when it does not fit, with "Update PDF" kept at its end; in [HeaderMode.TYPING] only the
+ * status line and "Close keyboard" are shown, the status in one line when [compact]. While other pages are still being counted, a page without marks says
  * so instead of "no marks", and "Next mark" stays on, since it reads those pages itself.
  */
 @OptIn(ExperimentalLayoutApi::class)
@@ -513,6 +556,7 @@ private fun ReviewHeader(
   mode: HeaderMode,
   onUpdatePdf: () -> Unit,
   onCancelRewrite: () -> Unit,
+  compact: Boolean = false,
 ) {
   val page = stringResource(R.string.review_page_of, state.page + 1, state.pageCount)
   val flags =
@@ -527,6 +571,9 @@ private fun ReviewHeader(
     Text(
       "$page · $flags",
       style = MaterialTheme.typography.titleMedium,
+      // Above the keyboard on a short window the status keeps to one line.
+      maxLines = if (compact) 1 else Int.MAX_VALUE,
+      overflow = TextOverflow.Ellipsis,
       // Read again by TalkBack when it changes, as after "Correct" or a page change.
       modifier =
         modifier
@@ -558,22 +605,61 @@ private fun ReviewHeader(
         }
       }
     }
-    HeaderMode.ONE_ROW ->
+    HeaderMode.ONE_ROW -> {
+      val scroll = rememberScrollState()
+      val fade = MaterialTheme.colorScheme.background
+      val stateLabel = stringResource(reviewStateLabel(state.reviewState, state.flags))
+      val note = stringResource(if (state.hasBook) R.string.scan_review_updates_book else R.string.scan_review_changes_scan_only)
       Row(
-        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 2.dp),
+        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
       ) {
-        // Wide enough for the status at large font sizes; it wraps to a second line before the
-        // buttons are pushed out of the row.
-        status(Modifier.widthIn(max = 320.dp))
-        PageButtons(state, onNextFlag, onGoToPage)
+        // The part that scrolls sideways fades out at its end while more of it is hidden there.
+        Row(
+          Modifier
+            .weight(1f)
+            .drawWithContent {
+              drawContent()
+              if (scroll.canScrollForward) {
+                val edge = SCROLL_FADE.toPx()
+                drawRect(
+                  Brush.horizontalGradient(listOf(Color.Transparent, fade), startX = size.width - edge, endX = size.width),
+                  topLeft = Offset(size.width - edge, 0f),
+                  size = Size(edge, size.height),
+                )
+              }
+            }.horizontalScroll(scroll),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+          // Wide enough for the status at large font sizes; it wraps to a second line before the
+          // buttons are pushed out of the row.
+          Column(Modifier.widthIn(max = 320.dp)) {
+            status(Modifier)
+            if (state.hasRecognition) {
+              // The note on where corrections go has no room here; TalkBack reads it with the state.
+              Text(
+                stateLabel,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.semantics { contentDescription = "$stateLabel. $note" }.testTag("review-page-state"),
+              )
+            }
+          }
+          PageButtons(state, onNextFlag, onGoToPage)
+          if (!state.hasBook && textModeSuggested(state)) {
+            TextModeSuggestion(Modifier.widthIn(max = 320.dp))
+          }
+        }
+        // "Update PDF" never scrolls out of view: it is how the corrections reach the book.
         if (state.hasBook) {
-          RewriteActions(state, onUpdatePdf, onCancelRewrite, Modifier)
-        } else if (textModeSuggested(state)) {
-          TextModeSuggestion(Modifier.widthIn(max = 320.dp))
+          RewriteActions(state, onUpdatePdf, onCancelRewrite, Modifier.widthIn(max = 200.dp))
         }
       }
+    }
     HeaderMode.FULL ->
       // One row on a wide window; on a narrow one the buttons wrap under the status.
       FlowRow(
@@ -813,14 +899,10 @@ private fun DrawScope.drawMark(
 private fun TextPane(
   state: ReviewUiState,
   onSelectWord: (Int, Int) -> Unit,
-  onCorrect: () -> Unit,
-  onAddToDictionary: () -> Unit,
-  onPick: (Suggestion) -> Unit,
-  onEditLine: (Int, String) -> Unit,
-  onReplaceWord: (String) -> Unit,
-  onGetWordList: (() -> Unit)?,
+  actions: PaneActions,
   modifier: Modifier,
 ) {
+  val onGetWordList = actions.onGetWordList
   // The open editor is saved with its page, so an editor restored while another page is shown
   // (the process ended and the review opened elsewhere) never opens on that page's line.
   var editPage by rememberSaveable { mutableIntStateOf(-1) }
@@ -880,7 +962,7 @@ private fun TextPane(
             line = line,
             // The editor closes only once the line is stored; after a failed write the typed text
             // stays for another try.
-            onApply = { text -> onEditLine(index, text) },
+            onApply = { text -> actions.onEditLine(index, text) },
             onCancel = { closeEditor() },
           )
         } else {
@@ -901,11 +983,12 @@ private fun TextPane(
             word = word.text,
             suggestions = state.suggestions,
             inDictionary = state.inDictionary,
-            onPick = onPick,
-            onCorrect = onCorrect,
-            onAddToDictionary = onAddToDictionary,
-            onReplace = onReplaceWord,
+            onPick = actions.onPick,
+            onCorrect = actions.onCorrect,
+            onAddToDictionary = actions.onAddToDictionary,
+            onReplace = actions.onReplaceWord,
             modifier = Modifier.padding(vertical = 8.dp),
+            onAddWordToDictionary = actions.onAddWordToDictionary,
           )
         }
       }

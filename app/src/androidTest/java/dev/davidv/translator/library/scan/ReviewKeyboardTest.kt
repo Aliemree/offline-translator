@@ -106,6 +106,7 @@ class ReviewKeyboardTest {
         onNextFlag = {},
         onGoToPage = {},
         onReplaceWord = { calls += "replace:$it" },
+        onAddWordToDictionary = { calls += "dictionary:$it" },
       )
     }
     compose.onNodeWithTag("review-word-field").performScrollTo().performClick()
@@ -137,8 +138,14 @@ class ReviewKeyboardTest {
   }
 
   @Test
-  fun addToDictionaryTappedWhileTypingClosesTheKeyboard() {
+  fun addToDictionaryTappedWhileTypingAddsTheWrittenWordAndClosesTheKeyboard() {
     typeThen("okl") { compose.onNodeWithTag("review-add-to-dictionary").performScrollTo().performClick() }
+    assertEquals(listOf("dictionary:okl"), calls)
+  }
+
+  @Test
+  fun addToDictionaryWithTheUnchangedWordAddsTheRecognizedWord() {
+    typeThen("okla") { compose.onNodeWithTag("review-add-to-dictionary").performScrollTo().performClick() }
     assertEquals(listOf("dictionary"), calls)
   }
 

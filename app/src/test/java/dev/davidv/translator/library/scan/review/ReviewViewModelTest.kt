@@ -260,6 +260,24 @@ class ReviewViewModelTest {
   }
 
   @Test
+  fun addToDictionaryWithAWrittenWordStoresAndLearnsOnlyTheWrittenWord() {
+    addPage(0, recognized(listOf("kaiem" to WordLevel.CHECK)))
+    val vm = viewModel()
+    vm.selectWord(0, 0)
+    vm.addWordToDictionary(" kalem ")
+    val changed = vm.idle()
+    assertEquals("kalem", changed.lines[0].words[0].text)
+    assertEquals(0, changed.flags)
+    assertTrue(runBlocking { lexicon.contains("kalem") })
+    assertFalse(runBlocking { lexicon.contains("kaiem") })
+    // Undo takes the written word back out of the dictionary with the page change.
+    vm.undo(changed.undo)
+    val undone = vm.idle()
+    assertEquals("kaiem", undone.lines[0].words[0].text)
+    assertFalse(runBlocking { lexicon.contains("kalem") })
+  }
+
+  @Test
   fun nextFlagCyclesAcrossPages() {
     addPage(0, recognized(listOf("a" to WordLevel.OK, "b" to WordLevel.CHECK)))
     addPage(1, recognized(listOf("c" to WordLevel.OK), listOf("d" to WordLevel.UNREADABLE)))

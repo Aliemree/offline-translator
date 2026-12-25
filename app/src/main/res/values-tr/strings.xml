@@ -762,6 +762,8 @@
     <string name="review_correct">Doğru</string>
     <string name="review_add_to_dictionary">Sözlüğe ekle</string>
     <string name="review_in_dictionary">Sözlüğünüzde</string>
+    <string name="review_save_written">Yazdığımı kaydet</string>
+    <string name="review_add_written_to_dictionary">“%1$s” kelimesini sözlüğe ekle</string>
     <string name="review_check_word">kontrol et</string>
     <string name="review_unreadable_word">okunamadı</string>
     <string name="review_state_not_reviewed">İncelenmedi</string>
