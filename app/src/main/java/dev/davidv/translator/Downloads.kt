@@ -57,6 +57,9 @@ sealed interface DownloadId {
   /** The Turkish handwriting word list, fetched from the project's release outside the catalog. */
   data object WordList : DownloadId
 
+  /** The catalog's Arabic v5 recognizer files that read printed Ottoman, fetched outside its install plan. */
+  data object OttomanOcr : DownloadId
+
   data class Support(
     val kind: SupportKind,
   ) : DownloadId
@@ -120,6 +123,10 @@ sealed interface DownloadRequest {
 
   data object WordList : DownloadRequest {
     override val id: DownloadId get() = DownloadId.WordList
+  }
+
+  data object OttomanOcr : DownloadRequest {
+    override val id: DownloadId get() = DownloadId.OttomanOcr
   }
 
   data class Support(

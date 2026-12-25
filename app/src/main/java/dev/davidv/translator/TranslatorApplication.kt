@@ -291,7 +291,7 @@ class TranslatorApplication :
    * Printed Ottoman recognition for the reader: the fine-tuned pack under the app's files when
    * installed, otherwise the catalog's Arabic recognizer; see [OttomanPacks.recognizer].
    */
-  private val ottomanRecognizer: OttomanPrintedRecognizer by lazy {
+  val ottomanRecognizer: OttomanPrintedRecognizer by lazy {
     OttomanPrintedRecognizer(
       choice = {
         OttomanPacks.recognizer(filesDir, {

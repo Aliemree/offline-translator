@@ -67,6 +67,10 @@ class BookTextViewModelTest {
   private var qualityInstalled = false
   private var ocrEngineReady = true
   private var qualityEnqueued = 0
+
+  @Volatile private var ottomanOcrMissing = false
+
+  @Volatile private var ottomanOcrEnqueued = 0
   private val packChanges = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
   private val promptDone = HashSet<String>()
   private val ottomanNoteShown = HashSet<String>()
@@ -213,6 +217,8 @@ class BookTextViewModelTest {
             ioDispatcher = Dispatchers.IO,
             ottomanNoteShown = { BOOK in ottomanNoteShown },
             markOttomanNoteShown = { ottomanNoteShown += BOOK },
+            ottomanOcrMissing = { ottomanOcrMissing },
+            enqueueOttomanOcrPack = { ottomanOcrEnqueued++ },
           ) as T
       }
     return ViewModelProvider(store, factory)[BookTextViewModel::class.java]
@@ -1008,6 +1014,50 @@ class BookTextViewModelTest {
     vm.downloadOcrPack()
     awaitUntil { vm.packDownload.value == PackDownload.Confirm(arabic) }
     assertNull(runBlocking { withTimeoutOrNull(POLL_MS) { vm.openLanguageManager.first() } })
+  }
+
+  /**
+   * An Ottoman book without the Ottoman recognizer fetches its files at once, with or without a
+   * catalog OCR engine, instead of offering the catalog's Arabic OCR pack, which installs another
+   * recognizer.
+   */
+  @Test
+  fun ottomanBookWithoutOttomanRecognizerFetchesItsFiles() {
+    book()
+    access.detected = BookLanguage("ota", true)
+    access.pageFailure = { if (it == 0) MissingPackException(MissingPackKind.OCR, "ar") else null }
+    packs.offers[MissingPackKind.OCR to "ar"] = PackOffer(MissingPackKind.OCR, "ar", listOf(PackPart("ar", 12_000_000)))
+    ottomanOcrMissing = true
+    ocrEngineReady = false
+    val vm = viewModel()
+    vm.awaitPane(PaneState.MissingPack(0, MissingPackKind.OCR, "ota"))
+
+    vm.downloadOcrPack()
+    awaitUntil { ottomanOcrEnqueued == 1 }
+    assertEquals(PackDownload.Idle, vm.packDownload.value)
+
+    ocrEngineReady = true
+    vm.downloadOcrPack()
+    awaitUntil { ottomanOcrEnqueued == 2 }
+    assertEquals(0, qualityEnqueued)
+  }
+
+  /** A book in another language never fetches the Ottoman recognizer. */
+  @Test
+  fun otherBookNeverFetchesTheOttomanRecognizer() {
+    book()
+    access.detected = BookLanguage("ar", true)
+    access.pageFailure = { if (it == 0) MissingPackException(MissingPackKind.OCR, "ar") else null }
+    val arabic = PackOffer(MissingPackKind.OCR, "ar", listOf(PackPart("ar", 12_000_000)))
+    packs.offers[MissingPackKind.OCR to "ar"] = arabic
+    ottomanOcrMissing = true
+    ocrEngineReady = false
+    val vm = viewModel()
+    vm.awaitPane(PaneState.MissingPack(0, MissingPackKind.OCR, "ar"))
+
+    vm.downloadOcrPack()
+    awaitUntil { vm.packDownload.value == PackDownload.Confirm(arabic) }
+    assertEquals(0, ottomanOcrEnqueued)
   }
 
   /** An OCR offer for `ota` maps to the Arabic OCR pack, with or without an installed OCR engine. */

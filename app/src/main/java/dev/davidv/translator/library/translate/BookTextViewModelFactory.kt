@@ -12,6 +12,7 @@ import dev.davidv.translator.TranslatorApplication
 import dev.davidv.translator.library.data.OkumaHaneDatabase
 import dev.davidv.translator.library.ottoman.OttomanDetectNote
 import dev.davidv.translator.library.reader.ReaderPreferences
+import dev.davidv.translator.library.scan.recognize.Availability
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
@@ -51,6 +52,8 @@ fun BookTextViewModel.Companion.factory(
         packs = CatalogPanePacks({ app.catalogRepository.catalog.value }, app.downloadManager),
         ottomanNoteShown = { ottomanNote.shown(bookId) },
         markOttomanNoteShown = { ottomanNote.markShown(bookId) },
+        ottomanOcrMissing = { app.ottomanRecognizer.availability() != Availability.Ready },
+        enqueueOttomanOcrPack = { app.downloadManager.enqueue(DownloadRequest.OttomanOcr) },
       )
     }
   }

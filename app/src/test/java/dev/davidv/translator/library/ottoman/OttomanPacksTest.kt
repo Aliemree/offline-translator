@@ -94,6 +94,45 @@ class OttomanPacksTest {
   }
 
   @Test
+  fun catalogArabicPrefersTheMeasuredDetector() {
+    val base = tmp.newFolder()
+
+    fun put(
+      path: String,
+      size: Int,
+    ) = File(base, path).apply { parentFile!!.mkdirs() }.writeBytes(ByteArray(size))
+    put("ppocr/PP-OCRv5/arabic_rec.mnn", 6)
+    put("ppocr/PP-OCRv5/arabic_keys.txt", 3)
+    put("ppocr/PP-OCRv6/v6_det.mnn", 5)
+
+    // Only the higher-priority detector is installed: it is used.
+    assertEquals(File(base, "ppocr/PP-OCRv6/v6_det.mnn").absolutePath, OttomanPacks.catalogArabic(TWO_DETECTORS, base)!!.detector)
+
+    put("ppocr/PP-OCRv5/PP-OCRv5_mobile_det_int8.mnn", 4)
+    assertEquals(
+      File(base, "ppocr/PP-OCRv5/PP-OCRv5_mobile_det_int8.mnn").absolutePath,
+      OttomanPacks.catalogArabic(TWO_DETECTORS, base)!!.detector,
+    )
+  }
+
+  @Test
+  fun catalogArabicDownloadsListsOnlyMissingFiles() {
+    val base = tmp.newFolder()
+
+    fun names() = OttomanPacks.catalogArabicDownloads(TWO_DETECTORS, base).map { it.name }
+
+    assertEquals(listOf("arabic_rec.mnn", "arabic_keys.txt", "PP-OCRv5_mobile_det_int8.mnn"), names())
+    assertEquals(9L, OttomanPacks.catalogArabicBytes(TWO_DETECTORS))
+
+    File(base, "ppocr/PP-OCRv5").mkdirs()
+    File(base, "ppocr/PP-OCRv5/arabic_keys.txt").writeBytes(ByteArray(3))
+    File(base, "ppocr/PP-OCRv5/PP-OCRv5_mobile_det_int8.mnn").writeBytes(ByteArray(2))
+    // A short detector download is fetched again.
+    assertEquals(listOf("arabic_rec.mnn", "PP-OCRv5_mobile_det_int8.mnn"), names())
+    assertTrue(OttomanPacks.catalogArabicDownloads("not json", base).isEmpty())
+  }
+
+  @Test
   fun noOttomanPackIsOfferedBeforeItsRelease() {
     assertTrue(OttomanPacks.RELEASED_FILES.isEmpty())
     for (file in OttomanPacks.RELEASED_FILES) assertTrue(file.url.startsWith(OttomanPacks.RELEASES))
@@ -146,6 +185,20 @@ class OttomanPacksTest {
   }
 
   private companion object {
+    val TWO_DETECTORS =
+      """
+      {"packs": {
+        "ocr-ppocr-detector": {"files": [
+          {"name": "PP-OCRv5_mobile_det_int8.mnn", "sizeBytes": 4, "installPath": "ppocr/PP-OCRv5/PP-OCRv5_mobile_det_int8.mnn", "url": "https://x/d5", "role": "detector", "priority": 0},
+          {"name": "v6_det.mnn", "sizeBytes": 5, "installPath": "ppocr/PP-OCRv6/v6_det.mnn", "url": "https://x/d6", "role": "detector", "priority": 2}
+        ]},
+        "ocr-ppocr-arabic": {"files": [
+          {"name": "arabic_rec.mnn", "sizeBytes": 6, "installPath": "ppocr/PP-OCRv5/arabic_rec.mnn", "url": "https://x/rec", "role": "recognizer", "priority": 0},
+          {"name": "arabic_keys.txt", "sizeBytes": 3, "installPath": "ppocr/PP-OCRv5/arabic_keys.txt", "url": "https://x/keys", "role": "keys", "priority": 0}
+        ], "dependsOn": ["ocr-ppocr-detector"]}
+      }}
+      """.trimIndent()
+
     val INDEX =
       """
       {"packs": {

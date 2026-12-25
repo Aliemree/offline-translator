@@ -74,6 +74,8 @@ class BookTextViewModel(
   private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
   private val ottomanNoteShown: () -> Boolean = { true },
   private val markOttomanNoteShown: () -> Unit = {},
+  private val ottomanOcrMissing: () -> Boolean = { false },
+  private val enqueueOttomanOcrPack: () -> Unit = {},
 ) : ViewModel() {
   /** Why the language phase stopped without a usable language. */
   private sealed interface LanguageProblem {
@@ -249,10 +251,11 @@ class BookTextViewModel(
   }
 
   /**
-   * Gets OCR for this book: without an OCR engine the OCR pack of the book's language is offered
-   * ([packDownload]); with one, the quality pack is fetched when the book's language benefits
-   * from it. A page that still reports a missing OCR pack gets the OCR pack offered too; otherwise
-   * the page is prepared again.
+   * Gets OCR for this book: an Ottoman book without the Ottoman recognizer fetches its files
+   * (the Arabic recognizer it reads with), since its pages do not use the catalog engine; without
+   * an OCR engine the OCR pack of the book's language is offered ([packDownload]); with one, the
+   * quality pack is fetched when the book's language benefits from it. A page that still reports
+   * a missing OCR pack gets the OCR pack offered too; otherwise the page is prepared again.
    */
   fun downloadOcrPack() {
     viewModelScope.launch {
@@ -260,6 +263,7 @@ class BookTextViewModel(
       val missingOcr = missing?.kind == MissingPackKind.OCR
       val code = language?.code ?: missing?.sourceLanguage
       when {
+        AppLanguages.isOttoman(code) && withContext(ioDispatcher) { ottomanOcrMissing() } -> enqueueOttomanOcrPack()
         !withContext(ioDispatcher) { ocrEngineReady() } -> offerPacks(MissingPackKind.OCR, code)
         needsQualityPack(language?.code) -> enqueueOcrQualityPack()
         missingOcr -> offerPacks(MissingPackKind.OCR, code)

@@ -22,6 +22,7 @@ import android.util.Log
 import dev.davidv.translator.adblock.AdblockManager
 import dev.davidv.translator.errors.UserError
 import dev.davidv.translator.errors.downloadFailureText
+import dev.davidv.translator.library.ottoman.OttomanPacks
 import dev.davidv.translator.library.scan.lexicon.TurkishWordListPack
 import dev.davidv.translator.library.text.OcrQualityPack
 import kotlinx.coroutines.CancellationException
@@ -109,6 +110,7 @@ class DownloadManager(
         DownloadRequest.Catalog -> fetchCatalog(run)
         DownloadRequest.OcrQuality -> installOcrQuality(run)
         DownloadRequest.WordList -> installWordList(run)
+        DownloadRequest.OttomanOcr -> installOttomanOcr(run)
         else -> install(request, run)
       }
       Log.i(TAG, "Completed ${request.id}")
@@ -163,6 +165,7 @@ class DownloadManager(
       DownloadRequest.Catalog -> error("The catalog index is fetched, not planned")
       DownloadRequest.OcrQuality -> error("The OCR quality pack is fetched, not planned")
       DownloadRequest.WordList -> error("The word list is fetched, not planned")
+      DownloadRequest.OttomanOcr -> error("The Ottoman OCR files are fetched, not planned")
     }
 
   // The files come from the catalog entry but are not part of any install plan, so each is
@@ -171,12 +174,32 @@ class DownloadManager(
   private suspend fun installOcrQuality(run: Job) {
     val files = OcrQualityPack.files(catalogRepository.currentIndexJson())
     if (files.isEmpty()) error("Catalog lists no OCR quality pack files")
-    publish(DownloadId.OcrQuality, run, DownloadStatus.Running(0, files.sumOf { it.sizeBytes }))
     val baseDir = File(catalogRepository.catalog.value.baseDir)
+    installCatalogFiles(DownloadId.OcrQuality, run, files, baseDir)
+    Log.i(TAG, "Installed OCR quality pack into $baseDir")
+  }
+
+  // The Arabic recognizer, its keys and the detector the Ottoman strip path was measured with;
+  // files already on disk at their catalog size are not fetched again.
+  private suspend fun installOttomanOcr(run: Job) {
+    val baseDir = File(catalogRepository.catalog.value.baseDir)
+    val indexJson = catalogRepository.currentIndexJson()
+    if (OcrQualityPack.packFiles(indexJson, OttomanPacks.CATALOG_ARABIC_PACK_ID).isEmpty()) error("Catalog lists no Arabic OCR files")
+    installCatalogFiles(DownloadId.OttomanOcr, run, OttomanPacks.catalogArabicDownloads(indexJson, baseDir), baseDir)
+    Log.i(TAG, "Installed Ottoman OCR files into $baseDir")
+  }
+
+  private suspend fun installCatalogFiles(
+    id: DownloadId,
+    run: Job,
+    files: List<CatalogFileEntry>,
+    baseDir: File,
+  ) {
+    publish(id, run, DownloadStatus.Running(0, files.sumOf { it.sizeBytes }))
     try {
       for (file in files) {
         val target = File(baseDir, file.installPath)
-        installer.downloadFile(file.url, target, file.sizeBytes) { bytes -> addProgress(DownloadId.OcrQuality, run, bytes) }
+        installer.downloadFile(file.url, target, file.sizeBytes) { bytes -> addProgress(id, run, bytes) }
         if (target.length() != file.sizeBytes) {
           val actual = target.length()
           target.delete()
@@ -188,7 +211,6 @@ class DownloadManager(
       // see them on their next call.
       catalogRepository.markFilesChanged()
     }
-    Log.i(TAG, "Installed OCR quality pack into $baseDir")
   }
 
   // The list is not in the catalog; its URL, size and digest are fixed in the app, so the digest
@@ -232,6 +254,7 @@ class DownloadManager(
         context.getString(R.string.download_failed_core, context.getString(R.string.download_ocr_quality_pack))
       DownloadRequest.WordList ->
         context.getString(R.string.download_failed_core, context.getString(R.string.wordlist_title))
+      DownloadRequest.OttomanOcr -> context.getString(R.string.download_failed_ocr, context.getString(R.string.language_ottoman))
       DownloadRequest.Catalog -> context.getString(R.string.download_failed_catalog)
     }
 

@@ -1,5 +1,6 @@
 package dev.davidv.translator.library.ottoman
 
+import dev.davidv.translator.CatalogFileEntry
 import dev.davidv.translator.library.text.OcrQualityPack
 import uniffi.bindings.OtaOcrModels
 import java.io.File
@@ -49,9 +50,16 @@ object OttomanPacks {
    */
   val RELEASED_FILES: List<OttomanReleaseFile> = emptyList()
 
+  /**
+   * The detector the strip path was measured with (PP-OCRv5 mobile). It is preferred over a
+   * higher-priority catalog detector, whose Ottoman accuracy is unmeasured.
+   */
+  const val MEASURED_DETECTOR_NAME = "PP-OCRv5_mobile_det_int8.mnn"
+
   private const val ROOT = "okumahane/ota"
   private const val RECOGNIZER_ROLE = "recognizer"
   private const val KEYS_ROLE = "keys"
+  private const val DETECTOR_ROLE = "detector"
 
   /** The folder of app-owned pack [packId] under [baseDir] (the app's files folder). */
   fun packDir(
@@ -82,7 +90,8 @@ object OttomanPacks {
 
   /**
    * The catalog's Arabic recognizer under [baseDir] (the catalog's install folder): its recognizer
-   * and keys on disk at their catalog size and an installed detector; null otherwise, also for an
+   * and keys on disk at their catalog size and a detector, the measured one ([MEASURED_DETECTOR_NAME])
+   * when it is complete, else the catalog's installed detector; null otherwise, also for an
    * unreadable index.
    */
   fun catalogArabic(
@@ -94,14 +103,44 @@ object OttomanPacks {
     val keys = files.firstOrNull { it.role == KEYS_ROLE }?.entry ?: return null
     val recognizerFile = File(baseDir, recognizer.installPath)
     val keysFile = File(baseDir, keys.installPath)
-    if (!recognizerFile.isFile || recognizerFile.length() != recognizer.sizeBytes) return null
-    if (!keysFile.isFile || keysFile.length() != keys.sizeBytes) return null
-    val detector = OcrQualityPack.installedDetector(indexJson, baseDir) ?: return null
+    if (!recognizerFile.isComplete(recognizer.sizeBytes) || !keysFile.isComplete(keys.sizeBytes)) return null
+    val detector =
+      measuredDetector(indexJson)?.let { File(baseDir, it.installPath).takeIf { file -> file.isComplete(it.sizeBytes) } }
+        ?: OcrQualityPack.installedDetector(indexJson, baseDir)
+        ?: return null
     return OtaOcrModels(detector.absolutePath, recognizerFile.absolutePath, keysFile.absolutePath)
   }
 
-  /** Download size of the catalog's Arabic recognizer files; 0 when the index does not list them. */
-  fun catalogArabicBytes(indexJson: String): Long = OcrQualityPack.packFiles(indexJson, CATALOG_ARABIC_PACK_ID).sumOf { it.entry.sizeBytes }
+  /**
+   * Catalog files to fetch so that [catalogArabic] finds the Arabic recognizer with the measured
+   * detector: the Arabic recognizer and keys and [MEASURED_DETECTOR_NAME], each only when it is
+   * not on disk under [baseDir] at its catalog size. Empty when all are installed or the index
+   * lists none of them.
+   */
+  fun catalogArabicDownloads(
+    indexJson: String,
+    baseDir: File,
+  ): List<CatalogFileEntry> {
+    val arabic =
+      OcrQualityPack.packFiles(indexJson, CATALOG_ARABIC_PACK_ID)
+        .filter { it.role == RECOGNIZER_ROLE || it.role == KEYS_ROLE }
+        .map { it.entry }
+    return (arabic + listOfNotNull(measuredDetector(indexJson)))
+      .filterNot { File(baseDir, it.installPath).isComplete(it.sizeBytes) }
+  }
+
+  private fun measuredDetector(indexJson: String): CatalogFileEntry? =
+    OcrQualityPack.packFiles(indexJson, OcrQualityPack.DETECTOR_PACK_ID)
+      .firstOrNull { it.role == DETECTOR_ROLE && it.entry.name == MEASURED_DETECTOR_NAME }
+      ?.entry
+
+  private fun File.isComplete(sizeBytes: Long): Boolean = isFile && length() == sizeBytes
+
+  /** Download size of the catalog's Arabic recognizer and keys; 0 when the index does not list them. */
+  fun catalogArabicBytes(indexJson: String): Long =
+    OcrQualityPack.packFiles(indexJson, CATALOG_ARABIC_PACK_ID)
+      .filter { it.role == RECOGNIZER_ROLE || it.role == KEYS_ROLE }
+      .sumOf { it.entry.sizeBytes }
 
   private fun File.hasContent(): Boolean = isFile && length() > 0
 }
