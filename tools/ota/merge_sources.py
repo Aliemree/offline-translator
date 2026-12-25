@@ -74,6 +74,8 @@ MAX_MODERN = 3
 MAX_SHORT_WORDS = 3
 MAX_GLOSS_CHARS = 120
 MAX_RECORDS_PER_KEY = 255
+# Longest phrase the pack takes (`ota::lexicon::MAX_PHRASE_WORDS`).
+MAX_PHRASE_WORDS = 8
 
 HARAKAT = set(range(0x064B, 0x0660)) | {0x0670, 0x0640, 0x200C, 0x200D}
 HAMZA_COMPOSE = {
@@ -265,8 +267,10 @@ def merge(
     dropped = 0
     groups: dict[str, list[Row]] = {}
     for row in rows:
-        words = row.arabic.split()
+        words = [w for w in row.arabic.split() if key_form(w)]
         latin = row.latin.strip()
+        if len(words) > MAX_PHRASE_WORDS:
+            continue
         if not words or not latin:
             continue
         if any(leak_key(w) in held for w in words) and len(words) == 1:

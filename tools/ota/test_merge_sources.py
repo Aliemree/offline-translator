@@ -208,6 +208,15 @@ def test_wiktionary_tsv_keeps_quotes_plain(tmp_path):
     assert out.read_text(encoding="utf-8").splitlines()[1].split("\t")[2] == 'sesi "a"'
 
 
+def test_phrase_over_eight_words_dropped():
+    long = " ".join(["کلمه"] * 9)
+    wikt = [{"arabic": long, "latin": "x y", "gloss": "", "origin": ""},
+            {"arabic": "ب َ", "latin": "be", "gloss": "", "origin": ""}]
+    result = merge(wiktionary=wikt)
+    assert result.phrases == []
+    assert [e.key for e in result.entries] == ["ب"]
+
+
 def test_phrase_rows_go_to_phrases():
     wikt = [{"arabic": "ملت اسلام", "latin": "millet-i islâm", "gloss": "", "origin": ""}]
     result = merge(wiktionary=wikt)
