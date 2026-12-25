@@ -116,11 +116,10 @@ impl OtaEngine {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ota::detect::{OtaLabel, detect_ottoman};
 
-    /// Held-out acceptance set with the real pack: every row gets its
-    /// expected label, except rows the rules decide another way (a rule
-    /// decision always stands); those are listed by name so a new one fails.
+    /// Held-out acceptance set with the real pack: every row, including the
+    /// rows the rules alone leave undecided or label wrongly, gets its
+    /// expected label.
     #[test]
     #[ignore = "needs a lexicon pack with langid.bin: OKUMAHANE_OTA_LEX=<pack dir>"]
     fn acceptance_set_gets_expected_labels() {
@@ -132,7 +131,6 @@ mod tests {
             "/../../test/resources/ota/langid_acceptance.tsv"
         ))
         .unwrap();
-        let mut rule_limits = Vec::new();
         let mut rows = 0;
         for row in tsv
             .lines()
@@ -140,17 +138,10 @@ mod tests {
         {
             let cols: Vec<&str> = row.split('\t').collect();
             let (expected, name, text) = (cols[0], cols[2], cols[3]);
-            let rule = detect_ottoman(text.to_string()).label;
-            let got = engine.detect(text.to_string()).label;
-            if rule != OtaLabel::Undecided && format!("{rule:?}") != expected {
-                assert_eq!(got, rule, "{name}");
-                rule_limits.push(name.to_string());
-            } else {
-                assert_eq!(format!("{got:?}"), expected, "{name}");
-            }
+            let got = engine.detect(text.to_string());
+            assert_eq!(format!("{:?}", got.label), expected, "{name}: {got:?}");
             rows += 1;
         }
         assert_eq!(rows, 13);
-        assert_eq!(rule_limits, vec!["fa-unlisted-de-nozwnj".to_string()]);
     }
 }

@@ -4,7 +4,8 @@
 //! The rules need no pack. They count cue words; a text that the rules
 //! cannot decide is reported as `Undecided`, never guessed. When the
 //! lexicon pack carries the n-gram model (`langid.bin`), it decides text
-//! the rules leave undecided; a rule decision always stands.
+//! the rules leave undecided, and checks an Ottoman label that rests only
+//! on endings Persian shares; any other rule decision stands.
 
 use super::langid::LangId;
 
@@ -250,6 +251,9 @@ const OTTOMAN_SENTENCE_ENDINGS: &[&str] = &["نک", "ڭ", "در", "مش", "یو�
 #[derive(Debug, Default, Clone, Copy)]
 struct Cues {
     ottoman: bool,
+    /// The Ottoman cue is only a locative or ablative ending (ـده, ـدن),
+    /// which Persian words also end in (میکده, تابنده, خواندن).
+    ottoman_case_only: bool,
     persian: bool,
     arabic: bool,
     urdu: bool,
@@ -277,19 +281,30 @@ struct Word {
 /// else is `Undecided`: the rules choose no label they cannot support.
 #[uniffi::export]
 pub fn detect_ottoman(text: String) -> OtaDetection {
-    let text = super::normalize::fold_presentation_forms(&text);
+    rule_detect(&text).0
+}
+
+/// The rule detection, and whether an `Ottoman` label rests only on
+/// locative and ablative endings (every Ottoman cue word is ـده/ـدن and
+/// nothing else). Persian shares those endings, so with a language model
+/// such a label is checked by the model (see [`detect_with_model`]).
+fn rule_detect(text: &str) -> (OtaDetection, bool) {
+    let text = super::normalize::fold_presentation_forms(text);
     let words = words(&text);
     let n = words.len() as u32;
     if !is_arabic_script(&text) {
-        return OtaDetection {
+        let d = OtaDetection {
             label: OtaLabel::NotArabicScript,
             ottoman_hits: 0,
             words: n,
         };
+        return (d, false);
     }
     let (mut ott, mut fa, mut ar, mut ur) = (0u32, 0u32, 0u32, 0u32);
+    let mut case_only = true;
     for i in 0..words.len() {
         let c = cues(&words, i);
+        case_only &= !c.ottoman || c.ottoman_case_only;
         ott += u32::from(c.ottoman);
         fa += u32::from(c.persian);
         ar += u32::from(c.arabic);
@@ -315,11 +330,12 @@ pub fn detect_ottoman(text: String) -> OtaDetection {
     } else {
         OtaLabel::Undecided
     };
-    OtaDetection {
+    let d = OtaDetection {
         label,
         ottoman_hits: ott,
         words: n,
-    }
+    };
+    (d, label == OtaLabel::Ottoman && case_only)
 }
 
 /// Quotation class of one sentence inside an Ottoman book.
@@ -386,16 +402,19 @@ fn sentence_rule(text: &str) -> (QuoteKind, bool) {
 }
 
 /// [`detect_ottoman`] with the n-gram model as level 3. A rule decision
-/// (any label but `Undecided`) always stands. An undecided text of at least
-/// 3 words takes the model's class when the model leads the next class by
-/// at least [`MIN_MODEL_MARGIN`] nats per n-gram; otherwise it stays
-/// `Undecided`. Without a model this is [`detect_ottoman`].
+/// stands, except an `Ottoman` label whose every Ottoman cue word is only a
+/// ـده/ـدن ending, which Persian words share (میکده, تابنده): such a text,
+/// like an `Undecided` one of at least 3 words, takes the model's class
+/// when the model leads the next class by at least [`MIN_MODEL_MARGIN`]
+/// nats per n-gram; otherwise it keeps the rule label. Without a model this
+/// is [`detect_ottoman`].
 pub fn detect_with_model(text: &str, model: Option<&LangId>) -> OtaDetection {
-    let d = detect_ottoman(text.to_string());
+    let (d, case_only_ottoman) = rule_detect(text);
     let Some(model) = model else {
         return d;
     };
-    if d.label != OtaLabel::Undecided || d.words < MIN_MODEL_WORDS {
+    let open = d.label == OtaLabel::Undecided || case_only_ottoman;
+    if !open || d.words < MIN_MODEL_WORDS {
         return d;
     }
     match model.classify(text) {
@@ -597,12 +616,13 @@ fn cues(words: &[Word], i: usize) -> Cues {
         && parts
             .last()
             .is_some_and(|p| PERSIAN_PARTICIPLE_PARTS.contains(&p.as_str()));
-    let ottoman = OTTOMAN_WORDS.contains(&key)
+    let case_ending = has_case_ending(key) && !zwnj_participle;
+    let other_ottoman = OTTOMAN_WORDS.contains(&key)
         || key.contains('\u{06AD}')
         || OTTOMAN_ENDINGS.iter().any(|s| ends_with_suffix(key, s))
-        || (has_case_ending(key) && !zwnj_participle)
         || has_verb_ending(key)
         || is_detached_plural(words, i);
+    let ottoman = case_ending || other_ottoman;
 
     let zwnj_prefix = parts.len() > 1 && PERSIAN_VERB_PREFIXES.contains(&parts[0].as_str());
     let zwnj_suffix = parts.len() > 1
@@ -629,6 +649,7 @@ fn cues(words: &[Word], i: usize) -> Cues {
 
     Cues {
         ottoman,
+        ottoman_case_only: case_ending && !other_ottoman,
         persian,
         arabic,
         urdu,
@@ -1468,5 +1489,36 @@ mod tests {
         t.add(OtaLabel::Urdu, "ہے");
         let wrong = t.build(0.5).unwrap();
         assert_eq!(classify_sentence_with_model(s, Some(&wrong)), QuoteKind::Arabic);
+    }
+
+    #[test]
+    fn ottoman_label_from_case_endings_only_is_checked_by_model() {
+        // Every Ottoman cue of this ZWNJ-less Persian paragraph is a ـده
+        // word, so the rules call it Ottoman.
+        let text = "شاعر جوان در شب تابنده زیر ستاره پاینده نشست و از میکده قدیمی و \
+                    بتکده ویران شهر یاد کرد. مردم غمزده دهکده با چهره های افسرده به \
+                    خانه بازگشتند. هر بیننده ای که از آنجا گذشت سکوت را دید و رفت.";
+        assert_eq!(rule_detect(text).0.label, OtaLabel::Ottoman);
+        assert!(rule_detect(text).1);
+        let mut t = crate::ota::langid::LangIdTrainer::new();
+        t.add(OtaLabel::Ottoman, OTTOMAN_KANUN);
+        t.add(OtaLabel::Persian, &format!("{PERSIAN_GULISTAN} {PERSIAN_MODERN} {text}"));
+        t.add(OtaLabel::Arabic, ARABIC_SYNTHETIC);
+        t.add(OtaLabel::Urdu, URDU_SYNTHETIC);
+        let m = t.build(0.5).unwrap();
+        assert_eq!(detect_with_model(text, Some(&m)).label, OtaLabel::Persian);
+        assert_eq!(detect_with_model(text, None).label, OtaLabel::Ottoman);
+        // A model that also reads it as Ottoman keeps the rule label.
+        let mut t = crate::ota::langid::LangIdTrainer::new();
+        t.add(OtaLabel::Ottoman, &format!("{OTTOMAN_KANUN} {text}"));
+        t.add(OtaLabel::Persian, PERSIAN_GULISTAN);
+        t.add(OtaLabel::Arabic, ARABIC_SYNTHETIC);
+        t.add(OtaLabel::Urdu, URDU_SYNTHETIC);
+        let m = t.build(0.5).unwrap();
+        assert_eq!(detect_with_model(text, Some(&m)).label, OtaLabel::Ottoman);
+        // Strong Ottoman cues are not open to the model.
+        for strong in [OTTOMAN_KANUN, OTTOMAN_GULHANE, OTTOMAN_SENED] {
+            assert!(!rule_detect(strong).1);
+        }
     }
 }
