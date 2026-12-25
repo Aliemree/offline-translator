@@ -1,0 +1,224 @@
+# Kamu malı Türkçe metinler: el yazısı sentetik seti (tools/eval/htr/make_synth.py).
+# Yazar: Ömer Seyfettin (1884-1920). Ölümünden bu yana 70 yıldan fazla geçtiği için eserleri kamu malıdır.
+# Kaynak: Türkçe Vikikaynak (tr.wikisource.org); her grup başlığında sayfa ve sürüm (oldid) bağlantısı var.
+# Düzenleme: noktalama ASCII'ye indirildi (« » -> ", ... , -), süs işaretleri ve yumuşak tireler silindi;
+# sözcükler ve Türkçe harfler (â î û dahil) değiştirilmedi. Biçim: '## kimlik | başlık | bağlantı | lisans',
+# sonra her satırda bir paragraf.
+
+## forsa | Forsa | https://tr.wikisource.org/w/index.php?title=Forsa&oldid=167612 | kamu malı
+Akdeniz'in, esâtir yuvası nihayetsiz ufuklarına bakan küçük tepe, mini mini bir çiçek ormanı gibiydi. İnce uzun dallı badem ağaçlarının alaca gölgeleri sahile inen keçi yoluna düşüyor, ilkbaharın tatlı rüzgarlarıyla sarhoş olan martılar, çılgın naralarıyla havayı çınlatıyorlardı. Badem bahçesinin yanı geniş bir bağdı. Beyaz taşlardan yapılmış kısa bir duvarın ötesindeki zeytinlik, ta vadiye kadar iniyordu. Bağın ortasındaki viran kulübenin kapısız medhalinden bir ihtiyar çıktı. Saçı sakalı bembeyazdı. Kamburunu düzeltmek istiyormuş gibi gerindi. Elleri, ayakları titriyordu. Gök kadar boş, gök kadar sakin duran denize baktı, baktı.
+- Hayırdır inşallah! dedi.
+Duvarın dibindeki taş yığınlarına çöktü. Başını ellerinin arasına aldı. Sırtında yırtık bir çuval vardı. Çıplak ayakları topraktan yoğurulmuş sanılacaktı. Zayıf kolları kirli tunç rengindeydi. Tekrar başını kaldırdı. Gökle denizin birleştiği dumandan çizgiye dikkatle baktı. Fakat görünürde bir şey yoktu.
+Bu, her gece uykusunda kendini kurtarmak için birçok gemilerin pupa yelken geldiğini gören zavallı eski bir Türk forsasıydı. Esir olalı kırk seneden ziyâde geçmişti. Otuz yaşında dinç, levent, kuvvetli bir kahramanken Malta korsanlarının eline düşmüştü. Yirmi sene onların kadırgalarında kürek çekti. Yirmi sene iki zincirle iki ayağından rutubetli bir geminin dibine bağlanmış yaşadı. Yirmi senenin yazları, kışları, rüzgârları, fırtınaları, güneşleri önün granit vücudunu eritemedi. Zincirleri küflendi, çürüdü, kırıldı. Yirmi sene içinde birkaç defa halkalarını, çivilerini değiştirdiler. Fakat onun çelikten daha sert adaleli bacaklarına bir şey olmadı. Yalnız abdest alamadığı için üzülürdü. Daima güneşin doğduğu tarafı sol ilerisine alır, gözlerini kıbleye çevirir, beş vaktini gizli gizli, işaretle edâ ederdi. Elli yaşına gelince, korsanlar onu, "Artık iyi kürek çekemez!" diye çıkarıp bir adada satmışlardı. Efendisi bir çiftçiydi. On sene kuru ekmekle onun yanında çalıştı. Allah'a çok şükrediyordu. Çünkü artık bacaklarından mıhlı değildi. Abdest alabiliyor, tam kıblenin karşısına geçiyor, unutmadığı âyetlerle namaz kılıyor, duâ edebiliyordu. Bütün ümidi memleketine, Edremit'e kavuşmaktı. Otuz sene içinde hiçbir an ümidini kesmedi. "Öldükten sonra dirileceğime nasıl inanıyorsam, elli yıl esirlikten sonra da memleketime kavuşacağıma öyle inanırım!" derdi. En şanlı, en meşhur Türk gemicilerindendi. Daha yirmi yaşındayken Tarık Boğazı'nı geçmiş, poyraza doğru haftalarca, aylarca, kenar, kıyı görmeden gitmiş, rast geldiği ücra adalardan cizyeler almış, irili ufaklı donanmaları tek başına hafif gemisiyle berbat etmişti. O vakitler Türkeli'nde namı dillere destandı. Padişah bile kendisini saraya çağırtmış, maceralarını dinlemişti. Çünkü Hızır Aleyhisselam'ın gittiği diyarları dolaşmıştı. Öyle denizlere gitmişti ki, üzerinde dağlardan, adalardan büyük buz parçaları yüzüyordu. Oraları tamamıyla başka bir cihandı. Altı ay gündüz, altı ay gece olurdu! Karısını, işte bu, senesi bir büyük günle bir büyük geceden ibaret olan başka cihandan almıştı. Gemisi altın, gümüş, inci, elmas, esir dolu vatana dönerken, kenarsız denizin ortasında evlenmiş, oğlu Turgut, Çanakkale'yi geçerken doğmuştu. Şimdi kırkbeş yaşında olmalıydı. Acaba yaşıyor muydu? Hayalini unuttuğu, karlardan beyaz karısı acaba hâlâ sağ mıydı? Kırk senedir, yalnız taht şehrinin, İstanbul'un minareleri ufku, hayalinden hiç silinmemişti. "Bir gemim olsa gözümü kapar, Kabataş'ın önüne demir atarım" diye düşünürdü. Altmış yaşını geçtikten sonra efendisi, onu sözde âzâd etti. Bu âzâdetmek değil; sokağa, açlığa, perişanlığa atmaktı. İhtiyar esir, bu viran bağın içndeki harap kulübeyi buldu. İçine girdi. Kimse bir şey demedi. Ara sıra kasabaya iniyor, ihtiyarlığına acıyanların verdiği ekmek parçalarını toplayıp dönüyordu. On senes daha geçti. Artık hiç kuvveti kalmamıştı. Hem bağ sahibi de artık kendisini istemiyordu. Nereye gidecekti?
+Fakat işte, eskiden beri gördüğü rüyaları yine görmeye başlamıştı. Kırk senelik bir rüya... Türkler'in, Türk gemilerinin gelişi...
+Gözlerini kadit elleriyle iyice ovdu. Denizin gökle birleştiği yere yine baktı. Evet, mutlaka geleceklerdi. Buna o kadar emindi ki...
+- Kırk sene görülen bir rüya yalan olamaz!
+Diyordu. Kulübe duvarının dibine uzandı. Yavaş yavaş gözlerini kapadı. İlkbahar bir umut tufanı gibi her tarafı parlatıyordu. Martıların:
+- Geliyorlar, geliyorlar, seni kurtarmaya geliyorlar!
+Gibi işittiği tatlı seslerini dinleye dinleye daldı. Duvar taşlarının arasından çıkan kertenkeleler üzerinde geziniyorlar, çuvaldan esvabının içine kaçıyorlar, gür beyaz sakalının üstünde oynaşıyorlardı. İhtiyar esir rüyasında, ağır bir Türk donanmasının limana girdiğini görüyordu. Kasabaya giden yola birkaç bölük asker çıkarmışlardı. Al bayrağı uzaktan tanıdı. Yatağanlar, kalkanlar güneşin aksiyle parlıyordu.
+- Bizimkiler! Bizimkiler!
+Diye bağırarak uyandı. Doğruldu. Üstündeki kertenkeleler kaçıştılar. Limana baktı. Hakikaten kalenin karşısına bir donanama gelmişti. Kadırgaların, yelkenlerin, küreklerin biçimine dikkat etti. Sarardı. Gözlerini açtı. Kalbi hızla çarpmaya başladı. Ellerini göğsüne koydu. Bunlar Türk gemileriydi. Kenara yanaşıyorlardı. Gözlerine inanamadı. "Acaba rüyam devam mı ediyor?" şüphesine düştü. Fakat uyanıkken rüya görülür müydü? Kanaat getirmek için elini ısırdı. Yerden sivri bir taş parçası aldı. Alnına vurdu. Evet, işte hissediyordu. Uyanıktı. Gördüğü rüya değildi. O uyurken, donanma burnun arkasından birdenbire zuhur etmiş olacaktı. Sevinçten, hayretten dizlerinin bağı çözüldü. Hemen çöktü. Karaya çıkan bölükler, ellerinde al bayrak, kalenin etrafına doğru ilerliyorlardı. Kırk senelik bir beklemenin son azmiyle davrandı. Birden kemikleri çatırdadı. Badem ağaçlarının çiçekli gölgeleriyle örtülen yoldan yürüdü. Kenara doğru koştu. Koştu. Koştu. Karaya çıkan askerler, ak sakallı bir ihtiyarın kendilerine doğru koştuğunu görünce:
+- Dur!
+Diye bağırdılar. İhtiyar durmadı, bağırdı:
+- Ben Türk'üm, oğullar, ben Türk'üm.
+Askerler onun yaklaşmasını beklediler. İhtiyar, Türkler'in yanına yaklaşınca önüne ilk geleni tutup öpmeye başladı. Gözlerinden yaşlar akıyordu. Haline bakanların hepsi müteessir olmuştu. Biraz heyecanı sükun bulunca ona sordular:
+- Kaç yıldır tutsaksın?
+- Kırk!
+- Nerelisin?
+- Edremitli.
+- Adın ne?
+- Kara Memiş.
+- Kaptan mıydın?
+- Evet...
+İhtiyarın etrafındaki askerler birbirine karıştı. Bir çığlıktır koptu. "Bey'e haber verin!... Bey'e haber verin!" diye bağrışıyorlardı. İhtiyarın kollarına girdiler. Kuş gibi deniz kenarına uçurdular. Bir sandala koydular. Büyük bir kadırgaya çıkardılar. Askerin içinde onun menkıbelerini bilmeyen, şöhretini duymayan yoktu. Biraz güvertede durdu. Sevinçten kırk senedir hasret kaldığı millettaşlarını görmekten, şaşırmış, aptallaşmıştı. Ayağına bir çakşır geçirdiler. Sırtına bir kaftan attılar. Başına bir kavuk koydular.
+- Haydi, Bey'in yanına!
+Dediler. Kendini kadırgaya getiren askerlerle beraber büyük geminin kıçına doğru yürüdü. Kara palabıyıklı, sırmalı esvabının üzerine demir, çelik zırhlar giymiş, iri bir adamın karşısında durdu.
+- Sen kaptan Kara Memiş misin?
+- Evet! dedi.
+- Hızır Aleyhisselâm'in geçtiği yerlerden geçen sen misin?
+- Benim.
+- Doğru mu söylüyorsun?
+- Ne yalan söyleyeceğim?
+- Aç bakayım sağ kolunu!
+İhtiyar, kaftanın altından kolunu çıkardı. Sıvadı. Bey'e uzattı. Pazusunda haç şeklinde derin bir yara izi vardı. Bu yarayı, gecesi altı ay süren bir adadan karısını kaçırırken almıştı. Bey, ellerine sarıldı. Öpmeye başladı.
+- Ben senin oğlunum! dedi.
+- Turgut musun?
+- Evet
+İhtiyar esir sevincinden bayılmıştı. Kendine gelince oğlu, ona:
+- Ben karaya cenk için çıkıyorum. Sen gemide rahat kal, dedi.
+Eski kahraman kabul etmedi:
+- Hayır. Ben de beraber cenge çıkacağım.
+- Çok ihtiyarsın baba.
+- Fakat kalbim kuvvetlidir.
+- Rahat et! Bizi seyret!
+- Kırk yıldır dövüşü özledim.
+Oğlu:
+- Vurulursun! Vatana hasret gidersin!
+Diye onu gemide bırakmak istedi. Kara Memiş, o vakit birdenbire gençleşmiş bir kaplan gibi doğruldu. Duramıyordu. Kalkan, kılıç istedi. Sonra geminin kıçında sallanan sancağı göstererek:
+- Şehit olursam bunu üzerime örtün! Vatan al bayrağın dalgalandığı yer değil midir? dedi.
+
+## kesik-biyik | Kesik Bıyık | https://tr.wikisource.org/w/index.php?title=Kesik_Bıyık&oldid=142129 | kamu malı
+Darvin denilen adamın sözüne inanmalı. Evet. İnsanlar mutlaka maymundan türemişler! Çünkü işte neyi görsek hemen taklit ediyoruz; oturmayı, kalkmayı, içmeyi, yürümeyi, hâsılı hâsılı her şeyi...
+Ne kadar adamlar vardır ki hiç ihtiyaç yokken "monokl" dediğimiz tek gözlükleri takarlar. Çünkü terzide seyrettikleri moda albümlerindeki resimler tek sözlüklüdür.
+Neyse... Lâfı uzatmayalım. Ben de taklitçinin birisiyim. Her modayı yaparım. Altı yedi sene evvel, gördüm ki herkes bıyıklarını Amerikanvari kesiyor, benim de hemen kestirdiğimi tabiî tahmin edersiniz. Ah, evet ben de kestirdim; hakikaten, Darwin'in istediği gibi, ecdadıma benzedim.
+Fakat ilk zamanlar o kadar utandım ki, size tarif edemem. Hele ilk gün bir arkadaşa rastgelmeyeyim diye arka sokaklardan eve geldim. Kapıyı açan evlâtlık beni bu halde görünce dehşetli bir nâra attı. Kurt görmüş bir kısrak heyecanıyla, haykıra haykıra kaçtı. Ben kapıyı iterek yukarı çıktım. Hınzır, kız, kim bilir anneme neler söylemiş. Odama annem geldi. Ben, dişlerim ağrıyormuş gibi ağzımı tutuyor, bıyıklarımı göstermiyordum.
+- Ah hain, alçak! Artık benim evlâdım değilsin! dedi.
+Hıçkıra hıçkıra ağlıyordu. Zavallı kansız elleri titriyor, yüreğinin şiddetli çarpmasından derin derin geğirmeler göğsünü, başım sarsıyordu.
+- Niçin anneciğim? dedim.
+- Niçin mi? diye inledi, hani bıyıkların?
+- Bıyıklarımı kesmekle niçin alçak, niçin hain olayım? Annem daha beter ağlamağa, daha beter geğirmeğe başladı:
+- Beni anlamaz mı sanıyorsun? dedi. Bıyıklarını farmasonlar keserlermiş. Demek sen de farmasonmuşsun! Verdiğim süt sana haram olsun! Ah, demek sen de farmasonmuşsun da bizim haberimiz yokmuş!..
+Ben her ne kadar bu rezaleti sırf taklitçilik yüzünden, hem âdeta haberim olmadan yaptığımı anlatmağa kalktımsa da hiç para etmedi. Annem daha beter ağladı. Lâflarıma inanmıyordu. Dizlerim döverek:
+- Seni doğuracağıma keşke taşları doğuraydım!., diye çırpmıyordu.
+Tam bu esnada babam gelmez mi?.. Evlâtlık kız bıyıklarımın halini ona da yetiştirmiş. Aralık kalan kapıdan onu kalın bastonuyla beraber yukarı çıkmış görünce titredim. Korkmadım desem yalan söylemiş olurum. Mahvolduğumu anladım. Babam hızla içeri girdi. Ben hâlâ ellerimle bıyıklarımı kapalı tutuyordum. Bastonunu havada savurarak:
+- Aç bakayım ellerini!..
+diye bağırdı. Artık iş çatallaşmıştı. Hemen bir yalan uydurdum:
+- Babacığım, bugün sigaramı yakarken kazara bıyığımın bir tarafını tutuşturdum... Onun için kestirdim. Ama bizim ihtiyarda hacı gözü yoktu:
+- Sen bana dolma yutturamazsın, dedi, demek ki sokakları dolduran züppelerin hepsinin bıyıkları kibritle mi yandı?
+Sustum. Cevap vermedim.
+Babam açtı ağzını yumdu gözünü...
+Babamın hiddeti karşısında ne yapacağımı şaşırıyor, "bıyıklarımı keseceğime keşke kafamı keseydim!" diye içimi çekiyordum. Babam son sözünü söyledi: Beni reddetti, evden kovdu.
+- Hemen çık! bir daha sakın buraya geleyim, deme... Çünkü artık bıyıkların çıksa bile namusun yerine gelmez...
+Ne yapalım? Çarnaçar çıktım. Gidecek yerim yoktu. Aklıma Topkapı'da bir arkadaşım geldi. "Bari gidip ona misafir olayım" dedim.
+Tramvay yoluna doğru yürüdüm. Köşe başında bizim sporcu arkadaşları gördüm. Bana gözleri ilişince:
+- Bonjur, bonjur! diye haykırıştılar, işte şimdi adama benzedin... Neydi o pala bıyıklar?.. Mezardan kalkmış bir yeniçeri ağası gibi!..
+Ne cevap, ne selâm verdim. Yürüdüm. Annemin, babamın ayrı ayrı mânalar verdiği felâketimi bu beyler çok muvafık, çok hoş buluyorlardı.
+Topkapı tramvayına bindim. İçerisi tenha idi. Kabahatli gibi bir tarafa iliştim. Geldi, yanıma abani sarıklı, kır sakallı bir hoca efendi oturdu. Biletimi aldım. Arasıra dışarı bakıyordum. Gözüm hoca efendiye kaçtı. Dikkat ettim. Dik dik bana bakıyor... Yüreğim hop etti. "Sakın bu da bıyıklarım için küfrüme hükmetmesin" diyordum. Gittikçe yüreğimin çarpması ziyadeleşti. Kalkmak, dışarı çıkmak istedim. Hazırlanıyordum. Hoca efendi gülümsedi:
+- Eksik olmayınız oğlum! yar olunuz! dedi. Heyecanıma şimdi hayret de karışmıştı:
+- Niçin efendim? diye sordum.
+- Sizin gibi şık gençleri sünnetli görmek, bizim için ne büyük bir iftihardır, dedi.
+Hoca güldü:
+- İşte bıyıklarınızı kestirmişsiniz ya oğlum, dedi, bu sünnet-i şerif değil midir?
+
+## yuksek-okceler | Yüksek Ökçeler | https://tr.wikisource.org/w/index.php?title=Yüksek_Ökçeler&oldid=153284 | kamu malı
+Hatice Hanım, pek genç dul kalmış zengin bir hanımcağızdı. On üç yaşında iken altmış yaşında bir kocaya vardığı için "izdivaç" denen şeyden nefret etmişti. İşte hemen hemen on sene vardı ki, erkeğin hayali zihnine, romatizma, balgam, pamuk, vandoz, tentürdiyot yığınlarından yapılmış pis, abus, lanet bir heyulâ şeklinde gelirdi.
+"Gençler başkadır!" diyenlere:
+- Aman, aman! Onlar da bir gün olup ihtiyarlamazlar mı? Sonra dertlerini kim çeker?
+Diye haykırırdı.
+Başlıca merakı temizlik ve namusluluktu. Göztepe'deki köşkünü, hizmetçi Eleni ve evlatlığı Gülter'le her sabah beraber temizler, aşçısı Mehmet'i her gün tıraş ettirir, zavallı Bolulu oğlanı tepeden tırnağa kadar beyazlar giymeye mecbur ederdi. Eleni de, Gülter de son derece namusluydu. Kileri kitlemezdi, paraları meydanda dururdu. Hele Mehmet'in namusuna diyecek yoktu. Konuşurken gözlerini kaldırıp insanın yüzüne bile bakamazdı. Hatice Hanım, köşkten hiçbir yere çıkmadığı için işi gücü adamlarını teftişti. Habire odaları dolaşır, tavan arasına çıkar, mutfağa inerdi. Derdi ki:
+- Benim gibi olun! Ben kimse ile görüşüyor muyum? Sakın siz de komşuların hizmetçileriyle, uşaklarıyla konuşmayın. El, insanı azdırır!
+Mehmet bile bu nasihati noktası noktasına tutmuştu. Arka bahçedeki mutfağına değil misafir, hemşeri filan, hatta yabancı bir kedi bile girmiyordu. Hatice Hanım, belki günde on defa iner, onu yapayalnız tenceresinin başında bulurdu. Hatice Hanım'ın temizlik, namus merakından başka bir de yüksek ökçe merakı vardı. Güzeldi, tombuldu, cıvıl cıvıl bir şeydi. Fakat boyu çok kısa olduğu için evin içinde de bir karışa yakın ökçeli iskarpinler giyerdi. Âdeta bir cambaza dönmüştü.
+Bu yüksek ökçelerle merdivenleri takır takır bir hamlede iner, ayağı burkulmadan bir aşağı, bir yukarı koşar dururdu. Nihayet bir baş dönmesi geldi. Çağırdığı doktor ilaç filan vermedi:
+- Bütün rahatsızlığınıza sebep bu ökçelerdir, hanımefendi dedi, onları çıkarın. Rahat, yünden, yumuşak bir terlik giyin. Hiçbir şeyiniz kalmaz.
+Hatice Hanım, doktorun tavsiye ettiği bu yünden terlikleri aldırdı. Hakikaten rahattı. İki gün içinde başının dönmesi filan geçti. Dizlerinde, baldırlarında sızı kalmadı. Fakat böyle, tam vücudu rahat ettiği sırada, ruhu derin bir azap duydu. Dokuz senelik adamlarının iki gün içinde birdenbire ahlakları bozulmuştu. Eleni'yi kendi diş fırçasıyla dişini fırçalarken, Gülter'i kilerde reçel kavanozunu boşaltırken görmüştü. Mehmet'i et günü olmadığı halde bol bir sahan külbastıyı yerken yakaladı.
+- Ne oldu bunlara Yarabbim? Bunlara ne oldu?
+Diyordu. Bir hafta içinde adamlarının on beşten fazla hırsızlığını, yolsuzluğunu tuttu. Hele Mehmet'i, komşu paşanın neferleriyle koca bir lenger pirinç pilavını atıştırırken görünce, hiddetinden ne yapacağını şaşırdı. O gün her tarafı kilit kürek altına aldı.
+- Bakalım şimdi ne çalacaklar?
+Dedi. Hakikaten çalınacak hiçbir şey kalmamıştı. Ertesi gün biraz geç kalktı. Aşağıya indi. Gülter'le Eleni meydanda yoktu. Yürüdü, mutfağa doğru gitti. Gözleri aralık kapıya ilişince, az daha nefesi duracaktı. Mehmet, ocağın başındaki kısa iskemleye çökmüş, bir dizine Eleni'yi, bir dizine Gülter'i oturtmuş, kalın kollarını ikisinin bellerine halattan bir kemer gibi sarmıştı. Hatice Hanım, bu levhanın rezaletini görmemek için hemen gözlerini kapadı. Fakat kulaklarının kapağı olmadığı için, konuştuklarını duymamazlık edemedi.
+Mehmet diyor ki:
+- Ülen Gülter, artık sen şeker filan getirmeyon?
+Gülter:
+- Her taraf kitli, ne yapayım?
+Diyordu. Mehmet, tuhaf bir şapırtı içinde Eleni'ye de:
+- Ülen gece niçin gelmiyon? Sana helva yapıp saklayon!
+Sualini soruyor, Eleni:
+- Yakalanazağiz vire! Sonra hanım bizi kovazak diye çırpınıyordu.
+Aralarında çıtır pıtır bir hasbihal başladı. Hatice Hanım, gözünü açmıyor, yüreği çarparak merakla dinliyordu. Gülter:
+- Ah o terlikler! dedi, her işimizi bozdu. Hanımın geldiği hiç duyulmuyor. Ne yapsak yakalanıyoruz. Eskiden ne iyiydi. Yüksek ökçelerin takırtısından evin en üst katında kımıldadığını duyardık.
+Hasbihal uzadıkça, kendi göremediği başka rezaletlerin mufassal hikâyelerini işitiyordu. Dayanamadı. Gözlerini açtı:
+- Sizi alçak, hırsız, namussuzlar! Defolun şimdi evimden!
+Diye haykırdı. Bu dokuz senelik sadık hizmetçilerini hemen kapı dışarı etti.
+Aşçı, işçi, artık eve ne kadar adam aldıysa, hepsi arsız, hırsız, yüzsüz, namussuz çıkıyordu. Tam iki sene bir adamakıllısına rastgelmedi. Malı mülkü varken, hiçbir sıkıntısı yokken, bu hizmetçi üzüntüsünden zayıflıyor, sararıp soluyordu. Baktı olmayacak! Yine yüksek ökçeli iskarpinlerini giydi. Hizmetçilerinin hırsızlıklarını, uğursuzluklarını, namussuzluklarını göremez oldu.
+Benzine kan geldi. Vâkıâ yine, başı dönmeye başladı. Fakat sesi işitilmeyen ökçesiz terlik giydireceğini düşünerek doktora kendini göstermiyor:
+- Hiç olmazsa şimdi yüreğim rahat ya, diyordu.
+
+## perili-kosk | Perili Köşk | https://tr.wikisource.org/w/index.php?title=Perili_Köşk&oldid=168092 | kamu malı
+Sermet Bey döndü, arkasındaki bekçiye:
+- İşte bir boş köşk daha...
+Dedi.
+Küçük bir çam ormanının önünde beyaz, şık bir bina. Mermerdenmiş gibi göz kamaştıracak derecede parlıyordu. Tarhlarını yabanî otlar bürümüş. Bahçesinin demir kapısında büyük bir "Kiralıktır" levhası asılıydı. Bekçi başını salladı:
+- Geç efendim, geç!... Orası size gelmez.
+- Niçin canım?
+- Demin gösterdiğim evi tutunuz. Küçük ama çok uğurludur. Kim oturursa erkek çocuğu dünyaya gelir.
+- On iki kişi nasıl sığarız beş odaya! Buraya bakalım, buraya... Tam bize göre...
+Bekçi tekrar, katî bir işaretle:
+- Buraya oturamazsınız efendim...
+Dedi.
+Sermet Bey, gözünü köşkten alamıyordu. Her tarafında geniş balkonları vardı. Temellerinin üzerine yaslanmış sanılacaktı. Kuluçka yatan beyaz bir Nemse tavuğu gibi yayvandı. Yirmi senedir, çoluğa çocuğa kavuşalıdan beri, hep böyle bir yuva tahayyül ederdi. Asabî bir isticâl ile:
+- Niçin oturamayız? diye sordu.
+- Efendim, bu köşkte peri vardır.
+- Ne perisi?
+- Bayağı peri! Gece çıkar. Evdekilere rahat vermez.
+Sermet Bey, gözüyle gördüğüne, kulağıyla işittiğine inananlardan değildi. Eliyle sıkı sıkıya tutup hissetmeyince bir şeyin varlığına hükmetmezdi. Gözle kulak onca birer yalan kovuğuydu. Yalanla hep bize bu dört kapıdan girerdi. Fakat el... Fakat lâmise, hiç dolma yutmazdı. Bütün hurafeler, bâtıl itikatlar dimağımıza hücum için gözle kulağa koşardı. Güldü.
+- Perinin bize zararı dokunmaz!
+Dedi. Bekçi bir küfür işitmiş gibi Sermet beyin yüzüne baktı.
+- Her giren evvela böyle söyler, ama bir ay oturmaz.
+- Senin nene lazım. Haydi burasını gezelim.
+- Anahtarı sahibindedir.
+- Sahibi kim?
+- Sahibi Hacı Niyazi Efendi. İşte şu yandaki köşkte oturan...
+- Haydi anahtarı alalım.
+- Peki, ama...
+Döndüler. Sık ağaçlar arasından yalnız üst katının çatısı görünen kırmızı aşıboyalı bir eski eve doğru yürüyorlardı.
+İhtiyar bekçi yolda beyaz köşkün tarihini kısaca anlattı. On senedir buraya girenler bir aydan ziyade oturamamışlardı. Evvela peri görünüyor, sonra büyük büyük taşlar atıyor, nihayet gelip camları kırıyor, içeridekilere geceleri hiç rahat vermiyordu. Kiracılardan ikisinin yüreğine inmiş, üçünün evlatlıkları çarpılmış, birisinin karısı korkudan altı aylık çocuğunu düşürmüştü. Gölgelerinde koyunlar otlayan çiçekli badem ağaçlarının altından geçtiler. Kırmızı köşkün yeşil kapısını çaldılar.
+Hacı Niyâzi Efendi eski bir evkaf memuruydu. Hürriyette tazminat olarak daireden çekilmiş, ev alıp satmakla geçinmeye başlamıştı. Fakat çok doğru bir adamdı. Senede belki yüz ev sattığı halde kendi perili köşkünü hariçten gelip Hanya'dan Konya'dan haberi olmayan enayi bir müşteriye sokmuyor: "Allah'tan korkarım neme lazım!" diyordu. Köşkünün perili olduğunu hiç saklamazdı. Kapıyı kendi açtı. Bekçi,Sermet Bey'in evi gezmek istediğini söyledi:
+- Pekâlâ, buyurun! Dedi.
+Önlerine düştü. Bahçeden geçtiler. Hacı Niyâzi Efendi sokakta sarı aba cübbesinin cebinden pirinç bir anahtar çıkardı. Bahçe kapısını açtı. Sermet Bey'e:
+- Bu anahtar köşkü de açar.
+Dedi. Yürüdüler, bahçe hakikaten biraz vahşiydi. Bakımsızlıktan, ayak basmamış bir dere içine dönmüştü. Köşkün arkasındaki küçük çam ormanında da vahşi bir sükun vardı. Bekçi köşke girmedi. Kapıda kaldı. Sermet Bey, ev sahibiyle gezdi. Tezyinata hiç diyecek yoktu. Alt kat bütün mermerdi. Sarnıç, banyo, kuyu, kümes, ahır... Hepsi tamamdı.
+- Kirası ne kadar?
+- Çok istemiyorum. Yüz seksen lira. Ama üç seneliğini peşin isterim.
+- Niçin?
+- Bakınız beyim, niçin: Düşmanlarım, köşk kiracısız kalsın diye peri lafı çıkarmışlar. Birisi girdi mi, herkes fi-sebîlillâh peri propagandasına başlar. Nihayet kiracılar işittikleri yalanı, gördük sanıyorlar. Mesela kış ortası köşkü başıma bırakıp savuşuyorlar. Daha fenası, çıkanlar da propagandacılara katılıyor. İki sene daha böyle giderse malımı ne satabileceğim, ne de kiracı bulabileceğim.
+Sermet Bey sordu:
+- Köşkünüz ne kadar boş kaldı?
+- Vâkıâ şimdiye kadar hemen hiç... Fakat giren, komşuların lafına kapılır. Çok durmaz. Ürker, kaçar.
+- Ben ürkmem.
+- İnşallah.
+- Fakat üç senelik peşin, bu biraz ağır...
+- Ne yapayım beyim. Canım yandı. İsterseniz...
+Sermet Bey köşkü çok beğenmişti. Hem kirası da ucuzdu. Şimdi üç odalı kulübelerin seneliğine yüz elli lira istiyorlardı.
+Hemen o gün kontratı yaptılar. Üç senelik kira olan beş yüz kırk lira peşin verilecekti. Hacı Niyâzi Efendi'nin evinden çıktıktan sonra Sermet Bey bekçiyi çıkardı, bahşiş diye bir yirmi beşlik kağıt verdi. Bekçi:
+- Paranıza yazık oldu efendi dedi, üç sene değil, üç ay oturamazsınız.
+- Görürsün.
+- Görürüz. Hacı Efendi her girenden böyle üç seneliğini peşin alır, ama hiçbirisi bir yaz kalamaz. Verdikleri para da yanar.
+Sermet Bey bir hafta sonra kalabalık ailesiyle köşke taşındı. Halis bir zevk ehliydi. Her gece çalgı çağanak, yemek, içmek, keyif, sefa gırla giderdi. Daima akrabalarından kadın, erkek, dört beş misafiri bulunurdu. Sermet Bey Türkiyeli'ydi. Fakat Avrupalıların "Gündüz cefa, gece sefa" düsturunu kabul etmişti. Çocukları mektebe giderlerdi. Kızlarını büyük ticarethanelere kâtip diye yerleştirmişti. Karısı kız mekteplerinde piyano dersi verirdi. Evde çalışmayan yalnız yetmiş beşlik annesiydi. O da mutfağa, hizmetçilere, filan bakardı. Yemeği gece yarısına yakın yerler, yemekten sonra hiç oturmazlar, hemen yatarlardı. Aradan on beş gün geçmedi. Bir gece aşağı kattan bir çığlık koptu. Hizmetçi Artemisya, avazı çıktığı kadar haykırarak yukarı koştu. Arkada, çamların arasında beyaz bir şeyin gezindiğini haber verdi.
+- Gözünüze öyle görünmüştür!
+Dedi. Gören diğer hizmetçilere de kanmadılar. Çoluk, çocuk, hepsi arka odanın balkonuna çıktılar. Artemisya'nın parmağıyla gösterdiği beyaz hayaleti gördüler. Ağaçların altında duruyor, sanki köşke bakıyordu. Sermet Bey gözlerini oğuşturdu:
+- Vay anasını! dedi, telkinin kuvvetine bak!
+Karısı, kızları, çocukları korkudan sapsarı kesildiler. Büyük kızı:
+- Ne telkini beybaba! İşte karşımızda, görmüyor musun?
+Dedi.
+- Görüyorum.
+- Ey, o halde telkin ne demek?
+- Buraya girdik gireli peri masalından başka bir şey işittik mi? Her gelen bir şey söyledi. Şimdi biz bu tesirle böyle hepimiz birden, olmayan bir şeyi görüyoruz.
+- Bu mümkün değil.
+- Nasıl değil?
+Sermet Bey, hokkabaz Kazanöv'ün nasıl bütün bir tiyatro halkına ceplerindeki saati yanlış gösterdiğini filan anlattı. "Gözümüz kulağımızdan giren yalanları görür dedi, fakat elimizi bu gördüğümüz şeye sürmeyiz. Hemen kaybolur". Sonra kalktı. Karısının menetmesini filan dinlemedi. Elini görünen hayale sürmek için bahçeye fırladı. Çamlara doğru gitti. Fakat hayal kaçtı. Kayboldu. O gece evin içinde Sermet Bey'den başka kimse uyuyamadı.
+... Artık her gece bu hayali görüyorlardı. Sermet Bey, elini sürmeye çıkınca hayal kaçıyordu. Biraz alışır gibi oldular. Fakat bir gece hepsi uyurken müthiş bir sarsıntı köşkü yerinden oynattı. Balkonlara koştular. Bir şey göremediler. Sabahleyin yemek odasının dibinde kocaman bir taş buldular. Sermet Bey'e annesi: "Bizi bu köşkten çıkarmazsan sana hakkımı helâl etmem" demeye başladı. Beşyüzkırk liraya iki ay oturmak... Bu Sermet Bey'in işine gelecek şey değildi. Ama gece aşırı büyük büyük taşlar ev halkına uyku uyutmuyor, hepsini heyecan içinde bırakıyordu. Sermet Bey, her defasında hayalin üzerine gidiyor, bir türlü elini süremiyordu. Taşların başladığını duyan komşular: "Daha çıkmazsanız camlarınızı da kırar" diyorlardı. Sermet Bey kontratın, "Çıkarken bütün tamirat müstecire aittir" maddesini hatırlayarak daha ziyade canı sıkılıyor, bu cam kırma devresinin hulûlünden evvel bir şey yapmayı düşünüyordu. Yavaş yavaş kendi itikadı da bozulmaya başladı. Nihayet çıkmaya karar verdiler. Fakat başka bir ev bulamıyorlardı. Köşke dair daha bin türlü hikayeler işitmeye başladılar. Sözde burası eskiden kabristanmış. Mutfağın olduğu yerde beşyüz senelik bir evliya yatıyormuş... Sermet Bey, atılan taşlara, kırılan camlara rağmen hâlâ periye inanmıyordu. Bu peri daima çamlığın içine kaçıyor, orada sır oluyordu. Sermet Bey, bir gün çamlığın içine saklanıp birdenbire perinin karşısına çıkmayı, yahut arkasından yavaşça gidip elini sürüvermeyi düşündü. Evdekilerin hiçbiri buna razı olmadı: "Seni hemen oracıkta çarpar!" diyorlardı. Fakat Sermet Bey, bulanan gönlüne rağmen, periye, ecinniye filan bir türlü inanmıyordu. Ertesi akşam koruya gitti. Büyük bir çamın alt dallarından birine bindi. Bekledi, bekledi. Gece yarısı oldu. Köşktekiler de meraktan uyuyamıyorlardı. Zavallıların balkonlarda gezindiklerini görüyordu. Birdenbire yüreği hop etti. Hayal sökün etmişti.
+Eliyle dokununca gölge gibi uçup silineceğini katiyen bildiği halde yine Sermet Bey'in dizleri titremeye başladı. İçinden: "Ben korkmuyorum, fakat vücudum korkuyor!" dedi. Yavaşça aşağı atladı. Hayalin arkasından yürüdü. Şeklinin hatları pek sarih gözüküyordu. Yaklaştığını hayalet hiç duymadı. Yavaşça elini uzattı. Beyaz cisme dokundu. Hayal birdenbire fena halde ürktü. Ama kaybolmadı. Döndü, Sermet Bey'i görünce alabildiğine kaçmaya başladı.
+Sermet Bey, dokununca kaybolmadığı için bu hayalin peri filan olmadığını hemen anlamıştı. Peşini bırakmadı. Kovaladı. Çamlığın sonundaki alçak duvara dayalı bir tahtaya tırmanırken yakaladı. Gayet kuvvetliydi. Hayal, mukâbele olmadığını anlayınca çırpınmaktan vazgeçti. Sermet Bey:
+- Ben sana elâlemle alay etmesini gösteririm!
+Diye zavallı hayali sırtladı. Köşke doğru sürükledi. Bağırdı:
+- Lamba getirin, suratını görelim.
+Köşk halkı bahçe kapısına inmişti.
+- İnsanmış kerata! Ben dünyada ecinni filan yoktur, demez miyim?
+Hayal bir türlü beyaz çarşafı başından bırakmak istemiyordu. Sermet Bey zorla çekti. Sakalı bıyığına karışmış Hacı Niyâzi Efendi'yi görünce şaşırdılar. Biçare, yüzünü göstermemek için elleriyle örtüyordu. Arkasındaki Şam kumaşından gecelik entarisi yırtılmıştı.
+Sermet Bey bir kahkaha attı.
+Kızlar, çocuklar, hizmetçiler alıklaştılar.
+Büyük Hanım,
+- Niçin ümmet-i Muhammed'i korkutup deli ediyorsun a efendi?...
+Dedi. Sermet Bey:
+- Onun sebebini ben bilirim!
+Cevabını verdi. Sonra büyük kızına hokka kalemle, yazıhanedeki kontrat kağıdını çabucak getirmesini söyledi. Hacı Niyâzi Efendi donmuş gibi, sorulan şeylere hiç cevap vermiyor, hep yüzünü karanlıklara çeviriyordu. Kontrat kağıdıyla hokka kalem gelince, Sermet Bey:
+- Haydi bakalım, al eline kalemi!... Yüreğine indirdiklerinin, düşürttüğün çocukların cezasını görmek istemiyorsan söylediğimi yaz, imzayı bas!
+Dedi. Hacı Niyâzi Efendi mihânîkî bir hareketle kaleme kaptı. Sermet Bey'in kelime kelime söylediklerini tereddüt etmeden yazdı:
+"Kiracım Sermet Bey'den köşkün altı senelik kirası olan bin seksen lirayı peşinen, aldım".
+- Hah şöyle!
+İmzasını attı. Beyaz örtüsüne bu sefer yarım bürünmüş olduğu halde, her gece sır olduğu tarafa gitti.
+Sermet Bey'in iki senedir köşkte oturabildiğine herkes hayrette kaldı. Komşuları Hacı Niyâzi Efendi'ye:
+- Galiba senin evin ecinnileri, başka eve göç ettiler. Yeni kiracın hiç çıkacağa benzemiyor! Dedikçe, evvela sararıyor, sonra kızarıyor, şu cevabı homurdanıyordu:
+- Ne abdest, ne oruç, ne namaz, ne niyaz... Karılı, erkekli, çoluklu çocuklu hepsi akşamdan sabaha kadar sarhoş! Ayol onlara ecinni değil, şeytan bile görünemez!
+
+## elma | Elma | https://tr.wikisource.org/w/index.php?title=Elma&oldid=166110 | kamu malı
+Âteşin, hummalı, şedit muhabbetler iftirak sız bir vefa bağının yakarak yelpazeleyen hararetli kanatları altında söndükten sonra, aşkın o nûşin ve muhrib heyecanları, fasılasız nöbetleri ebedî ve mutlak, saf bir sahiplenmeyle tatmin ve tedavi olunduktan sonra duyulan nekahat dinginliği... Ah, bu, hayal yorgunluğu ne kadar mahzun ve tatlıdır, bilir misiniz? Biz de Süzun'la, bu sahih ve genç aktrisle günlerce, haftalarca, aylarca, hatta yıllarca seviştikten sonra yorulmuş, hastalanmış, bitap kalmıştık. Evvelâ yataklarımız, sonra odalarımız ayrılmıştı. Artık geceleri geç vakte kadar benim odamda beraber oturuyor, ben yarın dershanede talebelerime yazdıracağım notlarla, meselelerimi tertip ile uğraşıyor, o daima müteheyyiç ve mütelezziz olmak için sevinçli sevda ve seks romanlarını mütalâa ya dalıyordu. Mâhazâ ayrılamıyorduk... Tedfin ettiğimiz mukaddes aşk hatıralarının matemi bizim için o kadar muazzezdi ki, bir gecelik iftirak kurtuluşu mümkün olmayan bir vicdan azabı bırakacak bir günah olabilirdi. Yemeklerimizi karşı karşıya yerdik. Ve bizi samimî ve sade soframızda bir yabancı görseydi, mutlaka bunamış iki kardeş zannedecekti. Evet, aşkla ihtiyarlamıştık. Ruhumuz sanki mefluç idi. İşte yine bir sonbahar akşamı ufacık yemek odamızda sade yemeklerimizi batî bir sükûn içinde yiyorduk. Küçük, billur yemişlikten iri ve kırmızı bir elma almış, bıçağımla soyuyordum. Nasıl oldu bilmem, gözüm Süzun'a kaçtı. Gittikçe bana uzun görünmeye başlamış olan narin burnu sanki daha ziyade uzamış, kaşları daha ziyade incelmiş, boynu daha ziyade zayıflamıştı. Ve gözlerini garip ve şedit bir dalgınlıkla soyduğum elmaya dikmiş, kırpmadan bakıyordu. Gayri ihtiyarî sordum:
+- Ne daldın, azizem öyle?...
+- Hiç... Dedi.
+Fakat ikazımdan mustarip olduğunu yüzünden anladım. Önündeki bardakla oynamaya başladı. Ben yine elmamı soyuyordum. Boş ve mütereddit bir sükût dakikası geçti. Sonra tuhaf ve garip bir sesle dedi ki:
+- Bu elma sana bir şey ihsas etmiyor mu, sevgilim? Sana kıymettar bir hatırayı yad ettirmiyor mu?
+Tekrar yüzüne baktım, kızarmıştı. Mavi ve yorgun gözleriyle gayri müdrik gözlerimde, gamlı ve ricakâr, sanki bir cevap arıyordu. Elma... Bu bana ne ihsas edebilirdi? Hatıratımı yoklamak için geriye, çocukluğuma doğru hayalen dönerek şimdi muzlim ve ehemmiyetsiz bir mazi olan yirmi altı seneyi bir anda yaşadım. Düşündüm. Hiçbir şey yoktu... Hatta ömrümde bir elma ağacı bile görmemiştim. Süzun hâlâ yüzüme bakıyordu. Müphem bir sıkıntı hissettim ve soyduğum elmayı yemeye başlayarak gayrı ihtiyarî:
+- Evet, dedim, on yedinci asrın nihayetine doğru İngiltere'de, tenha bir bahçenin sessiz bir köşesinde münferit bir elma ağacı vardı. Bir gün bu ağacın altında dalgın ve mütefekkir bir adam yatıyordu. Ağacın üstünden bu adamın ayaklarına bir elma düştü. Ve bir "deha" uyandırdı. O adam, Kepler'in yeni tedvin ettiği "muvazene-i ecram" konularını düşünen meşhur âlim Nevton idi. Elmanın sukut unu gördü, düşündü, çalıştı ve "cazibe-i umumiye" kanununu keşfetti. İşte bana bu elmanın yad ettirdiği fennî ve kıymettar ha... Lafımı kesti:
+- Ne muacciz sin! Rica ederim sus...
+Ve ağlamaya başlayacakmış gibi mavi gözlerini küçülterek ince kaşlarını çattı. Darıldığını, canını sıktığımı anladım. Fakat niçin darılıyordu. Bunu soracaktım. Bana vakit bırakmadı. Mavi ve yorgun gözlerini, asla unutamayacağım müellim hüzünlü bir vaaz ile, tabağımın içindeki elma kabuklarına dikerek:
+- Zavallı aşk, dedi, ben, Madam Amede'nin sofrasında ilk defa birbirimizi gördüğümüz akşam verdiğin elmayı, o elmayı verirken eğilerek o kadar heyecan ve tahassüs le bana fısıldadığın Musset'in şiirini hatırlayacaksın sanıyordum. Fakat heyhat...
+Sayfa başı

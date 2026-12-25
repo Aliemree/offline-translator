@@ -395,6 +395,135 @@ jobs:
         if-no-files-found: ignore
         retention-days: 30
 
+  htr-smoke:
+    # Handwriting evaluation smoke run: the synthetic Turkish handwriting
+    # generator and its tests, the metric tests of `htr_eval`, and 50 pages
+    # read by the scanner's handwriting path with the Latin PP-OCRv5 models.
+    # Gates on a finished run with finite metrics, not on a CER target:
+    # synthetic CER is optimistic and only tracks regressions.
+    needs: build
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    permissions:
+      contents: read
+      packages: read
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+      with:
+        submodules: 'recursive'
+
+    - name: Set up Python
+      uses: actions/setup-python@v5
+      with:
+        python-version: '3.13'
+
+    # Generated sets, fonts and models live under eval-data/ and are never
+    # committed; the one tracked path is the S3 page manifest (no images, no text).
+    - name: No committed evaluation data
+      run: test "$(git ls-files eval-data | grep -vx 'eval-data/ota/s3/manifest.json' | wc -l)" -eq 0
+
+    - name: Compute image tag
+      id: img
+      run: |
+        OWNER=$(echo "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')
+        echo "tag=ghcr.io/$OWNER/translator-build:$(sha256sum Dockerfile | cut -c1-12)" >> $GITHUB_OUTPUT
+
+    - name: Log in to GHCR
+      uses: docker/login-action@v3
+      with:
+        registry: ghcr.io
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
+
+    - name: Pull or build image
+      run: |
+        TAG=${{ steps.img.outputs.tag }}
+        if ! docker pull "$TAG" 2>/dev/null; then
+          docker build -t "$TAG" .
+        fi
+
+    # The generator downloads its pinned OFL fonts (size and SHA-256 checked)
+    # before pytest, which builds its own test fonts.
+    - name: Synthetic handwriting set and generator tests
+      run: |
+        python -m pip install pillow==13.0.0 fonttools==4.69.1 pytest==9.2.0
+        python tools/eval/htr/make_synth.py --count 50 --seed 3 --out eval-data/htr/smoke
+        python -m pytest tools/eval/htr -q
+
+    - name: Download and verify the Latin recognition models
+      run: |
+        mkdir -p eval-data/htr/models
+        python - <<'EOF' > eval-data/htr/models/SHA256SUMS
+        import json
+        wanted = {"PP-OCRv5_mobile_det_int8.mnn", "latin_PP-OCRv5_mobile_rec_infer_int8.mnn", "latin_PP-OCRv5_keys.txt"}
+        files = json.load(open("app/src/main/assets/pack_digests.json"))["files"]
+        rows = [f for f in files if f["url"].rsplit("/", 1)[1] in wanted]
+        assert len(rows) == len(wanted), rows
+        for f in rows:
+            print(f"{f['sha256']}  {f['url'].rsplit('/', 1)[1]}\t{f['url']}")
+        EOF
+        cd eval-data/htr/models
+        cut -f2 SHA256SUMS | xargs -n1 curl -fsSLO --retry 3
+        cut -f1 SHA256SUMS > SHA256SUMS.check
+        sha256sum -c SHA256SUMS.check
+
+    - name: Metric tests and the handwriting path on the synthetic set
+      run: |
+        docker run --rm \
+          -v ${{ github.workspace }}:/build/build/dev.davidv.translator/ \
+          -e CARGO_TARGET_DIR=/build/build/dev.davidv.translator/app/src/main/bindings/target/host \
+          --user $(id -u):$(id -g) \
+          ${{ steps.img.outputs.tag }} \
+          bash -euo pipefail -c '
+            M=app/src/main/bindings/Cargo.toml
+            cargo test --manifest-path "$M" --features scan-eval --example htr_eval
+            cargo run --manifest-path "$M" --features scan-eval --example htr_eval -- \
+              --set eval-data/htr/smoke --models eval-data/htr/models --rec v5 --tune \
+              --out eval-data/htr/smoke-v5.json
+          '
+        python - <<'EOF'
+        import json, math
+        manifest = json.load(open("eval-data/htr/smoke/manifest.json"))
+        report = json.load(open("eval-data/htr/smoke-v5.json"))
+
+        def check(node, path):
+            # Every number is finite; a null is allowed only next to a
+            # "<key>_reason" string that says why there is no value.
+            if isinstance(node, dict):
+                for key, value in node.items():
+                    if value is None and not key.endswith("_reason"):
+                        assert isinstance(node.get(key + "_reason"), str), f"{path}.{key} is null without a reason"
+                    check(value, f"{path}.{key}")
+            elif isinstance(node, list):
+                for i, value in enumerate(node):
+                    check(value, f"{path}[{i}]")
+            elif isinstance(node, (int, float)) and not isinstance(node, bool):
+                assert math.isfinite(node), (path, node)
+
+        assert report["label"] == "synthetic", report["label"]
+        assert report["pages"] == manifest["count"] == len(manifest["items"]) == 50, report["pages"]
+        assert report["failed_pages"] == 0, report["failed_pages"]
+        assert report["words"] > 0, report["words"]
+        for key in ("cer", "wer", "cer_page", "flag_rate", "ms_per_page"):
+            assert report[key] is not None, key
+        check(report, "report")
+        print({k: report.get(k) for k in ("cer", "wer", "cer_page", "calibration", "flag_rate", "unreadable_rate", "ms_per_page", "lines_gt", "lines_hyp")})
+        print("tune", {k: report["tune"].get(k) for k in ("ok_threshold", "unreadable_threshold")})
+        EOF
+
+    - name: Upload handwriting smoke report
+      if: ${{ always() }}
+      uses: actions/upload-artifact@v4
+      with:
+        name: htr-smoke-report
+        path: |
+          eval-data/htr/smoke-v5.json
+          eval-data/htr/smoke/manifest.json
+        if-no-files-found: ignore
+        retention-days: 30
+
   emulator-tests:
     needs: build
     # Runs whenever the emulator APKs could have been produced, so a failing release or

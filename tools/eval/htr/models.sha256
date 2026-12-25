@@ -1,0 +1,15 @@
+# Recognition models for tools/eval/htr and examples/htr_eval.rs (evaluation only).
+# The handwriting path reads Latin PP-OCRv5; PP-OCRv6 small is compared here
+# only (the app downloads it solely inside the CJK OCR pack). Digests equal
+# app/src/main/assets/pack_digests.json.
+# Download (plain User-Agent) into one folder, then: shasum -a 256 -c models.sha256
+# https://offline-translator.davidv.dev/ocr/1/PP-OCRv5/PP-OCRv5_mobile_det_int8.mnn
+# https://offline-translator.davidv.dev/ocr/1/PP-OCRv5/latin_PP-OCRv5_mobile_rec_infer_int8.mnn
+# https://offline-translator.davidv.dev/ocr/1/PP-OCRv5/latin_PP-OCRv5_keys.txt
+# https://offline-translator.davidv.dev/ocr/1/PP-OCRv6/PP-OCRv6_small_rec_int8.mnn
+# https://offline-translator.davidv.dev/ocr/1/PP-OCRv6/PP-OCRv6_small_keys.txt
+bc4179b6d230be6a4c1ef9270266dc35e391635bbbb4f94a5bc7e4f4c77fd9a7  PP-OCRv5_mobile_det_int8.mnn
+2ca40d83a486d63704f209f1c896762105a83374269d157658ffb7a98fc3b98e  latin_PP-OCRv5_mobile_rec_infer_int8.mnn
+ccbcc45730b3fbbd9050c5bc74db6a99067141ef1035e3d14889a84a6b9b1aff  latin_PP-OCRv5_keys.txt
+7843e97cfcfcec6e39732938c6cef98a1f0dc1461594be43a7a3e2842df18e89  PP-OCRv6_small_rec_int8.mnn
+b5f2bfe2bdd9448429e3e82b51c789775d9b42f2403d082b00662eb77e401c5d  PP-OCRv6_small_keys.txt

@@ -38,6 +38,10 @@ name = "scan_eval"
 required-features = ["scan-eval"]
 
 [[example]]
+name = "htr_eval"
+required-features = ["scan-eval"]
+
+[[example]]
 name = "ota_eval"
 required-features = ["scan-eval", "ota"]
 
