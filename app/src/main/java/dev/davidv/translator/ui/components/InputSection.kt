@@ -27,9 +27,15 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import dev.davidv.translator.Language
@@ -81,6 +87,11 @@ fun InputSection(
       fontSize = (MaterialTheme.typography.bodyLarge.fontSize * fontFactor),
       lineHeight = (MaterialTheme.typography.bodyLarge.lineHeight * fontFactor),
     )
+
+  // A long text that arrives from outside the field (shared, PROCESS_TEXT, the paste button) is
+  // shown as a read-only preview until the reader edits; an emptied field starts over.
+  var editingLongInput by rememberSaveable { mutableStateOf(false) }
+  LaunchedEffect(input.isEmpty()) { if (input.isEmpty()) editingLongInput = false }
 
   val sourcePlacement =
     if (!showSourceRow) {
@@ -136,6 +147,16 @@ fun InputSection(
           onClick = onToggleInputDict,
         )
       }
+      if (input.length > LONG_OUTPUT_CHARS && !editingLongInput) {
+        // Always in the card header, so a popup too short to show the preview's own button
+        // still offers editing.
+        ToolIconButton(
+          iconRes = R.drawable.edit_text,
+          contentDescription = stringResource(R.string.long_input_edit),
+          onClick = { editingLongInput = true },
+          modifier = Modifier.testTag(INPUT_PREVIEW_EDIT_TOOL_TAG),
+        )
+      }
       if (input.isNotEmpty()) {
         ToolIconButton(
           iconRes = R.drawable.cancel,
@@ -179,26 +200,10 @@ fun InputSection(
       },
     body = {
       Column(modifier = Modifier.fillMaxSize()) {
-        Column(
-          modifier =
-            Modifier
-              .fillMaxWidth()
-              .weight(1f, fill = true)
-              .verticalScroll(rememberScrollState())
-              .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                enabled = !inputDictMode,
-              ) { focusController.focus() },
-        ) {
-          StyledTextField(
+        if (input.length > LONG_OUTPUT_CHARS && !editingLongInput) {
+          LongInputPreview(
             text = input,
-            onValueChange = { newInput ->
-              onMessage(TranslatorMessage.TextInput(newInput))
-            },
-            onDictionaryLookup = { word ->
-              onMessage(TranslatorMessage.DictionaryLookup(word, from))
-            },
+            textStyle = inputTextStyle,
             wordTapMode = inputDictMode,
             onWordTap = { offset ->
               val word = wordAt(input, offset)
@@ -206,18 +211,55 @@ fun InputSection(
                 onMessage(TranslatorMessage.DictionaryLookup(word, from))
               }
             },
-            placeholder = stringResource(R.string.main_input_placeholder),
-            modifier = Modifier.fillMaxWidth(),
-            textStyle = inputTextStyle,
-            focusController = focusController,
+            onDictionaryLookup = { word ->
+              onMessage(TranslatorMessage.DictionaryLookup(word, from))
+            },
+            onEdit = { editingLongInput = true },
+            modifier = Modifier.fillMaxWidth().weight(1f, fill = true),
           )
-
-          if (showTransliteration && inputTransliteration != null) {
-            TransliterationText(
-              text = inputTransliteration,
-              mainStyle = inputTextStyle,
-              modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+        } else {
+          Column(
+            modifier =
+              Modifier
+                .fillMaxWidth()
+                .weight(1f, fill = true)
+                .verticalScroll(rememberScrollState())
+                .clickable(
+                  interactionSource = remember { MutableInteractionSource() },
+                  indication = null,
+                  enabled = !inputDictMode,
+                ) { focusController.focus() },
+          ) {
+            StyledTextField(
+              text = input,
+              onValueChange = { newInput ->
+                // Text typed or pasted into the field stays in the field, however long it grows.
+                editingLongInput = true
+                onMessage(TranslatorMessage.TextInput(newInput))
+              },
+              onDictionaryLookup = { word ->
+                onMessage(TranslatorMessage.DictionaryLookup(word, from))
+              },
+              wordTapMode = inputDictMode,
+              onWordTap = { offset ->
+                val word = wordAt(input, offset)
+                if (!word.isNullOrBlank()) {
+                  onMessage(TranslatorMessage.DictionaryLookup(word, from))
+                }
+              },
+              placeholder = stringResource(R.string.main_input_placeholder),
+              modifier = Modifier.fillMaxWidth(),
+              textStyle = inputTextStyle,
+              focusController = focusController,
             )
+
+            if (showTransliteration && inputTransliteration != null) {
+              TransliterationText(
+                text = inputTransliteration,
+                mainStyle = inputTextStyle,
+                modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+              )
+            }
           }
         }
 

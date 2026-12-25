@@ -52,6 +52,7 @@ import dev.davidv.translator.library.TestPdfs
 import dev.davidv.translator.library.reader.flowSentences
 import dev.davidv.translator.library.reader.longClickFlowSentence
 import dev.davidv.translator.ui.TranslatorViewModel
+import dev.davidv.translator.ui.components.LONG_OUTPUT_CHARS
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -100,6 +101,8 @@ class ClipboardShareInstrumentedTest {
     scenarios.forEach { it.close() }
     scenarios.clear()
     finishProcessTextActivities()
+    device.setOrientationNatural()
+    device.unfreezeRotation()
     device.pressHome()
     SystemClock.sleep(SETTLE_MS)
     runBlocking { (bookIds() - preexistingBooks).forEach { app.library.delete(it) } }
@@ -201,13 +204,18 @@ class ClipboardShareInstrumentedTest {
 
   /**
    * A 50 000-character PROCESS_TEXT reaches the popup whole, every part of it comes back
-   * translated, and once the popup is on screen the main thread is never held for more than
-   * [MAX_MAIN_STALL_MS] by laying out the long text, while it is translated and shown.
+   * translated, and laying out the long text never holds the main thread for more than
+   * [MAX_MAIN_STALL_MS]: not while the popup opens, not while the text is translated and shown,
+   * and not when the screen is rotated and the popup is built again. Neither the input nor the
+   * output is ever one view holding the whole text.
    *
-   * A probe samples the main thread's stack during every stretch over the limit. Only a stretch
-   * caught building a text view's layout ([FULL_TEXT_LAYOUT_FRAMES]) fails the test: a loaded
-   * emulator also holds an idle main thread off the CPU, and timing alone cannot tell the two
-   * apart. Every stretch is printed with its stack. The popup's cold start is not checked.
+   * A probe samples the main thread's stack during every stretch over the limit. A stretch whose
+   * samples are mostly in text layout ([TEXT_LAYOUT_FRAMES]) fails the test in every phase. A
+   * loaded emulator also holds an idle main thread off the CPU, and timing alone cannot tell the
+   * two apart, so a stretch elsewhere fails the test only while the open popup translates, only
+   * above [MAX_ANY_STALL_MS], and only when most samples show the thread running a message rather
+   * than waiting in its looper between messages. Every stretch is printed with its stack, and
+   * the open and rotation times are printed.
    */
   @Test
   fun fiftyThousandCharsTranslateWithoutBlockingMain() {
@@ -219,38 +227,103 @@ class ClipboardShareInstrumentedTest {
         .putExtra(Intent.EXTRA_PROCESS_TEXT, text)
         .putExtra(Intent.EXTRA_PROCESS_TEXT_READONLY, true)
         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    val openProbe = MainStallProbe().apply { start() }
+    val openStarted = SystemClock.elapsedRealtime()
     context.startActivity(intent)
     val activity = waitForProcessTextActivity()
     val viewModel = processTextViewModel(activity)
     assertEquals(text, viewModel.translation.input.value.text)
     waitForDescription(context.getString(R.string.a11y_translation_output))
+    val openMs = SystemClock.elapsedRealtime() - openStarted
+    val openStalls = openProbe.stop()
 
-    val probe = MainStallProbe().apply { start() }
+    val translateProbe = MainStallProbe().apply { start() }
     val started = SystemClock.elapsedRealtime()
     composeRule.waitUntil(LONG_TRANSLATE_TIMEOUT_MS) { !viewModel.translation.output.value?.translated.isNullOrBlank() }
     val translateMs = SystemClock.elapsedRealtime() - started
     SystemClock.sleep(RENDER_SETTLE_MS)
-    val stalls = probe.stop()
+    val translateStalls = translateProbe.stop()
     val output = checkNotNull(viewModel.translation.output.value).translated
-    val inLayout = stalls.filter { it.inTextLayout }
+    assertEquals("views holding the whole text", emptyList<Int>(), wholeTextViews(activity))
+
+    val rotateProbe = MainStallProbe().apply { start() }
+    val rotateStarted = SystemClock.elapsedRealtime()
+    val rotated =
+      try {
+        if (device.isNaturalOrientation) device.setOrientationLeft() else device.setOrientationNatural()
+        waitForNewProcessTextActivity(activity).also {
+          waitForDescription(context.getString(R.string.a11y_translation_output))
+        }
+      } finally {
+        val rotateMs = SystemClock.elapsedRealtime() - rotateStarted
+        println("long PROCESS_TEXT: open $openMs ms, rotation to a rebuilt popup $rotateMs ms")
+      }
+    SystemClock.sleep(RENDER_SETTLE_MS)
+    val rotateStalls = rotateProbe.stop()
+    assertEquals("views holding the whole text after rotation", emptyList<Int>(), wholeTextViews(rotated))
+
+    val phases = mapOf("open" to openStalls, "translate" to translateStalls, "rotate" to rotateStalls)
+    phases.forEach { (phase, stalls) ->
+      println(
+        "long PROCESS_TEXT $phase: main stretches over $MAX_MAIN_STALL_MS ms: ${stalls.size}, " +
+          "longest ${stalls.maxOfOrNull { it.ms } ?: 0} ms; in text layout: ${stalls.filter { it.inTextLayout }.map { it.ms }}",
+      )
+      stalls.forEach { println("main thread held ${it.ms} ms ($phase), sampled:\n  ${it.stack}") }
+    }
     println(
       "long PROCESS_TEXT: ${text.length} chars in, ${output.length} chars out, translated in $translateMs ms " +
-        "(${viewModel.translation.selection.value}); main stretches over $MAX_MAIN_STALL_MS ms: ${stalls.size}, " +
-        "longest ${stalls.maxOfOrNull { it.ms } ?: 0} ms; in text layout: ${inLayout.map { it.ms }}",
+        "(${viewModel.translation.selection.value})",
     )
-    stalls.forEach { println("main thread held ${it.ms} ms, sampled:\n  ${it.stack}") }
 
-    // Every sentence carries its number. The model may misread a single number (201 as 2011),
-    // but a lost piece of text drops a run of consecutive numbers or the start or end.
+    // Every sentence carries its number. The model may misread a few numbers (201 as 2011), but
+    // a lost piece of text drops a run of consecutive numbers, the start or the end, or many.
     val count = sentenceCount(text)
     val missing = (1..count).filterNot { Regex("(?<!\\d)$it(?!\\d)").containsMatchIn(output) }
     println("long PROCESS_TEXT numbers not found in the translation: $missing")
     assertTrue("first or last sentence missing: $missing", 1 !in missing && count !in missing)
     assertTrue("consecutive sentences missing: $missing", missing.zipWithNext().none { (a, b) -> b == a + 1 })
+    val allowedMissing = maxOf(1, count / 100)
+    assertTrue("${missing.size} of $count sentences missing, at most $allowedMissing allowed", missing.size <= allowedMissing)
+
+    val inLayout = phases.flatMap { (phase, stalls) -> stalls.filter { it.inTextLayout }.map { phase to it } }
     assertTrue(
-      "text layout held the main thread ${inLayout.map { it.ms }} ms; sampled:\n  ${inLayout.firstOrNull()?.stack}",
+      "text layout held the main thread ${inLayout.map { (phase, it) -> "$phase ${it.ms}" }} ms; " +
+        "sampled:\n  ${inLayout.firstOrNull()?.second?.stack}",
       inLayout.isEmpty(),
     )
+    val long = translateStalls.filter { it.ms > MAX_ANY_STALL_MS && it.busy }
+    assertTrue(
+      "main thread held ${long.map { it.ms }} ms after the popup opened; sampled:\n  ${long.firstOrNull()?.stack}",
+      long.isEmpty(),
+    )
+  }
+
+  /** Lengths of the text views in [activity] that hold more than one piece's worth of text. */
+  private fun wholeTextViews(activity: Activity): List<Int> {
+    val found = mutableListOf<Int>()
+    instrumentation.runOnMainSync {
+      fun walk(view: android.view.View) {
+        if (view is android.widget.TextView && view.length() > LONG_OUTPUT_CHARS) found += view.length()
+        if (view is android.view.ViewGroup) for (i in 0 until view.childCount) walk(view.getChildAt(i))
+      }
+      walk(activity.window.decorView)
+    }
+    return found
+  }
+
+  /** Waits for the popup that replaces [previous] once a configuration change rebuilds it. */
+  private fun waitForNewProcessTextActivity(previous: Activity): Activity {
+    var found: Activity? = null
+    waitFor(ROTATION_TIMEOUT_MS) {
+      instrumentation.runOnMainSync {
+        found =
+          ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(Stage.RESUMED).firstOrNull {
+            it is ProcessTextActivity && it !== previous
+          }
+      }
+      found != null
+    }
+    return checkNotNull(found)
   }
 
   /** Imports a synthetic English text PDF and opens it in the reader until the pane lists its sentences. */
@@ -408,11 +481,24 @@ class ClipboardShareInstrumentedTest {
     val ms: Long,
     val samples: List<String>,
   ) {
-    /** Whether a sample caught the main thread building a text view's layout. */
-    val inTextLayout: Boolean get() = samples.any { sample -> FULL_TEXT_LAYOUT_FRAMES.any { sample.contains(it) } }
+    private val layoutSamples get() = samples.filter { sample -> TEXT_LAYOUT_FRAMES.any { sample.contains(it) } }
+
+    /**
+     * Whether at least half of the samples caught the main thread laying out text. A stretch
+     * spent laying out a long text is sampled there throughout; a short label laid out while the
+     * thread was held for another reason shows up in one sample at most.
+     */
+    val inTextLayout: Boolean get() = layoutSamples.size * 2 >= samples.size
+
+    /**
+     * Whether most samples caught the main thread running a message or an input event. A sample
+     * outside both shows the looper between messages: the thread had nothing to run but was not
+     * given the CPU, which is the loaded host, not the app.
+     */
+    val busy: Boolean get() = samples.count { sample -> WORK_FRAMES.any { sample.contains(it) } } * 2 > samples.size
 
     /** The first sample in text layout, else the first sample. */
-    val stack: String get() = samples.firstOrNull { sample -> FULL_TEXT_LAYOUT_FRAMES.any { sample.contains(it) } } ?: samples.first()
+    val stack: String get() = layoutSamples.firstOrNull() ?: samples.first()
   }
 
   /**
@@ -475,9 +561,23 @@ class ClipboardShareInstrumentedTest {
     const val PREVIEW_PREFIX = 20
     const val PAIR_TAG_PREFIX = "pane-segment-"
 
-    /** Frames that only run while a text view lays out its whole text. */
-    val FULL_TEXT_LAYOUT_FRAMES =
-      listOf("android.text.DynamicLayout.reflow", "android.text.DynamicLayout.<init>", "android.widget.TextView.makeNewLayout")
+    /** Frames that run while a text view or a Compose text lays out its text. */
+    val TEXT_LAYOUT_FRAMES =
+      listOf(
+        "android.text.DynamicLayout.reflow",
+        "android.text.DynamicLayout.<init>",
+        "android.widget.TextView.makeNewLayout",
+        "android.text.StaticLayout.generate",
+        "android.text.StaticLayout\$Builder.build",
+        "android.text.BoringLayout.isBoring",
+        "androidx.compose.ui.text.android.TextLayout.<init>",
+        "androidx.compose.ui.text.AndroidParagraph.<init>",
+      )
+    const val MAX_ANY_STALL_MS = 500L
+
+    /** Frames under which the main thread runs a posted message or an input event. */
+    val WORK_FRAMES = listOf("android.os.Handler.dispatchMessage", "android.view.InputEventReceiver.dispatchInputEvent")
+    const val ROTATION_TIMEOUT_MS = 60_000L
     const val STACK_DEPTH = 40
     const val SAMPLE_INTERVAL_MS = 50L
 

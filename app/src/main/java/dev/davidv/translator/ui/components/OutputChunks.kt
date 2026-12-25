@@ -17,6 +17,11 @@
 
 package dev.davidv.translator.ui.components
 
+import android.text.Selection
+import android.text.Spannable
+import android.widget.TextView
+import java.lang.ref.WeakReference
+
 /**
  * Up to this length a translation is one selectable text view, so a selection can span all of it.
  * A selectable TextView lays out its whole text on the main thread in one pass; beyond this length
@@ -30,13 +35,27 @@ const val OUTPUT_CHUNK_CHARS = 2_000
 /** Test tag of the lazy list that shows a long translation piece by piece. */
 const val OUTPUT_CHUNKS_TAG = "output-chunks"
 
+/** View tag of every text view that shows the translation or a piece of it. */
+const val OUTPUT_TEXTVIEW_TAG = "output_textview_tag"
+
+/** Test tag of the lazy list that shows a long input piece by piece until the reader edits it. */
+const val INPUT_PREVIEW_TAG = "input-preview"
+
+/** View tag of every text view that shows a piece of a long input. */
+const val INPUT_PREVIEW_TEXTVIEW_TAG = "input_preview_textview"
+
 private val SENTENCE_END = charArrayOf('.', '!', '?', '…', '。', '！', '？', ';', ':')
+
+/** Sentence ends of scripts written without spaces; a piece may end right after one. */
+private val UNSPACED_SENTENCE_END = charArrayOf('。', '！', '？')
 
 /**
  * Consecutive ranges that together cover [text] exactly; one range when the text is at most
  * [LONG_OUTPUT_CHARS] long. Each range holds at most [maxChars] characters and ends, by
- * preference, after a line break, after a sentence end and its following space, or after a
- * space, so no word is split; a run with none of those is cut at [maxChars].
+ * preference, after a line break in the second half of the piece, after a sentence end (with its
+ * following space, or directly after a full-width sentence end), or after a space, so no word is
+ * split. A run with none of those is cut at [maxChars], moved back so that a surrogate pair or
+ * a letter and its combining marks stay in one piece.
  */
 internal fun outputChunks(
   text: String,
@@ -60,22 +79,35 @@ private fun cutPoint(
   start: Int,
   limit: Int,
 ): Int {
+  // A line break near the start would leave a tiny piece; one in the second half is a good end.
   val lineBreak = text.lastIndexOf('\n', limit - 1)
-  if (lineBreak >= start) return lineBreak + 1
-  var sentenceEnd = -1
+  if (lineBreak >= start + (limit - start) / 2) return lineBreak + 1
   var space = -1
   for (i in limit - 1 downTo start + 1) {
-    if (!text[i].isWhitespace()) continue
-    if (space < 0) space = i
-    if (text[i - 1] in SENTENCE_END) {
-      sentenceEnd = i
-      break
+    val c = text[i]
+    if (c.isWhitespace()) {
+      if (space < 0) space = i
+      if (text[i - 1] in SENTENCE_END) return i + 1
+    } else if (text[i - 1] in UNSPACED_SENTENCE_END) {
+      return i
     }
   }
-  return when {
-    sentenceEnd >= 0 -> sentenceEnd + 1
-    space >= 0 -> space + 1
-    else -> limit
+  if (space >= 0) return space + 1
+  var cut = limit
+  while (cut > start + 1 && startsInsideCharacter(text, cut)) cut--
+  return if (cut > start + 1) cut else limit
+}
+
+/** Whether index [at] is inside a character: the low half of a surrogate pair or a combining mark. */
+private fun startsInsideCharacter(
+  text: String,
+  at: Int,
+): Boolean {
+  val c = text[at]
+  if (Character.isLowSurrogate(c) && Character.isHighSurrogate(text[at - 1])) return true
+  return when (Character.getType(c).toByte()) {
+    Character.NON_SPACING_MARK, Character.ENCLOSING_MARK, Character.COMBINING_SPACING_MARK -> true
+    else -> false
   }
 }
 
@@ -84,4 +116,21 @@ internal fun IntRange.shiftedInto(chunk: IntRange): IntRange? {
   val first = maxOf(first, chunk.first)
   val last = minOf(last, chunk.last)
   return if (first > last) null else (first - chunk.first)..(last - chunk.first)
+}
+
+/**
+ * Keeps at most one selection among the text views that show the pieces of one long text: when a
+ * selection starts in one piece, the selection left in the previous piece is removed, so the copy
+ * and dictionary actions always act on the one highlighted selection.
+ */
+internal class PieceSelection {
+  private var active: WeakReference<TextView>? = null
+
+  fun onSelectionStart(view: TextView) {
+    val previous = active?.get()
+    if (previous != null && previous !== view) {
+      (previous.text as? Spannable)?.let { Selection.removeSelection(it) }
+    }
+    active = WeakReference(view)
+  }
 }

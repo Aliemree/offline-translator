@@ -35,6 +35,9 @@ class DictionaryActionModeCallback(
   // selection's char range so the caller can open the matching word's options.
   private val onAlternatives: ((Int, Int) -> Unit)? = null,
   private val hasAlternatives: ((Int, Int) -> Boolean)? = null,
+  // Told which text view a selection menu opens in, so a caller showing one text in several
+  // views can clear the selection left in another one.
+  private val onSelectionStart: ((TextView) -> Unit)? = null,
 ) : ActionMode.Callback2() {
   private var currentTextView: TextView? = null
 
@@ -46,6 +49,7 @@ class DictionaryActionModeCallback(
     mode: ActionMode?,
     menu: Menu?,
   ): Boolean {
+    currentTextView?.let { onSelectionStart?.invoke(it) }
     syncCustomItems(menu)
     return true
   }

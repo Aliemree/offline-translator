@@ -275,6 +275,8 @@
     <string name="a11y_close_fullscreen">Tam ekran görünümü kapat</string>
     <string name="a11y_translation_output">Çeviri sonucu</string>
     <string name="a11y_output_textview">Çıktı metni</string>
+    <string name="long_input_note">Uzun metin (%1$s karakter), parça parça gösteriliyor.</string>
+    <string name="long_input_edit">Metni düzenle</string>
     <string name="a11y_copy_translation">Çeviriyi kopyala</string>
     <string name="a11y_alternatives_mode_on">Alternatifler modundan çık</string>
     <string name="a11y_alternatives_mode_off">Alternatifler modu: başka çevirileri görmek için bir kelimeye dokun</string>

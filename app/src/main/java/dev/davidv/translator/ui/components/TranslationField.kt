@@ -233,17 +233,19 @@ fun TranslationField(
         // A long translation in pieces: the list lays out only the pieces on screen. Offsets
         // into the whole text (word taps, selections, underlines, the highlight) are moved
         // into and out of each piece, so callers keep working with whole-text offsets.
+        val pieceSelection = remember(translated) { PieceSelection() }
         LazyColumn(modifier = Modifier.fillMaxSize().testTag(OUTPUT_CHUNKS_TAG)) {
           items(chunks.size) { index ->
             val chunk = chunks[index]
             val offset = chunk.first
             val chunkCallback =
-              remember(onDictionaryLookup, onAlternatives, hasAlternatives, offset) {
+              remember(onDictionaryLookup, onAlternatives, hasAlternatives, offset, pieceSelection) {
                 DictionaryActionModeCallback(
                   context,
                   onDictionaryLookup,
                   onAlternatives?.let { alternatives -> { start: Int, end: Int -> alternatives(start + offset, end + offset) } },
                   hasAlternatives?.let { check -> { start: Int, end: Int -> check(start + offset, end + offset) } },
+                  pieceSelection::onSelectionStart,
                 )
               }
             OutputTextView(
@@ -256,6 +258,8 @@ fun TranslationField(
               tapMode = tapMode,
               onWordTap = onWordTap?.let { tap -> { at: Int -> tap(at + offset) } },
               actionModeCallback = chunkCallback,
+              // A screen reader reads each piece's own text; the card already names the output.
+              description = null,
             )
           }
           if (text?.transliterated != null) {
@@ -273,9 +277,13 @@ fun TranslationField(
   )
 }
 
-/** The selectable output text view with the word-tap, underline and highlight hooks of [TranslationField]. */
+/**
+ * The selectable output text view with the word-tap, underline and highlight hooks of
+ * [TranslationField]. [description] replaces the spoken text for a screen reader, so a view that
+ * shows part of a longer text passes null and is read by its own text.
+ */
 @Composable
-private fun OutputTextView(
+internal fun OutputTextView(
   text: String,
   fontSize: Float,
   textColor: Int,
@@ -285,13 +293,15 @@ private fun OutputTextView(
   tapMode: OutputTapMode,
   onWordTap: ((Int) -> Unit)?,
   actionModeCallback: DictionaryActionModeCallback,
+  description: String? = LocalContext.current.getString(R.string.a11y_output_textview),
+  viewTag: String = OUTPUT_TEXTVIEW_TAG,
 ) {
   AndroidView(
     modifier = Modifier.fillMaxWidth(),
     factory = { context ->
       DottedUnderlineTextView(context).apply {
-        this.tag = "output_textview_tag"
-        this.contentDescription = context.getString(R.string.a11y_output_textview)
+        this.tag = viewTag
+        this.contentDescription = description
         this.text = text
         this.textSize = fontSize
         this.setTextColor(textColor)

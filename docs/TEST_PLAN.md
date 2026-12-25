@@ -96,7 +96,11 @@ Her madde bekliyor. Emülatör sonuçları cihaz kanıtı değildir. Sonuçlar `
 - [ ] Tab A9: 50 000 karakterlik metni başka uygulamadan "OkumaHane ile çevir" (PROCESS_TEXT); açılır pencere donmadan açılır, çeviri kaydırılır — emülatörde geçti, cihazda bekliyor
 - [ ] Tab A9: uzun çeviride (4 000+ karakter) seçim ve sözlük parça içinde çalışır; "Çeviriyi kopyala" tamamını kopyalar — bekliyor
 - [ ] Tab A9: okuyucuda cümleye uzun bas → Kopyala/Paylaş; başka uygulamaya düz metin yapıştırılır — emülatörde geçti, cihazda bekliyor
-- [ ] Telefon dikey, yazı 1,3: yapıştır/kopyala ve uzun metin açılır penceresi — emülatör aşırı yükte turlanamadı, bekliyor
+- [ ] Telefon dikey, yazı 1,3: yapıştır/kopyala ve uzun metin açılır penceresi — uzun metin açılır penceresi emülatörde turlandı (düzeltme turu 1, kalem simgesi görünür); yapıştır/kopyala telefon turu ve gerçek telefon bekliyor
+- [ ] Tab A9, yazı 1,3: 50 000 karakter PROCESS_TEXT açılışı ve döndürme süresi (açılış ve döndürmede donma yok; giriş "Metni düzenle" önizlemesi) — bekliyor
+- [ ] Tab A9, yazı 1,3: uzun çeviride parça sınırını geçen seçim (tutamaç sınırda durur; tek seçim görünür) ve TalkBack ile parçaların okunması — bekliyor
+- [ ] CI ya da Tab A9: uzun metin testine duvar saati sınırı (yığın örneği kapısına ek) — bekliyor
+- Not: 100 ms ana iş parçacığı denetimi ve "tüm parçalar çevrildi" denetimi `ClipboardShareInstrumentedTest.fiftyThousandCharsTranslateWithoutBlockingMain` içindedir (açılış, çeviri, döndürme); Robolectric `LongProcessTextTest` parça yapısını denetler.
 ### Kitap çeşitleri ve ekran
 - [ ] RTL kitap anlatımı — bekliyor
 - [ ] Taranmış kitap anlatımı (OCR kutuları, sayfa boşluğu) — bekliyor

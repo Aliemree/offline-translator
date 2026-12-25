@@ -17,6 +17,8 @@
 
 package dev.davidv.translator
 
+import android.text.Selection
+import android.text.Spannable
 import android.view.View
 import android.view.ViewGroup
 import android.widget.EditText
@@ -24,17 +26,25 @@ import android.widget.TextView
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import dev.davidv.translator.ui.components.INPUT_PREVIEW_EDIT_TAG
+import dev.davidv.translator.ui.components.INPUT_PREVIEW_TEXTVIEW_TAG
+import dev.davidv.translator.ui.components.LongInputPreview
 import dev.davidv.translator.ui.components.OUTPUT_CHUNKS_TAG
 import dev.davidv.translator.ui.components.OUTPUT_CHUNK_CHARS
+import dev.davidv.translator.ui.components.OUTPUT_TEXTVIEW_TAG
+import dev.davidv.translator.ui.components.PieceSelection
 import dev.davidv.translator.ui.components.StyledTextField
 import dev.davidv.translator.ui.components.TranslationField
 import dev.davidv.translator.ui.components.outputChunks
@@ -90,8 +100,8 @@ class LongProcessTextTest {
   }
 
   /**
-   * The input field keeps the whole 50 000-character text in one EditText, which lays it out in
-   * full. A recomposition that changes nothing the field shows (here a new tap callback, as when
+   * Once the reader edits a long input, the field keeps the whole text in one EditText, which lays
+   * it out in full. A recomposition that changes nothing the field shows (here a new tap callback, as when
    * the card above it relabels itself) must reuse that layout instead of building it again.
    */
   @Test
@@ -149,6 +159,121 @@ class LongProcessTextTest {
   }
 
   @Test
+  fun cutsKeepSurrogatePairsAndCombiningMarksWhole() {
+    val emoji = "\uD83D\uDE00"
+    val withEmoji = "x".repeat(OUTPUT_CHUNK_CHARS - 1) + emoji + "x".repeat(OUTPUT_CHUNK_CHARS * 2)
+    val marked = "\u0628\u064E".repeat(OUTPUT_CHUNK_CHARS * 2)
+    for (text in listOf(withEmoji, marked)) {
+      val chunks = outputChunks(text)
+      assertEquals(text, chunks.joinToString("") { text.substring(it) })
+      assertTrue(chunks.all { it.count() in 1..OUTPUT_CHUNK_CHARS })
+      for (chunk in chunks.drop(1)) {
+        val first = text[chunk.first]
+        assertTrue("piece at ${chunk.first} starts inside a surrogate pair", !Character.isLowSurrogate(first))
+        assertTrue("piece at ${chunk.first} starts with a combining mark", Character.getType(first) != Character.NON_SPACING_MARK.toInt())
+      }
+    }
+  }
+
+  @Test
+  fun unspacedSentenceEndsAreCutPoints() {
+    // Eleven characters a sentence, so the piece limit never falls on a sentence end by chance.
+    val text = "\u4ECA\u732B\u304C\u5BB6\u3067\u5BDD\u3066\u3044\u307E\u3059\u3002".repeat(1_000)
+    val chunks = outputChunks(text)
+    assertEquals(text, chunks.joinToString("") { text.substring(it) })
+    assertTrue(chunks.dropLast(1).all { text.substring(it).endsWith("\u3002") })
+  }
+
+  @Test
+  fun aLineBreakNearThePieceStartLeavesNoTinyPiece() {
+    val text = "Title\n" + numberedText(10_000)
+    val chunks = outputChunks(text)
+    assertEquals(text, chunks.joinToString("") { text.substring(it) })
+    assertTrue("pieces: ${chunks.map { it.count() }}", chunks.dropLast(1).all { it.count() > OUTPUT_CHUNK_CHARS / 2 })
+  }
+
+  /**
+   * A screen reader speaks a view's description instead of its text, so the pieces of a long
+   * translation carry none and are read by their own words; a short translation keeps its label.
+   */
+  @Test
+  fun piecesAreReadByTheirOwnText() {
+    var translated by mutableStateOf(numberedText(50_000))
+    rule.setContent {
+      TranslatorTheme {
+        Box(Modifier.size(width = 400.dp, height = 600.dp)) {
+          TranslationField(text = TranslatedText(translated, null))
+        }
+      }
+    }
+    rule.waitForIdle()
+    assertTrue(outputTextViews().size > 1)
+    assertTrue("pieces have no description", outputTextViews().all { it.contentDescription == null })
+
+    translated = numberedText(300)
+    rule.waitForIdle()
+    assertEquals(rule.activity.getString(R.string.a11y_output_textview), outputTextViews().single().contentDescription)
+  }
+
+  @Test
+  fun aNewSelectionInOnePieceClearsTheOtherPiece() {
+    val first =
+      TextView(rule.activity).apply {
+        setTextIsSelectable(true)
+        text = "first piece of text"
+      }
+    val second =
+      TextView(rule.activity).apply {
+        setTextIsSelectable(true)
+        text = "second piece of text"
+      }
+    val selection = PieceSelection()
+    Selection.setSelection(first.text as Spannable, 0, 5)
+    selection.onSelectionStart(first)
+    Selection.setSelection(second.text as Spannable, 0, 6)
+    selection.onSelectionStart(second)
+
+    assertEquals(-1, first.selectionStart)
+    assertEquals(0 to 6, second.selectionStart to second.selectionEnd)
+  }
+
+  /**
+   * A 50 000-character input arriving from outside is shown read-only in pieces: no editable field
+   * lays out the whole text, only pieces near the screen are built, and the edit button asks for
+   * the editable field.
+   */
+  @Test
+  fun longInputIsShownInPiecesUntilTheReaderEdits() {
+    val input = numberedText(50_000)
+    var edits = 0
+    rule.setContent {
+      TranslatorTheme {
+        Box(Modifier.size(width = 400.dp, height = 600.dp)) {
+          LongInputPreview(
+            text = input,
+            textStyle = MaterialTheme.typography.bodyLarge,
+            wordTapMode = false,
+            onWordTap = null,
+            onDictionaryLookup = {},
+            onEdit = { edits++ },
+          )
+        }
+      }
+    }
+    rule.waitForIdle()
+
+    assertTrue("no editable field", editTexts().isEmpty())
+    val pieces = taggedTextViews(INPUT_PREVIEW_TEXTVIEW_TAG)
+    assertTrue("some input is on screen", pieces.isNotEmpty())
+    assertTrue(pieces.all { it.length() <= OUTPUT_CHUNK_CHARS && it.contentDescription == null })
+    assertTrue("only pieces near the screen", pieces.size * 2 <= outputChunks(input).size)
+    assertTrue(input.startsWith(pieces.first().text.toString()))
+
+    rule.onNodeWithTag(INPUT_PREVIEW_EDIT_TAG).assertHeightIsAtLeast(48.dp).performClick()
+    assertEquals(1, edits)
+  }
+
+  @Test
   fun rangesAreShiftedIntoTheirPiece() {
     val chunk = 100..199
     assertEquals(0..4, (100..104).shiftedInto(chunk))
@@ -169,11 +294,13 @@ class LongProcessTextTest {
     return found
   }
 
-  private fun outputTextViews(): List<TextView> {
+  private fun outputTextViews(): List<TextView> = taggedTextViews(OUTPUT_TEXTVIEW_TAG)
+
+  private fun taggedTextViews(tag: String): List<TextView> {
     val found = mutableListOf<TextView>()
 
     fun walk(view: View) {
-      if (view is TextView && view.tag == "output_textview_tag") found += view
+      if (view is TextView && view.tag == tag) found += view
       if (view is ViewGroup) for (i in 0 until view.childCount) walk(view.getChildAt(i))
     }
     walk(rule.activity.window.decorView)

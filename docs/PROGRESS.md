@@ -477,3 +477,12 @@ Kaynak: `.superpowers/sdd/2026-12-23-m3-m4-narration/` (defter, görev raporlar�
 - Tur (`~/OkumaHane-ekranlar/m5-m7/04-pano/`, tablet yatay, yazı 1,3, Türkçe arayüz): çevir, kopyala, temizle, yapıştır; okuyucuda uzun bas → Kopyala/Paylaş, paylaşım sayfası cümleyi gösterdi; 50 000 karakter açılır pencerede çevrildi.
 - Tur eksik: telefon dikey turu yapılamadı; ana bilgisayar yükü 60–200 arasında, emülatörde sistem süreci yanıt vermedi ve yeniden başladı.
 - Commit'ler: b189ee4c, ad4c71de, 5dcc7c85. Push yok.
+
+### Task 4 düzeltme turu 1 (birim + emülatör; Tab A9 bekliyor)
+- Uzun giriş: dışarıdan gelen 4 000+ karakter, okur düzenleyene kadar salt okunur parçalarla gösterilir (`LongInputPreview`). Kart başlığında kalem simgesi, listenin başında "Metni düzenle" düğmesi. Açılışta ve döndürmede 50 000 karakterlik EditText dizilmez.
+- Parça kesimi: vekil çifti ve birleşen işaret bölünmez; boşluksuz yazıda 。！？ kesim noktası; ilk yarıdaki satır sonu küçük parça bırakmaz.
+- Erişilebilirlik ve seçim: parçalar içerik açıklaması taşımaz (TalkBack metni okur); yeni seçim önceki parçadaki seçimi kaldırır.
+- Kırmızı kanıt: `LongProcessTextTest` 4/12 kırmızı (surrogate, satır sonu, açıklama, seçim) ve CJK testi ayrıca kırmızı; enstrümantasyon testi eski giriş alanıyla "views holding the whole text [50030]" ile kırmızı.
+- Yeşil kanıt: `LongProcessTextTest` 12/12; emulator-5560 (emülatör, cihaz değil) uzun metin testi açılış + çeviri + döndürme ile yeşil (son koşu: açılış 2,9 s, döndürme 1,8 s; metin diziliminde 100 ms üstü bekleme 0; eksik numara 2/913).
+- Bilgi: yüklü ana bilgisayarda (yük 20–120) açılış ve döndürmede 0,8–2,4 s ana iş parçacığı beklemeleri görüldü; örneklerin çoğu metin diziliminde değil. Biri 2 000 karakterlik parçanın dizilimindeydi. Gerçek süre Tab A9'da ölçülecek.
+- Tur (`~/OkumaHane-ekranlar/m5-m7/04-pano/duzeltme-1/`, yazı 1,3, Türkçe): tablet yatay ve dikey, telefon dikey ve yatay. Uzun girişte kalem simgesi her ekranda görünür; düğme kısa açılır pencerede kaydırma dışında kalır. Simgeye dokununca düzenleme alanı açılır. Geçersiz ANR ekranı `14-gecersiz-anr-...` adını aldı.

@@ -313,6 +313,8 @@
     <string name="a11y_close_fullscreen">Close full screen view</string>
     <string name="a11y_translation_output">Translation output</string>
     <string name="a11y_output_textview">Output textview</string>
+    <string name="long_input_note">Long text (%1$s characters), shown in parts.</string>
+    <string name="long_input_edit">Edit text</string>
     <string name="a11y_copy_translation">Copy translation</string>
     <string name="a11y_alternatives_mode_on">Exit alternatives mode</string>
     <string name="a11y_alternatives_mode_off">Alternatives mode: tap a word to see other translations</string>
