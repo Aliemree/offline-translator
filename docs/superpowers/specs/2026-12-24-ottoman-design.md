@@ -306,6 +306,7 @@ Gerçekçi not: Kamu malı sözlüklerin OCR'ı ve ayrıştırılması bu modül
 ### 8.9 Rika el yazısı (deneysel)
 - Aday: Azra-1-Mini-0.8B (Apache-2.0, Qwen3.5 tabanı; bildirilen karakter doğruluğu ≈ %67, CER ≈ %33). MNN int4'e çevrilir (≈ 0,55–0,65 GB, tahmin).
 - Önkoşul (O6 başı): mevcut MNN derlemesinde LLM modülü var mı; yoksa eklenmesinin APK ve lisans bedeli. Bedel kabul edilemezse Rika "desteklenmiyor" kalır ve bu belgeye yazılır.
+- Sonuç (2026-12-25, O6 fizibilitesi): **desteklenmiyor.** MNN LLM modülünün en küçük arm64 `.so`'su 969 776 bayt ölçüldü (alt sınır); ABI başına 150 KB sınırını aşar. Aşağıdaki maddeler uygulanmadı; ayrıntı DECISIONS.
 - Açılış: Ayarlar > Osmanlıca > "Rika el yazısı (deneysel)". Açıklama: boyut, bellek, yavaşlık, doğruluk. Kullanıcı açık onay verir. Sonra paket iner.
 - Yetenek kapısı: toplam RAM ≥ 3,5 GB ve iş başında boş bellek ≥ (O6'da ölçülen tepe + 300 MB). Değilse "Bu cihazda bellek yetmez" der, çalışmaz (bölüm 19.9).
 - Çalışma: önce OCR motor önbellekleri bırakılır (`release_book_ocr_cache`), anlatım duraklatılır. Satır kesme mevcut el yazısı satır düzeltme kuralıyla. Satır başı 3–8 sn (tahmin), sayfa 1,5–4 dk. İlerleme ve iptal var.

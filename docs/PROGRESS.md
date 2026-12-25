@@ -714,3 +714,10 @@ Kaynak: `.superpowers/sdd/2026-12-23-m3-m4-narration/` (defter, görev raporlar�
 - Ölçüm (500 sentetik sayfa, Mac): Ok 0,80'de kesinlik 0,864 → 0,890, işaret oranı 0,346 → 0,321; eşikler değişmedi. Ayrıntı DECISIONS.
 - Tur (5558, tablet yatay + telefon dikey yazı 1,3, `~/OkumaHane-ekranlar/te/task18/`): bölüm boyutu indirmeden önce gösterir; yayın yokken ve uçak modunda indirme takılmadan "indirilemedi" + "Tekrar dene" der; yüklü liste "Yüklü · 16 MB" + Sil; incelemede "yarisı" için listeden "yarısı" önerilir. Bulunan hata: silmeden sonra eski indirme hatası görünüyordu → 476d8d3b.
 - Bekliyor: Release yükleme (onay), yüklemeden sonra gerçek indirme turu, Tab A9 turu.
+
+## 2026-12-25 — Osmanlıca O6 Task 21: Rika fizibilitesi — desteklenmiyor (Mac ölçüm + model kartı; cihaz ve emülatör işi yok)
+- Karar: Rika el yazısı desteklenmiyor. Step 2–5 atlandı; kod, paket ve Release yüklemesi yok.
+- APK bedeli (ölçüldü, Mac, NDK arm64 `-Os`): MNN LLM modülünün en küçük deneme `.so`'su 969 776 bayt (alt sınır; görüntü desteği, OpenCV ve dikkat çekirdekleri hariç). Sınır ABI başına 150 KB.
+- Model kartı (okundu): Azra-1-Mini-0.8B apache-2.0, taban Qwen3.5-0.8B apache-2.0; eğitim verisi lisansı kartta yok. Bildirilen Rika karakter doğruluğu %67,08.
+- Yapılmadı: host dönüşümü, S6 CER (sentetik Rika iyimserdir; gerçek el yazısını temsil etmez), emülatör bellek kapısı. Neden: APK bedeli tek başına kararı verir.
+- Bekliyor (Task 15/17): Osmanlıca + El yazısı notu "Yalnız Rika, deneysel. Kurulu değil." ve Ayarlar'da indirmesiz Rika satırı; not ekranları O6 için o turda alınır.
