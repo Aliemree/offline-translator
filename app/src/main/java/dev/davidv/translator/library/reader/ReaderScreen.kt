@@ -951,7 +951,10 @@ private fun BookmarkList(
   }
 }
 
-/** Explains with the error catalog why the book cannot be shown; it can be closed or removed. */
+/**
+ * Explains with the error catalog why the book cannot be shown; it can be closed or removed. Removal
+ * deletes the book with its reading position and bookmarks, so it asks first, as the library does.
+ */
 @Composable
 private fun ReaderErrorView(
   reason: ReaderError,
@@ -964,15 +967,39 @@ private fun ReaderErrorView(
       ReaderError.PasswordProtected -> UserError.PASSWORD_PDF
       ReaderError.FileMissingOrUnreadable -> UserError.BOOK_FILE_MISSING
     }
+  var confirmRemove by rememberSaveable { mutableStateOf(false) }
   ErrorView(
     error = error,
     formatArgs = emptyList(),
     onAction = { action ->
       when (action) {
-        ErrorAction.REMOVE_FROM_LIBRARY -> onRemoveFromLibrary()
+        ErrorAction.REMOVE_FROM_LIBRARY -> confirmRemove = true
         else -> onClose()
       }
     },
     modifier = modifier.testTag("reader-error"),
   )
+  if (confirmRemove) {
+    AlertDialog(
+      onDismissRequest = { confirmRemove = false },
+      title = { Text(stringResource(R.string.library_delete_title)) },
+      text = { Text(stringResource(R.string.reader_remove_confirm_message)) },
+      confirmButton = {
+        TextButton(
+          onClick = {
+            confirmRemove = false
+            onRemoveFromLibrary()
+          },
+          modifier = Modifier.sizeIn(minHeight = 48.dp).testTag("reader-remove-confirm"),
+        ) { Text(stringResource(ErrorAction.REMOVE_FROM_LIBRARY.label)) }
+      },
+      dismissButton = {
+        TextButton(
+          onClick = { confirmRemove = false },
+          modifier = Modifier.sizeIn(minHeight = 48.dp).testTag("reader-remove-cancel"),
+        ) { Text(stringResource(R.string.common_cancel)) }
+      },
+      modifier = Modifier.testTag("reader-remove-dialog"),
+    )
+  }
 }

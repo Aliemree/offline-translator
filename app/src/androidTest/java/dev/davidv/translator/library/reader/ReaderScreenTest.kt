@@ -65,6 +65,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -453,6 +454,12 @@ class ReaderScreenTest {
     }
     composeRule.onNodeWithText(context.getString(R.string.error_book_file_missing)).assertIsDisplayed()
     composeRule.onNodeWithText(context.getString(R.string.error_action_remove_from_library)).assertIsDisplayed().performClick()
+    // Removal asks first; cancelling keeps the book.
+    composeRule.onNodeWithTag("reader-remove-dialog").assertIsDisplayed()
+    composeRule.onNodeWithTag("reader-remove-cancel").performClick()
+    composeRule.runOnIdle { assertFalse(removeRequested) }
+    composeRule.onNodeWithText(context.getString(R.string.error_action_remove_from_library)).performClick()
+    composeRule.onNodeWithTag("reader-remove-confirm").performClick()
     composeRule.runOnIdle { assertTrue(removeRequested) }
   }
 

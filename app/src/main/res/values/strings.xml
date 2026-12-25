@@ -467,6 +467,7 @@
     <string name="library_rename_label">Book title</string>
     <string name="library_rename_save">Save</string>
     <string name="library_book_actions">More for %1$s</string>
+    <string name="reader_remove_confirm_message">The book, its reading position and its bookmarks will be deleted from this device.</string>
     <string name="library_already_added">This book is already in your library.</string>
     <string name="library_error_not_pdf">This file is not a PDF.</string>
     <string name="library_error_password">This book is password-protected. Add a copy without a password.</string>

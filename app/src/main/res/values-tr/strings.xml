@@ -429,6 +429,7 @@
     <string name="library_rename_label">Kitap adı</string>
     <string name="library_rename_save">Kaydet</string>
     <string name="library_book_actions">%1$s için diğer işlemler</string>
+    <string name="reader_remove_confirm_message">Kitap, okuma konumu ve yer imleriyle birlikte bu cihazdan silinecek.</string>
     <string name="library_already_added">Bu kitap zaten kitaplığınızda.</string>
     <string name="library_error_not_pdf">Bu dosya PDF değil.</string>
     <string name="library_error_password">Bu kitap parolalı. Parolasız kopyasını ekleyin.</string>
