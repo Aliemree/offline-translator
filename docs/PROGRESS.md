@@ -358,11 +358,21 @@ Kaynak: `.superpowers/sdd/2026-12-23-m3-m4-narration/` (defter, görev raporlar�
 
 ## 2026-12-25 — Osmanlıca O1 Task 7 düzeltme turu 2 (Mac birim + Mac model ölçümü; cihaz değil; Tab A9 bekliyor)
 - Düzeltildi: Arap-Hint/Farsça rakamlı aralıkta iki sayı yer değiştiriyordu (basılı `١٣٢٦-١٣٢٧` metinde `١٣٢٧-١٣٢٦` çıkıyordu). Tire bu rakamları artık tek koşuda birleştirmez: `book_ocr`, tarayıcı `rtl_reorder` ve şerit yolu. ASCII aralık tek koşu kalır. Yeni testler önce kırmızıydı (3 test), sonra yeşil.
-- Düzeltildi: aynı modellerle iki çağrı motoru bir kez yükler (yükleme kilidi; bellek tepesi tek motor).
+- Düzeltildi: aynı modellerle iki çağrı motoru bir kez yükler (yükleme kilidi). Yükleme sırasında bırakma ya da başka model gelirse ikinci motor yüklenebilir (düzeltme turu 3).
 - Ölçüldü: 960 px parça kesimi kuralı gerçek baskıda (Takvîm-i Vekâyi s. 1, kamu malı, yerel). 19 geniş şerit, 19 kesim: 18 "boşluk" kararı gerçekten boş yerde (sütun arası, süs), 1 "bitişik" kararı iki nokta üst üste ile kelime arasında; orada boşluk kayboldu. Yanlış eklenen boşluk görülmedi. Bütün geniş şeritler iki sütunun birleşmesinden geldi; sütun içi geniş satır yok. Bulgu: satır birleştirme iki sütunu tek satır yapıyor (user-questions 27).
 - AÇIK: IoU kapısı satır 8'de 0,570 (user-questions 23); kalibrasyon (24); denetleyici onayı (28).
 - Testler (Mac): `ota:: book_ocr scan::` 199 geçti / 9 yok sayıldı; `ota_eval` 22; clippy kendi kodda temiz; rustfmt temiz. Yok sayılan sentetik satır testi bilinen satır 8 hatasıyla kırmızı (0,570).
 - Ölçüm (Mac, release; sentetik CER iyimserdir; S3 insan doğrulaması yok): düzeltme turu 1 ile aynı. S1 taban 0,178 / şerit 0,179; S3 taban 0,165 / şerit 0,171; rakam geri çağırımı S1 0,705 / 0,695, S3 0,951 / 0,902. Setlerde Arap-Hint aralık az (S1 2, S3 0); aralık kuralı bu sayılarla gösterilemez.
+
+## 2026-12-25 — Osmanlıca O1 Task 7 düzeltme turu 3 (Mac birim; cihaz değil; Tab A9 bekliyor)
+- Düzeltildi: tur 2 aralık kuralından sonra önbellek sürümleri yükseldi: `NORMALIZER_REVISION` 11, katalog `catalog-3`. Eski sayfalar bir kez yeniden çıkarılır (DECISIONS).
+- Düzeltildi: motor yüklemesini bekleyen çağrı kilidi alınca iptali denetler. Belge düzeltildi: yükleme sırasında bırakma ya da başka model gelirse tek motor garantisi yok.
+- CI: Osmanlıca adımının çıktı satırı eksik anahtarda `None` yazar, KeyError vermez. İkinci `arabic-v5` koşusu yalnız yerelde koştu; push yapılmadı.
+- Testler (Mac): `ota:: book_ocr scan::` 205 geçti / 9 yok sayıldı; yeni iptal testi düzeltme yokken kırmızıydı (`Model` hatası döndü). `ota_eval` 22; clippy kendi kodda temiz; rustfmt temiz. Kotlin (temiz çalışma kopyası): `ScanOriginMetaTest` 5/5, `PageTextSourceTest` 39/39 yeşil.
+- Ölçüm değişmedi; OCR çıktısı değişmedi. S1 taban 0,178 / şerit 0,179; S3 taban 0,165 / şerit 0,171. Sentetik CER iyimserdir; S3 insan doğrulaması yok.
+- AÇIK: IoU kapısı (user-questions 23), kalibrasyon (24), denetleyici onayı (28), basılı rakam aralığı doğrulaması (26).
+- Task 9 giriş kapısı: sütun koruması ve ortak `scan::handwriting` satır birleştirmesine geçiş (user-questions 27/28). O gelmeden `recognize_ottoman_page` arayüze bağlanmaz.
+- Bekliyor: ilk push sonrası CI'da Osmanlıca adımının süresi; Tab A9.
 
 ## 2026-12-25 — M5–M7 Task 17: bozuk PDF'e karşı sertleştirme (birim + emülatör kanıtı; Tab A9 bekliyor)
 - 1 GB üstü dosya kitaplığa eklenmez ("Bu dosya 1 GB'tan büyük. Kitaplığa eklenemez."); boyutu bildirilmeyen akış sınırda kesilir, yarım dosya kalmaz. 10 000 sayfa üstü kitap uyarıyla eklenir.
