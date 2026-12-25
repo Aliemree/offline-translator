@@ -1,6 +1,7 @@
 package dev.davidv.translator.library.ottoman
 
 import dev.davidv.translator.library.reader.PdfRect
+import dev.davidv.translator.library.scan.recognize.Availability
 import dev.davidv.translator.library.scan.recognize.PageRecognizer
 import dev.davidv.translator.library.text.PageOrigin
 import dev.davidv.translator.library.text.PageText
@@ -18,7 +19,8 @@ import java.io.File
  * What the reader needs to read the pages of an Ottoman book: the printed Ottoman [recognizer],
  * the book's choice to [trustTextLayer] over the quality gate, the installed lexicon's hit rate
  * ([lexiconHitRate], null without a lexicon pack), a private folder for the page images the
- * recognizer reads ([imageDir]) and a factory of native cancel tokens.
+ * recognizer reads ([imageDir]) and a factory of native cancel tokens. [ready] tells whether the
+ * recognizer can run; it is asked on every page and cache lookup, so it must be cheap.
  */
 class OttomanPageReader(
   val recognizer: PageRecognizer,
@@ -26,6 +28,7 @@ class OttomanPageReader(
   val imageDir: File,
   val newCancelToken: () -> CancelToken,
   val lexiconHitRate: () -> ((List<String>) -> Float)? = { null },
+  val ready: () -> Boolean = { recognizer.availability() == Availability.Ready },
 )
 
 /** Turns a recognized Ottoman page into the reader's page text. */

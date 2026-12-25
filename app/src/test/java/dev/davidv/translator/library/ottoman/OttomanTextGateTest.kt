@@ -190,4 +190,20 @@ class OttomanTextGateTest {
     // Unreadable glyphs above the gate's limit make no Latin layer either.
     assertFalse(OttomanTextGate.isLatinLayer(page("Bu sayfa \uE001\uE002 okunur"), overPageImage = false))
   }
+
+  @Test
+  fun arabicTextInALegacyFontIsNoLatinLayer() {
+    // Arabic-script text typeset with a pre-Unicode Arabic font: its cp1256 bytes read as cp1252
+    // give letters of the Latin-1 block ("Çíáå", "ÇäÓÇä") that Unicode counts as Latin script.
+    val ottoman =
+      listOf(
+        "و بو سبب ايله انسان اولمديغندن ايچون بو كتابده بيان اولنان احوالى",
+        "مملكتك هر طرفنده اولان اهاليسنه بيلدرمك ايچون يازلمشدر",
+      )
+    val legacy = ottoman.map { String(it.toByteArray(charset("windows-1256")), charset("windows-1252")) }
+    assertTrue(legacy.all { line -> line.none { it in '\u0600'..'\u06FF' } })
+    assertFalse(OttomanTextGate.isLatinLayer(page(*legacy.toTypedArray()), overPageImage = false))
+    // Turkish and scholarly letters still count as Latin.
+    assertTrue(OttomanTextGate.isLatinLayer(page("Âsâr-ı Atîka; Şeyh Gâlib, ḥüsn ü ʿaşḳ, Ömer Ziyâ"), overPageImage = false))
+  }
 }

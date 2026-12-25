@@ -337,8 +337,9 @@ class BookTextViewModel(
     if (kind == MissingPackKind.TRANSLATION && AppLanguages.isOttoman(code)) return
     // Ottoman Turkish is read by the Ottoman recognizer, whose files no catalog OCR offer installs
     // (the catalog's Arabic offer is another recognizer): they are fetched at once when missing,
-    // otherwise the page is tried again.
-    if (kind == MissingPackKind.OCR && AppLanguages.isOttoman(code)) {
+    // otherwise the page is tried again. An OCR request for an Ottoman book is Ottoman whatever
+    // code its caller names, since every page of such a book is read by that recognizer.
+    if (kind == MissingPackKind.OCR && (AppLanguages.isOttoman(code) || AppLanguages.isOttoman(language?.code))) {
       if (withContext(ioDispatcher) { ottomanOcrMissing() }) enqueueOttomanOcrPack() else retry()
       return
     }

@@ -896,16 +896,17 @@ class PageTextSourceTest {
   }
 
   @Test
-  fun ottomanImagePageWithoutRecognizerAsksForTheArabicOcrPack() {
+  fun ottomanImagePageWithoutRecognizerAsksForTheOttomanOcrPack() {
     engine.layouts[0] = layout(0, emptyList(), imageCoverage = 0.95f)
     ottomanRecognizer.ready = false
 
     try {
       pageText(source(List(1) { A4 }, ottoman = ottomanReader()), 0, AppLanguages.OTTOMAN)
-      fail("an image page without the Arabic recognizer must ask for its pack")
+      fail("an image page without the Ottoman recognizer must ask for its pack")
     } catch (e: MissingPackException) {
       assertEquals(MissingPackKind.OCR, e.kind)
-      assertEquals("ar", e.sourceLanguage)
+      // "ota", not the catalog code "ar": the catalog's Arabic offer installs another recognizer.
+      assertEquals(AppLanguages.OTTOMAN, e.sourceLanguage)
     }
     assertTrue(ottomanRecognizer.calls.isEmpty())
   }
@@ -939,6 +940,20 @@ class PageTextSourceTest {
     assertTrue(again.gate!!.passed)
     assertEquals(1, ottomanRecognizer.calls.size)
     // The new reading is cached: the next visit does not read the page again.
+    assertEquals(PageOrigin.OCR, pageText(source, 0, AppLanguages.OTTOMAN).origin)
+    assertEquals(1, ottomanRecognizer.calls.size)
+  }
+
+  @Test
+  fun recognizeAgainOnATrustedBookKeepsItsReading() {
+    ottomanTextPage(0, listOf("Devlet-i Aliyye hiçbir zaman ayrılmaz bir bütündür ve okunur."), imageCoverage = 0.9f)
+    trustTextLayer = true
+    val source = source(List(1) { A4 }, ottoman = ottomanReader())
+    assertEquals(PageOrigin.TEXT, pageText(source, 0, AppLanguages.OTTOMAN).origin)
+
+    runBlocking { source.recognizeAgain(0) }
+    assertEquals(PageOrigin.OCR, pageText(source, 0, AppLanguages.OTTOMAN).origin)
+    // The user's request outlasts the trust choice: later visits keep the stored reading.
     assertEquals(PageOrigin.OCR, pageText(source, 0, AppLanguages.OTTOMAN).origin)
     assertEquals(1, ottomanRecognizer.calls.size)
   }
@@ -1024,6 +1039,47 @@ class PageTextSourceTest {
     assertEquals(2, ottomanRecognizer.calls.size)
     assertEquals(PageOrigin.OCR, pageText(source, 0, AppLanguages.OTTOMAN).origin)
     assertEquals(2, ottomanRecognizer.calls.size)
+  }
+
+  @Test
+  fun recognizeAgainDropsAQueuedReadingOfThePage() {
+    engine.layouts[0] = layout(0, emptyList(), imageCoverage = 0.95f, imagePxPerPt = 300f / 72f)
+    val source = source(List(1) { A4 }, ottoman = ottomanReader())
+
+    runBlocking {
+      val held = blockQueue()
+      val waiting = async(Dispatchers.Default) { source.pageText(0, AppLanguages.OTTOMAN, HeavyWorkQueue.PRIORITY_VISIBLE_PAGE) }
+      awaitWaiting(1)
+      source.recognizeAgain(0)
+      held.complete(Unit)
+      // The caller is answered by the reading made for the request; the queued one never runs.
+      assertEquals(PageOrigin.OCR, waiting.await().origin)
+    }
+    assertEquals(1, ottomanRecognizer.calls.size)
+    assertEquals(PageOrigin.OCR, pageText(source, 0, AppLanguages.OTTOMAN).origin)
+    assertEquals(1, ottomanRecognizer.calls.size)
+  }
+
+  @Test
+  fun recognizeAgainWithoutRecognizerKeepsTheLayerUntilOneIsInstalled() {
+    ottomanTextPage(0)
+    ottomanRecognizer.ready = false
+    val source = source(List(1) { A4 }, ottoman = ottomanReader())
+    pageText(source, 0, AppLanguages.OTTOMAN)
+
+    runBlocking { source.recognizeAgain(0) }
+    val kept = pageText(source, 0, AppLanguages.OTTOMAN)
+    assertEquals(PageOrigin.TEXT, kept.origin)
+    assertTrue(kept.ocrRecommended)
+    // The kept layer is cached while the request waits for a recognizer.
+    engine.layoutCalls.clear()
+    assertEquals(kept, pageText(source, 0, AppLanguages.OTTOMAN))
+    assertTrue(engine.layoutCalls.isEmpty())
+
+    // Once a recognizer is installed the request is honoured.
+    ottomanRecognizer.ready = true
+    assertEquals(PageOrigin.OCR, pageText(source, 0, AppLanguages.OTTOMAN).origin)
+    assertEquals(1, ottomanRecognizer.calls.size)
   }
 
   @Test

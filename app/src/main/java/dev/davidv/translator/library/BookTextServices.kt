@@ -9,6 +9,7 @@ import dev.davidv.translator.library.data.PageTextDao
 import dev.davidv.translator.library.data.SegmentTranslationDao
 import dev.davidv.translator.library.ottoman.OttomanDetector
 import dev.davidv.translator.library.ottoman.OttomanPageReader
+import dev.davidv.translator.library.ottoman.OttomanPrintedRecognizer
 import dev.davidv.translator.library.pdf.DocumentKeeper
 import dev.davidv.translator.library.pdf.DocumentUnavailableException
 import dev.davidv.translator.library.pdf.PdfDocumentHandle
@@ -16,6 +17,7 @@ import dev.davidv.translator.library.pdf.SharedDocuments
 import dev.davidv.translator.library.reader.TocModel
 import dev.davidv.translator.library.reader.buildToc
 import dev.davidv.translator.library.reader.unavailableToc
+import dev.davidv.translator.library.scan.recognize.Availability
 import dev.davidv.translator.library.scan.recognize.PageRecognizer
 import dev.davidv.translator.library.scan.recognize.PrintedRecognizer
 import dev.davidv.translator.library.scan.recognize.ScanOriginMeta
@@ -372,6 +374,10 @@ class BookTextServices(
       trustTextLayer = { trustsTextLayer(bookId) },
       imageDir = imageDir,
       newCancelToken = newCancelToken,
+      // The printed recognizer answers without reading the catalog index for a pack size.
+      ready =
+        (recognizer as? OttomanPrintedRecognizer)?.let { printed -> { printed.isReady() } }
+          ?: { recognizer.availability() == Availability.Ready },
     )
   }
 

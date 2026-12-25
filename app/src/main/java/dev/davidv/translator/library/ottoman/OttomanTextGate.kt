@@ -107,7 +107,9 @@ object OttomanTextGate {
    * transcription, a page of Latin notes): its layer is not over a page image, its font map lost
    * no glyphs, at least [MIN_LATIN_SHARE] of its letters are Latin and at most [MAX_BAD_SHARE] of
    * its characters are unreadable. Such a layer is the page's own text; the Arabic-script
-   * recognizer would only read it as nonsense in Arabic letters.
+   * recognizer would only read it as nonsense in Arabic letters. Latin letters are those of
+   * [isTextLatin]: the other letters of the Latin-1 block ("Ç í á å Ó") are what Arabic text set in
+   * a pre-Unicode Arabic font turns into, so they never make a page Latin.
    */
   fun isLatinLayer(
     page: PageText,
@@ -128,12 +130,26 @@ object OttomanTextGate {
         if (codePoint == REPLACEMENT_CHARACTER || Character.getType(codePoint) == Character.PRIVATE_USE.toInt()) bad++
         if (Character.isLetter(codePoint)) {
           letters++
-          if (Character.UnicodeScript.of(codePoint) == Character.UnicodeScript.LATIN) latin++
+          if (isTextLatin(codePoint)) latin++
         }
       }
     }
     return letters > 0 && latin >= MIN_LATIN_SHARE * letters && bad <= MAX_BAD_SHARE * visible
   }
+
+  /**
+   * ASCII letters, the Turkish and transcription letters of the Latin-1 block, Latin Extended-A
+   * (ğ ı ş ā ī ū) and Latin Extended Additional (ḥ ṣ ṭ ḳ): the letters of Turkish and of the
+   * scholarly transcription of Ottoman.
+   */
+  private fun isTextLatin(codePoint: Int): Boolean =
+    codePoint in 'a'.code..'z'.code ||
+      codePoint in 'A'.code..'Z'.code ||
+      codePoint in LATIN_1_TEXT_LETTERS ||
+      codePoint in 0x0100..0x017F ||
+      codePoint in 0x1E00..0x1EFF
+
+  private val LATIN_1_TEXT_LETTERS: Set<Int> = "çöüâîûÇÖÜÂÎÛ".map { it.code }.toSet()
 
   /** Words split at any space character, without leading or trailing punctuation; empty ones are dropped. */
   private fun wordsOf(texts: List<String>): List<String> =

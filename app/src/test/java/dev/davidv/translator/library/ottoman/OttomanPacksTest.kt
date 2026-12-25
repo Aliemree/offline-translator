@@ -4,6 +4,7 @@ import dev.davidv.translator.library.scan.recognize.Availability
 import dev.davidv.translator.library.scan.recognize.ProcessedPage
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
@@ -171,9 +172,17 @@ class OttomanPacksTest {
 
   @Test
   fun recognizerNeedsTheArabicPackWithoutAChoice() {
-    val recognizer = OttomanPrintedRecognizer(choice = { null }, arabicPackBytes = { 2_180_505L })
+    var sizeReads = 0
+    val recognizer =
+      OttomanPrintedRecognizer(choice = { null }, arabicPackBytes = {
+        sizeReads++
+        2_180_505L
+      })
 
     assertEquals("ottoman-print", recognizer.id)
+    // The cheap check never reads the pack's download size.
+    assertFalse(recognizer.isReady())
+    assertEquals(0, sizeReads)
     assertEquals(
       Availability.NeedsPack("ocr-ppocr-arabic", 2_180_505L),
       recognizer.availability(),
@@ -187,9 +196,10 @@ class OttomanPacksTest {
   }
 
   @Test
-  fun recognizerVersionNamesChoiceAndRecognizerSize() {
+  fun recognizerVersionNamesChoiceRecognizerAndDetector() {
     val rec = tmp.newFile("rec.mnn").apply { writeBytes(ByteArray(1234)) }
-    val choice = RecognizerChoice(OtaOcrModels("/det.mnn", rec.absolutePath, "/keys.txt"), OttomanPacks.ARABIC_V5_ID)
+    val det = tmp.newFile("det.mnn").apply { writeBytes(ByteArray(56)) }
+    val choice = RecognizerChoice(OtaOcrModels(det.absolutePath, rec.absolutePath, "/keys.txt"), OttomanPacks.ARABIC_V5_ID)
     var called: Triple<OtaOcrModels, String, String>? = null
     val recognizer =
       OttomanPrintedRecognizer(
@@ -201,12 +211,16 @@ class OttomanPacksTest {
         },
       )
 
-    assertEquals("arabic-v5:1234", recognizer.version)
+    assertEquals("arabic-v5:1234:det.mnn:56", recognizer.version)
+    assertTrue(recognizer.isReady())
     assertEquals(Availability.Ready, recognizer.availability())
     val page = runBlocking { recognizer.recognize(ProcessedPage("p", "/x.jpg", 10, 10), FakeToken()) }
     assertEquals(Triple(choice.models, "/x.jpg", "ottoman-print"), called)
     // The stored version names the model that read the page, as the reader's cache key does.
-    assertEquals("arabic-v5:1234", page.recognizerVersion)
+    assertEquals("arabic-v5:1234:det.mnn:56", page.recognizerVersion)
+    // Another detector under the same choice and recognizer is another version, so its pages are read again.
+    det.writeBytes(ByteArray(78))
+    assertEquals("arabic-v5:1234:det.mnn:78", recognizer.version)
   }
 
   private class FakeToken : CancelToken(NoHandle) {

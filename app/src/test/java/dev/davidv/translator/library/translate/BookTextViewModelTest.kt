@@ -1091,6 +1091,22 @@ class BookTextViewModelTest {
   }
 
   @Test
+  fun ottomanBookOcrRequestForArabicFetchesTheOttomanRecognizer() {
+    book()
+    access.detected = BookLanguage("ota", true)
+    access.pageFailure = { if (it == 0) MissingPackException(MissingPackKind.OCR, "ota") else null }
+    packs.offers[MissingPackKind.OCR to "ar"] = PackOffer(MissingPackKind.OCR, "ar", listOf(PackPart("ar", 12_000_000)))
+    ottomanOcrMissing = true
+    val vm = viewModel()
+    vm.awaitPane(PaneState.MissingPack(0, MissingPackKind.OCR, "ota"))
+
+    // A caller that still names the Arabic OCR language gets the Ottoman recognizer for an Ottoman book.
+    vm.downloadPack(MissingPackKind.OCR, "ar")
+    awaitUntil { ottomanOcrEnqueued == 1 }
+    assertEquals(PackDownload.Idle, vm.packDownload.value)
+  }
+
+  @Test
   fun packAskedForByNarrationIsOfferedWhatTheViewShows() {
     book()
     val offer = PackOffer(MissingPackKind.TRANSLATION, "en", listOf(PackPart("tr", 50_000_000)))
