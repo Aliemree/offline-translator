@@ -77,14 +77,17 @@ pub struct HandwritingOptions {
     pub gap_factor: f32,
 }
 
-/// Starting thresholds of the handwriting path: `Ok` from 0.80, `Unreadable`
-/// below 0.45, a letter gap above 2.5 median gaps is suspect.
+/// Thresholds of the handwriting path: `Ok` from 0.80, `Unreadable` below
+/// 0.43, a letter gap above 2.5 median gaps is suspect. `Unreadable` is the
+/// largest cut that leaves at most 20 % correct words below it on the
+/// 500-page synthetic set (`htr_eval --tune`, Latin v5); no `Ok` cut up to
+/// 0.95 reaches 95 % correct unmarked words there, so `Ok` keeps 0.80.
 #[uniffi::export]
 pub fn default_handwriting_options() -> HandwritingOptions {
     HandwritingOptions {
         remove_rules: false,
         ok_threshold: 0.80,
-        unreadable_threshold: 0.45,
+        unreadable_threshold: 0.43,
         gap_factor: 2.5,
     }
 }
@@ -1483,7 +1486,7 @@ mod tests {
         assert!(!o.remove_rules);
         assert_eq!(
             (o.ok_threshold, o.unreadable_threshold, o.gap_factor),
-            (0.80, 0.45, 2.5)
+            (0.80, 0.43, 2.5)
         );
     }
 
