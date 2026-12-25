@@ -23,9 +23,11 @@ import java.io.File
  * unknown). [governed] wraps the native call, so the app's engine memory budget counts the models
  * while they are loaded.
  *
- * [version] names the recognizer model by its file size, the two thresholds and, when it opens and
+ * [version] names the recognizer model by its file size, the two thresholds, whether the lines of
+ * ruled paper are removed before reading ([HandwritingOptions.removeRules]) and, when it opens and
  * takes part, the word list by its size ([wordListBytes], 0 otherwise), so a stored result read with
- * another model, other thresholds or another word list is read again rather than reused. Pages the
+ * another model, other thresholds, the other ruled-paper setting or another word list is read again
+ * rather than reused. Pages the
  * user corrected in review keep their words whatever the version (see the exporter).
  */
 class HandwritingRecognizer(
@@ -42,14 +44,15 @@ class HandwritingRecognizer(
 ) : PageRecognizer {
   override val id: String = ID
 
-  /** `latin-v5:<recognizer file size>;t=<ok threshold>/<unreadable threshold>[;w=<word list size>]`. */
+  /** `latin-v5:<recognizer file size>;t=<ok threshold>/<unreadable threshold>[;r][;w=<word list size>]`, `r` when ruled lines are removed. */
   override val version: String
     get() {
       val size = models()?.let { File(it.recognizer).length() } ?: 0L
       val current = options()
       val list = wordListBytes()
       val listPart = if (list > 0) ";w=$list" else ""
-      return "$LATIN_V5_PREFIX$size;t=${current.okThreshold}/${current.unreadableThreshold}$listPart"
+      val rulesPart = if (current.removeRules) ";r" else ""
+      return "$LATIN_V5_PREFIX$size;t=${current.okThreshold}/${current.unreadableThreshold}$rulesPart$listPart"
     }
 
   override fun availability(): Availability =

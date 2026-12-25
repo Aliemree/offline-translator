@@ -58,6 +58,7 @@ import dev.davidv.translator.library.ottoman.OttomanPacks
 import dev.davidv.translator.library.ottoman.OttomanPrintedRecognizer
 import dev.davidv.translator.library.pdf.AndroidPdfOpener
 import dev.davidv.translator.library.pdf.nativeDocumentTitle
+import dev.davidv.translator.library.scan.capture.ScanCaptureViewModel
 import dev.davidv.translator.library.scan.engine.DelegatingScanEngine
 import dev.davidv.translator.library.scan.engine.NativeScanEngine
 import dev.davidv.translator.library.scan.engine.ScanEngine
@@ -143,6 +144,7 @@ class TranslatorApplication :
       wordList = { turkishWordList.acquire() as WordList? },
       wordListDone = turkishWordList::done,
       wordListBytes = turkishWordList::usableBytes,
+      removeRules = { ScanCaptureViewModel.ignoreRuling(getSharedPreferences(ScanCaptureViewModel.PREFS, MODE_PRIVATE)) },
     )
   }
 

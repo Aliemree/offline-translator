@@ -38,6 +38,17 @@ class HandwritingRecognizerTest {
   }
 
   @Test
+  fun versionNamesRuledLineRemoval() {
+    val rec = tmp.newFile("rec.mnn").apply { writeBytes(ByteArray(1234)) }
+    val models = OcrModelPaths(detector = "det.mnn", recognizer = rec.path, keys = "keys.txt")
+    var current = options
+    val recognizer = HandwritingRecognizer(models = { models }, options = { current }, userWords = { emptyList() })
+    // A page read with the paper's lines removed is another reading, so it is not reused for the other setting.
+    current = options.copy(removeRules = true)
+    assertEquals("latin-v5:1234;t=0.8/0.45;r", recognizer.version)
+  }
+
+  @Test
   fun versionNamesTheInstalledWordList() {
     val rec = tmp.newFile("rec.mnn").apply { writeBytes(ByteArray(1234)) }
     val models = OcrModelPaths(detector = "det.mnn", recognizer = rec.path, keys = "keys.txt")

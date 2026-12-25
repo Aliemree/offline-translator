@@ -47,6 +47,8 @@ import kotlin.random.Random
  * - outline detection with the classic detector;
  * - page processing in Color, Gray and Black and white;
  * - PDF writing per page (Balanced preset) and the PDF check;
+ * - the live outline on a 640 × 480 RGBA camera-sized frame of the same scene: median and slowest
+ *   of [LIVE_FRAMES] calls, and the PSS change per frame over them (a leak shows as a steady rise);
  *
  * and the peak rise of `Debug.getPss()` over the run, sampled every 100 ms: each sample reads the process's
  * memory maps, so sampling more often would slow the timed work itself. The session it makes is deleted again.
@@ -156,6 +158,25 @@ class ScanBenchActivity : ComponentActivity() {
       val (finishMs, summary) = timed { writer.finish() }
       val (verifyMs, _) = timed { engine.verifyPdf(pdf.path, outputs.size) }
       lines.appendLine("pdf_finish_ms=$finishMs verify_ms=$verifyMs pdf_bytes=${summary.bytes}")
+
+      val frame = liveFrame(photo)
+      engine.detectLiveQuad(frame, LIVE_W, LIVE_H)
+      val pssBefore = Debug.getPss()
+      val liveMs = LongArray(LIVE_FRAMES)
+      var live = engine.detectLiveQuad(frame, LIVE_W, LIVE_H)
+      for (i in 0 until LIVE_FRAMES) {
+        val start = SystemClock.elapsedRealtimeNanos()
+        live = engine.detectLiveQuad(frame, LIVE_W, LIVE_H)
+        liveMs[i] = (SystemClock.elapsedRealtimeNanos() - start) / 1_000_000
+        samplePss()
+      }
+      val pssAfter = Debug.getPss()
+      liveMs.sort()
+      lines.appendLine(
+        "live_detect_${LIVE_W}x${LIVE_H}_median_ms=${liveMs[LIVE_FRAMES / 2]} max_ms=${liveMs.last()} " +
+          "frames=$LIVE_FRAMES quality=${live.quality} source=${live.source}",
+      )
+      lines.appendLine("live_pss_change_per_frame_kb=${(pssAfter - pssBefore) / LIVE_FRAMES} (pss $pssBefore→$pssAfter kb)")
       samplePss()
       lines.appendLine("pss_peak_rise_kb=${pssPeak - pssBase} (sampled every $PSS_SAMPLE_MS ms)")
     } finally {
@@ -172,6 +193,17 @@ class ScanBenchActivity : ComponentActivity() {
     val ms = SystemClock.elapsedRealtime() - start
     samplePss()
     return ms to value
+  }
+
+  /** The bench photo scaled to a 640 × 480 RGBA frame, the size the live analysis gets. */
+  private fun liveFrame(photo: ByteArray): ByteArray {
+    val full = BitmapFactory.decodeByteArray(photo, 0, photo.size, BitmapFactory.Options().apply { inSampleSize = 4 })
+    val scaled = Bitmap.createScaledBitmap(full, LIVE_W, LIVE_H, true)
+    if (scaled !== full) full.recycle()
+    val buffer = java.nio.ByteBuffer.allocate(LIVE_W * LIVE_H * 4)
+    scaled.copyPixelsToBuffer(buffer)
+    scaled.recycle()
+    return buffer.array()
   }
 
   /** A JPEG of a white page with grey text lines, turned 4 degrees, on a dark brown desk. */
@@ -209,5 +241,8 @@ class ScanBenchActivity : ComponentActivity() {
     const val PHOTO_W = 3264
     const val PHOTO_H = 2448
     const val PSS_SAMPLE_MS = 100L
+    const val LIVE_W = 640
+    const val LIVE_H = 480
+    const val LIVE_FRAMES = 50
   }
 }

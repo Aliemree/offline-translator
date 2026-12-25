@@ -10,6 +10,7 @@ import uniffi.bindings.QuadDetection
 import uniffi.bindings.QualityPreset
 import uniffi.bindings.ScanException
 import uniffi.bindings.ScanPdfWriterInterface
+import uniffi.bindings.detectQuadRgba
 
 /**
  * The native scan operations the scanner screens use: page outline detection, page processing,
@@ -28,6 +29,16 @@ interface ScanEngine {
     imagePath: String,
     useModel: Boolean,
   ): QuadDetection
+
+  /**
+   * Finds the page outline in one [width] × [height] RGBA camera frame with the classic detector,
+   * for the live preview; fast enough to run a few times a second on a 640 × 480 frame.
+   */
+  fun detectLiveQuad(
+    rgba: ByteArray,
+    width: Int,
+    height: Int,
+  ): QuadDetection = detectQuadRgba(rgba, width.toUInt(), height.toUInt())
 
   /** Writes the processed page described by [request] to its output path, whole or not at all. */
   @Throws(ScanException::class)

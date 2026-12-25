@@ -635,6 +635,10 @@
     <string name="scan_outline_check_off">Edge check is off. You can turn it on again from the menu.</string>
     <string name="scan_outline_check_undo">Undo</string>
     <string name="scan_outline_check">Check edges after each photo</string>
+    <string name="scan_auto_capture">Capture automatically</string>
+    <string name="scan_ignore_ruling">Ignore lines on ruled paper</string>
+    <string name="scan_auto_capture_hold">Hold still. The photo is taken by itself.</string>
+    <string name="scan_auto_capture_find">Auto capture: show the whole page</string>
     <string name="scan_more_options">More options</string>
     <string name="scan_delete_last_page">Delete last page</string>
     <string name="scan_delete_last_page_confirm">Delete page %1$d? This can\'t be undone.</string>

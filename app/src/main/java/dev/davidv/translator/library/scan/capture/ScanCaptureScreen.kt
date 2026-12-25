@@ -6,12 +6,14 @@ import android.content.Context
 import android.content.ContextWrapper
 import android.hardware.display.DisplayManager
 import android.net.Uri
+import android.os.SystemClock
 import android.view.KeyEvent
 import android.view.OrientationEventListener
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.camera.view.PreviewView
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -83,7 +85,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
@@ -128,7 +133,10 @@ import dev.davidv.translator.library.scan.session.PickedImage
 import dev.davidv.translator.library.scan.session.ScanKind
 import dev.davidv.translator.library.scan.session.ScanRepository
 import dev.davidv.translator.ui.components.CameraPermissionGate
+import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import uniffi.bindings.QuadSource
 import uniffi.translator_align.QuadQuality
@@ -149,6 +157,9 @@ private val WarningTint = Color(0xFFFFC857)
 /** The primary action on the camera chrome: the dark scheme's primary pair, legible on near-black. */
 private val CameraAction = Color(0xFFD0BCFF)
 private val OnCameraAction = Color(0xFF381E72)
+
+/** How long a live outline stays drawn without a newer frame. */
+private const val LIVE_QUAD_TTL_MS = 800L
 
 /**
  * The permission wrapper around the camera preview; tests replace it to show a denied state.
@@ -330,11 +341,39 @@ internal fun ScanCaptureScreen(
   // stays open for the bar that offers to undo "Always accept".
   val taskFinished = returnWhenDone && state.taskDone
   val canShoot = cameraReady && !cameraFailed && !state.busy && !state.full && state.pendingQuad == null && !taskFinished
+  // Every photo spends the page in view, so automatic capture never takes it a second time.
+  val stable = remember { StableQuadDetector(clock = SystemClock::elapsedRealtime) }
   val shoot: () -> Unit = {
-    if (canShoot) viewModel.onCaptured { file -> controller.captureTo(file) }
+    if (canShoot) {
+      stable.reset()
+      viewModel.onCaptured { file -> controller.captureTo(file) }
+    }
   }
   val currentShoot by rememberUpdatedState(shoot)
   val currentCanShoot by rememberUpdatedState(canShoot)
+  val currentAutoCapture by rememberUpdatedState(state.autoCapture)
+
+  // Live outlines come from the analysis thread; the newest one is drawn until a newer one comes
+  // or it is older than LIVE_QUAD_TTL_MS. Only page outlines are drawn, never the whole frame.
+  val liveFrames = remember { MutableSharedFlow<LiveQuad?>(extraBufferCapacity = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST) }
+  var liveQuad by remember { mutableStateOf<LiveQuad?>(null) }
+  val analyzer =
+    remember(app) {
+      app?.let { a ->
+        LiveQuadAnalyzer(engine = { rgba, w, h -> a.scanEngine.detectLiveQuad(rgba, w, h) }, onQuad = { liveFrames.tryEmit(it) })
+      }
+    }
+  LaunchedEffect(liveFrames) {
+    liveFrames.collectLatest { frame ->
+      val page = frame?.takeIf { it.detection.source != QuadSource.FALLBACK && it.detection.quality != QuadQuality.BAD }
+      liveQuad = page
+      if (frame != null && currentAutoCapture && currentCanShoot && stable.offer(frame.detection)) currentShoot()
+      if (page != null) {
+        delay(LIVE_QUAD_TTL_MS)
+        liveQuad = null
+      }
+    }
+  }
 
   val messageText = messageText(state.message, state.messageCount, state.messageExtra)
   val undoAction = stringResource(R.string.scan_outline_check_undo)
@@ -404,6 +443,9 @@ internal fun ScanCaptureScreen(
           cameraReady = cameraReady,
           showEmptyHint = !wide,
           controller = controller,
+          analyzer = analyzer,
+          liveQuad = liveQuad,
+          onLiveStopped = { liveFrames.tryEmit(null) },
           onCameraReady = { cameraReady = it },
           onCameraFailed = {
             cameraFailed = true
@@ -421,6 +463,8 @@ internal fun ScanCaptureScreen(
           onBack = onBack,
           onKind = viewModel::startSession,
           onOutlineCheck = viewModel::setOutlineCheck,
+          onAutoCapture = viewModel::setAutoCapture,
+          onIgnoreRuling = viewModel::setIgnoreRuling,
           onDeleteLastPage = viewModel::deleteLastPage,
           stacked = stacked,
         )
@@ -534,6 +578,8 @@ private fun CaptureTopBar(
   onBack: () -> Unit,
   onKind: (ScanKind) -> Unit,
   onOutlineCheck: (Boolean) -> Unit,
+  onAutoCapture: (Boolean) -> Unit,
+  onIgnoreRuling: (Boolean) -> Unit,
   onDeleteLastPage: () -> Unit,
   stacked: Boolean,
 ) {
@@ -567,20 +613,29 @@ private fun CaptureTopBar(
       )
       val toggle = state.sessionId == null
       if (!stacked || !toggle) kindChoice(Modifier)
-      CaptureMenu(state = state, onOutlineCheck = onOutlineCheck, onDeleteLastPage = onDeleteLastPage)
+      CaptureMenu(
+        state = state,
+        onOutlineCheck = onOutlineCheck,
+        onAutoCapture = onAutoCapture,
+        onIgnoreRuling = onIgnoreRuling,
+        onDeleteLastPage = onDeleteLastPage,
+      )
     }
     if (stacked && state.sessionId == null) kindChoice(Modifier.padding(start = 12.dp, bottom = 8.dp))
   }
 }
 
 /**
- * The scanner's menu: whether each photo's edges are shown for a check, and deleting the newest
- * page (after a confirmation) to drop a bad shot without leaving the camera.
+ * The scanner's menu: whether each photo's edges are shown for a check, whether a photo is taken by
+ * itself once the page holds still, for handwriting whether the lines of ruled paper are ignored,
+ * and deleting the newest page (after a confirmation) to drop a bad shot without leaving the camera.
  */
 @Composable
 private fun CaptureMenu(
   state: CaptureUiState,
   onOutlineCheck: (Boolean) -> Unit,
+  onAutoCapture: (Boolean) -> Unit,
+  onIgnoreRuling: (Boolean) -> Unit,
   onDeleteLastPage: () -> Unit,
 ) {
   var open by remember { mutableStateOf(false) }
@@ -603,6 +658,26 @@ private fun CaptureMenu(
             .semantics { toggleableState = ToggleableState(state.outlineCheck) }
             .testTag("scan-menu-outline-check"),
       )
+      CheckMenuItem(
+        label = R.string.scan_auto_capture,
+        checked = state.autoCapture,
+        onToggle = {
+          open = false
+          onAutoCapture(!state.autoCapture)
+        },
+        tag = "scan-menu-auto-capture",
+      )
+      if (state.kind == ScanKind.HANDWRITING) {
+        CheckMenuItem(
+          label = R.string.scan_ignore_ruling,
+          checked = state.ignoreRuling,
+          onToggle = {
+            open = false
+            onIgnoreRuling(!state.ignoreRuling)
+          },
+          tag = "scan-menu-ignore-ruling",
+        )
+      }
       DropdownMenuItem(
         text = { Text(stringResource(R.string.scan_delete_last_page)) },
         leadingIcon = { Icon(painterResource(R.drawable.delete), contentDescription = null) },
@@ -635,6 +710,26 @@ private fun CaptureMenu(
       },
     )
   }
+}
+
+/** A menu entry that turns a setting on or off; its check box shows the current state. */
+@Composable
+private fun CheckMenuItem(
+  label: Int,
+  checked: Boolean,
+  onToggle: () -> Unit,
+  tag: String,
+) {
+  DropdownMenuItem(
+    text = { Text(stringResource(label)) },
+    leadingIcon = { Checkbox(checked = checked, onCheckedChange = null) },
+    onClick = onToggle,
+    modifier =
+      Modifier
+        .heightIn(min = 48.dp)
+        .semantics { toggleableState = ToggleableState(checked) }
+        .testTag(tag),
+  )
 }
 
 private fun kindLabel(kind: ScanKind): Int =
@@ -685,6 +780,9 @@ private fun PreviewArea(
   cameraReady: Boolean,
   showEmptyHint: Boolean,
   controller: CameraController,
+  analyzer: LiveQuadAnalyzer?,
+  liveQuad: LiveQuad?,
+  onLiveStopped: () -> Unit,
   onCameraReady: (Boolean) -> Unit,
   onCameraFailed: () -> Unit,
   onRetry: () -> Unit,
@@ -705,10 +803,20 @@ private fun PreviewArea(
             previewShown = true
             onDispose { previewShown = false }
           }
-          CameraPreview(controller = controller, onReady = onCameraReady, onFailed = onCameraFailed)
+          // The live outline runs only while the camera is open and no photo waits for a check.
+          val live = cameraReady && state.pendingQuad == null && !state.full
+          CameraPreview(
+            controller = controller,
+            analyzer = analyzer?.takeIf { live },
+            onLiveStopped = onLiveStopped,
+            onReady = onCameraReady,
+            onFailed = onCameraFailed,
+          )
         }
       }
     }
+    val shownQuad = liveQuad?.takeIf { previewShown && cameraReady }
+    if (shownQuad != null) LiveQuadOverlay(shownQuad, Modifier.fillMaxSize())
     val opening = previewShown && !cameraReady && !cameraFailed
     val status =
       when {
@@ -717,6 +825,8 @@ private fun PreviewArea(
         state.detecting -> stringResource(R.string.scan_detecting)
         // The shutter stays dimmed until the camera is open; this says why.
         opening -> stringResource(R.string.scan_camera_opening)
+        state.autoCapture && cameraReady && state.pendingQuad == null ->
+          stringResource(if (shownQuad != null) R.string.scan_auto_capture_hold else R.string.scan_auto_capture_find)
         state.pageCount == 0 && cameraReady && showEmptyHint -> stringResource(R.string.scan_no_pages_yet)
         else -> null
       }
@@ -747,6 +857,8 @@ private fun PreviewArea(
 @Composable
 private fun CameraPreview(
   controller: CameraController,
+  analyzer: LiveQuadAnalyzer?,
+  onLiveStopped: () -> Unit,
   onReady: (Boolean) -> Unit,
   onFailed: () -> Unit,
 ) {
@@ -754,6 +866,16 @@ private fun CameraPreview(
   val lifecycleOwner = LocalLifecycleOwner.current
   val currentReady by rememberUpdatedState(onReady)
   val currentFailed by rememberUpdatedState(onFailed)
+  val currentLiveStopped by rememberUpdatedState(onLiveStopped)
+  // Frames are analysed only while this preview is on screen; without an analyzer the last outline goes.
+  DisposableEffect(controller, analyzer) {
+    controller.setAnalyzer(analyzer)
+    if (analyzer == null) currentLiveStopped()
+    onDispose {
+      controller.setAnalyzer(null)
+      currentLiveStopped()
+    }
+  }
   val previewView =
     remember {
       PreviewView(context).apply {
@@ -781,6 +903,7 @@ private fun CameraPreview(
         override fun onDisplayRemoved(displayId: Int) = Unit
 
         override fun onDisplayChanged(displayId: Int) {
+          previewView.display?.let { controller.setDisplayRotation(it.rotation) }
           if (!orientation.canDetectOrientation()) previewView.display?.let { controller.setTargetRotation(it.rotation) }
         }
       }
@@ -796,7 +919,10 @@ private fun CameraPreview(
     }
 
     fun bind() {
-      previewView.display?.let { controller.setTargetRotation(it.rotation) }
+      previewView.display?.let {
+        controller.setTargetRotation(it.rotation)
+        controller.setDisplayRotation(it.rotation)
+      }
       follow(true)
       controller.bind(
         lifecycleOwner,
@@ -815,6 +941,7 @@ private fun CameraPreview(
             follow(false)
             currentReady(false)
             controller.release()
+            currentLiveStopped()
           }
           else -> Unit
         }
@@ -828,6 +955,36 @@ private fun CameraPreview(
     }
   }
   AndroidView(factory = { previewView }, modifier = Modifier.fillMaxSize().background(Color.Black).testTag("scan-preview"))
+}
+
+/**
+ * The live page outline over the preview: a solid line for a well-supported outline, a dashed one
+ * for a weak one. Decorative; the status line says what automatic capture is doing.
+ */
+@Composable
+private fun LiveQuadOverlay(
+  live: LiveQuad,
+  modifier: Modifier,
+) {
+  val weak = live.detection.quality == QuadQuality.WEAK
+  Canvas(modifier.testTag("scan-live-quad")) {
+    val q = live.inView(size.width, size.height)
+    val path =
+      Path().apply {
+        moveTo(q.topLeft.x, q.topLeft.y)
+        lineTo(q.topRight.x, q.topRight.y)
+        lineTo(q.bottomRight.x, q.bottomRight.y)
+        lineTo(q.bottomLeft.x, q.bottomLeft.y)
+        close()
+      }
+    drawPath(path, CameraAction.copy(alpha = 0.18f))
+    val width = 3.dp.toPx()
+    drawPath(
+      path,
+      CameraAction,
+      style = Stroke(width = width, pathEffect = if (weak) PathEffect.dashPathEffect(floatArrayOf(4 * width, 3 * width)) else null),
+    )
+  }
 }
 
 @Composable

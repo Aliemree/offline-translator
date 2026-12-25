@@ -537,6 +537,28 @@ class ScanCaptureViewModelTest {
   }
 
   @Test
+  fun autoCaptureIsOffAndRulingIgnoredByDefault() {
+    val state = newViewModel().state.value
+    assertFalse(state.autoCapture)
+    assertTrue(state.ignoreRuling)
+    assertTrue(ScanCaptureViewModel.ignoreRuling(prefs))
+  }
+
+  @Test
+  fun scannerSettingsAreKeptForLaterVisitsAndNewSessions() {
+    val vm = newViewModel()
+    vm.setAutoCapture(true)
+    vm.setIgnoreRuling(false)
+    vm.startSession(ScanKind.HANDWRITING)
+    assertTrue(vm.state.value.autoCapture)
+    assertFalse(vm.state.value.ignoreRuling)
+    val later = newViewModel().state.value
+    assertTrue(later.autoCapture)
+    assertFalse(later.ignoreRuling)
+    assertFalse("the recognizer reads the same setting", ScanCaptureViewModel.ignoreRuling(prefs))
+  }
+
+  @Test
   fun sessionFinishedElsewhereStopsPicksWithWriteFailed() {
     val sessionId = runBlocking { repo.createSession(ScanKind.DOCUMENT, "Taslak").id }
     val vm = newViewModel()

@@ -66,6 +66,9 @@ data class PackDownload(
  * OCR quality pack (Latin v5, which reads Turkish best and also needs the detector). [download]
  * fetches both: the Turkish OCR pack when its Latin recognizer is not installed, then the quality
  * pack.
+ *
+ * Handwriting is read with the lines of ruled or squared paper removed while [removeRules] says so
+ * (the scanner's "ignore lines on ruled paper" setting, read for every page).
  */
 class ScanRecognition(
   private val catalog: () -> LanguageCatalog,
@@ -77,6 +80,7 @@ class ScanRecognition(
   private val wordList: () -> WordList? = { null },
   private val wordListDone: (WordList?) -> Unit = {},
   private val wordListBytes: () -> Long = { 0L },
+  private val removeRules: () -> Boolean = { true },
 ) : RecognitionPacks {
   fun recognizer(kind: ScanKind): PageRecognizer? =
     when (kind) {
@@ -92,7 +96,7 @@ class ScanRecognition(
       ScanKind.HANDWRITING ->
         HandwritingRecognizer(
           models = models,
-          options = ::defaultHandwritingOptions,
+          options = { defaultHandwritingOptions().copy(removeRules = removeRules()) },
           userWords = userWords,
           packBytes = ::packBytes,
           governed = { call -> governor.use(HeavyEngine.OCR) { call() } },

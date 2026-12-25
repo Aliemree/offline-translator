@@ -128,6 +128,10 @@ data class PendingQuad(
  * accept" for good outlines. [pendingCount] is how many outlines wait for a check, [pendingQuad]
  * the first of them included.
  *
+ * [autoCapture] is true when a photo is taken by itself once the live page outline holds still;
+ * [ignoreRuling] is true when handwriting pages are read with the lines of ruled or squared paper
+ * removed. Both are the user's settings, kept for later scanner visits.
+ *
  * [replacePageNumber] is the number of the page a photo will replace, in replace mode
  * ([replaceMode]); a full session ([full]) still lets a page be taken again there. [taskDone]
  * turns true once the photo of replace mode or the images of a pick are stored, so a scanner
@@ -150,6 +154,8 @@ data class CaptureUiState(
   val replacePageNumber: Int? = null,
   val taskDone: Boolean = false,
   val replaceMode: Boolean = false,
+  val autoCapture: Boolean = false,
+  val ignoreRuling: Boolean = true,
 ) {
   /** True when no new page can be added; replacing a page adds none, so it is never full. */
   val full: Boolean get() = !replaceMode && pageCount >= ScanRepository.MAX_PAGES
@@ -201,6 +207,8 @@ class ScanCaptureViewModel(
         busy = false,
         outlineCheck = !prefs.getBoolean(KEY_ALWAYS_ACCEPT, false),
         replaceMode = savedState.get<String>(KEY_REPLACE) != null,
+        autoCapture = prefs.getBoolean(KEY_AUTO_CAPTURE, false),
+        ignoreRuling = ignoreRuling(prefs),
       ),
     )
   val state: StateFlow<CaptureUiState> = mutableState.asStateFlow()
@@ -266,8 +274,21 @@ class ScanCaptureViewModel(
     savedState.remove<String>(KEY_SESSION)
     savedState[KEY_KIND] = kind.name
     synchronized(lock) { confirmQueue.clear() }
+    val settings = mutableState.value
     mutableState.value =
-      CaptureUiState(null, kind, 0, null, null, null, busy = false, outlineCheck = mutableState.value.outlineCheck, replaceMode = replacing)
+      CaptureUiState(
+        null,
+        kind,
+        0,
+        null,
+        null,
+        null,
+        busy = false,
+        outlineCheck = settings.outlineCheck,
+        replaceMode = replacing,
+        autoCapture = settings.autoCapture,
+        ignoreRuling = settings.ignoreRuling,
+      )
   }
 
   /**
@@ -490,6 +511,21 @@ class ScanCaptureViewModel(
   fun setOutlineCheck(enabled: Boolean) {
     prefs.edit().putBoolean(KEY_ALWAYS_ACCEPT, !enabled).apply()
     mutableState.update { it.copy(outlineCheck = enabled) }
+  }
+
+  /** Whether a photo is taken by itself once the live page outline holds still. Kept for later scanner visits. */
+  fun setAutoCapture(enabled: Boolean) {
+    prefs.edit().putBoolean(KEY_AUTO_CAPTURE, enabled).apply()
+    mutableState.update { it.copy(autoCapture = enabled) }
+  }
+
+  /**
+   * Whether handwriting pages are read with the lines of ruled or squared paper removed; applies
+   * to pages read from now on. Kept for later scanner visits.
+   */
+  fun setIgnoreRuling(enabled: Boolean) {
+    prefs.edit().putBoolean(KEY_IGNORE_RULING, enabled).apply()
+    mutableState.update { it.copy(ignoreRuling = enabled) }
   }
 
   /**
@@ -831,8 +867,11 @@ class ScanCaptureViewModel(
   }
 
   companion object {
-    private const val PREFS = "scan_capture"
+    /** Shared preferences of the scanner's settings. */
+    const val PREFS = "scan_capture"
     private const val KEY_ALWAYS_ACCEPT = "always_accept_quad"
+    private const val KEY_AUTO_CAPTURE = "auto_capture"
+    private const val KEY_IGNORE_RULING = "ignore_ruling"
     private const val KEY_PACK_OFFERED = "detect_pack_offered"
     private const val KEY_SESSION = "sessionId"
     private const val KEY_KIND = "captureKind"
@@ -846,6 +885,9 @@ class ScanCaptureViewModel(
     /** Navigation argument set when the page editor opened the scanner to add pages. */
     const val KEY_FROM_EDITOR = "fromEditor"
     private const val TAG = "ScanCapture"
+
+    /** The "ignore lines on ruled paper" setting in [prefs] (the scanner's [PREFS]); on by default. */
+    fun ignoreRuling(prefs: SharedPreferences): Boolean = prefs.getBoolean(KEY_IGNORE_RULING, true)
 
     /** Catalog kind of the document outline detector pack. */
     const val DOC_DETECT_KIND = "doc_detect"

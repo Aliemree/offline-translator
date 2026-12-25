@@ -1,6 +1,7 @@
 package dev.davidv.translator.library.scan.testing
 
 import android.graphics.BitmapFactory
+import android.os.SystemClock
 import dev.davidv.translator.library.scan.engine.ScanEngine
 import uniffi.bindings.CancelToken
 import uniffi.bindings.CancelTokenInterface
@@ -39,6 +40,8 @@ class FakeCancelToken : CancelToken(NoHandle) {
  * A [ScanEngine] with predictable results and no native code, for tests and debug screens.
  *
  * - [detectQuad] returns the outline 5 % inside each image edge, graded [quality] (`CLASSIC`).
+ * - [detectLiveQuad] does the same for a camera frame and records the time of the call in
+ *   [liveCalls] (milliseconds of `SystemClock.elapsedRealtime`), not in [calls].
  * - [processPage] copies the original to the output path (through a `.part` file) and reports
  *   the original's size; a cancelled token throws [ScanException.Cancelled] without output.
  * - [estimatePageBytes] is the file size.
@@ -90,6 +93,30 @@ class FakeScanEngine(
   ): QuadDetection {
     record("detect:${File(imagePath).name}")
     val (width, height) = bounds(imagePath)
+    val dx = width * INSET
+    val dy = height * INSET
+    val quad =
+      DocumentQuad(
+        topLeft = DocumentPoint(dx, dy),
+        topRight = DocumentPoint(width - dx, dy),
+        bottomRight = DocumentPoint(width - dx, height - dy),
+        bottomLeft = DocumentPoint(dx, height - dy),
+      )
+    return QuadDetection(quad, QuadSource.CLASSIC, quality)
+  }
+
+  /** Times of the live frame analyses so far, oldest first. */
+  val liveCalls: List<Long>
+    get() = synchronized(liveTimes) { liveTimes.toList() }
+
+  private val liveTimes = ArrayList<Long>()
+
+  override fun detectLiveQuad(
+    rgba: ByteArray,
+    width: Int,
+    height: Int,
+  ): QuadDetection {
+    synchronized(liveTimes) { liveTimes += SystemClock.elapsedRealtime() }
     val dx = width * INSET
     val dy = height * INSET
     val quad =

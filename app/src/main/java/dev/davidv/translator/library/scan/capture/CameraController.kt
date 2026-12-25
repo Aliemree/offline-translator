@@ -10,6 +10,7 @@ import android.view.Surface
 import androidx.camera.core.Camera
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.CameraState
+import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.ImageCapture
 import androidx.camera.core.ImageCaptureException
 import androidx.camera.core.Preview
@@ -25,6 +26,8 @@ import java.io.File
 import java.io.IOException
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executor
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -139,6 +142,11 @@ internal class OpenWatch(
  * and so is one asked for after [close]. A camera that is not open [OPEN_TIMEOUT_MS] after [bind],
  * or after it stopped being open, is reported as failed. All methods except [captureTo] are called
  * on the main thread.
+ *
+ * The live outline analysis ([setAnalyzer]) is bound together with the preview and unbound with it,
+ * so frames are only analysed while the scanner is resumed. A camera that cannot run the analysis
+ * next to the preview and the still capture is bound without it; the scanner then shows no live
+ * outline.
  */
 class CameraController(
   private val context: Context,
@@ -157,6 +165,13 @@ class CameraController(
   private var camera: Camera? = null
   private var stateObserver: Observer<CameraState>? = null
   private var openWatch: OpenWatch? = null
+  private val analysis: ImageAnalysis = LiveQuadAnalyzer.useCase()
+  private var analysisExecutor: ExecutorService? = null
+  private var analyzer: ImageAnalysis.Analyzer? = null
+
+  /** True while the live outline analysis is bound to an open camera binding; for tests. */
+  @Volatile var analysisBound: Boolean = false
+    private set
 
   val preview: Preview =
     Preview
@@ -226,7 +241,17 @@ class CameraController(
           return@addListener
         }
         cameraProvider.unbindAll()
-        val bound = cameraProvider.bindToLifecycle(owner, CameraSelector.DEFAULT_BACK_CAMERA, preview, imageCapture)
+        val bound =
+          try {
+            cameraProvider.bindToLifecycle(owner, CameraSelector.DEFAULT_BACK_CAMERA, preview, imageCapture, analysis).also {
+              analysisBound = true
+            }
+          } catch (e: IllegalArgumentException) {
+            // The camera cannot stream three outputs at once; photos matter more than the live outline.
+            Log.w(TAG, "Live outline not supported next to preview and capture")
+            cameraProvider.unbindAll()
+            cameraProvider.bindToLifecycle(owner, CameraSelector.DEFAULT_BACK_CAMERA, preview, imageCapture)
+          }
         camera = bound
         val observer =
           Observer<CameraState> { state ->
@@ -259,7 +284,28 @@ class CameraController(
     stateObserver?.let { observer -> camera?.cameraInfo?.cameraState?.removeObserver(observer) }
     stateObserver = null
     camera = null
+    analysisBound = false
     provider?.unbindAll()
+  }
+
+  /**
+   * Analyses preview frames with [analyzer] on a thread of its own, or stops the analysis when it
+   * is null. Frames only arrive while the camera is bound.
+   */
+  fun setAnalyzer(analyzer: ImageAnalysis.Analyzer?) {
+    if (closed || this.analyzer === analyzer) return
+    this.analyzer = analyzer
+    if (analyzer == null) {
+      analysis.clearAnalyzer()
+      return
+    }
+    val executor = analysisExecutor ?: Executors.newSingleThreadExecutor().also { analysisExecutor = it }
+    analysis.setAnalyzer(executor, analyzer)
+  }
+
+  /** The display rotation the live frames are turned to, so their outline lines up with the preview. */
+  fun setDisplayRotation(rotation: Int) {
+    analysis.targetRotation = rotation
   }
 
   /**
@@ -309,6 +355,10 @@ class CameraController(
   fun close() {
     closed = true
     release()
+    analysis.clearAnalyzer()
+    analyzer = null
+    analysisExecutor?.shutdown()
+    analysisExecutor = null
   }
 
   companion object {

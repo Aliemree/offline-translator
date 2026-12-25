@@ -26,6 +26,12 @@ class DelegatingScanEngine(
     useModel: Boolean,
   ): QuadDetection = current().detectQuad(imagePath, useModel)
 
+  override fun detectLiveQuad(
+    rgba: ByteArray,
+    width: Int,
+    height: Int,
+  ): QuadDetection = current().detectLiveQuad(rgba, width, height)
+
   override fun processPage(
     request: ProcessRequest,
     cancel: CancelTokenInterface,
