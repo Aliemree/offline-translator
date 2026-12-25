@@ -494,3 +494,17 @@ Kaynak: `.superpowers/sdd/2026-12-23-m3-m4-narration/` (defter, görev raporlar�
 - Tur `~/OkumaHane-ekranlar/m5-m7/19-lisanslar/`, uçak modu, Türkçe: tablet yatay (iki bölme), tablet dikey, telefon dikey yazı 1,3. Bulunan iki hata kapatıldı (320efe74): doğrulanamayan satırda "Lisans doğrulanamadı" iki kez yazıyordu; açıklama metinleri telefonda satır ortasında kırılıyordu.
 - Doğrulanamayan 5 bileşen (tarkka, mucab-data, docaligner-weights, other-voices, ocr-finetunes) kullanıcıya soruldu; DECISIONS'ta. hunspell-tr lisansı MPL-2.0 çıktı (plan MIT diyordu).
 - Bekliyor: Tab A9'da Lisanslar ekranı turu.
+
+## 2026-12-25 — Osmanlıca O2 Task 13: Latin aktarım motoru (Mac birim + Mac ölçüm; cihaz değil)
+- `ota/translit.rs` + `ota/engine.rs`: uniffi `OtaEngine` (`open`, `set_user_lexicon`, `set_placeholder`, `sentence`, `lexicon_version`, `hit_rate`). Katmanlar: kullanıcı → tamlama → sözlük → kök + ek → harf kuralı; izafet ikizi × 0,6; sayı ve Arap noktalaması Latin'e; Arapça/Farsça alıntı olduğu gibi; okunamayan kelimeye aday yok, yer tutucu. `modern = latin` (Task 16 doldurur).
+- Testler: `ota::translit` 21 (ilk koşuda 18/18 kırmızı, `todo!`), `ota::` 117 geçti / 3 yok sayıldı; `ota_eval` örneği 25/25; clippy kendi kodunda temiz; `Cargo.lock` `+name` 0.
+- `ota_eval --mode translit` (kelime listesi) ve `--mode e2e` (görüntü → şerit yolu → Latin) eklendi; `--limit N`.
+- Ölçüm (Mac, ölçüldü):
+
+  | Set | Paket | Boyut | Hatalı OK | CER | CER (katlamalı) | OK / CHECK / GUESS | Kapsam | Etiket |
+  |---|---|---|---|---|---|---|---|---|
+  | S5a | ölçüm paketi (S5a'sız) | 1 021 kelime | 1/2 (%50); tüm kelimelerin %0,10'u | 0,412 | 0,301 | %0,2 / %3,1 / %96,7 | %3,3 | CC BY-SA, insan doğrulaması yok |
+  | S2 Akis uçtan uca | yayın adayı | 298 satır | — | 0,680 | 0,667 | belirteç %5,9 / %31,8 / %62,3 | %22,2 belirteç | Apache-2.0; `arabic-v5`; 43 ms/satır |
+
+- S5a kapısı (hatalı OK ≤ %5) geçmedi; katlamalı CER hedefi (≤ %8) tutmadı. S5a kelimeleri ölçüm paketinde yok, OK yalnız ek çözümlemesinden gelebilir. Hata ayıklamayla üç ek kuralı düzeltildi (tek harfli ek OK değil, zamir n iyelik ister, basılı گ ek kefi değil): hatalı OK 9/14 → 1/2. Kalan hata ek tablosunda fiil eki olmamasından (DECISIONS).
+- Bekliyor: Kotlin tarafı (Task 15/17), fiil ekleri (Task 12 verisi), gerçek metinde Latin doğru metinli hatalı OK ölçümü, cihazda ölçüm.
