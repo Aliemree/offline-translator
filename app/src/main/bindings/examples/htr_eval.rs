@@ -3,12 +3,16 @@
 //! `tools/eval/htr/make_synth.py`).
 //!
 //! Usage: htr_eval --set DIR --models DIR [--rec v5|v6small]
-//!                 [--thresholds OK,UNREADABLE] [--tune] [--limit N] --out report.json
+//!                 [--thresholds OK,UNREADABLE] [--tune] [--limit N]
+//!                 [--allow-unlabelled] --out report.json
 //!
 //! Every `page_NNNN.jpg` (or `.png`) with a `page_NNNN.gt.txt` next to it is
 //! processed as the scanner processes a colour page (`process_page`,
 //! `ColorMode::Color`, the app's default filters) with the page quad from
-//! the set's `manifest.json` (the whole photo when the manifest has none),
+//! the set's `manifest.json`. A set without `manifest.json` (an interrupted
+//! generation, or photos with only ground truth) is refused unless
+//! `--allow-unlabelled` is given; then, and for a page the manifest does not
+//! list, the whole photo is the page quad and a warning goes to stderr,
 //! then read with `recognize_handwriting_page`. `--rec v5` uses the Latin
 //! PP-OCRv5 recognizer the app ships; `--rec v6small` swaps in
 //! `PP-OCRv6_small_rec_int8.mnn` with its keys, on the same detector and the
@@ -140,25 +144,13 @@ struct Tune {
     grid: Vec<(f32, f64, f64)>,
 }
 
-fn distance<T: PartialEq>(a: &[T], b: &[T]) -> usize {
-    let mut prev: Vec<usize> = (0..=b.len()).collect();
-    let mut cur = vec![0; b.len() + 1];
-    for (i, x) in a.iter().enumerate() {
-        cur[0] = i + 1;
-        for (j, y) in b.iter().enumerate() {
-            cur[j + 1] = (prev[j] + usize::from(x != y))
-                .min(prev[j + 1] + 1)
-                .min(cur[j] + 1);
-        }
-        std::mem::swap(&mut prev, &mut cur);
-    }
-    prev[b.len()]
-}
+use metrics::levenshtein as distance;
 
-/// Minimal alignment of two sequences with unit costs, in order: `(Some,
-/// Some)` pairs, `(Some, None)` items only in `a`, `(None, Some)` only in
-/// `b`. `cost(x, y)` is the price of pairing; leaving an item unpaired costs
-/// `gap(item)`. Ties prefer pairing.
+/// Minimal alignment of two sequences, in order: `(Some, Some)` pairs,
+/// `(Some, None)` items only in `a`, `(None, Some)` only in `b`. `cost(x, y)`
+/// is the price of pairing; leaving an item unpaired costs `gap(item)`. Ties
+/// prefer pairing. `metrics::align_chars` covers unit costs only; pairing
+/// whole lines needs a per-item cost and a gap cost of the line length.
 fn align<T, C, G>(a: &[T], b: &[T], cost: C, gap: G) -> Vec<(Option<usize>, Option<usize>)>
 where
     C: Fn(&T, &T) -> usize,
@@ -367,11 +359,12 @@ struct Args {
     thresholds: Option<(f32, f32)>,
     tune: bool,
     limit: Option<usize>,
+    allow_unlabelled: bool,
     out: PathBuf,
 }
 
 const USAGE: &str = "usage: htr_eval --set DIR --models DIR [--rec v5|v6small] \
-[--thresholds OK,UNREADABLE] [--tune] [--limit N] --out report.json";
+[--thresholds OK,UNREADABLE] [--tune] [--limit N] [--allow-unlabelled] --out report.json";
 
 fn parse_args() -> Result<Args, String> {
     let mut set = None;
@@ -381,6 +374,7 @@ fn parse_args() -> Result<Args, String> {
     let mut thresholds = None;
     let mut tune = false;
     let mut limit = None;
+    let mut allow_unlabelled = false;
     let mut it = std::env::args().skip(1);
     while let Some(a) = it.next() {
         let mut value = |name: &str| it.next().ok_or(format!("{name} needs a value"));
@@ -390,6 +384,7 @@ fn parse_args() -> Result<Args, String> {
             "--out" => out = Some(PathBuf::from(value("--out")?)),
             "--rec" => rec = value("--rec")?,
             "--tune" => tune = true,
+            "--allow-unlabelled" => allow_unlabelled = true,
             "--limit" => {
                 limit = Some(
                     value("--limit")?
@@ -429,6 +424,7 @@ fn parse_args() -> Result<Args, String> {
         thresholds,
         tune,
         limit,
+        allow_unlabelled,
     })
 }
 
@@ -556,11 +552,13 @@ fn read_page(
     )
     .map_err(|e| format!("process_page: {e}"))?;
     let processed_at = Instant::now();
-    // With both thresholds at 0 a word is `Check` only for a suspect letter
-    // gap, so the run's own levels can be derived from the raw confidence.
+    // Both thresholds at -1: a word list shift moves a confidence by at most
+    // 0.10, so no word can fall under them and a word is `Check` only for a
+    // suspect letter gap. `confidence` is the raw score, so the run's own
+    // levels are derived from it with `word_level`.
     let raw = HandwritingOptions {
-        ok_threshold: 0.0,
-        unreadable_threshold: 0.0,
+        ok_threshold: -1.0,
+        unreadable_threshold: -1.0,
         ..base
     };
     let page = recognize_handwriting_page(
@@ -592,6 +590,22 @@ fn read_page(
         (processed_at - start).as_secs_f64() * 1000.0,
         (done - processed_at).as_secs_f64() * 1000.0,
     ))
+}
+
+/// Scratch folder of one run, removed on every exit path.
+struct WorkDir(PathBuf);
+
+impl WorkDir {
+    fn create(path: PathBuf) -> Result<Self, String> {
+        std::fs::create_dir_all(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+        Ok(Self(path))
+    }
+}
+
+impl Drop for WorkDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
 }
 
 /// A finite number, or null with a reason under `<key>_reason`.
@@ -634,10 +648,25 @@ fn run(args: Args) -> Result<(), String> {
         options.ok_threshold = ok;
         options.unreadable_threshold = unreadable;
     }
-    let manifest: Option<Value> = std::fs::read_to_string(args.set.join("manifest.json"))
-        .ok()
-        .map(|s| serde_json::from_str(&s).map_err(|e| format!("manifest.json: {e}")))
-        .transpose()?;
+    let manifest_path = args.set.join("manifest.json");
+    let manifest: Option<Value> = match std::fs::read_to_string(&manifest_path) {
+        Ok(s) => Some(serde_json::from_str(&s).map_err(|e| format!("manifest.json: {e}"))?),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound && args.allow_unlabelled => {
+            eprintln!(
+                "htr_eval: warning: no manifest.json in {}: the whole photo is used as the page quad",
+                args.set.display()
+            );
+            None
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            return Err(format!(
+                "{}: missing; the set is incomplete or unlabelled (regenerate it, \
+                 or pass --allow-unlabelled to use the whole photo as the page quad)",
+                manifest_path.display()
+            ));
+        }
+        Err(e) => return Err(format!("{}: {e}", manifest_path.display())),
+    };
     let items: BTreeMap<String, Value> = manifest
         .as_ref()
         .and_then(|m| m.get("items"))
@@ -662,9 +691,8 @@ fn run(args: Args) -> Result<(), String> {
     if list.is_empty() {
         return Err(format!("{}: no page with ground truth", args.set.display()));
     }
-    let work = args.out.with_extension("work");
-    std::fs::create_dir_all(&work).map_err(|e| format!("{}: {e}", work.display()))?;
-    let processed = work.join("processed.jpg");
+    let work = WorkDir::create(args.out.with_extension("work"))?;
+    let processed = work.0.join("processed.jpg");
 
     let mut total = PageScore::default();
     let (mut page_chars, mut page_char_edits) = (0usize, 0usize);
@@ -679,17 +707,33 @@ fn run(args: Args) -> Result<(), String> {
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_default();
-        let gt_text = std::fs::read_to_string(gt_path).map_err(|e| format!("{name}: {e}"))?;
-        let gt: Vec<String> = gt_text
-            .lines()
-            .map(|l| l.trim().to_string())
-            .filter(|l| !l.is_empty())
-            .collect();
-        let quad = match items.get(&name).and_then(quad_from_manifest) {
-            Some(q) => q,
-            None => frame_quad(image)?,
+        // A page whose ground truth or size cannot be read fails like a page
+        // whose processing fails: counted in `failed_pages`, the run goes on.
+        let gt: Vec<String> = match std::fs::read_to_string(gt_path) {
+            Ok(text) => text
+                .lines()
+                .map(|l| l.trim().to_string())
+                .filter(|l| !l.is_empty())
+                .collect(),
+            Err(e) => {
+                failed += 1;
+                let error = format!("ground truth: {:?}", e.kind());
+                eprintln!("{name}: {error}");
+                per_page.push(json!({"image": name, "error": error}));
+                continue;
+            }
         };
-        let (hyp, error, ms) = match read_page(image, quad, &processed, &models, options) {
+        let quad = match items.get(&name).and_then(quad_from_manifest) {
+            Some(q) => Ok(q),
+            None => {
+                if manifest.is_some() {
+                    eprintln!("{name}: warning: not in manifest.json, whole photo used as the page quad");
+                }
+                frame_quad(image)
+            }
+        };
+        let read = quad.and_then(|quad| read_page(image, quad, &processed, &models, options));
+        let (hyp, error, ms) = match read {
             Ok((hyp, p, r)) => {
                 process_ms.push(p);
                 recognize_ms.push(r);
@@ -766,7 +810,7 @@ fn run(args: Args) -> Result<(), String> {
             );
         }
     }
-    let _ = std::fs::remove_dir_all(&work);
+    drop(work);
 
     let summary = summarize(&total.words, options);
     let mut report = serde_json::Map::new();

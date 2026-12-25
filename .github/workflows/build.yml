@@ -328,7 +328,7 @@ jobs:
             print(f"{f['sha256']}  {f['url'].rsplit('/', 1)[1]}\t{f['url']}")
         EOF
         cd eval-data/ota/models
-        cut -f2 SHA256SUMS | xargs -n1 curl -fsSLO --retry 3
+        cut -f2 SHA256SUMS | xargs -n1 curl -fsSLO --connect-timeout 30 --max-time 600 --retry 5 --retry-delay 5 --retry-all-errors
         cut -f1 SHA256SUMS > SHA256SUMS.check
         sha256sum -c SHA256SUMS.check
 
@@ -447,12 +447,14 @@ jobs:
     # The generator downloads its pinned OFL fonts (size and SHA-256 checked)
     # before pytest, which builds its own test fonts.
     - name: Synthetic handwriting set and generator tests
+      timeout-minutes: 15
       run: |
         python -m pip install pillow==13.0.0 fonttools==4.69.1 pytest==9.2.0
         python tools/eval/htr/make_synth.py --count 50 --seed 3 --out eval-data/htr/smoke
         python -m pytest tools/eval/htr -q
 
     - name: Download and verify the Latin recognition models
+      timeout-minutes: 20
       run: |
         mkdir -p eval-data/htr/models
         python - <<'EOF' > eval-data/htr/models/SHA256SUMS
@@ -465,11 +467,13 @@ jobs:
             print(f"{f['sha256']}  {f['url'].rsplit('/', 1)[1]}\t{f['url']}")
         EOF
         cd eval-data/htr/models
-        cut -f2 SHA256SUMS | xargs -n1 curl -fsSLO --retry 3
+        cut -f2 SHA256SUMS | xargs -n1 curl -fsSLO --connect-timeout 30 --max-time 600 --retry 5 --retry-delay 5 --retry-all-errors
         cut -f1 SHA256SUMS > SHA256SUMS.check
         sha256sum -c SHA256SUMS.check
 
+    # A step limit below the job limit names the stalled step in the log.
     - name: Metric tests and the handwriting path on the synthetic set
+      timeout-minutes: 60
       run: |
         docker run --rm \
           -v ${{ github.workspace }}:/build/build/dev.davidv.translator/ \

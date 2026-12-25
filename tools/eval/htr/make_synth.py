@@ -23,6 +23,11 @@ and is drawn like a handwritten page photographed on a desk:
 Output: page_NNNN.jpg, page_NNNN.gt.txt (one ground-truth line per written
 line, top to bottom) and manifest.json (label "synthetic", seed, fonts,
 text sources, and per page the font, paper, degradations and page quad).
+The set is written to <out>.part and renamed to <out> only after
+manifest.json exists, so an interrupted run leaves no set that looks
+complete. A pinned font that cannot be downloaded after four attempts is
+listed under refusedFonts with the reason and the run goes on while at
+least four fonts are left.
 The same arguments give byte-identical output on the same Pillow build.
 
 Synthetic recognition scores are optimistic: the letters come from digital
@@ -31,10 +36,14 @@ fonts, not from a hand, so real accuracy is a matter for the device test.
 
 import argparse
 import hashlib
+import http.client
 import json
 import math
 import random
+import shutil
+import ssl
 import sys
+import time
 import urllib.request
 from pathlib import Path
 
@@ -48,6 +57,12 @@ DEFAULT_FONT_DIR = REPO / "eval-data" / "htr" / "fonts"
 USER_AGENT = "Mozilla/5.0"
 TURKISH_GLYPHS = "çğıİöşüÇĞÖŞÜâîû"
 MIN_FONTS = 4
+# Waits before the second, third and fourth download attempt: a short TLS
+# reset or a dropped connection gets time to clear instead of failing three
+# times within one second.
+RETRY_DELAYS_S = (2, 5, 10)
+# Per socket operation (connect or one read), not for the whole file.
+DOWNLOAD_TIMEOUT_S = 60
 NOTE = (
     "sentetik CER iyimserdir; harfler dijital el yazısı yazı tiplerinden gelir, "
     "gerçek doğruluk cihazda kullanıcı testiyle ölçülür"
@@ -134,23 +149,42 @@ def missing_glyphs(font_path, chars):
     return "".join(ch for ch in dict.fromkeys(chars) if ord(ch) not in cmap)
 
 
+def _ssl_context():
+    """The default context, with certifi's CA bundle when certifi is installed:
+    a python.org macOS build without its certificates then still verifies."""
+    try:
+        import certifi
+    except ImportError:
+        return ssl.create_default_context()
+    return ssl.create_default_context(cafile=certifi.where())
+
+
 def fetch_font(entry, font_dir):
-    """The verified local copy of a FONTS entry, downloaded when absent."""
+    """The verified local copy of a FONTS entry, downloaded when absent.
+    Every network, TLS and HTTP failure is retried after RETRY_DELAYS_S;
+    the last one raises SynthError."""
     target = Path(font_dir) / entry["file"]
     if target.is_file() and hashlib.sha256(target.read_bytes()).hexdigest() == entry["sha256"]:
         return target
     target.parent.mkdir(parents=True, exist_ok=True)
     last = None
-    for _ in range(3):
+    for delay in (0,) + RETRY_DELAYS_S:
+        if delay:
+            time.sleep(delay)
         try:
             request = urllib.request.Request(entry["url"], headers={"User-Agent": USER_AGENT})
-            with urllib.request.urlopen(request, timeout=120) as response:
+            with urllib.request.urlopen(request, timeout=DOWNLOAD_TIMEOUT_S, context=_ssl_context()) as response:
                 data = response.read()
             break
-        except OSError as error:
+        except (OSError, http.client.HTTPException) as error:
             last = error
     else:
-        raise SynthError(f"{entry['file']}: download failed: {last}")
+        hint = ""
+        if isinstance(last, ssl.SSLError) or isinstance(getattr(last, "reason", None), ssl.SSLError):
+            hint = (" (TLS failure: install the CA certificates, e.g. 'Install Certificates.command' "
+                    "of the python.org build or 'pip install certifi', or put the fonts in --font-dir "
+                    "or pass local files with --font)")
+        raise SynthError(f"{entry['file']}: download failed: {last!r}{hint}")
     digest = hashlib.sha256(data).hexdigest()
     if len(data) != entry["sizeBytes"] or digest != entry["sha256"]:
         raise SynthError(f"{entry['file']}: size {len(data)} sha256 {digest} does not match the pinned font")
@@ -158,6 +192,20 @@ def fetch_font(entry, font_dir):
     part.write_bytes(data)
     part.replace(target)
     return target
+
+
+def fetch_fonts(entries, font_dir):
+    """Downloads every entry it can. Returns (fetched entries with `local`,
+    refused entries with the reason); a font that cannot be fetched is left
+    out instead of stopping the run, and select_fonts enforces MIN_FONTS."""
+    fetched, refused = [], []
+    for entry in entries:
+        try:
+            fetched.append({**entry, "local": fetch_font(entry, font_dir)})
+        except SynthError as error:
+            print(f"make_synth: font left out: {error}", file=sys.stderr)
+            refused.append({"file": entry["file"], "reason": str(error)})
+    return fetched, refused
 
 
 def select_fonts(candidates, needed):
@@ -374,7 +422,10 @@ def make_page(rng, words, start, entry):
     return photo, gt, i, fields
 
 
-def generate(count, seed, out, font_entries):
+def generate(count, seed, out, font_entries, download_refused=()):
+    """Writes the set into `<out>.part` and renames it to `out` only after
+    manifest.json is written, so an interrupted run never leaves a set that
+    looks complete; an older set at `out` is replaced only then."""
     out = Path(out)
     groups = load_text_groups(TEXTS)
     needed = set(TURKISH_GLYPHS)
@@ -382,7 +433,12 @@ def generate(count, seed, out, font_entries):
         for line in g["lines"]:
             needed.update(ch for ch in line if not ch.isspace())
     usable, refused = select_fonts(font_entries, "".join(sorted(needed)))
-    out.mkdir(parents=True, exist_ok=True)
+    refused = list(download_refused) + refused
+    final = out
+    out = final.with_name(final.name + ".part")
+    if out.exists():
+        shutil.rmtree(out)
+    out.mkdir(parents=True)
     items = []
     for n in range(1, count + 1):
         rng = random.Random(f"htr:{seed}:{n}")
@@ -419,6 +475,9 @@ def generate(count, seed, out, font_entries):
         "items": items,
     }
     (out / "manifest.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
+    if final.exists():
+        shutil.rmtree(final)
+    out.rename(final)
     return manifest
 
 
@@ -438,12 +497,13 @@ def main(argv=None):
             p = Path(path)
             entries.append({"file": p.name, "local": p, "sha256": sha256_file(p),
                             "license": "local", "joined": False})
+        download_refused = []
     else:
-        entries = []
-        for entry in FONTS:
-            local = fetch_font(entry, args.font_dir)
-            entries.append({**entry, "local": local})
-    generate(args.count, args.seed, args.out, entries)
+        entries, download_refused = fetch_fonts(FONTS, args.font_dir)
+        if len(entries) < MIN_FONTS:
+            detail = "; ".join(r["reason"] for r in download_refused)
+            raise SynthError(f"{len(entries)} fonts downloaded, at least {MIN_FONTS} needed ({detail})")
+    generate(args.count, args.seed, args.out, entries, download_refused)
     return 0
 
 

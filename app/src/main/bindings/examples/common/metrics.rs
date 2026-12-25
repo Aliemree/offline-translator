@@ -109,7 +109,8 @@ fn rate(distance: usize, gt_len: usize, hyp_empty: bool) -> f64 {
     distance as f64 / gt_len as f64
 }
 
-fn levenshtein<T: PartialEq>(a: &[T], b: &[T]) -> usize {
+/// Unit-cost edit distance between two sequences.
+pub fn levenshtein<T: PartialEq>(a: &[T], b: &[T]) -> usize {
     let mut prev: Vec<usize> = (0..=b.len()).collect();
     let mut cur = vec![0; b.len() + 1];
     for (i, x) in a.iter().enumerate() {

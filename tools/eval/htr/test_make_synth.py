@@ -122,3 +122,65 @@ def test_writes_ground_truth_per_line(tmp_path, box_fonts):
         assert 70 <= item["jpegQuality"] <= 90
         assert item["paper"] in ("ruled", "squared", "blank")
         assert len(item["quad"]) == 4
+
+
+def test_interrupted_run_leaves_no_set(tmp_path, box_fonts, monkeypatch):
+    out = tmp_path / "set"
+    real = make_synth.make_page
+    calls = {"n": 0}
+
+    def failing_page(*args):
+        calls["n"] += 1
+        if calls["n"] == 3:
+            raise KeyboardInterrupt
+        return real(*args)
+
+    monkeypatch.setattr(make_synth, "make_page", failing_page)
+    with pytest.raises(KeyboardInterrupt):
+        run(out, box_fonts, count=5)
+    assert not out.exists()
+    # The next complete run replaces the leftover partial folder.
+    monkeypatch.setattr(make_synth, "make_page", real)
+    run(out, box_fonts, count=2)
+    assert (out / "manifest.json").is_file()
+    assert not (tmp_path / "set.part").exists()
+
+
+def test_download_retries_transient_failures_and_leaves_out_a_dead_font(tmp_path, monkeypatch):
+    import http.client
+    import ssl
+
+    payload = b"font-bytes"
+    good = {"file": "good.ttf", "url": "https://example.invalid/good.ttf",
+            "sizeBytes": len(payload), "sha256": make_synth.hashlib.sha256(payload).hexdigest()}
+    dead = {**good, "file": "dead.ttf", "url": "https://example.invalid/dead.ttf"}
+    failures = {"good.ttf": [ssl.SSLError("tls reset"), http.client.IncompleteRead(b"")]}
+    sleeps = []
+
+    class Response:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+        def read(self):
+            return payload
+
+    def fake_urlopen(request, timeout, context):
+        name = request.full_url.rsplit("/", 1)[1]
+        if name == "dead.ttf":
+            raise ssl.SSLError("certificate verify failed")
+        if failures[name]:
+            raise failures[name].pop(0)
+        return Response()
+
+    monkeypatch.setattr(make_synth.urllib.request, "urlopen", fake_urlopen)
+    monkeypatch.setattr(make_synth.time, "sleep", sleeps.append)
+    fetched, refused = make_synth.fetch_fonts([good, dead], tmp_path)
+    assert [e["file"] for e in fetched] == ["good.ttf"]
+    assert (tmp_path / "good.ttf").read_bytes() == payload
+    assert [r["file"] for r in refused] == ["dead.ttf"]
+    assert "--font-dir" in refused[0]["reason"]
+    # Two waits for good.ttf, then the full back-off for dead.ttf.
+    assert sleeps == [2, 5, 2, 5, 10]
