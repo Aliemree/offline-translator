@@ -53,8 +53,10 @@ private val MIN_TOUCH = 48.dp
  * A failed secure connection (TLS or certificate) says to check the device date and time, since a
  * retry on the same clock fails the same way; any other failure shows [status]'s own reason.
  *
- * A list file that is there but does not open ([damaged]) is named as damaged and not used; its
- * action is Try again (a fresh download replaces it) when [canDownload], Delete otherwise.
+ * A list file that is there but does not open ([damaged]) is named as damaged and not used. Delete
+ * is always offered for it, so the space comes back even when no download can succeed; when
+ * [canDownload], Try again sits next to it and asks first like Download, since a fresh download
+ * replaces the file. While no download is offered the download size line is not shown.
  */
 @Composable
 fun WordListSection(
@@ -103,9 +105,12 @@ fun WordListSection(
             status is DownloadStatus.Running ->
               stringResource(R.string.wordlist_progress, (status.fraction * 100).toInt(), size)
             status == DownloadStatus.Queued -> stringResource(R.string.wordlist_progress, 0, size)
+            damaged && !canDownload -> null
             else -> stringResource(R.string.wordlist_size, size)
           }
-        Text(text = stateLine, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.testTag("wordlist-state"))
+        if (stateLine != null) {
+          Text(text = stateLine, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.testTag("wordlist-state"))
+        }
         if (!installed && (status is DownloadStatus.Running || status == DownloadStatus.Queued)) {
           val fraction = (status as? DownloadStatus.Running)?.fraction ?: 0f
           LinearProgressIndicator(progress = { fraction }, modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp))
@@ -133,7 +138,7 @@ fun WordListSection(
         )
         Row(
           modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
-          horizontalArrangement = Arrangement.End,
+          horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
           verticalAlignment = Alignment.CenterVertically,
         ) {
           when {
@@ -145,11 +150,17 @@ fun WordListSection(
               OutlinedButton(onClick = onCancel, modifier = Modifier.heightIn(min = MIN_TOUCH).testTag("wordlist-cancel")) {
                 Text(stringResource(R.string.common_cancel))
               }
-            damaged && !canDownload ->
+            damaged -> {
               OutlinedButton(onClick = { confirmDelete = true }, modifier = Modifier.heightIn(min = MIN_TOUCH).testTag("wordlist-delete")) {
                 Text(stringResource(R.string.a11y_delete))
               }
-            damaged || status is DownloadStatus.Failed ->
+              if (canDownload) {
+                Button(onClick = { confirmDownload = true }, modifier = Modifier.heightIn(min = MIN_TOUCH).testTag("wordlist-download")) {
+                  Text(stringResource(R.string.wordlist_retry))
+                }
+              }
+            }
+            status is DownloadStatus.Failed ->
               Button(onClick = onDownload, modifier = Modifier.heightIn(min = MIN_TOUCH).testTag("wordlist-download")) {
                 Text(stringResource(R.string.wordlist_retry))
               }

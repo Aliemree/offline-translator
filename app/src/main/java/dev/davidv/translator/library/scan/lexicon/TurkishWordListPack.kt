@@ -72,11 +72,12 @@ enum class WordListDisk {
 }
 
 /**
- * The word list the recognizer and the review screen read, opened from [baseDir] on first use and
- * kept in memory while the installed file stays the same. A new download (another modification time)
- * is opened again; a deleted file gives null at once. A file that does not open as a word list also
- * gives null, so recognition goes on without the list, and [diskState] reports it as
- * [WordListDisk.DAMAGED].
+ * The word list the recognizer and the review screen read, opened from [baseDir] on the first lookup
+ * and kept in memory while the installed file stays the same. A new download (another modification
+ * time or size) is opened again; a deleted file gives null at once. A file that does not open as a
+ * word list also gives null, so recognition goes on without the list, and [diskState] reports it as
+ * [WordListDisk.DAMAGED]. That verdict is kept for the file's modification time and size, so a
+ * damaged file is read once, not on every lookup.
  *
  * Callers lease the list with [acquire] and hand it back with [done] (or use [withList]). A list
  * that is replaced, deleted or dropped by [release] is closed as soon as no lease holds it, so its
@@ -88,8 +89,14 @@ class TurkishWordListStore(
   private val open: (String) -> WordListInterface,
   private val sizeBytes: Long = TurkishWordListPack.SIZE_BYTES,
 ) {
+  /** Identifies one installed file: a new download changes at least one of these. */
+  private data class Stamp(
+    val modified: Long,
+    val length: Long,
+  )
+
   private class Handle(
-    val stamp: Long,
+    val stamp: Stamp,
     val list: WordListInterface,
   ) {
     var leases = 0
@@ -97,6 +104,8 @@ class TurkishWordListStore(
   }
 
   private var cached: Handle? = null
+  private var verified: Stamp? = null
+  private var damaged: Stamp? = null
   private val leased = IdentityHashMap<WordListInterface, Handle>()
   private val diskFlow = MutableStateFlow<WordListDisk?>(null)
 
@@ -108,16 +117,47 @@ class TurkishWordListStore(
 
   /**
    * True when the installed list opens and lookups use it. The first check reads the file into
-   * memory, so call it off the main thread.
+   * memory and keeps it there for lookups, so call it off the main thread.
    */
   fun installed(): Boolean = usableBytes() > 0
 
-  /** Checks the disk again for [diskState]; call it off the main thread. */
-  fun refresh(): WordListDisk =
-    synchronized(this) {
-      current()
-      diskFlow.value ?: WordListDisk.ABSENT
+  /**
+   * Checks the disk again for [diskState] and returns the state; call it off the main thread.
+   *
+   * With [verify] false only the file is checked: a file not yet known to be damaged counts as
+   * [WordListDisk.USABLE] until a lookup or a verifying refresh opens it. With [verify] true a file
+   * not yet checked is opened and closed at once, so its verdict is known; the verdict is kept for
+   * the file's modification time and size. Neither leaves a list open in memory.
+   */
+  fun refresh(verify: Boolean = true): WordListDisk {
+    while (true) {
+      val (file, stamp) =
+        synchronized(this) {
+          val file = installedFile() ?: return WordListDisk.ABSENT
+          val stamp = stampOf(file)
+          known(stamp)?.let { return it }
+          if (!verify) return WordListDisk.USABLE.also { diskFlow.value = it }
+          file to stamp
+        }
+      // The file is read outside the lock, so a lookup or a memory trim does not wait for it.
+      val opened =
+        try {
+          (open(file.path) as? AutoCloseable)?.close()
+          true
+        } catch (e: Exception) {
+          Log.w(TAG, "word list did not open: ${e.javaClass.simpleName}")
+          false
+        }
+      synchronized(this) {
+        val now = installedFile() ?: return WordListDisk.ABSENT
+        // A file replaced during the check is checked again.
+        if (stampOf(now) == stamp) {
+          if (opened) verified = stamp else damaged = stamp
+          return (if (opened) WordListDisk.USABLE else WordListDisk.DAMAGED).also { diskFlow.value = it }
+        }
+      }
     }
+  }
 
   /**
    * Size in bytes of the list lookups use, 0 when none is installed or the installed file does not
@@ -175,13 +215,8 @@ class TurkishWordListStore(
 
   /** The opened list for the file on disk now, opening it when needed; updates [diskState]. */
   private fun current(): Handle? {
-    val file = TurkishWordListPack.installed(baseDir(), sizeBytes)
-    if (file == null) {
-      release()
-      diskFlow.value = WordListDisk.ABSENT
-      return null
-    }
-    val stamp = file.lastModified()
+    val file = installedFile() ?: return null
+    val stamp = stampOf(file)
     cached?.let { handle ->
       if (handle.stamp == stamp) {
         diskFlow.value = WordListDisk.USABLE
@@ -189,16 +224,44 @@ class TurkishWordListStore(
       }
     }
     release()
+    if (damaged == stamp) {
+      diskFlow.value = WordListDisk.DAMAGED
+      return null
+    }
     return try {
       Handle(stamp, open(file.path)).also {
         cached = it
+        verified = stamp
         diskFlow.value = WordListDisk.USABLE
       }
     } catch (e: Exception) {
       Log.w(TAG, "word list did not open: ${e.javaClass.simpleName}")
+      damaged = stamp
       diskFlow.value = WordListDisk.DAMAGED
       null
     }
+  }
+
+  /** The installed file, or null after dropping the opened list and reporting [WordListDisk.ABSENT]. */
+  private fun installedFile(): File? =
+    TurkishWordListPack.installed(baseDir(), sizeBytes) ?: run {
+      release()
+      diskFlow.value = WordListDisk.ABSENT
+      null
+    }
+
+  private fun stampOf(file: File) = Stamp(file.lastModified(), file.length())
+
+  /** The verdict already known for [stamp] without reading the file, or null; updates [diskState]. */
+  private fun known(stamp: Stamp): WordListDisk? {
+    val state =
+      when (stamp) {
+        cached?.stamp, verified -> WordListDisk.USABLE
+        damaged -> WordListDisk.DAMAGED
+        else -> return null
+      }
+    diskFlow.value = state
+    return state
   }
 
   private fun retire(handle: Handle) {

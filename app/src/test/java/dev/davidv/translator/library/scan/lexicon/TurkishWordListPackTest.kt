@@ -175,18 +175,56 @@ class TurkishWordListPackTest {
   @Test
   fun storeReportsADamagedListAndGivesNoList() {
     val baseDir = tmp.newFolder("base")
-    File(baseDir, TurkishWordListPack.INSTALL_PATH).apply { parentFile!!.mkdirs() }.writeBytes(payload)
-    val store = TurkishWordListStore({ baseDir }, { _ -> throw IllegalArgumentException("not a word list") }, payload.size.toLong())
+    val file = File(baseDir, TurkishWordListPack.INSTALL_PATH).apply { parentFile!!.mkdirs() }
+    file.writeBytes(payload)
+    var opens = 0
+    val store =
+      TurkishWordListStore({ baseDir }, { _ ->
+        opens++
+        throw IllegalArgumentException("not a word list")
+      }, payload.size.toLong())
     assertEquals(WordListDisk.DAMAGED, store.refresh())
     assertFalse(store.installed())
     assertNull(store.acquire())
     // A list that does not open never marks a page as read with the list.
     assertEquals(0L, store.usableBytes())
     assertEquals(WordListDisk.DAMAGED, store.diskState.value)
+    // The damaged file is read once; later checks use the verdict until the file changes.
+    store.withList { assertNull(it) }
+    assertEquals(WordListDisk.DAMAGED, store.refresh())
+    assertEquals(1, opens)
+    file.setLastModified(file.lastModified() + 5_000)
+    assertNull(store.acquire())
+    assertEquals(2, opens)
   }
 
   @Test
-  fun damagedRowNamesTheDamageAndOffersAFreshDownloadOrDelete() {
+  fun refreshLeavesNoListOpenAndReadsAFileOnce() {
+    val baseDir = tmp.newFolder("base")
+    val opened = mutableListOf<FakeList>()
+    val store = TurkishWordListStore({ baseDir }, { _ -> FakeList().also { opened += it } }, payload.size.toLong())
+    assertEquals(WordListDisk.ABSENT, store.refresh())
+    val file = File(baseDir, TurkishWordListPack.INSTALL_PATH).apply { parentFile!!.mkdirs() }
+    file.writeBytes(payload)
+    // The start-up check only looks at the file.
+    assertEquals(WordListDisk.USABLE, store.refresh(verify = false))
+    assertEquals(0, opened.size)
+    // A verifying check opens the file and closes it at once; the verdict is kept for this file.
+    assertEquals(WordListDisk.USABLE, store.refresh())
+    assertEquals(1, opened.size)
+    assertEquals(1, opened[0].closes)
+    assertEquals(WordListDisk.USABLE, store.refresh())
+    assertEquals(1, opened.size)
+    // The first lookup opens the list for use and keeps it; refresh then reads nothing.
+    store.withList { assertSame(opened[1], it) }
+    assertEquals(WordListDisk.USABLE, store.refresh())
+    assertEquals(2, opened.size)
+    assertEquals(0, opened[1].closes)
+  }
+
+  @Test
+  fun damagedRowOffersDeleteAndAConfirmedFreshDownload() {
+    val size = formatMegabytes(TurkishWordListPack.SIZE_BYTES)
     var canDownload by mutableStateOf(true)
     var downloads = 0
     var deletes = 0
@@ -205,12 +243,23 @@ class TurkishWordListPackTest {
       }
     }
     compose.onNodeWithText(context.getString(R.string.wordlist_damaged)).assertIsDisplayed()
+    // Try again asks first, with the size and the mobile data notice.
     compose.onNodeWithText(context.getString(R.string.wordlist_retry)).performClick()
+    assertEquals(0, downloads)
+    compose.onNodeWithText(context.getString(R.string.home_download_confirm_body, size)).assertIsDisplayed()
+    compose.onNodeWithTag("wordlist-download-confirm").performClick()
     assertEquals(1, downloads)
-    canDownload = false
+    // Delete is offered next to Try again, so a download that keeps failing is no dead end.
     compose.onNodeWithTag("wordlist-delete").performClick()
     compose.onNodeWithTag("wordlist-delete-confirm").performClick()
     assertEquals(1, deletes)
+    // Without a download on offer the row names no download size.
+    canDownload = false
+    compose.onNodeWithText(context.getString(R.string.wordlist_size, size)).assertDoesNotExist()
+    compose.onNodeWithTag("wordlist-download").assertDoesNotExist()
+    compose.onNodeWithTag("wordlist-delete").performClick()
+    compose.onNodeWithTag("wordlist-delete-confirm").performClick()
+    assertEquals(2, deletes)
   }
 
   @Test
