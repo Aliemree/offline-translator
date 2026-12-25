@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -41,12 +42,16 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import dev.davidv.translator.R
+import dev.davidv.translator.ui.components.sheetTopInsets
 
 /** Indent per outline level, so sections sit under their chapter. */
 private val DEPTH_INDENT = 16.dp
 
 /** Rows shown above the current one when the sheet opens, so it does not sit at the very top. */
 private const val ROWS_ABOVE_CURRENT = 2
+
+/** Test tag of the contents sheet itself. */
+internal const val TOC_SHEET_TAG = "reader-toc-sheet"
 
 /**
  * The reader's table of contents as a bottom sheet. An [TocModel.Outline] lists the book's own
@@ -77,7 +82,13 @@ fun TocSheet(
     rememberSaveable(model, saver = LazyListState.Saver) {
       LazyListState(firstVisibleItemIndex = ((current ?: 0) + leading - ROWS_ABOVE_CURRENT).coerceAtLeast(0))
     }
-  ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+  ModalBottomSheet(
+    onDismissRequest = onDismiss,
+    sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+    // A long list opens the sheet to the window's full height; the padding keeps its handle and
+    // title below the status bar.
+    modifier = Modifier.windowInsetsPadding(sheetTopInsets()).testTag(TOC_SHEET_TAG),
+  ) {
     Column(Modifier.fillMaxWidth()) {
       Text(
         stringResource(R.string.reader_toc),

@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -112,7 +113,7 @@ fun LanguageSelectionRow(
     Spacer(modifier = Modifier.weight(1f))
 
     if (onLibrary != null) {
-      IconButton(onClick = onLibrary, modifier = Modifier.size(dimens.languageRowButtonSize)) {
+      IconButton(onClick = onLibrary, modifier = Modifier.minimumInteractiveComponentSize().size(dimens.languageRowButtonSize)) {
         Icon(
           painterResource(id = R.drawable.chrome_reader_mode),
           contentDescription = stringResource(R.string.library_title),
@@ -121,7 +122,7 @@ fun LanguageSelectionRow(
     }
 
     if (onSettings != null) {
-      IconButton(onClick = onSettings, modifier = Modifier.size(dimens.languageRowButtonSize)) {
+      IconButton(onClick = onSettings, modifier = Modifier.minimumInteractiveComponentSize().size(dimens.languageRowButtonSize)) {
         Icon(
           painterResource(id = drawable.second),
           contentDescription = drawable.first,
@@ -141,7 +142,7 @@ fun LanguageSwapButton(
   IconButton(
     onClick = onClick,
     enabled = enabled,
-    modifier = Modifier.size(AppLayout.dimens.languageRowButtonSize),
+    modifier = Modifier.minimumInteractiveComponentSize().size(AppLayout.dimens.languageRowButtonSize),
   ) {
     Icon(
       painterResource(id = R.drawable.compare),

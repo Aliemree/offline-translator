@@ -211,6 +211,30 @@ class TocSheetTest {
   }
 
   @Test
+  fun fullHeightSheetStaysBelowTheStatusBar() {
+    // A long contents list opens the sheet to the full height of the window; its top, with the
+    // drag handle, must stay clear of the status bar at the largest font.
+    val entries = (0 until 200).map { BookOutlineEntry("Uzun bir bölüm başlığı ${it + 1}", it, 0) }
+    composeRule.setContent {
+      ForcedSize(PHONE) {
+        val density = LocalDensity.current
+        CompositionLocalProvider(LocalDensity provides Density(density.density, 2f)) {
+          MaterialTheme {
+            TocSheet(buildToc(entries, pageCount = 200), pageCount = 200, currentPage = 0, onGo = {}, onDismiss = {})
+          }
+        }
+      }
+    }
+    composeRule.waitUntil(TIMEOUT_MS) { hasTag(TOC_SHEET_TAG) }
+    composeRule.waitForIdle()
+    val resources = context.resources
+    val id = resources.getIdentifier("status_bar_height", "dimen", "android")
+    val statusBar = if (id != 0) resources.getDimensionPixelSize(id) else 0
+    val top = composeRule.onNodeWithTag(TOC_SHEET_TAG).fetchSemanticsNode().positionOnScreen.y
+    assertTrue("sheet top $top under the status bar ($statusBar px)", top >= statusBar - 1)
+  }
+
+  @Test
   fun hugeOutlineFromTheBookOpensInTheReader() {
     val outline = (0 until 2_000).map { Entry("Kısım ${it + 1}", it / 4) }
     val book = importBook(500, outline)

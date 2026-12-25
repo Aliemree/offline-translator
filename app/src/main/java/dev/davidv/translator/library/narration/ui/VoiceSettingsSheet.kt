@@ -5,17 +5,11 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.WindowInsetsSides
-import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
-import androidx.compose.foundation.layout.statusBars
-import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
@@ -45,7 +39,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -54,11 +47,10 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
-import androidx.core.view.ViewCompat
-import androidx.core.view.WindowInsetsCompat
 import dev.davidv.translator.R
 import dev.davidv.translator.library.narration.ReadMode
 import dev.davidv.translator.quantizePlaybackSpeed
+import dev.davidv.translator.ui.components.sheetTopInsets
 import java.text.NumberFormat
 
 /**
@@ -97,13 +89,11 @@ fun VoiceSettingsSheet(
   // The sheet is its own edge-to-edge window and would otherwise grow under the status bar in a
   // short landscape window; the padding keeps it below the status bar and any top cutout, and the
   // content's own insets keep the last control above the navigation bar. Before Android 15 the
-  // sheet's window can report no status bar inset although the bar covers it, so the host
-  // window's status bar height is a lower bound.
-  val hostTop = hostTopInsetPx()
+  // sheet's window can report no status bar inset although the bar covers it; see sheetTopInsets.
   ModalBottomSheet(
     onDismissRequest = onDismiss,
     sheetState = sheetState,
-    modifier = Modifier.windowInsetsPadding(SheetTopInsets.union(WindowInsets(top = hostTop))).testTag("voice-sheet"),
+    modifier = Modifier.windowInsetsPadding(sheetTopInsets()).testTag("voice-sheet"),
   ) {
     Column(
       modifier =
@@ -425,17 +415,6 @@ private fun genderText(gender: VoiceGender): Int =
     VoiceGender.FEMALE -> R.string.voice_gender_female
     VoiceGender.MALE -> R.string.voice_gender_male
   }
-
-/** The status bar and top cutout height of the window hosting the sheet, in pixels. */
-@Composable
-private fun hostTopInsetPx(): Int {
-  val view = LocalView.current
-  val insets = ViewCompat.getRootWindowInsets(view) ?: return 0
-  return insets.getInsets(WindowInsetsCompat.Type.statusBars() or WindowInsetsCompat.Type.displayCutout()).top
-}
-
-private val SheetTopInsets: WindowInsets
-  @Composable get() = WindowInsets.statusBars.union(WindowInsets.displayCutout).only(WindowInsetsSides.Top)
 
 private val ROW_HEIGHT = 56.dp
 private const val DISABLED_ALPHA = 0.38f

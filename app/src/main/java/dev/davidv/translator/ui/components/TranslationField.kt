@@ -43,6 +43,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -358,42 +359,39 @@ fun SpeechPlaybackButton(
     }
 
   val dimens = AppLayout.dimens
+  // The drawn button keeps the card's tool size; the layout reserves 48 dp around it, so the
+  // touch area meets the minimum without moving the icon.
   Box(
     modifier =
       modifier
-        .size(dimens.toolButtonSize),
-  ) {
-    Box(
-      modifier =
-        Modifier
-          .matchParentSize()
-          .clip(RoundedCornerShape(12.dp))
-          .background(
-            if (active) MaterialTheme.colorScheme.primary.copy(alpha = 0.14f) else Color.Transparent,
-          ).combinedClickable(
-            onClick = onSpeak,
-            onLongClick = {
-              showSpeechOptions = true
-            },
-          ).semantics {
-            this.contentDescription = contentDescription
+        .minimumInteractiveComponentSize()
+        .size(dimens.toolButtonSize)
+        .clip(RoundedCornerShape(12.dp))
+        .background(
+          if (active) MaterialTheme.colorScheme.primary.copy(alpha = 0.14f) else Color.Transparent,
+        ).combinedClickable(
+          onClick = onSpeak,
+          onLongClick = {
+            showSpeechOptions = true
           },
-      contentAlignment = Alignment.Center,
-    ) {
-      if (isAudioLoading && !isAudioPlaying) {
-        CircularProgressIndicator(
-          modifier = Modifier.size(20.dp),
-          strokeWidth = 2.dp,
-          color = tint,
-        )
-      } else {
-        Icon(
-          painter = painterResource(id = if (isAudioPlaying) R.drawable.stop else R.drawable.volume_up),
-          contentDescription = null,
-          tint = tint,
-          modifier = Modifier.size(dimens.toolIconSize),
-        )
-      }
+        ).semantics {
+          this.contentDescription = contentDescription
+        },
+    contentAlignment = Alignment.Center,
+  ) {
+    if (isAudioLoading && !isAudioPlaying) {
+      CircularProgressIndicator(
+        modifier = Modifier.size(20.dp),
+        strokeWidth = 2.dp,
+        color = tint,
+      )
+    } else {
+      Icon(
+        painter = painterResource(id = if (isAudioPlaying) R.drawable.stop else R.drawable.volume_up),
+        contentDescription = null,
+        tint = tint,
+        modifier = Modifier.size(dimens.toolIconSize),
+      )
     }
 
     DropdownMenu(

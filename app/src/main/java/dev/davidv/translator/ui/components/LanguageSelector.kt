@@ -34,6 +34,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -92,6 +93,7 @@ fun LanguageSelector(
     Text(
       modifier =
         Modifier
+          .minimumInteractiveComponentSize()
           .then(if (marquee) Modifier.basicMarquee() else Modifier)
           .clip(RoundedCornerShape(10.dp))
           .clickable(

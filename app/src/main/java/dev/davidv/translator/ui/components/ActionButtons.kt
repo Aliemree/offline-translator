@@ -37,6 +37,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
@@ -231,7 +232,7 @@ fun ActionPillButton(
       IconButton(
         onClick = onClick,
         enabled = enabled,
-        modifier = Modifier.size(36.dp),
+        modifier = Modifier.minimumInteractiveComponentSize().size(36.dp),
       ) {
         Icon(
           painterResource(id = iconRes),
@@ -244,7 +245,7 @@ fun ActionPillButton(
     IconButton(
       onClick = onClick,
       enabled = enabled,
-      modifier = modifier.size(36.dp),
+      modifier = modifier.minimumInteractiveComponentSize().size(36.dp),
     ) {
       Icon(
         painterResource(id = iconRes),
@@ -286,6 +287,7 @@ fun ToolIconButton(
   Box(
     modifier =
       modifier
+        .minimumInteractiveComponentSize()
         .size(dimens.toolButtonSize)
         .clip(RoundedCornerShape(12.dp))
         .background(background)

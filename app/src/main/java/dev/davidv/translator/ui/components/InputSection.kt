@@ -18,8 +18,7 @@
 package dev.davidv.translator.ui.components
 
 import android.view.accessibility.AccessibilityNodeInfo
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -37,6 +36,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -257,11 +257,11 @@ fun InputSection(
                 .fillMaxWidth()
                 .weight(1f, fill = true)
                 .verticalScroll(rememberScrollState())
-                .clickable(
-                  interactionSource = remember { MutableInteractionSource() },
-                  indication = null,
-                  enabled = !inputDictMode,
-                ) { focusController.focus() },
+                // A tap on the empty space under the text focuses the field. It is a touch
+                // shortcut only: the field itself is what a screen reader reaches and names.
+                .pointerInput(inputDictMode) {
+                  detectTapGestures { if (!inputDictMode) focusController.focus() }
+                },
           ) {
             StyledTextField(
               text = input,

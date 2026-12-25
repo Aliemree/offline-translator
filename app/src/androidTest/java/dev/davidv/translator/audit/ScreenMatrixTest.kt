@@ -13,7 +13,6 @@ import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
-import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.unit.IntSize
@@ -28,7 +27,6 @@ import org.junit.AfterClass
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
-import org.junit.rules.ExternalResource
 import org.junit.rules.RuleChain
 import org.junit.runner.RunWith
 import org.junit.runners.Parameterized
@@ -94,7 +92,7 @@ class ScreenMatrixTest(
       try {
         compose.runOnIdle { current = screen }
         compose.waitForIdle()
-        prepare(screen)
+        driver.prepare(screen)
         SystemClock.sleep(SETTLE_MS)
         compose.waitForIdle()
         screenshot(File(auditDir(), "$name.png"))
@@ -120,46 +118,9 @@ class ScreenMatrixTest(
     return out
   }
 
-  /** Opens the dialog or sheet [screen] is about and waits for slow content. */
-  private fun prepare(screen: AuditScreen) {
-    when (screen) {
-      AuditScreen.READER_PAGE -> waitForTag("reader-page-indicator")
-      AuditScreen.READER_TOC -> {
-        waitForTag("reader-page-indicator")
-        clickMaybeInOverflow("reader-toc-button")
-        waitForTag("reader-toc")
-      }
-      AuditScreen.READER_GO_TO_PAGE -> {
-        waitForTag("reader-page-indicator")
-        compose.onNode(hasTestTag("reader-page-indicator")).performClick()
-        waitForTag("reader-goto")
-      }
-      AuditScreen.READER_BOOKMARKS -> {
-        waitForTag("reader-page-indicator")
-        clickMaybeInOverflow("reader-bookmarks")
-        waitForTag("reader-bookmarks-list")
-      }
-      AuditScreen.SETTINGS_ADVANCED -> {
-        compose.onNode(hasTestTag(SETTINGS_ADVANCED_HEADER_TAG)).performScrollTo().performClick()
-      }
-      AuditScreen.SCAN_EDITOR -> waitForTag("editor-make-pdf")
-      AuditScreen.SCAN_CAPTURE -> waitForTag("scan-shutter")
-      else -> Unit
-    }
-  }
+  private val driver = AuditDriver(compose)
 
-  private fun clickMaybeInOverflow(tag: String) {
-    compose.waitUntil(TIMEOUT_MS) { has(tag) || has("reader-overflow") }
-    if (!has(tag)) {
-      compose.onNode(hasTestTag("reader-overflow")).performClick()
-      waitForTag(tag)
-    }
-    compose.onNode(hasTestTag(tag)).performClick()
-  }
-
-  private fun waitForTag(tag: String) = compose.waitUntil(TIMEOUT_MS) { has(tag) }
-
-  private fun has(tag: String): Boolean = compose.onAllNodes(hasTestTag(tag), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+  private fun has(tag: String): Boolean = driver.has(tag)
 
   private fun check(screen: AuditScreen): List<Pair<Check, String>> {
     val activity = compose.activity
@@ -254,52 +215,14 @@ class ScreenMatrixTest(
     bitmap.recycle()
   }
 
-  /**
-   * Sets the display to [window] and the font scale to [scale] before the activity starts, and
-   * waits until the app's configuration has them.
-   */
-  private class DisplayRule(
-    private val window: AuditWindow,
-    private val scale: Float,
-  ) : ExternalResource() {
-    override fun before() {
-      saveOriginalFontScale()
-      shell("wm size ${window.widthPx}x${window.heightPx}")
-      shell("wm density ${window.densityDpi}")
-      shell("settings put system font_scale $scale")
-      val resources =
-        InstrumentationRegistry
-          .getInstrumentation()
-          .targetContext.applicationContext.resources
-      val deadline = SystemClock.uptimeMillis() + CONFIG_TIMEOUT_MS
-      while (SystemClock.uptimeMillis() < deadline) {
-        val config = resources.configuration
-        if (config.densityDpi == window.densityDpi && kotlin.math.abs(config.fontScale - scale) < 0.01f) break
-        SystemClock.sleep(POLL_MS)
-      }
-      SystemClock.sleep(SETTLE_MS)
-    }
-  }
-
   companion object {
     private const val TAG = "ScreenMatrixTest"
     private const val FINDINGS = "findings.txt"
-    private const val TIMEOUT_MS = 20_000L
-    private const val CONFIG_TIMEOUT_MS = 15_000L
-    private const val POLL_MS = 100L
-    private const val SETTLE_MS = 600L
+    private const val SETTLE_MS = AuditDisplay.SETTLE_MS
     private const val MIN_SHOWN = 0.9f
     private val results = mutableMapOf<String, List<Pair<Check, String>>>()
-    private var originalFontScale: String? = null
 
-    private fun args() = InstrumentationRegistry.getArguments()
-
-    private fun listArg(name: String): List<String>? =
-      args()
-        .getString(name)
-        ?.split(',')
-        ?.map { it.trim() }
-        ?.filter { it.isNotEmpty() }
+    private fun listArg(name: String): List<String>? = AuditDriver.listArg(name)
 
     @JvmStatic
     @Parameterized.Parameters(name = "{0}-{1}")
@@ -310,33 +233,14 @@ class ScreenMatrixTest(
       return windows.flatMap { w -> scales.map { s -> arrayOf<Any>(w, s) } }
     }
 
-    private fun screens(): List<AuditScreen> {
-      val names = listArg("auditScreens")
-      return AuditScreen.entries.filter { it.pending == null && (names == null || it.name in names) }
-    }
+    private fun screens(): List<AuditScreen> = AuditDriver.screens()
 
-    fun auditDir(): File =
-      File(
-        InstrumentationRegistry.getInstrumentation().targetContext.filesDir,
-        "audit",
-      ).apply { mkdirs() }
-
-    private fun shell(command: String): String {
-      val pfd = InstrumentationRegistry.getInstrumentation().uiAutomation.executeShellCommand(command)
-      return android.os.ParcelFileDescriptor.AutoCloseInputStream(pfd).use { it.readBytes().decodeToString() }
-    }
-
-    private fun saveOriginalFontScale() {
-      if (originalFontScale == null) originalFontScale = shell("settings get system font_scale").trim()
-    }
+    fun auditDir(): File = AuditDriver.auditDir()
 
     @AfterClass
     @JvmStatic
     fun restoreDisplay() {
-      shell("wm size reset")
-      shell("wm density reset")
-      val font = originalFontScale?.takeIf { it.toFloatOrNull() != null } ?: "1.0"
-      shell("settings put system font_scale $font")
+      AuditDisplay.restore()
       AuditFixtures.closeIfOpen()
       val waiting = AuditScreen.entries.filter { it.pending != null }
       File(auditDir(), FINDINGS).appendText(

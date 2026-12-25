@@ -10,6 +10,8 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.isTraversalGroup
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
@@ -34,6 +36,9 @@ private val DIVIDER_WIDTH = 1.dp
  * The page is always the first child and is never removed, only given a zero size while hidden,
  * so its zoom and scroll position survive switching modes and rotating between the two
  * arrangements. A zero-size page composes no page content, so it renders nothing.
+ *
+ * Each panel is a traversal group, so a screen reader reads the whole page panel before the text
+ * panel instead of going across both panels line by line.
  */
 @Composable
 fun ReaderLayout(
@@ -49,12 +54,12 @@ fun ReaderLayout(
     val dividerColor = MaterialTheme.colorScheme.outlineVariant
     Layout(
       content = {
-        Box(if (showOriginal) Modifier.testTag("reader-original") else Modifier) {
+        Box((if (showOriginal) Modifier.testTag("reader-original") else Modifier).semantics { isTraversalGroup = true }) {
           original(Modifier.fillMaxSize())
         }
         if (showPane) {
           Box(
-            Modifier.testTag("reader-pane").drawBehind {
+            Modifier.testTag("reader-pane").semantics { isTraversalGroup = true }.drawBehind {
               if (!showOriginal) return@drawBehind
               val stroke = DIVIDER_WIDTH.toPx()
               if (row) {

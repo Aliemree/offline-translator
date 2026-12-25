@@ -109,21 +109,14 @@ val ACCEPTED_FINDINGS =
       "\"Fransızca\" taşıyor",
       listOf(AuditWindow.PHONE_LANDSCAPE),
       AUDIT_FONT_SCALES,
-      "Upstream çevirmen: yatay telefonda giriş kartı kısa kalır; erişilebilirlik görevinde ele alınır.",
+      "Upstream çevirmen: yatay telefonda (360 dp yükseklik) giriş kartı algılanan dil önerisine yer bırakmaz; düzen yeniden tasarlanmadan düzelmez.",
     ),
     AcceptedFinding(
       AuditScreen.TRANSLATOR,
       "\"Şu dilden çevir\" taşıyor",
       listOf(AuditWindow.PHONE_LANDSCAPE),
       AUDIT_FONT_SCALES,
-      "Upstream çevirmen: yatay telefonda giriş kartı kısa kalır; erişilebilirlik görevinde ele alınır.",
-    ),
-    AcceptedFinding(
-      AuditScreen.TRANSLATOR,
-      "eylem kesik: düğüm",
-      listOf(AuditWindow.PHONE_PORTRAIT, AuditWindow.TABLET_LANDSCAPE),
-      listOf(2.0f),
-      "Upstream çevirmen: büyük yazıda giriş alanı kartın içinde kesilir; erişilebilirlik görevinde ele alınır.",
+      "Upstream çevirmen: yatay telefonda (360 dp yükseklik) giriş kartı algılanan dil önerisine yer bırakmaz; düzen yeniden tasarlanmadan düzelmez.",
     ),
     AcceptedFinding(
       AuditScreen.TRANSLATOR,
