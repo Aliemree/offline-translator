@@ -123,8 +123,11 @@ class AidlTranslationServiceInstrumentedTest {
         .executeShellCommandRwe("am start-service -n ${component.flattenToString()}")
     stdin.close()
     val output = listOf(stdout, stderr).joinToString("\n") { read(it) }
-    // The refusal wording is not an API contract; any of these marks a rejected start.
-    val refused = listOf("not exported", "SecurityException", "Error").any { output.contains(it, ignoreCase = true) }
+    // `am start-service` prints "Starting service" before every attempt and adds an "Error:" line
+    // only when the start is rejected; the rest of the wording is not an API contract.
+    val refused =
+      output.lines().any { it.trimStart().startsWith("Error:") } ||
+        listOf("not exported", "SecurityException").any { output.contains(it, ignoreCase = true) }
     assertTrue(output, refused)
   }
 

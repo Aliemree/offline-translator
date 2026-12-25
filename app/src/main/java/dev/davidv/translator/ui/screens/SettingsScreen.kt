@@ -66,6 +66,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -85,6 +86,9 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import dev.davidv.translator.AdvancedComponents
 import dev.davidv.translator.AppSettings
 import dev.davidv.translator.BackgroundMode
@@ -397,6 +401,7 @@ const val SETTINGS_ADVANCED_HEADER_TAG = "settings-advanced-header"
 const val SETTINGS_UPSTREAM_EXTRAS_TAG = "settings-upstream-extras"
 const val SETTINGS_SCREEN_TILE_SWITCH_TAG = "settings-screen-tile-switch"
 const val SETTINGS_ASSISTANT_SWITCH_TAG = "settings-assistant-switch"
+const val SETTINGS_ASSISTANT_ROLE_NOTE_TAG = "settings-assistant-role-note"
 const val SETTINGS_BROWSER_SWITCH_TAG = "settings-browser-switch"
 const val SETTINGS_HTTP_SERVER_SWITCH_TAG = "settings-http-server-switch"
 
@@ -545,6 +550,45 @@ private fun UpstreamExtras(
       onCheckedChange = { checked -> onSettingsChange { it.copy(assistantEnabled = checked) } },
       modifier = Modifier.testTag(SETTINGS_ASSISTANT_SWITCH_TAG),
     )
+    // Turning the switch off removes the assistant components. Android may then move the role on
+    // by itself a moment later, or keep it with the app until another assistant is chosen, in which
+    // case a long press on Home does nothing. The note points to the only way out, the system's
+    // assistant setting; the role is re-read for a few seconds after the switch changes so the note
+    // never stays up after Android has already moved the role.
+    var assistantRoleHeld by remember { mutableStateOf(assistantRoleHeldByApp(context)) }
+    LaunchedEffect(settings.assistantEnabled) {
+      repeat(ASSISTANT_ROLE_RECHECKS) {
+        assistantRoleHeld = assistantRoleHeldByApp(context)
+        delay(ASSISTANT_ROLE_RECHECK_MS)
+      }
+      assistantRoleHeld = assistantRoleHeldByApp(context)
+    }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+      val observer =
+        LifecycleEventObserver { _, event ->
+          if (event == Lifecycle.Event.ON_RESUME) assistantRoleHeld = assistantRoleHeldByApp(context)
+        }
+      lifecycleOwner.lifecycle.addObserver(observer)
+      onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+    if (!settings.assistantEnabled && assistantRoleHeld) {
+      Row(
+        modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).testTag(SETTINGS_ASSISTANT_ROLE_NOTE_TAG),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        Text(
+          text = stringResource(R.string.settings_assistant_role_still_held),
+          style = MaterialTheme.typography.bodyMedium,
+          color = MaterialTheme.colorScheme.onSurface,
+          modifier = Modifier.weight(1f),
+        )
+        TextButton(onClick = { openAssistantSettings(context) }, modifier = Modifier.heightIn(min = 48.dp)) {
+          Text(stringResource(R.string.common_manage))
+        }
+      }
+    }
     // The shortcut and its action only matter once the assistant components exist.
     if (settings.assistantEnabled) {
       Row(
@@ -1121,11 +1165,20 @@ fun SettingsScreen(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
           ) {
-            Text(
-              text = stringResource(R.string.settings_advanced),
-              style = MaterialTheme.typography.headlineSmall,
-              color = MaterialTheme.colorScheme.primary,
-            )
+            // The subtitle names what sits inside, so a reader looking for the web translator
+            // or the screen tile knows to open this card.
+            Column(modifier = Modifier.weight(1f)) {
+              Text(
+                text = stringResource(R.string.settings_advanced),
+                style = MaterialTheme.typography.headlineSmall,
+                color = MaterialTheme.colorScheme.primary,
+              )
+              Text(
+                text = stringResource(R.string.settings_advanced_contents),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+              )
+            }
 
             Icon(
               painter =
@@ -1864,6 +1917,29 @@ private fun assistantRoleRequest(context: Context): Intent? {
   return roleManager.createRequestRoleIntent(RoleManager.ROLE_ASSISTANT)
 }
 
+/** Whether Android currently gives the assistant role to this app. */
+private fun assistantRoleHeldByApp(context: Context): Boolean {
+  val roleHeld =
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+      context.getSystemService(RoleManager::class.java)?.let { roles ->
+        roles.isRoleAvailable(RoleManager.ROLE_ASSISTANT) && roles.isRoleHeld(RoleManager.ROLE_ASSISTANT)
+      }
+    } else {
+      null
+    }
+  return assistantHeldBy(context.packageName, roleHeld, getConfiguredAssistant(context))
+}
+
+/**
+ * Decides who holds the assistant: the role manager's answer when it gives one (API 29+),
+ * otherwise the package of the component stored in the secure "assistant" setting.
+ */
+internal fun assistantHeldBy(
+  packageName: String,
+  roleHeld: Boolean?,
+  configuredAssistant: String?,
+): Boolean = roleHeld ?: (configuredAssistant?.substringBefore('/') == packageName)
+
 private fun getConfiguredAssistant(context: Context): String? =
   Settings.Secure
     .getString(context.contentResolver, ASSISTANT_SETTING)
@@ -1886,6 +1962,8 @@ private fun openAssistantSettings(context: Context) {
 }
 
 private const val ASSISTANT_SETTING = "assistant"
+private const val ASSISTANT_ROLE_RECHECKS = 10
+private const val ASSISTANT_ROLE_RECHECK_MS = 1_000L
 
 const val SETTINGS_LICENSES_ROW_TAG = "settings-licenses"
 

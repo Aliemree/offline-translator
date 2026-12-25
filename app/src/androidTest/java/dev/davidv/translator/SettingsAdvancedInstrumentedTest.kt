@@ -110,7 +110,9 @@ class SettingsAdvancedInstrumentedTest {
   fun upstreamExtrasOnlyUnderAdvanced() {
     showSettings()
 
-    listOf("HTTP", "Asistan", "Web", "Ekran çevirisi", "Tarayıcı olarak kaydet").forEach { text ->
+    // The closed header names its contents in a subtitle; the controls themselves stay hidden.
+    assertTrue(textCount("Web çevirmeni, ekran çevirisi, asistan, sunucu") == 1)
+    listOf("HTTP", "Asistan olarak kullan", "Ekran çevirisi kutucuğu", "Tarayıcı olarak kaydet").forEach { text ->
       assertTrue("'$text' is visible while Gelişmiş is closed", textCount(text) == 0)
     }
     assertTrue(compose.onAllNodesWithTag(SETTINGS_UPSTREAM_EXTRAS_TAG).fetchSemanticsNodes().isEmpty())
