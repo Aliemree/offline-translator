@@ -769,3 +769,41 @@ def test_gaf_spelling_not_folded_into_closed_class_kaf_word():
 def test_harmony_empty_when_variants_disagree():
     assert ms.harmony("de,da") == ""
     assert ms.harmony("ile,ilen") == "FRONT"
+
+
+def test_langid_model_ships_with_its_scale_and_training_sources(tmp_path):
+    """`--langid` copies the language model into the build input, lists it
+    in `extraFiles` with the scale from the builder's summary, and names its
+    training text in the pack's sources, attribution and SOURCES.txt."""
+    model_dir = tmp_path / "model"
+    model_dir.mkdir()
+    model = model_dir / "langid.bin"
+    model.write_bytes(b"OTAI" + bytes(20))
+    (model_dir / "langid.bin.json").write_text(json.dumps({"langidScale": 0.125}), encoding="utf-8")
+    training = [{"id": "wikipedia-fa", "title": "Vikipedi (fa), rastgele madde girişleri",
+                 "license": "CC-BY-SA-4.0", "url": "https://fa.wikipedia.org",
+                 "sha256": "ab" * 32, "attribution": "Wikipedia contributors (fa), CC BY-SA 4.0."}]
+    wikt = [{"arabic": "کتاب", "latin": "kitâb", "gloss": "kitap", "origin": "AR"}]
+    result = merge(wiktionary=wikt)
+    sources = json.loads((TOOLS / "sources.json").read_text(encoding="utf-8"))
+    out = tmp_path / "out"
+    ms.write_build_input(result, sources, out, created="2026-12-25", suffixes=TOOLS / "suffixes.tsv",
+                         langid=model, langid_sources=training)
+    pack = json.loads((out / "sources.json").read_text(encoding="utf-8"))
+    assert "langid.bin" in pack["extraFiles"]
+    assert (out / "langid.bin").read_bytes() == model.read_bytes()
+    assert pack["langidScale"] == 0.125
+    assert any(s["name"] == training[0]["title"] for s in pack["sources"])
+    assert "Wikipedia contributors (fa)" in pack["attribution"]
+    text = (out / "LICENSES/SOURCES.txt").read_text(encoding="utf-8")
+    assert "langid.bin" in text and training[0]["title"] in text
+
+
+def test_no_langid_means_no_model_entry(tmp_path):
+    wikt = [{"arabic": "کتاب", "latin": "kitâb", "gloss": "kitap", "origin": "AR"}]
+    result = merge(wiktionary=wikt)
+    sources = json.loads((TOOLS / "sources.json").read_text(encoding="utf-8"))
+    ms.write_build_input(result, sources, tmp_path, created="2026-12-25", suffixes=TOOLS / "suffixes.tsv")
+    pack = json.loads((tmp_path / "sources.json").read_text(encoding="utf-8"))
+    assert "langid.bin" not in pack["extraFiles"]
+    assert "langidScale" not in pack

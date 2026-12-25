@@ -5,7 +5,7 @@ Usage:
                    [--fallback pairs.tsv] [--latoc-freq counts.tsv] [--o2t o2t.tsv]
                    [--kamus kamus.tsv] [--redhouse-unverified]
                    [--holdout-seed 24] [--holdout 2000] [--holdout-source redhouse|wiktionary]
-                   [--created YYYY-MM-DD]
+                   [--created YYYY-MM-DD] [--langid langid.bin --langid-sources training.json]
                    --out DIR
 
 Inputs (UTF-8, tab-separated, header line):
@@ -528,17 +528,28 @@ def merge(
     return MergeResult(entries=entries, phrases=phrases, holdout=holdout_rows, counts=counts)
 
 
-def write_build_input(result: MergeResult, sources: dict, out: Path, created: str, suffixes: Path) -> dict:
+def write_build_input(result: MergeResult, sources: dict, out: Path, created: str, suffixes: Path,
+                      langid: Path | None = None, langid_sources: list[dict] | None = None) -> dict:
     """Writes `entries.tsv`, `phrases.tsv`, `suffixes.tsv`, `sources.json`,
     `LICENSES/` and `s5a.tsv` (read by evaluation only; the builder takes
     only the files `sources.json` names) into `out`. Returns the pack
-    `sources.json` content."""
+    `sources.json` content.
+
+    `langid`: the language model built by `ota_langid_build`; it is copied
+    as `langid.bin`, and `langidScale` comes from the summary the builder
+    wrote beside it (`<langid>.json`). `langid_sources` (catalog records:
+    title, license, url, sha256, attribution) name its training text; they
+    join the pack's sources, attribution and SOURCES.txt, so the model
+    carries the attribution of the text its statistics come from."""
     out.mkdir(parents=True, exist_ok=True)
     catalog = {s["id"]: s for s in sources["sources"]}
     catalog.setdefault(CLOSED, own_data_record(CLOSED, TOOLS / "closed_class.tsv", "closed-class list"))
     catalog[SUFFIXES] = own_data_record(SUFFIXES, Path(suffixes), "suffix table")
     used = sorted({s for e in result.entries + result.phrases for s in e.source_ids} | {SUFFIXES},
                   key=lambda s: (TIER[s], s))
+    model_sources = list(langid_sources or []) if langid else []
+    for rec in model_sources:
+        catalog[rec["id"]] = rec
     missing = [s for s in used if s not in catalog]
     if missing:
         raise SystemExit(f"sources.json has no record for {missing}")
@@ -562,7 +573,8 @@ def write_build_input(result: MergeResult, sources: dict, out: Path, created: st
     write_tsv(out / "s5a.tsv", ["arabic", "latin", "latin_scholarly", "page"],
                [[r["arabic"], r["latin"], r.get("latin_scholarly", ""), r.get("page", "")] for r in result.holdout])
 
-    licence = pack_licence([catalog[s]["license"] for s in used])
+    listed = used + [rec["id"] for rec in model_sources]
+    licence = pack_licence([catalog[s]["license"] for s in listed])
     share_alike = licence == "CC-BY-SA-4.0"
     lic_dir = out / "LICENSES"
     if lic_dir.exists():
@@ -570,14 +582,21 @@ def write_build_input(result: MergeResult, sources: dict, out: Path, created: st
     lic_dir.mkdir()
     lines = ["Ottoman lexicon pack (ota_lex_v1): sources and licences", "", f"Pack licence: {licence}", ""]
     attributions = []
-    for s in used:
-        rec = catalog[s]
-        lines += [f"- {rec['title']}", f"  licence: {rec['license']}", f"  url: {rec['url']}",
-                  f"  sha256: {rec['sha256']}"]
+    def describe(rec: dict) -> None:
+        lines.extend([f"- {rec['title']}", f"  licence: {rec['license']}", f"  url: {rec['url']}",
+                      f"  sha256: {rec['sha256']}"])
         if rec.get("attribution"):
             lines.append(f"  attribution: {rec['attribution']}")
             attributions.append(rec["attribution"])
         lines.append("")
+
+    for s in used:
+        describe(catalog[s])
+    if model_sources:
+        lines += ["Training text of the language model langid.bin (the file holds",
+                  "character n-gram statistics, no text):", ""]
+        for rec in model_sources:
+            describe(rec)
     lines += [
         "OkumaHane's own data in this pack (suffixes.tsv and the closed-class",
         f"rows of entries.tsv): OkumaHane contributors, licensed {OWN_DATA_LICENCE}",
@@ -588,7 +607,7 @@ def write_build_input(result: MergeResult, sources: dict, out: Path, created: st
     (lic_dir / "SOURCES.txt").write_text("\n".join(lines), encoding="utf-8")
     extra = ["LICENSES/SOURCES.txt"]
     if share_alike:
-        sa_titles = [catalog[s]["title"] for s in used if catalog[s]["license"].startswith("CC-BY-SA")]
+        sa_titles = [catalog[s]["title"] for s in listed if catalog[s]["license"].startswith("CC-BY-SA")]
         (lic_dir / "CC-BY-SA-4.0.txt").write_text(
             "This pack is licensed under the Creative Commons Attribution-ShareAlike 4.0\n"
             "International License: https://creativecommons.org/licenses/by-sa/4.0/legalcode\n\n"
@@ -611,10 +630,17 @@ def write_build_input(result: MergeResult, sources: dict, out: Path, created: st
         "sources": [
             {"name": catalog[s]["title"], "license": catalog[s]["license"],
              "url": catalog[s]["url"], "sha256": catalog[s]["sha256"]}
-            for s in used
+            for s in listed
         ],
         "extraFiles": sorted(extra),
     }
+    if langid:
+        summary = json.loads(Path(f"{langid}.json").read_text(encoding="utf-8"))
+        shutil.copyfile(langid, out / "langid.bin")
+        pack["extraFiles"] = sorted(extra + ["langid.bin"])
+        pack["langidScale"] = summary["langidScale"]
+    elif (out / "langid.bin").exists():
+        (out / "langid.bin").unlink()
     (out / "sources.json").write_text(json.dumps(pack, ensure_ascii=False, indent=2, sort_keys=True) + "\n",
                                       encoding="utf-8")
     (out / "merge_counts.json").write_text(json.dumps(result.counts, indent=2, sort_keys=True) + "\n",
@@ -683,6 +709,8 @@ def main(argv: list[str]) -> int:
     p.add_argument("--created", default="1970-01-01")
     p.add_argument("--sources", default=str(TOOLS / "sources.json"))
     p.add_argument("--suffixes", default=str(TOOLS / "suffixes.tsv"))
+    p.add_argument("--langid", help="langid.bin from ota_langid_build (its summary <langid>.json beside it)")
+    p.add_argument("--langid-sources", help="JSON list of catalog records naming the model's training text")
     p.add_argument("--out", required=True)
     a = p.parse_args(argv)
     o2t: dict[str, list[str]] = {}
@@ -703,7 +731,9 @@ def main(argv: list[str]) -> int:
     )
     sources = json.loads(Path(a.sources).read_text(encoding="utf-8"))
     sources["sources"].append(closed_class_record(Path(a.closed_class)))
-    write_build_input(result, sources, Path(a.out), a.created, Path(a.suffixes))
+    langid_sources = json.loads(Path(a.langid_sources).read_text(encoding="utf-8")) if a.langid_sources else None
+    write_build_input(result, sources, Path(a.out), a.created, Path(a.suffixes),
+                      langid=Path(a.langid) if a.langid else None, langid_sources=langid_sources)
     print(json.dumps(result.counts, indent=2, sort_keys=True))
     return 0
 
