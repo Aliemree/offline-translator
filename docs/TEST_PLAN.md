@@ -145,3 +145,10 @@ Her madde bekliyor. Emülatör sonuçları cihaz kanıtı değildir. Sonuçlar `
 - [ ] İnceleme akıcılığı: 20+ işaretli sayfada Sonraki işaret / Doğru gecikmesi — bekliyor
 - [ ] Metin PDF'i: cihazda hangi yazı tipi seçildi (Roboto / RobotoStatic / Noto), PDF boyutu, Samsung Notes ve Drive'da metin seçimi — bekliyor
 - [ ] PDF'i güncelle: 20 sayfalık kitapta süre ve tepe bellek; okuyucu aynı sayfada yeniden açılır — bekliyor
+
+## TE Task 19 Canlı önizleme — Galaxy Tab A9 kontrol listesi (her biri bekliyor)
+- [ ] Canlı çerçeve gerçek sayfanın kenarına oturuyor mu (dikey ve yatay; döndürme kilidi açık ve kapalı) — bekliyor
+- [ ] `ScanBenchActivity` canlı satırları: medyan ≤ 150 ms; 10 dk tarayıcı açıkken PSS düz kalıyor — bekliyor
+- [ ] Pil ve ısı: tarayıcı 10 dk açık, canlı çerçeve çalışırken pil düşüşü ve cihaz sıcaklığı — bekliyor
+- [ ] Otomatik çekim: elde tutulan sayfa 1 sn sabitken çekilir; aynı sayfa ikinci kez çekilmez; sayfa çevrilince 2 sn sonra yeni sayfa çekilir — bekliyor
+- [ ] Çizgili kâğıt ayarı: çizgili defter sayfası ayar açık ve kapalı okunur; çizgiler kelime sanılmıyor — bekliyor
