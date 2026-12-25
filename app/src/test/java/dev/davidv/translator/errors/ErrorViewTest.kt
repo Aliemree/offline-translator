@@ -8,7 +8,9 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -16,8 +18,10 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import dev.davidv.translator.DownloadStatus
 import dev.davidv.translator.ui.components.CameraPermissionGateContent
 import dev.davidv.translator.ui.components.CameraPermissionUi
+import dev.davidv.translator.ui.screens.DownloadFailureNote
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -71,6 +75,21 @@ class ErrorViewTest {
       }
     }
     rule.onNodeWithText(denied).assertIsDisplayed()
+  }
+
+  @Test
+  fun aFailedLanguageDownloadKeepsItsWholeReasonOnTheRow() {
+    val reason = downloadFailureText(context, "Afrikaans indirilemedi", java.net.UnknownHostException("host"))
+    rule.setContent {
+      MaterialTheme { DownloadFailureNote(listOf(null, DownloadStatus.Running(0, 10), DownloadStatus.Failed(reason))) }
+    }
+    rule.onNodeWithTag("language-download-failed").assertTextEquals(reason)
+  }
+
+  @Test
+  fun noFailureShowsNoNote() {
+    rule.setContent { MaterialTheme { DownloadFailureNote(listOf(null, DownloadStatus.Running(0, 10))) } }
+    rule.onAllNodesWithTag("language-download-failed").assertCountEquals(0)
   }
 
   @Test

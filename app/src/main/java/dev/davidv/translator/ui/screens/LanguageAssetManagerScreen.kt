@@ -1195,6 +1195,11 @@ private fun LanguageAssetCard(
       }
     }
 
+    DownloadFailureNote(
+      listOf(translationDownloadStatus, dictionaryDownloadStatus, ttsDownloadStatus, collapsedDownloadStatus),
+      Modifier.padding(start = dimens.assetRowIndent),
+    )
+
     AnimatedVisibility(
       visible = expanded,
       enter = expandVertically(animationSpec = tween(ROW_EXPAND_ANIMATION_MS)) + fadeIn(animationSpec = tween(ROW_EXPAND_ANIMATION_MS)),
@@ -1292,6 +1297,25 @@ private fun buildFeatureRows(
   }
 
   return featureRows
+}
+
+/**
+ * The reason and fix of the first failed download among [statuses], under the language name. A
+ * system notice shows at most two lines, so the fix ("connect to the internet", "check the date")
+ * would be cut there; the row keeps the whole text until the download is tried again.
+ */
+@Composable
+internal fun DownloadFailureNote(
+  statuses: List<DownloadStatus?>,
+  modifier: Modifier = Modifier,
+) {
+  val failed = statuses.firstOrNull { it is DownloadStatus.Failed } as DownloadStatus.Failed? ?: return
+  Text(
+    text = failed.reason,
+    style = MaterialTheme.typography.bodyMedium,
+    color = MaterialTheme.colorScheme.error,
+    modifier = modifier.padding(vertical = 4.dp).testTag("language-download-failed"),
+  )
 }
 
 @Composable

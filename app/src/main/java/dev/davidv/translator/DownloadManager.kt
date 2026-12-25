@@ -198,11 +198,11 @@ class DownloadManager(
 
   private fun failedDownloadName(request: DownloadRequest): String =
     when (request) {
-      is DownloadRequest.Core -> context.getString(R.string.download_failed_core, request.language.displayName)
-      is DownloadRequest.Dictionary -> context.getString(R.string.download_failed_dictionary, request.language.displayName)
-      is DownloadRequest.Tts -> context.getString(R.string.download_failed_tts, request.language.displayName)
+      is DownloadRequest.Core -> context.getString(R.string.download_failed_core, request.language.localizedName())
+      is DownloadRequest.Dictionary -> context.getString(R.string.download_failed_dictionary, request.language.localizedName())
+      is DownloadRequest.Tts -> context.getString(R.string.download_failed_tts, request.language.localizedName())
       is DownloadRequest.OcrUpgrade -> context.getString(R.string.download_failed_ocr_batch)
-      is DownloadRequest.Ocr -> context.getString(R.string.download_failed_ocr, request.language.displayName)
+      is DownloadRequest.Ocr -> context.getString(R.string.download_failed_ocr, request.language.localizedName())
       is DownloadRequest.TranslationUpgrade -> context.getString(R.string.download_failed_translation_batch)
       is DownloadRequest.TtsUpgrade -> context.getString(R.string.download_failed_tts_batch)
       is DownloadRequest.Support ->
