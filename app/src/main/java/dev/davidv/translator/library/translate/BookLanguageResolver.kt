@@ -7,6 +7,7 @@ import dev.davidv.translator.library.ottoman.AppLanguages
 import dev.davidv.translator.library.text.FailureReason
 import dev.davidv.translator.library.text.LanguageCodes
 import dev.davidv.translator.library.text.MissingPackException
+import dev.davidv.translator.library.text.MissingPackKind
 import dev.davidv.translator.library.text.PageExtractionException
 import dev.davidv.translator.library.text.PageOrigin
 import dev.davidv.translator.library.text.PageText
@@ -168,7 +169,11 @@ class BookLanguageResolver(
     suspend fun read(index: Int): PageText? {
       sampled += index
       return try {
-        pageText(index, null)
+        pageText(index, null).also { page ->
+          // A scanned page read without OCR keeps only its short text layer; if no page names
+          // the language, the missing OCR pack is the reason, not an unknown language.
+          if (page.ocrRecommended && missingPack == null) missingPack = MissingPackException(MissingPackKind.OCR, null)
+        }
       } catch (e: MissingPackException) {
         missingPack = e
         unreadScans++

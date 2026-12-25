@@ -58,6 +58,11 @@ class BookLanguageResolverTest {
     val text: String,
   ) : FakePage
 
+  /** A scanned page whose short text layer ([text]) was kept because no OCR engine is installed. */
+  private data class ScanWithoutOcr(
+    val text: String,
+  ) : FakePage
+
   @Before
   fun setUp() {
     db = OkumaHaneDatabase.inMemory(ApplicationProvider.getApplicationContext())
@@ -102,6 +107,7 @@ class BookLanguageResolverTest {
         null -> PageText(index, PageOrigin.EMPTY, emptyList(), emptyList())
         is Fails -> throw page.error
         is Written -> PageText(index, PageOrigin.TEXT, listOf(line(page.text)), emptyList())
+        is ScanWithoutOcr -> PageText(index, PageOrigin.TEXT, listOf(line(page.text)), emptyList(), ocrRecommended = true)
         is Body -> {
           // The language travels in a tag that the fake detector reads; its two letters are
           // added to the page's letters.
@@ -459,6 +465,36 @@ class BookLanguageResolverTest {
         assertEquals(MissingPackKind.OCR, e.kind)
       }
       assertNull(dao.get(BOOK))
+    }
+
+  /**
+   * A book scanned in the app keeps a short text layer (its title, a page number) when it was
+   * saved without OCR. Its pages are read without OCR and no language is found; the pane then
+   * asks for the OCR pack rather than for a language the reader cannot judge from the page.
+   */
+  @Test
+  fun scannedBookWithOnlyShortTextLayersAsksForTheOcrPack() =
+    runTest {
+      insertBook(40)
+      for (i in 0 until 40) pages[i] = ScanWithoutOcr("<?> 12")
+
+      try {
+        resolver().resolve(BOOK, 40)
+        fail("expected MissingPackException")
+      } catch (e: MissingPackException) {
+        assertEquals(MissingPackKind.OCR, e.kind)
+      }
+      assertNull(dao.get(BOOK))
+    }
+
+  @Test
+  fun aDetectedLanguageWinsOverPagesThatRecommendOcr() =
+    runTest {
+      insertBook(30)
+      pages[0] = ScanWithoutOcr("<?> Kapak")
+      for (i in 1 until 30) text(i, "tr")
+
+      assertEquals(BookLanguage("tr", false), resolver().resolve(BOOK, 30))
     }
 
   @Test
