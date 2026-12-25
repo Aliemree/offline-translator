@@ -155,6 +155,7 @@ fn parse_entries(text: &str, first: &str) -> Result<Vec<(String, LexRecord)>, St
                 source_ids,
                 safe_replace: parse_flag(c[10], n)?,
                 unverified: parse_flag(c[11], n)?,
+                gaf_mask: 0,
             },
         ));
     }

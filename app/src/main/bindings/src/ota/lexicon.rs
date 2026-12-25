@@ -16,9 +16,11 @@
 //! ```
 //!
 //! Keys are [`pack_key`] forms of the headword: [`key_form`] after folding
-//! presentation forms, the izafet hamza (`ۀ`, `هٔ` → `ه`), hamza on alef
-//! (`أ`, `إ`, `ٱ` → `ا`) and sağır kef (`ڭ`, `ݣ` → `ک`). Lookups fold the
-//! same way and then try fallbacks (see [`Lexicon::records`]).
+//! presentation forms, the izafet hamza (`ۀ`, `هٔ` → `ه`), teh marbuta
+//! (`ة` → `ه`), hamza on alef (`أ`, `إ`, `ٱ` → `ا`), sağır kef (`ڭ`, `ݣ`)
+//! and gaf (`گ`) as `ک`. Each record keeps which of its kaf letters were gaf
+//! ([`LexRecord::gaf_mask`]). Lookups fold the same way and then try
+//! fallbacks (see [`Lexicon::lookup`]).
 //!
 //! All integers are little-endian, texts are UTF-8 with a `u16` byte length,
 //! arrays carry a `u8` item count. A minor version may only append fields to
@@ -52,9 +54,11 @@ pub const MAX_MODERN: usize = 3;
 pub const MAX_PHRASE_WORDS: usize = 8;
 /// Most files a manifest may list.
 pub const MAX_PACK_FILES: usize = 64;
-/// Most `ک`/`گ` letters in a word for which [`Lexicon::records`] tries the
-/// other letter; each one doubles the number of lookups.
-const MAX_KAF_VARIANTS: usize = 4;
+/// Most `ا`/`آ` letters in a word for which [`Lexicon::lookup`] tries the
+/// other letter, one at a time.
+const MAX_ALEF_VARIANTS: usize = 4;
+/// Kaf letters of a key that [`LexRecord::gaf_mask`] records.
+const GAF_MASK_LETTERS: usize = 4;
 
 pub const MANIFEST: &str = "manifest.json";
 pub const RECORDS: &str = "records.bin";
@@ -75,6 +79,8 @@ const FLAG_SAFE_REPLACE: u8 = 1;
 const FLAG_UNVERIFIED: u8 = 1 << 1;
 const FLAG_SCHOLARLY: u8 = 1 << 2;
 const FLAG_POS: u8 = 1 << 3;
+/// Bits 4–7 of the flags byte hold [`LexRecord::gaf_mask`].
+const GAF_SHIFT: u8 = 4;
 
 /// Language a headword comes from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
@@ -112,6 +118,32 @@ pub struct LexRecord {
     pub source_ids: Vec<u8>,
     pub safe_replace: bool,
     pub unverified: bool,
+    /// Bit `i` is set when the `i`-th kaf letter of the headword's key (the
+    /// first [`GAF_MASK_LETTERS`] only) was `گ`. [`pack_key`] stores `گ` as
+    /// `ک`, so one key holds both spellings; see [`LexRecord::fits_gaf`].
+    /// [`write_pack`] sets it from the headword and ignores the given value.
+    pub gaf_mask: u8,
+}
+
+impl LexRecord {
+    /// Whether this record's headword has `گ` at every kaf position where
+    /// the looked-up word has it (`word_mask` from [`gaf_mask`]). Print
+    /// often writes `گ` as `ک`, so a printed `ک` fits both letters; a
+    /// printed `گ` fits only a gaf headword.
+    pub fn fits_gaf(&self, word_mask: u8) -> bool {
+        word_mask & !self.gaf_mask == 0
+    }
+}
+
+/// How [`Lexicon::lookup`] found its records.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LexMatch {
+    /// The word's [`pack_key`] is a headword key.
+    Exact,
+    /// Only a respelling matched (izafet ending dropped, `ا`/`آ` swapped):
+    /// the records may belong to another word, so a caller must not apply
+    /// their `safe_replace` without its own check.
+    Fallback,
 }
 
 /// Vowel alternation of a suffix: `A2` (a/e), `I4` (ı/i/u/ü) or none.
@@ -189,37 +221,37 @@ impl Lexicon {
         open_with_limit(dir, MAX_OPEN_BYTES)
     }
 
-    /// Records of one word; empty when the word is not in the pack. The
-    /// word is looked up as its [`pack_key`]; when that misses, the lookup
-    /// tries, in this order and keeping the first hit: the key without a
-    /// word-final izafet `ئ`, then each `ک` read as `گ` and each `گ` as `ک`
-    /// (print often writes gaf as kaf; at most [`MAX_KAF_VARIANTS`] letters
-    /// vary). An exact key always wins over a fallback.
-    pub fn records(&self, form: &str) -> &[LexRecord] {
+    /// Records of one word and how they were found; `None` when the word is
+    /// not in the pack. The word is looked up as its [`pack_key`], so `ک`
+    /// and `گ` find the same records (kaf-spelled headwords first). When
+    /// that misses, the lookup tries, in this order and keeping the first
+    /// hit: the key without its izafet ending (a final `ئ`, or a final `ی`
+    /// after `ا` or `و`), then the key and that stem with one `ا` read as
+    /// `آ` or one `آ` as `ا` (OCR drops the madda; at most
+    /// [`MAX_ALEF_VARIANTS`] letters vary). An exact key always wins.
+    pub fn lookup(&self, form: &str) -> Option<(LexMatch, &[LexRecord])> {
         let key = pack_key(form);
         if let Some(v) = self.forms.get(&key) {
-            return self.range(v);
+            return Some((LexMatch::Exact, self.range(v)));
         }
-        let mut bases = vec![key.clone()];
-        if let Some(stem) = strip_izafet_yeh(&key) {
-            if let Some(v) = self.forms.get(stem) {
-                return self.range(v);
-            }
-            bases.push(stem.to_string());
-        }
-        bases
+        fallback_keys(&key)
             .iter()
-            .flat_map(|b| kaf_variants(b))
             .find_map(|k| self.forms.get(k))
-            .map_or(&[], |v| self.range(v))
+            .map(|v| (LexMatch::Fallback, self.range(v)))
+    }
+
+    /// Records of [`Lexicon::lookup`] without the match kind; empty when the
+    /// word is not in the pack.
+    pub fn records(&self, form: &str) -> &[LexRecord] {
+        self.lookup(form).map_or(&[], |(_, records)| records)
     }
 
     /// Longest fixed phrase that starts at `forms[0]`: its word count and
     /// records. Phrases have two to [`MAX_PHRASE_WORDS`] words. Each word is
-    /// matched as its [`pack_key`] or, failing that, without a word-final
-    /// izafet `ئ`; the `ک` fallback of [`Lexicon::records`] is not tried.
-    /// The FST is walked word by word, so the cost is linear in the words
-    /// read and no prefix is joined twice.
+    /// matched as its [`pack_key`] (so `ک` and `گ` match alike) or, failing
+    /// that, without its izafet ending; the `ا`/`آ` fallback of
+    /// [`Lexicon::lookup`] is not tried. The FST is walked word by word, so
+    /// the cost is linear in the words read and no prefix is joined twice.
     pub fn phrase(&self, forms: &[&str]) -> Option<(usize, &[LexRecord])> {
         let longest = forms.len().min(self.max_phrase_words);
         if longest < 2 {
@@ -229,7 +261,7 @@ impl Lexicon {
             .iter()
             .map(|f| {
                 let key = pack_key(f);
-                let stem = strip_izafet_yeh(&key).map(str::to_string);
+                let stem = izafet_stem(&key).map(str::to_string);
                 std::iter::once(key).chain(stem).collect()
             })
             .collect();
@@ -434,8 +466,9 @@ fn open_with_limit(dir: &Path, limit: usize) -> Result<Lexicon, OtaError> {
 
 /// Writes a pack to `out` (created if missing). `entries` are keyed by word
 /// and `phrases` by their words; both go through [`pack_key`]. Records of
-/// one key keep their input order and lie next to each other in
-/// `records.bin`; keys are written in byte order. The same input always
+/// one key lie next to each other in `records.bin`, ordered by
+/// [`LexRecord::gaf_mask`] (kaf spellings first) and then by input order;
+/// keys are written in byte order. The same input always
 /// yields the same bytes: nothing reads the clock or iterates a hash map.
 /// Input the format cannot hold (over-long texts, more than 255 items or
 /// records per key, a one-word phrase or one over [`MAX_PHRASE_WORDS`], a
@@ -449,7 +482,7 @@ pub fn write_pack(
     manifest: &ManifestInput,
     out: &Path,
 ) -> io::Result<()> {
-    let mut forms: BTreeMap<String, Vec<&LexRecord>> = BTreeMap::new();
+    let mut forms: BTreeMap<String, Vec<LexRecord>> = BTreeMap::new();
     for (word, record) in entries {
         let key = pack_key(word);
         if key.is_empty() || key.contains(char::is_whitespace) {
@@ -457,9 +490,11 @@ pub fn write_pack(
                 "entry key {word:?} is empty or has a space"
             )));
         }
+        let mut record = record.clone();
+        record.gaf_mask = gaf_mask(word);
         forms.entry(key).or_default().push(record);
     }
-    let mut phrase_keys: BTreeMap<String, Vec<&LexRecord>> = BTreeMap::new();
+    let mut phrase_keys: BTreeMap<String, Vec<LexRecord>> = BTreeMap::new();
     for (words, record) in phrases {
         let keys: Vec<String> = words.iter().map(|w| pack_key(w)).collect();
         if !(2..=MAX_PHRASE_WORDS).contains(&keys.len())
@@ -471,6 +506,8 @@ pub fn write_pack(
                 "a phrase needs 2 to {MAX_PHRASE_WORDS} words without spaces"
             )));
         }
+        let mut record = record.clone();
+        record.gaf_mask = gaf_mask(&words.join(" "));
         phrase_keys.entry(keys.join(" ")).or_default().push(record);
     }
     for record in entries
@@ -628,48 +665,77 @@ pub const HEAP_GRAIN: usize = 16;
 /// print and OCR use these forms of the same word, while the dictionaries
 /// list the plain one; sağır kef is a dotted kef that print mostly omits.
 pub fn pack_key(word: &str) -> String {
+    key_letters(word).map(|(c, _)| c).collect()
+}
+
+/// Which kaf letters of `word`'s [`pack_key`] are `گ`: bit `i` for the
+/// `i`-th kaf letter, the first [`GAF_MASK_LETTERS`] only.
+pub fn gaf_mask(word: &str) -> u8 {
+    key_letters(word)
+        .filter(|&(c, _)| c == '\u{06A9}')
+        .take(GAF_MASK_LETTERS)
+        .enumerate()
+        .fold(0, |mask, (i, (_, gaf))| mask | (u8::from(gaf) << i))
+}
+
+/// Letters of [`pack_key`], each with whether it was `گ` before folding.
+/// Ottoman print writes `گ` as `ک` or Arabic `ك` more often than not, so
+/// both letters share one key and the record keeps the difference.
+fn key_letters(word: &str) -> impl Iterator<Item = (char, bool)> {
     key_form(&fold_presentation_forms(word))
         .chars()
         .map(|c| match c {
-            '\u{06C0}' => '\u{0647}',
-            '\u{0623}' | '\u{0625}' | '\u{0671}' => '\u{0627}',
-            '\u{06AD}' | '\u{0763}' => '\u{06A9}',
-            c => c,
+            '\u{06C0}' | '\u{0629}' => ('\u{0647}', false),
+            '\u{0623}' | '\u{0625}' | '\u{0671}' => ('\u{0627}', false),
+            '\u{06AD}' | '\u{0763}' => ('\u{06A9}', false),
+            '\u{06AF}' => ('\u{06A9}', true),
+            c => (c, false),
         })
-        .collect()
+        .collect::<Vec<_>>()
+        .into_iter()
 }
 
-/// `key` without a word-final `ئ`, the izafet mark after a long vowel
-/// (`دریائ` → `دریا`); `None` when nothing would be left but one letter.
-fn strip_izafet_yeh(key: &str) -> Option<&str> {
-    key.strip_suffix('\u{0626}')
-        .filter(|stem| stem.chars().nth(1).is_some())
+/// `key` without its izafet ending after a long vowel: a final `ئ`
+/// (`دریائ` → `دریا`), or a final `ی` after `ا` or `و` (`دریای` → `دریا`);
+/// `None` when nothing would be left but one letter.
+fn izafet_stem(key: &str) -> Option<&str> {
+    let stem = key.strip_suffix('\u{0626}').or_else(|| {
+        key.strip_suffix('\u{06CC}')
+            .filter(|s| s.ends_with('\u{0627}') || s.ends_with('\u{0648}'))
+    })?;
+    stem.chars().nth(1).is_some().then_some(stem)
 }
 
-/// Every spelling of `key` with each `ک` or `گ` swapped or kept, except
-/// `key` itself, fewest swaps first; empty when `key` has none of them or
-/// more than [`MAX_KAF_VARIANTS`].
-fn kaf_variants(key: &str) -> Vec<String> {
-    const KAF: char = '\u{06A9}';
-    const GAF: char = '\u{06AF}';
+/// Keys [`Lexicon::lookup`] tries after the exact key, in order: the
+/// izafet stem, then each spelling of the key and of the stem with one `ا`
+/// read as `آ` or one `آ` as `ا` (none when a key has more than
+/// [`MAX_ALEF_VARIANTS`] of them).
+fn fallback_keys(key: &str) -> Vec<String> {
+    let stem = izafet_stem(key);
+    let mut out: Vec<String> = stem.iter().map(|s| s.to_string()).collect();
+    for base in std::iter::once(key).chain(stem) {
+        out.extend(alef_variants(base));
+    }
+    out
+}
+
+/// Every spelling of `key` with exactly one `ا` swapped for `آ` or one `آ`
+/// for `ا`; empty when `key` has none of them or more than
+/// [`MAX_ALEF_VARIANTS`].
+fn alef_variants(key: &str) -> Vec<String> {
+    const ALEF: char = '\u{0627}';
+    const MADDA: char = '\u{0622}';
     let chars: Vec<char> = key.chars().collect();
     let at: Vec<usize> = (0..chars.len())
-        .filter(|&i| chars[i] == KAF || chars[i] == GAF)
+        .filter(|&i| chars[i] == ALEF || chars[i] == MADDA)
         .collect();
-    if at.is_empty() || at.len() > MAX_KAF_VARIANTS {
+    if at.len() > MAX_ALEF_VARIANTS {
         return Vec::new();
     }
-    let mut masks: Vec<u32> = (1..1u32 << at.len()).collect();
-    masks.sort_by_key(|m| (m.count_ones(), *m));
-    masks
-        .into_iter()
-        .map(|mask| {
+    at.into_iter()
+        .map(|i| {
             let mut out = chars.clone();
-            for (bit, &i) in at.iter().enumerate() {
-                if mask & (1 << bit) != 0 {
-                    out[i] = if out[i] == KAF { GAF } else { KAF };
-                }
-            }
+            out[i] = if out[i] == ALEF { MADDA } else { ALEF };
             out.into_iter().collect()
         })
         .collect()
@@ -869,8 +935,10 @@ fn split_value(value: u64) -> (usize, usize) {
 }
 
 /// Appends each key's records to `ordered` and maps the key to its range.
+/// A key's records go in [`LexRecord::gaf_mask`] order, input order within
+/// one mask (the sort is stable).
 fn build_map(
-    keys: &BTreeMap<String, Vec<&LexRecord>>,
+    keys: &BTreeMap<String, Vec<LexRecord>>,
     ordered: &mut Vec<LexRecord>,
 ) -> io::Result<Vec<u8>> {
     let mut builder = MapBuilder::memory();
@@ -879,7 +947,9 @@ fn build_map(
             return Err(invalid(&format!("more than 255 records for {key:?}")));
         }
         let value = ((ordered.len() as u64) << 8) | records.len() as u64;
-        ordered.extend(records.iter().map(|r| (*r).clone()));
+        let mut records = records.clone();
+        records.sort_by_key(|r| r.gaf_mask);
+        ordered.extend(records);
         builder.insert(key, value).map_err(io::Error::other)?;
     }
     builder.into_inner().map_err(io::Error::other)
@@ -949,6 +1019,7 @@ fn encode_record(r: &LexRecord, tail: &[u8]) -> io::Result<Vec<u8>> {
     if r.pos.is_some() {
         flags |= FLAG_POS;
     }
+    flags |= (r.gaf_mask & 0x0F) << GAF_SHIFT;
     let origin = match r.origin {
         Origin::Unknown => 0,
         Origin::Ar => 1,
@@ -1147,6 +1218,7 @@ fn decode_records(bytes: &[u8], budget: usize) -> Result<(Vec<LexRecord>, usize)
             source_ids,
             safe_replace: flags & FLAG_SAFE_REPLACE != 0,
             unverified: flags & FLAG_UNVERIFIED != 0,
+            gaf_mask: flags >> GAF_SHIFT,
         };
         heap += record_heap(&record);
         if heap > budget {
@@ -1185,6 +1257,7 @@ mod tests {
             source_ids: vec![0],
             safe_replace: false,
             unverified: false,
+            gaf_mask: 0,
         }
     }
 
@@ -1201,6 +1274,7 @@ mod tests {
             source_ids: vec![0, 1],
             safe_replace: true,
             unverified: false,
+            gaf_mask: 0,
         }
     }
 
@@ -1329,7 +1403,10 @@ mod tests {
     }
 
     /// Counts the heap this thread allocates while [`counting::measure`]
-    /// runs; other threads and other times are not counted.
+    /// runs; other threads and other times are not counted. Its
+    /// `#[global_allocator]` serves the whole lib test binary (every
+    /// module's tests); it only forwards calls, and no other test module may
+    /// declare a second one.
     mod counting {
         use std::alloc::{GlobalAlloc, Layout, System};
         use std::cell::Cell;
@@ -1424,7 +1501,9 @@ mod tests {
         let estimate = lex.memory_bytes();
         eprintln!("estimate {estimate} live {live} peak {peak} core files {core}");
         // The estimate never undercounts what the open value holds, and its
-        // rounding adds at most a third.
+        // rounding adds at most a third. The second bound depends on how
+        // serde_json and fst size their buffers; after an upgrade of either,
+        // loosen it rather than the first.
         assert!(live <= estimate, "live {live} > estimate {estimate}");
         assert!(
             estimate * 3 <= live * 4,
@@ -1467,14 +1546,24 @@ mod tests {
             ("سکز".into(), rec("sekiz", "eight")),
             ("و".into(), rec("ve", "and")),
             ("دریا".into(), rec("deryâ", "sea")),
-            ("کل".into(), rec("kül", "ash")),
+            // Gaf headword listed first: the writer still puts kaf first.
             ("گل".into(), rec("gül", "rose")),
+            ("کل".into(), rec("kül", "ash")),
             ("دڭز".into(), rec("deniz", "sea")),
+            ("آدم".into(), rec("âdem", "man")),
+            ("ماده".into(), rec("madde", "matter")),
+            ("صنعت".into(), rec("san'at", "art")),
         ];
-        let phrases: Phrases = vec![(
-            vec!["مجله".into(), "احکام".into()],
-            rec("mecelle-i ahkâm", "code"),
-        )];
+        let phrases: Phrases = vec![
+            (
+                vec!["مجله".into(), "احکام".into()],
+                rec("mecelle-i ahkâm", "code"),
+            ),
+            (
+                vec!["گوزل".into(), "صنعت".into()],
+                rec("güzel san'at", "fine art"),
+            ),
+        ];
         let t = TempDir::new("spellings");
         write_pack(&entries, &phrases, &suffixes(), &manifest(), &t.0).unwrap();
         let lex = Lexicon::open(&t.0).unwrap();
@@ -1497,18 +1586,48 @@ mod tests {
             ("دڭل", "değil"),
             ("دكل", "değil"),
             ("دکز", "deniz"),
-            // izafet yeh after a long vowel
+            // izafet after a long vowel: hamza ye, or plain ye after ا/و
             ("دریائ", "deryâ"),
             ("دریا\u{06CC}\u{0654}", "deryâ"),
-            // the exact key wins over a kaf/gaf fallback
-            ("کل", "kül"),
-            ("گل", "gül"),
-            ("كل", "kül"),
+            ("دریای", "deryâ"),
+            ("دریاى", "deryâ"),
+            // madda dropped by OCR or print
+            ("ادم", "âdem"),
+            // teh marbuta for final he
+            ("مادة", "madde"),
         ];
         for (word, want) in cases {
             assert_eq!(latin(word).as_deref(), Some(want), "{word:?}");
         }
         assert!(lex.records("ئ").is_empty());
+        // ye after a consonant is a suffix, not an izafet ending
+        assert!(lex.records("امری").is_empty());
+
+        // Kaf and gaf share one key: a printed kaf finds both words, the
+        // kaf headword first; the record says which letter it was written
+        // with, so a printed gaf can rule out the kaf reading.
+        let readings = |w: &str| -> Vec<(String, u8)> {
+            lex.records(w)
+                .iter()
+                .map(|r| (r.latin[0].clone(), r.gaf_mask))
+                .collect()
+        };
+        let both = vec![("kül".to_string(), 0), ("gül".to_string(), 1)];
+        for word in ["كل", "کل", "گل"] {
+            assert_eq!(readings(word), both, "{word:?}");
+        }
+        let fitting = |w: &str| -> Vec<String> {
+            lex.records(w)
+                .iter()
+                .filter(|r| r.fits_gaf(gaf_mask(w)))
+                .map(|r| r.latin[0].clone())
+                .collect()
+        };
+        assert_eq!(fitting("گل"), ["gül"]);
+        assert_eq!(fitting("كل"), ["kül", "gül"]);
+        assert_eq!(gaf_mask("گوکده"), 0b01);
+        assert_eq!(gaf_mask("کوگده"), 0b10);
+        assert_eq!(gaf_mask("دڭز"), 0);
 
         for words in [
             ["مجله", "احکام"],
@@ -1523,6 +1642,31 @@ mod tests {
                 "{words:?}"
             );
         }
+        for first in ["گوزل", "كوزل", "کوزل"] {
+            let (n, recs) = lex.phrase(&[first, "صنعت"]).unwrap();
+            assert_eq!((n, recs[0].latin[0].as_str()), (2, "güzel san'at"));
+            assert_eq!(recs[0].gaf_mask, 1);
+        }
+    }
+
+    #[test]
+    fn lookup_tells_exact_from_fallback() {
+        let entries: Entries = vec![
+            ("دریا".into(), rec("deryâ", "sea")),
+            ("آدم".into(), rec("âdem", "man")),
+            ("ادم".into(), rec("edem", "leather")),
+        ];
+        let t = TempDir::new("match");
+        write_pack(&entries, &[], &suffixes(), &manifest(), &t.0).unwrap();
+        let lex = Lexicon::open(&t.0).unwrap();
+        let kind = |w: &str| lex.lookup(w).map(|(m, r)| (m, r[0].latin[0].clone()));
+        assert_eq!(kind("دریا"), Some((LexMatch::Exact, "deryâ".into())));
+        assert_eq!(kind("دریای"), Some((LexMatch::Fallback, "deryâ".into())));
+        // An exact key is never replaced by its madda respelling.
+        assert_eq!(kind("ادم"), Some((LexMatch::Exact, "edem".into())));
+        assert_eq!(kind("آدم"), Some((LexMatch::Exact, "âdem".into())));
+        assert_eq!(kind("قلم"), None);
+        assert!(lex.records("قلم").is_empty());
     }
 
     #[test]

@@ -427,6 +427,13 @@ Kaynak: `.superpowers/sdd/2026-12-23-m3-m4-narration/` (defter, görev raporlar�
 - `ota_lex_build`: NC/ND ve listede olmayan lisans reddedilir (izinli: kamu malı, CC0, CC-BY, CC-BY-SA). CC-BY lisansında `LICENSES/` dosyası zorunlu. ASCII olmayan zip adlarında UTF-8 bayrağı var.
 - Testler (Mac): `ota::lexicon` 17 geçti / 1 yok sayıldı (ölçüm sondası); `ota::` 94 geçti / 3 yok sayıldı; varsayılan özelliklerle `ota::lexicon` 17; `ota_lex_build` örnek testi 5/5. Kasıtlı bozma denemesi (sınır, izafet katlama, latin denetimi, yuvarlama kaldırıldı) 4 testi kırdı. Clippy kendi dosyalarda temiz. Cihaz testi yok.
 
+### Task 11 düzeltme turu 2
+- گ ve ک aynı arama anahtarında (`pack_key`). Basılı ك ile yazılmış گل, گون, گور artık gaf okumasını da bulur; kaf başlığı önce gelir. Kayıt hangi harfle yazıldığını `gaf_mask` ile saklar; basılı گ kaf okumasını eler (`fits_gaf`).
+- Yeni yedekler: izafet `ی` (دریای, دریاى → دریا), düşmüş medd (ادم → آدم), ة (مادة → ماده). Tamlama da basılı ك ile bulunur (كوزل صنعت).
+- `lookup()` eşleşme türünü verir (tam / yedek). Yedek eşleşmede `safe_replace` Task 13'ün denetimine kalır.
+- Testler (Mac): `ota::lexicon` 18 geçti / 1 yok sayıldı; `ota::` 95 geçti / 3 yok sayıldı; varsayılan özelliklerle `ota::lexicon` 18; `ota_lex_build` örnek testi 5/5. Kasıtlı bozma (گ katlaması kapatıldı) gerçek biçim testini kırdı. Cihaz testi yok.
+- Bekliyor: `sha2`/`flate2` bağımlılık onayı (denetleyici/kullanıcı).
+
 ## 2026-12-25 — Tarama Task 15: el yazısı değerlendirme aracı (Mac; cihaz değil)
 - `tools/eval/htr/make_synth.py` + `texts_pd_tr.txt` (kamu malı) + `models.sha256`; `examples/htr_eval.rs` (`scan-eval`); CI işi `htr-smoke`.
 - Testler: `htr_eval` örnek testleri 9/9 (yeni 4 + ortak metrik 5); mutasyon (ters karışıklık sayımı kapatıldı) testi kırdı. `pytest tools/eval/htr` 3/3 (yazı tipleri testte fontTools ile üretilir; ağ yok).
