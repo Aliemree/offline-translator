@@ -25,11 +25,13 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -60,7 +62,7 @@ const val INPUT_PREVIEW_EDIT_TOOL_TAG = "input-preview-edit-tool"
  * is on screen. Text can still be selected, copied and looked up in the dictionary piece by piece,
  * and [onEdit] switches to the editable field when the reader asks for it. While [opening] is
  * true the edit button gives way to a wait note, shown before the field's first full layout holds
- * the screen. [transliteration] is shown after the text, as the editable field shows it.
+ * the screen, and the list scrolls back to the note. [transliteration] is shown after the text, as the editable field shows it.
  */
 @Composable
 internal fun LongInputPreview(
@@ -88,7 +90,12 @@ internal fun LongInputPreview(
   // The note and the edit button are the list's first item, so they scroll with the text. A popup
   // can leave the input card only a line or two of height (landscape, large font); the card
   // header then still carries an edit icon.
-  LazyColumn(modifier = modifier.testTag(INPUT_PREVIEW_TAG)) {
+  // Opening from further down the text brings the wait note into view.
+  val listState = rememberLazyListState()
+  LaunchedEffect(opening) {
+    if (opening) listState.scrollToItem(0)
+  }
+  LazyColumn(state = listState, modifier = modifier.testTag(INPUT_PREVIEW_TAG)) {
     item {
       Column(modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
         Text(
@@ -106,7 +113,12 @@ internal fun LongInputPreview(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
           ) {
-            CircularProgressIndicator(modifier = Modifier.size(24.dp), strokeWidth = 3.dp)
+            // A visible track, since the ring cannot spin while the field's first layout runs.
+            CircularProgressIndicator(
+              modifier = Modifier.size(24.dp),
+              strokeWidth = 3.dp,
+              trackColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.3f),
+            )
             Text(
               text = stringResource(R.string.long_input_opening),
               style = MaterialTheme.typography.bodyLarge,

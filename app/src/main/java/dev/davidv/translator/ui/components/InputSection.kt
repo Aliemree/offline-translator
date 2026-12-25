@@ -19,13 +19,17 @@ package dev.davidv.translator.ui.components
 
 import android.view.accessibility.AccessibilityNodeInfo
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -35,11 +39,17 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.disabled
+import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.unit.dp
 import dev.davidv.translator.Language
 import dev.davidv.translator.R
@@ -180,13 +190,21 @@ fun InputSection(
       }
       if (showPreview) {
         // Always in the card header, so a popup too short to show the preview's own button
-        // still offers editing.
-        ToolIconButton(
-          iconRes = R.drawable.edit_text,
-          contentDescription = stringResource(R.string.long_input_edit),
-          onClick = { openingEditor = true },
-          modifier = Modifier.testTag(INPUT_PREVIEW_EDIT_TOOL_TAG),
-        )
+        // still offers editing. While the field opens, a disabled wait indicator holds the same
+        // slot, so the tools beside it stay where a second tap lands.
+        if (openingEditor) {
+          OpeningToolIndicator(
+            contentDescription = stringResource(R.string.long_input_opening),
+            modifier = Modifier.testTag(INPUT_PREVIEW_OPENING_TOOL_TAG),
+          )
+        } else {
+          ToolIconButton(
+            iconRes = R.drawable.edit_text,
+            contentDescription = stringResource(R.string.long_input_edit),
+            onClick = { openingEditor = true },
+            modifier = Modifier.testTag(INPUT_PREVIEW_EDIT_TOOL_TAG),
+          )
+        }
       }
       if (input.isNotEmpty()) {
         ToolIconButton(
@@ -301,4 +319,36 @@ fun InputSection(
       }
     },
   )
+}
+
+/** Test tag of the card header indicator shown in the edit icon's slot while the field opens. */
+const val INPUT_PREVIEW_OPENING_TOOL_TAG = "input-preview-opening-tool"
+
+// A header tool's footprint (the same touch size as [ToolIconButton]) holding an indeterminate
+// progress ring. It is disabled and has no click action, so a second tap does nothing.
+@Composable
+private fun OpeningToolIndicator(
+  contentDescription: String,
+  modifier: Modifier = Modifier,
+) {
+  val dimens = AppLayout.dimens
+  Box(
+    modifier =
+      modifier
+        .clearAndSetSemantics {
+          this.contentDescription = contentDescription
+          progressBarRangeInfo = ProgressBarRangeInfo.Indeterminate
+          disabled()
+        }.minimumInteractiveComponentSize()
+        .size(dimens.toolButtonSize),
+    contentAlignment = Alignment.Center,
+  ) {
+    // The field's first layout holds the main thread, so the ring cannot spin; the track keeps a
+    // full ring visible on the frame that is shown.
+    CircularProgressIndicator(
+      modifier = Modifier.size(dimens.toolIconSize),
+      strokeWidth = 2.dp,
+      trackColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.3f),
+    )
+  }
 }

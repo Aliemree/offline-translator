@@ -32,14 +32,24 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.test.assertHeightIsAtLeast
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertWidthIsAtLeast
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasProgressBarRangeInfo
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.davidv.translator.ui.components.INPUT_PREVIEW_EDIT_TAG
+import dev.davidv.translator.ui.components.INPUT_PREVIEW_EDIT_TOOL_TAG
 import dev.davidv.translator.ui.components.INPUT_PREVIEW_TAG
 import dev.davidv.translator.ui.components.INPUT_PREVIEW_TEXTVIEW_TAG
 import dev.davidv.translator.ui.components.ImageSourceActions
@@ -282,6 +292,63 @@ class LongProcessTextTest {
     assertTrue("the field has the input focus", field.isFocused)
   }
 
+  /**
+   * While the field opens, the header keeps one tool in the edit icon's slot: a disabled wait
+   * indicator named "opening". The speaker and dictionary buttons beside it stay where they were,
+   * so a second tap cannot land on a button that moved under the finger.
+   */
+  @Test
+  fun openingKeepsTheHeaderToolsInPlace() {
+    val input = mutableStateOf(numberedText(50_000))
+    setInputSection(input, canSpeakInput = true, canInputDict = true)
+    val opening = rule.activity.getString(R.string.long_input_opening)
+    val speaker = rule.onNodeWithContentDescription(rule.activity.getString(R.string.a11y_speak_input))
+    val dictionary = rule.onNodeWithContentDescription(rule.activity.getString(R.string.a11y_dictionary_mode_off))
+    val speakerBefore = speaker.getUnclippedBoundsInRoot()
+    val dictionaryBefore = dictionary.getUnclippedBoundsInRoot()
+    val toolsBefore = headerToolCount()
+
+    rule.mainClock.autoAdvance = false
+    rule.onNodeWithTag(INPUT_PREVIEW_EDIT_TOOL_TAG).performClick()
+    rule.mainClock.advanceTimeByFrame()
+
+    rule
+      .onNodeWithContentDescription(opening)
+      .assertIsDisplayed()
+      .assertIsNotEnabled()
+      .assertWidthIsAtLeast(48.dp)
+      .assertHeightIsAtLeast(48.dp)
+    assertEquals("the header keeps its tool count", toolsBefore, headerToolCount())
+    assertEquals(speakerBefore, speaker.getUnclippedBoundsInRoot())
+    assertEquals(dictionaryBefore, dictionary.getUnclippedBoundsInRoot())
+    rule.mainClock.autoAdvance = true
+  }
+
+  /** The wait note is brought into view when the reader opens the field from further down the text. */
+  @Test
+  fun openingScrollsThePreviewToTheWaitNote() {
+    val input = mutableStateOf(numberedText(50_000))
+    setInputSection(input)
+    rule.onNodeWithTag(INPUT_PREVIEW_TAG).performScrollToIndex(6)
+    rule.waitForIdle()
+
+    rule.mainClock.autoAdvance = false
+    rule.onNodeWithTag(INPUT_PREVIEW_EDIT_TOOL_TAG).performClick()
+    rule.mainClock.advanceTimeByFrame()
+
+    rule.onNodeWithText(rule.activity.getString(R.string.long_input_opening)).assertIsDisplayed()
+    rule.mainClock.autoAdvance = true
+  }
+
+  // Header tools of the input card: the clickable or progress nodes above the card body.
+  private fun headerToolCount(): Int {
+    val bodyTop = rule.onNodeWithTag(INPUT_PREVIEW_TAG).fetchSemanticsNode().boundsInRoot.top
+    return rule
+      .onAllNodes(hasClickAction() or hasProgressBarRangeInfo(ProgressBarRangeInfo.Indeterminate))
+      .fetchSemanticsNodes()
+      .count { it.boundsInRoot.bottom <= bodyTop }
+  }
+
   /** The preview keeps the input transliteration as its last item, as the editable field shows it. */
   @Test
   fun previewShowsTheTransliteration() {
@@ -463,6 +530,8 @@ class LongProcessTextTest {
   private fun setInputSection(
     input: MutableState<String>,
     transliteration: String? = null,
+    canSpeakInput: Boolean = false,
+    canInputDict: Boolean = false,
   ) {
     val language = Language("es", "es", "es", Script.LATIN, singleScript(Script.LATIN), "es")
     val focusController = StyledTextFieldFocusController()
@@ -477,10 +546,10 @@ class LongProcessTextTest {
             focusController = focusController,
             fontFactor = 1f,
             showTransliteration = true,
-            canInputDict = false,
+            canInputDict = canInputDict,
             inputDictMode = false,
             onToggleInputDict = {},
-            canSpeakInput = false,
+            canSpeakInput = canSpeakInput,
             isInputAudioPlaying = false,
             isInputAudioLoading = false,
             sourceTtsPlaybackSpeed = 1f,
