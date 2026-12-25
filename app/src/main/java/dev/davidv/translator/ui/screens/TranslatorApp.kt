@@ -77,6 +77,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat.startActivity
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavGraph.Companion.findStartDestination
+import androidx.navigation.NavHostController
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -1124,7 +1125,7 @@ fun TranslatorApp(
                 onNoticeShown = { entry.savedStateHandle[SCAN_NOTICE_KEY] = null },
                 focusPageId = focusPage,
                 onFocusShown = { entry.savedStateHandle[SCAN_FOCUS_KEY] = null },
-                onClosed = { if (!navController.popBackStack("library", inclusive = false)) navController.navigate("library") },
+                onClosed = { navController.toLibraryLeavingScan() },
               )
             }
             // The export keeps running in the app when this screen is left or rotated; the
@@ -1139,7 +1140,7 @@ fun TranslatorApp(
                   navController.navigate("reader/$bookId") { popUpTo("library") }
                 },
                 // The session went into the library: its editor has no pages left to go back to.
-                onFinished = { if (!navController.popBackStack("library", inclusive = false)) navController.navigate("library") },
+                onFinished = { navController.toLibraryLeavingScan() },
               )
             }
             // Handwriting review of a session's recognized pages, from "page" (0-based).
@@ -1267,3 +1268,16 @@ private const val SCAN_NOTICE_KEY = "scanNotice"
 
 /** Key under which the scanner names the page the page editor selects when it opens or comes back. */
 private const val SCAN_FOCUS_KEY = "scanFocusPage"
+
+/**
+ * Leaves the scan screens for the library: back to the library entry when the scan was opened
+ * from it, else a library placed directly on the start screen, so Back from it never returns to
+ * a finished scan.
+ */
+private fun NavHostController.toLibraryLeavingScan() {
+  if (popBackStack("library", inclusive = false)) return
+  navigate("library") {
+    popUpTo(graph.findStartDestination().id)
+    launchSingleTop = true
+  }
+}

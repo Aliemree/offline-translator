@@ -357,6 +357,10 @@ class ExportViewModel(
   private var titleSave: Job? = null
   private val titleLock = Mutex()
 
+  // Whether this screen showed that the draft's last export was cut off; the notice is then
+  // dropped when the screen closes or a new export starts.
+  @Volatile private var interruptedShown = false
+
   // Pages of the session as last read, for the expected Hybrid/Image counts.
   @Volatile private var pageRows: List<ScanPageEntity> = emptyList()
 
@@ -377,9 +381,15 @@ class ExportViewModel(
       load()?.let { (session, pages) ->
         launch { estimate(session, pages.mapNotNull { it.processedName }, pages.size) }
         packs?.let { recognition -> launch { followRecognition(recognition) } }
-        launch {
-          repo.awaitStartupRepair()
-          if (repo.takeInterruptedExport(sessionId)) mutableState.update { it.copy(interrupted = true) }
+      }
+    }
+    viewModelScope.launch {
+      // Followed rather than read once: the startup repair that finds a cut-off export may end
+      // after this screen was restored.
+      repo.interruptedExports.collect { ids ->
+        if (sessionId in ids) {
+          interruptedShown = true
+          mutableState.update { it.copy(interrupted = true) }
         }
       }
     }
@@ -593,6 +603,7 @@ class ExportViewModel(
     titleSave?.cancel()
     unsavedTitle = title
     storeTitle(writeScope ?: viewModelScope)
+    repo.takeInterruptedExport(sessionId)
     mutableState.update { it.copy(interrupted = false) }
     runner.start(
       sessionId,
@@ -655,6 +666,7 @@ class ExportViewModel(
   }
 
   override fun onCleared() {
+    if (interruptedShown) repo.takeInterruptedExport(sessionId)
     titleSave?.cancel()
     if (unsavedTitle != null) writeScope?.let(::storeTitle)
   }

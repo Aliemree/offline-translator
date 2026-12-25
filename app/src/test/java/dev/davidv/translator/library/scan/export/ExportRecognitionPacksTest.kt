@@ -184,12 +184,32 @@ class ExportRecognitionPacksTest {
 
     val vm = viewModel(id)
     waitFor { vm.state.value.interrupted }
-    assertFalse(id in repo.interruptedExports.value)
 
+    // Closing the screen that told it drops the notice.
     val again = viewModel(id)
+    assertFalse(id in repo.interruptedExports.value)
     waitFor { again.state.value.loaded && again.state.value.recognition != null }
     testScope.testScheduler.runCurrent()
     assertFalse(again.state.value.interrupted)
+  }
+
+  @Test
+  fun exportCutOffAfterTheScreenOpenedIsStillTold() {
+    val id = session()
+    val vm = viewModel(id)
+    waitFor { vm.state.value.loaded }
+    assertFalse(vm.state.value.interrupted)
+
+    // The startup repair of a restored screen can end after the screen read its state.
+    runBlocking {
+      repo.setState(id, ScanState.EXPORTING)
+      repo.recoverInterrupted()
+    }
+    waitFor { vm.state.value.interrupted && vm.state.value.draft }
+
+    vm.start()
+    assertFalse(vm.state.value.interrupted)
+    assertFalse(id in repo.interruptedExports.value)
   }
 
   @Test

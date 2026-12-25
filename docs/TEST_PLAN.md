@@ -108,12 +108,14 @@ Her madde bekliyor. Emülatör sonuçları cihaz kanıtı değildir. Sonuçlar `
 
 ## TE Task 13 Hibrit PDF — Galaxy Tab A9 kontrol listesi (her biri bekliyor)
 - [ ] Matbu sayfa tanıma süresi (`recognize_printed_page`, sayfa başı ms; Latin v5 paketiyle ve paketsiz) — bekliyor
-- [ ] Tanıma sırasında tepe RSS ve dışa aktarmadan sonra kalan bellek (emülatörde 946 MB tepe, 822 MB kalan) — bekliyor
+- [ ] Tanıma sırasında tepe RSS ve dışa aktarmadan sonra kalan bellek (emülatörde 946 MB tepe, 822 MB kalan; modeller dışa aktarma bitince bırakıldıktan sonra emülatörde 950–1017 MB tepe, 346–365 MB kalan) — Tab A9 bekliyor, bir sonraki cihaz turunda zorunlu
 - [ ] Bildirimden İptal gecikmesi (emülatörde 20 s; motor aşamaları arasında denetlenir) — bekliyor
 - [ ] Hibrit PDF'i Samsung Notes ve Google Drive'da aç; kelime ara ve seç — bekliyor
-- [ ] 20+ sayfalık dışa aktarmada bildirim izni penceresi, ilerleme ve bitiş bildirimi — bekliyor
+- [ ] Metin tanımalı ya da 5 sayfadan uzun dışa aktarmada bildirim izni penceresi, ilerleme ve bitiş bildirimi (kilit ekranında başlık görünmez) — emülatör 5558'de hizmet ve bildirim doğrulandı, Tab A9 bekliyor
+- [ ] 20 sayfalık matbu tarama Otomatik'te dışa aktarılırken Ana ekran ve 2–3 başka uygulama: ya PDF hizmetle biter ya da taslakta "PDF yapımı yarıda kaldı" görünür; sessiz kayıp yok — emülatörde süreç öldürülerek doğrulandı, Tab A9 bekliyor
+- [ ] "Yarım dakika" durma ipucu Tab A9'da ölçülen İptal gecikmesiyle doğrulanır — bekliyor
 - [ ] İptal'den sonra ekranda ve bildirimde "Durduruluyor…" görünür, ikinci İptal yok; durma süresi ölçülür — bekliyor
-- [ ] Dışa aktarmadan sonra OCR modelleri bırakılıyor mu (governor; PSS 60 s sonra) — bekliyor
+- [ ] Dışa aktarmadan sonra OCR modelleri bırakılıyor mu (son dışa aktarma bitince `releaseBookOcrWhenIdle`; PSS ölçümü) — emülatörde VmRSS 346 MB'a indi, Tab A9 bekliyor
 - [ ] Latin v5 kuruluyken dil vermeden Osmanlıca sayfa: Görüntü olarak yazılır; Türkçe sayfa Hibrit kalır; tepe RSS (katalog motoru da yüklenir) — bekliyor
 - [ ] Wi-Fi kapalıyken kalite paketi indir: hata metni ve "Tekrar dene" ekranda kalır; 60 s içinde takılma biter — bekliyor
 - [ ] Cihaz tarihi yanlışken (ör. 2015) kalite paketi indir: "Güvenli bağlantı kurulamadı… tarih ve saati kontrol edin" metni çıkar; tarih düzelince "Tekrar dene" paketi kurar — emülatör 5558'de geçti (tablet yatay ve telefon dikey, yazı 1,3), Tab A9 bekliyor
