@@ -1378,6 +1378,19 @@ fn main() -> ExitCode {
                 );
                 return ExitCode::SUCCESS;
             }
+            if args.mode == Mode::E2e {
+                println!(
+                    "{} items, label {}: CER {} WER {} CER(folded) {} WER(folded) {} ms/page {}",
+                    report["items"],
+                    report["label"],
+                    report["cer"],
+                    report["wer"],
+                    report["cer_folded"],
+                    report["wer_folded"],
+                    report["ms_per_page"],
+                );
+                return ExitCode::SUCCESS;
+            }
             println!(
                 "{} items, label {}: CER {} WER {} WER(joined) {} CER(folded) {} calibration {} flag rate {} ms/page {}{}",
                 report["items"],
