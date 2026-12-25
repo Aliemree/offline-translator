@@ -35,12 +35,13 @@ def make_source(root, source_id, licence, lines, split="train", extra=None):
 
 
 def s3_manifest(root, image_hashes=(), gt_lines=()):
-    """A minimal S3 manifest with one ground-truth page."""
+    """A minimal S3 manifest with one ground-truth page and its SHA-256."""
     root.mkdir(parents=True, exist_ok=True)
-    (root / "page.gt.txt").write_text("\n".join(gt_lines) + "\n", encoding="utf-8")
+    gt = root / "page.gt.txt"
+    gt.write_text("\n".join(gt_lines) + "\n", encoding="utf-8")
     manifest = {
         "items": [{"image": f"p{i}.png", "imageSha256": h} for i, h in enumerate(image_hashes)],
-        "groundTruth": [{"file": "page.gt.txt"}],
+        "groundTruth": [{"file": "page.gt.txt", "sha256": hashlib.sha256(gt.read_bytes()).hexdigest()}],
     }
     path = root / "manifest.json"
     path.write_text(json.dumps(manifest), encoding="utf-8")
@@ -50,13 +51,17 @@ def s3_manifest(root, image_hashes=(), gt_lines=()):
 def build(tmp_path, *, sources=(), akis=None, kraken=None, s3=None, seed=7, out="out", synthetic=0, texts=None, fonts=(),
           exclude=()):
     out_dir = tmp_path / out
+    if s3 is None:
+        # The repository manifest names local-only ground-truth files; tests
+        # use their own S3 set.
+        s3 = s3_manifest(tmp_path / f"s3-empty-{out}")
     args = mrd.parse_args(
         ["--synthetic", str(synthetic), "--out", str(out_dir), "--manifest", str(out_dir / "data_manifest.json"),
          "--seed", str(seed), "--keys", str(UPSTREAM_KEYS)]
         + (["--akis-train", str(akis)] if akis else [])
         + (["--kraken-pseudo", str(kraken)] if kraken else [])
         + [a for s in sources for a in ("--source", str(s))]
-        + (["--s3-manifest", str(s3)] if s3 else [])
+        + ["--s3-manifest", str(s3)]
         + (["--texts", str(texts)] if texts else [])
         + [a for f in fonts for a in ("--font", str(f))]
         + [a for e in exclude for a in ("--exclude-text", str(e))]
@@ -90,6 +95,70 @@ def test_s3_pages_and_text_never_in_training(tmp_path):
     s3_named = make_source(tmp_path / "in3", "s3", "public-domain", ["کتاب"])
     with pytest.raises(mrd.DatasetError, match="evaluation set"):
         build(tmp_path, sources=[s3_named], out="out3")
+
+
+def test_default_run_excludes_s3_and_s1_text(tmp_path, monkeypatch):
+    # Without --s3-manifest / --exclude-text the evaluation texts still apply.
+    s3 = s3_manifest(tmp_path / "s3", gt_lines=["شك ایله یقین زائل اولماز"])
+    s1 = tmp_path / "s1.txt"
+    s1.write_text("## s1 | t | u | public-domain\nبو کتاب کوزلدر\n", encoding="utf-8")
+    monkeypatch.setattr(mrd, "DEFAULT_S3_MANIFEST", s3)
+    monkeypatch.setattr(mrd, "DEFAULT_S1_TEXTS", s1)
+    src = make_source(tmp_path / "in", "pd", "public-domain", ["شك ایله یقین زائل اولماز", "بو کتاب کوزلدر", "دولت"])
+    out = tmp_path / "out"
+    args = mrd.parse_args(["--out", str(out), "--manifest", str(out / "data_manifest.json"), "--source", str(src)])
+    report = mrd.build(args)
+    assert report["sources"][0]["dropped"] == {"s3Text": 1, "s1Text": 1}
+    assert report["sources"][0]["kept"] == 1
+    assert report["excluded"]["s3Manifest"] == str(s3)
+    assert report["excluded"]["s3Lines"] == 1
+    assert report["excluded"]["excludeText"] == ["s1.txt"]
+
+
+def test_missing_or_changed_s3_ground_truth_stops_the_build(tmp_path):
+    src = make_source(tmp_path / "in", "pd", "public-domain", ["دولت"])
+    manifest = s3_manifest(tmp_path / "s3", gt_lines=["شك ایله یقین زائل اولماز"])
+    gt = manifest.parent / "page.gt.txt"
+    gt.write_text("شك ایله یقین\n", encoding="utf-8")
+    with pytest.raises(mrd.DatasetError, match="SHA-256"):
+        build(tmp_path, sources=[src], s3=manifest)
+    gt.unlink()
+    with pytest.raises(mrd.DatasetError, match="ground truth missing"):
+        build(tmp_path, sources=[src], s3=manifest, out="out2")
+    with pytest.raises(mrd.DatasetError, match="manifest not found"):
+        build(tmp_path, sources=[src], s3=tmp_path / "nowhere.json", out="out3")
+
+
+def test_exclusion_and_labels_fold_kef_and_ye_variants(tmp_path):
+    excluded = mrd.Excluded()
+    excluded.add("شك ایله یقین زائل اولماز دیرلر", "s1Text")
+    assert excluded.hit("شك ايله يقين زائل اولماز ديرلر") == "s1Text"
+    assert excluded.hit("شک ایلە یقین زائل") is None  # different letter (ە), no shingle
+    assert excluded.hit("شَكّ ایله یقین زائل") == "s1Text"  # harakat ignored
+
+    src = make_source(tmp_path / "in", "pd", "public-domain", ["كتابي", "مبنى"])
+    _, out = build(tmp_path, sources=[src])
+    labels = sorted(
+        row.split("\t", 1)[1]
+        for name in ("train_list.txt", "val_list.txt")
+        for row in (out / name).read_text(encoding="utf-8").splitlines()
+    )
+    assert labels == sorted([mrd.to_visual("کتابی"), mrd.to_visual("مبنی")])
+
+
+def test_out_folder_without_manifest_is_not_replaced(tmp_path):
+    src = make_source(tmp_path / "in", "pd", "public-domain", ["دولت"])
+    foreign = tmp_path / "out"
+    foreign.mkdir()
+    (foreign / "notes.txt").write_text("keep", encoding="utf-8")
+    with pytest.raises(mrd.DatasetError, match="refusing"):
+        build(tmp_path, sources=[src])
+    assert (foreign / "notes.txt").read_text(encoding="utf-8") == "keep"
+    # An earlier build's folder is replaced.
+    (foreign / "notes.txt").unlink()
+    build(tmp_path, sources=[src])
+    report, _ = build(tmp_path, sources=[src])
+    assert report["counts"]["train"] + report["counts"]["val"] == 1
 
 
 @pytest.mark.parametrize(
@@ -169,6 +238,8 @@ def test_deterministic_with_seed(tmp_path):
 
 @pytest.mark.skipif(not FONT.exists(), reason="local OFL font not downloaded (eval-data/ota/fonts)")
 def test_synthetic_lines_deterministic_and_text_disjoint_from_s1(tmp_path):
+    pytest.importorskip("uharfbuzz")
+    pytest.importorskip("fontTools")
     s1 = tmp_path / "s1.txt"
     s1.write_text("شك ایله یقین زائل اولماز دیرلر\n", encoding="utf-8")
     texts = tmp_path / "texts.txt"

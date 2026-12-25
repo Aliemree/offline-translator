@@ -9,6 +9,12 @@ Usage:
                       [--exclude-text FILE ...] [--forbid-images DIR ...]
                       [--val-share 0.02]
 
+`--s3-manifest` defaults to eval-data/ota/s3/manifest.json and
+`--exclude-text` to tools/eval/ota/texts_pd_ota.txt (the S1 texts); a run
+cannot leave them out. Every S3 ground-truth file named in the manifest must
+exist locally with the manifest's SHA-256, otherwise the build stops. An
+`--out` folder that is not empty must hold an earlier data_manifest.json.
+
 Inputs. Every folder source (`--akis-train`, `--kraken-pseudo`, `--source`)
 holds `source.json` ({id, license, split, url, sha256?, note?}) and
 `NNNN.png` / `NNNN.gt.txt` pairs whose text is the logical Arabic-script
@@ -26,11 +32,14 @@ What never enters (checked, not assumed):
 - an image whose SHA-256 is an S3 page (`--s3-manifest`) or lies in a
   `--forbid-images` folder (e.g. the S2 Akis rows);
 - a line that repeats S3 ground truth or an `--exclude-text` line (S1 texts):
-  whole line, or four consecutive words in common.
+  whole line, or four consecutive words in common, compared after harakat,
+  tatweel and joiners are removed and digits and the kef and ye variants are
+  unified (the `ota::normalize::key_form` rule).
 
 Labels. The character set is `--keys` (upstream `arabic_PP-OCRv5_keys.txt`,
 no new class); ZWNJ/ZWJ are removed, a line with any other character outside
-the keys is dropped, and a line longer than 25 characters (PaddleOCR
+the keys is dropped, `ي`/`ى` become `ی` and `ك` becomes `ک` (one class per
+glyph, as `ota::normalize::key_form` folds them), and a line longer than 25 characters (PaddleOCR
 `max_text_length`) is dropped. Labels are written in visual order, the order
 the recognizer reads the strip from left to right (the base model emits
 this order and the runtime turns it back, translator-ocr
@@ -61,6 +70,8 @@ REPO = HERE.parents[2]
 EVAL_OTA = REPO / "tools" / "eval" / "ota"
 DEFAULT_KEYS = HERE / "arabic_PP-OCRv5_keys.txt"
 DEFAULT_S1_TEXTS = EVAL_OTA / "texts_pd_ota.txt"
+DEFAULT_S3_MANIFEST = REPO / "eval-data" / "ota" / "s3" / "manifest.json"
+MANIFEST_NAME = "data_manifest.json"
 
 MAX_LABEL = 25
 SHINGLE = 4
@@ -76,7 +87,15 @@ ALLOWED_LICENCES = {
     "public-domain": "public-domain",
 }
 EVAL_SET_IDS = {"s1", "s2", "s3", "s4", "s5a", "s5b", "s6"}
-INVISIBLE = {"‌", "‍", "‎", "‏", "﻿"}
+INVISIBLE = {"\u200c", "\u200d", "\u200e", "\u200f", "\ufeff"}
+# Kef and ye variants share one class, as in ota::normalize::key_form.
+LETTER_FOLD = str.maketrans({"\u0643": "\u06a9", "\u064a": "\u06cc", "\u0649": "\u06cc"})
+# Comparison form of evaluation text (ota::normalize::key_form): harakat,
+# superscript alef, tatweel, joiners and direction marks removed, extended
+# Arabic-Indic digits mapped to Arabic-Indic digits.
+MATCH_FORM = {c: None for c in list(range(0x064B, 0x0660)) + [0x0670, 0x0640]}
+MATCH_FORM.update({ord(ch): None for ch in INVISIBLE})
+MATCH_FORM.update({0x06F0 + d: 0x0660 + d for d in range(10)})
 SYNTH_NOTE = (
     "sentetik satırlar iyimserdir: temiz dijital yazı tipleri, HarfBuzz şekillendirmesi, "
     "basit kâğıt ve mürekkep bozulması; gerçek baskı ve tarama hataları yok"
@@ -143,7 +162,7 @@ def load_keys(path):
 
 def clean_label(text, keys):
     """(label or None, reason) for one logical line."""
-    text = "".join(ch for ch in text.strip() if ch not in INVISIBLE)
+    text = "".join(ch for ch in text.strip() if ch not in INVISIBLE).translate(LETTER_FOLD)
     text = re.sub(r"\s+", " ", text).strip()
     if not text:
         return None, "empty"
@@ -161,6 +180,12 @@ def _words(text):
     return re.sub(r"\s+", " ", "".join(ch for ch in text if ch not in INVISIBLE)).strip().split(" ")
 
 
+def _match_words(text):
+    """Words of `text` in comparison form: harakat, tatweel and joiners
+    removed, digits and the kef and ye variants unified."""
+    return [w for w in _words(text.translate(MATCH_FORM).translate(LETTER_FOLD)) if w]
+
+
 class Excluded:
     """Lines and four-word shingles of evaluation text."""
 
@@ -169,7 +194,7 @@ class Excluded:
         self.shingles = {}
 
     def add(self, text, tag):
-        words = [w for w in _words(text) if w]
+        words = _match_words(text)
         if not words:
             return
         self.lines.setdefault(" ".join(words), tag)
@@ -177,7 +202,7 @@ class Excluded:
             self.shingles.setdefault(tuple(words[i : i + SHINGLE]), tag)
 
     def hit(self, text):
-        words = [w for w in _words(text) if w]
+        words = _match_words(text)
         joined = " ".join(words)
         if joined in self.lines:
             return self.lines[joined]
@@ -197,16 +222,30 @@ def _sha(path):
 
 
 def load_s3(manifest_path, excluded):
-    """Image digests of every S3 page; ground-truth lines go into `excluded`."""
+    """(image digests, ground-truth line count) of the S3 set; ground-truth
+    lines go into `excluded`. A ground-truth file that is missing or differs
+    from the manifest's SHA-256 stops the build: without its text the
+    exclusion would silently pass S3 lines into training."""
     manifest_path = Path(manifest_path)
+    if not manifest_path.is_file():
+        raise DatasetError(f"{manifest_path}: S3 manifest not found")
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     hashes = {item["imageSha256"] for item in manifest.get("items", []) if item.get("imageSha256")}
+    hashes |= {gt["imageSha256"] for gt in manifest.get("groundTruth", []) if gt.get("imageSha256")}
+    lines = 0
     for gt in manifest.get("groundTruth", []):
         path = manifest_path.parent / gt["file"]
-        if path.exists():
-            for line in path.read_text(encoding="utf-8").splitlines():
+        if not path.is_file():
+            raise DatasetError(f"{path}: S3 ground truth missing; the S3 text exclusion needs every file")
+        data = path.read_bytes()
+        expected = gt.get("sha256")
+        if expected and hashlib.sha256(data).hexdigest() != expected:
+            raise DatasetError(f"{path}: SHA-256 differs from the S3 manifest")
+        for line in data.decode("utf-8").splitlines():
+            if line.strip():
                 excluded.add(line, "s3Text")
-    return hashes
+                lines += 1
+    return hashes, lines
 
 
 def load_exclude_text(path, excluded):
@@ -323,9 +362,8 @@ def render_synthetic(count, texts, fonts, keys, excluded, seed, out_dir):
         return [], None
     if not texts or not fonts:
         raise DatasetError("--synthetic needs --texts and --font")
-    sys.path.insert(0, str(EVAL_OTA))
-    from PIL import Image
-
+    if str(EVAL_OTA) not in sys.path:
+        sys.path.insert(0, str(EVAL_OTA))
     import make_synth
     import ota_hb
 
@@ -381,10 +419,8 @@ def render_synthetic(count, texts, fonts, keys, excluded, seed, out_dir):
             {"file": origin[p.source.name][0], "sha256": origin[p.source.name][1], "lines": per_font.get(p.source.name, 0)}
             for p in prepared
         ],
-        "unusedLetters": [],
         "letters": "".join(letters),
     }
-    del Image
     return rows, report
 
 
@@ -394,14 +430,22 @@ def render_synthetic(count, texts, fonts, keys, excluded, seed, out_dir):
 def build(args):
     out = Path(args.out)
     if out.exists():
-        shutil.rmtree(out)
-    out.mkdir(parents=True)
+        if not out.is_dir():
+            raise DatasetError(f"{out}: --out is not a folder")
+        if any(out.iterdir()) and not (out / MANIFEST_NAME).is_file():
+            raise DatasetError(f"{out}: not empty and holds no {MANIFEST_NAME}; refusing to replace it")
     keys_bytes, keys = load_keys(args.keys)
 
     excluded = Excluded()
-    s3_hashes = load_s3(args.s3_manifest, excluded) if args.s3_manifest else set()
-    for path in args.exclude_text or []:
+    s3_hashes, s3_lines = load_s3(args.s3_manifest, excluded)
+    exclude_texts = args.exclude_text or [str(DEFAULT_S1_TEXTS)]
+    for path in exclude_texts:
+        if not Path(path).is_file():
+            raise DatasetError(f"{path}: exclusion text not found")
         load_exclude_text(path, excluded)
+    if out.exists():
+        shutil.rmtree(out)
+    out.mkdir(parents=True)
     forbidden_images = set()
     for folder in args.forbid_images or []:
         for path in sorted(Path(folder).rglob("*")):
@@ -474,9 +518,10 @@ def build(args):
         "sources": source_reports,
         "synthetic": synth_report,
         "excluded": {
-            "s3Manifest": str(args.s3_manifest) if args.s3_manifest else None,
+            "s3Manifest": str(args.s3_manifest),
             "s3Images": len(s3_hashes),
-            "excludeText": [Path(p).name for p in args.exclude_text or []],
+            "s3Lines": s3_lines,
+            "excludeText": [Path(p).name for p in exclude_texts],
             "forbiddenImages": len(forbidden_images),
             "rule": f"whole line or {SHINGLE} consecutive words shared with evaluation text",
         },
@@ -499,7 +544,7 @@ def parse_args(argv):
     p.add_argument("--manifest", required=True)
     p.add_argument("--seed", type=int, default=2025)
     p.add_argument("--keys", default=str(DEFAULT_KEYS))
-    p.add_argument("--s3-manifest")
+    p.add_argument("--s3-manifest", default=str(DEFAULT_S3_MANIFEST))
     p.add_argument("--exclude-text", action="append")
     p.add_argument("--forbid-images", action="append")
     p.add_argument("--val-share", type=float, default=0.02)

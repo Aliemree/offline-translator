@@ -40,3 +40,12 @@ eval-data/ota/s3/*
 # An eval-data folder below the root (e.g. a run from the bindings folder)
 # has no tracked file at all.
 /*/**/eval-data/
+# Ottoman recognizer training work files (tools/ota/train/README.md): the
+# scripts refuse to run inside the repository; these paths stay ignored in case
+# a work folder is created here anyway.
+tools/ota/train/venv/
+tools/ota/train/PaddleOCR/
+tools/ota/train/pretrain/
+tools/ota/train/data/
+tools/ota/train/output/
+tools/ota/train/export/

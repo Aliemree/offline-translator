@@ -11,8 +11,12 @@ kodu (PaddleOCR) yalnız iş klasöründe çalışır.
 | `test_make_rec_dataset.py` | `make_rec_dataset.py` testleri |
 | `arabic_PP-OCRv5_keys.txt` | upstream sınıf listesi (PaddleOCR `ppocrv5_arabic_dict.txt` ile bayt bayt aynı, Apache-2.0) |
 | `ota_rec_finetune.yml` | PaddleOCR v3.3.0 `arabic_PP-OCRv5_mobile_rec.yaml` tabanlı CPU ince ayar yapılandırması |
-| `train.sh` | 4 iş parçacıklı, kaldığı yerden süren eğitim |
+| `train.sh` | 4 iş parçacıklı, kaldığı yerden süren eğitim; tüm `-o` ayarları tek listede birleşir |
 | `convert.sh` | Paddle çıkarım modeli → ONNX (opset 14) → MNN int8 ağırlık |
+
+`train.sh`, `convert.sh` ve `ota_rec_finetune.yml` depo dışındaki bir iş klasörüne kopyalanıp
+orada çalıştırılır. İki betik kendi klasörüne geçer ve `venv/bin` kullanır; depo içinde
+çalıştırılırsa durur. Ağırlıklar, `data/` ve `export/` depoya girmez.
 | `MODEL_CARD.md.tmpl` | paket model kartı şablonu |
 
 ## Sabit sürümler
@@ -34,8 +38,11 @@ python -m pytest tools/ota/train -q
 python tools/ota/train/make_rec_dataset.py --synthetic 30000 --texts ws_pd_texts.txt \
   --font eval-data/ota/fonts/Amiri-Regular.ttf --font eval-data/ota/fonts/NotoNaskhArabic-wght.ttf \
   --font eval-data/ota/fonts/ScheherazadeNew-Regular.ttf \
-  --s3-manifest eval-data/ota/s3/manifest.json --exclude-text tools/eval/ota/texts_pd_ota.txt \
   --forbid-images <S2 Akis satır klasörü> --out <iş>/data --manifest <iş>/data/data_manifest.json --seed 2025
+
+# S3 ve S1 dışlaması varsayılandır (eval-data/ota/s3/manifest.json, tools/eval/ota/texts_pd_ota.txt).
+# Manifestteki her S3 doğru metin dosyası yerelde ve aynı SHA-256 ile bulunmalıdır; yoksa set kurulmaz.
+# Etiketlerde ي/ى → ی, ك → ک (ota::normalize::key_form kuralı).
 
 # 3. Eğitim (iş klasöründe)
 ./train.sh -o Global.epoch_num=1 'Global.eval_batch_step=[0,200]'
@@ -75,3 +82,8 @@ paddlepaddle macOS arm64 CPU yapısı fiilen tek çekirdek kullandı; eğitim s�
 Taban ağırlık bu yapılandırmayla dışa aktarılıp `convert.sh` ile dönüştürüldü: S3'te CER
 uygulamadaki modelle aynı (0,1605 / şerit yolu 0,1678). Dosya özeti farklı (sürüm baytları),
 çıktı aynı.
+
+Süreler paylaşılan makinede ölçüldü (iki iş kolu ve üç emülatör). 200 adımlık modelin S3
+ölçümünde sayfa süresi 447 → 1 169 ms (arabic-v5) ve 237 → 777 ms (baseline-ar) çıktı; mimari
+aynı, MNN boyutu neredeyse aynıdır (2 178 128 / uygulamadaki 2 178 136 bayt). Bu sayılar süre kanıtı değildir; paket kararından önce
+süre boş makinede ya da cihazda yeniden ölçülür.
