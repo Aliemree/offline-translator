@@ -49,6 +49,20 @@ interface BookSettingsDao {
     mode: String,
   ): Int
 
+  /** Sets only the Ottoman layer of [bookId]'s row; returns the number of rows changed. */
+  @Query("UPDATE book_settings SET otaLayer = :layer WHERE bookId = :bookId")
+  suspend fun setOtaLayer(
+    bookId: String,
+    layer: String?,
+  ): Int
+
+  /** Sets only the text-layer trust of [bookId]'s row; returns the number of rows changed. */
+  @Query("UPDATE book_settings SET trustTextLayer = :trust WHERE bookId = :bookId")
+  suspend fun setTrustTextLayer(
+    bookId: String,
+    trust: Boolean,
+  ): Int
+
   /**
    * Sets a detected language only while the book has none, so a choice the user made meanwhile is
    * never overwritten. Returns the number of rows changed.

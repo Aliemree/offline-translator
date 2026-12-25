@@ -8,6 +8,10 @@ import androidx.room.PrimaryKey
 /**
  * Per-book reading and narration settings. [readMode] is `TRANSLATION` or `ORIGINAL`; null
  * [sourceLanguage], [viewMode], [voiceName] and [speechSpeed] mean "use the default".
+ *
+ * [otaLayer] is the layer an Ottoman book shows (`ORIG`, `LATN` or `MODERN`), null for the
+ * default. [trustTextLayer] is true when the user chose to read an Ottoman book's text layer even
+ * though the quality gate rejected it.
  */
 @Entity(
   tableName = "book_settings",
@@ -28,6 +32,8 @@ data class BookSettingsEntity(
   val voiceName: String? = null,
   val speechSpeed: Float? = null,
   @ColumnInfo(defaultValue = "'TRANSLATION'") val readMode: String = "TRANSLATION",
+  val otaLayer: String? = null,
+  @ColumnInfo(defaultValue = "0") val trustTextLayer: Boolean = false,
 )
 
 /** Extracted text of one page as JSON, tagged with where it came from and the extractor version. */

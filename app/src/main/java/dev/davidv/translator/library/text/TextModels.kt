@@ -1,5 +1,6 @@
 package dev.davidv.translator.library.text
 
+import dev.davidv.translator.library.ottoman.GateResult
 import dev.davidv.translator.library.reader.PdfRect
 import kotlinx.serialization.Serializable
 
@@ -61,6 +62,10 @@ data class TextLine(
  * layer only because no OCR engine was installed; OCR would likely read more. [textDamaged] is
  * true when the text layer's font maps many glyphs to no letter (see
  * [TextNormalizer.hasDamagedGlyphs]), so letters and spaces are missing from the text.
+ *
+ * [wordLevels] holds the recognizer's confidence for words of an Ottoman OCR page, null when the
+ * recognizer gives none. [gate] is the Ottoman text-layer quality result, null when the gate did
+ * not run. Both fields are optional so text stored before them still decodes.
  */
 @Serializable
 data class PageText(
@@ -72,6 +77,20 @@ data class PageText(
   val ocrModel: String? = null,
   val ocrRecommended: Boolean = false,
   val textDamaged: Boolean = false,
+  val wordLevels: List<WordLevelSpan>? = null,
+  val gate: GateResult? = null,
+)
+
+/**
+ * Confidence of one recognized word: UTF-16 range [start, end) of `PageText.lines[line].text`.
+ * [level] is `OK`, `CHECK` or `UNREADABLE`.
+ */
+@Serializable
+data class WordLevelSpan(
+  val line: Int,
+  val start: Int,
+  val end: Int,
+  val level: String,
 )
 
 /** One OCR line in bitmap pixels (top-left origin). */

@@ -1,5 +1,6 @@
 package dev.davidv.translator.library.data
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.ForeignKey
 import androidx.room.Index
@@ -12,6 +13,9 @@ import androidx.room.PrimaryKey
  * [bookId] is the library book the scan was exported to, null until the first export. It is the
  * only link from a scan to its book, so a later export or rewrite of the session can find the
  * existing book. Deleting the book deletes the session and its pages.
+ *
+ * [language] is the script the session is recognised in: `tr` for Latin-letter Turkish, `ota` for
+ * Ottoman Turkish in Arabic script.
  */
 @Entity(
   tableName = "scan_sessions",
@@ -35,6 +39,7 @@ data class ScanSessionEntity(
   val createdAt: Long,
   val updatedAt: Long,
   val bookId: String?,
+  @ColumnInfo(defaultValue = "'tr'") val language: String = "tr",
 )
 
 /**

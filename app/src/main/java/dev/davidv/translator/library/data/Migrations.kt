@@ -50,3 +50,35 @@ val MIGRATION_2_3: Migration =
       )
     }
   }
+
+/**
+ * Adds the Ottoman reading state: the layer and text-layer trust per book, the script of a scan
+ * session, the user's page fixes and the user's word readings.
+ *
+ * Existing rows are only extended: `otaLayer` is null, `trustTextLayer` 0 and `language` `tr`, so
+ * every book and scan reads as before. The `CREATE` statements are the ones Room exported in
+ * schema 4, character for character, so the migrated database validates against the entities.
+ */
+val MIGRATION_3_4: Migration =
+  object : Migration(3, 4) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+      db.execSQL("ALTER TABLE book_settings ADD COLUMN otaLayer TEXT")
+      db.execSQL("ALTER TABLE book_settings ADD COLUMN trustTextLayer INTEGER NOT NULL DEFAULT 0")
+      db.execSQL("ALTER TABLE scan_sessions ADD COLUMN language TEXT NOT NULL DEFAULT 'tr'")
+      db.execSQL(
+        "CREATE TABLE IF NOT EXISTS `ota_fixes` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+          "`bookId` TEXT NOT NULL, `pageIndex` INTEGER NOT NULL, `charStart` INTEGER NOT NULL, " +
+          "`layer` TEXT NOT NULL, `source` TEXT NOT NULL, `corrected` TEXT NOT NULL, " +
+          "`updatedAt` INTEGER NOT NULL, " +
+          "FOREIGN KEY(`bookId`) REFERENCES `books`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+      )
+      db.execSQL(
+        "CREATE INDEX IF NOT EXISTS `index_ota_fixes_book_page` ON `ota_fixes` (`bookId`, `pageIndex`)",
+      )
+      db.execSQL(
+        "CREATE TABLE IF NOT EXISTS `ota_user_lexicon` (`form` TEXT NOT NULL, `latin` TEXT, " +
+          "`modern` TEXT, `count` INTEGER NOT NULL DEFAULT 1, `updatedAt` INTEGER NOT NULL, " +
+          "PRIMARY KEY(`form`))",
+      )
+    }
+  }

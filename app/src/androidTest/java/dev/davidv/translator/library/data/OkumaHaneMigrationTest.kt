@@ -201,7 +201,7 @@ class OkumaHaneMigrationTest {
         Room
           .databaseBuilder(context, OkumaHaneDatabase::class.java, dbName)
           .openHelperFactory(FrameworkSQLiteOpenHelperFactory())
-          .addMigrations(MIGRATION_2_3)
+          .addMigrations(MIGRATION_2_3, MIGRATION_3_4)
           .build()
       try {
         db.scanSessionDao().insert(
@@ -242,6 +242,161 @@ class OkumaHaneMigrationTest {
         context.deleteDatabase(dbName)
       }
     }
+
+  /** A v3 library: the v2 library plus a book from a scan, its session, and the scanner's word lists. */
+  private fun insertV3Library(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+    insertV2Library(db)
+    db.execSQL("UPDATE books SET origin = 'scan', originMeta = '{\"sessionId\":\"s1\"}', textRevision = 3 WHERE id = 'b1'")
+    db.execSQL(
+      "INSERT INTO scan_sessions (id, title, kind, state, preset, keepOriginals, createdAt, updatedAt, bookId) " +
+        "VALUES ('s1', 'Tarama', 'DOCUMENT', 'DONE', 'BALANCED', 1, 1, 2, 'b1')",
+    )
+    db.execSQL(
+      "INSERT INTO scan_sessions (id, title, kind, state, preset, keepOriginals, createdAt, updatedAt, bookId) " +
+        "VALUES ('s2', 'Taslak', 'HANDWRITING', 'DRAFT', 'SMALL', 0, 3, 4, NULL)",
+    )
+    db.execSQL("INSERT INTO user_words (word, source, createdAt, display) VALUES ('okumahane', 'ADDED', 5, 'OkumaHane')")
+    db.execSQL("INSERT INTO corrections (recognized, corrected, count, lastUsedAt) VALUES ('kltap', 'kitap', 2, 6)")
+  }
+
+  private val v3Columns =
+    v2Columns +
+      linkedMapOf(
+        "books" to v2Columns.getValue("books") + listOf("origin", "originMeta", "textRevision"),
+        "scan_sessions" to listOf("id", "title", "kind", "state", "preset", "keepOriginals", "createdAt", "updatedAt", "bookId"),
+        "user_words" to listOf("word", "source", "createdAt", "display"),
+        "corrections" to listOf("recognized", "corrected", "count", "lastUsedAt"),
+      )
+
+  private fun v3Snapshot(db: androidx.sqlite.db.SupportSQLiteDatabase): Map<String, List<List<String?>>> =
+    v3Columns.mapValues { (table, columns) -> dump(db, table, columns) }
+
+  @Test
+  fun migratesToOttomanKeepingRows() {
+    val before =
+      helper.createDatabase(dbName, 3).run {
+        insertV3Library(this)
+        v3Snapshot(this).also { close() }
+      }
+    assertTrue(before.values.all { it.isNotEmpty() })
+
+    val migrated = helper.runMigrationsAndValidate(dbName, 4, true, MIGRATION_3_4)
+
+    assertEquals(before, v3Snapshot(migrated))
+    migrated.query("SELECT otaLayer, trustTextLayer FROM book_settings ORDER BY rowid").use {
+      var rows = 0
+      while (it.moveToNext()) {
+        assertTrue(it.isNull(0))
+        assertEquals(0, it.getInt(1))
+        rows++
+      }
+      assertEquals(2, rows)
+    }
+    migrated.query("SELECT language FROM scan_sessions ORDER BY rowid").use {
+      var rows = 0
+      while (it.moveToNext()) {
+        assertEquals("tr", it.getString(0))
+        rows++
+      }
+      assertEquals(2, rows)
+    }
+    assertEquals(0, count(migrated, "ota_fixes"))
+    assertEquals(0, count(migrated, "ota_user_lexicon"))
+    migrated.close()
+  }
+
+  @Test
+  fun otaFixesCascadeOnBookDelete() =
+    runBlocking {
+      helper.createDatabase(dbName, 3).apply {
+        insertV3Library(this)
+        close()
+      }
+      helper.runMigrationsAndValidate(dbName, 4, true, MIGRATION_3_4).close()
+
+      val context = InstrumentationRegistry.getInstrumentation().targetContext
+      val db =
+        Room
+          .databaseBuilder(context, OkumaHaneDatabase::class.java, dbName)
+          .openHelperFactory(FrameworkSQLiteOpenHelperFactory())
+          .addMigrations(MIGRATION_2_3, MIGRATION_3_4)
+          .build()
+      try {
+        db.otaFixDao().insert(
+          OtaFixEntity(bookId = "b1", pageIndex = 2, charStart = 10, layer = "LATN", source = "کتاب", corrected = "kitap", updatedAt = 1),
+        )
+        db.otaFixDao().insert(
+          OtaFixEntity(bookId = "b2", pageIndex = 0, charStart = 0, layer = "ORIG", source = "ىك", corrected = "یک", updatedAt = 2),
+        )
+        db.otaUserLexiconDao().put("کتاب", "kitap", null, 3)
+        assertEquals(1, db.otaFixDao().forBook("b1").size)
+
+        db.bookDao().deleteById("b1")
+
+        assertTrue(db.otaFixDao().forBook("b1").isEmpty())
+        assertEquals(1, db.otaFixDao().forBook("b2").size)
+        assertEquals("kitap", db.otaUserLexiconDao().all().single().latin)
+        assertNull(db.bookSettingsDao().get("b1"))
+        assertNull(db.scanSessionDao().get("s1"))
+        assertEquals("tr", db.scanSessionDao().get("s2")?.language)
+      } finally {
+        db.close()
+        context.deleteDatabase(dbName)
+      }
+    }
+
+  @Test
+  fun migrates1ToLatest() {
+    helper.createDatabase(dbName, 1).apply {
+      execSQL(
+        "INSERT INTO books (id, title, fileName, sha256, fileSizeBytes, pageCount, addedAt, lastOpenedAt, coverFileName) " +
+          "VALUES ('b1', 'Kitap', 'b1.pdf', 'sha', 2048, 12, 5, NULL, NULL)",
+      )
+      execSQL(
+        "INSERT INTO reading_positions (bookId, pageIndex, pageOffsetFraction, segmentId, updatedAt) " +
+          "VALUES ('b1', 2, 0.5, 'p2:s1', 9)",
+      )
+      execSQL("INSERT INTO bookmarks (bookId, pageIndex, createdAt) VALUES ('b1', 4, 7)")
+      close()
+    }
+
+    val migrated = helper.runMigrationsAndValidate(dbName, 4, true, MIGRATION_2_3, MIGRATION_3_4)
+
+    migrated.query("SELECT title, origin, textRevision FROM books WHERE id = 'b1'").use {
+      assertTrue(it.moveToFirst())
+      assertEquals("Kitap", it.getString(0))
+      assertEquals("imported", it.getString(1))
+      assertEquals(0, it.getInt(2))
+    }
+    migrated.query("SELECT pageIndex, segmentId FROM reading_positions WHERE bookId = 'b1'").use {
+      assertTrue(it.moveToFirst())
+      assertEquals(2, it.getInt(0))
+      assertEquals("p2:s1", it.getString(1))
+    }
+    assertEquals(1, count(migrated, "bookmarks"))
+    migrated.execSQL("INSERT INTO book_settings (bookId, sourceLanguage, translate, viewMode) VALUES ('b1', 'en', 1, NULL)")
+    migrated.query("SELECT sourceLanguage, readMode, otaLayer, trustTextLayer FROM book_settings WHERE bookId = 'b1'").use {
+      assertTrue(it.moveToFirst())
+      assertEquals("en", it.getString(0))
+      assertEquals("TRANSLATION", it.getString(1))
+      assertTrue(it.isNull(2))
+      assertEquals(0, it.getInt(3))
+    }
+    migrated.execSQL(
+      "INSERT INTO scan_sessions (id, title, kind, state, preset, keepOriginals, createdAt, updatedAt, bookId) " +
+        "VALUES ('s1', 'Tarama', 'DOCUMENT', 'DRAFT', 'BALANCED', 1, 1, 2, NULL)",
+    )
+    migrated.query("SELECT language FROM scan_sessions WHERE id = 's1'").use {
+      assertTrue(it.moveToFirst())
+      assertEquals("tr", it.getString(0))
+    }
+    migrated.execSQL("INSERT INTO ota_user_lexicon (form, latin, modern, updatedAt) VALUES ('کتاب', 'kitap', NULL, 1)")
+    migrated.query("SELECT count FROM ota_user_lexicon WHERE form = 'کتاب'").use {
+      assertTrue(it.moveToFirst())
+      assertEquals(1, it.getInt(0))
+    }
+    migrated.close()
+  }
 
   @Test
   fun migrates1To2KeepingLibraryData() {
@@ -293,7 +448,7 @@ class OkumaHaneMigrationTest {
         Room
           .databaseBuilder(context, OkumaHaneDatabase::class.java, dbName)
           .openHelperFactory(FrameworkSQLiteOpenHelperFactory())
-          .addMigrations(MIGRATION_2_3)
+          .addMigrations(MIGRATION_2_3, MIGRATION_3_4)
           .build()
       try {
         db.bookSettingsDao().upsert(BookSettingsEntity("b1", "en", true, null))

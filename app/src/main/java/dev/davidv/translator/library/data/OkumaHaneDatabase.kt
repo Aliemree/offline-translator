@@ -18,8 +18,10 @@ import androidx.room.RoomDatabase
     ScanPageEntity::class,
     UserWordEntity::class,
     CorrectionEntity::class,
+    OtaFixEntity::class,
+    OtaUserLexiconEntity::class,
   ],
-  version = 3,
+  version = 4,
   autoMigrations = [AutoMigration(from = 1, to = 2)],
   exportSchema = true,
 )
@@ -44,6 +46,10 @@ abstract class OkumaHaneDatabase : RoomDatabase() {
 
   abstract fun correctionDao(): CorrectionDao
 
+  abstract fun otaFixDao(): OtaFixDao
+
+  abstract fun otaUserLexiconDao(): OtaUserLexiconDao
+
   companion object {
     @Volatile
     private var instance: OkumaHaneDatabase? = null
@@ -52,7 +58,7 @@ abstract class OkumaHaneDatabase : RoomDatabase() {
       instance ?: synchronized(this) {
         instance ?: Room
           .databaseBuilder(context.applicationContext, OkumaHaneDatabase::class.java, "okumahane.db")
-          .addMigrations(MIGRATION_2_3)
+          .addMigrations(MIGRATION_2_3, MIGRATION_3_4)
           .build()
           .also { instance = it }
       }
@@ -61,7 +67,7 @@ abstract class OkumaHaneDatabase : RoomDatabase() {
     fun inMemory(context: Context): OkumaHaneDatabase =
       Room
         .inMemoryDatabaseBuilder(context.applicationContext, OkumaHaneDatabase::class.java)
-        .addMigrations(MIGRATION_2_3)
+        .addMigrations(MIGRATION_2_3, MIGRATION_3_4)
         .build()
   }
 }
