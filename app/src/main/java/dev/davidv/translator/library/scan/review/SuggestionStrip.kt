@@ -79,7 +79,9 @@ internal fun SuggestionStrip(
     closeKeyboard()
     onReplace(text)
   }
-  val applicable = typed.text.isNotBlank() && typed.text.trim() != word
+  // The word sent is the one the "Apply" check compared: spaces around it are never stored.
+  val written = typed.text.trim()
+  val applicable = written.isNotEmpty() && written != word
   Card(
     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
     modifier = modifier.fillMaxWidth().testTag("review-suggestions"),
@@ -123,11 +125,11 @@ internal fun SuggestionStrip(
           singleLine = true,
           keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Text, imeAction = ImeAction.Done),
           // Done with an unchanged word only closes the keyboard, as "Apply" is not offered for it.
-          keyboardActions = KeyboardActions(onDone = { if (applicable) replace(typed.text) else closeKeyboard() }),
+          keyboardActions = KeyboardActions(onDone = { if (applicable) replace(written) else closeKeyboard() }),
           modifier = Modifier.widthIn(min = 160.dp, max = 320.dp).testTag("review-word-field"),
         )
         OutlinedButton(
-          onClick = { replace(typed.text) },
+          onClick = { replace(written) },
           enabled = applicable,
           modifier = Modifier.align(Alignment.CenterVertically).heightIn(min = 48.dp).testTag("review-word-apply"),
         ) {

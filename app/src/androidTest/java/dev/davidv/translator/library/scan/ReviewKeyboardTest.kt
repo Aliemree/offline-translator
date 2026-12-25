@@ -149,6 +149,12 @@ class ReviewKeyboardTest {
   }
 
   @Test
+  fun spacesAroundTheWrittenWordAreNotSent() {
+    typeThen(" okul ") { compose.onNodeWithTag("review-word-apply").performScrollTo().performClick() }
+    assertEquals(listOf("replace:okul"), calls)
+  }
+
+  @Test
   fun keyboardDoneOnTheUnchangedWordOnlyClosesTheKeyboard() {
     typeThen("okla") { compose.onNodeWithTag("review-word-field").performImeAction() }
     assertEquals(emptyList<String>(), calls)

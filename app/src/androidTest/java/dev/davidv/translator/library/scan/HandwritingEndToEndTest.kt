@@ -4,20 +4,28 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import android.os.ParcelFileDescriptor
+import android.util.Log
 import androidx.activity.ComponentActivity
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.ComposeTimeoutException
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
@@ -255,10 +263,65 @@ class HandwritingEndToEndTest {
   private fun nodes(tag: String) =
     rule.onAllNodes(SemanticsMatcher.expectValue(SemanticsProperties.TestTag, tag), useUnmergedTree = true).fetchSemanticsNodes()
 
+  /**
+   * Waits for [condition]; on a timeout it first saves what the screen showed, so an intermittent
+   * failure can be told apart: a screenshot, whether the soft keyboard is up (window insets and
+   * the input method service) and the focused node, all under `files/e2e-failures` and in logcat.
+   */
   private fun waitUntil(
     timeoutMs: Long = TIMEOUT_MS,
     condition: () -> Boolean,
-  ) = rule.waitUntil(timeoutMs, condition)
+  ) {
+    try {
+      rule.waitUntil(timeoutMs, condition)
+    } catch (timeout: ComposeTimeoutException) {
+      dumpScreen()
+      throw timeout
+    }
+  }
+
+  private fun imeVisible(): Boolean {
+    var visible = false
+    rule.activityRule.scenario.onActivity {
+      visible = ViewCompat.getRootWindowInsets(it.window.decorView)?.isVisible(WindowInsetsCompat.Type.ime()) == true
+    }
+    return visible
+  }
+
+  private fun dumpScreen() {
+    val dir = File(context.filesDir, "e2e-failures").apply { mkdirs() }
+    val stamp = System.currentTimeMillis()
+    runCatching {
+      val shot = rule.onRoot().captureToImage().asAndroidBitmap()
+      File(dir, "$stamp.png").outputStream().use { shot.compress(Bitmap.CompressFormat.PNG, 100, it) }
+    }
+    val focused =
+      runCatching {
+        rule.onAllNodes(SemanticsMatcher.expectValue(SemanticsProperties.Focused, true), useUnmergedTree = true)
+          .fetchSemanticsNodes()
+          .joinToString { it.config.getOrElseNullable(SemanticsProperties.TestTag) { null } ?: "node ${it.id}" }
+      }.getOrElse { "unknown: ${it.message}" }
+    val inputShown =
+      runCatching {
+        val out = InstrumentationRegistry.getInstrumentation().uiAutomation.executeShellCommand("dumpsys input_method")
+        val lines = ParcelFileDescriptor.AutoCloseInputStream(out).bufferedReader().use { it.readLines() }
+        lines.filter { "mInputShown" in it }.joinToString { it.trim() }
+      }.getOrElse { "unknown: ${it.message}" }
+    val report = "imeVisible=${runCatching { imeVisible() }.getOrNull()} focused=[$focused] $inputShown"
+    File(dir, "$stamp.txt").writeText(report)
+    Log.e(TAG, "wait timed out: $report (screenshot ${dir.path}/$stamp.png)")
+  }
+
+  /**
+   * Types [text] into the review's word field the way a reader does: tap, wait for the soft
+   * keyboard, then write. Tapping "Apply" while the keyboard is still on its way could let it open
+   * after the strip has closed it, which no reader can do.
+   */
+  private fun writeWord(text: String) {
+    rule.onNodeWithTag("review-word-field").performClick()
+    waitUntil { imeVisible() }
+    rule.onNodeWithTag("review-word-field").performTextReplacement(text)
+  }
 
   private fun paneText(): String = rule.flowSentences().joinToString(" ") { it.text.trim() }
 
@@ -321,12 +384,12 @@ class HandwritingEndToEndTest {
     waitUntil { nodes("review-next-flag").isNotEmpty() }
     rule.onNodeWithTag("review-next-flag").performClick()
     waitUntil { nodes("review-word-field").isNotEmpty() }
-    rule.onNodeWithTag("review-word-field").performTextReplacement("annem")
+    writeWord("annem")
     rule.onNodeWithTag("review-word-apply").performClick()
     waitUntil { nodes("review-next-flag").isNotEmpty() }
     rule.onNodeWithTag("review-next-flag").performClick()
     waitUntil { nodes("review-word-field").isNotEmpty() }
-    rule.onNodeWithTag("review-word-field").performTextReplacement("geldik")
+    writeWord("geldik")
     rule.onNodeWithTag("review-word-apply").performClick()
     waitUntil { runBlocking { repo.pages(sessionId) }.single().reviewState == ReviewState.REVIEWED.name }
     // The update bar returns once the keyboard has closed after the last correction.
@@ -435,6 +498,7 @@ class HandwritingEndToEndTest {
   }
 
   private companion object {
+    const val TAG = "HandwritingE2E"
     const val TIMEOUT_MS = 20_000L
     const val EXPORT_TIMEOUT_MS = 120_000L
   }
