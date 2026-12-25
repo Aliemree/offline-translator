@@ -447,3 +447,14 @@ Kaynak: `.superpowers/sdd/2026-12-23-m3-m4-narration/` (defter, görev raporlar�
 - dfki: aynadaki `.mnn` ve `.onnx.json` boyut + md5 + SHA-256 ile `pack_digests.json` ile aynı; tablo değişmedi. Fark yalnız Hugging Face kaynağında (DECISIONS).
 - Emülatör (5560, debug): asistan oturumu açıldı (ekran `~/OkumaHane-ekranlar/m5-m7/18-guvenlik/01-asistan-oturumu.png`); ağ turu 13,5 dk okuma + anlatım ve 2,5 dk kamera, UID bayt farkı 0.
 - Bekliyor: Tab A9 release ile 30 dk ağ turu; gerçek cihazda ışık düğmesi; Osmanlıca sözlük ve sözcük listesi paketlerinin özet tablosuna eklenmesi (kendi görevlerinde); `UserError.PACK_DIGEST_MISMATCH` eşlemesi (Task 12).
+
+## 2026-12-25 — M5–M7 Task 4: pano, paylaşım ve uzun metin (birim + emülatör; Tab A9 bekliyor)
+- Yeni testler: `ClipboardShareInstrumentedTest` (7) ve `LongProcessTextTest` (Robolectric, 6).
+- Bulgu ve düzeltme 1: 4 000 karakterden uzun çeviri tek seçilebilir TextView'de bütün olarak diziliyordu. 50 000 karakterlik PROCESS_TEXT'te ana iş parçacığı `DynamicLayout.reflow` içinde tutuldu. Çeviri artık en çok 2 000 karakterlik parçalar halinde tembel listede gösterilir (`OutputChunks.kt`, `TranslationField`).
+- Bulgu ve düzeltme 2: giriş alanı her yeniden çizimde ipucunu yeniden yazıyordu; bu 50 000 karakteri baştan diziyordu. İpucu yalnız değişince yazılır (`StyledTextField`).
+- Kırmızı kanıt: `LongProcessTextTest` eski alanla 1 view içinde 50 004 karakter; giriş testi yeni `DynamicLayout`. Emülatörde uzun metin testi eski kodla 191 ms metin dizilimi yakaladı.
+- Yeşil kanıt: `LongProcessTextTest` 6/6; tam birim paketi 1557/1557 (ilk düzeltmede). emulator-5560 (emülatör, cihaz değil): `ClipboardShareInstrumentedTest` 7/7; uzun metinde açılıştan sonra 100 ms üstü ana iş parçacığı beklemesi 0; çeviri 11,5 s (es→tr, ana bilgisayar yükü ~30).
+- Bilgi: model 913 cümlede iki sayıyı bozdu (201 → 2011, 913 → 911); parça kaybı yok.
+- Tur (`~/OkumaHane-ekranlar/m5-m7/04-pano/`, tablet yatay, yazı 1,3, Türkçe arayüz): çevir, kopyala, temizle, yapıştır; okuyucuda uzun bas → Kopyala/Paylaş, paylaşım sayfası cümleyi gösterdi; 50 000 karakter açılır pencerede çevrildi.
+- Tur eksik: telefon dikey turu yapılamadı; ana bilgisayar yükü 60–200 arasında, emülatörde sistem süreci yanıt vermedi ve yeniden başladı.
+- Commit'ler: b189ee4c, ad4c71de, 5dcc7c85. Push yok.

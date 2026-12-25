@@ -92,6 +92,11 @@ Her madde bekliyor. Emülatör sonuçları cihaz kanıtı değildir. Sonuçlar `
 - [ ] Paylaşılan görüntü başka uygulamada (Galeri/WhatsApp) açılıyor; çeviri ekranından çıkınca kopya siliniyor — bekliyor
 - [ ] Anlatım çalarken kamerayı aç: "Kamera açıkken sesli okuma duraklatıldı. Kitaba dönünce "Sesli oku" düğmesine dokunun." notu, çıkınca anlatım kendiliğinden başlamaz — bekliyor
 - [ ] Anlatım sırasında kamera ve fotoğraf OCR (4 GB): `dumpsys meminfo` tepe değeri ve uygulama sağlığı — bekliyor
+### Pano, paylaşım ve uzun metin (M5–M7 Task 4)
+- [ ] Tab A9: 50 000 karakterlik metni başka uygulamadan "OkumaHane ile çevir" (PROCESS_TEXT); açılır pencere donmadan açılır, çeviri kaydırılır — emülatörde geçti, cihazda bekliyor
+- [ ] Tab A9: uzun çeviride (4 000+ karakter) seçim ve sözlük parça içinde çalışır; "Çeviriyi kopyala" tamamını kopyalar — bekliyor
+- [ ] Tab A9: okuyucuda cümleye uzun bas → Kopyala/Paylaş; başka uygulamaya düz metin yapıştırılır — emülatörde geçti, cihazda bekliyor
+- [ ] Telefon dikey, yazı 1,3: yapıştır/kopyala ve uzun metin açılır penceresi — emülatör aşırı yükte turlanamadı, bekliyor
 ### Kitap çeşitleri ve ekran
 - [ ] RTL kitap anlatımı — bekliyor
 - [ ] Taranmış kitap anlatımı (OCR kutuları, sayfa boşluğu) — bekliyor
