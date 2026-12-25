@@ -256,9 +256,10 @@ Kullanmadığınız dil paketlerini **Ayarlar > Dil paketleri > Yönet** ekranı
 | "Sayfa metni hazırlanıyor…" uzun sürüyor | Biraz bekleyin. Taranmış kitaplarda ilk açılış daha uzun sürer. |
 | Ses çıkmıyor | Türkçe ses paketini indirin: **Dil paketleri > Türkçe > Sesi indir** (bölüm 2). Sonra tabletin sesini açın ve hoparlör düğmesinden sesi ve kaynağı kontrol edin. |
 | "Ses paketi gerekli" ya da "yüklü ses yok" | Türkçe ses paketini indirin (bölüm 2). |
-| "Bu kitabın dosyası bulunamadı ya da okunamıyor." | Uygulamanın içindeki kitap kopyası bozulmuş. Kitabı silin ve PDF'yi yeniden ekleyin. |
-| "Parola korumalı PDF'ler henüz eklenemiyor." ya da "Bu PDF parola korumalı." | Parolalı PDF'ler eklenemez. Parolasız bir kopyasını kullanın. |
-| "Yer yok. Yer açın." | Okumadığınız kitapları ya da tabletteki gereksiz dosyaları silin. |
+| "Kitabın dosyası bulunamadı ya da artık açılmıyor. Kitabı kaldırıp yeniden ekleyin." | Uygulamanın içindeki kitap kopyası bozulmuş. Kitabı silin ve PDF'yi yeniden ekleyin. |
+| "Bu kitap parolalı. Parolasız kopyasını ekleyin." | Parolalı PDF'ler eklenemez. Parolasız bir kopyasını kullanın. |
+| "Depolama dolu. Yer açın veya önbelleği temizleyin." | Kitap eklerken tabletin yeri dolmuş. Okumadığınız kitapları ya da tabletteki gereksiz dosyaları silin. Sonra kitabı yeniden ekleyin. |
+| "Yer yok. Yer açın." | Tarama sırasında tabletin yeri dolmuş. Okumadığınız kitapları ya da tabletteki gereksiz dosyaları silin. |
 | Kamera açılmıyor | Tabletin Ayarlar > Uygulamalar > OkumaHane > İzinler bölümünde kamerayı açın. |
 | "metin tanıma (OCR) paketini yükleyin" ya da "metni tanıma modellerini indirmen gerekiyor" | İnternete bağlanın ve metin tanıma paketini indirin (bölüm 2). |
 | Uygulamanın nasıl kullanıldığını unuttum | Ayarlar'ın en altında **Nasıl kullanılır** ekranı vardır. |
