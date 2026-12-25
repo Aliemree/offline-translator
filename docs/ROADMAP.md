@@ -19,7 +19,7 @@
 - [ ] M7: güvenlik/lisans kontrolü, tam kabul testi, imzalı APK ve kullanım belgesi.
   - [ ] Açık iş (M5–M7 Task 12): upstream çevirmende yapıştırmadan sonra giriş kartı eski dil adını gösterir (otomatik algılama Türkçe derken "İspanyolca"); Türkçe kaynak paketi yokken yapıştırılan Türkçe metin İspanyolca algılanır (DECISIONS, hata kataloğu (7)).
 - [ ] TE: belge tarayıcı ve el yazısı (Tarama Task 1–20).
-  - [ ] Kod ve yerel kanıt — kısmen: f13ab753'te birim 2038 (1 zamanlama kırmızısı, tekrar koşuda yeşil), Rust `scan::` 148/0 (d256f2a7), emülatör turu; `library` enstrümantasyonu 323/334 (8 atlandı, 1 kalıcı kırmızı kitapta arama testi, başka hat). Push ve CI bekliyor (PROGRESS, Tarama Task 20).
+  - [ ] Kod ve yerel kanıt — kısmen: 346787fe'de birim 2074/0 (temiz çalışma ağacı), f13ab753'te birim 2038 (1 zamanlama kırmızısı, tekrar koşuda yeşil), Rust `scan::` 148/0 (d256f2a7), emülatör turu; `library` enstrümantasyonu 323/334 (8 atlandı, 1 kalıcı kırmızı kitapta arama testi, başka hat). Push ve CI bekliyor (PROGRESS, Tarama Task 20).
   - [ ] Push + CI (`build`, APK boyut kapısı, `rust-host`, `htr-smoke`, `emulator-tests`) — bekliyor; APK boyut kapısı yerel ölçümde aşılıyor (HANDOFF).
   - [ ] Cihaz kabulü (TEST_PLAN, "TE Task 20" listesi) — bekliyor.
 Her aşamada plan, test sonuçları, gerçek cihazda test edilemeyen maddeler ve commit kanıtı kaydedilir.
