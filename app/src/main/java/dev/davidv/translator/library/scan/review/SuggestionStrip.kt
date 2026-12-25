@@ -66,15 +66,20 @@ internal fun SuggestionStrip(
 ) {
   // Kept across a rotation or a recreated activity, so a correction being typed is never lost.
   var typed by rememberSaveable(word, stateSaver = TextFieldValue.Saver) { mutableStateOf(TextFieldValue(word, TextRange(word.length))) }
-  // Applying a written word closes the keyboard: while it is open the review header shows only its
-  // status line, so "Next mark" and "Update PDF" would stay hidden after the correction.
+  // Every action on the word closes the keyboard first: while it is open the review header shows
+  // only its status line, so "Next mark" and "Update PDF" would stay hidden after the change. A
+  // tapped chip or button does not take focus in touch mode, so the field would keep it otherwise.
   val keyboard = LocalSoftwareKeyboardController.current
   val focus = LocalFocusManager.current
-  val replace = { text: String ->
+  val closeKeyboard = {
     keyboard?.hide()
     focus.clearFocus()
+  }
+  val replace = { text: String ->
+    closeKeyboard()
     onReplace(text)
   }
+  val applicable = typed.text.isNotBlank() && typed.text.trim() != word
   Card(
     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
     modifier = modifier.fillMaxWidth().testTag("review-suggestions"),
@@ -92,7 +97,10 @@ internal fun SuggestionStrip(
           for (suggestion in others) {
             val source = stringResource(sourceLabel(suggestion.source))
             SuggestionChip(
-              onClick = { onPick(suggestion) },
+              onClick = {
+                closeKeyboard()
+                onPick(suggestion)
+              },
               label = { Text(suggestion.text, style = MaterialTheme.typography.bodyLarge) },
               modifier =
                 Modifier
@@ -114,12 +122,13 @@ internal fun SuggestionStrip(
           label = { Text(stringResource(R.string.review_word_field)) },
           singleLine = true,
           keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Text, imeAction = ImeAction.Done),
-          keyboardActions = KeyboardActions(onDone = { if (typed.text.isNotBlank()) replace(typed.text) }),
+          // Done with an unchanged word only closes the keyboard, as "Apply" is not offered for it.
+          keyboardActions = KeyboardActions(onDone = { if (applicable) replace(typed.text) else closeKeyboard() }),
           modifier = Modifier.widthIn(min = 160.dp, max = 320.dp).testTag("review-word-field"),
         )
         OutlinedButton(
           onClick = { replace(typed.text) },
-          enabled = typed.text.isNotBlank() && typed.text.trim() != word,
+          enabled = applicable,
           modifier = Modifier.align(Alignment.CenterVertically).heightIn(min = 48.dp).testTag("review-word-apply"),
         ) {
           Text(stringResource(R.string.review_edit_apply))
@@ -129,13 +138,22 @@ internal fun SuggestionStrip(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp),
       ) {
-        Button(onClick = onCorrect, modifier = Modifier.heightIn(min = 48.dp).testTag("review-correct")) {
+        Button(
+          onClick = {
+            closeKeyboard()
+            onCorrect()
+          },
+          modifier = Modifier.heightIn(min = 48.dp).testTag("review-correct"),
+        ) {
           Icon(painterResource(R.drawable.check), contentDescription = null, modifier = Modifier.size(18.dp))
           Spacer(Modifier.width(8.dp))
           Text(stringResource(R.string.review_correct))
         }
         OutlinedButton(
-          onClick = onAddToDictionary,
+          onClick = {
+            closeKeyboard()
+            onAddToDictionary()
+          },
           enabled = !inDictionary,
           modifier = Modifier.heightIn(min = 48.dp).testTag("review-add-to-dictionary"),
         ) {
