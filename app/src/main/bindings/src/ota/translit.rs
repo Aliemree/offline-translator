@@ -32,6 +32,7 @@ use super::lexicon::{
     gaf_letters, gaf_mask, pack_key,
 };
 use super::normalize::{fold_presentation_forms, key_form};
+use super::simplify::modern_layer;
 use crate::scan::WordLevel;
 use std::collections::BTreeMap;
 
@@ -191,8 +192,9 @@ pub fn has_pack_reading(lex: &Lexicon, word: &str) -> bool {
 /// Persian quotation (by the rules, and by the pack's language model when
 /// the rules leave it undecided) is copied as written unless `quote_off`. `overrides`
 /// replace a token's text in one layer; a Latin override also becomes the
-/// token's chosen candidate. The modern layer equals the Latin layer apart
-/// from modern-layer overrides.
+/// token's chosen candidate. The modern layer is the Latin layer with
+/// words simplified by [`modern_layer`]; `modern_replaced` lists the tokens
+/// whose modern text differs from their Latin text.
 pub fn transliterate(
     lex: &Lexicon,
     user: &UserLexicon,
@@ -246,7 +248,7 @@ pub fn transliterate(
         .enumerate()
         .map(|(i, d)| d.into_token(i))
         .collect();
-    let mut modern_texts: BTreeMap<u32, String> = BTreeMap::new();
+    let mut modern_over: BTreeMap<usize, String> = BTreeMap::new();
     for o in overrides.iter().filter(|o| !o.text.trim().is_empty()) {
         let Some(t) = tokens.get_mut(o.token as usize) else {
             continue;
@@ -254,20 +256,27 @@ pub fn transliterate(
         match o.layer {
             OtaLayerKind::Latin => apply_override(t, &o.text),
             OtaLayerKind::Modern => {
-                modern_texts.insert(o.token, o.text.clone());
+                modern_over.insert(o.token as usize, o.text.clone());
             }
         }
     }
     let latin_texts: Vec<String> = tokens.iter().map(|t| shown(t, placeholder)).collect();
-    let modern_list: Vec<String> = latin_texts
+    let words: Vec<Option<&str>> = pieces
         .iter()
-        .enumerate()
-        .map(|(i, s)| {
-            modern_texts
-                .get(&(i as u32))
-                .cloned()
-                .unwrap_or_else(|| s.clone())
-        })
+        .map(|p| (p.kind == Kind::Word).then(|| &text[p.start..p.end]))
+        .collect();
+    let modern_list = modern_layer(
+        lex,
+        user,
+        &tokens,
+        &words,
+        &latin_texts,
+        &modern_over,
+        quoted,
+    );
+    let modern_replaced: Vec<u32> = (0..tokens.len())
+        .filter(|&i| modern_list[i] != latin_texts[i])
+        .map(|i| i as u32)
         .collect();
     let (latin, latin_ranges) = render(text, &pieces, &tokens, &latin_texts, quoted);
     let (modern, modern_ranges) = render(text, &pieces, &tokens, &modern_list, quoted);
@@ -277,7 +286,7 @@ pub fn transliterate(
         latin_ranges,
         modern,
         modern_ranges,
-        modern_replaced: Vec::new(),
+        modern_replaced,
         quote,
     }
 }
@@ -1288,7 +1297,7 @@ fn izafet_text(reading: &str, harmony: Harmony) -> String {
 
 /// Vowel class that decides suffix vowels: front/back and rounded or not.
 #[derive(Debug, Clone, Copy)]
-struct Vowel {
+pub(super) struct Vowel {
     back: bool,
     round: bool,
 }
@@ -1296,7 +1305,7 @@ struct Vowel {
 impl Vowel {
     /// From the last vowel of `latin`; a record's back/front mark wins over
     /// the letters (Arabic loans such as saat, hayal take front suffixes).
-    fn of(latin: &str, harmony: Harmony) -> Vowel {
+    pub(super) fn of(latin: &str, harmony: Harmony) -> Vowel {
         let last = latin.chars().rev().find(|&c| is_latin_vowel(c));
         let (back, round) = match last.map(|c| c.to_lowercase().next().unwrap_or(c)) {
             Some('a' | 'â' | 'ı') => (true, false),
@@ -1326,7 +1335,7 @@ impl Vowel {
     }
 }
 
-fn is_latin_vowel(c: char) -> bool {
+pub(super) fn is_latin_vowel(c: char) -> bool {
     matches!(
         c,
         'a' | 'e'
@@ -1355,13 +1364,15 @@ fn is_latin_vowel(c: char) -> bool {
 
 /// One stem + suffix reading of a word.
 #[derive(Debug, Clone)]
-struct Analysis {
+pub(super) struct Analysis<'a> {
     stem_letters: usize,
     stem_freq: u16,
-    text: String,
+    pub(super) text: String,
     stem: String,
     suffixes: Vec<String>,
-    lex_id: Option<u32>,
+    pub(super) lex_id: Option<u32>,
+    /// The suffix table rows of `suffixes`, in order.
+    pub(super) chain: Vec<&'a Suffix>,
     stem_level: OtaLevel,
     /// The whole chain is one suffix of one letter (ی, ه, م, ڭ): the word may
     /// as well be a headword the pack lacks (nisbe -î, final -e), which is a
@@ -1428,7 +1439,7 @@ fn with_epenthesis(latin: &str, harmony: Harmony) -> String {
 /// flags the key letters printed as `گ`: a stem must fit them and a suffix
 /// never covers one (its kaf letters are `ک` or `ڭ`). Sorted by longer
 /// stem, then fewer suffixes, then stem frequency.
-fn analyses(lex: &Lexicon, key: &str, gaf: &[bool]) -> Vec<Analysis> {
+pub(super) fn analyses<'a>(lex: &'a Lexicon, key: &str, gaf: &[bool]) -> Vec<Analysis<'a>> {
     let letters: Vec<char> = key.chars().collect();
     if letters.len() > MAX_ANALYSED_LETTERS {
         return Vec::new();
@@ -1502,6 +1513,7 @@ fn analyses(lex: &Lexicon, key: &str, gaf: &[bool]) -> Vec<Analysis> {
                         stem: stem_text.clone(),
                         suffixes: forms,
                         lex_id: lex.record_id(record),
+                        chain: chain.clone(),
                         stem_level: level,
                         one_letter: chain.len() == 1 && chain[0].arabic.chars().count() == 1,
                         doubtful,
@@ -1608,7 +1620,7 @@ fn pronominal_n(suffix: &Suffix) -> bool {
 /// form without a leading vowel is preferred (-m, -n), after a consonant
 /// one with it (-ım); after a voiceless consonant a t-/ç- form, otherwise
 /// d-/c-.
-fn pick_form(suffix: &Suffix, vowel: Vowel, before: &str) -> String {
+pub(super) fn pick_form(suffix: &Suffix, vowel: Vowel, before: &str) -> String {
     let want = match suffix.harmony {
         SuffixHarmony::A2 => Some(vowel.wide()),
         SuffixHarmony::I4 => Some(vowel.narrow()),

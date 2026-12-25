@@ -3,6 +3,7 @@
 
 use super::detect::{OtaDetection, QuoteKind, classify_sentence_with_model, detect_with_model};
 use super::lexicon::{Lexicon, OtaError};
+use super::simplify::{self, LexEntryView};
 use super::translit::{
     OcrWordSpan, OtaSentence, TokenOverride, UserLexEntry, UserLexicon, has_pack_reading,
     transliterate, user_lexicon,
@@ -77,6 +78,12 @@ impl OtaEngine {
     /// uses.
     pub fn quote_kind(&self, text: String) -> QuoteKind {
         classify_sentence_with_model(&text, self.lexicon.langid())
+    }
+
+    /// The pack's records for `form` as the meaning card shows them (see
+    /// [`simplify::lookup`]); empty when the word is not in the lexicon.
+    pub fn lookup(&self, form: String) -> Vec<LexEntryView> {
+        simplify::lookup(&self.lexicon, &form)
     }
 
     /// Whether the open pack carries the n-gram language model.

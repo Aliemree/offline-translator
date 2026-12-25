@@ -1,8 +1,8 @@
 //! Ottoman Turkish support: script normalization for lookup keys and
 //! evaluation, rule-based language and quotation detection, and printed
 //! Naskh page recognition on the strip path, the lexicon pack format, the
-//! character n-gram language model for undecided text, and Latin
-//! transliteration of sentences.
+//! character n-gram language model for undecided text, Latin
+//! transliteration of sentences and their word-level modern Turkish draft.
 
 pub mod detect;
 pub mod engine;
@@ -10,4 +10,5 @@ pub mod langid;
 pub mod lexicon;
 pub mod normalize;
 pub mod ocr;
+pub mod simplify;
 pub mod translit;
