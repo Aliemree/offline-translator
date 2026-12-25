@@ -31,7 +31,7 @@ scan = ["pdf", "ppocr", "doc-align", "dep:lopdf", "dep:fax", "dep:fst"]
 # Synthetic scan-quality set and the `scan_eval` example; never shipped.
 scan-eval = ["scan"]
 # Ottoman Turkish: key normalization and the Ottoman reading layers.
-ota = ["scan"]
+ota = ["scan", "dep:sha2"]
 
 [[example]]
 name = "scan_eval"
@@ -39,6 +39,10 @@ required-features = ["scan-eval"]
 
 [[example]]
 name = "ota_eval"
+required-features = ["scan-eval", "ota"]
+
+[[example]]
+name = "ota_lex_build"
 required-features = ["scan-eval", "ota"]
 
 [dependencies]
@@ -61,11 +65,15 @@ image = { version = "0.25", default-features = false, features = ["jpeg", "png"]
 lopdf = { version = "0.40", default-features = false, optional = true }
 fax = { version = "0.2", optional = true }
 fst = { version = "0.4", optional = true }
+# Lexicon pack digests; already built for lopdf, so no new crate.
+sha2 = { version = "0.10", optional = true }
 serde = { version = "1", features = ["derive"] }
 
 [dev-dependencies]
 # Parses the generated text layer font in tests.
 ttf-parser = "0.25"
+# Deflates the lexicon pack zip in `ota_lex_build`; already built for lopdf.
+flate2 = "1"
 
 [dependencies.translator]
 default-features = false

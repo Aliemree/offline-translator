@@ -1,0 +1,532 @@
+//! Builds the Ottoman lexicon pack from merged TSV input.
+//!
+//! Usage: ota_lex_build --in DIR --out DIR
+//!
+//! `--in` holds:
+//! - `entries.tsv`: header `key latin latin_scholarly pos origin harmony
+//!   freq modern gloss source_ids safe_replace unverified` (tab-separated).
+//!   `latin` and `modern` are comma lists, `source_ids` a comma list of
+//!   indexes into `sources.json`, `origin` one of `AR FA TR MIX` or empty,
+//!   `harmony` one of `BACK FRONT` or empty, `pos` a number or empty, the two
+//!   flags `0` or `1`.
+//! - `phrases.tsv`: the same columns with `words` (space-separated) in place
+//!   of `key`.
+//! - `suffixes.tsv`: the pack's suffix table, copied after validation.
+//! - `sources.json`: `{"version", "created", "license", "attribution",
+//!   "sources": [{"name", "license", "url", "sha256"}], "extraFiles": [..]}`;
+//!   `extraFiles` are paths relative to `--in` (`langid.bin`,
+//!   `LICENSES/...`) copied into the pack under the same name.
+//!
+//! Output: `OUT/ota_lex_v1/` and `OUT/ota_lex_v1.zip`. The zip holds the
+//! directory's files in byte order of their names, deflated, each with the
+//! DOS time 1980-01-01 00:00, so the same input gives the same zip. A JSON
+//! summary (file name, size, SHA-256, counts) goes to stdout.
+
+use std::fs;
+use std::io::{self, Write as _};
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+
+use bindings::ota::lexicon::{
+    self, Harmony, LexRecord, ManifestInput, Origin, SourceInfo, parse_suffixes,
+};
+use flate2::Compression;
+use flate2::write::DeflateEncoder;
+
+const PACK: &str = "ota_lex_v1";
+const ENTRY_COLUMNS: [&str; 12] = [
+    "key",
+    "latin",
+    "latin_scholarly",
+    "pos",
+    "origin",
+    "harmony",
+    "freq",
+    "modern",
+    "gloss",
+    "source_ids",
+    "safe_replace",
+    "unverified",
+];
+
+struct Args {
+    input: PathBuf,
+    out: PathBuf,
+}
+
+fn parse_args(argv: &[String]) -> Result<Args, String> {
+    let (mut input, mut out) = (None, None);
+    let mut it = argv.iter();
+    while let Some(flag) = it.next() {
+        let value = it.next().ok_or_else(|| format!("{flag} needs a value"))?;
+        match flag.as_str() {
+            "--in" => input = Some(PathBuf::from(value)),
+            "--out" => out = Some(PathBuf::from(value)),
+            _ => return Err(format!("unknown argument {flag}")),
+        }
+    }
+    Ok(Args {
+        input: input.ok_or("--in is required")?,
+        out: out.ok_or("--out is required")?,
+    })
+}
+
+fn split_list(text: &str) -> Vec<String> {
+    if text.is_empty() {
+        Vec::new()
+    } else {
+        text.split(',').map(str::to_string).collect()
+    }
+}
+
+fn parse_flag(text: &str, line: usize) -> Result<bool, String> {
+    match text {
+        "0" => Ok(false),
+        "1" => Ok(true),
+        _ => Err(format!("line {line}: flag must be 0 or 1, got {text:?}")),
+    }
+}
+
+/// Parses `entries.tsv` or `phrases.tsv` (`first` names the first column)
+/// into the first column's text and its record.
+fn parse_entries(text: &str, first: &str) -> Result<Vec<(String, LexRecord)>, String> {
+    let mut lines = text.lines().map(|l| l.strip_suffix('\r').unwrap_or(l));
+    let mut header = ENTRY_COLUMNS;
+    header[0] = first;
+    if lines.next() != Some(header.join("\t").as_str()) {
+        return Err(format!("header must be: {}", header.join(" ")));
+    }
+    let mut out = Vec::new();
+    for (i, line) in lines.enumerate() {
+        let n = i + 2;
+        if line.is_empty() {
+            continue;
+        }
+        let c: Vec<&str> = line.split('\t').collect();
+        if c.len() != ENTRY_COLUMNS.len() {
+            return Err(format!("line {n}: {} columns, need 12", c.len()));
+        }
+        let origin = match c[4] {
+            "" => Origin::Unknown,
+            "AR" => Origin::Ar,
+            "FA" => Origin::Fa,
+            "TR" => Origin::Tr,
+            "MIX" => Origin::Mix,
+            o => return Err(format!("line {n}: unknown origin {o:?}")),
+        };
+        let harmony = match c[5] {
+            "" => Harmony::Unknown,
+            "BACK" => Harmony::Back,
+            "FRONT" => Harmony::Front,
+            h => return Err(format!("line {n}: unknown harmony {h:?}")),
+        };
+        let pos = match c[3] {
+            "" => None,
+            p => Some(
+                p.parse::<u8>()
+                    .map_err(|_| format!("line {n}: bad pos {p:?}"))?,
+            ),
+        };
+        let freq = c[6]
+            .parse::<u16>()
+            .map_err(|_| format!("line {n}: bad freq {:?}", c[6]))?;
+        let source_ids = split_list(c[9])
+            .iter()
+            .map(|s| s.parse::<u8>())
+            .collect::<Result<Vec<u8>, _>>()
+            .map_err(|_| format!("line {n}: bad source_ids {:?}", c[9]))?;
+        out.push((
+            c[0].to_string(),
+            LexRecord {
+                latin: split_list(c[1]),
+                latin_scholarly: (!c[2].is_empty()).then(|| c[2].to_string()),
+                pos,
+                origin,
+                harmony,
+                freq,
+                modern: split_list(c[7]),
+                gloss: c[8].to_string(),
+                source_ids,
+                safe_replace: parse_flag(c[10], n)?,
+                unverified: parse_flag(c[11], n)?,
+            },
+        ));
+    }
+    Ok(out)
+}
+
+fn parse_sources(text: &str, input: &Path) -> Result<ManifestInput, String> {
+    let v: serde_json::Value =
+        serde_json::from_str(text).map_err(|e| format!("sources.json: {e}"))?;
+    let field = |obj: &serde_json::Value, key: &str| -> Result<String, String> {
+        obj.get(key)
+            .and_then(serde_json::Value::as_str)
+            .map(str::to_string)
+            .ok_or_else(|| format!("sources.json: missing string {key:?}"))
+    };
+    let sources = v
+        .get("sources")
+        .and_then(serde_json::Value::as_array)
+        .ok_or("sources.json: missing \"sources\" array")?
+        .iter()
+        .map(|s| {
+            Ok(SourceInfo {
+                name: field(s, "name")?,
+                license: field(s, "license")?,
+                url: field(s, "url")?,
+                sha256: field(s, "sha256")?,
+            })
+        })
+        .collect::<Result<Vec<_>, String>>()?;
+    let extra_files = match v.get("extraFiles") {
+        None => Vec::new(),
+        Some(list) => list
+            .as_array()
+            .ok_or("sources.json: \"extraFiles\" is not an array")?
+            .iter()
+            .map(|n| {
+                let name = n
+                    .as_str()
+                    .ok_or("sources.json: extraFiles item is not a string")?;
+                Ok((name.to_string(), input.join(name)))
+            })
+            .collect::<Result<Vec<_>, String>>()?,
+    };
+    Ok(ManifestInput {
+        version: field(&v, "version")?,
+        created: field(&v, "created")?,
+        license: field(&v, "license")?,
+        attribution: field(&v, "attribution")?,
+        sources,
+        extra_files,
+    })
+}
+
+/// Relative paths ('/'-separated) of every file under `dir`, in byte order.
+fn list_files(dir: &Path, prefix: &str, out: &mut Vec<String>) -> io::Result<()> {
+    for entry in fs::read_dir(dir)? {
+        let entry = entry?;
+        let name = entry
+            .file_name()
+            .into_string()
+            .map_err(|_| io::Error::other("non-UTF-8 file name"))?;
+        let rel = if prefix.is_empty() {
+            name
+        } else {
+            format!("{prefix}/{name}")
+        };
+        if entry.file_type()?.is_dir() {
+            list_files(&entry.path(), &rel, out)?;
+        } else {
+            out.push(rel);
+        }
+    }
+    out.sort();
+    Ok(())
+}
+
+/// A zip of `files` (name, bytes) in the given order: deflated, no data
+/// descriptors, every entry dated 1980-01-01 00:00, no extra fields.
+fn write_zip(files: &[(String, Vec<u8>)]) -> io::Result<Vec<u8>> {
+    const DOS_TIME: u16 = 0;
+    const DOS_DATE: u16 = (1 << 5) | 1;
+    let mut out = Vec::new();
+    let mut central = Vec::new();
+    for (name, bytes) in files {
+        let mut crc = flate2::Crc::new();
+        crc.update(bytes);
+        let mut enc = DeflateEncoder::new(Vec::new(), Compression::best());
+        enc.write_all(bytes)?;
+        let data = enc.finish()?;
+        let small =
+            |n: usize| u32::try_from(n).map_err(|_| io::Error::other("zip entry over 4 GB"));
+        let (csize, usize_, offset) = (small(data.len())?, small(bytes.len())?, small(out.len())?);
+        let name_len =
+            u16::try_from(name.len()).map_err(|_| io::Error::other("zip entry name too long"))?;
+        let fixed = |buf: &mut Vec<u8>| {
+            buf.extend_from_slice(&20u16.to_le_bytes()); // version needed
+            buf.extend_from_slice(&0u16.to_le_bytes()); // flags
+            buf.extend_from_slice(&8u16.to_le_bytes()); // deflate
+            buf.extend_from_slice(&DOS_TIME.to_le_bytes());
+            buf.extend_from_slice(&DOS_DATE.to_le_bytes());
+            buf.extend_from_slice(&crc.sum().to_le_bytes());
+            buf.extend_from_slice(&csize.to_le_bytes());
+            buf.extend_from_slice(&usize_.to_le_bytes());
+            buf.extend_from_slice(&name_len.to_le_bytes());
+            buf.extend_from_slice(&0u16.to_le_bytes()); // extra length
+        };
+        out.extend_from_slice(&0x0403_4b50u32.to_le_bytes());
+        fixed(&mut out);
+        out.extend_from_slice(name.as_bytes());
+        out.extend_from_slice(&data);
+
+        central.extend_from_slice(&0x0201_4b50u32.to_le_bytes());
+        central.extend_from_slice(&20u16.to_le_bytes()); // version made by
+        fixed(&mut central);
+        central.extend_from_slice(&[0; 6]); // comment length, disk, internal attributes
+        central.extend_from_slice(&0u32.to_le_bytes()); // external attributes
+        central.extend_from_slice(&offset.to_le_bytes());
+        central.extend_from_slice(name.as_bytes());
+    }
+    let count = u16::try_from(files.len()).map_err(|_| io::Error::other("too many zip entries"))?;
+    let cd_offset = u32::try_from(out.len()).map_err(|_| io::Error::other("zip over 4 GB"))?;
+    let cd_size = u32::try_from(central.len()).map_err(|_| io::Error::other("zip over 4 GB"))?;
+    out.append(&mut central);
+    out.extend_from_slice(&0x0605_4b50u32.to_le_bytes());
+    out.extend_from_slice(&[0; 4]); // disk numbers
+    out.extend_from_slice(&count.to_le_bytes());
+    out.extend_from_slice(&count.to_le_bytes());
+    out.extend_from_slice(&cd_size.to_le_bytes());
+    out.extend_from_slice(&cd_offset.to_le_bytes());
+    out.extend_from_slice(&0u16.to_le_bytes()); // comment length
+    Ok(out)
+}
+
+fn sha256_hex(bytes: &[u8]) -> String {
+    use sha2::Digest as _;
+    sha2::Sha256::digest(bytes)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
+/// Builds the pack directory and zip; returns the stdout summary.
+fn build(input: &Path, out: &Path) -> Result<serde_json::Value, String> {
+    let read =
+        |name: &str| fs::read_to_string(input.join(name)).map_err(|e| format!("{name}: {e}"));
+    let entries =
+        parse_entries(&read("entries.tsv")?, "key").map_err(|e| format!("entries.tsv: {e}"))?;
+    let phrases = parse_entries(&read("phrases.tsv")?, "words")
+        .map_err(|e| format!("phrases.tsv: {e}"))?
+        .into_iter()
+        .map(|(words, r)| (words.split(' ').map(str::to_string).collect(), r))
+        .collect::<Vec<(Vec<String>, LexRecord)>>();
+    let suffixes =
+        parse_suffixes(&read("suffixes.tsv")?).map_err(|e| format!("suffixes.tsv: {e}"))?;
+    let manifest = parse_sources(&read("sources.json")?, input)?;
+
+    let dir = out.join(PACK);
+    if dir.exists() {
+        fs::remove_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    }
+    lexicon::write_pack(&entries, &phrases, &suffixes, &manifest, &dir)
+        .map_err(|e| format!("write_pack: {e}"))?;
+    let lex = lexicon::Lexicon::open(&dir).map_err(|e| format!("built pack does not open: {e}"))?;
+
+    let mut names = Vec::new();
+    list_files(&dir, "", &mut names).map_err(|e| e.to_string())?;
+    let files = names
+        .iter()
+        .map(|n| Ok((format!("{PACK}/{n}"), fs::read(dir.join(n))?)))
+        .collect::<io::Result<Vec<_>>>()
+        .map_err(|e| e.to_string())?;
+    let zip = write_zip(&files).map_err(|e| e.to_string())?;
+    let zip_name = format!("{PACK}.zip");
+    fs::write(out.join(&zip_name), &zip).map_err(|e| e.to_string())?;
+    let packed: serde_json::Value =
+        serde_json::from_slice(&fs::read(dir.join(lexicon::MANIFEST)).map_err(|e| e.to_string())?)
+            .map_err(|e| e.to_string())?;
+    Ok(serde_json::json!({
+        "file": zip_name,
+        "size": zip.len(),
+        "sha256": sha256_hex(&zip),
+        "version": lex.version(),
+        "openMemoryBytes": lex.memory_bytes(),
+        "counts": packed["counts"],
+        "license": packed["license"],
+    }))
+}
+
+fn main() -> ExitCode {
+    let argv: Vec<String> = std::env::args().skip(1).collect();
+    let args = match parse_args(&argv) {
+        Ok(a) => a,
+        Err(e) => {
+            eprintln!("{e}\nusage: ota_lex_build --in DIR --out DIR");
+            return ExitCode::from(2);
+        }
+    };
+    if let Err(e) = fs::create_dir_all(&args.out) {
+        eprintln!("{}: {e}", args.out.display());
+        return ExitCode::FAILURE;
+    }
+    match build(&args.input, &args.out) {
+        Ok(summary) => {
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&summary).unwrap_or_default()
+            );
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            eprintln!("{e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Read as _;
+
+    const HEADER: &str = "key\tlatin\tlatin_scholarly\tpos\torigin\tharmony\tfreq\tmodern\tgloss\tsource_ids\tsafe_replace\tunverified";
+
+    struct TempDir(PathBuf);
+
+    impl TempDir {
+        fn new(tag: &str) -> TempDir {
+            let dir =
+                std::env::temp_dir().join(format!("ota-lex-build-{tag}-{}", std::process::id()));
+            let _ = fs::remove_dir_all(&dir);
+            fs::create_dir_all(&dir).unwrap();
+            TempDir(dir)
+        }
+    }
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn input(tag: &str) -> TempDir {
+        let t = TempDir::new(tag);
+        fs::write(
+            t.0.join("entries.tsv"),
+            format!(
+                "{HEADER}\nقلم\tkalem\tḳalem\t1\tAR\tBACK\t6931\tkalem\tpen\t0\t1\t0\n\
+                 قلم\tkalam\t\t\t\t\t0\t\treed\t0\t0\t1\n\
+                 كتاب\tkitap,kitab\t\t\tAR\tFRONT\t100\tkitap,eser\tbook\t0,1\t0\t0\n"
+            ),
+        )
+        .unwrap();
+        fs::write(
+            t.0.join("phrases.tsv"),
+            format!(
+                "{}\nبر تقريبا\tbir takrîben\t\t\tMIX\t\t0\tyaklaşık\tapproximately\t1\t0\t0\n",
+                HEADER.replacen("key", "words", 1)
+            ),
+        )
+        .unwrap();
+        fs::write(
+            t.0.join("suffixes.tsv"),
+            "arabic\tlatin\tharmony\tslot\tafter\nلر\tlar,ler\tA2\t1\t\n",
+        )
+        .unwrap();
+        fs::create_dir_all(t.0.join("LICENSES")).unwrap();
+        fs::write(
+            t.0.join("LICENSES/wiktionary.txt"),
+            "CC-BY-SA-4.0 attribution",
+        )
+        .unwrap();
+        fs::write(
+            t.0.join("sources.json"),
+            r#"{"version": "test", "created": "2026-12-25", "license": "CC-BY-SA-4.0",
+                "attribution": "Vikisözlük contributors",
+                "sources": [
+                  {"name": "Redhouse 1890", "license": "public-domain", "url": "https://archive.org/x", "sha256": "ab"},
+                  {"name": "Vikisözlük", "license": "CC-BY-SA-4.0", "url": "https://tr.wiktionary.org", "sha256": "cd"}
+                ],
+                "extraFiles": ["LICENSES/wiktionary.txt"]}"#,
+        )
+        .unwrap();
+        t
+    }
+
+    fn u16_at(b: &[u8], at: usize) -> usize {
+        usize::from(u16::from_le_bytes([b[at], b[at + 1]]))
+    }
+
+    fn u32_at(b: &[u8], at: usize) -> usize {
+        u32::from_le_bytes([b[at], b[at + 1], b[at + 2], b[at + 3]]) as usize
+    }
+
+    #[test]
+    fn entries_tsv_parses_every_column() {
+        let t = input("parse");
+        let text = fs::read_to_string(t.0.join("entries.tsv")).unwrap();
+        let rows = parse_entries(&text, "key").unwrap();
+        assert_eq!(rows.len(), 3);
+        let (key, r) = &rows[0];
+        assert_eq!(key, "قلم");
+        assert_eq!(r.latin_scholarly.as_deref(), Some("ḳalem"));
+        assert_eq!(
+            (r.pos, r.origin, r.harmony, r.freq),
+            (Some(1), Origin::Ar, Harmony::Back, 6931)
+        );
+        assert!(r.safe_replace && !r.unverified);
+        let r = &rows[1].1;
+        assert_eq!(
+            (r.pos, r.origin, r.harmony),
+            (None, Origin::Unknown, Harmony::Unknown)
+        );
+        assert!(r.modern.is_empty() && r.unverified);
+        assert_eq!(rows[2].1.latin, vec!["kitap", "kitab"]);
+        assert_eq!(rows[2].1.source_ids, vec![0, 1]);
+
+        assert!(parse_entries("key\tlatin\n", "key").is_err());
+        assert!(parse_entries(&format!("{HEADER}\nا\ta\n"), "key").is_err());
+        assert!(
+            parse_entries(
+                &format!("{HEADER}\nا\ta\t\t\tXX\t\t0\t\tg\t0\t0\t0\n"),
+                "key"
+            )
+            .is_err()
+        );
+        assert!(
+            parse_entries(&format!("{HEADER}\nا\ta\t\t\t\t\t0\t\tg\t0\t2\t0\n"), "key").is_err()
+        );
+    }
+
+    #[test]
+    fn zip_is_reproducible_and_holds_the_pack() {
+        let src = input("zip");
+        let a = TempDir::new("zip-a");
+        let b = TempDir::new("zip-b");
+        let sa = build(&src.0, &a.0).unwrap();
+        let sb = build(&src.0, &b.0).unwrap();
+        assert_eq!(sa["sha256"], sb["sha256"]);
+        assert_eq!(sa["counts"]["forms"], 2);
+        assert_eq!(sa["counts"]["records"], 4);
+        assert_eq!(sa["license"], "CC-BY-SA-4.0");
+
+        // Walk the central directory and inflate every entry.
+        let zip = fs::read(a.0.join("ota_lex_v1.zip")).unwrap();
+        let eocd = zip.len() - 22;
+        assert_eq!(u32_at(&zip, eocd), 0x0605_4b50);
+        let count = u16_at(&zip, eocd + 10);
+        let mut at = u32_at(&zip, eocd + 16);
+        let mut names = Vec::new();
+        for _ in 0..count {
+            assert_eq!(u32_at(&zip, at), 0x0201_4b50);
+            let csize = u32_at(&zip, at + 20);
+            let name_len = u16_at(&zip, at + 28);
+            let local = u32_at(&zip, at + 42);
+            let name = String::from_utf8(zip[at + 46..at + 46 + name_len].to_vec()).unwrap();
+            let data_at = local + 30 + u16_at(&zip, local + 26);
+            let mut inflated = Vec::new();
+            flate2::read::DeflateDecoder::new(&zip[data_at..data_at + csize])
+                .read_to_end(&mut inflated)
+                .unwrap();
+            let on_disk = fs::read(a.0.join(&name)).unwrap();
+            assert_eq!(inflated, on_disk, "{name}");
+            names.push(name);
+            at += 46 + name_len;
+        }
+        assert_eq!(
+            names,
+            [
+                "ota_lex_v1/LICENSES/wiktionary.txt",
+                "ota_lex_v1/forms.fst",
+                "ota_lex_v1/manifest.json",
+                "ota_lex_v1/phrases.fst",
+                "ota_lex_v1/records.bin",
+                "ota_lex_v1/suffixes.tsv",
+            ]
+        );
+        let lex = lexicon::Lexicon::open(&a.0.join(PACK)).unwrap();
+        assert_eq!(lex.records("کتاب")[0].modern, vec!["kitap", "eser"]);
+        assert_eq!(lex.phrase(&["بر", "تقریبا"]).unwrap().0, 2);
+    }
+}
