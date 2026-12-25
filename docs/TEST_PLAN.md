@@ -102,6 +102,9 @@ Her madde bekliyor. Emülatör sonuçları cihaz kanıtı değildir. Sonuçlar `
 - [ ] CI ya da Tab A9: uzun metin testine duvar saati sınırı (yığın örneği kapısına ek) — bekliyor
 - Not: 100 ms ana iş parçacığı denetimi ve "tüm parçalar çevrildi" denetimi `ClipboardShareInstrumentedTest.fiftyThousandCharsTranslateWithoutBlockingMain` içindedir (açılış, çeviri, döndürme); Robolectric `LongProcessTextTest` parça yapısını denetler.
 ### Kitap çeşitleri ve ekran
+- [ ] Tab A9, TalkBack (M5–M7 Task 11): kitaplık → kitap aç → sayfa → cümle → anlatım başlat/duraklat → içindekiler → ayarlar; ana sayfa hızlı eylemleri; tarayıcı çekimi. Yan yana panelde önce sayfa paneli, sonra metin paneli, sonra çubuk okunur; Ayarlar anahtar satırları adıyla okunur — bekliyor
+- [ ] Tab A9: gerçek duvar kâğıdından türeyen dinamik renklerde metin kontrastı (açık ve koyu tema) — bekliyor
+- [ ] Tab A9, yazı 2,0: çevirmen dil satırında kitaplık ve ayarlar düğmeleri 48 dp ve görünür — bekliyor
 - [ ] RTL kitap anlatımı — bekliyor
 - [ ] Taranmış kitap anlatımı (OCR kutuları, sayfa boşluğu) — bekliyor
 - [ ] Büyük yazı, telefon düzeni (anlatım çubuğu ekranın %35'ini aşmaz, denetimler görünür) — bekliyor

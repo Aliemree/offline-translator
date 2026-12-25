@@ -14,6 +14,7 @@
   - [ ] Cihaz kabulü: vurgu-ses uyumu (hoparlör, Bluetooth), kilit ekranı, bildirim, Bluetooth düğmeleri, arama kesintisi, süreç ölümü — bekliyor (TEST_PLAN).
 - [ ] M5: kamera ve clipboard özellikleri; mevcut çeviri işlevlerinin regresyonu.
 - [ ] M6: uyarlanabilir ekranlar, erişilebilirlik ve hata davranışları, önbellek kotaları, performans.
+  - [ ] Açık iş (M5–M7 Task 11): upstream çevirmen yatay telefonda (360 dp yükseklik) giriş kartı algılanan dil önerisine yer bırakmaz; yazı 2,0'de telefonda dil satırı sıkışır. Düzen yeniden tasarlanmalı (DECISIONS).
   - [ ] Açık iş (Osmanlıca Task 19): açılış ekranından tarayıcıya dil ön seçimi (`scan?kind=&lang=`, test `scanRouteLangArgPreselectsOttoman`). M5–M7 Task 7 bunu yapmadı: `startSession` dil almıyor, `scan_sessions.language` Osmanlıca Task 8 (Room) işidir (preflight P11).
 - [ ] M7: güvenlik/lisans kontrolü, tam kabul testi, imzalı APK ve kullanım belgesi.
 Her aşamada plan, test sonuçları, gerçek cihazda test edilemeyen maddeler ve commit kanıtı kaydedilir.
