@@ -89,49 +89,68 @@ enum class AuditScreen(
 
 /**
  * A finding the matrix reports but does not fail on: [screen]'s finding lines that contain
- * [match]. Each one is recorded with its reason in docs/DECISIONS.md.
+ * [match], only in [windows] at [scales], where the finding was seen. Each one is recorded with its
+ * reason in docs/DECISIONS.md; a new finding in another window, scale or node still fails.
  */
 data class AcceptedFinding(
   val screen: AuditScreen,
   val match: String,
+  val windows: List<AuditWindow>,
+  val scales: List<Float>,
   val reason: String,
 )
+
+private val PHONES = listOf(AuditWindow.PHONE_PORTRAIT, AuditWindow.PHONE_LANDSCAPE)
 
 val ACCEPTED_FINDINGS =
   listOf(
     AcceptedFinding(
       AuditScreen.TRANSLATOR,
-      "\"Fransızca\"",
+      "\"Fransızca\" taşıyor",
+      listOf(AuditWindow.PHONE_LANDSCAPE),
+      AUDIT_FONT_SCALES,
       "Upstream çevirmen: yatay telefonda giriş kartı kısa kalır; erişilebilirlik görevinde ele alınır.",
     ),
     AcceptedFinding(
       AuditScreen.TRANSLATOR,
-      "\"Şu dilden çevir\"",
+      "\"Şu dilden çevir\" taşıyor",
+      listOf(AuditWindow.PHONE_LANDSCAPE),
+      AUDIT_FONT_SCALES,
       "Upstream çevirmen: yatay telefonda giriş kartı kısa kalır; erişilebilirlik görevinde ele alınır.",
     ),
     AcceptedFinding(
       AuditScreen.TRANSLATOR,
       "eylem kesik: düğüm",
+      listOf(AuditWindow.PHONE_PORTRAIT, AuditWindow.TABLET_LANDSCAPE),
+      listOf(2.0f),
       "Upstream çevirmen: büyük yazıda giriş alanı kartın içinde kesilir; erişilebilirlik görevinde ele alınır.",
     ),
     AcceptedFinding(
       AuditScreen.TRANSLATOR,
-      "\"İSPANYOLCA\"",
+      "\"İSPANYOLCA\" satır sığmadı",
+      listOf(AuditWindow.PHONE_PORTRAIT),
+      listOf(2.0f),
       "Upstream çevirmen: dil etiketi telefonda 2,0 yazıda üç noktayla kısalır.",
     ),
     AcceptedFinding(
       AuditScreen.READER_TOC,
-      "satır sığmadı",
+      "#toc-item-title",
+      listOf(AuditWindow.PHONE_PORTRAIT),
+      listOf(2.0f),
       "Kitaptan gelen uzun bölüm başlıkları iki satırda üç noktayla kısalır; tam başlık ekran okuyucuda okunur.",
     ),
     AcceptedFinding(
       AuditScreen.SCAN_EDITOR,
       "#editor-title",
+      PHONES,
+      listOf(2.0f),
       "Telefonda 2,0 yazıda \"Sayfalar (n)\" başlığı ekleme ve PDF düğmelerine yer bırakmak için üç noktayla kısalır; iki satır kelimeyi böler.",
     ),
     AcceptedFinding(
       AuditScreen.SCAN_REVIEW,
-      "\"?\"",
+      "\"?\" taşıyor",
+      listOf(AuditWindow.PHONE_PORTRAIT),
+      listOf(1.3f, 2.0f),
       "İnceleme ekranındaki \"?\" rozeti 1,3 ve üstünde dairesinden taşar; ekran tarayıcı ekibinin dosyasındadır.",
     ),
   )

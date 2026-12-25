@@ -99,8 +99,9 @@ adb logcat -d > "$REPORT_DIR/logcat-upstream.txt" || true
 gate upstream "$REPORT_DIR/instrument-upstream.txt"
 
 # Informational baseline of the full upstream androidTest package; never affects the exit status
-# and is bounded so a hung upstream test cannot consume the job's time budget.
-timeout 900 adb shell am instrument -w -r "$RUNNER" | tee "$REPORT_DIR/instrument-baseline-all.txt" || true
+# and is bounded so a hung upstream test cannot consume the job's time budget. The screen matrix
+# already ran as its own gate above, so it is left out here.
+timeout 900 adb shell am instrument -w -r -e notPackage dev.davidv.translator.audit "$RUNNER" | tee "$REPORT_DIR/instrument-baseline-all.txt" || true
 reset_display
 echo "Baseline run finished (informational only)."
 

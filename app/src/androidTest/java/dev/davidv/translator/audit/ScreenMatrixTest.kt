@@ -216,9 +216,14 @@ class ScreenMatrixTest(
     }
   }
 
-  /** The accepted finding [line] matches; lines start with the screen's file name. */
+  /** The accepted finding [line] matches in this window and scale; lines start with "<ekran>-<pencere>-<ölçek>: ". */
   private fun accepted(line: String): AcceptedFinding? =
-    ACCEPTED_FINDINGS.firstOrNull { line.startsWith("${it.screen.fileName}-") && it.match in line }
+    ACCEPTED_FINDINGS.firstOrNull {
+      window in it.windows &&
+        fontScale in it.scales &&
+        line.startsWith("${it.screen.fileName}-$key: ") &&
+        it.match in line
+    }
 
   private fun primaryTag(screen: AuditScreen): String? =
     when (screen) {

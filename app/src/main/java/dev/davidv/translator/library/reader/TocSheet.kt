@@ -216,7 +216,7 @@ private fun TocRowContent(
       color = if (selected) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurface,
       maxLines = 2,
       overflow = TextOverflow.Ellipsis,
-      modifier = Modifier.weight(1f),
+      modifier = Modifier.weight(1f).testTag("toc-item-title"),
     )
     if (page != null && pageLabel != null) {
       Text(

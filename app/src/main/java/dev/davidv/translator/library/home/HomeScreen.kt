@@ -72,6 +72,7 @@ import androidx.compose.ui.semantics.isTraversalGroup
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.traversalIndex
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -404,6 +405,7 @@ private fun HomeTopBar(onSettings: () -> Unit) {
       stringResource(R.string.app_name),
       style = MaterialTheme.typography.headlineSmall,
       maxLines = 1,
+      overflow = TextOverflow.Ellipsis,
       modifier = Modifier.weight(1f).align(Alignment.CenterVertically).semantics { heading() },
     )
     // The visible word names the button; the icon alone is not known to every reader.
