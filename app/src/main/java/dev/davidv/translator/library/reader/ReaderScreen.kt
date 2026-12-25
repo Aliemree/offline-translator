@@ -304,6 +304,8 @@ fun ReaderScreen(
                   translate = settings?.translate ?: true,
                   onSelect = text::setViewMode,
                   onChooseLanguage = { showLanguages = true },
+                  // Only an Ottoman book is read by a recognizer the user can ask to read a page again.
+                  onRecognizeAgain = if (AppLanguages.isOttoman(settings?.sourceLanguage)) text::recognizeAgain else null,
                 )
               }
               ReaderActions(
@@ -550,6 +552,7 @@ private fun ReaderPane(
     packActions = rememberPackActions(text, onOpenLanguageManager),
     onReadWithoutTranslation = { text.setSourceLanguage(AppLanguages.OTTOMAN, translate = false) },
     onStayOnPage = text::hidePaneForSession,
+    onUseTextLayer = text::useTextLayer,
   )
 }
 
@@ -607,7 +610,8 @@ private tailrec fun Context.findActivity(): Activity? =
 
 /**
  * Chooses the panels ([ViewMode]) and opens the book language choice. The text-only mode is named
- * "Text" for a book that is not translated and "Translation" otherwise.
+ * "Text" for a book that is not translated and "Translation" otherwise. With [onRecognizeAgain]
+ * the menu also offers to read the pane page again from its image.
  */
 @Composable
 private fun ViewModeMenu(
@@ -615,6 +619,7 @@ private fun ViewModeMenu(
   translate: Boolean,
   onSelect: (ViewMode) -> Unit,
   onChooseLanguage: () -> Unit,
+  onRecognizeAgain: (() -> Unit)? = null,
 ) {
   var open by remember { mutableStateOf(false) }
   val current = stringResource(viewModeLabel(mode, translate))
@@ -649,6 +654,16 @@ private fun ViewModeMenu(
         },
         modifier = Modifier.testTag("reader-source-language"),
       )
+      if (onRecognizeAgain != null) {
+        DropdownMenuItem(
+          text = { Text(stringResource(R.string.ota_recognize_again)) },
+          onClick = {
+            open = false
+            onRecognizeAgain()
+          },
+          modifier = Modifier.testTag("reader-recognize-again"),
+        )
+      }
     }
   }
 }

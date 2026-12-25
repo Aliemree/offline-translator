@@ -22,7 +22,8 @@ internal data class PaneItem(
  * paragraph index form a paragraph. Without [pairs] every paragraph flows, whatever the state of
  * its translations. With [pairs] a paragraph flows only when none of its sentences has a
  * translation and none is still waiting for one ([translating]); otherwise each sentence is its
- * own row, so a translation appears beside its source in place, without the layout jumping.
+ * own row, so a translation appears beside its source in place, without the layout jumping. A
+ * paragraph with an Ottoman original ([PaneSegment.ota]) never flows.
  */
 internal fun paneItems(
   segments: List<PaneSegment>,
@@ -35,7 +36,9 @@ internal fun paneItems(
     var end = start + 1
     while (end < segments.size && segments[end].paragraphIndex == segments[start].paragraphIndex) end++
     val paragraph = segments.subList(start, end).toList()
-    if (!pairs || (!translating && paragraph.all { it.translation == null })) {
+    // An Ottoman sentence is always its own row: it carries its own marks and quotation note.
+    val flows = paragraph.none { it.ota != null } && (!pairs || (!translating && paragraph.all { it.translation == null }))
+    if (flows) {
       items += PaneItem(paragraph, flowing = true, startsParagraph = true)
     } else {
       paragraph.forEachIndexed { index, segment -> items += PaneItem(listOf(segment), flowing = false, startsParagraph = index == 0) }

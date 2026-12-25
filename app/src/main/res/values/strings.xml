@@ -496,6 +496,16 @@
     <string name="pane_ocr_low_quality">OCR quality is low. Download the quality pack for better text.</string>
     <string name="pane_download_quality_pack">Download quality pack</string>
     <string name="pane_text_damaged">The text of this page may be damaged: the PDF\'s font leaves out some letters, so the source and its translation can have gaps.</string>
+    <string name="ota_auto_note">Automatic, may contain errors</string>
+    <string name="ota_summary_checks">Automatic recognition · %1$d words need checking</string>
+    <string name="ota_summary_guesses">%1$d reading guesses</string>
+    <string name="ota_gate_note">The text layer of this page is broken. The page was read from the image.</string>
+    <string name="ota_use_text_layer">Use the text layer</string>
+    <string name="ota_recognize_again">Recognize again</string>
+    <string name="ota_quote_arabic">Arabic quotation — not transcribed</string>
+    <string name="ota_quote_persian">Persian quotation — not transcribed</string>
+    <string name="ota_mark_check">check</string>
+    <string name="ota_mark_unreadable">unreadable</string>
     <string name="pane_ocr_recommended">This book reads better with the OCR pack installed.</string>
     <string name="pane_language_unknown">The book\'s language couldn\'t be detected.</string>
     <string name="pane_choose_language">Choose language</string>

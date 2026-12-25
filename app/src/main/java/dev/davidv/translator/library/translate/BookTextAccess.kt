@@ -25,6 +25,15 @@ interface BookTextAccess {
     onCached: (List<TranslatedSegment?>) -> Unit = {},
   ): List<TranslatedSegment>
 
+  /** See [dev.davidv.translator.library.text.PageTextSource.recognizeAgain]. */
+  suspend fun recognizeAgain(pageIndex: Int) {}
+
+  /**
+   * Keeps the book's text layers even where the Ottoman quality gate rejects them; pages read
+   * from their image under the old choice are read again from the layer on their next request.
+   */
+  suspend fun trustTextLayer() {}
+
   /** See [dev.davidv.translator.library.BookTextServices.bookLanguage]. */
   suspend fun language(): BookLanguage
 

@@ -9,6 +9,8 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.davidv.translator.library.data.BookEntity
 import dev.davidv.translator.library.data.BookSettingsEntity
 import dev.davidv.translator.library.data.OkumaHaneDatabase
+import dev.davidv.translator.library.ottoman.GateResult
+import dev.davidv.translator.library.ottoman.OtaWordMark
 import dev.davidv.translator.library.reader.PdfRect
 import dev.davidv.translator.library.text.FailureReason
 import dev.davidv.translator.library.text.FakeBookEngine
@@ -21,6 +23,7 @@ import dev.davidv.translator.library.text.PageText
 import dev.davidv.translator.library.text.Segment
 import dev.davidv.translator.library.text.TextLine
 import dev.davidv.translator.library.text.TranslationFailedException
+import dev.davidv.translator.library.text.WordLevelSpan
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -46,6 +49,8 @@ import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
+import uniffi.bindings.QuoteKind
+import uniffi.bindings.WordLevel
 import java.util.Collections
 
 /**
@@ -108,6 +113,10 @@ class BookTextViewModelTest {
     var languageGate: CompletableDeferred<Unit>? = null
     var languageFailure: Exception? = null
 
+    val recognizedAgain: MutableList<Int> = Collections.synchronizedList(mutableListOf())
+
+    @Volatile var trusted = false
+
     /** When set, reading page [ocrPage] reports the OCR stage and waits for this gate. */
     var ocrGate: CompletableDeferred<Unit>? = null
     var ocrPage = -1
@@ -147,6 +156,14 @@ class BookTextViewModelTest {
         ocrGate?.await()
       }
       return pages[pageIndex] ?: PageText(pageIndex, PageOrigin.EMPTY, emptyList(), emptyList())
+    }
+
+    override suspend fun recognizeAgain(pageIndex: Int) {
+      recognizedAgain += pageIndex
+    }
+
+    override suspend fun trustTextLayer() {
+      trusted = true
     }
 
     override suspend fun language(): BookLanguage {
@@ -219,6 +236,7 @@ class BookTextViewModelTest {
             markOttomanNoteShown = { ottomanNoteShown += BOOK },
             ottomanOcrMissing = { ottomanOcrMissing },
             enqueueOttomanOcrPack = { ottomanOcrEnqueued++ },
+            quoteKind = { text -> if (text.startsWith("الحمد")) QuoteKind.ARABIC else QuoteKind.NONE },
           ) as T
       }
     return ViewModelProvider(store, factory)[BookTextViewModel::class.java]
@@ -855,6 +873,100 @@ class BookTextViewModelTest {
     awaitUntil { vm.settings.value?.sourceLanguage == "fa" }
 
     assertTrue(ottomanNoteShown.isEmpty())
+  }
+
+  /**
+   * An Ottoman OCR page: one sentence of two words, the second marked CHECK, an Arabic quotation,
+   * and a text layer the gate rejected.
+   */
+  private fun ottomanOcrPage(index: Int): PageText {
+    val first = "بو کتاب گوزلدر."
+    val second = "الحمد لله."
+    return PageText(
+      index,
+      PageOrigin.OCR,
+      listOf(line(first, 0), line(second, 1)),
+      emptyList(),
+      wordLevels = listOf(WordLevelSpan(0, 3, 7, "CHECK"), WordLevelSpan(1, 0, 5, "UNREADABLE")),
+      gate = GateResult(arabicShare = 0.9f, badShare = 0.1f, lexiconHit = null, passed = false),
+    )
+  }
+
+  @Test
+  fun ottomanPageShowsItsOriginalWithMarksAndIsNotTranslated() {
+    access.detected = BookLanguage("ota", false)
+    storePaneShown()
+    access.pages[0] = ottomanOcrPage(0)
+    val vm = viewModel()
+
+    val ready = vm.awaitReady(0)
+
+    assertEquals(OtaPageInfo(recognized = true, checkWords = 2, gateRejected = true), ready.ota)
+    val (sentence, quote) = ready.segments
+    assertEquals(listOf(OtaWordMark(3, 7, WordLevel.CHECK)), sentence.ota?.originalMarks)
+    assertEquals(QuoteKind.NONE, sentence.ota?.quote)
+    assertEquals(QuoteKind.ARABIC, quote.ota?.quote)
+    assertEquals(listOf(OtaWordMark(0, 5, WordLevel.UNREADABLE)), quote.ota?.originalMarks)
+    assertTrue(ready.segments.all { it.translation == null })
+    assertTrue(engine.translateCalls.isEmpty())
+  }
+
+  @Test
+  fun ottomanBookAskingForTranslationNeverCallsTheEngine() {
+    access.detected = BookLanguage("ota", true)
+    access.pages[0] = ottomanOcrPage(0)
+    engine.pairs = setOf("ota" to "tr")
+    val vm = viewModel()
+
+    vm.awaitPane(PaneState.MissingPack(0, MissingPackKind.TRANSLATION, "ota"))
+    settle()
+
+    assertTrue(engine.translateCalls.isEmpty())
+  }
+
+  @Test
+  fun latinSentenceOfAnOttomanBookHasNoOttomanOriginal() {
+    access.detected = BookLanguage("ota", false)
+    storePaneShown()
+    access.pages[0] = page(0, "Mukaddime. Bu kitap yeni harflerle basildi.")
+    val vm = viewModel()
+
+    val ready = vm.awaitReady(0)
+
+    assertTrue(ready.segments.all { it.ota == null })
+    assertEquals(OtaPageInfo(recognized = false, checkWords = 0, gateRejected = false), ready.ota)
+  }
+
+  @Test
+  fun useTextLayerTrustsTheLayerAndReadsThePageAgain() {
+    access.detected = BookLanguage("ota", false)
+    storePaneShown()
+    access.pages[0] = ottomanOcrPage(0)
+    val vm = viewModel()
+    vm.awaitReady(0)
+    val reads = access.pageCalls.count { it.first == 0 }
+
+    access.pages[0] = page(0, "بو کتاب گوزلدر.")
+    vm.useTextLayer()
+    awaitUntil { vm.pane.value.let { it is PaneState.Ready && it.ota?.recognized == false } }
+
+    assertTrue(access.trusted)
+    assertTrue(access.pageCalls.count { it.first == 0 } > reads)
+  }
+
+  @Test
+  fun recognizeAgainAsksForThePanePageAndReadsItAgain() {
+    access.detected = BookLanguage("ota", false)
+    storePaneShown()
+    for (i in 0 until PAGES) access.pages[i] = ottomanOcrPage(i)
+    val vm = viewModel(initialPage = 1)
+    vm.awaitReady(1)
+    val reads = access.pageCalls.count { it.first == 1 }
+
+    vm.recognizeAgain()
+    awaitUntil { access.pageCalls.count { it.first == 1 } > reads && vm.pane.value is PaneState.Ready }
+
+    assertEquals(listOf(1), access.recognizedAgain.toList())
   }
 
   @Test

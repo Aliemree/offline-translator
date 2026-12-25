@@ -1,6 +1,7 @@
 package dev.davidv.translator.library.translate
 
 import android.util.Log
+import dev.davidv.translator.library.ottoman.AppLanguages
 import dev.davidv.translator.library.text.LanguageCodes
 import dev.davidv.translator.library.text.PageOrigin
 import dev.davidv.translator.library.text.PageStage
@@ -63,7 +64,10 @@ class PagePipeline(
       if (page.origin == PageOrigin.EMPTY) {
         emptyList()
       } else {
-        withContext(computeDispatcher) { Segmenter.paneSegments(window, pageIndex, locale(languageCode)) }
+        // An Ottoman page keeps each character's source, so the pane can map the recognizer's
+        // word marks onto its sentences.
+        val sources = AppLanguages.isOttoman(languageCode)
+        withContext(computeDispatcher) { Segmenter.paneSegments(window, pageIndex, locale(languageCode), keepSources = sources) }
       }
     return PageSegments(pageIndex, page.origin, segments, window)
   }

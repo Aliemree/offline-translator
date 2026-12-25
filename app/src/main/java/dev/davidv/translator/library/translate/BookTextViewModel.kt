@@ -8,6 +8,7 @@ import androidx.lifecycle.viewModelScope
 import dev.davidv.translator.library.data.BookSettingsDao
 import dev.davidv.translator.library.data.BookSettingsEntity
 import dev.davidv.translator.library.ottoman.AppLanguages
+import dev.davidv.translator.library.ottoman.OttomanSegmentView
 import dev.davidv.translator.library.text.FailureReason
 import dev.davidv.translator.library.text.LanguageCodes
 import dev.davidv.translator.library.text.MissingPackException
@@ -16,6 +17,9 @@ import dev.davidv.translator.library.text.OcrQualityPack
 import dev.davidv.translator.library.text.PageExtractionException
 import dev.davidv.translator.library.text.PageOrigin
 import dev.davidv.translator.library.text.PageStage
+import dev.davidv.translator.library.text.PageText
+import dev.davidv.translator.library.text.Segment
+import dev.davidv.translator.library.text.TextNormalizer
 import dev.davidv.translator.library.text.TranslationFailedException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
@@ -32,6 +36,7 @@ import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import uniffi.bindings.QuoteKind
 
 /**
  * Text and translation state of the pane for one book.
@@ -56,6 +61,10 @@ import kotlinx.coroutines.withContext
  *
  * A missing pack is downloaded from the pane through [packs], only after the user confirms the
  * offer ([packDownload]); a pack the catalog cannot plan opens the language manager instead.
+ *
+ * A page of an Ottoman book is never translated: each sentence in Arabic script carries its
+ * original with the recognizer's word marks and its quotation class ([quoteKind]), and the page
+ * says how it was read ([OtaPageInfo]).
  */
 class BookTextViewModel(
   private val bookId: String,
@@ -76,6 +85,7 @@ class BookTextViewModel(
   private val markOttomanNoteShown: () -> Unit = {},
   private val ottomanOcrMissing: () -> Boolean = { false },
   private val enqueueOttomanOcrPack: () -> Unit = {},
+  private val quoteKind: (String) -> QuoteKind = { QuoteKind.NONE },
 ) : ViewModel() {
   /** Why the language phase stopped without a usable language. */
   private sealed interface LanguageProblem {
@@ -243,6 +253,35 @@ class BookTextViewModel(
     } else {
       cache.remove(_panePage.value)
       replan()
+    }
+  }
+
+  /**
+   * Keeps this book's text layers even where the Ottoman quality gate rejected them, and prepares
+   * the pages again, so a page read from its image is read from its layer.
+   */
+  fun useTextLayer() {
+    viewModelScope.launch {
+      try {
+        text.trustTextLayer()
+      } catch (e: CancellationException) {
+        throw e
+      } catch (e: SQLiteException) {
+        Log.w(TAG, "Text layer choice was not saved", e)
+        return@launch
+      }
+      cache.clear()
+      replan()
+    }
+  }
+
+  /** Reads the pane page again from its image with the Ottoman recognizer, whatever its text layer holds. */
+  fun recognizeAgain() {
+    val page = _panePage.value
+    viewModelScope.launch {
+      text.recognizeAgain(page)
+      cache.remove(page)
+      if (page == _panePage.value) replan()
     }
   }
 
@@ -526,8 +565,22 @@ class BookTextViewModel(
       finish(page, PaneState.EmptyPage(page))
       return true
     }
-    val qualityLow = prepared.origin == PageOrigin.OCR && needsQualityPack(code)
     val damaged = prepared.window.any { it.pageIndex == page && it.textDamaged }
+    if (AppLanguages.isOttoman(code)) {
+      // No translation pack from Ottoman Turkish exists, so the engine is never asked.
+      if (translate) {
+        publish(PaneState.MissingPack(page, MissingPackKind.TRANSLATION, code))
+        return false
+      }
+      val pageText = prepared.window.first { it.pageIndex == page }
+      val ottoman = withContext(ioDispatcher) { ottomanSegments(segments, prepared.window) }
+      finish(
+        page,
+        PaneState.Ready(page, ottoman, translating = false, ocrQualityLow = false, textDamaged = damaged, ota = otaPageInfo(pageText)),
+      )
+      return true
+    }
+    val qualityLow = prepared.origin == PageOrigin.OCR && needsQualityPack(code)
     val sources = segments.map { PaneSegment(it.id, it.text, null, it.paragraphIndex, it.pageSpans) }
     if (!translate) {
       finish(page, PaneState.Ready(page, sources, translating = false, ocrQualityLow = qualityLow, textDamaged = damaged))
@@ -553,6 +606,25 @@ class BookTextViewModel(
       }
     finish(page, PaneState.Ready(page, merge(sources, translated), translating = false, ocrQualityLow = qualityLow, textDamaged = damaged))
     return true
+  }
+
+  /** Pane sentences of an Ottoman page; a sentence without Arabic script (a Latin preface) has no Ottoman original. */
+  private fun ottomanSegments(
+    segments: List<Segment>,
+    window: List<PageText>,
+  ): List<PaneSegment> =
+    segments.map { segment ->
+      val ota = if (TextNormalizer.isRtl(segment.text)) OttomanSegmentView.of(segment, window, quoteKind(segment.text)) else null
+      PaneSegment(segment.id, segment.text, null, segment.paragraphIndex, segment.pageSpans, ota = ota)
+    }
+
+  private fun otaPageInfo(page: PageText): OtaPageInfo {
+    val recognized = page.origin == PageOrigin.OCR
+    return OtaPageInfo(
+      recognized = recognized,
+      checkWords = if (recognized) OttomanSegmentView.checkWords(page) else 0,
+      gateRejected = recognized && page.gate?.passed == false,
+    )
   }
 
   private fun merge(

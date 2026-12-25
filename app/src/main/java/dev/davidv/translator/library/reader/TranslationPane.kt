@@ -101,6 +101,8 @@ import dev.davidv.translator.R
 import dev.davidv.translator.errors.ErrorAction
 import dev.davidv.translator.errors.UserError
 import dev.davidv.translator.library.ottoman.AppLanguages
+import dev.davidv.translator.library.ottoman.ui.OttomanPageSummary
+import dev.davidv.translator.library.ottoman.ui.OttomanText
 import dev.davidv.translator.library.text.FailureReason
 import dev.davidv.translator.library.text.MissingPackKind
 import dev.davidv.translator.library.translate.FailedStep
@@ -116,6 +118,7 @@ import dev.davidv.translator.ui.components.FittingAlertDialog
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
+import uniffi.bindings.QuoteKind
 import java.util.Locale
 
 /** Space between two paragraphs, added to the vertical padding of the items around it. */
@@ -184,6 +187,11 @@ private fun Modifier.touchTarget(): Modifier = sizeIn(minWidth = MIN_TOUCH_TARGE
  * writing OCR could not read shows the catalog's [UserError.OCR_UNREADABLE] message; its
  * [ErrorAction.STAY_ON_PAGE] runs [onStayOnPage], which leaves the page image alone on screen
  * until the book is closed. OCR that ran out of time or memory asks for another try instead.
+ *
+ * A page of an Ottoman book shows each sentence in Arabic script right to left with the
+ * recognizer's marks ([OttomanText]), a summary of a recognized page ([OttomanPageSummary]), and,
+ * where the page's text layer was rejected by the quality gate, a note whose action runs
+ * [onUseTextLayer]. An Arabic or Persian quotation says that it was not transcribed.
  */
 @Composable
 fun TranslationPane(
@@ -217,6 +225,7 @@ fun TranslationPane(
   onUserScroll: () -> Unit = {},
   onReadWithoutTranslation: (() -> Unit)? = null,
   onStayOnPage: (() -> Unit)? = null,
+  onUseTextLayer: () -> Unit = {},
 ) {
   val userScroll by rememberUpdatedState(onUserScroll)
   val ownScrolls = remember { OwnScrolls() }
@@ -270,6 +279,7 @@ fun TranslationPane(
         PaneScrolls(ownScrolls) { userScroll() },
         onReadWithoutTranslation,
         onStayOnPage,
+        onUseTextLayer,
       )
     }
     HorizontalDivider()
@@ -297,6 +307,7 @@ private fun PaneContent(
   scrolls: PaneScrolls,
   onReadWithoutTranslation: (() -> Unit)?,
   onStayOnPage: (() -> Unit)?,
+  onUseTextLayer: () -> Unit,
 ) {
   val list = SentenceListActions(selectedId, highlightedId, pairs, onSelect, onRetry, narration, scrolls)
   when (state) {
@@ -329,6 +340,22 @@ private fun PaneContent(
         }
         if (state.textDamaged) {
           Banner(stringResource(R.string.pane_text_damaged), Modifier.testTag("pane-text-damaged"))
+        }
+        val ota = state.ota
+        if (ota?.gateRejected == true) {
+          Banner(stringResource(R.string.ota_gate_note), Modifier.testTag("pane-ota-gate")) {
+            TextButton(onClick = onUseTextLayer, modifier = Modifier.testTag("pane-use-text-layer").touchTarget()) {
+              Text(stringResource(R.string.ota_use_text_layer))
+            }
+          }
+        }
+        if (ota?.recognized == true) {
+          // Reading guesses come with the Latin layer; until then only the marked words are counted.
+          OttomanPageSummary(
+            checks = ota.checkWords,
+            guesses = 0,
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp).testTag("pane-ota-summary"),
+          )
         }
         if (state.translating) {
           LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
@@ -854,6 +881,18 @@ private fun SegmentRow(
           style = MaterialTheme.typography.bodyMedium.copy(textDirection = TextDirection.Content),
           modifier = Modifier.fillMaxWidth().padding(top = 2.dp).testTag("pane-source-${segment.id}"),
         )
+      } else if (segment.ota != null) {
+        OttomanText(
+          segment.ota.original,
+          segment.ota.originalMarks,
+          modifier = Modifier.fillMaxWidth().testTag("pane-source-${segment.id}"),
+          color = content,
+        )
+        when (segment.ota.quote) {
+          QuoteKind.ARABIC -> Note(stringResource(R.string.ota_quote_arabic), colors.onSurfaceVariant)
+          QuoteKind.PERSIAN -> Note(stringResource(R.string.ota_quote_persian), colors.onSurfaceVariant)
+          QuoteKind.NONE -> Unit
+        }
       } else {
         Text(
           segment.source,

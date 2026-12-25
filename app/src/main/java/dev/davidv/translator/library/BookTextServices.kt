@@ -5,6 +5,7 @@ import android.util.Log
 import dev.davidv.translator.library.data.BookEntity
 import dev.davidv.translator.library.data.BookOrigin
 import dev.davidv.translator.library.data.BookSettingsDao
+import dev.davidv.translator.library.data.BookSettingsEntity
 import dev.davidv.translator.library.data.PageTextDao
 import dev.davidv.translator.library.data.SegmentTranslationDao
 import dev.davidv.translator.library.ottoman.OttomanDetector
@@ -299,6 +300,16 @@ class BookTextServices(
         priority: Int,
         onCached: (List<TranslatedSegment?>) -> Unit,
       ): List<TranslatedSegment> = translatedPageSegments(bookId, segments, languageCode, priority, onCached)
+
+      override suspend fun recognizeAgain(pageIndex: Int) = pageTextSource(bookId).recognizeAgain(pageIndex)
+
+      override suspend fun trustTextLayer() {
+        withContext(ioDispatcher) {
+          // A new row leaves the language unset, so detection still fills it in.
+          bookSettingsDao.insertIfAbsent(BookSettingsEntity(bookId, null, translate = false, viewMode = null))
+          bookSettingsDao.setTrustTextLayer(bookId, true)
+        }
+      }
 
       override suspend fun language(): BookLanguage = bookLanguage(bookId)
 

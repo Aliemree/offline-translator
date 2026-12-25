@@ -18,6 +18,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.runningFold
+import uniffi.bindings.classifySentence
 
 /**
  * Factory of the pane view model of [bookId] with [pageCount] pages; the pane starts on
@@ -54,6 +55,7 @@ fun BookTextViewModel.Companion.factory(
         markOttomanNoteShown = { ottomanNote.markShown(bookId) },
         ottomanOcrMissing = { app.ottomanRecognizer.availability() != Availability.Ready },
         enqueueOttomanOcrPack = { app.downloadManager.enqueue(DownloadRequest.OttomanOcr) },
+        quoteKind = { text -> classifySentence(text) },
       )
     }
   }

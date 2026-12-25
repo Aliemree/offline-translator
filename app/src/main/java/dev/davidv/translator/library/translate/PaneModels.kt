@@ -1,5 +1,6 @@
 package dev.davidv.translator.library.translate
 
+import dev.davidv.translator.library.ottoman.OtaSegmentView
 import dev.davidv.translator.library.reader.PdfRect
 import dev.davidv.translator.library.text.FailureReason
 import dev.davidv.translator.library.text.MissingPackKind
@@ -21,6 +22,8 @@ enum class FailedStep { LANGUAGE, PAGE_TEXT, TRANSLATION }
  * One sentence of the pane. [translation] is null while it is being translated, for a book that
  * is not translated, and when [status] is [TranslationStatus.FAILED]; the pane then shows
  * [source]. [paragraphIndex] only orders paragraphs within one page result and is never a key.
+ * [ota] is the Ottoman original of a sentence in Arabic script of an Ottoman book, drawn right to
+ * left with the recognizer's marks; null for any other sentence.
  */
 data class PaneSegment(
   val id: String,
@@ -29,6 +32,19 @@ data class PaneSegment(
   val paragraphIndex: Int,
   val pageSpans: List<PageSpan>,
   val status: TranslationStatus? = null,
+  val ota: OtaSegmentView? = null,
+)
+
+/**
+ * What the pane says about a page of an Ottoman book. [recognized] is true when the page was read
+ * from its image by the Ottoman recognizer, [checkWords] how many of its words wait for a check,
+ * and [gateRejected] true when the page has a text layer the quality gate rejected, which the user
+ * may choose to use instead.
+ */
+data class OtaPageInfo(
+  val recognized: Boolean,
+  val checkWords: Int,
+  val gateRejected: Boolean,
 )
 
 sealed interface PaneState {
@@ -40,7 +56,8 @@ sealed interface PaneState {
   /**
    * [translating] is true while the translations of [segments] are still being made.
    * [textDamaged] is true when the page's PDF font loses letters (see
-   * [dev.davidv.translator.library.text.PageText.textDamaged]).
+   * [dev.davidv.translator.library.text.PageText.textDamaged]). [ota] is set for every page of an
+   * Ottoman book.
    */
   data class Ready(
     val pageIndex: Int,
@@ -48,6 +65,7 @@ sealed interface PaneState {
     val translating: Boolean,
     val ocrQualityLow: Boolean,
     val textDamaged: Boolean = false,
+    val ota: OtaPageInfo? = null,
   ) : PaneState
 
   /** [sourceLanguage] is the catalog code of the book's language when it is known. */

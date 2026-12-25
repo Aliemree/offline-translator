@@ -458,6 +458,16 @@
     <string name="pane_ocr_low_quality">OCR kalitesi düşük. Daha iyi metin için kalite paketini indirin.</string>
     <string name="pane_download_quality_pack">Kalite paketini indir</string>
     <string name="pane_text_damaged">Bu sayfanın metni bozuk olabilir: PDF\'teki yazı tipi bazı harfleri vermiyor, bu yüzden metinde ve çevirisinde eksikler olabilir.</string>
+    <string name="ota_auto_note">Otomatik, hata olabilir</string>
+    <string name="ota_summary_checks">Otomatik tanıma · %1$d kelime kontrol bekliyor</string>
+    <string name="ota_summary_guesses">%1$d okunuş tahmini</string>
+    <string name="ota_gate_note">Bu sayfanın metin katmanı bozuk. Sayfa görüntüden okundu.</string>
+    <string name="ota_use_text_layer">Metin katmanını kullan</string>
+    <string name="ota_recognize_again">Yeniden tanı</string>
+    <string name="ota_quote_arabic">Arapça alıntı — aktarılmadı</string>
+    <string name="ota_quote_persian">Farsça alıntı — aktarılmadı</string>
+    <string name="ota_mark_check">kontrol et</string>
+    <string name="ota_mark_unreadable">okunamadı</string>
     <string name="pane_ocr_recommended">OCR paketi kurulursa daha iyi okunur.</string>
     <string name="pane_language_unknown">Kitabın dili algılanamadı.</string>
     <string name="pane_choose_language">Dil seç</string>
