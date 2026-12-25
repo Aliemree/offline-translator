@@ -25,12 +25,12 @@ import android.os.Build
 import android.os.IBinder
 import android.os.ParcelFileDescriptor
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.filters.SdkSuppress
 import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
-import org.junit.Assume.assumeTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -108,14 +108,14 @@ class AidlTranslationServiceInstrumentedTest {
     return replies.poll(30, TimeUnit.SECONDS) ?: throw AssertionError("no reply")
   }
 
+  // The refusal is printed on standard error, which only the three-stream shell call returns.
+  @SdkSuppress(minSdkVersion = Build.VERSION_CODES.S)
   @Test
   fun otherAppsCannotReachTheService() {
     val component = ComponentName(context.packageName, "dev.davidv.translator.AidlTranslationService")
     assertFalse(context.packageManager.getServiceInfo(component, 0).exported)
 
-    // The shell runs as its own UID, like any other app on the device. The refusal is printed on
-    // standard error, which only the three-stream shell call returns (API 31+).
-    assumeTrue(Build.VERSION.SDK_INT >= Build.VERSION_CODES.S)
+    // The shell runs as its own UID, like any other app on the device.
     val (stdout, stdin, stderr) =
       InstrumentationRegistry
         .getInstrumentation()
