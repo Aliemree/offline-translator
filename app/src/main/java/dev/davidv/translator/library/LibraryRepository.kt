@@ -38,6 +38,7 @@ import java.io.File
 import java.io.FileNotFoundException
 import java.io.IOException
 import java.io.InputStream
+import java.io.RandomAccessFile
 import java.security.DigestInputStream
 import java.security.MessageDigest
 import java.util.UUID
@@ -70,12 +71,22 @@ class LibraryRepository(
 
   private val deleteListeners = CopyOnWriteArrayList<suspend (bookId: String) -> Unit>()
 
+  private val replaceListeners = CopyOnWriteArrayList<suspend (bookId: String) -> Unit>()
+
   /**
    * Calls [listener] after every [delete], whichever screen asked for it, so state kept for the
    * book elsewhere (open documents, page text, translations) is dropped in one place.
    */
   fun addDeleteListener(listener: suspend (bookId: String) -> Unit) {
     deleteListeners += listener
+  }
+
+  /**
+   * Calls [listener] after every successful [replaceScanFile], once the new file and its row are
+   * stored, so state kept for the old file elsewhere (open documents, page text sources) is dropped.
+   */
+  fun addReplaceListener(listener: suspend (bookId: String) -> Unit) {
+    replaceListeners += listener
   }
 
   /**
@@ -278,6 +289,84 @@ class LibraryRepository(
       if (replaced) db.pageTextDao().deleteForBook(bookId)
       replaced
     }
+
+  /**
+   * Replaces the file of book [bookId] with [tempFile], a PDF the app wrote again from the book's
+   * scan, keeping the book's id, title, file name, reading position and bookmarks.
+   *
+   * Under the storage lock the new file is hashed, opened for its page count, copied next to the
+   * book when it lies elsewhere, and synced. One database transaction then records its hash, size
+   * and page count (incrementing `textRevision`), sets [originMeta] when given, deletes the book's
+   * stored page text and translations, and as its last step renames the new file over the old one,
+   * so the row and the file change together: on any failure before the commit the old file and
+   * row stay byte for byte as they were. The cover is drawn again, then the replace listeners run.
+   * [tempFile] is consumed in every case.
+   */
+  suspend fun replaceScanFile(
+    bookId: String,
+    tempFile: File,
+    originMeta: String? = null,
+  ): ReplaceResult {
+    val result = withContext(ioDispatcher) { storageLock.withLock { replaceLocked(bookId, tempFile, originMeta) } }
+    if (result == ReplaceResult.Replaced) withContext(NonCancellable + ioDispatcher) { replaceListeners.forEach { it(bookId) } }
+    return result
+  }
+
+  private suspend fun replaceLocked(
+    bookId: String,
+    tempFile: File,
+    originMeta: String?,
+  ): ReplaceResult {
+    val staged = File(booksDir, "$TMP_PREFIX${bookId}_replace.pdf")
+    return try {
+      val book = bookDao.getById(bookId) ?: return ReplaceResult.NotFound
+      val sha =
+        when (val copied = copyAndHash({ tempFile.inputStream() }, staged)) {
+          is Copy.Done -> copied.sha256
+          else -> return ReplaceResult.Unreadable
+        }
+      val pageCount =
+        when (val opened = opener.open(staged)) {
+          is PdfOpenResult.Opened -> opened.document.use { it.pageCount }
+          else -> return ReplaceResult.Unreadable
+        }
+      if (pageCount <= 0) return ReplaceResult.Unreadable
+      RandomAccessFile(staged, "rw").use { it.fd.sync() }
+      val target = bookFile(book)
+      val replaced =
+        withContext(NonCancellable) {
+          db.withTransaction {
+            if (bookDao.replaceFile(bookId, sha, staged.length(), pageCount) != 1) return@withTransaction false
+            if (originMeta != null) bookDao.setOrigin(bookId, book.origin, originMeta)
+            db.pageTextDao().deleteForBook(bookId)
+            db.segmentTranslationDao().deleteForBook(bookId)
+            // Last, so a failed rename rolls the row back and the old file stays.
+            if (!staged.renameTo(target)) throw IOException("Cannot move the new file into place")
+            true
+          }
+        }
+      if (!replaced) return ReplaceResult.NotFound
+      coverFile(book)?.let { cover ->
+        when (val opened = opener.open(target)) {
+          is PdfOpenResult.Opened -> {
+            val document = opened.document
+            val coverStep = importSteps.async { document.use { renderCover(it::renderPage, cover) } }
+            withTimeoutOrNull(importStepTimeoutMs) { coverStep.await() }
+          }
+          else -> Unit
+        }
+      }
+      ReplaceResult.Replaced
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      Log.w(TAG, "Book file of $bookId was not replaced: ${e.javaClass.simpleName}")
+      ReplaceResult.Failed(e)
+    } finally {
+      staged.delete()
+      tempFile.delete()
+    }
+  }
 
   fun bookFile(book: BookEntity): File = File(booksDir, book.fileName)
 

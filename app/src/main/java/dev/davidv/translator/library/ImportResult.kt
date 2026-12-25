@@ -28,3 +28,20 @@ sealed interface ImportResult {
     val cause: Throwable,
   ) : ImportResult
 }
+
+/** Outcome of replacing a book's file in place ([LibraryRepository.replaceScanFile]). */
+sealed interface ReplaceResult {
+  /** The book now has the new file; its id, title and reading position are kept. */
+  data object Replaced : ReplaceResult
+
+  /** The new file is not a readable PDF; the book is unchanged. */
+  data object Unreadable : ReplaceResult
+
+  /** The book is not in the library. */
+  data object NotFound : ReplaceResult
+
+  /** The replacement failed; the book and its file are unchanged. */
+  data class Failed(
+    val e: Exception,
+  ) : ReplaceResult
+}

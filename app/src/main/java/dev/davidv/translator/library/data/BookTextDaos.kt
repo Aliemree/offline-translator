@@ -134,4 +134,8 @@ abstract class SegmentTranslationDao {
     deleteStale(bookId, pageIndex, pair, lastSegmentIndex, rows.map { it.segmentIndex })
     upsertAll(rows)
   }
+
+  /** Deletes every translation of [bookId]; used when the book's file is replaced in place. */
+  @Query("DELETE FROM segment_translations WHERE bookId = :bookId")
+  abstract suspend fun deleteForBook(bookId: String): Int
 }

@@ -7,6 +7,7 @@ import dev.davidv.translator.library.data.BookOrigin
 import dev.davidv.translator.library.data.OkumaHaneDatabase
 import dev.davidv.translator.library.data.PageTextEntity
 import dev.davidv.translator.library.data.ReadingPositionEntity
+import dev.davidv.translator.library.data.SegmentTranslationEntity
 import dev.davidv.translator.library.pdf.PageRegion
 import dev.davidv.translator.library.pdf.PdfDocumentHandle
 import dev.davidv.translator.library.pdf.PdfOpenResult
@@ -596,5 +597,100 @@ class LibraryRepositoryTest {
       } finally {
         release.countDown()
       }
+    }
+
+  private fun tempPdf(extra: String): File = folder.newFile("replace-$extra.pdf").apply { writeBytes(pdfBytes(extra)) }
+
+  private suspend fun storeTextAndTranslation(id: String) {
+    db.pageTextDao().upsert(PageTextEntity(id, 0, "TEXT_LAYER", "{}", "1"))
+    db.segmentTranslationDao().upsertAll(listOf(SegmentTranslationEntity(id, 0, 0, "h", "tr-en", "v1", "Hello")))
+  }
+
+  @Test
+  fun replaceScanFileKeepsIdAndPositionAndBumpsRevision() =
+    runBlocking {
+      val id = importedId(pdfBytes("old"))
+      repo.savePosition(id, 0, 0.25f)
+      val before = repo.book(id)!!
+      opener.result = { PdfOpenResult.Opened(FakeHandle()) }
+
+      assertEquals(ReplaceResult.Replaced, repo.replaceScanFile(id, tempPdf("new"), originMeta = "{\"pages\":1}"))
+
+      val book = repo.book(id)!!
+      assertEquals(before.fileName, book.fileName)
+      assertArrayEquals(pdfBytes("new"), repo.bookFile(book).readBytes())
+      assertEquals(before.textRevision + 1, book.textRevision)
+      assertTrue(book.sha256 != before.sha256)
+      assertEquals(pdfBytes("new").size.toLong(), book.fileSizeBytes)
+      assertEquals("{\"pages\":1}", book.originMeta)
+      assertEquals(0.25f, repo.position(id)!!.pageOffsetFraction)
+      // The temporary file is consumed and nothing is left beside the book.
+      assertEquals(setOf("$id.pdf", "${id}_cover.png"), files().toSet())
+    }
+
+  @Test
+  fun replaceDropsPageTextsAndTranslations() =
+    runBlocking {
+      val id = importedId(pdfBytes("a"))
+      val other = importedId(pdfBytes("b"))
+      storeTextAndTranslation(id)
+      storeTextAndTranslation(other)
+
+      assertEquals(ReplaceResult.Replaced, repo.replaceScanFile(id, tempPdf("c")))
+
+      assertNull(db.pageTextDao().get(id, 0))
+      assertTrue(db.segmentTranslationDao().find(id, 0, "tr-en", "v1").isEmpty())
+      assertNotNull(db.pageTextDao().get(other, 0))
+      assertEquals(1, db.segmentTranslationDao().find(other, 0, "tr-en", "v1").size)
+    }
+
+  @Test
+  fun replaceNotifiesListeners() =
+    runBlocking {
+      val id = importedId(pdfBytes("a"))
+      val heard = mutableListOf<Pair<String, Int>>()
+      repo.addReplaceListener { bookId -> heard += bookId to repo.book(bookId)!!.textRevision }
+
+      repo.replaceScanFile(id, tempPdf("b"))
+      // A failed replacement tells nobody.
+      opener.result = { PdfOpenResult.Unreadable }
+      repo.replaceScanFile(id, tempPdf("c"))
+
+      assertEquals(listOf(id to 1), heard)
+    }
+
+  @Test
+  fun unreadableTempLeavesBookUntouched() =
+    runBlocking {
+      val id = importedId(pdfBytes("a"))
+      storeTextAndTranslation(id)
+      val before = repo.book(id)!!
+      val notPdf = folder.newFile("broken.pdf").apply { writeText("not a pdf") }
+      opener.result = { PdfOpenResult.Unreadable }
+
+      assertEquals(ReplaceResult.Unreadable, repo.replaceScanFile(id, tempPdf("b")))
+      assertEquals(ReplaceResult.Unreadable, repo.replaceScanFile(id, notPdf))
+      assertEquals(ReplaceResult.NotFound, repo.replaceScanFile("missing", tempPdf("c")))
+
+      assertEquals(before, repo.book(id))
+      assertArrayEquals(pdfBytes("a"), repo.bookFile(before).readBytes())
+      assertNotNull(db.pageTextDao().get(id, 0))
+      assertEquals(setOf("$id.pdf", "${id}_cover.png"), files().toSet())
+    }
+
+  @Test
+  fun replaceIsAtomicOnCrash() =
+    runBlocking {
+      val id = importedId(pdfBytes("a"))
+      val before = repo.book(id)!!
+      val failure = IllegalStateException("native crash")
+      opener.result = { throw failure }
+
+      val result = repo.replaceScanFile(id, tempPdf("b"))
+
+      assertEquals(ReplaceResult.Failed(failure), result)
+      assertEquals(before, repo.book(id))
+      assertArrayEquals(pdfBytes("a"), repo.bookFile(before).readBytes())
+      assertEquals(setOf("$id.pdf", "${id}_cover.png"), files().toSet())
     }
 }

@@ -90,6 +90,9 @@ class BookTextServices(
     // Every delete path (library list, reader) goes through the repository, so a deleted book
     // never keeps its page text source, translations, language or open document here.
     library.addDeleteListener(::evict)
+    // A file replaced in place (a scan written again after review) is read afresh: its page text
+    // source, language, chapters and kept document belong to the old file.
+    library.addReplaceListener(::evict)
   }
 
   /** The translation repository of [bookId]; its calls run through [heavyWork]. */
@@ -280,7 +283,8 @@ class BookTextServices(
 
   /**
    * Forgets [bookId]'s page text source, translation repository, remembered language and chapter
-   * boundaries and releases its kept document; runs after [LibraryRepository.delete].
+   * boundaries and releases its kept document; runs after [LibraryRepository.delete] and
+   * [LibraryRepository.replaceScanFile].
    */
   suspend fun evict(bookId: String) {
     synchronized(translationLock) { translations.remove(bookId) }
