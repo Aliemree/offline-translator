@@ -69,13 +69,14 @@ object OttomanPacks {
 
   /**
    * The recognizer for printed Ottoman pages: the fine-tuned pack under [baseDir] when its
-   * recognizer and keys are on disk and a detector is installed ([catalogDetector]), otherwise
-   * the catalog's Arabic recognizer ([catalogArabic]), otherwise null.
+   * recognizer and keys are on disk and a detector is installed ([catalogDetector]; the Arabic
+   * recognizer need not be), otherwise the catalog's Arabic recognizer ([catalogArabic]),
+   * otherwise null.
    */
   fun recognizer(
     baseDir: File,
     catalogArabic: () -> OtaOcrModels?,
-    catalogDetector: () -> String? = { catalogArabic()?.detector },
+    catalogDetector: () -> String?,
   ): RecognizerChoice? {
     val dir = packDir(baseDir, REC_PACK_ID)
     val recognizer = File(dir, RECOGNIZER_FILE)
@@ -104,12 +105,27 @@ object OttomanPacks {
     val recognizerFile = File(baseDir, recognizer.installPath)
     val keysFile = File(baseDir, keys.installPath)
     if (!recognizerFile.isComplete(recognizer.sizeBytes) || !keysFile.isComplete(keys.sizeBytes)) return null
-    val detector =
-      measuredDetector(indexJson)?.let { File(baseDir, it.installPath).takeIf { file -> file.isComplete(it.sizeBytes) } }
-        ?: OcrQualityPack.installedDetector(indexJson, baseDir)
-        ?: return null
+    val detector = detectorFile(indexJson, baseDir) ?: return null
     return OtaOcrModels(detector.absolutePath, recognizerFile.absolutePath, keysFile.absolutePath)
   }
+
+  /**
+   * The detector path for Ottoman pages under [baseDir] (the catalog's install folder): the
+   * measured one ([MEASURED_DETECTOR_NAME]) when it is complete, else the catalog's installed
+   * detector; null when neither is installed or the index is unreadable. It does not need the
+   * Arabic recognizer, so a fine-tuned recognizer runs with it alone.
+   */
+  fun catalogDetector(
+    indexJson: String,
+    baseDir: File,
+  ): String? = detectorFile(indexJson, baseDir)?.absolutePath
+
+  private fun detectorFile(
+    indexJson: String,
+    baseDir: File,
+  ): File? =
+    measuredDetector(indexJson)?.let { File(baseDir, it.installPath).takeIf { file -> file.isComplete(it.sizeBytes) } }
+      ?: OcrQualityPack.installedDetector(indexJson, baseDir)
 
   /**
    * Catalog files to fetch so that [catalogArabic] finds the Arabic recognizer with the measured
@@ -136,11 +152,14 @@ object OttomanPacks {
 
   private fun File.isComplete(sizeBytes: Long): Boolean = isFile && length() == sizeBytes
 
-  /** Download size of the catalog's Arabic recognizer and keys; 0 when the index does not list them. */
-  fun catalogArabicBytes(indexJson: String): Long =
-    OcrQualityPack.packFiles(indexJson, CATALOG_ARABIC_PACK_ID)
-      .filter { it.role == RECOGNIZER_ROLE || it.role == KEYS_ROLE }
-      .sumOf { it.entry.sizeBytes }
+  /**
+   * Download size of what [catalogArabicDownloads] would fetch under [baseDir]; 0 when nothing is
+   * missing or the index lists none of the files.
+   */
+  fun catalogArabicBytes(
+    indexJson: String,
+    baseDir: File,
+  ): Long = catalogArabicDownloads(indexJson, baseDir).sumOf { it.sizeBytes }
 
   private fun File.hasContent(): Boolean = isFile && length() > 0
 }

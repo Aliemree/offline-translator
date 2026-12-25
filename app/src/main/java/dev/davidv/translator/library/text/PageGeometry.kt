@@ -23,6 +23,9 @@ data class PixelSize(
 object PageGeometry {
   const val MIN_OCR_DPI = 200f
   const val MAX_OCR_LONG_EDGE_PX = 2600
+
+  /** Resolution at which pages are drawn for the Ottoman recognizer; see [ottomanOcrRenderSize]. */
+  const val OTTOMAN_OCR_DPI = 150f
   const val SIZE_TOLERANCE = 0.005f
 
   private const val POINTS_PER_INCH = 72f
@@ -61,7 +64,21 @@ object PageGeometry {
     imagePxPerPt: Float,
   ): PixelSize {
     val minimum = MIN_OCR_DPI / POINTS_PER_INCH
-    val pxPerPt = if (imagePxPerPt.isFinite()) maxOf(imagePxPerPt, minimum) else minimum
+    return capped(size, if (imagePxPerPt.isFinite()) maxOf(imagePxPerPt, minimum) else minimum)
+  }
+
+  /**
+   * Bitmap size for the Ottoman recognizer: the page at [OTTOMAN_OCR_DPI] whatever the resolution
+   * of the page image, with the long edge held to [MAX_OCR_LONG_EDGE_PX]. The Arabic strip
+   * recognizer reads printed Ottoman pages best near this resolution; a 300 ppi scan drawn at its
+   * own resolution reads worse and needs about twice the memory.
+   */
+  fun ottomanOcrRenderSize(size: PdfPageSize): PixelSize = capped(size, OTTOMAN_OCR_DPI / POINTS_PER_INCH)
+
+  private fun capped(
+    size: PdfPageSize,
+    pxPerPt: Float,
+  ): PixelSize {
     var width = size.widthPt * pxPerPt
     var height = size.heightPt * pxPerPt
     val longEdge = maxOf(width, height)

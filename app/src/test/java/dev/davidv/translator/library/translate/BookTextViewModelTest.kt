@@ -1000,19 +1000,25 @@ class BookTextViewModelTest {
     awaitUntil { qualityEnqueued == 1 }
   }
 
-  /** The page source asks for the Arabic OCR pack; the pane keeps the book language and offers that pack. */
+  /**
+   * The page source asks for the Arabic OCR pack while the Ottoman recognizer is installed: the
+   * pane keeps the book language and prepares the page again instead of offering the catalog's
+   * Arabic OCR pack, which installs another recognizer.
+   */
   @Test
-  fun ottomanBookMissingTheArabicOcrPackOffersIt() {
+  fun ottomanBookWithItsRecognizerIsNotOfferedTheCatalogArabicPack() {
     book()
     access.detected = BookLanguage("ota", true)
     access.pageFailure = { if (it == 0) MissingPackException(MissingPackKind.OCR, "ar") else null }
-    val arabic = PackOffer(MissingPackKind.OCR, "ar", listOf(PackPart("ar", 12_000_000)))
-    packs.offers[MissingPackKind.OCR to "ar"] = arabic
+    packs.offers[MissingPackKind.OCR to "ar"] = PackOffer(MissingPackKind.OCR, "ar", listOf(PackPart("ar", 12_000_000)))
     val vm = viewModel()
     vm.awaitPane(PaneState.MissingPack(0, MissingPackKind.OCR, "ota"))
+    val calls = access.pageCalls.count { it.first == 0 }
 
     vm.downloadOcrPack()
-    awaitUntil { vm.packDownload.value == PackDownload.Confirm(arabic) }
+    awaitUntil { access.pageCalls.count { it.first == 0 } > calls }
+    assertEquals(PackDownload.Idle, vm.packDownload.value)
+    assertEquals(0, ottomanOcrEnqueued)
     assertNull(runBlocking { withTimeoutOrNull(POLL_MS) { vm.openLanguageManager.first() } })
   }
 
@@ -1060,25 +1066,28 @@ class BookTextViewModelTest {
     assertEquals(0, ottomanOcrEnqueued)
   }
 
-  /** An OCR offer for `ota` maps to the Arabic OCR pack, with or without an installed OCR engine. */
+  /**
+   * An OCR pack asked for an Ottoman book (by the pane or by narration) is never the catalog's
+   * Arabic OCR offer, with or without a catalog OCR engine: the Ottoman recognizer's files are
+   * fetched when missing.
+   */
   @Test
-  fun ottomanOcrPackIsOfferedAsTheArabicOcrPack() {
+  fun ottomanOcrPackIsNeverTheCatalogArabicOffer() {
     book()
     access.detected = BookLanguage("ota", true)
     access.pageFailure = { if (it == 0) MissingPackException(MissingPackKind.OCR, "ota") else null }
-    val arabic = PackOffer(MissingPackKind.OCR, "ar", listOf(PackPart("ar", 12_000_000)))
-    packs.offers[MissingPackKind.OCR to "ar"] = arabic
+    packs.offers[MissingPackKind.OCR to "ar"] = PackOffer(MissingPackKind.OCR, "ar", listOf(PackPart("ar", 12_000_000)))
+    ottomanOcrMissing = true
+    ocrEngineReady = false
     val vm = viewModel()
     vm.awaitPane(PaneState.MissingPack(0, MissingPackKind.OCR, "ota"))
 
+    vm.downloadPack(MissingPackKind.OCR, "ota")
+    awaitUntil { ottomanOcrEnqueued == 1 }
+    ocrEngineReady = true
     vm.downloadOcrPack()
-    awaitUntil { vm.packDownload.value == PackDownload.Confirm(arabic) }
-    assertNull(runBlocking { withTimeoutOrNull(POLL_MS) { vm.openLanguageManager.first() } })
-
-    vm.dismissPackDownload()
-    ocrEngineReady = false
-    vm.downloadOcrPack()
-    awaitUntil { vm.packDownload.value == PackDownload.Confirm(arabic) }
+    awaitUntil { ottomanOcrEnqueued == 2 }
+    assertEquals(PackDownload.Idle, vm.packDownload.value)
   }
 
   @Test

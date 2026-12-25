@@ -67,4 +67,16 @@ class PageGeometryTest {
     assertEquals(PixelSize(1653, 2339), PageGeometry.ocrRenderSize(a4, Float.NaN))
     assertEquals(PixelSize(1653, 2339), PageGeometry.ocrRenderSize(a4, 0f))
   }
+
+  @Test
+  fun ottomanOcrRenderSizeIsTheMeasuredResolution() {
+    // A4 (595 x 842 pt) at 150 dpi, whatever the scan's own resolution.
+    assertEquals(PixelSize(1240, 1754), PageGeometry.ottomanOcrRenderSize(a4))
+  }
+
+  @Test
+  fun ottomanOcrRenderSizeCapsTheLongEdge() {
+    // A two-page spread of 1300 x 900 pt is 2708 px wide at 150 dpi.
+    assertEquals(PixelSize(2600, 1800), PageGeometry.ottomanOcrRenderSize(PdfPageSize(1300f, 900f)))
+  }
 }

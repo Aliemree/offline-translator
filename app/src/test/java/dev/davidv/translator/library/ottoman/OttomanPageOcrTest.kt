@@ -148,4 +148,24 @@ class OttomanPageOcrTest {
 
     assertEquals(listOf(0, 0, 1), text.lines.map { it.blockIndex })
   }
+
+  @Test
+  fun spreadPageWordsAreCheckedNotOk() {
+    // A page wider than high: a two-page spread or a newspaper sheet, its column order unchecked.
+    val spread =
+      RecognizedPage(
+        OttomanPrintedRecognizer.ID,
+        "arabic-v5:2178136",
+        2600u,
+        1786u,
+        listOf(line(word("دولت", 700f, 900f), word("ؤڭ", 500f, 650f, WordLevel.UNREADABLE), word("علیه", 200f, 450f, WordLevel.CHECK))),
+      )
+
+    val levels = OttomanPageOcr.toPageText(spread, 0, toPdf).wordLevels!!.map { it.level }
+
+    assertEquals(listOf("CHECK", "UNREADABLE", "CHECK"), levels)
+    // On an upright page the recognizer's levels are kept.
+    val upright = OttomanPageOcr.toPageText(page(line(word("دولت", 700f, 900f))), 0, toPdf)
+    assertEquals(listOf("OK"), upright.wordLevels!!.map { it.level })
+  }
 }

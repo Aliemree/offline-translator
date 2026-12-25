@@ -87,7 +87,7 @@ class PackDigestTableTest {
     val releaseRows = rows.filter { it["url"]!!.jsonPrimitive.content.startsWith(APP_RELEASES) }
     assertEquals(
       appOwnedFiles.sortedBy { it.first },
-      releaseRows.map { it["url"]!!.jsonPrimitive.content to it["sizeBytes"]!!.jsonPrimitive.long },
+      releaseRows.map { it["url"]!!.jsonPrimitive.content to it["sizeBytes"]!!.jsonPrimitive.long }.sortedBy { it.first },
     )
   }
 

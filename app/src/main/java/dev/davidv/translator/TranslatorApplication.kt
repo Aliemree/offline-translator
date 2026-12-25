@@ -294,13 +294,21 @@ class TranslatorApplication :
   val ottomanRecognizer: OttomanPrintedRecognizer by lazy {
     OttomanPrintedRecognizer(
       choice = {
-        OttomanPacks.recognizer(filesDir, {
-          catalogArabicModels.get(Unit) {
-            OttomanPacks.catalogArabic(catalogRepository.currentIndexJson(), File(catalogRepository.catalog.value.baseDir))
-          }
-        })
+        OttomanPacks.recognizer(
+          filesDir,
+          catalogArabic = {
+            catalogArabicModels.get(Unit) {
+              OttomanPacks.catalogArabic(catalogRepository.currentIndexJson(), File(catalogRepository.catalog.value.baseDir))
+            }
+          },
+          catalogDetector = {
+            OttomanPacks.catalogDetector(catalogRepository.currentIndexJson(), File(catalogRepository.catalog.value.baseDir))
+          },
+        )
       },
-      arabicPackBytes = { OttomanPacks.catalogArabicBytes(catalogRepository.currentIndexJson()) },
+      arabicPackBytes = {
+        OttomanPacks.catalogArabicBytes(catalogRepository.currentIndexJson(), File(catalogRepository.catalog.value.baseDir))
+      },
       governed = { call -> engineGovernor.use(HeavyEngine.OCR) { call() } },
     )
   }

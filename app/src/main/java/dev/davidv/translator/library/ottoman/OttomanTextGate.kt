@@ -42,6 +42,9 @@ object OttomanTextGate {
   /** Fewest Arabic-script words before [MAX_FRAGMENT_SHARE] decides, so a title page is not judged by it. */
   const val MIN_FRAGMENT_WORDS = 20
 
+  /** Fewest Latin letters, as a share of all letters, for a layer to count as Latin text. */
+  const val MIN_LATIN_SHARE = 0.50f
+
   private const val REPLACEMENT_CHARACTER = 0xFFFD
   private const val WAW = 0x0648
   private val WORD_SEPARATORS = Regex("[\\s\\u00A0\\u2000-\\u200A\\u202F\\u205F\\u3000]+")
@@ -97,6 +100,39 @@ object OttomanTextGate {
         (arabicWords.size < MIN_FRAGMENT_WORDS || fragmentShare <= MAX_FRAGMENT_SHARE) &&
         (lexiconHit == null || lexiconHit >= MIN_LEXICON_HIT)
     return GateResult(arabicShare, badShare, lexiconHit, passed, fragmentShare, overPageImage, page.textDamaged)
+  }
+
+  /**
+   * True when [page] is a typeset Latin-script page of an Ottoman book (a modern preface, a
+   * transcription, a page of Latin notes): its layer is not over a page image, its font map lost
+   * no glyphs, at least [MIN_LATIN_SHARE] of its letters are Latin and at most [MAX_BAD_SHARE] of
+   * its characters are unreadable. Such a layer is the page's own text; the Arabic-script
+   * recognizer would only read it as nonsense in Arabic letters.
+   */
+  fun isLatinLayer(
+    page: PageText,
+    overPageImage: Boolean,
+  ): Boolean {
+    if (overPageImage || page.textDamaged) return false
+    var letters = 0
+    var latin = 0
+    var visible = 0
+    var bad = 0
+    for (text in (page.lines + page.furniture).map { it.text }) {
+      var i = 0
+      while (i < text.length) {
+        val codePoint = text.codePointAt(i)
+        i += Character.charCount(codePoint)
+        if (Character.isWhitespace(codePoint)) continue
+        visible++
+        if (codePoint == REPLACEMENT_CHARACTER || Character.getType(codePoint) == Character.PRIVATE_USE.toInt()) bad++
+        if (Character.isLetter(codePoint)) {
+          letters++
+          if (Character.UnicodeScript.of(codePoint) == Character.UnicodeScript.LATIN) latin++
+        }
+      }
+    }
+    return letters > 0 && latin >= MIN_LATIN_SHARE * letters && bad <= MAX_BAD_SHARE * visible
   }
 
   /** Words split at any space character, without leading or trailing punctuation; empty ones are dropped. */

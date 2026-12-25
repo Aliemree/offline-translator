@@ -29,8 +29,8 @@ class CatalogPanePacks(
     val parts =
       when (kind) {
         MissingPackKind.TRANSLATION -> translationParts(current, sourceLanguage)
-        // Ottoman Turkish is read with the Arabic recognizer, so its OCR part is the Arabic pack.
-        MissingPackKind.OCR -> ocrParts(current, AppLanguages.ocrLanguage(sourceLanguage) ?: sourceLanguage)
+        // Ottoman Turkish is read by the Ottoman recognizer; the catalog's OCR packs do not install it.
+        MissingPackKind.OCR -> if (AppLanguages.isOttoman(sourceLanguage)) null else ocrParts(current, sourceLanguage)
       } ?: return null
     return PackOffer(kind, sourceLanguage, parts)
   }

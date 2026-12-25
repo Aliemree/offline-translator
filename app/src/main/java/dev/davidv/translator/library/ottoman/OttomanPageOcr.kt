@@ -10,6 +10,7 @@ import dev.davidv.translator.library.text.WordLevelSpan
 import uniffi.bindings.CancelToken
 import uniffi.bindings.RecognizedPage
 import uniffi.bindings.RecognizedWord
+import uniffi.bindings.WordLevel
 import uniffi.translator_align.DocumentQuad
 import java.io.File
 
@@ -45,6 +46,10 @@ object OttomanPageOcr {
    * recognizer saw. A line starts a new block after a vertical gap wider than 1.5 median line
    * heights. [PageText.ocrModel] is [OCR_MODEL_PREFIX] plus the choice id of the page's
    * recognizer version (`arabic-v5:2178136` gives `ota:arabic-v5`).
+   *
+   * A page wider than high (a two-page spread or a newspaper sheet) holds columns whose reading
+   * order is not checked, and is drawn smaller to fit the OCR size limit, so its `OK` words are
+   * stored as `CHECK`.
    */
   fun toPageText(
     page: RecognizedPage,
@@ -56,6 +61,7 @@ object OttomanPageOcr {
     val recognizedLines = page.lines.map { line -> line.words.filter { it.text.isNotEmpty() } }.filter { it.isNotEmpty() }
     val heights = recognizedLines.map { words -> words.maxOf { it.quad.bottom() } - words.minOf { it.quad.top() } }
     val medianHeight = heights.sorted().let { if (it.isEmpty()) 0f else it[it.size / 2] }
+    val unchecked = page.width > page.height
     var block = 0
     var previousBottom: Float? = null
     for (words in recognizedLines) {
@@ -76,7 +82,8 @@ object OttomanPageOcr {
         }
         val start = text.length
         text.append(word.text)
-        levels.add(WordLevelSpan(lines.size, start, text.length, word.level.name))
+        val level = if (unchecked && word.level == WordLevel.OK) WordLevel.CHECK else word.level
+        levels.add(WordLevelSpan(lines.size, start, text.length, level.name))
         val left = word.quad.left()
         val width = (word.quad.right() - left) / word.text.length
         val rtl = hasArabicLetter(word.text)

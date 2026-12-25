@@ -166,4 +166,28 @@ class OttomanTextGateTest {
     }
     assertEquals(listOf("بو", "کتاب", "عثمانلی", "ایدر"), asked)
   }
+
+  @Test
+  fun typesetLatinPageIsALatinLayer() {
+    val preface =
+      page(
+        "Bu kitap Namık Kemal'in İntibâh romanının 1876 baskısından",
+        "harf harf aktarılmıştır; dipnotlar yayıncıya aittir.",
+      )
+    assertTrue(OttomanTextGate.isLatinLayer(preface, overPageImage = false))
+    // The same words as an earlier OCR over a page image are not trusted as text.
+    assertFalse(OttomanTextGate.isLatinLayer(preface, overPageImage = true))
+    // A font map that lost glyphs makes no Latin layer.
+    assertFalse(OttomanTextGate.isLatinLayer(preface.copy(textDamaged = true), overPageImage = false))
+  }
+
+  @Test
+  fun arabicScriptPageIsNoLatinLayer() {
+    assertFalse(OttomanTextGate.isLatinLayer(page("دولت عثمانیه هر نه صورتله اولور ایسه اولسون"), overPageImage = false))
+    // Latin letters under half of all letters (a short Latin note on an Ottoman page) are not enough.
+    val mixed = page("دولت عثمانیه هر نه صورتله اولور ایسه اولسون", "bkz. s. 12")
+    assertFalse(OttomanTextGate.isLatinLayer(mixed, overPageImage = false))
+    // Unreadable glyphs above the gate's limit make no Latin layer either.
+    assertFalse(OttomanTextGate.isLatinLayer(page("Bu sayfa \uE001\uE002 okunur"), overPageImage = false))
+  }
 }

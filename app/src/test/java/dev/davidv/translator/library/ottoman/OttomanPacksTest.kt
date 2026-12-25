@@ -34,7 +34,7 @@ class OttomanPacksTest {
     val base = tmp.newFolder()
     installFineTuned(base)
 
-    val choice = OttomanPacks.recognizer(base, { catalogArabic })!!
+    val choice = OttomanPacks.recognizer(base, { catalogArabic }, { catalogArabic.detector })!!
 
     assertEquals(OttomanPacks.FINE_TUNED_ID, choice.id)
     val dir = File(base, "okumahane/ota/okumahane-ota-rec-v1")
@@ -45,7 +45,7 @@ class OttomanPacksTest {
 
   @Test
   fun catalogArabicWhenNoFineTuned() {
-    val choice = OttomanPacks.recognizer(tmp.newFolder(), { catalogArabic })!!
+    val choice = OttomanPacks.recognizer(tmp.newFolder(), { catalogArabic }, { catalogArabic.detector })!!
 
     assertEquals(OttomanPacks.ARABIC_V5_ID, choice.id)
     assertEquals(catalogArabic, choice.models)
@@ -57,16 +57,28 @@ class OttomanPacksTest {
     val dir = OttomanPacks.packDir(base, OttomanPacks.REC_PACK_ID).apply { mkdirs() }
     File(dir, OttomanPacks.RECOGNIZER_FILE).writeBytes(ByteArray(10))
 
-    assertEquals(OttomanPacks.ARABIC_V5_ID, OttomanPacks.recognizer(base, { catalogArabic })!!.id)
+    assertEquals(OttomanPacks.ARABIC_V5_ID, OttomanPacks.recognizer(base, { catalogArabic }, { catalogArabic.detector })!!.id)
   }
 
   @Test
   fun noneWhenNothingInstalled() {
     val base = tmp.newFolder()
-    assertNull(OttomanPacks.recognizer(base, { null }))
+    assertNull(OttomanPacks.recognizer(base, { null }, { null }))
     // A fine-tuned recognizer without any detector cannot run either.
     installFineTuned(base)
-    assertNull(OttomanPacks.recognizer(base, { null }))
+    assertNull(OttomanPacks.recognizer(base, { null }, { null }))
+  }
+
+  @Test
+  fun fineTunedPackRunsWithADetectorAlone() {
+    // The catalog's Arabic recognizer is not installed, only a detector.
+    val base = tmp.newFolder()
+    installFineTuned(base)
+
+    val choice = OttomanPacks.recognizer(base, { null }, { "/c/det.mnn" })!!
+
+    assertEquals(OttomanPacks.FINE_TUNED_ID, choice.id)
+    assertEquals("/c/det.mnn", choice.models.detector)
   }
 
   @Test
@@ -116,26 +128,45 @@ class OttomanPacksTest {
   }
 
   @Test
+  fun catalogDetectorNeedsNoArabicRecognizer() {
+    val base = tmp.newFolder()
+    assertNull(OttomanPacks.catalogDetector(TWO_DETECTORS, base))
+
+    File(base, "ppocr/PP-OCRv6").mkdirs()
+    File(base, "ppocr/PP-OCRv6/v6_det.mnn").writeBytes(ByteArray(5))
+    assertEquals(File(base, "ppocr/PP-OCRv6/v6_det.mnn").absolutePath, OttomanPacks.catalogDetector(TWO_DETECTORS, base))
+
+    File(base, "ppocr/PP-OCRv5").mkdirs()
+    File(base, "ppocr/PP-OCRv5/PP-OCRv5_mobile_det_int8.mnn").writeBytes(ByteArray(4))
+    assertEquals(
+      File(base, "ppocr/PP-OCRv5/PP-OCRv5_mobile_det_int8.mnn").absolutePath,
+      OttomanPacks.catalogDetector(TWO_DETECTORS, base),
+    )
+    assertNull(OttomanPacks.catalogDetector("not json", base))
+  }
+
+  @Test
   fun catalogArabicDownloadsListsOnlyMissingFiles() {
     val base = tmp.newFolder()
 
     fun names() = OttomanPacks.catalogArabicDownloads(TWO_DETECTORS, base).map { it.name }
 
     assertEquals(listOf("arabic_rec.mnn", "arabic_keys.txt", "PP-OCRv5_mobile_det_int8.mnn"), names())
-    assertEquals(9L, OttomanPacks.catalogArabicBytes(TWO_DETECTORS))
+    // The shown size is what the download fetches: recognizer, keys and the measured detector.
+    assertEquals(13L, OttomanPacks.catalogArabicBytes(TWO_DETECTORS, base))
 
     File(base, "ppocr/PP-OCRv5").mkdirs()
     File(base, "ppocr/PP-OCRv5/arabic_keys.txt").writeBytes(ByteArray(3))
     File(base, "ppocr/PP-OCRv5/PP-OCRv5_mobile_det_int8.mnn").writeBytes(ByteArray(2))
     // A short detector download is fetched again.
     assertEquals(listOf("arabic_rec.mnn", "PP-OCRv5_mobile_det_int8.mnn"), names())
+    assertEquals(10L, OttomanPacks.catalogArabicBytes(TWO_DETECTORS, base))
     assertTrue(OttomanPacks.catalogArabicDownloads("not json", base).isEmpty())
   }
 
   @Test
   fun noOttomanPackIsOfferedBeforeItsRelease() {
     assertTrue(OttomanPacks.RELEASED_FILES.isEmpty())
-    for (file in OttomanPacks.RELEASED_FILES) assertTrue(file.url.startsWith(OttomanPacks.RELEASES))
   }
 
   @Test

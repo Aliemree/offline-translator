@@ -251,8 +251,9 @@ class BookTextViewModel(
   }
 
   /**
-   * Gets OCR for this book: an Ottoman book without the Ottoman recognizer fetches its files
-   * (the Arabic recognizer it reads with), since its pages do not use the catalog engine; without
+   * Gets OCR for this book: an Ottoman book fetches the Ottoman recognizer's files (the Arabic
+   * recognizer it reads with) when they are missing and is otherwise prepared again, since its
+   * pages do not use the catalog engine; without
    * an OCR engine the OCR pack of the book's language is offered ([packDownload]); with one, the
    * quality pack is fetched when the book's language benefits from it. A page that still reports
    * a missing OCR pack gets the OCR pack offered too; otherwise the page is prepared again.
@@ -263,7 +264,7 @@ class BookTextViewModel(
       val missingOcr = missing?.kind == MissingPackKind.OCR
       val code = language?.code ?: missing?.sourceLanguage
       when {
-        AppLanguages.isOttoman(code) && withContext(ioDispatcher) { ottomanOcrMissing() } -> enqueueOttomanOcrPack()
+        AppLanguages.isOttoman(code) -> offerPacks(MissingPackKind.OCR, code)
         !withContext(ioDispatcher) { ocrEngineReady() } -> offerPacks(MissingPackKind.OCR, code)
         needsQualityPack(language?.code) -> enqueueOcrQualityPack()
         missingOcr -> offerPacks(MissingPackKind.OCR, code)
@@ -334,9 +335,14 @@ class BookTextViewModel(
     if (_packDownload.value is PackDownload.Running) return
     // The catalog has no translation pack from Ottoman Turkish; the pane says so instead.
     if (kind == MissingPackKind.TRANSLATION && AppLanguages.isOttoman(code)) return
-    // Ottoman Turkish is read with the Arabic recognizer, so its OCR offer is the Arabic OCR pack.
-    val packCode = if (kind == MissingPackKind.OCR) AppLanguages.ocrLanguage(code) else code
-    val offer = packCode?.let { withContext(ioDispatcher) { packs.offer(kind, it) } }
+    // Ottoman Turkish is read by the Ottoman recognizer, whose files no catalog OCR offer installs
+    // (the catalog's Arabic offer is another recognizer): they are fetched at once when missing,
+    // otherwise the page is tried again.
+    if (kind == MissingPackKind.OCR && AppLanguages.isOttoman(code)) {
+      if (withContext(ioDispatcher) { ottomanOcrMissing() }) enqueueOttomanOcrPack() else retry()
+      return
+    }
+    val offer = code?.let { withContext(ioDispatcher) { packs.offer(kind, it) } }
     // Nothing to download while the page still misses the pack a second time means the catalog
     // and the engine disagree; only the language manager can sort that out.
     val nothingHelped = offer != null && offer.parts.isEmpty() && emptyOfferRetried == kind

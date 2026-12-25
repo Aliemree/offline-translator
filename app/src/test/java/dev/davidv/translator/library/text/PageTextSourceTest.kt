@@ -43,6 +43,7 @@ import uniffi.bindings.CancelToken
 import uniffi.bindings.RecognizedLine
 import uniffi.bindings.RecognizedPage
 import uniffi.bindings.RecognizedWord
+import uniffi.bindings.ScanException
 import uniffi.bindings.TextDirection
 import uniffi.bindings.WordLevel
 import uniffi.translator_align.DocumentPoint
@@ -757,10 +758,17 @@ class PageTextSourceTest {
   /** Reads every page as two Ottoman words; [ready] false asks for the Arabic OCR pack. */
   private class FakeOttomanRecognizer : PageRecognizer {
     @Volatile var ready = true
+
+    /** The next read fails with this error. */
+    @Volatile var failNext: Exception? = null
+
+    /** Reads wait for this gate after they are counted. */
+    @Volatile var gate: CompletableDeferred<Unit>? = null
     val calls: MutableList<ProcessedPage> = Collections.synchronizedList(mutableListOf())
 
     override val id: String = "ottoman-print"
-    override val version: String = "arabic-v5:2178136"
+
+    @Volatile override var version: String = "arabic-v5:2178136"
 
     override fun availability(): Availability = if (ready) Availability.Ready else Availability.NeedsPack("ocr-ppocr-arabic", 7L)
 
@@ -770,6 +778,11 @@ class PageTextSourceTest {
     ): RecognizedPage {
       assertTrue("the page image is on disk while it is read", File(page.path).isFile)
       calls += page
+      gate?.await()
+      failNext?.let {
+        failNext = null
+        throw it
+      }
       val w = page.width.toFloat()
 
       fun quad(
@@ -928,6 +941,128 @@ class PageTextSourceTest {
     // The new reading is cached: the next visit does not read the page again.
     assertEquals(PageOrigin.OCR, pageText(source, 0, AppLanguages.OTTOMAN).origin)
     assertEquals(1, ottomanRecognizer.calls.size)
+  }
+
+  @Test
+  fun ottomanPageImageIsDrawnAtTheMeasuredResolution() {
+    // A 300 ppi scan is drawn at 150 dpi for the Ottoman recognizer, not at its own resolution.
+    engine.layouts[0] = layout(0, emptyList(), imageCoverage = 0.95f, imagePxPerPt = 300f / 72f)
+
+    pageText(source(List(1) { A4 }, ottoman = ottomanReader()), 0, AppLanguages.OTTOMAN)
+
+    assertEquals(listOf(1240), renderWidths)
+    assertEquals(1240, ottomanRecognizer.calls.single().width)
+  }
+
+  @Test
+  fun latinPrefaceOfOttomanBookKeepsItsLayer() {
+    // A typeset Turkish preface in an Ottoman book: the Arabic-script recognizer would read it as
+    // nonsense in Arabic letters.
+    ottomanTextPage(
+      0,
+      listOf(
+        "Bu kitap Namık Kemal'in İntibâh romanının ilk baskısından",
+        "harf harf aktarılmıştır; dipnotlar yayıncıya aittir.",
+        "Okuyucu, eski harfli metni karşı sayfada bulacaktır.",
+      ),
+    )
+    val source = source(List(1) { A4 }, ottoman = ottomanReader())
+
+    val page = pageText(source, 0, AppLanguages.OTTOMAN)
+
+    assertEquals(PageOrigin.TEXT, page.origin)
+    assertNull(page.gate)
+    assertTrue(ottomanRecognizer.calls.isEmpty())
+    // The kept page is cached.
+    engine.layoutCalls.clear()
+    assertEquals(page, pageText(source, 0, AppLanguages.OTTOMAN))
+    assertTrue(engine.layoutCalls.isEmpty())
+  }
+
+  @Test
+  fun failedOcrKeepsTheRecognizeAgainRequest() {
+    ottomanTextPage(0)
+    val source = source(List(1) { A4 }, ottoman = ottomanReader())
+    assertEquals(PageOrigin.TEXT, pageText(source, 0, AppLanguages.OTTOMAN).origin)
+
+    runBlocking { source.recognizeAgain(0) }
+    ottomanRecognizer.failNext = ScanException.Io("model file unreadable")
+    try {
+      pageText(source, 0, AppLanguages.OTTOMAN)
+      fail("the failed OCR must be reported")
+    } catch (e: PageExtractionException) {
+      assertEquals(FailureReason.OCR_FAILED, e.reason)
+    }
+
+    // The request still holds: the next visit reads the image, not the gate-passed layer.
+    val again = pageText(source, 0, AppLanguages.OTTOMAN)
+    assertEquals(PageOrigin.OCR, again.origin)
+    assertEquals(2, ottomanRecognizer.calls.size)
+    assertEquals(PageOrigin.OCR, pageText(source, 0, AppLanguages.OTTOMAN).origin)
+    assertEquals(2, ottomanRecognizer.calls.size)
+  }
+
+  @Test
+  fun recognizeAgainDuringAnExtractionReadsThePageAfterIt() {
+    engine.layouts[0] = layout(0, emptyList(), imageCoverage = 0.95f, imagePxPerPt = 300f / 72f)
+    val gate = CompletableDeferred<Unit>()
+    ottomanRecognizer.gate = gate
+    val source = source(List(1) { A4 }, ottoman = ottomanReader())
+
+    runBlocking {
+      val running = async(Dispatchers.Default) { source.pageText(0, AppLanguages.OTTOMAN, HeavyWorkQueue.PRIORITY_VISIBLE_PAGE) }
+      withTimeout(AWAIT_MS) { while (ottomanRecognizer.calls.isEmpty()) delay(5) }
+      source.recognizeAgain(0)
+      gate.complete(Unit)
+      // The running extraction still answers the caller that waited for it.
+      assertEquals(PageOrigin.OCR, running.await().origin)
+    }
+    ottomanRecognizer.gate = null
+
+    // Its result does not answer the later request: the page is read once more, then cached.
+    assertEquals(PageOrigin.OCR, pageText(source, 0, AppLanguages.OTTOMAN).origin)
+    assertEquals(2, ottomanRecognizer.calls.size)
+    assertEquals(PageOrigin.OCR, pageText(source, 0, AppLanguages.OTTOMAN).origin)
+    assertEquals(2, ottomanRecognizer.calls.size)
+  }
+
+  @Test
+  fun recognizeAgainInAnotherLanguageDoesNotForceLaterOttomanReading() {
+    ottomanTextPage(0)
+    val source = source(List(1) { A4 }, ottoman = ottomanReader())
+    pageText(source, 0, "ar")
+
+    runBlocking { source.recognizeAgain(0) }
+    pageText(source, 0, "ar")
+    // The book is set to Ottoman later: the gate-passed layer is kept, nothing is read again.
+    assertEquals(PageOrigin.TEXT, pageText(source, 0, AppLanguages.OTTOMAN).origin)
+    assertTrue(ottomanRecognizer.calls.isEmpty())
+  }
+
+  @Test
+  fun recognizeAgainWithoutOttomanReaderOnlyExtractsAgain() {
+    ottomanTextPage(0)
+    val plain = source(List(1) { A4 })
+    pageText(plain, 0, "ar")
+    runBlocking { plain.recognizeAgain(0) }
+    engine.layoutCalls.clear()
+
+    assertEquals(PageOrigin.TEXT, pageText(plain, 0, "ar").origin)
+    assertEquals(1, engine.layoutCalls.size)
+  }
+
+  @Test
+  fun otherFilesUnderTheSameRecognizerChoiceReadPagesAgain() {
+    engine.layouts[0] = layout(0, emptyList(), imageCoverage = 0.95f, imagePxPerPt = 300f / 72f)
+    val source = source(List(1) { A4 }, ottoman = ottomanReader())
+    pageText(source, 0, AppLanguages.OTTOMAN)
+    pageText(source, 0, AppLanguages.OTTOMAN)
+    assertEquals(1, ottomanRecognizer.calls.size)
+
+    // The catalog ships another Arabic v5 file: same choice id, other size.
+    ottomanRecognizer.version = "arabic-v5:2200000"
+    pageText(source, 0, AppLanguages.OTTOMAN)
+    assertEquals(2, ottomanRecognizer.calls.size)
   }
 
   @Test

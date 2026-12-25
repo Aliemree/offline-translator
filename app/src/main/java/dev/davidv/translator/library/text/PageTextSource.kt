@@ -66,8 +66,9 @@ const val SCANNED_IMAGE_COVERAGE = 0.5f
  * With [ottoman], pages of an Ottoman book ("ota") take their own path: a text layer is kept when
  * it passes [OttomanTextGate] or the book trusts its text layer, and is otherwise read from the
  * page image by the Ottoman recognizer, as is every image page. Both carry the gate result; OCR
- * pages carry word levels. Such pages are cached under the recognizer choice (`:ota:<id>`), so
- * installing another recognizer reads them again.
+ * pages carry word levels. A typeset Latin page of such a book keeps its layer. Such pages are
+ * cached under the recognizer version (`:ota:<choice>:<size>`), so installing another recognizer
+ * reads them again. Ottoman OCR draws the page at [PageGeometry.OTTOMAN_OCR_DPI].
  */
 class PageTextSource(
   private val bookId: String,
@@ -98,6 +99,9 @@ class PageTextSource(
     var started = false
     var abandoned = false
     var stage: PageStage? = null
+
+    /** The recognize-again request this extraction honours by reading the page image, if any. */
+    var forcedRequest: Long? = null
     val listeners = ArrayList<(PageStage) -> Unit>()
     lateinit var job: Deferred<PageText>
   }
@@ -108,20 +112,30 @@ class PageTextSource(
   private val lock = Any()
   private val inFlight = HashMap<Int, Extraction>()
 
-  // Pages the user asked to recognize again; the next Ottoman extraction of each reads its image.
-  private val forcedOcr = HashSet<Int>()
+  // Pages the user asked to recognize again, each with the id of its latest request. An entry
+  // stays until an Ottoman extraction that honoured that request has run OCR and stored the
+  // result, so a failed or abandoned OCR keeps the request.
+  private val forcedOcr = HashMap<Int, Long>()
+  private var forcedRequests = 0L
 
   /** Number of pages of the book, as the renderer counts them. */
   val pageCount: Int get() = rendererSizes.size
 
   /**
    * Drops the stored text of [pageIndex] and makes the next extraction of the page in an Ottoman
-   * book read its image with the Ottoman recognizer, whatever its text layer holds. In other books
-   * the page is only extracted again.
+   * book read its image with the Ottoman recognizer, whatever its text layer holds. The request
+   * holds until that OCR result is stored: an OCR that fails or times out leaves it for the next
+   * extraction, and an extraction already running when it was made neither answers later callers
+   * nor stores its result. Without an Ottoman reader, or once the page is extracted in another
+   * language, the page is only extracted again.
    */
   suspend fun recognizeAgain(pageIndex: Int) {
     if (pageIndex !in rendererSizes.indices) return
-    synchronized(lock) { forcedOcr.add(pageIndex) }
+    synchronized(lock) {
+      if (ottoman != null) forcedOcr[pageIndex] = ++forcedRequests
+      // A running extraction keeps its own callers, but later callers start a new one.
+      inFlight.remove(pageIndex)
+    }
     try {
       withContext(ioDispatcher) { dao.delete(bookId, pageIndex) }
     } catch (e: SQLiteException) {
@@ -248,7 +262,12 @@ class PageTextSource(
       val variant = ottomanVariant(language)
       return cached(pageIndex, language, variant)
         ?: extract(pageIndex, language, extraction).let { (page, base) ->
-          store(page, version(base, language) + variant)
+          val request = extraction.forcedRequest
+          // A recognize-again request made after this extraction read its flag is not answered
+          // by this result, so the result is not stored over the request.
+          val current = synchronized(lock) { forcedOcr[pageIndex].let { it == null || it == request } }
+          if (current) store(page, version(base, language) + variant)
+          if (request != null && base in OTTOMAN_OCR_RAN) synchronized(lock) { if (forcedOcr[pageIndex] == request) forcedOcr.remove(pageIndex) }
           page
         }
     } finally {
@@ -283,6 +302,7 @@ class PageTextSource(
     val variantFits = language == null || row.extractorVersion == version(base, language) + variant
     if (!variantFits) return null
     if (isOttomanMode(language)) {
+      if (synchronized(lock) { pageIndex in forcedOcr }) return null
       if (base !in OTTOMAN_VERSIONS) return null
       val page = decode(row.json, pageIndex) ?: return null
       return page.takeIf { followsTrustChoice(it, base) }
@@ -320,15 +340,16 @@ class PageTextSource(
   private fun isOttomanMode(language: String?): Boolean = ottoman != null && AppLanguages.isOttoman(language)
 
   /**
-   * The cache variant of Ottoman pages: the id of the recognizer that reads them now, or `none`;
-   * empty for any other page.
+   * The cache variant of Ottoman pages: the full version of the recognizer that reads them now
+   * (`<choice>:<recognizer size>`), or `none`; empty for any other page. A recognizer installed
+   * under the same choice with other files reads the pages again.
    */
   private suspend fun ottomanVariant(language: String?): String {
     val reader = ottoman
     if (reader == null || !AppLanguages.isOttoman(language)) return ""
     val id =
       withContext(ioDispatcher) {
-        if (reader.recognizer.availability() == Availability.Ready) reader.recognizer.version.substringBefore(':') else NO_RECOGNIZER
+        if (reader.recognizer.availability() == Availability.Ready) reader.recognizer.version else NO_RECOGNIZER
       }
     return OTTOMAN_VARIANT + id
   }
@@ -356,6 +377,8 @@ class PageTextSource(
   ): Pair<PageText, String> {
     val reader = ottoman
     if (reader != null && AppLanguages.isOttoman(language)) return extractOttoman(pageIndex, language, extraction, reader)
+    // A recognize-again request is for Ottoman reading; extracting the page in another language answers it.
+    if (language != null) synchronized(lock) { forcedOcr.remove(pageIndex) }
     // Two pages on each side let running heads that alternate between left and right pages
     // repeat on three pages.
     val indices = (pageIndex - NEIGHBOR_PAGES..pageIndex + NEIGHBOR_PAGES).filter { it in rendererSizes.indices }
@@ -398,9 +421,10 @@ class PageTextSource(
   }
 
   /**
-   * A page of an Ottoman book. A text layer with letters is checked by [OttomanTextGate]; it is
-   * kept when it passes or the book trusts its text layer, unless the user asked to recognize the
-   * page again. Otherwise the page image is read by the Ottoman recognizer; without a recognizer
+   * A page of an Ottoman book. A typeset Latin layer ([OttomanTextGate.isLatinLayer]: a modern
+   * preface, a transcription) is kept as the page's text without a gate result. Any other text
+   * layer with letters is checked by [OttomanTextGate]; it is kept when it passes or the book
+   * trusts its text layer. The user's recognize-again request overrides both. Otherwise the page image is read by the Ottoman recognizer; without a recognizer
    * the layer is kept and OCR is suggested. A page without letters that is mostly image (or that
    * the user asked to recognize again) needs the recognizer, else the Arabic OCR pack is reported
    * missing.
@@ -419,10 +443,11 @@ class PageTextSource(
     val neighbors = layouts.filter { it !== page }
     val classified = PageFurniture.classify(page, neighbors, PageOrigin.TEXT, language)
     val overImage = page.imageCoverage >= SCANNED_IMAGE_COVERAGE
-    val forced = synchronized(lock) { forcedOcr.remove(pageIndex) }
+    val forced = synchronized(lock) { forcedOcr[pageIndex] }?.also { extraction.forcedRequest = it } != null
     val ready = withContext(ioDispatcher) { reader.recognizer.availability() == Availability.Ready }
     if (classified.body.letterCount() > 0) {
       val text = textPage(pageIndex, page, classified, PageOrigin.TEXT)
+      if (!forced && OttomanTextGate.isLatinLayer(text, overImage)) return text to TEXT_VERSION
       val gate = withContext(ioDispatcher) { OttomanTextGate.check(text, overImage, reader.lexiconHitRate()) }
       if ((gate.passed || reader.trustTextLayer()) && !forced) return text.copy(gate = gate) to TEXT_VERSION
       if (!ready) return text.copy(gate = gate, ocrRecommended = true) to TEXT_WITHOUT_OCR_VERSION
@@ -453,7 +478,7 @@ class PageTextSource(
   ): PageText {
     reportStage(extraction, PageStage.OCR)
     val renderer = rendererSizes[pageIndex]
-    val size = PageGeometry.ocrRenderSize(renderer, page.imagePxPerPt)
+    val size = PageGeometry.ottomanOcrRenderSize(renderer)
     val recognized =
       queue.run(extraction.priority) {
         markStarted(extraction)
@@ -660,6 +685,9 @@ class PageTextSource(
     /** Base versions an Ottoman page may be stored under. */
     private val OTTOMAN_VERSIONS =
       setOf(TEXT_VERSION, OCR_OTTOMAN_VERSION, TEXT_WITHOUT_OCR_VERSION, TEXT_OCR_CHECKED_VERSION, EMPTY_VERSION)
+
+    /** Base versions of an Ottoman page whose image the recognizer read. */
+    private val OTTOMAN_OCR_RAN = setOf(OCR_OTTOMAN_VERSION, TEXT_OCR_CHECKED_VERSION)
 
     /** Separates an Ottoman page's base version from the id of the recognizer choice it was read under. */
     private const val OTTOMAN_VARIANT = ":ota:"
