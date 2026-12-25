@@ -79,7 +79,6 @@
     <string name="settings_adblock_support">പരസ്യങ്ങൾ തടയുക</string>
     <string name="settings_about_get_help">സഹായം നേടുക / പ്രശ്നം അറിയിക്കുക</string>
     <string name="settings_logs_copied">ആപ്പ് ലോഗുകൾ ക്ലിപ്പ്ബോർഡിലേക്ക് പകർത്തി</string>
-    <string name="settings_about_support">വികസനത്തെ പിന്തുണയ്ക്കുക</string>
     <string name="settings_external_storage_perm_body">വിവർത്തന ഫയലുകൾ നിങ്ങളുടെ Documents ഫോൾഡറിൽ സൂക്ഷിക്കാൻ, എല്ലാ ഫയലുകളും കൈകാര്യം ചെയ്യാനുള്ള അനുമതി ഈ ആപ്പിന് വേണം.\nഅനുമതി നൽകാവുന്ന സെറ്റിംഗ്സിലേക്ക് നിങ്ങളെ കൊണ്ടുപോകും, അവിടെ \'എല്ലാ ഫയലുകളും കൈകാര്യം ചെയ്യാൻ അനുമതി നൽകുക\' എന്നത് അനുവദിക്കാം.</string>
     <!-- language manager / setup / how-to -->
     <string name="langmgr_voices">ശബ്ദങ്ങൾ</string>

@@ -79,7 +79,6 @@
     <string name="settings_adblock_support">જાહેરાતો બ્લૉક કરો</string>
     <string name="settings_about_get_help">મદદ મેળવો / સમસ્યા જણાવો</string>
     <string name="settings_logs_copied">ઍપના લૉગ ક્લિપબોર્ડ પર કૉપિ થયા</string>
-    <string name="settings_about_support">ડેવલપમેન્ટને સપોર્ટ કરો</string>
     <string name="settings_external_storage_perm_body">તમારા Documents ફોલ્ડરમાં અનુવાદની ફાઇલો સાચવવા માટે, આ ઍપને બધી ફાઇલો મેનેજ કરવાની પરવાનગી જોઈએ છે.\nતમને સેટિંગ્સમાં લઈ જવાશે, જ્યાં તમે \'બધી ફાઇલો મેનેજ કરવાની પરવાનગી આપો\' એ પરવાનગી આપી શકશો.</string>
     <!-- language manager / setup / how-to -->
     <string name="langmgr_voices">અવાજ</string>

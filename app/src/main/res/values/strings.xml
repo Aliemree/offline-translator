@@ -103,7 +103,10 @@
     <string name="settings_adblock_support">Ad blocking</string>
     <string name="settings_about_get_help">Get help / report issue</string>
     <string name="settings_logs_copied">App logs copied to clipboard</string>
-    <string name="settings_about_support">Support development</string>
+    <string name="settings_about_source">Source code</string>
+    <string name="settings_about_upstream">Built on Offline Translator by David Ventura</string>
+    <string name="settings_about_support_upstream">Support the original developer (David Ventura)</string>
+    <string name="settings_no_browser">No browser is installed to open the page.</string>
     <string name="settings_external_storage_perm_body">To store translation files in your Documents folder, this app needs access to manage all files.\nYou\'ll be taken to Settings where you can grant \'Allow access to manage all files\' permission.</string>
 
     <!-- language manager / setup / how-to -->

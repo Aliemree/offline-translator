@@ -73,7 +73,6 @@
     <string name="settings_adblock_support">حظر الإعلانات</string>
     <string name="settings_about_get_help">الحصول على مساعدة / الإبلاغ عن مشكلة</string>
     <string name="settings_logs_copied">نُسخ سجلات التطبيق إلى الحافظة</string>
-    <string name="settings_about_support">ادعم التطوير</string>
     <string name="settings_external_storage_perm_body">لتخزين ملفات الترجمة في مجلد المستندات، يحتاج هذا التطبيق إلى إذن الوصول لإدارة جميع الملفات.\nسيتم نقلك إلى الإعدادات حيث يمكنك منح إذن \'السماح بالوصول لإدارة جميع الملفات\'.</string>
     <!-- language manager / setup / how-to -->
     <string name="langmgr_voices">الأصوات</string>

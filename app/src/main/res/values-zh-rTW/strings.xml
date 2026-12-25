@@ -79,7 +79,6 @@
     <string name="settings_adblock_support">封鎖廣告</string>
     <string name="settings_about_get_help">取得協助 / 回報問題</string>
     <string name="settings_logs_copied">應用程式記錄已複製到剪貼簿</string>
-    <string name="settings_about_support">支持開發</string>
     <string name="settings_external_storage_perm_body">為了將翻譯檔案儲存到你的「文件」資料夾，此應用程式需要管理所有檔案的權限。\n系統會帶你前往「設定」，你可以在那裡授予「允許存取以管理所有檔案」權限。</string>
     <!-- language manager / setup / how-to -->
     <string name="langmgr_voices">語音</string>

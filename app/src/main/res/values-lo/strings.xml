@@ -77,7 +77,6 @@
     <string name="settings_adblock_support">ບລັອກໂຄສະນາ</string>
     <string name="settings_about_get_help">ຂໍຄວາມຊ່ວຍເຫຼືອ / ລາຍງານບັນຫາ</string>
     <string name="settings_logs_copied">ສຳເນົາບັນທຶກແອັບໄວ້ໃນຄລິບບອດແລ້ວ</string>
-    <string name="settings_about_support">ສະໜັບສະໜູນການພັດທະນາ</string>
     <string name="settings_external_storage_perm_body">ເພື່ອເກັບໄຟລ໌ການແປໄວ້ໃນໂຟນເດີເອກະສານ, ແອັບນີ້ຕ້ອງມີສິດຈັດການໄຟລ໌ທັງໝົດ.\nລະບົບຈະພາທ່ານໄປທີ່ການຕັ້ງຄ່າເພື່ອເປີດສິດ \'ອະນຸຍາດໃຫ້ເຂົ້າເຖິງການຈັດການໄຟລ໌ທັງໝົດ\'.</string>
     <string name="langmgr_voices">ສຽງ</string>
     <string name="voice_section_downloaded">ດາວໂຫຼດແລ້ວ</string>

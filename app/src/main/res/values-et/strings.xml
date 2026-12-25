@@ -101,7 +101,6 @@
     <string name="settings_register_browser_desc">See võimaldab pakkuda linkide tõlketeenust teistest rakendustest.</string>
     <string name="settings_external_storage_perm_title">Välise andmeruumi õigused</string>
     <string name="langmgr_voices">Kõnesüsneesi hääled</string>
-    <string name="settings_about_support">Toeta rakenduse arendust</string>
     <string name="settings_external_storage_perm_body">Et salvestada tõlkefailid kausta „Dokumendid“, vajab see rakendus juurdepääsu kõigi failide haldamiseks.\nSuuname sind seadistustesse, kus saad anda loa „Luba juurdepääs kõigi failide haldamiseks“.</string>
     <string name="image_no_crop_remote">Kaugsüsteemis asuvaid pilte ei saa otse kadreerida</string>
     <string name="image_source_screen">Ekraan</string>

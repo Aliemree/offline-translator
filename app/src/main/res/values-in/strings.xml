@@ -73,7 +73,6 @@
     <string name="settings_adblock_support">Pemblokiran iklan</string>
     <string name="settings_about_get_help">Dapatkan bantuan / laporkan masalah</string>
     <string name="settings_logs_copied">Log aplikasi disalin ke papan klip</string>
-    <string name="settings_about_support">Dukung pengembangan</string>
     <string name="settings_external_storage_perm_body">Untuk menyimpan berkas terjemahan di folder Dokumen, aplikasi ini memerlukan akses untuk mengelola semua berkas.\nKamu akan dibawa ke Pengaturan tempat kamu dapat memberikan izin \'Izinkan akses untuk mengelola semua berkas\'.</string>
     <!-- language manager / setup / how-to -->
     <string name="langmgr_voices">Suara</string>

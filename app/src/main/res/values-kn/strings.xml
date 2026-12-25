@@ -79,7 +79,6 @@
     <string name="settings_adblock_support">ಜಾಹೀರಾತು ತಡೆ</string>
     <string name="settings_about_get_help">ಸಹಾಯ ಪಡೆಯಿರಿ / ಸಮಸ್ಯೆ ತಿಳಿಸಿ</string>
     <string name="settings_logs_copied">ಆ್ಯಪ್ ಲಾಗ್‌ಗಳನ್ನು ಕ್ಲಿಪ್‌ಬೋರ್ಡ್‌ಗೆ ನಕಲಿಸಲಾಗಿದೆ</string>
-    <string name="settings_about_support">ಅಭಿವೃದ್ಧಿಗೆ ಬೆಂಬಲ ನೀಡಿ</string>
     <string name="settings_external_storage_perm_body">ಅನುವಾದ ಫೈಲ್‌ಗಳನ್ನು ನಿಮ್ಮ Documents ಫೋಲ್ಡರ್‌ನಲ್ಲಿ ಇರಿಸಲು, ಈ ಆ್ಯಪ್‌ಗೆ ಎಲ್ಲಾ ಫೈಲ್‌ಗಳನ್ನು ನಿರ್ವಹಿಸುವ ಅನುಮತಿ ಬೇಕು.\nಸೆಟ್ಟಿಂಗ್‌ಗಳಿಗೆ ನಿಮ್ಮನ್ನು ಕೊಂಡೊಯ್ಯಲಾಗುತ್ತದೆ, ಅಲ್ಲಿ ನೀವು \'ಎಲ್ಲಾ ಫೈಲ್‌ಗಳನ್ನು ನಿರ್ವಹಿಸಲು ಪ್ರವೇಶ ಅನುಮತಿಸಿ\' ಅನುಮತಿಯನ್ನು ನೀಡಬಹುದು.</string>
     <!-- language manager / setup / how-to -->
     <string name="langmgr_voices">ಧ್ವನಿಗಳು</string>

@@ -79,7 +79,6 @@
     <string name="settings_adblock_support">Блокування реклами</string>
     <string name="settings_about_get_help">Отримати допомогу / повідомити про проблему</string>
     <string name="settings_logs_copied">Журнали застосунку скопійовано в буфер обміну</string>
-    <string name="settings_about_support">Підтримати розробку</string>
     <string name="settings_external_storage_perm_body">Щоб зберігати файли перекладу в твоїй папці «Документи», цьому застосунку потрібен доступ для керування всіма файлами.\nТебе буде перенаправлено в Налаштування, де ти зможеш надати дозвіл \'Дозволити доступ для керування всіма файлами\'.</string>
     <!-- language manager / setup / how-to -->
     <string name="langmgr_voices">Голоси</string>

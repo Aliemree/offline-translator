@@ -79,7 +79,6 @@
     <string name="settings_adblock_support">مسدود کردن تبلیغات</string>
     <string name="settings_about_get_help">دریافت کمک / گزارش مشکل</string>
     <string name="settings_logs_copied">گزارش‌های برنامه در کلیپ‌بورد کپی شد</string>
-    <string name="settings_about_support">حمایت از توسعه</string>
     <string name="settings_external_storage_perm_body">برای ذخیره فایل‌های ترجمه در پوشه اسناد شما، این برنامه به دسترسی برای مدیریت همه فایل‌ها نیاز دارد.\nبه تنظیمات هدایت می‌شوید تا بتوانید مجوز \'اجازه دسترسی برای مدیریت همه فایل‌ها\' را اعطا کنید.</string>
     <!-- language manager / setup / how-to -->
     <string name="langmgr_voices">صداها</string>

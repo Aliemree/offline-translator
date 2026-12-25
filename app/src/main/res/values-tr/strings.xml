@@ -92,7 +92,10 @@
     <string name="settings_adblock_support">Reklam engelleme</string>
     <string name="settings_about_get_help">Yardım al / sorun bildir</string>
     <string name="settings_logs_copied">Uygulama günlükleri panoya kopyalandı</string>
-    <string name="settings_about_support">Geliştirmeyi destekle</string>
+    <string name="settings_about_source">Kaynak kod</string>
+    <string name="settings_about_upstream">Dayandığı uygulama: Offline Translator (David Ventura)</string>
+    <string name="settings_about_support_upstream">Özgün geliştiriciyi destekle (David Ventura)</string>
+    <string name="settings_no_browser">Sayfayı açacak bir tarayıcı yok.</string>
     <string name="settings_external_storage_perm_body">Çeviri dosyalarını Belgeler klasörüne kaydetmek için bu uygulamanın tüm dosyaları yönetme erişimine ihtiyacı var.\n\'Tüm dosyaları yönetme erişimine izin ver\' iznini verebileceğin Ayarlar\'a yönlendirileceksin.</string>
     <!-- language manager / setup / how-to -->
     <string name="langmgr_voices">Sesler</string>

@@ -79,7 +79,6 @@
     <string name="settings_adblock_support">บล็อกโฆษณา</string>
     <string name="settings_about_get_help">ขอความช่วยเหลือ / รายงานปัญหา</string>
     <string name="settings_logs_copied">คัดลอกบันทึกของแอปไปยังคลิปบอร์ดแล้ว</string>
-    <string name="settings_about_support">สนับสนุนการพัฒนา</string>
     <string name="settings_external_storage_perm_body">หากต้องการเก็บไฟล์การแปลไว้ในโฟลเดอร์เอกสารของคุณ แอปนี้ต้องการสิทธิ์ในการจัดการไฟล์ทั้งหมด\nระบบจะพาคุณไปที่การตั้งค่า ซึ่งคุณสามารถให้สิทธิ์ \'อนุญาตให้เข้าถึงเพื่อจัดการไฟล์ทั้งหมด\' ได้</string>
     <!-- language manager / setup / how-to -->
     <string name="langmgr_voices">เสียง</string>

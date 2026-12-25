@@ -1451,15 +1451,9 @@ fun SettingsScreen(
           val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
           clipboard.setPrimaryClip(ClipData.newPlainText("App logs", captureAppLogs()))
           Toast.makeText(context, context.getString(R.string.settings_logs_copied), Toast.LENGTH_SHORT).show()
-          context.startActivity(
-            Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/DavidVentura/offline-translator/issues")),
-          )
+          openLink(context, AboutLinks.ISSUES)
         },
-        onSupport = {
-          context.startActivity(
-            Intent(Intent.ACTION_VIEW, Uri.parse("https://liberapay.com/DavidV/")),
-          )
-        },
+        onOpenLink = { url -> openLink(context, url) },
       )
     }
   }
@@ -1686,7 +1680,7 @@ private fun AboutCard(
   onHowToUse: () -> Unit,
   onLicenses: () -> Unit,
   onGetHelp: () -> Unit,
-  onSupport: () -> Unit,
+  onOpenLink: (String) -> Unit,
 ) {
   val context = LocalContext.current
   val versionName =
@@ -1715,7 +1709,25 @@ private fun AboutCard(
         modifier = Modifier.testTag(SETTINGS_LICENSES_ROW_TAG),
       )
       AboutNavRow(label = stringResource(R.string.settings_about_get_help), iconRes = R.drawable.info, onClick = onGetHelp)
-      AboutNavRow(label = stringResource(R.string.settings_about_support), iconRes = R.drawable.heart, onClick = onSupport)
+      AboutNavRow(
+        label = stringResource(R.string.settings_about_source),
+        iconRes = R.drawable.folder,
+        onClick = { onOpenLink(AboutLinks.SOURCE) },
+        modifier = Modifier.testTag("about-source"),
+      )
+      // The app is built on Offline Translator; its author keeps a credit and a link of their own.
+      AboutNavRow(
+        label = stringResource(R.string.settings_about_upstream),
+        iconRes = R.drawable.star,
+        onClick = { onOpenLink(AboutLinks.UPSTREAM) },
+        modifier = Modifier.testTag("about-upstream"),
+      )
+      AboutNavRow(
+        label = stringResource(R.string.settings_about_support_upstream),
+        iconRes = R.drawable.heart,
+        onClick = { onOpenLink(AboutLinks.UPSTREAM_SUPPORT) },
+        modifier = Modifier.testTag("about-upstream-support"),
+      )
 
       Text(
         text = stringResource(R.string.settings_version, versionName),
@@ -1756,6 +1768,18 @@ private fun AboutNavRow(
       color = MaterialTheme.colorScheme.onSurface,
       modifier = Modifier.padding(start = 16.dp),
     )
+  }
+}
+
+/** Opens [url] in the browser; a device without one shows a short message instead of failing. */
+private fun openLink(
+  context: Context,
+  url: String,
+) {
+  try {
+    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+  } catch (e: android.content.ActivityNotFoundException) {
+    Toast.makeText(context, context.getString(R.string.settings_no_browser), Toast.LENGTH_LONG).show()
   }
 }
 

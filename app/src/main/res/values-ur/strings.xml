@@ -79,7 +79,6 @@
     <string name="settings_adblock_support">اشتہارات روکنا</string>
     <string name="settings_about_get_help">مدد حاصل کریں / مسئلہ رپورٹ کریں</string>
     <string name="settings_logs_copied">ایپ کے لاگز کلپ بورڈ پر کاپی ہو گئے</string>
-    <string name="settings_about_support">ترقی میں معاونت کریں</string>
     <string name="settings_external_storage_perm_body">ترجمے کی فائلیں آپ کے دستاویزات فولڈر میں محفوظ کرنے کے لیے، اس ایپ کو تمام فائلوں کے انتظام تک رسائی درکار ہے۔\nآپ کو ترتیبات میں لے جایا جائے گا جہاں آپ \'تمام فائلوں کے انتظام تک رسائی کی اجازت دیں\' دے سکتے ہیں۔</string>
     <!-- language manager / setup / how-to -->
     <string name="langmgr_voices">آوازیں</string>

@@ -79,7 +79,6 @@
     <string name="settings_adblock_support">Chặn quảng cáo</string>
     <string name="settings_about_get_help">Trợ giúp / báo lỗi</string>
     <string name="settings_logs_copied">Đã sao chép nhật ký ứng dụng vào bộ nhớ tạm</string>
-    <string name="settings_about_support">Ủng hộ phát triển</string>
     <string name="settings_external_storage_perm_body">Để lưu các tệp dịch vào thư mục Tài liệu của bạn, ứng dụng cần quyền quản lý mọi tệp.\nBạn sẽ được đưa đến phần Cài đặt, nơi bạn có thể cấp quyền \'Cho phép truy cập để quản lý mọi tệp\'.</string>
     <!-- language manager / setup / how-to -->
     <string name="langmgr_voices">Giọng nói</string>

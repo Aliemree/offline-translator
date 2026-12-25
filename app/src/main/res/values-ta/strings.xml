@@ -79,7 +79,6 @@
     <string name="settings_adblock_support">விளம்பரங்களைத் தடு</string>
     <string name="settings_about_get_help">உதவி பெறு / சிக்கலைத் தெரிவி</string>
     <string name="settings_logs_copied">ஆப் லாக்குகள் கிளிப்போர்டுக்கு நகலெடுக்கப்பட்டன</string>
-    <string name="settings_about_support">டெவலப்மென்ட்டுக்கு ஆதரவளி</string>
     <string name="settings_external_storage_perm_body">மொழிபெயர்ப்பு கோப்புகளை உங்கள் Documents ஃபோல்டரில் சேமிக்க, இந்த ஆப்புக்கு எல்லா கோப்புகளையும் நிர்வகிக்கும் அணுகல் தேவை.\n\'எல்லா கோப்புகளையும் நிர்வகிக்க அனுமதி\' என்ற அனுமதியை வழங்கக்கூடிய அமைப்புகளுக்கு நீங்கள் அழைத்துச் செல்லப்படுவீர்கள்.</string>
     <!-- language manager / setup / how-to -->
     <string name="langmgr_voices">குரல்கள்</string>
