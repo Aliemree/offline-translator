@@ -107,6 +107,7 @@ import dev.davidv.translator.library.text.FailureReason
 import dev.davidv.translator.library.text.MissingPackKind
 import dev.davidv.translator.library.translate.FailedStep
 import dev.davidv.translator.library.translate.LoadingStage
+import dev.davidv.translator.library.translate.OtaPageInfo
 import dev.davidv.translator.library.translate.PackDownload
 import dev.davidv.translator.library.translate.PackOffer
 import dev.davidv.translator.library.translate.PaneSegment
@@ -341,22 +342,6 @@ private fun PaneContent(
         if (state.textDamaged) {
           Banner(stringResource(R.string.pane_text_damaged), Modifier.testTag("pane-text-damaged"))
         }
-        val ota = state.ota
-        if (ota?.gateRejected == true) {
-          Banner(stringResource(R.string.ota_gate_note), Modifier.testTag("pane-ota-gate")) {
-            TextButton(onClick = onUseTextLayer, modifier = Modifier.testTag("pane-use-text-layer").touchTarget()) {
-              Text(stringResource(R.string.ota_use_text_layer))
-            }
-          }
-        }
-        if (ota?.recognized == true) {
-          // Reading guesses come with the Latin layer; until then only the marked words are counted.
-          OttomanPageSummary(
-            checks = ota.checkWords,
-            guesses = 0,
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp).testTag("pane-ota-summary"),
-          )
-        }
         if (state.translating) {
           LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
           Text(
@@ -365,7 +350,15 @@ private fun PaneContent(
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp).testTag("pane-translating"),
           )
         }
-        SegmentList(state.segments, state.translating, panePage, list, Modifier.weight(1f).testTag("pane-ready"))
+        val ota = state.ota
+        // The Ottoman notes scroll with the sentences, so a phone keeps the text on screen.
+        val header: (@Composable () -> Unit)? =
+          if (ota?.gateRejected == true || ota?.recognized == true) {
+            { OttomanPageNotes(ota, onUseTextLayer) }
+          } else {
+            null
+          }
+        SegmentList(state.segments, state.translating, panePage, list, Modifier.weight(1f).testTag("pane-ready"), header)
       }
     is PaneState.MissingPack ->
       if (state.kind == MissingPackKind.TRANSLATION && AppLanguages.isOttoman(state.sourceLanguage)) {
@@ -602,11 +595,42 @@ private class PaneScrolls(
   val onUserScroll: () -> Unit,
 )
 
+/** List key of the notes above the sentences; sentence ids never take this form. */
+private const val PANE_HEADER_KEY = "pane-header"
+
+/**
+ * The notes of a page of an Ottoman book: the gate note with "Metin katmanını kullan" when the
+ * page's text layer was rejected, and the summary of a recognized page.
+ */
+@Composable
+private fun OttomanPageNotes(
+  ota: OtaPageInfo,
+  onUseTextLayer: () -> Unit,
+) {
+  Column(Modifier.fillMaxWidth()) {
+    if (ota.gateRejected) {
+      Banner(stringResource(R.string.ota_gate_note), Modifier.testTag("pane-ota-gate")) {
+        TextButton(onClick = onUseTextLayer, modifier = Modifier.testTag("pane-use-text-layer").touchTarget()) {
+          Text(stringResource(R.string.ota_use_text_layer))
+        }
+      }
+    }
+    if (ota.recognized) {
+      // Reading guesses come with the Latin layer; until then only the marked words are counted.
+      OttomanPageSummary(
+        checks = ota.checkWords,
+        guesses = 0,
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp).testTag("pane-ota-summary"),
+      )
+    }
+  }
+}
+
 /**
  * The sentences of one page; the list starts at the top whenever the page changes. Paragraphs
  * flow or split into rows as [paneItems] decides. When the highlighted sentence is in an item that
  * is not on screen, the list scrolls to that item; the item then brings the sentence's own lines
- * into view.
+ * into view. [header], when given, is the first item and scrolls with the sentences.
  */
 @Composable
 private fun SegmentList(
@@ -615,6 +639,7 @@ private fun SegmentList(
   page: Int,
   actions: SentenceListActions,
   modifier: Modifier = Modifier,
+  header: (@Composable () -> Unit)? = null,
 ) {
   key(page) {
     val listState = rememberLazyListState()
@@ -622,8 +647,9 @@ private fun SegmentList(
     val highlightedId = actions.highlightedId
     // The narrated sentence is followed only while the reader follows narration.
     val scrollId = highlightedId ?: actions.narration.scrollId
+    val headerItems = if (header != null) 1 else 0
     LaunchedEffect(scrollId, items) {
-      val index = scrollId?.let { items.indexOfSegment(it) } ?: -1
+      val index = scrollId?.let { items.indexOfSegment(it) }?.takeIf { it >= 0 }?.plus(headerItems) ?: -1
       if (index >= 0 && listState.layoutInfo.visibleItemsInfo.none { it.index == index }) {
         actions.scrolls.own.run { listState.animateScrollToItem(index) }
       }
@@ -634,6 +660,7 @@ private fun SegmentList(
         .collect { if (it) actions.scrolls.onUserScroll() }
     }
     LazyColumn(modifier.fillMaxWidth(), state = listState) {
+      if (header != null) item(key = PANE_HEADER_KEY) { header() }
       itemsIndexed(items, key = { _, item -> item.key }) { index, item ->
         val gap =
           when {
