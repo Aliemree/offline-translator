@@ -10,6 +10,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.io.File
+import java.util.zip.ZipFile
 
 /**
  * Keeps the in-app license inventory complete and honest: every entry has its original license
@@ -162,11 +163,69 @@ class LicenseIndexTest {
     val fromBuild = Regex(""""(lib[\w+.-]+\.so)"""").findAll(build).map { it.groupValues[1] }.toSet()
     val jniLibs = listOf(File("src/main/jniLibs"), File("app/src/main/jniLibs")).firstOrNull(File::isDirectory)
     val built = jniLibs?.walk()?.filter { it.isFile && it.name.endsWith(".so") }?.map { it.name }?.toSet().orEmpty()
-    val shipped = fromBuild + built
+    val fromAars = aarNativeLibraries()
+    val shipped = fromBuild + built + fromAars.keys
     assertTrue("no native libraries found in app/build.gradle.kts", "libbindings.so" in shipped)
     val claimed = items.flatMap { it.natives }.toSet()
     val missing = shipped - claimed
-    assertTrue("native libraries without a license entry (add them to an item's natives): $missing", missing.isEmpty())
+    val origins = missing.map { lib -> fromAars[lib]?.let { "$lib ($it)" } ?: lib }
+    assertTrue("native libraries without a license entry (add them to an item's natives): $origins", missing.isEmpty())
+  }
+
+  /**
+   * Native libraries packaged from runtime AARs, keyed by file name with the artifact that ships
+   * them. Every cached version of each artifact in expected-artifacts.txt is read, so a library
+   * added by a dependency update fails [everyNativeLibraryListed] until an entry claims it.
+   */
+  private fun aarNativeLibraries(): Map<String, String> {
+    // The test JVM's user.home points at the Robolectric home, so Gradle passes its own user home.
+    val gradleHome =
+      System.getProperty("okumahane.gradleUserHome")?.let(::File)
+        ?: System.getenv("GRADLE_USER_HOME")?.let(::File)
+        ?: error("okumahane.gradleUserHome is not set; run the test through Gradle")
+    val cache = File(gradleHome, "caches/modules-2/files-2.1")
+    assertTrue("Gradle module cache not found at $cache", cache.isDirectory)
+    val found = mutableMapOf<String, String>()
+    var aars = 0
+    expectedArtifacts().forEach { coordinate ->
+      val (group, artifact) = coordinate.split(':', limit = 2)
+      File(cache, "$group/$artifact").walk().filter { it.isFile && it.name.endsWith(".aar") }.forEach { aar ->
+        aars++
+        ZipFile(aar).use { zip ->
+          zip.entries().asSequence()
+            .map { it.name }
+            .filter { it.startsWith("jni/") && it.endsWith(".so") }
+            .forEach { found.putIfAbsent(it.substringAfterLast('/'), coordinate) }
+        }
+      }
+    }
+    assertTrue("no runtime AARs found in $cache", aars >= 50)
+    assertEquals("JNA AAR not read from $cache", "net.java.dev.jna:jna", found["libjnidispatch.so"])
+    return found
+  }
+
+  @Test
+  fun aggregateCratesWithoutLicenseHaveUnverifiedEntry() {
+    val sections = rustCrateSections().filterValues { it.license.contains("no license field") }
+    val noLicense = sections.keys.map { it.substringBefore(' ') }
+    assertTrue("expected tarkka without a license field", "tarkka" in noLicense)
+    REPO_LICENSED.forEach { (crate, owner) ->
+      assertTrue("reviewed exception $crate now has a license field", crate in noLicense)
+      assertTrue("$owner must be a verified entry", items.any { it.id == owner && it.verified })
+      val body = sections.entries.first { it.key.substringBefore(' ') == crate }.value.body
+      assertTrue("$crate section must carry its repository LICENSE", "--- " in body && "LICENSE" in body)
+    }
+    val aggregate = items.first { it.id == "rust-crates" }
+    val unverified = items.filterNot { it.verified }
+    noLicense.filterNot { it in REPO_LICENSED }.forEach { crate ->
+      val family = crate.substringBefore('_')
+      assertTrue(
+        "$crate has no license field but no unverified entry names it",
+        unverified.any { it.id == family || it.name.contains(family, ignoreCase = true) },
+      )
+      assertTrue("rust-crates note must open with the $crate exception", aggregate.note.orEmpty().substringBefore('.').contains(crate))
+      assertTrue("rust-crates note_en must open with the $crate exception", aggregate.noteEn.orEmpty().substringBefore('.').contains(crate))
+    }
   }
 
   @Test
@@ -237,6 +296,12 @@ class LicenseIndexTest {
       .joinToString("") { "%02x".format(it) }
 
   private companion object {
+    /**
+     * Crates with no Cargo.toml license field whose repository root LICENSE covers them, mapped
+     * to the verified entry for that repository; rust-crates.txt carries that LICENSE file.
+     */
+    val REPO_LICENSED = mapOf("translator-convert" to "translator-rs")
+
     /**
      * MIT crates whose source has no copyright holder line; the license file (or the Cargo.toml
      * license field) is shipped as published, with the Cargo.toml authors where listed.

@@ -116,6 +116,8 @@ android {
         val robolectricRepo = File(robolectricHome, ".m2/repository")
         test.systemProperty("user.home", robolectricHome.absolutePath)
         test.systemProperty("maven.repo.local", robolectricRepo.absolutePath)
+        // LicenseIndexTest reads the native libraries inside runtime AARs from the module cache.
+        test.systemProperty("okumahane.gradleUserHome", gradle.gradleUserHomeDir.absolutePath)
         test.doFirst {
           robolectricHome.mkdirs()
           robolectricRepo.mkdirs()

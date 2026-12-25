@@ -7,8 +7,8 @@
       "license": "GPL-3.0-or-later",
       "source": "https://github.com/Aliemree/offline-translator",
       "verified": true,
-      "note": "Uygulamanın kendisi. Değiştirilmiş kaynak kodunun tamamı çatal deposundadır: github.com/Aliemree/offline-translator. Her yayının derlendiği commit bu depoda bir sürüm etiketiyle gösterilir. Özgün proje: offline-translator, David V (github.com/DavidVentura/offline-translator, GPL-3.0); upstream telif başlıkları korunur.",
-      "note_en": "The app itself. The complete modified source code is in the fork repository: github.com/Aliemree/offline-translator. Each release names the commit it was built from with a version tag. Original project: offline-translator by David V (github.com/DavidVentura/offline-translator, GPL-3.0); upstream copyright headers are kept.",
+      "note": "Uygulamanın kendisi. Değiştirilmiş kaynak kodunun tamamı çatal deposundadır: github.com/Aliemree/offline-translator. Henüz yayımlanmış sürüm yoktur; test sürümleri develop dalından derlenir. Yayımlanan her sürümün derlendiği commit bu depoda bir sürüm etiketiyle işaretlenmelidir. Özgün proje: offline-translator, David V (github.com/DavidVentura/offline-translator, GPL-3.0); upstream telif başlıkları korunur.",
+      "note_en": "The app itself. The complete modified source code is in the fork repository: github.com/Aliemree/offline-translator. There is no published release yet; test builds come from the develop branch. Each published release must name the commit it was built from with a version tag in this repository. Original project: offline-translator by David V (github.com/DavidVentura/offline-translator, GPL-3.0); upstream copyright headers are kept.",
       "text": "gpl-3.0"
     },
     {
@@ -169,8 +169,8 @@
       "license": "MIT, Apache-2.0, BSD, Zlib, ISC, Unlicense, MPL-2.0 (crate başına)",
       "source": "https://crates.io",
       "verified": true,
-      "note": "libbindings.so ve libmodel_converter.so'ya bağlanan tüm crate'ler, Cargo.toml lisans alanları ve her crate'in kendi lisans dosyaları; -sys crate'lerinin derlediği C/C++ kodunun (zstd, FreeType, MNN ve 3rd_party, slimt, ruy, cpuinfo, sentencepiece, protobuf) lisans dosyaları da dahil. Liste cargo metadata ile üretildi. Kısmen doğrulandı: tarkka ve tarkka_derive'ın lisansı doğrulanamadı (ayrı Tarkka satırı).",
-      "note_en": "All crates linked into libbindings.so and libmodel_converter.so, their Cargo.toml license fields and each crate's own license files, including those of the C/C++ code the -sys crates build in (zstd, FreeType, MNN and its 3rd_party, slimt, ruy, cpuinfo, sentencepiece, protobuf). Generated with cargo metadata. Partly verified: the license of tarkka and tarkka_derive could not be verified (separate Tarkka entry).",
+      "note": "tarkka ve tarkka_derive hariç: bu iki crate'in lisansı doğrulanamadı (ayrı Tarkka satırı). libbindings.so ve libmodel_converter.so'ya bağlanan tüm crate'ler, Cargo.toml lisans alanları ve her crate'in kendi lisans dosyaları; -sys crate'lerinin derlediği C/C++ kodunun (zstd, FreeType, MNN ve 3rd_party, slimt, ruy, cpuinfo, sentencepiece, protobuf) lisans dosyaları da dahil. Liste cargo metadata ile üretildi.",
+      "note_en": "Except tarkka and tarkka_derive: the license of these two crates could not be verified (separate Tarkka entry). All crates linked into libbindings.so and libmodel_converter.so, their Cargo.toml license fields and each crate's own license files, including those of the C/C++ code the -sys crates build in (zstd, FreeType, MNN and its 3rd_party, slimt, ruy, cpuinfo, sentencepiece, protobuf). Generated with cargo metadata.",
       "natives": [
         "libbindings.so",
         "libmodel_converter.so"
@@ -194,11 +194,15 @@
       "license": "Apache-2.0",
       "source": "https://android.googlesource.com/platform/frameworks/support",
       "verified": true,
-      "note": "Lisans her kütüphanenin yayımlanmış POM dosyasından okundu. CameraX camera-core libyuv içerir (ayrı satır).",
-      "note_en": "License read from each library's published POM file. CameraX camera-core contains libyuv (separate entry).",
+      "note": "Lisans her kütüphanenin yayımlanmış POM dosyasından okundu. Yerel kütüphaneler: libandroidx.graphics.path.so (graphics-path) ve libimage_processing_util_jni.so (CameraX camera-core). camera-core libyuv içerir (ayrı satır).",
+      "note_en": "License read from each library's published POM file. Native libraries: libandroidx.graphics.path.so (graphics-path) and libimage_processing_util_jni.so (CameraX camera-core). camera-core contains libyuv (separate entry).",
       "text": "apache-2.0",
       "artifacts": [
         "androidx.*"
+      ],
+      "natives": [
+        "libandroidx.graphics.path.so",
+        "libimage_processing_util_jni.so"
       ]
     },
     {
@@ -207,8 +211,11 @@
       "license": "BSD-3-Clause",
       "source": "https://chromium.googlesource.com/libyuv/libyuv",
       "verified": true,
-      "note": "camera-core POM dosyası libyuv için BSD lisansını gösterir; metin libyuv deposundaki LICENSE dosyasıdır.",
-      "note_en": "The camera-core POM names the BSD license for libyuv; the text is the LICENSE file of the libyuv repository."
+      "note": "camera-core POM dosyası libyuv için BSD lisansını gösterir; CameraX görüntü dönüştürme kütüphanesi libimage_processing_util_jni.so bu koda dayanır. Metin libyuv deposundaki LICENSE dosyasıdır.",
+      "note_en": "The camera-core POM names the BSD license for libyuv; the CameraX image conversion library libimage_processing_util_jni.so builds on it. The text is the LICENSE file of the libyuv repository.",
+      "natives": [
+        "libimage_processing_util_jni.so"
+      ]
     },
     {
       "id": "kotlin",
@@ -270,14 +277,17 @@
     {
       "id": "jna",
       "name": "JNA (Java Native Access)",
-      "license": "LGPL-2.1-or-later OR Apache-2.0",
+      "license": "LGPL-2.1-or-later OR Apache-2.0; libffi: MIT",
       "source": "https://github.com/java-native-access/jna",
       "verified": true,
-      "note": "İki lisanslıdır; uygulama Apache-2.0 seçeneğini kullanır. Lisans POM dosyasından okundu.",
-      "note_en": "Dual licensed; the app uses the Apache-2.0 option. License read from the POM file.",
-      "text": "apache-2.0",
+      "note": "İki lisanslıdır; uygulama Apache-2.0 seçeneğini kullanır. Yerel kütüphane libjnidispatch.so, MIT lisanslı libffi'yi içerir; libffi'nin telif bildirimi metindedir. Metin JNA 5.14.0 kaynağındaki LICENSE, native/libffi/LICENSE ve AL2.0 dosyalarıdır.",
+      "note_en": "Dual licensed; the app uses the Apache-2.0 option. The native library libjnidispatch.so contains libffi, which is MIT licensed; its copyright notice is in the text. The text is the LICENSE, native/libffi/LICENSE and AL2.0 files of the JNA 5.14.0 source.",
+      "text": "jna",
       "artifacts": [
         "net.java.dev.jna:*"
+      ],
+      "natives": [
+        "libjnidispatch.so"
       ]
     },
     {

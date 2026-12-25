@@ -138,6 +138,10 @@ class LicensesScreenTest {
       compose.onNodeWithTag(LICENSES_LIST_TAG).performScrollToNode(hasTestTag("license-row:other-voices"))
       compose.onNodeWithTag("license-row:other-voices").performClick()
       compose.waitForIdle()
+      // The negative check below only means something once the other-voices pane is shown.
+      val otherVoices = items.first { it.id == "other-voices" }
+      compose.onNode(hasText(otherVoices.name) and hasAnyAncestor(hasTestTag(LICENSE_TEXT_TAG))).assertIsDisplayed()
+      compose.onNode(hasText("Lisans doğrulanamadı") and hasAnyAncestor(hasTestTag(LICENSE_TEXT_TAG))).assertIsDisplayed()
       val detailLicenseLines = compose.onAllNodes(hasText("Lisans:", substring = true) and hasAnyAncestor(hasTestTag(LICENSE_TEXT_TAG)))
       assertTrue(detailLicenseLines.fetchSemanticsNodes().isEmpty())
     } finally {

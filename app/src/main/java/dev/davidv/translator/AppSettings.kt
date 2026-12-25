@@ -73,8 +73,10 @@ data class AppSettings(
   val clearWebTranslatorDataOnClose: Boolean = true,
   val translatePdfImages: Boolean = true,
   val liveCameraOverlayEnabled: Boolean = true,
-  // Upstream extras under Settings > Advanced; each is off until the reader turns it on. A value
-  // stored by an earlier version is kept, so an existing choice survives the update.
+  // Upstream extras under Settings > Advanced; each is off until the reader turns it on. A key
+  // with no stored value reads as off, and SettingsManager stores a value only when it changes,
+  // so after an update the browser handler, live screen tile and assistant role stay on only if
+  // their key holds true. This is a privacy-first default; Advanced turns each one back on.
   val registerAsBrowser: Boolean = false,
   val liveScreenTileEnabled: Boolean = false,
   val assistantEnabled: Boolean = false,
