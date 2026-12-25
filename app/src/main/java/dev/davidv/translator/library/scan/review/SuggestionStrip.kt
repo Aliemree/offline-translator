@@ -48,7 +48,7 @@ import dev.davidv.translator.library.scan.lexicon.SuggestionSource
 
 /**
  * What can be done with the selected word: its suggestions, a field to write it correctly,
- * "Correct" and "Add to dictionary".
+ * "Correct" (which stores the written word when the field was changed) and "Add to dictionary".
  * A suggestion changes the word only when the user taps it; each chip says where it came from, for
  * TalkBack too. Every target is at least 48 dp high, and the rows wrap at large font sizes.
  */
@@ -140,10 +140,16 @@ internal fun SuggestionStrip(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp),
       ) {
+        // A word written in the field is what the reader holds to be right, so "Correct" stores it
+        // instead of dropping it; with the field unchanged it confirms the recognized word.
         Button(
           onClick = {
-            closeKeyboard()
-            onCorrect()
+            if (applicable) {
+              replace(written)
+            } else {
+              closeKeyboard()
+              onCorrect()
+            }
           },
           modifier = Modifier.heightIn(min = 48.dp).testTag("review-correct"),
         ) {

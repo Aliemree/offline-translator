@@ -125,9 +125,15 @@ class ReviewKeyboardTest {
   }
 
   @Test
-  fun correctTappedWhileTypingClosesTheKeyboard() {
+  fun correctTappedWhileTypingStoresTheWrittenWordAndClosesTheKeyboard() {
     typeThen("okl") { compose.onNodeWithTag("review-correct").performScrollTo().performClick() }
-    assertEquals(listOf("correct"), calls)
+    assertEquals(listOf("replace:okl"), calls)
+  }
+
+  @Test
+  fun closeKeyboardInTheHeaderKeepsTheWordUnchanged() {
+    typeThen("okl") { compose.onNodeWithTag("review-close-keyboard").performClick() }
+    assertEquals(emptyList<String>(), calls)
   }
 
   @Test

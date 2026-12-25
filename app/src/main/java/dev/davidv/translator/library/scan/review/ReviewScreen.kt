@@ -2,6 +2,12 @@ package dev.davidv.translator.library.scan.review
 
 import android.widget.Toast
 import androidx.compose.foundation.Canvas
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -203,6 +209,7 @@ internal fun ReviewContent(
   onCancelRewrite: () -> Unit = {},
   onGetWordList: (() -> Unit)? = null,
   onUndo: (Int) -> Unit = {},
+  typing: Boolean = WindowInsets.isImeVisible,
 ) {
   val snackbar = remember { SnackbarHostState() }
   UndoOffer(state, snackbar, onUndo)
@@ -281,6 +288,7 @@ internal fun ReviewContent(
   ) { padding ->
     // The keyboard takes its height from the panes, so the line being edited and its Apply button
     // stay above it.
+    val keyboard = with(LocalDensity.current) { WindowInsets.ime.getBottom(this).toDp() }
     Column(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding).imePadding()) {
       when {
         !state.loaded -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
@@ -290,16 +298,61 @@ internal fun ReviewContent(
             style = MaterialTheme.typography.bodyLarge,
             modifier = Modifier.padding(16.dp).testTag("review-missing"),
           )
-        else -> {
-          // While the keyboard is up the header shrinks to its status line, so the line editor and
-          // its Apply button keep room above the keyboard at large font sizes.
-          val typing = WindowInsets.isImeVisible
-          ReviewHeader(state, onNextFlag, onGoToPage, compact = typing)
-          if (!typing) RewriteBar(state, onUpdatePdf, onCancelRewrite)
-          HorizontalDivider()
+        else -> BoxWithConstraints(Modifier.fillMaxSize()) {
+          // While the keyboard is up the header shrinks to its status line and a "Close keyboard"
+          // button, so the line editor and its Apply button keep room above the keyboard at large
+          // font sizes. On a short window (a phone held sideways) the header and "Update PDF" share
+          // one row, so the page and its text keep most of the height.
+          val mode =
+            when {
+              typing -> HeaderMode.TYPING
+              maxHeight + keyboard < SHORT_WINDOW -> HeaderMode.ONE_ROW
+              else -> HeaderMode.FULL
+            }
+          Column(Modifier.fillMaxSize()) {
+            ReviewHeader(state, onNextFlag, onGoToPage, mode, onUpdatePdf, onCancelRewrite)
+            if (mode == HeaderMode.FULL) RewriteBar(state, onUpdatePdf, onCancelRewrite)
+            HorizontalDivider()
+            ReviewPanes(state, typing, keyboard, onSelectBox, onSelectWord, onCorrect, onAddToDictionary, onPick, onEditLine, onReplaceWord, onGetWordList)
+          }
+        }
+      }
+    }
+  }
+}
+
+/** How much of the review header is shown. */
+private enum class HeaderMode {
+  /** Status, page state, the note on where corrections go, page buttons and "Next mark". */
+  FULL,
+
+  /** Status, page buttons, "Next mark" and "Update PDF" in one row, for a short window. */
+  ONE_ROW,
+
+  /** Status and "Close keyboard" while the keyboard is up. */
+  TYPING,
+}
+
+/** Below this content height (without the keyboard) the header takes one row. */
+private val SHORT_WINDOW = 480.dp
+
+/** The page image and its text, side by side or stacked by the reader's rule. */
+@Composable
+private fun ReviewPanes(
+  state: ReviewUiState,
+  typing: Boolean,
+  keyboard: Dp,
+  onSelectBox: (Float, Float) -> Unit,
+  onSelectWord: (Int, Int) -> Unit,
+  onCorrect: () -> Unit,
+  onAddToDictionary: () -> Unit,
+  onPick: (Suggestion) -> Unit,
+  onEditLine: (Int, String) -> Unit,
+  onReplaceWord: (String) -> Unit,
+  onGetWordList: (() -> Unit)?,
+) {
           // The arrangement follows the window without the keyboard, so typing never turns a
           // portrait screen into side by side.
-          val keyboard = with(LocalDensity.current) { WindowInsets.ime.getBottom(this).toDp() }
           BoxWithConstraints(Modifier.fillMaxSize()) {
             val sideBySide = splitsSideBySide(maxWidth.value, maxHeight.value + keyboard.value)
             // Stacked, the page image gives up most of its height while the keyboard is up.
@@ -334,10 +387,6 @@ internal fun ReviewContent(
               }
             }
           }
-        }
-      }
-    }
-  }
 }
 
 /**
@@ -380,35 +429,54 @@ private fun RewriteBar(
       verticalAlignment = Alignment.CenterVertically,
       horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-      if (state.rewrite == RewriteState.RUNNING) {
-        CircularProgressIndicator(Modifier.size(24.dp))
-        Text(
-          stringResource(R.string.scan_rewriting),
-          style = MaterialTheme.typography.bodyLarge,
-          modifier = Modifier.weight(1f).testTag("review-rewriting"),
-        )
-        // Once the new PDF is checked and replaces the book, the update can no longer be stopped,
-        // so the button is not offered then.
-        if (state.rewriteStoppable) {
-          TextButton(onClick = onCancel, modifier = Modifier.heightIn(min = 48.dp).testTag("review-rewrite-cancel")) {
-            Text(stringResource(R.string.scan_cancel))
-          }
-        }
-      } else {
-        Button(onClick = onUpdatePdf, modifier = Modifier.heightIn(min = 48.dp).testTag("review-update-pdf")) {
-          Icon(painterResource(R.drawable.refresh), contentDescription = null, modifier = Modifier.size(18.dp))
-          Spacer(Modifier.width(8.dp))
-          Text(stringResource(R.string.scan_rewrite_pdf))
-        }
+      RewriteActions(state, onUpdatePdf, onCancel, Modifier.weight(1f))
+    }
+  } else if (textModeSuggested(state)) {
+    TextModeSuggestion(Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
+  }
+}
+
+private fun textModeSuggested(state: ReviewUiState): Boolean =
+  !state.hasBook && state.textModeAvailable && state.reviewState == ReviewState.REVIEWED && state.flags == 0
+
+@Composable
+private fun TextModeSuggestion(modifier: Modifier) {
+  Text(
+    stringResource(R.string.scan_text_mode_suggested),
+    style = MaterialTheme.typography.bodyMedium,
+    color = MaterialTheme.colorScheme.onSurfaceVariant,
+    modifier = modifier.testTag("review-text-suggested"),
+  )
+}
+
+/** "Update PDF", or the rewrite's progress and (while it can still stop) Cancel; [textModifier] sizes the progress text. */
+@Composable
+private fun RewriteActions(
+  state: ReviewUiState,
+  onUpdatePdf: () -> Unit,
+  onCancel: () -> Unit,
+  textModifier: Modifier,
+) {
+  if (state.rewrite == RewriteState.RUNNING) {
+    CircularProgressIndicator(Modifier.size(24.dp))
+    Text(
+      stringResource(R.string.scan_rewriting),
+      style = MaterialTheme.typography.bodyLarge,
+      modifier = textModifier.testTag("review-rewriting"),
+    )
+    // Once the new PDF is checked and replaces the book, the update can no longer be stopped,
+    // so the button is not offered then.
+    if (state.rewriteStoppable) {
+      TextButton(onClick = onCancel, modifier = Modifier.heightIn(min = 48.dp).testTag("review-rewrite-cancel")) {
+        Text(stringResource(R.string.scan_cancel))
       }
     }
-  } else if (state.textModeAvailable && state.reviewState == ReviewState.REVIEWED && state.flags == 0) {
-    Text(
-      stringResource(R.string.scan_text_mode_suggested),
-      style = MaterialTheme.typography.bodyMedium,
-      color = MaterialTheme.colorScheme.onSurfaceVariant,
-      modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp).testTag("review-text-suggested"),
-    )
+  } else {
+    Button(onClick = onUpdatePdf, modifier = Modifier.heightIn(min = 48.dp).testTag("review-update-pdf")) {
+      Icon(painterResource(R.drawable.refresh), contentDescription = null, modifier = Modifier.size(18.dp))
+      Spacer(Modifier.width(8.dp))
+      Text(stringResource(R.string.scan_rewrite_pdf))
+    }
   }
 }
 
@@ -429,9 +497,11 @@ private fun WordListHint(onGetWordList: () -> Unit) {
 }
 
 /**
- * "Page 2/4 · 7 words need checking", the page's review state, the page buttons and "Next mark";
- * [compact] shows the status line only. While other pages are still being counted, a page without
- * marks says so instead of "no marks", and "Next mark" stays on, since it reads those pages itself.
+ * "Page 2/4 · 7 words need checking", the page's review state, the page buttons and "Next mark".
+ * In [HeaderMode.ONE_ROW] the status, the page buttons, "Next mark" and "Update PDF" share one row
+ * that scrolls sideways when it does not fit; in [HeaderMode.TYPING] only the status line and
+ * "Close keyboard" are shown. While other pages are still being counted, a page without marks says
+ * so instead of "no marks", and "Next mark" stays on, since it reads those pages itself.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -439,7 +509,9 @@ private fun ReviewHeader(
   state: ReviewUiState,
   onNextFlag: () -> Unit,
   onGoToPage: (Int) -> Unit,
-  compact: Boolean = false,
+  mode: HeaderMode,
+  onUpdatePdf: () -> Unit,
+  onCancelRewrite: () -> Unit,
 ) {
   val page = stringResource(R.string.review_page_of, state.page + 1, state.pageCount)
   val flags =
@@ -450,62 +522,115 @@ private fun ReviewHeader(
       state.totalFlags > 0 -> pluralStringResource(R.plurals.review_flags_other_pages, state.totalFlags, state.totalFlags)
       else -> stringResource(R.string.review_no_flags)
     }
-  // One row on a wide window; on a narrow one the buttons wrap under the status.
-  FlowRow(
-    Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
-    horizontalArrangement = Arrangement.spacedBy(16.dp),
-    verticalArrangement = Arrangement.spacedBy(4.dp),
-  ) {
-    Column(Modifier.align(Alignment.CenterVertically)) {
-      Text(
-        "$page · $flags",
-        style = MaterialTheme.typography.titleMedium,
-        // Read again by TalkBack when it changes, as after "Correct" or a page change.
-        modifier =
-          Modifier
-            .semantics {
-              heading()
-              liveRegion = LiveRegionMode.Polite
-            }.testTag("review-status"),
-      )
-      if (state.hasRecognition && !compact) {
-        Text(
-          stringResource(reviewStateLabel(state.reviewState, state.flags)),
-          style = MaterialTheme.typography.bodyMedium,
-          color = MaterialTheme.colorScheme.onSurfaceVariant,
-          modifier = Modifier.testTag("review-page-state"),
-        )
-        Text(
-          // A session whose PDF is a library book can put the corrections into it ("Update PDF").
-          stringResource(if (state.hasBook) R.string.scan_review_updates_book else R.string.scan_review_changes_scan_only),
-          style = MaterialTheme.typography.bodySmall,
-          color = MaterialTheme.colorScheme.onSurfaceVariant,
-          modifier = Modifier.testTag("review-scan-only-note"),
-        )
+  val status: @Composable (Modifier) -> Unit = { modifier ->
+    Text(
+      "$page · $flags",
+      style = MaterialTheme.typography.titleMedium,
+      // Read again by TalkBack when it changes, as after "Correct" or a page change.
+      modifier =
+        modifier
+          .semantics {
+            heading()
+            liveRegion = LiveRegionMode.Polite
+          }.testTag("review-status"),
+    )
+  }
+  when (mode) {
+    HeaderMode.TYPING -> {
+      val keyboard = LocalSoftwareKeyboardController.current
+      val focus = LocalFocusManager.current
+      Row(
+        Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        status(Modifier.weight(1f))
+        // The keyboard's own close key differs between keyboards and is missing on some; this one
+        // brings back "Next mark" and "Update PDF" without leaving the review.
+        TextButton(
+          onClick = {
+            keyboard?.hide()
+            focus.clearFocus()
+          },
+          modifier = Modifier.heightIn(min = MIN_TOUCH).testTag("review-close-keyboard"),
+        ) {
+          Text(stringResource(R.string.review_close_keyboard))
+        }
       }
     }
-    if (compact) return@FlowRow
-    Row(Modifier.align(Alignment.CenterVertically), verticalAlignment = Alignment.CenterVertically) {
-      IconButton(onClick = { onGoToPage(state.page - 1) }, enabled = state.page > 0, modifier = Modifier.testTag("review-prev")) {
-        Icon(painterResource(R.drawable.chevron_left), contentDescription = stringResource(R.string.review_prev_page))
-      }
-      IconButton(
-        onClick = { onGoToPage(state.page + 1) },
-        enabled = state.page < state.pageCount - 1,
-        modifier = Modifier.testTag("review-next"),
+    HeaderMode.ONE_ROW ->
+      Row(
+        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
       ) {
-        Icon(painterResource(R.drawable.chevron_right), contentDescription = stringResource(R.string.review_next_page))
+        // Wide enough for the status at large font sizes; it wraps to a second line before the
+        // buttons are pushed out of the row.
+        status(Modifier.widthIn(max = 320.dp))
+        PageButtons(state, onNextFlag, onGoToPage)
+        if (state.hasBook) {
+          RewriteActions(state, onUpdatePdf, onCancelRewrite, Modifier)
+        } else if (textModeSuggested(state)) {
+          TextModeSuggestion(Modifier.widthIn(max = 320.dp))
+        }
       }
+    HeaderMode.FULL ->
+      // One row on a wide window; on a narrow one the buttons wrap under the status.
+      FlowRow(
+        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(16.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+      ) {
+        Column(Modifier.align(Alignment.CenterVertically)) {
+          status(Modifier)
+          if (state.hasRecognition) {
+            Text(
+              stringResource(reviewStateLabel(state.reviewState, state.flags)),
+              style = MaterialTheme.typography.bodyMedium,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+              modifier = Modifier.testTag("review-page-state"),
+            )
+            Text(
+              // A session whose PDF is a library book can put the corrections into it ("Update PDF").
+              stringResource(if (state.hasBook) R.string.scan_review_updates_book else R.string.scan_review_changes_scan_only),
+              style = MaterialTheme.typography.bodySmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+              modifier = Modifier.testTag("review-scan-only-note"),
+            )
+          }
+        }
+        PageButtons(state, onNextFlag, onGoToPage, Modifier.align(Alignment.CenterVertically))
+      }
+  }
+}
+
+/** Previous page, next page and "Next mark". */
+@Composable
+private fun PageButtons(
+  state: ReviewUiState,
+  onNextFlag: () -> Unit,
+  onGoToPage: (Int) -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  Row(modifier, verticalAlignment = Alignment.CenterVertically) {
+    IconButton(onClick = { onGoToPage(state.page - 1) }, enabled = state.page > 0, modifier = Modifier.testTag("review-prev")) {
+      Icon(painterResource(R.drawable.chevron_left), contentDescription = stringResource(R.string.review_prev_page))
+    }
+    IconButton(
+      onClick = { onGoToPage(state.page + 1) },
+      enabled = state.page < state.pageCount - 1,
+      modifier = Modifier.testTag("review-next"),
+    ) {
+      Icon(painterResource(R.drawable.chevron_right), contentDescription = stringResource(R.string.review_next_page))
+    }
+    Spacer(Modifier.width(8.dp))
+    FilledTonalButton(
+      onClick = onNextFlag,
+      enabled = state.totalFlags > 0 || state.counting,
+      modifier = Modifier.heightIn(min = MIN_TOUCH).testTag("review-next-flag"),
+    ) {
+      Icon(painterResource(R.drawable.skip_next), contentDescription = null, modifier = Modifier.size(18.dp))
       Spacer(Modifier.width(8.dp))
-      FilledTonalButton(
-        onClick = onNextFlag,
-        enabled = state.totalFlags > 0 || state.counting,
-        modifier = Modifier.heightIn(min = MIN_TOUCH).testTag("review-next-flag"),
-      ) {
-        Icon(painterResource(R.drawable.skip_next), contentDescription = null, modifier = Modifier.size(18.dp))
-        Spacer(Modifier.width(8.dp))
-        Text(stringResource(R.string.review_next_flag))
-      }
+      Text(stringResource(R.string.review_next_flag))
     }
   }
 }
