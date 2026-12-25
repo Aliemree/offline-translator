@@ -1,0 +1,22 @@
+# {{name}} — Osmanlıca matbu satır tanıyıcı
+
+- Taban model: `arabic_PP-OCRv5_mobile_rec` (PaddleOCR, Apache-2.0), eğitilmiş ağırlık
+  SHA-256 `{{pretrained_sha256}}`.
+- İnce ayar: PaddleOCR `{{paddleocr_tag}}` (`{{paddleocr_commit}}`), paddlepaddle `{{paddle_version}}`,
+  yapılandırma `tools/ota/train/ota_rec_finetune.yml`, {{steps}} adım, toplu {{batch}}, öğrenme hızı {{lr}}.
+- Makine: {{machine}}; süre {{duration}}.
+- Dönüşüm: paddle2onnx `{{paddle2onnx_version}}` (opset 14) → MNNConvert `{{mnn_version}}`
+  (`--weightQuantBits 8`).
+- Karakter kümesi: `keys.txt`, upstream `arabic_PP-OCRv5_keys.txt` ile bayt bayt aynı
+  (SHA-256 `{{keys_sha256}}`); yeni sınıf yok.
+- Eğitim verisi: `data_manifest.json` özeti `{{lists_sha256}}`. Kaynaklar ve lisanslar:
+{{sources}}
+- Eğitime hiç girmeyenler (denetlendi): S1 metinleri, S2 Akis test bölümü, S3 sayfaları ve
+  doğru metni, S4 ve NC/ND/SA lisanslı her kaynak.
+
+## Ölçülen değerler (Mac, cihaz değil)
+
+{{measurements}}
+
+Notlar: sentetik sonuçlar iyimserdir; S3 doğru metni ajan okumasıdır, insan doğrulaması yok.
+El yazısı (Rika, Divani) için değildir.
