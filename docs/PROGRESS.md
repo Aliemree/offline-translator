@@ -409,6 +409,12 @@ Kaynak: `.superpowers/sdd/2026-12-23-m3-m4-narration/` (defter, görev raporlar�
 - CI: Rust `malformed_pdf` ve emülatörde `dev.davidv.translator.security` paketi (`MalformedPdfTest`) artık koşar.
 - Kabul edilen sınırlar (DECISIONS): 1:15'ten uzun sayfa gerilmiş çizilir; sayfa boyutları her açılışta yeniden okunur (veritabanında saklamak şema değişikliği ister).
 
+### Task 17 bekleyen bulgular
+- Çökme koruması artık yerel çağrının gerçek süresini izler. İşaret, çağrıyı yapan işçi iş parçacığında konur ve çağrı dönünce kalkar. Süresi aşan ya da okuyucu kapandığı için bırakılan çağrı sürerken işaret yerinde kalır; MuPDF sonradan çökerse kitap kendiliğinden açılmaz.
+- Çökme olmayan süreç ölümleri sayılmaz (API 30+): arka planda bellek için kapatma, zorla durdurma, uygulama güncellemesi. Önceki sürecin çıkış kaydı (`ApplicationExitInfo`) okunur; çökme, ANR ya da ekrandayken bellek için kapatma sayılır. API 23–29'da kayıt yok; eski davranış sürer (temkinli).
+- Testler (Mac, Robolectric): `LastExitTest` 9, `OpenGuardTest` 17, `TimeLimitedBookEngineTest` 19 geçti. `library.*` 1414/1414. Kırmızı: süre aşımı sonrası bayrak `null` (eski kod), yeni testler önce derlenmedi.
+- Bekliyor: emülatörde gerçek yerel çökme turu, Tab A9.
+
 ## 2026-12-25 — Osmanlıca O2 Task 11: sözlük paket biçimi (Mac birim; cihaz değil)
 - `ota::lexicon`: `ota_lex_v1` paketini yazar ve açar. Dosyalar: `records.bin` (OTAR başlığı, konum dizini, uzunluk önekli kayıt), `forms.fst`, `phrases.fst`, `suffixes.tsv`, `manifest.json` (her dosyanın boyutu ve SHA-256'sı).
 - Okuyucu: bilinmeyen ana sürümü reddeder (`PackVersion`). Her özeti, uzunluğu ve FST değerini denetler. Ara sürümün kayıt sonuna eklediği alanları atlar. Açık bellek tahmini 15 MB'ı geçerse paketi açmaz.

@@ -9,6 +9,10 @@ import dev.davidv.translator.library.data.BookEntity
 import dev.davidv.translator.library.data.OkumaHaneDatabase
 import dev.davidv.translator.library.pdf.PdfOpenResult
 import dev.davidv.translator.library.pdf.PdfOpener
+import dev.davidv.translator.library.text.HangingEngine
+import dev.davidv.translator.library.text.TimeLimitedBookEngine
+import dev.davidv.translator.library.text.watchedOutline
+import dev.davidv.translator.library.text.watchedPageLayouts
 import dev.davidv.translator.library.ui.LibraryViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -29,6 +33,9 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
+import java.io.File
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 /**
  * A new [OpenGuard] over the same preferences stands for the next process: a flag written by
@@ -196,5 +203,81 @@ class OpenGuardTest {
 
     assertNull(guard.crashedLastTime())
     assertNull(OpenGuard(prefs).crashedLastTime())
+  }
+
+  @Test
+  fun aCrashAfterTheCallerTimedOutIsStillReported() {
+    val release = CountDownLatch(1)
+    val engine = TimeLimitedBookEngine(HangingEngine(release), extractTimeoutMs = 50, ocrTimeoutMs = 50)
+    val guard = OpenGuard(prefs)
+    try {
+      runCatching { engine.watchedPageLayouts(File("a.pdf"), listOf(0), guard.nativeCall("book-1")) }
+      // The caller has given up; the process dies while MuPDF still runs on the worker.
+      assertEquals("book-1", OpenGuard(prefs, LastExit.CRASH).crashedLastTime())
+    } finally {
+      release.countDown()
+    }
+  }
+
+  @Test
+  fun aCrashAfterTheReaderLeftIsStillReported() {
+    val release = CountDownLatch(1)
+    val engine = TimeLimitedBookEngine(HangingEngine(release), extractTimeoutMs = 20_000, ocrTimeoutMs = 20_000)
+    val guard = OpenGuard(prefs)
+    val caller = Thread { runCatching { engine.watchedOutline(File("a.pdf"), guard.nativeCall("book-1")) } }
+    try {
+      caller.start()
+      awaitStored("book-1")
+      caller.interrupt()
+      caller.join(2_000)
+      assertFalse(caller.isAlive)
+      assertEquals("book-1", OpenGuard(prefs, LastExit.CRASH).crashedLastTime())
+    } finally {
+      release.countDown()
+    }
+  }
+
+  @Test
+  fun theFlagGoesOnceTheOverdueNativeCallReturns() {
+    val release = CountDownLatch(1)
+    val engine = TimeLimitedBookEngine(HangingEngine(release), extractTimeoutMs = 50, ocrTimeoutMs = 50)
+    val guard = OpenGuard(prefs)
+    runCatching { engine.watchedPageLayouts(File("a.pdf"), listOf(0), guard.nativeCall("book-1")) }
+    release.countDown()
+    val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+    while (OpenGuard(prefs, LastExit.CRASH).crashedLastTime() != null && System.nanoTime() < deadline) Thread.sleep(10)
+    assertNull(OpenGuard(prefs, LastExit.CRASH).crashedLastTime())
+  }
+
+  @Test
+  fun aKillThatIsNotACrashIsNotReported() {
+    // Native work and an opening were in flight when the system ended the process
+    // (low memory in the background, force-stop, app update).
+    prefs.edit().putStringSet("native_work_books", setOf("book-1")).putString("opening_book", "book-2").commit()
+
+    assertNull(OpenGuard(prefs, LastExit.NOT_A_CRASH).crashedLastTime())
+    assertNull("the stale flags are gone", OpenGuard(prefs, LastExit.CRASH).crashedLastTime())
+  }
+
+  @Test
+  fun aNativeCrashInsideTextWorkIsReported() {
+    prefs.edit().putStringSet("native_work_books", setOf("book-1")).commit()
+
+    assertEquals("book-1", OpenGuard(prefs, LastExit.CRASH).crashedLastTime())
+  }
+
+  @Test
+  fun anUnknownExitIsReportedAsACrash() {
+    prefs.edit().putStringSet("native_work_books", setOf("book-1")).commit()
+
+    assertEquals("book-1", OpenGuard(prefs, LastExit.UNKNOWN).crashedLastTime())
+  }
+
+  private fun awaitStored(bookId: String) {
+    val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+    while (prefs.getStringSet("native_work_books", null)?.contains(bookId) != true) {
+      assertTrue("native call never started", System.nanoTime() < deadline)
+      Thread.sleep(10)
+    }
   }
 }

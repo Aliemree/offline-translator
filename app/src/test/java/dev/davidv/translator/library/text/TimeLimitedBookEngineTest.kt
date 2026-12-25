@@ -16,7 +16,7 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 
-private class SlowEngine(
+internal class SlowEngine(
   private val release: CountDownLatch,
 ) : BookEngine {
   @Volatile var ocrBitmap: Bitmap? = null
@@ -75,7 +75,7 @@ private class SlowEngine(
 }
 
 /** A native reader that hangs: every call blocks until [release] opens, counting calls in flight. */
-private class HangingEngine(
+internal class HangingEngine(
   private val release: CountDownLatch,
   private val workMs: Long = 0,
 ) : BookEngine by SlowEngine(release) {
@@ -318,6 +318,77 @@ class TimeLimitedBookEngineTest {
   }
 
   @Test
+  fun aTimedOutCallKeepsItsWatchUntilTheNativeCallReturns() {
+    val hanging = HangingEngine(release)
+    val limited = TimeLimitedBookEngine(hanging, extractTimeoutMs = 50, ocrTimeoutMs = 50)
+    val watch = RecordingWatch()
+    try {
+      expectUnreadable { limited.pageLayouts(File("a.pdf"), listOf(0), watch) }
+      assertEquals(listOf("started"), watch.events)
+    } finally {
+      release.countDown()
+    }
+    assertTrue(watch.ended.await(5, TimeUnit.SECONDS))
+    assertEquals(listOf("started", "ended completed=true"), watch.events)
+  }
+
+  @Test
+  fun anInterruptedCallerLeavesTheWatchToTheRunningCall() {
+    val limited = TimeLimitedBookEngine(HangingEngine(release), extractTimeoutMs = 20_000, ocrTimeoutMs = 20_000)
+    val watch = RecordingWatch()
+    val caller = Thread { runCatching { limited.outline(File("a.pdf"), watch) } }.apply { start() }
+    try {
+      assertTrue(watch.started.await(5, TimeUnit.SECONDS))
+      caller.interrupt()
+      caller.join(2_000)
+      assertFalse(caller.isAlive)
+      assertEquals(listOf("started"), watch.events)
+    } finally {
+      release.countDown()
+    }
+    assertTrue(watch.ended.await(5, TimeUnit.SECONDS))
+  }
+
+  @Test
+  fun anOcrCallPastItsLimitKeepsItsWatch() {
+    val limited = TimeLimitedBookEngine(HangingEngine(release), extractTimeoutMs = 50, ocrTimeoutMs = 50)
+    val watch = RecordingWatch()
+    val page = Bitmap.createBitmap(8, 8, Bitmap.Config.ARGB_8888)
+    try {
+      runCatching { limited.ocrLines(page, "tr", null, watch) }
+      assertEquals(listOf("started"), watch.events)
+    } finally {
+      release.countDown()
+    }
+    assertTrue(watch.ended.await(5, TimeUnit.SECONDS))
+  }
+
+  @Test
+  fun aRefusedCallNeverStartsItsWatch() {
+    val limited = TimeLimitedBookEngine(HangingEngine(release), extractTimeoutMs = 50, ocrTimeoutMs = 50)
+    val refused = RecordingWatch()
+    try {
+      expectUnreadable { limited.pageLayouts(File("a.pdf"), listOf(0)) }
+      expectUnreadable { limited.pageLayouts(File("a.pdf"), listOf(0), refused) }
+      assertEquals(emptyList<String>(), refused.events)
+    } finally {
+      release.countDown()
+    }
+  }
+
+  @Test
+  fun aFailedNativeCallEndsItsWatchAsNotCompleted() {
+    val failing =
+      object : BookEngine by SlowEngine(release) {
+        override fun outline(file: File): List<BookOutlineEntry> = throw PageExtractionException("bad outline")
+      }
+    val watch = RecordingWatch()
+    runCatching { TimeLimitedBookEngine(failing).outline(File("a.pdf"), watch) }
+    assertTrue(watch.ended.await(5, TimeUnit.SECONDS))
+    assertEquals(listOf("started", "ended completed=false"), watch.events)
+  }
+
+  @Test
   fun ocrLimitGrowsWithPageArea() {
     assertEquals(30_000L, ocrTimeoutFor(30_000L, 1000, 1000))
     assertEquals(30_000L, ocrTimeoutFor(30_000L, 2000, 2000))
@@ -331,5 +402,22 @@ class TimeLimitedBookEngineTest {
     } catch (e: PageExtractionException) {
       assertEquals(FailureReason.FILE_UNREADABLE, e.reason)
     }
+  }
+}
+
+/** Records the watch events of one native call, from whichever thread reports them. */
+private class RecordingWatch : NativeCallWatch {
+  val events: MutableList<String> = java.util.Collections.synchronizedList(mutableListOf())
+  val started = CountDownLatch(1)
+  val ended = CountDownLatch(1)
+
+  override fun started() {
+    events += "started"
+    started.countDown()
+  }
+
+  override fun ended(completed: Boolean) {
+    events += "ended completed=$completed"
+    ended.countDown()
   }
 }

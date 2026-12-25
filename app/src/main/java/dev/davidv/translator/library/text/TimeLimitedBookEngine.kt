@@ -52,6 +52,10 @@ internal fun ocrTimeoutFor(
  * uses `runInterruptible`, so cancelling it frees its thread); a call that already started keeps
  * its limit and is watched by the lane until it ends.
  *
+ * A [NativeCallWatch] passed with a call is reported on the worker thread right around the native
+ * call, so it stays open while an overdue or abandoned call still runs; a call that never starts
+ * reports nothing.
+ *
  * OCR reads a private copy of the bitmap, which the worker frees when the native call ends: the
  * caller may recycle its own bitmap as soon as this call returns. An overdue OCR call still
  * counts as running in the engine memory governor, so the governor never releases the OCR engine
@@ -68,6 +72,13 @@ class TimeLimitedBookEngine(
   override fun pageLayouts(
     file: File,
     indices: List<Int>,
+  ): List<RawPageLayout> = pageLayouts(file, indices, null)
+
+  /** [pageLayouts] with [watch] reported on the worker thread around the native call. */
+  fun pageLayouts(
+    file: File,
+    indices: List<Int>,
+    watch: NativeCallWatch?,
   ): List<RawPageLayout> =
     extraction.run(
       key = file.path,
@@ -75,15 +86,30 @@ class TimeLimitedBookEngine(
       timeoutMs = extractTimeoutMs * indices.size.coerceAtLeast(1),
       reason = FailureReason.FILE_UNREADABLE,
       what = "text extraction",
+      watch = watch,
     ) { delegate.pageLayouts(file, indices) }
 
-  override fun outline(file: File): List<BookOutlineEntry> =
-    extraction.run(file.path, extractTimeoutMs, FailureReason.FILE_UNREADABLE, "outline") { delegate.outline(file) }
+  override fun outline(file: File): List<BookOutlineEntry> = outline(file, null)
+
+  /** [outline] with [watch] reported on the worker thread around the native call. */
+  fun outline(
+    file: File,
+    watch: NativeCallWatch?,
+  ): List<BookOutlineEntry> =
+    extraction.run(file.path, extractTimeoutMs, FailureReason.FILE_UNREADABLE, "outline", watch = watch) { delegate.outline(file) }
 
   override fun ocrLines(
     bitmap: Bitmap,
     languageCode: String?,
     models: OcrModelPaths?,
+  ): List<OcrTextLine> = ocrLines(bitmap, languageCode, models, null)
+
+  /** [ocrLines] with [watch] reported on the worker thread around the native call. */
+  fun ocrLines(
+    bitmap: Bitmap,
+    languageCode: String?,
+    models: OcrModelPaths?,
+    watch: NativeCallWatch?,
   ): List<OcrTextLine> {
     if (bitmap.isRecycled) throw PageExtractionException("OCR bitmap is recycled", reason = FailureReason.OCR_FAILED)
     ocr.requireFree(OCR_KEY, FailureReason.OCR_FAILED, "OCR")
@@ -99,6 +125,7 @@ class TimeLimitedBookEngine(
       reason = FailureReason.OCR_FAILED,
       what = "OCR",
       onEnd = { copy.recycle() },
+      watch = watch,
     ) { delegate.ocrLines(copy, languageCode, models) }
   }
 
@@ -144,9 +171,10 @@ class TimeLimitedBookEngine(
       reason: FailureReason,
       what: String,
       onEnd: () -> Unit = {},
+      watch: NativeCallWatch? = null,
       block: () -> T,
     ): T {
-      val call = Call(key, TimeUnit.MILLISECONDS.toNanos(timeoutMs), onEnd, block)
+      val call = Call(key, TimeUnit.MILLISECONDS.toNanos(timeoutMs), onEnd, watch, block)
       try {
         synchronized(lock) {
           while (true) {
@@ -235,6 +263,7 @@ class TimeLimitedBookEngine(
       val key: String,
       private val timeoutNanos: Long,
       private val onEnd: () -> Unit,
+      private val watch: NativeCallWatch?,
       private val block: () -> Any?,
     ) : Runnable {
       var state = QUEUED
@@ -251,12 +280,18 @@ class TimeLimitedBookEngine(
           running += this
           lock.notifyAll()
         }
+        var completed = false
         try {
+          // Reported here, on the worker, so the watch spans the native call itself: a caller
+          // that timed out or was interrupted leaves it open until the call returns.
+          watch?.started()
           value = block()
+          completed = true
         } catch (t: Throwable) {
           // The delegate's own typed failures (missing pack, unreadable page) reach the caller unchanged.
           error = t
         } finally {
+          runCatching { watch?.ended(completed) }
           synchronized(lock) {
             state = DONE
             running -= this

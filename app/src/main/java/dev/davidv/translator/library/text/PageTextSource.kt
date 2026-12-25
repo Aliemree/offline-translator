@@ -280,7 +280,7 @@ class PageTextSource(
     // repeat on three pages.
     val indices = (pageIndex - NEIGHBOR_PAGES..pageIndex + NEIGHBOR_PAGES).filter { it in rendererSizes.indices }
     // Interruptible, so an extraction every caller left stops waiting for the native call.
-    val layouts = runInterruptible(ioDispatcher) { nativeWork { engine.pageLayouts(bookFile, indices) } }
+    val layouts = runInterruptible(ioDispatcher) { engine.watchedPageLayouts(bookFile, indices, nativeCall()) }
     val page =
       layouts.getOrNull(indices.indexOf(pageIndex))
         ?: throw PageExtractionException("page $pageIndex is missing from the extracted layouts")
@@ -317,11 +317,11 @@ class PageTextSource(
     return textPage(pageIndex, page, empty, PageOrigin.EMPTY) to EMPTY_VERSION
   }
 
-  /** Runs a native text call of this book under [openGuard], so a crash inside it is remembered. */
-  private fun <T> nativeWork(block: () -> T): T {
-    val guard = openGuard ?: return block()
-    return guard.duringNativeWork(bookId, block)
-  }
+  /**
+   * The [openGuard] watch for one native text call of this book, so a crash inside it is
+   * remembered for as long as the native call runs, also after this caller stopped waiting.
+   */
+  private fun nativeCall(): NativeCallWatch? = openGuard?.nativeCall(bookId)
 
   /** The cache version of an OCR result, by the model that read it. */
   private fun ocrVersion(ocr: PageText): String = if (ocr.ocrModel == OCR_MODEL_LATIN_V5) OCR_LATIN_V5_VERSION else OCR_DEFAULT_VERSION
@@ -366,7 +366,7 @@ class PageTextSource(
         markStarted(extraction)
         val bitmap = render(pageIndex, size.width)
         try {
-          nativeWork { engine.ocrLines(bitmap, AppLanguages.ocrLanguage(language), models) } to PixelSize(bitmap.width, bitmap.height)
+          engine.watchedOcrLines(bitmap, AppLanguages.ocrLanguage(language), models, nativeCall()) to PixelSize(bitmap.width, bitmap.height)
         } finally {
           bitmap.recycle()
         }

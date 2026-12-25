@@ -31,6 +31,7 @@ import androidx.annotation.RequiresApi
 import androidx.annotation.VisibleForTesting
 import dev.davidv.translator.adblock.AdblockManager
 import dev.davidv.translator.library.BookTextServices
+import dev.davidv.translator.library.LastExit
 import dev.davidv.translator.library.LibraryRepository
 import dev.davidv.translator.library.OpenGuard
 import dev.davidv.translator.library.data.OkumaHaneDatabase
@@ -242,8 +243,11 @@ class TranslatorApplication :
    */
   val bookEngine: BookEngine by lazy { TimeLimitedBookEngine(GovernedBookEngine(nativeBookEngine, engineGovernor)) }
 
-  /** Remembers the book being opened until a page of it is drawn; see [OpenGuard]. */
-  val openGuard: OpenGuard by lazy { OpenGuard(getSharedPreferences("open_guard", MODE_PRIVATE)) }
+  /**
+   * Remembers the book being opened or read by native code; see [OpenGuard]. The previous
+   * process's exit record decides whether a book left over in it is reported as a crash.
+   */
+  val openGuard: OpenGuard by lazy { OpenGuard(getSharedPreferences("open_guard", MODE_PRIVATE), LastExit.of(this)) }
 
   // Looked up again only after a catalog publish or a pack file change.
   private val qualityModels by lazy { RevisionCache<Unit, OcrModelPaths?> { catalogRepository.revision } }

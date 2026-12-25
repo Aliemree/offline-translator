@@ -22,6 +22,7 @@ import dev.davidv.translator.library.text.PageExtractionException
 import dev.davidv.translator.library.text.PageStage
 import dev.davidv.translator.library.text.PageTextSource
 import dev.davidv.translator.library.text.Segment
+import dev.davidv.translator.library.text.watchedOutline
 import dev.davidv.translator.library.translate.BookLanguage
 import dev.davidv.translator.library.translate.BookLanguageResolver
 import dev.davidv.translator.library.translate.BookTextAccess
@@ -144,8 +145,8 @@ class BookTextServices(
     bookId: String,
     file: File,
   ): List<BookOutlineEntry> {
-    val guard = openGuard ?: return engine.outline(file)
-    return guard.duringNativeWork(bookId) { engine.outline(file) }
+    // The watch spans the native call itself, so a crash after this caller timed out is remembered.
+    return engine.watchedOutline(file, openGuard?.nativeCall(bookId))
   }
 
   /**
