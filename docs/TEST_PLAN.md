@@ -170,7 +170,7 @@ Emülatör sonucu cihaz sonucu sayılmaz. Sentetik el yazısı sayıları (PROGR
 
 ## Osmanlıca Task 15 Latin harfli katman — yalnız cihazda (Galaxy Tab A9 ve bir telefon; her biri bekliyor)
 Emülatör sonucu cihaz sonucu sayılmaz.
-- [ ] Okunmuş sayfada katman geçişi (Orijinal ↔ Latin harfli ↔ Günümüz) ≤ 100 ms: `OttomanLatinLayerTest#layerSelectorSwitchesWithin100ms` Tab A9 ve telefonda geçer (beş geçişin ortancası) — bekliyor (cihaz)
+- [ ] Okunmuş sayfada katman geçişi (Orijinal ↔ Latin harfli ↔ Günümüz) ≤ 100 ms: `OttomanLatinLayerTest#layerSwitchTakesAtMost100msOnADevice` Tab A9 ve telefonda geçer (beş geçişin ortancası) — bekliyor (cihaz). Test emülatörde atlanır (`assumeFalse`), CI'daki `library` kapısı zaman sınırına bakmaz; emülatörde `layerSelectorSwitchesBetweenTheGivenLayers` yalnız doğru katmanın çizildiğini denetler.
 - [ ] TalkBack Türkçe ses: uygulama İngilizceyken Latin harfli ve Günümüz metni Türkçe okunur (LocaleSpan "tr"); Osmanlıca metin Arapça okunur — bekliyor (cihaz)
 - [ ] İlk Osmanlıca sayfa açılışında ana iş parçacığı takılmaz (StrictMode disk okuma uyarısı yok; sözlük paketi kuruluyken ve kurulu değilken) — bekliyor (cihaz)
 - [ ] Sözlük paketi yayınlandığında: dil yöneticisinden indir, ekrandan çık, indirme sürer; uçak modunda hata dize kaynağıyla görünür; kitap açıkken sil → panel kurallara döner — bekliyor (paket yayını ve cihaz)

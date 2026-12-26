@@ -970,3 +970,12 @@ Bozuk sayfaların %100'ü OCR'a gitti (hedef ≥ %90); sağlam sayfaların %0'ı
 - Testler: Rust `ota::` 197 geçti / 7 yok sayıldı, `ota::kraken` 13, `ota_eval` 27 + S3 kapısı; Kotlin `OttomanPacksTest` 16/16 (4 yeni), Osmanlıca paketi 100 test (yük altında bir kez zaman aşımı veren `OttomanFixesTest` tek başına yeşil); paket yapıcı pytest 4/4; ktlint ve rustfmt temiz (yalnız yeni satırlar).
 - Tur (emülatör 5556, tablet yatay; S3 sayfalarından yapılan PDF'ler, paket yan yüklendi), `~/OkumaHane-ekranlar/osmanlica/kraken/` 01–09: Mecelle s.1–2 ve İntibâh s.1–2 Orijinal ve Latin harfli katmanda. Bulgular: sayfa başlığı rakamı ("(١٤)") ilk satıra katılıyor; uzun tire "—" kısa tire olarak ve yanlış yerde; « » işaretleri bazen "*" okunuyor. Emülatör yük altında "System UI/Process system isn't responding" verdi; yeniden başlatma sonrası düzeldi (uygulama çökmesi yok).
 - Bekleyen: paket yayını kullanıcı onayı ister (`release-pending.md`); Tab A9'da hız, bellek ve Module API denetimi; insan doğrulamalı S3.
+
+## 2026-12-26 — Osmanlıca O2 Task 15: düzeltme turu 2 (Mac Rust + Mac birim + emülatör 5556; cihaz değil; sözlük paketi yayınlanmadı)
+- Kısa kök kuralı kaldırıldı; kapalı sınıfta اول önce "ol". Ölçüm ve gerekçe DECISIONS 2026-12-26 "düzeltme turu 2" (1)–(2). Kamu malı metin (4 014 kelime, ajan okuması, insan doğrulaması yok): paketsiz 21 kelime iyi, 4 kötü; yeni paketle 37 iyi, 2 kötü; yeni yanlış OK yok.
+- Sözlük paketi yeniden kuruldu (yüklenmedi): `ota_lex_v1.zip` 307 307 B, SHA-256 `ceb7449bebc466bb7d6f8a2f97008320fb4e5cd9a41ebf4c746e64d67f231625`. Uygulama bu özeti sabit tutar (`LEX_SHA256`); başka özetli zip açılmadan reddedilir; paket açılırken en çok 64 MB yazılır.
+- 100 ms katman geçişi yalnız fiziksel cihazda denetlenir; emülatörde test atlanır, CI kapısı zaman sınırına bakmaz.
+- Rust `ota::` 200 geçti / 9 yok sayıldı (3 yeni test düzeltmesiz kırmızı); yeni paketle `real_pack*` + kabul 6/6; clippy (kendi dosyalar) temiz; `pytest tools/ota` 202 geçti.
+- Kotlin birim (Robolectric): `library.ottoman.*` + `BookTextViewModelTest` 189 test, 0 hata, 1 atlanan; `OKUMAHANE_OTA_LEX_ZIP` ile yeni zip sabit özetle kuruldu. Özet denetimi kapatılınca `zipWithAnotherDigestIsRefusedBeforeUnpacking` kırmızı. ktlint temiz.
+- Emülatör 5556 (cihaz değil): `OttomanLatinLayerTest` OK (10 test); 100 ms testi `assumeFalse` ile atlandı.
+- Cihazda bekleyen: 100 ms ölçümü Tab A9 ve telefonda.
