@@ -1039,7 +1039,7 @@
     <string name="storage_db_full_once">Depolama dolu. Çeviriler gösteriliyor ama kaydedilmiyor.</string>
     <string name="storage_loading">Depolama ölçülüyor…</string>
     <string name="storage_free">Boş alan: %1$s</string>
-    <string name="storage_packs">Dil paketleri: %1$s</string>
+    <string name="storage_packs">Paketler ve uygulama verisi: %1$s</string>
     <plurals name="storage_drafts">
         <item quantity="one">Yarım taramalar: %1$d (%2$s)</item>
         <item quantity="other">Yarım taramalar: %1$d (%2$s)</item>
@@ -1057,4 +1057,5 @@
     <string name="storage_confirm_delete">Sil</string>
     <string name="storage_clear_failed">Çeviriler silinemedi. Yeniden deneyin.</string>
     <string name="settings_storage_desc">Kitapların, çevirilerin ve paketlerin kapladığı yeri görün, yer açın.</string>
+    <string name="settings_storage_open">Depolamayı yönet</string>
 </resources>

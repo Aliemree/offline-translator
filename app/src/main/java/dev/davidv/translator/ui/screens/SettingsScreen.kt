@@ -1711,7 +1711,7 @@ private fun StorageCard(onOpen: () -> Unit) {
         modifier = Modifier.padding(horizontal = 16.dp),
       )
       AboutNavRow(
-        label = stringResource(R.string.error_action_open_storage),
+        label = stringResource(R.string.settings_storage_open),
         iconRes = R.drawable.folder,
         onClick = onOpen,
         modifier = Modifier.testTag(SETTINGS_STORAGE_ROW_TAG),

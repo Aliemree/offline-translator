@@ -5,6 +5,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import java.io.File
+import java.io.IOException
 import java.util.concurrent.atomic.AtomicBoolean
 
 /** Free space a pack download leaves on top of the pack and its 10 % unpacking margin. */
@@ -19,9 +21,30 @@ fun canDownload(
   packBytes: Long,
 ): Boolean {
   val pack = packBytes.coerceAtLeast(0)
+  // A size this large cannot fit anywhere; refusing it here also keeps the sum below from overflowing.
+  if (pack > MAX_CHECKED_PACK_BYTES) return false
   // pack × 1.1 rounded up, in whole bytes.
   val withMargin = pack + (pack + 9) / 10
   return usableBytes > 0 && usableBytes >= withMargin + DOWNLOAD_HEADROOM_BYTES
+}
+
+// The largest pack whose margin and headroom still fit in a Long.
+private const val MAX_CHECKED_PACK_BYTES = (Long.MAX_VALUE - DOWNLOAD_HEADROOM_BYTES - 1) / 11 * 10
+
+/**
+ * Throws when [dir] cannot take a [bytes] download. A folder that is missing and cannot be made,
+ * or cannot be written, fails with its own message; only a real lack of space carries ENOSPC, so
+ * the reader is told the disk is full only when it is.
+ */
+fun requireDownloadSpace(
+  dir: File,
+  bytes: Long,
+  usableSpace: (File) -> Long = { it.usableSpace },
+) {
+  if (!dir.isDirectory && !dir.mkdirs()) throw IOException("Download folder cannot be created")
+  if (!dir.canWrite()) throw IOException("Download folder is not writable")
+  val usable = usableSpace(dir)
+  if (!canDownload(usable, bytes)) throw IOException("ENOSPC: $bytes bytes to download, $usable bytes free")
 }
 
 /** Waits before each new try of a write that failed on a full disk. */

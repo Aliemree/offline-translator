@@ -1065,7 +1065,7 @@
     <string name="storage_db_full_once">Storage is full. Translations are shown but not saved.</string>
     <string name="storage_loading">Measuring storage…</string>
     <string name="storage_free">Free space: %1$s</string>
-    <string name="storage_packs">Language packs: %1$s</string>
+    <string name="storage_packs">Packs and app data: %1$s</string>
     <plurals name="storage_drafts">
         <item quantity="one">Unfinished scans: %1$d (%2$s)</item>
         <item quantity="other">Unfinished scans: %1$d (%2$s)</item>
@@ -1083,4 +1083,5 @@
     <string name="storage_confirm_delete">Delete</string>
     <string name="storage_clear_failed">The translations could not be deleted. Try again.</string>
     <string name="settings_storage_desc">See what books, translations and packs take, and free up space.</string>
+    <string name="settings_storage_open">Manage storage</string>
 </resources>

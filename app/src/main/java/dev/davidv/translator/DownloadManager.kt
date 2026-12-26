@@ -26,6 +26,7 @@ import dev.davidv.translator.library.ottoman.OttomanPacks
 import dev.davidv.translator.library.scan.lexicon.TurkishWordListPack
 import dev.davidv.translator.library.text.OcrQualityPack
 import dev.davidv.translator.storage.canDownload
+import dev.davidv.translator.storage.requireDownloadSpace
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -263,13 +264,11 @@ class DownloadManager(
   }
 
   /**
-   * Refuses a download of [bytes] that would leave less than the [canDownload] margin free. The
-   * message carries ENOSPC, so the failure reads as the full-disk error, which names the fix.
+   * Refuses a download of [bytes] that would leave less than the [canDownload] margin free, or
+   * whose folder cannot be made or written ([requireDownloadSpace]). Only the lack of space reads
+   * as the full-disk error.
    */
-  private fun requireSpaceFor(bytes: Long) {
-    val usable = usableSpace(File(catalogRepository.catalog.value.baseDir))
-    if (!canDownload(usable, bytes)) throw IOException("ENOSPC: $bytes bytes to download, $usable bytes free")
-  }
+  private fun requireSpaceFor(bytes: Long) = requireDownloadSpace(File(catalogRepository.catalog.value.baseDir), bytes, usableSpace)
 
   private fun failedDownloadName(request: DownloadRequest): String =
     when (request) {

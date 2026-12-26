@@ -46,7 +46,9 @@ data class QuotaReport(
  *
  * The size is the database's used pages: deleted rows leave free pages that later writes reuse.
  * `VACUUM` gives them back to the file system only when a run freed [vacuumMinFreedBytes], since
- * it rewrites the whole file.
+ * it rewrites the whole file. Because that rewrite holds the write connection until it ends,
+ * [canVacuum] is asked just before it; when the app has become busy the rewrite is skipped and the
+ * free pages are reused by later writes.
  */
 class CacheQuota(
   private val db: OkumaHaneDatabase,
@@ -56,6 +58,7 @@ class CacheQuota(
   private val modelVersionOf: suspend (pair: String) -> String? = { null },
   private val vacuumMinFreedBytes: Long = VACUUM_MIN_FREED_BYTES,
   private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+  private val canVacuum: () -> Boolean = { true },
 ) {
   private val running = Mutex()
 
@@ -95,7 +98,7 @@ class CacheQuota(
     }
 
     val freed = (before - usedBytes()).coerceAtLeast(0)
-    val vacuumed = freed >= vacuumMinFreedBytes && vacuum()
+    val vacuumed = freed >= vacuumMinFreedBytes && canVacuum() && vacuum()
     Log.i(TAG, "Cache quota freed $freed bytes${if (vacuumed) " and compacted the database" else ""}")
     return QuotaReport(freed, vacuumed)
   }

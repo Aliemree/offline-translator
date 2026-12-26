@@ -2,6 +2,11 @@ package dev.davidv.translator.library
 
 import android.database.sqlite.SQLiteFullException
 import android.graphics.Bitmap
+import androidx.room.Room
+import androidx.sqlite.db.SupportSQLiteDatabase
+import androidx.sqlite.db.SupportSQLiteOpenHelper
+import androidx.sqlite.db.SupportSQLiteStatement
+import androidx.sqlite.db.framework.FrameworkSQLiteOpenHelperFactory
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.davidv.translator.library.data.BookOrigin
@@ -829,5 +834,60 @@ class LibraryRepositoryTest {
       assertEquals(before, repo.book(id))
       assertArrayEquals(pdfBytes("a"), repo.bookFile(before).readBytes())
       assertEquals(setOf("$id.pdf", "${id}_cover.png"), files().toSet())
+    }
+
+  @Test
+  fun savePositionTriesAgainAfterADiskFullWrite() =
+    runBlocking {
+      val failOnce = FailFirstPositionWrite()
+      val fullOnce =
+        Room
+          .inMemoryDatabaseBuilder(ApplicationProvider.getApplicationContext(), OkumaHaneDatabase::class.java)
+          .openHelperFactory(failOnce)
+          .build()
+      try {
+        val repo = LibraryRepository(booksDir, fullOnce, opener, clock = { 1_000L })
+        val id = (repo.import({ ByteArrayInputStream(pdfBytes("a")) }, "Kitap.pdf", null, "Kitap") as ImportResult.Imported).bookId
+        failOnce.armed = true
+
+        repo.savePosition(id, 3, 0.25f)
+
+        assertTrue("the first write must have failed", failOnce.failed)
+        assertEquals(3, repo.position(id)!!.pageIndex)
+        assertEquals(0.25f, repo.position(id)!!.pageOffsetFraction)
+      } finally {
+        fullOnce.close()
+      }
+    }
+}
+
+/**
+ * Opens databases whose first write to `reading_positions` after [armed] is set fails as a full
+ * disk fails it; later writes go through.
+ */
+private class FailFirstPositionWrite : SupportSQLiteOpenHelper.Factory {
+  @Volatile var armed = false
+
+  @Volatile var failed = false
+
+  private val framework = FrameworkSQLiteOpenHelperFactory()
+
+  override fun create(configuration: SupportSQLiteOpenHelper.Configuration): SupportSQLiteOpenHelper {
+    val helper = framework.create(configuration)
+    return object : SupportSQLiteOpenHelper by helper {
+      override val writableDatabase: SupportSQLiteDatabase get() = wrap(helper.writableDatabase)
+      override val readableDatabase: SupportSQLiteDatabase get() = wrap(helper.readableDatabase)
+    }
+  }
+
+  private fun wrap(db: SupportSQLiteDatabase): SupportSQLiteDatabase =
+    object : SupportSQLiteDatabase by db {
+      override fun compileStatement(sql: String): SupportSQLiteStatement {
+        if (armed && !failed && sql.contains("reading_positions") && !sql.trimStart().startsWith("SELECT", ignoreCase = true)) {
+          failed = true
+          throw SQLiteFullException("database or disk is full")
+        }
+        return db.compileStatement(sql)
+      }
     }
 }

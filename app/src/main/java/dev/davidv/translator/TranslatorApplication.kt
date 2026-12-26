@@ -470,6 +470,11 @@ class TranslatorApplication :
    * loaded; before that no translation counts as stale.
    */
   private fun startCacheQuota(database: OkumaHaneDatabase) {
+    val appIdle = {
+      ProcessLifecycleOwner.get().lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED) &&
+        bookText.heavyWork.isIdle() &&
+        !narrationPlaying()
+    }
     val quota =
       CacheQuota(
         db = database,
@@ -483,15 +488,12 @@ class TranslatorApplication :
             bookEngine.modelVersion(parts[0], parts[1])
           }
         },
+        canVacuum = appIdle,
       )
     cacheQuotaRunner =
       CacheQuotaRunner(
         scope = appScope,
-        canRun = {
-          ProcessLifecycleOwner.get().lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED) &&
-            bookText.heavyWork.isIdle() &&
-            !narrationPlaying()
-        },
+        canRun = appIdle,
         enforce = { quota.enforce() },
       )
     library.addImportListener { cacheQuotaRunner.request() }

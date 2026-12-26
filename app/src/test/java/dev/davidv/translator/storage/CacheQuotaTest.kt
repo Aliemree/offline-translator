@@ -92,6 +92,7 @@ class CacheQuotaTest {
     quotaBytes: Long,
     protected: () -> Set<String> = { emptySet() },
     vacuumMin: Long = VACUUM_MIN_FREED_BYTES,
+    canVacuum: () -> Boolean = { true },
   ) = CacheQuota(
     db = db,
     protectedBooks = protected,
@@ -99,6 +100,7 @@ class CacheQuotaTest {
     quotaBytes = quotaBytes,
     modelVersionOf = { pair -> if (pair == PAIR) CURRENT else null },
     vacuumMinFreedBytes = vacuumMin,
+    canVacuum = canVacuum,
   )
 
   /** Orphan rows, a stale model version, then the oldest books' translations, then their page texts. */
@@ -260,6 +262,24 @@ class CacheQuotaTest {
       val large = quota(0, vacuumMin = ROW_BYTES * 2L).enforce()
       assertTrue(large.vacuumed)
       assertTrue("VACUUM returns the freed pages", quota(0).fileBytes() < before - ROW_BYTES * 3L)
+    }
+
+  @Test
+  fun vacuumSkippedWhenTheAppBecameBusy() =
+    runBlocking {
+      book("old", openedDaysAgo = 90)
+      repeat(4) { translation("old", page = it) }
+      var asked = 0
+
+      val busy = {
+        asked++
+        false
+      }
+      val report = quota(0, vacuumMin = ROW_BYTES * 2L, canVacuum = busy).enforce()
+
+      assertEquals(1, asked)
+      assertFalse(report.vacuumed)
+      assertTrue("rows are still freed", report.freedBytes >= ROW_BYTES * 3L)
     }
 
   @Test

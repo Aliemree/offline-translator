@@ -42,8 +42,9 @@ data class StorageSnapshot(
 )
 
 /**
- * Measures the app's storage and clears translation caches. Packs are everything under
- * [packDir] except the library's [booksDir]; unfinished scans are the working directories of
+ * Measures the app's storage and clears translation caches. "Packs and app data" is everything
+ * under [packDir] except the library's [booksDir]: the packs together with the app's own files,
+ * which share that folder and are labelled as such; unfinished scans are the working directories of
  * scan sessions that are not done, under [scanRoot]. Every call reads the disk and the database,
  * so it must run off the main thread.
  */
