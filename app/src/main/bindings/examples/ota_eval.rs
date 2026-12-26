@@ -13,7 +13,7 @@
 //!
 //! Usage: ota_eval --set DIR --mode ocr|translit|e2e --models DIR [--lex DIR]
 //!                 [--engine arabic-v5|ota-rec|baseline-ar|kraken] [--kraken DIR]
-//!                 [--tune] [--latin-fold]
+//!                 [--tune] [--latin-fold] [--scan]
 //!                 [--limit N]
 //!                 [--label synthetic|public-domain|nc-local] --out report.json
 //!
@@ -72,6 +72,14 @@
 //! holds no marks every hypothesis mark is a false one. `vowelled_hyp_lines`
 //! counts hypothesis lines in which at least 30% of the Arabic letters carry
 //! a mark, the share at which language detection calls a sentence Arabic.
+//!
+//! `--scan` (OCR mode) treats every image as a phone photo and runs the
+//! scanner first, as the app does with a captured Ottoman document: the page
+//! is found with `detect_page_quad` (classic detector, no model), flattened
+//! and cleaned with `process_page` in the document defaults (gray, light
+//! sharpening, shadow and noise removal, deskew), and the processed page is
+//! recognized. `scan` in the report counts the photos whose page fell back to
+//! the whole frame; processing time is not in `ms_per_page`.
 //!
 //! A set whose manifest says `"label": "no-human-check"` (S3) has no usable
 //! label of its own: pass `--label public-domain` (or the set's real label)
@@ -136,7 +144,10 @@ use bindings::ota::kraken::{
 use bindings::ota::normalize::{eval_normalize, fold_latin_circumflex, fold_presentation_forms};
 use bindings::ota::ocr::{OK_THRESHOLD, OtaOcrModels, recognize_ottoman_page_with_gaps};
 use bindings::ota::translit::{OcrWordSpan, OtaLevel, OtaSentence, OtaSource, OtaToken};
-use bindings::scan::{CancelToken, RecognizedPage, RecognizedWord, WordLevel};
+use bindings::scan::{
+    CancelToken, ColorMode, FilterParams, ProcessRequest, QuadSource, RecognizedPage,
+    RecognizedWord, WordLevel, detect_page_quad, process_page,
+};
 use serde_json::{Value, json};
 use translator::PpocrScript;
 use translator_ocr::ppocr::{PpocrEngine, PpocrProfile, PpocrRecognizerSpec};
@@ -214,6 +225,8 @@ struct Args {
     kraken: Option<PathBuf>,
     /// Weak Kraken pages are read again by the strip path (`--engine kraken`).
     fallback: bool,
+    /// Run the scanner (page detection and processing) on each image first.
+    scan: bool,
     engine: Engine,
     latin_fold: bool,
     tune: bool,
@@ -230,6 +243,7 @@ fn parse_args(argv: &[String]) -> Result<Args, String> {
     let mut lex = None;
     let mut kraken = None;
     let mut fallback = false;
+    let mut scan = false;
     let mut engine = Engine::BaselineAr;
     let mut latin_fold = false;
     let mut tune = false;
@@ -247,6 +261,7 @@ fn parse_args(argv: &[String]) -> Result<Args, String> {
             "--out" => out = Some(PathBuf::from(value("--out")?)),
             "--latin-fold" => latin_fold = true,
             "--fallback" => fallback = true,
+            "--scan" => scan = true,
             "--tune" => tune = true,
             "--limit" => {
                 let v = value("--limit")?;
@@ -291,6 +306,7 @@ fn parse_args(argv: &[String]) -> Result<Args, String> {
         lex,
         kraken,
         fallback,
+        scan,
         engine,
         latin_fold,
         tune,
@@ -302,9 +318,47 @@ fn parse_args(argv: &[String]) -> Result<Args, String> {
 
 /// Rejects the modes and engines whose recognizer or lexicon this build does
 /// not contain, so a run can never report a number it did not measure.
+/// Runs the scanner on the phone photo at `photo` as the app does with a
+/// captured document: page found by the classic detector, then flattened and
+/// cleaned in the document defaults into `dir`. Returns the processed page
+/// and whether the page fell back to the whole frame.
+fn scan_photo(photo: &Path, dir: &Path) -> Result<(PathBuf, bool), String> {
+    std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let detection = detect_page_quad(None, photo.to_string_lossy().into_owned(), false)
+        .map_err(|e| format!("{}: detect_page_quad: {e}", photo.display()))?;
+    let name = photo
+        .file_stem()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let output = dir.join(format!("{name}.processed.jpg"));
+    process_page(
+        ProcessRequest {
+            original_path: photo.to_string_lossy().into_owned(),
+            quad: detection.quad,
+            rotation_quarters: 0,
+            mode: ColorMode::Gray,
+            params: FilterParams {
+                brightness: 0.0,
+                contrast: 1.0,
+                sharpness: 0.5,
+                shadow_removal: true,
+                denoise: true,
+                deskew: true,
+            },
+            output_path: output.to_string_lossy().into_owned(),
+        },
+        CancelToken::new(),
+    )
+    .map_err(|e| format!("{}: process_page: {e}", photo.display()))?;
+    Ok((output, detection.source == QuadSource::Fallback))
+}
+
 fn check_available(args: &Args) -> Result<(), String> {
     if args.mode != Mode::Translit && args.models.as_os_str().is_empty() {
         return Err("--models is required".into());
+    }
+    if args.scan && args.mode != Mode::Ocr {
+        return Err("--scan applies to --mode ocr only".into());
     }
     if args.fallback && (args.mode != Mode::Ocr || args.engine != Engine::Kraken) {
         return Err("--fallback applies to --mode ocr --engine kraken only".into());
@@ -944,14 +998,25 @@ fn run(args: &Args) -> Result<Value, String> {
     let (mut empty_hyp, mut no_boxes) = (0usize, 0usize);
     let (mut gt_words, mut missing) = (0usize, 0usize);
     let mut fallback_pages = 0usize;
+    let scan_dir = std::env::temp_dir().join(format!("ota_eval_scan_{}", std::process::id()));
+    let mut scan_fallback_quads = 0usize;
     for item in &items {
+        let scanned;
+        let image_path: &Path = if args.scan {
+            let (path, whole_frame) = scan_photo(&item.image, &scan_dir)?;
+            scan_fallback_quads += usize::from(whole_frame);
+            scanned = path;
+            &scanned
+        } else {
+            &item.image
+        };
         let gt_raw =
             std::fs::read_to_string(&item.gt).map_err(|e| format!("{}: {e}", item.gt.display()))?;
         let t;
         let mut kraken_stats = Value::Null;
         let (hyp_raw, boxes, words) = match &engine {
             Recognizer::Baseline(engine) => {
-                let image = image::open(&item.image)
+                let image = image::open(image_path)
                     .map_err(|e| format!("{}: {e}", item.image.display()))?;
                 t = Instant::now();
                 let (text, unrestored, boxes) = recognize_baseline(engine, &image)?;
@@ -962,7 +1027,7 @@ fn run(args: &Args) -> Result<Value, String> {
                 t = Instant::now();
                 let (page, gaps) = recognize_ottoman_page_with_gaps(
                     models.clone(),
-                    item.image.to_string_lossy().into_owned(),
+                    image_path.to_string_lossy().into_owned(),
                     "ottoman-print".to_string(),
                     &CancelToken::new(),
                 )
@@ -976,7 +1041,7 @@ fn run(args: &Args) -> Result<Value, String> {
                 let (page, gaps) = recognize_ottoman_page_kraken_with_gaps(
                     models.clone(),
                     fallback.clone(),
-                    item.image.to_string_lossy().into_owned(),
+                    image_path.to_string_lossy().into_owned(),
                     "ottoman-print".to_string(),
                     &CancelToken::new(),
                 )
@@ -1189,6 +1254,7 @@ fn run(args: &Args) -> Result<Value, String> {
         "gt_words": gt_words,
         "missing_word_rate": finite_or_null(if gt_words == 0 { f64::NAN } else { missing as f64 / gt_words as f64 }),
         "fallback_pages": fallback_pages,
+        "scan": if args.scan { json!({ "photos": items.len(), "whole_frame_quads": scan_fallback_quads }) } else { Value::Null },
         "tune": tune,
         "tune_reason": tune_reason,
         "ms_per_page": finite_or_null(mean(&times)),
@@ -1796,6 +1862,47 @@ mod tests {
     }
 
     #[test]
+    fn scan_applies_to_ocr_only() {
+        let args = parse_args(&argv(
+            "--set s --mode ocr --engine arabic-v5 --scan --models m --out o",
+        ))
+        .expect("parses");
+        assert!(args.scan);
+        assert!(check_available(&args).is_ok());
+        let args = parse_args(&argv(
+            "--set s --mode e2e --engine arabic-v5 --scan --lex l --models m --out o",
+        ))
+        .expect("parses");
+        assert!(check_available(&args).is_err());
+    }
+
+    #[test]
+    fn scan_photo_flattens_the_page_found_on_the_desk() {
+        // A light page on a dark desk: the scanner finds it and writes the flattened page.
+        let dir = std::env::temp_dir().join(format!("ota_eval_scan_test_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("dir");
+        let photo = dir.join("desk.jpg");
+        let mut image = image::RgbImage::from_pixel(800, 1000, image::Rgb([60, 45, 35]));
+        for y in 150..850 {
+            for x in 150..650 {
+                image.put_pixel(x, y, image::Rgb([240, 238, 230]));
+            }
+        }
+        image.save(&photo).expect("photo");
+        let (processed, whole_frame) = scan_photo(&photo, &dir.join("out")).expect("scans");
+        assert!(!whole_frame);
+        let page = image::open(&processed).expect("processed page");
+        // The page is about 500 x 700 px; the desk around it is cut away.
+        assert!(
+            page.width() < 700 && page.height() < 900,
+            "{}x{}",
+            page.width(),
+            page.height()
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn work_is_the_file_name_prefix() {
         assert_eq!(work_of("mecelle_p040.png"), "mecelle");
         assert_eq!(work_of("rubab_p060.jpg"), "rubab");
@@ -1820,6 +1927,7 @@ mod tests {
             lex: None,
             kraken: Some(PathBuf::from(var("OTA_KRAKEN"))),
             fallback: true,
+            scan: false,
             engine: Engine::Kraken,
             latin_fold: false,
             tune: false,
