@@ -74,8 +74,8 @@ class DownloadManager(
   private val adblockManager: AdblockManager,
   private val wordListUrl: String = TurkishWordListPack.URL,
   private val wordListBytes: Long = TurkishWordListPack.SIZE_BYTES,
-  wordListDigests: (() -> PackDigests)? = null,
   private val usableSpace: (File) -> Long = { it.usableSpace },
+  wordListDigests: (() -> PackDigests)? = null,
 ) : DownloadQueue {
   private val installer = PackInstaller(catalogRepository) { PackDigests.load(context.assets) }
   private val wordListDownloader = wordListDigests?.let { PackDownloader(it) } ?: installer.downloader

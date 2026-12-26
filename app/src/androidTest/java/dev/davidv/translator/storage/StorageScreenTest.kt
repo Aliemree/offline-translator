@@ -154,14 +154,22 @@ class StorageScreenTest {
     // The source does not exist: a download that started would fail as "not installed", not as a full disk.
     val missing = File(tmp.root, "missing.fst").toURI().toString()
     val manager =
-      DownloadManager(app, scope, catalog, paths, SettingsManager(app), AdblockManager(paths), missing, 1_000_000, null) {
-        50L * 1024 * 1024
-      }
+      DownloadManager(
+        app,
+        scope,
+        catalog,
+        paths,
+        SettingsManager(app),
+        AdblockManager(paths),
+        wordListUrl = missing,
+        wordListBytes = 1_000_000,
+        usableSpace = { 50L * 1024 * 1024 },
+      )
     try {
       manager.enqueue(DownloadRequest.WordList)
       compose.waitUntil(5_000) { manager.state.value[DownloadId.WordList] is DownloadStatus.Failed }
       val failed = manager.state.value[DownloadId.WordList] as DownloadStatus.Failed
-      assertTrue(failed.message, failed.message.contains(app.getString(R.string.library_error_storage)))
+      assertTrue(failed.reason, failed.reason.contains(app.getString(R.string.library_error_storage)))
     } finally {
       scope.cancel()
     }
