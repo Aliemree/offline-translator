@@ -954,16 +954,47 @@ class BookTextViewModelTest {
   }
 
   @Test
-  fun ottomanBookAskingForTranslationNeverCallsTheEngine() {
+  fun ottomanBookAskingForTranslationOpensOnItsLayers() {
     access.detected = BookLanguage("ota", true)
     access.pages[0] = ottomanOcrPage(0)
     engine.pairs = setOf("ota" to "tr")
     val vm = viewModel()
 
-    vm.awaitPane(PaneState.MissingPack(0, MissingPackKind.TRANSLATION, "ota"))
+    val ready = vm.awaitReady(0)
     settle()
 
+    assertEquals(ViewMode.BOTH, vm.settings.value?.viewMode)
+    assertEquals(false, vm.settings.value?.translate)
+    assertTrue(ready.ota != null)
     assertTrue(engine.translateCalls.isEmpty())
+  }
+
+  @Test
+  fun detectedOttomanBookOpensWithItsLayerPaneShown() {
+    access.detected = BookLanguage("ota", false)
+    access.pages[0] = ottomanOcrPage(0)
+    val vm = viewModel()
+
+    val ready = vm.awaitReady(0)
+
+    assertEquals(ViewMode.BOTH, vm.settings.value?.viewMode)
+    assertTrue(ready.ota != null)
+  }
+
+  @Test
+  fun choosingOttomanShowsTheLayerPaneOfABookReadAsImages() {
+    access.detected = BookLanguage(null, false)
+    access.pages[0] = ottomanOcrPage(0)
+    runBlocking { db.bookSettingsDao().upsert(BookSettingsEntity(BOOK, null, false, viewMode = ViewMode.ORIGINAL.name)) }
+    val vm = viewModel()
+    awaitUntil { vm.settings.value?.viewMode == ViewMode.ORIGINAL }
+
+    vm.setSourceLanguage("ota", false)
+
+    val ready = vm.awaitReady(0)
+    assertEquals(ViewMode.BOTH, vm.settings.value?.viewMode)
+    assertTrue(ready.ota != null)
+    awaitUntil { runBlocking { db.bookSettingsDao().get(BOOK)?.viewMode } == ViewMode.BOTH.name }
   }
 
   /** A Latin layer that reads each sentence as "latin <n>" with every word a guess; counts its calls. */
@@ -1418,7 +1449,8 @@ class BookTextViewModelTest {
     access.detected = BookLanguage("ota", true)
     engine.pairs = emptySet()
     val vm = viewModel()
-    vm.awaitPane(PaneState.MissingPack(0, MissingPackKind.TRANSLATION, "ota"))
+    // The page opens on its layers; a translation download asked for anyway starts nothing.
+    vm.awaitReady(0)
 
     vm.downloadTranslationPack()
     vm.downloadPack(MissingPackKind.TRANSLATION, "ota")

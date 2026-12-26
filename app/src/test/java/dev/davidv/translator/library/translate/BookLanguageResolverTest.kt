@@ -584,8 +584,9 @@ class BookLanguageResolverTest {
 
       val language = resolver(ottomanAwareDetect, CATALOG + AppLanguages.ALL).resolve(BOOK, 20)
 
-      assertEquals(BookLanguage(AppLanguages.OTTOMAN, true), language)
-      assertEquals(BookSettingsEntity(BOOK, "ota", true, null), dao.get(BOOK))
+      // Ottoman Turkish is read through its layers, never sent to a translator.
+      assertEquals(BookLanguage(AppLanguages.OTTOMAN, false), language)
+      assertEquals(BookSettingsEntity(BOOK, "ota", false, null), dao.get(BOOK))
     }
 
   @Test
@@ -604,7 +605,7 @@ class BookLanguageResolverTest {
       insertBook(20)
       for (i in 0 until 20) pages[i] = Written(if (i % 5 == 0) OTTOMAN_PAGE else UNDECIDED_PAGE)
 
-      assertEquals(BookLanguage(AppLanguages.OTTOMAN, true), resolver(ottomanAwareDetect, CATALOG + AppLanguages.ALL).resolve(BOOK, 20))
+      assertEquals(BookLanguage(AppLanguages.OTTOMAN, false), resolver(ottomanAwareDetect, CATALOG + AppLanguages.ALL).resolve(BOOK, 20))
       assertEquals("ota", dao.get(BOOK)?.sourceLanguage)
     }
 
@@ -618,7 +619,7 @@ class BookLanguageResolverTest {
       pages[0] = Written(longOttomanPage)
       for (i in 1 until 20) pages[i] = Written(UNDECIDED_PAGE)
 
-      assertEquals(BookLanguage(AppLanguages.OTTOMAN, true), resolver(ottomanAwareDetect, CATALOG + AppLanguages.ALL).resolve(BOOK, 20))
+      assertEquals(BookLanguage(AppLanguages.OTTOMAN, false), resolver(ottomanAwareDetect, CATALOG + AppLanguages.ALL).resolve(BOOK, 20))
       assertNull(dao.get(BOOK))
     }
 
@@ -653,8 +654,17 @@ class BookLanguageResolverTest {
       val resolver = resolver(ottomanAwareDetect, CATALOG + AppLanguages.ALL)
       resolver.setChoice(BOOK, "ota", true)
 
-      assertEquals(BookLanguage(AppLanguages.OTTOMAN, true), resolver.resolve(BOOK, 20))
-      assertEquals(BookSettingsEntity(BOOK, "ota", true, null), dao.get(BOOK))
+      assertEquals(BookLanguage(AppLanguages.OTTOMAN, false), resolver.resolve(BOOK, 20))
+      assertEquals(BookSettingsEntity(BOOK, "ota", false, null), dao.get(BOOK))
+    }
+
+  @Test
+  fun storedOttomanTranslationIsReadAsLayers() =
+    runTest {
+      insertBook(20)
+      dao.upsert(BookSettingsEntity(BOOK, "ota", true, null))
+
+      assertEquals(BookLanguage(AppLanguages.OTTOMAN, false), resolver(ottomanAwareDetect, CATALOG + AppLanguages.ALL).resolve(BOOK, 20))
     }
 
   private companion object {

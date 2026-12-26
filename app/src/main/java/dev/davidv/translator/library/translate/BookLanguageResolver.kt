@@ -18,7 +18,8 @@ const val TARGET_LANGUAGE_CODE = "tr"
 
 /**
  * Source language of a book as a catalog code ("tr", "en", "zh_hant"), or null when it is not
- * known and the user has to choose it. [translate] is never true for a Turkish book.
+ * known and the user has to choose it. [translate] is never true for a Turkish or an Ottoman
+ * Turkish book: no translation pack reads Ottoman Turkish, which is read through its layers.
  */
 data class BookLanguage(
   val code: String?,
@@ -75,7 +76,7 @@ class BookLanguageResolver(
     stored(dao.get(bookId))?.let { return it }
     val detection = detectBookLanguage(pageCount, visiblePage)
     val code = detection.code ?: return stored(dao.get(bookId)) ?: BookLanguage(null, false)
-    val language = BookLanguage(code, code != TARGET_LANGUAGE_CODE)
+    val language = BookLanguage(code, translatable(code))
     val strongEnough = detection.pages >= MIN_STORED_PAGES || detection.letters >= MIN_STORED_LETTERS
     val ottomanConfirmed = !AppLanguages.isOttoman(code) || detection.winnerPages >= MIN_STORED_OTTOMAN_PAGES
     if (strongEnough && ottomanConfirmed) {
@@ -95,7 +96,7 @@ class BookLanguageResolver(
     translate: Boolean,
   ) {
     val language = requireNotNull(catalogCode(code)) { "blank language code" }
-    val doTranslate = translate && language != TARGET_LANGUAGE_CODE
+    val doTranslate = translate && translatable(language)
     val current = dao.get(bookId)
     dao.upsert(
       current?.copy(sourceLanguage = language, translate = doTranslate)
@@ -108,8 +109,11 @@ class BookLanguageResolver(
 
   private fun stored(settings: BookSettingsEntity?): BookLanguage? {
     val code = catalogCode(settings?.sourceLanguage) ?: return null
-    return BookLanguage(code, settings?.translate == true && code != TARGET_LANGUAGE_CODE)
+    return BookLanguage(code, settings?.translate == true && translatable(code))
   }
+
+  /** False for Turkish, the target, and for Ottoman Turkish, which no translation pack reads. */
+  private fun translatable(code: String): Boolean = code != TARGET_LANGUAGE_CODE && !AppLanguages.isOttoman(code)
 
   private class Detection(
     val code: String?,

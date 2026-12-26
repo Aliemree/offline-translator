@@ -440,7 +440,7 @@
     <string name="reader_source_language">Book language</string>
     <string name="reader_source_turkish_no_translate">Turkish, don\'t translate</string>
     <string name="language_ottoman">Ottoman Turkish (Arabic script)</string>
-    <string name="ota_detected_note">This book was detected as Ottoman Turkish.</string>
+    <string name="ota_detected_note">This book was detected as Ottoman Turkish. This pane shows each page in three layers: Original, Latin script and Present-day Turkish. Tap a word to see its meaning or fix its reading.</string>
     <string name="ota_detected_change">Change</string>
     <string name="reader_more_actions">More options</string>
     <string name="reader_toc">Contents</string>

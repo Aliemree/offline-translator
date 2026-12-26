@@ -402,7 +402,7 @@
     <string name="reader_source_language">Kitap dili</string>
     <string name="reader_source_turkish_no_translate">Türkçe, çevirme</string>
     <string name="language_ottoman">Osmanlıca (Arap harfli)</string>
-    <string name="ota_detected_note">Bu kitap Osmanlıca olarak algılandı.</string>
+    <string name="ota_detected_note">Bu kitap Osmanlıca olarak algılandı. Bu panel her sayfayı üç katmanda gösterir: Orijinal, Latin harfli ve Günümüz Türkçesi. Anlamını görmek ya da okunuşunu düzeltmek için bir kelimeye dokunun.</string>
     <string name="ota_detected_change">Değiştir</string>
     <string name="reader_more_actions">Diğer seçenekler</string>
     <string name="reader_toc">İçindekiler</string>

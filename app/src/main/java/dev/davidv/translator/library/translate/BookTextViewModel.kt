@@ -298,8 +298,28 @@ class BookTextViewModel(
   ) {
     // A language the user names is never reported as detected.
     _ottomanNote.value = false
-    if (AppLanguages.isOttoman(code)) markOttomanNoteShown()
-    resolveLanguage { text.setLanguage(code, translate) }
+    val ottoman = AppLanguages.isOttoman(code)
+    if (ottoman) markOttomanNoteShown()
+    resolveLanguage {
+      text.setLanguage(code, translate && !ottoman)
+      // An Ottoman book is read in its layer pane, so choosing it on a book shown as images alone
+      // brings the pane up; a text-only view is kept.
+      if (ottoman) showOttomanPane()
+    }
+  }
+
+  private suspend fun showOttomanPane() {
+    try {
+      withContext(ioDispatcher) {
+        val stored = settingsDao.get(bookId)?.viewMode
+        if (stored == null || stored == ViewMode.ORIGINAL.name) {
+          settingsDao.insertIfAbsent(BookSettingsEntity(bookId, null, translate = false, viewMode = null))
+          settingsDao.setViewMode(bookId, ViewMode.BOTH.name)
+        }
+      }
+    } catch (e: SQLiteException) {
+      Log.w(TAG, "View mode was not saved", e)
+    }
   }
 
   /** Hides the "detected as Ottoman Turkish" note; it was already counted as shown. */
@@ -694,7 +714,9 @@ class BookTextViewModel(
       }
   }
 
-  private suspend fun applyLanguage(resolved: BookLanguage) {
+  private suspend fun applyLanguage(found: BookLanguage) {
+    // No translation pack reads Ottoman Turkish; its pages are read through their layers.
+    val resolved = if (AppLanguages.isOttoman(found.code)) found.copy(translate = false) else found
     val stored =
       try {
         settingsDao.get(bookId)?.viewMode?.let { name -> ViewMode.entries.firstOrNull { it.name == name } }
@@ -702,8 +724,10 @@ class BookTextViewModel(
         Log.w(TAG, "Book settings could not be read", e)
         null
       }
-    // An unknown language keeps the pane on screen, where the language is chosen.
-    val defaultMode = if (resolved.code != null && !resolved.translate) ViewMode.ORIGINAL else ViewMode.BOTH
+    // An unknown language keeps the pane on screen, where the language is chosen, and an Ottoman
+    // book opens on its layers (original, Latin script, present-day Turkish) beside the page.
+    val defaultMode =
+      if (resolved.code != null && !resolved.translate && !AppLanguages.isOttoman(resolved.code)) ViewMode.ORIGINAL else ViewMode.BOTH
     _settings.value = BookTextSettings(resolved.code, resolved.translate, stored ?: defaultMode)
     language = resolved
     languageProblem = if (resolved.code == null) LanguageProblem.Unknown else null
