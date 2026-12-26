@@ -35,4 +35,11 @@ class InputSplitTest {
     assertNull(InputSplit.parse(0.9f))
     assertNull(InputSplit.parse(Float.NaN))
   }
+
+  @Test
+  fun whileTypingTheInputGivesTheOutputMoreRoom() {
+    assertEquals(0.5f, InputSplit(0.5f).whileTyping(), 0.0001f)
+    assertEquals(0.5f, InputSplit(0.75f).whileTyping(), 0.0001f)
+    assertEquals(0.3f, InputSplit(0.3f).whileTyping(), 0.0001f)
+  }
 }

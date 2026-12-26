@@ -27,9 +27,16 @@ value class InputSplit(
 
   fun dragged(deltaFraction: Float): InputSplit = InputSplit((fraction + deltaFraction).coerceIn(MIN, MAX))
 
+  /**
+   * The input's share while the keyboard is open: at most half, so a split dragged towards the
+   * input still leaves the translation a readable share of the short screen above the keyboard.
+   */
+  fun whileTyping(): Float = minOf(fraction, TYPING_MAX)
+
   companion object {
     const val MIN = 0.25f
     const val MAX = 0.75f
+    const val TYPING_MAX = 0.5f
     val DEFAULT = InputSplit(0.5f)
 
     fun parse(fraction: Float): InputSplit? = if (fraction in MIN..MAX) InputSplit(fraction) else null

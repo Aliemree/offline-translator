@@ -21,8 +21,11 @@ import android.view.accessibility.AccessibilityNodeInfo
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
@@ -64,6 +67,7 @@ private enum class InputSourcePlacement {
   HeaderMenu,
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun InputSection(
   input: String,
@@ -130,14 +134,15 @@ fun InputSection(
     }
   }
 
+  // While the keyboard is open the card is short, so the source actions move into the header
+  // menu and the text keeps the room the footer row would take.
+  val keyboardOpen = WindowInsets.isImeVisible
   val sourcePlacement =
-    if (!showSourceRow) {
-      InputSourcePlacement.Hidden
-    } else {
-      when (AppLayout.density) {
-        LayoutDensity.Regular -> InputSourcePlacement.Footer
-        LayoutDensity.Compact -> InputSourcePlacement.HeaderMenu
-      }
+    when {
+      !showSourceRow -> InputSourcePlacement.Hidden
+      keyboardOpen -> InputSourcePlacement.HeaderMenu
+      AppLayout.density == LayoutDensity.Compact -> InputSourcePlacement.HeaderMenu
+      else -> InputSourcePlacement.Footer
     }
 
   TranslationCard(

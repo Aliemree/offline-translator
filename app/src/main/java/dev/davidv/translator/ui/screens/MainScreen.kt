@@ -27,11 +27,15 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -118,6 +122,7 @@ import dev.davidv.translator.ui.theme.TranslatorTheme
 import kotlinx.coroutines.flow.Flow
 import kotlin.math.roundToInt
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun MainScreen(
   // Navigation
@@ -253,6 +258,9 @@ fun MainScreen(
         Modifier
           .fillMaxSize()
           .navigationBarsPadding()
+          // The keyboard shrinks the input and output split instead of covering the output, so
+          // the translation stays in view while typing.
+          .imePadding()
           .padding(top = paddingValues.calculateTopPadding() + extraTopPadding, bottom = dimens.screenBottomPadding),
     ) {
       Column(
@@ -297,6 +305,7 @@ fun MainScreen(
               .weight(1f),
         ) {
           val parentHeight = maxHeight
+          val keyboardOpen = WindowInsets.isImeVisible
           val parentHeightPx = with(LocalDensity.current) { parentHeight.toPx() }
           // Only ever read from measure/drag lambdas: reading it during composition
           // would recompose both cards (and the interop EditText) on every drag frame.
@@ -436,8 +445,9 @@ fun MainScreen(
                   Modifier
                     .fillMaxWidth()
                     .layout { measurable, constraints ->
-                      val height =
-                        (constraints.maxHeight * splitFraction.floatValue).roundToInt()
+                      val fraction =
+                        if (keyboardOpen) InputSplit(splitFraction.floatValue).whileTyping() else splitFraction.floatValue
+                      val height = (constraints.maxHeight * fraction).roundToInt()
                       val placeable =
                         measurable.measure(
                           constraints.copy(minHeight = height, maxHeight = height),
@@ -448,8 +458,9 @@ fun MainScreen(
               )
               // A tiny screen has no height to spare for a drag band, and its
               // keypad users can't drag anyway, so the split stays at half.
-              when (layoutDensity) {
-                LayoutDensity.Regular ->
+              // While typing, the drag band gives its height to the two cards.
+              when {
+                layoutDensity == LayoutDensity.Regular && !keyboardOpen ->
                   SplitHandle(
                     onDrag = { delta ->
                       splitFraction.floatValue =
@@ -462,7 +473,7 @@ fun MainScreen(
                     },
                   )
 
-                LayoutDensity.Compact -> Spacer(modifier = Modifier.height(dimens.sectionSpacing))
+                else -> Spacer(modifier = Modifier.height(dimens.sectionSpacing))
               }
             }
 
