@@ -53,7 +53,9 @@ class OttomanPipelineText(
   /**
    * [segments] of book [bookId] as narration speaks them in [layer] (see [OttomanSpeech.spoken]),
    * read with the same engine, corrections and memory cache as the pane, whatever layer the pane
-   * shows. [window] holds the pages the segments were cut from. Null when the engine cannot run.
+   * shows. [window] holds the pages the segments were cut from. Without the lexicon pack each
+   * reading is the spelling rules' estimate and is marked [OtaSpoken.Text.guessed]. Null when the
+   * engine cannot run.
    */
   suspend fun spoken(
     bookId: String,
@@ -65,7 +67,12 @@ class OttomanPipelineText(
     val spans = OtaSpanIndex(window)
     val views = segments.map { if (TextNormalizer.isRtl(it.text)) OttomanSegmentView.of(it, spans, quoteKind(it.text)) else null }
     val made = layers.sentences(bookId, segments, views, window) ?: return null
-    return made.sentences.map { sentence -> sentence?.let { OttomanSpeech.spoken(it, layer) } }
+    return made.sentences.map { sentence ->
+      sentence?.let {
+        val spoken = OttomanSpeech.spoken(it, layer)
+        if (made.lexiconMissing && spoken is OtaSpoken.Text) spoken.copy(guessed = true) else spoken
+      }
+    }
   }
 
   /** Narration's view of book [bookId]: [spoken] with the book fixed. */

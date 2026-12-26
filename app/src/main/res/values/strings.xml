@@ -724,6 +724,7 @@
     <string name="narration_read_here">Read from this sentence</string>
     <string name="narration_note_no_text">Pages %1$d–%2$d: no text to read</string>
     <string name="narration_note_no_text_one">Page %1$d: no text to read</string>
+    <string name="narration_note_guessed_readings">No lexicon pack; readings are estimates.</string>
     <string name="narration_note_skipped">%1$d sentences couldn\'t be read and were skipped</string>
     <plurals name="narration_note_quotes">
         <item quantity="one">%1$d quotation in Arabic script was not read aloud</item>

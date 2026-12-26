@@ -432,11 +432,15 @@ class NarrationScriptTest {
   fun missingLexiconStillReadsRuleReadings() =
     runBlocking {
       // Without the lexicon pack the engine reads by its spelling rules; narration reads those
-      // readings, and the pane shows the low-quality note beside the highlighted sentence.
-      val rulesOnly: (Segment, OtaLayer) -> OtaSpoken? = { _, _ -> OtaSpoken.Text("Bu kitab güzeldir.") }
+      // readings and marks each one as guessed, so the bar can say the readings are estimates.
+      val rulesOnly: (Segment, OtaLayer) -> OtaSpoken? = { _, _ -> OtaSpoken.Text("Bu kitab güzeldir.", guessed = true) }
       val page = items(NarrationScript(FakeAccess(ottomanPage), 3, ottomanModern, ottoman = FakeOttoman(rulesOnly)).page(0, 0))
 
       assertEquals(3, page.items.size)
+      assertTrue(page.items.all { it.guessedReading })
+      assertTrue(page.skipped.isEmpty())
+      val withPack = items(NarrationScript(FakeAccess(ottomanPage), 3, ottomanModern, ottoman = FakeOttoman(ottomanAnswers)).page(0, 0))
+      assertTrue(withPack.items.none { it.guessedReading })
     }
 
   @Test

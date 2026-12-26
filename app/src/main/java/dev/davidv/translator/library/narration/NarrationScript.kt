@@ -31,7 +31,8 @@ import dev.davidv.translator.library.translate.TranslationStatus
  * Arabic-script original. A sentence without an Ottoman reading (mostly Latin text) is read as
  * written without its Arabic-script words, which are reported as [SkipReason.QUOTE]. Without
  * [ottoman], or when its engine cannot run, the page fails with [OttomanReadingFailedException]
- * rather than reading Arabic script.
+ * rather than reading Arabic script. Without the lexicon pack the engine's rule-based readings are
+ * spoken and each item is marked [NarrationItem.guessedReading], so the bar says they are estimates.
  */
 class NarrationScript(
   private val text: BookTextAccess,
@@ -103,7 +104,7 @@ class NarrationScript(
         }
       val said = normalize(TurkishSpeechNormalizer.foldCircumflex(written))
       if (isSpeakable(said)) {
-        items += item(segment, said, trustedPages)
+        items += item(segment, said, trustedPages, guessed = (sentence as? OtaSpoken.Text)?.guessed == true)
         if (droppedQuote) skipped += SkippedSegment(segment.id, segment.pageIndex, SkipReason.QUOTE)
       } else if (isSpeakable(segment.text)) {
         skipped += SkippedSegment(segment.id, segment.pageIndex, if (droppedQuote) SkipReason.QUOTE else SkipReason.TRANSLATION)
@@ -118,6 +119,7 @@ class NarrationScript(
     segment: Segment,
     spoken: String,
     trustedPages: Set<Int>,
+    guessed: Boolean = false,
   ) = NarrationItem(
     segmentId = segment.id,
     pageIndex = segment.pageIndex,
@@ -125,6 +127,7 @@ class NarrationScript(
     spokenText = spoken,
     language = source.voiceLanguage,
     spans = segment.pageSpans.filter { it.pageIndex in trustedPages },
+    guessedReading = guessed,
   )
 }
 

@@ -5,6 +5,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -205,6 +206,53 @@ class OttomanNarrationTest {
   }
 
   @Test
+  fun latinNarrationKeepsThePaneLatinSentenceInStep() {
+    val book = importBook(latinPane = true)
+    ottomanPrefs.narrationLayer = OtaLayer.LATN
+    val latin = paneLatinTexts(book)
+    val guessed = app.ottomanLexicon.engine()!!.lexiconVersion.isEmpty()
+    show(book)
+    play()
+
+    // Each sentence heard is the one marked in the pane, and the marked pane text is its Latin
+    // reading; the page image marks the same sentence's source boxes.
+    val checked = mutableListOf<String>()
+    waitUntil {
+      val active = heard(book) ?: return@waitUntil false
+      if (active.segmentId !in checked) {
+        val inActive = SemanticsMatcher.expectValue(NarrationActiveKey, true)
+        val marked =
+          rule
+            .onAllNodes(
+              hasText(latin.getValue(active.segmentId), substring = true) and (inActive or hasAnyAncestor(inActive)),
+              useUnmergedTree = true,
+            )
+            .fetchSemanticsNodes()
+        if (marked.isNotEmpty() && heard(book)?.segmentId == active.segmentId) {
+          assertTrue("the heard sentence keeps its source boxes", active.spans.isNotEmpty())
+          assertEquals("guessed mark of ${active.segmentId}", guessed, active.guessedReading)
+          checked += active.segmentId
+        }
+      }
+      checked.size >= 3
+    }
+    waitForTag("narration-highlight-0-0")
+    if (guessed) {
+      rule.onNodeWithTag(
+        "narration-guessed-note",
+        useUnmergedTree = true,
+      ).assert(hasText(context.getString(R.string.narration_note_guessed_readings)))
+    } else {
+      assertTrue(
+        rule.onAllNodes(
+          SemanticsMatcher.expectValue(SemanticsProperties.TestTag, "narration-guessed-note"),
+          useUnmergedTree = true,
+        ).fetchSemanticsNodes().isEmpty(),
+      )
+    }
+  }
+
+  @Test
   fun quotationOnTheRealPageIsSilentWithNotes() {
     val book = importBook(QUOTE_ASSET)
     show(book)
@@ -308,7 +356,19 @@ class OttomanNarrationTest {
       (page as PageScript.Items).items.associate { it.segmentId to it.spokenText }
     }
 
-  private fun importBook(asset: String = DIGITAL_ASSET): String =
+  /** The Latin-letter text the pane shows for each sentence of page 0 of [bookId]. */
+  private fun paneLatinTexts(bookId: String): Map<String, String> =
+    runBlocking {
+      val access = app.bookText.access(bookId)
+      val segments = access.pageSegments(0, AppLanguages.OTTOMAN, 0).segments.filter { it.pageIndex == 0 }
+      val texts = access.translatedPageSegments(segments, AppLanguages.OTTOMAN, 0)
+      segments.indices.associate { segments[it].id to texts[it].text }
+    }
+
+  private fun importBook(
+    asset: String = DIGITAL_ASSET,
+    latinPane: Boolean = false,
+  ): String =
     runBlocking {
       val assets = instrumentation.context.assets
       // Each import is a new copy of the page, so the library does not refuse it as already there.
@@ -320,7 +380,15 @@ class OttomanNarrationTest {
       OkumaHaneDatabase
         .get(context)
         .bookSettingsDao()
-        .upsert(BookSettingsEntity(id, AppLanguages.OTTOMAN, translate = false, viewMode = ViewMode.BOTH.name))
+        .upsert(
+          BookSettingsEntity(
+            id,
+            AppLanguages.OTTOMAN,
+            translate = false,
+            viewMode = ViewMode.BOTH.name,
+            otaLayer = if (latinPane) OtaLayer.LATN.name else null,
+          ),
+        )
       id
     }
 

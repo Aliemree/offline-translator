@@ -196,6 +196,19 @@ class OttomanLayersTest {
     }
 
   @Test
+  fun narrationMarksRuleReadingsAsGuessedWithoutTheLexicon() =
+    runTest {
+      val pipeline = OttomanPipelineText(layers(), fixes, { OtaLayer.LATN }, { QuoteKind.NONE })
+      val withPack = pipeline.spoken("b1", segments, window, OtaLayer.LATN)!!
+      assertEquals(listOf<OtaSpoken?>(OtaSpoken.Text("w2 w4 w4 w7", guessed = false)), withPack)
+
+      engine.lexiconVersion = ""
+      val rulesOnly = pipeline.spoken("b1", segments, window, OtaLayer.LATN)!!
+
+      assertEquals(listOf<OtaSpoken?>(OtaSpoken.Text("w2 w4 w4 w7", guessed = true)), rulesOnly)
+    }
+
+  @Test
   fun noEngineReturnsNull() =
     runTest {
       installed = null

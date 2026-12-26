@@ -12,11 +12,13 @@ sealed interface OtaSpoken {
   /**
    * The sentence in the chosen layer, without Arabic script and without unreadable-word
    * placeholders. [droppedQuote] is true when Arabic-script text was left out of it, such as a
-   * quotation inside the sentence, so the listener is told that part was not read.
+   * quotation inside the sentence, so the listener is told that part was not read. [guessed] is
+   * true when the reading was made by spelling rules alone, without the lexicon pack.
    */
   data class Text(
     val text: String,
     val droppedQuote: Boolean = false,
+    val guessed: Boolean = false,
   ) : OtaSpoken
 
   /** An Arabic or Persian quotation copied as written: no voice reads it, so it is passed over in silence. */

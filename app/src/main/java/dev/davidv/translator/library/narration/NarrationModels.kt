@@ -77,7 +77,8 @@ object OttomanReadMode {
  * source [dev.davidv.translator.library.text.Segment], so the pane and the saved reading position
  * name the same sentence. [index] is `Segment.index`, not a position in [PageScript.Items.items];
  * use [segmentId] for identity. [spans] holds highlight boxes only on pages whose geometry is
- * trusted.
+ * trusted. [guessedReading] is true for an Ottoman reading made without the lexicon pack, so the
+ * listener is told it is an estimate.
  */
 data class NarrationItem(
   val segmentId: String,
@@ -86,6 +87,7 @@ data class NarrationItem(
   val spokenText: String,
   val language: String,
   val spans: List<PageSpan>,
+  val guessedReading: Boolean = false,
 )
 
 /**

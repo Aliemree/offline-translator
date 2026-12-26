@@ -226,6 +226,26 @@ private fun BarLines(
   ErrorLine(state, errorActions, voiceDownload)
   if (state.resolvingLanguage) LanguageLine()
   NoteLine(state.snapshot)
+  if ((state.snapshot.seekTarget ?: state.snapshot.active)?.guessedReading == true) GuessedReadingLine()
+}
+
+/**
+ * Says that the Ottoman readings being spoken were made without the lexicon pack and are
+ * estimates. A polite live region, so TalkBack reads it once when it appears.
+ */
+@Composable
+private fun GuessedReadingLine() {
+  Text(
+    stringResource(R.string.narration_note_guessed_readings),
+    style = MaterialTheme.typography.bodySmall,
+    color = MaterialTheme.colorScheme.onSurfaceVariant,
+    modifier =
+      Modifier
+        .fillMaxWidth()
+        .padding(horizontal = 8.dp, vertical = 2.dp)
+        .semantics { liveRegion = LiveRegionMode.Polite }
+        .testTag("narration-guessed-note"),
+  )
 }
 
 /**
