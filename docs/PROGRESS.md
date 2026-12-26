@@ -1247,3 +1247,20 @@ O4 ölçümü (Mac, `ota_eval --mode ocr --engine arabic-v5`; S3'ün 30 GT sayfa
 - Güvenlik taraması (`origin/develop..HEAD`): anahtar, kişisel kitap, ses, e-posta yok; eşleşmeler plan metni, test parolası ve CI `GITHUB_TOKEN`.
 - Teslim raporu `docs/TESLIM_RAPORU.md`. Kılavuz: açılış, içindekiler, depolama bölümleri yazıldı; PDF 28 sayfa; Osmanlıca bölümü "[eklenecek]".
 - Bekliyor: push, CI, release APK imza doğrulaması, release APK ile güncelleme testi, GitHub Release sorusu, Tab A9 turu (denetleyici yapar).
+
+## 2026-12-26 — Osmanlıca Task 22: tam tur, çizim çözünürlüğü ölçümü, belgeler (Mac birim/Robolectric + emülatör 5556; cihaz değil; Tab A9 bekliyor; push yok)
+- Çizim çözünürlüğü (Kraken paketi + Arapça şerit yedeği, emülatör 5556 arm64, `ota_eval` NDK ikilisi; S3 doğru metni ajan okuması, insan doğrulaması yok; sentetik soluk satır denemeleri):
+
+| dpi | S3 25 sayfa CER | Hülâsa 5 sayfa CER | 30 sayfa CER | ms/sayfa | tepe bellek (VmHWM) | soluk deneme CER | soluk satır kutusu (sözcüklü) |
+|---|---|---|---|---|---|---|---|
+| 150 | 0,0901 | 0,0683 | 0,0860 | 516 | 304 MB | 0,140 | 0/4 (0/4) |
+| 175 | 0,0904 | 0,0661 | 0,0859 | 587 | 390 MB | 0,129 | 2/4 (0/4) |
+| 200 | 0,1079 | 0,0653 | 0,1001 | 735 | 467 MB | 0,124 | 3/4 (2/4) |
+| 250 | 0,1556 | — | — | 1 011 | 531 MB | 0,140 | 4/4 (2/4) |
+
+  Karar: 150 dpi kalır (DECISIONS). 175, 150 ile aynı (sayfa sayfa 10 kötü / 8 iyi, gürültü); 200 temiz sayfada %16 kötü, %42 yavaş. Hiçbir değer soluk satırı temiz sayfayı bozmadan göstermiyor. Bellek dört değerde de 4 GB bütçesinin çok altında. Setler: `$S/t9r1/set-dpi*` (S3 JPEG q95 uygulama boyutunda), soluk denemeler `$S/t22/dpi/probes` (Mecelle s.40, Rübâb s.28, İntibâh s.100 orta satır %15 kontrast + İntibâh lekeli sayfa).
+- Tur (emülatör 5556; HEAD'den yerel arm64 `.so`; sözlük ve Kraken paketi yan yüklü): tablet yatay, telefon 1080×2400 dikey ve yatay, yazı 1,3, uçak modu. Ekranlar `~/OkumaHane-ekranlar/osmanlica/task-22/` 00–16. Geçti: İntibâh taraması okuyucu, Orijinal / Latin harfli / Günümüz katmanları, işaretler ve sayfa özeti, anlam kartı (Vikisözlük kaynağı), okunuş düzeltme sayfası, alt alta görünüm, anlatım + sayfa vurgusu + panel takibi ("Takip et"), Ayarlar > Osmanlıca (katman, seslendirme katmanı, yazı boyutu, sözlük, matbu tanıyıcı, Rika "kurulacak paket yok"), tarayıcıda Türkçe/Osmanlıca seçimi, Osmanlıca el yazısında "okunmaz; sayfalar görüntü olur" notu.
+- Bulunan ve düzeltilen: alt alta görünümde anlatım cümlesi işaretlenmiyor ve kaydırılmıyordu (anlatım 2. cümlede, panel 1. cümlede kaldı). Düzeltme commit'i `fix(ota): stacked layers view marks and follows the narrated sentence`. Robolectric `StackedLayersNarrationTest` 5/5 (önce 4 kırmızı; geri alınınca 4 kırmızı). Emülatörde doğrulandı (ekran 09, 09b).
+- Testler (bu oturum): JVM/Robolectric `library.ottoman.*` + `library.reader.*` 326/0; ktlint, detekt, detektHardcodedStrings temiz; Python `tools/eval/ota tools/ota` 235 geçti / 1 atlandı; emülatör 5556 `OttomanModernLayerTest` 9/9. Rust bu görevde değişmedi (son ölçüm 140860b3: 516/0).
+- Açık: emülatör 5556'da `OttomanNarrationTest` 3/5; iki test (`latinNarrationWithoutTheLexicon…`, `quotationOnTheRealPage…`) düzeltmesiz derlemede de aynı biçimde kırmızı. Çalışma ağacında başka bir hattın commit edilmemiş değişiklikleri vardı (`OttomanTextGate`, `PageTextSource`, `BookTextServices`); neden ayrıştırılmadı.
+- Yapılmadı / bekliyor: TalkBack kısa turu (emülatör TTS hazır değil, adb hareketi odağı taşımadı; cihazda bekliyor), 500 sayfalık sentetik Osmanlıca PDF ölçümü, Hibrit PDF ve paket yokken notların yeniden turu (önceki tur ekranları: O4, task-17), Türkçe/İngilizce kitap regresyon turu, push ve CI. Tab A9 ve telefon listesi TEST_PLAN'da.

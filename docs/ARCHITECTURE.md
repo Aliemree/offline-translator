@@ -46,3 +46,15 @@ Ortak bileşenler: `ui/components/QuadEditor.kt`, `ui/components/CameraPermissio
 - Lisanslar: `licenses/LicenseIndex` + `assets/licenses/index.json` → Ayarlar > Hakkında > Lisanslar; envanter `docs/THIRD_PARTY.md`.
 - Denetim testleri (CI `emulator-tests`): `audit/ScreenMatrixTest` (ekran × pencere × yazı ölçeği), `audit/A11yAuditTest`; birim tarafında `security/ManifestInventoryTest`, `LogScanTest`, `NetworkCallInventoryTest`, `StringCoverageTest`, `SchemaFreezeTest`.
 - Teslim: kabul matrisi `docs/TEST_PLAN.md`, teslim raporu `docs/TESLIM_RAPORU.md`, sürüm notları `CHANGELOG.md`.
+
+## Osmanlıca (ota) katmanı
+```
+PDF sayfası ─ metin katmanı ─ OttomanTextGate (kapı) ─ geçti → Orijinal metin
+            └ resim (150 dpi) ─ OttomanPrintedRecognizer ─ Kraken paketi (MNN) ─ zayıf sayfa → Arapça v5 şerit yolu
+Orijinal metin → Segmenter (ota kuralı) → OtaEngine (Rust ota::engine: translit + lexicon + suffix)
+             → OttomanLayers (LRU önbellek, OttomanFixes) → Orijinal | Latin harfli | Günümüz (TranslationPane, StackedLayersView, MeaningCard)
+             → NarrationScript (readMode: Latin/Günümüz; alıntı atlanır) → anlatım + vurgu
+Tarayıcı (scan_sessions.language = ota) → OttomanPrintedRecognizer → Hibrit PDF RTL katman → kitaplık
+Paketler: okumahane-ota-lex-v1 (forms.fst, records.bin, langid.bin), okumahane-ota-rec-kraken-v1 (recognizer.mnn) — `files/okumahane/ota/`
+```
+Rust `app/src/main/bindings/src/ota/`, Kotlin `library/ottoman/`. Kararlar DECISIONS (Osmanlıca Task 1–22).

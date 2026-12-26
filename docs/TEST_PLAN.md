@@ -348,3 +348,16 @@ Ekran görüntüleri: `~/OkumaHane-ekranlar/m5-m7/21-kabul/` (depoya girmez).
 | K11 | Ayarlar > Depolama, Lisanslar | geçti |
 | K12 | Bütün tur uçak modunda | geçti: ağ isteyen hiçbir adım yok |
 | K13 | Telefon dikey 1080×2400, yazı 1,3: açılış ve okuyucu | geçti: açılış tek sütun, okuyucu alt alta; uzun başlık üç noktayla kısalır |
+
+## Osmanlıca kilometre taşı — yalnız cihazda (Galaxy Tab A9 ve bir telefon; her biri bekliyor)
+Emülatör sonucu cihaz sonucu sayılmaz. Spec 14 "Yalnız cihazda" listesi ve Task 22 turunda emülatörde yapılamayanlar.
+- [ ] Sistem Noto Naskh'ta ڭ, ۋ, پ, چ, ژ, گ çizimi (Orijinal katman, anlam kartı, Ayarlar örnek satırı) — bekliyor
+- [ ] Gerçek matbu kitap fotoğrafıyla Osmanlıca tarama ve OCR (kullanıcının kamu malı kitabı; veri cihazda kalır) — bekliyor
+- [ ] Performans: Osmanlıca taranmış sayfa okuma süresi, katman geçişi, tepe PSS, ısı, pil — bekliyor
+- [ ] 500 sayfalık sentetik Osmanlıca PDF (metin katmanlı + görüntü sayfaları karışık): açılış (içe aktarma → ilk sayfa), sayfa atlama 1 → 250 → 500, katman geçişinde tepe PSS (1 sn örnek), ANR yok — bekliyor (emülatörde de yapılmadı)
+- [ ] Türkçe sesin Latin harfli ve Günümüz katmanını okuması (â/î/û, eski kelimeler) — bekliyor
+- [ ] Rika: "desteklenmiyor" notu ve el yazısı tarama akışı (görüntü PDF + elle metin) — bekliyor
+- [ ] Soluk baskılı gerçek sayfa: soluk satırın düşüp düşmediği (150 dpi kararı, DECISIONS) — bekliyor
+- [ ] TalkBack kısa turu: katman seçici "Katman: Orijinal, 3'te 1", işaretli kelime "(kontrol et)", anlam kartı, anlatımda alt alta görünüm — bekliyor (emülatörde TTS hazır değildi)
+- [ ] Alt alta görünümde anlatım: okunan cümle dolu renkle işaretli ve görünür kalır; elle kaydırınca takip durur, "Takip et" geri getirir — emülatör 5556'da geçti, cihazda bekliyor
+- [ ] Türkçe ve İngilizce kitaplarda çeviri ve anlatım Osmanlıca hattından sonra değişmeden çalışır — bekliyor

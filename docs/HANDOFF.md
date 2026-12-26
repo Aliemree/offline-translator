@@ -113,3 +113,9 @@ Son güncelleme: 2026-12-26 (Task 21). Bu dosya bağlam sıkıştırması veya y
 5. M7: güvenlik ve lisans kontrolü, tam kabul, imzalı APK, kullanım belgesi.
 6. Kullanıcı Tab A9 ile `docs/TEST_PLAN.md` listelerini yürütür; sonuçlar PROGRESS'e yazılır.
 7. Her adımda PROGRESS ve DECISIONS güncelle.
+
+## Osmanlıca kilometre taşı devri (2026-12-26, Task 22)
+- Durum: Osmanlıca Task 1–21 ve park edilmiş bulgular yerelde commit edildi; push yok. Task 22 turu ve çözünürlük ölçümü PROGRESS'te; 150 dpi kararı DECISIONS'ta.
+- Sonraki adım: tüm dal incelemesi, sonra tek push ve CI (`build`, APK boyut kapısı, `rust-host`, `htr-smoke`, `ota-smoke`, `emulator-tests`). Ardından M5–M7.
+- Açık: `OttomanNarrationTest` iki testi emülatör 5556'da kırmızı (düzeltmesiz derlemede de); 500 sayfa ölçümü; Tab A9 listesi (TEST_PLAN "Osmanlıca kilometre taşı"); paket yayınları kullanıcı onayında.
+- İlişki notları: hızlı eylemler tarayıcı dil seçimini kullanır; `scan` rotasına `kind`/`lang` argümanı M5–M7 Task 7 işidir (ROADMAP açık iş). `flatten_outline` başlıkları RTL döner. AIDL hizmeti `ota`'yı dışa açmaz. Ayarlar > Osmanlıca bölümü M6.1 ekran matrisine, alt alta görünüm ve anlam kartı da öyle; Osmanlıca lisans listesi (DECISIONS, Task 22) M7.4 envanterine girer.

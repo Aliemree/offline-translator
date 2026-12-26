@@ -69,9 +69,11 @@ object PageGeometry {
 
   /**
    * Bitmap size for the Ottoman recognizer: the page at [OTTOMAN_OCR_DPI] whatever the resolution
-   * of the page image, with the long edge held to [MAX_OCR_LONG_EDGE_PX]. The Arabic strip
-   * recognizer reads printed Ottoman pages best near this resolution; a 300 ppi scan drawn at its
-   * own resolution reads worse and needs about twice the memory.
+   * of the page image, with the long edge held to [MAX_OCR_LONG_EDGE_PX]. Both Ottoman recognizers
+   * (the Kraken pack and the Arabic strip fallback) read clean printed pages best near this
+   * resolution; at 200 dpi and above the measured clean pages read worse overall and take more
+   * time and memory. A line printed very faint (about 15 % contrast) gets no detector box below
+   * 200 dpi and is not shown; DECISIONS records the measurement and this accepted limit.
    */
   fun ottomanOcrRenderSize(size: PdfPageSize): PixelSize = capped(size, OTTOMAN_OCR_DPI / POINTS_PER_INCH)
 

@@ -41,3 +41,6 @@
   - [ ] Push + CI (`build`, APK boyut kapısı, `rust-host`, `htr-smoke`, `emulator-tests`) — bekliyor; APK boyut kapısı yerel ölçümde aşılıyor (HANDOFF).
   - [ ] Cihaz kabulü (TEST_PLAN, "TE Task 20" listesi) — bekliyor.
 Her aşamada plan, test sonuçları, gerçek cihazda test edilemeyen maddeler ve commit kanıtı kaydedilir.
+- [ ] OS: Osmanlıca okuma (algılama, üç katman, sözlük ve Kraken paketleri, anlatım, tarayıcı).
+  - [x] Kod ve yerel kanıt (Osmanlıca Task 1–22): birim, Robolectric, Rust host, emülatör 5556 turları (PROGRESS).
+  - [ ] Push + CI — bekliyor. Paket yayını — kullanıcı onayı bekliyor. Cihaz kabulü (TEST_PLAN "Osmanlıca kilometre taşı") — bekliyor.
