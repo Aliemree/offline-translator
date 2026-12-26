@@ -7,6 +7,10 @@ ENV PATH=$PATH:$ANDROID_SDK_ROOT/cmdline-tools/latest/bin:$ANDROID_SDK_ROOT/plat
 
 USER root
 
+# pkg-config and libfontconfig1-dev serve the host-side cargo builds of the
+# rust-host and htr-smoke jobs: translator-rs enables MuPDF's system-fonts
+# feature on non-Android targets, which links fontconfig through font-kit.
+# Android builds never enable that feature and do not link fontconfig.
 RUN apt-get update && \
     apt-get install -y \
         make \
@@ -15,6 +19,8 @@ RUN apt-get update && \
         cmake \
         ninja-build \
         libclang-dev \
+        pkg-config \
+        libfontconfig1-dev \
         rustup && \
     rm -rf /var/lib/apt/lists/*
 
