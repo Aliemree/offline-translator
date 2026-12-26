@@ -10,6 +10,7 @@ import dev.davidv.translator.library.data.BookSettingsEntity
 import dev.davidv.translator.library.data.PageTextDao
 import dev.davidv.translator.library.data.SegmentTranslationDao
 import dev.davidv.translator.library.ottoman.OttomanDetector
+import dev.davidv.translator.library.ottoman.OttomanLexicon
 import dev.davidv.translator.library.ottoman.OttomanPageReader
 import dev.davidv.translator.library.ottoman.OttomanPipelineText
 import dev.davidv.translator.library.ottoman.OttomanPrintedRecognizer
@@ -72,7 +73,8 @@ import java.util.concurrent.CopyOnWriteArrayList
  *
  * With [ottomanRecognizer] and [ottomanImageDir], pages of books in Ottoman Turkish go through the
  * text-layer gate and the Ottoman recognizer (see [PageTextSource]); the book's trust choice is
- * read from its settings. With [ottomanText] such a book's pipeline gives the sentences in the
+ * read from its settings. With [ottomanLexicon], the gate also checks the share of words the
+ * installed lexicon pack knows; without a pack it does not. With [ottomanText] such a book's pipeline gives the sentences in the
  * book's Ottoman layer instead of translations and never touches the translation cache.
  */
 class BookTextServices(
@@ -93,6 +95,7 @@ class BookTextServices(
   private val newCancelToken: () -> CancelToken = { CancelToken() },
   private val ottomanText: OttomanPipelineText? = null,
   unlocks: BookUnlocks? = null,
+  private val ottomanLexicon: OttomanLexicon? = null,
 ) {
   val documents = SharedDocuments(library::open)
 
@@ -488,6 +491,8 @@ class BookTextServices(
       trustTextLayer = { trustsTextLayer(bookId) },
       imageDir = imageDir,
       newCancelToken = newCancelToken,
+      // Asked on every gate check, so a lexicon pack installed or removed while the app runs counts at once.
+      lexiconHitRate = { ottomanLexicon?.installedHitRate() },
       // The printed recognizer answers without reading the catalog index for a pack size.
       ready =
         (recognizer as? OttomanPrintedRecognizer)?.let { printed -> { printed.isReady() } }

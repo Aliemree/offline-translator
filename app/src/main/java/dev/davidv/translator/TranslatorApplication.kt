@@ -695,6 +695,7 @@ class TranslatorApplication :
         ottomanImageDir = File(cache, "okumahane-tmp"),
         ottomanText = ottomanPipeline,
         unlocks = unlocks,
+        ottomanLexicon = ottomanLexicon,
       )
     val session =
       NarrationSession(

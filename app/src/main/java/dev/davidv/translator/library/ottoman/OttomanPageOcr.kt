@@ -19,7 +19,8 @@ import java.io.File
 /**
  * What the reader needs to read the pages of an Ottoman book: the printed Ottoman [recognizer],
  * the book's choice to [trustTextLayer] over the quality gate, the installed lexicon's hit rate
- * ([lexiconHitRate], null without a lexicon pack), a private folder for the page images the
+ * ([lexiconHitRate], asked on every gate check; it gives null while no lexicon pack is installed,
+ * and the gate then judges the layer by its letters alone), a private folder for the page images the
  * recognizer reads ([imageDir]) and a factory of native cancel tokens. [ready] tells whether the
  * recognizer can run; it is asked on every page and cache lookup, so it must be cheap.
  */
