@@ -84,7 +84,9 @@ class OttomanLexicon(
 
     override fun setUserLexicon(entries: List<UserLexEntry>) = engine.setUserLexicon(entries)
 
-    override val lexiconVersion: String = engine.lexiconVersion()
+    // The pack's content identity, not its data version: a rebuilt pack keeps the version string
+    // while its record ids move.
+    override val lexiconVersion: String = engine.lexiconId()
 
     override fun lookup(form: String): List<LexEntryView> = engine.lookup(form)
 

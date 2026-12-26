@@ -16,8 +16,10 @@ import uniffi.bindings.UserLexEntry
 
 /**
  * The transliteration engine as the reader uses it. In the app it wraps the native engine; tests
- * give a fake. [lexiconVersion] is empty while no lexicon pack is installed: words are then read by
- * the spelling rules and the user's own readings only.
+ * give a fake. [lexiconVersion] identifies the open lexicon pack by its content (data version and
+ * manifest digest), so two packs that share a version string still differ; it is empty while no
+ * lexicon pack is installed: words are then read by the spelling rules and the user's own readings
+ * only.
  */
 interface OtaSentences {
   fun sentence(

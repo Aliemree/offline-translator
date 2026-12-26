@@ -117,6 +117,14 @@ impl OtaEngine {
         self.lexicon.version().to_string()
     }
 
+    /// Identity of the open pack's content (see [`Lexicon::id`]): readings
+    /// and their record ids hold only for this id. Two packs with the same
+    /// data version but other files have different ids. Empty without a
+    /// pack.
+    pub fn lexicon_id(&self) -> String {
+        self.lexicon.id().to_string()
+    }
+
     /// Share of the non-empty `words` the pack or the user's entries can
     /// read (as a headword or a stem with suffixes); 0 when there are none.
     pub fn hit_rate(&self, words: Vec<String>) -> f32 {
@@ -143,6 +151,7 @@ impl OtaEngine {
 
 #[cfg(test)]
 mod tests {
+    use super::super::translit::{OtaLevel, OtaSource};
     use super::*;
 
     /// Without a pack the engine still reads every word by the spelling
@@ -262,6 +271,86 @@ mod tests {
                 "{line}: {s:?}"
             );
         }
+    }
+
+    /// Bare اول is "evvel" after an ablative (bundan evvel), a time word
+    /// (iki gün evvel, yarım saat evvel), "en" (en evvel) or a chapter word
+    /// (fasl-ı evvel), and before "emirde" (evvel emirde); elsewhere it
+    /// stays the demonstrative "ol" (Mecelle, held-out pages).
+    #[test]
+    fn rules_only_reads_evvel_by_its_context() {
+        let engine = OtaEngine::rules_only();
+        for (line, want) in [
+            ("ایسه ده ایران دخت چند كون اول پادشاهك", "evvel"),
+            ("بوندن اول", "evvel"),
+            ("ایکی کون اول کلدی", "evvel"),
+            ("هر شیدن اول", "evvel"),
+            ("بارم ساعت اول بالدن چیقمش", "evvel"),
+            ("برهفته اول ذهننده", "evvel"),
+            ("وهمان اک اول تصادف", "evvel"),
+            ("وحال ایسه اول امرده", "evvel"),
+            ("فصل اول", "evvel"),
+            ("بر عذر ایچون جائز اولان شی اول عذرك زوالیله باطل", "ol"),
+            ("بر شیئه مالك اولان كیمسه اول شیئك ضروریاتندن", "ol"),
+            ("ترتب ایدهجك حكم اول ایشدن مقصد نه ایسه", "ol"),
+            ("ایلیه‌ و اول امر و نهی محضا امر و نهی", "ol"),
+        ] {
+            let s = engine.sentence(line.to_string(), vec![], vec![], false);
+            let token = s.tokens.iter().find(|t| t.form == "اول").expect(line);
+            assert_eq!(
+                token.latin[token.chosen as usize].text, want,
+                "{line}: {s:?}"
+            );
+            assert_eq!(token.level, OtaLevel::Check, "{line}");
+            let other = if want == "ol" { "evvel" } else { "ol" };
+            assert!(token.latin.iter().any(|c| c.text == other), "{line}");
+        }
+    }
+
+    /// Without a pack a suffix analysis that breaks Turkish sound rules is
+    /// no reading: a buffer-y suffix after a consonant (سنیه "senye",
+    /// بریه "birye") or two vowels meeting at a joint (علیه "Ali'e",
+    /// اویله "oula"). The word stays a letter-rule guess.
+    #[test]
+    fn rules_only_drops_analyses_that_break_the_suffix_joint() {
+        let engine = OtaEngine::rules_only();
+        for (word, wrong) in [
+            ("سنیه", "senye"),
+            ("بریه", "birye"),
+            ("علیه", "Ali'e"),
+            ("اویله", "oula"),
+            ("اویلهمی", "oulamı"),
+        ] {
+            let s = engine.sentence(format!("کتاب {word}"), vec![], vec![], false);
+            let token = &s.tokens[1];
+            assert_eq!(
+                (token.source, token.level),
+                (OtaSource::Rule, OtaLevel::Guess),
+                "{word}: {s:?}"
+            );
+            assert!(token.latin.iter().all(|c| c.text != wrong), "{word}: {s:?}");
+        }
+        // A buffer letter after a vowel is the joint Turkish wants.
+        let s = engine.sentence("کتاب نهیه".to_string(), vec![], vec![], false);
+        let token = &s.tokens[1];
+        assert_eq!(token.latin[token.chosen as usize].text, "neye", "{s:?}");
+    }
+
+    /// A name read as the stem of a short suffixed word (علی "Ali" in علیم
+    /// alîm) is a guess: the letter reading leads, the analysis stays on
+    /// offer.
+    #[test]
+    fn rules_only_name_stem_with_a_suffix_is_a_guess() {
+        let engine = OtaEngine::rules_only();
+        let s = engine.sentence("کتاب علیم".to_string(), vec![], vec![], false);
+        let token = &s.tokens[1];
+        assert_eq!(
+            (token.source, token.level),
+            (OtaSource::Rule, OtaLevel::Guess),
+            "{s:?}"
+        );
+        assert_ne!(token.latin[token.chosen as usize].text, "Ali'm", "{s:?}");
+        assert!(token.latin.iter().any(|c| c.text == "Ali'm"), "{s:?}");
     }
 
     /// The user's own entries are read without a pack too.

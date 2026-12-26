@@ -221,6 +221,10 @@ pub struct ManifestInput {
 /// An open lexicon pack.
 pub struct Lexicon {
     version: String,
+    /// The data version and the SHA-256 of `manifest.json`, which lists
+    /// every file's digest: two packs with other contents have other ids
+    /// whatever their version says. Empty without a pack.
+    id: String,
     sources: Vec<String>,
     records: Vec<LexRecord>,
     forms: Map<Vec<u8>>,
@@ -246,6 +250,7 @@ impl Lexicon {
     pub fn empty() -> Lexicon {
         Lexicon {
             version: String::new(),
+            id: String::new(),
             sources: Vec::new(),
             records: Vec::new(),
             forms: Map::default(),
@@ -297,6 +302,7 @@ impl Lexicon {
             + heap_block(forms.as_fst().as_bytes().len());
         Ok(Lexicon {
             version: String::new(),
+            id: String::new(),
             sources,
             records,
             forms,
@@ -372,6 +378,14 @@ impl Lexicon {
         &self.version
     }
 
+    /// Identity of the pack's content: its data version and the digest of
+    /// its manifest, which [`Lexicon::open`] checked every file against.
+    /// Record ids are positions in `records.bin`, so they name the same
+    /// records only within one id. Empty without a pack.
+    pub fn id(&self) -> &str {
+        &self.id
+    }
+
     /// The language model of the pack, when the manifest lists
     /// `langid.bin`. It was parsed from the same bytes whose digest
     /// [`Lexicon::open`] checked.
@@ -434,6 +448,7 @@ fn open_with_limit(dir: &Path, limit: usize) -> Result<Lexicon, OtaError> {
         .and_then(serde_json::Value::as_str)
         .ok_or_else(|| corrupt("manifest.json has no version"))?
         .to_string();
+    let id = format!("{version}+{}", sha256_hex(&manifest_bytes));
     let sources = manifest
         .get("sources")
         .and_then(serde_json::Value::as_array)
@@ -555,12 +570,14 @@ fn open_with_limit(dir: &Path, limit: usize) -> Result<Lexicon, OtaError> {
         + suffix_bytes
         + vec_heap(&sources)
         + heap_block(version.capacity())
+        + heap_block(id.capacity())
         + langid.as_ref().map_or(0, |m| heap_block(m.memory_bytes()));
     if memory_bytes > limit {
         return Err(too_big());
     }
     Ok(Lexicon {
         version,
+        id,
         sources,
         records,
         forms,
@@ -2103,6 +2120,29 @@ mod tests {
             Lexicon::open(&t.0),
             Err(OtaError::PackCorrupt { .. })
         ));
+    }
+
+    /// Two packs with the same data version but records in another order
+    /// have different ids, so a record id read with one never names a
+    /// record of the other; the same pack opened twice keeps its id, and
+    /// a lexicon without a pack has none.
+    #[test]
+    fn id_names_the_pack_content_not_its_version() {
+        let (entries, phrases) = sample();
+        let a = TempDir::new("id-a");
+        write_pack(&entries, &phrases, &suffixes(), &manifest(), &a.0).unwrap();
+        let mut swapped = entries.clone();
+        swapped.swap(0, 2);
+        let b = TempDir::new("id-b");
+        write_pack(&swapped, &phrases, &suffixes(), &manifest(), &b.0).unwrap();
+        let (la, lb) = (Lexicon::open(&a.0).unwrap(), Lexicon::open(&b.0).unwrap());
+        assert_eq!(la.version(), lb.version());
+        assert_ne!(la.records("قلم"), lb.records("قلم"));
+        assert_ne!(la.id(), lb.id());
+        assert!(la.id().starts_with("test-1+"), "{}", la.id());
+        assert_eq!(Lexicon::open(&a.0).unwrap().id(), la.id());
+        assert_eq!(Lexicon::builtin().id(), "");
+        assert_eq!(Lexicon::empty().id(), "");
     }
 
     #[test]

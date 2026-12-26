@@ -147,6 +147,10 @@ pub type UserLexicon = BTreeMap<String, UserLexEntry>;
 pub const CLOSED_CLASS_SOURCE: &str = "OkumaHane closed-class list";
 
 const MAX_CANDIDATES: usize = 4;
+/// A stem of at most this many key letters, or one more before a
+/// one-letter suffix, is short: a name read as such a stem (علی "Ali" in
+/// علیم alîm) is more often a different word than an inflected name.
+const SHORT_STEM_LETTERS: usize = 2;
 /// Best share a headword reading needs to be OK without a look.
 const OK_SHARE: f32 = 0.75;
 /// Score factor of a reading with an added izafet ending.
@@ -908,6 +912,36 @@ fn read_word(lex: &Lexicon, d: &mut Draft) {
             && texts[0].stem_level == OtaLevel::Ok
             && !texts[0].one_letter
             && !texts[0].doubtful;
+        let short = texts[0].stem_letters <= SHORT_STEM_LETTERS
+            || (texts[0].stem_letters == SHORT_STEM_LETTERS + 1 && texts[0].one_letter);
+        if !ok && short && capitalised(&texts[0].stem) {
+            // A short name stem with a suffix (علیم "Ali'm") is a guess: the
+            // letter reading leads and the analyses stay as options.
+            if let Some(rule) = rule_readings(&d.surface).into_iter().next() {
+                let mut cands = vec![plain(rule.clone(), 1.0)];
+                for a in texts
+                    .iter()
+                    .filter(|a| a.text != rule)
+                    .take(MAX_CANDIDATES - 1)
+                {
+                    cands.push(Cand {
+                        c: OtaCandidate {
+                            text: a.text.clone(),
+                            score: 0.0,
+                            stem: Some(a.stem.clone()),
+                            suffixes: a.suffixes.clone(),
+                            lex_id: a.lex_id,
+                        },
+                        unverified: false,
+                        trusted: true,
+                        closed: false,
+                        reading: 0,
+                    });
+                }
+                d.set(OtaSource::Rule, OtaLevel::Guess, cands);
+                return;
+            }
+        }
         let all: Vec<String> = texts.iter().map(|a| a.text.clone()).collect();
         let rule = (!ok)
             .then(|| rule_readings(&d.surface).into_iter().next())
@@ -1181,6 +1215,41 @@ const BER_BEFORE: [&str; 7] = ["موجب", "وجه", "قرار", "طرف", "با
 /// alâ hidde), as pack keys; a word with the article ال counts too.
 const ALA_BEFORE: [&str; 6] = ["ذلک", "هذا", "خلاف", "حده", "وجه", "ما"];
 
+/// Words after which bare اول is "evvel", as pack keys: time words (iki gün
+/// evvel, yarım saat evvel, biraz evvel, also written with بر: برکون), en
+/// (en evvel) and chapter words (fasl-ı evvel, bâb-ı evvel).
+const EVVEL_AFTER: [&str; 15] = [
+    "کون",
+    "ساعت",
+    "سنه",
+    "هفته",
+    "آی",
+    "ییل",
+    "دقیقه",
+    "زمان",
+    "مدت",
+    "براز",
+    "چوق",
+    "اک",
+    "الک",
+    "فصل",
+    "باب",
+];
+
+/// Whether bare اول between `prev` and `next` (pack keys) is "evvel": after
+/// an ablative (bundan evvel, vaktinden evvel), after an [`EVVEL_AFTER`]
+/// word, or before امرده (evvel emirde). Elsewhere it is the demonstrative
+/// "ol" (ol kimse, ol mal).
+fn evvel_context(prev: Option<&str>, next: Option<&str>) -> bool {
+    let after = prev.is_some_and(|p| {
+        (p.chars().count() >= 3 && (p.ends_with("دن") || p.ends_with("تن")))
+            || EVVEL_AFTER.contains(&p)
+            || p.strip_prefix("بر")
+                .is_some_and(|u| EVVEL_AFTER.contains(&u))
+    });
+    after || next == Some("امرده")
+}
+
 /// Moves the candidate with `text` to the chosen place, trading scores
 /// with the candidate there; the token becomes CHECK. Nothing moves when
 /// no candidate has `text`.
@@ -1293,6 +1362,14 @@ fn mark_context_homographs(lex: &Lexicon, drafts: &mut [Draft]) {
                 "ben"
             }),
             "بر" if next_key.as_deref().is_some_and(|k| BER_BEFORE.contains(&k)) => Some("ber"),
+            "اول"
+                if evvel_context(
+                    prev.map(|d| pack_key(&d.surface)).as_deref(),
+                    next_key.as_deref(),
+                ) =>
+            {
+                Some("evvel")
+            }
             "علی" => {
                 let after_bina = prev.is_some_and(|d| pack_key(&d.surface).starts_with("بنا"));
                 let ala_next = next.is_some_and(|d| arabic_article(lex, d))
@@ -1621,6 +1698,7 @@ pub(super) fn analyses<'a>(lex: &'a Lexicon, key: &str, gaf: &[bool]) -> Vec<Ana
                     let mut text = stem_shown.clone();
                     text.push_str(joint);
                     let mut forms = Vec::new();
+                    let mut fits = true;
                     for s in chain {
                         // The apostrophe joint is no sound: the first suffix
                         // follows the stem's last letter.
@@ -1630,11 +1708,15 @@ pub(super) fn analyses<'a>(lex: &'a Lexicon, key: &str, gaf: &[bool]) -> Vec<Ana
                             text.as_str()
                         };
                         let form = pick_form(s, vowel, before);
+                        fits &= joint_fits(s, &form, before);
                         text.push_str(&form);
                         if form.chars().any(is_latin_vowel) {
                             vowel = Vowel::of(&form, Harmony::Unknown);
                         }
                         forms.push(form);
+                    }
+                    if !fits {
+                        continue;
                     }
                     out.push(Analysis {
                         stem_letters: cut,
@@ -1707,6 +1789,23 @@ fn stem_forms(
             single.pop();
             vec![(single.into_iter().collect(), "", true), written]
         }
+    }
+}
+
+/// Whether `form` of `suffix` may follow `before` at a suffix joint. Turkish
+/// lets no two vowels meet there (after a vowel the spelling shows a buffer
+/// letter: سی, یی, نه), and a suffix whose every form starts with the
+/// buffer y (یه, یی) follows a vowel only. The enclitics ایله and کی, which
+/// keep their own vowel, are not suffixes in this sense.
+fn joint_fits(suffix: &Suffix, form: &str, before: &str) -> bool {
+    if suffix.harmony == SuffixHarmony::None {
+        return true;
+    }
+    let after_vowel = before.chars().last().is_some_and(is_latin_vowel);
+    if after_vowel {
+        !form.chars().next().is_some_and(is_latin_vowel)
+    } else {
+        !suffix.latin.iter().all(|f| f.starts_with('y'))
     }
 }
 
@@ -3321,6 +3420,8 @@ mod tests {
     fn engine_reports_version_and_hit_rate() {
         let (_p, e) = engine();
         assert_eq!(e.lexicon_version(), "test-1");
+        assert!(e.lexicon_id().starts_with("test-1+"), "{}", e.lexicon_id());
+        assert_eq!(OtaEngine::rules_only().lexicon_id(), "");
         let words = ["کتاب", "کتابلر", "قورتلش", "قلم"]
             .map(String::from)
             .to_vec();
