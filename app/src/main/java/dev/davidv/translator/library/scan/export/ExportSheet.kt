@@ -148,7 +148,7 @@ fun ExportSheet(
   }
 
   // The session is gone or finished: the editor below has nothing to show.
-  val closed = state.loaded && !state.draft && (state.progress is ExportProgress.Done || state.missing)
+  val closed = state.loaded && !state.draft && (state.shownResult() != null || state.missing)
   val back = if (closed) onFinished else onBack
   BackHandler(enabled = closed, onBack = onFinished)
 
@@ -157,7 +157,8 @@ fun ExportSheet(
     // The main action stays in reach below the options, however far they scroll.
     bottomBar = {
       val progress = state.progress
-      if (state.loaded && !state.missing && (progress == null || progress is ExportProgress.Failed)) {
+      val options = state.shownResult() == null && (progress == null || progress is ExportProgress.Failed)
+      if (state.loaded && !state.missing && options) {
         Surface(tonalElevation = 3.dp) {
           Box(Modifier.fillMaxWidth().navigationBarsPadding(), contentAlignment = Alignment.Center) {
             Button(
@@ -202,11 +203,15 @@ fun ExportSheet(
           FailureNote(ExportFailure.SESSION_GONE)
           return@Column
         }
-        when (val progress = state.progress) {
-          is ExportProgress.Page -> Running(progress, onCancel = viewModel::cancel)
-          is ExportProgress.Done ->
+        val progress = state.progress
+        val shown = state.shownResult()
+        when {
+          progress is ExportProgress.Page -> Running(progress, onCancel = viewModel::cancel)
+          shown != null -> {
+            // A stopped or failed reading of the book's pages keeps the book's result on screen.
+            if (progress is ExportProgress.Failed && progress.reason != ExportFailure.CANCELLED) FailureNote(progress.reason)
             Finished(
-              result = progress.result,
+              result = shown,
               title = viewModel.finishedTitle(),
               onOpenBook = onOpenBook,
               onSave = { saveLauncher.launch(ExportViewModel.shareFileName(viewModel.finishedTitle())) },
@@ -219,12 +224,14 @@ fun ExportSheet(
                 onReview != null &&
                   state.sessionKept != null &&
                   state.kind == ScanKind.HANDWRITING &&
-                  progress.result.searchablePages > 0,
+                  shown.searchablePages > 0,
               onReview = onReview.takeIf { state.sessionKept == true },
               packState = state,
               onRepairPack = viewModel::repairRecognitionPack,
+              onRecognizeAgain = if (state.canRecognizeAgain(shown)) viewModel::recognizeAgain else null,
             )
-          is ExportProgress.Failed, null -> {
+          }
+          else -> {
             if (state.interrupted && state.draft) InterruptedNote()
             if (progress is ExportProgress.Failed && progress.reason != ExportFailure.CANCELLED) {
               FailureNote(progress.reason)
@@ -451,7 +458,7 @@ private fun PdfTypeChoice(
  * A recognition pack offer: [note], then the download's progress or a button ([action], or "Try
  * again" after a failed download) with the size [bytes] (0 when unknown). A failed download and a
  * pack missing from the download list each stay on screen with what to do, until a new download
- * starts.
+ * starts. [done], when set, replaces the button once the download ended: the pack is in place.
  */
 @Composable
 private fun PackOffer(
@@ -460,6 +467,7 @@ private fun PackOffer(
   bytes: Long,
   state: ExportUiState,
   onDownload: () -> Unit,
+  done: Int? = null,
 ) {
   val context = LocalContext.current
   val progress = state.packProgress
@@ -471,6 +479,17 @@ private fun PackOffer(
       Text(stringResource(note), style = MaterialTheme.typography.bodyMedium)
       if (progress != null) {
         LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth().testTag("export-pack-progress"))
+        return@Column
+      }
+      if (done != null && !state.packFailed) {
+        Row(
+          verticalAlignment = Alignment.CenterVertically,
+          modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }.testTag("export-pack-done"),
+        ) {
+          Icon(painterResource(R.drawable.check), contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+          Spacer(Modifier.width(8.dp))
+          Text(stringResource(done), style = MaterialTheme.typography.bodyMedium)
+        }
         return@Column
       }
       val problem =
@@ -614,6 +633,7 @@ private fun Finished(
   onReview: (() -> Unit)? = null,
   packState: ExportUiState? = null,
   onRepairPack: () -> Unit = {},
+  onRecognizeAgain: (() -> Unit)? = null,
 ) {
   Card(
     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
@@ -657,22 +677,53 @@ private fun Finished(
       }
     }
   }
-  if (result.failedPages > 0 && !result.modelFailed) {
-    Text(
-      stringResource(R.string.scan_recognition_failed_retry_note),
-      style = MaterialTheme.typography.bodyMedium,
-      modifier = Modifier.testTag("export-recognition-retry-note"),
-    )
-  }
-  // Only a model error makes a new download of the pack worth its data.
-  if (result.failedPages > 0 && result.modelFailed && packState != null) {
-    PackOffer(
-      note = R.string.scan_pack_damaged_note,
-      action = R.string.scan_pack_redownload,
-      bytes = 0,
-      state = packState,
-      onDownload = onRepairPack,
-    )
+  if (result.failedPages > 0) {
+    // What to do next is what this screen offers: a new PDF of a draft, or a new reading of the
+    // failed pages into the library book while its scan is kept.
+    val retry =
+      when {
+        onAgain != null -> FailureRetry.NEW_PDF
+        onRecognizeAgain != null -> FailureRetry.RECOGNIZE
+        else -> null
+      }
+    // Only a model error makes a new download of the pack worth its data.
+    if (result.failure == RecognitionFailure.PACK && packState != null) {
+      PackOffer(
+        note =
+          when (retry) {
+            FailureRetry.NEW_PDF -> R.string.scan_pack_damaged_note
+            FailureRetry.RECOGNIZE -> R.string.scan_pack_damaged_note_book
+            null -> R.string.scan_pack_damaged_note_only
+          },
+        action = R.string.scan_pack_redownload,
+        bytes = 0,
+        state = packState,
+        onDownload = onRepairPack,
+        done = R.string.scan_pack_repaired.takeIf { packState.packRepair == PackRepair.DONE },
+      )
+    } else if (retry != null) {
+      val image = result.failure == RecognitionFailure.IMAGE
+      val note =
+        when (retry) {
+          FailureRetry.NEW_PDF -> if (image) R.string.scan_page_image_unreadable_note else R.string.scan_recognition_failed_retry_note
+          FailureRetry.RECOGNIZE -> if (image) R.string.scan_page_image_unreadable_note_book else R.string.scan_recognition_failed_retry_note_book
+        }
+      Text(stringResource(note), style = MaterialTheme.typography.bodyMedium, modifier = Modifier.testTag("export-recognition-retry-note"))
+    }
+    if (retry == null && result.bookId != null && packState?.sessionKept == false) {
+      Text(
+        stringResource(R.string.scan_recognition_cannot_retry),
+        style = MaterialTheme.typography.bodyMedium,
+        modifier = Modifier.testTag("export-recognition-cannot-retry"),
+      )
+    }
+    onRecognizeAgain?.let { recognize ->
+      OutlinedButton(onClick = recognize, modifier = Modifier.fillMaxWidth().heightIn(min = MIN_TOUCH).testTag("export-recognize-again")) {
+        Icon(painterResource(R.drawable.refresh), contentDescription = null)
+        Spacer(Modifier.width(8.dp))
+        Text(stringResource(R.string.scan_recognize_again))
+      }
+    }
   }
   result.bookId?.let { bookId ->
     Button(onClick = { onOpenBook(bookId) }, modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).testTag("export-open-book")) {
@@ -725,6 +776,9 @@ private fun Finished(
     }
   }
 }
+
+/** The retry the finished card offers for pages whose recognition failed. */
+private enum class FailureRetry { NEW_PDF, RECOGNIZE }
 
 /** This draft's last export was cut off when the app's process ended; its pages are unchanged. */
 @Composable

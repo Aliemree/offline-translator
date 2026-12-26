@@ -14,6 +14,8 @@ import dev.davidv.translator.library.data.OkumaHaneDatabase
 import dev.davidv.translator.library.scan.files.MetadataStripper
 import dev.davidv.translator.library.scan.recognize.Availability
 import dev.davidv.translator.library.scan.recognize.PackDownload
+import dev.davidv.translator.library.scan.recognize.PageRecognizer
+import dev.davidv.translator.library.scan.recognize.ProcessedPage
 import dev.davidv.translator.library.scan.recognize.RecognitionPacks
 import dev.davidv.translator.library.scan.session.AddPageResult
 import dev.davidv.translator.library.scan.session.ScanKind
@@ -45,6 +47,15 @@ import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import uniffi.bindings.CancelToken
+import uniffi.bindings.RecognizedLine
+import uniffi.bindings.RecognizedPage
+import uniffi.bindings.RecognizedWord
+import uniffi.bindings.ScanException
+import uniffi.bindings.TextDirection
+import uniffi.bindings.WordLevel
+import uniffi.translator_align.DocumentPoint
+import uniffi.translator_align.DocumentQuad
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
@@ -241,6 +252,107 @@ class ExportRecognitionPacksTest {
 
     assertEquals(1, packs.repairs.get())
     assertFalse(vm.state.value.packNotListed)
+  }
+
+  @Test
+  fun repairResultIsShownOnceItsDownloadEnds() {
+    packs.available = Availability.Ready
+    val vm = viewModel(session())
+    waitFor { vm.state.value.recognition == Availability.Ready }
+
+    vm.repairRecognitionPack()
+    assertEquals(PackRepair.QUEUED, vm.state.value.packRepair)
+    // A state from before the repair started does not end it.
+    packs.downloading.value = PackDownload(failed = false)
+    testScope.testScheduler.runCurrent()
+    assertEquals(PackRepair.QUEUED, vm.state.value.packRepair)
+
+    packs.downloading.value = PackDownload(progress = 0.4f)
+    waitFor { vm.state.value.packRepair == PackRepair.RUNNING }
+    packs.downloading.value = PackDownload()
+    waitFor { vm.state.value.packRepair == PackRepair.DONE }
+  }
+
+  @Test
+  fun failedRepairIsNotShownAsDone() {
+    packs.available = Availability.Ready
+    val vm = viewModel(session())
+    waitFor { vm.state.value.recognition == Availability.Ready }
+
+    vm.repairRecognitionPack()
+    packs.downloading.value = PackDownload(progress = 0.4f)
+    waitFor { vm.state.value.packRepair == PackRepair.RUNNING }
+    packs.downloading.value = PackDownload(failed = true)
+    waitFor { vm.state.value.packFailed }
+    assertEquals(PackRepair.NONE, vm.state.value.packRepair)
+  }
+
+  /** Reads every page; page 0 fails with an engine error while [failing] is set. */
+  private class FlakyRecognizer : PageRecognizer {
+    @Volatile var failing = true
+    val calls = AtomicInteger()
+    override val id = "flaky"
+    override val version = "1"
+
+    override fun availability(): Availability = Availability.Ready
+
+    override suspend fun recognize(
+      page: ProcessedPage,
+      cancel: CancelToken,
+    ): RecognizedPage {
+      calls.incrementAndGet()
+      if (failing) throw ScanException.Engine("scripted engine failure")
+      val quad = DocumentQuad(DocumentPoint(10f, 20f), DocumentPoint(60f, 20f), DocumentPoint(60f, 32f), DocumentPoint(10f, 32f))
+      val words = listOf(RecognizedWord("Bugün", quad, 0.9f, WordLevel.OK), RecognizedWord("sabah", quad, 0.9f, WordLevel.OK))
+      val line = RecognizedLine(words, TextDirection.LTR, "latin", 0.9f, quad)
+      return RecognizedPage(id, version, page.width.toUInt(), page.height.toUInt(), listOf(line))
+    }
+  }
+
+  @Test
+  fun failedPagesOfALibraryBookAreRecognizedAgainFromTheResult() {
+    packs.available = Availability.Ready
+    val flaky = FlakyRecognizer()
+    val library = LibraryRepository(tmp.newFolder("books2"), db, PlaceholderOpener(), clock = { 2_000L })
+    runner =
+      ScanExportRunner(
+        ScanExporter(repo, library, engine, HeavyWorkQueue(), repo.files, clock = { 1_766_500_000_000L }, recognizers = { flaky }),
+        appScope,
+      )
+    val id = session()
+    val vm = viewModel(id)
+    waitFor { vm.state.value.recognition == Availability.Ready && vm.state.value.pageCount == 1 }
+
+    // The default options: into the library, originals not kept.
+    vm.start()
+    waitFor { vm.state.value.progress is ExportProgress.Done }
+    val first = (vm.state.value.progress as ExportProgress.Done).result
+    assertEquals(1, first.failedPages)
+    assertEquals(RecognitionFailure.ENGINE, first.failure)
+    // The book is in the library and the scan stays for another reading.
+    waitFor { vm.state.value.sessionKept == true && !vm.state.value.draft }
+    assertTrue(vm.state.value.canRecognizeAgain(first))
+
+    flaky.failing = false
+    vm.recognizeAgain()
+    waitFor { (vm.state.value.progress as? ExportProgress.Done)?.result?.failedPages == 0 }
+    val again = (vm.state.value.progress as ExportProgress.Done).result
+    assertEquals(first.bookId, again.bookId)
+    assertEquals(1, again.searchablePages)
+    assertNull(again.failure)
+    assertEquals(2, flaky.calls.get())
+    assertFalse(vm.state.value.canRecognizeAgain(again))
+  }
+
+  @Test
+  fun stoppedRecognitionKeepsTheLastResultOnScreen() {
+    val done = ExportResult("book", File("x.pdf"), 2, 1, alreadyInLibrary = false, failedPages = 1, failure = RecognitionFailure.ENGINE)
+    val cancelled = ExportProgress.Failed(ExportFailure.CANCELLED)
+    val stopped = ExportUiState(draft = false, sessionKept = true, lastResult = done, progress = cancelled)
+    assertEquals(done, stopped.shownResult())
+    // A draft goes back to its options instead.
+    assertNull(stopped.copy(draft = true).shownResult())
+    assertEquals(done, ExportUiState(progress = ExportProgress.Done(done)).shownResult())
   }
 
   @Test

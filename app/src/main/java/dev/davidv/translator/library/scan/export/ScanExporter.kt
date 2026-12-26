@@ -173,9 +173,10 @@ class ScanExporter(
   /**
    * Writes the book of finished session [sessionId] again from its originals and (reviewed)
    * recognition, with the preset, page modes and appended originals its origin data records, and
-   * replaces the book's file in place. Pages the user reviewed are marked verified. Nothing is
-   * recognized again: a page keeps the words stored with it. Fails with
-   * [ExportFailure.SESSION_GONE] when the session has no book any more.
+   * replaces the book's file in place. Pages the user reviewed are marked verified. A page whose
+   * recognition failed ([RecognitionStatus.FAILED]) is read again; every other page keeps the
+   * words stored with it. Fails with [ExportFailure.SESSION_GONE] when the session has no book any
+   * more.
    */
   fun rewrite(sessionId: String): Flow<ExportProgress> =
     flow {
@@ -261,9 +262,9 @@ class ScanExporter(
 
   /**
    * One export of one session; [cleanUp] undoes everything it wrote. With [target] it is a rewrite
-   * of that book: the session is finished, so pages are neither changed nor recognized, processed
-   * images missing from the session are made in [rewriteDir] and deleted afterwards, and the PDF
-   * replaces the book's file.
+   * of that book: the session is finished, so pages are not changed and only pages whose
+   * recognition failed are recognized, processed images missing from the session are made in
+   * [rewriteDir] and deleted afterwards, and the PDF replaces the book's file.
    */
   private inner class Run(
     private val session: ScanSessionEntity,
@@ -323,7 +324,7 @@ class ScanExporter(
     ): ExportProgress {
       withContext(NonCancellable) { output.delete() }
       val cancel = engine.newCancelToken().also { token = it }
-      val recognizer = if (target == null) recognizers(session.scanKind) else null
+      val recognizer = recognizers(session.scanKind)
       val text = textPages(pages)
       run {
         val pdf =
@@ -333,7 +334,7 @@ class ScanExporter(
         var unsearchable = 0
         var searchable = 0
         var failed = 0
-        var modelFailed = false
+        var failure: RecognitionFailure? = null
         val written = ArrayList<PdfPageMeta>(total)
         var used: RecognizedPage? = null
         for (index in 0 until total) {
@@ -342,11 +343,13 @@ class ScanExporter(
           var recognized: RecognizedPage? = null
           var status = RecognitionStatus.NONE
           if (wanted != PdfPageMode.IMAGE) {
-            val outcome = recognition(page, index, total, collector, recognizer, cancel)
+            // A rewrite reads only the pages whose recognition failed; the others keep their words.
+            val reader = recognizer.takeIf { target == null || page.recognitionStatus == RecognitionStatus.FAILED.name }
+            val outcome = recognition(page, index, total, collector, reader, cancel)
             page = outcome.page
             recognized = outcome.recognized
             status = outcome.status
-            if (outcome.modelError) modelFailed = true
+            failure = RecognitionFailure.first(failure, outcome.failure)
           }
           pages[index] = page
           val review = ReviewState.entries.firstOrNull { it.name == page.reviewState } ?: ReviewState.NOT_REVIEWED
@@ -441,8 +444,8 @@ class ScanExporter(
               origin,
             )
           } else {
-            deliver(total, unsearchable, searchable, stamp, origin)
-          }.withFailedPages(failed, modelFailed)
+            deliver(total, unsearchable, searchable, stamp, origin, keepScan = failed > 0)
+          }.withFailedPages(failed, failure)
         Log.i(TAG, "Scan export of $total pages ($searchable with text, $unsearchable without) took ${clock() - started} ms")
         return result
       }
@@ -527,7 +530,8 @@ class ScanExporter(
         }
       }
       if (recognizer == null) {
-        // A rewrite reads no page again; a page without a stored recognition stays a picture.
+        // No recognizer, or a rewrite of a page that did not fail: without a stored recognition
+        // the page stays a picture.
         return Recognition(page, null, RecognitionStatus.NONE)
       }
       when (availability) {
@@ -555,7 +559,7 @@ class ScanExporter(
             record(page, null, RecognitionStatus.FAILED),
             null,
             RecognitionStatus.FAILED,
-            modelError = e is ScanException.Model,
+            failure = RecognitionFailure.of(e),
           )
         }
       val status = if (PdfModeRule.hasWritableWords(recognized)) RecognitionStatus.DONE else RecognitionStatus.NO_TEXT
@@ -589,7 +593,9 @@ class ScanExporter(
     /**
      * Adds the file to the library and finishes the session, or leaves it as a draft with the file.
      * Nothing here is cancelled: the import and the session's end run as one step, so a book that
-     * reaches the library is always reported as done.
+     * reaches the library is always reported as done. With [keepScan] the finished session keeps its
+     * pages and originals even when the user did not ask to keep them, so pages whose recognition
+     * failed can be read again into the book ([rewrite]).
      */
     private suspend fun deliver(
       total: Int,
@@ -597,6 +603,7 @@ class ScanExporter(
       searchable: Int,
       stamp: List<String>,
       origin: ScanOriginMeta,
+      keepScan: Boolean,
     ): ExportProgress {
       val done = { bookId: String?, pdf: File, already: Boolean ->
         ExportProgress.Done(
@@ -615,12 +622,12 @@ class ScanExporter(
         // restored draft the new PDF becomes a book of its own.
         library.scanBook(session.id)?.takeIf { madeFrom(it, stamp) }?.let { earlier ->
           output.delete()
-          finish(earlier.id)
+          finish(earlier.id, keepScan)
           return@withContext done(earlier.id, library.bookFile(earlier), true)
         }
         when (val imported = library.importScan(output, options.title, bookOrigin, origin.encode())) {
           is ImportResult.Imported -> {
-            finish(imported.bookId)
+            finish(imported.bookId, keepScan)
             val book = library.book(imported.bookId)
             val pdf = book?.let(library::bookFile) ?: output
             done(imported.bookId, pdf, false)
@@ -676,13 +683,17 @@ class ScanExporter(
     }
 
     /**
-     * Ends the session with its book [bookId]. The book is in the library already, so a failure
-     * here is logged and the export still counts as done: a session left `EXPORTING` returns to a
-     * draft at the next start, and its next export finds this book ([LibraryRepository.scanBook]).
+     * Ends the session with its book [bookId], keeping its pages when the user asked to or
+     * [keepScan] says so. The book is in the library already, so a failure here is logged and the
+     * export still counts as done: a session left `EXPORTING` returns to a draft at the next start,
+     * and its next export finds this book ([LibraryRepository.scanBook]).
      */
-    private suspend fun finish(bookId: String) {
+    private suspend fun finish(
+      bookId: String,
+      keepScan: Boolean,
+    ) {
       try {
-        repo.finishSession(session.id, bookId, options.keepOriginals)
+        repo.finishSession(session.id, bookId, options.keepOriginals || keepScan)
       } catch (e: Exception) {
         Log.w(TAG, "Finishing the scan session failed: ${e.javaClass.simpleName}")
       }
@@ -879,14 +890,14 @@ private class PreparedText(
 private fun pdfPageTotal(written: List<PdfPageMeta>): Int = written.sumOf { it.textPages + if (it.appendedOriginal) 1 else 0 }
 
 /**
- * A page row with the recognition the export uses for it. [modelError] says that a
- * [RecognitionStatus.FAILED] page failed while loading or running a model.
+ * A page row with the recognition the export uses for it. [failure] is why a
+ * [RecognitionStatus.FAILED] page failed.
  */
 private class Recognition(
   val page: ScanPageEntity,
   val recognized: RecognizedPage?,
   val status: RecognitionStatus,
-  val modelError: Boolean = false,
+  val failure: RecognitionFailure? = null,
 )
 
 /** Writes [text] to [file] through a `.part` file that is synced and renamed, so [file] is whole or absent. */
@@ -916,14 +927,14 @@ private fun imageSize(file: File): Pair<Int, Int> {
 
 /**
  * [this] with [failed] pages whose recognition ended with an error, when it is a finished export;
- * [modelFailed] says that a model error was among them.
+ * [failure] is the cause told for them.
  */
 private fun ExportProgress.withFailedPages(
   failed: Int,
-  modelFailed: Boolean,
+  failure: RecognitionFailure?,
 ): ExportProgress =
   if (this is ExportProgress.Done && failed > 0) {
-    copy(result = result.copy(failedPages = failed, modelFailed = modelFailed))
+    copy(result = result.copy(failedPages = failed, failure = failure))
   } else {
     this
   }

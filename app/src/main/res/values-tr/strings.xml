@@ -890,6 +890,14 @@
     <string name="scan_pack_damaged_note">Metin tanıma paketi bozulmuş olabilir. Paketi yeniden indirin, sonra PDF\'i yeniden yapın.</string>
     <string name="scan_pack_redownload">Paketi yeniden indir</string>
     <string name="scan_recognition_failed_retry_note">Cihazın belleği yetmemiş olabilir. Açık olan başka uygulamaları kapatıp PDF\'i yeniden yapın.</string>
+    <string name="scan_recognition_failed_retry_note_book">Cihazın belleği yetmemiş olabilir. Açık olan başka uygulamaları kapatın, sonra Metni yeniden tanı düğmesine dokunun.</string>
+    <string name="scan_page_image_unreadable_note">Bazı sayfa resimleri okunamadı. Cihazda boş yer açın, sonra PDF\'i yeniden yapın.</string>
+    <string name="scan_page_image_unreadable_note_book">Bazı sayfa resimleri okunamadı. Cihazda boş yer açın, sonra Metni yeniden tanı düğmesini deneyin.</string>
+    <string name="scan_pack_damaged_note_book">Metin tanıma paketi bozulmuş olabilir. Paketi yeniden indirin, sonra Metni yeniden tanı düğmesine dokunun.</string>
+    <string name="scan_pack_damaged_note_only">Metin tanıma paketi bozulmuş olabilir. Sonraki taramadan önce paketi yeniden indirin.</string>
+    <string name="scan_recognition_cannot_retry">Tarama saklanmadığı için bu sayfaların metni yeniden tanınamaz. Sayfalar kitapta resim olarak kalır.</string>
+    <string name="scan_recognize_again">Metni yeniden tanı</string>
+    <string name="scan_pack_repaired">Paket yeniden indirildi.</string>
     <string name="scan_export_session_gone">Bu tarama artık yok. Daha önce eklendiyse kitabı kitaplıkta.</string>
     <string name="scan_export_again">Yeni PDF yap</string>
     <string name="scan_editor_change_refused">Bu sayfalardan PDF yapılıyor, değişiklik yapılmadı. PDF bitince yeniden deneyin.</string>

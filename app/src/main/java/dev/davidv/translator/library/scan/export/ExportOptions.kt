@@ -3,7 +3,9 @@ package dev.davidv.translator.library.scan.export
 import dev.davidv.translator.library.data.ScanPageEntity
 import uniffi.bindings.PdfPageMode
 import uniffi.bindings.QualityPreset
+import uniffi.bindings.ScanException
 import java.io.File
+import java.io.IOException
 
 /**
  * The PDF type the user chose for the whole document. [AUTO] lets each page's recognition decide
@@ -76,9 +78,8 @@ sealed interface ExportProgress {
  * written as pictures only, because no text was recognized on them; [searchablePages] counts the
  * pages written with a text layer. [title] is the title the PDF was made with. [failedPages] counts
  * the [unsearchablePages] whose recognition ended with an error (for example a damaged model
- * file), as opposed to pages on which no text was found. [modelFailed] says that at least one of
- * those errors came from a recognition model ([uniffi.bindings.ScanException.Model]), so getting
- * its pack again may help; other errors (an unreadable page image, memory pressure) do not.
+ * file), as opposed to pages on which no text was found. [failure] is the cause of those errors
+ * the user can act on first, null when there were none; see [RecognitionFailure].
  */
 data class ExportResult(
   val bookId: String?,
@@ -90,8 +91,41 @@ data class ExportResult(
   val searchablePages: Int = 0,
   val title: String = "",
   val failedPages: Int = 0,
-  val modelFailed: Boolean = false,
+  val failure: RecognitionFailure? = null,
 )
+
+/**
+ * Why text recognition failed on a page, by what the user can do about it. When pages failed for
+ * different causes, the one earlier in this order is told: [PACK] has its own fix (a new download),
+ * and [IMAGE] is not fixed by only trying again.
+ */
+enum class RecognitionFailure {
+  /** A recognition model is missing or cannot be loaded; fetching its pack again can fix it. */
+  PACK,
+
+  /** The page image could not be read (a damaged or cut-off file, for example on a full disk). */
+  IMAGE,
+
+  /** The loaded models failed while reading the page, usually because memory ran short. */
+  ENGINE,
+  ;
+
+  companion object {
+    /** The cause [error], thrown by a page recognizer, stands for. */
+    fun of(error: Exception): RecognitionFailure =
+      when (error) {
+        is ScanException.Model -> PACK
+        is ScanException.Io, is ScanException.InvalidInput, is IOException -> IMAGE
+        else -> ENGINE
+      }
+
+    /** The cause of [a] and [b] the user acts on first; null when neither is known. */
+    fun first(
+      a: RecognitionFailure?,
+      b: RecognitionFailure?,
+    ): RecognitionFailure? = listOfNotNull(a, b).minByOrNull { it.ordinal }
+  }
+}
 
 /**
  * The pages a PDF of [pages] holds, as `id:processedVersion` in page order: pages awaiting their

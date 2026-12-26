@@ -931,6 +931,14 @@
     <string name="scan_pack_damaged_note">The text recognition pack may be damaged. Download it again, then make the PDF again.</string>
     <string name="scan_pack_redownload">Download the pack again</string>
     <string name="scan_recognition_failed_retry_note">The device may have run short of memory. Close other open apps and make the PDF again.</string>
+    <string name="scan_recognition_failed_retry_note_book">The device may have run short of memory. Close other open apps, then tap Recognize text again.</string>
+    <string name="scan_page_image_unreadable_note">Some page images could not be read. Free up storage on the device, then make the PDF again.</string>
+    <string name="scan_page_image_unreadable_note_book">Some page images could not be read. Free up storage on the device, then try Recognize text again.</string>
+    <string name="scan_pack_damaged_note_book">The text recognition pack may be damaged. Download it again, then tap Recognize text again.</string>
+    <string name="scan_pack_damaged_note_only">The text recognition pack may be damaged. Download it again before your next scan.</string>
+    <string name="scan_recognition_cannot_retry">The scan was not kept, so the text of these pages cannot be recognized again. They stay pictures in the book.</string>
+    <string name="scan_recognize_again">Recognize text again</string>
+    <string name="scan_pack_repaired">The pack was downloaded again.</string>
     <string name="scan_export_session_gone">This scan is no longer here. If it was added before, its book is in the library.</string>
     <string name="scan_export_again">Make a new PDF</string>
     <string name="scan_editor_exporting">A PDF is being made from these pages. You can change them again when it is done.</string>

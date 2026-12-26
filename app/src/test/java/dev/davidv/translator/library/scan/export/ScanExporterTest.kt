@@ -1233,8 +1233,8 @@ class ScanExporterTest {
       assertEquals(1, done.result.searchablePages)
       assertEquals(2, done.result.unsearchablePages)
       assertEquals(1, done.result.failedPages)
-      // An unreadable image or memory pressure is no reason to download the pack again.
-      assertFalse(done.result.modelFailed)
+      // An unreadable page image is no reason to download the pack again.
+      assertEquals(RecognitionFailure.IMAGE, done.result.failure)
     }
 
   @Test
@@ -1246,7 +1246,101 @@ class ScanExporterTest {
       val done = recognizing(recognizer).export(id, auto()).toList().last() as ExportProgress.Done
 
       assertEquals(2, done.result.failedPages)
-      assertTrue(done.result.modelFailed)
+      // The pack's error is the one a download fixes, so it is the cause told.
+      assertEquals(RecognitionFailure.PACK, done.result.failure)
+    }
+
+  @Test
+  fun engineErrorsAreToldApartFromPackAndImageErrors() =
+    runBlocking {
+      val id = sessionWithPages(3)
+      val engineOnly = ScriptedRecognizer(emptyMap(), failEngine = setOf(1))
+      val engineDone = recognizing(engineOnly).export(id, auto(addToLibrary = false)).toList().last() as ExportProgress.Done
+      assertEquals(1, engineDone.result.failedPages)
+      assertEquals(RecognitionFailure.ENGINE, engineDone.result.failure)
+
+      // An unreadable page among engine failures is told: trying again alone cannot read it.
+      val other = sessionWithPages(3)
+      val mixed = ScriptedRecognizer(emptyMap(), fail = setOf(0), failEngine = setOf(1, 2))
+      val mixedDone = recognizing(mixed).export(other, auto(addToLibrary = false)).toList().last() as ExportProgress.Done
+      assertEquals(3, mixedDone.result.failedPages)
+      assertEquals(RecognitionFailure.IMAGE, mixedDone.result.failure)
+    }
+
+  @Test
+  fun pagesWithoutFailuresHaveNoFailureCause() =
+    runBlocking {
+      val id = sessionWithPages(2)
+      val recognizer = ScriptedRecognizer(mapOf(0 to scripted("Bir", "sayfa")))
+      val done = recognizing(recognizer).export(id, auto()).toList().last() as ExportProgress.Done
+      assertEquals(0, done.result.failedPages)
+      assertNull(done.result.failure)
+    }
+
+  @Test
+  fun failedPagesKeepTheScanSoTheirTextCanBeReadAgain() =
+    runBlocking {
+      val id = sessionWithPages(3)
+      val recognizer = ScriptedRecognizer(mapOf(0 to scripted("Bir", "sayfa"), 2 to scripted("Son", "sayfa")), failEngine = setOf(1))
+
+      // The default options: into the library, originals not kept.
+      val done = recognizing(recognizer).export(id, auto()).toList().last() as ExportProgress.Done
+
+      assertEquals(1, done.result.failedPages)
+      val session = repo.session(id)
+      assertNotNull(session)
+      assertEquals(ScanState.DONE.name, session!!.state)
+      assertEquals(done.result.bookId, session.bookId)
+      assertEquals(3, repo.pages(id).size)
+    }
+
+  @Test
+  fun scanWithoutFailedPagesIsRemovedWhenOriginalsAreNotKept() =
+    runBlocking {
+      val id = sessionWithPages(2)
+      val recognizer = ScriptedRecognizer(mapOf(0 to scripted("Bir", "sayfa")))
+      recognizing(recognizer).export(id, auto()).toList()
+      assertNull(repo.session(id))
+    }
+
+  @Test
+  fun rewriteReadsOnlyTheFailedPagesAgain() =
+    runBlocking {
+      val id = sessionWithPages(3)
+      val failing = ScriptedRecognizer(mapOf(0 to scripted("Bir", "sayfa"), 2 to scripted("Son", "sayfa")), failEngine = setOf(1))
+      val first = recognizing(failing).export(id, auto()).toList().last() as ExportProgress.Done
+      val bookId = first.result.bookId!!
+      assertEquals(listOf("HYBRID", "IMAGE", "HYBRID"), ScanOriginMeta.decode(library.book(bookId)!!.originMeta)!!.pdfPages.map { it.mode })
+
+      // Memory is free again: the same recognizer reads page 1 now.
+      val working = ScriptedRecognizer(mapOf(0 to scripted("Bir", "sayfa"), 1 to scripted("Orta", "sayfa"), 2 to scripted("Son", "sayfa")))
+      val again = recognizing(working).rewrite(id).toList().last() as ExportProgress.Done
+
+      assertEquals(listOf(1), working.calls)
+      assertEquals(bookId, again.result.bookId)
+      assertEquals(0, again.result.failedPages)
+      assertNull(again.result.failure)
+      assertEquals(3, again.result.searchablePages)
+      assertEquals(listOf("Bir sayfa", "Orta sayfa", "Son sayfa"), layerWords())
+      val modes = ScanOriginMeta.decode(library.book(bookId)!!.originMeta)!!.pdfPages.map { it.mode }
+      assertEquals(listOf("HYBRID", "HYBRID", "HYBRID"), modes)
+      val page = repo.pages(id).sortedBy { it.position }[1]
+      assertEquals(RecognitionStatus.DONE.name, page.recognitionStatus)
+    }
+
+  @Test
+  fun rewriteThatFailsAgainTellsTheCause() =
+    runBlocking {
+      val id = sessionWithPages(2)
+      recognizing(ScriptedRecognizer(mapOf(0 to scripted("Bir", "sayfa")), failEngine = setOf(1))).export(id, auto()).toList()
+
+      val damaged = ScriptedRecognizer(emptyMap(), failModel = setOf(1))
+      val again = recognizing(damaged).rewrite(id).toList().last() as ExportProgress.Done
+
+      assertEquals(listOf(1), damaged.calls)
+      assertEquals(1, again.result.failedPages)
+      assertEquals(RecognitionFailure.PACK, again.result.failure)
+      assertEquals(RecognitionStatus.FAILED.name, repo.pages(id).sortedBy { it.position }[1].recognitionStatus)
     }
 
   @Test

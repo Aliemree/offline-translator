@@ -15,6 +15,7 @@ import dev.davidv.translator.TranslatorApplication
 import dev.davidv.translator.library.data.ScanPageEntity
 import dev.davidv.translator.library.scan.engine.ScanEngine
 import dev.davidv.translator.library.scan.recognize.Availability
+import dev.davidv.translator.library.scan.recognize.PackDownload
 import dev.davidv.translator.library.scan.recognize.RecognitionPacks
 import dev.davidv.translator.library.scan.session.RecognitionStatus
 import dev.davidv.translator.library.scan.session.ScanFiles
@@ -108,11 +109,15 @@ class ScanExportRunner(
   ): Boolean = launch(sessionId, inService) { exporter.export(sessionId, options) }
 
   /**
-   * Writes the book of finished session [sessionId] again after a review ([ScanExporter.rewrite]),
-   * unless an export or rewrite of it already runs; returns whether it started. Its progress is
-   * [progress] of the same session.
+   * Writes the book of finished session [sessionId] again after a review, or to read its failed
+   * pages again ([ScanExporter.rewrite]), unless an export or rewrite of it already runs; returns
+   * whether it started. Its progress is [progress] of the same session. [inService] runs it under
+   * the foreground service from its start, for a rewrite that recognizes pages.
    */
-  fun startRewrite(sessionId: String): Boolean = launch(sessionId, inService = false) { exporter.rewrite(sessionId) }
+  fun startRewrite(
+    sessionId: String,
+    inService: Boolean = false,
+  ): Boolean = launch(sessionId, inService) { exporter.rewrite(sessionId) }
 
   private fun launch(
     sessionId: String,
@@ -267,6 +272,9 @@ class ScanExportRunner(
  * original image after it. [interrupted] says that this draft's last export was cut off when the
  * app's process ended, so the screen tells the user once that the PDF was not made.
  * [reviewablePages] counts the pages whose recognized text is stored, which the review can open.
+ * [packRepair] follows a repair of the recognition pack the screen started, so its card can say
+ * that the pack was fetched again. [lastResult] is the last finished export or rewrite shown, kept
+ * while a later rewrite of the book is stopped or fails ([shownResult]).
  */
 data class ExportUiState(
   val loaded: Boolean = false,
@@ -295,7 +303,27 @@ data class ExportUiState(
   val appendOriginals: Boolean = true,
   val interrupted: Boolean = false,
   val reviewablePages: Int = 0,
+  val packRepair: PackRepair = PackRepair.NONE,
+  val lastResult: ExportResult? = null,
 ) {
+  /**
+   * Whether the failed pages of [result] can be read again into its library book: the book was
+   * made and its scan is kept, so the pages are still there ([ExportViewModel.recognizeAgain]).
+   */
+  fun canRecognizeAgain(result: ExportResult): Boolean = result.bookId != null && result.failedPages > 0 && sessionKept == true && !draft
+
+  /**
+   * The finished result to show: the current one, or the last one while a later rewrite of the
+   * finished scan was stopped or failed, so the book's result and its actions stay on screen.
+   * Null for a draft without a finished result, which shows its options.
+   */
+  fun shownResult(): ExportResult? =
+    when (val current = progress) {
+      is ExportProgress.Done -> current.result
+      is ExportProgress.Failed -> lastResult.takeIf { !draft }
+      else -> null
+    }
+
   /**
    * Whether an export started now runs under the foreground service; see
    * [ScanExportRunner.runsInService]. While the recognizer is not yet known ([recognition] null)
@@ -310,6 +338,13 @@ data class ExportUiState(
   /** Estimated PDF size with [preset], text layers included; null while unknown. */
   fun estimate(preset: QualityPreset): Long? = estimates[preset]?.let { it + textPages * ScanExporter.TEXT_LAYER_BYTES }
 }
+
+/**
+ * A repair of the recognition pack started from the export screen: [QUEUED] until its download is
+ * seen running, [RUNNING] while it runs, [DONE] once it ended without an error. A failed repair
+ * goes back to [NONE]; the download's failure is shown on its own.
+ */
+enum class PackRepair { NONE, QUEUED, RUNNING, DONE }
 
 /**
  * Number of [pages] expected to get a text layer when exported as [type]: pages not written as
@@ -387,7 +422,7 @@ class ExportViewModel(
       // jobs on the heavy-work queue and must not hold the progress back.
       launch {
         runner.progress(sessionId).collectLatest { p ->
-          mutableState.update { it.copy(progress = p) }
+          mutableState.update { it.copy(progress = p, lastResult = (p as? ExportProgress.Done)?.result ?: it.lastResult) }
           // A stopped, failed or finished export may have stored recognized pages since the screen
           // opened; the review entry counts them again.
           if (p !is ExportProgress.Page) countReviewable()
@@ -445,10 +480,27 @@ class ExportViewModel(
             packNotListed = it.packNotListed && download.progress == null,
             // The quality pack is offered only beside a recognizer that already reads pages.
             upgradeBytes = upgrade.takeIf { available == Availability.Ready },
+            packRepair = it.packRepair.after(download),
           ).withCounts()
       }
     }
   }
+
+  /**
+   * The repair state once [download] is seen. A repair that was queued ends only after its download
+   * was seen running, so a state from before it started cannot end it.
+   */
+  private fun PackRepair.after(download: PackDownload): PackRepair =
+    when (this) {
+      PackRepair.QUEUED -> if (download.progress != null) PackRepair.RUNNING else this
+      PackRepair.RUNNING ->
+        when {
+          download.progress != null -> this
+          download.failed -> PackRepair.NONE
+          else -> PackRepair.DONE
+        }
+      else -> this
+    }
 
   /** [this] with the expected Hybrid and Image counts of the session's pages. */
   private fun ExportUiState.withCounts(): ExportUiState {
@@ -605,7 +657,17 @@ class ExportViewModel(
         Log.w(TAG, "Recognition pack repair not started: ${e.javaClass.simpleName}")
         false
       }
-    mutableState.update { it.copy(packNotListed = !queued) }
+    mutableState.update { it.copy(packNotListed = !queued, packRepair = if (queued) PackRepair.QUEUED else PackRepair.NONE) }
+  }
+
+  /**
+   * Reads the pages whose recognition failed again and writes the library book again with their
+   * text ([ScanExportRunner.startRewrite]); the screen follows it like an export. A pack repair told
+   * on the result is done with: the next result says whether the pages were read.
+   */
+  fun recognizeAgain() {
+    mutableState.update { it.copy(packRepair = PackRepair.NONE) }
+    runner.startRewrite(sessionId, inService = true)
   }
 
   fun setAppendOriginals(append: Boolean) {
@@ -711,10 +773,10 @@ class ExportViewModel(
    */
   fun finishedTitle(): String {
     val current = mutableState.value
-    return (current.progress as? ExportProgress.Done)?.result?.title?.takeIf { it.isNotBlank() } ?: current.title
+    return current.shownResult()?.title?.takeIf { it.isNotBlank() } ?: current.title
   }
 
-  private fun finishedPdf(): File? = ((mutableState.value.progress as? ExportProgress.Done)?.result?.pdf)?.takeIf { it.isFile }
+  private fun finishedPdf(): File? = mutableState.value.shownResult()?.pdf?.takeIf { it.isFile }
 
   companion object {
     private const val TAG = "ExportViewModel"
