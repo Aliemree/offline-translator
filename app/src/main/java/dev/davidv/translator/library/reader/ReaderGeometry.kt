@@ -3,7 +3,9 @@ package dev.davidv.translator.library.reader
 import androidx.compose.ui.geometry.Rect
 import dev.davidv.translator.library.pdf.PageRegion
 import dev.davidv.translator.library.pdf.PdfPageSize
+import dev.davidv.translator.library.translate.PaneSegment
 import kotlinx.serialization.Serializable
+import kotlin.math.abs
 import kotlin.math.floor
 import kotlin.math.roundToInt
 
@@ -257,6 +259,55 @@ fun rectInViewport(
     pageTopPx + rect.top * scale >= 0f &&
     pageLeftPx + rect.right * scale <= viewportWidthPx &&
     pageTopPx + rect.bottom * scale <= viewportHeightPx
+}
+
+/**
+ * The point in PDF points on a page laid out [pageWidthPx] wide that a tap at ([tapX], [tapY]) in
+ * the document viewport hits. The page item starts [itemTopPx] below the viewport top, its left
+ * edge is [pageLeftPx] into the document and the document is scrolled [horizontalScrollPx]
+ * sideways.
+ */
+fun pagePointAt(
+  tapX: Float,
+  tapY: Float,
+  itemTopPx: Int,
+  pageLeftPx: Int,
+  horizontalScrollPx: Int,
+  pageWidthPx: Int,
+  size: PdfPageSize,
+): Pair<Float, Float> {
+  val scale = pageWidthPx / size.widthPt
+  return (tapX + horizontalScrollPx - pageLeftPx) / scale to (tapY - itemTopPx) / scale
+}
+
+/**
+ * The sentence of [segments] whose line box on [pageIndex] holds the point ([x], [y]) in PDF
+ * points. A point between lines takes the line whose box, grown by half its height above and
+ * below, holds it and whose centre is nearest; a point far from every line takes none.
+ */
+fun sentenceAtPagePoint(
+  segments: List<PaneSegment>,
+  pageIndex: Int,
+  x: Float,
+  y: Float,
+): String? {
+  var best: String? = null
+  var bestDistance = Float.MAX_VALUE
+  for (segment in segments) {
+    for (span in segment.pageSpans) {
+      if (span.pageIndex != pageIndex) continue
+      for (rect in span.rects) {
+        val grow = (rect.bottom - rect.top) / 2f
+        if (x < rect.left || x > rect.right || y < rect.top - grow || y > rect.bottom + grow) continue
+        val distance = abs(y - (rect.top + rect.bottom) / 2f)
+        if (distance < bestDistance) {
+          bestDistance = distance
+          best = segment.id
+        }
+      }
+    }
+  }
+  return best
 }
 
 /** One sixth of the app memory class, kept between 16 MiB and 64 MiB. */

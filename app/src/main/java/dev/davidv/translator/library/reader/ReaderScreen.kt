@@ -32,8 +32,10 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.IconToggleButton
 import androidx.compose.material3.ListItem
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
@@ -109,6 +111,7 @@ import dev.davidv.translator.library.translate.ViewMode
 import dev.davidv.translator.library.translate.effectiveViewMode
 import dev.davidv.translator.library.translate.factory
 import dev.davidv.translator.library.ui.PasswordDialog
+import dev.davidv.translator.ui.theme.DarkColorScheme
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -132,6 +135,9 @@ private const val PAGE_TURN_WAIT_MS = 1_000L
  * actions take about 340 dp; at this width the book title keeps room beside them.
  */
 private val COMPACT_TOP_BAR_WIDTH = 700.dp
+
+/** Font scale from which a narrow reader bar puts the book title on a row of its own. */
+private const val LARGE_FONT_SCALE = 1.3f
 
 /**
  * Reader for one book: the zoomable document beside or above the text pane ([ReaderLayout]), page
@@ -284,217 +290,241 @@ fun ReaderScreen(
     LaunchedEffect(text) { text.openLanguageManager.collect { openLanguageManager() } }
   }
 
-  BoxWithConstraints {
-    val compact = maxWidth < COMPACT_TOP_BAR_WIDTH
-    val barMaxHeight = maxHeight * NARRATION_BAR_MAX_SHARE
-    Scaffold(
-      snackbarHost = { SnackbarHost(snackbar) },
-      bottomBar = {
-        if (ready != null && narrationController != null && narrationState != null) {
-          Column {
-            // The text pane shows a pack download itself; with the page alone it is shown here,
-            // so the panels the user chose stay as they are.
-            if (text != null && mode == ViewMode.ORIGINAL) PackDownloadPanel(text, languages, onOpenLanguageManager)
-            ReaderNarrationControls(
-              controller = narrationController,
-              state = narrationState,
-              bookId = ready.bookId,
-              follow = follow,
-              chip = chip,
-              autoPageTurn = autoPageTurn,
-              onAutoPageTurn = { value ->
-                autoPageTurn = value
-                narration?.autoPageTurn = value
-                follow.setAutoPageTurn(value)
+  // Night mode darkens the whole reader, its bars, panes and dialogs, not only the page image.
+  MaterialTheme(colorScheme = if (ready?.nightMode == true) DarkColorScheme else MaterialTheme.colorScheme) {
+    BoxWithConstraints {
+      val compact = maxWidth < COMPACT_TOP_BAR_WIDTH
+      val barMaxHeight = maxHeight * NARRATION_BAR_MAX_SHARE
+      Scaffold(
+        snackbarHost = { SnackbarHost(snackbar) },
+        bottomBar = {
+          if (ready != null && narrationController != null && narrationState != null) {
+            Column {
+              // The text pane shows a pack download itself; with the page alone it is shown here,
+              // so the panels the user chose stay as they are.
+              if (text != null && mode == ViewMode.ORIGINAL) PackDownloadPanel(text, languages, onOpenLanguageManager)
+              ReaderNarrationControls(
+                controller = narrationController,
+                state = narrationState,
+                bookId = ready.bookId,
+                follow = follow,
+                chip = chip,
+                autoPageTurn = autoPageTurn,
+                onAutoPageTurn = { value ->
+                  autoPageTurn = value
+                  narration?.autoPageTurn = value
+                  follow.setAutoPageTurn(value)
+                },
+                readerPage = currentPage,
+                pageCount = ready.pageSizes.size,
+                selection = text?.selection?.collectAsStateWithLifecycle()?.value,
+                text = text,
+                snackbar = snackbar,
+                maxHeight = barMaxHeight,
+                onChip = {
+                  when (chip) {
+                    FollowChip.FOLLOW -> follow.resume()
+                    FollowChip.GO_TO_NARRATED_PAGE -> narrated?.let { viewModel.requestPage(it.item.pageIndex) }
+                    null -> Unit
+                  }
+                },
+                onChooseLanguage = { if (text != null) showLanguages = true },
+                onOpenLanguageManager = onOpenLanguageManager,
+                onTurnPage = viewModel::requestPage,
+              )
+            }
+          }
+        },
+        topBar = {
+          val chapter = ready?.let { chapterAt(toc, currentPage) }
+          // A narrow bar at a large font leaves the title no room beside the actions, so the title
+          // gets a full-width row of its own under them.
+          val titleBelow = compact && LocalDensity.current.fontScale >= LARGE_FONT_SCALE
+          Column(Modifier.background(MaterialTheme.colorScheme.surface)) {
+            TopAppBar(
+              title = {
+                if (ready != null && !titleBelow) ReaderTitle(ready.title, chapter, compact)
               },
-              readerPage = currentPage,
-              pageCount = ready.pageSizes.size,
-              selection = text?.selection?.collectAsStateWithLifecycle()?.value,
-              text = text,
-              snackbar = snackbar,
-              maxHeight = barMaxHeight,
-              onChip = {
-                when (chip) {
-                  FollowChip.FOLLOW -> follow.resume()
-                  FollowChip.GO_TO_NARRATED_PAGE -> narrated?.let { viewModel.requestPage(it.item.pageIndex) }
-                  null -> Unit
+              expandedHeight = if (titleBelow) TopAppBarDefaults.TopAppBarExpandedHeight else readerBarHeight(chapter != null, compact),
+              navigationIcon = {
+                IconButton(onClick = leave) {
+                  Icon(painterResource(R.drawable.arrow_back), contentDescription = stringResource(R.string.a11y_back))
                 }
               },
-              onChooseLanguage = { if (text != null) showLanguages = true },
-              onOpenLanguageManager = onOpenLanguageManager,
-              onTurnPage = viewModel::requestPage,
-            )
-          }
-        }
-      },
-      topBar = {
-        val chapter = ready?.let { chapterAt(toc, currentPage) }
-        TopAppBar(
-          title = {
-            if (ready != null) ReaderTitle(ready.title, chapter)
-          },
-          expandedHeight = readerBarHeight(chapter != null),
-          navigationIcon = {
-            IconButton(onClick = leave) {
-              Icon(painterResource(R.drawable.arrow_back), contentDescription = stringResource(R.string.a11y_back))
-            }
-          },
-          actions = {
-            if (ready != null) {
-              PageIndicator(
-                page = currentPage + 1,
-                pageCount = ready.pageSizes.size,
-                onClick = { showGoTo = true },
-              )
-              if (text != null) {
-                ViewModeMenu(
-                  mode = mode,
-                  translate = settings?.translate ?: true,
-                  onSelect = text::setViewMode,
-                  onChooseLanguage = { showLanguages = true },
-                  // Only an Ottoman book is read by a recognizer the user can ask to read a page again.
-                  onRecognizeAgain = if (AppLanguages.isOttoman(settings?.sourceLanguage)) text::recognizeAgain else null,
-                )
-              }
-              ReaderActions(
-                ready = ready,
-                compact = compact,
-                bookmarked = currentPage in ready.bookmarks,
-                onToggleBookmark = { viewModel.toggleBookmark(currentPage) },
-                onShowBookmarks = { showBookmarks = true },
-                onShowToc = {
-                  viewModel.onTocOpened()
-                  showToc = true
-                },
-                onToggleNight = viewModel::toggleNightMode,
-                onToggleFit = viewModel::toggleFitMode,
-                onSearch = if (pageLines != null) ({ showSearch = true }) else null,
-                onTextSize = if (text != null) ({ showTextSize = true }) else null,
-              )
-            }
-          },
-        )
-      },
-    ) { padding ->
-      Box(Modifier.fillMaxSize().padding(padding)) {
-        when (val s = state) {
-          is ReaderUiState.Loading -> CircularProgressIndicator(Modifier.align(Alignment.Center))
-          is ReaderUiState.Error -> ReaderErrorView(s.reason, leave, onRemoveFromLibrary, Modifier.align(Alignment.Center))
-          is ReaderUiState.NeedsPassword ->
-            PasswordDialog(
-              wrongPassword = s.wrongPassword,
-              checking = s.checking,
-              onSubmit = viewModel::submitPassword,
-              onCancel = leave,
-            )
-          is ReaderUiState.Ready ->
-            key(s.revision) {
-              val document = viewModel.document
-              if (document != null) {
-                val selection = text?.selection?.collectAsStateWithLifecycle()?.value
-                // Handwriting nobody checked is marked on its page and in the pane, with the way to
-                // review it while the scan session is kept.
-                val scan = s.scan
-                val shownPanePage = text?.panePage?.collectAsStateWithLifecycle()?.value
-                val review =
-                  { page: Int ->
-                    val session = scan?.reviewSessionId
-                    if (scan != null && session != null && onReview != null) {
-                      { onReview(session, scan.scanPage(page)) }
-                    } else {
-                      null
-                    }
+              actions = {
+                if (ready != null) {
+                  PageIndicator(
+                    page = currentPage + 1,
+                    pageCount = ready.pageSizes.size,
+                    onClick = { showGoTo = true },
+                  )
+                  if (text != null) {
+                    ViewModeMenu(
+                      mode = mode,
+                      translate = settings?.translate ?: true,
+                      onSelect = text::setViewMode,
+                      onChooseLanguage = { showLanguages = true },
+                      // Only an Ottoman book is read by a recognizer the user can ask to read a page again.
+                      onRecognizeAgain = if (AppLanguages.isOttoman(settings?.sourceLanguage)) text::recognizeAgain else null,
+                    )
                   }
-                ReaderLayout(
-                  mode = mode,
-                  rowShare = rowShare,
-                  columnShare = columnShare,
-                  onShareChange = { row, share -> if (row) rowShare = share else columnShare = share },
-                  onShareCommit = {
-                    readerPrefs.rowShare = rowShare
-                    readerPrefs.columnShare = columnShare
-                  },
-                  original = { originalModifier ->
-                    Column(originalModifier) {
-                      // Beside or above the pane on the same page, the pane's note says it once.
-                      val paneSaysIt = mode == ViewMode.BOTH && shownPanePage == currentPage
-                      s.failedPages?.let { failed ->
-                        FailedPagesBanner(
-                          pages = failed.pages,
-                          running = failed.running,
-                          onRecognizeAgain = viewModel::recognizeFailedPagesAgain,
-                        )
-                      }
-                      if (scan != null && scan.unverified(currentPage) && !paneSaysIt) UnverifiedNote(onReview = review(currentPage))
-                      ZoomableDocument(
-                        document = document,
-                        pageSizes = s.pageSizes,
-                        initialPageIndex = s.initialPageIndex,
-                        initialOffsetFraction = s.initialOffsetFraction,
-                        nightMode = s.nightMode,
-                        fitMode = s.fitMode,
-                        pageRequest = pageRequest,
-                        onPageRequestApplied = viewModel::onPageRequestApplied,
-                        onVisiblePositionChanged = viewModel::onVisiblePositionChanged,
-                        modifier =
-                          Modifier
-                            .weight(1f)
-                            .fillMaxWidth()
-                            .background(if (s.nightMode) NIGHT_BACKGROUND else MaterialTheme.colorScheme.surfaceVariant),
-                        highlights = selection?.rectsByPage.orEmpty(),
-                        narrationHighlights = narrationHighlights,
-                        focusRequests = viewModel.focusRequests,
-                        onUserScroll = userInteraction,
-                        onPageRendered = viewModel::onPageRendered,
-                      )
-                    }
-                  },
-                  pane = { paneModifier ->
-                    if (text != null) {
-                      val panePage by text.panePage.collectAsStateWithLifecycle()
-                      Column(paneModifier) {
-                        if (scan != null && scan.unverified(panePage)) UnverifiedNote(onReview = review(panePage))
-                        ReaderPane(
-                          text = text,
-                          readerPage = currentPage,
-                          pageCount = s.pageSizes.size,
-                          selection = selection,
-                          languages = languages,
-                          onSelect = { id ->
-                            // A chosen sentence stays in view; following would move it away.
-                            userInteraction()
-                            searchQuery = null
-                            text.select(id)
-                            // The page is scrolled only while it is on screen beside the pane.
-                            val boxes = text.selection.value?.rectsByPage.orEmpty()
-                            if (mode == ViewMode.BOTH) focusTarget(boxes, text.panePage.value)?.let(viewModel::requestFocus)
-                          },
-                          onSync = {
-                            userInteraction()
-                            viewModel.requestPage(text.panePage.value)
-                          },
-                          onTurnPage = { page ->
-                            userInteraction()
-                            viewModel.requestPage(page)
-                          },
-                          onOpenLanguageManager = onOpenLanguageManager,
-                          onChooseLanguage = { showLanguages = true },
-                          // Beside the page ("İkisi") a translation stands over its source; alone, the
-                          // pane reads like a book.
-                          pairs = mode == ViewMode.BOTH,
-                          modifier = Modifier.weight(1f).fillMaxWidth(),
-                          narrated = narrated,
-                          follow = following,
-                          onUserInteraction = userInteraction,
-                          textScale = paneTextScale,
-                          searchMark = searchQuery?.let { SearchMark(it, searchPage) },
-                        )
-                      }
-                    }
-                  },
-                )
+                  ReaderActions(
+                    ready = ready,
+                    compact = compact,
+                    bookmarked = currentPage in ready.bookmarks,
+                    onToggleBookmark = { viewModel.toggleBookmark(currentPage) },
+                    onShowBookmarks = { showBookmarks = true },
+                    onShowToc = {
+                      viewModel.onTocOpened()
+                      showToc = true
+                    },
+                    onToggleNight = viewModel::toggleNightMode,
+                    onToggleFit = viewModel::toggleFitMode,
+                    onSearch = if (pageLines != null) ({ showSearch = true }) else null,
+                    onTextSize = if (text != null) ({ showTextSize = true }) else null,
+                  )
+                }
+              },
+            )
+            if (ready != null && titleBelow) {
+              Box(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 8.dp)) {
+                ReaderTitle(ready.title, chapter, compact = true)
               }
             }
+          }
+        },
+      ) { padding ->
+        Box(Modifier.fillMaxSize().padding(padding)) {
+          when (val s = state) {
+            is ReaderUiState.Loading -> CircularProgressIndicator(Modifier.align(Alignment.Center))
+            is ReaderUiState.Error -> ReaderErrorView(s.reason, leave, onRemoveFromLibrary, Modifier.align(Alignment.Center))
+            is ReaderUiState.NeedsPassword ->
+              PasswordDialog(
+                wrongPassword = s.wrongPassword,
+                checking = s.checking,
+                onSubmit = viewModel::submitPassword,
+                onCancel = leave,
+              )
+            is ReaderUiState.Ready ->
+              key(s.revision) {
+                val document = viewModel.document
+                if (document != null) {
+                  val selection = text?.selection?.collectAsStateWithLifecycle()?.value
+                  // Handwriting nobody checked is marked on its page and in the pane, with the way to
+                  // review it while the scan session is kept.
+                  val scan = s.scan
+                  val shownPanePage = text?.panePage?.collectAsStateWithLifecycle()?.value
+                  val review =
+                    { page: Int ->
+                      val session = scan?.reviewSessionId
+                      if (scan != null && session != null && onReview != null) {
+                        { onReview(session, scan.scanPage(page)) }
+                      } else {
+                        null
+                      }
+                    }
+                  ReaderLayout(
+                    mode = mode,
+                    rowShare = rowShare,
+                    columnShare = columnShare,
+                    onShareChange = { row, share -> if (row) rowShare = share else columnShare = share },
+                    onShareCommit = {
+                      readerPrefs.rowShare = rowShare
+                      readerPrefs.columnShare = columnShare
+                    },
+                    original = { originalModifier ->
+                      Column(originalModifier) {
+                        // Beside or above the pane on the same page, the pane's note says it once.
+                        val paneSaysIt = mode == ViewMode.BOTH && shownPanePage == currentPage
+                        s.failedPages?.let { failed ->
+                          FailedPagesBanner(
+                            pages = failed.pages,
+                            running = failed.running,
+                            onRecognizeAgain = viewModel::recognizeFailedPagesAgain,
+                          )
+                        }
+                        if (scan != null && scan.unverified(currentPage) && !paneSaysIt) UnverifiedNote(onReview = review(currentPage))
+                        ZoomableDocument(
+                          document = document,
+                          pageSizes = s.pageSizes,
+                          initialPageIndex = s.initialPageIndex,
+                          initialOffsetFraction = s.initialOffsetFraction,
+                          nightMode = s.nightMode,
+                          fitMode = s.fitMode,
+                          pageRequest = pageRequest,
+                          onPageRequestApplied = viewModel::onPageRequestApplied,
+                          onVisiblePositionChanged = viewModel::onVisiblePositionChanged,
+                          modifier =
+                            Modifier
+                              .weight(1f)
+                              .fillMaxWidth()
+                              .background(if (s.nightMode) NIGHT_BACKGROUND else MaterialTheme.colorScheme.surfaceVariant),
+                          highlights = selection?.rectsByPage.orEmpty(),
+                          narrationHighlights = narrationHighlights,
+                          focusRequests = viewModel.focusRequests,
+                          onUserScroll = userInteraction,
+                          onPageRendered = viewModel::onPageRendered,
+                          onPageTap = { page, x, y ->
+                            // A sentence tapped on the page is chosen as if tapped in the pane beside it.
+                            val pane = text?.pane?.value as? PaneState.Ready
+                            val id = pane?.takeIf { mode == ViewMode.BOTH }?.let { sentenceAtPagePoint(it.segments, page, x, y) }
+                            if (id != null) {
+                              userInteraction()
+                              searchQuery = null
+                              text.select(id)
+                            }
+                          },
+                          onPageSwipe = { step -> viewModel.requestPage((currentPage + step).coerceIn(0, s.pageSizes.size - 1)) },
+                        )
+                      }
+                    },
+                    pane = { paneModifier ->
+                      if (text != null) {
+                        val panePage by text.panePage.collectAsStateWithLifecycle()
+                        Column(paneModifier) {
+                          if (scan != null && scan.unverified(panePage)) UnverifiedNote(onReview = review(panePage))
+                          ReaderPane(
+                            text = text,
+                            readerPage = currentPage,
+                            pageCount = s.pageSizes.size,
+                            selection = selection,
+                            languages = languages,
+                            onSelect = { id ->
+                              // A chosen sentence stays in view; following would move it away.
+                              userInteraction()
+                              searchQuery = null
+                              text.select(id)
+                              // The page is scrolled only while it is on screen beside the pane.
+                              val boxes = text.selection.value?.rectsByPage.orEmpty()
+                              if (mode == ViewMode.BOTH) focusTarget(boxes, text.panePage.value)?.let(viewModel::requestFocus)
+                            },
+                            onSync = {
+                              userInteraction()
+                              viewModel.requestPage(text.panePage.value)
+                            },
+                            onTurnPage = { page ->
+                              userInteraction()
+                              viewModel.requestPage(page)
+                            },
+                            onOpenLanguageManager = onOpenLanguageManager,
+                            onChooseLanguage = { showLanguages = true },
+                            // Beside the page ("İkisi") a translation stands over its source; alone, the
+                            // pane reads like a book.
+                            pairs = mode == ViewMode.BOTH,
+                            modifier = Modifier.weight(1f).fillMaxWidth(),
+                            narrated = narrated,
+                            follow = following,
+                            onUserInteraction = userInteraction,
+                            textScale = paneTextScale,
+                            searchMark = searchQuery?.let { SearchMark(it, searchPage) },
+                          )
+                        }
+                      }
+                    },
+                  )
+                }
+              }
+          }
         }
       }
     }
@@ -823,9 +853,16 @@ private fun viewModeLabel(
 private fun ReaderTitle(
   title: String,
   chapter: TocItem?,
+  compact: Boolean,
 ) {
   Column {
-    Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    Text(
+      title,
+      style = if (compact) MaterialTheme.typography.titleMedium else LocalTextStyle.current,
+      maxLines = titleLines(chapter != null, compact),
+      overflow = TextOverflow.Ellipsis,
+      modifier = Modifier.testTag("reader-title"),
+    )
     if (chapter != null) {
       Text(
         chapter.title,
@@ -843,17 +880,30 @@ private fun ReaderTitle(
 }
 
 /**
- * The top bar height: the standard 64 dp, or more when the title and the chapter line need it at
- * a large font, so the chapter line is never cut off at the bar's bottom.
+ * Lines the book title takes in the top bar. On a narrow bar the title is set smaller and may
+ * wrap to a second line when no chapter line is shown, so a large font still shows more than its
+ * first word.
+ */
+private fun titleLines(
+  withChapter: Boolean,
+  compact: Boolean,
+): Int = if (compact && !withChapter) 2 else 1
+
+/**
+ * The top bar height: the standard 64 dp, or more when the title lines and the chapter line need
+ * it at a large font, so no line is ever cut off at the bar's bottom.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun readerBarHeight(withChapter: Boolean): Dp {
-  if (!withChapter) return TopAppBarDefaults.TopAppBarExpandedHeight
+private fun readerBarHeight(
+  withChapter: Boolean,
+  compact: Boolean,
+): Dp {
+  val titleStyle = if (compact) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleLarge
   val lines =
     with(LocalDensity.current) {
-      MaterialTheme.typography.titleLarge.lineHeight
-        .toDp() + MaterialTheme.typography.bodySmall.lineHeight.toDp()
+      titleStyle.lineHeight.toDp() * titleLines(withChapter, compact) +
+        if (withChapter) MaterialTheme.typography.bodySmall.lineHeight.toDp() else 0.dp
     }
   return maxOf(TopAppBarDefaults.TopAppBarExpandedHeight, lines + READER_BAR_PADDING)
 }
@@ -924,10 +974,17 @@ private fun ReaderActions(
     IconButton(onClick = onShowBookmarks, modifier = Modifier.testTag("reader-bookmarks")) {
       Icon(painterResource(R.drawable.list), contentDescription = stringResource(R.string.reader_bookmarks))
     }
+    // The button is filled while night mode is on and says on or off to screen readers.
+    val nightState = stringResource(if (ready.nightMode) R.string.reader_night_on else R.string.reader_night_off)
     IconToggleButton(
       checked = ready.nightMode,
       onCheckedChange = { onToggleNight() },
-      modifier = Modifier.testTag("reader-night"),
+      colors =
+        IconButtonDefaults.iconToggleButtonColors(
+          checkedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+          checkedContentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+        ),
+      modifier = Modifier.testTag("reader-night").semantics { stateDescription = nightState },
     ) {
       Icon(painterResource(R.drawable.dark_mode), contentDescription = stringResource(R.string.reader_night_mode))
     }
@@ -989,7 +1046,10 @@ private fun ReaderActions(
         modifier = Modifier.testTag("reader-fit"),
       )
       DropdownMenuItem(
-        text = { Text(stringResource(R.string.reader_night_mode)) },
+        text = {
+          val state = stringResource(if (ready.nightMode) R.string.reader_night_on else R.string.reader_night_off)
+          Text(stringResource(R.string.reader_night_mode_state, state))
+        },
         onClick = {
           open = false
           onToggleNight()
@@ -1060,6 +1120,14 @@ internal fun GoToPageDialog(
       value = text,
       onValueChange = { value -> text = value.filter(Char::isDigit).take(MAX_PAGE_DIGITS) },
       label = { Text(stringResource(R.string.reader_go_to_page_hint, pageCount)) },
+      // A number outside the book says why Go stays off.
+      isError = text.isNotEmpty() && page == null,
+      supportingText =
+        if (text.isNotEmpty() && page == null) {
+          { Text(stringResource(R.string.reader_go_to_page_out_of_range, pageCount)) }
+        } else {
+          null
+        },
       singleLine = true,
       keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Go),
       keyboardActions = KeyboardActions(onGo = { page?.let(onGo) }, onDone = { page?.let(onGo) }),

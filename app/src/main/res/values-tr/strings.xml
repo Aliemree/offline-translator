@@ -385,6 +385,7 @@
     <string name="reader_page_indicator">%1$d / %2$d</string>
     <string name="reader_go_to_page">Sayfaya git</string>
     <string name="reader_go_to_page_hint">Sayfa (1–%1$d)</string>
+    <string name="reader_go_to_page_out_of_range">1 ile %1$d arasında bir sayı girin</string>
     <string name="reader_go">Git</string>
     <string name="reader_add_bookmark">Yer imi ekle</string>
     <string name="reader_remove_bookmark">Yer imini kaldır</string>
@@ -392,6 +393,9 @@
     <string name="reader_no_bookmarks">Henüz yer imi yok</string>
     <string name="reader_bookmark_page">Sayfa %1$d</string>
     <string name="reader_night_mode">Gece modu</string>
+    <string name="reader_night_on">Açık</string>
+    <string name="reader_night_off">Kapalı</string>
+    <string name="reader_night_mode_state">Gece modu: %1$s</string>
     <string name="reader_fit_page">Sayfayı sığdır</string>
     <string name="reader_fit_width">Genişliğe sığdır</string>
     <string name="reader_view_mode">Görünüm</string>

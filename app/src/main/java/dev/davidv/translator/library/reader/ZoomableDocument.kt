@@ -65,6 +65,9 @@ private const val REGION_SETTLE_MS = 150L
 private const val PREFETCH_DELAY_MS = 100L
 private const val LAYOUT_WAIT_MS = 500L
 
+/** Shortest sideways swipe that turns a page. */
+private val SWIPE_MIN_DISTANCE = 80.dp
+
 /** Scroll position that keeps the gesture focus fixed, applied once the new zoom is composed. */
 private data class ZoomAnchor(
   val pageIndex: Int,
@@ -111,6 +114,9 @@ private data class HighResRequest(
  *
  * [narrationHighlights] are the narrated sentence's boxes, drawn in their own color.
  *
+ * A single tap on a page reports the page and the tapped point in PDF points to [onPageTap]. At
+ * zoom 1 a one-finger sideways swipe reports a page step to [onPageSwipe] (see [swipePageStep]).
+ *
  * [onUserScroll] runs when the user moves the document: a finger drag, a pinch or a double-tap
  * zoom, and any scroll the document did not start itself, such as a screen reader's scroll
  * action, a mouse wheel or a keyboard. Scrolls the document makes itself (restoring, zoom and
@@ -133,6 +139,8 @@ internal fun ZoomableDocument(
   onUserScroll: () -> Unit = {},
   narrationHighlights: Map<Int, List<PdfRect>> = emptyMap(),
   onPageRendered: () -> Unit = {},
+  onPageTap: (pageIndex: Int, xPt: Float, yPt: Float) -> Unit = { _, _, _ -> },
+  onPageSwipe: (step: Int) -> Unit = {},
 ) {
   val context = LocalContext.current
   val cache =
@@ -348,11 +356,27 @@ internal fun ZoomableDocument(
         }
     }
 
+    val pageSwipe by rememberUpdatedState(onPageSwipe)
+    // Read at tap time, so a tap after a zoom maps through the zoom then in effect.
+    val pageTap by rememberUpdatedState { tap: Offset ->
+      val item = listState.layoutInfo.visibleItemsInfo.firstOrNull { tap.y >= it.offset && tap.y < it.offset + it.size }
+      if (item != null) {
+        val pageWidth = widthAt(item.index)
+        val pageLeft = centeredLeftPx(documentWidth, pageWidth)
+        val (x, y) = pagePointAt(tap.x, tap.y, item.offset, pageLeft, hScroll.value, pageWidth, pageSizes[item.index])
+        onPageTap(item.index, x, y)
+      }
+    }
+
     Box(
       Modifier
         .fillMaxSize()
         .testTag("reader-document")
         .onUserDrag { userScroll() }
+        // At zoom 1 nothing scrolls sideways, so a sideways swipe turns the page as in a book.
+        .onPageSwipe(with(LocalDensity.current) { SWIPE_MIN_DISTANCE.toPx() }) { step ->
+          if (zoom <= MIN_ZOOM + ZOOM_EPSILON) pageSwipe(step)
+        }
         .pointerInput(viewportW, viewportH, pageSizes, layoutMode) {
           detectPinch(
             onScale = { scale, focus ->
@@ -367,6 +391,7 @@ internal fun ZoomableDocument(
               userScroll()
               commitZoom(if (zoom > MIN_ZOOM + ZOOM_EPSILON) MIN_ZOOM else DOUBLE_TAP_ZOOM, focus)
             },
+            onTap = { tap -> pageTap(tap) },
           )
         }.horizontalScroll(hScroll),
     ) {
@@ -469,6 +494,50 @@ internal class OwnScrolls {
     }
   }
 }
+
+/**
+ * Reports a one-finger sideways swipe: [onSwipe] gets +1 for a swipe to the left (the next page)
+ * and -1 for one to the right, as [swipePageStep] decides from the finger's whole path. Observes
+ * in the initial pass and consumes nothing, so scrolling, taps and pinches work as before.
+ */
+internal fun Modifier.onPageSwipe(
+  minDistancePx: Float,
+  onSwipe: (Int) -> Unit,
+): Modifier =
+  pointerInput(minDistancePx) {
+    awaitEachGesture {
+      val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+      var last = down.position
+      var fingers = 1
+      while (true) {
+        val event = awaitPointerEvent(PointerEventPass.Initial)
+        fingers = maxOf(fingers, event.changes.count { it.pressed })
+        val change = event.changes.firstOrNull { it.id == down.id } ?: break
+        if (!change.pressed) break
+        last = change.position
+      }
+      if (fingers == 1) {
+        val step = swipePageStep(last.x - down.position.x, last.y - down.position.y, minDistancePx)
+        if (step != 0) onSwipe(step)
+      }
+    }
+  }
+
+/**
+ * The page step of a swipe that moved ([dx], [dy]): +1 for a mostly sideways move at least
+ * [minDistancePx] to the left, -1 for one to the right, else 0. A move with more than half as
+ * much vertical travel is a scroll, not a page turn.
+ */
+internal fun swipePageStep(
+  dx: Float,
+  dy: Float,
+  minDistancePx: Float,
+): Int =
+  when {
+    abs(dx) < minDistancePx || abs(dy) * 2 > abs(dx) -> 0
+    dx < 0 -> 1
+    else -> -1
+  }
 
 /**
  * Calls [onDrag] once per gesture in which a finger moves farther than the touch slop or a second

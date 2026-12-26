@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.isImeVisible
@@ -18,8 +19,10 @@ import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -42,6 +45,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
@@ -62,6 +70,9 @@ import kotlin.math.roundToInt
 
 private val MIN_TOUCH_TARGET = 48.dp
 
+/** Lines of the text size sample at its largest size. */
+private const val SAMPLE_LINES = 3
+
 /** [density] with its font scale multiplied by [scale], for text that follows the reader's pane text size. */
 fun scaledFont(
   density: Density,
@@ -69,8 +80,8 @@ fun scaledFont(
 ): Density = Density(density.density, density.fontScale * scale)
 
 /**
- * Chooses the translation pane's text size: smaller and larger buttons, the size in percent and a
- * sample sentence drawn at that size. Each step applies at once through [onChange].
+ * Chooses the translation pane's text size: the size in percent, smaller and larger buttons and a
+ * sample sentence drawn at that size below them. Each step applies at once through [onChange].
  */
 @Composable
 fun PaneTextSizeDialog(
@@ -83,26 +94,40 @@ fun PaneTextSizeDialog(
     title = stringResource(R.string.reader_text_size),
     modifier = Modifier.testTag("reader-text-size-dialog"),
     text = {
-      Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        OutlinedButton(
-          onClick = { onChange(PaneDisplay.smaller(scale)) },
-          enabled = scale > PaneDisplay.TEXT_SCALES.first(),
-          modifier = Modifier.sizeIn(minWidth = MIN_TOUCH_TARGET, minHeight = MIN_TOUCH_TARGET).testTag("reader-text-smaller"),
-        ) { Text(stringResource(R.string.reader_text_smaller)) }
+      // The size and both buttons sit above the sample, each button half the width, so a large
+      // font never squeezes a button label and a size change never moves the buttons.
+      Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text(
           stringResource(R.string.reader_text_size_value, (scale * 100).roundToInt()),
           style = MaterialTheme.typography.titleMedium,
           modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }.testTag("reader-text-size-value"),
         )
-        OutlinedButton(
-          onClick = { onChange(PaneDisplay.larger(scale)) },
-          enabled = scale < PaneDisplay.TEXT_SCALES.last(),
-          modifier = Modifier.sizeIn(minWidth = MIN_TOUCH_TARGET, minHeight = MIN_TOUCH_TARGET).testTag("reader-text-larger"),
-        ) { Text(stringResource(R.string.reader_text_larger)) }
-      }
-      val density = LocalDensity.current
-      androidx.compose.runtime.CompositionLocalProvider(LocalDensity provides scaledFont(density, scale)) {
-        Text(stringResource(R.string.reader_text_size_sample), style = MaterialTheme.typography.bodyLarge)
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
+          OutlinedButton(
+            onClick = { onChange(PaneDisplay.smaller(scale)) },
+            enabled = scale > PaneDisplay.TEXT_SCALES.first(),
+            modifier = Modifier.weight(1f).sizeIn(minHeight = MIN_TOUCH_TARGET).testTag("reader-text-smaller"),
+          ) { Text(stringResource(R.string.reader_text_smaller), maxLines = 1, overflow = TextOverflow.Ellipsis) }
+          OutlinedButton(
+            onClick = { onChange(PaneDisplay.larger(scale)) },
+            enabled = scale < PaneDisplay.TEXT_SCALES.last(),
+            modifier = Modifier.weight(1f).sizeIn(minHeight = MIN_TOUCH_TARGET).testTag("reader-text-larger"),
+          ) { Text(stringResource(R.string.reader_text_larger), maxLines = 1, overflow = TextOverflow.Ellipsis) }
+        }
+        val density = LocalDensity.current
+        // The sample keeps the height of its largest size, so the dialog and its buttons never
+        // move while the size changes; a size that needs more lines scrolls inside it.
+        val sampleHeight =
+          with(scaledFont(density, PaneDisplay.TEXT_SCALES.last())) {
+            MaterialTheme.typography.bodyLarge.lineHeight.toDp() * SAMPLE_LINES
+          }
+        androidx.compose.runtime.CompositionLocalProvider(LocalDensity provides scaledFont(density, scale)) {
+          Text(
+            stringResource(R.string.reader_text_size_sample),
+            style = MaterialTheme.typography.bodyLarge,
+            modifier = Modifier.height(sampleHeight).verticalScroll(rememberScrollState()),
+          )
+        }
       }
     },
     buttons = {
@@ -195,7 +220,16 @@ fun ReaderSearchSheet(
           singleLine = true,
           keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
           keyboardActions = KeyboardActions(onSearch = { if (query.isNotBlank()) run() }),
-          modifier = Modifier.weight(1f).focusRequester(focus).testTag("reader-search-field"),
+          modifier =
+            Modifier
+              .weight(1f)
+              .focusRequester(focus)
+              // A hardware keyboard's Enter searches as the on-screen search key does.
+              .onPreviewKeyEvent { event ->
+                val enter = event.key == Key.Enter || event.key == Key.NumPadEnter
+                if (enter && event.type == KeyEventType.KeyUp && query.isNotBlank()) run()
+                enter
+              }.testTag("reader-search-field"),
         )
         if (compact) SearchButton(enabled = query.isNotBlank(), onClick = run)
       }

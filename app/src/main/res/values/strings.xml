@@ -423,6 +423,7 @@
     <string name="reader_page_indicator">%1$d / %2$d</string>
     <string name="reader_go_to_page">Go to page</string>
     <string name="reader_go_to_page_hint">Page (1–%1$d)</string>
+    <string name="reader_go_to_page_out_of_range">Enter a number from 1 to %1$d</string>
     <string name="reader_go">Go</string>
     <string name="reader_add_bookmark">Add bookmark</string>
     <string name="reader_remove_bookmark">Remove bookmark</string>
@@ -430,6 +431,9 @@
     <string name="reader_no_bookmarks">No bookmarks yet</string>
     <string name="reader_bookmark_page">Page %1$d</string>
     <string name="reader_night_mode">Night mode</string>
+    <string name="reader_night_on">On</string>
+    <string name="reader_night_off">Off</string>
+    <string name="reader_night_mode_state">Night mode: %1$s</string>
     <string name="reader_fit_page">Fit page</string>
     <string name="reader_fit_width">Fit width</string>
     <string name="reader_view_mode">View</string>
