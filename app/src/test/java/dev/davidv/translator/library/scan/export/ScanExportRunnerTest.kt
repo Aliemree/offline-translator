@@ -393,6 +393,36 @@ class ScanExportRunnerTest {
     assertEquals("Annemin mektupları.pdf", runBlocking { reopened.shareCopy() }!!.name)
   }
 
+  @Test
+  fun fileOnlyExportReopenedKeepsTheTypedTitleForSaveAndShare() {
+    val id = sessionWithPages(2)
+    val writing = CountDownLatch(1)
+    val release = CountDownLatch(1)
+    engine.onAddPage = {
+      writing.countDown()
+      release.await(5, TimeUnit.SECONDS)
+    }
+    val vm = newViewModel(id)
+    waitFor { vm.state.value.loaded }
+    vm.setTitle("Annemin mektupları")
+    vm.setAddToLibrary(false)
+    vm.start()
+    assertTrue(writing.await(5, TimeUnit.SECONDS))
+
+    val reopened = newViewModel(id)
+    waitFor { reopened.state.value.loaded }
+    engine.onAddPage = {}
+    release.countDown()
+
+    waitFor { reopened.state.value.progress is ExportProgress.Done }
+    val result = (reopened.state.value.progress as ExportProgress.Done).result
+    assertNull(result.bookId)
+    assertEquals("Annemin mektupları", result.title)
+    assertEquals("Annemin mektupları", reopened.finishedTitle())
+    assertEquals("Annemin mektupları.pdf", runBlocking { reopened.shareCopy() }!!.name)
+    assertEquals("Annemin mektupları.pdf", ExportViewModel.shareFileName(reopened.finishedTitle()))
+  }
+
   private companion object {
     const val TIMEOUT_MS = 10_000L
   }
