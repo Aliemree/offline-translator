@@ -1179,3 +1179,15 @@ O4 ölçümü (Mac, `ota_eval --mode ocr --engine arabic-v5`; S3'ün 30 GT sayfa
 - Ölçüm: S3 CER Mac 0,0556, emülatör 0,0704 (değişmedi). `dmgrubab` emülatör 0,725 → 0,666.
 - Emülatör 5556 uygulama turu: `~/OkumaHane-ekranlar/osmanlica/kraken/10-leke-satiri-okunamadi-orijinal.png`, `11-leke-satiri-okunamadi-latin.png`.
 - Açık: uygulamanın 150 dpi çiziminde soluk satıra ARM algılayıcısı kutu vermiyor, satır yine işaretsiz düşüyor. Aynı ızgarada çizgisiz iki sütun satır satır okunuyor. 4° eğiklik hedefi emülatörde tutmuyor. Tab A9 ve gerçek cihaz bekliyor.
+
+## 2026-12-26 — Osmanlıca Task 19, düzeltme turu 1 (Mac birim/Robolectric + Mac Rust + emülatör 5556; cihaz değil; Tab A9 bekliyor; push yok)
+
+- Osmanlıca el yazısı: inceleme ekranında sayfanın metni sağdan sola elle yazılır ve kaydedilir; "PDF'i güncelle" metni kitaba hibrit sayfa olarak yazar. Dışa aktarma ekranında "Metni elle yaz" girişi ve neden okunmadığını söyleyen not. Giriş ekranı notu: "Osmanlıca el yazısı okunmaz; sayfalar görüntü olur."
+- Osmanlıca baskı paketi yokken dışa aktarma notu Ayarlar > Osmanlıca'yı gösterir.
+- Öneriler ölçülen karışıklıklardan: ج/چ/ح/خ, nokta grubu (ي ve ى dahil), ف/ق, ر/ز/ژ, د/ذ; sözlük anahtarının aynı saydığı ك/ک, ی/ى/ي, ه/ة artık önerilmez.
+- Osmanlıca incelemede "Sözlüğe ekle" Osmanlıca kullanıcı sözlüğüne gider, Türkçe el yazısı sözlüğüne gitmez.
+- Testler (ölçüldü): birim `ottoman.*` + `scan.*` 620/0 (yeni/değişen: OttomanToggles 5, OttomanUserWords 2, SuggestionEngine 2, ReviewViewModel 4, ReviewLayout 2). Mutasyon (katlanan değişimler geri, sözlük seçimi Türkçe, elle yazım kapalı) → 5 test kırmızı. ktlint temiz. Rust `ota_eval` örnek testleri 33/0 (1 yok sayılan).
+- Emülatör 5556 `OttomanScanEndToEndTest` 4/4. Yeni test: gerçek tarama motoruyla Osmanlıca el yazısı kitabı (görüntü sayfa) → inceleme ekranında Osmanlıca metin yazılır → kelime çipleri sağdan sola → yanlış okunan ایجون için kullanıcının Osmanlıca kelimesi ایچون önerilir → "PDF'i güncelle" → MuPDF metni okuma sırasında geri verir. Metin test sürücüsüyle yazıldı: emülatörde Arapça klavye yok.
+- Ekranlar `~/OkumaHane-ekranlar/osmanlica/O4/`: 20–24 (yazım alanı boş/dolu, RTL çipler, öneri şeridi, satır düzenleyici; test sürücüsünün çektiği), 25–28 ve 13b (elle tur: yeni giriş notu, dışa aktarma notu ve "Metni elle yaz", gerçek sayfa görüntüsüyle yazım alanı, kitap yapıldıktan sonra giriş, okuyucuda "algılandı" notu yok). 13 numaralı ekran düzeltme öncesidir.
+- Emülatör temizliği: önceki turun Osmanlıca el yazısı taslağı kitaba dönüştürülüp kitap silindi; önceki turun tarama kitabı ("Tarama 26 Ara 2026 10.20") silindi.
+- Bekleyen: telefon dikey + yazı 2,0 cihazda (yalnız Robolectric düzen testi), TalkBack, gerçek Arapça klavyeyle yazım, Tab A9. Osmanlıca paketi dışa aktarma ekranından indirme yok.
