@@ -6,8 +6,9 @@ import dev.davidv.translator.library.scan.lexicon.WordDictionary
 /**
  * The Ottoman words the user taught on the review screen of an Ottoman scan, kept in the Ottoman
  * user lexicon (`ota_user_lexicon`) beside the readings saved in the reader, never in the Turkish
- * handwriting dictionary. A word is stored under its [OttomanToggles.key], with no reading until
- * the user gives one in the reader; the review's suggestions find it as the user's word, and
+ * handwriting dictionary. A word is stored under its [OttomanToggles.key], the key under which the
+ * reader stores a reading given "everywhere", so a word taught here and read there is one row; it
+ * has no reading until the user gives one in the reader; the review's suggestions find it as the user's word, and
  * deleting the Ottoman corrections in Settings > Osmanlıca removes it with the rest of the lexicon.
  */
 class OttomanUserWords(

@@ -6,6 +6,7 @@ import dev.davidv.translator.library.data.BookEntity
 import dev.davidv.translator.library.data.OkumaHaneDatabase
 import dev.davidv.translator.library.data.OtaFixEntity
 import dev.davidv.translator.library.reader.PdfRect
+import dev.davidv.translator.library.scan.lexicon.UserLexicon
 import dev.davidv.translator.library.text.PageOrigin
 import dev.davidv.translator.library.text.PageText
 import dev.davidv.translator.library.text.Segment
@@ -178,6 +179,25 @@ class OttomanFixesTest {
       assertNull(entries[0].modern)
       assertTrue(db.otaFixDao().forBook(BOOK).isEmpty())
       assertEquals(1, fixes.userEntries().size)
+    }
+
+  @Test
+  fun readingEverywhereAndReviewWordShareOneRow() =
+    runTest {
+      // The reader's token form keeps ة and گ; the lexicon key folds them.
+      val hukumet = token(1, 3, 7, "حکومة")
+      fixes.saveReading(BOOK, segment, window, hukumet, OtaLayer.LATN, "hükûmet", everywhere = true)
+      val gozel = token(3, 13, 19, "گوزلدر")
+      fixes.saveReading(BOOK, segment, window, gozel, OtaLayer.MODERN, "güzeldir", everywhere = true)
+      val words = OttomanUserWords(db.otaUserLexiconDao()) { now++ }
+
+      assertFalse(words.add("حکومة", UserLexicon.SOURCE_ADDED))
+      assertFalse(words.add("كوزلدر", UserLexicon.SOURCE_ADDED))
+
+      val entries = fixes.userEntries()
+      assertEquals(2, entries.size)
+      assertEquals("hükûmet", entries.single { it.form == OttomanToggles.key("حکومه") }.latin)
+      assertEquals("güzeldir", entries.single { it.form == OttomanToggles.key("کوزلدر") }.modern)
     }
 
   @Test

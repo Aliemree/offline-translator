@@ -36,6 +36,25 @@ class OttomanTogglesTest {
   }
 
   @Test
+  fun keyMatchesTheSharedPackKeyVector() {
+    val tsv = javaClass.getResource("/ota/pack_keys.tsv")!!.readText()
+
+    fun text(hex: String): String = hex.split(' ').filter { it.isNotBlank() }.map { it.toInt(16).toChar() }.joinToString("")
+    var rows = 0
+    for (row in tsv.lines().filter { it.isNotBlank() && !it.startsWith("#") }) {
+      val cols = row.split('\t')
+      assertEquals(cols[2], text(cols[1]), OttomanToggles.key(text(cols[0])))
+      rows++
+    }
+    assertTrue(rows >= 20)
+    // A decomposed hamza composes with its letter, so مسئله typed as ی + ٔ is not مسیله.
+    assertEquals(OttomanToggles.key("مسئله"), OttomanToggles.key("مسیٔله"))
+    assertTrue(OttomanToggles.key("مسیٔله") != OttomanToggles.key("مسیله"))
+    // اجزاء and اجزا are one word to the lexicon.
+    assertEquals(OttomanToggles.key("اجزا"), OttomanToggles.key("اجزاء"))
+  }
+
+  @Test
   fun measuredConfusionsComeFirst() {
     // چ read as ج is the most frequent confusion measured on the scanner's output (82 of 619).
     assertEquals("ایچون", OttomanToggles.variants("ایجون").first())

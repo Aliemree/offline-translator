@@ -164,13 +164,29 @@ const MAX_ANALYSED_LETTERS: usize = 64;
 const MAX_MAXIM_WORDS: usize = 6;
 
 /// User entries from a list: keyed by [`pack_key`], entries with an empty
-/// form dropped, a later entry for the same key replacing an earlier one.
+/// form dropped. Entries with one key merge reading by reading: a later
+/// entry's Latin or modern reading replaces an earlier one, and a later
+/// entry without that reading keeps the earlier one, so a form stored without
+/// readings never hides a reading of the same word.
 pub fn user_lexicon(entries: Vec<UserLexEntry>) -> UserLexicon {
     let mut map = UserLexicon::new();
     for entry in entries {
         let key = pack_key(&entry.form);
-        if !key.is_empty() {
-            map.insert(key, entry);
+        if key.is_empty() {
+            continue;
+        }
+        match map.get_mut(&key) {
+            Some(known) => {
+                if entry.latin.is_some() {
+                    known.latin = entry.latin;
+                }
+                if entry.modern.is_some() {
+                    known.modern = entry.modern;
+                }
+            }
+            None => {
+                map.insert(key, entry);
+            }
         }
     }
     map
@@ -2326,6 +2342,84 @@ mod tests {
             modern: Some("kalem".to_string()),
         }]);
         assert_eq!(run(&e, "قلم").tokens[0].source, OtaSource::Lexicon);
+    }
+
+    #[test]
+    fn user_entry_without_reading_keeps_reading_of_same_key() {
+        let (_p, e) = engine();
+        // أمر and امر, حکمة and حکمه share a key; the entry without readings comes later in form order.
+        e.set_user_lexicon(vec![
+            UserLexEntry {
+                form: "أمر".to_string(),
+                latin: Some("emr".to_string()),
+                modern: None,
+            },
+            UserLexEntry {
+                form: "امر".to_string(),
+                latin: None,
+                modern: None,
+            },
+            UserLexEntry {
+                form: "حکمة".to_string(),
+                latin: None,
+                modern: Some("bilgelik".to_string()),
+            },
+            UserLexEntry {
+                form: "حکمه".to_string(),
+                latin: Some("hikmet".to_string()),
+                modern: None,
+            },
+        ]);
+        let t = &run(&e, "أمر").tokens[0];
+        assert_eq!(chosen(t), "emr");
+        assert_eq!(t.source, OtaSource::User);
+        let t = &run(&e, "حکمه").tokens[0];
+        assert_eq!(chosen(t), "hikmet");
+        assert_eq!(t.source, OtaSource::User);
+        let merged = user_lexicon(vec![
+            UserLexEntry {
+                form: "حکمة".to_string(),
+                latin: None,
+                modern: Some("bilgelik".to_string()),
+            },
+            UserLexEntry {
+                form: "حکمه".to_string(),
+                latin: Some("hikmet".to_string()),
+                modern: None,
+            },
+        ]);
+        let entry = merged.values().next().unwrap();
+        assert_eq!(merged.len(), 1);
+        assert_eq!(entry.latin.as_deref(), Some("hikmet"));
+        assert_eq!(entry.modern.as_deref(), Some("bilgelik"));
+        // A later reading of a key replaces the earlier one.
+        let later = user_lexicon(vec![
+            UserLexEntry {
+                form: "امر".to_string(),
+                latin: Some("emir".to_string()),
+                modern: None,
+            },
+            UserLexEntry {
+                form: "أمر".to_string(),
+                latin: Some("emr".to_string()),
+                modern: None,
+            },
+        ]);
+        assert_eq!(later.values().next().unwrap().latin.as_deref(), Some("emr"));
+        // The hit rate counts a word whose reading a later form without readings shares a key with.
+        e.set_user_lexicon(vec![
+            UserLexEntry {
+                form: "ژقضة".to_string(),
+                latin: Some("jakza".to_string()),
+                modern: None,
+            },
+            UserLexEntry {
+                form: "ژقضه".to_string(),
+                latin: None,
+                modern: None,
+            },
+        ]);
+        assert_eq!(e.hit_rate(vec!["ژقضه".to_string()]), 1.0);
     }
 
     #[test]

@@ -179,7 +179,8 @@ class OttomanFixes(
     if (everywhere) {
       val latin = reading.takeIf { layer == OtaLayer.LATN }
       val modern = reading.takeIf { layer == OtaLayer.MODERN }
-      lexDao.put(token.form, latin, modern, clock())
+      // Stored under the lexicon key, the form the Ottoman word list uses too, so one word has one row.
+      lexDao.put(OttomanToggles.key(token.form), latin, modern, clock())
     } else {
       val word = tokenText(segment, token) ?: throw IllegalArgumentException("token is outside the sentence")
       val (pageIndex, offset) =
@@ -220,8 +221,12 @@ class OttomanFixes(
     changes.incrementAndGet()
   }
 
-  /** The user's readings of word forms, for the transliteration engine. */
-  suspend fun userEntries(): List<UserLexEntry> = lexDao.all().map { UserLexEntry(it.form, it.latin, it.modern) }
+  /**
+   * The user's readings of word forms, for the transliteration engine. A form without a Latin or
+   * present-day reading (a word only added to the Ottoman word list) gives the engine nothing.
+   */
+  suspend fun userEntries(): List<UserLexEntry> =
+    lexDao.all().filter { it.latin != null || it.modern != null }.map { UserLexEntry(it.form, it.latin, it.modern) }
 
   /** Deletes every correction of every book and the user lexicon. */
   suspend fun clearAll() {

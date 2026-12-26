@@ -63,4 +63,34 @@ class OttomanUserWordsTest {
       words.remove(bu)
       assertFalse(words.contains(bu))
     }
+
+  @Test
+  fun wordAddedOnReviewKeepsTheReadingSavedInTheReader() =
+    runBlocking {
+      val dao = db.otaUserLexiconDao()
+      // The reader stores the reading "everywhere" under the lexicon key of the token's form.
+      dao.put(OttomanToggles.key("أمر"), "emr", null, now)
+      dao.put(OttomanToggles.key("حکومة"), "hükûmet", null, now)
+      // The same words taught on the review screen, spelled with the folded letters.
+      assertFalse(words.add("أمر", UserLexicon.SOURCE_ADDED))
+      assertFalse(words.add("حکومة", UserLexicon.SOURCE_ADDED))
+      assertFalse(words.add("حكومه", UserLexicon.SOURCE_CORRECTED))
+      val stored = dao.all()
+      assertEquals(2, stored.size)
+      assertEquals(setOf("emr", "hükûmet"), stored.map { it.latin }.toSet())
+      // The review does not delete a word that carries the reader's reading.
+      words.remove("امر")
+      assertTrue(words.contains("أمر"))
+      val fixes = OttomanFixes(db.otaFixDao(), dao) { now++ }
+      assertEquals(setOf("emr", "hükûmet"), fixes.userEntries().map { it.latin }.toSet())
+    }
+
+  @Test
+  fun wordWithoutReadingGivesTheEngineNothing() =
+    runBlocking {
+      words.add("بو", UserLexicon.SOURCE_ADDED)
+      val fixes = OttomanFixes(db.otaFixDao(), db.otaUserLexiconDao()) { now++ }
+      assertEquals(emptyList<Any>(), fixes.userEntries())
+      assertTrue(words.contains("بو"))
+    }
 }

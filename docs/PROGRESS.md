@@ -1191,3 +1191,10 @@ O4 ölçümü (Mac, `ota_eval --mode ocr --engine arabic-v5`; S3'ün 30 GT sayfa
 - Ekranlar `~/OkumaHane-ekranlar/osmanlica/O4/`: 20–24 (yazım alanı boş/dolu, RTL çipler, öneri şeridi, satır düzenleyici; test sürücüsünün çektiği), 25–28 ve 13b (elle tur: yeni giriş notu, dışa aktarma notu ve "Metni elle yaz", gerçek sayfa görüntüsüyle yazım alanı, kitap yapıldıktan sonra giriş, okuyucuda "algılandı" notu yok). 13 numaralı ekran düzeltme öncesidir.
 - Emülatör temizliği: önceki turun Osmanlıca el yazısı taslağı kitaba dönüştürülüp kitap silindi; önceki turun tarama kitabı ("Tarama 26 Ara 2026 10.20") silindi.
 - Bekleyen: telefon dikey + yazı 2,0 cihazda (yalnız Robolectric düzen testi), TalkBack, gerçek Arapça klavyeyle yazım, Tab A9. Osmanlıca paketi dışa aktarma ekranından indirme yok.
+
+## 2026-12-26 — Osmanlıca Task 19, düzeltme turu 2 (Mac birim/Robolectric + Mac Rust; cihaz değil; Tab A9 bekliyor; push yok)
+
+- Okuyucuda "her yerde" kaydedilen okunuş, aynı kelime incelemede "Sözlüğe ekle" ile eklenince kaybolmaz. İkisi tek anahtar (`OttomanToggles.key` = Rust `pack_key`) ve tek satır kullanır.
+- Motor aynı anahtarlı girdileri okunuş okunuş birleştirir; okunuşsuz satır motora verilmez.
+- Testler (ölçüldü): birim `ottoman.*` 142/0; `ottoman.*` + `scan.*` 628 test, 1 hata (`ScanCaptureViewModelTest` `resetMain` yarışı; sınıf tek başına 50/0, bu değişiklikle ilgisiz). Rust `ota::` 225/0 (10 yok sayıldı). Kırmızı kanıt: Rust testi eski birleştirmeyle kırmızı; Kotlin eski kayıt yoluyla 2 test kırmızı. ktlint 0, rustfmt temiz.
+- Arayüz değişmedi; emülatör turu gerekmedi. Bekleyen: Tab A9.
