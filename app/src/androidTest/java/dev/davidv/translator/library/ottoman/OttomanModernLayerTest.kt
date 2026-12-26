@@ -321,6 +321,7 @@ class OttomanModernLayerTest {
     rule.onNodeWithTag("ota-meaning-card").assertIsDisplayed()
     assertEquals(listOf(id() to 1), looked)
     rule.onNodeWithTag("ota-card-change-modern").performClick()
+    assertEquals(context.getString(R.string.ota_change_modern), rule.onNodeWithTag("ota-fix-title", useUnmergedTree = true).text())
     // The field starts from the present-day word, and no Latin options are offered for it.
     val field = rule.onNodeWithTag("ota-fix-field").fetchSemanticsNode().config.getOrNull(SemanticsProperties.EditableText)?.text
     assertEquals("kitap", field)
@@ -396,7 +397,13 @@ class OttomanModernLayerTest {
     for (tag in listOf("ota-stacked-original-$sid", "ota-stacked-latin-$sid", "ota-stacked-modern-$sid")) {
       assertFalse(tag, textLayout(tag).hasVisualOverflow)
     }
-    rule.onNodeWithTag("ota-stacked-toggle").assertHeightIsAtLeast(48.dp)
+    // At twice the text size in a phone-wide pane the "≡" button gets its own written-out row and
+    // the layers become radio rows, so no layer name breaks inside a word.
+    rule.onAllNodesWithTag("ota-stacked-toggle").assertCountEquals(0)
+    rule.onNodeWithTag("ota-stacked-row").assertHeightIsAtLeast(48.dp)
+    for (layer in OtaLayer.entries) {
+      rule.onNodeWithTag("ota-layer-${layer.name}").assertHeightIsAtLeast(48.dp)
+    }
     tapChar("ota-stacked-latin-$sid", 4)
     rule.onNodeWithTag("ota-meaning-card").assertIsDisplayed()
     for (tag in listOf("ota-card-latin", "ota-card-modern", "ota-card-origin", "ota-card-source")) {

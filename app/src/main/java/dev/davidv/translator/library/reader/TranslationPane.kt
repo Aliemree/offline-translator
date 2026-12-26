@@ -34,6 +34,7 @@ import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -53,6 +54,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -79,6 +81,7 @@ import androidx.compose.ui.input.pointer.PointerInputScope
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -417,13 +420,7 @@ private fun PaneContent(
             ota != null && otaLayer != null -> {
               {
                 Column(Modifier.fillMaxWidth()) {
-                  Row(
-                    Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                  ) {
-                    LayerSelector(otaLayer, otaActions.onSelectLayer, Modifier.weight(1f))
-                    StackedToggle(otaStacked, otaActions.onStacked)
-                  }
+                  LayerControls(otaLayer, otaStacked, otaActions)
                   if (otaStacked || otaLayer != OtaLayer.ORIG) {
                     OttomanPackCard(
                       state = ota.lexicon,
@@ -510,6 +507,7 @@ private fun PaneContent(
             original = original,
             current = current,
             options = if (modern) emptyList() else fixToken.latin.map { it.text }.distinct(),
+            title = if (modern) R.string.ota_change_modern else R.string.ota_fix_reading,
             onSave = { fix ->
               fixTarget = null
               if (modern) {
@@ -795,6 +793,61 @@ private fun otaOriginalWord(
   val start = token.srcStart.toInt().coerceIn(0, original.length)
   return original.substring(start, token.srcEnd.toInt().coerceIn(start, original.length))
 }
+
+/**
+ * The layer selector with the "≡" button beside it. In a narrow pane with large text the
+ * selector takes the whole width and the button moves to its own row, where its name is written
+ * out; narrower still, the layers become a list of radio rows so no name breaks inside a word.
+ */
+@Composable
+private fun LayerControls(
+  layer: OtaLayer,
+  stacked: Boolean,
+  actions: OttomanReadingActions,
+) {
+  BoxWithConstraints(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 8.dp)) {
+    val fontScale = LocalDensity.current.fontScale
+    val width = maxWidth
+    if (width >= LAYER_ROW_MIN_WIDTH * fontScale) {
+      Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        LayerSelector(layer, actions.onSelectLayer, Modifier.weight(1f))
+        StackedToggle(stacked, actions.onStacked)
+      }
+    } else {
+      Column(Modifier.fillMaxWidth()) {
+        LayerSelector(
+          layer,
+          actions.onSelectLayer,
+          Modifier.padding(end = 8.dp),
+          vertical = width < LAYER_SEGMENTS_MIN_WIDTH * fontScale,
+        )
+        Row(
+          Modifier
+            .fillMaxWidth()
+            .heightIn(min = MIN_TOUCH_TARGET)
+            .toggleable(value = stacked, onValueChange = actions.onStacked, role = Role.Switch)
+            .testTag("ota-stacked-row"),
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          Icon(
+            Icons.Default.Menu,
+            contentDescription = null,
+            tint = if (stacked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(horizontal = 12.dp),
+          )
+          Text(stringResource(R.string.ota_stacked), style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
+          Switch(checked = stacked, onCheckedChange = null, modifier = Modifier.padding(end = 8.dp))
+        }
+      }
+    }
+  }
+}
+
+/** Width per unit of font scale below which the "≡" button leaves the selector's row. */
+private val LAYER_ROW_MIN_WIDTH = 320.dp
+
+/** Width per unit of font scale below which the layer names no longer fit three side by side. */
+private val LAYER_SEGMENTS_MIN_WIDTH = 220.dp
 
 /**
  * The "≡" button beside the layer selector: shows every sentence in its three layers one under

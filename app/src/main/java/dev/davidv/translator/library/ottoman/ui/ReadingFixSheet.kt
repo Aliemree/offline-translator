@@ -1,5 +1,6 @@
 package dev.davidv.translator.library.ottoman.ui
 
+import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -56,7 +57,8 @@ data class ReadingFix(
 /**
  * Correcting the Latin reading of one word: the word as written ([original], right to left), the
  * engine's [options] as chips that fill the field, a free text field, "Only here" or "Everywhere",
- * and Cancel / Save. Save is enabled once the field holds text. In a quotation, [onNotQuote] adds
+ * and Cancel / Save. Save is enabled once the field holds text. [title] names the sheet and the
+ * field: "Correct the reading" for the Latin layer, "Change the equivalent" for the present-day one. In a quotation, [onNotQuote] adds
  * "Not a quotation", which reads the sentence as Ottoman Turkish.
  */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -68,6 +70,7 @@ fun ReadingFixSheet(
   onSave: (ReadingFix) -> Unit,
   onDismiss: () -> Unit,
   onNotQuote: (() -> Unit)? = null,
+  @StringRes title: Int = R.string.ota_fix_reading,
 ) {
   val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
   var text by rememberSaveable(original) { mutableStateOf(current) }
@@ -83,9 +86,9 @@ fun ReadingFixSheet(
       verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
       Text(
-        stringResource(R.string.ota_fix_reading),
+        stringResource(title),
         style = MaterialTheme.typography.titleLarge,
-        modifier = Modifier.semantics { heading() },
+        modifier = Modifier.semantics { heading() }.testTag("ota-fix-title"),
       )
       Text(
         original,
@@ -113,7 +116,7 @@ fun ReadingFixSheet(
         value = text,
         onValueChange = { text = it },
         singleLine = true,
-        label = { Text(stringResource(R.string.ota_fix_reading)) },
+        label = { Text(stringResource(title)) },
         // The reading is Turkish: TalkBack uses Turkish whatever the app's language.
         textStyle = LocalTextStyle.current.copy(localeList = LocaleList("tr")),
         keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.None, autoCorrectEnabled = false),
