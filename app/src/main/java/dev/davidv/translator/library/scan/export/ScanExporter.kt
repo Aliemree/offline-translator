@@ -415,7 +415,7 @@ class ScanExporter(
               recognizerVersion = (layer ?: recognized.takeIf { asText })?.recognizerVersion?.takeIf { result.searchable },
               textPages = if (asText) (result.pdfPages.toInt() - if (appended) 1 else 0).coerceAtLeast(1) else 1,
               requested = options.modeOverrides[page.id]?.name,
-              readerText = result.searchable && (layer ?: recognized.takeIf { asText })?.let(ReviewText::holdsWrittenText) == true,
+              readerText = result.searchable && (layer ?: recognized.takeIf { asText })?.let(ReviewText::holdsMostlyWrittenText) == true,
             )
         }
         heavy.run(WorkPriority(HeavyWorkQueue.PRIORITY_VISIBLE_PAGE)) { pdf.finish() }

@@ -360,9 +360,7 @@ fn layout_line(line: &TextLine, bounds: &Rect) -> Option<LayoutLine> {
             .intersects(TextCharFlags::UNICODE_IS_CID | TextCharFlags::UNICODE_IS_GID)
         {
             // The value is the glyph's source id, not a character: the text keeps U+FFFD.
-            if let Some(id) = ch.char() {
-                unmapped.insert(id as u32);
-            }
+            unmapped.insert(unmapped_glyph_id(ch.char()));
             char::REPLACEMENT_CHARACTER
         } else {
             // Characters without a Unicode mapping are left out of both the
@@ -397,6 +395,18 @@ fn layout_line(line: &TextLine, bounds: &Rect) -> Option<LayoutLine> {
         unmapped_glyphs: unmapped.into_iter().collect(),
     })
 }
+
+/// The source glyph id of a glyph without a Unicode value, from the `char` mupdf-rs gives for it.
+/// mupdf-rs exposes the raw value only as a `char`, so an id in the surrogate range
+/// 0xD800..=0xDFFF comes back as `None`; all such glyphs count as the one kind
+/// [`SURROGATE_GLYPH_ID`]. A line of them then still counts as unmapped glyphs, though as fewer
+/// kinds than it holds.
+fn unmapped_glyph_id(value: Option<char>) -> u32 {
+    value.map_or(SURROGATE_GLYPH_ID, |c| c as u32)
+}
+
+/// Glyph id that stands for every source id in the surrogate range (see [`unmapped_glyph_id`]).
+const SURROGATE_GLYPH_ID: u32 = 0xD800;
 
 fn median(values: &mut [f32]) -> f32 {
     values.sort_by(f32::total_cmp);
@@ -468,6 +478,12 @@ mod tests {
         let page = unmapped_layout(&["ABABABABAB"]);
         let line = single_line(&page);
         assert_eq!(line.unmapped_glyphs, vec![65, 66]);
+    }
+
+    #[test]
+    fn surrogate_range_glyph_ids_still_count_as_one_kind() {
+        assert_eq!(unmapped_glyph_id(Some('A')), 65);
+        assert_eq!(unmapped_glyph_id(None), SURROGATE_GLYPH_ID);
     }
 
     #[test]

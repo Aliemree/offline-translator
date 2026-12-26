@@ -343,4 +343,26 @@ class ReviewTextTest {
     assertTrue(ReviewText.holdsWrittenText(read.copy(lines = listOf(ReviewText.applyLineEdit(line, "Bugün okula gittim")))))
     assertFalse(ReviewText.holdsWrittenText(read))
   }
+
+  @Test
+  fun onlyWrittenTextHasNoRecognizerWord() {
+    val oneCorrected = read.copy(lines = listOf(ReviewText.applyLineEdit(line, "Bugün okula gittim")))
+    val allRetyped = read.copy(lines = listOf(ReviewText.applyLineEdit(line, "Dün okula gittik")))
+    assertTrue(ReviewText.holdsOnlyWrittenText(ReviewText.typedPage("ev", 10, 10, rightToLeft = false)!!))
+    assertTrue(ReviewText.holdsOnlyWrittenText(allRetyped))
+    assertFalse(ReviewText.holdsOnlyWrittenText(oneCorrected))
+    assertFalse(ReviewText.holdsOnlyWrittenText(read))
+    assertFalse(ReviewText.holdsOnlyWrittenText(read.copy(lines = emptyList())))
+  }
+
+  @Test
+  fun mostlyWrittenTextNeedsMoreThanHalfOfTheWords() {
+    val oneOfThree = read.copy(lines = listOf(ReviewText.applyLineEdit(line, "Bugün okula gittim")))
+    val twoOfThree = read.copy(lines = listOf(ReviewText.applyLineEdit(line, "Bugün okula gittik")))
+    assertTrue(ReviewText.holdsMostlyWrittenText(ReviewText.typedPage("ev", 10, 10, rightToLeft = false)!!))
+    assertTrue(ReviewText.holdsMostlyWrittenText(twoOfThree))
+    assertFalse(ReviewText.holdsMostlyWrittenText(oneOfThree))
+    assertFalse(ReviewText.holdsMostlyWrittenText(read))
+    assertFalse(ReviewText.holdsMostlyWrittenText(read.copy(lines = emptyList())))
+  }
 }

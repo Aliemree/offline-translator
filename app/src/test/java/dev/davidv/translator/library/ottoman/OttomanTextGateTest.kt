@@ -221,6 +221,19 @@ class OttomanTextGateTest {
   }
 
   @Test
+  fun dottedAsciiCodesOfALegacyArabicFontAreNoLatinLayer() {
+    // A legacy font may key a glyph on '.', so its codes hold dots inside words. Such words are
+    // left out of the measures as possible abbreviations; the remaining codes still fail them, and
+    // a page of dotted codes only is measured on all its words.
+    val someDotted = "lA.n lwlmdgndn sb.b wjwdy byAn kt.Ab"
+    assertFalse(OttomanTextGate.isLatinText(List(6) { someDotted.split(" ") }.flatten()))
+    assertFalse(OttomanTextGate.isLatinLayer(page(*Array(6) { someDotted }), overPageImage = false))
+    val allDotted = "lA.n lwl.mdgndn sb.b wj.wdy by.An"
+    assertFalse(OttomanTextGate.isLatinText(List(6) { allDotted.split(" ") }.flatten()))
+    assertFalse(OttomanTextGate.isLatinLayer(page(*Array(6) { allDotted }), overPageImage = false))
+  }
+
+  @Test
   fun latinTextOfSeveralLanguagesIsALatinLayer() {
     val pages =
       listOf(

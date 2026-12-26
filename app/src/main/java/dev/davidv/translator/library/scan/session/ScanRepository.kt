@@ -420,10 +420,12 @@ class ScanRepository(
    * Replaces the photo of page [pageId], keeping its id and position. The old original stays
    * untouched until the new one is stored and the row points at it; then the old original and the
    * results made from it (processed page, recognized text) are deleted, and the outline, rotation
-   * and recognition are reset because they described the old photo. Words the reader wrote on the
-   * page ([ReviewText.holdsWrittenText]) stay, laid out anew over the new photo, with its review
-   * state; reviewed recognizer text is read again from the new photo. Only pages of a draft can be replaced; another session state throws
-   * [IllegalStateException].
+   * and recognition are reset because they described the old photo. When the reader wrote at least
+   * one word of the page ([ReviewText.holdsWrittenText]), the whole page text stays, recognizer
+   * words included, laid out anew over the new photo; a reviewed page that still holds recognizer
+   * words becomes [ReviewState.PARTIAL] so the reader checks it again. Reviewed recognizer text
+   * without such a word is read again from the new photo. Only pages of a draft can be replaced;
+   * another session state throws [IllegalStateException].
    */
   suspend fun replaceOriginal(
     pageId: String,
@@ -864,16 +866,20 @@ class ScanRepository(
   }
 
   /**
-   * [edited], a new image of [current], with the text the reader wrote on [current] carried over:
-   * null when [current] has no such text or it cannot be read. A turn or a colour or adjustment
-   * change keeps reviewed text too ([ReviewText.holdsUserText]); a new outline or photo keeps only
-   * words the reader wrote ([ReviewText.holdsWrittenText]), because a review vouched for the
-   * recognizer's words on the old image only. The
-   * text is written as the recognition of edited's image, turned with the page
-   * ([ReviewText.turned]); after a new outline or photo ([outlineChanged]) its boxes cannot follow
-   * the ink, so it is laid out anew ([ReviewText.laidOut]). The recognition status and review
-   * state stay. [fitCarried] stretches the text onto the new image once it exists. A failed write
-   * throws, so the edit is refused rather than the text lost. Call under [storageLock].
+   * [edited], a new image of [current], with the text of [current] carried over: null when
+   * [current] holds no text the reader's work went into, or it cannot be read. A turn or a colour
+   * or adjustment change keeps reviewed text too ([ReviewText.holdsUserText]), with its review
+   * state. A new outline or photo ([outlineChanged]) keeps the page text only when the reader
+   * wrote at least one word of it ([ReviewText.holdsWrittenText]); the whole text is carried,
+   * recognizer words included, so no correction is lost. A review vouched for the recognizer's
+   * words on the old image only, so a page that still holds recognizer words is at most
+   * [ReviewState.PARTIAL] afterwards and the reader checks it again; a page of the reader's words
+   * only ([ReviewText.holdsOnlyWrittenText]) keeps its state. The text is written as the
+   * recognition of edited's image, turned with the page ([ReviewText.turned]); after a new outline
+   * or photo its boxes cannot follow the ink, so it is laid out anew ([ReviewText.laidOut]). The
+   * recognition status stays. [fitCarried] stretches the text onto the new image once it exists.
+   * A failed write throws, so the edit is refused rather than the text lost. Call under
+   * [storageLock].
    */
   private suspend fun carried(
     current: ScanPageEntity,
@@ -885,15 +891,22 @@ class ScanRepository(
     val session = sessionDao.get(current.sessionId) ?: return null
     val text = withContext(ioDispatcher) { readRecognition(files.recognition(session, name)) } ?: return null
     // A review approved the recognizer's words against the old image; a new photo or outline may
-    // show other ink, so only words the reader wrote outlive it and the rest is read again.
+    // show other ink, so only a page the reader wrote into outlives it, and its review is lowered.
     val kept = if (outlineChanged) ReviewText.holdsWrittenText(text) else ReviewText.holdsUserText(text, current.reviewState)
     if (!kept) return null
     val turned = ReviewText.turned(text, edited.rotation - current.rotation)
     val moved = if (outlineChanged) ReviewText.laidOut(turned, turned.width.toInt(), turned.height.toInt()) else turned
     val target = ScanFiles.recognitionName(edited.id, edited.processedVersion)
     withContext(ioDispatcher) { writeAtomically(files.recognition(session, target), RecognizedPageJson.encode(moved)) }
-    return edited.copy(recognitionName = target, recognitionStatus = current.recognitionStatus, reviewState = current.reviewState)
+    val review = if (outlineChanged && !ReviewText.holdsOnlyWrittenText(text)) lowered(current.reviewState) else current.reviewState
+    return edited.copy(recognitionName = target, recognitionStatus = current.recognitionStatus, reviewState = review)
   }
+
+  /**
+   * [state] capped at [ReviewState.PARTIAL]: the reader's own words stay checked, the recognizer
+   * words still need a look against the new image.
+   */
+  private fun lowered(state: String): String = if (state == ReviewState.REVIEWED.name) ReviewState.PARTIAL.name else state
 
   /**
    * Runs [commit] for [updated], and deletes the recognition [carried] wrote for it when [commit]

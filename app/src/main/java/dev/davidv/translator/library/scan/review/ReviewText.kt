@@ -108,6 +108,28 @@ object ReviewText {
       page.lines.any { line -> line.words.any { it.confidence == USER_CONFIDENCE } }
 
   /**
+   * Whether every word of [page] is the reader's: a typed page ([TYPED_RECOGNIZER]) or a page
+   * with at least one word whose words all carry [USER_CONFIDENCE]. Such a page holds no
+   * recognizer word that a new photo or outline could make wrong.
+   */
+  fun holdsOnlyWrittenText(page: RecognizedPage): Boolean {
+    if (page.recognizerId == TYPED_RECOGNIZER) return true
+    val words = page.lines.flatMap { it.words }
+    return words.isNotEmpty() && words.all { it.confidence == USER_CONFIDENCE }
+  }
+
+  /**
+   * Whether the reader wrote most of [page]: a typed page ([TYPED_RECOGNIZER]) or a page where
+   * more than half of the words carry [USER_CONFIDENCE]. A recognizer's page with a few
+   * corrected words is still the recognizer's reading.
+   */
+  fun holdsMostlyWrittenText(page: RecognizedPage): Boolean {
+    if (page.recognizerId == TYPED_RECOGNIZER) return true
+    val words = page.lines.flatMap { it.words }
+    return 2 * words.count { it.confidence == USER_CONFIDENCE } > words.size
+  }
+
+  /**
    * [page] on its image turned by [quarters] clockwise quarter turns, the way the scanner turns a
    * processed page: every box moves with the ink it covers and the page size follows the turn. A
    * typed page is typed again on the turned size ([typedPage]), so its rows stay level.

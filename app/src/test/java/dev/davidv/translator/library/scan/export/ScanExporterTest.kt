@@ -1087,6 +1087,27 @@ class ScanExporterTest {
     }
 
   @Test
+  fun aFewCorrectedWordsKeepARecognizerPageTheRecognizers() =
+    runBlocking {
+      val id = handwritingSession(1)
+      val recognizer = ScriptedRecognizer(mapOf(0 to scripted("Sevgili", "anem", "merhaba")))
+      handwriting(recognizer).export(id, options(addToLibrary = false).copy(pdfType = PdfType.AUTO)).toList()
+      // The reader corrects one of three words in review.
+      val row = repo.pages(id).single()
+      val read = scripted("Sevgili", "anem", "merhaba")
+      val corrected = read.copy(lines = listOf(ReviewText.applyLineEdit(read.lines[0], "Sevgili annem merhaba")))
+      repo.files.recognition(repo.session(id)!!, row.recognitionName!!).writeText(RecognizedPageJson.encode(corrected))
+      markReviewed(id, 0)
+
+      val export = options(keepOriginals = true).copy(pdfType = PdfType.AUTO)
+      val done = handwriting(recognizer).export(id, export).toList().last() as ExportProgress.Done
+
+      // Most words are still the recognizer's reading, so the layer is not marked as the reader's.
+      val meta = ScanOriginMeta.decode(library.book(done.result.bookId!!)!!.originMeta)!!
+      assertEquals(listOf(false), meta.pdfPages.map { it.readerText })
+    }
+
+  @Test
   fun rewriteKeepsTheTextChoiceOfAnUnreviewedExport() =
     runBlocking {
       val id = handwritingSession(2)

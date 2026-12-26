@@ -1173,6 +1173,40 @@ class ScanRepositoryTest {
     }
 
   @Test
+  fun retakenReviewedPageWithOneCorrectionNeedsAnotherCheck() =
+    runBlocking {
+      val session = repo.createSession(ScanKind.DOCUMENT, "Belge")
+      val read = readPage()
+      val corrected = read.copy(lines = listOf(ReviewText.applyLineEdit(read.lines[0], "Bugün okula gittim")))
+      val page = withText(capture(session.id), corrected, ReviewState.REVIEWED)
+
+      val retaken = (repo.replaceOriginal(page.id) { it.writeBytes(encoded(60, 40)) } as AddPageResult.Added).page
+
+      // The correction is kept with the rest of the page text, but the recognizer words were
+      // approved on the old photo only, so the page is no longer marked as reviewed.
+      assertEquals(ScanFiles.recognitionName(page.id, retaken.processedVersion), retaken.recognitionName)
+      assertEquals(listOf("Bugün", "okula", "gittim"), storedText(retaken).lines.single().words.map { it.text })
+      assertEquals(ReviewState.PARTIAL.name, retaken.reviewState)
+    }
+
+  @Test
+  fun reviewedPageWithOneCorrectionOnANewOutlineNeedsAnotherCheck() =
+    runBlocking {
+      val session = repo.createSession(ScanKind.DOCUMENT, "Belge")
+      val read = readPage()
+      val corrected = read.copy(lines = listOf(ReviewText.applyLineEdit(read.lines[0], "Bugün okula gittim")))
+      val page = withText(capture(session.id), corrected, ReviewState.REVIEWED)
+
+      val cropped = repo.editPage(page.id, edited { it.copy(quadJson = "[[1,1],[39,1],[39,29],[1,29]]") })!!
+
+      assertEquals(ReviewText.laidOut(corrected, 40, 30), storedText(cropped))
+      assertEquals(ReviewState.PARTIAL.name, cropped.reviewState)
+      // A turn keeps the review: every box still covers the ink it was checked against.
+      val turned = repo.editPage(page.id, edited { it.copy(rotation = 1) })!!
+      assertEquals(ReviewState.PARTIAL.name, turned.reviewState)
+    }
+
+  @Test
   fun reviewedRecognizerTextOnANewOutlineIsReadAgain() =
     runBlocking {
       val session = repo.createSession(ScanKind.DOCUMENT, "Belge")
