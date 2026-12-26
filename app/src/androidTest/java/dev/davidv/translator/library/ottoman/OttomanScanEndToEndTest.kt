@@ -315,9 +315,16 @@ class OttomanScanEndToEndTest {
     compose.onNodeWithTag("scan-ota-rika-details").assertHeightIsAtLeast(48.dp).performClick()
     compose.onNodeWithText(context.getString(R.string.scan_ota_rika_details)).assertIsDisplayed()
     compose.onNodeWithText(context.getString(R.string.common_ok)).performClick()
-    // Printed Ottoman has a recognizer: no note.
+    // Printed Ottoman has a recognizer, which reads no handwriting: the document kind says so.
     compose.onNodeWithTag("scan-kind-document").performClick()
     compose.onNodeWithTag("scan-ota-rika-note").assertDoesNotExist()
+    compose.onNodeWithText(context.getString(R.string.scan_ota_print_note)).assertIsDisplayed()
+    compose.onNodeWithTag("scan-ota-print-details").assertHeightIsAtLeast(48.dp).performClick()
+    compose.onNodeWithText(context.getString(R.string.scan_ota_print_details)).assertIsDisplayed()
+    compose.onNodeWithText(context.getString(R.string.common_ok)).performClick()
+    // Turkish documents need no such note.
+    compose.onNodeWithTag("scan-language-tr").performClick()
+    compose.onNodeWithTag("scan-ota-print-note").assertDoesNotExist()
   }
 
   /** Saves what the screen shows as [name].png under the app's files, when the run asks for tour shots. */

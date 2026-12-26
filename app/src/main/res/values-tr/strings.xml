@@ -766,6 +766,8 @@
     <string name="scan_ota_rika_note">Osmanlıca el yazısı okunmaz; sayfalar görüntü olur.</string>
     <string name="scan_details">Ayrıntı</string>
     <string name="scan_ota_rika_details">Bu cihazda el yazısı Osmanlıca (Rika) için bir tanıyıcı yok. Sayfalar PDF\'e görüntü olarak eklenir; metinleri okunmaz. Bir sayfanın metnini inceleme ekranında kendiniz yazabilirsiniz.</string>
+    <string name="scan_ota_print_note">Yalnız matbu (basma) Osmanlıca okunur.</string>
+    <string name="scan_ota_print_details">Belge türü basma Osmanlıca sayfaları okur. Rika, divanî gibi el yazısı bir sayfada tanıyıcı yanlış ya da anlamsız harfler çıkarabilir; böyle bir sayfa için \"El yazısı\" türünü seçin. O sayfa PDF\'e görüntü olarak eklenir ve metnini isterseniz inceleme ekranında kendiniz yazabilirsiniz. Okunan her metin makine okumasıdır; kitapta kontrol edin.</string>
     <string name="scan_ota_handwriting_no_recognition">Osmanlıca el yazısı bu cihazda okunmaz; sayfalar görüntü olur. Sayfanın metnini \"Metni elle yaz\" ile kendiniz yazabilirsiniz.</string>
     <string name="scan_ota_print_pack_missing">Osmanlıca baskı tanıma paketi kurulu değil; sayfalar görüntü olur. Paketi Ayarlar > Osmanlıca bölümünden indirin.</string>
     <string name="scan_type_text">Metni elle yaz</string>

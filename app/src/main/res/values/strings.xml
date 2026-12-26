@@ -807,6 +807,8 @@
     <string name="scan_ota_rika_note">Ottoman handwriting is not read; pages become images.</string>
     <string name="scan_details">Details</string>
     <string name="scan_ota_rika_details">No recognizer for handwritten Ottoman (Rika) runs on this device. The pages are added to the PDF as images and their text is not read. You can type a page\'s text on the review screen.</string>
+    <string name="scan_ota_print_note">Only printed Ottoman Turkish is read.</string>
+    <string name="scan_ota_print_details">The document kind reads printed Ottoman pages. On a handwritten page (Rika, Divani) the recognizer may give wrong or meaningless letters; choose the handwriting kind for such a page. That page is added to the PDF as an image, and you can type its text on the review screen. Every text read is a machine reading; check it in the book.</string>
     <string name="scan_ota_handwriting_no_recognition">Ottoman handwriting is not read on this device; pages become images. You can type a page\'s text with \"Type the text\".</string>
     <string name="scan_ota_print_pack_missing">The Ottoman print recognition pack is not installed, so pages become images. Get it in Settings > Ottoman.</string>
     <string name="scan_type_text">Type the text</string>

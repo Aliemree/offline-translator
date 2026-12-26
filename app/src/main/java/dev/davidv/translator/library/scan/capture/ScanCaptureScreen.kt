@@ -1,5 +1,6 @@
 package dev.davidv.translator.library.scan.capture
 
+import androidx.annotation.StringRes
 import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.content.Context
@@ -702,8 +703,12 @@ private fun CaptureTopBar(
         modifier = Modifier.padding(start = 12.dp, bottom = 8.dp),
       )
     }
-    if (AppLanguages.isOttoman(state.language) && state.kind == ScanKind.HANDWRITING) {
-      RikaNote(Modifier.padding(start = 12.dp, bottom = 8.dp))
+    if (AppLanguages.isOttoman(state.language)) {
+      if (state.kind == ScanKind.HANDWRITING) {
+        ScanLanguageNote(R.string.scan_ota_rika_note, R.string.scan_ota_rika_details, "scan-ota-rika", Modifier.padding(start = 12.dp, bottom = 8.dp))
+      } else {
+        ScanLanguageNote(R.string.scan_ota_print_note, R.string.scan_ota_print_details, "scan-ota-print", Modifier.padding(start = 12.dp, bottom = 8.dp))
+      }
     }
   }
 }
@@ -737,29 +742,36 @@ private fun LanguageToggle(
 }
 
 /**
- * Ottoman handwriting has no recognizer on the device: the note says so, and its details say that
- * the pages become image pages of the PDF.
+ * What the scanner reads of Ottoman Turkish, as a one-line [note] with its [details] a tap away.
+ * Ottoman handwriting has no recognizer on the device, so its pages become image pages of the PDF;
+ * a document page is read by the printed-page recognizer, which reads no handwriting either.
+ * [tag] names the note (`<tag>-note`) and its details button (`<tag>-details`).
  */
 @Composable
-private fun RikaNote(modifier: Modifier = Modifier) {
-  var details by rememberSaveable { mutableStateOf(false) }
-  Row(modifier.fillMaxWidth().testTag("scan-ota-rika-note"), verticalAlignment = Alignment.CenterVertically) {
+private fun ScanLanguageNote(
+  @StringRes note: Int,
+  @StringRes details: Int,
+  tag: String,
+  modifier: Modifier = Modifier,
+) {
+  var shown by rememberSaveable(note) { mutableStateOf(false) }
+  Row(modifier.fillMaxWidth().testTag("$tag-note"), verticalAlignment = Alignment.CenterVertically) {
     Text(
-      stringResource(R.string.scan_ota_rika_note),
+      stringResource(note),
       style = MaterialTheme.typography.bodyMedium,
       modifier = Modifier.weight(1f, fill = false),
     )
-    TextButton(onClick = { details = true }, modifier = Modifier.heightIn(min = 48.dp).testTag("scan-ota-rika-details")) {
+    TextButton(onClick = { shown = true }, modifier = Modifier.heightIn(min = 48.dp).testTag("$tag-details")) {
       Text(stringResource(R.string.scan_details), color = OnCameraChrome)
     }
   }
-  if (details) {
+  if (shown) {
     AlertDialog(
-      onDismissRequest = { details = false },
-      title = { Text(stringResource(R.string.scan_ota_rika_note)) },
-      text = { Text(stringResource(R.string.scan_ota_rika_details)) },
+      onDismissRequest = { shown = false },
+      title = { Text(stringResource(note)) },
+      text = { Text(stringResource(details)) },
       confirmButton = {
-        TextButton(onClick = { details = false }, modifier = Modifier.heightIn(min = 48.dp)) {
+        TextButton(onClick = { shown = false }, modifier = Modifier.heightIn(min = 48.dp)) {
           Text(stringResource(R.string.common_ok))
         }
       },
