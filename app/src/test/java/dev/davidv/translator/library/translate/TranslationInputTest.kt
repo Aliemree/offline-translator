@@ -36,6 +36,25 @@ class TranslationInputTest {
   }
 
   @Test
+  fun oldJapaneseSpellingGoesToTheEngineInModernSpelling() {
+    assertEquals("気が早いな。", TranslationInput.forEngine("氣が早いな。", "ja"))
+    assertEquals("行って来た", TranslationInput.forEngine("行つて來た", "ja_JP"))
+  }
+
+  @Test
+  fun modernJapaneseAndOtherLanguagesKeepTheirKanji() {
+    assertEquals("今日は気分がいい。", TranslationInput.forEngine("今日は気分がいい。", "ja"))
+    // Traditional Chinese keeps its forms; only Japanese input is modernized.
+    assertEquals("來學", TranslationInput.forEngine("來學", "zh_hant"))
+  }
+
+  @Test
+  fun oldJapaneseSpellingChangesTheCacheKeyAndModernJapaneseKeepsIt() {
+    assertEquals("今日は気分がいい。", TranslationInput.cacheText("今日は気分がいい。", "ja"))
+    assertNotEquals("氣が早いな。", TranslationInput.cacheText("氣が早いな。", "ja"))
+  }
+
+  @Test
   fun capitalizedHeadingsGoToTheEngineWithWordCapitalsAndComeBackInCapitals() {
     assertEquals("Story Of The Door", TranslationInput.forEngine("STORY OF THE DOOR", "en"))
     assertEquals("Search For Mr. Hyde", TranslationInput.forEngine("SEARCH FOR MR. HYDE", "en"))

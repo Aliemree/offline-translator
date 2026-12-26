@@ -979,3 +979,11 @@ Bozuk sayfaların %100'ü OCR'a gitti (hedef ≥ %90); sağlam sayfaların %0'ı
 - Kotlin birim (Robolectric): `library.ottoman.*` + `BookTextViewModelTest` 189 test, 0 hata, 1 atlanan; `OKUMAHANE_OTA_LEX_ZIP` ile yeni zip sabit özetle kuruldu. Özet denetimi kapatılınca `zipWithAnotherDigestIsRefusedBeforeUnpacking` kırmızı. ktlint temiz.
 - Emülatör 5556 (cihaz değil): `OttomanLatinLayerTest` OK (10 test); 100 ms testi `assumeFalse` ile atlandı.
 - Cihazda bekleyen: 100 ms ölçümü Tab A9 ve telefonda.
+
+## 2026-12-26 — Eski yazımlı Japonca çeviri girdisi (Mac birim + Mac çeviri motoru + emülatör 5560; cihaz değil; push yok)
+- `JapaneseOldSpelling` motor girdisini modern yazıma çevirir (eski kanji, yineleme işaretleri, ゐゑ, büyük つ, eski ふ/やう/さう yazımları); ekrandaki metin değişmez. Ayrıntı DECISIONS 2026-12-26 "Eski yazımlı Japonca".
+- Ölçüm (Mac, `mt2` çeviri motoru, Firefox ja→en + en→tr): FLORES 200 cümle eski yazıma çevrilmiş hali chrF 43.4 → 49.0 (modern metin 49.3), BLEU 10.7 → 13.9; prototiple aynı. Kafū 1918 örneği (41 satır): Türkçe çıktıda çevrilmeden kalan CJK karakteri 126 → 6. Okunabilirlik kendi değerlendirmemle 1/5 → ~2/5; tekrarlar ve anlam hataları kalıyor.
+- Modern metin: FLORES dev+devtest 2 009 Japonca cümlenin hiçbiri değişmedi.
+- Kotlin birim: `JapaneseOldSpellingTest` 16, `TranslationInputTest` 24, `TranslationRepositoryTest` 36 test geçti. `LicenseIndexTest.rustCratesMatchCargoLock` kırmızı; neden başka bir şeridin commit'lenmemiş `Cargo.lock` değişikliği, bu işle ilgisiz. ktlint ve detekt temiz.
+- Emülatör 5560 (cihaz değil): ja_udekurabe_kafu.pdf, sayfa 5. Çeviride kanji kalmadı; orijinal metin 學校, 會社, こゝ ile aynen gösteriliyor; dokunulan cümlenin sayfa vurgusu orijinal cümleyle örtüşüyor. Ekranlar: `~/OkumaHane-ekranlar/m5-m7/ja-norm/`.
+- Cihazda bekleyen: Tab A9'da aynı kitapla okuma turu.

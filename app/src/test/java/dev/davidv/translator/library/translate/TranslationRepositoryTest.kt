@@ -535,4 +535,17 @@ class TranslationRepositoryTest {
       assertEquals(result, translate(segments("שֵׁם", "עמד"), source = "he"))
       assertEquals(1, engine.translateCalls.size)
     }
+
+  @Test
+  fun oldJapaneseSpellingReachesTheEngineInModernSpellingWhileTheSegmentsKeepTheirText() =
+    runBlocking {
+      engine.pairs = setOf("ja" to "tr")
+      val page = segments("氣が早いな。", "行つて來た。", "今日は晴れ。")
+      val result = translate(page, source = "ja")
+      assertEquals(listOf(listOf("気が早いな。", "行って来た。", "今日は晴れ。")), engine.translateCalls)
+      assertEquals(listOf("tr:気が早いな。", "tr:行って来た。", "tr:今日は晴れ。"), result.texts())
+      assertEquals(listOf("氣が早いな。", "行つて來た。", "今日は晴れ。"), page.map { it.text })
+      assertEquals(result, translate(segments("氣が早いな。", "行つて來た。", "今日は晴れ。"), source = "ja"))
+      assertEquals(1, engine.translateCalls.size)
+    }
 }

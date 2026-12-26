@@ -81,6 +81,8 @@ internal object TranslationInput {
    *   translation as a stray mark.
    * - Arabic-script text loses its vowel signs ([ARABIC_MARKS]) and tatweel, for the same
    *   reason: vocalized input ("ذَهَبَ الوَلَدُ إِلَى المَدْرَسَةِ") comes out as nonsense.
+   * - Japanese in the pre-1946 orthography is given in modern spelling ([JapaneseOldSpelling]):
+   *   old kanji forms ("氣", "來") otherwise come out untranslated.
    * - A segment written in capitals (see [isCapitalized]) is given with each word capitalized:
    *   the models read capitals as unknown words ("STORY OF THE DOOR" came out as nonsense), and
    *   word capitals keep names ("PHILEAS FOGG") and German nouns recognizable. Roman numerals stay
@@ -95,6 +97,7 @@ internal object TranslationInput {
     var input = text
     if (language == HEBREW && input.any(::isHebrewMark)) input = input.filterNot(::isHebrewMark).replace(spaces, " ").trim()
     if (input.any(::isArabicMark)) input = input.filterNot(::isArabicMark).replace(spaces, " ").trim()
+    if (language == JAPANESE) input = JapaneseOldSpelling.modernized(input)
     if (isCapitalized(input)) input = decapitalized(input, language)
     return input
   }
@@ -329,6 +332,7 @@ internal object TranslationInput {
   private fun isArabicMark(c: Char): Boolean = c == TATWEEL || ARABIC_MARKS.any { c.code in it }
 
   private const val HEBREW = "he"
+  private const val JAPANESE = "ja"
   private const val KEY_SEPARATOR = '\u0000'
   private const val MIN_ROMAN_LETTERS = 3
 
@@ -336,7 +340,7 @@ internal object TranslationInput {
   private const val MAX_WORD_NUMBER_DIGITS = 6
 
   /** Revision of the input rules above; part of [cacheText]. */
-  private const val INPUT_REVISION = 2
+  private const val INPUT_REVISION = 3
 }
 
 /**
