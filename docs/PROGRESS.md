@@ -1034,6 +1034,15 @@ Bozuk sayfaların %100'ü OCR'a gitti (hedef ≥ %90); sağlam sayfaların %0'ı
 - Tur (5556, tablet yatay, yerelde yüklü sözlük paketiyle; Mecelle-S3 s. 3): `~/OkumaHane-ekranlar/osmanlica/task-17-fr1/` 00–09. اصلدر "asıldır" kartı artık "Okunan kök: asl" + Vikisözlük kaydını gösterir (önceden "Sözlükte yok"); "etdiki" kaynağı "OkumaHane sık kelime listesi"; paket kaldırılınca kart "sözlük paketi kurulu değil" der, yayın olmadığı için indirme düğmesi yok; Ayarlar'da not ve "Sürüm: 1.0.0".
 - Bekleyen: telefon dikey ve yazı 1,3/2,0'da yeni kart satırları; TalkBack; Tab A9. Alt alta görünümde anlatım vurgusu ve kaydırma Task 18'de.
 
+### Task 17 düzeltme turu 2 (Mac birim + emülatör 5556; cihaz değil; push yok)
+- Commit: 610ccfd8.
+- Düzeltilen: anlam kartı önce okunuşun kullandığı kaydı gösterir. Kalıp sözdeki kelime (بناء علیه içinde بناء ve علیه) kalıbın kaydını ve "Okunduğu kalıp: binâ'en aleyh" satırını gösterir; önceden tek kelimenin "bina" / "karşı" anlamı çıkıyordu. Eş yazılı kelimede okunan kayıt başa gelir. Başka sözlükle okunmuş sayfanın kimliği aranmaz. Ayarlar sürümü silme/kurmadan sonra güncellenir, paket iki kez özetlenmez. Günümüz katmanında TalkBack Türkçe sesle okur, sadeleştirilen kelime sayısını söyler.
+- Rust (Mac): `ota::` 212/0 (10 yok sayılan); yeni `phrase_word_reading_names_the_phrase_record`; gerçek paket ceb7449b ile `real_pack_card_records_for_phrase_and_izafet` geçti (بناء ve علیه → "binâ'en aleyh / dolayısıyla"; دنیای → "dünyâ / dünya"). rustfmt temiz.
+- Birim (Robolectric, Mac, ortak ağaç): `library.ottoman.*` + `BookTextViewModelTest` 209/0 (1 ortam atlaması). `OttomanLookupTest` 3 yeni test eski kuralla kırmızı (mutasyon). ktlint 0 (dokunulan dosyalar).
+- Emülatör 5556 (cihaz değil): `OttomanModernLayerTest` 9/9 (yeni: kaynak adı gerçek motorla; TalkBack Türkçe aralık + durum; kalıp satırı), `OttomanLatinLayerTest` 10/10.
+- Tur (5556, tablet yatay, yerelde yüklü sözlük paketi; Hülâsa s. 80 tek sayfa PDF): `~/OkumaHane-ekranlar/osmanlica/task-17-fr2/` 10–11 kartlar (بناء ve علیه: "Okunduğu kalıp: binâ'en aleyh", Günümüz "dolayısıyla"), 13–15 Ayarlar (Sürüm 1.0.0 → silince satır kalktı). Paket sonra yeniden yüklendi.
+- Bekleyen: TalkBack sesli tur, telefon dikey 1,3/2,0 kart satırları, Tab A9. `UNSUPPORTED` paket için ayrı kart iletisi (kabul).
+
 ## 2026-12-26 — M5–M7 Task 15: PERF-1 kapak ayrımı, kademeli çizim, iptal ve ilerleme (Mac birim/Robolectric + emülatör 5560; cihaz değil; push yok, Tab A9 bekliyor)
 - Commit'ler: 9e08794b (kapak arka planda, `RenderQueue`, kademeli çizim, ilerleme), 13383efb (komşu sayfa ön çizimi `PREFETCH`), 5d257721 (iki aşama birlikte sıraya, metin tanıma görünür sayfanın arkasında, gösterge sayfa üstünde, `PdfRender` süre günlüğü). Room şeması değişmedi (yalnız `BookDao.setCover` sorgusu).
 - Birim (Robolectric, Mac): `CoverJobTest` 3/3, `RenderQueueTest` 3/3; `library.*` 1908/0 (ilk commit'te). Mutasyon: sıralama, ağır kitapta ön çizim reddi, 200 KB döngüsü ve 5 sn sınırı kaldırılınca 4 test kırmızı. `LibraryRepositoryTest` artık kapağı `awaitCovers()` ile bekler (kapak içe aktarmadan sonra gelir).
