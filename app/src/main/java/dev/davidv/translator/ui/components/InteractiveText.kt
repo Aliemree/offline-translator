@@ -29,6 +29,7 @@ import androidx.compose.ui.semantics.text
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.viewinterop.AndroidView
+import dev.davidv.translator.ui.theme.viewTextSizeSp
 
 @Composable
 fun InteractiveText(
@@ -44,7 +45,7 @@ fun InteractiveText(
     }
 
   val textColor = MaterialTheme.colorScheme.onSurface.toArgb()
-  val fontSize = style.fontSize.value
+  val fontSize = viewTextSizeSp(style.fontSize)
 
   AndroidView(
     factory = { context ->

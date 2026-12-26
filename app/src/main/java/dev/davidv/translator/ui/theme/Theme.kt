@@ -37,6 +37,7 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.TextUnit
 import dev.davidv.translator.TranslatorApplication
 
 internal val DarkColorScheme =
@@ -121,4 +122,14 @@ private fun appTextScaleSetting(): Float {
   val settings = (LocalContext.current.applicationContext as? TranslatorApplication)?.settingsOrNull ?: return 1.0f
   val current by settings.collectAsState()
   return current.fontFactor
+}
+
+/**
+ * A text size in sp for an Android View inside Compose. A View scales sp by the system font scale
+ * only, so the app-wide text size the theme adds to [LocalDensity] is applied here.
+ */
+@Composable
+fun viewTextSizeSp(fontSize: TextUnit): Float {
+  val systemScale = LocalContext.current.resources.configuration.fontScale
+  return fontSize.value * LocalDensity.current.fontScale / systemScale
 }

@@ -50,6 +50,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import dev.davidv.translator.R
 import dev.davidv.translator.ui.theme.TranslatorTheme
+import dev.davidv.translator.ui.theme.viewTextSizeSp
 import kotlinx.coroutines.launch
 
 class StyledTextFieldFocusController {
@@ -88,7 +89,7 @@ fun StyledTextField(
     }
   val textColor = MaterialTheme.colorScheme.onSurface.toArgb()
   val hintColor = MaterialTheme.colorScheme.onSurfaceVariant.toArgb()
-  val fontSize = textStyle.fontSize.value
+  val fontSize = viewTextSizeSp(textStyle.fontSize)
   val bringIntoViewRequester = remember { BringIntoViewRequester() }
   val scope = rememberCoroutineScope()
 

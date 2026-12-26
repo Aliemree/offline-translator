@@ -24,6 +24,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.viewinterop.AndroidView
+import dev.davidv.translator.ui.theme.viewTextSizeSp
 
 private const val TRANSLITERATION_SIZE_RATIO = 0.75f
 
@@ -33,7 +34,7 @@ fun TransliterationText(
   mainStyle: TextStyle,
   modifier: Modifier = Modifier,
 ) {
-  val textSize = mainStyle.fontSize.value * TRANSLITERATION_SIZE_RATIO
+  val textSize = viewTextSizeSp(mainStyle.fontSize) * TRANSLITERATION_SIZE_RATIO
   val textColor = MaterialTheme.colorScheme.onSurface.toArgb()
   AndroidView(
     factory = { context ->

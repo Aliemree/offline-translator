@@ -70,6 +70,7 @@ import dev.davidv.translator.R
 import dev.davidv.translator.TranslatedText
 import dev.davidv.translator.ui.theme.AppLayout
 import dev.davidv.translator.ui.theme.TranslatorTheme
+import dev.davidv.translator.ui.theme.viewTextSizeSp
 import dev.davidv.translator.uppercaseForUi
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -111,7 +112,7 @@ fun TranslationField(
 
   val textColor = MaterialTheme.colorScheme.onSurface.toArgb()
   val highlightColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.35f).toArgb()
-  val fontSize = textStyle.fontSize.value
+  val fontSize = viewTextSizeSp(textStyle.fontSize)
   val translationOutputDescription = stringResource(R.string.a11y_translation_output)
 
   TranslationCard(
