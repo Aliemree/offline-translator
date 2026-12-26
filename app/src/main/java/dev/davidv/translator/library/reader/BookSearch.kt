@@ -129,7 +129,8 @@ class BookSearch(
     /** Characters shown on each side of the match. */
     private const val CONTEXT_CHARS = 40
 
-    private val HYPHEN_AT_END = Regex("[-­‐]$")
+    /** Hyphens that break a word at a line end: hyphen-minus, soft hyphen and Unicode hyphen. */
+    private const val LINE_END_HYPHENS = "-\u00AD\u2010"
     private val WHITE_SPACE = Regex("\\s+")
 
     /** The folded form of [query] the pages are compared with: trimmed, single-spaced and folded as [fold] folds. */
@@ -147,7 +148,8 @@ class BookSearch(
             val line = raw.trim()
             if (line.isNotEmpty()) {
               if (isNotEmpty()) {
-                if (HYPHEN_AT_END.containsMatchIn(this)) setLength(length - 1) else append(' ')
+                // Only the last character is tested, so joining a page stays linear in its length.
+                if (this[length - 1] in LINE_END_HYPHENS) setLength(length - 1) else append(' ')
               }
               append(line)
             }

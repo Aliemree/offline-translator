@@ -148,6 +148,20 @@ class BookSearchTest {
     assertTrue(text.length <= BookSearch.MAX_PAGE_CHARS)
   }
 
+  @Test(timeout = 5_000)
+  fun aPageOfManyOneCharacterLinesIsJoinedInLinearTime() {
+    val text = BookSearch.pageText(List(50_000) { "x" })
+
+    assertEquals(99_999, text.length)
+  }
+
+  @Test
+  fun aSoftHyphenOrUnicodeHyphenAtALineEndJoinsTheWord() {
+    assertEquals("kitapçı", BookSearch.pageText(listOf("kitap\u00AD", "çı")))
+    assertEquals("kitapçı", BookSearch.pageText(listOf("kitap\u2010", "çı")))
+    assertEquals("kitap çı", BookSearch.pageText(listOf("kitap", "çı")))
+  }
+
   @Test
   fun theFoundSentenceIsTheFirstOnTheResultPageThatHoldsTheWords() {
     fun seg(
