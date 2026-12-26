@@ -83,6 +83,7 @@ class PageTextSource(
   private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
   private val textLayerAuthoritative: Boolean = false,
   private val catalogTextLayer: (pageIndex: Int) -> Boolean = { false },
+  private val readerTextLayer: (pageIndex: Int) -> Boolean = { false },
   private val openGuard: OpenGuard? = null,
   private val ottoman: OttomanPageReader? = null,
 ) {
@@ -366,13 +367,18 @@ class PageTextSource(
     }
   }
 
-  /** True when [text] is the app's own reading of a scan in Arabic script, kept on the Ottoman path without the gate. */
-  private fun keepsAppReading(text: PageText): Boolean = textLayerAuthoritative && OttomanTextGate.isArabicScriptLayer(text)
+  /**
+   * True when [text] is the app's own reading of a scan kept on the Ottoman path without the gate:
+   * a reading in Arabic script, or a layer holding words the reader wrote ([readerTextLayer]), in
+   * whatever script, since no recognizer can give those back.
+   */
+  private fun keepsAppReading(text: PageText): Boolean =
+    textLayerAuthoritative && (readerTextLayer(text.pageIndex) || OttomanTextGate.isArabicScriptLayer(text))
 
   /**
    * True when a stored layer without a gate result is still one [extractOttoman] keeps unchecked.
    * The pages of a book written from a scan lie over their images, so only the app's own reading
-   * is kept there; elsewhere only Latin-script text is.
+   * ([keepsAppReading]) is kept there; elsewhere only Latin-script text is.
    */
   private fun keptUnchecked(page: PageText): Boolean =
     if (textLayerAuthoritative) keepsAppReading(page) else OttomanTextGate.isLatinLayer(page, overPageImage = false)
@@ -465,7 +471,8 @@ class PageTextSource(
    * preface, a transcription) is kept as the page's text without a gate result. Any other text
    * layer with letters is checked by [OttomanTextGate]; it is kept when it passes or the book
    * trusts its text layer. A book the app wrote from a scan keeps a layer with a word in Arabic
-   * script unchecked: it is the app's own Ottoman reading; a Latin recognizer's reading is checked.
+   * script unchecked: it is the app's own Ottoman reading; so is a layer with words the reader
+   * wrote, a typed Latin transcription among them. A Latin recognizer's reading is checked.
    * The user's recognize-again request overrides all of these; its OCR reading is marked
    * [PageText.readOnRequest] so the reader can offer the layer back. Otherwise the page image is
    * read by the Ottoman recognizer; without a recognizer the layer is kept and

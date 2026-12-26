@@ -1157,6 +1157,35 @@ class ScanRepositoryTest {
     }
 
   @Test
+  fun retakenReviewedRecognizerTextIsReadAgain() =
+    runBlocking {
+      val session = repo.createSession(ScanKind.DOCUMENT, "Belge")
+      val page = withText(capture(session.id), readPage(), ReviewState.REVIEWED)
+      val before = repo.files.recognition(session, page.recognitionName!!)
+
+      val retaken = (repo.replaceOriginal(page.id) { it.writeBytes(encoded(60, 40)) } as AddPageResult.Added).page
+
+      // The review approved these words on the old photo; the new photo is read again.
+      assertNull(retaken.recognitionName)
+      assertEquals(RecognitionStatus.NONE.name, retaken.recognitionStatus)
+      assertEquals(ReviewState.NOT_REVIEWED.name, retaken.reviewState)
+      assertFalse(before.exists())
+    }
+
+  @Test
+  fun reviewedRecognizerTextOnANewOutlineIsReadAgain() =
+    runBlocking {
+      val session = repo.createSession(ScanKind.DOCUMENT, "Belge")
+      val page = withText(capture(session.id), readPage(), ReviewState.REVIEWED)
+
+      val cropped = repo.editPage(page.id, edited { it.copy(quadJson = "[[1,1],[39,1],[39,29],[1,29]]") })!!
+
+      assertNull(cropped.recognitionName)
+      assertEquals(RecognitionStatus.NONE.name, cropped.recognitionStatus)
+      assertEquals(ReviewState.NOT_REVIEWED.name, cropped.reviewState)
+    }
+
+  @Test
   fun unreviewedTextGoesWithItsImage() =
     runBlocking {
       val session = repo.createSession(ScanKind.DOCUMENT, "Belge")

@@ -660,11 +660,14 @@ class ScanExporterTest {
 
       // The page is turned in the editor, which makes a new image of it.
       repo.editPage(row.id) { it.copy(rotation = 1, processedName = null, processedVersion = it.processedVersion + 1) }!!
-      exporter.export(id, auto(addToLibrary = false)).toList()
+      val done = exporter.export(id, options(keepOriginals = true).copy(pdfType = PdfType.AUTO)).toList().last() as ExportProgress.Done
 
       assertEquals(listOf(PdfPageMode.HYBRID), engine.writers.last().pages.map { it.mode })
       assertEquals(listOf("\u0628\u0631 \u0627\u06cc\u0643\u06cc"), layerWords())
       assertEquals(ReviewState.REVIEWED.name, repo.pages(id).single().reviewState)
+      // The book records that the page's layer holds words the reader wrote.
+      val meta = ScanOriginMeta.decode(library.book(done.result.bookId!!)!!.originMeta)!!
+      assertEquals(listOf(true), meta.pdfPages.map { it.readerText })
     }
 
   @Test
@@ -1069,6 +1072,8 @@ class ScanExporterTest {
       assertEquals(1, library.position(bookId)!!.pageIndex)
       val newMeta = ScanOriginMeta.decode(after.originMeta)!!
       assertEquals(listOf(true, false), newMeta.pdfPages.map { it.verified })
+      // A review approves recognizer words; only words the reader wrote mark a page as the reader's.
+      assertEquals(listOf(false, false), newMeta.pdfPages.map { it.readerText })
       assertEquals(listOf("HYBRID", "HYBRID"), newMeta.pdfPages.map { it.mode })
       assertEquals(id, newMeta.sessionId)
       // The corrected words are in the new file; nothing was recognized again.

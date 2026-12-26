@@ -267,8 +267,9 @@ class ScanRepository(
    * or null when the page does not exist or [edit] returned null.
    *
    * An edit that gives the page a new image (a new `processedVersion`) drops a recognizer's text,
-   * which is read again from the new image, but keeps text the reader wrote
-   * ([ReviewText.holdsUserText]): it is turned with the page, laid out anew after a new outline,
+   * which is read again from the new image, but keeps text the reader wrote or reviewed
+   * ([ReviewText.holdsUserText]; after a new outline only written words,
+   * [ReviewText.holdsWrittenText]): it is turned with the page, laid out anew after a new outline,
    * and fitted to the new image once [setProcessed] records it. When that text cannot be written
    * the edit throws and the page is left as it was.
    *
@@ -419,9 +420,9 @@ class ScanRepository(
    * Replaces the photo of page [pageId], keeping its id and position. The old original stays
    * untouched until the new one is stored and the row points at it; then the old original and the
    * results made from it (processed page, recognized text) are deleted, and the outline, rotation
-   * and recognition are reset because they described the old photo. Text the reader wrote on the
-   * page ([ReviewText.holdsUserText]) stays, laid out anew over the new photo, with its review
-   * state. Only pages of a draft can be replaced; another session state throws
+   * and recognition are reset because they described the old photo. Words the reader wrote on the
+   * page ([ReviewText.holdsWrittenText]) stay, laid out anew over the new photo, with its review
+   * state; reviewed recognizer text is read again from the new photo. Only pages of a draft can be replaced; another session state throws
    * [IllegalStateException].
    */
   suspend fun replaceOriginal(
@@ -864,7 +865,10 @@ class ScanRepository(
 
   /**
    * [edited], a new image of [current], with the text the reader wrote on [current] carried over:
-   * null when [current] has no such text ([ReviewText.holdsUserText]) or it cannot be read. The
+   * null when [current] has no such text or it cannot be read. A turn or a colour or adjustment
+   * change keeps reviewed text too ([ReviewText.holdsUserText]); a new outline or photo keeps only
+   * words the reader wrote ([ReviewText.holdsWrittenText]), because a review vouched for the
+   * recognizer's words on the old image only. The
    * text is written as the recognition of edited's image, turned with the page
    * ([ReviewText.turned]); after a new outline or photo ([outlineChanged]) its boxes cannot follow
    * the ink, so it is laid out anew ([ReviewText.laidOut]). The recognition status and review
@@ -880,7 +884,10 @@ class ScanRepository(
     if (current.recognitionStatus != RecognitionStatus.DONE.name) return null
     val session = sessionDao.get(current.sessionId) ?: return null
     val text = withContext(ioDispatcher) { readRecognition(files.recognition(session, name)) } ?: return null
-    if (!ReviewText.holdsUserText(text, current.reviewState)) return null
+    // A review approved the recognizer's words against the old image; a new photo or outline may
+    // show other ink, so only words the reader wrote outlive it and the rest is read again.
+    val kept = if (outlineChanged) ReviewText.holdsWrittenText(text) else ReviewText.holdsUserText(text, current.reviewState)
+    if (!kept) return null
     val turned = ReviewText.turned(text, edited.rotation - current.rotation)
     val moved = if (outlineChanged) ReviewText.laidOut(turned, turned.width.toInt(), turned.height.toInt()) else turned
     val target = ScanFiles.recognitionName(edited.id, edited.processedVersion)

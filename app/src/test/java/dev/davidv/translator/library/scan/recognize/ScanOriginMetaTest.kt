@@ -109,6 +109,24 @@ class ScanOriginMetaTest {
     assertNull(older.pdfType)
     assertNull(older.appendOriginals)
     assertNull(older.pdfPages[0].requested)
+    assertFalse(older.pdfPages[0].readerText)
+  }
+
+  @Test
+  fun readerTextFollowsPdfPagesAndSkipsAppendedOriginals() {
+    val meta =
+      ScanOriginMeta(
+        pdfPages =
+          listOf(
+            PdfPageMeta(scanPage = 0, mode = "TEXT", verified = true, flagged = 0, appendedOriginal = true, readerText = true),
+            PdfPageMeta(scanPage = 1, mode = "HYBRID", verified = true, flagged = 0, appendedOriginal = false),
+            PdfPageMeta(scanPage = 2, mode = "HYBRID", verified = false, flagged = 0, appendedOriginal = false, readerText = true),
+          ),
+      )
+    assertEquals(listOf(true, false, false, true), (0 until 4).map { meta.readerTextOn(it) })
+    assertFalse(meta.readerTextOn(-1))
+    assertFalse(meta.readerTextOn(4))
+    assertTrue(ScanOriginMeta.decode(meta.encode())!!.readerTextOn(3))
   }
 
   @Test

@@ -74,6 +74,8 @@ data class ScanOriginMeta(
  * before it was recorded. [textPages] is the number of PDF pages the page's own content takes: more
  * than one only for a Text page whose text runs over. [requested] is the mode the export asked for
  * this page on its own (a `PdfPageMode` name), null when the page followed the document's choice.
+ * [readerText] is true when the page's text holds words the reader wrote (typed, or written or
+ * changed in review); false for a page without such words or written before it was recorded.
  */
 @Serializable
 data class PdfPageMeta(
@@ -85,6 +87,7 @@ data class PdfPageMeta(
   val recognizerVersion: String? = null,
   val textPages: Int = 1,
   val requested: String? = null,
+  val readerText: Boolean = false,
 ) {
   /** PDF pages this scan page takes, its appended original included. */
   val span: Int get() = textPages.coerceAtLeast(1) + if (appendedOriginal) 1 else 0
@@ -99,6 +102,15 @@ fun ScanOriginMeta.recognizerVersionOf(pdfPage: Int): String? {
   val (page, offset) = ownPage(pdfPage) ?: return null
   if (offset >= page.textPages.coerceAtLeast(1)) return null
   return if (page.mode == IMAGE_MODE) null else page.recognizerVersion ?: recognizerVersion
+}
+
+/**
+ * True when the text of PDF page [pdfPage] (0-based) holds words the reader wrote
+ * ([PdfPageMeta.readerText]); false for an appended original or a page this data does not describe.
+ */
+fun ScanOriginMeta.readerTextOn(pdfPage: Int): Boolean {
+  val (page, offset) = ownPage(pdfPage) ?: return false
+  return offset < page.textPages.coerceAtLeast(1) && page.mode != IMAGE_MODE && page.readerText
 }
 
 /**

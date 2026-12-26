@@ -28,6 +28,7 @@ import dev.davidv.translator.library.scan.recognize.Availability
 import dev.davidv.translator.library.scan.recognize.PageRecognizer
 import dev.davidv.translator.library.scan.recognize.PrintedRecognizer
 import dev.davidv.translator.library.scan.recognize.ScanOriginMeta
+import dev.davidv.translator.library.scan.recognize.readerTextOn
 import dev.davidv.translator.library.scan.recognize.recognizerVersionOf
 import dev.davidv.translator.library.text.BookEngine
 import dev.davidv.translator.library.text.BookOutlineEntry
@@ -473,6 +474,7 @@ class BookTextServices(
       // A scan book's text layer is the app's own recognition, so it is trusted even on short pages.
       textLayerAuthoritative = BookOrigin.of(book.origin) != BookOrigin.IMPORTED,
       catalogTextLayer = catalogTextLayer(book),
+      readerTextLayer = readerTextLayer(book),
       openGuard = openGuard,
       ottoman = ottomanReader(bookId),
     )
@@ -510,6 +512,16 @@ class BookTextServices(
     if (BookOrigin.of(book.origin) == BookOrigin.IMPORTED) return { false }
     val meta = ScanOriginMeta.decode(book.originMeta) ?: return { false }
     return { page -> PrintedRecognizer.readByCatalog(meta.recognizerVersionOf(page)) }
+  }
+
+  /**
+   * Which pages of [book] carry a text layer with words the reader wrote, from its scan origin
+   * data; none for a book the app did not write or wrote before this was recorded.
+   */
+  private fun readerTextLayer(book: BookEntity): (Int) -> Boolean {
+    if (BookOrigin.of(book.origin) == BookOrigin.IMPORTED) return { false }
+    val meta = ScanOriginMeta.decode(book.originMeta) ?: return { false }
+    return { page -> meta.readerTextOn(page) }
   }
 
   private suspend fun <T> withDocument(

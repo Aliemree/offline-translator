@@ -232,16 +232,23 @@ object OttomanTextGate {
    * "Ë«œ«"). A Latin word has two or more letters, all of [isTextLatin] or modifier letters ("ʿ"),
    * and only apostrophes, hyphens, dots and combining marks between them. At least
    * [MIN_LATIN_WORD_SHARE] of the words must be Latin words, and these must hold vowels as
-   * Turkish, English, French or German prose does: [MIN_VOWEL_SHARE] to [MAX_VOWEL_SHARE] of their
+   * Turkish, English, French or German prose does, measured on the words that are no
+   * abbreviation ([isAbbreviation]): [MIN_VOWEL_SHARE] to [MAX_VOWEL_SHARE] of their
    * letters, at most [MAX_VOWELLESS_SHARE] of the words without one, at most
    * [MAX_CASE_BREAK_SHARE] with a capital inside and at most [MAX_CONSONANT_RUN_SHARE] with a run
-   * of [CONSONANT_RUN] consonants. A corpus of Turkish, English, German, French, Dutch, Polish and
-   * Italian pages passes; legacy-font codes of typeset Ottoman pages fail.
+   * of [CONSONANT_RUN] consonants outside a compound ([COMPOUND_LETTERS]). A corpus of Turkish,
+   * English, German, French, Dutch, Polish and Italian pages, bibliographies full of abbreviations
+   * among them, passes; legacy-font codes of typeset Ottoman pages fail.
    */
   fun isLatinText(words: List<String>): Boolean {
     val candidates = words.filter { word -> letterCodePoints(word).size >= 2 }
-    val latinWords = candidates.filter(::isLatinWord).map { word -> letterCodePoints(word).filter(::isTextLatin) }
-    if (latinWords.isEmpty() || latinWords.size < MIN_LATIN_WORD_SHARE * candidates.size) return false
+    val latin = candidates.filter(::isLatinWord)
+    if (latin.isEmpty() || latin.size < MIN_LATIN_WORD_SHARE * candidates.size) return false
+    // Abbreviations ("bkz.", "TDV", "nr") are spelt without vowels or in capitals in any Latin
+    // text, so only the longer words show whether the page is prose; a page of abbreviations only
+    // is measured on all its words.
+    val prose = latin.filterNot(::isAbbreviation).ifEmpty { latin }
+    val latinWords = prose.map { word -> letterCodePoints(word).filter(::isTextLatin) }
     val letters = latinWords.sumOf { it.size }
     val vowels = latinWords.sumOf { word -> word.count(::isVowel) }
     val vowelless = latinWords.count { word -> word.none(::isVowel) }
@@ -249,6 +256,7 @@ object OttomanTextGate {
       latinWords.count { word -> word.zipWithNext().any { (a, b) -> Character.isLowerCase(a) && Character.isUpperCase(b) } }
     val consonantRuns =
       latinWords.count { word ->
+        if (word.size >= COMPOUND_LETTERS) return@count false
         var run = 0
         word.any { letter ->
           run = if (isVowel(letter)) 0 else run + 1
@@ -262,6 +270,21 @@ object OttomanTextGate {
       caseBreaks <= MAX_CASE_BREAK_SHARE * n &&
       consonantRuns <= MAX_CONSONANT_RUN_SHARE * n
   }
+
+  /** Letters at most of a word that [isLatinText] reads as a possible abbreviation. */
+  const val ABBREVIATION_LETTERS = 3
+
+  /**
+   * True when [word] may be an abbreviation: it holds a dot ("a.g.e"; a dot at the end is cut off
+   * with the punctuation) or has at most [ABBREVIATION_LETTERS] letters.
+   */
+  private fun isAbbreviation(word: String): Boolean = '.' in word || letterCodePoints(word).size <= ABBREVIATION_LETTERS
+
+  /**
+   * Letters at least of a word that [isLatinText] reads as a compound ("Angstschweiß"), whose
+   * joints may put [CONSONANT_RUN] consonants in a row.
+   */
+  const val COMPOUND_LETTERS = 12
 
   /** True when every letter of [word] is Latin or a modifier letter and it holds no other symbol than [LATIN_WORD_JOINERS]. */
   private fun isLatinWord(word: String): Boolean {

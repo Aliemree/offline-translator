@@ -86,17 +86,25 @@ object ReviewText {
   }
 
   /**
-   * Whether [page] holds text the reader wrote, which no recognizer can give back: a typed page
-   * ([TYPED_RECOGNIZER]), a page with a word the reader wrote or changed ([USER_CONFIDENCE]), or a
-   * page whose [reviewState] says the reader reviewed it, fully or in part.
+   * Whether [page] holds text the reader's work went into, which no recognizer can give back:
+   * text the reader wrote ([holdsWrittenText]), or a page whose [reviewState] says the reader
+   * checked it against its image, fully or in part.
    */
   fun holdsUserText(
     page: RecognizedPage,
     reviewState: String,
   ): Boolean =
-    page.recognizerId == TYPED_RECOGNIZER ||
+    holdsWrittenText(page) ||
       reviewState == ReviewState.REVIEWED.name ||
-      reviewState == ReviewState.PARTIAL.name ||
+      reviewState == ReviewState.PARTIAL.name
+
+  /**
+   * Whether [page] holds words the reader wrote: a typed page ([TYPED_RECOGNIZER]) or a page with
+   * a word the reader wrote or changed ([USER_CONFIDENCE]). Unlike a review, such words stay true
+   * of the page when its photo or outline changes, since they do not depend on the image.
+   */
+  fun holdsWrittenText(page: RecognizedPage): Boolean =
+    page.recognizerId == TYPED_RECOGNIZER ||
       page.lines.any { line -> line.words.any { it.confidence == USER_CONFIDENCE } }
 
   /**

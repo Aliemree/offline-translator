@@ -83,6 +83,7 @@ class PageTextSourceTest {
     catalogLayer: Boolean = false,
     ottoman: OttomanPageReader? = null,
     bookId: String = BOOK,
+    readerLayer: (Int) -> Boolean = { false },
   ) = PageTextSource(
     bookId = bookId,
     bookFile = File("$BOOK.pdf"),
@@ -100,6 +101,7 @@ class PageTextSourceTest {
     scope = scope,
     textLayerAuthoritative = authoritative,
     catalogTextLayer = { catalogLayer },
+    readerTextLayer = readerLayer,
     ottoman = ottoman,
   )
 
@@ -1312,6 +1314,23 @@ class PageTextSourceTest {
     assertEquals(PageOrigin.OCR, page.origin)
     assertEquals(false, page.gate!!.passed)
     assertEquals(1, ottomanRecognizer.calls.size)
+  }
+
+  @Test
+  fun latinTextTheReaderWroteOnAScanStaysInOttoman() {
+    // A Latin transcription the reader typed in review, written over the page image.
+    ottomanTextPage(0, listOf("Devlet-i Aliyye hiçbir zaman ayrılmaz bir bütündür ve okunur."), imageCoverage = 0.95f)
+    val source = source(List(1) { A4 }, authoritative = true, ottoman = ottomanReader(), readerLayer = { it == 0 })
+
+    val page = pageText(source, 0, AppLanguages.OTTOMAN)
+
+    assertEquals(PageOrigin.TEXT, page.origin)
+    assertNull(page.gate)
+    assertTrue(ottomanRecognizer.calls.isEmpty())
+    // A cached row of that page is kept when read again.
+    val again = source(List(1) { A4 }, authoritative = true, ottoman = ottomanReader(), readerLayer = { it == 0 })
+    assertEquals(PageOrigin.TEXT, pageText(again, 0, AppLanguages.OTTOMAN).origin)
+    assertTrue(ottomanRecognizer.calls.isEmpty())
   }
 
   @Test

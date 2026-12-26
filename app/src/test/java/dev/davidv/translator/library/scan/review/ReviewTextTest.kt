@@ -336,4 +336,11 @@ class ReviewTextTest {
     assertTrue(ReviewText.holdsUserText(read.copy(lines = listOf(corrected)), ReviewState.NOT_REVIEWED.name))
     assertFalse(ReviewText.holdsUserText(read, ReviewState.NOT_REVIEWED.name))
   }
+
+  @Test
+  fun writtenTextIsTypedOrCorrectedTextOnly() {
+    assertTrue(ReviewText.holdsWrittenText(ReviewText.typedPage("ev", 10, 10, rightToLeft = false)!!))
+    assertTrue(ReviewText.holdsWrittenText(read.copy(lines = listOf(ReviewText.applyLineEdit(line, "Bugün okula gittim")))))
+    assertFalse(ReviewText.holdsWrittenText(read))
+  }
 }

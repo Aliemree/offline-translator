@@ -235,6 +235,24 @@ class OttomanTextGateTest {
   }
 
   @Test
+  fun abbreviationsAndLongCompoundsStayALatinLayer() {
+    val pages =
+      listOf(
+        // A bibliography of an Ottoman book: most tokens are short abbreviations without a vowel.
+        page(
+          "Bkz. TDV İA, c. 12, s. 45 vd.; Hz. Ömer, nr. 3, vb. krş. a.g.e. s. 112;",
+          "Pakalın, Osmanlı Tarih Deyimleri, İst. 1946, c. II, s. 87 vd.; bkz. TTK, nr. 14.",
+        ),
+        // German prose with long compounds that hold five or more consonants in a row.
+        page(
+          "Die Rechtsschutzversicherung der Nachtschichtarbeiter und der Hochschulpflichtbeitrag wurden",
+          "im deutschsprachigen Raum lange besprochen, sagte der Vorsitzende. Angstschweiss stand ihm auf der Stirn.",
+        ),
+      )
+    for (latin in pages) assertTrue(latin.lines.first().text, OttomanTextGate.isLatinLayer(latin, overPageImage = false))
+  }
+
+  @Test
   fun unmappedLayerNeedsManyUnmappedGlyphsAndNoLetter() {
     val unmapped = "\uE001\uE002\uE003 \uE004\uE005\uE006\uE007 \uE008\uE009\uE00A"
     assertTrue(OttomanTextGate.isUnmappedLayer(listOf(unmapped, "- ١٢ -")))
