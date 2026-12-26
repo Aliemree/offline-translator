@@ -354,6 +354,7 @@ Emülatör sonucu cihaz sonucu sayılmaz. Spec 14 "Yalnız cihazda" listesi ve T
 - [ ] Sistem Noto Naskh'ta ڭ, ۋ, پ, چ, ژ, گ çizimi (Orijinal katman, anlam kartı, Ayarlar örnek satırı) — bekliyor
 - [ ] Gerçek matbu kitap fotoğrafıyla Osmanlıca tarama ve OCR (kullanıcının kamu malı kitabı; veri cihazda kalır) — bekliyor
 - [ ] Performans: Osmanlıca taranmış sayfa okuma süresi, katman geçişi, tepe PSS, ısı, pil — bekliyor
+- [ ] Tur 2 Osmanlıca düzeltmeleri cihazda: ilk açılış notu ve katman paneli, "… olarak oku" önerisi (Rübâb, Takvîm), notların katlanması, telefon yazı 2,0 katman menüsü, Done ile okunuş kaydı, şiir satırları — emülatörde geçti, Tab A9 bekliyor
 - [ ] 500 sayfalık sentetik Osmanlıca PDF (metin katmanlı + görüntü sayfaları karışık): açılış (içe aktarma → ilk sayfa), sayfa atlama 1 → 250 → 500, katman geçişinde tepe PSS (1 sn örnek), ANR yok — bekliyor (emülatörde de yapılmadı)
 - [ ] Türkçe sesin Latin harfli ve Günümüz katmanını okuması (â/î/û, eski kelimeler) — bekliyor
 - [ ] Rika: "desteklenmiyor" notu ve el yazısı tarama akışı (görüntü PDF + elle metin) — bekliyor
