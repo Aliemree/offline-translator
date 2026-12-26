@@ -301,6 +301,37 @@ class VoiceSettingsModelTest {
     }
 
   @Test
+  fun downloadingTheOriginalVoiceReadsTheOriginalOnceItIsInstalled() =
+    runTest {
+      language = BookLanguage("en", translate = true)
+      val model = model()
+
+      model.download(model.state.value.originalVoiceDownload!!)
+      voices["en"] = listOf(VoiceOptionSource("tts-piper-en-us-amy-medium", "amy", "Amy"))
+      changes.emit(Unit)
+      runCurrent()
+
+      assertEquals(listOf("b1" to ReadMode.ORIGINAL), modeWrites)
+      assertEquals(ReadMode.ORIGINAL, model.state.value.readMode)
+    }
+
+  @Test
+  fun downloadingTheSpokenVoiceKeepsTheReadMode() =
+    runTest {
+      language = BookLanguage("en", translate = true)
+      voices.clear()
+      val model = model()
+
+      model.download(model.state.value.spokenVoiceDownload!!)
+      voices["tr"] = listOf(VoiceOptionSource(DFKI_PACK, "dfki", "Dfki"))
+      changes.emit(Unit)
+      runCurrent()
+
+      assertTrue(modeWrites.isEmpty())
+      assertEquals(ReadMode.TRANSLATION, model.state.value.readMode)
+    }
+
+  @Test
   fun freshInstallOffersEachVoiceForItsOwnControl() =
     runTest {
       language = BookLanguage("en", translate = true)

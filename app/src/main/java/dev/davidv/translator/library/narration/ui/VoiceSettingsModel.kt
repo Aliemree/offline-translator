@@ -235,6 +235,9 @@ class VoiceSettingsModel(
   // The voice pack downloads last reported; read and written on the main thread.
   private var downloads: Map<VoicePackKey, VoicePackDownload> = emptyMap()
 
+  // The original's voice was downloaded from "Read original"; once it is installed the original is read.
+  @Volatile private var originalWanted = false
+
   // Main thread only. Identifies the current preview, so a late end of an earlier one, which the
   // player reports on the main thread, leaves the state alone.
   private var previewJob: Job? = null
@@ -311,6 +314,7 @@ class VoiceSettingsModel(
     val live = listOfNotNull(current.spokenVoiceDownload, current.originalVoiceDownload).first { it.language == offer.language }
     val packId = live.packId ?: return
     if (!live.startable) return
+    if (offer.language == current.originalVoiceDownload?.language) originalWanted = true
     // Shown as running only once the download manager took it; otherwise as failed, with a retry.
     val started = ports.downloadVoice(live.language, packId)
     val shown = if (started) VoicePackDownload.Running(0) else VoicePackDownload.Failed
@@ -446,6 +450,13 @@ class VoiceSettingsModel(
         ottoman -> voices.isNotEmpty()
         else -> foreign && withContext(catalogDispatcher) { ports.hasVoice(source.bookLanguage) }
       }
+    if (originalWanted && originalAvailable && bookId != null && foreign && !ottoman && source.translate) {
+      // The voice asked for with "Read original" has arrived: the choice it was for takes effect.
+      originalWanted = false
+      ports.setReadMode(bookId, ReadMode.ORIGINAL)
+      load()
+      return
+    }
     val ownVoice = book?.voice?.takeIf { own -> voices.any { it.matches(own.packId, own.voiceName) } }
     val resolved = ports.resolveVoice(spoken, ownVoice, book?.speed)
     val selected = voices.firstOrNull { it.matches(resolved.packId, resolved.voiceName) } ?: voices.firstOrNull()
