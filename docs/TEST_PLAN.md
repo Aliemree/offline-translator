@@ -173,6 +173,9 @@ Emülatör sonucu cihaz sonucu sayılmaz.
 - [ ] Okunmuş sayfada katman geçişi (Orijinal ↔ Latin harfli ↔ Günümüz) ≤ 100 ms: `OttomanLatinLayerTest#layerSwitchTakesAtMost100msOnADevice` Tab A9 ve telefonda geçer (beş geçişin ortancası) — bekliyor (cihaz). Test emülatörde atlanır (`assumeFalse`), CI'daki `library` kapısı zaman sınırına bakmaz; emülatörde `layerSelectorSwitchesBetweenTheGivenLayers` yalnız doğru katmanın çizildiğini denetler.
 - [ ] TalkBack Türkçe ses: uygulama İngilizceyken Latin harfli ve Günümüz metni Türkçe okunur (LocaleSpan "tr"); Osmanlıca metin Arapça okunur — bekliyor (cihaz)
 - [ ] İlk Osmanlıca sayfa açılışında ana iş parçacığı takılmaz (StrictMode disk okuma uyarısı yok; sözlük paketi kuruluyken ve kurulu değilken) — bekliyor (cihaz)
+- [ ] Osmanlıca Günümüz katmanı: her cümlede "Taslak · sözcük sadeleştirme"; değiştirilen kelimede noktalı çizgi; TalkBack kelimeden sonra "sadeleştirildi" der — bekliyor (cihaz, TalkBack)
+- [ ] Anlam kartı ve "Karşılığı değiştir": kart Türkçe okunur, Arapça başlık `ar` yerel ayarıyla okunur; kayıt sonrası sayfa yeni karşılığı gösterir — bekliyor (Tab A9)
+- [ ] Alt alta görünüm ve Ayarlar > Osmanlıca: tablet yatay/dikey ve telefon, yazı 1,3 ve 2,0'da kırpılma yok; yazı boyutu ayarı kitap yeniden açılınca uygulanır — bekliyor (Tab A9 + telefon)
 - [ ] Sözlük paketi yayınlandığında: dil yöneticisinden indir, ekrandan çık, indirme sürer; uçak modunda hata dize kaynağıyla görünür; kitap açıkken sil → panel kurallara döner — bekliyor (paket yayını ve cihaz)
 
 ## M5–M7 Task 13 Depolama ve disk dolu — yalnız cihazda (Galaxy Tab A9 ve bir telefon; her biri bekliyor)
