@@ -7,6 +7,8 @@ pub mod bergamot;
 pub mod book_extract;
 #[cfg(feature = "ppocr")]
 pub mod book_ocr;
+#[cfg(feature = "pdf")]
+pub mod pdf_unlock;
 pub mod book_translate;
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
 mod log_policy;
