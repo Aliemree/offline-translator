@@ -64,6 +64,15 @@ class StartRouteTest {
   }
 
   @Test
+  fun homeScanActionsOfferUnfinishedScansFirst() {
+    // With an unfinished scan, both scan actions open the list that offers to continue it.
+    assertEquals(null, homeScanKind(ScanKind.DOCUMENT, drafts = 1))
+    assertEquals(null, homeScanKind(ScanKind.HANDWRITING, drafts = 2))
+    assertEquals(ScanKind.DOCUMENT, homeScanKind(ScanKind.DOCUMENT, drafts = 0))
+    assertEquals(listOf("scan"), homeScanRoutes(null))
+  }
+
+  @Test
   fun twoPanesOnTabletLandscapeOneColumnOnPhone() {
     // Tab A9 landscape without system bars and the 80 dp rail; tablet portrait; phone both ways.
     assertEquals(true, homeTwoPane(926f, 528f))

@@ -90,16 +90,27 @@ fun libraryAnchorRoute(screen: StartScreen): String = if (screen == StartScreen.
 fun scanRoute(kind: ScanKind?): String = if (kind == null) "scan" else "scan?kind=${kind.name}"
 
 /**
+ * The kind of new scan a home scan action starts, or null while [drafts] unfinished scans wait:
+ * then the action opens the unfinished scans, which offer to continue one or start a new scan,
+ * so a scan left halfway is never hidden behind an empty new one.
+ */
+fun homeScanKind(
+  kind: ScanKind,
+  drafts: Int,
+): ScanKind? = if (drafts > 0) null else kind
+
+/**
  * The routes the home screen's scan actions push, in order. The home screen is the library anchor
  * ([libraryAnchorRoute]), so the scanner opens directly above it and Back from the scanner, the
- * export and the finished book returns home.
+ * export and the finished book returns home. Without [kind] the route is the scanner's entry
+ * ([scanRoute]), which lists the unfinished scans.
  */
-fun homeScanRoutes(kind: ScanKind): List<String> = listOf(scanRoute(kind))
+fun homeScanRoutes(kind: ScanKind?): List<String> = listOf(scanRoute(kind))
 
-/** Opens a new scan of [kind] from the home screen along [homeScanRoutes]. */
+/** Opens a new scan of [kind], or the unfinished scans when [kind] is null, along [homeScanRoutes]. */
 fun openScanFromHome(
   navController: NavController,
-  kind: ScanKind,
+  kind: ScanKind?,
 ) {
   homeScanRoutes(kind).forEach { navController.navigate(it) }
 }

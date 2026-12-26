@@ -231,8 +231,8 @@ fun HomeScreen(
       onRenameBook = { pendingRename = it },
       onSortChange = libraryViewModel::setSort,
       onAddBook = pickBook,
-      onScanDocument = { onScan(ScanKind.DOCUMENT) },
-      onHandwriting = { onScan(ScanKind.HANDWRITING) },
+      onScanDocument = { homeScanKind(ScanKind.DOCUMENT, library.scanDrafts)?.let(onScan) ?: onOpenScanDrafts() },
+      onHandwriting = { homeScanKind(ScanKind.HANDWRITING, library.scanDrafts)?.let(onScan) ?: onOpenScanDrafts() },
       onOpenScanDrafts = onOpenScanDrafts,
       onSettings = onSettings,
       onDownloadPair = { confirmDownload = PackChoice.PAIR },
@@ -393,12 +393,14 @@ fun HomeContent(
             ) {
               if (packFirst) pack(Modifier)
               lead(Modifier)
-              if (showDrafts) ScanDraftsRow(library.scanDrafts, onOpenScanDrafts)
               if (!packFirst) pack(Modifier)
             }
             VerticalDivider()
             Column(Modifier.weight(0.54f).fillMaxHeight()) {
               LibraryHeader(Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp))
+              // Unfinished scans head the library, above its list or its empty card, so a scan
+              // left halfway is in view however long the cards beside it are.
+              if (showDrafts) ScanDraftsRow(library.scanDrafts, onOpenScanDrafts)
               if (loaded) {
                 LibraryBody(library, queryText, onQueryChange, onSortChange)
                 when {
@@ -424,6 +426,8 @@ fun HomeContent(
           verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
           item(key = "top") { HomeTopBar(onSettings) }
+          // A scan left halfway goes before the pack card, which fills a phone screen on its own.
+          if (showDrafts && packFirst) item(key = "drafts") { ScanDraftsRow(library.scanDrafts, onOpenScanDrafts) }
           if (packFirst) item(key = "pack") { pack(Modifier.padding(horizontal = 16.dp)) }
           item(key = "lead") { lead(Modifier.padding(horizontal = 16.dp)) }
           item(key = "actions") {
@@ -436,7 +440,7 @@ fun HomeContent(
               addEnabled = !library.importing,
             )
           }
-          if (showDrafts) item(key = "drafts") { ScanDraftsRow(library.scanDrafts, onOpenScanDrafts) }
+          if (showDrafts && !packFirst) item(key = "drafts") { ScanDraftsRow(library.scanDrafts, onOpenScanDrafts) }
           if (offer != null && !packFirst) item(key = "pack") { pack(Modifier.padding(horizontal = 16.dp)) }
           item(key = LIBRARY_ITEM_KEY) {
             Column {
