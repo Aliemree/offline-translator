@@ -23,6 +23,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.res.Configuration
 import android.os.Build
 import android.os.Debug
 import android.os.SystemClock
@@ -30,6 +31,7 @@ import android.os.UserManager
 import android.util.Log
 import androidx.annotation.RequiresApi
 import androidx.annotation.VisibleForTesting
+import androidx.core.os.ConfigurationCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ProcessLifecycleOwner
 import com.sun.jna.Native
@@ -65,6 +67,7 @@ import dev.davidv.translator.library.ottoman.OttomanLayers
 import dev.davidv.translator.library.ottoman.OttomanLexicon
 import dev.davidv.translator.library.ottoman.OttomanLexiconChanges
 import dev.davidv.translator.library.ottoman.OttomanLexiconDownloads
+import dev.davidv.translator.library.ottoman.OttomanLocaleRefresh
 import dev.davidv.translator.library.ottoman.OttomanPacks
 import dev.davidv.translator.library.ottoman.OttomanPipelineText
 import dev.davidv.translator.library.ottoman.OttomanPreferences
@@ -381,11 +384,14 @@ class TranslatorApplication :
     )
   }
 
+  // The placeholder is read on every open, so a reload after a locale change shows it in the new language.
+  private val ottomanLexiconLazy = lazy { OttomanLexicon(filesDir) { getString(R.string.ota_unreadable_placeholder) } }
+
   /**
    * The Ottoman transliteration engine: the lexicon pack under the app's files when installed,
    * otherwise the spelling rules alone; see [OttomanLexicon].
    */
-  val ottomanLexicon: OttomanLexicon by lazy { OttomanLexicon(filesDir, getString(R.string.ota_unreadable_placeholder)) }
+  val ottomanLexicon: OttomanLexicon by ottomanLexiconLazy
 
   /** Signals that the lexicon pack was installed or removed; open panes read their pages again. */
   val ottomanLexiconChanges: OttomanLexiconChanges by lazy { OttomanLexiconChanges(ottomanLexicon) }
@@ -402,8 +408,17 @@ class TranslatorApplication :
     OttomanFixes(database.otaFixDao(), database.otaUserLexiconDao(), System::currentTimeMillis)
   }
 
+  private val ottomanLayersLazy = lazy { OttomanLayers({ ottomanLexicon.engine() }, ottomanFixes) }
+
   /** The Latin and present-day layers of Ottoman pages, kept in memory for recent pages. */
-  val ottomanLayers: OttomanLayers by lazy { OttomanLayers({ ottomanLexicon.engine() }, ottomanFixes) }
+  val ottomanLayers: OttomanLayers by ottomanLayersLazy
+
+  // Only objects already made are refreshed; one made later reads the new locale itself.
+  private val ottomanLocaleRefresh =
+    OttomanLocaleRefresh(
+      lexicon = { if (ottomanLexiconLazy.isInitialized()) ottomanLexicon else null },
+      layers = { if (ottomanLayersLazy.isInitialized()) ottomanLayers else null },
+    )
 
   /** Sizes and translation clearing for the Storage screen. */
   val storageSizes: StorageSizes by lazy {
@@ -433,6 +448,7 @@ class TranslatorApplication :
 
   override fun onCreate() {
     super.onCreate()
+    ottomanLocaleRefresh.onLocale(ConfigurationCompat.getLocales(resources.configuration)[0])
     MainThreadPolicy.installIfDebuggable(this)
     installIsrgRootOnLegacyAndroid(this)
 
@@ -446,6 +462,12 @@ class TranslatorApplication :
     }
 
     initializeServices()
+  }
+
+  // Ottoman text that holds words in the app's language is made again in the new language.
+  override fun onConfigurationChanged(newConfig: Configuration) {
+    super.onConfigurationChanged(newConfig)
+    ottomanLocaleRefresh.onLocale(ConfigurationCompat.getLocales(newConfig)[0])
   }
 
   // Engines that are not running are freed off the main thread, since a release waits for any

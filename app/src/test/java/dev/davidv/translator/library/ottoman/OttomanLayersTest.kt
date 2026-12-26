@@ -37,6 +37,7 @@ import uniffi.bindings.QuoteKind
 import uniffi.bindings.TokenOverride
 import uniffi.bindings.UserLexEntry
 import uniffi.bindings.WordLevel
+import java.io.File
 import java.util.Locale
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -444,4 +445,57 @@ class OttomanLayersTest {
       assertEquals("بو کتب غایت گوزلدر.", shown.single().text)
       assertEquals(1, fixes.unmatched("b1", 0))
     }
+
+  @Test
+  fun aLocaleChangeOpensTheLexiconWithTheNewPlaceholderAndEmptiesTheLayers() =
+    runTest {
+      var placeholder = "okunamadı"
+      val opened = mutableListOf<String>()
+      val lexicon =
+        OttomanLexicon(
+          File("unused"),
+          LexiconOpener {
+            opened += placeholder
+            FakeSentences() to LexiconState.MISSING
+          },
+        )
+      val layers = layers()
+      val refresh = OttomanLocaleRefresh({ lexicon }, { layers })
+      refresh.onLocale(Locale.forLanguageTag("tr"))
+      lexicon.engine()
+      layers.sentences("b1", segments, views, window)
+
+      refresh.onLocale(Locale.forLanguageTag("tr"))
+      lexicon.engine()
+      assertEquals(listOf("okunamadı"), opened)
+      assertEquals(1, layers.cachedPages)
+
+      placeholder = "unreadable"
+      refresh.onLocale(Locale.ENGLISH)
+      lexicon.engine()
+
+      assertEquals(listOf("okunamadı", "unreadable"), opened)
+      assertEquals(0, layers.cachedPages)
+    }
+
+  @Test
+  fun aLocaleRefreshSkipsObjectsNotMadeYet() {
+    var asked = 0
+    val refresh =
+      OttomanLocaleRefresh(
+        lexicon = {
+          asked++
+          null
+        },
+        layers = {
+          asked++
+          null
+        },
+      )
+
+    refresh.onLocale(Locale.forLanguageTag("tr"))
+    refresh.onLocale(Locale.ENGLISH)
+
+    assertEquals(2, asked)
+  }
 }
