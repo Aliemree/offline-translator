@@ -87,6 +87,8 @@ class OttomanLexicon(
     override val lexiconVersion: String = engine.lexiconVersion()
 
     override fun lookup(form: String): List<LexEntryView> = engine.lookup(form)
+
+    override fun lookupRecord(lexId: UInt): LexEntryView? = engine.lookupRecord(lexId)
   }
 
   private companion object {

@@ -100,6 +100,13 @@ impl OtaEngine {
         simplify::lookup(&self.lexicon, &form)
     }
 
+    /// Record `lex_id` of a reading's candidate as the meaning card shows it
+    /// (see [`simplify::lookup_record`]): the record a suffixed or izafet
+    /// word was read by. `None` for an id this lexicon does not have.
+    pub fn lookup_record(&self, lex_id: u32) -> Option<LexEntryView> {
+        simplify::lookup_record(&self.lexicon, lex_id)
+    }
+
     /// Whether the open pack carries the n-gram language model.
     pub fn has_language_model(&self) -> bool {
         self.lexicon.langid().is_some()

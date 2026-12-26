@@ -60,6 +60,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -111,6 +112,7 @@ import dev.davidv.translator.errors.ErrorAction
 import dev.davidv.translator.errors.UserError
 import dev.davidv.translator.library.ottoman.AppLanguages
 import dev.davidv.translator.library.ottoman.OtaLayer
+import dev.davidv.translator.library.ottoman.OtaMeaning
 import dev.davidv.translator.library.ottoman.OttomanPacks
 import dev.davidv.translator.library.ottoman.OttomanPreferences
 import dev.davidv.translator.library.ottoman.ui.LayerSelector
@@ -140,7 +142,6 @@ import dev.davidv.translator.ui.components.FittingAlertDialog
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
-import uniffi.bindings.LexEntryView
 import uniffi.bindings.OtaToken
 import uniffi.bindings.QuoteKind
 import java.util.Locale
@@ -453,21 +454,35 @@ private fun PaneContent(
         } else {
           SegmentList(state.segments, state.translating, panePage, list, Modifier.weight(1f).testTag("pane-ready"), header)
         }
-        cardTarget?.let { (id, token) ->
-          val segment = state.segments.firstOrNull { it.id == id }
-          val sentence = segment?.ota?.layers
-          val word = sentence?.tokens?.getOrNull(token)
-          if (segment == null || sentence == null || word == null) {
-            cardTarget = null
-            return@let
+        // A target whose sentence or word left the page (a new page, a re-read) shows no card; it
+        // is cleared after composition, not during it.
+        val cardWord =
+          cardTarget?.let { (id, token) ->
+            val segment = state.segments.firstOrNull { it.id == id }
+            val sentence = segment?.ota?.layers
+            val word = sentence?.tokens?.getOrNull(token)
+            if (segment == null || sentence == null || word == null) null else Triple(segment, sentence, word)
           }
-          var entries by remember(id, token) { mutableStateOf<List<LexEntryView>?>(null) }
-          LaunchedEffect(id, token) { entries = otaActions.lookup(id, token) }
-          val found = entries ?: return@let
+        if (cardTarget != null && cardWord == null) SideEffect { cardTarget = null }
+        cardTarget?.let { (id, token) ->
+          val (segment, sentence, word) = cardWord ?: return@let
+          val segmentOta = segment.ota ?: return@let
+          var meaning by remember(id, token) { mutableStateOf<OtaMeaning?>(null) }
+          LaunchedEffect(id, token) { meaning = otaActions.lookup(id, token) }
+          val found = meaning ?: return@let
           MeaningCard(
             form = word.latin.getOrNull(word.chosen.toInt())?.text ?: layerWord(sentence, token, modern = false),
-            original = otaOriginalWord(segment.ota.original, word),
-            entries = found,
+            original = otaOriginalWord(segmentOta.original, word),
+            meaning = found,
+            onGetPack =
+              if (state.ota?.lexiconReleased == true) {
+                {
+                  cardTarget = null
+                  otaActions.onOpenPacks()
+                }
+              } else {
+                null
+              },
             onFixReading = {
               cardTarget = null
               fixTarget = OtaFixTarget(id, token, modern = false)
@@ -775,7 +790,7 @@ class OttomanReadingActions(
   val onOpenPacks: () -> Unit = {},
   val onSaveModern: (segmentId: String, token: Int, text: String, everywhere: Boolean) -> Unit = { _, _, _, _ -> },
   val onStacked: (Boolean) -> Unit = {},
-  val lookup: suspend (segmentId: String, token: Int) -> List<LexEntryView> = { _, _ -> emptyList() },
+  val lookup: suspend (segmentId: String, token: Int) -> OtaMeaning = { _, _ -> OtaMeaning.Failed },
 )
 
 /** A word being corrected: in the present-day layer when [modern], else its Latin reading. */

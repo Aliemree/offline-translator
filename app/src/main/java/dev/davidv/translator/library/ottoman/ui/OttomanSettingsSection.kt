@@ -42,6 +42,7 @@ import dev.davidv.translator.R
 import dev.davidv.translator.TranslatorApplication
 import dev.davidv.translator.library.ottoman.LexiconState
 import dev.davidv.translator.library.ottoman.OtaLayer
+import dev.davidv.translator.library.ottoman.OttomanLexiconPack
 import dev.davidv.translator.library.ottoman.OttomanPacks
 import dev.davidv.translator.library.ottoman.OttomanPreferences
 import dev.davidv.translator.ui.components.AppCard
@@ -53,7 +54,7 @@ import java.io.File
 import kotlin.math.roundToInt
 
 /**
- * Settings > Ottoman Turkish: the layer a book opens in, the layer narration reads, the size of
+ * Settings > Ottoman Turkish: the layer a book opens in, the size of
  * Arabic-script text with a sample at that size, the Ottoman packs ([packs]) and, after a
  * confirmation, deleting every correction and the user dictionary ([onClearFixes]). Every choice
  * is saved in [prefs] at once and takes effect the next time a book is opened.
@@ -68,7 +69,6 @@ fun OttomanSettingsSection(
   val context = LocalContext.current
   val scope = rememberCoroutineScope()
   var defaultLayer by remember { mutableStateOf(prefs.defaultLayer) }
-  var narrationLayer by remember { mutableStateOf(prefs.narrationLayer) }
   var fontScale by remember { mutableFloatStateOf(prefs.fontScale) }
   var confirming by rememberSaveable { mutableStateOf(false) }
   val done = stringResource(R.string.settings_ota_clear_done)
@@ -79,6 +79,12 @@ fun OttomanSettingsSection(
       color = MaterialTheme.colorScheme.primary,
       modifier = Modifier.semantics { heading() },
     )
+    Text(
+      stringResource(R.string.settings_ota_next_open),
+      style = MaterialTheme.typography.bodyMedium,
+      color = MaterialTheme.colorScheme.onSurfaceVariant,
+      modifier = Modifier.testTag("settings-ota-next-open"),
+    )
     Choice(
       title = stringResource(R.string.settings_ota_default_layer),
       options = listOf(OtaLayer.MODERN, OtaLayer.LATN, OtaLayer.ORIG),
@@ -87,15 +93,6 @@ fun OttomanSettingsSection(
     ) {
       defaultLayer = it
       prefs.defaultLayer = it
-    }
-    Choice(
-      title = stringResource(R.string.settings_ota_narration_layer),
-      options = listOf(OtaLayer.MODERN, OtaLayer.LATN),
-      selected = narrationLayer,
-      tag = "settings-ota-narration",
-    ) {
-      narrationLayer = it
-      prefs.narrationLayer = it
     }
     val percent = (fontScale * 100).roundToInt()
     val sizeName = stringResource(R.string.settings_ota_font_size)
@@ -208,7 +205,12 @@ fun OttomanSettingsPacks(modifier: Modifier = Modifier) {
   LaunchedEffect(Unit) {
     withContext(Dispatchers.IO) {
       recognizerInstalled = krakenManifest.isFile
-      version = app.ottomanLexicon.takeIf { it.state() == LexiconState.INSTALLED }?.engine()?.lexiconVersion?.ifEmpty { null }
+      // The manifest on disk, not the engine: opening Settings must not load the dictionary.
+      version =
+        OttomanPacks
+          .lexiconDir(app.filesDir)
+          ?.takeIf { OttomanPacks.lexiconState(app.filesDir) == LexiconState.INSTALLED }
+          ?.let(OttomanLexiconPack::dataVersion)
     }
   }
   Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {

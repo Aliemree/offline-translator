@@ -9,6 +9,7 @@ import dev.davidv.translator.library.data.BookSettingsDao
 import dev.davidv.translator.library.data.BookSettingsEntity
 import dev.davidv.translator.library.ottoman.AppLanguages
 import dev.davidv.translator.library.ottoman.OtaLayer
+import dev.davidv.translator.library.ottoman.OtaMeaning
 import dev.davidv.translator.library.ottoman.OtaSpanIndex
 import dev.davidv.translator.library.ottoman.OttomanPane
 import dev.davidv.translator.library.ottoman.OttomanPreferences
@@ -40,7 +41,6 @@ import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import uniffi.bindings.LexEntryView
 import uniffi.bindings.OtaLevel
 import uniffi.bindings.QuoteKind
 
@@ -335,24 +335,23 @@ class BookTextViewModel(
   }
 
   /**
-   * The lexicon records of word [token] of sentence [segmentId], for the meaning card: those of
-   * the word as written, else those of the stem its chosen reading split off. Empty when the word
-   * is not in the lexicon or no lexicon pack is installed.
+   * What the meaning card shows for word [token] of sentence [segmentId]: the records of the word
+   * as written or of the record its reading used, that the word is not in the lexicon (and whether
+   * the pack is missing), or [OtaMeaning.Failed] when the lexicon could not be searched.
    */
   suspend fun otaMeaning(
     segmentId: String,
     token: Int,
-  ): List<LexEntryView> {
-    val pane = ottoman ?: return emptyList()
-    val word = otaSentence(segmentId)?.tokens?.getOrNull(token) ?: return emptyList()
-    val stem = word.latin.getOrNull(word.chosen.toInt())?.stem
+  ): OtaMeaning {
+    val pane = ottoman ?: return OtaMeaning.Failed
+    val word = otaSentence(segmentId)?.tokens?.getOrNull(token) ?: return OtaMeaning.Failed
     return try {
-      pane.lookup(word.form, stem)
+      pane.lookup(word)
     } catch (e: CancellationException) {
       throw e
     } catch (e: Exception) {
       Log.w(TAG, "Lexicon lookup failed", e)
-      emptyList()
+      OtaMeaning.Failed
     }
   }
 

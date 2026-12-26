@@ -33,6 +33,9 @@ interface OtaSentences {
 
   /** The lexicon records of the word written [form]; empty when the word is not in the lexicon. */
   fun lookup(form: String): List<LexEntryView> = emptyList()
+
+  /** Lexicon record [lexId] of a reading's candidate; null when the lexicon has no such record. */
+  fun lookupRecord(lexId: UInt): LexEntryView? = null
 }
 
 /**

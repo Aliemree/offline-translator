@@ -12,6 +12,7 @@ import dev.davidv.translator.library.data.OkumaHaneDatabase
 import dev.davidv.translator.library.ottoman.GateResult
 import dev.davidv.translator.library.ottoman.LexiconState
 import dev.davidv.translator.library.ottoman.OtaLayer
+import dev.davidv.translator.library.ottoman.OtaMeaning
 import dev.davidv.translator.library.ottoman.OtaPageLayers
 import dev.davidv.translator.library.ottoman.OtaSegmentView
 import dev.davidv.translator.library.ottoman.OtaWordMark
@@ -973,8 +974,9 @@ class BookTextViewModelTest {
     val savedLayers = ArrayList<OtaLayer>()
     val quotesOff = ArrayList<String>()
     var candidates = emptyList<OtaCandidate>()
-    val lookups = ArrayList<Pair<String, String?>>()
-    var records = emptyList<LexEntryView>()
+    val lookups = ArrayList<OtaToken>()
+    var meaning: OtaMeaning = OtaMeaning.NotFound(packMissing = false)
+    var lookupError: Exception? = null
     val events = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
 
     override suspend fun layers(
@@ -1005,12 +1007,10 @@ class BookTextViewModelTest {
       savedLayers += layer
     }
 
-    override suspend fun lookup(
-      form: String,
-      stem: String?,
-    ): List<LexEntryView> {
-      lookups += form to stem
-      return records
+    override suspend fun lookup(word: OtaToken): OtaMeaning {
+      lookups += word
+      lookupError?.let { throw it }
+      return meaning
     }
 
     override suspend fun setQuoteOff(
@@ -1099,24 +1099,28 @@ class BookTextViewModelTest {
   }
 
   @Test
-  fun meaningCardAsksForTheWrittenWordAndTheStemOfItsReading() {
+  fun meaningCardAsksForTheTappedWordAndTellsAFailureApart() {
     access.detected = BookLanguage("ota", false)
     storePaneShown()
     access.pages[0] = ottomanOcrPage(0)
     val pane = FakeOttomanPane()
-    pane.candidates = listOf(OtaCandidate("bunlar", 1f, "بون", listOf("لر"), 7u))
+    pane.candidates = listOf(OtaCandidate("bunlar", 1f, "bun", listOf("lar"), 7u))
     val entry = LexEntryView(listOf("bun"), emptyList(), Origin.TR, "", listOf("Vikisözlük"), false)
-    pane.records = listOf(entry)
+    pane.meaning = OtaMeaning.Found(listOf(entry), readAs = "bun")
     val vm = viewModel(ottoman = pane)
     val id = vm.awaitReady(0).segments[0].id
 
     val found = runBlocking { vm.otaMeaning(id, 0) }
 
-    assertEquals(listOf(entry), found)
-    assertEquals(listOf("بو" to "بون"), pane.lookups)
+    assertEquals(OtaMeaning.Found(listOf(entry), readAs = "bun"), found)
+    assertEquals(listOf("بو"), pane.lookups.map { it.form })
+    assertEquals(7u, pane.lookups.single().latin.single().lexId)
     // A token the sentence does not have asks nothing.
-    assertTrue(runBlocking { vm.otaMeaning(id, 5) }.isEmpty())
+    assertEquals(OtaMeaning.Failed, runBlocking { vm.otaMeaning(id, 5) })
     assertEquals(1, pane.lookups.size)
+    // A lookup that throws is a failure, not a word missing from the dictionary.
+    pane.lookupError = IllegalStateException("native lookup failed")
+    assertEquals(OtaMeaning.Failed, runBlocking { vm.otaMeaning(id, 0) })
   }
 
   @Test

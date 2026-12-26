@@ -108,9 +108,12 @@ internal fun shownRange(
   range: IntRange,
 ): IntRange? {
   if (range.first < 0 || range.isEmpty()) return null
+  // A symbol stands right after its word: before the range when the word ends at or before the
+  // range's start, inside it when the word ends before the range's last character.
   val before = shown.kept.count { marks[it].end <= range.first }
+  val inside = shown.kept.count { marks[it].end > range.first && marks[it].end <= range.last }
   val start = range.first + before
-  val end = range.last + before
+  val end = range.last + before + inside
   return if (end < shown.text.length) start..end else null
 }
 

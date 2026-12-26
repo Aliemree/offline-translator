@@ -63,6 +63,28 @@ object OttomanLexiconPack {
   }
 
   /**
+   * The data version the manifest in [dir] names, without checking the pack's files; null when
+   * there is no readable manifest or it names no version.
+   */
+  fun dataVersion(dir: File): String? {
+    val file = File(dir, MANIFEST)
+    if (!file.isFile || file.length() > MAX_MANIFEST_BYTES) return null
+    return try {
+      Json
+        .parseToJsonElement(file.readText())
+        .jsonObject["version"]
+        ?.jsonPrimitive
+        ?.contentOrNull
+        ?.trim()
+        ?.ifEmpty { null }
+    } catch (e: IllegalArgumentException) {
+      null
+    } catch (e: IOException) {
+      null
+    }
+  }
+
+  /**
    * Checks the pack in [dir]: a manifest of format major [FORMAT_MAJOR] whose every listed file is
    * inside the pack and has its size and SHA-256.
    *

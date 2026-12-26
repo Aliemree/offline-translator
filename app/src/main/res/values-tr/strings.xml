@@ -555,6 +555,12 @@
     <string name="ota_card_source">Kaynak</string>
     <string name="ota_card_missing">Sözlükte yok</string>
     <string name="ota_card_unverified">Bu kayıt kaynağıyla karşılaştırılmadı.</string>
+    <string name="ota_card_read_as">Okunan kök</string>
+    <string name="ota_card_no_pack">Osmanlıca sözlük paketi kurulu değil. Kelime yalnız kısa sık kelime listesinde arandı; anlamı gösterilemiyor.</string>
+    <string name="ota_card_get_pack">Sözlük paketini al</string>
+    <string name="ota_card_failed">Sözlük şu an okunamadı. Kartı kapatıp yeniden deneyin.</string>
+    <string name="ota_source_closed_class">OkumaHane sık kelime listesi</string>
+    <string name="settings_ota_next_open">Bu seçimler kitap bir sonraki açılışında uygulanır. Açık kitabı kapatıp yeniden açın.</string>
     <string name="ota_origin_ar">Arapça</string>
     <string name="ota_origin_fa">Farsça</string>
     <string name="ota_origin_tr">Türkçe</string>

@@ -48,14 +48,8 @@ interface OttomanPane {
   /** Emits when the lexicon pack was installed or removed; kept pages must be read again. */
   val changes: Flow<Unit>
 
-  /**
-   * The lexicon records of the word written [form], or, when it has none, of its [stem] (the
-   * word without the suffixes the reading split off); empty when neither is in the lexicon.
-   */
-  suspend fun lookup(
-    form: String,
-    stem: String?,
-  ): List<LexEntryView> = emptyList()
+  /** What the dictionary says about [word] for the meaning card; see [meaningOf]. */
+  suspend fun lookup(word: OtaToken): OtaMeaning = OtaMeaning.Failed
 }
 
 /**
@@ -110,21 +104,52 @@ class BookOttomanPane(
 
   override val changes: Flow<Unit> get() = lexiconChanges.changes
 
-  override suspend fun lookup(
-    form: String,
-    stem: String?,
-  ): List<LexEntryView> =
+  override suspend fun lookup(word: OtaToken): OtaMeaning =
     withContext(Dispatchers.Default) {
-      lexicon.engine()?.lookupWord(form, stem).orEmpty()
+      val engine = lexicon.engine() ?: return@withContext OtaMeaning.Failed
+      engine.meaningOf(word, packInstalled = lexicon.state() == LexiconState.INSTALLED)
     }
 }
 
+/** What the meaning card shows for one word. */
+sealed interface OtaMeaning {
+  /**
+   * The word's lexicon [entries]. [readAs] is the Latin stem when the word is no headword itself
+   * and the entry is the record its reading used (a suffixed word, an izafet ending); null when
+   * the word as written is the headword.
+   */
+  data class Found(
+    val entries: List<LexEntryView>,
+    val readAs: String?,
+  ) : OtaMeaning
+
+  /**
+   * Neither the word nor its reading is in the lexicon. When [packMissing], no lexicon pack is
+   * installed and only the built-in list of common words was searched.
+   */
+  data class NotFound(
+    val packMissing: Boolean,
+  ) : OtaMeaning
+
+  /** The lexicon could not be searched. */
+  data object Failed : OtaMeaning
+}
+
 /**
- * The records of the word written [form], or, when it has none, of its [stem]: a suffixed word
- * such as کتابلر is not a headword, but the stem its reading split off is. Empty when neither is
- * in the lexicon.
+ * The records of [word] as written; when it is no headword, the record its chosen reading used,
+ * found by the candidate's lexicon id. A suffixed word such as کتابلری or an izafet ending such as
+ * دریای is read by a headword's record, and the card shows that record, so the card and the Latin
+ * layer never disagree on whether the word is in the lexicon. [packInstalled] tells a word missing
+ * from the pack from one searched only in the built-in list.
  */
-internal fun OtaSentences.lookupWord(
-  form: String,
-  stem: String?,
-): List<LexEntryView> = lookup(form).ifEmpty { stem?.takeIf { it.isNotBlank() && it != form }?.let(::lookup).orEmpty() }
+internal fun OtaSentences.meaningOf(
+  word: OtaToken,
+  packInstalled: Boolean,
+): OtaMeaning {
+  val exact = lookup(word.form)
+  if (exact.isNotEmpty()) return OtaMeaning.Found(exact, readAs = null)
+  val chosen = word.latin.getOrNull(word.chosen.toInt())
+  val record = chosen?.lexId?.let(::lookupRecord)
+  if (record != null) return OtaMeaning.Found(listOf(record), readAs = chosen.stem?.takeIf { it.isNotBlank() })
+  return OtaMeaning.NotFound(packMissing = !packInstalled)
+}

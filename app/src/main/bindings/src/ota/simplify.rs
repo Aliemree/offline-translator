@@ -32,8 +32,8 @@ use super::lexicon::{
     pack_key,
 };
 use super::translit::{
-    OtaSource, OtaToken, UserLexEntry, UserLexicon, Vowel, analyses, is_closed_class,
-    is_latin_vowel, pick_form,
+    CLOSED_CLASS_SOURCE, OtaSource, OtaToken, UserLexEntry, UserLexicon, Vowel, analyses,
+    is_closed_class, is_latin_vowel, pick_form,
 };
 use std::collections::BTreeMap;
 
@@ -52,7 +52,7 @@ pub struct LexEntryView {
 /// Records whose headword key is exactly the key of `form` and fits its
 /// `گ` letters. A respelled match is left out: it may be another word, and
 /// the card must not show another word's meaning. Empty means the word is
-/// not in the lexicon.
+/// not a headword; [`lookup_record`] finds the record a reading used.
 pub fn lookup(lex: &Lexicon, form: &str) -> Vec<LexEntryView> {
     let mask = gaf_mask(form);
     let Some((LexMatch::Exact, records)) = lex.lookup(form) else {
@@ -61,21 +61,41 @@ pub fn lookup(lex: &Lexicon, form: &str) -> Vec<LexEntryView> {
     records
         .iter()
         .filter(|r| r.fits_gaf(mask))
-        .map(|r| LexEntryView {
-            latin: r.latin.clone(),
-            modern: r.modern.clone(),
-            origin: r.origin,
-            gloss: r.gloss.clone(),
-            sources: r
-                .source_ids
-                .iter()
-                .map(|&id| lex.source_name(id))
-                .filter(|name| !name.is_empty())
-                .map(str::to_string)
-                .collect(),
-            unverified: r.unverified,
-        })
+        .map(|r| view(lex, r))
         .collect()
+}
+
+/// Record `id` ([`OtaCandidate::lex_id`](super::translit::OtaCandidate))
+/// as the meaning card shows it: the record a suffixed or izafet word was
+/// read by. `None` for an id the lexicon does not have.
+pub fn lookup_record(lex: &Lexicon, id: u32) -> Option<LexEntryView> {
+    lex.record(id).map(|r| view(lex, r))
+}
+
+/// The card's view of `record`. The closed-class list is named without the
+/// file it is built from.
+fn view(lex: &Lexicon, record: &LexRecord) -> LexEntryView {
+    LexEntryView {
+        latin: record.latin.clone(),
+        modern: record.modern.clone(),
+        origin: record.origin,
+        gloss: record.gloss.clone(),
+        sources: record
+            .source_ids
+            .iter()
+            .map(|&id| lex.source_name(id))
+            .filter(|name| !name.is_empty())
+            .map(|name| {
+                if name.starts_with(CLOSED_CLASS_SOURCE) {
+                    CLOSED_CLASS_SOURCE
+                } else {
+                    name
+                }
+            })
+            .map(str::to_string)
+            .collect(),
+        unverified: record.unverified,
+    }
 }
 
 /// Modern-layer text of every token (see the module notes). `words` holds
@@ -322,8 +342,7 @@ mod tests {
     use crate::ota::engine::OtaEngine;
     use crate::ota::lexicon::{ManifestInput, SourceInfo, parse_suffixes, write_pack};
     use crate::ota::translit::{
-        CLOSED_CLASS_SOURCE, OtaLayerKind, OtaSentence, OtaSource, TokenOverride, UserLexEntry,
-        turkish_lower,
+        OtaLayerKind, OtaSentence, OtaSource, TokenOverride, UserLexEntry, turkish_lower,
     };
     use std::path::PathBuf;
     use std::sync::Arc;
@@ -651,6 +670,53 @@ mod tests {
         assert!(e.lookup(String::new()).is_empty());
         // Only a respelling matches: the card does not show another word's meaning.
         assert!(e.lookup("دنیای".to_string()).is_empty());
+    }
+
+    /// The record the Latin layer read a word by: the chosen candidate of
+    /// a word that is no headword itself.
+    fn read_record(e: &OtaEngine, text: &str, token: usize) -> Option<LexEntryView> {
+        let s = run(e, text);
+        let t = &s.tokens[token];
+        let id = t.latin[t.chosen as usize].lex_id?;
+        e.lookup_record(id)
+    }
+
+    /// A suffixed word is no headword, and its candidate's stem is Latin
+    /// text, but the record its reading used is found by the candidate's id.
+    #[test]
+    fn suffixed_word_finds_the_record_its_reading_used() {
+        let (_p, e) = engine();
+        assert!(e.lookup("کتابلری".to_string()).is_empty());
+        let s = run(&e, "کتابلری");
+        let t = &s.tokens[0];
+        assert_eq!(t.latin[t.chosen as usize].stem.as_deref(), Some("kitap"));
+        assert!(e.lookup("kitap".to_string()).is_empty());
+        let got = read_record(&e, "کتابلری", 0).expect("the reading's record");
+        assert_eq!(got.latin, ["kitap"]);
+        assert_eq!(got.sources, ["Vikisözlük"]);
+        assert!(e.lookup_record(u32::MAX).is_none());
+    }
+
+    /// An izafet ending is read through the bare headword; the card finds
+    /// the same record the reading used.
+    #[test]
+    fn izafet_word_finds_the_record_its_reading_used() {
+        let (_p, e) = engine();
+        assert!(e.lookup("دنیای".to_string()).is_empty());
+        let got = read_record(&e, "دنیای عمان", 0).expect("the reading's record");
+        assert_eq!(got.latin, ["dünyâ"]);
+        assert_eq!(got.modern, ["dünya"]);
+    }
+
+    /// The closed-class list is named without the file it is built from.
+    #[test]
+    fn closed_class_source_is_named_without_its_file() {
+        let (_p, e) = engine();
+        let got = e.lookup("ایتدی".to_string());
+        assert_eq!(got[0].sources, [CLOSED_CLASS_SOURCE]);
+        let rules = OtaEngine::rules_only();
+        let got = rules.lookup("و".to_string());
+        assert_eq!(got[0].sources, [CLOSED_CLASS_SOURCE]);
     }
 
     #[test]

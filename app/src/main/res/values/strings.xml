@@ -594,6 +594,12 @@
     <string name="ota_card_source">Source</string>
     <string name="ota_card_missing">Not in the dictionary</string>
     <string name="ota_card_unverified">This record has not been checked against its source.</string>
+    <string name="ota_card_read_as">Stem read</string>
+    <string name="ota_card_no_pack">The Ottoman dictionary pack is not installed. The word was searched only in the short list of common words; its meaning cannot be shown.</string>
+    <string name="ota_card_get_pack">Get the dictionary pack</string>
+    <string name="ota_card_failed">The dictionary could not be read right now. Close the card and try again.</string>
+    <string name="ota_source_closed_class">OkumaHane list of common words</string>
+    <string name="settings_ota_next_open">These choices apply the next time a book is opened. Close the open book and open it again.</string>
     <string name="ota_origin_ar">Arabic</string>
     <string name="ota_origin_fa">Persian</string>
     <string name="ota_origin_tr">Turkish</string>

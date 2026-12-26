@@ -37,6 +37,7 @@ import dev.davidv.translator.R
 import dev.davidv.translator.library.data.BookEntity
 import dev.davidv.translator.library.data.OkumaHaneDatabase
 import dev.davidv.translator.library.data.OtaFixEntity
+import dev.davidv.translator.library.ottoman.ui.CLOSED_CLASS_SOURCE
 import dev.davidv.translator.library.ottoman.ui.MeaningCard
 import dev.davidv.translator.library.ottoman.ui.OtaHighlightedText
 import dev.davidv.translator.library.ottoman.ui.OttomanSettingsSection
@@ -226,10 +227,19 @@ class OttomanModernLayerTest {
 
   @Test
   fun meaningCardShowsSourceAndMissing() {
-    var entries by mutableStateOf(listOf(kitab, kitabFa))
+    var meaning by mutableStateOf<OtaMeaning>(OtaMeaning.Found(listOf(kitab, kitabFa), readAs = null))
+    var getPack = 0
     rule.setContent {
       MaterialTheme {
-        MeaningCard("kitâb", "کتاب", entries, onFixReading = {}, onChangeModern = {}, onDismiss = {})
+        MeaningCard(
+          "kitâb",
+          "کتاب",
+          meaning,
+          onFixReading = {},
+          onChangeModern = {},
+          onDismiss = {},
+          onGetPack = { getPack++ },
+        )
       }
     }
     val origin = context.getString(R.string.ota_origin_ar) + " + " + context.getString(R.string.ota_origin_fa)
@@ -247,18 +257,46 @@ class OttomanModernLayerTest {
     )
     rule.onNodeWithTag("ota-card-unverified", useUnmergedTree = true).assertExists()
     rule.onAllNodesWithTag("ota-card-missing", useUnmergedTree = true).assertCountEquals(0)
+    rule.onAllNodesWithTag("ota-card-read-as", useUnmergedTree = true).assertCountEquals(0)
 
-    entries = emptyList()
+    // A suffixed word shows the record its reading used and the stem it was read by; the
+    // closed-class list is named for the reader, not by its file.
+    meaning = OtaMeaning.Found(listOf(kitab.copy(sources = listOf(CLOSED_CLASS_SOURCE))), readAs = "kitâb")
+    rule.waitForIdle()
+    assertEquals(
+      context.getString(R.string.ota_card_read_as) + ": kitâb",
+      rule.onNodeWithTag("ota-card-read-as", useUnmergedTree = true).text(),
+    )
+    assertEquals(
+      context.getString(R.string.ota_card_source) + ": " + context.getString(R.string.ota_source_closed_class),
+      rule.onNodeWithTag("ota-card-source", useUnmergedTree = true).text(),
+    )
+
+    meaning = OtaMeaning.NotFound(packMissing = false)
     rule.waitForIdle()
     assertEquals(context.getString(R.string.ota_card_missing), rule.onNodeWithTag("ota-card-missing", useUnmergedTree = true).text())
     // No meaning, origin or source is shown for a word the dictionary does not have.
     rule.onAllNodesWithTag("ota-card-meaning-0", useUnmergedTree = true).assertCountEquals(0)
     rule.onAllNodesWithTag("ota-card-source", useUnmergedTree = true).assertCountEquals(0)
     rule.onAllNodesWithTag("ota-card-origin", useUnmergedTree = true).assertCountEquals(0)
+    rule.onAllNodesWithTag("ota-card-get-pack", useUnmergedTree = true).assertCountEquals(0)
     assertEquals(
       context.getString(R.string.ota_card_latin) + ": kitâb",
       rule.onNodeWithTag("ota-card-latin", useUnmergedTree = true).text(),
     )
+
+    // Without the pack the card says the dictionary is missing, not that the word is.
+    meaning = OtaMeaning.NotFound(packMissing = true)
+    rule.waitForIdle()
+    rule.onAllNodesWithTag("ota-card-missing", useUnmergedTree = true).assertCountEquals(0)
+    assertEquals(context.getString(R.string.ota_card_no_pack), rule.onNodeWithTag("ota-card-no-pack", useUnmergedTree = true).text())
+    rule.onNodeWithTag("ota-card-get-pack").assertHeightIsAtLeast(48.dp).performClick()
+    assertEquals(1, getPack)
+
+    meaning = OtaMeaning.Failed
+    rule.waitForIdle()
+    rule.onAllNodesWithTag("ota-card-missing", useUnmergedTree = true).assertCountEquals(0)
+    assertEquals(context.getString(R.string.ota_card_failed), rule.onNodeWithTag("ota-card-failed", useUnmergedTree = true).text())
   }
 
   @Test
@@ -313,7 +351,7 @@ class OttomanModernLayerTest {
         onSaveModern = { s, t, text, everywhere -> saved += listOf(s, t, text, everywhere) },
         lookup = { s, t ->
           looked += s to t
-          listOf(kitab)
+          OtaMeaning.Found(listOf(kitab), readAs = null)
         },
       ),
     )
@@ -357,11 +395,12 @@ class OttomanModernLayerTest {
         }
       }
 
-      // The default layer and the narration layer are saved at once.
+      // The default layer is saved at once; the section says when it applies. Narration reads no
+      // layer choice yet, so none is offered.
       rule.onNodeWithTag("settings-ota-default-MODERN").performClick()
-      rule.onNodeWithTag("settings-ota-narration-LATN").performClick()
       assertEquals(OtaLayer.MODERN, prefs.defaultLayer)
-      assertEquals(OtaLayer.LATN, prefs.narrationLayer)
+      rule.onNodeWithTag("settings-ota-next-open", useUnmergedTree = true).assertExists()
+      rule.onAllNodesWithTag("settings-ota-narration-LATN").assertCountEquals(0)
 
       // Nothing is deleted before the confirmation.
       rule.onNodeWithTag("settings-ota-clear").assertHeightIsAtLeast(48.dp).performClick()
@@ -392,7 +431,7 @@ class OttomanModernLayerTest {
   @Test
   fun largeFontNoClipping() {
     stacked = true
-    showPane(OttomanReadingActions(lookup = { _, _ -> listOf(kitab) }), fontScale = 2f, widthDp = 360)
+    showPane(OttomanReadingActions(lookup = { _, _ -> OtaMeaning.Found(listOf(kitab), readAs = null) }), fontScale = 2f, widthDp = 360)
     val sid = id()
     for (tag in listOf("ota-stacked-original-$sid", "ota-stacked-latin-$sid", "ota-stacked-modern-$sid")) {
       assertFalse(tag, textLayout(tag).hasVisualOverflow)
