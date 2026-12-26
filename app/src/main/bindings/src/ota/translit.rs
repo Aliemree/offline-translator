@@ -147,10 +147,6 @@ pub type UserLexicon = BTreeMap<String, UserLexEntry>;
 pub const CLOSED_CLASS_SOURCE: &str = "OkumaHane closed-class list";
 
 const MAX_CANDIDATES: usize = 4;
-/// A stem of at most this many key letters without evidence yields to the
-/// letter-rule reading when a suffix analysis needs it; one letter more is
-/// allowed when the suffix is a single letter (see `read_word`).
-const SHORT_STEM_LETTERS: usize = 2;
 /// Best share a headword reading needs to be OK without a look.
 const OK_SHARE: f32 = 0.75;
 /// Score factor of a reading with an added izafet ending.
@@ -896,41 +892,6 @@ fn read_word(lex: &Lexicon, d: &mut Draft) {
             && texts[0].stem_level == OtaLevel::Ok
             && !texts[0].one_letter
             && !texts[0].doubtful;
-        // A stem of two letters, or three before a one-letter suffix, without
-        // evidence (no closed-class row, no frequency) is often a different
-        // word cut in two (ایکی "eyk-i" for iki, کلدی "kal-dı" for geldi): the
-        // plain letter reading goes first, as a guess, and the analyses stay
-        // as options. Longer stems (قلم-لر, بزم-لر) keep their analysis.
-        let short = texts[0].stem_letters <= SHORT_STEM_LETTERS
-            || (texts[0].stem_letters == SHORT_STEM_LETTERS + 1 && texts[0].one_letter);
-        if !ok && short && texts[0].stem_level != OtaLevel::Ok {
-            if let Some(rule) = rule_readings(&d.surface).into_iter().next() {
-                if turkish_lower(&texts[0].text) != turkish_lower(&rule) {
-                    let mut cands = vec![plain(rule.clone(), 1.0)];
-                    for a in texts
-                        .iter()
-                        .filter(|a| a.text != rule)
-                        .take(MAX_CANDIDATES - 1)
-                    {
-                        cands.push(Cand {
-                            c: OtaCandidate {
-                                text: a.text.clone(),
-                                score: 0.0,
-                                stem: Some(a.stem.clone()),
-                                suffixes: a.suffixes.clone(),
-                                lex_id: a.lex_id,
-                            },
-                            unverified: false,
-                            trusted: true,
-                            closed: false,
-                            reading: 0,
-                        });
-                    }
-                    d.set(OtaSource::Rule, OtaLevel::Guess, cands);
-                    return;
-                }
-            }
-        }
         let all: Vec<String> = texts.iter().map(|a| a.text.clone()).collect();
         let rule = (!ok)
             .then(|| rule_readings(&d.surface).into_iter().next())
@@ -3001,24 +2962,66 @@ mod tests {
         }
     }
 
-    /// A short stem with no evidence does not turn a plain word into a
-    /// stem and suffix: ایکی stays the letter reading "iki" first, and the
-    /// analysis "eyki" is only an option.
+    /// A suffix analysis on a stem without evidence (no closed-class row,
+    /// no frequency) is never OK: ایکی may be "eyk-i" or the word iki, so
+    /// the letter reading stays on offer for the reader to pick.
     #[test]
-    fn short_unproven_stem_does_not_outrank_the_letter_reading() {
+    fn short_unproven_stem_analysis_is_check_with_the_letter_reading() {
         let (_p, e) = engine_with(vec![
             ("ایک", rec("eyk", Origin::Ar, Harmony::Front, 0)),
             ("کل", rec("kal", Origin::Ar, Harmony::Back, 0)),
         ]);
-        for (word, analysis) in [("ایکی", "eyki"), ("کلدی", "kaldı")] {
+        for word in ["ایکی", "کلدی"] {
             let t = &run(&e, &format!("کتاب {word}")).tokens[1];
-            assert_eq!(
-                (t.source, t.level),
-                (OtaSource::Rule, OtaLevel::Guess),
-                "{t:?}"
-            );
-            assert_ne!(turkish_lower(chosen(t)), analysis, "{t:?}");
-            assert!(texts_of(t).iter().any(|x| x == analysis), "{t:?}");
+            assert_ne!(t.level, OtaLevel::Ok, "{t:?}");
+            let rule = rule_readings(word).into_iter().next().unwrap();
+            assert!(texts_of(t).contains(&rule), "{rule}: {t:?}");
+        }
+    }
+
+    /// A short stem with evidence keeps its analysis first: a frequency
+    /// count (خلق halk) or a closed-class row, also one with two readings
+    /// (بن ben/bin), outranks the letter reading.
+    #[test]
+    fn short_stem_with_evidence_keeps_its_analysis() {
+        let (_p, e) = engine_with(vec![("خلق", rec("halk", Origin::Ar, Harmony::Back, 40))]);
+        let t = &run(&e, "کتاب خلقک").tokens[1];
+        assert_eq!(chosen(t), "halkın", "{t:?}");
+        assert_ne!(t.source, OtaSource::Rule, "{t:?}");
+        let e = OtaEngine::rules_only();
+        for (word, want) in [("بنم", "benim"), ("سنک", "senin"), ("برینی", "birini")] {
+            let t = &run(&e, &format!("کتاب {word}")).tokens[1];
+            assert_eq!(chosen(t), want, "{t:?}");
+            assert_ne!(t.source, OtaSource::Rule, "{t:?}");
+        }
+    }
+
+    /// With the release pack a suffixed word keeps the analysis of its
+    /// headword stem, and ایکی comes from the closed-class row.
+    #[test]
+    #[ignore = "needs the release lexicon pack: OKUMAHANE_OTA_LEX=<pack dir>"]
+    fn real_pack_short_stems_with_evidence_keep_their_reading() {
+        let dir = std::env::var("OKUMAHANE_OTA_LEX").expect("OKUMAHANE_OTA_LEX=<pack dir>");
+        let e = OtaEngine::open(dir).unwrap();
+        for (word, want) in [
+            ("بنم", "benim"),
+            ("سنک", "senin"),
+            ("برینک", "birinin"),
+            ("بردن", "birden"),
+            ("برینی", "birini"),
+            ("برله", "birle"),
+            ("سنهدر", "senedir"),
+            ("اوله", "ola"),
+            ("خلقک", "halkın"),
+            ("آدمک", "adamın"),
+            ("قوتی", "kuvveti"),
+            ("فسخی", "feshi"),
+            ("عقدی", "akdı"),
+            ("ایلر", "eyler"),
+            ("ایکی", "iki"),
+        ] {
+            let t = &run(&e, &format!("کتاب {word}")).tokens[1];
+            assert_eq!(chosen(t), want, "{t:?}");
         }
     }
 

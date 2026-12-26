@@ -1793,6 +1793,38 @@ mod tests {
         assert!(open_with_limit(&t.0, core + estimate).is_ok());
     }
 
+    /// A pack and the built-in list give every closed-class spelling the
+    /// same readings in the same order: an installed pack built from an
+    /// older list would read such a word differently from the reader
+    /// without a pack.
+    #[test]
+    #[ignore = "needs the release lexicon pack: OKUMAHANE_OTA_LEX=<pack dir>"]
+    fn real_pack_matches_builtin_closed_class() {
+        let dir = std::env::var("OKUMAHANE_OTA_LEX").expect("OKUMAHANE_OTA_LEX=<pack dir>");
+        let pack = Lexicon::open(Path::new(&dir)).unwrap();
+        let builtin = Lexicon::builtin();
+        let closed = |lex: &Lexicon, key: &str| -> Vec<Vec<String>> {
+            lex.records(key)
+                .iter()
+                .filter(|r| {
+                    r.source_ids
+                        .iter()
+                        .any(|&id| lex.source_name(id).starts_with(CLOSED_CLASS_SOURCE))
+                })
+                .map(|r| r.latin.clone())
+                .collect()
+        };
+        let rows = parse_closed_class(BUILTIN_CLOSED_CLASS).unwrap();
+        let mut keys: Vec<String> = rows.iter().map(|(w, _)| pack_key(w)).collect();
+        keys.dedup();
+        let differ: Vec<_> = keys
+            .iter()
+            .filter(|k| closed(&pack, k) != closed(&builtin, k))
+            .map(|k| (k.clone(), closed(&pack, k), closed(&builtin, k)))
+            .collect();
+        assert!(differ.is_empty(), "{differ:?}");
+    }
+
     /// Measures a pack built elsewhere: `OTA_LEX_PROBE=<pack dir>`.
     #[test]
     #[ignore = "needs OTA_LEX_PROBE pointing at a built pack"]

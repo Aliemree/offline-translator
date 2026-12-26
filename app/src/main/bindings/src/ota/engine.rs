@@ -208,6 +208,55 @@ mod tests {
         assert!(!lex.suffixes().is_empty());
     }
 
+    /// Without a pack a suffixed closed-class word keeps its analysis: a
+    /// short stem with two hand-checked readings (بن ben/bin, سن sen/sinn,
+    /// بر bir/ber) is evidence, not a word cut in two.
+    #[test]
+    fn rules_only_reads_suffixed_closed_class_stems() {
+        let engine = OtaEngine::rules_only();
+        for (word, want) in [
+            ("بنم", "benim"),
+            ("سنک", "senin"),
+            ("برینک", "birinin"),
+            ("بردن", "birden"),
+            ("برینی", "birini"),
+            ("برله", "birle"),
+            ("سنهدر", "senedir"),
+            ("اوله", "ola"),
+            ("ایکی", "iki"),
+        ] {
+            let s = engine.sentence(format!("کتاب {word}"), vec![], vec![], false);
+            let token = &s.tokens[1];
+            assert_eq!(
+                token.latin[token.chosen as usize].text, want,
+                "{word}: {s:?}"
+            );
+        }
+    }
+
+    /// Bare اول in running text is the demonstrative "ol" before a noun;
+    /// the public-domain law text has it seven times and never "evvel".
+    #[test]
+    fn rules_only_reads_bare_ol_in_public_domain_lines() {
+        let engine = OtaEngine::rules_only();
+        for line in [
+            "ایلیه‌ و اول امر و نهی محضا امر و نهی",
+            "مداخله‌ ایتمش دیو اول ماموریتدن رفع",
+            "سویلدیلر دیو اول وكیل مطلق سویلیانلردن",
+            "جمله‌ وكلا ضامن و متعهد اولملریله‌ اول",
+            "وكالت مطلقه‌دن بالاستیذان دفع و رفعنه‌ اول",
+            "جنحه‌سی ظهور ایدر ایسه‌ اول جنده‌ جمله‌",
+            "ایدوب متجلسر اولنلرك و اول اوجاغك",
+        ] {
+            let s = engine.sentence(line.to_string(), vec![], vec![], false);
+            let token = s.tokens.iter().find(|t| t.form == "اول").expect(line);
+            assert_eq!(
+                token.latin[token.chosen as usize].text, "ol",
+                "{line}: {s:?}"
+            );
+        }
+    }
+
     /// The user's own entries are read without a pack too.
     #[test]
     fn rules_only_engine_uses_user_entries() {
