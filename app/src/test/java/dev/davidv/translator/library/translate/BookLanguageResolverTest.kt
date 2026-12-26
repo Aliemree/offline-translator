@@ -37,6 +37,9 @@ class BookLanguageResolverTest {
   /** Page index to what the page holds; a missing page is empty. */
   private val pages = HashMap<Int, FakePage>()
   private val pageCalls = mutableListOf<Pair<Int, String?>>()
+
+  /** What a page reads as when it is read as Ottoman Turkish (the Ottoman recognizer), by index. */
+  private val ottomanReadings = HashMap<Int, String>()
   private val detectCalls = mutableListOf<String>()
   private var onDetect: suspend () -> Unit = {}
 
@@ -103,7 +106,8 @@ class BookLanguageResolverTest {
     dao = dao,
     pageText = { index, language ->
       pageCalls += index to language
-      when (val page = pages[index]) {
+      val ottoman = ottomanReadings[index]?.takeIf { language == AppLanguages.OTTOMAN }
+      when (val page = if (ottoman != null) Written(ottoman) else pages[index]) {
         null -> PageText(index, PageOrigin.EMPTY, emptyList(), emptyList())
         is Fails -> throw page.error
         is Written -> PageText(index, PageOrigin.TEXT, listOf(line(page.text)), emptyList())
@@ -665,6 +669,60 @@ class BookLanguageResolverTest {
       dao.upsert(BookSettingsEntity(BOOK, "ota", true, null))
 
       assertEquals(BookLanguage(AppLanguages.OTTOMAN, false), resolver(ottomanAwareDetect, CATALOG + AppLanguages.ALL).resolve(BOOK, 20))
+    }
+
+  @Test
+  fun probeReadsAnUndecidedScannedPageAsOttoman() =
+    runTest {
+      insertBook(20)
+      // A newspaper page that general OCR cannot read well; the Ottoman recognizer can.
+      ocr(7, null)
+      ottomanReadings[7] = OTTOMAN_PAGE
+
+      assertEquals(AppLanguages.OTTOMAN, resolver(ottomanAwareDetect, CATALOG + AppLanguages.ALL).probePage(7))
+      assertEquals(listOf(7 to null, 7 to AppLanguages.OTTOMAN), pageCalls)
+      // A probe only suggests: nothing is stored.
+      assertNull(dao.get(BOOK))
+    }
+
+  @Test
+  fun probeReadsABrokenArabicScriptLayerAgainAsOttoman() =
+    runTest {
+      insertBook(20)
+      // An embedded OCR layer that reads as undecided Arabic script, over an Ottoman page.
+      pages[3] = Written(UNDECIDED_PAGE)
+      ottomanReadings[3] = OTTOMAN_PAGE
+
+      assertEquals(AppLanguages.OTTOMAN, resolver(ottomanAwareDetect, CATALOG + AppLanguages.ALL).probePage(3))
+    }
+
+  @Test
+  fun probeNamesALatinPageWithoutReadingItAsOttoman() =
+    runTest {
+      insertBook(20)
+      text(4, "en")
+
+      assertEquals("en", resolver(catalog = CATALOG + AppLanguages.ALL).probePage(4))
+      assertEquals(listOf(4 to null), pageCalls)
+    }
+
+  @Test
+  fun probeOfAnEmptyPageNamesNothing() =
+    runTest {
+      insertBook(20)
+
+      assertNull(resolver(ottomanAwareDetect, CATALOG + AppLanguages.ALL).probePage(5))
+      assertEquals(listOf(5 to null), pageCalls)
+    }
+
+  @Test
+  fun probeKeepsAPersianPage() =
+    runTest {
+      insertBook(20)
+      pages[6] = Written(PERSIAN_PAGE)
+      ottomanReadings[6] = PERSIAN_PAGE
+
+      assertEquals("fa", resolver(ottomanAwareDetect, CATALOG + AppLanguages.ALL).probePage(6))
     }
 
   private companion object {

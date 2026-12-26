@@ -626,6 +626,8 @@
     <string name="ota_fix_saved">Okunuş kaydedildi.</string>
     <string name="pane_ocr_recommended">OCR paketi kurulursa daha iyi okunur.</string>
     <string name="pane_language_unknown">Kitabın dili algılanamadı.</string>
+    <string name="pane_language_page_suggestion">Bu sayfa %1$s gibi görünüyor.</string>
+    <string name="pane_language_use_suggestion">%1$s olarak oku</string>
     <string name="pane_choose_language">Dil seç</string>
     <string name="pane_sync">Bu sayfaya git</string>
     <string name="pane_previous_page">Önceki sayfa</string>

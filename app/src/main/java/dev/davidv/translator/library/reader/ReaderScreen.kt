@@ -613,6 +613,7 @@ private fun ReaderPane(
   val otaLayer by text.otaLayer.collectAsStateWithLifecycle()
   val otaStacked by text.otaStacked.collectAsStateWithLifecycle()
   val otaNotesFolded by text.otaNotesFolded.collectAsStateWithLifecycle()
+  val languageSuggestion by text.languageSuggestion.collectAsStateWithLifecycle()
   val otaFontScale by text.otaFontScale.collectAsStateWithLifecycle()
   val context = LocalContext.current
   LaunchedEffect(text) {
@@ -686,6 +687,8 @@ private fun ReaderPane(
       otaStacked = otaStacked,
       otaFontScale = otaFontScale,
       otaNotesFolded = otaNotesFolded,
+      suggestedLanguage = languageSuggestion,
+      onUseSuggestedLanguage = text::useSuggestedLanguage,
     )
   }
 }

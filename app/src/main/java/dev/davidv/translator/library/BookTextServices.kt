@@ -415,6 +415,8 @@ class BookTextServices(
 
       override suspend fun language(): BookLanguage = bookLanguage(bookId)
 
+      override suspend fun pageLanguage(pageIndex: Int): String? = languageResolver(bookId).probePage(pageIndex)
+
       override suspend fun setLanguage(
         code: String,
         translate: Boolean,

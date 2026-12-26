@@ -89,6 +89,46 @@ class BookLanguageResolver(
     return stored(dao.get(bookId)) ?: language
   }
 
+  /**
+   * The language page [pageIndex] alone reads as, for a book whose language stayed unknown; nothing
+   * is stored, the user decides. A page that reads as Arabic script the rules leave undecided, as
+   * Arabic, Persian or Urdu, or as nothing at all while it has text or a page image (a broken OCR
+   * layer, a newspaper page general OCR cannot read) is read once more as Ottoman Turkish, so the
+   * Ottoman recognizer gets the page; that reading names the page Ottoman only when the rules do.
+   * Null when the page names no language of the catalog.
+   */
+  suspend fun probePage(pageIndex: Int): String? {
+    val catalog = catalog()
+    val page = readForProbe(pageIndex, null) ?: return null
+    val code = detectPage(page, catalog)
+    if (code != null && code !in ARABIC_SCRIPT_CODES) return code
+    if (page.origin == PageOrigin.EMPTY || AppLanguages.OTTOMAN !in catalog) return code
+    val ottoman = readForProbe(pageIndex, AppLanguages.OTTOMAN) ?: return code
+    return detectPage(ottoman, catalog)?.takeIf(AppLanguages::isOttoman) ?: code
+  }
+
+  private suspend fun readForProbe(
+    pageIndex: Int,
+    language: String?,
+  ): PageText? =
+    try {
+      pageText(pageIndex, language)
+    } catch (e: MissingPackException) {
+      null
+    } catch (e: PageExtractionException) {
+      Log.w(TAG, "Page $pageIndex could not be read for its language", e)
+      null
+    }
+
+  private suspend fun detectPage(
+    page: PageText,
+    catalog: Set<String>,
+  ): String? {
+    val text = page.lines.joinToString("\n") { it.text }
+    if (text.count(Char::isLetter) < MIN_PAGE_LETTERS) return null
+    return LanguageCodes.toCatalog(detect(text), catalog)
+  }
+
   /** Stores the user's choice; "Turkish, do not translate" is `("tr", false)`. Other settings are kept. */
   suspend fun setChoice(
     bookId: String,
@@ -334,6 +374,9 @@ class BookLanguageResolver(
 
     /** Pages that must vote Ottoman Turkish before it is stored. */
     const val MIN_STORED_OTTOMAN_PAGES = 2
+
+    /** Arabic-script languages an Ottoman page is often detected as. */
+    private val ARABIC_SCRIPT_CODES = setOf("ar", "fa", "ur")
 
     private const val AZERBAIJANI = "az"
     private const val TURKIC_GROUP = "tr+az"

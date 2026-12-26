@@ -198,6 +198,15 @@ class BookTextViewModelTest {
       return trusted
     }
 
+    /** What each page alone reads as for [pageLanguage]; the probed pages in order. */
+    val pageLanguages = HashMap<Int, String>()
+    val probedPages: MutableList<Int> = Collections.synchronizedList(mutableListOf())
+
+    override suspend fun pageLanguage(pageIndex: Int): String? {
+      probedPages += pageIndex
+      return pageLanguages[pageIndex]
+    }
+
     /** Pages handed to [readFromLayer]. */
     val layerPages: MutableList<Int> = Collections.synchronizedList(mutableListOf())
     val trustReads = java.util.concurrent.atomic.AtomicInteger()
@@ -883,6 +892,43 @@ class BookTextViewModelTest {
 
     assertFalse(vm.ottomanNote.value)
     assertTrue(ottomanNoteShown.isEmpty())
+  }
+
+  @Test
+  fun unknownLanguageSuggestsWhatThePanePageReadsAs() {
+    access.detected = BookLanguage(null, false)
+    access.pages[0] = ottomanOcrPage(0)
+    access.pages[1] = ottomanOcrPage(1)
+    access.pageLanguages[1] = "ota"
+    val vm = viewModel()
+    awaitUntil { vm.pane.value == PaneState.LanguageUnknown }
+    awaitUntil { access.probedPages.contains(0) }
+    settle()
+    assertNull(vm.languageSuggestion.value)
+
+    // Detection is tried again on the page the reader moves to.
+    vm.showPanePage(1)
+    awaitUntil { vm.languageSuggestion.value == "ota" }
+
+    vm.useSuggestedLanguage()
+    val ready = vm.awaitReady(1)
+    assertTrue(ready.ota != null)
+    assertEquals("ota", vm.settings.value?.sourceLanguage)
+    assertEquals(ViewMode.BOTH, vm.settings.value?.viewMode)
+    assertNull(vm.languageSuggestion.value)
+  }
+
+  @Test
+  fun knownLanguageProbesNoPage() {
+    book()
+    val vm = viewModel()
+    vm.awaitReady(0)
+    vm.showPanePage(1)
+    vm.awaitReady(1)
+    settle()
+
+    assertTrue(access.probedPages.isEmpty())
+    assertNull(vm.languageSuggestion.value)
   }
 
   @Test

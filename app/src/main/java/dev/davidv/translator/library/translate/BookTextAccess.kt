@@ -45,6 +45,9 @@ interface BookTextAccess {
   /** Whether the book keeps its text layers where the Ottoman quality gate rejects them. */
   suspend fun trustsTextLayer(): Boolean = false
 
+  /** See [BookLanguageResolver.probePage]; null when nothing can probe pages. */
+  suspend fun pageLanguage(pageIndex: Int): String? = null
+
   /** See [dev.davidv.translator.library.BookTextServices.bookLanguage]. */
   suspend fun language(): BookLanguage
 

@@ -666,6 +666,8 @@
     <string name="ota_fix_saved">Reading saved.</string>
     <string name="pane_ocr_recommended">This book reads better with the OCR pack installed.</string>
     <string name="pane_language_unknown">The book\'s language couldn\'t be detected.</string>
+    <string name="pane_language_page_suggestion">This page looks like %1$s.</string>
+    <string name="pane_language_use_suggestion">Read as %1$s</string>
     <string name="pane_choose_language">Choose language</string>
     <string name="pane_sync">Go to this page</string>
     <string name="pane_previous_page">Previous page</string>

@@ -22,20 +22,31 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.drawText
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.intl.LocaleList
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import dev.davidv.translator.R
+import uniffi.bindings.OtaLevel
 import uniffi.bindings.OtaSentence
 import uniffi.bindings.OtaSource
+import uniffi.bindings.WordLevel
 
-/** One word of the present-day layer: its token, its range in the layer text, and whether the draft changed it. */
+/**
+ * One word of the present-day layer: its token, its range in the layer text, whether the draft
+ * changed it, and whether its reading is a guess ([guess]), as the Latin layer's "?" says.
+ */
 internal data class ModernWord(
   val token: Int,
   val start: Int,
   val end: Int,
   val replaced: Boolean,
+  val guess: Boolean = false,
 )
 
 /**
@@ -52,15 +63,17 @@ internal fun modernWords(sentence: OtaSentence): List<ModernWord> {
       val start = range.start.toInt()
       val end = range.end.toInt()
       if (start >= end || end > text.length || token.source == OtaSource.PUNCT) return@mapNotNull null
-      ModernWord(range.token.toInt(), start, end, range.token.toInt() in replaced)
+      ModernWord(range.token.toInt(), start, end, range.token.toInt() in replaced, guess = token.level == OtaLevel.GUESS)
     }
 }
 
 /**
  * The present-day Turkish draft of one sentence, left to right, under the small label "Draft · word
  * simplification", since the draft only swaps words and never claims a translation. A word the
- * draft changed has a dotted underline; a screen reader reads the text with the Turkish voice and
- * then how many words were simplified. Every word
+ * draft changed has a dotted underline. A word whose reading is a guess keeps a raised "?" as in the
+ * Latin layer, so a guess never looks settled here; the symbol is drawn, not part of the text. A
+ * screen reader reads the text with the Turkish voice and then how many words were simplified and
+ * how many readings are guesses. Every word
  * is a link: tapping it runs [onWord] with its token, which opens the meaning card. The word of
  * [highlightToken] is drawn in [highlightStyle].
  */
@@ -79,7 +92,11 @@ fun OttomanModernText(
   val replacedCount = words.count { it.replaced }
   // The screen reader reads the text itself, whose Turkish locale span picks the Turkish voice
   // whatever the app's language; how many words the draft changed follows as the state.
+  val guessCount = words.count { it.guess }
   val simplified = pluralStringResource(R.plurals.ota_mark_simplified_count, replacedCount, replacedCount)
+  val guessed = pluralStringResource(R.plurals.ota_summary_guesses, guessCount, guessCount)
+  val spokenState =
+    listOfNotNull(simplified.takeIf { replacedCount > 0 }, guessed.takeIf { guessCount > 0 }).joinToString(", ")
   val text = sentence.modern
   val wordAction by rememberUpdatedState(onWord)
   val annotated =
@@ -94,6 +111,9 @@ fun OttomanModernText(
       }
     }
   val dots = MaterialTheme.colorScheme.primary
+  val guessColor = markColor(WordLevel.CHECK) ?: MaterialTheme.colorScheme.tertiary
+  val measurer = rememberTextMeasurer()
+  val guessMark = remember(measurer) { measurer.measure("?", TextStyle(fontSize = 11.sp, fontWeight = FontWeight.Bold)) }
   var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
   Column(modifier) {
     Text(
@@ -115,6 +135,12 @@ fun OttomanModernText(
             // Round dots under a changed word, unlike the paired dots of a reading to check.
             val radius = 1.5.dp.toPx()
             val gap = 4.dp.toPx()
+            // A raised "?" after the last letter of a guessed word, above the line.
+            for (word in words) {
+              if (!word.guess) continue
+              val box = result.getBoundingBox(word.end - 1)
+              drawText(guessMark, color = guessColor, topLeft = Offset(box.right, box.top - guessMark.size.height / 3f))
+            }
             for (word in words) {
               if (!word.replaced) continue
               for (line in result.getLineForOffset(word.start)..result.getLineForOffset(word.end - 1)) {
@@ -130,7 +156,7 @@ fun OttomanModernText(
                 }
               }
             }
-          }.semantics { if (replacedCount > 0) stateDescription = simplified },
+          }.semantics { if (spokenState.isNotEmpty()) stateDescription = spokenState },
     )
   }
 }

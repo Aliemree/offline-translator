@@ -125,6 +125,17 @@ class BookTextViewModel(
 
   private val _ottomanNote = MutableStateFlow(false)
 
+  private val _languageSuggestion = MutableStateFlow<String?>(null)
+
+  /**
+   * While the book's language is unknown, the language the pane page alone reads as (see
+   * [BookTextAccess.pageLanguage]), offered to the user; null otherwise. Each page the pane shows
+   * is probed once.
+   */
+  val languageSuggestion: StateFlow<String?> = _languageSuggestion.asStateFlow()
+  private var probeJob: Job? = null
+  private val probedPages = HashMap<Int, String?>()
+
   private val _otaLayer = MutableStateFlow(OtaLayer.DEFAULT)
 
   /** The layer the pane shows for an Ottoman book; stored per book. */
@@ -327,6 +338,12 @@ class BookTextViewModel(
     } catch (e: SQLiteException) {
       Log.w(TAG, "View mode was not saved", e)
     }
+  }
+
+  /** Reads the book in [languageSuggestion], as if the user had chosen it. */
+  fun useSuggestedLanguage() {
+    val code = _languageSuggestion.value ?: return
+    setSourceLanguage(code, translate = code != TARGET_LANGUAGE_CODE)
   }
 
   /** Hides the "detected as Ottoman Turkish" note; it was already counted as shown. */
@@ -773,6 +790,36 @@ class BookTextViewModel(
       }
     _pane.value = state
     updateSelection()
+    if (state == PaneState.LanguageUnknown && paneShown()) probePaneLanguage(page) else dropLanguageSuggestion()
+  }
+
+  /** Asks what page [page] alone reads as, once per page, and offers it while the language is unknown. */
+  private fun probePaneLanguage(page: Int) {
+    probeJob?.cancel()
+    if (page in probedPages) {
+      _languageSuggestion.value = probedPages[page]
+      return
+    }
+    _languageSuggestion.value = null
+    probeJob =
+      viewModelScope.launch {
+        val code =
+          try {
+            text.pageLanguage(page)
+          } catch (e: CancellationException) {
+            throw e
+          } catch (e: Exception) {
+            Log.w(TAG, "Page $page could not be probed for its language", e)
+            null
+          }
+        probedPages[page] = code
+        if (_panePage.value == page && _pane.value == PaneState.LanguageUnknown) _languageSuggestion.value = code
+      }
+  }
+
+  private fun dropLanguageSuggestion() {
+    probeJob?.cancel()
+    _languageSuggestion.value = null
   }
 
   private fun replan(keepShown: Boolean = false) {

@@ -245,6 +245,9 @@ private fun Modifier.touchTarget(): Modifier = sizeIn(minWidth = MIN_TOUCH_TARGE
  * The notes of an Ottoman page (the dictionary pack, the text layer, how the page was read) fold
  * into one row while [otaNotesFolded], so a short pane or large text keeps the sentences in view;
  * the row says how many notes there are and opens them ([OttomanReadingActions.onNotesFolded]).
+ *
+ * While the book's language is unknown, [suggestedLanguage] is what the pane page alone reads as;
+ * the notice offers it ([onUseSuggestedLanguage]) beside the language choice.
  */
 @Composable
 fun TranslationPane(
@@ -286,6 +289,8 @@ fun TranslationPane(
   otaStacked: Boolean = false,
   otaFontScale: Float = OttomanPreferences.DEFAULT_FONT_SCALE,
   otaNotesFolded: Boolean = false,
+  suggestedLanguage: String? = null,
+  onUseSuggestedLanguage: () -> Unit = {},
 ) {
   val userScroll by rememberUpdatedState(onUserScroll)
   val ownScrolls = remember { OwnScrolls() }
@@ -345,6 +350,7 @@ fun TranslationPane(
           otaActions,
           otaStacked,
           otaNotesFolded,
+          LanguageSuggestion(suggestedLanguage, onUseSuggestedLanguage),
         )
       }
     }
@@ -378,6 +384,7 @@ private fun PaneContent(
   otaActions: OttomanReadingActions,
   otaStacked: Boolean,
   otaNotesFolded: Boolean,
+  suggestion: LanguageSuggestion,
 ) {
   // The word whose meaning card is open, and the word and layer being corrected.
   var cardTarget by remember { mutableStateOf<Pair<String, Int>?>(null) }
@@ -447,7 +454,8 @@ private fun PaneContent(
                   OttomanPageNotes(
                     ota,
                     layerActions,
-                    guesses = if (otaLayer == OtaLayer.LATN) ota.guessWords else 0,
+                    // The present-day layer is made from the readings, so it carries their guesses too.
+                    guesses = if (otaStacked || otaLayer != OtaLayer.ORIG) ota.guessWords else 0,
                     folded = otaNotesFolded,
                     onFolded = otaActions.onNotesFolded,
                     packCard =
@@ -641,12 +649,28 @@ private fun PaneContent(
     PaneState.LanguageUnknown ->
       Notice(Modifier.testTag("pane-language-unknown")) {
         NoticeText(stringResource(R.string.pane_language_unknown))
+        suggestion.code?.let { code ->
+          val name = languageName(code)
+          NoticeText(stringResource(R.string.pane_language_page_suggestion, name), secondary = true)
+          Button(onClick = suggestion.onUse, modifier = Modifier.testTag("pane-use-suggested-language").touchTarget()) {
+            Text(stringResource(R.string.pane_language_use_suggestion, name))
+          }
+        }
         OutlinedButton(onClick = onChooseLanguage, modifier = Modifier.testTag("pane-choose-language").touchTarget()) {
           Text(stringResource(R.string.pane_choose_language))
         }
       }
   }
 }
+
+/**
+ * The language the pane page alone reads as while the book's language is unknown ([code], null
+ * when none), and taking it as the book's language ([onUse]).
+ */
+private class LanguageSuggestion(
+  val code: String?,
+  val onUse: () -> Unit,
+)
 
 /** A page that needs a pack the catalog offers: what is missing, and its download or the retry. */
 @Composable
