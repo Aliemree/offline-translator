@@ -105,15 +105,20 @@ class LibraryRepositoryTest {
 
   private fun pdfBytes(extra: String = "") = "%PDF-1.4\n$extra\n%%EOF".toByteArray()
 
+  // Covers are drawn after the import returns; the helper waits for them so a test reads the row
+  // and the files as they settle.
   private suspend fun import(
     bytes: ByteArray,
     name: String? = "Kitap Adı.PDF",
     sizeHint: Long? = null,
-  ) = repo.import({ ByteArrayInputStream(bytes) }, name, sizeHint, "Başlıksız")
+  ) = repo.import({ ByteArrayInputStream(bytes) }, name, sizeHint, "Başlıksız").also { repo.awaitCovers() }
 
   private suspend fun importedId(bytes: ByteArray = pdfBytes("a")): String = (import(bytes) as ImportResult.Imported).bookId
 
-  private fun files() = booksDir.listFiles().orEmpty().map { it.name }
+  private fun files(): List<String> {
+    runBlocking { repo.awaitCovers() }
+    return booksDir.listFiles().orEmpty().map { it.name }
+  }
 
   @Test
   fun importCopiesFileAndInsertsBook() =
@@ -704,6 +709,7 @@ class LibraryRepositoryTest {
           null,
           "Kitap",
         ).let { (it as ImportResult.Imported).bookId }
+      failing.awaitCovers()
       storeTextAndTranslation(id)
       val before = failing.book(id)!!
 
@@ -732,6 +738,7 @@ class LibraryRepositoryTest {
           null,
           "Kitap",
         ).let { (it as ImportResult.Imported).bookId }
+      failing.awaitCovers()
       failing.savePosition(id, 0, 0.5f)
       val before = failing.book(id)!!
       val heard = mutableListOf<String>()
@@ -762,6 +769,7 @@ class LibraryRepositoryTest {
           null,
           "Kitap",
         ).let { (it as ImportResult.Imported).bookId }
+      timed.awaitCovers()
       var heard = 0L
       timed.addReplaceListener { _, replacedAt -> heard = replacedAt }
 
@@ -848,6 +856,7 @@ class LibraryRepositoryTest {
       try {
         val repo = LibraryRepository(booksDir, fullOnce, opener, clock = { 1_000L })
         val id = (repo.import({ ByteArrayInputStream(pdfBytes("a")) }, "Kitap.pdf", null, "Kitap") as ImportResult.Imported).bookId
+        repo.awaitCovers()
         failOnce.armed = true
 
         repo.savePosition(id, 3, 0.25f)

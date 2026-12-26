@@ -18,6 +18,7 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -168,6 +169,9 @@ internal fun ZoomableDocument(
     var gestureFocus by remember { mutableStateOf(Offset.Zero) }
     var anchor by remember { mutableStateOf<ZoomAnchor?>(null) }
     var highRes by remember { mutableStateOf<Map<Int, HighResRequest>>(emptyMap()) }
+    // Pages on screen are drawn first; others composed ahead of the scroll are drawn as prefetches.
+    // Before the first layout every composed page counts as visible.
+    val onScreen by remember(listState) { derivedStateOf { listState.layoutInfo.visibleItemsInfo.mapTo(HashSet()) { it.index } } }
 
     fun fitWidthAt(
       index: Int,
@@ -399,6 +403,7 @@ internal fun ZoomableDocument(
             narrationHighlights = narrationHighlights[index].orEmpty(),
             nightMode = nightMode,
             baseWidthPx = fitWidthAt(index),
+            visible = onScreen.isEmpty() || index in onScreen,
             onRendered = onPageRendered,
           )
         }

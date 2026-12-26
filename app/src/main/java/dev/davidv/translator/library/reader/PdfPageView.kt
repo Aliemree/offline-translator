@@ -1,10 +1,15 @@
 package dev.davidv.translator.library.reader
 
 import android.graphics.Bitmap
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -29,7 +34,9 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.SemanticsPropertyKey
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Constraints
@@ -37,15 +44,28 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import dev.davidv.translator.R
+import dev.davidv.translator.library.HEAVY_PAGE_MS
+import dev.davidv.translator.library.LOW_RES_FRACTION
 import dev.davidv.translator.library.pdf.PageRegion
 import dev.davidv.translator.library.pdf.PageRenderFailedException
 import dev.davidv.translator.library.pdf.PdfDocumentHandle
 import dev.davidv.translator.library.pdf.PdfPageSize
+import dev.davidv.translator.library.pdf.RenderKind
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
 
 /** True once the page's base bitmap is available for drawing; tests wait on it. */
 val PageRenderedKey = SemanticsPropertyKey<Boolean>("PageRendered")
+
+/** True once any picture of the page is drawn: the quick low-resolution one or the full one. */
+val PageShownKey = SemanticsPropertyKey<Boolean>("PageShown")
+
+/** Time a page may stay empty before a progress indicator appears; quick pages never flash it. */
+private const val PROGRESS_DELAY_MS = 400L
 
 /**
  * How a text highlight tints the page. [day] multiplies the page, so white paper takes the color
@@ -95,7 +115,11 @@ private class RegionBitmap(
  * One PDF page laid out exactly [pageWidthPx] wide, with the height that keeps its aspect ratio.
  *
  * The base bitmap is rendered [baseWidthPx] wide and scaled to the layout size, so zooming never
- * re-renders the whole page. When [highRes] is set, that part of the page is rendered at
+ * re-renders the whole page. A [visible] page is drawn in stages: first a quick picture
+ * [LOW_RES_FRACTION] as wide, then the full base. A page with no picture after
+ * [PROGRESS_DELAY_MS] shows a progress indicator, and one whose full base is not ready after
+ * [HEAVY_PAGE_MS] also says it is being drawn. A page composed but not [visible] is drawn ahead
+ * as a [RenderKind.PREFETCH], which a heavy document refuses until the page comes into view. When [highRes] is set, that part of the page is rendered at
  * [highResSizePx] (screen resolution) and drawn over the base bitmap at the same page position;
  * the previous region stays visible until the new one is ready.
  *
@@ -122,27 +146,53 @@ fun PdfPageView(
   baseWidthPx: Int = pageWidthPx,
   modifier: Modifier = Modifier,
   narrationHighlights: List<PdfRect> = emptyList(),
+  visible: Boolean = true,
   onRendered: () -> Unit = {},
 ) {
   val key = PageBitmapKey(pageIndex, baseWidthPx)
+  val previewKey = PageBitmapKey(pageIndex, (baseWidthPx * LOW_RES_FRACTION).roundToInt().coerceAtLeast(1))
   var base by remember(document, key) { mutableStateOf(cache.get(key)) }
+  var preview by remember(document, previewKey) { mutableStateOf(cache.get(previewKey)) }
   var failed by remember(document, key) { mutableStateOf(false) }
+  var waiting by remember(document, key) { mutableStateOf(false) }
+  var slow by remember(document, key) { mutableStateOf(false) }
   val rendered by rememberUpdatedState(onRendered)
-  LaunchedEffect(document, key) {
+  LaunchedEffect(document, key, visible) {
     if (base == null) {
-      val bitmap =
+      suspend fun draw(
+        at: PageBitmapKey,
+        kind: RenderKind,
+      ): Bitmap? =
         renderOrNull {
           try {
-            document.renderPage(pageIndex, baseWidthPx)
+            document.renderPage(pageIndex, at.widthPx, kind, visible)
           } catch (e: PageRenderFailedException) {
             // The page says it could not be drawn instead of staying blank.
             failed = true
             throw e
           }
+        }?.also { cache.put(at, it) }
+      if (visible) {
+        // The waits run on the wall clock, not the frame clock, so they measure what the reader
+        // sees even while no frame is drawn.
+        val timers =
+          launch {
+            withContext(Dispatchers.Default) { delay(PROGRESS_DELAY_MS) }
+            waiting = true
+            withContext(Dispatchers.Default) { delay(HEAVY_PAGE_MS - PROGRESS_DELAY_MS) }
+            slow = true
+          }
+        try {
+          if (preview == null && previewKey.widthPx < key.widthPx) preview = draw(previewKey, RenderKind.LOW_RES_BASE)
+          if (!failed) base = draw(key, RenderKind.FULL_BASE)
+        } finally {
+          timers.cancel()
+          waiting = false
+          slow = false
         }
-      if (bitmap != null) {
-        cache.put(key, bitmap)
-        base = bitmap
+      } else {
+        // A refused prefetch (RenderSkippedException) leaves the page for when it comes into view.
+        base = draw(key, RenderKind.PREFETCH)
       }
     }
     if (base != null) rendered()
@@ -159,6 +209,8 @@ fun PdfPageView(
   }
 
   val baseImage = remember(base) { base?.asImageBitmap() }
+  val previewImage = remember(preview) { preview?.asImageBitmap() }
+  val shownImage = baseImage ?: previewImage
   val heightPx = pageHeightPx(size, pageWidthPx.toFloat()).roundToInt()
   val filter = if (nightMode) INVERT_FILTER else null
   Box(
@@ -168,13 +220,15 @@ fun PdfPageView(
           val placeable = measurable.measure(Constraints.fixed(pageWidthPx, heightPx))
           layout(pageWidthPx, heightPx) { placeable.place(0, 0) }
         }.testTag("page-$pageIndex")
-        .semantics { this[PageRenderedKey] = baseImage != null }
-        .drawBehind {
-          if (baseImage == null) {
+        .semantics {
+          this[PageRenderedKey] = baseImage != null
+          this[PageShownKey] = shownImage != null
+        }.drawBehind {
+          if (shownImage == null) {
             drawRect(if (nightMode) NIGHT_PLACEHOLDER else Color.White)
           } else {
             drawImage(
-              image = baseImage,
+              image = shownImage,
               dstSize = IntSize(this.size.width.roundToInt(), this.size.height.roundToInt()),
               colorFilter = filter,
               filterQuality = FilterQuality.Low,
@@ -186,6 +240,16 @@ fun PdfPageView(
           drawTextHighlight(highlights.map { pdfRectToPagePx(it, size, width) }, SELECTION_HIGHLIGHT, nightMode)
         },
   ) {
+    if ((waiting || slow) && baseImage == null && !failed) {
+      PageProgress(
+        slow = slow,
+        modifier =
+          Modifier
+            .align(if (shownImage == null) Alignment.Center else Alignment.TopCenter)
+            .padding(16.dp)
+            .testTag("page-progress-$pageIndex"),
+      )
+    }
     if (failed && baseImage == null) {
       Text(
         text = stringResource(R.string.reader_page_render_failed),
@@ -200,6 +264,39 @@ fun PdfPageView(
     }
     highlights.forEachIndexed { i, rect ->
       HighlightMarker(pdfRectToPagePx(rect, size, pageWidthPx.toFloat()), "highlight-$pageIndex-$i")
+    }
+  }
+}
+
+/**
+ * A spinner over a page still being drawn; once the page counts as heavy it also says so, as a
+ * polite live region so a screen reader announces it once.
+ */
+@Composable
+private fun PageProgress(
+  slow: Boolean,
+  modifier: Modifier = Modifier,
+) {
+  Surface(
+    modifier = modifier,
+    shape = MaterialTheme.shapes.medium,
+    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+    contentColor = MaterialTheme.colorScheme.onSurface,
+    tonalElevation = 2.dp,
+  ) {
+    Row(
+      modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+      CircularProgressIndicator(modifier = Modifier.size(24.dp), strokeWidth = 3.dp)
+      if (slow) {
+        Text(
+          text = stringResource(R.string.error_page_heavy),
+          style = MaterialTheme.typography.bodyLarge,
+          modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+        )
+      }
     }
   }
 }

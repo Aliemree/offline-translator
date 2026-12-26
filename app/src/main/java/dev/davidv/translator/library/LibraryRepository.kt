@@ -17,6 +17,7 @@ import dev.davidv.translator.library.data.BookmarkEntity
 import dev.davidv.translator.library.data.OkumaHaneDatabase
 import dev.davidv.translator.library.data.ReadingPositionEntity
 import dev.davidv.translator.library.pdf.BookUnlocks
+import dev.davidv.translator.library.pdf.PdfDocumentHandle
 import dev.davidv.translator.library.pdf.PdfOpenResult
 import dev.davidv.translator.library.pdf.PdfOpener
 import dev.davidv.translator.library.pdf.PdfUnlocker
@@ -37,12 +38,15 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.joinAll
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONException
 import org.json.JSONObject
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileNotFoundException
 import java.io.IOException
@@ -52,12 +56,15 @@ import java.security.DigestInputStream
 import java.security.MessageDigest
 import java.util.UUID
 import java.util.concurrent.CopyOnWriteArrayList
+import kotlin.math.roundToInt
 
 /**
  * Owns the book files under [booksDir] and their database rows.
  *
  * Files are stored as `<id>.pdf` with an optional `<id>_cover.png`. A book row exists only when
- * its PDF is fully written, so a failed or cancelled import leaves neither files nor rows.
+ * its PDF is fully written, so a failed or cancelled import leaves neither files nor rows. The
+ * cover is drawn after the book is added, in the background, at most [COVER_WIDTH_PX] wide and
+ * [COVER_MAX_BYTES] large; one not ready within [coverTimeoutMs] leaves the placeholder for good.
  * [renameFile] moves a rewritten file into place over the old one.
  *
  * A PDF that needs a user password is stored as it came, encrypted. With [unlocker] and [unlocks]
@@ -77,12 +84,17 @@ class LibraryRepository(
   private val renameFile: (from: File, to: File) -> Boolean = { from, to -> from.renameTo(to) },
   private val unlocker: PdfUnlocker? = null,
   private val unlocks: BookUnlocks? = null,
+  private val coverTimeoutMs: Long = COVER_TIMEOUT_MS,
 ) {
   private val bookDao get() = db.bookDao()
 
   // Runs the native import steps that cannot be interrupted (cover drawing, title reading); an
   // import that stops waiting for one leaves it here to finish and release its resources.
   private val importSteps = CoroutineScope(SupervisorJob() + ioDispatcher)
+
+  // Waits for covers and stores them; each job ends at its time limit even if the render goes on.
+  private val coverJobs = SupervisorJob()
+  private val coverScope = CoroutineScope(coverJobs + ioDispatcher)
 
   /** Serializes whole imports and orphan cleanup so cleanup never sees an import's uncommitted files. */
   private val storageLock = Mutex()
@@ -165,6 +177,8 @@ class LibraryRepository(
     var committed = false
     // The decrypted copy of a password-protected file; it goes to [unlocks] once the book is stored.
     var copy: UnlockedPdf? = null
+    // The opened document, kept for the cover drawn once the book is stored.
+    var coverDocument: PdfDocumentHandle? = null
     return try {
       val sha =
         when (val copied = copyAndHash(openStream, tmp)) {
@@ -175,7 +189,6 @@ class LibraryRepository(
       bookDao.findBySha256(sha)?.let { return ImportResult.AlreadyInLibrary(it.id) }
 
       var pageCount = 0
-      var hasCover = false
       var metadataTitle: String? = null
       var readable = tmp
       var opened = opener.open(tmp)
@@ -195,11 +208,9 @@ class LibraryRepository(
         is PdfOpenResult.PasswordProtected, is PdfOpenResult.Unreadable, is PdfOpenResult.Empty -> return ImportResult.Unreadable
         is PdfOpenResult.Opened -> {
           val document = opened.document
+          coverDocument = document
           pageCount = document.pageCount
-          // A cover or title that is not ready in time is left out; the book is added without it.
-          // The step owns the document from here and closes it when its native call returns.
-          val coverStep = importSteps.async { document.use { renderCover(it::renderPage, cover) } }
-          hasCover = withTimeoutOrNull(importStepTimeoutMs) { coverStep.await() } ?: false
+          // A title that is not ready in time is left out; the book is added without it.
           val titleStep = importSteps.async { documentTitle(readable) }
           metadataTitle = withTimeoutOrNull(importStepTimeoutMs) { titleStep.await() }
         }
@@ -216,7 +227,7 @@ class LibraryRepository(
           pageCount = pageCount,
           addedAt = clock(),
           lastOpenedAt = null,
-          coverFileName = if (hasCover) cover.name else null,
+          coverFileName = null,
         )
       try {
         // A cancelled caller must not abandon an insert that may already have committed.
@@ -225,6 +236,8 @@ class LibraryRepository(
           committed = true
           copy?.let { unlocks?.adopt(id, it) }
           copy = null
+          coverDocument?.let { startCover(id, it, cover, setRow = true) }
+          coverDocument = null
         }
       } catch (e: SQLiteConstraintException) {
         // The same content is already stored; the lock makes this a defensive path only.
@@ -241,6 +254,7 @@ class LibraryRepository(
     } finally {
       tmp.delete()
       copy?.close()
+      coverDocument?.close()
       if (!committed) {
         pdf.delete()
         cover.delete()
@@ -443,11 +457,9 @@ class LibraryRepository(
       if (!replaced) return ReplaceResult.NotFound
       coverFile(book)?.let { cover ->
         when (val opened = opener.open(target)) {
-          is PdfOpenResult.Opened -> {
-            val document = opened.document
-            val coverStep = importSteps.async { document.use { renderCover(it::renderPage, cover) } }
-            withTimeoutOrNull(importStepTimeoutMs) { coverStep.await() }
-          }
+          // The new first page replaces the old cover; until it is ready, or if it is not ready in
+          // time, the old one stays.
+          is PdfOpenResult.Opened -> startCover(bookId, opened.document, cover, setRow = false)
           else -> Unit
         }
       }
@@ -723,25 +735,84 @@ class LibraryRepository(
     return Copy.Done(digest.digest().joinToString("") { "%02x".format(it) })
   }
 
-  /** Renders page 0 into [target]. A cover failure never fails the import; cancellation does. */
-  private suspend fun renderCover(
-    render: suspend (Int, Int) -> Bitmap,
+  /** Waits until every cover started so far is stored or given up. */
+  internal suspend fun awaitCovers() {
+    coverJobs.children.toList().joinAll()
+  }
+
+  /**
+   * Draws page 0 of [document] in the background and stores it as [target], and with [setRow] names
+   * it in the book's row. The render owns [document] and closes it when its native call returns,
+   * which may be after [coverTimeoutMs]; a picture that arrives late is dropped. Storing runs under
+   * [storageLock], so [cleanupOrphans] never sees a cover written but not yet named in its row.
+   */
+  private fun startCover(
+    bookId: String,
+    document: PdfDocumentHandle,
     target: File,
-  ): Boolean =
-    try {
-      val bitmap = render(0, COVER_WIDTH_PX)
+    setRow: Boolean,
+  ) {
+    val render = importSteps.async { document.use { it.renderPage(0, COVER_WIDTH_PX) } }
+    coverScope.launch {
+      val bitmap =
+        try {
+          withTimeoutOrNull(coverTimeoutMs) { render.await() }
+        } catch (e: CancellationException) {
+          throw e
+        } catch (e: Throwable) {
+          null
+        }
+      // A picture that arrives after the limit is left to the garbage collector.
+      if (bitmap == null) return@launch
       try {
-        target.outputStream().use { check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)) }
+        storageLock.withLock {
+          if (!writeCover(bitmap, target)) return@withLock
+          if (setRow && bookDao.setCover(bookId, target.name) == 0) target.delete()
+        }
+      } catch (e: CancellationException) {
+        throw e
+      } catch (e: Exception) {
+        // A cover that cannot be stored leaves the placeholder; the book itself is unaffected.
+        Log.w(TAG, "Cover of $bookId was not stored: ${e.javaClass.simpleName}")
       } finally {
         bitmap.recycle()
       }
-      true
-    } catch (e: CancellationException) {
-      throw e
-    } catch (e: Throwable) {
-      target.delete()
-      false
     }
+  }
+
+  /**
+   * Writes [bitmap] to [target] as PNG of at most [COVER_MAX_BYTES], scaling the picture down until
+   * it fits. The file appears whole or not at all. False when even the smallest picture is too large.
+   */
+  private fun writeCover(
+    bitmap: Bitmap,
+    target: File,
+  ): Boolean {
+    var picture = bitmap
+    try {
+      while (true) {
+        val png = ByteArrayOutputStream()
+        check(picture.compress(Bitmap.CompressFormat.PNG, 100, png))
+        if (png.size() <= COVER_MAX_BYTES) {
+          val tmp = File(booksDir, "$TMP_PREFIX${target.name}")
+          tmp.writeBytes(png.toByteArray())
+          if (!tmp.renameTo(target)) {
+            tmp.delete()
+            throw IOException("Cannot move the cover into place")
+          }
+          return true
+        }
+        val width = (picture.width * COVER_SHRINK).roundToInt()
+        if (width < COVER_MIN_WIDTH_PX) return false
+        val height = (picture.height.toLong() * width / picture.width).toInt().coerceAtLeast(1)
+        val smaller = Bitmap.createScaledBitmap(picture, width, height, true)
+        if (picture !== bitmap) picture.recycle()
+        picture = smaller
+      }
+    } finally {
+      if (picture !== bitmap) picture.recycle()
+    }
+  }
 
   private fun isOutOfSpace(e: IOException): Boolean = e.message?.contains("ENOSPC") == true || booksDir.usableSpace == 0L
 
@@ -752,7 +823,12 @@ class LibraryRepository(
     private const val PDF_MAGIC = "%PDF-"
     private const val HEAD_BYTES = 1024
     private const val BUFFER_BYTES = 64 * 1024
-    private const val COVER_WIDTH_PX = 300
+
+    /** Each try at a cover over [COVER_MAX_BYTES] is this much narrower than the one before. */
+    private const val COVER_SHRINK = 0.7f
+
+    /** Narrowest cover worth keeping; below it the placeholder says more. */
+    private const val COVER_MIN_WIDTH_PX = 48
 
     /** Storage left free after any write the app plans, so the system and other apps keep working. */
     internal const val MIN_FREE_BYTES = 50L * 1024 * 1024

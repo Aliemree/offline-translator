@@ -41,6 +41,13 @@ interface BookDao {
     title: String,
   )
 
+  /** Records the book's cover file; returns 0 when the book is gone. */
+  @Query("UPDATE books SET coverFileName = :fileName WHERE id = :id")
+  suspend fun setCover(
+    id: String,
+    fileName: String,
+  ): Int
+
   @Query("UPDATE books SET lastOpenedAt = :at WHERE id = :id")
   suspend fun markOpened(
     id: String,

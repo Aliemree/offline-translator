@@ -40,6 +40,18 @@ interface PdfDocumentHandle : Closeable {
   ): Bitmap
 
   /**
+   * [renderPage] for the reader: [kind] and [visible] set its place in the document's render order
+   * (see [RenderQueue]). Throws [RenderSkippedException] when the render is refused, which happens
+   * to a [RenderKind.PREFETCH] of a heavy document. Implementations without an order draw at once.
+   */
+  suspend fun renderPage(
+    pageIndex: Int,
+    widthPx: Int,
+    kind: RenderKind,
+    visible: Boolean,
+  ): Bitmap = renderPage(pageIndex, widthPx)
+
+  /**
    * Renders only [region] of the page into an [outWidthPx] x [outHeightPx] bitmap, at the scale
    * that makes the region fill the bitmap. The bitmap is ARGB_8888 with an opaque white background.
    */
@@ -50,6 +62,11 @@ interface PdfDocumentHandle : Closeable {
     outHeightPx: Int,
   ): Bitmap
 }
+
+/** A render the document refused to queue; the page is drawn when it is asked for as visible. */
+class RenderSkippedException(
+  message: String,
+) : IllegalStateException(message)
 
 sealed interface PdfOpenResult {
   data class Opened(

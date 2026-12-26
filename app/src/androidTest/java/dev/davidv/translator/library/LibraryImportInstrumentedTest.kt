@@ -46,6 +46,7 @@ class LibraryImportInstrumentedTest {
         Log.i("LibraryImport", "300-page import took $elapsedMs ms")
 
         assertTrue("Unexpected result: $result", result is ImportResult.Imported)
+        repo.awaitCovers()
         val book = repo.book((result as ImportResult.Imported).bookId)!!
         assertEquals(300, book.pageCount)
         assertTrue(repo.coverFile(book)!!.isFile)

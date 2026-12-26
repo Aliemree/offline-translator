@@ -1,0 +1,163 @@
+package dev.davidv.translator.library.reader
+
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import android.util.Log
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.unit.IntSize
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import dev.davidv.translator.audit.SyntheticBooks
+import dev.davidv.translator.library.ImportResult
+import dev.davidv.translator.library.LibraryRepository
+import dev.davidv.translator.library.data.OkumaHaneDatabase
+import dev.davidv.translator.library.pdf.AndroidPdfOpener
+import dev.davidv.translator.library.pdf.PdfDocumentHandle
+import dev.davidv.translator.library.pdf.PdfOpenResult
+import kotlinx.coroutines.runBlocking
+import org.junit.After
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import java.io.File
+import java.util.UUID
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicLong
+
+/**
+ * A page of thousands of vector strokes ([SyntheticBooks.heavyVector]) on the real platform
+ * renderer: the reader shows something within a second, the main thread stays free while the page
+ * is drawn, and adding the book does not wait for its cover.
+ *
+ * Rendering runs on the document's own thread, outside the Compose test clock, so the tests poll
+ * semantics against the wall clock.
+ */
+@RunWith(AndroidJUnit4::class)
+class HeavyPageTest {
+  @get:Rule val composeRule = createComposeRule()
+
+  private val context = InstrumentationRegistry.getInstrumentation().targetContext
+  private lateinit var heavy: File
+  private lateinit var booksDir: File
+  private lateinit var db: OkumaHaneDatabase
+  private var document: PdfDocumentHandle? = null
+
+  @Before
+  fun setUp() {
+    heavy = SyntheticBooks.heavyVector(context)
+    booksDir = File(context.cacheDir, "books-${UUID.randomUUID()}")
+    db = OkumaHaneDatabase.inMemory(context)
+  }
+
+  @After
+  fun tearDown() {
+    document?.close()
+    db.close()
+    booksDir.deleteRecursively()
+    heavy.delete()
+  }
+
+  private fun openHeavy(): PdfDocumentHandle =
+    runBlocking {
+      val opened = AndroidPdfOpener().open(heavy)
+      assertTrue("$opened", opened is PdfOpenResult.Opened)
+      (opened as PdfOpenResult.Opened).document.also { document = it }
+    }
+
+  private fun showPage(document: PdfDocumentHandle) {
+    val widthPx = context.resources.displayMetrics.widthPixels
+    composeRule.setContent {
+      PdfPageView(
+        document = document,
+        pageIndex = 0,
+        size = document.pageSizes[0],
+        pageWidthPx = widthPx,
+        cache = PageBitmapCache(64 shl 20),
+        highRes = null,
+        highResSizePx = null as IntSize?,
+        highlights = emptyList(),
+        nightMode = false,
+      )
+    }
+  }
+
+  private fun hasNode(matcher: SemanticsMatcher): Boolean =
+    composeRule.onAllNodes(
+      matcher,
+      useUnmergedTree = true,
+    ).fetchSemanticsNodes().isNotEmpty()
+
+  private val pageShown = SemanticsMatcher.expectValue(PageShownKey, true)
+  private val progress = SemanticsMatcher.expectValue(SemanticsProperties.TestTag, "page-progress-0")
+  private val fullPage = SemanticsMatcher.expectValue(PageRenderedKey, true)
+
+  @Test
+  fun firstVisibleContentWithin1s() {
+    val document = openHeavy()
+    val start = SystemClock.elapsedRealtime()
+    showPage(document)
+    var firstMs = -1L
+    var previewMs = -1L
+    composeRule.waitUntil(10_000) {
+      val shown = hasNode(pageShown) || hasNode(progress)
+      if (shown && firstMs < 0) firstMs = SystemClock.elapsedRealtime() - start
+      shown
+    }
+    composeRule.waitUntil(60_000) {
+      if (previewMs < 0 && hasNode(pageShown)) previewMs = SystemClock.elapsedRealtime() - start
+      hasNode(fullPage)
+    }
+    val fullMs = SystemClock.elapsedRealtime() - start
+    Log.i(TAG, "heavy page: first content $firstMs ms, first picture $previewMs ms, full page $fullMs ms")
+    assertTrue("first content after $firstMs ms", firstMs in 0..1_000)
+  }
+
+  @Test
+  fun noAnrWhileHeavyPageRenders() {
+    val document = openHeavy()
+    val main = Handler(Looper.getMainLooper())
+    val worst = AtomicLong()
+    showPage(document)
+    // Probes the main thread every 50 ms until the whole page is drawn; each probe records how
+    // long it waited to run.
+    val deadline = SystemClock.elapsedRealtime() + 60_000
+    while (!hasNode(fullPage) && SystemClock.elapsedRealtime() < deadline) {
+      val posted = SystemClock.elapsedRealtime()
+      val ran = CountDownLatch(1)
+      main.post {
+        worst.set(maxOf(worst.get(), SystemClock.elapsedRealtime() - posted))
+        ran.countDown()
+      }
+      assertTrue("main thread blocked for 5 s", ran.await(5, TimeUnit.SECONDS))
+      Thread.sleep(50)
+    }
+    Log.i(TAG, "heavy page: worst main-thread wait ${worst.get()} ms")
+    assertTrue("page never finished", hasNode(fullPage))
+    assertTrue("main thread waited ${worst.get()} ms", worst.get() < 500)
+  }
+
+  @Test
+  fun importWithin5s() =
+    runBlocking {
+      val repo = LibraryRepository(booksDir, db, AndroidPdfOpener())
+      val start = SystemClock.elapsedRealtime()
+      val result = repo.import({ heavy.inputStream() }, "Harita.pdf", heavy.length(), "Başlıksız")
+      val importMs = SystemClock.elapsedRealtime() - start
+      repo.awaitCovers()
+      val coverMs = SystemClock.elapsedRealtime() - start
+      Log.i(TAG, "heavy import $importMs ms, cover settled after $coverMs ms")
+
+      assertTrue("$result", result is ImportResult.Imported)
+      assertTrue("import took $importMs ms", importMs <= 5_000)
+    }
+
+  private companion object {
+    const val TAG = "HeavyPageTest"
+  }
+}

@@ -126,6 +126,16 @@ class SharedDocuments(
       return entry.document.renderPage(pageIndex, widthPx)
     }
 
+    override suspend fun renderPage(
+      pageIndex: Int,
+      widthPx: Int,
+      kind: RenderKind,
+      visible: Boolean,
+    ): Bitmap {
+      check(!closed.get()) { "Document is closed" }
+      return entry.document.renderPage(pageIndex, widthPx, kind, visible)
+    }
+
     override suspend fun renderRegion(
       pageIndex: Int,
       region: PageRegion,

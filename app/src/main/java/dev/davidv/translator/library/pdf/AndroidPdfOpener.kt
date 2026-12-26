@@ -5,6 +5,8 @@ import android.graphics.Color
 import android.graphics.Matrix
 import android.graphics.pdf.PdfRenderer
 import android.os.ParcelFileDescriptor
+import android.os.SystemClock
+import dev.davidv.translator.library.HEAVY_PAGE_MS
 import dev.davidv.translator.library.MAX_BITMAP_EDGE
 import dev.davidv.translator.library.MAX_PAGE_ASPECT
 import dev.davidv.translator.library.MAX_PAGE_COUNT
@@ -12,15 +14,13 @@ import dev.davidv.translator.library.OPEN_MS_PER_PAGE
 import dev.davidv.translator.library.OPEN_TIMEOUT_MS
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.CoroutineDispatcher
-import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.completeWith
-import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 import java.io.IOException
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
+import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.max
@@ -89,7 +89,6 @@ class AndroidPdfOpener(
     var renderer: PdfRenderer? = null
     var handle: AndroidPdfDocument? = null
     val executor = Executors.newSingleThreadExecutor()
-    val dispatcher = executor.asCoroutineDispatcher()
     val started = System.nanoTime()
     // Set only once the caller holds the opened document; until then this function owns the resources.
     var transferred = false
@@ -119,7 +118,7 @@ class AndroidPdfOpener(
                   if (System.nanoTime() > deadline) return@open PdfOpenResult.Unreadable
                   sizes += pdfRenderer.openPage(index).use { sanitizedPageSize(it.width.toFloat(), it.height.toFloat()) }
                 }
-                val opened = AndroidPdfDocument(descriptor, pdfRenderer, sizes, executor, dispatcher)
+                val opened = AndroidPdfDocument(descriptor, pdfRenderer, sizes, executor)
                 handle = opened
                 PdfOpenResult.Opened(opened)
               }
@@ -168,27 +167,39 @@ class AndroidPdfOpener(
 
 /**
  * [PdfRenderer] allows a single open page and is not thread-safe, so every native call runs on
- * one dedicated thread. Callers on any thread are queued in order instead of failing.
+ * one dedicated thread. Callers on any thread wait in a [RenderQueue] instead of failing: visible
+ * pages before pages out of view, and a caller that stops waiting leaves the queue. A page that
+ * takes longer than [HEAVY_PAGE_MS] marks the document heavy, which stops drawing pages ahead.
  */
 internal class AndroidPdfDocument(
   private val pfd: ParcelFileDescriptor,
   private val renderer: PdfRenderer,
   override val pageSizes: List<PdfPageSize>,
   private val executor: ExecutorService,
-  private val dispatcher: CoroutineDispatcher,
+  private val clock: () -> Long = SystemClock::elapsedRealtime,
 ) : PdfDocumentHandle {
   private val closed = AtomicBoolean(false)
+
+  /** The render order of this document; exposed for the reader's heavy-page state and tests. */
+  val queue = RenderQueue()
 
   override val pageCount: Int = pageSizes.size
 
   override suspend fun renderPage(
     pageIndex: Int,
     widthPx: Int,
+  ): Bitmap = renderPage(pageIndex, widthPx, RenderKind.FULL_BASE, visible = true)
+
+  override suspend fun renderPage(
+    pageIndex: Int,
+    widthPx: Int,
+    kind: RenderKind,
+    visible: Boolean,
   ): Bitmap {
     require(widthPx > 0) { "widthPx must be positive" }
     val size = sizeOf(pageIndex)
     val heightPx = (widthPx * size.heightPt / size.widthPt).roundToInt().coerceAtLeast(1)
-    return renderOnWorker(pageIndex, widthPx, heightPx, null)
+    return renderOnWorker(pageIndex, widthPx, heightPx, null, kind, visible)
   }
 
   override suspend fun renderRegion(
@@ -208,7 +219,7 @@ internal class AndroidPdfDocument(
         setScale(sx, sy)
         postTranslate(-region.left * size.widthPt * sx, -region.top * size.heightPt * sy)
       }
-    return renderOnWorker(pageIndex, outWidthPx, outHeightPx, matrix)
+    return renderOnWorker(pageIndex, outWidthPx, outHeightPx, matrix, RenderKind.REGION, visible = true)
   }
 
   private fun sizeOf(pageIndex: Int): PdfPageSize {
@@ -217,13 +228,61 @@ internal class AndroidPdfDocument(
     return pageSizes[pageIndex]
   }
 
+  /**
+   * Queues the render and waits for it. A caller cancelled while its render waits takes it out of
+   * the queue; one cancelled while the native call runs leaves the bitmap to the garbage collector.
+   */
   private suspend fun renderOnWorker(
     pageIndex: Int,
     widthPx: Int,
     heightPx: Int,
     matrix: Matrix?,
+    kind: RenderKind,
+    visible: Boolean,
+  ): Bitmap {
+    val result = CompletableDeferred<Bitmap>()
+    val ticket =
+      queue.submit(pageIndex, kind, visible) {
+        result.completeWith(
+          runCatching {
+            val started = clock()
+            val bitmap = drawOnWorker(pageIndex, widthPx, heightPx, matrix)
+            if (matrix == null && clock() - started > HEAVY_PAGE_MS) queue.markHeavy()
+            bitmap
+          },
+        )
+      }
+    if (ticket.state == RenderTicket.State.CANCELLED) throw RenderSkippedException("page $pageIndex: prefetch of a heavy document")
+    try {
+      // One drain per ticket: each runs the most urgent ticket waiting at that moment, so the
+      // number of drains always covers the number of tickets.
+      executor.execute {
+        val next = queue.next() ?: return@execute
+        try {
+          next.task?.run()
+        } finally {
+          queue.finish(next)
+        }
+      }
+    } catch (e: RejectedExecutionException) {
+      queue.cancel(ticket)
+      throw IllegalStateException("Document is closed", e)
+    }
+    try {
+      return result.await()
+    } catch (e: CancellationException) {
+      queue.cancel(ticket)
+      throw e
+    }
+  }
+
+  private fun drawOnWorker(
+    pageIndex: Int,
+    widthPx: Int,
+    heightPx: Int,
+    matrix: Matrix?,
   ): Bitmap =
-    withContext(dispatcher) {
+    run {
       // A close queued behind this call may already have released the renderer.
       check(!closed.get()) { "Document is closed" }
       // A huge page box or zoom asks for more pixels than any screen shows; the bitmap is
