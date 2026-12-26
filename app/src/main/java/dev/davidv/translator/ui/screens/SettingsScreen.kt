@@ -710,6 +710,7 @@ fun SettingsScreen(
   onHowToUse: () -> Unit,
   onLicenses: () -> Unit = {},
   onStorage: () -> Unit = {},
+  onBack: (() -> Unit)? = null,
 ) {
   val context = LocalContext.current
   var showPermissionDialog by remember { mutableStateOf(false) }
@@ -756,6 +757,13 @@ fun SettingsScreen(
     topBar = {
       TopAppBar(
         title = { Text(stringResource(R.string.settings_title)) },
+        navigationIcon = {
+          if (onBack != null) {
+            IconButton(onClick = onBack) {
+              Icon(painter = painterResource(id = R.drawable.arrow_back), contentDescription = stringResource(R.string.a11y_back))
+            }
+          }
+        },
       )
     },
   ) { paddingValues ->
@@ -1202,14 +1210,34 @@ fun SettingsScreen(
               color = MaterialTheme.colorScheme.onSurface,
             )
 
+            // The address is saved only while it is valid, so a typing slip never replaces it.
+            var catalogUrlDraft by rememberSaveable(settings.catalogIndexUrl) { mutableStateOf(settings.catalogIndexUrl) }
+            val catalogUrlValid = dev.davidv.translator.isValidCatalogUrl(catalogUrlDraft)
             OutlinedTextField(
-              value = settings.catalogIndexUrl,
+              value = catalogUrlDraft,
               onValueChange = { url ->
-                onSettingsChange { it.copy(catalogIndexUrl = url) }
+                catalogUrlDraft = url
+                if (dev.davidv.translator.isValidCatalogUrl(url)) onSettingsChange { it.copy(catalogIndexUrl = url.trim()) }
               },
-              modifier = Modifier.fillMaxWidth(),
+              modifier = Modifier.fillMaxWidth().testTag("catalog-url"),
               singleLine = true,
+              isError = !catalogUrlValid,
+              supportingText =
+                if (catalogUrlValid) {
+                  null
+                } else {
+                  { Text(stringResource(R.string.settings_catalog_url_invalid)) }
+                },
             )
+            if (catalogUrlDraft.trim() != dev.davidv.translator.Constants.DEFAULT_CATALOG_INDEX_URL) {
+              TextButton(
+                onClick = {
+                  catalogUrlDraft = dev.davidv.translator.Constants.DEFAULT_CATALOG_INDEX_URL
+                  onSettingsChange { it.copy(catalogIndexUrl = dev.davidv.translator.Constants.DEFAULT_CATALOG_INDEX_URL) }
+                },
+                modifier = Modifier.heightIn(min = 48.dp),
+              ) { Text(stringResource(R.string.settings_catalog_url_reset)) }
+            }
 
             // External Storage Toggle
             SettingsSwitchRow(

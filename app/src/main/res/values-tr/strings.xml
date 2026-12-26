@@ -1188,4 +1188,6 @@
     <string name="menu_alternatives">Başka çeviriler</string>
     <string name="dictionary_not_installed">%1$s sözlüğü kurulu değil. Ayarlar → Dil paketleri bölümünden indirin.</string>
     <string name="dictionary_word_not_found">“%1$s” %2$s sözlükte yok.</string>
+    <string name="settings_catalog_url_invalid">Kaydedilmedi: https:// ile başlayan ve .json ile biten bir web adresi girin.</string>
+    <string name="settings_catalog_url_reset">Varsayılan adrese dön</string>
 </resources>

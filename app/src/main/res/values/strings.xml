@@ -1215,4 +1215,6 @@
     <string name="menu_alternatives">Other translations</string>
     <string name="dictionary_not_installed">The %1$s dictionary is not installed. Download it in Settings → Language packs.</string>
     <string name="dictionary_word_not_found">“%1$s” is not in the %2$s dictionary.</string>
+    <string name="settings_catalog_url_invalid">Not saved: enter a web address that starts with https:// and ends with .json.</string>
+    <string name="settings_catalog_url_reset">Restore the default address</string>
 </resources>
