@@ -673,7 +673,7 @@ Kaynak: `.superpowers/sdd/2026-12-23-m3-m4-narration/` (defter, görev raporlar�
   |---|---|---|---|---|---|
   | Latin v5 | 0,066 | 0,308 | 0,862 | ~32 s/sayfa (Mac, yük 110–160) | ölçüldü (60/500) |
   | v6 small | 0,062 | 0,307 | 0,842 | ~32 s/sayfa | ölçüldü (60/500) |
-  | Latin v5 / v6 small, 500 sayfa `--tune` | — | — | — | — | bekliyor (Task 20) |
+  | Latin v5 / v6 small, 500 sayfa `--tune` | 0,064 / 0,059 | 0,297 / 0,288 | 0,864 / 0,848 | yük altında, hız kanıtı değil | ölçüldü (500/500, Task 20, DECISIONS (5b)) |
   | Tab A9 sayfa başı tanıma | — | — | — | — | bekliyor |
   | Gerçek el yazısı (kullanıcı) | — | — | — | — | bekliyor |
 
@@ -940,6 +940,12 @@ Bozuk sayfaların %100'ü OCR'a gitti (hedef ≥ %90); sağlam sayfaların %0'ı
 - Tur (5558, emülatör, Gboard; `~/OkumaHane-ekranlar/te/task20-fr2/`, 23 görüntü, gözle bakıldı): galeriden 1 el yazısı sayfası → Otomatik PDF → "Metni incele". 872×392 dp yazı 2,0: alan, Uygula, "Klavyeyi kapat" klavyenin (248 dp) üstünde tam (14, 15); "Klavyeyi kapat" klavyeyi kapatır, yazılan kelime kalır (16); Uygula → 5 → 4 kelime, "Kısmen" (17). 780×360 dp yazı 1,3 ve 2,0: alan ve düğmeler klavyenin (239 dp) üstünde tam (19, 21). "PDF'i güncelle" (780×360, yazı 2,0): ilerleme tek satır "PDF güncelle…" + "İptal" (22), bitince dışa aktarma ekranına dönüş (23). Emülatör ayarları sıfırlandı.
 - Bulgu T20-3 (açık, tasarım kararı): kısa pencerede yazı 2,0'de yazmıyorken başlık 2–3 satır durum ve durum etiketiyle 360 dp'nin ~190 dp'sini alır; sayfa ve metin ~130 dp (20). Yazı 1,3'te sayfa ve metin yüksekliğin ≥ %55'i (test).
 - APK boyutu: HANDOFF'taki iki ölçüm aynı aritmetikle uyumlu (d256f2a7 34 362 920 B → +791 944 B; f13ab753 34 362 232 B → +791 256 B); Osmanlıca katmanlı yerel derleme 34 384 760 B → +813 784 B. Kabul satırı ve push kullanıcı kararı.
+
+### Tarama Task 20 son düzeltme (2026-12-26; Mac birim + Mac ölçüm + emülatör 5558; cihaz değil; push yok)
+- Commitler 60952a12, 81c5f691, e2943654. Telefon yan tutulurken (kısa pencere, < 480 dp) satır düzenleyicide yazarken başlık ve "Klavyeyi kapat" çekiliyordu; düzenleyicinin ekranda kapatma düğmesi yoktu, Uygula klavyenin altında kalıyordu. Artık alan, İptal, Uygula ve 48 dp "Klavyeyi kapat" tek satırdadır; düzenlenen satır listenin başına gelir; alan iki düzende de aynı kalır (odak ve klavye kaybolmaz); uzun satır tek satırda yana kayar.
+- Testler: `ReviewLayoutTest` 22/22 (yeni 6: 872×392 ve 780×360 dp yazı 1,3, 872×392 dp yazı 2,0, uzun satır yazı 2,0, seçili kelime altında, "Klavyeyi kapat" düzenleyiciyi açık tutar; alan, Uygula, İptal, "Klavyeyi kapat" tam görünür, düğme ≥ 48 dp, alan odakta). Önce kırmızı (Uygula 75–123 px / pencere 107 px; düğme yok; uzun satırda alan 1–109 px). İnceleme paketi 75/75; ktlint ana/test yeşil.
+- Tur (5558, emülatör, Gboard; `~/OkumaHane-ekranlar/te/task20-final/`, 12 görüntü, gözle bakıldı): tablet yazı 1,3'te başlıkta "Klavyeyi kapat" (02); 872×392 dp yazı 1,3 ve 2,0, 780×360 dp yazı 1,3 ve 2,0'de alan, İptal, Uygula, "Klavyeyi kapat" klavyenin üstünde (04, 08, 09, 10); "Klavyeyi kapat" klavyeyi kapatır, yazılan metin ve düzenleyici kalır (05); Uygula düzenleyiciyi kapatır (11). Yazı 2,0'de uzun satırın iki satıra kayıp klavye altına girdiği tur bulgusu (06) e2943654 ile düzeltildi. Emülatör ayarları geri alındı.
+- Tam 500 sayfa el yazısı ölçümü `--require-all-fonts` setiyle tekrarlandı (DECISIONS (5b)); eşikler değişmedi. CI `htr-smoke` ilk koşusu push sonrası (bekliyor).
 
 ## 2026-12-26 — G5 parolalı PDF (Mac birim/Robolectric + Mac Rust + emülatör 5560; cihaz değil; push yok, Tab A9 bekliyor)
 
