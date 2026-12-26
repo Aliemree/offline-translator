@@ -34,10 +34,12 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
+import androidx.core.os.ConfigurationCompat
 import dev.davidv.translator.R
 import dev.davidv.translator.library.scan.session.FilterJson
 import uniffi.bindings.FilterParams
 import java.text.NumberFormat
+import java.util.Locale
 import kotlin.math.roundToInt
 
 /**
@@ -60,7 +62,8 @@ internal fun FilterSheet(
   // changes the page's adjustments, so the draft starts from [params] once per page and is not
   // reset by stored values arriving later, which would move a slider back under the finger.
   var draft by remember(pageId) { mutableStateOf(params) }
-  val locale = LocalConfiguration.current.locales[0]
+  // Configuration.locales needs API 24; ConfigurationCompat reads the locale on API 23 too.
+  val locale = ConfigurationCompat.getLocales(LocalConfiguration.current)[0] ?: Locale.getDefault()
   val percent = remember(locale) { NumberFormat.getPercentInstance(locale) }
   ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState, modifier = Modifier.testTag("editor-filter-sheet")) {
     Column(

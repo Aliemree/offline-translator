@@ -10,6 +10,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.Collections
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -25,7 +26,9 @@ class PendingBookDeletes(
 ) {
   private val _hidden = MutableStateFlow<Set<String>>(emptySet())
   private val jobs = ConcurrentHashMap<String, Job>()
-  private val removing = ConcurrentHashMap.newKeySet<String>()
+
+  // ConcurrentHashMap.newKeySet needs API 24.
+  private val removing: MutableSet<String> = Collections.newSetFromMap(ConcurrentHashMap<String, Boolean>())
 
   /** Ids of the books waiting for removal. */
   val hidden: StateFlow<Set<String>> = _hidden

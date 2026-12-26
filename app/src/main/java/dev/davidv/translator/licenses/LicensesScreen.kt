@@ -65,10 +65,12 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.core.os.ConfigurationCompat
 import dev.davidv.translator.R
 import dev.davidv.translator.ui.theme.LocalAppSurfaces
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.util.Locale
 
 /** Width at which the list and the selected license text sit side by side. */
 private val TWO_PANE_MIN_WIDTH = 840.dp
@@ -226,7 +228,8 @@ private fun LicenseText(
 ) {
   val context = LocalContext.current
   val assets = context.assets
-  val language = context.resources.configuration.locales[0].language
+  // Configuration.locales needs API 24; ConfigurationCompat reads the locale on API 23 too.
+  val language = (ConfigurationCompat.getLocales(context.resources.configuration)[0] ?: Locale.getDefault()).language
   // The crate list is close to 1 MB; reading and splitting it stays off the main thread.
   val load by
     produceState<TextLoad>(TextLoad.Loading, item.id) {

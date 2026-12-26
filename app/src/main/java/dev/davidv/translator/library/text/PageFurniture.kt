@@ -472,8 +472,8 @@ object PageFurniture {
 
   private fun isRubyCharacter(codePoint: Int): Boolean {
     if (codePoint == PROLONGED_SOUND_MARK || codePoint in KANA_REPEAT_MARKS || codePoint in SESAME_DOTS) return true
-    return when (Character.UnicodeScript.of(codePoint)) {
-      Character.UnicodeScript.HIRAGANA, Character.UnicodeScript.KATAKANA, Character.UnicodeScript.BOPOMOFO -> true
+    return when (UnicodeScripts.of(codePoint)) {
+      UnicodeScripts.Script.HIRAGANA, UnicodeScripts.Script.KATAKANA, UnicodeScripts.Script.BOPOMOFO -> true
       else -> false
     }
   }

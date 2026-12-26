@@ -383,15 +383,15 @@ object TextNormalizer {
    */
   fun isSpaceless(codePoint: Int): Boolean {
     if (codePoint in CJK_PUNCTUATION || codePoint in FULL_WIDTH_FORMS || codePoint == PROLONGED_SOUND_MARK) return true
-    return when (Character.UnicodeScript.of(codePoint)) {
-      Character.UnicodeScript.HAN,
-      Character.UnicodeScript.HIRAGANA,
-      Character.UnicodeScript.KATAKANA,
-      Character.UnicodeScript.BOPOMOFO,
-      Character.UnicodeScript.THAI,
-      Character.UnicodeScript.LAO,
-      Character.UnicodeScript.KHMER,
-      Character.UnicodeScript.MYANMAR,
+    return when (UnicodeScripts.of(codePoint)) {
+      UnicodeScripts.Script.HAN,
+      UnicodeScripts.Script.HIRAGANA,
+      UnicodeScripts.Script.KATAKANA,
+      UnicodeScripts.Script.BOPOMOFO,
+      UnicodeScripts.Script.THAI,
+      UnicodeScripts.Script.LAO,
+      UnicodeScripts.Script.KHMER,
+      UnicodeScripts.Script.MYANMAR,
       -> true
       else -> false
     }

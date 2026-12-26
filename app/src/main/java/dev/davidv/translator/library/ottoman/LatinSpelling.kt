@@ -1,5 +1,6 @@
 package dev.davidv.translator.library.ottoman
 
+import dev.davidv.translator.library.text.UnicodeScripts
 import java.text.Normalizer
 import java.util.Locale
 
@@ -123,7 +124,7 @@ object LatinSpelling {
     return result
   }
 
-  private fun isLatinScript(codePoint: Int): Boolean = Character.UnicodeScript.of(codePoint) == Character.UnicodeScript.LATIN
+  private fun isLatinScript(codePoint: Int): Boolean = UnicodeScripts.of(codePoint) == UnicodeScripts.Script.LATIN
 
   private const val VOWELS = "aeiou"
 

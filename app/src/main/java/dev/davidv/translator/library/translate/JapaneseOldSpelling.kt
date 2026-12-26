@@ -100,14 +100,27 @@ internal object JapaneseOldSpelling {
   /** [text] in modern spelling; see the class comment. */
   fun modernized(text: String): String {
     val kana = modernKana(expandedMarks(text))
-    if (kana.codePoints().noneMatch { it in table }) return kana
-    val convertNames = kana != text || kana.codePoints().anyMatch { it in table && !isNameForm(it) }
+    val codePoints = codePointsOf(kana)
+    if (codePoints.none { it in table }) return kana
+    val convertNames = kana != text || codePoints.any { it in table && !isNameForm(it) }
     val out = StringBuilder(kana.length)
-    kana.codePoints().forEach { codePoint ->
+    for (codePoint in codePoints) {
       val modern = table[codePoint]
       out.appendCodePoint(if (modern != null && (convertNames || !isNameForm(codePoint))) modern else codePoint)
     }
     return out.toString()
+  }
+
+  // String.codePoints() needs API 24; the app runs on API 23.
+  private fun codePointsOf(text: String): IntArray {
+    val result = IntArray(text.codePointCount(0, text.length))
+    var offset = 0
+    for (i in result.indices) {
+      val codePoint = text.codePointAt(offset)
+      result[i] = codePoint
+      offset += Character.charCount(codePoint)
+    }
+    return result
   }
 
   private fun isNameForm(codePoint: Int): Boolean = codePoint <= Char.MAX_VALUE.code && codePoint.toChar() in NAME_FORMS

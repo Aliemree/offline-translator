@@ -785,6 +785,14 @@ class LibraryRepository(
     coverJobs.children.toList().joinAll()
   }
 
+  /** Raises [bookId]'s cover generation by one atomically; ConcurrentHashMap.merge needs API 24. */
+  private fun nextCoverGeneration(bookId: String): Long {
+    while (true) {
+      val current = coverGenerations.putIfAbsent(bookId, 1L) ?: return 1L
+      if (coverGenerations.replace(bookId, current, current + 1)) return current + 1
+    }
+  }
+
   /**
    * Draws page 0 of [document] in the background, stores it as [target] and names it in the book's
    * row. The render owns [document] and closes it when its native call returns,
@@ -802,7 +810,7 @@ class LibraryRepository(
     document: PdfDocumentHandle,
     target: File,
   ): Boolean {
-    val generation = coverGenerations.merge(bookId, 1L, Long::plus)!!
+    val generation = nextCoverGeneration(bookId)
     if (stuckCovers.get() >= MAX_STUCK_COVERS) {
       document.close()
       Log.w(TAG, "Cover of $bookId skipped: an earlier cover render has not returned")
