@@ -62,6 +62,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
@@ -74,7 +76,9 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -488,26 +492,34 @@ internal fun LibraryDialogs(
   }
 }
 
-/** Asks for a new title, starting from [current]; "Kaydet" is off while the field is blank. */
+/**
+ * Asks for a new title, starting from [current] selected whole, so typing replaces it and a tap
+ * places the cursor for an edit; "Kaydet" is off while the field is blank.
+ */
 @Composable
 private fun RenameDialog(
   current: String,
   onRename: (String) -> Unit,
   onDismiss: () -> Unit,
 ) {
-  var text by rememberSaveable(current) { mutableStateOf(current) }
+  var field by rememberSaveable(current, stateSaver = TextFieldValue.Saver) {
+    mutableStateOf(TextFieldValue(current, selection = TextRange(0, current.length)))
+  }
+  val text = field.text
+  val focus = remember { FocusRequester() }
+  LaunchedEffect(focus) { focus.requestFocus() }
   FittingAlertDialog(
     onDismissRequest = onDismiss,
     title = stringResource(R.string.library_rename_title),
     text = {
       OutlinedTextField(
-        value = text,
-        onValueChange = { text = it },
+        value = field,
+        onValueChange = { field = it },
         label = { Text(stringResource(R.string.library_rename_label)) },
         singleLine = true,
         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
         keyboardActions = KeyboardActions(onDone = { if (text.isNotBlank()) onRename(text) }),
-        modifier = Modifier.fillMaxWidth().testTag("library-rename-field"),
+        modifier = Modifier.fillMaxWidth().focusRequester(focus).testTag("library-rename-field"),
       )
     },
     buttons = {
