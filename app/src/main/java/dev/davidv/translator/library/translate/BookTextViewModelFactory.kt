@@ -9,6 +9,7 @@ import dev.davidv.translator.DownloadId
 import dev.davidv.translator.DownloadRequest
 import dev.davidv.translator.DownloadStatus
 import dev.davidv.translator.TranslatorApplication
+import dev.davidv.translator.library.data.BookOrigin
 import dev.davidv.translator.library.data.OkumaHaneDatabase
 import dev.davidv.translator.library.ottoman.BookOttomanPane
 import dev.davidv.translator.library.ottoman.OttomanDetectNote
@@ -60,6 +61,10 @@ fun BookTextViewModel.Companion.factory(
         quoteKind = { text -> classifySentence(text) },
         ottoman = BookOttomanPane(bookId, app.ottomanLayers, app.ottomanFixes, app.ottomanLexicon, app.ottomanLexiconChanges),
         ottomanPreferences = OttomanPreferences.of(app),
+        madeByScanner = {
+          val origin = OkumaHaneDatabase.get(app).bookDao().getById(bookId)?.origin?.let(BookOrigin::of)
+          origin == BookOrigin.SCAN || origin == BookOrigin.HANDWRITING
+        },
       )
     }
   }

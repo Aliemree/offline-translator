@@ -7,8 +7,9 @@ import android.content.SharedPreferences
  * The reader's Ottoman choices that hold for every book: the layer a book opens in before the user
  * picks one for it ([defaultLayer]), the layer narration reads ([narrationLayer], never the
  * original, which the Turkish voice cannot read), the size of Arabic-script text as a multiple of
- * body text ([fontScale], kept within [MIN_FONT_SCALE]..[MAX_FONT_SCALE]) and whether the pane
- * shows the three layers one under another ([stacked]). A value stored by another build that this
+ * body text ([fontScale], kept within [MIN_FONT_SCALE]..[MAX_FONT_SCALE]), whether the pane
+ * shows the three layers one under another ([stacked]) and whether a page's notes are folded into
+ * one row ([notesFolded], folded until the user opens them). A value stored by another build that this
  * build does not know reads as its default.
  */
 class OttomanPreferences(
@@ -30,6 +31,10 @@ class OttomanPreferences(
     get() = prefs.getBoolean(KEY_STACKED, false)
     set(value) = prefs.edit().putBoolean(KEY_STACKED, value).apply()
 
+  var notesFolded: Boolean
+    get() = prefs.getBoolean(KEY_NOTES_FOLDED, true)
+    set(value) = prefs.edit().putBoolean(KEY_NOTES_FOLDED, value).apply()
+
   companion object {
     const val MIN_FONT_SCALE = 1f
     const val MAX_FONT_SCALE = 1.6f
@@ -48,6 +53,7 @@ class OttomanPreferences(
     private const val KEY_NARRATION_LAYER = "ota_narration_layer"
     private const val KEY_FONT_SCALE = "ota_font_scale"
     private const val KEY_STACKED = "ota_stacked"
+    private const val KEY_NOTES_FOLDED = "ota_notes_folded"
 
     /** The size multiple within range; a value that is not a number reads as the default. */
     fun clampScale(value: Float): Float = if (value.isNaN()) DEFAULT_FONT_SCALE else value.coerceIn(MIN_FONT_SCALE, MAX_FONT_SCALE)

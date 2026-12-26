@@ -557,6 +557,16 @@
     <string name="pane_text_damaged">The text of this page may be damaged: the PDF\'s font leaves out some letters, so the source and its translation can have gaps.</string>
     <string name="ota_auto_note">Automatic, may contain errors</string>
     <string name="ota_machine_read_note">Machine reading — check it. Unmarked words may be wrong too.</string>
+    <string name="ota_fallback_recognizer_note">The Ottoman printed-page recognizer is not installed on this device. The page was read with a fallback recognizer, so the reading quality is low. Machine reading — check it.</string>
+    <plurals name="ota_notes_count">
+        <item quantity="one">%1$d note about this page</item>
+        <item quantity="other">%1$d notes about this page</item>
+    </plurals>
+    <string name="ota_notes_show">Show</string>
+    <string name="ota_notes_hide">Hide</string>
+    <string name="ota_notes_folded_state">Notes hidden</string>
+    <string name="ota_notes_open_state">Notes shown</string>
+    <string name="ota_layer_menu">Layer: %1$s</string>
     <plurals name="ota_summary_checks">
         <item quantity="one">Automatic recognition · %1$d word needs checking</item>
         <item quantity="other">Automatic recognition · %1$d words need checking</item>
@@ -565,8 +575,8 @@
         <item quantity="one">%1$d reading guess</item>
         <item quantity="other">%1$d reading guesses</item>
     </plurals>
-    <string name="ota_gate_note">The text layer of this page is broken. The page was read from the image.</string>
-    <string name="ota_use_text_layer">Use the text layer</string>
+    <string name="ota_gate_note">The text stored in this PDF is broken. The page was read from its image.</string>
+    <string name="ota_use_text_layer">Use the stored text</string>
     <string name="ota_recognize_again">Recognize again</string>
     <!-- The full quotation labels are used once the pane shows a Latin transcription. -->
     <string name="ota_quote_arabic" tools:ignore="UnusedResources">Arabic quotation — not transcribed</string>
@@ -576,13 +586,13 @@
     <string name="ota_line_unreadable">This line could not be read</string>
     <string name="ota_quote_arabic_plain">Arabic quotation</string>
     <string name="ota_quote_persian_plain">Persian quotation</string>
-    <string name="ota_use_text_layer_title">Use the text layer for this book?</string>
-    <string name="ota_use_text_layer_message">Pages whose text layer failed the quality check will also be read from the layer. Letters may then be wrong on those pages. Other pages you recognized again, and layers without letters, are still read from the image. You can undo this from the note on such a page.</string>
-    <string name="ota_layer_kept_note">The text layer of this page failed the quality check. It is shown because you chose the text layer for this book.</string>
-    <string name="ota_read_from_image">Read from the image</string>
-    <string name="ota_layer_untrusted_note">The text layer of this page failed the quality check. Letters may be wrong.</string>
-    <string name="ota_read_on_request_note">This page was read again from the image at your request.</string>
-    <string name="ota_read_from_layer">Read from the text layer</string>
+    <string name="ota_use_text_layer_title">Use the PDF\'s stored text in this book?</string>
+    <string name="ota_use_text_layer_message">Pages whose stored text looks broken are shown with that text too. Letters on those pages may be wrong. Pages you had read again from their image, and pages with empty stored text, are still read from the image. You can undo this from the note on such a page.</string>
+    <string name="ota_layer_kept_note">The stored text of this page looks broken. It is shown because you chose the stored text for this book.</string>
+    <string name="ota_read_from_image">Read from image</string>
+    <string name="ota_layer_untrusted_note">The stored text of this page looks broken. Letters may be wrong.</string>
+    <string name="ota_read_on_request_note">This page was read again from its image, as you asked.</string>
+    <string name="ota_read_from_layer">Read the stored text</string>
     <string name="ota_layer_original">Original</string>
     <string name="ota_layer_latin">Latin script</string>
     <string name="ota_layer_modern">Modern Turkish</string>

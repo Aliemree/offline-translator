@@ -16,6 +16,8 @@ import dev.davidv.translator.library.ottoman.OtaMeaning
 import dev.davidv.translator.library.ottoman.OtaPageLayers
 import dev.davidv.translator.library.ottoman.OtaSegmentView
 import dev.davidv.translator.library.ottoman.OtaWordMark
+import dev.davidv.translator.library.ottoman.OttomanPacks
+import dev.davidv.translator.library.ottoman.OttomanPageOcr
 import dev.davidv.translator.library.ottoman.OttomanPane
 import dev.davidv.translator.library.ottoman.OttomanPreferences
 import dev.davidv.translator.library.ottoman.OttomanTextGate
@@ -251,6 +253,7 @@ class BookTextViewModelTest {
     initialPage: Int = 0,
     ottoman: OttomanPane? = null,
     ottomanPreferences: OttomanPreferences? = null,
+    madeByScanner: Boolean = false,
   ): BookTextViewModel {
     val store = ViewModelStore().also { stores += it }
     val factory =
@@ -279,6 +282,7 @@ class BookTextViewModelTest {
             quoteKind = { text -> if (text.startsWith("الحمد")) QuoteKind.ARABIC else QuoteKind.NONE },
             ottoman = ottoman,
             ottomanPreferences = ottomanPreferences,
+            madeByScanner = { madeByScanner },
           ) as T
       }
     return ViewModelProvider(store, factory)[BookTextViewModel::class.java]
@@ -943,7 +947,10 @@ class BookTextViewModelTest {
 
     val ready = vm.awaitReady(0)
 
-    assertEquals(OtaPageInfo(recognized = true, checkWords = 2, gateRejected = true, layerKept = false), ready.ota)
+    assertEquals(
+      OtaPageInfo(recognized = true, checkWords = 2, gateRejected = true, layerKept = false, fallbackRecognizer = true),
+      ready.ota,
+    )
     val (sentence, quote) = ready.segments
     assertEquals(listOf(OtaWordMark(3, 7, WordLevel.CHECK)), sentence.ota?.originalMarks)
     assertEquals(QuoteKind.NONE, sentence.ota?.quote)
@@ -1179,6 +1186,59 @@ class BookTextViewModelTest {
     awaitUntil { pane.savedLayers.size == 2 }
 
     assertEquals(listOf(OtaLayer.MODERN, OtaLayer.LATN), pane.savedLayers)
+  }
+
+  @Test
+  fun ottomanPageReadByTheFallbackRecognizerSaysSo() {
+    access.detected = BookLanguage("ota", false)
+    storePaneShown()
+    access.pages[0] = ottomanOcrPage(0).copy(ocrModel = OttomanPageOcr.OCR_MODEL_PREFIX + "strip-v1")
+    access.pages[1] = ottomanOcrPage(1).copy(ocrModel = OttomanPageOcr.OCR_MODEL_PREFIX + OttomanPacks.KRAKEN_ID)
+    val vm = viewModel()
+
+    // The fallback note says the page is a low-quality machine reading, in place of the Kraken note.
+    val fallback = vm.awaitReady(0).ota
+    assertEquals(true, fallback?.fallbackRecognizer)
+    assertEquals(false, fallback?.machineRead)
+
+    vm.showPanePage(1)
+    val kraken = vm.awaitReady(1).ota
+    assertEquals(false, kraken?.fallbackRecognizer)
+    assertEquals(true, kraken?.machineRead)
+  }
+
+  @Test
+  fun textLayerOfABookTheScannerMadeIsAMachineReading() {
+    access.detected = BookLanguage("ota", false)
+    storePaneShown()
+    access.pages[0] = page(0, "بو کتاب گوزلدر.")
+    val scanned = viewModel(madeByScanner = true).awaitReady(0).ota
+    assertEquals(true, scanned?.machineRead)
+    assertEquals(false, scanned?.recognized)
+
+    stores.forEach { it.clear() }
+    val imported = viewModel().awaitReady(0).ota
+    assertEquals(false, imported?.machineRead)
+  }
+
+  @Test
+  fun savedReadingKeepsThePageOnScreenWhileItIsReadAgain() {
+    access.detected = BookLanguage("ota", false)
+    storePaneShown()
+    access.pages[0] = ottomanOcrPage(0)
+    val pane = FakeOttomanPane()
+    val vm = viewModel(ottoman = pane)
+    val id = vm.awaitReady(0).segments[0].id
+    val seen = java.util.concurrent.CopyOnWriteArrayList<PaneState>()
+    val watch = CoroutineScope(Dispatchers.Unconfined).launch { vm.pane.collect { seen += it } }
+
+    vm.saveOtaReading(id, 0, "maksad", everywhere = true)
+    awaitUntil { pane.layerCalls >= 2 && vm.pane.value is PaneState.Ready }
+    settle()
+    watch.cancel()
+
+    // The pane never falls back to a loading state, so its list keeps the place the reader was at.
+    assertTrue(seen.toString(), seen.none { it is PaneState.Loading })
   }
 
   @Test

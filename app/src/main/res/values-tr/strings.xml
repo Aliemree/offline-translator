@@ -519,6 +519,16 @@
     <string name="pane_text_damaged">Bu sayfanın metni bozuk olabilir: PDF\'teki yazı tipi bazı harfleri vermiyor, bu yüzden metinde ve çevirisinde eksikler olabilir.</string>
     <string name="ota_auto_note">Otomatik, hata olabilir</string>
     <string name="ota_machine_read_note">Makine okuması — kontrol edin. İşaretsiz kelimeler de yanlış olabilir.</string>
+    <string name="ota_fallback_recognizer_note">Osmanlıca matbu sayfa tanıyıcısı bu cihazda kurulu değil. Sayfa yedek tanıyıcıyla okundu; okuma kalitesi düşük. Makine okuması — kontrol edin.</string>
+    <plurals name="ota_notes_count">
+        <item quantity="one">Bu sayfa hakkında %1$d not</item>
+        <item quantity="other">Bu sayfa hakkında %1$d not</item>
+    </plurals>
+    <string name="ota_notes_show">Göster</string>
+    <string name="ota_notes_hide">Gizle</string>
+    <string name="ota_notes_folded_state">Notlar gizli</string>
+    <string name="ota_notes_open_state">Notlar açık</string>
+    <string name="ota_layer_menu">Katman: %1$s</string>
     <plurals name="ota_summary_checks">
         <item quantity="one">Otomatik tanıma · %1$d kelime kontrol bekliyor</item>
         <item quantity="other">Otomatik tanıma · %1$d kelime kontrol bekliyor</item>
@@ -527,8 +537,8 @@
         <item quantity="one">%1$d okunuş tahmini</item>
         <item quantity="other">%1$d okunuş tahmini</item>
     </plurals>
-    <string name="ota_gate_note">Bu sayfanın metin katmanı bozuk. Sayfa görüntüden okundu.</string>
-    <string name="ota_use_text_layer">Metin katmanını kullan</string>
+    <string name="ota_gate_note">Bu PDF\'in içindeki hazır metin bozuk. Sayfa, resminden okundu.</string>
+    <string name="ota_use_text_layer">Hazır metni kullan</string>
     <string name="ota_recognize_again">Yeniden tanı</string>
     <string name="ota_quote_arabic" tools:ignore="UnusedResources">Arapça alıntı — aktarılmadı</string>
     <string name="ota_quote_persian" tools:ignore="UnusedResources">Farsça alıntı — aktarılmadı</string>
@@ -537,13 +547,13 @@
     <string name="ota_line_unreadable">Bu satır okunamadı</string>
     <string name="ota_quote_arabic_plain">Arapça alıntı</string>
     <string name="ota_quote_persian_plain">Farsça alıntı</string>
-    <string name="ota_use_text_layer_title">Bu kitapta metin katmanı kullanılsın mı?</string>
-    <string name="ota_use_text_layer_message">Katmanı kalite denetiminden geçmeyen sayfalar da metin katmanından okunacak. Bu sayfalarda harfler yanlış olabilir. Yeniden tanıttığınız öteki sayfalar ve harfsiz katmanlar görüntüden okunmaya devam eder. Bu seçimi böyle bir sayfadaki nottan geri alabilirsiniz.</string>
-    <string name="ota_layer_kept_note">Bu sayfanın metin katmanı kalite denetiminden geçmedi. Bu kitap için metin katmanını seçtiğiniz için gösteriliyor.</string>
-    <string name="ota_read_from_image">Görüntüden oku</string>
-    <string name="ota_layer_untrusted_note">Bu sayfanın metin katmanı kalite denetiminden geçmedi. Harfler yanlış olabilir.</string>
-    <string name="ota_read_on_request_note">Bu sayfa isteğiniz üzerine görüntüden yeniden okundu.</string>
-    <string name="ota_read_from_layer">Metin katmanından oku</string>
+    <string name="ota_use_text_layer_title">Bu kitapta PDF\'in hazır metni kullanılsın mı?</string>
+    <string name="ota_use_text_layer_message">Hazır metni bozuk görünen sayfalar da bu metinle gösterilir. Bu sayfalarda harfler yanlış olabilir. Resminden yeniden okuttuğunuz sayfalar ve hazır metni boş olan sayfalar yine resimden okunur. Bu seçimi böyle bir sayfadaki nottan geri alabilirsiniz.</string>
+    <string name="ota_layer_kept_note">Bu sayfanın hazır metni bozuk görünüyor. Bu kitap için hazır metni seçtiğiniz için gösteriliyor.</string>
+    <string name="ota_read_from_image">Resminden oku</string>
+    <string name="ota_layer_untrusted_note">Bu sayfanın hazır metni bozuk görünüyor. Harfler yanlış olabilir.</string>
+    <string name="ota_read_on_request_note">Bu sayfa isteğiniz üzerine resminden yeniden okundu.</string>
+    <string name="ota_read_from_layer">Hazır metinden oku</string>
     <string name="ota_layer_original">Orijinal</string>
     <string name="ota_layer_latin">Latin harfli</string>
     <string name="ota_layer_modern">Günümüz</string>

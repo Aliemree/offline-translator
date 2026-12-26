@@ -31,6 +31,8 @@ class OttomanPreferencesTest {
     assertEquals(OtaLayer.MODERN, prefs.narrationLayer)
     assertEquals(1.15f, prefs.fontScale, 0.0001f)
     assertFalse(prefs.stacked)
+    // A page's notes start folded into one row, so the sentences keep the pane.
+    assertTrue(prefs.notesFolded)
   }
 
   @Test
@@ -40,12 +42,14 @@ class OttomanPreferencesTest {
       narrationLayer = OtaLayer.LATN
       fontScale = 1.4f
       stacked = true
+      notesFolded = false
     }
     val again = prefs()
     assertEquals(OtaLayer.ORIG, again.defaultLayer)
     assertEquals(OtaLayer.LATN, again.narrationLayer)
     assertEquals(1.4f, again.fontScale, 0.0001f)
     assertTrue(again.stacked)
+    assertFalse(again.notesFolded)
   }
 
   @Test

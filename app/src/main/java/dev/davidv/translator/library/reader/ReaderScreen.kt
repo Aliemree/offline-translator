@@ -599,6 +599,7 @@ private fun ReaderPane(
   val packDownload by text.packDownload.collectAsStateWithLifecycle()
   val otaLayer by text.otaLayer.collectAsStateWithLifecycle()
   val otaStacked by text.otaStacked.collectAsStateWithLifecycle()
+  val otaNotesFolded by text.otaNotesFolded.collectAsStateWithLifecycle()
   val otaFontScale by text.otaFontScale.collectAsStateWithLifecycle()
   val context = LocalContext.current
   LaunchedEffect(text) {
@@ -665,11 +666,13 @@ private fun ReaderPane(
             onOpenPacks = onOpenLanguageManager,
             onSaveModern = { id, token, word, everywhere -> text.saveOtaReading(id, token, word, everywhere, OtaLayer.MODERN) },
             onStacked = text::setOtaStacked,
+            onNotesFolded = text::setOtaNotesFolded,
             lookup = text::otaMeaning,
           )
         },
       otaStacked = otaStacked,
       otaFontScale = otaFontScale,
+      otaNotesFolded = otaNotesFolded,
     )
   }
 }

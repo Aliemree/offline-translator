@@ -47,8 +47,11 @@ data class PaneSegment(
  * user asked to recognize a page whose layer passed the gate, which the user may undo.
  * [lexicon] is the state of the lexicon pack the Latin layer was read with, [lexiconReleased]
  * whether that pack can be downloaded, and [guessWords] how many words of the Latin layer are
- * reading guesses. [machineRead] is true when the Kraken recognizer read the page: about one in
- * three of its unmarked words is wrong, so the pane tells the reader to check the whole page.
+ * reading guesses. [machineRead] is true when the Kraken recognizer read the page from its image,
+ * or when the page shows the text layer of a book the app's scanner made: unmarked words may be wrong too, so the pane
+ * tells the reader to check the whole page. [fallbackRecognizer] is true when a page was read
+ * from its image without the Ottoman printed-page recognizer (Kraken): its note says the reading
+ * quality is low and stands in for the machine-reading note.
  */
 data class OtaPageInfo(
   val recognized: Boolean,
@@ -63,6 +66,7 @@ data class OtaPageInfo(
   val guessWords: Int = 0,
   val unmatchedFixes: Int = 0,
   val machineRead: Boolean = false,
+  val fallbackRecognizer: Boolean = false,
 )
 
 /** A note of the Latin layer the screen announces once. */

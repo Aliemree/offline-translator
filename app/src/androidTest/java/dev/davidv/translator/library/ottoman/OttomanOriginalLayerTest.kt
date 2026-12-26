@@ -18,6 +18,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.assertWidthIsAtLeast
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -30,6 +31,7 @@ import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import dev.davidv.translator.R
+import dev.davidv.translator.library.reader.OttomanReadingActions
 import dev.davidv.translator.library.reader.PdfRect
 import dev.davidv.translator.library.reader.TranslationPane
 import dev.davidv.translator.library.text.PageOrigin
@@ -97,6 +99,8 @@ class OttomanOriginalLayerTest {
     showOttomanNote: Boolean = false,
     onDismissNote: () -> Unit = {},
     onUseTextLayer: () -> Unit = {},
+    notesFolded: Boolean = false,
+    onNotesFolded: (Boolean) -> Unit = {},
   ) {
     rule.setContent {
       MaterialTheme {
@@ -118,6 +122,8 @@ class OttomanOriginalLayerTest {
           onDismissOttomanNote = onDismissNote,
           pairs = false,
           onUseTextLayer = onUseTextLayer,
+          otaActions = OttomanReadingActions(onNotesFolded = onNotesFolded),
+          otaNotesFolded = notesFolded,
         )
       }
     }
@@ -219,6 +225,36 @@ class OttomanOriginalLayerTest {
     rule.onNodeWithText(context.getString(R.string.ota_machine_read_note)).assertIsDisplayed()
     // The page summary still counts the marked words beside the note.
     rule.onNodeWithTag("pane-ota-summary").assertTextEquals(context.getString(R.string.ota_auto_note))
+  }
+
+  @Test
+  fun aPageReadWithoutTheOttomanRecognizerSaysItsQualityIsLow() {
+    val segments = sentences(listOf("بو کتاب گوزلدر."), PageOrigin.OCR)
+    show(ready(segments, OtaPageInfo(recognized = true, checkWords = 0, gateRejected = false, fallbackRecognizer = true)))
+
+    rule.onNodeWithTag("pane-ota-fallback-recognizer").assertIsDisplayed()
+    rule.onNodeWithText(context.getString(R.string.ota_fallback_recognizer_note)).assertIsDisplayed()
+    rule.onAllNodesWithTag("pane-ota-machine-read").assertCountEquals(0)
+  }
+
+  @Test
+  fun foldedNotesTakeOneRowThatOpensThem() {
+    val segments = sentences(listOf("بو کتاب گوزلدر."), PageOrigin.OCR)
+    val info = OtaPageInfo(recognized = true, checkWords = 0, gateRejected = true, machineRead = true)
+    val folds = mutableListOf<Boolean>()
+    show(ready(segments, info), notesFolded = true, onNotesFolded = { folds += it })
+
+    val count = context.resources.getQuantityString(R.plurals.ota_notes_count, 2, 2)
+    rule.onNodeWithTag("pane-ota-notes-toggle").assertIsDisplayed().assertHeightIsAtLeast(48.dp)
+    rule.onNodeWithText(count).assertIsDisplayed()
+    rule.onAllNodesWithTag("pane-ota-gate").assertCountEquals(0)
+    rule.onAllNodesWithTag("pane-ota-machine-read").assertCountEquals(0)
+    // The summary line stays in view, so the page still says it was read automatically.
+    rule.onNodeWithTag("pane-ota-summary").assertIsDisplayed()
+    rule.onNodeWithTag("pane-segment-${segments[0].id}").assertIsDisplayed()
+
+    rule.onNodeWithTag("pane-ota-notes-toggle").performClick()
+    assertEquals(listOf(false), folds)
   }
 
   @Test

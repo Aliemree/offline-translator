@@ -462,13 +462,16 @@ class OttomanModernLayerTest {
     for (tag in listOf("ota-stacked-original-$sid", "ota-stacked-latin-$sid", "ota-stacked-modern-$sid")) {
       assertFalse(tag, textLayout(tag).hasVisualOverflow)
     }
-    // At twice the text size in a phone-wide pane the "≡" button gets its own written-out row and
-    // the layers become radio rows, so no layer name breaks inside a word.
+    // At twice the text size in a phone-wide pane the layers and the written-out "≡" switch fold
+    // into one button naming the shown layer, so the sentences keep the pane; its menu lists them
+    // as full touch targets, and no layer name breaks inside a word.
     rule.onAllNodesWithTag("ota-stacked-toggle").assertCountEquals(0)
+    rule.onNodeWithTag("ota-layer-menu").assertHeightIsAtLeast(48.dp).performClick()
     rule.onNodeWithTag("ota-stacked-row").assertHeightIsAtLeast(48.dp)
     for (layer in OtaLayer.entries) {
       rule.onNodeWithTag("ota-layer-${layer.name}").assertHeightIsAtLeast(48.dp)
     }
+    rule.onNodeWithTag("ota-layer-LATN").performClick()
     tapChar("ota-stacked-latin-$sid", 4)
     rule.onNodeWithTag("ota-meaning-card").assertIsDisplayed()
     for (tag in listOf("ota-card-latin", "ota-card-modern", "ota-card-origin", "ota-card-source")) {

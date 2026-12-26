@@ -34,10 +34,15 @@ import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -86,14 +91,19 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsPropertyKey
 import androidx.compose.ui.semantics.SemanticsPropertyReceiver
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.semantics.toggleableState
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
@@ -111,6 +121,7 @@ import dev.davidv.translator.R
 import dev.davidv.translator.errors.ErrorAction
 import dev.davidv.translator.errors.UserError
 import dev.davidv.translator.library.ottoman.AppLanguages
+import dev.davidv.translator.library.ottoman.LexiconState
 import dev.davidv.translator.library.ottoman.OtaLayer
 import dev.davidv.translator.library.ottoman.OtaMeaning
 import dev.davidv.translator.library.ottoman.OtaWordMark
@@ -127,6 +138,7 @@ import dev.davidv.translator.library.ottoman.ui.OttomanText
 import dev.davidv.translator.library.ottoman.ui.ReadingFixSheet
 import dev.davidv.translator.library.ottoman.ui.StackedLayersView
 import dev.davidv.translator.library.ottoman.ui.layerWord
+import dev.davidv.translator.library.ottoman.ui.otaLayerLabel
 import dev.davidv.translator.library.text.FailureReason
 import dev.davidv.translator.library.text.MissingPackKind
 import dev.davidv.translator.library.translate.FailedStep
@@ -229,6 +241,10 @@ private fun Modifier.touchTarget(): Modifier = sizeIn(minWidth = MIN_TOUCH_TARGE
  * changed. Tapping a word of the Latin or present-day layer opens its meaning card, which leads to
  * correcting the reading or changing the present-day word. With [otaStacked] (the "≡" button next
  * to the layer selector) every sentence shows its three layers one under another.
+ *
+ * The notes of an Ottoman page (the dictionary pack, the text layer, how the page was read) fold
+ * into one row while [otaNotesFolded], so a short pane or large text keeps the sentences in view;
+ * the row says how many notes there are and opens them ([OttomanReadingActions.onNotesFolded]).
  */
 @Composable
 fun TranslationPane(
@@ -269,6 +285,7 @@ fun TranslationPane(
   otaActions: OttomanReadingActions = OttomanReadingActions(),
   otaStacked: Boolean = false,
   otaFontScale: Float = OttomanPreferences.DEFAULT_FONT_SCALE,
+  otaNotesFolded: Boolean = false,
 ) {
   val userScroll by rememberUpdatedState(onUserScroll)
   val ownScrolls = remember { OwnScrolls() }
@@ -327,6 +344,7 @@ fun TranslationPane(
           otaLayer,
           otaActions,
           otaStacked,
+          otaNotesFolded,
         )
       }
     }
@@ -359,6 +377,7 @@ private fun PaneContent(
   otaLayer: OtaLayer?,
   otaActions: OttomanReadingActions,
   otaStacked: Boolean,
+  otaNotesFolded: Boolean,
 ) {
   // The word whose meaning card is open, and the word and layer being corrected.
   var cardTarget by remember { mutableStateOf<Pair<String, Int>?>(null) }
@@ -424,23 +443,35 @@ private fun PaneContent(
               {
                 Column(Modifier.fillMaxWidth()) {
                   LayerControls(otaLayer, otaStacked, otaActions)
-                  if (otaStacked || otaLayer != OtaLayer.ORIG) {
-                    OttomanPackCard(
-                      state = ota.lexicon,
-                      released = ota.lexiconReleased,
-                      sizeBytes = OttomanPacks.LEX_SIZE_BYTES,
-                      progress = null,
-                      onDownload = otaActions.onOpenPacks,
-                      onCancel = {},
-                      modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
-                    )
-                  }
-                  OttomanPageNotes(ota, layerActions, guesses = if (otaLayer == OtaLayer.LATN) ota.guessWords else 0)
+                  val packShown = (otaStacked || otaLayer != OtaLayer.ORIG) && ota.lexicon != LexiconState.INSTALLED
+                  OttomanPageNotes(
+                    ota,
+                    layerActions,
+                    guesses = if (otaLayer == OtaLayer.LATN) ota.guessWords else 0,
+                    folded = otaNotesFolded,
+                    onFolded = otaActions.onNotesFolded,
+                    packCard =
+                      if (packShown) {
+                        {
+                          OttomanPackCard(
+                            state = ota.lexicon,
+                            released = ota.lexiconReleased,
+                            sizeBytes = OttomanPacks.LEX_SIZE_BYTES,
+                            progress = null,
+                            onDownload = otaActions.onOpenPacks,
+                            onCancel = {},
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                          )
+                        }
+                      } else {
+                        null
+                      },
+                  )
                 }
               }
             }
-            ota != null && (ota.gateRejected || ota.recognized || ota.layerKept || ota.layerUntrusted) -> {
-              { OttomanPageNotes(ota, layerActions) }
+            ota != null && (ota.gateRejected || ota.recognized || ota.layerKept || ota.layerUntrusted || ota.machineRead) -> {
+              { OttomanPageNotes(ota, layerActions, folded = otaNotesFolded, onFolded = otaActions.onNotesFolded) }
             }
             else -> null
           }
@@ -796,6 +827,7 @@ class OttomanReadingActions(
   val onOpenPacks: () -> Unit = {},
   val onSaveModern: (segmentId: String, token: Int, text: String, everywhere: Boolean) -> Unit = { _, _, _, _ -> },
   val onStacked: (Boolean) -> Unit = {},
+  val onNotesFolded: (Boolean) -> Unit = {},
   val lookup: suspend (segmentId: String, token: Int) -> OtaMeaning = { _, _ -> OtaMeaning.Failed },
 )
 
@@ -818,7 +850,8 @@ private fun otaOriginalWord(
 /**
  * The layer selector with the "≡" button beside it. In a narrow pane with large text the
  * selector takes the whole width and the button moves to its own row, where its name is written
- * out; narrower still, the layers become a list of radio rows so no name breaks inside a word.
+ * out; narrower still, where the names would break inside a word, both fold into one button that
+ * names the shown layer and opens them as a menu ([LayerMenu]), so the sentences keep the pane.
  */
 @Composable
 private fun LayerControls(
@@ -834,14 +867,11 @@ private fun LayerControls(
         LayerSelector(layer, actions.onSelectLayer, Modifier.weight(1f))
         StackedToggle(stacked, actions.onStacked)
       }
+    } else if (width < LAYER_SEGMENTS_MIN_WIDTH * fontScale) {
+      LayerMenu(layer, stacked, actions)
     } else {
       Column(Modifier.fillMaxWidth()) {
-        LayerSelector(
-          layer,
-          actions.onSelectLayer,
-          Modifier.padding(end = 8.dp),
-          vertical = width < LAYER_SEGMENTS_MIN_WIDTH * fontScale,
-        )
+        LayerSelector(layer, actions.onSelectLayer, Modifier.padding(end = 8.dp))
         Row(
           Modifier
             .fillMaxWidth()
@@ -860,6 +890,68 @@ private fun LayerControls(
           Switch(checked = stacked, onCheckedChange = null, modifier = Modifier.padding(end = 8.dp))
         }
       }
+    }
+  }
+}
+
+/**
+ * One full-width button, "Layer: Latin script", that opens the three layers as radio rows and the
+ * "one under another" switch, each row at least 48 dp high. A screen reader hears the button's
+ * text and that it opens a menu.
+ */
+@Composable
+private fun LayerMenu(
+  layer: OtaLayer,
+  stacked: Boolean,
+  actions: OttomanReadingActions,
+) {
+  var open by remember { mutableStateOf(false) }
+  Box(Modifier.fillMaxWidth()) {
+    OutlinedButton(
+      onClick = { open = true },
+      modifier = Modifier.fillMaxWidth().heightIn(min = MIN_TOUCH_TARGET).testTag("ota-layer-menu"),
+    ) {
+      Text(
+        stringResource(R.string.ota_layer_menu, otaLayerLabel(layer)),
+        style = MaterialTheme.typography.bodyLarge,
+        modifier = Modifier.weight(1f),
+      )
+      Icon(Icons.Default.ArrowDropDown, contentDescription = null)
+    }
+    DropdownMenu(expanded = open, onDismissRequest = { open = false }, modifier = Modifier.selectableGroup()) {
+      OtaLayer.entries.forEachIndexed { index, item ->
+        val spoken = stringResource(R.string.ota_layer_a11y, otaLayerLabel(item), index + 1)
+        DropdownMenuItem(
+          text = { Text(otaLayerLabel(item), style = MaterialTheme.typography.bodyLarge) },
+          leadingIcon = { RadioButton(selected = item == layer, onClick = null) },
+          onClick = {
+            open = false
+            actions.onSelectLayer(item)
+          },
+          modifier =
+            Modifier
+              .heightIn(min = MIN_TOUCH_TARGET)
+              .semantics {
+                contentDescription = spoken
+                selected = item == layer
+              }.testTag("ota-layer-${item.name}"),
+        )
+      }
+      HorizontalDivider()
+      DropdownMenuItem(
+        text = { Text(stringResource(R.string.ota_stacked), style = MaterialTheme.typography.bodyLarge) },
+        leadingIcon = { Icon(Icons.Default.Menu, contentDescription = null) },
+        trailingIcon = { Switch(checked = stacked, onCheckedChange = null) },
+        onClick = {
+          open = false
+          actions.onStacked(!stacked)
+        },
+        modifier =
+          Modifier
+            .heightIn(min = MIN_TOUCH_TARGET)
+            .semantics { toggleableState = ToggleableState(stacked) }
+            .testTag("ota-stacked-row"),
+      )
     }
   }
 }
@@ -916,25 +1008,92 @@ private class OttomanLayerActions(
 )
 
 /**
- * The notes of a page of an Ottoman book: the gate note with "Metin katmanını kullan" when the
+ * The notes of a page of an Ottoman book: the dictionary [packCard] when given, the gate note with
+ * "Metin katmanını kullan" when the
  * page's text layer was rejected (without the action when the layer has no letter to show), the
  * note with "Görüntüden oku" when a rejected layer is shown by the book's choice, a note that a
  * rejected layer shown for any other reason is unreliable, the note with "Metin katmanından oku"
  * on a page recognized again at the user's request, and the summary of a recognized page. The
  * text layer choice covers the whole book, so it is confirmed in a dialog that says how to undo it.
+ * A page read without the Ottoman printed-page recognizer says its reading quality is low, and a
+ * machine-read page or the text layer of a scanned book asks the reader to check it.
+ *
+ * While [folded], the notes are one row naming how many there are; the summary line stays in view.
  */
 @Composable
 private fun OttomanPageNotes(
   ota: OtaPageInfo,
   actions: OttomanLayerActions,
   guesses: Int = 0,
+  folded: Boolean = false,
+  onFolded: (Boolean) -> Unit = {},
+  packCard: (@Composable () -> Unit)? = null,
 ) {
   var confirm by rememberSaveable { mutableStateOf(false) }
+  val count =
+    listOf(
+      packCard != null,
+      ota.gateRejected,
+      ota.layerKept,
+      ota.layerUntrusted,
+      ota.readOnRequest,
+      ota.unmatchedFixes > 0,
+      ota.machineRead,
+      ota.fallbackRecognizer,
+    ).count { it }
   Column(Modifier.fillMaxWidth()) {
+    if (count > 0) NotesFold(count, folded, onFolded)
+    if (count > 0 && !folded) PageNoteList(ota, actions, packCard) { confirm = true }
+    if (ota.recognized) {
+      // A page without a Latin layer has no reading guesses; only the marked words are counted.
+      OttomanPageSummary(
+        checks = ota.checkWords,
+        guesses = guesses,
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp).testTag("pane-ota-summary"),
+      )
+    }
+  }
+  if (confirm) {
+    AlertDialog(
+      onDismissRequest = { confirm = false },
+      title = { Text(stringResource(R.string.ota_use_text_layer_title)) },
+      text = { Text(stringResource(R.string.ota_use_text_layer_message)) },
+      confirmButton = {
+        TextButton(
+          onClick = {
+            confirm = false
+            actions.onUseTextLayer()
+          },
+          modifier = Modifier.testTag("pane-use-text-layer-confirm").touchTarget(),
+        ) { Text(stringResource(R.string.ota_use_text_layer)) }
+      },
+      dismissButton = {
+        TextButton(onClick = { confirm = false }, modifier = Modifier.testTag("pane-use-text-layer-cancel").touchTarget()) {
+          Text(stringResource(R.string.common_cancel))
+        }
+      },
+      modifier = Modifier.testTag("pane-use-text-layer-dialog"),
+    )
+  }
+}
+
+/** The notes of [OttomanPageNotes] one under another; [onAskUseTextLayer] opens its confirmation. */
+@Composable
+private fun PageNoteList(
+  ota: OtaPageInfo,
+  actions: OttomanLayerActions,
+  packCard: (@Composable () -> Unit)?,
+  onAskUseTextLayer: () -> Unit,
+) {
+  Column(Modifier.fillMaxWidth()) {
+    packCard?.invoke()
+    if (ota.fallbackRecognizer) {
+      Banner(stringResource(R.string.ota_fallback_recognizer_note), Modifier.testTag("pane-ota-fallback-recognizer"))
+    }
     if (ota.gateRejected) {
       if (ota.layerUsable) {
         Banner(stringResource(R.string.ota_gate_note), Modifier.testTag("pane-ota-gate")) {
-          TextButton(onClick = { confirm = true }, modifier = Modifier.testTag("pane-use-text-layer").touchTarget()) {
+          TextButton(onClick = onAskUseTextLayer, modifier = Modifier.testTag("pane-use-text-layer").touchTarget()) {
             Text(stringResource(R.string.ota_use_text_layer))
           }
         }
@@ -969,36 +1128,52 @@ private fun OttomanPageNotes(
     if (ota.machineRead) {
       Banner(stringResource(R.string.ota_machine_read_note), Modifier.testTag("pane-ota-machine-read"))
     }
-    if (ota.recognized) {
-      // A page without a Latin layer has no reading guesses; only the marked words are counted.
-      OttomanPageSummary(
-        checks = ota.checkWords,
-        guesses = guesses,
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp).testTag("pane-ota-summary"),
+  }
+}
+
+/**
+ * The row that folds or opens the notes of an Ottoman page: an info mark, how many notes the page
+ * has and "Show" or "Hide". The whole row is one 48 dp button; a screen reader hears the count and
+ * whether the notes are shown.
+ */
+@Composable
+private fun NotesFold(
+  count: Int,
+  folded: Boolean,
+  onFolded: (Boolean) -> Unit,
+) {
+  val label = pluralStringResource(R.plurals.ota_notes_count, count, count)
+  val state = stringResource(if (folded) R.string.ota_notes_folded_state else R.string.ota_notes_open_state)
+  Surface(color = MaterialTheme.colorScheme.secondaryContainer, modifier = Modifier.fillMaxWidth()) {
+    Row(
+      Modifier
+        .fillMaxWidth()
+        .heightIn(min = MIN_TOUCH_TARGET)
+        .clickable(role = Role.Button, onClickLabel = stringResource(if (folded) R.string.ota_notes_show else R.string.ota_notes_hide)) {
+          onFolded(!folded)
+        }.semantics { stateDescription = state }
+        .padding(start = 16.dp, end = 8.dp, top = 4.dp, bottom = 4.dp)
+        .testTag("pane-ota-notes-toggle"),
+      verticalAlignment = Alignment.CenterVertically,
+    ) {
+      Icon(Icons.Default.Info, contentDescription = null, tint = MaterialTheme.colorScheme.onSecondaryContainer)
+      Text(
+        label,
+        style = MaterialTheme.typography.bodyMedium,
+        color = MaterialTheme.colorScheme.onSecondaryContainer,
+        modifier = Modifier.weight(1f).padding(horizontal = 12.dp),
+      )
+      Text(
+        stringResource(if (folded) R.string.ota_notes_show else R.string.ota_notes_hide),
+        style = MaterialTheme.typography.labelLarge,
+        color = MaterialTheme.colorScheme.primary,
+      )
+      Icon(
+        if (folded) Icons.Default.KeyboardArrowDown else Icons.Default.KeyboardArrowUp,
+        contentDescription = null,
+        tint = MaterialTheme.colorScheme.primary,
       )
     }
-  }
-  if (confirm) {
-    AlertDialog(
-      onDismissRequest = { confirm = false },
-      title = { Text(stringResource(R.string.ota_use_text_layer_title)) },
-      text = { Text(stringResource(R.string.ota_use_text_layer_message)) },
-      confirmButton = {
-        TextButton(
-          onClick = {
-            confirm = false
-            actions.onUseTextLayer()
-          },
-          modifier = Modifier.testTag("pane-use-text-layer-confirm").touchTarget(),
-        ) { Text(stringResource(R.string.ota_use_text_layer)) }
-      },
-      dismissButton = {
-        TextButton(onClick = { confirm = false }, modifier = Modifier.testTag("pane-use-text-layer-cancel").touchTarget()) {
-          Text(stringResource(R.string.common_cancel))
-        }
-      },
-      modifier = Modifier.testTag("pane-use-text-layer-dialog"),
-    )
   }
 }
 

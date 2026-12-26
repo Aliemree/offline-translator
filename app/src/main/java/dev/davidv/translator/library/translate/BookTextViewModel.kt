@@ -95,6 +95,7 @@ class BookTextViewModel(
   private val quoteKind: (String) -> QuoteKind = { QuoteKind.NONE },
   private val ottoman: OttomanPane? = null,
   private val ottomanPreferences: OttomanPreferences? = null,
+  private val madeByScanner: suspend () -> Boolean = { false },
 ) : ViewModel() {
   /** Why the language phase stopped without a usable language. */
   private sealed interface LanguageProblem {
@@ -133,6 +134,11 @@ class BookTextViewModel(
 
   /** True when the pane shows every Ottoman sentence in its three layers one under another. */
   val otaStacked: StateFlow<Boolean> = _otaStacked.asStateFlow()
+
+  private val _otaNotesFolded = MutableStateFlow(true)
+
+  /** True while the notes of an Ottoman page are folded into one row; the choice holds for every book. */
+  val otaNotesFolded: StateFlow<Boolean> = _otaNotesFolded.asStateFlow()
 
   private val _otaFontScale = MutableStateFlow(OttomanPreferences.DEFAULT_FONT_SCALE)
 
@@ -217,6 +223,7 @@ class BookTextViewModel(
           _otaStacked.value = prefs.second
           _otaFontScale.value = prefs.third
         }
+        ottomanPreferences?.let { p -> _otaNotesFolded.value = withContext(ioDispatcher) { p.notesFolded } }
       }
       // A lexicon pack installed or removed changes every reading: kept pages are read again.
       viewModelScope.launch {
@@ -355,6 +362,13 @@ class BookTextViewModel(
     viewModelScope.launch { withContext(ioDispatcher) { prefs.stacked = stacked } }
   }
 
+  /** Folds the notes of every Ottoman page into one row, or opens them; the choice holds for every book. */
+  fun setOtaNotesFolded(folded: Boolean) {
+    _otaNotesFolded.value = folded
+    val prefs = ottomanPreferences ?: return
+    viewModelScope.launch { withContext(ioDispatcher) { prefs.notesFolded = folded } }
+  }
+
   /**
    * What the meaning card shows for word [token] of sentence [segmentId]: the records of the word
    * as written or of the record its reading used, that the word is not in the lexicon (and whether
@@ -436,9 +450,13 @@ class BookTextViewModel(
 
   private fun otaSentence(segmentId: String) = otaView(segmentId)?.layers
 
+  /**
+   * Drops the kept pages and reads the pane page again. The page on screen stays until its new
+   * reading is ready, so the pane does not jump back to its top after a correction.
+   */
   private fun rereadOttomanPages() {
     cache.clear()
-    replan()
+    replan(keepShown = true)
   }
 
   /** Prepares the shown page again, or resolves the language again when that failed. */
@@ -757,9 +775,10 @@ class BookTextViewModel(
     updateSelection()
   }
 
-  private fun replan() {
+  private fun replan(keepShown: Boolean = false) {
     planJob?.cancel()
-    showCurrent()
+    val shown = _pane.value
+    if (!(keepShown && shown is PaneState.Ready && shown.pageIndex == _panePage.value)) showCurrent()
     if (!paneShown()) return
     val book = language ?: return
     val code = book.code ?: return
@@ -921,6 +940,7 @@ class BookTextViewModel(
     val rejected = page.gate?.passed == false
     val shownRejected = !recognized && rejected
     val layerKept = shownRejected && !page.ocrRecommended && trustsLayer()
+    val kraken = page.ocrModel == OttomanPageOcr.OCR_MODEL_PREFIX + OttomanPacks.KRAKEN_ID
     return OtaPageInfo(
       recognized = recognized,
       checkWords = if (recognized) shown.sumOf { it.ota?.originalMarks?.size ?: 0 } else 0,
@@ -929,9 +949,25 @@ class BookTextViewModel(
       layerUsable = page.gate?.emptyLayer != true,
       layerUntrusted = shownRejected && !layerKept,
       readOnRequest = recognized && page.readOnRequest && !rejected,
-      machineRead = recognized && page.ocrModel == OttomanPageOcr.OCR_MODEL_PREFIX + OttomanPacks.KRAKEN_ID,
+      machineRead = (recognized && kraken) || (!recognized && scannerMade()),
+      fallbackRecognizer = recognized && !kraken,
     )
   }
+
+  /** Whether the app's scanner made this book, so its text layer is the app's own recognition. */
+  private suspend fun scannerMade(): Boolean {
+    scannerMade?.let { return it }
+    return try {
+      withContext(ioDispatcher) { madeByScanner() }.also { scannerMade = it }
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      Log.w(TAG, "Book origin could not be read", e)
+      false
+    }
+  }
+
+  private var scannerMade: Boolean? = null
 
   private suspend fun trustsLayer(): Boolean {
     trustChoice?.let { return it }
