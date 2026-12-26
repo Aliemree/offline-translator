@@ -20,6 +20,8 @@ package dev.davidv.translator
 import android.util.Log
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.IOException
@@ -27,6 +29,7 @@ import java.io.InputStream
 import java.net.URL
 import java.security.DigestInputStream
 import java.security.MessageDigest
+import java.util.concurrent.ConcurrentHashMap
 import java.util.zip.GZIPInputStream
 import kotlin.math.max
 
@@ -39,6 +42,9 @@ internal const val CONNECT_TIMEOUT_MS = 30_000
 
 /** Longest wait for the next bytes of a download, in milliseconds. */
 internal const val READ_TIMEOUT_MS = 60_000
+
+/** One lock per target file, shared by every [PackDownloader] of the process. */
+private val targetLocks = ConcurrentHashMap<String, Mutex>()
 
 // Parallel downloads create shared staging parents at the same moment, and File.mkdirs on Android 6
 // gives up when another thread wins that race, leaving the leaf uncreated.
@@ -89,6 +95,20 @@ class PackDownloader internal constructor(
   ): Long =
     withContext(Dispatchers.IO) {
       target.parentFile?.let(::ensureDirectory)
+      // Downloads with different ids can fetch the same file (an OCR repair and the OCR quality
+      // pack); they run one after the other, so one never truncates the temporary file another is
+      // writing and then installs it.
+      targetLocks.computeIfAbsent(target.canonicalPath) { Mutex() }.withLock { downloadUnlocked(url, target, gunzip, expectedBytes, onProgress) }
+    }
+
+  private suspend fun downloadUnlocked(
+    url: String,
+    target: File,
+    gunzip: Boolean,
+    expectedBytes: Long,
+    onProgress: (Long) -> Unit,
+  ): Long =
+    withContext(Dispatchers.IO) {
       val tempFile = File(target.parentFile, "${target.name}.tmp")
       try {
         val digest = MessageDigest.getInstance("SHA-256")
