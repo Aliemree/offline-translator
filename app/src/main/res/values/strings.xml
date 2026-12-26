@@ -728,6 +728,7 @@
         <item quantity="other">%1$d quotations in Arabic script were not read aloud</item>
     </plurals>
     <string name="narration_error_translation">This page couldn\'t be translated.</string>
+    <string name="narration_error_ottoman_reading">The Ottoman reading of this page couldn\'t be prepared.</string>
     <string name="narration_error_repeated">Narration stopped: several sentences in a row couldn\'t be read.</string>
     <string name="narration_retry">Retry</string>
     <string name="narration_auto_page">Turn pages automatically</string>
@@ -736,6 +737,7 @@
     <string name="narration_note_page_skipped">Page %1$d was skipped: %2$s</string>
     <string name="narration_reason_missing_pack">a language pack isn\'t installed.</string>
     <string name="narration_reason_translation">it couldn\'t be translated.</string>
+    <string name="narration_reason_ottoman_reading">its Ottoman reading couldn\'t be prepared.</string>
     <string name="narration_error_page">Narration stopped on page %1$d: %2$s</string>
     <string name="narration_error_missing_pack">A pack is needed to read on.</string>
     <string name="narration_error_audio">Narration stopped: the sound output failed.</string>

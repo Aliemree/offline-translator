@@ -28,8 +28,10 @@ import dev.davidv.translator.library.translate.TranslationStatus
  * a sentence left with nothing to say (every word unreadable) with [SkipReason.TRANSLATION], and
  * circumflexes are folded for the voice only ([TurkishSpeechNormalizer.foldCircumflex]). The
  * sentence keeps the id and boxes of its source sentence, so the page and the pane highlight the
- * Arabic-script original. Without [ottoman], or when its engine cannot run, the page fails with
- * [TranslationFailedException] rather than reading Arabic script.
+ * Arabic-script original. A sentence without an Ottoman reading (mostly Latin text) is read as
+ * written without its Arabic-script words, which are reported as [SkipReason.QUOTE]. Without
+ * [ottoman], or when its engine cannot run, the page fails with [OttomanReadingFailedException]
+ * rather than reading Arabic script.
  */
 class NarrationScript(
   private val text: BookTextAccess,
@@ -81,9 +83,9 @@ class NarrationScript(
     layer: OtaLayer,
     trustedPages: Set<Int>,
   ): PageScript {
-    val reader = ottoman ?: throw TranslationFailedException("no Ottoman reader")
-    val spoken = reader.sentences(own, window, layer) ?: throw TranslationFailedException("Ottoman engine cannot run")
-    if (spoken.size != own.size) throw TranslationFailedException("got ${spoken.size} Ottoman sentences for ${own.size} segments")
+    val reader = ottoman ?: throw OttomanReadingFailedException("no Ottoman reader")
+    val spoken = reader.sentences(own, window, layer) ?: throw OttomanReadingFailedException("Ottoman engine cannot run")
+    if (spoken.size != own.size) throw OttomanReadingFailedException("got ${spoken.size} Ottoman sentences for ${own.size} segments")
     val items = ArrayList<NarrationItem>(own.size)
     val skipped = ArrayList<SkippedSegment>()
     own.forEachIndexed { i, segment ->
@@ -94,7 +96,11 @@ class NarrationScript(
       }
       val written = (sentence as? OtaSpoken.Text)?.text ?: OttomanSpeech.withoutArabicScript(segment.text)
       // Arabic script left out of a spoken sentence is a quotation part the listener does not hear.
-      val droppedQuote = (sentence as? OtaSpoken.Text)?.droppedQuote == true
+      val droppedQuote =
+        when (sentence) {
+          is OtaSpoken.Text -> sentence.droppedQuote
+          else -> OttomanSpeech.hasArabicLetter(segment.text)
+        }
       val said = normalize(TurkishSpeechNormalizer.foldCircumflex(written))
       if (isSpeakable(said)) {
         items += item(segment, said, trustedPages)
@@ -121,3 +127,8 @@ class NarrationScript(
     spans = segment.pageSpans.filter { it.pageIndex in trustedPages },
   )
 }
+
+/** The Ottoman reading of a page could not be made: no transliteration engine ran for it. */
+class OttomanReadingFailedException(
+  message: String,
+) : Exception(message)

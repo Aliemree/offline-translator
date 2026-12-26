@@ -133,6 +133,7 @@ interface NarrationPages {
    * @throws dev.davidv.translator.library.text.PageExtractionException when the page cannot be read.
    * @throws dev.davidv.translator.library.text.TranslationFailedException when no sentence of the
    *   page could be translated, or the translations do not match the page's sentences.
+   * @throws OttomanReadingFailedException when the Ottoman reading of the page cannot be made.
    */
   suspend fun page(
     pageIndex: Int,
@@ -178,6 +179,14 @@ sealed interface NarrationError {
 
   /** No sentence of page [pageIndex] could be translated. */
   data class TranslationFailed(
+    val pageIndex: Int,
+  ) : NarrationError
+
+  /**
+   * The Ottoman reading of page [pageIndex] could not be made (no transliteration engine ran), so
+   * nothing of it is spoken; nothing is translated in an Ottoman book.
+   */
+  data class OttomanReadingFailed(
     val pageIndex: Int,
   ) : NarrationError
 

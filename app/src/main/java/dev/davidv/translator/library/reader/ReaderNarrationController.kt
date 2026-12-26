@@ -451,6 +451,7 @@ class ReaderNarrationController(
   private fun failedPageStart(): NarrationStart? =
     when (val error = ports.state.value.takeIf { it.bookId == bookId }?.snapshot?.error) {
       is NarrationError.TranslationFailed -> NarrationStart(error.pageIndex, null)
+      is NarrationError.OttomanReadingFailed -> NarrationStart(error.pageIndex, null)
       is NarrationError.PageUnreadable -> NarrationStart(error.pageIndex, null)
       else -> null
     }

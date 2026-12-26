@@ -65,7 +65,6 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import uniffi.bindings.OtaSource
-import uniffi.bindings.classifySentence
 import java.util.Collections
 
 /**
@@ -304,9 +303,8 @@ class OttomanNarrationTest {
   ): Map<String, String> =
     runBlocking {
       val source = NarrationSourceResolver.resolve(BookLanguage(AppLanguages.OTTOMAN, false), mode)!!
-      val reader = OttomanPipelineText(app.ottomanLayers, app.ottomanFixes, { OtaLayer.MODERN }, { classifySentence(it) })
       val pageCount = app.library.book(bookId)!!.pageCount
-      val page = NarrationScript(app.bookText.access(bookId), pageCount, source, ottoman = reader.narration(bookId)).page(0, 0)
+      val page = NarrationScript(app.bookText.access(bookId), pageCount, source, ottoman = app.ottomanPipeline.narration(bookId)).page(0, 0)
       (page as PageScript.Items).items.associate { it.segmentId to it.spokenText }
     }
 

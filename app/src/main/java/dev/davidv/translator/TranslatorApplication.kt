@@ -134,6 +134,13 @@ class TranslatorApplication :
   lateinit var narration: NarrationSession
   lateinit var scanRepository: ScanRepository
 
+  /**
+   * The one Ottoman text pipeline the pane and narration share, so both read the same cache and the
+   * user's corrections.
+   */
+  lateinit var ottomanPipeline: OttomanPipelineText
+    private set
+
   /** Replaces the native scan engine for calls made after it is set; for instrumented tests. */
   @VisibleForTesting
   var scanEngineOverride: ScanEngine? = null
@@ -594,7 +601,7 @@ class TranslatorApplication :
     // One Ottoman text pipeline for the pane and narration, so both share its cache and the user's
     // corrections. [OttomanPipelineText.layerOf] is the pane's layer of a book; narration passes the
     // layer it reads (Settings > Osmanlıca) itself and never reads layerOf.
-    val ottomanPipeline =
+    ottomanPipeline =
       OttomanPipelineText(
         layers = ottomanLayers,
         fixes = ottomanFixes,

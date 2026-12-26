@@ -1084,3 +1084,11 @@ Bozuk sayfaların %100'ü OCR'a gitti (hedef ≥ %90); sağlam sayfaların %0'ı
 - Katman değişimi testi artık konuşulan metni denetler: değişimden sonraki cümleler Latin katmandan gelir. Oturum mutasyonu (kaynak hep Günümüz) testi kırmızı yaptı.
 - Testler (ölçüldü): narration + ottoman + VoiceSettingsModelTest + BookTextViewModelTest + BookLanguageResolverTest 542/0 (1 atlandı); mutasyon: alıntı sayımı ve boş işaret silme kırmızı. Emülatör 5556: `OttomanNarrationTest` 4/4, `OttomanModernLayerTest` + `OttomanOriginalLayerTest` + `OttomanLatinLayerTest` ile toplam 33/33. T17'den kalan "anlatım satırı gizli" beklentisi T18 ile bozulmuştu; test satırı seçip ayarı denetleyecek şekilde güncellendi.
 - Açık (değişmedi): TalkBack, telefon yatay, yazı 2,0, uyku zamanlayıcısı/kilit ekranı ve fiziksel cihaz turu; â/î/û katlamasının seslerle dinlenmesi; paket yokken kural okunuşları sapması denetleyici kararı bekliyor.
+
+### Osmanlıca Task 18 düzeltme turu 2 (Mac birim/Robolectric + emülatör 5556; cihaz değil; push yok)
+
+- Düzeltildi: Osmanlıca okunuşu hazırlanamayan sayfa "Bu sayfa çevrilemedi." yerine "Bu sayfanın Osmanlıca okunuşu hazırlanamadı." der (yeni `NarrationError.OttomanReadingFailed`).
+- Düzeltildi: okunuşu olmayan (çoğu Latin harfli) cümleden atılan Arap harfli kelimeler çubukta "alıntı okunmadı" diye sayılır. Konuşulan metinde ZWNJ/ZWJ ve boş kalan düz tırnak kalmaz.
+- `OttomanNarrationTest` uygulamanın tek Osmanlıca boru hattını kullanır. Test PDF bildiriminde `ota_quote.pdf` metninin kaynağı ayrı yazılır.
+- Testler (ölçüldü, Mac): narration + ottoman + reader birim/Robolectric 627/0; 3 yeni/değişen test, düzeltme geri alınınca 3'ü de kırmızı. androidTest derlendi; ktlint 0. Emülatör 5556: `OttomanNarrationTest` 4/4. Paylaşılan ağaçta derlendi (başka hatların commit edilmemiş işi vardı).
+- Açık (değişmedi): paket yokken kural okunuşları sapması denetleyici/kullanıcı kararı bekliyor; TalkBack, telefon yatay, yazı 2,0, uyku zamanlayıcısı/kilit ekranı, gerçek alıntılı sayfa ve Tab A9 turu son elle turda (Task 21 / Bitiş).

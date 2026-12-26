@@ -1185,6 +1185,7 @@ class NarrationEngine(
     when (val cause = failure.cause) {
       is MissingPackException -> NarrationError.MissingPack(cause.kind, cause.sourceLanguage)
       is TranslationFailedException -> NarrationError.TranslationFailed(failure.pageIndex)
+      is OttomanReadingFailedException -> NarrationError.OttomanReadingFailed(failure.pageIndex)
       is PageExtractionException -> NarrationError.PageUnreadable(failure.pageIndex, cause.reason)
       else -> NarrationError.PageUnreadable(failure.pageIndex, FailureReason.INTERNAL)
     }

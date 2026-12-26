@@ -458,6 +458,7 @@ private fun ErrorLine(
           stringResource(R.string.narration_error_missing_pack)
         }
       is NarrationError.TranslationFailed -> stringResource(R.string.narration_error_translation)
+      is NarrationError.OttomanReadingFailed -> stringResource(R.string.narration_error_ottoman_reading)
       is NarrationError.PageUnreadable ->
         stringResource(R.string.narration_error_page, error.pageIndex + 1, stringResource(failureReasonText(error.reason)))
       NarrationError.RepeatedSynthesisFailure -> stringResource(R.string.narration_error_repeated)
@@ -566,6 +567,7 @@ private fun skipReasonText(reason: NarrationError): String =
   when (reason) {
     is NarrationError.MissingPack -> stringResource(R.string.narration_reason_missing_pack)
     is NarrationError.TranslationFailed -> stringResource(R.string.narration_reason_translation)
+    is NarrationError.OttomanReadingFailed -> stringResource(R.string.narration_reason_ottoman_reading)
     is NarrationError.PageUnreadable -> stringResource(failureReasonText(reason.reason))
     else -> stringResource(R.string.pane_failure_internal)
   }

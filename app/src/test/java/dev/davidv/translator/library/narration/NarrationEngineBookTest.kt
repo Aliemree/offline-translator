@@ -173,6 +173,18 @@ class NarrationEngineBookTest {
     }
 
   @Test
+  fun ottomanReadingFailureIsNotReportedAsATranslationFailure() =
+    runTest {
+      val rig = Rig(this, List(3) { List(2) { 1000L } })
+      rig.pages.failures = mapOf(1 to OttomanReadingFailedException("Ottoman engine cannot run"))
+      rig.engine.start(NarrationStart(0, null))
+      advanceTimeBy(6000)
+      runCurrent()
+
+      assertEquals(listOf(NarrationNote.PageSkipped(1, NarrationError.OttomanReadingFailed(1))), rig.engine.state.value.notes)
+    }
+
+  @Test
   fun threeFailedPagesInARowStopAfterCurrentAudio() =
     runTest {
       val rig = Rig(this, List(5) { List(3) { 1000L } })

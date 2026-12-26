@@ -687,6 +687,7 @@
         <item quantity="other">%1$d alıntı Arap harfli olduğu için sesli okunmadı</item>
     </plurals>
     <string name="narration_error_translation">Bu sayfa çevrilemedi.</string>
+    <string name="narration_error_ottoman_reading">Bu sayfanın Osmanlıca okunuşu hazırlanamadı.</string>
     <string name="narration_error_repeated">Seslendirme durdu: art arda okunamayan cümleler var.</string>
     <string name="narration_retry">Yeniden dene</string>
     <string name="narration_auto_page">Sayfaları kendiliğinden çevir</string>
@@ -695,6 +696,7 @@
     <string name="narration_note_page_skipped">Sayfa %1$d atlandı: %2$s</string>
     <string name="narration_reason_missing_pack">dil paketi yüklü değil.</string>
     <string name="narration_reason_translation">çevrilemedi.</string>
+    <string name="narration_reason_ottoman_reading">Osmanlıca okunuşu hazırlanamadı.</string>
     <string name="narration_error_page">Seslendirme sayfa %1$d üzerinde durdu: %2$s</string>
     <string name="narration_error_missing_pack">Okumaya devam etmek için bir paket gerekiyor.</string>
     <string name="narration_error_audio">Seslendirme durdu: ses çıkışı çalışmadı.</string>

@@ -17,6 +17,7 @@
     "sha256": "ab391c4147d054c48976e98322ad0eefe1427aa0e0502a12a4c75d80a70cfcd7"
   },
   "texts": {
+    "appliesTo": "every PDF except ota_quote.pdf (see textsPerPdf)",
     "file": "tools/eval/ota/texts_pd_ota.txt",
     "sha256": "7c144f54f37a639203567fa4416db2aaea8062158febfc0a2b43822ec285aaf4",
     "groups": [
@@ -42,9 +43,16 @@
       }
     ]
   },
+  "textsPerPdf": {
+    "ota_quote.pdf": {
+      "file": "tools/eval/ota/texts_quote_ota.txt",
+      "sha256": "66f94cff431303eb95f41231f4999a43a4e6535b29349879ef021665c3d8ccc3",
+      "label": "agent-written test lines; the Arabic line is a public-domain maxim; insan doğrulaması yok"
+    }
+  },
   "regenerate": "tools/eval/ota/make_synth_pdf.py --out DIR --pages 1 (ota_visual_forms.pdf and the duplicate .gt.txt files left out); ota_hidden_layer.pdf: pypdf PdfWriter(clone_from=ota_scanned.pdf), page 1 merge_page(ota_digital.pdf page 1); ota_broken_latin_head.pdf: make_synth_pdf.py --pages 3, then each page of ota_broken_tounicode.pdf merge_page(a reportlab page with Helvetica 9 pt centred 24 pt below the top)",
   "licence": {
-    "text": "public domain law texts (Wikisource transcriptions, links in texts.groups)",
+    "text": "public domain law texts (Wikisource transcriptions, links in texts.groups); ota_quote.pdf instead holds agent-written test lines around a public-domain Arabic maxim (textsPerPdf)",
     "font": "Amiri, SIL Open Font License 1.1; an embedded subset in the PDFs"
   }
 }

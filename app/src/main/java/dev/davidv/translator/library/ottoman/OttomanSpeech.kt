@@ -39,13 +39,24 @@ fun interface OttomanNarrationText {
 
 object OttomanSpeech {
   // Arabic, Arabic Supplement, Arabic Extended-A and the presentation forms: letters no Turkish
-  // voice reads, so they never reach the synthesizer.
-  private val arabicScript = Regex("[\\u0600-\\u06FF\\u0750-\\u077F\\u08A0-\\u08FF\\uFB50-\\uFDFF\\uFE70-\\uFEFF]+")
+  // voice reads, so they never reach the synthesizer. The zero-width joiners (U+200C, U+200D) of
+  // Ottoman print go with them; they are not whitespace, so space tidying would keep them.
+  private val arabicScript = Regex("[\\u0600-\\u06FF\\u0750-\\u077F\\u08A0-\\u08FF\\uFB50-\\uFDFF\\uFE70-\\uFEFF\\u200C\\u200D]+")
+
+  // Stands in for removed Arabic script until the empty pairs around it are dropped.
+  private const val REMOVED = '\u0000'
   private val spaces = Regex("""\s{2,}""")
   private val spaceBeforePunctuation = Regex("""\s+(?=[,.;:!?…)\]»])""")
 
   // Quotation marks and brackets left with nothing between them once their Arabic script is gone.
-  private val emptyPair = Regex("""«\s*»|“\s*”|\(\s*\)|\[\s*]""")
+  // Each pair must have held removed script, so a closing and an opening straight quote of two
+  // separate quotations are never taken for one empty pair.
+  private val emptyPair =
+    Regex(
+      listOf("«" to "»", "“" to "”", "\"" to "\"", "(" to ")", "[" to "]").joinToString("|") { (open, close) ->
+        Regex.escape(open) + "[\\s\u0000]*\u0000[\\s\u0000]*" + Regex.escape(close)
+      },
+    )
 
   /**
    * [sentence] as narration speaks it in [layer]. A sentence the engine copied as an Arabic or
@@ -84,14 +95,16 @@ object OttomanSpeech {
     return OtaSpoken.Text(withoutArabicScript(kept), droppedQuote = hasArabicLetter(kept))
   }
 
-  private fun hasArabicLetter(text: String) = arabicScript.findAll(text).any { match -> match.value.any(Char::isLetter) }
+  /** True when [text] holds an Arabic-script letter, which narration leaves out and reports. */
+  fun hasArabicLetter(text: String) = arabicScript.findAll(text).any { match -> match.value.any(Char::isLetter) }
 
   /**
    * [text] with every Arabic-script letter removed, the quotation marks and brackets left empty
    * by it dropped, and the spaces left behind tidied.
    */
   fun withoutArabicScript(text: String): String {
-    val removed = emptyPair.replace(arabicScript.replace(text, " "), " ")
+    val marked = arabicScript.replace(text, " $REMOVED ")
+    val removed = emptyPair.replace(marked, " ").replace(REMOVED, ' ')
     return spaceBeforePunctuation.replace(spaces.replace(removed, " "), "").trim()
   }
 }

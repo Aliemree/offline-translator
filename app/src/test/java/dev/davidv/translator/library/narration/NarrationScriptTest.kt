@@ -443,7 +443,7 @@ class NarrationScriptTest {
   fun ottomanEngineUnavailableFailsThePageWithoutArabic() {
     val reader = FakeOttoman(ottomanAnswers).apply { unavailable = true }
     for (ottoman in listOf(reader, null)) {
-      assertThrowsTranslationFailed {
+      assertThrowsOttomanReadingFailed {
         NarrationScript(FakeAccess(ottomanPage), 3, ottomanModern, ottoman = ottoman).page(0, 0)
       }
     }
@@ -463,21 +463,24 @@ class NarrationScriptTest {
     }
 
   @Test
-  fun ottomanSentenceWithoutOriginalLosesArabicScript() =
+  fun ottomanSentenceWithoutOriginalLosesArabicScriptAndReportsIt() =
     runBlocking {
-      val access = FakeAccess(mapOf(0 to listOf(segment(0, 0, "Paris'de بو basıldı."))))
+      // A mostly Latin sentence has no Ottoman reading; its Arabic-script words are not spoken,
+      // and the listener is told a part was left out.
+      val access = FakeAccess(mapOf(0 to listOf(segment(0, 0, "Paris'de بو basıldı."), segment(0, 1, "Paris'de basıldı."))))
       val reader = FakeOttoman { _, _ -> null }
-      val item = items(NarrationScript(access, 3, ottomanLatin, ottoman = reader).page(0, 0)).items.single()
+      val page = items(NarrationScript(access, 3, ottomanLatin, ottoman = reader).page(0, 0))
 
-      assertEquals("Paris'de basıldı.", item.spokenText)
+      assertEquals(listOf("Paris'de basıldı.", "Paris'de basıldı."), page.items.map { it.spokenText })
+      assertEquals(listOf(SkippedSegment("p0:s0", 0, SkipReason.QUOTE)), page.skipped)
     }
 
-  private fun assertThrowsTranslationFailed(block: suspend () -> Unit) {
+  private fun assertThrowsOttomanReadingFailed(block: suspend () -> Unit) {
     try {
       runBlocking { block() }
-    } catch (e: TranslationFailedException) {
+    } catch (e: OttomanReadingFailedException) {
       return
     }
-    throw AssertionError("expected TranslationFailedException")
+    throw AssertionError("expected OttomanReadingFailedException")
   }
 }

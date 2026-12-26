@@ -109,6 +109,16 @@ class OttomanSpeechTest {
   }
 
   @Test
+  fun joinersAndEmptyStraightQuotesAreNotLeftBehind() {
+    // U+200C (ZWNJ) is common in Ottoman print and is not a space; nothing of it reaches the voice.
+    assertEquals("Bu kitap", OttomanSpeech.withoutArabicScript("Bu \u200C kitap"))
+    assertEquals("Bu kitap", OttomanSpeech.withoutArabicScript("Bu قاعده\u200C kitap"))
+    assertEquals("Bu kitap", OttomanSpeech.withoutArabicScript("Bu \"قاعده\u200D\" kitap"))
+    assertEquals("Bu \"kitap\" der.", OttomanSpeech.withoutArabicScript("Bu \"kitap\" der."))
+    assertEquals("\"Bir\" \"iki\"", OttomanSpeech.withoutArabicScript("\"Bir\" \"iki\""))
+  }
+
+  @Test
   fun quotationInsideASentenceIsLeftOutAndMarked() {
     val s =
       sentence(
