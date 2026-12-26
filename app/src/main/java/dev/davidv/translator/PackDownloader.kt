@@ -98,7 +98,8 @@ class PackDownloader internal constructor(
       // Downloads with different ids can fetch the same file (an OCR repair and the OCR quality
       // pack); they run one after the other, so one never truncates the temporary file another is
       // writing and then installs it.
-      targetLocks.computeIfAbsent(target.canonicalPath) { Mutex() }.withLock { downloadUnlocked(url, target, gunzip, expectedBytes, onProgress) }
+      val lock = targetLocks.computeIfAbsent(target.canonicalPath) { Mutex() }
+      lock.withLock { downloadUnlocked(url, target, gunzip, expectedBytes, onProgress) }
     }
 
   private suspend fun downloadUnlocked(
