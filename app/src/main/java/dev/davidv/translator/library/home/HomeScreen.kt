@@ -549,6 +549,22 @@ private fun WelcomeCard(modifier: Modifier) {
         modifier = Modifier.semantics { heading() },
       )
       Text(stringResource(R.string.home_welcome_body), style = MaterialTheme.typography.bodyLarge)
+      // The three first steps, numbered so a first-time reader sees the whole path at once.
+      listOf(
+        R.string.home_welcome_step_add,
+        R.string.home_welcome_step_read,
+        R.string.home_welcome_step_listen,
+      ).forEachIndexed { index, step ->
+        Row(verticalAlignment = Alignment.Top, modifier = Modifier.testTag("home-welcome-step-${index + 1}")) {
+          Text(
+            stringResource(R.string.home_welcome_step_number, index + 1),
+            style = MaterialTheme.typography.titleMedium,
+            color = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.width(28.dp),
+          )
+          Text(stringResource(step), style = MaterialTheme.typography.bodyLarge)
+        }
+      }
     }
   }
 }

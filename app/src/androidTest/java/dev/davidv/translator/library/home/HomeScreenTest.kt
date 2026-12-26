@@ -111,6 +111,7 @@ class HomeScreenTest {
       onCancelVoice = { clicks += "cancel-voice" },
       onRetryVoice = { clicks += "retry-voice" },
       onChooseLanguage = { clicks += "other" },
+      onCloseInstalled = { clicks += "close-installed" },
     )
   }
 
@@ -310,6 +311,23 @@ class HomeScreenTest {
     assertEquals(listOf("cancel-pair", "retry-voice"), clicks)
     composeRule.onNodeWithTag("home-pack-download-cancel").assertTouchTargetAtLeast(48.dp)
     composeRule.onNodeWithTag("home-pack-voice-retry").assertTouchTargetAtLeast(48.dp)
+  }
+
+  @Test
+  fun welcomeShowsTheThreeFirstSteps() {
+    composeRule.setContent { Sized(TABLET) { Home(continueBook = null, library = LibraryUiState(isEmpty = true)) } }
+    for (step in 1..3) composeRule.onNodeWithTag("home-welcome-step-$step").assertExists()
+  }
+
+  @Test
+  fun installedPairIsConfirmedAndTheVoiceOfferStays() {
+    val offer = PackOffer(pair = null, voice = PackDownload(63_000_000L), installed = true)
+    composeRule.setContent { Sized(PHONE) { Home(continueBook = null, library = LibraryUiState(isEmpty = true), packOffer = offer) } }
+    composeRule.onNodeWithTag("home-pack-installed").assertIsDisplayed()
+    composeRule.onNodeWithTag("home-pack-voice").performClick()
+    composeRule.onNodeWithTag("home-pack-close").performClick()
+    assertEquals(listOf("voice", "close-installed"), clicks)
+    composeRule.onNodeWithTag("home-pack-close").assertTouchTargetAtLeast(48.dp)
   }
 
   @Test

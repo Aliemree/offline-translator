@@ -1220,4 +1220,8 @@
     <string name="voice_input_notice_title">Speak instead of typing?</string>
     <string name="voice_input_notice_body">Voice input uses your device\'s speech recognition service, which may send your voice to an online service such as Google. Everything else in the app stays on your device.</string>
     <string name="voice_input_notice_continue">Continue</string>
+    <string name="home_welcome_step_add">Add: a book file, a scanned document or handwriting.</string>
+    <string name="home_welcome_step_read">Read: tap the book. Under \"View\", choose the translation.</string>
+    <string name="home_welcome_step_listen">Listen: tap \"Read aloud\".</string>
+    <string name="home_welcome_step_number">%1$d.</string>
 </resources>

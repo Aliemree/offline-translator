@@ -1193,4 +1193,8 @@
     <string name="voice_input_notice_title">Yazmak yerine konuşulsun mu?</string>
     <string name="voice_input_notice_body">Sesle giriş, cihazınızın konuşma tanıma hizmetini kullanır. Bu hizmet sesinizi Google gibi çevrimiçi bir hizmete gönderebilir. Uygulamanın geri kalanı cihazınızda kalır.</string>
     <string name="voice_input_notice_continue">Devam</string>
+    <string name="home_welcome_step_add">Ekleyin: kitap dosyası, taranmış belge ya da el yazısı.</string>
+    <string name="home_welcome_step_read">Okuyun: kitaba dokunun. \"Görünüm\"den çeviriyi seçin.</string>
+    <string name="home_welcome_step_listen">Dinleyin: \"Sesli oku\"ya dokunun.</string>
+    <string name="home_welcome_step_number">%1$d.</string>
 </resources>
