@@ -8,6 +8,7 @@ import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import dev.davidv.translator.TranslatorApplication
+import dev.davidv.translator.library.displayTitle
 import dev.davidv.translator.library.data.OkumaHaneDatabase
 import dev.davidv.translator.library.scan.session.ScanFiles
 import kotlinx.coroutines.CancellationException
@@ -57,6 +58,7 @@ class StorageSizes(
 ) {
   private val scanFiles = ScanFiles(scanRoot, booksDir)
 
+  /** Books carry the title the library shows ([displayTitle]) and are sorted by it, so both lists match. */
   suspend fun snapshot(): StorageSnapshot {
     val books =
       db.storageDao().bookCacheBytes().map { row ->
@@ -64,12 +66,12 @@ class StorageSizes(
         val originals = scanFiles.originalsDir(row.id)
         BookStorage(
           bookId = row.id,
-          title = row.title,
+          title = displayTitle(row.title),
           fileBytes = files.sumOf { it.length() } + sizeOf(originals),
           textBytes = row.textBytes,
           translationBytes = row.translationBytes,
         )
-      }
+      }.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.title })
     val drafts = db.scanSessionDao().observeDrafts().first()
     val packs = packDir()
     return StorageSnapshot(
@@ -116,12 +118,16 @@ sealed interface ClearTarget {
   data object All : ClearTarget
 }
 
-/** [confirming] is the clear that waits for the reader's yes; [clearing] is true while it runs. */
+/**
+ * [confirming] is the clear that waits for the reader's yes; [clearing] is true while it runs.
+ * [loadFailed] is true when the sizes could not be read and there are none to show.
+ */
 data class StorageUiState(
   val snapshot: StorageSnapshot? = null,
   val confirming: ClearTarget? = null,
   val clearing: Boolean = false,
   val failed: Boolean = false,
+  val loadFailed: Boolean = false,
 )
 
 /**
@@ -140,9 +146,10 @@ class StorageViewModel(
   }
 
   fun refresh() {
+    _state.update { it.copy(loadFailed = false) }
     viewModelScope.launch {
-      val snapshot = load() ?: return@launch
-      _state.update { it.copy(snapshot = snapshot) }
+      val snapshot = load()
+      _state.update { if (snapshot == null) it.copy(loadFailed = it.snapshot == null) else it.copy(snapshot = snapshot) }
     }
   }
 

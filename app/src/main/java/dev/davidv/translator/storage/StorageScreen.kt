@@ -50,6 +50,7 @@ const val STORAGE_SCREEN_TAG = "storage-screen"
 const val STORAGE_CLEAR_ALL_TAG = "storage-clear-all"
 const val STORAGE_CONFIRM_TAG = "storage-confirm"
 const val STORAGE_MANAGE_PACKS_TAG = "storage-manage-packs"
+const val STORAGE_RETRY_TAG = "storage-retry"
 
 /** Content never grows wider than this, so lines stay readable on a tablet held sideways. */
 private val MAX_CONTENT_WIDTH = 720.dp
@@ -74,6 +75,7 @@ fun StorageScreen(
     onRequestClear = viewModel::requestClear,
     onConfirmClear = viewModel::confirmClear,
     onDismissClear = viewModel::dismissClear,
+    onRetry = viewModel::refresh,
   )
 }
 
@@ -86,6 +88,7 @@ fun StorageContent(
   onRequestClear: (ClearTarget) -> Unit,
   onConfirmClear: () -> Unit,
   onDismissClear: () -> Unit,
+  onRetry: () -> Unit = {},
 ) {
   Scaffold(
     containerColor = LocalAppSurfaces.current.screen,
@@ -103,7 +106,22 @@ fun StorageContent(
   ) { padding ->
     Box(modifier = Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.TopCenter) {
       val snapshot = state.snapshot
-      if (snapshot == null) {
+      if (snapshot == null && state.loadFailed) {
+        Column(
+          modifier = Modifier.padding(24.dp),
+          horizontalAlignment = Alignment.CenterHorizontally,
+          verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+          Text(
+            stringResource(R.string.storage_load_failed),
+            style = MaterialTheme.typography.bodyLarge,
+            color = MaterialTheme.colorScheme.error,
+          )
+          Button(onClick = onRetry, modifier = Modifier.heightIn(min = 48.dp).testTag(STORAGE_RETRY_TAG)) {
+            Text(stringResource(R.string.error_action_retry))
+          }
+        }
+      } else if (snapshot == null) {
         Column(
           modifier = Modifier.padding(24.dp),
           horizontalAlignment = Alignment.CenterHorizontally,

@@ -1104,6 +1104,7 @@
     <string name="storage_clear_all_translations">Tüm çeviri önbelleğini temizle</string>
     <string name="storage_db_full_once">Depolama dolu. Çeviriler gösteriliyor ama kaydedilmiyor.</string>
     <string name="storage_loading">Depolama ölçülüyor…</string>
+    <string name="storage_load_failed">Depolama boyutları ölçülemedi.</string>
     <string name="storage_free">Boş alan: %1$s</string>
     <string name="storage_packs">Paketler ve uygulama verisi: %1$s</string>
     <plurals name="storage_drafts">

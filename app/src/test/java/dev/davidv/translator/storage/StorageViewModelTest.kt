@@ -128,6 +128,32 @@ class StorageViewModelTest {
     }
 
   @Test
+  fun booksAreListedAndSortedByTheTitleTheLibraryShows() =
+    runBlocking {
+      book("a", "Zeytin dalı")
+      book("b", "osmanli_tarihi_cilt_1")
+
+      val snapshot = sizes().snapshot()
+
+      assertEquals(listOf("Osmanli Tarihi Cilt 1", "Zeytin dalı"), snapshot.books.map { it.title })
+    }
+
+  @Test
+  fun aFirstReadThatFailsSaysSoAndCanBeTriedAgain() =
+    runBlocking {
+      var broken = true
+      val sizes = StorageSizes(db, booksDir, { if (broken) throw java.io.IOException("listing failed") else packDir }, scanRoot, { FREE })
+      val viewModel = StorageViewModel(sizes, Dispatchers.IO)
+      waitUntil { viewModel.state.value.loadFailed }
+      assertNull(viewModel.state.value.snapshot)
+
+      broken = false
+      viewModel.refresh()
+      waitUntil { viewModel.state.value.snapshot != null }
+      assertFalse(viewModel.state.value.loadFailed)
+    }
+
+  @Test
   fun clearAllNeedsConfirmation() =
     runBlocking {
       book("a", "Alfa")
