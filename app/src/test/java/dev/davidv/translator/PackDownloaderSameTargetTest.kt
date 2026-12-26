@@ -12,6 +12,7 @@ import java.io.File
 import java.io.IOException
 import java.net.InetAddress
 import java.net.ServerSocket
+import java.net.Socket
 import java.security.MessageDigest
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -39,6 +40,7 @@ class PackDownloaderSameTargetTest {
           try {
             // First connection: half the body, then the rest once the test allows it.
             val first = server.accept()
+            first.readRequestHead()
             val firstOut = first.getOutputStream()
             firstOut.write(header)
             firstOut.write(body, 0, half)
@@ -55,6 +57,7 @@ class PackDownloaderSameTargetTest {
               }
             }
             val second = server.accept()
+            second.readRequestHead()
             second.getOutputStream().apply {
               write(header)
               flush()
@@ -105,5 +108,26 @@ class PackDownloaderSameTargetTest {
       assertArrayEquals(body, target.readBytes())
       assertEquals(listOf("model.bin"), target.parentFile!!.list()!!.toList())
     }
+  }
+}
+
+/**
+ * Reads the HTTP request up to the blank line that ends its head. A socket closed with unread
+ * received bytes is reset (RST) instead of closed in order (FIN), and the reset discards response
+ * bytes the client has not read yet, so the server must consume the request before it closes.
+ */
+private fun Socket.readRequestHead() {
+  val input = getInputStream()
+  var matched = 0
+  val end = "\r\n\r\n"
+  while (matched < end.length) {
+    val byte = input.read()
+    if (byte == -1) throw IOException("request ended before its head")
+    matched =
+      when (byte.toChar()) {
+        end[matched] -> matched + 1
+        end[0] -> 1
+        else -> 0
+      }
   }
 }
