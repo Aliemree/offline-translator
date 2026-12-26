@@ -229,6 +229,9 @@ fn ota_engine(models: &OtaOcrModels, cancel: &CancelToken) -> Result<Arc<PpocrEn
         return Ok(engine);
     }
     cancel.check()?;
+    // The Kraken engine leaves memory before this one loads, as the strip engine does before the
+    // Kraken engine loads, so the two engines' models are never resident together.
+    super::kraken::release_engine();
     let releases = RELEASES.load(Ordering::SeqCst);
     let threads = translator::cpu::read_cpu_topology()
         .map(|t| t.performance_cores())
@@ -1813,6 +1816,27 @@ mod tests {
         let result = waiter.join().expect("join");
         let _ = std::fs::remove_dir_all(&dir);
         assert!(matches!(result, Err(ScanError::Cancelled)), "{result:?}");
+    }
+
+    #[test]
+    fn loading_the_strip_engine_releases_the_kraken_engine() {
+        let dir = std::env::temp_dir().join(format!("ota-strip-load-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("dir");
+        let file = |name: &str| {
+            let path = dir.join(name);
+            std::fs::write(&path, b"not a model").expect("write");
+            path.to_string_lossy().into_owned()
+        };
+        let models = OtaOcrModels {
+            detector: file("det.onnx"),
+            recognizer: file("rec.onnx"),
+            keys: file("keys.txt"),
+        };
+        let before = super::super::kraken::releases();
+        let result = ota_engine(&models, &CancelToken::new()).map(|_| ());
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(result.is_err(), "garbage models must not load");
+        assert!(super::super::kraken::releases() > before);
     }
 
     #[test]

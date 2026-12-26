@@ -119,6 +119,12 @@ pub(crate) fn release_engine() {
     *KRAKEN_ENGINE.lock().unwrap_or_else(PoisonError::into_inner) = None;
 }
 
+/// Number of `release_engine` calls so far.
+#[cfg(test)]
+pub(crate) fn releases() -> u64 {
+    RELEASES.load(Ordering::SeqCst)
+}
+
 /// Class index to characters: entry 0 is the CTC blank and holds nothing.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Codec {
