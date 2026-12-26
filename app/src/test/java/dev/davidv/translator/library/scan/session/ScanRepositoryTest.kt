@@ -598,6 +598,28 @@ class ScanRepositoryTest {
     }
 
   @Test
+  fun failedPagesOfAKeptBookScanAreFoundByTheBook() =
+    runBlocking {
+      insertBook("book3")
+      val session = repo.createSession(ScanKind.DOCUMENT, "Belge")
+      val failed = capture(session.id)
+      val read = capture(session.id)
+      val removed = capture(session.id)
+      repo.updatePage(failed.id) { it.copy(recognitionStatus = RecognitionStatus.FAILED.name) }
+      repo.updatePage(read.id) { it.copy(recognitionStatus = RecognitionStatus.DONE.name) }
+      repo.updatePage(removed.id) { it.copy(recognitionStatus = RecognitionStatus.FAILED.name, pendingDeleteAt = now) }
+      // A scan still being made is not a book's scan yet.
+      assertNull(repo.failedRecognition("book3"))
+
+      repo.finishSession(session.id, "book3", keepOriginals = true)
+
+      assertEquals(FailedRecognition(session.id, 1), repo.failedRecognition("book3"))
+      repo.updatePage(failed.id) { it.copy(recognitionStatus = RecognitionStatus.DONE.name) }
+      assertNull(repo.failedRecognition("book3"))
+      assertNull(repo.failedRecognition("no-such-book"))
+    }
+
+  @Test
   fun finishDeletesSessionWhenNotKept() =
     runBlocking {
       insertBook("book2")

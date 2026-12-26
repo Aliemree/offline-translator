@@ -20,6 +20,11 @@ import dev.davidv.translator.library.pdf.PdfOpenResult
 import dev.davidv.translator.library.pdf.PdfOpener
 import dev.davidv.translator.library.pdf.PdfPageSize
 import dev.davidv.translator.library.pdf.SharedDocuments
+import dev.davidv.translator.library.scan.export.ExportFailure
+import dev.davidv.translator.library.scan.export.ExportProgress
+import dev.davidv.translator.library.scan.export.ExportStage
+import dev.davidv.translator.library.scan.review.ReviewRewrite
+import dev.davidv.translator.library.scan.session.FailedRecognition
 import dev.davidv.translator.library.ui.PendingBookDeletes
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineExceptionHandler
@@ -27,6 +32,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.take
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
@@ -570,6 +577,76 @@ class ReaderViewModelTest {
     // A book that is not from handwriting has no note.
     runBlocking { db.bookDao().setOrigin(bookId, "scan", meta.encode()) }
     assertNull(ready(newViewModel()).scan)
+  }
+
+  @Test
+  fun failedPagesOfTheBookScanCanBeRecognizedAgainFromTheReader() {
+    val failed = AtomicReference<FailedRecognition?>(FailedRecognition("s-2", 3))
+    val progress = MutableStateFlow<ExportProgress?>(null)
+    val started = mutableListOf<String>()
+    val rewriter =
+      object : ReviewRewrite {
+        override fun start(sessionId: String): Boolean {
+          started += sessionId
+          progress.value = ExportProgress.Page(0, 3, ExportStage.RECOGNIZING)
+          return true
+        }
+
+        override fun progress(sessionId: String): Flow<ExportProgress?> = progress
+      }
+    val vm =
+      ReaderViewModel(
+        bookId,
+        repo,
+        documents,
+        preferences,
+        SavedStateHandle(),
+        persistScope,
+        failedRecognition = { failed.get() },
+        rewriter = rewriter,
+      )
+    assertEquals(FailedPagesNote("s-2", 3, running = false), ready(vm).failedPages)
+
+    vm.recognizeFailedPagesAgain()
+
+    assertEquals(listOf("s-2"), started)
+    awaitUntil { (vm.state.value as? ReaderUiState.Ready)?.failedPages?.running == true }
+    // The pages were read: the note goes once the rewrite is done.
+    failed.set(null)
+    progress.value = ExportProgress.Failed(ExportFailure.WRITE_FAILED)
+    awaitUntil { (vm.state.value as? ReaderUiState.Ready)?.failedPages == null }
+  }
+
+  @Test
+  fun failedRewriteKeepsTheNoteWithItsButton() {
+    val progress = MutableStateFlow<ExportProgress?>(ExportProgress.Page(1, 3, ExportStage.RECOGNIZING))
+    val vm =
+      ReaderViewModel(
+        bookId,
+        repo,
+        documents,
+        preferences,
+        SavedStateHandle(),
+        persistScope,
+        failedRecognition = { FailedRecognition("s-2", 2) },
+        rewriter =
+          object : ReviewRewrite {
+            override fun start(sessionId: String): Boolean = false
+
+            override fun progress(sessionId: String): Flow<ExportProgress?> = progress
+          },
+      )
+    // A rewrite already running when the book opens is shown as running.
+    awaitUntil { (vm.state.value as? ReaderUiState.Ready)?.failedPages?.running == true }
+
+    progress.value = ExportProgress.Failed(ExportFailure.WRITE_FAILED)
+
+    awaitUntil { (vm.state.value as? ReaderUiState.Ready)?.failedPages == FailedPagesNote("s-2", 2, running = false) }
+  }
+
+  @Test
+  fun bookWithoutFailedPagesHasNoFailedPagesNote() {
+    assertNull(ready(newViewModel()).failedPages)
   }
 
   @Test

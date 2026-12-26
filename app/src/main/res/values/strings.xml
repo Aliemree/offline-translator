@@ -951,6 +951,11 @@
     <string name="scan_pdf_subject">Scanned with OkumaHane</string>
     <string name="scan_unverified_note">The text of this page was recognized automatically from handwriting and has not been checked.</string>
     <string name="scan_review_action">Review</string>
+    <plurals name="scan_failed_pages_note">
+        <item quantity="one">The text of %d page could not be recognized.</item>
+        <item quantity="other">The text of %d pages could not be recognized.</item>
+    </plurals>
+    <string name="scan_failed_pages_running">Recognizing the text again…</string>
     <string name="scan_pdf_subject_unverified">The text layer is automatic handwriting recognition; not verified.</string>
     <string name="scan_append_originals">Add the original pages</string>
     <string name="scan_append_originals_off_warning">Without the original pages, the text is the only record of the handwriting.</string>

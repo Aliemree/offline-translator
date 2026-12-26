@@ -911,6 +911,11 @@
     <string name="scan_pdf_subject">OkumaHane ile tarandı</string>
     <string name="scan_unverified_note">Bu sayfanın metni el yazısından otomatik tanındı, doğrulanmadı.</string>
     <string name="scan_review_action">İncele</string>
+    <plurals name="scan_failed_pages_note">
+        <item quantity="one">%d sayfanın metni tanınamadı.</item>
+        <item quantity="other">%d sayfanın metni tanınamadı.</item>
+    </plurals>
+    <string name="scan_failed_pages_running">Metin yeniden tanınıyor…</string>
     <string name="scan_pdf_subject_unverified">Metin katmanı otomatik el yazısı tanımadır; doğrulanmadı.</string>
     <string name="scan_append_originals">Orijinal sayfaları ekle</string>
     <string name="scan_append_originals_off_warning">Orijinal sayfalar eklenmezse el yazısının tek kaydı metin olur.</string>

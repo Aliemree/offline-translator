@@ -652,6 +652,18 @@ class ScanRepository(
     }
   }
 
+  /**
+   * The kept scan of library book [bookId] when some of its pages' recognition failed: the session
+   * a rewrite reads those pages again from and how many there are. Null when the book has no kept,
+   * finished scan or no page failed. Pages waiting to be deleted are not counted.
+   */
+  suspend fun failedRecognition(bookId: String): FailedRecognition? {
+    val session = sessionDao.byBook(bookId)?.takeIf { it.state == ScanState.DONE.name } ?: return null
+    val failed =
+      pageDao.pages(session.id).count { it.pendingDeleteAt == null && it.recognitionStatus == RecognitionStatus.FAILED.name }
+    return if (failed > 0) FailedRecognition(session.id, failed) else null
+  }
+
   /** Whether storage can take [estimatedBytes] more and still keep the app's free-space margin. */
   fun hasSpaceFor(estimatedBytes: Long): Boolean = usableSpace() >= estimatedBytes + LibraryRepository.MIN_FREE_BYTES
 
@@ -903,3 +915,9 @@ internal fun Throwable.isNoSpace(): Boolean =
       (error is ErrnoException && error.errno == OsConstants.ENOSPC) ||
       error.message?.let { "ENOSPC" in it || "No space left" in it } == true
   }
+
+/** A library book's kept scan session [sessionId] with [pages] pages whose recognition failed. */
+data class FailedRecognition(
+  val sessionId: String,
+  val pages: Int,
+)

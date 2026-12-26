@@ -48,6 +48,7 @@ import dev.davidv.translator.library.scan.export.ExportSheet
 import dev.davidv.translator.library.scan.export.PdfType
 import dev.davidv.translator.library.scan.recognize.Availability
 import dev.davidv.translator.library.scan.recognize.ScanOriginMeta
+import dev.davidv.translator.library.scan.review.ReviewRewrite
 import dev.davidv.translator.library.scan.session.AddPageResult
 import dev.davidv.translator.library.scan.session.ScanKind
 import dev.davidv.translator.library.scan.session.ScanState
@@ -59,6 +60,7 @@ import dev.davidv.translator.library.translate.ViewMode
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -242,7 +244,23 @@ class ScanHybridEndToEndTest {
     }
     val book = runBlocking { app.library.book(bookId) }!!
     val reader =
-      provide { ReaderViewModel(bookId, app.library, app.bookText.documents, ReaderPreferences(context), SavedStateHandle(), persistScope) }
+      provide {
+        ReaderViewModel(
+          bookId,
+          app.library,
+          app.bookText.documents,
+          ReaderPreferences(context),
+          SavedStateHandle(),
+          persistScope,
+          failedRecognition = { id -> app.scanRepository.failedRecognition(id) },
+          rewriter =
+            object : ReviewRewrite {
+              override fun start(sessionId: String): Boolean = app.scanExports.startRewrite(sessionId, inService = true)
+
+              override fun progress(sessionId: String): Flow<ExportProgress?> = app.scanExports.progress(sessionId)
+            },
+        )
+      }
     val text =
       provide {
         BookTextViewModel(
@@ -416,6 +434,31 @@ class ScanHybridEndToEndTest {
     rule.onNodeWithTag("export-done").performScrollTo()
     screenshot("read-again")
     shown = false
+  }
+
+  /**
+   * A library book whose page failed to be recognized, opened later in the reader: the reader's
+   * note offers to read the page again, and once it is read the note goes and the page has text.
+   */
+  @Test
+  fun failedPageIsRecognizedAgainFromTheReader() {
+    val sessionId = newSession(2)
+    app.scanRecognizerOverride = { ScriptedRecognizer(mapOf(0 to scripted(ok("Bir", "sayfa"))), failEngine = setOf(1)) }
+    val bookId = export(sessionId).result.bookId!!
+
+    showReader(bookId)
+    waitUntil(LOAD_TIMEOUT_MS) { nodes("failed-pages-recognize").isNotEmpty() }
+    val note = context.resources.getQuantityString(R.plurals.scan_failed_pages_note, 1, 1)
+    assertTrue(rule.onAllNodes(hasText(note)).fetchSemanticsNodes().isNotEmpty())
+    screenshot("reader-failed-note")
+
+    app.scanRecognizerOverride = { ScriptedRecognizer(mapOf(0 to scripted(ok("Bir", "sayfa")), 1 to scripted(ok("İki", "sayfa")))) }
+    rule.onNodeWithTag("failed-pages-recognize").performClick()
+    waitUntil(EXPORT_TIMEOUT_MS) {
+      (app.scanExports.current(sessionId) as? ExportProgress.Done)?.result?.failedPages == 0 && nodes("failed-pages-note").isEmpty()
+    }
+    assertTrue("İki sayfa" in pageText(bookId, 1, "tr").lines.joinToString(" ") { it.text })
+    screenshot("reader-read-again")
   }
 
   private fun screenshot(name: String) {

@@ -1105,7 +1105,8 @@ class ReviewViewModel(
             scope = ProcessLifecycleOwner.get().lifecycleScope,
             rewriter =
               object : ReviewRewrite {
-                override fun start(sessionId: String): Boolean = app.scanExports.startRewrite(sessionId)
+                // The rewrite reads failed pages again, so it runs under the foreground service.
+                override fun start(sessionId: String): Boolean = app.scanExports.startRewrite(sessionId, inService = true)
 
                 override fun progress(sessionId: String): Flow<ExportProgress?> = app.scanExports.progress(sessionId)
 

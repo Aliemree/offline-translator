@@ -91,6 +91,7 @@ import dev.davidv.translator.errors.ErrorView
 import dev.davidv.translator.errors.UserError
 import dev.davidv.translator.library.narration.ui.NarrationExitDialog
 import dev.davidv.translator.library.ottoman.AppLanguages
+import dev.davidv.translator.library.scan.review.FailedPagesBanner
 import dev.davidv.translator.library.scan.review.UnverifiedNote
 import dev.davidv.translator.library.translate.BookTextViewModel
 import dev.davidv.translator.library.translate.PackDownload
@@ -403,6 +404,13 @@ fun ReaderScreen(
                     Column(originalModifier) {
                       // Beside or above the pane on the same page, the pane's note says it once.
                       val paneSaysIt = mode == ViewMode.BOTH && shownPanePage == currentPage
+                      s.failedPages?.let { failed ->
+                        FailedPagesBanner(
+                          pages = failed.pages,
+                          running = failed.running,
+                          onRecognizeAgain = viewModel::recognizeFailedPagesAgain,
+                        )
+                      }
                       if (scan != null && scan.unverified(currentPage) && !paneSaysIt) UnverifiedNote(onReview = review(currentPage))
                       ZoomableDocument(
                         document = document,

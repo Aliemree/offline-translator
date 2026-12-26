@@ -23,10 +23,13 @@ import dev.davidv.translator.library.pdf.PdfOpenResult
 import dev.davidv.translator.library.pdf.PdfPageSize
 import dev.davidv.translator.library.pdf.SharedDocuments
 import dev.davidv.translator.library.pdf.UnlockResult
+import dev.davidv.translator.library.scan.export.ExportProgress
 import dev.davidv.translator.library.scan.recognize.ScanOriginMeta
 import dev.davidv.translator.library.scan.recognize.pageFor
 import dev.davidv.translator.library.scan.recognize.scanPageOf
 import dev.davidv.translator.library.scan.recognize.unverified
+import dev.davidv.translator.library.scan.review.ReviewRewrite
+import dev.davidv.translator.library.scan.session.FailedRecognition
 import dev.davidv.translator.library.ui.PendingBookDeletes
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -72,6 +75,7 @@ sealed interface ReaderUiState {
     val fitMode: FitMode,
     val revision: Int = 0,
     val scan: ScanNote? = null,
+    val failedPages: FailedPagesNote? = null,
   ) : ReaderUiState
 
   data class Error(
@@ -104,6 +108,16 @@ data class ScanNote(
 }
 
 /**
+ * Pages of the book whose text recognition failed while its kept scan session [sessionId] was
+ * made into the book: [pages] of them. [running] is true while a rewrite reads them again.
+ */
+data class FailedPagesNote(
+  val sessionId: String,
+  val pages: Int,
+  val running: Boolean,
+)
+
+/**
  * Holds one open book: a lease on the book's shared document, the reading position and the page
  * flow. Background text work renders from the same document through [documents].
  *
@@ -134,6 +148,8 @@ class ReaderViewModel(
   private val reviewSessionExists: suspend (sessionId: String) -> Boolean = { false },
   private val loadToc: (suspend (bookId: String, pageCount: Int) -> TocModel)? = null,
   private val keepForOpen: (bookId: String) -> Boolean = { true },
+  private val failedRecognition: suspend (bookId: String) -> FailedRecognition? = { null },
+  private val rewriter: ReviewRewrite? = null,
 ) : ViewModel() {
   private val _state = MutableStateFlow<ReaderUiState>(ReaderUiState.Loading)
   val state: StateFlow<ReaderUiState> = _state.asStateFlow()
@@ -179,6 +195,8 @@ class ReaderViewModel(
 
   // Origin data of the open file; a replaced file's pages are matched to it on reopen.
   private var openedMeta: ScanOriginMeta? = null
+
+  private var failedPagesJob: Job? = null
 
   init {
     viewModelScope.launch { load() }
@@ -264,6 +282,7 @@ class ReaderViewModel(
       throw e
     }
     loadTableOfContents(handle.pageCount)
+    followFailedPages()
     viewModelScope.launch {
       repository.observeBookmarks(bookId).collect { rows ->
         val pages = rows.map { it.pageIndex }.toSet()
@@ -362,6 +381,58 @@ class ReaderViewModel(
     val meta = ScanOriginMeta.decode(book.originMeta) ?: return null
     val session = meta.sessionId?.takeIf { id -> runCatching { reviewSessionExists(id) }.getOrDefault(false) }
     return ScanNote(meta, session)
+  }
+
+  /**
+   * Shows the book's pages whose recognition failed ([ReaderUiState.Ready.failedPages]) and follows
+   * the rewrite of their scan session: while it runs the note says so, and when it ends the pages
+   * are counted again, so pages read this time leave the note and a failed rewrite keeps it.
+   */
+  private fun followFailedPages() {
+    failedPagesJob?.cancel()
+    failedPagesJob =
+      viewModelScope.launch {
+        var known = lookUpFailedPages() ?: return@launch
+        val rewrites = rewriter?.progress(known.sessionId)
+        if (rewrites == null) {
+          setFailedPages(FailedPagesNote(known.sessionId, known.pages, running = false))
+          return@launch
+        }
+        var wasRunning = false
+        rewrites.collect { progress ->
+          val running = progress is ExportProgress.Page
+          if (wasRunning && !running) {
+            known = lookUpFailedPages() ?: FailedRecognition(known.sessionId, 0)
+          }
+          wasRunning = running
+          setFailedPages(FailedPagesNote(known.sessionId, known.pages, running).takeIf { it.pages > 0 })
+        }
+      }
+  }
+
+  private suspend fun lookUpFailedPages(): FailedRecognition? =
+    try {
+      failedRecognition(bookId)
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      Log.w(TAG, "Failed pages not looked up: ${e.javaClass.simpleName}")
+      null
+    }
+
+  private fun setFailedPages(note: FailedPagesNote?) {
+    _state.update { if (it is ReaderUiState.Ready) it.copy(failedPages = note) else it }
+  }
+
+  /**
+   * Reads the pages whose recognition failed again and writes the book again with their text,
+   * under the foreground service ([ReviewRewrite.start]). The reader shows the new file when the
+   * rewrite replaces it.
+   */
+  fun recognizeFailedPagesAgain() {
+    val note = (_state.value as? ReaderUiState.Ready)?.failedPages ?: return
+    if (note.running) return
+    if (rewriter?.start(note.sessionId) == true) setFailedPages(note.copy(running = true))
   }
 
   /**
@@ -574,6 +645,13 @@ class ReaderViewModel(
             reviewSessionExists = { id -> app.scanRepository.session(id) != null },
             loadToc = { id, pages -> app.bookText.tableOfContents(id, pages) },
             keepForOpen = { id -> PendingBookDeletes.shared(app.library).keepForOpen(id) },
+            failedRecognition = { id -> app.scanRepository.failedRecognition(id) },
+            rewriter =
+              object : ReviewRewrite {
+                override fun start(sessionId: String): Boolean = app.scanExports.startRewrite(sessionId, inService = true)
+
+                override fun progress(sessionId: String): Flow<ExportProgress?> = app.scanExports.progress(sessionId)
+              },
           )
         }
       }
