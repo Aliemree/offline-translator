@@ -125,9 +125,10 @@ class ScanRepository(
   suspend fun session(sessionId: String): ScanSessionEntity? = sessionDao.get(sessionId)
 
   /**
-   * Stores [language] as the source language of library book [bookId], to be translated, so the
-   * reader takes it as the user's choice and does not detect the language. Other settings of the
-   * book are kept.
+   * Stores [language] as the source language of library book [bookId], so the reader takes it as
+   * the user's choice and does not detect the language. A new book is translated; a book that
+   * already has settings keeps them, its translation choice included, so finishing a scan again
+   * never turns translation back on.
    */
   suspend fun setBookLanguage(
     bookId: String,
@@ -137,7 +138,7 @@ class ScanRepository(
     db.withTransaction {
       val current = dao.get(bookId)
       dao.upsert(
-        current?.copy(sourceLanguage = language, translate = true)
+        current?.copy(sourceLanguage = language)
           ?: BookSettingsEntity(bookId, language, translate = true, viewMode = null),
       )
     }

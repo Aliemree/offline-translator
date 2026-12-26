@@ -1,7 +1,9 @@
 package dev.davidv.translator.library.reader
 
+import android.graphics.pdf.PdfRenderer
 import android.os.Handler
 import android.os.Looper
+import android.os.ParcelFileDescriptor
 import android.os.SystemClock
 import android.util.Log
 import androidx.compose.foundation.layout.Box
@@ -15,6 +17,7 @@ import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import dev.davidv.translator.audit.SyntheticBooks
+import dev.davidv.translator.library.FIRST_PICTURE_WAIT_MS
 import dev.davidv.translator.library.ImportResult
 import dev.davidv.translator.library.LOW_RES_FRACTION
 import dev.davidv.translator.library.LibraryRepository
@@ -23,6 +26,7 @@ import dev.davidv.translator.library.pdf.AndroidPdfDocument
 import dev.davidv.translator.library.pdf.AndroidPdfOpener
 import dev.davidv.translator.library.pdf.PdfDocumentHandle
 import dev.davidv.translator.library.pdf.PdfOpenResult
+import dev.davidv.translator.library.pdf.PdfPageSize
 import dev.davidv.translator.library.pdf.RenderKind
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
@@ -44,6 +48,8 @@ import java.io.File
 import java.util.Collections
 import java.util.UUID
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.roundToInt
@@ -328,6 +334,43 @@ class HeavyPageTest {
 
       assertEquals("platform renders", 2, document.drawnPages)
     }
+
+  @Test
+  fun readerPictureFromALateRenderLetsTextRecognitionStart() =
+    runBlocking {
+      // The document's clock stands still, so text recognition would wait the whole grace time
+      // for the reader's first picture unless that picture ends the wait.
+      val executor = Executors.newSingleThreadExecutor()
+      val document = openOn(executor) { 0L }
+      val quickWidthPx = (context.resources.displayMetrics.widthPixels * LOW_RES_FRACTION).roundToInt()
+      // A quick picture drawn ahead and left mid-render is kept for the reader.
+      leaveMidRender(document, quickWidthPx, RenderKind.LOW_RES_BASE, visible = false)
+      executor.submit {}.get(30, TimeUnit.SECONDS)
+      document.renderPage(0, quickWidthPx, RenderKind.LOW_RES_BASE, visible = true)
+      assertEquals("the visible picture came from the late render", 1, document.drawnPages)
+
+      val asked = SystemClock.elapsedRealtime()
+      val recognition = async(Dispatchers.Default) { document.renderPage(0, quickWidthPx * 2, RenderKind.FULL_BASE, visible = false) }
+      withTimeout(10_000) { while (document.drawnPages < 2) delay(5) }
+      val waitedMs = SystemClock.elapsedRealtime() - asked
+      recognition.cancel()
+      assertTrue("text recognition waited $waitedMs ms for a picture already shown", waitedMs < FIRST_PICTURE_WAIT_MS / 2)
+    }
+
+  /** Opens the heavy book on [executor] as [AndroidPdfOpener] does, with the document clock [clock]. */
+  private fun openOn(
+    executor: ExecutorService,
+    clock: () -> Long,
+  ): AndroidPdfDocument =
+    executor
+      .submit<AndroidPdfDocument> {
+        val descriptor = ParcelFileDescriptor.open(heavy, ParcelFileDescriptor.MODE_READ_ONLY)
+        val renderer = PdfRenderer(descriptor)
+        val sizes =
+          List(renderer.pageCount) { index -> renderer.openPage(index).use { PdfPageSize(it.width.toFloat(), it.height.toFloat()) } }
+        AndroidPdfDocument(descriptor, renderer, sizes, executor, clock)
+      }.get(30, TimeUnit.SECONDS)
+      .also { document = it }
 
   private companion object {
     const val TAG = "HeavyPageTest"

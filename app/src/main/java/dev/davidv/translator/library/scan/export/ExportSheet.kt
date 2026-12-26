@@ -76,6 +76,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import dev.davidv.translator.R
@@ -112,6 +114,8 @@ fun ExportSheet(
 ) {
   val state by viewModel.state.collectAsStateWithLifecycle()
   val message by viewModel.message.collectAsStateWithLifecycle()
+  // A pack installed in Settings while this screen was in the background is seen on return.
+  LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { viewModel.recheckRecognition() }
   val context = LocalContext.current
   val scope = rememberCoroutineScope()
   val snackbar = remember { SnackbarHostState() }

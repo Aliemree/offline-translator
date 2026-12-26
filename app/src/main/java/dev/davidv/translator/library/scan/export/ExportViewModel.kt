@@ -36,6 +36,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
@@ -409,6 +410,9 @@ class ExportViewModel(
   // dropped when the screen closes or a new export starts.
   @Volatile private var interruptedShown = false
 
+  // Bumped by [recheckRecognition]; each change reads the recognizer's availability again.
+  private val recognitionChecks = MutableStateFlow(0)
+
   // Pages of the session as last read, for the expected Hybrid/Image counts.
   @Volatile private var pageRows: List<ScanPageEntity> = emptyList()
 
@@ -456,11 +460,20 @@ class ExportViewModel(
   }
 
   /**
+   * Reads text recognition again; the screen calls this when it comes back to the foreground, so a
+   * pack installed meanwhile in Settings (the Ottoman pack) is seen.
+   */
+  fun recheckRecognition() {
+    recognitionChecks.update { it + 1 }
+  }
+
+  /**
    * Keeps [ExportUiState.recognition] current: it is read again whenever a recognition pack
-   * download starts, moves or ends, so the screen offers Hybrid as soon as the pack is installed.
+   * download starts, moves or ends, and on [recheckRecognition], so the screen offers Hybrid as
+   * soon as the pack is installed.
    */
   private suspend fun followRecognition(recognition: RecognitionPacks) {
-    recognition.downloading.collectLatest { download ->
+    combine(recognition.downloading, recognitionChecks) { download, _ -> download }.collectLatest { download ->
       val kind = mutableState.value.kind
       val language = mutableState.value.language
       val (available, upgrade) =

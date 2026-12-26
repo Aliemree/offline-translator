@@ -15,9 +15,9 @@ import org.junit.runner.RunWith
 /**
  * Start-up runs no disk or network access on the main thread beyond the reads
  * [MainThreadPolicy.allowStartupReads] lists. The debug build's [MainThreadPolicy] records every
- * violation raised by app code; the process start (every violation with the application's onCreate
- * on its stack) and the activity's start up to the idle home screen, covers drawn, must record
- * none.
+ * violation raised by app code; the process start (everything recorded before the activity starts,
+ * wherever on the stack the app frame sits) and the activity's start up to the idle home screen,
+ * covers drawn, must record none.
  */
 @RunWith(AndroidJUnit4::class)
 @SdkSuppress(minSdkVersion = Build.VERSION_CODES.P)
@@ -30,8 +30,7 @@ class StartupMainThreadTest {
     (instrumentation.targetContext.applicationContext as TranslatorApplication).ensureServicesInitialized()
     // Violations are reported once the main thread is idle again.
     instrumentation.waitForIdleSync()
-    val startViolations = MainThreadPolicy.appViolations().filter { APPLICATION_START in it }
-    assertEquals("violations while the application started", emptyList<String>(), startViolations)
+    assertEquals("violations while the application started", emptyList<String>(), MainThreadPolicy.appViolations())
 
     val before = MainThreadPolicy.appViolations().size
     ActivityScenario.launch(MainActivity::class.java).use {
@@ -45,7 +44,6 @@ class StartupMainThreadTest {
   }
 
   private companion object {
-    const val APPLICATION_START = "TranslatorApplication.onCreate"
     const val TIMEOUT_MS = 15_000L
     const val SETTLE_MS = 2_000L
   }

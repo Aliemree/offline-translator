@@ -254,11 +254,15 @@ internal class AndroidPdfDocument(
   ): Bitmap {
     // Text recognition and other background readers neither keep nor take the reader's pictures.
     val forReader = matrix == null && (kind != RenderKind.FULL_BASE || visible)
-    if (forReader) takeLateRender(pageIndex, widthPx)?.let { return it }
-    if (matrix == null && !forReader) firstPicture.awaitFirstPicture()
-    val bitmap = queueRender(pageIndex, widthPx, heightPx, matrix, kind, visible, forReader)
-    if (matrix == null && visible) firstPicture.pictureShown()
-    return bitmap
+    try {
+      if (forReader) takeLateRender(pageIndex, widthPx)?.let { return it }
+      if (matrix == null && !forReader) firstPicture.awaitFirstPicture()
+      return queueRender(pageIndex, widthPx, heightPx, matrix, kind, visible, forReader)
+    } finally {
+      // The reader's visible page ends the wait of text recognition however its request ends:
+      // drawn, taken from a late picture, failed or left.
+      if (matrix == null && visible) firstPicture.pictureShown()
+    }
   }
 
   private suspend fun queueRender(

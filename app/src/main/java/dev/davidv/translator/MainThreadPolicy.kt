@@ -39,8 +39,10 @@ object MainThreadPolicy {
 
   /**
    * Runs [read] with disk reads allowed on the calling thread. Only for the small reads start-up
-   * needs before its first frame (the settings, the library sort, the catalog index, listed in
-   * DECISIONS): the policy then reports every other read on the main thread.
+   * needs before its first frame, each wrapped where it is made and listed in DECISIONS: the
+   * settings, the storage location, the catalog index, the app's private folder lookups, the small
+   * preference files (library sort, narration, Ottoman, open guard). The policy reports every
+   * other read on the main thread, a database query or a model load among them.
    */
   inline fun <T> allowStartupReads(read: () -> T): T {
     val policy = StrictMode.allowThreadDiskReads()

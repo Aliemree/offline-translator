@@ -8,6 +8,7 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.davidv.translator.library.LibraryRepository
 import dev.davidv.translator.library.data.BookEntity
+import dev.davidv.translator.library.data.BookSettingsEntity
 import dev.davidv.translator.library.data.OkumaHaneDatabase
 import dev.davidv.translator.library.data.ScanPageEntity
 import dev.davidv.translator.library.scan.files.MetadataStripper
@@ -215,6 +216,28 @@ class ScanRepositoryTest {
       assertEquals("ota", ottoman.language)
       assertEquals("ota", repo.session(ottoman.id)?.language)
       assertEquals("tr", repo.session(turkish.id)?.language)
+    }
+
+  @Test
+  fun bookLanguageOfANewBookIsTranslated() =
+    runBlocking {
+      insertBook("b")
+
+      repo.setBookLanguage("b", "ota")
+
+      assertEquals(BookSettingsEntity("b", "ota", translate = true, viewMode = null), db.bookSettingsDao().get("b"))
+    }
+
+  @Test
+  fun bookLanguageKeepsTheBooksTranslationChoice() =
+    runBlocking {
+      insertBook("b")
+      db.bookSettingsDao().upsert(BookSettingsEntity("b", "ota", translate = false, viewMode = "DUAL"))
+
+      // The same scan finished again.
+      repo.setBookLanguage("b", "ota")
+
+      assertEquals(BookSettingsEntity("b", "ota", translate = false, viewMode = "DUAL"), db.bookSettingsDao().get("b"))
     }
 
   // ---- capture -----------------------------------------------------------------------------

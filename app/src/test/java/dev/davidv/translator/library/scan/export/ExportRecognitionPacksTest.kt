@@ -185,6 +185,20 @@ class ExportRecognitionPacksTest {
   }
 
   @Test
+  fun packInstalledOutsideThisScreenIsSeenOnReturn() {
+    val vm = viewModel(session())
+    waitFor { vm.state.value.recognition is Availability.NeedsPack && vm.state.value.pageCount == 1 }
+
+    // Installed from Settings (the Ottoman pack) while the screen was in the background: no
+    // download of this screen reports it.
+    packs.available = Availability.Ready
+    vm.recheckRecognition()
+
+    waitFor { vm.state.value.recognition == Availability.Ready }
+    assertEquals(1, vm.state.value.textPages)
+  }
+
+  @Test
   fun interruptedExportIsToldOnceOnItsScreen() {
     val id = session()
     runBlocking {

@@ -324,7 +324,10 @@ class TranslatorApplication :
    * Remembers the book being opened or read by native code; see [OpenGuard]. The exit record of
    * the process that stored a left-over book decides whether it is reported as a crash.
    */
-  val openGuard: OpenGuard by lazy { OpenGuard(getSharedPreferences("open_guard", MODE_PRIVATE), LastExit.records(this)) }
+  val openGuard: OpenGuard by lazy {
+    // A small preference file, read when the first book opens or at start-up (see allowStartupReads).
+    MainThreadPolicy.allowStartupReads { OpenGuard(getSharedPreferences("open_guard", MODE_PRIVATE), LastExit.records(this)) }
+  }
 
   // Looked up again only after a catalog publish or a pack file change.
   private val qualityModels by lazy { RevisionCache<Unit, OcrModelPaths?> { catalogRepository.revision } }
@@ -407,7 +410,10 @@ class TranslatorApplication :
     private set
 
   /** App-private scratch files under `cacheDir/okumahane-tmp`; leftovers are swept at startup. */
-  val tempFiles: TempFileJanitor by lazy { TempFileJanitor(File(cacheDir, "okumahane-tmp")) }
+  val tempFiles: TempFileJanitor by lazy {
+    // The platform checks the cache folder on every lookup; see allowStartupReads.
+    TempFileJanitor(File(MainThreadPolicy.allowStartupReads { cacheDir }, "okumahane-tmp"))
+  }
 
   /** Lives as long as the process; work that must outlast a screen, such as a scan export, runs here. */
   internal val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -577,13 +583,11 @@ class TranslatorApplication :
   }
 
   /**
-   * Builds every service. Each reads the settings and the catalog synchronously, and the stores
-   * check their directories and small preference files, so disk reads are allowed here (see
-   * [MainThreadPolicy.allowStartupReads]); disk writes and network access are still reported.
+   * Builds every service. Only the settings, the storage location and the catalog index are read
+   * from disk here (see [MainThreadPolicy.allowStartupReads]); every other read, every write and
+   * network access on the main thread is still reported.
    */
-  private fun initializeServices() = MainThreadPolicy.allowStartupReads { buildServices() }
-
-  private fun buildServices() {
+  private fun initializeServices() {
     if (servicesInitialized) {
       return
     }
@@ -592,10 +596,12 @@ class TranslatorApplication :
 
     // Superseded catalog files are removed in the background, so opening the catalog only reads.
     val started = SystemClock.elapsedRealtime()
-    settingsManager = SettingsManager(this)
-    filePathManager = FilePathManager(this, settingsManager.settings)
+    MainThreadPolicy.allowStartupReads {
+      settingsManager = SettingsManager(this)
+      filePathManager = FilePathManager(this, settingsManager.settings)
+      catalogRepository = CatalogRepository.open(this, filePathManager)
+    }
     TranslationWorkers.limitFor(totalMemBytes())
-    catalogRepository = CatalogRepository.open(this, filePathManager)
     Log.d("TranslatorApplication", "Settings and catalog ready in ${SystemClock.elapsedRealtime() - started} ms")
     appScope.launch(Dispatchers.IO) { catalogRepository.deleteSupersededFiles() }
     launchAppEffects(appScope, this, settingsManager, catalogRepository)
@@ -616,7 +622,10 @@ class TranslatorApplication :
       TranslationCoordinator(translationService, speechService, languageDetector, imageProcessor, settingsManager, engineGovernor)
     adblockManager = AdblockManager(filePathManager)
     downloadManager = DownloadManager(this, appScope, catalogRepository, filePathManager, settingsManager, adblockManager)
-    val booksDir = File(filesDir, "books").apply { mkdirs() }
+    // The platform checks a private folder on every lookup, so each is looked up once here; the
+    // books folder is made on the first start.
+    val (booksDir, noBackupDir, cache) =
+      MainThreadPolicy.allowStartupReads { Triple(File(filesDir, "books").apply { mkdirs() }, noBackupFilesDir, cacheDir) }
     val database = OkumaHaneDatabase.get(this)
     // Password-protected books are read from a decrypted copy without a file name while open; a narrated book
     // stays open after its reader closes.
@@ -627,11 +636,11 @@ class TranslatorApplication :
         database,
         AndroidPdfOpener(),
         documentTitle = ::nativeDocumentTitle,
-        unlocker = NativePdfUnlocker(File(noBackupFilesDir, "unlock")),
+        unlocker = NativePdfUnlocker(File(noBackupDir, "unlock")),
         unlocks = unlocks,
       )
     // Scan sessions are working copies; they stay out of backups like other device-local caches.
-    scanRepository = ScanRepository(database, File(noBackupFilesDir, "scan"), booksDir, MetadataStripper(tempFiles))
+    scanRepository = ScanRepository(database, File(noBackupDir, "scan"), booksDir, MetadataStripper(tempFiles))
     // One Ottoman text pipeline for the pane and narration, so both share its cache and the user's
     // corrections. [OttomanPipelineText.layerOf] is the pane's layer of a book; narration passes the
     // layer it reads (Settings > Osmanlıca) itself and never reads layerOf.
@@ -662,7 +671,7 @@ class TranslatorApplication :
         openGuard = openGuard,
         ottomanRecognizer = ottomanRecognizer,
         // Page images for the Ottoman recognizer live with the other scratch files, so a leftover is swept.
-        ottomanImageDir = File(cacheDir, "okumahane-tmp"),
+        ottomanImageDir = File(cache, "okumahane-tmp"),
         ottomanText = ottomanPipeline,
         unlocks = unlocks,
       )
@@ -681,12 +690,12 @@ class TranslatorApplication :
         updateSettings = settingsManager::update,
         synth = ::narrationSynth,
         sinkFactory = { narrationSinkOverride ?: AudioSinkFactory { AudioTrackSink(it) } },
-        prefs = NarrationPreferences(this),
+        prefs = MainThreadPolicy.allowStartupReads { NarrationPreferences(this) },
         scope = appScope,
         // Narration reads an Ottoman book's layers with the pane's engine, corrections and cache,
         // in the narration layer of Settings, whatever layer the pane shows.
         ottomanText = ottomanPipeline::narration,
-        ottomanPrefs = OttomanPreferences.of(this),
+        ottomanPrefs = MainThreadPolicy.allowStartupReads { OttomanPreferences.of(this) },
       )
     // The voice stays loaded while narration plays or is about to; once it pauses or stops, the
     // voice is freed after its idle time.
