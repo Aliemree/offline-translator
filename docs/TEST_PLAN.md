@@ -184,3 +184,9 @@ Emülatör sonucu cihaz sonucu sayılmaz.
 - [ ] "Bu kitabın çevirilerini sil" ve "Tüm çeviri önbelleğini temizle" önce sorar; sonra kitap açılınca çeviriler yeniden yapılır; okuma yeri ve yer imleri aynı kalır — bekliyor (cihaz)
 - [ ] Gerçek dolu disk: içe aktarma "Depolama dolu…" ve "Depolamayı aç" (Depolama ekranı açılır); paket indirmesi başlamaz ve disk dolu mesajını gösterir; çeviri ekranda kalır ve bir kez "Depolama dolu. Çeviriler gösteriliyor ama kaydedilmiyor." uyarısı çıkar; okuma yeri kaybolmaz — bekliyor (cihaz)
 - [ ] 300 MB'ı aşan çeviri önbelleği: açılıştan sonra uygulama boştayken temizlik çalışır (logcat `CacheQuota`), açık ve son 7 günde açılan kitaplar etkilenmez — bekliyor (cihaz, büyük kitaplık)
+
+## M5–M7 Task 15 PERF-1 dev vektör sayfa — yalnız cihazda (Galaxy Tab A9 ve bir telefon; her biri bekliyor)
+
+- [ ] Dev vektör sayfalı PDF (sentetik ya da kamu malı harita) içe aktarma ≤ 5 sn; kitap kapaksız eklenir, kapak sonra gelir ya da 5 sn'de yer tutucu kalır ve sonraki açılışta yeniden denenmez — bekliyor (cihaz)
+- [ ] Okuyucuda ≤ 1 sn'de gösterge ya da düşük çözünürlüklü resim; 2 sn'de "Sayfa çiziliyor, biraz sürebilir."; uygulama donmaz (ANR yok); tam resim süresi `PdfRender` günlüğünden yazılır — bekliyor (cihaz). Süre hedefi kaçarsa B yolu (MuPDF çerez iptali) ayrı karar.
+- [ ] Telefon yatay: gösterge görünür; TalkBack "Sayfa çiziliyor" metnini bir kez okur — bekliyor (cihaz)
