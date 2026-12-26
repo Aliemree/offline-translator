@@ -94,7 +94,7 @@ class TranslationRepository(
     }
     val pair = "$source>$TARGET_LANGUAGE_CODE"
     val version = withContext(ioDispatcher) { engine.modelVersion(source, TARGET_LANGUAGE_CODE) }
-    val keys = keysOf(segments, source)
+    val keys = withContext(ioDispatcher) { keysOf(segments, source) }
     val results = arrayOfNulls<TranslatedSegment>(segments.size)
     segments.forEachIndexed { i, segment ->
       if (segment.text.isBlank()) results[i] = TranslatedSegment(segment.text, TranslationStatus.TRANSLATED)
@@ -151,7 +151,7 @@ class TranslationRepository(
     if (source == null || LanguageCodes.primary(source) == TARGET_LANGUAGE_CODE || segments.isEmpty()) return results.toList()
     if (!withContext(ioDispatcher) { engine.canTranslate(source, TARGET_LANGUAGE_CODE) }) return results.toList()
     val version = withContext(ioDispatcher) { engine.modelVersion(source, TARGET_LANGUAGE_CODE) }
-    val keys = keysOf(segments, source)
+    val keys = withContext(ioDispatcher) { keysOf(segments, source) }
     segments.forEachIndexed { i, segment ->
       if (segment.text.isBlank()) results[i] = TranslatedSegment(segment.text, TranslationStatus.TRANSLATED)
     }
@@ -159,7 +159,11 @@ class TranslationRepository(
     return results.toList()
   }
 
-  /** Cache keys of [segments]; the hash covers the engine input too (see [TranslationInput.cacheText]). */
+  /**
+   * Cache keys of [segments]; the hash covers the engine input too (see [TranslationInput.cacheText]).
+   * Callers run it on [ioDispatcher]: the first Japanese key loads the kyujitai table from the APK,
+   * and every key runs the old-spelling passes.
+   */
   private fun keysOf(
     segments: List<Segment>,
     source: String,
