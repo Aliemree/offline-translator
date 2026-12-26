@@ -1145,4 +1145,10 @@
     <string name="settings_text_size_desc">Tüm ekranlardaki yazıyı değiştirir.</string>
     <string name="settings_text_size_smaller">Küçült</string>
     <string name="settings_text_size_larger">Büyüt</string>
+    <string name="langmgr_delete_confirm_title">%1$s silinsin mi?</string>
+    <string name="langmgr_delete_confirm_body">Bu dosyalar %1$s yer kaplıyor. Yeniden indirene kadar bu dil çalışmaz.</string>
+    <string name="langmgr_delete_confirm_button">Sil</string>
+    <string name="a11y_language_action">%1$s: %2$s</string>
+    <string name="langmgr_filter_no_match">“%1$s” ile eşleşen dil yok.</string>
+    <string name="langmgr_filter_ottoman_hint">Osmanlıca okuma paketleri Ayarlar’da, Osmanlıca bölümündedir.</string>
 </resources>

@@ -77,11 +77,15 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.SnapshotStateMap
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
@@ -591,6 +595,7 @@ private fun SampleButton(
 @Composable
 private fun FavoriteButton(
   isFavorite: Boolean,
+  languageName: String,
   language: Language,
   onEvent: (FavoriteEvent) -> Unit,
 ) {
@@ -606,7 +611,12 @@ private fun FavoriteButton(
   ) {
     Icon(
       painter = painterResource(id = if (isFavorite) R.drawable.star_filled else R.drawable.star),
-      contentDescription = if (isFavorite) stringResource(R.string.a11y_favorite_remove) else stringResource(R.string.a11y_favorite_add),
+      contentDescription =
+        languageActionLabel(
+          LocalContext.current,
+          languageName,
+          if (isFavorite) R.string.a11y_favorite_remove else R.string.a11y_favorite_add,
+        ),
       tint = if (isFavorite) Color.Unspecified else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
       modifier = Modifier.size(18.dp),
     )
@@ -614,6 +624,7 @@ private fun FavoriteButton(
 }
 
 private data class LanguageFeatureRow(
+  val languageName: String,
   @androidx.annotation.StringRes val labelRes: Int,
   val secondaryLabel: String? = null,
   val installed: Boolean,
@@ -663,10 +674,13 @@ fun LanguageAssetManagerScreen(
   val catalog by languageStateManager.catalog.collectAsState()
   val languageMetadata by languageMetadataManager.metadata.collectAsState()
   val downloads by downloadManager.state.collectAsState()
-  val expandedLanguages = remember { mutableStateMapOf<String, Boolean>() }
-  var filterQuery by remember { mutableStateOf("") }
+  // The filter and the open rows survive a rotation, so a download started from an open row keeps
+  // its progress in view.
+  val expandedLanguages = rememberSaveable(saver = ExpandedLanguagesSaver) { mutableStateMapOf<String, Boolean>() }
+  var filterQuery by rememberSaveable { mutableStateOf("") }
   var pendingSharedDictionaryDelete by remember { mutableStateOf<PendingSharedDictionaryDelete?>(null) }
   var pendingTtsVoicePicker by remember { mutableStateOf<PendingTtsVoicePicker?>(null) }
+  var pendingDelete by remember { mutableStateOf<PendingPackDelete?>(null) }
 
   // Re-check the filesystem on entry: install state can drift without a
   // download event (files lost to storage issues, a newly fetched catalog
@@ -855,6 +869,9 @@ fun LanguageAssetManagerScreen(
         if (appPacks != null && normalizedFilter.isEmpty()) {
           item(key = "app-packs") { appPacks() }
         }
+        if (rows.isEmpty() && normalizedFilter.isNotEmpty()) {
+          item(key = "no-match") { NoLanguageMatch(normalizedFilter) }
+        }
         itemsIndexed(rows, key = { _, row -> row.language.code }) { index, row ->
           val expanded = expandedLanguages[row.language.code] == true
           val sharedDictionaryUsers = sharedDictionaryUsersByLanguageCode[row.language.code].orEmpty()
@@ -886,7 +903,10 @@ fun LanguageAssetManagerScreen(
               downloadManager.enqueue(DownloadRequest.Core(row.language))
             },
             onDeleteTranslation = {
-              languageStateManager.deleteLanguage(row.language)
+              pendingDelete =
+                PendingPackDelete(row.language, row.translationSizeBytes) {
+                  languageStateManager.deleteLanguage(row.language)
+                }
             },
             onCancelTranslation = {
               downloadManager.cancel(DownloadId.Core(row.language))
@@ -904,7 +924,10 @@ fun LanguageAssetManagerScreen(
                     deleteTts = false,
                   )
               } else {
-                languageStateManager.deleteDict(row.language)
+                pendingDelete =
+                  PendingPackDelete(row.language, row.dictionaryInfo?.size ?: 0L) {
+                    languageStateManager.deleteDict(row.language)
+                  }
               }
             },
             onCancelDictionary = {
@@ -941,15 +964,22 @@ fun LanguageAssetManagerScreen(
                     deleteTts = row.ttsInstalled,
                   )
               } else {
-                if (row.translationInstalled) {
-                  languageStateManager.deleteLanguage(row.language)
-                }
-                if (row.ttsInstalled) {
-                  languageStateManager.deleteTts(row.language)
-                }
-                if (row.dictionaryInstalled) {
-                  languageStateManager.deleteDict(row.language)
-                }
+                val installedSize =
+                  (if (row.translationInstalled) row.translationSizeBytes else 0L) +
+                    (if (row.ttsInstalled) row.ttsSizeBytes else 0L) +
+                    (if (row.dictionaryInstalled) row.dictionaryInfo?.size ?: 0L else 0L)
+                pendingDelete =
+                  PendingPackDelete(row.language, installedSize) {
+                    if (row.translationInstalled) {
+                      languageStateManager.deleteLanguage(row.language)
+                    }
+                    if (row.ttsInstalled) {
+                      languageStateManager.deleteTts(row.language)
+                    }
+                    if (row.dictionaryInstalled) {
+                      languageStateManager.deleteDict(row.language)
+                    }
+                  }
               }
             },
             onCancelAll = {
@@ -995,6 +1025,18 @@ fun LanguageAssetManagerScreen(
           Text(stringResource(R.string.common_cancel))
         }
       },
+    )
+  }
+
+  pendingDelete?.let { request ->
+    DeletePackDialog(
+      languageName = request.language.localizedName(),
+      sizeBytes = request.sizeBytes,
+      onConfirm = {
+        request.delete()
+        pendingDelete = null
+      },
+      onDismiss = { pendingDelete = null },
     )
   }
 
@@ -1099,12 +1141,8 @@ private fun LanguageAssetCard(
       else -> null
     }
   val dimens = AppLayout.dimens
-  val clusterToStarSpacing =
-    if (expanded || row.partiallyInstalled) {
-      8.dp
-    } else {
-      2.dp
-    }
+  // The delete button sits well apart from the favourite star so one is not tapped for the other.
+  val clusterToStarSpacing = 16.dp
   val expandLabel = if (expanded) stringResource(R.string.a11y_collapse) else stringResource(R.string.a11y_expand)
 
   Column(
@@ -1175,6 +1213,7 @@ private fun LanguageAssetCard(
 
             else -> {
               AggregateActionButton(
+                languageName = row.language.localizedName(),
                 downloadStatus = collapsedDownloadStatus,
                 isInstalled = row.fullyInstalled,
                 onDownload = onDownloadAll,
@@ -1189,6 +1228,7 @@ private fun LanguageAssetCard(
 
         FavoriteButton(
           isFavorite = isFavorite,
+          languageName = row.language.localizedName(),
           language = row.language,
           onEvent = onFavorite,
         )
@@ -1253,6 +1293,7 @@ private fun buildFeatureRows(
   if (row.translationVisible) {
     featureRows +=
       LanguageFeatureRow(
+        languageName = row.language.localizedName(),
         labelRes = R.string.feature_translation,
         secondaryLabel = formatSize(row.translationSizeBytes),
         installed = row.translationInstalled,
@@ -1266,6 +1307,7 @@ private fun buildFeatureRows(
   if (row.dictionaryVisible) {
     featureRows +=
       LanguageFeatureRow(
+        languageName = row.language.localizedName(),
         labelRes = R.string.feature_dictionary,
         secondaryLabel =
           buildDictionarySecondaryLabel(
@@ -1283,6 +1325,7 @@ private fun buildFeatureRows(
   if (row.ttsVisible) {
     featureRows +=
       LanguageFeatureRow(
+        languageName = row.language.localizedName(),
         labelRes = R.string.feature_tts,
         secondaryLabel = formatSize(row.ttsSizeBytes),
         installed = row.ttsInstalled,
@@ -1298,6 +1341,13 @@ private fun buildFeatureRows(
 
   return featureRows
 }
+
+/** Keeps the codes of the open language rows. */
+private val ExpandedLanguagesSaver: Saver<SnapshotStateMap<String, Boolean>, ArrayList<String>> =
+  Saver(
+    save = { open -> ArrayList(open.filterValues { it }.keys) },
+    restore = { codes -> mutableStateMapOf<String, Boolean>().apply { codes.forEach { put(it, true) } } },
+  )
 
 /**
  * The reason and fix of the first failed download among [statuses], under the language name. A
@@ -1345,6 +1395,7 @@ private fun FeatureRow(featureRow: LanguageFeatureRow) {
       }
     }
     FeatureActionButton(
+      subject = "${featureRow.languageName} ${stringResource(featureRow.labelRes)}",
       downloadStatus = featureRow.downloadStatus,
       isInstalled = featureRow.installed,
       onDownload = featureRow.onDownload,
@@ -1418,6 +1469,7 @@ private fun FeaturePresenceIndicators(row: LanguageAssetRow) {
 
 @Composable
 private fun AggregateActionButton(
+  languageName: String,
   downloadStatus: DownloadStatus?,
   isInstalled: Boolean,
   onDownload: () -> Unit,
@@ -1429,11 +1481,12 @@ private fun AggregateActionButton(
     ProgressIconButton(
       progress = inFlightProgress,
       onClick = onCancel,
-      contentDescription = stringResource(R.string.a11y_cancel_download),
+      contentDescription = languageActionLabel(LocalContext.current, languageName, R.string.a11y_cancel_download),
     )
     return
   }
 
+  val context = LocalContext.current
   IconButton(
     onClick = if (isInstalled) onDelete else onDownload,
     modifier = Modifier.size(MIN_TOUCH_TARGET),
@@ -1449,18 +1502,23 @@ private fun AggregateActionButton(
             },
         ),
       contentDescription =
-        when {
-          isInstalled -> stringResource(R.string.a11y_delete)
-          downloadStatus is DownloadStatus.Failed -> stringResource(R.string.a11y_retry_download)
-          else -> stringResource(R.string.a11y_download)
-        },
-      modifier = Modifier.size(18.dp),
+        languageActionLabel(
+          context,
+          languageName,
+          when {
+            isInstalled -> R.string.a11y_delete
+            downloadStatus is DownloadStatus.Failed -> R.string.a11y_retry_download
+            else -> R.string.a11y_download
+          },
+        ),
+      modifier = Modifier.size(24.dp),
     )
   }
 }
 
 @Composable
 private fun FeatureActionButton(
+  subject: String,
   downloadStatus: DownloadStatus?,
   isInstalled: Boolean,
   onDownload: () -> Unit,
@@ -1475,7 +1533,7 @@ private fun FeatureActionButton(
     ProgressIconButton(
       progress = inFlightProgress,
       onClick = onCancel,
-      contentDescription = stringResource(R.string.a11y_cancel_download),
+      contentDescription = stringResource(R.string.a11y_language_action, subject, stringResource(R.string.a11y_cancel_download)),
     )
     return
   }
@@ -1498,11 +1556,15 @@ private fun FeatureActionButton(
             },
         ),
       contentDescription =
-        when {
-          isInstalled -> installedDescription
-          downloadStatus is DownloadStatus.Failed -> stringResource(R.string.a11y_retry_download)
-          else -> stringResource(R.string.a11y_download_feature)
-        },
+        stringResource(
+          R.string.a11y_language_action,
+          subject,
+          when {
+            isInstalled -> installedDescription
+            downloadStatus is DownloadStatus.Failed -> stringResource(R.string.a11y_retry_download)
+            else -> stringResource(R.string.a11y_download_feature)
+          },
+        ),
       modifier = Modifier.size(18.dp),
     )
   }
@@ -1644,3 +1706,67 @@ private fun formatQualityLabel(quality: String?): String =
     null, "" -> "Unknown"
     else -> quality.replace('_', '-').replaceFirstChar { if (it.isLowerCase()) it.titlecase() else it.toString() }
   }
+
+/** A delete waiting for the user's yes: the language, the space it frees and what removes it. */
+private class PendingPackDelete(
+  val language: Language,
+  val sizeBytes: Long,
+  val delete: () -> Unit,
+)
+
+/** "<language>: <action>", so a screen reader names the row a button acts on. */
+internal fun languageActionLabel(
+  context: Context,
+  languageName: String,
+  @androidx.annotation.StringRes action: Int,
+): String = context.getString(R.string.a11y_language_action, languageName, context.getString(action))
+
+/** Asks before an installed language's packs are removed; only the delete button removes them. */
+@Composable
+internal fun DeletePackDialog(
+  languageName: String,
+  sizeBytes: Long,
+  onConfirm: () -> Unit,
+  onDismiss: () -> Unit,
+) {
+  AlertDialog(
+    onDismissRequest = onDismiss,
+    title = { Text(stringResource(R.string.langmgr_delete_confirm_title, languageName)) },
+    text = { Text(stringResource(R.string.langmgr_delete_confirm_body, formatSize(sizeBytes))) },
+    confirmButton = {
+      TextButton(onClick = onConfirm) {
+        Text(stringResource(R.string.langmgr_delete_confirm_button), color = MaterialTheme.colorScheme.error)
+      }
+    },
+    dismissButton = {
+      TextButton(onClick = onDismiss) { Text(stringResource(R.string.common_cancel)) }
+    },
+  )
+}
+
+/** Shown in place of an empty list when the filter matches no language. */
+@Composable
+private fun NoLanguageMatch(query: String) {
+  Column(
+    modifier = Modifier.fillMaxWidth().padding(vertical = 24.dp, horizontal = 8.dp).testTag("language-filter-no-match"),
+    verticalArrangement = Arrangement.spacedBy(8.dp),
+  ) {
+    Text(
+      text = stringResource(R.string.langmgr_filter_no_match, query),
+      style = MaterialTheme.typography.bodyLarge,
+    )
+    if (isOttomanQuery(query)) {
+      Text(
+        text = stringResource(R.string.langmgr_filter_ottoman_hint),
+        style = MaterialTheme.typography.bodyMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+      )
+    }
+  }
+}
+
+/** Whether a filter looks for Ottoman Turkish, whose packs live in Settings and not in this list. */
+internal fun isOttomanQuery(query: String): Boolean {
+  val folded = query.trim().lowercase(java.util.Locale.ROOT).replace('ı', 'i')
+  return folded.length >= 3 && listOf("osmanlica", "ottoman").any { it.startsWith(folded) || folded.startsWith(it) }
+}

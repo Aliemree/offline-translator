@@ -1172,4 +1172,10 @@
     <string name="settings_text_size_desc">Changes the text on every screen.</string>
     <string name="settings_text_size_smaller">Smaller</string>
     <string name="settings_text_size_larger">Larger</string>
+    <string name="langmgr_delete_confirm_title">Delete %1$s?</string>
+    <string name="langmgr_delete_confirm_body">These files take %1$s. Until you download them again, this language does not work.</string>
+    <string name="langmgr_delete_confirm_button">Delete</string>
+    <string name="a11y_language_action">%1$s: %2$s</string>
+    <string name="langmgr_filter_no_match">No language matches “%1$s”.</string>
+    <string name="langmgr_filter_ottoman_hint">Ottoman Turkish reading packs are in Settings, under Ottoman Turkish.</string>
 </resources>
