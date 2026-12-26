@@ -55,7 +55,9 @@ if [ -n "$OUT" ] && [ ! -s "$OUT" ]; then
   echo "serial,package,run,image_ms,ocr_ms,language_ms,language_known" >"$OUT"
 fi
 
-sql="DELETE FROM book_settings WHERE bookId='$BOOK'; DELETE FROM page_texts WHERE bookId='$BOOK'; DELETE FROM segment_translations WHERE bookId='$BOOK';"
+# Only the language is reset, so detection runs again; the book's voice, speed, read mode,
+# Ottoman layer and view mode stay.
+sql="UPDATE book_settings SET sourceLanguage=NULL, translate=0 WHERE bookId='$BOOK'; DELETE FROM page_texts WHERE bookId='$BOOK'; DELETE FROM segment_translations WHERE bookId='$BOOK';"
 if [ -n "${PAGE:-}" ]; then
   sql="$sql UPDATE reading_positions SET pageIndex=$((PAGE)), pageOffsetFraction=0 WHERE bookId='$BOOK';"
 fi

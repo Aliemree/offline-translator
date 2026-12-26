@@ -1075,3 +1075,12 @@ Bozuk sayfaların %100'ü OCR'a gitti (hedef ≥ %90); sağlam sayfaların %0'ı
 - O3 turu (emülatör, cihaz değil), `~/OkumaHane-ekranlar/osmanlica/O3/` 00–11: Hülâsa s.80 (kamu malı); tablet yatay Günümüz taslak etiketi, ses sayfası iki katman, Dinle → sayfa ve panel vurgusu, katman değişimi, Ayarlar satırı; telefon dikey + yazı 1,3 + uçak modunda oynatma ve sayfa vurgusu çalıştı.
 - 200 kelime sadeleştirme kontrolü Task 17'de yapıldı (200/200, ajan + sözlük, insan doğrulaması yok; yalnız kapalı sınıf eşlemeleri); bu görevde yenilenmedi.
 - Açık: telefon dikeyde panel etkin cümleye kendiliğinden kaymadı gibi göründü (ekran 10–11; kitap tek sayfa, anlatım bitmişti — doğrulanmadı). Alıntı içeren gerçek sayfada tur yapılmadı (korpusta işaretli alıntı yok). TalkBack, iki yön telefonda yatay, yazı 2,0 ve uyku zamanlayıcısı/kilit ekranı kontrolleri bu turda yapılmadı. Sözlük paketi yok: okunan Latin metni yalnız kurallarla yapıldı, kalite düşük.
+
+### Osmanlıca Task 18 düzeltme turu 1 (Mac birim/Robolectric + emülatör 5556; cihaz değil; push yok)
+
+- Düzeltildi: zayıf algılanan (kaydedilmemiş) Osmanlıca kitapta ses sayfası doğru katmanı gösterir ve katman seçimi anlatımı değiştirir. Önce kırmızı görüldü (`weaklyDetectedOttomanBookSharesTheNarrationLayer`, düzeltme geri alınınca satır 386).
+- Düzeltildi: cümle içinden atılan Arap harfli metin çubuk notunda "alıntı okunmadı" diye sayılır; boş «» okunmaz. Panelin "Arapça alıntı" notu motorun alıntı kararını izler (gerçek sayfa testinde not yoktu).
+- Yeni test sayfası `assets/ota/ota_quote.pdf` (üreteç `--texts tools/eval/ota/texts_quote_ota.txt`; ajan yazımı test satırları, insan doğrulaması yok): gerçek okuyucuda alıntı sessiz, çubuk notu ve panel notu görünür.
+- Katman değişimi testi artık konuşulan metni denetler: değişimden sonraki cümleler Latin katmandan gelir. Oturum mutasyonu (kaynak hep Günümüz) testi kırmızı yaptı.
+- Testler (ölçüldü): narration + ottoman + VoiceSettingsModelTest + BookTextViewModelTest + BookLanguageResolverTest 542/0 (1 atlandı); mutasyon: alıntı sayımı ve boş işaret silme kırmızı. Emülatör 5556: `OttomanNarrationTest` 4/4, `OttomanModernLayerTest` + `OttomanOriginalLayerTest` + `OttomanLatinLayerTest` ile toplam 33/33. T17'den kalan "anlatım satırı gizli" beklentisi T18 ile bozulmuştu; test satırı seçip ayarı denetleyecek şekilde güncellendi.
+- Açık (değişmedi): TalkBack, telefon yatay, yazı 2,0, uyku zamanlayıcısı/kilit ekranı ve fiziksel cihaz turu; â/î/û katlamasının seslerle dinlenmesi; paket yokken kural okunuşları sapması denetleyici kararı bekliyor.

@@ -199,3 +199,6 @@ Emülatör sonucu cihaz sonucu sayılmaz.
 - [ ] Türkçe sesin â/î/û ve eski kelimeleri okuması (Latin harfli ve Günümüz katmanı, DFKI ve Piper sesi) — cihazda bekliyor
 - [ ] Osmanlıca kitapta uyku zamanlayıcısı ve kilit ekranı kontrolleri değişmeden çalışır — cihazda bekliyor
 - [ ] Telefon dikeyde anlatım sırasında panel etkin cümleyi takip eder — cihazda bekliyor
+- [ ] Türkçe sesle `hâlâ`, `kâğıt`, `lâzım` dinlenir; katlama (`hala`, kalın k/g/l) anlamı bozuyorsa yalnız sesin bilmediği harfler katlanır — cihazda bekliyor
+- [ ] Osmanlıca anlatımda TalkBack, telefon yatay ve yazı 2,0 — cihazda bekliyor (O3 turunda yapılmadı)
+- [x] Gerçek okuyucuda alıntı cümlesi sessiz geçer, çubuk ve panel notu görünür — emülatör 5556, `OttomanNarrationTest.quotationOnTheRealPageIsSilentWithNotes` (sentetik sayfa; cihazda bekliyor)

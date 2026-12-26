@@ -16,8 +16,9 @@ Paket adı: `dev.aliemree.okumahane`.
 
 ## Notlar
 
-- `scanned_open.sh` debug derleme ister (`run-as`, `sqlite3`). Her turda kitabın dil ayarını,
-  sayfa metinlerini ve çevirilerini siler; kitabın kendisi, konumu ve yer imleri kalır.
+- `scanned_open.sh` debug derleme ister (`run-as`, `sqlite3`). Her turda kitabın dilini boşaltır
+  (`sourceLanguage` NULL, `translate` 0), sayfa metinlerini ve çevirilerini siler. Kitabın kendisi,
+  konumu, yer imleri ve öteki kitap ayarları (ses, hız, okuma kipi, Osmanlıca katmanı, görünüm) kalır.
   Kişisel kitapla değil, kamu malı veya sentetik kitapla çalıştırın.
 - Süreler uygulamanın debug günlüğünden okunur. Günlük satırları yalnız sayfa numarası ve
   süre taşır; kitap metni veya adı yazılmaz.
