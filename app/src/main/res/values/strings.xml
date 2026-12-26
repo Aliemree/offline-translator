@@ -1178,6 +1178,25 @@
     <string name="a11y_language_action">%1$s: %2$s</string>
     <string name="langmgr_filter_no_match">No language matches “%1$s”.</string>
     <string name="langmgr_filter_ottoman_hint">Ottoman Turkish reading packs are in Settings, under Ottoman Turkish.</string>
+    <!-- Scanner: spread split, live adjustments, unchecked pages, missing OCR pack, corner hints -->
+    <string name="scan_spread_hint">May be two pages</string>
+    <string name="scan_spread_offer">This photo looks like two facing pages.</string>
+    <string name="scan_spread_split">Split in two</string>
+    <string name="scan_adjust_preview">The page with its adjustments</string>
+    <plurals name="scan_no_pack_pages">
+        <item quantity="one">No text was added to %d page: text recognition is not installed. Download its pack and make the PDF again.</item>
+        <item quantity="other">No text was added to %d pages: text recognition is not installed. Download its pack and make the PDF again.</item>
+    </plurals>
+    <plurals name="scan_export_unchecked_pages">
+        <item quantity="one">The edges of %d page were not checked. The PDF is made as it is.</item>
+        <item quantity="other">The edges of %d pages were not checked. The PDF is made as they are.</item>
+    </plurals>
+    <string name="scan_export_check_pages">Check the pages</string>
+    <string name="scan_quad_drag_hint">Drag the corner dots to fix the edge.</string>
+    <string name="scan_crop_zoom_hint">Pinch to zoom in. The corner you drag is shown enlarged.</string>
+    <string name="scan_shutter_needs_permission">Taking photos needs camera permission. Tap \"Allow\" or choose pages from the gallery.</string>
+    <string name="download_failed_translation">%1$s translation pack download failed</string>
+    <string name="review_added_to_dictionary">Added to your dictionary: %1$s</string>
     <string name="home_pack_installed_title">Translation pack installed</string>
     <string name="home_pack_installed_body">Translation now works without the internet.</string>
     <string name="home_pack_installed_body_voice">Translation now works without the internet. To hear books read aloud in Turkish, download the Turkish voice too.</string>

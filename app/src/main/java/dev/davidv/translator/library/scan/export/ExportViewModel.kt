@@ -24,6 +24,7 @@ import dev.davidv.translator.library.scan.session.ScanKind
 import dev.davidv.translator.library.scan.session.ScanRepository
 import dev.davidv.translator.library.scan.session.ScanState
 import dev.davidv.translator.library.scan.session.isNoSpace
+import dev.davidv.translator.library.scan.session.outlineNeedsCheck
 import dev.davidv.translator.library.scan.session.scanKind
 import dev.davidv.translator.library.translate.HeavyWorkQueue
 import dev.davidv.translator.library.translate.WorkPriority
@@ -293,7 +294,9 @@ class ScanExportRunner(
  * [packRepair] follows a repair of the recognition pack the screen started, so its card can say
  * that the pack was fetched again. [lastResult] is the last finished export or rewrite shown, kept
  * while a later rewrite of the book is stopped or fails ([shownResult]). [language] is the
- * session's language (`tr` or `ota`), which picks its recognizer.
+ * session's language (`tr` or `ota`), which picks its recognizer. [uncheckedPages] counts the
+ * pages whose outline may be wrong and was not checked in the editor, which the form names before
+ * the PDF is made.
  */
 data class ExportUiState(
   val loaded: Boolean = false,
@@ -325,6 +328,7 @@ data class ExportUiState(
   val reviewablePages: Int = 0,
   val packRepair: PackRepair = PackRepair.NONE,
   val lastResult: ExportResult? = null,
+  val uncheckedPages: Int = 0,
 ) {
   /**
    * Whether the failed pages of [result] can be read again into its library book: the book was
@@ -597,6 +601,7 @@ class ExportViewModel(
             ?.takeIf { type -> type != PdfType.TEXT || it.textModeAvailable } ?: PdfType.AUTO,
         appendOriginals = savedState[KEY_APPEND] ?: true,
         reviewablePages = pages.count(ScanFiles::hasCurrentRecognition),
+        uncheckedPages = pages.count { page -> page.outlineNeedsCheck() },
       ).withCounts()
     }
     return session.id to pages

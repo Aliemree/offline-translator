@@ -1,16 +1,25 @@
 package dev.davidv.translator.library.scan.editor
 
+import android.graphics.Bitmap
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
@@ -22,10 +31,14 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -43,15 +56,17 @@ import java.util.Locale
 import kotlin.math.roundToInt
 
 /**
- * The adjustments of page [pageId], shown as page [pageNumber]: brightness, contrast and
- * sharpness sliders and switches for shadow removal, noise reduction and fine deskew. A slider applies its value when the finger
- * lifts and a switch at once, so the page is processed again once per change, not per drag step.
- * "Reset" returns to [FilterJson.DEFAULT].
+ * The adjustments of [page], shown as page [pageNumber]: brightness, contrast and sharpness
+ * sliders and switches for shadow removal, noise reduction and fine deskew, beside a preview of
+ * the page as it is processed now. A slider applies its value when the finger lifts and a switch
+ * at once, so the page is processed again once per change, not per drag step, and the preview
+ * shows the result while the sheet stays open. "Reset" returns to [FilterJson.DEFAULT]. Reset and
+ * OK stay in view below the controls, which scroll on their own at large font sizes.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun FilterSheet(
-  pageId: String,
+  page: EditorPage,
   pageNumber: Int,
   params: FilterParams,
   onChange: (FilterParams) -> Unit,
@@ -61,21 +76,16 @@ internal fun FilterSheet(
   // The sliders follow the finger; the stored value changes only when it lifts. Only this sheet
   // changes the page's adjustments, so the draft starts from [params] once per page and is not
   // reset by stored values arriving later, which would move a slider back under the finger.
-  var draft by remember(pageId) { mutableStateOf(params) }
+  var draft by remember(page.id) { mutableStateOf(params) }
   // Configuration.locales needs API 24; ConfigurationCompat reads the locale on API 23 too.
-  val locale = ConfigurationCompat.getLocales(LocalConfiguration.current)[0] ?: Locale.getDefault()
+  val configuration = LocalConfiguration.current
+  val locale = ConfigurationCompat.getLocales(configuration)[0] ?: Locale.getDefault()
   val percent = remember(locale) { NumberFormat.getPercentInstance(locale) }
-  ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState, modifier = Modifier.testTag("editor-filter-sheet")) {
-    Column(
-      Modifier
-        .fillMaxWidth()
-        .verticalScroll(rememberScrollState())
-        .padding(horizontal = 24.dp)
-        .padding(bottom = 16.dp)
-        .navigationBarsPadding(),
-      verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-      Text(stringResource(R.string.scan_adjust_title, pageNumber), style = MaterialTheme.typography.titleLarge)
+  // Wide screens put the preview beside the controls; narrow ones above them.
+  val sideBySide = configuration.screenWidthDp >= 600 && configuration.screenWidthDp > configuration.screenHeightDp
+  val previewHeight = (configuration.screenHeightDp * if (sideBySide) 0.62f else 0.28f).dp
+  val controls: @Composable (Modifier) -> Unit = { modifier ->
+    Column(modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
       LabeledSlider(
         label = stringResource(R.string.scan_brightness),
         value = draft.brightness,
@@ -115,8 +125,29 @@ internal fun FilterSheet(
         draft = draft.copy(deskew = it)
         onChange(draft)
       }
+    }
+  }
+  ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState, modifier = Modifier.testTag("editor-filter-sheet")) {
+    Column(
+      Modifier
+        .fillMaxWidth()
+        .padding(horizontal = 24.dp)
+        .padding(bottom = 16.dp)
+        .navigationBarsPadding(),
+      verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+      Text(stringResource(R.string.scan_adjust_title, pageNumber), style = MaterialTheme.typography.titleLarge)
+      if (sideBySide) {
+        Row(Modifier.fillMaxWidth().weight(1f, fill = false), horizontalArrangement = Arrangement.spacedBy(24.dp)) {
+          AdjustPreview(page, Modifier.weight(0.45f).height(previewHeight))
+          controls(Modifier.weight(0.55f).height(previewHeight))
+        }
+      } else {
+        AdjustPreview(page, Modifier.fillMaxWidth().height(previewHeight))
+        controls(Modifier.fillMaxWidth().weight(1f, fill = false))
+      }
       Row(
-        Modifier.fillMaxWidth().padding(top = 8.dp),
+        Modifier.fillMaxWidth().padding(top = 4.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.End),
         verticalAlignment = Alignment.CenterVertically,
       ) {
@@ -135,6 +166,39 @@ internal fun FilterSheet(
     }
   }
 }
+
+/**
+ * The page as processed with its current adjustments. While a change is processed the previous
+ * image stays under a progress mark, so the preview never goes blank between two versions.
+ */
+@Composable
+private fun AdjustPreview(
+  page: EditorPage,
+  modifier: Modifier,
+) {
+  val file = page.thumbnail
+  val shown by produceState<Bitmap?>(null, file?.path) {
+    val target = file ?: return@produceState
+    decodePageSmooth(target, PREVIEW_SHORT_SIDE)?.let { value = it }
+  }
+  val description = stringResource(R.string.scan_adjust_preview)
+  Box(
+    modifier
+      .clip(RoundedCornerShape(12.dp))
+      .background(MaterialTheme.colorScheme.surfaceVariant)
+      .semantics { contentDescription = description }
+      .testTag("editor-filter-preview"),
+    contentAlignment = Alignment.Center,
+  ) {
+    shown?.let {
+      Image(it.asImageBitmap(), contentDescription = null, contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize().padding(4.dp))
+    }
+    if (page.processing) CircularProgressIndicator(Modifier.size(36.dp))
+  }
+}
+
+/** Short side, in pixels, of the adjustment preview: sharp enough to judge contrast and sharpness. */
+private const val PREVIEW_SHORT_SIDE = 900
 
 @Composable
 private fun LabeledSlider(

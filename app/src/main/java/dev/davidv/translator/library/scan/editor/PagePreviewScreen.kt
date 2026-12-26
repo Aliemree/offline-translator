@@ -35,6 +35,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
@@ -183,6 +184,8 @@ internal fun PagePreviewScreen(
         Modifier
           .weight(1f)
           .fillMaxWidth()
+          // A zoomed page stays inside its area; the bar with Back and Share stays in view.
+          .clipToBounds()
           .onSizeChanged { viewSize = it }
           .pointerInput(pageId) {
             detectTransformGestures { _, move, scale, _ ->

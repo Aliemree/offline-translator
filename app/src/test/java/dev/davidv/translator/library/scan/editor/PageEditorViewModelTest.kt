@@ -306,6 +306,43 @@ class PageEditorViewModelTest {
   }
 
   @Test
+  fun deletedPageCanBeBroughtBackForTenSeconds() {
+    // A slow reader needs time to find "Undo"; a delete is not confirmed first.
+    assertTrue(PageEditorViewModel.UNDO_WINDOW_MS >= 10_000)
+  }
+
+  @Test
+  fun twoFacingPagesAreOfferedAndSplitIntoLeftAndRightPages() {
+    val (sessionId, ids) = session(2)
+    val spread =
+      DocumentQuad(DocumentPoint(0f, 10f), DocumentPoint(60f, 10f), DocumentPoint(60f, 50f), DocumentPoint(0f, 50f))
+    runBlocking { repo.updatePage(ids[0]) { it.copy(quadJson = QuadJson.encode(spread), processedVersion = it.processedVersion + 1) } }
+    val vm = newViewModel(sessionId)
+    pumpUntil { allProcessed(sessionId) && vm.pages.value.size == 2 }
+    assertTrue("a wide outline is offered as two pages", vm.pages.value[0].spread)
+    assertFalse("an upright page is not", vm.pages.value[1].spread)
+
+    vm.split(ids[0])
+    pumpUntil { vm.pages.value.size == 3 && allProcessed(sessionId) }
+    val stored = rows(sessionId)
+    assertEquals(ids[0], stored[0].id)
+    assertEquals("the right page follows the left one", ids[1], stored[2].id)
+    assertEquals(
+      DocumentQuad(DocumentPoint(0f, 10f), DocumentPoint(30f, 10f), DocumentPoint(30f, 50f), DocumentPoint(0f, 50f)),
+      QuadJson.decode(stored[0].quadJson!!),
+    )
+    assertEquals(
+      DocumentQuad(DocumentPoint(30f, 10f), DocumentPoint(60f, 10f), DocumentPoint(60f, 50f), DocumentPoint(30f, 50f)),
+      QuadJson.decode(stored[1].quadJson!!),
+    )
+    assertEquals(listOf(0, 1, 2), stored.map { it.position })
+    assertTrue("each half has its own photo", stored[0].originalName != stored[1].originalName)
+    val session = runBlocking { repo.session(sessionId)!! }
+    assertTrue(repo.files.original(session, stored[1].originalName).isFile)
+    assertFalse(vm.pages.value.any { it.spread })
+  }
+
+  @Test
   fun deleteIsOnlyCommittedAfterUndoWindow() {
     val (sessionId, ids) = session(3)
     val vm = newViewModel(sessionId)

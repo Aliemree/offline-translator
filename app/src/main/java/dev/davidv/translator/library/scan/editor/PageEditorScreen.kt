@@ -91,7 +91,7 @@ import uniffi.bindings.ColorMode
  * offers "Move to front" and "Move to end" on each page instead. A tap selects a page and a tap on
  * the selected page opens it full screen ([onPreview]). The first page is selected when the editor
  * opens; after a delete no page is selected until the user taps one, so a repeated tap on Delete
- * never deletes a page the user did not choose. Delete hides the page with an "Undo" bar for five
+ * never deletes a page the user did not choose. Delete hides the page with an "Undo" bar for ten
  * seconds before it is gone; deletes within that time are undone together.
  *
  * "+ Capture" ([onAddCapture]) and "+ Gallery" ([onAddGallery]) add pages through the scanner,
@@ -118,10 +118,12 @@ fun PageEditorScreen(
   focusPageId: String? = null,
   onFocusShown: () -> Unit = {},
   onClosed: () -> Unit = onBack,
+  onExported: () -> Unit = onClosed,
 ) {
   PageEditorScreen(
     viewModel = viewModel(key = "page-editor-$sessionId", factory = PageEditorViewModel.factory(sessionId)),
     onClosed = onClosed,
+    onExported = onExported,
     onAddCapture = onAddCapture,
     onAddGallery = onAddGallery,
     onExport = onExport,
@@ -149,13 +151,27 @@ internal fun PageEditorScreen(
   focusPageId: String? = null,
   onFocusShown: () -> Unit = {},
   onClosed: () -> Unit = onBack,
+  onExported: () -> Unit = onClosed,
 ) {
   val pages by viewModel.pages.collectAsStateWithLifecycle()
   val lock by viewModel.editLock.collectAsStateWithLifecycle()
   val locked = lock != EditorLock.EDITABLE
   // A session finished into the library (or deleted) has no pages to edit: the editor steps aside.
   val currentClosed by rememberUpdatedState(onClosed)
-  LaunchedEffect(lock) { if (lock == EditorLock.CLOSED) currentClosed() }
+  val currentExported by rememberUpdatedState(onExported)
+  // An export that finished while the editor was open hands over to its result ("PDF ready"),
+  // which says what was made; a session deleted elsewhere just closes the editor.
+  var sawExport by remember { mutableStateOf(false) }
+  LaunchedEffect(lock) {
+    if (lock == EditorLock.EXPORTING) sawExport = true
+    if (lock == EditorLock.CLOSED) {
+      if (sawExport) {
+        currentExported()
+      } else {
+        currentClosed()
+      }
+    }
+  }
   val pendingDeletes by viewModel.pendingDeletes.collectAsStateWithLifecycle()
   val message by viewModel.message.collectAsStateWithLifecycle()
   val snackbar = remember { SnackbarHostState() }
@@ -284,6 +300,7 @@ internal fun PageEditorScreen(
             onMode = { mode -> selected?.let { viewModel.setMode(it.id, mode) } },
             onAdjust = { adjustId = selected?.id },
             onRecapture = { selected?.let { viewModel.recapture(it.id) } },
+            onSplit = { selected?.let { viewModel.split(it.id) } },
             onDelete = {
               selected?.let { page ->
                 viewModel.delete(page.id)
@@ -371,7 +388,7 @@ internal fun PageEditorScreen(
     }
     pages.firstOrNull { it.id == adjustId }?.let { page ->
       FilterSheet(
-        pageId = page.id,
+        page = page,
         pageNumber = page.index + 1,
         params = page.filters,
         onChange = { viewModel.setFilters(page.id, it) },
@@ -587,6 +604,7 @@ private fun PageActions(
   onMode: (ColorMode) -> Unit,
   onAdjust: () -> Unit,
   onRecapture: () -> Unit,
+  onSplit: () -> Unit,
   onDelete: () -> Unit,
   modifier: Modifier,
 ) {
@@ -636,8 +654,10 @@ private fun PageActions(
       },
       { m -> ActionButton(R.drawable.delete, R.string.scan_delete, enabled, vertical, onDelete, m.testTag("editor-delete")) },
     )
-  // Without a selected page the actions are disabled, and a line says how to choose one.
+  // Without a selected page the actions are disabled, and a line says how to choose one. A page
+  // shaped like two facing pages is offered a split above the actions.
   val hint: @Composable () -> Unit = {
+    if (page != null && page.spread && !locked) SpreadOffer(onSplit)
     if (page == null) {
       Text(
         stringResource(R.string.scan_select_page),
@@ -672,6 +692,33 @@ private fun PageActions(
         ) {
           items.forEach { it(Modifier.weight(1f)) }
         }
+      }
+    }
+  }
+}
+
+/** Says the selected photo looks like two facing pages and offers to split it into two. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun SpreadOffer(onSplit: () -> Unit) {
+  Surface(
+    color = MaterialTheme.colorScheme.secondaryContainer,
+    shape = RoundedCornerShape(12.dp),
+    modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 4.dp).testTag("editor-spread-offer"),
+  ) {
+    FlowRow(
+      Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
+      horizontalArrangement = Arrangement.spacedBy(8.dp),
+      verticalArrangement = Arrangement.Center,
+    ) {
+      Text(
+        stringResource(R.string.scan_spread_offer),
+        style = MaterialTheme.typography.bodyMedium,
+        color = MaterialTheme.colorScheme.onSecondaryContainer,
+        modifier = Modifier.align(Alignment.CenterVertically).padding(vertical = 4.dp),
+      )
+      Button(onClick = onSplit, modifier = Modifier.heightIn(min = 48.dp).testTag("editor-split")) {
+        Text(stringResource(R.string.scan_spread_split))
       }
     }
   }

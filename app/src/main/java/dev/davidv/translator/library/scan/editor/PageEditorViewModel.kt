@@ -19,6 +19,7 @@ import dev.davidv.translator.library.scan.capture.CaptureMessage
 import dev.davidv.translator.library.scan.capture.ScanCaptureViewModel
 import dev.davidv.translator.library.scan.capture.storageAction
 import dev.davidv.translator.library.scan.engine.ScanEngine
+import dev.davidv.translator.library.scan.session.AddPageResult
 import dev.davidv.translator.library.scan.session.FilterJson
 import dev.davidv.translator.library.scan.session.OutlineResult
 import dev.davidv.translator.library.scan.session.PageOutlines
@@ -61,7 +62,8 @@ import java.io.File
  * while the page waits for its outline or its processed image, [findingOutline] while it waits
  * for its outline; [failed] when processing the current settings failed (the page and its
  * original stay). [needsCheck] marks an outline the user has not seen that may be wrong (the
- * detector's fallback, or a Weak or Bad grade), which the user should check with Crop.
+ * detector's fallback, or a Weak or Bad grade), which the user should check with Crop. [spread]
+ * marks an outline shaped like two facing pages ([PageSpread]), which the editor offers to split.
  */
 data class EditorPage(
   val id: String,
@@ -76,6 +78,7 @@ data class EditorPage(
   val original: File? = null,
   val quad: DocumentQuad? = null,
   val findingOutline: Boolean = false,
+  val spread: Boolean = false,
 )
 
 /**
@@ -118,7 +121,7 @@ class PageEditorViewModel(
   private val engine: ScanEngine,
   private val heavy: HeavyWorkQueue,
   private val scope: CoroutineScope,
-  private val undoWindowMs: Long = 5_000,
+  private val undoWindowMs: Long = UNDO_WINDOW_MS.toLong(),
   useModel: () -> Boolean = { false },
 ) : ViewModel() {
   private val job = SupervisorJob(scope.coroutineContext[Job])
@@ -385,6 +388,28 @@ class PageEditorViewModel(
     publish()
   }
 
+  /**
+   * Splits page [pageId], two facing pages in one photo, into its left and right page at the
+   * middle of its outline as shown; the right page follows it. Storage that is full or a session
+   * that is full is reported in [message] and changes nothing.
+   */
+  fun split(pageId: String) {
+    if (!editable()) return
+    val row = synchronized(lock) { rows.firstOrNull { it.id == pageId && it.id !in hidden } } ?: return
+    val quad = row.quadJson?.let(QuadJson::decode) ?: return
+    val (first, second) = PageSpread.split(quad, row.rotation)
+    hurry(pageId)
+    work.launch {
+      when (guarded { repo.splitPage(pageId, first, second) }) {
+        // The stored pages reach the grid through the page list the editor follows.
+        is AddPageResult.Added -> Unit
+        AddPageResult.NoSpace -> mutableMessage.value = CaptureMessage.NO_SPACE
+        null -> refusedIfExported()
+        else -> mutableMessage.value = CaptureMessage.WRITE_FAILED
+      }
+    }
+  }
+
   /** Asks the screen to open the scanner to take page [pageId] again in place. */
   fun recapture(pageId: String) {
     if (!editable()) return
@@ -636,6 +661,7 @@ class PageEditorViewModel(
             filters = FilterJson.decode(row.filterJson),
             original = original,
             quad = row.quadJson?.let(QuadJson::decode),
+            spread = row.quadJson?.let(QuadJson::decode)?.let { PageSpread.looksLikeSpread(it, row.rotation) } == true,
           )
         }
       }
@@ -652,10 +678,14 @@ class PageEditorViewModel(
   companion object {
     private const val TAG = "PageEditor"
 
-    private const val UNDO_WINDOW_MS = 5_000
+    /**
+     * How long a deleted page can be brought back. Ten seconds leave a slow reader time to find
+     * and press "Undo" on the bar; a delete is not confirmed first, so the undo is its safety.
+     */
+    internal const val UNDO_WINDOW_MS = 10_000
 
     /**
-     * Five seconds, or longer when the user asked the system for more time to act on messages
+     * [UNDO_WINDOW_MS], or longer when the user asked the system for more time to act on messages
      * (Accessibility, "Time to take action"), so the undo bar stays as long as other controls.
      */
     private fun undoWindow(context: Context): Long {

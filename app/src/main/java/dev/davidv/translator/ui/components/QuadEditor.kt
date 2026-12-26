@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -33,11 +34,13 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.layout.onSizeChanged
@@ -85,6 +88,11 @@ internal fun QuadEditorCanvas(
   val currentOnDetecting by rememberUpdatedState(onDetectingChange)
   val scope = rememberCoroutineScope()
   val touchSlopPx = with(LocalDensity.current) { 6.dp.toPx() }
+  // The corner under the finger, shown enlarged in a loupe while it is dragged.
+  var dragged by remember { mutableStateOf(-1) }
+  val loupeRadiusPx = with(LocalDensity.current) { LOUPE_RADIUS.toPx() }
+  val loupeMarginPx = with(LocalDensity.current) { 12.dp.toPx() }
+  val loupeRing = MaterialTheme.colorScheme.primary
 
   fun displayedRect(canvas: IntSize): DisplayRect {
     val base = computeFitCenter(canvas, imageSize)
@@ -222,6 +230,7 @@ internal fun QuadEditorCanvas(
                     }
                   currentOnChange(updated)
                   mode = GestureMode.CornerDrag
+                  dragged = cornerIdx
                   change.consume()
                 }
               } else if (cornerIdx < 0 && (totalMovement.getDistance() > touchSlopPx || mode == GestureMode.Pan)) {
@@ -232,6 +241,7 @@ internal fun QuadEditorCanvas(
               }
             }
 
+            dragged = -1
             if (didView) {
               scope.launch { redetectVisible() }
             }
@@ -251,6 +261,9 @@ internal fun QuadEditorCanvas(
       )
       val screenHandles = corners.map { it.imageToScreen(display, imageSize) }
       drawQuadOverlay(screenHandles)
+      corners.getOrNull(dragged)?.let { corner ->
+        drawLoupe(image, imageSize, display, corner, screenHandles[dragged], loupeRadiusPx, loupeMarginPx, loupeRing)
+      }
     }
     QuadCornerSemantics(
       corners = corners,
@@ -261,6 +274,61 @@ internal fun QuadEditorCanvas(
 }
 
 private enum class GestureMode { Pending, CornerDrag, Pan, MultiTouch }
+
+/** Radius of the loupe that enlarges the dragged corner. */
+private val LOUPE_RADIUS = 64.dp
+
+/** How much larger than the page on screen the loupe shows the dragged corner. */
+private const val LOUPE_ZOOM = 3f
+
+/**
+ * Draws the photo around [corner] (image pixels) enlarged [LOUPE_ZOOM] times in a circle with a
+ * cross at the corner, in the top corner of the canvas away from the finger at [finger], so a
+ * shaky finger can still place the corner exactly on the page edge it covers.
+ */
+private fun DrawScope.drawLoupe(
+  image: ImageBitmap,
+  imageSize: IntSize,
+  display: DisplayRect,
+  corner: Offset,
+  finger: Offset,
+  radius: Float,
+  margin: Float,
+  ring: Color,
+) {
+  val onLeft = finger.x > size.width / 2f
+  val center = Offset(if (onLeft) margin + radius else size.width - margin - radius, margin + radius)
+  val screenPerImage = display.size.width / imageSize.width
+  // Image pixels the loupe's diameter covers.
+  val span = (2f * radius / (screenPerImage * LOUPE_ZOOM)).coerceAtLeast(1f)
+  val srcLeft = (corner.x - span / 2f).roundToInt()
+  val srcTop = (corner.y - span / 2f).roundToInt()
+  val circle = Path().apply { addOval(Rect(center, radius)) }
+  clipPath(circle) {
+    drawRect(Color.Black, topLeft = center - Offset(radius, radius), size = GeometrySize(2f * radius, 2f * radius))
+    // The source is clipped to the image, and its place in the loupe moves with it.
+    val left = srcLeft.coerceIn(0, imageSize.width - 1)
+    val top = srcTop.coerceIn(0, imageSize.height - 1)
+    val right = (srcLeft + span.roundToInt()).coerceIn(left + 1, imageSize.width)
+    val bottom = (srcTop + span.roundToInt()).coerceIn(top + 1, imageSize.height)
+    val zoom = 2f * radius / span
+    drawImage(
+      image = image,
+      srcOffset = IntOffset(left, top),
+      srcSize = IntSize(right - left, bottom - top),
+      dstOffset =
+        IntOffset(
+          (center.x - radius + (left - srcLeft) * zoom).roundToInt(),
+          (center.y - radius + (top - srcTop) * zoom).roundToInt(),
+        ),
+      dstSize = IntSize(((right - left) * zoom).roundToInt().coerceAtLeast(1), ((bottom - top) * zoom).roundToInt().coerceAtLeast(1)),
+    )
+  }
+  val arm = radius * 0.3f
+  drawLine(ring, center - Offset(arm, 0f), center + Offset(arm, 0f), strokeWidth = 2f)
+  drawLine(ring, center - Offset(0f, arm), center + Offset(0f, arm), strokeWidth = 2f)
+  drawCircle(ring, radius, center, style = Stroke(width = 4f))
+}
 
 private val CORNER_LABELS =
   intArrayOf(

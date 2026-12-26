@@ -1182,6 +1182,12 @@ fun TranslatorApp(
                 onFocusShown = { entry.savedStateHandle[SCAN_FOCUS_KEY] = null },
                 onClosed = { navController.toLibraryLeavingScan(libraryAnchor) },
               )
+                // The finished export's result replaces the editor, whose pages went into the book.
+                onExported = {
+                  navController.navigate("scan/$sessionId/export") {
+                    popUpTo(entry.destination.id) { inclusive = true }
+                  }
+                },
             }
             // The export keeps running in the app when this screen is left or rotated. The
             // finished book opens above the library, however the scan was reached (library, home

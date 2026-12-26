@@ -79,7 +79,9 @@ sealed interface ExportProgress {
  * pages written with a text layer. [title] is the title the PDF was made with. [failedPages] counts
  * the [unsearchablePages] whose recognition ended with an error (for example a damaged model
  * file), as opposed to pages on which no text was found. [failure] is the cause of those errors
- * the user can act on first, null when there were none; see [RecognitionFailure].
+ * the user can act on first, null when there were none; see [RecognitionFailure]. [noPackPages]
+ * counts the [unsearchablePages] that were not read at all because no text recognition pack was
+ * installed, so their text may well be there.
  */
 data class ExportResult(
   val bookId: String?,
@@ -92,6 +94,7 @@ data class ExportResult(
   val title: String = "",
   val failedPages: Int = 0,
   val failure: RecognitionFailure? = null,
+  val noPackPages: Int = 0,
 )
 
 /**

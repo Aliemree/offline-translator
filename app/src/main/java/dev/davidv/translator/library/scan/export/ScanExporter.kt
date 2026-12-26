@@ -341,6 +341,7 @@ class ScanExporter(
         var unsearchable = 0
         var searchable = 0
         var failed = 0
+        var noPack = 0
         var failure: RecognitionFailure? = null
         val written = ArrayList<PdfPageMeta>(total)
         var used: RecognizedPage? = null
@@ -401,6 +402,7 @@ class ScanExporter(
           } else if (wanted != PdfPageMode.IMAGE) {
             unsearchable++
             if (status == RecognitionStatus.FAILED) failed++
+            if (status == RecognitionStatus.NO_PACK || (recognizer == null && status == RecognitionStatus.NONE)) noPack++
           }
           if (layer != null && used == null) used = layer
           val appended = asText && options.appendOriginals
@@ -454,7 +456,7 @@ class ScanExporter(
             )
           } else {
             deliver(total, unsearchable, searchable, stamp, origin, keepScan = failed > 0)
-          }.withFailedPages(failed, failure)
+          }.withFailedPages(failed, failure, noPack)
         Log.i(TAG, "Scan export of $total pages ($searchable with text, $unsearchable without) took ${clock() - started} ms")
         return result
       }
@@ -951,9 +953,10 @@ private fun imageSize(file: File): Pair<Int, Int> {
 private fun ExportProgress.withFailedPages(
   failed: Int,
   failure: RecognitionFailure?,
+  noPack: Int,
 ): ExportProgress =
-  if (this is ExportProgress.Done && failed > 0) {
-    copy(result = result.copy(failedPages = failed, failure = failure))
+  if (this is ExportProgress.Done && (failed > 0 || noPack > 0)) {
+    copy(result = result.copy(failedPages = failed, failure = failure, noPackPages = noPack))
   } else {
     this
   }

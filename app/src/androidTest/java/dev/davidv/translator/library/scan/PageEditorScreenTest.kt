@@ -672,7 +672,7 @@ class PageEditorScreenTest {
 
   private companion object {
     const val TIMEOUT_MS = 10_000L
-    const val UNDO_WINDOW_MS = 5_000L
+    const val UNDO_WINDOW_MS = PageEditorViewModel.UNDO_WINDOW_MS.toLong()
     const val UNDO_SHOWS_WITHIN_MS = 1_000L
     val PHONE = DpSize(400.dp, 800.dp)
     val PHONE_LANDSCAPE = DpSize(800.dp, 400.dp)

@@ -62,6 +62,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
@@ -250,9 +251,35 @@ fun ExportSheet(
             } else if (onReview != null && state.typesText() && state.pageCount > 0) {
               StoredTextReview(onReview, R.string.scan_type_text)
             }
+            // Pages whose corners may be wrong are named before the PDF is made, with the way back
+            // to the pages to check them.
+            if (state.draft && state.uncheckedPages > 0) UncheckedPagesNote(state.uncheckedPages, onBack)
             Options(state, viewModel)
           }
         }
+      }
+    }
+  }
+}
+
+/** Says how many pages still wait for a corner check, and goes back to the pages to check them. */
+@Composable
+private fun UncheckedPagesNote(
+  count: Int,
+  onCheck: () -> Unit,
+) {
+  Card(
+    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.tertiaryContainer),
+    modifier = Modifier.fillMaxWidth().testTag("export-unchecked-pages"),
+  ) {
+    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+      Text(
+        pluralStringResource(R.plurals.scan_export_unchecked_pages, count, count),
+        style = MaterialTheme.typography.bodyLarge,
+        color = MaterialTheme.colorScheme.onTertiaryContainer,
+      )
+      TextButton(onClick = onCheck, modifier = Modifier.heightIn(min = MIN_TOUCH).testTag("export-check-pages")) {
+        Text(stringResource(R.string.scan_export_check_pages))
       }
     }
   }
@@ -683,8 +710,16 @@ private fun Finished(
           modifier = Modifier.testTag("export-result-summary"),
         )
       }
-      // Pages where recognition failed are told apart from pages that hold no text.
-      val noText = result.unsearchablePages - result.failedPages
+      // Pages where recognition failed, and pages not read because the pack is missing, are told
+      // apart from pages that hold no text.
+      val noText = result.unsearchablePages - result.failedPages - result.noPackPages
+      if (result.noPackPages > 0) {
+        Text(
+          pluralStringResource(R.plurals.scan_no_pack_pages, result.noPackPages, result.noPackPages),
+          style = MaterialTheme.typography.bodyMedium,
+          modifier = Modifier.testTag("export-no-pack"),
+        )
+      }
       if (noText > 0) {
         Text(stringResource(R.string.scan_unsearchable_pages, noText), style = MaterialTheme.typography.bodyMedium)
       }

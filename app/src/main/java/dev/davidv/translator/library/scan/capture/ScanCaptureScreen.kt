@@ -1,9 +1,11 @@
 package dev.davidv.translator.library.scan.capture
 
+import android.Manifest
 import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.ContextWrapper
+import android.content.pm.PackageManager
 import android.hardware.display.DisplayManager
 import android.net.Uri
 import android.view.KeyEvent
@@ -107,6 +109,7 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.role
@@ -119,6 +122,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.Lifecycle
@@ -368,6 +372,12 @@ internal fun ScanCaptureScreen(
     }
   }
   val shoot: () -> Unit = { shootAs(false) }
+  val noPermissionText = stringResource(R.string.scan_shutter_needs_permission)
+  // A dimmed shutter tapped without the camera permission says what to do instead of nothing.
+  val shutterBlocked: () -> Unit = {
+    val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+    if (!granted) scope.launch { snackbar.showSnackbar(noPermissionText, withDismissAction = true) }
+  }
   val currentShoot by rememberUpdatedState(shootAs)
   val currentCanShoot by rememberUpdatedState(canShoot)
   val currentAutoCapture by rememberUpdatedState(state.autoCapture)
@@ -549,7 +559,7 @@ internal fun ScanCaptureScreen(
               horizontalAlignment = Alignment.CenterHorizontally,
               verticalArrangement = Arrangement.spacedBy(24.dp, Alignment.CenterVertically),
             ) {
-              ShutterButton(enabled = canShoot, onClick = shoot)
+              ShutterButton(enabled = canShoot, onClick = shoot, onBlocked = shutterBlocked)
               if (!viewModel.replacing) GalleryButton(onClick = openGallery)
             }
             PagesPanel(
@@ -571,7 +581,7 @@ internal fun ScanCaptureScreen(
             Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
               if (!viewModel.replacing) GalleryButton(onClick = openGallery)
             }
-            ShutterButton(enabled = canShoot, onClick = shoot)
+            ShutterButton(enabled = canShoot, onClick = shoot, onBlocked = shutterBlocked)
             Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
               PagesButton(state = state, onClick = openPages?.let { open -> { open(null) } })
             }
@@ -1225,8 +1235,10 @@ private fun CameraFailedPanel(
 private fun ShutterButton(
   enabled: Boolean,
   onClick: () -> Unit,
+  onBlocked: () -> Unit = {},
 ) {
   val label = stringResource(R.string.scan_capture)
+  // A dimmed shutter still answers a tap with [onBlocked], which says why no photo is taken.
   Box(
     Modifier
       .size(76.dp)
@@ -1235,9 +1247,11 @@ private fun ShutterButton(
       .padding(8.dp)
       .clip(CircleShape)
       .background(OnCameraChrome.copy(alpha = if (enabled) 1f else 0.3f))
-      .clickable(enabled = enabled, role = Role.Button, onClickLabel = label, onClick = onClick)
-      .semantics { contentDescription = label }
-      .testTag("scan-shutter"),
+      .clickable(role = Role.Button, onClickLabel = label, onClick = if (enabled) onClick else onBlocked)
+      .semantics {
+        contentDescription = label
+        if (!enabled) disabled()
+      }.testTag("scan-shutter"),
   )
 }
 

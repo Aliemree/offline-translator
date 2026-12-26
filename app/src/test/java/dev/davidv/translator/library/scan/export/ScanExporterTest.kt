@@ -838,6 +838,8 @@ class ScanExporterTest {
       assertEquals(List(3) { PdfPageMode.IMAGE }, engine.writers.single().pages.map { it.mode })
       assertEquals(3, done.result.unsearchablePages)
       assertEquals(0, done.result.searchablePages)
+      // The finished screen says the pack was missing, not that the pages hold no text.
+      assertEquals(3, done.result.noPackPages)
     }
 
   @Test

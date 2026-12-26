@@ -185,6 +185,18 @@ class ExportRecognitionPacksTest {
   }
 
   @Test
+  fun pagesWhoseCornersWaitForACheckAreCountedBeforeTheExport() {
+    val id = session()
+    runBlocking {
+      val page = repo.pages(id).single()
+      repo.updatePage(page.id) { it.copy(quadSource = "FALLBACK", quadQuality = "BAD") }
+    }
+    val vm = viewModel(id)
+    waitFor { vm.state.value.pageCount == 1 }
+    assertEquals(1, vm.state.value.uncheckedPages)
+  }
+
+  @Test
   fun packInstalledOutsideThisScreenIsSeenOnReturn() {
     val vm = viewModel(session())
     waitFor { vm.state.value.recognition is Availability.NeedsPack && vm.state.value.pageCount == 1 }

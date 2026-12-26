@@ -3,7 +3,6 @@ package dev.davidv.translator.library.scan.capture
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -47,14 +46,10 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import dev.davidv.translator.R
 import dev.davidv.translator.ui.components.QuadEditorCanvas
-import dev.davidv.translator.ui.components.computeFitCenter
-import dev.davidv.translator.ui.components.drawQuadOverlay
-import dev.davidv.translator.ui.components.imageToScreen
 import dev.davidv.translator.ui.components.offsetsToQuad
 import dev.davidv.translator.ui.components.quadToOffsets
 import kotlinx.coroutines.Dispatchers
@@ -141,27 +136,35 @@ internal fun QuadConfirmSheet(
           } else {
             val size = IntSize(loaded.bitmap.width, loaded.bitmap.height)
             val shown = corners ?: quadToOffsets(pending.quad.scaled(loaded.scale))
-            if (pending.editing) {
-              QuadEditorCanvas(
-                image = loaded.image,
-                originalBitmap = loaded.bitmap,
-                imageSize = size,
-                corners = shown,
-                onCornersChange = {
-                  corners = it
-                  edited = true
-                },
-                detectQuad = { null },
-                onDetectingChange = {},
-                modifier = Modifier.fillMaxSize().testTag("scan-quad-editor"),
-              )
-            } else {
-              OutlinePreview(loaded.image, size, shown, Modifier.fillMaxSize().testTag("scan-quad-preview"))
-            }
+            // The corners drawn as handles can always be dragged, also before "Adjust".
+            QuadEditorCanvas(
+              image = loaded.image,
+              originalBitmap = loaded.bitmap,
+              imageSize = size,
+              corners = shown,
+              onCornersChange = {
+                corners = it
+                edited = true
+              },
+              detectQuad = { null },
+              onDetectingChange = {},
+              modifier = Modifier.fillMaxSize().testTag(if (pending.editing) "scan-quad-editor" else "scan-quad-preview"),
+            )
           }
         }
       }
       val buttons: @Composable (Modifier) -> Unit = { each ->
+        if (pending.editing) {
+          // Leaves the outline as it was found, unchecked, so the page editor still asks for it.
+          OutlinedButton(
+            onClick = {
+              corners = null
+              edited = false
+              onDismiss()
+            },
+            modifier = each.heightIn(min = 48.dp).testTag("scan-quad-cancel"),
+          ) { Text(stringResource(R.string.common_cancel), textAlign = TextAlign.Center) }
+        }
         if (!pending.editing) {
           OutlinedButton(
             onClick = { accept(always = true) },
@@ -184,12 +187,20 @@ internal fun QuadConfirmSheet(
         ) { Text(stringResource(R.string.scan_quad_accept), textAlign = TextAlign.Center) }
       }
       val titleText: @Composable () -> Unit = {
-        Text(
-          title,
-          style = MaterialTheme.typography.titleMedium,
-          color = MaterialTheme.colorScheme.onSurface,
-          modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
-        )
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+          Text(
+            title,
+            style = MaterialTheme.typography.titleMedium,
+            color = MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+          )
+          Text(
+            stringResource(R.string.scan_quad_drag_hint),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.testTag("scan-quad-drag-hint"),
+          )
+        }
       }
       if (wide) {
         Row(Modifier.fillMaxSize()) {
@@ -219,25 +230,6 @@ internal fun QuadConfirmSheet(
         }
       }
     }
-  }
-}
-
-/** The photo fitted into the area with the outline drawn over it. */
-@Composable
-private fun OutlinePreview(
-  image: ImageBitmap,
-  size: IntSize,
-  corners: List<Offset>,
-  modifier: Modifier,
-) {
-  Canvas(modifier) {
-    val display = computeFitCenter(IntSize(this.size.width.toInt(), this.size.height.toInt()), size)
-    drawImage(
-      image = image,
-      dstOffset = IntOffset(display.offset.x.toInt(), display.offset.y.toInt()),
-      dstSize = IntSize(display.size.width.toInt().coerceAtLeast(1), display.size.height.toInt().coerceAtLeast(1)),
-    )
-    drawQuadOverlay(corners.map { it.imageToScreen(display, size) })
   }
 }
 

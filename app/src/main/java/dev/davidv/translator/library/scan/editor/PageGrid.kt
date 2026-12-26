@@ -294,6 +294,7 @@ private fun PageCell(
       page.findingOutline -> stringResource(R.string.scan_detecting)
       page.processing -> stringResource(R.string.scan_processing)
       page.needsCheck -> stringResource(R.string.scan_check_corners)
+      page.spread -> stringResource(R.string.scan_spread_hint)
       else -> stringResource(modeLabel(page.mode))
     }
   val previewLabel = stringResource(R.string.scan_preview)
@@ -363,6 +364,13 @@ private fun PageCell(
           container = MaterialTheme.colorScheme.tertiaryContainer,
           content = MaterialTheme.colorScheme.onTertiaryContainer,
           modifier = Modifier.align(Alignment.BottomCenter),
+        )
+      } else if (page.spread && !page.processing) {
+        StatusBanner(
+          text = stringResource(R.string.scan_spread_hint),
+          container = MaterialTheme.colorScheme.secondaryContainer,
+          content = MaterialTheme.colorScheme.onSecondaryContainer,
+          modifier = Modifier.align(Alignment.BottomCenter).testTag("editor-spread-${page.id}"),
         )
       }
     }

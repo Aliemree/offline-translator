@@ -1151,6 +1151,25 @@
     <string name="a11y_language_action">%1$s: %2$s</string>
     <string name="langmgr_filter_no_match">“%1$s” ile eşleşen dil yok.</string>
     <string name="langmgr_filter_ottoman_hint">Osmanlıca okuma paketleri Ayarlar’da, Osmanlıca bölümündedir.</string>
+    <!-- Scanner: spread split, live adjustments, unchecked pages, missing OCR pack, corner hints -->
+    <string name="scan_spread_hint">Çift sayfa olabilir</string>
+    <string name="scan_spread_offer">Bu fotoğrafta yan yana iki sayfa var gibi görünüyor.</string>
+    <string name="scan_spread_split">İkiye ayır</string>
+    <string name="scan_adjust_preview">Sayfanın ayarlı hâli</string>
+    <plurals name="scan_no_pack_pages">
+        <item quantity="one">%d sayfaya metin eklenmedi: metin tanıma paketi kurulu değil. Paketi indirip PDF\'i yeniden yapabilirsiniz.</item>
+        <item quantity="other">%d sayfaya metin eklenmedi: metin tanıma paketi kurulu değil. Paketi indirip PDF\'i yeniden yapabilirsiniz.</item>
+    </plurals>
+    <plurals name="scan_export_unchecked_pages">
+        <item quantity="one">%d sayfanın kenarı kontrol edilmedi. PDF bu hâliyle yapılır.</item>
+        <item quantity="other">%d sayfanın kenarı kontrol edilmedi. PDF bu hâliyle yapılır.</item>
+    </plurals>
+    <string name="scan_export_check_pages">Sayfaları kontrol et</string>
+    <string name="scan_quad_drag_hint">Kenarı düzeltmek için köşe noktalarını sürükleyin.</string>
+    <string name="scan_crop_zoom_hint">İki parmakla yakınlaştırabilirsiniz. Sürüklediğiniz köşe büyütülerek gösterilir.</string>
+    <string name="scan_shutter_needs_permission">Fotoğraf çekmek için kamera izni gerekir. \"İzin ver\"e dokunun ya da sayfaları galeriden seçin.</string>
+    <string name="download_failed_translation">%1$s çeviri paketi indirilemedi</string>
+    <string name="review_added_to_dictionary">Sözlüğe eklendi: %1$s</string>
     <string name="home_pack_installed_title">Çeviri paketi kuruldu</string>
     <string name="home_pack_installed_body">Çeviri artık internetsiz çalışır.</string>
     <string name="home_pack_installed_body_voice">Çeviri artık internetsiz çalışır. Kitapları Türkçe sesli dinlemek için Türkçe sesi de indirin.</string>

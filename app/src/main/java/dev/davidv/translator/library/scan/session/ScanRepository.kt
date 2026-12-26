@@ -33,6 +33,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import uniffi.bindings.QualityPreset
 import uniffi.bindings.RecognizedPage
+import uniffi.translator_align.DocumentQuad
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
@@ -468,6 +469,72 @@ class ScanRepository(
         sessionDao.touch(session.id, clock())
         withContext(ioDispatcher) { deletePageFiles(session, page) }
         AddPageResult.Added(updated)
+      }
+    }
+
+  /**
+   * Splits page [pageId], a photo of two facing pages, into two pages: the page keeps [first] as
+   * its outline and a new page placed right after it takes a copy of the photo with [second]. Both
+   * outlines count as set by the user and both pages are processed again; recognized text goes,
+   * because it described both pages at once. The new page has the page's turn, colour mode and
+   * adjustments. Only pages of a draft split; another session state throws
+   * [IllegalStateException]. Returns the new page, or why nothing changed.
+   */
+  suspend fun splitPage(
+    pageId: String,
+    first: DocumentQuad,
+    second: DocumentQuad,
+  ): AddPageResult =
+    storageLock.withLock {
+      val page = pageDao.get(pageId) ?: throw IllegalArgumentException("Unknown scan page")
+      val session = requireWritable(page.sessionId)
+      if (pageDao.count(session.id) >= MAX_PAGES) return@withLock AddPageResult.SessionFull
+      if (!hasSpaceFor(CAPTURE_ESTIMATE_BYTES)) return@withLock AddPageResult.NoSpace
+      withContext(NonCancellable) {
+        val source = files.original(session, page.originalName)
+        val stored =
+          when (
+            val result =
+              storeOriginal(session) { target ->
+                source.copyTo(target, overwrite = true)
+                StripResult.Written(0, 0)
+              }
+          ) {
+            is Stored.Done -> result
+            is Stored.Failed -> return@withContext result.result
+          }
+        val added =
+          page
+            .copy(
+              id = stored.pageId,
+              position = (pageDao.maxPosition(session.id) ?: -1) + 1,
+              originalName = stored.name,
+              quadJson = QuadJson.encode(second),
+              quadSource = QUAD_SOURCE_USER,
+              processedName = null,
+              processedVersion = 0,
+              pendingDeleteAt = null,
+            ).withoutRecognition()
+        try {
+          pageDao.insert(added)
+        } catch (e: Throwable) {
+          withContext(ioDispatcher) { if (pageDao.get(added.id) == null) files.original(session, stored.name).delete() }
+          throw e
+        }
+        val order = pageDao.pages(session.id).map { it.id }.filter { it != added.id }.toMutableList()
+        order.add(order.indexOf(page.id) + 1, added.id)
+        pageDao.updatePositions(order.mapIndexed { index, id -> id to index })
+        val kept = pageDao.get(page.id) ?: page
+        val narrowed =
+          kept
+            .copy(
+              quadJson = QuadJson.encode(first),
+              quadSource = QUAD_SOURCE_USER,
+              processedName = null,
+              processedVersion = kept.processedVersion + 1,
+            ).withoutRecognition()
+        commitEdit(kept, narrowed)
+        AddPageResult.Added(pageDao.get(added.id) ?: added)
       }
     }
 
