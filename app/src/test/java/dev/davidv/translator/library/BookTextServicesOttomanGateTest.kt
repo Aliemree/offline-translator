@@ -211,7 +211,9 @@ class BookTextServicesOttomanGateTest {
     ): RecognizedPage {
       calls += page
       val w = page.width.toFloat()
-      val quad = DocumentQuad(DocumentPoint(0.3f * w, 100f), DocumentPoint(0.9f * w, 100f), DocumentPoint(0.9f * w, 160f), DocumentPoint(0.3f * w, 160f))
+      val left = 0.3f * w
+      val right = 0.9f * w
+      val quad = DocumentQuad(DocumentPoint(left, 100f), DocumentPoint(right, 100f), DocumentPoint(right, 160f), DocumentPoint(left, 160f))
       val line = RecognizedLine(listOf(RecognizedWord("دولت", quad, 0.95f, WordLevel.OK)), TextDirection.RTL, "Arab", 0.95f, quad)
       return RecognizedPage(id, version, page.width.toUInt(), page.height.toUInt(), listOf(line))
     }

@@ -67,7 +67,8 @@ class ReaderToolsTest {
 
   @Test
   fun searchClosesTheKeyboardAndThreeResultsStayInViewWhenItOpensAgain() {
-    val pages = (0 until 12).associateWith { listOf("Eski kütüphane sayfa $it boyunca uzun bir cümlenin içinde geçer ve okuyucu onu arar.") }
+    val sentence = "Eski kütüphane bu sayfada uzun bir cümlenin içinde geçer ve okuyucu onu arar."
+    val pages = (0 until 12).associateWith { listOf(sentence) }
     val search = BookSearch(12) { indices -> indices.map { pages[it].orEmpty() } }
     composeRule.setContent { ReaderSearchSheet(search, onGo = { _, _ -> }, onDismiss = {}) }
     composeRule.onNodeWithTag("reader-search-field").performTextInput("kütüphane")
