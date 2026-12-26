@@ -67,9 +67,11 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.isTraversalGroup
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.traversalIndex
 import androidx.compose.ui.text.style.TextAlign
@@ -138,7 +140,26 @@ fun packDownload(
 data class PackOffer(
   val pair: PackDownload?,
   val voice: PackDownload?,
+  val installed: Boolean = false,
 )
+
+/**
+ * The card's offer. Before a pair is installed it offers [pair] and [voice]. Once the pair the
+ * user downloaded from the card is installed ([pairInstalledHere]) it confirms the install and
+ * keeps the voice offer until the user closes it; otherwise it only follows a voice download that
+ * is running or failed.
+ */
+fun homePackOffer(
+  pairReady: Boolean,
+  pair: PackDownload?,
+  voice: PackDownload?,
+  pairInstalledHere: Boolean,
+): PackOffer? =
+  when {
+    !pairReady -> PackOffer(pair, voice)
+    pairInstalledHere -> PackOffer(pair = null, voice = voice, installed = true)
+    else -> voice?.takeIf { it.progress != null || it.failed }?.let { PackOffer(pair = null, voice = it) }
+  }
 
 /** Which download the size confirmation asks about. */
 private enum class PackChoice { PAIR, VOICE }
@@ -165,6 +186,7 @@ fun HomeScreen(
   onPlayPause: () -> Unit,
   packOfferLoaded: Boolean = true,
   onOpenStorage: (() -> Unit)? = null,
+  onCloseInstalled: () -> Unit = {},
 ) {
   val libraryViewModel = viewModel<LibraryViewModel>(factory = LibraryViewModel.factory())
   val homeViewModel = viewModel<HomeViewModel>(factory = HomeViewModel.factory())
@@ -220,6 +242,7 @@ fun HomeScreen(
       onCancelVoice = onCancelVoice,
       onRetryVoice = onDownloadVoice,
       onChooseLanguage = onChooseLanguage,
+      onCloseInstalled = onCloseInstalled,
     )
     SnackbarHost(snackbarHost, Modifier.align(Alignment.BottomCenter).navigationBarsPadding())
   }
@@ -289,6 +312,7 @@ fun HomeContent(
   onCancelVoice: () -> Unit,
   onRetryVoice: () -> Unit,
   onChooseLanguage: () -> Unit,
+  onCloseInstalled: () -> Unit = {},
   onRenameBook: ((String) -> Unit)? = null,
   onSortChange: (LibrarySort) -> Unit = {},
 ) {
@@ -301,7 +325,16 @@ fun HomeContent(
   val packFirst = offer != null && library.isEmpty
   val showDrafts = library.scanDrafts > 0 && queryText.isBlank()
   val actions =
-    PackActions(onDownloadPair, onCancelPair, onRetryPair, onDownloadVoice, onCancelVoice, onRetryVoice, onChooseLanguage)
+    PackActions(
+      onDownloadPair,
+      onCancelPair,
+      onRetryPair,
+      onDownloadVoice,
+      onCancelVoice,
+      onRetryVoice,
+      onChooseLanguage,
+      onCloseInstalled,
+    )
   val pack: @Composable (Modifier) -> Unit = { modifier ->
     if (offer != null) PackCard(offer, largeType, actions, modifier)
   }
@@ -548,6 +581,7 @@ private class PackActions(
   val cancelVoice: () -> Unit,
   val retryVoice: () -> Unit,
   val chooseLanguage: () -> Unit,
+  val closeInstalled: () -> Unit,
 )
 
 /**
@@ -567,7 +601,7 @@ private fun PackCard(
 ) {
   // The pair offer is missing only once a pair is installed (or the catalog lacks Turkish, when
   // there is no voice offer either).
-  val voiceOnly = offer.pair == null && offer.voice != null
+  val voiceOnly = offer.pair == null && offer.voice != null && !offer.installed
   Surface(
     color = MaterialTheme.colorScheme.tertiaryContainer,
     contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
@@ -579,17 +613,34 @@ private fun PackCard(
       verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
       Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.semantics { traversalIndex = 0f }) {
-        Icon(painterResource(R.drawable.info), contentDescription = null)
+        Icon(painterResource(if (offer.installed) R.drawable.check else R.drawable.info), contentDescription = null)
         Spacer(Modifier.width(10.dp))
         Text(
-          stringResource(if (voiceOnly) R.string.home_voice_title else R.string.home_pack_title),
+          stringResource(
+            when {
+              offer.installed -> R.string.home_pack_installed_title
+              voiceOnly -> R.string.home_voice_title
+              else -> R.string.home_pack_title
+            },
+          ),
           style = MaterialTheme.typography.titleMedium,
-          modifier = Modifier.semantics { heading() },
+          modifier =
+            Modifier.testTag(if (offer.installed) "home-pack-installed" else "home-pack-title").semantics {
+              heading()
+              // The install finishes while the reader looks elsewhere; a screen reader announces it.
+              if (offer.installed) liveRegion = LiveRegionMode.Polite
+            },
         )
       }
       val bodySpoken = stringResource(R.string.home_pack_body_spoken)
       val body: @Composable () -> Unit = {
-        if (!voiceOnly) {
+        if (offer.installed) {
+          Text(
+            stringResource(if (offer.voice != null) R.string.home_pack_installed_body_voice else R.string.home_pack_installed_body),
+            style = MaterialTheme.typography.bodyLarge,
+            modifier = Modifier.semantics { traversalIndex = 1f },
+          )
+        } else if (!voiceOnly) {
           Text(
             stringResource(R.string.home_pack_body),
             style = MaterialTheme.typography.bodyLarge,
@@ -633,7 +684,14 @@ private fun PackCard(
             onRetry = actions.retryVoice,
           )
         }
-        if (!voiceOnly) {
+        if (offer.installed) {
+          TextButton(
+            onClick = actions.closeInstalled,
+            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("home-pack-close"),
+          ) {
+            Text(stringResource(R.string.home_pack_installed_close), style = MaterialTheme.typography.titleSmall)
+          }
+        } else if (!voiceOnly) {
           TextButton(
             onClick = actions.chooseLanguage,
             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("home-pack-other"),

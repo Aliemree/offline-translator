@@ -99,9 +99,9 @@ import dev.davidv.translator.library.SharedDocumentNotABookDialog
 import dev.davidv.translator.library.SharedPdfChoiceDialog
 import dev.davidv.translator.library.home.HOME_ROUTE
 import dev.davidv.translator.library.home.HomeScreen
-import dev.davidv.translator.library.home.PackOffer
 import dev.davidv.translator.library.home.SETUP_ROUTE
 import dev.davidv.translator.library.home.TopLevelNavigation
+import dev.davidv.translator.library.home.homePackOffer
 import dev.davidv.translator.library.home.libraryAnchorRoute
 import dev.davidv.translator.library.home.navigateToLibraryTab
 import dev.davidv.translator.library.home.navigateToTranslateTab
@@ -770,31 +770,36 @@ fun TranslatorApp(
                 turkish?.let { language ->
                   turkishVoice?.let { (packId, size) -> packDownload(size, downloads[DownloadId.Tts(language, packId)]) }
                 }
+              // Set when the pair is downloaded from the card, so the card confirms the install and
+              // keeps the voice offer until it is closed.
+              var pairRequestedHere by rememberSaveable { mutableStateOf(false) }
               withTopLevelNav(true) {
                 HomeScreen(
                   onOpenBook = { bookId -> navController.navigate("reader/$bookId") },
                   onScan = { kind -> openScanFromHome(navController, kind) },
                   onOpenScanDrafts = { navController.navigate("scan") },
                   onSettings = { navController.navigate("settings") },
+                  // A voice download started from the card keeps its progress, stop button and failure
+                  // message after the pair is installed, until the voice is installed.
                   packOffer =
-                    if (selection is MainSelection.Ready) {
-                      // A voice download started from the card keeps its progress, stop button and
-                      // failure message after the pair is installed, until the voice is installed.
-                      voiceDownload
-                        ?.takeIf { it.progress != null || it.failed }
-                        ?.let { PackOffer(pair = null, voice = it) }
-                    } else {
-                      PackOffer(
-                        pair =
-                          turkish?.let {
-                            packDownload(homeCatalog.sizeBytesForFeature(it.code, Feature.CORE), downloads[DownloadId.Core(it)])
-                          },
-                        voice = voiceDownload,
-                      )
-                    },
+                    homePackOffer(
+                      pairReady = selection is MainSelection.Ready,
+                      pair =
+                        turkish?.let {
+                          packDownload(homeCatalog.sizeBytesForFeature(it.code, Feature.CORE), downloads[DownloadId.Core(it)])
+                        },
+                      voice = voiceDownload,
+                      pairInstalledHere = pairRequestedHere,
+                    ),
+                  onCloseInstalled = { pairRequestedHere = false },
                   packOfferLoaded = turkishVoiceLooked,
                   onOpenStorage = { navController.navigate(STORAGE_ROUTE) },
-                  onDownloadPair = { turkish?.let { downloadManager.enqueue(DownloadRequest.Core(it)) } },
+                  onDownloadPair = {
+                    turkish?.let {
+                      pairRequestedHere = true
+                      downloadManager.enqueue(DownloadRequest.Core(it))
+                    }
+                  },
                   onCancelPair = { turkish?.let { downloadManager.cancel(DownloadId.Core(it)) } },
                   onDownloadVoice = {
                     val packId = turkishVoice?.first
