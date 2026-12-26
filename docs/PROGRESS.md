@@ -987,3 +987,9 @@ Bozuk sayfaların %100'ü OCR'a gitti (hedef ≥ %90); sağlam sayfaların %0'ı
 - Kotlin birim: `JapaneseOldSpellingTest` 16, `TranslationInputTest` 24, `TranslationRepositoryTest` 36 test geçti. `LicenseIndexTest.rustCratesMatchCargoLock` kırmızı; neden başka bir şeridin commit'lenmemiş `Cargo.lock` değişikliği, bu işle ilgisiz. ktlint ve detekt temiz.
 - Emülatör 5560 (cihaz değil): ja_udekurabe_kafu.pdf, sayfa 5. Çeviride kanji kalmadı; orijinal metin 學校, 會社, こゝ ile aynen gösteriliyor; dokunulan cümlenin sayfa vurgusu orijinal cümleyle örtüşüyor. Ekranlar: `~/OkumaHane-ekranlar/m5-m7/ja-norm/`.
 - Cihazda bekleyen: Tab A9'da aynı kitapla okuma turu.
+
+## 2026-12-26 — Tarama Task 14 son tur 3: el yazısı okuma sırası (Mac Rust birim; cihaz değil; push yok)
+- `reading_order` yeniden kuruldu (DECISIONS 2026-12-26 son tur 3). Kabul seti `scan/handwriting_order_tests.rs`: 40 test, her düzen girdi sırası, tersi ve iki karıştırmada aynı sonuç.
+- Kabul seti sonucu: yeni kural 40/40; HEAD cb5509de 31/40, e8993d1e 26/40, e8993d1e~1 26/40 (yapay kutu laboratuvarı). Gerçek depoda eski kurallarla kırmızı: HEAD 9 test, e8993d1e 18 test.
+- Mac Rust: `scan::handwriting` 82/0 (1 model testi ayrıca koşuldu: Bradley Hand 4/4, IoU 0,87–0,92, önceki turla aynı); tam `--lib` 484/0 (HEAD ağacı + bu değişiklik, diğer hatların commit'lenmemiş dosyaları dışarıda).
+- Bekliyor: gerçek el yazısı sayfalarında okuma sırası (Tab A9); `htr_eval` yeniden koşulmadı (sentetik set düz, dokunmayan satırlardan oluşur).
