@@ -1180,4 +1180,12 @@
     <string name="notification_prompt_later">Şimdi değil</string>
     <string name="langmgr_delete_feature_confirm_title">%1$s: %2$s silinsin mi?</string>
     <string name="langmgr_delete_feature_confirm_body">Bu dosyalar %1$s yer kaplıyor. Yeniden indirene kadar dilin bu bölümü çalışmaz.</string>
+    <string name="menu_dictionary">Sözlük</string>
+    <string name="menu_share">Paylaş</string>
+    <string name="menu_web_search">Web’de ara</string>
+    <string name="menu_edit_as_text">Metin olarak düzenle</string>
+    <string name="menu_translate_url">Adresi çevir</string>
+    <string name="menu_alternatives">Başka çeviriler</string>
+    <string name="dictionary_not_installed">%1$s sözlüğü kurulu değil. Ayarlar → Dil paketleri bölümünden indirin.</string>
+    <string name="dictionary_word_not_found">“%1$s” %2$s sözlükte yok.</string>
 </resources>

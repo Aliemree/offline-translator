@@ -24,6 +24,7 @@ import android.view.ActionMode
 import android.view.Menu
 import android.view.MenuItem
 import android.widget.TextView
+import dev.davidv.translator.R
 import dev.davidv.translator.browser.BrowserActivity
 import dev.davidv.translator.isWebUrl
 
@@ -88,12 +89,12 @@ class DictionaryActionModeCallback(
     if (selectionIsUrl) {
       if (hasDictionary) menu.removeItem(DICTIONARY_ID)
       if (hasAlternativesItem) menu.removeItem(ALTERNATIVES_ID)
-      if (!hasTranslateUrl) menu.add(0, TRANSLATE_URL_ID, 0, "Translate URL")
+      if (!hasTranslateUrl) menu.add(0, TRANSLATE_URL_ID, 0, R.string.menu_translate_url)
     } else {
       if (hasTranslateUrl) menu.removeItem(TRANSLATE_URL_ID)
-      if (!hasDictionary) menu.add(0, DICTIONARY_ID, 0, "Dictionary")
+      if (!hasDictionary) menu.add(0, DICTIONARY_ID, 0, R.string.menu_dictionary)
       if (offerAlternatives && !hasAlternativesItem) {
-        menu.add(0, ALTERNATIVES_ID, 1, "Alternatives")
+        menu.add(0, ALTERNATIVES_ID, 1, R.string.menu_alternatives)
       } else if (!offerAlternatives && hasAlternativesItem) {
         menu.removeItem(ALTERNATIVES_ID)
       }

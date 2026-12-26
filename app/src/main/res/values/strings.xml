@@ -1207,4 +1207,12 @@
     <string name="notification_prompt_later">Not now</string>
     <string name="langmgr_delete_feature_confirm_title">Delete %1$s: %2$s?</string>
     <string name="langmgr_delete_feature_confirm_body">These files take %1$s. Until you download them again, this part of the language does not work.</string>
+    <string name="menu_dictionary">Dictionary</string>
+    <string name="menu_share">Share</string>
+    <string name="menu_web_search">Web search</string>
+    <string name="menu_edit_as_text">Edit as text</string>
+    <string name="menu_translate_url">Translate address</string>
+    <string name="menu_alternatives">Other translations</string>
+    <string name="dictionary_not_installed">The %1$s dictionary is not installed. Download it in Settings → Language packs.</string>
+    <string name="dictionary_word_not_found">“%1$s” is not in the %2$s dictionary.</string>
 </resources>

@@ -120,8 +120,8 @@ private class SelectionActionModeCallback(
     menu: Menu,
   ): Boolean {
     menu.add(0, MENU_COPY, 1, android.R.string.copy)
-    menu.add(0, MENU_SHARE, 2, "Share")
-    menu.add(0, MENU_SEARCH, 3, "Web search")
+    menu.add(0, MENU_SHARE, 2, R.string.menu_share)
+    menu.add(0, MENU_SEARCH, 3, R.string.menu_web_search)
     return true
   }
 
@@ -132,15 +132,15 @@ private class SelectionActionModeCallback(
     menu: Menu,
   ): Boolean {
     val singleWord = isSingleWord()
-    val dictionaryChanged = syncItem(menu, MENU_DICTIONARY, "Dictionary", onDictionaryLookup != null && singleWord)
-    val editChanged = syncItem(menu, MENU_EDIT_AS_TEXT, "Edit as text", onEditAsText != null && !singleWord)
+    val dictionaryChanged = syncItem(menu, MENU_DICTIONARY, R.string.menu_dictionary, onDictionaryLookup != null && singleWord)
+    val editChanged = syncItem(menu, MENU_EDIT_AS_TEXT, R.string.menu_edit_as_text, onEditAsText != null && !singleWord)
     return dictionaryChanged || editChanged
   }
 
   private fun syncItem(
     menu: Menu,
     id: Int,
-    title: String,
+    @androidx.annotation.StringRes title: Int,
     offered: Boolean,
   ): Boolean {
     val shown = menu.findItem(id) != null

@@ -17,9 +17,11 @@
 
 package dev.davidv.translator.ui
 
+import android.content.Context
 import android.util.Log
 import dev.davidv.translator.Language
 import dev.davidv.translator.LanguageCatalog
+import dev.davidv.translator.R
 import dev.davidv.translator.WordWithTaggedEntries
 import dev.davidv.translator.localizedName
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -58,6 +60,7 @@ sealed interface DictionaryState {
 class DictionarySession(
   private val catalog: StateFlow<LanguageCatalog>,
   private val uiEvents: UiEvents,
+  private val appContext: Context,
 ) {
   private val _state = MutableStateFlow<DictionaryState>(DictionaryState.Closed)
   val state: StateFlow<DictionaryState> = _state.asStateFlow()
@@ -72,14 +75,14 @@ class DictionarySession(
         catalog.value.lookupDictionary(language, str)
       } catch (e: uniffi.bindings.CatalogException.MissingAsset) {
         Log.i("DictionaryLookup", "No dictionary for ${language.displayName}", e)
-        uiEvents.send(UiEvent.ShowToast("No ${language.localizedName()} dictionary installed"))
+        uiEvents.send(UiEvent.ShowToast(appContext.getString(R.string.dictionary_not_installed, language.localizedName())))
         return
       } catch (e: uniffi.bindings.CatalogException.Other) {
         Log.w("DictionaryLookup", "Lookup failed for ${language.displayName}", e)
         null
       }
     if (foundWord == null) {
-      uiEvents.send(UiEvent.ShowToast("'$str' not found in ${language.code} dictionary"))
+      uiEvents.send(UiEvent.ShowToast(appContext.getString(R.string.dictionary_word_not_found, str, language.localizedName())))
       Log.w("DictionaryLookup", "Lookup failed for ${language.displayName}")
       return
     }
