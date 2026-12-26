@@ -287,8 +287,12 @@ fun rememberImageSourceActions(
     LaunchedEffect(pendingSharedImage) {
       pendingSharedImage.collect { incoming ->
         val uri = incoming.uri
-        val cropOutputUri = createTemporaryImageUri(context, "cropped_image")
-        val ownScratch = deletableCropSource(context, incoming)
+        // Making the scratch file and resolving the source's path touch the disk, so they run off
+        // the main thread; the crop screen is started back on it.
+        val (cropOutputUri, ownScratch) =
+          withContext(Dispatchers.IO) {
+            createTemporaryImageUri(context, "cropped_image") to deletableCropSource(context, incoming)
+          }
         pendingImport.value = PendingImageImport(sourceUri = ownScratch, cropOutputUri = cropOutputUri)
         Log.d("SharedImage", "Launching crop for a shared image")
         launchCrop(uri, cropOutputUri)

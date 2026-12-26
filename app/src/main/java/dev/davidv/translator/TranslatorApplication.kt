@@ -398,7 +398,13 @@ class TranslatorApplication :
   }
 
   // The placeholder is read on every open, so a reload after a locale change shows it in the new language.
-  private val ottomanLexiconLazy = lazy { OttomanLexicon(filesDir) { getString(R.string.ota_unreadable_placeholder) } }
+  // The engine opens its pack on first use; making it only looks up the private files folder, which
+  // the platform checks on disk at every lookup and which start-up already made.
+  private val ottomanLexiconLazy =
+    lazy {
+      val files = MainThreadPolicy.allowStartupReads { filesDir }
+      OttomanLexicon(files) { getString(R.string.ota_unreadable_placeholder) }
+    }
 
   /**
    * The Ottoman transliteration engine: the lexicon pack under the app's files when installed,

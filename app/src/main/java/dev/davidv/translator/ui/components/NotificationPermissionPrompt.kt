@@ -23,6 +23,7 @@ import androidx.core.content.ContextCompat
 import androidx.core.content.edit
 import dev.davidv.translator.AppSettings
 import dev.davidv.translator.DownloadStatus
+import dev.davidv.translator.MainThreadPolicy
 import dev.davidv.translator.R
 import dev.davidv.translator.inFlightProgress
 import kotlinx.coroutines.flow.StateFlow
@@ -57,8 +58,9 @@ fun NotificationPermissionPrompt(
   settings: StateFlow<AppSettings>,
 ) {
   val context = LocalContext.current
-  val prefs = remember { context.getSharedPreferences(PREFS, Context.MODE_PRIVATE) }
-  var asked by remember { mutableStateOf(prefs.getBoolean(KEY_ASKED, false)) }
+  // A small preference file read on the first frame of every start, like the other start-up preferences.
+  val prefs = remember { MainThreadPolicy.allowStartupReads { context.getSharedPreferences(PREFS, Context.MODE_PRIVATE) } }
+  var asked by remember { mutableStateOf(MainThreadPolicy.allowStartupReads { prefs.getBoolean(KEY_ASKED, false) }) }
   val current by downloads.collectAsState()
   val appSettings by settings.collectAsState()
   val markAsked = {
