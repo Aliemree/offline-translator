@@ -1048,3 +1048,11 @@ Bozuk sayfaların %100'ü OCR'a gitti (hedef ≥ %90); sağlam sayfaların %0'ı
 - Birim: `CoverJobTest` 5/5 (2 yeni test eski kodda kırmızı: nesil sırası mavi yerine kırmızı kapak, takılı çizimde 0 yerine 1 çizim), `RenderQueueTest` 5/5 (2 yeni test mutasyonla kırmızı: `onCancel` ve `onAbandoned` kaldırılınca), `library.*` 1916/0. ktlint: dokunulan dosyalar temiz.
 - Emülatör 5560 (taze APK): HeavyPageTest, AndroidPdfOpener, ReaderScreen, ReaderZeroSize, ReaderTools 43/43; HeavyPageTest + ReaderLayout + LibraryScreen 32/32; LibraryImportInstrumented 2/2.
 - Brief yeniden üretildi (task-brief). Tab A9 ve telefon sayıları bekliyor (TEST_PLAN).
+
+### M5–M7 Task 15 düzeltme turu 2 (Mac birim/Robolectric + emülatör 5560; cihaz değil; push yok)
+- 7 bulgu: 6 düzeltildi, 1 not edildi (`cancelPending` üretimde çağrılmıyor, DECISIONS). Ayrıntı DECISIONS "PERF-1 düzeltme turu 2".
+- Ekrandan çıkıp çizim sürerken dönen sayfa artık bir kez çizilir: geç resim çizim iş parçacığında da alınır, hızlı resim ondan küçültülür. Metin tanıma çizimi geç resim tutmaz. Önbellekteki sayfanın geç resmi bırakılır.
+- Kapak: atlanan kapak da nesli artırır; dosya değişimi her zaman yeni kapak çizer; takılı çizimde değişimin eski kapağı silinir (yer tutucu); kapak yalnız satır varken yazılır; silme kapağı adıyla ve kilit altında siler.
+- Birim: `CoverJobTest` 8/8 (3 yeni test eski kodda kırmızı: mavi beklenirken kırmızı kapak; takılı çizimde eski kapak adı kaldı; silinen kitabın kapak dosyası kaldı), `RenderQueueTest` 5/5, `library.*` 1922/0. ktlint: dokunulan dosyalar temiz.
+- Emülatör 5560 (taze APK): `HeavyPageTest` 8/8; 2 yeni test mutasyonla kırmızı (iş parçacığında geç resim alma kaldırılınca 1 yerine 3 çizim; metin tanıma geç resim tutunca 2 yerine 1 çizim). Gerileme: HeavyPage, AndroidPdfOpener, PasswordPdf, ReaderScreen, ReaderLayout, LibraryImport, LibraryScreen 71/71.
+- Room değişmedi. Tab A9 ve telefon sayıları bekliyor (TEST_PLAN).

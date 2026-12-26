@@ -192,3 +192,5 @@ Emülatör sonucu cihaz sonucu sayılmaz.
 - [ ] Telefon yatay: gösterge görünür; TalkBack "Sayfa çiziliyor" metnini bir kez okur — bekliyor (cihaz)
 - [ ] Ağır sayfada hızlı kaydırma: ekrandan çıkıp dönen sayfa yeniden uzun çizim beklemez; ön çizim döngüsü takılmaz (sonraki ve önceki sayfa çizilir) — bekliyor (cihaz)
 - [ ] Tarama kitabında art arda iki dosya değişimi: kapak son dosyanın ilk sayfasını gösterir — bekliyor (cihaz)
+- [ ] Tarama kitabını ekledikten hemen sonra (kapak gelmeden) dosyasını değiştir: kapak yeni dosyanın ilk sayfasını gösterir — bekliyor (cihaz); Robolectric `CoverJobTest.replaceBeforeTheImportCoverIsDrawnShowsTheNewFile` yeşil
+- [ ] Dosya değişiminden hemen sonra kitabı sil: kitaplık klasöründe `<id>_cover.png` kalmaz — bekliyor (cihaz); Robolectric `CoverJobTest.bookDeletedWhileItsReplacementCoverDrawsLeavesNoCover` yeşil
