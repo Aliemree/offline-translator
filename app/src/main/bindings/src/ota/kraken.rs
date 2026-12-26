@@ -611,7 +611,12 @@ pub fn recognize_ottoman_page_kraken_with_gaps(
 ) -> Result<GappedPage, ScanError> {
     let strip = fallback.map(|f| {
         let (path, id) = (image_path.clone(), recognizer_id.clone());
-        move || super::ocr::recognize_ottoman_page_with_gaps(f, path, id, cancel)
+        move || {
+            // The Kraken engine's buffers leave memory before the strip
+            // engine loads, so a page never holds both engines' peaks.
+            release_engine();
+            super::ocr::recognize_ottoman_page_with_gaps(f, path, id, cancel)
+        }
     });
     with_fallback(
         || read_page_kraken(models, image_path, recognizer_id, cancel),
