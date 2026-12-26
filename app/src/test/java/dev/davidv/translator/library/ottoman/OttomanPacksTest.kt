@@ -17,6 +17,9 @@ import uniffi.bindings.OtaOcrModels
 import uniffi.bindings.RecognizedPage
 import uniffi.bindings.ScanException
 import java.io.File
+import java.security.MessageDigest
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
 
 class OttomanPacksTest {
   @get:Rule
@@ -42,6 +45,104 @@ class OttomanPacksTest {
     assertEquals(File(dir, OttomanPacks.RECOGNIZER_FILE).absolutePath, choice.models.recognizer)
     assertEquals(File(dir, OttomanPacks.KEYS_FILE).absolutePath, choice.models.keys)
     assertEquals(catalogArabic.detector, choice.models.detector)
+  }
+
+  private fun installKraken(base: File) {
+    val dir = OttomanPacks.packDir(base, OttomanPacks.KRAKEN_PACK_ID).apply { mkdirs() }
+    File(dir, OttomanPacks.RECOGNIZER_FILE).writeBytes(ByteArray(10))
+    File(dir, OttomanPacks.KRAKEN_CODEC_FILE).writeText("{\"1\": \"ا\"}")
+    File(dir, OttomanPacks.PACK_MANIFEST).writeText("{}")
+  }
+
+  @Test
+  fun krakenPackPreferredOverFineTunedAndCatalogArabic() {
+    val base = tmp.newFolder()
+    installFineTuned(base)
+    installKraken(base)
+
+    val choice = OttomanPacks.recognizer(base, { catalogArabic }, { catalogArabic.detector })!!
+
+    assertEquals(OttomanPacks.KRAKEN_ID, choice.id)
+    val dir = File(base, "okumahane/ota/okumahane-ota-rec-kraken-v1")
+    assertEquals(File(dir, "recognizer.mnn").absolutePath, choice.models.recognizer)
+    assertEquals(File(dir, "codec.json").absolutePath, choice.models.keys)
+    assertEquals(catalogArabic.detector, choice.models.detector)
+  }
+
+  @Test
+  fun krakenPackWithoutManifestOrDetectorIsNotUsed() {
+    val base = tmp.newFolder()
+    installKraken(base)
+    File(OttomanPacks.packDir(base, OttomanPacks.KRAKEN_PACK_ID), OttomanPacks.PACK_MANIFEST).delete()
+    assertEquals(OttomanPacks.ARABIC_V5_ID, OttomanPacks.recognizer(base, { catalogArabic }, { catalogArabic.detector })!!.id)
+
+    installKraken(base)
+    assertNull(OttomanPacks.recognizer(base, { null }, { null }))
+  }
+
+  @Test
+  fun krakenPackInstallsOnlyWhenTheManifestMatches() {
+    val base = tmp.newFolder()
+    val model = ByteArray(32) { it.toByte() }
+    val codec = "{\"1\": \"ا\"}".toByteArray()
+
+    fun sha(bytes: ByteArray) = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+
+    fun zip(modelSha: String): File {
+      val manifest =
+        """{"formatVersion": "1.0", "files": {
+          "recognizer.mnn": {"size": ${model.size}, "sha256": "$modelSha"},
+          "codec.json": {"size": ${codec.size}, "sha256": "${sha(codec)}"}}}"""
+      val file = tmp.newFile()
+      ZipOutputStream(file.outputStream()).use { out ->
+        for ((name, bytes) in listOf("manifest.json" to manifest.toByteArray(), "recognizer.mnn" to model, "codec.json" to codec)) {
+          out.putNextEntry(ZipEntry("ota_rec_kraken_v1/$name"))
+          out.write(bytes)
+          out.closeEntry()
+        }
+      }
+      return file
+    }
+
+    try {
+      runBlocking { OttomanPacks.installKraken(zip("0".repeat(64)), base) }
+      fail("a model that does not match the manifest must not install")
+    } catch (e: LexiconPackException) {
+      assertEquals(LexiconState.CORRUPT, e.state)
+    }
+    assertFalse(OttomanPacks.packDir(base, OttomanPacks.KRAKEN_PACK_ID).exists())
+
+    runBlocking { OttomanPacks.installKraken(zip(sha(model)), base) }
+    val choice = OttomanPacks.recognizer(base, { catalogArabic }, { catalogArabic.detector })!!
+    assertEquals(OttomanPacks.KRAKEN_ID, choice.id)
+    assertTrue(OttomanPacks.deleteKraken(base))
+    assertEquals(OttomanPacks.ARABIC_V5_ID, OttomanPacks.recognizer(base, { catalogArabic }, { catalogArabic.detector })!!.id)
+  }
+
+  @Test
+  fun krakenChoiceIsReadByTheKrakenPath() {
+    val rec = tmp.newFile("recognizer.mnn").apply { writeBytes(ByteArray(12)) }
+    val det = tmp.newFile("det.mnn").apply { writeBytes(ByteArray(3)) }
+    val choice = RecognizerChoice(OtaOcrModels(det.absolutePath, rec.absolutePath, "/codec.json"), OttomanPacks.KRAKEN_ID)
+    val calls = mutableListOf<String>()
+    val recognizer =
+      OttomanPrintedRecognizer(
+        choice = { choice },
+        arabicPackBytes = { 0L },
+        native = { _, _, id, _ ->
+          calls += "strip"
+          RecognizedPage(id, "x", 1u, 1u, emptyList())
+        },
+        nativeKraken = { models, _, id, _ ->
+          calls += "kraken:" + models.keys
+          RecognizedPage(id, "ota-kraken-1:recognizer", 1u, 1u, emptyList())
+        },
+      )
+
+    val page = runBlocking { recognizer.recognize(ProcessedPage("p", "/x.jpg", 1, 1), FakeToken()) }
+
+    assertEquals(listOf("kraken:/codec.json"), calls)
+    assertEquals("kraken-v1:12:det.mnn:3", page.recognizerVersion)
   }
 
   @Test

@@ -5,7 +5,10 @@ import dev.davidv.translator.library.text.OcrQualityPack
 import uniffi.bindings.OtaOcrModels
 import java.io.File
 
-/** The recognizer that reads Ottoman print: its model files and [id], `"ota-rec-v1"` or `"arabic-v5"`. */
+/**
+ * The recognizer that reads Ottoman print: its model files and [id], `"kraken-v1"`, `"ota-rec-v1"`
+ * or `"arabic-v5"`. For `"kraken-v1"` [OtaOcrModels.keys] is the Kraken codec file.
+ */
 data class RecognizerChoice(
   val models: OtaOcrModels,
   val id: String,
@@ -23,26 +26,42 @@ data class OttomanReleaseFile(
  * published on the project's releases ([RELEASED_FILES]) the app offers no download for it and
  * only uses a copy already on the device.
  *
- * Printed Ottoman is read by the fine-tuned recognizer when it is installed, otherwise by the
- * catalog's Arabic PP-OCRv5 recognizer ([CATALOG_ARABIC_PACK_ID]).
+ * Printed Ottoman is read by the Kraken recognizer pack ([KRAKEN_PACK_ID]) when it is installed,
+ * else by the fine-tuned recognizer, else by the catalog's Arabic PP-OCRv5 recognizer
+ * ([CATALOG_ARABIC_PACK_ID]). On the S3 measurement set (30 public-domain pages, ground truth not
+ * human-checked) Kraken reads with less than half the character errors of Arabic PP-OCRv5.
  */
 object OttomanPacks {
   const val REC_PACK_ID = "okumahane-ota-rec-v1"
   const val LEX_PACK_ID = "okumahane-ota-lex-v1"
   const val RIKA_PACK_ID = "okumahane-ota-rika-v1"
 
+  /** The Kraken recognizer pack: OpenITI `all_arabic_scripts` (CC0) converted to MNN. */
+  const val KRAKEN_PACK_ID = "okumahane-ota-rec-kraken-v1"
+
   /** The catalog's Arabic OCR pack, the recognizer used while no fine-tuned one is installed. */
   const val CATALOG_ARABIC_PACK_ID = "ocr-ppocr-arabic"
 
   const val FINE_TUNED_ID = "ota-rec-v1"
   const val ARABIC_V5_ID = "arabic-v5"
+  const val KRAKEN_ID = "kraken-v1"
 
   /** File names inside the fine-tuned recognizer pack's folder. */
   const val RECOGNIZER_FILE = "recognizer.mnn"
   const val KEYS_FILE = "keys.txt"
 
+  /** File names inside the Kraken pack's folder; the manifest lists both with size and SHA-256. */
+  const val KRAKEN_CODEC_FILE = "codec.json"
+  const val PACK_MANIFEST = "manifest.json"
+
   /** The only download prefix an app-owned pack may use. */
   const val RELEASES = "https://github.com/Aliemree/offline-translator/releases/download/"
+
+  /** Release file of the Kraken pack, a zip of its folder. Not published yet: see [RELEASED_FILES]. */
+  const val KRAKEN_URL = RELEASES + "ota-rec-kraken-v1/ota_rec_kraken_v1.zip"
+
+  /** Size of [KRAKEN_URL] as built for release (`tools/ota/kraken/make_kraken_pack.py`). */
+  const val KRAKEN_SIZE_BYTES = 3_923_757L
 
   /**
    * Published Ottoman pack files. Empty: no Ottoman pack has been approved for publication, so
@@ -68,16 +87,27 @@ object OttomanPacks {
   ): File = File(baseDir, "$ROOT/$packId")
 
   /**
-   * The recognizer for printed Ottoman pages: the fine-tuned pack under [baseDir] when its
-   * recognizer and keys are on disk and a detector is installed ([catalogDetector]; the Arabic
-   * recognizer need not be), otherwise the catalog's Arabic recognizer ([catalogArabic]),
-   * otherwise null.
+   * The recognizer for printed Ottoman pages, each only with an installed detector
+   * ([catalogDetector]; the Arabic recognizer need not be): the Kraken pack under [baseDir] when
+   * its manifest, model and codec are on disk, else the fine-tuned pack when its recognizer and
+   * keys are, otherwise the catalog's Arabic recognizer ([catalogArabic]), otherwise null.
+   *
+   * The Kraken files are checked against the manifest when the pack is installed
+   * ([installKraken]), not on every call, since this runs for each page.
    */
   fun recognizer(
     baseDir: File,
     catalogArabic: () -> OtaOcrModels?,
     catalogDetector: () -> String?,
   ): RecognizerChoice? {
+    val kraken = packDir(baseDir, KRAKEN_PACK_ID)
+    val krakenModel = File(kraken, RECOGNIZER_FILE)
+    val krakenCodec = File(kraken, KRAKEN_CODEC_FILE)
+    if (File(kraken, PACK_MANIFEST).hasContent() && krakenModel.hasContent() && krakenCodec.hasContent()) {
+      catalogDetector()?.let { detector ->
+        return RecognizerChoice(OtaOcrModels(detector, krakenModel.absolutePath, krakenCodec.absolutePath), KRAKEN_ID)
+      }
+    }
     val dir = packDir(baseDir, REC_PACK_ID)
     val recognizer = File(dir, RECOGNIZER_FILE)
     val keys = File(dir, KEYS_FILE)
@@ -207,6 +237,24 @@ object OttomanPacks {
     } finally {
       zip.delete()
     }
+  }
+
+  /**
+   * Installs the Kraken pack [zip] (a zip of its folder: manifest, model, codec, licence) under
+   * [baseDir] once every file matches the manifest's size and SHA-256; a pack that does not
+   * leaves the installed one as it was. Used for a downloaded zip and for a sideloaded one.
+   *
+   * @throws LexiconPackException when the manifest does not match its files.
+   */
+  suspend fun installKraken(
+    zip: File,
+    baseDir: File,
+  ) = OttomanLexiconPack.install(zip, packDir(baseDir, KRAKEN_PACK_ID))
+
+  /** Removes the Kraken pack under [baseDir]; true when nothing of it is left. */
+  fun deleteKraken(baseDir: File): Boolean {
+    val dir = packDir(baseDir, KRAKEN_PACK_ID)
+    return dir.deleteRecursively() || !dir.exists()
   }
 
   /** Removes the lexicon pack under [baseDir]; true when nothing of it is left. */

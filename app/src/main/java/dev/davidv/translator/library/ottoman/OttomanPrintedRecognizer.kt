@@ -8,12 +8,14 @@ import uniffi.bindings.OtaOcrModels
 import uniffi.bindings.RecognizedPage
 import uniffi.bindings.ScanException
 import uniffi.bindings.recognizeOttomanPage
+import uniffi.bindings.recognizeOttomanPageKraken
 import java.io.File
 
 /**
- * Printed Ottoman (Naskh) recognition of a page image with the strip recognizer, read by the
- * model [choice] names (see [OttomanPacks.recognizer]). Words come back in logical order with
- * their boxes and levels.
+ * Printed Ottoman (Naskh) recognition of a page image, read by the model [choice] names (see
+ * [OttomanPacks.recognizer]): the Kraken line recognizer ([nativeKraken]) for
+ * [OttomanPacks.KRAKEN_ID], the strip recognizer ([native]) otherwise. Words come back in logical
+ * order with their boxes and levels.
  *
  * [version] is `<choice id>:<recognizer file size>:<detector file name>:<detector file size>`, so
  * a page read by another recognizer or detector is told apart; the returned page carries the same
@@ -29,6 +31,7 @@ class OttomanPrintedRecognizer(
   private val arabicPackBytes: () -> Long,
   private val governed: (() -> RecognizedPage) -> RecognizedPage = { it() },
   private val native: (OtaOcrModels, String, String, CancelToken) -> RecognizedPage = ::recognizeOttomanPage,
+  private val nativeKraken: (OtaOcrModels, String, String, CancelToken) -> RecognizedPage = ::recognizeOttomanPageKraken,
 ) : PageRecognizer {
   override val id: String = ID
 
@@ -48,7 +51,8 @@ class OttomanPrintedRecognizer(
   ): RecognizedPage {
     val current = choice() ?: throw ScanException.Model("no Ottoman recognizer is installed")
     val version = versionOf(current)
-    return governed { native(current.models, page.path, ID, cancel) }.copy(recognizerVersion = version)
+    val read = if (current.id == OttomanPacks.KRAKEN_ID) nativeKraken else native
+    return governed { read(current.models, page.path, ID, cancel) }.copy(recognizerVersion = version)
   }
 
   private fun versionOf(choice: RecognizerChoice): String {
