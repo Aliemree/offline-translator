@@ -287,12 +287,16 @@ jobs:
             cargo test --manifest-path "$M" --lib ota::
             # Release log filter, panic record and log call scan.
             cargo test --manifest-path "$M" --lib log_policy::
+            # Book text, outline and metadata, password unlock, page OCR and the catalog session swap.
+            cargo test --manifest-path "$M" --lib -- book_extract:: pdf_unlock:: book_ocr:: uniffi_catalog::
             cargo test --manifest-path "$M" --features scan-eval --example ota_eval
             cargo test --manifest-path "$M" --features scan-eval --example ota_lex_build
             # Separate binary: it installs a counting global allocator.
             cargo test --manifest-path "$M" --test pdf_writer_memory
             # Malformed PDF corpus: every native book call stays behind its panic guard.
             cargo test --manifest-path "$M" --test malformed_pdf
+            # Separate binary: it measures the peak RSS of a child process that unlocks a large book.
+            cargo test --manifest-path "$M" --test pdf_unlock_memory
             cargo run --manifest-path "$M" --features scan-eval \
               --example scan_eval -- --count 40 --seed 7 --tight 8 --out eval-data/scan --assert-targets
           '
