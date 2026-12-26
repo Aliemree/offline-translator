@@ -52,6 +52,11 @@ const MERGE_OVERLAP: f32 = 0.5;
 const MERGE_GAP: f32 = 1.5;
 /// A box taller than this many median heights may hold several lines.
 const SPLIT_HEIGHT: f32 = 1.8;
+/// A word that ends a row in reading order continues to the next word on
+/// its right when they overlap across the line by more than this share of
+/// the smaller height (below the `MERGE_OVERLAP` row test, above the few
+/// pixels by which touching rows meet).
+const CONTINUE_OVERLAP: f32 = 0.35;
 /// A row inside a tall box separates two lines when its ink is at most this
 /// share of the box's fullest row (ascenders and descenders may cross it).
 const SPLIT_ROW_INK: f32 = 0.10;
@@ -563,33 +568,41 @@ fn page_lines(boxes: &[DetectedTextBox], binary: &GrayImage) -> Vec<LineBox> {
 /// pair's line frame) by more than `MERGE_OVERLAP` times the smaller of the
 /// line height and the two heights.
 ///
-/// A box over `SPLIT_HEIGHT` line heights is tall (a drawing, a stamp, a
-/// photo, unsplit lines) unless a row-sharing box of like height (the two
-/// heights within `SPLIT_HEIGHT` of each other) stands within two of the
-/// larger heights of it along the line: such boxes are words of large
-/// writing and count as lines. A box under half the width-weighted median
-/// height of itself and the boxes it shares a row with, tall boxes left out,
-/// is small (a comma, an i-dot, a speck, a small inserted word, an x-height
-/// word beside tall ones); a box that shares a row with no box but tall ones
-/// is small under half the line height. The other boxes are lines. So a
-/// drawing beside short rows leaves their words lines, and a mark or stroke
-/// among large writing stays small. Each line links to its nearest
-/// row-sharing line on the right; linked lines form one row. The link is
-/// dropped only when that line's own nearest left line is another line
-/// clearly on a different row from this one (no overlap across, more than a
-/// line height apart): a tall box beside two lines then joins only the
-/// nearer of them instead of chaining their rows together. A small box joins
-/// the row of the line it overlaps most across (the upper one on a tie), a
-/// line that is not tall before a tall one, so a mark in the band where two
-/// rows touch neither joins the rows nor takes the place of a word's link to
-/// the next word, and a mark beside a stamp stays in its own row. Small
-/// boxes that share a row with no line link to each other by the same rule.
+/// A word is a box of ordinary size: from half to `SPLIT_HEIGHT` line
+/// heights tall and at least a line height long. A box over `SPLIT_HEIGHT`
+/// line heights is tall (a drawing, a stamp, a photo, a drop cap, unsplit
+/// lines) when it shares a row with two words that do not share a row with
+/// each other and stand more than a line height apart across it: it stands
+/// beside two rows of ordinary writing. Words of large writing share a row
+/// with at most one such row, so they stay lines, as do two drawings side by
+/// side. A box that is not tall is small when it is less than half as long
+/// as it is tall (a stroke, a tail, a lone `l`) or under half the
+/// width-weighted median height of itself and the boxes that are not tall
+/// it shares a row with (a comma, an i-dot, a speck, a small inserted word,
+/// an x-height word beside tall ones). The other boxes are lines.
 ///
-/// Rows run top to bottom by the mean centre height of their lines that
-/// are not tall (of all their boxes when they hold none), so a tall box
-/// that joins a row does not move the row past its neighbours. Boxes in a
-/// row run left to right. The final sort compares plain keys (row height,
-/// row, centre x), so it is a total order.
+/// Each line links to its nearest row-sharing line on the right; linked
+/// lines form one row. The link is dropped only when that line's own
+/// nearest left line is another line clearly on a different row from this
+/// one (no overlap across, more than a line height apart). A word with no
+/// row-sharing line on its right also links to the nearest word on its
+/// right within two line heights that it overlaps across the line by more
+/// than `CONTINUE_OVERLAP` of the smaller height, when no link leads into
+/// that word yet: a short word sitting low in a rising row then keeps the
+/// row together. A small box joins the row of the line it overlaps most
+/// across (the upper one on a tie), so a mark in the band where two rows
+/// touch neither joins the rows nor takes the place of a word's link to the
+/// next word. A tall box joins the row of the highest line it shares a row
+/// with, so a drop cap opens its first row and a drawing beside rows leaves
+/// them apart. Small and tall boxes that share a row with no line link to
+/// each other by the nearest-right rule.
+///
+/// Rows run top to bottom by the mean centre height of their lines (of all
+/// their boxes when they hold none), so a tall box that joins a row does not
+/// move the row past its neighbours. Boxes in a row run left to right. Every
+/// choice above breaks ties on geometry and the final sort compares plain
+/// keys (row height, row start, centre x, centre y), so the order is total
+/// and does not depend on the order of `lines`.
 fn reading_order(lines: Vec<LineBox>) -> Vec<LineBox> {
     let n = lines.len();
     if n < 2 {
@@ -612,31 +625,37 @@ fn reading_order(lines: Vec<LineBox>) -> Vec<LineBox> {
                 .collect()
         })
         .collect();
+    let word: Vec<bool> = (0..n)
+        .map(|i| {
+            (0.5 * line_h..=SPLIT_HEIGHT * line_h).contains(&heights[i])
+                && frames[i].width >= line_h
+        })
+        .collect();
     let tall: Vec<bool> = (0..n)
         .map(|i| {
-            let h = heights[i];
-            h > SPLIT_HEIGHT * line_h
-                && !(0..n).any(|j| {
-                    let (lo, hi) = (h.min(heights[j]), h.max(heights[j]));
-                    shares[i][j] && hi < SPLIT_HEIGHT * lo && geometry[i][j].gap < 2.0 * hi
+            let mates: Vec<usize> = (0..n).filter(|&j| word[j] && shares[i][j]).collect();
+            heights[i] > SPLIT_HEIGHT * line_h
+                && mates.iter().any(|&a| {
+                    mates.iter().any(|&b| {
+                        let apart = (geometry[i][a].across - geometry[i][b].across).abs();
+                        !shares[a][b] && apart > line_h
+                    })
                 })
         })
         .collect();
     let small: Vec<bool> = (0..n)
         .map(|i| {
-            let mut near = (0..n).filter(|&j| shares[i][j] && !tall[j]).peekable();
-            let reference = if near.peek().is_some() {
-                let near = std::iter::once(i).chain(near);
-                weighted_median(near.map(|j| (heights[j], frames[j].width)))
-            } else {
-                line_h
-            };
-            heights[i] < 0.5 * reference
+            let near = (0..n).filter(|&j| j == i || (shares[i][j] && !tall[j]));
+            !tall[i]
+                && (frames[i].width < 0.5 * heights[i]
+                    || heights[i]
+                        < 0.5 * weighted_median(near.map(|j| (heights[j], frames[j].width))))
         })
         .collect();
     // Each box of `set` to its nearest row-sharing box of `set` on the
     // right, unless that box's own nearest left box of `set` is clearly on
-    // another row.
+    // another row. Ties go to the box nearer across the line, then the
+    // upper one, then the one further left.
     let links = |set: &[bool]| -> Vec<(usize, usize)> {
         let nearest = |i: usize, right: bool| -> Option<usize> {
             (0..n)
@@ -644,9 +663,14 @@ fn reading_order(lines: Vec<LineBox>) -> Vec<LineBox> {
                 .filter_map(|j| {
                     let g = &geometry[i][j];
                     let side = if right { g.along > 0.0 } else { g.along < 0.0 };
-                    side.then_some((j, g.gap, g.across.abs()))
+                    side.then_some((j, g.gap, g.across))
                 })
-                .min_by(|a, b| a.1.total_cmp(&b.1).then(a.2.total_cmp(&b.2)))
+                .min_by(|a, b| {
+                    a.1.total_cmp(&b.1)
+                        .then(a.2.abs().total_cmp(&b.2.abs()))
+                        .then(a.2.total_cmp(&b.2))
+                        .then(boxes[a.0].cx.total_cmp(&boxes[b.0].cx))
+                })
                 .map(|(j, _, _)| j)
         };
         (0..n)
@@ -662,8 +686,42 @@ fn reading_order(lines: Vec<LineBox>) -> Vec<LineBox> {
             .collect()
     };
     let mut rows = UnionFind::new(n);
-    let is_line: Vec<bool> = small.iter().map(|&s| !s).collect();
+    let is_line: Vec<bool> = (0..n).map(|i| !small[i] && !tall[i]).collect();
+    let mut linked_out = vec![false; n];
+    let mut linked_in = vec![false; n];
     for (i, j) in links(&is_line) {
+        rows.union(i, j);
+        linked_out[i] = true;
+        linked_in[j] = true;
+    }
+    let row_end = |i: usize| {
+        word[i]
+            && is_line[i]
+            && !linked_out[i]
+            && !(0..n).any(|j| is_line[j] && shares[i][j] && geometry[i][j].along > 0.0)
+    };
+    let continued: Vec<(usize, usize)> = (0..n)
+        .filter(|&i| row_end(i))
+        .filter_map(|i| {
+            (0..n)
+                .filter(|&j| j != i && word[j] && is_line[j] && !linked_in[j])
+                .filter(|&j| {
+                    let g = &geometry[i][j];
+                    g.along > 0.0
+                        && g.gap < 2.0 * line_h
+                        && g.overlap > CONTINUE_OVERLAP * heights[i].min(heights[j])
+                })
+                .min_by(|&p, &q| {
+                    let (gp, gq) = (&geometry[i][p], &geometry[i][q]);
+                    gp.gap
+                        .total_cmp(&gq.gap)
+                        .then(gp.across.abs().total_cmp(&gq.across.abs()))
+                        .then(boxes[p].cy.total_cmp(&boxes[q].cy))
+                })
+                .map(|j| (i, j))
+        })
+        .collect();
+    for (i, j) in continued {
         rows.union(i, j);
     }
     let mut alone = vec![false; n];
@@ -672,11 +730,25 @@ fn reading_order(lines: Vec<LineBox>) -> Vec<LineBox> {
             .filter(|&j| is_line[j] && shares[i][j])
             .max_by(|&p, &q| {
                 let (gp, gq) = (&geometry[i][p], &geometry[i][q]);
-                tall[q]
-                    .cmp(&tall[p])
-                    .then(gp.overlap.total_cmp(&gq.overlap))
+                gp.overlap
+                    .total_cmp(&gq.overlap)
                     .then(gq.across.total_cmp(&gp.across))
-                    .then(q.cmp(&p))
+                    .then(boxes[q].cx.total_cmp(&boxes[p].cx))
+            });
+        match host {
+            Some(j) => rows.union(i, j),
+            None => alone[i] = true,
+        }
+    }
+    for i in (0..n).filter(|&i| tall[i]) {
+        let host = (0..n)
+            .filter(|&j| is_line[j] && shares[i][j])
+            .min_by(|&p, &q| {
+                let (gp, gq) = (&geometry[i][p], &geometry[i][q]);
+                gp.across
+                    .total_cmp(&gq.across)
+                    .then(gp.gap.total_cmp(&gq.gap))
+                    .then(boxes[p].cx.total_cmp(&boxes[q].cx))
             });
         match host {
             Some(j) => rows.union(i, j),
@@ -686,37 +758,40 @@ fn reading_order(lines: Vec<LineBox>) -> Vec<LineBox> {
     for (i, j) in links(&alone) {
         rows.union(i, j);
     }
-    let mut row_sum: Vec<(f32, u32, f32, u32)> = vec![(0.0, 0, 0.0, 0); n];
+    // Per row: sum and count of line centres, of all centres, and the
+    // leftmost centre.
+    let mut row_sum: Vec<(f32, u32, f32, u32, f32)> = vec![(0.0, 0, 0.0, 0, f32::INFINITY); n];
     for (i, b) in boxes.iter().enumerate() {
         let sum = &mut row_sum[rows.root(i)];
-        if is_line[i] && !tall[i] {
+        if is_line[i] {
             sum.0 += b.cy;
             sum.1 += 1;
         }
         sum.2 += b.cy;
         sum.3 += 1;
+        sum.4 = sum.4.min(b.cx);
     }
-    let mut keyed: Vec<(f32, usize, f32, LineBox)> = lines
+    let mut keyed: Vec<(f32, f32, f32, f32, LineBox)> = lines
         .into_iter()
         .enumerate()
         .map(|(i, line)| {
-            let r = rows.root(i);
-            let (line_sum, line_count, all_sum, all_count) = row_sum[r];
+            let (line_sum, line_count, all_sum, all_count, start) = row_sum[rows.root(i)];
             let row_cy = if line_count > 0 {
                 line_sum / line_count as f32
             } else {
                 all_sum / all_count as f32
             };
-            let cx = line.text_box.oriented_box.cx;
-            (row_cy, r, cx, line)
+            let o = line.text_box.oriented_box;
+            (row_cy, start, o.cx, o.cy, line)
         })
         .collect();
     keyed.sort_by(|a, b| {
         a.0.total_cmp(&b.0)
-            .then(a.1.cmp(&b.1))
+            .then(a.1.total_cmp(&b.1))
             .then(a.2.total_cmp(&b.2))
+            .then(a.3.total_cmp(&b.3))
     });
-    keyed.into_iter().map(|(_, _, _, line)| line).collect()
+    keyed.into_iter().map(|(_, _, _, _, line)| line).collect()
 }
 
 /// Median of the `(value, weight)` pairs weighted by `weight`: the first
@@ -1483,6 +1558,10 @@ fn user_word_set(words: &[String]) -> std::collections::HashSet<String> {
         .filter(|w| !w.is_empty())
         .collect()
 }
+
+#[cfg(test)]
+#[path = "handwriting_order_tests.rs"]
+mod order_tests;
 
 #[cfg(test)]
 mod tests {
