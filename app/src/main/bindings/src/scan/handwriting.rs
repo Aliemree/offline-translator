@@ -589,7 +589,8 @@ fn page_lines(boxes: &[DetectedTextBox], binary: &GrayImage) -> Vec<LineBox> {
 /// right within two line heights that it overlaps across the line by more
 /// than `CONTINUE_OVERLAP` of the smaller height, when no link leads into
 /// that word yet: a short word sitting low in a rising row then keeps the
-/// row together. A small box joins the row of the line it overlaps most
+/// row together. A word picked so by two or more row ends gets none of
+/// those links and stands as its own row between them. A small box joins the row of the line it overlaps most
 /// across (the upper one on a tie), so a mark in the band where two rows
 /// touch neither joins the rows nor takes the place of a word's link to the
 /// next word. A tall box joins the row of the highest line it shares a row
@@ -721,8 +722,12 @@ fn reading_order(lines: Vec<LineBox>) -> Vec<LineBox> {
                 .map(|j| (i, j))
         })
         .collect();
-    for (i, j) in continued {
-        rows.union(i, j);
+    // A word picked by two row ends stands between two rows and belongs to
+    // neither; joining it to both would merge the rows.
+    for &(i, j) in &continued {
+        if continued.iter().all(|&(k, t)| t != j || k == i) {
+            rows.union(i, j);
+        }
     }
     let mut alone = vec![false; n];
     for i in (0..n).filter(|&i| small[i]) {

@@ -995,6 +995,11 @@ Bozuk sayfaların %100'ü OCR'a gitti (hedef ≥ %90); sağlam sayfaların %0'ı
 - Mac Rust: `scan::handwriting` 82/0 (1 model testi ayrıca koşuldu: Bradley Hand 4/4, IoU 0,87–0,92, önceki turla aynı); tam `--lib` 484/0 (HEAD ağacı + bu değişiklik, diğer hatların commit'lenmemiş dosyaları dışarıda).
 - Bekliyor: gerçek el yazısı sayfalarında okuma sırası (Tab A9); `htr_eval` yeniden koşulmadı (sentetik set düz, dokunmayan satırlardan oluşur).
 
+## 2026-12-26 — Tarama Task 14 son tur 4: satır sonu bağı tek hedefe (Mac Rust birim; cihaz değil; push yok)
+- Hata: iki kısa satırın sonu, aralarındaki sağdaki tek kelimeye birlikte bağlanıp iki satırı karıştırıyordu. Kural: bir kelimeye en çok bir satır sonu bağı; iki seçen varsa bağ yok (DECISIONS 2026-12-26 son tur 4).
+- Kabul setine `word_between_two_short_rows` (12 düzen) eklendi; önce kırmızı (49581781'de 5/12 yanlış). Geçiş: yeni 41/41, 49581781 40/41, cb5509de 32/41 (girdi sırası, tersi, 22 karıştırma).
+- Mac Rust: `scan::handwriting` 83/0, 1 yok sayılan model testi. Bekliyor: gerçek el yazısı sayfası (Tab A9).
+
 ## 2026-12-26 — M5–M7 Task 13: önbellek kotası, Depolama ekranı, disk dolu (Mac birim/Robolectric + emülatör 5560; cihaz değil; push yok, Tab A9 bekliyor)
 - Commit'ler: 5de71d7d (kota, Depolama ekranı, disk dolu), a0d676cf (indirme alan denetimi parametre sırası). Room şeması değişmedi (yalnız yeni `StorageDao`; SchemaFreezeTest yeşil).
 - Testler: önce kırmızı 12/12 (TODO gövdeler). Sonra `storage.*` birim 27/27 (CacheQuotaTest 7, CacheQuotaRunnerTest 2, DiskSpaceTest 1, StorageViewModelTest 4 + mevcut 13); `library.data.*`, `TranslationRepositoryTest`, `LibraryRepositoryTest` ile birlikte 137 testte tek kırmızı Runner testinin yanlış beklentisiydi, düzeltildi. Mutasyon: kitap başına korunan liste denetimi kaldırılınca `protectsOpenNarratedAndRecentBooks` ve `cleanupSkipsBookOpenedDuringRun` kırmızı.

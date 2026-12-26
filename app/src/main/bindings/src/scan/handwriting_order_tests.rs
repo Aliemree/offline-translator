@@ -1581,6 +1581,52 @@ fn page_of_large_writing_keep_reading_order() {
     accept(page_of_large_writing());
 }
 
+/// Two short rows ending near x = 890 and a word on the right half-way
+/// between them, overlapping each by about 40 % of its height, above two
+/// full rows. The word stands as its own row between the two short rows.
+fn word_between_two_short_rows() -> Vec<Case> {
+    let mut out = Vec::new();
+    for (h, pitch, jh) in [
+        (50.0f32, 70.0f32, 60.0f32),
+        (60.0, 110.0, 100.0),
+        (60.0, 90.0, 70.0),
+        (55.0, 80.0, 65.0),
+    ] {
+        for jx in [0.0f32, 60.0, 150.0] {
+            let mut b = Vec::new();
+            let mut exp = Vec::new();
+            for row in 0..4u32 {
+                let n = if row < 2 { 3 } else { 5 };
+                for k in 0..n {
+                    let id = row * 10 + k;
+                    b.push(tilted(
+                        200.0 + k as f32 * 260.0,
+                        200.0 + row as f32 * pitch,
+                        220.0,
+                        h,
+                        0.0,
+                        id as f32,
+                    ));
+                    exp.push(id);
+                }
+                if row == 0 {
+                    exp.push(99);
+                }
+            }
+            b.push(tilted(
+                970.0 + jx,
+                200.0 + pitch / 2.0,
+                200.0,
+                jh,
+                0.0,
+                99.0,
+            ));
+            out.push(case(format!("h {h} pitch {pitch} J {jh} at +{jx}"), b, exp));
+        }
+    }
+    out
+}
+
 #[test]
 fn slanted_line_boxes_keep_reading_order() {
     accept(slanted_line_boxes());
@@ -1609,4 +1655,9 @@ fn inserted_words_between_large_rows_keep_reading_order() {
 #[test]
 fn heading_over_rows_keep_reading_order() {
     accept(heading_over_rows());
+}
+
+#[test]
+fn word_between_two_short_rows_keep_reading_order() {
+    accept(word_between_two_short_rows());
 }
