@@ -104,7 +104,10 @@ class MemorySmokeInstrumentedTest {
     val sampler =
       thread(name = "pss-sampler") {
         while (sampling.get()) {
-          peakKb.accumulateAndGet(Debug.getPss(), ::maxOf)
+          // Only this thread writes peakKb, so a plain read-compare-set keeps the maximum;
+          // AtomicLong.accumulateAndGet needs API 24.
+          val sample = Debug.getPss()
+          if (sample > peakKb.get()) peakKb.set(sample)
           Thread.sleep(SAMPLE_MILLIS)
         }
       }

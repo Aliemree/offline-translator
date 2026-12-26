@@ -97,8 +97,9 @@ class PackDownloader internal constructor(
       target.parentFile?.let(::ensureDirectory)
       // Downloads with different ids can fetch the same file (an OCR repair and the OCR quality
       // pack); they run one after the other, so one never truncates the temporary file another is
-      // writing and then installs it.
-      val lock = targetLocks.computeIfAbsent(target.canonicalPath) { Mutex() }
+      // writing and then installs it. ConcurrentMap.getOrPut resolves through putIfAbsent (API 1),
+      // so every caller gets the one stored Mutex; computeIfAbsent needs API 24.
+      val lock = targetLocks.getOrPut(target.canonicalPath) { Mutex() }
       lock.withLock { downloadUnlocked(url, target, gunzip, expectedBytes, onProgress) }
     }
 
