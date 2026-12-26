@@ -20,6 +20,7 @@ import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.text.TextLayoutResult
@@ -279,14 +280,14 @@ class OttomanLatinLayerTest {
     rule.onNodeWithTag("ota-fix-sheet").assertIsDisplayed()
     rule.onNodeWithTag("ota-fix-option-1").performClick()
     rule.onNodeWithTag("ota-fix-everywhere").performClick()
-    rule.onNodeWithTag("ota-fix-save").performClick()
+    rule.onNodeWithTag("ota-fix-save").performScrollTo().performClick()
 
     rule.waitForIdle()
     assertEquals(listOf(listOf<Any>(id(), 1, "kütüb", true)), saved)
 
     correctLatin(10)
     rule.onNodeWithTag("ota-fix-field").performTextReplacement("güzeldir")
-    rule.onNodeWithTag("ota-fix-save").performClick()
+    rule.onNodeWithTag("ota-fix-save").performScrollTo().performClick()
     rule.waitForIdle()
     assertEquals(listOf<Any>(id(), 2, "güzeldir", false), saved.last())
   }

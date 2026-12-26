@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
@@ -79,6 +80,8 @@ fun ReadingFixSheet(
     Column(
       Modifier
         .fillMaxWidth()
+        // The keyboard shortens the scrolling area, so Save scrolls into view above it.
+        .imePadding()
         .verticalScroll(rememberScrollState())
         .padding(horizontal = 24.dp)
         .padding(bottom = 16.dp)

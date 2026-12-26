@@ -385,7 +385,7 @@ class OttomanScanEndToEndTest {
         compose.onAllNodes(hasTestTag("review-type-save") and isEnabled()).fetchSemanticsNodes().isNotEmpty()
       }
       shot("21-review-type-filled")
-      compose.onNodeWithTag("review-type-save").performClick()
+      compose.onNodeWithTag("review-type-save").performScrollTo().performClick()
       compose.waitUntil(TIMEOUT_MS) { compose.onAllNodes(hasTestTag("review-word-0-0")).fetchSemanticsNodes().isNotEmpty() }
 
       // The word chips flow from the right: the first word in reading order is the rightmost.
