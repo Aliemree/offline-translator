@@ -2,6 +2,10 @@
 
 Son güncelleme: 2026-12-26 (Task 21). Bu dosya bağlam sıkıştırması veya yeni oturum sonrası işin kaldığı yerden sürmesi içindir. Önce bunu, sonra `docs/PROGRESS.md` ve `docs/DECISIONS.md`'yi oku.
 
+## SON TEMİZLİK — 2026-12-26 (push yok; EN GÜNCEL)
+- HEAD 0ff73ab3: rustfmt ve clippy temiz, release NewApi lint'i temiz (30 API 24 çağrısı giderildi), birim 2 443/0, Rust 519/0 ve 508/0 (`ota`), emülatör 5558 `library` 398/398. Ayrıntı PROGRESS "Kilometre taşı öncesi son temizlik".
+- Sonraki adım: tek push (`git push origin develop`) ve CI; Tab A9 listeleri bekliyor.
+
 ## SÜRÜM 1.0.0 HAZIR — 2026-12-26 (M5–M7 Task 21; push yok; EN GÜNCEL)
 - `versionCode 34`, `versionName 1.0.0`; `CHANGELOG.md`; teslim raporu `docs/TESLIM_RAPORU.md`; kabul matrisi ve `21-kabul` turu `docs/TEST_PLAN.md` sonunda.
 - Yerel kanıt: birim 2 365/0, Rust 510/0, ktlint/detekt geçti; emülatör 5560 `security` 5/5, `audit` düzeldi, `library` 392/394 (2 bilinen). Ayrıntı PROGRESS "Task 21".

@@ -81,6 +81,7 @@ Yerel kanıt, 1.0.0 commit'i (`cf9f4786`) ve bu görevin düzeltmeleri üzerinde
 | Enstrümantasyon `library` (emülatör 5560, 5 parçada) | 394 test, 392 geçti. 2 kırmızı: `CameraPermissionGateTest.galleryStaysAvailableWhenDenied` (önceden bilinen, eski tabanda da kırmızı; kamera hattına devredildi), `ScanHybridEndToEndTest.processDeathKeepsDraft` (paket koşusunda önceki testin bıraktığı oturum; tek başına 1/1 geçti) |
 | Kabul turu `21-kabul` (emülatör 5560, uçak modu) | 14 adım geçti; 1 küçük açık bulgu (tarayıcıda durum çubuğu kontrastı) — `docs/TEST_PLAN.md` |
 | Depo güvenlik taraması | temiz (bölüm 6) |
+| Son temizlik (0ff73ab3) | `cargo fmt --check` ve iki özellik kümesinde `clippy -D warnings` temiz; release NewApi lint'i 30 hatadan 0'a; birim 2 443/0 (1 atlandı, iki koşu); Rust varsayılan 519/0, `ota` 508/0; `library` emülatör 5558'de 398/398 — PROGRESS "Kilometre taşı öncesi son temizlik" |
 
 CI kapıları (`.github/workflows/build.yml`): `build` (birim testleri, imza SHA-256 = `OKUMAHANE_CERT_SHA256`, APK boyut kapısı), `rust-host`, `htr-smoke`, `emulator-tests` (upstream kapı sınıfları, `library` ve `audit` paketleri). Push yapılmadı; CI sonucu **bekliyor**. Bilinen risk: APK boyut kapısı yerel ölçümde sınırın üstündeydi (HANDOFF, TE bitişi); push öncesi ölçülmeli.
 
@@ -115,7 +116,7 @@ Bilinen eksikler (ROADMAP ve DECISIONS):
 - Tarayıcı ekranında durum çubuğu simgeleri açık zemin üstünde açık renkte (düşük kontrast; emülatör turu K10).
 - 1.0.0 kılavuzunda bilinen boşluk: Osmanlıca bölümü (13) "[eklenecek]" olarak duruyor (`docs/KULLANIM.md` ve `docs/KULLANIM.pdf`). Osmanlıca hattı bitince Task 22'de yazılır; 1.0.0 ile verilen kılavuz bu bölüm olmadan eksiksiz sayılmaz.
 - Taranmış sayfa kırpılır ya da yeniden çekilirse, okuyucunun düzelttiği sayfanın tüm metni yeni fotoğrafa taşınır ve sayfa "kısmen incelendi" olur. İnceleme ekranı taşınan tanıyıcı kelimelerini işaretlemez; okuyucu sayfayı yeni fotoğrafa göre kendisi kontrol eder (dışa aktarma uyarır). Yanlış sayfa çekildiyse metin incelemede silinmeli ya da sayfa yeniden tanınmalı.
-- Rust `clippy -D warnings` tüm kütüphanede upstream `uniffi_catalog.rs` içindeki 11 uyarıda kırmızı; CI kapısı değil, dosya upstream'in.
+- Klavye açıkken 1340×800 yatay pencerede (Tab A9 boyutu) kitapta arama sayfası yalnız ilk sonucu gösterir ve arama klavyeyi kapatmaz; okuma düzeltme sayfasında ve el yazısı yazma düzenleyicisinde Kaydet klavyenin altında kalır, kaydırınca görünür (emülatör 5558; Tab A9 bekliyor).
 
 ## 8. Cihaz testleri (Galaxy Tab A9) — hepsi bekliyor
 

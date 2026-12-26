@@ -436,3 +436,8 @@ Task 15 düzeltme turu 2'nin (2) ve (7) maddelerini ve Task 17 düzeltme turu 2'
 | PP-OCR Arapça v5 tanıyıcı | mevcut katalog | katalog | Apache-2.0 | M7.4 envanterinde | yedek şerit yolu (yeni bileşen değil) | evet (M5–M7 Task 19) |
 | Yazı tipi | sistem Noto Naskh Arabic | Android | OFL-1.1 (sistem) | — | uygulamaya yazı tipi girmedi; Amiri/Noto yalnız sentetik ölçüm setinde (`tools/eval/ota/fonts.json`) | evet |
 | Rika paketi | — | — | — | — | yok (desteklenmiyor) | — |
+
+## 2026-12-26 — Son temizlik: minSdk 23 ve clippy
+- `Character.UnicodeScript` API 24 ister. Betik sorusu `library/text/UnicodeScripts.kt` üzerinden geçer: API 24+ betik tablosunu, API 23 sabit kod noktası aralıklarını kullanır. Aralıklar BMP'nin her kod noktasında betik tablosuyla aynı sonucu verir (`UnicodeScriptsTest`); BMP dışında yalnız ana Han ve kana aralıkları vardır. API 23'te yeni Unicode sürümlerinin ek blokları tanınmayabilir; bu sürümde kabul edildi.
+- 2026-12-26 Task 21 kararındaki (5) madde değişti: `uniffi_catalog.rs` clippy uyarıları düzeltildi. Gereksiz `return`'ler kaldırıldı; üç dışa açık UniFFI işlevi Kotlin bağlarının çağırdığı imzayı koruduğu için `#[allow(clippy::too_many_arguments)]` alır. Davranış değişmedi.
+- Enstrümantasyon testleri kaydırılan sayfa ve listelerde düğmeye dokunmadan önce `performScrollTo`/`performScrollToNode` kullanır; klavye açıkken 1340×800 yatay pencerede alt kısım görünmez.

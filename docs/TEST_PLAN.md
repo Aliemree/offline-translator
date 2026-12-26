@@ -361,3 +361,7 @@ Emülatör sonucu cihaz sonucu sayılmaz. Spec 14 "Yalnız cihazda" listesi ve T
 - [ ] TalkBack kısa turu: katman seçici "Katman: Orijinal, 3'te 1", işaretli kelime "(kontrol et)", anlam kartı, anlatımda alt alta görünüm — bekliyor (emülatörde TTS hazır değildi)
 - [ ] Alt alta görünümde anlatım: okunan cümle dolu renkle işaretli ve görünür kalır; elle kaydırınca takip durur, "Takip et" geri getirir — emülatör 5556'da geçti, cihazda bekliyor
 - [ ] Türkçe ve İngilizce kitaplarda çeviri ve anlatım Osmanlıca hattından sonra değişmeden çalışır — bekliyor
+
+### Son temizlik (2026-12-26) — Galaxy Tab A9
+- [ ] Android 6 (API 23) cihaz ya da emülatörde açılış, kitap ekleme, Japonca/Tayca metinli sayfa ve lisans ekranı çökmeden çalışır (release NewApi lint'i temiz; çalışma kanıtı yok) — bekliyor
+- [ ] Yatay tablette kitapta arama: klavye açıkken sonuç listesi kaydırılarak tüm sonuçlara ulaşılır; okuma düzeltme ve el yazısı yazma sayfasında Kaydet kaydırınca görünür — emülatör 5558'de testle geçti, cihazda bekliyor

@@ -41,6 +41,7 @@ Durum: yerel derleme ve emülatör kanıtı var. Push, CI ve Galaxy Tab A9 cihaz
 - Depolama ekranı, önbellek kotası, disk dolu uyarısı.
 - Erişilebilirlik denetimi (48 dp, kontrast, TalkBack etiketleri), telefon/tablet ekran matrisi.
 - Bozuk PDF sertleştirmesi ve çökme döngüsü koruması.
+- Android 6 (API 23) uyumu: API 24 isteyen çağrılar kaldırıldı (release lint kapısı temiz).
 - AIDL çeviri hizmeti dışa kapalı. Tarayıcı kaydı, HTTP sunucusu, asistan ve ekran çevirisi kutucuğu Ayarlar > Gelişmiş altında, varsayılan kapalı.
 - Lisanslar ekranı ve üçüncü taraf envanteri.
 - Uygulama içi "Nasıl kullanılır" ve yazdırılabilir kullanım kılavuzu (`docs/KULLANIM.pdf`).
