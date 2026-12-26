@@ -591,8 +591,6 @@
     <string name="settings_ota_packs">Paketler</string>
     <string name="settings_ota_pack_recognizer">Matbu sayfa tanıyıcı</string>
     <string name="settings_ota_pack_recognizer_body">Matbu Osmanlıca sayfaları okur. %1$s. Kaynak: OpenITI Kraken all_arabic_scripts modeli. Lisans: CC0.</string>
-    <string name="settings_ota_pack_rika">Rika el yazısı (deneysel)</string>
-    <string name="settings_ota_pack_rika_body">Açık lisanslı bir Rika tanıyıcısı henüz yok. Kurulacak paket yok.</string>
     <string name="settings_ota_pack_installed">Kurulu</string>
     <string name="settings_ota_pack_not_installed">Kurulu değil</string>
     <string name="settings_ota_pack_version">Sürüm: %1$s</string>

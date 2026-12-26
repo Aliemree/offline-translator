@@ -630,8 +630,6 @@
     <string name="settings_ota_packs">Packs</string>
     <string name="settings_ota_pack_recognizer">Recognizer for printed pages</string>
     <string name="settings_ota_pack_recognizer_body">Reads printed Ottoman pages. %1$s. Source: OpenITI Kraken all_arabic_scripts model. Licence: CC0.</string>
-    <string name="settings_ota_pack_rika">Rika handwriting (experimental)</string>
-    <string name="settings_ota_pack_rika_body">No openly licensed Rika recognizer exists yet, so there is nothing to install.</string>
     <string name="settings_ota_pack_installed">Installed</string>
     <string name="settings_ota_pack_not_installed">Not installed</string>
     <string name="settings_ota_pack_version">Version: %1$s</string>

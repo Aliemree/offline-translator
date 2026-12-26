@@ -425,6 +425,16 @@
       "note": "Vikisözlük katkıcıları, 'Osmanlı Türkçesi' maddeleri, tr.wiktionary.org, 1 Aralık 2026 dökümü, CC BY-SA 4.0 (https://creativecommons.org/licenses/by-sa/4.0/). Değiştirilerek kullanılmıştır. Paket yayın bekliyor.",
       "note_en": "Wiktionary contributors, 'Osmanlı Türkçesi' entries, tr.wiktionary.org, 1 December 2026 dump, CC BY-SA 4.0 (https://creativecommons.org/licenses/by-sa/4.0/). Modified. The pack is awaiting release.",
       "text": "cc-by-sa-4.0"
+    },
+    {
+      "id": "ota-rec-kraken",
+      "name": "Osmanlıca matbu sayfa tanıyıcısı (OpenITI Kraken all_arabic_scripts)",
+      "license": "CC0-1.0",
+      "source": "https://zenodo.org/records/7050270",
+      "verified": true,
+      "note": "B. Kiessling, OpenITI, 2022; DOI 10.5281/zenodo.7050270. Lisans Zenodo kaydında CC0-1.0 olarak yazılı. Model MNN biçimine çevrildi (8 bit ağırlık); uygulamaya gömülü değildir, ota_rec_kraken_v1 paketiyle gelir ve paket CC0 metnini taşır. Kraken kodu (Apache-2.0) uygulamada yoktur. Paket yayın bekliyor.",
+      "note_en": "B. Kiessling, OpenITI, 2022; DOI 10.5281/zenodo.7050270. The Zenodo record states CC0-1.0. The model was converted to MNN (8-bit weights); it is not built into the app, it comes in the ota_rec_kraken_v1 pack, which carries the CC0 text. The Kraken code (Apache-2.0) is not in the app. The pack is awaiting release.",
+      "text": "cc0-1.0"
     }
   ]
 }

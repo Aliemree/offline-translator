@@ -50,6 +50,18 @@ class LicenseIndexTest {
   }
 
   @Test
+  fun everyOttomanPackModelIsListed() {
+    // The printed-page recognizer is a model the app runs when its pack is installed, so it is
+    // listed like the dictionary pack, with the licence its source states.
+    val kraken = items.single { it.id == "ota-rec-kraken" }
+    assertEquals("CC0-1.0", kraken.license)
+    assertTrue(kraken.verified)
+    assertTrue(kraken.source, kraken.source.contains("zenodo.org/records/7050270"))
+    assertTrue(LicenseIndex.loadText(context.assets, kraken).contains("CC0 1.0 Universal"))
+    assertTrue(items.any { it.id == "ota-lex-wiktionary" })
+  }
+
+  @Test
   fun everyGradleRuntimeArtifactListed() {
     val artifacts = expectedArtifacts()
     assertTrue("expected-artifacts.txt is empty", artifacts.size >= 100)

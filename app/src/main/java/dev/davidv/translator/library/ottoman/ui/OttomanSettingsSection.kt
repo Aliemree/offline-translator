@@ -202,8 +202,9 @@ private fun Choice(
 /**
  * The Ottoman packs as Settings lists them: the dictionary (the language manager's row: size,
  * state, download or delete, sources and licence) with its data version when installed, the
- * printed-page recognizer (size, source, licence, delete after a confirmation), and Rika
- * handwriting, which has no recognizer to install.
+ * printed-page recognizer (size, source, licence, delete after a confirmation). Rika handwriting
+ * has no recognizer to install, so it has no row; the scanner says so where Ottoman handwriting is
+ * chosen.
  */
 @Composable
 fun OttomanSettingsPacks(modifier: Modifier = Modifier) {
@@ -239,13 +240,6 @@ fun OttomanSettingsPacks(modifier: Modifier = Modifier) {
         ),
       tag = "settings-ota-recognizer",
       onDelete = if (recognizerInstalled) ({ confirmRecognizer = true }) else null,
-    )
-    PackRow(
-      title = stringResource(R.string.settings_ota_pack_rika),
-      body = stringResource(R.string.settings_ota_pack_rika_body),
-      state = stringResource(R.string.settings_ota_pack_not_installed),
-      tag = "settings-ota-rika",
-      onDelete = null,
     )
   }
   if (confirmRecognizer) {
