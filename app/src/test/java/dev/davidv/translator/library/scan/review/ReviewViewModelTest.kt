@@ -561,7 +561,9 @@ class ReviewViewModelTest {
     assertEquals(WordLevel.OK, state.lines[0].words[0].level)
     assertEquals("fırçalarken", stored(row).lines[0].words[0].text)
     assertEquals(listOf("fırçalarken"), runBlocking { memory.suggestions("firçalarken") })
-    assertTrue(runBlocking { lexicon.contains("FIRÇALARKEN") })
+    // A correction is offered again but never enters the dictionary by itself.
+    assertFalse(runBlocking { lexicon.contains("FIRÇALARKEN") })
+    assertEquals(emptyList<String>(), state.addedWords)
   }
 
   @Test
@@ -576,7 +578,7 @@ class ReviewViewModelTest {
   }
 
   @Test
-  fun splittingOneWordKeepsFlaggedNeighbourAndLearnsOnlyNewWords() {
+  fun splittingOneWordKeepsFlaggedNeighbourAndAddsNoWordToTheDictionary() {
     val row = addPage(0, recognized(listOf("Gülterikilerde" to WordLevel.CHECK, "xq" to WordLevel.UNREADABLE, "reçel" to WordLevel.OK)))
     val vm = viewModel()
     vm.selectWord(0, 0)
@@ -591,12 +593,11 @@ class ReviewViewModelTest {
     assertEquals(rect(170f, 100f, 270f, 140f), words[2].quad)
     assertEquals(1, state.flags)
     assertEquals(ReviewState.PARTIAL.name, reviewState(row))
-    assertEquals(setOf("gülteri", "kilerde"), runBlocking { lexicon.all() }.toSet())
-    assertFalse(runBlocking { lexicon.contains("xq") })
+    assertEquals(emptyList<String>(), runBlocking { lexicon.all() })
   }
 
   @Test
-  fun lineEditWithNewWordCountKeepsUntouchedMarksAndLearnsOnlyWrittenWords() {
+  fun lineEditWithNewWordCountKeepsUntouchedMarksAndAddsNoWordToTheDictionary() {
     val words =
       listOf("Ali" to WordLevel.OK, "kq" to WordLevel.CHECK, "ev" to WordLevel.OK, "xq" to WordLevel.UNREADABLE, "de" to WordLevel.OK)
     addPage(0, recognized(words))
@@ -610,7 +611,8 @@ class ReviewViewModelTest {
     // "xq" stays between them, so "evde" takes the box of the word it replaced and "de" goes.
     assertEquals(rect(290f, 100f, 390f, 140f), edited[2].quad)
     assertEquals(rect(410f, 100f, 510f, 140f), edited[3].quad)
-    assertEquals(listOf("evde"), runBlocking { lexicon.all() })
+    // A word typed with a slip ("evde" for "ev de") is not added to the dictionary unasked.
+    assertEquals(emptyList<String>(), runBlocking { lexicon.all() })
   }
 
   @Test
@@ -626,7 +628,7 @@ class ReviewViewModelTest {
     // A merge and an insertion say nothing about how one word is misread.
     assertEquals(emptyList<String>(), runBlocking { memory.suggestions("gün") })
     assertEquals(emptyList<String>(), runBlocking { memory.suggestions("hava") })
-    assertEquals(setOf("bugün", "çok"), runBlocking { lexicon.all() }.toSet())
+    assertEquals(emptyList<String>(), runBlocking { lexicon.all() })
   }
 
   @Test
@@ -974,9 +976,10 @@ class ReviewViewModelTest {
     val vm = viewModel()
     assertEquals(0, vm.state.value.undo)
     vm.selectWord(0, 0)
-    vm.replaceWord("okula")
+    vm.addWordToDictionary("okula")
     val changed = vm.idle()
     assertTrue(changed.undo > 0)
+    assertEquals(listOf("okula"), changed.addedWords)
     assertEquals(ReviewState.REVIEWED.name, reviewState(row))
     assertEquals(listOf("okula"), runBlocking { memory.suggestions("okla") })
     assertTrue(runBlocking { lexicon.contains("okula") })

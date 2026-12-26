@@ -100,7 +100,9 @@ data class WordRef(
  * Text PDF can be made on this device. [rtl] is true for an Ottoman session, whose lines read right
  * to left. [typable] says that the shown page is an Ottoman handwriting page without recognized text,
  * whose text the reader can type ([ReviewViewModel.typePage]); its image is then shown with no
- * words, [width] x [height] being the image's size once known (0 before).
+ * words, [width] x [height] being the image's size once known (0 before). [addedWords] are the
+ * words the last change ([undo]) put into the user dictionary, which the screen names so an
+ * addition is never silent.
  */
 data class ReviewUiState(
   val loaded: Boolean = false,
@@ -126,6 +128,7 @@ data class ReviewUiState(
   val savedLine: SavedLine? = null,
   val review: String = "",
   val undo: Int = 0,
+  val addedWords: List<String> = emptyList(),
   val flagJump: Int = 0,
   val flagFound: Boolean = false,
   val hasBook: Boolean = false,
@@ -358,11 +361,8 @@ class ReviewViewModel(
   fun addWordToDictionary(text: String) =
     enqueueChange {
       val written = text.trim().takeIf { it.isNotEmpty() } ?: return@enqueueChange
-      // The dictionary learns the words only once the page holding them is stored. The replacement
-      // already teaches a changed word as corrected; teaching it again as added stores it as the
-      // reader's own addition ([UserLexicon.add] updates the source), and undo still removes it,
-      // since the first teach is the one that recorded the word as new. Several written words are
-      // all added, as the reader asked for what was written.
+      // The dictionary learns the words only once the page holding them is stored. Several written
+      // words are all added, as the reader asked for what was written.
       if (!replaceSelected(written)) return@enqueueChange
       ReviewText.tokens(written).forEach { teach(it, UserLexicon.SOURCE_ADDED) }
       select(selected)
@@ -480,7 +480,6 @@ class ReviewViewModel(
     val edited = ReviewText.splitWord(line, ref.word, tokens)
     if (!store(data, recognized.copy(lines = recognized.lines.replaced(ref.line, edited)))) return false
     remember(word.text, tokens.joinToString(" "))
-    learnWords(tokens, line)
     select(ref)
     return true
   }
@@ -528,7 +527,6 @@ class ReviewViewModel(
         written.size == replaced.size && pairs.all { (was, now) -> was == now || ReviewText.looksLikeSameWord(was, now) } ->
           pairs.forEach { (was, now) -> if (was != now) remember(was, now) }
       }
-      learnWords(written, old)
     }
     val keep = selected?.takeIf { it.line != line || it.word < edited.words.size }
     select(keep)
@@ -903,22 +901,16 @@ class ReviewViewModel(
     return true
   }
 
-  /** Remembers that [recognized] was corrected to [corrected]. */
+  /**
+   * Remembers that [recognized] was corrected to [corrected], so the correction is offered again.
+   * A correction never enters the user dictionary by itself: a typo in it would then be offered as
+   * a word. Only "Add to dictionary" adds words.
+   */
   private suspend fun learn(
     recognized: String,
     corrected: String,
   ) {
     remember(recognized, corrected)
-    teach(corrected, UserLexicon.SOURCE_CORRECTED)
-  }
-
-  /** Adds to the user dictionary the [written] words that [line] did not already hold as they are. */
-  private suspend fun learnWords(
-    written: List<String>,
-    line: RecognizedLine,
-  ) {
-    val untouched = line.words.mapTo(HashSet()) { it.text }
-    written.filter { it !in untouched }.forEach { teach(it, UserLexicon.SOURCE_CORRECTED) }
   }
 
   /**
@@ -1005,6 +997,7 @@ class ReviewViewModel(
         savedLine = savedLine,
         review = reviewId,
         undo = if (lastChange != null) changeSeq else 0,
+        addedWords = lastChange?.words?.toList().orEmpty(),
         flagJump = flagJump,
         flagFound = flagFound,
         hasBook = session?.bookId != null && rewriter != null,

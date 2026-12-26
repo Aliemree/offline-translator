@@ -464,7 +464,13 @@ private fun UndoOffer(
   snackbar: SnackbarHostState,
   onUndo: (Int) -> Unit,
 ) {
-  val changed = stringResource(R.string.review_changed)
+  // A change that added words to the dictionary names them, so no word enters it unnoticed.
+  val changed =
+    if (state.addedWords.isEmpty()) {
+      stringResource(R.string.review_changed)
+    } else {
+      stringResource(R.string.review_added_to_dictionary, state.addedWords.joinToString(", "))
+    }
   val undo = stringResource(R.string.review_undo)
   var offered by remember { mutableStateOf("") }
   LaunchedEffect(state.review, state.undo) {
