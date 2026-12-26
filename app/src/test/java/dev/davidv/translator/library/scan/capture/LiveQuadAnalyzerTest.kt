@@ -68,9 +68,10 @@ class LiveQuadAnalyzerTest {
 
   @Test
   fun pageOutlineCarriesTheContentOfThePage() {
-    // A 64 × 64 frame whose left half is dark and right half light, all of it the page.
+    // A 64 × 64 frame, all of it the page, printed with dark and light blocks of 4 × 4 px.
     val size = 64
-    val bright = ByteArray(size * size) { i -> if (i % size < size / 2) 30 else 200.toByte() }
+    val blocks = kotlin.random.Random(3).let { r -> BooleanArray(16 * 16) { r.nextBoolean() } }
+    val bright = ByteArray(size * size) { i -> if (blocks[(i / size / 4) * 16 + i % size / 4]) 30 else 200.toByte() }
     val whole = DocumentQuad(DocumentPoint(0f, 0f), DocumentPoint(64f, 0f), DocumentPoint(64f, 64f), DocumentPoint(0f, 64f))
     var detection = QuadDetection(whole, QuadSource.CLASSIC, QuadQuality.GOOD)
     val quads = ArrayList<LiveQuad>()

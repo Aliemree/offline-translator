@@ -308,45 +308,56 @@ class ScanCaptureViewModel(
    */
   fun resume(sessionId: String) {
     opened = true
+    // Automatic capture waits for the draft: its last photo may show the page in view.
+    autoShot.waitForDraft()
     restoring =
       viewModelScope.launch {
-        val found =
-          sessionLock.withLock {
-            val draft =
-              try {
-                repo.session(sessionId)?.takeIf { it.state == ScanState.DRAFT.name }
-              } catch (e: CancellationException) {
-                throw e
-              } catch (e: Exception) {
-                Log.w(TAG, "Draft could not be read: ${e.javaClass.simpleName}")
-                null
-              }
-            if (draft != null) {
-              session = draft
-              keepInSavedState(draft)
-              mutableState.update { it.copy(sessionId = draft.id, kind = draft.scanKind) }
-              observe(draft)
-            } else {
-              savedState.remove<String>(KEY_SESSION)
-            }
-            draft
-          }
-        if (found == null) {
-          show(CaptureMessage.WRITE_FAILED)
-          return@launch
-        }
-        guarded {
-          refreshPages(found)
-          // The draft's last page may still be under the camera, also after the process was ended
-          // in the background: the page in view counts as taken only when its content matches the
-          // last photo's. A page being replaced is meant to be taken again.
-          if (replacePageId == null) lastPhotoSignature(found.id)?.let(autoShot::spendFirstPageIfSame)
-          if (replacePageId == null && savedState.get<Boolean>(KEY_PICK) != true && savedState.get<Boolean>(KEY_FROM_EDITOR) != true) {
-            requeueUnchecked(found)
-          }
-          detectMissing(found.id, confirm = false)
+        try {
+          continueDraft(sessionId)
+        } finally {
+          // A draft that cannot be read, or a page being replaced, claims no page as taken.
+          autoShot.draftLoaded(null)
         }
       }
+  }
+
+  private suspend fun continueDraft(sessionId: String) {
+    val found =
+      sessionLock.withLock {
+        val draft =
+          try {
+            repo.session(sessionId)?.takeIf { it.state == ScanState.DRAFT.name }
+          } catch (e: CancellationException) {
+            throw e
+          } catch (e: Exception) {
+            Log.w(TAG, "Draft could not be read: ${e.javaClass.simpleName}")
+            null
+          }
+        if (draft != null) {
+          session = draft
+          keepInSavedState(draft)
+          mutableState.update { it.copy(sessionId = draft.id, kind = draft.scanKind) }
+          observe(draft)
+        } else {
+          savedState.remove<String>(KEY_SESSION)
+        }
+        draft
+      }
+    if (found == null) {
+      show(CaptureMessage.WRITE_FAILED)
+      return
+    }
+    guarded {
+      refreshPages(found)
+      // The draft's last page may still be under the camera, also after the process was ended
+      // in the background: the page in view counts as taken only when its content matches the
+      // last photo's. A page being replaced is meant to be taken again.
+      if (replacePageId == null) autoShot.draftLoaded(lastPhotoSignature(found.id))
+      if (replacePageId == null && savedState.get<Boolean>(KEY_PICK) != true && savedState.get<Boolean>(KEY_FROM_EDITOR) != true) {
+        requeueUnchecked(found)
+      }
+      detectMissing(found.id, confirm = false)
+    }
   }
 
   /**

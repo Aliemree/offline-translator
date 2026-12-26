@@ -36,9 +36,10 @@ import kotlin.math.hypot
  * A photo that is not stored gives the page back only when the failure may pass on its own and it
  * is not the second automatic failure in a row; otherwise the page stays spent and [stalled] is
  * true until the page changes or the user takes a photo, so a lasting failure (full storage, a
- * full scan) is tried once and not again every few seconds. [spendFirstPageIfSame] treats the
- * first page seen as taken only when its content matches the last photo of a continued scan, so a
- * page turned while the scanner was away is never claimed as taken.
+ * full scan) is tried once and not again every few seconds. While a continued scan's draft loads
+ * ([waitForDraft]) nothing is taken; [draftLoaded] then treats the page in view (or the first page
+ * seen) as taken only when its content matches the draft's last photo, so a page turned while the
+ * scanner was away is never claimed as taken.
  *
  * [clock] gives milliseconds of a monotonic clock. Not thread-safe: one caller offers outlines in order.
  */
@@ -68,13 +69,24 @@ class StableQuadDetector(
   private var autoFailures = 0
   private var stalledOnPage = false
 
+  // Set on the main thread and cleared where the draft is read; tests read it from their own thread.
+  @Volatile private var waitingForDraft = false
+
   /** True while the page in view is one already taken; automatic capture waits for the next page. */
   val pageSpent: Boolean
     get() = spent != null && missingSince == null
 
-  /** The content of the page last spent, when it was known; stored with a photo to compare after a reopen. */
+  /**
+   * The content of the page last spent while it is in view, when it was known; stored with a photo
+   * to compare after a reopen. A photo taken with no page in view has none, so it never carries the
+   * content of an earlier page.
+   */
   val spentSignature: PageSignature?
-    get() = if (spent != null) spentContent else null
+    get() = if (pageSpent) spentContent else null
+
+  /** True from [waitForDraft] until [draftLoaded]: a continued scan's draft is still being read. */
+  val draftPending: Boolean
+    get() = waitingForDraft
 
   /** True while automatic capture gave up on the page in view after a photo that was not stored. */
   val stalled: Boolean
@@ -93,8 +105,10 @@ class StableQuadDetector(
     val now = clock()
     val gap = last != Long.MIN_VALUE && now - last > windowMs
     last = now
-    val arming = armed && !wasArmed
-    wasArmed = armed
+    // While a continued scan's draft loads, nothing is taken: its last photo may be the page in view.
+    val live = armed && !waitingForDraft
+    val arming = live && !wasArmed
+    wasArmed = live
     if (q.source == QuadSource.FALLBACK || q.quality == QuadQuality.BAD) {
       anchor = null
       anchorSignature = null
@@ -129,7 +143,7 @@ class StableQuadDetector(
       return false
     }
     if (anchorSignature == null) anchorSignature = signature
-    if (!armed || spent != null || now - since < windowMs || now < quietUntil) return false
+    if (!live || spent != null || now - since < windowMs || now < quietUntil) return false
     spend(now)
     return true
   }
@@ -170,11 +184,22 @@ class StableQuadDetector(
   }
 
   /**
-   * A continued scan's last photo showed [lastPhoto]: the page in view (or, when none is, the
-   * first page seen) counts as taken when its content is the same page. A page whose content is
-   * not known, or differs, is not claimed as taken.
+   * A continued scan's draft is being read: outlines are tracked, but nothing triggers until
+   * [draftLoaded], so the draft's last page is not taken a second time while it loads.
    */
-  fun spendFirstPageIfSame(lastPhoto: PageSignature) {
+  fun waitForDraft() {
+    waitingForDraft = true
+  }
+
+  /**
+   * The continued scan's draft is read and its last photo showed [lastPhoto] (null when that is not
+   * known): the page in view (or, when none is, the first page seen) counts as taken when its
+   * content is the same page. A page whose content is not known, or differs, is not claimed as
+   * taken. Automatic capture then waits a full still time before its next photo.
+   */
+  fun draftLoaded(lastPhoto: PageSignature?) {
+    waitingForDraft = false
+    if (lastPhoto == null) return
     val inView = seen
     if (inView != null && missingSince == null && clock() - seenAt <= windowMs) {
       compareWithLastPhoto(lastPhoto, inView, seenContent)

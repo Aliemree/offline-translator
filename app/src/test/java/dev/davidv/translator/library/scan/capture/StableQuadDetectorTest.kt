@@ -306,7 +306,7 @@ class StableQuadDetectorTest {
   @Test
   fun samePageAfterReopenIsNotTaken() {
     // The scanner continues a scan whose last photo was page 5, and page 5 is still in view.
-    detector.spendFirstPageIfSame(content(5))
+    detector.draftLoaded(content(5))
     assertEquals(emptyList<Long>(), feed(8_000, signature = { content(5) }) { page() })
     assertTrue(detector.pageSpent)
   }
@@ -314,14 +314,14 @@ class StableQuadDetectorTest {
   @Test
   fun otherPageAfterReopenIsTaken() {
     // Page 5 was the last photo; while the app was away the reader turned to page 6.
-    detector.spendFirstPageIfSame(content(5))
+    detector.draftLoaded(content(5))
     assertEquals(listOf(1_000L), feed(3_000, signature = { content(6) }) { page() })
   }
 
   @Test
   fun pageWithoutContentAfterReopenIsNotStatedAsTaken() {
     // Nothing shows that the page in view is the one taken, so it is not claimed as taken.
-    detector.spendFirstPageIfSame(content(5))
+    detector.draftLoaded(content(5))
     feed(400) { page() }
     assertFalse(detector.pageSpent)
   }
@@ -331,14 +331,14 @@ class StableQuadDetectorTest {
     // Frames come before the draft is read; the page then in view is the one compared.
     feed(400, signature = { content(5) }) { page() }
     now += 200
-    detector.spendFirstPageIfSame(content(5))
+    detector.draftLoaded(content(5))
     assertTrue(detector.pageSpent)
     assertEquals(emptyList<Long>(), feed(6_000, signature = { content(5) }) { page() })
   }
 
   @Test
   fun samePageAfterReopenLaidDownLaterIsNotTaken() {
-    detector.spendFirstPageIfSame(content(5))
+    detector.draftLoaded(content(5))
     feed(1_000) { page(source = QuadSource.FALLBACK) }
     now += 200
     assertEquals(emptyList<Long>(), feed(5_000, signature = { content(5) }) { page() })
@@ -346,10 +346,55 @@ class StableQuadDetectorTest {
 
   @Test
   fun resumeWithNoPageInViewTakesTheFirstPageLaidDown() {
-    detector.spendFirstPageIfSame(content(5))
+    detector.draftLoaded(content(5))
     feed(1_000) { page(source = QuadSource.FALLBACK) }
     now += 200
     assertEquals(listOf(2_200L), feed(3_000, signature = { content(6) }) { page() })
+  }
+
+  @Test
+  fun nothingIsTakenWhileTheDraftLoads() {
+    // The scanner continues a scan; the draft is slow to read and page 5, its last photo, is held
+    // still under the camera meanwhile.
+    detector.waitForDraft()
+    assertEquals(emptyList<Long>(), feed(3_000, signature = { content(5) }) { page() })
+    assertTrue(detector.draftPending)
+    now += 200
+    detector.draftLoaded(content(5))
+    assertFalse(detector.draftPending)
+    assertTrue("the page in view is the draft's last photo", detector.pageSpent)
+    assertEquals(emptyList<Long>(), feed(8_000, signature = { content(5) }) { page() })
+  }
+
+  @Test
+  fun otherPageHeldWhileTheDraftLoadsIsTakenAfterAFullWait() {
+    detector.waitForDraft()
+    assertEquals(emptyList<Long>(), feed(3_000, signature = { content(6) }) { page() })
+    now += 200
+    detector.draftLoaded(content(5))
+    assertFalse(detector.pageSpent)
+    // The still wait starts again once the draft is read.
+    assertEquals(listOf(4_200L), feed(6_000, signature = { content(6) }) { page() })
+  }
+
+  @Test
+  fun draftWithoutALastPhotoLetsCaptureGoOn() {
+    detector.waitForDraft()
+    feed(1_000, signature = { content(6) }) { page() }
+    now += 200
+    detector.draftLoaded(null)
+    assertFalse(detector.pageSpent)
+    assertEquals(listOf(2_200L), feed(3_000, signature = { content(6) }) { page() })
+  }
+
+  @Test
+  fun shutterWithNoPageInViewKeepsNoEarlierContent() {
+    // Page 5 is taken; the hand then covers the camera and the user taps the shutter.
+    assertEquals(listOf(1_000L), feed(1_000, signature = { content(5) }) { page() })
+    now += 200
+    feed(1_400) { page(source = QuadSource.FALLBACK) }
+    detector.userShot()
+    assertEquals("the photo does not carry page 5's content", null, detector.spentSignature)
   }
 
   @Test

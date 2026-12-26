@@ -61,6 +61,8 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
+import java.util.concurrent.CountDownLatch
+import kotlin.concurrent.thread
 
 /**
  * The capture flow against a real repository (in-memory Room, temporary directories), the real
@@ -716,6 +718,8 @@ class ScanCaptureViewModelTest {
     val reopened = ScanCaptureViewModel(repo, engine, heavy, DetectorPolicy(weightsLicenseVerified = false), prefs, clock = { clock[0] })
     reopened.open(sessionId, ScanKind.DOCUMENT)
     reopened.await { it.sessionId == sessionId && !it.busy && !it.detecting && it.pendingQuad == null }
+    // The draft's last photo is compared once the draft is read, on Room's thread.
+    waitUntil { !reopened.autoShot.draftPending }
     return reopened
   }
 
@@ -755,6 +759,45 @@ class ScanCaptureViewModelTest {
 
     assertEquals(listOf<CaptureMessage?>(null), holdPageStill(reopened, clock, signature = content(6)) { it.writeBytes(bytes) })
     assertEquals(2, reopened.state.value.pageCount)
+  }
+
+  @Test
+  fun pageHeldStillWhileTheDraftLoadsIsNotTakenAgain() {
+    // The draft is slow to read (the database is busy) while page 5, its last photo, is held
+    // still under the camera; the frames come before the draft is known.
+    prefs.edit().putBoolean("always_accept_quad", true).commit()
+    val vm = newViewModel()
+    vm.startSession(ScanKind.DOCUMENT)
+    val sessionId = shootPage(vm, seed = 5, pages = 1)
+
+    val busy = CountDownLatch(1)
+    val release = CountDownLatch(1)
+    val holder =
+      thread {
+        db.runInTransaction {
+          busy.countDown()
+          release.await()
+        }
+      }
+    busy.await()
+    val clock = longArrayOf(0L)
+    val reopened = ScanCaptureViewModel(repo, engine, heavy, DetectorPolicy(weightsLicenseVerified = false), prefs, clock = { clock[0] })
+    reopened.open(sessionId, ScanKind.DOCUMENT)
+    var fired = 0
+    while (clock[0] <= 3_000) {
+      if (reopened.autoShot.offer(livePage(), armed = true, signature = content(5))) fired++
+      clock[0] += 200
+    }
+    assertEquals("the draft is still being read", null, reopened.state.value.sessionId)
+    release.countDown()
+    holder.join()
+    reopened.await { it.sessionId == sessionId && !it.busy && !it.detecting && it.pendingQuad == null }
+    waitUntil { !reopened.autoShot.draftPending }
+
+    assertEquals("nothing is taken before the draft is read", 0, fired)
+    val bytes = jpeg()
+    assertEquals(emptyList<CaptureMessage?>(), holdPageStill(reopened, clock, signature = content(5)) { it.writeBytes(bytes) })
+    assertEquals(1, reopened.state.value.pageCount)
   }
 
   @Test
