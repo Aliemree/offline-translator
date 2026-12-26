@@ -1,6 +1,7 @@
 package dev.davidv.translator.library.ottoman.ui
 
 import dev.davidv.translator.R
+import dev.davidv.translator.library.ottoman.LexiconState
 import dev.davidv.translator.library.ottoman.OtaWordMark
 import org.junit.Assert.assertEquals
 import org.junit.Test
@@ -10,6 +11,15 @@ import uniffi.bindings.WordLevel
 
 class OttomanCardTextTest {
   private fun entry(origin: Origin) = LexEntryView(listOf("x"), emptyList(), origin, "", emptyList(), false)
+
+  @Test
+  fun aDamagedPackIsNamedOnlyWhileItCanBeDownloadedAgain() {
+    assertEquals(R.string.ota_pack_corrupt, packCardMessage(LexiconState.CORRUPT, released = true))
+    assertEquals(R.string.ota_lexicon_missing_note, packCardMessage(LexiconState.CORRUPT, released = false))
+    assertEquals(R.string.ota_need_lexicon, packCardMessage(LexiconState.MISSING, released = true))
+    assertEquals(R.string.ota_lexicon_missing_note, packCardMessage(LexiconState.MISSING, released = false))
+    assertEquals(R.string.ota_pack_unsupported, packCardMessage(LexiconState.UNSUPPORTED, released = false))
+  }
 
   @Test
   fun mixedOriginIsNamedOnlyWithoutASingleLanguage() {

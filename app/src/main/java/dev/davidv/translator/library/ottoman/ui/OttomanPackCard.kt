@@ -51,12 +51,12 @@ fun OttomanPackCard(
     modifier = modifier.fillMaxWidth().testTag("ota-pack-card"),
   ) {
     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+      val messageId = packCardMessage(state, released)
       val message =
-        when {
-          state == LexiconState.UNSUPPORTED -> stringResource(R.string.ota_pack_unsupported)
-          state == LexiconState.CORRUPT -> stringResource(R.string.ota_pack_corrupt)
-          released -> stringResource(R.string.ota_need_lexicon, formatMegabytes(sizeBytes))
-          else -> stringResource(R.string.ota_lexicon_missing_note)
+        if (messageId == R.string.ota_need_lexicon) {
+          stringResource(messageId, formatMegabytes(sizeBytes))
+        } else {
+          stringResource(messageId)
         }
       Text(
         message,
@@ -64,7 +64,7 @@ fun OttomanPackCard(
         color = MaterialTheme.colorScheme.onSecondaryContainer,
         modifier = Modifier.testTag("ota-pack-card-text").semantics { liveRegion = LiveRegionMode.Polite },
       )
-      if (state != LexiconState.MISSING && state != LexiconState.UNSUPPORTED) {
+      if (messageId == R.string.ota_pack_corrupt) {
         // A damaged pack is not used: the reading falls back to the spelling rules meanwhile.
         Text(
           stringResource(R.string.ota_lexicon_missing_note),
@@ -96,3 +96,18 @@ fun OttomanPackCard(
     }
   }
 }
+
+/**
+ * The card's message. A damaged pack is named only while a fresh copy can be downloaded; before the
+ * pack is published the card says what the reading lacks, as for a missing pack.
+ */
+internal fun packCardMessage(
+  state: LexiconState,
+  released: Boolean,
+): Int =
+  when {
+    state == LexiconState.UNSUPPORTED -> R.string.ota_pack_unsupported
+    !released -> R.string.ota_lexicon_missing_note
+    state == LexiconState.CORRUPT -> R.string.ota_pack_corrupt
+    else -> R.string.ota_need_lexicon
+  }
