@@ -17,6 +17,7 @@ import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertWidthIsAtLeast
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -106,9 +107,14 @@ class DocAlignRegressionTest {
 
   private fun cancelLabel() = context.getString(R.string.common_cancel).uppercase()
 
+  /**
+   * Waits until OK is enabled and the corner handles are laid out. The handles' touch targets are
+   * placed from the editor's measured size, so they appear one frame after the image does.
+   */
   private fun awaitEditorReady() {
     compose.waitUntil(20_000) {
-      runCatching { compose.onNodeWithText(okLabel()).assertIsEnabled() }.isSuccess
+      runCatching { compose.onNodeWithText(okLabel()).assertIsEnabled() }.isSuccess &&
+        compose.onAllNodesWithTag("quad-corner-3").fetchSemanticsNodes().isNotEmpty()
     }
   }
 
