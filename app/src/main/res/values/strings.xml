@@ -1182,4 +1182,8 @@
     <string name="home_pack_installed_body">Translation now works without the internet.</string>
     <string name="home_pack_installed_body_voice">Translation now works without the internet. To hear books read aloud in Turkish, download the Turkish voice too.</string>
     <string name="home_pack_installed_close">Close</string>
+    <string name="notification_prompt_title">Show download progress?</string>
+    <string name="notification_prompt_body">With notifications on, you see download progress and the translation server while the app is in the background. Downloads continue either way.</string>
+    <string name="notification_prompt_allow">Continue</string>
+    <string name="notification_prompt_later">Not now</string>
 </resources>

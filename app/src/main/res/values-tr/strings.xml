@@ -1155,4 +1155,8 @@
     <string name="home_pack_installed_body">Çeviri artık internetsiz çalışır.</string>
     <string name="home_pack_installed_body_voice">Çeviri artık internetsiz çalışır. Kitapları Türkçe sesli dinlemek için Türkçe sesi de indirin.</string>
     <string name="home_pack_installed_close">Kapat</string>
+    <string name="notification_prompt_title">İndirme ilerlemesi gösterilsin mi?</string>
+    <string name="notification_prompt_body">Bildirimlere izin verirseniz uygulama arka plandayken indirme ilerlemesini ve çeviri sunucusunu görürsünüz. İndirme her durumda sürer.</string>
+    <string name="notification_prompt_allow">Devam</string>
+    <string name="notification_prompt_later">Şimdi değil</string>
 </resources>

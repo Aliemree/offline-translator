@@ -34,6 +34,7 @@ import dev.davidv.translator.library.isNonPdfBookUri
 import dev.davidv.translator.library.isPdfUri
 import dev.davidv.translator.ui.TranslatorViewModel
 import dev.davidv.translator.ui.TranslatorViewModelFactory
+import dev.davidv.translator.ui.components.NotificationPermissionPrompt
 import dev.davidv.translator.ui.screens.TranslatorApp
 import dev.davidv.translator.ui.theme.TranslatorTheme
 
@@ -177,6 +178,7 @@ class MainActivity : ComponentActivity() {
             startScreen = startScreen,
             onClose = { finish() },
           )
+          NotificationPermissionPrompt(app.downloadManager.state, app.settingsManager.settings)
         }
       }
     }
