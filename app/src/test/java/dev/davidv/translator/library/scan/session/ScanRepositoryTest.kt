@@ -1201,9 +1201,20 @@ class ScanRepositoryTest {
 
       assertEquals(ReviewText.laidOut(corrected, 40, 30), storedText(cropped))
       assertEquals(ReviewState.PARTIAL.name, cropped.reviewState)
-      // A turn keeps the review: every box still covers the ink it was checked against.
+    }
+
+  @Test
+  fun reviewedPageWithOneCorrectionKeepsItsReviewOnATurn() =
+    runBlocking {
+      val session = repo.createSession(ScanKind.DOCUMENT, "Belge")
+      val read = readPage()
+      val corrected = read.copy(lines = listOf(ReviewText.applyLineEdit(read.lines[0], "Bugün okula gittim")))
+      val page = withText(capture(session.id), corrected, ReviewState.REVIEWED)
+
       val turned = repo.editPage(page.id, edited { it.copy(rotation = 1) })!!
-      assertEquals(ReviewState.PARTIAL.name, turned.reviewState)
+
+      // A turn keeps the review: every box still covers the ink it was checked against.
+      assertEquals(ReviewState.REVIEWED.name, turned.reviewState)
     }
 
   @Test

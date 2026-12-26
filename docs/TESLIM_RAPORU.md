@@ -114,7 +114,7 @@ Bilinen eksikler (ROADMAP ve DECISIONS):
 - Osmanlıca okuma ve el yazısı tanıma insan doğrulamasından geçmedi.
 - Tarayıcı ekranında durum çubuğu simgeleri açık zemin üstünde açık renkte (düşük kontrast; emülatör turu K10).
 - 1.0.0 kılavuzunda bilinen boşluk: Osmanlıca bölümü (13) "[eklenecek]" olarak duruyor (`docs/KULLANIM.md` ve `docs/KULLANIM.pdf`). Osmanlıca hattı bitince Task 22'de yazılır; 1.0.0 ile verilen kılavuz bu bölüm olmadan eksiksiz sayılmaz.
-- Taranmış sayfa kırpılır ya da yeniden çekilirse, okuyucunun düzelttiği sayfanın tüm metni yeni fotoğrafa taşınır ve sayfa "kısmen incelendi" olur. Yanlış sayfa çekildiyse metin incelemede silinmeli ya da sayfa yeniden tanınmalı.
+- Taranmış sayfa kırpılır ya da yeniden çekilirse, okuyucunun düzelttiği sayfanın tüm metni yeni fotoğrafa taşınır ve sayfa "kısmen incelendi" olur. İnceleme ekranı taşınan tanıyıcı kelimelerini işaretlemez; okuyucu sayfayı yeni fotoğrafa göre kendisi kontrol eder (dışa aktarma uyarır). Yanlış sayfa çekildiyse metin incelemede silinmeli ya da sayfa yeniden tanınmalı.
 - Rust `clippy -D warnings` tüm kütüphanede upstream `uniffi_catalog.rs` içindeki 11 uyarıda kırmızı; CI kapısı değil, dosya upstream'in.
 
 ## 8. Cihaz testleri (Galaxy Tab A9) — hepsi bekliyor

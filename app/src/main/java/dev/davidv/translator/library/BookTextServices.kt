@@ -515,8 +515,9 @@ class BookTextServices(
   }
 
   /**
-   * Which pages of [book] carry a text layer with words the reader wrote, from its scan origin
-   * data; none for a book the app did not write or wrote before this was recorded.
+   * Which pages of [book] carry a text layer the reader wrote most of (a typed page, or one where
+   * most words were written or changed in review), from its scan origin data; none for a book the
+   * app did not write or wrote before this was recorded.
    */
   private fun readerTextLayer(book: BookEntity): (Int) -> Boolean {
     if (BookOrigin.of(book.origin) == BookOrigin.IMPORTED) return { false }

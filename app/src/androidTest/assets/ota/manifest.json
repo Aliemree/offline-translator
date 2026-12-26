@@ -16,6 +16,7 @@
   "font": {
     "key": "amiri",
     "file": "Amiri-Regular.ttf",
+    "licence": "OFL-1.1",
     "sha256": "ab391c4147d054c48976e98322ad0eefe1427aa0e0502a12a4c75d80a70cfcd7"
   },
   "texts": {

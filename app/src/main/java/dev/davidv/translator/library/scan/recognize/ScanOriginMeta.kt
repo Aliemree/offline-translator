@@ -74,8 +74,9 @@ data class ScanOriginMeta(
  * before it was recorded. [textPages] is the number of PDF pages the page's own content takes: more
  * than one only for a Text page whose text runs over. [requested] is the mode the export asked for
  * this page on its own (a `PdfPageMode` name), null when the page followed the document's choice.
- * [readerText] is true when the page's text holds words the reader wrote (typed, or written or
- * changed in review); false for a page without such words or written before it was recorded.
+ * [readerText] is true when the reader wrote most of the page's text: a typed page, or a page where
+ * more than half of the words were written or changed in review (`ReviewText.holdsMostlyWrittenText`);
+ * false for a recognizer's page with a few corrections, or a page written before it was recorded.
  */
 @Serializable
 data class PdfPageMeta(
