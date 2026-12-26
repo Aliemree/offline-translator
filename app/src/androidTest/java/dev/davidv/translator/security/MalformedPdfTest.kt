@@ -20,6 +20,7 @@ import dev.davidv.translator.MainActivity
 import dev.davidv.translator.R
 import dev.davidv.translator.TranslatorApplication
 import dev.davidv.translator.library.ImportResult
+import dev.davidv.translator.library.data.BookEntity
 import dev.davidv.translator.library.pdf.PageRenderFailedException
 import dev.davidv.translator.library.pdf.PdfOpenResult
 import dev.davidv.translator.library.text.PageExtractionException
@@ -106,7 +107,9 @@ class MalformedPdfTest {
   fun libraryIntactAfterBadPdf() {
     val good = MalformedPdfCorpus.build(MalformedPdfCorpus.VALID, salt)
     val goodId = (import(good) as ImportResult.Imported).bookId
-    val before = runBlocking { repo.book(goodId) }!!
+    // The cover is drawn after the import returns; the snapshot waits for it so the comparison
+    // below sees only what the bad imports could have changed.
+    val before = awaitCover(goodId)
     val goodSha = sha256(repo.bookFile(before).readBytes())
     val othersBefore = bookIds()
 
@@ -229,6 +232,17 @@ class MalformedPdfTest {
 
   private fun bookIds(): Set<String> = runBlocking { repo.observeBooks().first().map { it.book.id }.toSet() }
 
+  /** The book row once its cover file is recorded; fails the test if no cover comes in [TIMEOUT_MS]. */
+  private fun awaitCover(bookId: String): BookEntity {
+    val deadline = SystemClock.uptimeMillis() + TIMEOUT_MS
+    while (true) {
+      val book = runBlocking { repo.book(bookId) }!!
+      if (book.coverFileName != null) return book
+      check(SystemClock.uptimeMillis() < deadline) { "no cover for the valid book in $TIMEOUT_MS ms" }
+      SystemClock.sleep(POLL_MS)
+    }
+  }
+
   private fun sha256(bytes: ByteArray) = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
 
   private fun count(block: () -> Int): Int =
@@ -241,6 +255,7 @@ class MalformedPdfTest {
   private companion object {
     const val TIMEOUT_MS = 20_000L
     const val SETTLE_MS = 1_000L
+    const val POLL_MS = 100L
     const val RENDER_WIDTH_PX = 1080
   }
 }
