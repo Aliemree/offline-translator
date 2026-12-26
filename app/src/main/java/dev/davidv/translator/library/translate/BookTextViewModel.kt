@@ -344,9 +344,10 @@ class BookTextViewModel(
     token: Int,
   ): OtaMeaning {
     val pane = ottoman ?: return OtaMeaning.Failed
-    val word = otaSentence(segmentId)?.tokens?.getOrNull(token) ?: return OtaMeaning.Failed
+    val view = otaView(segmentId) ?: return OtaMeaning.Failed
+    val word = view.layers?.tokens?.getOrNull(token) ?: return OtaMeaning.Failed
     return try {
-      pane.lookup(word)
+      pane.lookup(word, view.lexiconVersion)
     } catch (e: CancellationException) {
       throw e
     } catch (e: Exception) {
@@ -407,10 +408,12 @@ class BookTextViewModel(
   private fun otaSegment(segmentId: String): Pair<Segment, List<PageText>>? =
     otaPrepared.values.firstNotNullOfOrNull { (segments, window) -> segments.firstOrNull { it.id == segmentId }?.let { it to window } }
 
-  private fun otaSentence(segmentId: String) =
+  private fun otaView(segmentId: String) =
     cache.values.firstNotNullOfOrNull { state ->
-      (state as? PaneState.Ready)?.segments?.firstOrNull { it.id == segmentId }?.ota?.layers
+      (state as? PaneState.Ready)?.segments?.firstOrNull { it.id == segmentId }?.ota?.takeIf { it.layers != null }
     }
+
+  private fun otaSentence(segmentId: String) = otaView(segmentId)?.layers
 
   private fun rereadOttomanPages() {
     cache.clear()
@@ -792,7 +795,10 @@ class BookTextViewModel(
         if (layers == null) {
           plain
         } else {
-          plain.mapIndexed { i, s -> s.ota?.let { view -> s.copy(ota = view.copy(layers = layers.sentences.getOrNull(i))) } ?: s }
+          plain.mapIndexed { i, s ->
+            val view = s.ota ?: return@mapIndexed s
+            s.copy(ota = view.copy(layers = layers.sentences.getOrNull(i), lexiconVersion = layers.lexiconVersion))
+          }
         }
       otaPrepared[page] = segments to prepared.window
       val info = otaPageInfo(pageText, ottoman).withLexicon(page, ottoman)

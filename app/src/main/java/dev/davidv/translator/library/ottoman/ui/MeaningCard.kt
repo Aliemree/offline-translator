@@ -151,7 +151,10 @@ fun MeaningCard(
 @Composable
 private fun Entries(meaning: OtaMeaning.Found) {
   val entries = meaning.entries
-  meaning.readAs?.let { CardLine(stringResource(R.string.ota_card_read_as), it, "ota-card-read-as", turkish = true) }
+  meaning.readAs?.let {
+    val label = if (meaning.phrase) R.string.ota_card_read_in_phrase else R.string.ota_card_read_as
+    CardLine(stringResource(label), it, "ota-card-read-as", turkish = true)
+  }
   val modern = entries.flatMap { it.modern }.distinct()
   if (modern.isNotEmpty()) {
     CardLine(stringResource(R.string.ota_card_modern), modern.joinToString(", "), "ota-card-modern", turkish = true)

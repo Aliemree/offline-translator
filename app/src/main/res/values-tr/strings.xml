@@ -547,7 +547,10 @@
     <string name="ota_layer_modern">Günümüz</string>
     <string name="ota_layer_a11y">Katman: %1$s, 3\'te %2$d</string>
     <string name="ota_draft_label">Taslak · sözcük sadeleştirme</string>
-    <string name="ota_mark_simplified">sadeleştirildi</string>
+    <plurals name="ota_mark_simplified_count">
+        <item quantity="one">%1$d kelime sadeleştirildi</item>
+        <item quantity="other">%1$d kelime sadeleştirildi</item>
+    </plurals>
     <string name="ota_card_latin">Latin harfli</string>
     <string name="ota_card_modern">Günümüz</string>
     <string name="ota_card_origin">Köken</string>
@@ -556,6 +559,7 @@
     <string name="ota_card_missing">Sözlükte yok</string>
     <string name="ota_card_unverified">Bu kayıt kaynağıyla karşılaştırılmadı.</string>
     <string name="ota_card_read_as">Okunan kök</string>
+    <string name="ota_card_read_in_phrase">Okunduğu kalıp</string>
     <string name="ota_card_no_pack">Osmanlıca sözlük paketi kurulu değil. Kelime yalnız kısa sık kelime listesinde arandı; anlamı gösterilemiyor.</string>
     <string name="ota_card_get_pack">Sözlük paketini al</string>
     <string name="ota_card_failed">Sözlük şu an okunamadı. Kartı kapatıp yeniden deneyin.</string>

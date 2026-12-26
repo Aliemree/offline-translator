@@ -28,6 +28,7 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.intl.LocaleList
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.room.Room
@@ -63,6 +64,7 @@ import org.junit.runner.RunWith
 import uniffi.bindings.LexEntryView
 import uniffi.bindings.Origin
 import uniffi.bindings.OtaCandidate
+import uniffi.bindings.OtaEngine
 import uniffi.bindings.OtaLevel
 import uniffi.bindings.OtaSentence
 import uniffi.bindings.OtaSource
@@ -205,9 +207,6 @@ class OttomanModernLayerTest {
   private fun SemanticsNodeInteraction.text(): String? =
     fetchSemanticsNode().config.getOrNull(SemanticsProperties.Text)?.joinToString("") { it.text }
 
-  private fun SemanticsNodeInteraction.spoken(): String? =
-    fetchSemanticsNode().config.getOrNull(SemanticsProperties.ContentDescription)?.joinToString("")
-
   private fun highlighted(tag: String): String =
     rule
       .onNodeWithTag(tag, useUnmergedTree = true)
@@ -220,9 +219,25 @@ class OttomanModernLayerTest {
     showPane(OttomanReadingActions())
     assertEquals(context.getString(R.string.ota_draft_label), rule.onNodeWithTag("ota-draft-label", useUnmergedTree = true).text())
     rule.onNodeWithTag("ota-draft-label", useUnmergedTree = true).assertIsDisplayed()
-    val simplified = context.getString(R.string.ota_mark_simplified)
-    // Only the replaced word carries the spoken mark; the dotted line is drawn under the same range.
-    assertEquals("Bu kitap ($simplified) güzeldir.", rule.onNodeWithTag("pane-modern-${id()}", useUnmergedTree = true).spoken())
+    val node = rule.onNodeWithTag("pane-modern-${id()}", useUnmergedTree = true).fetchSemanticsNode().config
+    // The screen reader reads the text itself with its Turkish locale span, not a plain description
+    // that would be read with the app's voice; the number of simplified words follows as the state.
+    assertEquals(null, node.getOrNull(SemanticsProperties.ContentDescription))
+    val spoken = node.getOrNull(SemanticsProperties.Text)!!.single()
+    assertEquals("Bu kitap güzeldir.", spoken.text)
+    assertTrue(spoken.spanStyles.any { it.item.localeList == LocaleList("tr") && it.start == 0 && it.end == spoken.length })
+    assertEquals(
+      context.resources.getQuantityString(R.plurals.ota_mark_simplified_count, 1, 1),
+      node.getOrNull(SemanticsProperties.StateDescription),
+    )
+  }
+
+  @Test
+  fun closedClassSourceNameIsTheEnginesName() {
+    // The card names the built-in list by comparing against this constant; the engine must give
+    // the same name, or the card shows the raw English source name.
+    val got = OtaEngine.rulesOnly().lookup("و")
+    assertEquals(CLOSED_CLASS_SOURCE, got.first().sources.first())
   }
 
   @Test
@@ -270,6 +285,14 @@ class OttomanModernLayerTest {
     assertEquals(
       context.getString(R.string.ota_card_source) + ": " + context.getString(R.string.ota_source_closed_class),
       rule.onNodeWithTag("ota-card-source", useUnmergedTree = true).text(),
+    )
+
+    // A word of a fixed phrase names the phrase it was read in.
+    meaning = OtaMeaning.Found(listOf(kitab), readAs = "binâ'en aleyh", phrase = true)
+    rule.waitForIdle()
+    assertEquals(
+      context.getString(R.string.ota_card_read_in_phrase) + ": binâ'en aleyh",
+      rule.onNodeWithTag("ota-card-read-as", useUnmergedTree = true).text(),
     )
 
     meaning = OtaMeaning.NotFound(packMissing = false)

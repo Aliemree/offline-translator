@@ -975,6 +975,7 @@ class BookTextViewModelTest {
     val quotesOff = ArrayList<String>()
     var candidates = emptyList<OtaCandidate>()
     val lookups = ArrayList<OtaToken>()
+    val lookupVersions = ArrayList<String?>()
     var meaning: OtaMeaning = OtaMeaning.NotFound(packMissing = false)
     var lookupError: Exception? = null
     val events = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
@@ -992,7 +993,7 @@ class BookTextViewModelTest {
             OtaSentence(listOf(token), "latin $i", listOf(TextRange(0u, 0u, 5u)), "modern $i", emptyList(), emptyList(), view.quote)
           }
         }
-      return OtaPageLayers(sentences, lexiconMissing = state != LexiconState.INSTALLED)
+      return OtaPageLayers(sentences, lexiconMissing = state != LexiconState.INSTALLED, lexiconVersion = "lex-$state")
     }
 
     override suspend fun saveReading(
@@ -1007,8 +1008,12 @@ class BookTextViewModelTest {
       savedLayers += layer
     }
 
-    override suspend fun lookup(word: OtaToken): OtaMeaning {
+    override suspend fun lookup(
+      word: OtaToken,
+      readWith: String?,
+    ): OtaMeaning {
       lookups += word
+      lookupVersions += readWith
       lookupError?.let { throw it }
       return meaning
     }
@@ -1115,6 +1120,8 @@ class BookTextViewModelTest {
     assertEquals(OtaMeaning.Found(listOf(entry), readAs = "bun"), found)
     assertEquals(listOf("بو"), pane.lookups.map { it.form })
     assertEquals(7u, pane.lookups.single().latin.single().lexId)
+    // The lookup names the lexicon the page was read with, so a record id is never read in another.
+    assertEquals(listOf<String?>("lex-INSTALLED"), pane.lookupVersions)
     // A token the sentence does not have asks nothing.
     assertEquals(OtaMeaning.Failed, runBlocking { vm.otaMeaning(id, 5) })
     assertEquals(1, pane.lookups.size)

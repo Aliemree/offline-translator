@@ -199,23 +199,25 @@ fun OttomanSettingsPacks(modifier: Modifier = Modifier) {
   val app = LocalContext.current.applicationContext as? TranslatorApplication ?: return
   val scope = rememberCoroutineScope()
   var version by remember { mutableStateOf<String?>(null) }
+  var lexiconState by remember { mutableStateOf<LexiconState?>(null) }
   var recognizerInstalled by remember { mutableStateOf(false) }
   var confirmRecognizer by rememberSaveable { mutableStateOf(false) }
   val krakenManifest = File(OttomanPacks.packDir(app.filesDir, OttomanPacks.KRAKEN_PACK_ID), OttomanPacks.PACK_MANIFEST)
-  LaunchedEffect(Unit) {
-    withContext(Dispatchers.IO) {
-      recognizerInstalled = krakenManifest.isFile
-      // The manifest on disk, not the engine: opening Settings must not load the dictionary.
-      version =
-        OttomanPacks
-          .lexiconDir(app.filesDir)
-          ?.takeIf { OttomanPacks.lexiconState(app.filesDir) == LexiconState.INSTALLED }
-          ?.let(OttomanLexiconPack::dataVersion)
-    }
+  LaunchedEffect(Unit) { recognizerInstalled = withContext(Dispatchers.IO) { krakenManifest.isFile } }
+  // The pack row has checked the files; the version comes from the manifest only, not from the
+  // engine (opening Settings must not load the dictionary), and is read again after an install or
+  // a delete.
+  LaunchedEffect(lexiconState) {
+    version =
+      if (lexiconState == LexiconState.INSTALLED) {
+        withContext(Dispatchers.IO) { OttomanPacks.lexiconDir(app.filesDir)?.let(OttomanLexiconPack::dataVersion) }
+      } else {
+        null
+      }
   }
   Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
     Text(stringResource(R.string.settings_ota_packs), style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 8.dp))
-    OttomanLexiconPackSection()
+    OttomanLexiconPackSection(onState = { lexiconState = it })
     version?.let { Text(stringResource(R.string.settings_ota_pack_version, it), style = MaterialTheme.typography.bodyMedium) }
     PackRow(
       title = stringResource(R.string.settings_ota_pack_recognizer),

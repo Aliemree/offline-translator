@@ -181,9 +181,13 @@ fun OttomanLexiconSection(
  * [OttomanLexiconSection] bound to the app's [TranslatorApplication.ottomanLexiconDownloads]: the
  * pack's state read off the main thread (a damaged pack is removed and named), a download that runs
  * in the app's scope and goes on when this screen is left, and a delete; each tells open readers.
+ * [onState] gets every state the row reads, so a caller needs no second check of the pack files.
  */
 @Composable
-fun OttomanLexiconPackSection(modifier: Modifier = Modifier) {
+fun OttomanLexiconPackSection(
+  modifier: Modifier = Modifier,
+  onState: (LexiconState) -> Unit = {},
+) {
   val context = LocalContext.current
   val app = context.applicationContext as TranslatorApplication
   val downloads = app.ottomanLexiconDownloads
@@ -193,6 +197,7 @@ fun OttomanLexiconPackSection(modifier: Modifier = Modifier) {
   // The state is read again whenever a download starts or ends.
   LaunchedEffect(download.progress == null, download.failure) { state = downloads.check() }
   val known = state ?: return
+  LaunchedEffect(known) { onState(known) }
   OttomanLexiconSection(
     state = known,
     released = OttomanPacks.lexiconReleased(),

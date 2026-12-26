@@ -19,13 +19,14 @@ data class OtaWordMark(
  * marked ([originalMarks], only `CHECK` and `UNREADABLE`, in text order), and whether the sentence
  * is an Arabic or Persian quotation the Latin layer leaves as it is ([quote]). [layers] is the
  * sentence's Latin and present-day reading with its tokens, null until it is made or when the
- * engine cannot run.
+ * engine cannot run; [lexiconVersion] is the lexicon it was read with.
  */
 data class OtaSegmentView(
   val original: String,
   val originalMarks: List<OtaWordMark>,
   val quote: QuoteKind,
   val layers: OtaSentence? = null,
+  val lexiconVersion: String? = null,
 )
 
 /**

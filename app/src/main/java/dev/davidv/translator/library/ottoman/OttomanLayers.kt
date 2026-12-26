@@ -41,11 +41,13 @@ interface OtaSentences {
 /**
  * The Latin and present-day layers of one page: one sentence per pane sentence, null for a
  * sentence without an Ottoman original. [lexiconMissing] is true when the readings were made
- * without the lexicon pack.
+ * without the lexicon pack. [lexiconVersion] is the lexicon the readings were made with; their
+ * candidates' lexicon ids name records of that lexicon only.
  */
 data class OtaPageLayers(
   val sentences: List<OtaSentence?>,
   val lexiconMissing: Boolean,
+  val lexiconVersion: String = "",
 )
 
 /**
@@ -124,7 +126,7 @@ class OttomanLayers(
           val overrides = pageFixes.overrides(segment, window, plain)
           if (overrides.isEmpty()) plain else engine.sentence(segment.text, ocr, overrides, quoteOff)
         }
-      val layers = OtaPageLayers(sentences, lexiconMissing = engine.lexiconVersion.isEmpty())
+      val layers = OtaPageLayers(sentences, lexiconMissing = engine.lexiconVersion.isEmpty(), lexiconVersion = engine.lexiconVersion)
       synchronized(cache) { cache[key] = layers }
       layers
     }

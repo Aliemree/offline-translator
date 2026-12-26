@@ -15,9 +15,10 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLayoutResult
@@ -58,7 +59,8 @@ internal fun modernWords(sentence: OtaSentence): List<ModernWord> {
 /**
  * The present-day Turkish draft of one sentence, left to right, under the small label "Draft · word
  * simplification", since the draft only swaps words and never claims a translation. A word the
- * draft changed has a dotted underline and a screen reader hears "simplified" after it. Every word
+ * draft changed has a dotted underline; a screen reader reads the text with the Turkish voice and
+ * then how many words were simplified. Every word
  * is a link: tapping it runs [onWord] with its token, which opens the meaning card. The word of
  * [highlightToken] is drawn in [highlightStyle].
  */
@@ -73,22 +75,13 @@ fun OttomanModernText(
   textModifier: Modifier = Modifier,
 ) {
   val label = stringResource(R.string.ota_draft_label)
-  val simplified = stringResource(R.string.ota_mark_simplified)
   val words = remember(sentence) { modernWords(sentence) }
+  val replacedCount = words.count { it.replaced }
+  // The screen reader reads the text itself, whose Turkish locale span picks the Turkish voice
+  // whatever the app's language; how many words the draft changed follows as the state.
+  val simplified = pluralStringResource(R.plurals.ota_mark_simplified_count, replacedCount, replacedCount)
   val text = sentence.modern
   val wordAction by rememberUpdatedState(onWord)
-  val spoken =
-    remember(sentence, simplified) {
-      buildString {
-        var at = 0
-        for (word in words.filter { it.replaced }) {
-          append(text, at, word.end)
-          append(" ($simplified)")
-          at = word.end
-        }
-        append(text, at, text.length)
-      }
-    }
   val annotated =
     remember(sentence, highlightToken, highlightStyle) {
       buildAnnotatedString {
@@ -137,7 +130,7 @@ fun OttomanModernText(
                 }
               }
             }
-          }.semantics { contentDescription = spoken },
+          }.semantics { if (replacedCount > 0) stateDescription = simplified },
     )
   }
 }

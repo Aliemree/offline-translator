@@ -816,4 +816,29 @@ mod tests {
             lines.len()
         );
     }
+
+    /// With the real pack: the card's two paths that the synthetic pack
+    /// alone cannot prove. A word of the fixed phrase بناء علیه is read by
+    /// the phrase record, not by its own headword; an izafet ending (دنیای)
+    /// is no headword and is read by the bare headword's record.
+    #[test]
+    #[ignore = "needs a lexicon pack: OKUMAHANE_OTA_LEX=<pack dir>"]
+    fn real_pack_card_records_for_phrase_and_izafet() {
+        let dir = std::env::var("OKUMAHANE_OTA_LEX").expect("OKUMAHANE_OTA_LEX=<pack dir>");
+        let e = OtaEngine::open(dir).unwrap();
+        let s = run(&e, "بناء علیه");
+        for (i, form) in ["بناء", "علیه"].into_iter().enumerate() {
+            let id = chosen_id(&s.tokens[i]).expect("phrase id");
+            let record = e.lookup_record(id).expect("phrase record");
+            println!("{form}: {:?} / {:?}", record.latin, record.modern);
+            assert_eq!(record.latin[0].split_whitespace().count(), 2, "{form}");
+            assert!(!e.lookup(form.to_string()).contains(&record), "{form}");
+        }
+        assert!(e.lookup("دنیای".to_string()).is_empty());
+        let s = run(&e, "دنیای فانی");
+        let id = chosen_id(&s.tokens[0]).expect("izafet id");
+        let record = e.lookup_record(id).expect("izafet record");
+        println!("دنیای: {:?} / {:?}", record.latin, record.modern);
+        assert!(e.lookup("دنیا".to_string()).contains(&record));
+    }
 }

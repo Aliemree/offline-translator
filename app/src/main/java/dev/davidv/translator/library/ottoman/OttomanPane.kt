@@ -48,8 +48,14 @@ interface OttomanPane {
   /** Emits when the lexicon pack was installed or removed; kept pages must be read again. */
   val changes: Flow<Unit>
 
-  /** What the dictionary says about [word] for the meaning card; see [meaningOf]. */
-  suspend fun lookup(word: OtaToken): OtaMeaning = OtaMeaning.Failed
+  /**
+   * What the dictionary says about [word] for the meaning card; see [meaningOf]. [readWith] is the
+   * lexicon version the word's sentence was read with ([OtaPageLayers.lexiconVersion]).
+   */
+  suspend fun lookup(
+    word: OtaToken,
+    readWith: String?,
+  ): OtaMeaning = OtaMeaning.Failed
 }
 
 /**
@@ -104,23 +110,28 @@ class BookOttomanPane(
 
   override val changes: Flow<Unit> get() = lexiconChanges.changes
 
-  override suspend fun lookup(word: OtaToken): OtaMeaning =
+  override suspend fun lookup(
+    word: OtaToken,
+    readWith: String?,
+  ): OtaMeaning =
     withContext(Dispatchers.Default) {
       val engine = lexicon.engine() ?: return@withContext OtaMeaning.Failed
-      engine.meaningOf(word, packInstalled = lexicon.state() == LexiconState.INSTALLED)
+      engine.meaningOf(word, packInstalled = lexicon.state() == LexiconState.INSTALLED, readWith = readWith)
     }
 }
 
 /** What the meaning card shows for one word. */
 sealed interface OtaMeaning {
   /**
-   * The word's lexicon [entries]. [readAs] is the Latin stem when the word is no headword itself
-   * and the entry is the record its reading used (a suffixed word, an izafet ending); null when
-   * the word as written is the headword.
+   * The word's lexicon [entries], the record its reading used first. [readAs] is what the word was
+   * read as when that record is not one of the word's own headword records: the Latin stem of a
+   * suffixed word or an izafet ending, or the whole reading of the fixed phrase the word belongs to
+   * ([phrase]). Null when the word as written is the headword.
    */
   data class Found(
     val entries: List<LexEntryView>,
     val readAs: String?,
+    val phrase: Boolean = false,
   ) : OtaMeaning
 
   /**
@@ -136,20 +147,41 @@ sealed interface OtaMeaning {
 }
 
 /**
- * The records of [word] as written; when it is no headword, the record its chosen reading used,
- * found by the candidate's lexicon id. A suffixed word such as کتابلری or an izafet ending such as
- * دریای is read by a headword's record, and the card shows that record, so the card and the Latin
- * layer never disagree on whether the word is in the lexicon. [packInstalled] tells a word missing
- * from the pack from one searched only in the built-in list.
+ * The records the meaning card shows for [word]. The record its chosen reading used comes first,
+ * found by the candidate's lexicon id, so the card and the Latin layer never disagree:
+ * - a word of a fixed phrase (بناء in بناء علیه) shows the phrase record, even when the word is a
+ *   headword on its own;
+ * - a suffixed word (کتابلری) or an izafet ending (دریای) shows the headword record it was read by;
+ * - a homograph (ده) lists the record it was read as before the others.
+ * A word with no such id shows its records as written. [packInstalled] tells a word missing from
+ * the pack from one searched only in the built-in list. A lexicon id names a record of the lexicon
+ * the sentence was read with, [readWith]; once another lexicon is open, the same id names another
+ * word, so the lookup fails until the page is read again.
  */
 internal fun OtaSentences.meaningOf(
   word: OtaToken,
   packInstalled: Boolean,
+  readWith: String? = null,
 ): OtaMeaning {
+  if (readWith != null && readWith != lexiconVersion) return OtaMeaning.Failed
   val exact = lookup(word.form)
-  if (exact.isNotEmpty()) return OtaMeaning.Found(exact, readAs = null)
   val chosen = word.latin.getOrNull(word.chosen.toInt())
   val record = chosen?.lexId?.let(::lookupRecord)
-  if (record != null) return OtaMeaning.Found(listOf(record), readAs = chosen.stem?.takeIf { it.isNotBlank() })
+  if (record != null && record !in exact) {
+    val phrase = record.latin.firstOrNull()?.let(::phraseReading)
+    if (phrase != null) return OtaMeaning.Found(listOf(record), readAs = phrase, phrase = true)
+    return OtaMeaning.Found(listOf(record), readAs = chosen.stem?.takeIf { it.isNotBlank() })
+  }
+  if (exact.isNotEmpty()) {
+    val ordered = if (record == null) exact else listOf(record) + exact.filter { it != record }
+    return OtaMeaning.Found(ordered, readAs = null)
+  }
   return OtaMeaning.NotFound(packMissing = !packInstalled)
 }
+
+/**
+ * The reading of a fixed phrase record as one text ("Aksâ -yı şark" → "Aksâ-yı şark"); null for a
+ * single-word reading.
+ */
+private fun phraseReading(latin: String): String? =
+  latin.trim().split(Regex("\\s+")).joinToString(" ").replace(" -", "-").takeIf { ' ' in it }

@@ -586,7 +586,10 @@
     <string name="ota_layer_modern">Modern Turkish</string>
     <string name="ota_layer_a11y">Layer: %1$s, %2$d of 3</string>
     <string name="ota_draft_label">Draft · word simplification</string>
-    <string name="ota_mark_simplified">simplified</string>
+    <plurals name="ota_mark_simplified_count">
+        <item quantity="one">%1$d word simplified</item>
+        <item quantity="other">%1$d words simplified</item>
+    </plurals>
     <string name="ota_card_latin">Latin script</string>
     <string name="ota_card_modern">Modern</string>
     <string name="ota_card_origin">Origin</string>
@@ -595,6 +598,7 @@
     <string name="ota_card_missing">Not in the dictionary</string>
     <string name="ota_card_unverified">This record has not been checked against its source.</string>
     <string name="ota_card_read_as">Stem read</string>
+    <string name="ota_card_read_in_phrase">Read in the phrase</string>
     <string name="ota_card_no_pack">The Ottoman dictionary pack is not installed. The word was searched only in the short list of common words; its meaning cannot be shown.</string>
     <string name="ota_card_get_pack">Get the dictionary pack</string>
     <string name="ota_card_failed">The dictionary could not be read right now. Close the card and try again.</string>

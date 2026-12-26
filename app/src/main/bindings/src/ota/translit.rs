@@ -2411,6 +2411,24 @@ mod tests {
         assert_eq!(s.latin, "Devlet-i aliyye");
     }
 
+    /// Both words of a fixed phrase are headwords on their own, but the
+    /// reading's lexicon id names the phrase record: the meaning card shows
+    /// the phrase, not the single word's record.
+    #[test]
+    fn phrase_word_reading_names_the_phrase_record() {
+        let (_p, e) = engine();
+        let s = run(&e, "دولت علیه");
+        for (i, form) in ["دولت", "علیه"].into_iter().enumerate() {
+            let t = &s.tokens[i];
+            let id = t.latin[t.chosen as usize].lex_id.expect("phrase id");
+            let record = e.lookup_record(id).expect("phrase record");
+            assert_eq!(record.latin, ["devlet-i aliyye"], "{form}");
+            let own = e.lookup(form.to_string());
+            assert!(!own.is_empty(), "{form} is a headword");
+            assert!(!own.contains(&record), "{form}");
+        }
+    }
+
     #[test]
     fn rule_fallback_is_guess_with_max_four() {
         let (_p, e) = engine();
