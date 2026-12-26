@@ -170,7 +170,8 @@ object OttomanTextGate {
    * True when [page] is a typeset Latin-script page of an Ottoman book (a modern preface, a
    * transcription, a page of Latin notes): its layer is not over a page image, its font map lost
    * no glyphs, at least [MIN_LATIN_SHARE] of its letters are Latin, at most [MAX_BAD_SHARE] of its
-   * characters are unreadable and its words read as Latin-script text ([isLatinText]). Such a layer
+   * characters are unreadable and its words read as Latin-script text ([isLatinText]) spelt as a
+   * Latin-script language spells its words ([LatinSpelling.isPlausible]). Such a layer
    * is the page's own text; the Arabic-script recognizer would only read it as nonsense in Arabic
    * letters. Latin letters are those of [isTextLatin]: the other letters of the Latin-1 block
    * ("Ç í á å Ó") are what Arabic text set in a pre-Unicode Arabic font turns into, so they never
@@ -199,10 +200,12 @@ object OttomanTextGate {
         }
       }
     }
+    val words = wordsOf((page.lines + page.furniture).map { it.text })
     return letters > 0 &&
       latin >= MIN_LATIN_SHARE * letters &&
       bad <= MAX_BAD_SHARE * visible &&
-      isLatinText(wordsOf((page.lines + page.furniture).map { it.text }))
+      isLatinText(words) &&
+      LatinSpelling.isPlausible(words)
   }
 
   /** Fewest Latin words, as a share of the words of two or more letters, for [isLatinText]. */
