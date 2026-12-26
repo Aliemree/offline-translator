@@ -285,7 +285,7 @@
     <string name="howto_copy_body">Select text on any app, then tap \"Translate\" in the copy toolbar to see the translation in a compact popup.</string>
     <string name="howto_section_in_app">Inside the app</string>
     <string name="howto_docs_title">Translate documents and images</string>
-    <string name="howto_docs_body">Open the Documents tab to translate images or EPUB, PDF, and TXT files.</string>
+    <string name="howto_docs_body">Tap the image or document icon on the translate screen. Images and EPUB, PDF and TXT files are translated.</string>
     <string name="howto_dict_title">Dictionary lookup</string>
     <string name="howto_dict_body">Long-press any word, then hit \"Dictionary\" to see its definition. Alternatively, tap the dictionary button, then tap any word. Data sourced from Wiktionary.</string>
     <string name="howto_alt_title">Choose alternative words</string>

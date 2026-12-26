@@ -246,18 +246,18 @@
     <!-- how to use -->
     <string name="howto_section_other_apps">Diğer uygulamalardan</string>
     <string name="howto_share_title">Paylaşarak çevir</string>
-    <string name="howto_share_body">Çevirmek için herhangi bir uygulamadan metin, bağlantı ya da görsel paylaş.</string>
+    <string name="howto_share_body">Çevirmek için herhangi bir uygulamadan metin, bağlantı ya da görsel paylaşın.</string>
     <string name="howto_copy_title">Diğer uygulamalardan çıkmadan çevir</string>
-    <string name="howto_copy_body">Herhangi bir yerde metni seç, ardından kopyalama araç çubuğundaki \"Çevir\"e dokunarak çeviriyi kompakt bir pencerede gör.</string>
+    <string name="howto_copy_body">Herhangi bir uygulamada metni seçin, sonra açılan menüde \"Çevir\"e dokunun. Çeviri küçük bir pencerede açılır.</string>
     <string name="howto_section_in_app">Uygulama içinde</string>
     <string name="howto_docs_title">Belgeleri ve görselleri çevir</string>
-    <string name="howto_docs_body">Görselleri ya da EPUB, PDF ve TXT dosyalarını çevirmek için Belgeler sekmesini aç.</string>
+    <string name="howto_docs_body">Çeviri ekranındaki görsel ya da belge simgesine dokunun. Görseller ve EPUB, PDF, TXT dosyaları çevrilir.</string>
     <string name="howto_dict_title">Sözlükte arama</string>
-    <string name="howto_dict_body">Tanımını görmek için bir çevirideki herhangi bir kelimeye basılı tut. Veriler Wiktionary\'den alınmıştır.</string>
+    <string name="howto_dict_body">Sözlük düğmesine, sonra çevirideki bir kelimeye dokunun. Ya da kelimeyi seçip menüden \"Sözlük\"ü seçin. Tanımlar Wiktionary\'den alınmıştır.</string>
     <string name="howto_alt_title">Alternatif kelimeler seç</string>
-    <string name="howto_alt_body">Alternatifler düğmesine, ardından değiştirmek istediğin herhangi bir kelimeye dokun. Model bazı alternatifler sunabilir, sunmazsa kendin yazabilirsin. Cümlenin geri kalanı uyması için yeniden çevrilir.</string>
+    <string name="howto_alt_body">Alternatifler düğmesine, sonra değiştirmek istediğiniz kelimeye dokunun. Model seçenek sunar; sunmazsa kendiniz yazabilirsiniz. Cümlenin geri kalanı buna göre yeniden çevrilir.</string>
     <string name="howto_voice_title">Sesi ya da hızı değiştir</string>
-    <string name="howto_voice_body">Farklı bir ses seçmek ya da oynatma hızını ayarlamak için oynat düğmesine basılı tut.</string>
+    <string name="howto_voice_body">Başka bir ses ya da okuma hızı seçmek için oynat düğmesine basılı tutun.</string>
     <string name="howto_section_reading">Kitap okuma</string>
     <string name="howto_book_add_title">Kitap ekleyin</string>
     <string name="howto_book_add_body">Açılış ekranında \"Kitap ekle\"ye dokunup kitabınızı seçin.</string>
