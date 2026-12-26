@@ -67,6 +67,11 @@ class JapaneseOldSpellingTest {
     assertEquals("御苦労だったな。", modern("御苦勞だつたな。"))
     assertEquals("好い芸になったわねえ", modern("好い藝になつたわねえ"))
     assertEquals("ちらかっている", modern("ちらかつてゐる"))
+    assertEquals("そういって", modern("さういつて"))
+    assertEquals("といった", modern("といつた"))
+    assertEquals("やった", modern("やつた"))
+    assertEquals("しまったけれど", modern("しまつたけれど"))
+    assertEquals("行ったり来たり", modern("行つたり来たり"))
   }
 
   @Test
@@ -79,6 +84,17 @@ class JapaneseOldSpellingTest {
     assertEquals("つてを頼る", modern("つてを頼る"))
     assertEquals("未だかつてない", modern("未だかつてない"))
     assertEquals("噂がつたわる", modern("噂がつたわる"))
+  }
+
+  @Test
+  fun fullSizeTsuOfCountersPronounsAndNounsStays() {
+    assertEquals("まつたけを食べた", modern("まつたけを食べた"))
+    assertEquals("いつたべるの？", modern("いつたべるの？"))
+    assertEquals("一つたりとも許さない", modern("一つたりとも許さない"))
+    assertEquals("あいつたちが来た", modern("あいつたちが来た"))
+    assertEquals("みっつたべた", modern("みっつたべた"))
+    assertEquals("ひとつたりない", modern("ひとつたりない"))
+    assertEquals("やつたちは逃げた", modern("やつたちは逃げた"))
   }
 
   @Test
@@ -141,6 +157,11 @@ class JapaneseOldSpellingTest {
         "研究チームは、ウイルスがどのように広がるかを調べるために、二千人以上の患者のデータを分析した。",
         "Tokyo 2020 のオリンピックは、新型コロナウイルスの影響で一年延期された。",
         "あつい日が続いているので、水をたくさん飲んでください。",
+        "秋になると、まつたけを食べに山の宿へ行く人が多い。",
+        "いつたべるの？と弟が何度も聞いてきた。",
+        "一つたりとも見逃さないように、全部の書類を確認した。",
+        "あいつたちが来たら、すぐに知らせてください。",
+        "みっつたべたら、もうお腹がいっぱいになった。",
       )
     for (sentence in sentences) assertEquals(sentence, modern(sentence))
   }

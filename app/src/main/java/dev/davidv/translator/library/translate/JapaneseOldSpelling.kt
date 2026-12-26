@@ -13,7 +13,8 @@ package dev.davidv.translator.library.translate
  * 3. Old kana spellings with a single modern reading: 云ふ/云は/云ひ/云へ (言う, 言わ, 言い, 言え),
  *    a verb ending ふ after a known verb kanji (思ふ → 思う), といふ-type いふ, しまふ, やう ([yau]), さう, ませう,
  *    でせう, だらう. A full-size つ before て or た is the small っ after a verb stem (行つて, なつた),
- *    but not where modern words spell it so (かつて, 勝つため, つたえる).
+ *    but not where modern words spell it so (かつて, 勝つため, つたえる, 一つたりとも, いつたべる,
+ *    あいつたち, みっつ, まつたけ).
  * 4. Old kanji forms become the modern ones ([TABLE], OpenCC's kyujitai table). Forms that modern
  *    text still uses in names ([NAME_FORMS]: 九龍, 胡錦濤, 渡邊) change only when the segment shows
  *    other old spelling.
@@ -58,11 +59,19 @@ internal object JapaneseOldSpelling {
 
   /**
    * Full-size つ before て or た that a verb stem ends in: after a kanji or a hiragana. Left out
-   * where modern words spell つた: つため (勝つため), つたえ, つたう, つたい, つたわる (伝える, 伝う,
-   * 伝わる) and つたない (拙い).
+   * where modern words spell it so, because the rule runs on modern text too:
+   * - つ that ends a counter or a pronoun: after a kanji numeral (一つ, 幾つ), after っ (みっつ),
+   *   in ひとつ, ふたつ, いくつ, ななつ, ここのつ, and in いつ, あいつ, こいつ, そいつ, どいつ. いつ
+   *   after と or う (といつた, さういつて: 言った, 言って) still changes.
+   * - つため (勝つため), つたえ, つたう, つたい, つたわる (伝える, 伝う, 伝わる), つたない (拙い),
+   *   つたち (やつたち) and まつたけ (松茸; しまつたけれど still changes).
    */
   private val smallTsu =
-    Regex("(?<=[\\u3400-\\u4DBF\\u4E00-\\u9FFF\\uF900-\\uFAFF\\u3041-\\u3096])つ(?=て|た(?![めえうい]|わ[らりるれっ]|な[いくさ]))")
+    Regex(
+      "(?<=[\\u3400-\\u4DBF\\u4E00-\\u9FFF\\uF900-\\uFAFF\\u3041-\\u3043\\u3045-\\u3062\\u3064-\\u3096]|[とう]い)" +
+        "(?<![一二三四五六七八九十百千幾])(?<!ひと|ふた|いく|なな|ここの)" +
+        "つ(?=て|た(?![めえういち]|わ[らりるれっ]|な[いくさ]))(?!(?<=まつ)たけ(?!れ))",
+    )
 
   /**
    * The word かつて ("once, formerly"): at the start, after punctuation or after a particle
