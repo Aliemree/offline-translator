@@ -91,6 +91,7 @@ import dev.davidv.translator.errors.ErrorView
 import dev.davidv.translator.errors.UserError
 import dev.davidv.translator.library.narration.ui.NarrationExitDialog
 import dev.davidv.translator.library.ottoman.AppLanguages
+import dev.davidv.translator.library.ottoman.OtaLayer
 import dev.davidv.translator.library.scan.review.FailedPagesBanner
 import dev.davidv.translator.library.scan.review.UnverifiedNote
 import dev.davidv.translator.library.translate.BookTextViewModel
@@ -597,6 +598,8 @@ private fun ReaderPane(
   val ottomanNote by text.ottomanNote.collectAsStateWithLifecycle()
   val packDownload by text.packDownload.collectAsStateWithLifecycle()
   val otaLayer by text.otaLayer.collectAsStateWithLifecycle()
+  val otaStacked by text.otaStacked.collectAsStateWithLifecycle()
+  val otaFontScale by text.otaFontScale.collectAsStateWithLifecycle()
   val context = LocalContext.current
   LaunchedEffect(text) {
     text.otaEvents.collect { Toast.makeText(context, R.string.ota_fix_saved, Toast.LENGTH_SHORT).show() }
@@ -657,11 +660,16 @@ private fun ReaderPane(
         remember(text, onOpenLanguageManager) {
           OttomanReadingActions(
             onSelectLayer = text::setOtaLayer,
-            onSaveReading = text::saveOtaReading,
+            onSaveReading = { id, token, reading, everywhere -> text.saveOtaReading(id, token, reading, everywhere) },
             onNotQuote = text::setOtaNotQuote,
             onOpenPacks = onOpenLanguageManager,
+            onSaveModern = { id, token, word, everywhere -> text.saveOtaReading(id, token, word, everywhere, OtaLayer.MODERN) },
+            onStacked = text::setOtaStacked,
+            lookup = text::otaMeaning,
           )
         },
+      otaStacked = otaStacked,
+      otaFontScale = otaFontScale,
     )
   }
 }

@@ -183,6 +183,12 @@ class OttomanLatinLayerTest {
     rule.onNodeWithTag(tag, useUnmergedTree = true).performTouchInput { click(Offset(box.center.x, box.center.y)) }
   }
 
+  /** Taps word [char] of the Latin text, then "Correct the reading" on its meaning card. */
+  private fun correctLatin(char: Int) {
+    tapLatin(char)
+    rule.onNodeWithTag("ota-card-fix").performClick()
+  }
+
   /** The pane text of the shown layer: the Latin and modern layers have their own tags. */
   private fun shownText(target: OtaLayer): String? {
     val tag = if (target == OtaLayer.MODERN) "pane-modern-${id()}" else "pane-latin-${id()}"
@@ -263,11 +269,13 @@ class OttomanLatinLayerTest {
   }
 
   @Test
-  fun tapOpensReadingSheetThatSavesEverywhereOrHere() {
+  fun tapOpensMeaningCardWhoseReadingSheetSavesEverywhereOrHere() {
     val saved = ArrayList<List<Any>>()
     show(ready(), OttomanReadingActions(onSaveReading = { id, token, text, everywhere -> saved += listOf(id, token, text, everywhere) }))
     // "kitâb" starts at character 3.
     tapLatin(4)
+    rule.onNodeWithTag("ota-meaning-card").assertIsDisplayed()
+    rule.onNodeWithTag("ota-card-fix").performClick()
     rule.onNodeWithTag("ota-fix-sheet").assertIsDisplayed()
     rule.onNodeWithTag("ota-fix-option-1").performClick()
     rule.onNodeWithTag("ota-fix-everywhere").performClick()
@@ -276,7 +284,7 @@ class OttomanLatinLayerTest {
     rule.waitForIdle()
     assertEquals(listOf(listOf<Any>(id(), 1, "kütüb", true)), saved)
 
-    tapLatin(10)
+    correctLatin(10)
     rule.onNodeWithTag("ota-fix-field").performTextReplacement("güzeldir")
     rule.onNodeWithTag("ota-fix-save").performClick()
     rule.waitForIdle()
@@ -288,7 +296,7 @@ class OttomanLatinLayerTest {
     show(ready())
     // "Bu" opens the sentence; the field holds the word as read, "bu", so "Everywhere" does not
     // carry the capital into other sentences.
-    tapLatin(0)
+    correctLatin(0)
     val field =
       rule.onNodeWithTag("ota-fix-field").fetchSemanticsNode().config.getOrNull(SemanticsProperties.EditableText)?.text
     assertEquals("bu", field)

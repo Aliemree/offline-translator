@@ -11,6 +11,7 @@ import dev.davidv.translator.library.ottoman.AppLanguages
 import dev.davidv.translator.library.ottoman.OtaLayer
 import dev.davidv.translator.library.ottoman.OtaSpanIndex
 import dev.davidv.translator.library.ottoman.OttomanPane
+import dev.davidv.translator.library.ottoman.OttomanPreferences
 import dev.davidv.translator.library.ottoman.OttomanSegmentView
 import dev.davidv.translator.library.text.FailureReason
 import dev.davidv.translator.library.text.LanguageCodes
@@ -39,6 +40,7 @@ import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import uniffi.bindings.LexEntryView
 import uniffi.bindings.OtaLevel
 import uniffi.bindings.QuoteKind
 
@@ -91,6 +93,7 @@ class BookTextViewModel(
   private val enqueueOttomanOcrPack: () -> Unit = {},
   private val quoteKind: (String) -> QuoteKind = { QuoteKind.NONE },
   private val ottoman: OttomanPane? = null,
+  private val ottomanPreferences: OttomanPreferences? = null,
 ) : ViewModel() {
   /** Why the language phase stopped without a usable language. */
   private sealed interface LanguageProblem {
@@ -124,6 +127,16 @@ class BookTextViewModel(
 
   /** The layer the pane shows for an Ottoman book; stored per book. */
   val otaLayer: StateFlow<OtaLayer> = _otaLayer.asStateFlow()
+
+  private val _otaStacked = MutableStateFlow(false)
+
+  /** True when the pane shows every Ottoman sentence in its three layers one under another. */
+  val otaStacked: StateFlow<Boolean> = _otaStacked.asStateFlow()
+
+  private val _otaFontScale = MutableStateFlow(OttomanPreferences.DEFAULT_FONT_SCALE)
+
+  /** How much larger than body text Arabic-script text is drawn (Settings > Ottoman Turkish). */
+  val otaFontScale: StateFlow<Float> = _otaFontScale.asStateFlow()
 
   /** The sentences and window each kept Ottoman page was prepared from, for saving corrections. */
   private val otaPrepared =
@@ -196,7 +209,13 @@ class BookTextViewModel(
             Log.w(TAG, "Ottoman layer could not be read", e)
             null
           }
-        _otaLayer.value = OtaLayer.of(stored)
+        val prefs = ottomanPreferences?.let { p -> withContext(ioDispatcher) { Triple(p.defaultLayer, p.stacked, p.fontScale) } }
+        // A book the user has not set a layer for opens in the default layer of the settings.
+        _otaLayer.value = if (stored == null && prefs != null) prefs.first else OtaLayer.of(stored)
+        if (prefs != null) {
+          _otaStacked.value = prefs.second
+          _otaFontScale.value = prefs.third
+        }
       }
       // A lexicon pack installed or removed changes every reading: kept pages are read again.
       viewModelScope.launch {
@@ -306,24 +325,58 @@ class BookTextViewModel(
   }
 
   /**
-   * Saves the user's [text] for word [token] of sentence [segmentId] in the shown layer (`LATN`
-   * when the original is shown), only here or [everywhere], and reads the kept pages again so
-   * every page that has the word shows the new reading.
+   * Shows every Ottoman sentence in its three layers one under another, or one layer at a time;
+   * the choice holds for every book.
+   */
+  fun setOtaStacked(stacked: Boolean) {
+    _otaStacked.value = stacked
+    val prefs = ottomanPreferences ?: return
+    viewModelScope.launch { withContext(ioDispatcher) { prefs.stacked = stacked } }
+  }
+
+  /**
+   * The lexicon records of word [token] of sentence [segmentId], for the meaning card: those of
+   * the word as written, else those of the stem its chosen reading split off. Empty when the word
+   * is not in the lexicon or no lexicon pack is installed.
+   */
+  suspend fun otaMeaning(
+    segmentId: String,
+    token: Int,
+  ): List<LexEntryView> {
+    val pane = ottoman ?: return emptyList()
+    val word = otaSentence(segmentId)?.tokens?.getOrNull(token) ?: return emptyList()
+    val stem = word.latin.getOrNull(word.chosen.toInt())?.stem
+    return try {
+      pane.lookup(word.form, stem)
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      Log.w(TAG, "Lexicon lookup failed", e)
+      emptyList()
+    }
+  }
+
+  /**
+   * Saves the user's [text] for word [token] of sentence [segmentId] in [layer] (by default the
+   * shown layer, `LATN` when the original is shown), only here or [everywhere], and reads the kept
+   * pages again so every page that has the word shows the new reading.
    */
   fun saveOtaReading(
     segmentId: String,
     token: Int,
     text: String,
     everywhere: Boolean,
+    layer: OtaLayer? = null,
   ) {
     val pane = ottoman ?: return
     val (segment, window) = otaSegment(segmentId) ?: return
     val sentence = otaSentence(segmentId) ?: return
     val word = sentence.tokens.getOrNull(token) ?: return
-    val layer = if (_otaLayer.value == OtaLayer.MODERN) OtaLayer.MODERN else OtaLayer.LATN
+    val target = layer ?: _otaLayer.value
+    val saveLayer = if (target == OtaLayer.MODERN) OtaLayer.MODERN else OtaLayer.LATN
     viewModelScope.launch {
       try {
-        pane.saveReading(segment, window, word, layer, text, everywhere)
+        pane.saveReading(segment, window, word, saveLayer, text, everywhere)
       } catch (e: CancellationException) {
         throw e
       } catch (e: Exception) {

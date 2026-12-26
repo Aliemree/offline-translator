@@ -98,7 +98,8 @@ internal fun latinLayerText(sentence: OtaSentence): LatinLayerText {
  * letter width in amber; a guessed word gets a raised "?" badge and an unreadable word a raised
  * "!" badge in red, so neither is read as the text's punctuation. Every word is a link: tapping
  * it runs [onWord] with its token index, which opens the reading options. A screen reader hears
- * each marked word followed by its label.
+ * each marked word followed by its label. The word of token [highlightToken] is drawn in
+ * [highlightStyle].
  */
 @Composable
 fun OttomanLatinText(
@@ -106,6 +107,8 @@ fun OttomanLatinText(
   onWord: (Int) -> Unit,
   modifier: Modifier = Modifier,
   color: Color = Color.Unspecified,
+  highlightToken: Int? = null,
+  highlightStyle: SpanStyle? = null,
 ) {
   val checkLabel = stringResource(R.string.ota_mark_check)
   val guessLabel = stringResource(R.string.ota_mark_guess)
@@ -135,7 +138,7 @@ fun OttomanLatinText(
       }
     }
   val annotated =
-    remember(shown, badgeText) {
+    remember(shown, badgeText, highlightToken, highlightStyle) {
       buildAnnotatedString {
         append(shown.text)
         // The reading is Turkish: TalkBack, line breaking and hyphenation use Turkish whatever the
@@ -143,6 +146,7 @@ fun OttomanLatinText(
         addStyle(SpanStyle(localeList = TURKISH), 0, shown.text.length)
         for (word in shown.words) {
           addLink(LinkAnnotation.Clickable("ota-word-${word.token}") { wordAction(word.token) }, word.start, word.end)
+          if (word.token == highlightToken && highlightStyle != null) addStyle(highlightStyle, word.start, word.end)
           word.symbolAt?.let {
             addStyle(SpanStyle(color = badgeText, fontWeight = FontWeight.Bold, baselineShift = BaselineShift.Superscript), it, it + 1)
           }

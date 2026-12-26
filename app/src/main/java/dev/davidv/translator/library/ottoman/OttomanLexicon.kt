@@ -1,6 +1,7 @@
 package dev.davidv.translator.library.ottoman
 
 import android.util.Log
+import uniffi.bindings.LexEntryView
 import uniffi.bindings.OcrWordSpan
 import uniffi.bindings.OtaEngine
 import uniffi.bindings.OtaException
@@ -84,6 +85,8 @@ class OttomanLexicon(
     override fun setUserLexicon(entries: List<UserLexEntry>) = engine.setUserLexicon(entries)
 
     override val lexiconVersion: String = engine.lexiconVersion()
+
+    override fun lookup(form: String): List<LexEntryView> = engine.lookup(form)
   }
 
   private companion object {

@@ -3,6 +3,7 @@ package dev.davidv.translator.library.ottoman.ui
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -32,7 +33,12 @@ import dev.davidv.translator.R
 import dev.davidv.translator.library.ottoman.OtaWordMark
 import uniffi.bindings.WordLevel
 
-/** Ottoman text is drawn this much larger than body text, since Arabic script reads small. */
+/**
+ * How much larger than body text Ottoman text is drawn, since Arabic script reads small; the
+ * reader provides the user's choice (Settings > Ottoman Turkish), 1.15 by default.
+ */
+val LocalOttomanScale = compositionLocalOf { OTTOMAN_SCALE }
+
 private const val OTTOMAN_SCALE = 1.15f
 
 /** Line height of Ottoman text as a multiple of its size, room for dots and vowel marks above and below. */
@@ -93,11 +99,27 @@ internal fun markedText(
 }
 
 /**
- * One Ottoman sentence in Arabic script, read right to left, at 1.15 times body size with a 1.6
+ * Where [range] of the original text stands in [shown], which carries a mark symbol after each
+ * marked word; null when the range is outside the text.
+ */
+internal fun shownRange(
+  shown: MarkedText,
+  marks: List<OtaWordMark>,
+  range: IntRange,
+): IntRange? {
+  if (range.first < 0 || range.isEmpty()) return null
+  val before = shown.kept.count { marks[it].end <= range.first }
+  val start = range.first + before
+  val end = range.last + before
+  return if (end < shown.text.length) start..end else null
+}
+
+/**
+ * One Ottoman sentence in Arabic script, read right to left, at [LocalOttomanScale] times body size with a 1.6
  * line height and an Arabic locale for shaping. A `CHECK` word is underlined in amber and followed
  * by a raised "?" badge; an `UNREADABLE` word is framed by a dashed red border and followed by a
  * raised "!" badge. Screen readers hear each marked word followed by its label ("kontrol et",
- * "okunamadı").
+ * "okunamadı"). [highlight], a range of [text], is drawn in [highlightStyle].
  */
 @Composable
 fun OttomanText(
@@ -105,6 +127,8 @@ fun OttomanText(
   marks: List<OtaWordMark>,
   modifier: Modifier = Modifier,
   color: Color = Color.Unspecified,
+  highlight: IntRange? = null,
+  highlightStyle: SpanStyle? = null,
 ) {
   val colors = marks.map { markColor(it.level) }
   val badgeText = MaterialTheme.colorScheme.surface
@@ -116,9 +140,12 @@ fun OttomanText(
       markedText(text, marks) { level -> " (" + (if (level == WordLevel.UNREADABLE) unreadableLabel else checkLabel) + ")" }.text
     }
   val annotated =
-    remember(shown, colors, badgeText) {
+    remember(shown, colors, badgeText, highlight, highlightStyle) {
       buildAnnotatedString {
         withStyle(SpanStyle(localeList = LocaleList("ar"))) { append(shown.text) }
+        if (highlight != null && highlightStyle != null) {
+          shownRange(shown, marks, highlight)?.let { addStyle(highlightStyle, it.first, it.last + 1) }
+        }
         shown.symbolAt.forEachIndexed { i, at ->
           // Only a marked word carries a badge symbol.
           if (colors[shown.kept[i]] == null) return@forEachIndexed
@@ -132,7 +159,7 @@ fun OttomanText(
     }
   var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
   val base = MaterialTheme.typography.bodyLarge
-  val size = base.fontSize * OTTOMAN_SCALE
+  val size = base.fontSize * LocalOttomanScale.current
   Text(
     annotated,
     color = color,

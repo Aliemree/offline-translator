@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -35,6 +36,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -44,6 +47,7 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconToggleButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -52,6 +56,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -91,7 +96,6 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.buildAnnotatedString
-import androidx.compose.ui.text.intl.LocaleList
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextDirection
@@ -105,12 +109,18 @@ import dev.davidv.translator.errors.UserError
 import dev.davidv.translator.library.ottoman.AppLanguages
 import dev.davidv.translator.library.ottoman.OtaLayer
 import dev.davidv.translator.library.ottoman.OttomanPacks
+import dev.davidv.translator.library.ottoman.OttomanPreferences
 import dev.davidv.translator.library.ottoman.ui.LayerSelector
+import dev.davidv.translator.library.ottoman.ui.LocalOttomanScale
+import dev.davidv.translator.library.ottoman.ui.MeaningCard
 import dev.davidv.translator.library.ottoman.ui.OttomanLatinText
+import dev.davidv.translator.library.ottoman.ui.OttomanModernText
 import dev.davidv.translator.library.ottoman.ui.OttomanPackCard
 import dev.davidv.translator.library.ottoman.ui.OttomanPageSummary
 import dev.davidv.translator.library.ottoman.ui.OttomanText
 import dev.davidv.translator.library.ottoman.ui.ReadingFixSheet
+import dev.davidv.translator.library.ottoman.ui.StackedLayersView
+import dev.davidv.translator.library.ottoman.ui.layerWord
 import dev.davidv.translator.library.text.FailureReason
 import dev.davidv.translator.library.text.MissingPackKind
 import dev.davidv.translator.library.translate.FailedStep
@@ -127,6 +137,8 @@ import dev.davidv.translator.ui.components.FittingAlertDialog
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
+import uniffi.bindings.LexEntryView
+import uniffi.bindings.OtaToken
 import uniffi.bindings.QuoteKind
 import java.util.Locale
 
@@ -205,7 +217,12 @@ private fun Modifier.touchTarget(): Modifier = sizeIn(minWidth = MIN_TOUCH_TARGE
  * because of that choice says so and offers [onReadFromImage], which undoes it; one shown for any
  * other reason is called unreliable. A page the user asked to recognize again while its layer
  * passed the gate offers [onReadFromLayer], which goes back to that layer. An Arabic or Persian
- * quotation is labelled as such.
+ * quotation is labelled as such. Arabic-script text is drawn [otaFontScale] times body size.
+ *
+ * The present-day layer marks each sentence as a word-simplification draft and dots the words it
+ * changed. Tapping a word of the Latin or present-day layer opens its meaning card, which leads to
+ * correcting the reading or changing the present-day word. With [otaStacked] (the "≡" button next
+ * to the layer selector) every sentence shows its three layers one under another.
  */
 @Composable
 fun TranslationPane(
@@ -244,6 +261,8 @@ fun TranslationPane(
   onReadFromLayer: () -> Unit = {},
   otaLayer: OtaLayer? = null,
   otaActions: OttomanReadingActions = OttomanReadingActions(),
+  otaStacked: Boolean = false,
+  otaFontScale: Float = OttomanPreferences.DEFAULT_FONT_SCALE,
 ) {
   val userScroll by rememberUpdatedState(onUserScroll)
   val ownScrolls = remember { OwnScrolls() }
@@ -278,29 +297,32 @@ fun TranslationPane(
       )
     }
     Box(Modifier.weight(1f).fillMaxWidth().onUserDrag { userScroll() }) {
-      PaneContent(
-        state,
-        panePage,
-        selectedId,
-        onSelect,
-        onRetry,
-        onDownloadPack,
-        onDownloadOcrPack,
-        onDownloadQualityPack,
-        onChooseLanguage,
-        languageName,
-        packDownload,
-        packActions,
-        highlightedSegmentId,
-        pairs,
-        PaneNarration(narratedId, narrationPreparing, follow),
-        PaneScrolls(ownScrolls) { userScroll() },
-        onReadWithoutTranslation,
-        onStayOnPage,
-        OttomanLayerActions(onUseTextLayer, onReadFromImage, onReadFromLayer),
-        otaLayer,
-        otaActions,
-      )
+      CompositionLocalProvider(LocalOttomanScale provides OttomanPreferences.clampScale(otaFontScale)) {
+        PaneContent(
+          state,
+          panePage,
+          selectedId,
+          onSelect,
+          onRetry,
+          onDownloadPack,
+          onDownloadOcrPack,
+          onDownloadQualityPack,
+          onChooseLanguage,
+          languageName,
+          packDownload,
+          packActions,
+          highlightedSegmentId,
+          pairs,
+          PaneNarration(narratedId, narrationPreparing, follow),
+          PaneScrolls(ownScrolls) { userScroll() },
+          onReadWithoutTranslation,
+          onStayOnPage,
+          OttomanLayerActions(onUseTextLayer, onReadFromImage, onReadFromLayer),
+          otaLayer,
+          otaActions,
+          otaStacked,
+        )
+      }
     }
     HorizontalDivider()
     PaneNavigation(panePage, readerPage, pageCount, onShowPage, onSync, onPageLabelClick)
@@ -330,8 +352,11 @@ private fun PaneContent(
   layerActions: OttomanLayerActions,
   otaLayer: OtaLayer?,
   otaActions: OttomanReadingActions,
+  otaStacked: Boolean,
 ) {
-  var fixTarget by remember { mutableStateOf<Pair<String, Int>?>(null) }
+  // The word whose meaning card is open, and the word and layer being corrected.
+  var cardTarget by remember { mutableStateOf<Pair<String, Int>?>(null) }
+  var fixTarget by remember { mutableStateOf<OtaFixTarget?>(null) }
   val list =
     SentenceListActions(
       selectedId,
@@ -342,7 +367,7 @@ private fun PaneContent(
       narration,
       scrolls,
       otaLayer,
-      onOtaWord = { id, token -> fixTarget = id to token },
+      onOtaWord = { id, token -> cardTarget = id to token },
       onOtaNotQuote = otaActions.onNotQuote,
     )
   when (state) {
@@ -392,8 +417,14 @@ private fun PaneContent(
             ota != null && otaLayer != null -> {
               {
                 Column(Modifier.fillMaxWidth()) {
-                  LayerSelector(otaLayer, otaActions.onSelectLayer, Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
-                  if (otaLayer != OtaLayer.ORIG) {
+                  Row(
+                    Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                  ) {
+                    LayerSelector(otaLayer, otaActions.onSelectLayer, Modifier.weight(1f))
+                    StackedToggle(otaStacked, otaActions.onStacked)
+                  }
+                  if (otaStacked || otaLayer != OtaLayer.ORIG) {
                     OttomanPackCard(
                       state = ota.lexicon,
                       released = ota.lexiconReleased,
@@ -413,18 +444,51 @@ private fun PaneContent(
             }
             else -> null
           }
-        SegmentList(state.segments, state.translating, panePage, list, Modifier.weight(1f).testTag("pane-ready"), header)
+        if (otaStacked && ota != null && otaLayer != null) {
+          key(panePage) {
+            StackedLayersView(
+              state.segments,
+              onWordTap = { id, token -> cardTarget = id to token },
+              modifier = Modifier.weight(1f).testTag("pane-ready"),
+              header = header,
+            )
+          }
+        } else {
+          SegmentList(state.segments, state.translating, panePage, list, Modifier.weight(1f).testTag("pane-ready"), header)
+        }
+        cardTarget?.let { (id, token) ->
+          val segment = state.segments.firstOrNull { it.id == id }
+          val sentence = segment?.ota?.layers
+          val word = sentence?.tokens?.getOrNull(token)
+          if (segment == null || sentence == null || word == null) {
+            cardTarget = null
+            return@let
+          }
+          var entries by remember(id, token) { mutableStateOf<List<LexEntryView>?>(null) }
+          LaunchedEffect(id, token) { entries = otaActions.lookup(id, token) }
+          val found = entries ?: return@let
+          MeaningCard(
+            form = word.latin.getOrNull(word.chosen.toInt())?.text ?: layerWord(sentence, token, modern = false),
+            original = otaOriginalWord(segment.ota.original, word),
+            entries = found,
+            onFixReading = {
+              cardTarget = null
+              fixTarget = OtaFixTarget(id, token, modern = false)
+            },
+            onChangeModern = {
+              cardTarget = null
+              fixTarget = OtaFixTarget(id, token, modern = true)
+            },
+            onDismiss = { cardTarget = null },
+          )
+        }
         val target = fixTarget
-        val fixSegment = target?.let { (id, _) -> state.segments.firstOrNull { it.id == id } }
+        val fixSegment = target?.let { t -> state.segments.firstOrNull { it.id == t.segmentId } }
         val fixSentence = fixSegment?.ota?.layers
-        val fixToken = target?.let { fixSentence?.tokens?.getOrNull(it.second) }
+        val fixToken = target?.let { fixSentence?.tokens?.getOrNull(it.token) }
         if (target != null && fixSegment != null && fixSentence != null && fixToken != null) {
-          val original =
-            fixSegment.ota.original.let { text ->
-              val start = fixToken.srcStart.toInt().coerceIn(0, text.length)
-              text.substring(start, fixToken.srcEnd.toInt().coerceIn(start, text.length))
-            }
-          val modern = otaLayer == OtaLayer.MODERN
+          val original = otaOriginalWord(fixSegment.ota.original, fixToken)
+          val modern = target.modern
           // The field starts from the word as the engine read it, not as the sentence shows it: the
           // first word of a sentence is shown with a capital, and a reading saved "everywhere"
           // must not carry that capital to the middle of other sentences.
@@ -448,14 +512,18 @@ private fun PaneContent(
             options = if (modern) emptyList() else fixToken.latin.map { it.text }.distinct(),
             onSave = { fix ->
               fixTarget = null
-              otaActions.onSaveReading(target.first, target.second, fix.text, fix.everywhere)
+              if (modern) {
+                otaActions.onSaveModern(target.segmentId, target.token, fix.text, fix.everywhere)
+              } else {
+                otaActions.onSaveReading(target.segmentId, target.token, fix.text, fix.everywhere)
+              }
             },
             onDismiss = { fixTarget = null },
             onNotQuote =
               if (fixSentence.quote != QuoteKind.NONE) {
                 {
                   fixTarget = null
-                  otaActions.onNotQuote(target.first)
+                  otaActions.onNotQuote(target.segmentId)
                 }
               } else {
                 null
@@ -707,7 +775,49 @@ class OttomanReadingActions(
   val onSaveReading: (segmentId: String, token: Int, text: String, everywhere: Boolean) -> Unit = { _, _, _, _ -> },
   val onNotQuote: (segmentId: String) -> Unit = {},
   val onOpenPacks: () -> Unit = {},
+  val onSaveModern: (segmentId: String, token: Int, text: String, everywhere: Boolean) -> Unit = { _, _, _, _ -> },
+  val onStacked: (Boolean) -> Unit = {},
+  val lookup: suspend (segmentId: String, token: Int) -> List<LexEntryView> = { _, _ -> emptyList() },
 )
+
+/** A word being corrected: in the present-day layer when [modern], else its Latin reading. */
+private data class OtaFixTarget(
+  val segmentId: String,
+  val token: Int,
+  val modern: Boolean,
+)
+
+/** The written word of [token] in the sentence's Ottoman [original]. */
+private fun otaOriginalWord(
+  original: String,
+  token: OtaToken,
+): String {
+  val start = token.srcStart.toInt().coerceIn(0, original.length)
+  return original.substring(start, token.srcEnd.toInt().coerceIn(start, original.length))
+}
+
+/**
+ * The "≡" button beside the layer selector: shows every sentence in its three layers one under
+ * another, or one layer again. A screen reader hears "Show layers one under another" and whether
+ * it is on.
+ */
+@Composable
+private fun StackedToggle(
+  stacked: Boolean,
+  onStacked: (Boolean) -> Unit,
+) {
+  IconToggleButton(
+    checked = stacked,
+    onCheckedChange = onStacked,
+    modifier = Modifier.padding(start = 4.dp).size(48.dp).testTag("ota-stacked-toggle"),
+  ) {
+    Icon(
+      Icons.Default.Menu,
+      contentDescription = stringResource(R.string.ota_stacked),
+      tint = if (stacked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+  }
+}
 
 /**
  * The scrolls of the sentence list: the pane's own ([own]) and the report of any other one
@@ -1112,12 +1222,12 @@ private fun SegmentRow(
             color = content,
           )
         } else if (layers != null && layer == OtaLayer.MODERN) {
-          Text(
-            layers.modern,
+          OttomanModernText(
+            layers,
+            onWord = { token -> actions.onOtaWord(segment.id, token) },
+            modifier = Modifier.fillMaxWidth(),
             color = content,
-            // Turkish text: TalkBack and hyphenation use Turkish whatever the app's language.
-            style = MaterialTheme.typography.bodyLarge.copy(textDirection = TextDirection.Ltr, localeList = LocaleList("tr")),
-            modifier = Modifier.fillMaxWidth().testTag("pane-modern-${segment.id}"),
+            textModifier = Modifier.testTag("pane-modern-${segment.id}"),
           )
         }
         val shownBelow = layers != null && (layer == OtaLayer.LATN || layer == OtaLayer.MODERN)

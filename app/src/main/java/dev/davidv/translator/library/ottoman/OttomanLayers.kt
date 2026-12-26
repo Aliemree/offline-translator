@@ -7,6 +7,7 @@ import dev.davidv.translator.library.translate.TranslationStatus
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import uniffi.bindings.LexEntryView
 import uniffi.bindings.OcrWordSpan
 import uniffi.bindings.OtaSentence
 import uniffi.bindings.QuoteKind
@@ -29,6 +30,9 @@ interface OtaSentences {
   fun setUserLexicon(entries: List<UserLexEntry>)
 
   val lexiconVersion: String
+
+  /** The lexicon records of the word written [form]; empty when the word is not in the lexicon. */
+  fun lookup(form: String): List<LexEntryView> = emptyList()
 }
 
 /**

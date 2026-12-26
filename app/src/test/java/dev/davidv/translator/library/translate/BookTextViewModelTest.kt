@@ -16,6 +16,7 @@ import dev.davidv.translator.library.ottoman.OtaPageLayers
 import dev.davidv.translator.library.ottoman.OtaSegmentView
 import dev.davidv.translator.library.ottoman.OtaWordMark
 import dev.davidv.translator.library.ottoman.OttomanPane
+import dev.davidv.translator.library.ottoman.OttomanPreferences
 import dev.davidv.translator.library.ottoman.OttomanTextGate
 import dev.davidv.translator.library.reader.PdfRect
 import dev.davidv.translator.library.text.FailureReason
@@ -55,6 +56,9 @@ import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
+import uniffi.bindings.LexEntryView
+import uniffi.bindings.Origin
+import uniffi.bindings.OtaCandidate
 import uniffi.bindings.OtaLevel
 import uniffi.bindings.OtaSentence
 import uniffi.bindings.OtaSource
@@ -245,6 +249,7 @@ class BookTextViewModelTest {
     saved: SavedStateHandle = SavedStateHandle(),
     initialPage: Int = 0,
     ottoman: OttomanPane? = null,
+    ottomanPreferences: OttomanPreferences? = null,
   ): BookTextViewModel {
     val store = ViewModelStore().also { stores += it }
     val factory =
@@ -272,6 +277,7 @@ class BookTextViewModelTest {
             enqueueOttomanOcrPack = { ottomanOcrEnqueued++ },
             quoteKind = { text -> if (text.startsWith("الحمد")) QuoteKind.ARABIC else QuoteKind.NONE },
             ottoman = ottoman,
+            ottomanPreferences = ottomanPreferences,
           ) as T
       }
     return ViewModelProvider(store, factory)[BookTextViewModel::class.java]
@@ -964,7 +970,11 @@ class BookTextViewModelTest {
     var state = LexiconState.INSTALLED
     var layerCalls = 0
     val saved = ArrayList<Triple<String, String, Boolean>>()
+    val savedLayers = ArrayList<OtaLayer>()
     val quotesOff = ArrayList<String>()
+    var candidates = emptyList<OtaCandidate>()
+    val lookups = ArrayList<Pair<String, String?>>()
+    var records = emptyList<LexEntryView>()
     val events = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
 
     override suspend fun layers(
@@ -976,7 +986,7 @@ class BookTextViewModelTest {
       val sentences =
         views.mapIndexed { i, view ->
           view?.let {
-            val token = OtaToken(0u, 0u, 2u, "بو", emptyList(), 0u, OtaSource.RULE, OtaLevel.GUESS, WordLevel.OK)
+            val token = OtaToken(0u, 0u, 2u, "بو", candidates, 0u, OtaSource.RULE, OtaLevel.GUESS, WordLevel.OK)
             OtaSentence(listOf(token), "latin $i", listOf(TextRange(0u, 0u, 5u)), "modern $i", emptyList(), emptyList(), view.quote)
           }
         }
@@ -992,6 +1002,15 @@ class BookTextViewModelTest {
       everywhere: Boolean,
     ) {
       saved += Triple(segment.id, text, everywhere)
+      savedLayers += layer
+    }
+
+    override suspend fun lookup(
+      form: String,
+      stem: String?,
+    ): List<LexEntryView> {
+      lookups += form to stem
+      return records
     }
 
     override suspend fun setQuoteOff(
@@ -1034,6 +1053,90 @@ class BookTextViewModelTest {
 
     val again = viewModel(saved = SavedStateHandle(), ottoman = FakeOttomanPane())
     awaitUntil { again.otaLayer.value == OtaLayer.MODERN }
+  }
+
+  private fun ottomanPrefs(): OttomanPreferences {
+    val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+    val shared = context.getSharedPreferences("vm-ota-prefs", android.content.Context.MODE_PRIVATE)
+    shared.edit().clear().commit()
+    return OttomanPreferences(shared)
+  }
+
+  @Test
+  fun bookWithoutAStoredLayerOpensInTheSettingsChoices() {
+    access.detected = BookLanguage("ota", false)
+    storePaneShown()
+    access.pages[0] = ottomanOcrPage(0)
+    val prefs = ottomanPrefs()
+    prefs.defaultLayer = OtaLayer.MODERN
+    prefs.stacked = true
+    prefs.fontScale = 1.4f
+    val vm = viewModel(ottoman = FakeOttomanPane(), ottomanPreferences = prefs)
+
+    awaitUntil { vm.otaLayer.value == OtaLayer.MODERN && vm.otaStacked.value }
+    assertEquals(1.4f, vm.otaFontScale.value, 0.0001f)
+
+    // The layer chosen for the book beats the settings' default.
+    vm.setOtaLayer(OtaLayer.ORIG)
+    awaitUntil { runBlocking { db.bookSettingsDao().get(BOOK)?.otaLayer } == "ORIG" }
+    val again = viewModel(saved = SavedStateHandle(), ottoman = FakeOttomanPane(), ottomanPreferences = prefs)
+    awaitUntil { again.otaLayer.value == OtaLayer.ORIG }
+  }
+
+  @Test
+  fun stackedChoiceIsKeptForEveryBook() {
+    access.detected = BookLanguage("ota", false)
+    storePaneShown()
+    access.pages[0] = ottomanOcrPage(0)
+    val prefs = ottomanPrefs()
+    val vm = viewModel(ottoman = FakeOttomanPane(), ottomanPreferences = prefs)
+    vm.awaitReady(0)
+
+    vm.setOtaStacked(true)
+
+    assertTrue(vm.otaStacked.value)
+    awaitUntil { prefs.stacked }
+  }
+
+  @Test
+  fun meaningCardAsksForTheWrittenWordAndTheStemOfItsReading() {
+    access.detected = BookLanguage("ota", false)
+    storePaneShown()
+    access.pages[0] = ottomanOcrPage(0)
+    val pane = FakeOttomanPane()
+    pane.candidates = listOf(OtaCandidate("bunlar", 1f, "بون", listOf("لر"), 7u))
+    val entry = LexEntryView(listOf("bun"), emptyList(), Origin.TR, "", listOf("Vikisözlük"), false)
+    pane.records = listOf(entry)
+    val vm = viewModel(ottoman = pane)
+    val id = vm.awaitReady(0).segments[0].id
+
+    val found = runBlocking { vm.otaMeaning(id, 0) }
+
+    assertEquals(listOf(entry), found)
+    assertEquals(listOf("بو" to "بون"), pane.lookups)
+    // A token the sentence does not have asks nothing.
+    assertTrue(runBlocking { vm.otaMeaning(id, 5) }.isEmpty())
+    assertEquals(1, pane.lookups.size)
+  }
+
+  @Test
+  fun changedEquivalentIsSavedInTheModernLayerWhateverLayerIsShown() {
+    access.detected = BookLanguage("ota", false)
+    storePaneShown()
+    access.pages[0] = ottomanOcrPage(0)
+    val pane = FakeOttomanPane()
+    val vm = viewModel(ottoman = pane)
+    val id = vm.awaitReady(0).segments[0].id
+    assertEquals(OtaLayer.LATN, vm.otaLayer.value)
+
+    vm.saveOtaReading(id, 0, "kitap", everywhere = false, layer = OtaLayer.MODERN)
+    // A saved word reads the page again; the next word is corrected on the page read anew.
+    awaitUntil { pane.savedLayers.size == 1 && pane.layerCalls >= 2 }
+    vm.awaitReady(0)
+    vm.saveOtaReading(id, 0, "bu", everywhere = false)
+    awaitUntil { pane.savedLayers.size == 2 }
+
+    assertEquals(listOf(OtaLayer.MODERN, OtaLayer.LATN), pane.savedLayers)
   }
 
   @Test

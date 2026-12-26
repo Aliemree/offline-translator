@@ -8,6 +8,7 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.withContext
+import uniffi.bindings.LexEntryView
 import uniffi.bindings.OtaToken
 
 /** The Latin layer and the user's corrections as one book's pane uses them. */
@@ -46,6 +47,15 @@ interface OttomanPane {
 
   /** Emits when the lexicon pack was installed or removed; kept pages must be read again. */
   val changes: Flow<Unit>
+
+  /**
+   * The lexicon records of the word written [form], or, when it has none, of its [stem] (the
+   * word without the suffixes the reading split off); empty when neither is in the lexicon.
+   */
+  suspend fun lookup(
+    form: String,
+    stem: String?,
+  ): List<LexEntryView> = emptyList()
 }
 
 /**
@@ -99,4 +109,22 @@ class BookOttomanPane(
   override val lexiconReleased: Boolean get() = OttomanPacks.lexiconReleased()
 
   override val changes: Flow<Unit> get() = lexiconChanges.changes
+
+  override suspend fun lookup(
+    form: String,
+    stem: String?,
+  ): List<LexEntryView> =
+    withContext(Dispatchers.Default) {
+      lexicon.engine()?.lookupWord(form, stem).orEmpty()
+    }
 }
+
+/**
+ * The records of the word written [form], or, when it has none, of its [stem]: a suffixed word
+ * such as کتابلر is not a headword, but the stem its reading split off is. Empty when neither is
+ * in the lexicon.
+ */
+internal fun OtaSentences.lookupWord(
+  form: String,
+  stem: String?,
+): List<LexEntryView> = lookup(form).ifEmpty { stem?.takeIf { it.isNotBlank() && it != form }?.let(::lookup).orEmpty() }

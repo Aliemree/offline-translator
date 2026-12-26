@@ -119,6 +119,7 @@ import dev.davidv.translator.languageNameComparator
 import dev.davidv.translator.library.narration.NarrationExitChoice
 import dev.davidv.translator.library.narration.NarrationPreferences
 import dev.davidv.translator.library.narration.ui.VoiceSettingsRoute
+import dev.davidv.translator.library.ottoman.ui.OttomanSettingsCard
 import dev.davidv.translator.library.scan.lexicon.UserLexicon
 import dev.davidv.translator.localizedName
 import dev.davidv.translator.singleScript
@@ -1448,6 +1449,8 @@ fun SettingsScreen(
       StorageCard(onOpen = onStorage)
 
       HandwritingDataCard()
+
+      OttomanSettingsCard()
 
       AboutCard(
         onHowToUse = onHowToUse,
