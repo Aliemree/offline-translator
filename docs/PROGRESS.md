@@ -1125,6 +1125,21 @@ Bozuk sayfaların %100'ü OCR'a gitti (hedef ≥ %90); sağlam sayfaların %0'ı
 
 - Bulgu (açık): Android 15 emülatörde aşırı yükte (Mac yük ortalaması 30+) uygulama bir kez kapandı: `PdfRenderer$Page.finalize() timed out after 10 seconds`. Platformun sayfa sonlandırıcısı, süren bir çizimin kilidini bekliyor; çizim 10 sn'yi aşınca süreç ölüyor. Uygulama sayfaları `use {}` ile kapatıyor; sonlandırıcının kilit beklemesi normal koşuda da görülüyor (797 ms). DECISIONS ve ROADMAP'te açık iş.
 
+## 2026-12-26 — M5–M7 Task 16 düzeltme turu 1 (Mac birim/Robolectric + emülatör 5560; cihaz değil; push yok)
+- İzinli başlangıç okumaları daraltıldı: izin yalnız okumanın yapıldığı yerde (DECISIONS Task 16 düzeltme turu 1 (1)). Daraltınca 8 ihlal yeri göründü (klasör aramaları, `open_guard`, anlatım ve Osmanlıca tercih dosyaları, geçici dosya klasörü); her biri listedeki izinli okuma oldu. `StartupMainThreadTest` 3/3 yeşil; mutasyon (anlatım tercihi izinsiz) kırmızı ("violations while the application started"). Test artık `onCreate` süzgeci kullanmaz; başlangıçta kaydedilen her ihlal sayılır.
+- İlk resim kapısı geç resim yolunda da açılır. Yeni `HeavyPageTest.readerPictureFromALateRenderLetsTextRecognitionStart`: eski kodda metin tanıma 1 010 ms bekledi (kırmızı), yeni kodda geçti.
+- Okuma konumu dil örneklemesine gider: `BookTextServicesLanguageTest` 2/2 (kayıtlı konum 7 → ilk okunan sayfa penceresi 7'yi içerir, 0'ı içermez; konum yoksa ilk sayfa 0). Mutasyon (konum yerine 0) kırmızı.
+- Dışa aktarma ekranı öne gelince tanıma durumunu yeniden okur: `ExportRecognitionPacksTest.packInstalledOutsideThisScreenIsSeenOnReturn` (mutasyon: yeniden okuma yok → kırmızı).
+- `ScanRepository.setBookLanguage` çeviri seçimini korur: `ScanRepositoryTest` 2 yeni test (mutasyon: `translate = true` → kırmızı).
+- `netstats.sh` başlık denetimi. Sahte adb ile: satırsız UID 0 bayt, geçti (`uid_row=no`); başka biçimli tablo çıkış 2 (eski betik bunu "geçti" sayıyordu); 100 bayt trafik geçmedi. 5560'ta uygulama UID'sinin satırı var (`uid_row=yes`), Task 16'nın 0 bayt sonucu geçerli.
+- Açık bırakılanlar: bulgu 4 ve 8 (Osmanlıca dışa aktarma notu, Rika notu) Osmanlıca hattının açık çalışmasında, çakışmamak için bu turda değişmedi; bulgu 2 (katalog JSON ana iş parçacığında) karar kullanıcıda, ROADMAP açık işi.
+- Testler: birim `library.*` + `StringCoverageTest` 1981/0; `detekt`, `detektHardcodedStrings` geçti; dokunulan dosyalarda ktlint 0. 5560: StartupMainThread 1, HeavyPage 9, OttomanScanEndToEnd 3, ScanHybridEndToEnd 8, ScanImagePdfEndToEnd 4 (25/25); AndroidPdfOpener 11/11. Değişiklik develop başı 64986325 üstüne yeniden uygulandı (commit d2e56b26): hedef birim testleri (74) yeşil, androidTest derlendi.
+- M6 kısa turları (5560, bu turun derlemesi; okuyucu ve başlangıç kodu commit'tekiyle aynı; `~/OkumaHane-ekranlar/m5-m7/16-m6-tur/fix1/`):
+  - Dev sayfa (Sehir Haritalari, vektör sayfa): soğuk açılış TotalTime 1 879 ms; hızlı resim 820 ms, tam resim 1 582 ms; "Sayfa çiziliyor, biraz sürebilir." göstergesi; çökme ve ANR yok (dev-01..03).
+  - Disk dolu (`fallocate`, uygulamaya 3 MB kaldı): taranmış Pinocchio soğuk açıldı, sayfa resmi geldi; dil için 3 sayfa OCR'landı (10, 21, 32), dil 8,0 sn'de bulundu (yük altında); kitaplık kapakları çizildi; çökme yok (disk-01..06). 3 MB yazmalara yetti, yazma hatası tetiklenmedi; "Depolama dolu" uyarısının kanıtı Task 13 turudur.
+  - TalkBack (adb ile açıldı, sonra kapatıldı): ana sayfada ve okuyucuda odak kutusu ilk öğede (Geri). adb dokunuşu TalkBack odağını taşımadı (Task 11'deki sınır); gezinme Tab A9'da bekliyor (tb-03..06).
+- Tab A9: bekliyor. Room değişmedi.
+
 ## 2026-12-26 — Osmanlıca Kraken tanıyıcısı, düzeltme turu 2 (Mac Rust + Mac birim + emülatör 5556; cihaz değil; Tab A9 bekliyor; push yok)
 - İnceleme turu 3'ün engelleyici bulguları kapandı. Ayrıntı DECISIONS 2026-12-26 "Kraken … düzeltme turu 2".
 - Satır kaybı yok: düşük satırın kelimeleri "okunamadı" işaretiyle metinde kalır, işaretli kelime sayısına girer.

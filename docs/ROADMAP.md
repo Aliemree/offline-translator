@@ -18,7 +18,7 @@
   - [ ] Açık iş (Osmanlıca Task 19): açılış ekranından tarayıcıya dil ön seçimi (`scan?kind=&lang=`, test `scanRouteLangArgPreselectsOttoman`). M5–M7 Task 7 bunu yapmadı: `startSession` dil almıyor, `scan_sessions.language` Osmanlıca Task 8 (Room) işidir (preflight P11).
   - [ ] Açık iş (M5–M7 Task 16): Android 15'te `PdfRenderer$Page.finalize()` çizim kilidini bekliyor; 10 sn'yi aşan bir çizim sırasında süreç `TimeoutException` ile kapanıyor (emülatörde aşırı yükte bir kez). Kapalı sayfa nesnelerini belge kapanana dek tutmak ya da çizim süresini sınırlamak gerekir (DECISIONS).
   - [ ] Açık iş (M5–M7 Task 15/16): yatay telefonda okuyucu ilk düzende sayfayı yanlış genişlikte istiyor; başlamış gereksiz çizim bitene dek asıl resim bekliyor (turda 2,6 sn).
-  - [ ] Açık iş (M5–M7 Task 16): katalog dizini JSON'u başlangıçta ana iş parçacığında okunuyor (izinli okuma; emülatörde ayarlar + katalog 117–573 ms). Kaldırmak için hizmetlerin katalog "yüklendi" durumunu beklemesi gerekir (DECISIONS).
+  - [ ] Açık iş (M5–M7 Task 16): katalog dizini JSON'u başlangıçta ana iş parçacığında okunuyor (izinli okuma; emülatörde ayarlar + katalog 117–573 ms). Kaldırmak için hizmetlerin katalog "yüklendi" durumunu beklemesi gerekir. Karar kullanıcıda: sapmayı kabul etmek ya da bu değişikliği ayrı görev yapmak (DECISIONS Task 16 düzeltme turu 1 (3)).
 - [ ] M7: güvenlik/lisans kontrolü, tam kabul testi, imzalı APK ve kullanım belgesi.
   - [ ] Açık iş (M5–M7 Task 12): upstream çevirmende yapıştırmadan sonra giriş kartı eski dil adını gösterir (otomatik algılama Türkçe derken "İspanyolca"); Türkçe kaynak paketi yokken yapıştırılan Türkçe metin İspanyolca algılanır (DECISIONS, hata kataloğu (7)).
 - [ ] TE: belge tarayıcı ve el yazısı (Tarama Task 1–20).

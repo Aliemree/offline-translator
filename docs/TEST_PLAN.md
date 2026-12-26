@@ -213,4 +213,6 @@ Betikler `tools/perf/` (README). `scanned_open.sh` debug APK ister; Tab A9'a deb
 - [ ] Boşta 30 dk, indirme yokken uygulama UID'si 0 bayt: `netstats.sh <seri> dev.aliemree.okumahane 30` — bekliyor (cihaz)
 - [ ] 30 dk anlatım, ekran kapalı, pil ≤ %6 (`dumpsys batterystats` sıfırlanır, başında/sonunda pil yüzdesi) — bekliyor (yalnız cihaz)
 - [ ] Debug telefonda soğuk başlangıç: logcat'te `MainThreadPolicy` uyarısı yok (StrictMode ana iş parçacığı kuralı) — bekliyor (cihaz)
+- [ ] Osmanlıca baskı taraması, Arapça paket kurulu değil: "PDF yap" ekranı açıkken Ayarlar > Osmanlıca'dan paket kurulur; ekrana dönünce "Resim + metin" seçilebilir olur (yeniden okuma) — bekliyor (cihaz)
+- [ ] TalkBack ile ana sayfa → kitaplık → taranmış kitap: ilk resim gelmeden "Sayfa çiziliyor" bir kez okunur; dışa aktarma notu okunur (emülatörde adb dokunuşu TalkBack odağını taşımadı) — bekliyor (cihaz)
 - [ ] Ağır vektör sayfa ya da büyük taranmış sayfa okunurken uygulama kapanmaz: Android 15'te `PdfRenderer$Page.finalize() timed out` çökmesi aranır (logcat `FinalizerDaemon`) — bekliyor (cihaz; emülatörde aşırı yükte bir kez görüldü, DECISIONS)
