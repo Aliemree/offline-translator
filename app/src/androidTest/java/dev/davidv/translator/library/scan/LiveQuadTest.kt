@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.ComposeTimeoutException
@@ -184,8 +185,14 @@ class LiveQuadTest {
       // Delays inside the composition run on the rule's test clock: the notice of the stored photo
       // ends once that clock passes its time.
       compose.mainClock.advanceTimeBy(3_000)
-      val taken = context.getString(R.string.scan_auto_capture_taken)
-      assertTrue("the hint says the page is taken; shown: ${texts()}", waitUntil(3_000) { statusShows(taken) })
+      // The page taken stays in view past the wait for the next page: the user is told that it
+      // looks unchanged (read aloud), and the shutter still takes a photo.
+      val unchanged = context.getString(R.string.scan_auto_capture_unchanged)
+      assertTrue("the hint says the page looks unchanged; shown: ${texts()}", waitUntil(3_000) { statusShows(unchanged) })
+      val status = compose.onAllNodesWithTag("scan-status").fetchSemanticsNodes().single()
+      assertEquals("the hint is read aloud", LiveRegionMode.Polite, status.config.getOrNull(SemanticsProperties.LiveRegion))
+      val shutter = compose.onAllNodesWithTag("scan-shutter").fetchSemanticsNodes()
+      assertTrue("the shutter works", shutter.isNotEmpty() && shutter.all { it.config.getOrNull(SemanticsProperties.Disabled) == null })
 
       // A rotation rebuilds the screen but keeps the scan: the page in view stays taken.
       compose.runOnIdle { shown = false }

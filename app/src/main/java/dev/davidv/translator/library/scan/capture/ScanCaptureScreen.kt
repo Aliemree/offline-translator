@@ -166,8 +166,11 @@ private const val AUTO_STATUS_SETTLE_MS = 1_500L
 /** How long the status tells that an automatic photo was stored. */
 private const val AUTO_TAKEN_SHOWN_MS = 2_500L
 
-/** What automatic capture tells the user while the camera is open. */
-private enum class AutoStatus { FIND, HOLD, TAKEN, UNAVAILABLE }
+/**
+ * What automatic capture tells the user while the camera is open. UNCHANGED: the page taken is
+ * still in view after the wait, or a turn was hinted that its content did not confirm.
+ */
+private enum class AutoStatus { FIND, HOLD, TAKEN, UNCHANGED, UNAVAILABLE }
 
 /**
  * The permission wrapper around the camera preview; tests replace it to show a denied state.
@@ -370,6 +373,7 @@ internal fun ScanCaptureScreen(
   val currentAutoWorks by rememberUpdatedState(autoWorks)
   val currentPageCount by rememberUpdatedState(state.pageCount)
   var pageSpent by remember { mutableStateOf(false) }
+  var pageUnchanged by remember { mutableStateOf(false) }
   var autoStalled by remember { mutableStateOf(false) }
   // Page count when automatic capture took its last photo, until that photo is stored or given up.
   var autoShotFrom by remember { mutableStateOf<Int?>(null) }
@@ -415,6 +419,7 @@ internal fun ScanCaptureScreen(
             signature = frame.signature,
           )
         pageSpent = autoShot.pageSpent
+        pageUnchanged = autoShot.pageUnchanged
         autoStalled = autoShot.stalled
         if (fire) {
           autoShotFrom = currentPageCount
@@ -499,6 +504,7 @@ internal fun ScanCaptureScreen(
           analyzer = analyzer,
           liveQuad = liveQuad,
           pageSpent = pageSpent,
+          pageUnchanged = pageUnchanged,
           autoWorks = autoWorks && !autoStalled,
           autoTaken = autoTaken,
           onLiveStopped = { liveFrames.tryEmit(null) },
@@ -839,6 +845,7 @@ private fun PreviewArea(
   analyzer: LiveQuadAnalyzer?,
   liveQuad: LiveQuad?,
   pageSpent: Boolean,
+  pageUnchanged: Boolean,
   autoWorks: Boolean,
   autoTaken: Int?,
   onLiveStopped: () -> Unit,
@@ -883,6 +890,7 @@ private fun PreviewArea(
         !state.autoCapture || !cameraReady || state.pendingQuad != null -> null
         !autoWorks -> AutoStatus.UNAVAILABLE
         shownQuad == null -> AutoStatus.FIND
+        pageSpent && pageUnchanged -> AutoStatus.UNCHANGED
         pageSpent -> AutoStatus.TAKEN
         else -> AutoStatus.HOLD
       }
@@ -892,7 +900,8 @@ private fun PreviewArea(
       if (autoNow == AutoStatus.FIND && auto != null && auto != AutoStatus.FIND) delay(AUTO_STATUS_SETTLE_MS)
       auto = autoNow
     }
-    // The changing hints of automatic capture are not read aloud each time; the photo itself is.
+    // The changing hints of automatic capture are not read aloud each time; the photo itself is,
+    // and so is a page that looks unchanged, which automatic capture does not take.
     var polite = true
     val status =
       when {
@@ -905,9 +914,11 @@ private fun PreviewArea(
         autoNow == null -> if (state.pageCount == 0 && cameraReady && showEmptyHint) stringResource(R.string.scan_no_pages_yet) else null
         autoNow == AutoStatus.UNAVAILABLE -> stringResource(R.string.scan_auto_capture_unavailable)
         else -> {
-          polite = false
-          when (auto ?: autoNow) {
+          val shown = auto ?: autoNow
+          polite = shown == AutoStatus.UNCHANGED
+          when (shown) {
             AutoStatus.HOLD -> stringResource(R.string.scan_auto_capture_hold)
+            AutoStatus.UNCHANGED -> stringResource(R.string.scan_auto_capture_unchanged)
             AutoStatus.TAKEN -> stringResource(R.string.scan_auto_capture_taken)
             else -> stringResource(R.string.scan_auto_capture_find)
           }

@@ -7,6 +7,7 @@ import org.junit.Test
 import uniffi.translator_align.DocumentPoint
 import uniffi.translator_align.DocumentQuad
 import kotlin.math.cos
+import kotlin.math.exp
 import kotlin.math.sin
 import kotlin.random.Random
 
@@ -72,6 +73,128 @@ class PageSignatureTest {
       }
     }
     return p
+  }
+
+  /**
+   * A 300 × 400 px page of faint print (paper 205, ink 130 to 160): full-width justified lines
+   * [lineSpacing] px apart, each word drawn as 2 px strokes and dots as in a worn naskh book, so
+   * the text is far fainter than a hand over the page.
+   */
+  private fun faintPage(
+    seed: Int,
+    lineSpacing: Int,
+  ): IntArray {
+    val p = IntArray(pageWidth * pageHeight) { 205 }
+    val r = Random(seed)
+
+    fun dot(
+      x: Int,
+      y: Int,
+      ink: Int,
+    ) {
+      for (yy in y..y + 1) {
+        for (xx in x..x + 1) {
+          if (xx in 0 until pageWidth && yy in 0 until pageHeight) p[yy * pageWidth + xx] = minOf(p[yy * pageWidth + xx], ink)
+        }
+      }
+    }
+    var line = 24
+    while (line < pageHeight - 30) {
+      val end = if (r.nextInt(10) == 0) 20 + r.nextInt(60, 240) else pageWidth - 20
+      var x = 20 + if (r.nextInt(10) == 0) 30 else 0
+      while (x < end) {
+        val word = minOf(r.nextInt(14, 44), end - x)
+        val ink = r.nextInt(130, 161)
+        // The baseline stroke of the word, then its upright strokes and the dots above or below it.
+        for (k in 0 until word) if (r.nextInt(4) != 0) dot(x + k, line + 6, ink)
+        repeat(word / 4) {
+          val sx = x + r.nextInt(word)
+          val top = line + r.nextInt(0, 4)
+          for (y in top..line + 6) dot(sx, y, ink)
+        }
+        repeat(word / 8) { dot(x + r.nextInt(word), line + if (r.nextBoolean()) 1 else 9, ink) }
+        x += word + r.nextInt(5, 9)
+      }
+      line += lineSpacing
+    }
+    return p
+  }
+
+  /**
+   * [rgba] with a thumb laid over it in the frame (an ellipse of 90 × 70 px around ([x], [y]) at
+   * grey [grey] with a little noise), as a reader's thumb that holds the book open.
+   */
+  private fun withThumb(
+    rgba: ByteArray,
+    x: Int = 455,
+    y: Int = 260,
+    grey: Int = 95,
+    seed: Int = 0,
+  ): ByteArray {
+    val out = rgba.copyOf()
+    val n = Random(seed)
+    for (fy in 0 until height) {
+      for (fx in 0 until width) {
+        val ex = (fx - x) / 45.0
+        val ey = (fy - y) / 35.0
+        if (ex * ex + ey * ey < 1) {
+          val v = (grey + n.nextInt(-6, 7)).coerceIn(0, 255).toByte()
+          val i = (fy * width + fx) * 4
+          out[i] = v
+          out[i + 1] = v
+          out[i + 2] = v
+        }
+      }
+    }
+    return out
+  }
+
+  /** [rgba] with a lamp's glare of [amplitude] grey levels around ([x], [y]) with a spread of [radius] px. */
+  private fun withGlare(
+    rgba: ByteArray,
+    amplitude: Int = 90,
+    x: Int = 380,
+    y: Int = 200,
+    radius: Double = 50.0,
+  ): ByteArray {
+    val out = rgba.copyOf()
+    for (fy in 0 until height) {
+      for (fx in 0 until width) {
+        val d2 = ((fx - x) * (fx - x) + (fy - y) * (fy - y)) / (2 * radius * radius)
+        val i = (fy * width + fx) * 4
+        val v = ((out[i].toInt() and 0xFF) + amplitude * exp(-d2)).toInt().coerceIn(0, 255).toByte()
+        out[i] = v
+        out[i + 1] = v
+        out[i + 2] = v
+      }
+    }
+    return out
+  }
+
+  /** [rgba] blurred by a 3 × 3 box [times] times, as a frame a little out of focus. */
+  private fun blurred(
+    rgba: ByteArray,
+    times: Int = 1,
+  ): ByteArray {
+    var g = IntArray(width * height) { rgba[it * 4].toInt() and 0xFF }
+    repeat(times) {
+      val next = IntArray(width * height)
+      for (fy in 0 until height) {
+        for (fx in 0 until width) {
+          var s = 0
+          for (dy in -1..1) for (dx in -1..1) s += g[(fy + dy).coerceIn(0, height - 1) * width + (fx + dx).coerceIn(0, width - 1)]
+          next[fy * width + fx] = s / 9
+        }
+      }
+      g = next
+    }
+    val out = rgba.copyOf()
+    for (i in g.indices) {
+      out[i * 4] = g[i].toByte()
+      out[i * 4 + 1] = g[i].toByte()
+      out[i * 4 + 2] = g[i].toByte()
+    }
+    return out
   }
 
   /** Where [page] lies in a camera frame: its centre, its turn in degrees and its scale. */
@@ -178,6 +301,97 @@ class PageSignatureTest {
       val d = taken.distance(next)
       assertTrue("page $n: distance $d", d > PageSignature.NEW_PAGE)
     }
+  }
+
+  @Test
+  fun fixedThumbOverFaintPrintDoesNotMakeConsecutivePagesAlike() {
+    // A tablet on a stand: the reader's thumb holds the book open at the same place on every page.
+    for (spacing in listOf(18, 20, 24)) {
+      for (n in 0 until 5) {
+        val seed = 3_000 + spacing * 10 + n
+        val taken = sign(withThumb(shoot(faintPage(seed, spacing), noise = 6, seed = 1), seed = 1), outline(error = 1f, seed = 1))
+        val next = sign(withThumb(shoot(faintPage(seed + 1, spacing), noise = 6, seed = 2), seed = 2), outline(error = 1f, seed = 2))
+        val d = taken.distance(next)
+        assertTrue("line spacing $spacing, page $n: distance $d", d > PageSignature.NEW_PAGE)
+      }
+    }
+  }
+
+  @Test
+  fun thumbGlareAndBlurOverFaintPrintNeverMakeConsecutivePagesTheSame() {
+    // A lighter thumb that moves a little, a lamp's glare at one place and a frame out of focus.
+    for (n in 0 until 6) {
+      val seed = 4_000 + n
+
+      fun frame(
+        s: Int,
+        k: Int,
+      ) = withGlare(
+        blurred(
+          withThumb(shoot(faintPage(s, 20), noise = 6, seed = k), x = 455 + (k % 3) * 4, y = 260 + (k % 5) * 3, grey = 125, seed = k),
+        ),
+      )
+      val taken = sign(frame(seed, 2 * n), outline(error = 1.5f, seed = 2 * n))
+      val next = sign(frame(seed + 1, 2 * n + 1), outline(error = 1.5f, seed = 2 * n + 1))
+      val d = taken.distance(next)
+      assertTrue("page $n: distance $d", d >= PageSignature.SAME_PAGE)
+      val blurredTaken = sign(blurred(withThumb(shoot(faintPage(seed, 20), noise = 6, seed = 3)), 2), outline(error = 1f, seed = 3))
+      val blurredNext = sign(blurred(withThumb(shoot(faintPage(seed + 1, 20), noise = 6, seed = 4)), 2), outline(error = 1f, seed = 4))
+      val db = blurredTaken.distance(blurredNext)
+      assertTrue("blurred page $n: distance $db", db > PageSignature.NEW_PAGE)
+    }
+  }
+
+  @Test
+  fun thumbLaidOnTheSamePageKeepsItTheSamePage() {
+    for (n in 0 until 4) {
+      val book = faintPage(5_000 + n, 20)
+      val taken = sign(shoot(book, noise = 6, seed = 1), outline(error = 1f, seed = 1))
+      val held = sign(withThumb(shoot(book, noise = 6, seed = 2), seed = 2), outline(error = 1f, seed = 2))
+      val d = taken.distance(held)
+      assertTrue("page $n: distance $d", d < PageSignature.SAME_PAGE)
+    }
+  }
+
+  @Test
+  fun handOverAQuarterOfTwoPagesDoesNotMakeThemAlike() {
+    // A flat hand holds the lower outer quarter of every page down while the pages are turned.
+    fun withHand(rgba: ByteArray): ByteArray {
+      for (fy in 240 until 460) {
+        for (fx in 150 until 320) {
+          val i = (fy * width + fx) * 4
+          rgba[i] = 100.toByte()
+          rgba[i + 1] = 100.toByte()
+          rgba[i + 2] = 100.toByte()
+        }
+      }
+      return rgba
+    }
+    for (n in 0 until 4) {
+      val seed = 6_000 + n
+      val taken = sign(withHand(shoot(faintPage(seed, 20), noise = 6, seed = 1)), outline(error = 1f, seed = 1))
+      val next = sign(withHand(shoot(faintPage(seed + 1, 20), noise = 6, seed = 2)), outline(error = 1f, seed = 2))
+      assertTrue(taken.values.count { it == PageSignature.LEFT_OUT } > PageSignature.CELLS / 5)
+      val d = taken.distance(next)
+      assertTrue("page $n: distance $d", d > PageSignature.NEW_PAGE)
+    }
+  }
+
+  @Test
+  fun signaturesWithoutEnoughCommonCellsHaveNoKnownDistance() {
+    // Each signature leaves out the half the other one keeps: there is nothing to compare.
+    val top = ByteArray(PageSignature.CELLS) { if (it < PageSignature.CELLS / 2) (it % 7 * 10 - 30).toByte() else PageSignature.LEFT_OUT }
+    val bottom =
+      ByteArray(PageSignature.CELLS) { if (it >= PageSignature.CELLS / 2) (it % 5 * 10 - 20).toByte() else PageSignature.LEFT_OUT }
+    assertTrue(PageSignature(top).distance(PageSignature(bottom)).isNaN())
+  }
+
+  @Test
+  fun leftOutCellsReadBackFromTheStoredText() {
+    val taken = sign(withThumb(shoot(faintPage(7_000, 20), noise = 6, seed = 1), seed = 1), outline())
+    assertTrue(taken.values.any { it == PageSignature.LEFT_OUT })
+    val back = checkNotNull(PageSignature.decode(taken.encode()))
+    assertTrue(taken.values.contentEquals(back.values))
   }
 
   @Test

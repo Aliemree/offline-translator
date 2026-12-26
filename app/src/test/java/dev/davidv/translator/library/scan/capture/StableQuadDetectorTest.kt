@@ -50,6 +50,20 @@ class StableQuadDetectorTest {
     )
   }
 
+  /**
+   * A frame that shows printed page [seed] mixed with page [other] at the share [share] of [seed]:
+   * at a share of 0.35 the content is neither clearly the same page nor clearly another one.
+   */
+  private fun blend(
+    seed: Int,
+    other: Int,
+    share: Float,
+  ): PageSignature {
+    val a = content(seed, noise = 0f).values
+    val b = content(other, noise = 0f).values
+    return PageSignature(ByteArray(PageSignature.CELLS) { (a[it] * share + b[it] * (1 - share)).toInt().toByte() })
+  }
+
   /** Offers [quad] every 200 ms (5 frames per second) from now until [until] ms, both included; returns the trigger times. */
   private fun feed(
     until: Long,
@@ -402,5 +416,80 @@ class StableQuadDetectorTest {
     feed(600, signature = { content(5) }) { page() }
     detector.reset()
     assertTrue(checkNotNull(detector.spentSignature).distance(content(5)) < PageSignature.SAME_PAGE)
+  }
+
+  @Test
+  fun samePageStillAfterThePhotoSaysItLooksUnchanged() {
+    // A tablet on a stand: the page taken at 1 s stays in view; after the wait for the next page
+    // the user is told the page looks unchanged, so a turn that was not seen is never silent.
+    assertEquals(listOf(1_000L), feed(1_000, signature = { content(5) }) { page() })
+    now += 200
+    feed(4_800, signature = { content(5) }) { page() }
+    assertTrue(detector.pageSpent)
+    assertFalse("not before the wait is over", detector.pageUnchanged)
+    now += 200
+    feed(5_200, signature = { content(5) }) { page() }
+    assertTrue(detector.pageUnchanged)
+  }
+
+  @Test
+  fun contentNeitherSameNorNewAfterThePhotoSaysItLooksUnchangedAtOnce() {
+    // A thumb and glare make the turned page look neither like the page taken nor clearly new:
+    // automatic capture does not take it, and the user is told at once after the short wait.
+    assertEquals(listOf(1_000L), feed(1_000, signature = { content(5) }) { page() })
+    now += 200
+    val unknown = blend(5, 6, 0.35f)
+    assertTrue(unknown.distance(content(5, noise = 0f)) in PageSignature.SAME_PAGE..PageSignature.NEW_PAGE)
+    feed(2_800, signature = { content(5) }) { page() }
+    assertFalse(detector.pageUnchanged)
+    now += 200
+    val fired = feed(3_400, signature = { unknown }) { page() }
+    assertEquals(emptyList<Long>(), fired)
+    assertTrue(detector.pageSpent)
+    assertTrue(detector.pageUnchanged)
+  }
+
+  @Test
+  fun outlineLostForAMomentAfterThePhotoSaysItLooksUnchanged() {
+    // A hand passes over the page (the outline is lost for 400 ms, less than the time that frees
+    // a page) and the same content comes back: the page may have been turned under the hand.
+    assertEquals(listOf(1_000L), feed(1_000, signature = { content(5) }) { page() })
+    now += 200
+    feed(3_000, signature = { content(5) }) { page() }
+    now += 200
+    feed(3_400) { page(source = QuadSource.FALLBACK) }
+    now += 200
+    feed(3_800, signature = { content(5) }) { page() }
+    assertTrue(detector.pageSpent)
+    assertTrue(detector.pageUnchanged)
+  }
+
+  @Test
+  fun disturbanceDuringTheWaitAfterThePhotoIsNotToldYet() {
+    assertEquals(listOf(1_000L), feed(1_000, signature = { content(5) }) { page() })
+    now += 200
+    feed(2_000, signature = { blend(5, 6, 0.35f) }) { page() }
+    assertFalse(detector.pageUnchanged)
+  }
+
+  @Test
+  fun newPageIsNeverToldUnchanged() {
+    assertEquals(listOf(1_000L), feed(1_000, signature = { content(5) }) { page() })
+    now += 200
+    feed(5_000, signature = { content(5) }) { page() }
+    now += 200
+    feed(6_000, signature = { content(6) }) { page() }
+    assertFalse(detector.pageSpent)
+    assertFalse(detector.pageUnchanged)
+  }
+
+  @Test
+  fun shutterPhotoStartsTheWaitBeforeUnchangedAgain() {
+    assertEquals(listOf(1_000L), feed(1_000, signature = { content(5) }) { page() })
+    now += 200
+    feed(6_000, signature = { content(5) }) { page() }
+    assertTrue(detector.pageUnchanged)
+    detector.userShot()
+    assertFalse(detector.pageUnchanged)
   }
 }

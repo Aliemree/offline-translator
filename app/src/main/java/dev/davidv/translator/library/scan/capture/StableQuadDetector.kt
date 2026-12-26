@@ -41,6 +41,12 @@ import kotlin.math.hypot
  * seen) as taken only when its content matches the draft's last photo, so a page turned while the
  * scanner was away is never claimed as taken.
  *
+ * A page is never skipped in silence: while a spent page stays in view, [pageUnchanged] turns true
+ * once [unchangedAfterMs] have passed since its photo, or sooner (after [cooldownMs]) when a frame
+ * hints at a turn that the content does not confirm: content neither the same page nor clearly
+ * another one, content that cannot be read, or an outline lost for a moment. The screen then says
+ * that the page looks unchanged and that the shutter takes it.
+ *
  * [clock] gives milliseconds of a monotonic clock. Not thread-safe: one caller offers outlines in order.
  */
 class StableQuadDetector(
@@ -51,6 +57,7 @@ class StableQuadDetector(
   private val leaveMs: Long = 500,
   private val newPageMovePercentOfDiagonal: Float = 12f,
   private val changedFrames: Int = 2,
+  private val unchangedAfterMs: Long = 4_000,
 ) {
   private var anchor: DocumentQuad? = null
   private var since = 0L
@@ -68,6 +75,8 @@ class StableQuadDetector(
   private var wasArmed = false
   private var autoFailures = 0
   private var stalledOnPage = false
+  private var spentAt = Long.MIN_VALUE
+  private var turnHinted = false
 
   // Set on the main thread and cleared where the draft is read; tests read it from their own thread.
   @Volatile private var waitingForDraft = false
@@ -83,6 +92,18 @@ class StableQuadDetector(
    */
   val spentSignature: PageSignature?
     get() = if (pageSpent) spentContent else null
+
+  /**
+   * True while the page in view is spent and either has stayed so for [unchangedAfterMs] or showed
+   * a turn the content did not confirm; the user is told to take it with the shutter if it is a
+   * new page.
+   */
+  val pageUnchanged: Boolean
+    get() {
+      if (!pageSpent || spentAt == Long.MIN_VALUE) return false
+      val since = clock() - spentAt
+      return since >= unchangedAfterMs || (turnHinted && since >= cooldownMs)
+    }
 
   /** True from [waitForDraft] until [draftLoaded]: a continued scan's draft is still being read. */
   val draftPending: Boolean
@@ -118,6 +139,8 @@ class StableQuadDetector(
       if (now - missing >= leaveMs) release()
       return false
     }
+    // The spent page came back after a moment out of view: a hand may have turned it meanwhile.
+    if (missingSince != null && spent != null) turnHinted = true
     missingSince = null
     val quad = q.quad
     seen = quad
@@ -217,6 +240,8 @@ class StableQuadDetector(
       spent = quad
       spentContent = signature
       changedRun = 0
+      spentAt = clock()
+      turnHinted = false
     }
   }
 
@@ -230,6 +255,8 @@ class StableQuadDetector(
   ): Boolean {
     val taken = spent ?: return false
     val d = spentContent?.let { c -> signature?.let { c.distance(it) } }
+    // Content that is not plainly the spent page (unknown, unreadable, or new in too few frames yet).
+    if (spentContent != null && (d == null || !(d < PageSignature.SAME_PAGE))) turnHinted = true
     if (d != null && d >= PageSignature.NEW_PAGE) {
       if (++changedRun < changedFrames) return true
       release()
@@ -253,6 +280,8 @@ class StableQuadDetector(
     spentContent = null
     changedRun = 0
     stalledOnPage = false
+    spentAt = Long.MIN_VALUE
+    turnHinted = false
   }
 
   private fun spend(now: Long) {
@@ -260,6 +289,8 @@ class StableQuadDetector(
       spent = anchor ?: seen
       spentContent = seenContent ?: anchorSignature
       changedRun = 0
+      spentAt = now
+      turnHinted = false
     }
     anchor = null
     anchorSignature = null
