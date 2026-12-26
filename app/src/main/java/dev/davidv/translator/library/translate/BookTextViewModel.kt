@@ -378,9 +378,10 @@ class BookTextViewModel(
   }
 
   /**
-   * Saves the user's [text] for word [token] of sentence [segmentId] in [layer] (by default the
-   * shown layer, `LATN` when the original is shown), only here or [everywhere], and reads the kept
-   * pages again so every page that has the word shows the new reading.
+   * Saves the user's [text] for word [token] of sentence [segmentId] in [layer], only here or
+   * [everywhere], and reads the kept pages again so every page that has the word shows it. Without
+   * [layer] the text is the word's reading (`LATN`) whichever layer is shown: the present-day layer
+   * is made from the reading, so both layers show it. `MODERN` changes only the present-day word.
    */
   fun saveOtaReading(
     segmentId: String,
@@ -393,8 +394,7 @@ class BookTextViewModel(
     val (segment, window) = otaSegment(segmentId) ?: return
     val sentence = otaSentence(segmentId) ?: return
     val word = sentence.tokens.getOrNull(token) ?: return
-    val target = layer ?: _otaLayer.value
-    val saveLayer = if (target == OtaLayer.MODERN) OtaLayer.MODERN else OtaLayer.LATN
+    val saveLayer = if (layer == OtaLayer.MODERN) OtaLayer.MODERN else OtaLayer.LATN
     viewModelScope.launch {
       try {
         pane.saveReading(segment, window, word, saveLayer, text, everywhere)

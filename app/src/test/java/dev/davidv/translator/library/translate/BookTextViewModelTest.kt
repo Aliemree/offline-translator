@@ -1182,6 +1182,24 @@ class BookTextViewModelTest {
   }
 
   @Test
+  fun readingFixedWhileThePresentDayLayerIsShownIsSavedAsTheReading() {
+    access.detected = BookLanguage("ota", false)
+    storePaneShown()
+    access.pages[0] = ottomanOcrPage(0)
+    val pane = FakeOttomanPane()
+    val vm = viewModel(ottoman = pane)
+    val id = vm.awaitReady(0).segments[0].id
+    vm.setOtaLayer(OtaLayer.MODERN)
+
+    // "Fix reading" names no layer: the reading is what the Latin layer shows, and the
+    // present-day layer is made from it, so both layers show the fix.
+    vm.saveOtaReading(id, 0, "maksad", everywhere = true)
+    awaitUntil { pane.savedLayers.size == 1 }
+
+    assertEquals(listOf(OtaLayer.LATN), pane.savedLayers)
+  }
+
+  @Test
   fun lexiconRemovedWhileOpenShowsThePackCardState() {
     access.detected = BookLanguage("ota", false)
     storePaneShown()
