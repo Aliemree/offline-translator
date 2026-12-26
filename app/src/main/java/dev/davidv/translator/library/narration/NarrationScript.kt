@@ -1,10 +1,10 @@
 package dev.davidv.translator.library.narration
 
 import dev.davidv.translator.library.narration.text.TurkishSpeechNormalizer
+import dev.davidv.translator.library.ottoman.OtaLayer
 import dev.davidv.translator.library.ottoman.OtaSpoken
 import dev.davidv.translator.library.ottoman.OttomanNarrationText
 import dev.davidv.translator.library.ottoman.OttomanSpeech
-import dev.davidv.translator.library.ottoman.OtaLayer
 import dev.davidv.translator.library.text.PageText
 import dev.davidv.translator.library.text.Segment
 import dev.davidv.translator.library.text.TranslationFailedException
@@ -23,7 +23,8 @@ import dev.davidv.translator.library.translate.TranslationStatus
  * `* * *`) is not spoken and not reported.
  *
  * A book in Ottoman Turkish ([NarrationSource.otaLayer] set) is read from that layer through
- * [ottoman], never through the translation engine: a quotation is skipped with [SkipReason.QUOTE],
+ * [ottoman], never through the translation engine: a quotation is skipped with [SkipReason.QUOTE]
+ * (a quotation inside a spoken sentence is left out of it and reported the same way),
  * a sentence left with nothing to say (every word unreadable) with [SkipReason.TRANSLATION], and
  * circumflexes are folded for the voice only ([TurkishSpeechNormalizer.foldCircumflex]). The
  * sentence keeps the id and boxes of its source sentence, so the page and the pane highlight the
@@ -86,20 +87,20 @@ class NarrationScript(
     val items = ArrayList<NarrationItem>(own.size)
     val skipped = ArrayList<SkippedSegment>()
     own.forEachIndexed { i, segment ->
-      val written =
-        when (val sentence = spoken[i]) {
-          OtaSpoken.Quote -> {
-            skipped += SkippedSegment(segment.id, segment.pageIndex, SkipReason.QUOTE)
-            return@forEachIndexed
-          }
-          is OtaSpoken.Text -> sentence.text
-          null -> OttomanSpeech.withoutArabicScript(segment.text)
-        }
+      val sentence = spoken[i]
+      if (sentence == OtaSpoken.Quote) {
+        skipped += SkippedSegment(segment.id, segment.pageIndex, SkipReason.QUOTE)
+        return@forEachIndexed
+      }
+      val written = (sentence as? OtaSpoken.Text)?.text ?: OttomanSpeech.withoutArabicScript(segment.text)
+      // Arabic script left out of a spoken sentence is a quotation part the listener does not hear.
+      val droppedQuote = (sentence as? OtaSpoken.Text)?.droppedQuote == true
       val said = normalize(TurkishSpeechNormalizer.foldCircumflex(written))
       if (isSpeakable(said)) {
         items += item(segment, said, trustedPages)
+        if (droppedQuote) skipped += SkippedSegment(segment.id, segment.pageIndex, SkipReason.QUOTE)
       } else if (isSpeakable(segment.text)) {
-        skipped += SkippedSegment(segment.id, segment.pageIndex, SkipReason.TRANSLATION)
+        skipped += SkippedSegment(segment.id, segment.pageIndex, if (droppedQuote) SkipReason.QUOTE else SkipReason.TRANSLATION)
       }
     }
     return PageScript.Items(pageIndex, items, skipped)

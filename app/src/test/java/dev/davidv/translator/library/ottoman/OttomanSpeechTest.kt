@@ -105,7 +105,34 @@ class OttomanSpeechTest {
         shown = listOf("Bu", "پاریس", "."),
       )
 
-    assertEquals(OtaSpoken.Text("Bu."), OttomanSpeech.spoken(s, OtaLayer.LATN))
+    assertEquals(OtaSpoken.Text("Bu.", droppedQuote = true), OttomanSpeech.spoken(s, OtaLayer.LATN))
+  }
+
+  @Test
+  fun quotationInsideASentenceIsLeftOutAndMarked() {
+    val s =
+      sentence(
+        listOf(
+          token(0, "حدیث", "Hadîs-i"),
+          token(1, "شریفده", "şerîfte"),
+          token(2, "«", "«", OtaSource.PUNCT),
+          token(3, "انما", "انما", OtaSource.QUOTE),
+          token(4, "الاعمال", "الاعمال", OtaSource.QUOTE),
+          token(5, "»", "»", OtaSource.PUNCT),
+          token(6, "بیورلمشدر", "buyrulmuştur"),
+          token(7, ".", ".", OtaSource.PUNCT),
+        ),
+        shown = listOf("Hadîs-i", "şerîfte", "«", "انما", "الاعمال", "»", "buyrulmuştur", "."),
+      )
+
+    assertEquals(OtaSpoken.Text("Hadîs-i şerîfte buyrulmuştur.", droppedQuote = true), OttomanSpeech.spoken(s, OtaLayer.LATN))
+  }
+
+  @Test
+  fun arabicPunctuationAloneIsNotAQuotation() {
+    val s = sentence(listOf(token(0, "بو", "bu"), token(1, "،", "،", OtaSource.PUNCT)), shown = listOf("Bu", "،"))
+
+    assertEquals(OtaSpoken.Text("Bu", droppedQuote = false), OttomanSpeech.spoken(s, OtaLayer.LATN))
   }
 
   @Test(expected = IllegalArgumentException::class)

@@ -17,6 +17,7 @@ import dev.davidv.translator.library.narration.audio.AudioSinkFactory
 import dev.davidv.translator.library.narration.testing.FakeNarrationSynth
 import dev.davidv.translator.library.narration.testing.VirtualClock
 import dev.davidv.translator.library.narration.testing.VirtualClockAudioSink
+import dev.davidv.translator.library.ottoman.AppLanguages
 import dev.davidv.translator.library.ottoman.OtaLayer
 import dev.davidv.translator.library.ottoman.OtaSpoken
 import dev.davidv.translator.library.ottoman.OttomanNarrationText
@@ -162,7 +163,8 @@ class NarrationSessionTest {
         bookSettingsDao = db.bookSettingsDao(),
         segmentTranslationDao = db.segmentTranslationDao(),
         ocrModels = { null },
-        catalogLanguages = { setOf("tr", "en") },
+        // As the app: its own languages (Ottoman Turkish) join the catalog's.
+        catalogLanguages = { setOf("tr", "en") + AppLanguages.ALL },
         scope = scope,
       )
     prefs = NarrationPreferences(ApplicationProvider.getApplicationContext<Context>())
@@ -369,6 +371,35 @@ class NarrationSessionTest {
     assertFalse("restarted: $heard", heard.contains("p0:s0"))
     assertTrue(engine.translateCalls.isEmpty())
     assertTrue(asked.any { it.second == OtaLayer.MODERN })
+  }
+
+  @Test
+  fun weaklyDetectedOttomanBookSharesTheNarrationLayer() {
+    // One page voting for Ottoman returns it without storing it, so the book row keeps no language.
+    addBook("b1", null, readMode = ReadMode.TRANSLATION, pages = 1)
+    engine.detect = { "ota" }
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val ottomanPrefs = OttomanPreferences(context.getSharedPreferences("ota-weak-test", Context.MODE_PRIVATE))
+    ottomanPrefs.narrationLayer = OtaLayer.LATN
+    val session =
+      session(ottomanText = {
+        OttomanNarrationText {
+            segments,
+            _,
+            _,
+          ->
+          segments.map { OtaSpoken.Text("x") }
+        }
+      }, ottomanPrefs = ottomanPrefs)
+
+    assertEquals(ReadMode.ORIGINAL, runBlocking { session.readMode("b1") })
+    runBlocking { session.setReadMode("b1", ReadMode.TRANSLATION) }
+    assertEquals(OtaLayer.MODERN, ottomanPrefs.narrationLayer)
+    assertEquals(ReadMode.TRANSLATION, runBlocking { session.readMode("b1") })
+    runBlocking { session.setReadMode("b1", ReadMode.ORIGINAL) }
+    assertEquals(OtaLayer.LATN, ottomanPrefs.narrationLayer)
+    assertEquals(ReadMode.ORIGINAL, runBlocking { session.readMode("b1") })
+    assertNull(runBlocking { db.bookSettingsDao().get("b1")?.sourceLanguage })
   }
 
   @Test

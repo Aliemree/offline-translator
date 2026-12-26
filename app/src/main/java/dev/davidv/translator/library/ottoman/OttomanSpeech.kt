@@ -9,9 +9,14 @@ import uniffi.bindings.WordLevel
 
 /** One sentence of an Ottoman book as narration speaks it. */
 sealed interface OtaSpoken {
-  /** The sentence in the chosen layer, without Arabic script and without unreadable-word placeholders. */
+  /**
+   * The sentence in the chosen layer, without Arabic script and without unreadable-word
+   * placeholders. [droppedQuote] is true when Arabic-script text was left out of it, such as a
+   * quotation inside the sentence, so the listener is told that part was not read.
+   */
   data class Text(
     val text: String,
+    val droppedQuote: Boolean = false,
   ) : OtaSpoken
 
   /** An Arabic or Persian quotation copied as written: no voice reads it, so it is passed over in silence. */
@@ -39,11 +44,15 @@ object OttomanSpeech {
   private val spaces = Regex("""\s{2,}""")
   private val spaceBeforePunctuation = Regex("""\s+(?=[,.;:!?…)\]»])""")
 
+  // Quotation marks and brackets left with nothing between them once their Arabic script is gone.
+  private val emptyPair = Regex("""«\s*»|“\s*”|\(\s*\)|\[\s*]""")
+
   /**
    * [sentence] as narration speaks it in [layer]. A sentence the engine copied as an Arabic or
    * Persian quotation is [OtaSpoken.Quote]. Otherwise the layer text is spoken without the
    * placeholder of each unreadable word (it has no reading to say) and without any Arabic-script
-   * letters left in it, such as a word copied as written.
+   * letters left in it, such as a word copied as written; the text is then marked
+   * [OtaSpoken.Text.droppedQuote].
    */
   fun spoken(
     sentence: OtaSentence,
@@ -72,12 +81,17 @@ object OttomanSpeech {
         }
         append(text, at, text.length)
       }
-    return OtaSpoken.Text(withoutArabicScript(kept))
+    return OtaSpoken.Text(withoutArabicScript(kept), droppedQuote = hasArabicLetter(kept))
   }
 
-  /** [text] with every Arabic-script letter removed and the spaces left behind tidied. */
+  private fun hasArabicLetter(text: String) = arabicScript.findAll(text).any { match -> match.value.any(Char::isLetter) }
+
+  /**
+   * [text] with every Arabic-script letter removed, the quotation marks and brackets left empty
+   * by it dropped, and the spaces left behind tidied.
+   */
   fun withoutArabicScript(text: String): String {
-    val removed = arabicScript.replace(text, " ")
+    val removed = emptyPair.replace(arabicScript.replace(text, " "), " ")
     return spaceBeforePunctuation.replace(spaces.replace(removed, " "), "").trim()
   }
 }

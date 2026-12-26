@@ -400,6 +400,21 @@ class NarrationScriptTest {
     }
 
   @Test
+  fun quotationInsideASpokenSentenceIsReportedAsQuote() =
+    runBlocking {
+      // The Turkish words are read; the Arabic-script part left out of them is counted as a quotation.
+      val answers: (Segment, OtaLayer) -> OtaSpoken? = { _, _ -> OtaSpoken.Text("Hadis-i şerifte buyrulmuştur.", droppedQuote = true) }
+      val page = items(NarrationScript(FakeAccess(ottomanPage), 3, ottomanModern, ottoman = FakeOttoman(answers)).page(0, 0))
+
+      assertEquals(3, page.items.size)
+      assertEquals(List(3) { SkipReason.QUOTE }, page.skipped.map { it.reason })
+      val silent: (Segment, OtaLayer) -> OtaSpoken? = { _, _ -> OtaSpoken.Text("", droppedQuote = true) }
+      val empty = items(NarrationScript(FakeAccess(ottomanPage), 3, ottomanModern, ottoman = FakeOttoman(silent)).page(0, 0))
+      assertTrue(empty.items.isEmpty())
+      assertEquals(List(3) { SkipReason.QUOTE }, empty.skipped.map { it.reason })
+    }
+
+  @Test
   fun unreadablePlaceholderNotSpoken() =
     runBlocking {
       // Every word of the sentence was unreadable: nothing is left to say, and it is reported.

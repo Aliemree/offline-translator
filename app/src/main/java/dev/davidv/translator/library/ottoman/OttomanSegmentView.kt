@@ -27,7 +27,13 @@ data class OtaSegmentView(
   val quote: QuoteKind,
   val layers: OtaSentence? = null,
   val lexiconVersion: String? = null,
-)
+) {
+  /**
+   * The quotation class the reading follows: the engine's once [layers] are made (it also knows
+   * short Arabic maxims the rule classifier of [quote] leaves undecided), else [quote].
+   */
+  val readQuote: QuoteKind get() = layers?.quote ?: quote
+}
 
 /**
  * The recognized words of a window of pages, looked up by the line and character a sentence

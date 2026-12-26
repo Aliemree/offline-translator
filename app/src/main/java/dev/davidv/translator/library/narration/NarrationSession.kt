@@ -417,7 +417,7 @@ class NarrationSession(
     bookId: String,
     mode: ReadMode,
   ) {
-    if (ottomanPrefs != null && AppLanguages.isOttoman(settingsDao.get(bookId)?.sourceLanguage)) {
+    if (ottomanPrefs != null && isOttomanBook(bookId)) {
       ottomanPrefs.narrationLayer = OttomanReadMode.layer(mode)
     }
     settingsDao.insertIfAbsent(BookSettingsEntity(bookId, null, translate = false, viewMode = null))
@@ -734,9 +734,26 @@ class NarrationSession(
    * layer of every Ottoman book, else the book's stored mode.
    */
   suspend fun readMode(bookId: String): ReadMode {
-    val settings = settingsDao.get(bookId)
-    val ottomanLayer = ottomanPrefs?.takeIf { AppLanguages.isOttoman(settings?.sourceLanguage) }?.narrationLayer
-    return ottomanLayer?.let(OttomanReadMode::of) ?: parseReadMode(settings?.readMode)
+    val ottomanLayer = ottomanPrefs?.takeIf { isOttomanBook(bookId) }?.narrationLayer
+    return ottomanLayer?.let(OttomanReadMode::of) ?: parseReadMode(settingsDao.get(bookId)?.readMode)
+  }
+
+  /**
+   * Whether [bookId] is narrated as Ottoman Turkish. It uses the same language as narration
+   * ([BookTextServices.bookLanguage]), which includes a detection too weak to be stored, so the
+   * voice sheet and playback never disagree on the layer; a book whose language cannot be read
+   * falls back to its stored language.
+   */
+  private suspend fun isOttomanBook(bookId: String): Boolean {
+    val code =
+      try {
+        bookText.bookLanguage(bookId).code
+      } catch (e: MissingPackException) {
+        settingsDao.get(bookId)?.sourceLanguage
+      } catch (e: PageExtractionException) {
+        settingsDao.get(bookId)?.sourceLanguage
+      }
+    return AppLanguages.isOttoman(code)
   }
 
   /** Whether [voice] may read [language]: it is installed and offered ([VoiceTraits.offered]). */

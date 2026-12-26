@@ -1308,7 +1308,7 @@ private fun SegmentRow(
             color = if (shownBelow) faded else content,
           )
         }
-        when (segment.ota.quote) {
+        when (segment.ota.readQuote) {
           // Without a Latin layer nothing is transcribed, so the note names only the quotation.
           QuoteKind.ARABIC -> Note(stringResource(R.string.ota_quote_arabic_plain), colors.onSurfaceVariant)
           QuoteKind.PERSIAN -> Note(stringResource(R.string.ota_quote_persian_plain), colors.onSurfaceVariant)
@@ -1374,7 +1374,7 @@ private fun SegmentMenu(
         modifier = Modifier.testTag("pane-sentence-retry"),
       )
     }
-    if (segment.ota?.layers != null && segment.ota.quote != QuoteKind.NONE) {
+    if (segment.ota?.layers != null && segment.ota.readQuote != QuoteKind.NONE) {
       // The sentence was taken for an Arabic or Persian quotation; the user reads it as Ottoman.
       DropdownMenuItem(
         text = { Text(stringResource(R.string.ota_not_quote)) },

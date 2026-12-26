@@ -10,6 +10,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import uniffi.bindings.OtaSentence
 import uniffi.bindings.QuoteKind
 import uniffi.bindings.WordLevel
 import java.util.Locale
@@ -132,5 +133,17 @@ class OttomanSegmentViewTest {
     assertNull(index.find(3, 1, 4))
     assertNull(index.find(3, 2, 0))
     assertNull(index.find(4, 0, 0))
+  }
+
+  @Test
+  fun readQuoteFollowsTheEngineOnceTheSentenceIsRead() {
+    // The rule classifier leaves a short Arabic maxim undecided; the engine copies it as a quotation.
+    val read = OtaSentence(emptyList(), "لا ضرر", emptyList(), "لا ضرر", emptyList(), emptyList(), QuoteKind.ARABIC)
+    val view = OtaSegmentView("لا ضرر", emptyList(), QuoteKind.NONE)
+
+    assertEquals(QuoteKind.NONE, view.readQuote)
+    assertEquals(QuoteKind.ARABIC, view.copy(layers = read).readQuote)
+    // A Turkish word made the engine read the line as Ottoman, whatever the rules said.
+    assertEquals(QuoteKind.NONE, view.copy(quote = QuoteKind.PERSIAN, layers = read.copy(quote = QuoteKind.NONE)).readQuote)
   }
 }

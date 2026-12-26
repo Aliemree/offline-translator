@@ -89,8 +89,9 @@ data class NarrationItem(
 )
 
 /**
- * Why a sentence was not spoken. [QUOTE] is an Arabic or Persian quotation in an Ottoman book: it is
- * kept in Arabic script, which no voice reads, and the pane shows its note instead.
+ * Why a sentence, or part of one, was not spoken. [QUOTE] is an Arabic or Persian quotation in an
+ * Ottoman book, the whole sentence or a part of a spoken one: it is kept in Arabic script, which no
+ * voice reads, and the pane shows its note instead.
  */
 enum class SkipReason { SYNTHESIS, TRANSLATION, QUOTE }
 

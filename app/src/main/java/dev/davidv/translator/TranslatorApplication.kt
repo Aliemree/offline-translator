@@ -591,6 +591,16 @@ class TranslatorApplication :
       )
     // Scan sessions are working copies; they stay out of backups like other device-local caches.
     scanRepository = ScanRepository(database, File(noBackupFilesDir, "scan"), booksDir, MetadataStripper(tempFiles))
+    // One Ottoman text pipeline for the pane and narration, so both share its cache and the user's
+    // corrections. [OttomanPipelineText.layerOf] is the pane's layer of a book; narration passes the
+    // layer it reads (Settings > Osmanlıca) itself and never reads layerOf.
+    val ottomanPipeline =
+      OttomanPipelineText(
+        layers = ottomanLayers,
+        fixes = ottomanFixes,
+        layerOf = { bookId -> OtaLayer.of(database.bookSettingsDao().get(bookId)?.otaLayer) },
+        quoteKind = { text -> classifySentence(text) },
+      )
     // The quality pack can be installed while the app runs; its lookup follows the catalog revision.
     bookText =
       BookTextServices(
@@ -612,13 +622,7 @@ class TranslatorApplication :
         ottomanRecognizer = ottomanRecognizer,
         // Page images for the Ottoman recognizer live with the other scratch files, so a leftover is swept.
         ottomanImageDir = File(cacheDir, "okumahane-tmp"),
-        ottomanText =
-          OttomanPipelineText(
-            layers = ottomanLayers,
-            fixes = ottomanFixes,
-            layerOf = { bookId -> OtaLayer.of(database.bookSettingsDao().get(bookId)?.otaLayer) },
-            quoteKind = { text -> classifySentence(text) },
-          ),
+        ottomanText = ottomanPipeline,
         unlocks = unlocks,
       )
     val session =
@@ -640,14 +644,7 @@ class TranslatorApplication :
         scope = appScope,
         // Narration reads an Ottoman book's layers with the pane's engine, corrections and cache,
         // in the narration layer of Settings, whatever layer the pane shows.
-        ottomanText = { bookId ->
-          OttomanPipelineText(
-            layers = ottomanLayers,
-            fixes = ottomanFixes,
-            layerOf = { OtaLayer.MODERN },
-            quoteKind = { text -> classifySentence(text) },
-          ).narration(bookId)
-        },
+        ottomanText = ottomanPipeline::narration,
         ottomanPrefs = OttomanPreferences.of(this),
       )
     // The voice stays loaded while narration plays or is about to; once it pauses or stops, the
