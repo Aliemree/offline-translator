@@ -1,11 +1,13 @@
 package dev.davidv.translator.library.scan.recognize
 
 import dev.davidv.translator.LanguageCatalog
+import dev.davidv.translator.library.scan.lexicon.TurkishDottedI
 import dev.davidv.translator.library.text.OcrModelPaths
 import dev.davidv.translator.library.text.OcrQualityPack
 import uniffi.bindings.CancelToken
 import uniffi.bindings.LatinV5Models
 import uniffi.bindings.RecognizedPage
+import uniffi.bindings.WordList
 import java.io.File
 
 /**
@@ -20,7 +22,9 @@ import java.io.File
  * ([Availability.NeedsPack], [packBytes] its download size, 0 when unknown).
  *
  * [governed] wraps the native call, so the app's engine memory budget counts the OCR models while
- * they are loaded.
+ * they are loaded. With the Turkish word list installed ([wordList], handed back through
+ * [wordListDone] after each page) the dots of i and ı the recognizer misread are put back in each
+ * word ([TurkishDottedI]).
  */
 class PrintedRecognizer(
   private val catalog: () -> LanguageCatalog,
@@ -29,6 +33,8 @@ class PrintedRecognizer(
   private val packBytes: () -> Long = { 0L },
   private val governed: (() -> RecognizedPage) -> RecognizedPage = { it() },
   private val latinRecognizerInstalled: () -> Boolean,
+  private val wordList: () -> WordList? = { null },
+  private val wordListDone: (WordList?) -> Unit = {},
 ) : PageRecognizer {
   override val id: String = ID
 
@@ -45,7 +51,16 @@ class PrintedRecognizer(
   ): RecognizedPage {
     val latinV5 = models()?.let { LatinV5Models(detectorPath = it.detector, recognizerPath = it.recognizer, keysPath = it.keys) }
     val current = catalog()
-    return governed { current.recognizePrintedPage(page.path, language, latinV5, cancel) }
+    val read = governed { current.recognizePrintedPage(page.path, language, latinV5, cancel) }
+    val list = wordList() ?: return read
+    return try {
+      val known: (String) -> Boolean = list::contains
+      read.copy(
+        lines = read.lines.map { line -> line.copy(words = line.words.map { it.copy(text = TurkishDottedI.fixWord(it.text, known)) }) },
+      )
+    } finally {
+      wordListDone(list)
+    }
   }
 
   companion object {

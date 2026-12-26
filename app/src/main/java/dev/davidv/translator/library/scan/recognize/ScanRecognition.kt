@@ -102,6 +102,8 @@ class ScanRecognition(
           packBytes = ::packBytes,
           governed = { call -> governor.use(HeavyEngine.OCR) { call() } },
           latinRecognizerInstalled = ::latinRecognizerInstalled,
+          wordList = wordList,
+          wordListDone = wordListDone,
         )
       ScanKind.HANDWRITING ->
         HandwritingRecognizer(

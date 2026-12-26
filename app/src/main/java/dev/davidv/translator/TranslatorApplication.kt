@@ -88,6 +88,7 @@ import dev.davidv.translator.library.scan.export.ScanExporter
 import dev.davidv.translator.library.scan.files.MetadataStripper
 import dev.davidv.translator.library.scan.lexicon.CorrectionMemory
 import dev.davidv.translator.library.scan.lexicon.SuggestionEngine
+import dev.davidv.translator.library.scan.lexicon.TurkishDottedI
 import dev.davidv.translator.library.scan.lexicon.TurkishWordListStore
 import dev.davidv.translator.library.scan.lexicon.UserLexicon
 import dev.davidv.translator.library.scan.recognize.Availability
@@ -186,6 +187,13 @@ class TranslatorApplication :
       removeRules = { ScanCaptureViewModel.ignoreRuling(getSharedPreferences(ScanCaptureViewModel.PREFS, MODE_PRIVATE)) },
     )
   }
+
+  /**
+   * [text] with the dots of i and ı that recognition misread put back ([TurkishDottedI]) when the
+   * Turkish word list is installed; as read otherwise.
+   */
+  fun fixTurkishDots(text: String): String =
+    turkishWordList.withList { list -> if (list == null) text else TurkishDottedI.fixText(text) { list.contains(it) } }
 
   /** The optional Turkish word list of the handwriting recognizer, installed from the language manager. */
   val turkishWordList: TurkishWordListStore by lazy {
@@ -723,6 +731,7 @@ class TranslatorApplication :
         ottomanText = ottomanPipeline,
         unlocks = unlocks,
         ottomanLexicon = ottomanLexicon,
+        fixTurkishText = ::fixTurkishDots,
       )
     val session =
       NarrationSession(

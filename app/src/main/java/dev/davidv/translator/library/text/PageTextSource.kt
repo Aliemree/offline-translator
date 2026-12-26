@@ -69,6 +69,9 @@ const val SCANNED_IMAGE_COVERAGE = 0.5f
  * pages carry word levels. A typeset Latin page of such a book keeps its layer. Such pages are
  * cached under the recognizer version (`:ota:<choice>:<size>`), so installing another recognizer
  * reads them again. Ottoman OCR draws the page at [PageGeometry.OTTOMAN_OCR_DPI].
+ *
+ * [fixTurkishText], when given, corrects each OCR line of a Turkish page ([TurkishDottedI]); a
+ * text layer is never changed.
  */
 class PageTextSource(
   private val bookId: String,
@@ -86,6 +89,7 @@ class PageTextSource(
   private val readerTextLayer: (pageIndex: Int) -> Boolean = { false },
   private val openGuard: OpenGuard? = null,
   private val ottoman: OttomanPageReader? = null,
+  private val fixTurkishText: ((String) -> String)? = null,
 ) {
   /**
    * One shared extraction of a page. It runs in [scope], not in a caller, so a caller that leaves
@@ -678,11 +682,15 @@ class PageTextSource(
         rtl = rtl,
       )
     val classified = PageFurniture.classify(layout, neighbors, PageOrigin.OCR, language)
+    // A Turkish page gets the dots of i and ı the recognizer misread put back from the word list;
+    // each fix keeps the line's length, so its letter positions stay valid.
+    val fix = fixTurkishText?.takeIf { language == AppLanguages.TURKISH }
+    val fixLines: (List<TextLine>) -> List<TextLine> = { lines -> if (fix == null) lines else lines.map { it.copy(text = fix(it.text)) } }
     return PageText(
       pageIndex = pageIndex,
       origin = PageOrigin.OCR,
-      lines = classified.body,
-      furniture = classified.furniture,
+      lines = fixLines(classified.body),
+      furniture = fixLines(classified.furniture),
       geometryTrusted = true,
       ocrModel = if (models != null) OCR_MODEL_LATIN_V5 else OCR_MODEL_DEFAULT,
     )

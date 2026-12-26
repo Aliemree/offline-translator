@@ -96,6 +96,7 @@ class BookTextServices(
   private val ottomanText: OttomanPipelineText? = null,
   unlocks: BookUnlocks? = null,
   private val ottomanLexicon: OttomanLexicon? = null,
+  private val fixTurkishText: ((String) -> String)? = null,
 ) {
   val documents = SharedDocuments(library::open)
 
@@ -482,6 +483,7 @@ class BookTextServices(
       readerTextLayer = readerTextLayer(book),
       openGuard = openGuard,
       ottoman = ottomanReader(bookId),
+      fixTurkishText = fixTurkishText,
     )
   }
 
