@@ -33,6 +33,7 @@ import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
+import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -161,6 +162,29 @@ class ScanExportRunnerTest {
           ) as T
       },
     )[sessionId, ExportViewModel::class.java]
+  }
+
+  @Test
+  fun followingARunningExportEndsWithItsResult() {
+    val id = sessionWithPages(1)
+    assertTrue(runner.start(id, options()))
+    val pages = Collections.synchronizedList(ArrayList<ExportProgress.Page>())
+
+    val last = runBlocking { withTimeout(TIMEOUT_MS) { runner.awaitEnd(id) { pages += it } } }
+
+    assertTrue("ended with $last", last is ExportProgress.Done)
+    assertTrue(pages.isNotEmpty())
+  }
+
+  @Test
+  fun followingAnExportWhoseResultWasClearedEndsAtOnce() {
+    val id = sessionWithPages(1)
+    assertTrue(runner.start(id, options()))
+    waitFor { !runner.isRunning(id) && runner.current(id) is ExportProgress.Done }
+    // The export screen asked for a new PDF before the service came to follow the export.
+    runner.clear(id)
+
+    assertNull(runBlocking { withTimeout(TIMEOUT_MS) { runner.awaitEnd(id) {} } })
   }
 
   @Test

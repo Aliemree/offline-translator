@@ -21,9 +21,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.flow.filterNotNull
-import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.launch
 
 /**
@@ -72,23 +69,18 @@ class ScanExportService : Service() {
     if (followed[sessionId]?.isActive == true) return
     followed[sessionId] =
       scope.launch {
-        val last =
-          runner
-            .progress(sessionId)
-            .filterNotNull()
-            .onEach { progress ->
-              if (progress is ExportProgress.Page) notify(this@ScanExportService, foregroundId(), progressNotification(sessionId, progress))
-            }.first { it !is ExportProgress.Page }
+        // Ends at once when the export ended and its result was cleared before this start.
+        val last = runner.awaitEnd(sessionId) { notify(this@ScanExportService, foregroundId(), progressNotification(sessionId, it)) }
         finished(sessionId, last)
       }
   }
 
   private fun finished(
     sessionId: String,
-    last: ExportProgress,
+    last: ExportProgress?,
   ) {
     followed.remove(sessionId)
-    resultNotification(this, last)?.let { notify(this, resultId(sessionId), it) }
+    last?.let { resultNotification(this, it) }?.let { notify(this, resultId(sessionId), it) }
     stopIfIdle()
   }
 

@@ -38,7 +38,9 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -96,6 +98,20 @@ class ScanExportRunner(
 
   /** The latest progress of [sessionId]'s export now; see [progress]. */
   fun current(sessionId: String): ExportProgress? = states.value[sessionId]
+
+  /**
+   * Follows the export of [sessionId] until it ends and returns its result, passing each page
+   * progress to [onPage]. Returns null at once when no export of it runs and no result is kept
+   * ([clear] forgot it); while an export runs, a missing progress means its first is not yet
+   * published.
+   */
+  suspend fun awaitEnd(
+    sessionId: String,
+    onPage: (ExportProgress.Page) -> Unit,
+  ): ExportProgress? =
+    progress(sessionId)
+      .onEach { if (it is ExportProgress.Page) onPage(it) }
+      .first { progress -> if (progress == null) !isRunning(sessionId) else progress !is ExportProgress.Page }
 
   /** True while an export of [sessionId] runs. */
   fun isRunning(sessionId: String): Boolean = synchronized(jobs) { jobs[sessionId]?.isActive == true }
