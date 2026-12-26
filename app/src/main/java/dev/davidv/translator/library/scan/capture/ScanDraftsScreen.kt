@@ -289,13 +289,14 @@ private fun DraftRow(
             modifier = Modifier.testTag("scan-draft-interrupted-${draft.id}"),
           )
         }
+        // Under the texts rather than beside them, so a narrow phone at a large font scale leaves
+        // the title its full width.
+        Text(
+          continueLabel,
+          style = MaterialTheme.typography.labelLarge,
+          color = MaterialTheme.colorScheme.primary,
+        )
       }
-      Text(
-        continueLabel,
-        style = MaterialTheme.typography.labelLarge,
-        color = MaterialTheme.colorScheme.primary,
-        modifier = Modifier.padding(start = 8.dp),
-      )
       IconButton(onClick = onDelete, modifier = Modifier.padding(start = 4.dp).size(48.dp).testTag("scan-draft-delete-${draft.id}")) {
         Icon(
           painterResource(R.drawable.delete),
