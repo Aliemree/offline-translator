@@ -319,6 +319,7 @@ Gerçekçi not: Kamu malı sözlüklerin OCR'ı ve ayrıştırılması bu modül
   - `ReadMode.ORIGINAL` → Latin harfli katman, ses `tr`, `normalize = true`. Arap harfli metin seslendirilmez (Osmanlıca ses yok).
 - Metin `OttomanLayers.sentence(segment, layer)` ile alınır. Bergamot çağrılmaz.
 - UNREADABLE kelime ve alıntı cümle atlanır. Atlanan alıntıda kısa ses yerine sessizlik + panelde not.
+- Sözlük paketi yokken anlatım paket kartı göstermez; kural okunuşlarını okur ve çubukta "Sözlük paketi yok; okunuşlar tahminidir." notu verir (bölüm 19.12).
 - Vurgu: `NarrationItem.spans` kaynak cümlenin kutularıdır (bugünkü çeviri anlatımı ile aynı kural). Okunan Günümüz cümlesi panelde, kaynak Osmanlıca cümle sayfa görüntüsünde vurgulanır. Cümle kimliği (`segmentId`) üç katmanda aynıdır; kaldığı yer bozulmaz.
 - Kelime düzeyi eşleme belirteç tablosunda vardır (`srcStart/srcEnd` ↔ Latin/Günümüz aralığı). v1 bunu dokunma ve katmanlar arası seçim için kullanır. Kelime düzeyi anlatım vurgusu bu taşın dışındadır.
 - Sesli okumada eski kelime okunuşu: Latin katmandaki düzeltme işaretli harfler (â, î, û) Türkçe ses normalleştiricisinde düz harfe çevrilir; espeak/Piper bunu doğal okur (cihazda dinleme testi).
@@ -776,3 +777,10 @@ Karar (RTL satır):
 1. **Gerçek baskı doğru metni:** İnsan doğrulayıcı yok. S3 doğru metnini ajanlar sözlüklerden ve Latin harfli kamu malı baskılardan kurar. Her S3 sayısı "insan doğrulaması yok" etiketi taşır ve zayıf kanıt sayılır. S5b kurulmaz; ileride doğrulayıcı çıkarsa kurulur. Doğrulayıcı dalı (seçenek a) kaldırıldı.
 2. **Vikisözlük:** Vikisözlük (CC-BY-SA) Osmanlıca maddeleri sözlük paketine girebilir. Girdiğinde paket CC-BY-SA olur: atıf metni paket `manifest.json`'da, Release notunda ve Lisanslar envanterinde yer alır. Kaynak önceliği Redhouse > Vikisözlük > yedek çift. S5a anahtarları Vikisözlük'ten de çıkarılır.
 3. **İlk katman:** Panel ilk açılışta Latin harfli katmanı gösterir. Arayüz tasarımı kullanıcı tarafından ajana bırakıldı; bu ajanın tasarım kararıdır. Günümüz Türkçesi tek dokunuşta.
+
+### 19.12 Spec değişikliği: sözlük paketi yokken anlatım (Task 18, denetleyici kararı 2026-12-26)
+- Önceki hüküm (plan Task 18): sözlük paketi yoksa anlatım `MissingPackException(kind = TRANSLATION)` verir, panel paket kartı gösterir.
+- Yeni hüküm: anlatım motorun yazım kurallarıyla yaptığı Latin harfli ve Günümüz okunuşlarını okur. Her cümle `NarrationItem.guessedReading = true` taşır. Çubuk, bu cümle okunurken ya da hazırlanırken "Sözlük paketi yok; okunuşlar tahminidir." (İngilizce "No lexicon pack; readings are estimates.") notunu gösterir. Not kibar canlı bölgedir; TalkBack bir kez okur.
+- Neden: sözlük paketi henüz yayımlanamaz, kalite kapıları geçmiyor. Paket kartı bugün indirilemeyen bir paketi isterdi; Osmanlıca kitap hiç dinlenemezdi. Kural okunuşu düşük kalitelidir ama Arap harfi okunmaz, metin kaybolmaz ve not dinleyiciye bunu söyler.
+- Değişmeyen: motor hiç çalışamıyorsa sayfa `OttomanReadingFailedException` ile durur. Panelin paket kartı ve düşük kalite notu (bölüm 10.5, Task 15) anlatımdan bağımsızdır. Paket kurulunca sonraki sayfa sözlükle okunur ve not kalkar.
+- Test: `NarrationScriptTest.missingLexiconStillReadsRuleReadings` (plan adı `missingLexiconRaisesMissingPack` yerine), `OttomanLayersTest.narrationMarksRuleReadingsAsGuessedWithoutTheLexicon`, `NarrationBarGuessedReadingTest`; emülatörde `OttomanNarrationTest.latinNarrationWithoutTheLexiconKeepsThePaneInStepAndSaysReadingsAreGuessed` (paket kenara alınır; duyulan her cümle paneldeki Latin satırıyla aynı ve işaretli, sayfa görüntüsünde kaynak kutuları, çubukta not).

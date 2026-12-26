@@ -5,7 +5,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
-import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -66,6 +65,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import uniffi.bindings.OtaSource
+import java.io.File
 import java.util.Collections
 
 /**
@@ -206,49 +206,53 @@ class OttomanNarrationTest {
   }
 
   @Test
-  fun latinNarrationKeepsThePaneLatinSentenceInStep() {
-    val book = importBook(latinPane = true)
-    ottomanPrefs.narrationLayer = OtaLayer.LATN
-    val latin = paneLatinTexts(book)
-    val guessed = app.ottomanLexicon.engine()!!.lexiconVersion.isEmpty()
-    show(book)
-    play()
+  fun latinNarrationWithoutTheLexiconKeepsThePaneInStepAndSaysReadingsAreGuessed() {
+    // The lexicon pack is set aside for this test, so the readings come from the spelling rules.
+    val pack = OttomanPacks.lexiconDir(context.filesDir)
+    val aside = pack?.let { File(it.parentFile, it.name + ".aside") }
+    if (pack != null) assertTrue("could not set the lexicon pack aside", pack.renameTo(aside!!))
+    app.ottomanLexicon.reload()
+    try {
+      assertEquals("", app.ottomanLexicon.engine()!!.lexiconVersion)
+      val book = importBook(latinPane = true)
+      ottomanPrefs.narrationLayer = OtaLayer.LATN
+      val latin = paneLatinTexts(book)
+      show(book)
+      play()
 
-    // Each sentence heard is the one marked in the pane, and the marked pane text is its Latin
-    // reading; the page image marks the same sentence's source boxes.
-    val checked = mutableListOf<String>()
-    waitUntil {
-      val active = heard(book) ?: return@waitUntil false
-      if (active.segmentId !in checked) {
-        val inActive = SemanticsMatcher.expectValue(NarrationActiveKey, true)
-        val marked =
-          rule
-            .onAllNodes(
-              hasText(latin.getValue(active.segmentId), substring = true) and (inActive or hasAnyAncestor(inActive)),
-              useUnmergedTree = true,
-            )
-            .fetchSemanticsNodes()
-        if (marked.isNotEmpty() && heard(book)?.segmentId == active.segmentId) {
-          assertTrue("the heard sentence keeps its source boxes", active.spans.isNotEmpty())
-          assertEquals("guessed mark of ${active.segmentId}", guessed, active.guessedReading)
-          checked += active.segmentId
+      // Each sentence heard is the one marked in the pane, the marked pane text is its Latin
+      // reading, and it is marked as a guess; the page image marks its source boxes.
+      val checked = mutableListOf<String>()
+      waitUntil {
+        val active = heard(book) ?: return@waitUntil false
+        if (active.segmentId !in checked) {
+          // The pane adds a "?" after each guessed word.
+          val row =
+            rule
+              .onAllNodes(SemanticsMatcher.expectValue(SemanticsProperties.TestTag, "pane-segment-${active.segmentId}"))
+              .fetchSemanticsNodes()
+              .singleOrNull()
+          val rowText = row?.config?.getOrElse(SemanticsProperties.Text) { emptyList() }?.joinToString(" ") { it.text }.orEmpty()
+          val marked =
+            row != null &&
+              row.config.getOrElse(NarrationActiveKey) { false } &&
+              latin.getValue(active.segmentId).replace("?", "") in rowText.replace("?", "")
+          if (marked && heard(book)?.segmentId == active.segmentId) {
+            assertTrue("the heard sentence keeps its source boxes", active.spans.isNotEmpty())
+            assertTrue("reading of ${active.segmentId} not marked as a guess", active.guessedReading)
+            checked += active.segmentId
+          }
         }
+        checked.size >= 3
       }
-      checked.size >= 3
-    }
-    waitForTag("narration-highlight-0-0")
-    if (guessed) {
-      rule.onNodeWithTag(
-        "narration-guessed-note",
-        useUnmergedTree = true,
-      ).assert(hasText(context.getString(R.string.narration_note_guessed_readings)))
-    } else {
-      assertTrue(
-        rule.onAllNodes(
-          SemanticsMatcher.expectValue(SemanticsProperties.TestTag, "narration-guessed-note"),
-          useUnmergedTree = true,
-        ).fetchSemanticsNodes().isEmpty(),
-      )
+      waitForTag("narration-highlight-0-0")
+      rule
+        .onNodeWithTag("narration-guessed-note", useUnmergedTree = true)
+        .assert(hasText(context.getString(R.string.narration_note_guessed_readings)))
+    } finally {
+      session.stop()
+      if (pack != null) aside!!.renameTo(pack)
+      app.ottomanLexicon.reload()
     }
   }
 

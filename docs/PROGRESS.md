@@ -1093,6 +1093,16 @@ Bozuk sayfaların %100'ü OCR'a gitti (hedef ≥ %90); sağlam sayfaların %0'ı
 - Testler (ölçüldü, Mac): narration + ottoman + reader birim/Robolectric 627/0; 3 yeni/değişen test, düzeltme geri alınınca 3'ü de kırmızı. androidTest derlendi; ktlint 0. Emülatör 5556: `OttomanNarrationTest` 4/4. Paylaşılan ağaçta derlendi (başka hatların commit edilmemiş işi vardı).
 - Açık (değişmedi): paket yokken kural okunuşları sapması denetleyici/kullanıcı kararı bekliyor; TalkBack, telefon yatay, yazı 2,0, uyku zamanlayıcısı/kilit ekranı, gerçek alıntılı sayfa ve Tab A9 turu son elle turda (Task 21 / Bitiş).
 
+### Osmanlıca Task 18 açık bulgu: paket yokken anlatım (Mac birim/Robolectric + emülatör 5556; cihaz değil; push yok)
+
+- Denetleyici kararı: sapma kabul. Sözlük paketi yokken anlatım kural okunuşlarını okur; paket kartı göstermez. Spec 19.12, plan Task 18 ve DECISIONS güncellendi.
+- Yeni: çubukta "Sözlük paketi yok; okunuşlar tahminidir." notu (en+tr). Not kibar canlı bölgedir (TalkBack bir kez okur). Etkin ya da hazırlanan cümleye bağlıdır.
+- Vurgu: Latin katmanda duyulan her cümle paneldeki aynı cümlenin Latin satırıdır; sayfa görüntüsü kaynak kutularını işaretler (emülatörde 3 cümle denetlendi).
+- Testler (ölçüldü): narration + ottoman + reader birim/Robolectric 649/0 (1 atlandı); yeni 4 Robolectric testi uygulamadan önce kırmızıydı. Emülatör 5556 `OttomanNarrationTest` 5/5; bayrak kaldırılınca yeni test kırmızı. ktlint 0.
+- Derleme notu: ana ağaçta başka bir işin yarım Rust değişikliği yerel `.so` ile uyuşmuyordu; emülatör APK'ları HEAD'den ayrı bir çalışma ağacında, `.so`'dan üretilen bağlarla derlendi. Çalışma ağacı silindi.
+- Ekran: `~/OkumaHane-ekranlar/osmanlica/T18-parked/` 01–02 (tablet yatay, paket kenarda, not + vurgu).
+- Açık: "Ses hazırlanıyor…" turda uzun sürdü (emülatör sesi; bu işle ilgisiz). TalkBack ile gerçek okuma, telefon ve Tab A9 bekliyor.
+
 ## 2026-12-26 — M5–M7 Task 16: taranmış kitap soğuk açılışı, başlangıç, StrictMode, ölçümler; M6 kapanışı (Mac birim/Robolectric + emülatör 5560; cihaz değil; push yok, Tab A9 bekliyor)
 - Commit'ler: 57ee1f5f (dil örneklemesi, ilk resim kapısı, debug StrictMode, kapak ve katalog başlangıç düzeltmeleri, `tools/perf` betikleri); belgeler ve betik düzeltmeleri bunu izleyen `docs: M6 evidence and measured targets` commit'inde. Room şeması değişmedi.
 - Taranmış kitabın dili artık en çok 3 sayfanın OCR'ından bulunur: önce okuyucunun açılacağı sayfa, sonra kitabın üçte biri ve yarısı (`samplePages`). Önce 5 sayfaydı (0, 1, %20, %33, %50). Bir sayfada metin katmanı varsa eski metin örneklemesi çalışır, okunan sayfa yeniden okunmaz.
