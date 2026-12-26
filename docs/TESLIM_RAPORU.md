@@ -116,7 +116,7 @@ Bilinen eksikler (ROADMAP ve DECISIONS):
 - Tarayıcı ekranında durum çubuğu simgeleri açık zemin üstünde açık renkte (düşük kontrast; emülatör turu K10).
 - 1.0.0 kılavuzunda bilinen boşluk: Osmanlıca bölümü (13) "[eklenecek]" olarak duruyor (`docs/KULLANIM.md` ve `docs/KULLANIM.pdf`). Osmanlıca hattı bitince Task 22'de yazılır; 1.0.0 ile verilen kılavuz bu bölüm olmadan eksiksiz sayılmaz.
 - Taranmış sayfa kırpılır ya da yeniden çekilirse, okuyucunun düzelttiği sayfanın tüm metni yeni fotoğrafa taşınır ve sayfa "kısmen incelendi" olur. İnceleme ekranı taşınan tanıyıcı kelimelerini işaretlemez; okuyucu sayfayı yeni fotoğrafa göre kendisi kontrol eder (dışa aktarma uyarır). Yanlış sayfa çekildiyse metin incelemede silinmeli ya da sayfa yeniden tanınmalı.
-- Klavye açıkken 1340×800 yatay pencerede (Tab A9 boyutu) kitapta arama sayfası yalnız ilk sonucu gösterir ve arama klavyeyi kapatmaz; okuma düzeltme sayfasında ve el yazısı yazma düzenleyicisinde Kaydet klavyenin altında kalır, kaydırınca görünür (emülatör 5558; Tab A9 bekliyor).
+- Klavye açıkken el yazısı yazma düzenleyicisinde Kaydet klavyenin altında kalır, kaydırınca görünür (emülatör 5558; Tab A9 bekliyor). Kitapta arama (arama klavyeyi kapatır; yatay tablette klavye açıkken 3 sonuç görünür) ve okuma düzeltme sayfası (Kaydet klavyenin üstüne kaydırılır) düzeltildi; emülatör 5558'de doğrulandı, Tab A9 bekliyor.
 
 ## 8. Cihaz testleri (Galaxy Tab A9) — hepsi bekliyor
 

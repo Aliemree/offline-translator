@@ -2,7 +2,11 @@
 
 Son güncelleme: 2026-12-26 (Task 21). Bu dosya bağlam sıkıştırması veya yeni oturum sonrası işin kaldığı yerden sürmesi içindir. Önce bunu, sonra `docs/PROGRESS.md` ve `docs/DECISIONS.md`'yi oku.
 
-## SON TEMİZLİK — 2026-12-26 (push yok; EN GÜNCEL)
+## SON DÜZELTMELER — 2026-12-26 (push yok; EN GÜNCEL)
+- Sözlük isabeti kapıya bağlandı, yer tutucu dil değişimini izler, tanıyıcı silme metni düzeldi, kitapta arama klavyeyi kapatır ve yatay tablette 3 sonuç gösterir, okuma düzeltme sayfasında Kaydet klavyenin üstüne kayar. Birim 2 448/0; 5558 `ReaderToolsTest` 7/7, `library.ottoman` 48/48. Ayrıntı PROGRESS "Kilometre taşı öncesi son düzeltmeler".
+- Sonraki adım: tek push (`git push origin develop`) ve CI; Tab A9 listeleri bekliyor.
+
+## SON TEMİZLİK — 2026-12-26 (push yok)
 - HEAD 0ff73ab3: rustfmt ve clippy temiz, release NewApi lint'i temiz (30 API 24 çağrısı giderildi), birim 2 443/0, Rust 519/0 ve 508/0 (`ota`), emülatör 5558 `library` 398/398. Ayrıntı PROGRESS "Kilometre taşı öncesi son temizlik".
 - Sonraki adım: tek push (`git push origin develop`) ve CI; Tab A9 listeleri bekliyor.
 

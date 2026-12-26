@@ -364,4 +364,4 @@ Emülatör sonucu cihaz sonucu sayılmaz. Spec 14 "Yalnız cihazda" listesi ve T
 
 ### Son temizlik (2026-12-26) — Galaxy Tab A9
 - [ ] Android 6 (API 23) cihaz ya da emülatörde açılış, kitap ekleme, Japonca/Tayca metinli sayfa ve lisans ekranı çökmeden çalışır (release NewApi lint'i temiz; çalışma kanıtı yok) — bekliyor
-- [ ] Yatay tablette kitapta arama: klavye açıkken sonuç listesi kaydırılarak tüm sonuçlara ulaşılır; okuma düzeltme ve el yazısı yazma sayfasında Kaydet kaydırınca görünür — emülatör 5558'de testle geçti, cihazda bekliyor
+- [ ] Yatay tablette kitapta arama: klavyedeki Ara tuşu ve "Ara" düğmesi klavyeyi kapatır, sonuçlar sayfayı doldurur; alana yeniden dokununca klavyenin üstünde en az 3 sonuç görünür; okuma düzeltme ve el yazısı yazma sayfasında Kaydet kaydırınca klavyenin üstüne gelir — emülatör 5558'de (1340×800 yatay, telefon yatay ve dikey) `ReaderToolsTest` ve ekran turuyla geçti (`~/OkumaHane-ekranlar/final/search-landscape/`), cihazda bekliyor
