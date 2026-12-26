@@ -335,6 +335,23 @@ class ReviewLayoutTest {
 
   @Test
   @Config(qualifiers = "w872dp-h392dp-land")
+  fun phoneLandscapeLineEditingALongLineAtTheLargestFontKeepsTheFieldOnOneRow() {
+    val words = "haykırışlar, işte simsiyah adama benzedin, dedi yaşlı kadın".split(" ")
+    val long =
+      RecognizedLine(
+        words.mapIndexed { i, w -> RecognizedWord(w, rect(10f + i * 90f, 90f + i * 90f), 0.9f, WordLevel.OK) },
+        TextDirection.LTR,
+        "latin",
+        0.9f,
+        rect(10f, 900f),
+      )
+    show(fontScale = 2f, shown = state.copy(lines = listOf(long), selected = null, suggestions = emptyList()))
+    startLineEditing(KEYBOARD + STATUS_BAR)
+    assertLineEditorShown()
+  }
+
+  @Test
+  @Config(qualifiers = "w872dp-h392dp-land")
   fun lineEditorCloseKeyboardKeepsTheEditorOpen() {
     show(fontScale = 1.3f, shown = state.copy(selected = null, suggestions = emptyList()))
     startLineEditing(KEYBOARD + STATUS_BAR)

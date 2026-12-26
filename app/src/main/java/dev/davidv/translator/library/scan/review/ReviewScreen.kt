@@ -1167,6 +1167,9 @@ private fun LineEditor(
       value = value,
       onValueChange = { value = it },
       label = { Text(stringResource(R.string.review_line_field, index + 1)) },
+      // On a short window a long line scrolls sideways in one row instead of wrapping, so the field
+      // keeps one row's height above the keyboard also at the largest font size.
+      singleLine = compact,
       keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Text),
       modifier =
         modifier
