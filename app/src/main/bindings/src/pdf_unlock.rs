@@ -8,9 +8,8 @@
 //! is closed, at the latest when the process ends.
 
 use std::fs::File;
-use std::io::{Seek, SeekFrom, Write};
 use std::os::fd::IntoRawFd;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use mupdf::Document;
 use mupdf::pdf::{Encryption, PdfDocument, PdfWriteOptions};
@@ -76,19 +75,41 @@ fn unlock(path: &str, password: &str, scratch_dir: &str) -> Result<i32, PdfUnloc
     let pdf = PdfDocument::try_from(doc).map_err(failed)?;
     let mut options = PdfWriteOptions::default();
     options.set_encryption(Encryption::None);
-    let mut out = anonymous_file(Path::new(scratch_dir)).map_err(failed)?;
-    pdf.write_to_with_options(&mut out, options)
-        .map_err(failed)?;
-    out.flush().map_err(failed)?;
-    out.seek(SeekFrom::Start(0)).map_err(failed)?;
-    Ok(out.into_raw_fd())
+    let name = reserve_name(Path::new(scratch_dir)).map_err(failed)?;
+    let copy = save_and_unlink(&pdf, &name, options);
+    if copy.is_err() {
+        std::fs::remove_file(&name).ok();
+    }
+    Ok(copy?.into_raw_fd())
 }
 
-/// A readable and writable file in `dir` whose name is removed at once, so only the descriptor
-/// leads to it and the kernel frees it when the last descriptor closes, the end of the process
-/// included. An anonymous memory file (`memfd`) is not used: Android's SELinux policy refuses to
-/// open one again through `/proc/self/fd`, which is how every reader opens the copy.
-fn anonymous_file(dir: &Path) -> std::io::Result<File> {
+/// Saves `pdf` to `name` and returns the file opened for reading and writing, its name already
+/// removed. MuPDF streams the copy to the file object by object, so memory does not grow with
+/// the size of the book; writing into a buffer first would hold the whole decrypted book in
+/// native memory. The copy has a name only while it is written, and only in `scratch_dir`.
+fn save_and_unlink(
+    pdf: &PdfDocument,
+    name: &Path,
+    options: PdfWriteOptions,
+) -> Result<File, PdfUnlockError> {
+    let path = name
+        .to_str()
+        .ok_or_else(|| failed("unlock: the scratch path is not UTF-8"))?;
+    pdf.save_with_options(path, options).map_err(failed)?;
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(name)
+        .map_err(failed)?;
+    std::fs::remove_file(name).map_err(failed)?;
+    Ok(file)
+}
+
+/// A fresh file name in `dir`, created empty so no other copy can claim it. MuPDF replaces the
+/// file when it saves, and every reader of the book opens the copy through `/proc/self/fd`, so
+/// the copy is an unlinked file and not an anonymous memory file (`memfd`): Android's SELinux
+/// policy refuses to open a `memfd` again through that path.
+fn reserve_name(dir: &Path) -> std::io::Result<PathBuf> {
     let name = dir.join(format!(
         "unlock-{}-{}.pdf",
         std::process::id(),
@@ -97,13 +118,11 @@ fn anonymous_file(dir: &Path) -> std::io::Result<File> {
             .map(|d| d.as_nanos())
             .unwrap_or(0)
     ));
-    let file = std::fs::OpenOptions::new()
-        .read(true)
+    std::fs::OpenOptions::new()
         .write(true)
         .create_new(true)
         .open(&name)?;
-    std::fs::remove_file(&name)?;
-    Ok(file)
+    Ok(name)
 }
 
 #[cfg(test)]
