@@ -184,9 +184,13 @@ fun ReaderSearchSheet(
   }
 }
 
-/** What the search is doing: the pages searched so far, the end with or without results, or a failure. */
+/**
+ * What the search is doing: the pages searched so far, the end with or without results, or a failure.
+ * Only the end states are a live region; the page count changes after every batch, and a screen
+ * reader would otherwise read each change aloud for the whole search.
+ */
 @Composable
-private fun SearchStatus(
+internal fun SearchStatus(
   progress: SearchProgress?,
   failed: Boolean,
   submitted: String,
@@ -200,7 +204,10 @@ private fun SearchStatus(
         progress = { if (progress.pageCount == 0) 0f else progress.searched.toFloat() / progress.pageCount },
         modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp),
       )
-      Text(stringResource(R.string.reader_search_progress, progress.searched, progress.pageCount), modifier = modifier)
+      Text(
+        stringResource(R.string.reader_search_progress, progress.searched, progress.pageCount),
+        modifier = Modifier.padding(horizontal = 24.dp, vertical = 4.dp).testTag("reader-search-progress"),
+      )
     }
     progress.hits.isEmpty() ->
       Text(stringResource(R.string.reader_search_none, submitted), modifier = modifier.testTag("reader-search-none"))
