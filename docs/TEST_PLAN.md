@@ -366,3 +366,17 @@ Emülatör sonucu cihaz sonucu sayılmaz. Spec 14 "Yalnız cihazda" listesi ve T
 ### Son temizlik (2026-12-26) — Galaxy Tab A9
 - [ ] Android 6 (API 23) cihaz ya da emülatörde açılış, kitap ekleme, Japonca/Tayca metinli sayfa ve lisans ekranı çökmeden çalışır (release NewApi lint'i temiz; çalışma kanıtı yok) — bekliyor
 - [ ] Yatay tablette kitapta arama: klavyedeki Ara tuşu ve "Ara" düğmesi klavyeyi kapatır, sonuçlar sayfayı doldurur; alana yeniden dokununca klavyenin üstünde en az 3 sonuç görünür; okuma düzeltme ve el yazısı yazma sayfasında Kaydet kaydırınca klavyenin üstüne gelir — emülatör 5558'de (1340×800 yatay, telefon yatay ve dikey) `ReaderToolsTest` ve ekran turuyla geçti (`~/OkumaHane-ekranlar/final/search-landscape/`), cihazda bekliyor
+
+### Tur 2 okuyucu ve ses düzeltmeleri (emülatör 5558, 2026-12-27; cihaz değil)
+| Madde | Otomatik | Emülatör | Tab A9 |
+|---|---|---|---|
+| Eksik paket: ilk sayfada dur, paket kurulunca baştan oku | `NarrationEngineBookTest`, `ReaderNarrationControllerTest` | indirme ile yeniden koşulmadı | bekliyor |
+| Ses indirildikten sonra pencere kapalı | `ReaderNarrationControllerTest` | koşulmadı | bekliyor |
+| Duraklat → başka sayfa → Oynat gösterilen sayfayı okur | `ReaderNarrationControllerTest` | geçti (`11-B04`) | bekliyor |
+| Sayfada cümleye dokunma seçer | `PageTapTest` | geçti (`07-B05`, `08-B05`) | bekliyor |
+| "Orijinali oku" indirmeden sonra kalır | `VoiceSettingsModelTest` | koşulmadı | bekliyor |
+| Tablet yatay kitaplık araması | `HomeTwoPaneTest` | geçti (`01`, `13`) | bekliyor |
+| Tek kitaplık (tarayıcıdan Geri ana ekrana) | `LibraryAnchorTest`, `HomeScreenTest` | geçti (`15`) | bekliyor |
+| Gece modu tüm okuyucu, yana kaydırma | `PageTapTest` | geçti (`16`, `17`) | bekliyor |
+| Telefon 2.0: başlık, yazı boyutu penceresi | — | başlık geçti (`20-B11-*`), pencere düzeni geçti (`22`, `23`), sabit yükseklik son APK'da bekliyor | bekliyor |
+| 30 dk anlatımda bellek | — | 12 dk: PSS +69 MB (`B21-bellek.tsv`) | bekliyor |
