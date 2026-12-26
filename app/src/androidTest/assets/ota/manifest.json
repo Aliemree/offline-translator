@@ -7,7 +7,8 @@
     "ota_broken_tounicode.pdf": "ota_digital.pdf with 131 ToUnicode destinations moved to U+E000 upwards",
     "ota_scanned.pdf": "same pages as 150 dpi JPEG images, no text layer",
     "ota_hidden_layer.pdf": "ota_scanned.pdf with the text layer of ota_digital.pdf over its page image, like a library scan with a hidden OCR layer",
-    "ota_broken_latin_head.pdf": "3 pages: ota_broken_tounicode.pdf generated with --pages 3, each page with the running head 'MECELLE-I AHKAM-I ADLIYYE' in Helvetica (a working font map) on top"
+    "ota_broken_latin_head.pdf": "3 pages: ota_broken_tounicode.pdf generated with --pages 3, each page with the running head 'MECELLE-I AHKAM-I ADLIYYE' in Helvetica (a working font map) on top",
+    "ota_quote.pdf": "1 page: the ota_digital.pdf of make_synth_pdf.py --pages 1 --texts tools/eval/ota/texts_quote_ota.txt (agent-written test lines around the Arabic quotation 'لا ضرر و لا ضرار'; insan doğrulaması yok)"
   },
   "pages": 1,
   "font": {

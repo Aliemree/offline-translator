@@ -23,13 +23,17 @@ import dev.davidv.translator.library.ImportResult
 import dev.davidv.translator.library.data.BookSettingsEntity
 import dev.davidv.translator.library.data.OkumaHaneDatabase
 import dev.davidv.translator.library.narration.NarrationExitChoice
+import dev.davidv.translator.library.narration.NarrationItem
 import dev.davidv.translator.library.narration.NarrationPreferences
+import dev.davidv.translator.library.narration.NarrationScript
 import dev.davidv.translator.library.narration.NarrationSession
 import dev.davidv.translator.library.narration.NarrationSnapshot
+import dev.davidv.translator.library.narration.NarrationSourceResolver
 import dev.davidv.translator.library.narration.NarrationStatus
 import dev.davidv.translator.library.narration.NarrationSynth
 import dev.davidv.translator.library.narration.NarrationUiState
 import dev.davidv.translator.library.narration.NarrationVoice
+import dev.davidv.translator.library.narration.PageScript
 import dev.davidv.translator.library.narration.ReadMode
 import dev.davidv.translator.library.narration.SkipReason
 import dev.davidv.translator.library.narration.SkippedSegment
@@ -46,6 +50,7 @@ import dev.davidv.translator.library.reader.NarrationActiveKey
 import dev.davidv.translator.library.reader.ReaderPreferences
 import dev.davidv.translator.library.reader.ReaderScreen
 import dev.davidv.translator.library.reader.ReaderViewModel
+import dev.davidv.translator.library.translate.BookLanguage
 import dev.davidv.translator.library.translate.ViewMode
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -59,12 +64,15 @@ import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import uniffi.bindings.OtaSource
+import uniffi.bindings.classifySentence
 import java.util.Collections
 
 /**
  * Narration of an Ottoman book through the app's real session, page pipeline and transliteration
- * engine, on the synthetic typeset page `assets/ota/ota_digital.pdf` (public-domain text, no lexicon
- * pack installed, so the readings are the engine's spelling rules). Speech is [FakeNarrationSynth]
+ * engine, on the synthetic typeset pages `assets/ota/ota_digital.pdf` (public-domain text) and
+ * `assets/ota/ota_quote.pdf` (an Arabic quotation between two Ottoman sentences), with no lexicon
+ * pack installed, so the readings are the engine's spelling rules. Speech is [FakeNarrationSynth]
  * and the output is a [VirtualClockAudioSink] that plays 50 ms per poll, so no voice pack is needed.
  */
 @RunWith(AndroidJUnit4::class)
@@ -152,10 +160,22 @@ class OttomanNarrationTest {
   @Test
   fun switchToLatinKeepsPosition() {
     val book = importBook()
+    // Without the lexicon pack both layers of this page read alike once circumflexes are folded;
+    // a reading of one word per later sentence in each layer tells them apart.
+    giveLayersOwnReadings(book, fromIndex = 3)
+    // Audio already written plays out after a switch; a one-second buffer, as on a device, keeps
+    // that to the sentence being heard and the next.
+    app.narrationSinkOverride = AudioSinkFactory { rate -> VirtualClockAudioSink(rate, rate, PollSteppedClock(POLL_MS)) }
     show(book)
     play()
     waitUntil { heard(book)?.index?.let { it >= 1 } == true }
     val before = heard(book)!!
+
+    val modern = pageScript(book, ReadMode.TRANSLATION)
+    val latin = pageScript(book, ReadMode.ORIGINAL)
+    val differing = latin.filter { (id, text) -> modern[id] != text }.keys
+    assertTrue("the two layers read the same on this page: $latin", differing.isNotEmpty())
+    assertEquals("heard before the switch: present-day layer", modern[before.segmentId], before.spokenText)
 
     runBlocking { session.setReadMode(book, ReadMode.ORIGINAL) }
 
@@ -167,10 +187,54 @@ class OttomanNarrationTest {
     assertEquals(before.pageIndex, after.pageIndex)
     assertFalse("narration went back to the first sentence", after.index == 0)
     assertTrue(session.state.value.snapshot.status != NarrationStatus.ERROR)
+    // A sentence already written to the output may still play in the present-day layer; from the
+    // first Latin sentence on, every sentence is Latin, and one whose two layers differ is heard.
+    val later = mutableListOf<NarrationItem>()
+    waitUntil {
+      heard(book)?.takeIf { it.index > before.index }?.let { if (later.lastOrNull() != it) later += it }
+      later.any { it.segmentId in differing && it.spokenText == latin[it.segmentId] }
+    }
+    val firstLatin = later.indexOfFirst { it.segmentId in differing && it.spokenText == latin[it.segmentId] }
+    for (item in later.take(firstLatin)) assertEquals("sentence ${item.segmentId} played out", modern[item.segmentId], item.spokenText)
+    assertTrue(
+      "more than the next sentence played out in the old layer: $later",
+      later.take(firstLatin).count {
+        it.segmentId in differing
+      } <= 1,
+    )
+    for (item in later.drop(firstLatin)) assertEquals("sentence ${item.segmentId} after the switch", latin[item.segmentId], item.spokenText)
   }
 
   @Test
-  fun quoteSentenceIsSilentWithNote() {
+  fun quotationOnTheRealPageIsSilentWithNotes() {
+    val book = importBook(QUOTE_ASSET)
+    show(book)
+    play()
+
+    // The page reads: an Ottoman sentence, the Arabic quotation, an Ottoman sentence.
+    waitUntil { heard(book)?.index == 2 || session.state.value.snapshot.status == NarrationStatus.ENDED }
+    val snapshot = session.state.value.snapshot
+    assertEquals(listOf(SkipReason.QUOTE), snapshot.skipped.map { it.reason })
+    val quoteId = snapshot.skipped.single().segmentId
+    val said = synchronized(spoken) { spoken.map { it.first } }
+    assertEquals("two Ottoman sentences spoken, the quotation never: $said", 2, said.distinct().size)
+    assertTrue("Arabic script spoken: $said", said.none { text -> text.any(::isArabicLetter) })
+    assertFalse("the quotation reached the script", pageScript(book, ReadMode.TRANSLATION).containsKey(quoteId))
+    // The bar counts it as a quotation, and the pane marks the sentence as an Arabic quotation.
+    waitForTag("narration-note")
+    rule
+      .onNodeWithTag("narration-note", useUnmergedTree = true)
+      .assert(hasText(context.resources.getQuantityString(R.plurals.narration_note_quotes, 1, 1)))
+    waitUntil {
+      rule
+        .onAllNodes(hasText(context.getString(R.string.ota_quote_arabic_plain), substring = true), useUnmergedTree = true)
+        .fetchSemanticsNodes()
+        .isNotEmpty()
+    }
+  }
+
+  @Test
+  fun quoteNoteIsCountedApartFromUnreadSentences() {
     val snapshot =
       NarrationSnapshot(
         status = NarrationStatus.PLAYING,
@@ -213,11 +277,44 @@ class OttomanNarrationTest {
 
   private fun isArabicLetter(c: Char) = c.code in 0x0600..0x06FF || c.code in 0xFB50..0xFDFF || c.code in 0xFE70..0xFEFF
 
-  private fun importBook(): String =
+  /**
+   * Stores a Latin and a different present-day reading of the first word of each sentence of page
+   * 0 of [bookId] from [fromIndex] on, through the pane's correction path.
+   */
+  private fun giveLayersOwnReadings(
+    bookId: String,
+    fromIndex: Int,
+  ) = runBlocking {
+    val page = app.bookText.access(bookId).pageSegments(0, AppLanguages.OTTOMAN, 0)
+    val engine = app.ottomanLexicon.engine()!!
+    for (segment in page.segments.filter { it.index >= fromIndex }) {
+      val token =
+        engine.sentence(segment.text, emptyList(), emptyList(), false).tokens.first {
+          it.source != OtaSource.PUNCT && it.source != OtaSource.NUMBER && it.source != OtaSource.QUOTE
+        }
+      app.ottomanFixes.saveReading(bookId, segment, page.window, token, OtaLayer.LATN, "Latinokuma", everywhere = false)
+      app.ottomanFixes.saveReading(bookId, segment, page.window, token, OtaLayer.MODERN, "Bugünokuma", everywhere = false)
+    }
+  }
+
+  /** The spoken text of each sentence of page 0 of [bookId] in [mode], as narration builds it. */
+  private fun pageScript(
+    bookId: String,
+    mode: ReadMode,
+  ): Map<String, String> =
+    runBlocking {
+      val source = NarrationSourceResolver.resolve(BookLanguage(AppLanguages.OTTOMAN, false), mode)!!
+      val reader = OttomanPipelineText(app.ottomanLayers, app.ottomanFixes, { OtaLayer.MODERN }, { classifySentence(it) })
+      val pageCount = app.library.book(bookId)!!.pageCount
+      val page = NarrationScript(app.bookText.access(bookId), pageCount, source, ottoman = reader.narration(bookId)).page(0, 0)
+      (page as PageScript.Items).items.associate { it.segmentId to it.spokenText }
+    }
+
+  private fun importBook(asset: String = DIGITAL_ASSET): String =
     runBlocking {
       val assets = instrumentation.context.assets
       // Each import is a new copy of the page, so the library does not refuse it as already there.
-      val bytes = assets.open("ota/ota_digital.pdf").use { it.readBytes() } + "\n%${System.nanoTime()}\n".toByteArray()
+      val bytes = assets.open(asset).use { it.readBytes() } + "\n%${System.nanoTime()}\n".toByteArray()
       val result = app.library.import({ bytes.inputStream() }, "Osmanlica.pdf", bytes.size.toLong(), "Başlıksız")
       assertTrue("import failed: $result", result is ImportResult.Imported)
       val id = (result as ImportResult.Imported).bookId
@@ -284,6 +381,8 @@ class OttomanNarrationTest {
   }
 
   private companion object {
+    const val DIGITAL_ASSET = "ota/ota_digital.pdf"
+    const val QUOTE_ASSET = "ota/ota_quote.pdf"
     const val TIMEOUT_MS = 30_000L
     const val POLL_MS = 50L
     const val SINK_SECONDS = 10

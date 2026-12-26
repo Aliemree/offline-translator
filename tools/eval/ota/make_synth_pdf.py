@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Four synthetic Ottoman PDFs for reader tests and tours.
 
-Usage: make_synth_pdf.py --out DIR [--font FILE] [--font-dir DIR] [--pages N]
+Usage: make_synth_pdf.py --out DIR [--font FILE] [--font-dir DIR] [--pages N] [--texts FILE]
 
 - ota_digital.pdf: text layer drawn with an embedded TrueType subset, each
   line one string in visual order as PDF writers store right-to-left text.
@@ -18,7 +18,7 @@ Usage: make_synth_pdf.py --out DIR [--font FILE] [--font-dir DIR] [--pages N]
 
 Next to them: <name>.gt.txt (logical ground truth, pages separated by a form
 feed) and manifest.json (label "synthetic", font, text sources). The page
-text is the first lines of texts_pd_ota.txt. The font is the first printed
+text is the first lines of texts_pd_ota.txt, or of --texts in the same format. The font is the first printed
 font of fonts.json that passes the Ottoman glyph check, or --font. Output is
 byte-identical for the same arguments.
 """
@@ -180,14 +180,16 @@ def parse_args(argv):
     parser.add_argument("--font-dir", default=str(make_synth.DEFAULT_FONT_DIR))
     parser.add_argument("--pages", type=int, default=3)
     parser.add_argument("--seed", type=int, default=1)
+    parser.add_argument("--texts", default=str(make_synth.TEXTS), help="text lines in the texts_pd_ota.txt format")
     return parser.parse_args(argv)
 
 
 def generate(args):
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
-    groups = make_synth.load_text_groups(make_synth.TEXTS)
-    lines = make_synth.load_texts(make_synth.TEXTS)
+    texts = Path(args.texts)
+    groups = make_synth.load_text_groups(texts)
+    lines = make_synth.load_texts(texts)
     accepted, rejected = make_synth.select_fonts(
         "printed", [args.font] if args.font else None, args.font_dir, [t for _, t in lines]
     )
@@ -226,8 +228,8 @@ def generate(args):
         "pages": args.pages,
         "font": {"key": key, "file": prepared.source.name, "sha256": prepared.sha256},
         "texts": {
-            "file": "tools/eval/ota/texts_pd_ota.txt",
-            "sha256": hashlib.sha256(make_synth.TEXTS.read_bytes()).hexdigest(),
+            "file": f"tools/eval/ota/{texts.name}",
+            "sha256": hashlib.sha256(texts.read_bytes()).hexdigest(),
             "groups": [{"id": g["id"], "url": g["url"], "label": g["label"]} for g in groups],
         },
     }

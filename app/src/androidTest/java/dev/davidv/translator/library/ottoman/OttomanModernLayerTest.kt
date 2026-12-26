@@ -418,12 +418,13 @@ class OttomanModernLayerTest {
         }
       }
 
-      // The default layer is saved at once; the section says when it applies. Narration reads no
-      // layer choice yet, so none is offered.
+      // The default layer is saved at once; the section says when it applies. The narration layer
+      // is saved at once too.
       rule.onNodeWithTag("settings-ota-default-MODERN").performClick()
       assertEquals(OtaLayer.MODERN, prefs.defaultLayer)
       rule.onNodeWithTag("settings-ota-next-open", useUnmergedTree = true).assertExists()
-      rule.onAllNodesWithTag("settings-ota-narration-LATN").assertCountEquals(0)
+      rule.onNodeWithTag("settings-ota-narration-LATN").performClick()
+      assertEquals(OtaLayer.LATN, prefs.narrationLayer)
 
       // Nothing is deleted before the confirmation.
       rule.onNodeWithTag("settings-ota-clear").assertHeightIsAtLeast(48.dp).performClick()

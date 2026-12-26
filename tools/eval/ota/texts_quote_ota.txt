@@ -1,0 +1,10 @@
+# Arap harfli Osmanlıca alıntı test sayfası (make_synth_pdf.py --texts): seslendirmenin Arapça alıntıyı
+# okumadığını gerçek okuyucuda sınar.
+#
+# Biçim texts_pd_ota.txt ile aynıdır. Satırları ajan test için yazdı; kaynak eser metni değildir.
+# Arapça satır, Mecelle'nin 19. maddesinin dayandığı "lâ darar ve lâ dırâr" sözüdür (klasik metin,
+# kamu malı). Osmanlıca satırlar onun anlamını basit cümlelerle söyler. İnsan doğrulaması yok.
+## quote_test | Alıntı test sayfası (Mecelle md. 19 konusu) | https://tr.wikisource.org/wiki/Mecelle | ajan yazımı test metni; insan doğrulaması yok
+بو قاعده‌ مجله‌نك اون طقوزنجی ماده‌سیدر.
+لا ضرر و لا ضرار.
+بو سوز ضرر ویرمك جائز دكلدر دیمكدر.
