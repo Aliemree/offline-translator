@@ -451,6 +451,10 @@ private fun PaneContent(
               onWordTap = { id, token -> cardTarget = id to token },
               modifier = Modifier.weight(1f).testTag("pane-ready"),
               header = header,
+              narratedId = narration.id,
+              narrationPreparing = narration.preparing,
+              followId = highlightedId ?: narration.scrollId,
+              onUserScroll = scrolls.onUserScroll,
             )
           }
         } else {
