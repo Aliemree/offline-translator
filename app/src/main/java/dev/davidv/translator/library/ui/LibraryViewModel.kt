@@ -142,10 +142,15 @@ sealed interface LibraryEvent {
     val title: String,
   ) : LibraryEvent
 
-  /** [action], when given, is offered on the message; the message closes by itself otherwise. */
+  /**
+   * [action], when given, is offered on the message; the message closes by itself otherwise.
+   * [beforeOpen] marks a message followed at once by the book opening, so it is shown where it
+   * outlives the library screen.
+   */
   data class ShowMessage(
     @StringRes val messageRes: Int,
     val action: ErrorAction? = null,
+    val beforeOpen: Boolean = false,
   ) : LibraryEvent
 }
 
@@ -319,7 +324,8 @@ class LibraryViewModel(
   }
 
   private suspend fun finishImport(result: ImportResult) {
-    messageFor(result)?.let { eventChannel.send(LibraryEvent.ShowMessage(it, importMessageAction(result))) }
+    val opens = result is ImportResult.Imported || result is ImportResult.AlreadyInLibrary
+    messageFor(result)?.let { eventChannel.send(LibraryEvent.ShowMessage(it, importMessageAction(result), beforeOpen = opens)) }
     when (result) {
       is ImportResult.Imported -> openOrWarn(result.bookId)
       is ImportResult.AlreadyInLibrary -> openOrWarn(result.bookId)

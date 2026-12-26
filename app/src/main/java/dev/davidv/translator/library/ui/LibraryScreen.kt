@@ -2,6 +2,7 @@ package dev.davidv.translator.library.ui
 
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
@@ -335,16 +336,21 @@ internal fun LibraryEventsEffect(
         // showSnackbar suspends until dismissed; launching keeps later events, such as opening
         // a book, from waiting for it.
         is LibraryEvent.ShowMessage ->
-          launch {
-            val action = event.action
-            val result =
-              snackbarHost.showSnackbar(
-                message = context.getString(event.messageRes),
-                actionLabel = action?.let { context.getString(it.label) },
-                duration = if (action != null) SnackbarDuration.Long else SnackbarDuration.Short,
-              )
-            if (result == SnackbarResult.ActionPerformed && action == ErrorAction.OPEN_STORAGE) {
-              currentOpenStorage?.invoke() ?: openStorageSettings(context)
+          if (event.beforeOpen && event.action == null) {
+            // The reader opens right after, which would take a snackbar away unseen.
+            Toast.makeText(context, event.messageRes, Toast.LENGTH_LONG).show()
+          } else {
+            launch {
+              val action = event.action
+              val result =
+                snackbarHost.showSnackbar(
+                  message = context.getString(event.messageRes),
+                  actionLabel = action?.let { context.getString(it.label) },
+                  duration = if (action != null) SnackbarDuration.Long else SnackbarDuration.Short,
+                )
+              if (result == SnackbarResult.ActionPerformed && action == ErrorAction.OPEN_STORAGE) {
+                currentOpenStorage?.invoke() ?: openStorageSettings(context)
+              }
             }
           }
       }
@@ -352,20 +358,33 @@ internal fun LibraryEventsEffect(
   }
 }
 
-/** The title search over the library, a real text field with the search action on the keyboard. */
+/**
+ * The title search over the library, a real text field with the search action on the keyboard.
+ * The list filters as the user types; the search action closes the keyboard, so the matches it
+ * covered come into view.
+ */
 @Composable
 internal fun LibrarySearchField(
   queryText: String,
   onQueryChange: (String) -> Unit,
   modifier: Modifier = Modifier,
 ) {
+  val keyboard = LocalSoftwareKeyboardController.current
+  val focusManager = LocalFocusManager.current
   OutlinedTextField(
     value = queryText,
     onValueChange = onQueryChange,
     placeholder = { Text(stringResource(R.string.library_search_hint)) },
     singleLine = true,
     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-    keyboardActions = KeyboardActions(onSearch = { onQueryChange(queryText) }),
+    keyboardActions =
+      KeyboardActions(
+        onSearch = {
+          onQueryChange(queryText)
+          focusManager.clearFocus()
+          keyboard?.hide()
+        },
+      ),
     modifier = modifier.testTag("library-search"),
   )
 }
