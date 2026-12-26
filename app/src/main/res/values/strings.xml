@@ -1217,4 +1217,7 @@
     <string name="dictionary_word_not_found">“%1$s” is not in the %2$s dictionary.</string>
     <string name="settings_catalog_url_invalid">Not saved: enter a web address that starts with https:// and ends with .json.</string>
     <string name="settings_catalog_url_reset">Restore the default address</string>
+    <string name="voice_input_notice_title">Speak instead of typing?</string>
+    <string name="voice_input_notice_body">Voice input uses your device\'s speech recognition service, which may send your voice to an online service such as Google. Everything else in the app stays on your device.</string>
+    <string name="voice_input_notice_continue">Continue</string>
 </resources>

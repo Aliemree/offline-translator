@@ -33,10 +33,13 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -50,10 +53,12 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
+import androidx.core.content.edit
 import dev.davidv.translator.Language
 import dev.davidv.translator.R
 import dev.davidv.translator.ReadingOrder
@@ -204,7 +209,7 @@ fun rememberSpeechInput(
       }
     }
 
-  return {
+  val launch = {
     val intent =
       Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
         putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
@@ -212,7 +217,35 @@ fun rememberSpeechInput(
       }
     launcher.launch(intent)
   }
+  // Speech goes to the device's recognition service, which may send it to an online service. The
+  // first use says so and asks; the app itself stays offline.
+  val prefs = remember { context.getSharedPreferences(VOICE_INPUT_PREFS, Context.MODE_PRIVATE) }
+  var noticeShown by remember { mutableStateOf(false) }
+  if (noticeShown) {
+    AlertDialog(
+      onDismissRequest = { noticeShown = false },
+      modifier = Modifier.testTag("voice-input-notice"),
+      title = { Text(stringResource(R.string.voice_input_notice_title)) },
+      text = { Text(stringResource(R.string.voice_input_notice_body)) },
+      confirmButton = {
+        TextButton(onClick = {
+          noticeShown = false
+          prefs.edit { putBoolean(VOICE_INPUT_NOTICE_SEEN, true) }
+          launch()
+        }) { Text(stringResource(R.string.voice_input_notice_continue)) }
+      },
+      dismissButton = {
+        TextButton(onClick = { noticeShown = false }) { Text(stringResource(R.string.common_cancel)) }
+      },
+    )
+  }
+  return {
+    if (prefs.getBoolean(VOICE_INPUT_NOTICE_SEEN, false)) launch() else noticeShown = true
+  }
 }
+
+private const val VOICE_INPUT_PREFS = "voice_input"
+private const val VOICE_INPUT_NOTICE_SEEN = "notice_seen"
 
 /** The drawn size of an [ActionPillButton]; its layout reserves the 48 dp minimum touch slot around it. */
 val ActionPillButtonSize = 36.dp

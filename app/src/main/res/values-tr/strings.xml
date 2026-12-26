@@ -1190,4 +1190,7 @@
     <string name="dictionary_word_not_found">“%1$s” %2$s sözlükte yok.</string>
     <string name="settings_catalog_url_invalid">Kaydedilmedi: https:// ile başlayan ve .json ile biten bir web adresi girin.</string>
     <string name="settings_catalog_url_reset">Varsayılan adrese dön</string>
+    <string name="voice_input_notice_title">Yazmak yerine konuşulsun mu?</string>
+    <string name="voice_input_notice_body">Sesle giriş, cihazınızın konuşma tanıma hizmetini kullanır. Bu hizmet sesinizi Google gibi çevrimiçi bir hizmete gönderebilir. Uygulamanın geri kalanı cihazınızda kalır.</string>
+    <string name="voice_input_notice_continue">Devam</string>
 </resources>
