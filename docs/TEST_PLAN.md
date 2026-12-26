@@ -380,3 +380,20 @@ Emülatör sonucu cihaz sonucu sayılmaz. Spec 14 "Yalnız cihazda" listesi ve T
 | Gece modu tüm okuyucu, yana kaydırma | `PageTapTest` | geçti (`16`, `17`) | bekliyor |
 | Telefon 2.0: başlık, yazı boyutu penceresi | — | başlık geçti (`20-B11-*`), pencere düzeni geçti (`22`, `23`), sabit yükseklik son APK'da bekliyor | bekliyor |
 | 30 dk anlatımda bellek | — | 12 dk: PSS +69 MB (`B21-bellek.tsv`) | bekliyor |
+
+### Tur 2 tarama düzeltmeleri (emülatör 5556 t14, 1340×800 ve 1080×2400 yazı 2,0; 2026-12-27; cihaz değil)
+| Madde | Otomatik | Emülatör | Tab A9 |
+|---|---|---|---|
+| Yarım tarama ana ekranda; Belge tara taslak listesini açar | `StartRouteTest` | geçti (`01`, `02`) | bekliyor |
+| Çift sayfa işareti ve İkiye ayır | `PageSpreadTest`, `PageEditorViewModelTest` | geçti (`04`, `05`) | bekliyor |
+| Ayar sayfasında canlı önizleme; yazı 2,0'da Tamam/Sıfırla görünür | — | geçti (`06`, `07`, `30`, `31`) | bekliyor |
+| Silinen sayfa 10 sn geri alınır | `PageEditorViewModelTest` | geçti (`08`, `09`) | bekliyor |
+| Önizleme yakınlaşınca çubuk görünür | — | geçti (`12`) | bekliyor |
+| Köşe onayında sürükleme, ipucu, Düzelt'te İptal; kırpmada büyüteç | — | geçti (`11`, `16`, `17`) | gerçek parmakla bekliyor |
+| İzinsiz deklanşör açıklar | — | geçti (`22`) | bekliyor |
+| Kontrol edilmemiş sayfa uyarısı; dışa aktarma bitince PDF hazır | `ExportRecognitionPacksTest` | geçti (`19`, `20`, `21`) | bekliyor |
+| OCR yokken PDF hazır nedeni | `ScanExporterTest` | geçti (`24`) | bekliyor |
+| Taranmış kitapta Paketi indir → Türkçe OCR | `BookTextViewModelTest` | geçti (`25`) | bekliyor |
+| İnceleme: metinsiz sayfa görüntüsü; düzeltme sözlüğe girmez | `ReviewViewModelTest` | geçti (`27`, `28`, `29`) | bekliyor |
+| Dil paketleri: döndürmede filtre ve açık satır | — | geçti (`32`, `33`) | bekliyor |
+| Türkçe OCR ı/i düzeltmesi (sözlük paketiyle) | `TurkishDottedITest` | sözlük paketi kurulu değildi, koşulmadı | bekliyor |
