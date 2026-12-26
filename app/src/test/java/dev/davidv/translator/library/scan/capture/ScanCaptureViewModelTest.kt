@@ -30,8 +30,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.GlobalScope
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -1157,12 +1159,16 @@ class ScanCaptureViewModelTest {
     val vm = newViewModel()
     vm.startSession(ScanKind.DOCUMENT)
     val seen = java.util.Collections.synchronizedList(ArrayList<CaptureUiState>())
-    val watcher = GlobalScope.launch(Dispatchers.Unconfined) { vm.state.collect { seen += it } }
+    // The recorder itself stops at the end of the task; a second collector could see that state
+    // first and cancel the recorder before the state reaches it.
+    val recorder =
+      GlobalScope.async(Dispatchers.Unconfined) {
+        vm.state.onEach { seen += it }.first { it.taskDone && !it.busy }
+      }
 
     vm.onPicked(listOf(PickedImage({ ByteArrayInputStream("not an image".toByteArray()) }, "image/jpeg")))
 
-    vm.await { it.taskDone && !it.busy }
-    watcher.cancel()
+    runBlocking { withTimeout(TIMEOUT_MS) { recorder.await() } }
     // A scanner opened only for this pick returns once the task is done; the problem must be
     // known by then, so the screen can carry it back instead of closing over it.
     val first = synchronized(seen) { seen.first { it.message != null } }
