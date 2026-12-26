@@ -397,3 +397,22 @@ Emülatör sonucu cihaz sonucu sayılmaz. Spec 14 "Yalnız cihazda" listesi ve T
 | İnceleme: metinsiz sayfa görüntüsü; düzeltme sözlüğe girmez | `ReviewViewModelTest` | geçti (`27`, `28`, `29`) | bekliyor |
 | Dil paketleri: döndürmede filtre ve açık satır | — | geçti (`32`, `33`) | bekliyor |
 | Türkçe OCR ı/i düzeltmesi (sözlük paketiyle) | `TurkishDottedITest` | sözlük paketi kurulu değildi, koşulmadı | bekliyor |
+
+### Tur 2 çeviri ve ayarlar düzeltmeleri (emülatör 5558 t15, 1340×800; 2026-12-27; cihaz değil)
+| Madde | Otomatik | Emülatör | Tab A9 |
+|---|---|---|---|
+| Kamera, kırpma, sonuç tablet yatayda; kırpınca fotoğraf görünür | — | geçti (`17`, `18`, `19`) | bekliyor |
+| Kamera dikey tutuşta görüntü dik | — | emülatörde doğrulanamaz (`20`) | bekliyor |
+| Yazı boyutu tüm ekranlarda, Küçült/Büyüt, yüzde | `AppTextScaleTest` | geçti (`01`–`06`) | bekliyor |
+| Paket silme onayı (dil ve bölüm) | `DeletePackDialogTest` | geçti (`23`, `30`) | bekliyor |
+| Bildirim izni ilk indirmede, cevaplanana kadar | `NotificationPermissionPromptTest` | geçti (`32`, `33`) | bekliyor |
+| "Çeviri paketi kuruldu" kartı, ses teklifi kalır | `HomePackOfferTest`, `HomeScreenTest` | gerçek indirme ile koşulmadı | bekliyor |
+| Dil satırı TalkBack etiketleri dil adıyla | — | uiautomator dökümü (`21`, `22`) | TalkBack ile bekliyor |
+| Boş filtre "Sonuç yok" + Osmanlıca yönlendirmesi | `DeletePackDialogTest` | geçti (`24`) | bekliyor |
+| Türkçe seçim menüsü ve sözlük mesajları | — | geçti (`09`, `10`) | bekliyor |
+| Otomatik algılama kapalıyken çip | — | geçti (`37`) | bekliyor |
+| Sesle giriş notu | — | geçti (`11`) | bekliyor |
+| Katalog adresi doğrulaması | `CatalogUrlTest` | geçti (`26`) | bekliyor |
+| Ayarlar geri oku, Nasıl kullanılır metni | `HowToUseScreenTest` | geçti (`07`, `25`) | bekliyor |
+| "Metni değiştir" yalnız bekleyen çağıranla | `ProcessTextReplyTest` | geçti (`38`) | bekliyor |
+| Klavye açıkken çeviri görünür | `InputSplitTest` | geçti (`35`, `39`) | bekliyor |
