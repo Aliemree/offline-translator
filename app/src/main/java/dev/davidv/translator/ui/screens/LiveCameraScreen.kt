@@ -20,8 +20,6 @@ package dev.davidv.translator.ui.screens
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.Context
-import android.content.pm.ActivityInfo
-import android.content.res.Configuration
 import android.hardware.camera2.CameraCaptureSession
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraMetadata
@@ -209,49 +207,6 @@ internal fun runCameraCapture(
   )
 }
 
-/**
- * The fixed orientation that matches the display's natural one (rotation 0): portrait on a phone,
- * landscape on a tablet. [rotation] is the display's current Surface rotation and [orientation]
- * the current Configuration orientation; a quarter turn swaps the two.
- */
-internal fun naturalOrientationLock(
-  rotation: Int,
-  orientation: Int,
-): Int {
-  val quarterTurn = rotation == Surface.ROTATION_90 || rotation == Surface.ROTATION_270
-  val landscapeNow = orientation == Configuration.ORIENTATION_LANDSCAPE
-  return if (landscapeNow != quarterTurn) {
-    ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
-  } else {
-    ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
-  }
-}
-
-/**
- * Holds the activity in the display's natural orientation while composed. The camera picture is
- * composited for rotation 0, and a tablet keeps its landscape window, so opening and leaving the
- * camera do not recreate the translator under the crop screen. A recreation keeps the lock: on a
- * display that cannot rotate, unlocking then would recreate it again without end. Leaving the
- * screen for good gives the orientation back.
- */
-@Composable
-internal fun LockNaturalOrientationWhileShown() {
-  val context = LocalContext.current
-  DisposableEffect(Unit) {
-    val activity = context as? Activity
-    if (activity != null) {
-      @Suppress("DEPRECATION")
-      val rotation = activity.windowManager.defaultDisplay.rotation
-      activity.requestedOrientation = naturalOrientationLock(rotation, activity.resources.configuration.orientation)
-    }
-    onDispose {
-      if (activity?.isChangingConfigurations == false) {
-        activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
-      }
-    }
-  }
-}
-
 @Composable
 fun LiveCameraScreen(
   from: Language,
@@ -268,8 +223,6 @@ fun LiveCameraScreen(
   onImageReady: (uri: Uri, cameraCapture: Boolean) -> Unit,
 ) {
   BackHandler { onClose() }
-
-  LockNaturalOrientationWhileShown()
 
   // Without the camera an image from the gallery takes the same crop-and-translate path.
   val pickImage =
@@ -732,11 +685,12 @@ private fun CameraSurface(
           )
         camera = boundCamera
         hasFlashUnit = boundCamera.cameraInfo.hasFlashUnit()
-        // Sensor mount angle (CW degrees the sensor is rotated vs the
-        // natural display orientation). Plumbed into the UV xform so the
-        // composite is upright on devices with a non-90° mount, instead
-        // of hard-coding the back-camera-on-portrait-phone case.
-        liveSurfaceView.setCameraOrientationDegrees(boundCamera.cameraInfo.sensorRotationDegrees)
+        // Sensor angle relative to the display's current rotation (CW degrees), plumbed into the
+        // UV xform: the composite is upright on any sensor mount and in portrait and landscape
+        // alike. Turning the device recreates the screen, which binds again with the new angle.
+        @Suppress("DEPRECATION")
+        val displayRotation = (context as? Activity)?.windowManager?.defaultDisplay?.rotation ?: Surface.ROTATION_0
+        liveSurfaceView.setCameraOrientationDegrees(boundCamera.cameraInfo.getSensorRotationDegrees(displayRotation))
       } catch (e: Exception) {
         Log.e(TAG, "Failed to bind camera", e)
       }
