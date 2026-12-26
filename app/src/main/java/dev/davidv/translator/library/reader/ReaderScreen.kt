@@ -13,15 +13,18 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.sizeIn
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.AlertDialogDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -62,6 +65,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
@@ -69,6 +73,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -80,6 +85,8 @@ import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.DialogWindowProvider
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
@@ -106,6 +113,12 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeoutOrNull
 
 private const val MAX_PAGE_DIGITS = 6
+
+/** Below this window height the go-to-page field and its buttons share one row. */
+private const val GO_TO_PAGE_SHORT_WINDOW_DP = 480
+
+/** Widest the one-row go-to-page dialog grows. */
+private val GO_TO_PAGE_ROW_MAX_WIDTH = 560.dp
 private val NIGHT_BACKGROUND = Color(0xFF101010)
 
 /** Largest share of the screen height the narration bar takes; the rest is the book's. */
@@ -1021,7 +1034,9 @@ private fun PageIndicator(
 /**
  * Accepts digits only; the Go button and the keyboard's Go or Done action jump only to a page
  * inside the document. The dialog window is resized above the keyboard instead of panned, so
- * its buttons stay on screen while the keyboard is open.
+ * its buttons stay on screen while the keyboard is open. A short window (a phone held sideways)
+ * has no room above the keyboard for a title, the field and a button row, so there the field and
+ * the buttons share one row; the title stays the dialog's name for screen readers.
  */
 @Composable
 internal fun GoToPageDialog(
@@ -1032,39 +1047,70 @@ internal fun GoToPageDialog(
   var text by rememberSaveable { mutableStateOf("") }
   val focus = remember { FocusRequester() }
   val page = text.toIntOrNull()?.takeIf { it in 1..pageCount }
-  AlertDialog(
-    onDismissRequest = onDismiss,
-    title = { Text(stringResource(R.string.reader_go_to_page)) },
-    text = {
-      val window = (LocalView.current.parent as? DialogWindowProvider)?.window
-      LaunchedEffect(window) { window?.let(::resizeAboveKeyboard) }
-      // Focus on open brings up the number keyboard without an extra tap.
-      LaunchedEffect(focus) { focus.requestFocus() }
-      OutlinedTextField(
-        value = text,
-        onValueChange = { value -> text = value.filter(Char::isDigit).take(MAX_PAGE_DIGITS) },
-        label = { Text(stringResource(R.string.reader_go_to_page_hint, pageCount)) },
-        singleLine = true,
-        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Go),
-        keyboardActions = KeyboardActions(onGo = { page?.let(onGo) }, onDone = { page?.let(onGo) }),
-        modifier = Modifier.fillMaxWidth().focusRequester(focus).testTag("reader-goto"),
-      )
-    },
-    confirmButton = {
-      TextButton(
-        onClick = { page?.let(onGo) },
-        enabled = page != null,
-        modifier = Modifier.sizeIn(minHeight = 48.dp).testTag("reader-goto-confirm"),
+  val title = stringResource(R.string.reader_go_to_page)
+  val field: @Composable (Modifier) -> Unit = { modifier ->
+    val window = (LocalView.current.parent as? DialogWindowProvider)?.window
+    LaunchedEffect(window) { window?.let(::resizeAboveKeyboard) }
+    // Focus on open brings up the number keyboard without an extra tap.
+    LaunchedEffect(focus) { focus.requestFocus() }
+    OutlinedTextField(
+      value = text,
+      onValueChange = { value -> text = value.filter(Char::isDigit).take(MAX_PAGE_DIGITS) },
+      label = { Text(stringResource(R.string.reader_go_to_page_hint, pageCount)) },
+      singleLine = true,
+      keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Go),
+      keyboardActions = KeyboardActions(onGo = { page?.let(onGo) }, onDone = { page?.let(onGo) }),
+      modifier = modifier.focusRequester(focus).testTag("reader-goto"),
+    )
+  }
+  val confirm: @Composable () -> Unit = {
+    TextButton(
+      onClick = { page?.let(onGo) },
+      enabled = page != null,
+      modifier = Modifier.sizeIn(minHeight = 48.dp).testTag("reader-goto-confirm"),
+    ) {
+      Text(stringResource(R.string.reader_go))
+    }
+  }
+  val dismiss: @Composable () -> Unit = {
+    TextButton(onClick = onDismiss, modifier = Modifier.sizeIn(minHeight = 48.dp).testTag("reader-goto-cancel")) {
+      Text(stringResource(R.string.common_cancel))
+    }
+  }
+  if (LocalConfiguration.current.screenHeightDp < GO_TO_PAGE_SHORT_WINDOW_DP) {
+    // Wider than a platform dialog, so the field keeps room for its label beside the buttons.
+    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+      Surface(
+        shape = AlertDialogDefaults.shape,
+        color = AlertDialogDefaults.containerColor,
+        tonalElevation = AlertDialogDefaults.TonalElevation,
+        modifier =
+          Modifier
+            .padding(horizontal = 24.dp)
+            .widthIn(max = GO_TO_PAGE_ROW_MAX_WIDTH)
+            .fillMaxWidth()
+            .semantics { paneTitle = title },
       ) {
-        Text(stringResource(R.string.reader_go))
+        Row(
+          Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+          field(Modifier.weight(1f))
+          dismiss()
+          confirm()
+        }
       }
-    },
-    dismissButton = {
-      TextButton(onClick = onDismiss, modifier = Modifier.sizeIn(minHeight = 48.dp).testTag("reader-goto-cancel")) {
-        Text(stringResource(R.string.common_cancel))
-      }
-    },
-  )
+    }
+  } else {
+    AlertDialog(
+      onDismissRequest = onDismiss,
+      title = { Text(title) },
+      text = { field(Modifier.fillMaxWidth()) },
+      confirmButton = confirm,
+      dismissButton = dismiss,
+    )
+  }
 }
 
 /**

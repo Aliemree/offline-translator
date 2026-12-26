@@ -30,6 +30,8 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -74,6 +76,9 @@ import dev.davidv.translator.ui.theme.TranslatorTheme
 import kotlinx.coroutines.flow.MutableStateFlow
 import java.util.Locale
 import kotlin.math.roundToInt
+
+/** Largest share of the setup screen's height the prompt and the pack hint take above the list. */
+private const val SETUP_HEADER_MAX_SHARE = 0.45f
 
 /**
  * Language whose pack the setup screen offers first: the UI language, unless it is English
@@ -178,7 +183,7 @@ fun NoLanguagesScreen(
           }
         },
       ) { paddingValues ->
-        Column(
+        BoxWithConstraints(
           modifier =
             Modifier
               .fillMaxSize()
@@ -187,19 +192,27 @@ fun NoLanguagesScreen(
               .consumeWindowInsets(paddingValues)
               .padding(horizontal = dimens.setupHorizontalPadding),
         ) {
-          if (!imeVisible) {
-            prompt(Modifier.padding(top = 16.dp, bottom = 8.dp))
-            hint(Modifier.padding(bottom = 8.dp))
-          }
+          val headerMaxHeight = maxHeight * SETUP_HEADER_MAX_SHARE
+          Column(Modifier.fillMaxSize()) {
+            if (!imeVisible) {
+              // The prompt and the pack hint take at most part of the height and scroll there, so
+              // on a short window (a phone held sideways, large text) the filter field and the
+              // list below keep their room.
+              Column(Modifier.heightIn(max = headerMaxHeight).verticalScroll(rememberScrollState())) {
+                prompt(Modifier.padding(top = 16.dp, bottom = 8.dp))
+                hint(Modifier.padding(bottom = 8.dp))
+              }
+            }
 
-          LanguageAssetManagerScreen(
-            context = context,
-            languageStateManager = languageStateManager,
-            languageMetadataManager = languageMetadataManager,
-            settingsManager = settingsManager,
-            downloadManager = downloadManager,
-            pinnedLanguageCode = pinned?.code,
-          )
+            LanguageAssetManagerScreen(
+              context = context,
+              languageStateManager = languageStateManager,
+              languageMetadataManager = languageMetadataManager,
+              settingsManager = settingsManager,
+              downloadManager = downloadManager,
+              pinnedLanguageCode = pinned?.code,
+            )
+          }
         }
       }
 
