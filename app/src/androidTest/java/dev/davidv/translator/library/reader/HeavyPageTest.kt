@@ -23,7 +23,9 @@ import dev.davidv.translator.library.pdf.AndroidPdfOpener
 import dev.davidv.translator.library.pdf.PdfDocumentHandle
 import dev.davidv.translator.library.pdf.PdfOpenResult
 import dev.davidv.translator.library.pdf.RenderKind
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import org.junit.After
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -147,6 +149,64 @@ class HeavyPageTest {
     Log.i(TAG, "heavy page: worst main-thread wait ${worst.get()} ms")
     assertTrue("page never finished", hasNode(fullPage))
     assertTrue("main thread waited ${worst.get()} ms", worst.get() < 500)
+  }
+
+  @Test
+  fun progressSitsAtTheTopOfATallPage() {
+    val real = openHeavy()
+    val slow =
+      object : PdfDocumentHandle by real {
+        override suspend fun renderPage(
+          pageIndex: Int,
+          widthPx: Int,
+          kind: RenderKind,
+          visible: Boolean,
+        ): android.graphics.Bitmap {
+          // Holds every picture back, as a page far heavier than the synthetic one would.
+          withContext(Dispatchers.IO) { Thread.sleep(3_000) }
+          return real.renderPage(pageIndex, widthPx, kind, visible)
+        }
+      }
+    showPage(slow)
+    composeRule.waitUntil(5_000) { hasNode(progress) }
+
+    val page =
+      composeRule.onAllNodes(
+        SemanticsMatcher.expectValue(SemanticsProperties.TestTag, "page-0"),
+        useUnmergedTree = true,
+      ).fetchSemanticsNodes().single()
+    val indicator = composeRule.onAllNodes(progress, useUnmergedTree = true).fetchSemanticsNodes().single()
+    val topGapPx = indicator.boundsInRoot.top - page.boundsInRoot.top
+    val limitPx = 64 * context.resources.displayMetrics.density
+    // A landscape phone shows only the top of an A4 page; a centred indicator would be off screen.
+    assertTrue("indicator $topGapPx px below the page top", topGapPx in 0f..limitPx)
+  }
+
+  @Test
+  fun fullPageIsQueuedWhileTheQuickPictureDraws() {
+    val real = openHeavy()
+    val fullAsked = CountDownLatch(1)
+    var quickWaitedForFull = false
+    val gated =
+      object : PdfDocumentHandle by real {
+        override suspend fun renderPage(
+          pageIndex: Int,
+          widthPx: Int,
+          kind: RenderKind,
+          visible: Boolean,
+        ): android.graphics.Bitmap {
+          if (kind == RenderKind.FULL_BASE) fullAsked.countDown()
+          // The wait runs off the caller's thread, so the reader stays free to ask for more.
+          if (kind == RenderKind.LOW_RES_BASE) quickWaitedForFull = withContext(Dispatchers.IO) { fullAsked.await(5, TimeUnit.SECONDS) }
+          return real.renderPage(pageIndex, widthPx, kind, visible)
+        }
+      }
+    showPage(gated)
+    composeRule.waitUntil(60_000) { hasNode(fullPage) }
+
+    // Without the full page already waiting, the document's thread would be free between the two
+    // stages and could start a page ahead of the reader.
+    assertTrue("the full page was asked for only after the quick picture", quickWaitedForFull)
   }
 
   @Test

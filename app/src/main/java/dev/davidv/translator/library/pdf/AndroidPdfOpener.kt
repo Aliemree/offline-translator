@@ -6,6 +6,7 @@ import android.graphics.Matrix
 import android.graphics.pdf.PdfRenderer
 import android.os.ParcelFileDescriptor
 import android.os.SystemClock
+import android.util.Log
 import dev.davidv.translator.library.HEAVY_PAGE_MS
 import dev.davidv.translator.library.MAX_BITMAP_EDGE
 import dev.davidv.translator.library.MAX_PAGE_ASPECT
@@ -64,6 +65,8 @@ fun sanitizedPageSize(
     else -> PdfPageSize(widthPt, heightPt)
   }
 }
+
+private const val TAG = "PdfRender"
 
 private const val A4_WIDTH_PT = 595f
 private const val A4_HEIGHT_PT = 842f
@@ -247,7 +250,10 @@ internal class AndroidPdfDocument(
           runCatching {
             val started = clock()
             val bitmap = drawOnWorker(pageIndex, widthPx, heightPx, matrix)
-            if (matrix == null && clock() - started > HEAVY_PAGE_MS) queue.markHeavy()
+            val tookMs = clock() - started
+            // Page number, kind and time only: the log never carries book content or names.
+            Log.d(TAG, "page $pageIndex $kind visible=$visible ${widthPx}x$heightPx in $tookMs ms")
+            if (matrix == null && tookMs > HEAVY_PAGE_MS) queue.markHeavy()
             bitmap
           },
         )

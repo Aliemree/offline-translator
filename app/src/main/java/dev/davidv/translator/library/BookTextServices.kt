@@ -17,6 +17,7 @@ import dev.davidv.translator.library.pdf.BookUnlocks
 import dev.davidv.translator.library.pdf.DocumentKeeper
 import dev.davidv.translator.library.pdf.DocumentUnavailableException
 import dev.davidv.translator.library.pdf.PdfDocumentHandle
+import dev.davidv.translator.library.pdf.RenderKind
 import dev.davidv.translator.library.pdf.SharedDocuments
 import dev.davidv.translator.library.reader.SearchBookGoneException
 import dev.davidv.translator.library.reader.TocModel
@@ -451,7 +452,8 @@ class BookTextServices(
       engine = engine,
       dao = pageTextDao,
       queue = heavyWork,
-      render = { page, widthPx -> withDocument(bookId) { it.renderPage(page, widthPx) } },
+      // Text recognition draws pages for itself, so the reader's pictures on screen go first.
+      render = { page, widthPx -> withDocument(bookId) { it.renderPage(page, widthPx, RenderKind.FULL_BASE, visible = false) } },
       ocrModels = ocrModels,
       scope = scope,
       // A scan book's text layer is the app's own recognition, so it is trusted even on short pages.

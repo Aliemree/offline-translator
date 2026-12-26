@@ -52,7 +52,10 @@ import dev.davidv.translator.library.pdf.PdfDocumentHandle
 import dev.davidv.translator.library.pdf.PdfPageSize
 import dev.davidv.translator.library.pdf.RenderKind
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -183,8 +186,21 @@ fun PdfPageView(
             slow = true
           }
         try {
-          if (preview == null && previewKey.widthPx < key.widthPx) preview = draw(previewKey, RenderKind.LOW_RES_BASE)
-          if (!failed) base = draw(key, RenderKind.FULL_BASE)
+          coroutineScope {
+            // Both stages are queued at once, the quick picture first, whatever the dispatcher:
+            // an undispatched start runs each request up to its queueing before the next line. The
+            // document's thread then goes from one to the other and never starts a page ahead in
+            // between.
+            val quick =
+              if (preview == null && previewKey.widthPx < key.widthPx) {
+                async(start = CoroutineStart.UNDISPATCHED) { draw(previewKey, RenderKind.LOW_RES_BASE) }
+              } else {
+                null
+              }
+            val full = async(start = CoroutineStart.UNDISPATCHED) { draw(key, RenderKind.FULL_BASE) }
+            quick?.await()?.let { if (base == null) preview = it }
+            base = full.await()
+          }
         } finally {
           timers.cancel()
           waiting = false
@@ -245,7 +261,8 @@ fun PdfPageView(
         slow = slow,
         modifier =
           Modifier
-            .align(if (shownImage == null) Alignment.Center else Alignment.TopCenter)
+            // At the top, so it is on screen even when the page is taller than the viewport.
+            .align(Alignment.TopCenter)
             .padding(16.dp)
             .testTag("page-progress-$pageIndex"),
       )
