@@ -15,6 +15,7 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.SavedStateHandle
@@ -373,6 +374,55 @@ class ScanHybridEndToEndTest {
     val summary = context.getString(R.string.scan_unsearchable_pages, 3)
     waitUntil { rule.onAllNodes(hasText(summary)).fetchSemanticsNodes().isNotEmpty() }
     shown = false
+  }
+
+  /**
+   * A page whose recognition failed in a library book: the result card names the cause and the
+   * action this screen offers, and Metni yeniden tanı reads that page again into the same book.
+   * Screenshots of both cards go to the app's files (`t13/`), named by the window size.
+   */
+  @Test
+  fun failedPageOfALibraryBookIsRecognizedAgainFromTheResult() {
+    val sessionId = newSession(2)
+    app.scanRecognizerOverride = { ScriptedRecognizer(mapOf(0 to scripted(ok("Bir", "sayfa"))), failEngine = setOf(1)) }
+    var shown by mutableStateOf(true)
+    rule.setContent { if (shown) ExportSheet(sessionId = sessionId, onBack = {}, onOpenBook = {}) }
+
+    waitUntil(LOAD_TIMEOUT_MS) { nodes("export-start").isNotEmpty() }
+    rule.onNodeWithTag("export-start").performClick()
+    waitUntil(EXPORT_TIMEOUT_MS) { nodes("export-recognize-again").isNotEmpty() }
+    val first = app.scanExports.current(sessionId) as ExportProgress.Done
+    val bookId = first.result.bookId!!
+    books += bookId
+    assertEquals(1, first.result.failedPages)
+    val note = context.getString(R.string.scan_recognition_failed_retry_note_book)
+    assertTrue(rule.onAllNodes(hasText(note)).fetchSemanticsNodes().isNotEmpty())
+    // The finished scan offers no new PDF, so no note may ask for one.
+    assertTrue(nodes("export-again").isEmpty())
+    rule.onNodeWithTag("export-recognize-again").performScrollTo()
+    screenshot("failed-note")
+
+    // Memory is free again: the same page reads now.
+    app.scanRecognizerOverride = { ScriptedRecognizer(mapOf(0 to scripted(ok("Bir", "sayfa")), 1 to scripted(ok("İki", "sayfa")))) }
+    rule.onNodeWithTag("export-recognize-again").performClick()
+    waitUntil(EXPORT_TIMEOUT_MS) {
+      (app.scanExports.current(sessionId) as? ExportProgress.Done)?.result?.failedPages == 0 && nodes("export-done").isNotEmpty()
+    }
+    val again = (app.scanExports.current(sessionId) as ExportProgress.Done).result
+    assertEquals(bookId, again.bookId)
+    assertEquals(2, again.searchablePages)
+    assertTrue(nodes("export-recognize-again").isEmpty())
+    assertTrue("İki sayfa" in pageText(bookId, 1, "tr").lines.joinToString(" ") { it.text })
+    rule.onNodeWithTag("export-done").performScrollTo()
+    screenshot("read-again")
+    shown = false
+  }
+
+  private fun screenshot(name: String) {
+    rule.waitForIdle()
+    val shot = InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot() ?: return
+    val dir = File(context.getExternalFilesDir(null), "t13").apply { mkdirs() }
+    File(dir, "$name-${shot.width}x${shot.height}.png").outputStream().use { shot.compress(Bitmap.CompressFormat.PNG, 100, it) }
   }
 
   @Test
