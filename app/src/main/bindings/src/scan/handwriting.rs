@@ -563,21 +563,26 @@ fn page_lines(boxes: &[DetectedTextBox], binary: &GrayImage) -> Vec<LineBox> {
 /// line height and the two heights.
 ///
 /// A box over `SPLIT_HEIGHT` line heights is tall (a drawing, a stamp, a
-/// photo, unsplit lines). A box under half the width-weighted median height
-/// of the boxes it shares a row with, tall boxes left out, is small (a
-/// comma, an i-dot, a speck, a small inserted word, an x-height word beside
-/// tall ones); the other boxes are lines. So a drawing beside short rows
-/// leaves their words lines. Each line links to its nearest row-sharing
-/// line on the right; linked lines form one row. The link is dropped only
-/// when that line's own nearest left line is another line clearly on a
-/// different row from this one (no overlap across, more than a line height
-/// apart): a tall box beside two lines then joins only the nearer of them
-/// instead of chaining their rows together. A small box joins the row of
-/// the line it overlaps most across (the upper one on a tie), a line that
-/// is not tall before a tall one, so a mark in the band where two rows
-/// touch neither joins the rows nor takes the place of a word's link to the
-/// next word, and a mark beside a stamp stays in its own row. Small boxes
-/// that share a row with no line link to each other by the same rule.
+/// photo, unsplit lines) unless a row-sharing box of like height (the two
+/// heights within `SPLIT_HEIGHT` of each other) stands within two of the
+/// larger heights of it along the line: such boxes are words of large
+/// writing and count as lines. A box under half the width-weighted median
+/// height of itself and the boxes it shares a row with, tall boxes left out,
+/// is small (a comma, an i-dot, a speck, a small inserted word, an x-height
+/// word beside tall ones); a box that shares a row with no box but tall ones
+/// is small under half the line height. The other boxes are lines. So a
+/// drawing beside short rows leaves their words lines, and a mark or stroke
+/// among large writing stays small. Each line links to its nearest
+/// row-sharing line on the right; linked lines form one row. The link is
+/// dropped only when that line's own nearest left line is another line
+/// clearly on a different row from this one (no overlap across, more than a
+/// line height apart): a tall box beside two lines then joins only the
+/// nearer of them instead of chaining their rows together. A small box joins
+/// the row of the line it overlaps most across (the upper one on a tie), a
+/// line that is not tall before a tall one, so a mark in the band where two
+/// rows touch neither joins the rows nor takes the place of a word's link to
+/// the next word, and a mark beside a stamp stays in its own row. Small
+/// boxes that share a row with no line link to each other by the same rule.
 ///
 /// Rows run top to bottom by the mean centre height of their lines that
 /// are not tall (of all their boxes when they hold none), so a tall box
@@ -606,11 +611,26 @@ fn reading_order(lines: Vec<LineBox>) -> Vec<LineBox> {
                 .collect()
         })
         .collect();
-    let tall: Vec<bool> = heights.iter().map(|&h| h > SPLIT_HEIGHT * line_h).collect();
+    let tall: Vec<bool> = (0..n)
+        .map(|i| {
+            let h = heights[i];
+            h > SPLIT_HEIGHT * line_h
+                && !(0..n).any(|j| {
+                    let (lo, hi) = (h.min(heights[j]), h.max(heights[j]));
+                    shares[i][j] && hi < SPLIT_HEIGHT * lo && geometry[i][j].gap < 2.0 * hi
+                })
+        })
+        .collect();
     let small: Vec<bool> = (0..n)
         .map(|i| {
-            let near = (0..n).filter(|&j| j == i || (shares[i][j] && !tall[j]));
-            heights[i] < 0.5 * weighted_median(near.map(|j| (heights[j], frames[j].width)))
+            let mut near = (0..n).filter(|&j| shares[i][j] && !tall[j]).peekable();
+            let reference = if near.peek().is_some() {
+                let near = std::iter::once(i).chain(near);
+                weighted_median(near.map(|j| (heights[j], frames[j].width)))
+            } else {
+                line_h
+            };
+            heights[i] < 0.5 * reference
         })
         .collect();
     // Each box of `set` to its nearest row-sharing box of `set` on the
@@ -2646,6 +2666,156 @@ mod tests {
         }
         boxes.push(tilted(2100.0, 500.0 + 20.0, 14.0, 16.0, 0.0, 31.0));
         assert_word_order(&boxes, &paper(2480, 900), &[0, 10, 20, 30, 31, 40], "mark");
+    }
+
+    /// Six rows of three 400 x 60 px words, 80 px apart, above four rows of
+    /// three words of large writing starting at centre height 750. Words
+    /// score `row * 10 + word` (large rows from 100). `large` gives the
+    /// height and the drift down from the row centre of each large word
+    /// from its row and word.
+    fn notes_above_large_writing(
+        spacing: f32,
+        large: impl Fn(u32, u32) -> (f32, f32),
+    ) -> (Vec<DetectedTextBox>, Vec<u32>) {
+        let mut boxes = Vec::new();
+        let mut expected = Vec::new();
+        for row in 0..6u32 {
+            for word in 0..3u32 {
+                let cx = 300.0 + word as f32 * 500.0;
+                let id = row * 10 + word;
+                let cy = 150.0 + row as f32 * 80.0;
+                boxes.push(tilted(cx, cy, 400.0, 60.0, 0.0, id as f32));
+                expected.push(id);
+            }
+        }
+        for row in 0..4u32 {
+            for word in 0..3u32 {
+                let cx = 300.0 + word as f32 * 500.0;
+                let (h, drift) = large(row, word);
+                let cy = 750.0 + row as f32 * spacing + drift;
+                let id = 100 + row * 10 + word;
+                boxes.push(tilted(cx, cy, 400.0, h, 0.0, id as f32));
+                expected.push(id);
+            }
+        }
+        (boxes, expected)
+    }
+
+    #[test]
+    fn marks_between_touching_rows_of_large_writing_keep_their_rows() {
+        // Large words of 150 px on rows 145 px apart: neighbouring rows
+        // overlap by 5 px. A 14 x 16 px mark sits in each band where two
+        // rows touch; it scores 1000 and up and joins either row.
+        let (mut boxes, expected) = notes_above_large_writing(145.0, |_, _| (150.0, 0.0));
+        for band in 0..3 {
+            let cy = 750.0 + band as f32 * 145.0 + 72.0;
+            boxes.push(tilted(560.0, cy, 14.0, 16.0, 0.0, 1000.0 + band as f32));
+        }
+        assert_word_order(&boxes, &paper(2000, 1400), &expected, "marks in bands");
+    }
+
+    #[test]
+    fn commas_ending_rows_of_large_writing_keep_their_rows() {
+        // Large words of 150 px on rows 140 px apart, each row ended by a
+        // 14 x 20 px comma low on the row; the comma scores
+        // `100 + row * 10 + 5` and must end its own row.
+        let (mut boxes, _) = notes_above_large_writing(140.0, |_, _| (150.0, 0.0));
+        for row in 0..4u32 {
+            let cy = 750.0 + row as f32 * 140.0 + 70.0;
+            let id = 100 + row * 10 + 5;
+            boxes.push(tilted(1520.0, cy, 14.0, 20.0, 0.0, id as f32));
+        }
+        let mut expected: Vec<u32> = (0..6)
+            .flat_map(|row| (0..3).map(move |word| row * 10 + word))
+            .collect();
+        for row in 0..4u32 {
+            expected.extend([0, 1, 2, 5].map(|w| 100 + row * 10 + w));
+        }
+        assert_word_order(&boxes, &paper(2000, 1400), &expected, "commas");
+    }
+
+    #[test]
+    fn strokes_between_rows_of_large_writing_keep_their_rows() {
+        // Large words of 147-178 px, slanted up to 1.8 degrees, on rows
+        // about 190 px apart, with two thin strokes of 41-72 px in each
+        // band between rows (the tail of one letter, the top of another).
+        // The strokes of a band share a row with each other and with words
+        // of both rows. Strokes score 1000 and up.
+        let (mut boxes, _) = notes_above_large_writing(190.0, |_, _| (150.0, 0.0));
+        boxes.truncate(18);
+        let large = [
+            (305.0, 742.0, 413.0, 152.0, -1.23, 100.0),
+            (776.0, 745.0, 419.0, 157.0, -0.75, 101.0),
+            (1278.0, 753.0, 436.0, 147.0, -1.78, 102.0),
+            (752.0, 831.0, 27.0, 51.0, 0.0, 1000.0),
+            (1007.0, 859.0, 21.0, 62.0, 0.0, 1001.0),
+            (326.0, 937.0, 416.0, 148.0, 1.63, 110.0),
+            (774.0, 944.0, 439.0, 166.0, -0.31, 111.0),
+            (1323.0, 938.0, 421.0, 178.0, -0.64, 112.0),
+            (844.0, 1025.0, 18.0, 44.0, 0.0, 1002.0),
+            (459.0, 1033.0, 22.0, 41.0, 0.0, 1003.0),
+            (307.0, 1119.0, 381.0, 151.0, -1.76, 120.0),
+            (810.0, 1128.0, 397.0, 178.0, 1.68, 121.0),
+            (1310.0, 1133.0, 422.0, 176.0, 1.64, 122.0),
+            (996.0, 1228.0, 11.0, 58.0, 0.0, 1004.0),
+            (1298.0, 1211.0, 28.0, 72.0, 0.0, 1005.0),
+            (280.0, 1318.0, 410.0, 157.0, -1.75, 130.0),
+            (796.0, 1311.0, 381.0, 178.0, 1.02, 131.0),
+            (1299.0, 1320.0, 405.0, 168.0, -0.33, 132.0),
+        ];
+        for (cx, cy, w, h, deg, id) in large {
+            boxes.push(tilted(cx, cy, w, h, deg, id));
+        }
+        let expected: Vec<u32> = (0..6)
+            .chain(10..14)
+            .flat_map(|row| (0..3).map(move |word| row * 10 + word))
+            .collect();
+        assert_row_order(&boxes, &expected, "strokes in bands");
+    }
+
+    /// [`reading_order`] alone, in both input orders, on `boxes` taken as
+    /// lines. Line merging would join a mark touching or near a large word
+    /// into that word's box, which then carries the larger score.
+    fn assert_row_order(boxes: &[DetectedTextBox], expected: &[u32], at: &str) {
+        for input in [boxes.to_vec(), boxes.iter().rev().cloned().collect()] {
+            let lines = input
+                .into_iter()
+                .map(|text_box| LineBox { text_box })
+                .collect();
+            let words: Vec<u32> = reading_order(lines)
+                .iter()
+                .map(|l| l.text_box.score as u32)
+                .filter(|&id| id < 1000)
+                .collect();
+            assert_eq!(words, expected, "reading_order {at}");
+        }
+    }
+
+    #[test]
+    fn specks_between_rows_of_large_writing_keep_their_rows() {
+        // Large words of 150-170 px with up to 5 px of drift on rows 150 px
+        // apart, one 14 x 16 px speck anywhere along each band between
+        // them, 200 seeds. Specks score 1000 and up.
+        for seed in 0..200u32 {
+            let mut r = seed.wrapping_mul(2_654_435_761).wrapping_add(11);
+            let mut rnd = move || {
+                r ^= r << 13;
+                r ^= r >> 17;
+                r ^= r << 5;
+                (r % 1000) as f32 / 1000.0
+            };
+            let large: Vec<(f32, f32)> = (0..12)
+                .map(|_| (150.0 + rnd() * 20.0, (rnd() - 0.5) * 10.0))
+                .collect();
+            let (mut boxes, expected) =
+                notes_above_large_writing(150.0, |row, word| large[(row * 3 + word) as usize]);
+            for band in 0..3 {
+                let cy = 750.0 + band as f32 * 150.0 + 75.0 + (rnd() - 0.5) * 20.0;
+                let cx = 200.0 + rnd() * 1200.0;
+                boxes.push(tilted(cx, cy, 14.0, 16.0, 0.0, 1000.0 + band as f32));
+            }
+            assert_row_order(&boxes, &expected, &format!("seed {seed}"));
+        }
     }
 
     #[test]
