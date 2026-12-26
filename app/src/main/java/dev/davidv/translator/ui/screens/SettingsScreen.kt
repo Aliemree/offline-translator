@@ -84,6 +84,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.input.KeyboardType
@@ -840,46 +841,10 @@ fun SettingsScreen(
             },
           )
 
-          Text(
-            text = stringResource(R.string.settings_font_size),
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurface,
-          )
-
-          var showExampleText by remember { mutableStateOf(false) }
-
-          val fontSizeLabel = stringResource(R.string.settings_font_size)
-          Slider(
+          AppTextSizeRow(
             value = settings.fontFactor,
-            onValueChange = { value ->
-              onSettingsChange { it.copy(fontFactor = value) }
-              showExampleText = true
-            },
-            valueRange = 1.0f..3.0f,
-            steps = 3,
-            modifier = Modifier.fillMaxWidth().semantics { contentDescription = fontSizeLabel },
+            onChange = { value -> onSettingsChange { it.copy(fontFactor = value) } },
           )
-
-          LaunchedEffect(settings.fontFactor) {
-            if (showExampleText) {
-              delay(1500)
-              showExampleText = false
-            }
-          }
-
-          if (showExampleText) {
-            Text(
-              text = stringResource(R.string.settings_font_sample),
-              style =
-                MaterialTheme.typography.bodyLarge.copy(
-                  fontSize = (MaterialTheme.typography.bodyLarge.fontSize * settings.fontFactor),
-                  lineHeight = (MaterialTheme.typography.bodyLarge.lineHeight * settings.fontFactor),
-                ),
-              color = MaterialTheme.colorScheme.onSurface,
-              maxLines = 1,
-              overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-            )
-          }
 
           SettingsSwitchRow(
             checked = settings.tapToTranslateEnabled,
@@ -2089,6 +2054,66 @@ fun SettingsScreenDarkPreview() {
       onCancelAdblockDownload = {},
       onDeleteAdblockSupport = {},
       onHowToUse = {},
+    )
+  }
+}
+
+/**
+ * The app-wide text size: the current size in percent, Smaller and Larger buttons that move one
+ * step at a time, and a sample sentence. The theme applies each step to every screen at once.
+ */
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+@Composable
+internal fun AppTextSizeRow(
+  value: Float,
+  onChange: (Float) -> Unit,
+) {
+  val current = dev.davidv.translator.ui.theme.AppTextScale.snap(value)
+  val percent = dev.davidv.translator.ui.theme.AppTextScale.percent(current)
+  val steps = dev.davidv.translator.ui.theme.AppTextScale.STEPS
+  val valueText = stringResource(R.string.settings_text_size_value, percent)
+  Column(modifier = Modifier.fillMaxWidth()) {
+    Text(
+      text = stringResource(R.string.settings_font_size),
+      style = MaterialTheme.typography.bodyMedium,
+      color = MaterialTheme.colorScheme.onSurface,
+    )
+    Text(
+      text = stringResource(R.string.settings_text_size_desc),
+      style = MaterialTheme.typography.bodyMedium,
+      color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    androidx.compose.foundation.layout.FlowRow(
+      modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+      horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(12.dp),
+      verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp),
+    ) {
+      androidx.compose.material3.OutlinedButton(
+        onClick = { onChange(dev.davidv.translator.ui.theme.AppTextScale.smaller(current)) },
+        enabled = current > steps.first(),
+        modifier = Modifier.heightIn(min = 48.dp),
+      ) { Text(stringResource(R.string.settings_text_size_smaller)) }
+      Text(
+        text = valueText,
+        style = MaterialTheme.typography.titleMedium,
+        color = MaterialTheme.colorScheme.onSurface,
+        // Announced after each step so a TalkBack user hears the new size.
+        modifier =
+          Modifier
+            .align(Alignment.CenterVertically)
+            .semantics { liveRegion = androidx.compose.ui.semantics.LiveRegionMode.Polite },
+      )
+      androidx.compose.material3.OutlinedButton(
+        onClick = { onChange(dev.davidv.translator.ui.theme.AppTextScale.larger(current)) },
+        enabled = current < steps.last(),
+        modifier = Modifier.heightIn(min = 48.dp),
+      ) { Text(stringResource(R.string.settings_text_size_larger)) }
+    }
+    Text(
+      text = stringResource(R.string.settings_font_sample),
+      style = MaterialTheme.typography.bodyLarge,
+      color = MaterialTheme.colorScheme.onSurface,
+      modifier = Modifier.padding(top = 8.dp),
     )
   }
 }

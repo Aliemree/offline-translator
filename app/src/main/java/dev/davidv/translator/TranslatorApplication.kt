@@ -111,6 +111,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.map
@@ -126,6 +127,10 @@ class TranslatorApplication :
   Application(),
   NarrationHostProvider {
   lateinit var settingsManager: SettingsManager
+
+  /** The settings once [onCreate] has made them; null in a test host that never ran it. */
+  val settingsOrNull: StateFlow<AppSettings>?
+    get() = if (::settingsManager.isInitialized) settingsManager.settings else null
   lateinit var languageMetadataManager: LanguageMetadataManager
   lateinit var filePathManager: FilePathManager
   lateinit var catalogRepository: CatalogRepository

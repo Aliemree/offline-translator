@@ -412,7 +412,6 @@ fun MainScreen(
                 from = from,
                 onMessage = onMessage,
                 focusController = inputFocusController,
-                fontFactor = settings.fontFactor,
                 showTransliteration = settings.showTransliterationOnInput,
                 canInputDict = canInputDict,
                 inputDictMode = inputDictMode,
@@ -507,11 +506,7 @@ fun MainScreen(
                     } else {
                       null
                     },
-                  textStyle =
-                    MaterialTheme.typography.bodyLarge.copy(
-                      fontSize = (MaterialTheme.typography.bodyLarge.fontSize * settings.fontFactor),
-                      lineHeight = (MaterialTheme.typography.bodyLarge.lineHeight * settings.fontFactor),
-                    ),
+                  textStyle = MaterialTheme.typography.bodyLarge,
                   onDictionaryLookup = {
                     onMessage(TranslatorMessage.DictionaryLookup(it, to))
                   },

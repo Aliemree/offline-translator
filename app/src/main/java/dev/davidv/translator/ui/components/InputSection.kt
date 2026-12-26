@@ -71,7 +71,6 @@ fun InputSection(
   from: Language,
   onMessage: (TranslatorMessage) -> Unit,
   focusController: StyledTextFieldFocusController,
-  fontFactor: Float,
   showTransliteration: Boolean,
   canInputDict: Boolean,
   inputDictMode: Boolean,
@@ -95,11 +94,8 @@ fun InputSection(
   modifier: Modifier = Modifier,
 ) {
   val context = LocalContext.current
-  val inputTextStyle =
-    MaterialTheme.typography.bodyLarge.copy(
-      fontSize = (MaterialTheme.typography.bodyLarge.fontSize * fontFactor),
-      lineHeight = (MaterialTheme.typography.bodyLarge.lineHeight * fontFactor),
-    )
+  // The app-wide text size reaches this style through the theme's font scale.
+  val inputTextStyle = MaterialTheme.typography.bodyLarge
 
   // A long input is shown as the read-only preview unless it is the text the reader last changed
   // by typing in the field or chose to edit. Any other long text (shared, PROCESS_TEXT, the

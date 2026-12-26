@@ -544,7 +544,6 @@ class LongProcessTextTest {
             from = language,
             onMessage = { message -> if (message is TranslatorMessage.TextInput) input.value = message.text },
             focusController = focusController,
-            fontFactor = 1f,
             showTransliteration = true,
             canInputDict = canInputDict,
             inputDictMode = false,

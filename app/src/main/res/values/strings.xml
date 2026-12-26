@@ -1168,4 +1168,8 @@
     <string name="storage_clear_failed">The translations could not be deleted. Try again.</string>
     <string name="settings_storage_desc">See what books, translations and packs take, and free up space.</string>
     <string name="settings_storage_open">Manage storage</string>
+    <string name="settings_text_size_value">%1$d%%</string>
+    <string name="settings_text_size_desc">Changes the text on every screen.</string>
+    <string name="settings_text_size_smaller">Smaller</string>
+    <string name="settings_text_size_larger">Larger</string>
 </resources>

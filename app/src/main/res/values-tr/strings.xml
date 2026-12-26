@@ -25,7 +25,7 @@
     <string name="settings_languages">Diller</string>
     <string name="settings_language_packs">Dil paketleri</string>
     <string name="settings_general">Genel</string>
-    <string name="settings_font_size">Yazı tipi boyutu</string>
+    <string name="settings_font_size">Yazı boyutu</string>
     <string name="settings_font_sample">Bu bir örnek metindir</string>
     <string name="settings_tap_notification">Hızlı Çeviri bildirimi</string>
     <string name="settings_tap_notification_desc">Pencereyi açan kalıcı bildirim.</string>
@@ -1141,4 +1141,8 @@
     <string name="storage_clear_failed">Çeviriler silinemedi. Yeniden deneyin.</string>
     <string name="settings_storage_desc">Kitapların, çevirilerin ve paketlerin kapladığı yeri görün, yer açın.</string>
     <string name="settings_storage_open">Depolamayı yönet</string>
+    <string name="settings_text_size_value">%%%1$d</string>
+    <string name="settings_text_size_desc">Tüm ekranlardaki yazıyı değiştirir.</string>
+    <string name="settings_text_size_smaller">Küçült</string>
+    <string name="settings_text_size_larger">Büyüt</string>
 </resources>

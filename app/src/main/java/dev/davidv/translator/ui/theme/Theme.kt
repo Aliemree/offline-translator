@@ -28,11 +28,16 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Density
+import dev.davidv.translator.TranslatorApplication
 
 internal val DarkColorScheme =
   darkColorScheme(
@@ -94,8 +99,11 @@ fun TranslatorTheme(
 
   val configuration = LocalConfiguration.current
   val layoutDensity = layoutDensityFor(configuration.screenWidthDp)
+  val density = LocalDensity.current
+  val appScale = appTextScaleSetting()
 
   CompositionLocalProvider(
+    LocalDensity provides Density(density.density, AppTextScale.effectiveFontScale(density.fontScale, appScale)),
     LocalLayoutDensity provides layoutDensity,
     LocalAppSurfaces provides appSurfacesFor(colorScheme, darkTheme),
   ) {
@@ -105,4 +113,12 @@ fun TranslatorTheme(
       content = content,
     )
   }
+}
+
+/** The text size step chosen in Settings; 1.0 where no settings exist (previews, test hosts). */
+@Composable
+private fun appTextScaleSetting(): Float {
+  val settings = (LocalContext.current.applicationContext as? TranslatorApplication)?.settingsOrNull ?: return 1.0f
+  val current by settings.collectAsState()
+  return current.fontFactor
 }
