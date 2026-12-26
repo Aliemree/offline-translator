@@ -84,10 +84,11 @@ import java.util.concurrent.atomic.AtomicBoolean
  * Each page that may carry text (not an Image page) is recognized by the recognizer of the
  * session's kind: [recognizers] for a Turkish session, [ottomanRecognizers] for an Ottoman one
  * ([ScanSessionEntity.language]). An Ottoman book also gets Ottoman as its source language
- * ([ScanRepository.setBookLanguage]) when it reaches the library. Pages are recognized unless it already has a recognition of its current processed
- * image by that recognizer's current version, and [PdfModeRule] picks its PDF mode from the
- * result. The words are stored next to the
- * page (`rec_<page>_v<version>.json`, [RecognizedPageJson]) and handed to the writer for a Hybrid
+ * ([ScanRepository.setBookLanguage]) when it reaches the library, and [ottomanBookChosen] hears
+ * of it, since the language was the user's choice and no "detected as Ottoman" note is due.
+ * A page is recognized unless it already has a recognition of its current processed image by
+ * that recognizer's current version, and [PdfModeRule] picks its PDF mode from the result. The
+ * words are stored next to the page (`rec_<page>_v<version>.json`, [RecognizedPageJson]) and handed to the writer for a Hybrid
  * page's invisible text layer. A page whose recognition fails, finds no text or needs a missing
  * pack is written as an image and counted in [ExportResult.unsearchablePages]; the export goes on.
  * The book's origin data records the recognizer version of every page with a text layer
@@ -120,6 +121,7 @@ class ScanExporter(
   private val subject: String? = null,
   private val recognizers: (ScanKind) -> PageRecognizer? = { null },
   private val ottomanRecognizers: (ScanKind) -> PageRecognizer? = { null },
+  private val ottomanBookChosen: (bookId: String) -> Unit = {},
   private val unverifiedSubject: String? = subject,
   private val textFont: () -> String? = { null },
   private val rewriteDir: File = File(files.root, REWRITE_DIR),
@@ -700,7 +702,10 @@ class ScanExporter(
     ) {
       try {
         // An Ottoman book is read as Ottoman from its first opening; detection is not asked.
-        if (AppLanguages.isOttoman(session.language)) repo.setBookLanguage(bookId, AppLanguages.OTTOMAN)
+        if (AppLanguages.isOttoman(session.language)) {
+          repo.setBookLanguage(bookId, AppLanguages.OTTOMAN)
+          ottomanBookChosen(bookId)
+        }
         repo.finishSession(session.id, bookId, options.keepOriginals || keepScan)
       } catch (e: Exception) {
         Log.w(TAG, "Finishing the scan session failed: ${e.javaClass.simpleName}")

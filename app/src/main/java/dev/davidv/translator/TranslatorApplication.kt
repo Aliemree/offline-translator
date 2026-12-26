@@ -57,6 +57,7 @@ import dev.davidv.translator.library.narration.audio.AudioSinkFactory
 import dev.davidv.translator.library.narration.audio.AudioTrackSink
 import dev.davidv.translator.library.ottoman.AppLanguages
 import dev.davidv.translator.library.ottoman.OtaLayer
+import dev.davidv.translator.library.ottoman.OttomanDetectNote
 import dev.davidv.translator.library.ottoman.OttomanDetector
 import dev.davidv.translator.library.ottoman.OttomanFixes
 import dev.davidv.translator.library.ottoman.OttomanLayers
@@ -253,6 +254,8 @@ class TranslatorApplication :
         subject = getString(R.string.scan_pdf_subject),
         recognizers = ::scanRecognizer,
         ottomanRecognizers = ::ottomanScanRecognizer,
+        // The user chose Ottoman in the scanner; the reader does not say it detected it.
+        ottomanBookChosen = { bookId -> OttomanDetectNote(this).markShown(bookId) },
         unverifiedSubject = getString(R.string.scan_pdf_subject_unverified),
         textFont = { uniffi.bindings.textModeFont() },
         // Scratch space swept at startup; the finished file is copied beside the book.

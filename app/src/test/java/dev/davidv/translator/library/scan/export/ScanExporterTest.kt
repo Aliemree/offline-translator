@@ -608,6 +608,8 @@ class ScanExporterTest {
   }
 
   /** An exporter whose Turkish recognizer is [turkish] and whose Ottoman printed recognizer is [printed]. */
+  private val chosenOttoman = mutableListOf<String>()
+
   private fun bothLanguages(
     turkish: PageRecognizer,
     printed: PageRecognizer,
@@ -620,6 +622,7 @@ class ScanExporterTest {
     clock = { 1_766_500_000_000L },
     recognizers = { turkish },
     ottomanRecognizers = { kind -> OttomanScan.recognizer(kind, printed) },
+    ottomanBookChosen = { chosenOttoman += it },
   )
 
   @Test
@@ -667,12 +670,15 @@ class ScanExporterTest {
       val settings = db.bookSettingsDao().get(done.result.bookId!!)!!
       assertEquals("ota", settings.sourceLanguage)
       assertTrue(settings.translate)
+      // The language was chosen, not detected: the reader's detected note is not due.
+      assertEquals(listOf(done.result.bookId), chosenOttoman)
       // A Turkish scan leaves the language to detection.
       val turkishId = sessionWithPages(1)
       val turkishDone =
         bothLanguages(ScriptedRecognizer(mapOf(0 to scripted("metin"))), printed).export(turkishId, auto()).toList().last()
           as ExportProgress.Done
       assertNull(db.bookSettingsDao().get(turkishDone.result.bookId!!)?.sourceLanguage)
+      assertEquals(1, chosenOttoman.size)
       assertEquals("tr", ScanOriginMeta.decode(library.book(turkishDone.result.bookId!!)!!.originMeta)!!.lang)
     }
 
