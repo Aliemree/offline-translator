@@ -556,6 +556,7 @@
     <string name="pane_download_quality_pack">Download quality pack</string>
     <string name="pane_text_damaged">The text of this page may be damaged: the PDF\'s font leaves out some letters, so the source and its translation can have gaps.</string>
     <string name="ota_auto_note">Automatic, may contain errors</string>
+    <string name="ota_machine_read_note">Machine reading — check it. Unmarked words may be wrong too.</string>
     <plurals name="ota_summary_checks">
         <item quantity="one">Automatic recognition · %1$d word needs checking</item>
         <item quantity="other">Automatic recognition · %1$d words need checking</item>

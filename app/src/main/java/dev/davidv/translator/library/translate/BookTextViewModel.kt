@@ -11,6 +11,8 @@ import dev.davidv.translator.library.ottoman.AppLanguages
 import dev.davidv.translator.library.ottoman.OtaLayer
 import dev.davidv.translator.library.ottoman.OtaMeaning
 import dev.davidv.translator.library.ottoman.OtaSpanIndex
+import dev.davidv.translator.library.ottoman.OttomanPacks
+import dev.davidv.translator.library.ottoman.OttomanPageOcr
 import dev.davidv.translator.library.ottoman.OttomanPane
 import dev.davidv.translator.library.ottoman.OttomanPreferences
 import dev.davidv.translator.library.ottoman.OttomanSegmentView
@@ -901,6 +903,7 @@ class BookTextViewModel(
       layerUsable = page.gate?.emptyLayer != true,
       layerUntrusted = shownRejected && !layerKept,
       readOnRequest = recognized && page.readOnRequest && !rejected,
+      machineRead = recognized && page.ocrModel == OttomanPageOcr.OCR_MODEL_PREFIX + OttomanPacks.KRAKEN_ID,
     )
   }
 

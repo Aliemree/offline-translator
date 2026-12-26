@@ -205,6 +205,20 @@ class OttomanOriginalLayerTest {
     val unreadable = context.getString(R.string.ota_mark_unreadable)
     assertEquals("بو کتاب ($check) غایت ($unreadable) گوزلدر.", spoken(tag))
     rule.onNodeWithTag("pane-ota-summary").assertTextEquals(context.resources.getQuantityString(R.plurals.ota_summary_checks, 2, 2))
+    // A page the strip path read carries no machine-reading note.
+    rule.onNodeWithTag("pane-ota-machine-read").assertDoesNotExist()
+  }
+
+  @Test
+  fun aKrakenPageTellsTheReaderToCheckEvenUnmarkedWords() {
+    val levels = listOf(WordLevelSpan(0, 0, 2, "OK"), WordLevelSpan(0, 3, 7, "OK"), WordLevelSpan(0, 8, 15, "OK"))
+    val segments = sentences(listOf("بو کتاب گوزلدر."), PageOrigin.OCR, levels)
+    show(ready(segments, OtaPageInfo(recognized = true, checkWords = 0, gateRejected = false, machineRead = true)))
+
+    rule.onNodeWithTag("pane-ota-machine-read").assertIsDisplayed()
+    rule.onNodeWithText(context.getString(R.string.ota_machine_read_note)).assertIsDisplayed()
+    // The page summary still counts the marked words beside the note.
+    rule.onNodeWithTag("pane-ota-summary").assertTextEquals(context.getString(R.string.ota_auto_note))
   }
 
   @Test

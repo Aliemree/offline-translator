@@ -2,6 +2,7 @@ package dev.davidv.translator.library.ottoman
 
 import dev.davidv.translator.library.scan.recognize.Availability
 import dev.davidv.translator.library.scan.recognize.ProcessedPage
+import dev.davidv.translator.library.text.PageTransform
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -183,9 +184,31 @@ class OttomanPacksTest {
     val page = runBlocking { recognizer.recognize(ProcessedPage("p", "/x.jpg", 1, 1), FakeToken()) }
 
     assertEquals(arabic.models, handed)
-    // The version names both recognizers, since either may have read a page.
+    // The recognizer's version names both recognizers, since either may read a page.
     assertEquals("kraken-v1+arabic-v5:12:det.mnn:3:7", recognizer.version)
-    assertEquals(recognizer.version, page.recognizerVersion)
+    // A page the strip path read carries the fallback's version.
+    assertEquals("arabic-v5:7:det.mnn:3", page.recognizerVersion)
+  }
+
+  @Test
+  fun aPageReadByKrakenCarriesKrakensVersionAlone() {
+    val rec = tmp.newFile("recognizer.mnn").apply { writeBytes(ByteArray(12)) }
+    val det = tmp.newFile("det.mnn").apply { writeBytes(ByteArray(3)) }
+    val arabicRec = tmp.newFile("arabic.mnn").apply { writeBytes(ByteArray(7)) }
+    val arabic = RecognizerChoice(OtaOcrModels(det.absolutePath, arabicRec.absolutePath, "/keys.txt"), OttomanPacks.ARABIC_V5_ID)
+    val choice = RecognizerChoice(OtaOcrModels(det.absolutePath, rec.absolutePath, "/codec.json"), OttomanPacks.KRAKEN_ID, arabic)
+    val recognizer =
+      OttomanPrintedRecognizer(
+        choice = { choice },
+        arabicPackBytes = { 0L },
+        native = { _, _, _, _ -> error("the Kraken path reads the page") },
+        nativeKraken = { _, _, _, id, _ -> RecognizedPage(id, "ota-kraken-1:recognizer", 1u, 1u, emptyList()) },
+      )
+
+    val page = runBlocking { recognizer.recognize(ProcessedPage("p", "/x.jpg", 1, 1), FakeToken()) }
+
+    assertEquals("kraken-v1:12:det.mnn:3", page.recognizerVersion)
+    assertEquals("ota:kraken-v1", OttomanPageOcr.toPageText(page, 0, PageTransform(1f, 1f)).ocrModel)
   }
 
   @Test

@@ -19,9 +19,11 @@ import java.io.File
  * logical order with their boxes and levels.
  *
  * [version] is `<choice id>:<recognizer file size>:<detector file name>:<detector file size>`, so
- * a page read by another recognizer or detector is told apart; the returned page carries the same
- * version. With a fallback the id is `<choice id>+<fallback id>` and the fallback's recognizer file
- * size follows, since either recognizer may have read a page. Without a choice the Arabic OCR pack is
+ * a page read by another recognizer or detector is told apart. With a fallback the id is
+ * `<choice id>+<fallback id>` and the fallback's recognizer file size follows, since either
+ * recognizer may read a page. A returned page carries the version of the recognizer that read it:
+ * the choice's own without the fallback, or the fallback's when the Kraken path handed the page to
+ * the strip path (its native version does not start with [KRAKEN_NATIVE_VERSION]). Without a choice the Arabic OCR pack is
  * needed ([Availability.NeedsPack], [arabicPackBytes] its download size, 0 when unknown).
  * [governed] wraps the native call, so the app's engine memory budget counts the loaded models.
  *
@@ -53,14 +55,14 @@ class OttomanPrintedRecognizer(
     cancel: CancelToken,
   ): RecognizedPage {
     val current = choice() ?: throw ScanException.Model("no Ottoman recognizer is installed")
-    val version = versionOf(current)
-    val read =
-      if (current.id == OttomanPacks.KRAKEN_ID) {
-        governed { nativeKraken(current.models, current.fallback?.models, page.path, ID, cancel) }
-      } else {
-        governed { native(current.models, page.path, ID, cancel) }
-      }
-    return read.copy(recognizerVersion = version)
+    if (current.id != OttomanPacks.KRAKEN_ID) {
+      return governed { native(current.models, page.path, ID, cancel) }.copy(recognizerVersion = versionOf(current))
+    }
+    val fallback = current.fallback
+    val read = governed { nativeKraken(current.models, fallback?.models, page.path, ID, cancel) }
+    val byKraken = fallback == null || read.recognizerVersion.startsWith(KRAKEN_NATIVE_VERSION)
+    val reader = if (byKraken) current.copy(fallback = null) else fallback
+    return read.copy(recognizerVersion = versionOf(reader))
   }
 
   private fun versionOf(choice: RecognizerChoice): String {
@@ -74,6 +76,9 @@ class OttomanPrintedRecognizer(
   companion object {
     /** Recognizer id stored with every printed Ottoman result. */
     const val ID = "ottoman-print"
+
+    /** Start of the native version of a page the Kraken path read itself (`KRAKEN_OCR_VERSION` in Rust). */
+    const val KRAKEN_NATIVE_VERSION = "ota-kraken-1:"
 
     /** [version] while no recognizer is installed. */
     const val UNAVAILABLE_VERSION = "none"

@@ -1384,6 +1384,20 @@ class BookTextViewModelTest {
   }
 
   @Test
+  fun aPageTheKrakenRecognizerReadCarriesTheMachineReadingNote() {
+    access.detected = BookLanguage("ota", false)
+    storePaneShown()
+    access.pages[0] = ottomanOcrPage(0).copy(ocrModel = "ota:kraken-v1")
+    access.pages[1] = ottomanOcrPage(1).copy(ocrModel = "ota:arabic-v5")
+    val vm = viewModel()
+
+    assertEquals(true, vm.awaitReady(0).ota?.machineRead)
+    vm.showPanePage(1)
+    // A page the strip path read flags most of its words itself and carries no such note.
+    assertEquals(false, vm.awaitReady(1).ota?.machineRead)
+  }
+
+  @Test
   fun recognizeAgainAsksForThePanePageAndReadsItAgain() {
     access.detected = BookLanguage("ota", false)
     storePaneShown()

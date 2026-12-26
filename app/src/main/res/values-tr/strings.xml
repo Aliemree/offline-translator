@@ -518,6 +518,7 @@
     <string name="pane_download_quality_pack">Kalite paketini indir</string>
     <string name="pane_text_damaged">Bu sayfanın metni bozuk olabilir: PDF\'teki yazı tipi bazı harfleri vermiyor, bu yüzden metinde ve çevirisinde eksikler olabilir.</string>
     <string name="ota_auto_note">Otomatik, hata olabilir</string>
+    <string name="ota_machine_read_note">Makine okuması — kontrol edin. İşaretsiz kelimeler de yanlış olabilir.</string>
     <plurals name="ota_summary_checks">
         <item quantity="one">Otomatik tanıma · %1$d kelime kontrol bekliyor</item>
         <item quantity="other">Otomatik tanıma · %1$d kelime kontrol bekliyor</item>

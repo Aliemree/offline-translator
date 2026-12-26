@@ -127,8 +127,9 @@ pub(crate) fn word_level(confidence: f32, gap_suspect: bool) -> WordLevel {
 
 /// Recognises the printed Ottoman text of one page image.
 ///
-/// Lines come back in reading order (top to bottom, right to left within a
-/// row), words in logical order with boxes in page pixels. No line is
+/// Lines come back in reading order ([`line_boxes`]: column by column,
+/// right column first, then top to bottom, right to left within a row),
+/// words in logical order with boxes in page pixels. No line is
 /// dropped for low confidence; a line whose strip yields no letter keeps an
 /// empty word list. `cancel` is checked between stages and between lines.
 #[uniffi::export]
@@ -890,9 +891,282 @@ fn axis_box(rect: Rect, score: f32) -> DetectedTextBox {
     }
 }
 
-/// Reading order: rows top to bottom (boxes whose centres lie within half
-/// the smaller height share a row), right to left within a row.
-pub(crate) fn reading_order(mut boxes: Vec<DetectedTextBox>) -> Vec<DetectedTextBox> {
+/// The groups of a page's boxes in reading order, each group read row by
+/// row ([`order_rows`]): column by column, right column first, where a page
+/// has columns ([`gutter`]); a page without columns is one group.
+///
+/// A gutter splits the page into horizontal bands at the lines that cross
+/// it (a heading over both columns, a rule, a masthead): every band between
+/// such lines is read column by column; a band of crossing lines, with the
+/// lines beside them, is searched for its own columns. A band whose two
+/// sides pair row by row ([`rows_pair`]) is one group unless a printed rule
+/// runs down its gutter ([`rule_in_gutter`]): verse halves and lines the
+/// detector cut at a word space stay one line of reading, and newspaper
+/// columns set on one line grid are told apart by their rule. Columns on one
+/// grid without a rule are read row by row. Columns of a column are found
+/// the same way, up to [`MAX_COLUMN_DEPTH`] levels. `binary` is the page's
+/// ink mask (0 ink, 255 paper).
+pub(crate) fn column_groups(
+    boxes: Vec<DetectedTextBox>,
+    binary: &GrayImage,
+) -> Vec<Vec<DetectedTextBox>> {
+    order_region(boxes, binary, 0)
+}
+
+/// Deepest nesting of column splits [`column_groups`] looks for.
+const MAX_COLUMN_DEPTH: usize = 3;
+/// A gap is a gutter only when it is at least this many median line heights
+/// wide.
+const MIN_GUTTER_HEIGHTS: f32 = 0.5;
+/// A gutter lies this share of the text width or more away from either
+/// edge of the text.
+const GUTTER_EDGE_SHARE: f32 = 0.15;
+/// Boxes narrower than this many median line heights do not count against
+/// a gutter.
+const MIN_COVER_HEIGHTS: f32 = 1.5;
+/// Lines that may cross a gutter: one in this many of the region's lines,
+/// and at least two (a heading over both columns and a closing line).
+const GUTTER_CROSSING_SHARE: usize = 6;
+/// The side of a gutter with fewer lines holds at least this share of the
+/// other side's lines: a column, not the ends of a few long lines.
+const MIN_COLUMN_BALANCE: f32 = 1.0 / 3.0;
+/// Rows covered by the lines of a column, as a share of its height.
+const MIN_COLUMN_DENSITY: f32 = 0.5;
+/// Two sides pair row by row when at least this share of the lines on the
+/// side with fewer lines have a partner in the same row ([`rows_pair`]).
+const ROW_PAIR_SHARE: f32 = 0.9;
+/// A printed rule in a gutter runs over at least this share of its band.
+const MIN_RULE_SHARE: f32 = 0.6;
+
+fn order_region(
+    boxes: Vec<DetectedTextBox>,
+    binary: &GrayImage,
+    depth: usize,
+) -> Vec<Vec<DetectedTextBox>> {
+    let Some((lo, hi)) = (depth < MAX_COLUMN_DEPTH).then(|| gutter(&boxes)).flatten() else {
+        return vec![boxes];
+    };
+    // Lines that cross the gutter (not marks narrower than a word), merged
+    // where their heights overlap, cut the region into bands.
+    let min_width = (median_box_height(&boxes) as f32 * MIN_COVER_HEIGHTS) as u32;
+    let crosses = |b: &DetectedTextBox| {
+        b.rect.width() >= min_width && (b.rect.left as f32) < lo && (b.rect.right as f32) > hi
+    };
+    let mut spans: Vec<(u32, u32)> = boxes
+        .iter()
+        .filter(|b| crosses(b))
+        .map(|b| (b.rect.top, b.rect.bottom))
+        .collect();
+    spans.sort_unstable();
+    let mut merged: Vec<(u32, u32)> = Vec::new();
+    for (top, bottom) in spans {
+        match merged.last_mut() {
+            Some(last) if top < last.1 => last.1 = last.1.max(bottom),
+            _ => merged.push((top, bottom)),
+        }
+    }
+    // Band 2k: between crossing span k - 1 and k; band 2k + 1: crossing
+    // span k with the lines beside it.
+    let band_of = |b: &DetectedTextBox| {
+        let cy = (b.rect.top + b.rect.bottom) as f32 * 0.5;
+        if let Some(k) = merged
+            .iter()
+            .position(|&(t, bt)| cy >= t as f32 && cy <= bt as f32)
+        {
+            return 2 * k + 1;
+        }
+        2 * merged.iter().filter(|&&(t, _)| (t as f32) < cy).count()
+    };
+    let mut bands: Vec<Vec<DetectedTextBox>> = vec![Vec::new(); 2 * merged.len() + 1];
+    for b in boxes {
+        let band = band_of(&b);
+        bands[band].push(b);
+    }
+    let mut out = Vec::new();
+    for (i, band) in bands.into_iter().enumerate() {
+        if band.is_empty() {
+            continue;
+        }
+        if i % 2 == 1 {
+            out.extend(order_region(band, binary, depth + 1));
+            continue;
+        }
+        let mid = (lo + hi) * 0.5;
+        let (right, left): (Vec<_>, Vec<_>) = band
+            .into_iter()
+            .partition(|b| (b.rect.left + b.rect.right) as f32 * 0.5 >= mid);
+        let top = right
+            .iter()
+            .chain(&left)
+            .map(|b| b.rect.top)
+            .min()
+            .unwrap_or(0);
+        let bottom = right
+            .iter()
+            .chain(&left)
+            .map(|b| b.rect.bottom)
+            .max()
+            .unwrap_or(0);
+        let one_text = right.is_empty()
+            || left.is_empty()
+            || (rows_pair(&right, &left) && !rule_in_gutter(binary, lo, hi, top, bottom));
+        if one_text {
+            out.push(right.into_iter().chain(left).collect());
+        } else {
+            out.extend(order_region(right, binary, depth + 1));
+            out.extend(order_region(left, binary, depth + 1));
+        }
+    }
+    out
+}
+
+/// The widest vertical gap through a region's lines that can part two
+/// columns, as its left and right x: at most one line in
+/// [`GUTTER_CROSSING_SHARE`] (at least two) of the lines at least
+/// [`MIN_COVER_HEIGHTS`] line heights wide crosses it, it is at least
+/// [`MIN_GUTTER_HEIGHTS`] median line heights wide, it lies
+/// [`GUTTER_EDGE_SHARE`] of the text width or more inside the text, and the
+/// lines wholly on each side of it are columns: at least two, the fewer at
+/// least [`MIN_COLUMN_BALANCE`] of the more, each side [`stacked`]. The gap holds for the
+/// whole region at once, so a gap that only some rows leave (word spaces
+/// that happen to line up) is no gutter.
+fn gutter(boxes: &[DetectedTextBox]) -> Option<(f32, f32)> {
+    if boxes.len() < 4 {
+        return None;
+    }
+    let x0 = boxes.iter().map(|b| b.rect.left).min()?;
+    let x1 = boxes.iter().map(|b| b.rect.right).max()?;
+    let width = x1.checked_sub(x0)? as usize;
+    if width < 8 {
+        return None;
+    }
+    let line_height = median_box_height(boxes);
+    let min_gap = (line_height as f32 * MIN_GUTTER_HEIGHTS).max(4.0);
+    // Marks narrower than a word (pieces of a printed rule, dots) do not
+    // close a gutter.
+    let min_width = (line_height as f32 * MIN_COVER_HEIGHTS) as u32;
+    let wide: Vec<&DetectedTextBox> = boxes
+        .iter()
+        .filter(|b| b.rect.width() >= min_width)
+        .collect();
+    let tolerance = (wide.len() / GUTTER_CROSSING_SHARE).max(2);
+    let mut delta = vec![0i32; width + 1];
+    for b in wide {
+        delta[(b.rect.left - x0) as usize] += 1;
+        delta[(b.rect.right - x0) as usize] -= 1;
+    }
+    let edge = (width as f32 * GUTTER_EDGE_SHARE) as usize;
+    let mut best: Option<(usize, usize)> = None;
+    let (mut covered, mut run) = (0i32, None::<usize>);
+    for (x, d) in delta.iter().enumerate().take(width) {
+        covered += d;
+        let open = x >= edge && x < width - edge && covered as usize <= tolerance;
+        match (open, run) {
+            (true, None) => run = Some(x),
+            (false, Some(start)) => {
+                if best.is_none_or(|(s, e)| x - start > e - s) {
+                    best = Some((start, x));
+                }
+                run = None;
+            }
+            _ => {}
+        }
+    }
+    if let Some(start) = run {
+        if best.is_none_or(|(s, e)| width - edge - start > e - s) {
+            best = Some((start, width - edge));
+        }
+    }
+    let (s, e) = best?;
+    if ((e - s) as f32) < min_gap {
+        return None;
+    }
+    let (lo, hi) = ((x0 as usize + s) as f32, (x0 as usize + e) as f32);
+    let left: Vec<&DetectedTextBox> = boxes.iter().filter(|b| b.rect.right as f32 <= hi).collect();
+    let right: Vec<&DetectedTextBox> = boxes.iter().filter(|b| b.rect.left as f32 >= lo).collect();
+    let (few, many) = (left.len().min(right.len()), left.len().max(right.len()));
+    let columns = few >= 2
+        && few as f32 >= many as f32 * MIN_COLUMN_BALANCE
+        && stacked(&left)
+        && stacked(&right);
+    columns.then_some((lo, hi))
+}
+
+/// The median height of `boxes`; 0 without boxes.
+fn median_box_height(boxes: &[DetectedTextBox]) -> u32 {
+    let mut heights: Vec<u32> = boxes.iter().map(|b| b.rect.height()).collect();
+    heights.sort_unstable();
+    heights.get(heights.len() / 2).copied().unwrap_or(0)
+}
+
+/// True when `boxes` stack as the lines of a column: the rows they cover
+/// are at least [`MIN_COLUMN_DENSITY`] of the height from the first to the
+/// last. The ends of a few long lines past the others, or scattered words,
+/// leave most of that height empty.
+fn stacked(boxes: &[&DetectedTextBox]) -> bool {
+    let mut spans: Vec<(u32, u32)> = boxes.iter().map(|b| (b.rect.top, b.rect.bottom)).collect();
+    spans.sort_unstable();
+    let (Some(&first), Some(last)) = (spans.first(), spans.iter().map(|s| s.1).max()) else {
+        return false;
+    };
+    let (mut covered, mut end) = (0u32, first.0);
+    for (top, bottom) in spans {
+        let from = top.max(end);
+        if bottom > from {
+            covered += bottom - from;
+        }
+        end = end.max(bottom);
+    }
+    let height = last.saturating_sub(first.0).max(1);
+    covered as f32 >= height as f32 * MIN_COLUMN_DENSITY
+}
+
+/// True when the lines on the two sides of a gutter pair up row by row: at
+/// least [`ROW_PAIR_SHARE`] of the lines on the side with fewer lines have a
+/// line on the other side whose centre lies within a third of the smaller
+/// height of their own. Verse halves pair so, and so do the pieces of lines
+/// a detector cut at a word space; columns of running text drift apart over
+/// a page, unless they are set on one line grid.
+fn rows_pair(right: &[DetectedTextBox], left: &[DetectedTextBox]) -> bool {
+    let cy = |x: &DetectedTextBox| (x.rect.top + x.rect.bottom) as f32 * 0.5;
+    let same_row = |x: &DetectedTextBox, y: &DetectedTextBox| {
+        (cy(x) - cy(y)).abs() < x.rect.height().min(y.rect.height()) as f32 / 3.0
+    };
+    let (few, many) = if right.len() <= left.len() {
+        (right, left)
+    } else {
+        (left, right)
+    };
+    let paired = few
+        .iter()
+        .filter(|x| many.iter().any(|y| same_row(x, y)))
+        .count();
+    !few.is_empty() && paired as f32 >= few.len() as f32 * ROW_PAIR_SHARE
+}
+
+/// True when a printed rule runs down the gutter `lo..hi` of a band: one
+/// pixel column of `binary` (0 ink) within [`RULE_EDGE`] of the gutter holds
+/// ink over at least [`MIN_RULE_SHARE`] of the band's height (`top..bottom`).
+fn rule_in_gutter(binary: &GrayImage, lo: f32, hi: f32, top: u32, bottom: u32) -> bool {
+    let (w, h) = binary.dimensions();
+    let (top, bottom) = (top.min(h), bottom.min(h));
+    if bottom <= top {
+        return false;
+    }
+    let from = (lo.max(0.0) as u32).saturating_sub(RULE_EDGE as u32);
+    let to = ((hi.max(0.0) as u32) + RULE_EDGE as u32).min(w);
+    let need = ((bottom - top) as f32 * MIN_RULE_SHARE) as usize;
+    (from..to).any(|x| {
+        (top..bottom)
+            .filter(|&y| binary.get_pixel(x, y).0[0] == 0)
+            .count()
+            >= need
+    })
+}
+
+/// Rows top to bottom (boxes whose centres lie within half the smaller
+/// height share a row), right to left within a row.
+fn order_rows(mut boxes: Vec<DetectedTextBox>) -> Vec<DetectedTextBox> {
     let cy = |b: &DetectedTextBox| (b.rect.top + b.rect.bottom) as f32 * 0.5;
     boxes.sort_by(|a, b| cy(a).total_cmp(&cy(b)));
     let mut rows: Vec<Vec<DetectedTextBox>> = Vec::new();
@@ -915,10 +1189,144 @@ pub(crate) fn reading_order(mut boxes: Vec<DetectedTextBox>) -> Vec<DetectedText
         .collect()
 }
 
+/// A level box is cut where a run of its columns at least this many line
+/// heights wide holds no ink (the page's median box height, or the box's own
+/// when lower): the detector joins the lines of two columns across a narrow
+/// gutter, with or without a rule in it, sometimes several lines in one box.
+const SPLIT_GAP_HEIGHTS: f32 = 0.6;
+/// Columns on each side of a printed rule that go with it (its soft edges).
+const RULE_EDGE: usize = 2;
+/// Only boxes leaning less than this (about 1°) are cut at gaps; columns of
+/// a leaning box do not run straight down the page.
+const SPLIT_MAX_ANGLE: f32 = 0.02;
+
+/// `b` cut at its wide gaps ([`SPLIT_GAP_HEIGHTS`]) over `binary` (0 ink,
+/// 255 paper), inside the box or at its ends, as axis-aligned pieces with
+/// the box's score; a box without such a gap, without ink, or leaning
+/// ([`SPLIT_MAX_ANGLE`]) comes back whole. A column
+/// counts as empty when at most one in twenty of its rows holds ink, or when
+/// it belongs to a run of columns with ink in half their rows or more (a
+/// printed rule) at most a sixth of the box height wide, or lies within
+/// [`RULE_EDGE`] columns of such a run. Every piece holds ink; the gaps carry none,
+/// so no letter is lost.
+fn split_at_gaps(
+    b: &DetectedTextBox,
+    binary: &GrayImage,
+    line_height: u32,
+) -> Vec<DetectedTextBox> {
+    let angle = b.oriented_box.angle_radians;
+    let level = angle.sin().abs() < SPLIT_MAX_ANGLE.sin();
+    let (pw, ph) = binary.dimensions();
+    let r = Rect {
+        left: b.rect.left.min(pw),
+        top: b.rect.top.min(ph),
+        right: b.rect.right.min(pw),
+        bottom: b.rect.bottom.min(ph),
+    };
+    let h = r.bottom.saturating_sub(r.top);
+    let min_gap = (line_height.min(h).max(1) as f32 * SPLIT_GAP_HEIGHTS).ceil() as usize;
+    if !level || h == 0 || (r.right.saturating_sub(r.left) as usize) < 3 * min_gap.max(1) {
+        return vec![b.clone()];
+    }
+    let ink: Vec<u32> = (r.left..r.right)
+        .map(|x| {
+            (r.top..r.bottom)
+                .filter(|&y| binary.get_pixel(x, y).0[0] == 0)
+                .count() as u32
+        })
+        .collect();
+    let mut empty: Vec<bool> = ink.iter().map(|&n| n * 20 <= h).collect();
+    let full = |n: u32| n * 2 >= h;
+    let max_rule = (h / 6).max(2) as usize;
+    let mut x = 0;
+    while x < ink.len() {
+        if full(ink[x]) {
+            let start = x;
+            while x < ink.len() && full(ink[x]) {
+                x += 1;
+            }
+            if x - start <= max_rule {
+                // The rule's soft edges go with it.
+                let from = start.saturating_sub(RULE_EDGE);
+                let to = (x + RULE_EDGE).min(ink.len());
+                empty[from..to].iter_mut().for_each(|e| *e = true);
+            }
+        } else {
+            x += 1;
+        }
+    }
+    // Runs of empty columns at least `min_gap` wide, inside the box or at
+    // its ends (a box that runs on over a gutter and its rule).
+    let mut cuts: Vec<(usize, usize)> = Vec::new();
+    let mut x = 0;
+    while x < empty.len() {
+        if empty[x] {
+            let start = x;
+            while x < empty.len() && empty[x] {
+                x += 1;
+            }
+            if x - start >= min_gap {
+                cuts.push((start, x));
+            }
+        } else {
+            x += 1;
+        }
+    }
+    if cuts.is_empty() {
+        return vec![b.clone()];
+    }
+    let mut bounds = vec![0usize];
+    for (s, e) in cuts {
+        bounds.push(s);
+        bounds.push(e);
+    }
+    bounds.push(empty.len());
+    let pieces: Vec<(usize, usize)> = bounds
+        .chunks_exact(2)
+        .map(|p| (p[0], p[1]))
+        .filter(|&(s, e)| empty[s..e].iter().any(|e| !e))
+        .collect();
+    if pieces.is_empty() {
+        return vec![b.clone()];
+    }
+    pieces
+        .into_iter()
+        .map(|(s, e)| [s, e])
+        .map(|p| {
+            let rect = Rect {
+                left: r.left + p[0] as u32,
+                top: r.top,
+                right: r.left + p[1] as u32,
+                bottom: r.bottom,
+            };
+            let oriented = OrientedRect::axis_aligned(rect);
+            let (l, t, rr, bb) = (
+                rect.left as f32,
+                rect.top as f32,
+                rect.right as f32,
+                rect.bottom as f32,
+            );
+            DetectedTextBox {
+                rect,
+                oriented_box: oriented,
+                tight_box: oriented,
+                contour: vec![l, t, rr, t, rr, bb, l, bb],
+                score: b.score,
+            }
+        })
+        .collect()
+}
+
 /// Line boxes of a page: detector boxes grown across the line by
-/// `VERTICAL_GROWTH`, then repaired into lines by the scanner's shared line
-/// rule ([`merge_and_split_lines`] over the page's Otsu ink mask: fragments
-/// of one line joined, stacked lines cut apart), then put in reading order.
+/// `VERTICAL_GROWTH`, cut at wide inner gaps ([`split_at_gaps`]), parted
+/// into columns ([`column_groups`]), then within
+/// each column repaired into lines by the scanner's shared line rule
+/// ([`merge_and_split_lines`] over the page's Otsu ink mask: fragments of
+/// one line joined, stacked lines cut apart) and put in row order
+/// ([`order_rows`]). Columns are parted before the repair so that a line is
+/// never joined with its neighbour across a narrow gutter. On a page without
+/// columns the repair starts from the grown detector boxes, uncut, so word
+/// gaps never part a line there.
 pub(crate) fn line_boxes(boxes: &[DetectedTextBox], gray: &GrayImage) -> Vec<DetectedTextBox> {
     let (w, h) = gray.dimensions();
     let grown: Vec<DetectedTextBox> = boxes
@@ -926,12 +1334,29 @@ pub(crate) fn line_boxes(boxes: &[DetectedTextBox], gray: &GrayImage) -> Vec<Det
         .map(|b| expand_vertically(b, w, h, VERTICAL_GROWTH))
         .collect();
     let binary = ink_mask(gray);
-    reading_order(
-        merge_and_split_lines(&grown, &binary)
-            .into_iter()
-            .map(|line| line.text_box)
-            .collect(),
-    )
+    let mut heights: Vec<u32> = grown.iter().map(|b| b.rect.height()).collect();
+    heights.sort_unstable();
+    let line_height = heights.get(heights.len() / 2).copied().unwrap_or(0);
+    let pieces: Vec<DetectedTextBox> = grown
+        .iter()
+        .flat_map(|b| split_at_gaps(b, &binary, line_height))
+        .collect();
+    let mut groups = column_groups(pieces, &binary);
+    if groups.len() <= 1 {
+        // A page without columns is repaired from the detector's own boxes.
+        groups = vec![grown];
+    }
+    groups
+        .into_iter()
+        .flat_map(|group| {
+            order_rows(
+                merge_and_split_lines(&group, &binary)
+                    .into_iter()
+                    .map(|line| line.text_box)
+                    .collect(),
+            )
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -1131,6 +1556,167 @@ mod tests {
                 .step_by(2)
                 .all(|y| *y <= 400.0)
         );
+    }
+
+    /// Tops and lefts of `boxes` in reading order: [`column_groups`], each
+    /// group in row order.
+    fn order_tops(boxes: Vec<DetectedTextBox>) -> Vec<(u32, u32)> {
+        order_tops_over(
+            boxes,
+            &GrayImage::from_pixel(1000, 1000, image::Luma([255])),
+        )
+    }
+
+    /// [`order_tops`] over the ink mask `binary`.
+    fn order_tops_over(boxes: Vec<DetectedTextBox>, binary: &GrayImage) -> Vec<(u32, u32)> {
+        column_groups(boxes, binary)
+            .into_iter()
+            .flat_map(order_rows)
+            .map(|b| (b.rect.top, b.rect.left))
+            .collect()
+    }
+
+    #[test]
+    fn two_columns_are_read_right_column_first_between_full_width_lines() {
+        let mut boxes = vec![rect_box(40, 0, 960, 40), rect_box(40, 600, 960, 640)];
+        // Right column 520–960, left column 40–480, rows drifting apart.
+        for i in 0..5 {
+            boxes.push(rect_box(520, 80 + i * 90, 960, 120 + i * 90));
+            boxes.push(rect_box(40, 110 + i * 85, 480, 150 + i * 85));
+        }
+        boxes.reverse();
+        let order = order_tops(boxes);
+        let mut expected = vec![(0, 40)];
+        expected.extend((0..5).map(|i| (80 + i * 90, 520)));
+        expected.extend((0..5).map(|i| (110 + i * 85, 40)));
+        expected.push((600, 40));
+        assert_eq!(order, expected);
+    }
+
+    #[test]
+    fn a_box_is_cut_at_a_gutter_with_a_rule_but_not_at_word_spaces() {
+        // Ink 40 px high: words 100–300 and 320–470 (a 20 px word space),
+        // a gutter 470–530 with a 3 px rule at 499–502 running the whole
+        // height, then words 530–900.
+        let mut binary = GrayImage::from_pixel(1000, 100, image::Luma([255]));
+        for x in (100..300).chain(320..470).chain(530..900) {
+            for y in 30..70 {
+                if (x + y) % 3 != 0 {
+                    binary.put_pixel(x, y, image::Luma([0]));
+                }
+            }
+        }
+        for x in 499..502 {
+            for y in 30..70 {
+                binary.put_pixel(x, y, image::Luma([0]));
+            }
+        }
+        let pieces = split_at_gaps(&rect_box(90, 30, 910, 70), &binary, 40);
+        let spans: Vec<(u32, u32)> = pieces.iter().map(|b| (b.rect.left, b.rect.right)).collect();
+        assert_eq!(spans, vec![(90, 470), (530, 910)]);
+        // Word spaces alone keep the box whole.
+        let whole = split_at_gaps(&rect_box(90, 30, 480, 70), &binary, 40);
+        assert_eq!(whole.len(), 1);
+        assert_eq!((whole[0].rect.left, whole[0].rect.right), (90, 480));
+    }
+
+    #[test]
+    fn the_ends_of_a_few_long_lines_are_no_column() {
+        // Short lines at the right, a few long lines reaching far left and
+        // their last words detected apart: one column, read row by row.
+        let mut boxes = Vec::new();
+        for i in 0..12 {
+            let top = 100 + i * 60;
+            match i % 4 {
+                0 => {
+                    boxes.push(rect_box(400, top, 960, top + 40));
+                    boxes.push(rect_box(40, top, 300, top + 40));
+                }
+                _ => boxes.push(rect_box(500, top, 960, top + 40)),
+            }
+        }
+        let tops: Vec<u32> = order_tops(boxes).iter().map(|t| t.0).collect();
+        let mut sorted = tops.clone();
+        sorted.sort_unstable();
+        assert_eq!(tops, sorted);
+    }
+
+    /// An ink mask with a printed rule down x 498–501 from y 100 to 460.
+    fn ruled() -> GrayImage {
+        let mut binary = GrayImage::from_pixel(1000, 1000, image::Luma([255]));
+        for x in 498..501 {
+            for y in 100..460 {
+                binary.put_pixel(x, y, image::Luma([0]));
+            }
+        }
+        binary
+    }
+
+    #[test]
+    fn columns_on_one_line_grid_with_a_rule_are_read_column_by_column() {
+        // Rows aligned across a gutter one line height wide, a rule in it:
+        // a newspaper set on one grid.
+        let mut boxes = Vec::new();
+        for i in 0..6 {
+            boxes.push(rect_box(40, 100 + i * 60, 480, 140 + i * 60));
+            boxes.push(rect_box(520, 100 + i * 60, 960, 140 + i * 60));
+        }
+        let order = order_tops_over(boxes.clone(), &ruled());
+        let mut expected: Vec<(u32, u32)> = (0..6).map(|i| (100 + i * 60, 520)).collect();
+        expected.extend((0..6).map(|i| (100 + i * 60, 40)));
+        assert_eq!(order, expected);
+        // Without the rule the paired rows read as lines cut at a word space.
+        let rows: Vec<(u32, u32)> = (0..6)
+            .flat_map(|i| [(100 + i * 60, 520), (100 + i * 60, 40)])
+            .collect();
+        assert_eq!(order_tops(boxes), rows);
+    }
+
+    #[test]
+    fn pieces_of_a_rule_in_the_gutter_neither_close_it_nor_cut_the_columns() {
+        let mut boxes = Vec::new();
+        for i in 0..6 {
+            boxes.push(rect_box(520, 100 + i * 60, 960, 140 + i * 60));
+            boxes.push(rect_box(40, 110 + i * 60, 480, 150 + i * 60));
+        }
+        // Rule pieces detected as boxes, across the whole gutter.
+        boxes.push(rect_box(475, 150, 525, 190));
+        boxes.push(rect_box(475, 330, 525, 370));
+        let order = order_tops_over(boxes, &ruled());
+        let lefts: Vec<u32> = order.iter().map(|t| t.1).filter(|&l| l != 475).collect();
+        let mut expected = vec![520; 6];
+        expected.extend([40; 6]);
+        assert_eq!(lefts, expected);
+    }
+
+    #[test]
+    fn verse_halves_in_one_row_stay_one_line_of_reading() {
+        // Each row holds a right and a left half, the gap between them the
+        // same on every row.
+        let mut boxes = Vec::new();
+        for i in 0..6 {
+            boxes.push(rect_box(40, 100 + i * 60, 450, 140 + i * 60));
+            boxes.push(rect_box(550, 102 + i * 60, 960, 142 + i * 60));
+        }
+        let order = order_tops(boxes);
+        let expected: Vec<(u32, u32)> = (0..6)
+            .flat_map(|i| [(102 + i * 60, 550), (100 + i * 60, 40)])
+            .collect();
+        assert_eq!(order, expected);
+    }
+
+    #[test]
+    fn a_single_column_with_short_lines_reads_row_by_row() {
+        // Full lines, a short last line at the right and a centred page
+        // number: no gap runs through the whole text.
+        let mut boxes: Vec<DetectedTextBox> = (0..5)
+            .map(|i| rect_box(40, 100 + i * 60, 960, 140 + i * 60))
+            .collect();
+        boxes.push(rect_box(700, 400, 960, 440));
+        boxes.push(rect_box(480, 500, 520, 540));
+        let order = order_tops(boxes);
+        let tops: Vec<u32> = order.iter().map(|t| t.0).collect();
+        assert_eq!(tops, vec![100, 160, 220, 280, 340, 400, 500]);
     }
 
     #[test]

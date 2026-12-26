@@ -5,6 +5,7 @@
 //! character n-gram language model for undecided text, Latin
 //! transliteration of sentences and their word-level modern Turkish draft.
 
+pub mod deskew;
 pub mod detect;
 pub mod engine;
 pub mod kraken;

@@ -14,13 +14,21 @@
 //! [`RecognizedPage`] as from [`super::ocr::recognize_ottoman_page`].
 //!
 //! Every line the detector found keeps an entry in reading order. A line
-//! whose mean letter score is below [`LOW_LINE_SCORE`] keeps no words (an
-//! empty line, as the strip path gives for a line without letters) and its
-//! score, so the reader shows a gap instead of low-score text. When more than
+//! whose mean letter score is below [`LOW_LINE_SCORE`] keeps its words, all
+//! `Unreadable`, so the reader marks the line instead of leaving it out; a
+//! line without letters keeps no words, as on the strip path. When more than
 //! [`MAX_LOW_LINE_SHARE`] of a page's lines are low, more than
-//! [`MAX_FLAGGED_SHARE`] of its words are not `Ok`, or the Kraken engine
-//! cannot read at all, the page is read again by the strip path with the
-//! fallback models, when the caller gives them ([`needs_fallback`]).
+//! [`MAX_FLAGGED_SHARE`] of the words of its other lines are not `Ok`, or
+//! the Kraken engine cannot read at all, the page is read again by the strip
+//! path with the fallback models, when the caller gives them
+//! ([`needs_fallback`]). A weak page keeps the strip read only when that read
+//! offers more letters outside low lines ([`shown_letters`]).
+//!
+//! A page whose lines lean ([`super::deskew::page_lean`], between
+//! [`super::deskew::MIN_LEAN`] and [`super::deskew::MAX_LEAN`]) is turned
+//! level before its lines are cut; the boxes of the result are in the
+//! original page's pixels. Lines come in reading order, column by column
+//! where the page has columns ([`super::ocr::line_boxes`]).
 //!
 //! Before scaling, each line piece is divided by its paper level per column
 //! ([`paper_levels`]), so a shadow or a darker paper along the line reads as
@@ -49,6 +57,7 @@ use translator::OrientedRect;
 use translator::ocr::DetectedTextBox;
 use translator_ocr::ppocr::{PpocrEngine, PpocrProfile, StripChar};
 
+use super::deskew::{Level, MAX_LEAN, MIN_LEAN, page_lean};
 use super::ocr::{
     LEVEL_OPTIONS, OtaOcrModels, StripChunk, StripGeometry, ink_band, line_boxes, line_confidence,
     strip_chunks, words_rtl,
@@ -66,13 +75,13 @@ pub const KRAKEN_OCR_VERSION: &str = "ota-kraken-1";
 pub const LINE_HEIGHT: u32 = 120;
 /// White columns added on each side of a scaled line.
 pub const PAD: u32 = 16;
-/// Lines whose mean letter score is below this keep no words.
+/// Words of a line whose mean letter score is below this are `Unreadable`.
 pub const LOW_LINE_SCORE: f32 = 0.5;
 /// A page with a larger share of low lines ([`LOW_LINE_SCORE`]) is read
 /// again by the fallback recognizer.
 pub const MAX_LOW_LINE_SHARE: f32 = 0.25;
-/// A page whose shown words are more often than this not `Ok` is read again
-/// by the fallback recognizer.
+/// A page whose words outside low lines are more often than this not `Ok`
+/// is read again by the fallback recognizer.
 pub const MAX_FLAGGED_SHARE: f32 = 0.20;
 /// Widest scaled line read in one pass, in network input pixels. The first
 /// convolution's output for one pass is `32 × 120 × width` floats (about
@@ -318,9 +327,11 @@ pub(crate) fn word_level(confidence: f32, gap_suspect: bool) -> WordLevel {
 /// words are word-gap or single-letter errors read with high scores. Words
 /// below 0.50 are right about a third of the time, words from 0.50 to 0.80
 /// about two thirds, as often as the rest, so 0.50 is the cut that carries
-/// information: 7.5% of the words are flagged and 69% of the `Ok` words
-/// are right. `Ok` is therefore no reliability claim; callers keep the
-/// review styling on `Ok` words.
+/// information: 7.6% of the words are flagged and about two thirds of the
+/// `Ok` words are right. `Ok` is therefore no reliability claim, and `Ok`
+/// words carry no mark of their own: every page this path reads carries a
+/// page note that it is a machine reading to check (the app's
+/// `OttomanPageSummary`).
 pub const KRAKEN_OK_THRESHOLD: f32 = 0.50;
 /// Word confidence below which a word is unreadable on this path. Lower
 /// than the strip path's: words between 0.30 and 0.45 were still right
@@ -355,11 +366,14 @@ fn empty_line(rect: translator::Rect, confidence: f32) -> ReadLine {
 }
 
 /// Reads one line box from `gray` with `forward` (input, shape → logits,
-/// shape). A line without letters, or with a mean letter score below
-/// [`LOW_LINE_SCORE`], comes back without words and with its score.
+/// shape). A line without letters, or a box lower than `min_height` (a
+/// rule, an underline: scaled to the line height it would cost many passes
+/// and hold no text), comes back without words and with its score; on a line with a mean letter score below [`LOW_LINE_SCORE`] every
+/// word is `Unreadable`.
 fn read_line<F>(
     gray: &GrayImage,
     line: &DetectedTextBox,
+    min_height: u32,
     codec: &Codec,
     forward: &F,
 ) -> Result<ReadLine, ScanError>
@@ -370,7 +384,7 @@ where
     let (pw, ph) = gray.dimensions();
     let (x0, y0) = (r.left.min(pw), r.top.min(ph));
     let (w, h) = (r.right.min(pw) - x0, r.bottom.min(ph) - y0);
-    if w == 0 || h == 0 {
+    if w == 0 || h == 0 || h < min_height {
         return Ok(empty_line(r, 0.0));
     }
     let crop = image::imageops::crop_imm(gray, x0, y0, w, h).to_image();
@@ -405,7 +419,7 @@ where
         }));
     }
     let confidence = line_confidence(&chars);
-    if confidence < LOW_LINE_SCORE || chars.iter().all(|c| c.ch.is_whitespace()) {
+    if chars.iter().all(|c| c.ch.is_whitespace()) {
         let rect = translator::Rect {
             left: x0,
             top: y0,
@@ -428,11 +442,16 @@ where
     };
     let spans = words_rtl(&chars, w as f32);
     let gaps = spans.iter().map(|s| s.gap_suspect).collect();
+    let low = confidence < LOW_LINE_SCORE;
     let words = spans
         .into_iter()
         .map(|s| RecognizedWord {
             quad: geometry.quad(s.x0, s.x1),
-            level: word_level(s.confidence, s.gap_suspect),
+            level: if low {
+                WordLevel::Unreadable
+            } else {
+                word_level(s.confidence, s.gap_suspect)
+            },
             confidence: s.confidence,
             text: s.text,
         })
@@ -450,8 +469,8 @@ where
 }
 
 /// Reads `lines` of `gray` with `workers` parallel workers; worker `i` runs
-/// `forward(i, input, shape)`. Every line box gives one line, in order; low
-/// lines come back without words ([`read_line`]). Every worker checks `cancel` before each line, and the first
+/// `forward(i, input, shape)`. Every line box gives one line, in order; the
+/// words of low lines are `Unreadable` ([`read_line`]). Every worker checks `cancel` before each line, and the first
 /// error stops the others before their next line.
 #[allow(clippy::type_complexity)]
 pub(crate) fn read_lines<F>(
@@ -465,6 +484,7 @@ pub(crate) fn read_lines<F>(
 where
     F: Fn(usize, &[f32], &[usize]) -> Result<(Vec<f32>, Vec<usize>), ScanError> + Sync,
 {
+    let min_height = min_line_height(lines);
     let next = AtomicUsize::new(0);
     let failed = AtomicBool::new(false);
     let results: Mutex<Vec<Option<ReadLine>>> = Mutex::new(vec![None; lines.len()]);
@@ -479,7 +499,7 @@ where
             let Some(line) = lines.get(i) else { return };
             let read = cancel
                 .check()
-                .and_then(|()| read_line(gray, line, codec, &forward));
+                .and_then(|()| read_line(gray, line, min_height, codec, &forward));
             match read {
                 Ok(read) => results.lock().unwrap_or_else(PoisonError::into_inner)[i] = Some(read),
                 Err(e) => {
@@ -520,20 +540,38 @@ where
     Ok((lines, gaps))
 }
 
+/// Boxes lower than this share of the page's median line height hold no
+/// line of text.
+const MIN_LINE_HEIGHT_SHARE: f32 = 0.3;
+
+/// The lowest box height read as a line: [`MIN_LINE_HEIGHT_SHARE`] of the
+/// median height of `lines`, at least 2 px.
+fn min_line_height(lines: &[DetectedTextBox]) -> u32 {
+    let mut heights: Vec<u32> = lines.iter().map(|l| l.rect.height()).collect();
+    heights.sort_unstable();
+    let median = heights.get(heights.len() / 2).copied().unwrap_or(0);
+    ((median as f32 * MIN_LINE_HEIGHT_SHARE) as u32).max(2)
+}
+
+/// True when a line is low: below [`LOW_LINE_SCORE`] or without words.
+pub fn is_low_line(line: &RecognizedLine) -> bool {
+    line.words.is_empty() || line.line_confidence < LOW_LINE_SCORE
+}
+
 /// True when the Kraken read of a page is too weak to show: more than
-/// [`MAX_LOW_LINE_SHARE`] of its lines are below [`LOW_LINE_SCORE`] or have
-/// no words, or more than [`MAX_FLAGGED_SHARE`] of its words are not `Ok`.
+/// [`MAX_LOW_LINE_SHARE`] of its lines are low ([`is_low_line`]), or more
+/// than [`MAX_FLAGGED_SHARE`] of the words of its other lines are not `Ok`.
 /// A blurred, skewed, noisy or unsupported-script page gives many such lines
 /// or words; a page without lines does not count as weak.
 pub fn needs_fallback(lines: &[RecognizedLine]) -> bool {
     if lines.is_empty() {
         return false;
     }
-    let low = lines
+    let low = lines.iter().filter(|l| is_low_line(l)).count();
+    let words = lines
         .iter()
-        .filter(|l| l.words.is_empty() || l.line_confidence < LOW_LINE_SCORE)
-        .count();
-    let words = lines.iter().flat_map(|l| &l.words);
+        .filter(|l| !is_low_line(l))
+        .flat_map(|l| &l.words);
     let (total, flagged) = words.fold((0usize, 0usize), |(n, f), w| {
         (n + 1, f + usize::from(w.level != WordLevel::Ok))
     });
@@ -544,11 +582,34 @@ pub fn needs_fallback(lines: &[RecognizedLine]) -> bool {
 /// A page with each word's suspect-gap flag, as the readers return it.
 type GappedPage = (RecognizedPage, Vec<Vec<bool>>);
 
+/// Letters (alphabetic characters) of the words on a page's lines that are
+/// not low ([`is_low_line`]): the text a read offers above the low-line
+/// score. The two recognizers' word levels are not on one scale (the strip
+/// path flags most of its words), so a weak Kraken page and its strip read
+/// are compared on this count.
+///
+/// Chosen over the letters of words that are not `Unreadable`, over all
+/// letters and over always taking the strip read, on degraded copies of
+/// three S3 pages (blur, shadow, noise + JPEG, skew; the same pages, no
+/// separate validation set; ground truth not human-checked). Mean page CER
+/// over the weak pages, Mac / emulator: Kraken alone 0.400 / 0.396, always
+/// the strip read 0.247 / 0.445, this count 0.279 / 0.322, the better read
+/// of each page 0.242 / 0.322.
+pub fn shown_letters(lines: &[RecognizedLine]) -> usize {
+    lines
+        .iter()
+        .filter(|l| !is_low_line(l))
+        .flat_map(|l| &l.words)
+        .map(|w| w.text.chars().filter(|c| c.is_alphabetic()).count())
+        .sum()
+}
+
 /// The Kraken read `kraken` unless it should not be shown and `fallback` can
 /// read the page instead: on a model or engine error of the Kraken path, and
-/// on a weak page ([`needs_fallback`]). A weak page whose fallback read fails
-/// with other than cancellation is still returned; cancellation always ends
-/// the read.
+/// on a weak page ([`needs_fallback`]) whose fallback read offers more
+/// letters outside low lines ([`shown_letters`]). A weak page whose fallback read
+/// fails with other than cancellation, or reads no more letters, is still
+/// returned; cancellation always ends the read.
 pub(crate) fn with_fallback<K, B>(
     kraken: K,
     fallback: Option<B>,
@@ -572,7 +633,10 @@ where
             match fallback() {
                 Err(ScanError::Cancelled) => Err(ScanError::Cancelled),
                 Err(_) => Ok(read),
-                Ok(other) => Ok(other),
+                Ok(other) if shown_letters(&other.0.lines) > shown_letters(&read.0.lines) => {
+                    Ok(other)
+                }
+                Ok(_) => Ok(read),
             }
         }
         Ok(read) => Ok(read),
@@ -582,12 +646,13 @@ where
 /// Recognises the printed Ottoman text of one page image with the Kraken
 /// recognizer. `models.recognizer` is the converted model and `models.keys`
 /// its codec JSON. Lines come back in reading order, words in logical order
-/// with boxes in page pixels; low lines keep no words.
+/// with boxes in page pixels; the words of low lines are `Unreadable`.
 ///
 /// With `fallback` (strip-path models, see
 /// [`super::ocr::recognize_ottoman_page`]) a page the Kraken path cannot read
-/// or reads weakly ([`needs_fallback`]) is read by the strip path instead;
-/// its `recognizer_version` then starts with the strip path's version.
+/// or reads weakly ([`needs_fallback`]) is read by the strip path instead
+/// when that read offers more letters outside low lines; its `recognizer_version`
+/// then starts with the strip path's version.
 #[uniffi::export]
 pub fn recognize_ottoman_page_kraken(
     models: OtaOcrModels,
@@ -648,8 +713,18 @@ fn read_page_kraken(
     cancel.check()?;
     let gray = luma_rounded(&image);
     drop(image);
+    let lean = page_lean(&boxes).filter(|a| (MIN_LEAN..=MAX_LEAN).contains(&a.abs()));
+    let (gray, boxes, level) = match lean {
+        Some(lean) => {
+            let (level, turned) = Level::new(&gray, lean);
+            let boxes: Vec<DetectedTextBox> = boxes.iter().map(|b| level.box_to_level(b)).collect();
+            (turned, boxes, Some(level))
+        }
+        None => (gray, boxes, None),
+    };
+    cancel.check()?;
     let lines = line_boxes(&boxes, &gray);
-    let (lines, gaps) = read_lines(
+    let (mut lines, gaps) = read_lines(
         &gray,
         &lines,
         &engine.codec,
@@ -676,6 +751,14 @@ fn read_page_kraken(
             Ok((out.data, out.shape))
         },
     )?;
+    if let Some(level) = level {
+        for line in &mut lines {
+            line.quad = level.quad_to_page(&line.quad);
+            for word in &mut line.words {
+                word.quad = level.quad_to_page(&word.quad);
+            }
+        }
+    }
     Ok((
         RecognizedPage {
             recognizer_id,
@@ -747,6 +830,9 @@ fn kraken_engine(
         return Ok(engine);
     }
     cancel.check()?;
+    // The strip path's engine (a weak page's fallback) leaves memory before
+    // this one loads, so the two engines' models are never resident together.
+    super::ocr::release_engine();
     let releases = RELEASES.load(Ordering::SeqCst);
     let cannot_load = || ScanError::Model {
         reason: "OCR model cannot be loaded".to_string(),
@@ -975,7 +1061,7 @@ mod tests {
     }
 
     #[test]
-    fn read_lines_keeps_low_confidence_lines_without_words() {
+    fn read_lines_marks_every_word_of_a_low_confidence_line_unreadable() {
         let c = codec();
         let boxes = vec![line_box(20, 20, 380, 60), line_box(20, 100, 380, 140)];
         let gray = page(&boxes);
@@ -986,12 +1072,16 @@ mod tests {
         })
         .unwrap();
         assert_eq!(lines.len(), 2);
-        assert_eq!(gaps, vec![Vec::<bool>::new(), Vec::new()]);
+        assert_eq!(gaps, vec![vec![false], vec![false]]);
         for (line, b) in lines.iter().zip(&boxes) {
-            assert!(line.words.is_empty());
+            // The line stays in the text, marked, instead of leaving a silent gap.
+            assert_eq!(line.words.len(), 1);
+            assert_eq!(line.words[0].text, "كتاب");
+            assert_eq!(line.words[0].level, WordLevel::Unreadable);
             assert!(line.line_confidence > 0.0 && line.line_confidence < LOW_LINE_SCORE);
-            assert_eq!(line.quad.top_left.y, b.rect.top as f32);
-            assert_eq!(line.quad.bottom_right.x, b.rect.right as f32);
+            let q = &line.quad;
+            assert!(q.top_left.y >= b.rect.top as f32 && q.bottom_right.y <= b.rect.bottom as f32);
+            assert_eq!(q.bottom_right.x, b.rect.right as f32);
         }
     }
 
@@ -1060,6 +1150,33 @@ mod tests {
         // Words: 2 of 10 flagged is within the share, 3 of 10 is not.
         assert!(!needs_fallback(&[read_line_levels(10, 0.9, 2)]));
         assert!(needs_fallback(&[read_line_levels(10, 0.9, 3)]));
+        // The words of a low line count with the low lines, not with the
+        // flagged words: one low line of 10 unreadable words among four.
+        let low_with_words = read_line_levels(10, 0.3, 10);
+        assert!(!needs_fallback(&[good(), good(), good(), low_with_words]));
+    }
+
+    /// A line of `words` one-letter words at `confidence`, every word at
+    /// `level`.
+    fn line_at(words: usize, confidence: f32, level: WordLevel) -> RecognizedLine {
+        let mut line = read_line_with(words, confidence);
+        for w in &mut line.words {
+            w.level = level;
+        }
+        line
+    }
+
+    #[test]
+    fn shown_letters_count_letters_of_lines_that_are_not_low() {
+        let mut line = line_at(3, 0.9, WordLevel::Ok);
+        line.words[0].text = "كتاب ١٢".to_string();
+        line.words[1].level = WordLevel::Check;
+        line.words[2].level = WordLevel::Unreadable;
+        // "كتاب" 4 letters (digits and the space are not), then one letter
+        // each, whatever the word's level; a low line counts none.
+        let low = line_at(5, 0.3, WordLevel::Unreadable);
+        assert_eq!(shown_letters(&[line, low]), 6);
+        assert_eq!(shown_letters(&[]), 0);
     }
 
     #[test]
@@ -1114,6 +1231,33 @@ mod tests {
         let strip = || Ok(gapped(vec![read_line_with(2, 0.6)], "strip"));
         let no_fallback: Option<fn() -> Read> = None;
         assert_eq!(version(with_fallback(good, Some(strip), &cancel)), "kraken");
+        // A weak page keeps the Kraken read when the strip read offers no
+        // more letters outside low lines: 6 Kraken letters (4 of them
+        // flagged) against 2 strip letters, then 10 letters on a low line.
+        let weak_but_fuller = || Ok(gapped(vec![read_line_levels(6, 0.9, 4)], "kraken"));
+        assert_eq!(
+            version(with_fallback(weak_but_fuller, Some(strip), &cancel)),
+            "kraken"
+        );
+        let strip_unreadable = || {
+            Ok(gapped(
+                vec![line_at(10, 0.2, WordLevel::Unreadable)],
+                "strip",
+            ))
+        };
+        assert_eq!(
+            version(with_fallback(
+                weak_but_fuller,
+                Some(strip_unreadable),
+                &cancel
+            )),
+            "kraken"
+        );
+        let strip_fuller = || Ok(gapped(vec![read_line_with(7, 0.6)], "strip"));
+        assert_eq!(
+            version(with_fallback(weak_but_fuller, Some(strip_fuller), &cancel)),
+            "strip"
+        );
         assert_eq!(version(with_fallback(weak, Some(strip), &cancel)), "strip");
         assert_eq!(version(with_fallback(weak, no_fallback, &cancel)), "kraken");
         // A weak page stays when the fallback cannot read it.

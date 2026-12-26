@@ -52,7 +52,8 @@ object OttomanPageOcr {
    *
    * A page wider than high (a two-page spread or a newspaper sheet) holds columns whose reading
    * order is not checked, and is drawn smaller to fit the OCR size limit, so its `OK` words are
-   * stored as `CHECK`.
+   * stored as `CHECK`. On a page higher than wide the recognizer gives the lines column by column,
+   * right column first, and keeps the halves of a verse line together.
    */
   fun toPageText(
     page: RecognizedPage,

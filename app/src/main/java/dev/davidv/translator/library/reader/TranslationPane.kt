@@ -960,6 +960,9 @@ private fun OttomanPageNotes(
         Modifier.testTag("pane-ota-fixes-unmatched"),
       )
     }
+    if (ota.machineRead) {
+      Banner(stringResource(R.string.ota_machine_read_note), Modifier.testTag("pane-ota-machine-read"))
+    }
     if (ota.recognized) {
       // A page without a Latin layer has no reading guesses; only the marked words are counted.
       OttomanPageSummary(

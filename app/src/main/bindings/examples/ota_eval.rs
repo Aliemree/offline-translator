@@ -48,7 +48,12 @@
 //! read again by the strip path with the Arabic recognizer from `--models`,
 //! as the app does; `fallback_pages` counts them and each `per_item` entry
 //! says `read_by`. Each Kraken item also gives `lines` and `low_lines`
-//! (lines kept without words). `missing_word_rate` is the share of
+//! (lines below the low-line score, whose words are `Unreadable`, or
+//! without words), and `line_boxes`: every line's bounds in reading order,
+//! as numbers. Items of both the Kraken and the `arabic-v5` engine give
+//! the page's `letters`, `readable_letters` (letters of words that are not
+//! `Unreadable`) and `letters_outside_low_lines` (what the fallback
+//! compares) under the item's `kraken` key. `missing_word_rate` is the share of
 //! ground-truth words the word alignment pairs with no recognized word: the
 //! words a reader never sees, which neither `calibration` nor `flag_rate`
 //! counts. `per_work` groups the items by the file-name prefix before
@@ -62,7 +67,11 @@
 //!
 //! `eval_normalize` removes harakat (U+064B–U+065F, U+0670) on both sides,
 //! so no rate here measures vowel marks; `gt_marks` counts the marks the
-//! raw ground truth holds, to show how little a set exercises them.
+//! raw ground truth holds, to show how little a set exercises them, and
+//! `hyp_marks` the marks the recognizer wrote. On a set whose ground truth
+//! holds no marks every hypothesis mark is a false one. `vowelled_hyp_lines`
+//! counts hypothesis lines in which at least 30% of the Arabic letters carry
+//! a mark, the share at which language detection calls a sentence Arabic.
 //!
 //! A set whose manifest says `"label": "no-human-check"` (S3) has no usable
 //! label of its own: pass `--label public-domain` (or the set's real label)
@@ -121,8 +130,8 @@ use bindings::book_ocr::restore_eastern_digit_runs;
 use bindings::ota::detect::QuoteKind;
 use bindings::ota::engine::OtaEngine;
 use bindings::ota::kraken::{
-    KRAKEN_OCR_VERSION, KRAKEN_OK_THRESHOLD, LOW_LINE_SCORE,
-    recognize_ottoman_page_kraken_with_gaps,
+    KRAKEN_OCR_VERSION, KRAKEN_OK_THRESHOLD, is_low_line, recognize_ottoman_page_kraken_with_gaps,
+    shown_letters,
 };
 use bindings::ota::normalize::{eval_normalize, fold_latin_circumflex, fold_presentation_forms};
 use bindings::ota::ocr::{OK_THRESHOLD, OtaOcrModels, recognize_ottoman_page_with_gaps};
@@ -581,10 +590,80 @@ fn digit_matches(gt: &str, hyp: &str) -> (usize, usize) {
     (total, matched)
 }
 
+/// Letter counts of a read page: all letters, the letters of words that are
+/// not `Unreadable` and the letters of lines that are not low
+/// (`shown_letters`, the Kraken path's fallback comparison).
+fn page_letters(page: &RecognizedPage) -> Value {
+    let letters = |w: &RecognizedWord| w.text.chars().filter(|c| c.is_alphabetic()).count();
+    let words = || page.lines.iter().flat_map(|l| &l.words);
+    json!({
+        "letters": words().map(letters).sum::<usize>(),
+        "readable_letters": page
+            .lines
+            .iter()
+            .flat_map(|l| &l.words)
+            .filter(|w| w.level != WordLevel::Unreadable)
+            .map(letters)
+            .sum::<usize>(),
+        "letters_outside_low_lines": shown_letters(&page.lines),
+    })
+}
+
+/// Each line's bounds in page pixels (left, top, right, bottom, rounded),
+/// in reading order, and whether it has words: the line order a reader
+/// gets, without text.
+fn line_boxes_of(page: &RecognizedPage) -> Value {
+    page.lines
+        .iter()
+        .map(|l| {
+            let q = &l.quad;
+            let xs = [
+                q.top_left.x,
+                q.top_right.x,
+                q.bottom_right.x,
+                q.bottom_left.x,
+            ];
+            let ys = [
+                q.top_left.y,
+                q.top_right.y,
+                q.bottom_right.y,
+                q.bottom_left.y,
+            ];
+            let min = |v: [f32; 4]| v.iter().copied().fold(f32::MAX, f32::min).round();
+            let max = |v: [f32; 4]| v.iter().copied().fold(f32::MIN, f32::max).round();
+            json!([min(xs), min(ys), max(xs), max(ys), !l.words.is_empty()])
+        })
+        .collect()
+}
+
 /// Harakat in raw ground truth: the marks `eval_normalize` removes.
 fn mark_count(raw: &str) -> usize {
-    raw.chars()
-        .filter(|c| ('\u{064B}'..='\u{065F}').contains(c) || *c == '\u{0670}')
+    raw.chars().filter(|c| is_harakat(*c)).count()
+}
+
+fn is_harakat(c: char) -> bool {
+    ('\u{064B}'..='\u{065F}').contains(&c) || c == '\u{0670}'
+}
+
+/// Lines of `raw` in which at least 30% of the Arabic letters are followed
+/// by a vowel mark.
+fn vowelled_lines(raw: &str) -> usize {
+    raw.lines()
+        .filter(|line| {
+            let chars: Vec<char> = line.chars().collect();
+            let letters: Vec<usize> = (0..chars.len())
+                .filter(|&i| {
+                    chars[i].is_alphabetic()
+                        && ('\u{0600}'..='\u{06FF}').contains(&chars[i])
+                        && !is_harakat(chars[i])
+                })
+                .collect();
+            let marked = letters
+                .iter()
+                .filter(|&&i| chars.get(i + 1).is_some_and(|c| is_harakat(*c)))
+                .count();
+            !letters.is_empty() && marked * 10 >= letters.len() * 3
+        })
         .count()
 }
 
@@ -855,6 +934,7 @@ fn run(args: &Args) -> Result<Value, String> {
     let mut flagged_words: Vec<(WordLevel, f32, bool)> = Vec::new();
     let mut scored_words: Vec<ScoredWord> = Vec::new();
     let (mut digits_total, mut digits_matched, mut gt_marks) = (0usize, 0usize, 0usize);
+    let (mut hyp_marks, mut vowelled_hyp_lines) = (0usize, 0usize);
 
     let (mut gts, mut hyps) = (Vec::new(), Vec::new());
     let (mut gts_folded, mut hyps_folded) = (Vec::new(), Vec::new());
@@ -887,6 +967,7 @@ fn run(args: &Args) -> Result<Value, String> {
                     &CancelToken::new(),
                 )
                 .map_err(|e| format!("{}: {e}", item.image.display()))?;
+                kraken_stats = page_letters(&page);
                 let (text, words) = page_text(&page, &gaps);
                 (text, page.lines.len(), words)
             }
@@ -902,24 +983,25 @@ fn run(args: &Args) -> Result<Value, String> {
                 .map_err(|e| format!("{}: {e}", item.image.display()))?;
                 let by_kraken = page.recognizer_version.starts_with(KRAKEN_OCR_VERSION);
                 fallback_pages += usize::from(!by_kraken);
-                let low = page
-                    .lines
-                    .iter()
-                    .filter(|l| l.words.is_empty() || l.line_confidence < LOW_LINE_SCORE)
-                    .count();
+                let low = page.lines.iter().filter(|l| is_low_line(l)).count();
                 let page_words: Vec<&RecognizedWord> =
                     page.lines.iter().flat_map(|l| &l.words).collect();
                 let flagged = page_words
                     .iter()
                     .filter(|w| w.level != WordLevel::Ok)
                     .count();
+                let letters = page_letters(&page);
                 kraken_stats = json!({
+                    "letters": letters["letters"],
+                    "readable_letters": letters["readable_letters"],
+                    "letters_outside_low_lines": letters["letters_outside_low_lines"],
                     "read_by": if by_kraken { "kraken" } else { "fallback" },
                     "lines": page.lines.len(),
                     "low_lines": low,
                     "words": page_words.len(),
                     "flagged_words": flagged,
                     "mean_line_score": mean(&page.lines.iter().map(|l| l.line_confidence as f64).collect::<Vec<_>>()),
+                    "line_boxes": line_boxes_of(&page),
                 });
                 let (text, words) = page_text(&page, &gaps);
                 (text, page.lines.len(), words)
@@ -938,6 +1020,9 @@ fn run(args: &Args) -> Result<Value, String> {
         digits_total += n_digits;
         digits_matched += n_matched;
         gt_marks += mark_count(&gt_raw);
+        let item_hyp_marks = mark_count(&hyp_raw);
+        hyp_marks += item_hyp_marks;
+        vowelled_hyp_lines += vowelled_lines(&hyp_raw);
         let mut item_words: Vec<(String, &EvalWord)> = Vec::new();
         for word in &words {
             let mut norm = eval_normalize(&word.text);
@@ -971,6 +1056,7 @@ fn run(args: &Args) -> Result<Value, String> {
             "boxes": boxes,
             "hyp_chars": hyp_chars,
             "missing_gt_words": item_missing,
+            "hyp_marks": item_hyp_marks,
             "kraken": kraken_stats,
             "ms": ms,
         }));
@@ -1089,6 +1175,8 @@ fn run(args: &Args) -> Result<Value, String> {
             "recall_reason": if digits_total == 0 { json!("no digit in the ground truth") } else { Value::Null },
         },
         "gt_marks": gt_marks,
+        "hyp_marks": hyp_marks,
+        "vowelled_hyp_lines": vowelled_hyp_lines,
         "empty_hyp": empty_hyp,
         "no_boxes": no_boxes,
         "no_boxes_rate": no_boxes as f64 / items.len() as f64,
@@ -1189,7 +1277,10 @@ fn turkish_lower(s: &str) -> String {
 /// Reading as compared without folding: Turkish lower case, words joined
 /// by single spaces.
 fn latin_plain(s: &str) -> String {
-    turkish_lower(s).split_whitespace().collect::<Vec<_>>().join(" ")
+    turkish_lower(s)
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 /// [`latin_plain`] with circumflexes and apostrophes dropped, which sources
@@ -1335,7 +1426,10 @@ fn run_translit(args: &Args) -> Result<Value, String> {
     }
     let n = gts.len();
     if n == 0 {
-        return Err(format!("{}: no word with a Latin reading", args.set.display()));
+        return Err(format!(
+            "{}: no word with a Latin reading",
+            args.set.display()
+        ));
     }
     let rate = |a: usize, b: usize| {
         if b == 0 {
@@ -1432,7 +1526,10 @@ fn lower_line_start(s: &OtaSentence) -> String {
     let Some((t, r)) = first else {
         return s.latin.clone();
     };
-    let reading = t.latin.get(t.chosen as usize).map_or("", |c| c.text.as_str());
+    let reading = t
+        .latin
+        .get(t.chosen as usize)
+        .map_or("", |c| c.text.as_str());
     if r.start != 0
         || reading.chars().next().is_some_and(char::is_uppercase)
         || !matches!(
@@ -1708,7 +1805,10 @@ mod tests {
     /// Re-measures S3 through the real Kraken path with the app's fallback
     /// when the set and models are on this machine: `OTA_S3` (set folder),
     /// `OTA_MODELS` (detector and Arabic recognizer folder) and `OTA_KRAKEN`
-    /// (unpacked pack folder). Set CER must be at most 0.08.
+    /// (unpacked pack folder). Set CER must be at most 0.08, and the CER of
+    /// every work at most 0.10: the set gate alone lets the easy Mecelle
+    /// pages carry the verse of Rübâb (0.083 on the Mac, 0.095 on the
+    /// emulator).
     #[test]
     #[ignore = "needs the S3 set and the Kraken pack on disk"]
     fn kraken_reads_s3_within_the_gate() {
@@ -1730,12 +1830,19 @@ mod tests {
         let report = run(&args).expect("runs");
         let cer = report["cer"].as_f64().expect("cer");
         assert!(cer <= 0.08, "S3 CER {cer}");
+        let works = report["per_work"].as_object().expect("per_work");
+        assert!(!works.is_empty());
+        for (work, stats) in works {
+            let work_cer = stats["cer"].as_f64().expect("work cer");
+            assert!(work_cer <= 0.10, "{work} CER {work_cer}");
+        }
         assert_eq!(report["engine"], "kraken+fallback");
     }
 
     #[test]
     fn translit_and_e2e_need_their_inputs_only() {
-        let args = parse_args(&argv("--set s.tsv --mode translit --lex l --out o")).expect("parses");
+        let args =
+            parse_args(&argv("--set s.tsv --mode translit --lex l --out o")).expect("parses");
         assert!(check_available(&args).is_ok());
         let args = parse_args(&argv(
             "--set s --mode e2e --engine arabic-v5 --lex l --models m --limit 5 --out o",
@@ -1750,7 +1857,10 @@ mod tests {
     fn latin_comparison_folds_case_circumflex_and_apostrophe() {
         assert_eq!(latin_plain(" İtilâf  Işık "), "itilâf ışık");
         assert_eq!(latin_folded("San'at İtilâf"), "sanat itilaf");
-        assert_eq!(latin_words("Kitap, kalem; (devlet-i aliyye)."), "kitap kalem devlet-i aliyye");
+        assert_eq!(
+            latin_words("Kitap, kalem; (devlet-i aliyye)."),
+            "kitap kalem devlet-i aliyye"
+        );
     }
 
     #[test]
@@ -1768,11 +1878,17 @@ mod tests {
             confidence: 1.0,
             level,
         };
-        let (text, spans) =
-            line_sentence(&[word("کتاب", WordLevel::Ok), word(" ", WordLevel::Ok), word("قلم", WordLevel::Unreadable)]);
+        let (text, spans) = line_sentence(&[
+            word("کتاب", WordLevel::Ok),
+            word(" ", WordLevel::Ok),
+            word("قلم", WordLevel::Unreadable),
+        ]);
         assert_eq!(text, "کتاب قلم");
         assert_eq!(spans.len(), 2);
-        assert_eq!((spans[1].start, spans[1].end, spans[1].level), (5, 8, WordLevel::Unreadable));
+        assert_eq!(
+            (spans[1].start, spans[1].end, spans[1].level),
+            (5, 8, WordLevel::Unreadable)
+        );
     }
 
     #[test]
@@ -1799,7 +1915,11 @@ mod tests {
                     ocr_level: WordLevel::Ok,
                 }],
                 latin: latin.to_string(),
-                latin_ranges: vec![TextRange { token: 0, start: 0, end: n }],
+                latin_ranges: vec![TextRange {
+                    token: 0,
+                    start: 0,
+                    end: n,
+                }],
                 modern: latin.to_string(),
                 modern_ranges: vec![],
                 modern_replaced: vec![],
@@ -1808,7 +1928,10 @@ mod tests {
         };
         assert_eq!(lower_line_start(&sentence("İş kitap", "iş")), "iş kitap");
         assert_eq!(lower_line_start(&sentence("Işık", "ışık")), "ışık");
-        assert_eq!(lower_line_start(&sentence("Ahmed geldi", "Ahmed")), "Ahmed geldi");
+        assert_eq!(
+            lower_line_start(&sentence("Ahmed geldi", "Ahmed")),
+            "Ahmed geldi"
+        );
     }
 
     #[test]
@@ -1820,6 +1943,17 @@ mod tests {
         );
         assert_eq!(word_correctness("", &hyp[..1]), vec![false]);
         assert!(word_correctness("سنه", &[]).is_empty());
+    }
+
+    #[test]
+    fn vowelled_lines_need_marks_on_three_letters_in_ten() {
+        // "كَتَبَ" all three letters marked; "كتاب" none; "كِتاب" one of four.
+        assert_eq!(vowelled_lines("كَتَبَ\nكتاب\nكِتاب"), 1);
+        // One of six letters marked, then two of six.
+        assert_eq!(vowelled_lines("كِتابلر"), 0);
+        assert_eq!(vowelled_lines("كِتَابلر"), 1);
+        assert_eq!(mark_count("كَتَبَ"), 3);
+        assert_eq!(vowelled_lines("Société ١٢"), 0);
     }
 
     #[test]
