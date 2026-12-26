@@ -16,11 +16,15 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.ComposeTimeoutException
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
@@ -35,6 +39,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import dev.davidv.translator.TranslatorApplication
 import dev.davidv.translator.library.data.BookSettingsEntity
 import dev.davidv.translator.library.data.OkumaHaneDatabase
+import dev.davidv.translator.library.hostLikeTheApp
 import dev.davidv.translator.library.reader.ForcedSize
 import dev.davidv.translator.library.reader.ReaderPreferences
 import dev.davidv.translator.library.reader.ReaderScreen
@@ -106,6 +111,7 @@ class HandwritingEndToEndTest {
 
   @Before
   fun setUp() {
+    rule.hostLikeTheApp()
     app.scanEngineOverride = null
     runBlocking { repo.awaitStartupRepair() }
     ReaderPreferences(context).nightMode = false
@@ -315,12 +321,26 @@ class HandwritingEndToEndTest {
   /**
    * Types [text] into the review's word field the way a reader does: tap, wait for the soft
    * keyboard, then write. Tapping "Apply" while the keyboard is still on its way could let it open
-   * after the strip has closed it, which no reader can do.
+   * after the strip has closed it, which no reader can do. On a small display the field can start
+   * below the text pane's visible part, or lie under the "Saved" snackbar of the last correction;
+   * as a reader would, the snackbar is closed and the field scrolled into view first.
    */
   private fun writeWord(text: String) {
-    rule.onNodeWithTag("review-word-field").performClick()
+    closeSnackbar()
+    rule.onNodeWithTag("review-word-field").performScrollTo().performClick()
     waitUntil { imeVisible() }
     rule.onNodeWithTag("review-word-field").performTextReplacement(text)
+  }
+
+  /** Closes a shown review snackbar with its close button. */
+  private fun closeSnackbar() {
+    val close =
+      rule.onAllNodes(
+        hasAnyAncestor(hasTestTag("review-snackbar")) and hasClickAction() and SemanticsMatcher.keyIsDefined(SemanticsProperties.ContentDescription),
+      )
+    if (close.fetchSemanticsNodes().isEmpty()) return
+    close.onFirst().performClick()
+    waitUntil { close.fetchSemanticsNodes().isEmpty() }
   }
 
   private fun paneText(): String = rule.flowSentences().joinToString(" ") { it.text.trim() }
@@ -352,10 +372,11 @@ class HandwritingEndToEndTest {
     var reviewing by mutableStateOf<Pair<String, Int>?>(null)
     val texts = HashMap<Int, BookTextViewModel>()
     rule.setContent {
-      ForcedSize(DpSize(1005.dp, 628.dp)) {
-        MaterialTheme {
-          val review = reviewing
-          if (review == null) {
+      MaterialTheme {
+        val review = reviewing
+        if (review == null) {
+          // The reader is laid out as on a tablet held sideways, with page and pane side by side.
+          ForcedSize(DpSize(1005.dp, 628.dp)) {
             ReaderScreen(
               reader,
               onBack = {},
@@ -364,13 +385,15 @@ class HandwritingEndToEndTest {
               onReview = { session, page -> reviewing = session to page },
               textViewModel = { id, _, _, revision -> texts.getOrPut(revision) { textModel(id) } },
             )
-          } else {
-            ReviewScreen(
-              sessionId = review.first,
-              startPage = review.second,
-              onBack = { reviewing = null },
-            )
           }
+        } else {
+          // The review is typed with the soft keyboard, so it fills the display: on a small display
+          // the scaled-down tablet window is a strip that the keyboard's inset would cover whole.
+          ReviewScreen(
+            sessionId = review.first,
+            startPage = review.second,
+            onBack = { reviewing = null },
+          )
         }
       }
     }

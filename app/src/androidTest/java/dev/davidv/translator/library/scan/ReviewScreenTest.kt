@@ -7,6 +7,7 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
@@ -26,7 +27,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.StateRestorationTester
-import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
@@ -46,6 +47,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import dev.davidv.translator.R
 import dev.davidv.translator.TranslatorApplication
 import dev.davidv.translator.library.data.OkumaHaneDatabase
+import dev.davidv.translator.library.hostLikeTheApp
 import dev.davidv.translator.library.scan.lexicon.CorrectionMemory
 import dev.davidv.translator.library.scan.lexicon.SuggestionEngine
 import dev.davidv.translator.library.scan.lexicon.UserLexicon
@@ -94,7 +96,7 @@ import java.io.FileOutputStream
 @RunWith(AndroidJUnit4::class)
 class ReviewScreenTest {
   @get:Rule
-  val compose = createComposeRule()
+  val compose = createAndroidComposeRule<ComponentActivity>()
 
   private val context: Context = InstrumentationRegistry.getInstrumentation().targetContext
   private val app = context.applicationContext as TranslatorApplication
@@ -134,6 +136,7 @@ class ReviewScreenTest {
 
   @Before
   fun setUp() {
+    compose.hostLikeTheApp()
     runBlocking {
       repo.awaitStartupRepair()
       val session = repo.createSession(ScanKind.HANDWRITING, "Review test")
@@ -227,7 +230,11 @@ class ReviewScreenTest {
     InstrumentationRegistry.getInstrumentation().runOnMainSync { clipboard.setPrimaryClip(ClipData.newPlainText("t", "okula gittim")) }
     field.performTextInputSelection(TextRange(6, 15))
     field.performSemanticsAction(SemanticsActions.PasteText)
-    field.assert(SemanticsMatcher.expectValue(SemanticsProperties.EditableText, AnnotatedString("Bugün okula gittim")))
+
+    // Compared as plain text: after the paste the soft keyboard can mark the word at the cursor as
+    // being composed, which the field's value carries as an underline span.
+    fun fieldText() = field.fetchSemanticsNode().config[SemanticsProperties.EditableText].text
+    compose.waitUntil(5_000) { fieldText() == "Bugün okula gittim" }
     compose.onNodeWithTag("review-line-apply-0").performClick()
     compose.waitUntil(5_000) { vm.state.value.flags == 0 }
     val saved = RecognizedPageJson.decode(recognitionFile.readText())

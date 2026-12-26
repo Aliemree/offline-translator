@@ -25,7 +25,6 @@ import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
-import androidx.compose.ui.test.assertWidthIsAtLeast
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -41,6 +40,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import dev.davidv.translator.R
 import dev.davidv.translator.TranslatorApplication
+import dev.davidv.translator.library.assertTouchTargetAtLeast
 import dev.davidv.translator.library.scan.editor.PageEditorScreen
 import dev.davidv.translator.library.scan.editor.PageEditorViewModel
 import dev.davidv.translator.library.scan.editor.PagePreviewScreen
@@ -473,8 +473,7 @@ class PageEditorScreenTest {
           compose
             .onNodeWithTag(tag)
             .assertIsDisplayed()
-            .assertHeightIsAtLeast(48.dp)
-            .assertWidthIsAtLeast(48.dp)
+            .assertTouchTargetAtLeast(48.dp)
             .assert(labelled)
         } catch (e: AssertionError) {
           throw AssertionError("$tag at $current: ${e.message}", e)

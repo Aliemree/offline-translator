@@ -8,12 +8,14 @@ import android.os.SystemClock
 import android.view.accessibility.AccessibilityWindowInfo
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
@@ -228,9 +230,11 @@ class LibraryIntentInstrumentedTest {
     // Other books may fill the list on a real device; the search shows only this test's book. The
     // title drops the file name's punctuation ("Deneme-1a2b" becomes "Deneme 1a2b"), so the search
     // uses the random part alone.
-    composeRule.waitUntil(TIMEOUT_MS) { tagCount("library-search") > 0 }
+    // On a short phone screen the search and the found book sit below the home screen's cards, out
+    // of the lazily composed list or under the keyboard until the list is scrolled to them.
+    composeRule.waitUntil(TIMEOUT_MS) { scrolledTo("library-search") }
     composeRule.onNodeWithTag("library-search").performTextInput(pdfName.removePrefix("Deneme-").removeSuffix(".pdf"))
-    composeRule.waitUntil(TIMEOUT_MS) { tagCount("library-item-$id") > 0 }
+    composeRule.waitUntil(TIMEOUT_MS) { scrolledTo("library-item-$id") }
     composeRule.onNodeWithTag("library-item-$id").performClick()
     waitForText(pageIndicator(1, 2))
 
@@ -251,7 +255,7 @@ class LibraryIntentInstrumentedTest {
     scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
 
     // The reader leaves with the navigation transition, so both conditions are awaited together.
-    composeRule.waitUntil(TIMEOUT_MS) { tagCount("library-item-$id") > 0 && tagCount(PAGE_INDICATOR_TAG) == 0 }
+    composeRule.waitUntil(TIMEOUT_MS) { tagCount(PAGE_INDICATOR_TAG) == 0 && scrolledTo("library-item-$id") }
   }
 
   @Test
@@ -357,6 +361,17 @@ class LibraryIntentInstrumentedTest {
   private fun textCount(text: String): Int = countOrZero { composeRule.onAllNodesWithText(text).fetchSemanticsNodes().size }
 
   private fun tagCount(tag: String): Int = countOrZero { composeRule.onAllNodesWithTag(tag).fetchSemanticsNodes().size }
+
+  /**
+   * Whether [tag] is composed, after scrolling the one-column home list to it when there is one, so
+   * it is also fully inside the list's visible part (above the keyboard while the search is typed).
+   */
+  private fun scrolledTo(tag: String): Boolean {
+    if (tagCount("home-list") > 0) {
+      runCatching { composeRule.onNodeWithTag("home-list").performScrollToNode(hasTestTag(tag)) }
+    }
+    return tagCount(tag) > 0
+  }
 
   private fun countOrZero(count: () -> Int): Int =
     try {

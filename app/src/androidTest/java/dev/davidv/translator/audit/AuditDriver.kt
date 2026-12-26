@@ -1,5 +1,9 @@
 package dev.davidv.translator.audit
 
+import android.app.LocaleManager
+import android.content.res.Configuration
+import android.os.Build
+import android.os.LocaleList
 import android.os.ParcelFileDescriptor
 import android.os.SystemClock
 import androidx.activity.ComponentActivity
@@ -83,8 +87,9 @@ internal class AuditDriver(
 }
 
 /**
- * Sets the display to [window] and the font scale to [scale] before the activity starts, and
- * waits until the app's configuration has them. [AuditDisplay.restore] puts the display back.
+ * Sets the display to [window], the font scale to [scale] and the app's language to Turkish before
+ * the activity starts, and waits until the app's configuration has them. [AuditDisplay.restore]
+ * puts the display and the app's language back.
  */
 internal class DisplayRule(
   private val window: AuditWindow,
@@ -95,6 +100,7 @@ internal class DisplayRule(
     AuditDisplay.shell("wm size ${window.widthPx}x${window.heightPx}")
     AuditDisplay.shell("wm density ${window.densityDpi}")
     AuditDisplay.shell("settings put system font_scale $scale")
+    AuditDisplay.useAuditLanguage()
     val resources =
       InstrumentationRegistry
         .getInstrumentation()
@@ -102,7 +108,12 @@ internal class DisplayRule(
     val deadline = SystemClock.uptimeMillis() + CONFIG_TIMEOUT_MS
     while (SystemClock.uptimeMillis() < deadline) {
       val config = resources.configuration
-      if (config.densityDpi == window.densityDpi && kotlin.math.abs(config.fontScale - scale) < 0.01f) break
+      if (config.densityDpi == window.densityDpi &&
+        kotlin.math.abs(config.fontScale - scale) < 0.01f &&
+        AuditDisplay.hasAuditLanguage(config)
+      ) {
+        break
+      }
       SystemClock.sleep(POLL_MS)
     }
     SystemClock.sleep(AuditDisplay.SETTLE_MS)
@@ -119,6 +130,34 @@ internal object AuditDisplay {
   const val SETTLE_MS = 600L
   private var originalFontScale: String? = null
 
+  /**
+   * The language the matrix measures the app in: Turkish, the app's main language, which its
+   * accepted findings name. Without it the device's language would decide which strings are
+   * measured, and an English device would fail on strings the matrix never accepted.
+   */
+  private const val AUDIT_LANGUAGE = "tr-TR"
+  private var originalLocales: LocaleList? = null
+
+  private fun localeManager(): LocaleManager? =
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+      InstrumentationRegistry.getInstrumentation().targetContext.getSystemService(LocaleManager::class.java)
+    } else {
+      null
+    }
+
+  /** Sets the app's own language to [AUDIT_LANGUAGE] (Android 13 and later have per-app languages). */
+  fun useAuditLanguage() {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
+    val manager = localeManager() ?: return
+    if (originalLocales == null) originalLocales = manager.applicationLocales
+    manager.applicationLocales = LocaleList.forLanguageTags(AUDIT_LANGUAGE)
+  }
+
+  /** Whether [config] has the audit language, or the device has no per-app languages. */
+  fun hasAuditLanguage(config: Configuration): Boolean =
+    Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+      config.locales[0].toLanguageTag() == AUDIT_LANGUAGE
+
   fun shell(command: String): String {
     val pfd = InstrumentationRegistry.getInstrumentation().uiAutomation.executeShellCommand(command)
     return ParcelFileDescriptor.AutoCloseInputStream(pfd).use { it.readBytes().decodeToString() }
@@ -128,11 +167,14 @@ internal object AuditDisplay {
     if (originalFontScale == null) originalFontScale = shell("settings get system font_scale").trim()
   }
 
-  /** Puts the display size, density and font scale back as they were before the first audit. */
+  /** Puts the display size, density, font scale and the app's language back as they were before the first audit. */
   fun restore() {
     shell("wm size reset")
     shell("wm density reset")
     val font = originalFontScale?.takeIf { it.toFloatOrNull() != null } ?: "1.0"
     shell("settings put system font_scale $font")
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+      originalLocales?.let { localeManager()?.applicationLocales = it }
+    }
   }
 }

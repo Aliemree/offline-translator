@@ -13,6 +13,7 @@ import androidx.compose.ui.test.performTextReplacement
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import dev.davidv.translator.library.hostLikeTheApp
 import dev.davidv.translator.library.scan.lexicon.Suggestion
 import dev.davidv.translator.library.scan.lexicon.SuggestionSource
 import dev.davidv.translator.library.scan.review.ReviewContent
@@ -20,6 +21,7 @@ import dev.davidv.translator.library.scan.review.ReviewUiState
 import dev.davidv.translator.library.scan.review.WordRef
 import dev.davidv.translator.library.scan.session.ReviewState
 import org.junit.Assert.assertEquals
+import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -41,6 +43,11 @@ import uniffi.translator_align.DocumentQuad
 class ReviewKeyboardTest {
   @get:Rule
   val compose = createAndroidComposeRule<ComponentActivity>()
+
+  @Before
+  fun setUp() {
+    compose.hostLikeTheApp()
+  }
 
   private fun rect(
     left: Float,

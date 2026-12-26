@@ -6,6 +6,7 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.net.Uri
+import androidx.activity.ComponentActivity
 import androidx.activity.compose.LocalActivityResultRegistryOwner
 import androidx.activity.result.ActivityResultRegistry
 import androidx.activity.result.ActivityResultRegistryOwner
@@ -23,11 +24,12 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isEnabled
-import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.unit.dp
 import androidx.core.app.ActivityOptionsCompat
@@ -37,6 +39,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import dev.davidv.translator.R
 import dev.davidv.translator.TranslatorApplication
 import dev.davidv.translator.library.data.OkumaHaneDatabase
+import dev.davidv.translator.library.hostLikeTheApp
 import dev.davidv.translator.library.scan.capture.CameraGate
 import dev.davidv.translator.library.scan.capture.ScanCaptureScreen
 import dev.davidv.translator.library.scan.capture.ScanCaptureViewModel
@@ -88,7 +91,7 @@ import java.io.File
 @RunWith(AndroidJUnit4::class)
 class OttomanScanEndToEndTest {
   @get:Rule
-  val compose = createComposeRule()
+  val compose = createAndroidComposeRule<ComponentActivity>()
 
   private val context = InstrumentationRegistry.getInstrumentation().targetContext
   private val app = context.applicationContext as TranslatorApplication
@@ -100,6 +103,7 @@ class OttomanScanEndToEndTest {
 
   @Before
   fun setUp() {
+    compose.hostLikeTheApp()
     app.scanEngineOverride = null
     runBlocking { repo.awaitStartupRepair() }
     draftsBefore = drafts().toSet()
@@ -407,6 +411,9 @@ class OttomanScanEndToEndTest {
       shot("23-review-suggestion")
       compose.onNodeWithTag("review-suggestion-$known").performClick()
       compose.waitUntil(TIMEOUT_MS) { compose.onAllNodes(hasText(known)).fetchSemanticsNodes().isNotEmpty() }
+      // On a short phone screen the second line is below the text pane's visible part, out of the
+      // lazily composed list until it is scrolled to.
+      compose.onNodeWithTag("review-lines").performScrollToNode(hasTestTag("review-edit-1"))
       compose.onNodeWithTag("review-edit-1").performClick()
       compose.onNodeWithTag("review-line-field-1").assertIsDisplayed()
       shot("24-review-line-editor")

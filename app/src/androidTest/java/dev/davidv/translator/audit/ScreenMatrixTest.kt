@@ -22,6 +22,7 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.test.platform.app.InstrumentationRegistry
 import dev.davidv.translator.audit.LayoutRules.containsRect
 import dev.davidv.translator.audit.LayoutRules.label
+import dev.davidv.translator.library.hostLikeTheApp
 import dev.davidv.translator.ui.screens.SETTINGS_ADVANCED_HEADER_TAG
 import org.junit.AfterClass
 import org.junit.Assert.assertTrue
@@ -83,6 +84,8 @@ class ScreenMatrixTest(
     val instrumentation = InstrumentationRegistry.getInstrumentation()
     val context = instrumentation.targetContext
     instrumentation.uiAutomation.grantRuntimePermission(context.packageName, Manifest.permission.CAMERA)
+    // The screens are laid out as the app's activities lay them out: edge to edge, keyboard-resized.
+    compose.hostLikeTheApp()
     val fixtures = AuditFixtures.get(context)
     val out = mutableListOf<Pair<Check, String>>()
     var current by mutableStateOf<AuditScreen?>(null)

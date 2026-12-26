@@ -46,6 +46,7 @@ import androidx.navigation.navArgument
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import dev.davidv.translator.R
+import dev.davidv.translator.library.assertTouchTargetAtLeast
 import dev.davidv.translator.library.data.BookOrigin
 import dev.davidv.translator.library.scan.session.ScanKind
 import dev.davidv.translator.library.ui.LibraryItem
@@ -311,8 +312,8 @@ class HomeScreenTest {
     composeRule.onNodeWithTag("home-pack-voice-retry").performClick()
     assertEquals(0, composeRule.onAllNodesWithTag("home-pack-download").fetchSemanticsNodes().size)
     assertEquals(listOf("cancel-pair", "retry-voice"), clicks)
-    assertTrue(heightDp("home-pack-download-cancel") >= 48f)
-    assertTrue(heightDp("home-pack-voice-retry") >= 48f)
+    composeRule.onNodeWithTag("home-pack-download-cancel").assertTouchTargetAtLeast(48.dp)
+    composeRule.onNodeWithTag("home-pack-voice-retry").assertTouchTargetAtLeast(48.dp)
   }
 
   @Test
@@ -475,7 +476,8 @@ class HomeScreenTest {
 
   /**
    * Whether a reader sees this text cut: a one-line text whose full width does not fit its node
-   * (clipped or ended with an ellipsis), or a wrapped text broken inside a word ("okunuy/or").
+   * (clipped or ended with an ellipsis), a text that must not wrap shown on more than one line, or a
+   * wrapped text broken inside a word ("okunuy/or").
    * The full width is measured again without a width limit: the node's own layout result reports
    * widths clamped to the width it was given.
    */
@@ -486,6 +488,10 @@ class HomeScreenTest {
         val input = layout.layoutInput
         val full = TextMeasurer(fontResolver, input.density, input.layoutDirection).measure(input.text, input.style, softWrap = false)
         full.size.width > size.width + 1
+      } else if (!layout.layoutInput.softWrap) {
+        // A text that must not wrap and does not fit its width can still be broken at a space (seen
+        // at 160 dpi); its node keeps one line's height, so only the first line shows.
+        true
       } else {
         (0 until layout.lineCount - 1).any { line ->
           val end = layout.getLineEnd(line)

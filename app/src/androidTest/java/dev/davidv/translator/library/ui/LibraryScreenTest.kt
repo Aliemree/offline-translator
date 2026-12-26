@@ -27,6 +27,10 @@ import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.ViewModelStore
+import androidx.room.withTransaction
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import dev.davidv.translator.R
@@ -71,10 +75,29 @@ class LibraryScreenTest {
     repo = LibraryRepository(booksDir, db, AndroidPdfOpener())
   }
 
+  /** Owns the screens' view models, so they are cleared before the database closes. */
+  private val viewModels = ViewModelStore()
+
   @After
   fun tearDown() {
+    // A view model keeps reading the database after the test's last check (its book list is read
+    // again after every change). Clearing it stops those reads, and an empty transaction waits for
+    // one already running, so the in-memory database is not closed under a query, which would end
+    // the test process.
+    composeRule.runOnIdle { viewModels.clear() }
+    runBlocking { db.withTransaction {} }
     db.close()
     booksDir.deleteRecursively()
+  }
+
+  private fun newViewModel(): LibraryViewModel {
+    val created = LibraryViewModel(repo, "Untitled")
+    val factory =
+      object : ViewModelProvider.Factory {
+        @Suppress("UNCHECKED_CAST")
+        override fun <T : ViewModel> create(modelClass: Class<T>): T = created as T
+      }
+    return ViewModelProvider(viewModels, factory)["library-${UUID.randomUUID()}", LibraryViewModel::class.java]
   }
 
   private fun insertBook(
@@ -88,7 +111,7 @@ class LibraryScreenTest {
   }
 
   private fun show(wrap: @Composable (@Composable () -> Unit) -> Unit = { it() }) {
-    val viewModel = LibraryViewModel(repo, "Untitled")
+    val viewModel = newViewModel()
     composeRule.setContent {
       wrap { LibraryScreen(viewModel, onOpenBook = {}, onBack = {}) }
     }
@@ -285,7 +308,7 @@ class LibraryScreenTest {
   @Test
   fun existingBookOpensWithoutWaitingForSnackbar() {
     val uri = Uri.fromFile(TestPdfs.uniform(context, 1))
-    val viewModel = LibraryViewModel(repo, "Untitled")
+    val viewModel = newViewModel()
     val opened = AtomicInteger()
     composeRule.setContent { LibraryScreen(viewModel, onOpenBook = { opened.incrementAndGet() }, onBack = {}) }
 

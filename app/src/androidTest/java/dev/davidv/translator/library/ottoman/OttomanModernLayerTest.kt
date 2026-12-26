@@ -2,7 +2,11 @@ package dev.davidv.translator.library.ottoman
 
 import android.content.Context
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
@@ -73,6 +77,9 @@ import uniffi.bindings.QuoteKind
 import uniffi.bindings.TextRange
 import uniffi.bindings.WordLevel
 import java.util.Locale
+
+/** The narrowest pane the tests lay out: a phone held upright. */
+private const val MIN_PANE_WIDTH_DP = 360f
 
 /**
  * The present-day layer, the meaning card, the stacked view and Settings > Ottoman Turkish at the
@@ -159,29 +166,36 @@ class OttomanModernLayerTest {
     widthDp: Int? = null,
   ) {
     rule.setContent {
-      val density = LocalDensity.current
-      CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale)) {
-        MaterialTheme {
-          Box(if (widthDp != null) Modifier.width(widthDp.dp) else Modifier) {
-            TranslationPane(
-              state = ready(),
-              panePage = 0,
-              readerPage = 0,
-              pageCount = 1,
-              selectedId = null,
-              onSelect = {},
-              onShowPage = {},
-              onSync = {},
-              onRetry = {},
-              onDownloadPack = {},
-              onDownloadOcrPack = {},
-              onDownloadQualityPack = {},
-              onChooseLanguage = {},
-              pairs = false,
-              otaLayer = layer,
-              otaActions = actions,
-              otaStacked = stacked,
-            )
+      // The pane is laid out at least phone-wide ([MIN_PANE_WIDTH_DP]) and at [widthDp] when given,
+      // also on a display narrower than that: the density is lowered until that width fits, so the
+      // layout under test does not depend on the test device's width.
+      BoxWithConstraints {
+        val device = LocalDensity.current.density
+        val pane = widthDp?.toFloat() ?: maxOf(MIN_PANE_WIDTH_DP, constraints.maxWidth / device)
+        val density = minOf(device, constraints.maxWidth / pane)
+        CompositionLocalProvider(LocalDensity provides Density(density, fontScale)) {
+          MaterialTheme {
+            Box(if (widthDp != null) Modifier.width(widthDp.dp) else Modifier) {
+              TranslationPane(
+                state = ready(),
+                panePage = 0,
+                readerPage = 0,
+                pageCount = 1,
+                selectedId = null,
+                onSelect = {},
+                onShowPage = {},
+                onSync = {},
+                onRetry = {},
+                onDownloadPack = {},
+                onDownloadOcrPack = {},
+                onDownloadQualityPack = {},
+                onChooseLanguage = {},
+                pairs = false,
+                otaLayer = layer,
+                otaActions = actions,
+                otaStacked = stacked,
+              )
+            }
           }
         }
       }
@@ -413,10 +427,13 @@ class OttomanModernLayerTest {
       val cleared = java.util.concurrent.CountDownLatch(1)
       rule.setContent {
         MaterialTheme {
-          OttomanSettingsSection(prefs, onClearFixes = {
-            fixes.clearAll()
-            cleared.countDown()
-          })
+          // Settings shows the section in a scrolling list; a window held sideways is shorter than it.
+          Column(Modifier.verticalScroll(rememberScrollState())) {
+            OttomanSettingsSection(prefs, onClearFixes = {
+              fixes.clearAll()
+              cleared.countDown()
+            })
+          }
         }
       }
 
@@ -429,7 +446,7 @@ class OttomanModernLayerTest {
       assertEquals(OtaLayer.LATN, prefs.narrationLayer)
 
       // Nothing is deleted before the confirmation.
-      rule.onNodeWithTag("settings-ota-clear").assertHeightIsAtLeast(48.dp).performClick()
+      rule.onNodeWithTag("settings-ota-clear").performScrollTo().assertHeightIsAtLeast(48.dp).performClick()
       assertEquals(1, runBlocking { db.otaFixDao().forBook("b").size })
       rule.onNodeWithTag("settings-ota-clear-confirm").performClick()
       assertTrue(cleared.await(5, java.util.concurrent.TimeUnit.SECONDS))

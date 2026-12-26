@@ -48,6 +48,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import dev.davidv.translator.R
 import dev.davidv.translator.TranslatorApplication
+import dev.davidv.translator.library.assertTouchTargetAtLeast
 import dev.davidv.translator.library.data.OkumaHaneDatabase
 import dev.davidv.translator.library.narration.NarrationBooks
 import dev.davidv.translator.library.narration.NarrationStart
@@ -463,8 +464,7 @@ class ScanCaptureScreenTest {
           compose
             .onNodeWithTag(tag)
             .assertIsDisplayed()
-            .assertHeightIsAtLeast(48.dp)
-            .assertWidthIsAtLeast(48.dp)
+            .assertTouchTargetAtLeast(48.dp)
             .assert(labelled)
         } catch (e: AssertionError) {
           throw AssertionError("$tag at $current: ${e.message}", e)

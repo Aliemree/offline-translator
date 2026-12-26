@@ -1,6 +1,7 @@
 package dev.davidv.translator.library.scan
 
 import android.app.Activity
+import android.app.ActivityOptions
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -8,6 +9,8 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.net.Uri
+import android.os.Build
+import android.os.Bundle
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertHeightIsAtLeast
@@ -28,6 +31,7 @@ import dev.davidv.translator.ui.components.DocAlignActivity
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Before
 import org.junit.Rule
@@ -77,8 +81,26 @@ class DocAlignRegressionTest {
       Intent(context, DocAlignActivity::class.java)
         .putExtra(DocAlignActivity.EXTRA_INPUT_URI, Uri.fromFile(input))
         .putExtra(DocAlignActivity.EXTRA_OUTPUT_URI, Uri.fromFile(output))
-    return ActivityScenario.launchActivityForResult<DocAlignActivity>(intent).also { scenario = it }
+    return ActivityScenario.launchActivityForResult<DocAlignActivity>(intent, launchOptions()).also { scenario = it }
   }
+
+  /**
+   * ActivityScenario starts the activity for a result through a PendingIntent that the app's
+   * process creates and the runner's visible bootstrap activity sends. From Android 14 the system
+   * blocks that start while the app has no visible window of its own (a foreground service left by
+   * an earlier test is not enough) unless the sender allows it, so the bootstrap's start allows it.
+   * The mode is deprecated from Android 16 in favour of finer ones and still honoured there.
+   */
+  @Suppress("DEPRECATION")
+  private fun launchOptions(): Bundle? =
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+      ActivityOptions
+        .makeBasic()
+        .setPendingIntentBackgroundActivityStartMode(ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED)
+        .toBundle()
+    } else {
+      null
+    }
 
   private fun okLabel() = context.getString(R.string.common_ok).uppercase()
 
@@ -108,22 +130,33 @@ class DocAlignRegressionTest {
     val editor = compose.onNodeWithTag("docalign-editor")
     val bounds = editor.fetchSemanticsNode().boundsInRoot
 
+    // The touch target over corner [index], in whole pixels.
+    fun cornerX(index: Int) = compose.onNodeWithTag("quad-corner-$index").fetchSemanticsNode().boundsInRoot.center.x
+
+    /**
+     * Drags corner [index] from [from] in [DRAG_STEPS] + 1 moves of [step] and returns how many of
+     * them moved it. The editor applies each move to the corners of the last composition, so a move
+     * is injected only after the previous one has been composed. Whether the first move after the
+     * touch-down already moves the corner differs between displays (it does at 320x640 160 dpi, not
+     * at 1340x800 213 dpi); the corner's position tells which, since the moves are several pixels
+     * apart and the target is off by under one pixel.
+     */
     fun drag(
+      index: Int,
       from: Offset,
-      by: Offset,
-    ) {
-      // The editor applies each move to the corners of the last composition, so a move is
-      // injected only after the previous one has been composed. The first move after the
-      // touch-down only establishes the gesture and moves nothing, hence one extra step.
-      val steps = 20
-      val step = Offset(by.x / steps, by.y / steps)
+      step: Offset,
+    ): Int {
+      val before = cornerX(index)
       editor.performTouchInput { down(from) }
-      repeat(steps + 1) {
+      repeat(DRAG_STEPS + 1) {
         editor.performTouchInput { moveBy(step) }
         compose.waitForIdle()
       }
       editor.performTouchInput { up() }
       compose.waitForIdle()
+      val moves = ((cornerX(index) - before) / step.x).roundToInt()
+      assertTrue("corner $index took $moves moves", moves == DRAG_STEPS || moves == DRAG_STEPS + 1)
+      return moves
     }
 
     val pad = 24f * context.resources.displayMetrics.density
@@ -134,11 +167,11 @@ class DocAlignRegressionTest {
     val originY = pad + (canvasH - IMAGE_H * scale) / 2f
     val start = Offset(originX, originY)
     val bottomLeft = Offset(originX, originY + IMAGE_H * scale)
-    val delta = Offset(IMAGE_W * scale * 0.25f, 0f)
+    val step = Offset(IMAGE_W * scale * 0.25f / DRAG_STEPS, 0f)
 
     // Moving both left corners inward by the same amount narrows the top and bottom edges only.
-    drag(start, delta)
-    drag(bottomLeft, delta)
+    val moves = drag(0, start, step)
+    assertEquals(moves, drag(3, bottomLeft, step))
     compose.waitForIdle()
     compose.onNodeWithText(okLabel()).performClick()
 
@@ -147,7 +180,7 @@ class DocAlignRegressionTest {
     assertNotNull(result.resultData?.data)
     assertEquals(Uri.fromFile(output), result.resultData.data)
 
-    val expectedW = (IMAGE_W - delta.x / scale).roundToInt()
+    val expectedW = (IMAGE_W - moves * step.x / scale).roundToInt()
     val expectedH = IMAGE_H
     val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
     BitmapFactory.decodeFile(output.path, options)
@@ -195,5 +228,6 @@ class DocAlignRegressionTest {
   private companion object {
     const val IMAGE_W = 1200
     const val IMAGE_H = 900
+    const val DRAG_STEPS = 20
   }
 }
