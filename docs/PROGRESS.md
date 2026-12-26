@@ -1092,3 +1092,13 @@ Bozuk sayfaların %100'ü OCR'a gitti (hedef ≥ %90); sağlam sayfaların %0'ı
 - `OttomanNarrationTest` uygulamanın tek Osmanlıca boru hattını kullanır. Test PDF bildiriminde `ota_quote.pdf` metninin kaynağı ayrı yazılır.
 - Testler (ölçüldü, Mac): narration + ottoman + reader birim/Robolectric 627/0; 3 yeni/değişen test, düzeltme geri alınınca 3'ü de kırmızı. androidTest derlendi; ktlint 0. Emülatör 5556: `OttomanNarrationTest` 4/4. Paylaşılan ağaçta derlendi (başka hatların commit edilmemiş işi vardı).
 - Açık (değişmedi): paket yokken kural okunuşları sapması denetleyici/kullanıcı kararı bekliyor; TalkBack, telefon yatay, yazı 2,0, uyku zamanlayıcısı/kilit ekranı, gerçek alıntılı sayfa ve Tab A9 turu son elle turda (Task 21 / Bitiş).
+
+## 2026-12-26 — Osmanlıca Kraken tanıyıcısı, düzeltme turu 2 (Mac Rust + Mac birim + emülatör 5556; cihaz değil; Tab A9 bekliyor; push yok)
+- İnceleme turu 3'ün engelleyici bulguları kapandı. Ayrıntı DECISIONS 2026-12-26 "Kraken … düzeltme turu 2".
+- Satır kaybı yok: düşük satırın kelimeleri "okunamadı" işaretiyle metinde kalır, işaretli kelime sayısına girer.
+- Her Kraken sayfasında "Makine okuması — kontrol edin" notu (OK kelimelerin ~1/3'ü yanlış).
+- İki sütunlu sayfa sütun sütun okunur (Takvîm s.1: sağ sütun, sonra sol; Mac ve emülatör). Beyit yarıları ve bölünmüş satırlar birlikte kalır; çizgisiz, aynı ızgaralı sütunlar satır satır okunur (bilinen sınır).
+- Eğik sayfa düzlenir: 4°'de CER Mac İntibâh 0,310 → 0,041, Mecelle 0,327 → 0,028, Rübâb 0,306 → 0,103; emülatör 0,378 → 0,117, 0,288 → 0,082, 0,370 → 0,303.
+- S3 geri düşüşlü: Mac 0,0565 → 0,0556, emülatör 0,0707 → 0,0704. Eser başına kapı ≤ 0,10 eklendi (Rübâb Mac 0,083, emülatör 0,0975).
+- Testler: Rust ota 220/0 (Mac), `ota_eval` 31/0 (S3 kapısı dahil), Kotlin `BookTextViewModelTest` 92/0, `OttomanPacksTest` 19/0, emülatör `OttomanOriginalLayerTest` 10/10, ktlint main temiz.
+- Bekliyor: Tab A9 hız/bellek; gerçek beyit yarılı sayfa; 3 500 px Rübâb sayfasında leke kutuları.
