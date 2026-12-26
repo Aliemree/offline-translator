@@ -23,15 +23,15 @@ pub(crate) mod text_layer;
 pub mod wordlist;
 
 pub use detect::{QuadDetection, QuadSource, detect_page_quad, detect_quad_rgba};
-pub use handwriting::{
-    HANDWRITING_RECOGNIZER_ID, HandwritingOptions, default_handwriting_options, lexicon_evidence,
-    recognize_handwriting_page, word_level,
-};
 pub use enhance::{
     ColorMode, FilterParams, MAX_LONG_SIDE, PageEncoding, ProcessRequest, ProcessedPageInfo,
     process_page,
 };
 pub use fonts::text_mode_font;
+pub use handwriting::{
+    HANDWRITING_RECOGNIZER_ID, HandwritingOptions, default_handwriting_options, lexicon_evidence,
+    recognize_handwriting_page, word_level,
+};
 pub use pdf_writer::{
     PageWriteResult, PdfMeta, PdfPageInput, PdfPageMode, PdfWriteSummary, QualityPreset,
     ScanPdfWriter, estimate_page_bytes, sweep_stale_parts, verify_scan_pdf,

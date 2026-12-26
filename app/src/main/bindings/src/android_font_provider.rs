@@ -415,7 +415,8 @@ impl FontProvider for AndroidFontProvider {
         let mut chain: Vec<FontHandle> = Vec::new();
 
         if let Some(script) = script_from_translator(request.script, &request.language)
-            && let Some((path, ttc_index, weight)) = locate_for(script, request.bold, request.italic)
+            && let Some((path, ttc_index, weight)) =
+                locate_for(script, request.bold, request.italic)
         {
             log::debug!(
                 "[font] {:?} lang={} bold={} italic={} -> {} (ttc={} weight={})",

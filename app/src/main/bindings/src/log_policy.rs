@@ -25,11 +25,7 @@ pub(crate) const RELEASE_FILTER: &str = "warn,translator_live=warn";
 
 /// The `android_logger` filter string; `debug` is `cfg!(debug_assertions)`.
 pub(crate) fn filter_spec(debug: bool) -> &'static str {
-    if debug {
-        DEBUG_FILTER
-    } else {
-        RELEASE_FILTER
-    }
+    if debug { DEBUG_FILTER } else { RELEASE_FILTER }
 }
 
 /// The global `log` ceiling; `debug` is `cfg!(debug_assertions)`.
@@ -86,15 +82,25 @@ mod tests {
     fn release_filter_pins_translator_live_by_target() {
         let raised = RELEASE_FILTER.replacen("warn", "info", 1);
         assert!(
-            RELEASE_FILTER.split(',').any(|d| d == "translator_live=warn"),
+            RELEASE_FILTER
+                .split(',')
+                .any(|d| d == "translator_live=warn"),
             "{RELEASE_FILTER}"
         );
-        assert!(!enabled(&raised, "translator_live::live_screen", Level::Info));
+        assert!(!enabled(
+            &raised,
+            "translator_live::live_screen",
+            Level::Info
+        ));
     }
 
     #[test]
     fn release_filter_drops_info_everywhere_and_keeps_failures() {
-        for target in ["bindings::uniffi_catalog", "translator_pdf::pdf_image_translate", "xml5ever"] {
+        for target in [
+            "bindings::uniffi_catalog",
+            "translator_pdf::pdf_image_translate",
+            "xml5ever",
+        ] {
             assert!(!enabled(RELEASE_FILTER, target, Level::Info), "{target}");
         }
         for target in ["bindings", "translator_live::live_screen", "translator_tts"] {
@@ -113,7 +119,11 @@ mod tests {
     fn debug_build_keeps_info() {
         assert_eq!(max_level(true), log::LevelFilter::Info);
         assert_eq!(filter_spec(true), DEBUG_FILTER);
-        assert!(enabled(DEBUG_FILTER, "bindings::uniffi_catalog", Level::Info));
+        assert!(enabled(
+            DEBUG_FILTER,
+            "bindings::uniffi_catalog",
+            Level::Info
+        ));
     }
 
     #[test]
@@ -122,16 +132,38 @@ mod tests {
         let secret = "byte index 5 is not a char boundary of `Sevgili Ayşe`";
         let line = panic_record(Some(at), &secret, false);
         assert!(!line.contains("Ayşe"), "{line}");
-        assert!(line.contains(at.file()) && line.contains(&at.line().to_string()), "{line}");
+        assert!(
+            line.contains(at.file()) && line.contains(&at.line().to_string()),
+            "{line}"
+        );
         assert!(panic_record(Some(at), &secret, true).contains("Ayşe"));
         assert!(!panic_record(None, &secret, false).contains("Ayşe"));
     }
 
     /// Words that name a value holding book, screen, OCR or user text.
     const TEXT_WORDS: &[&str] = &[
-        "text", "texts", "txt", "label", "labels", "title", "word", "words", "line", "lines",
-        "content", "query", "translated", "translation", "source", "sentence", "block", "uri",
-        "url", "path", "file", "name",
+        "text",
+        "texts",
+        "txt",
+        "label",
+        "labels",
+        "title",
+        "word",
+        "words",
+        "line",
+        "lines",
+        "content",
+        "query",
+        "translated",
+        "translation",
+        "source",
+        "sentence",
+        "block",
+        "uri",
+        "url",
+        "path",
+        "file",
+        "name",
     ];
 
     /// Reviewed values that match [`TEXT_WORDS`] but never hold user text:
@@ -208,7 +240,10 @@ mod tests {
             }
         }
         let mut files = Vec::new();
-        walk(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src"), &mut files);
+        walk(
+            &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src"),
+            &mut files,
+        );
         let mut calls = Vec::new();
         for file in files {
             let source = std::fs::read_to_string(&file).unwrap();
@@ -264,7 +299,10 @@ mod tests {
     fn scanner_reads_placeholders_and_skips_literal_words() {
         assert_eq!(printed_identifiers(r#""cannot read text: {e}""#), ["e"]);
         assert_eq!(printed_identifiers(r#""block {txt:?} {{x}}""#), ["txt"]);
-        assert_eq!(printed_identifiers(r#""at {}", label.len()"#), ["label", "len"]);
+        assert_eq!(
+            printed_identifiers(r#""at {}", label.len()"#),
+            ["label", "len"]
+        );
         assert!(names_text("block_text"));
         assert!(!names_text("language_code"));
     }
@@ -286,7 +324,11 @@ mod tests {
                     .map(move |id| format!("{file}:{line} {id}"))
             })
             .collect();
-        assert!(offenders.is_empty(), "text-bearing release log values:\n{}", offenders.join("\n"));
+        assert!(
+            offenders.is_empty(),
+            "text-bearing release log values:\n{}",
+            offenders.join("\n")
+        );
     }
 
     #[test]
@@ -296,7 +338,8 @@ mod tests {
             assert!(
                 calls
                     .iter()
-                    .any(|(f, _, args)| f == file && printed_identifiers(args).iter().any(|i| i == id)),
+                    .any(|(f, _, args)| f == file
+                        && printed_identifiers(args).iter().any(|i| i == id)),
                 "{file}: {id} no longer logged; remove it from REVIEWED"
             );
         }

@@ -283,18 +283,33 @@ mod tests {
         assert_eq!(list.present_toggles("carsi".to_string(), 8), vec!["çarşı"]);
         // A capital I folds to ı: "CARSI" is "carsı", one swap closer to "çarşı".
         assert_eq!(list.present_toggles("CARSI".to_string(), 8), vec!["çarşı"]);
-        assert_eq!(list.present_toggles("kars".to_string(), 8), Vec::<String>::new());
-        assert_eq!(list.present_toggles("cars".to_string(), 0), Vec::<String>::new());
-        assert_eq!(list.present_toggles("xyz".to_string(), 8), Vec::<String>::new());
+        assert_eq!(
+            list.present_toggles("kars".to_string(), 8),
+            Vec::<String>::new()
+        );
+        assert_eq!(
+            list.present_toggles("cars".to_string(), 0),
+            Vec::<String>::new()
+        );
+        assert_eq!(
+            list.present_toggles("xyz".to_string(), 8),
+            Vec::<String>::new()
+        );
     }
 
     #[test]
     fn present_toggles_keep_the_circumflex_of_the_word() {
         let list = list_of(&["kağıt", "hala"]);
         assert_eq!(list.present_toggles("kâgıt".to_string(), 8), vec!["kâğıt"]);
-        assert_eq!(list.present_toggles("ka\u{0302}gıt".to_string(), 8), vec!["kâğıt"]);
+        assert_eq!(
+            list.present_toggles("ka\u{0302}gıt".to_string(), 8),
+            vec!["kâğıt"]
+        );
         assert_eq!(list.present_toggles("kagıt".to_string(), 8), vec!["kağıt"]);
-        assert_eq!(list.present_toggles("hâlâ".to_string(), 8), Vec::<String>::new());
+        assert_eq!(
+            list.present_toggles("hâlâ".to_string(), 8),
+            Vec::<String>::new()
+        );
     }
 
     #[test]
@@ -304,7 +319,10 @@ mod tests {
             list.present_toggles("cars".to_string(), 8),
             vec!["çars", "carş", "çarş"]
         );
-        assert_eq!(list.present_toggles("cars".to_string(), 2), vec!["çars", "carş"]);
+        assert_eq!(
+            list.present_toggles("cars".to_string(), 2),
+            vec!["çars", "carş"]
+        );
     }
 
     #[test]
@@ -361,10 +379,7 @@ mod tests {
     fn build_folds_sorts_and_dedups() {
         let bytes = build_word_list(["Irmak", "ırmak", "İnci", "", "...", "ağaç"]).unwrap();
         let set = Set::new(bytes).unwrap();
-        let keys: Vec<String> = set
-            .stream()
-            .into_strs()
-            .unwrap();
+        let keys: Vec<String> = set.stream().into_strs().unwrap();
         assert_eq!(keys, vec!["ağaç", "inci", "ırmak"]);
     }
 }

@@ -4,9 +4,9 @@
 //! caller releases it with [`unlockPixels`]. Returns 0 unless the bitmap is tightly-packed
 //! `RGBA_8888` (`stride == width*4`), the only layout the OCR pipeline indexes.
 
+use jni::JNIEnv;
 use jni::objects::{JClass, JObject};
 use jni::sys::jlong;
-use jni::JNIEnv;
 use std::os::raw::{c_int, c_void};
 
 const ANDROID_BITMAP_FORMAT_RGBA_8888: i32 = 1;

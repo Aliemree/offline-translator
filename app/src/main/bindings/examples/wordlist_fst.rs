@@ -20,7 +20,8 @@ use std::process::ExitCode;
 
 use bindings::scan::{WordList, build_word_list};
 
-const USAGE: &str = "usage: wordlist_fst <words.txt | -> <out.fst> [--expect WORD,WORD,...] [--min N]";
+const USAGE: &str =
+    "usage: wordlist_fst <words.txt | -> <out.fst> [--expect WORD,WORD,...] [--min N]";
 
 struct Args {
     input: String,
@@ -38,7 +39,12 @@ fn parse_args() -> Result<Args, String> {
         match a.as_str() {
             "--expect" => {
                 let v = it.next().ok_or("--expect needs a value")?;
-                expect.extend(v.split(',').map(str::trim).filter(|w| !w.is_empty()).map(String::from));
+                expect.extend(
+                    v.split(',')
+                        .map(str::trim)
+                        .filter(|w| !w.is_empty())
+                        .map(String::from),
+                );
             }
             "--min" => {
                 min = it
@@ -50,9 +56,7 @@ fn parse_args() -> Result<Args, String> {
             _ => positional.push(a),
         }
     }
-    let [input, output]: [String; 2] = positional
-        .try_into()
-        .map_err(|_| USAGE.to_string())?;
+    let [input, output]: [String; 2] = positional.try_into().map_err(|_| USAGE.to_string())?;
     Ok(Args {
         input,
         output: PathBuf::from(output),
@@ -79,9 +83,14 @@ fn run(args: Args) -> Result<(), String> {
     let part = args.output.with_extension("fst.part");
     std::fs::write(&part, &bytes).map_err(|e| format!("{}: {e}", part.display()))?;
     let checked = (|| {
-        let list = WordList::open(part.to_string_lossy().into_owned()).map_err(|e| format!("reopen: {e}"))?;
+        let list = WordList::open(part.to_string_lossy().into_owned())
+            .map_err(|e| format!("reopen: {e}"))?;
         if list.len() < args.min {
-            return Err(format!("{} forms, fewer than --min {}", list.len(), args.min));
+            return Err(format!(
+                "{} forms, fewer than --min {}",
+                list.len(),
+                args.min
+            ));
         }
         let missing: Vec<&str> = args
             .expect

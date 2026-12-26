@@ -7,17 +7,17 @@ pub mod bergamot;
 pub mod book_extract;
 #[cfg(feature = "ppocr")]
 pub mod book_ocr;
-#[cfg(feature = "pdf")]
-pub mod pdf_unlock;
 pub mod book_translate;
-#[cfg_attr(not(target_os = "android"), allow(dead_code))]
-mod log_policy;
 #[cfg(feature = "tts")]
 mod espeak_data;
 #[cfg(feature = "http")]
 pub mod http_server;
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+mod log_policy;
 #[cfg(feature = "ota")]
 pub mod ota;
+#[cfg(feature = "pdf")]
+pub mod pdf_unlock;
 #[cfg(feature = "scan")]
 pub mod scan;
 pub mod selection;
@@ -65,7 +65,10 @@ pub(crate) fn init_logging() {
             .copied()
             .or_else(|| info.payload().downcast_ref::<String>().map(String::as_str))
             .unwrap_or("non-string payload");
-        log::error!("{}", log_policy::panic_record(info.location(), &message, debug));
+        log::error!(
+            "{}",
+            log_policy::panic_record(info.location(), &message, debug)
+        );
     }));
 }
 

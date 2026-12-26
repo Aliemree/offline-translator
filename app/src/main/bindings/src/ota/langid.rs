@@ -543,9 +543,10 @@ pub(crate) mod tests {
             let noise: Vec<u8> = (0..(next() % 64)).map(|_| next() as u8).collect();
             let _ = LangId::from_bytes(&noise, 0.1);
         }
-        let alphabet: Vec<char> = "ابپتثجچحخدذرزژسشصضطظعغفقکگلمنوهیةءآأؤئۀكيىےںہ \u{200C}\u{064E}ـ1٢a.\u{FEFF}"
-            .chars()
-            .collect();
+        let alphabet: Vec<char> =
+            "ابپتثجچحخدذرزژسشصضطظعغفقکگلمنوهیةءآأؤئۀكيىےںہ \u{200C}\u{064E}ـ1٢a.\u{FEFF}"
+                .chars()
+                .collect();
         for _ in 0..500 {
             let len = (next() % 40) as usize;
             let s: String = (0..len)

@@ -61,7 +61,16 @@ fn flags(argv: &[String]) -> Result<BTreeMap<String, String>, String> {
     let mut it = argv.iter();
     while let Some(flag) = it.next() {
         let value = it.next().ok_or_else(|| format!("{flag} needs a value"))?;
-        if !["--train", "--out", "--smoothing", "--measure", "--model", "--dump"].contains(&flag.as_str()) {
+        if ![
+            "--train",
+            "--out",
+            "--smoothing",
+            "--measure",
+            "--model",
+            "--dump",
+        ]
+        .contains(&flag.as_str())
+        {
             return Err(format!("unknown argument {flag}"));
         }
         out.insert(flag.clone(), value.clone());
@@ -197,10 +206,12 @@ fn measure(argv: &[String]) -> Result<(), String> {
     let mut tallies: BTreeMap<String, Tally> = BTreeMap::new();
     let mut wrong: Vec<serde_json::Value> = Vec::new();
     let mut sources: BTreeMap<String, QuoteSource> = BTreeMap::new();
-    let mut dump = String::from(
-        "name\texpected\trule\tmodel\tmargin\tcombined\truleQuote\tcues\tquote\n",
-    );
-    for row in text.lines().filter(|r| !r.trim().is_empty() && !r.starts_with('#')) {
+    let mut dump =
+        String::from("name\texpected\trule\tmodel\tmargin\tcombined\truleQuote\tcues\tquote\n");
+    for row in text
+        .lines()
+        .filter(|r| !r.trim().is_empty() && !r.starts_with('#'))
+    {
         let cols: Vec<&str> = row.splitn(3, '\t').collect();
         let [expected, name, body] = cols[..] else {
             return Err(format!("row without three columns: {row}"));

@@ -71,11 +71,19 @@ pub enum DocumentProgressEvent {
     /// (txt/odt/epub and the PDF text pass) — the per-paragraph/page counts it
     /// replaced were interpolated estimates, not real positions, so a fraction
     /// is the honest representation.
-    TranslatingText { fraction: f32 },
+    TranslatingText {
+        fraction: f32,
+    },
     /// Image-XObject OCR+translation pass: real, in-order item counts.
-    TranslatingImages { current: u32, total: u32 },
+    TranslatingImages {
+        current: u32,
+        total: u32,
+    },
     /// Page-raster overlay OCR+translation pass: real, in-order item counts.
-    TranslatingRasterPages { current: u32, total: u32 },
+    TranslatingRasterPages {
+        current: u32,
+        total: u32,
+    },
     Writing,
 }
 
@@ -123,7 +131,9 @@ pub trait DocumentProgressSink: Send + Sync {
 #[derive(Debug, Clone, PartialEq, uniffi::Enum)]
 pub enum InferenceCpuProbe {
     /// Billions of int8 multiply-adds per second over every inference thread.
-    Measured { giga_macs_per_second: f64 },
+    Measured {
+        giga_macs_per_second: f64,
+    },
     NoDotProduct,
     OtherArchitecture,
 }
@@ -259,7 +269,6 @@ fn map_dictionary_word(word: translator::tarkka::WordWithTaggedEntries) -> Dicti
         redirects: word.redirects,
     }
 }
-
 
 /// Rasterize the translated overlay onto `prepared`. Returns the new RGBA
 /// buffer (same dimensions as `prepared.width` x `prepared.height`).
@@ -426,11 +435,10 @@ impl OcrImage {
             min_font_size_px,
         };
         let provider = crate::android_font_provider::AndroidFontProvider;
-        let rendered = render_overlay(&prepared, &provider, &opts).map_err(|e| {
-            CatalogError::Other {
+        let rendered =
+            render_overlay(&prepared, &provider, &opts).map_err(|e| CatalogError::Other {
                 reason: e.to_string(),
-            }
-        })?;
+            })?;
         let len = (self.width as usize) * (self.height as usize) * 4;
         let dst = unsafe { std::slice::from_raw_parts_mut(dst_addr as *mut u8, len) };
         dst.copy_from_slice(&rendered.rgba_bytes);
@@ -468,11 +476,10 @@ impl OcrImage {
             min_font_size_px,
         };
         let provider = crate::android_font_provider::AndroidFontProvider;
-        let rendered = render_overlay(&retranslated, &provider, &opts).map_err(|e| {
-            CatalogError::Other {
+        let rendered =
+            render_overlay(&retranslated, &provider, &opts).map_err(|e| CatalogError::Other {
                 reason: e.to_string(),
-            }
-        })?;
+            })?;
         let len = (self.width as usize) * (self.height as usize) * 4;
         let dst = unsafe { std::slice::from_raw_parts_mut(dst_addr as *mut u8, len) };
         dst.copy_from_slice(&rendered.rgba_bytes);
@@ -683,20 +690,14 @@ impl CatalogHandle {
     ) -> Result<Arc<Self>, CatalogOpenError> {
         crate::init_logging();
         let checker = FsPackInstallChecker::new(&base_dir);
-        let cpu = translator::cpu::read_cpu_topology().map_err(|err| {
-            CatalogOpenError::CpuTopology {
+        let cpu =
+            translator::cpu::read_cpu_topology().map_err(|err| CatalogOpenError::CpuTopology {
                 reason: err.to_string(),
-            }
-        })?;
+            })?;
         log::info!("cpu topology: {cpu}");
-        let session = TranslatorSession::open(
-            &bundled_json,
-            disk_json.as_deref(),
-            base_dir,
-            &checker,
-            cpu,
-        )
-        .map_err(|_| CatalogOpenError::ParseFailed)?;
+        let session =
+            TranslatorSession::open(&bundled_json, disk_json.as_deref(), base_dir, &checker, cpu)
+                .map_err(|_| CatalogOpenError::ParseFailed)?;
         Ok(CatalogHandle::new(session))
     }
 
@@ -1216,7 +1217,8 @@ impl CatalogHandle {
         let session = self.session();
         let cpu = session.cpu_topology();
         CpuCores {
-            performance: u32::try_from(cpu.performance_cores().get()).expect("core count fits in u32"),
+            performance: u32::try_from(cpu.performance_cores().get())
+                .expect("core count fits in u32"),
             total: u32::try_from(cpu.total_cores().get()).expect("core count fits in u32"),
         }
     }
@@ -1245,9 +1247,10 @@ impl CatalogHandle {
             None => translator::cpu::InferenceThreads::Auto,
             Some(count) => {
                 let count = usize::try_from(count).expect("u32 fits in usize");
-                let count = std::num::NonZeroUsize::new(count).ok_or_else(|| CatalogError::Other {
-                    reason: "inference needs at least one thread".to_owned(),
-                })?;
+                let count =
+                    std::num::NonZeroUsize::new(count).ok_or_else(|| CatalogError::Other {
+                        reason: "inference needs at least one thread".to_owned(),
+                    })?;
                 translator::cpu::InferenceThreads::Fixed(count)
             }
         };

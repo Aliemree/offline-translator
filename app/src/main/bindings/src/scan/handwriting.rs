@@ -1986,7 +1986,10 @@ mod tests {
         assert_eq!(word_level(0.75, false, None, o), WordLevel::Check);
         assert_eq!(word_level(0.75, false, Some(true), o), WordLevel::Ok);
         assert_eq!(word_level(0.50, false, None, o), WordLevel::Check);
-        assert_eq!(word_level(0.50, false, Some(false), o), WordLevel::Unreadable);
+        assert_eq!(
+            word_level(0.50, false, Some(false), o),
+            WordLevel::Unreadable
+        );
     }
 
     #[test]
@@ -1994,7 +1997,11 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("hw-evidence-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("list.fst");
-        std::fs::write(&path, super::super::build_word_list(["gittik", "çarşıya"]).unwrap()).unwrap();
+        std::fs::write(
+            &path,
+            super::super::build_word_list(["gittik", "çarşıya"]).unwrap(),
+        )
+        .unwrap();
         let list = WordList::open(path.to_string_lossy().into_owned()).unwrap();
         std::fs::remove_dir_all(&dir).ok();
         let known = user_word_set(&["Zeynep".to_string()]);
@@ -2015,7 +2022,14 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("hw-apostrophe-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("list.fst");
-        let words = ["ankara", "istanbul", "istanbul'dan", "kağıt", "hala", "gittik"];
+        let words = [
+            "ankara",
+            "istanbul",
+            "istanbul'dan",
+            "kağıt",
+            "hala",
+            "gittik",
+        ];
         std::fs::write(&path, super::super::build_word_list(words).unwrap()).unwrap();
         let list = WordList::open(path.to_string_lossy().into_owned()).unwrap();
         std::fs::remove_dir_all(&dir).ok();
@@ -2026,10 +2040,16 @@ mod tests {
         // so a misread suffix is never trusted, and a listed name is never a miss.
         assert_eq!(lexicon_evidence("Ankara'ya", &none, Some(&list)), None);
         assert_eq!(lexicon_evidence("İstanbul'a,", &none, Some(&list)), None);
-        assert_eq!(lexicon_evidence("İstanbul\u{2019}dan", &none, Some(&list)), None);
+        assert_eq!(
+            lexicon_evidence("İstanbul\u{2019}dan", &none, Some(&list)),
+            None
+        );
         assert_eq!(lexicon_evidence("İstanbul'dun", &none, Some(&list)), None);
         // The whole word, or the word without its apostrophe, is a hit.
-        assert_eq!(lexicon_evidence("istanbul'dan", &none, Some(&list)), Some(true));
+        assert_eq!(
+            lexicon_evidence("istanbul'dan", &none, Some(&list)),
+            Some(true)
+        );
         assert_eq!(lexicon_evidence("git'tik", &none, Some(&list)), Some(true));
         // A name the list lacks is not judged, in either letter case.
         assert_eq!(lexicon_evidence("Ayşe'ye", &none, Some(&list)), None);
@@ -2043,7 +2063,10 @@ mod tests {
         assert_eq!(lexicon_evidence("kâğıt", &none, Some(&list)), Some(true));
         assert_eq!(lexicon_evidence("Hâlâ", &none, Some(&list)), Some(true));
         // A misspelt common word is still a miss.
-        assert_eq!(lexicon_evidence("istanbula", &none, Some(&list)), Some(false));
+        assert_eq!(
+            lexicon_evidence("istanbula", &none, Some(&list)),
+            Some(false)
+        );
         assert_eq!(lexicon_evidence("gitdik", &none, Some(&list)), Some(false));
     }
 

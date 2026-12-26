@@ -769,7 +769,16 @@ fn run(args: Args) -> Result<(), String> {
                 frame_quad(image)
             }
         };
-        let read = quad.and_then(|quad| read_page(image, quad, &processed, &models, options, word_list.as_deref()));
+        let read = quad.and_then(|quad| {
+            read_page(
+                image,
+                quad,
+                &processed,
+                &models,
+                options,
+                word_list.as_deref(),
+            )
+        });
         let (hyp, error, ms) = match read {
             Ok((hyp, p, r)) => {
                 process_ms.push(p);
@@ -878,7 +887,10 @@ fn run(args: Args) -> Result<(), String> {
             },
         );
         if evidence.is_empty() {
-            report.insert("lexicon_hit_rate_reason".into(), json!("no word with letters"));
+            report.insert(
+                "lexicon_hit_rate_reason".into(),
+                json!("no word with letters"),
+            );
         }
     }
     report.insert(
