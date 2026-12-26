@@ -199,7 +199,12 @@ fun PdfPageView(
               }
             val full = async(start = CoroutineStart.UNDISPATCHED) { draw(key, RenderKind.FULL_BASE) }
             quick?.await()?.let { if (base == null) preview = it }
-            base = full.await()
+            if (failed) {
+              // A page that cannot be drawn small cannot be drawn full size either.
+              full.cancel()
+            } else {
+              base = full.await()
+            }
           }
         } finally {
           timers.cancel()

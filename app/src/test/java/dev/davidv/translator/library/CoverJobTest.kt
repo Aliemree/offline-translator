@@ -2,6 +2,7 @@ package dev.davidv.translator.library
 
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Color
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.davidv.translator.library.data.OkumaHaneDatabase
@@ -10,8 +11,10 @@ import dev.davidv.translator.library.pdf.PdfDocumentHandle
 import dev.davidv.translator.library.pdf.PdfOpenResult
 import dev.davidv.translator.library.pdf.PdfOpener
 import dev.davidv.translator.library.pdf.PdfPageSize
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -90,16 +93,26 @@ class CoverJobTest {
   private fun repository(
     document: PdfDocumentHandle,
     coverTimeoutMs: Long = COVER_TIMEOUT_MS,
+  ): Pair<LibraryRepository, AtomicInteger> = repository(coverTimeoutMs) { document }
+
+  private fun repository(
+    coverTimeoutMs: Long = COVER_TIMEOUT_MS,
+    document: () -> PdfDocumentHandle,
   ): Pair<LibraryRepository, AtomicInteger> {
     val opens = AtomicInteger()
-    val opener = PdfOpener { opens.incrementAndGet().let { PdfOpenResult.Opened(document) } }
+    val opener = PdfOpener { opens.incrementAndGet().let { PdfOpenResult.Opened(document()) } }
     return LibraryRepository(booksDir, db, opener, clock = { 1_000L }, coverTimeoutMs = coverTimeoutMs) to opens
   }
 
-  private suspend fun LibraryRepository.importOne(): String {
-    val result = import({ ByteArrayInputStream("%PDF-1.4\nharita\n%%EOF".toByteArray()) }, "Harita.pdf", null, "Başlıksız")
+  private suspend fun LibraryRepository.importOne(content: String = "harita"): String {
+    val result = import({ ByteArrayInputStream("%PDF-1.4\n$content\n%%EOF".toByteArray()) }, "Harita.pdf", null, "Başlıksız")
     return (result as ImportResult.Imported).bookId
   }
+
+  private fun coloured(color: Int): (Int) -> Bitmap =
+    { width -> Bitmap.createBitmap(width, width * 842 / 595, Bitmap.Config.ARGB_8888).apply { eraseColor(color) } }
+
+  private fun pdfFile(content: String): File = folder.newFile().apply { writeText("%PDF-1.4\n$content\n%%EOF") }
 
   @Test
   fun importFinishesBeforeCover() =
@@ -180,5 +193,64 @@ class CoverJobTest {
       assertTrue("width ${bounds.outWidth}", bounds.outWidth in 1..COVER_WIDTH_PX)
       assertTrue("size ${cover.length()}", cover.length() in 1..COVER_MAX_BYTES.toLong())
       assertFalse(booksDir.list()!!.any { it.startsWith("tmp_") })
+    }
+
+  @Test
+  fun olderReplaceFinishingLastDoesNotOverwriteNewerCover() =
+    runBlocking {
+      var current: PdfDocumentHandle = CoverDocument(draw = coloured(Color.WHITE))
+      val (repo, _) = repository { current }
+      val id = repo.importOne()
+      repo.awaitCovers()
+      val cover = repo.coverFile(repo.book(id)!!)!!
+
+      // The first replacement's cover is slow, the second one's is quick.
+      val slowGate = CountDownLatch(1)
+      val slow = CoverDocument(slowGate, coloured(Color.RED))
+      current = slow
+      assertEquals(ReplaceResult.Replaced, repo.replaceScanFile(id, pdfFile("first")))
+      current = CoverDocument(draw = coloured(Color.BLUE))
+      assertEquals(ReplaceResult.Replaced, repo.replaceScanFile(id, pdfFile("second")))
+      // The newer cover is stored before the older render returns.
+      withTimeout(5_000) { while (BitmapFactory.decodeFile(cover.path).getPixel(0, 0) != Color.BLUE) delay(20) }
+
+      slowGate.countDown()
+      assertTrue(slow.closed.await(5, TimeUnit.SECONDS))
+      repo.awaitCovers()
+      assertEquals(Color.BLUE, BitmapFactory.decodeFile(cover.path).getPixel(0, 0))
+    }
+
+  @Test
+  fun coverIsSkippedWhileAnEarlierRenderIsStuck() =
+    runBlocking {
+      val stuckGate = CountDownLatch(1)
+      val stuck = CoverDocument(stuckGate)
+      var current: PdfDocumentHandle = stuck
+      val (repo, _) = repository(coverTimeoutMs = 100) { current }
+      try {
+        repo.importOne("stuck")
+        repo.awaitCovers()
+
+        // A page-0 render that never returns holds a thread and the file; while it does, the next
+        // import keeps its placeholder instead of starting a second render that could hang too.
+        val next = CoverDocument()
+        current = next
+        val id = repo.importOne("next")
+        repo.awaitCovers()
+        assertEquals(0, next.renders.get())
+        assertTrue("the skipped document is closed", next.closed.await(5, TimeUnit.SECONDS))
+        assertNull(repo.book(id)!!.coverFileName)
+      } finally {
+        stuckGate.countDown()
+      }
+      assertTrue(stuck.closed.await(5, TimeUnit.SECONDS))
+
+      // Once the stuck render has returned, covers are drawn again.
+      val after = CoverDocument()
+      current = after
+      val id = repo.importOne("after")
+      repo.awaitCovers()
+      assertEquals(1, after.renders.get())
+      assertNotNull(repo.book(id)!!.coverFileName)
     }
 }

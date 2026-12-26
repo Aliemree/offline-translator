@@ -21,7 +21,6 @@ import java.io.File
 import java.io.IOException
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
-import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.max
@@ -67,6 +66,9 @@ fun sanitizedPageSize(
 }
 
 private const val TAG = "PdfRender"
+
+// Whole pages kept per document after their caller stopped waiting (see renderOnWorker).
+private const val MAX_LATE_RENDERS = 2
 
 private const val A4_WIDTH_PT = 595f
 private const val A4_HEIGHT_PT = 842f
@@ -232,8 +234,9 @@ internal class AndroidPdfDocument(
   }
 
   /**
-   * Queues the render and waits for it. A caller cancelled while its render waits takes it out of
-   * the queue; one cancelled while the native call runs leaves the bitmap to the garbage collector.
+   * Queues the render and waits for it (see [RenderQueue.render]). A whole page finished after its
+   * caller stopped waiting, for example because the page scrolled out of view mid-render, is kept
+   * in [lateRenders] and handed to the next request for the same page and width.
    */
   private suspend fun renderOnWorker(
     pageIndex: Int,
@@ -243,42 +246,41 @@ internal class AndroidPdfDocument(
     kind: RenderKind,
     visible: Boolean,
   ): Bitmap {
-    val result = CompletableDeferred<Bitmap>()
-    val ticket =
-      queue.submit(pageIndex, kind, visible) {
-        result.completeWith(
-          runCatching {
-            val started = clock()
-            val bitmap = drawOnWorker(pageIndex, widthPx, heightPx, matrix)
-            val tookMs = clock() - started
-            // Page number, kind and time only: the log never carries book content or names.
-            Log.d(TAG, "page $pageIndex $kind visible=$visible ${widthPx}x$heightPx in $tookMs ms")
-            if (matrix == null && tookMs > HEAVY_PAGE_MS) queue.markHeavy()
-            bitmap
-          },
-        )
-      }
-    if (ticket.state == RenderTicket.State.CANCELLED) throw RenderSkippedException("page $pageIndex: prefetch of a heavy document")
-    try {
-      // One drain per ticket: each runs the most urgent ticket waiting at that moment, so the
-      // number of drains always covers the number of tickets.
-      executor.execute {
-        val next = queue.next() ?: return@execute
-        try {
-          next.task?.run()
-        } finally {
-          queue.finish(next)
-        }
-      }
-    } catch (e: RejectedExecutionException) {
-      queue.cancel(ticket)
-      throw IllegalStateException("Document is closed", e)
+    if (matrix == null) takeLateRender(pageIndex, widthPx)?.let { return it }
+    return queue.render(
+      pageIndex,
+      kind,
+      visible,
+      execute = executor::execute,
+      onAbandoned = { bitmap -> if (matrix == null) keepLateRender(pageIndex, widthPx, bitmap) },
+    ) {
+      val started = clock()
+      val bitmap = drawOnWorker(pageIndex, widthPx, heightPx, matrix)
+      val tookMs = clock() - started
+      // Page number, kind and time only: the log never carries book content or names.
+      Log.d(TAG, "page $pageIndex $kind visible=$visible ${widthPx}x$heightPx in $tookMs ms")
+      if (matrix == null && tookMs > HEAVY_PAGE_MS) queue.markHeavy()
+      bitmap
     }
-    try {
-      return result.await()
-    } catch (e: CancellationException) {
-      queue.cancel(ticket)
-      throw e
+  }
+
+  private val lateRenders = LinkedHashMap<Pair<Int, Int>, Bitmap>()
+
+  private fun takeLateRender(
+    pageIndex: Int,
+    widthPx: Int,
+  ): Bitmap? = synchronized(lateRenders) { lateRenders.remove(pageIndex to widthPx) }
+
+  private fun keepLateRender(
+    pageIndex: Int,
+    widthPx: Int,
+    bitmap: Bitmap,
+  ) {
+    if (closed.get()) return
+    synchronized(lateRenders) {
+      lateRenders[pageIndex to widthPx] = bitmap
+      // A few pictures at most: the ones a reader scrolling back and forth may ask for again.
+      while (lateRenders.size > MAX_LATE_RENDERS) lateRenders.remove(lateRenders.keys.first())
     }
   }
 
@@ -332,6 +334,7 @@ internal class AndroidPdfDocument(
    */
   override fun close() {
     if (!closed.compareAndSet(false, true)) return
+    synchronized(lateRenders) { lateRenders.clear() }
     executor.execute {
       runCatching { renderer.close() }
       runCatching { pfd.close() }

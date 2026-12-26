@@ -55,7 +55,9 @@ import java.io.RandomAccessFile
 import java.security.DigestInputStream
 import java.security.MessageDigest
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.roundToInt
 
 /**
@@ -95,6 +97,12 @@ class LibraryRepository(
   // Waits for covers and stores them; each job ends at its time limit even if the render goes on.
   private val coverJobs = SupervisorJob()
   private val coverScope = CoroutineScope(coverJobs + ioDispatcher)
+
+  // The latest cover started per book; a render of an older one is not stored.
+  private val coverGenerations = ConcurrentHashMap<String, Long>()
+
+  // Cover renders past their time limit whose native call has not returned yet.
+  private val stuckCovers = AtomicInteger()
 
   /** Serializes whole imports and orphan cleanup so cleanup never sees an import's uncommitted files. */
   private val storageLock = Mutex()
@@ -745,6 +753,10 @@ class LibraryRepository(
    * it in the book's row. The render owns [document] and closes it when its native call returns,
    * which may be after [coverTimeoutMs]; a picture that arrives late is dropped. Storing runs under
    * [storageLock], so [cleanupOrphans] never sees a cover written but not yet named in its row.
+   *
+   * Only the newest cover started for a book is stored, so an older render that returns last never
+   * overwrites a newer picture. While a render that missed its limit still runs, no new one starts:
+   * a page that never returns holds a thread and the file, and each further import would add one.
    */
   private fun startCover(
     bookId: String,
@@ -752,7 +764,25 @@ class LibraryRepository(
     target: File,
     setRow: Boolean,
   ) {
-    val render = importSteps.async { document.use { it.renderPage(0, COVER_WIDTH_PX) } }
+    if (stuckCovers.get() >= MAX_STUCK_COVERS) {
+      // The book keeps its placeholder, or its previous cover after a replace.
+      document.close()
+      Log.w(TAG, "Cover of $bookId skipped: an earlier cover render has not returned")
+      return
+    }
+    val generation = coverGenerations.merge(bookId, 1L, Long::plus)!!
+    // RUNNING, then STUCK once the limit passes, then DONE when the native call has returned.
+    val state = AtomicInteger(COVER_RUNNING)
+    val render =
+      importSteps.async {
+        document.use {
+          try {
+            it.renderPage(0, COVER_WIDTH_PX)
+          } finally {
+            if (state.getAndSet(COVER_DONE) == COVER_STUCK) stuckCovers.decrementAndGet()
+          }
+        }
+      }
     coverScope.launch {
       val bitmap =
         try {
@@ -762,10 +792,14 @@ class LibraryRepository(
         } catch (e: Throwable) {
           null
         }
-      // A picture that arrives after the limit is left to the garbage collector.
-      if (bitmap == null) return@launch
+      if (bitmap == null) {
+        if (state.compareAndSet(COVER_RUNNING, COVER_STUCK)) stuckCovers.incrementAndGet()
+        // A picture that arrives after the limit is left to the garbage collector.
+        return@launch
+      }
       try {
         storageLock.withLock {
+          if (coverGenerations[bookId] != generation) return@withLock
           if (!writeCover(bitmap, target)) return@withLock
           if (setRow && bookDao.setCover(bookId, target.name) == 0) target.delete()
         }
@@ -820,6 +854,12 @@ class LibraryRepository(
     private const val TAG = "LibraryRepository"
     private const val TMP_PREFIX = "tmp_"
     private const val COVER_SUFFIX = "_cover.png"
+
+    // At most this many cover renders may be stuck past their limit before new covers are skipped.
+    private const val MAX_STUCK_COVERS = 1
+    private const val COVER_RUNNING = 0
+    private const val COVER_STUCK = 1
+    private const val COVER_DONE = 2
     private const val PDF_MAGIC = "%PDF-"
     private const val HEAD_BYTES = 1024
     private const val BUFFER_BYTES = 64 * 1024
