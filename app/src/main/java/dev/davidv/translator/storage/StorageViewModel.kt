@@ -8,8 +8,8 @@ import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import dev.davidv.translator.TranslatorApplication
-import dev.davidv.translator.library.displayTitle
 import dev.davidv.translator.library.data.OkumaHaneDatabase
+import dev.davidv.translator.library.displayTitle
 import dev.davidv.translator.library.scan.session.ScanFiles
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
