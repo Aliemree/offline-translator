@@ -643,6 +643,31 @@ class ScanExporterTest {
     }
 
   @Test
+  fun typedOttomanTextSurvivesATurnAndReachesThePdf() =
+    runBlocking {
+      val id = ottomanSession(ScanKind.HANDWRITING, 1)
+      val printed = ScriptedRecognizer(emptyMap(), id = "ottoman-print")
+      val exporter = bothLanguages(ScriptedRecognizer(emptyMap()), printed)
+      exporter.export(id, auto(addToLibrary = false)).toList()
+      // The reader types the Rika page in review: a typed, reviewed recognition of its image.
+      val row = repo.pages(id).single()
+      val typed = ReviewText.typedPage("\u0628\u0631 \u0627\u06cc\u0643\u06cc", 60, 80, rightToLeft = true)!!
+      val name = ScanFiles.recognitionName(row.id, row.processedVersion)
+      repo.files.recognition(repo.session(id)!!, name).writeText(RecognizedPageJson.encode(typed))
+      repo.updatePage(row.id) {
+        it.copy(recognitionName = name, recognitionStatus = RecognitionStatus.DONE.name, reviewState = ReviewState.REVIEWED.name)
+      }
+
+      // The page is turned in the editor, which makes a new image of it.
+      repo.editPage(row.id) { it.copy(rotation = 1, processedName = null, processedVersion = it.processedVersion + 1) }!!
+      exporter.export(id, auto(addToLibrary = false)).toList()
+
+      assertEquals(listOf(PdfPageMode.HYBRID), engine.writers.last().pages.map { it.mode })
+      assertEquals(listOf("\u0628\u0631 \u0627\u06cc\u0643\u06cc"), layerWords())
+      assertEquals(ReviewState.REVIEWED.name, repo.pages(id).single().reviewState)
+    }
+
+  @Test
   fun ottomanHandwritingWithoutRikaIsImage() =
     runBlocking {
       val id = ottomanSession(ScanKind.HANDWRITING, 2)

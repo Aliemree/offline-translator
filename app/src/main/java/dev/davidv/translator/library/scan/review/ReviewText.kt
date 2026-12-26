@@ -2,6 +2,7 @@ package dev.davidv.translator.library.scan.review
 
 import dev.davidv.translator.library.scan.lexicon.LocalAccuracy
 import dev.davidv.translator.library.scan.lexicon.TurkishText
+import dev.davidv.translator.library.scan.session.ReviewState
 import uniffi.bindings.RecognizedLine
 import uniffi.bindings.RecognizedPage
 import uniffi.bindings.RecognizedWord
@@ -54,15 +55,9 @@ object ReviewText {
     if (width <= 0 || height <= 0) return null
     val rows = text.lines().map(::tokens).filter { it.isNotEmpty() }
     if (rows.isEmpty()) return null
-    val left = width * TYPED_MARGIN
-    val right = width * (1f - TYPED_MARGIN)
-    val top = height * TYPED_MARGIN
-    val pitch = minOf(height * (1f - 2 * TYPED_MARGIN) / rows.size, height * TYPED_ROW)
     val lines =
       rows.mapIndexed { i, words ->
-        val y = top + i * pitch
-        // A small gap between rows keeps the boxes of neighbouring lines apart.
-        val quad = rect(left, y, right, y + pitch * 0.8f)
+        val quad = row(i, rows.size, width, height)
         RecognizedLine(
           spread(quad, words, rightToLeft),
           if (rightToLeft) TextDirection.RTL else TextDirection.LTR,
@@ -73,6 +68,126 @@ object ReviewText {
       }
     return RecognizedPage(TYPED_RECOGNIZER, "1", width.toUInt(), height.toUInt(), lines)
   }
+
+  /**
+   * Row [index] of [count] rows of a typed page of [width] x [height] pixels: rows of equal height
+   * down the page inside a margin of [TYPED_MARGIN], each at most [TYPED_ROW] of the page high.
+   */
+  private fun row(
+    index: Int,
+    count: Int,
+    width: Int,
+    height: Int,
+  ): DocumentQuad {
+    val pitch = minOf(height * (1f - 2 * TYPED_MARGIN) / count, height * TYPED_ROW)
+    val y = height * TYPED_MARGIN + index * pitch
+    // A small gap between rows keeps the boxes of neighbouring lines apart.
+    return rect(width * TYPED_MARGIN, y, width * (1f - TYPED_MARGIN), y + pitch * 0.8f)
+  }
+
+  /**
+   * Whether [page] holds text the reader wrote, which no recognizer can give back: a typed page
+   * ([TYPED_RECOGNIZER]), a page with a word the reader wrote or changed ([USER_CONFIDENCE]), or a
+   * page whose [reviewState] says the reader reviewed it, fully or in part.
+   */
+  fun holdsUserText(
+    page: RecognizedPage,
+    reviewState: String,
+  ): Boolean =
+    page.recognizerId == TYPED_RECOGNIZER ||
+      reviewState == ReviewState.REVIEWED.name ||
+      reviewState == ReviewState.PARTIAL.name ||
+      page.lines.any { line -> line.words.any { it.confidence == USER_CONFIDENCE } }
+
+  /**
+   * [page] on its image turned by [quarters] clockwise quarter turns, the way the scanner turns a
+   * processed page: every box moves with the ink it covers and the page size follows the turn. A
+   * typed page is typed again on the turned size ([typedPage]), so its rows stay level.
+   */
+  fun turned(
+    page: RecognizedPage,
+    quarters: Int,
+  ): RecognizedPage {
+    val turns = quarters.mod(4)
+    if (turns == 0) return page
+    val w = page.width.toFloat()
+    val h = page.height.toFloat()
+    val (width, height) = if (turns % 2 == 1) page.height to page.width else page.width to page.height
+    if (page.recognizerId == TYPED_RECOGNIZER) {
+      retyped(page, width.toInt(), height.toInt())?.let { return it }
+    }
+    val point = { p: DocumentPoint ->
+      when (turns) {
+        1 -> DocumentPoint(h - p.y, p.x)
+        2 -> DocumentPoint(w - p.x, h - p.y)
+        else -> DocumentPoint(p.y, w - p.x)
+      }
+    }
+    return page.copy(width = width, height = height, lines = page.lines.map { it.mapped(point) })
+  }
+
+  /**
+   * [page] with its boxes stretched to a page of [width] x [height] pixels; the same page when the
+   * size is unchanged or not positive.
+   */
+  fun scaled(
+    page: RecognizedPage,
+    width: Int,
+    height: Int,
+  ): RecognizedPage {
+    if (width <= 0 || height <= 0 || page.width == 0u || page.height == 0u) return page
+    if (width.toUInt() == page.width && height.toUInt() == page.height) return page
+    val sx = width / page.width.toFloat()
+    val sy = height / page.height.toFloat()
+    return page.copy(
+      width = width.toUInt(),
+      height = height.toUInt(),
+      lines = page.lines.map { line -> line.mapped { DocumentPoint(it.x * sx, it.y * sy) } },
+    )
+  }
+
+  /**
+   * [page]'s text on a page of [width] x [height] pixels whose image no longer matches its boxes
+   * (another outline or photo): each line with words becomes a row laid out as on a typed page,
+   * and its words share the row in proportion to their letters. Every word keeps its text,
+   * confidence and level, so nothing the reader wrote or still has to check is lost; the boxes no
+   * longer follow the ink. A typed page is typed again on the new size.
+   */
+  fun laidOut(
+    page: RecognizedPage,
+    width: Int,
+    height: Int,
+  ): RecognizedPage {
+    if (width <= 0 || height <= 0) return page
+    if (page.recognizerId == TYPED_RECOGNIZER) retyped(page, width, height)?.let { return it }
+    val kept = page.lines.filter { it.words.isNotEmpty() }
+    val lines =
+      kept.mapIndexed { i, line ->
+        val quad = row(i, kept.size, width, height)
+        val laid = spread(quad, line.words.map { it.text }, line.direction == TextDirection.RTL)
+        line.copy(words = line.words.zip(laid) { word, box -> word.copy(quad = box.quad) }, quad = quad)
+      }
+    return page.copy(width = width.toUInt(), height = height.toUInt(), lines = lines)
+  }
+
+  /** Typed [page] typed again on a page of [width] x [height] pixels; null when it holds no word. */
+  private fun retyped(
+    page: RecognizedPage,
+    width: Int,
+    height: Int,
+  ): RecognizedPage? =
+    typedPage(
+      page.lines.joinToString("\n", transform = ::lineText),
+      width,
+      height,
+      rightToLeft = page.lines.firstOrNull()?.direction == TextDirection.RTL,
+    )?.copy(recognizerVersion = page.recognizerVersion)
+
+  private fun RecognizedLine.mapped(point: (DocumentPoint) -> DocumentPoint): RecognizedLine =
+    copy(quad = quad.mapped(point), words = words.map { it.copy(quad = it.quad.mapped(point)) })
+
+  private fun DocumentQuad.mapped(point: (DocumentPoint) -> DocumentPoint): DocumentQuad =
+    DocumentQuad(point(topLeft), point(topRight), point(bottomRight), point(bottomLeft))
 
   private fun rect(
     left: Float,

@@ -1,10 +1,12 @@
 package dev.davidv.translator.library.scan.review
 
+import dev.davidv.translator.library.scan.session.ReviewState
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import uniffi.bindings.RecognizedLine
+import uniffi.bindings.RecognizedPage
 import uniffi.bindings.RecognizedWord
 import uniffi.bindings.TextDirection
 import uniffi.bindings.WordLevel
@@ -263,5 +265,75 @@ class ReviewTextTest {
     assertFalse(ReviewText.looksLikeSameWord("gün", "çok"))
     assertFalse(ReviewText.looksLikeSameWord("Bu", "Bugün"))
     assertFalse(ReviewText.looksLikeSameWord("", "ev"))
+  }
+
+  /** [line] on a 500 x 200 page read by a recognizer. */
+  private val read = RecognizedPage("printed", "3", 500u, 200u, listOf(line))
+
+  @Test
+  fun quarterTurnsMoveEveryBoxWithTheImage() {
+    // A clockwise quarter turn: (x, y) on 500 x 200 goes to (200 - y, x) on 200 x 500.
+    val once = ReviewText.turned(read, 1)
+    assertEquals(200u, once.width)
+    assertEquals(500u, once.height)
+    assertEquals(DocumentPoint(150f, 100f), once.lines[0].words[0].quad.topLeft)
+    assertEquals(DocumentPoint(120f, 400f), once.lines[0].quad.bottomRight)
+    assertEquals(line.words.map { it.text to it.level }, once.lines[0].words.map { it.text to it.level })
+    // Half and three quarter turns.
+    assertEquals(DocumentPoint(400f, 150f), ReviewText.turned(read, 2).lines[0].words[0].quad.topLeft)
+    assertEquals(DocumentPoint(50f, 400f), ReviewText.turned(read, 3).lines[0].words[0].quad.topLeft)
+    // Four quarter turns, or none, give the page back.
+    assertEquals(read, ReviewText.turned(ReviewText.turned(read, 3), 1))
+    assertEquals(read, ReviewText.turned(read, 0))
+  }
+
+  @Test
+  fun turnedTypedPageIsTypedAgainOnTheTurnedSize() {
+    val typed = ReviewText.typedPage("\u0628\u0631 \u0627\u06cc\u0643\u06cc\n\u0627\u0648\u0686", 600, 800, rightToLeft = true)!!
+    val turned = ReviewText.turned(typed, 1)
+    assertEquals(ReviewText.typedPage("\u0628\u0631 \u0627\u06cc\u0643\u06cc\n\u0627\u0648\u0686", 800, 600, rightToLeft = true), turned)
+  }
+
+  @Test
+  fun laidOutPageKeepsEveryWordAndItsMarks() {
+    val second = line.copy(words = listOf(RecognizedWord("geldi", rect(0f, 0f, 1f, 1f), 1f, WordLevel.OK)))
+    val empty = line.copy(words = emptyList())
+    val laid = ReviewText.laidOut(read.copy(lines = listOf(line, empty, second)), 300, 400)
+    assertEquals(300u, laid.width)
+    assertEquals(400u, laid.height)
+    assertEquals("printed", laid.recognizerId)
+    // A line without words has nothing to keep; the others keep text, confidence and level.
+    assertEquals(
+      listOf(line.words, second.words).map { ws -> ws.map { Triple(it.text, it.confidence, it.level) } },
+      laid.lines.map { l -> l.words.map { Triple(it.text, it.confidence, it.level) } },
+    )
+    // The rows lie inside the page, one under the other.
+    val boxes = laid.lines.flatMap { l -> l.words.map { it.quad } + l.quad }
+    boxes.forEach { q ->
+      listOf(q.topLeft, q.topRight, q.bottomRight, q.bottomLeft).forEach {
+        assertTrue(it.x in 0f..300f && it.y in 0f..400f)
+      }
+    }
+    assertTrue(laid.lines[0].quad.bottomLeft.y < laid.lines[1].quad.topLeft.y)
+  }
+
+  @Test
+  fun scaledPageFollowsTheNewSize() {
+    val scaled = ReviewText.scaled(read, 1000, 100)
+    assertEquals(1000u, scaled.width)
+    assertEquals(100u, scaled.height)
+    assertEquals(DocumentPoint(200f, 25f), scaled.lines[0].words[0].quad.topLeft)
+    assertEquals(read, ReviewText.scaled(read, 500, 200))
+  }
+
+  @Test
+  fun userTextIsTypedCorrectedOrReviewedText() {
+    val typed = ReviewText.typedPage("ev", 10, 10, rightToLeft = false)!!
+    assertTrue(ReviewText.holdsUserText(typed, ReviewState.NOT_REVIEWED.name))
+    assertTrue(ReviewText.holdsUserText(read, ReviewState.REVIEWED.name))
+    assertTrue(ReviewText.holdsUserText(read, ReviewState.PARTIAL.name))
+    val corrected = ReviewText.applyLineEdit(line, "Bugün okula gittim")
+    assertTrue(ReviewText.holdsUserText(read.copy(lines = listOf(corrected)), ReviewState.NOT_REVIEWED.name))
+    assertFalse(ReviewText.holdsUserText(read, ReviewState.NOT_REVIEWED.name))
   }
 }

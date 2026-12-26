@@ -1,6 +1,7 @@
 package dev.davidv.translator.library.ottoman
 
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
@@ -14,6 +15,9 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasTestTag
@@ -35,14 +39,18 @@ import dev.davidv.translator.library.data.OkumaHaneDatabase
 import dev.davidv.translator.library.scan.capture.CameraGate
 import dev.davidv.translator.library.scan.capture.ScanCaptureScreen
 import dev.davidv.translator.library.scan.capture.ScanCaptureViewModel
+import dev.davidv.translator.library.scan.editor.PageEditorScreen
 import dev.davidv.translator.library.scan.export.ExportOptions
 import dev.davidv.translator.library.scan.export.ExportProgress
 import dev.davidv.translator.library.scan.export.PdfType
 import dev.davidv.translator.library.scan.lexicon.UserLexicon
+import dev.davidv.translator.library.scan.recognize.RecognizedPageJson
 import dev.davidv.translator.library.scan.recognize.ScanOriginMeta
 import dev.davidv.translator.library.scan.review.ReviewScreen
 import dev.davidv.translator.library.scan.review.ReviewViewModel
 import dev.davidv.translator.library.scan.session.AddPageResult
+import dev.davidv.translator.library.scan.session.ReviewState
+import dev.davidv.translator.library.scan.session.ScanFiles
 import dev.davidv.translator.library.scan.session.ScanKind
 import dev.davidv.translator.library.scan.session.ScanState
 import dev.davidv.translator.library.scan.testing.FakeScanEngine
@@ -418,6 +426,111 @@ class OttomanScanEndToEndTest {
         val dao = OkumaHaneDatabase.get(context).otaUserLexiconDao()
         dao.all().map { it.form }.filter { it !in wordsBefore }.forEach { dao.deleteWithoutReading(it) }
       }
+    }
+  }
+
+  @Test
+  fun typedOttomanTextStaysWhenThePageIsTurnedInTheEditor() {
+    val words = listOf("بو", "دفتر", "عثمانلیجه")
+    val sessionId =
+      runBlocking {
+        val created = repo.createSession(ScanKind.HANDWRITING, "Osmanlıca defter", language = AppLanguages.OTTOMAN)
+        sessions += created.id
+        val photo = pagePhoto("ota-handwriting-turn.jpg")
+        assertTrue(repo.addCapturedPage(created.id) { photo.copyTo(it, overwrite = true) } is AddPageResult.Added)
+        created.id
+      }
+    // A PDF that is not added to the library makes the processed page and leaves the scan a draft.
+    assertTrue(
+      app.scanExports.start(
+        sessionId,
+        ExportOptions("Osmanlıca defter", QualityPreset.BALANCED, keepOriginals = true, addToLibrary = false, pdfType = PdfType.AUTO),
+      ),
+    )
+    runBlocking {
+      withTimeout(
+        EXPORT_TIMEOUT_MS,
+      ) { app.scanExports.progress(sessionId).first { it is ExportProgress.Done || it is ExportProgress.Failed } }
+    }
+    compose.waitUntil(EXPORT_TIMEOUT_MS) { runBlocking { repo.session(sessionId) }?.state == ScanState.DRAFT.name }
+    app.scanExports.clear(sessionId)
+
+    var screen by mutableStateOf("review-1")
+    compose.setContent {
+      MaterialTheme {
+        if (screen == "editor") {
+          PageEditorScreen(sessionId = sessionId, onAddCapture = {}, onAddGallery = {}, onExport = null)
+        } else {
+          ReviewScreen(
+            sessionId = sessionId,
+            startPage = 0,
+            onBack = {},
+            viewModel = viewModel(key = "$screen-$sessionId", factory = ReviewViewModel.factory(sessionId, 0)),
+          )
+        }
+      }
+    }
+    compose.waitUntil(TIMEOUT_MS) { compose.onAllNodes(hasTestTag("review-type-field")).fetchSemanticsNodes().isNotEmpty() }
+    compose.onNodeWithTag("review-type-field").performTextInput(words.joinToString(" "))
+    compose.waitUntil(TIMEOUT_MS) { compose.onAllNodes(hasTestTag("review-type-save") and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
+    compose.onNodeWithTag("review-type-save").performClick()
+    compose.waitUntil(TIMEOUT_MS) { compose.onAllNodes(hasTestTag("review-word-0-0")).fetchSemanticsNodes().isNotEmpty() }
+    shot("30-typed-before-turn")
+    val typed = runBlocking { repo.pages(sessionId).single() }
+    assertEquals(ReviewState.REVIEWED.name, typed.reviewState)
+
+    // The reader turns the page a quarter in the editor; the scanner makes a new, turned image.
+    screen = "editor"
+    compose.waitUntil(TIMEOUT_MS) { compose.onAllNodes(hasTestTag("editor-rotate") and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
+    compose.onNodeWithTag("editor-rotate").performClick()
+    compose.waitUntil(EXPORT_TIMEOUT_MS) {
+      runBlocking { repo.page(typed.id) }!!.let { it.processedVersion > typed.processedVersion && it.processedName != null }
+    }
+    shot("31-editor-turned")
+    val turned = runBlocking { repo.page(typed.id) }!!
+    assertEquals(1, turned.rotation)
+    assertEquals(ScanFiles.recognitionName(turned.id, turned.processedVersion), turned.recognitionName)
+    assertEquals(ReviewState.REVIEWED.name, turned.reviewState)
+    // The typed rows lie on the turned image: the page is as large as the new image.
+    val session = runBlocking { repo.session(sessionId) }!!
+    val stored = RecognizedPageJson.decode(repo.files.recognition(session, turned.recognitionName!!).readText())
+    val image = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeFile(repo.files.processed(sessionId, turned.processedName!!).path, image)
+    assertEquals(image.outWidth to image.outHeight, stored.width.toInt() to stored.height.toInt())
+    assertEquals(words, stored.lines.flatMap { line -> line.words.map { it.text } })
+
+    // Review shows the typed words again, and the book's PDF carries them in reading order.
+    screen = "review-2"
+    compose.waitUntil(TIMEOUT_MS) { compose.onAllNodes(hasTestTag("review-word-0-0")).fetchSemanticsNodes().isNotEmpty() }
+    compose.onNodeWithText(words[0]).assertIsDisplayed()
+    shot("32-review-after-turn")
+    app.scanExports.clear(sessionId)
+    assertTrue(
+      app.scanExports.start(
+        sessionId,
+        ExportOptions("Osmanlıca defter", QualityPreset.BALANCED, keepOriginals = true, addToLibrary = true, pdfType = PdfType.AUTO),
+      ),
+    )
+    val end =
+      runBlocking {
+        withTimeout(
+          EXPORT_TIMEOUT_MS,
+        ) { app.scanExports.progress(sessionId).first { it is ExportProgress.Done || it is ExportProgress.Failed } }
+      }
+    assertTrue("export ended with $end", end is ExportProgress.Done)
+    val bookId = (end as ExportProgress.Done).result.bookId!!.also { books += it }
+    assertEquals(1, end.result.searchablePages)
+    val extracted =
+      runBlocking {
+        app.bookText
+          .pageTextSource(bookId)
+          .pageText(0, AppLanguages.OTTOMAN, HeavyWorkQueue.PRIORITY_VISIBLE_PAGE)
+      }.lines.joinToString(" ") { it.text }
+    var from = 0
+    for (word in words) {
+      val at = extracted.indexOf(word, from)
+      assertTrue("'$word' after $from in '$extracted'", at >= from)
+      from = at + word.length
     }
   }
 

@@ -12,6 +12,8 @@ import dev.davidv.translator.library.data.BookSettingsEntity
 import dev.davidv.translator.library.data.OkumaHaneDatabase
 import dev.davidv.translator.library.data.ScanPageEntity
 import dev.davidv.translator.library.scan.files.MetadataStripper
+import dev.davidv.translator.library.scan.recognize.RecognizedPageJson
+import dev.davidv.translator.library.scan.review.ReviewText
 import dev.davidv.translator.storage.TempFileJanitor
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -38,6 +40,13 @@ import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import uniffi.bindings.RecognizedLine
+import uniffi.bindings.RecognizedPage
+import uniffi.bindings.RecognizedWord
+import uniffi.bindings.TextDirection
+import uniffi.bindings.WordLevel
+import uniffi.translator_align.DocumentPoint
+import uniffi.translator_align.DocumentQuad
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -1031,6 +1040,135 @@ class ScanRepositoryTest {
       assertFalse(repo.setProcessed(started, late.name))
       assertNull(db.scanPageDao().get(started.id)!!.processedName)
       assertFalse(late.exists())
+    }
+
+  // ---- the reader's text across page edits -------------------------------------------------
+
+  /** Stores [text] as the recognition of [page]'s current image, with [review]. */
+  private suspend fun withText(
+    page: ScanPageEntity,
+    text: RecognizedPage,
+    review: ReviewState,
+  ): ScanPageEntity {
+    val session = repo.session(page.sessionId)!!
+    val name = ScanFiles.recognitionName(page.id, page.processedVersion)
+    repo.files.recognition(session, name).writeText(RecognizedPageJson.encode(text))
+    return repo.updatePage(page.id) {
+      it.copy(recognitionName = name, recognitionStatus = RecognitionStatus.DONE.name, reviewState = review.name)
+    }!!
+  }
+
+  private suspend fun storedText(row: ScanPageEntity): RecognizedPage =
+    RecognizedPageJson.decode(repo.files.recognition(repo.session(row.sessionId)!!, row.recognitionName!!).readText())
+
+  /** A recognized line "Bugün okla gittim" on a 40 x 30 page, read by [recognizer]. */
+  private fun readPage(recognizer: String = "printed"): RecognizedPage {
+    fun box(
+      left: Float,
+      right: Float,
+    ) = DocumentQuad(DocumentPoint(left, 5f), DocumentPoint(right, 5f), DocumentPoint(right, 12f), DocumentPoint(left, 12f))
+    val words =
+      listOf(
+        RecognizedWord("Bugün", box(2f, 12f), 0.9f, WordLevel.OK),
+        RecognizedWord("okla", box(14f, 22f), 0.5f, WordLevel.CHECK),
+        RecognizedWord("gittim", box(24f, 36f), 0.4f, WordLevel.CHECK),
+      )
+    return RecognizedPage(recognizer, "2", 40u, 30u, listOf(RecognizedLine(words, TextDirection.LTR, "latin", 0.6f, box(2f, 36f))))
+  }
+
+  private fun edited(change: (ScanPageEntity) -> ScanPageEntity): (ScanPageEntity) -> ScanPageEntity =
+    { change(it).copy(processedName = null, processedVersion = it.processedVersion + 1) }
+
+  @Test
+  fun typedTextFollowsAQuarterTurn() =
+    runBlocking {
+      val session = repo.createSession(ScanKind.HANDWRITING, "Defter", language = "ota")
+      val typed = ReviewText.typedPage("\u0628\u0631 \u0627\u06cc\u0643\u06cc\n\u0627\u0648\u0686", 40, 30, rightToLeft = true)!!
+      val page = withText(capture(session.id), typed, ReviewState.REVIEWED)
+      val before = repo.files.recognition(session, page.recognitionName!!)
+
+      val turned = repo.editPage(page.id, edited { it.copy(rotation = 1) })!!
+
+      assertEquals(ScanFiles.recognitionName(page.id, turned.processedVersion), turned.recognitionName)
+      assertEquals(RecognitionStatus.DONE.name, turned.recognitionStatus)
+      assertEquals(ReviewState.REVIEWED.name, turned.reviewState)
+      assertEquals(ReviewText.turned(typed, 1), storedText(turned))
+      assertFalse(before.exists())
+      // Three more turns bring the typed rows back to the first size.
+      var row = turned
+      repeat(3) { row = repo.editPage(page.id, edited { it.copy(rotation = (it.rotation + 1).mod(4)) })!! }
+      assertEquals(typed, storedText(row))
+    }
+
+  @Test
+  fun reviewedTextStaysOnAColourOrAdjustmentChange() =
+    runBlocking {
+      val session = repo.createSession(ScanKind.DOCUMENT, "Belge")
+      val page = withText(capture(session.id), readPage(), ReviewState.REVIEWED)
+
+      val coloured = repo.editPage(page.id, edited { it.copy(colorMode = "COLOR") })!!
+      val adjusted = repo.editPage(page.id, edited { it.copy(filterJson = "{\"brightness\":0.2}") })!!
+
+      assertEquals(ScanFiles.recognitionName(page.id, coloured.processedVersion), coloured.recognitionName)
+      assertEquals(ScanFiles.recognitionName(page.id, adjusted.processedVersion), adjusted.recognitionName)
+      assertEquals(ReviewState.REVIEWED.name, adjusted.reviewState)
+      // The page keeps its size and its ink, so every box stays where it was.
+      assertEquals(readPage(), storedText(adjusted))
+      assertEquals(listOf(adjusted.originalName, adjusted.recognitionName!!).sorted(), sessionFiles(session.id))
+    }
+
+  @Test
+  fun correctedHandwritingOnANewOutlineKeepsItsTextAndFitsTheNewImage() =
+    runBlocking {
+      val session = repo.createSession(ScanKind.HANDWRITING, "Mektup")
+      val read = readPage("handwriting")
+      val corrected = read.copy(lines = listOf(ReviewText.applyLineEdit(read.lines[0], "Bugün okula gittim")))
+      val page = withText(capture(session.id), corrected, ReviewState.NOT_REVIEWED)
+
+      val cropped = repo.editPage(page.id, edited { it.copy(quadJson = "[[1,1],[39,1],[39,29],[1,29]]") })!!
+
+      // The boxes no longer follow the ink; the words, their marks and the correction stay.
+      val laid = ReviewText.laidOut(corrected, 40, 30)
+      assertEquals(laid, storedText(cropped))
+      assertEquals(listOf("Bugün", "okula", "gittim"), storedText(cropped).lines.single().words.map { it.text })
+      assertEquals(ReviewState.NOT_REVIEWED.name, cropped.reviewState)
+
+      // The new processed image is 80 x 50: the text is stretched onto it.
+      val name = ScanFiles.processedName(page.id, cropped.processedVersion, "jpg")
+      repo.files.processed(session.id, name).writeBytes(encoded(80, 50))
+      assertTrue(repo.setProcessed(cropped, name))
+      val fitted = storedText(repo.page(page.id)!!)
+      assertEquals(ReviewText.scaled(laid, 80, 50), fitted)
+      assertEquals(80u to 50u, fitted.width to fitted.height)
+    }
+
+  @Test
+  fun retakenPhotoKeepsTypedText() =
+    runBlocking {
+      val session = repo.createSession(ScanKind.HANDWRITING, "Defter", language = "ota")
+      val typed = ReviewText.typedPage("\u0628\u0631", 40, 30, rightToLeft = true)!!
+      val page = withText(capture(session.id), typed, ReviewState.REVIEWED)
+
+      val retaken = (repo.replaceOriginal(page.id) { it.writeBytes(encoded(60, 40)) } as AddPageResult.Added).page
+
+      assertEquals(ScanFiles.recognitionName(page.id, retaken.processedVersion), retaken.recognitionName)
+      assertEquals(ReviewState.REVIEWED.name, retaken.reviewState)
+      assertEquals(typed, storedText(retaken))
+    }
+
+  @Test
+  fun unreviewedTextGoesWithItsImage() =
+    runBlocking {
+      val session = repo.createSession(ScanKind.DOCUMENT, "Belge")
+      val page = withText(capture(session.id), readPage(), ReviewState.NOT_REVIEWED)
+      val before = repo.files.recognition(session, page.recognitionName!!)
+
+      val turned = repo.editPage(page.id, edited { it.copy(rotation = 1) })!!
+
+      // The recognizer reads the turned page again; nothing the reader wrote is lost.
+      assertNull(turned.recognitionName)
+      assertEquals(RecognitionStatus.NONE.name, turned.recognitionStatus)
+      assertFalse(before.exists())
     }
 
   @Test

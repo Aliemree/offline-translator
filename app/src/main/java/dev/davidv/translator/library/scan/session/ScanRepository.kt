@@ -1,6 +1,7 @@
 package dev.davidv.translator.library.scan.session
 
 import android.database.sqlite.SQLiteFullException
+import android.graphics.BitmapFactory
 import android.system.ErrnoException
 import android.system.OsConstants
 import android.util.Log
@@ -14,6 +15,8 @@ import dev.davidv.translator.library.ottoman.AppLanguages
 import dev.davidv.translator.library.scan.files.MetadataStripper
 import dev.davidv.translator.library.scan.files.RejectReason
 import dev.davidv.translator.library.scan.files.StripResult
+import dev.davidv.translator.library.scan.recognize.RecognizedPageJson
+import dev.davidv.translator.library.scan.review.ReviewText
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
@@ -29,6 +32,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import uniffi.bindings.QualityPreset
+import uniffi.bindings.RecognizedPage
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
@@ -262,6 +266,12 @@ class ScanRepository(
    * A processed or recognition file that the row stops naming is deleted. Returns the stored row,
    * or null when the page does not exist or [edit] returned null.
    *
+   * An edit that gives the page a new image (a new `processedVersion`) drops a recognizer's text,
+   * which is read again from the new image, but keeps text the reader wrote
+   * ([ReviewText.holdsUserText]): it is turned with the page, laid out anew after a new outline,
+   * and fitted to the new image once [setProcessed] records it. When that text cannot be written
+   * the edit throws and the page is left as it was.
+   *
    * A result computed from an earlier copy of the row (a processed page) goes through
    * [setProcessed] instead, which checks that the copy is still current.
    */
@@ -295,16 +305,19 @@ class ScanRepository(
           edited.position == current.position &&
           edited.originalName == current.originalName,
       ) { "Page id, session, position and original cannot be edited" }
-      // Recognized words carry boxes on the processed image; a new image (another turn, crop or
-      // filter keeps the page size) makes them wrong, so they go with the image they were read from.
-      val updated =
-        if (edited.processedVersion != current.processedVersion && edited.recognitionName == current.recognitionName) {
-          edited.withoutRecognition()
-        } else {
-          edited
-        }
-      withContext(NonCancellable) { commitEdit(current, updated) }
-      updated
+      // Recognized words carry boxes on the processed image, so a new image makes them wrong: a
+      // recognizer's text goes with the image it was read from and is read again. Text the reader
+      // wrote moves to the new image instead (carried), since nothing could give it back.
+      withContext(NonCancellable) {
+        val updated =
+          if (edited.processedVersion != current.processedVersion && edited.recognitionName == current.recognitionName) {
+            carried(current, edited, outlineChanged = edited.quadJson != current.quadJson) ?: edited.withoutRecognition()
+          } else {
+            edited
+          }
+        commitCarried(current, updated) { commitEdit(current, updated) }
+        updated
+      }
     }
 
   /**
@@ -341,7 +354,8 @@ class ScanRepository(
    * stored row still has from's original and processed version, that is when no photo was
    * replaced and no setting changed since processing started. Every other field keeps its stored
    * value. Returns false and deletes the file [processedName] when the result is out of date or
-   * the page is gone; the processed image it replaces is deleted.
+   * the page is gone; the processed image it replaces is deleted. Text the reader wrote that an
+   * edit carried to this image is stretched to the image's size.
    *
    * Each processing run writes to a name of its own ([ScanFiles.processedName] with the version
    * of [from]), because an out-of-date run still finishes writing its file. A late result that
@@ -360,7 +374,9 @@ class ScanRepository(
           }
           false
         } else {
-          commitEdit(current, current.copy(processedName = processedName))
+          val updated = current.copy(processedName = processedName)
+          commitEdit(current, updated)
+          fitCarried(updated)
           true
         }
       }
@@ -403,8 +419,10 @@ class ScanRepository(
    * Replaces the photo of page [pageId], keeping its id and position. The old original stays
    * untouched until the new one is stored and the row points at it; then the old original and the
    * results made from it (processed page, recognized text) are deleted, and the outline, rotation
-   * and recognition are reset because they described the old photo. Only pages of a draft can be
-   * replaced; another session state throws [IllegalStateException].
+   * and recognition are reset because they described the old photo. Text the reader wrote on the
+   * page ([ReviewText.holdsUserText]) stays, laid out anew over the new photo, with its review
+   * state. Only pages of a draft can be replaced; another session state throws
+   * [IllegalStateException].
    */
   suspend fun replaceOriginal(
     pageId: String,
@@ -420,7 +438,7 @@ class ScanRepository(
             is Stored.Done -> result
             is Stored.Failed -> return@withContext result.result
           }
-        val updated =
+        val retaken =
           page.copy(
             originalName = stored.name,
             quadJson = null,
@@ -428,12 +446,17 @@ class ScanRepository(
             rotation = 0,
             processedName = null,
             processedVersion = page.processedVersion + 1,
-            recognitionName = null,
-            recognitionStatus = RecognitionStatus.NONE.name,
-            reviewState = ReviewState.NOT_REVIEWED.name,
           )
+        // The reader's text of the page stays with it, laid out anew over the new photo.
+        val updated =
+          try {
+            carried(page, retaken, outlineChanged = true) ?: retaken.withoutRecognition()
+          } catch (e: IOException) {
+            withContext(ioDispatcher) { files.original(session, stored.name).delete() }
+            return@withContext storageFailure(e)
+          }
         try {
-          pageDao.update(updated)
+          commitCarried(page, updated) { pageDao.update(updated) }
         } catch (e: Throwable) {
           // The new file goes only when the row did not take it.
           if (pageDao.get(pageId)?.originalName != stored.name) withContext(ioDispatcher) { files.original(session, stored.name).delete() }
@@ -837,6 +860,104 @@ class ScanRepository(
     }
     sessionDao.touch(session.id, clock())
     return page
+  }
+
+  /**
+   * [edited], a new image of [current], with the text the reader wrote on [current] carried over:
+   * null when [current] has no such text ([ReviewText.holdsUserText]) or it cannot be read. The
+   * text is written as the recognition of edited's image, turned with the page
+   * ([ReviewText.turned]); after a new outline or photo ([outlineChanged]) its boxes cannot follow
+   * the ink, so it is laid out anew ([ReviewText.laidOut]). The recognition status and review
+   * state stay. [fitCarried] stretches the text onto the new image once it exists. A failed write
+   * throws, so the edit is refused rather than the text lost. Call under [storageLock].
+   */
+  private suspend fun carried(
+    current: ScanPageEntity,
+    edited: ScanPageEntity,
+    outlineChanged: Boolean,
+  ): ScanPageEntity? {
+    val name = current.recognitionName ?: return null
+    if (current.recognitionStatus != RecognitionStatus.DONE.name) return null
+    val session = sessionDao.get(current.sessionId) ?: return null
+    val text = withContext(ioDispatcher) { readRecognition(files.recognition(session, name)) } ?: return null
+    if (!ReviewText.holdsUserText(text, current.reviewState)) return null
+    val turned = ReviewText.turned(text, edited.rotation - current.rotation)
+    val moved = if (outlineChanged) ReviewText.laidOut(turned, turned.width.toInt(), turned.height.toInt()) else turned
+    val target = ScanFiles.recognitionName(edited.id, edited.processedVersion)
+    withContext(ioDispatcher) { writeAtomically(files.recognition(session, target), RecognizedPageJson.encode(moved)) }
+    return edited.copy(recognitionName = target, recognitionStatus = current.recognitionStatus, reviewState = current.reviewState)
+  }
+
+  /**
+   * Runs [commit] for [updated], and deletes the recognition [carried] wrote for it when [commit]
+   * fails, so no file is left that no row names.
+   */
+  private suspend fun commitCarried(
+    current: ScanPageEntity,
+    updated: ScanPageEntity,
+    commit: suspend () -> Unit,
+  ) {
+    try {
+      commit()
+    } catch (e: Throwable) {
+      val written = updated.recognitionName?.takeIf { it != current.recognitionName }
+      if (written != null && pageDao.get(updated.id)?.recognitionName != written) {
+        sessionDao.get(updated.sessionId)?.let { session -> withContext(ioDispatcher) { files.recognition(session, written).delete() } }
+      }
+      throw e
+    }
+  }
+
+  /**
+   * Stretches the current recognition of [row] onto its processed image when their sizes differ:
+   * text carried from an earlier image ([carried]) gets the size of the image made for it. A
+   * failed write leaves the text as it was; the text is kept either way.
+   */
+  private suspend fun fitCarried(row: ScanPageEntity) {
+    if (!ScanFiles.hasCurrentRecognition(row)) return
+    val processed = row.processedName ?: return
+    val session = sessionDao.get(row.sessionId) ?: return
+    withContext(ioDispatcher) {
+      val file = files.recognition(session, row.recognitionName!!)
+      val text = readRecognition(file) ?: return@withContext
+      val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+      BitmapFactory.decodeFile(files.processed(session.id, processed).path, options)
+      val width = options.outWidth
+      val height = options.outHeight
+      if (width <= 0 || height <= 0 || (text.width == width.toUInt() && text.height == height.toUInt())) return@withContext
+      try {
+        writeAtomically(file, RecognizedPageJson.encode(ReviewText.scaled(text, width, height)))
+      } catch (e: IOException) {
+        Log.w(TAG, "Carried text not fitted to the new page: ${e.javaClass.simpleName}")
+      }
+    }
+  }
+
+  /** The recognition in [file], or null when it is missing or unreadable. */
+  private fun readRecognition(file: File): RecognizedPage? =
+    try {
+      if (file.isFile) RecognizedPageJson.decode(file.readText()) else null
+    } catch (e: IOException) {
+      null
+    } catch (e: IllegalArgumentException) {
+      null
+    }
+
+  /** Writes [text] to [file] through a synced `.part` file, so [file] is whole or absent. */
+  private fun writeAtomically(
+    file: File,
+    text: String,
+  ) {
+    val part = File(file.path + ScanFiles.PART_SUFFIX)
+    try {
+      FileOutputStream(part).use { out ->
+        out.write(text.toByteArray(Charsets.UTF_8))
+        out.fd.sync()
+      }
+      if (!part.renameTo(file)) throw IOException("cannot move recognition into place")
+    } finally {
+      if (part.exists()) part.delete()
+    }
   }
 
   private fun ScanPageEntity.withoutRecognition(): ScanPageEntity =
