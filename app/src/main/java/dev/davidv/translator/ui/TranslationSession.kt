@@ -197,6 +197,16 @@ class TranslationSession(
       }.stateIn(scope, SharingStarted.Eagerly, null)
 
   init {
+    // Turning detection off in Settings ends automatic source choice at once: the chip shows the
+    // fixed source language and no earlier detection stays on screen.
+    scope.launch {
+      settingsManager.settings.map { it.disableCLD }.distinctUntilChanged().collect { disabled ->
+        if (disabled) {
+          _isAutoSource.value = false
+          detection.value = null
+        }
+      }
+    }
     scope.launch {
       languageStateManager.languageState.collect { availability ->
         val previous = _selection.value
