@@ -109,11 +109,15 @@ class CatalogRepository private constructor(
     )
 
   companion object {
+    /**
+     * Opens the catalog session. Superseded files are not removed here, so opening at start-up
+     * reads only the index; [deleteSupersededFiles] removes them off the main thread.
+     */
     fun open(
       context: Context,
       filePathManager: FilePathManager,
     ): CatalogRepository {
-      val index = readIndex(context, filePathManager)
+      val index = loadIndex(context, filePathManager)
       val handle = CatalogHandle.open(index.bundledJson, index.diskJson, index.baseDir)
       return CatalogRepository(context, filePathManager, handle)
     }
@@ -122,6 +126,11 @@ class CatalogRepository private constructor(
       context: Context,
       filePathManager: FilePathManager,
     ): CatalogIndex {
+      deleteSuperseded(filePathManager)
+      return loadIndex(context, filePathManager)
+    }
+
+    private fun deleteSuperseded(filePathManager: FilePathManager) {
       val baseDir = filePathManager.currentBaseDir()
       // Older catalog formats served under earlier filenames stay served for old
       // app versions, but their on-disk copies are stale once this build moves to
@@ -134,7 +143,6 @@ class CatalogRepository private constructor(
       // The kokoro ONNX engine is gone (dropped from v5, unloadable under MNN). Its
       // 92 MB core blob is no longer in any pack, so reclaim it directly here.
       File(baseDir, "bin/kokoro/kokoro-v1.0.int8.onnx").delete()
-      return loadIndex(context, filePathManager)
     }
 
     private fun loadIndex(
@@ -155,6 +163,9 @@ class CatalogRepository private constructor(
         null
       }
   }
+
+  /** Removes index copies of older formats and engine files no pack uses any more; touches the disk. */
+  fun deleteSupersededFiles() = deleteSuperseded(filePathManager)
 
   fun reloadIndex() =
     publishAfter {

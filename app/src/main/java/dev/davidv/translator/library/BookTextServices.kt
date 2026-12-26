@@ -1,6 +1,7 @@
 package dev.davidv.translator.library
 
 import android.database.sqlite.SQLiteException
+import android.os.SystemClock
 import android.util.Log
 import dev.davidv.translator.library.data.BookEntity
 import dev.davidv.translator.library.data.BookOrigin
@@ -275,7 +276,8 @@ class BookTextServices(
 
   /**
    * The source language of [bookId], see [BookLanguageResolver]. Pages are sampled at prefetch
-   * priority, so working out a book's language never delays the page on screen.
+   * priority, so working out a book's language never delays the page on screen; a scanned book is
+   * sampled from its stored reading position, the page the reader opens on.
    *
    * @throws dev.davidv.translator.library.text.MissingPackException when the book needs OCR to be
    *   read and no OCR engine is installed.
@@ -287,7 +289,19 @@ class BookTextServices(
         val resolved =
           languages.get(bookId) {
             val book = library.book(bookId) ?: throw PageExtractionException("book $bookId is not in the library")
-            languageResolver(bookId).resolve(bookId, book.pageCount)
+            val started = SystemClock.elapsedRealtime()
+            // The reader opens at the stored position, so that page is the one on screen; an
+            // unreadable position only costs the order of the samples.
+            val visiblePage =
+              try {
+                library.position(bookId)?.pageIndex ?: 0
+              } catch (e: SQLiteException) {
+                0
+              }
+            languageResolver(bookId).resolve(bookId, book.pageCount, visiblePage).also { language ->
+              // Time and outcome only, for the start-up measurements; never the book's text or title.
+              Log.d(TAG, "Book language ready in ${SystemClock.elapsedRealtime() - started} ms, known=${language.code != null}")
+            }
           }
         // With no catalog languages yet (the catalog is still loading) every detection is left
         // out, so an unknown result then says nothing about the book and is not kept.

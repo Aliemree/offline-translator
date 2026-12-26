@@ -2,6 +2,7 @@ package dev.davidv.translator.library.text
 
 import android.database.sqlite.SQLiteException
 import android.graphics.Bitmap
+import android.os.SystemClock
 import android.util.Log
 import dev.davidv.translator.library.OCR_TIMEOUT_MS
 import dev.davidv.translator.library.OpenGuard
@@ -634,11 +635,14 @@ class PageTextSource(
     val (lines, bitmapSize) =
       queue.run(extraction.priority) {
         markStarted(extraction)
+        val started = SystemClock.elapsedRealtime()
         val bitmap = render(pageIndex, size.width)
         try {
           engine.watchedOcrLines(bitmap, AppLanguages.ocrLanguage(language), models, nativeCall()) to PixelSize(bitmap.width, bitmap.height)
         } finally {
           bitmap.recycle()
+          // Page number and time only, for the start-up measurements; never the recognized text.
+          Log.d(TAG, "Page $pageIndex: OCR in ${SystemClock.elapsedRealtime() - started} ms")
         }
       }
     val rtl = TextNormalizer.isRtl(lines.joinToString(" ") { it.text })

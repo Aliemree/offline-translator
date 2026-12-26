@@ -59,3 +59,10 @@ const val HEAVY_PAGE_MS = 2_000L
 
 /** Width of the quick first picture of a page, as a fraction of its full width. */
 const val LOW_RES_FRACTION = 0.25f
+
+/**
+ * Time after a document opens during which text recognition waits for the reader's first picture
+ * of it. The renderer draws one page at a time, so a page drawn for OCR first would hold the page
+ * on screen back; with no reader (narration alone) recognition starts once this time is up.
+ */
+const val FIRST_PICTURE_WAIT_MS = 1_000L

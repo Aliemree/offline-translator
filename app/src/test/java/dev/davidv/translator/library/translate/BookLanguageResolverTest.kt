@@ -369,7 +369,9 @@ class BookLanguageResolverTest {
       resolver().resolve(BOOK, 100)
 
       // The first 40 pages hold no text, so only the fixed fallback pages are read beyond them.
-      assertEquals((0 until 40).toList() + listOf(50), pageCalls.map { it.first }.distinct())
+      assertEquals((0 until 40).toList() + listOf(50), pageCalls.map { it.first }.distinct().sorted())
+      // A page is read once, whether the scanned-book probe or the front scan reached it first.
+      assertEquals(pageCalls.map { it.first }.distinct(), pageCalls.map { it.first })
     }
 
   @Test
@@ -425,11 +427,31 @@ class BookLanguageResolverTest {
       for (i in 0 until 100) ocr(i, "en")
 
       assertEquals(BookLanguage("en", true), resolver().resolve(BOOK, 100))
-      val indices = pageCalls.map { it.first }
-      assertTrue(indices.containsAll(listOf(20, 33, 50)))
-      // Two OCR pages at the front mark the book as scanned; only the fixed samples follow.
-      assertEquals(listOf(0, 1, 20, 33, 50), indices)
+      // The visible page and two body pages need OCR and none has a text layer: they alone vote.
+      assertEquals(listOf(0, 33, 50), pageCalls.map { it.first })
       assertTrue(pageCalls.all { it.second == null })
+    }
+
+  @Test
+  fun scannedBookSamplesTheVisiblePageFirst() =
+    runTest {
+      insertBook(100)
+      for (i in 0 until 100) ocr(i, "en")
+
+      assertEquals(BookLanguage("en", true), resolver().resolve(BOOK, 100, visiblePage = 70))
+      assertEquals(listOf(70, 33, 50), pageCalls.map { it.first })
+    }
+
+  @Test
+  fun scannedPagesBesideATextLayerFallBackToTextSampling() =
+    runTest {
+      insertBook(100)
+      ocr(0, "en")
+      for (i in 1 until 100) text(i, "tr")
+
+      assertEquals(BookLanguage("tr", false), resolver().resolve(BOOK, 100))
+      // A probed page is read once, even when the front scan reaches it again.
+      assertEquals(pageCalls.map { it.first }.distinct(), pageCalls.map { it.first })
     }
 
   @Test
@@ -505,7 +527,7 @@ class BookLanguageResolverTest {
 
       assertEquals(BookLanguage(null, false), resolver().resolve(BOOK, 100))
       // Pages that needed OCR mark the book as scanned even when OCR could not read them.
-      assertEquals(listOf(0, 1, 20, 33, 50), pageCalls.map { it.first })
+      assertEquals(listOf(0, 33, 50), pageCalls.map { it.first })
       assertNull(dao.get(BOOK))
     }
 

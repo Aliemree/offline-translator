@@ -189,6 +189,9 @@ internal class AndroidPdfDocument(
   /** The render order of this document; exposed for the reader's heavy-page state and tests. */
   val queue = RenderQueue()
 
+  // Text recognition of a newly opened book waits for the reader's first picture, see FirstPictureGate.
+  private val firstPicture = FirstPictureGate(clock)
+
   override val pageCount: Int = pageSizes.size
 
   override suspend fun renderPage(
@@ -252,7 +255,22 @@ internal class AndroidPdfDocument(
     // Text recognition and other background readers neither keep nor take the reader's pictures.
     val forReader = matrix == null && (kind != RenderKind.FULL_BASE || visible)
     if (forReader) takeLateRender(pageIndex, widthPx)?.let { return it }
-    return queue.render(
+    if (matrix == null && !forReader) firstPicture.awaitFirstPicture()
+    val bitmap = queueRender(pageIndex, widthPx, heightPx, matrix, kind, visible, forReader)
+    if (matrix == null && visible) firstPicture.pictureShown()
+    return bitmap
+  }
+
+  private suspend fun queueRender(
+    pageIndex: Int,
+    widthPx: Int,
+    heightPx: Int,
+    matrix: Matrix?,
+    kind: RenderKind,
+    visible: Boolean,
+    forReader: Boolean,
+  ): Bitmap =
+    queue.render(
       pageIndex,
       kind,
       visible,
@@ -270,7 +288,6 @@ internal class AndroidPdfDocument(
         bitmap
       }
     }
-  }
 
   /**
    * A late picture for a reader's whole-page request that reached the document's thread: the same page and

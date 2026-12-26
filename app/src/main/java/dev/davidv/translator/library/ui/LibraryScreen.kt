@@ -56,7 +56,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -817,10 +816,11 @@ private fun BookActions(
 /**
  * Shows the cover, or a placeholder icon when there is none or it cannot be decoded.
  *
- * Decoding runs on [Dispatchers.IO] and is keyed on the file's path and modification time, so a
- * replaced cover reloads. Each visible item holds its own bitmap; items that scroll away drop it,
- * which bounds memory without a shared cache. The bitmap is decoded no wider than twice the
- * available width in pixels.
+ * The file's modification time is read and the picture decoded on [Dispatchers.IO], never on the
+ * main thread. Every composition with a new [file] object (each library update builds one) checks
+ * the time again and decodes only when it changed, so a cover replaced in place reloads. Each
+ * visible item holds its own bitmap; items that scroll away drop it, which bounds memory without a
+ * shared cache. The bitmap is decoded no wider than twice the available width in pixels.
  */
 @Composable
 internal fun Cover(
@@ -830,8 +830,16 @@ internal fun Cover(
   BoxWithConstraints(modifier, contentAlignment = Alignment.Center) {
     val density = LocalDensity.current
     val targetWidthPx = with(density) { (if (maxWidth == Dp.Infinity) LIST_COVER_WIDTH else maxWidth).roundToPx() }
-    val bitmap by produceState<Bitmap?>(null, file?.path, file?.lastModified(), targetWidthPx) {
-      value = file?.let { withContext(Dispatchers.IO) { decodeCover(it, targetWidthPx) } }
+    var bitmap by remember(file?.path, targetWidthPx) { mutableStateOf<Bitmap?>(null) }
+    val decodedStamp = remember(file?.path, targetWidthPx) { longArrayOf(NO_COVER_STAMP) }
+    // Keyed on the object, not the path: File compares by path, so a new object of the same file
+    // would not run the check again.
+    LaunchedEffect(IdentityKey(file), targetWidthPx) {
+      if (file == null) return@LaunchedEffect
+      val stamp = withContext(Dispatchers.IO) { file.lastModified() }
+      if (stamp == decodedStamp[0]) return@LaunchedEffect
+      bitmap = withContext(Dispatchers.IO) { decodeCover(file, targetWidthPx) }
+      decodedStamp[0] = stamp
     }
     val decoded = bitmap
     if (decoded != null) {
@@ -840,6 +848,17 @@ internal fun Cover(
       Icon(painterResource(R.drawable.chrome_reader_mode), contentDescription = null, modifier = Modifier.size(32.dp))
     }
   }
+}
+
+private const val NO_COVER_STAMP = Long.MIN_VALUE
+
+/** A key equal only to itself, so an effect keyed on it runs again for every new object it wraps. */
+private class IdentityKey(
+  val value: Any?,
+) {
+  override fun equals(other: Any?): Boolean = other is IdentityKey && other.value === value
+
+  override fun hashCode(): Int = System.identityHashCode(value)
 }
 
 /** Decodes [file] with a power-of-two sample size so the result is at most twice [targetWidthPx] wide. */

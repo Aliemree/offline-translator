@@ -25,6 +25,7 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.os.Build
 import android.os.Debug
+import android.os.SystemClock
 import android.os.UserManager
 import android.util.Log
 import androidx.annotation.RequiresApi
@@ -374,6 +375,7 @@ class TranslatorApplication :
 
   override fun onCreate() {
     super.onCreate()
+    MainThreadPolicy.installIfDebuggable(this)
     installIsrgRootOnLegacyAndroid(this)
 
     // The assistant VoiceInteractionService is directBootAware, so the system starts
@@ -533,17 +535,28 @@ class TranslatorApplication :
     initializeServices()
   }
 
-  private fun initializeServices() {
+  /**
+   * Builds every service. Each reads the settings and the catalog synchronously, and the stores
+   * check their directories and small preference files, so disk reads are allowed here (see
+   * [MainThreadPolicy.allowStartupReads]); disk writes and network access are still reported.
+   */
+  private fun initializeServices() = MainThreadPolicy.allowStartupReads { buildServices() }
+
+  private fun buildServices() {
     if (servicesInitialized) {
       return
     }
     servicesInitialized = true
     Log.d("TranslatorApplication", "Initializing application services")
 
+    // Superseded catalog files are removed in the background, so opening the catalog only reads.
+    val started = SystemClock.elapsedRealtime()
     settingsManager = SettingsManager(this)
     filePathManager = FilePathManager(this, settingsManager.settings)
     TranslationWorkers.limitFor(totalMemBytes())
     catalogRepository = CatalogRepository.open(this, filePathManager)
+    Log.d("TranslatorApplication", "Settings and catalog ready in ${SystemClock.elapsedRealtime() - started} ms")
+    appScope.launch(Dispatchers.IO) { catalogRepository.deleteSupersededFiles() }
     launchAppEffects(appScope, this, settingsManager, catalogRepository)
     // The language manager shows the word list row at once when it opens. Only the file is checked
     // here: the list is read when a lookup or the language manager needs it, not on every start.

@@ -11,6 +11,7 @@ import dev.davidv.translator.library.text.MissingPackKind
 import dev.davidv.translator.library.text.PageExtractionException
 import dev.davidv.translator.library.text.PageOrigin
 import dev.davidv.translator.library.text.PageText
+import dev.davidv.translator.library.text.samplePages
 
 /** Every book is translated into Turkish; a Turkish book is never sent to the translator. */
 const val TARGET_LANGUAGE_CODE = "tr"
@@ -40,9 +41,12 @@ data class BookLanguage(
  * when any page was detected as Turkish. Codes are kept in the form of [catalog]; a language the
  * catalog does not list counts as undetected.
  *
- * Front pages that need OCR while none has a text layer mark a scanned book, whether OCR reads
- * them or not (no OCR pack, a script OCR cannot read); the front scan then stops, so OCR runs on a
- * handful of pages only. [pageText] should read pages at
+ * A scanned book is told first: the pages of [samplePages] are read, the visible page first. When
+ * none of them has a text layer and at least one needed OCR (read or not: no OCR pack, a script OCR
+ * cannot read), the book counts as scanned and those pages alone vote, so OCR runs on at most
+ * [MAX_SCANNED_PAGES] pages. A text layer on any of them sends the book through the front and body
+ * votes above; pages already read are not read again. Front pages that need OCR while none has a
+ * text layer also end the front scan. [pageText] should read pages at
  * [HeavyWorkQueue.PRIORITY_PREFETCH], so sampling never delays the page on screen.
  */
 class BookLanguageResolver(
@@ -58,15 +62,18 @@ class BookLanguageResolver(
    * the Ottoman rules leave most Persian and Arabic pages undecided, so one long page they label
    * Ottoman must not fix the language of a Persian book.
    *
+   * [visiblePage] is the page the reader shows, sampled first in a scanned book.
+   *
    * @throws MissingPackException when no sampled page could be read because the book needs OCR
    *   and no OCR engine is installed.
    */
   suspend fun resolve(
     bookId: String,
     pageCount: Int,
+    visiblePage: Int = 0,
   ): BookLanguage {
     stored(dao.get(bookId))?.let { return it }
-    val detection = detectBookLanguage(pageCount)
+    val detection = detectBookLanguage(pageCount, visiblePage)
     val code = detection.code ?: return stored(dao.get(bookId)) ?: BookLanguage(null, false)
     val language = BookLanguage(code, code != TARGET_LANGUAGE_CODE)
     val strongEnough = detection.pages >= MIN_STORED_PAGES || detection.letters >= MIN_STORED_LETTERS
@@ -111,18 +118,23 @@ class BookLanguageResolver(
     val winnerPages: Int,
   )
 
-  private suspend fun detectBookLanguage(pageCount: Int): Detection {
+  private suspend fun detectBookLanguage(
+    pageCount: Int,
+    visiblePage: Int,
+  ): Detection {
     val sampler = Sampler(catalog())
+    scannedBookLanguage(sampler, pageCount, visiblePage)?.let { return it }
     val front = Votes()
     val body = Votes()
+    val frontPages = HashSet<Int>()
     var textPages = 0
     var scannedPages = 0
     for (index in 0 until minOf(FRONT_PAGES, pageCount)) {
       if (front.done()) break
-      val unreadScansBefore = sampler.unreadScans
+      frontPages += index
       val page = sampler.read(index)
       when {
-        page == null -> if (sampler.unreadScans > unreadScansBefore) scannedPages++
+        page == null -> if (sampler.unreadScan(index)) scannedPages++
         page.origin == PageOrigin.TEXT -> textPages++
         page.origin == PageOrigin.OCR -> scannedPages++
       }
@@ -130,7 +142,7 @@ class BookLanguageResolver(
       if (textPages == 0 && scannedPages >= SCANNED_FRONT_PAGES) break
     }
     for (index in listOf(pageCount / 5, pageCount / 3, pageCount / 2).distinct()) {
-      if (index !in 0 until pageCount || index in sampler.sampled) continue
+      if (index !in 0 until pageCount || index in frontPages) continue
       sampler.read(index)?.let { sampler.vote(it, body) }
     }
     if (sampler.detections == 0) sampler.missingPack?.let { throw it }
@@ -141,48 +153,93 @@ class BookLanguageResolver(
         body.isEmpty() -> front.winner()
         else -> front.winner()?.takeIf { it == body.winner() }
       }
+    return detection(group, front, body)
+  }
+
+  /**
+   * The language of a scanned book from the pages of [samplePages], or null when one of them has
+   * a text layer or none needed OCR: the text sampling then decides.
+   */
+  private suspend fun scannedBookLanguage(
+    sampler: Sampler,
+    pageCount: Int,
+    visiblePage: Int,
+  ): Detection? {
+    val read = ArrayList<PageText>()
+    var scannedPages = 0
+    for (index in samplePages(pageCount, visiblePage, MAX_SCANNED_PAGES)) {
+      val page = sampler.read(index)
+      when {
+        page == null -> if (sampler.unreadScan(index)) scannedPages++
+        page.origin == PageOrigin.TEXT -> return null
+        page.origin == PageOrigin.OCR -> scannedPages++
+      }
+      if (page != null) read += page
+    }
+    if (scannedPages == 0) return null
+    // Votes are cast only once the book is known to be scanned, so a text book never counts a
+    // probed page twice.
+    val votes = Votes()
+    for (page in read) sampler.vote(page, votes)
+    if (sampler.detections == 0) sampler.missingPack?.let { throw it }
+    return detection(votes.winner(), votes)
+  }
+
+  private fun detection(
+    group: String?,
+    vararg groups: Votes,
+  ): Detection {
     val code =
       when (group) {
         null -> null
-        TURKIC_GROUP -> if (front.turkishPages + body.turkishPages > 0) TARGET_LANGUAGE_CODE else AZERBAIJANI
+        TURKIC_GROUP -> if (groups.sumOf { it.turkishPages } > 0) TARGET_LANGUAGE_CODE else AZERBAIJANI
         else -> group
       }
-    val winnerPages = group?.let { front.pagesOf(it) + body.pagesOf(it) } ?: 0
-    return Detection(code, front.pages + body.pages, front.letters + body.letters, winnerPages)
+    val winnerPages = group?.let { winner -> groups.sumOf { it.pagesOf(winner) } } ?: 0
+    return Detection(code, groups.sumOf { it.pages }, groups.sumOf { it.letters }, winnerPages)
   }
 
-  /** Reads pages for the votes and remembers which were read and why some could not be. */
+  /**
+   * Reads pages for the votes and remembers what each read gave, so a page sampled twice (by the
+   * scanned-book probe and the front scan) is read once, and why some could not be read.
+   */
   private inner class Sampler(
     private val catalog: Set<String>,
   ) {
-    val sampled = HashSet<Int>()
+    private val pages = HashMap<Int, PageText?>()
+
+    // Pages that needed OCR and could not be read: no OCR pack, or OCR found no readable text.
+    private val unreadScans = HashSet<Int>()
+
     var detections = 0
       private set
     var missingPack: MissingPackException? = null
       private set
 
-    // Pages that needed OCR and could not be read: no OCR pack, or OCR found no readable text.
-    var unreadScans = 0
-      private set
+    /** True when page [index] needed OCR and could not be read. */
+    fun unreadScan(index: Int): Boolean = index in unreadScans
 
     /** The page, or null when it cannot be read; such a page is skipped. */
     suspend fun read(index: Int): PageText? {
-      sampled += index
-      return try {
-        pageText(index, null).also { page ->
-          // A scanned page read without OCR keeps only its short text layer; if no page names
-          // the language, the missing OCR pack is the reason, not an unknown language.
-          if (page.ocrRecommended && missingPack == null) missingPack = MissingPackException(MissingPackKind.OCR, null)
+      if (index in pages) return pages[index]
+      val page =
+        try {
+          pageText(index, null).also { page ->
+            // A scanned page read without OCR keeps only its short text layer; if no page names
+            // the language, the missing OCR pack is the reason, not an unknown language.
+            if (page.ocrRecommended && missingPack == null) missingPack = MissingPackException(MissingPackKind.OCR, null)
+          }
+        } catch (e: MissingPackException) {
+          missingPack = e
+          unreadScans += index
+          null
+        } catch (e: PageExtractionException) {
+          if (e.reason == FailureReason.OCR_FAILED) unreadScans += index
+          Log.w(TAG, "Page $index skipped for language detection", e)
+          null
         }
-      } catch (e: MissingPackException) {
-        missingPack = e
-        unreadScans++
-        null
-      } catch (e: PageExtractionException) {
-        if (e.reason == FailureReason.OCR_FAILED) unreadScans++
-        Log.w(TAG, "Page $index skipped for language detection", e)
-        null
-      }
+      pages[index] = page
+      return page
     }
 
     suspend fun vote(
@@ -263,6 +320,9 @@ class BookLanguageResolver(
 
     /** Front pages that need OCR, with no text page among them, after which a book counts as scanned. */
     const val SCANNED_FRONT_PAGES = 2
+
+    /** Pages run through OCR to tell a scanned book's language, see [samplePages]. */
+    const val MAX_SCANNED_PAGES = 3
 
     /** A detection resting on fewer voting pages and fewer letters is returned but not stored. */
     const val MIN_STORED_PAGES = 2

@@ -9,6 +9,7 @@ import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.AP
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import dev.davidv.translator.MainThreadPolicy
 import dev.davidv.translator.R
 import dev.davidv.translator.TranslatorApplication
 import dev.davidv.translator.errors.ErrorAction
@@ -87,9 +88,13 @@ interface LibrarySortStore {
 
     /** A store in the app's shared preferences; an unknown stored value reads as null. */
     fun of(context: Context): LibrarySortStore {
-      val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+      val prefs = MainThreadPolicy.allowStartupReads { context.getSharedPreferences(PREFS, Context.MODE_PRIVATE) }
       return object : LibrarySortStore {
-        override fun load(): LibrarySort? = prefs.getString(KEY, null)?.let { name -> LibrarySort.entries.firstOrNull { it.name == name } }
+        // Read once as the library opens, so its first frame is already in the stored order.
+        override fun load(): LibrarySort? {
+          val name = MainThreadPolicy.allowStartupReads { prefs.getString(KEY, null) }
+          return LibrarySort.entries.firstOrNull { it.name == name }
+        }
 
         override fun save(sort: LibrarySort) {
           prefs.edit().putString(KEY, sort.name).apply()
