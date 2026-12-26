@@ -1,6 +1,7 @@
 package dev.davidv.translator.library.ottoman
 
 import dev.davidv.translator.library.text.PageText
+import dev.davidv.translator.library.text.RawLine
 import kotlinx.serialization.Serializable
 
 /**
@@ -119,9 +120,14 @@ object OttomanTextGate {
    * of at least [MIN_UNMAPPED_KINDS] kinds that map to no character (private use characters and
    * U+FFFD), and these are at least half of its visible characters: a font map that moved every
    * letter out of Unicode. Text cleanup leaves such a page without letters, so it would otherwise
-   * read as an empty page.
+   * read as an empty page. Every glyph without a Unicode value is U+FFFD in the text; its kinds are
+   * the distinct source glyph ids [unmappedGlyphIds] of these lines (see [RawLine.unmappedGlyphs]),
+   * or one kind when the extractor gave none.
    */
-  fun isUnmappedLayer(lines: List<String>): Boolean {
+  fun isUnmappedLayer(
+    lines: List<String>,
+    unmappedGlyphIds: Collection<Int> = emptyList(),
+  ): Boolean {
     var visible = 0
     var bad = 0
     val kinds = HashSet<Int>()
@@ -139,7 +145,13 @@ object OttomanTextGate {
         }
       }
     }
-    return bad >= MIN_UNMAPPED_GLYPHS && kinds.size >= MIN_UNMAPPED_KINDS && 2 * bad >= visible
+    val glyphKinds =
+      if (REPLACEMENT_CHARACTER in kinds && unmappedGlyphIds.isNotEmpty()) {
+        kinds.size - 1 + unmappedGlyphIds.toSet().size
+      } else {
+        kinds.size
+      }
+    return bad >= MIN_UNMAPPED_GLYPHS && glyphKinds >= MIN_UNMAPPED_KINDS && 2 * bad >= visible
   }
 
   /** The gate result of a layer for which [isUnmappedLayer] is true. */
@@ -157,11 +169,12 @@ object OttomanTextGate {
   /**
    * True when [page] is a typeset Latin-script page of an Ottoman book (a modern preface, a
    * transcription, a page of Latin notes): its layer is not over a page image, its font map lost
-   * no glyphs, at least [MIN_LATIN_SHARE] of its letters are Latin and at most [MAX_BAD_SHARE] of
-   * its characters are unreadable. Such a layer is the page's own text; the Arabic-script
-   * recognizer would only read it as nonsense in Arabic letters. Latin letters are those of
-   * [isTextLatin]: the other letters of the Latin-1 block ("Ç í á å Ó") are what Arabic text set in
-   * a pre-Unicode Arabic font turns into, so they never make a page Latin.
+   * no glyphs, at least [MIN_LATIN_SHARE] of its letters are Latin, at most [MAX_BAD_SHARE] of its
+   * characters are unreadable and its words read as Latin-script text ([isLatinText]). Such a layer
+   * is the page's own text; the Arabic-script recognizer would only read it as nonsense in Arabic
+   * letters. Latin letters are those of [isTextLatin]: the other letters of the Latin-1 block
+   * ("Ç í á å Ó") are what Arabic text set in a pre-Unicode Arabic font turns into, so they never
+   * make a page Latin.
    */
   fun isLatinLayer(
     page: PageText,
@@ -186,7 +199,108 @@ object OttomanTextGate {
         }
       }
     }
-    return letters > 0 && latin >= MIN_LATIN_SHARE * letters && bad <= MAX_BAD_SHARE * visible
+    return letters > 0 &&
+      latin >= MIN_LATIN_SHARE * letters &&
+      bad <= MAX_BAD_SHARE * visible &&
+      isLatinText(wordsOf((page.lines + page.furniture).map { it.text }))
+  }
+
+  /** Fewest Latin words, as a share of the words of two or more letters, for [isLatinText]. */
+  const val MIN_LATIN_WORD_SHARE = 0.60f
+
+  /** Fewest vowels, as a share of the letters of the Latin words, for [isLatinText]. */
+  const val MIN_VOWEL_SHARE = 0.28f
+
+  /** Most vowels, as a share of the letters of the Latin words, for [isLatinText]. */
+  const val MAX_VOWEL_SHARE = 0.62f
+
+  /** Most Latin words without a vowel, as a share of the Latin words. */
+  const val MAX_VOWELLESS_SHARE = 0.30f
+
+  /** Most Latin words with a capital after a small letter ("lAn"), as a share of the Latin words. */
+  const val MAX_CASE_BREAK_SHARE = 0.10f
+
+  /** Most Latin words with [CONSONANT_RUN] consonants in a row, as a share of the Latin words. */
+  const val MAX_CONSONANT_RUN_SHARE = 0.15f
+
+  /** Consonants in a row that a word of Latin-script prose seldom holds. */
+  const val CONSONANT_RUN = 5
+
+  /**
+   * True when [words] read as text in a Latin-script language rather than as the character codes
+   * of an Arabic font without a Unicode map, which extract as Latin letters too ("lAn lwlmdgndn",
+   * "Ë«œ«"). A Latin word has two or more letters, all of [isTextLatin] or modifier letters ("ʿ"),
+   * and only apostrophes, hyphens, dots and combining marks between them. At least
+   * [MIN_LATIN_WORD_SHARE] of the words must be Latin words, and these must hold vowels as
+   * Turkish, English, French or German prose does: [MIN_VOWEL_SHARE] to [MAX_VOWEL_SHARE] of their
+   * letters, at most [MAX_VOWELLESS_SHARE] of the words without one, at most
+   * [MAX_CASE_BREAK_SHARE] with a capital inside and at most [MAX_CONSONANT_RUN_SHARE] with a run
+   * of [CONSONANT_RUN] consonants. A corpus of Turkish, English, German, French, Dutch, Polish and
+   * Italian pages passes; legacy-font codes of typeset Ottoman pages fail.
+   */
+  fun isLatinText(words: List<String>): Boolean {
+    val candidates = words.filter { word -> letterCodePoints(word).size >= 2 }
+    val latinWords = candidates.filter(::isLatinWord).map { word -> letterCodePoints(word).filter(::isTextLatin) }
+    if (latinWords.isEmpty() || latinWords.size < MIN_LATIN_WORD_SHARE * candidates.size) return false
+    val letters = latinWords.sumOf { it.size }
+    val vowels = latinWords.sumOf { word -> word.count(::isVowel) }
+    val vowelless = latinWords.count { word -> word.none(::isVowel) }
+    val caseBreaks =
+      latinWords.count { word -> word.zipWithNext().any { (a, b) -> Character.isLowerCase(a) && Character.isUpperCase(b) } }
+    val consonantRuns =
+      latinWords.count { word ->
+        var run = 0
+        word.any { letter ->
+          run = if (isVowel(letter)) 0 else run + 1
+          run >= CONSONANT_RUN
+        }
+      }
+    val n = latinWords.size.toFloat()
+    return vowels >= MIN_VOWEL_SHARE * letters &&
+      vowels <= MAX_VOWEL_SHARE * letters &&
+      vowelless <= MAX_VOWELLESS_SHARE * n &&
+      caseBreaks <= MAX_CASE_BREAK_SHARE * n &&
+      consonantRuns <= MAX_CONSONANT_RUN_SHARE * n
+  }
+
+  /** True when every letter of [word] is Latin or a modifier letter and it holds no other symbol than [LATIN_WORD_JOINERS]. */
+  private fun isLatinWord(word: String): Boolean {
+    var i = 0
+    while (i < word.length) {
+      val codePoint = word.codePointAt(i)
+      i += Character.charCount(codePoint)
+      val type = Character.getType(codePoint)
+      val fits =
+        when {
+          Character.isLetter(codePoint) -> isTextLatin(codePoint) || type == Character.MODIFIER_LETTER.toInt()
+          else -> codePoint in LATIN_WORD_JOINERS || type == Character.NON_SPACING_MARK.toInt()
+        }
+      if (!fits) return false
+    }
+    return true
+  }
+
+  private val LATIN_WORD_JOINERS: Set<Int> = "-'’‘.".map { it.code }.toSet()
+
+  /** Vowels of Turkish, of the transcription of Ottoman and of the western languages of [isTextLatin]. */
+  private val VOWELS: Set<Int> = "aeiouAEIOUıİöÖüÜâÂîÎûÛāĀīĪūŪēĒōŌ".map { it.code }.toSet()
+
+  private fun isVowel(codePoint: Int): Boolean = codePoint in VOWELS
+
+  /**
+   * True when the letters of [page] are mostly ([MIN_ARABIC_SHARE]) of the Arabic blocks: a layer
+   * in the book's own script, such as the Ottoman recognizer's reading of a scan.
+   */
+  fun isArabicScriptLayer(page: PageText): Boolean {
+    var letters = 0
+    var arabic = 0
+    for (text in (page.lines + page.furniture).map { it.text }) {
+      for (codePoint in letterCodePoints(text)) {
+        letters++
+        if (isArabicBlock(codePoint)) arabic++
+      }
+    }
+    return letters > 0 && arabic >= MIN_ARABIC_SHARE * letters
   }
 
   /**

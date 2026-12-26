@@ -1223,6 +1223,113 @@ class PageTextSourceTest {
     assertEquals(3, page.lines.size)
   }
 
+  /**
+   * A body set in an Arabic font without a ToUnicode map: MuPDF writes every glyph as U+FFFD and
+   * reports the glyphs' own ids, here eleven different letter forms.
+   */
+  private fun unmappedBodyLines(): List<RawLine> =
+    listOf(
+      "\uFFFD\uFFFD\uFFFD\uFFFD \uFFFD\uFFFD\uFFFD\uFFFD\uFFFD \uFFFD\uFFFD",
+      "\uFFFD\uFFFD\uFFFD \uFFFD\uFFFD\uFFFD\uFFFD \uFFFD\uFFFD\uFFFD\uFFFD",
+    )
+      .mapIndexed { n, text -> line(text, y = 200f + n * 14f).copy(unmappedGlyphs = if (n == 0) (3..9).toList() else (8..13).toList()) }
+
+  @Test
+  fun bodyOfReplacementCharactersFromAFontWithoutAMapIsReadFromTheImage() {
+    engine.layouts[0] = layout(0, unmappedBodyLines())
+
+    val page = pageText(source(List(1) { A4 }, ottoman = ottomanReader()), 0, AppLanguages.OTTOMAN)
+
+    assertEquals(PageOrigin.OCR, page.origin)
+    assertTrue(page.gate!!.emptyLayer)
+    assertEquals(1, ottomanRecognizer.calls.size)
+  }
+
+  @Test
+  fun bodyOfReplacementCharactersUnderALatinRunningHeadIsReadFromTheImage() {
+    for (i in 0 until 3) {
+      engine.layouts[i] = layout(i, listOf(line("MECELLE-I AHKAM-I ADLIYYE", y = 40f)) + unmappedBodyLines())
+    }
+
+    val page = pageText(source(List(3) { A4 }, ottoman = ottomanReader()), 1, AppLanguages.OTTOMAN)
+
+    assertEquals(PageOrigin.OCR, page.origin)
+    assertTrue(page.gate!!.emptyLayer)
+  }
+
+  @Test
+  fun frameOfOneUnmappedGlyphStaysAnEmptyPage() {
+    // Forty copies of one ornament glyph: U+FFFD of a single source glyph is no lost text.
+    engine.layouts[0] = layout(0, List(4) { n -> line("\uFFFD".repeat(10), y = 100f + n * 100f).copy(unmappedGlyphs = listOf(7)) })
+    ottomanRecognizer.ready = false
+
+    val page = pageText(source(List(1) { A4 }, ottoman = ottomanReader()), 0, AppLanguages.OTTOMAN)
+
+    assertEquals(PageOrigin.EMPTY, page.origin)
+    assertTrue(ottomanRecognizer.calls.isEmpty())
+  }
+
+  @Test
+  fun asciiLayerOfALegacyArabicFontGoesToTheGate() {
+    // Typeset Ottoman in a font keyed on ASCII codes, without a ToUnicode map.
+    ottomanTextPage(0, List(5) { "lAn lwlmdgndn sbb wjwdy" })
+
+    val page = pageText(source(List(1) { A4 }, ottoman = ottomanReader()), 0, AppLanguages.OTTOMAN)
+
+    assertEquals(PageOrigin.OCR, page.origin)
+    assertEquals(false, page.gate!!.passed)
+    assertEquals(1, ottomanRecognizer.calls.size)
+  }
+
+  @Test
+  fun cachedLatinRowThatIsNoLatinTextIsReadAgain() {
+    ottomanTextPage(0, listOf("Bu kitap Namık Kemal'in İntibâh romanının ilk baskısından aktarılmıştır."))
+    val source = source(List(1) { A4 }, ottoman = ottomanReader())
+    assertNull(pageText(source, 0, AppLanguages.OTTOMAN).gate)
+    // A row an earlier gate kept as Latin text, though its letters are the codes of an Arabic font.
+    ottomanTextPage(0, List(5) { "lAn lwlmdgndn sbb wjwdy" })
+    runBlocking {
+      val row = dao.get(BOOK, 0)!!
+      val kept = Json.decodeFromString(PageText.serializer(), row.json)
+      val gibberish = kept.copy(lines = List(5) { kept.lines.single().copy(text = "lAn lwlmdgndn sbb wjwdy") })
+      dao.upsert(row.copy(json = Json.encodeToString(PageText.serializer(), gibberish)))
+    }
+
+    val page = pageText(source, 0, AppLanguages.OTTOMAN)
+
+    assertEquals(PageOrigin.OCR, page.origin)
+    assertEquals(1, ottomanRecognizer.calls.size)
+  }
+
+  @Test
+  fun latinReadingOfAScanTheAppWroteGoesToTheGateInOttoman() {
+    // The Latin recognizer's reading of an Ottoman page the user scanned, before the book was set to Ottoman.
+    ottomanTextPage(0, listOf("Devlet-i Aliyye hiçbir zaman ayrılmaz bir bütündür ve okunur."), imageCoverage = 0.95f)
+    val source = source(List(1) { A4 }, authoritative = true, ottoman = ottomanReader())
+
+    val page = pageText(source, 0, AppLanguages.OTTOMAN)
+
+    assertEquals(PageOrigin.OCR, page.origin)
+    assertEquals(false, page.gate!!.passed)
+    assertEquals(1, ottomanRecognizer.calls.size)
+  }
+
+  @Test
+  fun cachedLatinReadingOfAScanTheAppWroteIsReadAgainInOttoman() {
+    ottomanTextPage(0, imageCoverage = 0.95f)
+    val source = source(List(1) { A4 }, authoritative = true, ottoman = ottomanReader())
+    assertNull(pageText(source, 0, AppLanguages.OTTOMAN).gate)
+    runBlocking {
+      val row = dao.get(BOOK, 0)!!
+      val kept = Json.decodeFromString(PageText.serializer(), row.json)
+      val latin = kept.copy(lines = kept.lines.map { it.copy(text = "Devlet-i Aliyye hiçbir zaman ayrılmaz bir bütündür.") })
+      dao.upsert(row.copy(json = Json.encodeToString(PageText.serializer(), latin)))
+    }
+    ottomanTextPage(0, listOf("Devlet-i Aliyye hiçbir zaman ayrılmaz bir bütündür ve okunur."), imageCoverage = 0.95f)
+
+    assertEquals(PageOrigin.OCR, pageText(source, 0, AppLanguages.OTTOMAN).origin)
+  }
+
   @Test
   fun recognizeAgainOnASoundLayerCanReturnToTheLayer() {
     ottomanTextPage(0)

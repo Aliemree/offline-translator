@@ -77,6 +77,9 @@ import java.util.UUID
  * - `ota_scanned.pdf`: the same page as an image only.
  * - `ota_broken_latin_head.pdf`: three such pages without letters under a running head in a
  *   working Latin font; the head is furniture and does not make the body readable.
+ * - `ota_no_tounicode.pdf`, `ota_no_tounicode_latin_head.pdf`: the same cases with an Arabic font
+ *   that has no ToUnicode map, so every glyph extracts as U+FFFD; the glyphs' own ids show that
+ *   letters were lost.
  */
 @RunWith(AndroidJUnit4::class)
 class OttomanReadingEndToEndTest {
@@ -238,6 +241,29 @@ class OttomanReadingEndToEndTest {
     assertEquals(RECOGNIZED_TEXT, ready.segments.joinToString(" ") { it.source })
     assertEquals(true, storedPage(id).gate?.emptyLayer)
     rule.onNodeWithTag("pane-use-text-layer").assertDoesNotExist()
+  }
+
+  @Test
+  fun bodyOfAFontWithoutToUnicodeIsReadFromTheImage() {
+    val id = importAsset("ota/ota_no_tounicode.pdf")
+    val text = show(id)
+
+    val ready = awaitReady(text) { it.ota?.recognized == true }
+    assertEquals(listOf(0), recognizer.calls)
+    assertEquals(RECOGNIZED_TEXT, ready.segments.joinToString(" ") { it.source })
+    assertEquals(true, storedPage(id).gate?.emptyLayer)
+    rule.onNodeWithTag("pane-use-text-layer").assertDoesNotExist()
+  }
+
+  @Test
+  fun bodyOfAFontWithoutToUnicodeUnderALatinRunningHeadIsReadFromTheImage() {
+    val id = importAsset("ota/ota_no_tounicode_latin_head.pdf")
+    val text = show(id)
+
+    val ready = awaitReady(text) { it.ota?.recognized == true }
+    assertTrue(0 in recognizer.calls)
+    assertEquals(RECOGNIZED_TEXT, ready.segments.joinToString(" ") { it.source })
+    assertEquals(true, storedPage(id).gate?.emptyLayer)
   }
 
   @Test

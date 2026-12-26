@@ -208,6 +208,33 @@ class OttomanTextGateTest {
   }
 
   @Test
+  fun asciiCodesOfALegacyArabicFontAreNoLatinLayer() {
+    // An Ottoman font that keys its glyphs on ASCII codes extracts as ASCII letters without
+    // vowels or with stray capitals inside words: every letter is Latin, none of it is Latin text.
+    val pseudoArabic = page(*Array(6) { "lAn lwlmdgndn sbb wjwdy" })
+    assertFalse(OttomanTextGate.isLatinLayer(pseudoArabic, overPageImage = false))
+    val keyed = page("bw ktAbdh byAn Awlnn AHwAly", "mmlktk hr Trfndh AwlAn AhAlysnh byldrmk", "ycwn yAzlmSdr")
+    assertFalse(OttomanTextGate.isLatinLayer(keyed, overPageImage = false))
+    // MacArabic codes read as MacRoman: Latin-1 letters between symbols, no word of Latin text.
+    val macRoman = page("«Ã«†«ËÊ ŸÂ·Ê Ë«œ« Â†‚«ÊË—", "Ê«”„†«” Ÿ«‰ »—Õ œ— Á†«Ê ‰Á†Ÿ‰†Ë«Ã»", "Âan Âlo Âre bu da")
+    assertFalse(OttomanTextGate.isLatinLayer(macRoman, overPageImage = false))
+  }
+
+  @Test
+  fun latinTextOfSeveralLanguagesIsALatinLayer() {
+    val pages =
+      listOf(
+        page("It was the best of times, it was the worst of times, it was the age of wisdom."),
+        page("Als Gregor Samsa eines Morgens aus unruhigen Träumen erwachte, fand er sich verwandelt."),
+        page("Dans le château de monsieur le baron, il y avait un jeune garçon."),
+        page("Osmanlı Devleti'nin son devrinde muallimler, mekteplerde çocukları okuturdu."),
+        page("Mecelle-i Ahkâm-ı Adliyye, madde 1: İlm-i fıkıh mesâil-i şer'iyye-i ameliyyeyi bilmektir."),
+        page("BİRİNCİ KİTAP"),
+      )
+    for (latin in pages) assertTrue(latin.lines.single().text, OttomanTextGate.isLatinLayer(latin, overPageImage = false))
+  }
+
+  @Test
   fun unmappedLayerNeedsManyUnmappedGlyphsAndNoLetter() {
     val unmapped = "\uE001\uE002\uE003 \uE004\uE005\uE006\uE007 \uE008\uE009\uE00A"
     assertTrue(OttomanTextGate.isUnmappedLayer(listOf(unmapped, "- ١٢ -")))
@@ -227,6 +254,17 @@ class OttomanTextGateTest {
     assertTrue(OttomanTextGate.isUnmappedLayer(listOf("\uE001\uE002\uE003 \uE004\uE005")))
     // A frame of two repeated ornament glyphs is no text, however many glyphs it has.
     assertFalse(OttomanTextGate.isUnmappedLayer(List(4) { "\uE0A0\uE0A1".repeat(10) }))
+  }
+
+  @Test
+  fun replacementCharactersCountAsManyKindsByTheirSourceGlyphs() {
+    // An Arabic font without a ToUnicode map: 22 glyphs written as U+FFFD, of 15 source glyphs.
+    val body = listOf("\uFFFD".repeat(8) + " " + "\uFFFD".repeat(6), "\uFFFD".repeat(8))
+    assertTrue(OttomanTextGate.isUnmappedLayer(body, unmappedGlyphIds = (1..15).toList()))
+    // Without source glyph ids U+FFFD is a single kind.
+    assertFalse(OttomanTextGate.isUnmappedLayer(body))
+    // A frame of two ornament glyphs stays one of two kinds, however many U+FFFD it shows.
+    assertFalse(OttomanTextGate.isUnmappedLayer(List(4) { "\uFFFD".repeat(20) }, unmappedGlyphIds = listOf(3, 4, 3, 4)))
   }
 
   @Test

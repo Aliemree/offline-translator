@@ -10,6 +10,8 @@ import kotlinx.serialization.Serializable
  * `charX0[i]` is always the left edge of `text[i]`. [charSize] and [charBaseline] follow the same
  * rule for each glyph's size and baseline; they are empty when the source has no per-glyph
  * metrics (OCR), so a raised reference mark can only be told apart on a text layer.
+ * [unmappedGlyphs] holds the distinct source glyph ids of the glyphs the font maps to no character,
+ * each written as U+FFFD in [text]; it is empty for OCR.
  */
 data class RawLine(
   val text: String,
@@ -23,6 +25,7 @@ data class RawLine(
   val charX1: List<Float>,
   val charSize: List<Float> = emptyList(),
   val charBaseline: List<Float> = emptyList(),
+  val unmappedGlyphs: List<Int> = emptyList(),
 )
 
 data class RawBlock(

@@ -9,7 +9,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use mupdf::outline::Outline;
 use mupdf::pdf::{PdfDocument, PdfObject};
-use mupdf::text_page::{TextBlockType, TextLine, TextPageFlags};
+use mupdf::text_page::{TextBlockType, TextCharFlags, TextLine, TextPageFlags};
 use mupdf::{Document, MetadataName, Page, Rect};
 
 /// Most levels a PDF outline may nest before it is left out. MuPDF loads the
@@ -48,6 +48,11 @@ pub struct LayoutLine {
     /// Baseline of each character of `text`, in points from the top of the page;
     /// one entry per `char`. A raised mark sits above the line's `baseline`.
     pub char_baseline: Vec<f32>,
+    /// Distinct source glyph ids (character codes or CIDs), in ascending order,
+    /// of the glyphs on this line that the font maps to no character; each is
+    /// written as U+FFFD in `text`. Lost letters are many different glyphs,
+    /// while an ornament frame repeats one or two, which U+FFFD alone cannot show.
+    pub unmapped_glyphs: Vec<u32>,
 }
 
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
@@ -287,7 +292,9 @@ fn page_layout(page: &Page, page_index: u32) -> Result<PageLayout, mupdf::Error>
     let flags = TextPageFlags::PRESERVE_LIGATURES
         | TextPageFlags::PRESERVE_WHITESPACE
         | TextPageFlags::ACCURATE_BBOXES
-        | TextPageFlags::PRESERVE_IMAGES;
+        | TextPageFlags::PRESERVE_IMAGES
+        // A glyph without Unicode reports its source id, so distinct lost glyphs stay distinct.
+        | TextPageFlags::USE_CID_FOR_UNKNOWN_UNICODE;
     let text_page = page.to_text_page(flags)?;
 
     let mut blocks = Vec::new();
@@ -346,10 +353,23 @@ fn layout_line(line: &TextLine, bounds: &Rect) -> Option<LayoutLine> {
     let mut char_x1 = Vec::new();
     let mut sizes = Vec::new();
     let mut baselines = Vec::new();
+    let mut unmapped = std::collections::BTreeSet::new();
     for ch in line.chars() {
-        // Characters without a Unicode mapping are left out of both the
-        // text and the position arrays so the two stay index-aligned.
-        let Some(c) = ch.char() else { continue };
+        let c = if ch
+            .flags()
+            .intersects(TextCharFlags::UNICODE_IS_CID | TextCharFlags::UNICODE_IS_GID)
+        {
+            // The value is the glyph's source id, not a character: the text keeps U+FFFD.
+            if let Some(id) = ch.char() {
+                unmapped.insert(id as u32);
+            }
+            char::REPLACEMENT_CHARACTER
+        } else {
+            // Characters without a Unicode mapping are left out of both the
+            // text and the position arrays so the two stay index-aligned.
+            let Some(c) = ch.char() else { continue };
+            c
+        };
         let q = ch.quad();
         let xs = [q.ul.x, q.ur.x, q.ll.x, q.lr.x];
         text.push(c);
@@ -374,6 +394,7 @@ fn layout_line(line: &TextLine, bounds: &Rect) -> Option<LayoutLine> {
         char_x1,
         char_size: sizes,
         char_baseline: baselines,
+        unmapped_glyphs: unmapped.into_iter().collect(),
     })
 }
 
@@ -390,7 +411,9 @@ fn median(values: &mut [f32]) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_pdf::{TestPage, write_test_pdf, write_test_pdf_with_outline};
+    use crate::test_pdf::{
+        TestPage, write_test_pdf, write_test_pdf_with_outline, write_unmapped_glyph_pdf,
+    };
 
     fn layouts(pages: &[TestPage], indices: Vec<u32>) -> Vec<PageLayout> {
         let path = write_test_pdf(pages);
@@ -420,6 +443,37 @@ mod tests {
     fn extracts_turkish_glyph_names() {
         let pages = layouts(&[a4_with("Kışın İstanbul'da güneş.")], vec![0]);
         assert_eq!(single_line(&pages[0]).text, "Kışın İstanbul'da güneş.");
+    }
+
+    fn unmapped_layout(lines: &[&str]) -> PageLayout {
+        let path = write_unmapped_glyph_pdf(lines);
+        let result = page_layouts(path.to_string_lossy().into_owned(), vec![0]);
+        std::fs::remove_file(&path).ok();
+        result.expect("page_layouts").remove(0)
+    }
+
+    #[test]
+    fn glyphs_without_unicode_keep_their_source_ids() {
+        // Lost letters of a font without a map are many different glyphs, all
+        // written as U+FFFD; their ids tell them apart.
+        let page = unmapped_layout(&["ABCDEFG"]);
+        let line = single_line(&page);
+        assert_eq!(line.text, "\u{FFFD}".repeat(7));
+        assert_eq!(line.char_x0.len(), line.text.chars().count());
+        assert_eq!(line.unmapped_glyphs, vec![65, 66, 67, 68, 69, 70, 71]);
+    }
+
+    #[test]
+    fn repeated_unmapped_ornament_is_one_glyph_id() {
+        let page = unmapped_layout(&["ABABABABAB"]);
+        let line = single_line(&page);
+        assert_eq!(line.unmapped_glyphs, vec![65, 66]);
+    }
+
+    #[test]
+    fn mapped_text_has_no_unmapped_glyphs() {
+        let pages = layouts(&[a4_with("Kışın İstanbul")], vec![0]);
+        assert!(single_line(&pages[0]).unmapped_glyphs.is_empty());
     }
 
     #[test]

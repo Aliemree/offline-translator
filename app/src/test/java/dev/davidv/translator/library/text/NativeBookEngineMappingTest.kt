@@ -48,6 +48,7 @@ class NativeBookEngineMappingTest {
                     charX1 = listOf(20f, 30f, 40f),
                     charSize = listOf(11f, 11f, 6f),
                     charBaseline = listOf(30f, 30f, 26f),
+                    unmappedGlyphs = emptyList(),
                   ),
                 ),
             ),
@@ -66,6 +67,7 @@ class NativeBookEngineMappingTest {
                     charX1 = listOf(17f, 24f, 30f),
                     charSize = listOf(10f, 10f, 10f),
                     charBaseline = listOf(50f, 50f, 50f),
+                    unmappedGlyphs = listOf(65u, 4097u),
                   ),
                 ),
             ),
@@ -105,5 +107,6 @@ class NativeBookEngineMappingTest {
     }
     assertEquals("Son", raw.blocks[1].lines.single().text)
     assertEquals(listOf(10f, 17f, 24f), raw.blocks[1].lines.single().charX0)
+    assertEquals(listOf(65, 4097), raw.blocks[1].lines.single().unmappedGlyphs)
   }
 }

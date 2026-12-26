@@ -207,6 +207,64 @@ pub(crate) fn write_test_pdf_with_outline(
     write_pdf(pages, outline)
 }
 
+/// Writes one A4 page that draws each of `lines` (ASCII capitals)
+/// in a font whose `/Differences` names glyphs no Unicode table knows and that
+/// has no `/ToUnicode` map, as a PDF with a broken font map does: every capital
+/// is a distinct glyph that extracts to no character. The caller owns the file.
+pub(crate) fn write_unmapped_glyph_pdf(lines: &[&str]) -> PathBuf {
+    let mut w = Writer {
+        out: b"%PDF-1.4\n%\xE2\xE3\xCF\xD3\n".to_vec(),
+        offsets: Vec::new(),
+    };
+    let catalog = w.reserve();
+    let pages_obj = w.reserve();
+    let font = w.reserve();
+    let page = w.reserve();
+    let content = w.reserve();
+    w.object(
+        catalog,
+        format!("<< /Type /Catalog /Pages {pages_obj} 0 R >>").as_bytes(),
+    );
+    w.object(
+        pages_obj,
+        format!("<< /Type /Pages /Kids [{page} 0 R] /Count 1 >>").as_bytes(),
+    );
+    let names: String = (b'A'..=b'Z')
+        .map(|c| format!(" /zq{}", (c - b'A') as u32 + 1))
+        .collect();
+    w.object(
+        font,
+        format!(
+            "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica \
+             /Encoding << /Type /Encoding /Differences [65{names}] >> >>"
+        )
+        .as_bytes(),
+    );
+    w.object(
+        page,
+        format!(
+            "<< /Type /Page /Parent {pages_obj} 0 R /MediaBox [0 0 595 842] \
+             /Resources << /Font << /F1 {font} 0 R >> >> /Contents {content} 0 R >>"
+        )
+        .as_bytes(),
+    );
+    let mut text = String::new();
+    for (i, line) in lines.iter().enumerate() {
+        assert!(
+            line.bytes().all(|b| b.is_ascii_uppercase()),
+            "unmapped glyph lines hold only capitals: {line:?}"
+        );
+        writeln!(
+            text,
+            "BT /F1 18 Tf 72 {} Td ({line}) Tj ET",
+            700 - 30 * i as i32
+        )
+        .unwrap();
+    }
+    w.stream(content, "", text.as_bytes());
+    finish(w, catalog)
+}
+
 fn utf16_hex(text: &str) -> String {
     let mut hex = String::from("FEFF");
     for unit in text.encode_utf16() {
@@ -322,6 +380,12 @@ fn write_pdf(pages: &[TestPage], outline: &[(&str, u32, u32)]) -> PathBuf {
         }
     }
 
+    finish(w, catalog)
+}
+
+/// Appends the cross-reference table and trailer, and writes the file under a
+/// unique name in the system temp directory.
+fn finish(mut w: Writer, catalog: usize) -> PathBuf {
     let xref_offset = w.out.len();
     let mut xref = format!("xref\n0 {}\n0000000000 65535 f \n", w.offsets.len() + 1);
     for offset in &w.offsets {

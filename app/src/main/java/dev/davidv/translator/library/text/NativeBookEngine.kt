@@ -172,6 +172,7 @@ internal fun PageLayout.toRaw(): RawPageLayout =
               charX1 = expandScalarPositions(line.text, line.charX1),
               charSize = expandScalarPositions(line.text, line.charSize),
               charBaseline = expandScalarPositions(line.text, line.charBaseline),
+              unmappedGlyphs = line.unmappedGlyphs.map { it.toInt() },
             )
           },
         )
