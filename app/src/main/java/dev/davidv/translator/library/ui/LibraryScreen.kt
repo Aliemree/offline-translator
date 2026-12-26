@@ -118,6 +118,7 @@ fun LibraryScreen(
   onOpenScanDrafts: (() -> Unit)? = null,
   nowPlaying: NarrationUiState? = null,
   onPlayPause: () -> Unit = {},
+  onOpenStorage: (() -> Unit)? = null,
 ) {
   val state by viewModel.state.collectAsStateWithLifecycle()
   val snackbarHost = remember { SnackbarHostState() }
@@ -135,7 +136,7 @@ fun LibraryScreen(
   var queryText by rememberSaveable { mutableStateOf(state.query) }
   val pickBook = rememberBookPicker(viewModel)
 
-  LibraryEventsEffect(viewModel, snackbarHost, openBook)
+  LibraryEventsEffect(viewModel, snackbarHost, openBook, onOpenStorage)
   val actionsInBody = actionsOverflowTitle(hasScan = onScan != null)
 
   Scaffold(
@@ -296,15 +297,21 @@ internal fun rememberBookPicker(viewModel: LibraryViewModel): () -> Unit {
   return { picker.launch(arrayOf(PDF_MIME)) }
 }
 
-/** Opens books the view model asks for and shows its messages in [snackbarHost]. */
+/**
+ * Opens books the view model asks for and shows its messages in [snackbarHost]. A message's
+ * "Open storage" action opens the app's Storage screen ([onOpenStorage]), or the system storage
+ * settings where the host has none.
+ */
 @Composable
 internal fun LibraryEventsEffect(
   viewModel: LibraryViewModel,
   snackbarHost: SnackbarHostState,
   onOpenBook: (String) -> Unit,
+  onOpenStorage: (() -> Unit)? = null,
 ) {
   val context = LocalContext.current
   val currentOpenBook by rememberUpdatedState(onOpenBook)
+  val currentOpenStorage by rememberUpdatedState(onOpenStorage)
   LaunchedEffect(viewModel) {
     viewModel.events.collect { event ->
       when (event) {
@@ -333,7 +340,9 @@ internal fun LibraryEventsEffect(
                 actionLabel = action?.let { context.getString(it.label) },
                 duration = if (action != null) SnackbarDuration.Long else SnackbarDuration.Short,
               )
-            if (result == SnackbarResult.ActionPerformed && action == ErrorAction.OPEN_STORAGE) openStorageSettings(context)
+            if (result == SnackbarResult.ActionPerformed && action == ErrorAction.OPEN_STORAGE) {
+              currentOpenStorage?.invoke() ?: openStorageSettings(context)
+            }
           }
       }
     }

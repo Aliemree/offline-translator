@@ -25,6 +25,7 @@ import dev.davidv.translator.errors.downloadFailureText
 import dev.davidv.translator.library.ottoman.OttomanPacks
 import dev.davidv.translator.library.scan.lexicon.TurkishWordListPack
 import dev.davidv.translator.library.text.OcrQualityPack
+import dev.davidv.translator.storage.canDownload
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -60,7 +61,9 @@ interface DownloadQueue {
 /**
  * Runs pack downloads and publishes their state. [wordListUrl], [wordListBytes] and
  * [wordListDigests] name the Turkish word list's source; they default to the release file checked
- * against the app's digest table, and tests point them at a local copy.
+ * against the app's digest table, and tests point them at a local copy. A pack download starts
+ * only when [usableSpace] of the pack directory passes [canDownload]; otherwise it fails at once
+ * with the full-disk message.
  */
 class DownloadManager(
   private val context: Context,
@@ -72,6 +75,7 @@ class DownloadManager(
   private val wordListUrl: String = TurkishWordListPack.URL,
   private val wordListBytes: Long = TurkishWordListPack.SIZE_BYTES,
   wordListDigests: (() -> PackDigests)? = null,
+  private val usableSpace: (File) -> Long = { it.usableSpace },
 ) : DownloadQueue {
   private val installer = PackInstaller(catalogRepository) { PackDigests.load(context.assets) }
   private val wordListDownloader = wordListDigests?.let { PackDownloader(it) } ?: installer.downloader
@@ -145,6 +149,7 @@ class DownloadManager(
     run: Job,
   ) {
     val plan = planFor(request, catalogRepository.catalog.value) ?: error("Catalog has nothing to download for $request")
+    requireSpaceFor(plan.totalSize.toLong())
     publish(request.id, run, DownloadStatus.Running(0, plan.totalSize.toLong()))
     installer.installPlan(plan) { bytes -> addProgress(request.id, run, bytes) }
     when (request) {
@@ -214,6 +219,7 @@ class DownloadManager(
     files: List<CatalogFileEntry>,
     baseDir: File,
   ) {
+    requireSpaceFor(files.sumOf { it.sizeBytes })
     publish(id, run, DownloadStatus.Running(0, files.sumOf { it.sizeBytes }))
     try {
       for (file in files) {
@@ -235,6 +241,7 @@ class DownloadManager(
   // The list is not in the catalog; its URL, size and digest are fixed in the app, so the digest
   // table check of the downloader is what lets it be installed.
   private suspend fun installWordList(run: Job) {
+    requireSpaceFor(wordListBytes)
     publish(DownloadId.WordList, run, DownloadStatus.Running(0, wordListBytes))
     val baseDir = File(catalogRepository.catalog.value.baseDir)
     TurkishWordListPack.download(
@@ -253,6 +260,15 @@ class DownloadManager(
     installer.downloadFile(url, filePathManager.getCatalogFile())
     Log.i(TAG, "Downloaded catalog from $url")
     catalogRepository.reloadIndex()
+  }
+
+  /**
+   * Refuses a download of [bytes] that would leave less than the [canDownload] margin free. The
+   * message carries ENOSPC, so the failure reads as the full-disk error, which names the fix.
+   */
+  private fun requireSpaceFor(bytes: Long) {
+    val usable = usableSpace(File(catalogRepository.catalog.value.baseDir))
+    if (!canDownload(usable, bytes)) throw IOException("ENOSPC: $bytes bytes to download, $usable bytes free")
   }
 
   private fun failedDownloadName(request: DownloadRequest): String =

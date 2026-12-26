@@ -83,6 +83,10 @@ import dev.davidv.translator.library.ui.LibraryScreen
 import dev.davidv.translator.library.ui.LibraryUiState
 import dev.davidv.translator.library.ui.LibraryViewModel
 import dev.davidv.translator.licenses.LicensesScreen
+import dev.davidv.translator.storage.BookStorage
+import dev.davidv.translator.storage.StorageContent
+import dev.davidv.translator.storage.StorageSnapshot
+import dev.davidv.translator.storage.StorageUiState
 import dev.davidv.translator.ui.components.CameraPermissionGateContent
 import dev.davidv.translator.ui.components.CameraPermissionUi
 import dev.davidv.translator.ui.screens.HowToUseScreen
@@ -304,6 +308,15 @@ internal class AuditFixtures private constructor(
         AuditScreen.TRANSLATOR -> TopLevel(libraryTab = false) { MainScreenPreview() }
         AuditScreen.HOW_TO_USE -> HowToUseScreen(onBack = {})
         AuditScreen.LICENSES -> LicensesScreen(onBack = {})
+        AuditScreen.STORAGE ->
+          StorageContent(
+            state = StorageUiState(snapshot = storageSample()),
+            onBack = {},
+            onManagePacks = {},
+            onRequestClear = {},
+            onConfirmClear = {},
+            onDismissClear = {},
+          )
         AuditScreen.CAMERA_PERMISSION -> Scanner(deniedGate)
         AuditScreen.SCAN_CAPTURE -> Scanner(grantedGate)
         AuditScreen.SCAN_DRAFTS -> ScanDraftsScreen(onResume = {}, onNew = {}, onBack = {})
@@ -323,6 +336,27 @@ internal class AuditFixtures private constructor(
       }
     }
   }
+
+  /** Storage sizes with a long title, an empty cache and large numbers, as a full library shows them. */
+  private fun storageSample() =
+    StorageSnapshot(
+      books =
+        listOf(
+          BookStorage(
+            "a",
+            "Osmanlı Devleti'nin Kuruluşundan Yıkılışına Kadar Geçen Altı Yüzyılın Kısa Tarihi",
+            48_200_000,
+            3_100_000,
+            9_800_000,
+          ),
+          BookStorage("b", "Kısa", 1_200_000, 0, 0),
+        ),
+      packBytes = 1_850_000_000,
+      draftCount = 2,
+      draftBytes = 36_000_000,
+      freeBytes = 7_400_000_000,
+      databaseBytes = 214_000_000,
+    )
 
   @Composable
   private fun TopLevel(

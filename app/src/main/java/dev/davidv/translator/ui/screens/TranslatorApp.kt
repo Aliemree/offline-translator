@@ -129,7 +129,11 @@ import dev.davidv.translator.library.ui.PasswordDialog
 import dev.davidv.translator.library.ui.nowPlayingRunning
 import dev.davidv.translator.parseVoiceOverride
 import dev.davidv.translator.quantizePlaybackSpeed
+import dev.davidv.translator.storage.DiskFullNotice
 import dev.davidv.translator.storage.SHARED_IMAGE_PREFIX
+import dev.davidv.translator.storage.STORAGE_ROUTE
+import dev.davidv.translator.storage.StorageScreen
+import dev.davidv.translator.storage.StorageViewModel
 import dev.davidv.translator.storage.deleteTranslatorScratch
 import dev.davidv.translator.storage.scratchFiles
 import dev.davidv.translator.storage.scratchUri
@@ -430,6 +434,15 @@ fun TranslatorApp(
 
   LaunchedEffect(downloadManager) {
     viewModel.languageStateManager.connectToDownloadErrors(downloadManager.errors)
+  }
+
+  // A translation that could not be cached because the disk is full: said once per process.
+  val diskFull by DiskFullNotice.shared.pending.collectAsState()
+  LaunchedEffect(diskFull) {
+    if (diskFull) {
+      Toast.makeText(context, context.getString(R.string.storage_db_full_once), Toast.LENGTH_LONG).show()
+      DiskFullNotice.shared.consume()
+    }
   }
 
   // Collect UI events (toasts, share intents)
@@ -777,6 +790,7 @@ fun TranslatorApp(
                       )
                     },
                   packOfferLoaded = turkishVoiceLooked,
+                  onOpenStorage = { navController.navigate(STORAGE_ROUTE) },
                   onDownloadPair = { turkish?.let { downloadManager.enqueue(DownloadRequest.Core(it)) } },
                   onCancelPair = { turkish?.let { downloadManager.cancel(DownloadId.Core(it)) } },
                   onDownloadVoice = {
@@ -1012,6 +1026,14 @@ fun TranslatorApp(
                   navController.navigate("how_to_use")
                 },
                 onLicenses = { navController.navigate("licenses") },
+                onStorage = { navController.navigate(STORAGE_ROUTE) },
+              )
+            }
+            composable(STORAGE_ROUTE) {
+              StorageScreen(
+                viewModel = androidx.lifecycle.viewmodel.compose.viewModel<StorageViewModel>(factory = StorageViewModel.factory()),
+                onBack = { navController.popBackStack() },
+                onManagePacks = { navController.navigate("language_manager") },
               )
             }
             composable("licenses") {
@@ -1031,6 +1053,7 @@ fun TranslatorApp(
                 onBack = { navController.popBackStack() },
                 onScan = { navController.navigate("scan") },
                 onOpenScanDrafts = { navController.navigate("scan") },
+                onOpenStorage = { navController.navigate(STORAGE_ROUTE) },
                 nowPlaying = nowPlaying,
                 // Both go through the media session, as the notification's buttons do.
                 onPlayPause = {

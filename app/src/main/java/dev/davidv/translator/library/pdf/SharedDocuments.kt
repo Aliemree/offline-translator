@@ -81,6 +81,9 @@ class SharedDocuments(
   /** Number of books with an open document. */
   fun openCount(): Int = synchronized(lock) { entries.size }
 
+  /** Ids of the books with an open document: read in the reader, narrated or read by text work. */
+  fun openBookIds(): Set<String> = synchronized(lock) { entries.keys.toSet() }
+
   private fun leaseExisting(bookId: String): Lease? =
     synchronized(lock) {
       val entry = entries[bookId] ?: return null

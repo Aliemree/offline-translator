@@ -50,6 +50,8 @@ abstract class OkumaHaneDatabase : RoomDatabase() {
 
   abstract fun otaUserLexiconDao(): OtaUserLexiconDao
 
+  abstract fun storageDao(): StorageDao
+
   companion object {
     @Volatile
     private var instance: OkumaHaneDatabase? = null

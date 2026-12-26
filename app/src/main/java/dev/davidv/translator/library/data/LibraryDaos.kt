@@ -114,3 +114,100 @@ interface BookmarkDao {
   @Query("DELETE FROM bookmarks WHERE bookId = :bookId")
   suspend fun deleteForBook(bookId: String)
 }
+
+/** One library book with the bytes its cached page text and translations take in the database. */
+data class BookCacheBytes(
+  val id: String,
+  val title: String,
+  val fileName: String,
+  val coverFileName: String?,
+  val fileSizeBytes: Long,
+  val lastOpenedAt: Long?,
+  val textBytes: Long,
+  val translationBytes: Long,
+)
+
+/** A model version that translations of [pair] were cached under. */
+data class CachedPairVersion(
+  val pair: String,
+  val modelVersion: String,
+)
+
+/**
+ * Size and cleanup queries over the rebuildable caches: `page_texts` and `segment_translations`.
+ * No query here touches reading positions, bookmarks, book settings, scan sessions or pages, the
+ * user's words and corrections, or the Ottoman tables; those hold the user's own work.
+ */
+@Dao
+interface StorageDao {
+  /**
+   * Every book with its cache sizes. Text sizes are UTF-8 byte lengths of the stored values; a
+   * translation row also counts its key columns, since they are as long as a short sentence.
+   */
+  @Query(
+    "SELECT b.id, b.title, b.fileName, b.coverFileName, b.fileSizeBytes, b.lastOpenedAt, " +
+      "(SELECT COALESCE(SUM(LENGTH(CAST(p.json AS BLOB))), 0) FROM page_texts p WHERE p.bookId = b.id) AS textBytes, " +
+      "(SELECT COALESCE(SUM(LENGTH(CAST(t.text AS BLOB)) + LENGTH(t.sourceHash) + LENGTH(t.pair) + " +
+      "LENGTH(CAST(t.modelVersion AS BLOB))), 0) FROM segment_translations t WHERE t.bookId = b.id) AS translationBytes " +
+      "FROM books b ORDER BY b.title COLLATE NOCASE",
+  )
+  suspend fun bookCacheBytes(): List<BookCacheBytes>
+
+  /** Page texts whose book is no longer in the library; returns the number of rows deleted. */
+  @Query("DELETE FROM page_texts WHERE bookId NOT IN (SELECT id FROM books)")
+  suspend fun deleteOrphanPageTexts(): Int
+
+  /** Translations whose book is no longer in the library; returns the number of rows deleted. */
+  @Query("DELETE FROM segment_translations WHERE bookId NOT IN (SELECT id FROM books)")
+  suspend fun deleteOrphanTranslations(): Int
+
+  @Query("SELECT DISTINCT pair, modelVersion FROM segment_translations")
+  suspend fun cachedPairVersions(): List<CachedPairVersion>
+
+  /** Translations of [pair] cached under [modelVersion]; returns the number of rows deleted. */
+  @Query("DELETE FROM segment_translations WHERE pair = :pair AND modelVersion = :modelVersion")
+  suspend fun deleteTranslations(
+    pair: String,
+    modelVersion: String,
+  ): Int
+
+  /**
+   * Ids of books not opened since [openedBefore] (never-opened books included) that still have a
+   * cached page text or translation, longest unopened first.
+   */
+  @Query(
+    "SELECT id FROM books WHERE (lastOpenedAt IS NULL OR lastOpenedAt < :openedBefore) " +
+      "AND (EXISTS (SELECT 1 FROM segment_translations t WHERE t.bookId = books.id) " +
+      "OR EXISTS (SELECT 1 FROM page_texts p WHERE p.bookId = books.id)) " +
+      "ORDER BY lastOpenedAt IS NOT NULL, lastOpenedAt ASC, addedAt ASC",
+  )
+  suspend fun cleanupCandidates(openedBefore: Long): List<String>
+
+  /**
+   * Deletes the translations of [bookId] only while the book is still unopened since
+   * [openedBefore], checked in the same statement, so a book opened after it was picked keeps its
+   * rows. Returns the number of rows deleted.
+   */
+  @Query(
+    "DELETE FROM segment_translations WHERE bookId = :bookId AND EXISTS (SELECT 1 FROM books " +
+      "WHERE id = :bookId AND (lastOpenedAt IS NULL OR lastOpenedAt < :openedBefore))",
+  )
+  suspend fun deleteTranslationsIfUnopened(
+    bookId: String,
+    openedBefore: Long,
+  ): Int
+
+  /** As [deleteTranslationsIfUnopened], for the book's cached page texts. */
+  @Query(
+    "DELETE FROM page_texts WHERE bookId = :bookId AND EXISTS (SELECT 1 FROM books " +
+      "WHERE id = :bookId AND (lastOpenedAt IS NULL OR lastOpenedAt < :openedBefore))",
+  )
+  suspend fun deletePageTextsIfUnopened(
+    bookId: String,
+    openedBefore: Long,
+  ): Int
+
+  /** Deletes every cached translation; returns the number of rows deleted. */
+  @Query("DELETE FROM segment_translations")
+  suspend fun deleteAllTranslations(): Int
+}

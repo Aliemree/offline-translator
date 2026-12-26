@@ -1054,4 +1054,28 @@
     <string name="wordlist_delete_confirm_title">Delete the dictionary?</string>
     <string name="wordlist_delete_confirm_body">Handwriting review goes on without it. Getting it back means downloading %1$s again.</string>
     <string name="wordlist_review_hint">Get the Turkish dictionary for fewer marks and ç, ş, ı suggestions</string>
+    <string name="storage_title">Storage</string>
+    <string name="storage_clear_book_translations">Delete this book\'s translations</string>
+    <string name="storage_clear_all_translations">Clear all translation cache</string>
+    <string name="storage_db_full_once">Storage is full. Translations are shown but not saved.</string>
+    <string name="storage_loading">Measuring storage…</string>
+    <string name="storage_free">Free space: %1$s</string>
+    <string name="storage_packs">Language packs: %1$s</string>
+    <plurals name="storage_drafts">
+        <item quantity="one">Unfinished scans: %1$d (%2$s)</item>
+        <item quantity="other">Unfinished scans: %1$d (%2$s)</item>
+    </plurals>
+    <string name="storage_database">Library database: %1$s</string>
+    <string name="storage_manage_packs">Manage language packs</string>
+    <string name="storage_system_settings">Device storage settings</string>
+    <string name="storage_books">Books</string>
+    <string name="storage_no_books">There are no books in the library.</string>
+    <string name="storage_book_sizes">File %1$s · Text %2$s · Translations %3$s</string>
+    <string name="storage_confirm_book_title">Delete translations?</string>
+    <string name="storage_confirm_book_text">The saved translations of “%1$s” are deleted. They are made again when you read the book. Your reading place and bookmarks stay.</string>
+    <string name="storage_confirm_all_title">Clear translation cache?</string>
+    <string name="storage_confirm_all_text">All saved translations are deleted. They are made again as you read. Reading places, bookmarks and scans stay.</string>
+    <string name="storage_confirm_delete">Delete</string>
+    <string name="storage_clear_failed">The translations could not be deleted. Try again.</string>
+    <string name="settings_storage_desc">See what books, translations and packs take, and free up space.</string>
 </resources>

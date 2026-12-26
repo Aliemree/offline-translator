@@ -82,7 +82,7 @@ enum class AuditScreen(
   IMAGE_TRANSLATION("goruntu-cevirisi", pending = "Görüntü çevirisi OCR ve çeviri paketleriyle gerçek bir resim ister."),
   LIVE_CAMERA("kamera", pending = "Canlı kamera ekranı ana uygulama görünüm modelini ve kamera akışını ister."),
   PROCESS_TEXT_POPUP("acilir-ceviri", pending = "Açılır çeviri penceresi ayrı bir etkinliktir ve çeviri paketi ister."),
-  STORAGE("depolama", pending = "Depolama ekranı henüz yok."),
+  STORAGE("depolama"),
   OTTOMAN_PANEL("osmanlica-panel", pending = "Osmanlıca panel katmanları henüz yok."),
   SETTINGS_OTTOMAN("ayarlar-osmanlica", pending = "Ayarlar > Osmanlıca bölümü henüz yok."),
 }

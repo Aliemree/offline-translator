@@ -29,6 +29,8 @@ import android.os.UserManager
 import android.util.Log
 import androidx.annotation.RequiresApi
 import androidx.annotation.VisibleForTesting
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.ProcessLifecycleOwner
 import dev.davidv.translator.adblock.AdblockManager
 import dev.davidv.translator.library.BookTextServices
 import dev.davidv.translator.library.LastExit
@@ -91,6 +93,9 @@ import dev.davidv.translator.library.text.OcrModelPaths
 import dev.davidv.translator.library.text.OcrQualityPack
 import dev.davidv.translator.library.text.RevisionCache
 import dev.davidv.translator.library.text.TimeLimitedBookEngine
+import dev.davidv.translator.storage.CacheQuota
+import dev.davidv.translator.storage.CacheQuotaRunner
+import dev.davidv.translator.storage.StorageSizes
 import dev.davidv.translator.storage.TempFileJanitor
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -338,6 +343,21 @@ class TranslatorApplication :
   /** The Latin and present-day layers of Ottoman pages, kept in memory for recent pages. */
   val ottomanLayers: OttomanLayers by lazy { OttomanLayers({ ottomanLexicon.engine() }, ottomanFixes) }
 
+  /** Sizes and translation clearing for the Storage screen. */
+  val storageSizes: StorageSizes by lazy {
+    StorageSizes(
+      db = OkumaHaneDatabase.get(this),
+      booksDir = File(filesDir, "books"),
+      packDir = { filePathManager.currentBaseDir() },
+      scanRoot = File(noBackupFilesDir, "scan"),
+      usableBytes = { filesDir.usableSpace },
+    )
+  }
+
+  /** Schedules the database cache cleanup; set once services start. */
+  lateinit var cacheQuotaRunner: CacheQuotaRunner
+    private set
+
   /** App-private scratch files under `cacheDir/okumahane-tmp`; leftovers are swept at startup. */
   val tempFiles: TempFileJanitor by lazy { TempFileJanitor(File(cacheDir, "okumahane-tmp")) }
 
@@ -436,6 +456,41 @@ class TranslatorApplication :
       }
     }
     narration.setPlaybackBlocked(blocked)
+  }
+
+  /**
+   * Keeps the database under its soft quota: at start-up and after each new book, once the app is
+   * in the foreground and no reading or narration work runs. Books open in the reader or narrated
+   * keep their caches. A pair's installed model version is known only once the catalog has
+   * loaded; before that no translation counts as stale.
+   */
+  private fun startCacheQuota(database: OkumaHaneDatabase) {
+    val quota =
+      CacheQuota(
+        db = database,
+        protectedBooks = { bookText.documents.openBookIds() + listOfNotNull(narration.state.value.bookId) },
+        clock = System::currentTimeMillis,
+        modelVersionOf = { pair ->
+          val parts = pair.split('>', limit = 2)
+          if (parts.size != 2 || catalogRepository.catalog.value.languageList.isEmpty()) {
+            null
+          } else {
+            bookEngine.modelVersion(parts[0], parts[1])
+          }
+        },
+      )
+    cacheQuotaRunner =
+      CacheQuotaRunner(
+        scope = appScope,
+        canRun = {
+          ProcessLifecycleOwner.get().lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED) &&
+            bookText.heavyWork.isIdle() &&
+            !narrationPlaying()
+        },
+        enforce = { quota.enforce() },
+      )
+    library.addImportListener { cacheQuotaRunner.request() }
+    cacheQuotaRunner.request()
   }
 
   private fun memoryLow(): Boolean {
@@ -575,6 +630,7 @@ class TranslatorApplication :
       pendingNarrationBlocks = 0
       narration = session
     }
+    startCacheQuota(database)
     appScope.launch {
       // Cleanup is best effort; a storage or database error at startup must not crash the app.
       try {

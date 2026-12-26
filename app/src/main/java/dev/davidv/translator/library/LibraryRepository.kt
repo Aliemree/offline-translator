@@ -25,6 +25,7 @@ import dev.davidv.translator.library.pdf.UnlockedPdf
 import dev.davidv.translator.library.scan.recognize.ScanOriginMeta
 import dev.davidv.translator.library.scan.recognize.pageFor
 import dev.davidv.translator.library.scan.session.ScanFiles
+import dev.davidv.translator.storage.retryOnDiskFull
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -109,6 +110,16 @@ class LibraryRepository(
     replaceListeners += listener
   }
 
+  private val importListeners = CopyOnWriteArrayList<() -> Unit>()
+
+  /**
+   * Calls [listener] after every [import] that added a book, scan exports included, so work that
+   * follows a new book, such as the cache cleanup, is scheduled in one place.
+   */
+  fun addImportListener(listener: () -> Unit) {
+    importListeners += listener
+  }
+
   /**
    * Imports run one at a time and never overlap [cleanupOrphans].
    *
@@ -130,7 +141,7 @@ class LibraryRepository(
   ): ImportResult =
     withContext(ioDispatcher) {
       storageLock.withLock { importLocked(openStream, displayName, sizeHintBytes, fallbackTitle, password) }
-    }
+    }.also { result -> if (result is ImportResult.Imported) importListeners.forEach { it() } }
 
   private suspend fun importLocked(
     openStream: () -> InputStream,
@@ -564,12 +575,15 @@ class LibraryRepository(
 
   suspend fun markOpened(bookId: String) = bookDao.markOpened(bookId, clock())
 
-  /** Stores the page position and keeps any sentence position already saved for the book. */
+  /**
+   * Stores the page position and keeps any sentence position already saved for the book. A write
+   * that fails on a full disk is tried again a few times before the error reaches the caller.
+   */
   suspend fun savePosition(
     bookId: String,
     pageIndex: Int,
     pageOffsetFraction: Float,
-  ) {
+  ) = retryOnDiskFull {
     db.withTransaction {
       val segmentId = db.readingPositionDao().get(bookId)?.segmentId
       db.readingPositionDao().upsert(

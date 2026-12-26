@@ -1,6 +1,7 @@
 package dev.davidv.translator.library.translate
 
 import android.database.sqlite.SQLiteException
+import android.database.sqlite.SQLiteFullException
 import android.util.Log
 import dev.davidv.translator.library.data.SegmentTranslationDao
 import dev.davidv.translator.library.data.SegmentTranslationEntity
@@ -10,6 +11,7 @@ import dev.davidv.translator.library.text.MissingPackException
 import dev.davidv.translator.library.text.MissingPackKind
 import dev.davidv.translator.library.text.Segment
 import dev.davidv.translator.library.text.TranslationFailedException
+import dev.davidv.translator.storage.DiskFullNotice
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
@@ -55,6 +57,7 @@ class TranslationRepository(
   private val engine: BookEngine,
   private val queue: HeavyWorkQueue,
   private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+  private val diskFull: DiskFullNotice = DiskFullNotice.shared,
 ) {
   private class Key(
     val pageIndex: Int,
@@ -302,7 +305,7 @@ class TranslationRepository(
    * reach are not stored, so they are tried again later. [lastIndices] holds the last segment index of each page in the request: the
    * segments a caller passes for a page always include the page's last sentence. A failed write
    * (the book was deleted meanwhile) only costs a later re-translation, so it is logged and the
-   * translations are still returned.
+   * translations are still returned. A full disk also raises [diskFull] once per process.
    */
   private suspend fun store(
     bookId: String,
@@ -324,6 +327,10 @@ class TranslationRepository(
           }
         dao.replaceSegments(bookId, page, pair, lastIndices.getValue(page), rows)
       }
+    } catch (e: SQLiteFullException) {
+      // The translations are still shown; the reader is told once that they are not kept.
+      Log.w(TAG, "Translations of book $bookId were not cached: the disk is full")
+      diskFull.report()
     } catch (e: SQLiteException) {
       Log.w(TAG, "Translations of book $bookId were not cached", e)
     }

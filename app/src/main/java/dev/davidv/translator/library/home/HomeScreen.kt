@@ -163,6 +163,7 @@ fun HomeScreen(
   nowPlaying: NarrationUiState?,
   onPlayPause: () -> Unit,
   packOfferLoaded: Boolean = true,
+  onOpenStorage: (() -> Unit)? = null,
 ) {
   val libraryViewModel = viewModel<LibraryViewModel>(factory = LibraryViewModel.factory())
   val homeViewModel = viewModel<HomeViewModel>(factory = HomeViewModel.factory())
@@ -183,7 +184,7 @@ fun HomeScreen(
   var confirmDownload by rememberSaveable { mutableStateOf<PackChoice?>(null) }
   val pickBook = rememberBookPicker(libraryViewModel)
 
-  LibraryEventsEffect(libraryViewModel, snackbarHost, openBook)
+  LibraryEventsEffect(libraryViewModel, snackbarHost, openBook, onOpenStorage)
 
   Box(Modifier.fillMaxSize()) {
     HomeContent(

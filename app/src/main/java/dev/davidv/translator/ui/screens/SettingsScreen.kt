@@ -707,6 +707,7 @@ fun SettingsScreen(
   onDeleteAdblockSupport: () -> Unit,
   onHowToUse: () -> Unit,
   onLicenses: () -> Unit = {},
+  onStorage: () -> Unit = {},
 ) {
   val context = LocalContext.current
   var showPermissionDialog by remember { mutableStateOf(false) }
@@ -1444,6 +1445,8 @@ fun SettingsScreen(
         }
       }
 
+      StorageCard(onOpen = onStorage)
+
       HandwritingDataCard()
 
       AboutCard(
@@ -1689,6 +1692,33 @@ private fun NarrationExitChoice.labelRes(): Int =
     NarrationExitChoice.CONTINUE -> R.string.settings_narration_exit_continue
     NarrationExitChoice.STOP -> R.string.settings_narration_exit_stop
   }
+
+/** Opens the Storage screen, where book, translation and pack sizes are shown and caches cleared. */
+@Composable
+private fun StorageCard(onOpen: () -> Unit) {
+  AppCard(modifier = Modifier.fillMaxWidth()) {
+    Column(modifier = Modifier.padding(vertical = 16.dp)) {
+      Text(
+        text = stringResource(R.string.storage_title),
+        style = MaterialTheme.typography.headlineSmall,
+        color = MaterialTheme.colorScheme.primary,
+        modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp).semantics { heading() },
+      )
+      Text(
+        text = stringResource(R.string.settings_storage_desc),
+        style = MaterialTheme.typography.bodyMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(horizontal = 16.dp),
+      )
+      AboutNavRow(
+        label = stringResource(R.string.error_action_open_storage),
+        iconRes = R.drawable.folder,
+        onClick = onOpen,
+        modifier = Modifier.testTag(SETTINGS_STORAGE_ROW_TAG),
+      )
+    }
+  }
+}
 
 @Composable
 private fun AboutCard(
@@ -1979,6 +2009,7 @@ private const val ASSISTANT_ROLE_RECHECKS = 10
 private const val ASSISTANT_ROLE_RECHECK_MS = 1_000L
 
 const val SETTINGS_LICENSES_ROW_TAG = "settings-licenses"
+const val SETTINGS_STORAGE_ROW_TAG = "settings-storage"
 
 private fun previewLanguage(
   code: String,

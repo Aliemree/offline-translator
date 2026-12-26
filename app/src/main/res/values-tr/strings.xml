@@ -1028,4 +1028,28 @@
     <string name="wordlist_delete_confirm_title">Sözlük silinsin mi?</string>
     <string name="wordlist_delete_confirm_body">El yazısı incelemesi sözlüksüz sürer. Geri almak için %1$s yeniden indirmeniz gerekir.</string>
     <string name="wordlist_review_hint">Daha az işaret ve ç, ş, ı önerileri için Türkçe sözlüğü indirin</string>
+    <string name="storage_title">Depolama</string>
+    <string name="storage_clear_book_translations">Bu kitabın çevirilerini sil</string>
+    <string name="storage_clear_all_translations">Tüm çeviri önbelleğini temizle</string>
+    <string name="storage_db_full_once">Depolama dolu. Çeviriler gösteriliyor ama kaydedilmiyor.</string>
+    <string name="storage_loading">Depolama ölçülüyor…</string>
+    <string name="storage_free">Boş alan: %1$s</string>
+    <string name="storage_packs">Dil paketleri: %1$s</string>
+    <plurals name="storage_drafts">
+        <item quantity="one">Yarım taramalar: %1$d (%2$s)</item>
+        <item quantity="other">Yarım taramalar: %1$d (%2$s)</item>
+    </plurals>
+    <string name="storage_database">Kitaplık veritabanı: %1$s</string>
+    <string name="storage_manage_packs">Dil paketlerini yönet</string>
+    <string name="storage_system_settings">Cihazın depolama ayarları</string>
+    <string name="storage_books">Kitaplar</string>
+    <string name="storage_no_books">Kitaplıkta kitap yok.</string>
+    <string name="storage_book_sizes">Dosya %1$s · Metin %2$s · Çeviri %3$s</string>
+    <string name="storage_confirm_book_title">Çeviriler silinsin mi?</string>
+    <string name="storage_confirm_book_text">“%1$s” kitabının kayıtlı çevirileri silinir. Kitabı okuduğunuzda yeniden yapılır. Okuma yeriniz ve yer imleriniz kalır.</string>
+    <string name="storage_confirm_all_title">Çeviri önbelleği temizlensin mi?</string>
+    <string name="storage_confirm_all_text">Kayıtlı tüm çeviriler silinir. Okudukça yeniden yapılır. Okuma yerleri, yer imleri ve taramalar kalır.</string>
+    <string name="storage_confirm_delete">Sil</string>
+    <string name="storage_clear_failed">Çeviriler silinemedi. Yeniden deneyin.</string>
+    <string name="settings_storage_desc">Kitapların, çevirilerin ve paketlerin kapladığı yeri görün, yer açın.</string>
 </resources>
