@@ -112,7 +112,7 @@ Kitaptan çıkmak için sol üstteki geri okuna dokunun.
 
 ## 6. İçindekiler ve bölüm gezintisi
 
-1. Kitap açıkken üstteki **İçindekiler** düğmesine dokunun. Bu düğme üç yatay çizgidir.
+1. Kitap açıkken üstteki **İçindekiler** düğmesine dokunun. Bu düğme girintili çizgilerden oluşan bir listedir. Telefonda sağ üstteki **⋮** menüsüne dokunun ve **İçindekiler**'i seçin.
 2. Bölümlerin listesi açılır. Her bölümün yanında sayfa numarası yazar. Okuduğunuz bölüm renklidir.
 3. Bir bölüme dokunun. Kitap o bölümün ilk sayfasında açılır.
 
@@ -121,6 +121,14 @@ Kitaptan çıkmak için sol üstteki geri okuna dokunun.
 Kitapta içindekiler yoksa liste sayfa aralıklarını gösterir. Örneğin "Sayfa 1–10".
 
 Belli bir sayfaya gitmek için üstteki sayfa numarasına dokunun (örneğin "10 / 81"). Sayfa numarasını yazın ve **Git**'e dokunun.
+
+### Kitapta arama
+
+1. Kitap açıkken üstteki büyüteç düğmesine (**Kitapta ara**) dokunun. Telefonda bu düğme **⋮** menüsündedir.
+2. Aradığınız kelimeleri yazın ve **Ara**'ya dokunun.
+3. Kelimelerin geçtiği sayfalar listelenir. Bir sayfaya dokunun. Kitap o sayfada açılır.
+
+Taranmış bir sayfa ancak bir kez okunduktan sonra aranabilir.
 
 ## 7. Çeviriyi görme
 
@@ -178,7 +186,12 @@ Bir sayfayı işaretlemek için üstteki yıldız (**Yer imi ekle**) düğmesine
 
 ### Çeviri yazısını büyütme
 
-Çeviri yazısı tabletin yazı boyutunu izler.
+Kitap açıkken çeviri yazısını kolayca büyütebilirsiniz:
+
+1. Üstteki **Yazı boyutu** düğmesine (büyük ve küçük "A") dokunun. Telefonda bu düğme **⋮** menüsündedir.
+2. **Büyüt** ya da **Küçült**'e dokunun. **Tamam**'a dokunun.
+
+Çeviri yazısı tabletin yazı boyutunu da izler. Tüm uygulamalarda yazıyı büyütmek için:
 
 1. Tabletin **Ayarlar** uygulamasını açın.
 2. **Ekran** bölümünde **Yazı tipi boyutu**'nu büyütün.
@@ -197,7 +210,7 @@ Sağ üstteki ay simgesine (**Gece modu**) dokunun. Kitap sayfası koyu olur, ya
 
 Bir tabelayı, kutuyu ya da kâğıdı kamerayla çevirebilirsiniz.
 
-1. Açılış ekranında kamera simgesine dokunun.
+1. Alttaki ya da yandaki **Çevir** sekmesine dokunun. Sonra kamera simgesine dokunun.
 2. İlk seferde kamera izni istenir. **İzin ver**'e dokunun.
 3. Kamerayı yazıya tutun. Çeviri yazının üstünde görünür.
 4. Görüntüyü durdurup çevirmek için **Dondur ve çevir**'e dokunun.
@@ -246,7 +259,7 @@ Yarım kalan taramalar kaybolmaz. Açılış ekranında **Yarım kalan taramalar
 
 ## 14. Depolama temizliği
 
-Uygulama eski çevirileri kendisi temizler. Okuma yerleriniz, yer imleriniz ve taramalarınız silinmez.
+Kayıtlı çeviriler çok yer tutunca uygulama eski çevirileri ve yeniden okunabilen sayfa metinlerini kendisi temizler. Uzun süre açılmayan taranmış bir kitap, bir sonraki açılışta yeniden okunabilir (metin tanıma). Bu biraz zaman alır. Okuma yerleriniz, yer imleriniz ve taramalarınız silinmez.
 
 Ne kadar yer kullanıldığını görmek için:
 
