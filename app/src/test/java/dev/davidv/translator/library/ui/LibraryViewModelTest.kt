@@ -211,7 +211,7 @@ class LibraryViewModelTest {
       vm.import(context, uri)
 
       val events = withTimeout(TIMEOUT_MS) { vm.events.take(2).toList() }
-      assertEquals(LibraryEvent.ShowMessage(R.string.library_already_added, beforeOpen = true), events[0])
+      assertEquals(ALREADY_ADDED, events[0])
       assertEquals(LibraryEvent.OpenBook(bookId), events[1])
     }
 
@@ -230,14 +230,14 @@ class LibraryViewModelTest {
       vm.dismissCrashLoop()
       // Closing the notice lets the reader open the book by choice.
       vm.import(context, uri)
-      assertEquals(LibraryEvent.ShowMessage(R.string.library_already_added, beforeOpen = true), withTimeout(TIMEOUT_MS) { vm.events.first() })
+      assertEquals(ALREADY_ADDED, withTimeout(TIMEOUT_MS) { vm.events.first() })
       assertEquals(LibraryEvent.OpenBook(bookId), withTimeout(TIMEOUT_MS) { vm.events.first() })
 
       OpenGuard(prefs).markOpening(bookId)
       val again = LibraryViewModel(repo, "Untitled", openGuard = OpenGuard(prefs))
       withTimeout(TIMEOUT_MS) { again.crashLoop.first { it != null } }
       again.import(context, uri)
-      assertEquals(LibraryEvent.ShowMessage(R.string.library_already_added, beforeOpen = true), withTimeout(TIMEOUT_MS) { again.events.first() })
+      assertEquals(ALREADY_ADDED, withTimeout(TIMEOUT_MS) { again.events.first() })
       again.await { !it.importing }
       assertEquals(bookId, again.crashLoop.value?.bookId)
       assertTrue("no open event", runCatching { withTimeout(300) { again.events.first() } }.isFailure)
@@ -478,5 +478,8 @@ class LibraryViewModelTest {
 
   private companion object {
     const val TIMEOUT_MS = 10_000L
+
+    /** The duplicate-import message; the book opens right after it. */
+    val ALREADY_ADDED = LibraryEvent.ShowMessage(R.string.library_already_added, beforeOpen = true)
   }
 }
