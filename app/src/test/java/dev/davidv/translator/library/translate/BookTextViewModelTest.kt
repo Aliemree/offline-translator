@@ -515,6 +515,39 @@ class BookTextViewModelTest {
     vm.awaitPane(PaneState.MissingPack(0, MissingPackKind.OCR, null))
   }
 
+  /**
+   * A book the scanner made is in Turkish, so its "Download pack" offers the Turkish OCR pack at
+   * once instead of the whole language list, even before its language is known.
+   */
+  @Test
+  fun scannerBookWithoutOcrIsOfferedTheTurkishOcrPack() {
+    book()
+    access.languageFailure = MissingPackException(MissingPackKind.OCR, null)
+    val turkish = PackOffer(MissingPackKind.OCR, "tr", listOf(PackPart("tr", 8_100_000)))
+    packs.offers[MissingPackKind.OCR to "tr"] = turkish
+    ocrEngineReady = false
+    val vm = viewModel(madeByScanner = true)
+    vm.awaitPane(PaneState.MissingPack(0, MissingPackKind.OCR, null))
+
+    vm.downloadOcrPack()
+    awaitUntil { vm.packDownload.value == PackDownload.Confirm(turkish) }
+    assertNull(runBlocking { withTimeoutOrNull(POLL_MS) { vm.openLanguageManager.first() } })
+  }
+
+  /** An imported book of unknown language still opens the language list for its OCR pack. */
+  @Test
+  fun importedBookOfUnknownLanguageOpensTheLanguageListForOcr() {
+    book()
+    access.languageFailure = MissingPackException(MissingPackKind.OCR, null)
+    packs.offers[MissingPackKind.OCR to "tr"] = PackOffer(MissingPackKind.OCR, "tr", listOf(PackPart("tr", 8_100_000)))
+    ocrEngineReady = false
+    val vm = viewModel()
+    vm.awaitPane(PaneState.MissingPack(0, MissingPackKind.OCR, null))
+
+    vm.downloadOcrPack()
+    awaitUntil { runBlocking { withTimeoutOrNull(POLL_MS) { vm.openLanguageManager.first() } } != null }
+  }
+
   @Test
   fun translationErrorShowsOriginals() {
     book()

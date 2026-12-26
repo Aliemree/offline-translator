@@ -573,7 +573,9 @@ class BookTextViewModel(
     viewModelScope.launch {
       val missing = _pane.value as? PaneState.MissingPack
       val missingOcr = missing?.kind == MissingPackKind.OCR
-      val code = language?.code ?: missing?.sourceLanguage
+      // A book the scanner made is Turkish (an Ottoman one names its language), so its OCR pack is
+      // known before the book's language is.
+      val code = language?.code ?: missing?.sourceLanguage ?: TARGET_LANGUAGE_CODE.takeIf { madeByScanner() }
       when {
         AppLanguages.isOttoman(code) -> offerPacks(MissingPackKind.OCR, code)
         !withContext(ioDispatcher) { ocrEngineReady() } -> offerPacks(MissingPackKind.OCR, code)
