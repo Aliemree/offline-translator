@@ -8,7 +8,7 @@ Uygulama internetsiz çalışır. İnternet yalnız paketleri ilk kez indirirken
 
 Resimler bir tabletten alınmıştır. Telefonda düğmeler aynı adı taşır, yalnız yerleri biraz farklı olabilir.
 
-Resimlerdeki kitap "Alice Harikalar Diyarında" kitabıdır. Bu kitap herkese açıktır (kamu malı).
+Resimlerdeki kitaplar ("Alice Harikalar Diyarında", "Dr. Jekyll ve Mr. Hyde", "Pinokyo") herkese açıktır (kamu malı).
 
 ## 1. Kurulum
 
@@ -81,20 +81,20 @@ Aynı paket kamera ile çeviride de kullanılır.
 
 ## 3. Açılış ekranı
 
-Uygulama açılınca çeviri ekranı gelir. Buraya kısa bir metin yazıp çevirebilirsiniz.
+Uygulama açılınca kitaplığınız gelir.
 
-Kitaplarınız için sağ üstteki kitap simgesine (**Kitaplık**) dokunun.
+- Üstte üç düğme vardır: **Kitap ekle**, **Belge tara** ve **El yazısı**.
+- **Devam et** kartı en son okuduğunuz kitabı gösterir. **Okumaya devam et**'e dokunun. Kitap kaldığınız sayfada açılır.
+- Altta ya da yanda bütün kitaplarınız listelenir. **Kitaplarda ara** kutusuna kitabın adını yazabilirsiniz.
+- Kısa bir metin çevirmek için yandaki ya da alttaki **Çevir** sekmesine dokunun.
 
-![Açılış ekranı, sağ üstte Kitaplık ve Ayarlar](kullanim/img/01-ana-ekran.png)
+![Açılış ekranı: Kitap ekle, Belge tara, El yazısı, Devam et kartı ve kitaplık](kullanim/img/01-ana-ekran.png)
 
 ## 4. Kitap ekleme
 
-1. **Kitaplık**'ı açın.
-2. Sağ üstte **PDF ekle**'ye dokunun.
-3. Açılan listeden kitabınızı seçin. Kitaplar çoğu zaman **İndirilenler** klasöründedir.
-4. Kitap kitaplığa eklenir ve hemen açılır.
-
-![Kitaplık: kitaplar, PDF ekle ve Tara düğmeleri](kullanim/img/02-kitaplik.png)
+1. Açılış ekranında **Kitap ekle**'ye dokunun.
+2. Açılan listeden kitabınızı seçin. Kitaplar çoğu zaman **İndirilenler** klasöründedir.
+3. Kitap kitaplığa eklenir ve hemen açılır.
 
 Her kitabın altında kaçıncı sayfada kaldığınız yazar. Örneğin "Sayfa 2 / 4".
 
@@ -112,7 +112,15 @@ Kitaptan çıkmak için sol üstteki geri okuna dokunun.
 
 ## 6. İçindekiler ve bölüm gezintisi
 
-[eklenecek]
+1. Kitap açıkken üstteki **İçindekiler** düğmesine dokunun. Bu düğme üç yatay çizgidir.
+2. Bölümlerin listesi açılır. Her bölümün yanında sayfa numarası yazar. Okuduğunuz bölüm renklidir.
+3. Bir bölüme dokunun. Kitap o bölümün ilk sayfasında açılır.
+
+![İçindekiler listesi](kullanim/img/03-icindekiler.png)
+
+Kitapta içindekiler yoksa liste sayfa aralıklarını gösterir. Örneğin "Sayfa 1–10".
+
+Belli bir sayfaya gitmek için üstteki sayfa numarasına dokunun (örneğin "10 / 81"). Sayfa numarasını yazın ve **Git**'e dokunun.
 
 ## 7. Çeviriyi görme
 
@@ -205,8 +213,8 @@ Kamera açıkken sesli okuma duraklar. Kitaba dönünce **Sesli oku**'ya yeniden
 
 Kâğıt bir belgeyi fotoğraflayıp PDF kitap yapabilirsiniz.
 
-1. **Kitaplık**'ta sağ üstteki **Tara**'ya dokunun.
-2. Üstte **Belge** ya da **El yazısı**'nı seçin.
+1. Açılış ekranında **Belge tara**'ya ya da **El yazısı**'na dokunun.
+2. Gerekirse üstte **Belge** ile **El yazısı** arasında geçin.
 3. Sayfayı kameraya tutun ve yuvarlak **Çek** düğmesine dokunun. Ya da **Galeri**'den bir fotoğraf seçin.
 
 ![Tara ekranı: Belge ve El yazısı seçimi](kullanim/img/10-tara.png)
@@ -230,7 +238,7 @@ Kâğıt bir belgeyi fotoğraflayıp PDF kitap yapabilirsiniz.
 
 ![PDF hazır](kullanim/img/15-pdf-hazir.png)
 
-Yarım kalan taramalar kaybolmaz. **Tara**'yı yeniden açınca **Devam et** ile sürdürebilirsiniz.
+Yarım kalan taramalar kaybolmaz. Açılış ekranında **Yarım kalan taramalar**'a dokunun ve taramanın altındaki **Devam et** ile sürdürün.
 
 ## 13. Osmanlıca kitap
 
@@ -238,11 +246,21 @@ Yarım kalan taramalar kaybolmaz. **Tara**'yı yeniden açınca **Devam et** ile
 
 ## 14. Depolama temizliği
 
-Tabletin yeri azalırsa okumadığınız kitapları silin.
+Uygulama eski çevirileri kendisi temizler. Okuma yerleriniz, yer imleriniz ve taramalarınız silinmez.
 
-1. **Kitaplık**'ı açın.
-2. Kitabın yanındaki çöp kutusu (**Sil**) simgesine dokunun.
-3. "Kitap silinsin mi?" sorusuna **Sil** ile cevap verin.
+Ne kadar yer kullanıldığını görmek için:
+
+1. **Ayarlar**'ı açın.
+2. **Depolama** bölümünde **Depolamayı yönet**'e dokunun.
+3. Boş alan, paketler ve her kitabın dosya, metin ve çeviri boyutu görünür.
+4. Bir kitabın çevirilerini silmek için **Bu kitabın çevirilerini sil**'e dokunun. Kitabı okuyunca çeviriler yeniden yapılır.
+
+![Depolama ekranı](kullanim/img/20-depolama.png)
+
+Tabletin yeri yine azsa okumadığınız kitapları silin:
+
+1. Kitaplıkta kitabın yanındaki üç nokta düğmesine dokunun.
+2. **Sil**'i seçin ve soruya **Sil** ile cevap verin.
 
 Silinen kitabın okuma yeri ve yer imleri de silinir. Kitabın asıl dosyası İndirilenler klasöründe kalır.
 
