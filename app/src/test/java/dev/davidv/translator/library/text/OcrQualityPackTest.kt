@@ -107,4 +107,36 @@ class OcrQualityPackTest {
 
     assertNull(OcrQualityPack.models(indexJson, base))
   }
+
+  /**
+   * A repair fetches every OCR file already on disk, at its catalog size or not, since a complete
+   * file can still be damaged; files of alternatives the catalog never installed are not fetched,
+   * and the quality pack's recognizer and keys are fetched even when missing.
+   */
+  @Test
+  fun repairFilesAreTheInstalledOcrFilesAndTheQualityPack() {
+    val base = tmp.newFolder()
+    val detector = writeFile(base, "ppocr/PP-OCRv6/PP-OCRv6_tiny_det_int8.mnn", 543176)
+    val classifier = writeFile(base, "ppocr/PP-OCRv5/PULC_int8.mnn", 1799836)
+    // The catalog's own Latin recognizer and keys, complete on disk.
+    val catalogRecognizer = writeFile(base, "ppocr/PP-OCRv6/PP-OCRv6_tiny_rec_int8.mnn", 1262568)
+    val catalogKeys = writeFile(base, "ppocr/PP-OCRv6/PP-OCRv6_tiny_keys.txt", 10)
+
+    val files = OcrQualityPack.repairFiles(indexJson, base).map { it.installPath }.toSet()
+
+    val installed = listOf(detector, classifier, catalogRecognizer, catalogKeys).map { it.relativeTo(base).path }
+    val quality = OcrQualityPack.files(indexJson).map { it.installPath }
+    assertEquals((installed + quality).toSet(), files)
+    // A detector the catalog did not install is not fetched.
+    assertTrue("ppocr/PP-OCRv5/PP-OCRv5_mobile_det_int8.mnn" !in files)
+  }
+
+  @Test
+  fun repairFilesAreEmptyWhenTheIndexListsNoOcrPack() {
+    val base = tmp.newFolder()
+    writeFile(base, "ppocr/PP-OCRv6/PP-OCRv6_tiny_det_int8.mnn", 543176)
+
+    assertTrue(OcrQualityPack.repairFiles("""{"packs":{}}""", base).isEmpty())
+    assertTrue(OcrQualityPack.repairFiles("not json", base).isEmpty())
+  }
 }

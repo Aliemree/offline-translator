@@ -54,6 +54,9 @@ sealed interface DownloadId {
   /** The Latin v5 OCR recognizer and keys fetched outside the catalog's install plan. */
   data object OcrQuality : DownloadId
 
+  /** The installed OCR files and the quality pack, fetched again over damaged copies. */
+  data object OcrRepair : DownloadId
+
   /** The Turkish handwriting word list, fetched from the project's release outside the catalog. */
   data object WordList : DownloadId
 
@@ -119,6 +122,15 @@ sealed interface DownloadRequest {
 
   data object OcrQuality : DownloadRequest {
     override val id: DownloadId get() = DownloadId.OcrQuality
+  }
+
+  /**
+   * Fetches every OCR file on disk and the quality pack again, whether complete or not
+   * ([dev.davidv.translator.library.text.OcrQualityPack.repairFiles]): an install plan lists only
+   * missing files, so it cannot replace a damaged model.
+   */
+  data object OcrRepair : DownloadRequest {
+    override val id: DownloadId get() = DownloadId.OcrRepair
   }
 
   data object WordList : DownloadRequest {

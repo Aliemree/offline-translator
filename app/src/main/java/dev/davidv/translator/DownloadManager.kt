@@ -50,6 +50,13 @@ import javax.net.ssl.SSLPeerUnverifiedException
 
 private const val TAG = "DownloadManager"
 
+/** Where pack downloads are queued and their state is followed. */
+interface DownloadQueue {
+  val state: StateFlow<Map<DownloadId, DownloadStatus>>
+
+  fun enqueue(request: DownloadRequest)
+}
+
 /**
  * Runs pack downloads and publishes their state. [wordListUrl], [wordListBytes] and
  * [wordListDigests] name the Turkish word list's source; they default to the release file checked
@@ -65,7 +72,7 @@ class DownloadManager(
   private val wordListUrl: String = TurkishWordListPack.URL,
   private val wordListBytes: Long = TurkishWordListPack.SIZE_BYTES,
   wordListDigests: (() -> PackDigests)? = null,
-) {
+) : DownloadQueue {
   private val installer = PackInstaller(catalogRepository) { PackDigests.load(context.assets) }
   private val wordListDownloader = wordListDigests?.let { PackDownloader(it) } ?: installer.downloader
 
@@ -74,7 +81,7 @@ class DownloadManager(
   private val lock = Any()
   private val runs = mutableMapOf<DownloadId, Job>()
   private val published = MutableStateFlow<Map<DownloadId, DownloadStatus>>(emptyMap())
-  val state: StateFlow<Map<DownloadId, DownloadStatus>> = published.asStateFlow()
+  override val state: StateFlow<Map<DownloadId, DownloadStatus>> = published.asStateFlow()
 
   private val failures = MutableSharedFlow<String>()
   val errors: SharedFlow<String> = failures.asSharedFlow()
@@ -83,7 +90,7 @@ class DownloadManager(
   // waiting ones stay Queued.
   private val ttsLanguageLocks = ConcurrentHashMap<String, Mutex>()
 
-  fun enqueue(request: DownloadRequest) {
+  override fun enqueue(request: DownloadRequest) {
     synchronized(lock) {
       if (request.id in runs) return
       val job = scope.launch(Dispatchers.IO, start = CoroutineStart.LAZY) { execute(request) }
@@ -109,6 +116,7 @@ class DownloadManager(
           ttsLanguageLocks.getOrPut(request.language.code) { Mutex() }.withLock { install(request, run) }
         DownloadRequest.Catalog -> fetchCatalog(run)
         DownloadRequest.OcrQuality -> installOcrQuality(run)
+        DownloadRequest.OcrRepair -> repairOcr(run)
         DownloadRequest.WordList -> installWordList(run)
         DownloadRequest.OttomanOcr -> installOttomanOcr(run)
         else -> install(request, run)
@@ -164,6 +172,7 @@ class DownloadManager(
       DownloadRequest.Repair -> catalog.planRepair()
       DownloadRequest.Catalog -> error("The catalog index is fetched, not planned")
       DownloadRequest.OcrQuality -> error("The OCR quality pack is fetched, not planned")
+      DownloadRequest.OcrRepair -> error("The OCR repair fetches files, it is not planned")
       DownloadRequest.WordList -> error("The word list is fetched, not planned")
       DownloadRequest.OttomanOcr -> error("The Ottoman OCR files are fetched, not planned")
     }
@@ -177,6 +186,16 @@ class DownloadManager(
     val baseDir = File(catalogRepository.catalog.value.baseDir)
     installCatalogFiles(DownloadId.OcrQuality, run, files, baseDir)
     Log.i(TAG, "Installed OCR quality pack into $baseDir")
+  }
+
+  // Every OCR file on disk is written again over the installed copy, whatever its size: a file at
+  // its catalog size can still be damaged, and an install plan would list only missing files.
+  private suspend fun repairOcr(run: Job) {
+    val baseDir = File(catalogRepository.catalog.value.baseDir)
+    val files = OcrQualityPack.repairFiles(catalogRepository.currentIndexJson(), baseDir)
+    if (files.isEmpty()) error("Catalog lists no OCR files")
+    installCatalogFiles(DownloadId.OcrRepair, run, files, baseDir)
+    Log.i(TAG, "Fetched ${files.size} OCR files again into $baseDir")
   }
 
   // The Arabic recognizer, its keys and the detector the Ottoman strip path was measured with;
@@ -252,6 +271,11 @@ class DownloadManager(
       DownloadRequest.Repair -> context.getString(R.string.download_failed_repair)
       DownloadRequest.OcrQuality ->
         context.getString(R.string.download_failed_core, context.getString(R.string.download_ocr_quality_pack))
+      DownloadRequest.OcrRepair ->
+        catalogRepository.catalog.value
+          .languageByCode("tr")
+          ?.let { context.getString(R.string.download_failed_ocr, it.localizedName()) }
+          ?: context.getString(R.string.download_failed_core, context.getString(R.string.download_ocr_quality_pack))
       DownloadRequest.WordList ->
         context.getString(R.string.download_failed_core, context.getString(R.string.wordlist_title))
       DownloadRequest.OttomanOcr -> context.getString(R.string.download_failed_ocr, context.getString(R.string.language_ottoman))

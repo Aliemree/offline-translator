@@ -1,7 +1,7 @@
 package dev.davidv.translator.library.scan.recognize
 
 import dev.davidv.translator.DownloadId
-import dev.davidv.translator.DownloadManager
+import dev.davidv.translator.DownloadQueue
 import dev.davidv.translator.DownloadRequest
 import dev.davidv.translator.DownloadStatus
 import dev.davidv.translator.LanguageCatalog
@@ -37,8 +37,8 @@ interface RecognitionPacks {
   fun download(): Boolean
 
   /**
-   * Fetches the installed recognition pack again, for a pack whose files fail to load; progress
-   * and failure arrive in [downloading]. Returns false when nothing could be queued.
+   * Fetches the installed recognition pack again over its files, for a pack whose files fail to
+   * load; progress and failure arrive in [downloading]. Returns false when nothing could be queued.
    */
   fun repair(): Boolean = download()
 
@@ -74,7 +74,7 @@ class ScanRecognition(
   private val catalog: () -> LanguageCatalog,
   private val models: () -> OcrModelPaths?,
   private val indexJson: () -> String,
-  private val downloads: DownloadManager,
+  private val downloads: DownloadQueue,
   private val governor: EngineMemoryGovernor,
   private val userWords: suspend () -> List<String> = { emptyList() },
   private val wordList: () -> WordList? = { null },
@@ -133,20 +133,17 @@ class ScanRecognition(
   }
 
   // A model error may come from the catalog OCR (its detector serves both recognizers, its Latin
-  // recognizer reads pages while the quality pack is missing) or from the quality pack, so both
-  // are written again over the installed files.
+  // recognizer reads pages while the quality pack is missing) or from the quality pack. An install
+  // plan of the catalog OCR lists only missing files, so it would fetch nothing over a damaged
+  // one; the repair fetches every installed OCR file and the quality pack unconditionally.
   override fun repair(): Boolean {
-    var queued = false
-    catalog().languageByCode(TURKISH)?.let {
-      downloads.enqueue(DownloadRequest.Ocr(it, OCR_ENGINE))
-      queued = true
+    if (!OcrQualityPack.repairListed(indexJson())) {
+      // An outdated or damaged list lacks the packs; fetching it again lets the next call find them.
+      downloads.enqueue(DownloadRequest.Catalog)
+      return false
     }
-    if (OcrQualityPack.files(indexJson()).isNotEmpty()) {
-      downloads.enqueue(DownloadRequest.OcrQuality)
-      queued = true
-    }
-    if (!queued) downloads.enqueue(DownloadRequest.Catalog)
-    return queued
+    downloads.enqueue(DownloadRequest.OcrRepair)
+    return true
   }
 
   override val downloading: Flow<PackDownload> = downloads.state.map(::packDownload).distinctUntilChanged()
@@ -169,13 +166,14 @@ class ScanRecognition(
     private const val OCR_ENGINE = "ppocr"
 
     /**
-     * The state of the downloads [download] queues: the Turkish OCR pack, the quality pack and the
-     * download list. Downloads of other languages started elsewhere do not count.
+     * The state of the downloads [download] and [repair] queue: the Turkish OCR pack, the quality
+     * pack, the OCR repair and the download list. Downloads of other languages started elsewhere do not count.
      */
     internal fun packDownload(states: Map<DownloadId, DownloadStatus>): PackDownload {
       val ours =
         states.entries.filter { (id, _) ->
           id == DownloadId.OcrQuality ||
+            id == DownloadId.OcrRepair ||
             id == DownloadId.Catalog ||
             (id is DownloadId.Ocr && id.engine == OCR_ENGINE && id.language.code == TURKISH)
         }

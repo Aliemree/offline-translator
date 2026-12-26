@@ -72,6 +72,45 @@ object OcrQualityPack {
 
   private fun Pair<File, Long>.isComplete(): Boolean = first.isFile && first.length() == second
 
+  /**
+   * The files a repair of the OCR engine fetches again: every file of the catalog's PP-OCR packs
+   * that is on disk under [baseDir], complete or not (a file at its catalog size can still be
+   * damaged), and this pack's recognizer and keys ([files]) even when missing. Alternatives the
+   * catalog never installed stay out. Empty when the index lists no PP-OCR pack.
+   */
+  fun repairFiles(
+    indexJson: String,
+    baseDir: File,
+  ): List<CatalogFileEntry> {
+    val installed =
+      ppocrPackIds(indexJson)
+        .flatMap { packFiles(indexJson, it) }
+        .map { it.entry }
+        .filter { File(baseDir, it.installPath).isFile }
+    return (installed + files(indexJson)).distinctBy { it.installPath }
+  }
+
+  /** Whether the index lists the PP-OCR packs a repair ([repairFiles]) fetches from. */
+  fun repairListed(indexJson: String): Boolean = ppocrPackIds(indexJson).isNotEmpty()
+
+  /** Ids of the catalog packs of the PP-OCR engine, detector and recognizers; empty when unreadable. */
+  private fun ppocrPackIds(indexJson: String): List<String> {
+    val packs =
+      try {
+        (Json.parseToJsonElement(indexJson) as? JsonObject)?.get("packs") as? JsonObject
+      } catch (e: SerializationException) {
+        null
+      } ?: return emptyList()
+    return packs.entries
+      .filter { (_, pack) ->
+        val fields = pack as? JsonObject
+        fields?.string("feature") == OCR_FEATURE && fields.string("engine") == PPOCR_ENGINE
+      }.map { it.key }
+  }
+
+  private const val OCR_FEATURE = "ocr"
+  private const val PPOCR_ENGINE = "ppocr"
+
   /** One file entry of a catalog pack, with its role and priority. */
   internal class PackFile(
     val entry: CatalogFileEntry,
