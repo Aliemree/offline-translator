@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -249,11 +250,19 @@ fun HomeScreen(
   }
 }
 
-/** Whether the home screen shows two panes for a content area of this size. */
+/**
+ * Whether the home screen shows two panes for a content area of this size. [keyboardDp] is the
+ * height the open keyboard takes from the area; it is counted back, so opening the keyboard from
+ * the search field never switches the layout and takes the field (and its focus) away.
+ */
 internal fun homeTwoPane(
   widthDp: Float,
   heightDp: Float,
-): Boolean = (widthDp >= WIDE_MIN_WIDTH.value || widthDp > heightDp) && heightDp >= TWO_PANE_MIN_HEIGHT.value
+  keyboardDp: Float = 0f,
+): Boolean {
+  val height = heightDp + keyboardDp.coerceAtLeast(0f)
+  return (widthDp >= WIDE_MIN_WIDTH.value || widthDp > height) && height >= TWO_PANE_MIN_HEIGHT.value
+}
 
 /** The stateless home screen; [HomeScreen] supplies the library, the card and the actions. */
 @Composable
@@ -325,7 +334,11 @@ fun HomeContent(
       .testTag("home"),
   ) {
     BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
-      if (homeTwoPane(maxWidth.value, maxHeight.value)) {
+      val density = LocalDensity.current
+      // The keyboard's height above the navigation bar, which imePadding already leaves out.
+      val keyboardPx = WindowInsets.ime.getBottom(density) - WindowInsets.navigationBars.getBottom(density)
+      val keyboardDp = with(density) { keyboardPx.coerceAtLeast(0).toDp() }.value
+      if (homeTwoPane(maxWidth.value, maxHeight.value, keyboardDp)) {
         Column(Modifier.fillMaxSize()) {
           HomeTopBar(onSettings)
           QuickActions(

@@ -64,12 +64,6 @@ class StartRouteTest {
   }
 
   @Test
-  fun homeScanActionsOpenTheScannerAboveTheLibrary() {
-    assertEquals(listOf("library", "scan?kind=DOCUMENT"), homeScanRoutes(ScanKind.DOCUMENT))
-    assertEquals(listOf("library", "scan?kind=HANDWRITING"), homeScanRoutes(ScanKind.HANDWRITING))
-  }
-
-  @Test
   fun twoPanesOnTabletLandscapeOneColumnOnPhone() {
     // Tab A9 landscape without system bars and the 80 dp rail; tablet portrait; phone both ways.
     assertEquals(true, homeTwoPane(926f, 528f))

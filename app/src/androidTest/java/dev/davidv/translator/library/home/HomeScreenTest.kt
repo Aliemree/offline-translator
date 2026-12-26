@@ -213,9 +213,7 @@ class HomeScreenTest {
     composeRule.runOnIdle { nav.popBackStack() }
     composeRule.runOnIdle { openScanFromHome(nav, ScanKind.HANDWRITING) }
     composeRule.onNodeWithTag("scan-kind-HANDWRITING").assertIsDisplayed()
-    // Back from a scan started on the home screen reaches the library, then home.
-    composeRule.runOnIdle { nav.popBackStack() }
-    composeRule.onNodeWithTag("route-library").assertIsDisplayed()
+    // Back from a scan started on the home screen returns home; there is no second library.
     composeRule.runOnIdle { nav.popBackStack() }
     composeRule.onNodeWithTag("route-$HOME_ROUTE").assertIsDisplayed()
   }
@@ -230,12 +228,10 @@ class HomeScreenTest {
     composeRule.runOnIdle {
       openScanFromHome(nav, ScanKind.DOCUMENT)
       nav.navigate("scan/s1/export")
-      // The export's own call for a finished book.
-      nav.navigate("reader/b1") { popUpTo("library") }
+      // The export's own call for a finished book, above the library anchor of a home launch.
+      nav.navigate("reader/b1") { popUpTo(libraryAnchorRoute(StartScreen.Home)) }
     }
     composeRule.onNodeWithTag("route-reader").assertIsDisplayed()
-    composeRule.runOnIdle { assertTrue(nav.popBackStack()) }
-    composeRule.onNodeWithTag("route-library").assertIsDisplayed()
     composeRule.runOnIdle { assertTrue(nav.popBackStack()) }
     composeRule.onNodeWithTag("route-$HOME_ROUTE").assertIsDisplayed()
     // A reader opened from home returns to home.

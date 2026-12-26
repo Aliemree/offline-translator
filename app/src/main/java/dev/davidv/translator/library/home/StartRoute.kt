@@ -73,8 +73,15 @@ fun startScreenForLaunch(
     else -> StartScreen.Home
   }
 
-/** The library, which scans and finished books return to. */
+/** The library screen of a launch that did not start on the home screen. */
 const val LIBRARY_ROUTE = "library"
+
+/**
+ * Where scans, finished books and opened books return to: the home screen, which holds the
+ * library, when the launch started there; otherwise the library screen. A home launch thus never
+ * shows a second library screen under another layout.
+ */
+fun libraryAnchorRoute(screen: StartScreen): String = if (screen == StartScreen.Home) HOME_ROUTE else LIBRARY_ROUTE
 
 /**
  * The scanner route. Without [kind] it is the library's "Scan" entry (the unfinished scans when
@@ -83,18 +90,16 @@ const val LIBRARY_ROUTE = "library"
 fun scanRoute(kind: ScanKind?): String = if (kind == null) "scan" else "scan?kind=${kind.name}"
 
 /**
- * The routes the home screen's scan actions push, in order. The scanner opens above the library
- * because the scanner, the export and the finished book return to the library route; Back then
- * walks scanner → library → home and never ends on a finished export.
+ * The routes the home screen's scan actions push, in order. The home screen is the library anchor
+ * ([libraryAnchorRoute]), so the scanner opens directly above it and Back from the scanner, the
+ * export and the finished book returns home.
  */
-fun homeScanRoutes(kind: ScanKind): List<String> = listOf(LIBRARY_ROUTE, scanRoute(kind))
+fun homeScanRoutes(kind: ScanKind): List<String> = listOf(scanRoute(kind))
 
 /** Opens a new scan of [kind] from the home screen along [homeScanRoutes]. */
 fun openScanFromHome(
   navController: NavController,
   kind: ScanKind,
 ) {
-  val (library, scan) = homeScanRoutes(kind)
-  navController.navigate(library) { launchSingleTop = true }
-  navController.navigate(scan)
+  homeScanRoutes(kind).forEach { navController.navigate(it) }
 }

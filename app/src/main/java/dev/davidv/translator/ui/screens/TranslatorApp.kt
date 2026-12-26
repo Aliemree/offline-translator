@@ -102,6 +102,7 @@ import dev.davidv.translator.library.home.HomeScreen
 import dev.davidv.translator.library.home.PackOffer
 import dev.davidv.translator.library.home.SETUP_ROUTE
 import dev.davidv.translator.library.home.TopLevelNavigation
+import dev.davidv.translator.library.home.libraryAnchorRoute
 import dev.davidv.translator.library.home.navigateToLibraryTab
 import dev.davidv.translator.library.home.navigateToTranslateTab
 import dev.davidv.translator.library.home.openScanFromHome
@@ -544,6 +545,8 @@ fun TranslatorApp(
   // The Library | Translate navigation belongs to a full-screen app started on the home screen;
   // the popup, the bubble and the camera shortcut keep their own screens.
   val showTopLevelNav = startScreen == StartScreen.Home && currentLaunchMode == LaunchMode.Normal
+  // Scans and books return to the home screen when the launch started there, so there is one library.
+  val libraryAnchor = libraryAnchorRoute(startScreen)
   val withTopLevelNav: @Composable (Boolean, @Composable () -> Unit) -> Unit = { libraryTab, content ->
     if (showTopLevelNav) {
       TopLevelNavigation(
@@ -592,7 +595,7 @@ fun TranslatorApp(
       // The reader of this book is already open (for example the narration notification was
       // tapped while reading it); opening it again would only lose its state.
       if (current.destination.route == "reader/{bookId}" && current.arguments?.getString("bookId") == bookId) return@collect
-      navController.navigate("library") {
+      navController.navigate(libraryAnchor) {
         popUpTo(navController.graph.findStartDestination().id)
         launchSingleTop = true
       }
@@ -1172,7 +1175,7 @@ fun TranslatorApp(
                 onNoticeShown = { entry.savedStateHandle[SCAN_NOTICE_KEY] = null },
                 focusPageId = focusPage,
                 onFocusShown = { entry.savedStateHandle[SCAN_FOCUS_KEY] = null },
-                onClosed = { navController.toLibraryLeavingScan() },
+                onClosed = { navController.toLibraryLeavingScan(libraryAnchor) },
               )
             }
             // The export keeps running in the app when this screen is left or rotated. The
@@ -1186,11 +1189,11 @@ fun TranslatorApp(
                 onBack = { navController.popBackStack() },
                 onReview = { navController.navigate("scan/$sessionId/review") },
                 onOpenBook = { bookId ->
-                  navController.toLibraryLeavingScan()
+                  navController.toLibraryLeavingScan(libraryAnchor)
                   navController.navigate("reader/$bookId")
                 },
                 // The session went into the library: its editor has no pages left to go back to.
-                onFinished = { navController.toLibraryLeavingScan() },
+                onFinished = { navController.toLibraryLeavingScan(libraryAnchor) },
               )
             }
             // Handwriting review of a session's recognized pages, from "page" (0-based).
@@ -1235,7 +1238,7 @@ fun TranslatorApp(
                     app.library.delete(bookId)
                     // Back may already have left the reader while the delete ran.
                     if (navController.currentBackStackEntry?.id == entry.id &&
-                      !navController.popBackStack("library", inclusive = false)
+                      !navController.popBackStack(libraryAnchor, inclusive = false)
                     ) {
                       navController.popBackStack()
                     }
@@ -1303,13 +1306,13 @@ private const val SCAN_NOTICE_KEY = "scanNotice"
 private const val SCAN_FOCUS_KEY = "scanFocusPage"
 
 /**
- * Leaves the scan screens for the library: back to the library entry when the scan was opened
- * from it, else a library placed directly on the start screen, so Back from it never returns to
- * a finished scan.
+ * Leaves the scan screens for the library [anchor] (see libraryAnchorRoute): back to its entry
+ * when the scan was opened from it, else the anchor placed directly on the start screen, so Back
+ * from it never returns to a finished scan.
  */
-private fun NavHostController.toLibraryLeavingScan() {
-  if (popBackStack("library", inclusive = false)) return
-  navigate("library") {
+private fun NavHostController.toLibraryLeavingScan(anchor: String) {
+  if (popBackStack(anchor, inclusive = false)) return
+  navigate(anchor) {
     popUpTo(graph.findStartDestination().id)
     launchSingleTop = true
   }
