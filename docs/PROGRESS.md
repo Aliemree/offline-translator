@@ -1198,3 +1198,10 @@ O4 ölçümü (Mac, `ota_eval --mode ocr --engine arabic-v5`; S3'ün 30 GT sayfa
 - Motor aynı anahtarlı girdileri okunuş okunuş birleştirir; okunuşsuz satır motora verilmez.
 - Testler (ölçüldü): birim `ottoman.*` 142/0; `ottoman.*` + `scan.*` 628 test, 1 hata (`ScanCaptureViewModelTest` `resetMain` yarışı; sınıf tek başına 50/0, bu değişiklikle ilgisiz). Rust `ota::` 225/0 (10 yok sayıldı). Kırmızı kanıt: Rust testi eski birleştirmeyle kırmızı; Kotlin eski kayıt yoluyla 2 test kırmızı. ktlint 0, rustfmt temiz.
 - Arayüz değişmedi; emülatör turu gerekmedi. Bekleyen: Tab A9.
+
+## 2026-12-26 — M5–M7 Task 16 düzeltme turu 2 (Mac birim/Robolectric + emülatör 5560; cihaz değil; push yok)
+- İlk açılış kanıtı: 5560'ta `shared_prefs`, `no_backup`, `cache`, `files/books` kenara alındı, `StartupMainThreadTest` koşuldu, sonra klasörler geri kondu (kitaplar yerinde). Eski APK: kırmızı, 6 `DiskWriteViolation`. Yeni kod: 2/2 yeşil; klasörler yerindeyken normal başlangıç da yeşil. `pm clear` kullanılmadı: 5560 öteki hattın kitaplarını tutuyor. Ayrıntı DECISIONS Task 16 düzeltme turu 2 (1).
+- `ScanExporterTest.failedLanguageWriteStillFinishesTheSession`: eski kodda kırmızı (oturum kaldı), yeni kodda yeşil. `ScanExporterTest` 59/0, `ScanRepositoryTest` 48/0.
+- `netstats.sh` CSV'sinde `uid_row` sütunu (sahte adb ile denendi). `scanned_open.sh` `PAGE` denetimi: `PAGE='a[$(touch …)]'` çıkış 2, dosya oluşmadı.
+- Bulgu 4 ve 8 (Task 16 düzeltme turu 1): e38addc8 ile kapandı.
+- ktlint 0 (dokunulan dosyalar), detekt geçti. Room değişmedi. Tab A9: bekliyor.
