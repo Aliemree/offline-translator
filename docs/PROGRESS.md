@@ -1134,3 +1134,24 @@ Bozuk sayfaların %100'ü OCR'a gitti (hedef ≥ %90); sağlam sayfaların %0'ı
 - S3 geri düşüşlü: Mac 0,0565 → 0,0556, emülatör 0,0707 → 0,0704. Eser başına kapı ≤ 0,10 eklendi (Rübâb Mac 0,083, emülatör 0,0975).
 - Testler: Rust ota 220/0 (Mac), `ota_eval` 31/0 (S3 kapısı dahil), Kotlin `BookTextViewModelTest` 92/0, `OttomanPacksTest` 19/0, emülatör `OttomanOriginalLayerTest` 10/10, ktlint main temiz.
 - Bekliyor: Tab A9 hız/bellek; gerçek beyit yarılı sayfa; 3 500 px Rübâb sayfasında leke kutuları.
+
+## 2026-12-26 — Osmanlıca Task 19: tarayıcıda Osmanlıca, hibrit PDF ve O4 (Mac birim/Robolectric + emülatör 5556; cihaz değil; push yok)
+
+- Tarayıcı girişinde dil seçimi `[Türkçe | Osmanlıca]` (ilk sayfadan önce; sonra "Belge · Osmanlıca" etiketi). Taslak dili saklar (`scan_sessions.language`); tür değişince dil, dil değişince tür korunur; süreç yeniden kurulunca ve taslak açılınca aynı dil gelir.
+- Osmanlıca belge Osmanlıca matbu tanıyıcıyla okunur (Kraken paketi kuruluysa o, yoksa katalog Arapça tanıyıcısı). Osmanlıca el yazısı için cihazda tanıyıcı yok (Task 21): giriş ekranında "Yalnız Rika, deneysel. Kurulu değil." + Ayrıntı; sayfalar görüntü PDF olur.
+- Kitaplığa alınan Osmanlıca tarama: `book_settings.sourceLanguage = ota`, `translate = true`, `originMeta.lang = ota`; dil algılama atlanır, "Osmanlıca olarak algılandı" notu gösterilmez (O4 turunda bulunan hata, düzeltildi).
+- İnceleme: Osmanlıca oturumda satırlar sağdan sola, satır ve sözcük alanları RTL; öneriler ك/ک, ه/ة, ی/ى ve ب ت ث ن ی nokta grubu değişkenlerinden harf çeviri motorunun okuyabildikleri (`OttomanToggles`). Sözlük paketi yokken motor kural okumasıyla az değişkeni doğrular; bu bilinçli olarak dürüst bırakıldı.
+- Dışa aktarma ekranı: Osmanlıca oturumda Türkçe kalite paketi önerilmez; Osmanlıca tanıyıcı hazır değilse "tanıma yok" sayılır (Arapça paket Ayarlar > Osmanlıca'dan kurulur).
+- Testler: birim `ottoman.*` + `scan.*` 609/0 (yeni: OttomanToggles 3, SuggestionEngine 2, ScanRepository 1, ScanExporter 3, ReviewViewModel 2, ScanCaptureViewModel 2); seçim, dil ve değişken kuralları geri alınınca 4 yeni test kırmızı (mutasyon). Emülatör 5556 `OttomanScanEndToEndTest` 3/3 (gerçek tarama motoru ve PDF yazıcı; MuPDF metni okuma sırasında geri verir). ktlint temiz. `ota_eval` örnek testleri 32/32 (1 yok sayılan), clippy kendi kodu temiz.
+
+O4 ölçümü (Mac, `ota_eval --mode ocr --engine arabic-v5`; S3'ün 30 GT sayfası, 4 eser; GT ajan okuması, **insan doğrulaması yok**):
+
+| Girdi | CER | WER | Kalibrasyon | İşaret oranı | Kayıp sözcük | ms/sayfa |
+|---|---|---|---|---|---|---|
+| Düz tarama sayfası (S3, kamu malı) | 0,167 | 0,630 | 0,627 | 0,679 | 0,078 | 331 |
+| Aynı sayfaların sentetik telefon fotoğrafı → tarayıcı (`--scan`: köşe bulma + işleme) | 0,174 | 0,602 | 0,713 | 0,760 | 0,100 | 349 |
+
+- Fotoğraf bozulması sentetik ve iyimserdir: masa dokusu, en çok %6 perspektif, yumuşak gölge, hafif bulanıklık, gürültü, JPEG 85 (betik yerel: `scratchpad/t19/photo_sim.py`). 30 fotoğrafın hiçbirinde köşe bulma tüm kareye düşmedi. Gerçek telefon fotoğrafı ölçülmedi.
+- Uçtan uca Latin CER ölçülmedi: S2 benzeri (Latin GT'li) fotoğraf seti yok; sözlük paketi yayımlanmadı.
+- O4 turu (emülatör 5556, tablet yatay, yazı 1,0; cihaz değil), `~/OkumaHane-ekranlar/osmanlica/O4/` 00–18: dil seçimi, Osmanlıca + El yazısı notu ve Ayrıntı, galeriden iki fotoğraf, düzenleyici, el yazısında "tanıma yok" PDF ekranı; Osmanlıca belge → hibrit PDF (1 sayfada metin) → kitaplık → okuyucu: Orijinal/Latin/Günümüz katmanları, Dinle ile sayfa vurgusu. Rübâb-ı Şikeste s.28 (kamu malı).
+- Bekleyen: inceleme ekranında RTL alanın cihazda görülmesi (yalnız birim testte), telefon dikey + yazı 2,0 + TalkBack turu, gerçek kamera çekimi, Tab A9. Varsayılan rota `scan?lang` ön seçimi M5–M7 Task 7'de.
