@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
@@ -40,6 +41,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.intl.LocaleList
 import androidx.compose.ui.text.style.TextDirection
@@ -122,7 +124,10 @@ fun ReadingFixSheet(
         label = { Text(stringResource(title)) },
         // The reading is Turkish: TalkBack uses Turkish whatever the app's language.
         textStyle = LocalTextStyle.current.copy(localeList = LocaleList("tr")),
-        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.None, autoCorrectEnabled = false),
+        // On a landscape tablet the keyboard covers Save; its Done key saves the reading instead.
+        keyboardOptions =
+          KeyboardOptions(capitalization = KeyboardCapitalization.None, autoCorrectEnabled = false, imeAction = ImeAction.Done),
+        keyboardActions = KeyboardActions(onDone = { if (text.isNotBlank()) onSave(ReadingFix(text.trim(), everywhere)) }),
         modifier = Modifier.fillMaxWidth().testTag("ota-fix-field"),
       )
       Column(Modifier.selectableGroup()) {
