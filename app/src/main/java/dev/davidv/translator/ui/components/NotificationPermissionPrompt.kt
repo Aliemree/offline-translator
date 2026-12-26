@@ -10,6 +10,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -68,7 +69,9 @@ fun NotificationPermissionPrompt(
     prefs.edit { putBoolean(KEY_ASKED, true) }
   }
   val request = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
-  val show =
+  // Once the question is up it stays until answered, even when a short download ends first.
+  var prompting by remember { mutableStateOf(false) }
+  val askNow =
     shouldAskNotificationPermission(
       sdk = Build.VERSION.SDK_INT,
       granted = notificationsGranted(context),
@@ -76,7 +79,8 @@ fun NotificationPermissionPrompt(
       downloading = current.values.any { it.inFlightProgress != null },
       serverOn = appSettings.httpServerEnabled,
     )
-  if (!show) return
+  LaunchedEffect(askNow) { if (askNow) prompting = true }
+  if (!prompting || asked) return
   AlertDialog(
     onDismissRequest = markAsked,
     modifier = Modifier.testTag("notification-permission-prompt"),
