@@ -795,6 +795,8 @@ class ScanCaptureViewModel(
     val launched =
       viewModelScope.launch {
         try {
+          // Repair at start deletes partial files and files no row names yet, as this run's are.
+          repo.awaitStartupRepair()
           val current = synchronized(lock) { session } ?: return@launch
           val prepared = processRequest(repo.files, current, row)
           if (prepared == null) {

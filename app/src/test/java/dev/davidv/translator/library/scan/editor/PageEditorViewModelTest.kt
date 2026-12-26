@@ -89,6 +89,8 @@ class PageEditorViewModelTest {
         stripper = MetadataStripper(TempFileJanitor(File(tmp.root, "okumahane-tmp"))),
         usableSpace = { Long.MAX_VALUE / 4 },
       )
+    // The app runs this repair at start; scan work waits for it.
+    runBlocking { repo.repairAtStartup() }
   }
 
   @After
@@ -192,6 +194,34 @@ class PageEditorViewModelTest {
   private fun startExport(sessionId: String) = runBlocking { db.scanSessionDao().setState(sessionId, ScanState.EXPORTING.name, 0L) }
 
   // ---- tests -------------------------------------------------------------------------------
+
+  @Test
+  fun processingWaitsForTheStartupRepair() {
+    // Repair at start deletes partial files and files no row names yet; a page made while it runs
+    // could lose its new file.
+    repo =
+      ScanRepository(
+        db = db,
+        scanRoot = File(tmp.root, "scan-unrepaired"),
+        booksDir = tmp.newFolder("books-unrepaired"),
+        stripper = MetadataStripper(TempFileJanitor(File(tmp.root, "okumahane-tmp"))),
+        usableSpace = { Long.MAX_VALUE / 4 },
+      )
+    val (sessionId, _) = session(1)
+    val vm = newViewModel(sessionId)
+    pumpUntil { vm.pages.value.size == 1 }
+    val deadline = System.currentTimeMillis() + 300
+    while (System.currentTimeMillis() < deadline) {
+      testScope.testScheduler.runCurrent()
+      Thread.sleep(10)
+    }
+    assertEquals("no page is made before the repair ends", 0, engine.calls.count { it.startsWith("process:") })
+
+    runBlocking { repo.repairAtStartup() }
+
+    pumpUntil { allProcessed(sessionId) }
+    assertTrue(processedFile(sessionId, rows(sessionId).single()).isFile)
+  }
 
   @Test
   fun moveReordersAndPersists() {

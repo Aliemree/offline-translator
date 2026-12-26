@@ -576,6 +576,8 @@ class PageEditorViewModel(
     val launched =
       work.launch {
         try {
+          // Repair at start deletes partial files and files no row names yet, as this run's are.
+          repo.awaitStartupRepair()
           val current = synchronized(lock) { session } ?: return@launch
           // A stored outline that cannot be read is reported like a failed run; Crop replaces it.
           val (request, name) = processRequest(repo.files, current, row) ?: throw ScanException.InvalidInput("unreadable outline")

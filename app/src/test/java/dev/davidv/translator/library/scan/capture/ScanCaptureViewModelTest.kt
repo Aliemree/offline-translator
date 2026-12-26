@@ -97,6 +97,8 @@ class ScanCaptureViewModelTest {
         stripper = MetadataStripper(TempFileJanitor(File(tmp.root, "okumahane-tmp"))),
         usableSpace = { Long.MAX_VALUE / 4 },
       )
+    // The app runs this repair at start; scan work waits for it.
+    runBlocking { repo.repairAtStartup() }
     prefs = context.getSharedPreferences("scan-capture-test", Context.MODE_PRIVATE)
     prefs.edit().clear().commit()
   }
@@ -499,7 +501,7 @@ class ScanCaptureViewModelTest {
         booksDir = tmp.newFolder("books2"),
         stripper = MetadataStripper(TempFileJanitor(File(tmp.root, "okumahane-tmp2")), maxSourceBytes = 4_000),
         usableSpace = { Long.MAX_VALUE / 4 },
-      )
+      ).also { runBlocking { it.repairAtStartup() } }
     val big = {
       object : InputStream() {
         private var left = 10_000
@@ -721,7 +723,7 @@ class ScanCaptureViewModelTest {
         booksDir = tmp.newFolder("books-full"),
         stripper = MetadataStripper(TempFileJanitor(File(tmp.root, "okumahane-tmp"))),
         usableSpace = { 0L },
-      )
+      ).also { runBlocking { it.repairAtStartup() } }
     val vm = ScanCaptureViewModel(full, engine, heavy, DetectorPolicy(weightsLicenseVerified = false), prefs, clock = { clock[0] })
     vm.startSession(ScanKind.DOCUMENT)
     val bytes = jpeg()
@@ -893,7 +895,7 @@ class ScanCaptureViewModelTest {
         booksDir = tmp.newFolder("books-full"),
         stripper = MetadataStripper(TempFileJanitor(File(tmp.root, "okumahane-tmp"))),
         usableSpace = { 0L },
-      )
+      ).also { runBlocking { it.repairAtStartup() } }
     val vm = ScanCaptureViewModel(full, engine, heavy, DetectorPolicy(weightsLicenseVerified = false), prefs, clock = { clock[0] })
     vm.startSession(ScanKind.DOCUMENT)
     val bytes = jpeg()
@@ -1183,6 +1185,34 @@ class ScanCaptureViewModelTest {
     state.pages.forEach { page -> assertTrue("${page.processed} exists", page.processed!!.isFile) }
     assertEquals("the pages button shows the processed last page", state.pages.last().processed, state.lastThumbnail)
     assertEquals(2, engine.calls.count { it.startsWith("process:") })
+  }
+
+  @Test
+  fun processingWaitsForTheStartupRepair() {
+    // Repair at start deletes partial files and files no row names yet; a page made while it runs
+    // could lose its new file.
+    val unrepaired =
+      ScanRepository(
+        db = db,
+        scanRoot = File(tmp.root, "scan-unrepaired"),
+        booksDir = tmp.newFolder("books-unrepaired"),
+        stripper = MetadataStripper(TempFileJanitor(File(tmp.root, "okumahane-tmp"))),
+        usableSpace = { Long.MAX_VALUE / 4 },
+      )
+    val vm = newViewModel(scanRepo = unrepaired)
+    vm.startSession(ScanKind.DOCUMENT)
+
+    vm.onPicked(listOf(PickedImage({ ByteArrayInputStream(jpeg()) }, "image/jpeg")))
+
+    vm.await { it.pageCount == 1 && !it.busy && !it.detecting }
+    Thread.sleep(300)
+    waitUntil { heavy.isIdle() }
+    assertEquals("no page is made before the repair ends", 0, engine.calls.count { it.startsWith("process:") })
+
+    runBlocking { unrepaired.repairAtStartup() }
+
+    val state = vm.await { it.pages.singleOrNull()?.processed != null }
+    assertTrue(state.pages.single().processed!!.isFile)
   }
 
   @Test

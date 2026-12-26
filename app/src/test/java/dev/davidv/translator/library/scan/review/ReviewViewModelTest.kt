@@ -39,6 +39,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -87,6 +88,8 @@ class ReviewViewModelTest {
         ioDispatcher = Dispatchers.IO,
         usableSpace = { Long.MAX_VALUE / 4 },
       )
+    // The app runs this repair at start; scan work waits for it.
+    runBlocking { repo.repairAtStartup() }
     lexicon = UserLexicon(db.userWordDao()) { now }
     memory = CorrectionMemory(db.correctionDao()) { now }
     session = runBlocking { repo.createSession(ScanKind.HANDWRITING, "Defter") }
@@ -294,6 +297,33 @@ class ReviewViewModelTest {
     assertEquals(ReviewText.TYPED_RECOGNIZER, stored(stored).recognizerId)
     // A review opened again shows the typed text as the page's words.
     assertEquals(after.lines, ottomanReview().idle().lines)
+  }
+
+  @Test
+  fun typedTextWaitsForTheStartupRepair() {
+    // Repair at start deletes files no row names yet, as the typed text's file is until stored.
+    repo =
+      ScanRepository(
+        db = db,
+        scanRoot = File(tmp.root, "scan-unrepaired"),
+        booksDir = tmp.newFolder("books-unrepaired"),
+        stripper = MetadataStripper(TempFileJanitor(File(tmp.root, "okumahane-tmp"))),
+        clock = { now },
+        ioDispatcher = Dispatchers.IO,
+        usableSpace = { Long.MAX_VALUE / 4 },
+      )
+    session = runBlocking { repo.createSession(ScanKind.HANDWRITING, "Defter", language = "ota") }
+    val row = addPage(0, null)
+    val vm = ottomanReview()
+    assertTrue(vm.idle().typable)
+    vm.typePage("\u0628\u0631")
+    assertNull("nothing is stored before the repair ends", runBlocking { withTimeoutOrNull(300) { vm.awaitIdle() } })
+    assertNull(runBlocking { repo.page(row.id)!! }.recognitionName)
+
+    runBlocking { repo.repairAtStartup() }
+
+    assertTrue(vm.idle().hasRecognition)
+    assertTrue(ScanFiles.hasCurrentRecognition(runBlocking { repo.page(row.id)!! }))
   }
 
   @Test

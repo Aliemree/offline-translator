@@ -430,6 +430,8 @@ class ReviewViewModel(
     val (width, height) = imageDims ?: return
     val page = ReviewText.typedPage(text, width, height, rightToLeft = true) ?: return
     val name = ScanFiles.recognitionName(data.row.id, data.row.processedVersion)
+    // Repair at start deletes files no row names yet, as the typed text's file is until stored.
+    repo.awaitStartupRepair()
     val stored =
       withContext(NonCancellable) {
         try {
