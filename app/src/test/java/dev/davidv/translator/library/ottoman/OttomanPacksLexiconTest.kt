@@ -87,7 +87,7 @@ class OttomanPacksLexiconTest {
         target.parentFile!!.mkdirs()
         target.writeBytes(zip)
         onProgress(expected)
-      }, base, { progress += it }, released = true)
+      }, base, { progress += it }, released = true, expectedSha256 = sha(zip))
 
       assertEquals(listOf(OttomanPacks.LEX_URL, OttomanPacks.LEX_URL), calls)
       val dir = OttomanPacks.lexiconDir(base)!!
@@ -111,7 +111,7 @@ class OttomanPacksLexiconTest {
         OttomanPacks.downloadLexicon({ _, target, _, _ ->
           target.parentFile!!.mkdirs()
           target.writeBytes(bad)
-        }, base, {}, released = true)
+        }, base, {}, released = true, expectedSha256 = sha(bad))
         fail("a manifest mismatch must refuse the pack")
       } catch (e: LexiconPackException) {
         assertEquals(LexiconState.CORRUPT, e.state)
@@ -164,7 +164,7 @@ class OttomanPacksLexiconTest {
       OttomanPacks.downloadLexicon({ _, target, _, _ ->
         target.parentFile!!.mkdirs()
         target.writeBytes(zip)
-      }, base, {}, released = true)
+      }, base, {}, released = true, expectedSha256 = sha(zip))
 
       val dir = OttomanPacks.lexiconDir(base)!!
       assertEquals(LexiconState.INSTALLED, OttomanPacks.lexiconState(base))
@@ -173,15 +173,57 @@ class OttomanPacksLexiconTest {
     }
 
   @Test
+  fun zipWithAnotherDigestIsRefusedBeforeUnpacking() =
+    runTest {
+      // The digest table may lack the file: the pinned digest still decides.
+      val base = tmp.newFolder()
+      val zip = packZip(files)
+      try {
+        OttomanPacks.downloadLexicon({ _, target, _, _ ->
+          target.parentFile!!.mkdirs()
+          target.writeBytes(zip)
+        }, base, {}, released = true)
+        fail("a zip without the pinned digest must be refused")
+      } catch (e: LexiconPackException) {
+        assertEquals(LexiconState.CORRUPT, e.state)
+      }
+      assertNull(OttomanPacks.lexiconDir(base))
+      assertFalse(File(OttomanPacks.packDir(base, OttomanPacks.LEX_PACK_ID).parentFile, "${OttomanPacks.LEX_PACK_ID}.new").exists())
+      assertFalse(File(OttomanPacks.packDir(base, OttomanPacks.LEX_PACK_ID).parentFile, "${OttomanPacks.LEX_PACK_ID}.zip").exists())
+    }
+
+  @Test
+  fun packUnpackingPastTheLimitIsRefused() =
+    runTest {
+      val base = tmp.newFolder()
+      val target = OttomanPacks.packDir(base, OttomanPacks.LEX_PACK_ID)
+      target.parentFile!!.mkdirs()
+      val zip = File(base, "big.zip")
+      zip.writeBytes(packZip(files + ("filler.bin" to ByteArray(4096))))
+      try {
+        OttomanLexiconPack.install(zip, target, maxUnpackedBytes = 1024)
+        fail("a pack unpacking past the limit must be refused")
+      } catch (e: LexiconPackException) {
+        assertEquals(LexiconState.CORRUPT, e.state)
+      }
+      assertFalse(target.exists())
+      assertFalse(File(target.parentFile, "${target.name}.new").exists())
+      OttomanLexiconPack.install(zip, target)
+      assertEquals(LexiconState.INSTALLED, OttomanLexiconPack.state(target))
+    }
+
+  @Test
   fun builtReleaseZipInstalls() =
     runTest {
-      // The zip ota_lex_build made for release, when given (local check; not in the repository).
+      // The zip ota_lex_build made for release, when given (local check; not in the repository). It
+      // installs with the pinned digest, so the constants match the built file.
       val path = System.getenv("OKUMAHANE_OTA_LEX_ZIP")
       assumeTrue(path != null && File(path).isFile)
+      assertEquals(OttomanPacks.LEX_SIZE_BYTES, File(path!!).length())
       val base = tmp.newFolder()
       OttomanPacks.downloadLexicon({ _, target, _, _ ->
         target.parentFile!!.mkdirs()
-        File(path!!).copyTo(target, overwrite = true)
+        File(path).copyTo(target, overwrite = true)
       }, base, {}, released = true)
 
       assertEquals(LexiconState.INSTALLED, OttomanPacks.lexiconState(base))
@@ -250,10 +292,11 @@ class OttomanPacksLexiconTest {
             target.parentFile!!.mkdirs()
             target.writeBytes(zip)
           }
-          download to failure
+          Triple(download, zip?.let { sha(it) }.orEmpty(), failure)
         }
-      for ((download, failure) in cases) {
-        val downloads = OttomanLexiconDownloads(this, base, download, changes, released = { true }, ioDispatcher = io)
+      for ((download, digest, failure) in cases) {
+        val downloads =
+          OttomanLexiconDownloads(this, base, download, changes, released = { true }, ioDispatcher = io, expectedSha256 = digest)
         downloads.start()
         advanceUntilIdle()
         // Unpacking runs on the real IO dispatcher.

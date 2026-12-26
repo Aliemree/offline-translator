@@ -43,6 +43,7 @@ class OttomanLexiconDownloads(
   private val changes: OttomanLexiconChanges,
   private val released: () -> Boolean = { OttomanPacks.lexiconReleased() },
   private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+  private val expectedSha256: String = OttomanPacks.LEX_SHA256,
 ) {
   private val _state = MutableStateFlow(LexiconDownload())
   val state: StateFlow<LexiconDownload> = _state.asStateFlow()
@@ -62,7 +63,7 @@ class OttomanLexiconDownloads(
           OttomanPacks.downloadLexicon(download, baseDir, { delta ->
             done += delta
             _state.value = LexiconDownload(progress = (done.toFloat() / OttomanPacks.LEX_SIZE_BYTES).coerceIn(0f, 1f))
-          }, released = true)
+          }, released = true, expectedSha256 = expectedSha256)
         } catch (e: CancellationException) {
           throw e
         } catch (e: LexiconPackException) {
@@ -79,6 +80,7 @@ class OttomanLexiconDownloads(
   }
 
   /** Stops a running download; what was fetched is removed. */
+  @Synchronized
   fun cancel() {
     job?.cancel()
   }

@@ -38,13 +38,16 @@ class LexiconPackException(
 /**
  * Checks and installs the Ottoman lexicon pack ([OttomanPacks.LEX_PACK_ID]). A pack is a zip of
  * `manifest.json` and the files it lists, each with its size and SHA-256; the zip itself is checked
- * against the app's digest table by the downloader.
+ * against its pinned digest ([OttomanPacks.LEX_SHA256]) before it is unpacked.
  */
 object OttomanLexiconPack {
   const val MANIFEST = "manifest.json"
   private const val FORMAT_MAJOR = "1"
   private const val MAX_MANIFEST_BYTES = 1L shl 20
   private const val BUFFER_BYTES = 64 * 1024
+
+  /** Most bytes a pack may unpack to: the reader opens at most 15 MB per file and a few files. */
+  private const val MAX_UNPACKED_BYTES = 64L shl 20
 
   /** The state of the pack in [dir]: [LexiconState.MISSING] when [dir] has no manifest. */
   fun state(dir: File): LexiconState {
@@ -103,16 +106,19 @@ object OttomanLexiconPack {
 
   /**
    * Unpacks [zip] into [target], replacing what is there, after its manifest checks out in a
-   * staging folder. The zip may hold the pack's files at its top or inside one folder. On any failure [target] is left as it was and the staging folder is removed.
+   * staging folder. The zip may hold the pack's files at its top or inside one folder, and may
+   * unpack to at most [maxUnpackedBytes]. On any failure [target] is left as it was and the staging
+   * folder is removed.
    */
   suspend fun install(
     zip: File,
     target: File,
+    maxUnpackedBytes: Long = MAX_UNPACKED_BYTES,
   ) = withContext(Dispatchers.IO) {
     val staging = File(target.parentFile, "${target.name}.new")
     staging.deleteRecursively()
     try {
-      unzip(zip, staging)
+      unzip(zip, staging, maxUnpackedBytes)
       val root = packRoot(staging)
       verify(root)
       val old = File(target.parentFile, "${target.name}.old")
@@ -143,9 +149,12 @@ object OttomanLexiconPack {
   private suspend fun unzip(
     archive: File,
     dir: File,
+    maxBytes: Long,
   ) = withContext(Dispatchers.IO) {
     if (!dir.mkdirs() && !dir.isDirectory) throw IOException("$dir could not be created")
     val root = dir.canonicalFile
+    var total = 0L
+    val buffer = ByteArray(BUFFER_BYTES)
     ZipInputStream(archive.inputStream().buffered()).use { input ->
       var entry = input.nextEntry
       while (entry != null) {
@@ -156,14 +165,23 @@ object OttomanLexiconPack {
           output.mkdirs()
         } else {
           output.parentFile?.mkdirs()
-          output.outputStream().use { input.copyTo(it, BUFFER_BYTES) }
+          output.outputStream().use { out ->
+            while (true) {
+              val read = input.read(buffer)
+              if (read < 0) break
+              total += read
+              if (total > maxBytes) throw corrupt("the pack unpacks to more than $maxBytes bytes")
+              out.write(buffer, 0, read)
+            }
+          }
         }
         entry = input.nextEntry
       }
     }
   }
 
-  private fun sha256(file: File): String {
+  /** Lower-case hex SHA-256 of [file]. */
+  internal fun sha256(file: File): String {
     val digest = MessageDigest.getInstance("SHA-256")
     file.inputStream().use { input ->
       val buffer = ByteArray(BUFFER_BYTES)

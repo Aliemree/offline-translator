@@ -197,12 +197,18 @@ object OttomanPacks {
   const val LEX_URL = RELEASES + "ota-lex-v1/ota_lex_v1.zip"
 
   /** Size of [LEX_URL] as built for release; shown before a download is offered. */
-  const val LEX_SIZE_BYTES = 307_203L
+  const val LEX_SIZE_BYTES = 307_307L
+
+  /**
+   * SHA-256 of [LEX_URL] as built for release. [downloadLexicon] refuses a zip with another digest
+   * whether or not the digest table lists the file.
+   */
+  const val LEX_SHA256 = "ceb7449bebc466bb7d6f8a2f97008320fb4e5cd9a41ebf4c746e64d67f231625"
 
   /**
    * Whether the lexicon pack is published: listed in [releasedFiles] (by default
-   * [RELEASED_FILES]) at [LEX_URL]. Until then no download is offered and the pack is waiting for
-   * publication.
+   * [RELEASED_FILES]) at [LEX_URL] with [LEX_SIZE_BYTES]. Until then no download is offered and the
+   * pack is waiting for publication.
    */
   fun lexiconReleased(releasedFiles: List<OttomanReleaseFile> = RELEASED_FILES): Boolean =
     releasedFiles.any { it.url == LEX_URL && it.sizeBytes == LEX_SIZE_BYTES }
@@ -214,25 +220,30 @@ object OttomanPacks {
   fun lexiconState(baseDir: File): LexiconState = OttomanLexiconPack.state(packDir(baseDir, LEX_PACK_ID))
 
   /**
-   * Downloads the lexicon pack with [download] (the pack downloader, which checks the zip against
-   * the app's digest table) and installs it under [baseDir] once its manifest checks out. The zip
-   * is removed afterwards, also on failure.
+   * Downloads the lexicon pack with [download] and installs it under [baseDir] once the zip's
+   * SHA-256 is [expectedSha256] (by default the pinned [LEX_SHA256]) and its manifest checks out.
+   * The zip is removed afterwards, also on failure.
    *
    * @throws IllegalStateException when the pack is not published ([released] is false); nothing is
    *   downloaded then.
-   * @throws LexiconPackException when the unpacked manifest does not match its files.
+   * @throws LexiconPackException when the zip has another digest, unpacks to more than the pack
+   *   limit, or its manifest does not match its files.
    */
   suspend fun downloadLexicon(
     download: suspend (url: String, target: File, expectedBytes: Long, onProgress: (Long) -> Unit) -> Unit,
     baseDir: File,
     onProgress: (Long) -> Unit,
     released: Boolean = lexiconReleased(),
+    expectedSha256: String = LEX_SHA256,
   ) {
     check(released) { "the Ottoman lexicon pack is not published" }
     val target = packDir(baseDir, LEX_PACK_ID)
     val zip = File(target.parentFile, "$LEX_PACK_ID.zip")
     try {
       download(LEX_URL, zip, LEX_SIZE_BYTES, onProgress)
+      if (OttomanLexiconPack.sha256(zip) != expectedSha256) {
+        throw LexiconPackException("$LEX_URL does not have the pinned SHA-256", LexiconState.CORRUPT)
+      }
       OttomanLexiconPack.install(zip, target)
     } finally {
       zip.delete()
