@@ -40,6 +40,10 @@ import org.robolectric.annotation.Config
 import uniffi.bindings.WordListInterface
 import java.io.File
 import java.security.MessageDigest
+import java.util.Collections
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 
 @RunWith(AndroidJUnit4::class)
 @Config(sdk = [34])
@@ -171,6 +175,38 @@ class TurkishWordListPackTest {
     assertEquals(1, opened[1].closes)
     store.withList { assertSame(opened[2], it) }
     assertEquals(3, opened.size)
+  }
+
+  @Test
+  fun memoryTrimDoesNotWaitForALookupThatIsReadingTheList() {
+    val baseDir = tmp.newFolder("base")
+    val reading = CountDownLatch(1)
+    val finish = CountDownLatch(1)
+    val opened = Collections.synchronizedList(mutableListOf<FakeList>())
+    val store =
+      TurkishWordListStore({ baseDir }, { _ ->
+        reading.countDown()
+        finish.await(5, TimeUnit.SECONDS)
+        FakeList().also { opened += it }
+      }, payload.size.toLong())
+    File(baseDir, TurkishWordListPack.INSTALL_PATH).apply { parentFile!!.mkdirs() }.writeBytes(payload)
+    val lookup = Executors.newSingleThreadExecutor()
+    try {
+      val leased = lookup.submit<WordListInterface?> { store.acquire() }
+      assertTrue(reading.await(5, TimeUnit.SECONDS))
+      // The trim arrives on the main thread while the 16 MB list is being read for the lookup.
+      val trim = Executors.newSingleThreadExecutor().submit { store.release() }
+      trim.get(1, TimeUnit.SECONDS)
+      finish.countDown()
+      val list = leased.get(5, TimeUnit.SECONDS)
+      // The lookup still gets a working list.
+      assertSame(opened.single(), list)
+      assertTrue(list!!.contains("any"))
+      store.done(list)
+    } finally {
+      finish.countDown()
+      lookup.shutdownNow()
+    }
   }
 
   @Test

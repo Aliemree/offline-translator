@@ -177,16 +177,10 @@ class TurkishWordListStore(
    * open. The recognizer's version carries it, so a page is marked as read with the list only when
    * the list really took part.
    */
-  fun usableBytes(): Long = if (synchronized(this) { current() } != null) sizeBytes else 0L
+  fun usableBytes(): Long = if (current(lease = false) != null) sizeBytes else 0L
 
   /** Leases the list, or null when none is usable; every non-null lease goes back through [done]. */
-  @Synchronized
-  fun acquire(): WordListInterface? {
-    val handle = current() ?: return null
-    handle.leases++
-    leased[handle.list] = handle
-    return handle.list
-  }
+  fun acquire(): WordListInterface? = current(lease = true)?.list
 
   /** Hands back a lease from [acquire]; null is ignored. */
   @Synchronized
@@ -223,36 +217,71 @@ class TurkishWordListStore(
   @Synchronized
   fun delete(): Boolean {
     release()
-    return TurkishWordListPack.delete(baseDir()).also { current() }
+    return TurkishWordListPack.delete(baseDir()).also { current(lease = false) }
   }
 
-  /** The opened list for the file on disk now, opening it when needed; updates [diskState]. */
-  private fun current(): Handle? {
-    val file = installedFile() ?: return null
-    val stamp = stampOf(file)
-    cached?.let { handle ->
-      if (handle.stamp == stamp) {
-        diskFlow.value = WordListDisk.USABLE
-        return handle
-      }
-    }
-    release()
-    if (damaged == stamp) {
-      diskFlow.value = WordListDisk.DAMAGED
-      return null
-    }
-    return try {
-      Handle(stamp, open(file.path)).also {
-        cached = it
+  /**
+   * The opened list for the file on disk now, opening it when needed, with a lease taken when
+   * [lease] is set; updates [diskState]. The file is read outside the lock, so a memory trim or
+   * another lookup of an opened list does not wait for the read.
+   */
+  private fun current(lease: Boolean): Handle? {
+    while (true) {
+      val (file, stamp) =
+        synchronized(this) {
+          val file = installedFile() ?: return null
+          val stamp = stampOf(file)
+          cached?.let { handle ->
+            if (handle.stamp == stamp) {
+              diskFlow.value = WordListDisk.USABLE
+              return handle.also { if (lease) lease(it) }
+            }
+          }
+          release()
+          if (damaged == stamp) {
+            diskFlow.value = WordListDisk.DAMAGED
+            return null
+          }
+          file to stamp
+        }
+      val list =
+        try {
+          open(file.path)
+        } catch (e: Exception) {
+          Log.w(TAG, "word list did not open: ${e.javaClass.simpleName}")
+          null
+        }
+      synchronized(this) {
+        val now = installedFile()
+        // A file replaced or deleted during the read is looked at again.
+        if (now == null || stampOf(now) != stamp) {
+          (list as? AutoCloseable)?.close()
+          if (now == null) return null
+          continue
+        }
+        if (list == null) {
+          damaged = stamp
+          diskFlow.value = WordListDisk.DAMAGED
+          return null
+        }
+        // Another lookup opened the same file meanwhile; its copy is used and this one closed.
+        val opened = cached?.takeIf { it.stamp == stamp }
+        if (opened != null) (list as? AutoCloseable)?.close()
+        val handle =
+          opened ?: Handle(stamp, list).also {
+            release()
+            cached = it
+          }
         verified = stamp
         diskFlow.value = WordListDisk.USABLE
+        return handle.also { if (lease) lease(it) }
       }
-    } catch (e: Exception) {
-      Log.w(TAG, "word list did not open: ${e.javaClass.simpleName}")
-      damaged = stamp
-      diskFlow.value = WordListDisk.DAMAGED
-      null
     }
+  }
+
+  private fun lease(handle: Handle) {
+    handle.leases++
+    leased[handle.list] = handle
   }
 
   /** The installed file, or null after dropping the opened list and reporting [WordListDisk.ABSENT]. */
