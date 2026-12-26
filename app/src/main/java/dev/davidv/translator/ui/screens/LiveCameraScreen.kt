@@ -21,6 +21,7 @@ import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.Context
 import android.content.pm.ActivityInfo
+import android.content.res.Configuration
 import android.hardware.camera2.CameraCaptureSession
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraMetadata
@@ -32,6 +33,7 @@ import android.util.Log
 import android.view.GestureDetector
 import android.view.MotionEvent
 import android.view.ScaleGestureDetector
+import android.view.Surface
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -208,16 +210,40 @@ internal fun runCameraCapture(
 }
 
 /**
- * Holds the activity in portrait while composed. A recreation keeps the lock: on a display that
- * cannot rotate, the lock itself recreates the activity, and unlocking then would recreate it
- * again without end. Leaving the screen for good gives the orientation back.
+ * The fixed orientation that matches the display's natural one (rotation 0): portrait on a phone,
+ * landscape on a tablet. [rotation] is the display's current Surface rotation and [orientation]
+ * the current Configuration orientation; a quarter turn swaps the two.
+ */
+internal fun naturalOrientationLock(
+  rotation: Int,
+  orientation: Int,
+): Int {
+  val quarterTurn = rotation == Surface.ROTATION_90 || rotation == Surface.ROTATION_270
+  val landscapeNow = orientation == Configuration.ORIENTATION_LANDSCAPE
+  return if (landscapeNow != quarterTurn) {
+    ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+  } else {
+    ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+  }
+}
+
+/**
+ * Holds the activity in the display's natural orientation while composed. The camera picture is
+ * composited for rotation 0, and a tablet keeps its landscape window, so opening and leaving the
+ * camera do not recreate the translator under the crop screen. A recreation keeps the lock: on a
+ * display that cannot rotate, unlocking then would recreate it again without end. Leaving the
+ * screen for good gives the orientation back.
  */
 @Composable
-internal fun LockPortraitWhileShown() {
+internal fun LockNaturalOrientationWhileShown() {
   val context = LocalContext.current
   DisposableEffect(Unit) {
     val activity = context as? Activity
-    activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+    if (activity != null) {
+      @Suppress("DEPRECATION")
+      val rotation = activity.windowManager.defaultDisplay.rotation
+      activity.requestedOrientation = naturalOrientationLock(rotation, activity.resources.configuration.orientation)
+    }
     onDispose {
       if (activity?.isChangingConfigurations == false) {
         activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
@@ -243,7 +269,7 @@ fun LiveCameraScreen(
 ) {
   BackHandler { onClose() }
 
-  LockPortraitWhileShown()
+  LockNaturalOrientationWhileShown()
 
   // Without the camera an image from the gallery takes the same crop-and-translate path.
   val pickImage =
