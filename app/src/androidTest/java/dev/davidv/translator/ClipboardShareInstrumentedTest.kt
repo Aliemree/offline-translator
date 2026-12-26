@@ -60,6 +60,7 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -228,6 +229,9 @@ class ClipboardShareInstrumentedTest {
         .putExtra(Intent.EXTRA_PROCESS_TEXT, text)
         .putExtra(Intent.EXTRA_PROCESS_TEXT_READONLY, true)
         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    // The popup floats over the app whose text was selected and turns with it. A phone launcher
+    // keeps portrait, so a rotatable app is opened underneath first, as a reader or browser would be.
+    launch(Intent(context, MainActivity::class.java).setAction(Intent.ACTION_MAIN))
     val openProbe = MainStallProbe().apply { start() }
     val openStarted = SystemClock.elapsedRealtime()
     context.startActivity(intent)
@@ -377,6 +381,15 @@ class ClipboardShareInstrumentedTest {
 
   /** Imports a synthetic English text PDF and opens it in the reader until the pane lists its sentences. */
   private fun openReaderOnSyntheticBook() {
+    // The reader pane translates into Turkish and lists a book's sentences only with that pack;
+    // the en/es test models cannot serve it, so a device without the English to Turkish pack skips.
+    val catalog = app.catalogRepository.catalog.value
+    val english = catalog.languageByCode("en")
+    val turkish = catalog.languageByCode("tr")
+    assumeTrue(
+      "the English to Turkish pack is installed",
+      english != null && turkish != null && catalog.canTranslate(english, turkish),
+    )
     val generated = TestPdfs.textPages(context, listOf(BOOK_SENTENCES.joinToString(" ")))
     val pdf = File(shareDir, "Pano-${UUID.randomUUID().toString().take(8)}.pdf")
     generated.copyTo(pdf, overwrite = true)
@@ -423,7 +436,11 @@ class ClipboardShareInstrumentedTest {
         .map { it.config[SemanticsProperties.TestTag] }
     }.getOrDefault(emptyList())
 
-  private fun launchMain(): ActivityScenario<MainActivity> = launch(Intent(context, MainActivity::class.java).setAction(Intent.ACTION_MAIN))
+  /** A launcher start opens the home screen; the translator is its Translate tab. */
+  private fun launchMain(): ActivityScenario<MainActivity> =
+    launch(Intent(context, MainActivity::class.java).setAction(Intent.ACTION_MAIN)).also {
+      TestUtils.openTranslatorTab(composeRule)
+    }
 
   private fun launch(intent: Intent): ActivityScenario<MainActivity> =
     ActivityScenario.launch<MainActivity>(

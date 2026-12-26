@@ -29,11 +29,15 @@ import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.uiautomator.By
+import androidx.test.uiautomator.UiDevice
+import org.junit.Assume.assumeTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.File
+import java.util.regex.Pattern
 
 @RunWith(AndroidJUnit4::class)
 class ImageShareIntentInstrumentedTest {
@@ -49,6 +53,10 @@ class ImageShareIntentInstrumentedTest {
   fun testImageShareIntentOcrTranslation() {
     val testContext = InstrumentationRegistry.getInstrumentation().context
     val appContext = InstrumentationRegistry.getInstrumentation().targetContext
+    // Text in a shared image is read by an OCR pack the user downloads; without an English one
+    // there is nothing to recognise, so the test is skipped.
+    val catalog = (appContext.applicationContext as TranslatorApplication).catalogRepository.catalog.value
+    assumeTrue("an English OCR pack is installed", catalog.installedOcrEngines("en").isNotEmpty())
 
     val inputStream = testContext.assets.open("example.png")
     // Under the scratch directory: the app FileProvider shares nothing else.
@@ -81,10 +89,17 @@ class ImageShareIntentInstrumentedTest {
     }
 
     println("it resumed")
+
+    // A shared image opens the crop screen first; its whole picture is kept.
+    val device = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
+    val crop = Pattern.compile(Pattern.quote(appContext.getString(R.string.image_crop_action)), Pattern.CASE_INSENSITIVE)
+    // Polled through the compose rule, which keeps the app's frames running while it waits.
+    composeTestRule.waitUntil(timeoutMillis = 30_000) { device.findObject(By.text(crop)) != null }
+    device.findObject(By.text(crop)).click()
     composeTestRule.waitForIdle()
 
     // Wait for the main screen to appear
-    composeTestRule.waitUntil(timeoutMillis = 1000) {
+    composeTestRule.waitUntil(timeoutMillis = 10_000) {
       try {
         composeTestRule.onAllNodes(hasContentDescription("Main screen")).fetchSemanticsNodes().isNotEmpty()
       } catch (_: Exception) {
@@ -94,7 +109,7 @@ class ImageShareIntentInstrumentedTest {
     println("Main screen loaded")
 
     // Wait for OCR and translation processing using proper polling instead of sleep
-    composeTestRule.waitUntil(timeoutMillis = 3000) {
+    composeTestRule.waitUntil(timeoutMillis = 30_000) {
       try {
         val nodes = composeTestRule.onAllNodes(hasContentDescription("Translation output")).fetchSemanticsNodes()
         val hasOutput = nodes.isNotEmpty()

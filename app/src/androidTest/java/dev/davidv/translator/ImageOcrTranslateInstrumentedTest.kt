@@ -13,6 +13,7 @@ import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 
@@ -66,8 +67,9 @@ class ImageOcrTranslateInstrumentedTest {
     val catalog = app.catalogRepository.catalog.value
     val english = requireNotNull(catalog.languageByCode("en")) { "English is not in the catalog" }
     val turkish = requireNotNull(catalog.languageByCode("tr")) { "Turkish is not in the catalog" }
-    assertTrue("a Turkish OCR pack must be installed for this test", catalog.installedOcrEngines("tr").isNotEmpty())
-    assertTrue("the Turkish to English translation pair must be installed for this test", catalog.canTranslate(turkish, english))
+    // The packs are downloaded by the user; a device or emulator without them skips the test.
+    assumeTrue("a Turkish OCR pack is installed", catalog.installedOcrEngines("tr").isNotEmpty())
+    assumeTrue("the Turkish to English translation pair is installed", catalog.canTranslate(turkish, english))
 
     val result =
       runBlocking {

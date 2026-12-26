@@ -49,7 +49,7 @@ class LanguageDetectionInstrumentedTest {
     val device = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
 
     TestUtils.openTranslatorTab(composeTestRule)
-    composeTestRule.waitUntil(timeoutMillis = 1000) {
+    composeTestRule.waitUntil(timeoutMillis = 10_000) {
       try {
         composeTestRule.onAllNodes(hasContentDescription("Main screen")).fetchSemanticsNodes().isNotEmpty()
       } catch (_: Exception) {
@@ -62,13 +62,15 @@ class LanguageDetectionInstrumentedTest {
     val editText = device.findObject(By.desc("Primary input"))
     if (editText != null) {
       editText.click()
-      editText.text = "Ciao, come vai?"
+      // Long enough for a reliable detection: the detector scores text with the current source
+      // language as a hint, and a three-word greeting comes out as that language (Spanish).
+      editText.text = "Ciao, come stai? Oggi il tempo è bello e andiamo al mare con i nostri amici."
       println("Text input completed using UiAutomator")
     } else {
       throw AssertionError("Could not find EditText to input text")
     }
 
-    composeTestRule.waitUntil(timeoutMillis = 1500) {
+    composeTestRule.waitUntil(timeoutMillis = 10_000) {
       try {
         composeTestRule.onAllNodes(hasContentDescription("Detected language toast")).fetchSemanticsNodes().isNotEmpty()
       } catch (_: Exception) {

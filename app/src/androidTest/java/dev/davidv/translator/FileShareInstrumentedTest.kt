@@ -8,6 +8,7 @@ import android.graphics.Bitmap
 import android.graphics.Color
 import android.net.Uri
 import android.os.Build
+import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.filters.SdkSuppress
@@ -26,6 +27,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.File
@@ -39,6 +41,8 @@ import java.io.File
 @RunWith(AndroidJUnit4::class)
 @SdkSuppress(minSdkVersion = Build.VERSION_CODES.O)
 class FileShareInstrumentedTest {
+  @get:Rule val compose = createEmptyComposeRule()
+
   private val instrumentation = InstrumentationRegistry.getInstrumentation()
   private val context: Context = instrumentation.targetContext
   private val monitors = mutableListOf<Instrumentation.ActivityMonitor>()
@@ -76,9 +80,10 @@ class FileShareInstrumentedTest {
     context.contentResolver.openInputStream(uri)!!.use { assertTrue("stream has bytes", it.read() >= 0) }
   }
 
+  /** A launcher start opens the home screen; the translator is its Translate tab. */
   private fun launchMain(): ActivityScenario<MainActivity> {
     val main = context.packageManager.getLaunchIntentForPackage(context.packageName)!!.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-    return ActivityScenario.launch(main)
+    return ActivityScenario.launch<MainActivity>(main).also { TestUtils.openTranslatorTab(compose) }
   }
 
   @Test

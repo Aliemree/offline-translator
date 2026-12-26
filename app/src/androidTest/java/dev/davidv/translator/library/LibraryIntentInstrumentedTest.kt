@@ -117,10 +117,8 @@ class LibraryIntentInstrumentedTest {
     waitForText(pageIndicator(1, 5))
     assertEquals(1, bookCount())
 
-    // An external book opens above the library, which sits on the home screen; the home screen
-    // needs no language pack, with or without packs on the device.
-    Espresso.pressBack()
-    composeRule.waitUntil(TIMEOUT_MS) { tagCount("library-search") > 0 && tagCount("home") == 0 }
+    // An external book opens above the home screen, which holds the library and is where Back
+    // returns; the home screen needs no language pack, with or without packs on the device.
     Espresso.pressBack()
     composeRule.waitUntil(TIMEOUT_MS) { tagCount("home") > 0 }
   }

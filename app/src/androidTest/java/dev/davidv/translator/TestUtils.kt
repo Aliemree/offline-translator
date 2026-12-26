@@ -74,6 +74,14 @@ object TestUtils {
     copyFile(testContext, dictionariesPath, "es.dict")
     copyFile(testContext, dictionariesPath, "en.dict")
     copyFile(testContext, dictionariesPath, "index.json")
+
+    // The application built its catalog at start, before these files were copied in; a screen
+    // already open (an activity rule starts it before the test's setup) sees the pair once the
+    // catalog has looked at the disk again.
+    (appContext.applicationContext as TranslatorApplication).run {
+      ensureServicesInitialized()
+      catalogRepository.refresh()
+    }
   }
 
   /**

@@ -66,8 +66,13 @@ class CameraCaptureScratchInstrumentedTest {
     assertTrue(capture.name.startsWith(CAMERA_CAPTURE_PREFIX))
 
     launchMain().use { scenario ->
-      // The camera hands its photo to the translator as a capture, which opens the crop on it.
-      scenario.onActivity { ViewModelProvider(it)[TranslatorViewModel::class.java].setCapturedImage(uri) }
+      // The camera hands its photo to the translator as a capture, which opens the crop on it. A
+      // launcher start shows the home screen, so the translator is brought up as a share does.
+      scenario.onActivity {
+        val viewModel = ViewModelProvider(it)[TranslatorViewModel::class.java]
+        viewModel.requestTranslator()
+        viewModel.setCapturedImage(uri)
+      }
       awaitResumed(AppCropActivity::class.java, DocAlignActivity::class.java)
       // Leaving the crop either way ends the photo's use.
       device.pressBack()

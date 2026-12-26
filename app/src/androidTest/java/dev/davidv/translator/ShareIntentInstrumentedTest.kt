@@ -27,6 +27,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import org.junit.After
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -37,9 +38,25 @@ class ShareIntentInstrumentedTest {
   @get:Rule
   val composeTestRule = createAndroidComposeRule<MainActivity>()
 
+  private val app get() = ApplicationProvider.getApplicationContext<TranslatorApplication>()
+  private var savedSettings: AppSettings? = null
+
   @Before
   fun setUp() {
     TestUtils.setupLanguagesForApp()
+    // The app's default target is Turkish, then English; the test models translate English into
+    // Spanish, so Spanish is chosen as the target for this test and the setting restored after it.
+    savedSettings = app.settingsManager.settings.value
+    app.settingsManager.update { it.copy(defaultTargetLanguageCode = "es", defaultTargetChosen = true) }
+  }
+
+  @After
+  fun tearDown() {
+    savedSettings?.let { saved ->
+      app.settingsManager.update {
+        it.copy(defaultTargetLanguageCode = saved.defaultTargetLanguageCode, defaultTargetChosen = saved.defaultTargetChosen)
+      }
+    }
   }
 
   @Test
@@ -72,6 +89,13 @@ class ShareIntentInstrumentedTest {
         }
       }
 
+      // The translation runs after the screen shows; the output is read once it is done.
+      composeTestRule.waitUntil(timeoutMillis = 30_000) {
+        composeTestRule
+          .onAllNodes(hasContentDescription("Translation output") and hasText("Hola Mundo", substring = true), useUnmergedTree = true)
+          .fetchSemanticsNodes()
+          .isNotEmpty()
+      }
       val translationOutput =
         composeTestRule
           .onNodeWithContentDescription("Translation output", useUnmergedTree = true)
