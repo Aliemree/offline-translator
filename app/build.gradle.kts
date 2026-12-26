@@ -27,8 +27,8 @@ android {
     applicationId = "dev.aliemree.okumahane"
     minSdk = 23
     targetSdk = 36
-    versionCode = 33
-    versionName = "0.8.8"
+    versionCode = 34
+    versionName = "1.0.0"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
