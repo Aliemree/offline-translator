@@ -13,13 +13,28 @@
   - [x] Emülatör turu: release APK, run 51322145646; bulgular D1–D8 düzeltildi (PROGRESS). Düzeltmelerin CI'ı: [51354892766](https://github.com/Aliemree/offline-translator/actions/runs/51354892766) sonuç bekleniyor.
   - [ ] Cihaz kabulü: vurgu-ses uyumu (hoparlör, Bluetooth), kilit ekranı, bildirim, Bluetooth düğmeleri, arama kesintisi, süreç ölümü — bekliyor (TEST_PLAN).
 - [ ] M5: kamera ve clipboard özellikleri; mevcut çeviri işlevlerinin regresyonu.
+  - [x] Kod ve yerel kanıt (M5–M7 Task 1–9): Türkçe hedef her girişte, kamera izin kapısı ve geçici dosyalar, pano ve uzun metin, AIDL kapalı ve upstream ekleri Ayarlar > Gelişmiş altında, kitaplık temelli açılış ekranı, içindekiler. Birim + emülatör 5560 (PROGRESS).
+  - [ ] Push + CI — bekliyor. Cihaz kabulü (TEST_PLAN) — bekliyor.
 - [ ] M6: uyarlanabilir ekranlar, erişilebilirlik ve hata davranışları, önbellek kotaları, performans.
+  - [x] Kod ve yerel kanıt (M5–M7 Task 10–16): ekran matrisi, erişilebilirlik denetimi, hata kataloğu, önbellek kotası ve Depolama ekranı, 4 GB bellek bütçesi, PERF-1, başlangıç ölçümleri. Birim + emülatör 5560; ölçümler emülatör (PROGRESS).
+  - [ ] Push + CI — bekliyor. Cihaz ölçümleri (pil, ısı, kaydırma, TalkBack) — bekliyor.
   - [ ] Açık iş (M5–M7 Task 11): upstream çevirmen yatay telefonda (360 dp yükseklik) giriş kartı algılanan dil önerisine yer bırakmaz; yazı 2,0'de telefonda dil satırı sıkışır. Düzen yeniden tasarlanmalı (DECISIONS).
   - [ ] Açık iş (Osmanlıca Task 19): açılış ekranından tarayıcıya dil ön seçimi (`scan?kind=&lang=`, test `scanRouteLangArgPreselectsOttoman`). M5–M7 Task 7 bunu yapmadı: `startSession` dil almıyor, `scan_sessions.language` Osmanlıca Task 8 (Room) işidir (preflight P11).
   - [ ] Açık iş (M5–M7 Task 16): Android 15'te `PdfRenderer$Page.finalize()` çizim kilidini bekliyor; 10 sn'yi aşan bir çizim sırasında süreç `TimeoutException` ile kapanıyor (emülatörde aşırı yükte bir kez). Kapalı sayfa nesnelerini belge kapanana dek tutmak ya da çizim süresini sınırlamak gerekir (DECISIONS).
   - [ ] Açık iş (M5–M7 Task 15/16): yatay telefonda okuyucu ilk düzende sayfayı yanlış genişlikte istiyor; başlamış gereksiz çizim bitene dek asıl resim bekliyor (turda 2,6 sn).
   - [ ] Açık iş (M5–M7 Task 16): katalog dizini JSON'u başlangıçta ana iş parçacığında okunuyor (izinli okuma; emülatörde ayarlar + katalog 117–573 ms). Kaldırmak için hizmetlerin katalog "yüklendi" durumunu beklemesi gerekir. Karar kullanıcıda: sapmayı kabul etmek ya da bu değişikliği ayrı görev yapmak (DECISIONS Task 16 düzeltme turu 1 (3)).
 - [ ] M7: güvenlik/lisans kontrolü, tam kabul testi, imzalı APK ve kullanım belgesi.
+  - [x] Kod ve yerel kanıt (M5–M7 Task 17–21): bozuk PDF sertleştirmesi, bileşen/izin/günlük/ağ envanteri, lisans envanteri ve Lisanslar ekranı, kullanım kılavuzu (Markdown + PDF), sürüm 1.0.0, kabul matrisi (TEST_PLAN), teslim raporu (`docs/TESLIM_RAPORU.md`).
+  - [ ] Push, CI ve release APK imza doğrulaması — bekliyor. Güncelleme testi (release APK ile) — bekliyor. GitHub Release — yalnız kullanıcı onayıyla.
+  - [ ] Açık iş (kabul matrisi, "yok"): kitap favorisi (R1) — kullanıcıya soruldu: bu sürümde mi, sonra mı.
+  - [ ] Açık iş (kabul matrisi, "yok"): kitaba not (R1) — kullanıcıya soruldu.
+  - [ ] Açık iş (kabul matrisi, "yok"): EPUB'u kitaplığa ekleme; kitaplık bugün yalnız PDF açar (R1) — kullanıcıya soruldu.
+  - [ ] Açık iş (kabul matrisi, "yok"): okurken otomatik kaydırma (R3; anlatımda otomatik sayfa geçişi var) — kullanıcıya soruldu.
+  - [ ] Açık iş (kabul matrisi, "yok"): okuyucu içinde sözlük (R3; sözlük yalnız çevirmen ekranında) — kullanıcıya soruldu.
+  - [ ] Açık iş (kabul matrisi, "yok"): kadın/erkek ses seçimi (R4; tek Türkçe ses, ek sesler Task 22) — kullanıcıya soruldu.
+  - [ ] Kapsam dışı (karar, DECISIONS): isteğe bağlı çevrimiçi çeviri ve ses modu (R2/R4).
+  - [ ] Açık iş (Task 21 kabul turu K10): tarayıcı ekranında durum çubuğu simgeleri açık zemin üstünde açık renkte; kontrast düşük.
+  - [ ] Açık iş: kullanım kılavuzu bölüm 13 (Osmanlıca kitap) "[eklenecek]"; Osmanlıca hattı bitince yazılır, PDF yeniden üretilir.
   - [ ] Açık iş (M5–M7 Task 12): upstream çevirmende yapıştırmadan sonra giriş kartı eski dil adını gösterir (otomatik algılama Türkçe derken "İspanyolca"); Türkçe kaynak paketi yokken yapıştırılan Türkçe metin İspanyolca algılanır (DECISIONS, hata kataloğu (7)).
 - [ ] TE: belge tarayıcı ve el yazısı (Tarama Task 1–20).
   - [ ] Kod ve yerel kanıt — kısmen: 346787fe'de birim 2074/0 (temiz çalışma ağacı), f13ab753'te birim 2038 (1 zamanlama kırmızısı, tekrar koşuda yeşil), Rust `scan::` 148/0 (d256f2a7), emülatör turu; `library` enstrümantasyonu 323/334 (8 atlandı, 1 kalıcı kırmızı kitapta arama testi, başka hat). Push ve CI bekliyor (PROGRESS, Tarama Task 20).

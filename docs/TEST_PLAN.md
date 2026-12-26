@@ -216,3 +216,135 @@ Betikler `tools/perf/` (README). `scanned_open.sh` debug APK ister; Tab A9'a deb
 - [ ] Osmanlıca baskı taraması, Arapça paket kurulu değil: "PDF yap" ekranı açıkken Ayarlar > Osmanlıca'dan paket kurulur; ekrana dönünce "Resim + metin" seçilebilir olur (yeniden okuma) — bekliyor (cihaz)
 - [ ] TalkBack ile ana sayfa → kitaplık → taranmış kitap: ilk resim gelmeden "Sayfa çiziliyor" bir kez okunur; dışa aktarma notu okunur (emülatörde adb dokunuşu TalkBack odağını taşımadı) — bekliyor (cihaz)
 - [ ] Ağır vektör sayfa ya da büyük taranmış sayfa okunurken uygulama kapanmaz: Android 15'te `PdfRenderer$Page.finalize() timed out` çökmesi aranır (logcat `FinalizerDaemon`) — bekliyor (cihaz; emülatörde aşırı yükte bir kez görüldü, DECISIONS)
+
+## Kabul matrisi — sürüm 1.0.0 (M5–M7 Task 21)
+
+Kaynak: `docs/PROJECT_REQUIREMENTS.md` R1–R6. Sütunlar:
+- **Durum:** `var` (kod ve otomatik test var), `kısmen` (bir bölümü yok; açıklaması satırda), `yok` (uygulama yok; ROADMAP'te açık madde), `kapsam dışı` (bu sürümde bilerek kurulmadı; DECISIONS).
+- **Otomatik:** birim/Robolectric sınıfı (`app/src/test`), enstrümantasyon sınıfı (`app/src/androidTest`, CI `emulator-tests`) ya da CI kapısı. "yalnız cihaz" gerekçelidir.
+- **21-kabul:** emülatör 5560 turu (debug, API 35, tablet 1340×800 ve telefon 1080×2400 boyutu; uçak modu). Kod: `K..` adımı; sonuç bu bölümün altındaki tur tablosunda. `—` = turda denenmedi, gerekçe satırda.
+- **Tab A9:** Galaxy Tab A9 (SM-X110) maddesi. Hepsi **bekliyor**; cihaz turu sürüm sonrasında kullanıcı izniyle yapılır.
+
+"Yok" ya da "kısmen" bir madde "tamam" sayılmaz.
+
+### R1 Kitaplık
+| Madde | Durum | Otomatik | 21-kabul | Tab A9 |
+|---|---|---|---|---|
+| PDF içe aktarma (birden çok kitap, yerel kopya) | var | `LibraryRepositoryTest`, `LibraryImportInstrumentedTest`, `PdfImportLimitsTest` | K02 | M1 listesi "Uçak modunda PDF ekle" — bekliyor |
+| EPUB içe aktarma | yok | — (kitaplık yalnız PDF açar; paylaşılan EPUB için uyarı: `SharedDocumentsTest`) | — | — |
+| Kitap adı ve kapak | var | `BookTitleTest`, `CoverJobTest` | K02 | bekliyor |
+| Kitaplıkta arama, sıralama, yeniden adlandırma | var | `LibraryViewModelTest`, `LibraryScreenTest` | K02 | bekliyor |
+| Favori | yok | — | — | — |
+| Not | yok | — | — | — |
+| Yer imi | var | `LibraryDaosTest`, `ReaderScreenTest` | K05 | M1 "Yer imi" — bekliyor |
+| Son sayfa / cümle / konum | var | `ReaderViewModelTest`, `NarrationResumeTest`, `LibraryIntentInstrumentedTest` | K01, K03 | M1 "kapat/aç, son sayfa" — bekliyor |
+| Silmede açık onay (geri alınabilir) | var | `LibraryScreenTest`, `PendingBookDeletesTest` | K02 | M1 "Silme onayı" — bekliyor |
+| Çeviri önbelleği yönetimi (kota, Depolama ekranı) | var | `CacheQuotaTest`, `CacheQuotaRunnerTest`, `StorageViewModelTest`, `StorageScreenTest` | K11 | Task 13 listesi — bekliyor |
+| Ses önbelleği yönetimi | kapsam dışı | Anlatım sesi diske yazılmaz (önbellek yok); kota gerekmez | — | — |
+| Parolalı PDF | var | `LibraryPasswordTest`, `LibraryPasswordImportTest`, `PasswordPdfInstrumentedTest`, `PasswordDialogTest` | — (Task G5 turu) | bekliyor |
+| Açılış ekranı kitaplık temelli ("Devam et", hızlı eylemler) | var | `HomeViewModelTest`, `StartRouteTest`, `HomeScreenTest` | K01 | bekliyor |
+| Upstream ODT/TXT/SRT belge çevirisi korunur | var | `CancelLeavesNoPartialFilesTest`, `FileShareInstrumentedTest` | — (Task 9/12 turları) | M1 "belge çevirisi regresyonu" — bekliyor |
+
+### R2 Belge ve çeviri
+| Madde | Durum | Otomatik | 21-kabul | Tab A9 |
+|---|---|---|---|---|
+| Metin tabanlı PDF'ten sayfa metni ve okuma sırası | var | `PageTextSourceTest`, `BookTextEndToEndTest`, Rust `book_extract` (CI `rust-host`) | K03 | M2 listesi — bekliyor |
+| Taranmış ve karışık PDF: OCR | var | `OcrLayoutTest`, `OcrQualityPackTest`, `LanguageSamplingTest`, `HeavyPageTest` | — (OCR paketi 5560'ta yok; Task 16 turu) | Task 16 "taranmış kitap" — bekliyor |
+| Kaynak dil seçimi ve otomatik algılama | var | `BookLanguageResolverTest`, `LanguageDetectionInstrumentedTest` | K03 | M2 "dil algılanır" — bekliyor |
+| Türkçe varsayılan hedef (her giriş) | var | `DefaultTargetTest`, `EntryPointTargetTest` | K08 | bekliyor |
+| Paket indirme (boyut onayı, ilerleme, iptal, özet doğrulama) | var | `PackInstallerDigestTest`, `PackDigestsTest`, `PackDownloadStateTest`, `PackDownloaderTimeoutTest` | — (uçak modunda tur; indirme Task 12/13 turlarında) | M2 "paket indirilir" — bekliyor |
+| Çevrimdışı açılış ve okuma | var | `NetworkCallInventoryTest`, `LicensesScreenTest.worksOffline` | K12 (tüm tur uçak modunda) | M1 "Uçak modunda PDF ekle ve aç" — bekliyor |
+| Cümle/paragraf eşleme kimlikleri, çoklu eşleme | var | `SegmenterTest`, `PaneModelsTest`, `PaneParagraphsTest`, `NarrationSyncInstrumentedTest` | K03 | M2 "cümleye dokununca doğru kutu" — bekliyor |
+| Sınırlı ön hazırlık, yeniden çeviri yok | var | `TranslationRepositoryTest`, `RevisionCacheTest`, `HeavyWorkQueueTest` | — (yalnız birim; görünür davranış yok) | bekliyor |
+| Bozuk/şifreli dosya, OCR yetersizliği: açık hata | var | `MalformedPdfTest`, `OpenGuardTest`, `TimeLimitedBookEngineTest`, `UserErrorsTest`, `ErrorViewTest` | — (Task 12/17 turları) | Task 17 listesi — bekliyor |
+| Tam belge çevirisi korunur | var | `CancelLeavesNoPartialFilesTest` | — | bekliyor |
+| İsteğe bağlı çevrimiçi çeviri | kapsam dışı | `NetworkCallInventoryTest` (yeni ağ çağrısı kırmızı) | — | — |
+
+### R3 Okuyucu
+| Madde | Durum | Otomatik | 21-kabul | Tab A9 |
+|---|---|---|---|---|
+| Sayfa sayfa gezinti, sayfaya git | var | `ReaderScreenTest`, `ReaderViewModelTest` | K05 | M2 "Sayfaya git" — bekliyor |
+| Özgün PDF görünümü ve metin/çeviri görünümü | var | `ReaderScreenTest`, `TranslationPaneTest`, `PdfModeRuleTest` | K03 | M2 "Metin, Çeviri, İkisi" — bekliyor |
+| Senkron paneller; tablet/yatay yan yana, telefon alt alta | var | `ReaderLayoutTest`, `SplitDragTest`, `ScreenMatrixTest` | K03, K13 | M2 "Yan yana ve alt alta" — bekliyor |
+| Sağdan sola kaynak metin | var | `BookTextViewModelTest`, `NarrationSyncInstrumentedTest` | — (RTL paketi 5560'ta yok) | M2 "RTL kitap" — bekliyor |
+| Yakınlaştırma | var | `ReaderGeometryTest`, `PageGeometryTest`, `HeavyPageTest` | K05 | M1 "3× zoom" — bekliyor |
+| Yazı boyutu (çeviri paneli) | var | `PaneDisplayTest` | K05 | bekliyor |
+| Gece modu | var | `ReaderScreenTest`, `ReaderViewModelTest` | K05 | M1 "Gece modu" — bekliyor |
+| Otomatik kaydırma | yok | — (anlatımda otomatik sayfa geçişi var; okurken kendiliğinden kaydırma yok) | — | — |
+| Metin seçme, kopyalama, paylaşma | var | `TranslationPaneTest` (cümle Kopyala/Paylaş), `ClipboardShareInstrumentedTest` | K03 | Pano listesi — bekliyor |
+| Okuyucu içi sözlük | yok | — (sözlük yalnız çevirmen ekranında; okuyucuda yalnız Osmanlıca anlam kartı) | — | — |
+| İçindekiler ve bölüm gezintisi | var | `TocModelTest`, `ChapterIndexTest`, `TocSheetTest` | K04 | bekliyor |
+| Kitapta arama | var | `BookSearchTest`, `ReaderToolsTest` | K07 | bekliyor |
+
+### R4 Sesli okuma
+| Madde | Durum | Otomatik | 21-kabul | Tab A9 |
+|---|---|---|---|---|
+| Doğal Türkçe ses, sayı/tarih/kısaltma okunuşu | var | `TurkishSpeechNormalizerTest`, `TurkishNumberSpellerTest`, `NarrationScriptTest` | K06 (dinleme yok: emülatör sesi) | M3/M4 "Ses kalitesi" — bekliyor (yalnız cihaz: insan dinlemesi) |
+| Kadın/erkek ses seçimi | yok | — (tek Türkçe ses `tr_TR-dfki-medium`; cinsiyet etiketi gösterilir, seçenek yok; ek sesler Task 22) | — | — |
+| Ses önizleme, seçme, hız | var | `VoiceSettingsModelTest`, `VoiceSettingsSheetTest`, `VoiceSheetLandscapeTest` | K06 | bekliyor |
+| Oynat/duraklat, cümleden başlat, önceki/sonraki cümle ve sayfa | var | `NarrationPlayerTest`, `ReaderNarrationTest`, `ReaderNarrationControllerTest` | K06 | bekliyor |
+| Otomatik sayfa geçişi (kapatılabilir) | var | `NarrationPreferencesTest`, `FollowControllerTest` | — | bekliyor |
+| Uyku zamanlayıcısı | var | `SleepDisplayTest`, `NarrationSessionTest` | — | M3/M4 "60 dk uyku" — bekliyor |
+| Arka plan, ekran kapalı, kilit ekranı, Bluetooth | var | `NarrationServiceTest`, `NarrationServiceInstrumentedTest` | — | yalnız cihaz (kilit, BT düğmeleri) — bekliyor |
+| Audio focus ve kesinti | var | `NarrationAudioFocusTest` | — | yalnız cihaz (arama kesintisi) — bekliyor |
+| Vurgu gerçek oynatma konumuna göre, iki panelde | var | `NarrationSyncInstrumentedTest`, `AudioClockTest`, `TimestampHeadEstimatorTest`, `TextHighlightDrawTest` | K06 | M3/M4 "Senkron" — bekliyor |
+| Kesintide ve yeniden başlatmada doğru cümleden devam | var | `NarrationResumeTest`, `LastExitTest` | — | M3/M4 "süreç öldürülünce" — bekliyor |
+| İsteğe bağlı çevrimiçi ses | kapsam dışı | `NetworkCallInventoryTest` | — | — |
+| Ses önbelleği kotası | kapsam dışı | Ses diske yazılmaz | — | — |
+
+### R5 Kamera ve metin
+| Madde | Durum | Otomatik | 21-kabul | Tab A9 |
+|---|---|---|---|---|
+| Canlı kamera OCR katmanı, Türkçe | var | `CameraFlowInstrumentedTest`, `LiveCameraControlsTest` | K09 | Kamera listesi — bekliyor |
+| Dondur, fotoğraf/galeri | var | `CameraCaptureScratchInstrumentedTest`, `ImageOcrTranslateInstrumentedTest`, `ImageShareIntentInstrumentedTest` | K09 | bekliyor |
+| Yakınlaştırma ve ışık | var | `CameraControllerTest`, `LiveCameraControlsTest` | — (emülatör kamerası) | yalnız cihaz — bekliyor |
+| Metni kopyala ve dinle | var | `LiveCameraNarrationTest`, `ClipboardShareInstrumentedTest` | — | bekliyor |
+| Belge tarama ve el yazısı | var | `ScanCaptureScreenTest`, `ScanHybridEndToEndTest`, `ScanImagePdfEndToEndTest`, `HandwritingEndToEndTest`, `ReviewScreenTest` | K10 | TE Task 20 listesi — bekliyor |
+| Manuel dil | var | `OverlayLanguageSelectionTest` | K08 | bekliyor |
+| İzinler (kamera reddi, galeri yolu) | var | `CameraPermissionFlowTest`, `CameraPermissionDecisionTest`, `CameraPermissionGateTest` | — (Task 3 turu) | "İzin reddi" — bekliyor |
+| Metin çevirisi ve paylaşım entegrasyonu korunur | var | `ShareIntentInstrumentedTest`, `SharedTextTest`, `LongProcessTextTest`, `DictionaryUsageInstrumentedTest` | K08 | Pano listesi — bekliyor |
+
+### R6 Kalite
+| Madde | Durum | Otomatik | 21-kabul | Tab A9 |
+|---|---|---|---|---|
+| Telefon/tablet uyarlanabilir arayüz | var | `ScreenMatrixTest` (CI `audit` paketi), `LayoutDensityTest` | K13 | bekliyor |
+| 48 dp dokunma, TalkBack etiketi, kontrast | var | `A11yAuditTest`, `ContrastTest`, `SettingsSwitchRowTest`, `TranslationCardGeometryTest` | K13 | TalkBack turu — yalnız cihaz, bekliyor |
+| Türkçe arayüz | var | `StringCoverageTest`, CI `detektHardcodedStrings` | K01–K13 | bekliyor |
+| Hata, ilerleme, iptal modeli | var | `UserErrorsTest`, `ErrorViewTest`, `CancelLeavesNoPartialFilesTest`, `UserGuideMessagesTest` | — (Task 12 turu) | bekliyor |
+| Düşük RAM | var | `MemoryBudgetTest`, `EngineMemoryGovernorTest`, `MemorySmokeInstrumentedTest`, `tools/perf/mem_scenarios.sh` | — (Task 14 ölçümü) | S1–S5 ölçümü — bekliyor |
+| Batarya ve ısı | yalnız cihaz | Emülatör pil ve ısı ölçmez | — | M3/M4 "30 dk okuma", Task 16 "pil" — bekliyor |
+| Sınırlı disk | var | `CacheQuotaTest`, `DiskSpaceTest`, `StorageScreenTest` | K11 | Task 13 "gerçek dolu disk" — bekliyor |
+| Sır saklama, günlükte içerik yok, yedek kuralları | var | `LogScanTest`, `BackupRulesTest`, `ManifestInventoryTest`, `ManifestExportsTest` | — | release günlük turu — bekliyor |
+| İnternetli mod etiketi | kapsam dışı | Çevrimiçi mod yok; tek ağ kullanımı kullanıcının dokunduğu paket indirmesi (`NetworkCallInventoryTest`) | K12 | Task 16 "boşta 0 bayt" — bekliyor |
+| Kurulabilir APK, imza | var | CI `build` (imza SHA-256 = `OKUMAHANE_CERT_SHA256`), APK boyut kapısı | — (push sonrası) | M1 "APK kurulumu" — bekliyor |
+| Güncelleme (veri korunur) | var | `OkumaHaneMigrationTest`, `SchemaFreezeTest` | — (Task 21 Step 7: CI release APK'sı gerekir) | M1 "veri silmeden güncelleme" — bekliyor |
+| Lisans bildirimi | var | `LicenseIndexTest`, `LicensesScreenTest` | K11 | bekliyor |
+| Otomatik test ve CI | var | CI `build`, `rust-host`, `htr-smoke`, `emulator-tests` | — | — |
+| Kişisel belge/ses depoda yok | var | Güvenlik taraması (Task 21 Step 2), CI `eval-data` kapısı | — | — |
+
+### Ek: Osmanlıca (Osmanlıca planı; R2/R3/R4 kapsamında)
+| Madde | Durum | Otomatik | 21-kabul | Tab A9 |
+|---|---|---|---|---|
+| Osmanlıca kitap: özgün, Latin harfli, Günümüz katmanı | var (insan doğrulaması yok) | `OttomanLayersTest`, `OttomanOriginalLayerTest`, `OttomanLatinLayerTest`, `OttomanModernLayerTest`, `OttomanReadingEndToEndTest` | — (Osmanlıca hattı 5556'da turluyor) | Osmanlıca Task 15 listesi — bekliyor |
+| Osmanlıca seslendirme | var | `OttomanSpeechTest`, `OttomanNarrationTest` | — | Osmanlıca Task 18 listesi — bekliyor |
+| Osmanlıca tarama | var | `OttomanScanEndToEndTest` | — | bekliyor |
+
+### 21-kabul turu (emülatör 5560, debug 1.0.0, uçak modu açık; 2026-12-26; cihaz değil)
+Ekran görüntüleri: `~/OkumaHane-ekranlar/m5-m7/21-kabul/` (depoya girmez).
+
+| Adım | Ne denendi | Sonuç |
+|---|---|---|
+| K00 | 0.8.8 (332) debug üzerine 1.0.0 (342) debug `adb install -r` | geçti: kitaplık, kaldığı sayfa, yarım taramalar kaldı; UniFFI özet denetimi geçti (debug imza; release güncellemesi bekliyor) |
+| K01 | Soğuk açılış, uçak modu | geçti: kitaplık temelli açılış, "Devam et", hızlı eylemler; TotalTime 1 469 ms (emülatör) |
+| K02 | Kitaplıkta arama ("Strange") | geçti: tek sonuç |
+| K03 | Kitabı aç, kaldığı sayfa, yan yana çeviri | geçti: sayfa 7'de açıldı; çeviri uçak modunda; cümle eşli |
+| K04 | İçindekiler → "SEARCH FOR MR. HYDE" | geçti: sayfa 10, başlık çubukta |
+| K05 | Yer imi ekle, gece modu, Sayfaya git (40) | geçti |
+| K06 | Sesli oku / Duraklat | geçti: iki panelde vurgu, medya oturumu PLAYING |
+| K07 | Kitapta ara ("Lanyon") | geçti: 18 sayfada bulundu |
+| K08 | Çevir sekmesi: "The book is on the table." | geçti: "Kitap masada.", hedef Türkçe, kaynak otomatik İngilizce |
+| K09 | Canlı kamera | geçti: açıldı, Dondur ve çevir, fener, canlı katman (emülatör kamerası) |
+| K10 | Açılıştan Belge tara | geçti: tarayıcı, Türkçe/Osmanlıca seçimi, Galeri. Bulgu (küçük, açık): tarayıcı ekranında durum çubuğu açık zemin üstünde açık simgeler (düşük kontrast) |
+| K11 | Ayarlar > Depolama, Lisanslar | geçti |
+| K12 | Bütün tur uçak modunda | geçti: ağ isteyen hiçbir adım yok |
+| K13 | Telefon dikey 1080×2400, yazı 1,3: açılış ve okuyucu | geçti: açılış tek sütun, okuyucu alt alta; uzun başlık üç noktayla kısalır |

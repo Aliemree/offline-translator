@@ -1,6 +1,13 @@
 # Devir notu (handoff) — OkumaHane
 
-Son güncelleme: 2026-12-26. Bu dosya bağlam sıkıştırması veya yeni oturum sonrası işin kaldığı yerden sürmesi içindir. Önce bunu, sonra `docs/PROGRESS.md` ve `docs/DECISIONS.md`'yi oku.
+Son güncelleme: 2026-12-26 (Task 21). Bu dosya bağlam sıkıştırması veya yeni oturum sonrası işin kaldığı yerden sürmesi içindir. Önce bunu, sonra `docs/PROGRESS.md` ve `docs/DECISIONS.md`'yi oku.
+
+## SÜRÜM 1.0.0 HAZIR — 2026-12-26 (M5–M7 Task 21; push yok; EN GÜNCEL)
+- `versionCode 34`, `versionName 1.0.0`; `CHANGELOG.md`; teslim raporu `docs/TESLIM_RAPORU.md`; kabul matrisi ve `21-kabul` turu `docs/TEST_PLAN.md` sonunda.
+- Yerel kanıt: birim 2 365/0, Rust 510/0, ktlint/detekt geçti; emülatör 5560 `security` 5/5, `audit` düzeldi, `library` 392/394 (2 bilinen). Ayrıntı PROGRESS "Task 21".
+- Sonraki adımlar (sırayla): (1) son inceleme; (2) tek push (`git push origin develop`) + `gh run watch --exit-status`; APK boyut kapısını ölç (TE bitiş notu); (3) release APK imza SHA-256 = `OKUMAHANE_CERT_SHA256`; (4) güncelleme testi release APK ile (Task 21 Step 7); (5) GitHub Release sorusu kullanıcıya (STOP); (6) Task 22 ek Türkçe sesler (kullanıcı dinler); (7) Tab A9 turu, `docs/TEST_PLAN.md` listeleri.
+- Kullanıcıya sorulacak: "yok" maddeleri bu sürümde mi sonra mı (favori, not, EPUB, otomatik kaydırma, okuyucu içi sözlük, kadın/erkek ses); doğrulanamayan lisanslar (THIRD_PARTY); katalog JSON ana iş parçacığı kararı.
+- Kılavuz bölüm 13 (Osmanlıca) Osmanlıca hattı bitince yazılır; `tools/docs/build_kullanim_pdf.sh` ile PDF yeniden üretilir.
 
 ## TARAMA (TE) BİTİŞ — 2026-12-25 (Tarama Task 20; push yok)
 - TE Task 1–20 kodu yerelde; push yapılmadı. Kanıt: PROGRESS "Tarama Task 20"; cihaz listesi TEST_PLAN "TE Task 20".
