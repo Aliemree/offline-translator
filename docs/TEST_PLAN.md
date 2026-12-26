@@ -222,7 +222,7 @@ Betikler `tools/perf/` (README). `scanned_open.sh` debug APK ister; Tab A9'a deb
 Kaynak: `docs/PROJECT_REQUIREMENTS.md` R1–R6. Sütunlar:
 - **Durum:** `var` (kod ve otomatik test var), `kısmen` (bir bölümü yok; açıklaması satırda), `yok` (uygulama yok; ROADMAP'te açık madde), `kapsam dışı` (bu sürümde bilerek kurulmadı; DECISIONS).
 - **Otomatik:** birim/Robolectric sınıfı (`app/src/test`), enstrümantasyon sınıfı (`app/src/androidTest`, CI `emulator-tests`) ya da CI kapısı. "yalnız cihaz" gerekçelidir.
-- **21-kabul:** emülatör 5560 turu (debug, API 35, tablet 1340×800 ve telefon 1080×2400 boyutu; uçak modu). Kod: `K..` adımı; sonuç bu bölümün altındaki tur tablosunda. `—` = turda denenmedi, gerekçe satırda.
+- **21-kabul:** emülatör 5560 turu (debug, API 35, tablet 1340×800 ve telefon 1080×2400 boyutu; uçak modu). Kod: `K..` adımı; sonuç bu bölümün altındaki tur tablosunda. `—` = turda denenmedi, gerekçe satırda. Plan 5558/5556'yı adlandırır; tur 5560'ta koştu, çünkü denetleyicinin görev ataması Task 21'e 5560'ı verdi ve 5558/5556 o sırada tarayıcı ve Osmanlıca hatlarının turlarındaydı.
 - **Tab A9:** Galaxy Tab A9 (SM-X110) maddesi. Hepsi **bekliyor**; cihaz turu sürüm sonrasında kullanıcı izniyle yapılır.
 
 "Yok" ya da "kısmen" bir madde "tamam" sayılmaz.
@@ -317,7 +317,7 @@ Kaynak: `docs/PROJECT_REQUIREMENTS.md` R1–R6. Sütunlar:
 | Sır saklama, günlükte içerik yok, yedek kuralları | var | `LogScanTest`, `BackupRulesTest`, `ManifestInventoryTest`, `ManifestExportsTest` | — | release günlük turu — bekliyor |
 | İnternetli mod etiketi | kapsam dışı | Çevrimiçi mod yok; tek ağ kullanımı kullanıcının dokunduğu paket indirmesi (`NetworkCallInventoryTest`) | K12 | Task 16 "boşta 0 bayt" — bekliyor |
 | Kurulabilir APK, imza | var | CI `build` (imza SHA-256 = `OKUMAHANE_CERT_SHA256`), APK boyut kapısı | — (push sonrası) | M1 "APK kurulumu" — bekliyor |
-| Güncelleme (veri korunur) | var | `OkumaHaneMigrationTest`, `SchemaFreezeTest` | — (Task 21 Step 7: CI release APK'sı gerekir) | M1 "veri silmeden güncelleme" — bekliyor |
+| Güncelleme (veri korunur) | kısmen (release güncellemesi bekliyor; yalnız debug üstüne debug denendi) | `OkumaHaneMigrationTest`, `SchemaFreezeTest` | — (Task 21 Step 7: CI release APK'sı gerekir) | M1 "veri silmeden güncelleme" — bekliyor |
 | Lisans bildirimi | var | `LicenseIndexTest`, `LicensesScreenTest` | K11 | bekliyor |
 | Otomatik test ve CI | var | CI `build`, `rust-host`, `htr-smoke`, `emulator-tests` | — | — |
 | Kişisel belge/ses depoda yok | var | Güvenlik taraması (Task 21 Step 2), CI `eval-data` kapısı | — | — |

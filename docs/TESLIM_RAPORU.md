@@ -29,7 +29,7 @@ Uygulamaya model gömülü değildir. Kullanıcı paketi Ayarlar > Dil paketleri
 | Paket | Sürüm / kaynak | İndirme boyutu | Lisans |
 |---|---|---|---|
 | Çeviri İngilizce → Türkçe (Firefox Translations, Mozilla) | `spring-2024_LiFGeNrEQpKdNlziG2qP_A` | 15,1 MB (model 13,2 + sözlük 1,5 + vocab 0,4) | MPL-2.0 |
-| Çeviri Türkçe → İngilizce (Mozilla) | `statmt_…` | 15,2 MB | MPL-2.0 |
+| Çeviri Türkçe → İngilizce (Mozilla) | `statmt_xxxxxxxxRxSxxxxxxxxxxA` (upstream kimliği bu maskeli biçimde yayımlar; `pack_digests.json` aynısını kaydeder) | 15,2 MB | MPL-2.0 |
 | Türkçe ses `tr_TR-dfki-medium` (Piper, MNN) | aynadaki `.mnn`, SHA-256 `60d50d2e…` | 16,9 MB + `onnx.json` 5 KB + eSpeak NG verisi 0,4 MB | CC-BY-NC-SA-4.0 (kişisel, ticari olmayan); eSpeak NG GPL-3.0 |
 | Metin tanıma PP-OCRv5 (algılayıcı + Latin tanıyıcı) | PaddleOCR PP-OCRv5 int8 | 1,3 MB + 2,2 MB | Apache-2.0 |
 | Metin tanıma PP-OCRv5 Arapça (Osmanlıca okuma) | PaddleOCR PP-OCRv5 int8 | 2,2 MB | Apache-2.0 |
@@ -92,7 +92,7 @@ CI kapıları (`.github/workflows/build.yml`): `build` (birim testleri, imza SHA
 - Günlük: release günlüğüne kitap metni, tanınan metin, dosya adı, URI ve başlık yazılmaz (`LogScanTest`).
 - Ağ envanteri: bölüm 3.
 - Model bütünlüğü: her indirilen dosya SHA-256 ile doğrulanır (`PackDigestTableTest`, `PackDigestsTest`).
-- Depo taraması (bu görev): `origin/develop..HEAD` farkında anahtar, kişisel kitap (`Test_ceviri`), ses kaydı ya da e-posta yok. Eşleşen satırlar yalnız plan metinleri, test parolaları ("gizli", "doğru") ve CI'ın `GITHUB_TOKEN` girdisi. Depodaki test PDF'leri sentetiktir (ReportLab).
+- Depo taraması (bu görev): `origin/develop..HEAD` farkında anahtar, kişisel kitap (`Test_ceviri`), ses kaydı ya da e-posta yok. Eşleşen satırlar yalnız plan metinleri, test parolaları ("gizli", "doğru") ve CI'ın `GITHUB_TOKEN` girdisi. Depodaki test PDF'leri sentetiktir (ReportLab ya da PyMuPDF; `ota_no_tounicode*.pdf` içine Amiri'nin OFL alt kümesi gömülüdür).
 
 ## 7. Sınırlar ve açık sorular
 
