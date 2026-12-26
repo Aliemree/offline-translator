@@ -190,3 +190,5 @@ Emülatör sonucu cihaz sonucu sayılmaz.
 - [ ] Dev vektör sayfalı PDF (sentetik ya da kamu malı harita) içe aktarma ≤ 5 sn; kitap kapaksız eklenir, kapak sonra gelir ya da 5 sn'de yer tutucu kalır ve sonraki açılışta yeniden denenmez — bekliyor (cihaz)
 - [ ] Okuyucuda ≤ 1 sn'de gösterge ya da düşük çözünürlüklü resim; 2 sn'de "Sayfa çiziliyor, biraz sürebilir."; uygulama donmaz (ANR yok); tam resim süresi `PdfRender` günlüğünden yazılır — bekliyor (cihaz). Süre hedefi kaçarsa B yolu (MuPDF çerez iptali) ayrı karar.
 - [ ] Telefon yatay: gösterge görünür; TalkBack "Sayfa çiziliyor" metnini bir kez okur — bekliyor (cihaz)
+- [ ] Ağır sayfada hızlı kaydırma: ekrandan çıkıp dönen sayfa yeniden uzun çizim beklemez; ön çizim döngüsü takılmaz (sonraki ve önceki sayfa çizilir) — bekliyor (cihaz)
+- [ ] Tarama kitabında art arda iki dosya değişimi: kapak son dosyanın ilk sayfasını gösterir — bekliyor (cihaz)
