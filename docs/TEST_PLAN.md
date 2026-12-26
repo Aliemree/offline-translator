@@ -167,3 +167,10 @@ Emülatör sonucu cihaz sonucu sayılmaz. Sentetik el yazısı sayıları (PROGR
 - [ ] Kelime alanına başka kelime yazılınca düğme "Yazdığımı kaydet" olur; "Sözlüğe ekle" yazılan kelimeyi koyar ve sözlüğe onu ekler (tanınan yanlış kelimeyi değil); TalkBack düğmeyi "“kelime” kelimesini sözlüğe ekle" diye okur — emülatörde doğrulandı (TalkBack hariç), cihazda bekliyor.
 - [ ] İncelemede kelime yazıp "Doğru"ya dokunmak yazılan kelimeyi saklar — birim + emülatör 5556 turu ve 5558 testi, cihazda bekliyor
 - [ ] Uçak modunda baştan sona akış (tarayıcı → düzenleyici → dışa aktarma → okuyucu → inceleme), Tab A9 — bekliyor
+
+## Osmanlıca Task 15 Latin harfli katman — yalnız cihazda (Galaxy Tab A9 ve bir telefon; her biri bekliyor)
+Emülatör sonucu cihaz sonucu sayılmaz.
+- [ ] Okunmuş sayfada katman geçişi (Orijinal ↔ Latin harfli ↔ Günümüz) ≤ 100 ms: `OttomanLatinLayerTest#layerSelectorSwitchesWithin100ms` Tab A9 ve telefonda geçer (beş geçişin ortancası) — bekliyor (cihaz)
+- [ ] TalkBack Türkçe ses: uygulama İngilizceyken Latin harfli ve Günümüz metni Türkçe okunur (LocaleSpan "tr"); Osmanlıca metin Arapça okunur — bekliyor (cihaz)
+- [ ] İlk Osmanlıca sayfa açılışında ana iş parçacığı takılmaz (StrictMode disk okuma uyarısı yok; sözlük paketi kuruluyken ve kurulu değilken) — bekliyor (cihaz)
+- [ ] Sözlük paketi yayınlandığında: dil yöneticisinden indir, ekrandan çık, indirme sürer; uçak modunda hata dize kaynağıyla görünür; kitap açıkken sil → panel kurallara döner — bekliyor (paket yayını ve cihaz)
