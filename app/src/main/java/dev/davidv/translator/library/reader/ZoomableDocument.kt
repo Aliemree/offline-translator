@@ -47,6 +47,7 @@ import androidx.compose.ui.unit.dp
 import dev.davidv.translator.library.pdf.PageRegion
 import dev.davidv.translator.library.pdf.PdfDocumentHandle
 import dev.davidv.translator.library.pdf.PdfPageSize
+import dev.davidv.translator.library.pdf.RenderKind
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.collectLatest
@@ -327,7 +328,8 @@ internal fun ZoomableDocument(
         }
     }
 
-    // Neighbouring pages are rendered into the cache after the visible ones have been queued.
+    // Neighbouring pages are rendered into the cache after the visible ones have been queued, as
+    // prefetches: they never go before a visible page, and a heavy document skips them.
     LaunchedEffect(listState, document, viewportW, viewportH, layoutMode) {
       snapshotFlow { listState.layoutInfo.visibleItemsInfo.takeIf { it.isNotEmpty() }?.let { it.first().index to it.last().index } }
         .filterNotNull()
@@ -339,7 +341,7 @@ internal fun ZoomableDocument(
             val width = fitWidthAt(page)
             val key = PageBitmapKey(page, width)
             if (cache.get(key) == null) {
-              val bitmap = renderOrNull { document.renderPage(page, width) } ?: continue
+              val bitmap = renderOrNull { document.renderPage(page, width, RenderKind.PREFETCH, visible = false) } ?: continue
               cache.put(key, bitmap)
             }
           }

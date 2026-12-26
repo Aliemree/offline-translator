@@ -4,19 +4,25 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import dev.davidv.translator.audit.SyntheticBooks
 import dev.davidv.translator.library.ImportResult
 import dev.davidv.translator.library.LibraryRepository
 import dev.davidv.translator.library.data.OkumaHaneDatabase
+import dev.davidv.translator.library.pdf.AndroidPdfDocument
 import dev.davidv.translator.library.pdf.AndroidPdfOpener
 import dev.davidv.translator.library.pdf.PdfDocumentHandle
 import dev.davidv.translator.library.pdf.PdfOpenResult
+import dev.davidv.translator.library.pdf.RenderKind
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertTrue
@@ -25,6 +31,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.File
+import java.util.Collections
 import java.util.UUID
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -140,6 +147,50 @@ class HeavyPageTest {
     Log.i(TAG, "heavy page: worst main-thread wait ${worst.get()} ms")
     assertTrue("page never finished", hasNode(fullPage))
     assertTrue("main thread waited ${worst.get()} ms", worst.get() < 500)
+  }
+
+  @Test
+  fun neighbourPagesWaitBehindTheVisiblePage() {
+    val real = openHeavy()
+    val calls = Collections.synchronizedList(mutableListOf<String>())
+    // Records how the reader asks for each page; the drawing itself is the real renderer's.
+    val recording =
+      object : PdfDocumentHandle by real {
+        override suspend fun renderPage(
+          pageIndex: Int,
+          widthPx: Int,
+        ) = real.renderPage(pageIndex, widthPx).also { calls += "$pageIndex:unnamed" }
+
+        override suspend fun renderPage(
+          pageIndex: Int,
+          widthPx: Int,
+          kind: RenderKind,
+          visible: Boolean,
+        ) = real.renderPage(pageIndex, widthPx, kind, visible).also { calls += "$pageIndex:$kind:$visible" }
+      }
+    composeRule.setContent {
+      Box(Modifier.size(400.dp, 300.dp)) {
+        ZoomableDocument(
+          document = recording,
+          pageSizes = recording.pageSizes,
+          initialPageIndex = 0,
+          initialOffsetFraction = 0f,
+          nightMode = false,
+          fitMode = FitMode.Width,
+          pageRequest = null,
+          onPageRequestApplied = {},
+          onVisiblePositionChanged = { _, _ -> },
+        )
+      }
+    }
+    composeRule.waitUntil(60_000) { hasNode(fullPage) }
+    composeRule.waitUntil(60_000) { calls.any { it.startsWith("1:") } || (real as? AndroidPdfDocument)?.queue?.heavy == true }
+    Log.i(TAG, "reader renders in finishing order: $calls")
+
+    // Page 0 fills the viewport: its quick picture and full page come first, and page 1 is only
+    // ever drawn as a prefetch.
+    assertTrue("$calls", calls.take(2) == listOf("0:LOW_RES_BASE:true", "0:FULL_BASE:true"))
+    assertTrue("$calls", calls.filter { it.startsWith("1:") }.all { it == "1:PREFETCH:false" })
   }
 
   @Test
