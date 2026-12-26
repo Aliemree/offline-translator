@@ -14,6 +14,9 @@ import dev.davidv.translator.library.translate.TranslatedSegment
 import dev.davidv.translator.library.translate.TranslationStatus
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -35,6 +38,9 @@ import uniffi.bindings.TokenOverride
 import uniffi.bindings.UserLexEntry
 import uniffi.bindings.WordLevel
 import java.util.Locale
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.coroutines.CoroutineContext
 
 /** A fake engine: each word reads as its length in letters; it counts its calls. */
@@ -68,6 +74,37 @@ private class FakeSentences(
         overrides.firstOrNull { it.token == t.index && it.layer == OtaLayerKind.LATIN }?.text ?: "w${t.form.length}"
       }
     return OtaSentence(tokens, latin, emptyList(), "modern:$latin", emptyList(), emptyList(), QuoteKind.NONE)
+  }
+
+  override fun setUserLexicon(entries: List<UserLexEntry>) {
+    userEntries = entries
+  }
+
+  override fun hitRate(words: List<String>): Float = 0f
+}
+
+/** An engine whose first sentence call waits for [gate], so a test can hold a page mid-reading. */
+private class BlockingSentences : OtaSentences {
+  private val inner = FakeSentences()
+  val entered = CountDownLatch(1)
+  val gate = CountDownLatch(1)
+
+  @Volatile var userEntries: List<UserLexEntry> = emptyList()
+  private val first = AtomicBoolean(true)
+
+  override val lexiconVersion: String = "v1"
+
+  override fun sentence(
+    text: String,
+    ocr: List<OcrWordSpan>,
+    overrides: List<TokenOverride>,
+    quoteOff: Boolean,
+  ): OtaSentence {
+    if (first.getAndSet(false)) {
+      entered.countDown()
+      gate.await(5, TimeUnit.SECONDS)
+    }
+    return synchronized(inner) { inner.sentence(text, ocr, overrides, quoteOff) }
   }
 
   override fun setUserLexicon(entries: List<UserLexEntry>) {
@@ -172,6 +209,27 @@ class OttomanLayersTest {
       layers.sentences("b1", segments, views, window)
 
       assertEquals(listOf(UserLexEntry("کتاب", "kitâb", null)), engine.userEntries)
+    }
+
+  @Test
+  fun aSecondPageWaitsWhileTheEngineReadsAPageWithItsUserLexicon() =
+    runBlocking {
+      val blocking = BlockingSentences()
+      val layers = OttomanLayers({ blocking }, fixes, Dispatchers.Default)
+      val first = async(Dispatchers.Default) { layers.sentences("b1", segments, views, window) }
+      assertTrue(blocking.entered.await(5, TimeUnit.SECONDS))
+      val token = FakeSentences().sentence(segments[0].text, emptyList(), emptyList(), false).tokens[1]
+      fixes.saveReading("b1", segments[0], window, token, OtaLayer.LATN, "kitâb", everywhere = true)
+
+      val second = async(Dispatchers.Default) { layers.sentences("b1", segments, views, window) }
+      val finishedEarly = withTimeoutOrNull(500) { second.await() }
+
+      assertNull(finishedEarly)
+      assertEquals(emptyList<UserLexEntry>(), blocking.userEntries)
+      blocking.gate.countDown()
+      first.await()
+      second.await()
+      assertEquals(listOf(UserLexEntry("کتاب", "kitâb", null)), blocking.userEntries)
     }
 
   @Test

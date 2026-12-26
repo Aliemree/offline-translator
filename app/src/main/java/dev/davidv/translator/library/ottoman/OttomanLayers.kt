@@ -6,6 +6,8 @@ import dev.davidv.translator.library.translate.TranslatedSegment
 import dev.davidv.translator.library.translate.TranslationStatus
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import uniffi.bindings.LexEntryView
 import uniffi.bindings.OcrWordSpan
@@ -88,7 +90,10 @@ class OttomanLayers(
       override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Key, OtaPageLayers>?): Boolean = size > CACHE_PAGES
     }
 
-  // The engine and corrections version the user lexicon was last handed to.
+  // Held while a page is read: from handing the engine the user lexicon to its last sentence.
+  private val engineLock = Mutex()
+
+  // The engine and corrections version the user lexicon was last handed to; guarded by [engineLock].
   private var userLexiconOf: Pair<OtaSentences, Long>? = null
 
   /**
@@ -111,35 +116,49 @@ class OttomanLayers(
       val marks = views.map { view -> view?.let { it.originalMarks to it.quote } }
       val key = Key(bookId, segments.map { it.id to it.text }, marks, engine.lexiconVersion, version)
       synchronized(cache) { cache[key] }?.let { return@withContext it }
-      val stale = synchronized(cache) { userLexiconOf.let { it == null || it.first !== engine || it.second != version } }
-      if (stale) {
-        engine.setUserLexicon(fixes.userEntries())
-        synchronized(cache) { userLexiconOf = engine to version }
-      }
-      val pageFixes =
-        fixes.forPages(
-          bookId,
-          segments.flatMap {
-            it.pageSpans.map {
-                span ->
-              span.pageIndex
-            }
-          } + segments.map { it.pageIndex },
-        )
-      val sentences =
-        segments.mapIndexed { i, segment ->
-          // An unreadable line has no reading to make.
-          val view = views[i]?.takeUnless { it.unreadableLine } ?: return@mapIndexed null
-          val ocr = view.originalMarks.map { OcrWordSpan(it.start.toUInt(), it.end.toUInt(), it.level) }
-          val quoteOff = pageFixes.quoteOff(segment, window)
-          val plain = engine.sentence(segment.text, ocr, emptyList(), quoteOff)
-          val overrides = pageFixes.overrides(segment, window, plain)
-          if (overrides.isEmpty()) plain else engine.sentence(segment.text, ocr, overrides, quoteOff)
-        }
-      val layers = OtaPageLayers(sentences, lexiconMissing = engine.lexiconVersion.isEmpty(), lexiconVersion = engine.lexiconVersion)
-      synchronized(cache) { cache[key] = layers }
-      layers
+      // The engine holds one user lexicon at a time, so handing it the entries and reading the page
+      // with them is one step: a second caller cannot swap the lexicon in between.
+      engineLock.withLock { readPage(engine, key, version, bookId, segments, views, window) }
     }
+  }
+
+  private suspend fun readPage(
+    engine: OtaSentences,
+    key: Key,
+    version: Long,
+    bookId: String,
+    segments: List<Segment>,
+    views: List<OtaSegmentView?>,
+    window: List<PageText>,
+  ): OtaPageLayers {
+    synchronized(cache) { cache[key] }?.let { return it }
+    if (userLexiconOf.let { it == null || it.first !== engine || it.second != version }) {
+      engine.setUserLexicon(fixes.userEntries())
+      userLexiconOf = engine to version
+    }
+    val pageFixes =
+      fixes.forPages(
+        bookId,
+        segments.flatMap {
+          it.pageSpans.map {
+              span ->
+            span.pageIndex
+          }
+        } + segments.map { it.pageIndex },
+      )
+    val sentences =
+      segments.mapIndexed { i, segment ->
+        // An unreadable line has no reading to make.
+        val view = views[i]?.takeUnless { it.unreadableLine } ?: return@mapIndexed null
+        val ocr = view.originalMarks.map { OcrWordSpan(it.start.toUInt(), it.end.toUInt(), it.level) }
+        val quoteOff = pageFixes.quoteOff(segment, window)
+        val plain = engine.sentence(segment.text, ocr, emptyList(), quoteOff)
+        val overrides = pageFixes.overrides(segment, window, plain)
+        if (overrides.isEmpty()) plain else engine.sentence(segment.text, ocr, overrides, quoteOff)
+      }
+    val layers = OtaPageLayers(sentences, lexiconMissing = engine.lexiconVersion.isEmpty(), lexiconVersion = engine.lexiconVersion)
+    synchronized(cache) { cache[key] = layers }
+    return layers
   }
 
   /**
