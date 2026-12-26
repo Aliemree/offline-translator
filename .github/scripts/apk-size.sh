@@ -5,8 +5,9 @@
 #
 # Measures the uncompressed size of lib/arm64-v8a/libbindings.so (from the APK's zip index) and
 # the APK's estimated download size (`apkanalyzer apk download-size`). Exits 1 when either grew by
-# more than LIMIT_BYTES (400 KB) over the baseline, 2 on a usage or tool error. The library's
-# baseline includes the growth the baseline file accepts (libbindings_so_accepted_growth_bytes).
+# more than LIMIT_BYTES (400 KB) over the baseline, 2 on a usage or tool error. Each baseline
+# includes the growth the baseline file accepts (libbindings_so_accepted_growth_bytes,
+# apk_download_accepted_growth_bytes).
 # Sizes only; no file content is read or printed.
 set -euo pipefail
 
@@ -47,8 +48,10 @@ if [ -z "$base_lib" ] || [ -z "$base_download" ]; then
   exit 2
 fi
 # Growth recorded in the baseline file as a deliberate decision counts as part of the baseline.
-accepted=$(value libbindings_so_accepted_growth_bytes)
-base_lib=$((base_lib + ${accepted:-0}))
+accepted_lib=$(value libbindings_so_accepted_growth_bytes)
+base_lib=$((base_lib + ${accepted_lib:-0}))
+accepted_download=$(value apk_download_accepted_growth_bytes)
+base_download=$((base_download + ${accepted_download:-0}))
 
 lib_delta=$((lib_bytes - base_lib))
 download_delta=$((download_bytes - base_download))

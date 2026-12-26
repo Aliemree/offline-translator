@@ -1,19 +1,22 @@
 # Size baseline of the full-flavor arm64-v8a release APK before the scanner work, measured by
 # .github/scripts/apk-size.sh on the CI artifact apk-arm64 of run 51375165876
 # (commit b9acfee337d5bac3318b0db80c139b9284273dad, 2026-12-23).
-# The gate fails when either value grows by more than 409600 bytes (400 KB).
+# The gate fails when either value grows by more than 409600 bytes (400 KB) over the baseline plus
+# its accepted growth.
 libbindings_so_bytes=33174224
 apk_download_bytes=22894808
 #
-# Accepted growth of libbindings.so over the baseline, added to it by the gate. Each entry is a
-# deliberate decision with its measurement; the gate then catches growth beyond it.
-# - Scanner and Ottoman reading code (Cargo features `scan` and `ota`): 396752 bytes, measured
-#   2026-12-24 as the stripped arm64 release library built with and without these two features on
-#   the same toolchain (NDK 28.0.13004108, Rust 1.88.0, cargo-ndk 4.1.2): 33637128 - 33240376.
-#   Replace both values with a CI measurement of a release APK once one exists.
-libbindings_so_accepted_growth_bytes=396752
-#
-# apk_download_bytes has no accepted entry. The scanner adds Kotlin code, resources and the
-# compressed share of the native growth above, none of which has been measured on a release APK.
-# The first CI release run measures it; if the gate fails there, the growth is either accepted here
-# with that measurement and its reason, or reduced, before the milestone is closed.
+# Accepted growth, added to the baseline by the gate. Each value is a deliberate decision with its
+# measurement (docs/DECISIONS.md, 2026-12-26 "APK boyut kapısı"); the gate then catches growth
+# beyond it. Both values are the CI measurement of the release APK of run 51951709571
+# (commit 94c6800124f87518f08016192074bb32f21cf582, 2026-12-26).
+# - libbindings.so: 34550592 - 33174224 = 1376368 bytes. Of this, the Cargo features `scan`
+#   (684512) and `ota` (597568) are 1282080, measured as stripped arm64 release libraries built
+#   with and without each feature on the same toolchain (NDK 28.0.13004108, Rust 1.88.0,
+#   cargo-ndk 4.1.2). The other 94288 are code outside these features (PDF unlock, log policy,
+#   Latin v5 OCR routes, catalog bindings) and the local-versus-CI build difference.
+libbindings_so_accepted_growth_bytes=1376368
+# - Download size: 24611333 - 22894808 = 1716525 bytes: the compressed share of the native growth
+#   above (about 640000), the license texts in assets/licenses (283232 compressed), and the Kotlin
+#   code and resources of the scanner, the Ottoman reader and the Licenses screen.
+apk_download_accepted_growth_bytes=1716525
