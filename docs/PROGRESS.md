@@ -1065,3 +1065,13 @@ Bozuk sayfaların %100'ü OCR'a gitti (hedef ≥ %90); sağlam sayfaların %0'ı
 - Birim: `CoverJobTest` 8/8 (3 yeni test eski kodda kırmızı: mavi beklenirken kırmızı kapak; takılı çizimde eski kapak adı kaldı; silinen kitabın kapak dosyası kaldı), `RenderQueueTest` 5/5, `library.*` 1922/0. ktlint: dokunulan dosyalar temiz.
 - Emülatör 5560 (taze APK): `HeavyPageTest` 8/8; 2 yeni test mutasyonla kırmızı (iş parçacığında geç resim alma kaldırılınca 1 yerine 3 çizim; metin tanıma geç resim tutunca 2 yerine 1 çizim). Gerileme: HeavyPage, AndroidPdfOpener, PasswordPdf, ReaderScreen, ReaderLayout, LibraryImport, LibraryScreen 71/71.
 - Room değişmedi. Tab A9 ve telefon sayıları bekliyor (TEST_PLAN).
+
+## 2026-12-26 — Osmanlıca Task 18: seslendirme dalı, vurgu ve O3 turu (Mac birim/Robolectric + emülatör 5556; cihaz değil; push yok)
+
+- Osmanlıca kitap Türkçe sesle okunur: çeviri modu = Günümüz katmanı, özgün modu = Latin harfli katman. Arap harfli metin hiçbir yolda seslendirilmez; Bergamot çağrılmaz. Cümle kimliği ve kutular kaynak cümleninkidir; vurgu sayfa resminde Arap harfli satırlarda ve panelde görünür.
+- Alıntı cümle sessiz geçilir (`SkipReason.QUOTE`); çubukta ayrı not: "1 alıntı Arap harfli olduğu için sesli okunmadı". "okunamadı" yer tutucusu ve kalan Arap harfleri okunmaz. â/î/û yalnız seslendirme metninde a/i/u (Î → İ) olur.
+- Seslendirme katmanı Ayarlar > Osmanlıca'da ("Seslendirilecek katman") ve ses sayfasında ("Günümüz" / "Latin harfli") seçilir; ikisi aynı ayarı yazar.
+- Testler (ölçüldü, Mac): narration + ottoman birim/Robolectric 444/0 + VoiceSettingsModelTest 24/0; mutasyon turunda 11 yeni test kırmızı. Emülatör 5556: `OttomanNarrationTest` 3/3.
+- O3 turu (emülatör, cihaz değil), `~/OkumaHane-ekranlar/osmanlica/O3/` 00–11: Hülâsa s.80 (kamu malı); tablet yatay Günümüz taslak etiketi, ses sayfası iki katman, Dinle → sayfa ve panel vurgusu, katman değişimi, Ayarlar satırı; telefon dikey + yazı 1,3 + uçak modunda oynatma ve sayfa vurgusu çalıştı.
+- 200 kelime sadeleştirme kontrolü Task 17'de yapıldı (200/200, ajan + sözlük, insan doğrulaması yok; yalnız kapalı sınıf eşlemeleri); bu görevde yenilenmedi.
+- Açık: telefon dikeyde panel etkin cümleye kendiliğinden kaymadı gibi göründü (ekran 10–11; kitap tek sayfa, anlatım bitmişti — doğrulanmadı). Alıntı içeren gerçek sayfada tur yapılmadı (korpusta işaretli alıntı yok). TalkBack, iki yön telefonda yatay, yazı 2,0 ve uyku zamanlayıcısı/kilit ekranı kontrolleri bu turda yapılmadı. Sözlük paketi yok: okunan Latin metni yalnız kurallarla yapıldı, kalite düşük.

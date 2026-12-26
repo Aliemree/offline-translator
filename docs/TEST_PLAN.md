@@ -194,3 +194,8 @@ Emülatör sonucu cihaz sonucu sayılmaz.
 - [ ] Tarama kitabında art arda iki dosya değişimi: kapak son dosyanın ilk sayfasını gösterir — bekliyor (cihaz)
 - [ ] Tarama kitabını ekledikten hemen sonra (kapak gelmeden) dosyasını değiştir: kapak yeni dosyanın ilk sayfasını gösterir — bekliyor (cihaz); Robolectric `CoverJobTest.replaceBeforeTheImportCoverIsDrawnShowsTheNewFile` yeşil
 - [ ] Dosya değişiminden hemen sonra kitabı sil: kitaplık klasöründe `<id>_cover.png` kalmaz — bekliyor (cihaz); Robolectric `CoverJobTest.bookDeletedWhileItsReplacementCoverDrawsLeavesNoCover` yeşil
+
+### Osmanlıca seslendirme (Task 18)
+- [ ] Türkçe sesin â/î/û ve eski kelimeleri okuması (Latin harfli ve Günümüz katmanı, DFKI ve Piper sesi) — cihazda bekliyor
+- [ ] Osmanlıca kitapta uyku zamanlayıcısı ve kilit ekranı kontrolleri değişmeden çalışır — cihazda bekliyor
+- [ ] Telefon dikeyde anlatım sırasında panel etkin cümleyi takip eder — cihazda bekliyor
