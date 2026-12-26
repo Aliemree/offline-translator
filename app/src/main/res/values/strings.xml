@@ -1205,4 +1205,6 @@
     <string name="notification_prompt_body">With notifications on, you see download progress and the translation server while the app is in the background. Downloads continue either way.</string>
     <string name="notification_prompt_allow">Continue</string>
     <string name="notification_prompt_later">Not now</string>
+    <string name="langmgr_delete_feature_confirm_title">Delete %1$s: %2$s?</string>
+    <string name="langmgr_delete_feature_confirm_body">These files take %1$s. Until you download them again, this part of the language does not work.</string>
 </resources>

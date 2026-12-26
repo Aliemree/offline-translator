@@ -904,7 +904,7 @@ fun LanguageAssetManagerScreen(
             },
             onDeleteTranslation = {
               pendingDelete =
-                PendingPackDelete(row.language, row.translationSizeBytes) {
+                PendingPackDelete(row.language, row.translationSizeBytes, R.string.feature_translation) {
                   languageStateManager.deleteLanguage(row.language)
                 }
             },
@@ -925,7 +925,7 @@ fun LanguageAssetManagerScreen(
                   )
               } else {
                 pendingDelete =
-                  PendingPackDelete(row.language, row.dictionaryInfo?.size ?: 0L) {
+                  PendingPackDelete(row.language, row.dictionaryInfo?.size ?: 0L, R.string.feature_dictionary) {
                     languageStateManager.deleteDict(row.language)
                   }
               }
@@ -969,7 +969,7 @@ fun LanguageAssetManagerScreen(
                     (if (row.ttsInstalled) row.ttsSizeBytes else 0L) +
                     (if (row.dictionaryInstalled) row.dictionaryInfo?.size ?: 0L else 0L)
                 pendingDelete =
-                  PendingPackDelete(row.language, installedSize) {
+                  PendingPackDelete(row.language, installedSize, null) {
                     if (row.translationInstalled) {
                       languageStateManager.deleteLanguage(row.language)
                     }
@@ -1031,6 +1031,7 @@ fun LanguageAssetManagerScreen(
   pendingDelete?.let { request ->
     DeletePackDialog(
       languageName = request.language.localizedName(),
+      featureName = request.feature?.let { stringResource(it) },
       sizeBytes = request.sizeBytes,
       onConfirm = {
         request.delete()
@@ -1711,6 +1712,7 @@ private fun formatQualityLabel(quality: String?): String =
 private class PendingPackDelete(
   val language: Language,
   val sizeBytes: Long,
+  @androidx.annotation.StringRes val feature: Int?,
   val delete: () -> Unit,
 )
 
@@ -1726,13 +1728,29 @@ internal fun languageActionLabel(
 internal fun DeletePackDialog(
   languageName: String,
   sizeBytes: Long,
+  featureName: String? = null,
   onConfirm: () -> Unit,
   onDismiss: () -> Unit,
 ) {
   AlertDialog(
     onDismissRequest = onDismiss,
-    title = { Text(stringResource(R.string.langmgr_delete_confirm_title, languageName)) },
-    text = { Text(stringResource(R.string.langmgr_delete_confirm_body, formatSize(sizeBytes))) },
+    title = {
+      Text(
+        if (featureName == null) {
+          stringResource(R.string.langmgr_delete_confirm_title, languageName)
+        } else {
+          stringResource(R.string.langmgr_delete_feature_confirm_title, languageName, featureName)
+        },
+      )
+    },
+    text = {
+      Text(
+        stringResource(
+          if (featureName == null) R.string.langmgr_delete_confirm_body else R.string.langmgr_delete_feature_confirm_body,
+          formatSize(sizeBytes),
+        ),
+      )
+    },
     confirmButton = {
       TextButton(onClick = onConfirm) {
         Text(stringResource(R.string.langmgr_delete_confirm_button), color = MaterialTheme.colorScheme.error)

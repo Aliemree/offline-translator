@@ -1178,4 +1178,6 @@
     <string name="notification_prompt_body">Bildirimlere izin verirseniz uygulama arka plandayken indirme ilerlemesini ve çeviri sunucusunu görürsünüz. İndirme her durumda sürer.</string>
     <string name="notification_prompt_allow">Devam</string>
     <string name="notification_prompt_later">Şimdi değil</string>
+    <string name="langmgr_delete_feature_confirm_title">%1$s: %2$s silinsin mi?</string>
+    <string name="langmgr_delete_feature_confirm_body">Bu dosyalar %1$s yer kaplıyor. Yeniden indirene kadar dilin bu bölümü çalışmaz.</string>
 </resources>

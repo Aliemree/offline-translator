@@ -53,6 +53,16 @@ class DeletePackDialogTest {
   }
 
   @Test
+  fun aFeatureDeleteNamesTheFeature() {
+    rule.setContent {
+      TranslatorTheme {
+        DeletePackDialog(languageName = "German", featureName = "Dictionary", sizeBytes = 29L * 1024 * 1024, onConfirm = {}, onDismiss = {})
+      }
+    }
+    rule.onNodeWithText(context.getString(R.string.langmgr_delete_feature_confirm_title, "German", "Dictionary")).assertIsDisplayed()
+  }
+
+  @Test
   fun buttonLabelsCarryTheLanguageName() {
     assertEquals(
       context.getString(R.string.a11y_language_action, "Italian", context.getString(R.string.a11y_delete)),
