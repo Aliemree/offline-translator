@@ -938,7 +938,7 @@
     <string name="scan_review_changes_scan_only">Corrections are kept with this scan. A PDF or book already made from it keeps its earlier text.</string>
     <string name="scan_review_unavailable">The original images were not kept, so this text can no longer be reviewed.</string>
     <string name="review_local_accuracy">Difference between the recognition and your corrections: %1$s%% of characters, %2$s%% of words</string>
-    <string name="review_no_text">No text was recognized on this page.</string>
+    <string name="review_no_text">No text was recognized on this page. The writing may be faint or hard to read, or this script may not be supported. Try taking the page again in better light.</string>
     <string name="review_image_unavailable">The page image could not be shown.</string>
     <string name="review_session_gone">This scan no longer exists.</string>
     <string name="review_tap_hint">Tap a word in the text or on the page to check it.</string>

@@ -817,15 +817,16 @@ class ReviewViewModel(
     image = null
     imageDims = null
     val owner = session
-    // After the screen closed, a page change still queued needs no image. A page whose text can be
-    // typed shows its image too, as what the reader copies from.
-    if (data == null || (data.recognized == null && !typable(data)) || owner == null || actions.isClosedForSend) {
+    // After the screen closed, a page change still queued needs no image. A page without text shows
+    // its image too, so the reader sees which page it is and, when it can be typed, copies from it.
+    if (data == null || owner == null || actions.isClosedForSend) {
       imageLoading = false
       return
     }
     imageLoading = true
     val row = data.row
-    val wantSize = typable(data)
+    // Without recognized words the image's own size places it in the pane.
+    val wantSize = data.recognized == null
     imageJob =
       work.launch {
         val file =

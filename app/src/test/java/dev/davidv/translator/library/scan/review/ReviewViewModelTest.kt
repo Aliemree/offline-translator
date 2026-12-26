@@ -345,6 +345,18 @@ class ReviewViewModelTest {
   }
 
   @Test
+  fun pageWithoutTextStillShowsItsImage() {
+    // A Turkish handwriting page the recognizer found no text on.
+    addPage(0, null)
+    val state = ottomanReview().idle()
+    assertFalse(state.hasRecognition)
+    assertFalse(state.typable)
+    assertTrue("the page image is shown", state.image != null)
+    assertEquals(1000, state.width)
+    assertEquals(1400, state.height)
+  }
+
+  @Test
   fun typedTextWaitsForThePageImageSize() {
     session = runBlocking { repo.createSession(ScanKind.HANDWRITING, "Defter", language = "ota") }
     val row = addPage(0, null)

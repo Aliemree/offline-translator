@@ -812,7 +812,6 @@ private fun PageImagePane(
   ) {
     val image = bitmap
     when {
-      !state.hasRecognition && !state.typable -> Unit
       image != null ->
         Canvas(
           Modifier.fillMaxSize().graphicsLayer {
