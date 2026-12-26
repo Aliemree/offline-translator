@@ -99,16 +99,18 @@ class ProcessTextActivity : ComponentActivity() {
       }
       Intent.ACTION_SEND -> handleShare(intent, readonlyMode)
       Intent.ACTION_TRANSLATE -> {
-        val isReadonly = intent.getBooleanExtra(Intent.EXTRA_PROCESS_TEXT_READONLY, true)
-        Log.i("IntentMessage", "is RO: $isReadonly")
-        launchMode = if (isReadonly) readonlyMode else LaunchMode.ReadWriteModal(replyModalIntent)
+        val canReply =
+          canReplaceProcessedText(intent.getBooleanExtra(Intent.EXTRA_PROCESS_TEXT_READONLY, true), callingActivity != null)
+        Log.i("IntentMessage", "can reply: $canReply")
+        launchMode = if (canReply) LaunchMode.ReadWriteModal(replyModalIntent) else readonlyMode
         val text = intent.getStringExtra(Intent.EXTRA_TEXT)
         textToTranslate = text ?: ""
       }
       Intent.ACTION_PROCESS_TEXT -> {
-        val isReadonly = intent.getBooleanExtra(Intent.EXTRA_PROCESS_TEXT_READONLY, true)
-        Log.i("IntentMessage", "is RO: $isReadonly")
-        launchMode = if (isReadonly) readonlyMode else LaunchMode.ReadWriteModal(replyModalIntent)
+        val canReply =
+          canReplaceProcessedText(intent.getBooleanExtra(Intent.EXTRA_PROCESS_TEXT_READONLY, true), callingActivity != null)
+        Log.i("IntentMessage", "can reply: $canReply")
+        launchMode = if (canReply) LaunchMode.ReadWriteModal(replyModalIntent) else readonlyMode
         val text =
           if (intent.hasExtra(Intent.EXTRA_PROCESS_TEXT)) {
             intent.getCharSequenceExtra(Intent.EXTRA_PROCESS_TEXT)?.toString()
@@ -154,3 +156,13 @@ class ProcessTextActivity : ComponentActivity() {
     }
   }
 }
+
+/**
+ * Whether the translation can replace the selected text: the text is editable and the app that
+ * sent it started this window for a result. Some apps mark read-only text as editable; without a
+ * caller waiting for the reply, the replacement would go nowhere.
+ */
+internal fun canReplaceProcessedText(
+  readonlyExtra: Boolean,
+  callerWaitsForResult: Boolean,
+): Boolean = !readonlyExtra && callerWaitsForResult
