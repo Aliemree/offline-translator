@@ -44,7 +44,14 @@
 //! `--models`, and the Kraken recognizer from `--kraken DIR`, an unpacked
 //! Kraken pack folder (`recognizer.mnn`, `codec.json`). Its words carry
 //! levels too, so calibration, flag rate and `--tune` work as for
-//! `arabic-v5`. `per_work` groups the items by the file-name prefix before
+//! `arabic-v5`. With `--fallback` a page the Kraken path reads weakly is
+//! read again by the strip path with the Arabic recognizer from `--models`,
+//! as the app does; `fallback_pages` counts them and each `per_item` entry
+//! says `read_by`. Each Kraken item also gives `lines` and `low_lines`
+//! (lines kept without words). `missing_word_rate` is the share of
+//! ground-truth words the word alignment pairs with no recognized word: the
+//! words a reader never sees, which neither `calibration` nor `flag_rate`
+//! counts. `per_work` groups the items by the file-name prefix before
 //! `_p` (`mecelle_p040.png` → `mecelle`) with each group's CER and WER.
 //!
 //! Digits are compared as Arabic-Indic digits on both sides, so ground truth
@@ -112,10 +119,13 @@ use std::time::Instant;
 
 use bindings::book_ocr::restore_eastern_digit_runs;
 use bindings::ota::detect::QuoteKind;
-use bindings::ota::normalize::{eval_normalize, fold_latin_circumflex, fold_presentation_forms};
-use bindings::ota::kraken::{KRAKEN_OK_THRESHOLD, recognize_ottoman_page_kraken_with_gaps};
-use bindings::ota::ocr::{OK_THRESHOLD, OtaOcrModels, recognize_ottoman_page_with_gaps};
 use bindings::ota::engine::OtaEngine;
+use bindings::ota::kraken::{
+    KRAKEN_OCR_VERSION, KRAKEN_OK_THRESHOLD, LOW_LINE_SCORE,
+    recognize_ottoman_page_kraken_with_gaps,
+};
+use bindings::ota::normalize::{eval_normalize, fold_latin_circumflex, fold_presentation_forms};
+use bindings::ota::ocr::{OK_THRESHOLD, OtaOcrModels, recognize_ottoman_page_with_gaps};
 use bindings::ota::translit::{OcrWordSpan, OtaLevel, OtaSentence, OtaSource, OtaToken};
 use bindings::scan::{CancelToken, RecognizedPage, RecognizedWord, WordLevel};
 use serde_json::{Value, json};
@@ -193,6 +203,8 @@ struct Args {
     lex: Option<PathBuf>,
     /// Unpacked Kraken pack folder (`--engine kraken`).
     kraken: Option<PathBuf>,
+    /// Weak Kraken pages are read again by the strip path (`--engine kraken`).
+    fallback: bool,
     engine: Engine,
     latin_fold: bool,
     tune: bool,
@@ -208,6 +220,7 @@ fn parse_args(argv: &[String]) -> Result<Args, String> {
     let mut models = None;
     let mut lex = None;
     let mut kraken = None;
+    let mut fallback = false;
     let mut engine = Engine::BaselineAr;
     let mut latin_fold = false;
     let mut tune = false;
@@ -224,6 +237,7 @@ fn parse_args(argv: &[String]) -> Result<Args, String> {
             "--kraken" => kraken = Some(PathBuf::from(value("--kraken")?)),
             "--out" => out = Some(PathBuf::from(value("--out")?)),
             "--latin-fold" => latin_fold = true,
+            "--fallback" => fallback = true,
             "--tune" => tune = true,
             "--limit" => {
                 let v = value("--limit")?;
@@ -267,6 +281,7 @@ fn parse_args(argv: &[String]) -> Result<Args, String> {
         models: models.unwrap_or_default(),
         lex,
         kraken,
+        fallback,
         engine,
         latin_fold,
         tune,
@@ -281,6 +296,9 @@ fn parse_args(argv: &[String]) -> Result<Args, String> {
 fn check_available(args: &Args) -> Result<(), String> {
     if args.mode != Mode::Translit && args.models.as_os_str().is_empty() {
         return Err("--models is required".into());
+    }
+    if args.fallback && (args.mode != Mode::Ocr || args.engine != Engine::Kraken) {
+        return Err("--fallback applies to --mode ocr --engine kraken only".into());
     }
     match args.mode {
         Mode::Ocr => {}
@@ -574,6 +592,18 @@ fn mark_count(raw: &str) -> usize {
 /// with an equal ground-truth word. `gt` is normalized text; `hyp` holds
 /// normalized single words in reading order.
 fn word_correctness(gt: &str, hyp: &[String]) -> Vec<bool> {
+    align_words(gt, hyp).0
+}
+
+/// Number of ground-truth words the word alignment of [`word_correctness`]
+/// pairs with no hypothesis word.
+fn missing_words(gt: &str, hyp: &[String]) -> usize {
+    align_words(gt, hyp).1
+}
+
+/// Word alignment of `hyp` to `gt`: each hypothesis word's correctness and
+/// the number of ground-truth words left without a hypothesis word.
+fn align_words(gt: &str, hyp: &[String]) -> (Vec<bool>, usize) {
     let g: Vec<&str> = gt.split_whitespace().collect();
     let (n, m) = (g.len(), hyp.len());
     let mut d = vec![vec![0usize; m + 1]; n + 1];
@@ -590,6 +620,7 @@ fn word_correctness(gt: &str, hyp: &[String]) -> Vec<bool> {
         }
     }
     let mut correct = vec![false; m];
+    let mut missing = 0;
     let (mut i, mut j) = (n, m);
     while i > 0 && j > 0 {
         let same = g[i - 1] == hyp[j - 1];
@@ -598,12 +629,13 @@ fn word_correctness(gt: &str, hyp: &[String]) -> Vec<bool> {
             i -= 1;
             j -= 1;
         } else if d[i][j] == d[i - 1][j] + 1 {
+            missing += 1;
             i -= 1;
         } else {
             j -= 1;
         }
     }
-    correct
+    (correct, missing + i)
 }
 
 /// Calibration (share of correct words among `Ok` words) and flag rate
@@ -787,7 +819,7 @@ fn mean(values: &[f64]) -> f64 {
 enum Recognizer {
     Baseline(PpocrEngine),
     Strip(OtaOcrModels),
-    Kraken(OtaOcrModels),
+    Kraken(OtaOcrModels, Option<OtaOcrModels>),
 }
 
 fn run(args: &Args) -> Result<Value, String> {
@@ -805,10 +837,17 @@ fn run(args: &Args) -> Result<Value, String> {
     let t_load = Instant::now();
     let engine = match args.engine {
         Engine::BaselineAr => Recognizer::Baseline(load_baseline(&args.models)?),
-        Engine::Kraken => Recognizer::Kraken(kraken_models(
-            &args.models,
-            args.kraken.as_deref().unwrap_or(Path::new("")),
-        )?),
+        Engine::Kraken => Recognizer::Kraken(
+            kraken_models(
+                &args.models,
+                args.kraken.as_deref().unwrap_or(Path::new("")),
+            )?,
+            if args.fallback {
+                Some(ota_models(&args.models)?)
+            } else {
+                None
+            },
+        ),
         _ => Recognizer::Strip(ota_models(&args.models)?),
     };
     let load_ms = t_load.elapsed().as_secs_f64() * 1000.0;
@@ -823,10 +862,13 @@ fn run(args: &Args) -> Result<Value, String> {
     let mut times = Vec::new();
     let mut per_item = Vec::new();
     let (mut empty_hyp, mut no_boxes) = (0usize, 0usize);
+    let (mut gt_words, mut missing) = (0usize, 0usize);
+    let mut fallback_pages = 0usize;
     for item in &items {
         let gt_raw =
             std::fs::read_to_string(&item.gt).map_err(|e| format!("{}: {e}", item.gt.display()))?;
         let t;
+        let mut kraken_stats = Value::Null;
         let (hyp_raw, boxes, words) = match &engine {
             Recognizer::Baseline(engine) => {
                 let image = image::open(&item.image)
@@ -848,15 +890,37 @@ fn run(args: &Args) -> Result<Value, String> {
                 let (text, words) = page_text(&page, &gaps);
                 (text, page.lines.len(), words)
             }
-            Recognizer::Kraken(models) => {
+            Recognizer::Kraken(models, fallback) => {
                 t = Instant::now();
                 let (page, gaps) = recognize_ottoman_page_kraken_with_gaps(
                     models.clone(),
+                    fallback.clone(),
                     item.image.to_string_lossy().into_owned(),
                     "ottoman-print".to_string(),
                     &CancelToken::new(),
                 )
                 .map_err(|e| format!("{}: {e}", item.image.display()))?;
+                let by_kraken = page.recognizer_version.starts_with(KRAKEN_OCR_VERSION);
+                fallback_pages += usize::from(!by_kraken);
+                let low = page
+                    .lines
+                    .iter()
+                    .filter(|l| l.words.is_empty() || l.line_confidence < LOW_LINE_SCORE)
+                    .count();
+                let page_words: Vec<&RecognizedWord> =
+                    page.lines.iter().flat_map(|l| &l.words).collect();
+                let flagged = page_words
+                    .iter()
+                    .filter(|w| w.level != WordLevel::Ok)
+                    .count();
+                kraken_stats = json!({
+                    "read_by": if by_kraken { "kraken" } else { "fallback" },
+                    "lines": page.lines.len(),
+                    "low_lines": low,
+                    "words": page_words.len(),
+                    "flagged_words": flagged,
+                    "mean_line_score": mean(&page.lines.iter().map(|l| l.line_confidence as f64).collect::<Vec<_>>()),
+                });
                 let (text, words) = page_text(&page, &gaps);
                 (text, page.lines.len(), words)
             }
@@ -885,6 +949,9 @@ fn run(args: &Args) -> Result<Value, String> {
             }
         }
         let tokens: Vec<String> = item_words.iter().map(|w| w.0.clone()).collect();
+        let item_missing = missing_words(&gt, &tokens);
+        gt_words += gt.split_whitespace().count();
+        missing += item_missing;
         for ((_, w), correct) in item_words.iter().zip(word_correctness(&gt, &tokens)) {
             flagged_words.push((w.level, w.confidence, correct));
             scored_words.push(ScoredWord {
@@ -903,6 +970,8 @@ fn run(args: &Args) -> Result<Value, String> {
             "wer_joined": finite_or_null(metrics::wer_joined(&gt, &hyp)),
             "boxes": boxes,
             "hyp_chars": hyp_chars,
+            "missing_gt_words": item_missing,
+            "kraken": kraken_stats,
             "ms": ms,
         }));
         gts_folded.push(fold_latin_circumflex(&eval_normalize(
@@ -918,11 +987,12 @@ fn run(args: &Args) -> Result<Value, String> {
     let wer = set_rate(&gts, &hyps, metrics::wer, word_count);
     let wer_joined = set_rate(&gts, &hyps, metrics::wer_joined, word_count);
     let cer_folded = set_rate(&gts_folded, &hyps_folded, metrics::cer, char_count);
-    let strip = matches!(engine, Recognizer::Strip(_) | Recognizer::Kraken(_));
+    let strip = matches!(engine, Recognizer::Strip(_) | Recognizer::Kraken(..));
     let engine_name = match engine {
         Recognizer::Baseline(_) => "baseline-ar",
         Recognizer::Strip(_) => "arabic-v5",
-        Recognizer::Kraken(_) => "kraken",
+        Recognizer::Kraken(_, None) => "kraken",
+        Recognizer::Kraken(_, Some(_)) => "kraken+fallback",
     };
     let mut works: BTreeMap<String, (Vec<String>, Vec<String>)> = BTreeMap::new();
     for ((item, g), h) in items.iter().zip(&gts).zip(&hyps) {
@@ -982,7 +1052,7 @@ fn run(args: &Args) -> Result<Value, String> {
             json!("baseline-ar reports line confidence only, no word-level flags"),
         )
     } else {
-        let threshold = if engine_name == "kraken" {
+        let threshold = if engine_name.starts_with("kraken") {
             KRAKEN_OK_THRESHOLD
         } else {
             OK_THRESHOLD
@@ -1028,6 +1098,9 @@ fn run(args: &Args) -> Result<Value, String> {
         "flag_rate": flag_value(flag_rate),
         "flag_rate_reason": flag_reason(flag_rate),
         "words": flagged_words.len(),
+        "gt_words": gt_words,
+        "missing_word_rate": finite_or_null(if gt_words == 0 { f64::NAN } else { missing as f64 / gt_words as f64 }),
+        "fallback_pages": fallback_pages,
         "tune": tune,
         "tune_reason": tune_reason,
         "ms_per_page": finite_or_null(mean(&times)),
@@ -1632,10 +1705,10 @@ mod tests {
         assert_eq!(work_of("line07.png"), "line07");
     }
 
-    /// Re-measures S3 through the real Kraken path when the set and models
-    /// are on this machine: `OTA_S3` (set folder), `OTA_MODELS` (detector
-    /// folder) and `OTA_KRAKEN` (unpacked pack folder). Set CER must be at
-    /// most 0.08.
+    /// Re-measures S3 through the real Kraken path with the app's fallback
+    /// when the set and models are on this machine: `OTA_S3` (set folder),
+    /// `OTA_MODELS` (detector and Arabic recognizer folder) and `OTA_KRAKEN`
+    /// (unpacked pack folder). Set CER must be at most 0.08.
     #[test]
     #[ignore = "needs the S3 set and the Kraken pack on disk"]
     fn kraken_reads_s3_within_the_gate() {
@@ -1646,6 +1719,7 @@ mod tests {
             models: PathBuf::from(var("OTA_MODELS")),
             lex: None,
             kraken: Some(PathBuf::from(var("OTA_KRAKEN"))),
+            fallback: true,
             engine: Engine::Kraken,
             latin_fold: false,
             tune: false,
@@ -1656,7 +1730,7 @@ mod tests {
         let report = run(&args).expect("runs");
         let cer = report["cer"].as_f64().expect("cer");
         assert!(cer <= 0.08, "S3 CER {cer}");
-        assert_eq!(report["engine"], "kraken");
+        assert_eq!(report["engine"], "kraken+fallback");
     }
 
     #[test]
@@ -1746,6 +1820,34 @@ mod tests {
         );
         assert_eq!(word_correctness("", &hyp[..1]), vec![false]);
         assert!(word_correctness("سنه", &[]).is_empty());
+    }
+
+    #[test]
+    fn missing_words_are_ground_truth_words_without_a_hypothesis_word() {
+        let hyp = ["سنه", "کناب"].map(String::from);
+        // جدید and ١٣٢٦ are not read at all; کتاب is read wrong.
+        assert_eq!(missing_words("سنه ١٣٢٦ کتاب جدید", &hyp), 2);
+        assert_eq!(missing_words("سنه کتاب", &[]), 2);
+        assert_eq!(missing_words("", &hyp), 0);
+        assert_eq!(
+            missing_words("سنه", &["سنه".to_string(), "زائد".to_string()]),
+            0
+        );
+    }
+
+    #[test]
+    fn fallback_is_a_kraken_ocr_option_only() {
+        let args = parse_args(&argv(
+            "--set s --mode ocr --engine kraken --fallback --models m --kraken k --out o",
+        ))
+        .expect("parses");
+        assert!(args.fallback);
+        assert!(check_available(&args).is_ok());
+        let args = parse_args(&argv(
+            "--set s --mode ocr --engine arabic-v5 --fallback --models m --out o",
+        ))
+        .expect("parses");
+        assert!(check_available(&args).is_err());
     }
 
     #[test]

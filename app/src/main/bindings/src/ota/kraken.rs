@@ -13,8 +13,18 @@
 //! rule ([`super::ocr::words_rtl`]), so callers get the same
 //! [`RecognizedPage`] as from [`super::ocr::recognize_ottoman_page`].
 //!
-//! A line whose mean letter score is below [`LINE_DROP_SCORE`] is dropped:
-//! on the measurement set such lines are page furniture or noise.
+//! Every line the detector found keeps an entry in reading order. A line
+//! whose mean letter score is below [`LOW_LINE_SCORE`] keeps no words (an
+//! empty line, as the strip path gives for a line without letters) and its
+//! score, so the reader shows a gap instead of low-score text. When more than
+//! [`MAX_LOW_LINE_SHARE`] of a page's lines are low, more than
+//! [`MAX_FLAGGED_SHARE`] of its words are not `Ok`, or the Kraken engine
+//! cannot read at all, the page is read again by the strip path with the
+//! fallback models, when the caller gives them ([`needs_fallback`]).
+//!
+//! Before scaling, each line piece is divided by its paper level per column
+//! ([`paper_levels`]), so a shadow or a darker paper along the line reads as
+//! paper.
 //!
 //! Lines are read by [`WORKERS`] single-thread engines in parallel; each
 //! worker holds one line's input at a time, and a line wider than
@@ -56,8 +66,14 @@ pub const KRAKEN_OCR_VERSION: &str = "ota-kraken-1";
 pub const LINE_HEIGHT: u32 = 120;
 /// White columns added on each side of a scaled line.
 pub const PAD: u32 = 16;
-/// Lines whose mean letter score is below this are dropped.
-pub const LINE_DROP_SCORE: f32 = 0.5;
+/// Lines whose mean letter score is below this keep no words.
+pub const LOW_LINE_SCORE: f32 = 0.5;
+/// A page with a larger share of low lines ([`LOW_LINE_SCORE`]) is read
+/// again by the fallback recognizer.
+pub const MAX_LOW_LINE_SHARE: f32 = 0.25;
+/// A page whose shown words are more often than this not `Ok` is read again
+/// by the fallback recognizer.
+pub const MAX_FLAGGED_SHARE: f32 = 0.20;
 /// Widest scaled line read in one pass, in network input pixels. The first
 /// convolution's output for one pass is `32 × 120 × width` floats (about
 /// 37 MB at this width), so this caps a worker's memory.
@@ -150,14 +166,50 @@ pub(crate) fn line_input(piece: &GrayImage) -> (Vec<f32>, usize) {
         return (input, width);
     }
     let scaled = image::imageops::resize(piece, scaled_w, LINE_HEIGHT, FilterType::Lanczos3);
+    let paper = paper_levels(&scaled);
     for (y, row) in input.chunks_exact_mut(width).enumerate() {
         for x in 0..scaled_w as usize {
-            let v = scaled.get_pixel(x as u32, y as u32).0[0];
-            row[PAD as usize + x] = 1.0 - v as f32 / 255.0;
+            let v = scaled.get_pixel(x as u32, y as u32).0[0] as f32;
+            row[PAD as usize + x] = (1.0 - v / paper[x]).clamp(0.0, 1.0);
         }
     }
     (input, width)
 }
+
+/// Paper brightness under each column of a scaled line: the brightest pixel
+/// within [`PAPER_WINDOW`] columns either side, at least [`MIN_PAPER`].
+/// Dividing by it evens out a shadow or a darker paper along the line.
+fn paper_levels(scaled: &GrayImage) -> Vec<f32> {
+    let (w, h) = scaled.dimensions();
+    let column_max: Vec<u8> = (0..w)
+        .map(|x| {
+            (0..h)
+                .map(|y| scaled.get_pixel(x, y).0[0])
+                .max()
+                .unwrap_or(255)
+        })
+        .collect();
+    let n = column_max.len();
+    (0..n)
+        .map(|x| {
+            let (a, b) = (
+                x.saturating_sub(PAPER_WINDOW),
+                (x + PAPER_WINDOW + 1).min(n),
+            );
+            column_max[a..b]
+                .iter()
+                .copied()
+                .max()
+                .unwrap_or(255)
+                .max(MIN_PAPER) as f32
+        })
+        .collect()
+}
+
+/// Columns either side searched for the paper level, in scaled pixels.
+const PAPER_WINDOW: usize = LINE_HEIGHT as usize / 2;
+/// Darkest value taken as paper; a darker column is mostly ink.
+const MIN_PAPER: u8 = 96;
 
 /// Greedy CTC decode of one line piece's network output `logits`
 /// (`classes × frames`, class-major as the network writes `1×C×1×T`).
@@ -279,15 +331,38 @@ pub const KRAKEN_UNREADABLE_THRESHOLD: f32 = 0.30;
 /// confidence and its page quad.
 type ReadLine = (RecognizedLine, Vec<bool>);
 
+/// A line without words at the page rectangle `rect` with line score
+/// `confidence`.
+fn empty_line(rect: translator::Rect, confidence: f32) -> ReadLine {
+    let oriented = OrientedRect::axis_aligned(rect);
+    let geometry = StripGeometry {
+        width: (rect.right - rect.left).max(1),
+        height: (rect.bottom - rect.top).max(1),
+        band: (0.0, 1.0),
+        src_map: None,
+        oriented,
+    };
+    (
+        RecognizedLine {
+            words: Vec::new(),
+            direction: TextDirection::Rtl,
+            script: "Arab".to_string(),
+            line_confidence: confidence,
+            quad: geometry.quad(0.0, geometry.width as f32),
+        },
+        Vec::new(),
+    )
+}
+
 /// Reads one line box from `gray` with `forward` (input, shape → logits,
-/// shape). `None` when the line is dropped: no letter, or a mean letter
-/// score below [`LINE_DROP_SCORE`].
+/// shape). A line without letters, or with a mean letter score below
+/// [`LOW_LINE_SCORE`], comes back without words and with its score.
 fn read_line<F>(
     gray: &GrayImage,
     line: &DetectedTextBox,
     codec: &Codec,
     forward: &F,
-) -> Result<Option<ReadLine>, ScanError>
+) -> Result<ReadLine, ScanError>
 where
     F: Fn(&[f32], &[usize]) -> Result<(Vec<f32>, Vec<usize>), ScanError>,
 {
@@ -296,7 +371,7 @@ where
     let (x0, y0) = (r.left.min(pw), r.top.min(ph));
     let (w, h) = (r.right.min(pw) - x0, r.bottom.min(ph) - y0);
     if w == 0 || h == 0 {
-        return Ok(None);
+        return Ok(empty_line(r, 0.0));
     }
     let crop = image::imageops::crop_imm(gray, x0, y0, w, h).to_image();
     let rgb = DynamicImage::ImageLuma8(crop.clone()).into_rgb8();
@@ -330,8 +405,14 @@ where
         }));
     }
     let confidence = line_confidence(&chars);
-    if confidence < LINE_DROP_SCORE || chars.iter().all(|c| c.ch.is_whitespace()) {
-        return Ok(None);
+    if confidence < LOW_LINE_SCORE || chars.iter().all(|c| c.ch.is_whitespace()) {
+        let rect = translator::Rect {
+            left: x0,
+            top: y0,
+            right: x0 + w,
+            bottom: y0 + h,
+        };
+        return Ok(empty_line(rect, confidence));
     }
     let geometry = StripGeometry {
         width: w,
@@ -356,7 +437,7 @@ where
             text: s.text,
         })
         .collect();
-    Ok(Some((
+    Ok((
         RecognizedLine {
             words,
             direction: TextDirection::Rtl,
@@ -365,12 +446,12 @@ where
             quad: geometry.quad(0.0, w as f32),
         },
         gaps,
-    )))
+    ))
 }
 
 /// Reads `lines` of `gray` with `workers` parallel workers; worker `i` runs
-/// `forward(i, input, shape)`. Lines keep their order; dropped lines leave
-/// no entry. Every worker checks `cancel` before each line, and the first
+/// `forward(i, input, shape)`. Every line box gives one line, in order; low
+/// lines come back without words ([`read_line`]). Every worker checks `cancel` before each line, and the first
 /// error stops the others before their next line.
 #[allow(clippy::type_complexity)]
 pub(crate) fn read_lines<F>(
@@ -400,7 +481,7 @@ where
                 .check()
                 .and_then(|()| read_line(gray, line, codec, &forward));
             match read {
-                Ok(read) => results.lock().unwrap_or_else(PoisonError::into_inner)[i] = read,
+                Ok(read) => results.lock().unwrap_or_else(PoisonError::into_inner)[i] = Some(read),
                 Err(e) => {
                     failed.store(true, Ordering::SeqCst);
                     first_error
@@ -439,18 +520,83 @@ where
     Ok((lines, gaps))
 }
 
+/// True when the Kraken read of a page is too weak to show: more than
+/// [`MAX_LOW_LINE_SHARE`] of its lines are below [`LOW_LINE_SCORE`] or have
+/// no words, or more than [`MAX_FLAGGED_SHARE`] of its words are not `Ok`.
+/// A blurred, skewed, noisy or unsupported-script page gives many such lines
+/// or words; a page without lines does not count as weak.
+pub fn needs_fallback(lines: &[RecognizedLine]) -> bool {
+    if lines.is_empty() {
+        return false;
+    }
+    let low = lines
+        .iter()
+        .filter(|l| l.words.is_empty() || l.line_confidence < LOW_LINE_SCORE)
+        .count();
+    let words = lines.iter().flat_map(|l| &l.words);
+    let (total, flagged) = words.fold((0usize, 0usize), |(n, f), w| {
+        (n + 1, f + usize::from(w.level != WordLevel::Ok))
+    });
+    low as f32 > MAX_LOW_LINE_SHARE * lines.len() as f32
+        || flagged as f32 > MAX_FLAGGED_SHARE * total as f32
+}
+
+/// A page with each word's suspect-gap flag, as the readers return it.
+type GappedPage = (RecognizedPage, Vec<Vec<bool>>);
+
+/// The Kraken read `kraken` unless it should not be shown and `fallback` can
+/// read the page instead: on a model or engine error of the Kraken path, and
+/// on a weak page ([`needs_fallback`]). A weak page whose fallback read fails
+/// with other than cancellation is still returned; cancellation always ends
+/// the read.
+pub(crate) fn with_fallback<K, B>(
+    kraken: K,
+    fallback: Option<B>,
+    cancel: &CancelToken,
+) -> Result<GappedPage, ScanError>
+where
+    K: FnOnce() -> Result<GappedPage, ScanError>,
+    B: FnOnce() -> Result<GappedPage, ScanError>,
+{
+    let Some(fallback) = fallback else {
+        return kraken();
+    };
+    match kraken() {
+        Err(ScanError::Model { .. } | ScanError::Engine { .. }) => {
+            cancel.check()?;
+            fallback()
+        }
+        Err(e) => Err(e),
+        Ok(read) if needs_fallback(&read.0.lines) => {
+            cancel.check()?;
+            match fallback() {
+                Err(ScanError::Cancelled) => Err(ScanError::Cancelled),
+                Err(_) => Ok(read),
+                Ok(other) => Ok(other),
+            }
+        }
+        Ok(read) => Ok(read),
+    }
+}
+
 /// Recognises the printed Ottoman text of one page image with the Kraken
 /// recognizer. `models.recognizer` is the converted model and `models.keys`
 /// its codec JSON. Lines come back in reading order, words in logical order
-/// with boxes in page pixels; low-confidence lines are dropped.
+/// with boxes in page pixels; low lines keep no words.
+///
+/// With `fallback` (strip-path models, see
+/// [`super::ocr::recognize_ottoman_page`]) a page the Kraken path cannot read
+/// or reads weakly ([`needs_fallback`]) is read by the strip path instead;
+/// its `recognizer_version` then starts with the strip path's version.
 #[uniffi::export]
 pub fn recognize_ottoman_page_kraken(
     models: OtaOcrModels,
+    fallback: Option<OtaOcrModels>,
     image_path: String,
     recognizer_id: String,
     cancel: Arc<CancelToken>,
 ) -> Result<RecognizedPage, ScanError> {
-    recognize_ottoman_page_kraken_with_gaps(models, image_path, recognizer_id, &cancel)
+    recognize_ottoman_page_kraken_with_gaps(models, fallback, image_path, recognizer_id, &cancel)
         .map(|(page, _)| page)
 }
 
@@ -458,10 +604,29 @@ pub fn recognize_ottoman_page_kraken(
 /// to the page: `gaps[l][w]` belongs to `page.lines[l].words[w]`.
 pub fn recognize_ottoman_page_kraken_with_gaps(
     models: OtaOcrModels,
+    fallback: Option<OtaOcrModels>,
     image_path: String,
     recognizer_id: String,
     cancel: &CancelToken,
-) -> Result<(RecognizedPage, Vec<Vec<bool>>), ScanError> {
+) -> Result<GappedPage, ScanError> {
+    let strip = fallback.map(|f| {
+        let (path, id) = (image_path.clone(), recognizer_id.clone());
+        move || super::ocr::recognize_ottoman_page_with_gaps(f, path, id, cancel)
+    });
+    with_fallback(
+        || read_page_kraken(models, image_path, recognizer_id, cancel),
+        strip,
+        cancel,
+    )
+}
+
+/// The Kraken path's read of one page, without fallback.
+fn read_page_kraken(
+    models: OtaOcrModels,
+    image_path: String,
+    recognizer_id: String,
+    cancel: &CancelToken,
+) -> Result<GappedPage, ScanError> {
     cancel.check()?;
     let engine = kraken_engine(&models, cancel)?;
     let decoded = decode_processed(Path::new(&image_path))?;
@@ -805,18 +970,208 @@ mod tests {
     }
 
     #[test]
-    fn read_lines_drops_low_confidence_lines() {
+    fn read_lines_keeps_low_confidence_lines_without_words() {
         let c = codec();
-        let boxes = vec![line_box(20, 20, 380, 60)];
+        let boxes = vec![line_box(20, 20, 380, 60), line_box(20, 100, 380, 140)];
         let gray = page(&boxes);
         // Margin 0.5: best probability about 0.2 per letter.
         let f = fake(&c, 0.5);
-        let (lines, gaps) = read_lines(&gray, &boxes, &c, 1, &CancelToken::default(), |_, i, s| {
+        let (lines, gaps) = read_lines(&gray, &boxes, &c, 2, &CancelToken::default(), |_, i, s| {
             f(i, s)
         })
         .unwrap();
-        assert!(lines.is_empty());
-        assert!(gaps.is_empty());
+        assert_eq!(lines.len(), 2);
+        assert_eq!(gaps, vec![Vec::<bool>::new(), Vec::new()]);
+        for (line, b) in lines.iter().zip(&boxes) {
+            assert!(line.words.is_empty());
+            assert!(line.line_confidence > 0.0 && line.line_confidence < LOW_LINE_SCORE);
+            assert_eq!(line.quad.top_left.y, b.rect.top as f32);
+            assert_eq!(line.quad.bottom_right.x, b.rect.right as f32);
+        }
+    }
+
+    #[test]
+    fn read_lines_keeps_an_empty_line_for_a_box_outside_the_page() {
+        let c = codec();
+        let boxes = vec![line_box(20, 20, 380, 60), line_box(500, 20, 600, 60)];
+        let gray = page(&boxes[..1]);
+        let f = fake(&c, 10.0);
+        let (lines, _) = read_lines(&gray, &boxes, &c, 1, &CancelToken::default(), |_, i, s| {
+            f(i, s)
+        })
+        .unwrap();
+        assert_eq!(lines.len(), 2);
+        assert_eq!(lines[0].words.len(), 1);
+        assert!(lines[1].words.is_empty());
+        assert_eq!(lines[1].line_confidence, 0.0);
+    }
+
+    fn read_line_with(words: usize, confidence: f32) -> RecognizedLine {
+        read_line_levels(words, confidence, 0)
+    }
+
+    /// A line of `words` words, the first `flagged` of them `Check`.
+    fn read_line_levels(words: usize, confidence: f32, flagged: usize) -> RecognizedLine {
+        use translator::doc_align::{DocumentPoint, DocumentQuad};
+        let p = DocumentPoint { x: 0.0, y: 0.0 };
+        let quad = DocumentQuad {
+            top_left: p,
+            top_right: p,
+            bottom_right: p,
+            bottom_left: p,
+        };
+        RecognizedLine {
+            words: (0..words)
+                .map(|i| RecognizedWord {
+                    text: "ب".to_string(),
+                    quad: quad.clone(),
+                    confidence,
+                    level: if i < flagged {
+                        WordLevel::Check
+                    } else {
+                        WordLevel::Ok
+                    },
+                })
+                .collect(),
+            direction: TextDirection::Rtl,
+            script: "Arab".to_string(),
+            line_confidence: confidence,
+            quad,
+        }
+    }
+
+    #[test]
+    fn a_page_is_weak_when_more_than_the_share_of_lines_is_low() {
+        assert!(!needs_fallback(&[]));
+        let good = || read_line_with(3, 0.9);
+        let low = || read_line_with(0, 0.3);
+        assert!(!needs_fallback(&[good(), good(), good(), low()]));
+        assert!(needs_fallback(&[good(), good(), low(), low()]));
+        assert!(needs_fallback(&[low()]));
+        // A line with words below the score counts as low too.
+        assert!(needs_fallback(&[good(), read_line_with(2, 0.4)]));
+        // An empty line counts as low whatever its score.
+        assert!(needs_fallback(&[good(), read_line_with(0, 0.9)]));
+        // Words: 2 of 10 flagged is within the share, 3 of 10 is not.
+        assert!(!needs_fallback(&[read_line_levels(10, 0.9, 2)]));
+        assert!(needs_fallback(&[read_line_levels(10, 0.9, 3)]));
+    }
+
+    #[test]
+    fn line_input_reads_a_shadowed_paper_as_paper() {
+        // 400 × 40 piece: paper darkens from 250 to 120 left to right, with
+        // ink (a third of the paper level) in the middle rows every 20 px.
+        let piece = GrayImage::from_fn(400, 40, |x, y| {
+            let paper = 250.0 - 130.0 * x as f32 / 399.0;
+            let ink = (15..25).contains(&y) && x % 20 < 6;
+            image::Luma([if ink { paper / 3.0 } else { paper } as u8])
+        });
+        let (input, width) = line_input(&piece);
+        let at = |x: usize, y: usize| input[y * width + x];
+        let scaled = width - 2 * PAD as usize;
+        for x in [PAD as usize + 10, PAD as usize + scaled - 10] {
+            // Paper rows near 0, at both the bright and the dark end.
+            assert!(at(x, 5) < 0.15, "paper at {x}: {}", at(x, 5));
+        }
+        // Ink at the dark end still reads as ink.
+        let dark_ink = (PAD as usize + scaled - 120..PAD as usize + scaled)
+            .map(|x| at(x, 60))
+            .fold(0.0f32, f32::max);
+        assert!(dark_ink > 0.5, "ink {dark_ink}");
+    }
+
+    fn gapped(lines: Vec<RecognizedLine>, version: &str) -> GappedPage {
+        let gaps = lines.iter().map(|l| vec![false; l.words.len()]).collect();
+        (
+            RecognizedPage {
+                recognizer_id: "ottoman-print".to_string(),
+                recognizer_version: version.to_string(),
+                width: 1,
+                height: 1,
+                lines,
+            },
+            gaps,
+        )
+    }
+
+    type Read = Result<GappedPage, ScanError>;
+
+    fn version(read: Read) -> String {
+        read.map(|(p, _)| p.recognizer_version)
+            .unwrap_or_else(|e| format!("error: {e}"))
+    }
+
+    #[test]
+    fn a_good_kraken_page_is_kept_and_a_weak_one_is_read_again() {
+        let cancel = CancelToken::default();
+        let good = || Ok(gapped(vec![read_line_with(2, 0.9)], "kraken"));
+        let weak = || Ok(gapped(vec![read_line_with(0, 0.2)], "kraken"));
+        let strip = || Ok(gapped(vec![read_line_with(2, 0.6)], "strip"));
+        let no_fallback: Option<fn() -> Read> = None;
+        assert_eq!(version(with_fallback(good, Some(strip), &cancel)), "kraken");
+        assert_eq!(version(with_fallback(weak, Some(strip), &cancel)), "strip");
+        assert_eq!(version(with_fallback(weak, no_fallback, &cancel)), "kraken");
+        // A weak page stays when the fallback cannot read it.
+        let broken = || -> Read {
+            Err(ScanError::Model {
+                reason: "OCR model missing".to_string(),
+            })
+        };
+        assert_eq!(
+            version(with_fallback(weak, Some(broken), &cancel)),
+            "kraken"
+        );
+    }
+
+    #[test]
+    fn a_kraken_model_or_engine_failure_is_read_by_the_fallback() {
+        let cancel = CancelToken::default();
+        let strip = || Ok(gapped(vec![read_line_with(2, 0.6)], "strip"));
+        let model = || -> Read {
+            Err(ScanError::Model {
+                reason: "OCR model cannot be loaded".to_string(),
+            })
+        };
+        let engine = || -> Read { Err(engine_failed()) };
+        let io = || -> Read {
+            Err(ScanError::Io {
+                reason: "not found".to_string(),
+            })
+        };
+        let no_fallback: Option<fn() -> Read> = None;
+        assert_eq!(version(with_fallback(model, Some(strip), &cancel)), "strip");
+        assert_eq!(
+            version(with_fallback(engine, Some(strip), &cancel)),
+            "strip"
+        );
+        assert!(version(with_fallback(io, Some(strip), &cancel)).starts_with("error: io"));
+        assert!(version(with_fallback(model, no_fallback, &cancel)).starts_with("error: model"));
+    }
+
+    #[test]
+    fn cancellation_is_never_answered_by_the_fallback() {
+        let cancel = CancelToken::default();
+        let weak = || Ok(gapped(vec![read_line_with(0, 0.2)], "kraken"));
+        let cancelled = || -> Read { Err(ScanError::Cancelled) };
+        let strip = || Ok(gapped(vec![read_line_with(2, 0.6)], "strip"));
+        assert!(matches!(
+            with_fallback(cancelled, Some(strip), &cancel),
+            Err(ScanError::Cancelled)
+        ));
+        assert!(matches!(
+            with_fallback(weak, Some(cancelled), &cancel),
+            Err(ScanError::Cancelled)
+        ));
+        let model = || -> Read {
+            Err(ScanError::Model {
+                reason: "OCR model cannot be loaded".to_string(),
+            })
+        };
+        cancel.cancel();
+        assert!(matches!(
+            with_fallback(model, Some(strip), &cancel),
+            Err(ScanError::Cancelled)
+        ));
     }
 
     #[test]

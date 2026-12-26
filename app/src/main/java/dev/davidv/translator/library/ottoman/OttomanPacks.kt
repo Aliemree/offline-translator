@@ -7,11 +7,14 @@ import java.io.File
 
 /**
  * The recognizer that reads Ottoman print: its model files and [id], `"kraken-v1"`, `"ota-rec-v1"`
- * or `"arabic-v5"`. For `"kraken-v1"` [OtaOcrModels.keys] is the Kraken codec file.
+ * or `"arabic-v5"`. For `"kraken-v1"` [OtaOcrModels.keys] is the Kraken codec file, and [fallback]
+ * is the strip-path recognizer that reads a page the Kraken path cannot read or reads weakly; it is
+ * null for the strip-path recognizers.
  */
 data class RecognizerChoice(
   val models: OtaOcrModels,
   val id: String,
+  val fallback: RecognizerChoice? = null,
 )
 
 /** One published file of an app-owned Ottoman pack: its release [url] and exact [sizeBytes]. */
@@ -29,7 +32,9 @@ data class OttomanReleaseFile(
  * Printed Ottoman is read by the Kraken recognizer pack ([KRAKEN_PACK_ID]) when it is installed,
  * else by the fine-tuned recognizer, else by the catalog's Arabic PP-OCRv5 recognizer
  * ([CATALOG_ARABIC_PACK_ID]). On the S3 measurement set (30 public-domain pages, ground truth not
- * human-checked) Kraken reads with less than half the character errors of Arabic PP-OCRv5.
+ * human-checked) Kraken reads with less than half the character errors of Arabic PP-OCRv5. A
+ * blurred, skewed, noisy or unsupported-script page that Kraken reads weakly, and every page when
+ * the Kraken model cannot run, is read by the next recognizer in line instead.
  */
 object OttomanPacks {
   const val REC_PACK_ID = "okumahane-ota-rec-v1"
@@ -90,10 +95,12 @@ object OttomanPacks {
    * The recognizer for printed Ottoman pages, each only with an installed detector
    * ([catalogDetector]; the Arabic recognizer need not be): the Kraken pack under [baseDir] when
    * its manifest, model and codec are on disk, else the fine-tuned pack when its recognizer and
-   * keys are, otherwise the catalog's Arabic recognizer ([catalogArabic]), otherwise null.
+   * keys are, otherwise the catalog's Arabic recognizer ([catalogArabic]), otherwise null. The
+   * Kraken choice carries the next of these as its [RecognizerChoice.fallback], when there is one.
    *
    * The Kraken files are checked against the manifest when the pack is installed
-   * ([installKraken]), not on every call, since this runs for each page.
+   * ([installKraken]), not on every call, since this runs for each page; a Kraken model that does
+   * not load later is answered by the fallback on every page.
    */
   fun recognizer(
     baseDir: File,
@@ -105,9 +112,19 @@ object OttomanPacks {
     val krakenCodec = File(kraken, KRAKEN_CODEC_FILE)
     if (File(kraken, PACK_MANIFEST).hasContent() && krakenModel.hasContent() && krakenCodec.hasContent()) {
       catalogDetector()?.let { detector ->
-        return RecognizerChoice(OtaOcrModels(detector, krakenModel.absolutePath, krakenCodec.absolutePath), KRAKEN_ID)
+        val models = OtaOcrModels(detector, krakenModel.absolutePath, krakenCodec.absolutePath)
+        return RecognizerChoice(models, KRAKEN_ID, stripRecognizer(baseDir, catalogArabic, catalogDetector))
       }
     }
+    return stripRecognizer(baseDir, catalogArabic, catalogDetector)
+  }
+
+  /** The strip-path part of [recognizer]: the fine-tuned pack, else the catalog's Arabic recognizer. */
+  private fun stripRecognizer(
+    baseDir: File,
+    catalogArabic: () -> OtaOcrModels?,
+    catalogDetector: () -> String?,
+  ): RecognizerChoice? {
     val dir = packDir(baseDir, REC_PACK_ID)
     val recognizer = File(dir, RECOGNIZER_FILE)
     val keys = File(dir, KEYS_FILE)

@@ -67,6 +67,22 @@ class OttomanPacksTest {
     assertEquals(File(dir, "recognizer.mnn").absolutePath, choice.models.recognizer)
     assertEquals(File(dir, "codec.json").absolutePath, choice.models.keys)
     assertEquals(catalogArabic.detector, choice.models.detector)
+    // A weak or unreadable Kraken page is read by the next recognizer in line.
+    assertEquals(OttomanPacks.FINE_TUNED_ID, choice.fallback?.id)
+    assertNull(choice.fallback?.fallback)
+  }
+
+  @Test
+  fun krakenFallsBackToCatalogArabicWithoutFineTuned() {
+    val base = tmp.newFolder()
+    installKraken(base)
+
+    val choice = OttomanPacks.recognizer(base, { catalogArabic }, { catalogArabic.detector })!!
+
+    assertEquals(OttomanPacks.KRAKEN_ID, choice.id)
+    assertEquals(RecognizerChoice(catalogArabic, OttomanPacks.ARABIC_V5_ID), choice.fallback)
+    // Without the Arabic recognizer Kraken reads alone.
+    assertNull(OttomanPacks.recognizer(base, { null }, { catalogArabic.detector })!!.fallback)
   }
 
   @Test
@@ -133,16 +149,43 @@ class OttomanPacksTest {
           calls += "strip"
           RecognizedPage(id, "x", 1u, 1u, emptyList())
         },
-        nativeKraken = { models, _, id, _ ->
-          calls += "kraken:" + models.keys
+        nativeKraken = { models, fallback, _, id, _ ->
+          calls += "kraken:" + models.keys + ":" + fallback
           RecognizedPage(id, "ota-kraken-1:recognizer", 1u, 1u, emptyList())
         },
       )
 
     val page = runBlocking { recognizer.recognize(ProcessedPage("p", "/x.jpg", 1, 1), FakeToken()) }
 
-    assertEquals(listOf("kraken:/codec.json"), calls)
+    assertEquals(listOf("kraken:/codec.json:null"), calls)
     assertEquals("kraken-v1:12:det.mnn:3", page.recognizerVersion)
+  }
+
+  @Test
+  fun krakenChoiceHandsItsFallbackToTheKrakenPath() {
+    val rec = tmp.newFile("recognizer.mnn").apply { writeBytes(ByteArray(12)) }
+    val det = tmp.newFile("det.mnn").apply { writeBytes(ByteArray(3)) }
+    val arabicRec = tmp.newFile("arabic.mnn").apply { writeBytes(ByteArray(7)) }
+    val arabic = RecognizerChoice(OtaOcrModels(det.absolutePath, arabicRec.absolutePath, "/keys.txt"), OttomanPacks.ARABIC_V5_ID)
+    val choice = RecognizerChoice(OtaOcrModels(det.absolutePath, rec.absolutePath, "/codec.json"), OttomanPacks.KRAKEN_ID, arabic)
+    var handed: OtaOcrModels? = null
+    val recognizer =
+      OttomanPrintedRecognizer(
+        choice = { choice },
+        arabicPackBytes = { 0L },
+        native = { _, _, _, _ -> error("the Kraken path reads the page and falls back itself") },
+        nativeKraken = { _, fallback, _, id, _ ->
+          handed = fallback
+          RecognizedPage(id, "ota-strip-1:arabic", 1u, 1u, emptyList())
+        },
+      )
+
+    val page = runBlocking { recognizer.recognize(ProcessedPage("p", "/x.jpg", 1, 1), FakeToken()) }
+
+    assertEquals(arabic.models, handed)
+    // The version names both recognizers, since either may have read a page.
+    assertEquals("kraken-v1+arabic-v5:12:det.mnn:3:7", recognizer.version)
+    assertEquals(recognizer.version, page.recognizerVersion)
   }
 
   @Test

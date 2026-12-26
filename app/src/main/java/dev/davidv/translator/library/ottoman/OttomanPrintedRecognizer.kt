@@ -14,12 +14,14 @@ import java.io.File
 /**
  * Printed Ottoman (Naskh) recognition of a page image, read by the model [choice] names (see
  * [OttomanPacks.recognizer]): the Kraken line recognizer ([nativeKraken]) for
- * [OttomanPacks.KRAKEN_ID], the strip recognizer ([native]) otherwise. Words come back in logical
- * order with their boxes and levels.
+ * [OttomanPacks.KRAKEN_ID], the strip recognizer ([native]) otherwise. The Kraken path gets the
+ * choice's fallback models and reads a weak or unreadable page with them itself. Words come back in
+ * logical order with their boxes and levels.
  *
  * [version] is `<choice id>:<recognizer file size>:<detector file name>:<detector file size>`, so
  * a page read by another recognizer or detector is told apart; the returned page carries the same
- * version. Without a choice the Arabic OCR pack is
+ * version. With a fallback the id is `<choice id>+<fallback id>` and the fallback's recognizer file
+ * size follows, since either recognizer may have read a page. Without a choice the Arabic OCR pack is
  * needed ([Availability.NeedsPack], [arabicPackBytes] its download size, 0 when unknown).
  * [governed] wraps the native call, so the app's engine memory budget counts the loaded models.
  *
@@ -31,7 +33,8 @@ class OttomanPrintedRecognizer(
   private val arabicPackBytes: () -> Long,
   private val governed: (() -> RecognizedPage) -> RecognizedPage = { it() },
   private val native: (OtaOcrModels, String, String, CancelToken) -> RecognizedPage = ::recognizeOttomanPage,
-  private val nativeKraken: (OtaOcrModels, String, String, CancelToken) -> RecognizedPage = ::recognizeOttomanPageKraken,
+  private val nativeKraken: (OtaOcrModels, OtaOcrModels?, String, String, CancelToken) -> RecognizedPage =
+    ::recognizeOttomanPageKraken,
 ) : PageRecognizer {
   override val id: String = ID
 
@@ -51,13 +54,21 @@ class OttomanPrintedRecognizer(
   ): RecognizedPage {
     val current = choice() ?: throw ScanException.Model("no Ottoman recognizer is installed")
     val version = versionOf(current)
-    val read = if (current.id == OttomanPacks.KRAKEN_ID) nativeKraken else native
-    return governed { read(current.models, page.path, ID, cancel) }.copy(recognizerVersion = version)
+    val read =
+      if (current.id == OttomanPacks.KRAKEN_ID) {
+        governed { nativeKraken(current.models, current.fallback?.models, page.path, ID, cancel) }
+      } else {
+        governed { native(current.models, page.path, ID, cancel) }
+      }
+    return read.copy(recognizerVersion = version)
   }
 
   private fun versionOf(choice: RecognizerChoice): String {
     val detector = File(choice.models.detector)
-    return choice.id + ":" + File(choice.models.recognizer).length() + ":" + detector.name + ":" + detector.length()
+    val fallback = choice.fallback
+    val id = if (fallback == null) choice.id else choice.id + "+" + fallback.id
+    val version = id + ":" + File(choice.models.recognizer).length() + ":" + detector.name + ":" + detector.length()
+    return if (fallback == null) version else version + ":" + File(fallback.models.recognizer).length()
   }
 
   companion object {
