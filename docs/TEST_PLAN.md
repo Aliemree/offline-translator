@@ -174,3 +174,10 @@ Emülatör sonucu cihaz sonucu sayılmaz.
 - [ ] TalkBack Türkçe ses: uygulama İngilizceyken Latin harfli ve Günümüz metni Türkçe okunur (LocaleSpan "tr"); Osmanlıca metin Arapça okunur — bekliyor (cihaz)
 - [ ] İlk Osmanlıca sayfa açılışında ana iş parçacığı takılmaz (StrictMode disk okuma uyarısı yok; sözlük paketi kuruluyken ve kurulu değilken) — bekliyor (cihaz)
 - [ ] Sözlük paketi yayınlandığında: dil yöneticisinden indir, ekrandan çık, indirme sürer; uçak modunda hata dize kaynağıyla görünür; kitap açıkken sil → panel kurallara döner — bekliyor (paket yayını ve cihaz)
+
+## M5–M7 Task 13 Depolama ve disk dolu — yalnız cihazda (Galaxy Tab A9 ve bir telefon; her biri bekliyor)
+Emülatör sonucu cihaz sonucu sayılmaz.
+- [ ] Ayarlar > Depolama: kitap başına dosya, metin ve çeviri boyutu; paketler; yarım taramalar; boş alan. Telefon dikey/yatay, yazı 1,3 ve 2,0'da kırpılma yok; TalkBack başlıkları ve düğmeleri Türkçe okur — bekliyor (cihaz)
+- [ ] "Bu kitabın çevirilerini sil" ve "Tüm çeviri önbelleğini temizle" önce sorar; sonra kitap açılınca çeviriler yeniden yapılır; okuma yeri ve yer imleri aynı kalır — bekliyor (cihaz)
+- [ ] Gerçek dolu disk: içe aktarma "Depolama dolu…" ve "Depolamayı aç" (Depolama ekranı açılır); paket indirmesi başlamaz ve disk dolu mesajını gösterir; çeviri ekranda kalır ve bir kez "Depolama dolu. Çeviriler gösteriliyor ama kaydedilmiyor." uyarısı çıkar; okuma yeri kaybolmaz — bekliyor (cihaz)
+- [ ] 300 MB'ı aşan çeviri önbelleği: açılıştan sonra uygulama boştayken temizlik çalışır (logcat `CacheQuota`), açık ve son 7 günde açılan kitaplar etkilenmez — bekliyor (cihaz, büyük kitaplık)
