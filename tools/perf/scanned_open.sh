@@ -13,6 +13,8 @@
 # sqlite3 on the device (emulator images have it).
 #
 # Times come from the app's debug log, relative to the launch line of ActivityTaskManager:
+#   shown_ms     the activity's first frame (ActivityTaskManager "Displayed"); the book starts
+#                opening here, so image_ms - shown_ms is the time from the open book to its page
 #   image_ms     first reader page picture drawn for a visible page   (PdfRender)
 #   ocr_ms       end of the first page OCR                            (PageTextSource)
 #   language_ms  the book's language known (or found unknown)         (BookTextServices)
@@ -28,7 +30,7 @@
 set -uo pipefail
 
 if [ $# -lt 3 ]; then
-  sed -n '2,27p' "$0" | sed 's/^# \{0,1\}//'
+  sed -n '2,29p' "$0" | sed 's/^# \{0,1\}//'
   exit 2
 fi
 SERIAL=$1
@@ -52,7 +54,7 @@ if [[ "$ACTIVITY" != */* ]]; then
   exit 2
 fi
 if [ -n "$OUT" ] && [ ! -s "$OUT" ]; then
-  echo "serial,package,run,image_ms,ocr_ms,language_ms,language_known" >"$OUT"
+  echo "serial,package,run,shown_ms,image_ms,ocr_ms,language_ms,language_known" >"$OUT"
 fi
 
 # Only the language is reset, so detection runs again; the book's voice, speed, read mode,
@@ -81,19 +83,21 @@ for run in $(seq 1 "$RUNS"); do
     sleep 1
   done
   t0=$(echo "$log" | grep -m1 "ActivityTaskManager: START u0.*$PKG" | awk '{print $1}')
+  tshown=$(echo "$log" | grep -m1 "ActivityTaskManager: Displayed $PKG/" | awk '{print $1}')
   timg=$(echo "$log" | grep -m1 "PdfRender: page [0-9]* [A-Z_]* visible=true" | awk '{print $1}')
   tocr=$(echo "$log" | grep -m1 "PageTextSource: Page [0-9]*: OCR in" | awk '{print $1}')
   langline=$(echo "$log" | grep -m1 "BookTextServices: Book language ready")
   tlang=$(echo "$langline" | awk '{print $1}')
   known=$(echo "$langline" | sed -n 's/.*known=\([a-z]*\).*/\1/p')
-  image_ms=""; ocr_ms=""; language_ms=""
+  shown_ms=""; image_ms=""; ocr_ms=""; language_ms=""
   if [ -n "$t0" ]; then
+    [ -n "$tshown" ] && shown_ms=$(ms_between "$t0" "$tshown")
     [ -n "$timg" ] && image_ms=$(ms_between "$t0" "$timg")
     [ -n "$tocr" ] && ocr_ms=$(ms_between "$t0" "$tocr")
     [ -n "$tlang" ] && language_ms=$(ms_between "$t0" "$tlang")
   fi
   [ -z "$language_ms" ] && failed=1
-  echo "run=$run image_ms=$image_ms ocr_ms=$ocr_ms language_ms=$language_ms language_known=$known"
-  [ -n "$OUT" ] && echo "$SERIAL,$PKG,$run,$image_ms,$ocr_ms,$language_ms,$known" >>"$OUT"
+  echo "run=$run shown_ms=$shown_ms image_ms=$image_ms ocr_ms=$ocr_ms language_ms=$language_ms language_known=$known"
+  [ -n "$OUT" ] && echo "$SERIAL,$PKG,$run,$shown_ms,$image_ms,$ocr_ms,$language_ms,$known" >>"$OUT"
 done
 exit $failed

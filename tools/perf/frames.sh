@@ -5,7 +5,8 @@
 #   swipes  vertical swipes performed (default 20): up, then down, half each
 #
 # The frame statistics are reset (`dumpsys gfxinfo <package> reset`), the screen on display is
-# scrolled with `input swipe` across the middle of the display, then `dumpsys gfxinfo` is read.
+# scrolled with `input swipe` at three quarters of the display width (the text pane of the
+# side-by-side reader, clear of the divider in the middle), then `dumpsys gfxinfo` is read.
 # Open the screen to measure (the reader on a page with text) before running the script.
 #
 # Environment:
@@ -20,7 +21,7 @@
 set -uo pipefail
 
 if [ $# -lt 2 ]; then
-  sed -n '2,19p' "$0" | sed 's/^# \{0,1\}//'
+  sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'
   exit 2
 fi
 SERIAL=$1
@@ -41,7 +42,7 @@ if [[ "$size" != *x* ]]; then
 fi
 width=${size%x*}
 height=${size#*x}
-x=$((width / 2))
+x=$((width * 3 / 4))
 top=$((height * 3 / 10))
 bottom=$((height * 7 / 10))
 

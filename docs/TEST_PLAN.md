@@ -202,3 +202,15 @@ Emülatör sonucu cihaz sonucu sayılmaz.
 - [ ] Türkçe sesle `hâlâ`, `kâğıt`, `lâzım` dinlenir; katlama (`hala`, kalın k/g/l) anlamı bozuyorsa yalnız sesin bilmediği harfler katlanır — cihazda bekliyor
 - [ ] Osmanlıca anlatımda TalkBack, telefon yatay ve yazı 2,0 — cihazda bekliyor (O3 turunda yapılmadı)
 - [x] Gerçek okuyucuda alıntı cümlesi sessiz geçer, çubuk ve panel notu görünür — emülatör 5556, `OttomanNarrationTest.quotationOnTheRealPageIsSilentWithNotes` (sentetik sayfa; cihazda bekliyor)
+
+## M5–M7 Task 16 Başlangıç, taranmış kitap açılışı ve ölçüm hedefleri — yalnız cihazda (Galaxy Tab A9 ve bir telefon; her biri bekliyor)
+
+Betikler `tools/perf/` (README). `scanned_open.sh` debug APK ister; Tab A9'a debug kurulmaz, orada süreler elle (kronometre) ya da bir telefonda debug APK ile alınır.
+
+- [ ] Soğuk başlangıç → kitaplık görünür ≤ 2,5 sn (Tab A9): `start.sh <seri> dev.aliemree.okumahane soğuk`, 5 tekrar ortanca — bekliyor (cihaz)
+- [ ] Taranmış kamu malı kitap (ör. Pinocchio 1902 taraması), dil ayarı boş: kitap açılınca ilk sayfa resmi ≤ 1 sn, dil sonucu ≤ 5 sn; OCR en çok 3 sayfada (açık sayfa, kitabın üçte biri ve yarısı; `PageTextSource` günlüğü) — bekliyor (cihaz)
+- [ ] Okuyucu kaydırma donmuş kare ≤ %5: `frames.sh` (önce okuyucuyu metin sayfasında açın) — bekliyor (cihaz)
+- [ ] Boşta 30 dk, indirme yokken uygulama UID'si 0 bayt: `netstats.sh <seri> dev.aliemree.okumahane 30` — bekliyor (cihaz)
+- [ ] 30 dk anlatım, ekran kapalı, pil ≤ %6 (`dumpsys batterystats` sıfırlanır, başında/sonunda pil yüzdesi) — bekliyor (yalnız cihaz)
+- [ ] Debug telefonda soğuk başlangıç: logcat'te `MainThreadPolicy` uyarısı yok (StrictMode ana iş parçacığı kuralı) — bekliyor (cihaz)
+- [ ] Ağır vektör sayfa ya da büyük taranmış sayfa okunurken uygulama kapanmaz: Android 15'te `PdfRenderer$Page.finalize() timed out` çökmesi aranır (logcat `FinalizerDaemon`) — bekliyor (cihaz; emülatörde aşırı yükte bir kez görüldü, DECISIONS)
