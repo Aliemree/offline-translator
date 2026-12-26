@@ -807,7 +807,7 @@ impl CatalogHandle {
         #[cfg(not(feature = "dictionary"))]
         {
             let _ = (language_code, word);
-            return Ok(None);
+            Ok(None)
         }
 
         #[cfg(feature = "dictionary")]
