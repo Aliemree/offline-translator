@@ -80,6 +80,14 @@ abstract class OtaUserLexiconDao {
   @Query("SELECT * FROM ota_user_lexicon ORDER BY form")
   abstract suspend fun all(): List<OtaUserLexiconEntity>
 
+  /** Whether [form] is stored, with or without readings. */
+  @Query("SELECT EXISTS(SELECT 1 FROM ota_user_lexicon WHERE form = :form)")
+  abstract suspend fun has(form: String): Boolean
+
+  /** Removes [form] only while it carries no Latin or present-day reading; returns the rows removed. */
+  @Query("DELETE FROM ota_user_lexicon WHERE form = :form AND latin IS NULL AND modern IS NULL")
+  abstract suspend fun deleteWithoutReading(form: String): Int
+
   /**
    * The latest [OtaUserLexiconEntity.updatedAt], 0 when the lexicon is empty. It rises on every
    * put and drops to 0 on clear, so readers can key their caches on it. After a clear, a put with

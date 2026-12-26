@@ -8,6 +8,7 @@ import dev.davidv.translator.LanguageCatalog
 import dev.davidv.translator.inFlightProgress
 import dev.davidv.translator.library.memory.EngineMemoryGovernor
 import dev.davidv.translator.library.memory.HeavyEngine
+import dev.davidv.translator.library.ottoman.AppLanguages
 import dev.davidv.translator.library.scan.session.ScanKind
 import dev.davidv.translator.library.text.OcrModelPaths
 import dev.davidv.translator.library.text.OcrQualityPack
@@ -29,7 +30,7 @@ interface RecognitionPacks {
   fun availability(
     kind: ScanKind,
     language: String,
-  ): Availability = if (language == TURKISH_LANGUAGE) availability(kind) else Availability.Unsupported
+  ): Availability = if (AppLanguages.isTurkish(language)) availability(kind) else Availability.Unsupported
 
   /**
    * Download size in bytes (0 when unknown) of the OCR quality pack, offered while pages of
@@ -54,8 +55,6 @@ interface RecognitionPacks {
   /** The state of the recognition pack downloads. */
   val downloading: Flow<PackDownload>
 }
-
-private const val TURKISH_LANGUAGE = "tr"
 
 /**
  * Recognition pack downloads: [progress] (0..1) while one runs, else null; [failed] when the last
@@ -171,7 +170,7 @@ class ScanRecognition(
   private fun latinRecognizerInstalled(): Boolean = OCR_ENGINE in catalog().installedOcrEngines(TURKISH)
 
   internal companion object {
-    private const val TURKISH = "tr"
+    private const val TURKISH = AppLanguages.TURKISH
 
     /** The OCR engine the book reader and printed recognition run. */
     private const val OCR_ENGINE = "ppocr"

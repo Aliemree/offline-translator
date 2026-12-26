@@ -81,6 +81,7 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import dev.davidv.translator.R
+import dev.davidv.translator.library.ottoman.AppLanguages
 import dev.davidv.translator.library.scan.recognize.Availability
 import dev.davidv.translator.library.scan.session.ScanKind
 import kotlinx.coroutines.launch
@@ -224,12 +225,14 @@ fun ExportSheet(
               // Handwriting read into text can be checked word by word while the scan is kept; a
               // picture-only PDF has nothing to review.
               // Neither the button nor the "cannot be reviewed" note shows before the session row is known.
+              // An Ottoman handwriting page has no recognized text; the review is where it is typed.
               reviewable =
                 onReview != null &&
                   state.sessionKept != null &&
                   state.kind == ScanKind.HANDWRITING &&
-                  shown.searchablePages > 0,
+                  (shown.searchablePages > 0 || state.typesText()),
               onReview = onReview.takeIf { state.sessionKept == true },
+              reviewLabel = if (state.typesText()) R.string.scan_type_text else R.string.scan_review_text,
               packState = state,
               onRepairPack = viewModel::repairRecognitionPack,
               onRecognizeAgain = if (state.canRecognizeAgain(shown)) viewModel::recognizeAgain else null,
@@ -244,6 +247,8 @@ fun ExportSheet(
             // result is shown, including after the app was closed.
             if (onReview != null && state.kind == ScanKind.HANDWRITING && state.reviewablePages > 0) {
               StoredTextReview(onReview)
+            } else if (onReview != null && state.typesText() && state.pageCount > 0) {
+              StoredTextReview(onReview, R.string.scan_type_text)
             }
             Options(state, viewModel)
           }
@@ -255,11 +260,14 @@ fun ExportSheet(
 
 /** "Review text" for the text already recognized on the scan's pages, with where corrections go. */
 @Composable
-private fun StoredTextReview(onReview: () -> Unit) {
+private fun StoredTextReview(
+  onReview: () -> Unit,
+  label: Int = R.string.scan_review_text,
+) {
   OutlinedButton(onClick = onReview, modifier = Modifier.fillMaxWidth().heightIn(min = MIN_TOUCH).testTag("export-review-stored")) {
     Icon(painterResource(R.drawable.draw), contentDescription = null)
     Spacer(Modifier.width(8.dp))
-    Text(stringResource(R.string.scan_review_text))
+    Text(stringResource(label))
   }
   Text(
     stringResource(R.string.scan_review_changes_scan_only),
@@ -391,8 +399,15 @@ private fun PdfTypeChoice(
     }
   }
   if (state.recognition == Availability.Unsupported) {
+    // An Ottoman scan says why nothing reads it and where its pack, or its typed text, comes from.
+    val note =
+      when {
+        !AppLanguages.isOttoman(state.language) -> R.string.scan_handwriting_no_recognition
+        state.kind == ScanKind.HANDWRITING -> R.string.scan_ota_handwriting_no_recognition
+        else -> R.string.scan_ota_print_pack_missing
+      }
     Text(
-      stringResource(R.string.scan_handwriting_no_recognition),
+      stringResource(note),
       style = MaterialTheme.typography.bodyMedium,
       modifier = Modifier.testTag("export-no-recognition"),
     )
@@ -635,6 +650,7 @@ private fun Finished(
   onAgain: (() -> Unit)?,
   reviewable: Boolean = false,
   onReview: (() -> Unit)? = null,
+  reviewLabel: Int = R.string.scan_review_text,
   packState: ExportUiState? = null,
   onRepairPack: () -> Unit = {},
   onRecognizeAgain: (() -> Unit)? = null,
@@ -742,7 +758,7 @@ private fun Finished(
       OutlinedButton(onClick = review, modifier = Modifier.fillMaxWidth().heightIn(min = MIN_TOUCH).testTag("export-review")) {
         Icon(painterResource(R.drawable.draw), contentDescription = null)
         Spacer(Modifier.width(8.dp))
-        Text(stringResource(R.string.scan_review_text))
+        Text(stringResource(reviewLabel))
       }
       // Corrections go to the scan's recognition files; a PDF or book made already keeps its text.
       Text(

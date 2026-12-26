@@ -2,7 +2,7 @@ package dev.davidv.translator.library.ottoman
 
 import dev.davidv.translator.library.scan.lexicon.CorrectionMemory
 import dev.davidv.translator.library.scan.lexicon.SuggestionEngine
-import dev.davidv.translator.library.scan.lexicon.UserLexicon
+import dev.davidv.translator.library.scan.lexicon.WordDictionary
 import dev.davidv.translator.library.scan.lexicon.WordLookup
 import dev.davidv.translator.library.scan.recognize.PageRecognizer
 import dev.davidv.translator.library.scan.session.ScanKind
@@ -12,8 +12,9 @@ import kotlinx.coroutines.Dispatchers
 object OttomanScan {
   /**
    * The recognizer of Ottoman pages of [kind]: printed documents are read by [printed]. No
-   * recognizer reads Ottoman handwriting (Rika) on the device, so its pages become image pages and
-   * their text is typed by hand on the review screen.
+   * recognizer reads Ottoman handwriting (Rika) on the device, so its pages become image pages;
+   * the reader can type a page's text on the review screen (`ReviewViewModel.typePage`), and the
+   * book gets that text with "Update PDF".
    */
   fun recognizer(
     kind: ScanKind,
@@ -25,16 +26,17 @@ object OttomanScan {
     }
 
   /**
-   * Review suggestions for Ottoman words: the user's corrections and words, and the
-   * [OttomanToggles] variants the transliteration engine ([engine]) can read. Without the lexicon
-   * pack the engine reads by rules only and confirms few variants.
+   * Review suggestions for Ottoman words: the user's corrections, the [OttomanToggles] variants in
+   * the user's Ottoman words ([words], [OttomanUserWords] in the app), and those the
+   * transliteration engine ([engine]) reads from its lexicon pack or the user's readings. Without
+   * the lexicon pack the engine knows only a few common words and confirms few variants.
    */
   fun suggestions(
     memory: CorrectionMemory,
-    lexicon: UserLexicon,
+    words: WordDictionary,
     engine: () -> OtaSentences?,
   ): SuggestionEngine =
-    SuggestionEngine(memory, lexicon, Dispatchers.IO, toggles = OttomanToggles::variants) {
+    SuggestionEngine(memory, words, Dispatchers.IO, toggles = OttomanToggles::variants) {
       engine()?.let { current -> WordLookup { current.hitRate(listOf(it)) > 0f } }
     }
 }

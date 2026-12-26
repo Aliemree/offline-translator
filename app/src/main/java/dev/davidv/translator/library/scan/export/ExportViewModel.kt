@@ -13,6 +13,7 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import dev.davidv.translator.R
 import dev.davidv.translator.TranslatorApplication
 import dev.davidv.translator.library.data.ScanPageEntity
+import dev.davidv.translator.library.ottoman.AppLanguages
 import dev.davidv.translator.library.scan.engine.ScanEngine
 import dev.davidv.translator.library.scan.recognize.Availability
 import dev.davidv.translator.library.scan.recognize.PackDownload
@@ -282,7 +283,7 @@ data class ExportUiState(
   val loaded: Boolean = false,
   val missing: Boolean = false,
   val kind: ScanKind = ScanKind.DOCUMENT,
-  val language: String = "tr",
+  val language: String = AppLanguages.TURKISH,
   val title: String = "",
   val preset: QualityPreset = QualityPreset.BALANCED,
   val keepOriginals: Boolean = false,
@@ -314,6 +315,12 @@ data class ExportUiState(
    * made and its scan is kept, so the pages are still there ([ExportViewModel.recognizeAgain]).
    */
   fun canRecognizeAgain(result: ExportResult): Boolean = result.bookId != null && result.failedPages > 0 && sessionKept == true && !draft
+
+  /**
+   * Whether this is an Ottoman handwriting scan, whose pages no recognizer reads: the reader types
+   * their text on the review screen instead.
+   */
+  fun typesText(): Boolean = kind == ScanKind.HANDWRITING && AppLanguages.isOttoman(language)
 
   /**
    * The finished result to show: the current one, or the last one while a later rewrite of the
@@ -480,7 +487,7 @@ class ExportViewModel(
         withContext(Dispatchers.IO) {
           try {
             // The quality pack reads Latin letters; it is never offered for another language.
-            val turkish = language == "tr"
+            val turkish = AppLanguages.isTurkish(language)
             recognition.availability(kind, language) to recognition.qualityUpgradeBytes(kind)?.takeIf { turkish }
           } catch (e: Exception) {
             Log.w(TAG, "Recognition availability unknown: ${e.javaClass.simpleName}")

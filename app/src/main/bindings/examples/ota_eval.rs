@@ -316,8 +316,6 @@ fn parse_args(argv: &[String]) -> Result<Args, String> {
     })
 }
 
-/// Rejects the modes and engines whose recognizer or lexicon this build does
-/// not contain, so a run can never report a number it did not measure.
 /// Runs the scanner on the phone photo at `photo` as the app does with a
 /// captured document: page found by the classic detector, then flattened and
 /// cleaned in the document defaults into `dir`. Returns the processed page
@@ -353,6 +351,19 @@ fn scan_photo(photo: &Path, dir: &Path) -> Result<(PathBuf, bool), String> {
     Ok((output, detection.source == QuadSource::Fallback))
 }
 
+/// Scratch directory of the processed pages of a `--scan` run, removed with
+/// everything in it when dropped (also on an early error return), so no
+/// processed copy of a corpus photo outlives the run.
+struct ScratchDir(PathBuf);
+
+impl Drop for ScratchDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// Rejects the modes and engines whose recognizer or lexicon this build does
+/// not contain, so a run can never report a number it did not measure.
 fn check_available(args: &Args) -> Result<(), String> {
     if args.mode != Mode::Translit && args.models.as_os_str().is_empty() {
         return Err("--models is required".into());
@@ -998,12 +1009,13 @@ fn run(args: &Args) -> Result<Value, String> {
     let (mut empty_hyp, mut no_boxes) = (0usize, 0usize);
     let (mut gt_words, mut missing) = (0usize, 0usize);
     let mut fallback_pages = 0usize;
-    let scan_dir = std::env::temp_dir().join(format!("ota_eval_scan_{}", std::process::id()));
+    let scan_dir =
+        ScratchDir(std::env::temp_dir().join(format!("ota_eval_scan_{}", std::process::id())));
     let mut scan_fallback_quads = 0usize;
     for item in &items {
         let scanned;
         let image_path: &Path = if args.scan {
-            let (path, whole_frame) = scan_photo(&item.image, &scan_dir)?;
+            let (path, whole_frame) = scan_photo(&item.image, &scan_dir.0)?;
             scan_fallback_quads += usize::from(whole_frame);
             scanned = path;
             &scanned
@@ -1874,6 +1886,16 @@ mod tests {
         ))
         .expect("parses");
         assert!(check_available(&args).is_err());
+    }
+
+    #[test]
+    fn scratch_dir_is_removed_with_its_pages_when_dropped() {
+        let dir =
+            std::env::temp_dir().join(format!("ota_eval_scratch_test_{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("sub")).expect("dir");
+        std::fs::write(dir.join("sub/page.processed.jpg"), b"x").expect("page");
+        drop(ScratchDir(dir.clone()));
+        assert!(!dir.exists());
     }
 
     #[test]

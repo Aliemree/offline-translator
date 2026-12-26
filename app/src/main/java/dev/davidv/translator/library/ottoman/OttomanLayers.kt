@@ -37,8 +37,11 @@ interface OtaSentences {
   /** Lexicon record [lexId] of a reading's candidate; null when the lexicon has no such record. */
   fun lookupRecord(lexId: UInt): LexEntryView? = null
 
-  /** Share (0..1) of [words] the lexicon pack or the user's entries can read; 0 without a reading. */
-  fun hitRate(words: List<String>): Float = 0f
+  /**
+   * Share (0..1) of [words] the lexicon pack or the user's entries can read; 0 without a reading.
+   * Every engine answers it, since the scan review's suggestions rest on it.
+   */
+  fun hitRate(words: List<String>): Float
 }
 
 /**

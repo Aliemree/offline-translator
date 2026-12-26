@@ -16,6 +16,7 @@ import dev.davidv.translator.R
 import dev.davidv.translator.TranslatorApplication
 import dev.davidv.translator.library.data.ScanPageEntity
 import dev.davidv.translator.library.data.ScanSessionEntity
+import dev.davidv.translator.library.ottoman.AppLanguages
 import dev.davidv.translator.library.scan.DetectorPolicy
 import dev.davidv.translator.library.scan.engine.ScanEngine
 import dev.davidv.translator.library.scan.session.AddPageResult
@@ -158,7 +159,7 @@ data class CaptureUiState(
   val replaceMode: Boolean = false,
   val autoCapture: Boolean = false,
   val ignoreRuling: Boolean = true,
-  val language: String = "tr",
+  val language: String = AppLanguages.TURKISH,
 ) {
   /** True when no new page can be added; replacing a page adds none, so it is never full. */
   val full: Boolean get() = !replaceMode && pageCount >= ScanRepository.MAX_PAGES
@@ -266,7 +267,7 @@ class ScanCaptureViewModel(
   fun open(
     sessionId: String?,
     kind: ScanKind,
-    language: String = "tr",
+    language: String = AppLanguages.TURKISH,
   ) {
     if (opened) return
     opened = true
@@ -280,7 +281,7 @@ class ScanCaptureViewModel(
    */
   fun startSession(
     kind: ScanKind,
-    language: String = "tr",
+    language: String = AppLanguages.TURKISH,
   ) {
     opened = true
     pagesJob?.cancel()

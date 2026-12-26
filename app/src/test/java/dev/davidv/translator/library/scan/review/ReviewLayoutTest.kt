@@ -14,7 +14,9 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -155,6 +157,7 @@ class ReviewLayoutTest {
       // Robolectric reports the soft keyboard as shown; the tests say themselves whether it is.
       typing = typing,
       onAddWordToDictionary = { calls += "dictionary:$it" },
+      onTypePage = { calls += "type:$it" },
     )
   }
 
@@ -393,6 +396,33 @@ class ReviewLayoutTest {
     val description = label.fetchSemanticsNode().config[SemanticsProperties.ContentDescription].single()
     assertTrue(description, description.startsWith("Partly reviewed"))
     assertTrue(description, description.contains("Update PDF"))
+  }
+
+  /** An Ottoman handwriting page no recognizer read, its image 1000 x 1400 px. */
+  private val typable =
+    ReviewUiState(loaded = true, page = 0, pageCount = 2, width = 1000, height = 1400, rtl = true, typable = true)
+
+  @Test
+  @Config(qualifiers = "w360dp-h640dp-port")
+  fun ottomanHandwritingPageWithoutTextOffersRightToLeftTypingAtTheLargestFont() {
+    show(fontScale = 2f, shown = typable)
+    compose.onNodeWithTag("review-no-text").assertDoesNotExist()
+    compose.onNodeWithTag("review-type-note").assertIsDisplayed()
+    val save = compose.onNodeWithTag("review-type-save")
+    save.performScrollTo().assertIsNotEnabled()
+    val text = "\u0628\u0631 \u0627\u06CC\u06A9\u06CC\n\u0633\u0637\u0631"
+    compose.onNodeWithTag("review-type-field").performScrollTo().performTextReplacement(text)
+    save.performScrollTo().assertIsEnabled()
+    assertWhollyShown("review-type-save")
+    save.performClick()
+    assertEquals(listOf("type:$text"), calls)
+  }
+
+  @Test
+  fun typingWaitsForThePageImage() {
+    show(shown = typable.copy(width = 0, height = 0))
+    compose.onNodeWithTag("review-type-field").performScrollTo().performTextReplacement("\u0628\u0631")
+    compose.onNodeWithTag("review-type-save").performScrollTo().assertIsNotEnabled()
   }
 
   private companion object {

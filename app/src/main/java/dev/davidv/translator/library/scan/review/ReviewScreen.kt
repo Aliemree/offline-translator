@@ -36,6 +36,7 @@ import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -196,6 +197,7 @@ fun ReviewScreen(
     onCancelRewrite = viewModel::cancelRewrite,
     onUndo = viewModel::undo,
     onGetWordList = onOpenLanguageManager?.takeIf { offerWordList },
+    onTypePage = viewModel::typePage,
   )
 }
 
@@ -220,6 +222,7 @@ internal fun ReviewContent(
   onCancelRewrite: () -> Unit = {},
   onGetWordList: (() -> Unit)? = null,
   onUndo: (Int) -> Unit = {},
+  onTypePage: (String) -> Unit = {},
   typing: Boolean = WindowInsets.isImeVisible,
 ) {
   val snackbar = remember { SnackbarHostState() }
@@ -339,7 +342,16 @@ internal fun ReviewContent(
                 keyboard,
                 onSelectBox,
                 onSelectWord,
-                PaneActions(onCorrect, onAddToDictionary, onAddWordToDictionary, onPick, onEditLine, onReplaceWord, onGetWordList),
+                PaneActions(
+                  onCorrect,
+                  onAddToDictionary,
+                  onAddWordToDictionary,
+                  onPick,
+                  onEditLine,
+                  onReplaceWord,
+                  onGetWordList,
+                  onTypePage,
+                ),
               )
             }
           }
@@ -378,6 +390,7 @@ private class PaneActions(
   val onEditLine: (Int, String) -> Unit,
   val onReplaceWord: (String) -> Unit,
   val onGetWordList: (() -> Unit)?,
+  val onTypePage: (String) -> Unit,
 )
 
 /**
@@ -799,7 +812,7 @@ private fun PageImagePane(
   ) {
     val image = bitmap
     when {
-      !state.hasRecognition -> Unit
+      !state.hasRecognition && !state.typable -> Unit
       image != null ->
         Canvas(
           Modifier.fillMaxSize().graphicsLayer {
@@ -943,11 +956,15 @@ private fun TextPane(
   var editorFocused by remember { mutableStateOf(false) }
   Column(modifier.padding(horizontal = 12.dp)) {
     if (!state.hasRecognition) {
-      Text(
-        stringResource(R.string.review_no_text),
-        style = MaterialTheme.typography.bodyLarge,
-        modifier = Modifier.padding(vertical = 16.dp).testTag("review-no-text"),
-      )
+      if (state.typable) {
+        TypedPageEditor(state.page, canSave = state.width > 0 && state.height > 0, onSave = actions.onTypePage, Modifier.weight(1f))
+      } else {
+        Text(
+          stringResource(R.string.review_no_text),
+          style = MaterialTheme.typography.bodyLarge,
+          modifier = Modifier.padding(vertical = 16.dp).testTag("review-no-text"),
+        )
+      }
       return@Column
     }
     val selected = state.selected
@@ -1039,6 +1056,49 @@ private fun TextPane(
 }
 
 private fun percent(rate: Double): String = String.format(Locale.getDefault(), "%.1f", rate * 100)
+
+/**
+ * The text field of an Ottoman handwriting page that no recognizer read: a note on why the page
+ * has no text, a field typed right to left in Arabic script, line by line, and "Save text"
+ * ([onSave]), offered once the page image's size is known ([canSave]) and something is typed. The
+ * typed text is saved with the screen under its page, so a rotation never loses it.
+ */
+@Composable
+private fun TypedPageEditor(
+  page: Int,
+  canSave: Boolean,
+  onSave: (String) -> Unit,
+  modifier: Modifier,
+) {
+  var text by rememberSaveable(page, key = "review-typed-$page") { mutableStateOf("") }
+  Column(
+    modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(vertical = 12.dp),
+    verticalArrangement = Arrangement.spacedBy(12.dp),
+  ) {
+    Text(
+      stringResource(R.string.review_type_page_note),
+      style = MaterialTheme.typography.bodyLarge,
+      modifier = Modifier.testTag("review-type-note"),
+    )
+    OutlinedTextField(
+      value = text,
+      onValueChange = { text = it },
+      label = { Text(stringResource(R.string.review_type_page_label)) },
+      // Arabic script reads right to left and needs a larger size than Latin text to stay legible.
+      textStyle = MaterialTheme.typography.titleLarge.copy(textDirection = TextDirection.Rtl),
+      minLines = 4,
+      keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Text),
+      modifier = Modifier.fillMaxWidth().testTag("review-type-field"),
+    )
+    Button(
+      onClick = { onSave(text) },
+      enabled = canSave && text.isNotBlank(),
+      modifier = Modifier.heightIn(min = MIN_TOUCH).testTag("review-type-save"),
+    ) {
+      Text(stringResource(R.string.review_type_page_save))
+    }
+  }
+}
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable

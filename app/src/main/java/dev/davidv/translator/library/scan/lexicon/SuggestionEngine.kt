@@ -31,7 +31,7 @@ fun interface WordLookup {
  */
 class SuggestionEngine(
   private val memory: CorrectionMemory,
-  private val lexicon: UserLexicon,
+  private val lexicon: WordDictionary,
   internal val lookupDispatcher: CoroutineDispatcher = Dispatchers.Default,
   private val toggles: (String) -> List<String> = TurkishText::toggles,
   private val wordList: () -> WordLookup?,

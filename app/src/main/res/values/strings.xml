@@ -795,9 +795,15 @@
     <string name="scan_language_label">Scan language</string>
     <string name="scan_language_turkish">Turkish</string>
     <string name="scan_language_ottoman">Ottoman</string>
-    <string name="scan_ota_rika_note">Rika only, experimental. Not installed.</string>
+    <string name="scan_ota_rika_note">Ottoman handwriting is not read; pages become images.</string>
     <string name="scan_details">Details</string>
-    <string name="scan_ota_rika_details">No recognizer for handwritten Ottoman (Rika) runs on this device. The pages are added to the PDF as images and their text is not read.</string>
+    <string name="scan_ota_rika_details">No recognizer for handwritten Ottoman (Rika) runs on this device. The pages are added to the PDF as images and their text is not read. You can type a page\'s text on the review screen.</string>
+    <string name="scan_ota_handwriting_no_recognition">Ottoman handwriting is not read on this device; pages become images. You can type a page\'s text with \"Type the text\".</string>
+    <string name="scan_ota_print_pack_missing">The Ottoman print recognition pack is not installed, so pages become images. Get it in Settings > Ottoman.</string>
+    <string name="scan_type_text">Type the text</string>
+    <string name="review_type_page_note">No text was read on this page: Ottoman handwriting is not recognized. Type the page\'s text, line by line, to put it into the PDF.</string>
+    <string name="review_type_page_label">Page text</string>
+    <string name="review_type_page_save">Save text</string>
     <string name="scan_draft_summary">%1$s · %2$s</string>
     <plurals name="scan_draft_page_count">
         <item quantity="one">%1$d page</item>

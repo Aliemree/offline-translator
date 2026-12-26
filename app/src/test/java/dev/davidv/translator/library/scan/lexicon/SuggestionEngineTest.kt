@@ -92,18 +92,38 @@ class SuggestionEngineTest {
       assertEquals(emptyList<String>(), lexicon.all())
     }
 
+  /** A word list that folds words as the transliteration engine's lexicon key does. */
+  private fun ottomanList(vararg words: String): WordLookup {
+    val keys = words.mapTo(HashSet()) { OttomanToggles.key(it) }
+    return WordLookup { OttomanToggles.key(it) in keys }
+  }
+
   @Test
   fun ottomanTogglesUsedForOttomanSession() =
     runBlocking {
-      // كه read by the recognizer; the word list knows the keheh spelling که only.
-      val listed = setOf("\u06A9\u0647")
-      val ottoman =
-        SuggestionEngine(memory, lexicon, toggles = OttomanToggles::variants) { WordLookup { it in listed } }
-      val result = ottoman.suggest("\u0643\u0647")
-      assertEquals(listOf("\u0643\u0647", "\u06A9\u0647"), result.map { it.text })
+      // ایچون "için" read as ایجون; the list knows ایچون.
+      val listed = ottomanList("\u0627\u06CC\u0686\u0648\u0646")
+      val ottoman = SuggestionEngine(memory, lexicon, toggles = OttomanToggles::variants) { listed }
+      val result = ottoman.suggest("\u0627\u06CC\u062C\u0648\u0646")
+      assertEquals(listOf("\u0627\u06CC\u062C\u0648\u0646", "\u0627\u06CC\u0686\u0648\u0646"), result.map { it.text })
       assertEquals(SuggestionSource.WORD_LIST, result[1].source)
       // The Turkish swaps know no Arabic letters: the same list offers nothing through them.
-      assertEquals(listOf("\u0643\u0647"), engine(listed).suggest("\u0643\u0647").map { it.text })
+      assertEquals(
+        listOf("\u0627\u06CC\u062C\u0648\u0646"),
+        SuggestionEngine(memory, lexicon) { listed }.suggest("\u0627\u06CC\u062C\u0648\u0646").map { it.text },
+      )
+    }
+
+  @Test
+  fun correctOttomanWordGetsNoFoldedMisspellings() =
+    runBlocking {
+      // كه "ki", ایله "ile" and ایتمک "etmek" are in the list as recognized: a kaf, ye or he swap
+      // folds to the same key and would be "confirmed" too, so none may be offered.
+      val listed = ottomanList("\u06A9\u0647", "\u0627\u06CC\u0644\u0647", "\u0627\u06CC\u062A\u0645\u06A9")
+      val ottoman = SuggestionEngine(memory, lexicon, toggles = OttomanToggles::variants) { listed }
+      for (word in listOf("\u0643\u0647", "\u0627\u06CC\u0644\u0647", "\u0627\u06CC\u062A\u0645\u06A9")) {
+        assertEquals(listOf(word), ottoman.suggest(word).map { it.text })
+      }
     }
 
   @Test

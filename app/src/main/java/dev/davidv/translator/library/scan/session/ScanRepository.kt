@@ -10,6 +10,7 @@ import dev.davidv.translator.library.data.BookSettingsEntity
 import dev.davidv.translator.library.data.OkumaHaneDatabase
 import dev.davidv.translator.library.data.ScanPageEntity
 import dev.davidv.translator.library.data.ScanSessionEntity
+import dev.davidv.translator.library.ottoman.AppLanguages
 import dev.davidv.translator.library.scan.files.MetadataStripper
 import dev.davidv.translator.library.scan.files.RejectReason
 import dev.davidv.translator.library.scan.files.StripResult
@@ -101,7 +102,7 @@ class ScanRepository(
   suspend fun createSession(
     kind: ScanKind,
     title: String,
-    language: String = "tr",
+    language: String = AppLanguages.TURKISH,
   ): ScanSessionEntity {
     val now = clock()
     val session =

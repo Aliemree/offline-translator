@@ -73,6 +73,8 @@ private class FakeSentences(
   override fun setUserLexicon(entries: List<UserLexEntry>) {
     userEntries = entries
   }
+
+  override fun hitRate(words: List<String>): Float = 0f
 }
 
 @RunWith(AndroidJUnit4::class)

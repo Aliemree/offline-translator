@@ -12,8 +12,14 @@ object AppLanguages {
 
   val ALL: Set<String> = setOf(OTTOMAN)
 
+  /** Turkish, the scanner's default language; the catalog lists it, so it is not in [ALL]. */
+  const val TURKISH = "tr"
+
   /** True for [OTTOMAN] in any letter case; a null or other code is false. */
   fun isOttoman(code: String?): Boolean = code?.trim()?.lowercase(Locale.ROOT) == OTTOMAN
+
+  /** True for [TURKISH] in any letter case; a null or other code is false. */
+  fun isTurkish(code: String?): Boolean = code?.trim()?.lowercase(Locale.ROOT) == TURKISH
 
   /**
    * The catalog language whose OCR reads [code]: Ottoman Turkish is printed in Arabic script and

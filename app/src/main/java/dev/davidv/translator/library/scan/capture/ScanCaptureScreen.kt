@@ -214,7 +214,7 @@ fun ScanCaptureScreen(
   initialKind: ScanKind = ScanKind.DOCUMENT,
   autoPick: Boolean = false,
   onTaskDone: (notice: String?) -> Unit = { onBack() },
-  initialLanguage: String = "tr",
+  initialLanguage: String = AppLanguages.TURKISH,
 ) {
   val rationale = stringResource(R.string.scan_camera_permission_rationale)
   ScanCaptureScreen(
@@ -242,7 +242,7 @@ internal fun ScanCaptureScreen(
   cameraGate: CameraGate,
   autoPick: Boolean = false,
   onTaskDone: (notice: String?) -> Unit = { onBack() },
-  initialLanguage: String = "tr",
+  initialLanguage: String = AppLanguages.TURKISH,
 ) {
   val context = LocalContext.current
   val app = context.applicationContext as? TranslatorApplication
@@ -709,7 +709,8 @@ private fun CaptureTopBar(
 }
 
 /** The scan languages offered: Turkish in Latin letters and Ottoman Turkish in Arabic script. */
-private val SCAN_LANGUAGES = listOf("tr" to R.string.scan_language_turkish, AppLanguages.OTTOMAN to R.string.scan_language_ottoman)
+private val SCAN_LANGUAGES =
+  listOf(AppLanguages.TURKISH to R.string.scan_language_turkish, AppLanguages.OTTOMAN to R.string.scan_language_ottoman)
 
 @Composable
 private fun LanguageToggle(

@@ -17,10 +17,13 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.unit.dp
 import androidx.core.app.ActivityOptionsCompat
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -35,7 +38,10 @@ import dev.davidv.translator.library.scan.capture.ScanCaptureViewModel
 import dev.davidv.translator.library.scan.export.ExportOptions
 import dev.davidv.translator.library.scan.export.ExportProgress
 import dev.davidv.translator.library.scan.export.PdfType
+import dev.davidv.translator.library.scan.lexicon.UserLexicon
 import dev.davidv.translator.library.scan.recognize.ScanOriginMeta
+import dev.davidv.translator.library.scan.review.ReviewScreen
+import dev.davidv.translator.library.scan.review.ReviewViewModel
 import dev.davidv.translator.library.scan.session.AddPageResult
 import dev.davidv.translator.library.scan.session.ScanKind
 import dev.davidv.translator.library.scan.session.ScanState
@@ -303,6 +309,116 @@ class OttomanScanEndToEndTest {
     // Printed Ottoman has a recognizer: no note.
     compose.onNodeWithTag("scan-kind-document").performClick()
     compose.onNodeWithTag("scan-ota-rika-note").assertDoesNotExist()
+  }
+
+  /** Saves what the screen shows as [name].png under the app's files, when the run asks for tour shots. */
+  private fun shot(name: String) {
+    if (InstrumentationRegistry.getArguments().getString("tourShots") != "1") return
+    compose.waitForIdle()
+    val bitmap = InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot() ?: return
+    val dir = File(context.getExternalFilesDir(null), "tour").apply { mkdirs() }
+    File(dir, "$name.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+  }
+
+  @Test
+  fun ottomanHandwritingTextIsTypedInReviewAndReachesTheBook() {
+    // ایجون is typed as the recognizer would misread ایچون "için"; the user's Ottoman words hold ایچون.
+    val misread = "ایجون"
+    val known = "ایچون"
+    val first = listOf("بو", "دفتر", misread)
+    val second = listOf("عثمانلیجه", "یازلمشدر")
+    val sessionId =
+      runBlocking {
+        val created = repo.createSession(ScanKind.HANDWRITING, "Osmanlıca defter", language = AppLanguages.OTTOMAN)
+        sessions += created.id
+        val photo = pagePhoto("ota-handwriting-page.jpg")
+        assertTrue(repo.addCapturedPage(created.id) { photo.copyTo(it, overwrite = true) } is AddPageResult.Added)
+        created.id
+      }
+    val wordsBefore = runBlocking { OkumaHaneDatabase.get(context).otaUserLexiconDao().all() }.map { it.form }.toSet()
+    runBlocking { app.ottomanScanWords.add(known, UserLexicon.SOURCE_ADDED) }
+    try {
+      assertTrue(
+        app.scanExports.start(
+          sessionId,
+          // The scan is kept, so its pages can be reviewed after the book is made.
+          ExportOptions("Osmanlıca defter", QualityPreset.BALANCED, keepOriginals = true, addToLibrary = true, pdfType = PdfType.AUTO),
+        ),
+      )
+      val end =
+        runBlocking {
+          withTimeout(EXPORT_TIMEOUT_MS) {
+            app.scanExports.progress(sessionId).first { it is ExportProgress.Done || it is ExportProgress.Failed }
+          }
+        }
+      assertTrue("export ended with $end", end is ExportProgress.Done)
+      val bookId = (end as ExportProgress.Done).result.bookId!!.also { books += it }
+      // No recognizer reads Ottoman handwriting: the page is an image.
+      assertEquals(0, end.result.searchablePages)
+
+      var closed = false
+      compose.setContent {
+        MaterialTheme {
+          ReviewScreen(
+            sessionId = sessionId,
+            startPage = 0,
+            onBack = { closed = true },
+            viewModel = viewModel(key = "review-$sessionId", factory = ReviewViewModel.factory(sessionId, 0)),
+          )
+        }
+      }
+      compose.waitUntil(TIMEOUT_MS) { compose.onAllNodes(hasTestTag("review-type-field")).fetchSemanticsNodes().isNotEmpty() }
+      compose.onNodeWithTag("review-type-note").assertIsDisplayed()
+      shot("20-review-type-empty")
+      compose.onNodeWithTag("review-type-field").performTextInput(first.joinToString(" ") + "\n" + second.joinToString(" "))
+      // Save waits for the page image's size.
+      compose.waitUntil(TIMEOUT_MS) {
+        compose.onAllNodes(hasTestTag("review-type-save") and isEnabled()).fetchSemanticsNodes().isNotEmpty()
+      }
+      shot("21-review-type-filled")
+      compose.onNodeWithTag("review-type-save").performClick()
+      compose.waitUntil(TIMEOUT_MS) { compose.onAllNodes(hasTestTag("review-word-0-0")).fetchSemanticsNodes().isNotEmpty() }
+
+      // The word chips flow from the right: the first word in reading order is the rightmost.
+      val firstChip = compose.onNodeWithTag("review-word-0-0").fetchSemanticsNode().boundsInRoot
+      val secondChip = compose.onNodeWithTag("review-word-0-1").fetchSemanticsNode().boundsInRoot
+      assertTrue("$firstChip vs $secondChip", firstChip.left > secondChip.left)
+      shot("22-review-typed-rtl")
+
+      // The misread word offers the user's Ottoman word.
+      compose.onNodeWithTag("review-word-0-2").performClick()
+      compose.waitUntil(TIMEOUT_MS) { compose.onAllNodes(hasTestTag("review-suggestion-$known")).fetchSemanticsNodes().isNotEmpty() }
+      shot("23-review-suggestion")
+      compose.onNodeWithTag("review-suggestion-$known").performClick()
+      compose.waitUntil(TIMEOUT_MS) { compose.onAllNodes(hasText(known)).fetchSemanticsNodes().isNotEmpty() }
+      compose.onNodeWithTag("review-edit-1").performClick()
+      compose.onNodeWithTag("review-line-field-1").assertIsDisplayed()
+      shot("24-review-line-editor")
+      compose.onNodeWithTag("review-line-cancel-1").performClick()
+
+      // "Update PDF" writes the typed text into the book, read back in reading order.
+      compose.onNodeWithTag("review-update-pdf").performClick()
+      compose.waitUntil(EXPORT_TIMEOUT_MS) { closed }
+      val extracted =
+        runBlocking {
+          app.bookText
+            .pageTextSource(bookId)
+            .pageText(0, AppLanguages.OTTOMAN, HeavyWorkQueue.PRIORITY_VISIBLE_PAGE)
+        }.lines.joinToString(" ") { it.text }
+      var from = 0
+      for (word in listOf("بو", "دفتر", known) + second) {
+        val at = extracted.indexOf(word, from)
+        assertTrue("'$word' after $from in '$extracted'", at >= from)
+        from = at + word.length
+      }
+      // The word went to the Ottoman lexicon, never to the Turkish handwriting dictionary.
+      assertTrue(runBlocking { app.handwritingWords.all() }.none { it == known || it == misread })
+    } finally {
+      runBlocking {
+        val dao = OkumaHaneDatabase.get(context).otaUserLexiconDao()
+        dao.all().map { it.form }.filter { it !in wordsBefore }.forEach { dao.deleteWithoutReading(it) }
+      }
+    }
   }
 
   private companion object {

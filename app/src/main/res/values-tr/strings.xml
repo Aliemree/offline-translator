@@ -754,9 +754,15 @@
     <string name="scan_language_label">Tarama dili</string>
     <string name="scan_language_turkish">Türkçe</string>
     <string name="scan_language_ottoman">Osmanlıca</string>
-    <string name="scan_ota_rika_note">Yalnız Rika, deneysel. Kurulu değil.</string>
+    <string name="scan_ota_rika_note">Osmanlıca el yazısı okunmaz; sayfalar görüntü olur.</string>
     <string name="scan_details">Ayrıntı</string>
-    <string name="scan_ota_rika_details">Bu cihazda el yazısı Osmanlıca (Rika) için bir tanıyıcı yok. Sayfalar PDF\'e görüntü olarak eklenir; metinleri okunmaz.</string>
+    <string name="scan_ota_rika_details">Bu cihazda el yazısı Osmanlıca (Rika) için bir tanıyıcı yok. Sayfalar PDF\'e görüntü olarak eklenir; metinleri okunmaz. Bir sayfanın metnini inceleme ekranında kendiniz yazabilirsiniz.</string>
+    <string name="scan_ota_handwriting_no_recognition">Osmanlıca el yazısı bu cihazda okunmaz; sayfalar görüntü olur. Sayfanın metnini \"Metni elle yaz\" ile kendiniz yazabilirsiniz.</string>
+    <string name="scan_ota_print_pack_missing">Osmanlıca baskı tanıma paketi kurulu değil; sayfalar görüntü olur. Paketi Ayarlar > Osmanlıca bölümünden indirin.</string>
+    <string name="scan_type_text">Metni elle yaz</string>
+    <string name="review_type_page_note">Bu sayfada metin okunmadı: Osmanlıca el yazısı tanınmaz. Sayfanın metnini satır satır yazarsanız PDF\'e eklenir.</string>
+    <string name="review_type_page_label">Sayfanın metni</string>
+    <string name="review_type_page_save">Metni kaydet</string>
     <string name="scan_draft_summary">%1$s · %2$s</string>
     <plurals name="scan_draft_page_count">
         <item quantity="one">%1$d sayfa</item>

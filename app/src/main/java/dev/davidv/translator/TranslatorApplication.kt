@@ -69,6 +69,7 @@ import dev.davidv.translator.library.ottoman.OttomanPipelineText
 import dev.davidv.translator.library.ottoman.OttomanPreferences
 import dev.davidv.translator.library.ottoman.OttomanPrintedRecognizer
 import dev.davidv.translator.library.ottoman.OttomanScan
+import dev.davidv.translator.library.ottoman.OttomanUserWords
 import dev.davidv.translator.library.pdf.AndroidPdfOpener
 import dev.davidv.translator.library.pdf.BookUnlocks
 import dev.davidv.translator.library.pdf.NativePdfUnlocker
@@ -196,11 +197,20 @@ class TranslatorApplication :
   }
 
   /**
-   * Suggestions on the review screen of an Ottoman scan: Ottoman letter swaps the transliteration
-   * engine can read, with the same corrections and words as the Turkish review.
+   * The words the user teaches on the review screen of an Ottoman scan, kept in the Ottoman user
+   * lexicon and never in the Turkish handwriting dictionary [handwritingWords].
+   */
+  val ottomanScanWords: OttomanUserWords by lazy {
+    OttomanUserWords(OkumaHaneDatabase.get(this).otaUserLexiconDao(), System::currentTimeMillis)
+  }
+
+  /**
+   * Suggestions on the review screen of an Ottoman scan: Ottoman letter swaps found in the user's
+   * Ottoman words or read by the transliteration engine, with the same correction memory as the
+   * Turkish review.
    */
   val ottomanScanSuggestions: SuggestionEngine by lazy {
-    OttomanScan.suggestions(handwritingCorrections, handwritingWords) { ottomanLexicon.engine() }
+    OttomanScan.suggestions(handwritingCorrections, ottomanScanWords) { ottomanLexicon.engine() }
   }
 
   /** Deletes the user's handwriting dictionary and correction memory ("Delete handwriting data"). */

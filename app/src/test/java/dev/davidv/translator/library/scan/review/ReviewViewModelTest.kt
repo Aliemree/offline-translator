@@ -20,6 +20,7 @@ import dev.davidv.translator.library.scan.lexicon.CorrectionMemory
 import dev.davidv.translator.library.scan.lexicon.SuggestionEngine
 import dev.davidv.translator.library.scan.lexicon.SuggestionSource
 import dev.davidv.translator.library.scan.lexicon.UserLexicon
+import dev.davidv.translator.library.scan.lexicon.WordDictionary
 import dev.davidv.translator.library.scan.lexicon.WordLookup
 import dev.davidv.translator.library.scan.recognize.RecognizedPageJson
 import dev.davidv.translator.library.scan.session.RecognitionStatus
@@ -177,13 +178,31 @@ class ReviewViewModelTest {
 
   private fun reviewState(row: ScanPageEntity): String = runBlocking { repo.page(row.id)!!.reviewState }
 
+  /** A dictionary in memory, folding words as the Ottoman lexicon key does. */
+  private class OttomanWords : WordDictionary {
+    val words = LinkedHashSet<String>()
+
+    override suspend fun add(
+      word: String,
+      source: String,
+    ): Boolean = words.add(OttomanToggles.key(word))
+
+    override suspend fun contains(word: String): Boolean = OttomanToggles.key(word) in words
+
+    override suspend fun remove(word: String) {
+      words.remove(OttomanToggles.key(word))
+    }
+  }
+
   @Test
   fun ottomanSessionIsRightToLeftWithOttomanSuggestions() {
     session = runBlocking { repo.createSession(ScanKind.DOCUMENT, "Mecelle", language = "ota") }
-    // كه read by the recognizer; only its keheh spelling که is a known word.
-    addPage(0, recognized(listOf("\u0643\u0647" to WordLevel.CHECK)))
+    // ایچون "için" read as ایجون; only ایچون is a known word.
+    addPage(0, recognized(listOf("\u0627\u06CC\u062C\u0648\u0646" to WordLevel.CHECK)))
     val ottoman =
-      SuggestionEngine(memory, lexicon, toggles = OttomanToggles::variants) { WordLookup { it == "\u06A9\u0647" } }
+      SuggestionEngine(memory, lexicon, toggles = OttomanToggles::variants) {
+        WordLookup { it == "\u0627\u06CC\u0686\u0648\u0646" }
+      }
     val vm =
       ReviewViewModel(
         sessionId = session.id,
@@ -197,7 +216,114 @@ class ReviewViewModelTest {
       ).also { runBlocking { it.awaitIdle() } }
     assertTrue(vm.state.value.rtl)
     vm.selectWord(0, 0)
-    assertEquals(listOf("\u0643\u0647", "\u06A9\u0647"), vm.idle().suggestions.map { it.text })
+    assertEquals(
+      listOf("\u0627\u06CC\u062C\u0648\u0646", "\u0627\u06CC\u0686\u0648\u0646"),
+      vm.idle().suggestions.map { it.text },
+    )
+  }
+
+  /** A review of the session with its own Ottoman dictionary and a page image of [size]. */
+  private fun ottomanReview(
+    words: OttomanWords = OttomanWords(),
+    size: Pair<Int, Int>? = 1000 to 1400,
+  ): ReviewViewModel {
+    val image = tmp.newFile()
+    return ReviewViewModel(
+      sessionId = session.id,
+      repo = repo,
+      suggestions = SuggestionEngine(memory, lexicon) { null },
+      lexicon = lexicon,
+      memory = memory,
+      pageImage = { _, _ -> image },
+      scope = scope,
+      ottomanWords = words,
+      imageSize = { size },
+    ).also { runBlocking { it.awaitIdle() } }
+  }
+
+  @Test
+  fun ottomanWordsGoToTheOttomanDictionaryNotTheTurkishOne() {
+    session = runBlocking { repo.createSession(ScanKind.DOCUMENT, "Mecelle", language = "ota") }
+    val word = "\u0639\u062B\u0645\u0627\u0646\u0644\u06CC"
+    addPage(0, recognized(listOf(word to WordLevel.CHECK)))
+    val words = OttomanWords()
+    val vm = ottomanReview(words)
+    vm.selectWord(0, 0)
+    vm.addToDictionary()
+    val state = vm.idle()
+    assertTrue(state.inDictionary)
+    assertEquals(setOf(OttomanToggles.key(word)), words.words)
+    assertEquals(emptyList<String>(), runBlocking { lexicon.all() })
+    // Undo takes the word back out of the Ottoman dictionary.
+    vm.undo(state.undo)
+    vm.idle()
+    assertEquals(emptySet<String>(), words.words)
+  }
+
+  @Test
+  fun ottomanHandwritingPageWithoutTextIsTypedRightToLeftAndStored() {
+    session = runBlocking { repo.createSession(ScanKind.HANDWRITING, "Defter", language = "ota") }
+    val row = addPage(0, null)
+    val vm = ottomanReview()
+    val before = vm.idle()
+    assertTrue(before.typable)
+    assertFalse(before.hasRecognition)
+    assertEquals(1000, before.width)
+    assertEquals(1400, before.height)
+    val first = "\u0628\u0631"
+    val second = "\u0627\u06CC\u06A9\u06CC"
+    val third = "\u0633\u0637\u0631"
+    vm.typePage("$first $second\n\n  $third  ")
+    val after = vm.idle()
+    assertTrue(after.hasRecognition)
+    assertFalse(after.typable)
+    assertEquals(listOf(listOf(first, second), listOf(third)), after.lines.map { line -> line.words.map { it.text } })
+    assertTrue(after.lines.all { it.direction == TextDirection.RTL })
+    // Reading order runs from the right: the first word's box lies right of the second's.
+    val words = after.lines[0].words
+    assertTrue(words[0].quad.topLeft.x > words[1].quad.topRight.x - 1f)
+    assertTrue(after.lines[0].quad.bottomLeft.y < after.lines[1].quad.topLeft.y)
+    assertTrue(after.lines.flatMap { it.words }.all { it.level == WordLevel.OK && it.confidence == ReviewText.USER_CONFIDENCE })
+    // Stored as the page's reviewed recognition of its current image, ready for the next PDF.
+    val stored = runBlocking { repo.page(row.id)!! }
+    assertEquals(ScanFiles.recognitionName(row.id, row.processedVersion), stored.recognitionName)
+    assertEquals(RecognitionStatus.DONE.name, stored.recognitionStatus)
+    assertEquals(ReviewState.REVIEWED.name, stored.reviewState)
+    assertTrue(ScanFiles.hasCurrentRecognition(stored))
+    assertEquals(after.lines, stored(stored).lines)
+    assertEquals(ReviewText.TYPED_RECOGNIZER, stored(stored).recognizerId)
+    // A review opened again shows the typed text as the page's words.
+    assertEquals(after.lines, ottomanReview().idle().lines)
+  }
+
+  @Test
+  fun onlyOttomanHandwritingWithoutTextCanBeTyped() {
+    // A Turkish handwriting page without text.
+    addPage(0, null)
+    val turkish = ottomanReview()
+    assertFalse(turkish.idle().typable)
+    turkish.typePage("ev")
+    assertFalse(turkish.idle().hasRecognition)
+    // An Ottoman printed page without text.
+    session = runBlocking { repo.createSession(ScanKind.DOCUMENT, "Mecelle", language = "ota") }
+    addPage(1, null)
+    assertFalse(ottomanReview().idle().typable)
+    // An Ottoman handwriting page with text.
+    session = runBlocking { repo.createSession(ScanKind.HANDWRITING, "Defter", language = "ota") }
+    addPage(2, recognized(listOf("\u0628\u0631" to WordLevel.OK)))
+    assertFalse(ottomanReview().idle().typable)
+  }
+
+  @Test
+  fun typedTextWaitsForThePageImageSize() {
+    session = runBlocking { repo.createSession(ScanKind.HANDWRITING, "Defter", language = "ota") }
+    val row = addPage(0, null)
+    val vm = ottomanReview(size = null)
+    assertTrue(vm.idle().typable)
+    vm.typePage("\u0628\u0631")
+    vm.typePage("   ")
+    assertFalse(vm.idle().hasRecognition)
+    assertNull(runBlocking { repo.page(row.id)!! }.recognitionName)
   }
 
   @Test

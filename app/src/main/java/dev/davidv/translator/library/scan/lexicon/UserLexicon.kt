@@ -18,7 +18,7 @@ import kotlinx.coroutines.sync.withLock
 class UserLexicon(
   private val dao: UserWordDao,
   private val clock: () -> Long,
-) {
+) : WordDictionary {
   private val lock = Mutex()
   private var keys: HashSet<String>? = null
 
@@ -26,7 +26,7 @@ class UserLexicon(
    * Adds [word]; [source] is [SOURCE_ADDED] or [SOURCE_CORRECTED]. A word with no letters or digits
    * is ignored. Returns true when the word was not in the dictionary before.
    */
-  suspend fun add(
+  override suspend fun add(
     word: String,
     source: String,
   ): Boolean {
@@ -41,7 +41,7 @@ class UserLexicon(
     }
   }
 
-  suspend fun contains(word: String): Boolean {
+  override suspend fun contains(word: String): Boolean {
     val key = TurkishText.fold(word)
     if (key.isEmpty()) return false
     return lock.withLock { key in loaded() }
@@ -54,7 +54,7 @@ class UserLexicon(
   suspend fun written(): List<String> = dao.all().map { it.display ?: it.word }
 
   /** Removes [word] (in any case or spelling that folds to the same key). */
-  suspend fun remove(word: String) {
+  override suspend fun remove(word: String) {
     val key = TurkishText.fold(word)
     if (key.isEmpty()) return
     lock.withLock {

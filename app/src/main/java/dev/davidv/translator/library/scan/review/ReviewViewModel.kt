@@ -1,5 +1,6 @@
 package dev.davidv.translator.library.scan.review
 
+import android.graphics.BitmapFactory
 import android.util.Log
 import androidx.lifecycle.ProcessLifecycleOwner
 import androidx.lifecycle.SavedStateHandle
@@ -25,9 +26,12 @@ import dev.davidv.translator.library.scan.lexicon.Suggestion
 import dev.davidv.translator.library.scan.lexicon.SuggestionEngine
 import dev.davidv.translator.library.scan.lexicon.SuggestionSource
 import dev.davidv.translator.library.scan.lexicon.UserLexicon
+import dev.davidv.translator.library.scan.lexicon.WordDictionary
 import dev.davidv.translator.library.scan.recognize.RecognizedPageJson
+import dev.davidv.translator.library.scan.session.RecognitionStatus
 import dev.davidv.translator.library.scan.session.ReviewState
 import dev.davidv.translator.library.scan.session.ScanFiles
+import dev.davidv.translator.library.scan.session.ScanKind
 import dev.davidv.translator.library.scan.session.ScanRepository
 import dev.davidv.translator.library.scan.session.processRequest
 import dev.davidv.translator.library.translate.HeavyWorkQueue
@@ -94,7 +98,9 @@ data class WordRef(
  * [hasBook] says that the session's PDF is a library book, which [ReviewViewModel.updatePdf] can
  * write again with the corrections; [rewrite] is where that stands. [textModeAvailable] says a
  * Text PDF can be made on this device. [rtl] is true for an Ottoman session, whose lines read right
- * to left.
+ * to left. [typable] says that the shown page is an Ottoman handwriting page without recognized text,
+ * whose text the reader can type ([ReviewViewModel.typePage]); its image is then shown with no
+ * words, [width] x [height] being the image's size once known (0 before).
  */
 data class ReviewUiState(
   val loaded: Boolean = false,
@@ -127,6 +133,7 @@ data class ReviewUiState(
   val rewriteStoppable: Boolean = false,
   val textModeAvailable: Boolean = false,
   val rtl: Boolean = false,
+  val typable: Boolean = false,
 ) {
   /** The box of the selected word, for the highlight on the image. */
   val selectedQuad: DocumentQuad?
@@ -189,13 +196,17 @@ fun interface ReviewPageImage {
  *
  * An Ottoman session ([ScanSessionEntity.language]) is shown right to left and its suggestions come
  * from [ottomanSuggestions]; without one only the recognized word is offered, since Turkish letter
- * swaps do not apply to Arabic script.
+ * swaps do not apply to Arabic script. Its words are taught to [ottomanWords], the Ottoman user
+ * lexicon in the app, and never to the Turkish handwriting dictionary [lexicon] (a review made
+ * without [ottomanWords], as in tests, uses [lexicon]). No recognizer reads Ottoman handwriting, so
+ * such a page can get the reader's own text instead ([typePage]). [imageSize] reads the size of a
+ * page image, which places the typed words.
  */
 class ReviewViewModel(
   private val sessionId: String,
   private val repo: ScanRepository,
   private val suggestions: SuggestionEngine,
-  private val lexicon: UserLexicon,
+  private val lexicon: WordDictionary,
   private val memory: CorrectionMemory,
   startPage: Int = 0,
   private val pageImage: ReviewPageImage = ReviewPageImage { _, page -> existingProcessed(repo, page) },
@@ -204,6 +215,8 @@ class ReviewViewModel(
   private val textModeAvailable: () -> Boolean = { false },
   private val savedState: SavedStateHandle? = null,
   private val ottomanSuggestions: SuggestionEngine? = null,
+  private val ottomanWords: WordDictionary? = null,
+  private val imageSize: (File) -> Pair<Int, Int>? = ::decodedSize,
 ) : ViewModel() {
   private val job: CompletableJob = SupervisorJob(scope?.coroutineContext?.get(Job))
   private val work = (scope ?: CoroutineScope(Dispatchers.Main.immediate)) + job
@@ -264,6 +277,9 @@ class ReviewViewModel(
   private var counting: Job? = null
   private var flagJump = 0
   private var flagFound = false
+
+  // Size of the shown page's image, read for a page whose text can be typed.
+  private var imageDims: Pair<Int, Int>? = null
 
   // The change being made by the running action, and the last finished one that can be undone.
   private var recording: Change? = null
@@ -382,10 +398,22 @@ class ReviewViewModel(
         }
       }
       change.memory.forEach { (was, now) -> memory.forget(was, now) }
-      change.words.forEach { lexicon.remove(it) }
+      change.words.forEach { dictionary().remove(it) }
       lastChange = null
       select(selected)
     }
+
+  /**
+   * Stores [text], typed by the reader, as the words of the shown page when it is [typable]: an
+   * Ottoman handwriting page that no recognizer read. The page gets one line per typed line, laid
+   * over its image in reading order by [ReviewText.typedPage], stored as its recognition of the
+   * current image and reviewed, so the next PDF of the scan ("Update PDF" for a library book)
+   * carries the text. Nothing is stored before the page image's size is known, for blank text, or
+   * when the page got recognized text meanwhile; a failed write sets [ReviewUiState.saveFailed] and
+   * leaves the page without text. The words are not added to any dictionary, and the typed page
+   * cannot be taken back with undo; its lines are edited like recognized lines.
+   */
+  fun typePage(text: String) = enqueue { storeTyped(text) }
 
   /** Hides the "could not be saved" message. */
   fun dismissSaveError() =
@@ -394,6 +422,49 @@ class ReviewViewModel(
       stateSaveFailed = false
       publish()
     }
+
+  private suspend fun storeTyped(text: String) {
+    val owner = session ?: return
+    val data = pages.getOrNull(current) ?: return
+    if (!typable(data)) return
+    val (width, height) = imageDims ?: return
+    val page = ReviewText.typedPage(text, width, height, rightToLeft = true) ?: return
+    val name = ScanFiles.recognitionName(data.row.id, data.row.processedVersion)
+    val stored =
+      withContext(NonCancellable) {
+        try {
+          withContext(Dispatchers.IO) { writeAtomically(repo.files.recognition(owner, name), RecognizedPageJson.encode(page)) }
+        } catch (e: IOException) {
+          Log.w(TAG, "Typed page not saved: ${e.javaClass.simpleName}")
+          return@withContext false
+        }
+        // Applies only while the row still describes the image the text was typed over.
+        repo.setRecognition(data.row, name, RecognitionStatus.DONE)
+      }
+    if (!stored) {
+      saveFailed = true
+      publish()
+      return
+    }
+    data.row = repo.page(data.row.id) ?: data.row
+    data.recognized = page
+    data.held = true
+    data.firstText = pageText(page)
+    textChanged(data)
+    try {
+      setReviewState(data, ReviewState.REVIEWED)
+    } catch (e: Exception) {
+      Log.w(TAG, "Review state not saved: ${e.javaClass.simpleName}")
+      stateSaveFailed = true
+    }
+    // The last change was made on text this page did not have; undo no longer names it.
+    lastChange = null
+    publish()
+  }
+
+  /** Whether page [data]'s text can be typed: an Ottoman handwriting page with no recognized text. */
+  private fun typable(data: PageData?): Boolean =
+    data != null && data.recognized == null && ottoman() && session?.kind == ScanKind.HANDWRITING.name
 
   /** False when nothing was replaced: no word is selected or the change could not be written. */
   private suspend fun replaceSelected(text: String): Boolean {
@@ -563,11 +634,15 @@ class ReviewViewModel(
       }
     }
 
-  /** Waits until the pages' marks are counted and every action queued before this call has run. */
+  /**
+   * Waits until the pages' marks are counted, the shown page's image arrived and every action
+   * queued before this call has run.
+   */
   suspend fun awaitIdle() {
     drain()
-    // The count started by the load queues its results; they run before the second drain ends.
+    // The count and the image started by the load queue their results; they run before the second drain ends.
     counting?.join()
+    imageJob?.join()
     drain()
   }
 
@@ -629,7 +704,7 @@ class ReviewViewModel(
     word: String,
     source: String,
   ) {
-    if (lexicon.add(word, source)) change()?.words?.add(word)
+    if (dictionary().add(word, source)) change()?.words?.add(word)
   }
 
   private suspend fun load(startPage: Int) {
@@ -738,14 +813,17 @@ class ReviewViewModel(
   private fun loadImage(data: PageData?) {
     imageJob?.cancel()
     image = null
+    imageDims = null
     val owner = session
-    // After the screen closed, a page change still queued needs no image.
-    if (data == null || data.recognized == null || owner == null || actions.isClosedForSend) {
+    // After the screen closed, a page change still queued needs no image. A page whose text can be
+    // typed shows its image too, as what the reader copies from.
+    if (data == null || (data.recognized == null && !typable(data)) || owner == null || actions.isClosedForSend) {
       imageLoading = false
       return
     }
     imageLoading = true
     val row = data.row
+    val wantSize = typable(data)
     imageJob =
       work.launch {
         val file =
@@ -757,10 +835,12 @@ class ReviewViewModel(
             Log.w(TAG, "Review page image failed: ${e.javaClass.simpleName}")
             null
           }
+        val dims = if (file != null && wantSize) withContext(Dispatchers.IO) { imageSize(file) } else null
         // The image arrives through the action queue, so it never lands on a page shown later.
         enqueue {
           if (pages.getOrNull(current)?.row?.id == row.id) {
             image = file
+            imageDims = dims
             imageLoading = false
             publish()
           }
@@ -776,11 +856,14 @@ class ReviewViewModel(
     val engine = if (ottoman()) ottomanSuggestions else suggestions
     shownSuggestions =
       text?.let { word -> engine?.suggest(word) ?: listOf(Suggestion(word.trim(), SuggestionSource.RECOGNIZED)) }.orEmpty()
-    inDictionary = text != null && lexicon.contains(text)
+    inDictionary = text != null && dictionary().contains(text)
     publish()
   }
 
   private fun ottoman(): Boolean = AppLanguages.isOttoman(session?.language)
+
+  /** The dictionary this session's words go to: the Ottoman user lexicon for an Ottoman session. */
+  private fun dictionary(): WordDictionary = if (ottoman()) ottomanWords ?: lexicon else lexicon
 
   private fun selectedWord(): String? {
     val ref = selected ?: return null
@@ -903,8 +986,8 @@ class ReviewViewModel(
         hasRecognition = recognized != null,
         image = image,
         imageLoading = imageLoading,
-        width = recognized?.width?.toInt() ?: 0,
-        height = recognized?.height?.toInt() ?: 0,
+        width = recognized?.width?.toInt() ?: imageDims?.first ?: 0,
+        height = recognized?.height?.toInt() ?: imageDims?.second ?: 0,
         lines = recognized?.lines.orEmpty(),
         selected = selected,
         suggestions = shownSuggestions,
@@ -926,6 +1009,7 @@ class ReviewViewModel(
         rewriteStoppable = rewriteStoppable,
         textModeAvailable = textMode,
         rtl = ottoman(),
+        typable = typable(data),
       )
   }
 
@@ -1016,6 +1100,13 @@ class ReviewViewModel(
       } finally {
         if (part.exists()) part.delete()
       }
+    }
+
+    /** Width and height in pixels of the image at [file], or null when it cannot be read. */
+    private fun decodedSize(file: File): Pair<Int, Int>? {
+      val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+      BitmapFactory.decodeFile(file.path, options)
+      return (options.outWidth to options.outHeight).takeIf { options.outWidth > 0 && options.outHeight > 0 }
     }
 
     /** The page's processed image when its file exists. */
@@ -1129,6 +1220,7 @@ class ReviewViewModel(
             textModeAvailable = { uniffi.bindings.textModeFont() != null },
             savedState = createSavedStateHandle(),
             ottomanSuggestions = app.ottomanScanSuggestions,
+            ottomanWords = app.ottomanScanWords,
           )
         }
       }

@@ -3,6 +3,7 @@ package dev.davidv.translator.library.scan.review
 import dev.davidv.translator.library.scan.lexicon.LocalAccuracy
 import dev.davidv.translator.library.scan.lexicon.TurkishText
 import uniffi.bindings.RecognizedLine
+import uniffi.bindings.RecognizedPage
 import uniffi.bindings.RecognizedWord
 import uniffi.bindings.TextDirection
 import uniffi.bindings.WordLevel
@@ -31,6 +32,60 @@ object ReviewText {
     if (a.isEmpty() || b.isEmpty()) return false
     return LocalAccuracy.distance(a, b) <= maxOf(1, maxOf(a.length, b.length) / 2)
   }
+
+  /** Recognizer id stored with a page whose text the reader typed ([typedPage]). */
+  const val TYPED_RECOGNIZER = "typed"
+
+  /**
+   * A page of [width] x [height] pixels holding [text], which the reader typed because no
+   * recognizer reads the page. Each non-blank line of [text] is one line, in rows of equal height
+   * down the page inside a margin of [TYPED_MARGIN] of each side, at most [TYPED_ROW] of the page
+   * high; its words share the row in proportion to their letters, from the right on a
+   * right-to-left page. The boxes do not follow the ink: they only put the words into the PDF text
+   * layer in reading order. Every word is the reader's ([USER_CONFIDENCE], [WordLevel.OK]). Null
+   * when [text] holds no word or the size is not positive.
+   */
+  fun typedPage(
+    text: String,
+    width: Int,
+    height: Int,
+    rightToLeft: Boolean,
+  ): RecognizedPage? {
+    if (width <= 0 || height <= 0) return null
+    val rows = text.lines().map(::tokens).filter { it.isNotEmpty() }
+    if (rows.isEmpty()) return null
+    val left = width * TYPED_MARGIN
+    val right = width * (1f - TYPED_MARGIN)
+    val top = height * TYPED_MARGIN
+    val pitch = minOf(height * (1f - 2 * TYPED_MARGIN) / rows.size, height * TYPED_ROW)
+    val lines =
+      rows.mapIndexed { i, words ->
+        val y = top + i * pitch
+        // A small gap between rows keeps the boxes of neighbouring lines apart.
+        val quad = rect(left, y, right, y + pitch * 0.8f)
+        RecognizedLine(
+          spread(quad, words, rightToLeft),
+          if (rightToLeft) TextDirection.RTL else TextDirection.LTR,
+          if (rightToLeft) "arabic" else "latin",
+          USER_CONFIDENCE,
+          quad,
+        )
+      }
+    return RecognizedPage(TYPED_RECOGNIZER, "1", width.toUInt(), height.toUInt(), lines)
+  }
+
+  private fun rect(
+    left: Float,
+    top: Float,
+    right: Float,
+    bottom: Float,
+  ) = DocumentQuad(DocumentPoint(left, top), DocumentPoint(right, top), DocumentPoint(right, bottom), DocumentPoint(left, bottom))
+
+  /** Share of the page left free on each side of a typed page. */
+  private const val TYPED_MARGIN = 0.06f
+
+  /** Largest row height of a typed page, as a share of the page height. */
+  private const val TYPED_ROW = 0.05f
 
   /** The words of [line] in reading order, separated by single spaces. */
   fun lineText(line: RecognizedLine): String = line.words.joinToString(" ") { it.text }

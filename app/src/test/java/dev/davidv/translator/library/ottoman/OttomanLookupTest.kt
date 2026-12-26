@@ -46,6 +46,8 @@ class OttomanLookupTest {
     }
 
     override fun lookupRecord(lexId: UInt): LexEntryView? = byId[lexId]
+
+    override fun hitRate(words: List<String>): Float = 0f
   }
 
   private fun token(
