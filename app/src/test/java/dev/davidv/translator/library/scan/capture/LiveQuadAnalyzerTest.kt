@@ -137,6 +137,28 @@ class LiveQuadAnalyzerTest {
   }
 
   @Test
+  fun engineCallsStayAnIntervalApartWhenTheConversionIsSlow() {
+    // Each frame reads the clock twice: on arrival and when its engine call starts. The first
+    // conversion takes 150 ms; a frame arriving 200 ms after the first one is then too early.
+    val readings = ArrayDeque(listOf(0L, 150L, 200L, 350L, 360L))
+    val starts = ArrayList<Long>()
+    var lastReading = 0L
+    val corner = DocumentPoint(0f, 0f)
+    val none = QuadDetection(DocumentQuad(corner, corner, corner, corner), QuadSource.FALLBACK, QuadQuality.BAD)
+    val analyzer =
+      LiveQuadAnalyzer(
+        engine = { _, _, _ ->
+          starts += lastReading
+          none
+        },
+        clock = { readings.removeFirst().also { lastReading = it } },
+      )
+    repeat(3) { analyzer.analyze(frame()) }
+
+    assertEquals(listOf(150L, 360L), starts)
+  }
+
+  @Test
   fun quadMapsThroughRotationAndFit() {
     // A 640 × 480 frame turned by 90°: upright 480 × 640, fitted into a 960 × 640 view at scale 1,
     // centred with 240 px on each side.

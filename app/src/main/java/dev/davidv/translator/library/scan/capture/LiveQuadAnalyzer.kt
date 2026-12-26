@@ -84,12 +84,15 @@ class LiveQuadAnalyzer(
 
   override fun analyze(image: ImageProxy) {
     image.use { frame ->
-      if (!gate.admit(clock())) return
+      if (!gate.isOpen(clock())) return
       val plane = frame.planes.firstOrNull() ?: return
       val width = frame.width
       val height = frame.height
       val rgba = greyRgba(plane.buffer, plane.rowStride, width, height, packed)
       packed = rgba
+      // The interval counts from the start of each engine call, so a slow conversion cannot bring
+      // two calls closer together than the cap allows.
+      gate.markStarted(clock())
       val detection =
         try {
           engine(rgba, width, height)
@@ -106,15 +109,24 @@ class LiveQuadAnalyzer(
     }
   }
 
-  /** Lets a frame through when at least [intervalMs] passed since the last one let through. */
+  /** Lets a frame through when at least [intervalMs] passed since the last one started. */
   internal class FrameGate(
     private val intervalMs: Long,
   ) {
     private var last = Long.MIN_VALUE
 
-    fun admit(now: Long): Boolean {
-      if (last != Long.MIN_VALUE && now - last < intervalMs) return false
+    /** True when a frame seen at [now] may be analysed. */
+    fun isOpen(now: Long): Boolean = last == Long.MIN_VALUE || now - last >= intervalMs
+
+    /** Records that an analysis started at [now]; the next one may start [intervalMs] later. */
+    fun markStarted(now: Long) {
       last = now
+    }
+
+    /** [isOpen] and, when it is, [markStarted] at the same time. */
+    fun admit(now: Long): Boolean {
+      if (!isOpen(now)) return false
+      markStarted(now)
       return true
     }
   }
