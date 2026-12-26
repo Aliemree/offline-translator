@@ -11,8 +11,8 @@ import java.io.File
 
 /**
  * The app's transliteration engine. It opens the lexicon pack under [baseDir] when one is
- * installed and checks out, and otherwise reads by the spelling rules alone, so the Latin layer
- * always has text; [state] says which. [reload] drops the open engine after the pack was installed
+ * installed and checks out, and otherwise reads by the built-in closed-class list and the spelling
+ * rules, so the Latin layer always has text; [state] says which. A pack found damaged is deleted. [reload] drops the open engine after the pack was installed
  * or deleted, and the next [engine] call opens what is on disk then.
  */
 class OttomanLexicon(
@@ -46,21 +46,24 @@ class OttomanLexicon(
     return loaded
   }
 
+  // The native open checks every file of the pack against its manifest (size and SHA-256) while it
+  // reads them, so the pack is read once. A pack whose files do not match is deleted, as a mismatch
+  // never heals; a pack of an unknown format is kept, so the reader can ask for an app update.
   private fun open(): Pair<OtaSentences, LexiconState> {
-    val dir = OttomanPacks.lexiconDir(baseDir)
-    val state = if (dir == null) LexiconState.MISSING else OttomanLexiconPack.state(dir)
-    if (dir != null && state == LexiconState.INSTALLED) {
-      try {
-        return Native(OtaEngine.open(dir.absolutePath), placeholder) to LexiconState.INSTALLED
-      } catch (e: OtaException.PackVersion) {
-        Log.w(TAG, "Lexicon pack format is not supported", e)
-        return Native(OtaEngine.rulesOnly(), placeholder) to LexiconState.UNSUPPORTED
-      } catch (e: OtaException) {
-        Log.w(TAG, "Lexicon pack could not be opened", e)
-        return Native(OtaEngine.rulesOnly(), placeholder) to LexiconState.CORRUPT
-      }
+    val dir = OttomanPacks.lexiconDir(baseDir) ?: return Native(OtaEngine.rulesOnly(), placeholder) to LexiconState.MISSING
+    return try {
+      Native(OtaEngine.open(dir.absolutePath), placeholder) to LexiconState.INSTALLED
+    } catch (e: OtaException.PackVersion) {
+      Log.w(TAG, "Lexicon pack format is not supported")
+      Native(OtaEngine.rulesOnly(), placeholder) to LexiconState.UNSUPPORTED
+    } catch (e: OtaException.PackCorrupt) {
+      Log.w(TAG, "Lexicon pack does not match its manifest; it is removed")
+      OttomanPacks.deleteLexicon(baseDir)
+      Native(OtaEngine.rulesOnly(), placeholder) to LexiconState.CORRUPT
+    } catch (e: OtaException) {
+      Log.w(TAG, "Lexicon pack could not be read", e)
+      Native(OtaEngine.rulesOnly(), placeholder) to LexiconState.CORRUPT
     }
-    return Native(OtaEngine.rulesOnly(), placeholder) to state
   }
 
   private class Native(

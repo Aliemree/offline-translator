@@ -4,6 +4,7 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.davidv.translator.library.data.BookEntity
 import dev.davidv.translator.library.data.OkumaHaneDatabase
+import dev.davidv.translator.library.data.OtaFixEntity
 import dev.davidv.translator.library.reader.PdfRect
 import dev.davidv.translator.library.text.PageOrigin
 import dev.davidv.translator.library.text.PageText
@@ -11,6 +12,7 @@ import dev.davidv.translator.library.text.Segmenter
 import dev.davidv.translator.library.text.TextLine
 import dev.davidv.translator.library.translate.TranslatedSegment
 import dev.davidv.translator.library.translate.TranslationStatus
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.test.runTest
 import org.junit.After
@@ -33,6 +35,7 @@ import uniffi.bindings.TokenOverride
 import uniffi.bindings.UserLexEntry
 import uniffi.bindings.WordLevel
 import java.util.Locale
+import kotlin.coroutines.CoroutineContext
 
 /** A fake engine: each word reads as its length in letters; it counts its calls. */
 private class FakeSentences(
@@ -233,5 +236,139 @@ class OttomanLayersTest {
       }
 
       assertEquals(OttomanLayers.CACHE_PAGES, layers.cachedPages)
+    }
+
+  @Test
+  fun engineIsOpenedAndGivenTheUserLexiconOnTheLayerDispatcher() =
+    runTest {
+      // Opening the engine reads the pack and the user lexicon rebuilds a native map: neither may
+      // run on the caller's (main) thread, only inside the layer dispatcher.
+      var inside = false
+      val dispatcher =
+        object : CoroutineDispatcher() {
+          override fun dispatch(
+            context: CoroutineContext,
+            block: Runnable,
+          ) {
+            inside = true
+            try {
+              block.run()
+            } finally {
+              inside = false
+            }
+          }
+        }
+      val seen = ArrayList<Boolean>()
+      val recording =
+        object : OtaSentences by engine {
+          override fun setUserLexicon(entries: List<UserLexEntry>) {
+            seen += inside
+            engine.setUserLexicon(entries)
+          }
+        }
+      val layers =
+        OttomanLayers(
+          {
+            seen += inside
+            recording
+          },
+          fixes,
+          dispatcher,
+        )
+
+      assertTrue(layers.sentences("b1", segments, views, window) != null)
+
+      assertEquals(listOf(true, true), seen)
+    }
+
+  @Test
+  fun newWordMarksOfTheSameTextAreReadAgain() =
+    runTest {
+      val layers = layers()
+      layers.sentences("b1", segments, views, window)
+      val marked = views.map { it.copy(originalMarks = listOf(OtaWordMark(3, 7, WordLevel.CHECK))) }
+
+      layers.sentences("b1", segments, marked, window)
+      layers.sentences("b1", segments, views.map { it.copy(quote = QuoteKind.ARABIC) }, window)
+
+      assertEquals(3, engine.calls)
+    }
+
+  @Test
+  fun neverWritesSegmentTranslations() =
+    runTest {
+      var cacheReads = 0
+      var engineCalls = 0
+      val pipeline =
+        bookPagePipeline(
+          bookId = "b1",
+          pageCount = 1,
+          pageText = { _, _, _, _ -> page },
+          cached = { s, _ ->
+            cacheReads++
+            List(s.size) { null }
+          },
+          translate = { s, _, _ ->
+            engineCalls++
+            s.map { TranslatedSegment("x", TranslationStatus.TRANSLATED) }
+          },
+          ottoman = OttomanPipelineText(layers(), fixes, { OtaLayer.LATN }, { QuoteKind.NONE }),
+        )
+      val shown = pipeline.pageSegments(0, "ota", 2).segments
+
+      val result = pipeline.translatedPageSegments(shown, "ota", 2)
+
+      assertEquals(listOf(TranslatedSegment("w2 w4 w4 w7", TranslationStatus.TRANSLATED)), result)
+      // The translation cache (segment_translations) and the engine are never asked.
+      assertEquals(0, cacheReads)
+      assertEquals(0, engineCalls)
+      // Any other book still goes through them.
+      pipeline.translatedPageSegments(shown, "fr", 2)
+      assertEquals(1, cacheReads)
+      assertEquals(1, engineCalls)
+    }
+
+  @Test
+  fun pipelineGivesTheOriginalForTheOriginalLayer() =
+    runTest {
+      val pipeline =
+        bookPagePipeline(
+          bookId = "b1",
+          pageCount = 1,
+          pageText = { _, _, _, _ -> page },
+          cached = { s, _ -> List(s.size) { null } },
+          translate = { _, _, _ -> error("not called") },
+          ottoman = OttomanPipelineText(layers(), fixes, { OtaLayer.ORIG }, { QuoteKind.NONE }),
+        )
+      val shown = pipeline.pageSegments(0, "ota", 2).segments
+
+      assertEquals(shown.map { it.text }, pipeline.translatedPageSegments(shown, "ota", 2).map { it.text })
+      assertEquals(0, engine.calls)
+    }
+
+  @Test
+  fun pipelineAppliesOriginalFixesAndCountsTheRest() =
+    runTest {
+      // "کتاب" at body offset 3 corrected to "کتب"; a second correction no longer fits.
+      db.otaFixDao().insert(
+        OtaFixEntity(bookId = "b1", pageIndex = 0, charStart = 3, layer = "ORIG", source = "کتاب", corrected = "کتب", updatedAt = 1),
+      )
+      db.otaFixDao().insert(
+        OtaFixEntity(bookId = "b1", pageIndex = 0, charStart = 8, layer = "ORIG", source = "اوراق", corrected = "x", updatedAt = 1),
+      )
+      val pipeline =
+        bookPagePipeline(
+          bookId = "b1",
+          pageCount = 1,
+          pageText = { _, _, _, _ -> page },
+          cached = { s, _ -> List(s.size) { null } },
+          translate = { _, _, _ -> error("not called") },
+          ottoman = OttomanPipelineText(layers(), fixes, { OtaLayer.LATN }, { QuoteKind.NONE }),
+        )
+
+      val shown = pipeline.pageSegments(0, "ota", 2).segments
+
+      assertEquals("بو کتب غایت گوزلدر.", shown.single().text)
+      assertEquals(1, fixes.unmatched("b1", 0))
     }
 }

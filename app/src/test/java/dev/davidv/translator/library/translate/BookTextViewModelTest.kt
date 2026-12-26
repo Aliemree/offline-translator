@@ -1001,6 +1001,10 @@ class BookTextViewModelTest {
       quotesOff += segment.id
     }
 
+    var unmatched = 0
+
+    override fun unmatchedFixes(pageIndex: Int): Int = unmatched
+
     override suspend fun lexiconState(): LexiconState = state
 
     override val lexiconReleased: Boolean = false
@@ -1046,6 +1050,18 @@ class BookTextViewModelTest {
 
     awaitUntil { (vm.pane.value as? PaneState.Ready)?.ota?.lexicon == LexiconState.MISSING }
     assertTrue(pane.layerCalls >= 2)
+  }
+
+  @Test
+  fun originalFixesThatNoLongerFitAreCountedOnThePage() {
+    access.detected = BookLanguage("ota", false)
+    storePaneShown()
+    access.pages[0] = ottomanOcrPage(0)
+    val pane = FakeOttomanPane()
+    pane.unmatched = 3
+    val vm = viewModel(ottoman = pane)
+
+    assertEquals(3, vm.awaitReady(0).ota?.unmatchedFixes)
   }
 
   @Test

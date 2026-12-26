@@ -88,6 +88,9 @@ class OttomanFixes(
 ) {
   private val changes = AtomicLong(0)
 
+  // The unmatched count of each page's last preparation, for the pane's note.
+  private val unmatchedByPage = HashMap<Pair<String, Int>, Int>()
+
   /** Rises with every saved or cleared correction during this run. */
   val version: Long get() = changes.get()
 
@@ -98,6 +101,24 @@ class OttomanFixes(
    * [AppliedPage.unmatched].
    */
   suspend fun applyOriginal(
+    bookId: String,
+    page: PageText,
+  ): AppliedPage {
+    val applied = applyOriginalFixes(bookId, page)
+    synchronized(unmatchedByPage) { unmatchedByPage[bookId to page.pageIndex] = applied.unmatched }
+    return applied
+  }
+
+  /**
+   * How many original-text corrections of page [pageIndex] of [bookId] did not fit its text when
+   * the page was last prepared; 0 for a page not prepared in this run.
+   */
+  fun unmatched(
+    bookId: String,
+    pageIndex: Int,
+  ): Int = synchronized(unmatchedByPage) { unmatchedByPage[bookId to pageIndex] ?: 0 }
+
+  private suspend fun applyOriginalFixes(
     bookId: String,
     page: PageText,
   ): AppliedPage {

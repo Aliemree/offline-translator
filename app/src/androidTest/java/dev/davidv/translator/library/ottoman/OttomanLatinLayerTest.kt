@@ -43,6 +43,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import uniffi.bindings.OtaCandidate
+import uniffi.bindings.OtaEngine
 import uniffi.bindings.OtaLevel
 import uniffi.bindings.OtaSentence
 import uniffi.bindings.OtaSource
@@ -181,7 +182,7 @@ class OttomanLatinLayerTest {
   }
 
   @Test
-  fun layerSelectorSwitchesWithoutReadingAgain() {
+  fun layerSelectorSwitchesWithin100ms() {
     show(ready())
     rule.onNodeWithTag("pane-latin-${id()}", useUnmergedTree = true).assertIsDisplayed()
     for (name in OtaLayer.entries) rule.onNodeWithTag("ota-layer-${name.name}").assertHeightIsAtLeast(48.dp)
@@ -193,23 +194,22 @@ class OttomanLatinLayerTest {
     rule.onNodeWithTag("ota-layer-MODERN").performClick()
     assertEquals(OtaLayer.MODERN, layer)
     // ... and a page already read shows another layer within 100 ms: nothing is read again, the
-    // pane only draws the other text. Timed from the state change to the drawn frame.
-    rule.runOnIdle { layer = OtaLayer.LATN }
-    rule.onNodeWithTag("pane-latin-${id()}", useUnmergedTree = true).assertIsDisplayed()
-    // The test clock drives the frame, so the time is the pane's own work, not the test's
-    // idle polling.
+    // pane only draws the other text. Each switch is timed from the state change to the drawn
+    // frame on the test clock; the median of several switches is the switch time, so one frame
+    // the emulator's host delays does not stand for the pane's own work.
+    val times = ArrayList<Long>()
     rule.mainClock.autoAdvance = false
-    val start = SystemClock.elapsedRealtime()
-    rule.runOnUiThread { layer = OtaLayer.MODERN }
-    rule.mainClock.advanceTimeByFrame()
-    val took = SystemClock.elapsedRealtime() - start
+    for (target in listOf(OtaLayer.LATN, OtaLayer.MODERN, OtaLayer.LATN, OtaLayer.MODERN, OtaLayer.LATN)) {
+      val start = SystemClock.elapsedRealtime()
+      rule.runOnUiThread { layer = target }
+      rule.mainClock.advanceTimeByFrame()
+      times += SystemClock.elapsedRealtime() - start
+    }
     rule.mainClock.autoAdvance = true
-    rule.onNodeWithTag("pane-modern-${id()}", useUnmergedTree = true).assertIsDisplayed()
-    // The target is 100 ms on a phone. A shared, loaded emulator measures 120–230 ms here, so the
-    // test only guards against a switch that reads the page again (seconds); the device check
-    // carries the 100 ms target.
-    Log.i("OttomanLatinLayerTest", "layer switch took $took ms")
-    assertTrue("layer switch took $took ms", took <= SWITCH_LIMIT_MS)
+    rule.onNodeWithTag("pane-latin-${id()}", useUnmergedTree = true).assertIsDisplayed()
+    val median = times.sorted()[times.size / 2]
+    Log.i("OttomanLatinLayerTest", "layer switch times $times ms, median $median ms")
+    assertTrue("layer switch median $median ms ($times)", median <= SWITCH_LIMIT_MS)
 
     rule.onNodeWithTag("ota-layer-ORIG").performClick()
     rule.onAllNodesWithTag("pane-latin-${id()}", useUnmergedTree = true).assertCountEquals(0)
@@ -231,7 +231,7 @@ class OttomanLatinLayerTest {
   }
 
   @Test
-  fun longPressSavesEverywhereAndUpdatesOtherPage() {
+  fun tapOpensReadingSheetThatSavesEverywhereOrHere() {
     val saved = ArrayList<List<Any>>()
     show(ready(), OttomanReadingActions(onSaveReading = { id, token, text, everywhere -> saved += listOf(id, token, text, everywhere) }))
     // "kitâb" starts at character 3.
@@ -285,7 +285,81 @@ class OttomanLatinLayerTest {
     assertEquals(listOf(id()), notQuote)
   }
 
+  @Test
+  fun packDeletedWhileOpenFallsBackToPackCard() {
+    var state by mutableStateOf<PaneState>(ready(lexicon = LexiconState.INSTALLED))
+    rule.setContent {
+      MaterialTheme {
+        TranslationPane(
+          state = state,
+          panePage = 0,
+          readerPage = 0,
+          pageCount = 1,
+          selectedId = null,
+          onSelect = {},
+          onShowPage = {},
+          onSync = {},
+          onRetry = {},
+          onDownloadPack = {},
+          onDownloadOcrPack = {},
+          onDownloadQualityPack = {},
+          onChooseLanguage = {},
+          pairs = true,
+          otaLayer = layer,
+          otaActions = OttomanReadingActions(onSelectLayer = { layer = it }),
+        )
+      }
+    }
+    rule.onAllNodesWithTag("ota-pack-card-text", useUnmergedTree = true).assertCountEquals(0)
+
+    // The pack is deleted while the book is open: the page is read again by the rules.
+    rule.runOnIdle { state = ready(lexicon = LexiconState.MISSING, released = false) }
+
+    rule.onNodeWithTag("ota-pack-pending", useUnmergedTree = true).assertIsDisplayed()
+    rule.onNodeWithTag("pane-latin-${id()}", useUnmergedTree = true).assertIsDisplayed()
+    // The original layer goes on working without the pack.
+    rule.onNodeWithTag("ota-layer-ORIG").performClick()
+    rule.onNodeWithTag("pane-source-${id()}", useUnmergedTree = true).assertIsDisplayed()
+    rule.onAllNodesWithTag("ota-pack-pending", useUnmergedTree = true).assertCountEquals(0)
+  }
+
+  @Test
+  fun rulesOnlyEngineReadsThePageWithoutAPack() {
+    // The native engine of the APK, without a lexicon pack: the built-in list reads the common
+    // words, so "بو" is "Bu" and no word comes back empty.
+    val engine = OtaEngine.rulesOnly()
+    val sentence = engine.sentence("بو کتاب و اولمق", emptyList(), emptyList(), false)
+    val words = sentence.tokens.filter { it.source != OtaSource.PUNCT }
+    assertEquals(listOf("Bu", "ve", "olmak"), listOf(words[0], words[2], words[3]).map { it.latin[it.chosen.toInt()].text })
+    assertTrue(words.all { it.latin.isNotEmpty() })
+    assertEquals("", engine.lexiconVersion())
+
+    val page = PageText(0, PageOrigin.OCR, listOf(line("بو کتاب و اولمق.")), emptyList())
+    val window = listOf(page)
+    val segments =
+      Segmenter.paneSegments(window, 0, Locale.forLanguageTag("ota"), keepSources = true).map { segment ->
+        val view = OttomanSegmentView.of(segment, window, QuoteKind.NONE)
+        val read = engine.sentence(segment.text, emptyList(), emptyList(), false)
+        PaneSegment(segment.id, segment.text, null, segment.paragraphIndex, segment.pageSpans, ota = view.copy(layers = read))
+      }
+    show(
+      PaneState.Ready(
+        0,
+        segments,
+        translating = false,
+        ocrQualityLow = false,
+        ota = OtaPageInfo(recognized = false, checkWords = 0, gateRejected = false, lexicon = LexiconState.MISSING),
+      ),
+    )
+    val tag = "pane-latin-${segments.single().id}"
+    val text =
+      rule.onNodeWithTag(tag, useUnmergedTree = true).fetchSemanticsNode().config.getOrNull(SemanticsProperties.Text)?.joinToString("") {
+        it.text
+      }
+    assertTrue(text, text.orEmpty().startsWith("Bu "))
+  }
+
   private companion object {
-    const val SWITCH_LIMIT_MS = 500L
+    const val SWITCH_LIMIT_MS = 100L
   }
 }

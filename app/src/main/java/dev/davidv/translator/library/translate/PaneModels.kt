@@ -60,6 +60,7 @@ data class OtaPageInfo(
   val lexicon: LexiconState = LexiconState.INSTALLED,
   val lexiconReleased: Boolean = false,
   val guessWords: Int = 0,
+  val unmatchedFixes: Int = 0,
 )
 
 /** A note of the Latin layer the screen announces once. */

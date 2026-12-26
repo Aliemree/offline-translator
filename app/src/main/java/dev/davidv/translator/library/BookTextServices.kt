@@ -10,7 +10,9 @@ import dev.davidv.translator.library.data.PageTextDao
 import dev.davidv.translator.library.data.SegmentTranslationDao
 import dev.davidv.translator.library.ottoman.OttomanDetector
 import dev.davidv.translator.library.ottoman.OttomanPageReader
+import dev.davidv.translator.library.ottoman.OttomanPipelineText
 import dev.davidv.translator.library.ottoman.OttomanPrintedRecognizer
+import dev.davidv.translator.library.ottoman.bookPagePipeline
 import dev.davidv.translator.library.pdf.DocumentKeeper
 import dev.davidv.translator.library.pdf.DocumentUnavailableException
 import dev.davidv.translator.library.pdf.PdfDocumentHandle
@@ -66,7 +68,8 @@ import java.util.concurrent.CopyOnWriteArrayList
  *
  * With [ottomanRecognizer] and [ottomanImageDir], pages of books in Ottoman Turkish go through the
  * text-layer gate and the Ottoman recognizer (see [PageTextSource]); the book's trust choice is
- * read from its settings.
+ * read from its settings. With [ottomanText] such a book's pipeline gives the sentences in the
+ * book's Ottoman layer instead of translations and never touches the translation cache.
  */
 class BookTextServices(
   private val library: LibraryRepository,
@@ -84,6 +87,7 @@ class BookTextServices(
   private val ottomanRecognizer: PageRecognizer? = null,
   private val ottomanImageDir: File? = null,
   private val newCancelToken: () -> CancelToken = { CancelToken() },
+  private val ottomanText: OttomanPipelineText? = null,
 ) {
   val documents = SharedDocuments(library::open)
 
@@ -394,11 +398,13 @@ class BookTextServices(
   private suspend fun pipeline(bookId: String): PagePipeline {
     val source = pageTextSource(bookId)
     val repository = translationRepository(bookId)
-    return PagePipeline(
+    return bookPagePipeline(
+      bookId = bookId,
       pageCount = source.pageCount,
       pageText = source::pageText,
-      cachedTranslations = { segments, language -> repository.cached(bookId, segments, language) },
-      translations = { segments, language, priority -> repository.translations(bookId, segments, language, priority) },
+      cached = { segments, language -> repository.cached(bookId, segments, language) },
+      translate = { segments, language, priority -> repository.translations(bookId, segments, language, priority) },
+      ottoman = ottomanText,
     )
   }
 

@@ -1,6 +1,5 @@
 package dev.davidv.translator.library.ottoman.ui
 
-import android.util.Log
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -18,6 +17,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -30,18 +30,13 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
-import dev.davidv.translator.PackDigests
-import dev.davidv.translator.PackDownloader
 import dev.davidv.translator.R
 import dev.davidv.translator.TranslatorApplication
+import dev.davidv.translator.library.ottoman.LexiconFailure
 import dev.davidv.translator.library.ottoman.LexiconState
 import dev.davidv.translator.library.ottoman.OttomanPacks
 import dev.davidv.translator.ui.screens.formatMegabytes
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
 /**
  * The Ottoman dictionary row of the language manager's "OkumaHane packs": what the pack does, its
@@ -183,58 +178,39 @@ fun OttomanLexiconSection(
 }
 
 /**
- * [OttomanLexiconSection] bound to the app: the pack's state read off the main thread, a download
- * through the pack downloader (checked against the app's digest table) and a delete; both tell
- * open readers through [TranslatorApplication.ottomanLexiconChanges].
+ * [OttomanLexiconSection] bound to the app's [TranslatorApplication.ottomanLexiconDownloads]: the
+ * pack's state read off the main thread (a damaged pack is removed and named), a download that runs
+ * in the app's scope and goes on when this screen is left, and a delete; each tells open readers.
  */
 @Composable
 fun OttomanLexiconPackSection(modifier: Modifier = Modifier) {
   val context = LocalContext.current
   val app = context.applicationContext as TranslatorApplication
+  val downloads = app.ottomanLexiconDownloads
   val scope = rememberCoroutineScope()
+  val download by downloads.state.collectAsState()
   var state by remember { mutableStateOf<LexiconState?>(null) }
-  var progress by remember { mutableStateOf<Float?>(null) }
-  var error by remember { mutableStateOf<String?>(null) }
-  var job by remember { mutableStateOf<Job?>(null) }
-  var version by remember { mutableStateOf(0) }
-  LaunchedEffect(version) { state = withContext(Dispatchers.IO) { OttomanPacks.lexiconState(app.filesDir) } }
+  // The state is read again whenever a download starts or ends.
+  LaunchedEffect(download.progress == null, download.failure) { state = downloads.check() }
   val known = state ?: return
-  val downloader = remember { PackDownloader { PackDigests.load(context.assets) } }
   OttomanLexiconSection(
     state = known,
     released = OttomanPacks.lexiconReleased(),
     sizeBytes = OttomanPacks.LEX_SIZE_BYTES,
-    progress = progress,
-    error = error,
-    onDownload = {
-      error = null
-      progress = 0f
-      job =
-        scope.launch {
-          var done = 0L
-          try {
-            OttomanPacks.downloadLexicon(downloader::downloadFile, app.filesDir, { delta ->
-              done += delta
-              progress = (done.toFloat() / OttomanPacks.LEX_SIZE_BYTES).coerceIn(0f, 1f)
-            })
-          } catch (e: CancellationException) {
-            throw e
-          } catch (e: Exception) {
-            Log.w("OttomanLexicon", "Lexicon download failed", e)
-            error = e.message ?: e.javaClass.simpleName
-          } finally {
-            progress = null
-            app.ottomanLexiconChanges.changed()
-            version++
-          }
-        }
-    },
-    onCancel = { job?.cancel() },
+    progress = download.progress,
+    error =
+      when (download.failure) {
+        LexiconFailure.CORRUPT -> stringResource(R.string.ota_pack_corrupt)
+        LexiconFailure.UNSUPPORTED -> stringResource(R.string.ota_pack_unsupported)
+        LexiconFailure.DOWNLOAD -> stringResource(R.string.pane_pack_failed)
+        null -> null
+      },
+    onDownload = downloads::start,
+    onCancel = downloads::cancel,
     onDelete = {
       scope.launch {
-        withContext(Dispatchers.IO) { OttomanPacks.deleteLexicon(app.filesDir) }
-        app.ottomanLexiconChanges.changed()
-        version++
+        downloads.delete()
+        state = downloads.check()
       }
     },
     modifier = modifier,

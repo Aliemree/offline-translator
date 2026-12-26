@@ -91,6 +91,7 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.intl.LocaleList
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextDirection
@@ -764,6 +765,12 @@ private fun OttomanPageNotes(
         }
       }
     }
+    if (ota.unmatchedFixes > 0) {
+      Banner(
+        stringResource(R.string.ota_fixes_unmatched, ota.unmatchedFixes),
+        Modifier.testTag("pane-ota-fixes-unmatched"),
+      )
+    }
     if (ota.recognized) {
       // A page without a Latin layer has no reading guesses; only the marked words are counted.
       OttomanPageSummary(
@@ -1097,7 +1104,8 @@ private fun SegmentRow(
           Text(
             layers.modern,
             color = content,
-            style = MaterialTheme.typography.bodyLarge.copy(textDirection = TextDirection.Ltr),
+            // Turkish text: TalkBack and hyphenation use Turkish whatever the app's language.
+            style = MaterialTheme.typography.bodyLarge.copy(textDirection = TextDirection.Ltr, localeList = LocaleList("tr")),
             modifier = Modifier.fillMaxWidth().testTag("pane-modern-${segment.id}"),
           )
         }

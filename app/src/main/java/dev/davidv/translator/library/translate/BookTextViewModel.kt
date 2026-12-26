@@ -743,7 +743,7 @@ class BookTextViewModel(
           plain.mapIndexed { i, s -> s.ota?.let { view -> s.copy(ota = view.copy(layers = layers.sentences.getOrNull(i))) } ?: s }
         }
       otaPrepared[page] = segments to prepared.window
-      val info = otaPageInfo(pageText, ottoman).withLexicon(ottoman)
+      val info = otaPageInfo(pageText, ottoman).withLexicon(page, ottoman)
       finish(page, PaneState.Ready(page, ottoman, translating = false, ocrQualityLow = false, textDamaged = damaged, ota = info))
       return true
     }
@@ -792,11 +792,22 @@ class BookTextViewModel(
     }
   }
 
-  /** [OtaPageInfo] with the lexicon pack's state and the number of guessed words in [shown]. */
-  private suspend fun OtaPageInfo.withLexicon(shown: List<PaneSegment>): OtaPageInfo {
+  /**
+   * [OtaPageInfo] with the lexicon pack's state, the number of guessed words in [shown] and the
+   * number of the user's original-text corrections of [pageIndex] that no longer fit its text.
+   */
+  private suspend fun OtaPageInfo.withLexicon(
+    pageIndex: Int,
+    shown: List<PaneSegment>,
+  ): OtaPageInfo {
     val pane = ottoman ?: return this
     val guesses = shown.sumOf { s -> s.ota?.layers?.tokens?.count { it.level == OtaLevel.GUESS } ?: 0 }
-    return copy(lexicon = pane.lexiconState(), lexiconReleased = pane.lexiconReleased, guessWords = guesses)
+    return copy(
+      lexicon = pane.lexiconState(),
+      lexiconReleased = pane.lexiconReleased,
+      guessWords = guesses,
+      unmatchedFixes = pane.unmatchedFixes(pageIndex),
+    )
   }
 
   /** Pane sentences of an Ottoman page; a sentence without Arabic script (a Latin preface) has no Ottoman original. */

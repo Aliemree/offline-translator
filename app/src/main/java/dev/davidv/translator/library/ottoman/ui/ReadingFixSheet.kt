@@ -17,6 +17,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
@@ -113,6 +114,8 @@ fun ReadingFixSheet(
         onValueChange = { text = it },
         singleLine = true,
         label = { Text(stringResource(R.string.ota_fix_reading)) },
+        // The reading is Turkish: TalkBack uses Turkish whatever the app's language.
+        textStyle = LocalTextStyle.current.copy(localeList = LocaleList("tr")),
         keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.None, autoCorrectEnabled = false),
         modifier = Modifier.fillMaxWidth().testTag("ota-fix-field"),
       )

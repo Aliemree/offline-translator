@@ -22,6 +22,7 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.intl.LocaleList
 import androidx.compose.ui.text.style.BaselineShift
 import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.unit.dp
@@ -137,6 +138,9 @@ fun OttomanLatinText(
     remember(shown, badgeText) {
       buildAnnotatedString {
         append(shown.text)
+        // The reading is Turkish: TalkBack, line breaking and hyphenation use Turkish whatever the
+        // app's language (LocaleSpan in the accessibility text).
+        addStyle(SpanStyle(localeList = TURKISH), 0, shown.text.length)
         for (word in shown.words) {
           addLink(LinkAnnotation.Clickable("ota-word-${word.token}") { wordAction(word.token) }, word.start, word.end)
           word.symbolAt?.let {
@@ -149,7 +153,7 @@ fun OttomanLatinText(
   Text(
     annotated,
     color = color,
-    style = MaterialTheme.typography.bodyLarge.copy(textDirection = TextDirection.Ltr),
+    style = MaterialTheme.typography.bodyLarge.copy(textDirection = TextDirection.Ltr, localeList = TURKISH),
     onTextLayout = { layout = it },
     modifier =
       modifier
@@ -184,3 +188,5 @@ fun OttomanLatinText(
         }.semantics { contentDescription = spoken },
   )
 }
+
+private val TURKISH = LocaleList("tr")

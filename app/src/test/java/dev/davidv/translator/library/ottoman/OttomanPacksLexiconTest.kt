@@ -1,12 +1,21 @@
 package dev.davidv.translator.library.ottoman
 
+import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import dev.davidv.translator.R
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
+import org.junit.Assume.assumeTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -15,6 +24,7 @@ import org.robolectric.annotation.Config
 import java.io.File
 import java.io.IOException
 import java.security.MessageDigest
+import java.util.Locale
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
@@ -31,6 +41,7 @@ class OttomanPacksLexiconTest {
     files: Map<String, ByteArray>,
     manifestFiles: Map<String, ByteArray> = files,
     format: String = "1.0",
+    folder: String = "",
   ): ByteArray {
     val list =
       manifestFiles.entries.joinToString(
@@ -39,10 +50,10 @@ class OttomanPacksLexiconTest {
     val manifest = "{\"formatVersion\":\"$format\",\"version\":\"t1\",\"files\":{$list}}"
     val out = java.io.ByteArrayOutputStream()
     ZipOutputStream(out).use { zip ->
-      zip.putNextEntry(ZipEntry("manifest.json"))
+      zip.putNextEntry(ZipEntry("${folder}manifest.json"))
       zip.write(manifest.toByteArray())
       for ((name, bytes) in files) {
-        zip.putNextEntry(ZipEntry(name))
+        zip.putNextEntry(ZipEntry("$folder$name"))
         zip.write(bytes)
       }
     }
@@ -52,11 +63,11 @@ class OttomanPacksLexiconTest {
   private val files = mapOf("records.bin" to byteArrayOf(1, 2, 3), "suffixes.tsv" to "a\tb\n".toByteArray())
 
   @Test
-  fun downloadVerifiesZipDigestThenManifest() =
+  fun downloaderFailureInstallsNothingThenManifestIsChecked() =
     runTest {
       val base = tmp.newFolder()
       val calls = ArrayList<String>()
-      // The downloader refuses a zip whose digest is not in the table: nothing is installed.
+      // The downloader (which checks the zip against the digest table) fails: nothing is installed.
       try {
         OttomanPacks.downloadLexicon({ url, _, _, _ ->
           calls.add(url)
@@ -143,4 +154,125 @@ class OttomanPacksLexiconTest {
         assertFalse(called)
       }
     }
+
+  @Test
+  fun releaseZipWithItsPackFolderInstalls() =
+    runTest {
+      // ota_lex_build writes every entry under the pack folder (ota_lex_v1/manifest.json, …).
+      val base = tmp.newFolder()
+      val zip = packZip(files, folder = "ota_lex_v1/")
+      OttomanPacks.downloadLexicon({ _, target, _, _ ->
+        target.parentFile!!.mkdirs()
+        target.writeBytes(zip)
+      }, base, {}, released = true)
+
+      val dir = OttomanPacks.lexiconDir(base)!!
+      assertEquals(LexiconState.INSTALLED, OttomanPacks.lexiconState(base))
+      assertTrue(File(dir, "records.bin").isFile)
+      assertFalse(File(dir, "ota_lex_v1").exists())
+    }
+
+  @Test
+  fun builtReleaseZipInstalls() =
+    runTest {
+      // The zip ota_lex_build made for release, when given (local check; not in the repository).
+      val path = System.getenv("OKUMAHANE_OTA_LEX_ZIP")
+      assumeTrue(path != null && File(path).isFile)
+      val base = tmp.newFolder()
+      OttomanPacks.downloadLexicon({ _, target, _, _ ->
+        target.parentFile!!.mkdirs()
+        File(path!!).copyTo(target, overwrite = true)
+      }, base, {}, released = true)
+
+      assertEquals(LexiconState.INSTALLED, OttomanPacks.lexiconState(base))
+    }
+
+  @Test
+  fun manifestFieldsOfTheWrongTypeAreCorrupt() {
+    val dir = OttomanPacks.packDir(tmp.newFolder(), OttomanPacks.LEX_PACK_ID)
+    dir.mkdirs()
+    File(dir, "records.bin").writeBytes(byteArrayOf(1, 2, 3))
+    val good = "{\"size\":3,\"sha256\":\"${sha(byteArrayOf(1, 2, 3))}\"}"
+    for (manifest in listOf(
+      "{\"formatVersion\":{},\"files\":{\"records.bin\":$good}}",
+      "{\"formatVersion\":[1],\"files\":{\"records.bin\":$good}}",
+      "{\"formatVersion\":\"1.0\",\"files\":{\"records.bin\":{\"size\":[],\"sha256\":\"00\"}}}",
+      "{\"formatVersion\":\"1.0\",\"files\":{\"records.bin\":{\"size\":3,\"sha256\":{}}}}",
+      "{\"formatVersion\":\"1.0\",\"files\":[]}",
+      "[]",
+      "\"text\"",
+    )) {
+      File(dir, "manifest.json").writeText(manifest)
+      assertEquals(manifest, LexiconState.CORRUPT, OttomanLexiconPack.state(dir))
+    }
+  }
+
+  @Test
+  fun damagedPackFoundByTheManagerIsRemovedAndNamed() =
+    runTest {
+      val base = tmp.newFolder()
+      val dir = OttomanPacks.packDir(base, OttomanPacks.LEX_PACK_ID)
+      dir.mkdirs()
+      File(dir, "records.bin").writeBytes(byteArrayOf(1, 2, 3))
+      File(dir, "manifest.json").writeText(
+        "{\"formatVersion\":\"1.0\",\"files\":{\"records.bin\":{\"size\":3,\"sha256\":\"${sha(byteArrayOf(1, 2, 4))}\"}}}",
+      )
+      val lexicon = OttomanLexicon(base, "?")
+      val downloads =
+        OttomanLexiconDownloads(
+          this,
+          base,
+          { _, _, _, _ -> },
+          OttomanLexiconChanges(lexicon),
+          ioDispatcher = UnconfinedTestDispatcher(testScheduler),
+        )
+
+      assertEquals(LexiconState.MISSING, downloads.check())
+
+      assertFalse(dir.exists())
+      assertEquals(LexiconFailure.CORRUPT, downloads.state.value.failure)
+    }
+
+  @Test
+  fun downloadFailuresAreNamedNotShownRaw() =
+    runTest {
+      val base = tmp.newFolder()
+      val changes = OttomanLexiconChanges(OttomanLexicon(base, "?"))
+      val io = UnconfinedTestDispatcher(testScheduler)
+      // What the downloader leaves at the target: nothing (it throws), a newer format, or a zip
+      // whose manifest does not match its files.
+      val zips = listOf(null to LexiconFailure.DOWNLOAD, packZip(files, format = "2.0") to LexiconFailure.UNSUPPORTED)
+      val mismatch = packZip(files, manifestFiles = files + ("records.bin" to byteArrayOf(9)))
+      val cases =
+        (zips + (mismatch to LexiconFailure.CORRUPT)).map { (zip, failure) ->
+          val download: suspend (String, File, Long, (Long) -> Unit) -> Unit = { _, target, _, _ ->
+            if (zip == null) throw IOException("digest mismatch")
+            target.parentFile!!.mkdirs()
+            target.writeBytes(zip)
+          }
+          download to failure
+        }
+      for ((download, failure) in cases) {
+        val downloads = OttomanLexiconDownloads(this, base, download, changes, released = { true }, ioDispatcher = io)
+        downloads.start()
+        advanceUntilIdle()
+        // Unpacking runs on the real IO dispatcher.
+        withContext(Dispatchers.Default) { withTimeout(10_000) { while (downloads.state.value.progress != null) delay(10) } }
+        assertEquals(LexiconDownload(failure = failure), downloads.state.value)
+      }
+    }
+
+  @Test
+  fun lexiconTextNamesOnlyThePackSources() {
+    // The v1 pack's LICENSES/SOURCES.txt lists Turkish Wiktionary and OkumaHane's own closed-class
+    // list and suffix table as word sources; Redhouse, Kâmûs and Ottoman2Turkish are not in it.
+    val app = ApplicationProvider.getApplicationContext<android.content.Context>()
+    for ((locale, wiktionary) in listOf(Locale.ENGLISH to "Wiktionary", Locale.forLanguageTag("tr") to "Vikisözlük")) {
+      val config = android.content.res.Configuration(app.resources.configuration).apply { setLocale(locale) }
+      val body = app.createConfigurationContext(config).getString(R.string.ota_lexicon_body)
+      assertTrue(body, body.contains(wiktionary))
+      assertTrue(body, body.contains("OkumaHane"))
+      for (absent in listOf("Redhouse", "Kâmûs", "Kamus", "Ottoman2Turkish")) assertFalse(body, body.contains(absent))
+    }
+  }
 }

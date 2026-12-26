@@ -66,6 +66,16 @@ object OttomanLexiconPack {
    * @throws LexiconPackException when it does not.
    */
   fun verify(dir: File) {
+    try {
+      verifyFiles(dir)
+    } catch (e: IllegalArgumentException) {
+      // A manifest field of the wrong JSON type (an object where a number belongs) is a damaged
+      // pack, not a crash; kotlinx.serialization reports both as IllegalArgumentException.
+      throw corrupt("manifest.json has a field of the wrong type")
+    }
+  }
+
+  private fun verifyFiles(dir: File) {
     val manifestFile = File(dir, MANIFEST)
     if (!manifestFile.isFile || manifestFile.length() > MAX_MANIFEST_BYTES) throw corrupt("manifest.json is missing")
     val manifest =
@@ -93,7 +103,7 @@ object OttomanLexiconPack {
 
   /**
    * Unpacks [zip] into [target], replacing what is there, after its manifest checks out in a
-   * staging folder. On any failure [target] is left as it was and the staging folder is removed.
+   * staging folder. The zip may hold the pack's files at its top or inside one folder. On any failure [target] is left as it was and the staging folder is removed.
    */
   suspend fun install(
     zip: File,
@@ -103,18 +113,31 @@ object OttomanLexiconPack {
     staging.deleteRecursively()
     try {
       unzip(zip, staging)
-      verify(staging)
+      val root = packRoot(staging)
+      verify(root)
       val old = File(target.parentFile, "${target.name}.old")
       old.deleteRecursively()
       if (target.exists() && !target.renameTo(old)) throw IOException("$target could not be moved aside")
-      if (!staging.renameTo(target)) {
+      if (!root.renameTo(target)) {
         old.renameTo(target)
-        throw IOException("$staging could not be moved into place")
+        throw IOException("$root could not be moved into place")
       }
       old.deleteRecursively()
     } finally {
       staging.deleteRecursively()
     }
+  }
+
+  /**
+   * The folder of an unpacked pack that holds its manifest: [dir] itself, or the one folder the zip
+   * put everything in (the release zip keeps the pack folder `ota_lex_v1/`).
+   */
+  private fun packRoot(dir: File): File {
+    if (File(dir, MANIFEST).isFile) return dir
+    val children = dir.listFiles().orEmpty()
+    val only = children.singleOrNull()
+    if (only != null && only.isDirectory && File(only, MANIFEST).isFile) return only
+    throw corrupt("manifest.json is missing")
   }
 
   private suspend fun unzip(

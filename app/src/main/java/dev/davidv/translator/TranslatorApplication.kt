@@ -53,12 +53,15 @@ import dev.davidv.translator.library.narration.NarrationSynth
 import dev.davidv.translator.library.narration.audio.AudioSinkFactory
 import dev.davidv.translator.library.narration.audio.AudioTrackSink
 import dev.davidv.translator.library.ottoman.AppLanguages
+import dev.davidv.translator.library.ottoman.OtaLayer
 import dev.davidv.translator.library.ottoman.OttomanDetector
 import dev.davidv.translator.library.ottoman.OttomanFixes
 import dev.davidv.translator.library.ottoman.OttomanLayers
 import dev.davidv.translator.library.ottoman.OttomanLexicon
 import dev.davidv.translator.library.ottoman.OttomanLexiconChanges
+import dev.davidv.translator.library.ottoman.OttomanLexiconDownloads
 import dev.davidv.translator.library.ottoman.OttomanPacks
+import dev.davidv.translator.library.ottoman.OttomanPipelineText
 import dev.davidv.translator.library.ottoman.OttomanPrintedRecognizer
 import dev.davidv.translator.library.pdf.AndroidPdfOpener
 import dev.davidv.translator.library.pdf.nativeDocumentTitle
@@ -99,6 +102,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import uniffi.bindings.OtaOcrModels
 import uniffi.bindings.WordList
+import uniffi.bindings.classifySentence
 import uniffi.bindings.detectOttoman
 import java.io.File
 
@@ -317,6 +321,12 @@ class TranslatorApplication :
   /** Signals that the lexicon pack was installed or removed; open panes read their pages again. */
   val ottomanLexiconChanges: OttomanLexiconChanges by lazy { OttomanLexiconChanges(ottomanLexicon) }
 
+  /** Downloads of the Ottoman lexicon pack, run in [appScope] so leaving the language manager keeps them going. */
+  val ottomanLexiconDownloads: OttomanLexiconDownloads by lazy {
+    val downloader = PackDownloader { PackDigests.load(assets) }
+    OttomanLexiconDownloads(appScope, filesDir, downloader::downloadFile, ottomanLexiconChanges)
+  }
+
   /** The user's corrections of Ottoman readings. */
   val ottomanFixes: OttomanFixes by lazy {
     val database = OkumaHaneDatabase.get(this)
@@ -358,9 +368,10 @@ class TranslatorApplication :
   override fun onTrimMemory(level: Int) {
     super.onTrimMemory(level)
     if (servicesInitialized) engineGovernor.onTrimMemory(level)
-    // The Latin layer is made again from the page text when a page is shown next.
-    if (servicesInitialized && level >= TRIM_MEMORY_RUNNING_LOW) ottomanLayers.trim()
     val runningShort = level == TRIM_MEMORY_RUNNING_LOW || level == TRIM_MEMORY_RUNNING_CRITICAL
+    // The Latin layer is made again from the page text when a page is shown next; like the word
+    // list it is kept while the screen is only hidden.
+    if (servicesInitialized && (runningShort || level >= TRIM_MEMORY_BACKGROUND)) ottomanLayers.trim()
     if (runningShort || level >= TRIM_MEMORY_BACKGROUND) turkishWordList.release()
   }
 
@@ -512,6 +523,13 @@ class TranslatorApplication :
         ottomanRecognizer = ottomanRecognizer,
         // Page images for the Ottoman recognizer live with the other scratch files, so a leftover is swept.
         ottomanImageDir = File(cacheDir, "okumahane-tmp"),
+        ottomanText =
+          OttomanPipelineText(
+            layers = ottomanLayers,
+            fixes = ottomanFixes,
+            layerOf = { bookId -> OtaLayer.of(database.bookSettingsDao().get(bookId)?.otaLayer) },
+            quoteKind = { text -> classifySentence(text) },
+          ),
       )
     val session =
       NarrationSession(

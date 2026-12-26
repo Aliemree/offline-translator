@@ -35,6 +35,9 @@ interface OttomanPane {
     window: List<PageText>,
   )
 
+  /** How many of the user's original-text corrections of [pageIndex] no longer fit its text. */
+  fun unmatchedFixes(pageIndex: Int): Int
+
   /** The lexicon pack's state, read off the main thread. */
   suspend fun lexiconState(): LexiconState
 
@@ -88,6 +91,8 @@ class BookOttomanPane(
     segment: Segment,
     window: List<PageText>,
   ) = fixes.setQuoteOff(bookId, segment, window)
+
+  override fun unmatchedFixes(pageIndex: Int): Int = fixes.unmatched(bookId, pageIndex)
 
   override suspend fun lexiconState(): LexiconState = withContext(Dispatchers.IO) { lexicon.state() }
 

@@ -9,6 +9,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import uniffi.bindings.OcrWordSpan
 import uniffi.bindings.OtaSentence
+import uniffi.bindings.QuoteKind
 import uniffi.bindings.TokenOverride
 import uniffi.bindings.UserLexEntry
 
@@ -54,9 +55,13 @@ class OttomanLayers(
   private val fixes: OttomanFixes,
   private val dispatcher: CoroutineDispatcher = Dispatchers.Default,
 ) {
+  // A page's text revision is its sentences' ids and text plus the recognizer's word marks and the
+  // quotation class of each sentence: a new recognition with the same letters but other word
+  // levels draws other marks.
   private data class Key(
     val bookId: String,
     val sentences: List<Pair<String, String>>,
+    val marks: List<Pair<List<OtaWordMark>, QuoteKind>?>,
     val lexiconVersion: String,
     val fixVersion: Long,
   )
@@ -72,6 +77,8 @@ class OttomanLayers(
   /**
    * The layers of [segments], cut from [window]; [views] holds each sentence's Ottoman original
    * (null for a sentence without one, which gets no reading). Null when the engine cannot run.
+   * Everything runs on [dispatcher]: opening the engine reads the lexicon pack, and handing it the
+   * user lexicon rebuilds a native map.
    */
   suspend fun sentences(
     bookId: String,
@@ -80,18 +87,28 @@ class OttomanLayers(
     window: List<PageText>,
   ): OtaPageLayers? {
     require(views.size == segments.size) { "views do not match the sentences" }
-    val engine = engine() ?: return null
-    val version = fixes.version
-    val key = Key(bookId, segments.map { it.id to it.text }, engine.lexiconVersion, version)
-    synchronized(cache) { cache[key] }?.let { return it }
-    val stale = synchronized(cache) { userLexiconOf.let { it == null || it.first !== engine || it.second != version } }
-    if (stale) {
-      engine.setUserLexicon(fixes.userEntries())
-      synchronized(cache) { userLexiconOf = engine to version }
-    }
-    val pageFixes = fixes.forPages(bookId, segments.flatMap { it.pageSpans.map { span -> span.pageIndex } } + segments.map { it.pageIndex })
-    val sentences =
-      withContext(dispatcher) {
+    return withContext(dispatcher) {
+      val engine = engine() ?: return@withContext null
+      val version = fixes.version
+      val marks = views.map { view -> view?.let { it.originalMarks to it.quote } }
+      val key = Key(bookId, segments.map { it.id to it.text }, marks, engine.lexiconVersion, version)
+      synchronized(cache) { cache[key] }?.let { return@withContext it }
+      val stale = synchronized(cache) { userLexiconOf.let { it == null || it.first !== engine || it.second != version } }
+      if (stale) {
+        engine.setUserLexicon(fixes.userEntries())
+        synchronized(cache) { userLexiconOf = engine to version }
+      }
+      val pageFixes =
+        fixes.forPages(
+          bookId,
+          segments.flatMap {
+            it.pageSpans.map {
+                span ->
+              span.pageIndex
+            }
+          } + segments.map { it.pageIndex },
+        )
+      val sentences =
         segments.mapIndexed { i, segment ->
           val view = views[i] ?: return@mapIndexed null
           val ocr = view.originalMarks.map { OcrWordSpan(it.start.toUInt(), it.end.toUInt(), it.level) }
@@ -100,10 +117,10 @@ class OttomanLayers(
           val overrides = pageFixes.overrides(segment, window, plain)
           if (overrides.isEmpty()) plain else engine.sentence(segment.text, ocr, overrides, quoteOff)
         }
-      }
-    val layers = OtaPageLayers(sentences, lexiconMissing = engine.lexiconVersion.isEmpty())
-    synchronized(cache) { cache[key] = layers }
-    return layers
+      val layers = OtaPageLayers(sentences, lexiconMissing = engine.lexiconVersion.isEmpty())
+      synchronized(cache) { cache[key] = layers }
+      layers
+    }
   }
 
   /**
