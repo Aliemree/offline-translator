@@ -80,6 +80,22 @@ pub fn ocr_page_lines(
     Ok(to_ocr_lines(lines))
 }
 
+/// Loads the engines [`recognize_lines`] reads a page with, so a model that
+/// cannot load is reported apart from a failure while a page is read. The
+/// engines stay cached, so the read that follows reuses them. With
+/// `latin_v5` only the Latin v5 engine is needed: the catalog engine that
+/// routes other scripts beside it is optional there.
+pub(crate) fn load_engines(
+    catalog: &CatalogHandle,
+    latin_v5: Option<&LatinV5Models>,
+) -> Result<(), CatalogError> {
+    let threads = catalog.session().cpu_topology().performance_cores();
+    match latin_v5 {
+        Some(models) => latin_v5_engine(models.clone(), threads).map(drop),
+        None => catalog_engine(catalog, threads).map(drop),
+    }
+}
+
 /// Detects and recognises the text lines of one page image in a single pass,
 /// with the recognizer script used for each line (1:1 with the lines).
 ///

@@ -85,8 +85,14 @@ pub enum ScanError {
     Io { reason: String },
     #[error("invalid input: {reason}")]
     InvalidInput { reason: String },
+    /// A recognition model is missing or cannot be loaded; fetching its pack
+    /// again can fix it.
     #[error("model: {reason}")]
     Model { reason: String },
+    /// Loaded models failed while they read a page (for example memory ran
+    /// out); the pack is not the cause.
+    #[error("engine: {reason}")]
+    Engine { reason: String },
     #[error("pdf: {reason}")]
     Pdf { reason: String },
 }

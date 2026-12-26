@@ -25,7 +25,7 @@ use translator::{OrientedRect, PpocrScript, Rect};
 use translator_ocr::ppocr::{DewarpedStrip, PpocrProfile, StripChar};
 
 use super::pdf_writer::decode_processed;
-use super::recognize::scan_error;
+use super::recognize::load_error;
 use super::recognized::{RecognizedLine, RecognizedPage, RecognizedWord, TextDirection, WordLevel};
 use super::split::{StripChunk, split_strip_on_whitespace};
 use super::wordlist::{WordList, fold_circumflex, list_key};
@@ -144,7 +144,7 @@ pub fn recognize_handwriting_page(
     let threads = translator::cpu::read_cpu_topology()
         .map(|t| t.performance_cores())
         .unwrap_or_else(|_| std::thread::available_parallelism().unwrap_or(NonZeroUsize::MIN));
-    let engine = latin_v5_engine(models, threads).map_err(scan_error)?;
+    let engine = latin_v5_engine(models, threads).map_err(load_error)?;
     cancel.check()?;
     let decoded = decode_processed(Path::new(&processed_path))?;
     let (width, height) = (decoded.width(), decoded.height());
@@ -177,8 +177,10 @@ pub fn recognize_handwriting_page(
     })
 }
 
+/// A failure of the loaded engine while it reads the page (memory,
+/// inference); the models loaded, so the pack is not the cause.
 fn engine_failed() -> ScanError {
-    ScanError::Model {
+    ScanError::Engine {
         reason: "OCR failed".to_string(),
     }
 }

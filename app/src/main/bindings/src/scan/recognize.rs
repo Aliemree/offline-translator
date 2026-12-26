@@ -20,7 +20,7 @@ use super::recognized::{
     RecognizedLine, RecognizedPage, RecognizedWord, TextDirection, WordLevel, rtl_reorder,
 };
 use super::{CancelToken, ScanError};
-use crate::book_ocr::{LatinV5Models, recognize_lines};
+use crate::book_ocr::{LatinV5Models, load_engines, recognize_lines};
 use crate::uniffi_catalog::{CatalogError, CatalogHandle};
 
 /// Identifier stored with every page this recognizer reads.
@@ -61,10 +61,14 @@ pub fn recognize_printed_page(
     } else {
         "ppocr-catalog"
     };
+    // The models load first, so a pack that cannot load is told apart from
+    // an engine that fails while it reads the page; the read reuses them.
+    load_engines(&catalog, latin_v5.as_ref()).map_err(load_error)?;
+    cancel.check()?;
     let (lines, scripts) = recognize_lines(&catalog, &image, language_code, latin_v5, &|| {
         cancel.is_cancelled()
     })
-    .map_err(scan_error)?;
+    .map_err(run_error)?;
     drop(image);
     cancel.check()?;
     Ok(RecognizedPage {
@@ -81,16 +85,31 @@ pub fn recognize_printed_page(
     })
 }
 
-/// Engine errors without their messages, which can name model files.
-pub(super) fn scan_error(err: CatalogError) -> ScanError {
+/// An error while the OCR models load, without its message, which can name
+/// model files. Every load failure is the pack's: a file is missing or cannot
+/// be read as a model, so fetching the pack again can fix it.
+pub(super) fn load_error(err: CatalogError) -> ScanError {
     match err {
         CatalogError::Cancelled => ScanError::Cancelled,
         CatalogError::MissingAsset { .. } => ScanError::Model {
             reason: "OCR model missing".to_string(),
         },
         CatalogError::Other { .. } => ScanError::Model {
+            reason: "OCR model not loaded".to_string(),
+        },
+    }
+}
+
+/// An error of loaded OCR models while they read a page, without its
+/// message. A missing asset is still the pack's ([`ScanError::Model`]); any
+/// other failure (memory, inference) is the engine's ([`ScanError::Engine`]),
+/// which a new download of the pack does not fix.
+pub(super) fn run_error(err: CatalogError) -> ScanError {
+    match err {
+        CatalogError::Other { .. } => ScanError::Engine {
             reason: "OCR failed".to_string(),
         },
+        other => load_error(other),
     }
 }
 
@@ -401,14 +420,124 @@ mod tests {
 
     #[test]
     fn engine_errors_never_carry_their_message() {
-        let err = scan_error(CatalogError::MissingAsset {
+        let missing = || CatalogError::MissingAsset {
             reason: "OCR model file missing: /data/user/0/x/rec.mnn".into(),
-        });
-        assert!(!err.to_string().contains("/data"), "{err}");
+        };
+        let other = || CatalogError::Other {
+            reason: "MNN alloc failed for /data/user/0/x/rec.mnn".into(),
+        };
+        for err in [
+            load_error(missing()),
+            load_error(other()),
+            run_error(missing()),
+            run_error(other()),
+        ] {
+            assert!(!err.to_string().contains("/data"), "{err}");
+        }
         assert!(matches!(
-            scan_error(CatalogError::Cancelled),
+            load_error(CatalogError::Cancelled),
             ScanError::Cancelled
         ));
+        assert!(matches!(
+            run_error(CatalogError::Cancelled),
+            ScanError::Cancelled
+        ));
+    }
+
+    /// A pack problem (a model file missing or not loadable) is a model
+    /// error, which a new download can fix; a failure of an engine that
+    /// loaded (memory, inference) is an engine error, which it cannot.
+    #[test]
+    fn load_failures_are_model_errors_and_run_failures_are_engine_errors() {
+        let other = || CatalogError::Other {
+            reason: "failed".into(),
+        };
+        let missing = || CatalogError::MissingAsset {
+            reason: "missing".into(),
+        };
+        assert!(matches!(load_error(other()), ScanError::Model { .. }));
+        assert!(matches!(load_error(missing()), ScanError::Model { .. }));
+        assert!(matches!(run_error(other()), ScanError::Engine { .. }));
+        assert!(matches!(run_error(missing()), ScanError::Model { .. }));
+    }
+
+    /// Model files present but not loadable, as a truncated download leaves
+    /// them: printed and handwriting recognition both end with a model error,
+    /// whose reason names no path.
+    #[test]
+    fn damaged_model_files_are_a_model_error() {
+        use crate::book_translate::test_support::catalog_handle;
+
+        let dir = std::env::temp_dir().join(format!("scan-damaged-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("dir");
+        let file = |name: &str| {
+            let path = dir.join(name);
+            std::fs::write(&path, b"not a model").expect("write");
+            path.to_string_lossy().into_owned()
+        };
+        let models = LatinV5Models {
+            detector_path: file("det.mnn"),
+            recognizer_path: file("rec.mnn"),
+            keys_path: file("keys.txt"),
+        };
+        let page = dir.join("page.png");
+        image::GrayImage::from_pixel(64, 48, image::Luma([255]))
+            .save(&page)
+            .expect("page");
+        let page = page.to_string_lossy().into_owned();
+        let catalog = catalog_handle(&dir.join("packs").to_string_lossy());
+
+        let printed = recognize_printed_page(
+            catalog,
+            page.clone(),
+            Some("tr".into()),
+            Some(models.clone()),
+            CancelToken::new(),
+        )
+        .expect_err("damaged printed models");
+        let handwriting = super::super::handwriting::recognize_handwriting_page(
+            models,
+            page,
+            super::super::handwriting::default_handwriting_options(),
+            None,
+            Vec::new(),
+            CancelToken::new(),
+        )
+        .expect_err("damaged handwriting models");
+        let _ = std::fs::remove_dir_all(&dir);
+
+        for err in [printed, handwriting] {
+            match err {
+                ScanError::Model { reason } => {
+                    assert!(!reason.contains("scan-damaged"), "{reason}")
+                }
+                other => panic!("{other:?}"),
+            }
+        }
+    }
+
+    /// A catalog without the OCR packs cannot load the catalog engine: the
+    /// printed page ends with a model error before any page is read.
+    #[test]
+    fn catalog_engine_that_cannot_load_is_a_model_error() {
+        use crate::book_translate::test_support::{catalog_handle, empty_base_dir};
+
+        let dir = std::env::temp_dir().join(format!("scan-nocatalog-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("dir");
+        let page = dir.join("page.png");
+        image::GrayImage::from_pixel(64, 48, image::Luma([255]))
+            .save(&page)
+            .expect("page");
+        let err = recognize_printed_page(
+            catalog_handle(&empty_base_dir()),
+            page.to_string_lossy().into_owned(),
+            Some("tr".into()),
+            None,
+            CancelToken::new(),
+        )
+        .expect_err("no OCR pack");
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(matches!(err, ScanError::Model { .. }), "{err:?}");
     }
 
     /// Reads a real Arabic-script page and a real Turkish page with the Latin v5
