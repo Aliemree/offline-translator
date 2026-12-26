@@ -105,7 +105,11 @@ class SharedDocuments(
     if (last) entry.document.close()
   }
 
-  /** A share of an open document; [close] releases this share exactly once. */
+  /**
+   * A share of an open document; [close] releases this share exactly once. It overrides every
+   * member of [PdfDocumentHandle], those with a default body included, so no call stops at the
+   * lease.
+   */
   private inner class Lease(
     private val bookId: String,
     private val entry: Entry,
@@ -144,6 +148,15 @@ class SharedDocuments(
     ): Bitmap {
       check(!closed.get()) { "Document is closed" }
       return entry.document.renderRegion(pageIndex, region, outWidthPx, outHeightPx)
+    }
+
+    // A closed lease no longer speaks for the document, so its late renders are left to the
+    // leases still open.
+    override fun forgetLateRender(
+      pageIndex: Int,
+      widthPx: Int,
+    ) {
+      if (!closed.get()) entry.document.forgetLateRender(pageIndex, widthPx)
     }
 
     override fun close() {

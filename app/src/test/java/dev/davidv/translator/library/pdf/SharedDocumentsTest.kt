@@ -10,6 +10,7 @@ import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
+import java.lang.reflect.Modifier
 
 class SharedDocumentsTest {
   private class CountingHandle : PdfDocumentHandle {
@@ -157,5 +158,129 @@ class SharedDocumentsTest {
     one.close()
     assertEquals(listOf(1, 0), handles.map { it.closes })
     two.close()
+  }
+
+  /** Records every call that reaches it; renders end in [Rendered] because unit tests have no bitmaps. */
+  private class RecordingHandle : PdfDocumentHandle {
+    val calls = mutableListOf<String>()
+    override val pageCount: Int get() = 3.also { calls += "pageCount" }
+    override val pageSizes: List<PdfPageSize>
+      get() = List(3) { PdfPageSize(595f, 842f) }.also { calls += "pageSizes" }
+
+    override suspend fun renderPage(
+      pageIndex: Int,
+      widthPx: Int,
+    ): Bitmap {
+      calls += "renderPage($pageIndex,$widthPx)"
+      throw Rendered()
+    }
+
+    override suspend fun renderPage(
+      pageIndex: Int,
+      widthPx: Int,
+      kind: RenderKind,
+      visible: Boolean,
+    ): Bitmap {
+      calls += "renderPage($pageIndex,$widthPx,$kind,$visible)"
+      throw Rendered()
+    }
+
+    override suspend fun renderRegion(
+      pageIndex: Int,
+      region: PageRegion,
+      outWidthPx: Int,
+      outHeightPx: Int,
+    ): Bitmap {
+      calls += "renderRegion($pageIndex,$outWidthPx,$outHeightPx)"
+      throw Rendered()
+    }
+
+    override fun forgetLateRender(
+      pageIndex: Int,
+      widthPx: Int,
+    ) {
+      calls += "forgetLateRender($pageIndex,$widthPx)"
+    }
+
+    override fun close() {
+      calls += "close"
+    }
+  }
+
+  private class Rendered : RuntimeException()
+
+  private suspend fun expectRendered(render: suspend () -> Unit) {
+    try {
+      render()
+      fail("the call did not reach the shared document")
+    } catch (_: Rendered) {
+    }
+  }
+
+  /**
+   * Every member of [PdfDocumentHandle] reaches the shared document through a lease. A member with
+   * a default body that the lease does not override would run that default instead, so the list of
+   * members checked here must match the interface: a new member fails this test until it is
+   * forwarded and added.
+   */
+  @Test
+  fun leaseForwardsEveryDocumentMember() =
+    runBlocking {
+      val inner = RecordingHandle()
+      val lease =
+        (SharedDocuments { PdfOpenResult.Opened(inner) }.acquire("book") as PdfOpenResult.Opened)
+          .document
+
+      lease.pageCount
+      lease.pageSizes
+      expectRendered { lease.renderPage(1, 200) }
+      expectRendered { lease.renderPage(2, 300, RenderKind.FULL_BASE, true) }
+      expectRendered { lease.renderRegion(0, PageRegion(0f, 0f, 1f, 1f), 40, 50) }
+      lease.forgetLateRender(2, 300)
+      lease.close()
+
+      assertEquals(
+        listOf(
+          "pageCount",
+          "pageSizes",
+          "renderPage(1,200)",
+          "renderPage(2,300,FULL_BASE,true)",
+          "renderRegion(0,40,50)",
+          "forgetLateRender(2,300)",
+          "close",
+        ),
+        inner.calls,
+      )
+      val checked =
+        setOf(
+          "getPageCount/0",
+          "getPageSizes/0",
+          "renderPage/3",
+          "renderPage/5",
+          "renderRegion/5",
+          "forgetLateRender/2",
+          "close/0",
+        )
+      // Suspend functions carry one extra Continuation parameter on the JVM; default bodies add
+      // static helpers that are not members.
+      val members =
+        PdfDocumentHandle::class.java.methods
+          .filter { !it.isSynthetic && !Modifier.isStatic(it.modifiers) }
+          .map { "${it.name}/${it.parameterCount}" }
+          .toSet()
+      assertEquals(checked, members)
+    }
+
+  @Test
+  fun closedLeaseDoesNotForgetLateRenders() {
+    val inner = RecordingHandle()
+    val documents = SharedDocuments { PdfOpenResult.Opened(inner) }
+    val keeper = runBlocking { (documents.acquire("book") as PdfOpenResult.Opened).document }
+    val closed = runBlocking { (documents.acquire("book") as PdfOpenResult.Opened).document }
+    closed.close()
+    closed.forgetLateRender(0, 100)
+    keeper.forgetLateRender(1, 100)
+    assertEquals(listOf("forgetLateRender(1,100)"), inner.calls)
+    keeper.close()
   }
 }
