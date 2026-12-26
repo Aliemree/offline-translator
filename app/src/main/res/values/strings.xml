@@ -626,7 +626,7 @@
     <string name="settings_ota_pack_not_installed">Not installed</string>
     <string name="settings_ota_pack_version">Version: %1$s</string>
     <string name="settings_ota_pack_delete">Delete</string>
-    <string name="settings_ota_pack_delete_confirm">Delete this pack from the device? Pages are then read with the Arabic recognizer.</string>
+    <string name="settings_ota_pack_delete_confirm">Delete this pack from the device? Pages are then read with the Arabic recognizer if the Arabic text recognition pack is installed.</string>
     <string name="settings_ota_clear">Delete corrections and the user dictionary</string>
     <string name="settings_ota_clear_confirm">Every Ottoman reading you corrected and every word in your dictionary is deleted from this device. This cannot be undone.</string>
     <string name="settings_ota_clear_action">Delete</string>

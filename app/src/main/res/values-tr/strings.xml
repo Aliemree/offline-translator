@@ -587,7 +587,7 @@
     <string name="settings_ota_pack_not_installed">Kurulu değil</string>
     <string name="settings_ota_pack_version">Sürüm: %1$s</string>
     <string name="settings_ota_pack_delete">Sil</string>
-    <string name="settings_ota_pack_delete_confirm">Paket bu cihazdan silinsin mi? Sayfalar sonra Arapça tanıyıcıyla okunur.</string>
+    <string name="settings_ota_pack_delete_confirm">Paket bu cihazdan silinsin mi? Arapça metin tanıma paketi kuruluysa sayfalar sonra Arapça tanıyıcıyla okunur.</string>
     <string name="settings_ota_clear">Düzeltmeleri ve kullanıcı sözlüğünü sil</string>
     <string name="settings_ota_clear_confirm">Düzelttiğiniz tüm Osmanlıca okunuşlar ve sözlüğünüzdeki tüm kelimeler bu cihazdan silinir. Geri alınamaz.</string>
     <string name="settings_ota_clear_action">Sil</string>
