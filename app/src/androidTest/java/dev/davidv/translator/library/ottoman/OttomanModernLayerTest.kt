@@ -388,8 +388,10 @@ class OttomanModernLayerTest {
     assertEquals("kitap", field)
     rule.onAllNodesWithTag("ota-fix-option-0").assertCountEquals(0)
     rule.onNodeWithTag("ota-fix-field").performTextReplacement("kitaplık")
-    rule.onNodeWithTag("ota-fix-everywhere").performClick()
-    rule.onNodeWithTag("ota-fix-save").performClick()
+    // The sheet scrolls; with the keyboard open on a short landscape window its buttons sit below
+    // the visible part, where a tap would land on something else.
+    rule.onNodeWithTag("ota-fix-everywhere").performScrollTo().performClick()
+    rule.onNodeWithTag("ota-fix-save").performScrollTo().performClick()
     rule.waitForIdle()
     assertEquals(listOf(listOf<Any>(id(), 1, "kitaplık", true)), saved)
   }

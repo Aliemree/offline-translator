@@ -477,7 +477,9 @@ class ScanHybridEndToEndTest {
       repo.setState(sessionId, ScanState.EXPORTING)
       File(repo.files.sessionDir(sessionId), "out.pdf.part").writeText("%PDF-1.7 partial")
 
-      assertEquals(1, repo.recoverInterrupted())
+      // The repair resets every EXPORTING session in the shared database, so a session another test
+      // left exporting counts too; this session's own state is checked below.
+      assertTrue(repo.recoverInterrupted() >= 1)
 
       assertEquals(ScanState.DRAFT.name, repo.session(sessionId)?.state)
       assertEquals(2, repo.pages(sessionId).size)

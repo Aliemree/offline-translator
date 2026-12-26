@@ -13,11 +13,13 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.assertWidthIsAtLeast
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performImeAction
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
@@ -53,6 +55,9 @@ class ReaderToolsTest {
 
     composeRule.waitUntil(TIMEOUT_MS) { composeRule.onAllNodesWithTag("reader-search-count").fetchSemanticsNodes().isNotEmpty() }
     composeRule.onNodeWithTag("reader-search-hit-2").assertIsDisplayed().assertHeightIsAtLeast(48.dp)
+    // With the keyboard open on a short landscape window the list shows one result; the reader
+    // scrolls to the next one.
+    composeRule.onNodeWithTag("reader-search-results").performScrollToNode(hasTestTag("reader-search-hit-7"))
     composeRule.onNodeWithTag("reader-search-hit-7").performClick()
     composeRule.runOnIdle { assertEquals(7 to "KUTUPHANE", went) }
   }

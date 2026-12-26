@@ -27,6 +27,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.unit.dp
 import androidx.core.app.ActivityOptionsCompat
@@ -473,7 +474,9 @@ class OttomanScanEndToEndTest {
     compose.waitUntil(TIMEOUT_MS) { compose.onAllNodes(hasTestTag("review-type-field")).fetchSemanticsNodes().isNotEmpty() }
     compose.onNodeWithTag("review-type-field").performTextInput(words.joinToString(" "))
     compose.waitUntil(TIMEOUT_MS) { compose.onAllNodes(hasTestTag("review-type-save") and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
-    compose.onNodeWithTag("review-type-save").performClick()
+    // The typing editor scrolls; with the keyboard open on a short landscape window Save sits below
+    // the visible part.
+    compose.onNodeWithTag("review-type-save").performScrollTo().performClick()
     compose.waitUntil(TIMEOUT_MS) { compose.onAllNodes(hasTestTag("review-word-0-0")).fetchSemanticsNodes().isNotEmpty() }
     shot("30-typed-before-turn")
     val typed = runBlocking { repo.pages(sessionId).single() }
