@@ -84,6 +84,9 @@ object Segmenter {
   /** Opening quotes, brackets and dashes that may precede the first word of a sentence. */
   private const val OPENERS = "\"'«([{“‘‹¿¡「『（《〈【〔-–—"
 
+  /** En and em dashes, which join words without a space in printed books. */
+  private const val WORD_JOINING_DASHES = "–—"
+
   private val trAbbreviations =
     setOf(
       "Dr.", "Prof.", "Doç.", "Yrd.", "Av.", "Alb.", "Müh.", "vb.", "vs.", "bkz.", "Bkz.", "s.", "sf.",
@@ -876,7 +879,9 @@ object Segmenter {
     return i < text.length && Character.isLowerCase(text.codePointAt(i))
   }
 
-  private fun lastToken(core: String): String = core.substring(core.indexOfLast { it.isWhitespace() } + 1).trimStart { it in OPENERS }
+  /** The word before the end of [core]: after the last space or dash, so "Jekyll's\u2014Mr." gives "Mr.". */
+  private fun lastToken(core: String): String =
+    core.substring(core.indexOfLast { it.isWhitespace() || it in WORD_JOINING_DASHES } + 1).trimStart { it in OPENERS }
 
   /** True when the period ending [token] marks an abbreviation, an initial or an ordinal. */
   private fun isNonFinalPeriod(

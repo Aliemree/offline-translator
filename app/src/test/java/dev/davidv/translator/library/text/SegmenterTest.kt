@@ -68,6 +68,18 @@ class SegmenterTest {
   }
 
   @Test
+  fun abbreviationAfterADashDoesNotEndTheSentence() {
+    assertEquals(
+      listOf("He came to Dr. Jekyll's\u2014Mr. Hyde stood there."),
+      texts(listOf("He came to Dr. Jekyll's\u2014Mr. Hyde stood there."), locale = en),
+    )
+    assertEquals(
+      listOf("Ask her \u2013Mrs. Poole knows."),
+      texts(listOf("Ask her \u2013Mrs. Poole knows."), locale = en),
+    )
+  }
+
+  @Test
   fun closingQuoteFollowedByLowercaseNotSplit() {
     assertEquals(listOf("\"Gel mi?\" dedi ve gitti."), texts(listOf("\"Gel mi?\" dedi ve gitti.")))
   }
