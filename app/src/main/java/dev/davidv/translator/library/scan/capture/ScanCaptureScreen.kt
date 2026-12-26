@@ -127,6 +127,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import dev.davidv.translator.R
 import dev.davidv.translator.TranslatorApplication
+import dev.davidv.translator.library.ottoman.AppLanguages
 import dev.davidv.translator.library.scan.editor.PageThumbnails
 import dev.davidv.translator.library.scan.session.PickedImage
 import dev.davidv.translator.library.scan.session.ScanKind
@@ -213,6 +214,7 @@ fun ScanCaptureScreen(
   initialKind: ScanKind = ScanKind.DOCUMENT,
   autoPick: Boolean = false,
   onTaskDone: (notice: String?) -> Unit = { onBack() },
+  initialLanguage: String = "tr",
 ) {
   val rationale = stringResource(R.string.scan_camera_permission_rationale)
   ScanCaptureScreen(
@@ -222,6 +224,7 @@ fun ScanCaptureScreen(
     initialKind = initialKind,
     autoPick = autoPick,
     onTaskDone = onTaskDone,
+    initialLanguage = initialLanguage,
     viewModel = viewModel(factory = ScanCaptureViewModel.factory()),
     cameraGate = { modifier, onGallery, content ->
       CameraPermissionGate(rationale = rationale, modifier = modifier, onGallery = onGallery, content = content)
@@ -239,6 +242,7 @@ internal fun ScanCaptureScreen(
   cameraGate: CameraGate,
   autoPick: Boolean = false,
   onTaskDone: (notice: String?) -> Unit = { onBack() },
+  initialLanguage: String = "tr",
 ) {
   val context = LocalContext.current
   val app = context.applicationContext as? TranslatorApplication
@@ -246,7 +250,7 @@ internal fun ScanCaptureScreen(
   val scope = rememberCoroutineScope()
   val snackbar = remember { SnackbarHostState() }
 
-  LaunchedEffect(viewModel) { viewModel.open(sessionId, initialKind) }
+  LaunchedEffect(viewModel) { viewModel.open(sessionId, initialKind, initialLanguage) }
 
   // Narration's speech model and the scanner's detector never compete for memory; leaving the
   // scanner lifts the block without starting narration again.
@@ -523,7 +527,9 @@ internal fun ScanCaptureScreen(
         CaptureTopBar(
           state = state,
           onBack = onBack,
-          onKind = viewModel::startSession,
+          // A new kind keeps the chosen language, and a new language the chosen kind.
+          onKind = { kind -> viewModel.startSession(kind, state.language) },
+          onLanguage = { language -> viewModel.startSession(state.kind, language) },
           onOutlineCheck = viewModel::setOutlineCheck,
           onAutoCapture = viewModel::setAutoCapture,
           onIgnoreRuling = viewModel::setIgnoreRuling,
@@ -639,6 +645,7 @@ private fun CaptureTopBar(
   state: CaptureUiState,
   onBack: () -> Unit,
   onKind: (ScanKind) -> Unit,
+  onLanguage: (String) -> Unit,
   onOutlineCheck: (Boolean) -> Unit,
   onAutoCapture: (Boolean) -> Unit,
   onIgnoreRuling: (Boolean) -> Unit,
@@ -650,8 +657,10 @@ private fun CaptureTopBar(
       // The kind cannot change while the first page is being stored into a new session.
       KindToggle(selected = state.kind, onSelect = onKind, enabled = !state.busy, modifier = modifier)
     } else {
+      val kind = stringResource(kindLabel(state.kind))
+      val ottoman = stringResource(R.string.scan_language_ottoman)
       Text(
-        stringResource(kindLabel(state.kind)),
+        if (AppLanguages.isOttoman(state.language)) "$kind · $ottoman" else kind,
         style = MaterialTheme.typography.labelLarge,
         modifier =
           modifier
@@ -684,8 +693,91 @@ private fun CaptureTopBar(
       )
     }
     if (stacked && state.sessionId == null) kindChoice(Modifier.padding(start = 12.dp, bottom = 8.dp))
+    if (state.sessionId == null) {
+      // The language cannot change once a page is stored: the draft is read in one language.
+      LanguageToggle(
+        selected = state.language,
+        onSelect = onLanguage,
+        enabled = !state.busy,
+        modifier = Modifier.padding(start = 12.dp, bottom = 8.dp),
+      )
+    }
+    if (AppLanguages.isOttoman(state.language) && state.kind == ScanKind.HANDWRITING) {
+      RikaNote(Modifier.padding(start = 12.dp, bottom = 8.dp))
+    }
   }
 }
+
+/** The scan languages offered: Turkish in Latin letters and Ottoman Turkish in Arabic script. */
+private val SCAN_LANGUAGES = listOf("tr" to R.string.scan_language_turkish, AppLanguages.OTTOMAN to R.string.scan_language_ottoman)
+
+@Composable
+private fun LanguageToggle(
+  selected: String,
+  onSelect: (String) -> Unit,
+  enabled: Boolean,
+  modifier: Modifier = Modifier,
+) {
+  val label = stringResource(R.string.scan_language_label)
+  SingleChoiceSegmentedButtonRow(modifier.semantics { contentDescription = label }) {
+    SCAN_LANGUAGES.forEachIndexed { index, (code, name) ->
+      SegmentedButton(
+        selected = code == selected,
+        onClick = { onSelect(code) },
+        enabled = enabled,
+        shape = SegmentedButtonDefaults.itemShape(index, SCAN_LANGUAGES.size),
+        colors = onCameraSegmentColors(),
+        modifier = Modifier.heightIn(min = 48.dp).testTag("scan-language-$code"),
+      ) {
+        Text(stringResource(name), maxLines = 1)
+      }
+    }
+  }
+}
+
+/**
+ * Ottoman handwriting has no recognizer on the device: the note says so, and its details say that
+ * the pages become image pages of the PDF.
+ */
+@Composable
+private fun RikaNote(modifier: Modifier = Modifier) {
+  var details by rememberSaveable { mutableStateOf(false) }
+  Row(modifier.fillMaxWidth().testTag("scan-ota-rika-note"), verticalAlignment = Alignment.CenterVertically) {
+    Text(
+      stringResource(R.string.scan_ota_rika_note),
+      style = MaterialTheme.typography.bodyMedium,
+      modifier = Modifier.weight(1f, fill = false),
+    )
+    TextButton(onClick = { details = true }, modifier = Modifier.heightIn(min = 48.dp).testTag("scan-ota-rika-details")) {
+      Text(stringResource(R.string.scan_details), color = OnCameraChrome)
+    }
+  }
+  if (details) {
+    AlertDialog(
+      onDismissRequest = { details = false },
+      title = { Text(stringResource(R.string.scan_ota_rika_note)) },
+      text = { Text(stringResource(R.string.scan_ota_rika_details)) },
+      confirmButton = {
+        TextButton(onClick = { details = false }, modifier = Modifier.heightIn(min = 48.dp)) {
+          Text(stringResource(R.string.common_ok))
+        }
+      },
+    )
+  }
+}
+
+@Composable
+private fun onCameraSegmentColors() =
+  SegmentedButtonDefaults.colors(
+    inactiveContainerColor = Color.Transparent,
+    inactiveContentColor = OnCameraChrome,
+    inactiveBorderColor = OnCameraChrome.copy(alpha = 0.6f),
+    activeBorderColor = OnCameraChrome.copy(alpha = 0.6f),
+    disabledInactiveContainerColor = Color.Transparent,
+    disabledInactiveContentColor = OnCameraChrome.copy(alpha = 0.5f),
+    disabledInactiveBorderColor = OnCameraChrome.copy(alpha = 0.3f),
+    disabledActiveBorderColor = OnCameraChrome.copy(alpha = 0.3f),
+  )
 
 /**
  * The scanner's menu: whether each photo's edges are shown for a check, whether a photo is taken by
@@ -815,17 +907,7 @@ private fun KindToggle(
         onClick = { onSelect(kind) },
         enabled = enabled,
         shape = SegmentedButtonDefaults.itemShape(index, ScanKind.entries.size),
-        colors =
-          SegmentedButtonDefaults.colors(
-            inactiveContainerColor = Color.Transparent,
-            inactiveContentColor = OnCameraChrome,
-            inactiveBorderColor = OnCameraChrome.copy(alpha = 0.6f),
-            activeBorderColor = OnCameraChrome.copy(alpha = 0.6f),
-            disabledInactiveContainerColor = Color.Transparent,
-            disabledInactiveContentColor = OnCameraChrome.copy(alpha = 0.5f),
-            disabledInactiveBorderColor = OnCameraChrome.copy(alpha = 0.3f),
-            disabledActiveBorderColor = OnCameraChrome.copy(alpha = 0.3f),
-          ),
+        colors = onCameraSegmentColors(),
         modifier = Modifier.heightIn(min = 48.dp).testTag("scan-kind-${kind.name.lowercase()}"),
       ) {
         Text(stringResource(kindLabel(kind)), maxLines = 1)

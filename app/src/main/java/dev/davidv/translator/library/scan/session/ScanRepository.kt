@@ -4,7 +4,9 @@ import android.database.sqlite.SQLiteFullException
 import android.system.ErrnoException
 import android.system.OsConstants
 import android.util.Log
+import androidx.room.withTransaction
 import dev.davidv.translator.library.LibraryRepository
+import dev.davidv.translator.library.data.BookSettingsEntity
 import dev.davidv.translator.library.data.OkumaHaneDatabase
 import dev.davidv.translator.library.data.ScanPageEntity
 import dev.davidv.translator.library.data.ScanSessionEntity
@@ -92,9 +94,14 @@ class ScanRepository(
     return found
   }
 
+  /**
+   * Creates a draft session of [kind] named [title], recognised in [language] (`tr` for Turkish in
+   * Latin letters, `ota` for Ottoman Turkish in Arabic script).
+   */
   suspend fun createSession(
     kind: ScanKind,
     title: String,
+    language: String = "tr",
   ): ScanSessionEntity {
     val now = clock()
     val session =
@@ -108,6 +115,7 @@ class ScanRepository(
         createdAt = now,
         updatedAt = now,
         bookId = null,
+        language = language,
       )
     sessionDao.insert(session)
     withContext(ioDispatcher) { ensureDir(files.sessionDir(session.id)) }
@@ -115,6 +123,25 @@ class ScanRepository(
   }
 
   suspend fun session(sessionId: String): ScanSessionEntity? = sessionDao.get(sessionId)
+
+  /**
+   * Stores [language] as the source language of library book [bookId], to be translated, so the
+   * reader takes it as the user's choice and does not detect the language. Other settings of the
+   * book are kept.
+   */
+  suspend fun setBookLanguage(
+    bookId: String,
+    language: String,
+  ) {
+    val dao = db.bookSettingsDao()
+    db.withTransaction {
+      val current = dao.get(bookId)
+      dao.upsert(
+        current?.copy(sourceLanguage = language, translate = true)
+          ?: BookSettingsEntity(bookId, language, translate = true, viewMode = null),
+      )
+    }
+  }
 
   /** Session [sessionId] as it changes (state, title, book link); null once it is deleted. */
   fun observeSession(sessionId: String): Flow<ScanSessionEntity?> = sessionDao.observe(sessionId)

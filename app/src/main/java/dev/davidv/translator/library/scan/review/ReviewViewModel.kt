@@ -13,6 +13,7 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import dev.davidv.translator.TranslatorApplication
 import dev.davidv.translator.library.data.ScanPageEntity
 import dev.davidv.translator.library.data.ScanSessionEntity
+import dev.davidv.translator.library.ottoman.AppLanguages
 import dev.davidv.translator.library.scan.engine.ScanEngine
 import dev.davidv.translator.library.scan.export.ExportFailure
 import dev.davidv.translator.library.scan.export.ExportProgress
@@ -22,6 +23,7 @@ import dev.davidv.translator.library.scan.lexicon.CorrectionMemory
 import dev.davidv.translator.library.scan.lexicon.LocalAccuracy
 import dev.davidv.translator.library.scan.lexicon.Suggestion
 import dev.davidv.translator.library.scan.lexicon.SuggestionEngine
+import dev.davidv.translator.library.scan.lexicon.SuggestionSource
 import dev.davidv.translator.library.scan.lexicon.UserLexicon
 import dev.davidv.translator.library.scan.recognize.RecognizedPageJson
 import dev.davidv.translator.library.scan.session.ReviewState
@@ -91,7 +93,8 @@ data class WordRef(
  * selected a marked word.
  * [hasBook] says that the session's PDF is a library book, which [ReviewViewModel.updatePdf] can
  * write again with the corrections; [rewrite] is where that stands. [textModeAvailable] says a
- * Text PDF can be made on this device.
+ * Text PDF can be made on this device. [rtl] is true for an Ottoman session, whose lines read right
+ * to left.
  */
 data class ReviewUiState(
   val loaded: Boolean = false,
@@ -123,6 +126,7 @@ data class ReviewUiState(
   val rewrite: RewriteState = RewriteState.IDLE,
   val rewriteStoppable: Boolean = false,
   val textModeAvailable: Boolean = false,
+  val rtl: Boolean = false,
 ) {
   /** The box of the selected word, for the highlight on the image. */
   val selectedQuad: DocumentQuad?
@@ -182,6 +186,10 @@ fun interface ReviewPageImage {
  *
  * Actions run one after another in [scope], which outlives the screen: actions queued before the
  * screen closed still run, then the review's own images are released.
+ *
+ * An Ottoman session ([ScanSessionEntity.language]) is shown right to left and its suggestions come
+ * from [ottomanSuggestions]; without one only the recognized word is offered, since Turkish letter
+ * swaps do not apply to Arabic script.
  */
 class ReviewViewModel(
   private val sessionId: String,
@@ -195,6 +203,7 @@ class ReviewViewModel(
   private val rewriter: ReviewRewrite? = null,
   private val textModeAvailable: () -> Boolean = { false },
   private val savedState: SavedStateHandle? = null,
+  private val ottomanSuggestions: SuggestionEngine? = null,
 ) : ViewModel() {
   private val job: CompletableJob = SupervisorJob(scope?.coroutineContext?.get(Job))
   private val work = (scope ?: CoroutineScope(Dispatchers.Main.immediate)) + job
@@ -764,10 +773,14 @@ class ReviewViewModel(
     val valid = ref?.takeIf { lines.getOrNull(it.line)?.words?.getOrNull(it.word) != null }
     selected = valid
     val text = valid?.let { lines[it.line].words[it.word].text }
-    shownSuggestions = text?.let { suggestions.suggest(it) }.orEmpty()
+    val engine = if (ottoman()) ottomanSuggestions else suggestions
+    shownSuggestions =
+      text?.let { word -> engine?.suggest(word) ?: listOf(Suggestion(word.trim(), SuggestionSource.RECOGNIZED)) }.orEmpty()
     inDictionary = text != null && lexicon.contains(text)
     publish()
   }
+
+  private fun ottoman(): Boolean = AppLanguages.isOttoman(session?.language)
 
   private fun selectedWord(): String? {
     val ref = selected ?: return null
@@ -912,6 +925,7 @@ class ReviewViewModel(
         rewrite = rewrite,
         rewriteStoppable = rewriteStoppable,
         textModeAvailable = textMode,
+        rtl = ottoman(),
       )
   }
 
@@ -1114,6 +1128,7 @@ class ReviewViewModel(
               },
             textModeAvailable = { uniffi.bindings.textModeFont() != null },
             savedState = createSavedStateHandle(),
+            ottomanSuggestions = app.ottomanScanSuggestions,
           )
         }
       }

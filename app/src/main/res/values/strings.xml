@@ -791,6 +791,12 @@
     <string name="scan_draft_continue">Continue</string>
     <string name="scan_no_pages_yet">Take a photo of the first page or add pages from the gallery.</string>
     <string name="scan_kind_label">Scan type</string>
+    <string name="scan_language_label">Scan language</string>
+    <string name="scan_language_turkish">Turkish</string>
+    <string name="scan_language_ottoman">Ottoman</string>
+    <string name="scan_ota_rika_note">Rika only, experimental. Not installed.</string>
+    <string name="scan_details">Details</string>
+    <string name="scan_ota_rika_details">No recognizer for handwritten Ottoman (Rika) runs on this device. The pages are added to the PDF as images and their text is not read.</string>
     <string name="scan_draft_summary">%1$s · %2$s</string>
     <plurals name="scan_draft_page_count">
         <item quantity="one">%1$d page</item>

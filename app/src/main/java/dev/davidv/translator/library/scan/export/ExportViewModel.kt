@@ -274,12 +274,14 @@ class ScanExportRunner(
  * [reviewablePages] counts the pages whose recognized text is stored, which the review can open.
  * [packRepair] follows a repair of the recognition pack the screen started, so its card can say
  * that the pack was fetched again. [lastResult] is the last finished export or rewrite shown, kept
- * while a later rewrite of the book is stopped or fails ([shownResult]).
+ * while a later rewrite of the book is stopped or fails ([shownResult]). [language] is the
+ * session's language (`tr` or `ota`), which picks its recognizer.
  */
 data class ExportUiState(
   val loaded: Boolean = false,
   val missing: Boolean = false,
   val kind: ScanKind = ScanKind.DOCUMENT,
+  val language: String = "tr",
   val title: String = "",
   val preset: QualityPreset = QualityPreset.BALANCED,
   val keepOriginals: Boolean = false,
@@ -460,10 +462,13 @@ class ExportViewModel(
   private suspend fun followRecognition(recognition: RecognitionPacks) {
     recognition.downloading.collectLatest { download ->
       val kind = mutableState.value.kind
+      val language = mutableState.value.language
       val (available, upgrade) =
         withContext(Dispatchers.IO) {
           try {
-            recognition.availability(kind) to recognition.qualityUpgradeBytes(kind)
+            // The quality pack reads Latin letters; it is never offered for another language.
+            val turkish = language == "tr"
+            recognition.availability(kind, language) to recognition.qualityUpgradeBytes(kind)?.takeIf { turkish }
           } catch (e: Exception) {
             Log.w(TAG, "Recognition availability unknown: ${e.javaClass.simpleName}")
             Availability.Unsupported to null
@@ -543,6 +548,7 @@ class ExportViewModel(
       it.copy(
         loaded = true,
         kind = session.scanKind,
+        language = session.language,
         title = savedState[KEY_TITLE] ?: session.title,
         preset = savedState.get<String>(KEY_PRESET)?.let(QualityPreset::valueOf) ?: QualityPreset.valueOf(session.preset),
         keepOriginals = savedState[KEY_KEEP] ?: session.keepOriginals,

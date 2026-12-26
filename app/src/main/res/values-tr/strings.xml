@@ -750,6 +750,12 @@
     <string name="scan_draft_continue">Devam et</string>
     <string name="scan_no_pages_yet">İlk sayfanın fotoğrafını çekin ya da galeriden sayfa ekleyin.</string>
     <string name="scan_kind_label">Tarama türü</string>
+    <string name="scan_language_label">Tarama dili</string>
+    <string name="scan_language_turkish">Türkçe</string>
+    <string name="scan_language_ottoman">Osmanlıca</string>
+    <string name="scan_ota_rika_note">Yalnız Rika, deneysel. Kurulu değil.</string>
+    <string name="scan_details">Ayrıntı</string>
+    <string name="scan_ota_rika_details">Bu cihazda el yazısı Osmanlıca (Rika) için bir tanıyıcı yok. Sayfalar PDF\'e görüntü olarak eklenir; metinleri okunmaz.</string>
     <string name="scan_draft_summary">%1$s · %2$s</string>
     <plurals name="scan_draft_page_count">
         <item quantity="one">%1$d sayfa</item>

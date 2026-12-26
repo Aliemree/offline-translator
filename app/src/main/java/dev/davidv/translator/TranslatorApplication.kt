@@ -67,6 +67,7 @@ import dev.davidv.translator.library.ottoman.OttomanPacks
 import dev.davidv.translator.library.ottoman.OttomanPipelineText
 import dev.davidv.translator.library.ottoman.OttomanPreferences
 import dev.davidv.translator.library.ottoman.OttomanPrintedRecognizer
+import dev.davidv.translator.library.ottoman.OttomanScan
 import dev.davidv.translator.library.pdf.AndroidPdfOpener
 import dev.davidv.translator.library.pdf.BookUnlocks
 import dev.davidv.translator.library.pdf.NativePdfUnlocker
@@ -155,6 +156,10 @@ class TranslatorApplication :
   @VisibleForTesting
   var scanRecognizerOverride: ((ScanKind) -> PageRecognizer?)? = null
 
+  /** Replaces the recognizer of Ottoman scan pages for exports started after it is set; for instrumented tests. */
+  @VisibleForTesting
+  var ottomanScanRecognizerOverride: ((ScanKind) -> PageRecognizer?)? = null
+
   /** Printed text recognition of scan pages and the packs it needs. */
   val scanRecognition: ScanRecognition by lazy {
     ScanRecognition(
@@ -189,6 +194,14 @@ class TranslatorApplication :
     SuggestionEngine.withWordList(handwritingCorrections, handwritingWords, turkishWordList)
   }
 
+  /**
+   * Suggestions on the review screen of an Ottoman scan: Ottoman letter swaps the transliteration
+   * engine can read, with the same corrections and words as the Turkish review.
+   */
+  val ottomanScanSuggestions: SuggestionEngine by lazy {
+    OttomanScan.suggestions(handwritingCorrections, handwritingWords) { ottomanLexicon.engine() }
+  }
+
   /** Deletes the user's handwriting dictionary and correction memory ("Delete handwriting data"). */
   suspend fun clearHandwritingData() {
     handwritingWords.clear()
@@ -202,7 +215,24 @@ class TranslatorApplication :
   val scanRecognitionPacks: RecognitionPacks by lazy {
     object : RecognitionPacks by scanRecognition {
       override fun availability(kind: ScanKind): Availability = scanRecognizer(kind)?.availability() ?: Availability.Unsupported
+
+      // The export screen's download fetches the Turkish packs only, so an Ottoman recognizer
+      // that still needs its pack counts as none there; the Arabic pack is installed from
+      // Settings > Osmanlıca.
+      override fun availability(
+        kind: ScanKind,
+        language: String,
+      ): Availability {
+        if (!AppLanguages.isOttoman(language)) return availability(kind)
+        return ottomanScanRecognizer(kind)?.availability()?.takeIf { it == Availability.Ready } ?: Availability.Unsupported
+      }
     }
+  }
+
+  /** The recognizer of Ottoman scan pages of [kind], or null when none reads them; see [OttomanScan.recognizer]. */
+  fun ottomanScanRecognizer(kind: ScanKind): PageRecognizer? {
+    val override = ottomanScanRecognizerOverride
+    return if (override != null) override(kind) else OttomanScan.recognizer(kind, ottomanRecognizer)
   }
 
   /** The recognizer of scan pages of [kind], or null when none reads them. */
@@ -222,6 +252,7 @@ class TranslatorApplication :
         clock = System::currentTimeMillis,
         subject = getString(R.string.scan_pdf_subject),
         recognizers = ::scanRecognizer,
+        ottomanRecognizers = ::ottomanScanRecognizer,
         unverifiedSubject = getString(R.string.scan_pdf_subject_unverified),
         textFont = { uniffi.bindings.textModeFont() },
         // Scratch space swept at startup; the finished file is copied beside the book.

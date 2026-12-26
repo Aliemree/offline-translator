@@ -89,6 +89,8 @@ class OttomanLexicon(
     override fun lookup(form: String): List<LexEntryView> = engine.lookup(form)
 
     override fun lookupRecord(lexId: UInt): LexEntryView? = engine.lookupRecord(lexId)
+
+    override fun hitRate(words: List<String>): Float = engine.hitRate(words)
   }
 
   private companion object {

@@ -43,6 +43,7 @@ import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -55,6 +56,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -91,6 +93,7 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
@@ -112,10 +115,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -982,6 +987,7 @@ private fun TextPane(
             onCancel = { closeEditor() },
             compact = closeKeyboardInline,
             onFocusChanged = { editorFocused = it },
+            rtl = state.rtl,
           )
         } else {
           LineRow(
@@ -993,6 +999,7 @@ private fun TextPane(
               editPage = state.page
               editLine = index
             },
+            rtl = state.rtl,
           )
         }
         // The selected word's actions sit right under its line, so the word and its choices stay in view together.
@@ -1008,6 +1015,7 @@ private fun TextPane(
             onAddWordToDictionary = actions.onAddWordToDictionary,
             modifier = Modifier.padding(vertical = 8.dp),
             closeKeyboardInline = closeKeyboardInline,
+            rtl = state.rtl,
           )
         }
       }
@@ -1040,11 +1048,15 @@ private fun LineRow(
   selected: WordRef?,
   onSelectWord: (Int, Int) -> Unit,
   onEdit: () -> Unit,
+  rtl: Boolean = false,
 ) {
   Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-    FlowRow(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-      line.words.forEachIndexed { w, word ->
-        WordChip(word, selected == WordRef(index, w), onClick = { onSelectWord(index, w) }, tag = "review-word-$index-$w")
+    // An Ottoman line's words are stored in reading order and flow from the right edge.
+    CompositionLocalProvider(LocalLayoutDirection provides if (rtl) LayoutDirection.Rtl else LocalLayoutDirection.current) {
+      FlowRow(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+        line.words.forEachIndexed { w, word ->
+          WordChip(word, selected == WordRef(index, w), onClick = { onSelectWord(index, w) }, tag = "review-word-$index-$w")
+        }
       }
     }
     IconButton(onClick = onEdit, modifier = Modifier.testTag("review-edit-$index")) {
@@ -1144,6 +1156,7 @@ private fun LineEditor(
   onCancel: () -> Unit,
   compact: Boolean,
   onFocusChanged: (Boolean) -> Unit,
+  rtl: Boolean = false,
 ) {
   val initial = ReviewText.lineText(line)
   // Kept across a rotation or a recreated activity, so text being written is never lost; saved
@@ -1167,6 +1180,8 @@ private fun LineEditor(
       value = value,
       onValueChange = { value = it },
       label = { Text(stringResource(R.string.review_line_field, index + 1)) },
+      // An Ottoman line is typed right to left in Arabic script.
+      textStyle = if (rtl) LocalTextStyle.current.copy(textDirection = TextDirection.Rtl) else LocalTextStyle.current,
       // On a short window a long line scrolls sideways in one row instead of wrapping, so the field
       // keeps one row's height above the keyboard also at the largest font size.
       singleLine = compact,

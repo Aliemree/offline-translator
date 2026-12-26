@@ -11,6 +11,7 @@ import dev.davidv.translator.library.data.BookEntity
 import dev.davidv.translator.library.data.OkumaHaneDatabase
 import dev.davidv.translator.library.data.ScanPageEntity
 import dev.davidv.translator.library.data.ScanSessionEntity
+import dev.davidv.translator.library.ottoman.OttomanToggles
 import dev.davidv.translator.library.scan.export.ExportFailure
 import dev.davidv.translator.library.scan.export.ExportProgress
 import dev.davidv.translator.library.scan.export.ExportStage
@@ -19,6 +20,7 @@ import dev.davidv.translator.library.scan.lexicon.CorrectionMemory
 import dev.davidv.translator.library.scan.lexicon.SuggestionEngine
 import dev.davidv.translator.library.scan.lexicon.SuggestionSource
 import dev.davidv.translator.library.scan.lexicon.UserLexicon
+import dev.davidv.translator.library.scan.lexicon.WordLookup
 import dev.davidv.translator.library.scan.recognize.RecognizedPageJson
 import dev.davidv.translator.library.scan.session.RecognitionStatus
 import dev.davidv.translator.library.scan.session.ReviewState
@@ -174,6 +176,35 @@ class ReviewViewModelTest {
     RecognizedPageJson.decode(File(repo.files.sessionDir(session.id), row.recognitionName!!).readText())
 
   private fun reviewState(row: ScanPageEntity): String = runBlocking { repo.page(row.id)!!.reviewState }
+
+  @Test
+  fun ottomanSessionIsRightToLeftWithOttomanSuggestions() {
+    session = runBlocking { repo.createSession(ScanKind.DOCUMENT, "Mecelle", language = "ota") }
+    // كه read by the recognizer; only its keheh spelling که is a known word.
+    addPage(0, recognized(listOf("\u0643\u0647" to WordLevel.CHECK)))
+    val ottoman =
+      SuggestionEngine(memory, lexicon, toggles = OttomanToggles::variants) { WordLookup { it == "\u06A9\u0647" } }
+    val vm =
+      ReviewViewModel(
+        sessionId = session.id,
+        repo = repo,
+        suggestions = SuggestionEngine(memory, lexicon) { WordLookup { true } },
+        lexicon = lexicon,
+        memory = memory,
+        pageImage = { _, _ -> null },
+        scope = scope,
+        ottomanSuggestions = ottoman,
+      ).also { runBlocking { it.awaitIdle() } }
+    assertTrue(vm.state.value.rtl)
+    vm.selectWord(0, 0)
+    assertEquals(listOf("\u0643\u0647", "\u06A9\u0647"), vm.idle().suggestions.map { it.text })
+  }
+
+  @Test
+  fun turkishSessionIsLeftToRight() {
+    addPage(0, recognized(listOf("ev" to WordLevel.OK)))
+    assertFalse(viewModel().state.value.rtl)
+  }
 
   @Test
   fun tapWordHighlightsBoxAndTapBoxSelectsWord() {

@@ -20,8 +20,8 @@ fun interface WordLookup {
 
 /**
  * Suggestions for a recognized word on the review screen, in this order: the recognized text
- * itself, the user's earlier corrections of it (most frequent first), its Turkish letter swaps
- * ([TurkishText.toggles]) found in the user's dictionary, then those found in the word list
+ * itself, the user's earlier corrections of it (most frequent first), its letter swaps ([toggles],
+ * by default the Turkish ones of [TurkishText.toggles]) found in the user's dictionary, then those found in the word list
  * ([wordList], null while no list is installed). Each text appears once, under its first source,
  * and at most [MAX_SUGGESTIONS] are returned. The word list is opened and searched on
  * [lookupDispatcher], since its first use reads the list file into memory.
@@ -33,6 +33,7 @@ class SuggestionEngine(
   private val memory: CorrectionMemory,
   private val lexicon: UserLexicon,
   internal val lookupDispatcher: CoroutineDispatcher = Dispatchers.Default,
+  private val toggles: (String) -> List<String> = TurkishText::toggles,
   private val wordList: () -> WordLookup?,
 ) {
   suspend fun suggest(recognized: String): List<Suggestion> {
@@ -49,7 +50,7 @@ class SuggestionEngine(
     }
     offer(word, SuggestionSource.RECOGNIZED)
     for (corrected in memory.suggestions(word)) if (offer(corrected, SuggestionSource.CORRECTION)) return out.values.toList()
-    val variants = TurkishText.toggles(word)
+    val variants = toggles(word)
     for (variant in variants) {
       if (lexicon.contains(variant) && offer(variant, SuggestionSource.USER_WORD)) return out.values.toList()
     }

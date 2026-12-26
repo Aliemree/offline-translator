@@ -1,5 +1,6 @@
 package dev.davidv.translator.library.scan.lexicon
 
+import dev.davidv.translator.library.ottoman.OttomanToggles
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -89,5 +90,30 @@ class SuggestionEngineTest {
       memory.clear()
       assertEquals(listOf("sis"), engine().suggest("sis").map { it.text })
       assertEquals(emptyList<String>(), lexicon.all())
+    }
+
+  @Test
+  fun ottomanTogglesUsedForOttomanSession() =
+    runBlocking {
+      // كه read by the recognizer; the word list knows the keheh spelling که only.
+      val listed = setOf("\u06A9\u0647")
+      val ottoman =
+        SuggestionEngine(memory, lexicon, toggles = OttomanToggles::variants) { WordLookup { it in listed } }
+      val result = ottoman.suggest("\u0643\u0647")
+      assertEquals(listOf("\u0643\u0647", "\u06A9\u0647"), result.map { it.text })
+      assertEquals(SuggestionSource.WORD_LIST, result[1].source)
+      // The Turkish swaps know no Arabic letters: the same list offers nothing through them.
+      assertEquals(listOf("\u0643\u0647"), engine(listed).suggest("\u0643\u0647").map { it.text })
+    }
+
+  @Test
+  fun turkishDefaultUnchanged() =
+    runBlocking {
+      lexicon.add("\u015Fi\u015F", UserLexicon.SOURCE_ADDED)
+      val byDefault = engine(setOf("s\u0131s")).suggest("sis")
+      val explicit =
+        SuggestionEngine(memory, lexicon, toggles = TurkishText::toggles) { WordLookup { it == "s\u0131s" } }.suggest("sis")
+      assertEquals(listOf("sis", "\u015Fi\u015F", "s\u0131s"), byDefault.map { it.text })
+      assertEquals(byDefault, explicit)
     }
 }

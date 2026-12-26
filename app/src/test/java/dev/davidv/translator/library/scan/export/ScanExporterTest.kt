@@ -8,6 +8,7 @@ import dev.davidv.translator.library.ImportResult
 import dev.davidv.translator.library.LibraryRepository
 import dev.davidv.translator.library.data.BookOrigin
 import dev.davidv.translator.library.data.OkumaHaneDatabase
+import dev.davidv.translator.library.ottoman.OttomanScan
 import dev.davidv.translator.library.pdf.PageRegion
 import dev.davidv.translator.library.pdf.PdfDocumentHandle
 import dev.davidv.translator.library.pdf.PdfOpenResult
@@ -586,6 +587,93 @@ class ScanExporterTest {
   private fun layerWords(): List<String?> =
     engine.writers.last().pages.map { page ->
       page.recognized?.lines?.flatMap { line -> line.words.map { it.text } }?.joinToString(" ")?.takeIf { page.mode == PdfPageMode.HYBRID }
+    }
+
+  // ---- Ottoman sessions -------------------------------------------------------------------
+
+  private suspend fun ottomanSession(
+    kind: ScanKind,
+    count: Int,
+  ): String {
+    val session = repo.createSession(kind, "Mecelle", language = "ota")
+    repeat(count) { index ->
+      assertTrue(repo.addCapturedPage(session.id) { it.writeBytes(jpeg(60 + index * 30)) } is AddPageResult.Added)
+    }
+    return session.id
+  }
+
+  private fun ottomanPage(vararg words: String): RecognizedPage {
+    val page = scripted(*words)
+    return page.copy(lines = page.lines.map { it.copy(direction = TextDirection.RTL, script = "arabic") })
+  }
+
+  /** An exporter whose Turkish recognizer is [turkish] and whose Ottoman printed recognizer is [printed]. */
+  private fun bothLanguages(
+    turkish: PageRecognizer,
+    printed: PageRecognizer,
+  ) = ScanExporter(
+    repo = repo,
+    library = library,
+    engine = engine,
+    heavy = HeavyWorkQueue(),
+    files = repo.files,
+    clock = { 1_766_500_000_000L },
+    recognizers = { turkish },
+    ottomanRecognizers = { kind -> OttomanScan.recognizer(kind, printed) },
+  )
+
+  @Test
+  fun ottomanDocumentUsesOttomanRecognizer() =
+    runBlocking {
+      val id = ottomanSession(ScanKind.DOCUMENT, 1)
+      val turkish = ScriptedRecognizer(mapOf(0 to scripted("yanlış")))
+      val printed = ScriptedRecognizer(mapOf(0 to ottomanPage("\u0645\u062C\u0644\u0647")), id = "ottoman-print", version = "ota-1")
+
+      val done = bothLanguages(turkish, printed).export(id, auto()).toList().last() as ExportProgress.Done
+
+      assertTrue(turkish.calls.isEmpty())
+      assertEquals(listOf(0), printed.calls)
+      assertEquals(listOf("\u0645\u062C\u0644\u0647"), layerWords())
+      val meta = ScanOriginMeta.decode(library.book(done.result.bookId!!)!!.originMeta)!!
+      assertEquals("ottoman-print", meta.recognizer)
+      assertEquals("ota", meta.lang)
+    }
+
+  @Test
+  fun ottomanHandwritingWithoutRikaIsImage() =
+    runBlocking {
+      val id = ottomanSession(ScanKind.HANDWRITING, 2)
+      val turkish = ScriptedRecognizer(mapOf(0 to scripted("yanlış"), 1 to scripted("yanlış")))
+      val printed = ScriptedRecognizer(mapOf(0 to ottomanPage("\u0645\u06A9\u062A\u0648\u0628")), id = "ottoman-print")
+
+      val done = bothLanguages(turkish, printed).export(id, auto()).toList().last() as ExportProgress.Done
+
+      // No Rika recognizer exists: neither the Turkish handwriting nor the printed Ottoman one reads the pages.
+      assertNull(OttomanScan.recognizer(ScanKind.HANDWRITING, printed))
+      assertTrue(turkish.calls.isEmpty())
+      assertTrue(printed.calls.isEmpty())
+      assertEquals(List(2) { PdfPageMode.IMAGE }, engine.writers.single().pages.map { it.mode })
+      assertEquals(2, done.result.unsearchablePages)
+    }
+
+  @Test
+  fun importedOttomanScanSetsSourceLanguage() =
+    runBlocking {
+      val id = ottomanSession(ScanKind.DOCUMENT, 1)
+      val printed = ScriptedRecognizer(mapOf(0 to ottomanPage("\u0628\u0631")), id = "ottoman-print")
+
+      val done = bothLanguages(ScriptedRecognizer(emptyMap()), printed).export(id, auto()).toList().last() as ExportProgress.Done
+
+      val settings = db.bookSettingsDao().get(done.result.bookId!!)!!
+      assertEquals("ota", settings.sourceLanguage)
+      assertTrue(settings.translate)
+      // A Turkish scan leaves the language to detection.
+      val turkishId = sessionWithPages(1)
+      val turkishDone =
+        bothLanguages(ScriptedRecognizer(mapOf(0 to scripted("metin"))), printed).export(turkishId, auto()).toList().last()
+          as ExportProgress.Done
+      assertNull(db.bookSettingsDao().get(turkishDone.result.bookId!!)?.sourceLanguage)
+      assertEquals("tr", ScanOriginMeta.decode(library.book(turkishDone.result.bookId!!)!!.originMeta)!!.lang)
     }
 
   @Test

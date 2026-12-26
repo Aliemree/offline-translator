@@ -206,6 +206,17 @@ class ScanRepositoryTest {
       assertEquals(listOf(handwriting.id, document.id), repo.observeDrafts().first().map { it.id })
     }
 
+  @Test
+  fun sessionStoresLanguage() =
+    runBlocking {
+      val ottoman = repo.createSession(ScanKind.DOCUMENT, "Mecelle", language = "ota")
+      val turkish = repo.createSession(ScanKind.HANDWRITING, "Not")
+
+      assertEquals("ota", ottoman.language)
+      assertEquals("ota", repo.session(ottoman.id)?.language)
+      assertEquals("tr", repo.session(turkish.id)?.language)
+    }
+
   // ---- capture -----------------------------------------------------------------------------
 
   @Test

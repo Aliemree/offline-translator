@@ -23,6 +23,15 @@ interface RecognitionPacks {
   fun availability(kind: ScanKind): Availability
 
   /**
+   * Whether pages of [kind] in session language [language] can be recognized now. Turkish
+   * sessions follow [availability]; no recognizer reads other languages unless the app says so.
+   */
+  fun availability(
+    kind: ScanKind,
+    language: String,
+  ): Availability = if (language == TURKISH_LANGUAGE) availability(kind) else Availability.Unsupported
+
+  /**
    * Download size in bytes (0 when unknown) of the OCR quality pack, offered while pages of
    * [kind] are recognized without it; null when it is installed, not listed or does not apply.
    */
@@ -45,6 +54,8 @@ interface RecognitionPacks {
   /** The state of the recognition pack downloads. */
   val downloading: Flow<PackDownload>
 }
+
+private const val TURKISH_LANGUAGE = "tr"
 
 /**
  * Recognition pack downloads: [progress] (0..1) while one runs, else null; [failed] when the last

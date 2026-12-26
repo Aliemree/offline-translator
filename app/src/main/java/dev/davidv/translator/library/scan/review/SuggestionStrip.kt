@@ -23,6 +23,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -52,6 +53,7 @@ import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.unit.dp
 import dev.davidv.translator.R
 import dev.davidv.translator.library.scan.lexicon.Suggestion
@@ -80,6 +82,7 @@ internal fun SuggestionStrip(
   onAddWordToDictionary: (String) -> Unit,
   modifier: Modifier = Modifier,
   closeKeyboardInline: Boolean = false,
+  rtl: Boolean = false,
 ) {
   // Kept across a rotation or a recreated activity, so a correction being typed is never lost.
   var typed by rememberSaveable(word, stateSaver = TextFieldValue.Saver) { mutableStateOf(TextFieldValue(word, TextRange(word.length))) }
@@ -149,6 +152,8 @@ internal fun SuggestionStrip(
           value = typed,
           onValueChange = { typed = it },
           label = { Text(stringResource(R.string.review_word_field)) },
+          // Ottoman words are typed right to left in Arabic script.
+          textStyle = if (rtl) LocalTextStyle.current.copy(textDirection = TextDirection.Rtl) else LocalTextStyle.current,
           singleLine = true,
           keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Text, imeAction = ImeAction.Done),
           // Done with an unchanged word only closes the keyboard, as "Apply" is not offered for it.

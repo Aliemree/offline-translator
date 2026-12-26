@@ -19,6 +19,8 @@ import kotlinx.serialization.json.Json
  * kept apart from the modes the pages were written in: a page asked to be Text is written in its
  * automatic mode until it is reviewed, and writing the book again after a review must still honour
  * the choice. Both are null for a book written before they were recorded.
+ *
+ * [lang] is the session's language (`tr` or `ota`), null for a book written before it was recorded.
  */
 @Serializable
 data class ScanOriginMeta(
@@ -32,6 +34,7 @@ data class ScanOriginMeta(
   val pageStamp: String? = null,
   val pdfType: String? = null,
   val appendOriginals: Boolean? = null,
+  val lang: String? = null,
 ) {
   /**
    * Number of PDF pages [pdfPages] describe: per scan page its own pages ([PdfPageMeta.textPages]

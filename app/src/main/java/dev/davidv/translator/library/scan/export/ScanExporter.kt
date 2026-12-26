@@ -9,6 +9,7 @@ import dev.davidv.translator.library.data.BookEntity
 import dev.davidv.translator.library.data.BookOrigin
 import dev.davidv.translator.library.data.ScanPageEntity
 import dev.davidv.translator.library.data.ScanSessionEntity
+import dev.davidv.translator.library.ottoman.AppLanguages
 import dev.davidv.translator.library.scan.engine.ScanEngine
 import dev.davidv.translator.library.scan.recognize.Availability
 import dev.davidv.translator.library.scan.recognize.ModeDecision
@@ -81,7 +82,9 @@ import java.util.concurrent.atomic.AtomicBoolean
  * earlier export of the session imported before the process ended (found by its origin data).
  *
  * Each page that may carry text (not an Image page) is recognized by the recognizer of the
- * session's kind ([recognizers]) unless it already has a recognition of its current processed
+ * session's kind: [recognizers] for a Turkish session, [ottomanRecognizers] for an Ottoman one
+ * ([ScanSessionEntity.language]). An Ottoman book also gets Ottoman as its source language
+ * ([ScanRepository.setBookLanguage]) when it reaches the library. Pages are recognized unless it already has a recognition of its current processed
  * image by that recognizer's current version, and [PdfModeRule] picks its PDF mode from the
  * result. The words are stored next to the
  * page (`rec_<page>_v<version>.json`, [RecognizedPageJson]) and handed to the writer for a Hybrid
@@ -116,6 +119,7 @@ class ScanExporter(
   private val clock: () -> Long,
   private val subject: String? = null,
   private val recognizers: (ScanKind) -> PageRecognizer? = { null },
+  private val ottomanRecognizers: (ScanKind) -> PageRecognizer? = { null },
   private val unverifiedSubject: String? = subject,
   private val textFont: () -> String? = { null },
   private val rewriteDir: File = File(files.root, REWRITE_DIR),
@@ -324,7 +328,8 @@ class ScanExporter(
     ): ExportProgress {
       withContext(NonCancellable) { output.delete() }
       val cancel = engine.newCancelToken().also { token = it }
-      val recognizer = recognizers(session.scanKind)
+      val recognizer =
+        if (AppLanguages.isOttoman(session.language)) ottomanRecognizers(session.scanKind) else recognizers(session.scanKind)
       val text = textPages(pages)
       run {
         val pdf =
@@ -432,6 +437,7 @@ class ScanExporter(
             pageStamp = stamp.joinToString(","),
             pdfType = options.pdfType.name,
             appendOriginals = options.appendOriginals,
+            lang = session.language,
           )
         val result =
           if (target != null) {
@@ -693,6 +699,8 @@ class ScanExporter(
       keepScan: Boolean,
     ) {
       try {
+        // An Ottoman book is read as Ottoman from its first opening; detection is not asked.
+        if (AppLanguages.isOttoman(session.language)) repo.setBookLanguage(bookId, AppLanguages.OTTOMAN)
         repo.finishSession(session.id, bookId, options.keepOriginals || keepScan)
       } catch (e: Exception) {
         Log.w(TAG, "Finishing the scan session failed: ${e.javaClass.simpleName}")

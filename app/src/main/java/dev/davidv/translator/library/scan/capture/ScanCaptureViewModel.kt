@@ -127,7 +127,8 @@ data class PendingQuad(
  * draft behind. [pages] are in page order and [lastThumbnail] is the last one's thumbnail. [detecting]
  * is true while page outlines are being found. [outlineCheck] is false once the user chose "Always
  * accept" for good outlines. [pendingCount] is how many outlines wait for a check, [pendingQuad]
- * the first of them included.
+ * the first of them included. [language] is the session's language: `tr` for Turkish, `ota` for
+ * Ottoman Turkish in Arabic script, which picks its recognizer.
  *
  * [autoCapture] is true when a photo is taken by itself once the live page outline holds still;
  * [ignoreRuling] is true when handwriting pages are read with the lines of ruled or squared paper
@@ -157,6 +158,7 @@ data class CaptureUiState(
   val replaceMode: Boolean = false,
   val autoCapture: Boolean = false,
   val ignoreRuling: Boolean = true,
+  val language: String = "tr",
 ) {
   /** True when no new page can be added; replacing a page adds none, so it is never full. */
   val full: Boolean get() = !replaceMode && pageCount >= ScanRepository.MAX_PAGES
@@ -258,21 +260,28 @@ class ScanCaptureViewModel(
   }
 
   /**
-   * Opens draft [sessionId], or a new session of [kind] when null; later calls, and calls after
-   * the saved state already restored a session, do nothing.
+   * Opens draft [sessionId], or a new session of [kind] in [language] when null; later calls, and
+   * calls after the saved state already restored a session, do nothing.
    */
   fun open(
     sessionId: String?,
     kind: ScanKind,
+    language: String = "tr",
   ) {
     if (opened) return
     opened = true
-    // A kind chosen before the process was recreated wins over the route's.
-    if (sessionId != null) resume(sessionId) else startSession(savedKind() ?: kind)
+    // A kind and language chosen before the process was recreated win over the route's.
+    if (sessionId != null) resume(sessionId) else startSession(savedKind() ?: kind, savedState.get<String>(KEY_LANGUAGE) ?: language)
   }
 
-  /** Starts a new session of [kind]; its row is created with the first stored page. */
-  fun startSession(kind: ScanKind) {
+  /**
+   * Starts a new session of [kind] in [language] (`tr` or `ota`); its row is created with the first
+   * stored page.
+   */
+  fun startSession(
+    kind: ScanKind,
+    language: String = "tr",
+  ) {
     opened = true
     pagesJob?.cancel()
     pagesJob = null
@@ -281,6 +290,7 @@ class ScanCaptureViewModel(
     synchronized(lock) { rows = emptyList() }
     savedState.remove<String>(KEY_SESSION)
     savedState[KEY_KIND] = kind.name
+    savedState[KEY_LANGUAGE] = language
     synchronized(lock) { confirmQueue.clear() }
     val settings = mutableState.value
     mutableState.value =
@@ -296,6 +306,7 @@ class ScanCaptureViewModel(
         replaceMode = replacing,
         autoCapture = settings.autoCapture,
         ignoreRuling = settings.ignoreRuling,
+        language = language,
       )
   }
 
@@ -336,7 +347,7 @@ class ScanCaptureViewModel(
         if (draft != null) {
           session = draft
           keepInSavedState(draft)
-          mutableState.update { it.copy(sessionId = draft.id, kind = draft.scanKind) }
+          mutableState.update { it.copy(sessionId = draft.id, kind = draft.scanKind, language = draft.language) }
           observe(draft)
         } else {
           savedState.remove<String>(KEY_SESSION)
@@ -607,7 +618,7 @@ class ScanCaptureViewModel(
           val remaining = repo.pages(current.id).filter { it.id != last.id }
           if (remaining.isEmpty()) {
             repo.deleteDraft(current.id)
-            sessionLock.withLock { if (session?.id == current.id) startSession(current.scanKind) }
+            sessionLock.withLock { if (session?.id == current.id) startSession(current.scanKind, current.language) }
           } else {
             repo.deletePage(last.id)
             synchronized(lock) { confirmQueue.removeAll { it.pageId == last.id } }
@@ -634,7 +645,7 @@ class ScanCaptureViewModel(
     restoring?.join()
     return sessionLock.withLock {
       session?.let { return@withLock it }
-      val created = repo.createSession(mutableState.value.kind, newTitle())
+      val created = mutableState.value.let { repo.createSession(it.kind, newTitle(), it.language) }
       session = created
       keepInSavedState(created)
       mutableState.update { it.copy(sessionId = created.id) }
@@ -647,6 +658,7 @@ class ScanCaptureViewModel(
   private fun keepInSavedState(current: ScanSessionEntity) {
     savedState[KEY_SESSION] = current.id
     savedState[KEY_KIND] = current.scanKind.name
+    savedState[KEY_LANGUAGE] = current.language
   }
 
   private fun savedKind(): ScanKind? = savedState.get<String>(KEY_KIND)?.let { name -> ScanKind.entries.firstOrNull { it.name == name } }
@@ -942,6 +954,7 @@ class ScanCaptureViewModel(
     private const val KEY_PACK_OFFERED = "detect_pack_offered"
     private const val KEY_SESSION = "sessionId"
     private const val KEY_KIND = "captureKind"
+    private const val KEY_LANGUAGE = "captureLanguage"
 
     /** Navigation argument naming the page a photo replaces. */
     const val KEY_REPLACE = "replace"

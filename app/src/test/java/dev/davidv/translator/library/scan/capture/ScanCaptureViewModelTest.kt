@@ -376,6 +376,39 @@ class ScanCaptureViewModelTest {
   }
 
   @Test
+  fun ottomanSessionStoresLanguageAndKeepsItAcrossKindAndRestore() {
+    val saved = SavedStateHandle()
+    val first = newViewModel(savedState = saved)
+    first.open(null, ScanKind.DOCUMENT, language = "ota")
+    assertEquals("ota", first.state.value.language)
+    // Changing the kind before the first page keeps the chosen language.
+    first.startSession(ScanKind.HANDWRITING, first.state.value.language)
+    first.startSession(ScanKind.DOCUMENT, first.state.value.language)
+    capture(first)
+    val sessionId = first.await { it.pageCount == 1 }.sessionId!!
+    assertEquals("ota", runBlocking { repo.session(sessionId)!!.language })
+    waitUntil { pages(sessionId).all { it.quadSource != null } }
+
+    // A restored scanner, and one reopened on the draft, show the draft's language.
+    val restored = newViewModel(savedState = SavedStateHandle(saved.keys().associateWith { saved.get<Any>(it) }))
+    restored.open(null, ScanKind.DOCUMENT)
+    assertEquals("ota", restored.await { it.pageCount == 1 }.language)
+    val reopened = newViewModel()
+    reopened.open(sessionId, ScanKind.DOCUMENT)
+    assertEquals("ota", reopened.await { it.pageCount == 1 }.language)
+  }
+
+  @Test
+  fun turkishIsTheDefaultLanguage() {
+    val vm = newViewModel()
+    vm.startSession(ScanKind.DOCUMENT)
+    assertEquals("tr", vm.state.value.language)
+    capture(vm)
+    val sessionId = vm.await { it.pageCount == 1 }.sessionId!!
+    assertEquals("tr", runBlocking { repo.session(sessionId)!!.language })
+  }
+
+  @Test
   fun newSessionIsRestoredAfterProcessDeath() {
     val saved = SavedStateHandle()
     val first = newViewModel(savedState = saved)
