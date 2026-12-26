@@ -26,7 +26,6 @@ import dev.davidv.translator.library.text.PageOrigin
 import dev.davidv.translator.library.text.PageStage
 import dev.davidv.translator.library.text.PageText
 import dev.davidv.translator.library.text.Segment
-import dev.davidv.translator.library.text.TextNormalizer
 import dev.davidv.translator.library.text.TranslationFailedException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
@@ -870,14 +869,17 @@ class BookTextViewModel(
     )
   }
 
-  /** Pane sentences of an Ottoman page; a sentence without Arabic script (a Latin preface) has no Ottoman original. */
+  /**
+   * Pane sentences of an Ottoman page; a sentence without Arabic script (a Latin preface) has no
+   * Ottoman original, an unreadable line keeps its mark ([OttomanSegmentView.forPane]).
+   */
   private fun ottomanSegments(
     segments: List<Segment>,
     window: List<PageText>,
   ): List<PaneSegment> {
     val spans = OtaSpanIndex(window)
     return segments.map { segment ->
-      val ota = if (TextNormalizer.isRtl(segment.text)) OttomanSegmentView.of(segment, spans, quoteKind(segment.text)) else null
+      val ota = OttomanSegmentView.forPane(segment, spans, quoteKind(segment.text))
       PaneSegment(segment.id, segment.text, null, segment.paragraphIndex, segment.pageSpans, ota = ota)
     }
   }

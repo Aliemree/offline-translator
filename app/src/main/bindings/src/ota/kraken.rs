@@ -15,8 +15,12 @@
 //!
 //! Every line the detector found keeps an entry in reading order. A line
 //! whose mean letter score is below [`LOW_LINE_SCORE`] keeps its words, all
-//! `Unreadable`, so the reader marks the line instead of leaving it out; a
-//! line without letters keeps no words, as on the strip path. When more than
+//! `Unreadable`, so the reader marks the line instead of leaving it out. A
+//! box of text-line size ([`TEXT_LINE_HEIGHT_SHARE`], [`TEXT_LINE_WIDTH`])
+//! the network reads no letters in (a faded, stained or blurred line) keeps
+//! one `Unreadable` word without text over the whole line
+//! ([`is_unreadable_line`]); only a smaller box without letters (a rule, a
+//! speck) keeps no words. When more than
 //! [`MAX_LOW_LINE_SHARE`] of a page's lines are low, more than
 //! [`MAX_FLAGGED_SHARE`] of the words of its other lines are not `Ok`, or
 //! the Kraken engine cannot read at all, the page is read again by the strip
@@ -365,15 +369,32 @@ fn empty_line(rect: translator::Rect, confidence: f32) -> ReadLine {
     )
 }
 
+/// The line at the page rectangle `rect` the network read no letters in:
+/// one `Unreadable` word without text over the whole line, with line score
+/// `confidence`, so the reader marks the line and counts it.
+fn unreadable_line(rect: translator::Rect, confidence: f32) -> ReadLine {
+    let (mut line, _) = empty_line(rect, confidence);
+    line.words.push(RecognizedWord {
+        text: String::new(),
+        quad: line.quad.clone(),
+        confidence,
+        level: WordLevel::Unreadable,
+    });
+    (line, vec![false])
+}
+
 /// Reads one line box from `gray` with `forward` (input, shape → logits,
-/// shape). A line without letters, or a box lower than `min_height` (a
-/// rule, an underline: scaled to the line height it would cost many passes
-/// and hold no text), comes back without words and with its score; on a line with a mean letter score below [`LOW_LINE_SCORE`] every
-/// word is `Unreadable`.
+/// shape). A box lower than `sizes.min_height` (a rule, an underline: scaled
+/// to the line height it would cost many passes and hold no text) comes back
+/// without words and a score of 0. A box read without letters comes back as
+/// an [`unreadable_line`] when it has the size of a text line
+/// ([`LineSizes::is_text_line`]), else without words, with its score. On a
+/// line with a mean letter score below [`LOW_LINE_SCORE`] every word is
+/// `Unreadable`.
 fn read_line<F>(
     gray: &GrayImage,
     line: &DetectedTextBox,
-    min_height: u32,
+    sizes: LineSizes,
     codec: &Codec,
     forward: &F,
 ) -> Result<ReadLine, ScanError>
@@ -384,7 +405,7 @@ where
     let (pw, ph) = gray.dimensions();
     let (x0, y0) = (r.left.min(pw), r.top.min(ph));
     let (w, h) = (r.right.min(pw) - x0, r.bottom.min(ph) - y0);
-    if w == 0 || h == 0 || h < min_height {
+    if w == 0 || h == 0 || h < sizes.min_height {
         return Ok(empty_line(r, 0.0));
     }
     let crop = image::imageops::crop_imm(gray, x0, y0, w, h).to_image();
@@ -426,7 +447,11 @@ where
             right: x0 + w,
             bottom: y0 + h,
         };
-        return Ok(empty_line(rect, confidence));
+        return Ok(if sizes.is_text_line(w, h) {
+            unreadable_line(rect, confidence)
+        } else {
+            empty_line(rect, confidence)
+        });
     }
     let geometry = StripGeometry {
         width: w,
@@ -484,7 +509,7 @@ pub(crate) fn read_lines<F>(
 where
     F: Fn(usize, &[f32], &[usize]) -> Result<(Vec<f32>, Vec<usize>), ScanError> + Sync,
 {
-    let min_height = min_line_height(lines);
+    let sizes = LineSizes::of(lines);
     let next = AtomicUsize::new(0);
     let failed = AtomicBool::new(false);
     let results: Mutex<Vec<Option<ReadLine>>> = Mutex::new(vec![None; lines.len()]);
@@ -499,7 +524,7 @@ where
             let Some(line) = lines.get(i) else { return };
             let read = cancel
                 .check()
-                .and_then(|()| read_line(gray, line, min_height, codec, &forward));
+                .and_then(|()| read_line(gray, line, sizes, codec, &forward));
             match read {
                 Ok(read) => results.lock().unwrap_or_else(PoisonError::into_inner)[i] = Some(read),
                 Err(e) => {
@@ -543,19 +568,52 @@ where
 /// Boxes lower than this share of the page's median line height hold no
 /// line of text.
 const MIN_LINE_HEIGHT_SHARE: f32 = 0.3;
+/// A box at least this share of the page's median line height high...
+pub const TEXT_LINE_HEIGHT_SHARE: f32 = 0.6;
+/// ...and at least this many median line heights wide has the size of a
+/// line of text: read without letters, it is a damaged line, not a rule or
+/// a speck.
+pub const TEXT_LINE_WIDTH: f32 = 3.0;
 
-/// The lowest box height read as a line: [`MIN_LINE_HEIGHT_SHARE`] of the
-/// median height of `lines`, at least 2 px.
-fn min_line_height(lines: &[DetectedTextBox]) -> u32 {
-    let mut heights: Vec<u32> = lines.iter().map(|l| l.rect.height()).collect();
-    heights.sort_unstable();
-    let median = heights.get(heights.len() / 2).copied().unwrap_or(0);
-    ((median as f32 * MIN_LINE_HEIGHT_SHARE) as u32).max(2)
+/// Box sizes of one page's lines, from the median height of its boxes.
+#[derive(Debug, Clone, Copy)]
+struct LineSizes {
+    /// The lowest box height read as a line: [`MIN_LINE_HEIGHT_SHARE`] of
+    /// the median height, at least 2 px.
+    min_height: u32,
+    /// The median box height.
+    median: u32,
 }
 
-/// True when a line is low: below [`LOW_LINE_SCORE`] or without words.
+impl LineSizes {
+    fn of(lines: &[DetectedTextBox]) -> Self {
+        let mut heights: Vec<u32> = lines.iter().map(|l| l.rect.height()).collect();
+        heights.sort_unstable();
+        let median = heights.get(heights.len() / 2).copied().unwrap_or(0);
+        LineSizes {
+            min_height: ((median as f32 * MIN_LINE_HEIGHT_SHARE) as u32).max(2),
+            median,
+        }
+    }
+
+    /// True when a box `w` × `h` px has the size of a line of text
+    /// ([`TEXT_LINE_HEIGHT_SHARE`], [`TEXT_LINE_WIDTH`]).
+    fn is_text_line(self, w: u32, h: u32) -> bool {
+        let median = self.median as f32;
+        h as f32 >= median * TEXT_LINE_HEIGHT_SHARE && w as f32 >= median * TEXT_LINE_WIDTH
+    }
+}
+
+/// True when `line` is a text line read without letters
+/// ([`unreadable_line`]): one `Unreadable` word without text.
+pub fn is_unreadable_line(line: &RecognizedLine) -> bool {
+    matches!(line.words.as_slice(), [w] if w.text.is_empty() && w.level == WordLevel::Unreadable)
+}
+
+/// True when a line is low: below [`LOW_LINE_SCORE`], without words, or a
+/// text line read without letters ([`is_unreadable_line`]).
 pub fn is_low_line(line: &RecognizedLine) -> bool {
-    line.words.is_empty() || line.line_confidence < LOW_LINE_SCORE
+    line.words.is_empty() || is_unreadable_line(line) || line.line_confidence < LOW_LINE_SCORE
 }
 
 /// True when the Kraken read of a page is too weak to show: more than
@@ -1016,12 +1074,12 @@ mod tests {
         })
     }
 
+    /// Logits and their shape, as a network gives them.
+    type NetworkOutput = Result<(Vec<f32>, Vec<usize>), ScanError>;
+
     /// Fake network: one frame per 8 input columns; the visual word "باتك"
     /// (logical "كتاب") spread over the line, every letter at `margin`.
-    fn fake(
-        c: &Codec,
-        margin: f32,
-    ) -> impl Fn(&[f32], &[usize]) -> Result<(Vec<f32>, Vec<usize>), ScanError> + Sync {
+    fn fake(c: &Codec, margin: f32) -> impl Fn(&[f32], &[usize]) -> NetworkOutput + Sync {
         let classes = c.classes();
         move |_input, shape| {
             let frames = shape[3] / 8;
@@ -1099,6 +1157,85 @@ mod tests {
         assert_eq!(lines[0].words.len(), 1);
         assert!(lines[1].words.is_empty());
         assert_eq!(lines[1].line_confidence, 0.0);
+    }
+
+    /// A network that reads nothing: every frame is blank.
+    fn blank(c: &Codec) -> impl Fn(&[f32], &[usize]) -> NetworkOutput + Sync {
+        let classes = c.classes();
+        move |_input, shape| {
+            let frames = shape[3] / 8;
+            Ok((
+                logits(classes, &vec![0; frames], 10.0),
+                vec![1, classes, 1, frames],
+            ))
+        }
+    }
+
+    #[test]
+    fn a_text_line_read_without_letters_stays_one_unreadable_mark() {
+        let c = codec();
+        // Three text lines 40 px high and 360 px wide (9 line heights).
+        let boxes = vec![
+            line_box(20, 20, 380, 60),
+            line_box(20, 80, 380, 120),
+            line_box(20, 140, 380, 180),
+        ];
+        let gray = page(&boxes);
+        let f = blank(&c);
+        let (lines, gaps) = read_lines(&gray, &boxes, &c, 2, &CancelToken::default(), |_, i, s| {
+            f(i, s)
+        })
+        .unwrap();
+        assert_eq!(lines.len(), 3);
+        assert_eq!(gaps, vec![vec![false]; 3]);
+        for (line, b) in lines.iter().zip(&boxes) {
+            // A faded, stained or blurred line keeps its place in the text,
+            // marked, instead of vanishing.
+            assert_eq!(line.words.len(), 1);
+            let word = &line.words[0];
+            assert!(word.text.is_empty());
+            assert_eq!(word.level, WordLevel::Unreadable);
+            assert_eq!(word.quad.top_left.y, b.rect.top as f32);
+            assert_eq!(word.quad.bottom_right.y, b.rect.bottom as f32);
+            assert_eq!(word.quad.top_left.x, b.rect.left as f32);
+            assert_eq!(word.quad.bottom_right.x, b.rect.right as f32);
+            assert!(is_low_line(line));
+            assert!(is_unreadable_line(line));
+        }
+        assert!(needs_fallback(&lines));
+        assert_eq!(shown_letters(&lines), 0);
+    }
+
+    #[test]
+    fn a_small_box_read_without_letters_keeps_no_words() {
+        let c = codec();
+        let boxes = vec![
+            line_box(20, 20, 380, 60),
+            line_box(20, 70, 380, 110),
+            line_box(20, 120, 380, 160),
+            // Half a line high (a rule, a stain): above the 30% cut, below
+            // the height of a text line.
+            line_box(20, 165, 380, 185),
+            // Full height but only two line heights wide (a speck, a mark).
+            line_box(300, 20, 380, 60),
+        ];
+        let gray = page(&boxes);
+        let f = blank(&c);
+        let (lines, _) = read_lines(&gray, &boxes, &c, 1, &CancelToken::default(), |_, i, s| {
+            f(i, s)
+        })
+        .unwrap();
+        assert_eq!(lines.len(), 5);
+        assert!(lines[..3].iter().all(is_unreadable_line));
+        assert!(lines[3].words.is_empty());
+        assert!(lines[4].words.is_empty());
+        assert!(!is_unreadable_line(&lines[3]));
+    }
+
+    #[test]
+    fn a_line_with_letters_is_not_an_unreadable_line() {
+        assert!(!is_unreadable_line(&read_line_with(1, 0.2)));
+        assert!(!is_unreadable_line(&read_line_with(0, 0.2)));
     }
 
     fn read_line_with(words: usize, confidence: f32) -> RecognizedLine {

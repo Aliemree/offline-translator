@@ -573,6 +573,7 @@
     <string name="ota_quote_persian" tools:ignore="UnusedResources">Persian quotation — not transcribed</string>
     <string name="ota_mark_check">check</string>
     <string name="ota_mark_unreadable">unreadable</string>
+    <string name="ota_line_unreadable">This line could not be read</string>
     <string name="ota_quote_arabic_plain">Arabic quotation</string>
     <string name="ota_quote_persian_plain">Persian quotation</string>
     <string name="ota_use_text_layer_title">Use the text layer for this book?</string>

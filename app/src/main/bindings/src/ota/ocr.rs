@@ -932,6 +932,10 @@ const GUTTER_CROSSING_SHARE: usize = 6;
 const MIN_COLUMN_BALANCE: f32 = 1.0 / 3.0;
 /// Rows covered by the lines of a column, as a share of its height.
 const MIN_COLUMN_DENSITY: f32 = 0.5;
+/// A column is at least this many median line heights wide. A narrower
+/// strip beside the text is pieces of its lines (a damaged page the detector
+/// cut up), not a column of its own.
+const MIN_COLUMN_WIDTH_HEIGHTS: f32 = 8.0;
 /// Two sides pair row by row when at least this share of the lines on the
 /// side with fewer lines have a partner in the same row ([`rows_pair`]).
 const ROW_PAIR_SHARE: f32 = 0.9;
@@ -1027,7 +1031,8 @@ fn order_region(
 /// [`MIN_GUTTER_HEIGHTS`] median line heights wide, it lies
 /// [`GUTTER_EDGE_SHARE`] of the text width or more inside the text, and the
 /// lines wholly on each side of it are columns: at least two, the fewer at
-/// least [`MIN_COLUMN_BALANCE`] of the more, each side [`stacked`]. The gap holds for the
+/// least [`MIN_COLUMN_BALANCE`] of the more, each side [`stacked`] and at
+/// least [`MIN_COLUMN_WIDTH_HEIGHTS`] line heights wide. The gap holds for the
 /// whole region at once, so a gap that only some rows leave (word spaces
 /// that happen to line up) is no gutter.
 fn gutter(boxes: &[DetectedTextBox]) -> Option<(f32, f32)> {
@@ -1085,10 +1090,18 @@ fn gutter(boxes: &[DetectedTextBox]) -> Option<(f32, f32)> {
     let left: Vec<&DetectedTextBox> = boxes.iter().filter(|b| b.rect.right as f32 <= hi).collect();
     let right: Vec<&DetectedTextBox> = boxes.iter().filter(|b| b.rect.left as f32 >= lo).collect();
     let (few, many) = (left.len().min(right.len()), left.len().max(right.len()));
+    let min_column = line_height as f32 * MIN_COLUMN_WIDTH_HEIGHTS;
+    let wide_enough = |side: &[&DetectedTextBox]| {
+        let x0 = side.iter().map(|b| b.rect.left).min().unwrap_or(0);
+        let x1 = side.iter().map(|b| b.rect.right).max().unwrap_or(0);
+        x1.saturating_sub(x0) as f32 >= min_column
+    };
     let columns = few >= 2
         && few as f32 >= many as f32 * MIN_COLUMN_BALANCE
         && stacked(&left)
-        && stacked(&right);
+        && stacked(&right)
+        && wide_enough(&left)
+        && wide_enough(&right);
     columns.then_some((lo, hi))
 }
 
@@ -1703,6 +1716,23 @@ mod tests {
             .flat_map(|i| [(102 + i * 60, 550), (100 + i * 60, 40)])
             .collect();
         assert_eq!(order, expected);
+    }
+
+    #[test]
+    fn a_strip_narrower_than_a_column_beside_the_text_is_no_column() {
+        // A damaged verse page the detector cut into pieces: ragged pieces
+        // 4–5 line heights wide at the right, the rest of each line at the
+        // left, rows not paired. Too narrow for a column: read row by row.
+        let mut boxes = Vec::new();
+        for i in 0..10 {
+            let top = 100 + i * 60;
+            boxes.push(rect_box(760 + (i % 3) * 20, top, 960, top + 40));
+            boxes.push(rect_box(40, top + 25, 700, top + 65));
+        }
+        let tops: Vec<u32> = order_tops(boxes).iter().map(|t| t.0).collect();
+        let mut sorted = tops.clone();
+        sorted.sort_unstable();
+        assert_eq!(tops, sorted);
     }
 
     #[test]

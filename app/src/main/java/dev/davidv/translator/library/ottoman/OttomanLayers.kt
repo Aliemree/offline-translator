@@ -88,7 +88,8 @@ class OttomanLayers(
 
   /**
    * The layers of [segments], cut from [window]; [views] holds each sentence's Ottoman original
-   * (null for a sentence without one, which gets no reading). Null when the engine cannot run.
+   * (null for a sentence without one). A sentence without an original and an unreadable line
+   * ([OtaSegmentView.unreadableLine]) get no reading. Null when the engine cannot run.
    * Everything runs on [dispatcher]: opening the engine reads the lexicon pack, and handing it the
    * user lexicon rebuilds a native map.
    */
@@ -122,7 +123,8 @@ class OttomanLayers(
         )
       val sentences =
         segments.mapIndexed { i, segment ->
-          val view = views[i] ?: return@mapIndexed null
+          // An unreadable line has no reading to make.
+          val view = views[i]?.takeUnless { it.unreadableLine } ?: return@mapIndexed null
           val ocr = view.originalMarks.map { OcrWordSpan(it.start.toUInt(), it.end.toUInt(), it.level) }
           val quoteOff = pageFixes.quoteOff(segment, window)
           val plain = engine.sentence(segment.text, ocr, emptyList(), quoteOff)

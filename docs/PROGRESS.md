@@ -1155,3 +1155,12 @@ O4 ölçümü (Mac, `ota_eval --mode ocr --engine arabic-v5`; S3'ün 30 GT sayfa
 - Uçtan uca Latin CER ölçülmedi: S2 benzeri (Latin GT'li) fotoğraf seti yok; sözlük paketi yayımlanmadı.
 - O4 turu (emülatör 5556, tablet yatay, yazı 1,0; cihaz değil), `~/OkumaHane-ekranlar/osmanlica/O4/` 00–18: dil seçimi, Osmanlıca + El yazısı notu ve Ayrıntı, galeriden iki fotoğraf, düzenleyici, el yazısında "tanıma yok" PDF ekranı; Osmanlıca belge → hibrit PDF (1 sayfada metin) → kitaplık → okuyucu: Orijinal/Latin/Günümüz katmanları, Dinle ile sayfa vurgusu. Rübâb-ı Şikeste s.28 (kamu malı).
 - Bekleyen: inceleme ekranında RTL alanın cihazda görülmesi (yalnız birim testte), telefon dikey + yazı 2,0 + TalkBack turu, gerçek kamera çekimi, Tab A9. Varsayılan rota `scan?lang` ön seçimi M5–M7 Task 7'de.
+
+## 2026-12-26 — Osmanlıca Kraken tanıyıcısı, düzeltme turu 3 (Mac Rust + Mac birim + emülatör 5556; cihaz değil; Tab A9 bekliyor; push yok)
+
+- Okunamayan metin satırı artık kaybolmuyor. Metin satırı boyutundaki kutu harfsiz okunursa panelde "Bu satır okunamadı" ve "!" ile kalır. `flaggedWords` ve sayfa özeti onu sayar. Ayrıntı: DECISIONS, Kraken düzeltme turu 3.
+- Hasarlı sayfada algılayıcı parçaları artık sütun sayılmıyor (yan genişliği ≥ 8 satır yüksekliği).
+- Testler (ölçüldü): Rust `ota::` 224/0 (3 yeni Kraken, 1 yeni sütun testi; sütun testi önce kırmızı). Kotlin ottoman/text/scan/translate/reader birim 1356/0. Düzeltme geri alınınca 2 yeni Kotlin testi kırmızı. clippy ve ktlint temiz.
+- Ölçüm: S3 CER Mac 0,0556, emülatör 0,0704 (değişmedi). `dmgrubab` emülatör 0,725 → 0,666.
+- Emülatör 5556 uygulama turu: `~/OkumaHane-ekranlar/osmanlica/kraken/10-leke-satiri-okunamadi-orijinal.png`, `11-leke-satiri-okunamadi-latin.png`.
+- Açık: uygulamanın 150 dpi çiziminde soluk satıra ARM algılayıcısı kutu vermiyor, satır yine işaretsiz düşüyor. Aynı ızgarada çizgisiz iki sütun satır satır okunuyor. 4° eğiklik hedefi emülatörde tutmuyor. Tab A9 ve gerçek cihaz bekliyor.

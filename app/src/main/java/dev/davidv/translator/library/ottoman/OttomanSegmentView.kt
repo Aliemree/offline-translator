@@ -2,6 +2,7 @@ package dev.davidv.translator.library.ottoman
 
 import dev.davidv.translator.library.text.PageText
 import dev.davidv.translator.library.text.Segment
+import dev.davidv.translator.library.text.TextNormalizer
 import dev.davidv.translator.library.text.WordLevelSpan
 import uniffi.bindings.OtaSentence
 import uniffi.bindings.QuoteKind
@@ -33,6 +34,16 @@ data class OtaSegmentView(
    * short Arabic maxims the rule classifier of [quote] leaves undecided), else [quote].
    */
   val readQuote: QuoteKind get() = layers?.quote ?: quote
+
+  /**
+   * True when the sentence is a text line the recognizer read without letters
+   * ([OttomanPageOcr.UNREADABLE_LINE], marked `UNREADABLE` over its whole text). It has no reading;
+   * the pane shows an unreadable-line mark in its place.
+   */
+  val unreadableLine: Boolean
+    get() =
+      original == OttomanPageOcr.UNREADABLE_LINE &&
+        originalMarks.singleOrNull()?.let { it.level == WordLevel.UNREADABLE && it.start == 0 && it.end == original.length } == true
 }
 
 /**
@@ -114,6 +125,22 @@ object OttomanSegmentView {
     }
     close(sources.size)
     return OtaSegmentView(segment.text, marks, quote)
+  }
+
+  /**
+   * The Ottoman original the pane shows for [segment]: its view when it holds Arabic script or is
+   * an unreadable line ([OtaSegmentView.unreadableLine]); null for a sentence without Arabic script
+   * (a Latin preface), which has no Ottoman original.
+   */
+  fun forPane(
+    segment: Segment,
+    spans: OtaSpanIndex,
+    quote: QuoteKind,
+  ): OtaSegmentView? {
+    val rtl = TextNormalizer.isRtl(segment.text)
+    if (!rtl && segment.text != OttomanPageOcr.UNREADABLE_LINE) return null
+    val view = of(segment, spans, quote)
+    return view.takeIf { rtl || it.unreadableLine }
   }
 
   /** The level of a marked word, or null for an `OK` word and a level name this build does not know. */

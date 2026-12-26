@@ -534,6 +534,7 @@
     <string name="ota_quote_persian" tools:ignore="UnusedResources">Farsça alıntı — aktarılmadı</string>
     <string name="ota_mark_check">kontrol et</string>
     <string name="ota_mark_unreadable">okunamadı</string>
+    <string name="ota_line_unreadable">Bu satır okunamadı</string>
     <string name="ota_quote_arabic_plain">Arapça alıntı</string>
     <string name="ota_quote_persian_plain">Farsça alıntı</string>
     <string name="ota_use_text_layer_title">Bu kitapta metin katmanı kullanılsın mı?</string>

@@ -113,6 +113,7 @@ import dev.davidv.translator.errors.UserError
 import dev.davidv.translator.library.ottoman.AppLanguages
 import dev.davidv.translator.library.ottoman.OtaLayer
 import dev.davidv.translator.library.ottoman.OtaMeaning
+import dev.davidv.translator.library.ottoman.OtaWordMark
 import dev.davidv.translator.library.ottoman.OttomanPacks
 import dev.davidv.translator.library.ottoman.OttomanPreferences
 import dev.davidv.translator.library.ottoman.ui.LayerSelector
@@ -144,6 +145,7 @@ import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import uniffi.bindings.OtaToken
 import uniffi.bindings.QuoteKind
+import uniffi.bindings.WordLevel
 import java.util.Locale
 
 /** Space between two paragraphs, added to the vertical padding of the items around it. */
@@ -1304,9 +1306,11 @@ private fun SegmentRow(
         val shownBelow = layers != null && (layer == OtaLayer.LATN || layer == OtaLayer.MODERN)
         if (!shownBelow || actions.pairs) {
           // Under a Latin or present-day reading the original stays visible, faded, as in a pair.
+          // A text line read without letters is named as such, marked as an unreadable word.
+          val unreadableLine = if (segment.ota.unreadableLine) stringResource(R.string.ota_line_unreadable) else null
           OttomanText(
-            segment.ota.original,
-            segment.ota.originalMarks,
+            unreadableLine ?: segment.ota.original,
+            unreadableLine?.let { listOf(OtaWordMark(0, it.length, WordLevel.UNREADABLE)) } ?: segment.ota.originalMarks,
             modifier = Modifier.fillMaxWidth().padding(top = if (shownBelow) 2.dp else 0.dp).testTag("pane-source-${segment.id}"),
             color = if (shownBelow) faded else content,
           )

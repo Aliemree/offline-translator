@@ -1,11 +1,15 @@
 package dev.davidv.translator.library.ottoman
 
+import dev.davidv.translator.library.scan.recognize.PdfModeRule
 import dev.davidv.translator.library.text.PageOrigin
 import dev.davidv.translator.library.text.PageTransform
+import dev.davidv.translator.library.text.Segment
+import dev.davidv.translator.library.text.Segmenter
 import dev.davidv.translator.library.text.WordLevelSpan
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import uniffi.bindings.QuoteKind
 import uniffi.bindings.RecognizedLine
 import uniffi.bindings.RecognizedPage
 import uniffi.bindings.RecognizedWord
@@ -13,6 +17,7 @@ import uniffi.bindings.TextDirection
 import uniffi.bindings.WordLevel
 import uniffi.translator_align.DocumentPoint
 import uniffi.translator_align.DocumentQuad
+import java.util.Locale
 
 class OttomanPageOcrTest {
   private fun box(
@@ -133,6 +138,68 @@ class OttomanPageOcrTest {
 
     assertEquals(listOf("بر"), text.lines.map { it.text })
     assertEquals(0, text.wordLevels!!.single().line)
+  }
+
+  /** A text line the recognizer read without letters: one `UNREADABLE` word without text over the line. */
+  private fun unreadableLine(top: Float): RecognizedLine {
+    val quad = box(150f, top, 900f, top + 40f)
+    return RecognizedLine(listOf(RecognizedWord("", quad, 0.1f, WordLevel.UNREADABLE)), TextDirection.RTL, "Arab", 0.1f, quad)
+  }
+
+  @Test
+  fun unreadableTextLineStaysAsOneMarkedLineOfItsOwn() {
+    val recognized =
+      page(
+        line(word("دولت", 700f, 900f, top = 100f)),
+        unreadableLine(150f),
+        line(word("علیه", 700f, 900f, top = 200f)),
+      )
+
+    val text = OttomanPageOcr.toPageText(recognized, 0, toPdf)
+
+    assertEquals(listOf("دولت", OttomanPageOcr.UNREADABLE_LINE, "علیه"), text.lines.map { it.text })
+    // A line of its own: never joined into the sentence of the line before or after it.
+    val blocks = text.lines.map { it.blockIndex }
+    assertTrue(blocks[0] != blocks[1] && blocks[1] != blocks[2])
+    assertEquals(WordLevelSpan(1, 0, OttomanPageOcr.UNREADABLE_LINE.length, "UNREADABLE"), text.wordLevels!![1])
+    val marked = text.lines[1]
+    assertEquals(75f, marked.rect.left, 0.01f)
+    assertEquals(450f, marked.rect.right, 0.01f)
+    assertEquals(75f, marked.rect.top, 0.01f)
+    assertEquals(95f, marked.rect.bottom, 0.01f)
+    assertEquals(marked.text.length, marked.charX0.size)
+    // The scan review and the PDF mode rule count it as a flagged word.
+    assertEquals(1, PdfModeRule.flaggedWords(recognized))
+  }
+
+  @Test
+  fun unreadableLineBecomesOneSentenceTheReaderMarks() {
+    val recognized =
+      page(
+        line(word("دولت", 700f, 900f, top = 100f)),
+        unreadableLine(150f),
+        line(word("علیه", 700f, 900f, top = 200f)),
+      )
+    val text = OttomanPageOcr.toPageText(recognized, 0, toPdf)
+
+    val segments = Segmenter.paneSegments(listOf(text), 0, Locale.ROOT, keepSources = true)
+    val spans = OtaSpanIndex(listOf(text))
+    val views = segments.map { OttomanSegmentView.forPane(it, spans, QuoteKind.NONE) }
+
+    val marked = segments.indices.single { views[it]?.unreadableLine == true }
+    assertEquals(OttomanPageOcr.UNREADABLE_LINE, segments[marked].text)
+    assertEquals(listOf(OtaWordMark(0, OttomanPageOcr.UNREADABLE_LINE.length, WordLevel.UNREADABLE)), views[marked]!!.originalMarks)
+    // The Ottoman sentences around it keep their own views, unmarked.
+    assertEquals(3, segments.size)
+    assertTrue(segments.indices.filter { it != marked }.all { views[it] != null && views[it]!!.originalMarks.isEmpty() })
+    assertTrue(views.filterIndexed { i, _ -> i != marked }.none { it!!.unreadableLine })
+  }
+
+  @Test
+  fun latinSentenceHasNoOttomanView() {
+    val segment = Segment("0:0", 0, 0, "Mukaddime", 0, emptyList())
+
+    assertEquals(null, OttomanSegmentView.forPane(segment, OtaSpanIndex(emptyList()), QuoteKind.NONE))
   }
 
   @Test

@@ -9,6 +9,7 @@ import dev.davidv.translator.library.text.PageTransform
 import dev.davidv.translator.library.text.TextLine
 import dev.davidv.translator.library.text.WordLevelSpan
 import uniffi.bindings.CancelToken
+import uniffi.bindings.RecognizedLine
 import uniffi.bindings.RecognizedPage
 import uniffi.bindings.RecognizedWord
 import uniffi.bindings.WordLevel
@@ -36,6 +37,13 @@ object OttomanPageOcr {
   /** Prefix of [PageText.ocrModel] for Ottoman OCR pages, followed by the recognizer choice id. */
   const val OCR_MODEL_PREFIX = "ota:"
 
+  /**
+   * Text of a line the recognizer read no letters in (a faded, stained or blurred line of text):
+   * one `UNREADABLE` word. The pane shows it as an unreadable-line mark; plain-text readers see an
+   * ellipsis where the line stands.
+   */
+  const val UNREADABLE_LINE = "\u2026"
+
   private const val FONT_SIZE_RATIO = 0.8f
   private const val PARAGRAPH_GAP_RATIO = 1.5f
 
@@ -46,7 +54,9 @@ object OttomanPageOcr {
    * Arabic-script word the first logical letter is at the right, in a word without Arabic letters
    * (digits, Latin) at the left. A space spans the gap between its two words. Every word has a
    * [WordLevelSpan]; an `UNREADABLE` word stays in the text, so the original layer shows what the
-   * recognizer saw. A line starts a new block after a vertical gap wider than 1.5 median line
+   * recognizer saw. A line whose words are all `UNREADABLE` and without text (a text line read
+   * without letters) becomes [UNREADABLE_LINE], one `UNREADABLE` word over the line's box, in a
+   * block of its own so no sentence runs through it. Other lines without words are left out. A line starts a new block after a vertical gap wider than 1.5 median line
    * heights. [PageText.ocrModel] is [OCR_MODEL_PREFIX] plus the choice id of the page's
    * recognizer version (`arabic-v5:2178136` gives `ota:arabic-v5`).
    *
@@ -62,18 +72,28 @@ object OttomanPageOcr {
   ): PageText {
     val lines = ArrayList<TextLine>()
     val levels = ArrayList<WordLevelSpan>()
-    val recognizedLines = page.lines.map { line -> line.words.filter { it.text.isNotEmpty() } }.filter { it.isNotEmpty() }
+    val recognizedLines =
+      page.lines.mapNotNull { line ->
+        if (isUnreadableLine(line)) {
+          listOf(RecognizedWord(UNREADABLE_LINE, line.quad, line.lineConfidence, WordLevel.UNREADABLE))
+        } else {
+          line.words.filter { it.text.isNotEmpty() }.takeIf { it.isNotEmpty() }
+        }
+      }
     val heights = recognizedLines.map { words -> words.maxOf { it.quad.bottom() } - words.minOf { it.quad.top() } }
     val medianHeight = heights.sorted().let { if (it.isEmpty()) 0f else it[it.size / 2] }
     val unchecked = page.width > page.height
     var block = 0
     var previousBottom: Float? = null
+    var previousUnreadable = false
     for (words in recognizedLines) {
       val top = words.minOf { it.quad.top() }
       val bottom = words.maxOf { it.quad.bottom() }
       val previous = previousBottom
-      if (previous != null && top - previous > PARAGRAPH_GAP_RATIO * medianHeight) block++
+      val unreadable = words.singleOrNull()?.text == UNREADABLE_LINE && words.single().level == WordLevel.UNREADABLE
+      if (previous != null && (unreadable || previousUnreadable || top - previous > PARAGRAPH_GAP_RATIO * medianHeight)) block++
       previousBottom = bottom
+      previousUnreadable = unreadable
       val text = StringBuilder()
       val x0 = ArrayList<Float>()
       val x1 = ArrayList<Float>()
@@ -126,6 +146,10 @@ object OttomanPageOcr {
       wordLevels = levels,
     )
   }
+
+  /** True when [line] is a text line read without letters: words, all `UNREADABLE` and without text. */
+  private fun isUnreadableLine(line: RecognizedLine): Boolean =
+    line.words.isNotEmpty() && line.words.all { it.level == WordLevel.UNREADABLE && it.text.isEmpty() }
 
   /** The horizontal gap between two neighbouring words, in image pixels; zero wide when they overlap. */
   private fun gap(
