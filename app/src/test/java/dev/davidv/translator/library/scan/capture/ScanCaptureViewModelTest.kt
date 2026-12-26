@@ -5,6 +5,7 @@ import android.content.SharedPreferences
 import android.graphics.Bitmap
 import android.graphics.Color
 import androidx.lifecycle.SavedStateHandle
+import androidx.lifecycle.viewModelScope
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.davidv.translator.library.data.OkumaHaneDatabase
@@ -32,8 +33,10 @@ import kotlinx.coroutines.GlobalScope
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -85,6 +88,7 @@ class ScanCaptureViewModelTest {
   private lateinit var prefs: SharedPreferences
   private val engine = FakeScanEngine()
   private val heavy = HeavyWorkQueue(Dispatchers.IO)
+  private val viewModels = mutableListOf<ScanCaptureViewModel>()
 
   @Before
   fun setUp() {
@@ -107,9 +111,14 @@ class ScanCaptureViewModelTest {
 
   @After
   fun tearDown() {
+    // Work still running in a view model resumes on Dispatchers.Main; it must end before Main is
+    // reset and the database closes, or it races the next test's setup.
+    runBlocking { withTimeout(TIMEOUT_MS) { viewModels.forEach { it.viewModelScope.coroutineContext.job.cancelAndJoin() } } }
     db.close()
     Dispatchers.resetMain()
   }
+
+  private fun track(vm: ScanCaptureViewModel): ScanCaptureViewModel = vm.also { viewModels += it }
 
   // ---- fixtures ----------------------------------------------------------------------------
 
@@ -118,7 +127,7 @@ class ScanCaptureViewModelTest {
     scanEngine: ScanEngine = engine,
     savedState: SavedStateHandle = SavedStateHandle(),
     scanRepo: ScanRepository = repo,
-  ) = ScanCaptureViewModel(scanRepo, scanEngine, heavy, policy, prefs, newTitle = { "Scan" }, savedState = savedState)
+  ) = track(ScanCaptureViewModel(scanRepo, scanEngine, heavy, policy, prefs, newTitle = { "Scan" }, savedState = savedState))
 
   private fun drafts(): List<String> = runBlocking { repo.observeDrafts().first().map { it.id } }
 
@@ -627,7 +636,7 @@ class ScanCaptureViewModelTest {
   fun photoNotStoredLeavesThePageToAutomaticCapture() {
     var now = 0L
     val policy = DetectorPolicy(weightsLicenseVerified = false)
-    val vm = ScanCaptureViewModel(repo, engine, heavy, policy, prefs, clock = { now })
+    val vm = track(ScanCaptureViewModel(repo, engine, heavy, policy, prefs, clock = { now }))
     vm.startSession(ScanKind.DOCUMENT)
     val page =
       QuadDetection(
@@ -726,7 +735,7 @@ class ScanCaptureViewModelTest {
         stripper = MetadataStripper(TempFileJanitor(File(tmp.root, "okumahane-tmp"))),
         usableSpace = { 0L },
       ).also { runBlocking { it.repairAtStartup() } }
-    val vm = ScanCaptureViewModel(full, engine, heavy, DetectorPolicy(weightsLicenseVerified = false), prefs, clock = { clock[0] })
+    val vm = track(ScanCaptureViewModel(full, engine, heavy, DetectorPolicy(weightsLicenseVerified = false), prefs, clock = { clock[0] }))
     vm.startSession(ScanKind.DOCUMENT)
     val bytes = jpeg()
 
@@ -739,7 +748,7 @@ class ScanCaptureViewModelTest {
   @Test
   fun failedCameraWriteWithThePageHeldStillIsTriedTwice() {
     val clock = longArrayOf(0L)
-    val vm = ScanCaptureViewModel(repo, engine, heavy, DetectorPolicy(weightsLicenseVerified = false), prefs, clock = { clock[0] })
+    val vm = track(ScanCaptureViewModel(repo, engine, heavy, DetectorPolicy(weightsLicenseVerified = false), prefs, clock = { clock[0] }))
     vm.startSession(ScanKind.DOCUMENT)
 
     val told = holdPageStill(vm, clock) { throw IOException("Camera capture timed out") }
@@ -752,7 +761,7 @@ class ScanCaptureViewModelTest {
     sessionId: String,
     clock: LongArray,
   ): ScanCaptureViewModel {
-    val reopened = ScanCaptureViewModel(repo, engine, heavy, DetectorPolicy(weightsLicenseVerified = false), prefs, clock = { clock[0] })
+    val reopened = track(ScanCaptureViewModel(repo, engine, heavy, DetectorPolicy(weightsLicenseVerified = false), prefs, clock = { clock[0] }))
     reopened.open(sessionId, ScanKind.DOCUMENT)
     reopened.await { it.sessionId == sessionId && !it.busy && !it.detecting && it.pendingQuad == null }
     // The draft's last photo is compared once the draft is read, on Room's thread.
@@ -818,7 +827,7 @@ class ScanCaptureViewModelTest {
       }
     busy.await()
     val clock = longArrayOf(0L)
-    val reopened = ScanCaptureViewModel(repo, engine, heavy, DetectorPolicy(weightsLicenseVerified = false), prefs, clock = { clock[0] })
+    val reopened = track(ScanCaptureViewModel(repo, engine, heavy, DetectorPolicy(weightsLicenseVerified = false), prefs, clock = { clock[0] }))
     reopened.open(sessionId, ScanKind.DOCUMENT)
     var fired = 0
     while (clock[0] <= 3_000) {
@@ -856,7 +865,7 @@ class ScanCaptureViewModelTest {
   @Test
   fun draftThatCannotBeReadDoesNotClaimThePageTaken() {
     val clock = longArrayOf(0L)
-    val vm = ScanCaptureViewModel(repo, engine, heavy, DetectorPolicy(weightsLicenseVerified = false), prefs, clock = { clock[0] })
+    val vm = track(ScanCaptureViewModel(repo, engine, heavy, DetectorPolicy(weightsLicenseVerified = false), prefs, clock = { clock[0] }))
     vm.open("no-such-draft", ScanKind.DOCUMENT)
     vm.await { it.message == CaptureMessage.WRITE_FAILED }
     vm.autoShot.offer(livePage(), armed = false, signature = content(5))
@@ -898,7 +907,7 @@ class ScanCaptureViewModelTest {
         stripper = MetadataStripper(TempFileJanitor(File(tmp.root, "okumahane-tmp"))),
         usableSpace = { 0L },
       ).also { runBlocking { it.repairAtStartup() } }
-    val vm = ScanCaptureViewModel(full, engine, heavy, DetectorPolicy(weightsLicenseVerified = false), prefs, clock = { clock[0] })
+    val vm = track(ScanCaptureViewModel(full, engine, heavy, DetectorPolicy(weightsLicenseVerified = false), prefs, clock = { clock[0] }))
     vm.startSession(ScanKind.DOCUMENT)
     val bytes = jpeg()
 
