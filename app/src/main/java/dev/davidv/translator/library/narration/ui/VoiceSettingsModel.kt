@@ -6,6 +6,7 @@ import dev.davidv.translator.VoiceOverride
 import dev.davidv.translator.library.narration.NarrationSourceResolver
 import dev.davidv.translator.library.narration.NarrationVoice
 import dev.davidv.translator.library.narration.ReadMode
+import dev.davidv.translator.library.ottoman.OtaLayer
 import dev.davidv.translator.library.text.LanguageCodes
 import dev.davidv.translator.library.translate.BookLanguage
 import dev.davidv.translator.library.translate.TARGET_LANGUAGE_CODE
@@ -102,6 +103,10 @@ enum class PreviewNote {
  * mode, when it has no voice; [originalVoiceDownload] is the voice pack of a foreign book's own
  * language, when it has none. [previewing] covers preparation and playback of a preview;
  * [previewPreparing] only the time before its audio starts.
+ *
+ * [ottoman] is true for a book in Ottoman Turkish: its two read modes are its present-day layer
+ * ([ReadMode.TRANSLATION]) and its Latin-letter layer ([ReadMode.ORIGINAL]), both read by the
+ * Turkish voice, so each is available whenever a Turkish voice is installed.
  */
 data class VoiceSheetState(
   val bookId: String?,
@@ -120,6 +125,7 @@ data class VoiceSheetState(
   val previewPreparing: Boolean = false,
   val previewNote: PreviewNote? = null,
   val loading: Boolean = false,
+  val ottoman: Boolean = false,
 )
 
 /**
@@ -434,13 +440,18 @@ class VoiceSettingsModel(
             spoken,
           )
         }
-    val originalAvailable = foreign && withContext(catalogDispatcher) { ports.hasVoice(source.bookLanguage) }
+    val ottoman = source.otaLayer != null
+    val originalAvailable =
+      when {
+        ottoman -> voices.isNotEmpty()
+        else -> foreign && withContext(catalogDispatcher) { ports.hasVoice(source.bookLanguage) }
+      }
     val ownVoice = book?.voice?.takeIf { own -> voices.any { it.matches(own.packId, own.voiceName) } }
     val resolved = ports.resolveVoice(spoken, ownVoice, book?.speed)
     val selected = voices.firstOrNull { it.matches(resolved.packId, resolved.voiceName) } ?: voices.firstOrNull()
     val spokenOffer = if (voices.isEmpty()) offer(spoken) else null
     // While the original is read, its missing voice is the spoken voice, offered once.
-    val originalOffer = if (foreign && !originalAvailable && spoken != source.bookLanguage) offer(source.bookLanguage) else null
+    val originalOffer = if (foreign && !ottoman && !originalAvailable && spoken != source.bookLanguage) offer(source.bookLanguage) else null
     voiceLanguage = spoken
     mutableState.value =
       withDownloads(
@@ -449,10 +460,16 @@ class VoiceSettingsModel(
           selected = selected,
           speed = quantizePlaybackSpeed(resolved.speed),
           bookOnly = bookId != null && (ownVoice != null || book?.speed != null),
-          readMode = if (foreign) (if (source.translate) ReadMode.TRANSLATION else ReadMode.ORIGINAL) else null,
+          readMode =
+            when {
+              ottoman -> if (source.otaLayer == OtaLayer.LATN) ReadMode.ORIGINAL else ReadMode.TRANSLATION
+              foreign -> if (source.translate) ReadMode.TRANSLATION else ReadMode.ORIGINAL
+              else -> null
+            },
           originalAvailable = originalAvailable,
           sourceLanguage = if (foreign) source.bookLanguage else null,
-          translationAvailable = !foreign || language.translate,
+          translationAvailable = !foreign || ottoman || language.translate,
+          ottoman = ottoman,
           languageUnknown = false,
           spokenVoiceDownload = spokenOffer,
           originalVoiceDownload = originalOffer,

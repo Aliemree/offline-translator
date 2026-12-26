@@ -51,6 +51,19 @@ object TurkishSpeechNormalizer {
       ::remainingNumbers,
     )
 
+  private val circumflex = mapOf('â' to 'a', 'î' to 'i', 'û' to 'u', 'Â' to 'A', 'Î' to 'İ', 'Û' to 'U')
+
+  /**
+   * [text] with â, î and û (and their capitals) written as a, i and u. The Latin-letter reading of
+   * an Ottoman book marks long vowels this way; a Turkish voice may read the marked letter as
+   * another sound, so the folding is for speech only and the page keeps its spelling. Î is the
+   * capital of î, so it becomes the dotted İ ("Îmân" → "İman").
+   */
+  fun foldCircumflex(text: String): String {
+    if (text.none { it in circumflex }) return text
+    return buildString(text.length) { for (c in text) append(circumflex[c] ?: c) }
+  }
+
   fun normalize(sentence: String): String {
     if (sentence.isEmpty()) return sentence
     var text = horizontalSpace.replace(sentence, " ")

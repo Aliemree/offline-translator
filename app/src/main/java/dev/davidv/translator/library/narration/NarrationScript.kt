@@ -1,6 +1,11 @@
 package dev.davidv.translator.library.narration
 
 import dev.davidv.translator.library.narration.text.TurkishSpeechNormalizer
+import dev.davidv.translator.library.ottoman.OtaSpoken
+import dev.davidv.translator.library.ottoman.OttomanNarrationText
+import dev.davidv.translator.library.ottoman.OttomanSpeech
+import dev.davidv.translator.library.ottoman.OtaLayer
+import dev.davidv.translator.library.text.PageText
 import dev.davidv.translator.library.text.Segment
 import dev.davidv.translator.library.text.TranslationFailedException
 import dev.davidv.translator.library.translate.BookTextAccess
@@ -16,12 +21,21 @@ import dev.davidv.translator.library.translate.TranslationStatus
  * [SkipReason.TRANSLATION] instead of being spoken in the source language, and a suspect
  * translation is spoken. A source sentence without a letter or digit (a scene break such as
  * `* * *`) is not spoken and not reported.
+ *
+ * A book in Ottoman Turkish ([NarrationSource.otaLayer] set) is read from that layer through
+ * [ottoman], never through the translation engine: a quotation is skipped with [SkipReason.QUOTE],
+ * a sentence left with nothing to say (every word unreadable) with [SkipReason.TRANSLATION], and
+ * circumflexes are folded for the voice only ([TurkishSpeechNormalizer.foldCircumflex]). The
+ * sentence keeps the id and boxes of its source sentence, so the page and the pane highlight the
+ * Arabic-script original. Without [ottoman], or when its engine cannot run, the page fails with
+ * [TranslationFailedException] rather than reading Arabic script.
  */
 class NarrationScript(
   private val text: BookTextAccess,
   override val pageCount: Int,
   private val source: NarrationSource,
   private val normalize: (String) -> String = TurkishSpeechNormalizer::normalize,
+  private val ottoman: OttomanNarrationText? = null,
 ) : NarrationPages {
   override suspend fun page(
     pageIndex: Int,
@@ -33,6 +47,7 @@ class NarrationScript(
     if (own.isEmpty()) return PageScript.Items(pageIndex, emptyList(), emptyList())
 
     val trustedPages = page.window.filter { it.geometryTrusted }.mapTo(HashSet()) { it.pageIndex }
+    source.otaLayer?.let { layer -> return ottomanPage(pageIndex, own, page.window, layer, trustedPages) }
     val items = ArrayList<NarrationItem>(own.size)
     val skipped = ArrayList<SkippedSegment>()
     // A null text marks a sentence the engine could not translate.
@@ -52,6 +67,38 @@ class NarrationScript(
       if (spoken != null && isSpeakable(spoken)) {
         items += item(segment, spoken, trustedPages)
       } else if (written == null || (source.translate && isSpeakable(segment.text))) {
+        skipped += SkippedSegment(segment.id, segment.pageIndex, SkipReason.TRANSLATION)
+      }
+    }
+    return PageScript.Items(pageIndex, items, skipped)
+  }
+
+  private suspend fun ottomanPage(
+    pageIndex: Int,
+    own: List<Segment>,
+    window: List<PageText>,
+    layer: OtaLayer,
+    trustedPages: Set<Int>,
+  ): PageScript {
+    val reader = ottoman ?: throw TranslationFailedException("no Ottoman reader")
+    val spoken = reader.sentences(own, window, layer) ?: throw TranslationFailedException("Ottoman engine cannot run")
+    if (spoken.size != own.size) throw TranslationFailedException("got ${spoken.size} Ottoman sentences for ${own.size} segments")
+    val items = ArrayList<NarrationItem>(own.size)
+    val skipped = ArrayList<SkippedSegment>()
+    own.forEachIndexed { i, segment ->
+      val written =
+        when (val sentence = spoken[i]) {
+          OtaSpoken.Quote -> {
+            skipped += SkippedSegment(segment.id, segment.pageIndex, SkipReason.QUOTE)
+            return@forEachIndexed
+          }
+          is OtaSpoken.Text -> sentence.text
+          null -> OttomanSpeech.withoutArabicScript(segment.text)
+        }
+      val said = normalize(TurkishSpeechNormalizer.foldCircumflex(written))
+      if (isSpeakable(said)) {
+        items += item(segment, said, trustedPages)
+      } else if (isSpeakable(segment.text)) {
         skipped += SkippedSegment(segment.id, segment.pageIndex, SkipReason.TRANSLATION)
       }
     }

@@ -14,6 +14,9 @@ import dev.davidv.translator.library.data.BookSettingsEntity
 import dev.davidv.translator.library.displayTitle
 import dev.davidv.translator.library.narration.audio.AudioSinkFactory
 import dev.davidv.translator.library.narration.ui.VoiceTraits
+import dev.davidv.translator.library.ottoman.AppLanguages
+import dev.davidv.translator.library.ottoman.OttomanNarrationText
+import dev.davidv.translator.library.ottoman.OttomanPreferences
 import dev.davidv.translator.library.text.ChapterIndex
 import dev.davidv.translator.library.text.FailureReason
 import dev.davidv.translator.library.text.MissingPackException
@@ -149,6 +152,10 @@ interface NarrationHostProvider {
  * keeps page work in [BookTextServices.heavyWork] from cutting the audio; it is removed when the
  * engine is stopped. Deleting the narrated book stops its narration and clears the state.
  *
+ * A book in Ottoman Turkish is read through [ottomanText] in the layer [ottomanPrefs] names for
+ * every Ottoman book ([OttomanPreferences.narrationLayer]): the stored read mode of such a book is
+ * not used, and choosing a read mode for one sets that layer.
+ *
  * Calls from different threads are safe: book changes run one at a time, and a [stop] or a
  * newer [startBook] cancels a start still in progress.
  */
@@ -168,6 +175,8 @@ class NarrationSession(
   private val engineDispatcher: () -> CoroutineDispatcher = NarrationEngine::confinedDispatcher,
   private val engineConfig: EngineConfig = EngineConfig(),
   private val catalogDispatcher: CoroutineDispatcher = Dispatchers.IO,
+  private val ottomanText: (bookId: String) -> OttomanNarrationText? = { null },
+  private val ottomanPrefs: OttomanPreferences? = null,
 ) : NarrationHost {
   private class Binding(
     val bookId: String,
@@ -401,12 +410,16 @@ class NarrationSession(
 
   /**
    * Stores [mode] for [bookId]. When [bookId] is the selected book, the change applies as in
-   * [setReadMode]; any other book reads it when it is started.
+   * [setReadMode]; any other book reads it when it is started. For a book in Ottoman Turkish the
+   * mode names the narration layer of every Ottoman book and is stored there.
    */
   suspend fun setReadMode(
     bookId: String,
     mode: ReadMode,
   ) {
+    if (ottomanPrefs != null && AppLanguages.isOttoman(settingsDao.get(bookId)?.sourceLanguage)) {
+      ottomanPrefs.narrationLayer = OttomanReadMode.layer(mode)
+    }
     settingsDao.insertIfAbsent(BookSettingsEntity(bookId, null, translate = false, viewMode = null))
     settingsDao.setReadMode(bookId, mode.name)
     refresh(bookId)
@@ -562,7 +575,7 @@ class NarrationSession(
         dispatcher = engineDispatcher(),
         synth = synth(),
         sinkFactory = sinkFactory(),
-        pages = NarrationScript(bookText.access(bookId), book.pageCount, resolution.source),
+        pages = script(bookId, book.pageCount, resolution.source),
         voice = NarrationVoice(voice.packId, voice.voiceName),
         speed = voice.speed,
         nowMs = nowMs,
@@ -665,7 +678,7 @@ class NarrationSession(
         else -> {
           if (resolution.source != binding.source) {
             binding.source = resolution.source
-            binding.engine.setPages(NarrationScript(bookText.access(bookId), binding.pageCount, resolution.source))
+            binding.engine.setPages(script(bookId, binding.pageCount, resolution.source))
           }
           binding.engine.setVoice(NarrationVoice(resolution.voice.packId, resolution.voice.voiceName))
           binding.engine.setSpeed(resolution.voice.speed)
@@ -674,6 +687,17 @@ class NarrationSession(
       }
     }
   }
+
+  private fun script(
+    bookId: String,
+    pageCount: Int,
+    source: NarrationSource,
+  ) = NarrationScript(
+    bookText.access(bookId),
+    pageCount,
+    source,
+    ottoman = if (source.otaLayer != null) ottomanText(bookId) else null,
+  )
 
   /** How [book] is narrated now, or why it cannot be. */
   private suspend fun resolve(book: BookEntity): Resolution {
@@ -687,7 +711,8 @@ class NarrationSession(
         return Resolution.Blocked(base.copy(snapshot = errorSnapshot(NarrationError.PageUnreadable(0, e.reason))))
       }
     val settings = settingsDao.get(book.id)
-    val readMode = parseReadMode(settings?.readMode)
+    val ottomanLayer = ottomanPrefs?.takeIf { AppLanguages.isOttoman(language.code) }?.narrationLayer
+    val readMode = ottomanLayer?.let(OttomanReadMode::of) ?: parseReadMode(settings?.readMode)
     val withMode = base.copy(readMode = readMode)
     val source = NarrationSourceResolver.resolve(language, readMode) ?: return Resolution.Blocked(withMode)
     val state = withMode.copy(voiceLanguage = source.voiceLanguage)
@@ -702,6 +727,16 @@ class NarrationSession(
     val named = resolved.voiceName?.let { VoiceOverride(resolved.packId, it) }
     val voice = if (named != null && !usable(voiceLanguage, named)) resolved.copy(packId = null, voiceName = null) else resolved
     return Resolution.Ready(state.copy(snapshot = NarrationSnapshot(speed = voice.speed)), source, voice)
+  }
+
+  /**
+   * The read mode [bookId] is narrated in: for a book in Ottoman Turkish the one of the narration
+   * layer of every Ottoman book, else the book's stored mode.
+   */
+  suspend fun readMode(bookId: String): ReadMode {
+    val settings = settingsDao.get(bookId)
+    val ottomanLayer = ottomanPrefs?.takeIf { AppLanguages.isOttoman(settings?.sourceLanguage) }?.narrationLayer
+    return ottomanLayer?.let(OttomanReadMode::of) ?: parseReadMode(settings?.readMode)
   }
 
   /** Whether [voice] may read [language]: it is installed and offered ([VoiceTraits.offered]). */

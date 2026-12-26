@@ -144,6 +144,29 @@ class VoiceSettingsModelTest {
     }
 
   @Test
+  fun ottomanBookOffersItsTwoTurkishLayers() =
+    runTest {
+      language = BookLanguage("ota", translate = false)
+      bookVoice = BookVoiceSettings(ReadMode.TRANSLATION, voice = null, speed = null)
+      val model = model()
+      val state = model.state.value
+
+      assertTrue(state.ottoman)
+      assertEquals(ReadMode.TRANSLATION, state.readMode)
+      // Both layers are read by the Turkish voice: no Ottoman voice is asked for or offered.
+      assertTrue(state.translationAvailable)
+      assertTrue(state.originalAvailable)
+      assertNull(state.originalVoiceDownload)
+      assertEquals(listOf("dfki"), state.voices.map { it.voiceName })
+      assertTrue(state.voices.all { it.languageCode == "tr" })
+
+      model.setReadMode(ReadMode.ORIGINAL)
+      runCurrent()
+      assertEquals(listOf("b1" to ReadMode.ORIGINAL), modeWrites)
+      assertEquals(ReadMode.ORIGINAL, model.state.value.readMode)
+    }
+
+  @Test
   fun speedRoundedToTenthAndClamped() =
     runTest {
       val model = model()

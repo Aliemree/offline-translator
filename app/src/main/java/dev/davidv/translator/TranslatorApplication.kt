@@ -64,6 +64,7 @@ import dev.davidv.translator.library.ottoman.OttomanLexiconChanges
 import dev.davidv.translator.library.ottoman.OttomanLexiconDownloads
 import dev.davidv.translator.library.ottoman.OttomanPacks
 import dev.davidv.translator.library.ottoman.OttomanPipelineText
+import dev.davidv.translator.library.ottoman.OttomanPreferences
 import dev.davidv.translator.library.ottoman.OttomanPrintedRecognizer
 import dev.davidv.translator.library.pdf.AndroidPdfOpener
 import dev.davidv.translator.library.pdf.BookUnlocks
@@ -624,6 +625,17 @@ class TranslatorApplication :
         sinkFactory = { narrationSinkOverride ?: AudioSinkFactory { AudioTrackSink(it) } },
         prefs = NarrationPreferences(this),
         scope = appScope,
+        // Narration reads an Ottoman book's layers with the pane's engine, corrections and cache,
+        // in the narration layer of Settings, whatever layer the pane shows.
+        ottomanText = { bookId ->
+          OttomanPipelineText(
+            layers = ottomanLayers,
+            fixes = ottomanFixes,
+            layerOf = { OtaLayer.MODERN },
+            quoteKind = { text -> classifySentence(text) },
+          ).narration(bookId)
+        },
+        ottomanPrefs = OttomanPreferences.of(this),
       )
     // The voice stays loaded while narration plays or is about to; once it pauses or stops, the
     // voice is freed after its idle time.

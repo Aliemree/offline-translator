@@ -1,5 +1,8 @@
 package dev.davidv.translator.library.narration
 
+import dev.davidv.translator.library.ottoman.OtaLayer
+import dev.davidv.translator.library.ottoman.OtaSpoken
+import dev.davidv.translator.library.ottoman.OttomanNarrationText
 import dev.davidv.translator.library.reader.PdfRect
 import dev.davidv.translator.library.text.PageOrigin
 import dev.davidv.translator.library.text.PageSpan
@@ -327,5 +330,139 @@ class NarrationScriptTest {
     assertNull(segmentPage("p3:s"))
     assertNull(segmentPage("p-1:s0"))
     assertNull(segmentPage("p1:s2:s3"))
+  }
+
+  // ---- Ottoman Turkish ----------------------------------------------------------------------
+
+  private val ottomanModern = NarrationSourceResolver.resolve(BookLanguage("ota", false), ReadMode.TRANSLATION)!!
+  private val ottomanLatin = NarrationSourceResolver.resolve(BookLanguage("ota", false), ReadMode.ORIGINAL)!!
+
+  /** A fake reader: [answer] gives each segment's spoken form in the asked layer; it records the layers asked. */
+  private class FakeOttoman(
+    private val answer: (Segment, OtaLayer) -> OtaSpoken?,
+  ) : OttomanNarrationText {
+    val layers = mutableListOf<OtaLayer>()
+    var unavailable = false
+
+    override suspend fun sentences(
+      segments: List<Segment>,
+      window: List<PageText>,
+      layer: OtaLayer,
+    ): List<OtaSpoken?>? {
+      layers += layer
+      return if (unavailable) null else segments.map { answer(it, layer) }
+    }
+  }
+
+  private val ottomanPage =
+    mapOf(
+      0 to
+        listOf(
+          segment(0, 0, "بو کتاب گوزلدر."),
+          segment(0, 1, "لا ضرر و لا ضرار."),
+          segment(0, 2, "سنه ۱۳۲۶ [؟] قیش."),
+        ),
+    )
+
+  private val ottomanAnswers: (Segment, OtaLayer) -> OtaSpoken? = { segment, layer ->
+    when (segment.index) {
+      0 -> OtaSpoken.Text(if (layer == OtaLayer.LATN) "Bu kitâb güzeldir." else "Bu kitap güzeldir.")
+      1 -> OtaSpoken.Quote
+      // The engine's placeholder for an unreadable word was cut by OttomanSpeech already.
+      else -> OtaSpoken.Text(if (layer == OtaLayer.LATN) "Sene 1326 kış." else "Yıl 1326 kış.")
+    }
+  }
+
+  @Test
+  fun ottomanItemsCarrySourceSpansAndSameIds() =
+    runBlocking {
+      val access = FakeAccess(ottomanPage)
+      val modern = items(NarrationScript(access, 3, ottomanModern, ottoman = FakeOttoman(ottomanAnswers)).page(0, priority = 0))
+      val latin = items(NarrationScript(access, 3, ottomanLatin, ottoman = FakeOttoman(ottomanAnswers)).page(0, priority = 0))
+
+      assertEquals(listOf("p0:s0", "p0:s2"), modern.items.map { it.segmentId })
+      assertEquals(modern.items.map { it.segmentId }, latin.items.map { it.segmentId })
+      val source = ottomanPage.getValue(0)
+      assertEquals(source[0].pageSpans, modern.items[0].spans)
+      assertEquals(source[0].pageSpans, latin.items[0].spans)
+      assertEquals("Bu kitap güzeldir.", modern.items[0].spokenText)
+      assertEquals("Bu kitab güzeldir.", latin.items[0].spokenText)
+      assertTrue(modern.items.all { it.language == "tr" })
+    }
+
+  @Test
+  fun quoteSentenceSkippedAsQuote() =
+    runBlocking {
+      val page = items(NarrationScript(FakeAccess(ottomanPage), 3, ottomanModern, ottoman = FakeOttoman(ottomanAnswers)).page(0, 0))
+
+      assertEquals(listOf(SkippedSegment("p0:s1", 0, SkipReason.QUOTE)), page.skipped)
+      assertTrue(page.items.none { it.segmentId == "p0:s1" })
+    }
+
+  @Test
+  fun unreadablePlaceholderNotSpoken() =
+    runBlocking {
+      // Every word of the sentence was unreadable: nothing is left to say, and it is reported.
+      val answers: (Segment, OtaLayer) -> OtaSpoken? = { _, _ -> OtaSpoken.Text("") }
+      val page = items(NarrationScript(FakeAccess(ottomanPage), 3, ottomanLatin, ottoman = FakeOttoman(answers)).page(0, 0))
+
+      assertTrue(page.items.isEmpty())
+      assertEquals(List(3) { SkipReason.TRANSLATION }, page.skipped.map { it.reason })
+      val spoken = items(NarrationScript(FakeAccess(ottomanPage), 3, ottomanLatin, ottoman = FakeOttoman(ottomanAnswers)).page(0, 0))
+      assertTrue(spoken.items.none { "okunamad" in it.spokenText || "[" in it.spokenText })
+      assertEquals("Sene bin üç yüz yirmi altı kış.", spoken.items[1].spokenText)
+    }
+
+  @Test
+  fun missingLexiconStillReadsRuleReadings() =
+    runBlocking {
+      // Without the lexicon pack the engine reads by its spelling rules; narration reads those
+      // readings, and the pane shows the low-quality note beside the highlighted sentence.
+      val rulesOnly: (Segment, OtaLayer) -> OtaSpoken? = { _, _ -> OtaSpoken.Text("Bu kitab güzeldir.") }
+      val page = items(NarrationScript(FakeAccess(ottomanPage), 3, ottomanModern, ottoman = FakeOttoman(rulesOnly)).page(0, 0))
+
+      assertEquals(3, page.items.size)
+    }
+
+  @Test
+  fun ottomanEngineUnavailableFailsThePageWithoutArabic() {
+    val reader = FakeOttoman(ottomanAnswers).apply { unavailable = true }
+    for (ottoman in listOf(reader, null)) {
+      assertThrowsTranslationFailed {
+        NarrationScript(FakeAccess(ottomanPage), 3, ottomanModern, ottoman = ottoman).page(0, 0)
+      }
+    }
+  }
+
+  @Test
+  fun bergamotNeverCalledForOttoman() =
+    runBlocking {
+      val access = FakeAccess(ottomanPage)
+      val reader = FakeOttoman(ottomanAnswers)
+      NarrationScript(access, 3, ottomanModern, ottoman = reader).page(0, 0)
+      NarrationScript(access, 3, ottomanLatin, ottoman = reader).page(0, 0)
+
+      assertEquals(0, access.translationCalls.size)
+      assertEquals(listOf(OtaLayer.MODERN, OtaLayer.LATN), reader.layers)
+      assertEquals(listOf(Triple(0, "ota", 0), Triple(0, "ota", 0)), access.pageCalls)
+    }
+
+  @Test
+  fun ottomanSentenceWithoutOriginalLosesArabicScript() =
+    runBlocking {
+      val access = FakeAccess(mapOf(0 to listOf(segment(0, 0, "Paris'de بو basıldı."))))
+      val reader = FakeOttoman { _, _ -> null }
+      val item = items(NarrationScript(access, 3, ottomanLatin, ottoman = reader).page(0, 0)).items.single()
+
+      assertEquals("Paris'de basıldı.", item.spokenText)
+    }
+
+  private fun assertThrowsTranslationFailed(block: suspend () -> Unit) {
+    try {
+      runBlocking { block() }
+    } catch (e: TranslationFailedException) {
+      return
+    }
+    throw AssertionError("expected TranslationFailedException")
   }
 }

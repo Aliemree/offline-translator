@@ -21,7 +21,6 @@ import dev.davidv.translator.R
 import dev.davidv.translator.TranslatorApplication
 import dev.davidv.translator.library.data.OkumaHaneDatabase
 import dev.davidv.translator.library.narration.NarrationStatus
-import dev.davidv.translator.library.narration.ReadMode
 import dev.davidv.translator.library.narration.media.NarrationRemote
 import dev.davidv.translator.library.narration.media.NarrationService
 import dev.davidv.translator.library.narration.text.TurkishSpeechNormalizer
@@ -134,7 +133,7 @@ private class AppVoiceSettings(
             bookVoice = { id ->
               val row = settingsDao.get(id)
               BookVoiceSettings(
-                readMode = ReadMode.entries.firstOrNull { it.name == row?.readMode } ?: ReadMode.TRANSLATION,
+                readMode = session.readMode(id),
                 voice = parseVoiceOverride(row?.voiceName),
                 speed = row?.speechSpeed,
               )

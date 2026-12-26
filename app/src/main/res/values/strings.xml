@@ -723,6 +723,10 @@
     <string name="narration_note_no_text">Pages %1$d–%2$d: no text to read</string>
     <string name="narration_note_no_text_one">Page %1$d: no text to read</string>
     <string name="narration_note_skipped">%1$d sentences couldn\'t be read and were skipped</string>
+    <plurals name="narration_note_quotes">
+        <item quantity="one">%1$d quotation in Arabic script was not read aloud</item>
+        <item quantity="other">%1$d quotations in Arabic script were not read aloud</item>
+    </plurals>
     <string name="narration_error_translation">This page couldn\'t be translated.</string>
     <string name="narration_error_repeated">Narration stopped: several sentences in a row couldn\'t be read.</string>
     <string name="narration_retry">Retry</string>

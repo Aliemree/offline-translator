@@ -17,6 +17,10 @@ import dev.davidv.translator.library.narration.audio.AudioSinkFactory
 import dev.davidv.translator.library.narration.testing.FakeNarrationSynth
 import dev.davidv.translator.library.narration.testing.VirtualClock
 import dev.davidv.translator.library.narration.testing.VirtualClockAudioSink
+import dev.davidv.translator.library.ottoman.OtaLayer
+import dev.davidv.translator.library.ottoman.OtaSpoken
+import dev.davidv.translator.library.ottoman.OttomanNarrationText
+import dev.davidv.translator.library.ottoman.OttomanPreferences
 import dev.davidv.translator.library.pdf.PageRegion
 import dev.davidv.translator.library.pdf.PdfDocumentHandle
 import dev.davidv.translator.library.pdf.PdfOpenResult
@@ -193,6 +197,8 @@ class NarrationSessionTest {
   private fun session(
     preferences: NarrationPreferences = prefs,
     engineDispatcher: () -> CoroutineDispatcher = NarrationEngine::confinedDispatcher,
+    ottomanText: (String) -> OttomanNarrationText? = { null },
+    ottomanPrefs: OttomanPreferences? = null,
   ) = NarrationSession(
     bookText = bookText,
     library = library,
@@ -213,6 +219,8 @@ class NarrationSessionTest {
     nowMs = System::currentTimeMillis,
     engineDispatcher = engineDispatcher,
     engineConfig = EngineConfig(pollMs = POLL_MS),
+    ottomanText = ottomanText,
+    ottomanPrefs = ottomanPrefs,
   )
 
   private fun addBook(
@@ -322,6 +330,45 @@ class NarrationSessionTest {
     assertEquals("tr", session.state.value.voiceLanguage)
     assertEquals(NarrationStatus.PLAYING, session.status())
     assertFalse(engine.translateCalls.isEmpty())
+  }
+
+  @Test
+  fun ottomanBookReadsTheNarrationLayerAndKeepsItsPlaceOnSwitch() {
+    addBook("b1", "ota", readMode = ReadMode.TRANSLATION)
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val ottomanPrefs = OttomanPreferences(context.getSharedPreferences("ota-narration-test", Context.MODE_PRIVATE))
+    ottomanPrefs.narrationLayer = OtaLayer.LATN
+    val asked: MutableList<Pair<String, OtaLayer>> = Collections.synchronizedList(mutableListOf())
+    val reader =
+      OttomanNarrationText { segments, _, layer ->
+        segments.map {
+          asked += it.id to layer
+          OtaSpoken.Text(if (layer == OtaLayer.LATN) "Latin kitâb ${words[it.index]}" else "Günümüz kitap ${words[it.index]}")
+        }
+      }
+    val session = session(ottomanText = { reader }, ottomanPrefs = ottomanPrefs)
+    runBlocking { session.startBook("b1") }
+
+    session.playUntil("p0:s1")
+    // The stored read mode says translation; the Ottoman narration layer of Settings wins.
+    assertEquals(ReadMode.ORIGINAL, session.state.value.readMode)
+    assertEquals("tr", session.state.value.voiceLanguage)
+    assertEquals(ReadMode.ORIGINAL, runBlocking { session.readMode("b1") })
+    assertTrue(synth.calls.map { it.first }.contains("Latin kitab bir"))
+    assertTrue(engine.translateCalls.isEmpty())
+
+    runBlocking { session.setReadMode("b1", ReadMode.TRANSLATION) }
+    assertEquals(OtaLayer.MODERN, ottomanPrefs.narrationLayer)
+    assertEquals(ReadMode.TRANSLATION, session.state.value.readMode)
+    val heard = Collections.synchronizedList(mutableListOf<String>())
+    session.stepUntil({ "waiting for the present-day layer, heard $heard" }) {
+      session.active()?.let { if (heard.lastOrNull() != it) heard += it }
+      synth.calls.any { it.first.startsWith("Günümüz kitap") } && session.active() == "p1:s0"
+    }
+    // The switch applies after the sentence being heard: narration goes on, never back to the page start.
+    assertFalse("restarted: $heard", heard.contains("p0:s0"))
+    assertTrue(engine.translateCalls.isEmpty())
+    assertTrue(asked.any { it.second == OtaLayer.MODERN })
   }
 
   @Test
@@ -866,6 +913,7 @@ class NarrationSessionTest {
   }
 
   private companion object {
+    val words = listOf("sıfır", "bir", "iki")
     const val PAGES = 4
     const val SAMPLE_RATE = 22_050
     const val ITEM_MS = 600L

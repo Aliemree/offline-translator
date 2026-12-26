@@ -49,6 +49,28 @@ class OttomanPipelineText(
     val made = layers.sentences(bookId, segments, views, window) ?: return asWritten
     return layers.translated(segments, made, layer).mapIndexed { i, t -> t ?: asWritten[i] }
   }
+
+  /**
+   * [segments] of book [bookId] as narration speaks them in [layer] (see [OttomanSpeech.spoken]),
+   * read with the same engine, corrections and memory cache as the pane, whatever layer the pane
+   * shows. [window] holds the pages the segments were cut from. Null when the engine cannot run.
+   */
+  suspend fun spoken(
+    bookId: String,
+    segments: List<Segment>,
+    window: List<PageText>,
+    layer: OtaLayer,
+  ): List<OtaSpoken?>? {
+    if (segments.isEmpty()) return emptyList()
+    val spans = OtaSpanIndex(window)
+    val views = segments.map { if (TextNormalizer.isRtl(it.text)) OttomanSegmentView.of(it, spans, quoteKind(it.text)) else null }
+    val made = layers.sentences(bookId, segments, views, window) ?: return null
+    return made.sentences.map { sentence -> sentence?.let { OttomanSpeech.spoken(it, layer) } }
+  }
+
+  /** Narration's view of book [bookId]: [spoken] with the book fixed. */
+  fun narration(bookId: String): OttomanNarrationText =
+    OttomanNarrationText { segments, window, layer -> spoken(bookId, segments, window, layer) }
 }
 
 /**

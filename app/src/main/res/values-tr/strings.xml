@@ -682,6 +682,10 @@
     <string name="narration_note_no_text">Sayfa %1$d–%2$d: okunacak metin yok</string>
     <string name="narration_note_no_text_one">Sayfa %1$d: okunacak metin yok</string>
     <string name="narration_note_skipped">%1$d cümle okunamadı, atlandı</string>
+    <plurals name="narration_note_quotes">
+        <item quantity="one">%1$d alıntı Arap harfli olduğu için sesli okunmadı</item>
+        <item quantity="other">%1$d alıntı Arap harfli olduğu için sesli okunmadı</item>
+    </plurals>
     <string name="narration_error_translation">Bu sayfa çevrilemedi.</string>
     <string name="narration_error_repeated">Seslendirme durdu: art arda okunamayan cümleler var.</string>
     <string name="narration_retry">Yeniden dene</string>

@@ -1,6 +1,7 @@
 package dev.davidv.translator.library.narration.text
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
@@ -491,5 +492,15 @@ class TurkishSpeechNormalizerTest {
         throw AssertionError("\"$input\" threw $e", e)
       }
     }
+  }
+
+  @Test
+  fun circumflexFoldedForSpeechOnly() {
+    assertEquals("kitab, ilim ve Hulasa; İman Usul", TurkishSpeechNormalizer.foldCircumflex("kitâb, ilîm ve Hulâsa; Îmân Usûl"))
+    assertEquals("Adet İMAN Ummet", TurkishSpeechNormalizer.foldCircumflex("Âdet ÎMAN Ûmmet"))
+    // The general Turkish rules keep the mark: only Ottoman narration folds it.
+    assertEquals("kâğıt", TurkishSpeechNormalizer.normalize("kâğıt"))
+    val plain = "Bu kitap"
+    assertSame(plain, TurkishSpeechNormalizer.foldCircumflex(plain))
   }
 }

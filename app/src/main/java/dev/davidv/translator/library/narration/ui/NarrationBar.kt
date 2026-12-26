@@ -40,6 +40,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
@@ -58,6 +59,7 @@ import dev.davidv.translator.library.narration.NarrationNote
 import dev.davidv.translator.library.narration.NarrationSnapshot
 import dev.davidv.translator.library.narration.NarrationStatus
 import dev.davidv.translator.library.narration.NarrationUiState
+import dev.davidv.translator.library.narration.SkipReason
 import dev.davidv.translator.library.narration.SleepChoice
 import dev.davidv.translator.library.narration.SleepTimer
 import dev.davidv.translator.library.ottoman.AppLanguages
@@ -526,12 +528,18 @@ private fun ActionButton(
   TextButton(onClick = onClick, modifier = modifier.touchTarget().testTag(tag)) { Text(stringResource(label)) }
 }
 
-/** The pages passed over and the count of sentences that could not be read, on one line. */
+/**
+ * The pages passed over, the count of sentences that could not be read and the count of quotations
+ * passed over in silence (Arabic script no voice reads), on one line.
+ */
 @Composable
 private fun NoteLine(snapshot: NarrationSnapshot) {
   val parts = ArrayList<String>()
   snapshot.notes.lastOrNull()?.let { parts += noteText(it) }
-  if (snapshot.skipped.isNotEmpty()) parts += stringResource(R.string.narration_note_skipped, snapshot.skipped.size)
+  val quotes = snapshot.skipped.count { it.reason == SkipReason.QUOTE }
+  val unread = snapshot.skipped.size - quotes
+  if (unread > 0) parts += stringResource(R.string.narration_note_skipped, unread)
+  if (quotes > 0) parts += pluralStringResource(R.plurals.narration_note_quotes, quotes, quotes)
   if (parts.isEmpty()) return
   Text(
     parts.joinToString(" · "),

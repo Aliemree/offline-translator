@@ -54,7 +54,8 @@ import java.io.File
 import kotlin.math.roundToInt
 
 /**
- * Settings > Ottoman Turkish: the layer a book opens in, the size of
+ * Settings > Ottoman Turkish: the layer a book opens in, the layer narration reads (present-day
+ * or Latin-letter; the Turkish voice cannot read Arabic script), the size of
  * Arabic-script text with a sample at that size, the Ottoman packs ([packs]) and, after a
  * confirmation, deleting every correction and the user dictionary ([onClearFixes]). Every choice
  * is saved in [prefs] at once and takes effect the next time a book is opened.
@@ -69,6 +70,7 @@ fun OttomanSettingsSection(
   val context = LocalContext.current
   val scope = rememberCoroutineScope()
   var defaultLayer by remember { mutableStateOf(prefs.defaultLayer) }
+  var narrationLayer by remember { mutableStateOf(prefs.narrationLayer) }
   var fontScale by remember { mutableFloatStateOf(prefs.fontScale) }
   var confirming by rememberSaveable { mutableStateOf(false) }
   val done = stringResource(R.string.settings_ota_clear_done)
@@ -93,6 +95,15 @@ fun OttomanSettingsSection(
     ) {
       defaultLayer = it
       prefs.defaultLayer = it
+    }
+    Choice(
+      title = stringResource(R.string.settings_ota_narration_layer),
+      options = listOf(OtaLayer.MODERN, OtaLayer.LATN),
+      selected = narrationLayer,
+      tag = "settings-ota-narration",
+    ) {
+      narrationLayer = it
+      prefs.narrationLayer = it
     }
     val percent = (fontScale * 100).roundToInt()
     val sizeName = stringResource(R.string.settings_ota_font_size)

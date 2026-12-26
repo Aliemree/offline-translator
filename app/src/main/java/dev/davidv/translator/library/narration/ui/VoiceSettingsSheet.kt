@@ -132,7 +132,7 @@ private fun SourceSection(
   val originalOffer = state.originalVoiceDownload
   Column(Modifier.selectableGroup()) {
     ChoiceRow(
-      label = stringResource(R.string.narration_source_translation),
+      label = stringResource(if (state.ottoman) R.string.ota_layer_modern else R.string.narration_source_translation),
       selected = mode == ReadMode.TRANSLATION,
       enabled = state.translationAvailable,
       tag = "read-mode-TRANSLATION",
@@ -140,7 +140,7 @@ private fun SourceSection(
     )
     // Without a voice of the book's language the original offers that voice, when there is one.
     ChoiceRow(
-      label = stringResource(R.string.narration_source_original),
+      label = stringResource(if (state.ottoman) R.string.ota_layer_latin else R.string.narration_source_original),
       selected = mode == ReadMode.ORIGINAL,
       enabled = state.originalAvailable || mode == ReadMode.ORIGINAL || originalOffer?.startable == true,
       tag = "read-mode-ORIGINAL",

@@ -1,5 +1,7 @@
 package dev.davidv.translator.library.narration
 
+import dev.davidv.translator.library.ottoman.AppLanguages
+import dev.davidv.translator.library.ottoman.OtaLayer
 import dev.davidv.translator.library.text.FailureReason
 import dev.davidv.translator.library.text.LanguageCodes
 import dev.davidv.translator.library.text.MissingPackKind
@@ -14,13 +16,15 @@ enum class ReadMode { TRANSLATION, ORIGINAL }
  * How a book is narrated: its text is read in [bookLanguage], translated into Turkish first when
  * [translate] is true, and spoken with a voice for [voiceLanguage]. [normalize] is true only when
  * the spoken text is Turkish, because the speech normalizer knows Turkish numbers and
- * abbreviations only.
+ * abbreviations only. [otaLayer] is set for a book in Ottoman Turkish: its sentences are read from
+ * that layer (Latin-letter or present-day Turkish), never in Arabic script and never translated.
  */
 data class NarrationSource(
   val bookLanguage: String,
   val voiceLanguage: String,
   val translate: Boolean,
   val normalize: Boolean,
+  val otaLayer: OtaLayer? = null,
 )
 
 object NarrationSourceResolver {
@@ -31,6 +35,10 @@ object NarrationSourceResolver {
    * ([BookLanguage.translate]); otherwise its original text is read with a voice of its own
    * language, so narration never translates a book the reader shows untranslated.
    *
+   * A book in Ottoman Turkish is read by the Turkish voice in either mode: the present-day layer in
+   * [ReadMode.TRANSLATION] and the Latin-letter layer in [ReadMode.ORIGINAL]. No voice reads
+   * Arabic script, so neither mode reads the original letters.
+   *
    * Returns null while the book language is not known (for example a scanned book not detected
    * yet); the caller then asks the user for it.
    */
@@ -39,6 +47,10 @@ object NarrationSourceResolver {
     readMode: ReadMode,
   ): NarrationSource? {
     val code = language.code ?: return null
+    if (AppLanguages.isOttoman(code)) {
+      val layer = if (readMode == ReadMode.TRANSLATION) OtaLayer.MODERN else OtaLayer.LATN
+      return NarrationSource(code, TARGET_LANGUAGE_CODE, translate = false, normalize = true, otaLayer = layer)
+    }
     if (LanguageCodes.primary(code) == TARGET_LANGUAGE_CODE) {
       return NarrationSource(code, TARGET_LANGUAGE_CODE, translate = false, normalize = true)
     }
@@ -48,6 +60,16 @@ object NarrationSourceResolver {
       NarrationSource(code, code, translate = false, normalize = false)
     }
   }
+}
+
+/**
+ * The read mode of an Ottoman book's narration layer, and back: the present-day layer stands where
+ * a foreign book has its translation, the Latin-letter layer where it has its original.
+ */
+object OttomanReadMode {
+  fun of(layer: OtaLayer): ReadMode = if (layer == OtaLayer.LATN) ReadMode.ORIGINAL else ReadMode.TRANSLATION
+
+  fun layer(mode: ReadMode): OtaLayer = if (mode == ReadMode.ORIGINAL) OtaLayer.LATN else OtaLayer.MODERN
 }
 
 /**
@@ -66,8 +88,11 @@ data class NarrationItem(
   val spans: List<PageSpan>,
 )
 
-/** Why a sentence was not spoken. */
-enum class SkipReason { SYNTHESIS, TRANSLATION }
+/**
+ * Why a sentence was not spoken. [QUOTE] is an Arabic or Persian quotation in an Ottoman book: it is
+ * kept in Arabic script, which no voice reads, and the pane shows its note instead.
+ */
+enum class SkipReason { SYNTHESIS, TRANSLATION, QUOTE }
 
 data class SkippedSegment(
   val segmentId: String,
