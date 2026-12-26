@@ -101,6 +101,15 @@ features = ["uniffi", "html"]
 [target.'cfg(target_os = "android")'.dependencies]
 android_logger = { version = "0.14", default-features = false }
 
+# A PDF font that is named but not embedded (Helvetica, Times-Roman, ...) is loaded from the
+# system: on Android by MuPDF's own lookup (Helvetica is Roboto), elsewhere through font-kit,
+# which finds a font only by its exact name. A Linux host has no font named Helvetica, and without
+# the built-in base-14 fonts MuPDF then reads the page with a stand-in font that ignores the PDF's
+# encoding, so the host tests and tools would extract other text than the app. Off Android the
+# base-14 fonts are therefore built in; the Android library is unchanged.
+[target.'cfg(not(target_os = "android"))'.dependencies]
+mupdf = { git = "https://github.com/DavidVentura/mupdf-rs", default-features = false, features = ["base14-fonts"], optional = true }
+
 # [patch."https://github.com/DavidVentura/slimt-sys"]
 # slimt-sys = { path = "/home/david/git/slimt-sys" }
 
