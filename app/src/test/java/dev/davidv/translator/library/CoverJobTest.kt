@@ -253,4 +253,75 @@ class CoverJobTest {
       assertEquals(1, after.renders.get())
       assertNotNull(repo.book(id)!!.coverFileName)
     }
+
+  @Test
+  fun replaceBeforeTheImportCoverIsDrawnShowsTheNewFile() =
+    runBlocking {
+      val importGate = CountDownLatch(1)
+      val imported = CoverDocument(importGate, coloured(Color.RED))
+      var current: PdfDocumentHandle = imported
+      val (repo, _) = repository { current }
+      val id = repo.importOne()
+      try {
+        // The file is replaced while the import's cover is still being drawn.
+        current = CoverDocument(draw = coloured(Color.BLUE))
+        assertEquals(ReplaceResult.Replaced, repo.replaceScanFile(id, pdfFile("new")))
+      } finally {
+        importGate.countDown()
+      }
+      assertTrue(imported.closed.await(5, TimeUnit.SECONDS))
+      repo.awaitCovers()
+
+      val book = repo.book(id)!!
+      assertEquals("${id}_cover.png", book.coverFileName)
+      assertEquals(Color.BLUE, BitmapFactory.decodeFile(repo.coverFile(book)!!.path).getPixel(0, 0))
+    }
+
+  @Test
+  fun replaceWhileACoverIsStuckShowsThePlaceholder() =
+    runBlocking {
+      var current: PdfDocumentHandle = CoverDocument(draw = coloured(Color.RED))
+      val (repo, _) = repository(coverTimeoutMs = 100) { current }
+      val id = repo.importOne("first")
+      repo.awaitCovers()
+      assertNotNull(repo.book(id)!!.coverFileName)
+
+      val stuckGate = CountDownLatch(1)
+      current = CoverDocument(stuckGate)
+      repo.importOne("stuck")
+      repo.awaitCovers()
+      try {
+        // No cover of the new file can start, so the old file's first page must not stay either.
+        current = CoverDocument(draw = coloured(Color.BLUE))
+        assertEquals(ReplaceResult.Replaced, repo.replaceScanFile(id, pdfFile("new")))
+        assertNull(repo.book(id)!!.coverFileName)
+        assertFalse(File(booksDir, "${id}_cover.png").exists())
+      } finally {
+        stuckGate.countDown()
+      }
+    }
+
+  @Test
+  fun bookDeletedWhileItsReplacementCoverDrawsLeavesNoCover() =
+    runBlocking {
+      var current: PdfDocumentHandle = CoverDocument(draw = coloured(Color.RED))
+      val (repo, _) = repository { current }
+      val id = repo.importOne()
+      repo.awaitCovers()
+
+      val gate = CountDownLatch(1)
+      val replacement = CoverDocument(gate, coloured(Color.BLUE))
+      current = replacement
+      try {
+        assertEquals(ReplaceResult.Replaced, repo.replaceScanFile(id, pdfFile("new")))
+        repo.delete(id)
+      } finally {
+        gate.countDown()
+      }
+      assertTrue(replacement.closed.await(5, TimeUnit.SECONDS))
+      repo.awaitCovers()
+
+      // The first page of a deleted book, possibly of a password-protected file, is not left behind.
+      assertFalse(booksDir.list()!!.toList().toString(), booksDir.list()!!.any { it.endsWith("_cover.png") })
+    }
 }

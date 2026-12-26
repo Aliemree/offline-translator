@@ -23,6 +23,7 @@ import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.max
 import kotlin.math.roundToInt
 
@@ -234,9 +235,11 @@ internal class AndroidPdfDocument(
   }
 
   /**
-   * Queues the render and waits for it (see [RenderQueue.render]). A whole page finished after its
-   * caller stopped waiting, for example because the page scrolled out of view mid-render, is kept
-   * in [lateRenders] and handed to the next request for the same page and width.
+   * Queues the render and waits for it (see [RenderQueue.render]). A reader's whole page finished
+   * after its caller stopped waiting, for example because the page scrolled out of view mid-render,
+   * is kept in [lateRenders]. The next request for the same page and width takes it, both before
+   * queueing and again on the document's thread, so a request queued while that render still ran
+   * does not draw the page a second time. A quick picture of such a page is scaled from it.
    */
   private suspend fun renderOnWorker(
     pageIndex: Int,
@@ -246,23 +249,59 @@ internal class AndroidPdfDocument(
     kind: RenderKind,
     visible: Boolean,
   ): Bitmap {
-    if (matrix == null) takeLateRender(pageIndex, widthPx)?.let { return it }
+    // Text recognition and other background readers neither keep nor take the reader's pictures.
+    val forReader = matrix == null && (kind != RenderKind.FULL_BASE || visible)
+    if (forReader) takeLateRender(pageIndex, widthPx)?.let { return it }
     return queue.render(
       pageIndex,
       kind,
       visible,
       execute = executor::execute,
-      onAbandoned = { bitmap -> if (matrix == null) keepLateRender(pageIndex, widthPx, bitmap) },
+      onAbandoned = { bitmap -> if (forReader) keepLateRender(pageIndex, widthPx, bitmap) },
     ) {
-      val started = clock()
-      val bitmap = drawOnWorker(pageIndex, widthPx, heightPx, matrix)
-      val tookMs = clock() - started
-      // Page number, kind and time only: the log never carries book content or names.
-      Log.d(TAG, "page $pageIndex $kind visible=$visible ${widthPx}x$heightPx in $tookMs ms")
-      if (matrix == null && tookMs > HEAVY_PAGE_MS) queue.markHeavy()
-      bitmap
+      reusedOnWorker(pageIndex, widthPx, heightPx, kind, forReader) ?: run {
+        val started = clock()
+        drawn.incrementAndGet()
+        val bitmap = drawOnWorker(pageIndex, widthPx, heightPx, matrix)
+        val tookMs = clock() - started
+        // Page number, kind and time only: the log never carries book content or names.
+        Log.d(TAG, "page $pageIndex $kind visible=$visible ${widthPx}x$heightPx in $tookMs ms")
+        if (matrix == null && tookMs > HEAVY_PAGE_MS) queue.markHeavy()
+        bitmap
+      }
     }
   }
+
+  /**
+   * A late picture for a reader's whole-page request that reached the document's thread: the same page and
+   * width as it is, or, for a [RenderKind.LOW_RES_BASE], a scaled copy of a wider late picture of
+   * the page, which stays kept for the full-size request that follows.
+   */
+  private fun reusedOnWorker(
+    pageIndex: Int,
+    widthPx: Int,
+    heightPx: Int,
+    kind: RenderKind,
+    forReader: Boolean,
+  ): Bitmap? {
+    if (!forReader) return null
+    takeLateRender(pageIndex, widthPx)?.let { return it }
+    if (kind != RenderKind.LOW_RES_BASE) return null
+    val wider =
+      synchronized(lateRenders) {
+        lateRenders.entries.firstOrNull { (key, _) -> key.first == pageIndex && key.second > widthPx }?.value
+      } ?: return null
+    return try {
+      Bitmap.createScaledBitmap(wider, widthPx, heightPx, true)
+    } catch (e: OutOfMemoryError) {
+      null
+    }
+  }
+
+  /** Pages drawn by the platform renderer so far; a picture reused from [lateRenders] is not counted. */
+  val drawnPages: Int get() = drawn.get()
+
+  private val drawn = AtomicInteger()
 
   private val lateRenders = LinkedHashMap<Pair<Int, Int>, Bitmap>()
 
@@ -270,6 +309,14 @@ internal class AndroidPdfDocument(
     pageIndex: Int,
     widthPx: Int,
   ): Bitmap? = synchronized(lateRenders) { lateRenders.remove(pageIndex to widthPx) }
+
+  /** Drops a late picture of the page at [widthPx]; the reader calls this once it holds the page elsewhere. */
+  override fun forgetLateRender(
+    pageIndex: Int,
+    widthPx: Int,
+  ) {
+    takeLateRender(pageIndex, widthPx)
+  }
 
   private fun keepLateRender(
     pageIndex: Int,

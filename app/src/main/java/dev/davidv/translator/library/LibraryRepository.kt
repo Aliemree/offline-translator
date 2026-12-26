@@ -244,7 +244,7 @@ class LibraryRepository(
           committed = true
           copy?.let { unlocks?.adopt(id, it) }
           copy = null
-          coverDocument?.let { startCover(id, it, cover, setRow = true) }
+          coverDocument?.let { startCover(id, it, cover) }
           coverDocument = null
         }
       } catch (e: SQLiteConstraintException) {
@@ -463,13 +463,19 @@ class LibraryRepository(
           }
         }
       if (!replaced) return ReplaceResult.NotFound
-      coverFile(book)?.let { cover ->
+      // Every replace draws a new cover, also while the import's cover is still being drawn: the
+      // newest render wins, so the library never ends up with the old file's first page. Until the
+      // new cover is stored, or if it misses its time limit, the previous one stays.
+      val cover = File(booksDir, "$bookId$COVER_SUFFIX")
+      val started =
         when (val opened = opener.open(target)) {
-          // The new first page replaces the old cover; until it is ready, or if it is not ready in
-          // time, the old one stays.
-          is PdfOpenResult.Opened -> startCover(bookId, opened.document, cover, setRow = false)
-          else -> Unit
+          is PdfOpenResult.Opened -> startCover(bookId, opened.document, cover)
+          else -> false
         }
+      if (!started) {
+        // No cover of the new file is coming; the placeholder shows instead of the old file's page.
+        bookDao.setCover(bookId, null)
+        cover.delete()
       }
       ReplaceResult.Replaced
     } catch (e: CancellationException) {
@@ -666,10 +672,15 @@ class LibraryRepository(
     withContext(NonCancellable + ioDispatcher) {
       unlocks?.forget(bookId)
       bookFile(book).delete()
-      coverFile(book)?.delete()
       // Originals kept from a scan belong to the book and go with it.
       originalsDir(book.id).deleteRecursively()
       deleteListeners.forEach { it(bookId) }
+      // By name and under the lock covers are stored with: a cover stored after the row was read
+      // above is removed too, and one stored later sees the row gone and is not written.
+      storageLock.withLock {
+        coverFile(book)?.delete()
+        File(booksDir, "$bookId$COVER_SUFFIX").delete()
+      }
     }
   }
 
@@ -749,28 +760,28 @@ class LibraryRepository(
   }
 
   /**
-   * Draws page 0 of [document] in the background and stores it as [target], and with [setRow] names
-   * it in the book's row. The render owns [document] and closes it when its native call returns,
+   * Draws page 0 of [document] in the background, stores it as [target] and names it in the book's
+   * row. The render owns [document] and closes it when its native call returns,
    * which may be after [coverTimeoutMs]; a picture that arrives late is dropped. Storing runs under
    * [storageLock], so [cleanupOrphans] never sees a cover written but not yet named in its row.
    *
    * Only the newest cover started for a book is stored, so an older render that returns last never
-   * overwrites a newer picture. While a render that missed its limit still runs, no new one starts:
-   * a page that never returns holds a thread and the file, and each further import would add one.
+   * overwrites a newer picture, and nothing is stored for a book that no longer exists. While a
+   * render that missed its limit still runs, no new one starts: a page that never returns holds a
+   * thread and the file, and each further import would add one. A skipped cover still counts as the
+   * newest, so an older render of the book stores nothing either. False when the cover was skipped.
    */
   private fun startCover(
     bookId: String,
     document: PdfDocumentHandle,
     target: File,
-    setRow: Boolean,
-  ) {
+  ): Boolean {
+    val generation = coverGenerations.merge(bookId, 1L, Long::plus)!!
     if (stuckCovers.get() >= MAX_STUCK_COVERS) {
-      // The book keeps its placeholder, or its previous cover after a replace.
       document.close()
       Log.w(TAG, "Cover of $bookId skipped: an earlier cover render has not returned")
-      return
+      return false
     }
-    val generation = coverGenerations.merge(bookId, 1L, Long::plus)!!
     // RUNNING, then STUCK once the limit passes, then DONE when the native call has returned.
     val state = AtomicInteger(COVER_RUNNING)
     val render =
@@ -800,8 +811,9 @@ class LibraryRepository(
       try {
         storageLock.withLock {
           if (coverGenerations[bookId] != generation) return@withLock
+          if (bookDao.getById(bookId) == null) return@withLock
           if (!writeCover(bitmap, target)) return@withLock
-          if (setRow && bookDao.setCover(bookId, target.name) == 0) target.delete()
+          if (bookDao.setCover(bookId, target.name) == 0) target.delete()
         }
       } catch (e: CancellationException) {
         throw e
@@ -812,6 +824,7 @@ class LibraryRepository(
         bitmap.recycle()
       }
     }
+    return true
   }
 
   /**

@@ -61,6 +61,15 @@ interface PdfDocumentHandle : Closeable {
     outWidthPx: Int,
     outHeightPx: Int,
   ): Bitmap
+
+  /**
+   * Tells the document that the caller already holds page [pageIndex] at [widthPx], so a picture of
+   * it kept from an abandoned render can be released. Documents that keep none ignore it.
+   */
+  fun forgetLateRender(
+    pageIndex: Int,
+    widthPx: Int,
+  ) = Unit
 }
 
 /** A render the document refused to queue; the page is drawn when it is asked for as visible. */

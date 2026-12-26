@@ -216,7 +216,11 @@ fun PdfPageView(
         base = draw(key, RenderKind.PREFETCH)
       }
     }
-    if (base != null) rendered()
+    if (base != null) {
+      // The page cache holds the page now; a copy kept from an abandoned render is only extra memory.
+      document.forgetLateRender(pageIndex, key.widthPx)
+      rendered()
+    }
   }
 
   var region by remember(document, pageIndex) { mutableStateOf<RegionBitmap?>(null) }

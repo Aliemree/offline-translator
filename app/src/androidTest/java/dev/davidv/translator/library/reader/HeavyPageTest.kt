@@ -16,6 +16,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import dev.davidv.translator.audit.SyntheticBooks
 import dev.davidv.translator.library.ImportResult
+import dev.davidv.translator.library.LOW_RES_FRACTION
 import dev.davidv.translator.library.LibraryRepository
 import dev.davidv.translator.library.data.OkumaHaneDatabase
 import dev.davidv.translator.library.pdf.AndroidPdfDocument
@@ -23,10 +24,17 @@ import dev.davidv.translator.library.pdf.AndroidPdfOpener
 import dev.davidv.translator.library.pdf.PdfDocumentHandle
 import dev.davidv.translator.library.pdf.PdfOpenResult
 import dev.davidv.translator.library.pdf.RenderKind
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -38,6 +46,7 @@ import java.util.UUID
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
+import kotlin.math.roundToInt
 
 /**
  * A page of thousands of vector strokes ([SyntheticBooks.heavyVector]) on the real platform
@@ -266,6 +275,58 @@ class HeavyPageTest {
 
       assertTrue("$result", result is ImportResult.Imported)
       assertTrue("import took $importMs ms", importMs <= 5_000)
+    }
+
+  /**
+   * Starts a whole-page render of the heavy page for [kind] and [visible], lets it reach the
+   * document's thread and leaves while it is drawn, as a page scrolling out of view does.
+   */
+  private suspend fun leaveMidRender(
+    document: AndroidPdfDocument,
+    widthPx: Int,
+    kind: RenderKind,
+    visible: Boolean,
+  ) = coroutineScope {
+    var delivered = false
+    val first =
+      async(Dispatchers.Default) {
+        document.renderPage(0, widthPx, kind, visible)
+        delivered = true
+      }
+    withTimeout(10_000) { while (document.drawnPages == 0) delay(5) }
+    first.cancel()
+    first.join()
+    assertFalse("the heavy page was drawn before the caller left", delivered)
+  }
+
+  @Test
+  fun pageBackInViewWhileStillDrawingIsDrawnOnce() =
+    runBlocking {
+      val document = openHeavy() as AndroidPdfDocument
+      val widthPx = context.resources.displayMetrics.widthPixels
+      leaveMidRender(document, widthPx, RenderKind.FULL_BASE, visible = true)
+
+      // Back in view at once: both stages are queued while the first render still runs, as the
+      // reader queues them.
+      val quickWidthPx = (widthPx * LOW_RES_FRACTION).roundToInt()
+      val quick = async(start = CoroutineStart.UNDISPATCHED) { document.renderPage(0, quickWidthPx, RenderKind.LOW_RES_BASE, true) }
+      val full = async(start = CoroutineStart.UNDISPATCHED) { document.renderPage(0, widthPx, RenderKind.FULL_BASE, true) }
+      assertEquals(quickWidthPx, quick.await().width)
+      assertEquals(widthPx, full.await().width)
+
+      assertEquals("platform renders", 1, document.drawnPages)
+    }
+
+  @Test
+  fun abandonedTextRecognitionRenderKeepsNoReaderPicture() =
+    runBlocking {
+      val document = openHeavy() as AndroidPdfDocument
+      val widthPx = context.resources.displayMetrics.widthPixels
+      // Text recognition draws pages out of view; its abandoned picture is not kept for the reader.
+      leaveMidRender(document, widthPx, RenderKind.FULL_BASE, visible = false)
+      document.renderPage(0, widthPx, RenderKind.FULL_BASE, visible = true)
+
+      assertEquals("platform renders", 2, document.drawnPages)
     }
 
   private companion object {
