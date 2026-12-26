@@ -425,11 +425,22 @@ private fun PaneContent(
               text.substring(start, fixToken.srcEnd.toInt().coerceIn(start, text.length))
             }
           val modern = otaLayer == OtaLayer.MODERN
-          val current =
+          // The field starts from the word as the engine read it, not as the sentence shows it: the
+          // first word of a sentence is shown with a capital, and a reading saved "everywhere"
+          // must not carry that capital to the middle of other sentences.
+          val chosen = fixToken.latin.getOrNull(fixToken.chosen.toInt())?.text
+          val shown =
             fixSentence.let { sentence ->
               val ranges = if (modern) sentence.modernRanges else sentence.latinRanges
               val text = if (modern) sentence.modern else sentence.latin
               ranges.firstOrNull { it.token == fixToken.index }?.let { r -> text.substring(r.start.toInt(), r.end.toInt()) } ?: ""
+            }
+          val current =
+            when {
+              !modern && chosen != null -> chosen
+              chosen != null && chosen.firstOrNull()?.isLowerCase() == true && shown.firstOrNull()?.isUpperCase() == true ->
+                shown.replaceFirstChar { it.lowercase(Locale.forLanguageTag("tr")) }
+              else -> shown
             }
           ReadingFixSheet(
             original = original,

@@ -252,6 +252,17 @@ class OttomanLatinLayerTest {
   }
 
   @Test
+  fun sheetStartsFromTheReadingNotTheSentenceCapital() {
+    show(ready())
+    // "Bu" opens the sentence; the field holds the word as read, "bu", so "Everywhere" does not
+    // carry the capital into other sentences.
+    tapLatin(0)
+    val field =
+      rule.onNodeWithTag("ota-fix-field").fetchSemanticsNode().config.getOrNull(SemanticsProperties.EditableText)?.text
+    assertEquals("bu", field)
+  }
+
+  @Test
   fun packCardShowsSizeBeforeDownload() {
     show(ready(lexicon = LexiconState.MISSING, released = true))
     val size = formatMegabytes(OttomanPacks.LEX_SIZE_BYTES)
@@ -326,12 +337,13 @@ class OttomanLatinLayerTest {
   @Test
   fun rulesOnlyEngineReadsThePageWithoutAPack() {
     // The native engine of the APK, without a lexicon pack: the built-in list reads the common
-    // words, so "بو" is "Bu" and no word comes back empty.
+    // words ("bu", "ve", "olmak"), the sentence starts with a capital and no word comes back empty.
     val engine = OtaEngine.rulesOnly()
     val sentence = engine.sentence("بو کتاب و اولمق", emptyList(), emptyList(), false)
     val words = sentence.tokens.filter { it.source != OtaSource.PUNCT }
-    assertEquals(listOf("Bu", "ve", "olmak"), listOf(words[0], words[2], words[3]).map { it.latin[it.chosen.toInt()].text })
+    assertEquals(listOf("bu", "ve", "olmak"), listOf(words[0], words[2], words[3]).map { it.latin[it.chosen.toInt()].text })
     assertTrue(words.all { it.latin.isNotEmpty() })
+    assertTrue(sentence.latin, sentence.latin.startsWith("Bu "))
     assertEquals("", engine.lexiconVersion())
 
     val page = PageText(0, PageOrigin.OCR, listOf(line("بو کتاب و اولمق.")), emptyList())
