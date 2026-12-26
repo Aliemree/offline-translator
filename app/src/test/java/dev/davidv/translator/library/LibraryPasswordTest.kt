@@ -4,6 +4,8 @@ import android.graphics.Bitmap
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.davidv.translator.library.data.OkumaHaneDatabase
+import dev.davidv.translator.library.data.PageTextEntity
+import dev.davidv.translator.library.data.SegmentTranslationEntity
 import dev.davidv.translator.library.pdf.BookUnlocks
 import dev.davidv.translator.library.pdf.PageRegion
 import dev.davidv.translator.library.pdf.PdfDocumentHandle
@@ -193,6 +195,68 @@ class LibraryPasswordTest {
       assertTrue(copies.single().closed)
       assertNull(unlocks.path(id))
       assertEquals(PdfOpenResult.PasswordProtected, repo.open(id))
+    }
+
+  private suspend fun cacheText(bookId: String) {
+    db.pageTextDao().upsert(PageTextEntity(bookId, 0, "TEXT_LAYER", "gizli metin", "x1"))
+    db.segmentTranslationDao().upsertAll(listOf(SegmentTranslationEntity(bookId, 0, 0, "h", "en>tr", "v1", "gizli çeviri")))
+  }
+
+  private suspend fun hasCachedText(bookId: String): Boolean =
+    db.pageTextDao().get(bookId, 0) != null || db.segmentTranslationDao().find(bookId, 0, "en>tr", "v1").isNotEmpty()
+
+  @Test
+  fun aLockedBookGetsNoCoverDrawnFromItsDecryptedCopy() =
+    runBlocking {
+      val id = (import(password = password) as ImportResult.Imported).bookId
+      repo.awaitCovers()
+
+      assertNull(repo.book(id)!!.coverFileName)
+      assertFalse(File(booksDir, "${id}_cover.png").exists())
+    }
+
+  @Test
+  fun relockDropsTheTextAndTranslationsReadWhileUnlocked() =
+    runBlocking {
+      val id = (import(password = password) as ImportResult.Imported).bookId
+      cacheText(id)
+      assertTrue("text read while unlocked is kept while the book stays open", hasCachedText(id))
+
+      repo.relock(id)
+
+      assertFalse(hasCachedText(id))
+    }
+
+  @Test
+  fun startupCleanupDropsTheCoverTextAndTranslationsOfLockedBooksOnly() =
+    runBlocking {
+      val locked = (import(password = password) as ImportResult.Imported).bookId
+      val plainRepo = LibraryRepository(booksDir, db, { PdfOpenResult.Opened(TwoPageHandle()) }, unlocker = unlocker, unlocks = unlocks)
+      val plain =
+        (plainRepo.import({ ByteArrayInputStream("%PDF-1.4 plain".toByteArray()) }, "Açık.pdf", null, "x") as ImportResult.Imported)
+          .bookId
+      plainRepo.awaitCovers()
+      // A cover and cached text left by an earlier version or by a process that ended while unlocked.
+      File(booksDir, "${locked}_cover.png").writeBytes(byteArrayOf(1, 2, 3))
+      db.bookDao().setCover(locked, "${locked}_cover.png")
+      cacheText(locked)
+      cacheText(plain)
+      val restarted =
+        LibraryRepository(
+          booksDir,
+          db,
+          opener,
+          unlocker = unlocker,
+          unlocks = BookUnlocks(CoroutineScope(Dispatchers.Unconfined), closeDelayMs = 0),
+        )
+
+      restarted.cleanupOrphans()
+
+      assertNull(restarted.book(locked)!!.coverFileName)
+      assertFalse(File(booksDir, "${locked}_cover.png").exists())
+      assertFalse(hasCachedText(locked))
+      assertTrue(hasCachedText(plain))
+      assertTrue(restarted.book(plain)!!.coverFileName != null)
     }
 
   @Test

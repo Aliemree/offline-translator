@@ -72,7 +72,9 @@ import kotlin.math.roundToInt
  * A PDF that needs a user password is stored as it came, encrypted. With [unlocker] and [unlocks]
  * it is imported and opened with the password the reader types: [unlocks] holds the decrypted
  * copy of each book opened this way, and every reader of the book's content reads
- * [readableFile]. The password itself is never stored.
+ * [readableFile]. The password itself is never stored. Nothing read from the decrypted copy
+ * outlives the unlock: no cover is drawn from it, and the book's cached page text and
+ * translations are deleted when it is relocked and again by [cleanupOrphans] at startup.
  */
 class LibraryRepository(
   private val booksDir: File,
@@ -128,6 +130,19 @@ class LibraryRepository(
    */
   fun addReplaceListener(listener: suspend (bookId: String, replacedAt: Long) -> Unit) {
     replaceListeners += listener
+  }
+
+  init {
+    // Relocking, or forgetting a deleted book, ends the unlock; the text read from the copy goes with it.
+    unlocks?.addChangeListener { bookId -> if (!unlocks.isUnlocked(bookId)) withContext(NonCancellable) { dropCachedText(bookId) } }
+  }
+
+  /** Deletes the page text and translations cached for [bookId]. */
+  private suspend fun dropCachedText(bookId: String) {
+    db.withTransaction {
+      db.pageTextDao().deleteForBook(bookId)
+      db.segmentTranslationDao().deleteForBook(bookId)
+    }
   }
 
   private val importListeners = CopyOnWriteArrayList<() -> Unit>()
@@ -242,9 +257,11 @@ class LibraryRepository(
         withContext(NonCancellable) {
           bookDao.insert(book)
           committed = true
+          // A cover drawn from the decrypted copy would show the locked book's page without the password.
+          val locked = copy != null
           copy?.let { unlocks?.adopt(id, it) }
           copy = null
-          coverDocument?.let { startCover(id, it, cover) }
+          coverDocument?.let { if (locked) it.close() else startCover(id, it, cover) }
           coverDocument = null
         }
       } catch (e: SQLiteConstraintException) {
@@ -686,12 +703,21 @@ class LibraryRepository(
 
   /**
    * Deletes interrupted-import leftovers, files that no row references and kept-originals
-   * directories ([originalsDir]) of books that no longer exist. It holds the same lock as
-   * [import], so it never removes the files of an import that is in progress.
+   * directories ([originalsDir]) of books that no longer exist. A password-protected book that is
+   * not unlocked loses its cover and its cached page text and translations: they hold its content
+   * in plain form, left by a process that ended while the book was open or by an earlier version.
+   * It holds the same lock as [import], so it never removes the files of an import that is in progress.
    */
   suspend fun cleanupOrphans() {
     storageLock.withLock {
-      val books = bookDao.observeAll().first().map { it.book }
+      val stored = bookDao.observeAll().first().map { it.book }
+      val locked = lockedBookIds(stored.filterNot { unlocks?.isUnlocked(it.id) == true })
+      for (bookId in locked) {
+        bookDao.setCover(bookId, null)
+        withContext(ioDispatcher) { File(booksDir, "$bookId$COVER_SUFFIX").delete() }
+        dropCachedText(bookId)
+      }
+      val books = if (locked.isEmpty()) stored else bookDao.observeAll().first().map { it.book }
       val referenced = books.flatMap { listOfNotNull(it.fileName, it.coverFileName) }.toSet()
       val bookIds = books.mapTo(HashSet()) { it.id }
       withContext(ioDispatcher) {
