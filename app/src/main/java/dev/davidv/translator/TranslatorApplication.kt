@@ -32,6 +32,7 @@ import androidx.annotation.RequiresApi
 import androidx.annotation.VisibleForTesting
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ProcessLifecycleOwner
+import com.sun.jna.Native
 import dev.davidv.translator.adblock.AdblockManager
 import dev.davidv.translator.library.BookTextServices
 import dev.davidv.translator.library.LastExit
@@ -593,9 +594,10 @@ class TranslatorApplication :
   }
 
   /**
-   * Builds every service. Only the settings, the storage location and the catalog index are read
-   * from disk here (see [MainThreadPolicy.allowStartupReads]); every other read, every write and
-   * network access on the main thread is still reported.
+   * Builds every service. The private folders are looked up first and, on the first start, made
+   * ([MainThreadPolicy.allowFirstStartFolders]); the only disk reads are the ones listed at
+   * [MainThreadPolicy.allowStartupReads]. Every other read, every write and network access on the
+   * main thread is still reported.
    */
   private fun initializeServices() {
     if (servicesInitialized) {
@@ -603,6 +605,19 @@ class TranslatorApplication :
     }
     servicesInitialized = true
     Log.d("TranslatorApplication", "Initializing application services")
+
+    // The platform makes a missing private folder at its first lookup and checks it on every
+    // lookup, so each is looked up once here, before any service opens a file in it.
+    val (booksDir, noBackupDir, cache) =
+      MainThreadPolicy.allowFirstStartFolders {
+        // Opening the settings file makes the preference folder; SettingsManager gets the same instance.
+        getSharedPreferences("app_settings", MODE_PRIVATE)
+        val folders = Triple(File(filesDir, "books").apply { mkdirs() }, noBackupFilesDir, cacheDir)
+        // JNA, which carries every native call, makes its temporary folder in the cache folder
+        // when it loads, so it is loaded here rather than at the catalog's first native call.
+        check(Native.POINTER_SIZE > 0)
+        folders
+      }
 
     // Superseded catalog files are removed in the background, so opening the catalog only reads.
     val started = SystemClock.elapsedRealtime()
@@ -632,10 +647,6 @@ class TranslatorApplication :
       TranslationCoordinator(translationService, speechService, languageDetector, imageProcessor, settingsManager, engineGovernor)
     adblockManager = AdblockManager(filePathManager)
     downloadManager = DownloadManager(this, appScope, catalogRepository, filePathManager, settingsManager, adblockManager)
-    // The platform checks a private folder on every lookup, so each is looked up once here; the
-    // books folder is made on the first start.
-    val (booksDir, noBackupDir, cache) =
-      MainThreadPolicy.allowStartupReads { Triple(File(filesDir, "books").apply { mkdirs() }, noBackupFilesDir, cacheDir) }
     val database = OkumaHaneDatabase.get(this)
     // Password-protected books are read from a decrypted copy without a file name while open; a narrated book
     // stays open after its reader closes.

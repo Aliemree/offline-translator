@@ -48,6 +48,10 @@ if [[ ! "$BOOK" =~ ^[A-Za-z0-9-]+$ ]]; then
   echo "book id must be letters, digits and dashes" >&2
   exit 2
 fi
+if [ -n "${PAGE:-}" ] && [[ ! "$PAGE" =~ ^[0-9]+$ ]]; then
+  echo "PAGE must be a page index (digits only)" >&2
+  exit 2
+fi
 ACTIVITY=$(adb_ shell cmd package resolve-activity --brief "$PKG" 2>/dev/null | tail -1 | tr -d '\r')
 if [[ "$ACTIVITY" != */* ]]; then
   echo "no launcher activity for $PKG on $SERIAL" >&2
@@ -61,7 +65,7 @@ fi
 # Ottoman layer and view mode stay.
 sql="UPDATE book_settings SET sourceLanguage=NULL, translate=0 WHERE bookId='$BOOK'; DELETE FROM page_texts WHERE bookId='$BOOK'; DELETE FROM segment_translations WHERE bookId='$BOOK';"
 if [ -n "${PAGE:-}" ]; then
-  sql="$sql UPDATE reading_positions SET pageIndex=$((PAGE)), pageOffsetFraction=0 WHERE bookId='$BOOK';"
+  sql="$sql UPDATE reading_positions SET pageIndex=$PAGE, pageOffsetFraction=0 WHERE bookId='$BOOK';"
 fi
 
 # Milliseconds between two "seconds.millis" epoch stamps.

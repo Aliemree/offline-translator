@@ -683,6 +683,31 @@ class ScanExporterTest {
     }
 
   @Test
+  fun failedLanguageWriteStillFinishesTheSession() =
+    runBlocking {
+      val id = ottomanSession(ScanKind.DOCUMENT, 1)
+      val printed = ScriptedRecognizer(mapOf(0 to ottomanPage("\u0628\u0631")), id = "ottoman-print")
+      val exporter =
+        ScanExporter(
+          repo = repo,
+          library = library,
+          engine = engine,
+          heavy = HeavyWorkQueue(),
+          files = repo.files,
+          clock = { 1_766_500_000_000L },
+          recognizers = { ScriptedRecognizer(emptyMap()) },
+          ottomanRecognizers = { kind -> OttomanScan.recognizer(kind, printed) },
+          ottomanBookChosen = { throw IllegalStateException("language store unavailable") },
+        )
+
+      val done = exporter.export(id, auto()).toList().last() as ExportProgress.Done
+
+      assertNotNull(library.book(done.result.bookId!!))
+      // The session is finished, not left exporting until the next start repairs it.
+      assertNull(repo.session(id))
+    }
+
+  @Test
   fun failedRecognitionFallsBackToImageAndCounts() =
     runBlocking {
       val id = sessionWithPages(3)

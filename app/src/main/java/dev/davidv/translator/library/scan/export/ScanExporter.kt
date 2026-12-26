@@ -700,12 +700,17 @@ class ScanExporter(
       bookId: String,
       keepScan: Boolean,
     ) {
-      try {
-        // An Ottoman book is read as Ottoman from its first opening; detection is not asked.
-        if (AppLanguages.isOttoman(session.language)) {
+      // An Ottoman book is read as Ottoman from its first opening; detection is not asked. A failed
+      // language write leaves the book to detection and still lets the session finish.
+      if (AppLanguages.isOttoman(session.language)) {
+        try {
           repo.setBookLanguage(bookId, AppLanguages.OTTOMAN)
           ottomanBookChosen(bookId)
+        } catch (e: Exception) {
+          Log.w(TAG, "Storing the scanned book's language failed: ${e.javaClass.simpleName}")
         }
+      }
+      try {
         repo.finishSession(session.id, bookId, options.keepOriginals || keepScan)
       } catch (e: Exception) {
         Log.w(TAG, "Finishing the scan session failed: ${e.javaClass.simpleName}")

@@ -70,7 +70,7 @@ pass=$([ "$rx" -eq 0 ] && [ "$tx" -eq 0 ] && echo geçti || echo geçmedi)
 uid_row=$([ "$row0$row1" = 00 ] && echo no || echo yes)
 echo "uid=$uid minutes=$MINUTES rx_bytes=$rx tx_bytes=$tx uid_row=$uid_row result=$pass"
 if [ -n "$OUT" ]; then
-  [ -s "$OUT" ] || echo "serial,package,uid,minutes,rx_bytes,tx_bytes,result" >"$OUT"
-  echo "$SERIAL,$PKG,$uid,$MINUTES,$rx,$tx,$pass" >>"$OUT"
+  [ -s "$OUT" ] || echo "serial,package,uid,minutes,rx_bytes,tx_bytes,uid_row,result" >"$OUT"
+  echo "$SERIAL,$PKG,$uid,$MINUTES,$rx,$tx,$uid_row,$pass" >>"$OUT"
 fi
 [ "$pass" = geçti ]

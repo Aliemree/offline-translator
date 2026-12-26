@@ -41,13 +41,30 @@ object MainThreadPolicy {
    * Runs [read] with disk reads allowed on the calling thread. Only for the small reads start-up
    * needs before its first frame, each wrapped where it is made and listed in DECISIONS: the
    * settings, the storage location, the catalog index, the app's private folder lookups, the small
-   * preference files (library sort, narration, Ottoman, open guard). The policy reports every
-   * other read on the main thread, a database query or a model load among them.
+   * preference files (library sort, narration, Ottoman, open guard; the open guard can also be read
+   * first when the first book opens). The policy reports every other read on the main thread, a
+   * database query or a model load among them. Folder creation uses [allowFirstStartFolders].
    */
   inline fun <T> allowStartupReads(read: () -> T): T {
     val policy = StrictMode.allowThreadDiskReads()
     try {
       return read()
+    } finally {
+      StrictMode.setThreadPolicy(policy)
+    }
+  }
+
+  /**
+   * Runs [make] with disk writes and reads allowed on the calling thread. Only for the app's
+   * private folders on the first start after an install or after its data was cleared: the
+   * platform makes a missing private folder at its first lookup, JNA makes its temporary folder
+   * in the cache folder when it loads, and the books folder is made here. Later starts find every
+   * folder and write nothing.
+   */
+  inline fun <T> allowFirstStartFolders(make: () -> T): T {
+    val policy = StrictMode.allowThreadDiskWrites()
+    try {
+      return make()
     } finally {
       StrictMode.setThreadPolicy(policy)
     }
