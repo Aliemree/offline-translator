@@ -1023,6 +1023,8 @@ impl CatalogHandle {
             .unwrap_or_else(|_| translator::MixedTextTranslationResult::default())
     }
 
+    // The parameter list is the exported UniFFI signature the Kotlin bindings call.
+    #[allow(clippy::too_many_arguments)]
     fn translate_image_plan(
         &self,
         rgba_bytes: Vec<u8>,
@@ -1038,8 +1040,7 @@ impl CatalogHandle {
     ) -> Result<translator::RecognizedImageOverlay, CatalogError> {
         #[cfg(feature = "ppocr")]
         {
-            return self
-                .session()
+            self.session()
                 .translate_image_rgba(
                     &rgba_bytes,
                     width,
@@ -1052,7 +1053,7 @@ impl CatalogHandle {
                     background_mode,
                     detection,
                 )
-                .map_err(CatalogError::from);
+                .map_err(CatalogError::from)
         }
         #[cfg(not(feature = "ppocr"))]
         {
@@ -1083,10 +1084,9 @@ impl CatalogHandle {
     ) -> Result<Vec<translator::DetectedTextBox>, CatalogError> {
         #[cfg(feature = "ppocr")]
         {
-            return self
-                .session()
+            self.session()
                 .detect_image_boxes(&rgba_bytes, width, height, max_image_size)
-                .map_err(CatalogError::from);
+                .map_err(CatalogError::from)
         }
         #[cfg(not(feature = "ppocr"))]
         {
@@ -1121,6 +1121,8 @@ impl CatalogHandle {
         }
     }
 
+    // The parameter list is the exported UniFFI signature the Kotlin bindings call.
+    #[allow(clippy::too_many_arguments)]
     fn translate_document_path_with_progress(
         &self,
         input_path: String,
@@ -1282,13 +1284,12 @@ impl CatalogHandle {
     fn available_tts_voices(&self, language_code: String) -> Vec<translator::TtsVoiceOption> {
         #[cfg(feature = "tts")]
         {
-            return self
-                .session()
+            self.session()
                 .available_tts_voices(&language_code)
                 .inspect_err(|err| {
                     log::error!("listing TTS voices for `{language_code}` failed: {err}")
                 })
-                .unwrap_or_default();
+                .unwrap_or_default()
         }
 
         #[cfg(not(feature = "tts"))]
@@ -1308,10 +1309,9 @@ impl CatalogHandle {
         #[cfg(feature = "tts")]
         {
             let text = self.prepare_espeak(&language_code, pack_id.as_deref(), &text)?;
-            return self
-                .session()
+            self.session()
                 .plan_speech_chunks(&language_code, &text, pack_id.as_deref(), urls_and_hashtags)
-                .map_err(CatalogError::from);
+                .map_err(CatalogError::from)
         }
 
         #[cfg(not(feature = "tts"))]
@@ -1335,8 +1335,7 @@ impl CatalogHandle {
         #[cfg(feature = "tts")]
         {
             let text = self.prepare_espeak(&language_code, pack_id.as_deref(), &text)?;
-            return self
-                .session()
+            self.session()
                 .synthesize_pcm(
                     &language_code,
                     &text,
@@ -1345,7 +1344,7 @@ impl CatalogHandle {
                     is_phonemes,
                     pack_id.as_deref(),
                 )
-                .map_err(CatalogError::from);
+                .map_err(CatalogError::from)
         }
 
         #[cfg(not(feature = "tts"))]
@@ -1367,7 +1366,7 @@ impl CatalogHandle {
     fn installed_tts_voices(&self, language_code: String) -> Vec<translator::InstalledTtsPack> {
         #[cfg(feature = "tts")]
         {
-            return self.session().installed_tts_voices(&language_code);
+            self.session().installed_tts_voices(&language_code)
         }
 
         #[cfg(not(feature = "tts"))]
@@ -1385,10 +1384,9 @@ impl CatalogHandle {
     ) -> Result<Option<translator::doc_align::DocumentDetection>, CatalogError> {
         #[cfg(feature = "doc-align")]
         {
-            return self
-                .session()
+            self.session()
                 .detect_document_quad(&rgba_bytes, width, height)
-                .map_err(CatalogError::from);
+                .map_err(CatalogError::from)
         }
         #[cfg(not(feature = "doc-align"))]
         {
@@ -1399,6 +1397,8 @@ impl CatalogHandle {
         }
     }
 
+    // The parameter list is the exported UniFFI signature the Kotlin bindings call.
+    #[allow(clippy::too_many_arguments)]
     fn warp_document_rgba(
         &self,
         rgba_bytes: Vec<u8>,
@@ -1411,8 +1411,7 @@ impl CatalogHandle {
     ) -> Result<translator::doc_align::WarpedImageRgba, CatalogError> {
         #[cfg(feature = "doc-align")]
         {
-            return self
-                .session()
+            self.session()
                 .warp_document_rgba(
                     &rgba_bytes,
                     width,
@@ -1422,7 +1421,7 @@ impl CatalogHandle {
                     out_height,
                     postprocess,
                 )
-                .map_err(CatalogError::from);
+                .map_err(CatalogError::from)
         }
         #[cfg(not(feature = "doc-align"))]
         {
