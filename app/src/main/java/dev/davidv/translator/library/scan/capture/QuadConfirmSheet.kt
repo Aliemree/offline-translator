@@ -250,8 +250,10 @@ internal fun DocumentQuad.scaled(factor: Float): DocumentQuad =
   )
 
 /**
- * Decodes [file] at a power-of-two reduction to at most about [maxSide] pixels; null when
- * it cannot be read or memory runs out.
+ * Decodes [file] with a longest side of at most [maxSide] pixels; null when it cannot be read or
+ * memory runs out. The file is decoded at the largest power-of-two reduction that keeps at least
+ * [maxSide] pixels and then scaled down to [maxSide], so the copy that is kept holds at most
+ * [maxSide] pixels per side while a reduction never halves the detail more than needed.
  */
 internal fun loadPreview(
   file: File,
@@ -263,11 +265,30 @@ internal fun loadPreview(
   var sample = 1
   while (maxOf(bounds.outWidth, bounds.outHeight) / (sample * 2) >= maxSide) sample *= 2
   val options = BitmapFactory.Options().apply { inSampleSize = sample }
-  val bitmap =
+  val decoded =
     try {
       BitmapFactory.decodeFile(file.path, options)
     } catch (_: OutOfMemoryError) {
       null
     } ?: return null
+  val bitmap = fitWithin(decoded, maxSide) ?: return null
   return PreviewImage(bitmap, bitmap.asImageBitmap(), bitmap.width.toFloat() / bounds.outWidth)
+}
+
+/** [bitmap] scaled down so its longest side is at most [maxSide]; the larger copy is freed. */
+private fun fitWithin(
+  bitmap: Bitmap,
+  maxSide: Int,
+): Bitmap? {
+  val long = maxOf(bitmap.width, bitmap.height)
+  if (long <= maxSide) return bitmap
+  val width = (bitmap.width.toLong() * maxSide / long).toInt().coerceAtLeast(1)
+  val height = (bitmap.height.toLong() * maxSide / long).toInt().coerceAtLeast(1)
+  return try {
+    Bitmap.createScaledBitmap(bitmap, width, height, true)
+  } catch (_: OutOfMemoryError) {
+    null
+  } finally {
+    bitmap.recycle()
+  }
 }
