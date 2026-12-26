@@ -81,6 +81,7 @@ class UserErrorsTest {
     assertEquals(UserError.BOOK_MANY_PAGES, ImportResult.Imported("b", manyPages = true).toUserError())
     assertEquals(UserError.NOT_PDF, ImportResult.NotPdf.toUserError())
     assertEquals(UserError.PASSWORD_PDF, ImportResult.PasswordProtected.toUserError())
+    assertEquals(UserError.WRONG_PASSWORD, ImportResult.WrongPassword.toUserError())
     assertEquals(UserError.BROKEN_PDF, ImportResult.Unreadable.toUserError())
     assertEquals(UserError.DISK_FULL, ImportResult.InsufficientStorage.toUserError())
     assertEquals(UserError.BOOK_TOO_LARGE, ImportResult.TooLarge.toUserError())
@@ -90,7 +91,8 @@ class UserErrorsTest {
   @Test
   fun specMessagesAreUsedWordForWord() {
     assertEquals("Bu dosya açılamadı. Dosya bozuk olabilir.", UserError.BROKEN_PDF.text(turkish))
-    assertEquals("Bu kitap parolalı. Parolasız kopyasını ekleyin.", UserError.PASSWORD_PDF.text(turkish))
+    assertEquals("Bu kitap parolalı. Açmak için parolasını girin.", UserError.PASSWORD_PDF.text(turkish))
+    assertEquals("Parola yanlış. Yeniden deneyin.", UserError.WRONG_PASSWORD.text(turkish))
     assertEquals("Depolama dolu. Yer açın veya önbelleği temizleyin.", UserError.DISK_FULL.text(turkish))
     assertEquals("Bu dil için çeviri paketi yok (51 MB).", UserError.PACK_MISSING.text(turkish))
     assertEquals("İndirme tamamlanamadı. İnternet bağlantısını kontrol edin.", UserError.DOWNLOAD_FAILED.text(turkish))

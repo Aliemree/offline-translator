@@ -49,6 +49,18 @@ data class LibraryItem(
   val origin: BookOrigin = BookOrigin.IMPORTED,
   val addedAt: Long = 0L,
   val lastOpenedAt: Long? = null,
+  /** The book's file opens only with a password. */
+  val locked: Boolean = false,
+)
+
+/**
+ * A file being added that needs its password. [wrongPassword] is true after a password that did
+ * not open it; [checking] is true while a typed password is tried. The password is not kept here.
+ */
+data class ImportPasswordRequest(
+  val uri: Uri,
+  val wrongPassword: Boolean = false,
+  val checking: Boolean = false,
 )
 
 /** The orders the library offers; [RECENT] is the stored order of the book list. */
@@ -163,12 +175,21 @@ class LibraryViewModel(
    */
   val crashLoop: StateFlow<CrashLoopNotice?> = _crashLoop
   private val importing = MutableStateFlow(false)
+  private val _passwordRequest = MutableStateFlow<ImportPasswordRequest?>(null)
+
+  /** Set while a file being added waits for its password; see [submitImportPassword]. */
+  val passwordRequest: StateFlow<ImportPasswordRequest?> = _passwordRequest
+
+  // Ids of the books whose file needs a password, read off the main thread as the list changes.
+  private val lockedIds = MutableStateFlow<Set<String>>(emptySet())
   private val eventChannel = Channel<LibraryEvent>(Channel.BUFFERED)
 
   val events: Flow<LibraryEvent> = eventChannel.receiveAsFlow()
 
   private val listInputs =
-    combine(repository.observeBooks(), query, sort, hidden) { books, q, order, gone -> ListInputs(books, q, order, gone) }
+    combine(repository.observeBooks(), query, sort, hidden, lockedIds) { books, q, order, gone, locked ->
+      ListInputs(books, q, order, gone, locked)
+    }
 
   val state: StateFlow<LibraryUiState> =
     combine(listInputs, importing, scanDrafts) { input, isImporting, drafts ->
@@ -178,7 +199,7 @@ class LibraryViewModel(
           sorted(
             visible
               .filter { matchesSearch(input.query, it.book.title, displayTitle(it.book.title)) }
-              .map(::toItem),
+              .map { toItem(it, it.book.id in input.locked) },
             input.sort,
           ),
         query = input.query,
@@ -194,6 +215,7 @@ class LibraryViewModel(
     val query: String,
     val sort: LibrarySort,
     val hidden: Set<String>,
+    val locked: Set<String>,
   )
 
   private fun sorted(
@@ -207,6 +229,9 @@ class LibraryViewModel(
     }
 
   init {
+    viewModelScope.launch {
+      repository.observeBooks().collect { books -> lockedIds.value = repository.lockedBookIds(books.map { it.book }) }
+    }
     openGuard?.crashedLastTime()?.let { bookId ->
       viewModelScope.launch {
         val book = repository.book(bookId)
@@ -242,15 +267,58 @@ class LibraryViewModel(
     viewModelScope.launch {
       try {
         val result = repository.importUri(appContext, uri, fallbackTitle)
-        messageFor(result)?.let { eventChannel.send(LibraryEvent.ShowMessage(it, importMessageAction(result))) }
-        when (result) {
-          is ImportResult.Imported -> openOrWarn(result.bookId)
-          is ImportResult.AlreadyInLibrary -> openOrWarn(result.bookId)
-          else -> Unit
+        if (result is ImportResult.PasswordProtected) {
+          _passwordRequest.value = ImportPasswordRequest(uri)
+        } else {
+          finishImport(result)
         }
       } finally {
         importing.value = false
       }
+    }
+  }
+
+  /**
+   * Adds the file of [passwordRequest] with [password]. A password that does not open it asks
+   * again with [ImportPasswordRequest.wrongPassword]; any other result ends the request as an
+   * import does. A blank password is not tried.
+   */
+  fun submitImportPassword(
+    context: Context,
+    password: String,
+  ) {
+    val request = _passwordRequest.value ?: return
+    if (request.checking || password.isEmpty()) return
+    if (!importing.compareAndSet(expect = false, update = true)) return
+    _passwordRequest.value = request.copy(wrongPassword = false, checking = true)
+    val appContext = context.applicationContext
+    viewModelScope.launch {
+      try {
+        val result = repository.importUri(appContext, request.uri, fallbackTitle, password)
+        if (result is ImportResult.WrongPassword) {
+          _passwordRequest.value = ImportPasswordRequest(request.uri, wrongPassword = true)
+        } else {
+          _passwordRequest.value = null
+          finishImport(result)
+        }
+      } finally {
+        importing.value = false
+      }
+    }
+  }
+
+  /** Ends the password request; the file is not added. */
+  fun cancelImportPassword() {
+    if (_passwordRequest.value?.checking == true) return
+    _passwordRequest.value = null
+  }
+
+  private suspend fun finishImport(result: ImportResult) {
+    messageFor(result)?.let { eventChannel.send(LibraryEvent.ShowMessage(it, importMessageAction(result))) }
+    when (result) {
+      is ImportResult.Imported -> openOrWarn(result.bookId)
+      is ImportResult.AlreadyInLibrary -> openOrWarn(result.bookId)
+      else -> Unit
     }
   }
 
@@ -316,7 +384,10 @@ class LibraryViewModel(
     deletes.finish(id, commitScope ?: viewModelScope)
   }
 
-  private fun toItem(entry: BookWithPosition): LibraryItem {
+  private fun toItem(
+    entry: BookWithPosition,
+    locked: Boolean,
+  ): LibraryItem {
     val book = entry.book
     val page = entry.position?.pageIndex ?: 0
     return LibraryItem(
@@ -329,6 +400,7 @@ class LibraryViewModel(
       origin = BookOrigin.of(book.origin),
       addedAt = book.addedAt,
       lastOpenedAt = book.lastOpenedAt,
+      locked = locked,
     )
   }
 

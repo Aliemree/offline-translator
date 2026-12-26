@@ -15,7 +15,11 @@ sealed interface ImportResult {
 
   data object NotPdf : ImportResult
 
+  /** The file opens only with a password, and none was given. */
   data object PasswordProtected : ImportResult
+
+  /** The password given does not open the file. */
+  data object WrongPassword : ImportResult
 
   data object Unreadable : ImportResult
 

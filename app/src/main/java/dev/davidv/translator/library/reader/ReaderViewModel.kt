@@ -22,6 +22,7 @@ import dev.davidv.translator.library.pdf.PdfDocumentHandle
 import dev.davidv.translator.library.pdf.PdfOpenResult
 import dev.davidv.translator.library.pdf.PdfPageSize
 import dev.davidv.translator.library.pdf.SharedDocuments
+import dev.davidv.translator.library.pdf.UnlockResult
 import dev.davidv.translator.library.scan.recognize.ScanOriginMeta
 import dev.davidv.translator.library.scan.recognize.pageFor
 import dev.davidv.translator.library.scan.recognize.scanPageOf
@@ -49,7 +50,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
-enum class ReaderError { FileMissingOrUnreadable, PasswordProtected }
+enum class ReaderError { FileMissingOrUnreadable }
 
 /** A scroll to [pageIndex] the page panel has not applied yet; [id] tells repeated requests apart. */
 data class PageRequest(
@@ -75,6 +76,15 @@ sealed interface ReaderUiState {
 
   data class Error(
     val reason: ReaderError,
+  ) : ReaderUiState
+
+  /**
+   * The book opens only with its password. [wrongPassword] is true after a password that did not
+   * open it; [checking] is true while a typed password is tried.
+   */
+  data class NeedsPassword(
+    val wrongPassword: Boolean = false,
+    val checking: Boolean = false,
   ) : ReaderUiState
 }
 
@@ -103,6 +113,10 @@ data class ScanNote(
  * When the book's file is replaced in place (a new `textRevision`, after a scan review), the
  * document is opened again on the page being read: the old lease is released first, so the shared
  * document is opened from the new file.
+ *
+ * A password-protected book shows [ReaderUiState.NeedsPassword] until [submitPassword] opens it.
+ * The book stays unlocked while the reader is open; closing the reader locks it again, so the next
+ * opening asks for the password again.
  *
  * The position is written at most once per [POSITION_DEBOUNCE_MS] burst. [flushPosition] and
  * [onCleared] write a pending value at once. Every write, debounced or not, runs on
@@ -206,9 +220,13 @@ class ReaderViewModel(
     if (book == null || opened !is PdfOpenResult.Opened) {
       // The row can vanish between the two reads; a lease taken for it is released.
       if (opened is PdfOpenResult.Opened) opened.document.close()
-      val reason =
-        if (opened is PdfOpenResult.PasswordProtected) ReaderError.PasswordProtected else ReaderError.FileMissingOrUnreadable
-      _state.value = ReaderUiState.Error(reason)
+      if (book != null && opened is PdfOpenResult.PasswordProtected) {
+        // Waiting for the password is not an opening: a process that ends here did not crash on the book.
+        openGuard?.let { guard -> withContext(Dispatchers.IO) { guard.markClosed(bookId) } }
+        _state.value = ReaderUiState.NeedsPassword()
+      } else {
+        _state.value = ReaderUiState.Error(ReaderError.FileMissingOrUnreadable)
+      }
       return
     }
     val handle = opened.document
@@ -266,6 +284,24 @@ class ReaderViewModel(
             (_state.value as? ReaderUiState.Ready)?.revision != revision -> reopen()
           }
         }
+    }
+  }
+
+  /**
+   * Tries [password] on the book while [ReaderUiState.NeedsPassword] is shown. A password that does
+   * not open the book shows the request again with [ReaderUiState.NeedsPassword.wrongPassword]; the
+   * right one opens the book. A blank password is not tried. The password is not kept here.
+   */
+  fun submitPassword(password: String) {
+    val asking = _state.value as? ReaderUiState.NeedsPassword ?: return
+    if (asking.checking || password.isEmpty()) return
+    _state.value = asking.copy(checking = true)
+    viewModelScope.launch {
+      when (repository.unlock(bookId, password)) {
+        is UnlockResult.Unlocked -> load()
+        UnlockResult.WrongPassword -> _state.value = ReaderUiState.NeedsPassword(wrongPassword = true)
+        UnlockResult.Failed -> _state.value = ReaderUiState.Error(ReaderError.FileMissingOrUnreadable)
+      }
     }
   }
 
@@ -514,6 +550,8 @@ class ReaderViewModel(
     document?.close()
     document = null
     focuses.close()
+    // A password-protected book is locked again once its reader is gone.
+    persistScope.launch { repository.relock(bookId) }
   }
 
   companion object {

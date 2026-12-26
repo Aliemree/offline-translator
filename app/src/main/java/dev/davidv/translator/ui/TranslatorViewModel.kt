@@ -37,6 +37,7 @@ import dev.davidv.translator.TranslationEntry
 import dev.davidv.translator.TranslatorApplication
 import dev.davidv.translator.TranslatorMessage
 import dev.davidv.translator.library.ImportResult
+import dev.davidv.translator.library.ui.ImportPasswordRequest
 import dev.davidv.translator.library.ui.messageFor
 import dev.davidv.translator.ui.components.IncomingImage
 import kotlinx.coroutines.channels.Channel
@@ -131,7 +132,11 @@ class TranslatorViewModel(
    * translation sheet is open or still being copied, or a PDF whose read-or-translate choice is open.
    */
   fun shareWaiting(): Boolean =
-    sharedImagesWaiting.get() > 0 || documents.shareWaiting() || _pendingSharedPdf.value != null || _pendingSharedNonPdfBook.value != null
+    sharedImagesWaiting.get() > 0 ||
+      documents.shareWaiting() ||
+      _pendingSharedPdf.value != null ||
+      _pendingSharedNonPdfBook.value != null ||
+      _passwordImport.value != null
 
   // Deep link from the system TTS settings ("install voice data"). Conflated so a
   // request raised before the UI is listening is still delivered, exactly once.
@@ -156,6 +161,10 @@ class TranslatorViewModel(
   // activity's view model, which is also as long as the sender's read grant on the URI lasts.
   private val _pendingSharedPdf = MutableStateFlow<Uri?>(null)
   val pendingSharedPdf: StateFlow<Uri?> = _pendingSharedPdf.asStateFlow()
+
+  // A PDF opened from another app that waits for its password; the password itself is not kept.
+  private val _passwordImport = MutableStateFlow<ImportPasswordRequest?>(null)
+  val passwordImport: StateFlow<ImportPasswordRequest?> = _passwordImport.asStateFlow()
 
   // A shared EPUB or ODT waiting for the reader to choose translation or nothing.
   private val _pendingSharedNonPdfBook = MutableStateFlow<Uri?>(null)
@@ -213,20 +222,50 @@ class TranslatorViewModel(
 
   /**
    * Copies the PDF at [uri] into the library and opens it. A book already in the library opens
-   * at its saved position; every other failure is explained in a toast and opens nothing.
+   * at its saved position; a file that needs a password asks for it ([passwordImport]); every
+   * other failure is explained in a toast and opens nothing.
    */
   fun importAndOpen(uri: Uri) {
-    viewModelScope.launch {
-      val library = (applicationContext as TranslatorApplication).library
-      val result = library.importUri(applicationContext, uri, applicationContext.getString(R.string.library_untitled))
-      // The URI names the user's folder and file, and an exception message may repeat it; only the cause type is logged.
-      if (result is ImportResult.Failed) Log.w("TranslatorViewModel", "PDF import failed: ${result.cause.javaClass.simpleName}")
-      messageFor(result)?.let { Toast.makeText(applicationContext, applicationContext.getString(it), Toast.LENGTH_LONG).show() }
-      when (result) {
-        is ImportResult.Imported -> _openBookRequests.send(result.bookId)
-        is ImportResult.AlreadyInLibrary -> _openBookRequests.send(result.bookId)
-        else -> Unit
+    viewModelScope.launch { importAndOpen(uri, password = null) }
+  }
+
+  /** Adds the file of [passwordImport] with [password]; a wrong password asks again. A blank one is not tried. */
+  fun submitImportPassword(password: String) {
+    val request = _passwordImport.value ?: return
+    if (request.checking || password.isEmpty()) return
+    _passwordImport.value = request.copy(wrongPassword = false, checking = true)
+    viewModelScope.launch { importAndOpen(request.uri, password) }
+  }
+
+  /** Ends the password request; the file is not added. */
+  fun cancelImportPassword() {
+    if (_passwordImport.value?.checking != true) _passwordImport.value = null
+  }
+
+  private suspend fun importAndOpen(
+    uri: Uri,
+    password: String?,
+  ) {
+    val library = (applicationContext as TranslatorApplication).library
+    val result = library.importUri(applicationContext, uri, applicationContext.getString(R.string.library_untitled), password)
+    when (result) {
+      ImportResult.PasswordProtected -> {
+        _passwordImport.value = ImportPasswordRequest(uri)
+        return
       }
+      ImportResult.WrongPassword -> {
+        _passwordImport.value = ImportPasswordRequest(uri, wrongPassword = true)
+        return
+      }
+      else -> _passwordImport.value = null
+    }
+    // The URI names the user's folder and file, and an exception message may repeat it; only the cause type is logged.
+    if (result is ImportResult.Failed) Log.w("TranslatorViewModel", "PDF import failed: ${result.cause.javaClass.simpleName}")
+    messageFor(result)?.let { Toast.makeText(applicationContext, applicationContext.getString(it), Toast.LENGTH_LONG).show() }
+    when (result) {
+      is ImportResult.Imported -> _openBookRequests.send(result.bookId)
+      is ImportResult.AlreadyInLibrary -> _openBookRequests.send(result.bookId)
+      else -> Unit
     }
   }
 

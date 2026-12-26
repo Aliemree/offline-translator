@@ -46,9 +46,11 @@ enum class UserError(
   /** A library book whose stored file is gone or no longer opens. */
   BOOK_FILE_MISSING(R.string.error_book_file_missing, listOf(ErrorAction.CLOSE, ErrorAction.REMOVE_FROM_LIBRARY)),
 
-  // Removing stays available in the reader: a book stored before its password was set cannot
-  // be read until a copy without one is added.
-  PASSWORD_PDF(R.string.library_error_password, listOf(ErrorAction.CLOSE, ErrorAction.REMOVE_FROM_LIBRARY)),
+  /** A file that opens only with its password, closed without one. */
+  PASSWORD_PDF(R.string.library_error_password, listOf(ErrorAction.CLOSE)),
+
+  /** The password typed for a protected file does not open it. */
+  WRONG_PASSWORD(R.string.password_wrong, listOf(ErrorAction.CLOSE)),
   DISK_FULL(R.string.library_error_storage, listOf(ErrorAction.OPEN_STORAGE, ErrorAction.CLOSE)),
 
   /** Takes the pack size as its one format argument. */
@@ -84,6 +86,7 @@ fun ImportResult.toUserError(): UserError? =
     is ImportResult.AlreadyInLibrary -> null
     ImportResult.NotPdf -> UserError.NOT_PDF
     ImportResult.PasswordProtected -> UserError.PASSWORD_PDF
+    ImportResult.WrongPassword -> UserError.WRONG_PASSWORD
     ImportResult.Unreadable -> UserError.BROKEN_PDF
     ImportResult.InsufficientStorage -> UserError.DISK_FULL
     ImportResult.TooLarge -> UserError.BOOK_TOO_LARGE

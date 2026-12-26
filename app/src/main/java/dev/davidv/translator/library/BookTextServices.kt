@@ -13,6 +13,7 @@ import dev.davidv.translator.library.ottoman.OttomanPageReader
 import dev.davidv.translator.library.ottoman.OttomanPipelineText
 import dev.davidv.translator.library.ottoman.OttomanPrintedRecognizer
 import dev.davidv.translator.library.ottoman.bookPagePipeline
+import dev.davidv.translator.library.pdf.BookUnlocks
 import dev.davidv.translator.library.pdf.DocumentKeeper
 import dev.davidv.translator.library.pdf.DocumentUnavailableException
 import dev.davidv.translator.library.pdf.PdfDocumentHandle
@@ -88,6 +89,7 @@ class BookTextServices(
   private val ottomanImageDir: File? = null,
   private val newCancelToken: () -> CancelToken = { CancelToken() },
   private val ottomanText: OttomanPipelineText? = null,
+  unlocks: BookUnlocks? = null,
 ) {
   val documents = SharedDocuments(library::open)
 
@@ -123,6 +125,12 @@ class BookTextServices(
       documents.forget(bookId, replacedAt)
       evict(bookId)
     }
+    // A password-protected book is read from its decrypted copy while unlocked: unlocking and
+    // relocking change the file every reader opens, so what was read from the other file goes.
+    unlocks?.addChangeListener { bookId ->
+      documents.forget(bookId, System.nanoTime())
+      evict(bookId)
+    }
   }
 
   /** The translation repository of [bookId]; its calls run through [heavyWork]. */
@@ -155,7 +163,7 @@ class BookTextServices(
     try {
       chapters.get(bookId) {
         val book = library.book(bookId) ?: throw PageExtractionException("book $bookId is not in the library")
-        val file = library.bookFile(book)
+        val file = library.readableFile(book)
         runInterruptible(ioDispatcher) {
           try {
             ChapterIndex(outlineOf(bookId, file), book.pageCount)
@@ -192,7 +200,7 @@ class BookTextServices(
       if (unread.isEmpty()) {
         emptyMap()
       } else {
-        val file = library.bookFile(book)
+        val file = library.readableFile(book)
         val layouts = runInterruptible(ioDispatcher) { engine.watchedPageLayouts(file, unread, openGuard?.nativeCall(bookId)) }
         unread.zip(layouts.map { page -> page.blocks.flatMap { block -> block.lines.map { it.text } } }).toMap()
       }
@@ -438,7 +446,7 @@ class BookTextServices(
     val sizes = withDocument(bookId) { it.pageSizes }
     return PageTextSource(
       bookId = bookId,
-      bookFile = library.bookFile(book),
+      bookFile = library.readableFile(book),
       rendererSizes = sizes,
       engine = engine,
       dao = pageTextDao,

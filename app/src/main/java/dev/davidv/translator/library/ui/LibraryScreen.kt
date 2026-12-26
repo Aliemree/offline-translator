@@ -463,6 +463,17 @@ internal fun LibraryDialogs(
     )
   }
 
+  val passwordRequest by viewModel.passwordRequest.collectAsStateWithLifecycle()
+  passwordRequest?.let { request ->
+    val context = LocalContext.current
+    PasswordDialog(
+      wrongPassword = request.wrongPassword,
+      checking = request.checking,
+      onSubmit = { viewModel.submitImportPassword(context, it) },
+      onCancel = viewModel::cancelImportPassword,
+    )
+  }
+
   val crashLoop by viewModel.crashLoop.collectAsStateWithLifecycle()
   crashLoop?.let { notice ->
     CrashLoopDialog(notice, onClose = viewModel::dismissCrashLoop, onRemove = viewModel::removeCrashLoopBook)
@@ -706,10 +717,36 @@ private fun OriginMark(origin: BookOrigin) {
   }
 }
 
+/** The mark of a book whose file opens only with its password. */
+@Composable
+private fun LockMark() {
+  val text = stringResource(R.string.library_locked_badge)
+  Row(
+    verticalAlignment = Alignment.CenterVertically,
+    modifier = Modifier.padding(top = 2.dp).semantics(mergeDescendants = true) {}.testTag("library-locked"),
+  ) {
+    Icon(
+      painterResource(R.drawable.lock),
+      contentDescription = text,
+      tint = MaterialTheme.colorScheme.primary,
+      modifier = Modifier.size(16.dp),
+    )
+    Spacer(Modifier.width(4.dp))
+    Text(
+      text,
+      style = MaterialTheme.typography.labelMedium,
+      color = MaterialTheme.colorScheme.primary,
+      maxLines = 1,
+      modifier = Modifier.clearAndSetSemantics {},
+    )
+  }
+}
+
 @Composable
 private fun BookTexts(item: LibraryItem) {
   Text(item.title, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
   OriginMark(item.origin)
+  if (item.locked) LockMark()
   Text(
     stringResource(R.string.library_pages_progress, item.currentPage + 1, item.pageCount, item.progressPercent),
     style = MaterialTheme.typography.bodySmall,

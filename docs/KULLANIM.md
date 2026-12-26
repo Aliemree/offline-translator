@@ -257,7 +257,8 @@ Kullanmadığınız dil paketlerini **Ayarlar > Dil paketleri > Yönet** ekranı
 | Ses çıkmıyor | Türkçe ses paketini indirin: **Dil paketleri > Türkçe > Sesi indir** (bölüm 2). Sonra tabletin sesini açın ve hoparlör düğmesinden sesi ve kaynağı kontrol edin. |
 | "Ses paketi gerekli" ya da "yüklü ses yok" | Türkçe ses paketini indirin (bölüm 2). |
 | "Kitabın dosyası bulunamadı ya da artık açılmıyor. Kitabı kaldırıp yeniden ekleyin." | Uygulamanın içindeki kitap kopyası bozulmuş. Kitabı silin ve PDF'yi yeniden ekleyin. |
-| "Bu kitap parolalı. Parolasız kopyasını ekleyin." | Parolalı PDF'ler eklenemez. Parolasız bir kopyasını kullanın. |
+| Kitap eklerken ya da açarken "Parolalı kitap" penceresi çıkıyor | Kitabın parolasını yazın ve **Aç**'a dokunun. Göz düğmesi yazdığınızı gösterir. Parola kaydedilmez; kitabı her açtığınızda yeniden sorulur. |
+| "Parola yanlış. Yeniden deneyin." | Parolayı yeniden yazın; büyük ve küçük harfe dikkat edin. Parolayı bilmiyorsanız kitabı size veren kişiye sorun. |
 | "Depolama dolu. Yer açın veya önbelleği temizleyin." | Kitap eklerken tabletin yeri dolmuş. Okumadığınız kitapları ya da tabletteki gereksiz dosyaları silin. Sonra kitabı yeniden ekleyin. |
 | "Yer yok. Yer açın." | Tarama sırasında tabletin yeri dolmuş. Okumadığınız kitapları ya da tabletteki gereksiz dosyaları silin. |
 | Kamera açılmıyor | Tabletin Ayarlar > Uygulamalar > OkumaHane > İzinler bölümünde kamerayı açın. |

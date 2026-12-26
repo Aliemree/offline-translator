@@ -99,6 +99,7 @@ import dev.davidv.translator.library.translate.SegmentSelection
 import dev.davidv.translator.library.translate.ViewMode
 import dev.davidv.translator.library.translate.effectiveViewMode
 import dev.davidv.translator.library.translate.factory
+import dev.davidv.translator.library.ui.PasswordDialog
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -364,6 +365,13 @@ fun ReaderScreen(
         when (val s = state) {
           is ReaderUiState.Loading -> CircularProgressIndicator(Modifier.align(Alignment.Center))
           is ReaderUiState.Error -> ReaderErrorView(s.reason, leave, onRemoveFromLibrary, Modifier.align(Alignment.Center))
+          is ReaderUiState.NeedsPassword ->
+            PasswordDialog(
+              wrongPassword = s.wrongPassword,
+              checking = s.checking,
+              onSubmit = viewModel::submitPassword,
+              onCancel = leave,
+            )
           is ReaderUiState.Ready ->
             key(s.revision) {
               val document = viewModel.document
@@ -1099,7 +1107,6 @@ private fun ReaderErrorView(
 ) {
   val error =
     when (reason) {
-      ReaderError.PasswordProtected -> UserError.PASSWORD_PDF
       ReaderError.FileMissingOrUnreadable -> UserError.BOOK_FILE_MISSING
     }
   var confirmRemove by rememberSaveable { mutableStateOf(false) }

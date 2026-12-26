@@ -16,8 +16,12 @@ import dev.davidv.translator.library.data.BookWithPosition
 import dev.davidv.translator.library.data.BookmarkEntity
 import dev.davidv.translator.library.data.OkumaHaneDatabase
 import dev.davidv.translator.library.data.ReadingPositionEntity
+import dev.davidv.translator.library.pdf.BookUnlocks
 import dev.davidv.translator.library.pdf.PdfOpenResult
 import dev.davidv.translator.library.pdf.PdfOpener
+import dev.davidv.translator.library.pdf.PdfUnlocker
+import dev.davidv.translator.library.pdf.UnlockResult
+import dev.davidv.translator.library.pdf.UnlockedPdf
 import dev.davidv.translator.library.scan.recognize.ScanOriginMeta
 import dev.davidv.translator.library.scan.recognize.pageFor
 import dev.davidv.translator.library.scan.session.ScanFiles
@@ -54,6 +58,11 @@ import java.util.concurrent.CopyOnWriteArrayList
  * Files are stored as `<id>.pdf` with an optional `<id>_cover.png`. A book row exists only when
  * its PDF is fully written, so a failed or cancelled import leaves neither files nor rows.
  * [renameFile] moves a rewritten file into place over the old one.
+ *
+ * A PDF that needs a user password is stored as it came, encrypted. With [unlocker] and [unlocks]
+ * it is imported and opened with the password the reader types: [unlocks] holds the decrypted
+ * copy of each book opened this way, and every reader of the book's content reads
+ * [readableFile]. The password itself is never stored.
  */
 class LibraryRepository(
   private val booksDir: File,
@@ -65,6 +74,8 @@ class LibraryRepository(
   private val importLimitBytes: Long = MAX_IMPORT_BYTES,
   private val importStepTimeoutMs: Long = IMPORT_STEP_TIMEOUT_MS,
   private val renameFile: (from: File, to: File) -> Boolean = { from, to -> from.renameTo(to) },
+  private val unlocker: PdfUnlocker? = null,
+  private val unlocks: BookUnlocks? = null,
 ) {
   private val bookDao get() = db.bookDao()
 
@@ -101,8 +112,10 @@ class LibraryRepository(
   /**
    * Imports run one at a time and never overlap [cleanupOrphans].
    *
-   * Copies the stream into the library, rejecting non-PDFs, encrypted or unreadable files and
-   * content that is already present.
+   * Copies the stream into the library, rejecting non-PDFs, unreadable files and content that is
+   * already present. A file that needs a password is [ImportResult.PasswordProtected] without
+   * [password] and [ImportResult.WrongPassword] with one that does not open it. With the right
+   * password the encrypted file is stored and the book stays unlocked for this process.
    *
    * The copy loop checks for cancellation between buffers, so cancelling the caller stops the
    * import within one buffer read of a blocking stream. Every exit path removes the files that
@@ -113,9 +126,10 @@ class LibraryRepository(
     displayName: String?,
     sizeHintBytes: Long?,
     fallbackTitle: String,
+    password: String? = null,
   ): ImportResult =
     withContext(ioDispatcher) {
-      storageLock.withLock { importLocked(openStream, displayName, sizeHintBytes, fallbackTitle) }
+      storageLock.withLock { importLocked(openStream, displayName, sizeHintBytes, fallbackTitle, password) }
     }
 
   private suspend fun importLocked(
@@ -123,6 +137,7 @@ class LibraryRepository(
     displayName: String?,
     sizeHintBytes: Long?,
     fallbackTitle: String,
+    password: String?,
   ): ImportResult {
     // usableSpace is 0 for a path that does not exist yet, so the directory is created first.
     booksDir.mkdirs()
@@ -137,6 +152,8 @@ class LibraryRepository(
     val pdf = File(booksDir, "$id.pdf")
     val cover = File(booksDir, "$id$COVER_SUFFIX")
     var committed = false
+    // The decrypted copy of a password-protected file; it goes to [unlocks] once the book is stored.
+    var copy: UnlockedPdf? = null
     return try {
       val sha =
         when (val copied = copyAndHash(openStream, tmp)) {
@@ -149,9 +166,22 @@ class LibraryRepository(
       var pageCount = 0
       var hasCover = false
       var metadataTitle: String? = null
-      when (val opened = opener.open(tmp)) {
-        is PdfOpenResult.PasswordProtected -> return ImportResult.PasswordProtected
-        is PdfOpenResult.Unreadable, is PdfOpenResult.Empty -> return ImportResult.Unreadable
+      var readable = tmp
+      var opened = opener.open(tmp)
+      if (opened is PdfOpenResult.PasswordProtected) {
+        if (password == null || unlocker == null || unlocks == null) return ImportResult.PasswordProtected
+        when (val unlocked = unlocker.unlock(tmp, password)) {
+          is UnlockResult.WrongPassword -> return ImportResult.WrongPassword
+          is UnlockResult.Failed -> return ImportResult.Unreadable
+          is UnlockResult.Unlocked -> {
+            copy = unlocked.pdf
+            readable = unlocked.pdf.path
+            opened = opener.open(readable)
+          }
+        }
+      }
+      when (opened) {
+        is PdfOpenResult.PasswordProtected, is PdfOpenResult.Unreadable, is PdfOpenResult.Empty -> return ImportResult.Unreadable
         is PdfOpenResult.Opened -> {
           val document = opened.document
           pageCount = document.pageCount
@@ -159,7 +189,7 @@ class LibraryRepository(
           // The step owns the document from here and closes it when its native call returns.
           val coverStep = importSteps.async { document.use { renderCover(it::renderPage, cover) } }
           hasCover = withTimeoutOrNull(importStepTimeoutMs) { coverStep.await() } ?: false
-          val titleStep = importSteps.async { documentTitle(tmp) }
+          val titleStep = importSteps.async { documentTitle(readable) }
           metadataTitle = withTimeoutOrNull(importStepTimeoutMs) { titleStep.await() }
         }
       }
@@ -179,8 +209,12 @@ class LibraryRepository(
         )
       try {
         // A cancelled caller must not abandon an insert that may already have committed.
-        withContext(NonCancellable) { bookDao.insert(book) }
-        committed = true
+        withContext(NonCancellable) {
+          bookDao.insert(book)
+          committed = true
+          copy?.let { unlocks?.adopt(id, it) }
+          copy = null
+        }
       } catch (e: SQLiteConstraintException) {
         // The same content is already stored; the lock makes this a defensive path only.
         bookDao.findBySha256(sha)?.let { return ImportResult.AlreadyInLibrary(it.id) }
@@ -195,6 +229,7 @@ class LibraryRepository(
       ImportResult.Failed(e)
     } finally {
       tmp.delete()
+      copy?.close()
       if (!committed) {
         pdf.delete()
         cover.delete()
@@ -247,6 +282,7 @@ class LibraryRepository(
     context: Context,
     uri: Uri,
     fallbackTitle: String,
+    password: String? = null,
   ): ImportResult {
     val resolver = context.contentResolver
     var name: String? = null
@@ -268,6 +304,7 @@ class LibraryRepository(
       displayName = name,
       sizeHintBytes = size,
       fallbackTitle = fallbackTitle,
+      password = password,
     )
   }
 
@@ -472,12 +509,57 @@ class LibraryRepository(
 
   fun coverFile(book: BookEntity): File? = book.coverFileName?.let { File(booksDir, it) }
 
+  /**
+   * The file every reader of the book's content opens: the decrypted copy while a
+   * password-protected book is unlocked, else the stored file. Writing, measuring and deleting the
+   * book's file use [bookFile].
+   */
+  fun readableFile(book: BookEntity): File = unlocks?.path(book.id) ?: bookFile(book)
+
   /** Opens the book's PDF; an unknown book or a missing file is [PdfOpenResult.Unreadable]. */
   suspend fun open(bookId: String): PdfOpenResult {
     val book = bookDao.getById(bookId) ?: return PdfOpenResult.Unreadable
+    if (!bookFile(book).isFile) return PdfOpenResult.Unreadable
+    return opener.open(readableFile(book))
+  }
+
+  /**
+   * Opens the password-protected book [bookId] with [password] for this process. The password is
+   * used once and not kept. An unknown book, a missing file or a copy that cannot be made is
+   * [UnlockResult.Failed].
+   */
+  suspend fun unlock(
+    bookId: String,
+    password: String,
+  ): UnlockResult {
+    val book = bookDao.getById(bookId) ?: return UnlockResult.Failed
     val file = bookFile(book)
-    if (!file.isFile) return PdfOpenResult.Unreadable
-    return opener.open(file)
+    if (unlocker == null || unlocks == null || !file.isFile) return UnlockResult.Failed
+    val result = withContext(ioDispatcher) { unlocker.unlock(file, password) }
+    if (result is UnlockResult.Unlocked) unlocks.adopt(bookId, result.pdf)
+    return result
+  }
+
+  /** Ends this process's access to the unlocked book [bookId]; opening it asks for the password again. */
+  suspend fun relock(bookId: String) {
+    unlocks?.relock(bookId)
+  }
+
+  // Whether a file needs a password depends only on its content, so the answer is kept per hash.
+  private val lockedBySha = java.util.concurrent.ConcurrentHashMap<String, Boolean>()
+
+  /** The books of [books] whose file opens only with a password. A file that cannot be read counts as not locked. */
+  suspend fun lockedBookIds(books: List<BookEntity>): Set<String> {
+    val check = unlocker ?: return emptySet()
+    return withContext(ioDispatcher) {
+      books
+        .filter { book ->
+          lockedBySha.getOrPut(book.sha256) {
+            val file = bookFile(book)
+            file.isFile && runCatching { check.needsPassword(file) }.getOrDefault(false)
+          }
+        }.mapTo(HashSet()) { it.id }
+    }
   }
 
   suspend fun markOpened(bookId: String) = bookDao.markOpened(bookId, clock())
@@ -548,6 +630,7 @@ class LibraryRepository(
     val book = bookDao.getById(bookId) ?: return
     bookDao.deleteById(bookId)
     withContext(NonCancellable + ioDispatcher) {
+      unlocks?.forget(bookId)
       bookFile(book).delete()
       coverFile(book)?.delete()
       // Originals kept from a scan belong to the book and go with it.

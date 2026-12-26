@@ -64,6 +64,8 @@ import dev.davidv.translator.library.ottoman.OttomanPacks
 import dev.davidv.translator.library.ottoman.OttomanPipelineText
 import dev.davidv.translator.library.ottoman.OttomanPrintedRecognizer
 import dev.davidv.translator.library.pdf.AndroidPdfOpener
+import dev.davidv.translator.library.pdf.BookUnlocks
+import dev.davidv.translator.library.pdf.NativePdfUnlocker
 import dev.davidv.translator.library.pdf.nativeDocumentTitle
 import dev.davidv.translator.library.scan.capture.ScanCaptureViewModel
 import dev.davidv.translator.library.scan.engine.DelegatingScanEngine
@@ -499,7 +501,18 @@ class TranslatorApplication :
     downloadManager = DownloadManager(this, appScope, catalogRepository, filePathManager, settingsManager, adblockManager)
     val booksDir = File(filesDir, "books").apply { mkdirs() }
     val database = OkumaHaneDatabase.get(this)
-    library = LibraryRepository(booksDir, database, AndroidPdfOpener(), documentTitle = ::nativeDocumentTitle)
+    // Password-protected books are read from a decrypted copy without a file name while open; a narrated book
+    // stays open after its reader closes.
+    val unlocks = BookUnlocks(appScope, inUse = { id -> ::narration.isInitialized && narration.state.value.bookId == id })
+    library =
+      LibraryRepository(
+        booksDir,
+        database,
+        AndroidPdfOpener(),
+        documentTitle = ::nativeDocumentTitle,
+        unlocker = NativePdfUnlocker(File(noBackupFilesDir, "unlock")),
+        unlocks = unlocks,
+      )
     // Scan sessions are working copies; they stay out of backups like other device-local caches.
     scanRepository = ScanRepository(database, File(noBackupFilesDir, "scan"), booksDir, MetadataStripper(tempFiles))
     // The quality pack can be installed while the app runs; its lookup follows the catalog revision.
@@ -530,6 +543,7 @@ class TranslatorApplication :
             layerOf = { bookId -> OtaLayer.of(database.bookSettingsDao().get(bookId)?.otaLayer) },
             quoteKind = { text -> classifySentence(text) },
           ),
+        unlocks = unlocks,
       )
     val session =
       NarrationSession(

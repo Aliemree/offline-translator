@@ -1,0 +1,15 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="960"
+    android:viewportHeight="960">
+    <!-- A padlock: a rounded body under an arched shackle. -->
+    <path
+        android:strokeColor="#FF000000"
+        android:strokeWidth="80"
+        android:fillColor="#00000000"
+        android:pathData="M320,420L320,300A160,160 0,0 1,640 300L640,420" />
+    <path
+        android:fillColor="#FF000000"
+        android:pathData="M240,400L720,400A40,40 0,0 1,760 440L760,800A40,40 0,0 1,720 840L240,840A40,40 0,0 1,200 800L200,440A40,40 0,0 1,240 400Z" />
+</vector>

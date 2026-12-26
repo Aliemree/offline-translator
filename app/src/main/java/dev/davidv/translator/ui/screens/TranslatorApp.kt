@@ -125,6 +125,7 @@ import dev.davidv.translator.library.scan.session.ScanKind
 import dev.davidv.translator.library.scan.session.ScanState
 import dev.davidv.translator.library.ui.LibraryScreen
 import dev.davidv.translator.library.ui.LibraryViewModel
+import dev.davidv.translator.library.ui.PasswordDialog
 import dev.davidv.translator.library.ui.nowPlayingRunning
 import dev.davidv.translator.parseVoiceOverride
 import dev.davidv.translator.quantizePlaybackSpeed
@@ -505,6 +506,15 @@ fun TranslatorApp(
       onRead = { viewModel.chooseSharedPdfAction(addToLibrary = true) },
       onTranslate = { viewModel.chooseSharedPdfAction(addToLibrary = false) },
       onDismiss = viewModel::dismissSharedPdf,
+    )
+  }
+  val passwordImport by viewModel.passwordImport.collectAsState()
+  passwordImport?.let { request ->
+    PasswordDialog(
+      wrongPassword = request.wrongPassword,
+      checking = request.checking,
+      onSubmit = viewModel::submitImportPassword,
+      onCancel = viewModel::cancelImportPassword,
     )
   }
   val pendingSharedNonPdfBook by viewModel.pendingSharedNonPdfBook.collectAsState()
