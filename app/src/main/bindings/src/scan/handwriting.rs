@@ -30,7 +30,7 @@ use super::recognized::{RecognizedLine, RecognizedPage, RecognizedWord, TextDire
 use super::split::{StripChunk, split_strip_on_whitespace};
 use super::wordlist::{WordList, fold_circumflex, list_key};
 use super::{CancelToken, ScanError};
-use crate::book_ocr::{LatinV5Models, latin_v5_engine};
+use crate::book_ocr::{LatinV5Models, latin_v5_engine, warm_recognizers};
 
 /// Identifier stored with every page this recognizer reads.
 pub const HANDWRITING_RECOGNIZER_ID: &str = "handwriting-tr";
@@ -145,6 +145,7 @@ pub fn recognize_handwriting_page(
         .map(|t| t.performance_cores())
         .unwrap_or_else(|_| std::thread::available_parallelism().unwrap_or(NonZeroUsize::MIN));
     let engine = latin_v5_engine(models, threads).map_err(load_error)?;
+    warm_recognizers(&engine, &[PpocrScript::Latin]).map_err(load_error)?;
     cancel.check()?;
     let decoded = decode_processed(Path::new(&processed_path))?;
     let (width, height) = (decoded.width(), decoded.height());

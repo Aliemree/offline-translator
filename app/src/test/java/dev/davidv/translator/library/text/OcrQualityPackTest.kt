@@ -1,5 +1,7 @@
 package dev.davidv.translator.library.text
 
+import dev.davidv.translator.CatalogFileEntry
+import dev.davidv.translator.PackDigests
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -8,6 +10,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
+import java.security.MessageDigest
 
 class OcrQualityPackTest {
   @get:Rule
@@ -86,6 +89,64 @@ class OcrQualityPackTest {
     writeFile(base, "ppocr/PP-OCRv5/${OcrQualityPack.RECOGNIZER_NAME}", 10)
 
     assertNull(OcrQualityPack.models(indexJson, base))
+  }
+
+  /** A digest table that lists the recognizer and keys with the SHA-256 of [content] at their catalog size. */
+  private fun digestsOf(content: (CatalogFileEntry) -> ByteArray): PackDigests =
+    PackDigests(
+      OcrQualityPack.files(indexJson).associate {
+        it.url to PackDigests.Entry(it.sizeBytes, sha256Hex(content(it)))
+      },
+    )
+
+  private fun sha256Hex(bytes: ByteArray): String {
+    val digest = MessageDigest.getInstance("SHA-256").digest(bytes)
+    return digest.joinToString("") { "%02x".format(it) }
+  }
+
+  @Test
+  fun modelsNullWhenRecognizerAtItsSizeDoesNotMatchItsDigest() {
+    val base = tmp.newFolder()
+    installRecognizerAndKeys(base)
+    writeFile(base, "ppocr/PP-OCRv6/PP-OCRv6_tiny_det_int8.mnn", 4)
+    val recognizer = OcrQualityPack.files(indexJson).single { it.name == OcrQualityPack.RECOGNIZER_NAME }
+    File(base, recognizer.installPath).writeBytes(ByteArray(recognizer.sizeBytes.toInt()) { 7 })
+
+    assertNull(OcrQualityPack.models(indexJson, base, digestsOf { ByteArray(it.sizeBytes.toInt()) }))
+  }
+
+  @Test
+  fun modelsNullWhenKeysAtTheirSizeDoNotMatchTheirDigest() {
+    val base = tmp.newFolder()
+    installRecognizerAndKeys(base)
+    writeFile(base, "ppocr/PP-OCRv6/PP-OCRv6_tiny_det_int8.mnn", 4)
+    val keys = OcrQualityPack.files(indexJson).single { it.name == OcrQualityPack.KEYS_NAME }
+    File(base, keys.installPath).writeBytes(ByteArray(keys.sizeBytes.toInt()) { 1 })
+
+    assertNull(OcrQualityPack.models(indexJson, base, digestsOf { ByteArray(it.sizeBytes.toInt()) }))
+  }
+
+  @Test
+  fun modelsFoundWhenRecognizerAndKeysMatchTheirDigests() {
+    val base = tmp.newFolder()
+    installRecognizerAndKeys(base)
+    writeFile(base, "ppocr/PP-OCRv6/PP-OCRv6_tiny_det_int8.mnn", 4)
+
+    assertNotNull(OcrQualityPack.models(indexJson, base, digestsOf { ByteArray(it.sizeBytes.toInt()) }))
+  }
+
+  @Test
+  fun bundledDigestTableListsTheRecognizerAndKeys() {
+    val table =
+      listOf("src/main/assets/pack_digests.json", "app/src/main/assets/pack_digests.json")
+        .map(::File)
+        .first(File::isFile)
+        .readText()
+        .let(PackDigests::parse)
+
+    for (file in OcrQualityPack.files(indexJson)) {
+      assertNotNull(file.name, table.expected(file.url, file.sizeBytes))
+    }
   }
 
   @Test

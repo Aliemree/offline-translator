@@ -1,6 +1,7 @@
 package dev.davidv.translator.library.text
 
 import dev.davidv.translator.CatalogFileEntry
+import dev.davidv.translator.PackDigests
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -10,6 +11,7 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.longOrNull
 import java.io.File
+import java.security.MessageDigest
 
 /**
  * The PP-OCRv5 Latin recognizer, which reads Turkish letters more reliably than the recognizer
@@ -37,22 +39,25 @@ object OcrQualityPack {
 
   /**
    * Paths for the Latin v5 engine under [baseDir], or null unless the recognizer and keys are on
-   * disk at their catalog size and some detector is on disk. The detector is the highest-priority
-   * one present, matching the detector the catalog engine would load.
+   * disk at their catalog size and, when [digests] lists them, with their SHA-256, and some
+   * detector is on disk. A file damaged at its own size thus reads as not installed, so the pack
+   * is offered for download instead of failing in the engine. The detector is the
+   * highest-priority one present, matching the detector the catalog engine would load.
    */
   fun models(
     indexJson: String,
     baseDir: File,
+    digests: PackDigests = PackDigests(emptyMap()),
   ): OcrModelPaths? {
     val files = files(indexJson)
     if (files.isEmpty()) return null
-    val (recognizer, keys) = files.map { File(baseDir, it.installPath) to it.sizeBytes }
-    if (!recognizer.isComplete() || !keys.isComplete()) return null
+    if (!files.all { isIntact(it, File(baseDir, it.installPath), digests) }) return null
+    val (recognizer, keys) = files.map { File(baseDir, it.installPath) }
     val detector = installedDetector(indexJson, baseDir) ?: return null
     return OcrModelPaths(
       detector = detector.absolutePath,
-      recognizer = recognizer.first.absolutePath,
-      keys = keys.first.absolutePath,
+      recognizer = recognizer.absolutePath,
+      keys = keys.absolutePath,
     )
   }
 
@@ -70,7 +75,30 @@ object OcrQualityPack {
       .map { File(baseDir, it.entry.installPath) }
       .firstOrNull(File::isFile)
 
-  private fun Pair<File, Long>.isComplete(): Boolean = first.isFile && first.length() == second
+  private fun isIntact(
+    entry: CatalogFileEntry,
+    file: File,
+    digests: PackDigests,
+  ): Boolean {
+    if (!file.isFile || file.length() != entry.sizeBytes) return false
+    val expected = digests.expected(entry.url, entry.sizeBytes) ?: return true
+    return sha256Hex(file) == expected
+  }
+
+  private fun sha256Hex(file: File): String {
+    val digest = MessageDigest.getInstance("SHA-256")
+    file.inputStream().use { input ->
+      val buffer = ByteArray(DIGEST_BUFFER_BYTES)
+      while (true) {
+        val read = input.read(buffer)
+        if (read < 0) break
+        digest.update(buffer, 0, read)
+      }
+    }
+    return digest.digest().joinToString("") { "%02x".format(it) }
+  }
+
+  private const val DIGEST_BUFFER_BYTES = 64 * 1024
 
   /**
    * The files a repair of the OCR engine fetches again: every file of the catalog's PP-OCR packs

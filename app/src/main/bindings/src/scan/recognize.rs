@@ -540,6 +540,175 @@ mod tests {
         assert!(matches!(err, ScanError::Model { .. }), "{err:?}");
     }
 
+    /// A copy of the installed OCR files (`OKUMAHANE_OCR_MODELS`, laid out as
+    /// the catalog installs them under `ppocr/`) in a fresh directory, with
+    /// `damage` applied to it, and the page `OKUMAHANE_TURKISH_PAGE`.
+    fn damaged_copy(tag: &str, damage: impl Fn(&Path)) -> (std::path::PathBuf, String) {
+        let env = |key: &str| std::env::var(key).unwrap_or_else(|_| panic!("{key}"));
+        let source = std::path::PathBuf::from(env("OKUMAHANE_OCR_MODELS"));
+        let dir = std::env::temp_dir().join(format!("scan-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        for sub in ["ppocr/PP-OCRv5", "ppocr/PP-OCRv6"] {
+            std::fs::create_dir_all(dir.join(sub)).expect("dir");
+            for entry in std::fs::read_dir(source.join(sub)).expect("models") {
+                let path = entry.expect("entry").path();
+                std::fs::copy(&path, dir.join(sub).join(path.file_name().expect("name")))
+                    .expect("copy");
+            }
+        }
+        damage(&dir);
+        (dir, env("OKUMAHANE_TURKISH_PAGE"))
+    }
+
+    /// Overwrites a model file with bytes that are not a model, at its own size.
+    fn same_size_garbage(path: &Path) {
+        let len = std::fs::metadata(path).expect("model").len() as usize;
+        let bytes: Vec<u8> = (0..len).map(|i| (i * 31 % 251) as u8).collect();
+        std::fs::write(path, bytes).expect("damage");
+    }
+
+    fn latin_v5_in(dir: &Path) -> LatinV5Models {
+        let path = |rel: &str| dir.join(rel).to_string_lossy().into_owned();
+        LatinV5Models {
+            detector_path: path("ppocr/PP-OCRv6/PP-OCRv6_tiny_det_int8.mnn"),
+            recognizer_path: path("ppocr/PP-OCRv5/latin_PP-OCRv5_mobile_rec_infer_int8.mnn"),
+            keys_path: path("ppocr/PP-OCRv5/latin_PP-OCRv5_keys.txt"),
+        }
+    }
+
+    /// Printed and handwriting reads of a page with text, both with the
+    /// Latin v5 files of `dir`.
+    fn read_latin_v5(dir: &Path, page: &str) -> [Result<RecognizedPage, ScanError>; 3] {
+        use crate::book_translate::test_support::catalog_handle;
+        let models = latin_v5_in(dir);
+        let catalog = catalog_handle(&dir.to_string_lossy());
+        let printed = |language: Option<String>| {
+            recognize_printed_page(
+                catalog.clone(),
+                page.to_string(),
+                language,
+                Some(models.clone()),
+                CancelToken::new(),
+            )
+        };
+        let handwriting = super::super::handwriting::recognize_handwriting_page(
+            models.clone(),
+            page.to_string(),
+            super::super::handwriting::default_handwriting_options(),
+            None,
+            Vec::new(),
+            CancelToken::new(),
+        );
+        [printed(Some("tr".into())), printed(None), handwriting]
+    }
+
+    fn assert_model_errors(results: impl IntoIterator<Item = Result<RecognizedPage, ScanError>>) {
+        for result in results {
+            match result {
+                Err(ScanError::Model { reason }) => {
+                    assert!(!reason.contains("scan-"), "{reason}")
+                }
+                other => panic!("expected a model error, got {other:?}"),
+            }
+        }
+    }
+
+    /// The detector loads but the Latin v5 recognizer is damaged at its
+    /// catalog size, as a size check lets it through: the recognizer is
+    /// loaded with the models, so every read ends with a model error, which
+    /// offers a new download, and not with an engine error.
+    #[test]
+    #[ignore = "needs local OCR models and a page image"]
+    fn damaged_recognizer_beside_a_good_detector_is_a_model_error() {
+        let (dir, page) = damaged_copy("badrec", |dir| {
+            same_size_garbage(&dir.join("ppocr/PP-OCRv5/latin_PP-OCRv5_mobile_rec_infer_int8.mnn"))
+        });
+        let results = read_latin_v5(&dir, &page);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_model_errors(results);
+    }
+
+    /// The detector and recognizer load but the keys file is not text: the
+    /// read ends with a model error.
+    #[test]
+    #[ignore = "needs local OCR models and a page image"]
+    fn damaged_keys_beside_good_models_is_a_model_error() {
+        let (dir, page) = damaged_copy("badkeys", |dir| {
+            std::fs::write(
+                dir.join("ppocr/PP-OCRv5/latin_PP-OCRv5_keys.txt"),
+                [0xff, 0xfe, 0x00, 0xc3, 0x28],
+            )
+            .expect("damage")
+        });
+        let results = read_latin_v5(&dir, &page);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_model_errors(results);
+    }
+
+    /// The catalog engine (no Latin v5 files) with a good detector and a
+    /// damaged Latin recognizer: with and without a language the read ends
+    /// with a model error.
+    #[test]
+    #[ignore = "needs local OCR models and a page image"]
+    fn damaged_catalog_recognizer_is_a_model_error() {
+        use crate::book_translate::test_support::catalog_handle;
+        let (dir, page) = damaged_copy("badcatrec", |dir| {
+            same_size_garbage(&dir.join("ppocr/PP-OCRv6/PP-OCRv6_tiny_rec_int8.mnn"))
+        });
+        let catalog = catalog_handle(&dir.to_string_lossy());
+        let read = |language: Option<String>| {
+            recognize_printed_page(
+                catalog.clone(),
+                page.clone(),
+                language,
+                None,
+                CancelToken::new(),
+            )
+        };
+        let results = [read(Some("tr".into())), read(None)];
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_model_errors(results);
+    }
+
+    /// The same files undamaged read the page without an error: the warm-up
+    /// of the recognizers does not turn good models into errors.
+    #[test]
+    #[ignore = "needs local OCR models and a page image"]
+    fn undamaged_models_read_the_page() {
+        use crate::book_translate::test_support::catalog_handle;
+        let (dir, page) = damaged_copy("goodmodels", |_| {});
+        let mut results: Vec<_> = read_latin_v5(&dir, &page).into_iter().collect();
+        let engine =
+            crate::book_ocr::latin_v5_engine(latin_v5_in(&dir), std::num::NonZeroUsize::MIN)
+                .expect("engine");
+        let started = std::time::Instant::now();
+        for _ in 0..20 {
+            crate::book_ocr::warm_recognizers(&engine, &[PpocrScript::Latin]).expect("warm");
+        }
+        eprintln!(
+            "warm-up of a loaded recognizer: {:?} per page",
+            started.elapsed() / 20
+        );
+        let catalog = catalog_handle(&dir.to_string_lossy());
+        for language in [Some("tr".to_string()), None] {
+            results.push(recognize_printed_page(
+                catalog.clone(),
+                page.clone(),
+                language,
+                None,
+                CancelToken::new(),
+            ));
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+        let counts: Vec<usize> = results
+            .into_iter()
+            .map(|result| result.expect("read").lines.len())
+            .collect();
+        eprintln!("lines per read: {counts:?}");
+        // The catalog engine reads the page's lines with the warmed recognizer.
+        assert!(counts[3] > 0 && counts[4] > 0, "{counts:?}");
+    }
+
     /// Reads a real Arabic-script page and a real Turkish page with the Latin v5
     /// recognizer and no language, with a catalog whose only recognizer is
     /// Latin (`OKUMAHANE_CATALOG_PACKS`, the installed pack directory):

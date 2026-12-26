@@ -288,7 +288,12 @@ class TranslatorApplication :
 
   /** Files of the installed OCR quality pack, or null when it is not installed; see [OcrQualityPack.models]. */
   fun ocrQualityModels(): OcrModelPaths? =
-    qualityModels.get(Unit) { OcrQualityPack.models(catalogRepository.currentIndexJson(), File(catalogRepository.catalog.value.baseDir)) }
+    qualityModels.get(Unit) {
+      OcrQualityPack.models(catalogRepository.currentIndexJson(), File(catalogRepository.catalog.value.baseDir), packDigests)
+    }
+
+  // The bundled table of pack file digests; the quality pack's files are checked against it.
+  private val packDigests by lazy { PackDigests.load(assets) }
 
   // The catalog's Arabic recognizer is looked up again only after a catalog publish or a pack file change.
   private val catalogArabicModels by lazy { RevisionCache<Unit, OtaOcrModels?> { catalogRepository.revision } }

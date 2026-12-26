@@ -8,7 +8,7 @@ use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
-use image::{DynamicImage, RgbaImage};
+use image::{DynamicImage, Rgb, RgbImage, RgbaImage};
 use translator::ocr::{DetectedTextBox, RecognizedTextLine};
 use translator::ocr_runtime::{recognizer_script_for_language, route_ppocr_predictions};
 use translator::{LanguageCode, PpocrScript};
@@ -196,6 +196,7 @@ fn recognize_engine_lines(
                 }
             };
             check()?;
+            warm_recognizers(&engine, &scripts)?;
             let lines = engine.recognize_text_in_boxes_image(
                 image,
                 &boxes,
@@ -320,6 +321,45 @@ fn recognize_routed(
     Ok((lines, scripts))
 }
 
+/// Loads the recognizer of each script in `scripts` before a page is read
+/// with them. The engine loads recognizers on first use, so without this a
+/// recognizer or keys file that cannot load would fail in the middle of the
+/// read and look like a failure of loaded models. A recognizer that cannot
+/// load is reported as a missing asset: a new download of the pack fixes it.
+/// A loaded recognizer stays loaded, so a later call reads one blank strip.
+pub(crate) fn warm_recognizers(
+    engine: &PpocrEngine,
+    scripts: &[PpocrScript],
+) -> Result<(), CatalogError> {
+    let blank = DynamicImage::ImageRgb8(RgbImage::from_pixel(
+        WARM_STRIP_WIDTH,
+        WARM_STRIP_HEIGHT,
+        Rgb([255, 255, 255]),
+    ));
+    let mut warmed: Vec<PpocrScript> = Vec::new();
+    for &script in scripts {
+        if warmed.contains(&script) {
+            continue;
+        }
+        engine
+            .recognize_strip_firings(&blank, script)
+            .map_err(|err| CatalogError::MissingAsset {
+                reason: format!(
+                    "OCR recognizer for {} cannot load: {}",
+                    script.as_slug(),
+                    err.message
+                ),
+            })?;
+        warmed.push(script);
+    }
+    Ok(())
+}
+
+/// Size of the blank strip [`warm_recognizers`] reads: the recognizer's
+/// input height and a short line.
+const WARM_STRIP_WIDTH: u32 = 96;
+const WARM_STRIP_HEIGHT: u32 = 48;
+
 /// Recognises the strips at `indices` with `engine` and stores each line at
 /// its strip's place in `lines`.
 fn recognize_strips(
@@ -335,6 +375,7 @@ fn recognize_strips(
     }
     let picked: Vec<DetectedTextBox> = indices.iter().map(|&i| boxes[i].clone()).collect();
     let picked_scripts: Vec<PpocrScript> = indices.iter().map(|&i| scripts[i]).collect();
+    warm_recognizers(engine, &picked_scripts)?;
     let read = engine.recognize_text_in_boxes_image(
         image,
         &picked,
