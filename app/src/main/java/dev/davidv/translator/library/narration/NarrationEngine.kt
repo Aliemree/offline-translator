@@ -61,7 +61,9 @@ import kotlinx.coroutines.sync.withLock
  *
  * A page that cannot be read or translated is passed over with [NarrationNote.PageSkipped];
  * [MAX_FAILED_PAGES] failed pages in a row stop narration with that page's error once the audio
- * before it has played.
+ * before it has played. A missing pack stops narration at the first page that needs it, since
+ * every later page would fail the same way. [start] forgets the loaded pages, so a page that
+ * failed before (for example before its pack was installed) is read again.
  *
  * A [SleepTimer] pauses between two sentences: the writer does not start a sentence past the
  * timer's limit, and narration pauses when the output has played everything written. Nothing of
@@ -496,6 +498,8 @@ class NarrationEngine(
       throw e
     } catch (e: Exception) {
       val failure = PageFailure(pageIndex, e)
+      // A missing pack fails every later page the same way, so reading stops at the first one.
+      if (!backward && e is MissingPackException) throw failure
       if (!backward && ++consecutivePageFailures >= MAX_FAILED_PAGES) throw failure
       addNote(NarrationNote.PageSkipped(pageIndex, pageError(failure)))
       return PageScript.Items(pageIndex, emptyList(), emptyList())
@@ -1054,6 +1058,7 @@ class NarrationEngine(
     stopSynth()
     cancelPrefetch()
     consecutivePageFailures = 0
+    clearScript()
     flushOutput()
     ready.clear()
     writing = null

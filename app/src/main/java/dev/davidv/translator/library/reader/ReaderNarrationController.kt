@@ -199,13 +199,17 @@ class ReaderNarrationController(
   val bound: Boolean get() = ports.state.value.bookId == bookId
 
   /**
-   * Pauses running narration of this book and plays it on otherwise. While this book is not
-   * narrated, play starts at [readerPage]: at the saved sentence when it is on that page, else at
-   * the page's first sentence.
+   * Pauses running narration of this book and plays it on otherwise. Play reads the page the
+   * reader shows: paused narration resumes its sentence when that sentence is on [readerPage] and
+   * starts at the first sentence of [readerPage] when the reader was turned elsewhere. While this
+   * book is not narrated, play starts at [readerPage]: at the saved sentence when it is on that
+   * page, else at the page's first sentence.
    */
   fun playPause(readerPage: Int) {
+    val active = ports.state.value.snapshot.active
     when {
       narratingHere(ports.state.value, bookId) -> send { ports.pause() }
+      bound && active != null && active.pageIndex != readerPage -> start(NarrationStart(readerPage, null))
       bound -> start(null)
       else ->
         scope.launch {
@@ -338,6 +342,15 @@ class ReaderNarrationController(
 
   fun sleep(choice: SleepChoice?) = send { ports.sleep(choice) }
 
+  /**
+   * A pack download for this book ended. Narration that stopped for a missing pack starts again
+   * at the place of the last start, as after a voice download; otherwise nothing changes.
+   */
+  fun packInstalled() {
+    val error = ports.state.value.takeIf { it.bookId == bookId }?.snapshot?.error
+    if (error is NarrationError.MissingPack) start(lastStart)
+  }
+
   /** Starts again where narration failed: the failed page, else the place of the last start. */
   fun retry() = start(failedPageStart() ?: lastStart)
 
@@ -436,8 +449,10 @@ class ReaderNarrationController(
     if (voice.language == language) mutableVoice.value = voice.copy(download = download)
   }
 
-  private suspend fun onMissingVoice(language: String?) {
+  private suspend fun onMissingVoice(reported: String?) {
     val current = mutableVoice.value
+    // The session may still report a voice as missing for a moment after it was installed.
+    val language = reported?.takeUnless { ports.hasVoice(it) }
     if (language == null) {
       // A voice arrived or narration moved on; a running download stays on show.
       if (current?.download !is VoicePackDownload.Running) mutableVoice.value = null

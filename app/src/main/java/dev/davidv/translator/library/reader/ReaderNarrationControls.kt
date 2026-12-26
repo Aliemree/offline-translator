@@ -26,6 +26,7 @@ import dev.davidv.translator.library.narration.ui.NarrationBar
 import dev.davidv.translator.library.narration.ui.NarrationErrorActions
 import dev.davidv.translator.library.narration.ui.VoiceSettingsRoute
 import dev.davidv.translator.library.translate.BookTextViewModel
+import dev.davidv.translator.library.translate.PackDownload
 import dev.davidv.translator.library.translate.SegmentSelection
 
 /** Keeps the reader's [ReaderNarrationController] of one book across configuration changes. */
@@ -53,7 +54,8 @@ internal fun rememberReaderNarrationController(
  * ([onTurnPage]) without audio and the sentence buttons are disabled. What the bar asks goes to
  * [controller], kept across rotation; its messages appear in [snackbar]. Every
  * request that moves narration makes the reader follow it again ([follow]). A missing pack is
- * offered through [text]'s own download, without changing the panels the user chose.
+ * offered through [text]'s own download, without changing the panels the user chose; once that
+ * download ends, narration stopped for the pack starts again.
  */
 @Composable
 internal fun ReaderNarrationControls(
@@ -83,6 +85,14 @@ internal fun ReaderNarrationControls(
   val shown = if (bound) state else NarrationUiState()
 
   LaunchedEffect(controller) { controller.askLanguage.collect { chooseLanguage() } }
+  // A pack download that ends without failing may have installed the pack narration stopped for.
+  LaunchedEffect(controller, text) {
+    var running = false
+    text?.packDownload?.collect { download ->
+      if (running && download is PackDownload.Idle) controller.packInstalled()
+      running = download is PackDownload.Running
+    }
+  }
   LaunchedEffect(controller) {
     controller.messages.collect { message ->
       val text =

@@ -203,6 +203,41 @@ class NarrationEngineBookTest {
     }
 
   @Test
+  fun missingPackStopsAtTheFirstPageWithoutSkippingAny() =
+    runTest {
+      val rig = Rig(this, List(5) { List(2) { 1000L } })
+      rig.pages.failures = (0..4).associateWith { MissingPackException(MissingPackKind.TRANSLATION, "de") }
+      rig.engine.start(NarrationStart(0, null))
+      advanceTimeBy(3000)
+      runCurrent()
+
+      val state = rig.engine.state.value
+      assertEquals(NarrationStatus.ERROR, state.status)
+      assertEquals(NarrationError.MissingPack(MissingPackKind.TRANSLATION, "de"), state.error)
+      assertEquals(emptyList<NarrationNote>(), state.notes)
+      assertEquals(listOf(0), rig.pages.calls.map { it.page })
+    }
+
+  @Test
+  fun startAfterFailedPagesReadsThosePagesAgain() =
+    runTest {
+      val rig = Rig(this, List(5) { List(2) { 1000L } })
+      rig.pages.failures = (0..2).associateWith { TranslationFailedException("no sentence translated") }
+      rig.engine.start(NarrationStart(0, null))
+      advanceTimeBy(3000)
+      runCurrent()
+      assertEquals(NarrationStatus.ERROR, rig.engine.state.value.status)
+
+      rig.pages.failures = emptyMap()
+      rig.engine.start(NarrationStart(0, null))
+      advanceTimeBy(500)
+      runCurrent()
+
+      assertEquals(id(0, 0), rig.changes.first().id)
+      assertEquals(emptyList<NarrationNote>(), rig.engine.state.value.notes)
+    }
+
+  @Test
   fun unreadablePagesStopWithReason() =
     runTest {
       val rig = Rig(this, List(4) { List(3) { 1000L } })

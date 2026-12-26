@@ -2,6 +2,7 @@ package dev.davidv.translator.library.reader
 
 import dev.davidv.translator.library.narration.NarrationError
 import dev.davidv.translator.library.narration.NarrationExitChoice
+import dev.davidv.translator.library.narration.NarrationItem
 import dev.davidv.translator.library.narration.NarrationSnapshot
 import dev.davidv.translator.library.narration.NarrationStart
 import dev.davidv.translator.library.narration.NarrationStatus
@@ -10,6 +11,7 @@ import dev.davidv.translator.library.narration.ReadMode
 import dev.davidv.translator.library.narration.SleepChoice
 import dev.davidv.translator.library.narration.media.NarrationRequestResult
 import dev.davidv.translator.library.narration.ui.VoicePackDownload
+import dev.davidv.translator.library.text.MissingPackKind
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
@@ -244,6 +246,34 @@ class ReaderNarrationControllerTest {
     }
 
   @Test
+  fun playOfPausedNarrationAfterTurningAwayReadsTheShownPage() =
+    runTest {
+      ports.mutableState.value =
+        NarrationUiState(bookId = BOOK, voiceLanguage = "tr", snapshot = NarrationSnapshot(status = NarrationStatus.PAUSED, active = item(13)))
+      val controller = controller()
+
+      controller.playPause(readerPage = 29)
+      advanceUntilIdle()
+
+      assertEquals(listOf("start:$BOOK:${NarrationStart(29, null)}"), ports.calls)
+    }
+
+  @Test
+  fun playOfPausedNarrationOnItsOwnPageResumesTheSentence() =
+    runTest {
+      ports.mutableState.value =
+        NarrationUiState(bookId = BOOK, voiceLanguage = "tr", snapshot = NarrationSnapshot(status = NarrationStatus.PAUSED, active = item(13)))
+      val controller = controller()
+
+      controller.playPause(readerPage = 13)
+      advanceUntilIdle()
+
+      assertEquals(listOf("start:$BOOK:null"), ports.calls)
+    }
+
+  private fun item(page: Int) = NarrationItem("p$page:s4", page, 4, "text", "tr", emptyList())
+
+  @Test
   fun refusedRequestsSayWhy() =
     runTest {
       val controller = controller()
@@ -335,6 +365,55 @@ class ReaderNarrationControllerTest {
 
       assertEquals(listOf("start:$BOOK:$at", "download:dfki", "start:$BOOK:$at"), ports.calls)
       assertNull(controller.voice.value)
+    }
+
+  @Test
+  fun installedVoiceClosesTheDialogEvenWhileTheSessionStillReportsItMissing() =
+    runTest {
+      val at = NarrationStart(3, "p3:s2")
+      ports.onStart = { _, _ -> bound(NarrationStatus.ERROR, NarrationError.NoVoice("tr")) }
+      val controller = controller()
+      controller.start(at)
+      advanceUntilIdle()
+      controller.downloadVoice()
+      ports.downloadState.value = VoicePackDownload.Running(40)
+      runCurrent()
+
+      // The session takes the new start but publishes the playing state only a moment later.
+      ports.onStart = { _, _ -> }
+      ports.voiceInstalled = true
+      ports.downloadState.value = null
+      advanceUntilIdle()
+
+      assertNull(controller.voice.value)
+    }
+
+  @Test
+  fun installedPackStartsNarrationAgainAfterAMissingPackStop() =
+    runTest {
+      val at = NarrationStart(0, null)
+      ports.onStart = { _, _ -> bound(NarrationStatus.ERROR, NarrationError.MissingPack(MissingPackKind.TRANSLATION, "de")) }
+      val controller = controller()
+      controller.start(at)
+      advanceUntilIdle()
+
+      ports.onStart = { _, _ -> bound(NarrationStatus.PLAYING) }
+      controller.packInstalled()
+      advanceUntilIdle()
+
+      assertEquals(listOf("start:$BOOK:$at", "start:$BOOK:$at"), ports.calls)
+    }
+
+  @Test
+  fun installedPackLeavesNarrationAloneWithoutAMissingPackStop() =
+    runTest {
+      bound(NarrationStatus.PAUSED)
+      val controller = controller()
+
+      controller.packInstalled()
+      advanceUntilIdle()
+
+      assertEquals(emptyList<String>(), ports.calls)
     }
 
   @Test
