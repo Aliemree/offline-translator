@@ -1212,3 +1212,10 @@ O4 ölçümü (Mac, `ota_eval --mode ocr --engine arabic-v5`; S3'ün 30 GT sayfa
 - Kırmızı kanıt: eski davranış (düzenlemede metni at) geri konunca 4 depo testi ve dışa aktarma testi kırmızı.
 - Emülatör 5556 (`OttomanScanEndToEndTest.typedOttomanTextStaysWhenThePageIsTurnedInTheEditor`, gerçek tarama motoru): metin yazıldı, düzenleyicide döndürüldü; tanıma dosyası yeni sürümde, boyutu dönmüş görüntüyle aynı, "incelendi" kaldı; inceleme kelimeleri yine gösterdi; PDF 1 aranabilir sayfa yazdı. Son adım (MuPDF ile metni geri okuma) bu koşuda yapılamadı: ağaçtaki başka bir şeridin kaydedilmemiş Rust değişikliği (`LayoutLine`) Kotlin bağlamalarını `libbindings.so`'dan farklı yaptı; aynı hata önceden var olan `ottomanScanBecomesHybridPdfWithLogicalOriginal` testinde de görüldü. `ottomanHandwritingTextIsTypedInReviewAndReachesTheBook` `review-edit-1` düğümünü bulamadı (bu değişiklik inceleme arayüzüne dokunmaz). Ekranlar: `~/OkumaHane-ekranlar/osmanlica/T19-parked/` 30–32.
 - ktlint 0 (dokunulan dosyalar). Arayüz değişmedi. Bekleyen: MuPDF geri okuma, bağlamalar eşleşince yeniden koşulacak; Tab A9.
+
+## 2026-12-26 — Osmanlıca Task 15 ve 17, açık bulgular
+
+- Paketsiz okuyucu: ek eklemi kuralı ve kısa ad kökü kuralı (DECISIONS aynı gün). Ayrılmış metinde (Mecelle + Rübâb + Hülâsa S3, 3 014 kelime) paketsiz 5 değişiklik: 1 doğruya döndü, 4 yanlış kelime '?' rozetini geri aldı, kötüleşen 0. Paketle 17 değişiklik: 1 doğruya döndü, 15 yanlış kelime Guess oldu, OK kaybı 0.
+- Yalın اول bağlam kuralı (ayrılma eki, zaman/sıra kelimesi, "en", امرده → evvel). İntibâh tam metin katmanı: 36 kelimeden 22'si evvel'e döndü (21–22 doğru). Mecelle: 651'den 78'i (62 başlık).
+- Sözlük kimliği: `OtaEngine.lexicon_id()` (sürüm + manifest SHA-256) okuyucu önbelleğinde ve anlam kartında. Aynı sürümlü iki farklı paket artık karışmaz.
+- Kanıt: Rust `ota::` 229/0 (10 yok sayılan), gerçek paket testleri (`ceb7449b`) geçti; Kotlin `ottoman.*` + `BookTextViewModelTest` 238/0 (1 atlanan); mutasyon 3/3 kırmızı; clippy ve ktlint temiz. Arayüz değişmedi; cihaz ve emülatör turu yapılmadı (davranış motor düzeyinde, birim testleriyle ölçüldü).
