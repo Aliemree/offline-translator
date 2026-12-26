@@ -1,6 +1,5 @@
 package dev.davidv.translator.library.scan.capture
 
-import androidx.annotation.StringRes
 import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.content.Context
@@ -12,6 +11,7 @@ import android.view.OrientationEventListener
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.annotation.StringRes
 import androidx.camera.view.PreviewView
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
@@ -705,9 +705,19 @@ private fun CaptureTopBar(
     }
     if (AppLanguages.isOttoman(state.language)) {
       if (state.kind == ScanKind.HANDWRITING) {
-        ScanLanguageNote(R.string.scan_ota_rika_note, R.string.scan_ota_rika_details, "scan-ota-rika", Modifier.padding(start = 12.dp, bottom = 8.dp))
+        ScanLanguageNote(
+          note = R.string.scan_ota_rika_note,
+          details = R.string.scan_ota_rika_details,
+          tag = "scan-ota-rika",
+          modifier = Modifier.padding(start = 12.dp, bottom = 8.dp),
+        )
       } else {
-        ScanLanguageNote(R.string.scan_ota_print_note, R.string.scan_ota_print_details, "scan-ota-print", Modifier.padding(start = 12.dp, bottom = 8.dp))
+        ScanLanguageNote(
+          note = R.string.scan_ota_print_note,
+          details = R.string.scan_ota_print_details,
+          tag = "scan-ota-print",
+          modifier = Modifier.padding(start = 12.dp, bottom = 8.dp),
+        )
       }
     }
   }
