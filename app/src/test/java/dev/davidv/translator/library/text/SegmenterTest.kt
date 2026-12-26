@@ -1049,6 +1049,31 @@ class SegmenterTest {
   private fun wordCount(text: String): Int = text.split(' ').count { it.isNotEmpty() }
 
   @Test
+  fun ottomanVerseLinesStaySeparate() {
+    // Rübâb-ı Şikeste (1910), "Zekâ", public domain: each line opens with a quotation mark or a
+    // dash after a line that ended in punctuation, so each is a line of verse on its own.
+    val lines =
+      listOf(
+        "او کون اوشعرینی آلبت کلیر اوقوردی بکا :",
+        "— بوشعری فکرمه کیمدر بیلیرمیسک ملیء ؟",
+        "« حقیقت ... آه حقیقت ! اونک ظلالنده",
+        "« وجوده کلمشه بکزر حیات ، روح ، ذکا .",
+      )
+    val segments = Segmenter.paneSegments(listOf(ottomanPage(0, lines)), 0, ota)
+
+    assertEquals(lines, segments.map { it.text })
+  }
+
+  @Test
+  fun ottomanProseLineAfterACommaJoinsTheNextLine() {
+    // A prose line that ends in a comma and a next line without an opening mark go on as one sentence.
+    val lines = listOf("بو کتاب عثمانلی لسانیله یازلمشدر ،", "و مملکتک احوالنی بیان ایدر .")
+    val segments = Segmenter.paneSegments(listOf(ottomanPage(0, lines)), 0, ota)
+
+    assertEquals(listOf(lines.joinToString(" ")), segments.map { it.text })
+  }
+
+  @Test
   fun ottomanRunOnPageSplitsAtFortyWords() {
     val lines = (0 until 12).map { ottomanWords(it * 25, 25) }
     val page = ottomanPage(0, lines)

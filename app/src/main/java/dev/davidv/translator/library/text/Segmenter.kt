@@ -170,6 +170,18 @@ object Segmenter {
   /** Language whose run-on sentences are cut (see [ottomanPieces]). */
   private const val OTTOMAN = "ota"
 
+  /** Opening guillemet: Ottoman print sets it at the start of every line of verse or quotation. */
+  private const val GUILLEMET = '«'
+
+  /** Lines that must open as verse before a paragraph is set one line per piece. */
+  private const val MIN_VERSE_LINES = 2
+
+  /** Quotes and dashes that open a line of Ottoman verse or dialogue after a line ending in punctuation. */
+  private const val VERSE_OPENERS = "\"“-–—"
+
+  /** Punctuation that ends a line of Ottoman verse or dialogue. */
+  private const val VERSE_LINE_ENDS = ".!?…:؟،؛;,»\"”"
+
   /** Most words of one Ottoman sentence. */
   private const val OTTOMAN_MAX_WORDS = 40
 
@@ -797,7 +809,40 @@ object Segmenter {
       keptBoundary(text, candidate, locale, ocr)?.let { if (it > cuts.last() && it < text.length) cuts.add(it) }
     }
     cuts.add(text.length)
-    return cuts.zipWithNext().mapNotNull { (from, to) -> trimmed(paragraph, from, to) }
+    val all = if (locale.language == OTTOMAN) verseCuts(paragraph) ?: cuts else cuts
+    return all.zipWithNext().mapNotNull { (from, to) -> trimmed(paragraph, from, to) }
+  }
+
+  /**
+   * The cuts of an Ottoman [paragraph] set as verse or dialogue, one line per piece, or null for
+   * prose. A line opens a line of verse when it starts with a guillemet, or with a quote or dash
+   * ([VERSE_OPENERS]) after a line that ended in punctuation ([VERSE_LINE_ENDS]); Ottoman print
+   * sets each line of a poem or of a quoted speech so. With two such lines the paragraph is verse:
+   * every line is a piece of its own, because full stops inside a line would cut it in the middle
+   * and a line without one would run into the next.
+   */
+  private fun verseCuts(paragraph: Paragraph): List<Int>? {
+    val text = paragraph.text
+    val lineStarts = mutableListOf<Int>()
+    var verseLines = 0
+    var lastSource = -1
+    for (i in text.indices) {
+      if (paragraph.slot[i] < 0) continue
+      val newLine =
+        lastSource >= 0 && (paragraph.line[i] != paragraph.line[lastSource] || paragraph.slot[i] != paragraph.slot[lastSource])
+      if (newLine) {
+        lineStarts.add(i)
+        val before = text.substring(0, i).trimEnd()
+        val after = text.substring(i).trimStart()
+        val opener = after.firstOrNull()
+        if (opener == GUILLEMET || (opener != null && opener in VERSE_OPENERS && before.lastOrNull()?.let { it in VERSE_LINE_ENDS } == true)) {
+          verseLines++
+        }
+      }
+      lastSource = i
+    }
+    if (verseLines < MIN_VERSE_LINES) return null
+    return listOf(0) + lineStarts + text.length
   }
 
   /**
