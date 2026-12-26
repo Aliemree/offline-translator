@@ -50,7 +50,7 @@ pub const UNREADABLE_THRESHOLD: f32 = 0.45;
 pub const GAP_FACTOR: f32 = 2.5;
 /// Word levels of the strip path: the scanner's word-level rule with the
 /// thresholds above, no ruled-paper removal and no word list.
-const LEVEL_OPTIONS: HandwritingOptions = HandwritingOptions {
+pub(crate) const LEVEL_OPTIONS: HandwritingOptions = HandwritingOptions {
     remove_rules: false,
     ok_threshold: OK_THRESHOLD,
     unreadable_threshold: UNREADABLE_THRESHOLD,
@@ -93,11 +93,12 @@ static RELEASES: AtomicU64 = AtomicU64::new(0);
 /// `release_engine` does not take it.
 static LOADING: Mutex<()> = Mutex::new(());
 
-/// Drops the cached engine so its models leave memory. It does not wait for
-/// a model load in progress.
+/// Drops the cached engines of the strip path and the Kraken path so their
+/// models leave memory. It does not wait for a model load in progress.
 pub(crate) fn release_engine() {
     RELEASES.fetch_add(1, Ordering::SeqCst);
     *OTA_ENGINE.lock().unwrap_or_else(PoisonError::into_inner) = None;
+    super::kraken::release_engine();
 }
 
 /// One word of a strip: logical text, its span along the strip in strip
@@ -341,7 +342,7 @@ where
 
 /// Mean score of a line's letter firings; whitespace firings, including the
 /// spaces added between strip pieces, do not count. 0 without a letter.
-fn line_confidence(chars: &[StripChar]) -> f32 {
+pub(crate) fn line_confidence(chars: &[StripChar]) -> f32 {
     let (sum, n) = chars
         .iter()
         .filter(|c| !c.ch.is_whitespace())
@@ -362,14 +363,14 @@ fn empty_line(quad: DocumentQuad) -> RecognizedLine {
 /// How strip pixels map back to the page: through the contour dewarp's
 /// per-pixel source map when there is one, otherwise along the oriented box
 /// the strip was cut from.
-struct StripGeometry {
-    width: u32,
-    height: u32,
+pub(crate) struct StripGeometry {
+    pub width: u32,
+    pub height: u32,
     /// Top and bottom edge of the line's letters as fractions of the strip
     /// height.
-    band: (f32, f32),
-    src_map: Option<Vec<(f32, f32)>>,
-    oriented: OrientedRect,
+    pub band: (f32, f32),
+    pub src_map: Option<Vec<(f32, f32)>>,
+    pub oriented: OrientedRect,
 }
 
 impl StripGeometry {
@@ -378,7 +379,7 @@ impl StripGeometry {
     /// the line's letter band, not the margin added for recognition, so a
     /// highlight or text layer box sits on the letters rather than on the gap
     /// to the next line.
-    fn quad(&self, x0: f32, x1: f32) -> DocumentQuad {
+    pub(crate) fn quad(&self, x0: f32, x1: f32) -> DocumentQuad {
         let w = self.width.max(1) as f32;
         match &self.src_map {
             Some(map) if map.len() == (self.width * self.height) as usize && self.height > 0 => {
@@ -564,7 +565,7 @@ fn ink_threshold(strip: &image::RgbImage) -> Option<u8> {
 /// than the midpoint between the strip's 1st and 95th luma percentiles.
 /// `None` when the strip has less than `MIN_INK_CONTRAST` between those
 /// percentiles, so a blank or flat strip keeps the central band.
-fn ink_band(strip: &image::RgbImage) -> Option<(f32, f32)> {
+pub(crate) fn ink_band(strip: &image::RgbImage) -> Option<(f32, f32)> {
     let threshold = ink_threshold(strip)?;
     let (w, h) = strip.dimensions();
     let min_ink = (w / 200).max(1);

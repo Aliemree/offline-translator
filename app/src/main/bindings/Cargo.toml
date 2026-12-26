@@ -31,7 +31,7 @@ scan = ["pdf", "ppocr", "doc-align", "dep:lopdf", "dep:fax", "dep:fst"]
 # Synthetic scan-quality set and the `scan_eval` example; never shipped.
 scan-eval = ["scan"]
 # Ottoman Turkish: key normalization and the Ottoman reading layers.
-ota = ["scan", "dep:sha2"]
+ota = ["scan", "dep:sha2", "dep:mnn-sys"]
 
 [[example]]
 name = "scan_eval"
@@ -73,6 +73,9 @@ markup5ever = "0.38"
 jni = { version = "0.21", default-features = false }
 mupdf = { git = "https://github.com/DavidVentura/mupdf-rs", default-features = false, optional = true }
 translator-ocr = { git = "https://github.com/DavidVentura/translator-rs.git", optional = true }
+# Kraken Ottoman recognizer through MNN's Module API; the same crate and rev
+# translator-ocr already links.
+mnn-sys = { git = "https://github.com/DavidVentura/mnn-sys", optional = true }
 image = { version = "0.25", default-features = false, features = ["jpeg", "png"], optional = true }
 lopdf = { version = "0.40", default-features = false, optional = true }
 fax = { version = "0.2", optional = true }

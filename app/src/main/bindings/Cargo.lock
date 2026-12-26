@@ -230,6 +230,7 @@ dependencies = [
  "log",
  "lopdf",
  "markup5ever",
+ "mnn-sys",
  "mupdf",
  "serde",
  "serde_json",

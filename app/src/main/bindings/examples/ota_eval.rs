@@ -12,7 +12,8 @@
 //! ground-truth text.
 //!
 //! Usage: ota_eval --set DIR --mode ocr|translit|e2e --models DIR [--lex DIR]
-//!                 [--engine arabic-v5|ota-rec|baseline-ar] [--tune] [--latin-fold]
+//!                 [--engine arabic-v5|ota-rec|baseline-ar|kraken] [--kraken DIR]
+//!                 [--tune] [--latin-fold]
 //!                 [--limit N]
 //!                 [--label synthetic|public-domain|nc-local] --out report.json
 //!
@@ -37,6 +38,14 @@
 //! for every `Ok` threshold from 0.30 to 0.99 the unflagged precision and the
 //! flag rate, and the lowest threshold whose precision reaches 0.95
 //! (`null` when none does). The recognizer's own thresholds do not change.
+//!
+//! `--engine kraken` reads every image with
+//! `ota::kraken::recognize_ottoman_page_kraken`: the same detector from
+//! `--models`, and the Kraken recognizer from `--kraken DIR`, an unpacked
+//! Kraken pack folder (`recognizer.mnn`, `codec.json`). Its words carry
+//! levels too, so calibration, flag rate and `--tune` work as for
+//! `arabic-v5`. `per_work` groups the items by the file-name prefix before
+//! `_p` (`mecelle_p040.png` → `mecelle`) with each group's CER and WER.
 //!
 //! Digits are compared as Arabic-Indic digits on both sides, so ground truth
 //! typed with `0`–`9` matches a page printed with `٠`–`٩`. `digits` counts
@@ -104,6 +113,7 @@ use std::time::Instant;
 use bindings::book_ocr::restore_eastern_digit_runs;
 use bindings::ota::detect::QuoteKind;
 use bindings::ota::normalize::{eval_normalize, fold_latin_circumflex, fold_presentation_forms};
+use bindings::ota::kraken::{KRAKEN_OK_THRESHOLD, recognize_ottoman_page_kraken_with_gaps};
 use bindings::ota::ocr::{OK_THRESHOLD, OtaOcrModels, recognize_ottoman_page_with_gaps};
 use bindings::ota::engine::OtaEngine;
 use bindings::ota::translit::{OcrWordSpan, OtaLevel, OtaSentence, OtaSource, OtaToken};
@@ -115,6 +125,9 @@ use translator_ocr::ppocr::{PpocrEngine, PpocrProfile, PpocrRecognizerSpec};
 const DETECTOR: &str = "PP-OCRv5_mobile_det_int8.mnn";
 const ARABIC_REC: &str = "arabic_PP-OCRv5_mobile_rec_infer_int8.mnn";
 const ARABIC_KEYS: &str = "arabic_PP-OCRv5_keys.txt";
+/// File names inside an unpacked Kraken pack folder.
+const KRAKEN_REC: &str = "recognizer.mnn";
+const KRAKEN_CODEC: &str = "codec.json";
 const LABELS: [&str; 5] = [
     "synthetic",
     "public-domain",
@@ -169,6 +182,7 @@ enum Engine {
     BaselineAr,
     ArabicV5,
     OtaRec,
+    Kraken,
 }
 
 #[derive(Debug)]
@@ -177,6 +191,8 @@ struct Args {
     mode: Mode,
     models: PathBuf,
     lex: Option<PathBuf>,
+    /// Unpacked Kraken pack folder (`--engine kraken`).
+    kraken: Option<PathBuf>,
     engine: Engine,
     latin_fold: bool,
     tune: bool,
@@ -191,6 +207,7 @@ fn parse_args(argv: &[String]) -> Result<Args, String> {
     let mut mode = None;
     let mut models = None;
     let mut lex = None;
+    let mut kraken = None;
     let mut engine = Engine::BaselineAr;
     let mut latin_fold = false;
     let mut tune = false;
@@ -204,6 +221,7 @@ fn parse_args(argv: &[String]) -> Result<Args, String> {
             "--set" => set = Some(PathBuf::from(value("--set")?)),
             "--models" => models = Some(PathBuf::from(value("--models")?)),
             "--lex" => lex = Some(PathBuf::from(value("--lex")?)),
+            "--kraken" => kraken = Some(PathBuf::from(value("--kraken")?)),
             "--out" => out = Some(PathBuf::from(value("--out")?)),
             "--latin-fold" => latin_fold = true,
             "--tune" => tune = true,
@@ -229,6 +247,7 @@ fn parse_args(argv: &[String]) -> Result<Args, String> {
                     "baseline-ar" => Engine::BaselineAr,
                     "arabic-v5" => Engine::ArabicV5,
                     "ota-rec" => Engine::OtaRec,
+                    "kraken" => Engine::Kraken,
                     other => return Err(format!("--engine: unknown value {other}")),
                 }
             }
@@ -247,6 +266,7 @@ fn parse_args(argv: &[String]) -> Result<Args, String> {
         mode: mode.ok_or("--mode is required")?,
         models: models.unwrap_or_default(),
         lex,
+        kraken,
         engine,
         latin_fold,
         tune,
@@ -288,6 +308,10 @@ fn check_available(args: &Args) -> Result<(), String> {
             Err("--tune needs word confidences; use --engine arabic-v5".into())
         }
         Engine::BaselineAr | Engine::ArabicV5 => Ok(()),
+        Engine::Kraken if args.kraken.is_none() => {
+            Err("--engine kraken needs --kraken (an unpacked Kraken pack folder)".into())
+        }
+        Engine::Kraken => Ok(()),
         Engine::OtaRec => Err(
             "--engine ota-rec needs the fine-tuned Ottoman recognizer, which this build does not contain; use baseline-ar"
                 .into(),
@@ -436,6 +460,31 @@ fn recognize_baseline(
             .collect(),
     );
     Ok((text, raw, boxes.len()))
+}
+
+/// The detector from `models` and the Kraken recognizer and codec from the
+/// unpacked pack folder `pack`.
+fn kraken_models(models: &Path, pack: &Path) -> Result<OtaOcrModels, String> {
+    let files = [
+        models.join(DETECTOR),
+        pack.join(KRAKEN_REC),
+        pack.join(KRAKEN_CODEC),
+    ];
+    if let Some(missing) = files.iter().find(|p| !p.is_file()) {
+        return Err(format!("model file missing: {}", missing.display()));
+    }
+    let [detector, recognizer, keys] = files.map(|p| p.to_string_lossy().into_owned());
+    Ok(OtaOcrModels {
+        detector,
+        recognizer,
+        keys,
+    })
+}
+
+/// Work of an item: its file-name prefix before `_p`, or the whole stem.
+fn work_of(file: &str) -> &str {
+    let stem = file.rsplit_once('.').map_or(file, |(s, _)| s);
+    stem.rsplit_once("_p").map_or(stem, |(w, _)| w)
 }
 
 fn ota_models(models: &Path) -> Result<OtaOcrModels, String> {
@@ -597,8 +646,9 @@ fn precision_at(words: &[ScoredWord], threshold: f32) -> (f64, f64) {
 }
 
 /// Unflagged precision and flag rate per candidate `Ok` threshold, and the
-/// lowest threshold whose precision reaches `CALIBRATION_TARGET`.
-fn tune_report(words: &[ScoredWord]) -> Value {
+/// lowest threshold whose precision reaches `CALIBRATION_TARGET`; `current`
+/// is the engine's own `Ok` threshold.
+fn tune_report(words: &[ScoredWord], current_threshold: f32) -> Value {
     let mut curve = Vec::new();
     let mut suggested: Option<(f32, f64, f64)> = None;
     for step in TUNE_FROM..=TUNE_TO {
@@ -613,11 +663,11 @@ fn tune_report(words: &[ScoredWord]) -> Value {
             "flag_rate": finite_or_null(flag_rate),
         }));
     }
-    let (current, current_flags) = precision_at(words, OK_THRESHOLD);
+    let (current, current_flags) = precision_at(words, current_threshold);
     json!({
         "target": CALIBRATION_TARGET,
         "words": words.len(),
-        "current_ok_threshold": OK_THRESHOLD,
+        "current_ok_threshold": current_threshold,
         "calibration_at_current": finite_or_null(current),
         "flag_rate_at_current": finite_or_null(current_flags),
         "suggested_ok_threshold": suggested.map(|s| json!(s.0)).unwrap_or(Value::Null),
@@ -737,6 +787,7 @@ fn mean(values: &[f64]) -> f64 {
 enum Recognizer {
     Baseline(PpocrEngine),
     Strip(OtaOcrModels),
+    Kraken(OtaOcrModels),
 }
 
 fn run(args: &Args) -> Result<Value, String> {
@@ -754,6 +805,10 @@ fn run(args: &Args) -> Result<Value, String> {
     let t_load = Instant::now();
     let engine = match args.engine {
         Engine::BaselineAr => Recognizer::Baseline(load_baseline(&args.models)?),
+        Engine::Kraken => Recognizer::Kraken(kraken_models(
+            &args.models,
+            args.kraken.as_deref().unwrap_or(Path::new("")),
+        )?),
         _ => Recognizer::Strip(ota_models(&args.models)?),
     };
     let load_ms = t_load.elapsed().as_secs_f64() * 1000.0;
@@ -784,6 +839,18 @@ fn run(args: &Args) -> Result<Value, String> {
             Recognizer::Strip(models) => {
                 t = Instant::now();
                 let (page, gaps) = recognize_ottoman_page_with_gaps(
+                    models.clone(),
+                    item.image.to_string_lossy().into_owned(),
+                    "ottoman-print".to_string(),
+                    &CancelToken::new(),
+                )
+                .map_err(|e| format!("{}: {e}", item.image.display()))?;
+                let (text, words) = page_text(&page, &gaps);
+                (text, page.lines.len(), words)
+            }
+            Recognizer::Kraken(models) => {
+                t = Instant::now();
+                let (page, gaps) = recognize_ottoman_page_kraken_with_gaps(
                     models.clone(),
                     item.image.to_string_lossy().into_owned(),
                     "ottoman-print".to_string(),
@@ -851,7 +918,34 @@ fn run(args: &Args) -> Result<Value, String> {
     let wer = set_rate(&gts, &hyps, metrics::wer, word_count);
     let wer_joined = set_rate(&gts, &hyps, metrics::wer_joined, word_count);
     let cer_folded = set_rate(&gts_folded, &hyps_folded, metrics::cer, char_count);
-    let strip = matches!(engine, Recognizer::Strip(_));
+    let strip = matches!(engine, Recognizer::Strip(_) | Recognizer::Kraken(_));
+    let engine_name = match engine {
+        Recognizer::Baseline(_) => "baseline-ar",
+        Recognizer::Strip(_) => "arabic-v5",
+        Recognizer::Kraken(_) => "kraken",
+    };
+    let mut works: BTreeMap<String, (Vec<String>, Vec<String>)> = BTreeMap::new();
+    for ((item, g), h) in items.iter().zip(&gts).zip(&hyps) {
+        let file = item
+            .image
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("");
+        let entry = works.entry(work_of(file).to_string()).or_default();
+        entry.0.push(g.clone());
+        entry.1.push(h.clone());
+    }
+    let per_work: BTreeMap<String, Value> = works
+        .into_iter()
+        .map(|(work, (g, h))| {
+            let value = json!({
+                "items": g.len(),
+                "cer": finite_or_null(set_rate(&g, &h, metrics::cer, char_count)),
+                "wer": finite_or_null(set_rate(&g, &h, metrics::wer, word_count)),
+            });
+            (work, value)
+        })
+        .collect();
     let no_flags = "baseline-ar reports line confidence only, no word-level flags";
     let (calibration, flag_rate) = word_flags(&flagged_words);
     let flag_value = |v: f64| {
@@ -888,7 +982,12 @@ fn run(args: &Args) -> Result<Value, String> {
             json!("baseline-ar reports line confidence only, no word-level flags"),
         )
     } else {
-        (tune_report(&scored_words), Value::Null)
+        let threshold = if engine_name == "kraken" {
+            KRAKEN_OK_THRESHOLD
+        } else {
+            OK_THRESHOLD
+        };
+        (tune_report(&scored_words, threshold), Value::Null)
     };
     let digit_recall = if digits_total == 0 {
         f64::NAN
@@ -898,7 +997,7 @@ fn run(args: &Args) -> Result<Value, String> {
     Ok(json!({
         "set": set_name(&args.set),
         "mode": "ocr",
-        "engine": if strip { "arabic-v5" } else { "baseline-ar" },
+        "engine": engine_name,
         "label": label,
         "notes": notes,
         "items": items.len(),
@@ -934,6 +1033,7 @@ fn run(args: &Args) -> Result<Value, String> {
         "ms_per_page": finite_or_null(mean(&times)),
         "load_ms": load_ms,
         "peak_rss_mb": peak_rss_mb().map(finite_or_null).unwrap_or(Value::Null),
+        "per_work": per_work,
         "per_item": per_item,
     }))
 }
@@ -1507,11 +1607,56 @@ mod tests {
         assert_eq!(args.engine, Engine::ArabicV5);
         assert!(args.tune);
         assert!(check_available(&args).is_ok());
+        let args = parse_args(&argv(
+            "--set s --mode ocr --engine kraken --tune --models m --kraken k --out o",
+        ))
+        .expect("parses");
+        assert_eq!(args.engine, Engine::Kraken);
+        assert!(check_available(&args).is_ok());
+        let args = parse_args(&argv(
+            "--set s --mode ocr --engine kraken --models m --out o",
+        ))
+        .expect("parses");
+        assert!(check_available(&args).is_err());
         // Only the strip path reports word confidences to tune.
         let args =
             parse_args(&argv("--set s --mode ocr --tune --models m --out o")).expect("parses");
         assert!(check_available(&args).is_err());
         assert!(parse_args(&argv("--set s --mode ocr --models m --out o --label mine")).is_err());
+    }
+
+    #[test]
+    fn work_is_the_file_name_prefix() {
+        assert_eq!(work_of("mecelle_p040.png"), "mecelle");
+        assert_eq!(work_of("rubab_p060.jpg"), "rubab");
+        assert_eq!(work_of("line07.png"), "line07");
+    }
+
+    /// Re-measures S3 through the real Kraken path when the set and models
+    /// are on this machine: `OTA_S3` (set folder), `OTA_MODELS` (detector
+    /// folder) and `OTA_KRAKEN` (unpacked pack folder). Set CER must be at
+    /// most 0.08.
+    #[test]
+    #[ignore = "needs the S3 set and the Kraken pack on disk"]
+    fn kraken_reads_s3_within_the_gate() {
+        let var = |k: &str| std::env::var(k).unwrap_or_else(|_| panic!("{k} is not set"));
+        let args = Args {
+            set: PathBuf::from(var("OTA_S3")),
+            mode: Mode::Ocr,
+            models: PathBuf::from(var("OTA_MODELS")),
+            lex: None,
+            kraken: Some(PathBuf::from(var("OTA_KRAKEN"))),
+            engine: Engine::Kraken,
+            latin_fold: false,
+            tune: false,
+            label: Some("public-domain".to_string()),
+            limit: None,
+            out: PathBuf::new(),
+        };
+        let report = run(&args).expect("runs");
+        let cer = report["cer"].as_f64().expect("cer");
+        assert!(cer <= 0.08, "S3 CER {cer}");
+        assert_eq!(report["engine"], "kraken");
     }
 
     #[test]
@@ -1625,7 +1770,7 @@ mod tests {
             gap_suspect: true,
             correct: false,
         });
-        let report = tune_report(&words);
+        let report = tune_report(&words, OK_THRESHOLD);
         let t = report["suggested_ok_threshold"]
             .as_f64()
             .expect("threshold");
@@ -1638,7 +1783,7 @@ mod tests {
             gap_suspect: false,
             correct: false,
         }];
-        assert!(tune_report(&wrong)["suggested_ok_threshold"].is_null());
+        assert!(tune_report(&wrong, OK_THRESHOLD)["suggested_ok_threshold"].is_null());
     }
 
     #[test]

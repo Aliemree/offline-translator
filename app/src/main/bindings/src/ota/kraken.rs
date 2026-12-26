@@ -1,0 +1,874 @@
+//! Printed Ottoman (Naskh) page recognition with the OpenITI Kraken
+//! `all_arabic_scripts` line recognizer (CC0), converted to MNN.
+//!
+//! The PP-OCR detector finds the text boxes and the strip path's line repair
+//! joins them into lines ([`super::ocr::line_boxes`]). Each line's page
+//! rectangle is cut from the grayscale page, scaled to [`LINE_HEIGHT`] pixels
+//! (Lanczos), padded by [`PAD`] white columns on both sides and inverted
+//! (`1 − x / 255`), as Kraken prepares a baseline line. The network gives
+//! one class score column per 8 input columns; greedy CTC
+//! (blank 0, repeats merged) turns them into characters in visual order,
+//! each with the highest probability of its run as its score. Words, their
+//! boxes, logical order and confidence then come from the strip path's word
+//! rule ([`super::ocr::words_rtl`]), so callers get the same
+//! [`RecognizedPage`] as from [`super::ocr::recognize_ottoman_page`].
+//!
+//! A line whose mean letter score is below [`LINE_DROP_SCORE`] is dropped:
+//! on the measurement set such lines are page furniture or noise.
+//!
+//! Lines are read by [`WORKERS`] single-thread engines in parallel; each
+//! worker holds one line's input at a time, and a line wider than
+//! [`MAX_INPUT_WIDTH`] after scaling is read in pieces, so memory stays
+//! bounded whatever the page. `cancel` is checked before every line.
+//!
+//! Everything runs on the device; nothing is sent anywhere. Errors carry
+//! kinds only, never text or file names.
+
+use std::collections::HashMap;
+use std::num::NonZeroUsize;
+use std::path::Path;
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
+
+use image::imageops::FilterType;
+use image::{DynamicImage, GrayImage};
+use mnn_sys::{
+    InferenceConfig, MemoryMode, ModuleEngine, NamedInput, PowerMode, PrecisionMode, TensorData,
+};
+use translator::OrientedRect;
+use translator::ocr::DetectedTextBox;
+use translator_ocr::ppocr::{PpocrEngine, PpocrProfile, StripChar};
+
+use super::ocr::{
+    LEVEL_OPTIONS, OtaOcrModels, StripChunk, StripGeometry, ink_band, line_boxes, line_confidence,
+    strip_chunks, words_rtl,
+};
+use crate::scan::pdf_writer::decode_processed;
+use crate::scan::{
+    CancelToken, RecognizedLine, RecognizedPage, RecognizedWord, ScanError, TextDirection,
+    WordLevel,
+};
+
+/// Version prefix stored with every page this path reads; the recognizer
+/// file's name follows it.
+pub const KRAKEN_OCR_VERSION: &str = "ota-kraken-1";
+/// Height of a line image as the network reads it.
+pub const LINE_HEIGHT: u32 = 120;
+/// White columns added on each side of a scaled line.
+pub const PAD: u32 = 16;
+/// Lines whose mean letter score is below this are dropped.
+pub const LINE_DROP_SCORE: f32 = 0.5;
+/// Widest scaled line read in one pass, in network input pixels. The first
+/// convolution's output for one pass is `32 × 120 × width` floats (about
+/// 37 MB at this width), so this caps a worker's memory.
+pub const MAX_INPUT_WIDTH: u32 = 2400;
+/// Engines reading lines at the same time, one thread each: two big cores
+/// on the target phones.
+pub const WORKERS: usize = 2;
+/// Network input and output names in the converted model.
+const INPUT: &str = "x";
+const OUTPUT: &str = "logits";
+
+/// The Kraken recognizer's engines: the PP-OCR detector and [`WORKERS`]
+/// single-thread recognizer engines with the model's codec.
+struct KrakenEngine {
+    detector: PpocrEngine,
+    workers: Vec<Mutex<ModuleEngine>>,
+    codec: Codec,
+}
+
+/// Engine built from the last requested model files; see the strip path's
+/// cache in `ocr.rs`, which this one mirrors.
+static KRAKEN_ENGINE: Mutex<Option<(OtaOcrModels, Arc<KrakenEngine>)>> = Mutex::new(None);
+static RELEASES: AtomicU64 = AtomicU64::new(0);
+static LOADING: Mutex<()> = Mutex::new(());
+
+/// Drops the cached engine so its models leave memory. It does not wait for
+/// a model load in progress.
+pub(crate) fn release_engine() {
+    RELEASES.fetch_add(1, Ordering::SeqCst);
+    *KRAKEN_ENGINE.lock().unwrap_or_else(PoisonError::into_inner) = None;
+}
+
+/// Class index to characters: entry 0 is the CTC blank and holds nothing.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Codec {
+    labels: Vec<Vec<char>>,
+}
+
+impl Codec {
+    /// Parses the codec file: a JSON object from class index (`"1"`, `"2"`,
+    /// …) to its label string. Every index from 1 to the largest must be
+    /// present with a non-empty label; index 0 is the blank and must not be.
+    pub(crate) fn parse(json: &str) -> Result<Self, ScanError> {
+        let bad = || ScanError::Model {
+            reason: "OCR codec is invalid".to_string(),
+        };
+        let map: HashMap<String, String> = serde_json::from_str(json).map_err(|_| bad())?;
+        let mut entries = Vec::with_capacity(map.len());
+        for (k, v) in map {
+            let index: usize = k.parse().map_err(|_| bad())?;
+            if index == 0 || v.is_empty() {
+                return Err(bad());
+            }
+            entries.push((index, v));
+        }
+        if entries.is_empty() {
+            return Err(bad());
+        }
+        entries.sort_unstable_by_key(|e| e.0);
+        let mut labels = vec![Vec::new()];
+        for (expected, (index, label)) in (1..).zip(entries) {
+            if index != expected {
+                return Err(bad());
+            }
+            labels.push(label.chars().collect());
+        }
+        Ok(Self { labels })
+    }
+
+    /// Number of network classes, the blank included.
+    pub(crate) fn classes(&self) -> usize {
+        self.labels.len()
+    }
+}
+
+/// Network input of one line piece: the grayscale piece scaled to
+/// [`LINE_HEIGHT`] (width keeps the aspect, at least 1), [`PAD`] white
+/// columns on each side, values `1 − v / 255` so paper is 0 and ink near 1.
+/// Returns the input and its width; the scaled piece starts at column `PAD`.
+pub(crate) fn line_input(piece: &GrayImage) -> (Vec<f32>, usize) {
+    let (w, h) = piece.dimensions();
+    let scaled_w = if h == 0 {
+        1
+    } else {
+        ((w as f64 * LINE_HEIGHT as f64 / h as f64).round() as u32).max(1)
+    };
+    let width = (scaled_w + 2 * PAD) as usize;
+    let mut input = vec![0.0f32; LINE_HEIGHT as usize * width];
+    if w == 0 || h == 0 {
+        return (input, width);
+    }
+    let scaled = image::imageops::resize(piece, scaled_w, LINE_HEIGHT, FilterType::Lanczos3);
+    for (y, row) in input.chunks_exact_mut(width).enumerate() {
+        for x in 0..scaled_w as usize {
+            let v = scaled.get_pixel(x as u32, y as u32).0[0];
+            row[PAD as usize + x] = 1.0 - v as f32 / 255.0;
+        }
+    }
+    (input, width)
+}
+
+/// Greedy CTC decode of one line piece's network output `logits`
+/// (`classes × frames`, class-major as the network writes `1×C×1×T`).
+/// Each frame's best class is taken; runs of one class merge, blanks (class
+/// 0) separate them. A character's score is the highest softmax probability
+/// of its run; its `at` is the centre of the run's best frame, mapped from
+/// the network input (`input_width` columns, the scaled piece of
+/// `scaled_width` columns starting at [`PAD`]) to a fraction of the piece,
+/// clamped to `[0, 1]`. Characters come in visual (left-to-right) order;
+/// paired brackets are mirrored, since in a right-to-left line the network
+/// names the glyph it sees, not the character that draws it.
+pub(crate) fn ctc_decode(
+    logits: &[f32],
+    codec: &Codec,
+    frames: usize,
+    input_width: usize,
+    scaled_width: usize,
+) -> Vec<StripChar> {
+    let classes = codec.classes();
+    if frames == 0 || logits.len() < classes * frames {
+        return Vec::new();
+    }
+    let frame_w = input_width as f32 / frames as f32;
+    let at = |t: usize| {
+        let x = (t as f32 + 0.5) * frame_w - PAD as f32;
+        (x / scaled_width.max(1) as f32).clamp(0.0, 1.0)
+    };
+    let mut out: Vec<StripChar> = Vec::new();
+    // (class, best probability, frame of it)
+    let mut run: Option<(usize, f32, usize)> = None;
+    let close = |out: &mut Vec<StripChar>, run: Option<(usize, f32, usize)>| {
+        if let Some((class, p, t)) = run {
+            out.extend(codec.labels[class].iter().map(|&ch| StripChar {
+                ch: mirror(ch),
+                score: p,
+                at: at(t),
+            }));
+        }
+    };
+    let mut prev = 0usize;
+    for t in 0..frames {
+        let column = |c: usize| logits[c * frames + t];
+        let (best, max) = (0..classes).fold((0usize, f32::NEG_INFINITY), |b, c| {
+            let v = column(c);
+            if v > b.1 { (c, v) } else { b }
+        });
+        let sum: f32 = (0..classes).map(|c| (column(c) - max).exp()).sum();
+        let p = 1.0 / sum;
+        if best == 0 {
+            close(&mut out, run.take());
+        } else if best == prev {
+            if let Some(r) = run.as_mut()
+                && p > r.1
+            {
+                r.1 = p;
+                r.2 = t;
+            }
+        } else {
+            close(&mut out, run.take());
+            run = Some((best, p, t));
+        }
+        prev = best;
+    }
+    close(&mut out, run);
+    out
+}
+
+/// The character a right-to-left line draws with the glyph of `c`.
+fn mirror(c: char) -> char {
+    match c {
+        '(' => ')',
+        ')' => '(',
+        '[' => ']',
+        ']' => '[',
+        '{' => '}',
+        '}' => '{',
+        '<' => '>',
+        '>' => '<',
+        '\u{ab}' => '\u{bb}',
+        '\u{bb}' => '\u{ab}',
+        other => other,
+    }
+}
+
+/// Word level on the Kraken path: the strip path's rule
+/// ([`super::ocr::word_level`]) at [`KRAKEN_OK_THRESHOLD`] and
+/// [`KRAKEN_UNREADABLE_THRESHOLD`].
+pub(crate) fn word_level(confidence: f32, gap_suspect: bool) -> WordLevel {
+    crate::scan::word_level(
+        confidence,
+        gap_suspect,
+        None,
+        crate::scan::handwriting::HandwritingOptions {
+            ok_threshold: KRAKEN_OK_THRESHOLD,
+            unreadable_threshold: KRAKEN_UNREADABLE_THRESHOLD,
+            ..LEVEL_OPTIONS
+        },
+    )
+}
+
+/// Lowest word confidence (lowest letter score) read as `Ok` on this path.
+///
+/// On S3 (30 public-domain pages, ground truth not human-checked) no
+/// threshold reaches the 95% target: the share of correct words among `Ok`
+/// words stays between 0.68 and 0.74 from 0.30 to 0.99, because most wrong
+/// words are word-gap or single-letter errors read with high scores. Words
+/// below 0.50 are right about a third of the time, words from 0.50 to 0.80
+/// about two thirds, as often as the rest, so 0.50 is the cut that carries
+/// information: 7.5% of the words are flagged and 69% of the `Ok` words
+/// are right. `Ok` is therefore no reliability claim; callers keep the
+/// review styling on `Ok` words.
+pub const KRAKEN_OK_THRESHOLD: f32 = 0.50;
+/// Word confidence below which a word is unreadable on this path. Lower
+/// than the strip path's: words between 0.30 and 0.45 were still right
+/// about a quarter of the time on S3, too often to hide them.
+pub const KRAKEN_UNREADABLE_THRESHOLD: f32 = 0.30;
+
+/// One read line: its words, each word's suspect-gap flag, its line
+/// confidence and its page quad.
+type ReadLine = (RecognizedLine, Vec<bool>);
+
+/// Reads one line box from `gray` with `forward` (input, shape → logits,
+/// shape). `None` when the line is dropped: no letter, or a mean letter
+/// score below [`LINE_DROP_SCORE`].
+fn read_line<F>(
+    gray: &GrayImage,
+    line: &DetectedTextBox,
+    codec: &Codec,
+    forward: &F,
+) -> Result<Option<ReadLine>, ScanError>
+where
+    F: Fn(&[f32], &[usize]) -> Result<(Vec<f32>, Vec<usize>), ScanError>,
+{
+    let r = line.rect;
+    let (pw, ph) = gray.dimensions();
+    let (x0, y0) = (r.left.min(pw), r.top.min(ph));
+    let (w, h) = (r.right.min(pw) - x0, r.bottom.min(ph) - y0);
+    if w == 0 || h == 0 {
+        return Ok(None);
+    }
+    let crop = image::imageops::crop_imm(gray, x0, y0, w, h).to_image();
+    let rgb = DynamicImage::ImageLuma8(crop.clone()).into_rgb8();
+    let max_piece = ((MAX_INPUT_WIDTH as u64 * h as u64) / LINE_HEIGHT as u64).max(2) as u32;
+    let mut chars: Vec<StripChar> = Vec::new();
+    for StripChunk {
+        x0: c0,
+        x1: c1,
+        word_gap_before,
+    } in strip_chunks(&rgb, max_piece)
+    {
+        let piece = image::imageops::crop_imm(&crop, c0, 0, c1 - c0, h).to_image();
+        let (input, width) = line_input(&piece);
+        let scaled = width - 2 * PAD as usize;
+        let (logits, shape) = forward(&input, &[1, 1, LINE_HEIGHT as usize, width])?;
+        if shape.len() != 4 || shape[1] != codec.classes() {
+            return Err(engine_failed());
+        }
+        let read = ctc_decode(&logits, codec, shape[3], width, scaled);
+        if word_gap_before && !chars.is_empty() && !read.is_empty() {
+            chars.push(StripChar {
+                ch: ' ',
+                score: 1.0,
+                at: c0 as f32 / w as f32,
+            });
+        }
+        let (offset, span) = (c0 as f32, (c1 - c0) as f32);
+        chars.extend(read.into_iter().map(|c| StripChar {
+            at: (offset + c.at * span) / w as f32,
+            ..c
+        }));
+    }
+    let confidence = line_confidence(&chars);
+    if confidence < LINE_DROP_SCORE || chars.iter().all(|c| c.ch.is_whitespace()) {
+        return Ok(None);
+    }
+    let geometry = StripGeometry {
+        width: w,
+        height: h,
+        band: ink_band(&rgb).unwrap_or((0.0, 1.0)),
+        src_map: None,
+        oriented: OrientedRect::axis_aligned(translator::Rect {
+            left: x0,
+            top: y0,
+            right: x0 + w,
+            bottom: y0 + h,
+        }),
+    };
+    let spans = words_rtl(&chars, w as f32);
+    let gaps = spans.iter().map(|s| s.gap_suspect).collect();
+    let words = spans
+        .into_iter()
+        .map(|s| RecognizedWord {
+            quad: geometry.quad(s.x0, s.x1),
+            level: word_level(s.confidence, s.gap_suspect),
+            confidence: s.confidence,
+            text: s.text,
+        })
+        .collect();
+    Ok(Some((
+        RecognizedLine {
+            words,
+            direction: TextDirection::Rtl,
+            script: "Arab".to_string(),
+            line_confidence: confidence,
+            quad: geometry.quad(0.0, w as f32),
+        },
+        gaps,
+    )))
+}
+
+/// Reads `lines` of `gray` with `workers` parallel workers; worker `i` runs
+/// `forward(i, input, shape)`. Lines keep their order; dropped lines leave
+/// no entry. Every worker checks `cancel` before each line, and the first
+/// error stops the others before their next line.
+#[allow(clippy::type_complexity)]
+pub(crate) fn read_lines<F>(
+    gray: &GrayImage,
+    lines: &[DetectedTextBox],
+    codec: &Codec,
+    workers: usize,
+    cancel: &CancelToken,
+    forward: F,
+) -> Result<(Vec<RecognizedLine>, Vec<Vec<bool>>), ScanError>
+where
+    F: Fn(usize, &[f32], &[usize]) -> Result<(Vec<f32>, Vec<usize>), ScanError> + Sync,
+{
+    let next = AtomicUsize::new(0);
+    let failed = AtomicBool::new(false);
+    let results: Mutex<Vec<Option<ReadLine>>> = Mutex::new(vec![None; lines.len()]);
+    let first_error: Mutex<Option<ScanError>> = Mutex::new(None);
+    let work = |worker: usize| {
+        let forward = |input: &[f32], shape: &[usize]| forward(worker, input, shape);
+        loop {
+            if failed.load(Ordering::SeqCst) {
+                return;
+            }
+            let i = next.fetch_add(1, Ordering::SeqCst);
+            let Some(line) = lines.get(i) else { return };
+            let read = cancel
+                .check()
+                .and_then(|()| read_line(gray, line, codec, &forward));
+            match read {
+                Ok(read) => results.lock().unwrap_or_else(PoisonError::into_inner)[i] = read,
+                Err(e) => {
+                    failed.store(true, Ordering::SeqCst);
+                    first_error
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .get_or_insert(e);
+                    return;
+                }
+            }
+        }
+    };
+    let workers = workers.clamp(1, lines.len().max(1));
+    if workers == 1 {
+        work(0);
+    } else {
+        std::thread::scope(|scope| {
+            for worker in 1..workers {
+                let work = &work;
+                scope.spawn(move || work(worker));
+            }
+            work(0);
+        });
+    }
+    if let Some(e) = first_error
+        .into_inner()
+        .unwrap_or_else(PoisonError::into_inner)
+    {
+        return Err(e);
+    }
+    let (lines, gaps) = results
+        .into_inner()
+        .unwrap_or_else(PoisonError::into_inner)
+        .into_iter()
+        .flatten()
+        .unzip();
+    Ok((lines, gaps))
+}
+
+/// Recognises the printed Ottoman text of one page image with the Kraken
+/// recognizer. `models.recognizer` is the converted model and `models.keys`
+/// its codec JSON. Lines come back in reading order, words in logical order
+/// with boxes in page pixels; low-confidence lines are dropped.
+#[uniffi::export]
+pub fn recognize_ottoman_page_kraken(
+    models: OtaOcrModels,
+    image_path: String,
+    recognizer_id: String,
+    cancel: Arc<CancelToken>,
+) -> Result<RecognizedPage, ScanError> {
+    recognize_ottoman_page_kraken_with_gaps(models, image_path, recognizer_id, &cancel)
+        .map(|(page, _)| page)
+}
+
+/// `recognize_ottoman_page_kraken`, with each word's suspect-gap flag next
+/// to the page: `gaps[l][w]` belongs to `page.lines[l].words[w]`.
+pub fn recognize_ottoman_page_kraken_with_gaps(
+    models: OtaOcrModels,
+    image_path: String,
+    recognizer_id: String,
+    cancel: &CancelToken,
+) -> Result<(RecognizedPage, Vec<Vec<bool>>), ScanError> {
+    cancel.check()?;
+    let engine = kraken_engine(&models, cancel)?;
+    let decoded = decode_processed(Path::new(&image_path))?;
+    let (width, height) = (decoded.width(), decoded.height());
+    let image = match decoded {
+        DynamicImage::ImageLuma8(_) | DynamicImage::ImageRgb8(_) => decoded,
+        other => DynamicImage::ImageRgb8(other.into_rgb8()),
+    };
+    cancel.check()?;
+    let boxes = engine
+        .detector
+        .detect_only_image(&image, PpocrProfile::Still)
+        .map_err(|_| engine_failed())?;
+    cancel.check()?;
+    let gray = luma_rounded(&image);
+    drop(image);
+    let lines = line_boxes(&boxes, &gray);
+    let (lines, gaps) = read_lines(
+        &gray,
+        &lines,
+        &engine.codec,
+        engine.workers.len(),
+        cancel,
+        |worker, input, shape| {
+            let module = engine.workers[worker]
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            let mut out = module
+                .run_named_dynamic(
+                    &[NamedInput {
+                        name: INPUT,
+                        data: TensorData::F32(input),
+                        shape,
+                    }],
+                    &[OUTPUT],
+                )
+                .map_err(|_| engine_failed())?;
+            if out.is_empty() {
+                return Err(engine_failed());
+            }
+            let out = out.swap_remove(0);
+            Ok((out.data, out.shape))
+        },
+    )?;
+    Ok((
+        RecognizedPage {
+            recognizer_id,
+            recognizer_version: recognizer_version(&models),
+            width,
+            height,
+            lines,
+        },
+        gaps,
+    ))
+}
+
+/// Grayscale with the weights Kraken's training images were made with
+/// (`(299 R + 587 G + 114 B) / 1000`, rounded); a gray page is taken as is.
+fn luma_rounded(image: &DynamicImage) -> GrayImage {
+    match image {
+        DynamicImage::ImageLuma8(g) => g.clone(),
+        other => {
+            let rgb = other.to_rgb8();
+            GrayImage::from_fn(rgb.width(), rgb.height(), |x, y| {
+                let [r, g, b] = rgb.get_pixel(x, y).0;
+                let v = (r as u32 * 299 + g as u32 * 587 + b as u32 * 114 + 500) / 1000;
+                image::Luma([v as u8])
+            })
+        }
+    }
+}
+
+fn engine_failed() -> ScanError {
+    ScanError::Engine {
+        reason: "OCR failed".to_string(),
+    }
+}
+
+fn recognizer_version(models: &OtaOcrModels) -> String {
+    let stem = Path::new(&models.recognizer)
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("unknown");
+    format!("{KRAKEN_OCR_VERSION}:{stem}")
+}
+
+fn cached_engine(models: &OtaOcrModels) -> Option<Arc<KrakenEngine>> {
+    KRAKEN_ENGINE
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .as_ref()
+        .filter(|(cached, _)| cached == models)
+        .map(|(_, engine)| engine.clone())
+}
+
+fn kraken_engine(
+    models: &OtaOcrModels,
+    cancel: &CancelToken,
+) -> Result<Arc<KrakenEngine>, ScanError> {
+    if let Some(engine) = cached_engine(models) {
+        return Ok(engine);
+    }
+    if [&models.detector, &models.recognizer, &models.keys]
+        .iter()
+        .any(|p| !Path::new(p).is_file())
+    {
+        return Err(ScanError::Model {
+            reason: "OCR model missing".to_string(),
+        });
+    }
+    let _loading = LOADING.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(engine) = cached_engine(models) {
+        return Ok(engine);
+    }
+    cancel.check()?;
+    let releases = RELEASES.load(Ordering::SeqCst);
+    let cannot_load = || ScanError::Model {
+        reason: "OCR model cannot be loaded".to_string(),
+    };
+    let codec = Codec::parse(&std::fs::read_to_string(&models.keys).map_err(ScanError::io)?)?;
+    let performance = translator::cpu::read_cpu_topology()
+        .map(|t| t.performance_cores())
+        .unwrap_or_else(|_| std::thread::available_parallelism().unwrap_or(NonZeroUsize::MIN));
+    let detector = PpocrEngine::load(
+        Path::new(&models.detector),
+        None,
+        None,
+        Vec::new(),
+        performance,
+        None,
+    )
+    .map_err(|_| cannot_load())?;
+    let config = || {
+        InferenceConfig::new(NonZeroUsize::MIN)
+            .with_power(PowerMode::High)
+            .with_precision(PrecisionMode::Low)
+            .with_memory(MemoryMode::Low)
+    };
+    let mut workers = Vec::with_capacity(WORKERS);
+    for _ in 0..WORKERS.min(performance.get()).max(1) {
+        cancel.check()?;
+        workers.push(Mutex::new(
+            ModuleEngine::from_file(&models.recognizer, &[INPUT], &[OUTPUT], config())
+                .map_err(|_| cannot_load())?,
+        ));
+    }
+    let engine = Arc::new(KrakenEngine {
+        detector,
+        workers,
+        codec,
+    });
+    let mut cache = KRAKEN_ENGINE.lock().unwrap_or_else(PoisonError::into_inner);
+    if RELEASES.load(Ordering::SeqCst) == releases {
+        *cache = Some((models.clone(), engine.clone()));
+    }
+    Ok(engine)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use translator::Rect;
+
+    fn codec() -> Codec {
+        // 1 space, 2 ا, 3 ب, 4 ت, 5 ك, 6 (, 7 ١
+        Codec::parse(r#"{"1":" ","2":"ا","3":"ب","4":"ت","5":"ك","6":"(","7":"١"}"#).unwrap()
+    }
+
+    /// Logits (`classes × frames`) whose best class per frame is `path[t]`
+    /// with margin `margin` over every other class.
+    fn logits(classes: usize, path: &[usize], margin: f32) -> Vec<f32> {
+        let frames = path.len();
+        let mut l = vec![0.0f32; classes * frames];
+        for (t, &c) in path.iter().enumerate() {
+            l[c * frames + t] = margin;
+        }
+        l
+    }
+
+    #[test]
+    fn codec_parses_indices_and_rejects_gaps() {
+        let c = codec();
+        assert_eq!(c.classes(), 8);
+        assert_eq!(c.labels[5], vec!['ك']);
+        assert!(c.labels[0].is_empty());
+        assert!(Codec::parse(r#"{"1":"a","3":"b"}"#).is_err());
+        assert!(Codec::parse(r#"{"0":"a"}"#).is_err());
+        assert!(Codec::parse(r#"{"1":""}"#).is_err());
+        assert!(Codec::parse("{}").is_err());
+        assert!(Codec::parse("[1]").is_err());
+    }
+
+    #[test]
+    fn line_input_scales_pads_and_inverts() {
+        // 10 × 20 piece: left half black, right half white.
+        let piece = GrayImage::from_fn(10, 20, |x, _| image::Luma([if x < 5 { 0 } else { 255 }]));
+        let (input, width) = line_input(&piece);
+        assert_eq!(width, 60 + 2 * PAD as usize);
+        assert_eq!(input.len(), LINE_HEIGHT as usize * width);
+        let at = |x: usize, y: usize| input[y * width + x];
+        // Padding and paper are 0, ink is near 1.
+        assert_eq!(at(0, 60), 0.0);
+        assert_eq!(at(width - 1, 60), 0.0);
+        assert!(at(PAD as usize + 5, 60) > 0.95);
+        assert!(at(PAD as usize + 55, 60).abs() < 0.05);
+    }
+
+    #[test]
+    fn line_input_handles_an_empty_piece() {
+        let (input, width) = line_input(&GrayImage::new(0, 0));
+        assert_eq!(width, 1 + 2 * PAD as usize);
+        assert!(input.iter().all(|&v| v == 0.0));
+    }
+
+    #[test]
+    fn ctc_merges_repeats_and_keeps_blank_separated_doubles() {
+        let c = codec();
+        // ب ب blank ب ا ا blank blank ك
+        let path = [3, 3, 0, 3, 2, 2, 0, 0, 5];
+        let l = logits(c.classes(), &path, 10.0);
+        let out = ctc_decode(&l, &c, path.len(), 72, 40);
+        let text: String = out.iter().map(|c| c.ch).collect();
+        assert_eq!(text, "ببا".to_string() + "ك");
+        assert!(out.iter().all(|c| c.score > 0.99));
+        // Positions rise left to right and stay in [0, 1].
+        assert!(out.windows(2).all(|w| w[0].at < w[1].at));
+        assert!(out.iter().all(|c| (0.0..=1.0).contains(&c.at)));
+    }
+
+    #[test]
+    fn ctc_score_is_best_probability_of_the_run() {
+        let c = codec();
+        let classes = c.classes();
+        let mut l = logits(classes, &[4, 4], 1.0);
+        // Second frame more certain.
+        l[4 * 2 + 1] = 8.0;
+        let out = ctc_decode(&l, &c, 2, 16, 8);
+        assert_eq!(out.len(), 1);
+        let expected = 1.0 / (1.0 + (classes - 1) as f32 * (-8.0f32).exp());
+        assert!((out[0].score - expected).abs() < 1e-5);
+        let low = 1.0 / (1.0 + (classes - 1) as f32 * (-1.0f32).exp());
+        assert!(out[0].score > low);
+    }
+
+    #[test]
+    fn ctc_mirrors_brackets_and_maps_frame_positions() {
+        let c = codec();
+        // input 32 px wide: PAD 16 left, scaled piece 0 px? use 64 wide, 32 scaled.
+        let path = [0, 6, 0, 0, 0, 0, 0, 0];
+        let l = logits(c.classes(), &path, 10.0);
+        let out = ctc_decode(&l, &c, path.len(), 64, 32);
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].ch, ')');
+        // Frame 1 centre: 1.5 × 8 = 12 px, inside the left pad → clamped to 0.
+        assert_eq!(out[0].at, 0.0);
+        let path = [0, 0, 0, 0, 7, 0, 0, 0];
+        let out = ctc_decode(&logits(c.classes(), &path, 10.0), &c, 8, 64, 32);
+        // Frame 4 centre 36 px → 20 px into the piece of 32.
+        assert!((out[0].at - 20.0 / 32.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn ctc_ignores_short_output() {
+        let c = codec();
+        assert!(ctc_decode(&[0.0; 3], &c, 2, 16, 8).is_empty());
+        assert!(ctc_decode(&[], &c, 0, 16, 8).is_empty());
+    }
+
+    fn line_box(left: u32, top: u32, right: u32, bottom: u32) -> DetectedTextBox {
+        let rect = Rect {
+            left,
+            top,
+            right,
+            bottom,
+        };
+        let o = OrientedRect::axis_aligned(rect);
+        DetectedTextBox {
+            rect,
+            oriented_box: o,
+            tight_box: o,
+            contour: Vec::new(),
+            score: 0.9,
+        }
+    }
+
+    /// A page with a dark bar per line box so pieces have ink.
+    fn page(lines: &[DetectedTextBox]) -> GrayImage {
+        GrayImage::from_fn(400, 200, |x, y| {
+            let ink = lines.iter().any(|b| {
+                x >= b.rect.left + 4
+                    && x + 4 < b.rect.right
+                    && y >= b.rect.top + 4
+                    && y + 4 < b.rect.bottom
+            });
+            image::Luma([if ink { 0 } else { 255 }])
+        })
+    }
+
+    /// Fake network: one frame per 8 input columns; the visual word "باتك"
+    /// (logical "كتاب") spread over the line, every letter at `margin`.
+    fn fake(
+        c: &Codec,
+        margin: f32,
+    ) -> impl Fn(&[f32], &[usize]) -> Result<(Vec<f32>, Vec<usize>), ScanError> + Sync {
+        let classes = c.classes();
+        move |_input, shape| {
+            let frames = shape[3] / 8;
+            let mut path = vec![0usize; frames];
+            for (k, class) in [3usize, 2, 4, 5].into_iter().enumerate() {
+                path[(k + 1) * frames / 6] = class;
+            }
+            Ok((logits(classes, &path, margin), vec![1, classes, 1, frames]))
+        }
+    }
+
+    #[test]
+    fn read_lines_gives_logical_words_with_page_boxes() {
+        let c = codec();
+        let boxes = vec![line_box(20, 20, 380, 60), line_box(20, 100, 380, 140)];
+        let gray = page(&boxes);
+        let f = fake(&c, 10.0);
+        let (lines, gaps) = read_lines(&gray, &boxes, &c, 2, &CancelToken::default(), |_, i, s| {
+            f(i, s)
+        })
+        .unwrap();
+        assert_eq!(lines.len(), 2);
+        assert_eq!(gaps.len(), 2);
+        for (line, b) in lines.iter().zip(&boxes) {
+            assert_eq!(line.words.len(), 1);
+            assert_eq!(line.words[0].text, "كتاب");
+            assert_eq!(line.direction, TextDirection::Rtl);
+            assert!(line.line_confidence > 0.99);
+            let q = &line.words[0].quad;
+            for p in [q.top_left, q.top_right, q.bottom_right, q.bottom_left] {
+                assert!(p.x >= b.rect.left as f32 - 1.0 && p.x <= b.rect.right as f32 + 1.0);
+                assert!(p.y >= b.rect.top as f32 - 1.0 && p.y <= b.rect.bottom as f32 + 1.0);
+            }
+        }
+        // Reading order kept.
+        assert!(lines[0].quad.top_left.y < lines[1].quad.top_left.y);
+    }
+
+    #[test]
+    fn read_lines_drops_low_confidence_lines() {
+        let c = codec();
+        let boxes = vec![line_box(20, 20, 380, 60)];
+        let gray = page(&boxes);
+        // Margin 0.5: best probability about 0.2 per letter.
+        let f = fake(&c, 0.5);
+        let (lines, gaps) = read_lines(&gray, &boxes, &c, 1, &CancelToken::default(), |_, i, s| {
+            f(i, s)
+        })
+        .unwrap();
+        assert!(lines.is_empty());
+        assert!(gaps.is_empty());
+    }
+
+    #[test]
+    fn read_lines_stops_when_cancelled() {
+        let c = codec();
+        let boxes = vec![line_box(20, 20, 380, 60), line_box(20, 100, 380, 140)];
+        let gray = page(&boxes);
+        let cancel = CancelToken::default();
+        cancel.cancel();
+        let f = fake(&c, 10.0);
+        let err = read_lines(&gray, &boxes, &c, 2, &cancel, |_, i, s| f(i, s)).unwrap_err();
+        assert!(matches!(err, ScanError::Cancelled));
+    }
+
+    #[test]
+    fn read_lines_reports_a_wrong_class_count() {
+        let c = codec();
+        let boxes = vec![line_box(20, 20, 380, 60)];
+        let gray = page(&boxes);
+        let err = read_lines(&gray, &boxes, &c, 1, &CancelToken::default(), |_, _, s| {
+            Ok((vec![0.0; 3 * (s[3] / 8)], vec![1, 3, 1, s[3] / 8]))
+        })
+        .unwrap_err();
+        assert!(matches!(err, ScanError::Engine { .. }));
+    }
+
+    #[test]
+    fn read_lines_cuts_wide_lines_into_bounded_pieces() {
+        let c = codec();
+        // 10 px tall, 390 px wide: 4 680 input px scaled, above MAX_INPUT_WIDTH.
+        let boxes = vec![line_box(5, 20, 395, 30)];
+        let gray = GrayImage::from_fn(400, 200, |x, y| {
+            let ink = (20..30).contains(&y) && x % 40 < 30;
+            image::Luma([if ink { 0 } else { 255 }])
+        });
+        let widest = AtomicUsize::new(0);
+        let f = fake(&c, 10.0);
+        let (lines, _) = read_lines(&gray, &boxes, &c, 1, &CancelToken::default(), |_, i, s| {
+            widest.fetch_max(s[3], Ordering::SeqCst);
+            f(i, s)
+        })
+        .unwrap();
+        assert_eq!(lines.len(), 1);
+        assert!(widest.load(Ordering::SeqCst) <= (MAX_INPUT_WIDTH + 2 * PAD + 12) as usize);
+    }
+
+    #[test]
+    fn word_level_uses_kraken_threshold() {
+        assert_eq!(word_level(0.99, false), WordLevel::Ok);
+        assert_eq!(word_level(0.55, false), WordLevel::Ok);
+        assert_eq!(word_level(0.99, true), WordLevel::Check);
+        assert_eq!(word_level(0.40, false), WordLevel::Check);
+        assert_eq!(word_level(0.1, false), WordLevel::Unreadable);
+    }
+}
