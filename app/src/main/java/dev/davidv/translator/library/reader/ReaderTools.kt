@@ -3,16 +3,24 @@ package dev.davidv.translator.library.reader
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.isImeVisible
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.sizeIn
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LinearProgressIndicator
@@ -34,7 +42,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -42,6 +53,7 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import dev.davidv.translator.R
@@ -106,8 +118,14 @@ fun PaneTextSizeDialog(
  * Searches the book's text and lists the pages that hold the words, each with the words in their
  * sentence. A tap on a result calls [onGo] with its page and the searched words and closes the
  * sheet. [search] is null while the book is not ready; the sheet then shows nothing to search.
+ *
+ * Running a search closes the keyboard, so the results get the sheet's height. On a short window
+ * (a tablet or phone held sideways) the sheet drops its drag handle and title, puts the search
+ * button beside the field and shows two snippet lines per result, one while the keyboard is up.
+ * A 1340x800 tablet held sideways then keeps three results in view above the keyboard; a phone
+ * held sideways shows three once the search has closed the keyboard.
  */
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun ReaderSearchSheet(
   search: BookSearch?,
@@ -133,37 +151,69 @@ fun ReaderSearchSheet(
       failed = true
     }
   }
+  val configuration = LocalConfiguration.current
+  val compact = configuration.screenHeightDp < COMPACT_SHEET_HEIGHT_DP
+  // Without the drag handle a full-height sheet reaches the status bar; a sheet as wide as the
+  // screen would run under its icons.
+  val belowStatusBar = compact && configuration.screenWidthDp <= BottomSheetDefaults.SheetMaxWidth.value
   ModalBottomSheet(
     onDismissRequest = onDismiss,
     sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
     modifier = Modifier.testTag("reader-search-sheet"),
+    dragHandle = if (compact) null else ({ BottomSheetDefaults.DragHandle() }),
   ) {
-    Column(Modifier.fillMaxWidth().imePadding().padding(bottom = 16.dp)) {
-      Text(
-        stringResource(R.string.reader_search),
-        style = MaterialTheme.typography.titleMedium,
-        modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp),
-      )
-      OutlinedTextField(
-        value = query,
-        onValueChange = { query = it },
-        placeholder = { Text(stringResource(R.string.reader_search_hint)) },
-        singleLine = true,
-        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-        keyboardActions = KeyboardActions(onSearch = { submitted = query.trim() }),
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).focusRequester(focus).testTag("reader-search-field"),
-      )
+    // The sheet is its own window: the keyboard controller and focus manager are read inside it.
+    val keyboard = LocalSoftwareKeyboardController.current
+    val focusManager = LocalFocusManager.current
+    val imeVisible = WindowInsets.isImeVisible
+    val run: () -> Unit = {
+      submitted = query.trim()
+      focusManager.clearFocus()
+      keyboard?.hide()
+    }
+    val topInset = if (belowStatusBar) Modifier.windowInsetsPadding(WindowInsets.statusBars.only(WindowInsetsSides.Top)) else Modifier
+    Column(
+      Modifier
+        .fillMaxWidth()
+        .then(topInset)
+        .imePadding()
+        .padding(top = if (compact) 8.dp else 0.dp, bottom = if (compact) 8.dp else 16.dp),
+    ) {
+      if (!compact) {
+        Text(
+          stringResource(R.string.reader_search),
+          style = MaterialTheme.typography.titleMedium,
+          modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp),
+        )
+      }
+      Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+        OutlinedTextField(
+          value = query,
+          onValueChange = { query = it },
+          label = if (compact) ({ Text(stringResource(R.string.reader_search)) }) else null,
+          placeholder = { Text(stringResource(R.string.reader_search_hint)) },
+          singleLine = true,
+          keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+          keyboardActions = KeyboardActions(onSearch = { if (query.isNotBlank()) run() }),
+          modifier = Modifier.weight(1f).focusRequester(focus).testTag("reader-search-field"),
+        )
+        if (compact) SearchButton(enabled = query.isNotBlank(), onClick = run)
+      }
       // The sheet's content composes after the sheet itself, so the field takes focus from here.
       LaunchedEffect(Unit) { focus.requestFocus() }
-      Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.End) {
-        TextButton(
-          onClick = { submitted = query.trim() },
-          enabled = query.isNotBlank(),
-          modifier = Modifier.sizeIn(minHeight = MIN_TOUCH_TARGET).testTag("reader-search-go"),
-        ) { Text(stringResource(R.string.reader_search_go)) }
+      if (!compact) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.End) {
+          SearchButton(enabled = query.isNotBlank(), onClick = run)
+        }
       }
       SearchStatus(progress, failed, submitted)
       val hits = progress?.hits.orEmpty()
+      val snippetLines =
+        when {
+          !compact -> 3
+          imeVisible -> 1
+          else -> 2
+        }
       LazyColumn(Modifier.fillMaxWidth().testTag("reader-search-results")) {
         items(hits, key = { it.page }) { hit ->
           Column(
@@ -171,11 +221,11 @@ fun ReaderSearchSheet(
               .fillMaxWidth()
               .heightIn(min = MIN_TOUCH_TARGET)
               .clickable { onGo(hit.page, submitted) }
-              .padding(horizontal = 24.dp, vertical = 10.dp)
+              .padding(horizontal = 24.dp, vertical = if (compact) 6.dp else 10.dp)
               .testTag("reader-search-hit-${hit.page}"),
           ) {
             Text(stringResource(R.string.reader_bookmark_page, hit.page + 1), style = MaterialTheme.typography.titleSmall)
-            Text(hit.snippet, style = MaterialTheme.typography.bodyMedium, maxLines = 3)
+            Text(hit.snippet, style = MaterialTheme.typography.bodyMedium, maxLines = snippetLines, overflow = TextOverflow.Ellipsis)
           }
           HorizontalDivider()
         }
@@ -183,6 +233,22 @@ fun ReaderSearchSheet(
     }
   }
 }
+
+@Composable
+private fun SearchButton(
+  enabled: Boolean,
+  onClick: () -> Unit,
+) {
+  TextButton(
+    onClick = onClick,
+    enabled = enabled,
+    modifier = Modifier.sizeIn(minHeight = MIN_TOUCH_TARGET).testTag("reader-search-go"),
+  ) { Text(stringResource(R.string.reader_search_go)) }
+}
+
+// Below this window height (a phone or tablet held sideways, a small phone) the search sheet uses its
+// compact layout; a 1340x800 tablet held sideways is about 600 dp high.
+private const val COMPACT_SHEET_HEIGHT_DP = 720
 
 /**
  * What the search is doing: the pages searched so far, the end with or without results, or a failure.

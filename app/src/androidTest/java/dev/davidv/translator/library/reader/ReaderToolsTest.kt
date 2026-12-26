@@ -1,5 +1,6 @@
 package dev.davidv.translator.library.reader
 
+import android.os.ParcelFileDescriptor
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.material3.Text
@@ -13,6 +14,8 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.assertWidthIsAtLeast
+import androidx.compose.ui.test.getBoundsInRoot
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -32,6 +35,7 @@ import dev.davidv.translator.R
 import dev.davidv.translator.library.translate.ViewMode
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -55,11 +59,43 @@ class ReaderToolsTest {
 
     composeRule.waitUntil(TIMEOUT_MS) { composeRule.onAllNodesWithTag("reader-search-count").fetchSemanticsNodes().isNotEmpty() }
     composeRule.onNodeWithTag("reader-search-hit-2").assertIsDisplayed().assertHeightIsAtLeast(48.dp)
-    // With the keyboard open on a short landscape window the list shows one result; the reader
-    // scrolls to the next one.
+    // A short window may not show every result; the reader scrolls to the next one.
     composeRule.onNodeWithTag("reader-search-results").performScrollToNode(hasTestTag("reader-search-hit-7"))
     composeRule.onNodeWithTag("reader-search-hit-7").performClick()
     composeRule.runOnIdle { assertEquals(7 to "KUTUPHANE", went) }
+  }
+
+  @Test
+  fun searchClosesTheKeyboardAndThreeResultsStayInViewWhenItOpensAgain() {
+    val pages = (0 until 12).associateWith { listOf("Eski kütüphane sayfa $it boyunca uzun bir cümlenin içinde geçer ve okuyucu onu arar.") }
+    val search = BookSearch(12) { indices -> indices.map { pages[it].orEmpty() } }
+    composeRule.setContent { ReaderSearchSheet(search, onGo = { _, _ -> }, onDismiss = {}) }
+    composeRule.onNodeWithTag("reader-search-field").performTextInput("kütüphane")
+    // A device whose soft keyboard never shows (a hardware keyboard is attached) has nothing to close.
+    assumeTrue("the soft keyboard is shown", waitForKeyboard(shown = true))
+
+    composeRule.onNodeWithTag("reader-search-field").performImeAction()
+
+    assertTrue("running a search closes the keyboard", waitForKeyboard(shown = false))
+    composeRule.waitUntil(TIMEOUT_MS) { composeRule.onAllNodesWithTag("reader-search-count").fetchSemanticsNodes().isNotEmpty() }
+    assertFirstResultsInView("with the keyboard closed")
+
+    // A window as high as a 1340x800 tablet held sideways keeps three results above the keyboard;
+    // a phone held sideways has room for less than one.
+    if (context.resources.configuration.screenHeightDp >= TABLET_LANDSCAPE_HEIGHT_DP) {
+      composeRule.onNodeWithTag("reader-search-field").performClick()
+      assertTrue("a tap on the field opens the keyboard", waitForKeyboard(shown = true))
+      assertFirstResultsInView("above the keyboard")
+    }
+  }
+
+  private fun assertFirstResultsInView(where: String) {
+    composeRule.waitForIdle()
+    val list = composeRule.onNodeWithTag("reader-search-results").getBoundsInRoot()
+    for (page in 0..2) {
+      val hit = composeRule.onNodeWithTag("reader-search-hit-$page").assertIsDisplayed().getUnclippedBoundsInRoot()
+      assertTrue("result $page lies inside the list $where: $hit in $list", hit.bottom <= list.bottom + 1.dp)
+    }
   }
 
   @Test
@@ -153,7 +189,25 @@ class ReaderToolsTest {
     composeRule.runOnIdle { assertEquals(PaneDisplay.MIN_SHARE, share) }
   }
 
+  /** Waits until the input method service reports the soft keyboard [shown] or hidden. */
+  private fun waitForKeyboard(shown: Boolean): Boolean {
+    val deadline = System.currentTimeMillis() + TIMEOUT_MS
+    while (System.currentTimeMillis() < deadline) {
+      if (keyboardShown() == shown) return true
+      Thread.sleep(POLL_MS)
+    }
+    return false
+  }
+
+  private fun keyboardShown(): Boolean {
+    val pipe = InstrumentationRegistry.getInstrumentation().uiAutomation.executeShellCommand("dumpsys input_method")
+    val dump = ParcelFileDescriptor.AutoCloseInputStream(pipe).bufferedReader().use { it.readText() }
+    return dump.contains("mInputShown=true")
+  }
+
   private companion object {
     const val TIMEOUT_MS = 10_000L
+    const val POLL_MS = 100L
+    const val TABLET_LANDSCAPE_HEIGHT_DP = 560
   }
 }
