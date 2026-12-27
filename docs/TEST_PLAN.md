@@ -416,3 +416,16 @@ Emülatör sonucu cihaz sonucu sayılmaz. Spec 14 "Yalnız cihazda" listesi ve T
 | Ayarlar geri oku, Nasıl kullanılır metni | `HowToUseScreenTest` | geçti (`07`, `25`) | bekliyor |
 | "Metni değiştir" yalnız bekleyen çağıranla | `ProcessTextReplyTest` | geçti (`38`) | bekliyor |
 | Klavye açıkken çeviri görünür | `InputSplitTest` | geçti (`35`, `39`) | bekliyor |
+
+### Tur 2 çeviri kalitesi düzeltmeleri (emülatör 5558, 1340×800; 2026-12-27; cihaz değil)
+| Madde | Otomatik | Emülatör | Tab A9 |
+|---|---|---|---|
+| Almanca tarih "Am 4. Mai 1771" → "4 Mayıs 1771'de" | `TranslationInputTest`, `TranslationRepositoryTest` | geçti (`02`) | bekliyor |
+| Çince basitleştirilmiş satır geleneksel modelde çevrilir | `ChineseScriptTest` | geçti (`03`); klasik Çince motor sınırı | bekliyor |
+| "I." bölüm numarası metnini korur (önbellek dahil) | `TranslationInputTest`, `TranslationRepositoryTest` | geçti (`10`) | bekliyor |
+| Arapça başlıkta "<" süs işareti çeviriye gitmez | `TranslationInputTest` | geçti (`04`) | bekliyor |
+| İtalyanca tarama: sayfa başlığı, resim altı, kapak | `OcrLayoutTest`, `PageFurnitureTest` | geçti (`05`, `06`); imza ayrı segment | bekliyor |
+| Japonca 「…」 tek segment | `SegmenterTest` | geçti (`07`) | bekliyor |
+| Gutenberg başlığı, İbranice başlık yönü | `BookTitleTest` | geçti (`01`, `08`) | bekliyor |
+| Tek adlı içindekiler | `TocModelTest` | geçti (`09`) | bekliyor |
+| Arap harfleri Türk alfabesiyle, ayar açık/kapalı | `TurkishArabicLettersTest` | geçti (`11`, `12`, `13`) | bekliyor |
