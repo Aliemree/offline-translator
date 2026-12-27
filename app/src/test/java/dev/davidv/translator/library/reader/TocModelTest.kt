@@ -86,6 +86,13 @@ class TocModelTest {
   }
 
   @Test
+  fun singleNamedEntryAfterTheFirstPageIsListedAfterTheBookStart() {
+    // A Russian e-text whose outline names only its notes ("Примечания").
+    val items = outline(buildToc(listOf(entry("Примечания", 40)), pageCount = 45))
+    assertEquals(listOf("" to 0, "Примечания" to 40), items.map { it.title to it.pageIndex })
+  }
+
+  @Test
   fun rangeStepScalesWithPageCount() {
     fun ranges(count: Int) = (buildToc(emptyList(), count) as TocModel.PageRanges).ranges
     assertEquals(8, ranges(80).size)

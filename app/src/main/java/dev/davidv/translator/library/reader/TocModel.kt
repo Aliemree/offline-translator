@@ -65,8 +65,9 @@ sealed interface TocModel {
  *
  * Entries that point outside the book or sit deeper than [ChapterIndex.MAX_DEPTH] are dropped,
  * titles are cleaned as [TocItem] describes, a repeated (title, page) pair is listed once and at
- * most [MAX_TOC_ITEMS] entries are kept, in the order the book lists them. With fewer than two
- * entries left the book is split into page ranges instead: 10 pages each up to 100 pages, 25 up
+ * most [MAX_TOC_ITEMS] entries are kept, in the order the book lists them. A single named entry
+ * after the first page follows a row for the book's start. With no entry left, or one on the
+ * first page, the book is split into page ranges instead: 10 pages each up to 100 pages, 25 up
  * to 500 and 50 beyond.
  */
 fun buildToc(
@@ -82,7 +83,14 @@ fun buildToc(
     if (!seen.add(title to entry.pageIndex)) continue
     items += TocItem(title, entry.pageIndex, entry.depth, startsRightToLeft(title))
   }
-  return if (items.size >= 2) TocModel.Outline(items) else TocModel.PageRanges(pageRanges(pageCount))
+  val only = items.singleOrNull()
+  return when {
+    items.size >= 2 -> TocModel.Outline(items)
+    // One named entry after the first page (a book that outlines only its notes) is listed after
+    // an untitled row for the book's start, which the sheet shows as "Page 1".
+    only != null && only.pageIndex > 0 && only.title.isNotBlank() -> TocModel.Outline(listOf(TocItem("", 0, only.depth, false), only))
+    else -> TocModel.PageRanges(pageRanges(pageCount))
+  }
 }
 
 /** Page ranges for a book of [pageCount] pages whose outline could not be read now. */
