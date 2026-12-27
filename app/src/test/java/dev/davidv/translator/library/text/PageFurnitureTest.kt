@@ -443,7 +443,8 @@ class PageFurnitureTest {
       val result = classify(page(listOf(line(text, 280f, 20f)), bodyBlock()), origin = PageOrigin.OCR)
       assertEquals(text, listOf(text), result.body.take(1).map { it.text })
     }
-    for (text in listOf(".16.", "— 16.", "—16l")) {
+    // The recognizer may read a dash as the ideograph "一" or the long-vowel mark "ー".
+    for (text in listOf(".16.", "— 16.", "—16l", "一161", "一 16 一", "ー16ー")) {
       val result = classify(page(listOf(line(text, 280f, 20f)), bodyBlock()), origin = PageOrigin.OCR)
       assertEquals(text, listOf(text), result.furniture.map { it.text })
     }

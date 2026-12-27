@@ -247,4 +247,30 @@ class OcrLayoutTest {
     val layout = pictureLayout(OcrTextLine("— Oh!", 600f, 1200f, 700f, 1240f, 0.97f))
     assertEquals(9, layout.texts().size)
   }
+
+  @Test
+  fun aCaptionInAPictureNeverSharesABlockWithTheBodyText() {
+    // Measured on a scanned Pinocchio page: an engraver's signature, then a two-line caption, in a picture hole.
+    val signature = OcrTextLine("Firenzt", 350f, 1140f, 480f, 1175f, 0.95f)
+    val caption1 = OcrTextLine("Più lo ritagliava e lo scorciva, e più quel naso", 300f, 1220f, 1000f, 1256f, 0.97f)
+    val caption2 = OcrTextLine("inpertinente diventava lungo.", 420f, 1257f, 880f, 1292f, 0.97f)
+    val layout = pictureLayout(signature, caption1, caption2)
+    val blocks = layout.blocks.map { block -> block.lines.map { it.text } }
+    assertEquals(4, blocks.size)
+    assertEquals(listOf("Firenzt"), blocks[1])
+    assertEquals(listOf(caption1.text, caption2.text), blocks[2])
+    assertEquals(4, blocks[3].size)
+  }
+
+  @Test
+  fun aLatinReadingOfATallNarrowBoxIsDropped() {
+    // A cover's spine or stamp read sideways: a box far taller than wide, with letters and digits.
+    val body = (0 until 4).map { ocr("Le avventure di Pinocchio, storia di un burattino", 200f, 100f + it * 80f, 1400f, 170f + it * 80f) }
+    val sideways = OcrTextLine("t9 0 19LL", 100f, 200f, 140f, 600f, 0.6f)
+    val layout = OcrLayout.toRawLayout(0, body + sideways, 1500, 2600, 400f, 693f, rtl = false)
+    assertEquals(4, layout.texts().size)
+    // A vertical Japanese line is text.
+    val japanese = OcrTextLine("吾輩は猫である", 100f, 200f, 140f, 600f, 0.9f)
+    assertEquals(5, OcrLayout.toRawLayout(0, body + japanese, 1500, 2600, 400f, 693f, rtl = false).texts().size)
+  }
 }

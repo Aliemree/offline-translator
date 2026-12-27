@@ -83,7 +83,10 @@ object PageFurniture {
   private val pageNumber = Regex("^[$DASHES]*(\\d{1,4}|$ROMAN)[$DASHES]*$")
 
   /** A page number in OCR text, see [isOcrPageNumber]; group 1 holds the digits and look-alikes. */
-  private val ocrPageNumber = Regex("^[$DASHES.·]*([\\dlI|!]{1,5})[$DASHES.·]*$")
+  private val ocrPageNumber = Regex("^[$DASHES$OCR_DASHES.·]*([\\dlI|!]{1,5})[$DASHES$OCR_DASHES.·]*$")
+
+  /** Characters a recognizer with CJK in its alphabet may read a dash as: the ideograph "一", the long-vowel mark "ー". */
+  private const val OCR_DASHES = "一ー"
 
   private const val MAX_PAGE_NUMBER_DIGITS = 4
 
@@ -387,7 +390,8 @@ object PageFurniture {
 
   /**
    * A page number as OCR may read it: a number of up to four digits set between dashes, dots or
-   * spaces, where a dash or digit may come out as one of `l I | !` ("— 16 —" read as "—16l").
+   * spaces, where a dash or digit may come out as one of `l I | !` ("— 16 —" read as "—16l") and
+   * a dash as one of [OCR_DASHES] ("一161").
    * At least one real digit is needed, so a short word such as "Il" is never taken. Dots count
    * only on both sides (".16.") or beside a dash, so a section or stanza number such as "3." stays.
    */
@@ -397,7 +401,7 @@ object PageFurniture {
     if (core.value.count(Char::isDigit) !in 1..MAX_PAGE_NUMBER_DIGITS) return false
     val before = text.substring(0, core.range.first)
     val after = text.substring(core.range.last + 1)
-    val dashed = (before + after).any { it in "-–—" }
+    val dashed = (before + after).any { it in "-–—$OCR_DASHES" }
     return dashed || before.any { it in DOTS } == after.any { it in DOTS }
   }
 

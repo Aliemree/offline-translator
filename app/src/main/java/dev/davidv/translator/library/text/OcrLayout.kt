@@ -126,6 +126,9 @@ object OcrLayout {
 
   private const val SENTENCE_ENDS = ".!?…:;。！？"
 
+  private const val SIDEWAYS_MIN_RATIO = 3f
+  private const val SIDEWAYS_MIN_CHARS = 3
+
   private const val NOISE_MAX_LETTERS = 3
   private const val NOISE_MAX_WORDS = 2
   private const val NOISE_MAX_CONFIDENCE = 0.9f
@@ -152,9 +155,10 @@ object OcrLayout {
     rtl: Boolean,
   ): RawPageLayout {
     val scale = if (imageWidthPx > 0) pageWidthPt / imageWidthPx else 0f
-    val readable = lines.filter { it.text.isNotBlank() && it.right > it.left && it.bottom > it.top }
+    val readable = lines.filter { it.text.isNotBlank() && it.right > it.left && it.bottom > it.top && !isSidewaysReading(it) }
     val noise = pictureNoise(readable)
     val usable = readable.filter { it !in noise }
+    val inPicture = pictureLines(usable)
     val lineHeight = median(usable.map { it.bottom - it.top })
     val charWidth = medianCharWidth(usable)
     val blocks = mutableListOf<RawBlock>()
@@ -165,12 +169,16 @@ object OcrLayout {
         val prev = previous
         val isNumber = numberOnly.matches(line.text.trim())
         val breaks =
-          prev != null &&
-            (
+          when {
+            prev == null -> false
+            (prev in inPicture) != (line in inPicture) -> true
+            // A centered caption's lines start at different x; only a gap parts picture lines.
+            line in inPicture -> line.top - prev.bottom > minOf(prev.bottom - prev.top, line.bottom - line.top)
+            else ->
               isVerticalBreak(prev, line, lineHeight) ||
                 (!isNumber && isHorizontalBreak(prev, line, charWidth, rtl)) ||
                 (!isNumber && isSizeBreak(prev, line))
-            )
+          }
         if (breaks) {
           blocks.add(RawBlock(current))
           current = mutableListOf()
@@ -200,7 +208,16 @@ object OcrLayout {
    * stays. A picture at the top or
    * the bottom of a page has no text on one side and keeps all its lines.
    */
-  private fun pictureNoise(lines: List<OcrTextLine>): Set<OcrTextLine> {
+  private fun pictureNoise(lines: List<OcrTextLine>): Set<OcrTextLine> = pictureLines(lines).filterTo(HashSet(), ::isNoise)
+
+  /**
+   * Lines set smaller than [SMALL_LINE_RATIO] of the median line height that lie in a vertical
+   * hole of at least [PICTURE_MIN_LINES] line heights between two lines of normal size: what the
+   * recognizer read from a picture, its caption or its signature. Such a line never shares a block
+   * with the body text, and two of them share one only when no gap taller than the smaller line
+   * lies between them, so a signature and a caption stay apart.
+   */
+  private fun pictureLines(lines: List<OcrTextLine>): Set<OcrTextLine> {
     if (lines.size < MIN_PAGE_LINES) return emptySet()
     val lineHeight = median(lines.map { it.bottom - it.top })
     val small = { line: OcrTextLine -> line.bottom - line.top < SMALL_LINE_RATIO * lineHeight }
@@ -214,8 +231,25 @@ object OcrLayout {
     return lines
       .filter { line ->
         val center = (line.top + line.bottom) / 2f
-        small(line) && holes.any { center in it } && isNoise(line)
+        small(line) && holes.any { center in it }
       }.toSet()
+  }
+
+  /**
+   * True for a reading of a box at least [SIDEWAYS_MIN_RATIO] times as tall as it is wide, with
+   * [SIDEWAYS_MIN_CHARS] or more characters and none of a script set in vertical lines (Han,
+   * kana, Hangul): a spine, a stamp or an ornament on a cover read across instead of along
+   * ("t9 0 19LL"). A vertical Japanese or Chinese line is text and stays.
+   */
+  private fun isSidewaysReading(line: OcrTextLine): Boolean {
+    if (line.bottom - line.top < SIDEWAYS_MIN_RATIO * (line.right - line.left)) return false
+    if (line.text.count { !it.isWhitespace() } < SIDEWAYS_MIN_CHARS) return false
+    return line.text.none { c ->
+      when (Character.UnicodeScript.of(c.code)) {
+        Character.UnicodeScript.HAN, Character.UnicodeScript.HIRAGANA, Character.UnicodeScript.KATAKANA, Character.UnicodeScript.HANGUL -> true
+        else -> false
+      }
+    }
   }
 
   private fun isNoise(line: OcrTextLine): Boolean {
