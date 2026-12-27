@@ -52,10 +52,12 @@ Her aşamada plan, test sonuçları, gerçek cihazda test edilemeyen maddeler ve
   - Çeviri görünümünde, Türkçe kitapta (çevirisiz) ve diğer dillerde aynı davranış olmalı.
   - Bugün okuma bazen kendi bildiği yerden sürüyor.
 - [ ] Paragraf içi okuma sırası:
-  - Türkçe kitapta okuma satırları karışık sırayla okuyor: bir alttan, bir üstten, üç alttan.
+  - Türkçe kitapta okuma satırları karışık sırayla okuyor: bir alttan, bir üstten, üç alttan. Bu hata tek bir kitaba özgü değil; bütün kitaplarda görülebilir.
+  - Çözüm her PDF'e dayanıklı olmalı: her yazı tipi, kodlama, sütun düzeni ve taranmış ya da metinli sayfa. Belirli bir kitaba göre yama yapılmaz.
+  - Kullanıcı test kitapları hazırlayacak. Ölçüm bu kitaplarla ve kamu malı derlemle yapılır.
   - Okuma sırası (metin çıkarma, satır ve sütun sıralaması) bütün dillerde denetlenmeli. Kök neden bulunup düzeltilmeli.
 - [ ] Dil paketi indirme:
-  - Bazı diller inmiyor.
+  - Bazı diller inmiyor. Bildirilen diller: İbranice ve Farsça.
   - "İndirilen bazı dosyalar eksik; onarılmadan çalışmaz" uyarısı çıkıyor.
   - İndirme, özet denetimi, eksik dosya ve onarma akışı her dil için denetlenmeli. Onar düğmesi gerçekten onarmalı.
 
