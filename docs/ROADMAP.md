@@ -44,3 +44,23 @@ Her aşamada plan, test sonuçları, gerçek cihazda test edilemeyen maddeler ve
 - [ ] OS: Osmanlıca okuma (algılama, üç katman, sözlük ve Kraken paketleri, anlatım, tarayıcı).
   - [x] Kod ve yerel kanıt (Osmanlıca Task 1–22): birim, Robolectric, Rust host, emülatör 5556 turları (PROGRESS).
   - [ ] Push + CI — bekliyor. Paket yayını — kullanıcı onayı bekliyor. Cihaz kabulü (TEST_PLAN "Osmanlıca kilometre taşı") — bekliyor.
+
+## Sonraki büyük iş (kullanıcı kararı 2026-12-27; şimdi değil, sıradaki)
+Osmanlıca ve İbranice her yönüyle eksiksiz geliştirilecek. Sıra: araştırma → tasarım (spec) → plan → uygulama → gerçek kullanıcı turu.
+- [ ] Osmanlıca:
+  - Okunuş sözlüğü kalite kapısını geçmeli (bugün Vikisözlük okunuş hatası ~%34, sınır %10). Daha iyi açık kaynak sözlükler araştırılır.
+  - Latin harfli katman ve günümüz Türkçesi katmanı gerçek sadeleştirme yapmalı.
+  - Matbu OCR hata oranı (%5–7) düşürülmeli.
+  - Rika ve Divani el yazısı desteği araştırılmalı.
+  - Gazete ve çok sütunlu sayfalar desteklenmeli.
+  - Gerçek kitapla uçtan uca tur yapılmalı.
+- [ ] İbranice:
+  - Çeviri kalitesi bugün düşük (1–2/5) ve İngilizce üzerinden gidiyor.
+  - Sağdan sola düzen her ekranda doğru olmalı.
+  - Nikkud (hareke) işaretleri doğru gösterilmeli.
+  - İbranice OCR kalitesi artırılmalı.
+  - İbranice sesli okuma (TTS) eklenmeli.
+  - Gerçek kitapla uçtan uca tur yapılmalı.
+- [ ] Bekleyen kararlar:
+  - Çeviri modeli: şimdiki model mi, büyük "yüksek kalite" model mi, yoksa damıtma mı? Ölçümler: `~/OkumaHane-ekranlar/ceviri-kalitesi/OZET.md`.
+  - El yazısı tanıma iyileştirmesi.
