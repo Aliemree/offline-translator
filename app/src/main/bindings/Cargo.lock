@@ -239,6 +239,7 @@ dependencies = [
  "translator",
  "translator-ocr",
  "ttf-parser",
+ "unicode-normalization",
  "uniffi",
  "xml5ever",
 ]
