@@ -208,10 +208,17 @@ private class AppVoiceSettings(
             },
             removeExtraVoice = { packId ->
               withContext(Dispatchers.IO) {
-                ExtraVoices.byPack(packId)?.let {
+                ExtraVoices.byPack(packId)?.let { voice ->
                   // The graphs leave memory first, so no synthesis reads files being removed.
                   app.engineGovernor.releaseIfIdle(HeavyEngine.SPEECH)
-                  ExtraVoices.delete(app.filesDir, it)
+                  ExtraVoices.delete(app.filesDir, voice)
+                  // The global choice of the removed voice goes back to the default, so installing
+                  // the voice again does not make it the voice of every book.
+                  app.settingsManager.update { settings ->
+                    val language = voice.language
+                    val stored = parseVoiceOverride(settings.ttsVoiceOverrides[language])
+                    if (stored?.packId == voice.packId) settings.copy(ttsVoiceOverrides = settings.ttsVoiceOverrides - language) else settings
+                  }
                 }
               }
             },
