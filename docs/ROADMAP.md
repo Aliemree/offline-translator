@@ -61,8 +61,8 @@ Osmanlıca ve İbranice her yönüyle eksiksiz geliştirilecek. Sıra: araştır
   - İbranice OCR kalitesi artırılmalı.
   - İbranice sesli okuma (TTS) eklenmeli.
   - Gerçek kitapla uçtan uca tur yapılmalı.
-- [ ] Lens düğmesi:
-  - Ana ekranda kamera çevirisi için ayrı ve belirgin bir düğme olacak.
+- [ ] Lens sekmesi:
+  - Soldaki gezinme çubuğunda üç eşit sekme olur: Kitaplık, Çevir, Lens. Telefonda dikey ekranda aynı üç sekme alttaki çubukta yer alır.
   - Düğme bugün Çevir sekmesindeki Kamera simgesinin arkasındaki canlı kamera ekranını açar.
   - Ekranda gerçek kamerayla Türkçe katman, Dondur ve çevir ile kopyala/dinle çalışmalı.
 - [ ] İsteğe bağlı çevrimiçi OCR (Gemini), Türkçe el yazısı ve belge taraması için:
