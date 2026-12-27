@@ -7,6 +7,11 @@ Son güncelleme: 2026-12-27 (tur 2 düzeltmeleri, push 5). Bu dosya bağlam sık
 - İsteğe bağlı sesler Antalia-2 Mini ve EMA Lightning: kod hazır, paketler `~/OkumaHane-release/voices-tr-v1/` (antalia_tr_v1.zip, ema_tr_v1.zip). `ExtraVoices.RELEASED_FILES` boş: yükleme kullanıcı onayı bekliyor; onaydan sonra GitHub Release `voices-tr-v1`'e yükle, `RELEASED_FILES`'a iki dosyayı ekle.
 - Ayrıntı: PROGRESS ve DECISIONS 2026-12-27 girdileri. Tab A9'da dinleme ve bellek ölçümü bekliyor.
 
+## TESLİM — 2026-12-27 akşam (EN GÜNCEL)
+- Kod tamam; CI 52116938395 (f57da890) 7/7 yeşil. Yayımlı paketler: wordlist-tr-v1, ota-rec-kraken-v1, voices-tr-v1 (Antalia, EMA). ota_lex_v1 yayımlanmadı (kapılar).
+- Sesler: tüm Türkçe sesler ~122 kelime/dk, virgül 200 ms, cümle sonu 500 ms, paragraf 800 ms; dfki varsayılan, Antalia ve EMA isteğe bağlı.
+- Bekleyen: gerçek Galaxy Tab A9 testi (dinleme, bellek, pil). Gemini anahtarı yalnız `~/.config/okumahane/gemini_key` dosyasında; depoda yok.
+
 ## SON DURUM — 2026-12-27 (EN GÜNCEL; önce bunu oku)
 - Push 5: `81dd3424..42a3bce4` develop; CI 52049235806. Push 4 (52039601764) sonucu: emülatör testleri ve release derlemeleri yeşil; kırmızılar giderildi (UnicodeScripts Unicode 15 Arapça aralıkları, ota_eval `*_reason` alanları). `htr-smoke` zaman aşımı ağdan: git alt modül indirmesi 55 dk sürdü; kod hatası değil.
 - Tur 2 (400 satır, `~/OkumaHane-ekranlar/tur-2/`): kritik + önemli bulgular kapandı ya da DECISIONS'ta kabul edilen sınır. Denetim: `OZET-duzeltme.md`; sonradan kapanan kanıtlar `duzeltme-kanit.md`, bellek `duzeltme-bellek.md`, ses silme onayı `duzeltme-ses-sil/`.

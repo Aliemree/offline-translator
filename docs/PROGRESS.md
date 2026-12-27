@@ -1366,3 +1366,10 @@ O4 ölçümü (Mac, `ota_eval --mode ocr --engine arabic-v5`; S3'ün 30 GT sayfa
 - Gerçek kullanıcı turu: `~/OkumaHane-ekranlar/ses-karsilastirma/uygulama-turu/` 01–18 (seçim, Dinle, okuma vurgusu, kaldırma/yayın bekliyor, yeniden kurulumda varsayılan değişmez) ve cihazda sentezlenmiş örnekler `antalia|ema|dfki-cihaz-ornek.wav` (43–47 sn). Emülatör sesi hoparlörden kaydedilmedi; örnekler uygulamanın anlatımda kullandığı PCM'dir.
 - APK: model indirilir, APK'da değil. Yerel strip edilmiş `libbindings.so` 34 712 280 B; kabul edilen 34 550 592 B'nin +161 688 B üstü (sınır 409 600 B). CI ölçümü bekliyor.
 - Gerçek Galaxy Tab A9 cihaz testi (doğallık, bellek, pil): bekliyor.
+
+## 2026-12-27 — Yayın durumu (son)
+- GitHub Release'te yayımlı: `wordlist-tr-v1` (tr_words_v1.fst, MIT), `ota-rec-kraken-v1` (ota_rec_kraken_v1.zip, CC0), `voices-tr-v1` (antalia_tr_v1.zip ve ema_tr_v1.zip, Apache-2.0). Her dosya geri indirildi; SHA-256 `pack_digests.json` ile aynı. B-G4-12 kapandı (Türkçe ı/i onarımı kelime listesiyle çalışır).
+- Ek sesler `RELEASED_FILES` içinde (f57da890); emülatör 5558'de Antalia uygulamadan indirildi ve kuruldu. dfki varsayılan kalır.
+- Yayımlanmayan: `ota_lex_v1` (Osmanlıca sözlük paketi) kapılardan geçmediği için.
+- CI 52116938395 (f57da890): 7/7 yeşil.
+- Bekleyen tek madde: gerçek Galaxy Tab A9'da dinleme, bellek ve pil testi.
