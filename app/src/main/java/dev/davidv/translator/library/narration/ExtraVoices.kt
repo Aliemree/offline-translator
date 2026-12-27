@@ -7,17 +7,22 @@ import dev.davidv.translator.library.ottoman.OttomanPacks
 import dev.davidv.translator.library.ottoman.OttomanReleaseFile
 import java.io.File
 
+/** The native engine that runs an [ExtraVoice]'s graphs. */
+enum class ExtraVoiceEngine { ANTALIA, EMA }
+
 /**
  * A voice the app runs itself, outside the speech catalog: its pack lives under
  * `filesDir/okumahane/tts/<packId>/` and holds the graphs in [files], a licence and a manifest
- * that lists every file with its size and SHA-256.
+ * that lists every file with its size and SHA-256. [gender] is set only when the model card states
+ * it.
  */
 data class ExtraVoice(
   val packId: String,
   val voiceName: String,
   val displayName: String,
   val language: String,
-  val gender: VoiceGender,
+  val engine: ExtraVoiceEngine,
+  val gender: VoiceGender?,
   val licenseRes: Int,
   val zipName: String,
   val sizeBytes: Long,
@@ -30,13 +35,15 @@ data class ExtraVoice(
 
 /**
  * The voices offered in addition to the catalog's: Antalia-2 Mini (Apache-2.0, a synthetic male
- * Turkish voice). An installed extra voice is listed next to the catalog voices and is used only
+ * Turkish voice) and EMA Lightning (Apache-2.0, a synthetic Turkish voice whose card states no
+ * gender). An installed extra voice is listed next to the catalog voices and is used only
  * when the reader picks it; the language's default voice stays the catalog's. Until a pack is
  * published ([RELEASED_FILES]) no download is offered and only a copy already on the device is
  * used.
  */
 object ExtraVoices {
   const val ANTALIA_PACK_ID = "okumahane-tts-antalia-v1"
+  const val EMA_PACK_ID = "okumahane-tts-ema-v1"
 
   /** The release tag the voice packs are published under. */
   const val RELEASE_PREFIX = OttomanPacks.RELEASES + "voices-tr-v1/"
@@ -49,6 +56,7 @@ object ExtraVoices {
       voiceName = "antalia",
       displayName = "Antalia",
       language = "tr",
+      engine = ExtraVoiceEngine.ANTALIA,
       gender = VoiceGender.MALE,
       licenseRes = R.string.voice_license_antalia,
       zipName = "antalia_tr_v1.zip",
@@ -57,7 +65,22 @@ object ExtraVoices {
       files = listOf("text.mnn", "cond.mnn", "flow.mnn", "vocoder.mnn"),
     )
 
-  val ALL: List<ExtraVoice> = listOf(ANTALIA)
+  val EMA =
+    ExtraVoice(
+      packId = EMA_PACK_ID,
+      voiceName = "ema",
+      displayName = "EMA",
+      language = "tr",
+      engine = ExtraVoiceEngine.EMA,
+      gender = null,
+      licenseRes = R.string.voice_license_ema,
+      zipName = "ema_tr_v1.zip",
+      sizeBytes = 31_908_405L,
+      sha256 = "72bab1e28668ffdf6c0e4ce07c46db0cc51afa1a2449b00a295295c12970ae90",
+      files = listOf("text.mnn", "align.mnn", "step.mnn", "decoder.mnn"),
+    )
+
+  val ALL: List<ExtraVoice> = listOf(ANTALIA, EMA)
 
   /**
    * Published voice pack files. Empty: the packs are built and staged but not uploaded, so no

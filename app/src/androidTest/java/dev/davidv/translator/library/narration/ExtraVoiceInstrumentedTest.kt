@@ -29,22 +29,25 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import uniffi.bindings.antaliaEngineLoaded
 import uniffi.bindings.antaliaReleaseEngine
+import uniffi.bindings.emaEngineLoaded
+import uniffi.bindings.emaReleaseEngine
 import java.io.File
 import java.util.concurrent.CopyOnWriteArrayList
 
 /**
- * The Antalia voice on the device, with its pack installed in the app's files folder (sideloaded
- * with run-as, or downloaded); without the pack every test is skipped, so CI passes over it.
+ * The extra voices (Antalia, EMA Lightning) on the device, each with its pack installed in the
+ * app's files folder (sideloaded with run-as, or downloaded); a test of a voice whose pack is not
+ * installed is skipped, so CI passes over them.
  *
- * [loadSpeedAndMemory] logs the load time, the time to the first sentence's audio, the real-time
- * factor and the PSS the voice adds, next to the catalog's Turkish voice when that is installed.
- * [highlightFollowsAntaliaAudio] reads a book with the Antalia voice through the app's media
- * session: the audio is the voice's real output with every sample replaced by a tag naming its
- * sentence, on a [VirtualClockAudioSink], and every highlight change must come at the first poll
- * at or after its sentence's first frame. [writesASpokenSample] saves a passage as narration speaks it.
+ * The load-speed-memory tests log the load time, the time to the first sentence's audio, the
+ * real-time factor and the PSS the voice adds, next to the catalog's Turkish voice when that is
+ * installed. The highlight tests read a book with the voice through the app's media session: the
+ * audio is the voice's real output with every sample replaced by a tag naming its sentence, on a
+ * [VirtualClockAudioSink], and every highlight change must come at the first poll at or after its
+ * sentence's first frame. [writesASpokenSample] saves a passage as narration speaks it.
  */
 @RunWith(AndroidJUnit4::class)
-class AntaliaVoiceInstrumentedTest {
+class ExtraVoiceInstrumentedTest {
   private val context = InstrumentationRegistry.getInstrumentation().targetContext
   private val app = context.applicationContext as TranslatorApplication
   private val tempFiles = mutableListOf<File>()
@@ -52,9 +55,19 @@ class AntaliaVoiceInstrumentedTest {
   private val sinks = CopyOnWriteArrayList<RecordingSink>()
 
   @Before
-  fun requirePack() {
-    assumeTrue("the Antalia pack is not installed", ExtraVoices.installed(context.filesDir, ExtraVoices.ANTALIA))
+  fun startServices() {
     app.narrationHost()
+  }
+
+  private fun requirePack(voice: ExtraVoice) {
+    assumeTrue("the ${voice.displayName} pack is not installed", ExtraVoices.installed(context.filesDir, voice))
+  }
+
+  private fun releaseVoices() {
+    app.engineGovernor.releaseIfIdle(HeavyEngine.SPEECH)
+    antaliaReleaseEngine()
+    emaReleaseEngine()
+    Runtime.getRuntime().gc()
   }
 
   @After
@@ -67,19 +80,32 @@ class AntaliaVoiceInstrumentedTest {
   }
 
   @Test
-  fun loadSpeedAndMemory() {
+  fun antaliaLoadSpeedAndMemory() = loadSpeedAndMemory(ExtraVoices.ANTALIA) { antaliaEngineLoaded() }
+
+  @Test
+  fun emaLoadSpeedAndMemory() = loadSpeedAndMemory(ExtraVoices.EMA) { emaEngineLoaded() }
+
+  @Test
+  fun highlightFollowsAntaliaAudio() = highlightFollowsAudio(ExtraVoices.ANTALIA)
+
+  @Test
+  fun highlightFollowsEmaAudio() = highlightFollowsAudio(ExtraVoices.EMA)
+
+  private fun loadSpeedAndMemory(
+    extra: ExtraVoice,
+    loaded: () -> Boolean,
+  ) {
+    requirePack(extra)
     val synth = app.narrationSynth()
-    val antalia = NarrationVoice(ExtraVoices.ANTALIA_PACK_ID, ExtraVoices.ANTALIA.voiceName)
-    app.engineGovernor.releaseIfIdle(HeavyEngine.SPEECH)
-    antaliaReleaseEngine()
-    Runtime.getRuntime().gc()
+    val voice = NarrationVoice(extra.packId, extra.voiceName)
+    releaseVoices()
     val pssBefore = pssKb()
 
-    val (first, firstMs) = timed { runBlocking { synth.synthesize(SHORT, "tr", antalia, 1f) } }
-    assertTrue("the graphs stay loaded", antaliaEngineLoaded())
+    val (first, firstMs) = timed { runBlocking { synth.synthesize(SHORT, "tr", voice, 1f) } }
+    assertTrue("the graphs stay loaded", loaded())
     val pssLoaded = pssKb()
-    val (again, againMs) = timed { runBlocking { synth.synthesize(SHORT, "tr", antalia, 1f) } }
-    val (long, longMs) = timed { runBlocking { synth.synthesize(LONG, "tr", antalia, 1f) } }
+    val (again, againMs) = timed { runBlocking { synth.synthesize(SHORT, "tr", voice, 1f) } }
+    val (long, longMs) = timed { runBlocking { synth.synthesize(LONG, "tr", voice, 1f) } }
     val pssAfter = pssKb()
 
     assertEquals(48_000, first.first().sampleRate)
@@ -88,7 +114,7 @@ class AntaliaVoiceInstrumentedTest {
     val rtf = longMs / 1000.0 / longSeconds
     Log.i(
       TAG,
-      "antalia: first sentence (load + synth) $firstMs ms, same sentence loaded $againMs ms, load ~${firstMs - againMs} ms; " +
+      "${extra.displayName}: first sentence (load + synth) $firstMs ms, same sentence loaded $againMs ms, load ~${firstMs - againMs} ms; " +
         "long sentence ${"%.2f".format(longSeconds)} s audio in $longMs ms, RTF ${"%.3f".format(rtf)}; " +
         "PSS ${pssBefore / 1024} -> ${pssLoaded / 1024} -> ${pssAfter / 1024} MB",
     )
@@ -98,9 +124,7 @@ class AntaliaVoiceInstrumentedTest {
         .installedTtsVoices("tr")
         .isNotEmpty()
     ) {
-      app.engineGovernor.releaseIfIdle(HeavyEngine.SPEECH)
-      antaliaReleaseEngine()
-      Runtime.getRuntime().gc()
+      releaseVoices()
       val dfkiBefore = pssKb()
       val (dfkiFirst, dfkiFirstMs) = timed { runBlocking { synth.synthesize(SHORT, "tr", NarrationVoice(null, null), 1f) } }
       val dfkiLoaded = pssKb()
@@ -114,8 +138,8 @@ class AntaliaVoiceInstrumentedTest {
     }
   }
 
-  @Test
-  fun highlightFollowsAntaliaAudio() {
+  private fun highlightFollowsAudio(extra: ExtraVoice) {
+    requirePack(extra)
     val session = app.narration
     session.stop()
     val recorder = HighlightRecorder(session)
@@ -162,7 +186,7 @@ class AntaliaVoiceInstrumentedTest {
         Thread.sleep(WAIT_STEP_MS)
       }
 
-      assertTrue("every sentence was read by the Antalia voice", rates.isNotEmpty() && rates.all { it == 48_000 })
+      assertTrue("every sentence was read by the ${extra.displayName} voice", rates.isNotEmpty() && rates.all { it == 48_000 })
       assertEquals(NarrationBooks.STARTS.indices.toList(), recorder.changes().map { NarrationBooks.indexOf(it.first.spokenText) })
       val poll = (48_000 * POLL_MS + 999) / 1000
       var largest = 0L
@@ -172,7 +196,10 @@ class AntaliaVoiceInstrumentedTest {
         assertTrue("${change.spokenText}: B=$start observed=${change.observedFrame} poll=$poll", offset in 0 until poll)
         largest = maxOf(largest, offset)
       }
-      Log.i(TAG, "${recorder.changes().size} highlight changes on Antalia audio, largest observed - start = $largest frames (poll $poll)")
+      Log.i(
+        TAG,
+        "${recorder.changes().size} highlight changes on ${extra.displayName} audio, largest observed - start = $largest frames (poll $poll)",
+      )
     } finally {
       session.stop()
       InstrumentationRegistry.getInstrumentation().runOnMainSync { remote.release() }
@@ -183,14 +210,14 @@ class AntaliaVoiceInstrumentedTest {
   /**
    * Writes the narration audio of a public-domain passage (Aşk-ı Memnu, page 5) as the app reads
    * it, pauses included, to `<external files>/<voice>-ornek.wav`; run by hand with
-   * `-e sample antalia` or `-e sample dfki`.
+   * `-e sample antalia`, `-e sample ema` or `-e sample dfki`.
    */
   @Test
   fun writesASpokenSample() {
     val which = InstrumentationRegistry.getArguments().getString("sample")
-    assumeTrue("run with -e sample antalia|dfki", which == "antalia" || which == "dfki")
-    val voice =
-      if (which == "antalia") NarrationVoice(ExtraVoices.ANTALIA_PACK_ID, ExtraVoices.ANTALIA.voiceName) else NarrationVoice(null, null)
+    assumeTrue("run with -e sample antalia|ema|dfki", which in setOf("antalia", "ema", "dfki"))
+    val extra = ExtraVoices.ALL.firstOrNull { it.voiceName == which }
+    val voice = extra?.let { NarrationVoice(it.packId, it.voiceName) } ?: NarrationVoice(null, null)
     val synth = app.narrationSynth()
     val audio = ArrayList<PcmAudio>()
     for (sentence in PASSAGE) {
@@ -225,7 +252,7 @@ class AntaliaVoiceInstrumentedTest {
   }
 
   private companion object {
-    const val TAG = "AntaliaVoiceTest"
+    const val TAG = "ExtraVoiceTest"
     const val SHORT = "Merhaba, bugün hava çok güzel."
     const val LONG =
       "Bu yalı şehrin tarihinde mümtaz bir nevi çiçek yetiştiren bir camekân hükmüne hizmet etmiş ve " +

@@ -88,7 +88,7 @@ class ExtraVoicesTest {
   @Test
   fun noPackIsPublishedYet() {
     assertTrue(ExtraVoices.RELEASED_FILES.isEmpty())
-    assertFalse(ExtraVoices.released(antalia))
+    assertTrue(ExtraVoices.ALL.none { ExtraVoices.released(it) })
     assertTrue(ExtraVoices.released(antalia, listOf(OttomanReleaseFile(antalia.url, antalia.sizeBytes))))
     assertFalse(ExtraVoices.released(antalia, listOf(OttomanReleaseFile(antalia.url, 1L))))
     assertEquals("https://github.com/Aliemree/offline-translator/releases/download/voices-tr-v1/antalia_tr_v1.zip", antalia.url)
@@ -125,14 +125,18 @@ class ExtraVoicesTest {
     }
 
   @Test
-  fun digestTableListsTheStagedPack() {
-    val table = File("src/main/assets/pack_digests.json").readText()
-    assertEquals(antalia.sha256, PackDigests.parse(table).expected(antalia.url, antalia.sizeBytes))
+  fun digestTableListsEveryStagedPack() {
+    val table = PackDigests.parse(File("src/main/assets/pack_digests.json").readText())
+    for (voice in ExtraVoices.ALL) {
+      assertEquals(voice.packId, voice.sha256, table.expected(voice.url, voice.sizeBytes))
+    }
+    assertEquals(listOf(ExtraVoices.ANTALIA_PACK_ID, ExtraVoices.EMA_PACK_ID), ExtraVoices.ALL.map { it.packId })
   }
 
   @Test
   fun byPackFindsOnlyExtraVoices() {
     assertEquals(antalia, ExtraVoices.byPack(ExtraVoices.ANTALIA_PACK_ID))
+    assertEquals(ExtraVoiceEngine.EMA, ExtraVoices.byPack(ExtraVoices.EMA_PACK_ID)?.engine)
     assertNull(ExtraVoices.byPack("tts-piper-tr-tr-dfki-medium"))
     assertNull(ExtraVoices.byPack(null))
   }

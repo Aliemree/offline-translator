@@ -668,6 +668,7 @@
     <string name="voice_quality_high">Yüksek kalite</string>
     <string name="voice_license_dfki">CC BY-NC-SA 4.0 — kişisel, ticari olmayan kullanım</string>
     <string name="voice_license_antalia">Apache-2.0 — sentetik erkek ses, gerçek bir kişinin sesi değil</string>
+    <string name="voice_license_ema">Apache-2.0 — sentetik ses, gerçek bir kişinin sesi değil</string>
     <string name="voice_extra_title">Ek sesler</string>
     <string name="voice_extra_download">%1$s sesini indir (%2$s)</string>
     <string name="voice_extra_pending">%1$s sesi: yayın bekliyor</string>

@@ -708,6 +708,7 @@
     <string name="voice_quality_high">High quality</string>
     <string name="voice_license_dfki">CC BY-NC-SA 4.0 — personal, non-commercial use</string>
     <string name="voice_license_antalia">Apache-2.0 — a synthetic male voice, not a real person</string>
+    <string name="voice_license_ema">Apache-2.0 — a synthetic voice, not a real person</string>
     <string name="voice_extra_title">More voices</string>
     <string name="voice_extra_download">Download the %1$s voice (%2$s)</string>
     <string name="voice_extra_pending">%1$s voice: not published yet</string>

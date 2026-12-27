@@ -20,7 +20,7 @@ enum class VoiceQuality { LOW, MEDIUM, HIGH }
 object VoiceTraits {
   // Keyed by pack id, then voice name. The extra voices' model cards state theirs.
   private val GENDERS: Map<String, Map<String, VoiceGender>> =
-    ExtraVoices.ALL.associate { it.packId to mapOf(it.voiceName to it.gender) }
+    ExtraVoices.ALL.mapNotNull { voice -> voice.gender?.let { voice.packId to mapOf(voice.voiceName to it) } }.toMap()
 
   private val LICENSES: Map<String, Int> =
     mapOf("tts-piper-tr-tr-dfki-medium" to R.string.voice_license_dfki) + ExtraVoices.ALL.associate { it.packId to it.licenseRes }

@@ -628,6 +628,9 @@ class VoiceSettingsModelTest {
       val antalia = state.voices.single { it.voiceName == "antalia" }
       assertEquals(VoiceGender.MALE, antalia.gender)
       assertEquals(R.string.voice_license_antalia, antalia.licenseRes)
+      // The EMA card states no gender, so none is shown.
+      assertNull(VoiceTraits.gender(ExtraVoices.EMA_PACK_ID, "ema"))
+      assertEquals(R.string.voice_license_ema, VoiceTraits.licenseRes(ExtraVoices.EMA_PACK_ID))
       assertTrue(writes.isEmpty())
     }
 
