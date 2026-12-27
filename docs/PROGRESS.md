@@ -1340,3 +1340,10 @@ O4 ölçümü (Mac, `ota_eval --mode ocr --engine arabic-v5`; S3'ün 30 GT sayfa
 - Kalite (Mac, uygulamanın modelleri): 200 dpi yedi dijital sayfa kelime F1 0,9753 → 0,9756; S3 Kraken CER 0,0556 → 0,0544.
 - Testler: Rust `book_ocr` + `ota::` 246/0 (3 yeni sınır testi), clippy -D warnings, rustfmt; ktlint, detekt, `lintFullDebug -PlintNewApiOnly` geçti; `library.memory/text/ottoman` birim 565/0.
 - Kanıt: `~/OkumaHane-ekranlar/tur-2/duzeltme-bellek/` ve `duzeltme-bellek.md`.
+
+## 2026-12-27 — Tur 2 kapanışı, CI tam yeşil, tabA9 güncelleme testi
+- CI 52049235806 (`42a3bce4`): 7/7 iş yeşil (debug derleme + birim + ktlint/detekt, üç release derlemesi, emülatör testleri, rust-host, htr-smoke).
+- Tur 2 kapanışı: kritik + önemli bulgular kapandı ya da DECISIONS'ta kabul edilen sınır (`~/OkumaHane-ekranlar/tur-2/OZET-duzeltme.md`, `duzeltme-kanit.md`, `duzeltme-bellek.md`). Açık: B-G4-12 (Türkçe kelime listesi paketi yayın bekliyor).
+- Bellek (55abf7c3): Takvîm tepe PSS 1296 → ~516 MB; normal taranmış kitap ≥781 → 567 MB; anlatım sınırlı, sızıntı yok.
+- tabA9 emülatörü (5554, arm64, 1340×800): kullanıcının 0.8.8 (versionCode 332) kurulumu üzerine CI imzalı `app-full-arm64-v8a-release.apk` 1.0.0 (342) `install -r` ile kuruldu. Çökme yok; kitaplıktaki 8 kitabın tamamı ve son okunan sayfalar korundu (Odysseus s. 50, İlyada s. 71, Druid s. 286). Odysseus açıldı; Türkçe metin paneli ve anlatım vurgusu sayfa ve metinde eşzamanlı. Kanıt: `~/OkumaHane-ekranlar/tur-2/tabA9-guncelleme/` (01–07).
+- Gerçek Galaxy Tab A9 cihaz testi: bekliyor (fiziksel cihaz yok).
