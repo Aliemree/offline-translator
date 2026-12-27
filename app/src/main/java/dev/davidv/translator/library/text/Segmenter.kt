@@ -906,15 +906,17 @@ object Segmenter {
         in CORNER_CLOSERS -> if (depth > 0) depth--
       }
     }
-    if (depth == 0) return false
+    val open = depth > 0
     val limit = minOf(text.length, end + MAX_QUOTE_CHARS)
-    for (i in end until limit) {
+    var i = end
+    while (depth > 0 && i < limit) {
       when (text[i]) {
-        in CORNER_CLOSERS -> if (--depth == 0) return true
+        in CORNER_CLOSERS -> depth--
         in CORNER_OPENERS -> depth++
       }
+      i++
     }
-    return false
+    return open && depth == 0
   }
 
   /**
