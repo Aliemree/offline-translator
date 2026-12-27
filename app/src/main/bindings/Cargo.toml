@@ -16,7 +16,7 @@ default = ["dictionary", "mucab", "tts", "pdf", "odt", "epub", "transliterate", 
 dictionary = ["translator/dictionary"]
 gpu = ["translator/gpu"]
 mucab = ["translator/mucab"]
-# The Antalia voice runs its graphs through MNN directly; same mnn-sys rev as translator-ocr.
+# The Antalia and EMA Lightning voices run their graphs through MNN directly; same mnn-sys rev as translator-ocr.
 tts = ["translator/tts", "dep:mnn-sys", "dep:unicode-normalization"]
 pdf = ["translator/pdf", "dep:mupdf"]
 odt = ["translator/odt"]
@@ -35,7 +35,7 @@ scan-eval = ["scan"]
 ota = ["scan", "dep:sha2", "dep:mnn-sys"]
 
 [[example]]
-name = "antalia_say"
+name = "voice_say"
 required-features = ["tts"]
 
 [[example]]

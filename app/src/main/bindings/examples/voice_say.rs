@@ -1,12 +1,13 @@
-//! Speaks each line of a text file with the Antalia voice and writes one 16-bit WAV per line.
+//! Speaks each line of a text file with an extra voice and writes one 16-bit WAV per line.
 //!
-//! Usage: antalia_say <model dir> <lines file> <output prefix> [speed]
+//! Usage: voice_say <antalia|ema> <model dir> <lines file> <output prefix> [speed]
 //! Writes `<output prefix>-<n>.wav` and prints the audio length and the synthesis time.
 
 use std::io::Write;
 use std::time::Instant;
 
 use bindings::antalia::antalia_synthesize;
+use bindings::ema::ema_synthesize;
 
 fn write_wav(path: &str, rate: u32, pcm_le: &[u8]) -> std::io::Result<()> {
     let mut f = std::io::BufWriter::new(std::fs::File::create(path)?);
@@ -29,24 +30,27 @@ fn write_wav(path: &str, rate: u32, pcm_le: &[u8]) -> std::io::Result<()> {
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
-    if args.len() < 4 {
-        eprintln!("usage: antalia_say <model dir> <lines file> <output prefix> [speed]");
+    if args.len() < 5 || !matches!(args[1].as_str(), "antalia" | "ema") {
+        eprintln!(
+            "usage: voice_say <antalia|ema> <model dir> <lines file> <output prefix> [speed]"
+        );
         std::process::exit(2);
     }
-    let speed = args.get(4).and_then(|s| s.parse().ok()).unwrap_or(1.0);
-    let text = std::fs::read_to_string(&args[2]).expect("lines file");
+    let speed = args.get(5).and_then(|s| s.parse().ok()).unwrap_or(1.0);
+    let text = std::fs::read_to_string(&args[3]).expect("lines file");
     for (n, line) in text.lines().filter(|l| !l.trim().is_empty()).enumerate() {
         let started = Instant::now();
-        let speech =
-            antalia_synthesize(args[1].clone(), line.to_string(), speed).expect("synthesis");
+        let (rate, pcm) = if args[1] == "antalia" {
+            let s =
+                antalia_synthesize(args[2].clone(), line.to_string(), speed).expect("synthesis");
+            (s.sample_rate, s.pcm_le)
+        } else {
+            let s = ema_synthesize(args[2].clone(), line.to_string(), speed).expect("synthesis");
+            (s.sample_rate, s.pcm_le)
+        };
         let ms = started.elapsed().as_millis();
-        let secs = speech.pcm_le.len() as f64 / 2.0 / speech.sample_rate as f64;
-        write_wav(
-            &format!("{}-{}.wav", args[3], n + 1),
-            speech.sample_rate,
-            &speech.pcm_le,
-        )
-        .expect("wav");
+        let secs = pcm.len() as f64 / 2.0 / rate as f64;
+        write_wav(&format!("{}-{}.wav", args[4], n + 1), rate, &pcm).expect("wav");
         println!(
             "{}: {secs:.2} s audio in {ms} ms (RTF {:.3})",
             n + 1,
