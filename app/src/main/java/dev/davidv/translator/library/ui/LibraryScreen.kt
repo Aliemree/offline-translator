@@ -526,11 +526,13 @@ private fun RenameDialog(
   }
   val text = field.text
   val focus = remember { FocusRequester() }
-  LaunchedEffect(focus) { focus.requestFocus() }
   FittingAlertDialog(
     onDismissRequest = onDismiss,
     title = stringResource(R.string.library_rename_title),
     text = {
+      // The dialog composes its content in its own window, later than this function; asking for
+      // focus from here could run before the field is attached and throw.
+      LaunchedEffect(focus) { focus.requestFocus() }
       OutlinedTextField(
         value = field,
         onValueChange = { field = it },

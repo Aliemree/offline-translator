@@ -317,9 +317,14 @@ class LibraryScreenTest {
     composeRule.waitUntil(TIMEOUT_MS) { !viewModel.state.value.importing }
     composeRule.runOnIdle { viewModel.import(context, uri) }
 
-    // The default snackbar lasts about four seconds; opening must not wait for it.
+    // Opening must not wait for the message. The reader opens right away and would take a
+    // snackbar with it unseen, so the message is a toast shown by the system, not a snackbar here.
     composeRule.waitUntil(SNACKBAR_FREE_TIMEOUT_MS) { opened.get() == 2 }
-    composeRule.onNodeWithText(context.getString(R.string.library_already_added)).assertIsDisplayed()
+    composeRule.waitForIdle()
+    assertTrue(
+      "no snackbar holds the message",
+      composeRule.onAllNodesWithText(context.getString(R.string.library_already_added)).fetchSemanticsNodes().isEmpty(),
+    )
   }
 
   private fun exists(tag: String) = composeRule.onAllNodesWithTag(tag).fetchSemanticsNodes().isNotEmpty()

@@ -389,7 +389,8 @@ class ScanHybridEndToEndTest {
     val done = app.scanExports.current(sessionId) as ExportProgress.Done
     done.result.bookId?.let { books += it }
     assertEquals(3, done.result.unsearchablePages)
-    val summary = context.getString(R.string.scan_unsearchable_pages, 3)
+    // Pages left unread for lack of the pack are told apart from pages that hold no text.
+    val summary = context.resources.getQuantityString(R.plurals.scan_no_pack_pages, 3, 3)
     waitUntil { rule.onAllNodes(hasText(summary)).fetchSemanticsNodes().isNotEmpty() }
     shown = false
   }
