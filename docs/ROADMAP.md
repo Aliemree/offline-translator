@@ -45,7 +45,7 @@ Her aşamada plan, test sonuçları, gerçek cihazda test edilemeyen maddeler ve
   - [x] Kod ve yerel kanıt (Osmanlıca Task 1–22): birim, Robolectric, Rust host, emülatör 5556 turları (PROGRESS).
   - [ ] Push + CI — bekliyor. Paket yayını — kullanıcı onayı bekliyor. Cihaz kabulü (TEST_PLAN "Osmanlıca kilometre taşı") — bekliyor.
 
-## Cihazdan gelen hatalar (2026-12-27, gerçek tablet; önce bunlar)
+## Cihazdan gelen hatalar (2026-12-27, gerçek Galaxy Tab A9 testi sürüyor; önce bunlar)
 - [ ] Dokunduğun yerden okuma:
   - Okurken sayfada ya da metin panelinde bir cümleye dokununca anlatım hemen o cümleden başlar. Ayrıca "seçileni oku" düğmesi gerekmez.
   - Okuma oradan devam eder ve kaldığı yer orası olarak kaydedilir.
