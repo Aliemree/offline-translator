@@ -472,7 +472,7 @@ private fun PdfTypeChoice(
   }
   if (state.pageCount > 0 && (state.pdfType == PdfType.IMAGE || state.recognition != null)) {
     Text(
-      stringResource(R.string.scan_mode_summary, state.textPages, state.imagePages),
+      modeSummary(state.textPages, state.unreadPages, state.imagePages),
       style = MaterialTheme.typography.titleSmall,
       modifier = Modifier.testTag("export-mode-summary"),
     )
@@ -705,7 +705,7 @@ private fun Finished(
       Text(note, style = MaterialTheme.typography.bodyLarge)
       if (result.searchablePages > 0 || result.unsearchablePages > 0) {
         Text(
-          stringResource(R.string.scan_mode_summary, result.searchablePages, result.pageCount - result.searchablePages),
+          modeSummary(result.searchablePages, 0, result.pageCount - result.searchablePages),
           style = MaterialTheme.typography.bodyMedium,
           modifier = Modifier.testTag("export-result-summary"),
         )
@@ -908,3 +908,19 @@ internal fun asksNotificationPermission(
   sdkInt: Int,
   granted: Boolean,
 ): Boolean = pageCount > ScanExportRunner.IN_APP_MAX_PAGES && sdkInt >= 33 && !granted
+
+/**
+ * The line that tells how many pages hold text, are read when the PDF is made and stay pictures.
+ * The form and the finished result build it from the same parts; a part with no page is left out.
+ */
+@Composable
+private fun modeSummary(
+  text: Int,
+  unread: Int,
+  image: Int,
+): String =
+  listOfNotNull(
+    stringResource(R.string.scan_count_text, text).takeIf { text > 0 },
+    stringResource(R.string.scan_count_unread, unread).takeIf { unread > 0 },
+    stringResource(R.string.scan_count_image, image).takeIf { image > 0 },
+  ).joinToString(" · ")

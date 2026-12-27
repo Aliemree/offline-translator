@@ -911,7 +911,9 @@
     <string name="scan_pdf_hybrid">Image + text</string>
     <string name="scan_pdf_text">Text</string>
     <string name="scan_pdf_type_hint">Image + text keeps each page picture and adds invisible text, so you can search, select and listen to it in other apps too. Automatic uses Image + text where text is recognized. Image only keeps the pages as pictures.</string>
-    <string name="scan_mode_summary">%1$d pages with text · %2$d pages as pictures only</string>
+    <string name="scan_count_text">%1$d pages with text</string>
+    <string name="scan_count_unread">%1$d pages read when the PDF is made</string>
+    <string name="scan_count_image">%1$d pages as pictures only</string>
     <string name="scan_need_ocr_pack">Download a pack for text recognition</string>
     <string name="scan_need_ocr_pack_note">Text recognition isn\'t installed. Until it is, pages are saved as pictures only.</string>
     <string name="scan_pack_failed">The download didn\'t finish. Check your internet connection and try again.</string>

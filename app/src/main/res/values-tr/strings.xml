@@ -870,7 +870,9 @@
     <string name="scan_pdf_hybrid">Resim + metin</string>
     <string name="scan_pdf_text">Metin</string>
     <string name="scan_pdf_type_hint">Resim + metin, her sayfanın resmini korur ve üstüne görünmez metin ekler. Böylece başka uygulamalarda da metni arayabilir, seçebilir ve dinleyebilirsiniz. Otomatik, metni tanınan sayfalarda Resim + metin kullanır. Yalnız resim, sayfaları yalnız resim olarak saklar.</string>
-    <string name="scan_mode_summary">%1$d sayfada metin var · %2$d sayfa yalnız resim</string>
+    <string name="scan_count_text">%1$d sayfada metin var</string>
+    <string name="scan_count_unread">%1$d sayfa PDF yapılırken okunacak</string>
+    <string name="scan_count_image">%1$d sayfa yalnız resim</string>
     <string name="scan_need_ocr_pack">Metin tanıma için paket indir</string>
     <string name="scan_need_ocr_pack_note">Metin tanıma kurulu değil. Kurulana kadar sayfalar yalnız resim olarak kaydedilir.</string>
     <string name="scan_pack_failed">İndirme tamamlanamadı. İnternet bağlantınızı kontrol edip tekrar deneyin.</string>

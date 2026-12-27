@@ -276,9 +276,10 @@ class ScanExportRunner(
 
 /**
  * What the export screen shows. [estimates] holds the PDF size per preset once it is known, for
- * image pages; [textPages] pages are expected to get a text layer and [imagePages] to stay
- * pictures, from [pdfType], each page's stored recognition and [recognition], the availability of
- * text recognition (null until known). [packProgress] is the progress of a recognition pack
+ * image pages; [textPages] pages were read with text and get a text layer, [unreadPages] are read
+ * when the PDF is made and [imagePages] stay pictures ([pageTextCounts]), from [pdfType], each
+ * page's stored recognition and [recognition], the availability of text recognition (null until
+ * known). [packProgress] is the progress of a recognition pack
  * download while one runs; [packFailed] says the last one ended with an error,
  * [packSecureConnection] that the error was a secure-connection failure, and [packNotListed]
  * that the download list has no recognition pack to fetch. [upgradeBytes] is the size of the OCR
@@ -321,6 +322,7 @@ data class ExportUiState(
   val packNotListed: Boolean = false,
   val upgradeBytes: Long? = null,
   val textPages: Int = 0,
+  val unreadPages: Int = 0,
   val imagePages: Int = 0,
   val textModeAvailable: Boolean = false,
   val appendOriginals: Boolean = true,
@@ -366,7 +368,7 @@ data class ExportUiState(
     )
 
   /** Estimated PDF size with [preset], text layers included; null while unknown. */
-  fun estimate(preset: QualityPreset): Long? = estimates[preset]?.let { it + textPages * ScanExporter.TEXT_LAYER_BYTES }
+  fun estimate(preset: QualityPreset): Long? = estimates[preset]?.let { it + (textPages + unreadPages) * ScanExporter.TEXT_LAYER_BYTES }
 }
 
 /**
@@ -377,24 +379,42 @@ data class ExportUiState(
 enum class PackRepair { NONE, QUEUED, RUNNING, DONE }
 
 /**
- * Number of [pages] expected to get a text layer when exported as [type]: pages not written as
- * Image whose current processed image was read with text, or that will be read when [recognition]
- * is ready. A page already read without text stays a picture.
+ * The pages of an export by what their PDF page will hold. [text] pages were read and hold
+ * writable text, so they get a text layer; [unread] pages are read only when the PDF is made, so
+ * whether they hold text is not known yet; [image] pages stay pictures.
  */
-fun expectedTextPages(
+data class PageTextCounts(
+  val text: Int,
+  val unread: Int,
+  val image: Int,
+)
+
+/**
+ * The counts of [pages] exported as [type]. A page has text only when its current processed image
+ * was read with writable text ([ScanFiles.hasCurrentRecognition]), the same stored status the
+ * review and the exporter use, so the form never names as text a page the PDF then writes as a
+ * picture. A page read without text, or asked to be Image, is a picture; a page not read yet is
+ * [PageTextCounts.unread] while [recognition] is ready, else a picture.
+ */
+fun pageTextCounts(
   pages: List<ScanPageEntity>,
   type: PdfType,
   recognition: Availability?,
-): Int =
-  pages.count { page ->
+): PageTextCounts {
+  var text = 0
+  var unread = 0
+  for (page in pages) {
     val wanted = page.pdfMode ?: type.name
+    val current = page.recognitionName == ScanFiles.recognitionName(page.id, page.processedVersion)
     when {
-      wanted == PdfPageMode.IMAGE.name || wanted == PdfType.IMAGE.name -> false
-      page.recognitionName == ScanFiles.recognitionName(page.id, page.processedVersion) ->
-        page.recognitionStatus == RecognitionStatus.DONE.name
-      else -> recognition == Availability.Ready
+      wanted == PdfPageMode.IMAGE.name || wanted == PdfType.IMAGE.name -> Unit
+      ScanFiles.hasCurrentRecognition(page) -> text++
+      current && page.recognitionStatus == RecognitionStatus.NO_TEXT.name -> Unit
+      recognition == Availability.Ready -> unread++
     }
   }
+  return PageTextCounts(text, unread, pages.size - text - unread)
+}
 
 /**
  * The export screen of one scan session. The options live in [savedState], so rotation and
@@ -549,8 +569,8 @@ class ExportViewModel(
 
   /** [this] with the expected Hybrid and Image counts of the session's pages. */
   private fun ExportUiState.withCounts(): ExportUiState {
-    val text = expectedTextPages(pageRows, pdfType, recognition)
-    return copy(textPages = text, imagePages = pageRows.size - text)
+    val counts = pageTextCounts(pageRows, pdfType, recognition)
+    return copy(textPages = counts.text, unreadPages = counts.unread, imagePages = counts.image)
   }
 
   /** Clears a finished export of this draft whose pages have changed since it was written. */

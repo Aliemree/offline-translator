@@ -380,7 +380,7 @@ class ScanHybridEndToEndTest {
     waitUntil(LOAD_TIMEOUT_MS) { nodes("export-start").isNotEmpty() }
     // Automatic is the default; the screen says what the missing pack means before anything is made.
     waitUntil(LOAD_TIMEOUT_MS) {
-      rule.onAllNodes(hasText(context.getString(R.string.scan_mode_summary, 0, 3))).fetchSemanticsNodes().isNotEmpty()
+      rule.onAllNodes(hasText(context.getString(R.string.scan_count_image, 3))).fetchSemanticsNodes().isNotEmpty()
     }
     assertTrue(nodes("export-pack-offer").isNotEmpty())
     rule.onNodeWithTag("export-start").performClick()

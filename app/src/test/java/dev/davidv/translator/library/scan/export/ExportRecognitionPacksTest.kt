@@ -18,6 +18,7 @@ import dev.davidv.translator.library.scan.recognize.PageRecognizer
 import dev.davidv.translator.library.scan.recognize.ProcessedPage
 import dev.davidv.translator.library.scan.recognize.RecognitionPacks
 import dev.davidv.translator.library.scan.session.AddPageResult
+import dev.davidv.translator.library.scan.session.ScanFiles
 import dev.davidv.translator.library.scan.session.ScanKind
 import dev.davidv.translator.library.scan.session.ScanRepository
 import dev.davidv.translator.library.scan.session.ScanState
@@ -207,7 +208,63 @@ class ExportRecognitionPacksTest {
     vm.recheckRecognition()
 
     waitFor { vm.state.value.recognition == Availability.Ready }
-    assertEquals(1, vm.state.value.textPages)
+    assertEquals(1, vm.state.value.unreadPages)
+  }
+
+  @Test
+  fun pageNotReadYetIsNotNamedAsTextBeforeTheExport() {
+    packs.available = Availability.Ready
+    val vm = viewModel(session())
+    waitFor { vm.state.value.recognition == Availability.Ready && vm.state.value.pageCount == 1 }
+
+    // Whether the page holds text is known only once it is read while the PDF is made.
+    assertEquals(0, vm.state.value.textPages)
+    assertEquals(1, vm.state.value.unreadPages)
+    assertEquals(0, vm.state.value.imagePages)
+  }
+
+  /** Reads every page as one stray letter, as a page of a script the recognizer does not know is read. */
+  private class NoiseRecognizer : PageRecognizer {
+    override val id = "noise"
+    override val version = "1"
+
+    override fun availability(): Availability = Availability.Ready
+
+    override suspend fun recognize(
+      page: ProcessedPage,
+      cancel: CancelToken,
+    ): RecognizedPage {
+      val quad = DocumentQuad(DocumentPoint(10f, 20f), DocumentPoint(14f, 20f), DocumentPoint(14f, 32f), DocumentPoint(10f, 32f))
+      val line = RecognizedLine(listOf(RecognizedWord("l", quad, 0.4f, WordLevel.CHECK)), TextDirection.LTR, "latin", 0.4f, quad)
+      return RecognizedPage(id, version, page.width.toUInt(), page.height.toUInt(), listOf(line))
+    }
+  }
+
+  @Test
+  fun formCountsAgreeWithTheFinishedPdfAndTheReview() {
+    packs.available = Availability.Ready
+    val library = LibraryRepository(tmp.newFolder("books3"), db, PlaceholderOpener(), clock = { 2_000L })
+    runner =
+      ScanExportRunner(
+        ScanExporter(repo, library, engine, HeavyWorkQueue(), repo.files, clock = { 1_766_500_000_000L }, recognizers = { NoiseRecognizer() }),
+        appScope,
+      )
+    val id = session()
+    val vm = viewModel(id)
+    waitFor { vm.state.value.recognition == Availability.Ready && vm.state.value.pageCount == 1 }
+    vm.setKeepOriginals(true)
+
+    vm.start()
+    waitFor { vm.state.value.progress is ExportProgress.Done }
+    val result = (vm.state.value.progress as ExportProgress.Done).result
+    assertEquals(0, result.searchablePages)
+    assertEquals(1, result.unsearchablePages)
+
+    // The form, opened again on the kept scan, counts the page as the PDF wrote it, and the review
+    // has no recognized words to open on it.
+    val pages = runBlocking { repo.pages(id) }
+    assertEquals(PageTextCounts(text = 0, unread = 0, image = 1), pageTextCounts(pages, PdfType.AUTO, Availability.Ready))
+    assertFalse(ScanFiles.hasCurrentRecognition(pages.single()))
   }
 
   @Test
