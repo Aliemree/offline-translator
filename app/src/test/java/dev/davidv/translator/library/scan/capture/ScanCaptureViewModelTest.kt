@@ -761,7 +761,8 @@ class ScanCaptureViewModelTest {
     sessionId: String,
     clock: LongArray,
   ): ScanCaptureViewModel {
-    val reopened = track(ScanCaptureViewModel(repo, engine, heavy, DetectorPolicy(weightsLicenseVerified = false), prefs, clock = { clock[0] }))
+    val reopened =
+      track(ScanCaptureViewModel(repo, engine, heavy, DetectorPolicy(weightsLicenseVerified = false), prefs, clock = { clock[0] }))
     reopened.open(sessionId, ScanKind.DOCUMENT)
     reopened.await { it.sessionId == sessionId && !it.busy && !it.detecting && it.pendingQuad == null }
     // The draft's last photo is compared once the draft is read, on Room's thread.
@@ -827,7 +828,8 @@ class ScanCaptureViewModelTest {
       }
     busy.await()
     val clock = longArrayOf(0L)
-    val reopened = track(ScanCaptureViewModel(repo, engine, heavy, DetectorPolicy(weightsLicenseVerified = false), prefs, clock = { clock[0] }))
+    val reopened =
+      track(ScanCaptureViewModel(repo, engine, heavy, DetectorPolicy(weightsLicenseVerified = false), prefs, clock = { clock[0] }))
     reopened.open(sessionId, ScanKind.DOCUMENT)
     var fired = 0
     while (clock[0] <= 3_000) {

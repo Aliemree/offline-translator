@@ -138,6 +138,7 @@ class ManifestInventoryTest {
       "dev/davidv/translator/library/scan/export/ExportSheet.kt" to "export button",
       "dev/davidv/translator/PermissionHelper.kt" to "storage switch in Settings",
       "dev/davidv/translator/screenTranslate/ScreenCaptureRequestActivity.kt" to "screen translation start",
+      "dev/davidv/translator/ui/components/NotificationPermissionPrompt.kt" to "Allow button after a user-started download",
     )
 
   private val context: Context = ApplicationProvider.getApplicationContext()
