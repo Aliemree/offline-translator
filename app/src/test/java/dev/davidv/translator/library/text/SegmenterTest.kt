@@ -868,6 +868,22 @@ class SegmenterTest {
   }
 
   @Test
+  fun aJapaneseCornerBracketQuoteStaysOneSegment() {
+    val ja = Locale.JAPANESE
+    assertEquals(
+      listOf("「だから賴みたい事があると云つたぢやないか。 後で追々わかるよ。 」", "「それでもあなた……。 」"),
+      texts(listOf("「だから賴みたい事があると云つたぢやないか。 後で追々わかるよ。 」「それでもあなた……。 」"), locale = ja),
+    )
+    assertEquals(listOf("『寒い。暗い。』と彼は言つた。"), texts(listOf("『寒い。暗い。』と彼は言つた。"), locale = ja))
+  }
+
+  @Test
+  fun aCornerBracketThatNeverClosesDoesNotHoldTheSentencesTogether() {
+    val ja = Locale.JAPANESE
+    assertEquals(listOf("「寒い。", "暗い。"), texts(listOf("「寒い。暗い。"), locale = ja))
+  }
+
+  @Test
   fun japaneseQuotativeParticleContinuesTheSentence() {
     assertEquals(
       listOf("「今晩はようこそ。 」と女將は言つた。", "吉岡は立つた。"),

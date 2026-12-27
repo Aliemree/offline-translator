@@ -65,6 +65,11 @@ object Segmenter {
    * the sentence before it. Straight quotes and „“ ” are left out: they open as well in some languages.
    */
   private const val SPACED_CLOSERS = ")]}」』）》〉】〕"
+  private const val CORNER_OPENERS = "「『"
+  private const val CORNER_CLOSERS = "」』"
+
+  /** Longest stretch after a sentence end inside a corner-bracket quote that still keeps the quote one segment. */
+  private const val MAX_QUOTE_CHARS = 200
 
   /** Japanese particles that carry a quoted sentence on into the sentence around it (「…。」って). */
   private val japaneseQuoteParticles = listOf("って", "とか", "など", "なんて")
@@ -872,6 +877,7 @@ object Segmenter {
       while (next < text.length && text[next].isWhitespace()) next++
     }
     if (next >= text.length) return null
+    if (insideCornerQuote(text, end, locale)) return null
     if (end > core.length && continuesQuote(text, next, locale)) return null
     if (next == end && core.last() !in SPACELESS_TERMINALS) return null
     // A Greek ";" ends a question only before a capital or an opening quote or dash.
@@ -880,6 +886,35 @@ object Segmenter {
     if (nonFinalPeriod) return null
     if (startsWithLowercase(text, next) && !isOcrDottedCapitalI(text, core, end, next, locale, isOcr)) return null
     return next
+  }
+
+  /**
+   * True when [end] lies inside a Japanese or Chinese corner-bracket quote (「…」, 『…』) that
+   * closes later in [text], at most [MAX_QUOTE_CHARS] characters on. A quoted speech is one
+   * utterance and reads as one segment; a bracket that never closes holds nothing together.
+   */
+  private fun insideCornerQuote(
+    text: String,
+    end: Int,
+    locale: Locale,
+  ): Boolean {
+    if (locale.language != "ja" && locale.language != "zh") return false
+    var depth = 0
+    for (i in 0 until end) {
+      when (text[i]) {
+        in CORNER_OPENERS -> depth++
+        in CORNER_CLOSERS -> if (depth > 0) depth--
+      }
+    }
+    if (depth == 0) return false
+    val limit = minOf(text.length, end + MAX_QUOTE_CHARS)
+    for (i in end until limit) {
+      when (text[i]) {
+        in CORNER_CLOSERS -> if (--depth == 0) return true
+        in CORNER_OPENERS -> depth++
+      }
+    }
+    return false
   }
 
   /**
