@@ -21,12 +21,11 @@ import java.util.IdentityHashMap
  */
 object TurkishWordListPack {
   /**
-   * True once the release file at [URL] is published and a fresh download of it has matched the
-   * digest table. Until then the app offers no download (it could only fail) and shows the list only
-   * when one is already on the device, so it can be deleted. This changes in the commit that records
-   * the upload.
+   * True: the release file at [URL] is published, and a fresh download of it matched the digest
+   * table. The language manager and the review screen offer its download. With this false the app
+   * would offer none and show the list only when one is on the device, so it can be deleted.
    */
-  const val RELEASED = false
+  const val RELEASED = true
 
   const val PACK_ID = "okumahane-wordlist-tr-v1"
   const val URL = "https://github.com/Aliemree/offline-translator/releases/download/wordlist-tr-v1/tr_words_v1.fst"

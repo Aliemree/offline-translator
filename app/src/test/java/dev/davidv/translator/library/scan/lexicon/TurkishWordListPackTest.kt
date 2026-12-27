@@ -106,8 +106,11 @@ class TurkishWordListPackTest {
     assertTrue(TurkishWordListPack.delete(baseDir))
   }
 
+  // The published release file: its download is offered, and the table pins the digest a fresh
+  // download of it matched.
   @Test
   fun releaseSizeAndDigestTableAgree() {
+    assertTrue(TurkishWordListPack.RELEASED)
     val text =
       listOf("src/main/assets/pack_digests.json", "app/src/main/assets/pack_digests.json")
         .map(::File)
@@ -121,7 +124,7 @@ class TurkishWordListPackTest {
         .map { it.jsonObject }
         .single { it["url"]!!.jsonPrimitive.content == TurkishWordListPack.URL }
     assertEquals(TurkishWordListPack.SIZE_BYTES, row["sizeBytes"]!!.jsonPrimitive.long)
-    assertEquals(64, row["sha256"]!!.jsonPrimitive.content.length)
+    assertEquals("5e81fc913df1d8b4f971dc17ae64eb45d8a941dc56909579fb40c2e29ee94321", row["sha256"]!!.jsonPrimitive.content)
     assertTrue(TurkishWordListPack.INSTALL_PATH.endsWith(TurkishWordListPack.URL.substringAfterLast('/')))
   }
 
