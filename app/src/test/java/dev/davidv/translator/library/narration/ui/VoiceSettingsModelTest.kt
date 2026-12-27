@@ -631,6 +631,10 @@ class VoiceSettingsModelTest {
       // The EMA card states no gender, so none is shown.
       assertNull(VoiceTraits.gender(ExtraVoices.EMA_PACK_ID, "ema"))
       assertEquals(R.string.voice_license_ema, VoiceTraits.licenseRes(ExtraVoices.EMA_PACK_ID))
+      // Both Supertonic voices come from one pack and keep their own genders and its notice.
+      assertEquals(VoiceGender.MALE, VoiceTraits.gender(ExtraVoices.SUPERTONIC_PACK_ID, "M1"))
+      assertEquals(VoiceGender.FEMALE, VoiceTraits.gender(ExtraVoices.SUPERTONIC_PACK_ID, "F1"))
+      assertEquals(R.string.voice_license_supertonic, VoiceTraits.licenseRes(ExtraVoices.SUPERTONIC_PACK_ID))
       assertTrue(writes.isEmpty())
     }
 

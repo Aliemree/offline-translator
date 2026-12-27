@@ -31,11 +31,13 @@ import uniffi.bindings.antaliaEngineLoaded
 import uniffi.bindings.antaliaReleaseEngine
 import uniffi.bindings.emaEngineLoaded
 import uniffi.bindings.emaReleaseEngine
+import uniffi.bindings.supertonicEngineLoaded
+import uniffi.bindings.supertonicReleaseEngine
 import java.io.File
 import java.util.concurrent.CopyOnWriteArrayList
 
 /**
- * The extra voices (Antalia, EMA Lightning) on the device, each with its pack installed in the
+ * The extra voices (Antalia, EMA Lightning, Supertonic male and female) on the device, each with its pack installed in the
  * app's files folder (sideloaded with run-as, or downloaded); a test of a voice whose pack is not
  * installed is skipped, so CI passes over them.
  *
@@ -67,6 +69,7 @@ class ExtraVoiceInstrumentedTest {
     app.engineGovernor.releaseIfIdle(HeavyEngine.SPEECH)
     antaliaReleaseEngine()
     emaReleaseEngine()
+    supertonicReleaseEngine()
     Runtime.getRuntime().gc()
   }
 
@@ -86,10 +89,25 @@ class ExtraVoiceInstrumentedTest {
   fun emaLoadSpeedAndMemory() = loadSpeedAndMemory(ExtraVoices.EMA) { emaEngineLoaded() }
 
   @Test
+  fun supertonicMaleLoadSpeedAndMemory() = loadSpeedAndMemory(ExtraVoices.SUPERTONIC_MALE) { supertonicEngineLoaded() }
+
+  @Test
+  fun supertonicFemaleLoadSpeedAndMemory() = loadSpeedAndMemory(ExtraVoices.SUPERTONIC_FEMALE) { supertonicEngineLoaded() }
+
+  @Test
   fun highlightFollowsAntaliaAudio() = highlightFollowsAudio(ExtraVoices.ANTALIA)
 
   @Test
   fun highlightFollowsEmaAudio() = highlightFollowsAudio(ExtraVoices.EMA)
+
+  @Test
+  fun highlightFollowsSupertonicMaleAudio() = highlightFollowsAudio(ExtraVoices.SUPERTONIC_MALE)
+
+  @Test
+  fun highlightFollowsSupertonicFemaleAudio() = highlightFollowsAudio(ExtraVoices.SUPERTONIC_FEMALE)
+
+  /** The sample rate [voice]'s engine speaks at. */
+  private fun rateOf(voice: ExtraVoice): Int = if (voice.engine == ExtraVoiceEngine.SUPERTONIC) 44_100 else 48_000
 
   private fun loadSpeedAndMemory(
     extra: ExtraVoice,
@@ -108,7 +126,7 @@ class ExtraVoiceInstrumentedTest {
     val (long, longMs) = timed { runBlocking { synth.synthesize(LONG, "tr", voice, 1f) } }
     val pssAfter = pssKb()
 
-    assertEquals(48_000, first.first().sampleRate)
+    assertEquals(rateOf(extra), first.first().sampleRate)
     assertEquals("the same text gives the same audio", first.map { it.pcmSamples.toList() }, again.map { it.pcmSamples.toList() })
     val longSeconds = seconds(long)
     val rtf = longMs / 1000.0 / longSeconds
@@ -173,7 +191,7 @@ class ExtraVoiceInstrumentedTest {
         session.setVoice(
           book,
           "tr",
-          VoiceOverride(ExtraVoices.ANTALIA_PACK_ID, ExtraVoices.ANTALIA.voiceName),
+          VoiceOverride(extra.packId, extra.voiceName),
           1f,
           bookOnly = true,
         )
@@ -186,9 +204,9 @@ class ExtraVoiceInstrumentedTest {
         Thread.sleep(WAIT_STEP_MS)
       }
 
-      assertTrue("every sentence was read by the ${extra.displayName} voice", rates.isNotEmpty() && rates.all { it == 48_000 })
+      assertTrue("every sentence was read by the ${extra.displayName} voice", rates.isNotEmpty() && rates.all { it == rateOf(extra) })
       assertEquals(NarrationBooks.STARTS.indices.toList(), recorder.changes().map { NarrationBooks.indexOf(it.first.spokenText) })
-      val poll = (48_000 * POLL_MS + 999) / 1000
+      val poll = (rateOf(extra) * POLL_MS + 999) / 1000
       var largest = 0L
       for ((change, start) in recorder.changes()) {
         assertNotNull("no audio written for ${change.spokenText}", start)
@@ -210,12 +228,12 @@ class ExtraVoiceInstrumentedTest {
   /**
    * Writes the narration audio of a public-domain passage (Aşk-ı Memnu, page 5) as the app reads
    * it, pauses included, to `<external files>/<voice>-ornek.wav`; run by hand with
-   * `-e sample antalia`, `-e sample ema` or `-e sample dfki`.
+   * `-e sample <voice name>` (antalia, ema, M1 or F1 for Supertonic) or `-e sample dfki`.
    */
   @Test
   fun writesASpokenSample() {
     val which = InstrumentationRegistry.getArguments().getString("sample")
-    assumeTrue("run with -e sample antalia|ema|dfki", which in setOf("antalia", "ema", "dfki"))
+    assumeTrue("run with -e sample antalia|ema|M1|F1|dfki", which == "dfki" || ExtraVoices.ALL.any { it.voiceName == which })
     val extra = ExtraVoices.ALL.firstOrNull { it.voiceName == which }
     val voice = extra?.let { NarrationVoice(it.packId, it.voiceName) } ?: NarrationVoice(null, null)
     val synth = app.narrationSynth()

@@ -20,10 +20,13 @@ enum class VoiceQuality { LOW, MEDIUM, HIGH }
 object VoiceTraits {
   // Keyed by pack id, then voice name. The extra voices' model cards state theirs.
   private val GENDERS: Map<String, Map<String, VoiceGender>> =
-    ExtraVoices.ALL.mapNotNull { voice -> voice.gender?.let { voice.packId to mapOf(voice.voiceName to it) } }.toMap()
+    ExtraVoices.ALL
+      .groupBy { it.packId }
+      .mapValues { (_, voices) -> voices.mapNotNull { voice -> voice.gender?.let { voice.voiceName to it } }.toMap() }
+      .filterValues { it.isNotEmpty() }
 
   private val LICENSES: Map<String, Int> =
-    mapOf("tts-piper-tr-tr-dfki-medium" to R.string.voice_license_dfki) + ExtraVoices.ALL.associate { it.packId to it.licenseRes }
+    mapOf("tts-piper-tr-tr-dfki-medium" to R.string.voice_license_dfki) + ExtraVoices.PACKS.associate { it.packId to it.licenseRes }
 
   // Voices withdrawn at their contributor's request, or recorded from named voice actors without
   // a documented consent; they are never offered, even when a pack is installed.

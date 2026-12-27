@@ -129,6 +129,7 @@ import uniffi.bindings.antaliaReleaseEngine
 import uniffi.bindings.classifySentence
 import uniffi.bindings.detectOttoman
 import uniffi.bindings.emaReleaseEngine
+import uniffi.bindings.supertonicReleaseEngine
 import java.io.File
 
 class TranslatorApplication :
@@ -324,16 +325,19 @@ class TranslatorApplication :
     )
 
   /**
-   * The extra voice narration reads [language] with for the voice pack [packId]: that extra voice
-   * when it is installed for the language, or, without a pack choice, the first installed extra
-   * voice when the catalog has no voice for the language. Null means the catalog reads.
+   * The extra voice narration reads [language] with for the voice [voiceName] of pack [packId]:
+   * that extra voice when it is installed for the language, or, without a pack choice, the first
+   * installed extra voice when the catalog has no voice for the language. Null means the catalog
+   * reads.
    */
   fun extraVoiceFor(
     packId: String?,
+    voiceName: String?,
     language: String,
   ): ExtraVoice? {
     val primary = LanguageCodes.primary(language)
-    ExtraVoices.byPack(packId)?.let { voice ->
+    ExtraVoices.byPack(packId)?.let {
+      val voice = ExtraVoices.byVoice(packId, voiceName) ?: return null
       return voice.takeIf { it.language == primary && ExtraVoices.installed(filesDir, it) }
     }
     if (packId != null || catalogRepository.catalog.value.installedTtsVoices(language).isNotEmpty()) return null
@@ -358,6 +362,7 @@ class TranslatorApplication :
             catalogRepository.catalog.value.releaseSpeechModel()
             antaliaReleaseEngine()
             emaReleaseEngine()
+            supertonicReleaseEngine()
           }
 
           override fun releaseTranslationLanguage(languageCode: String) =
@@ -788,7 +793,7 @@ class TranslatorApplication :
         voiceInstalled = { language, voice ->
           catalogRepository.catalog.value.installedTtsVoices(language).any { pack ->
             (voice.packId == null || pack.packId == voice.packId) && pack.voices.any { it.name == voice.voiceName }
-          } || extraVoiceFor(voice.packId, language)?.voiceName == voice.voiceName
+          } || extraVoiceFor(voice.packId, voice.voiceName, language)?.voiceName == voice.voiceName
         },
         updateSettings = settingsManager::update,
         synth = ::narrationSynth,

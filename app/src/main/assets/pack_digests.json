@@ -17,6 +17,11 @@
       "sha256": "72bab1e28668ffdf6c0e4ce07c46db0cc51afa1a2449b00a295295c12970ae90"
     },
     {
+      "url": "https://github.com/Aliemree/offline-translator/releases/download/voices-tr-v2/supertonic_tr_v1.zip",
+      "sizeBytes": 136991133,
+      "sha256": "85f58b542dfaad494758a441045638908e9056a441bfc7d261fda703f26a6298"
+    },
+    {
       "url": "https://github.com/Aliemree/offline-translator/releases/download/wordlist-tr-v1/tr_words_v1.fst",
       "sizeBytes": 16050330,
       "sha256": "5e81fc913df1d8b4f971dc17ae64eb45d8a941dc56909579fb40c2e29ee94321"

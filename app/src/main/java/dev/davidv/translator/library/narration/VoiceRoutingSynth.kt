@@ -18,7 +18,7 @@ fun interface ExtraVoiceSpeech {
 
 /**
  * [NarrationSynth] that reads with an extra voice ([ExtraVoices]) when [extraVoice] names one for
- * the requested voice and language, and with [catalog] otherwise. Either is given the speed setting
+ * the requested voice (its pack and name) and language, and with [catalog] otherwise. Either is given the speed setting
  * times the voice's pace factor ([NarrationPace]); [defaultPack] names the pack of the language's
  * default voice, for a request without a pack.
  *
@@ -30,7 +30,7 @@ fun interface ExtraVoiceSpeech {
  */
 class VoiceRoutingSynth(
   private val catalog: NarrationSynth,
-  private val extraVoice: (packId: String?, language: String) -> ExtraVoice?,
+  private val extraVoice: (packId: String?, voiceName: String?, language: String) -> ExtraVoice?,
   private val defaultPack: (language: String) -> String?,
   private val speech: ExtraVoiceSpeech,
   private val queue: HeavyWorkQueue,
@@ -44,7 +44,7 @@ class VoiceRoutingSynth(
     voice: NarrationVoice,
     speed: Float,
   ): List<PcmAudio> {
-    val extra = withContext(dispatcher) { port { extraVoice(voice.packId, language) } }
+    val extra = withContext(dispatcher) { port { extraVoice(voice.packId, voice.voiceName, language) } }
     if (extra == null) {
       val pack = voice.packId ?: withContext(dispatcher) { port { defaultPack(language) } }
       return catalog.synthesize(text, language, voice, NarrationPace.engineSpeed(pack, speed))

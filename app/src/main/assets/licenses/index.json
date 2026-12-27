@@ -350,6 +350,16 @@
       "text": "ema-lightning"
     },
     {
+      "id": "supertonic-3",
+      "name": "Türkçe ek sesler Supertonic 3 (Supertone Inc.)",
+      "license": "OpenRAIL-M",
+      "source": "https://huggingface.co/Supertone/supertonic-3",
+      "verified": true,
+      "note": "Supertonic 3, Supertone Inc., 2026. Model (ONNX çizgeleri, ses stilleri M1 ve F1; Hugging Face, sürüm 3cadd1ee) BigScience Open RAIL-M lisanslıdır; örnek kod MIT. Ses makine tarafından üretilir, gerçek bir kişinin sesi değildir. KULLANIM KISITLARI (lisans madde 5 ve Ek A): bu sesi kullanan herkes bu kısıtlara uymak zorundadır. Ses; yasaya aykırı işlerde, küçüklere zarar vermek için, zarar amaçlı yanlış bilgi yaymak için, kişisel bilgiyle birine zarar vermek için, başkalarını karalamak veya taciz etmek için, birini rızası olmadan taklit etmek için (ör. deepfake), kişilerin haklarını etkileyen tam otomatik kararlar için, ayrımcılık veya savunmasız grupları istismar için, tıbbi tavsiye için ve yargı, kolluk, göç veya sığınma süreçleri için kullanılamaz. Bu sesle yapılan bir kaydı başkasıyla paylaşırken makine tarafından üretildiğini açıkça belirtmeniz gerekir. Çizgeler bu proje tarafından MNN'e çevrildi (süre tahmincisi fp32, metin kodlayıcı ve vokoder fp16, vektör kestirici 8 bit); değişiklikler pakette NOTICE dosyasında yazılıdır. Uygulamaya gömülü değildir, supertonic_tr_v1 paketiyle gelir. Paket yayın bekliyor (voices-tr-v2).",
+      "note_en": "Supertonic 3, Supertone Inc., 2026. The model (ONNX graphs and the M1 and F1 voice styles; Hugging Face, revision 3cadd1ee) is licensed under the BigScience Open RAIL-M License; the sample code is MIT. The voice is machine-generated, not a real person's. USE RESTRICTIONS (paragraph 5 and Attachment A of the license): everyone who uses this voice must comply with them. The voice must not be used to break the law, to harm minors, to spread false information meant to harm, to harm someone with personal information, to defame or harass, to impersonate anyone without their consent (e.g. deepfakes), for fully automated decisions that affect people's rights, to discriminate or exploit vulnerable groups, for medical advice, or for justice, law enforcement, immigration or asylum processes. When you share a recording made with this voice, state clearly that it is machine-generated. This project converted the graphs to MNN (duration predictor fp32, text encoder and vocoder fp16, vector estimator 8-bit); the changes are stated in the pack's NOTICE file. It is not built into the app, it comes in the supertonic_tr_v1 pack. The pack is awaiting release (voices-tr-v2).",
+      "text": "supertonic-3"
+    },
+    {
       "id": "mms-voices",
       "name": "MMS ses modelleri (Meta)",
       "license": "CC-BY-NC-4.0",

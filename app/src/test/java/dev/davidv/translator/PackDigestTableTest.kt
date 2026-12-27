@@ -70,7 +70,7 @@ class PackDigestTableTest {
   private val appOwnedFiles: List<Pair<String, Long>> =
     listOf(TurkishWordListPack.URL to TurkishWordListPack.SIZE_BYTES) +
       OttomanPacks.RELEASED_FILES.map { it.url to it.sizeBytes } +
-      ExtraVoices.ALL.map { it.url to it.sizeBytes }
+      ExtraVoices.PACKS.map { it.url to it.sizeBytes }
 
   @Test
   fun everyTableEntryExistsInCatalogWithSameSize() {

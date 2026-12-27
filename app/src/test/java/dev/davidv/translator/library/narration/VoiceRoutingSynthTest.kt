@@ -52,8 +52,8 @@ class VoiceRoutingSynthTest {
     installed: Boolean = true,
   ) = VoiceRoutingSynth(
     catalog = catalog,
-    extraVoice = { packId, language ->
-      ExtraVoices.byPack(packId)?.takeIf { installed && it.language == language }
+    extraVoice = { packId, voiceName, language ->
+      ExtraVoices.byVoice(packId, voiceName)?.takeIf { installed && it.language == language }
     },
     defaultPack = { if (it == "tr") DFKI else null },
     speech = speech,
@@ -114,6 +114,22 @@ class VoiceRoutingSynthTest {
       assertEquals(listOf(Triple(ExtraVoices.ANTALIA, "Doktor Ahmet Bey, on beş yıl çalıştı.", paced)), speech.calls)
       assertEquals(listOf(480, NarrationPauses.SENTENCE_MS * 48), audio.map { it.pcmSamples.size })
       assertTrue(audio.all { it.sampleRate == 48000 })
+    }
+
+  @Test
+  fun supertonicReadsWithTheChosenVoiceOfItsPack() =
+    runTest {
+      val catalog = CatalogCalls()
+      val speech = Speech()
+
+      synth(catalog, speech).synthesize("Merhaba.", "tr", NarrationVoice(ExtraVoices.SUPERTONIC_PACK_ID, "F1"), 1f)
+      synth(catalog, speech).synthesize("Merhaba.", "tr", NarrationVoice(ExtraVoices.SUPERTONIC_PACK_ID, "M1"), 1f)
+
+      assertTrue(catalog.calls.isEmpty())
+      assertEquals(listOf(ExtraVoices.SUPERTONIC_FEMALE, ExtraVoices.SUPERTONIC_MALE), speech.calls.map { it.first })
+      // Supertonic reads slower than the target pace at 1.0, so its factor speeds it up.
+      assertEquals(NarrationPace.factor(ExtraVoices.SUPERTONIC_PACK_ID), speech.calls.first().third)
+      assertTrue(NarrationPace.factor(ExtraVoices.SUPERTONIC_PACK_ID) > 1f)
     }
 
   @Test

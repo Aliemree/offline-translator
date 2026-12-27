@@ -338,7 +338,7 @@ class DownloadManager(
       is DownloadRequest.ExtraVoice ->
         context.getString(
           R.string.download_failed_core,
-          context.getString(R.string.download_extra_voice, ExtraVoices.byPack(request.packId)?.displayName ?: request.packId),
+          context.getString(R.string.download_extra_voice, ExtraVoices.byPack(request.packId)?.packName ?: request.packId),
         )
       DownloadRequest.Catalog -> context.getString(R.string.download_failed_catalog)
     }

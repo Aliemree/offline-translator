@@ -191,11 +191,11 @@ private class AppVoiceSettings(
             changes = app.catalogRepository.catalog.drop(1).map { },
             downloads = app.downloadManager.state.map(::voicePackDownloads),
             extraVoices = { language ->
-              ExtraVoices.ALL.filter { it.language == LanguageCodes.primary(language) }.map {
+              ExtraVoices.PACKS.filter { it.language == LanguageCodes.primary(language) }.map {
                 ExtraVoiceOffer(
                   language = language,
                   packId = it.packId,
-                  displayName = it.displayName,
+                  displayName = it.packName,
                   sizeBytes = it.sizeBytes,
                   installed = ExtraVoices.installed(app.filesDir, it),
                   released = ExtraVoices.released(it),
