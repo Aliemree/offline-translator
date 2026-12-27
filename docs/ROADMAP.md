@@ -68,7 +68,7 @@ Osmanlıca ve İbranice her yönüyle eksiksiz geliştirilecek. Sıra: araştır
 - [ ] İsteğe bağlı çevrimiçi OCR (Gemini), Türkçe el yazısı ve belge taraması için:
   - Varsayılan kapalıdır.
   - Yalnız kullanıcının kendi Gemini API anahtarıyla çalışır. Anahtar Ayarlar'dan girilir ve şifreli saklanır. Anahtar uygulamaya ya da depoya gömülmez.
-  - Her kullanımdan önce açık bir rıza gerekir. Rıza ekranında görüntünün Google'a gideceği yazılı olur.
+  - Rıza yalnız bir kez alınır: kullanıcı anahtarı girip özelliği açtığında açıklama gösterilir. Açıklamada görüntülerin Google'a gideceği yazılıdır. Sonraki kullanımlarda sorulmaz (kullanıcı kararı 2026-12-27). Sonuç ekranında küçük bir "Gemini ile tanındı" etiketi görünür.
   - İnternet yoksa, rıza verilmemişse ya da anahtar girilmemişse çevrimdışı OCR kullanılır.
   - Ücretli hizmet zorunlu değildir.
   - Çevrimiçi sonucun çevrimdışı sonuçla ölçülerek karşılaştırılması gerekir (CER).
