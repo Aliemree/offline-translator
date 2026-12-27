@@ -45,6 +45,20 @@ Her aşamada plan, test sonuçları, gerçek cihazda test edilemeyen maddeler ve
   - [x] Kod ve yerel kanıt (Osmanlıca Task 1–22): birim, Robolectric, Rust host, emülatör 5556 turları (PROGRESS).
   - [ ] Push + CI — bekliyor. Paket yayını — kullanıcı onayı bekliyor. Cihaz kabulü (TEST_PLAN "Osmanlıca kilometre taşı") — bekliyor.
 
+## Cihazdan gelen hatalar (2026-12-27, gerçek tablet; önce bunlar)
+- [ ] Dokunduğun yerden okuma:
+  - Okurken sayfada ya da metin panelinde bir cümleye dokununca anlatım hemen o cümleden başlar. Ayrıca "seçileni oku" düğmesi gerekmez.
+  - Okuma oradan devam eder ve kaldığı yer orası olarak kaydedilir.
+  - Çeviri görünümünde, Türkçe kitapta (çevirisiz) ve diğer dillerde aynı davranış olmalı.
+  - Bugün okuma bazen kendi bildiği yerden sürüyor.
+- [ ] Paragraf içi okuma sırası:
+  - Türkçe kitapta okuma satırları karışık sırayla okuyor: bir alttan, bir üstten, üç alttan.
+  - Okuma sırası (metin çıkarma, satır ve sütun sıralaması) bütün dillerde denetlenmeli. Kök neden bulunup düzeltilmeli.
+- [ ] Dil paketi indirme:
+  - Bazı diller inmiyor.
+  - "İndirilen bazı dosyalar eksik; onarılmadan çalışmaz" uyarısı çıkıyor.
+  - İndirme, özet denetimi, eksik dosya ve onarma akışı her dil için denetlenmeli. Onar düğmesi gerçekten onarmalı.
+
 ## Sonraki büyük iş (kullanıcı kararı 2026-12-27; şimdi değil, sıradaki)
 Osmanlıca ve İbranice her yönüyle eksiksiz geliştirilecek. Sıra: araştırma → tasarım (spec) → plan → uygulama → gerçek kullanıcı turu.
 - [ ] Osmanlıca:
