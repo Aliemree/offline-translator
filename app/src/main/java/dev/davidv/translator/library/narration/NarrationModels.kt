@@ -88,6 +88,7 @@ data class NarrationItem(
   val language: String,
   val spans: List<PageSpan>,
   val guessedReading: Boolean = false,
+  val endsParagraph: Boolean = false,
 )
 
 /**

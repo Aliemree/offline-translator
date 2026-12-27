@@ -4,8 +4,10 @@ import dev.davidv.translator.PcmAudio
 import kotlin.math.sqrt
 
 /**
- * The pauses narration speaks with: [CLAUSE_MS] after a comma, semicolon or colon and
- * [SENTENCE_MS] after every narration item (a sentence or a heading).
+ * The pauses narration speaks with: [CLAUSE_MS] after a comma, semicolon or colon, [SENTENCE_MS]
+ * after every narration item (a sentence or a heading) and [PARAGRAPH_MS] after the last sentence
+ * of a paragraph. They follow a human narrator of the books' kind (about 120 words a minute,
+ * longer pauses after sentences).
  *
  * A voice already ends most phrases with some silence of its own, so a pause is not added on
  * top of it: [topUpMs] adds only what the audio's own trailing silence leaves short of the
@@ -17,8 +19,9 @@ import kotlin.math.sqrt
  * does for those voices is what lets that silence be heard at all.
  */
 object NarrationPauses {
-  const val CLAUSE_MS = 150
-  const val SENTENCE_MS = 400
+  const val CLAUSE_MS = 200
+  const val SENTENCE_MS = 500
+  const val PARAGRAPH_MS = 800
 
   /** A 10 ms window whose RMS is below 1 % of full scale counts as silence. */
   private const val QUIET_LEVEL = 328.0

@@ -55,6 +55,22 @@ class NarrationEnginePlaybackTest {
     }
 
   @Test
+  fun paragraphEndHoldsItsHighlightThroughTheParagraphPause() =
+    runTest {
+      val rig = Rig(this, listOf(listOf(1000L, 1000L)), paragraphEnds = setOf(0))
+      rig.engine.start(NarrationStart(0, null))
+      runCurrent()
+      advanceTimeBy(4000)
+      runCurrent()
+
+      assertEquals(listOf(id(0), id(1)), rig.changes.map { it.id })
+      val boundary = rig.frames(0, 0, 1f) + RATE * (NarrationPauses.PARAGRAPH_MS - NarrationPauses.SENTENCE_MS) / 1000
+      val change = rig.changes[1]
+      assertTrue("item 1 seen at ${change.frame}, boundary $boundary", change.frame >= boundary)
+      assertTrue("item 1 seen at ${change.frame}, boundary $boundary", change.frame < boundary + rig.pollFrames)
+    }
+
+  @Test
   fun highlightIgnoresSynthesisCompletion() =
     runTest {
       val rig = Rig(this, listOf(listOf(1000L, 2000L, 1000L, 1000L)))
@@ -755,6 +771,7 @@ class NarrationEnginePlaybackTest {
     pageDurations: List<List<Long>>,
     resetHeadOnFlush: Boolean = true,
     parent: CoroutineScope = test.backgroundScope,
+    paragraphEnds: Set<Int> = emptySet(),
   ) {
     var sinkWrap: (index: Int, sink: RecordingSink) -> AudioSink = { _, sink -> sink }
     val durations = HashMap<String, Long>()
@@ -774,7 +791,7 @@ class NarrationEnginePlaybackTest {
           list.mapIndexed { k, ms ->
             durations[text(page, k)] = ms
             tagging.tags[text(page, k)] = (k + 1 + page * 100).toShort()
-            item(k, page)
+            item(k, page).copy(endsParagraph = page == 0 && k in paragraphEnds)
           }
         }
       pages = ListPages(pageItems)

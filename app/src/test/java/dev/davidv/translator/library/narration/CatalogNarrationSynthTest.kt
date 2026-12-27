@@ -131,10 +131,11 @@ class CatalogNarrationSynthTest {
 
       val audio = synthFor(catalog).synthesize("a b", "tr", NarrationVoice(null, null), 1f)
 
-      assertEquals(listOf(100, 4410, 100, 8820), audio.map { it.pcmSamples.size })
+      val sentence = 22050 * NarrationPauses.SENTENCE_MS / 1000
+      assertEquals(listOf(100, 4410, 100, sentence), audio.map { it.pcmSamples.size })
       assertTrue(audio.all { it.sampleRate == 22050 })
       assertArrayEquals(ShortArray(4410), audio[1].pcmSamples)
-      assertArrayEquals(ShortArray(8820), audio[3].pcmSamples)
+      assertArrayEquals(ShortArray(sentence), audio[3].pcmSamples)
     }
 
   @Test

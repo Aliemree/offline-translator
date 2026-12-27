@@ -128,6 +128,7 @@ import uniffi.bindings.WordList
 import uniffi.bindings.antaliaReleaseEngine
 import uniffi.bindings.classifySentence
 import uniffi.bindings.detectOttoman
+import uniffi.bindings.emaReleaseEngine
 import java.io.File
 
 class TranslatorApplication :
@@ -356,6 +357,7 @@ class TranslatorApplication :
           override fun releaseSpeech() {
             catalogRepository.catalog.value.releaseSpeechModel()
             antaliaReleaseEngine()
+            emaReleaseEngine()
           }
 
           override fun releaseTranslationLanguage(languageCode: String) =
@@ -565,6 +567,7 @@ class TranslatorApplication :
           releaseOcr = { bookEngine.releaseOcr() },
         ),
       extraVoice = ::extraVoiceFor,
+      defaultPack = { language -> catalogRepository.catalog.value.defaultTtsPackIdForLanguage(language) },
       speech = NativeExtraVoiceSpeech({ filesDir }, engineGovernor),
       queue = bookText.heavyWork,
       memoryLow = ::memoryLow,

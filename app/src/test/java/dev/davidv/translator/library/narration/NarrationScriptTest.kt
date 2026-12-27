@@ -72,7 +72,8 @@ class NarrationScriptTest {
     index: Int,
     text: String,
     spanPages: List<Int> = listOf(page),
-  ) = Segment("p$page:s$index", page, index, text, 0, spanPages.map { PageSpan(it, listOf(rect(it))) })
+    paragraph: Int = 0,
+  ) = Segment("p$page:s$index", page, index, text, paragraph, spanPages.map { PageSpan(it, listOf(rect(it))) })
 
   private fun items(script: PageScript): PageScript.Items {
     assertTrue("expected Items, got $script", script is PageScript.Items)
@@ -99,6 +100,28 @@ class NarrationScriptTest {
       assertEquals(listOf(Triple(0, "tr", 7)), access.pageCalls)
       assertEquals(0, access.translationCalls.size)
       assertEquals(3, script.pageCount)
+    }
+
+  @Test
+  fun lastSentenceOfAParagraphIsMarked() =
+    runBlocking {
+      val access =
+        FakeAccess(
+          mapOf(
+            0 to
+              listOf(
+                segment(0, 0, "Bir.", paragraph = 0),
+                segment(0, 1, "İki.", paragraph = 0),
+                segment(0, 2, "Üç.", paragraph = 1),
+                segment(0, 3, "Dört.", paragraph = 1),
+              ),
+          ),
+        )
+
+      val items = items(NarrationScript(access, pageCount = 1, source = turkish).page(0, priority = 0)).items
+
+      // The window's last sentence may go on into a paragraph past the window, so it is not marked.
+      assertEquals(listOf(false, true, false, false), items.map { it.endsParagraph })
     }
 
   @Test

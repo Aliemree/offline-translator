@@ -696,7 +696,15 @@ class NarrationEngine(
     if (chunks.isEmpty()) return Outcome.Silent
     val sampleRate = chunks.first().sampleRate
     if (sampleRate <= 0 || chunks.any { it.sampleRate != sampleRate }) return Outcome.Failed
-    return Outcome.Audio(chunks.map { it.pcmSamples }, sampleRate)
+    // The synth ends every item with the sentence pause; a paragraph's last sentence gets the
+    // rest of the paragraph pause, as part of its own audio so its highlight lasts through it.
+    val paragraphPause =
+      if (item.endsParagraph) {
+        listOf(ShortArray((sampleRate.toLong() * (NarrationPauses.PARAGRAPH_MS - NarrationPauses.SENTENCE_MS) / 1000).toInt()))
+      } else {
+        emptyList()
+      }
+    return Outcome.Audio(chunks.map { it.pcmSamples } + paragraphPause, sampleRate)
   }
 
   /** Drops PCM that has not started playing and synthesizes it again with the current voice and speed. */

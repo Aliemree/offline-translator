@@ -59,6 +59,9 @@ data class HeadRead(
   val activeBefore: String?,
 )
 
+/** The sample value of audio no synth tagged: tags start at 1. */
+private const val UNTAGGED: Short = 0
+
 /**
  * Wraps a sink and records what was written where, in the head's own frame numbers, and every head
  * read. A flush starts a new epoch: the written frames are dropped and the next head read, which
@@ -109,8 +112,10 @@ class RecordingSink(
     synchronized(lock) {
       val count = inner.write(pcm, offset, length)
       if (count > 0) {
-        val tag = pcm[offset]
         val last = ranges.lastOrNull()
+        // Silence the engine adds after a paragraph's last sentence carries no tag; it belongs to
+        // the sentence written just before it.
+        val tag = if (pcm[offset] == UNTAGGED && last != null && last.end == written) last.tag else pcm[offset]
         if (last != null && last.tag == tag && last.end == written) {
           ranges[ranges.size - 1] = last.copy(end = written + count)
         } else {

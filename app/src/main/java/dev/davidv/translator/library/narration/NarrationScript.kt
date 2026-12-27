@@ -51,7 +51,7 @@ class NarrationScript(
     if (own.isEmpty()) return PageScript.Items(pageIndex, emptyList(), emptyList())
 
     val trustedPages = page.window.filter { it.geometryTrusted }.mapTo(HashSet()) { it.pageIndex }
-    source.otaLayer?.let { layer -> return ottomanPage(pageIndex, own, page.window, layer, trustedPages) }
+    source.otaLayer?.let { layer -> return ottomanPage(pageIndex, own, page.window, layer, trustedPages, page.segments) }
     val items = ArrayList<NarrationItem>(own.size)
     val skipped = ArrayList<SkippedSegment>()
     // A null text marks a sentence the engine could not translate.
@@ -69,7 +69,7 @@ class NarrationScript(
       val written = texts[i]
       val spoken = written?.let { if (source.normalize) normalize(it) else it }
       if (spoken != null && isSpeakable(spoken)) {
-        items += item(segment, spoken, trustedPages)
+        items += item(segment, spoken, trustedPages, endsParagraph = endsParagraph(segment, page.segments))
       } else if (written == null || (source.translate && isSpeakable(segment.text))) {
         skipped += SkippedSegment(segment.id, segment.pageIndex, SkipReason.TRANSLATION)
       }
@@ -83,6 +83,7 @@ class NarrationScript(
     window: List<PageText>,
     layer: OtaLayer,
     trustedPages: Set<Int>,
+    all: List<Segment>,
   ): PageScript {
     val reader = ottoman ?: throw OttomanReadingFailedException("no Ottoman reader")
     val spoken = reader.sentences(own, window, layer) ?: throw OttomanReadingFailedException("Ottoman engine cannot run")
@@ -104,7 +105,14 @@ class NarrationScript(
         }
       val said = normalize(TurkishSpeechNormalizer.foldCircumflex(written))
       if (isSpeakable(said)) {
-        items += item(segment, said, trustedPages, guessed = (sentence as? OtaSpoken.Text)?.guessed == true)
+        items +=
+          item(
+            segment,
+            said,
+            trustedPages,
+            guessed = (sentence as? OtaSpoken.Text)?.guessed == true,
+            endsParagraph = endsParagraph(segment, all),
+          )
         if (droppedQuote) skipped += SkippedSegment(segment.id, segment.pageIndex, SkipReason.QUOTE)
       } else if (isSpeakable(segment.text)) {
         skipped += SkippedSegment(segment.id, segment.pageIndex, if (droppedQuote) SkipReason.QUOTE else SkipReason.TRANSLATION)
@@ -115,11 +123,26 @@ class NarrationScript(
 
   private fun isSpeakable(text: String) = text.any { it.isLetterOrDigit() }
 
+  /**
+   * Whether [segment] is the last sentence of its paragraph: the sentence after it in reading
+   * order ([segments], the page window) starts another paragraph. The last sentence of the window
+   * does not count, since the paragraph may go on past it.
+   */
+  private fun endsParagraph(
+    segment: Segment,
+    segments: List<Segment>,
+  ): Boolean {
+    val i = segments.indexOfFirst { it.id == segment.id }
+    val next = segments.getOrNull(i + 1) ?: return false
+    return i >= 0 && next.paragraphIndex != segment.paragraphIndex
+  }
+
   private fun item(
     segment: Segment,
     spoken: String,
     trustedPages: Set<Int>,
     guessed: Boolean = false,
+    endsParagraph: Boolean = false,
   ) = NarrationItem(
     segmentId = segment.id,
     pageIndex = segment.pageIndex,
@@ -128,6 +151,7 @@ class NarrationScript(
     language = source.voiceLanguage,
     spans = segment.pageSpans.filter { it.pageIndex in trustedPages },
     guessedReading = guessed,
+    endsParagraph = endsParagraph,
   )
 }
 

@@ -15,6 +15,7 @@ import org.junit.Test
 class VoiceRoutingSynthTest {
   private class CatalogCalls : NarrationSynth {
     val calls = mutableListOf<Pair<String, NarrationVoice>>()
+    val speeds = mutableListOf<Float>()
 
     override suspend fun synthesize(
       text: String,
@@ -23,6 +24,7 @@ class VoiceRoutingSynthTest {
       speed: Float,
     ): List<PcmAudio> {
       calls += text to voice
+      speeds += speed
       return listOf(PcmAudio(22050, ShortArray(10) { 1000 }))
     }
   }
@@ -53,6 +55,7 @@ class VoiceRoutingSynthTest {
     extraVoice = { packId, language ->
       ExtraVoices.byPack(packId)?.takeIf { installed && it.language == language }
     },
+    defaultPack = { if (it == "tr") DFKI else null },
     speech = speech,
     queue = HeavyWorkQueue(StandardTestDispatcher(testScheduler)),
     memoryLow = { false },
@@ -61,6 +64,10 @@ class VoiceRoutingSynthTest {
   )
 
   private val antalia = NarrationVoice(ExtraVoices.ANTALIA_PACK_ID, "antalia")
+
+  private companion object {
+    const val DFKI = "tts-piper-tr-tr-dfki-medium"
+  }
 
   @Test
   fun catalogVoiceIsReadByTheCatalog() =
@@ -73,6 +80,25 @@ class VoiceRoutingSynthTest {
 
       assertEquals(2, catalog.calls.size)
       assertTrue(speech.calls.isEmpty())
+      // The default voice is paced as the pack it stands for.
+      assertEquals(listOf(NarrationPace.factor(DFKI), NarrationPace.factor(DFKI)), catalog.speeds)
+    }
+
+  @Test
+  fun speedSettingMultipliesEachVoicesPace() =
+    runTest {
+      val catalog = CatalogCalls()
+      val speech = Speech()
+
+      synth(catalog, speech).synthesize("Merhaba.", "en", NarrationVoice(null, null), 1.5f)
+      synth(catalog, speech).synthesize("Merhaba.", "tr", antalia, 2f)
+
+      // A voice that was not measured keeps the setting as it is; the engines stop at 2.0.
+      assertEquals(listOf(1.5f), catalog.speeds)
+      assertEquals(2f * NarrationPace.factor(ExtraVoices.ANTALIA_PACK_ID), speech.calls.single().third)
+      assertEquals(2f, NarrationPace.engineSpeed(ExtraVoices.EMA_PACK_ID, 4f))
+      assertEquals(0.5f, NarrationPace.engineSpeed(ExtraVoices.EMA_PACK_ID, 0.1f))
+      assertTrue(NarrationPace.factor(ExtraVoices.EMA_PACK_ID) < NarrationPace.factor(DFKI))
     }
 
   @Test
@@ -84,7 +110,8 @@ class VoiceRoutingSynthTest {
       val audio = synth(catalog, speech).synthesize("Doktor Ahmet Bey, on beş yıl çalıştı.", "tr", antalia, 1.2f)
 
       assertTrue(catalog.calls.isEmpty())
-      assertEquals(listOf(Triple(ExtraVoices.ANTALIA, "Doktor Ahmet Bey, on beş yıl çalıştı.", 1.2f)), speech.calls)
+      val paced = 1.2f * NarrationPace.factor(ExtraVoices.ANTALIA_PACK_ID)
+      assertEquals(listOf(Triple(ExtraVoices.ANTALIA, "Doktor Ahmet Bey, on beş yıl çalıştı.", paced)), speech.calls)
       assertEquals(listOf(480, NarrationPauses.SENTENCE_MS * 48), audio.map { it.pcmSamples.size })
       assertTrue(audio.all { it.sampleRate == 48000 })
     }

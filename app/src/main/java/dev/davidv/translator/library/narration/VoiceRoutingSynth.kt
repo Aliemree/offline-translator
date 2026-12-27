@@ -18,7 +18,9 @@ fun interface ExtraVoiceSpeech {
 
 /**
  * [NarrationSynth] that reads with an extra voice ([ExtraVoices]) when [extraVoice] names one for
- * the requested voice and language, and with [catalog] otherwise.
+ * the requested voice and language, and with [catalog] otherwise. Either is given the speed setting
+ * times the voice's pace factor ([NarrationPace]); [defaultPack] names the pack of the language's
+ * default voice, for a request without a pack.
  *
  * An extra voice reads the whole item in one [HeavyWorkQueue.PRIORITY_NARRATION] job: it renders
  * its own pauses at commas, so the item is not cut into clauses, and only the pause after the item
@@ -29,6 +31,7 @@ fun interface ExtraVoiceSpeech {
 class VoiceRoutingSynth(
   private val catalog: NarrationSynth,
   private val extraVoice: (packId: String?, language: String) -> ExtraVoice?,
+  private val defaultPack: (language: String) -> String?,
   private val speech: ExtraVoiceSpeech,
   private val queue: HeavyWorkQueue,
   private val memoryLow: () -> Boolean,
@@ -41,14 +44,16 @@ class VoiceRoutingSynth(
     voice: NarrationVoice,
     speed: Float,
   ): List<PcmAudio> {
-    val extra =
-      withContext(dispatcher) { port { extraVoice(voice.packId, language) } }
-        ?: return catalog.synthesize(text, language, voice, speed)
+    val extra = withContext(dispatcher) { port { extraVoice(voice.packId, language) } }
+    if (extra == null) {
+      val pack = voice.packId ?: withContext(dispatcher) { port { defaultPack(language) } }
+      return catalog.synthesize(text, language, voice, NarrationPace.engineSpeed(pack, speed))
+    }
     val pcm =
       queue.run(HeavyWorkQueue.PRIORITY_NARRATION) {
         port {
           if (memoryLow()) releaseOcr()
-          speech.speak(extra, text, speed)
+          speech.speak(extra, text, NarrationPace.engineSpeed(extra.packId, speed))
         }
       }
     if (pcm.pcmSamples.isEmpty()) return emptyList()
