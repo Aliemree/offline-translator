@@ -61,6 +61,17 @@ Osmanlıca ve İbranice her yönüyle eksiksiz geliştirilecek. Sıra: araştır
   - İbranice OCR kalitesi artırılmalı.
   - İbranice sesli okuma (TTS) eklenmeli.
   - Gerçek kitapla uçtan uca tur yapılmalı.
+- [ ] Lens düğmesi:
+  - Ana ekranda kamera çevirisi için ayrı ve belirgin bir düğme olacak.
+  - Düğme bugün Çevir sekmesindeki Kamera simgesinin arkasındaki canlı kamera ekranını açar.
+  - Ekranda gerçek kamerayla Türkçe katman, Dondur ve çevir ile kopyala/dinle çalışmalı.
+- [ ] İsteğe bağlı çevrimiçi OCR (Gemini), Türkçe el yazısı ve belge taraması için:
+  - Varsayılan kapalıdır.
+  - Yalnız kullanıcının kendi Gemini API anahtarıyla çalışır. Anahtar Ayarlar'dan girilir ve şifreli saklanır. Anahtar uygulamaya ya da depoya gömülmez.
+  - Her kullanımdan önce açık bir rıza gerekir. Rıza ekranında görüntünün Google'a gideceği yazılı olur.
+  - İnternet yoksa, rıza verilmemişse ya da anahtar girilmemişse çevrimdışı OCR kullanılır.
+  - Ücretli hizmet zorunlu değildir.
+  - Çevrimiçi sonucun çevrimdışı sonuçla ölçülerek karşılaştırılması gerekir (CER).
 - [ ] Bekleyen kararlar:
   - Çeviri modeli: şimdiki model mi, büyük "yüksek kalite" model mi, yoksa damıtma mı? Ölçümler: `~/OkumaHane-ekranlar/ceviri-kalitesi/OZET.md`.
   - El yazısı tanıma iyileştirmesi.
