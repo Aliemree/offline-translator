@@ -325,6 +325,7 @@ jobs:
         python -m pytest tools/ota/train -q
         python -m pytest tools/tts/antalia -q
         python -m pytest tools/tts/ema -q
+        python -m pytest tools/tts/supertonic -q
 
     - name: Download and verify Arabic recognition models
       run: |

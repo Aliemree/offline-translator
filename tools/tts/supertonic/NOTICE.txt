@@ -1,0 +1,22 @@
+Supertonic 3
+Copyright (c) 2026 Supertone Inc.
+
+The model (the ONNX graphs onnx/duration_predictor.onnx, text_encoder.onnx, vector_estimator.onnx
+and vocoder.onnx, with tts.json, unicode_indexer.json and the preset voice styles M1.json and
+F1.json, https://huggingface.co/Supertone/supertonic-3, revision
+3cadd1ee6394adea1bd021217a0e650ede09a323) is licensed under the BigScience Open RAIL-M License
+(see LICENSE). The sample code (https://github.com/supertone-inc/supertonic) is MIT-licensed.
+
+USE RESTRICTIONS. The model and every derivative of it, including the files of this pack, are
+subject to paragraph 5 and Attachment A of the LICENSE. Whoever uses this voice must comply with
+them; among others, it must not be used to impersonate anyone without their consent, to deceive or
+to harm, and audio made with it must not be passed on without stating clearly that it is
+machine-generated. The voice is machine-generated; it is not a real person's voice.
+
+Changes made by the OkumaHane project (modified files, paragraph 4(c) of the LICENSE): the four
+ONNX graphs were converted to MNN with MNN 3.6.2 (mnnconvert). duration_predictor.mnn keeps fp32
+weights; text_encoder.mnn and vocoder.mnn store their weights as fp16; vector_estimator.mnn stores
+its weights as 8-bit integers (HQQ, blocks of 64). The weights were not retrained or changed
+otherwise. tts.json, unicode_indexer.json, M1.json and F1.json are unchanged. The text
+preprocessing, chunking and sampling loop of the official helper are reimplemented in the app's
+Rust code (app/src/main/bindings/src/supertonic/).

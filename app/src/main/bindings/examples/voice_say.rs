@@ -1,6 +1,6 @@
 //! Speaks each line of a text file with an extra voice and writes one 16-bit WAV per line.
 //!
-//! Usage: voice_say <antalia|ema> <model dir> <lines file> <output prefix> [speed]
+//! Usage: voice_say <antalia|ema|supertonic:VOICE> <model dir> <lines file> <output prefix> [speed]
 //! Writes `<output prefix>-<n>.wav` and prints the audio length and the synthesis time.
 
 use std::io::Write;
@@ -8,6 +8,7 @@ use std::time::Instant;
 
 use bindings::antalia::antalia_synthesize;
 use bindings::ema::ema_synthesize;
+use bindings::supertonic::supertonic_synthesize;
 
 fn write_wav(path: &str, rate: u32, pcm_le: &[u8]) -> std::io::Result<()> {
     let mut f = std::io::BufWriter::new(std::fs::File::create(path)?);
@@ -30,9 +31,10 @@ fn write_wav(path: &str, rate: u32, pcm_le: &[u8]) -> std::io::Result<()> {
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
-    if args.len() < 5 || !matches!(args[1].as_str(), "antalia" | "ema") {
+    let supertonic = args.get(1).and_then(|a| a.strip_prefix("supertonic:"));
+    if args.len() < 5 || !(matches!(args[1].as_str(), "antalia" | "ema") || supertonic.is_some()) {
         eprintln!(
-            "usage: voice_say <antalia|ema> <model dir> <lines file> <output prefix> [speed]"
+            "usage: voice_say <antalia|ema|supertonic:VOICE> <model dir> <lines file> <output prefix> [speed]"
         );
         std::process::exit(2);
     }
@@ -40,7 +42,12 @@ fn main() {
     let text = std::fs::read_to_string(&args[3]).expect("lines file");
     for (n, line) in text.lines().filter(|l| !l.trim().is_empty()).enumerate() {
         let started = Instant::now();
-        let (rate, pcm) = if args[1] == "antalia" {
+        let (rate, pcm) = if let Some(voice) = supertonic {
+            let s =
+                supertonic_synthesize(args[2].clone(), voice.to_string(), line.to_string(), speed)
+                    .expect("synthesis");
+            (s.sample_rate, s.pcm_le)
+        } else if args[1] == "antalia" {
             let s =
                 antalia_synthesize(args[2].clone(), line.to_string(), speed).expect("synthesis");
             (s.sample_rate, s.pcm_le)

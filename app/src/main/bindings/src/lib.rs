@@ -25,6 +25,8 @@ pub mod pdf_unlock;
 #[cfg(feature = "scan")]
 pub mod scan;
 pub mod selection;
+#[cfg(feature = "tts")]
+pub mod supertonic;
 pub mod transliterate;
 pub mod uniffi_catalog;
 
