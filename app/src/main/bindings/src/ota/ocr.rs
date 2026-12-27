@@ -17,10 +17,9 @@ use translator::PpocrScript;
 use translator::doc_align::{DocumentPoint, DocumentQuad};
 use translator::ocr::DetectedTextBox;
 use translator::{OrientedRect, Rect};
-use translator_ocr::ppocr::{
-    DewarpedStrip, PpocrEngine, PpocrProfile, PpocrRecognizerSpec, StripChar,
-};
+use translator_ocr::ppocr::{DewarpedStrip, PpocrEngine, PpocrRecognizerSpec, StripChar};
 
+use crate::book_ocr::detect_page_boxes;
 use crate::scan::handwriting::{HandwritingOptions, ink_mask, merge_and_split_lines};
 use crate::scan::pdf_writer::decode_processed;
 use crate::scan::{
@@ -93,6 +92,18 @@ static RELEASES: AtomicU64 = AtomicU64::new(0);
 /// `release_engine` does not take it.
 static LOADING: Mutex<()> = Mutex::new(());
 
+/// [`release_engine`] when the strip path's or the Kraken path's engine is
+/// cached; nothing otherwise, so a load in progress is not kept from caching.
+pub(crate) fn release_loaded_engines() {
+    let loaded = OTA_ENGINE
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .is_some();
+    if loaded || super::kraken::engine_loaded() {
+        release_engine();
+    }
+}
+
 /// Drops the cached engines of the strip path and the Kraken path so their
 /// models leave memory. It does not wait for a model load in progress.
 pub(crate) fn release_engine() {
@@ -162,9 +173,7 @@ pub fn recognize_ottoman_page_with_gaps(
         other => DynamicImage::ImageRgb8(other.into_rgb8()),
     };
     cancel.check()?;
-    let boxes = engine
-        .detect_only_image(&image, PpocrProfile::Still)
-        .map_err(|_| engine_failed())?;
+    let boxes = detect_page_boxes(&engine, &image).map_err(|_| engine_failed())?;
     cancel.check()?;
     let gray = image.to_luma8();
     let lines = line_boxes(&boxes, &gray);
@@ -230,8 +239,10 @@ fn ota_engine(models: &OtaOcrModels, cancel: &CancelToken) -> Result<Arc<PpocrEn
     }
     cancel.check()?;
     // The Kraken engine leaves memory before this one loads, as the strip engine does before the
-    // Kraken engine loads, so the two engines' models are never resident together.
+    // Kraken engine loads, so the two engines' models are never resident together; so do the
+    // book OCR engines.
     super::kraken::release_engine();
+    crate::book_ocr::release_page_engines();
     let releases = RELEASES.load(Ordering::SeqCst);
     let threads = translator::cpu::read_cpu_topology()
         .map(|t| t.performance_cores())
@@ -1378,6 +1389,7 @@ pub(crate) fn line_boxes(boxes: &[DetectedTextBox], gray: &GrayImage) -> Vec<Det
 #[cfg(test)]
 mod tests {
     use super::*;
+    use translator_ocr::ppocr::PpocrProfile;
 
     /// Visual firings of `visual` (left to right) evenly spaced from 0.05
     /// with `step`, all with `score`.

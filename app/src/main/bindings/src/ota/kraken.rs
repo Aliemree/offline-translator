@@ -59,13 +59,14 @@ use mnn_sys::{
 };
 use translator::OrientedRect;
 use translator::ocr::DetectedTextBox;
-use translator_ocr::ppocr::{PpocrEngine, PpocrProfile, StripChar};
+use translator_ocr::ppocr::{PpocrEngine, StripChar};
 
 use super::deskew::{Level, MAX_LEAN, MIN_LEAN, page_lean};
 use super::ocr::{
     LEVEL_OPTIONS, OtaOcrModels, StripChunk, StripGeometry, ink_band, line_boxes, line_confidence,
     strip_chunks, words_rtl,
 };
+use crate::book_ocr::detect_page_boxes;
 use crate::scan::pdf_writer::decode_processed;
 use crate::scan::{
     CancelToken, RecognizedLine, RecognizedPage, RecognizedWord, ScanError, TextDirection,
@@ -111,6 +112,14 @@ struct KrakenEngine {
 static KRAKEN_ENGINE: Mutex<Option<(OtaOcrModels, Arc<KrakenEngine>)>> = Mutex::new(None);
 static RELEASES: AtomicU64 = AtomicU64::new(0);
 static LOADING: Mutex<()> = Mutex::new(());
+
+/// Whether an engine is cached.
+pub(crate) fn engine_loaded() -> bool {
+    KRAKEN_ENGINE
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .is_some()
+}
 
 /// Drops the cached engine so its models leave memory. It does not wait for
 /// a model load in progress.
@@ -770,10 +779,7 @@ fn read_page_kraken(
         other => DynamicImage::ImageRgb8(other.into_rgb8()),
     };
     cancel.check()?;
-    let boxes = engine
-        .detector
-        .detect_only_image(&image, PpocrProfile::Still)
-        .map_err(|_| engine_failed())?;
+    let boxes = detect_page_boxes(&engine.detector, &image).map_err(|_| engine_failed())?;
     cancel.check()?;
     let gray = luma_rounded(&image);
     drop(image);
@@ -895,8 +901,10 @@ fn kraken_engine(
     }
     cancel.check()?;
     // The strip path's engine (a weak page's fallback) leaves memory before
-    // this one loads, so the two engines' models are never resident together.
+    // this one loads, so the two engines' models are never resident together;
+    // so do the book OCR engines.
     super::ocr::release_engine();
+    crate::book_ocr::release_page_engines();
     let releases = RELEASES.load(Ordering::SeqCst);
     let cannot_load = || ScanError::Model {
         reason: "OCR model cannot be loaded".to_string(),

@@ -13,7 +13,9 @@ use translator::ocr::{DetectedTextBox, RecognizedTextLine};
 use translator::ocr_runtime::{recognizer_script_for_language, route_ppocr_predictions};
 use translator::{LanguageCode, PpocrScript};
 use translator_ocr::engine::OcrEngine;
-use translator_ocr::ppocr::{PpocrEngine, PpocrProfile, PpocrRecognizerSpec, PpocrScriptClass};
+use translator_ocr::ppocr::{
+    PpocrEngine, PpocrProfile, PpocrRecognizerSpec, PpocrScriptClass, PpocrScriptPrediction,
+};
 
 use crate::uniffi_catalog::{CatalogError, CatalogHandle};
 
@@ -46,6 +48,100 @@ static LATIN_V5_ENGINE: Mutex<Option<(LatinV5Models, Arc<PpocrEngine>)>> = Mutex
 /// Catalog-driven engine; it keeps the last loaded engine warm and reloads
 /// only when the installed OCR packs change.
 static CATALOG_ENGINE: Mutex<Option<OcrEngine>> = Mutex::new(None);
+
+/// Largest image area, in pixels, the text detector is run on.
+///
+/// The detector's working memory grows with the area it reads (about 110
+/// bytes per pixel: a 1927 × 2601 newspaper page took 550 MB), and the engine
+/// keeps that memory while it stays loaded. A larger page is detected on a
+/// copy scaled down to this area and its boxes are scaled back, so
+/// recognition still reads every line from the full-resolution page.
+/// Measured on the Mac host with the app's models: word F1 on seven digital
+/// pages rendered at 200 dpi 0.9753 at full size, 0.9756 at this bound; the
+/// Kraken path's CER on the 30 S3 pages 0.0556 at full size, 0.0544 here,
+/// with the peak resident memory of that run 757 MB → 443 MB. A book page
+/// drawn for the Ottoman recognizer at 150 dpi (6 × 9 in, 1.2 MP) is
+/// detected at its own size.
+pub(crate) const DETECTOR_MAX_PIXELS: u64 = 1225 * 1225;
+
+/// The size the detector reads a `width` × `height` image at: the image's own
+/// size when its area is at most `max_pixels`, otherwise the same aspect
+/// scaled down so the area is at most `max_pixels`.
+pub(crate) fn detector_size(width: u32, height: u32, max_pixels: u64) -> (u32, u32) {
+    let area = u64::from(width) * u64::from(height);
+    if area <= max_pixels {
+        return (width, height);
+    }
+    let scale = (max_pixels as f64 / area as f64).sqrt();
+    // Flooring keeps the area at or below the bound; a side never drops to 0.
+    let w = ((f64::from(width) * scale).floor() as u32).max(1);
+    let h = ((f64::from(height) * scale).floor() as u32).max(1);
+    (w, h)
+}
+
+/// Detects the text boxes of `image` with `engine`, in `image`'s pixel
+/// coordinates, running the detector on at most [`DETECTOR_MAX_PIXELS`].
+pub(crate) fn detect_page_boxes(
+    engine: &PpocrEngine,
+    image: &DynamicImage,
+) -> Result<Vec<DetectedTextBox>, translator::api::TranslatorError> {
+    detect_boxes_within(engine, image, DETECTOR_MAX_PIXELS)
+}
+
+/// [`detect_page_boxes`] with the detector reading at most `max_pixels`.
+pub(crate) fn detect_boxes_within(
+    engine: &PpocrEngine,
+    image: &DynamicImage,
+    max_pixels: u64,
+) -> Result<Vec<DetectedTextBox>, translator::api::TranslatorError> {
+    let (width, height) = (image.width(), image.height());
+    let (det_w, det_h) = detector_size(width, height, max_pixels);
+    if (det_w, det_h) == (width, height) {
+        return engine.detect_only_image(image, PpocrProfile::Still);
+    }
+    let small = image.resize_exact(det_w, det_h, image::imageops::FilterType::Triangle);
+    let boxes = engine.detect_only_image(&small, PpocrProfile::Still)?;
+    drop(small);
+    let (sx, sy) = (width as f32 / det_w as f32, height as f32 / det_h as f32);
+    Ok(boxes
+        .iter()
+        .map(|b| to_full_size(b.scaled_xy(sx, sy), width, height))
+        .collect())
+}
+
+/// Strips the script classifier reads in one batch.
+///
+/// The classifier reads every strip it is given in one batch, and the batch's
+/// working memory grows with the strip count (measured on the Mac host: the
+/// 165 strips of a newspaper spread took 137 MB). Each strip is labelled on
+/// its own, so batches of this size give the same labels.
+pub(crate) const CLASSIFIER_BATCH: usize = 16;
+
+/// The script prediction of each of `boxes` (1:1), read in batches of
+/// [`CLASSIFIER_BATCH`] strips.
+pub(crate) fn classify_page_boxes(
+    engine: &PpocrEngine,
+    image: &DynamicImage,
+    boxes: &[DetectedTextBox],
+) -> Result<Vec<Option<PpocrScriptPrediction>>, translator::api::TranslatorError> {
+    let mut predictions = Vec::with_capacity(boxes.len());
+    for batch in boxes.chunks(CLASSIFIER_BATCH) {
+        predictions.extend(engine.classify_text_boxes_image(image, batch, None)?);
+    }
+    Ok(predictions)
+}
+
+/// Keeps a scaled box's pixel rectangle inside the `width` × `height` image
+/// and at least one pixel wide and high.
+fn to_full_size(mut b: DetectedTextBox, width: u32, height: u32) -> DetectedTextBox {
+    let right = b.rect.right.clamp(1, width.max(1));
+    let bottom = b.rect.bottom.clamp(1, height.max(1));
+    b.rect.left = b.rect.left.min(right - 1);
+    b.rect.top = b.rect.top.min(bottom - 1);
+    b.rect.right = right;
+    b.rect.bottom = bottom;
+    b
+}
 
 /// Runs detection and recognition on one page bitmap.
 ///
@@ -144,11 +240,15 @@ fn recognize_engine_lines(
             Ok(())
         }
     };
+    // An Ottoman engine still loaded from an earlier page leaves memory first,
+    // so the two engines' working memory is never resident together.
+    #[cfg(feature = "ota")]
+    crate::ota::ocr::release_loaded_engines();
     let threads = catalog.session().cpu_topology().performance_cores();
     match latin_v5 {
         Some(models) => {
             let latin = latin_v5_engine(models, threads)?;
-            let boxes = latin.detect_only_image(image, PpocrProfile::Still)?;
+            let boxes = detect_page_boxes(&latin, image)?;
             check()?;
             // A given language is a Latin one: the Latin v5 files are passed only for the
             // quality pack's languages. Without one the page may hold other scripts, which the
@@ -170,7 +270,7 @@ fn recognize_engine_lines(
         None => {
             let snapshot = catalog.snapshot();
             let engine = catalog_engine(catalog, threads)?;
-            let boxes = engine.detect_only_image(image, PpocrProfile::Still)?;
+            let boxes = detect_page_boxes(&engine, image)?;
             check()?;
             let scripts = match language_code {
                 Some(code) => {
@@ -179,7 +279,7 @@ fn recognize_engine_lines(
                     vec![script; boxes.len()]
                 }
                 None => {
-                    let predictions = engine.classify_text_boxes_image(image, &boxes, None)?;
+                    let predictions = classify_page_boxes(&engine, image, &boxes)?;
                     match route_ppocr_predictions(&engine, &predictions, &boxes) {
                         Ok(scripts) => scripts,
                         // The script classifier can leave every strip of a clean printed page
@@ -235,7 +335,7 @@ fn latin_v5_page_routes(
     boxes: &[DetectedTextBox],
 ) -> Vec<Option<PpocrScript>> {
     let all_latin = || vec![Some(PpocrScript::Latin); boxes.len()];
-    let Ok(predictions) = catalog_engine.classify_text_boxes_image(image, boxes, None) else {
+    let Ok(predictions) = classify_page_boxes(catalog_engine, image, boxes) else {
         return all_latin();
     };
     let classes: Vec<Option<PpocrScriptClass>> =
@@ -477,14 +577,22 @@ fn unclassified_page_script(installed: &[PpocrScript]) -> Option<PpocrScript> {
 /// own reference to the engine and finishes normally.
 #[uniffi::export]
 pub fn release_book_ocr_cache() {
+    release_page_engines();
+    #[cfg(feature = "ota")]
+    crate::ota::ocr::release_engine();
+}
+
+/// Drops the cached engines of this module (the catalog engine and the Latin
+/// v5 engine). The Ottoman engines call it before they load, so a page read
+/// by an Ottoman engine never has this module's engines and their working
+/// memory resident beside it. A call already running keeps its own reference.
+pub(crate) fn release_page_engines() {
     *LATIN_V5_ENGINE
         .lock()
         .unwrap_or_else(PoisonError::into_inner) = None;
     *CATALOG_ENGINE
         .lock()
         .unwrap_or_else(PoisonError::into_inner) = None;
-    #[cfg(feature = "ota")]
-    crate::ota::ocr::release_engine();
 }
 
 pub(crate) fn latin_v5_engine(
@@ -568,6 +676,70 @@ mod tests {
     use super::*;
     use crate::book_translate::test_support::{catalog_handle, empty_base_dir};
     use translator::{OrientedRect, Rect};
+
+    #[test]
+    fn detector_reads_at_most_the_pixel_bound() {
+        // Rendered page sizes the app sends: the Takvîm-i Vekâyi newspaper
+        // page and spread, a scanned A4 page at the 2600 px edge, a square page.
+        for (w, h) in [
+            (1927, 2601),
+            (2600, 1786),
+            (1560, 2600),
+            (2600, 2600),
+            (2600, 1),
+        ] {
+            let (dw, dh) = detector_size(w, h, DETECTOR_MAX_PIXELS);
+            assert!(
+                u64::from(dw) * u64::from(dh) <= DETECTOR_MAX_PIXELS,
+                "{w}x{h} -> {dw}x{dh}"
+            );
+            assert!(dw >= 1 && dh >= 1 && dw <= w && dh <= h);
+            let (aspect, scaled) = (w as f32 / h as f32, dw as f32 / dh as f32);
+            assert!(
+                dh == 1 || (aspect - scaled).abs() / aspect < 0.01,
+                "{w}x{h} -> {dw}x{dh}"
+            );
+        }
+        // Scaling down keeps nearly all of the bound, not a coarse fraction of it.
+        let (dw, dh) = detector_size(2600, 2600, DETECTOR_MAX_PIXELS);
+        assert!(u64::from(dw) * u64::from(dh) > DETECTOR_MAX_PIXELS * 99 / 100);
+    }
+
+    #[test]
+    fn detector_keeps_small_pages_at_their_own_size() {
+        // A 6 x 9 in page drawn at 150 dpi for the Ottoman recognizer, and the bound itself.
+        assert_eq!(detector_size(900, 1350, DETECTOR_MAX_PIXELS), (900, 1350));
+        assert_eq!(detector_size(1225, 1225, DETECTOR_MAX_PIXELS), (1225, 1225));
+        assert_eq!(detector_size(1226, 1225, DETECTOR_MAX_PIXELS), (1225, 1224));
+    }
+
+    #[test]
+    fn scaled_box_stays_inside_the_page() {
+        let rect = Rect {
+            left: 1040,
+            top: 1400,
+            right: 1054,
+            bottom: 1423,
+        };
+        let detected = DetectedTextBox {
+            rect,
+            oriented_box: OrientedRect::axis_aligned(rect),
+            tight_box: OrientedRect::axis_aligned(rect),
+            contour: Vec::new(),
+            score: 0.9,
+        };
+        let (w, h) = (1927, 2601);
+        let (dw, dh) = detector_size(w, h, DETECTOR_MAX_PIXELS);
+        // The box touches the detector image's right and bottom edges.
+        assert_eq!((dw, dh), (1054, 1423));
+        let full = to_full_size(
+            detected.scaled_xy(w as f32 / dw as f32, h as f32 / dh as f32),
+            w,
+            h,
+        );
+        assert!(full.rect.right <= w && full.rect.bottom <= h);
+        assert!(full.rect.left < full.rect.right && full.rect.top < full.rect.bottom);
+    }
 
     fn line(text: &str, left: u32, top: u32, confidence: f32) -> RecognizedTextLine {
         let rect = Rect {
