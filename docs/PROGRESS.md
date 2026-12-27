@@ -1373,3 +1373,13 @@ O4 ölçümü (Mac, `ota_eval --mode ocr --engine arabic-v5`; S3'ün 30 GT sayfa
 - Yayımlanmayan: `ota_lex_v1` (Osmanlıca sözlük paketi) kapılardan geçmediği için.
 - CI 52116938395 (f57da890): 7/7 yeşil.
 - Bekleyen tek madde: gerçek Galaxy Tab A9'da dinleme, bellek ve pil testi.
+
+## 2026-12-27 — Supertonic 3 ek sesleri (erkek ve kadın)
+- Kod: `bindings::supertonic` (MNN, helper.py ile aynı ön işleme, 8 adım), `ExtraVoices.SUPERTONIC_MALE`/`SUPERTONIC_FEMALE` tek pakette, ses seçicide "Bu ses makine tarafından üretilmiştir" notu, lisans ekranında OpenRAIL-M kısıtları Türkçe, `pack_digests.json` girdisi, `NarrationPace` 1,07. Yayın kapalı (`RELEASED_FILES` dışında).
+- Paket: `~/OkumaHane-release/voices-tr-v2/supertonic_tr_v1.zip` 136 991 133 B, SHA-256 `85f58b542dfaad494758a441045638908e9056a441bfc7d261fda703f26a6298`, LICENSE (OpenRAIL-M) + NOTICE + manifest. Üretim: `tools/tts/supertonic/convert.sh`, `make_supertonic_pack.py` (pytest 3/3).
+- Kalite (Mac, 6 cümle): seçilen karışık hassasiyet fp32 ile aynı (Whisper 1/78, perde aralığı ve gürültü tabanı eşit); tümü int8 düz ve hışırtılı çıktı. Örnekler `~/OkumaHane-ekranlar/ses-karsilastirma/supertonic-{M1,F1}-uygulama-{1..6,hepsi}.wav`.
+- Testler: birim 2 583 / 0 kırmızı / 1 atlandı; ktlint, detekt, `lintFullDebug -PlintNewApiOnly` geçti; Rust 552/0 (32 atlandı) + pakete karşı yok sayılan test 1/1; clippy `-D warnings`, rustfmt temiz. Emülatör 5558: `ExtraVoiceInstrumentedTest` yükleme/hız/bellek 3/3 ve vurgu eşzamanı 4/4 (Supertonic erkek/kadın, EMA, Antalia; 10/10 cümle, sapma yoklama aralığı içinde). Not: EMA vurgu testi önceden Antalia sesini seçiyordu; artık test ettiği sesi seçer.
+- Ölçüm (emülatör t15, 3 GB): yükleme ~0,3–0,4 sn, ilk ses 0,56–0,68 sn, RTF 0,093, test PSS +386/+403 MB; uygulamada anlatım sırasında yerel yığın 657 MB, PSS ~825 MB; duraklatmadan 90 sn sonra 61 MB. 4 GB bütçesine (~930 MB) Türkçe kitapta sığar, çeviriyle sınırda.
+- Gerçek kullanıcı turu: `~/OkumaHane-ekranlar/ses-karsilastirma/supertonic-tur/` 01–14 (seçim, makine üretimi notu, Dinle, Aşk-ı Memnu okuma vurgusu, kaldırınca DFKI'ye dönüş, lisans ekranı). Cihazda sentezlenmiş örnek `supertonic-cihaz-ornek.wav` (47,8 sn, 121 kelime/dk, Whisper dökümü metne uygun).
+- `libbindings.so` strip edilmiş 34 787 224 B (önceki ölçümden +74 944 B).
+- Bekleyen: `voices-tr-v2` yüklemesi (kullanıcı onayı), Tab A9'da dinleme, RTF ve bellek.
