@@ -105,6 +105,9 @@
 //! so no number leaves without its provenance. `set` is the set folder's
 //! name (after resolving `.` and `..`), or `unknown` when it has none.
 
+// The report is one json! literal with more keys than the default macro depth allows.
+#![recursion_limit = "256"]
+
 //
 // `--mode translit --lex DIR --set FILE.tsv` reads a word list with columns
 // `arabic` and `latin` (header line first; S5a) through `OtaEngine` and
@@ -1266,13 +1269,16 @@ fn run(args: &Args) -> Result<Value, String> {
         "words": flagged_words.len(),
         "gt_words": gt_words,
         "missing_word_rate": finite_or_null(if gt_words == 0 { f64::NAN } else { missing as f64 / gt_words as f64 }),
+        "missing_word_rate_reason": if gt_words == 0 { json!("no word in the ground truth") } else { Value::Null },
         "fallback_pages": fallback_pages,
         "scan": if args.scan { json!({ "photos": items.len(), "whole_frame_quads": scan_fallback_quads }) } else { Value::Null },
+        "scan_reason": if args.scan { Value::Null } else { json!("--scan not given") },
         "tune": tune,
         "tune_reason": tune_reason,
         "ms_per_page": finite_or_null(mean(&times)),
         "load_ms": load_ms,
         "peak_rss_mb": peak_rss_mb().map(finite_or_null).unwrap_or(Value::Null),
+        "peak_rss_mb_reason": if peak_rss_mb().is_some() { Value::Null } else { json!("peak memory is read on Linux and macOS only") },
         "per_work": per_work,
         "per_item": per_item,
     }))
@@ -1744,6 +1750,7 @@ fn run_e2e(args: &Args) -> Result<Value, String> {
         "quote_lines": quote_lines,
         "ms_per_page": finite_or_null(mean(&times)),
         "peak_rss_mb": peak_rss_mb().map(finite_or_null).unwrap_or(Value::Null),
+        "peak_rss_mb_reason": if peak_rss_mb().is_some() { Value::Null } else { json!("peak memory is read on Linux and macOS only") },
         "per_item": per_item,
     }))
 }
