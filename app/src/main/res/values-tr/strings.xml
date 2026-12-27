@@ -79,7 +79,7 @@
     <string name="settings_translit_output">Çevrilen metin için harf çevirisini göster</string>
     <string name="settings_translit_input">Özgün metin için harf çevirisini göster</string>
     <string name="settings_translit_japanese_spaces">Japonca harf çevirisine boşluk ekle</string>
-    <string name="settings_translit_arabic_turkish">Arap harflerini Türk alfabesiyle yaz (ş, ğ, c, "el-")</string>
+    <string name="settings_translit_arabic_turkish">Arap harflerini Türk alfabesiyle yaz (ş, ğ, c, el-)</string>
     <string name="settings_translate_pdf_images">PDF\'lerdeki görselleri çevir</string>
     <string name="settings_camera_live_default">Varsayılan olarak kamerayı canlı çevir</string>
     <string name="settings_register_browser">Tarayıcı olarak kaydet</string>
