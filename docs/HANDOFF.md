@@ -1,8 +1,16 @@
 # Devir notu (handoff) — OkumaHane
 
-Son güncelleme: 2026-12-26 (Task 21). Bu dosya bağlam sıkıştırması veya yeni oturum sonrası işin kaldığı yerden sürmesi içindir. Önce bunu, sonra `docs/PROGRESS.md` ve `docs/DECISIONS.md`'yi oku.
+Son güncelleme: 2026-12-27 (tur 2 düzeltmeleri, push 5). Bu dosya bağlam sıkıştırması veya yeni oturum sonrası işin kaldığı yerden sürmesi içindir. Önce bunu, sonra `docs/PROGRESS.md` ve `docs/DECISIONS.md`'yi oku.
 
-## SON DÜZELTMELER — 2026-12-26 (push yok; EN GÜNCEL)
+## SON DURUM — 2026-12-27 (EN GÜNCEL; önce bunu oku)
+- Push 5: `81dd3424..42a3bce4` develop; CI 52049235806. Push 4 (52039601764) sonucu: emülatör testleri ve release derlemeleri yeşil; kırmızılar giderildi (UnicodeScripts Unicode 15 Arapça aralıkları, ota_eval `*_reason` alanları). `htr-smoke` zaman aşımı ağdan: git alt modül indirmesi 55 dk sürdü; kod hatası değil.
+- Tur 2 (400 satır, `~/OkumaHane-ekranlar/tur-2/`): kritik + önemli bulgular kapandı ya da DECISIONS'ta kabul edilen sınır. Denetim: `OZET-duzeltme.md`; sonradan kapanan kanıtlar `duzeltme-kanit.md`, bellek `duzeltme-bellek.md`, ses silme onayı `duzeltme-ses-sil/`.
+- Bellek (55abf7c3): algılayıcı en çok 1225×1225 px okur, sınıflandırıcı 16 şeritlik gruplar, kitap ve Osmanlıca OCR motorları birlikte tutulmaz. Takvîm tepe PSS 1296 → ~516 MB; anlatım sınırlı, sızıntı yok.
+- Açık: B-G4-12 (Türkçe ı/i onarımı) Türkçe kelime listesi paketi yayınlanınca çalışır (`TurkishWordListPack.RELEASED = false`). Yayın kullanıcı onayı ister.
+- Sonraki adımlar: (1) CI tam yeşil; kırmızı varsa kök nedenle düzelt, tekrar push. (2) tabA9 (5554): CI imzalı release APK'yı `install -r` ile kur (kaldırma yok); v2 kitaplığın v4'e geçişte korunduğunu ve kritik akışları kontrol et. (3) Kullanıcıya tek mesaj: GitHub Release yüklemeleri (ota_rec_kraken_v1.zip, Türkçe kelime listesi; sözlük paketi kapıdan geçmediği için önerilmez) dosya adı, boyut, SHA-256, kaynak ve lisansla; kişisel test PDF'lerinin geri konması. (4) Ek Türkçe sesler en son (kullanıcı dinler).
+- Yük kuralı: en çok 2 ajan + 2 emülatör; worktree ve yeni cargo target yok; diski 15 GB üstünde tut.
+
+## SON DÜZELTMELER — 2026-12-26
 - Sözlük isabeti kapıya bağlandı, yer tutucu dil değişimini izler, tanıyıcı silme metni düzeldi, kitapta arama klavyeyi kapatır ve yatay tablette 3 sonuç gösterir, okuma düzeltme sayfasında Kaydet klavyenin üstüne kayar. Birim 2 448/0; 5558 `ReaderToolsTest` 7/7, `library.ottoman` 48/48. Ayrıntı PROGRESS "Kilometre taşı öncesi son düzeltmeler".
 - Sonraki adım: tek push (`git push origin develop`) ve CI; Tab A9 listeleri bekliyor.
 
