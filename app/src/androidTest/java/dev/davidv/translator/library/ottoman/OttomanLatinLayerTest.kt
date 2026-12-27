@@ -284,11 +284,14 @@ class OttomanLatinLayerTest {
 
     rule.waitForIdle()
     assertEquals(listOf(listOf<Any>(id(), 1, "kütüb", true)), saved)
+    // The second tap lands on the text only once the first sheet has closed.
+    rule.waitUntil(SHEET_TIMEOUT_MS) { rule.onAllNodesWithTag("ota-fix-sheet").fetchSemanticsNodes().isEmpty() }
 
     correctLatin(10)
+    rule.onNodeWithTag("ota-fix-sheet").assertIsDisplayed()
     rule.onNodeWithTag("ota-fix-field").performTextReplacement("güzeldir")
     rule.onNodeWithTag("ota-fix-save").performScrollTo().performClick()
-    rule.waitForIdle()
+    rule.waitUntil(SHEET_TIMEOUT_MS) { saved.size == 2 }
     assertEquals(listOf<Any>(id(), 2, "güzeldir", false), saved.last())
   }
 
@@ -414,6 +417,7 @@ class OttomanLatinLayerTest {
 
   private companion object {
     const val SWITCH_LIMIT_MS = 100L
+    const val SHEET_TIMEOUT_MS = 5_000L
 
     /** The Android emulator (ranchu/goldfish kernels, generic SDK builds). */
     fun onEmulator(): Boolean =
