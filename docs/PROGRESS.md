@@ -1333,3 +1333,10 @@ O4 ölçümü (Mac, `ota_eval --mode ocr --engine arabic-v5`; S3'ün 30 GT sayfa
 - Emülatörde gerçek indirmeyle kapandı: B-G1-07 (temiz ikinci kullanıcıda ilk açılış), G2-B02, G2-B03, G5-B07/G2-B13, G3-18 (uiautomator + TalkBack), B-G4-09 (Mecelle s. 45). Ayrıntı `~/OkumaHane-ekranlar/tur-2/duzeltme-kanit.md`, kanıt `tur-2/duzeltme-kanit/`.
 - Açık: B-G4-12 cihazda doğrulanamadı; Türkçe kelime listesi paketi yayınlanmadı (`RELEASED = false`, sürüm adresi 404).
 - Testler: `library.scan.*` 536 test 0 kırmızı; ktlint, detekt, detektHardcodedStrings geçti.
+
+## 2026-12-27 — Tepe bellek düzeltmesi B-G4-06 / G2-B21 (Mac Rust + emülatör 5556 t16 3 GB, 1340×800; cihaz değil; Tab A9 bekliyor; push yok)
+- Kök neden ve karar: DECISIONS 2026-12-27 "Tepe bellek". Commit 55abf7c3 (Rust `book_ocr.rs`, `ota/kraken.rs`, `ota/ocr.rs`).
+- Ölçüm (`dumpsys meminfo` TOTAL PSS, ~0,6 sn örnek): Takvîm taze açılış 1296 → 514–518 MB; Osmanlıca okuma 740 → 533 MB; Pinocchio taranmış kitap ≥781 → 567 MB. Anlatım 12 dk: ~1 MB/dk artış, duraklatınca motorlar bırakılır, PSS 222 MB; sızıntı yok.
+- Kalite (Mac, uygulamanın modelleri): 200 dpi yedi dijital sayfa kelime F1 0,9753 → 0,9756; S3 Kraken CER 0,0556 → 0,0544.
+- Testler: Rust `book_ocr` + `ota::` 246/0 (3 yeni sınır testi), clippy -D warnings, rustfmt; ktlint, detekt, `lintFullDebug -PlintNewApiOnly` geçti; `library.memory/text/ottoman` birim 565/0.
+- Kanıt: `~/OkumaHane-ekranlar/tur-2/duzeltme-bellek/` ve `duzeltme-bellek.md`.
