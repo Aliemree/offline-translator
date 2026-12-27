@@ -2,6 +2,11 @@
   "version": 1,
   "files": [
     {
+      "url": "https://github.com/Aliemree/offline-translator/releases/download/ota-rec-kraken-v1/ota_rec_kraken_v1.zip",
+      "sizeBytes": 3923757,
+      "sha256": "0229f61b470f8b325d924dfb445d9f51d8b6723d06f23590523255cee5e8f8dd"
+    },
+    {
       "url": "https://github.com/Aliemree/offline-translator/releases/download/wordlist-tr-v1/tr_words_v1.fst",
       "sizeBytes": 16050330,
       "sha256": "5e81fc913df1d8b4f971dc17ae64eb45d8a941dc56909579fb40c2e29ee94321"

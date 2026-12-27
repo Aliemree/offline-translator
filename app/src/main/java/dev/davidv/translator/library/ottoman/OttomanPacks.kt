@@ -62,17 +62,18 @@ object OttomanPacks {
   /** The only download prefix an app-owned pack may use. */
   const val RELEASES = "https://github.com/Aliemree/offline-translator/releases/download/"
 
-  /** Release file of the Kraken pack, a zip of its folder. Not published yet: see [RELEASED_FILES]. */
+  /** Release file of the Kraken pack, a zip of its folder; published, see [RELEASED_FILES]. */
   const val KRAKEN_URL = RELEASES + "ota-rec-kraken-v1/ota_rec_kraken_v1.zip"
 
   /** Size of [KRAKEN_URL] as built for release (`tools/ota/kraken/make_kraken_pack.py`). */
   const val KRAKEN_SIZE_BYTES = 3_923_757L
 
   /**
-   * Published Ottoman pack files. Empty: no Ottoman pack has been approved for publication, so
-   * the digest table holds no Ottoman row and no download is offered.
+   * Published Ottoman pack files: the Kraken recognizer pack ([KRAKEN_URL]). The digest table holds
+   * its SHA-256, so the download is checked before it is installed. The lexicon pack ([LEX_URL]) is
+   * not published, since it does not pass its quality gates; no download is offered for it.
    */
-  val RELEASED_FILES: List<OttomanReleaseFile> = emptyList()
+  val RELEASED_FILES: List<OttomanReleaseFile> = listOf(OttomanReleaseFile(KRAKEN_URL, KRAKEN_SIZE_BYTES))
 
   /**
    * The detector the strip path was measured with (PP-OCRv5 mobile). It is preferred over a
@@ -278,6 +279,38 @@ object OttomanPacks {
     zip: File,
     baseDir: File,
   ) = OttomanLexiconPack.install(zip, packDir(baseDir, KRAKEN_PACK_ID))
+
+  /**
+   * Whether the Kraken pack is published: listed in [releasedFiles] (by default [RELEASED_FILES])
+   * at [KRAKEN_URL] with [KRAKEN_SIZE_BYTES]. Settings offers its download only then.
+   */
+  fun krakenReleased(releasedFiles: List<OttomanReleaseFile> = RELEASED_FILES): Boolean =
+    releasedFiles.any { it.url == KRAKEN_URL && it.sizeBytes == KRAKEN_SIZE_BYTES }
+
+  /**
+   * Downloads the Kraken pack with [download], which checks the zip against the digest table, and
+   * installs it under [baseDir] with [installKraken]. The zip is removed afterwards, also on failure.
+   *
+   * @throws IllegalStateException when the pack is not published ([released] is false); nothing is
+   *   downloaded then.
+   * @throws LexiconPackException when the pack's files do not match its manifest.
+   */
+  suspend fun downloadKraken(
+    download: suspend (url: String, target: File, expectedBytes: Long, onProgress: (Long) -> Unit) -> Unit,
+    baseDir: File,
+    onProgress: (Long) -> Unit,
+    released: Boolean = krakenReleased(),
+  ) {
+    check(released) { "the Kraken recognizer pack is not published" }
+    val target = packDir(baseDir, KRAKEN_PACK_ID)
+    val zip = File(target.parentFile, "$KRAKEN_PACK_ID.zip")
+    try {
+      download(KRAKEN_URL, zip, KRAKEN_SIZE_BYTES, onProgress)
+      installKraken(zip, baseDir)
+    } finally {
+      zip.delete()
+    }
+  }
 
   /** Removes the Kraken pack under [baseDir]; true when nothing of it is left. */
   fun deleteKraken(baseDir: File): Boolean {

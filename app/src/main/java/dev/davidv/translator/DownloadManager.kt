@@ -124,6 +124,7 @@ class DownloadManager(
         DownloadRequest.OcrRepair -> repairOcr(run)
         DownloadRequest.WordList -> installWordList(run)
         DownloadRequest.OttomanOcr -> installOttomanOcr(run)
+        DownloadRequest.OttomanRecognizer -> installOttomanRecognizer(run)
         else -> install(request, run)
       }
       Log.i(TAG, "Completed ${request.id}")
@@ -181,6 +182,7 @@ class DownloadManager(
       DownloadRequest.OcrRepair -> error("The OCR repair fetches files, it is not planned")
       DownloadRequest.WordList -> error("The word list is fetched, not planned")
       DownloadRequest.OttomanOcr -> error("The Ottoman OCR files are fetched, not planned")
+      DownloadRequest.OttomanRecognizer -> error("The Ottoman recognizer pack is fetched, not planned")
     }
 
   // The files come from the catalog entry but are not part of any install plan, so each is
@@ -255,6 +257,20 @@ class DownloadManager(
     Log.i(TAG, "Installed the Turkish word list")
   }
 
+  // The Kraken pack is not in the catalog; the downloader checks its zip against the digest table
+  // and the install checks every unpacked file against the pack's manifest. The zip and the
+  // unpacked folder are on disk together for a moment, so twice the zip's size must be free.
+  private suspend fun installOttomanRecognizer(run: Job) {
+    requireSpaceFor(2 * OttomanPacks.KRAKEN_SIZE_BYTES)
+    publish(DownloadId.OttomanRecognizer, run, DownloadStatus.Running(0, OttomanPacks.KRAKEN_SIZE_BYTES))
+    OttomanPacks.downloadKraken(
+      download = installer.downloader::downloadFile,
+      baseDir = context.filesDir,
+      onProgress = { bytes -> addProgress(DownloadId.OttomanRecognizer, run, bytes) },
+    )
+    Log.i(TAG, "Installed the Ottoman recognizer pack")
+  }
+
   private suspend fun fetchCatalog(run: Job) {
     publish(DownloadId.Catalog, run, DownloadStatus.Running(0, 0))
     val url = settingsManager.settings.value.catalogIndexUrl
@@ -294,6 +310,8 @@ class DownloadManager(
       DownloadRequest.WordList ->
         context.getString(R.string.download_failed_core, context.getString(R.string.wordlist_title))
       DownloadRequest.OttomanOcr -> context.getString(R.string.download_failed_ocr, context.getString(R.string.language_ottoman))
+      DownloadRequest.OttomanRecognizer ->
+        context.getString(R.string.download_failed_core, context.getString(R.string.settings_ota_pack_recognizer))
       DownloadRequest.Catalog -> context.getString(R.string.download_failed_catalog)
     }
 

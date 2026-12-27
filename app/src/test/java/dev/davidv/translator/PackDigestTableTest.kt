@@ -107,6 +107,16 @@ class PackDigestTableTest {
     }
   }
 
+  // The published Kraken pack is pinned at the digest a fresh download of it matched; the
+  // unpublished lexicon pack has no row, so no download of it can pass the table.
+  @Test
+  fun krakenPackIsPinnedAndTheLexiconIsNotListed() {
+    val kraken = rows.single { it["url"]!!.jsonPrimitive.content == OttomanPacks.KRAKEN_URL }
+    assertEquals(OttomanPacks.KRAKEN_SIZE_BYTES, kraken["sizeBytes"]!!.jsonPrimitive.long)
+    assertEquals("0229f61b470f8b325d924dfb445d9f51d8b6723d06f23590523255cee5e8f8dd", kraken["sha256"]!!.jsonPrimitive.content)
+    assertTrue(rows.none { it["url"]!!.jsonPrimitive.content == OttomanPacks.LEX_URL })
+  }
+
   @Test
   fun coversArabicOcrPack() {
     val table = PackDigests.parse(tableJson)

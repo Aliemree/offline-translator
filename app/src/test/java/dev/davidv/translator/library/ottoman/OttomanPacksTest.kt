@@ -97,29 +97,38 @@ class OttomanPacksTest {
     assertNull(OttomanPacks.recognizer(base, { null }, { null }))
   }
 
+  private val krakenModel = ByteArray(32) { it.toByte() }
+  private val krakenCodec = "{\"1\": \"ا\"}".toByteArray()
+
+  private fun sha(bytes: ByteArray) = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+
+  /** A Kraken pack zip whose manifest gives the model [modelSha]. */
+  private fun krakenZip(
+    modelSha: String = sha(krakenModel),
+    file: File = tmp.newFile(),
+  ): File {
+    val manifest =
+      """{"formatVersion": "1.0", "files": {
+        "recognizer.mnn": {"size": ${krakenModel.size}, "sha256": "$modelSha"},
+        "codec.json": {"size": ${krakenCodec.size}, "sha256": "${sha(krakenCodec)}"}}}"""
+    file.parentFile.mkdirs()
+    ZipOutputStream(file.outputStream()).use { out ->
+      val entries = listOf("manifest.json" to manifest.toByteArray(), "recognizer.mnn" to krakenModel, "codec.json" to krakenCodec)
+      for ((name, bytes) in entries) {
+        out.putNextEntry(ZipEntry("ota_rec_kraken_v1/$name"))
+        out.write(bytes)
+        out.closeEntry()
+      }
+    }
+    return file
+  }
+
   @Test
   fun krakenPackInstallsOnlyWhenTheManifestMatches() {
     val base = tmp.newFolder()
-    val model = ByteArray(32) { it.toByte() }
-    val codec = "{\"1\": \"ا\"}".toByteArray()
+    val model = krakenModel
 
-    fun sha(bytes: ByteArray) = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
-
-    fun zip(modelSha: String): File {
-      val manifest =
-        """{"formatVersion": "1.0", "files": {
-          "recognizer.mnn": {"size": ${model.size}, "sha256": "$modelSha"},
-          "codec.json": {"size": ${codec.size}, "sha256": "${sha(codec)}"}}}"""
-      val file = tmp.newFile()
-      ZipOutputStream(file.outputStream()).use { out ->
-        for ((name, bytes) in listOf("manifest.json" to manifest.toByteArray(), "recognizer.mnn" to model, "codec.json" to codec)) {
-          out.putNextEntry(ZipEntry("ota_rec_kraken_v1/$name"))
-          out.write(bytes)
-          out.closeEntry()
-        }
-      }
-      return file
-    }
+    fun zip(modelSha: String): File = krakenZip(modelSha)
 
     try {
       runBlocking { OttomanPacks.installKraken(zip("0".repeat(64)), base) }
@@ -333,9 +342,63 @@ class OttomanPacksTest {
   }
 
   @Test
-  fun noOttomanPackIsOfferedBeforeItsRelease() {
-    assertTrue(OttomanPacks.RELEASED_FILES.isEmpty())
+  fun onlyTheKrakenPackIsOffered() {
+    assertEquals(listOf(OttomanReleaseFile(OttomanPacks.KRAKEN_URL, OttomanPacks.KRAKEN_SIZE_BYTES)), OttomanPacks.RELEASED_FILES)
+    assertTrue(OttomanPacks.krakenReleased())
+    // The lexicon pack does not pass its quality gates, so it stays unpublished and unoffered.
+    assertFalse(OttomanPacks.lexiconReleased())
+    assertTrue(OttomanPacks.RELEASED_FILES.none { it.url == OttomanPacks.LEX_URL })
+    assertFalse(OttomanPacks.krakenReleased(emptyList()))
+    assertFalse(OttomanPacks.krakenReleased(listOf(OttomanReleaseFile(OttomanPacks.KRAKEN_URL, 1L))))
   }
+
+  @Test
+  fun krakenDownloadInstallsThePackAndRemovesTheZip() =
+    runBlocking {
+      val base = tmp.newFolder()
+      var fetched: Triple<String, File, Long>? = null
+      var progress = 0L
+      OttomanPacks.downloadKraken({ url, target, bytes, onProgress ->
+        fetched = Triple(url, target, bytes)
+        krakenZip(file = target)
+        onProgress(bytes)
+      }, base, { progress += it })
+
+      val (url, zip, bytes) = fetched!!
+      assertEquals(OttomanPacks.KRAKEN_URL, url)
+      assertEquals(OttomanPacks.KRAKEN_SIZE_BYTES, bytes)
+      assertEquals(OttomanPacks.KRAKEN_SIZE_BYTES, progress)
+      assertFalse("the zip is removed after the install", zip.exists())
+      assertEquals(OttomanPacks.KRAKEN_ID, OttomanPacks.recognizer(base, { catalogArabic }, { catalogArabic.detector })!!.id)
+    }
+
+  @Test
+  fun krakenDownloadThatDoesNotMatchItsManifestLeavesNothing() =
+    runBlocking {
+      val base = tmp.newFolder()
+      var zip: File? = null
+      try {
+        OttomanPacks.downloadKraken({ _, target, _, _ -> zip = krakenZip("0".repeat(64), target) }, base, {})
+        fail("a pack that does not match its manifest must not install")
+      } catch (e: LexiconPackException) {
+        assertEquals(LexiconState.CORRUPT, e.state)
+      }
+      assertFalse(zip!!.exists())
+      assertFalse(OttomanPacks.packDir(base, OttomanPacks.KRAKEN_PACK_ID).exists())
+    }
+
+  @Test
+  fun unpublishedKrakenPackIsNotDownloaded() =
+    runBlocking {
+      var called = false
+      try {
+        OttomanPacks.downloadKraken({ _, _, _, _ -> called = true }, tmp.newFolder(), {}, released = false)
+        fail("an unpublished pack must not be downloaded")
+      } catch (e: IllegalStateException) {
+        assertEquals("the Kraken recognizer pack is not published", e.message)
+        assertFalse(called)
+      }
+    }
 
   @Test
   fun recognizerNeedsTheArabicPackWithoutAChoice() {

@@ -63,6 +63,9 @@ sealed interface DownloadId {
   /** The catalog's Arabic v5 recognizer files that read printed Ottoman, fetched outside its install plan. */
   data object OttomanOcr : DownloadId
 
+  /** The Kraken printed-Ottoman recognizer pack, fetched from the project's release outside the catalog. */
+  data object OttomanRecognizer : DownloadId
+
   data class Support(
     val kind: SupportKind,
   ) : DownloadId
@@ -139,6 +142,10 @@ sealed interface DownloadRequest {
 
   data object OttomanOcr : DownloadRequest {
     override val id: DownloadId get() = DownloadId.OttomanOcr
+  }
+
+  data object OttomanRecognizer : DownloadRequest {
+    override val id: DownloadId get() = DownloadId.OttomanRecognizer
   }
 
   data class Support(
