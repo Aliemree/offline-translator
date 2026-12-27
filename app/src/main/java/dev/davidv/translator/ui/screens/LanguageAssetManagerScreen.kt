@@ -328,6 +328,7 @@ private fun VoicePickerDialog(
             orderedDownloaded.forEach { entry ->
               VoiceRow(
                 voice = entry,
+                languageName = language.localizedName(),
                 isInstalled = true,
                 isDefault = entry.pack.voiceName == effectiveDefaultVoiceName,
                 dimmed = false,
@@ -372,6 +373,7 @@ private fun VoicePickerDialog(
                 }
               VoiceRow(
                 voice = entry,
+                languageName = language.localizedName(),
                 isInstalled = false,
                 isDefault = false,
                 dimmed = dimAvailable,
@@ -420,6 +422,7 @@ private sealed interface VoiceRowStatus {
 @Composable
 private fun VoiceRow(
   voice: VoiceWithRegion,
+  languageName: String,
   isInstalled: Boolean,
   isDefault: Boolean,
   dimmed: Boolean,
@@ -537,8 +540,22 @@ private fun VoiceRow(
           }
         }
         VoiceRowStatus.Idle -> {
+          // Removing an installed voice asks first, like removing any other pack.
+          var confirmDelete by remember { mutableStateOf(false) }
+          if (confirmDelete) {
+            DeletePackDialog(
+              languageName = languageName,
+              sizeBytes = pack.sizeBytes.toLong(),
+              featureName = pack.displayName,
+              onConfirm = {
+                confirmDelete = false
+                onAction()
+              },
+              onDismiss = { confirmDelete = false },
+            )
+          }
           IconButton(
-            onClick = onAction,
+            onClick = { if (isInstalled) confirmDelete = true else onAction() },
             modifier = Modifier.size(MIN_TOUCH_TARGET),
           ) {
             Icon(
