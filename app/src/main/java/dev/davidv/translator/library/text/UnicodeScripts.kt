@@ -6,7 +6,8 @@ import androidx.annotation.RequiresApi
 /**
  * The Unicode scripts the text code tells apart. [Character.UnicodeScript] needs API 24 and the app
  * runs on API 23, so [of] reads the script from API 24 on and from fixed code point ranges below it.
- * The two agree on every letter in the Basic Multilingual Plane (see UnicodeScriptsTest).
+ * The two agree on every letter in the Basic Multilingual Plane (see UnicodeScriptsTest); the ranges
+ * cover the Unicode 13 to 15 tables, since each JDK reads its own Unicode version.
  */
 internal object UnicodeScripts {
   enum class Script { LATIN, HAN, HIRAGANA, KATAKANA, BOPOMOFO, HANGUL, ARABIC, THAI, LAO, KHMER, MYANMAR, OTHER }
@@ -69,8 +70,9 @@ internal object UnicodeScripts {
       Script.ARABIC to
         listOf(
           0x0600..0x0604, 0x0606..0x060B, 0x060D..0x061A, 0x061C..0x061E, 0x0620..0x063F, 0x0641..0x064A,
-          0x0656..0x066F, 0x0671..0x06DC, 0x06DE..0x06FF, 0x0750..0x077F, 0x08A0..0x08E1, 0x08E3..0x08FF,
-          0xFB50..0xFD3D, 0xFD50..0xFDFD, 0xFE70..0xFEFC, 0x10E60..0x10E7E, 0x1EE00..0x1EEFF,
+          0x0656..0x066F, 0x0671..0x06DC, 0x06DE..0x06FF, 0x0750..0x077F, 0x0870..0x088E, 0x0890..0x0891,
+          0x0898..0x08E1, 0x08E3..0x08FF, 0xFB50..0xFD3D, 0xFD40..0xFDFF, 0xFE70..0xFE74, 0xFE76..0xFEFC,
+          0x10E60..0x10E7E, 0x10EC2..0x10EFF, 0x1EE00..0x1EEFF,
         ),
       Script.THAI to listOf(0x0E01..0x0E3A, 0x0E40..0x0E5B),
       Script.LAO to listOf(0x0E81..0x0EDF),
