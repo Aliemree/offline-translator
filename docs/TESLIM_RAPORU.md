@@ -18,7 +18,7 @@ Ayrıntılı tablo: `docs/TEST_PLAN.md`, "Kabul matrisi — sürüm 1.0.0". Öze
 | R4 Sesli okuma | var: Türkçe ses, hız, önizleme, oynat/duraklat, cümle ve sayfa atlama, otomatik sayfa geçişi, uyku zamanlayıcısı, arka plan ve bildirim, audio focus, senkron vurgu, kaldığı cümleden devam | kadın/erkek ses seçimi yok (tek Türkçe ses); çevrimiçi ses kapsam dışı; ses önbelleği yok (ses diske yazılmaz) |
 | R5 Kamera ve metin | var: canlı kamera çevirisi, dondur, fotoğraf ve galeri, yakınlaştırma ve ışık, kopyala ve dinle, belge tarama ve el yazısı, elle dil seçimi, izinler, paylaşım | — |
 | R6 Kalite | var: telefon/tablet ekran matrisi, 48 dp ve kontrast denetimi, Türkçe arayüz, hata kataloğu, bellek bütçesi, disk kotası, günlük ve yedek kuralları, lisans ekranı, imza kapısı, CI | batarya ve ısı yalnız cihazda ölçülür (bekliyor); "internetli mod" etiketi gerekmez, çünkü çevrimiçi mod yok |
-| Osmanlıca (ek) | var: özgün, Latin harfli ve Günümüz katmanı, seslendirme, tarama | makine okumasıdır, insan doğrulaması yoktur; sözlük ve Kraken paketleri yayımlanmadı |
+| Osmanlıca (ek) | var: özgün, Latin harfli ve Günümüz katmanı, seslendirme, tarama | makine okumasıdır, insan doğrulaması yoktur; Kraken tanıyıcı paketi yayımlandı, sözlük paketi yayımlanmadı |
 
 Kullanıcıya soru listesi (bu sürümde mi, sonra mı?): bölüm 7.
 
@@ -36,7 +36,7 @@ Uygulamaya model gömülü değildir. Kullanıcı paketi Ayarlar > Dil paketleri
 | Türkçe sözcük listesi (el yazısı önerileri) | `wordlist-tr-v1` (fork Release), hunspell-tr `90d96b05` | 16,1 MB | MIT |
 | Türkçe sözlük (Vikisözlük, Kaikki) | `dictionaries/1/tr.dict` | 4,3 MB | CC-BY-SA-4.0 |
 | Osmanlıca sözlük `ota_lex_v1` | Vikisözlük döküm 20261201 | 0,3 MB | CC-BY-SA-4.0 — **yayımlanmadı** (kapılar geçmedi, PROGRESS) |
-| Osmanlıca Kraken satır tanıyıcısı | OpenITI `all_arabic_scripts` (Zenodo 7050270) | — | CC0-1.0 — **yayımlanmadı** |
+| Osmanlıca Kraken satır tanıyıcısı | `ota-rec-kraken-v1` (fork Release), OpenITI `all_arabic_scripts` (Zenodo 7050270) | 3,9 MB | CC0-1.0 |
 
 Lisansı doğrulanamayan bileşenler (DECISIONS, "Lisans doğrulanamadı"): tarkka, mucab-data, DocAligner ağırlıkları (kullanılmıyor), Türkçe dışı diğer sesler, upstream'in kendi OCR ince ayarları. Uygulama bunları Lisanslar ekranında "Lisans doğrulanamadı" diye gösterir. Karar kullanıcıda.
 
