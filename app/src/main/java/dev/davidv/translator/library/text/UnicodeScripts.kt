@@ -9,7 +9,7 @@ import androidx.annotation.RequiresApi
  * The two agree on every letter in the Basic Multilingual Plane (see UnicodeScriptsTest).
  */
 internal object UnicodeScripts {
-  enum class Script { LATIN, HAN, HIRAGANA, KATAKANA, BOPOMOFO, THAI, LAO, KHMER, MYANMAR, OTHER }
+  enum class Script { LATIN, HAN, HIRAGANA, KATAKANA, BOPOMOFO, HANGUL, ARABIC, THAI, LAO, KHMER, MYANMAR, OTHER }
 
   fun of(codePoint: Int): Script = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) fromScript(codePoint) else fromRanges(codePoint)
 
@@ -21,6 +21,8 @@ internal object UnicodeScripts {
       Character.UnicodeScript.HIRAGANA -> Script.HIRAGANA
       Character.UnicodeScript.KATAKANA -> Script.KATAKANA
       Character.UnicodeScript.BOPOMOFO -> Script.BOPOMOFO
+      Character.UnicodeScript.HANGUL -> Script.HANGUL
+      Character.UnicodeScript.ARABIC -> Script.ARABIC
       Character.UnicodeScript.THAI -> Script.THAI
       Character.UnicodeScript.LAO -> Script.LAO
       Character.UnicodeScript.KHMER -> Script.KHMER
@@ -30,7 +32,7 @@ internal object UnicodeScripts {
 
   /**
    * The script of [codePoint] from fixed code point ranges, for API 23. Covers the tracked scripts in
-   * the Basic Multilingual Plane and the main supplementary Han and kana ranges.
+   * the Basic Multilingual Plane and the main supplementary Han, kana and Arabic ranges.
    */
   internal fun fromRanges(codePoint: Int): Script {
     if (Character.getType(codePoint) == Character.UNASSIGNED.toInt()) return Script.OTHER
@@ -59,6 +61,17 @@ internal object UnicodeScripts {
           0xFF71..0xFF9D, 0x1AFF0..0x1AFFE, 0x1B000..0x1B000, 0x1B120..0x1B122, 0x1B155..0x1B155, 0x1B164..0x1B167,
         ),
       Script.BOPOMOFO to listOf(0x02EA..0x02EB, 0x3105..0x312F, 0x31A0..0x31BF),
+      Script.HANGUL to
+        listOf(
+          0x1100..0x11FF, 0x302E..0x302F, 0x3131..0x318E, 0x3200..0x321E, 0x3260..0x327E, 0xA960..0xA97C,
+          0xAC00..0xD7FB, 0xFFA0..0xFFDC,
+        ),
+      Script.ARABIC to
+        listOf(
+          0x0600..0x0604, 0x0606..0x060B, 0x060D..0x061A, 0x061C..0x061E, 0x0620..0x063F, 0x0641..0x064A,
+          0x0656..0x066F, 0x0671..0x06DC, 0x06DE..0x06FF, 0x0750..0x077F, 0x08A0..0x08E1, 0x08E3..0x08FF,
+          0xFB50..0xFD3D, 0xFD50..0xFDFD, 0xFE70..0xFEFC, 0x10E60..0x10E7E, 0x1EE00..0x1EEFF,
+        ),
       Script.THAI to listOf(0x0E01..0x0E3A, 0x0E40..0x0E5B),
       Script.LAO to listOf(0x0E81..0x0EDF),
       Script.KHMER to listOf(0x1780..0x17FF, 0x19E0..0x19FF),

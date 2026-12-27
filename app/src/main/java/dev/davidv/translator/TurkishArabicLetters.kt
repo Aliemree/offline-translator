@@ -1,5 +1,7 @@
 package dev.davidv.translator
 
+import dev.davidv.translator.library.text.UnicodeScripts
+
 /**
  * Rewrites the academic romanization of Arabic-script text (ICU's Arabic-Latin, close to ISO 233:
  * "ạlṭqs", "sẖkrạ") in the Turkish alphabet, as Turkish readers know Arabic words: ş for ش, ğ for
@@ -54,5 +56,5 @@ object TurkishArabicLetters {
 
   /** True when [text] has a letter of the Arabic script (Arabic, Persian, Urdu, Ottoman). */
   fun isArabicScript(text: String): Boolean =
-    text.any { Character.isLetter(it) && Character.UnicodeScript.of(it.code) == Character.UnicodeScript.ARABIC }
+    text.any { Character.isLetter(it) && UnicodeScripts.of(it.code) == UnicodeScripts.Script.ARABIC }
 }

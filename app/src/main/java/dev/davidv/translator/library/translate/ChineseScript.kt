@@ -3,6 +3,7 @@ package dev.davidv.translator.library.translate
 import android.icu.text.Transliterator
 import android.os.Build
 import android.util.Log
+import dev.davidv.translator.library.text.UnicodeScripts
 
 /**
  * Brings Chinese text into the script of the model that translates it. A book or a page often
@@ -46,7 +47,7 @@ internal object ChineseScript {
       null
     }
 
-  private fun isHan(c: Char): Boolean = Character.UnicodeScript.of(c.code) == Character.UnicodeScript.HAN
+  private fun isHan(c: Char): Boolean = UnicodeScripts.of(c.code) == UnicodeScripts.Script.HAN
 
   private const val TRADITIONAL_CODE = "zh_hant"
   private const val SIMPLIFIED_CODE = "zh"

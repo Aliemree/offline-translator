@@ -245,8 +245,8 @@ object OcrLayout {
     if (line.bottom - line.top < SIDEWAYS_MIN_RATIO * (line.right - line.left)) return false
     if (line.text.count { !it.isWhitespace() } < SIDEWAYS_MIN_CHARS) return false
     return line.text.none { c ->
-      when (Character.UnicodeScript.of(c.code)) {
-        Character.UnicodeScript.HAN, Character.UnicodeScript.HIRAGANA, Character.UnicodeScript.KATAKANA, Character.UnicodeScript.HANGUL -> true
+      when (UnicodeScripts.of(c.code)) {
+        UnicodeScripts.Script.HAN, UnicodeScripts.Script.HIRAGANA, UnicodeScripts.Script.KATAKANA, UnicodeScripts.Script.HANGUL -> true
         else -> false
       }
     }
