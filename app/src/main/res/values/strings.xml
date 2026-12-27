@@ -562,7 +562,7 @@
     <string name="pane_text_damaged">The text of this page may be damaged: the PDF\'s font leaves out some letters, so the source and its translation can have gaps.</string>
     <string name="ota_auto_note">Automatic, may contain errors</string>
     <string name="ota_machine_read_note">Machine reading — check it. Unmarked words may be wrong too.</string>
-    <string name="ota_fallback_recognizer_note">The Ottoman printed-page recognizer is not installed on this device. The page was read with a fallback recognizer, so the reading quality is low. Machine reading — check it.</string>
+    <string name="ota_fallback_recognizer_note">This page was read with a fallback recognizer, not the Ottoman printed-page recognizer, so the reading quality is low. If the recognizer is not installed, download it under Settings → Ottoman Turkish. Machine reading — check it.</string>
     <plurals name="ota_notes_count">
         <item quantity="one">%1$d note about this page</item>
         <item quantity="other">%1$d notes about this page</item>
