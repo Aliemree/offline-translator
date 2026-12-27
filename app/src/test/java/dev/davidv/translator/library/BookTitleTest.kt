@@ -65,4 +65,26 @@ class BookTitleTest {
     assertEquals("Aşk-ı Memnu", displayTitle("Aşk-ı Memnu"))
     assertEquals("Yeni_Kitap Taslak", displayTitle("Yeni_Kitap Taslak"))
   }
+
+  @Test
+  fun `the Project Gutenberg frame around a title is dropped`() {
+    assertEquals(
+      "Le tour du monde en quatre-vingts jours",
+      importTitle("The Project Gutenberg eBook of Le tour du monde en quatre-vingts jours, by Jules Verne", null, "Kitap"),
+    )
+    assertEquals("Dom Casmurro", importTitle("The Project Gutenberg eBook of Dom Casmurro by Machado de Assis.", null, "Kitap"))
+    assertEquals("רעב (חלק ראשון)", importTitle("The Project Gutenberg eBook of רעב (חלק ראשון)\u200F, by קנוט המסון.", null, "Kitap"))
+    assertEquals("Udekurabe", importTitle("The Project Gutenberg EBook of Udekurabe, by Kafu Nagai.", null, "Kitap"))
+    // Books stored before the frame was dropped show the short title too.
+    assertEquals(
+      "Die Leiden des jungen Werther — Band 1",
+      displayTitle("The Project Gutenberg eBook of Die Leiden des jungen Werther — Band 1, by Johann Wolfgang von Goethe"),
+    )
+  }
+
+  @Test
+  fun `a title outside the Gutenberg frame keeps its by`() {
+    assertEquals("Stand by Me", importTitle("Stand by Me", null, "Kitap"))
+    assertEquals("Udekurabe, by Kafu Nagai.", displayTitle("Udekurabe, by Kafu Nagai."))
+  }
 }

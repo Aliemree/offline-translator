@@ -10,6 +10,13 @@ private val PLACEHOLDER_TITLES = setOf("untitled", "unknown", "title", "document
 private val ISO_LANGUAGES: Set<String> = Locale.getISOLanguages().toSet()
 private const val MAX_TITLE_CHARS = 160
 
+/** The frame Project Gutenberg sets around a title: "The Project Gutenberg eBook of <title>, by <author>". */
+private val GUTENBERG_PREFIX = Regex("^The Project Gutenberg e-?Book,? of\\s+", RegexOption.IGNORE_CASE)
+private val GUTENBERG_AUTHOR = Regex(",?\\s+by\\s+[^,]+$")
+
+/** Directional marks that a title may carry at its ends. */
+private const val DIRECTION_MARKS = "\u200E\u200F\u061C"
+
 /**
  * Title stored for a newly imported book: the document's own title when it has a usable one,
  * otherwise a readable form of the file name, otherwise [fallback].
@@ -26,7 +33,7 @@ fun importTitle(
  * readable form; any other title is shown as stored.
  */
 fun displayTitle(stored: String): String {
-  val trimmed = stored.trim()
+  val trimmed = withoutGutenbergFrame(stored.trim())
   return if (looksLikeFileName(trimmed)) humanizeFileName(trimmed).ifBlank { trimmed } else trimmed
 }
 
@@ -38,7 +45,7 @@ fun displayTitle(stored: String): String {
 internal fun cleanMetadataTitle(raw: String?): String? {
   val collapsed = raw?.replace(WHITESPACE, " ")?.trim().orEmpty()
   val withoutSite = collapsed.split(WEB_TITLE_SEPARATOR).first().trim()
-  val withoutEditor = withoutSite.removePrefix("Microsoft Word - ").trim()
+  val withoutEditor = withoutGutenbergFrame(withoutSite.removePrefix("Microsoft Word - ").trim())
   return withoutEditor.takeIf { title ->
     title.length >= 2 &&
       title.lowercase(Locale.ROOT) !in PLACEHOLDER_TITLES &&
@@ -65,6 +72,17 @@ internal fun humanizeFileName(fileName: String?): String {
   return titleWords.joinToString(" ") { word ->
     if (capitalize) word.replaceFirstChar { it.titlecase(locale) } else word
   }
+}
+
+/**
+ * [title] without the Project Gutenberg frame: the "The Project Gutenberg eBook of" prefix and,
+ * only after that prefix, the closing ", by <author>". Any other title is returned as it is.
+ */
+internal fun withoutGutenbergFrame(title: String): String {
+  val prefix = GUTENBERG_PREFIX.find(title) ?: return title
+  val rest = title.substring(prefix.range.last + 1)
+  val short = rest.replace(GUTENBERG_AUTHOR, "").trim { it.isWhitespace() || it in DIRECTION_MARKS }
+  return short.ifBlank { title }
 }
 
 private fun looksLikeFileName(title: String): Boolean = title.isNotEmpty() && title.none(Char::isWhitespace) && '_' in title
