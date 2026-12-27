@@ -63,6 +63,24 @@ internal object TranslationInput {
       "ıstır", "ıstak", "ızg", "ızd", "ıhla", "ıspanak", "ısparta", "ıtır", "ıkın",
     )
 
+  /**
+   * German months, with the older "Junius" and "Julius" that eighteenth- and nineteenth-century
+   * print uses, mapped to the modern name the models know.
+   */
+  private val GERMAN_MONTHS =
+    mapOf(
+      "Januar" to "Januar", "Jänner" to "Jänner", "Februar" to "Februar", "Feber" to "Feber", "März" to "März",
+      "April" to "April", "Mai" to "Mai", "Juni" to "Juni", "Junius" to "Juni", "Juli" to "Juli", "Julius" to "Juli",
+      "August" to "August", "September" to "September", "Oktober" to "Oktober", "October" to "Oktober",
+      "November" to "November", "Dezember" to "Dezember", "December" to "Dezember",
+    )
+
+  /** A German day written as an ordinal ("4.") before a month name. */
+  private val germanDate = Regex("(?<!\\p{Nd})(\\d{1,2})\\.\\s+(${GERMAN_MONTHS.keys.joinToString("|")})(?!\\p{L})")
+
+  /** Angle marks that a printed ornament may be extracted as. */
+  private const val ANGLE_MARKS = "<>‹›"
+
   private val spaces = Regex(" {2,}")
   private val romanNumerals = Regex("^[IVXLCDM]+$")
   private val wellFormedRoman = Regex("^(?=[IVXLCDM])M{0,3}(CM|CD|D?C{0,3})(XC|XL|L?X{0,3})(IX|IV|V?I{0,3})$")
@@ -88,16 +106,27 @@ internal object TranslationInput {
    *   word capitals keep names ("PHILEAS FOGG") and German nouns recognizable. Roman numerals stay
    *   in capitals ("CHAPTER IV" is "Chapter IV"). [fromEngine] puts the translation back into
    *   capitals.
+   * - A German date with an ordinal day ("Am 4. Mai 1771") is given with a plain day ("Am 4 Mai
+   *   1771"), and the old month names "Junius" and "Julius" in their modern form: the models take
+   *   the ordinal dot for a sentence end ("4 Üzerinde. Mayıs 1771").
+   * - Chinese is given in the script of the model ([ChineseScript]): the traditional model
+   *   leaves simplified characters untranslated, and the reverse.
+   * - A single angle mark that opens or closes the segment with no partner in it ("<ألف ليلة"),
+   *   a printed ornament the extractor read as a character, is left out.
    */
   fun forEngine(
     text: String,
     sourceLanguage: String,
   ): String {
-    val language = LanguageCodes.canonical(sourceLanguage)?.let(LanguageCodes::primary) ?: return text
+    val code = LanguageCodes.canonical(sourceLanguage) ?: return text
+    val language = LanguageCodes.primary(code)
     var input = text
     if (language == HEBREW && input.any(::isHebrewMark)) input = input.filterNot(::isHebrewMark).replace(spaces, " ").trim()
     if (input.any(::isArabicMark)) input = input.filterNot(::isArabicMark).replace(spaces, " ").trim()
     if (language == JAPANESE) input = JapaneseOldSpelling.modernized(input)
+    if (language == CHINESE) input = ChineseScript.forModel(input, code)
+    if (language == GERMAN) input = input.replace(germanDate) { "${it.groupValues[1]} ${GERMAN_MONTHS.getValue(it.groupValues[2])}" }
+    input = withoutLoneAngleMarks(input)
     if (isCapitalized(input)) input = decapitalized(input, language)
     return input
   }
@@ -110,12 +139,15 @@ internal object TranslationInput {
    * case. A suffix after an apostrophe ("Jekyll'in"), a copied word the engine writes in
    * lowercase, and a Turkish word spelled like a source word ([TURKISH_LOOKALIKES]: "Film")
    * take Turkish capitals ("JEKYLL'İN", "FİLM"). A word capital "I" the engine writes for the
-   * dotted "İ" ("Ilk") is read as "İ" (see [dottedCapital]).
+   * dotted "İ" ("Ilk") is read as "İ" (see [dottedCapital]). A segment that is only a Roman
+   * numeral, with or without a closing dot ("I.", "XIV"), is a chapter or section number and
+   * keeps its text: the models read "I." as the pronoun ("Ben.").
    */
   fun fromEngine(
     text: String,
     translated: String,
   ): String {
+    if (isNumeralLabel(text)) return text
     if (!isCapitalized(text)) return translated
     val sourceWords = letterRun.findAll(text).mapTo(HashSet()) { it.value }
     val kept = HashSet<IntRange>()
@@ -128,6 +160,23 @@ internal object TranslationInput {
     return letterRun.replace(translated) { match ->
       if (match.range in kept) match.value.uppercase(Locale.ROOT) else dottedCapital(match.value).uppercase(turkish)
     }
+  }
+
+  /** True when [text] is only a Roman numeral ([isRomanNumeral]), with or without a closing dot. */
+  private fun isNumeralLabel(text: String): Boolean = isRomanNumeral(text.trim().removeSuffix("."))
+
+  /**
+   * [text] without an angle mark that opens or closes it, when that mark is the only angle mark
+   * of the text: "<ألف ليلة وليلة" is "ألف ليلة وليلة", "‹Oui›" and "x < 3" stay.
+   */
+  private fun withoutLoneAngleMarks(text: String): String {
+    val trimmed = text.trim()
+    if (trimmed.length < 2 || trimmed.count { it in ANGLE_MARKS } != 1) return text
+    return when {
+      trimmed.first() in ANGLE_MARKS -> trimmed.drop(1).trimStart()
+      trimmed.last() in ANGLE_MARKS -> trimmed.dropLast(1).trimEnd()
+      else -> text
+    }.ifBlank { text }
   }
 
   /** True when the letter at [index] of [text] comes right after an apostrophe, as a Turkish suffix does. */
@@ -333,6 +382,8 @@ internal object TranslationInput {
 
   private const val HEBREW = "he"
   private const val JAPANESE = "ja"
+  private const val GERMAN = "de"
+  private const val CHINESE = "zh"
   private const val KEY_SEPARATOR = '\u0000'
   private const val MIN_ROMAN_LETTERS = 3
 

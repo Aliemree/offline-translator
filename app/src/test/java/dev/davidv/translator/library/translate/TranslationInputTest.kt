@@ -245,4 +245,56 @@ class TranslationInputTest {
     assertTrue(TranslationInput.missingNumbersAreWords("Day 7", "Yedinci gün"))
     assertTrue(TranslationInput.missingNumbersAreWords("He was 12.", "On iki yaşındaydı."))
   }
+
+  @Test
+  fun germanDayOrdinalBeforeAMonthIsGivenAsAPlainDay() {
+    // The models read the ordinal dot of "4. Mai" as a sentence end ("4 Üzerinde. Mayıs 1771").
+    assertEquals("Am 4 Mai 1771", TranslationInput.forEngine("Am 4. Mai 1771", "de"))
+    assertEquals("Wahlheim, den 30 November", TranslationInput.forEngine("Wahlheim, den 30. November", "de"))
+    assertEquals("Es war der 1 Januar.", TranslationInput.forEngine("Es war der 1. Januar.", "de"))
+    assertEquals("Am 3 März 1800", TranslationInput.forEngine("Am 3. März 1800", "de"))
+  }
+
+  @Test
+  fun germanOldMonthNamesAfterADayAreGivenInModernSpelling() {
+    assertEquals("Am 16 Juni 1771", TranslationInput.forEngine("Am 16. Junius 1771", "de"))
+    assertEquals("Am 1 Juli", TranslationInput.forEngine("Am 1. Julius", "de"))
+  }
+
+  @Test
+  fun germanTextWithoutADateIsLeftAlone() {
+    val text = "Er hieß Julius. Im Mai kam er, 4. Kapitel."
+    assertEquals(text, TranslationInput.forEngine(text, "de"))
+    // A section number before a capitalized word that is no month stays.
+    assertEquals("Am 4. Tag", TranslationInput.forEngine("Am 4. Tag", "de"))
+  }
+
+  @Test
+  fun dateFormsOfOtherLanguagesAreLeftAlone() {
+    // French, Spanish and Italian dates already come out right ("4 Mayıs 1771'de").
+    assertEquals("Le 1er juillet 1771", TranslationInput.forEngine("Le 1er juillet 1771", "fr"))
+    assertEquals("El 4 de mayo de 1771", TranslationInput.forEngine("El 4 de mayo de 1771", "es"))
+    assertEquals("Il 4. maggio 1771", TranslationInput.forEngine("Il 4. maggio 1771", "it"))
+  }
+
+  @Test
+  fun aLoneAngleMarkThatOpensOrClosesASegmentIsLeftOut() {
+    // A printed ornament before a title, extracted as "<", came out as "<Bin ve bir gece".
+    assertEquals("ألف ليلة وليلة", TranslationInput.forEngine("<ألف ليلة وليلة", "ar"))
+    assertEquals("Chapitre premier", TranslationInput.forEngine("‹ Chapitre premier", "fr"))
+    assertEquals("The end", TranslationInput.forEngine("The end ›", "en"))
+    // Paired marks and comparisons stay.
+    assertEquals("‹Oui›, dit-il", TranslationInput.forEngine("‹Oui›, dit-il", "fr"))
+    assertEquals("x < 3", TranslationInput.forEngine("x < 3", "en"))
+  }
+
+  @Test
+  fun aSegmentThatIsOnlyARomanNumeralKeepsItsText() {
+    // "I." alone, a chapter number, came out as the pronoun ("Ben.").
+    assertEquals("I.", TranslationInput.fromEngine("I.", "Ben."))
+    assertEquals("XIV", TranslationInput.fromEngine("XIV", "On dört"))
+    assertEquals("IV.", TranslationInput.fromEngine("IV.", "- IV."))
+    assertEquals("Bölüm I", TranslationInput.fromEngine("Capitolo I", "Bölüm I"))
+    assertEquals("Ben.", TranslationInput.fromEngine("Io.", "Ben."))
+  }
 }

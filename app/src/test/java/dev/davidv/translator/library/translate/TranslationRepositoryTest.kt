@@ -315,18 +315,19 @@ class TranslationRepositoryTest {
   fun changedNumbersAreTranslatedAgainBehindPlaceholders() =
     runBlocking {
       engine.pairs = setOf("de" to "tr")
-      // The first try garbles the date; the second sees placeholders and keeps them.
+      // The first try garbles the date; the second sees placeholders and keeps them. The engine
+      // gets the date with a plain day ("4 Mai").
       engine.translate = { text ->
         when (text) {
-          "Am 4. Mai 1771" -> "4'te 17 Mayıs 2017"
-          "Am [1]. Mai [2]" -> "[1]'de. Mayıs [2]"
+          "Am 4 Mai 1771" -> "4'te 17 Mayıs 2017"
+          "Am [1] Mai [2]" -> "[1] Mayıs [2]'te"
           else -> "tr:$text"
         }
       }
       val result = translate(segments("Am 4. Mai 1771", "Ohne Zahl."), source = "de")
-      assertEquals(listOf("4'te. Mayıs 1771", "tr:Ohne Zahl."), result.texts())
+      assertEquals(listOf("4 Mayıs 1771'de", "tr:Ohne Zahl."), result.texts())
       assertEquals(listOf(TranslationStatus.TRANSLATED, TranslationStatus.TRANSLATED), result.map { it.status })
-      assertEquals(listOf(listOf("Am 4. Mai 1771", "Ohne Zahl."), listOf("Am [1]. Mai [2]")), engine.translateCalls)
+      assertEquals(listOf(listOf("Am 4 Mai 1771", "Ohne Zahl."), listOf("Am [1] Mai [2]")), engine.translateCalls)
     }
 
   @Test
