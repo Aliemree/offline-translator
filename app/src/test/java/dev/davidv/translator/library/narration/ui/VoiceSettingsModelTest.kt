@@ -4,6 +4,7 @@ import dev.davidv.translator.PcmAudio
 import dev.davidv.translator.R
 import dev.davidv.translator.ResolvedVoice
 import dev.davidv.translator.VoiceOverride
+import dev.davidv.translator.library.narration.ExtraVoices
 import dev.davidv.translator.library.narration.ReadMode
 import dev.davidv.translator.library.translate.BookLanguage
 import kotlinx.coroutines.CompletableDeferred
@@ -76,6 +77,10 @@ class VoiceSettingsModelTest {
   private val cleared = mutableListOf<String>()
   private val packs = mutableMapOf("tr" to "tts-piper-tr", "en" to "tts-piper-en")
   private val downloadStates = MutableStateFlow<Map<VoicePackKey, VoicePackDownload>>(emptyMap())
+  private var extraInstalled = false
+  private var extraReleased = false
+  private val extraDownloads = mutableListOf<String>()
+  private val extraRemovals = mutableListOf<String>()
 
   private fun ports() =
     VoiceSettingsPorts(
@@ -116,6 +121,22 @@ class VoiceSettingsModelTest {
       },
       changes = changes,
       downloads = downloadStates,
+      extraVoices = { lang ->
+        if (lang != "tr") {
+          emptyList()
+        } else {
+          listOf(ExtraVoiceOffer(lang, ANTALIA_PACK, "Antalia", 21_706_691L, installed = extraInstalled, released = extraReleased))
+        }
+      },
+      downloadExtraVoice = { pack ->
+        extraDownloads += pack
+        enqueueAccepted
+      },
+      removeExtraVoice = { pack ->
+        extraRemovals += pack
+        extraInstalled = false
+        voices["tr"] = voices["tr"].orEmpty().filterNot { it.packId == pack }
+      },
     )
 
   private fun TestScope.model(bookId: String? = "b1"): VoiceSettingsModel {
@@ -570,6 +591,61 @@ class VoiceSettingsModelTest {
       assertEquals(listOf("pause", "synthesize örnek-en en amy 1.0"), calls)
     }
 
+  @Test
+  fun extraVoiceWaitsForPublicationAndIsNotOfferedForDownload() =
+    runTest {
+      val model = model()
+      val extra = model.state.value.extraVoices.single()
+
+      assertEquals("Antalia", extra.displayName)
+      assertFalse(extra.installed)
+      assertFalse(extra.startable)
+      model.downloadExtra(extra)
+      assertTrue(extraDownloads.isEmpty())
+    }
+
+  @Test
+  fun publishedExtraVoiceDownloadsAndShowsProgress() =
+    runTest {
+      extraReleased = true
+      val model = model()
+
+      model.downloadExtra(model.state.value.extraVoices.single())
+
+      assertEquals(listOf(ANTALIA_PACK), extraDownloads)
+      assertEquals(VoicePackDownload.Running(0), model.state.value.extraVoices.single().download)
+    }
+
+  @Test
+  fun installedExtraVoiceIsListedButTheDefaultStaysSelected() =
+    runTest {
+      extraInstalled = true
+      voices["tr"] = voices["tr"].orEmpty() + VoiceOptionSource(ANTALIA_PACK, "antalia", "Antalia")
+      val state = model().state.value
+
+      assertEquals(listOf("dfki", "antalia"), state.voices.map { it.voiceName })
+      assertEquals("dfki", state.selected?.voiceName)
+      val antalia = state.voices.single { it.voiceName == "antalia" }
+      assertEquals(VoiceGender.MALE, antalia.gender)
+      assertEquals(R.string.voice_license_antalia, antalia.licenseRes)
+      assertTrue(writes.isEmpty())
+    }
+
+  @Test
+  fun removingAnExtraVoiceReloadsTheList() =
+    runTest {
+      extraInstalled = true
+      voices["tr"] = voices["tr"].orEmpty() + VoiceOptionSource(ANTALIA_PACK, "antalia", "Antalia")
+      val model = model()
+
+      model.removeExtra(model.state.value.extraVoices.single())
+      runCurrent()
+
+      assertEquals(listOf(ANTALIA_PACK), extraRemovals)
+      assertEquals(listOf("dfki"), model.state.value.voices.map { it.voiceName })
+      assertFalse(model.state.value.extraVoices.single().installed)
+    }
+
   private fun failing(ports: VoiceSettingsPorts) =
     VoiceSettingsPorts(
       bookLanguage = ports.bookLanguage,
@@ -593,5 +669,6 @@ class VoiceSettingsModelTest {
   private companion object {
     const val DFKI_PACK = "tts-piper-tr-tr-dfki-medium"
     const val BLOCKED_PACK = "tts-piper-tr-tr-fahrettin-medium"
+    const val ANTALIA_PACK = ExtraVoices.ANTALIA_PACK_ID
   }
 }

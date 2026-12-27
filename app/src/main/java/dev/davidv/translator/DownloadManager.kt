@@ -22,6 +22,7 @@ import android.util.Log
 import dev.davidv.translator.adblock.AdblockManager
 import dev.davidv.translator.errors.UserError
 import dev.davidv.translator.errors.downloadFailureText
+import dev.davidv.translator.library.narration.ExtraVoices
 import dev.davidv.translator.library.ottoman.OttomanPacks
 import dev.davidv.translator.library.scan.lexicon.TurkishWordListPack
 import dev.davidv.translator.library.text.OcrQualityPack
@@ -125,6 +126,7 @@ class DownloadManager(
         DownloadRequest.WordList -> installWordList(run)
         DownloadRequest.OttomanOcr -> installOttomanOcr(run)
         DownloadRequest.OttomanRecognizer -> installOttomanRecognizer(run)
+        is DownloadRequest.ExtraVoice -> installExtraVoice(request.packId, run)
         else -> install(request, run)
       }
       Log.i(TAG, "Completed ${request.id}")
@@ -183,6 +185,7 @@ class DownloadManager(
       DownloadRequest.WordList -> error("The word list is fetched, not planned")
       DownloadRequest.OttomanOcr -> error("The Ottoman OCR files are fetched, not planned")
       DownloadRequest.OttomanRecognizer -> error("The Ottoman recognizer pack is fetched, not planned")
+      is DownloadRequest.ExtraVoice -> error("An extra voice pack is fetched, not planned")
     }
 
   // The files come from the catalog entry but are not part of any install plan, so each is
@@ -271,6 +274,26 @@ class DownloadManager(
     Log.i(TAG, "Installed the Ottoman recognizer pack")
   }
 
+  // An extra voice pack is not in the catalog; like the Kraken pack its zip is checked against the
+  // digest table and every unpacked file against the pack's manifest, and the zip and the
+  // unpacked folder are on disk together for a moment.
+  private suspend fun installExtraVoice(
+    packId: String,
+    run: Job,
+  ) {
+    val voice = ExtraVoices.byPack(packId) ?: error("No extra voice $packId")
+    val id = DownloadId.ExtraVoice(packId)
+    requireSpaceFor(2 * voice.sizeBytes)
+    publish(id, run, DownloadStatus.Running(0, voice.sizeBytes))
+    ExtraVoices.download(
+      voice = voice,
+      download = installer.downloader::downloadFile,
+      baseDir = context.filesDir,
+      onProgress = { bytes -> addProgress(id, run, bytes) },
+    )
+    Log.i(TAG, "Installed the ${voice.displayName} voice pack")
+  }
+
   private suspend fun fetchCatalog(run: Job) {
     publish(DownloadId.Catalog, run, DownloadStatus.Running(0, 0))
     val url = settingsManager.settings.value.catalogIndexUrl
@@ -312,6 +335,11 @@ class DownloadManager(
       DownloadRequest.OttomanOcr -> context.getString(R.string.download_failed_ocr, context.getString(R.string.language_ottoman))
       DownloadRequest.OttomanRecognizer ->
         context.getString(R.string.download_failed_core, context.getString(R.string.settings_ota_pack_recognizer))
+      is DownloadRequest.ExtraVoice ->
+        context.getString(
+          R.string.download_failed_core,
+          context.getString(R.string.download_extra_voice, ExtraVoices.byPack(request.packId)?.displayName ?: request.packId),
+        )
       DownloadRequest.Catalog -> context.getString(R.string.download_failed_catalog)
     }
 

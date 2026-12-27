@@ -1,5 +1,6 @@
 package dev.davidv.translator
 
+import dev.davidv.translator.library.narration.ExtraVoices
 import dev.davidv.translator.library.ottoman.OttomanPacks
 import dev.davidv.translator.library.scan.lexicon.TurkishWordListPack
 import kotlinx.serialization.json.Json
@@ -61,12 +62,15 @@ class PackDigestTableTest {
   }
 
   /**
-   * The app's own release files: the Turkish word list and every published Ottoman pack file. Only
-   * the project's release URL prefix is accepted here.
+   * The app's own release files: the Turkish word list, every published Ottoman pack file and every
+   * extra voice pack. A voice pack is listed before it is published, so the download that follows
+   * its publication is checked against the digest of the staged file. Only the project's release
+   * URL prefix is accepted here.
    */
   private val appOwnedFiles: List<Pair<String, Long>> =
     listOf(TurkishWordListPack.URL to TurkishWordListPack.SIZE_BYTES) +
-      OttomanPacks.RELEASED_FILES.map { it.url to it.sizeBytes }
+      OttomanPacks.RELEASED_FILES.map { it.url to it.sizeBytes } +
+      ExtraVoices.ALL.map { it.url to it.sizeBytes }
 
   @Test
   fun everyTableEntryExistsInCatalogWithSameSize() {

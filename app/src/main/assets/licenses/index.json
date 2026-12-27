@@ -330,6 +330,16 @@
       "text": "cc-by-nc-sa-4.0"
     },
     {
+      "id": "antalia-mini",
+      "name": "Türkçe ek ses Antalia-2 Mini (PatientDesk AI)",
+      "license": "Apache-2.0",
+      "source": "https://huggingface.co/cloud0day3/antalia-mini",
+      "verified": true,
+      "note": "Antalia-2 Mini 1.0.1, PatientDesk AI, 2026 (arXiv:2611.13811). Kod, metin normalleştirici ve model ağırlıkları Apache-2.0 (depo LICENSE ve NOTICE, sürüm 83e793c5). Sentetik bir erkek sesidir, gerçek bir kişinin sesi değildir. Çizgeler resmi tarayıcı sürümünden (Space, sürüm b85000d2) MNN biçimine çevrildi; uygulamaya gömülü değildir, antalia_tr_v1 paketiyle gelir ve paket LICENSE ve NOTICE metnini taşır. Uygulama paketin metin normalleştiricisini ve CMU sözlüğünü kullanmaz. Paket yayın bekliyor (voices-tr-v1).",
+      "note_en": "Antalia-2 Mini 1.0.1, PatientDesk AI, 2026 (arXiv:2611.13811). The code, text normaliser and model weights are Apache-2.0 (repository LICENSE and NOTICE, revision 83e793c5). It is a synthetic male voice, not a real person's. The graphs were converted to MNN from the official browser release (Space, revision b85000d2); they are not built into the app, they come in the antalia_tr_v1 pack, which carries the LICENSE and NOTICE text. The app does not use the package's text normaliser or the CMU dictionary. The pack is awaiting release (voices-tr-v1).",
+      "text": "antalia-mini"
+    },
+    {
       "id": "mms-voices",
       "name": "MMS ses modelleri (Meta)",
       "license": "CC-BY-NC-4.0",

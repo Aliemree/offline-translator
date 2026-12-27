@@ -66,6 +66,11 @@ sealed interface DownloadId {
   /** The Kraken printed-Ottoman recognizer pack, fetched from the project's release outside the catalog. */
   data object OttomanRecognizer : DownloadId
 
+  /** An extra narration voice pack ([dev.davidv.translator.library.narration.ExtraVoices]), fetched from the project's release. */
+  data class ExtraVoice(
+    val packId: String,
+  ) : DownloadId
+
   data class Support(
     val kind: SupportKind,
   ) : DownloadId
@@ -146,6 +151,12 @@ sealed interface DownloadRequest {
 
   data object OttomanRecognizer : DownloadRequest {
     override val id: DownloadId get() = DownloadId.OttomanRecognizer
+  }
+
+  data class ExtraVoice(
+    val packId: String,
+  ) : DownloadRequest {
+    override val id: DownloadId get() = DownloadId.ExtraVoice(packId)
   }
 
   data class Support(

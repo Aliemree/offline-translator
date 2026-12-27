@@ -1,5 +1,6 @@
 package dev.davidv.translator.library.narration.ui
 
+import android.text.format.Formatter
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,6 +18,7 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -35,10 +37,12 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -65,6 +69,10 @@ import java.text.NumberFormat
  * [onChooseLanguage]. The content scrolls, so every control stays reachable at large font sizes
  * and in landscape.
  *
+ * Extra voices of the spoken language are listed last: an installed one with its removal (after a
+ * confirmation), a published one with its download and size, an unpublished one as waiting for
+ * publication. Installing one adds it to the voice list without choosing it.
+ *
  * The speed is a slider with a step button on each side: the speech speed control of the
  * translator screen has buttons smaller than a 48 dp touch target, and a slider alone is hard to
  * set to one exact step. The slider shows its value while dragged and reports it through
@@ -84,6 +92,8 @@ fun VoiceSettingsSheet(
   onChooseLanguage: () -> Unit = {},
   onDownloadVoice: () -> Unit = {},
   onStopPreview: () -> Unit = {},
+  onDownloadExtra: (ExtraVoiceOffer) -> Unit = {},
+  onRemoveExtra: (ExtraVoiceOffer) -> Unit = {},
 ) {
   val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
   // The sheet is its own edge-to-edge window and would otherwise grow under the status bar in a
@@ -112,6 +122,9 @@ fun VoiceSettingsSheet(
         state.spokenVoiceDownload?.let { DownloadLine(it, "voice-download", onDownloadVoice) }
         if (state.voices.isNotEmpty()) {
           VoiceSection(state, onSelect, onSpeed, onBookOnly, onPreview, onStopPreview)
+        }
+        if (state.extraVoices.isNotEmpty()) {
+          ExtraVoicesSection(state.extraVoices, onDownloadExtra, onRemoveExtra)
         }
       }
     }
@@ -219,6 +232,67 @@ private fun VoiceSection(
   SpeedControl(state.speed, enabled = state.selected != null, onSpeed = onSpeed)
   if (state.bookId != null) {
     BookOnlyRow(state.bookOnly, onBookOnly)
+  }
+}
+
+@Composable
+private fun ExtraVoicesSection(
+  offers: List<ExtraVoiceOffer>,
+  onDownload: (ExtraVoiceOffer) -> Unit,
+  onRemove: (ExtraVoiceOffer) -> Unit,
+) {
+  val context = LocalContext.current
+  var removing by remember { mutableStateOf<ExtraVoiceOffer?>(null) }
+  HorizontalDivider()
+  Text(stringResource(R.string.voice_extra_title), style = MaterialTheme.typography.titleMedium)
+  offers.forEach { offer ->
+    val tag = "voice-extra-${offer.packId}"
+    val download = offer.download
+    when {
+      offer.installed ->
+        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag(tag), verticalAlignment = Alignment.CenterVertically) {
+          Text(
+            stringResource(R.string.voice_extra_installed, offer.displayName),
+            style = MaterialTheme.typography.bodyLarge,
+            modifier = Modifier.weight(1f),
+          )
+          LinkButton(stringResource(R.string.voice_extra_remove), "$tag-remove", enabled = true) { removing = offer }
+        }
+      !offer.released ->
+        Text(
+          stringResource(R.string.voice_extra_pending, offer.displayName),
+          style = MaterialTheme.typography.bodyMedium,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+          modifier = Modifier.heightIn(min = 48.dp).padding(vertical = 12.dp).testTag("$tag-pending"),
+        )
+      download is VoicePackDownload.Running ->
+        Column(Modifier.fillMaxWidth().testTag("$tag-progress"), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+          LinkButton(stringResource(R.string.voice_downloading, download.percent), tag, enabled = false) {}
+          LinearProgressIndicator(progress = { download.percent / FULL_PERCENT }, modifier = Modifier.fillMaxWidth())
+        }
+      download is VoicePackDownload.Failed ->
+        LinkButton(stringResource(R.string.voice_download_failed), "$tag-retry", enabled = true) { onDownload(offer) }
+      else ->
+        LinkButton(
+          stringResource(R.string.voice_extra_download, offer.displayName, Formatter.formatShortFileSize(context, offer.sizeBytes)),
+          "$tag-download",
+          enabled = true,
+        ) { onDownload(offer) }
+    }
+  }
+  removing?.let { offer ->
+    AlertDialog(
+      onDismissRequest = { removing = null },
+      title = { Text(stringResource(R.string.voice_extra_remove_title, offer.displayName)) },
+      text = { Text(stringResource(R.string.voice_extra_remove_body)) },
+      confirmButton = {
+        TextButton(onClick = {
+          removing = null
+          onRemove(offer)
+        }, modifier = Modifier.testTag("voice-extra-remove-confirm")) { Text(stringResource(R.string.voice_extra_remove)) }
+      },
+      dismissButton = { TextButton(onClick = { removing = null }) { Text(stringResource(R.string.voice_extra_cancel)) } },
+    )
   }
 }
 

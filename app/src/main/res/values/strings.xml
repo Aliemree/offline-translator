@@ -707,6 +707,16 @@
     <string name="voice_quality_medium">Medium quality</string>
     <string name="voice_quality_high">High quality</string>
     <string name="voice_license_dfki">CC BY-NC-SA 4.0 — personal, non-commercial use</string>
+    <string name="voice_license_antalia">Apache-2.0 — a synthetic male voice, not a real person</string>
+    <string name="voice_extra_title">More voices</string>
+    <string name="voice_extra_download">Download the %1$s voice (%2$s)</string>
+    <string name="voice_extra_pending">%1$s voice: not published yet</string>
+    <string name="voice_extra_installed">%1$s voice is installed</string>
+    <string name="voice_extra_remove">Remove</string>
+    <string name="voice_extra_remove_title">Remove the %1$s voice?</string>
+    <string name="voice_extra_remove_body">Books read with it go back to the default voice. You can download it again later.</string>
+    <string name="voice_extra_cancel">Cancel</string>
+    <string name="download_extra_voice">%1$s voice</string>
     <string name="voice_preview_sample_tr" translatable="false" formatted="false">Dr. Ayşe, 29 Ekim 1923\'te II. kitabın %75\'ini okudu.</string>
     <string name="narration_source_translation">Read translation</string>
     <string name="narration_source_original">Read original</string>

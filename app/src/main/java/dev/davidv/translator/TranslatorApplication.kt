@@ -49,6 +49,8 @@ import dev.davidv.translator.library.memory.GovernedSpeechCatalog
 import dev.davidv.translator.library.memory.HeavyEngine
 import dev.davidv.translator.library.memory.TranslationWorkers
 import dev.davidv.translator.library.narration.CatalogNarrationSynth
+import dev.davidv.translator.library.narration.ExtraVoice
+import dev.davidv.translator.library.narration.ExtraVoices
 import dev.davidv.translator.library.narration.LanguageCatalogSpeech
 import dev.davidv.translator.library.narration.NarrationHost
 import dev.davidv.translator.library.narration.NarrationHostProvider
@@ -56,6 +58,8 @@ import dev.davidv.translator.library.narration.NarrationPreferences
 import dev.davidv.translator.library.narration.NarrationSession
 import dev.davidv.translator.library.narration.NarrationStatus
 import dev.davidv.translator.library.narration.NarrationSynth
+import dev.davidv.translator.library.narration.NativeExtraVoiceSpeech
+import dev.davidv.translator.library.narration.VoiceRoutingSynth
 import dev.davidv.translator.library.narration.audio.AudioSinkFactory
 import dev.davidv.translator.library.narration.audio.AudioTrackSink
 import dev.davidv.translator.library.ottoman.AppLanguages
@@ -98,6 +102,7 @@ import dev.davidv.translator.library.scan.recognize.ScanRecognition
 import dev.davidv.translator.library.scan.session.ScanKind
 import dev.davidv.translator.library.scan.session.ScanRepository
 import dev.davidv.translator.library.text.BookEngine
+import dev.davidv.translator.library.text.LanguageCodes
 import dev.davidv.translator.library.text.NativeBookEngine
 import dev.davidv.translator.library.text.OcrModelPaths
 import dev.davidv.translator.library.text.OcrQualityPack
@@ -120,6 +125,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import uniffi.bindings.OtaOcrModels
 import uniffi.bindings.WordList
+import uniffi.bindings.antaliaReleaseEngine
 import uniffi.bindings.classifySentence
 import uniffi.bindings.detectOttoman
 import java.io.File
@@ -310,9 +316,28 @@ class TranslatorApplication :
    * `hasTtsVoices` only says that a voice pack is offered for the language.
    */
   fun narrationHasVoice(language: String): Boolean =
-    narrationHasVoiceOverride?.invoke(language) ?: catalogRepository.catalog.value
-      .installedTtsVoices(language)
-      .isNotEmpty()
+    narrationHasVoiceOverride?.invoke(language) ?: (
+      catalogRepository.catalog.value
+        .installedTtsVoices(language)
+        .isNotEmpty() || ExtraVoices.installedFor(filesDir, LanguageCodes.primary(language)).isNotEmpty()
+    )
+
+  /**
+   * The extra voice narration reads [language] with for the voice pack [packId]: that extra voice
+   * when it is installed for the language, or, without a pack choice, the first installed extra
+   * voice when the catalog has no voice for the language. Null means the catalog reads.
+   */
+  fun extraVoiceFor(
+    packId: String?,
+    language: String,
+  ): ExtraVoice? {
+    val primary = LanguageCodes.primary(language)
+    ExtraVoices.byPack(packId)?.let { voice ->
+      return voice.takeIf { it.language == primary && ExtraVoices.installed(filesDir, it) }
+    }
+    if (packId != null || catalogRepository.catalog.value.installedTtsVoices(language).isNotEmpty()) return null
+    return ExtraVoices.installedFor(filesDir, primary).firstOrNull()
+  }
 
   private val nativeBookEngine: NativeBookEngine by lazy {
     NativeBookEngine({ catalogRepository.catalog.value }, { catalogRepository.currentIndexJson() }, { catalogRepository.revision })
@@ -328,7 +353,10 @@ class TranslatorApplication :
         object : EngineReleaser {
           override fun releaseOcr() = nativeBookEngine.releaseOcr()
 
-          override fun releaseSpeech() = catalogRepository.catalog.value.releaseSpeechModel()
+          override fun releaseSpeech() {
+            catalogRepository.catalog.value.releaseSpeechModel()
+            antaliaReleaseEngine()
+          }
 
           override fun releaseTranslationLanguage(languageCode: String) =
             catalogRepository.catalog.value.releaseTranslationModels(languageCode)
@@ -527,10 +555,18 @@ class TranslatorApplication :
    * a running OCR or translation model.
    */
   fun narrationSynth(): NarrationSynth =
-    narrationSynthOverride ?: CatalogNarrationSynth(
-      catalog = { GovernedSpeechCatalog(LanguageCatalogSpeech(catalogRepository.catalog.value), engineGovernor) },
+    narrationSynthOverride ?: VoiceRoutingSynth(
+      catalog =
+        CatalogNarrationSynth(
+          catalog = { GovernedSpeechCatalog(LanguageCatalogSpeech(catalogRepository.catalog.value), engineGovernor) },
+          queue = bookText.heavyWork,
+          readUrlsAndHashtags = { settingsManager.settings.value.ttsReadUrlsAndHashtags },
+          memoryLow = ::memoryLow,
+          releaseOcr = { bookEngine.releaseOcr() },
+        ),
+      extraVoice = ::extraVoiceFor,
+      speech = NativeExtraVoiceSpeech({ filesDir }, engineGovernor),
       queue = bookText.heavyWork,
-      readUrlsAndHashtags = { settingsManager.settings.value.ttsReadUrlsAndHashtags },
       memoryLow = ::memoryLow,
       releaseOcr = { bookEngine.releaseOcr() },
     )
@@ -749,7 +785,7 @@ class TranslatorApplication :
         voiceInstalled = { language, voice ->
           catalogRepository.catalog.value.installedTtsVoices(language).any { pack ->
             (voice.packId == null || pack.packId == voice.packId) && pack.voices.any { it.name == voice.voiceName }
-          }
+          } || extraVoiceFor(voice.packId, language)?.voiceName == voice.voiceName
         },
         updateSettings = settingsManager::update,
         synth = ::narrationSynth,

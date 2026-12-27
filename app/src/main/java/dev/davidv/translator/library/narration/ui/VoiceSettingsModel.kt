@@ -82,6 +82,24 @@ data class VoiceDownloadOffer(
   val startable: Boolean get() = packId != null && download !is VoicePackDownload.Running
 }
 
+/**
+ * An extra voice of the spoken language ([dev.davidv.translator.library.narration.ExtraVoices]):
+ * installed, offered for download once [released], or waiting for publication. [download] is the
+ * state of its download.
+ */
+data class ExtraVoiceOffer(
+  val language: String,
+  val packId: String,
+  val displayName: String,
+  val sizeBytes: Long,
+  val installed: Boolean,
+  val released: Boolean,
+  val download: VoicePackDownload? = null,
+) {
+  /** True when a tap can start (or retry) the download. */
+  val startable: Boolean get() = released && !installed && download !is VoicePackDownload.Running
+}
+
 /** Why a preview ended without being heard. */
 enum class PreviewNote {
   /** Narration did not pause in time, so the preview was not played over it. */
@@ -126,6 +144,7 @@ data class VoiceSheetState(
   val previewNote: PreviewNote? = null,
   val loading: Boolean = false,
   val ottoman: Boolean = false,
+  val extraVoices: List<ExtraVoiceOffer> = emptyList(),
 )
 
 /**
@@ -185,6 +204,12 @@ class VoiceSettingsPorts(
   val downloadVoice: (language: String, packId: String) -> Boolean,
   val changes: Flow<Unit> = emptyFlow(),
   val downloads: Flow<Map<VoicePackKey, VoicePackDownload>> = emptyFlow(),
+  /** The extra voices of [language], installed or not; they are not in the speech catalog. */
+  val extraVoices: (language: String) -> List<ExtraVoiceOffer> = { emptyList() },
+  /** Enqueues the download of extra voice [packId]; false when it could not be enqueued. */
+  val downloadExtraVoice: (packId: String) -> Boolean = { false },
+  /** Removes the installed pack of extra voice [packId]. */
+  val removeExtraVoice: suspend (packId: String) -> Unit = {},
 )
 
 /**
@@ -322,6 +347,30 @@ class VoiceSettingsModel(
     mutableState.value = withDownloads(mutableState.value)
   }
 
+  /** Starts (or retries) the download of the extra voice [offer]; an offer that cannot start is ignored. */
+  fun downloadExtra(offer: ExtraVoiceOffer) {
+    val live = mutableState.value.extraVoices.firstOrNull { it.packId == offer.packId } ?: return
+    if (!live.startable) return
+    val started = ports.downloadExtraVoice(live.packId)
+    val shown = if (started) VoicePackDownload.Running(0) else VoicePackDownload.Failed
+    downloads = downloads + (VoicePackKey(live.language, live.packId) to shown)
+    mutableState.value = withDownloads(mutableState.value)
+  }
+
+  /**
+   * Removes the installed extra voice [offer]. When it was the chosen voice, narration falls back to
+   * the language's default voice, since only installed voices are used.
+   */
+  fun removeExtra(offer: ExtraVoiceOffer) {
+    if (mutableState.value.extraVoices.none { it.packId == offer.packId && it.installed }) return
+    scope.launch {
+      lock.withLock {
+        ports.removeExtraVoice(offer.packId)
+        load()
+      }
+    }
+  }
+
   fun preview() {
     val current = mutableState.value
     val option = current.selected ?: return
@@ -392,6 +441,7 @@ class VoiceSettingsModel(
     state.copy(
       spokenVoiceDownload = state.spokenVoiceDownload?.let(::withDownload),
       originalVoiceDownload = state.originalVoiceDownload?.let(::withDownload),
+      extraVoices = state.extraVoices.map { it.copy(download = downloads[VoicePackKey(it.language, it.packId)]) },
     )
 
   private fun withDownload(offer: VoiceDownloadOffer): VoiceDownloadOffer =
@@ -425,6 +475,7 @@ class VoiceSettingsModel(
           languageUnknown = true,
           spokenVoiceDownload = null,
           originalVoiceDownload = null,
+          extraVoices = emptyList(),
           loading = false,
         )
       return
@@ -461,6 +512,7 @@ class VoiceSettingsModel(
     val resolved = ports.resolveVoice(spoken, ownVoice, book?.speed)
     val selected = voices.firstOrNull { it.matches(resolved.packId, resolved.voiceName) } ?: voices.firstOrNull()
     val spokenOffer = if (voices.isEmpty()) offer(spoken) else null
+    val extras = withContext(catalogDispatcher) { ports.extraVoices(spoken) }
     // While the original is read, its missing voice is the spoken voice, offered once.
     val originalOffer = if (foreign && !ottoman && !originalAvailable && spoken != source.bookLanguage) offer(source.bookLanguage) else null
     voiceLanguage = spoken
@@ -484,6 +536,7 @@ class VoiceSettingsModel(
           languageUnknown = false,
           spokenVoiceDownload = spokenOffer,
           originalVoiceDownload = originalOffer,
+          extraVoices = extras,
           loading = false,
         ),
       )

@@ -20,6 +20,8 @@ import dev.davidv.translator.PcmAudioPlayer
 import dev.davidv.translator.R
 import dev.davidv.translator.TranslatorApplication
 import dev.davidv.translator.library.data.OkumaHaneDatabase
+import dev.davidv.translator.library.memory.HeavyEngine
+import dev.davidv.translator.library.narration.ExtraVoices
 import dev.davidv.translator.library.narration.NarrationStatus
 import dev.davidv.translator.library.narration.media.NarrationRemote
 import dev.davidv.translator.library.narration.media.NarrationService
@@ -37,6 +39,7 @@ import kotlinx.coroutines.flow.asFlow
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.util.Locale
 
@@ -77,6 +80,8 @@ fun VoiceSettingsRoute(
     onChooseLanguage = onChooseLanguage,
     onDownloadVoice = { request(state.spokenVoiceDownload) },
     onStopPreview = model::stopPreview,
+    onDownloadExtra = model::downloadExtra,
+    onRemoveExtra = model::removeExtra,
   )
   val offer = listOfNotNull(state.spokenVoiceDownload, state.originalVoiceDownload).firstOrNull { it.language == confirming }
   if (offer != null) {
@@ -141,9 +146,12 @@ private class AppVoiceSettings(
             installedVoices = { language ->
               catalog().installedTtsVoices(language).flatMap { pack ->
                 pack.voices.map { VoiceOptionSource(pack.packId, it.name, it.displayName) }
-              }
+              } +
+                ExtraVoices.installedFor(app.filesDir, LanguageCodes.primary(language)).map {
+                  VoiceOptionSource(it.packId, it.voiceName, it.displayName)
+                }
             },
-            hasVoice = { catalog().installedTtsVoices(it).isNotEmpty() },
+            hasVoice = app::narrationHasVoice,
             resolveVoice = app.speechService::resolveVoice,
             setVoice = session::setVoice,
             clearBookVoice = session::clearBookVoice,
@@ -182,6 +190,31 @@ private class AppVoiceSettings(
             },
             changes = app.catalogRepository.catalog.drop(1).map { },
             downloads = app.downloadManager.state.map(::voicePackDownloads),
+            extraVoices = { language ->
+              ExtraVoices.ALL.filter { it.language == LanguageCodes.primary(language) }.map {
+                ExtraVoiceOffer(
+                  language = language,
+                  packId = it.packId,
+                  displayName = it.displayName,
+                  sizeBytes = it.sizeBytes,
+                  installed = ExtraVoices.installed(app.filesDir, it),
+                  released = ExtraVoices.released(it),
+                )
+              }
+            },
+            downloadExtraVoice = { packId ->
+              app.downloadManager.enqueue(DownloadRequest.ExtraVoice(packId))
+              true
+            },
+            removeExtraVoice = { packId ->
+              withContext(Dispatchers.IO) {
+                ExtraVoices.byPack(packId)?.let {
+                  // The graphs leave memory first, so no synthesis reads files being removed.
+                  app.engineGovernor.releaseIfIdle(HeavyEngine.SPEECH)
+                  ExtraVoices.delete(app.filesDir, it)
+                }
+              }
+            },
           ),
         scope = scope,
       )
@@ -205,8 +238,13 @@ private class AppVoiceSettings(
 internal fun voicePackDownloads(all: Map<DownloadId, DownloadStatus>): Map<VoicePackKey, VoicePackDownload> {
   val result = HashMap<VoicePackKey, VoicePackDownload>()
   for ((id, status) in all) {
-    if (id !is DownloadId.Tts) continue
-    result[VoicePackKey(id.language.code, id.packId)] =
+    val key =
+      when (id) {
+        is DownloadId.Tts -> VoicePackKey(id.language.code, id.packId)
+        is DownloadId.ExtraVoice -> ExtraVoices.byPack(id.packId)?.let { VoicePackKey(it.language, it.packId) } ?: continue
+        else -> continue
+      }
+    result[key] =
       when (status) {
         DownloadStatus.Queued -> VoicePackDownload.Running(0)
         is DownloadStatus.Running -> VoicePackDownload.Running((status.fraction * FULL_PERCENT).toInt())

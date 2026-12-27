@@ -1,6 +1,7 @@
 package dev.davidv.translator.library.narration.ui
 
 import dev.davidv.translator.R
+import dev.davidv.translator.library.narration.ExtraVoices
 import java.util.Locale
 
 enum class VoiceGender { FEMALE, MALE }
@@ -13,14 +14,16 @@ enum class VoiceQuality { LOW, MEDIUM, HIGH }
  *
  * A gender is listed only when the voice's published model card states it; a voice without such
  * a statement shows none rather than a guess. The Piper `tr_TR-dfki-medium` card names no speaker
- * gender, so it has no entry. A licence is listed for voices whose licence limits their use.
+ * gender, so it has no entry. A licence is listed for voices whose licence limits their use and for
+ * the extra voices, whose notice names the voice as synthetic.
  */
 object VoiceTraits {
-  // Keyed by pack id, then voice name.
-  private val GENDERS: Map<String, Map<String, VoiceGender>> = emptyMap()
+  // Keyed by pack id, then voice name. The extra voices' model cards state theirs.
+  private val GENDERS: Map<String, Map<String, VoiceGender>> =
+    ExtraVoices.ALL.associate { it.packId to mapOf(it.voiceName to it.gender) }
 
   private val LICENSES: Map<String, Int> =
-    mapOf("tts-piper-tr-tr-dfki-medium" to R.string.voice_license_dfki)
+    mapOf("tts-piper-tr-tr-dfki-medium" to R.string.voice_license_dfki) + ExtraVoices.ALL.associate { it.packId to it.licenseRes }
 
   // Voices withdrawn at their contributor's request, or recorded from named voice actors without
   // a documented consent; they are never offered, even when a pack is installed.
