@@ -2,6 +2,8 @@ uniffi::setup_scaffolding!();
 
 pub mod adblock;
 pub mod android_font_provider;
+#[cfg(feature = "tts")]
+pub mod antalia;
 pub mod bergamot;
 #[cfg(feature = "pdf")]
 pub mod book_extract;

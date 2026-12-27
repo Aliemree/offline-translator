@@ -16,7 +16,8 @@ default = ["dictionary", "mucab", "tts", "pdf", "odt", "epub", "transliterate", 
 dictionary = ["translator/dictionary"]
 gpu = ["translator/gpu"]
 mucab = ["translator/mucab"]
-tts = ["translator/tts"]
+# The Antalia voice runs its graphs through MNN directly; same mnn-sys rev as translator-ocr.
+tts = ["translator/tts", "dep:mnn-sys", "dep:unicode-normalization"]
 pdf = ["translator/pdf", "dep:mupdf"]
 odt = ["translator/odt"]
 epub = ["translator/epub"]
@@ -32,6 +33,10 @@ scan = ["pdf", "ppocr", "doc-align", "dep:lopdf", "dep:fax", "dep:fst"]
 scan-eval = ["scan"]
 # Ottoman Turkish: key normalization and the Ottoman reading layers.
 ota = ["scan", "dep:sha2", "dep:mnn-sys"]
+
+[[example]]
+name = "antalia_say"
+required-features = ["tts"]
 
 [[example]]
 name = "scan_eval"
@@ -82,6 +87,8 @@ fax = { version = "0.2", optional = true }
 fst = { version = "0.4", optional = true }
 # Lexicon pack digests; already built for lopdf, so no new crate.
 sha2 = { version = "0.10", optional = true }
+# NFC before the Antalia text front end; already built for idna, so no new crate.
+unicode-normalization = { version = "0.1", optional = true }
 serde = { version = "1", features = ["derive"] }
 
 [dev-dependencies]

@@ -323,6 +323,7 @@ jobs:
         python tools/eval/ota/make_synth.py --count 10 --seed 3 --kind rika --out eval-data/ota/s6-smoke
         python -m pytest tools/eval/ota -q
         python -m pytest tools/ota/train -q
+        python -m pytest tools/tts/antalia -q
 
     - name: Download and verify Arabic recognition models
       run: |
