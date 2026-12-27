@@ -22,6 +22,8 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasScrollToNodeAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
@@ -30,6 +32,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.UiDevice
@@ -123,9 +126,10 @@ class UiExportInstrumentedTest {
 
     composeTestRule.onAllNodesWithText(str(R.string.common_manage)).onFirst().performScrollTo().performClick()
     composeTestRule.waitForIdle()
-    // Albanian is near the top of the list (so no long scroll) and ships two voices, so the picker
-    // shows more than one row.
-    composeTestRule.onNodeWithText("Albanian").performScrollTo().performClick()
+    // Albanian is near the top of the list and ships two voices, so the picker shows more than one
+    // row. The list is lazy: on a small screen its row is composed only once the list scrolls to it.
+    composeTestRule.onAllNodes(hasScrollToNodeAction()).onFirst().performScrollToNode(hasText("Albanian"))
+    composeTestRule.onNodeWithText("Albanian").performClick()
     composeTestRule.waitForIdle()
 
     // Voice-download dialog: a BasicAlertDialog (separate window) — drawing all root views captures
