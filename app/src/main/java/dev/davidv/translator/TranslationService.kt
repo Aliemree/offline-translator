@@ -188,13 +188,19 @@ class TranslationService(
     val settings = settingsManager.settings.value
     val mucabPath = filePathManager.getMucabFile().takeIf { it.exists() }?.absolutePath
     return try {
-      transliterateBinding.transliterate(
-        text = text,
-        languageCode = from.code,
-        writingSystem = from.writingSystem,
-        japaneseDictPath = mucabPath,
-        japaneseSpaced = settings.addSpacesForJapaneseTransliteration,
-      )
+      val romanized =
+        transliterateBinding.transliterate(
+          text = text,
+          languageCode = from.code,
+          writingSystem = from.writingSystem,
+          japaneseDictPath = mucabPath,
+          japaneseSpaced = settings.addSpacesForJapaneseTransliteration,
+        )
+      if (romanized != null && settings.turkishLettersForArabicTransliteration && TurkishArabicLetters.isArabicScript(text)) {
+        TurkishArabicLetters.fromRomanization(romanized)
+      } else {
+        romanized
+      }
     } catch (e: Exception) {
       Log.w("TranslationService", "Failed to transliterate text for $from", e)
       null

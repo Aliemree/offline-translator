@@ -64,6 +64,7 @@ data class AppSettings(
   val overlayLanguages: OverlayLanguageMemory? = null,
   val lastMainPair: LanguagePairMemory? = null,
   val addSpacesForJapaneseTransliteration: Boolean = true,
+  val turkishLettersForArabicTransliteration: Boolean = true,
   val ttsPlaybackSpeed: Float = 1.0f,
   val ttsPlaybackSpeedOverrides: Map<String, Float> = emptyMap(),
   val ttsVoiceOverrides: Map<String, String> = emptyMap(),

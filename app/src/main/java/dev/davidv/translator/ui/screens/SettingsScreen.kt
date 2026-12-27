@@ -1384,6 +1384,20 @@ fun SettingsScreen(
               )
             }
 
+            SettingsSwitchRow(
+              checked = settings.turkishLettersForArabicTransliteration,
+              onCheckedChange = { checked ->
+                onSettingsChange { it.copy(turkishLettersForArabicTransliteration = checked) }
+              },
+            ) {
+              Text(
+                text = stringResource(R.string.settings_translit_arabic_turkish),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.weight(1f).padding(end = 8.dp),
+              )
+            }
+
             // Translate images embedded in PDFs
             SettingsSwitchRow(
               checked = settings.translatePdfImages,

@@ -170,12 +170,13 @@ class TranslationSession(
       .flatMapLatest { it?.regions ?: flowOf(null) }
       .stateIn(scope, SharingStarted.Eagerly, null)
 
-  // japaneseSpaced is read by TranslationService itself; it is carried here only so
-  // toggling the setting invalidates the request and re-runs the transliteration.
+  // japaneseSpaced and turkishLetters are read by TranslationService itself; they are carried
+  // here only so toggling either setting invalidates the request and re-runs the transliteration.
   private data class TransliterationRequest(
     val text: String,
     val from: Language,
     val japaneseSpaced: Boolean,
+    val turkishLetters: Boolean,
   )
 
   @OptIn(ExperimentalCoroutinesApi::class)
@@ -185,7 +186,12 @@ class TranslationSession(
       if (!enabled || selection !is MainSelection.Ready || input.text.isBlank()) {
         null
       } else {
-        TransliterationRequest(input.text, selection.source, settings.addSpacesForJapaneseTransliteration)
+        TransliterationRequest(
+          input.text,
+          selection.source,
+          settings.addSpacesForJapaneseTransliteration,
+          settings.turkishLettersForArabicTransliteration,
+        )
       }
     }.distinctUntilChanged()
       .mapLatest { request ->

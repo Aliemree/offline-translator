@@ -131,6 +131,11 @@ class SettingsManager(
         "add_spaces_for_japanese_transliteration",
         defaults.addSpacesForJapaneseTransliteration,
       )
+    val turkishLettersForArabicTransliteration =
+      prefs.getBoolean(
+        "turkish_letters_for_arabic_transliteration",
+        defaults.turkishLettersForArabicTransliteration,
+      )
     val ttsPlaybackSpeed = prefs.getFloat("tts_playback_speed", defaults.ttsPlaybackSpeed)
     val ttsPlaybackSpeedOverrides =
       prefs
@@ -211,6 +216,7 @@ class SettingsManager(
       overlayLanguages = overlayLanguages,
       lastMainPair = lastMainPair,
       addSpacesForJapaneseTransliteration = addSpacesForJapaneseTransliteration,
+      turkishLettersForArabicTransliteration = turkishLettersForArabicTransliteration,
       ttsPlaybackSpeed = ttsPlaybackSpeed,
       ttsPlaybackSpeedOverrides = ttsPlaybackSpeedOverrides,
       ttsVoiceOverrides = ttsVoiceOverrides,
@@ -325,6 +331,9 @@ class SettingsManager(
       }
       if (newSettings.addSpacesForJapaneseTransliteration != currentSettings.addSpacesForJapaneseTransliteration) {
         putBoolean("add_spaces_for_japanese_transliteration", newSettings.addSpacesForJapaneseTransliteration)
+      }
+      if (newSettings.turkishLettersForArabicTransliteration != currentSettings.turkishLettersForArabicTransliteration) {
+        putBoolean("turkish_letters_for_arabic_transliteration", newSettings.turkishLettersForArabicTransliteration)
       }
       if (newSettings.ttsPlaybackSpeed != currentSettings.ttsPlaybackSpeed) {
         putFloat("tts_playback_speed", newSettings.ttsPlaybackSpeed)
