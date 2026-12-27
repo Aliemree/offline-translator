@@ -1327,3 +1327,9 @@ O4 ölçümü (Mac, `ota_eval --mode ocr --engine arabic-v5`; S3'ün 30 GT sayfa
 - Kabul edilen sınır: B-G1-10 ("dokunm." motorun kendi çıktısı, probe ile ölçüldü), G5-B10/G5-B11 ara dil sızıntısı.
 - Kanıt `~/OkumaHane-ekranlar/tur-2/duzeltme-ceviri-kalitesi/` 01–13 (gözle bakıldı), ayrıntı `tur-2/duzeltme-ceviri-kalitesi.md`.
 - Testler: tüm JVM birim 2 542 test, 1 kırmızı (`ManifestInventoryTest.noPermissionRequestedAtStartup`, başka grubun `NotificationPermissionPrompt.kt` dosyası). Yeni testler düzeltmeden önce kırmızı görüldü. ktlint (main) temiz.
+
+## 2026-12-27 — Tur 2 kanıt turu ve G3-06 (Mac birim/Robolectric + emülatör 5558, 1340×800; cihaz değil; Tab A9 bekliyor; push yok)
+- Düzeltildi: G3-06 PDF formu, sonuç ve inceleme sayfa sayısını aynı kaynaktan alır (sayfanın kayıtlı okuması); okunmamış sayfa "PDF yapılırken okunacak" diye ayrı sayılır (a97ba7fe). Yeni test düzeltmeden önce kırmızı görüldü.
+- Emülatörde gerçek indirmeyle kapandı: B-G1-07 (temiz ikinci kullanıcıda ilk açılış), G2-B02, G2-B03, G5-B07/G2-B13, G3-18 (uiautomator + TalkBack), B-G4-09 (Mecelle s. 45). Ayrıntı `~/OkumaHane-ekranlar/tur-2/duzeltme-kanit.md`, kanıt `tur-2/duzeltme-kanit/`.
+- Açık: B-G4-12 cihazda doğrulanamadı; Türkçe kelime listesi paketi yayınlanmadı (`RELEASED = false`, sürüm adresi 404).
+- Testler: `library.scan.*` 536 test 0 kırmızı; ktlint, detekt, detektHardcodedStrings geçti.
