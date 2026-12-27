@@ -295,6 +295,17 @@ class TranslationRepositoryTest {
     }
 
   @Test
+  fun aChapterNumeralKeepsItsTextAlsoWhenACachedRowTranslatedIt() =
+    runBlocking {
+      engine.translate = { if (it == "I.") "Ben." else "tr:$it" }
+      assertEquals(listOf("I."), translate(segments("I.")).texts())
+      // A row stored by an earlier version holds the pronoun.
+      val old = rows().single()
+      dao.replaceSegments(BOOK, 0, "en>tr", 0, listOf(old.copy(text = "Ben.")))
+      assertEquals(listOf("I."), translate(segments("I.")).texts())
+    }
+
+  @Test
   fun lostNumbersAreFlaggedNotDropped() =
     runBlocking {
       // The number is lost again on the second try, where it is the placeholder "[1]".

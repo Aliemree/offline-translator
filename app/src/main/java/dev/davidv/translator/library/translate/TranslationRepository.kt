@@ -210,9 +210,11 @@ class TranslationRepository(
       val rows = dao.find(bookId, page, pair, version).associateBy { it.segmentIndex to it.sourceHash }
       for (i in onPage) {
         val row = rows[keys[i].segmentIndex to keys[i].hash] ?: continue
-        // Rows cached before the cleanup existed may still hold stray spaces.
-        val text = tidyTranslation(row.text)
-        results[i] = TranslatedSegment(text, status(segments[i].text, text))
+        // Rows cached before the cleanup existed may still hold stray spaces, or a chapter numeral
+        // translated as a word ("I." as "Ben.").
+        val source = segments[i].text
+        val text = if (TranslationInput.isNumeralLabel(source)) source else tidyTranslation(row.text)
+        results[i] = TranslatedSegment(text, status(source, text))
       }
     }
   }

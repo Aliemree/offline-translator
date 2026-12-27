@@ -162,8 +162,11 @@ internal object TranslationInput {
     }
   }
 
-  /** True when [text] is only a Roman numeral ([isRomanNumeral]), with or without a closing dot. */
-  private fun isNumeralLabel(text: String): Boolean = isRomanNumeral(text.trim().removeSuffix("."))
+  /**
+   * True when [text] is only a Roman numeral ([isRomanNumeral]), with or without a closing dot: a
+   * chapter or section number that keeps its text, also over a translation cached before.
+   */
+  fun isNumeralLabel(text: String): Boolean = isRomanNumeral(text.trim().removeSuffix("."))
 
   /**
    * [text] without an angle mark that opens or closes it, when that mark is the only angle mark
