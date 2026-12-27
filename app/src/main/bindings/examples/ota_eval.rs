@@ -1134,6 +1134,7 @@ fn run(args: &Args) -> Result<Value, String> {
             "hyp_chars": hyp_chars,
             "missing_gt_words": item_missing,
             "hyp_marks": item_hyp_marks,
+            "kraken_reason": if kraken_stats.is_null() { json!("Kraken statistics exist only for --engine kraken") } else { Value::Null },
             "kraken": kraken_stats,
             "ms": ms,
         }));
