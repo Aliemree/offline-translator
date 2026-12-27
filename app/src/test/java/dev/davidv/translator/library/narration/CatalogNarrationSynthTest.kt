@@ -34,6 +34,7 @@ class CatalogNarrationSynthTest {
     var chunks: List<SpeechChunkPlan> = listOf(SpeechChunkPlan("a", isPhonemes = false, pauseAfterMs = null)),
     var planError: Exception? = null,
     var synthError: Exception? = null,
+    var pcm: (String) -> PcmAudio = { PcmAudio(22050, ShortArray(100) { 1000 }) },
     val onSynthesize: (String) -> Unit = {},
   ) : SpeechCatalog {
     val plans = mutableListOf<Triple<String, String?, Boolean>>()
@@ -63,7 +64,7 @@ class CatalogNarrationSynthTest {
       syntheses += Synthesis(languageCode, text, speechSpeed, voiceName, isPhonemes, packId)
       onSynthesize(text)
       synthError?.let { throw it }
-      return PcmAudio(22050, ShortArray(100) { 1 })
+      return pcm(text)
     }
   }
 
@@ -116,7 +117,8 @@ class CatalogNarrationSynthTest {
       assertEquals(2, queue.waitingCount())
       gate.complete(Unit)
 
-      assertEquals(3, result.await().size)
+      // Three chunks and the pause after the sentence.
+      assertEquals(4, result.await().size)
       assertEquals(listOf("synth:a", "other", "synth:b", "synth:c"), events)
       assertEquals(1, catalog.plans.size)
       assertTrue(queue.isIdle())
@@ -129,9 +131,48 @@ class CatalogNarrationSynthTest {
 
       val audio = synthFor(catalog).synthesize("a b", "tr", NarrationVoice(null, null), 1f)
 
-      assertEquals(listOf(100, 4410, 100), audio.map { it.pcmSamples.size })
+      assertEquals(listOf(100, 4410, 100, 8820), audio.map { it.pcmSamples.size })
       assertTrue(audio.all { it.sampleRate == 22050 })
       assertArrayEquals(ShortArray(4410), audio[1].pcmSamples)
+      assertArrayEquals(ShortArray(8820), audio[3].pcmSamples)
+    }
+
+  @Test
+  fun clausesArePlannedApartAndEndWithTheirPauses() =
+    runTest {
+      val catalog = FakeSpeechCatalog()
+      catalog.chunks = emptyList()
+      val planned = mutableListOf<String>()
+      val speech =
+        object : SpeechCatalog by catalog {
+          override fun planSpeechChunks(
+            languageCode: String,
+            text: String,
+            packId: String?,
+            readUrlsAndHashtags: Boolean,
+          ): List<SpeechChunkPlan> {
+            planned += text
+            return listOf(chunk(text))
+          }
+        }
+
+      val audio = synthFor(speech).synthesize("Doktor Ahmet Bey, on beş yıl çalıştı.", "tr", NarrationVoice(null, null), 1f)
+
+      assertEquals(listOf("Doktor Ahmet Bey,", "on beş yıl çalıştı."), planned)
+      assertEquals(listOf("Doktor Ahmet Bey,", "on beş yıl çalıştı."), catalog.syntheses.map { it.text })
+      val ms = { pcm: PcmAudio -> Math.round(pcm.pcmSamples.size * 1000.0 / pcm.sampleRate).toInt() }
+      assertEquals(listOf(5, NarrationPauses.CLAUSE_MS, 5, NarrationPauses.SENTENCE_MS), audio.map(ms))
+    }
+
+  @Test
+  fun pausesCountTheSilenceTheVoiceEndsWith() =
+    runTest {
+      // 20 ms of speech, then 100 ms of the voice's own silence.
+      val catalog = FakeSpeechCatalog(pcm = { PcmAudio(22050, ShortArray(441) { 8000 } + ShortArray(2205)) })
+
+      val audio = synthFor(catalog).synthesize("a", "tr", NarrationVoice(null, null), 1f)
+
+      assertEquals(listOf(2646, (NarrationPauses.SENTENCE_MS - 100) * 22050 / 1000), audio.map { it.pcmSamples.size })
     }
 
   @Test

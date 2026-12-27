@@ -70,12 +70,14 @@ interface SpeechCatalog {
  * [NarrationSynth] over the on-device speech catalog with an explicit voice and speed, so the
  * global speech settings never change what a book is read with.
  *
- * The text is planned once on [dispatcher]. Each planned chunk is synthesized as its own
- * [HeavyWorkQueue.PRIORITY_NARRATION] job, so OCR or translation can run between two chunks of a
- * long sentence but never during synthesis. When [memoryLow] is true at the start of a chunk job,
- * [releaseOcr] runs inside that job first; no OCR job can be running then. An exception from
- * the catalog or from [readUrlsAndHashtags], [memoryLow] or [releaseOcr] becomes
- * [NarrationSynthException.Kind.FAILED].
+ * The text is cut into clauses ([NarrationPauses.clauses]) and each clause is planned on
+ * [dispatcher]. Each planned chunk is synthesized as its own [HeavyWorkQueue.PRIORITY_NARRATION]
+ * job, so OCR or translation can run between two chunks of a long sentence but never during
+ * synthesis. A clause ends with a pause of [NarrationPauses.CLAUSE_MS] and the text with one of
+ * [NarrationPauses.SENTENCE_MS], each only topped up to that length from the silence the voice
+ * already ends with. When [memoryLow] is true at the start of a chunk job, [releaseOcr] runs
+ * inside that job first; no OCR job can be running then. An exception from the catalog or from
+ * [readUrlsAndHashtags], [memoryLow] or [releaseOcr] becomes [NarrationSynthException.Kind.FAILED].
  */
 class CatalogNarrationSynth(
   private val catalog: () -> SpeechCatalog,
@@ -92,25 +94,37 @@ class CatalogNarrationSynth(
     speed: Float,
   ): List<PcmAudio> {
     val speech = catalog()
-    val chunks =
+    val clauses =
       withContext(dispatcher) {
         if (!port { speech.hasTtsVoices(language) }) {
           throw NarrationSynthException(NarrationSynthException.Kind.NO_VOICE, "No speech voice installed for $language")
         }
-        port { speech.planSpeechChunks(language, text, voice.packId, readUrlsAndHashtags()) }
+        val readUrls = port { readUrlsAndHashtags() }
+        NarrationPauses
+          .clauses(text)
+          .map { clause -> port { speech.planSpeechChunks(language, clause, voice.packId, readUrls) } }
+          .filter { it.isNotEmpty() }
       }
-    if (chunks.isEmpty()) return emptyList()
-    val audio = ArrayList<PcmAudio>(chunks.size * 2)
-    for (chunk in chunks) {
-      val pcm =
-        queue.run(HeavyWorkQueue.PRIORITY_NARRATION) {
-          port {
-            if (memoryLow()) releaseOcr()
-            speech.synthesizeSpeechPcm(language, chunk.content, speed, voice.voiceName, chunk.isPhonemes, voice.packId)
+    if (clauses.isEmpty()) return emptyList()
+    val audio = ArrayList<PcmAudio>()
+    for ((index, chunks) in clauses.withIndex()) {
+      var last: PcmAudio? = null
+      for (chunk in chunks) {
+        val pcm =
+          queue.run(HeavyWorkQueue.PRIORITY_NARRATION) {
+            port {
+              if (memoryLow()) releaseOcr()
+              speech.synthesizeSpeechPcm(language, chunk.content, speed, voice.voiceName, chunk.isPhonemes, voice.packId)
+            }
           }
-        }
-      audio += pcm
-      chunk.pauseAfterMs?.let { audio += PcmAudio.silence(pcm.sampleRate, it) }
+        audio += pcm
+        last = pcm
+        chunk.pauseAfterMs?.let { audio += PcmAudio.silence(pcm.sampleRate, it) }
+      }
+      val end = last ?: continue
+      val target = if (index == clauses.lastIndex) NarrationPauses.SENTENCE_MS else NarrationPauses.CLAUSE_MS
+      val topUp = NarrationPauses.topUpMs(target, end)
+      if (topUp > 0) audio += PcmAudio.silence(end.sampleRate, topUp)
     }
     return audio
   }
