@@ -7,6 +7,14 @@ Son güncelleme: 2026-12-27 (tur 2 düzeltmeleri, push 5). Bu dosya bağlam sık
 - İsteğe bağlı sesler Antalia-2 Mini ve EMA Lightning: kod hazır, paketler `~/OkumaHane-release/voices-tr-v1/` (antalia_tr_v1.zip, ema_tr_v1.zip). `ExtraVoices.RELEASED_FILES` boş: yükleme kullanıcı onayı bekliyor; onaydan sonra GitHub Release `voices-tr-v1`'e yükle, `RELEASED_FILES`'a iki dosyayı ekle.
 - Ayrıntı: PROGRESS ve DECISIONS 2026-12-27 girdileri. Tab A9'da dinleme ve bellek ölçümü bekliyor.
 
+## MOLA — 2026-12-27 gece (EN GÜNCEL; önce bunu oku)
+- CI 52157734981 (74ec55d3) 7/7 yeşil. Çalışma ağacı temiz. Ajan ya da iş akışı çalışmıyor. Diskte 43 GB boş.
+- Sesler: dfki varsayılan; Antalia ve EMA yayımlı (voices-tr-v1). Supertonic 3 (erkek/kadın) kodda var, `RELEASED_FILES` dışında. Paket `~/OkumaHane-release/voices-tr-v2/supertonic_tr_v1.zip` (136 991 133 B, SHA-256 85f58b54…6a6298, Open RAIL-M). Yüklemeyi kullanıcı yapar; sonra geri indirip doğrula ve `ExtraVoices.RELEASED_FILES`'a ekle.
+- Dönüşte sıra (docs/ROADMAP.md): (1) Tab A9'dan gelen hatalar: dokunulan cümleden okuma ve konumu tutma; paragraf içi okuma sırası (her PDF'e dayanıklı); İbranice ve Farsça paket indirme ve onarma. (2) Lens sekmesi (sol çubuk: Kitaplık · Çevir · Lens). (3) İsteğe bağlı Gemini OCR (kullanıcının anahtarı, bir kez rıza). (4) Osmanlıca ve İbranice eksiksiz geliştirme.
+- Kullanıcı test kitapları hazırlayacak; kişisel kitaplar yalnız Mac'te kalır.
+- Bekleyen kararlar: çeviri modeli yolu (`~/OkumaHane-ekranlar/ceviri-kalitesi/OZET.md`), el yazısı OCR iyileştirmesi.
+- Ekran görüntüleri kullanıcı isteğiyle silindi; raporlar (.md) ve ses örnekleri `~/OkumaHane-ekranlar/` altında duruyor.
+
 ## TESLİM — 2026-12-27 akşam (EN GÜNCEL)
 - Kod tamam; CI 52116938395 (f57da890) 7/7 yeşil. Yayımlı paketler: wordlist-tr-v1, ota-rec-kraken-v1, voices-tr-v1 (Antalia, EMA). ota_lex_v1 yayımlanmadı (kapılar).
 - Sesler: tüm Türkçe sesler ~122 kelime/dk, virgül 200 ms, cümle sonu 500 ms, paragraf 800 ms; dfki varsayılan, Antalia ve EMA isteğe bağlı.
