@@ -86,9 +86,8 @@ class ExtraVoicesTest {
     }
 
   @Test
-  fun noPackIsPublishedYet() {
-    assertTrue(ExtraVoices.RELEASED_FILES.isEmpty())
-    assertTrue(ExtraVoices.ALL.none { ExtraVoices.released(it) })
+  fun bothPacksArePublishedAtTheirSizes() {
+    assertTrue(ExtraVoices.ALL.all { ExtraVoices.released(it) })
     assertTrue(ExtraVoices.released(antalia, listOf(OttomanReleaseFile(antalia.url, antalia.sizeBytes))))
     assertFalse(ExtraVoices.released(antalia, listOf(OttomanReleaseFile(antalia.url, 1L))))
     assertEquals("https://github.com/Aliemree/offline-translator/releases/download/voices-tr-v1/antalia_tr_v1.zip", antalia.url)
@@ -99,7 +98,7 @@ class ExtraVoicesTest {
     runBlocking {
       var called = false
       try {
-        ExtraVoices.download(antalia, { _, _, _, _ -> called = true }, tmp.newFolder(), {})
+        ExtraVoices.download(antalia, { _, _, _, _ -> called = true }, tmp.newFolder(), {}, released = false)
         fail("an unpublished pack must not be downloaded")
       } catch (e: IllegalStateException) {
         assertFalse(called)

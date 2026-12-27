@@ -37,9 +37,8 @@ data class ExtraVoice(
  * The voices offered in addition to the catalog's: Antalia-2 Mini (Apache-2.0, a synthetic male
  * Turkish voice) and EMA Lightning (Apache-2.0, a synthetic Turkish voice whose card states no
  * gender). An installed extra voice is listed next to the catalog voices and is used only
- * when the reader picks it; the language's default voice stays the catalog's. Until a pack is
- * published ([RELEASED_FILES]) no download is offered and only a copy already on the device is
- * used.
+ * when the reader picks it; the language's default voice stays the catalog's. A pack is
+ * offered for download only when it is listed in [RELEASED_FILES].
  */
 object ExtraVoices {
   const val ANTALIA_PACK_ID = "okumahane-tts-antalia-v1"
@@ -82,11 +81,8 @@ object ExtraVoices {
 
   val ALL: List<ExtraVoice> = listOf(ANTALIA, EMA)
 
-  /**
-   * Published voice pack files. Empty: the packs are built and staged but not uploaded, so no
-   * download is offered yet.
-   */
-  val RELEASED_FILES: List<OttomanReleaseFile> = emptyList()
+  /** Published voice pack files: both packs are on the `voices-tr-v1` release at their digest sizes. */
+  val RELEASED_FILES: List<OttomanReleaseFile> = ALL.map { OttomanReleaseFile(it.url, it.sizeBytes) }
 
   fun byPack(packId: String?): ExtraVoice? = ALL.firstOrNull { it.packId == packId }
 
