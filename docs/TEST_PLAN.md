@@ -429,3 +429,16 @@ Emülatör sonucu cihaz sonucu sayılmaz. Spec 14 "Yalnız cihazda" listesi ve T
 | Gutenberg başlığı, İbranice başlık yönü | `BookTitleTest` | geçti (`01`, `08`) | bekliyor |
 | Tek adlı içindekiler | `TocModelTest` | geçti (`09`) | bekliyor |
 | Arap harfleri Türk alfabesiyle, ayar açık/kapalı | `TurkishArabicLettersTest` | geçti (`11`, `12`, `13`) | bekliyor |
+
+### Ek Türkçe sesler ve anlatım duraklamaları (emülatör 5558, 1340×800; 2026-12-27; cihaz değil)
+| Madde | Otomatik | Emülatör | Tab A9 |
+|---|---|---|---|
+| Virgül 200 ms, cümle 500 ms, paragraf 800 ms; sesin kendi sessizliği sayılır | `NarrationPausesTest`, `CatalogNarrationSynthTest`, `NarrationEnginePlaybackTest`, `NarrationScriptTest` | geçti (`NarrationSyncInstrumentedTest`) | dinleyerek bekliyor |
+| Ayar 1,0'da ~122 kelime/dk, ayar göreli | `VoiceRoutingSynthTest` | geçti (`*-cihaz-ornek.wav`: 122–123) | bekliyor |
+| dfki varsayılan; kurulum varsayılanı değiştirmez | `VoiceSettingsModelTest` | geçti (`03`, `09`, `15`) | bekliyor |
+| Antalia/EMA seçilir, Dinle çalar | `VoiceSettingsModelTest` | geçti (`04`, `05`, `10`) | bekliyor |
+| Okuma vurgusu Antalia/EMA sesiyle eşzamanlı | `ExtraVoiceInstrumentedTest` (10/10 cümle) | geçti (`07`, `08`, `16`, `17`) | bekliyor |
+| Kaldır onayı, yayın bekliyor, yeniden kurulunca varsayılan | `VoiceSettingsModelTest`, `ExtraVoicesTest` | geçti (`12`, `13`, `15`) | bekliyor |
+| Paket manifest/özet denetimi, yayımlanmamış paket indirilmez | `ExtraVoicesTest`, `PackDigestTableTest`, `tools/tts/*` pytest | — | — |
+| Rust motorları paketin referansına eşit | `antalia::`, `ema::` Rust testleri, `voice_say` örneği | Mac: korelasyon ≥ 0,9999 | — |
+| Bellek ve hız 4 GB'ta | `ExtraVoiceInstrumentedTest` (log) | t15: PSS +124–135 MB, RTF 0,035–0,059 | bekliyor |
